@@ -62,18 +62,14 @@ if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM
     add_library(yr::vulkan ALIAS yr_vulkan)
 endif()
 
-# ---------------------------------------------------------------- wasm_webgpu (web)
+# ---------------------------------------------------------------- webgpu (web)
 if(YR_PLATFORM STREQUAL "web")
-    add_library(yr_wasm_webgpu STATIC
-        ${YR_EXTERNALS_DIR}/wasm_webgpu/lib_webgpu.cpp
-        ${YR_EXTERNALS_DIR}/wasm_webgpu/lib_webgpu_cpp11.cpp
-    )
-    target_include_directories(yr_wasm_webgpu PUBLIC ${YR_EXTERNALS_DIR})
-    # .js 라이브러리는 링크 단계 인자이므로 INTERFACE link option으로 전파합니다.
-    target_link_options(yr_wasm_webgpu INTERFACE
-        "SHELL:--js-library ${YR_EXTERNALS_DIR}/wasm_webgpu/lib_webgpu.js"
-        "SHELL:--js-library ${YR_EXTERNALS_DIR}/wasm_webgpu/library_miniprintf.js"
-    )
-    set_target_properties(yr_wasm_webgpu PROPERTIES FOLDER "externals")
-    add_library(yr::wasm_webgpu ALIAS yr_wasm_webgpu)
+    # Dawn이 제공하는 emscripten 포트. 표준 webgpu.h(webgpu-native 헤더)를 구현하므로
+    # 나중에 데스크톱 WebGPU 백엔드를 붙여도 같은 C API를 씁니다.
+    # 포트 플래그는 컴파일과 링크 양쪽에 필요합니다. INTERFACE 타겟으로 묶어 두면
+    # 이것을 링크하는 정적 라이브러리와 그 소비자인 실행 파일에 각각 전파됩니다.
+    add_library(yr_emdawnwebgpu INTERFACE)
+    target_compile_options(yr_emdawnwebgpu INTERFACE --use-port=emdawnwebgpu)
+    target_link_options(yr_emdawnwebgpu INTERFACE --use-port=emdawnwebgpu)
+    add_library(yr::emdawnwebgpu ALIAS yr_emdawnwebgpu)
 endif()

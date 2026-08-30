@@ -164,6 +164,15 @@ config별로 configure 프리셋이 따로 있습니다. Makefile·Ninja 같은 
 `web-*` 프리셋만 `Ninja`를 고정합니다. emcc는 Visual Studio 제너레이터로 구동할 수 없고,
 Ninja는 emsdk가 함께 배포하기 때문입니다. `EMSDK` 환경 변수가 emsdk 루트를 가리켜야 합니다.
 
+**emscripten 6.0.8 기준으로 검증했습니다.** 버전은 고정해서 쓰십시오.
+
+```bash
+emsdk install 6.0.8 && emsdk activate 6.0.8 --permanent
+```
+
+`--permanent` 없이 activate 하면 `EMSDK_PYTHON` / `EMSDK_NODE`가 옛 값에 남아 emcc가
+엉뚱한 파이썬으로 실행됩니다.
+
 `build/web-<config>/bin/<Config>`를 HTTP로 서빙해서 엽니다. `file://`로는 동작하지 않습니다.
 `scripts
 un.bat web-webgl`이 그것까지 해 줍니다.
@@ -215,6 +224,11 @@ android/        gradle 프로젝트.
 
 ## externals
 
+**의존성은 원칙적으로 소스를 리포에 포함합니다.** 특별한 이유가 없으면 벤더링합니다.
+
+지금 유일한 예외가 WebGPU입니다. 웹 빌드는 어차피 emsdk 설치본에 묶여 있어서, 바인딩만
+따로 벤더링해 봐야 emcc 버전과 어긋나기만 합니다. 그래서 emscripten 포트로 받습니다.
+
 기존 YERM 리포에서 필요한 것만 가져왔습니다.
 
 | 디렉터리        | 내용                                            |
@@ -222,8 +236,18 @@ android/        gradle 프로젝트.
 | `glfw`          | 3.3.4 풀소스. windows / linux 창 생성           |
 | `glad`          | OpenGL 4.0 코어 로더                            |
 | `vulkan`        | 헤더 1.3.204 + `vulkan-1.lib` / `libvulkan.so`. C++ 바인딩(`.hpp`)은 제외 |
-| `wasm_webgpu`   | emscripten WebGPU 바인딩                        |
 
-`wasm_webgpu/lib_webgpu.js`는 emscripten 3.1.56 전후로 JS 라이브러리 전처리가 ESM
-컨텍스트로 바뀌면서 `global`이 사라진 것에 맞춰 `globalThis`로 수정했습니다. 상류에서
-이미 고쳐졌을 수 있으니 업데이트할 때 확인하십시오.
+WebGPU는 벤더링하지 않습니다. emscripten 포트를 씁니다.
+
+```cmake
+target_compile_options(yr_emdawnwebgpu INTERFACE --use-port=emdawnwebgpu)
+target_link_options(yr_emdawnwebgpu    INTERFACE --use-port=emdawnwebgpu)
+```
+
+Dawn이 배포하는 `emdawnwebgpu` 패키지를 emcc가 받아서 캐시하고, 표준 `webgpu.h`
+(webgpu-native 헤더)를 제공합니다. 나중에 데스크톱 WebGPU 백엔드를 붙이면 같은 C API를
+쓰게 됩니다.
+
+> 예전에는 `wasm_webgpu`(독자 API)를 벤더링했는데 걷어냈습니다. 그 헤더가
+> `#pragma clang diagnostic error "-Wpadded"`로 자기 구조체 레이아웃을 ABI 계약으로
+> 못 박아 두는데, 최신 clang에서 그 가정이 깨져 컴파일이 통과하지 못합니다.

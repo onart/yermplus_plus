@@ -67,7 +67,7 @@ elseif(YR_PLATFORM STREQUAL "web")
     yr_add_backend(webgpu
         API     WEBGPU
         DIR gfx/webgpu
-        LINK    yr::wasm_webgpu
+        LINK    yr::emdawnwebgpu
         APP_LINK_OPTIONS ${YR_WEB_COMMON_LINK_OPTIONS}
     )
 endif()

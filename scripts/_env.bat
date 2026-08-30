@@ -32,6 +32,10 @@ if not defined YR_VCVARS (
 
 rem ---------------------------------------------------------------- emscripten
 set "YR_EMSDK=%EMSDK%"
+rem emscripten 6.x ships emcc.exe; older versions shipped emcc.bat.
+if not defined YR_EMSDK (
+    for /f "delims=" %%f in ('where emcc.exe 2^>nul') do call :up3 "%%f"
+)
 if not defined YR_EMSDK (
     for /f "delims=" %%f in ('where emcc.bat 2^>nul') do call :up3 "%%f"
 )
