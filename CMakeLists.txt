@@ -1,0 +1,53 @@
+cmake_minimum_required(VERSION 3.21)
+
+# MSVC 런타임 라이브러리를 CMAKE_MSVC_RUNTIME_LIBRARY로 제어. project() 전에 설정해야 합니다.
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+endif()
+
+project(yermplus_plus LANGUAGES C CXX)
+
+if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    message(FATAL_ERROR "yermplus_plus는 최상위 프로젝트로만 구성합니다.")
+endif()
+
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/cmake)
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+# 제너레이터는 고정하지 않습니다. 각자 쓰던 빌드 도구를 CMake가 고르게 두고,
+# 단일 구성(Unix Makefiles 등)과 다중 구성(Visual Studio 등)을 모두 지원합니다.
+get_property(YR_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(YR_MULTI_CONFIG)
+    set(CMAKE_CONFIGURATION_TYPES "Debug;Release" CACHE STRING "" FORCE)
+elseif(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "빌드 구성" FORCE)
+endif()
+
+# 산출물 경로. 제너레이터 식이 들어 있으면 다중 구성 제너레이터가 설정 하위 폴더를
+# 덧붙이지 않으므로, $<CONFIG>로 양쪽이 같은 배치(bin/Debug, bin/Release)를 만듭니다.
+# 안드로이드는 AGP가 자기 경로를 쓰므로 건드리지 않습니다.
+if(NOT ANDROID)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+    set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>")
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>")
+endif()
+
+set(YR_EXTERNALS_DIR ${CMAKE_CURRENT_LIST_DIR}/externals)
+
+# 콘솔 모드. Windows에서는 서브시스템까지 바뀌고, 그 외 데스크톱에서는 YR_NO_CONSOLE 정의만 붙습니다.
+option(YERM_USE_CONSOLE "콘솔 창을 띄우고 표준 출력을 사용합니다." ON)
+option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT)를 사용합니다." OFF)
+
+include(YrPlatform)
+include(YrExternals)
+include(YrBackend)
+
+add_subdirectory(src)
+
+yr_report_backends()

@@ -1,0 +1,14 @@
+* text=auto eol=lf
+
+# 배치 파일은 CRLF가 아니면 cmd가 파싱하지 못합니다.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# gradle wrapper
+gradlew      text eol=lf
+gradlew.bat  text eol=crlf
+*.jar        binary
+
+# 벤더링된 바이너리
+*.lib binary
+*.so  binary

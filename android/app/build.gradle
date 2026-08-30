@@ -1,0 +1,73 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'onart.yermplus'
+    compileSdk 35
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        applicationId "onart.yermplus"
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+        ndk { abiFilters "arm64-v8a", "x86_64" }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    // 백엔드마다 별도 빌드. flavor가 CMake 인자와 로드할 .so 이름을 함께 넘깁니다.
+    flavorDimensions += "gfx"
+    productFlavors {
+        vulkan {
+            dimension "gfx"
+            externalNativeBuild { cmake { arguments "-DYERM_ANDROID_BACKEND=vulkan" } }
+            manifestPlaceholders = [nativeLibName: "yerm_vulkan"]
+        }
+        gles3 {
+            dimension "gfx"
+            externalNativeBuild { cmake { arguments "-DYERM_ANDROID_BACKEND=gles3" } }
+            manifestPlaceholders = [nativeLibName: "yerm_gles3"]
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        prefab true
+    }
+
+    // 리포 루트의 CMakeLists.txt를 그대로 씁니다. 안드로이드용 빌드 규칙이 따로 존재하지 않습니다.
+    externalNativeBuild {
+        cmake {
+            path file('../../CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+}
+
+dependencies {
+    // games-activity가 kotlin-stdlib-jdk8(1.6.x)를, appcompat이 kotlin-stdlib(1.8+)를 끌어옵니다.
+    // 1.8부터 jdk8 아티팩트가 본체로 합쳐져 클래스가 중복되므로 BOM으로 버전을 맞춥니다.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.9.24')
+
+    implementation 'androidx.games:games-activity:3.0.5'
+    // GameActivity 3.x는 AppCompatActivity를 상속합니다. 없으면 Java 컴파일이 실패하고,
+    // 매니페스트 테마도 AppCompat 계열이어야 런타임에 죽지 않습니다.
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+}

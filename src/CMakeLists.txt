@@ -1,0 +1,73 @@
+# 백엔드마다 다시 컴파일되는 공통 소스. YR_USE_*에 분기하는 코드가 여기 들어가므로
+# 백엔드별 정적 라이브러리로 묶지 않고 실행 파일에 직접 넣습니다.
+# 컴파일할 파일은 core/sources.cmake 에 적습니다. 헤더는 자동으로 걷습니다.
+yr_read_sources(_core_sources core)
+yr_glob_headers(_core_headers core)
+set(YR_CORE_SOURCES ${_core_sources} ${_core_headers})
+
+# ------------------------------------------------------------------ 플랫폼별 진입점과 공통 링크
+if(YR_PLATFORM STREQUAL "web")
+    set(YR_ENTRY_SOURCES platform/web/yr_entry_web.cpp)
+    set(YR_PLATFORM_LINK "")
+elseif(YR_PLATFORM STREQUAL "android")
+    set(YR_ENTRY_SOURCES platform/android/yr_entry_android.cpp)
+    find_package(game-activity REQUIRED CONFIG)
+    find_library(YR_ANDROID_LOG log)
+    set(YR_PLATFORM_LINK android ${YR_ANDROID_LOG} game-activity::game-activity_static)
+else()
+    set(YR_ENTRY_SOURCES platform/desktop/yr_entry_desktop.cpp)
+    set(YR_PLATFORM_LINK glfw)
+endif()
+
+source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
+
+# ------------------------------------------------------------------ 백엔드
+if(YR_PLATFORM STREQUAL "windows")
+    yr_add_backend(vulkan API VULKAN DIR gfx/vulkan LINK yr::vulkan)
+    yr_add_backend(d3d11  API D3D11  DIR gfx/d3d11  LINK d3d11 dxgi d3dcompiler)
+    yr_add_backend(d3d12  API D3D12  DIR gfx/d3d12  LINK d3d12 dxgi d3dcompiler)
+    yr_add_backend(gl3    API GL3    DIR gfx/gl     LINK yr::glad opengl32)
+
+elseif(YR_PLATFORM STREQUAL "linux")
+    find_package(OpenGL REQUIRED)
+    find_package(Threads REQUIRED)
+    yr_add_backend(vulkan API VULKAN DIR gfx/vulkan LINK yr::vulkan)
+    yr_add_backend(gl3    API GL3    DIR gfx/gl     LINK yr::glad OpenGL::GL)
+    foreach(b vulkan gl3)
+        target_link_libraries(yerm_${b} PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+    endforeach()
+
+elseif(YR_PLATFORM STREQUAL "android")
+    # 어느 백엔드를 만들지는 gradle product flavor가 넘겨줍니다.
+    set(YERM_ANDROID_BACKEND "vulkan" CACHE STRING "안드로이드 그래픽스 백엔드 (vulkan | gles3)")
+    if(YERM_ANDROID_BACKEND STREQUAL "vulkan")
+        yr_add_backend(vulkan API VULKAN DIR gfx/vulkan LINK yr::vulkan)
+    elseif(YERM_ANDROID_BACKEND STREQUAL "gles3")
+        yr_add_backend(gles3 API GLES3 DIR gfx/gles LINK GLESv3 EGL)
+    else()
+        message(FATAL_ERROR "YERM_ANDROID_BACKEND는 vulkan 또는 gles3이어야 합니다: ${YERM_ANDROID_BACKEND}")
+    endif()
+
+elseif(YR_PLATFORM STREQUAL "web")
+    set(YR_WEB_COMMON_LINK_OPTIONS
+        "SHELL:-s WASM=1"
+        "SHELL:-s ENVIRONMENT=web"
+        "SHELL:-s ALLOW_MEMORY_GROWTH=1"
+        "SHELL:-s FILESYSTEM=0"
+    )
+    yr_add_backend(webgl
+        API     WEBGL
+        DIR gfx/webgl
+        APP_LINK_OPTIONS
+            ${YR_WEB_COMMON_LINK_OPTIONS}
+            "SHELL:-s MIN_WEBGL_VERSION=2"
+            "SHELL:-s MAX_WEBGL_VERSION=2"
+            "SHELL:-s USE_GLFW=3"
+    )
+    yr_add_backend(webgpu
+        API     WEBGPU
+        DIR gfx/webgpu
+        LINK    yr::wasm_webgpu
+        APP_LINK_OPTIONS ${YR_WEB_COMMON_LINK_OPTIONS}
+    )
+endif()

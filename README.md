@@ -1,0 +1,229 @@
+# yermplus_plus
+
+크로스 플랫폼 GUI 베이스. 현재는 **빌드 그래프만** 있는 상태이고, 각 실행 파일은 플랫폼과
+링크된 그래픽스 백엔드 이름만 출력합니다.
+
+## 타겟
+
+| 플랫폼  | 백엔드                          | 산출물                              |
+|---------|---------------------------------|-------------------------------------|
+| windows | vulkan, d3d11, d3d12, gl3       | `yerm_<backend>.exe`                |
+| linux   | vulkan, gl3                     | `yerm_<backend>`                    |
+| web     | webgl, webgpu                   | `yerm_<backend>.html` + `.js`/`.wasm` |
+| android | vulkan, gles3                   | `libyerm_<backend>.so` (flavor별 APK) |
+
+백엔드 하나는 타겟 두 개입니다.
+
+- `yr_gfx_<backend>` — 백엔드 구현 정적 라이브러리. `YR_USE_<API>`를 **PUBLIC 정의**로 들고
+  있으므로, 라이브러리 자신과 이것을 링크하는 실행 파일이 같은 매크로로 컴파일됩니다.
+- `yerm_<backend>` — 실행 파일(안드로이드는 공유 라이브러리). 코어 소스도 `YR_USE_*`에
+  분기하므로 백엔드마다 다시 컴파일합니다.
+
+새 백엔드는 [src/CMakeLists.txt](src/CMakeLists.txt)에 `yr_add_backend()` 한 줄로 추가합니다.
+
+## 스크립트
+
+`scripts/` 아래에 있습니다. Windows는 `.bat`, 그 외는 `.sh`이고 인자 형식은 같습니다.
+MSVC(vcvars) / emsdk / JDK 위치는 스크립트가 알아서 찾습니다.
+
+| 하는 일 | Windows | POSIX |
+|---|---|---|
+| 타겟 하나 빌드 | `scriptsuild.bat <target> [Debug\|Release]` | `scripts/build.sh <target> [Debug\|Release]` |
+| 전부 빌드 + 요약 | `scriptsuild_all.bat [Debug\|Release]` | `scripts/build_all.sh [Debug\|Release]` |
+| 타겟 하나 실행 | `scripts
+un.bat <target> [Debug\|Release]` | `scripts/run.sh <target> [Debug\|Release]` |
+
+타겟 이름은 `<플랫폼>-<백엔드>`입니다. 호스트 플랫폼 접두사는 생략할 수 있습니다.
+
+```
+win-vulkan  win-d3d11  win-d3d12  win-gl3      (windows)
+linux-vulkan  linux-gl3                        (linux)
+web-webgl  web-webgpu                          (web)
+android-vulkan  android-gles3                  (android)
+```
+
+```
+scriptsuild.bat vulkan          # == build.bat win-vulkan Debug
+scripts
+un.bat web-webgpu        # 로컬 서버를 띄우고 브라우저를 엽니다
+scripts
+un.bat android-gles3     # adb install + am start + logcat -s yerm
+scriptsuild_all.bat Release
+```
+
+인자 없이 실행하면 타겟 목록을 출력합니다. `build_all`은 실패한 타겟이 있어도 나머지를
+계속 시도하고, 마지막에 성공/실패를 요약한 뒤 0이 아닌 코드로 끝냅니다.
+
+`.bat`은 **탐색기에서 더블클릭해 실행한 경우에만** 끝에서 멈춥니다(결과를 읽을 수 있게).
+이미 열린 콘솔에서 부르거나 `build_all`이 `build`를 반복 호출할 때는 멈추지 않습니다.
+어떤 경우에도 멈추지 않게 하려면 `YR_NO_PAUSE`를 설정하십시오.
+
+```
+set YR_NO_PAUSE=1
+```
+
+`.bat`은 시작할 때 `chcp 65001`로 콘솔을 UTF-8로 바꾸고(하위 도구 출력이 깨지지 않도록)
+끝에서 원래 코드 페이지로 되돌립니다. 작업 디렉터리도 리포 루트로 옮기므로 탐색기에서
+더블클릭해도 동작합니다.
+
+> **`.bat`은 순수 ASCII로 유지하십시오.** cmd는 배치 파일을 바이트 오프셋으로 한 줄씩
+> 읽는데, 파일 중간에서 코드 페이지가 바뀌면 그 위치 계산이 어긋납니다. 파일에 멀티바이트
+> 문자가 있으면 뒷부분의 줄이 잘려서 그 조각이 명령으로 실행됩니다. 한글 설명은 이 문서에
+> 둡니다. `.sh`는 해당 없습니다.
+
+## 소스 추가
+
+**컴파일되는 파일은 손으로 적습니다. 헤더는 자동으로 걷습니다.**
+
+각 디렉터리의 `sources.cmake`에 `.cpp`를 나열합니다.
+
+```cmake
+# src/gfx/vulkan/sources.cmake
+set(YR_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gfx_vulkan.cpp
+)
+```
+
+헤더(`.h` `.hpp` `.inl`)는 `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`로 자동입니다. IDE
+표시용일 뿐 빌드 결과에 영향이 없으므로, 제너레이터가 `CONFIGURE_DEPENDS`를 지원하지
+않아도 문제가 되지 않습니다.
+
+### 왜 소스를 자동으로 걷지 않는가
+
+**트리에 있지만 아직 빌드하지 않는 파일을 둘 수 있어야 하기 때문입니다.** 옛 구현 옆에 새
+구현을 쌓으면서 프로그램이 도는 상태를 유지하는 것이 이 프로젝트의 작업 방식인데, 소스를
+글롭하면 그게 불가능합니다. 같은 심볼을 정의하는 파일 둘이 한 타겟에 들어가면 정적
+라이브러리에서는 링크 에러조차 나지 않고 **`LNK4006` 경고와 함께 한쪽이 조용히 이깁니다.**
+
+그 밖에:
+
+- 빌드 대상 변경이 diff에 남습니다. 커밋만 보면 무엇이 빌드되는지 알 수 있습니다.
+- 같은 커밋이면 워킹 트리 상태와 무관하게 같은 결과가 나옵니다. 머지 잔해(`.orig`)나
+  커밋하지 않은 실험 파일이 빌드에 섞이지 않습니다.
+- `CONFIGURE_DEPENDS`는 CMake 문서가 모든 제너레이터에서 보장되지 않는다고 명시합니다.
+  이 리포는 제너레이터를 고정하지 않으므로 그 위험을 지지 않는 편이 낫습니다.
+- 파일별 속성(플래그, PCH 제외 등)을 걸기 쉽습니다.
+
+대신 파일 추가마다 `sources.cmake`를 열어야 하고, 빠뜨리면 링크 에러가 납니다. 목록을
+코드 옆에 두어 편집 거리를 줄이고, 브랜치 간 충돌을 파일 단위로 국소화했습니다.
+
+### 그 밖의 등록
+
+백엔드 디렉터리 **바깥**의 파일을 붙일 때만 [src/CMakeLists.txt](src/CMakeLists.txt)에 씁니다.
+
+```cmake
+yr_gfx_add_sources(vulkan gfx/shared/foo.cpp gfx/shared/bar.cpp)
+```
+
+새 백엔드는 디렉터리와 `sources.cmake`를 만들고 한 줄 추가합니다.
+
+```cmake
+yr_add_backend(metal API METAL DIR gfx/metal LINK yr::metal)
+```
+
+`src/core/yr_config.h`의 백엔드 개수 검사 목록에도 `YR_USE_METAL`을 더해야 합니다.
+
+## 빌드
+
+**프리셋은 제너레이터를 지정하지 않습니다.** CMake가 그 머신의 기본 빌드 도구를 고릅니다 —
+Visual Studio가 있으면 솔루션, 리눅스면 Makefile 식으로. 다른 걸 쓰려면 `CMAKE_GENERATOR`
+환경 변수나 `-G`로 덮어쓰면 됩니다. 리포 쪽에 도구 이름이 박혀 있지 않습니다.
+
+```bash
+cmake --workflow --preset windows-debug
+```
+
+프리셋 이름은 `<플랫폼>-<config>`이고 configure/build/workflow 세 종류가 같은 이름을 씁니다.
+
+```
+windows-debug  windows-release
+linux-debug    linux-release
+web-debug      web-release
+```
+
+```bash
+cmake --preset windows-debug                 # configure만
+cmake --build --preset windows-debug         # 빌드만
+cmake --build build/windows-debug --config Debug --target yerm_vulkan   # 하나만
+```
+
+CMake 3.25 이상이 필요합니다 (workflow 프리셋).
+
+### 단일 구성 / 다중 구성
+
+config별로 configure 프리셋이 따로 있습니다. Makefile·Ninja 같은 단일 구성 제너레이터는
+`CMAKE_BUILD_TYPE`으로, Visual Studio·Ninja Multi-Config 같은 다중 구성 제너레이터는
+`--config`로 각각 올바르게 동작합니다. 산출물 경로는 `$<CONFIG>`를 써서 어느 쪽이든
+`bin/Debug`, `bin/Release`로 같습니다.
+
+다중 구성 제너레이터를 쓰면 `build/windows-debug`와 `build/windows-release` 중 아무거나
+하나만 열어 두 config를 다 빌드해도 됩니다.
+
+### 예외: web
+
+`web-*` 프리셋만 `Ninja`를 고정합니다. emcc는 Visual Studio 제너레이터로 구동할 수 없고,
+Ninja는 emsdk가 함께 배포하기 때문입니다. `EMSDK` 환경 변수가 emsdk 루트를 가리켜야 합니다.
+
+`build/web-<config>/bin/<Config>`를 HTTP로 서빙해서 엽니다. `file://`로는 동작하지 않습니다.
+`scripts
+un.bat web-webgl`이 그것까지 해 줍니다.
+
+### 컴파일러 환경 (Windows)
+
+Makefile·Ninja 계열 제너레이터는 컴파일러가 PATH에 있어야 합니다. 개발자 명령 프롬프트에서
+실행하거나 `scriptsuild.bat`을 쓰십시오(vcvars를 찾아서 부릅니다). Visual Studio
+제너레이터는 이 과정이 필요 없습니다.
+
+```
+scriptsuild.bat vulkan
+scripts
+un.bat vulkan
+```
+
+콘솔 모드는 `-DYERM_USE_CONSOLE=OFF`로 끕니다. Windows에서는 서브시스템이 GUI로 바뀌고
+(진입점은 `main()` 유지), 그 외 데스크톱에서는 `YR_NO_CONSOLE` 정의만 붙습니다.
+
+### Linux
+
+```bash
+cmake --workflow --preset linux-debug
+```
+
+Vulkan 로더는 시스템 것을 먼저 찾고, 없으면 `externals/vulkan/libvulkan.so`로 떨어집니다.
+
+### Android
+
+```
+cd android && ./gradlew assembleVulkanDebug assembleGles3Debug
+```
+
+JDK 17이 필요합니다. `android/app/build.gradle`이 리포 루트의 `CMakeLists.txt`를 직접
+가리키므로, 안드로이드 전용 빌드 규칙이 따로 존재하지 않습니다. 어느 백엔드를 만들지는
+product flavor(`vulkan` / `gles3`)가 `-DYERM_ANDROID_BACKEND=`로 넘깁니다. 제너레이터는
+Android Gradle Plugin이 정합니다.
+
+## 디렉터리
+
+```
+cmake/          YrPlatform(플랫폼 판별·공통 옵션) / YrExternals(의존성 래핑) / YrBackend(백엔드 정의)
+src/core/       플랫폼·백엔드 공통. 백엔드마다 재컴파일됩니다.
+src/gfx/        백엔드 구현. 한 디렉터리가 정적 라이브러리 하나입니다.
+src/platform/   진입점. desktop / web / android.
+externals/      벤더링된 의존성.
+android/        gradle 프로젝트.
+```
+
+## externals
+
+기존 YERM 리포에서 필요한 것만 가져왔습니다.
+
+| 디렉터리        | 내용                                            |
+|-----------------|-------------------------------------------------|
+| `glfw`          | 3.3.4 풀소스. windows / linux 창 생성           |
+| `glad`          | OpenGL 4.0 코어 로더                            |
+| `vulkan`        | 헤더 1.3.204 + `vulkan-1.lib` / `libvulkan.so`. C++ 바인딩(`.hpp`)은 제외 |
+| `wasm_webgpu`   | emscripten WebGPU 바인딩                        |
+
+`wasm_webgpu/lib_webgpu.js`는 emscripten 3.1.56 전후로 JS 라이브러리 전처리가 ESM
+컨텍스트로 바뀌면서 `global`이 사라진 것에 맞춰 `globalThis`로 수정했습니다. 상류에서
+이미 고쳐졌을 수 있으니 업데이트할 때 확인하십시오.

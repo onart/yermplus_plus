@@ -1,0 +1,137 @@
+# 그래픽스 백엔드 하나를 타겟 두 개로 만듭니다.
+#
+#   yr_gfx_<name>  STATIC  : 백엔드 구현. YR_USE_<API>를 PUBLIC 정의로 들고 있으므로
+#                            자기 자신과 소비자(실행 파일)가 항상 같은 매크로로 컴파일됩니다.
+#   yerm_<name>            : 실행 파일(데스크톱/웹) 또는 공유 라이브러리(안드로이드).
+#                            코어 소스도 YR_USE_<API>에 분기하므로 백엔드마다 다시 컴파일합니다.
+#
+# 컴파일되는 파일은 각 디렉터리의 sources.cmake 에 손으로 적습니다. 헤더만 자동으로
+# 걷습니다. 이유는 README의 "소스 추가"를 보십시오. 요지는, 트리에 있지만 아직
+# 빌드하지 않는 파일을 둘 수 있어야 한다는 것입니다.
+
+# 구성 때마다 초기화. 캐시에만 두어 add_subdirectory 경계를 넘어 누적됩니다.
+set(YR_BACKENDS "" CACHE INTERNAL "구성된 백엔드 목록" FORCE)
+
+# 헤더는 컴파일 대상이 아니라 IDE 표시용이므로 자동으로 걷어도 안전합니다.
+set(YR_HEADER_PATTERNS "*.h;*.hpp;*.inl")
+
+# ---------------------------------------------------------------------------
+# <dir>/sources.cmake 를 읽습니다. 그 파일은 YR_SOURCES 를 정의해야 하고,
+# 경로는 ${CMAKE_CURRENT_LIST_DIR} 기준으로 씁니다.
+function(yr_read_sources out_var dir)
+    set(list_file ${CMAKE_CURRENT_SOURCE_DIR}/${dir}/sources.cmake)
+    if(NOT EXISTS ${list_file})
+        message(FATAL_ERROR "소스 목록이 없습니다: ${list_file}")
+    endif()
+    set(YR_SOURCES "")
+    include(${list_file})
+    if(NOT YR_SOURCES)
+        message(FATAL_ERROR "${list_file} 가 YR_SOURCES 를 정의하지 않았습니다.")
+    endif()
+    foreach(f ${YR_SOURCES})
+        if(NOT EXISTS ${f})
+            message(FATAL_ERROR "${list_file} 에 적힌 파일이 없습니다: ${f}")
+        endif()
+    endforeach()
+    set(${out_var} ${YR_SOURCES} PARENT_SCOPE)
+endfunction()
+
+# ---------------------------------------------------------------------------
+# 디렉터리의 헤더를 걷습니다. 하위 디렉터리까지 훑습니다.
+# 빌드 결과에 영향을 주지 않으므로 CONFIGURE_DEPENDS 지원 여부가 문제되지 않습니다.
+function(yr_glob_headers out_var dir)
+    set(patterns "")
+    foreach(p ${YR_HEADER_PATTERNS})
+        list(APPEND patterns ${dir}/${p})
+    endforeach()
+    file(GLOB_RECURSE found CONFIGURE_DEPENDS ${patterns})
+    set(${out_var} ${found} PARENT_SCOPE)
+endfunction()
+
+# ---------------------------------------------------------------------------
+# 이미 만들어진 백엔드에 소스를 더합니다. 백엔드 디렉터리 바깥의 파일을 끌어올 때 씁니다.
+#
+#   yr_gfx_add_sources(vulkan gfx/shared/foo.cpp gfx/shared/bar.cpp)
+function(yr_gfx_add_sources backend)
+    if(NOT TARGET yr_gfx_${backend})
+        message(FATAL_ERROR "yr_gfx_${backend} 타겟이 없습니다. yr_add_backend(${backend} ...)가 먼저 와야 합니다.")
+    endif()
+    if(NOT ARGN)
+        message(FATAL_ERROR "yr_gfx_add_sources(${backend}): 추가할 파일이 없습니다.")
+    endif()
+    target_sources(yr_gfx_${backend} PRIVATE ${ARGN})
+    source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${ARGN})
+endfunction()
+
+# ---------------------------------------------------------------------------
+# 백엔드 정의.
+#
+#   yr_add_backend(vulkan
+#       API   VULKAN          # YR_USE_VULKAN 이 됩니다
+#       DIR   gfx/vulkan      # DIR/sources.cmake 를 읽고, DIR 아래 헤더를 걷습니다
+#       LINK  yr::vulkan      # 백엔드가 요구하는 라이브러리
+#       APP_LINK / APP_LINK_OPTIONS    # 실행 파일에만 붙일 것 (선택)
+#   )
+function(yr_add_backend name)
+    cmake_parse_arguments(A "" "API;DIR" "LINK;APP_LINK;APP_LINK_OPTIONS" ${ARGN})
+
+    if(NOT A_API)
+        message(FATAL_ERROR "yr_add_backend(${name}): API 인자가 필요합니다.")
+    endif()
+    if(NOT A_DIR)
+        message(FATAL_ERROR "yr_add_backend(${name}): DIR 인자가 필요합니다.")
+    endif()
+    if(A_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "yr_add_backend(${name}): 알 수 없는 인자 ${A_UNPARSED_ARGUMENTS}")
+    endif()
+
+    yr_read_sources(_sources ${A_DIR})
+    yr_glob_headers(_headers ${A_DIR})
+
+    set(gfx yr_gfx_${name})
+    add_library(${gfx} STATIC ${_sources} ${_headers})
+    target_link_libraries(${gfx} PUBLIC yr_common ${A_LINK})
+    target_compile_definitions(${gfx} PUBLIC YR_USE_${A_API})
+    set_target_properties(${gfx} PROPERTIES FOLDER "gfx")
+    source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_sources} ${_headers})
+
+    set(app yerm_${name})
+    if(YR_PLATFORM STREQUAL "android")
+        add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
+    else()
+        add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
+    endif()
+    target_link_libraries(${app} PRIVATE ${gfx} ${YR_PLATFORM_LINK} ${A_APP_LINK})
+    set_target_properties(${app} PROPERTIES FOLDER "app")
+
+    if(A_APP_LINK_OPTIONS)
+        target_link_options(${app} PRIVATE ${A_APP_LINK_OPTIONS})
+    endif()
+
+    # Windows 비콘솔 빌드: 서브시스템을 GUI로 바꾸되 진입점은 main() 그대로 둡니다.
+    if(YR_PLATFORM STREQUAL "windows" AND NOT YERM_USE_CONSOLE)
+        set_target_properties(${app} PROPERTIES WIN32_EXECUTABLE ON)
+        if(MSVC)
+            target_link_options(${app} PRIVATE /ENTRY:mainCRTStartup)
+        endif()
+    endif()
+
+    if(YR_PLATFORM STREQUAL "web")
+        set_target_properties(${app} PROPERTIES SUFFIX ".html")
+    endif()
+
+    # Visual Studio에서 처음 등록된 백엔드를 시작 프로젝트로 잡습니다.
+    if(MSVC AND NOT YR_BACKENDS)
+        set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${app})
+    endif()
+
+    list(APPEND YR_BACKENDS ${name})
+    set(YR_BACKENDS "${YR_BACKENDS}" CACHE INTERNAL "구성된 백엔드 목록")
+endfunction()
+
+function(yr_report_backends)
+    message(STATUS "[yerm] backends  : ${YR_BACKENDS}")
+    foreach(b ${YR_BACKENDS})
+        message(STATUS "[yerm]   yerm_${b}")
+    endforeach()
+endfunction()

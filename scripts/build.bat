@@ -1,0 +1,126 @@
+@echo off
+rem Build one target.
+rem   build.bat <target> [Debug|Release]
+rem
+rem NOTE: keep this file pure ASCII. The chcp below switches the console to
+rem UTF-8 so that cmake/gradle output is readable, but cmd loses its place in
+rem a batch file that mixes a codepage change with multi-byte characters.
+rem Korean docs live in README.md.
+
+setlocal
+
+rem Remember the console codepage so it can be put back on exit. This must
+rem sit inside setlocal, otherwise a nested build.bat overwrites the value
+rem its caller saved.
+for /f "tokens=2 delims=:" %%c in ('chcp') do set "YR_CP=%%c"
+chcp 65001 >nul
+
+call "%~dp0_env.bat"
+call "%~dp0_targets.bat"
+
+rem Double-clicking from Explorer makes scripts\ the working directory, but
+rem "cmake --preset" looks for CMakePresets.json in the working directory.
+pushd "%YR_ROOT%"
+
+set "TARGET=%~1"
+set "CONFIG=%~2"
+if not defined CONFIG set "CONFIG=Debug"
+
+rem Preset names are lowercase.
+set "CFG="
+if /i "%CONFIG%"=="Debug"   (set "CONFIG=Debug"   & set "CFG=debug")
+if /i "%CONFIG%"=="Release" (set "CONFIG=Release" & set "CFG=release")
+if not defined CFG (
+    echo [build] config must be Debug or Release: %CONFIG%
+    set "RC=1" ^& goto :finish
+)
+
+if not defined TARGET goto :usage
+if /i "%TARGET%"=="-h"     goto :usage
+if /i "%TARGET%"=="--help" goto :usage
+
+rem No platform prefix means windows.  (build.bat vulkan == build.bat win-vulkan)
+echo %TARGET% | findstr /b /c:"win-" /c:"web-" /c:"android-" >nul || set "TARGET=win-%TARGET%"
+
+echo %YR_TARGETS_ALL% | findstr /c:"%TARGET%" >nul
+if errorlevel 1 (
+    echo [build] unknown target: %TARGET%
+    goto :usage
+)
+
+if /i "%TARGET:~0,4%"=="win-"     goto :build_win
+if /i "%TARGET:~0,4%"=="web-"     goto :build_web
+if /i "%TARGET:~0,8%"=="android-" goto :build_android
+goto :usage
+
+rem ------------------------------------------------------------------ windows
+:build_win
+set "BACKEND=%TARGET:win-=%"
+rem Makefile/Ninja style generators need the compiler on PATH; the Visual
+rem Studio generator does not. Best effort either way - if neither applies,
+rem CMake reports it far more precisely than this script could.
+if defined YR_VCVARS (
+    echo [build] compiler env: %YR_VCVARS%
+    call "%YR_VCVARS%" >nul
+)
+if not exist "%YR_ROOT%\build\windows-%CFG%\CMakeCache.txt" (
+    cmake --preset windows-%CFG% || (set "RC=1" & goto :finish)
+)
+cmake --build "%YR_ROOT%\build\windows-%CFG%" --config %CONFIG% --target yerm_%BACKEND% || (set "RC=1" & goto :finish)
+echo [build] OK  %YR_ROOT%\build\windows-%CFG%\bin\%CONFIG%\yerm_%BACKEND%.exe
+set "RC=0" & goto :finish
+
+rem ------------------------------------------------------------------ web
+:build_web
+set "BACKEND=%TARGET:web-=%"
+if not defined YR_EMSDK (
+    echo [build] emsdk not found. Set the EMSDK variable, or run emsdk_env first.
+    set "RC=1" & goto :finish
+)
+set "EMSDK=%YR_EMSDK%"
+echo [build] emsdk: %EMSDK%
+if not exist "%YR_ROOT%\build\web-%CFG%\CMakeCache.txt" (
+    cmake --preset web-%CFG% || (set "RC=1" & goto :finish)
+)
+cmake --build "%YR_ROOT%\build\web-%CFG%" --config %CONFIG% --target yerm_%BACKEND% || (set "RC=1" & goto :finish)
+echo [build] OK  %YR_ROOT%\build\web-%CFG%\bin\%CONFIG%\yerm_%BACKEND%.html
+set "RC=0" & goto :finish
+
+rem ------------------------------------------------------------------ android
+:build_android
+set "BACKEND=%TARGET:android-=%"
+if /i "%BACKEND%"=="vulkan" set "FLAVOR=Vulkan"
+if /i "%BACKEND%"=="gles3"  set "FLAVOR=Gles3"
+if not defined YR_JDK (
+    echo [build] JDK 17 not found. Set JAVA_HOME.
+    set "RC=1" & goto :finish
+)
+set "JAVA_HOME=%YR_JDK%"
+echo [build] jdk: %JAVA_HOME%
+rem Call by absolute path: the current directory may be excluded from the search path.
+call "%YR_ROOT%\android\gradlew.bat" -p "%YR_ROOT%\android" assemble%FLAVOR%%CONFIG% --console=plain
+if errorlevel 1 (set "RC=1" & goto :finish)
+echo [build] OK  %YR_ROOT%\android\app\build\outputs\apk\%BACKEND%
+set "RC=0" & goto :finish
+
+rem ------------------------------------------------------------------
+:usage
+echo.
+echo   build.bat ^<target^> [Debug^|Release]
+echo.
+echo   windows : %YR_TARGETS_WIN%
+echo   web     : %YR_TARGETS_WEB%
+echo   android : %YR_TARGETS_ANDROID%
+echo.
+echo   The win- prefix may be omitted. Use build_all.bat to build everything.
+echo.
+set "RC=1"
+
+:finish
+popd
+rem Pause only when launched by double-click, so the window does not vanish.
+rem Running from an open console, or from build_all.bat, does not pause.
+rem Set YR_NO_PAUSE to never pause.
+if not defined YR_NO_PAUSE echo %CMDCMDLINE% | find /i "%~nx0" >nul && (echo.& pause)
+if defined YR_CP chcp %YR_CP% >nul
+exit /b %RC%

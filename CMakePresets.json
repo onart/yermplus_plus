@@ -1,0 +1,78 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "description": "제너레이터를 지정하지 않습니다. CMake가 이 머신의 기본 도구를 고르고, CMAKE_GENERATOR 환경 변수나 -G 로 덮어쓸 수 있습니다."
+    },
+    {
+      "name": "windows-debug",
+      "inherits": "base",
+      "displayName": "Windows / Debug",
+      "description": "vulkan / d3d11 / d3d12 / gl3",
+      "binaryDir": "${sourceDir}/build/windows-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "windows-release",
+      "inherits": "windows-debug",
+      "displayName": "Windows / Release",
+      "binaryDir": "${sourceDir}/build/windows-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "linux-debug",
+      "inherits": "base",
+      "displayName": "Linux / Debug",
+      "description": "vulkan / gl3",
+      "binaryDir": "${sourceDir}/build/linux-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-release",
+      "inherits": "linux-debug",
+      "displayName": "Linux / Release",
+      "binaryDir": "${sourceDir}/build/linux-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "web-debug",
+      "displayName": "Web / Debug",
+      "description": "webgl / webgpu. emcc는 Visual Studio 제너레이터로 구동할 수 없어 여기만 Ninja를 고정합니다(emsdk가 함께 배포합니다). EMSDK 환경 변수가 emsdk 루트를 가리켜야 합니다.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/web-debug",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "web-release",
+      "inherits": "web-debug",
+      "displayName": "Web / Release",
+      "binaryDir": "${sourceDir}/build/web-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ],
+
+  "buildPresets": [
+    { "name": "windows-debug",   "configurePreset": "windows-debug",   "configuration": "Debug" },
+    { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
+    { "name": "linux-debug",     "configurePreset": "linux-debug",     "configuration": "Debug" },
+    { "name": "linux-release",   "configurePreset": "linux-release",   "configuration": "Release" },
+    { "name": "web-debug",       "configurePreset": "web-debug",       "configuration": "Debug" },
+    { "name": "web-release",     "configurePreset": "web-release",     "configuration": "Release" }
+  ],
+
+  "workflowPresets": [
+    { "name": "windows-debug",   "steps": [ { "type": "configure", "name": "windows-debug" },   { "type": "build", "name": "windows-debug" } ] },
+    { "name": "windows-release", "steps": [ { "type": "configure", "name": "windows-release" }, { "type": "build", "name": "windows-release" } ] },
+    { "name": "linux-debug",     "steps": [ { "type": "configure", "name": "linux-debug" },     { "type": "build", "name": "linux-debug" } ] },
+    { "name": "linux-release",   "steps": [ { "type": "configure", "name": "linux-release" },   { "type": "build", "name": "linux-release" } ] },
+    { "name": "web-debug",       "steps": [ { "type": "configure", "name": "web-debug" },       { "type": "build", "name": "web-debug" } ] },
+    { "name": "web-release",     "steps": [ { "type": "configure", "name": "web-release" },     { "type": "build", "name": "web-release" } ] }
+  ]
+}

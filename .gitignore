@@ -1,0 +1,10 @@
+/build/
+/android/.gradle/
+/android/.idea/
+/android/local.properties
+/android/app/build/
+/android/app/.cxx/
+/.vs/
+/.vscode/
+CMakeUserPresets.json
+compile_commands.json

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# 타겟 하나를 빌드합니다.
+#   ./build.sh <target> [Debug|Release]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/_targets.sh"
+
+TARGET="${1:-}"
+CONFIG="${2:-Debug}"
+cfg="${CONFIG,,}"   # 프리셋 이름은 소문자입니다
+
+usage() {
+    cat <<USAGE
+
+  ./build.sh <target> [Debug|Release]
+
+  linux   : ${YR_TARGETS_LINUX}
+  web     : ${YR_TARGETS_WEB}
+  android : ${YR_TARGETS_ANDROID}
+
+  linux- 접두사는 생략할 수 있습니다. 전부 빌드하려면 build_all.sh 를 쓰십시오.
+
+USAGE
+    exit 1
+}
+
+[[ -z "$TARGET" || "$TARGET" == -h || "$TARGET" == --help ]] && usage
+[[ "$TARGET" == linux-* || "$TARGET" == web-* || "$TARGET" == android-* ]] || TARGET="linux-$TARGET"
+[[ " $YR_TARGETS_ALL " == *" $TARGET "* ]] || { echo "[build] 알 수 없는 타겟입니다: $TARGET"; usage; }
+
+case "$TARGET" in
+linux-*)
+    backend="${TARGET#linux-}"
+    [[ -f "$ROOT/build/linux-$cfg/CMakeCache.txt" ]] || cmake --preset "linux-$cfg"
+    cmake --build "$ROOT/build/linux-$cfg" --config "$CONFIG" --target "yerm_${backend}"
+    echo "[build] OK  $ROOT/build/linux-$cfg/bin/$CONFIG/yerm_${backend}"
+    ;;
+web-*)
+    backend="${TARGET#web-}"
+    if [[ -z "${EMSDK:-}" ]]; then
+        echo "[build] EMSDK가 설정되지 않았습니다. emsdk_env.sh를 먼저 source 하십시오."; exit 1
+    fi
+    [[ -f "$ROOT/build/web-$cfg/CMakeCache.txt" ]] || cmake --preset "web-$cfg"
+    cmake --build "$ROOT/build/web-$cfg" --config "$CONFIG" --target "yerm_${backend}"
+    echo "[build] OK  $ROOT/build/web-$cfg/bin/$CONFIG/yerm_${backend}.html"
+    ;;
+android-*)
+    backend="${TARGET#android-}"
+    case "$backend" in
+        vulkan) flavor=Vulkan ;;
+        gles3)  flavor=Gles3 ;;
+    esac
+    ( cd "$ROOT/android" && ./gradlew "assemble${flavor}${CONFIG}" --console=plain )
+    echo "[build] OK  $ROOT/android/app/build/outputs/apk/$backend/${CONFIG,,}"  # gradle은 config를 소문자로 씁니다
+    ;;
+esac
