@@ -8,3 +8,6 @@
 /.vscode/
 CMakeUserPresets.json
 compile_commands.json
+
+# 기존 코드 리뷰 노트. 리포에 커밋하지 않습니다.
+/review/

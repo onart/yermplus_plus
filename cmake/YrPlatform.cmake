@@ -25,10 +25,22 @@ else()
     message(STATUS "[yerm] config    : ${CMAKE_BUILD_TYPE}")
 endif()
 
-if(MSVC AND YERM_MSVC_STATIC_RUNTIME)
-    # CMP0091 NEW 전제. externals(glfw 포함)까지 함께 적용되도록 서브디렉터리 추가 전에 설정합니다.
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE) # glfw 3.3 자체 옵션
+if(MSVC)
+    # CMP0091 NEW 전제. 이 변수는 디렉터리 범위를 타고 내려가므로, externals 를
+    # add_subdirectory 하기 전에 설정해야 glfw 같은 하위 프로젝트까지 함께 적용됩니다.
+    #
+    # glfw 3.3 은 자체적으로 CMAKE_C_FLAGS 의 "/MD" 를 "/MT" 로 치환하는데,
+    # CMP0091 NEW 에서는 CMake 가 애초에 플래그에 /MD 를 넣지 않으므로 그 치환이
+    # 아무 일도 하지 않습니다. 그래서 이 변수로 직접 지정해야 합니다.
+    if(YERM_MSVC_STATIC_RUNTIME)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE) # glfw 자체 옵션도 맞춰 둠
+        message(STATUS "[yerm] msvc crt  : static (/MT, /MTd)")
+    else()
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>")
+        set(USE_MSVC_RUNTIME_LIBRARY_DLL ON CACHE BOOL "" FORCE)
+        message(STATUS "[yerm] msvc crt  : dynamic (/MD, /MDd)")
+    endif()
 endif()
 
 add_library(yr_common INTERFACE)
