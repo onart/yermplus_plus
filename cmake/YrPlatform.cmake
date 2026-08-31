@@ -60,3 +60,7 @@ endif()
 if(NOT YERM_USE_CONSOLE)
     target_compile_definitions(yr_common INTERFACE YR_NO_CONSOLE)
 endif()
+
+if(NOT YERM_LOG)
+    target_compile_definitions(yr_common INTERFACE YR_NO_LOG)
+endif()
