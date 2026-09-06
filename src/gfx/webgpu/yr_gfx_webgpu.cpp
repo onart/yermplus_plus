@@ -1,4 +1,4 @@
-#include "core/yr_gfx.h"
+#include "../../core/yr_gfx.h"
 #include <webgpu/webgpu.h>
 
 namespace yr {

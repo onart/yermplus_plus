@@ -45,10 +45,6 @@ endif()
 
 add_library(yr_common INTERFACE)
 target_compile_features(yr_common INTERFACE cxx_std_17)
-target_include_directories(yr_common INTERFACE
-    ${CMAKE_SOURCE_DIR}/src
-    ${YR_EXTERNALS_DIR}
-)
 target_compile_definitions(yr_common INTERFACE YR_PLATFORM_${YR_PLATFORM_UPPER})
 
 if(MSVC)

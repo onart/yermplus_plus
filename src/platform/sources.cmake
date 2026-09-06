@@ -1,0 +1,39 @@
+# 플랫폼별 구현. 디렉터리로 나누지 않고 접미사로 구분합니다.
+#   _pc      windows, linux
+#   _web     emscripten
+#   _mobile  android
+#
+# 컴파일되지 않는 것들도 타겟에는 넣되 HEADER_FILE_ONLY 로 표시해,
+# IDE 에서는 보이지만 빌드에는 들어가지 않게 합니다.
+
+set(_plat_all
+    ${CMAKE_CURRENT_LIST_DIR}/yr_entry_pc.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_entry_web.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_entry_mobile.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gui_pc.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gui_web.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gui_mobile.cpp
+)
+
+if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
+    set(_plat_suffix pc)
+elseif(YR_PLATFORM STREQUAL "web")
+    set(_plat_suffix web)
+elseif(YR_PLATFORM STREQUAL "android")
+    set(_plat_suffix mobile)
+else()
+    message(FATAL_ERROR "platform: 지원하지 않는 플랫폼입니다: ${YR_PLATFORM}")
+endif()
+
+set(_plat_active
+    ${CMAKE_CURRENT_LIST_DIR}/yr_entry_${_plat_suffix}.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gui_${_plat_suffix}.cpp
+)
+
+foreach(f ${_plat_all})
+    if(NOT f IN_LIST _plat_active)
+        set_source_files_properties(${f} PROPERTIES HEADER_FILE_ONLY ON)
+    endif()
+endforeach()
+
+set(YR_SOURCES ${_plat_all})

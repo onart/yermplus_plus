@@ -12,12 +12,28 @@
 
 #if defined(YR_PLATFORM_WINDOWS)
 #   define YR_PLATFORM_NAME "windows"
+#define WINDOWS_ONLY(x) x
+#define LINUX_ONLY(x)
+#define ANDROID_ONLY(x)
+#define WEB_ONLY(x)
 #elif defined(YR_PLATFORM_LINUX)
 #   define YR_PLATFORM_NAME "linux"
+#define WINDOWS_ONLY(x)
+#define LINUX_ONLY(x) x
+#define ANDROID_ONLY(x)
+#define WEB_ONLY(x)
 #elif defined(YR_PLATFORM_ANDROID)
 #   define YR_PLATFORM_NAME "android"
+#define WINDOWS_ONLY(x)
+#define LINUX_ONLY(x)
+#define ANDROID_ONLY(x) x
+#define WEB_ONLY(x)
 #elif defined(YR_PLATFORM_WEB)
 #   define YR_PLATFORM_NAME "web"
+#define WINDOWS_ONLY(x)
+#define LINUX_ONLY(x)
+#define ANDROID_ONLY(x)
+#define WEB_ONLY(x) x
 #else
 #   error "플랫폼 매크로가 정의되지 않았습니다. yr_common 타겟을 링크했는지 확인하십시오."
 #endif

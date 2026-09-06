@@ -1,4 +1,4 @@
-#include "core/yr_gfx.h"
+#include "../../core/yr_gfx.h"
 #include <GLES3/gl3.h>
 #include <EGL/egl.h>
 

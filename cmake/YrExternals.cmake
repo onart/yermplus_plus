@@ -20,7 +20,7 @@ endif()
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
     add_library(yr_glad STATIC ${YR_EXTERNALS_DIR}/glad/glad.c)
     # glad.c가 <glad/glad.h>를 찾으므로 externals/ 자체가 인클루드 루트가 됩니다.
-    target_include_directories(yr_glad PUBLIC ${YR_EXTERNALS_DIR})
+    target_include_directories(yr_glad PRIVATE ${YR_EXTERNALS_DIR})
     target_link_libraries(yr_glad PUBLIC ${CMAKE_DL_LIBS})
     set_target_properties(yr_glad PROPERTIES FOLDER "externals")
     add_library(yr::glad ALIAS yr_glad)
@@ -30,7 +30,6 @@ endif()
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")
     add_library(yr_vulkan INTERFACE)
-    target_include_directories(yr_vulkan INTERFACE ${YR_EXTERNALS_DIR})
 
     if(YR_PLATFORM STREQUAL "windows")
         set(_vk_lib ${YR_EXTERNALS_DIR}/vulkan/vulkan-1.lib)

@@ -3,19 +3,23 @@
 # 컴파일할 파일은 core/sources.cmake 에 적습니다. 헤더는 자동으로 걷습니다.
 yr_read_sources(_core_sources core)
 yr_glob_headers(_core_headers core)
-set(YR_CORE_SOURCES ${_core_sources} ${_core_headers})
 
-# ------------------------------------------------------------------ 플랫폼별 진입점과 공통 링크
+# 플랫폼 구현. 진입점과 GUI 루프가 함께 들어 있고, 어느 .cpp 를 컴파일할지는
+# platform/sources.cmake 가 고릅니다. 헤더(yr_gui.h)는 하나입니다.
+yr_read_sources(_plat_sources platform)
+yr_glob_headers(_plat_headers platform)
+
+set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers})
+set(YR_ENTRY_SOURCES ${_plat_sources})
+
+# ------------------------------------------------------------------ 플랫폼별 링크
 if(YR_PLATFORM STREQUAL "web")
-    set(YR_ENTRY_SOURCES platform/web/yr_entry_web.cpp)
     set(YR_PLATFORM_LINK "")
 elseif(YR_PLATFORM STREQUAL "android")
-    set(YR_ENTRY_SOURCES platform/android/yr_entry_android.cpp)
     find_package(game-activity REQUIRED CONFIG)
     find_library(YR_ANDROID_LOG log)
     set(YR_PLATFORM_LINK android ${YR_ANDROID_LOG} game-activity::game-activity_static)
 else()
-    set(YR_ENTRY_SOURCES platform/desktop/yr_entry_desktop.cpp)
     set(YR_PLATFORM_LINK glfw)
 endif()
 
