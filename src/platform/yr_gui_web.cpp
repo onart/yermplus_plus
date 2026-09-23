@@ -1,4 +1,8 @@
 #include "yr_gui.h"
+#include "../core/yr_log.h"
+
+#include <emscripten.h>
+#include <emscripten/html5.h>
 
 // Web (emscripten) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
 // 링크 단계가 아니라 여기서 바로 걸립니다.

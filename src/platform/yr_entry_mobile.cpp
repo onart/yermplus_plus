@@ -12,5 +12,5 @@ namespace yr
 // gradle product flavor(vulkan / gles3)가 채웁니다.
 extern "C" void android_main(android_app* app) {
     yr::setAndroidApp(app);
-    yr::appMain(0, nullptr, app);
+    yr::Context::appMain(0, nullptr);
 }
