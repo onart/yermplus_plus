@@ -3,6 +3,7 @@
 #include "yr_gfx.h"
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
+#include "yr_update.h"
 
 #include <map>
 
@@ -16,10 +17,12 @@ namespace yr {
     static int64_t _frame = 1;
     static std::chrono::steady_clock::time_point _frameStartTime = std::chrono::steady_clock::now();
     static std::multimap<uint64_t, std::function<void()>> finalizers;
+    static std::chrono::nanoseconds _frameDeltaTime;
 
     const std::chrono::steady_clock::time_point Context::startTime = std::chrono::steady_clock::now();
     const int64_t& Context::frameSN = _frame;
     const std::chrono::steady_clock::time_point& Context::frameStartTime = _frameStartTime;
+    const std::chrono::nanoseconds& Context::frameDeltaTime = _frameDeltaTime;
 
     std::chrono::steady_clock::duration Context::timeSinceExec(){
         return std::chrono::steady_clock::now() - startTime;
@@ -41,13 +44,17 @@ namespace yr {
         }
         
         // init codes
+        _frameStartTime = std::chrono::steady_clock::now();
         boot();
 
         return 0;
     }
 
     bool Context::tick(){
-        _frameStartTime = std::chrono::steady_clock::now();
+        auto tp = std::chrono::steady_clock::now();
+        auto dt = tp - _frameStartTime;
+        _frameStartTime = tp;
+        _frameDeltaTime = std::chrono::duration_cast<std::chrono::nanoseconds>(dt);
         ++_frame;
 
         if(mainWindowHolder->p->pollEvents()){
@@ -56,10 +63,13 @@ namespace yr {
                 cb();
             }
             finalizers.clear();
+            Updator::finalize();
             delete mainWindowHolder;
             mainWindowHolder = {};
             return true;
         }
+
+        Updator::update(_frameDeltaTime);
 
         return false;
     }

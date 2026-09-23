@@ -13,6 +13,7 @@ namespace yr {
         static std::chrono::steady_clock::duration timeSinceExec();
         static const std::chrono::steady_clock::time_point startTime;
         static const std::chrono::steady_clock::time_point& frameStartTime;
+        static const std::chrono::nanoseconds& frameDeltaTime;
         static const int64_t& frameSN;
     public:
         static void callOnTerminate(std::function<void()> callback, uint64_t priority = 0);
