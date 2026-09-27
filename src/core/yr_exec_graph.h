@@ -47,7 +47,16 @@ namespace yr {
         /// 선행을 먼저, 그다음 자기를 실행합니다. 보통은 프레임 트리거가 싱크에 대해 부릅니다.
         /// frame != 0: 이미 이 frame 에 실행됐으면 아무것도 하지 않습니다.
         /// frame == 0: 중복 검사 없이 매번 실행합니다. 스탬프도 남기지 않습니다.
+        /// 얼린 노드는 자기와 (이 경로의) 선행을 거르고, 잠근 노드는 자기 execute 만 거릅니다.
         void run(uint64_t frame);
+
+        /// 얼리면 run 이 이 노드에서 바로 돌아갑니다. **이 노드와, 이 노드를 거쳐 닿는 선행이
+        /// 걸러집니다.** 같은 선행이 얼지 않은 다른 경로로도 닿으면 그쪽에서는 돕니다.
+        /// 스탬프를 남기지 않으므로, 같은 프레임에 풀고 다시 run 하면 돕니다.
+        void freeze(bool on) noexcept { frozen = on; }
+
+        /// 잠그면 선행은 평소대로 돌리고 **이 노드의 execute 만** 거릅니다. 스탬프는 평소대로 남깁니다.
+        void lock(bool on) noexcept { locked = on; }
 
     protected:
         /// 노드의 일. 선행이 전부 끝난 뒤 불립니다. 기본은 아무것도 하지 않습니다 -
@@ -60,6 +69,8 @@ namespace yr {
         std::map<int, ExecGraph*> preds;
         std::vector<ExecGraph*> succs;   // 연결 하나당 한 칸. 같은 후속이 여러 키로 걸면 여러 칸
         uint64_t stamp = 0;   // 마지막으로 실행한 0 이 아닌 frame. 0 은 기록하지 않으므로 겹치지 않음
+        bool frozen = false;
+        bool locked = false;
     };
 }
 

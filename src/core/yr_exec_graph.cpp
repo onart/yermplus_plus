@@ -61,6 +61,7 @@ namespace yr {
             LOGWITH("ExecGraph: depth limit", MAX_DEPTH, "reached. cycle?");
             return;
         }
+        if(frozen) return;   // 자기와 이 경로의 선행을 거름. 스탬프도 남기지 않음
         if(frame != 0){
             if(stamp == frame) return;
             stamp = frame;
@@ -69,7 +70,7 @@ namespace yr {
         for(auto& [key, pred] : preds){
             pred->run(frame);
         }
-        execute();
+        if(!locked) execute();   // 잠금은 자기 일만 거름
         --depth;
     }
 }
