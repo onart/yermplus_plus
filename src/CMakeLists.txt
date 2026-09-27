@@ -12,6 +12,13 @@ yr_glob_headers(_plat_headers platform)
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
+# 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
+# core·platform 은 실행 파일 타겟에 직접 들어가고 응용단 소스도 거기 섞일 수 있으므로,
+# 타겟이 아니라 **소스 파일 단위**로 붙입니다. 목록이 각 sources.cmake 의 손 목록이라
+# 응용단 소스가 이 표식을 받을 경로가 없습니다. gfx 는 yr_add_backend 가 PRIVATE 로 붙입니다.
+# 소스 속성은 디렉터리 범위라 실행 파일을 만드는 이 디렉터리에서 붙여야 합니다.
+set_property(SOURCE ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS YR_INTERNAL)
+
 # ------------------------------------------------------------------ 플랫폼별 링크
 if(YR_PLATFORM STREQUAL "web")
     set(YR_PLATFORM_LINK "")

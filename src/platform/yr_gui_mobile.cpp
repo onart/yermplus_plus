@@ -1,4 +1,5 @@
 #include "yr_gui.h"
+#include "yr_gui_internal.h"
 #include "../core/yr_log.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 
@@ -191,5 +192,13 @@ namespace yr {
 
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;
+    }
+
+    // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
+    detail::NativeHandle detail::nativeHandle(const Window& w){
+        NativeHandle h{};
+        if(!w.isValid() || !gui.app) return h;
+        h.window = gui.app->window;   // TERM_WINDOW 뒤로는 glue 가 nullptr 로 만듭니다
+        return h;
     }
 }

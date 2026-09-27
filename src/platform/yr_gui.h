@@ -26,8 +26,15 @@ namespace yr {
 
     class pWindow;
 
+    namespace detail {
+        /// 라이브러리 내부가 Window 의 비공개 상태에 닿는 통로. 정의는 내부 헤더에 있어
+        /// 응용단에서는 불완전 타입입니다.
+        struct WindowInternal;
+    }
+
     class Window{
         friend class pWindow;
+        friend struct detail::WindowInternal;
         public:
             static void configure(const GUIConfig& options = {});
             static pWindow create(const WindowCreationOptions& options = {});

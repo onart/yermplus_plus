@@ -1,4 +1,5 @@
 #include "yr_gui.h"
+#include "yr_gui_internal.h"
 #include "../../externals/glfw/include/GLFW/glfw3.h"
 #include "../core/yr_log.h"
 #include <cstdint>
@@ -208,5 +209,33 @@ namespace yr {
             return;
         }
         WV->closed = true;
+    }
+
+    // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
+    // windows 의 HWND(D3D 전용)를 얻으려고 네이티브 헤더를 엽니다. <windows.h> 를 끌고 오므로
+    // 매크로가 위쪽 코드에 닿지 않게 파일 끝에 둡니다. linux 는 GLFW 창 포인터만 넘기면 됩니다.
+}
+
+#if defined(YR_PLATFORM_WINDOWS)
+#   ifndef WIN32_LEAN_AND_MEAN
+#       define WIN32_LEAN_AND_MEAN
+#   endif
+#   ifndef NOMINMAX
+#       define NOMINMAX
+#   endif
+#   define GLFW_EXPOSE_NATIVE_WIN32
+#   include "../../externals/glfw/include/GLFW/glfw3native.h"
+#endif
+
+namespace yr {
+    detail::NativeHandle detail::nativeHandle(const Window& w){
+        NativeHandle h{};
+        auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
+        if(!v || !v->handle) return h;
+        h.glfwWindow = v->handle;
+#if defined(YR_PLATFORM_WINDOWS)
+        h.hwnd = glfwGetWin32Window(v->handle);
+#endif
+        return h;
     }
 }

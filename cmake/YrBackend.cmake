@@ -92,6 +92,9 @@ function(yr_add_backend name)
     add_library(${gfx} STATIC ${_sources} ${_headers})
     target_link_libraries(${gfx} PUBLIC yr_common ${A_LINK})
     target_compile_definitions(${gfx} PUBLIC YR_USE_${A_API})
+    # 엔진 소스 표식. PRIVATE 라 이 라이브러리를 링크하는 실행 파일로는 퍼지지 않습니다.
+    # core·platform 쪽은 src/CMakeLists.txt 가 소스 단위로 붙입니다.
+    target_compile_definitions(${gfx} PRIVATE YR_INTERNAL)
     set_target_properties(${gfx} PROPERTIES FOLDER "gfx")
     source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_sources} ${_headers})
 

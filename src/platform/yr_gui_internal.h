@@ -1,0 +1,49 @@
+#ifndef YR_GUI_INTERNAL_H_
+#define YR_GUI_INTERNAL_H_
+
+// GUI 의 내부 헤더. 그래픽스 백엔드처럼 창의 네이티브 상태가 필요한 엔진 소스만 include 합니다.
+//
+// 응용단은 yr_gui.h 만 봅니다. 여기 있는 것을 공개 헤더에 두면 반환 타입 때문에
+// <Windows.h>, <android/native_window.h> 같은 플랫폼 헤더가 응용단까지 새어 나갑니다.
+// 그래서 네이티브 핸들은 전부 void* / 정수로 들고, 타입 복원은 받는 쪽(백엔드)이 합니다.
+//
+// YR_INTERNAL 은 CMake 가 엔진 소스에만 붙입니다(src/CMakeLists.txt, cmake/YrBackend.cmake).
+#ifndef YR_INTERNAL
+#   error "yr_gui_internal.h 는 엔진 내부 헤더입니다. 응용단에서는 yr_gui.h 만 include 하십시오."
+#endif
+
+#include "yr_gui.h"
+
+namespace yr::detail {
+
+    struct WindowInternal {
+        /// 플랫폼 구현의 창 상태. 무엇이 들어 있는지는 플랫폼 구현만 압니다.
+        static void* value(const Window& w) noexcept { return w.p; }
+    };
+
+    /// 표면 생성에 필요한 네이티브 핸들. 플랫폼마다 필드가 다릅니다.
+    ///
+    /// PC 의 창 관리는 전부 GLFW 입니다. 여기서 꺼내는 것은 그래픽스 표면을 만드는 데 넘길
+    /// 값뿐이고, GLFW 를 우회하는 경로가 아닙니다. Vulkan 은 glfwCreateWindowSurface 로 GLFW 가
+    /// 표면까지 만들어 주므로 X11/Wayland 나 HINSTANCE 를 알 필요가 없습니다.
+    struct NativeHandle {
+#if defined(YR_PLATFORM_WINDOWS) || defined(YR_PLATFORM_LINUX)
+        void* glfwWindow;   // GLFWwindow*. Vulkan 은 glfwCreateWindowSurface, GL 은 컨텍스트
+#   if defined(YR_PLATFORM_WINDOWS)
+        void* hwnd;         // HWND. D3D11/12 스왑체인 전용
+#   endif
+#elif defined(YR_PLATFORM_ANDROID)
+        void* window;       // ANativeWindow*. 표면이 없는 동안(TERM_WINDOW ~ INIT_WINDOW) nullptr
+#elif defined(YR_PLATFORM_WEB)
+        const char* canvas; // 캔버스 CSS 선택자
+#else
+#   error "알 수 없는 플랫폼입니다."
+#endif
+    };
+
+    /// 창의 현재 네이티브 핸들. 유효하지 않은 창이면 전부 0.
+    /// android 는 **표면이 바뀌면 값도 바뀌므로** 표면을 만들 때마다 새로 물어야 합니다.
+    NativeHandle nativeHandle(const Window& w);
+}
+
+#endif // YR_GUI_INTERNAL_H_

@@ -1,4 +1,5 @@
 #include "yr_gui.h"
+#include "yr_gui_internal.h"
 #include "../core/yr_log.h"
 
 #include <emscripten.h>
@@ -230,5 +231,13 @@ namespace yr {
             return true;
         }
         return false;
+    }
+
+    // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
+    detail::NativeHandle detail::nativeHandle(const Window& w){
+        NativeHandle h{};
+        if(!w.isValid()) return h;
+        h.canvas = gui.canvas;
+        return h;
     }
 }
