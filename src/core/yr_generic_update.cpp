@@ -69,13 +69,13 @@ namespace yr {
     }
 
     struct ManagerManager::ReapPass final : Updatee {
-        ReapPass() : Updatee(std::chrono::nanoseconds::zero(), PASS_PRIORITY) {}
+        ReapPass() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_REAP) {}
     private:
         void update(std::chrono::nanoseconds) override { ManagerManager::reapAll(); }
     };
 
     struct ManagerManager::TrimPass final : Updatee {
-        TrimPass() : Updatee(std::chrono::milliseconds(TRIM_PERIOD_MS), PASS_PRIORITY) {}
+        TrimPass() : Updatee(std::chrono::milliseconds(TRIM_PERIOD_MS), PRIORITY_TRIM) {}
     private:
         void update(std::chrono::nanoseconds) override { ManagerManager::trimAll(); }
     };

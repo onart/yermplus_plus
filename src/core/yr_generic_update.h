@@ -5,12 +5,12 @@
 #include "yr_ptrmap.h"
 #include "yr_tmp.h"
 #include "yr_update.h"
+#include "yr_update_priority.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <climits>
 #include <list>
 #include <mutex>
 #include <new>
@@ -557,15 +557,15 @@ namespace yr {
     /// 수거·트림·종료를 Manager 들에 전파합니다.
     ///
     /// 스케줄러에 등록되는 것은 둘입니다(첫 Manager 가 생길 때 만들어짐).
-    /// - 수거 패스: 주기 0, 우선순위 PASS_PRIORITY. **사망이 없어도 매 프레임** 모든 Manager 의
+    /// - 수거 패스: 주기 0, 우선순위 PRIORITY_REAP. **사망이 없어도 매 프레임** 모든 Manager 의
     ///   reap 을 부릅니다 - removeComponent 로 빈 NEVER Manager 가 사라지는 경로가 여기뿐입니다.
     ///   onDestroy 가 엔티티를 더 죽이면 새 사망이 없을 때까지 반복하므로, 연쇄 사망도 **같은
     ///   프레임에 모든 Manager** 가 봅니다.
-    /// - 트림 패스: TRIM_PERIOD_MS 주기. Manager, 타입별 셀 풀, 엔티티 풀, 사망 목록.
+    /// - 트림 패스: TRIM_PERIOD_MS 주기, 우선순위 PRIORITY_TRIM. Manager, 타입별 셀 풀,
+    ///   엔티티 풀, 사망 목록.
     class ManagerManager final {
         friend class ManagedManager;
     public:
-        static constexpr int PASS_PRIORITY = INT_MAX;
         static constexpr uint32_t TRIM_PERIOD_MS = 10'000;
 
         /// 종료 시 한 번. 모든 Manager 를 onDestroy 없이 비우고 두 패스를 내립니다.
