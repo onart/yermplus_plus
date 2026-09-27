@@ -2,6 +2,7 @@
 #define YR_GFX_H_
 
 #include "yr_exec_graph.h"
+#include "../platform/yr_gui.h"
 
 #include <cstddef>
 #include <map>
@@ -34,6 +35,16 @@ namespace yr {
         void setPredecessor(int key, std::nullptr_t);
 
     protected:
+        /// 제출할 때 **기다릴** 동기화 객체들. gfx 선행 연결마다 하나, key 오름차순.
+        /// f(void* sync). 연결마다 linkSync 가 준 값 그대로입니다.
+        template<class F> void forEachWaitSync(F&& f) const {
+            for(auto& kv : gfxPreds) f(kv.second.sync);
+        }
+        /// 제출할 때 **신호 줄** 동기화 객체들. gfx 후속 연결마다 하나. 순서는 정해져 있지 않습니다.
+        template<class F> void forEachSignalSync(F&& f) const {
+            for(auto& o : gfxSuccs) f(o.sync);
+        }
+
         void* data{};   // 백엔드 소유
 
     private:
@@ -41,11 +52,15 @@ namespace yr {
             GfxGraph* pred;
             void* sync;   // linkSync 가 준 것. unlinkSync 에 그대로 돌려줌
         };
+        struct GfxOut {
+            GfxGraph* succ;
+            void* sync;   // 같은 연결의 GfxEdge::sync 와 같은 값
+        };
 
         /// key 에 gfx 연결이 있으면 동기화를 정리하고 목록에서 뺍니다. 실행 순서는 건드리지 않습니다.
         void dropGfxKey(int key);
-        /// 이 노드의 gfx 후속 목록에서 succ 하나를 뺍니다.
-        void eraseGfxSuccessor(GfxGraph* succ);
+        /// 이 노드의 gfx 후속 목록에서 (succ, sync) 연결 하나를 뺍니다.
+        void eraseGfxSuccessor(GfxGraph* succ, void* sync);
 
         // ---- 백엔드가 정의 ----------------------------------------------------------
         void createBackend();                                            // 생성자에서. data 준비
@@ -54,7 +69,28 @@ namespace yr {
         static void unlinkSync(GfxGraph& pred, GfxGraph& succ, void* sync);
 
         std::map<int, GfxEdge> gfxPreds;   // ExecGraph 의 선행 중 GfxGraph 인 것만, 같은 key
-        std::vector<GfxGraph*> gfxSuccs;   // 연결 하나당 한 칸
+        std::vector<GfxOut> gfxSuccs;      // 연결 하나당 한 칸
+    };
+
+    /// 창에 표시하는 싱크 노드. 구 FinalScene 자리입니다.
+    ///
+    /// 살아 있는 동안 프레임 트리거(PRIORITY_RENDER 의 Updatee)에 싱크로 등록되어, 매 프레임
+    /// run(0) 으로 당겨집니다. 0 이므로 중복 검사가 없습니다.
+    ///
+    /// **지금은 껍데기입니다.** 창 대상 패스 객체가 생기면 execute 가 그 패스로 기록·제출·present
+    /// 하고, 백엔드 차이는 패스 객체 안에 있게 됩니다.
+    class PresentGraph : public GfxGraph {
+    public:
+        explicit PresentGraph(Window& window);
+        ~PresentGraph() override;
+
+        Window& getWindow() const noexcept { return *window; }
+
+    protected:
+        void execute() override;
+
+    private:
+        Window* window;
     };
 }
 
