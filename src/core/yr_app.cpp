@@ -4,6 +4,7 @@
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
 #include "yr_update.h"
+#include "yr_generic_update.h"
 
 #include <map>
 
@@ -63,6 +64,7 @@ namespace yr {
                 cb();
             }
             finalizers.clear();
+            ManagerManager::finalize();   // Updatee(Ticker, 수거·트림 패스)를 내리므로 Updator 보다 먼저
             Updator::finalize();
             delete mainWindowHolder;
             mainWindowHolder = {};
