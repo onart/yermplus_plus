@@ -1,0 +1,75 @@
+#include "yr_exec_graph.h"
+#include "yr_log.h"
+
+#include <algorithm>
+
+namespace yr {
+
+    namespace {
+        // 현재 run 재귀 깊이. 0 이 아니면 어떤 execute 안에 있는 것입니다.
+        uint32_t depth = 0;
+
+        inline void checkNotRunning([[maybe_unused]] const char* what){
+#ifndef NDEBUG
+            if(depth) LOGWITH("ExecGraph: structure changed during run:", what);
+#endif
+        }
+    }
+
+    ExecGraph::~ExecGraph(){
+        checkNotRunning("destructor");
+        for(auto& [key, pred] : preds){
+            pred->unlinkSuccessor(this);
+        }
+        // 후속은 이 노드를 여러 키에 걸었을 수 있습니다. 전부 지웁니다.
+        // 같은 후속이 succs 에 여러 칸 있을 수 있으나 두 번째부터는 지울 것이 없습니다.
+        for(ExecGraph* succ : succs){
+            for(auto it = succ->preds.begin(); it != succ->preds.end();){
+                if(it->second == this) it = succ->preds.erase(it);
+                else ++it;
+            }
+        }
+    }
+
+    void ExecGraph::unlinkSuccessor(ExecGraph* succ){
+        auto it = std::find(succs.begin(), succs.end(), succ);
+        if(it != succs.end()){
+            *it = succs.back();
+            succs.pop_back();
+        }
+    }
+
+    void ExecGraph::setPredecessor(int key, ExecGraph* pred){
+        checkNotRunning("setPredecessor");
+        auto it = preds.find(key);
+        if(it != preds.end()){
+            if(it->second == pred) return;
+            it->second->unlinkSuccessor(this);
+            if(pred) it->second = pred;
+            else preds.erase(it);
+        }
+        else{
+            if(!pred) return;
+            preds.emplace(key, pred);
+        }
+        if(pred) pred->succs.push_back(this);
+    }
+
+    void ExecGraph::run(uint64_t frame){
+        // 순환(특히 frame 0 은 스탬프가 끊어 주지 않음)과 과도한 깊이를 여기서 끊습니다.
+        if(depth >= MAX_DEPTH){
+            LOGWITH("ExecGraph: depth limit", MAX_DEPTH, "reached. cycle?");
+            return;
+        }
+        if(frame != 0){
+            if(stamp == frame) return;
+            stamp = frame;
+        }
+        ++depth;
+        for(auto& [key, pred] : preds){
+            pred->run(frame);
+        }
+        execute();
+        --depth;
+    }
+}
