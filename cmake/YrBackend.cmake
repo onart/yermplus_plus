@@ -123,6 +123,13 @@ function(yr_add_backend name)
         set_target_properties(${app} PROPERTIES SUFFIX ".html")
     endif()
 
+    # GameActivity 의 JNI 진입점은 정적 라이브러리 안에 있고 우리 코드가 참조하지 않으므로,
+    # 강제로 끌어오지 않으면 링커가 버립니다. 그러면 Java 의 onCreate 가
+    # UnsatisfiedLinkError(initializeNativeCode) 로 죽습니다. GameActivity 문서의 방법입니다.
+    if(YR_PLATFORM STREQUAL "android")
+        target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
+    endif()
+
     # Visual Studio에서 처음 등록된 백엔드를 시작 프로젝트로 잡습니다.
     if(MSVC AND NOT YR_BACKENDS)
         set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${app})
