@@ -238,6 +238,7 @@ namespace yr {
         NativeHandle h{};
         if(!w.isValid()) return h;
         h.canvas = gui.canvas;
+        h.surfaceGeneration = 1;   // 캔버스는 창이 사는 동안 그대로입니다
         return h;
     }
 }

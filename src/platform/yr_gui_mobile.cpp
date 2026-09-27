@@ -15,9 +15,14 @@ namespace yr {
         android_app* app{};
         int width, height;
         bool active = false; // =true
-        bool minimized = false; // =sleeping
+        bool minimized = false; // =sleeping. PAUSE/RESUME 처리(TODO)가 생기기 전까지는 쓰이지 않음
         bool WSItrigger = false; // 이후 graphics 객체를 알고 있는 WSI 객체(내 플래그)로 대체 예정
         bool closed = false;
+        // 표면(ANativeWindow)이 없는 상태. TERM_WINDOW ~ INIT_WINDOW.
+        // 최소화가 아니라 **표면 파괴**입니다. 프로세스와 android_main 은 살아 있고,
+        // 나중에 INIT_WINDOW 로 다른 ANativeWindow 가 옵니다. 종료(APP_CMD_DESTROY)와도 별개.
+        bool surfaceLost = true;
+        uint32_t surfaceGeneration = 0; // 표면이 붙을 때마다 +1 (yr_gui_internal.h 참고)
         GUIConfig config{};
         Window* instance{};
     }gui{};
@@ -87,12 +92,22 @@ namespace yr {
         gui.closed = true;
     }
 
-    static void windowMinimizedCallback(int minimized){
-        if(minimized != gui.minimized){
-            gui.WSItrigger = true;
-            gui.minimized = (bool)minimized;
-        }
-        LOGWITH(minimized);
+    /// 새 표면이 붙음. 이전 표면과 주소가 같을 수 있으므로 세대로 구분합니다.
+    static void surfaceAttachedCallback(ANativeWindow* w){
+        gui.surfaceLost = false;
+        ++gui.surfaceGeneration;
+        gui.WSItrigger = true;
+        windowSizeCallback(ANativeWindow_getWidth(w), ANativeWindow_getHeight(w));
+        LOGWITH("surface attached, generation", gui.surfaceGeneration);
+    }
+
+    /// 표면이 사라짐. 그래픽스 쪽 정리는 여기서 하지 않습니다 - 지연 정리가 정상 경로입니다.
+    /// 동기 정리(vkDeviceWaitIdle 등)는 이 콜백을 부르는 Java 메인 스레드를 잡아 ANR 위험이
+    /// 있고, 표면 객체는 참조가 잡혀 있어 살아 있으며 이후 present 가 실패로 알려 줍니다.
+    static void surfaceLostCallback(){
+        gui.surfaceLost = true;
+        gui.WSItrigger = true;
+        LOGWITH("surface lost, generation", gui.surfaceGeneration);
     }
 
     static void windowFocusCallback(int focused){
@@ -103,15 +118,11 @@ namespace yr {
     static void onAppCmd(android_app* p, int32_t cmd){
         switch(cmd){
             case APP_CMD_INIT_WINDOW:
-                if(p->window){
-                    windowSizeCallback(ANativeWindow_getWidth(p->window),
-                                          ANativeWindow_getHeight(p->window));
-                    windowMinimizedCallback(0);
-                }
+                if(p->window) surfaceAttachedCallback(p->window);
                 break;
             case APP_CMD_TERM_WINDOW:
-                // 표면이 사라진 상태. PC 의 최소화와 같은 자리로 둡니다.
-                windowMinimizedCallback(1);
+                // 이 콜백 안에서는 p->window 가 아직 살아 있고, 반환하면 glue 가 nullptr 로 만듭니다.
+                surfaceLostCallback();
                 break;
             case APP_CMD_WINDOW_RESIZED:
             case APP_CMD_CONFIG_CHANGED:
@@ -144,13 +155,13 @@ namespace yr {
         android_app_set_motion_event_filter(gui.app, nullptr); // 터치 외 입력 받음
 
         if(gui.app->window){
-            gui.width = ANativeWindow_getWidth(gui.app->window);
-            gui.height = ANativeWindow_getHeight(gui.app->window);
+            // 창보다 표면이 먼저 와 있던 경우. INIT_WINDOW 는 이미 지나갔으므로 여기서 붙입니다.
+            surfaceAttachedCallback(gui.app->window);
         }
         else{
             gui.width = 0;
             gui.height = 0;
-            gui.minimized = true;
+            gui.surfaceLost = true;
         }
 
         gui.instance = new Window;
@@ -198,7 +209,9 @@ namespace yr {
     detail::NativeHandle detail::nativeHandle(const Window& w){
         NativeHandle h{};
         if(!w.isValid() || !gui.app) return h;
-        h.window = gui.app->window;   // TERM_WINDOW 뒤로는 glue 가 nullptr 로 만듭니다
+        // TERM_WINDOW 뒤로는 glue 가 app->window 를 nullptr 로 만들지만, 명시적 상태를 따릅니다.
+        h.window = gui.surfaceLost ? nullptr : gui.app->window;
+        h.surfaceGeneration = gui.surfaceGeneration;
         return h;
     }
 }

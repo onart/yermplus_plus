@@ -233,6 +233,7 @@ namespace yr {
         auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
         if(!v || !v->handle) return h;
         h.glfwWindow = v->handle;
+        h.surfaceGeneration = 1;   // PC 는 창이 사는 동안 표면이 바뀌지 않습니다
 #if defined(YR_PLATFORM_WINDOWS)
         h.hwnd = glfwGetWin32Window(v->handle);
 #endif

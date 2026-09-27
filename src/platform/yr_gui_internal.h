@@ -14,6 +14,8 @@
 
 #include "yr_gui.h"
 
+#include <cstdint>
+
 namespace yr::detail {
 
     struct WindowInternal {
@@ -39,6 +41,12 @@ namespace yr::detail {
 #else
 #   error "알 수 없는 플랫폼입니다."
 #endif
+        /// 표면이 붙을 때마다 1 씩 오르는 번호. 0 이면 표면이 붙은 적이 없거나 창이 무효.
+        /// gfx 는 자기가 표면을 만든 세대와 비교해 **다르면 다시 만듭니다.** 핸들 비교로는
+        /// 부족합니다 - android 는 TERM_WINDOW 와 INIT_WINDOW 가 한 번의 poll 안에 연달아 올 수
+        /// 있고, 새 ANativeWindow 가 옛 주소와 같을 수도 있습니다.
+        /// PC·web 은 창이 사는 동안 표면이 바뀌지 않으므로 1 로 고정입니다.
+        uint32_t surfaceGeneration;
     };
 
     /// 창의 현재 네이티브 핸들. 유효하지 않은 창이면 전부 0.
