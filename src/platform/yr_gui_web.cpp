@@ -24,6 +24,9 @@ namespace yr {
         bool closed = false;
         GUIConfig config{};
         detail::WindowGfx gfx{};
+#if defined(YR_USE_WEBGL)
+        EMSCRIPTEN_WEBGL_CONTEXT_HANDLE glContext{}; // 캔버스의 WebGL2 컨텍스트. 창과 함께 만들고 지웁니다
+#endif
         Window* instance{};
     }gui{};
 
@@ -55,6 +58,9 @@ namespace yr {
         }
 
         unregisterCallbacks();
+#if defined(YR_USE_WEBGL)
+        if(gui.glContext) emscripten_webgl_destroy_context(gui.glContext);
+#endif
         Window* inst = gui.instance;
         gui.instance = nullptr;
         delete inst;
@@ -198,6 +204,33 @@ namespace yr {
         emscripten_set_beforeunload_callback(nullptr, nullptr);
     }
 
+#if defined(YR_USE_WEBGL)
+    static bool createGLContext(){
+        EmscriptenWebGLContextAttributes attr;
+        emscripten_webgl_init_context_attributes(&attr);
+        attr.majorVersion = 2;
+        attr.minorVersion = 0;
+        attr.alpha = EM_FALSE;                 // 페이지와 합성하지 않는 불투명 캔버스
+        attr.depth = EM_TRUE;
+        attr.stencil = EM_TRUE;
+        attr.antialias = EM_FALSE;             // 다중 표본은 필요해지면 명시적으로
+        attr.preserveDrawingBuffer = EM_FALSE;
+        attr.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
+        gui.glContext = emscripten_webgl_create_context(gui.canvas, &attr);
+        if(gui.glContext <= 0){
+            LOGWITH("Failed to create WebGL2 context:", (int)gui.glContext);
+            gui.glContext = 0;
+            return false;
+        }
+        return true;
+    }
+
+    void Window::setMainThread(){
+        if(!isValid()) return;
+        if(emscripten_webgl_get_current_context() != gui.glContext) emscripten_webgl_make_context_current(gui.glContext);
+    }
+#endif
+
     pWindow::pWindow(void* p){
         handle.p = p;
     }
@@ -213,6 +246,16 @@ namespace yr {
 
         // 창 크기 = 프레임버퍼 크기. 요청한 크기로 캔버스를 맞춥니다.
         windowSizeCallback(options.width, options.height);
+
+#if defined(YR_USE_WEBGL)
+        // GL3 에서 GLFW 가 창과 함께 컨텍스트를 만드는 것과 같은 자리입니다.
+        if(!createGLContext()){
+            auto cfg = gui.config;
+            gui = decltype(gui){};
+            gui.config = cfg;
+            return pWindow(nullptr);
+        }
+#endif
 
         gui.minimized = EM_ASM_INT({ return document.hidden ? 1 : 0; }) != 0;
         gui.active = !gui.minimized;

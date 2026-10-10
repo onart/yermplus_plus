@@ -44,11 +44,14 @@ namespace yr {
         public:
             bool pollEvents();
             void close();
-#if defined(YR_USE_GL3)
+#if defined(YR_USE_GL3) || defined(YR_USE_WEBGL)
         public:
             // GL 계열 전용. 다른 백엔드 빌드에는 선언 자체가 없습니다(설계 03 §3.2).
             /// 이 창의 GL 컨텍스트를 호출 스레드의 현재 컨텍스트로 둡니다.
             void setMainThread();
+#endif
+#if defined(YR_USE_GL3)
+            // WebGL 은 스왑 간격을 바꿀 수 없고 present 가 암묵(rAF 끝)이라 아래 둘이 없습니다.
             /// 현재 컨텍스트의 스왑 간격을 설정합니다. 1 = vsync, 0 = 끔. setMainThread 뒤에 부릅니다.
             void glRefreshInterval(int count);
             /// 0번 프레임버퍼의 내용을 화면에 보여줍니다.
