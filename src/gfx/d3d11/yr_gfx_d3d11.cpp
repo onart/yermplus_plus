@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -166,11 +167,14 @@ namespace yr {
 
     bool Graphics::init() {
         if(ctx) return true;
-        ctx = new D3D11Context;
+        // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
+        // 실패하면 ctx 만 비우고 돌아가고(owner 가 정리), 다 성공하면 owner 가 소유를 놓습니다.
+        auto owner = std::make_unique<D3D11Context>();
+        ctx = owner.get();
 
         if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&ctx->factory)))) {
             LOGWITH("Failed to create DXGI factory");
-            free();
+            ctx = nullptr;
             return false;
         }
 
@@ -184,9 +188,10 @@ namespace yr {
         release(factory5);
 
         if(!createDevice()) {
-            free();
+            ctx = nullptr;
             return false;
         }
+        owner.release();
         return true;
     }
 

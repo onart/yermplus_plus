@@ -7,6 +7,7 @@
 #include "yr_generic_update.h"
 
 #include <map>
+#include <memory>
 
 namespace yr {
     struct MainWindowHolder{
@@ -37,20 +38,17 @@ namespace yr {
         Window::configure(cfg);
 
         WindowCreationOptions options{};
-        mainWindowHolder = new MainWindowHolder(options);
-        if(!mainWindowHolder->p->isValid()) {
-            delete mainWindowHolder;
-            mainWindowHolder = {};
+        // 실패 분기에서는 holder 가 창을 정리합니다. 다 성공하면 소유를 넘깁니다.
+        auto holder = std::make_unique<MainWindowHolder>(options);
+        if(!holder->p->isValid()) {
             return 1;
         }
-        if(!Graphics::init()) {
+        if(!Graphics::init()) {   // 실패하면 아무것도 남기지 않습니다
             LOGWITH("Failed to initialize graphics device:", backendName());
-            Graphics::free();
-            delete mainWindowHolder;
-            mainWindowHolder = {};
             return 1;
         }
-        
+        mainWindowHolder = holder.release();
+
         // init codes
         _frameStartTime = std::chrono::steady_clock::now();
         boot();

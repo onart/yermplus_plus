@@ -23,7 +23,7 @@ namespace yr {
         static void waitDeviceIdle();
     private:
         /// 디바이스를 만듭니다. Context 가 메인 창을 만든 직후 부르고, 실패하면 앱을 시작하지 않습니다.
-        /// 이미 만들어져 있으면 true.
+        /// 이미 만들어져 있으면 true. **실패하면 아무것도 남기지 않습니다**(free 를 부를 필요 없음).
         static bool init();
         /// 디바이스 유휴를 기다린 뒤 전부 해제합니다. 두 번 불러도 됩니다.
         /// Context 가 ManagerManager::finalize 뒤, Updator::finalize 와 창 파괴 앞에 부릅니다.
