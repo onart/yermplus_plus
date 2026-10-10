@@ -18,5 +18,6 @@ namespace yr {
     void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
 
     // ---- present 노드 (설계 03). 아직 구현 전이라 상태가 LOST 로 남습니다 ---------------------
+    void PresentGraph::createSwapchain() {}
     void PresentGraph::execute() {}
 }

@@ -130,6 +130,11 @@ namespace yr {
         SurfaceStatus status = SurfaceStatus::LOST;   // execute 가 매 프레임 기록
 
     private:
+        /// 생성자에서 부릅니다. 스왑체인을 첫 제출이 아니라 노드 초기화 때 만들어 두는 백엔드 훅.
+        /// 링크된 백엔드의 번역 단위가 정의합니다(필요 없는 백엔드는 빈 구현). 여기서 만들지 못하면
+        /// execute 가 다시 시도합니다.
+        void createSwapchain();
+
         Window* window;
     };
 }

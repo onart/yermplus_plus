@@ -13,9 +13,11 @@
 #define GLFW_INCLUDE_NONE
 #include "../../../externals/glfw/include/GLFW/glfw3.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <iterator>
 #include <thread>
+#include <vector>
 
 namespace yr {
     const char* backendName() noexcept { return "d3d11"; }
@@ -28,22 +30,34 @@ namespace yr {
     }
 
     // ---- 디바이스 (설계 03 U5/U7) ------------------------------------------------------------
+    //
+    // 어댑터는 소프트웨어 어댑터를 빼고 **전용 비디오 메모리가 가장 많은 것**을 고릅니다(같으면 열거 순).
+    //
+    // 일부 휴대용 기기는 외장 GPU 를 살려 둔 채 잠그는 옵션이 있어, 그 어댑터로 디바이스는 만들어지지만
+    // 스왑체인 생성이 DEVICE_REMOVED 로 실패합니다. 그래서 **메인 창의 present 노드가 초기화될 때**
+    // 스왑체인 생성이 그렇게 실패하면 그 어댑터를 후보에서 빼고 디바이스를 다시 만듭니다(switchAdapter).
     namespace {
         struct D3D11Context {
-            ID3D11Device* device{};
-            ID3D11DeviceContext* context{};
             IDXGIFactory2* factory{};
-            bool tearing = false;   // DXGI_FEATURE_PRESENT_ALLOW_TEARING. vsync 끔에 씁니다(설계 03 §2.4)
+            ID3D11Device* device{};          // switchAdapter 가 후보를 다 쓰면 nullptr
+            ID3D11DeviceContext* context{};
+            LUID adapter{};                  // 지금 디바이스의 어댑터
+            std::vector<LUID> excluded;      // 스왑체인을 만들 수 없었던 어댑터
+            uint32_t generation = 0;         // 디바이스를 만들 때마다 +1. 옛 디바이스의 스왑체인을 가려냄
+            bool tearing = false;            // DXGI_FEATURE_PRESENT_ALLOW_TEARING. vsync 끔에 씁니다(설계 03 §2.4)
 #ifndef NDEBUG
-            ID3D11InfoQueue* infoQueue{};   // 디버그 레이어가 있을 때만
+            ID3D11InfoQueue* infoQueue{};    // 디버그 레이어가 있을 때만
 #endif
-            ~D3D11Context() {
+            void releaseDevice() {
 #ifndef NDEBUG
                 release(infoQueue);
 #endif
-                release(factory);
                 release(context);
                 release(device);
+            }
+            ~D3D11Context() {
+                releaseDevice();
+                release(factory);
             }
         };
         D3D11Context* ctx{};
@@ -67,22 +81,86 @@ namespace yr {
 #endif
         }
 
-        HRESULT createDevice(UINT flags) {
+        bool sameLuid(const LUID& a, const LUID& b) {
+            return a.LowPart == b.LowPart && a.HighPart == b.HighPart;
+        }
+
+        bool isExcluded(const LUID& luid) {
+            for(const LUID& e : ctx->excluded) if(sameLuid(e, luid)) return true;
+            return false;
+        }
+
+        /// 남은 후보 중 전용 비디오 메모리가 가장 많은 하드웨어 어댑터. 없으면 nullptr. 호출자가 Release 합니다.
+        IDXGIAdapter1* pickAdapter() {
+            IDXGIAdapter1* best{};
+            SIZE_T bestMemory = 0;
+            IDXGIAdapter1* a{};
+            for(UINT i = 0; ctx->factory->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
+                DXGI_ADAPTER_DESC1 desc{};
+                const bool usable = SUCCEEDED(a->GetDesc1(&desc))
+                    && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+                    && !isExcluded(desc.AdapterLuid);
+                if(usable && (!best || desc.DedicatedVideoMemory > bestMemory)) {
+                    release(best);
+                    best = a;
+                    bestMemory = desc.DedicatedVideoMemory;
+                    a = nullptr;
+                }
+                release(a);
+            }
+            return best;
+        }
+
+        HRESULT createDeviceOn(IDXGIAdapter1* adapter, UINT flags) {
             const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-            return D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+            // 어댑터를 직접 줄 때는 드라이버 타입이 UNKNOWN 이어야 합니다(HARDWARE 면 E_INVALIDARG).
+            return D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags,
                 levels, static_cast<UINT>(std::size(levels)), D3D11_SDK_VERSION,
                 &ctx->device, nullptr, &ctx->context);
         }
 
-        /// 디바이스를 만든 어댑터. 호출자가 Release 합니다.
-        IDXGIAdapter* deviceAdapter() {
-            IDXGIDevice* dxgiDevice{};
-            IDXGIAdapter* adapter{};
-            if(SUCCEEDED(ctx->device->QueryInterface(IID_PPV_ARGS(&dxgiDevice)))) {
-                dxgiDevice->GetAdapter(&adapter);
+        /// 남은 후보로 디바이스를 만듭니다. 만들 수 없는 어댑터는 후보에서 빼고 다음으로 넘어갑니다.
+        bool createDevice() {
+            for(;;) {
+                IDXGIAdapter1* adapter = pickAdapter();
+                if(!adapter) {
+                    LOGWITH("No usable hardware adapter for D3D11");
+                    return false;
+                }
+                DXGI_ADAPTER_DESC1 desc{};
+                adapter->GetDesc1(&desc);
+                const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+#ifndef NDEBUG
+                // 디버그 레이어(그래픽 도구 선택적 기능)가 없는 PC 에서는 실패하므로 없이 다시 시도합니다.
+                HRESULT hr = createDeviceOn(adapter, flags | D3D11_CREATE_DEVICE_DEBUG);
+                if(FAILED(hr)) hr = createDeviceOn(adapter, flags);
+#else
+                HRESULT hr = createDeviceOn(adapter, flags);
+#endif
+                release(adapter);
+                const std::string name = std::filesystem::path(desc.Description).u8string();
+                if(FAILED(hr)) {
+                    LOGWITH("D3D11CreateDevice failed on", name, static_cast<long>(hr));
+                    ctx->excluded.push_back(desc.AdapterLuid);
+                    continue;
+                }
+                ctx->adapter = desc.AdapterLuid;
+                ++ctx->generation;
+#ifndef NDEBUG
+                ctx->device->QueryInterface(IID_PPV_ARGS(&ctx->infoQueue));   // 디버그 레이어가 없으면 실패하고 비어 있음
+#endif
+                LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing);
+                return true;
             }
-            release(dxgiDevice);
-            return adapter;
+        }
+
+        /// 지금 어댑터를 후보에서 빼고 다음 어댑터로 디바이스를 다시 만듭니다.
+        bool switchAdapter() {
+            ctx->excluded.push_back(ctx->adapter);
+            if(ctx->context) ctx->context->ClearState();
+            drainDebugMessages();
+            ctx->releaseDevice();
+            return createDevice();
         }
     }
 
@@ -90,28 +168,8 @@ namespace yr {
         if(ctx) return true;
         ctx = new D3D11Context;
 
-        UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-#ifndef NDEBUG
-        // 디버그 레이어(그래픽 도구 선택적 기능)가 없는 PC 에서는 실패하므로 없이 다시 시도합니다.
-        HRESULT hr = createDevice(flags | D3D11_CREATE_DEVICE_DEBUG);
-        if(FAILED(hr)) {
-            LOGWITH("D3D11 debug layer unavailable, continuing without it");
-            hr = createDevice(flags);
-        }
-#else
-        HRESULT hr = createDevice(flags);
-#endif
-        if(FAILED(hr)) {
-            LOGWITH("D3D11CreateDevice failed:", static_cast<long>(hr));
-            free();
-            return false;
-        }
-
-        // 스왑체인은 디바이스를 만든 어댑터의 팩토리로 만들어야 합니다.
-        IDXGIAdapter* adapter = deviceAdapter();
-        if(!adapter || FAILED(adapter->GetParent(IID_PPV_ARGS(&ctx->factory)))) {
-            LOGWITH("Failed to get DXGI factory");
-            release(adapter);
+        if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&ctx->factory)))) {
+            LOGWITH("Failed to create DXGI factory");
             free();
             return false;
         }
@@ -125,13 +183,10 @@ namespace yr {
         }
         release(factory5);
 
-#ifndef NDEBUG
-        ctx->device->QueryInterface(IID_PPV_ARGS(&ctx->infoQueue));   // 디버그 레이어가 없으면 실패하고 비어 있음
-#endif
-        DXGI_ADAPTER_DESC desc{};
-        adapter->GetDesc(&desc);
-        release(adapter);
-        LOGWITH("D3D11", std::filesystem::path(desc.Description).u8string(), "tearing", ctx->tearing);
+        if(!createDevice()) {
+            free();
+            return false;
+        }
         return true;
     }
 
@@ -175,7 +230,8 @@ namespace yr {
             ID3D11RenderTargetView* rtv{};
             HWND hwnd{};
             UINT width = 0, height = 0;
-            UINT flags = 0;   // 스왑체인 생성 플래그. ResizeBuffers 에 그대로 넘깁니다
+            UINT flags = 0;            // 스왑체인 생성 플래그. ResizeBuffers 에 그대로 넘깁니다
+            uint32_t generation = 0;   // 만든 디바이스의 세대. 다르면 다시 만듭니다
 
             void reset() {
                 release(rtv);
@@ -195,7 +251,8 @@ namespace yr {
             return SUCCEEDED(hr);
         }
 
-        bool createSwapchain(PresentData& p, HWND hwnd, UINT width, UINT height) {
+        HRESULT buildSwapchain(PresentData& p, HWND hwnd, UINT width, UINT height) {
+            p.reset();
             DXGI_SWAP_CHAIN_DESC1 sd{};
             sd.Width = width;
             sd.Height = height;
@@ -209,19 +266,20 @@ namespace yr {
             HRESULT hr = ctx->factory->CreateSwapChainForHwnd(ctx->device, hwnd, &sd, nullptr, nullptr, &p.swapchain);
             if(FAILED(hr)) {
                 LOGWITH("CreateSwapChainForHwnd failed:", static_cast<long>(hr));
-                return false;
+                return hr;
             }
             ctx->factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);   // 전체화면 전환은 범위 밖
             p.hwnd = hwnd;
             p.width = width;
             p.height = height;
             p.flags = sd.Flags;
+            p.generation = ctx->generation;
             if(!createRTV(p)) {
                 LOGWITH("Failed to create back buffer view");
                 p.reset();
-                return false;
+                return E_FAIL;
             }
-            return true;
+            return S_OK;
         }
 
         bool resize(PresentData& p, UINT width, UINT height) {
@@ -240,6 +298,16 @@ namespace yr {
         bool isDeviceLost(HRESULT hr) {
             return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET;
         }
+
+        /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
+        bool framebufferSize(const detail::NativeHandle& h, UINT& width, UINT& height) {
+            int w = 0, hh = 0;
+            glfwGetFramebufferSize(static_cast<GLFWwindow*>(h.glfwWindow), &w, &hh);
+            if(w <= 0 || hh <= 0) return false;
+            width = static_cast<UINT>(w);
+            height = static_cast<UINT>(hh);
+            return true;
+        }
     }
 
     void GfxGraph::createBackend() {}
@@ -253,6 +321,28 @@ namespace yr {
     // ---- present 노드 (설계 03 U7) -----------------------------------------------------------
     // 스왑체인은 노드가 가집니다. 한 HWND 에 flip 모델 스왑체인은 하나뿐이므로 창 하나에
     // PresentGraph 를 둘 만들면 두 번째는 생성에 실패하고 LOST 로 남습니다.
+
+    // 노드 초기화 때 스왑체인을 만듭니다. 메인 창이고 DEVICE_REMOVED 로 실패하면 어댑터를 바꿔 다시
+    // 시도합니다(위 "디바이스" 주석). 그 밖의 실패나 최소화로 못 만들면 execute 가 다시 시도합니다.
+    void PresentGraph::createSwapchain() {
+        if(!ctx || !ctx->device) return;
+        Window& w = getWindow();
+        const detail::NativeHandle h = detail::nativeHandle(w);
+        UINT width = 0, height = 0;
+        if(!h.hwnd || !framebufferSize(h, width, height)) return;
+
+        auto p = new PresentData;
+        data = p;
+        const bool isMain = detail::WindowInternal::value(w) == detail::WindowInternal::value(Window::getMainWindow());
+        for(;;) {
+            const HRESULT hr = buildSwapchain(*p, static_cast<HWND>(h.hwnd), width, height);
+            if(SUCCEEDED(hr) || !isMain || !isDeviceLost(hr)) break;
+            LOGWITH("Swapchain creation reported device removal. Trying the next adapter");
+            if(!switchAdapter()) break;
+        }
+        drainDebugMessages();
+    }
+
     // 리사이즈는 프레임버퍼 크기(GLFW)를 매 프레임 비교해 잡습니다.
     void PresentGraph::execute() {
         Window& w = getWindow();
@@ -263,21 +353,18 @@ namespace yr {
             status = SurfaceStatus::LOST;
             return;
         }
+        if(!ctx->device) { status = SurfaceStatus::DEVICE_LOST; return; }   // 쓸 어댑터가 남지 않음
 
         const HWND hwnd = static_cast<HWND>(h.hwnd);
-        int fbWidth = 0, fbHeight = 0;
-        glfwGetFramebufferSize(static_cast<GLFWwindow*>(h.glfwWindow), &fbWidth, &fbHeight);
-        if(fbWidth <= 0 || fbHeight <= 0) { status = SurfaceStatus::MINIMIZED; return; }
-        const UINT width = static_cast<UINT>(fbWidth);
-        const UINT height = static_cast<UINT>(fbHeight);
+        UINT width = 0, height = 0;
+        if(!framebufferSize(h, width, height)) { status = SurfaceStatus::MINIMIZED; return; }
 
         if(!p) {
             p = new PresentData;
             data = p;
         }
-        if(!p->swapchain || p->hwnd != hwnd) {
-            p->reset();
-            if(!createSwapchain(*p, hwnd, width, height)) { status = SurfaceStatus::LOST; drainDebugMessages(); return; }
+        if(!p->swapchain || p->hwnd != hwnd || p->generation != ctx->generation) {
+            if(FAILED(buildSwapchain(*p, hwnd, width, height))) { status = SurfaceStatus::LOST; drainDebugMessages(); return; }
         }
         else if(p->width != width || p->height != height) {
             if(!resize(*p, width, height)) { status = SurfaceStatus::LOST; drainDebugMessages(); return; }

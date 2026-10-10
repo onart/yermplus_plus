@@ -134,6 +134,7 @@ namespace yr {
     // =====================================================================
 
     PresentGraph::PresentGraph(Window& w) : window(&w) {
+        createSwapchain();
         FrameTrigger::add(this);
     }
 

@@ -45,6 +45,8 @@ namespace yr {
     void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
 
     // ---- present 노드 (설계 03 U6) -----------------------------------------------------------
+    void PresentGraph::createSwapchain() {}   // 기본 프레임버퍼가 창과 함께 있음
+
     // data 는 이 창에 마지막으로 반영한 스왑 간격을 정수로 듭니다(0 = 아직 반영 안 함, 1 = 끔, 2 = 켬).
     // createBackend 가 nullptr 로 두므로 첫 프레임에 반드시 한 번 반영됩니다.
     void PresentGraph::execute() {
