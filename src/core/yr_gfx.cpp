@@ -141,8 +141,5 @@ namespace yr {
         FrameTrigger::remove(this);
     }
 
-    void PresentGraph::execute(){
-        // 껍데기. 창 대상 패스 객체가 생기면 여기서 기록·제출·present 합니다.
-        // 제출 시 기다릴 것은 forEachWaitSync, 신호 줄 것은 forEachSignalSync 로 얻습니다.
-    }
+    // PresentGraph::execute 는 링크된 백엔드의 번역 단위가 정의합니다(창 대상 패스 객체가 생기면 그쪽으로).
 }

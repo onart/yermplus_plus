@@ -212,6 +212,22 @@ namespace yr {
         WV->closed = true;
     }
 
+#if defined(YR_USE_GL3)
+    void Window::setMainThread(){
+        if(!p) return;
+        if(glfwGetCurrentContext() != WV->handle) glfwMakeContextCurrent(WV->handle);
+    }
+
+    void Window::glRefreshInterval(int count){
+        glfwSwapInterval(count);
+    }
+
+    void Window::glPresent(){
+        if(!p) return;
+        glfwSwapBuffers(WV->handle);
+    }
+#endif
+
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
     // windows 의 HWND(D3D 전용)를 얻으려고 네이티브 헤더를 엽니다. <windows.h> 를 끌고 오므로
     // 매크로가 위쪽 코드에 닿지 않게 파일 끝에 둡니다. linux 는 GLFW 창 포인터만 넘기면 됩니다.

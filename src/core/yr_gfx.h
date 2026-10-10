@@ -110,8 +110,9 @@ namespace yr {
     /// 살아 있는 동안 프레임 트리거(PRIORITY_RENDER 의 Updatee)에 싱크로 등록되어, 매 프레임
     /// run(0) 으로 당겨집니다. 0 이므로 중복 검사가 없습니다.
     ///
-    /// **지금은 껍데기입니다.** 창 대상 패스 객체가 생기면 execute 가 그 패스로 기록·제출·present
-    /// 하고, 백엔드 차이는 패스 객체 안에 있게 됩니다.
+    /// execute 는 링크된 백엔드의 번역 단위가 정의합니다. 지금은 clear(고정색) 와 present 뿐이고,
+    /// 창 대상 패스 객체가 생기면 그 패스로 기록·제출·present 하며 백엔드 차이는 패스 객체 안으로 갑니다.
+    /// 아직 구현하지 않은 백엔드는 빈 execute 라 상태가 LOST 로 남습니다.
     class PresentGraph : public GfxGraph {
     public:
         explicit PresentGraph(Window& window);
