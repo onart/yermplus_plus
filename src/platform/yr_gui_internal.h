@@ -52,6 +52,15 @@ namespace yr::detail {
     /// 창의 현재 네이티브 핸들. 유효하지 않은 창이면 전부 0.
     /// android 는 **표면이 바뀌면 값도 바뀌므로** 표면을 만들 때마다 새로 물어야 합니다.
     NativeHandle nativeHandle(const Window& w);
+
+    /// 창별 그래픽스 설정. 창과 수명이 같도록 플랫폼의 창 상태 안에 둡니다
+    /// (Window 에는 멤버를 더할 수 없음). 플랫폼 구현은 들고만 있고 읽지 않습니다.
+    struct WindowGfx {
+        bool vsync = true;   // setVSync 가 기록, present 노드가 읽어 반영. 실제 적용 상태는 백엔드가 따로 듦
+    };
+
+    /// 창의 그래픽스 설정 칸. 유효하지 않은 창이면 nullptr.
+    WindowGfx* windowGfx(const Window& w);
 }
 
 #endif // YR_GUI_INTERNAL_H_

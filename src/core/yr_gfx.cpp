@@ -1,10 +1,19 @@
 #include "yr_gfx.h"
 #include "yr_update.h"
+#include "../platform/yr_gui_internal.h"
 #include "yr_update_priority.h"
 
 #include <algorithm>
 
 namespace yr {
+
+    // =====================================================================
+    // vsync (창별 설정 - 값은 창 상태 안의 WindowGfx 에)
+    // =====================================================================
+
+    void setVSync(const Window& window, bool on){
+        if(auto g = detail::windowGfx(window)) g->vsync = on;
+    }
 
     // =====================================================================
     // GfxGraph

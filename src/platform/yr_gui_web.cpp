@@ -23,6 +23,7 @@ namespace yr {
         bool WSItrigger = false; // 이후 graphics 객체를 알고 있는 WSI 객체(내 플래그)로 대체 예정
         bool closed = false;
         GUIConfig config{};
+        detail::WindowGfx gfx{};
         Window* instance{};
     }gui{};
 
@@ -240,5 +241,9 @@ namespace yr {
         h.canvas = gui.canvas;
         h.surfaceGeneration = 1;   // 캔버스는 창이 사는 동안 그대로입니다
         return h;
+    }
+
+    detail::WindowGfx* detail::windowGfx(const Window& w){
+        return w.isValid() ? &gui.gfx : nullptr;
     }
 }

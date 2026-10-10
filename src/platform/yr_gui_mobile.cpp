@@ -24,6 +24,7 @@ namespace yr {
         bool surfaceLost = true;
         uint32_t surfaceGeneration = 0; // 표면이 붙을 때마다 +1 (yr_gui_internal.h 참고)
         GUIConfig config{};
+        detail::WindowGfx gfx{};
         Window* instance{};
     }gui{};
 
@@ -213,5 +214,9 @@ namespace yr {
         h.window = gui.surfaceLost ? nullptr : gui.app->window;
         h.surfaceGeneration = gui.surfaceGeneration;
         return h;
+    }
+
+    detail::WindowGfx* detail::windowGfx(const Window& w){
+        return w.isValid() ? &gui.gfx : nullptr;
     }
 }

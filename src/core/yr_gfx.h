@@ -12,6 +12,21 @@ namespace yr {
     /// 링크된 그래픽스 백엔드의 이름. src/gfx/<backend>/ 의 번역 단위가 정확히 하나 정의합니다.
     const char* backendName() noexcept;
 
+    /// 창의 vsync 를 켜거나 끕니다. 기본은 켜짐. **값만 기록**하고, 그 창의 present 노드가
+    /// 자기 차례에 반영합니다(Vulkan 은 다음 스왑체인 재생성, D3D 는 다음 present 등).
+    /// 끌 수 없는 환경(웹 등)이면 백엔드가 무시합니다. 유효하지 않은 창이면 무시합니다.
+    void setVSync(const Window& window, bool on);
+
+    /// present 노드의 마지막 프레임 결과. PresentGraph::surfaceStatus 로 묻습니다.
+    enum class SurfaceStatus {
+        READY,        // 정상 표시
+        SUBOPTIMAL,   // 표시는 됐고 다음 기회에 재생성 예정
+        RECREATED,    // 이번 프레임에 스왑체인을 다시 만들었고 표시는 건너뜀
+        MINIMIZED,    // 크기 0. 표시 건너뜀
+        LOST,         // 표면 없음(android TERM_WINDOW, 웹 컨텍스트 소실, WebGPU 준비 전 등). 표시 건너뜀
+        DEVICE_LOST,  // 디바이스 소실. 감지만 하고 복구는 보류
+    };
+
     /// 그래픽스 작업 노드. ExecGraph 의 실행 순서에 더해, **GfxGraph 끼리의 선행 연결마다
     /// 백엔드 동기화 객체**(Vulkan 세마포어 등)를 주고받습니다. 그런 게 필요 없는 백엔드는 빈 구현입니다.
     ///
@@ -86,8 +101,14 @@ namespace yr {
 
         Window& getWindow() const noexcept { return *window; }
 
+        /// 마지막 프레임의 표면 상태. 아직 한 번도 표시하지 않았으면 LOST.
+        /// OUT_OF_DATE·SUBOPTIMAL 같은 재생성은 노드가 스스로 하므로, 알고 싶을 때만 묻습니다.
+        SurfaceStatus surfaceStatus() const noexcept { return status; }
+
     protected:
         void execute() override;
+
+        SurfaceStatus status = SurfaceStatus::LOST;   // execute 가 매 프레임 기록
 
     private:
         Window* window;

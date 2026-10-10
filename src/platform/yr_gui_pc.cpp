@@ -23,6 +23,7 @@ namespace yr {
         bool minimized = false;
         bool WSItrigger = false; // 이후 graphics 객체를 알고 있는 WSI 객체(내 플래그)로 대체 예정
         bool closed = false;
+        detail::WindowGfx gfx{};
         inline static std::atomic_uint32_t GLFWinstances = 0;
         inline static std::thread* pollThread{};
         inline static GUIConfig config{};
@@ -238,5 +239,10 @@ namespace yr {
         h.hwnd = glfwGetWin32Window(v->handle);
 #endif
         return h;
+    }
+
+    detail::WindowGfx* detail::windowGfx(const Window& w){
+        auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
+        return v ? &v->gfx : nullptr;
     }
 }
