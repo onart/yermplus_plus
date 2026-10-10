@@ -15,6 +15,9 @@
 #   define GLFW_INCLUDE_NONE
 #   include "../../../externals/glfw/include/GLFW/glfw3.h"
 #endif
+#if defined(YR_PLATFORM_ANDROID)
+#   include <android/native_window.h>
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -342,16 +345,79 @@ namespace yr {
     // ---- GfxGraph 백엔드 훅 (설계 03 U4). 아직 동기화 객체가 없어 비어 있습니다 ----------
     // data 는 지금은 PresentGraph 만 씁니다(PresentData). 다른 GfxGraph 는 nullptr 로 둡니다.
     namespace {
+        constexpr uint32_t SLOTS = Graphics::FRAMES_IN_FLIGHT;
+
+        /// 프레임 슬롯. 슬롯의 펜스가 끝나면 그 슬롯의 명령 버퍼와 acquire 세마포어를 다시 씁니다(설계 03 §2.3).
+        struct Slot {
+            VkCommandBuffer cmd{};
+            VkFence fence{};          // 생성 시 신호 상태
+            VkSemaphore acquired{};   // acquire 가 신호, 이 슬롯의 제출이 대기
+        };
+
         struct PresentData {
             VkSurfaceKHR surface{};
             uint32_t surfaceGeneration = 0;   // 표면을 만든 창 표면 세대(NativeHandle). 다르면 다시 만듦
 
-            void destroy() {
+            // ---- 디바이스에 딸린 것. deviceGeneration 이 ctx->generation 과 같을 때만 유효 ----
+            uint32_t deviceGeneration = 0;
+            VkCommandPool pool{};
+            Slot slots[SLOTS]{};
+            uint32_t slot = 0;
+
+            VkSwapchainKHR swapchain{};
+            std::vector<VkImage> images;
+            std::vector<VkSemaphore> rendered;   // 이미지마다 하나. 제출이 신호, present 가 대기.
+                                                 // 그 이미지가 다시 acquire 되면 다시 씀(설계 03 §2.3)
+            uint32_t builtWidth = 0, builtHeight = 0;   // 스왑체인을 만들 때의 프레임버퍼 크기
+            bool canClear = false;   // 스왑체인 이미지에 TRANSFER_DST 를 쓸 수 있음
+            bool outdated = false;   // SUBOPTIMAL 등으로 다음 프레임에 다시 만들 것
+
+            bool deviceObjectsValid() const {
+                return ctx && ctx->device && pool && deviceGeneration == ctx->generation;
+            }
+
+            /// 이미지별 세마포어와 스왑체인을 놓습니다. 디바이스가 쉬고 있어야 합니다.
+            void destroySwapchain() {
+                if(deviceObjectsValid()) {
+                    for(VkSemaphore sm : rendered) vkDestroySemaphore(ctx->device, sm, nullptr);
+                    if(swapchain) vkDestroySwapchainKHR(ctx->device, swapchain, nullptr);
+                }
+                rendered.clear();
+                images.clear();
+                swapchain = VK_NULL_HANDLE;
+            }
+
+            /// 디바이스에 딸린 것을 전부 놓습니다. 디바이스가 이미 바뀌었으면(switchDevice) 옛 디바이스와
+            /// 함께 사라졌으므로 핸들만 비웁니다.
+            void destroyDeviceObjects() {
+                if(deviceObjectsValid()) {
+                    vkDeviceWaitIdle(ctx->device);
+                    destroySwapchain();
+                    for(Slot& sl : slots) {
+                        if(sl.fence) vkDestroyFence(ctx->device, sl.fence, nullptr);
+                        if(sl.acquired) vkDestroySemaphore(ctx->device, sl.acquired, nullptr);
+                    }
+                    vkDestroyCommandPool(ctx->device, pool, nullptr);   // 명령 버퍼도 함께
+                }
+                rendered.clear();
+                images.clear();
+                swapchain = VK_NULL_HANDLE;
+                for(Slot& sl : slots) sl = Slot{};
+                pool = VK_NULL_HANDLE;
+                slot = 0;
+                outdated = false;
+            }
+
+            void destroySurface() {
                 // 인스턴스가 먼저 사라졌으면(Graphics::free 뒤 파괴) 표면도 이미 무효입니다.
                 if(surface && ctx && ctx->instance) vkDestroySurfaceKHR(ctx->instance, surface, nullptr);
                 surface = VK_NULL_HANDLE;
             }
-            ~PresentData() { destroy(); }
+
+            ~PresentData() {
+                destroyDeviceObjects();   // 스왑체인이 표면보다 먼저
+                destroySurface();
+            }
         };
 
         /// 지금 디바이스의 present 큐(= 그래픽스 큐 계열)가 이 표면에 present 할 수 있는가.
@@ -361,9 +427,14 @@ namespace yr {
         }
 
         /// 표면을 (다시) 만듭니다. 이미 지금 창 표면 세대의 것이면 그대로.
+        /// 다시 만들 때는 옛 표면에 묶인 스왑체인부터 놓습니다.
         bool ensureSurface(PresentData& p, const detail::NativeHandle& h) {
             if(p.surface && p.surfaceGeneration == h.surfaceGeneration) return true;
-            p.destroy();
+            if(p.swapchain && p.deviceObjectsValid()) {
+                vkDeviceWaitIdle(ctx->device);
+                p.destroySwapchain();
+            }
+            p.destroySurface();
             const VkResult r = createSurface(h, &p.surface);
             if(r != VK_SUCCESS) {
                 LOGWITH("Failed to create Vulkan surface:", static_cast<int>(r));
@@ -372,6 +443,201 @@ namespace yr {
             }
             p.surfaceGeneration = h.surfaceGeneration;
             return true;
+        }
+
+        /// 명령 풀, 슬롯별 명령 버퍼·펜스·세마포어. 지금 디바이스 것이면 그대로.
+        bool ensureDeviceObjects(PresentData& p) {
+            if(p.deviceObjectsValid()) return true;
+            p.destroyDeviceObjects();   // 옛 디바이스 것이면 핸들만 비움
+
+            VkCommandPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pi.queueFamilyIndex = ctx->graphicsFamily;
+            if(vkCreateCommandPool(ctx->device, &pi, nullptr, &p.pool) != VK_SUCCESS) {
+                p.pool = VK_NULL_HANDLE;
+                return false;
+            }
+            p.deviceGeneration = ctx->generation;
+
+            VkCommandBuffer cmds[SLOTS]{};
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = p.pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = SLOTS;
+            bool ok = vkAllocateCommandBuffers(ctx->device, &ai, cmds) == VK_SUCCESS;
+
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            VkSemaphoreCreateInfo si{};
+            si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            for(uint32_t i = 0; ok && i < SLOTS; ++i) {
+                p.slots[i].cmd = cmds[i];
+                ok = vkCreateFence(ctx->device, &fi, nullptr, &p.slots[i].fence) == VK_SUCCESS
+                    && vkCreateSemaphore(ctx->device, &si, nullptr, &p.slots[i].acquired) == VK_SUCCESS;
+            }
+            if(!ok) {
+                LOGWITH("Failed to create per-frame Vulkan objects");
+                p.destroyDeviceObjects();
+                return false;
+            }
+            return true;
+        }
+
+        VkSurfaceFormatKHR chooseFormat(VkSurfaceKHR surface) {
+            uint32_t n = 0;
+            vkGetPhysicalDeviceSurfaceFormatsKHR(ctx->gpu, surface, &n, nullptr);
+            std::vector<VkSurfaceFormatKHR> v(n);
+            vkGetPhysicalDeviceSurfaceFormatsKHR(ctx->gpu, surface, &n, v.data());
+            if(v.empty() || (v.size() == 1 && v[0].format == VK_FORMAT_UNDEFINED)) {
+                return { VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+            }
+            for(VkFormat want : { VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM }) {
+                for(auto& f : v) {
+                    if(f.format == want && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) return f;
+                }
+            }
+            return v[0];
+        }
+
+        /// 스왑체인을 (다시) 만듭니다. 옛 것이 있으면 oldSwapchain 으로 넘기고 놓습니다.
+        /// 다시 만들 때는 호출자가 디바이스 유휴를 기다린 뒤 부릅니다.
+        /// 표면 크기가 0(최소화)이면 VK_NOT_READY.
+        VkResult buildSwapchain(PresentData& p, uint32_t width, uint32_t height) {
+            VkSurfaceCapabilitiesKHR caps{};
+            VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx->gpu, p.surface, &caps);
+            if(r != VK_SUCCESS) return r;
+
+            VkExtent2D extent = caps.currentExtent;
+            if(extent.width == UINT32_MAX) {   // 표면이 크기를 정하지 않음 - 프레임버퍼 크기로
+                extent.width = width < caps.minImageExtent.width ? caps.minImageExtent.width
+                    : (width > caps.maxImageExtent.width ? caps.maxImageExtent.width : width);
+                extent.height = height < caps.minImageExtent.height ? caps.minImageExtent.height
+                    : (height > caps.maxImageExtent.height ? caps.maxImageExtent.height : height);
+            }
+            if(extent.width == 0 || extent.height == 0) return VK_NOT_READY;
+
+            uint32_t count = caps.minImageCount > 3 ? caps.minImageCount : 3;
+            if(caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
+
+            const VkSurfaceFormatKHR format = chooseFormat(p.surface);
+            const bool canClear = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
+
+            VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            if(!(caps.supportedCompositeAlpha & alpha)) {
+                for(uint32_t b = 1; b; b <<= 1) {
+                    if(caps.supportedCompositeAlpha & b) { alpha = static_cast<VkCompositeAlphaFlagBitsKHR>(b); break; }
+                }
+            }
+
+            VkSwapchainCreateInfoKHR info{};
+            info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+            info.surface = p.surface;
+            info.minImageCount = count;
+            info.imageFormat = format.format;
+            info.imageColorSpace = format.colorSpace;
+            info.imageExtent = extent;
+            info.imageArrayLayers = 1;
+            info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (canClear ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0);
+            info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;   // present 도 그래픽스 계열
+            // 구 코드와 같이 회전은 pretransform 대신 표면 재생성으로 다룹니다.
+            info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
+            info.compositeAlpha = alpha;
+            info.presentMode = VK_PRESENT_MODE_FIFO_KHR;   // vsync 선택은 U10
+            info.clipped = VK_TRUE;
+            info.oldSwapchain = p.swapchain;
+
+            VkSwapchainKHR created{};
+            r = vkCreateSwapchainKHR(ctx->device, &info, nullptr, &created);
+            if(r != VK_SUCCESS) {
+                LOGWITH("vkCreateSwapchainKHR failed:", static_cast<int>(r));
+                return r;
+            }
+            p.destroySwapchain();   // 옛 스왑체인(oldSwapchain 으로 넘겨 은퇴)과 이미지별 세마포어
+            p.swapchain = created;
+
+            uint32_t n = 0;
+            vkGetSwapchainImagesKHR(ctx->device, created, &n, nullptr);
+            p.images.resize(n);
+            vkGetSwapchainImagesKHR(ctx->device, created, &n, p.images.data());
+            VkSemaphoreCreateInfo si{};
+            si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            p.rendered.assign(n, VK_NULL_HANDLE);
+            for(VkSemaphore& sm : p.rendered) {
+                if(vkCreateSemaphore(ctx->device, &si, nullptr, &sm) != VK_SUCCESS) {
+                    LOGWITH("Failed to create present semaphores");
+                    p.destroySwapchain();
+                    return VK_ERROR_OUT_OF_HOST_MEMORY;
+                }
+            }
+            p.builtWidth = width;
+            p.builtHeight = height;
+            p.canClear = canClear;
+            p.outdated = false;
+            return VK_SUCCESS;
+        }
+
+        /// 디바이스 유휴를 기다린 뒤 스왑체인을 다시 만듭니다.
+        VkResult rebuildSwapchain(PresentData& p, uint32_t width, uint32_t height) {
+            vkDeviceWaitIdle(ctx->device);
+            return buildSwapchain(p, width, height);
+        }
+
+        /// 그리는 노드가 아직 없으므로 고정색으로 지우고 present 용 레이아웃으로 넘깁니다.
+        /// 처음 얻은 이미지는 UNDEFINED 라 전이 없이 present 하면 검증 오류입니다(설계 03 §2.2).
+        void record(VkCommandBuffer cmd, VkImage image, bool canClear) {
+            VkCommandBufferBeginInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            vkBeginCommandBuffer(cmd, &bi);
+
+            VkImageMemoryBarrier b{};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = image;
+            b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            b.srcAccessMask = 0;
+
+            if(canClear) {
+                b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    0, 0, nullptr, 0, nullptr, 1, &b);
+                const VkClearColorValue color{ { 0.1f, 0.3f, 0.2f, 1.0f } };
+                vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &b.subresourceRange);
+                b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            }
+            b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            b.dstAccessMask = 0;
+            vkCmdPipelineBarrier(cmd, canClear ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            vkEndCommandBuffer(cmd);
+        }
+
+        /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
+        bool framebufferSize(const detail::NativeHandle& h, uint32_t& width, uint32_t& height) {
+#if defined(YR_PLATFORM_WINDOWS) || defined(YR_PLATFORM_LINUX)
+            int w = 0, hh = 0;
+            glfwGetFramebufferSize(static_cast<GLFWwindow*>(h.glfwWindow), &w, &hh);
+            if(w <= 0 || hh <= 0) return false;
+            width = static_cast<uint32_t>(w);
+            height = static_cast<uint32_t>(hh);
+            return true;
+#elif defined(YR_PLATFORM_ANDROID)
+            if(!h.window) return false;
+            const int w = ANativeWindow_getWidth(static_cast<ANativeWindow*>(h.window));
+            const int hh = ANativeWindow_getHeight(static_cast<ANativeWindow*>(h.window));
+            if(w <= 0 || hh <= 0) return false;
+            width = static_cast<uint32_t>(w);
+            height = static_cast<uint32_t>(hh);
+            return true;
+#endif
         }
     }
 
@@ -383,26 +649,38 @@ namespace yr {
     void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
     void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
 
-    // ---- present 노드 (설계 03 U8) -----------------------------------------------------------
-    // 지금은 표면까지입니다. 스왑체인·acquire/present 는 U9.
+    // ---- present 노드 (설계 03 U8/U9) --------------------------------------------------------
 
-    // 노드 초기화 때 표면을 만들고 present 지원을 검사합니다. 메인 창인데 지금 GPU 가 이 표면에
-    // present 할 수 없으면 그 GPU 를 후보에서 빼고 디바이스를 다시 만듭니다(위 "디바이스" 주석).
+    // 노드 초기화 때 표면과 스왑체인을 만듭니다. 메인 창인데 지금 GPU 가 이 표면에 present 할 수 없거나
+    // 스왑체인 생성이 DEVICE_LOST 로 실패하면 그 GPU 를 후보에서 빼고 디바이스를 다시 만듭니다
+    // (위 "디바이스" 주석, D3D11 과 같은 흐름). 그 밖의 실패나 최소화면 execute 가 다시 시도합니다.
     void PresentGraph::createSwapchain() {
         if(!ctx || !ctx->device) return;
         Window& w = getWindow();
         const detail::NativeHandle h = detail::nativeHandle(w);
         auto p = new PresentData;
         data = p;
-        if(!ensureSurface(*p, h)) return;   // android 표면 없음 등. execute 가 다시 시도
+        if(!ensureSurface(*p, h)) return;   // android 표면 없음 등
 
         const bool isMain = detail::WindowInternal::value(w) == detail::WindowInternal::value(Window::getMainWindow());
-        while(!canPresent(p->surface)) {
-            if(!isMain) {
-                LOGWITH("This GPU cannot present to the window");
-                return;
+        for(;;) {
+            if(!canPresent(p->surface)) {
+                if(!isMain) {
+                    LOGWITH("This GPU cannot present to the window");
+                    return;
+                }
+                LOGWITH("This GPU cannot present to the main window. Trying the next GPU");
+                if(!switchDevice()) return;
+                continue;
             }
-            LOGWITH("This GPU cannot present to the main window. Trying the next GPU");
+            if(!ensureDeviceObjects(*p)) return;
+            uint32_t width = 0, height = 0;
+            if(!framebufferSize(h, width, height)) return;   // 최소화
+
+            const VkResult r = buildSwapchain(*p, width, height);
+            if(r != VK_ERROR_DEVICE_LOST || !isMain) return;
+            LOGWITH("Swapchain creation reported device loss. Trying the next GPU");
+            p->destroyDeviceObjects();
             if(!switchDevice()) return;
         }
     }
@@ -417,6 +695,100 @@ namespace yr {
             data = p;
         }
         if(!ensureSurface(*p, h)) { status = SurfaceStatus::LOST; return; }
-        status = SurfaceStatus::LOST;   // 스왑체인 전(U9)이라 아직 표시하지 않습니다
+        if(!ensureDeviceObjects(*p)) { status = SurfaceStatus::LOST; return; }
+
+        uint32_t width = 0, height = 0;
+        if(!framebufferSize(h, width, height)) { status = SurfaceStatus::MINIMIZED; return; }
+
+        auto failed = [&](VkResult r) {
+            if(r == VK_NOT_READY) status = SurfaceStatus::MINIMIZED;
+            else if(r == VK_ERROR_DEVICE_LOST) status = SurfaceStatus::DEVICE_LOST;
+            else status = SurfaceStatus::LOST;
+        };
+
+        if(!p->swapchain) {   // 처음 만듦(초기화 때 못 만든 경우)
+            const VkResult r = buildSwapchain(*p, width, height);
+            if(r != VK_SUCCESS) { failed(r); return; }
+        }
+        else if(p->outdated || width != p->builtWidth || height != p->builtHeight) {
+            // 리사이즈·SUBOPTIMAL: 다시 만들고 이 프레임은 건너뜀
+            const VkResult r = rebuildSwapchain(*p, width, height);
+            if(r != VK_SUCCESS) { failed(r); return; }
+            status = SurfaceStatus::RECREATED;
+            return;
+        }
+
+        Slot& sl = p->slots[p->slot];
+        VkResult r = vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX);
+        if(r != VK_SUCCESS) { failed(r); return; }
+
+        uint32_t index = 0;
+        r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
+        if(r == VK_ERROR_OUT_OF_DATE_KHR) {   // 세마포어는 신호되지 않음
+            r = rebuildSwapchain(*p, width, height);
+            if(r != VK_SUCCESS) { failed(r); return; }
+            status = SurfaceStatus::RECREATED;
+            return;
+        }
+        if(r == VK_ERROR_SURFACE_LOST_KHR) {   // 다음 프레임에 표면부터 다시
+            vkDeviceWaitIdle(ctx->device);
+            p->destroySwapchain();
+            p->destroySurface();
+            status = SurfaceStatus::LOST;
+            return;
+        }
+        if(r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { failed(r); return; }
+        const bool suboptimal = r == VK_SUBOPTIMAL_KHR;   // 이미지는 얻었으므로 이번엔 표시
+
+        vkResetFences(ctx->device, 1, &sl.fence);
+        record(sl.cmd, p->images[index], p->canClear);
+
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &sl.acquired;
+        submit.pWaitDstStageMask = &waitStage;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &sl.cmd;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &p->rendered[index];
+        r = vkQueueSubmit(ctx->graphicsQueue, 1, &submit, sl.fence);
+        if(r != VK_SUCCESS) { failed(r); return; }
+
+        VkPresentInfoKHR present{};
+        present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        present.waitSemaphoreCount = 1;
+        present.pWaitSemaphores = &p->rendered[index];
+        present.swapchainCount = 1;
+        present.pSwapchains = &p->swapchain;
+        present.pImageIndices = &index;
+        r = vkQueuePresentKHR(ctx->graphicsQueue, &present);
+        p->slot = (p->slot + 1) % SLOTS;
+
+        switch(r) {
+            case VK_SUCCESS:
+                status = suboptimal ? SurfaceStatus::SUBOPTIMAL : SurfaceStatus::READY;
+                p->outdated = suboptimal;
+                break;
+            case VK_SUBOPTIMAL_KHR:
+                status = SurfaceStatus::SUBOPTIMAL;
+                p->outdated = true;
+                break;
+            case VK_ERROR_OUT_OF_DATE_KHR:   // 표시되지 않음. 바로 다시 만들고 이 프레임은 건너뛴 것으로
+                r = rebuildSwapchain(*p, width, height);
+                if(r != VK_SUCCESS) { failed(r); return; }
+                status = SurfaceStatus::RECREATED;
+                break;
+            case VK_ERROR_SURFACE_LOST_KHR:
+                vkDeviceWaitIdle(ctx->device);
+                p->destroySwapchain();
+                p->destroySurface();
+                status = SurfaceStatus::LOST;
+                break;
+            default:
+                failed(r);
+                break;
+        }
     }
 }

@@ -19,6 +19,9 @@ namespace yr {
     class Graphics {
         friend class Context;
     public:
+        /// CPU 가 GPU 보다 앞서 기록할 수 있는 프레임 수. 슬롯별 자원(펜스, 명령 버퍼 등)이 이만큼 있습니다.
+        static constexpr uint32_t FRAMES_IN_FLIGHT = 2;
+
         /// 디바이스가 하던 일을 전부 끝낼 때까지 기다립니다. 디바이스가 없으면 바로 돌아갑니다.
         static void waitDeviceIdle();
     private:
