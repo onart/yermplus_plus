@@ -120,6 +120,15 @@ namespace yr {
         }
 
         // ---- 플랫폼 분기 2: 표면 생성 ---------------------------------------------------
+        /// 창에 지금 표면을 붙일 대상이 있는가. android 는 TERM_WINDOW ~ INIT_WINDOW 사이에 없습니다.
+        bool hasSurface(const detail::NativeHandle& h) {
+#if defined(YR_PLATFORM_WINDOWS) || defined(YR_PLATFORM_LINUX)
+            return h.glfwWindow != nullptr;
+#elif defined(YR_PLATFORM_ANDROID)
+            return h.window != nullptr;
+#endif
+        }
+
         VkResult createSurface(const detail::NativeHandle& h, VkSurfaceKHR* surface) {
 #if defined(YR_PLATFORM_WINDOWS) || defined(YR_PLATFORM_LINUX)
             if(!h.glfwWindow) return VK_ERROR_SURFACE_LOST_KHR;
@@ -369,6 +378,9 @@ namespace yr {
             std::vector<VkSemaphore> rendered;   // 이미지마다 하나. 제출이 신호, present 가 대기.
                                                  // 그 이미지가 다시 acquire 되면 다시 씀(설계 03 §2.3)
             uint32_t builtWidth = 0, builtHeight = 0;   // 스왑체인을 만들 때의 프레임버퍼 크기
+            VkExtent2D extent{};                        // 스왑체인 이미지 크기. 90/270 도 회전이면 화면과 가로세로가 바뀜
+            VkSurfaceTransformFlagBitsKHR transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+                                                        // preTransform. 그리는 쪽이 이만큼 돌려서 그려야 함(프리로테이션)
             bool vsync = true;        // 창 설정(WindowGfx). present 노드가 자기 차례마다 읽어 둠
             bool builtVsync = true;   // 지금 스왑체인을 만들 때의 vsync. 다르면 다시 만듦(설계 03 §2.4)
             bool canClear = false;   // 스왑체인 이미지에 TRANSFER_DST 를 쓸 수 있음
@@ -430,13 +442,17 @@ namespace yr {
 
         /// 표면을 (다시) 만듭니다. 이미 지금 창 표면 세대의 것이면 그대로.
         /// 다시 만들 때는 옛 표면에 묶인 스왑체인부터 놓습니다.
+        /// 창에 표면이 없으면(android TERM_WINDOW 뒤) 옛 표면과 스왑체인을 놓고 false.
+        /// TERM_WINDOW 콜백 안에서 정리하지 않고 여기로 미루는 이유는 yr_gui_mobile.cpp 의 surfaceLostCallback 참고.
         bool ensureSurface(PresentData& p, const detail::NativeHandle& h) {
-            if(p.surface && p.surfaceGeneration == h.surfaceGeneration) return true;
+            const bool present = hasSurface(h);
+            if(present && p.surface && p.surfaceGeneration == h.surfaceGeneration) return true;
             if(p.swapchain && p.deviceObjectsValid()) {
                 vkDeviceWaitIdle(ctx->device);
                 p.destroySwapchain();
             }
             p.destroySurface();
+            if(!present) return false;
             const VkResult r = createSurface(h, &p.surface);
             if(r != VK_SUCCESS) {
                 LOGWITH("Failed to create Vulkan surface:", static_cast<int>(r));
@@ -525,13 +541,23 @@ namespace yr {
             VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx->gpu, p.surface, &caps);
             if(r != VK_SUCCESS) return r;
 
-            VkExtent2D extent = caps.currentExtent;
-            if(extent.width == UINT32_MAX) {   // 표면이 크기를 정하지 않음 - 프레임버퍼 크기로
-                extent.width = width < caps.minImageExtent.width ? caps.minImageExtent.width
-                    : (width > caps.maxImageExtent.width ? caps.maxImageExtent.width : width);
-                extent.height = height < caps.minImageExtent.height ? caps.minImageExtent.height
-                    : (height > caps.maxImageExtent.height ? caps.maxImageExtent.height : height);
-            }
+            // 프리로테이션: 표면의 지금 회전을 그대로 preTransform 으로 줍니다. IDENTITY 로 두면 합성기가 대신
+            // 돌리는데, android 10 이상은 그때 present 마다 SUBOPTIMAL 을 돌려줘 재생성이 끝나지 않습니다.
+            // 이미지는 회전 전(기기 기본 방향) 기준 크기라, 90/270 도면 창 크기의 가로세로를 바꿔 씁니다.
+            // android 의 currentExtent 는 직전 스왑체인 버퍼 크기를 따라가 회전 중엔 어느 방향일지 정해져 있지 않으므로
+            // 쓰지 않습니다(실측: 돌린 직후 2208x1840, 돌린 채 표면을 새로 붙이면 1840x2208). 스펙이 요구하는 것은
+            // min~max 범위뿐이고, 데스크톱은 min = max = currentExtent 라 결과가 같습니다.
+            VkSurfaceTransformFlagBitsKHR transform = caps.currentTransform;
+            if(!(caps.supportedTransforms & transform)) transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+            const bool swapAxes = (transform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR
+                | VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_270_BIT_KHR)) != 0;
+
+            const uint32_t w = swapAxes ? height : width, h = swapAxes ? width : height;
+            VkExtent2D extent;
+            extent.width = w < caps.minImageExtent.width ? caps.minImageExtent.width
+                : (w > caps.maxImageExtent.width ? caps.maxImageExtent.width : w);
+            extent.height = h < caps.minImageExtent.height ? caps.minImageExtent.height
+                : (h > caps.maxImageExtent.height ? caps.maxImageExtent.height : h);
             if(extent.width == 0 || extent.height == 0) return VK_NOT_READY;
 
             uint32_t count = caps.minImageCount > 3 ? caps.minImageCount : 3;
@@ -557,9 +583,7 @@ namespace yr {
             info.imageArrayLayers = 1;
             info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (canClear ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0);
             info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;   // present 도 그래픽스 계열
-            // 구 코드와 같이 회전은 pretransform 대신 표면 재생성으로 다룹니다.
-            info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
-                ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
+            info.preTransform = transform;
             info.compositeAlpha = alpha;
             info.presentMode = choosePresentMode(p.surface, p.vsync);
             info.clipped = VK_TRUE;
@@ -590,6 +614,8 @@ namespace yr {
             }
             p.builtWidth = width;
             p.builtHeight = height;
+            p.extent = extent;
+            p.transform = transform;
             p.builtVsync = p.vsync;
             p.canClear = canClear;
             p.outdated = false;
