@@ -369,6 +369,8 @@ namespace yr {
             std::vector<VkSemaphore> rendered;   // 이미지마다 하나. 제출이 신호, present 가 대기.
                                                  // 그 이미지가 다시 acquire 되면 다시 씀(설계 03 §2.3)
             uint32_t builtWidth = 0, builtHeight = 0;   // 스왑체인을 만들 때의 프레임버퍼 크기
+            bool vsync = true;        // 창 설정(WindowGfx). present 노드가 자기 차례마다 읽어 둠
+            bool builtVsync = true;   // 지금 스왑체인을 만들 때의 vsync. 다르면 다시 만듦(설계 03 §2.4)
             bool canClear = false;   // 스왑체인 이미지에 TRANSFER_DST 를 쓸 수 있음
             bool outdated = false;   // SUBOPTIMAL 등으로 다음 프레임에 다시 만들 것
 
@@ -486,6 +488,19 @@ namespace yr {
             return true;
         }
 
+        /// vsync 켬 = FIFO. 끔 = IMMEDIATE → MAILBOX → FIFO(설계 03 §2.4, tearing 허용 쪽). FIFO 만 스펙 보장.
+        VkPresentModeKHR choosePresentMode(VkSurfaceKHR surface, bool vsync) {
+            if(vsync) return VK_PRESENT_MODE_FIFO_KHR;
+            uint32_t n = 0;
+            vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->gpu, surface, &n, nullptr);
+            std::vector<VkPresentModeKHR> v(n);
+            vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->gpu, surface, &n, v.data());
+            for(VkPresentModeKHR want : { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR }) {
+                for(VkPresentModeKHR m : v) if(m == want) return m;
+            }
+            return VK_PRESENT_MODE_FIFO_KHR;
+        }
+
         VkSurfaceFormatKHR chooseFormat(VkSurfaceKHR surface) {
             uint32_t n = 0;
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx->gpu, surface, &n, nullptr);
@@ -546,7 +561,7 @@ namespace yr {
             info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
                 ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
             info.compositeAlpha = alpha;
-            info.presentMode = VK_PRESENT_MODE_FIFO_KHR;   // vsync 선택은 U10
+            info.presentMode = choosePresentMode(p.surface, p.vsync);
             info.clipped = VK_TRUE;
             info.oldSwapchain = p.swapchain;
 
@@ -575,6 +590,7 @@ namespace yr {
             }
             p.builtWidth = width;
             p.builtHeight = height;
+            p.builtVsync = p.vsync;
             p.canClear = canClear;
             p.outdated = false;
             return VK_SUCCESS;
@@ -677,6 +693,7 @@ namespace yr {
             uint32_t width = 0, height = 0;
             if(!framebufferSize(h, width, height)) return;   // 최소화
 
+            p->vsync = detail::windowGfx(w)->vsync;
             const VkResult r = buildSwapchain(*p, width, height);
             if(r != VK_ERROR_DEVICE_LOST || !isMain) return;
             LOGWITH("Swapchain creation reported device loss. Trying the next GPU");
@@ -699,6 +716,7 @@ namespace yr {
 
         uint32_t width = 0, height = 0;
         if(!framebufferSize(h, width, height)) { status = SurfaceStatus::MINIMIZED; return; }
+        p->vsync = detail::windowGfx(getWindow())->vsync;
 
         auto failed = [&](VkResult r) {
             if(r == VK_NOT_READY) status = SurfaceStatus::MINIMIZED;
@@ -710,8 +728,8 @@ namespace yr {
             const VkResult r = buildSwapchain(*p, width, height);
             if(r != VK_SUCCESS) { failed(r); return; }
         }
-        else if(p->outdated || width != p->builtWidth || height != p->builtHeight) {
-            // 리사이즈·SUBOPTIMAL: 다시 만들고 이 프레임은 건너뜀
+        else if(p->outdated || width != p->builtWidth || height != p->builtHeight || p->vsync != p->builtVsync) {
+            // 리사이즈·SUBOPTIMAL·vsync 변경: 다시 만들고 이 프레임은 건너뜀
             const VkResult r = rebuildSwapchain(*p, width, height);
             if(r != VK_SUCCESS) { failed(r); return; }
             status = SurfaceStatus::RECREATED;
