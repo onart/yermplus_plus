@@ -5,6 +5,11 @@
 namespace yr {
     const char* backendName() noexcept { return "webgl"; }
 
+    // ---- 디바이스 (설계 03 U5). 아직 디바이스가 없어 비어 있습니다 --------------------------
+    bool Graphics::init() { return true; }
+    void Graphics::free() {}
+    void Graphics::waitDeviceIdle() {}
+
     // ---- GfxGraph 백엔드 훅 (설계 03 U4). 아직 동기화 객체가 없어 비어 있습니다 ----------
     void GfxGraph::createBackend() {}
     void GfxGraph::destroyBackend() {}

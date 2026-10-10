@@ -43,6 +43,13 @@ namespace yr {
             mainWindowHolder = {};
             return 1;
         }
+        if(!Graphics::init()) {
+            LOGWITH("Failed to initialize graphics device:", backendName());
+            Graphics::free();
+            delete mainWindowHolder;
+            mainWindowHolder = {};
+            return 1;
+        }
         
         // init codes
         _frameStartTime = std::chrono::steady_clock::now();
@@ -65,6 +72,7 @@ namespace yr {
             }
             finalizers.clear();
             ManagerManager::finalize();   // Updatee(Ticker, 수거·트림 패스)를 내리므로 Updator 보다 먼저
+            Graphics::free();             // 컴포넌트가 쥔 그래픽스 자원이 정리된 뒤, 창 파괴 전
             Updator::finalize();
             delete mainWindowHolder;
             mainWindowHolder = {};

@@ -12,6 +12,24 @@ namespace yr {
     /// 링크된 그래픽스 백엔드의 이름. src/gfx/<backend>/ 의 번역 단위가 정확히 하나 정의합니다.
     const char* backendName() noexcept;
 
+    class Context;
+
+    /// 그래픽스 디바이스. 구 yermplus 의 YRGraphics(yr_graphics_base.h)와 같은 꼴입니다.
+    /// 정의는 링크된 백엔드의 번역 단위가 합니다.
+    class Graphics {
+        friend class Context;
+    public:
+        /// 디바이스가 하던 일을 전부 끝낼 때까지 기다립니다. 디바이스가 없으면 바로 돌아갑니다.
+        static void waitDeviceIdle();
+    private:
+        /// 디바이스를 만듭니다. Context 가 메인 창을 만든 직후 부르고, 실패하면 앱을 시작하지 않습니다.
+        /// 이미 만들어져 있으면 true.
+        static bool init();
+        /// 디바이스 유휴를 기다린 뒤 전부 해제합니다. 두 번 불러도 됩니다.
+        /// Context 가 ManagerManager::finalize 뒤, Updator::finalize 와 창 파괴 앞에 부릅니다.
+        static void free();
+    };
+
     /// 창의 vsync 를 켜거나 끕니다. 기본은 켜짐. **값만 기록**하고, 그 창의 present 노드가
     /// 자기 차례에 반영합니다(Vulkan 은 다음 스왑체인 재생성, D3D 는 다음 present 등).
     /// 끌 수 없는 환경(웹 등)이면 백엔드가 무시합니다. 유효하지 않은 창이면 무시합니다.
