@@ -9,7 +9,11 @@ yr_glob_headers(_core_headers core)
 yr_read_sources(_plat_sources platform)
 yr_glob_headers(_plat_headers platform)
 
-set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers})
+# 오디오. 전 플랫폼 공통 구현 하나(miniaudio 가 플랫폼을 가림)입니다.
+yr_read_sources(_audio_sources audio)
+yr_glob_headers(_audio_headers audio)
+
+set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -29,6 +33,8 @@ elseif(YR_PLATFORM STREQUAL "android")
 else()
     set(YR_PLATFORM_LINK glfw)
 endif()
+# 오디오(miniaudio)는 전 플랫폼 공통입니다.
+list(APPEND YR_PLATFORM_LINK yr::miniaudio)
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
 

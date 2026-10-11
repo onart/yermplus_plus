@@ -3,6 +3,7 @@
 #include "yr_gfx.h"
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
+#include "../audio/yr_audio.h"
 #include "yr_update.h"
 #include "yr_generic_update.h"
 
@@ -46,6 +47,11 @@ namespace yr {
         }
         mainWindowHolder = holder.release();
 
+        AudioConfig audioConfig{};
+        if(!Audio::init(audioConfig)) {   // 소리가 없어도 앱은 돕니다
+            LOGWITH("Audio is disabled");
+        }
+
         // init codes
         _frameStartTime = std::chrono::steady_clock::now();
         boot();
@@ -67,6 +73,7 @@ namespace yr {
             }
             finalizers.clear();
             ManagerManager::finalize();   // Updatee(Ticker, 수거·트림 패스)를 내리므로 Updator 보다 먼저
+            Audio::free();
             Graphics::free();             // 컴포넌트가 쥔 그래픽스 자원이 정리된 뒤, 창 파괴 전
             Updator::finalize();
             delete mainWindowHolder;
@@ -74,6 +81,7 @@ namespace yr {
             return true;
         }
 
+        Audio::collect();
         Updator::update(_frameDeltaTime);
 
         return false;
