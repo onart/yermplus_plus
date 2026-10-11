@@ -36,4 +36,5 @@ foreach(f ${_plat_all})
     endif()
 endforeach()
 
-set(YR_SOURCES ${_plat_all})
+# 플랫폼 공통
+set(YR_SOURCES ${_plat_all} ${CMAKE_CURRENT_LIST_DIR}/yr_input.cpp)

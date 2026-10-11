@@ -28,6 +28,8 @@ namespace yr {
         uint32_t surfaceGeneration = 0; // 표면이 붙을 때마다 +1 (yr_gui_internal.h 참고)
         GUIConfig config{};
         detail::WindowGfx gfx{};
+        detail::InputState input;
+        int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
 #if defined(YR_USE_GLES3)
         // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
         // 표면은 ANativeWindow 가 붙어 있는 동안만(INIT_WINDOW 에서 만들고 TERM_WINDOW 에서 버림).
@@ -148,16 +150,138 @@ namespace yr {
         gui.height = h;
     }
 
+    /// lo <= v <= hi 를 비교 하나로. 부호 없는 뺄셈이라 v 가 lo 보다 작으면 큰 수가 되어 걸러집니다. lo <= hi 여야 합니다.
+    static inline bool inRange(int v, int lo, int hi){
+        return unsigned(v) - unsigned(lo) <= unsigned(hi) - unsigned(lo);
+    }
+
+    /// AKEYCODE → 공통 키. 모르는 키는 Key::COUNT. android 자판에는 F13 이상이 없습니다.
+    static Key mapKey(int32_t k){
+        if(inRange(k, AKEYCODE_A, AKEYCODE_Z)) return Key(int(Key::A) + (k - AKEYCODE_A));
+        if(inRange(k, AKEYCODE_0, AKEYCODE_9)) return Key(int(Key::D0) + (k - AKEYCODE_0));
+        if(inRange(k, AKEYCODE_F1, AKEYCODE_F12)) return Key(int(Key::F1) + (k - AKEYCODE_F1));
+        if(inRange(k, AKEYCODE_NUMPAD_0, AKEYCODE_NUMPAD_9)) return Key(int(Key::NUMPAD_0) + (k - AKEYCODE_NUMPAD_0));
+        switch(k){
+            case AKEYCODE_SPACE: return Key::SPACE;
+            case AKEYCODE_APOSTROPHE: return Key::APOSTROPHE;
+            case AKEYCODE_COMMA: return Key::COMMA;
+            case AKEYCODE_MINUS: return Key::MINUS;
+            case AKEYCODE_PERIOD: return Key::PERIOD;
+            case AKEYCODE_SLASH: return Key::SLASH;
+            case AKEYCODE_SEMICOLON: return Key::SEMICOLON;
+            case AKEYCODE_EQUALS: return Key::EQUAL;
+            case AKEYCODE_LEFT_BRACKET: return Key::LEFT_BRACKET;
+            case AKEYCODE_BACKSLASH: return Key::BACKSLASH;
+            case AKEYCODE_RIGHT_BRACKET: return Key::RIGHT_BRACKET;
+            case AKEYCODE_GRAVE: return Key::GRAVE;
+            case AKEYCODE_ESCAPE: return Key::ESCAPE;
+            case AKEYCODE_ENTER: return Key::ENTER;
+            case AKEYCODE_TAB: return Key::TAB;
+            case AKEYCODE_DEL: return Key::BACKSPACE;          // android 의 DEL 은 백스페이스
+            case AKEYCODE_FORWARD_DEL: return Key::DEL;
+            case AKEYCODE_INSERT: return Key::INSERT;
+            case AKEYCODE_DPAD_RIGHT: return Key::RIGHT;
+            case AKEYCODE_DPAD_LEFT: return Key::LEFT;
+            case AKEYCODE_DPAD_DOWN: return Key::DOWN;
+            case AKEYCODE_DPAD_UP: return Key::UP;
+            case AKEYCODE_PAGE_UP: return Key::PAGE_UP;
+            case AKEYCODE_PAGE_DOWN: return Key::PAGE_DOWN;
+            case AKEYCODE_MOVE_HOME: return Key::HOME;
+            case AKEYCODE_MOVE_END: return Key::END;
+            case AKEYCODE_CAPS_LOCK: return Key::CAPS_LOCK;
+            case AKEYCODE_SCROLL_LOCK: return Key::SCROLL_LOCK;
+            case AKEYCODE_NUM_LOCK: return Key::NUM_LOCK;
+            case AKEYCODE_SYSRQ: return Key::PRINT_SCREEN;
+            case AKEYCODE_BREAK: return Key::PAUSE;
+            case AKEYCODE_MENU: return Key::MENU;
+            case AKEYCODE_NUMPAD_DOT: return Key::NUMPAD_DECIMAL;
+            case AKEYCODE_NUMPAD_DIVIDE: return Key::NUMPAD_DIVIDE;
+            case AKEYCODE_NUMPAD_MULTIPLY: return Key::NUMPAD_MULTIPLY;
+            case AKEYCODE_NUMPAD_SUBTRACT: return Key::NUMPAD_SUBTRACT;
+            case AKEYCODE_NUMPAD_ADD: return Key::NUMPAD_ADD;
+            case AKEYCODE_NUMPAD_ENTER: return Key::NUMPAD_ENTER;
+            case AKEYCODE_NUMPAD_EQUALS: return Key::NUMPAD_EQUAL;
+            case AKEYCODE_SHIFT_LEFT: return Key::LEFT_SHIFT;
+            case AKEYCODE_CTRL_LEFT: return Key::LEFT_CONTROL;
+            case AKEYCODE_ALT_LEFT: return Key::LEFT_ALT;
+            case AKEYCODE_META_LEFT: return Key::LEFT_SUPER;
+            case AKEYCODE_SHIFT_RIGHT: return Key::RIGHT_SHIFT;
+            case AKEYCODE_CTRL_RIGHT: return Key::RIGHT_CONTROL;
+            case AKEYCODE_ALT_RIGHT: return Key::RIGHT_ALT;
+            case AKEYCODE_META_RIGHT: return Key::RIGHT_SUPER;
+            case AKEYCODE_BACK: return Key::BACK;
+            default: return Key::COUNT;
+        }
+    }
+
     static void keyCallback(const GameActivityKeyEvent* e){
-        LOGWITH(e->keyCode, e->scanCode, e->action, e->metaState);
+        if(e->repeatCount > 0) return;
+        if(e->action != AKEY_EVENT_ACTION_DOWN && e->action != AKEY_EVENT_ACTION_UP) return;
+        detail::inputKey(gui.input, mapKey(e->keyCode), e->action == AKEY_EVENT_ACTION_DOWN);
+    }
+
+    static vec2 pointerPos(const GameActivityPointerAxes& p){
+        return vec2{ GameActivityPointerAxes_getX(&p), GameActivityPointerAxes_getY(&p) };
+    }
+
+    static void mouseButtons(int32_t state){
+        // buttonState 비트 순서대로 공통 버튼
+        static const struct { int32_t bit; MouseButton button; } MAP[] = {
+            { AMOTION_EVENT_BUTTON_PRIMARY, MouseButton::LEFT }, { AMOTION_EVENT_BUTTON_SECONDARY, MouseButton::RIGHT },
+            { AMOTION_EVENT_BUTTON_TERTIARY, MouseButton::MIDDLE }, { AMOTION_EVENT_BUTTON_BACK, MouseButton::BACK },
+            { AMOTION_EVENT_BUTTON_FORWARD, MouseButton::FORWARD },
+        };
+        const int32_t changed = state ^ gui.mouseButtons;
+        for(const auto& m : MAP){
+            if(changed & m.bit) detail::inputMouseButton(gui.input, m.button, (state & m.bit) != 0);
+        }
+        gui.mouseButtons = state;
     }
 
     static void motionCallback(const GameActivityMotionEvent* e){
         const int action = e->action & AMOTION_EVENT_ACTION_MASK;
         const int index = (e->action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)
                           >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-        LOGWITH(action, index, e->pointerCount);
-        // TODO 포인터별 좌표 분해. e->pointers[i].rawX / rawY, e->pointers[i].id
+        if(e->pointerCount <= 0) return;
+        if((e->source & AINPUT_SOURCE_TOUCHSCREEN) == AINPUT_SOURCE_TOUCHSCREEN){
+            // 포인터별로 나눕니다. DOWN/UP 은 첫·마지막 포인터, POINTER_DOWN/UP 은 index 의 포인터 하나.
+            switch(action){
+                case AMOTION_EVENT_ACTION_DOWN:
+                case AMOTION_EVENT_ACTION_POINTER_DOWN:
+                    detail::inputTouch(gui.input, e->pointers[index].id, detail::TouchAction::DOWN, pointerPos(e->pointers[index]));
+                    break;
+                case AMOTION_EVENT_ACTION_UP:
+                case AMOTION_EVENT_ACTION_POINTER_UP:
+                    detail::inputTouch(gui.input, e->pointers[index].id, detail::TouchAction::UP, pointerPos(e->pointers[index]));
+                    break;
+                case AMOTION_EVENT_ACTION_MOVE:
+                    for(int32_t i = 0; i < e->pointerCount; ++i){
+                        detail::inputTouch(gui.input, e->pointers[i].id, detail::TouchAction::MOVE, pointerPos(e->pointers[i]));
+                    }
+                    break;
+                case AMOTION_EVENT_ACTION_CANCEL:
+                    for(int32_t i = 0; i < e->pointerCount; ++i){
+                        detail::inputTouch(gui.input, e->pointers[i].id, detail::TouchAction::UP, pointerPos(e->pointers[i]));
+                    }
+                    break;
+                default: break;
+            }
+        }
+        else if((e->source & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE){
+            detail::inputCursor(gui.input, pointerPos(e->pointers[0]));
+            if(action == AMOTION_EVENT_ACTION_SCROLL){
+                // VSCROLL 은 위가 +, HSCROLL 은 오른쪽이 + 로 공통 규약과 같습니다.
+                const float x = GameActivityPointerAxes_getAxisValue(&e->pointers[0], AMOTION_EVENT_AXIS_HSCROLL);
+                const float y = GameActivityPointerAxes_getAxisValue(&e->pointers[0], AMOTION_EVENT_AXIS_VSCROLL);
+                detail::inputScroll(gui.input, vec2{ x, y });
+            }
+            // 실제 마우스는 buttonState 를 채우지만, 주입된 입력(adb input mouse 등)은 버튼 비트 없이
+            // DOWN/UP 만 옵니다. 그때는 주 버튼으로 봅니다.
+            int32_t state = e->buttonState;
+            if(action == AMOTION_EVENT_ACTION_DOWN && state == 0) state = AMOTION_EVENT_BUTTON_PRIMARY;
+            else if(action == AMOTION_EVENT_ACTION_MOVE && state == 0) state = gui.mouseButtons;   // 끄는 중
+            mouseButtons(state);
+        }
     }
 
     static void windowCloseCallback(){
@@ -196,6 +320,11 @@ namespace yr {
     static void windowFocusCallback(int focused){
         gui.active = (bool)focused;
         LOGWITH(focused);
+        // 초점을 잃은 뒤로는 떼기가 오지 않을 수 있습니다.
+        if(!focused){
+            detail::inputReleaseAll(gui.input);
+            gui.mouseButtons = 0;
+        }
     }
 
     static void onAppCmd(android_app* p, int32_t cmd){
@@ -250,6 +379,9 @@ namespace yr {
 #endif
         gui.app->onAppCmd = onAppCmd;
         android_app_set_motion_event_filter(gui.app, nullptr); // 터치 외 입력 받음
+        // 마우스 휠 축은 기본으로 꺼져 있습니다(X, Y 만 켜져 있음).
+        GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_VSCROLL);
+        GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_HSCROLL);
 
         if(gui.app->window){
             // 창보다 표면이 먼저 와 있던 경우. INIT_WINDOW 는 이미 지나갔으므로 여기서 붙입니다.
@@ -272,6 +404,7 @@ namespace yr {
             return true;
         }
 
+        detail::beginInputFrame();   // onAppCmd(초점 잃음의 떼기)도 이번 프레임 것
         int events;
         android_poll_source* source;
         while(ALooper_pollOnce(0, nullptr, &events, (void**)&source) >= 0){
@@ -355,5 +488,9 @@ namespace yr {
 
     detail::WindowGfx* detail::windowGfx(const Window& w){
         return w.isValid() ? &gui.gfx : nullptr;
+    }
+
+    detail::InputState* detail::inputState(const Window& w){
+        return w.isValid() ? &gui.input : nullptr;
     }
 }

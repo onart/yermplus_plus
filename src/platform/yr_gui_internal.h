@@ -15,6 +15,7 @@
 #include "yr_gui.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace yr::detail {
 
@@ -67,6 +68,47 @@ namespace yr::detail {
 
     /// 창의 그래픽스 설정 칸. 유효하지 않은 창이면 nullptr.
     WindowGfx* windowGfx(const Window& w);
+
+    // ---- 입력 상태 (yr_input.cpp) ----------------------------------------------------------------
+    //
+    // 창마다 하나. 플랫폼 구현이 창 상태 안에 두고, pollEvents 안에서 아래 input* 함수로 갱신합니다.
+    // '이번 프레임'은 전역 프레임 번호 하나로 정합니다. pollEvents 가 처리 전에 beginInputFrame() 을
+    // 부르므로, 그 뒤 처리된 이벤트가 이번 프레임 것입니다. 웹처럼 이벤트가 프레임 사이에 바로 오는
+    // 플랫폼은 쌓아 두었다가 pollEvents 안에서 넣습니다.
+
+    struct InputState {
+        /// 눌림 상태. frame 은 눌린 프레임, 떼였으면 떼인 프레임의 부호 반전. count 는 같은 프레임 안에서
+        /// 반대 방향으로 바뀐 횟수(눌렸다 떼인 것을 '이번 프레임에 눌림/떼임' 둘 다로 보이게).
+        struct Press {
+            int32_t frame = 0;
+            uint32_t count = 0;
+        };
+        Press keys[static_cast<size_t>(Key::COUNT)];
+        Press mouse[static_cast<size_t>(MouseButton::COUNT)];
+        vec2 cursor;
+        vec2 scroll;
+        int32_t scrollFrame = 0;
+        std::vector<KeyInput> frameKeys;
+        int32_t frameKeysFrame = 0;
+        Touch touches[Touch::MAX_TOUCHES];
+        int64_t nativeTouchId[Touch::MAX_TOUCHES]{};   // 칸별 플랫폼 포인터 번호(쓰는 동안만 의미)
+    };
+
+    enum class TouchAction : uint8_t { DOWN, MOVE, UP };
+
+    /// 창의 입력 상태 칸(플랫폼 구현). 유효하지 않은 창이면 nullptr.
+    InputState* inputState(const Window& w);
+
+    /// 입력 프레임을 하나 넘깁니다. pollEvents 가 이벤트를 처리하기 전에 한 번 부릅니다.
+    void beginInputFrame();
+    void inputKey(InputState& s, Key key, bool down);
+    void inputMouseButton(InputState& s, MouseButton button, bool down);
+    void inputCursor(InputState& s, vec2 pos);
+    void inputScroll(InputState& s, vec2 delta);
+    /// nativeId 는 플랫폼 포인터 번호. 같은 터치 동안 같아야 하고, 끝난 뒤에는 재사용돼도 됩니다.
+    void inputTouch(InputState& s, int64_t nativeId, TouchAction action, vec2 pos);
+    /// 눌린 키·버튼을 전부 떼고 진행 중인 터치를 끝냅니다(포커스를 잃었는데 플랫폼이 떼기를 안 보낼 때).
+    void inputReleaseAll(InputState& s);
 }
 
 #endif // YR_GUI_INTERNAL_H_

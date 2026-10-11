@@ -87,6 +87,7 @@ namespace yr {
         bool minimized = false;
         bool closed = false;
         detail::WindowGfx gfx{};
+        detail::InputState input;
         // ---- 이벤트 스레드 전용. 최신값만 넘기는 것 ----
         int pendingWidth = 0, pendingHeight = 0;
         bool sizeDirty = false;
@@ -239,8 +240,71 @@ namespace yr {
         }
     }
 
-    /// 메인 스레드에서 레코드 하나를 처리합니다. 창 상태는 메인 스레드 사본에 반영하고,
-    /// 입력은 응용단에 전달하는 길이 생기기 전까지 로그만 남깁니다.
+    /// lo <= v <= hi 를 비교 하나로. 부호 없는 뺄셈이라 v 가 lo 보다 작으면 큰 수가 되어 걸러집니다. lo <= hi 여야 합니다.
+    static inline bool inRange(int v, int lo, int hi){
+        return unsigned(v) - unsigned(lo) <= unsigned(hi) - unsigned(lo);
+    }
+
+    /// GLFW 키 → 공통 키. 모르는 키는 Key::COUNT.
+    static Key mapKey(int k){
+        if(inRange(k, GLFW_KEY_A, GLFW_KEY_Z)) return Key(int(Key::A) + (k - GLFW_KEY_A));
+        if(inRange(k, GLFW_KEY_0, GLFW_KEY_9)) return Key(int(Key::D0) + (k - GLFW_KEY_0));
+        if(inRange(k, GLFW_KEY_F1, GLFW_KEY_F24)) return Key(int(Key::F1) + (k - GLFW_KEY_F1));
+        if(inRange(k, GLFW_KEY_KP_0, GLFW_KEY_KP_9)) return Key(int(Key::NUMPAD_0) + (k - GLFW_KEY_KP_0));
+        switch(k){
+            case GLFW_KEY_SPACE: return Key::SPACE;
+            case GLFW_KEY_APOSTROPHE: return Key::APOSTROPHE;
+            case GLFW_KEY_COMMA: return Key::COMMA;
+            case GLFW_KEY_MINUS: return Key::MINUS;
+            case GLFW_KEY_PERIOD: return Key::PERIOD;
+            case GLFW_KEY_SLASH: return Key::SLASH;
+            case GLFW_KEY_SEMICOLON: return Key::SEMICOLON;
+            case GLFW_KEY_EQUAL: return Key::EQUAL;
+            case GLFW_KEY_LEFT_BRACKET: return Key::LEFT_BRACKET;
+            case GLFW_KEY_BACKSLASH: return Key::BACKSLASH;
+            case GLFW_KEY_RIGHT_BRACKET: return Key::RIGHT_BRACKET;
+            case GLFW_KEY_GRAVE_ACCENT: return Key::GRAVE;
+            case GLFW_KEY_ESCAPE: return Key::ESCAPE;
+            case GLFW_KEY_ENTER: return Key::ENTER;
+            case GLFW_KEY_TAB: return Key::TAB;
+            case GLFW_KEY_BACKSPACE: return Key::BACKSPACE;
+            case GLFW_KEY_INSERT: return Key::INSERT;
+            case GLFW_KEY_DELETE: return Key::DEL;
+            case GLFW_KEY_RIGHT: return Key::RIGHT;
+            case GLFW_KEY_LEFT: return Key::LEFT;
+            case GLFW_KEY_DOWN: return Key::DOWN;
+            case GLFW_KEY_UP: return Key::UP;
+            case GLFW_KEY_PAGE_UP: return Key::PAGE_UP;
+            case GLFW_KEY_PAGE_DOWN: return Key::PAGE_DOWN;
+            case GLFW_KEY_HOME: return Key::HOME;
+            case GLFW_KEY_END: return Key::END;
+            case GLFW_KEY_CAPS_LOCK: return Key::CAPS_LOCK;
+            case GLFW_KEY_SCROLL_LOCK: return Key::SCROLL_LOCK;
+            case GLFW_KEY_NUM_LOCK: return Key::NUM_LOCK;
+            case GLFW_KEY_PRINT_SCREEN: return Key::PRINT_SCREEN;
+            case GLFW_KEY_PAUSE: return Key::PAUSE;
+            case GLFW_KEY_MENU: return Key::MENU;
+            case GLFW_KEY_KP_DECIMAL: return Key::NUMPAD_DECIMAL;
+            case GLFW_KEY_KP_DIVIDE: return Key::NUMPAD_DIVIDE;
+            case GLFW_KEY_KP_MULTIPLY: return Key::NUMPAD_MULTIPLY;
+            case GLFW_KEY_KP_SUBTRACT: return Key::NUMPAD_SUBTRACT;
+            case GLFW_KEY_KP_ADD: return Key::NUMPAD_ADD;
+            case GLFW_KEY_KP_ENTER: return Key::NUMPAD_ENTER;
+            case GLFW_KEY_KP_EQUAL: return Key::NUMPAD_EQUAL;
+            case GLFW_KEY_LEFT_SHIFT: return Key::LEFT_SHIFT;
+            case GLFW_KEY_LEFT_CONTROL: return Key::LEFT_CONTROL;
+            case GLFW_KEY_LEFT_ALT: return Key::LEFT_ALT;
+            case GLFW_KEY_LEFT_SUPER: return Key::LEFT_SUPER;
+            case GLFW_KEY_RIGHT_SHIFT: return Key::RIGHT_SHIFT;
+            case GLFW_KEY_RIGHT_CONTROL: return Key::RIGHT_CONTROL;
+            case GLFW_KEY_RIGHT_ALT: return Key::RIGHT_ALT;
+            case GLFW_KEY_RIGHT_SUPER: return Key::RIGHT_SUPER;
+            default: return Key::COUNT;
+        }
+    }
+
+    /// 메인 스레드에서 레코드 하나를 처리합니다. 창 상태는 메인 스레드 사본에, 입력은 창의 입력 상태에 반영합니다.
+    /// 포커스를 잃을 때 눌려 있던 키·버튼의 떼기는 GLFW 가 직접 만들어 보내므로 따로 하지 않습니다.
     static void dispatch(const WindowEvent& e){
         WindowValue* v = e.window;
         switch(e.type){
@@ -260,16 +324,21 @@ namespace yr {
                 v->closed = true;
                 break;
             case WindowEvent::Type::KEY:
-                LOGWITH((uint64_t)v->handle, e.payload.key.key, e.payload.key.scancode, e.payload.key.action, e.payload.key.modifiers);
+                if(e.payload.key.action == GLFW_REPEAT) break;
+                detail::inputKey(v->input, mapKey(e.payload.key.key), e.payload.key.action == GLFW_PRESS);
                 break;
             case WindowEvent::Type::MOUSE_BUTTON:
-                LOGWITH((uint64_t)v->handle, e.payload.mouseButton.button, e.payload.mouseButton.action, e.payload.mouseButton.modifiers);
+                // GLFW 의 4, 5 번 버튼(0 부터 3, 4)이 뒤로·앞으로
+                if(e.payload.mouseButton.button < int(MouseButton::COUNT)){
+                    detail::inputMouseButton(v->input, MouseButton(e.payload.mouseButton.button), e.payload.mouseButton.action == GLFW_PRESS);
+                }
                 break;
             case WindowEvent::Type::MOUSE_POS:
-                LOGWITH((uint64_t)v->handle, e.payload.mousePos.x, e.payload.mousePos.y);
+                detail::inputCursor(v->input, vec2{ float(e.payload.mousePos.x), float(e.payload.mousePos.y) });
                 break;
             case WindowEvent::Type::SCROLL:
-                LOGWITH((uint64_t)v->handle, e.payload.scroll.x, e.payload.scroll.y);
+                // GLFW 의 x 는 왼쪽이 +(macOS·X11 에 맞춤). 공통 규약(오른쪽 +)으로 뒤집습니다.
+                detail::inputScroll(v->input, vec2{ float(-e.payload.scroll.x), float(e.payload.scroll.y) });
                 break;
             case WindowEvent::Type::DROP:
                 LOGWITH((uint64_t)v->handle, "drop", e.payload.path->u8string());
@@ -427,6 +496,7 @@ namespace yr {
         eventsC.insert(eventsC.end(), std::make_move_iterator(eventsA.begin()), std::make_move_iterator(eventsA.end()));
         eventsA.clear();
 #endif
+        detail::beginInputFrame();
         for(const WindowEvent& e : eventsC) dispatch(e);
         eventsC.clear();
         if(WV->closed){
@@ -495,5 +565,10 @@ namespace yr {
     detail::WindowGfx* detail::windowGfx(const Window& w){
         auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
         return v ? &v->gfx : nullptr;
+    }
+
+    detail::InputState* detail::inputState(const Window& w){
+        auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
+        return v ? &v->input : nullptr;
     }
 }

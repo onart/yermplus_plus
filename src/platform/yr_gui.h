@@ -9,9 +9,74 @@
 //   yr_gui_mobile.cpp  android
 //
 // 어느 파일이 컴파일될지는 src/platform/sources.cmake 가 YR_PLATFORM 을 보고 고릅니다.
-// 세 구현 모두 이 헤더가 선언한 것을 전부 정의해야 합니다.
+// 세 구현 모두 이 헤더가 선언한 것을 전부 정의해야 합니다. 단 입력 질의(Window 의 isKeyDown 등)는
+// 플랫폼 공통인 yr_input.cpp 가 정의하고, 플랫폼 구현은 상태 칸(detail::inputState)만 내줍니다.
+
+#include <cstddef>
+#include <cstdint>
 
 namespace yr {
+
+    /// 임시 2D 벡터. 수학 라이브러리가 들어오면 그쪽 vec2 로 바꿉니다.
+    struct vec2 {
+        float x = 0, y = 0;
+    };
+
+    /// 플랫폼 공통 키 코드. 값이 0 부터 빈틈없이 이어져 상태 배열의 인덱스로 바로 씁니다.
+    /// 물리 키 위치 기준입니다(배열이 다른 자판에서도 Key::Q 는 QWERTY 의 Q 자리).
+    enum class Key : uint16_t {
+        A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+        D0, D1, D2, D3, D4, D5, D6, D7, D8, D9,
+        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+        F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24,
+        SPACE, APOSTROPHE, COMMA, MINUS, PERIOD, SLASH, SEMICOLON, EQUAL,
+        LEFT_BRACKET, BACKSLASH, RIGHT_BRACKET, GRAVE,
+        ESCAPE, ENTER, TAB, BACKSPACE, INSERT, DEL,   // DELETE 는 Windows.h 매크로와 겹침
+        RIGHT, LEFT, DOWN, UP, PAGE_UP, PAGE_DOWN, HOME, END,
+        CAPS_LOCK, SCROLL_LOCK, NUM_LOCK, PRINT_SCREEN, PAUSE, MENU,
+        NUMPAD_0, NUMPAD_1, NUMPAD_2, NUMPAD_3, NUMPAD_4, NUMPAD_5, NUMPAD_6, NUMPAD_7, NUMPAD_8, NUMPAD_9,
+        NUMPAD_DECIMAL, NUMPAD_DIVIDE, NUMPAD_MULTIPLY, NUMPAD_SUBTRACT, NUMPAD_ADD, NUMPAD_ENTER, NUMPAD_EQUAL,
+        LEFT_SHIFT, LEFT_CONTROL, LEFT_ALT, LEFT_SUPER,
+        RIGHT_SHIFT, RIGHT_CONTROL, RIGHT_ALT, RIGHT_SUPER,
+        BACK,   // android 뒤로 가기
+        COUNT
+    };
+
+    enum class MouseButton : uint8_t {
+        LEFT, RIGHT, MIDDLE, BACK, FORWARD,
+        COUNT
+    };
+
+    /// 한 프레임 안에 들어온 키 입력 하나. 길게 눌러 생기는 반복 입력은 들어가지 않습니다.
+    struct KeyInput {
+        Key key;
+        bool down;
+    };
+
+    /// 터치 하나. 창마다 고정 칸(MAX_TOUCHES)에 담기고, 같은 터치는 끝날 때까지 같은 칸에 있습니다.
+    struct Touch {
+        static constexpr int MAX_TOUCHES = 10;
+        /// 터치가 시작될 때 엔진이 매기는 번호. 재사용하지 않습니다. 쓰인 적 없는 칸은 -1.
+        int64_t id = -1;
+        /// 창 왼쪽 위가 0,0, 단위는 픽셀.
+        vec2 pos;
+        /// 시작된 프레임 번호, 끝났으면 끝난 프레임 번호의 부호 반전. 멤버 함수로 읽는 편이 쉽습니다.
+        int32_t frame = 0;
+        bool isPressed() const;
+        bool isPressedNow() const;
+        bool isUpNow() const;
+    };
+
+    /// 연속된 원소를 range-for 로 읽기 위한 얇은 범위.
+    template<class T>
+    struct ConstRange {
+        const T* first;
+        const T* last;
+        const T* begin() const { return first; }
+        const T* end() const { return last; }
+        size_t size() const { return static_cast<size_t>(last - first); }
+        bool empty() const { return first == last; }
+    };
 
     struct WindowCreationOptions{
         int width = 640, height = 360;
@@ -42,8 +107,29 @@ namespace yr {
             void destroy();
             bool isValid() const;
         public:
+            /// 모든 창의 이벤트를 처리하고 입력 프레임을 하나 넘깁니다. 아래 질의의 '이번 프레임'은
+            /// 마지막 pollEvents 가 처리한 이벤트를 말합니다.
             bool pollEvents();
             void close();
+        public:
+            // ---- 입력 질의. 이 창에 들어온 입력만 봅니다. 주 창은 getMainWindow() 로 ----
+            /// 주어진 키가 지금 눌려 있는지.
+            bool isKeyDown(Key key) const;
+            /// 주어진 키가 이번 프레임에 눌렸는지(같은 프레임에 눌렸다 떼여도 true).
+            bool isKeyDownNow(Key key) const;
+            /// 주어진 키가 이번 프레임에 떼였는지(같은 프레임에 떼였다 눌려도 true).
+            bool isKeyUpNow(Key key) const;
+            bool isKeyDown(MouseButton button) const;
+            bool isKeyDownNow(MouseButton button) const;
+            bool isKeyUpNow(MouseButton button) const;
+            /// 마지막 커서 위치. 창 왼쪽 위가 0,0, 단위는 픽셀.
+            vec2 cursorPos() const;
+            /// 이번 프레임 스크롤의 합. 단위는 휠 눈금, y 는 위(멀어지는 쪽)가 +, x 는 오른쪽이 +.
+            vec2 scroll() const;
+            /// 이번 프레임에 들어온 키 입력을 들어온 순서대로.
+            ConstRange<KeyInput> frameKeyInputs() const;
+            /// 터치 칸 전부(MAX_TOUCHES 개). 쓰는 칸은 isPressed() 나 isUpNow() 로 거릅니다.
+            ConstRange<Touch> touches() const;
 #if defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
         public:
             // GL 계열 전용. 다른 백엔드 빌드에는 선언 자체가 없습니다(설계 03 §3.2).
