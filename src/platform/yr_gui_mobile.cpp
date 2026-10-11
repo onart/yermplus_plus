@@ -19,7 +19,7 @@ namespace yr {
         android_app* app{};
         int width, height;
         bool active = false; // =true
-        bool minimized = false; // =sleeping. PAUSE/RESUME 처리(TODO)가 생기기 전까지는 쓰이지 않음
+        bool minimized = false; // APP_CMD_STOP ~ START. 화면에서 완전히 사라진 동안
         bool closed = false;
         // 표면(ANativeWindow)이 없는 상태. TERM_WINDOW ~ INIT_WINDOW.
         // 최소화가 아니라 **표면 파괴**입니다. 프로세스와 android_main 은 살아 있고,
@@ -188,6 +188,11 @@ namespace yr {
         LOGWITH("surface lost, generation", gui.surfaceGeneration);
     }
 
+    static void windowMinimizedCallback(int minimized){
+        gui.minimized = (bool)minimized;
+        LOGWITH(minimized);
+    }
+
     static void windowFocusCallback(int focused){
         gui.active = (bool)focused;
         LOGWITH(focused);
@@ -212,8 +217,16 @@ namespace yr {
             case APP_CMD_GAINED_FOCUS: windowFocusCallback(1); break;
             case APP_CMD_LOST_FOCUS:   windowFocusCallback(0); break;
             case APP_CMD_DESTROY:      windowCloseCallback();    break;
-            // TODO APP_CMD_PAUSE / APP_CMD_RESUME / APP_CMD_SAVE_STATE
-            //      슬립 진입/복귀 세부 처리
+            // 화면에서 완전히 사라짐/다시 보임. PC 최소화·웹 탭 숨김과 같은 자리입니다.
+            case APP_CMD_STOP:         windowMinimizedCallback(1); break;
+            case APP_CMD_START:        windowMinimizedCallback(0); break;
+            // 아래는 응용단에 알리는 길(3단계의 이벤트 전달)이 생기면 연결합니다. 지금은 로그만.
+            // PAUSE/RESUME 은 초점(GAINED/LOST_FOCUS)과 거의 겹칩니다(멀티 윈도우에서 보이지만 앞이 아닐 때 차이).
+            // SAVE_STATE 는 곧 프로세스가 죽을 수 있으니 저장하라는 신호입니다(glue 의 savedState 로 넘김).
+            case APP_CMD_PAUSE:        LOGWITH("pause");      break;
+            case APP_CMD_RESUME:       LOGWITH("resume");     break;
+            case APP_CMD_SAVE_STATE:   LOGWITH("save state"); break;
+            case APP_CMD_LOW_MEMORY:   LOGWITH("low memory"); break;
             default: break;
         }
     }
