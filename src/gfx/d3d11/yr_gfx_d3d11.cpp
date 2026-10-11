@@ -303,10 +303,10 @@ namespace yr {
         }
 
         /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
-        bool framebufferSize(const detail::NativeHandle& h, UINT& width, UINT& height) {
+        bool framebufferSize(const detail::NativeHandle& h, UINT* width, UINT* height) {
             if(h.width <= 0 || h.height <= 0) return false;
-            width = static_cast<UINT>(h.width);
-            height = static_cast<UINT>(h.height);
+            *width = static_cast<UINT>(h.width);
+            *height = static_cast<UINT>(h.height);
             return true;
         }
     }
@@ -330,7 +330,7 @@ namespace yr {
         Window& w = getWindow();
         const detail::NativeHandle h = detail::nativeHandle(w);
         UINT width = 0, height = 0;
-        if(!h.hwnd || !framebufferSize(h, width, height)) return;
+        if(!h.hwnd || !framebufferSize(h, &width, &height)) return;
 
         auto p = new PresentData;
         data = p;
@@ -358,7 +358,7 @@ namespace yr {
 
         const HWND hwnd = static_cast<HWND>(h.hwnd);
         UINT width = 0, height = 0;
-        if(!framebufferSize(h, width, height)) { status = SurfaceStatus::MINIMIZED; return; }
+        if(!framebufferSize(h, &width, &height)) { status = SurfaceStatus::MINIMIZED; return; }
 
         if(!p) {
             p = new PresentData;

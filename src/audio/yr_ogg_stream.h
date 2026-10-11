@@ -25,7 +25,7 @@ namespace yr::detail {
         OggStream& operator=(const OggStream&) = delete;
 
         /// 파일을 열어 머리만 확인하고 닫습니다. 실패하면 false.
-        static bool probe(const char* assetPath, Info& info);
+        static bool probe(const char* assetPath, Info* info);
 
         /// 재생용으로 엽니다. 출력은 스테레오 f32, outRate. 실패하면 false.
         bool open(const char* assetPath, uint32_t outRate);

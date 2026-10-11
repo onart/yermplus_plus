@@ -95,8 +95,8 @@ namespace yr {
             bool initialized = false;
         };
 
-        /// 링 버퍼에서 최대 cap 프레임을 읽고 읽은 수를 돌려줍니다. 원본이 끝났고 다 읽었으면 ended 를 세웁니다.
-        ma_uint32 readStream(StreamRing& r, float* out, ma_uint32 cap, bool& ended) {
+        /// 링 버퍼에서 최대 cap 프레임을 읽고 읽은 수를 돌려줍니다. 원본이 끝났고 다 읽었으면 *ended 를 세웁니다.
+        ma_uint32 readStream(StreamRing& r, float* out, ma_uint32 cap, bool* ended) {
             const bool eof = r.eof.load(std::memory_order_acquire);   // written 보다 먼저: eof 를 봤으면 마지막 written 도 보임
             const uint64_t w = r.written.load(std::memory_order_acquire);
             const uint64_t rp = r.readPos.load(std::memory_order_relaxed);
@@ -106,7 +106,7 @@ namespace yr {
             std::memcpy(out, r.frames.data() + slot * CHANNELS, size_t(first) * CHANNELS * sizeof(float));
             std::memcpy(out + first * CHANNELS, r.frames.data(), size_t(n - first) * CHANNELS * sizeof(float));
             r.readPos.store(rp + n, std::memory_order_release);
-            ended = eof && rp + n == w;
+            *ended = eof && rp + n == w;
             return n;
         }
 
@@ -131,7 +131,7 @@ namespace yr {
             const ma_uint32 cap = *outCount;
             if (s->storage == SoundStorage::STREAM) {
                 bool ended = false;
-                const ma_uint32 n = readStream(*v->stream, out[0], cap, ended);
+                const ma_uint32 n = readStream(*v->stream, out[0], cap, &ended);
                 std::memset(out[0] + size_t(n) * CHANNELS, 0, size_t(cap - n) * CHANNELS * sizeof(float));
                 if (ended) { v->done.store(true, std::memory_order_release); }
                 return;
@@ -222,7 +222,7 @@ namespace yr {
         if (storage == SoundStorage::STREAM) {
             // 머리만 확인합니다. 열 수 없는 파일을 재생 때가 아니라 지금 알리기 위함입니다.
             detail::OggStream::Info info;
-            if (!detail::OggStream::probe(assetPath, info)) { return {}; }
+            if (!detail::OggStream::probe(assetPath, &info)) { return {}; }
             auto data = makeShared<detail::SoundData>();
             data->storage = storage;
             data->frameCount = info.sampleRate ? info.frames * state->sampleRate / info.sampleRate : 0;

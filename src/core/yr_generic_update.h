@@ -763,18 +763,18 @@ namespace yr {
                     s->cell = Cell(pos);
                     --tombs;
                 }
-                else { s = appendSlot(owner, pos); }
+                else { s = appendSlot(owner, &pos); }
             }
-            else { s = appendSlot(owner, pos); }
+            else { s = appendSlot(owner, &pos); }
 
             owning.insert(key, s->cell);
             ++live;
             return Pointer(owner, s->cell);
         }
 
-        Slot* appendSlot(const Entity& owner, uint32_t& pos) {
-            pos = static_cast<uint32_t>(dense.size());
-            return &dense.emplace_back(owner, pos);
+        Slot* appendSlot(const Entity& owner, uint32_t* pos) {
+            *pos = static_cast<uint32_t>(dense.size());
+            return &dense.emplace_back(owner, *pos);
         }
 
         // ---- 제거 ----------------------------------------------------------------

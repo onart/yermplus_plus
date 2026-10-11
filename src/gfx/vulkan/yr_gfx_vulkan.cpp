@@ -226,13 +226,13 @@ namespace yr {
         }
 
         /// 그래픽스 큐 계열. 없으면 false.
-        bool findGraphicsFamily(VkPhysicalDevice gpu, uint32_t& family) {
+        bool findGraphicsFamily(VkPhysicalDevice gpu, uint32_t* family) {
             uint32_t n = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
             std::vector<VkQueueFamilyProperties> v(n);
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, v.data());
             for(uint32_t i = 0; i < n; ++i) {
-                if(v[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { family = i; return true; }
+                if(v[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { *family = i; return true; }
             }
             return false;
         }
@@ -243,7 +243,7 @@ namespace yr {
         }
 
         /// 남은 후보 중 점수가 가장 높은 GPU(같으면 열거 순). 없으면 VK_NULL_HANDLE.
-        VkPhysicalDevice pickGpu(uint32_t& family) {
+        VkPhysicalDevice pickGpu(uint32_t* family) {
             uint32_t n = 0;
             vkEnumeratePhysicalDevices(ctx->instance, &n, nullptr);
             std::vector<VkPhysicalDevice> gpus(n);
@@ -252,7 +252,7 @@ namespace yr {
             uint64_t bestScore = 0;
             for(VkPhysicalDevice gpu : gpus) {
                 uint32_t f = 0;
-                if(isExcluded(gpu) || !findGraphicsFamily(gpu, f)) continue;
+                if(isExcluded(gpu) || !findGraphicsFamily(gpu, &f)) continue;
                 bool ok = true;
                 for(const char* e : DEVICE_EXTENSIONS) ok = ok && hasDeviceExtension(gpu, e);
                 if(!ok) continue;
@@ -260,7 +260,7 @@ namespace yr {
                 if(!best || score > bestScore) {
                     best = gpu;
                     bestScore = score;
-                    family = f;
+                    *family = f;
                 }
             }
             return best;
@@ -270,7 +270,7 @@ namespace yr {
         bool createDevice() {
             for(;;) {
                 uint32_t family = 0;
-                VkPhysicalDevice gpu = pickGpu(family);
+                VkPhysicalDevice gpu = pickGpu(&family);
                 if(!gpu) {
                     LOGWITH("No usable GPU for Vulkan");
                     return false;
@@ -663,10 +663,10 @@ namespace yr {
         }
 
         /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
-        bool framebufferSize(const detail::NativeHandle& h, uint32_t& width, uint32_t& height) {
+        bool framebufferSize(const detail::NativeHandle& h, uint32_t* width, uint32_t* height) {
             if(h.width <= 0 || h.height <= 0) return false;
-            width = static_cast<uint32_t>(h.width);
-            height = static_cast<uint32_t>(h.height);
+            *width = static_cast<uint32_t>(h.width);
+            *height = static_cast<uint32_t>(h.height);
             return true;
         }
     }
@@ -705,7 +705,7 @@ namespace yr {
             }
             if(!ensureDeviceObjects(*p)) return;
             uint32_t width = 0, height = 0;
-            if(!framebufferSize(h, width, height)) return;   // 최소화
+            if(!framebufferSize(h, &width, &height)) return;   // 최소화
 
             p->vsync = detail::windowGfx(w)->vsync;
             const VkResult r = buildSwapchain(*p, width, height);
@@ -729,7 +729,7 @@ namespace yr {
         if(!ensureDeviceObjects(*p)) { status = SurfaceStatus::LOST; return; }
 
         uint32_t width = 0, height = 0;
-        if(!framebufferSize(h, width, height)) { status = SurfaceStatus::MINIMIZED; return; }
+        if(!framebufferSize(h, &width, &height)) { status = SurfaceStatus::MINIMIZED; return; }
         p->vsync = detail::windowGfx(getWindow())->vsync;
 
         auto failed = [&](VkResult r) {

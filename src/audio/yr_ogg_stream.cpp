@@ -87,12 +87,12 @@ namespace yr::detail {
     OggStream::OggStream() = default;
     OggStream::~OggStream() = default;
 
-    bool OggStream::probe(const char* assetPath, Info& info) {
+    bool OggStream::probe(const char* assetPath, Info* info) {
         OggStream s;
         if (!s.open(assetPath, 48000)) { return false; }
-        info.channels = s.impl->channels;
-        info.sampleRate = stb_vorbis_get_info(s.impl->vorbis).sample_rate;
-        info.frames = lastGranule(s.impl->file);
+        info->channels = s.impl->channels;
+        info->sampleRate = stb_vorbis_get_info(s.impl->vorbis).sample_rate;
+        info->frames = lastGranule(s.impl->file);
         return true;
     }
 
