@@ -14,6 +14,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include "../core/yr_ticket_vector.h"
 
 namespace yr {
 
@@ -66,6 +68,11 @@ namespace yr {
         bool isPressedNow() const;
         bool isUpNow() const;
     };
+
+    /// 키 콜백. 등록한 키가 눌리거나(down = true) 떼일 때 불립니다. 길게 눌러 생기는 반복은 오지 않습니다.
+    using KeyCallback = std::function<void(Key key, bool down)>;
+    /// 창(프레임버퍼) 크기 콜백. 최소화 등으로 0 이 될 수 있습니다.
+    using ResizeCallback = std::function<void(int width, int height)>;
 
     /// 연속된 원소를 range-for 로 읽기 위한 얇은 범위.
     template<class T>
@@ -130,6 +137,15 @@ namespace yr {
             ConstRange<KeyInput> frameKeyInputs() const;
             /// 터치 칸 전부(MAX_TOUCHES 개). 쓰는 칸은 isPressed() 나 isUpNow() 로 거릅니다.
             ConstRange<Touch> touches() const;
+        public:
+            // ---- 콜백 등록. 돌려받은 티켓이 사라지거나 reset 되면 해지됩니다 ----
+            // 콜백은 pollEvents 안에서 이벤트를 처리하는 순서대로 불리고, 그 시점의 질의 상태는 이미 갱신돼 있습니다.
+            // 티켓은 **창보다 먼저** 놓아야 합니다(창이 파괴되면 티켓이 가리키는 목록도 사라짐).
+            // 콜백 안에서 자기 티켓을 놓으면 그 순간 콜백 객체가 파괴되므로, 그 뒤에는 캡처를 건드리지 마십시오.
+            /// key 가 눌리거나 떼일 때. 키마다 따로 등록합니다.
+            UniqueTicket addKeyCallback(Key key, KeyCallback callback);
+            /// 창 크기가 바뀔 때. 연속으로 바뀌면 최신 값만 올 수 있습니다.
+            UniqueTicket addResizeCallback(ResizeCallback callback);
 #if defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
         public:
             // GL 계열 전용. 다른 백엔드 빌드에는 선언 자체가 없습니다(설계 03 §3.2).

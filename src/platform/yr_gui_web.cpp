@@ -5,6 +5,7 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 // Web (emscripten) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
@@ -25,7 +26,7 @@ namespace yr {
         bool closed = false;
         GUIConfig config{};
         detail::WindowGfx gfx{};
-        detail::InputState input;
+        std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
 #if defined(YR_USE_WEBGL)
         EMSCRIPTEN_WEBGL_CONTEXT_HANDLE glContext{}; // 캔버스의 WebGL2 컨텍스트. 창과 함께 만들고 지웁니다
 #endif
@@ -329,6 +330,7 @@ namespace yr {
         if(gui.instance) return pWindow(nullptr);
 
         gui.canvas = YR_CANVAS;
+        gui.input = std::make_unique<detail::InputState>();
 
         // resizable / decorated 는 웹에서 의미가 없습니다.
         EM_ASM({ document.title = UTF8ToString($0); }, options.titleu8);
@@ -350,6 +352,7 @@ namespace yr {
         gui.active = !gui.minimized;
 
         registerCallbacks();
+        detail::notifyResize(*gui.input, gui.width, gui.height);   // 첫 크기는 기록만
 
         gui.instance = new Window;
         gui.instance->p = gui.instance;
@@ -366,15 +369,16 @@ namespace yr {
         detail::beginInputFrame();
         for(const WebInput& in : pendingInput){
             switch(in.type){
-                case WebInput::Type::KEY: detail::inputKey(gui.input, Key(in.code), in.down); break;
-                case WebInput::Type::BUTTON: detail::inputMouseButton(gui.input, MouseButton(in.code), in.down); break;
-                case WebInput::Type::CURSOR: detail::inputCursor(gui.input, in.v); break;
-                case WebInput::Type::SCROLL: detail::inputScroll(gui.input, in.v); break;
-                case WebInput::Type::TOUCH: detail::inputTouch(gui.input, in.id, in.touch, in.v); break;
-                case WebInput::Type::RELEASE_ALL: detail::inputReleaseAll(gui.input); break;
+                case WebInput::Type::KEY: detail::inputKey(*gui.input, Key(in.code), in.down); break;
+                case WebInput::Type::BUTTON: detail::inputMouseButton(*gui.input, MouseButton(in.code), in.down); break;
+                case WebInput::Type::CURSOR: detail::inputCursor(*gui.input, in.v); break;
+                case WebInput::Type::SCROLL: detail::inputScroll(*gui.input, in.v); break;
+                case WebInput::Type::TOUCH: detail::inputTouch(*gui.input, in.id, in.touch, in.v); break;
+                case WebInput::Type::RELEASE_ALL: detail::inputReleaseAll(*gui.input); break;
             }
         }
         pendingInput.clear();
+        detail::notifyResize(*gui.input, gui.width, gui.height);   // 크기는 onResize 가 바로 바꿔 둠. 콜백은 여기서
         return false;
     }
 
@@ -394,6 +398,6 @@ namespace yr {
     }
 
     detail::InputState* detail::inputState(const Window& w){
-        return w.isValid() ? &gui.input : nullptr;
+        return w.isValid() ? gui.input.get() : nullptr;
     }
 }

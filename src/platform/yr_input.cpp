@@ -58,12 +58,15 @@ namespace yr {
         if (i >= static_cast<size_t>(Key::COUNT)) { return; }
         const int32_t before = s.keys[i].frame;
         press(s.keys[i], down);
-        if (s.keys[i].frame == before) { return; }   // 바뀐 것이 없으면 목록에도 안 넣음
+        if (s.keys[i].frame == before) { return; }   // 바뀐 것이 없으면 목록에도 콜백에도 안 넣음
         if (s.frameKeysFrame != inputFrame) {
             s.frameKeys.clear();
             s.frameKeysFrame = inputFrame;
         }
         s.frameKeys.push_back(KeyInput{ key, down });
+        if (auto& cbs = s.keyCallbacks[i]) {
+            cbs->forEach([key, down](KeyCallback& f) { f(key, down); });
+        }
     }
 
     void detail::inputMouseButton(InputState& s, MouseButton button, bool down) {
@@ -117,6 +120,16 @@ namespace yr {
         }
     }
 
+    void detail::notifyResize(InputState& s, int width, int height) {
+        if (s.sizeKnown && s.lastWidth == width && s.lastHeight == height) { return; }
+        const bool first = !s.sizeKnown;
+        s.sizeKnown = true;
+        s.lastWidth = width;
+        s.lastHeight = height;
+        if (first) { return; }
+        s.resizeCallbacks.forEach([width, height](ResizeCallback& f) { f(width, height); });
+    }
+
     // ---- 응용단 질의 --------------------------------------------------------------------------
 
     bool Touch::isPressed() const { return frame > 0; }
@@ -150,5 +163,22 @@ namespace yr {
         const detail::InputState* s = detail::inputState(*this);
         if (!s) { return { nullptr, nullptr }; }
         return { s->touches, s->touches + Touch::MAX_TOUCHES };
+    }
+
+    // ---- 콜백 등록 ----------------------------------------------------------------------------
+
+    UniqueTicket Window::addKeyCallback(Key key, KeyCallback callback) {
+        detail::InputState* s = detail::inputState(*this);
+        const size_t i = static_cast<size_t>(key);
+        if (!s || i >= static_cast<size_t>(Key::COUNT) || !callback) { return {}; }
+        auto& cbs = s->keyCallbacks[i];
+        if (!cbs) { cbs = std::make_unique<TicketVector<KeyCallback, 4>>(); }
+        return cbs->emplace(std::move(callback));
+    }
+
+    UniqueTicket Window::addResizeCallback(ResizeCallback callback) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !callback) { return {}; }
+        return s->resizeCallbacks.emplace(std::move(callback));
     }
 }

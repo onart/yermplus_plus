@@ -311,6 +311,7 @@ namespace yr {
             case WindowEvent::Type::SIZE:
                 v->width = e.payload.size.width;
                 v->height = e.payload.size.height;
+                detail::notifyResize(v->input, v->width, v->height);
                 break;
             case WindowEvent::Type::FOCUS:
                 v->active = e.payload.on;
@@ -421,6 +422,7 @@ namespace yr {
             return pWindow(nullptr);
         }
         WindowValue::GLFWinstances++;
+        detail::notifyResize(v->input, v->width, v->height);   // 첫 크기는 기록만
         if(!mainWindowH) mainWindowH = v;
         return pWindow(v);
     }

@@ -15,6 +15,7 @@
 #include "yr_gui.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace yr::detail {
@@ -92,6 +93,13 @@ namespace yr::detail {
         int32_t frameKeysFrame = 0;
         Touch touches[Touch::MAX_TOUCHES];
         int64_t nativeTouchId[Touch::MAX_TOUCHES]{};   // 칸별 플랫폼 포인터 번호(쓰는 동안만 의미)
+
+        // ---- 콜백 ----
+        /// 키별 콜백 목록. 처음 등록할 때 만듭니다(대부분의 키는 등록이 없음).
+        std::unique_ptr<TicketVector<KeyCallback, 4>> keyCallbacks[static_cast<size_t>(Key::COUNT)];
+        TicketVector<ResizeCallback, 4> resizeCallbacks;
+        int lastWidth = 0, lastHeight = 0;   // 크기 콜백에 마지막으로 알린 값
+        bool sizeKnown = false;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };
@@ -109,6 +117,9 @@ namespace yr::detail {
     void inputTouch(InputState& s, int64_t nativeId, TouchAction action, vec2 pos);
     /// 눌린 키·버튼을 전부 떼고 진행 중인 터치를 끝냅니다(포커스를 잃었는데 플랫폼이 떼기를 안 보낼 때).
     void inputReleaseAll(InputState& s);
+    /// 창(프레임버퍼) 크기를 알립니다. 지난번 알린 값과 다를 때만 크기 콜백을 부릅니다. 처음 한 번은
+    /// 기록만 합니다. pollEvents 안에서 부릅니다(콜백이 tick 안에서만 돌도록).
+    void notifyResize(InputState& s, int width, int height);
 }
 
 #endif // YR_GUI_INTERNAL_H_

@@ -2,6 +2,7 @@
 #include "yr_gui_internal.h"
 #include "../core/yr_log.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
+#include <memory>
 #if defined(YR_USE_GLES3)
 #   include <EGL/egl.h>
 #   include <EGL/eglext.h>
@@ -28,7 +29,7 @@ namespace yr {
         uint32_t surfaceGeneration = 0; // 표면이 붙을 때마다 +1 (yr_gui_internal.h 참고)
         GUIConfig config{};
         detail::WindowGfx gfx{};
-        detail::InputState input;
+        std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
 #if defined(YR_USE_GLES3)
         // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
@@ -217,7 +218,7 @@ namespace yr {
     static void keyCallback(const GameActivityKeyEvent* e){
         if(e->repeatCount > 0) return;
         if(e->action != AKEY_EVENT_ACTION_DOWN && e->action != AKEY_EVENT_ACTION_UP) return;
-        detail::inputKey(gui.input, mapKey(e->keyCode), e->action == AKEY_EVENT_ACTION_DOWN);
+        detail::inputKey(*gui.input, mapKey(e->keyCode), e->action == AKEY_EVENT_ACTION_DOWN);
     }
 
     static vec2 pointerPos(const GameActivityPointerAxes& p){
@@ -233,7 +234,7 @@ namespace yr {
         };
         const int32_t changed = state ^ gui.mouseButtons;
         for(const auto& m : MAP){
-            if(changed & m.bit) detail::inputMouseButton(gui.input, m.button, (state & m.bit) != 0);
+            if(changed & m.bit) detail::inputMouseButton(*gui.input, m.button, (state & m.bit) != 0);
         }
         gui.mouseButtons = state;
     }
@@ -248,32 +249,32 @@ namespace yr {
             switch(action){
                 case AMOTION_EVENT_ACTION_DOWN:
                 case AMOTION_EVENT_ACTION_POINTER_DOWN:
-                    detail::inputTouch(gui.input, e->pointers[index].id, detail::TouchAction::DOWN, pointerPos(e->pointers[index]));
+                    detail::inputTouch(*gui.input, e->pointers[index].id, detail::TouchAction::DOWN, pointerPos(e->pointers[index]));
                     break;
                 case AMOTION_EVENT_ACTION_UP:
                 case AMOTION_EVENT_ACTION_POINTER_UP:
-                    detail::inputTouch(gui.input, e->pointers[index].id, detail::TouchAction::UP, pointerPos(e->pointers[index]));
+                    detail::inputTouch(*gui.input, e->pointers[index].id, detail::TouchAction::UP, pointerPos(e->pointers[index]));
                     break;
                 case AMOTION_EVENT_ACTION_MOVE:
                     for(int32_t i = 0; i < e->pointerCount; ++i){
-                        detail::inputTouch(gui.input, e->pointers[i].id, detail::TouchAction::MOVE, pointerPos(e->pointers[i]));
+                        detail::inputTouch(*gui.input, e->pointers[i].id, detail::TouchAction::MOVE, pointerPos(e->pointers[i]));
                     }
                     break;
                 case AMOTION_EVENT_ACTION_CANCEL:
                     for(int32_t i = 0; i < e->pointerCount; ++i){
-                        detail::inputTouch(gui.input, e->pointers[i].id, detail::TouchAction::UP, pointerPos(e->pointers[i]));
+                        detail::inputTouch(*gui.input, e->pointers[i].id, detail::TouchAction::UP, pointerPos(e->pointers[i]));
                     }
                     break;
                 default: break;
             }
         }
         else if((e->source & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE){
-            detail::inputCursor(gui.input, pointerPos(e->pointers[0]));
+            detail::inputCursor(*gui.input, pointerPos(e->pointers[0]));
             if(action == AMOTION_EVENT_ACTION_SCROLL){
                 // VSCROLL 은 위가 +, HSCROLL 은 오른쪽이 + 로 공통 규약과 같습니다.
                 const float x = GameActivityPointerAxes_getAxisValue(&e->pointers[0], AMOTION_EVENT_AXIS_HSCROLL);
                 const float y = GameActivityPointerAxes_getAxisValue(&e->pointers[0], AMOTION_EVENT_AXIS_VSCROLL);
-                detail::inputScroll(gui.input, vec2{ x, y });
+                detail::inputScroll(*gui.input, vec2{ x, y });
             }
             // 실제 마우스는 buttonState 를 채우지만, 주입된 입력(adb input mouse 등)은 버튼 비트 없이
             // DOWN/UP 만 옵니다. 그때는 주 버튼으로 봅니다.
@@ -322,7 +323,7 @@ namespace yr {
         LOGWITH(focused);
         // 초점을 잃은 뒤로는 떼기가 오지 않을 수 있습니다.
         if(!focused){
-            detail::inputReleaseAll(gui.input);
+            detail::inputReleaseAll(*gui.input);
             gui.mouseButtons = 0;
         }
     }
@@ -371,6 +372,7 @@ namespace yr {
         }
         
         if(gui.instance) return pWindow(nullptr);
+        gui.input = std::make_unique<detail::InputState>();
 #if defined(YR_USE_GLES3)
         if(!createEGL()){
             destroyEGL();
@@ -393,9 +395,16 @@ namespace yr {
             gui.surfaceLost = true;
         }
 
+        detail::notifyResize(*gui.input, gui.width, gui.height);   // 첫 크기는 기록만(표면이 없으면 0)
+
         gui.instance = new Window;
         gui.instance->p = gui.instance;
         return pWindow(gui.instance);
+    }
+
+    /// 크기 콜백. 표면이 없는 동안(TERM_WINDOW ~ INIT_WINDOW)은 크기를 모르므로 알리지 않습니다.
+    static void notifyResizeIfAny(){
+        if(!gui.surfaceLost) detail::notifyResize(*gui.input, gui.width, gui.height);
     }
 
     bool Window::pollEvents(){
@@ -424,6 +433,7 @@ namespace yr {
             if(ib->motionEventsCount) android_app_clear_motion_events(ib);
         }
 
+        notifyResizeIfAny();
         if(gui.app->destroyRequested) gui.closed = true;
         if(gui.closed){
             return true;
@@ -491,6 +501,6 @@ namespace yr {
     }
 
     detail::InputState* detail::inputState(const Window& w){
-        return w.isValid() ? &gui.input : nullptr;
+        return w.isValid() ? gui.input.get() : nullptr;
     }
 }
