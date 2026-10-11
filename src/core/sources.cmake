@@ -8,4 +8,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_system.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_shared_ptr.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ticket_vector.cpp
 )
