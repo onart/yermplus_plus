@@ -118,6 +118,12 @@ namespace yr {
             /// 마지막 pollEvents 가 처리한 이벤트를 말합니다.
             bool pollEvents();
             void close();
+            /// 창이 화면에서 사라졌는지. PC 는 최소화, 웹은 탭이 숨겨짐(document.hidden),
+            /// android 는 앱이 화면에서 완전히 사라졌거나(STOP ~ START) 표면이 없을 때.
+            /// 마지막 pollEvents 까지 반영된 값입니다.
+            bool isHidden() const;
+            /// 창이 입력 초점을 가졌는지. 키 입력은 초점이 있는 창으로만 옵니다.
+            bool isFocused() const;
         public:
             // ---- 입력 질의. 이 창에 들어온 입력만 봅니다. 주 창은 getMainWindow() 로 ----
             /// 주어진 키가 지금 눌려 있는지.

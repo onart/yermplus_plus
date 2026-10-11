@@ -94,6 +94,14 @@ namespace yr {
         return gui.instance && p == (void*)gui.instance;
     }
 
+    bool Window::isHidden() const {
+        return isValid() && gui.minimized;
+    }
+
+    bool Window::isFocused() const {
+        return isValid() && gui.active;
+    }
+
     static void windowSizeCallback(int w, int h){
         gui.width = w;
         gui.height = h;
@@ -349,7 +357,7 @@ namespace yr {
 #endif
 
         gui.minimized = EM_ASM_INT({ return document.hidden ? 1 : 0; }) != 0;
-        gui.active = !gui.minimized;
+        gui.active = EM_ASM_INT({ return document.hasFocus() ? 1 : 0; }) != 0;
 
         registerCallbacks();
         detail::notifyResize(*gui.input, gui.width, gui.height);   // 첫 크기는 기록만

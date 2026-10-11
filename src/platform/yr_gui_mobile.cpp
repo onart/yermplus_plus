@@ -146,6 +146,15 @@ namespace yr {
         return gui.instance && p == (void*)gui.instance;
     }
 
+    bool Window::isHidden() const {
+        // 표면이 없으면 보이지 않습니다. 대개 STOP 과 겹치지만 표면만 바뀌는 순간도 있습니다.
+        return isValid() && (gui.minimized || gui.surfaceLost);
+    }
+
+    bool Window::isFocused() const {
+        return isValid() && gui.active;
+    }
+
     static void windowSizeCallback(int w, int h){
         gui.width = w;
         gui.height = h;

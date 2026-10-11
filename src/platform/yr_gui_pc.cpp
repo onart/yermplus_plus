@@ -397,6 +397,7 @@ namespace yr {
         glfwSetDropCallback(window, dropCallback);
         liveWindows.push_back(v);
         glfwShowWindow(window);
+        v->active = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;   // 이후 변화는 FOCUS 레코드로
         return v;
     }
 
@@ -473,6 +474,14 @@ namespace yr {
 
     bool Window::isValid() const {
         return p != nullptr;
+    }
+
+    bool Window::isHidden() const {
+        return p && reinterpret_cast<WindowValue*>(p)->minimized;
+    }
+
+    bool Window::isFocused() const {
+        return p && reinterpret_cast<WindowValue*>(p)->active;
     }
 
     Window& Window::getMainWindow(){
