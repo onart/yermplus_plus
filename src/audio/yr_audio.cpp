@@ -1,5 +1,6 @@
 #include "yr_audio.h"
 #include "yr_adpcm.h"
+#include "yr_ogg_stream.h"
 #include "../core/yr_log.h"
 #include "../platform/yr_file.h"
 
@@ -11,18 +12,20 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace yr {
 
     namespace detail {
-        /// 그래프 샘플레이트로 바꿔 둔 음원. storage 에 따라 둘 중 하나만 찹니다.
+        /// 음원. storage 에 따라 해당 칸만 찹니다. PCM·ADPCM 은 그래프 샘플레이트로 바꿔 둔 것입니다.
         struct SoundData {
             SoundStorage storage = SoundStorage::PCM;
             uint64_t frameCount = 0;
             std::vector<float> pcm;       // PCM: 스테레오 f32 인터리브
             std::vector<uint8_t> adpcm;   // ADPCM: yr_adpcm.h 의 블록들
             uint32_t adpcmChannels = 0;   // ADPCM: 1 또는 2
+            std::string path;             // STREAM: 재생마다 여는 asset
         };
     }
 
@@ -40,8 +43,42 @@ namespace yr {
 
         ma_node_vtable submixVtable = { submixProcess, nullptr, 1, 1, MA_NODE_FLAG_PASSTHROUGH };
 
+        // ---------------------------------------------------------------- 스트리밍 링 버퍼
+        // 단일 생산자(채우는 쪽, 지금은 메인 스레드)·단일 소비자(오디오 스레드). 위치는 계속 늘어나는 프레임 수이고
+        // 칸은 위치 % capacity. 채우는 쪽은 written 을, 읽는 쪽은 readPos 를 release 로 내놓습니다.
+        // 원본이 끝나면 채우는 쪽이 마지막 written 을 내놓은 뒤 eof 를 세웁니다.
+        // 채우는 함수(fillStream)는 스레드를 가리지 않으므로 나중에 전용 스레드로 옮길 수 있습니다.
+        struct StreamRing {
+            detail::OggStream source;      // 채우는 쪽 전용
+            std::vector<float> frames;     // capacity × 스테레오
+            uint64_t capacity = 0;
+            std::atomic<uint64_t> written{ 0 };
+            std::atomic<uint64_t> readPos{ 0 };
+            std::atomic<bool> eof{ false };
+        };
+
+        void fillStream(StreamRing& r) {
+            if (r.eof.load(std::memory_order_relaxed)) { return; }
+            uint64_t w = r.written.load(std::memory_order_relaxed);
+            uint64_t space = r.capacity - (w - r.readPos.load(std::memory_order_acquire));
+            while (space > 0) {
+                const uint64_t slot = w % r.capacity;
+                const uint64_t part = std::min(space, r.capacity - slot);   // 끝에서 감기 전까지
+                const uint64_t n = r.source.read(r.frames.data() + slot * CHANNELS, part);
+                w += n;
+                space -= n;
+                r.written.store(w, std::memory_order_release);
+                if (r.source.ended()) {
+                    r.eof.store(true, std::memory_order_release);
+                    return;
+                }
+                if (n < part) { return; }   // 변환기가 진전 없이 멈춤. 다음 차례에 다시
+            }
+        }
+
         // ---------------------------------------------------------------- 음성 노드
         // 입력 0, 출력 1. 음원을 커서부터 내보내고, 끝나면 무음을 내며 done 을 세웁니다.
+        // STREAM 은 링 버퍼에서 읽습니다. 채워진 게 모자라면(채우는 쪽이 늦음) 모자란 만큼 무음을 내고 끝내지는 않습니다.
         // ADPCM 은 출력 버퍼에 바로 풉니다. 앞 샘플의 상태를 이어받아야 하므로 채널별 상태를 들고 다니며,
         // 블록 첫 프레임에서는 머리글에서 다시 읽습니다. 커서는 0 부터 앞으로만 갑니다(임의 위치로 옮기려면 블록 머리부터 풀어 와야 함).
         // sound·cursor 는 붙이기 전에 메인 스레드가 쓰고, 붙은 뒤에는 오디오 스레드만 씁니다.
@@ -50,11 +87,28 @@ namespace yr {
             const detail::SoundData* sound = nullptr;
             uint64_t cursor = 0;
             detail::AdpcmState adpcm[2];
+            StreamRing* stream = nullptr;   // STREAM 일 때만
             std::atomic<bool> done{ false };
             // 메인 스레드 전용
             SharedPtr<detail::SoundData> hold;
+            std::unique_ptr<StreamRing> streamOwner;
             bool initialized = false;
         };
+
+        /// 링 버퍼에서 최대 cap 프레임을 읽고 읽은 수를 돌려줍니다. 원본이 끝났고 다 읽었으면 ended 를 세웁니다.
+        ma_uint32 readStream(StreamRing& r, float* out, ma_uint32 cap, bool& ended) {
+            const bool eof = r.eof.load(std::memory_order_acquire);   // written 보다 먼저: eof 를 봤으면 마지막 written 도 보임
+            const uint64_t w = r.written.load(std::memory_order_acquire);
+            const uint64_t rp = r.readPos.load(std::memory_order_relaxed);
+            const ma_uint32 n = static_cast<ma_uint32>(std::min<uint64_t>(w - rp, cap));
+            const uint64_t slot = rp % r.capacity;
+            const uint64_t first = std::min<uint64_t>(n, r.capacity - slot);
+            std::memcpy(out, r.frames.data() + slot * CHANNELS, size_t(first) * CHANNELS * sizeof(float));
+            std::memcpy(out + first * CHANNELS, r.frames.data(), size_t(n - first) * CHANNELS * sizeof(float));
+            r.readPos.store(rp + n, std::memory_order_release);
+            ended = eof && rp + n == w;
+            return n;
+        }
 
         /// n 프레임을 out 에 씁니다. n 은 남은 프레임 이하.
         void readAdpcm(Voice* v, float* out, ma_uint32 n) {
@@ -75,6 +129,13 @@ namespace yr {
             Voice* v = reinterpret_cast<Voice*>(node);
             const detail::SoundData* s = v->sound;
             const ma_uint32 cap = *outCount;
+            if (s->storage == SoundStorage::STREAM) {
+                bool ended = false;
+                const ma_uint32 n = readStream(*v->stream, out[0], cap, ended);
+                std::memset(out[0] + size_t(n) * CHANNELS, 0, size_t(cap - n) * CHANNELS * sizeof(float));
+                if (ended) { v->done.store(true, std::memory_order_release); }
+                return;
+            }
             const uint64_t left = s->frameCount - v->cursor;
             const ma_uint32 n = static_cast<ma_uint32>(std::min<uint64_t>(left, cap));
             if (s->storage == SoundStorage::ADPCM) {
@@ -99,6 +160,7 @@ namespace yr {
             bool graphInitialized = false;
             bool deviceInitialized = false;
             uint32_t sampleRate = 0;
+            uint64_t streamFrames = 0;                        // 스트리밍 링 버퍼 프레임 수
             std::vector<std::unique_ptr<Submix>> submixes;   // 노드 주소가 움직이면 안 되므로 각각 할당
             std::vector<std::unique_ptr<Voice>> voices;
             std::vector<Voice*> busy;                         // 그래프에 붙어 있는 음성
@@ -117,6 +179,13 @@ namespace yr {
 
         void dataCallback(ma_device* device, void* output, const void*, ma_uint32 frameCount) {
             auto s = static_cast<AudioState*>(device->pUserData);
+#if defined(YR_PLATFORM_WEB) && !defined(MA_ENABLE_AUDIO_WORKLETS) && !defined(__EMSCRIPTEN_PTHREADS__)
+            // 웹(ScriptProcessorNode)은 이 콜백이 메인 스레드에서 돕니다. 탭이 가려지면 rAF(collect)는 멈추지만 오디오는 계속 돌므로
+            // 여기서도 채웁니다. 같은 스레드라 busy 목록을 봐도 안전합니다. AudioWorklet·pthread 로 가면 이 전제가 깨지므로 막아 둠.
+            for (Voice* v : s->busy) {
+                if (v->stream) { fillStream(*v->stream); }
+            }
+#endif
             ma_node_graph_read_pcm_frames(&s->graph, output, frameCount, nullptr);
         }
 
@@ -150,6 +219,18 @@ namespace yr {
 
     Sound Sound::load(const char* assetPath, SoundStorage storage) {
         if (!state) { return {}; }
+        if (storage == SoundStorage::STREAM) {
+            // 머리만 확인합니다. 열 수 없는 파일을 재생 때가 아니라 지금 알리기 위함입니다.
+            detail::OggStream::Info info;
+            if (!detail::OggStream::probe(assetPath, info)) { return {}; }
+            auto data = makeShared<detail::SoundData>();
+            data->storage = storage;
+            data->frameCount = info.sampleRate ? info.frames * state->sampleRate / info.sampleRate : 0;
+            data->path = assetPath;
+            Sound s;
+            s.data = std::move(data);
+            return s;
+        }
         std::vector<uint8_t> file = readAsset(assetPath);
         if (file.empty()) { return {}; }
 
@@ -213,6 +294,7 @@ namespace yr {
         auto owner = std::make_unique<AudioState>();
         AudioState* s = owner.get();
         s->sampleRate = config.sampleRate;
+        s->streamFrames = std::max<uint64_t>(1024, uint64_t(double(config.sampleRate) * config.streamBufferSeconds));
 
         ma_node_graph_config graphConfig = ma_node_graph_config_init(CHANNELS);
         if (ma_node_graph_init(&graphConfig, nullptr, &s->graph) != MA_SUCCESS) {
@@ -265,9 +347,14 @@ namespace yr {
             // 떼기는 오디오 스레드가 이 노드를 다 읽을 때까지 기다리므로, 이후 음원을 놓아도 안전합니다.
             ma_node_detach_output_bus(&v->base, 0);
             v->hold.reset();
+            v->stream = nullptr;
+            v->streamOwner.reset();
             state->idle.push_back(v);
             busy[i] = busy.back();
             busy.pop_back();
+        }
+        for (Voice* v : busy) {
+            if (v->stream) { fillStream(*v->stream); }
         }
     }
 
@@ -278,8 +365,19 @@ namespace yr {
 
     void Audio::play(const Sound& sound, uint32_t submix) {
         if (!state || !sound || submix >= state->submixes.size()) { return; }
+        // 스트리밍은 파일을 열고 링 버퍼를 한 번 가득 채운 뒤 붙입니다.
+        std::unique_ptr<StreamRing> ring;
+        if (sound.data->storage == SoundStorage::STREAM) {
+            ring = std::make_unique<StreamRing>();
+            if (!ring->source.open(sound.data->path.c_str(), state->sampleRate)) { return; }
+            ring->capacity = state->streamFrames;
+            ring->frames.resize(size_t(ring->capacity) * CHANNELS);
+            fillStream(*ring);
+        }
         Voice* v = acquireVoice();
         if (!v) { return; }
+        v->streamOwner = std::move(ring);
+        v->stream = v->streamOwner.get();
         v->hold = sound.data;
         v->sound = v->hold.get();
         v->cursor = 0;   // 0 에서 시작하므로 ADPCM 상태는 첫 블록 머리글에서 읽힘
@@ -288,6 +386,8 @@ namespace yr {
         if (ma_node_attach_output_bus(&v->base, 0, &state->submixes[submix]->base, 0) != MA_SUCCESS) {
             LOGWITH("Failed to attach voice to submix", submix);
             v->hold.reset();
+            v->stream = nullptr;
+            v->streamOwner.reset();
             state->idle.push_back(v);
             return;
         }

@@ -2,4 +2,5 @@
 set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_audio.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_adpcm.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ogg_stream.cpp
 )
