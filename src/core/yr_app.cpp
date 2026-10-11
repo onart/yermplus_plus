@@ -32,9 +32,6 @@ namespace yr {
 
     int Context::appMain(int, char**) {
         GUIConfig cfg{};
-#if defined(YR_PLATFORM_WINDOWS)
-        cfg.threadedPoll = true;
-#endif
         Window::configure(cfg);
 
         WindowCreationOptions options{};

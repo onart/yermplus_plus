@@ -54,9 +54,8 @@ namespace yr {
         const detail::NativeHandle h = detail::nativeHandle(w);
         if(!loaded || !h.glfwWindow) { status = SurfaceStatus::LOST; return; }
 
-        int width = 0, height = 0;
-        glfwGetFramebufferSize(static_cast<GLFWwindow*>(h.glfwWindow), &width, &height);
-        if(width == 0 || height == 0) { status = SurfaceStatus::MINIMIZED; return; }
+        const int width = h.width, height = h.height;
+        if(width <= 0 || height <= 0) { status = SurfaceStatus::MINIMIZED; return; }
 
         w.setMainThread();
 

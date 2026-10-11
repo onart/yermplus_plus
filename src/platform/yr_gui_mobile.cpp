@@ -345,6 +345,10 @@ namespace yr {
         if(!w.isValid() || !gui.app) return h;
         // TERM_WINDOW 뒤로는 glue 가 app->window 를 nullptr 로 만들지만, 명시적 상태를 따릅니다.
         h.window = gui.surfaceLost ? nullptr : gui.app->window;
+        if(h.window){
+            h.width = ANativeWindow_getWidth(static_cast<ANativeWindow*>(h.window));
+            h.height = ANativeWindow_getHeight(static_cast<ANativeWindow*>(h.window));
+        }
         h.surfaceGeneration = gui.surfaceGeneration;
         return h;
     }

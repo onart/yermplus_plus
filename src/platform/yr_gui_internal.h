@@ -41,6 +41,12 @@ namespace yr::detail {
 #else
 #   error "알 수 없는 플랫폼입니다."
 #endif
+        /// 프레임버퍼 크기(창 좌표 정책상 창 크기와 같은 단위). 최소화 등이면 0.
+        /// PC 는 이벤트로 갱신되는 메인 스레드 사본, android 는 그 순간의 ANativeWindow 값, 웹은 캔버스 크기.
+        /// 그래픽스는 플랫폼 함수(glfwGetFramebufferSize 등)를 직접 부르지 말고 이 값을 씁니다
+        /// (windows 는 GLFW 가 다른 스레드에 있어 부를 수 없음).
+        int width;
+        int height;
         /// 표면이 붙을 때마다 1 씩 오르는 번호. 0 이면 표면이 붙은 적이 없거나 창이 무효.
         /// gfx 는 자기가 표면을 만든 세대와 비교해 **다르면 다시 만듭니다.** 핸들 비교로는
         /// 부족합니다 - android 는 TERM_WINDOW 와 INIT_WINDOW 가 한 번의 poll 안에 연달아 올 수

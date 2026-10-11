@@ -55,9 +55,8 @@ namespace yr {
         w.setMainThread();
         if(emscripten_is_webgl_context_lost(emscripten_webgl_get_current_context())) { status = SurfaceStatus::LOST; return; }
 
-        int width = 0, height = 0;
-        emscripten_get_canvas_element_size(h.canvas, &width, &height);
-        if(width == 0 || height == 0) { status = SurfaceStatus::MINIMIZED; return; }
+        const int width = h.width, height = h.height;
+        if(width <= 0 || height <= 0) { status = SurfaceStatus::MINIMIZED; return; }
 
         // 그리는 노드가 아직 없으므로 고정색으로 지웁니다.
         glBindFramebuffer(GL_FRAMEBUFFER, 0);

@@ -64,8 +64,7 @@ namespace yr {
         const detail::NativeHandle h = detail::nativeHandle(w);
         if(!loaded || !h.window) { status = SurfaceStatus::LOST; return; }   // TERM_WINDOW ~ INIT_WINDOW
 
-        const int width = ANativeWindow_getWidth(static_cast<ANativeWindow*>(h.window));
-        const int height = ANativeWindow_getHeight(static_cast<ANativeWindow*>(h.window));
+        const int width = h.width, height = h.height;
         if(width <= 0 || height <= 0) { status = SurfaceStatus::MINIMIZED; return; }
 
         w.setMainThread();

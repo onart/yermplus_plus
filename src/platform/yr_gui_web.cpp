@@ -277,6 +277,8 @@ namespace yr {
         NativeHandle h{};
         if(!w.isValid()) return h;
         h.canvas = gui.canvas;
+        h.width = gui.width;     // 캔버스 drawing buffer 크기(windowSizeCallback 이 맞춰 둠)
+        h.height = gui.height;
         h.surfaceGeneration = 1;   // 캔버스는 창이 사는 동안 그대로입니다
         return h;
     }

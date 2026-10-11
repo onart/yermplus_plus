@@ -5,6 +5,13 @@
 #include <cstdint>
 #include <atomic>
 #include <thread>
+#include <mutex>
+#include <future>
+#include <functional>
+#include <vector>
+#include <algorithm>
+#include <iterator>
+#include <filesystem>
 
 // PC (windows, linux) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
 // 링크 단계가 아니라 여기서 바로 걸립니다.
@@ -12,82 +19,262 @@
 #   error "yr_gui_pc.cpp 은 PC (windows, linux) 전용입니다. src/gui/sources.cmake 의 플랫폼 선택을 확인하십시오."
 #endif
 
+// ---- 스레드 구조 ----------------------------------------------------------------------------
+//
+// windows 는 **전용 이벤트 스레드**가 GLFW 를 맡습니다(glfwInit, 창 생성·파괴, glfwWaitEvents).
+// Windows 메시지는 창을 만든 스레드로 오고, 창을 끌거나 크기를 바꾸는 동안은 시스템의 모달 루프가
+// 그 스레드를 붙잡기 때문에, tick 과 같은 스레드에 두면 그동안 tick 이 멈춥니다.
+//
+//   [이벤트 스레드]  콜백 → A 에 레코드 추가 (락 없음)
+//                    glfwWaitEvents 가 돌아오면 → lock{ B 뒤에 A 를 옮겨 붙임 } → A 비움
+//   [메인 스레드]    pollEvents → lock{ swap(B, C) } → C 를 처리(창 상태 반영 등) → C 비움
+//
+// 메인 스레드가 GLFW 에 시킬 일(창 생성·파괴, 종료)은 반대 방향 명령으로 넘기고 끝날 때까지 기다립니다
+// (glfwPostEmptyEvent 로 깨움). linux 는 스레드 없이 같은 레코드 경로를 씁니다(pollEvents 가
+// glfwPollEvents 후 A 를 바로 처리).
+//
+// 마우스 이동·키 등은 하나하나 쌓고, 창 크기는 **최신 하나만** 넘깁니다(이벤트 스레드가 창별로 들고
+// 있다가 넘길 때 바뀐 것만 레코드 하나로).
+
 namespace yr {
 
-    struct WindowValue{
+    struct WindowValue;
+
+    /// 이벤트 레코드. 종류 1바이트 + 창 + 내용(유니언). 한 벡터에 같은 크기로 들어갑니다.
+    /// DROP 만 경로를 소유하므로 이동만 됩니다.
+    struct WindowEvent{
+        enum class Type : uint8_t { KEY, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE };
+        Type type;
+        WindowValue* window;
+        union Payload{
+            struct { int key, scancode, action, modifiers; } key;
+            struct { int button, action, modifiers; } mouseButton;
+            struct { double x, y; } mousePos;
+            struct { double x, y; } scroll;
+            bool on;                        // FOCUS, MINIMIZE
+            struct { int width, height; } size;   // 프레임버퍼 크기
+            std::filesystem::path* path;    // DROP. 소유(문자열 다루기용)
+        } payload;
+
+        WindowEvent(Type t, WindowValue* w) : type(t), window(w), payload{} {}
+        WindowEvent(WindowEvent&& o) noexcept : type(o.type), window(o.window), payload(o.payload) {
+            if(type == Type::DROP) o.payload.path = nullptr;
+        }
+        WindowEvent& operator=(WindowEvent&& o) noexcept {
+            if(this != &o){
+                release();
+                type = o.type;
+                window = o.window;
+                payload = o.payload;
+                if(type == Type::DROP) o.payload.path = nullptr;
+            }
+            return *this;
+        }
+        WindowEvent(const WindowEvent&) = delete;
+        WindowEvent& operator=(const WindowEvent&) = delete;
+        ~WindowEvent(){ release(); }
     private:
-    public:
+        void release(){
+            if(type == Type::DROP){ delete payload.path; payload.path = nullptr; }
+        }
+    };
+
+    struct WindowValue{
         GLFWwindow* handle{};
-        int width, height;
+        // ---- 메인 스레드 사본. 레코드를 처리하며 갱신 ----
+        int width = 0, height = 0;   // 프레임버퍼 크기
         bool active = false;
         bool minimized = false;
         bool closed = false;
         detail::WindowGfx gfx{};
-        inline static std::atomic_uint32_t GLFWinstances = 0;
-        inline static std::thread* pollThread{};
+        // ---- 이벤트 스레드 전용. 최신값만 넘기는 것 ----
+        int pendingWidth = 0, pendingHeight = 0;
+        bool sizeDirty = false;
+
+        inline static uint32_t GLFWinstances = 0;   // 메인 스레드
         inline static GUIConfig config{};
-        struct Event{
-            int type;
-            union {
-                struct {int key, scancode, action, modifiers;} key;
-                struct {int key, action, modifiers;} mouseButton;
-                struct {double x, y;} mousePos;
-                struct {double nx, ny;} mouseScroll;
-                struct {bool b;} minimize;
-            }payload;
-        };
     };
 
     static WindowValue* mainWindowH = nullptr;
 
-    inline static void logGLFWError(const char* desc){
-        const char* err{};
-        glfwGetError(&err);
-        if(!err) err = "unknown error";
-        LOGRAW(desc, ':', err);
+    namespace {
+        std::vector<WindowEvent> eventsA;   // 이벤트 스레드만
+        std::vector<WindowEvent> eventsB;   // 공유. eventsMtx
+        std::vector<WindowEvent> eventsC;   // 메인 스레드만
+        std::mutex eventsMtx;
+        std::vector<WindowValue*> liveWindows;   // 이벤트 스레드가 아는 창(크기 최신값 넘김용)
+
+        inline void logGLFWError(const char* desc){
+            const char* err{};
+            glfwGetError(&err);
+            if(!err) err = "unknown error";
+            LOGRAW(desc, ':', err);
+        }
+
+        /// 최신값만 넘기는 것들을 A 에 레코드로 옮깁니다. 이벤트 스레드에서.
+        void queueLatest(){
+            for(WindowValue* v : liveWindows){
+                if(!v->sizeDirty) continue;
+                WindowEvent& e = eventsA.emplace_back(WindowEvent::Type::SIZE, v);
+                e.payload.size = { v->pendingWidth, v->pendingHeight };
+                v->sizeDirty = false;
+            }
+        }
+
+#if defined(YR_PLATFORM_WINDOWS)
+        // ---- 이벤트 스레드와 반대 방향 명령 ----
+        std::thread guiThread;
+        std::thread::id guiThreadId;
+        std::mutex commandsMtx;
+        std::vector<std::function<void()>> commands;
+        bool stopping = false;   // 이벤트 스레드만 읽고 씀(명령 안에서 세움)
+
+        void runCommands(){
+            std::vector<std::function<void()>> todo;
+            {
+                std::lock_guard lock(commandsMtx);
+                todo.swap(commands);
+            }
+            for(auto& f : todo) f();
+        }
+
+        void guiThreadMain(std::promise<bool>* ready){
+            if(!glfwInit()){
+                LOGHERE;
+                logGLFWError("Failed to initialize GLFW");
+                ready->set_value(false);
+                return;
+            }
+            ready->set_value(true);
+            for(;;){
+                runCommands();
+                if(stopping) break;
+                glfwWaitEvents();
+                queueLatest();
+                if(!eventsA.empty()){
+                    std::lock_guard lock(eventsMtx);
+                    eventsB.insert(eventsB.end(), std::make_move_iterator(eventsA.begin()), std::make_move_iterator(eventsA.end()));
+                }
+                eventsA.clear();
+            }
+            glfwTerminate();
+        }
+
+        bool startGuiThread(){
+            if(guiThread.joinable()) return true;
+            stopping = false;
+            std::promise<bool> ready;
+            auto ok = ready.get_future();
+            guiThread = std::thread(guiThreadMain, &ready);
+            guiThreadId = guiThread.get_id();
+            if(ok.get()) return true;
+            guiThread.join();
+            return false;
+        }
+
+        /// f 를 이벤트 스레드에서 돌리고 끝날 때까지 기다립니다.
+        template<class F> auto onGuiThread(F&& f) -> decltype(f()) {
+            using R = decltype(f());
+            std::packaged_task<R()> task(std::forward<F>(f));
+            auto result = task.get_future();
+            {
+                std::lock_guard lock(commandsMtx);
+                commands.emplace_back([&task]{ task(); });
+            }
+            glfwPostEmptyEvent();
+            return result.get();
+        }
+
+        void stopGuiThread(){
+            if(!guiThread.joinable()) return;
+            onGuiThread([]{ stopping = true; });
+            guiThread.join();
+        }
+#else
+        template<class F> auto onGuiThread(F&& f) -> decltype(f()) { return f(); }
+#endif
     }
 
-    static void windowSizeCallback(GLFWwindow* p, int w, int h){
-        WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        v->width = w;
-        v->height = h;
+    // ---- GLFW 콜백. 이벤트 스레드(linux 는 메인 스레드)에서 A 에 쌓기만 합니다 -----------------
+    static WindowValue* valueOf(GLFWwindow* p){ return (WindowValue*)glfwGetWindowUserPointer(p); }
+
+    static void framebufferSizeCallback(GLFWwindow* p, int w, int h){
+        WindowValue* v = valueOf(p);
+        v->pendingWidth = w;
+        v->pendingHeight = h;
+        v->sizeDirty = true;
     }
 
     static void keyCallback(GLFWwindow* p, int key, int scancode, int action, int modifiers){
-        //WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        LOGWITH((uint64_t)p, key, scancode, action, modifiers);
+        eventsA.emplace_back(WindowEvent::Type::KEY, valueOf(p)).payload.key = { key, scancode, action, modifiers };
     }
 
-    static void mouseButtonCallback(GLFWwindow* p, int key, int action, int modifiers){
-        //WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        LOGWITH((uint64_t)p, key, action, modifiers);
+    static void mouseButtonCallback(GLFWwindow* p, int button, int action, int modifiers){
+        eventsA.emplace_back(WindowEvent::Type::MOUSE_BUTTON, valueOf(p)).payload.mouseButton = { button, action, modifiers };
     }
 
     static void mousePosCallback(GLFWwindow* p, double x, double y){
-        //WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        LOGWITH((uint64_t)p, x, y);
+        eventsA.emplace_back(WindowEvent::Type::MOUSE_POS, valueOf(p)).payload.mousePos = { x, y };
     }
 
-    static void scrollCallback(GLFWwindow* p, double nx, double ny){
-        //WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        LOGWITH((uint64_t)p, nx, ny);
+    static void scrollCallback(GLFWwindow* p, double x, double y){
+        eventsA.emplace_back(WindowEvent::Type::SCROLL, valueOf(p)).payload.scroll = { x, y };
     }
 
     static void windowFocusCallback(GLFWwindow* p, int focused){
-        WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        v->active = (bool)focused;
-        LOGWITH((uint64_t)p, focused);
+        eventsA.emplace_back(WindowEvent::Type::FOCUS, valueOf(p)).payload.on = focused != 0;
     }
 
     static void windowMinimizedCallback(GLFWwindow* p, int minimized){
-        WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        v->minimized = (bool)minimized;
-        LOGWITH((uint64_t)p, minimized);
+        eventsA.emplace_back(WindowEvent::Type::MINIMIZE, valueOf(p)).payload.on = minimized != 0;
     }
 
     static void windowCloseCallback(GLFWwindow* p){
-        WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        v->closed = true;
+        eventsA.emplace_back(WindowEvent::Type::CLOSE, valueOf(p));
+    }
+
+    static void dropCallback(GLFWwindow* p, int count, const char** paths){
+        for(int i = 0; i < count; ++i){
+            eventsA.emplace_back(WindowEvent::Type::DROP, valueOf(p)).payload.path = new std::filesystem::path(std::filesystem::u8path(paths[i]));
+        }
+    }
+
+    /// 메인 스레드에서 레코드 하나를 처리합니다. 창 상태는 메인 스레드 사본에 반영하고,
+    /// 입력은 응용단에 전달하는 길이 생기기 전까지 로그만 남깁니다.
+    static void dispatch(const WindowEvent& e){
+        WindowValue* v = e.window;
+        switch(e.type){
+            case WindowEvent::Type::SIZE:
+                v->width = e.payload.size.width;
+                v->height = e.payload.size.height;
+                break;
+            case WindowEvent::Type::FOCUS:
+                v->active = e.payload.on;
+                LOGWITH((uint64_t)v->handle, "focus", e.payload.on);
+                break;
+            case WindowEvent::Type::MINIMIZE:
+                v->minimized = e.payload.on;
+                LOGWITH((uint64_t)v->handle, "minimized", e.payload.on);
+                break;
+            case WindowEvent::Type::CLOSE:
+                v->closed = true;
+                break;
+            case WindowEvent::Type::KEY:
+                LOGWITH((uint64_t)v->handle, e.payload.key.key, e.payload.key.scancode, e.payload.key.action, e.payload.key.modifiers);
+                break;
+            case WindowEvent::Type::MOUSE_BUTTON:
+                LOGWITH((uint64_t)v->handle, e.payload.mouseButton.button, e.payload.mouseButton.action, e.payload.mouseButton.modifiers);
+                break;
+            case WindowEvent::Type::MOUSE_POS:
+                LOGWITH((uint64_t)v->handle, e.payload.mousePos.x, e.payload.mousePos.y);
+                break;
+            case WindowEvent::Type::SCROLL:
+                LOGWITH((uint64_t)v->handle, e.payload.scroll.x, e.payload.scroll.y);
+                break;
+            case WindowEvent::Type::DROP:
+                LOGWITH((uint64_t)v->handle, "drop", e.payload.path->u8string());
+                break;
+        }
     }
 
     pWindow::pWindow(void* p){
@@ -100,22 +287,10 @@ namespace yr {
             return;
         }
         WindowValue::config = cfg;
-        if(cfg.threadedPoll){
-            /*
-            WindowValue::pollThread = new std::thread([](){
-                
-            });
-            */
-        }
     }
 
-    pWindow Window::create(const WindowCreationOptions& options){
-        if(!glfwInit()){
-            LOGHERE;
-            logGLFWError("Failed to initialize GLFW");
-            return pWindow(nullptr);
-        }
-
+    /// GLFW 스레드에서 창을 만듭니다. 실패하면 nullptr.
+    static WindowValue* createOnGuiThread(const WindowCreationOptions& options){
         glfwWindowHint(GLFW_DECORATED, options.decorated);
         glfwWindowHint(GLFW_RESIZABLE, options.resizable);
         glfwWindowHint(GLFW_VISIBLE, false);
@@ -125,9 +300,9 @@ namespace yr {
 #elif defined(YR_USE_GL3)
         glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, 1);
-		glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 #else
 #error "unexpected preprocess time branch"
 #endif
@@ -135,12 +310,13 @@ namespace yr {
         if(!window){
             LOGHERE;
             logGLFWError("Failed to create GLFW window");
-            return pWindow(nullptr);
+            return nullptr;
         }
-        WindowValue* newV = new WindowValue;
-        newV->handle = window;
-        glfwSetWindowUserPointer(window, newV);
-        glfwSetFramebufferSizeCallback(window, windowSizeCallback);
+        WindowValue* v = new WindowValue;
+        v->handle = window;
+        glfwGetFramebufferSize(window, &v->width, &v->height);   // 첫 크기는 레코드 없이 바로(메인 스레드가 기다리는 중)
+        glfwSetWindowUserPointer(window, v);
+        glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
         glfwSetKeyCallback(window, keyCallback);
         glfwSetMouseButtonCallback(window, mouseButtonCallback);
         glfwSetCursorPosCallback(window, mousePosCallback);
@@ -148,10 +324,36 @@ namespace yr {
         glfwSetWindowFocusCallback(window, windowFocusCallback);
         glfwSetWindowIconifyCallback(window, windowMinimizedCallback);
         glfwSetWindowCloseCallback(window, windowCloseCallback);
+        glfwSetDropCallback(window, dropCallback);
+        liveWindows.push_back(v);
         glfwShowWindow(window);
+        return v;
+    }
+
+    pWindow Window::create(const WindowCreationOptions& options){
+#if defined(YR_PLATFORM_WINDOWS)
+        if(!startGuiThread()) return pWindow(nullptr);
+#else
+        if(!glfwInit()){
+            LOGHERE;
+            logGLFWError("Failed to initialize GLFW");
+            return pWindow(nullptr);
+        }
+#endif
+        WindowValue* v = onGuiThread([&]{ return createOnGuiThread(options); });
+        if(!v){
+            if(WindowValue::GLFWinstances == 0u){
+#if defined(YR_PLATFORM_WINDOWS)
+                stopGuiThread();
+#else
+                glfwTerminate();
+#endif
+            }
+            return pWindow(nullptr);
+        }
         WindowValue::GLFWinstances++;
-        if(!mainWindowH) mainWindowH = newV;
-        return pWindow(newV);
+        if(!mainWindowH) mainWindowH = v;
+        return pWindow(v);
     }
 
     Window::~Window(){
@@ -168,13 +370,34 @@ namespace yr {
             LOGWITH("Invalid access");
             return;
         }
-        // WSI trigger: assert destroyed earlier
-        glfwDestroyWindow(v->handle);
-        delete v;
-        if(--WindowValue::GLFWinstances == 0u){
-            glfwTerminate();
+#if defined(YR_USE_GL3)
+        // 다른 스레드에 current 인 컨텍스트의 창은 파괴할 수 없습니다(GLFW). 메인 스레드에서 먼저 뗍니다.
+        if(glfwGetCurrentContext() == v->handle) glfwMakeContextCurrent(nullptr);
+#endif
+        // GLFW 쪽: 창을 부수고, 아직 넘기지 않은 이 창의 레코드와 최신값을 버립니다.
+        onGuiThread([v]{
+            glfwDestroyWindow(v->handle);
+            liveWindows.erase(std::remove(liveWindows.begin(), liveWindows.end(), v), liveWindows.end());
+            eventsA.erase(std::remove_if(eventsA.begin(), eventsA.end(), [v](const WindowEvent& e){ return e.window == v; }), eventsA.end());
+        });
+        // 메인 쪽: 넘어온 레코드에서도 이 창을 지웁니다.
+        auto isV = [v](const WindowEvent& e){ return e.window == v; };
+        {
+            std::lock_guard lock(eventsMtx);
+            eventsB.erase(std::remove_if(eventsB.begin(), eventsB.end(), isV), eventsB.end());
         }
+        eventsC.erase(std::remove_if(eventsC.begin(), eventsC.end(), isV), eventsC.end());
+        delete v;
         p = nullptr;
+        if(--WindowValue::GLFWinstances == 0u){
+#if defined(YR_PLATFORM_WINDOWS)
+            stopGuiThread();
+            std::lock_guard lock(eventsMtx);
+            eventsB.clear();
+#else
+            glfwTerminate();
+#endif
+        }
     }
 
     bool Window::isValid() const {
@@ -187,12 +410,25 @@ namespace yr {
     }
 
 #define WV reinterpret_cast<WindowValue*>(p)
+    /// 모든 창의 이벤트를 한꺼번에 처리합니다(GLFW 가 창 구분 없이 받으므로). 반환은 이 창이 닫혔는가.
     bool Window::pollEvents(){
         if(!p) return true;
         if(WV->closed){
             return true;
         }
+#if defined(YR_PLATFORM_WINDOWS)
+        {
+            std::lock_guard lock(eventsMtx);
+            eventsB.swap(eventsC);
+        }
+#else
         glfwPollEvents();
+        queueLatest();
+        eventsC.insert(eventsC.end(), std::make_move_iterator(eventsA.begin()), std::make_move_iterator(eventsA.end()));
+        eventsA.clear();
+#endif
+        for(const WindowEvent& e : eventsC) dispatch(e);
+        eventsC.clear();
         if(WV->closed){
             return true;
         }
@@ -208,6 +444,7 @@ namespace yr {
     }
 
 #if defined(YR_USE_GL3)
+    // 컨텍스트를 current 로 두기·스왑 간격·스왑은 아무 스레드에서나 됩니다(GLFW).
     void Window::setMainThread(){
         if(!p) return;
         if(glfwGetCurrentContext() != WV->handle) glfwMakeContextCurrent(WV->handle);
@@ -246,9 +483,11 @@ namespace yr {
         auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
         if(!v || !v->handle) return h;
         h.glfwWindow = v->handle;
+        h.width = v->width;     // 메인 스레드 사본(레코드로 갱신)
+        h.height = v->height;
         h.surfaceGeneration = 1;   // PC 는 창이 사는 동안 표면이 바뀌지 않습니다
 #if defined(YR_PLATFORM_WINDOWS)
-        h.hwnd = glfwGetWin32Window(v->handle);
+        h.hwnd = glfwGetWin32Window(v->handle);   // 아무 스레드에서나 됨(GLFW)
 #endif
         return h;
     }

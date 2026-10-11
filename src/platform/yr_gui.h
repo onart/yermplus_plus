@@ -21,7 +21,7 @@ namespace yr {
     };
 
     struct GUIConfig{
-        bool threadedPoll = false; // windows에서 true 필요
+        // 지금은 설정할 것이 없습니다. windows 의 전용 이벤트 스레드는 설정이 아니라 항상 켜집니다(yr_gui_pc.cpp).
     };
 
     class pWindow;

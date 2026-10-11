@@ -10,8 +10,6 @@
 #endif
 #include <d3d12.h>
 #include <dxgi1_6.h>
-#define GLFW_INCLUDE_NONE
-#include "../../../externals/glfw/include/GLFW/glfw3.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -386,11 +384,9 @@ namespace yr {
         }
 
         bool framebufferSize(const detail::NativeHandle& h, UINT& width, UINT& height) {
-            int w = 0, hh = 0;
-            glfwGetFramebufferSize(static_cast<GLFWwindow*>(h.glfwWindow), &w, &hh);
-            if(w <= 0 || hh <= 0) return false;
-            width = static_cast<UINT>(w);
-            height = static_cast<UINT>(hh);
+            if(h.width <= 0 || h.height <= 0) return false;
+            width = static_cast<UINT>(h.width);
+            height = static_cast<UINT>(h.height);
             return true;
         }
 
@@ -439,7 +435,7 @@ namespace yr {
         drainDebugMessages();
     }
 
-    // 리사이즈는 프레임버퍼 크기(GLFW)를 매 프레임 비교해 잡고, 크기를 바꾼 프레임도 그대로 표시합니다(D3D11 과 같음).
+    // 리사이즈는 프레임버퍼 크기(NativeHandle)를 매 프레임 비교해 잡고, 크기를 바꾼 프레임도 그대로 표시합니다(D3D11 과 같음).
     void PresentGraph::execute() {
         Window& w = getWindow();
         const detail::NativeHandle h = detail::nativeHandle(w);

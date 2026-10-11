@@ -664,22 +664,10 @@ namespace yr {
 
         /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
         bool framebufferSize(const detail::NativeHandle& h, uint32_t& width, uint32_t& height) {
-#if defined(YR_PLATFORM_WINDOWS) || defined(YR_PLATFORM_LINUX)
-            int w = 0, hh = 0;
-            glfwGetFramebufferSize(static_cast<GLFWwindow*>(h.glfwWindow), &w, &hh);
-            if(w <= 0 || hh <= 0) return false;
-            width = static_cast<uint32_t>(w);
-            height = static_cast<uint32_t>(hh);
+            if(h.width <= 0 || h.height <= 0) return false;
+            width = static_cast<uint32_t>(h.width);
+            height = static_cast<uint32_t>(h.height);
             return true;
-#elif defined(YR_PLATFORM_ANDROID)
-            if(!h.window) return false;
-            const int w = ANativeWindow_getWidth(static_cast<ANativeWindow*>(h.window));
-            const int hh = ANativeWindow_getHeight(static_cast<ANativeWindow*>(h.window));
-            if(w <= 0 || hh <= 0) return false;
-            width = static_cast<uint32_t>(w);
-            height = static_cast<uint32_t>(hh);
-            return true;
-#endif
         }
     }
 

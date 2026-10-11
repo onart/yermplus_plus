@@ -167,14 +167,6 @@ namespace yr {
             }
         };
 
-        bool canvasSize(const char* canvas, uint32_t& width, uint32_t& height) {
-            int w = 0, h = 0;
-            emscripten_get_canvas_element_size(canvas, &w, &h);
-            width = static_cast<uint32_t>(w > 0 ? w : 0);
-            height = static_cast<uint32_t>(h > 0 ? h : 0);
-            return width && height;
-        }
-
         /// 지금 디바이스로 표면을 설정합니다. 포맷은 브라우저 선호 포맷(능력 목록의 첫 번째)입니다.
         void configure(PresentData& p, uint32_t width, uint32_t height) {
             if(p.format == WGPUTextureFormat_Undefined) {
@@ -242,8 +234,8 @@ namespace yr {
         auto p = static_cast<PresentData*>(data);
         if(!p) { status = SurfaceStatus::LOST; return; }
 
-        uint32_t width = 0, height = 0;
-        if(!canvasSize(h.canvas, width, height)) { status = SurfaceStatus::MINIMIZED; return; }
+        if(h.width <= 0 || h.height <= 0) { status = SurfaceStatus::MINIMIZED; return; }
+        const uint32_t width = static_cast<uint32_t>(h.width), height = static_cast<uint32_t>(h.height);
         if(p->generation != ctx->generation || p->width != width || p->height != height) configure(*p, width, height);
 
         WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
