@@ -26,6 +26,27 @@ if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
     add_library(yr::glad ALIAS yr_glad)
 endif()
 
+# ---------------------------------------------------------------- miniaudio + stb_vorbis (전 플랫폼)
+# 구현부는 miniaudio_impl.c 하나에 모읍니다. stb_vorbis 는 miniaudio 의 ogg 디코더로도 쓰이고,
+# 우리 쪽에서 직접 부를 때는 STB_VORBIS_HEADER_ONLY 로 <stb/stb_vorbis.c> 를 넣습니다.
+# 설정 매크로는 miniaudio.h 를 넣는 모든 곳에서 같아야 하므로 PUBLIC 입니다.
+#   MA_NO_ENGINE, MA_NO_RESOURCE_MANAGER  노드 그래프를 우리가 직접 돌리므로 엔진은 쓰지 않음
+add_library(yr_miniaudio STATIC ${YR_EXTERNALS_DIR}/miniaudio/miniaudio_impl.c)
+target_include_directories(yr_miniaudio PUBLIC ${YR_EXTERNALS_DIR})
+target_compile_definitions(yr_miniaudio PUBLIC MA_NO_ENGINE MA_NO_RESOURCE_MANAGER)
+if(MSVC)
+    target_compile_options(yr_miniaudio PRIVATE /utf-8)
+else()
+    # stb_vorbis.c 원본의 포인터 비교 경고(clang). 원본은 고치지 않습니다.
+    target_compile_options(yr_miniaudio PRIVATE -Wno-tautological-compare)
+endif()
+if(YR_PLATFORM STREQUAL "linux")
+    find_package(Threads REQUIRED)
+    target_link_libraries(yr_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+set_target_properties(yr_miniaudio PROPERTIES FOLDER "externals")
+add_library(yr::miniaudio ALIAS yr_miniaudio)
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")
