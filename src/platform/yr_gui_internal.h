@@ -70,6 +70,11 @@ namespace yr::detail {
     /// 창의 그래픽스 설정 칸. 유효하지 않은 창이면 nullptr.
     WindowGfx* windowGfx(const Window& w);
 
+#if defined(YR_PLATFORM_ANDROID)
+    /// 진입점이 넘긴 android_app*. 창보다 먼저 있으므로 창 없이도 씁니다(asset 읽기 등).
+    void* androidApp();
+#endif
+
     // ---- 입력 상태 (yr_input.cpp) ----------------------------------------------------------------
     //
     // 창마다 하나. 플랫폼 구현이 창 상태 안에 두고, pollEvents 안에서 아래 input* 함수로 갱신합니다.

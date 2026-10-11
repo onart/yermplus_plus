@@ -121,6 +121,16 @@ function(yr_add_backend name)
 
     if(YR_PLATFORM STREQUAL "web")
         set_target_properties(${app} PROPERTIES SUFFIX ".html")
+        # --preload-file 은 링크 때 싣으므로 assets 가 바뀌면 다시 링크해야 합니다(구성 시점의 파일 목록 기준).
+        file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
+        set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
+    endif()
+
+    # PC: 저장소 assets/ 를 실행 파일 옆으로 복사합니다(yr_file.h). android 는 gradle, web 은 --preload-file.
+    if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
+        add_custom_command(TARGET ${app} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
+            VERBATIM)
     endif()
 
     # GameActivity 의 JNI 진입점은 정적 라이브러리 안에 있고 우리 코드가 참조하지 않으므로,

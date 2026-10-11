@@ -13,6 +13,8 @@ set(_plat_all
     ${CMAKE_CURRENT_LIST_DIR}/yr_gui_pc.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gui_web.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gui_mobile.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_file_std.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_file_mobile.cpp
 )
 
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
@@ -29,6 +31,12 @@ set(_plat_active
     ${CMAKE_CURRENT_LIST_DIR}/yr_entry_${_plat_suffix}.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gui_${_plat_suffix}.cpp
 )
+# 파일 읽기는 PC 와 web 이 표준 입출력 구현 하나를 같이 씁니다.
+if(_plat_suffix STREQUAL "mobile")
+    list(APPEND _plat_active ${CMAKE_CURRENT_LIST_DIR}/yr_file_mobile.cpp)
+else()
+    list(APPEND _plat_active ${CMAKE_CURRENT_LIST_DIR}/yr_file_std.cpp)
+endif()
 
 foreach(f ${_plat_all})
     if(NOT f IN_LIST _plat_active)

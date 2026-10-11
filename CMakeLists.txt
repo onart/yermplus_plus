@@ -39,6 +39,8 @@ if(NOT ANDROID)
 endif()
 
 set(YR_EXTERNALS_DIR ${CMAKE_CURRENT_LIST_DIR}/externals)
+# 런타임에 읽는 파일(src/platform/yr_file.h). PC 는 실행 파일 옆으로 복사, web 은 --preload-file, android 는 gradle.
+set(YR_ASSET_DIR ${CMAKE_CURRENT_LIST_DIR}/assets)
 
 # 콘솔 모드. Windows에서는 서브시스템까지 바뀌고, 그 외 데스크톱에서는 YR_NO_CONSOLE 정의만 붙습니다.
 option(YERM_USE_CONSOLE "콘솔 창을 띄우고 표준 출력을 사용합니다." ON)

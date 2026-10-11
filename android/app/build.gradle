@@ -52,6 +52,13 @@ android {
         prefab true
     }
 
+    // 저장소 assets/ 를 APK 의 assets 로(src/platform/yr_file.h).
+    sourceSets {
+        main {
+            assets.srcDirs += ['../../assets']
+        }
+    }
+
     // 리포 루트의 CMakeLists.txt를 그대로 씁니다. 안드로이드용 빌드 규칙이 따로 존재하지 않습니다.
     externalNativeBuild {
         cmake {

@@ -491,6 +491,10 @@ namespace yr {
         if(!gui.app) gui.app = (android_app*)app;
     }
 
+    void* detail::androidApp(){
+        return gui.app;
+    }
+
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
     detail::NativeHandle detail::nativeHandle(const Window& w){
         NativeHandle h{};

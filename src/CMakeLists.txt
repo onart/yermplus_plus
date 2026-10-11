@@ -64,7 +64,8 @@ elseif(YR_PLATFORM STREQUAL "web")
         "SHELL:-s WASM=1"
         "SHELL:-s ENVIRONMENT=web"
         "SHELL:-s ALLOW_MEMORY_GROWTH=1"
-        "SHELL:-s FILESYSTEM=0"
+        # 저장소 assets/ 를 가상 파일 시스템 /assets 에 싣습니다(yr_file.h). .data 파일이 따로 생깁니다.
+        "SHELL:--preload-file ${YR_ASSET_DIR}@/assets"
     )
     yr_add_backend(webgl
         API     WEBGL
