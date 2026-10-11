@@ -69,6 +69,67 @@ namespace yr {
         Derived& derivedMut() const { return const_cast<Derived&>(static_cast<const Derived&>(*this)); }
         T value;
     };
+
+    /// 약한 참조. 따로 카운터를 두지 않고, 대상과 함께 나눠 갖는 '칸'(Cell, Shared 형)을 하나 들고 있습니다.
+    /// 대상은 죽을 때 칸 안의 자기 주소를 비웁니다. 칸 자체의 수명은 Cell 의 카운터가 맡으므로
+    /// 복사·이동·해제는 Cell 이 처리합니다.
+    ///
+    /// Derived 가 갖출 것(둘 다 칸이 비어 있지 않을 때만 불립니다):
+    ///   bool alive() const;        대상이 아직 살아 있는지.
+    ///   Strong lockTarget() const; 대상이 살아 있으면 강한 참조를 하나 더 만들어 돌려주고, 아니면 빈 Strong.
+    ///                              여러 스레드에서 쓴다면 '살아 있는지 보고 올리기'가 대상의 죽음과 경합하지 않아야 합니다.
+    namespace detail {
+        template<class T> struct WeakAnchorNode {
+            uint32_t refs;
+            T target;
+        };
+    }
+
+    /// Weak 의 Cell 로 쓰는 비원자 기본 앵커. 대상 값 T 하나와 카운터를 따로 할당해 나눠 갖습니다.
+    /// 대상 쪽이 앵커 하나를 들고 있다가, 죽을 때 clear() 로 값을 T{} 로 바꿉니다(T{} = 죽음).
+    /// 약한 참조들은 앵커를 복사해 들고 alive()/target() 을 봅니다. 한 스레드 안에서만 씁니다.
+    template<class T>
+    class WeakAnchor : public Shared<WeakAnchor<T>, detail::WeakAnchorNode<T>*> {
+        using Node = detail::WeakAnchorNode<T>;
+        using Base = Shared<WeakAnchor, Node*>;
+        friend Base;
+    public:
+        static constexpr Node* NONE = nullptr;
+
+        WeakAnchor() = default;
+        static WeakAnchor make(T target) { return WeakAnchor(new Node{ 1, std::move(target) }); }
+        /// 아래 셋은 앵커가 비어 있지 않을 때만 부릅니다.
+        const T& target() const { return this->get()->target; }
+        bool alive() const { return !(this->get()->target == T{}); }
+        void clear() const { this->get()->target = T{}; }
+    private:
+        explicit WeakAnchor(Node* n) : Base(n) {}
+        uint32_t retain() { return ++this->get()->refs; }
+        uint32_t drop() { return --this->get()->refs; }
+        uint32_t count() const { return this->get()->refs; }
+        void destroy() { delete this->get(); }
+    };
+
+    template<class Derived, class Cell>
+    class Weak {
+    public:
+        Weak() = default;
+        explicit Weak(Cell c) : cell(std::move(c)) {}
+
+        /// 칸을 놓습니다. 대상에는 영향이 없습니다.
+        void reset() { cell.reset(); }
+        bool expired() const { return !cell || !derived().alive(); }
+        /// 대상이 살아 있으면 강한 참조를, 아니면 빈 강한 참조를 돌려줍니다.
+        auto lock() const {
+            using Strong = decltype(derived().lockTarget());
+            return cell ? derived().lockTarget() : Strong{};
+        }
+    protected:
+        const Cell& getCell() const { return cell; }
+    private:
+        const Derived& derived() const { return static_cast<const Derived&>(*this); }
+        Cell cell;
+    };
 }
 
 #endif // YR_SHARED_H_
