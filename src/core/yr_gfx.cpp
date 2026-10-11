@@ -94,11 +94,11 @@ namespace yr {
         /// 전부 정리하면 Updator::finalize 전에 알아서 내려갑니다.
         class FrameTrigger final : public Updatee {
         public:
-            static void add(ExecGraph* sink){
+            static void add(PresentGraph* sink){
                 if(!inst) inst = new FrameTrigger;
                 inst->sinks.push_back(sink);
             }
-            static void remove(ExecGraph* sink){
+            static void remove(PresentGraph* sink){
                 if(!inst) return;
                 auto& v = inst->sinks;
                 auto it = std::find(v.begin(), v.end(), sink);
@@ -114,17 +114,26 @@ namespace yr {
             void update(std::chrono::nanoseconds) override {
                 running = true;
                 // 등록 순서대로. 도중에 붙은 싱크는 다음 프레임부터(크기를 먼저 잡음).
+                // 하나도 표시하지 않았으면 Updator 에 알려 프레임 끝에 쉬게 합니다(최소화 등으로
+                // vsync 대기가 없어져 tick 이 최대 속도로 도는 것을 막음).
                 const size_t n = sinks.size();
+                bool presented = false;
                 for(size_t i = 0; i < n; ++i){
-                    if(sinks[i]) sinks[i]->run(0);   // 0: 중복 검사 없음
+                    if(!sinks[i]) continue;
+                    sinks[i]->run(0);   // 0: 중복 검사 없음
+                    if(sinks[i]){       // run 도중 자기가 빠졌을 수 있음
+                        const SurfaceStatus st = sinks[i]->surfaceStatus();
+                        presented |= st == SurfaceStatus::READY || st == SurfaceStatus::SUBOPTIMAL;
+                    }
                 }
+                if(!presented) Updator::notifyNoPresent();
                 running = false;
                 sinks.erase(std::remove(sinks.begin(), sinks.end(), nullptr), sinks.end());
                 if(sinks.empty()){ inst = nullptr; delete this; }   // 자기 update 안의 파괴는 안전(설계 01)
             }
 
             inline static FrameTrigger* inst = nullptr;
-            std::vector<ExecGraph*> sinks;
+            std::vector<PresentGraph*> sinks;
             bool running = false;
         };
     }

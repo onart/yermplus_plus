@@ -1,5 +1,6 @@
 #include "yr_update.h"
 #include "yr_log.h"
+#include "yr_system.h"
 
 #include <vector>
 #include <algorithm>
@@ -23,6 +24,7 @@ namespace yr {
         // 튜닝값. 계약이 아니라서 밖으로 내보내지 않습니다.
         constexpr ns BASE_TICK{1'000'000};      // 주기 양자화 기준 (1ms)
         constexpr ns MAX_DT{250'000'000};       // 죽음의 나선 방지용 전역 상한 (250ms)
+        constexpr ns IDLE_INTERVAL{16'666'667}; // 표시가 없을 때 쉬는 최대 간격 (60Hz)
 
         ns logicalNow{};        // 지금 실행 중인 호출의 논리 시각. 호출 밖에서는 마지막 프레임의 끝.
         uint32_t nextSeq = 0;
@@ -30,6 +32,7 @@ namespace yr {
         std::vector<UpdateSlot*> heap;      // 최소 힙. (due, priority, seq) 오름차순
         std::vector<UpdateSlot*> perFrame;  // 주기 0. (priority, seq) 정렬 유지
         bool perFrameDirty = false;
+        bool noPresent = false;             // 이번 update 에 notifyNoPresent 가 불렸음
 
         // 최소 힙이므로 비교자는 "a 가 뒤에 와야 하면 true".
         // 소유자가 죽어도 키는 슬롯에 남으므로 비교 결과가 도중에 바뀌지 않습니다.
@@ -69,6 +72,8 @@ namespace yr {
 
     ns Updator::now(){ return logicalNow; }
 
+    void Updator::notifyNoPresent(){ noPresent = true; }
+
     Updatee::Updatee(ns period, int priority){
         checkThread("Updatee::Updatee");
         internal = new UpdateSlot{};
@@ -96,6 +101,8 @@ namespace yr {
 
     void Updator::update(ns dt){
         checkThread("Updator::update");
+        const auto wallStart = std::chrono::steady_clock::now();
+        noPresent = false;
         if(dt < ns::zero()) dt = ns::zero();
         if(dt > MAX_DT)     dt = MAX_DT;          // 전역 클램프
 
@@ -143,6 +150,25 @@ namespace yr {
         }
         perFrame.resize(w);
         // logicalNow 는 이미 frameEnd 입니다(프레임 작업 직전에 놓았고 그 뒤로 바뀌지 않음).
+
+        // 3) 표시가 없었으면 쉼. 다음 주기 작업 예정 시각(논리 시각 차이를 실시간으로 옮김)과
+        //    시작 + 1/60초 중 이른 쪽까지. 맨 앞의 묘비는 예정 시각을 당기지 않게 먼저 걷어 냅니다.
+#if !defined(YR_PLATFORM_WEB)
+        if(noPresent){
+            noPresent = false;
+            while(!heap.empty() && !heap.front()->owner){
+                std::pop_heap(heap.begin(), heap.end(), Later{});
+                delete heap.back();
+                heap.pop_back();
+            }
+            auto until = wallStart + IDLE_INTERVAL;
+            if(!heap.empty()){
+                const auto next = std::chrono::steady_clock::now() + (heap.front()->due - logicalNow);
+                if(next < until) until = next;
+            }
+            sleepUntil(until);   // Windows 는 고해상도 타이머(기본 잠은 15.6ms 격자)
+        }
+#endif
     }
 
     void Updator::finalize(){
@@ -158,6 +184,7 @@ namespace yr {
         std::vector<UpdateSlot*>{}.swap(heap);
         std::vector<UpdateSlot*>{}.swap(perFrame);
         perFrameDirty = false;
+        noPresent = false;
         logicalNow = ns::zero();
         nextSeq = 0;
 #ifndef NDEBUG
