@@ -7,8 +7,8 @@
 namespace yr {
 
     namespace detail {
-        template<class D, class = void> struct UniqueReleasable : std::false_type {};
-        template<class D> struct UniqueReleasable<D, std::void_t<decltype(D::RELEASABLE)>> : std::bool_constant<D::RELEASABLE> {};
+        template<class D, class = void> struct Releasable : std::false_type {};
+        template<class D> struct Releasable<D, std::void_t<decltype(D::RELEASABLE)>> : std::bool_constant<D::RELEASABLE> {};
     }
 
     /// std::unique_ptr 처럼 이동만 되는 소유자. 들고 있는 것은 포인터가 아니라 임의 값 T(티켓, 정수 핸들 등)이고,
@@ -59,7 +59,7 @@ namespace yr {
         }
         /// 해제하지 않고 소유만 놓습니다. Derived 가 RELEASABLE 을 켠 경우에만 쓸 수 있습니다.
         T release() {
-            static_assert(detail::UniqueReleasable<Derived>::value, "release() 를 쓰려면 Derived 에 static constexpr bool RELEASABLE = true; 가 필요합니다");
+            static_assert(detail::Releasable<Derived>::value, "release() 를 쓰려면 Derived 에 static constexpr bool RELEASABLE = true; 가 필요합니다");
             return std::exchange(value, Derived::NONE);
         }
         const T& get() const { return value; }
