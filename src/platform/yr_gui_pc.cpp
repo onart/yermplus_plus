@@ -222,9 +222,10 @@ namespace yr {
         glfwSwapInterval(count);
     }
 
-    void Window::glPresent(){
-        if(!p) return;
+    bool Window::glPresent(){
+        if(!p) return true;
         glfwSwapBuffers(WV->handle);
+        return true;
     }
 #endif
 

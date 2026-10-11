@@ -2,6 +2,10 @@
 #include "yr_gui_internal.h"
 #include "../core/yr_log.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
+#if defined(YR_USE_GLES3)
+#   include <EGL/egl.h>
+#   include <EGL/eglext.h>
+#endif
 
 // Mobile (android) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
 // 링크 단계가 아니라 여기서 바로 걸립니다.
@@ -25,8 +29,74 @@ namespace yr {
         uint32_t surfaceGeneration = 0; // 표면이 붙을 때마다 +1 (yr_gui_internal.h 참고)
         GUIConfig config{};
         detail::WindowGfx gfx{};
+#if defined(YR_USE_GLES3)
+        // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
+        // 표면은 ANativeWindow 가 붙어 있는 동안만(INIT_WINDOW 에서 만들고 TERM_WINDOW 에서 버림).
+        EGLDisplay eglDisplay = EGL_NO_DISPLAY;
+        EGLConfig eglConfig{};
+        EGLContext eglContext = EGL_NO_CONTEXT;
+        EGLSurface eglSurface = EGL_NO_SURFACE;
+        bool eglContextLost = false;   // 한 번 잃으면 계속. 복구는 보류(설계 03 §3)
+#endif
         Window* instance{};
     }gui{};
+
+#if defined(YR_USE_GLES3)
+    static bool createEGL(){
+        gui.eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if(gui.eglDisplay == EGL_NO_DISPLAY || !eglInitialize(gui.eglDisplay, nullptr, nullptr)){
+            LOGWITH("Failed to initialize EGL display:", eglGetError());
+            gui.eglDisplay = EGL_NO_DISPLAY;
+            return false;
+        }
+        const EGLint attribs[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+            EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+            EGL_NONE
+        };
+        EGLint count = 0;
+        if(!eglChooseConfig(gui.eglDisplay, attribs, &gui.eglConfig, 1, &count) || count == 0){
+            LOGWITH("No suitable EGL config:", eglGetError());
+            return false;
+        }
+        const EGLint ctxAttribs[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+        gui.eglContext = eglCreateContext(gui.eglDisplay, gui.eglConfig, EGL_NO_CONTEXT, ctxAttribs);
+        if(gui.eglContext == EGL_NO_CONTEXT){
+            LOGWITH("Failed to create GLES3 context:", eglGetError());
+            return false;
+        }
+        return true;
+    }
+
+    static void destroyEGLSurface(){
+        if(gui.eglSurface == EGL_NO_SURFACE) return;
+        // 현재 표면이면 먼저 떼어 냅니다. 컨텍스트도 함께 떼지만 살아 있고, 다음 setMainThread 가 다시 붙입니다.
+        if(eglGetCurrentSurface(EGL_DRAW) == gui.eglSurface){
+            eglMakeCurrent(gui.eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
+        eglDestroySurface(gui.eglDisplay, gui.eglSurface);
+        gui.eglSurface = EGL_NO_SURFACE;
+    }
+
+    static void createEGLSurface(ANativeWindow* w){
+        destroyEGLSurface();
+        if(gui.eglDisplay == EGL_NO_DISPLAY) return;
+        gui.eglSurface = eglCreateWindowSurface(gui.eglDisplay, gui.eglConfig, w, nullptr);
+        if(gui.eglSurface == EGL_NO_SURFACE) LOGWITH("Failed to create EGL surface:", eglGetError());
+    }
+
+    static void destroyEGL(){
+        if(gui.eglDisplay == EGL_NO_DISPLAY) return;
+        destroyEGLSurface();
+        eglMakeCurrent(gui.eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if(gui.eglContext != EGL_NO_CONTEXT) eglDestroyContext(gui.eglDisplay, gui.eglContext);
+        eglTerminate(gui.eglDisplay);
+        gui.eglContext = EGL_NO_CONTEXT;
+        gui.eglDisplay = EGL_NO_DISPLAY;
+    }
+#endif
 
     void Window::configure(const GUIConfig& cfg){
         if(gui.instance){
@@ -54,6 +124,9 @@ namespace yr {
         }
         
         gui.app->onAppCmd = nullptr;
+#if defined(YR_USE_GLES3)
+        destroyEGL();
+#endif
         Window* inst = gui.instance;
         gui.instance = nullptr;
         delete inst;
@@ -97,6 +170,9 @@ namespace yr {
     static void surfaceAttachedCallback(ANativeWindow* w){
         gui.surfaceLost = false;
         ++gui.surfaceGeneration;
+#if defined(YR_USE_GLES3)
+        createEGLSurface(w);
+#endif
         gui.WSItrigger = true;
         windowSizeCallback(ANativeWindow_getWidth(w), ANativeWindow_getHeight(w));
         LOGWITH("surface attached, generation", gui.surfaceGeneration);
@@ -105,8 +181,13 @@ namespace yr {
     /// 표면이 사라짐. 그래픽스 쪽 정리는 여기서 하지 않습니다 - 지연 정리가 정상 경로입니다.
     /// 동기 정리(vkDeviceWaitIdle 등)는 이 콜백을 부르는 Java 메인 스레드를 잡아 ANR 위험이
     /// 있고, 표면 객체는 참조가 잡혀 있어 살아 있으며 이후 present 가 실패로 알려 줍니다.
+    /// 단 GLES3 의 EGLSurface 는 여기서 바로 버립니다. GPU 를 기다리는 일이 아니라 짧고,
+    /// 콜백이 돌아간 뒤로는 창을 쓰지 말라는 것이 android 의 요구이기 때문입니다.
     static void surfaceLostCallback(){
         gui.surfaceLost = true;
+#if defined(YR_USE_GLES3)
+        destroyEGLSurface();
+#endif
         gui.WSItrigger = true;
         LOGWITH("surface lost, generation", gui.surfaceGeneration);
     }
@@ -152,6 +233,12 @@ namespace yr {
         }
         
         if(gui.instance) return pWindow(nullptr);
+#if defined(YR_USE_GLES3)
+        if(!createEGL()){
+            destroyEGL();
+            return pWindow(nullptr);
+        }
+#endif
         gui.app->onAppCmd = onAppCmd;
         android_app_set_motion_event_filter(gui.app, nullptr); // 터치 외 입력 받음
 
@@ -201,6 +288,43 @@ namespace yr {
         }
         return false;
     }
+
+#if defined(YR_USE_GLES3)
+    void Window::setMainThread(){
+        if(!isValid() || gui.eglContextLost || gui.eglContext == EGL_NO_CONTEXT) return;
+        // 표면이 없는 동안(TERM_WINDOW ~ INIT_WINDOW)은 표면 없이 붙여 봅니다(EGL_KHR_surfaceless_context).
+        // 지원하지 않으면 실패하고 그대로 둡니다. 그 사이의 GL 호출은 아무 일도 하지 않습니다.
+        if(eglGetCurrentContext() == gui.eglContext && eglGetCurrentSurface(EGL_DRAW) == gui.eglSurface) return;
+        if(!eglMakeCurrent(gui.eglDisplay, gui.eglSurface, gui.eglSurface, gui.eglContext)){
+            const EGLint e = eglGetError();
+            if(e == EGL_CONTEXT_LOST){
+                LOGWITH("EGL context lost");
+                gui.eglContextLost = true;
+            }
+            else if(gui.eglSurface != EGL_NO_SURFACE){
+                LOGWITH("eglMakeCurrent failed:", e);
+            }
+        }
+    }
+
+    void Window::glRefreshInterval(int count){
+        if(gui.eglDisplay != EGL_NO_DISPLAY) eglSwapInterval(gui.eglDisplay, count);
+    }
+
+    bool Window::glPresent(){
+        if(!isValid() || gui.eglContextLost) return !gui.eglContextLost;
+        if(gui.eglSurface == EGL_NO_SURFACE) return true;
+        if(eglSwapBuffers(gui.eglDisplay, gui.eglSurface)) return true;
+        const EGLint e = eglGetError();
+        if(e == EGL_CONTEXT_LOST){
+            LOGWITH("EGL context lost");
+            gui.eglContextLost = true;
+            return false;
+        }
+        LOGWITH("eglSwapBuffers failed:", e);   // 표면이 막 사라진 경우 등. 표면 경로가 따로 처리
+        return true;
+    }
+#endif
 
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;
