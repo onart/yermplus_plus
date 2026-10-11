@@ -21,7 +21,6 @@ namespace yr {
         int width, height;
         bool active = false;
         bool minimized = false;
-        bool WSItrigger = false; // 이후 graphics 객체를 알고 있는 WSI 객체(내 플래그)로 대체 예정
         bool closed = false;
         detail::WindowGfx gfx{};
         inline static std::atomic_uint32_t GLFWinstances = 0;
@@ -52,7 +51,6 @@ namespace yr {
         WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
         v->width = w;
         v->height = h;
-        v->WSItrigger = true;
     }
 
     static void keyCallback(GLFWwindow* p, int key, int scancode, int action, int modifiers){
@@ -83,10 +81,7 @@ namespace yr {
 
     static void windowMinimizedCallback(GLFWwindow* p, int minimized){
         WindowValue* v = (WindowValue*)glfwGetWindowUserPointer(p);
-        if(minimized != v->minimized){
-            v->WSItrigger = true;
-            v->minimized = (bool)minimized;
-        }
+        v->minimized = (bool)minimized;
         LOGWITH((uint64_t)p, minimized);
     }
 

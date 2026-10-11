@@ -20,7 +20,6 @@ namespace yr {
         int width, height;
         bool active = false;     // =document.hasFocus
         bool minimized = false;  // =document.hidden
-        bool WSItrigger = false; // 이후 graphics 객체를 알고 있는 WSI 객체(내 플래그)로 대체 예정
         bool closed = false;
         GUIConfig config{};
         detail::WindowGfx gfx{};
@@ -83,7 +82,6 @@ namespace yr {
         gui.height = h;
         // 창 크기 = 프레임버퍼 크기 정책. 캔버스 drawing buffer 를 이 값에 맞춥니다.
         emscripten_set_canvas_element_size(gui.canvas, w, h);
-        gui.WSItrigger = true;
     }
 
     static void windowCloseCallback(){
@@ -91,10 +89,7 @@ namespace yr {
     }
 
     static void windowMinimizedCallback(int minimized){
-        if(minimized != gui.minimized){
-            gui.WSItrigger = true;
-            gui.minimized = (bool)minimized;
-        }
+        gui.minimized = (bool)minimized;
         LOGWITH(minimized);
     }
 

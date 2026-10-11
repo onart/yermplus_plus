@@ -20,7 +20,6 @@ namespace yr {
         int width, height;
         bool active = false; // =true
         bool minimized = false; // =sleeping. PAUSE/RESUME 처리(TODO)가 생기기 전까지는 쓰이지 않음
-        bool WSItrigger = false; // 이후 graphics 객체를 알고 있는 WSI 객체(내 플래그)로 대체 예정
         bool closed = false;
         // 표면(ANativeWindow)이 없는 상태. TERM_WINDOW ~ INIT_WINDOW.
         // 최소화가 아니라 **표면 파괴**입니다. 프로세스와 android_main 은 살아 있고,
@@ -147,7 +146,6 @@ namespace yr {
     static void windowSizeCallback(int w, int h){
         gui.width = w;
         gui.height = h;
-        gui.WSItrigger = true;
     }
 
     static void keyCallback(const GameActivityKeyEvent* e){
@@ -173,7 +171,6 @@ namespace yr {
 #if defined(YR_USE_GLES3)
         createEGLSurface(w);
 #endif
-        gui.WSItrigger = true;
         windowSizeCallback(ANativeWindow_getWidth(w), ANativeWindow_getHeight(w));
         LOGWITH("surface attached, generation", gui.surfaceGeneration);
     }
@@ -188,7 +185,6 @@ namespace yr {
 #if defined(YR_USE_GLES3)
         destroyEGLSurface();
 #endif
-        gui.WSItrigger = true;
         LOGWITH("surface lost, generation", gui.surfaceGeneration);
     }
 
