@@ -1,4 +1,5 @@
 #include "yr_audio.h"
+#include "yr_adpcm.h"
 #include "../core/yr_log.h"
 #include "../platform/yr_file.h"
 
@@ -15,10 +16,13 @@
 namespace yr {
 
     namespace detail {
-        /// 그래프 샘플레이트·스테레오 f32 로 바꿔 둔 PCM(인터리브).
+        /// 그래프 샘플레이트로 바꿔 둔 음원. storage 에 따라 둘 중 하나만 찹니다.
         struct SoundData {
-            std::vector<float> pcm;
+            SoundStorage storage = SoundStorage::PCM;
             uint64_t frameCount = 0;
+            std::vector<float> pcm;       // PCM: 스테레오 f32 인터리브
+            std::vector<uint8_t> adpcm;   // ADPCM: yr_adpcm.h 의 블록들
+            uint32_t adpcmChannels = 0;   // ADPCM: 1 또는 2
         };
     }
 
@@ -37,26 +41,49 @@ namespace yr {
         ma_node_vtable submixVtable = { submixProcess, nullptr, 1, 1, MA_NODE_FLAG_PASSTHROUGH };
 
         // ---------------------------------------------------------------- 음성 노드
-        // 입력 0, 출력 1. SoundData 를 커서부터 복사하고, 끝나면 무음을 내며 done 을 세웁니다.
-        // pcm·frameCount·cursor 는 붙이기 전에 메인 스레드가 쓰고, 붙은 뒤에는 오디오 스레드만 씁니다.
+        // 입력 0, 출력 1. 음원을 커서부터 내보내고, 끝나면 무음을 내며 done 을 세웁니다.
+        // ADPCM 은 출력 버퍼에 바로 풉니다. 앞 샘플의 상태를 이어받아야 하므로 채널별 상태를 들고 다니며,
+        // 블록 첫 프레임에서는 머리글에서 다시 읽습니다. 커서는 0 부터 앞으로만 갑니다(임의 위치로 옮기려면 블록 머리부터 풀어 와야 함).
+        // sound·cursor 는 붙이기 전에 메인 스레드가 쓰고, 붙은 뒤에는 오디오 스레드만 씁니다.
         struct Voice {
             ma_node_base base;   // 반드시 첫 멤버
-            const float* pcm = nullptr;
-            uint64_t frameCount = 0;
+            const detail::SoundData* sound = nullptr;
             uint64_t cursor = 0;
+            detail::AdpcmState adpcm[2];
             std::atomic<bool> done{ false };
             // 메인 스레드 전용
             SharedPtr<detail::SoundData> hold;
             bool initialized = false;
         };
 
+        /// n 프레임을 out 에 씁니다. n 은 남은 프레임 이하.
+        void readAdpcm(Voice* v, float* out, ma_uint32 n) {
+            const detail::SoundData* s = v->sound;
+            const size_t blockBytes = detail::adpcmBlockBytes(s->adpcmChannels);
+            while (n > 0) {
+                const uint64_t b = v->cursor / detail::ADPCM_BLOCK_FRAMES;
+                const uint32_t offset = uint32_t(v->cursor % detail::ADPCM_BLOCK_FRAMES);
+                const ma_uint32 k = std::min<ma_uint32>(n, detail::ADPCM_BLOCK_FRAMES - offset);
+                detail::adpcmDecodeStereo(s->adpcm.data() + b * blockBytes, s->adpcmChannels, offset, k, v->adpcm, out);
+                out += size_t(k) * CHANNELS;
+                v->cursor += k;
+                n -= k;
+            }
+        }
+
         void voiceProcess(ma_node* node, const float**, ma_uint32*, float** out, ma_uint32* outCount) {
             Voice* v = reinterpret_cast<Voice*>(node);
+            const detail::SoundData* s = v->sound;
             const ma_uint32 cap = *outCount;
-            const uint64_t left = v->frameCount - v->cursor;
+            const uint64_t left = s->frameCount - v->cursor;
             const ma_uint32 n = static_cast<ma_uint32>(std::min<uint64_t>(left, cap));
-            std::memcpy(out[0], v->pcm + v->cursor * CHANNELS, size_t(n) * CHANNELS * sizeof(float));
-            v->cursor += n;
+            if (s->storage == SoundStorage::ADPCM) {
+                readAdpcm(v, out[0], n);
+            }
+            else {
+                std::memcpy(out[0], s->pcm.data() + v->cursor * CHANNELS, size_t(n) * CHANNELS * sizeof(float));
+                v->cursor += n;
+            }
             if (n < cap) {
                 std::memset(out[0] + size_t(n) * CHANNELS, 0, size_t(cap - n) * CHANNELS * sizeof(float));
                 v->done.store(true, std::memory_order_release);
@@ -121,7 +148,7 @@ namespace yr {
     Sound& Sound::operator=(Sound&&) noexcept = default;
     Sound::~Sound() = default;
 
-    Sound Sound::load(const char* assetPath) {
+    Sound Sound::load(const char* assetPath, SoundStorage storage) {
         if (!state) { return {}; }
         std::vector<uint8_t> file = readAsset(assetPath);
         if (file.empty()) { return {}; }
@@ -148,17 +175,28 @@ namespace yr {
             return {};
         }
 
-        // 그래프 형식(스테레오, 그래프 레이트)으로 한 번에 바꿉니다.
-        const ma_uint64 dstFrames = ma_convert_frames(nullptr, 0, ma_format_f32, CHANNELS, state->sampleRate,
+        // 그래프 레이트로 한 번에 바꿉니다. PCM 은 스테레오로, ADPCM 은 모노면 모노 그대로(3채널 이상은 스테레오로 내림).
+        const ma_uint32 channels = (storage == SoundStorage::ADPCM && info.channels == 1) ? 1 : CHANNELS;
+        const ma_uint64 dstFrames = ma_convert_frames(nullptr, 0, ma_format_f32, channels, state->sampleRate,
             src.data(), got, ma_format_f32, ma_uint32(info.channels), ma_uint32(info.sample_rate));
         if (dstFrames == 0) {
             LOGWITH("Failed to convert sound:", assetPath);
             return {};
         }
-        auto data = makeShared<detail::SoundData>();
-        data->pcm.resize(size_t(dstFrames) * CHANNELS);
-        data->frameCount = ma_convert_frames(data->pcm.data(), dstFrames, ma_format_f32, CHANNELS, state->sampleRate,
+        std::vector<float> pcm(size_t(dstFrames) * channels);
+        const ma_uint64 frames = ma_convert_frames(pcm.data(), dstFrames, ma_format_f32, channels, state->sampleRate,
             src.data(), got, ma_format_f32, ma_uint32(info.channels), ma_uint32(info.sample_rate));
+
+        auto data = makeShared<detail::SoundData>();
+        data->storage = storage;
+        data->frameCount = frames;
+        if (storage == SoundStorage::ADPCM) {
+            data->adpcm = detail::adpcmEncode(pcm.data(), frames, channels);
+            data->adpcmChannels = channels;
+        }
+        else {
+            data->pcm = std::move(pcm);
+        }
 
         Sound s;
         s.data = std::move(data);
@@ -243,9 +281,8 @@ namespace yr {
         Voice* v = acquireVoice();
         if (!v) { return; }
         v->hold = sound.data;
-        v->pcm = v->hold->pcm.data();
-        v->frameCount = v->hold->frameCount;
-        v->cursor = 0;
+        v->sound = v->hold.get();
+        v->cursor = 0;   // 0 에서 시작하므로 ADPCM 상태는 첫 블록 머리글에서 읽힘
         v->done.store(false, std::memory_order_relaxed);
         // 붙이는 순간부터 오디오 스레드가 읽습니다. 위의 쓰기는 붙이기의 원자 연산이 내보냅니다.
         if (ma_node_attach_output_bus(&v->base, 0, &state->submixes[submix]->base, 0) != MA_SUCCESS) {

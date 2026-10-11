@@ -25,11 +25,19 @@ namespace yr {
     struct AudioConfig {
         uint32_t submixCount = 1;
         /// 그래프가 도는 샘플레이트. 장치가 다르면 miniaudio 가 장치 쪽에서 변환합니다.
-        /// 음원은 불러올 때 이 레이트·스테레오로 바꿔 둡니다.
+        /// 음원은 불러올 때 이 레이트로 바꿔 둡니다.
         uint32_t sampleRate = 48000;
     };
 
-    /// 디코드해 PCM 으로 들고 있는 음원. 복사하면 같은 데이터를 함께 가리킵니다.
+    /// 음원을 어떤 꼴로 들고 있을지. 불러올 때 고릅니다.
+    enum class SoundStorage {
+        /// 그래프 레이트·스테레오 f32. 재생 비용이 가장 낮고 메모리는 가장 큼(초당 384KB @48kHz).
+        PCM,
+        /// 그래프 레이트 IMA ADPCM, 원본 채널(모노는 모노) 유지. 메모리는 PCM 의 1/8(모노면 1/16), 재생 중 블록 단위로 풂.
+        ADPCM,
+    };
+
+    /// 디코드해 들고 있는 음원. 복사하면 같은 데이터를 함께 가리킵니다.
     /// 재생 중인 음성이 붙잡고 있으므로 재생 도중 놓아도 됩니다.
     class Sound {
         friend class Audio;
@@ -41,8 +49,8 @@ namespace yr {
         Sound& operator=(const Sound&);
         Sound& operator=(Sound&&) noexcept;
         ~Sound();
-        /// asset 의 ogg vorbis 를 통째로 디코드합니다. 실패하거나 오디오가 없으면 빈 Sound.
-        static Sound load(const char* assetPath);
+        /// asset 의 ogg vorbis 를 통째로 디코드해 storage 꼴로 들고 있습니다. 실패하거나 오디오가 없으면 빈 Sound.
+        static Sound load(const char* assetPath, SoundStorage storage = SoundStorage::PCM);
         explicit operator bool() const { return static_cast<bool>(data); }
         /// 그래프 샘플레이트 기준 프레임 수.
         uint64_t frameCount() const;
