@@ -137,4 +137,19 @@ namespace yr::detail {
             states[c] = s;
         }
     }
+
+    void adpcmSeek(const uint8_t* block, uint32_t channels, uint32_t to, AdpcmState* states) {
+        for (uint32_t c = 0; c < channels; ++c) {
+            const uint8_t* p = block + size_t(c) * (4 + ADPCM_BLOCK_FRAMES / 2);
+            State s;
+            s.predictor = static_cast<int16_t>(uint16_t(p[0]) | uint16_t(p[1]) << 8);
+            s.index = std::min<int>(p[2], 88);
+            const uint8_t* nibbles = p + 4;
+            for (uint32_t i = 0; i < to; ++i) {
+                const uint8_t byte = nibbles[i >> 1];
+                step(s, (i & 1) ? (byte >> 4) : (byte & 0x0F));
+            }
+            states[c] = s;
+        }
+    }
 }

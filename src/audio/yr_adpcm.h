@@ -43,6 +43,10 @@ namespace yr::detail {
     /// ADPCM 은 앞 샘플의 상태를 이어받아야 풀리므로, from 이 0 이면 머리글에서 상태를 읽고 아니면 states 를 이어받습니다.
     /// 끝나면 states(channels 개)를 갱신합니다. 즉 한 블록은 0 부터 차례로 나눠 풀어야 합니다. from + count ≤ ADPCM_BLOCK_FRAMES.
     void adpcmDecodeStereo(const uint8_t* block, uint32_t channels, uint32_t from, uint32_t count, AdpcmState* states, float* out);
+
+    /// 블록 머리글에서 시작해 to 프레임 직전까지 상태만 굴려 states 에 둡니다(출력 없음).
+    /// 블록 중간으로 뛰어든 뒤 adpcmDecodeStereo(from = to) 로 이어 풀 수 있게 합니다. to < ADPCM_BLOCK_FRAMES.
+    void adpcmSeek(const uint8_t* block, uint32_t channels, uint32_t to, AdpcmState* states);
 }
 
 #endif // YR_ADPCM_H_

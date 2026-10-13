@@ -29,8 +29,15 @@ namespace yr::detail {
 
         /// 재생용으로 엽니다. 출력은 스테레오 f32, outRate. 실패하면 false.
         bool open(const char* assetPath, uint32_t outRate);
+        /// 같은 파일·레이트로 다시 열어 처음으로 되감습니다. 실패하면 false(이후 ended).
+        bool restart();
         /// 최대 frames 프레임을 out(스테레오 인터리브)에 쓰고 쓴 수를 돌려줍니다. 끝에 닿으면 frames 보다 적습니다.
         uint64_t read(float* out, uint64_t frames);
+        /// 출력 기준 frames 프레임을 내보내지 않고 건너뜁니다. 멀리 건너뛸 때는 ogg 페이지 머리만 읽고 넘긴 뒤
+        /// 디코더를 다시 맞추고, 남은 만큼만 풀어서 버립니다. 끝을 넘으면 ended.
+        void skip(uint64_t frames);
+        /// open·restart 뒤로 내보내거나 건너뛴 출력 프레임 수.
+        uint64_t position() const;
         bool ended() const;
     private:
         struct Impl;

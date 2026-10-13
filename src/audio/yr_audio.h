@@ -9,11 +9,12 @@
 //   음성(voice) ─┴─▶ 서브믹스[j] ─┘
 //
 // 서브믹스 수는 시작 때 AudioConfig 로 정해지고 바뀌지 않습니다.
-// 노드는 내부 구현에만 보이고, 응용단에는 볼륨만 엽니다.
-// 모든 함수는 메인 스레드에서 부릅니다. 장치를 못 열면 로그만 남기고 무음으로 돕니다(play 는 아무 일도 안 함).
+// 노드는 내부 구현에만 보이고, 응용단에는 볼륨과 음성 핸들(Voice)만 엽니다.
+// 모든 함수는 메인 스레드에서 부릅니다. 장치를 못 열면 로그만 남기고 무음으로 돕니다(play 는 빈 핸들).
 
 #include <cstdint>
 #include "../core/yr_shared_ptr.h"
+#include "../core/yr_unique.h"
 
 namespace yr {
 
@@ -65,11 +66,64 @@ namespace yr {
         SharedPtr<detail::SoundData> data;
     };
 
+    /// Audio::play 의 선택. 서브믹스만 반드시 정합니다(정수 하나면 암시적으로 바뀜: play(sound, 0)).
+    struct PlayOptions {
+        /// repeat 에 넣으면 끝없이 반복합니다.
+        static constexpr uint32_t FOREVER = ~0u;
+
+        PlayOptions(uint32_t submix, uint32_t repeat = 0, bool fireAndForget = false)
+            : submix(submix), repeat(repeat), fireAndForget(fireAndForget) {}
+
+        /// 붙일 서브믹스. Audio::MASTER 면 서브믹스를 거치지 않고 마스터에 바로 붙습니다.
+        uint32_t submix;
+        /// 처음 한 번 뒤에 더 도는 횟수. 0 이면 한 번만, FOREVER 면 끝없이. 재생 중에는 바꾸지 않습니다.
+        uint32_t repeat;
+        /// 빈 핸들을 돌려주고 끝까지 재생한 뒤 내부에서 회수합니다.
+        bool fireAndForget;
+    };
+
+    /// 재생 하나의 핸들. 이동만 되고, 놓으면(소멸·reset) 재생을 멈춥니다. 끝까지 둘 재생은 PlayOptions::fireAndForget 으로.
+    /// 재생이 끝나도 핸들은 남고(isPlaying 이 false) 놓을 때 정리됩니다. Audio 가 내려간 뒤에는 아무것도 하지 않습니다.
+    class Voice : public Unique<Voice, void*> {
+        friend Unique;
+        friend class Audio;
+    public:
+        static constexpr void* NONE = nullptr;
+        Voice() = default;
+
+        /// 재생을 끝냅니다. 핸들은 남습니다.
+        void stop();
+        /// 끝나거나(반복 포함) 멈추지 않았으면 true. 일시정지·virtual 중에도 true.
+        bool isPlaying() const;
+
+        /// 일시정지 동안은 시간도 멈춥니다(virtual 이어도).
+        void pause();
+        void resume();
+        bool isPaused() const;
+
+        /// 이 음성의 선형 배율. 1 이 원음. 서브믹스·마스터 볼륨과 곱해집니다.
+        void setVolume(float volume);
+        float volume() const;
+
+        /// 켜면 소리를 내지도 풀지도 않고 시간만 흐릅니다. 끄면 흐른 시간만큼 뒤에서 이어 갑니다(들리기로는 음소거와 같음).
+        /// STREAM 은 끌 때 파일을 그만큼 건너뜁니다(멀면 ogg 페이지 단위로 넘긴 뒤 맞춤).
+        void setVirtual(bool on);
+        bool isVirtual() const;
+    private:
+        using Unique::get;
+        explicit Voice(void* node) : Unique(node) {}
+        void destroy();
+    };
+
     class Audio {
         friend class Context;
     public:
-        /// 처음부터 끝까지 한 번 재생합니다. 끝나면 내부에서 회수합니다. 범위 밖 서브믹스나 빈 Sound 는 무시.
-        static void play(const Sound& sound, uint32_t submix);
+        /// PlayOptions::submix 에 넣으면 서브믹스를 거치지 않고 마스터(그래프 끝점)에 바로 붙습니다.
+        static constexpr uint32_t MASTER = ~0u;
+
+        /// 처음부터 재생합니다. 핸들을 놓으면 멈춥니다(fireAndForget 이면 빈 핸들).
+        /// 범위 밖 서브믹스나 빈 Sound 면 빈 핸들.
+        static Voice play(const Sound& sound, const PlayOptions& options);
 
         static uint32_t submixCount();
         /// 선형 배율. 1 이 원음.
