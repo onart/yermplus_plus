@@ -36,7 +36,7 @@ namespace yr {
         int64_t size() const;
     private:
         explicit AssetStream(void* h) : Unique(h) {}
-        void destroy();
+        void disposeValue();
     };
 }
 

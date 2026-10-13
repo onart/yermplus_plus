@@ -3,6 +3,7 @@
 
 #include "yr_piecewise.h"
 #include "yr_ptrmap.h"
+#include "yr_shared.h"
 #include "yr_tmp.h"
 #include "yr_update.h"
 #include "yr_update_priority.h"
@@ -199,91 +200,55 @@ namespace yr {
     /// 같은 칸을 보게** 하는 것입니다. 재배열하는 쪽이 칸에 새 인덱스를 써 넣으면
     /// 보유자들이 별도 조회 없이 따라옵니다.
     ///
+    /// 복사·이동·해제는 Shared 가 맡고, 카운터는 칸 안에 있습니다(풀이 alloc 때 1 로 맞춤).
     /// Atomic::Yes 면 **보유·복사·소멸을 어느 스레드에서든** 할 수 있습니다.
     /// 값(`*p`)의 읽기/쓰기는 그래도 소유 스레드 전용입니다 - 칸의 value 는 평범한
     /// uint32_t 이고 재배열하는 쪽이 거기에 씁니다.
     ///
     /// 라이브러리 내부 전용입니다. 응용단에 노출되지 않습니다.
     template<Atomic atomic = Atomic::No, class Pool = CellPool<DefaultCellPoolTag, atomic>>
-    class uint_ptr {
+    class uint_ptr : public Shared<uint_ptr<atomic, Pool>, typename Pool::Cell*> {
         static_assert(Pool::ATOMIC == atomic, "풀과 uint_ptr 의 Atomic 정책이 다릅니다");
         using Cell = typename Pool::Cell;
+        using Base = Shared<uint_ptr, Cell*>;
+        friend Base;
 
     public:
         static constexpr Atomic ATOMIC = atomic;
+        static constexpr Cell* NONE = nullptr;
         using pool_type = Pool;
 
         /// 새 칸을 만듭니다. 암묵 변환이 열려 있으므로, uint_ptr 를 받는 자리에 정수를
         /// 넘기면 **공유되지 않는 새 칸**이 조용히 생깁니다. 내부 전용이라 그대로 둡니다.
-        uint_ptr(uint32_t value) : cell(Pool::instance().alloc(value)) {}
+        uint_ptr(uint32_t value) : Base(Pool::instance().alloc(value)) {}
         /// 빈 핸들. 칸을 만들지 않습니다.
-        uint_ptr(std::nullptr_t) noexcept : cell(nullptr) {}
-
-        uint_ptr(const uint_ptr& p) noexcept : cell(p.cell) { incref(cell); }
-        uint_ptr(uint_ptr&& p) noexcept : cell(p.cell) { p.cell = nullptr; }
-        ~uint_ptr() { decref(cell); }
-
-        /// 올리고 내리는 순서라 자기대입이 저절로 안전합니다. 분기가 없습니다.
-        uint_ptr& operator=(const uint_ptr& p) noexcept {
-            Cell* c = p.cell;
-            incref(c);
-            decref(cell);
-            cell = c;
-            return *this;
-        }
-
-        uint_ptr& operator=(uint_ptr&& p) noexcept {
-            if (this != &p) {
-                decref(cell);
-                cell = p.cell;
-                p.cell = nullptr;
-            }
-            return *this;
-        }
-
-        void reset() noexcept { decref(cell); cell = nullptr; }
-        void swap(uint_ptr& o) noexcept { Cell* t = cell; cell = o.cell; o.cell = t; }
+        uint_ptr(std::nullptr_t) noexcept {}
 
         /// 칸이 없으면(reset 이나 이동 후) 정의되지 않습니다. 핫 경로라 검사하지 않습니다.
-        uint32_t& operator*() noexcept { return cell->value; }
-        const uint32_t& operator*() const noexcept { return cell->value; }
-
-        explicit operator bool() const noexcept { return cell != nullptr; }
+        uint32_t& operator*() noexcept { return this->get()->value; }
+        const uint32_t& operator*() const noexcept { return this->get()->value; }
 
         /// 같은 칸을 가리키는가.
-        bool operator==(const uint_ptr& o) const noexcept { return cell == o.cell; }
-        bool operator!=(const uint_ptr& o) const noexcept { return cell != o.cell; }
-
-        /// 진단용. Atomic::Yes 에서는 읽는 순간의 값일 뿐입니다.
-        uint32_t useCount() const noexcept {
-            if (!cell) { return 0; }
-            if constexpr (atomic == Atomic::Yes) { return cell->refCount.load(std::memory_order_relaxed); }
-            else { return cell->refCount; }
-        }
+        bool operator==(const uint_ptr& o) const noexcept { return this->get() == o.get(); }
+        bool operator!=(const uint_ptr& o) const noexcept { return this->get() != o.get(); }
 
     private:
-        static void incref(Cell* c) noexcept {
-            if (!c) { return; }
-            if constexpr (atomic == Atomic::Yes) { c->refCount.fetch_add(1, std::memory_order_relaxed); }
-            else { ++c->refCount; }
+        // 증가는 relaxed, 감소는 acq_rel. 마지막 하나를 본 스레드만 반납합니다(Shared 가 disposeValue 를 부름).
+        uint32_t retainOwner() {
+            if constexpr (atomic == Atomic::Yes) { return this->get()->refCount.fetch_add(1, std::memory_order_relaxed) + 1; }
+            else { return ++this->get()->refCount; }
         }
-
-        static void decref(Cell* c) noexcept {
-            if (!c) { return; }
-            if constexpr (atomic == Atomic::Yes) {
-                // 증가는 relaxed, 감소는 acq_rel. 마지막 하나를 본 스레드만 반납합니다.
-                if (c->refCount.fetch_sub(1, std::memory_order_acq_rel) == 1) { Pool::instance().free(c); }
-            }
-            else {
-                if (--c->refCount == 0) { Pool::instance().free(c); }
-            }
+        uint32_t dropOwner() {
+            if constexpr (atomic == Atomic::Yes) { return this->get()->refCount.fetch_sub(1, std::memory_order_acq_rel) - 1; }
+            else { return --this->get()->refCount; }
         }
-
-        Cell* cell;
+        /// 진단용(useCount). Atomic::Yes 에서는 읽는 순간의 값일 뿐입니다.
+        uint32_t countOwners() const {
+            if constexpr (atomic == Atomic::Yes) { return this->get()->refCount.load(std::memory_order_relaxed); }
+            else { return this->get()->refCount; }
+        }
+        void disposeValue() { Pool::instance().free(this->get()); }
     };
-
-    template<Atomic a, class P>
-    inline void swap(uint_ptr<a, P>& x, uint_ptr<a, P>& y) noexcept { x.swap(y); }
 
     // =====================================================================
     // Entity / ScopedEntity
@@ -329,10 +294,9 @@ namespace yr {
 
     namespace detail {
         struct EntityPoolTag {};
-        /// 엔티티 블록도 {refCount, uint32_t} 라 셀 풀을 그대로 씁니다. value 는 flags.
+        /// 엔티티 블록도 {refCount, uint32_t} 라 셀 풀과 uint_ptr 를 그대로 씁니다. 칸 값은 flags.
         /// Entity 의 참조 계수는 정책과 무관하게 **항상 원자**입니다.
-        using EntityPool  = CellPool<EntityPoolTag, Atomic::Yes>;
-        using EntityBlock = EntityPool::Cell;
+        using EntityPool = CellPool<EntityPoolTag, Atomic::Yes>;
 
         enum EntityFlags : uint32_t { ENTITY_ALIVE = 1u << 0 };
 
@@ -348,10 +312,14 @@ namespace yr {
     ///
     /// **블록을 살려 두지만 엔티티를 소유하지는 않는 강한 참조**입니다. 복사할 수 있고,
     /// 핸들을 가진 누구나 destroy() 로 죽일 수 있습니다. 소유가 필요하면 ScopedEntity.
+    /// 그래서 블록 칸(uint_ptr)을 멤버로 들 뿐 Shared 가 아닙니다 - 마지막 핸들이 놓여도
+    /// 블록만 풀에 돌아가고 엔티티가 죽지는 않습니다.
     ///
     /// 스레드: 핸들의 **보유·복사·소멸은 어느 스레드에서든** 됩니다(참조 계수가 원자).
     /// 다만 **destroy() 는 tick 스레드 전용**입니다 - 세계를 바꾸는 연산이고 사망 목록에
     /// 씁니다. ScopedEntity 의 마지막 해제도 같은 이유로 tick 스레드에서 일어나야 합니다.
+    /// flags(isAlive) 는 원자 없이 읽고 씁니다. 다른 스레드의 isAlive 는 tick 스레드의
+    /// destroy 와 경합할 수 있으니 참고값으로만 쓸 것.
     class Entity final {
         friend class ScopedEntity;
         friend struct detail::EntityInternal;
@@ -360,24 +328,7 @@ namespace yr {
         Entity();
         /// 빈 핸들. 엔티티를 만들지 않습니다.
         Entity(std::nullptr_t) noexcept : block(nullptr) {}
-
-        Entity(const Entity& e) noexcept : block(e.block) { incref(block); }
-        Entity(Entity&& e) noexcept : block(e.block) { e.block = nullptr; }
-        ~Entity() { decref(block); }
-
-        /// 올리고 내리는 순서라 자기대입이 저절로 안전합니다.
-        Entity& operator=(const Entity& e) noexcept {
-            detail::EntityBlock* b = e.block;
-            incref(b);
-            decref(block);
-            block = b;
-            return *this;
-        }
-        /// 구 구현과 달리 **자기 블록을 먼저 놓습니다**(참조 누수 수정).
-        Entity& operator=(Entity&& e) noexcept {
-            if (this != &e) { decref(block); block = e.block; e.block = nullptr; }
-            return *this;
-        }
+        // 복사·이동·대입·소멸은 block(uint_ptr) 의 것을 씁니다. 이동 대입은 자기 블록을 먼저 놓습니다.
 
         /// 엔티티를 죽입니다. 핸들 자체는 그대로 남고 isAlive() 가 false 가 됩니다.
         /// 실제 컴포넌트 수거는 다음 수거 패스에서 일어납니다.
@@ -386,15 +337,15 @@ namespace yr {
         /// 핸들이 있고 그 엔티티가 살아 있는가. 빈 핸들과 죽은 엔티티를 구분하지 않습니다 -
         /// 응용단의 질문은 "이거 써도 되나" 하나뿐입니다.
         bool isAlive() const noexcept {
-            return block && (block->value & detail::ENTITY_ALIVE) != 0;
+            return block && (*block & detail::ENTITY_ALIVE) != 0;
         }
         operator bool() const noexcept { return isAlive(); }
 
         /// 핸들만 놓습니다. 엔티티는 죽이지 않습니다.
-        void reset() noexcept { decref(block); block = nullptr; }
+        void reset() noexcept { block.reset(); }
 
         /// 호출부에 std::move 를 강제하는 형태입니다.
-        void swap(Entity&& e) noexcept { auto* t = block; block = e.block; e.block = t; }
+        void swap(Entity&& e) noexcept { std::swap(block, e.block); }
 
         /// 같은 엔티티를 가리키는가.
         bool operator==(const Entity& e) const noexcept { return block == e.block; }
@@ -425,24 +376,23 @@ namespace yr {
         void removeComponent() const;
 
     private:
-        static void incref(detail::EntityBlock* b) noexcept {
-            if (b) { b->refCount.fetch_add(1, std::memory_order_relaxed); }
-        }
-        static void decref(detail::EntityBlock* b) noexcept {
-            if (b && b->refCount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-                detail::EntityPool::instance().free(b);
-            }
-        }
-
-        detail::EntityBlock* block;
+        uint_ptr<Atomic::Yes, detail::EntityPool> block;
     };
 
     namespace detail {
         struct EntityInternal {
             /// Manager 의 역방향 조회 키.
-            static const void* key(const Entity& e) noexcept { return e.block; }
+            static const void* key(const Entity& e) noexcept { return e.block.get(); }
             /// 핸들이 비었는가(죽은 엔티티와 구분되는 쪽). 내부 전용 질문입니다.
-            static bool isEmpty(const Entity& e) noexcept { return e.block == nullptr; }
+            static bool isEmpty(const Entity& e) noexcept { return !e.block; }
+        };
+    }
+
+    namespace detail {
+        /// ScopedEntity 가 나눠 갖는 블록. 기반 클래스 인자로 써야 해서 클래스 밖에 둡니다.
+        struct ScopedEntityBlock {
+            std::atomic<uint32_t> refCount;
+            Entity entity;
         };
     }
 
@@ -451,55 +401,43 @@ namespace yr {
     /// **핸들 집합의 수명에 엔티티가 묶입니다.** 마지막 ScopedEntity 가 사라지면 엔티티가
     /// 죽습니다. 명시적 destroy() 없이 컨테이너 등에 넣기 위한 타입이라 복사할 수 있고,
     /// 그래서 "scoped" 는 어휘 스코프가 아니라 **공유 소유의 범위**를 뜻합니다.
+    /// 마지막 소유자가 놓을 때 해제(엔티티 죽이기)가 일어나므로 Shared 입니다. 복사·이동·대입·
+    /// reset·useCount·explicit operator bool(비어 있지 않음)은 Shared 의 것을 씁니다.
     ///
     /// get() 이 Entity* 를 돌려주는 것은 **인터페이스 빌리기**입니다. 양쪽 final 이라
     /// 상속이 선택지가 아니고, 위임 래퍼를 일일이 다는 것보다 중복이 적습니다.
-    /// 반환 포인터는 이 ScopedEntity 가 사는 동안 유효합니다.
-    class ScopedEntity final {
+    /// 반환 포인터는 이 ScopedEntity 가 사는 동안 유효합니다. (Shared 의 get() 은 이것에 가려집니다.)
+    class ScopedEntity final : public Shared<ScopedEntity, detail::ScopedEntityBlock*> {
+        using Block = detail::ScopedEntityBlock;
+        using Base = Shared<ScopedEntity, Block*>;
+        friend Base;
     public:
+        static constexpr Block* NONE = nullptr;
+
         /// 새 엔티티를 만들고 소유합니다.
         ScopedEntity();
         /// 빈 소유자.
-        ScopedEntity(std::nullptr_t) noexcept : block(nullptr) {}
-
-        ScopedEntity(const ScopedEntity& s) noexcept : block(s.block) { incref(block); }
-        ScopedEntity(ScopedEntity&& s) noexcept : block(s.block) { s.block = nullptr; }
-        ~ScopedEntity() { reset(); }
-
-        ScopedEntity& operator=(const ScopedEntity& s) noexcept {
-            Block* b = s.block;
-            incref(b);
-            release(block);
-            block = b;
-            return *this;
-        }
-        ScopedEntity& operator=(ScopedEntity&& s) noexcept {
-            if (this != &s) { release(block); block = s.block; s.block = nullptr; }
-            return *this;
-        }
+        ScopedEntity(std::nullptr_t) noexcept {}
 
         /// 비었으면 nullptr.
-        Entity* get() noexcept;
-        const Entity* get() const noexcept;
+        Entity* get() noexcept { return *this ? &Base::get()->entity : nullptr; }
+        const Entity* get() const noexcept { return *this ? &Base::get()->entity : nullptr; }
 
-        /// 소유를 놓습니다. 마지막이면 엔티티가 죽습니다.
-        void reset() noexcept { release(block); block = nullptr; }
+        void swap(ScopedEntity&& s) noexcept {
+            ScopedEntity t(std::move(s));
+            s = std::move(*this);
+            *this = std::move(t);
+        }
 
-        void swap(ScopedEntity&& s) noexcept { Block* t = block; block = s.block; s.block = t; }
-
-        bool operator==(const ScopedEntity& s) const noexcept { return block == s.block; }
-        bool operator!=(const ScopedEntity& s) const noexcept { return block != s.block; }
-        explicit operator bool() const noexcept { return block != nullptr; }
+        bool operator==(const ScopedEntity& s) const noexcept { return Base::get() == s.Base::get(); }
+        bool operator!=(const ScopedEntity& s) const noexcept { return Base::get() != s.Base::get(); }
 
     private:
-        struct Block {
-            std::atomic<uint32_t> refCount;
-            Entity entity;
-        };
-        static void incref(Block* b) noexcept;
-        static void release(Block* b) noexcept;
-
-        Block* block;
+        uint32_t retainOwner() { return Base::get()->refCount.fetch_add(1, std::memory_order_relaxed) + 1; }
+        uint32_t dropOwner() { return Base::get()->refCount.fetch_sub(1, std::memory_order_acq_rel) - 1; }
+        uint32_t countOwners() const { return Base::get()->refCount.load(std::memory_order_relaxed); }
+        /// 소유가 끝났으므로 엔티티를 죽이고 블록을 놓습니다.
+        void disposeValue();
     };
 
     inline void swap(Entity& x, Entity& y) noexcept { x.swap(std::move(y)); }

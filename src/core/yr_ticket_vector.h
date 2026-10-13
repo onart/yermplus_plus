@@ -68,7 +68,7 @@ namespace yr {
     private:
         using Unique::get;
         explicit UniqueTicket(detail::Ticket t) : Unique(t) {}
-        void destroy() { get().owner->erase(get().index); }
+        void disposeValue() { get().owner->erase(get().index); }
     };
 
     /// 칸이 움직이지 않는 자료 벡터 + 유니크 티켓.

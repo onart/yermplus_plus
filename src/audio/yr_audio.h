@@ -112,7 +112,7 @@ namespace yr {
     private:
         using Unique::get;
         explicit Voice(void* node) : Unique(node) {}
-        void destroy();
+        void disposeValue();
     };
 
     class Audio {

@@ -406,7 +406,7 @@ namespace yr {
         }
     }
 
-    void Voice::destroy() {
+    void Voice::disposeValue() {
         VoiceNode* v = nodeOf(get());
         if (!v) { return; }
         if (!v->finished) {

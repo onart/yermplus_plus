@@ -116,7 +116,7 @@ namespace yr {
         return *this ? static_cast<StdStream*>(get())->size : 0;
     }
 
-    void AssetStream::destroy() {
+    void AssetStream::disposeValue() {
         delete static_cast<StdStream*>(get());
     }
 }

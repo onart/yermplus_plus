@@ -71,7 +71,7 @@ namespace yr {
         return *this ? AAsset_getLength64(static_cast<AAsset*>(get())) : 0;
     }
 
-    void AssetStream::destroy() {
+    void AssetStream::disposeValue() {
         AAsset_close(static_cast<AAsset*>(get()));
     }
 }

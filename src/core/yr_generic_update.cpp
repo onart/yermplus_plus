@@ -14,32 +14,22 @@ namespace yr {
         void pushDeath(const Entity& e) { deaths.emplace_back(e); }
     }
 
-    Entity::Entity()
-        : block(detail::EntityPool::instance().alloc(detail::ENTITY_ALIVE)) {}
+    Entity::Entity() : block(detail::ENTITY_ALIVE) {}
 
     void Entity::destroy() {
         if (!block) { return; }
-        if ((block->value & detail::ENTITY_ALIVE) == 0) { return; }   // 이미 죽음. 중복 등록 방지
-        block->value &= ~uint32_t(detail::ENTITY_ALIVE);
+        if ((*block & detail::ENTITY_ALIVE) == 0) { return; }   // 이미 죽음. 중복 등록 방지
+        *block &= ~uint32_t(detail::ENTITY_ALIVE);
         detail::pushDeath(*this);
     }
 
-    ScopedEntity::ScopedEntity() : block(new Block{ {1u}, Entity() }) {}
+    ScopedEntity::ScopedEntity() : Base(new Block{ {1u}, Entity() }) {}
 
-    void ScopedEntity::incref(Block* b) noexcept {
-        if (b) { b->refCount.fetch_add(1, std::memory_order_relaxed); }
+    void ScopedEntity::disposeValue() {
+        Block* b = Base::get();
+        b->entity.destroy();
+        delete b;
     }
-
-    void ScopedEntity::release(Block* b) noexcept {
-        if (!b) { return; }
-        if (b->refCount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            b->entity.destroy();   // 소유가 끝났으므로 엔티티를 죽입니다
-            delete b;
-        }
-    }
-
-    Entity* ScopedEntity::get() noexcept { return block ? &block->entity : nullptr; }
-    const Entity* ScopedEntity::get() const noexcept { return block ? &block->entity : nullptr; }
 
     // =====================================================================
     // ManagedManager / ManagerManager

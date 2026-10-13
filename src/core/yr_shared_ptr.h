@@ -56,10 +56,10 @@ namespace yr {
             static constexpr AnchorMT* NONE = nullptr;
             using Base::Base;
         private:
-            uint32_t retain() { return get()->refs.fetch_add(1, std::memory_order_relaxed) + 1; }
-            uint32_t drop() { return get()->refs.fetch_sub(1, std::memory_order_acq_rel) - 1; }
-            uint32_t count() const { return get()->refs.load(std::memory_order_relaxed); }
-            void destroy() { delete get(); }
+            uint32_t retainOwner() { return get()->refs.fetch_add(1, std::memory_order_relaxed) + 1; }
+            uint32_t dropOwner() { return get()->refs.fetch_sub(1, std::memory_order_acq_rel) - 1; }
+            uint32_t countOwners() const { return get()->refs.load(std::memory_order_relaxed); }
+            void disposeValue() { delete get(); }
         };
 
         // 블록의 앵커 칸. WEAK 가 아니면 비어 있는 기반이라 크기가 0 입니다.
@@ -90,19 +90,19 @@ namespace yr {
         private:
             explicit SharedPtrOf(Block* b) : Base(b) {}
             Block* block() const { return static_cast<Block*>(Base::get()); }
-            uint32_t retain() {
+            uint32_t retainOwner() {
                 if constexpr (MT) { return block()->refs.fetch_add(1, std::memory_order_relaxed) + 1; }
                 else { return ++block()->refs; }
             }
-            uint32_t drop() {
+            uint32_t dropOwner() {
                 if constexpr (MT) { return block()->refs.fetch_sub(1, std::memory_order_acq_rel) - 1; }
                 else { return --block()->refs; }
             }
-            uint32_t count() const {
+            uint32_t countOwners() const {
                 if constexpr (MT) { return block()->refs.load(std::memory_order_relaxed); }
                 else { return block()->refs; }
             }
-            void destroy() {
+            void disposeValue() {
                 Block* b = block();
                 // 강한 카운터가 0 이므로 이제 앵커를 새로 만들 쪽(강한 참조를 든 쪽)이 없습니다.
                 if constexpr (WEAK && MT) {

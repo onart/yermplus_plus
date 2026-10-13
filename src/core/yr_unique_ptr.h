@@ -19,7 +19,7 @@ namespace yr {
         U* operator->() const { return this->get(); }
         U& operator*() const { return *this->get(); }
     private:
-        void destroy() { delete this->get(); }
+        void disposeValue() { delete this->get(); }
     };
 }
 
