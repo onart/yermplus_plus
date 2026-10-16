@@ -49,6 +49,9 @@ option(YERM_USE_CONSOLE "콘솔 창을 띄우고 표준 출력을 사용합니�
 # 나중에 붙일 shaderc_combined.lib 처럼 /MT 로만 배포되는 정적 라이브러리와도 맞습니다.
 # 로그. OFF 면 YR_NO_LOG 가 정의되어 모든 로그 매크로가 사라집니다.
 option(YERM_LOG "로그 출력을 켭니다." ON)
+# 웹 SIMD. ON 이면 wasm SIMD128 을 켜고 SSE2 경로를 그대로 씁니다(yr_hardware.h). OFF 면 SIMD 없이(판정 NONE)
+# 빌드하므로 wasm SIMD 를 못 돌리는 옛 브라우저(Chrome 91·Firefox 89·Safari 16.4 이전)에서도 뜹니다. 웹 외에는 무시됩니다.
+option(YERM_WEB_SIMD "웹에서 wasm SIMD128(SSE2 경로)을 켭니다." ON)
 
 option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다." ON)
 

@@ -21,11 +21,13 @@ namespace yr {
     static std::chrono::steady_clock::time_point _frameStartTime = std::chrono::steady_clock::now();
     static std::multimap<uint64_t, std::function<void()>> finalizers;
     static std::chrono::nanoseconds _frameDeltaTime;
+    static const HardwareInfo _hardware = detail::detectHardware();
 
     const std::chrono::steady_clock::time_point Context::startTime = std::chrono::steady_clock::now();
     const int64_t& Context::frameSN = _frame;
     const std::chrono::steady_clock::time_point& Context::frameStartTime = _frameStartTime;
     const std::chrono::nanoseconds& Context::frameDeltaTime = _frameDeltaTime;
+    const HardwareInfo& Context::hardware = _hardware;
 
     std::chrono::steady_clock::duration Context::timeSinceExec(){
         return std::chrono::steady_clock::now() - startTime;

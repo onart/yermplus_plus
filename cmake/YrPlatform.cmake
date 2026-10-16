@@ -65,6 +65,15 @@ else()
     target_compile_options(yr_common INTERFACE -fno-exceptions)
 endif()
 
+# 웹: wasm SIMD128 을 켜고 SSE2 intrinsic 을 그것으로 옮겨 받습니다(yr_hardware.h, x86-64 의 무조건 경로 재사용).
+# wasm SIMD 를 못 돌리는 브라우저(Chrome 91·Firefox 89·Safari 16.4 이전)에서는 로드가 실패하므로 YERM_WEB_SIMD 로 끌 수 있습니다.
+if(EMSCRIPTEN)
+    if(YERM_WEB_SIMD)
+        target_compile_options(yr_common INTERFACE -msimd128 -msse2)
+    endif()
+    message(STATUS "[yerm] web simd  : ${YERM_WEB_SIMD}")
+endif()
+
 if(NOT YERM_USE_CONSOLE)
     target_compile_definitions(yr_common INTERFACE YR_NO_CONSOLE)
 endif()
