@@ -28,10 +28,9 @@ MSVC(vcvars) / emsdk / JDK 위치는 스크립트가 알아서 찾습니다.
 
 | 하는 일 | Windows | POSIX |
 |---|---|---|
-| 타겟 하나 빌드 | `scriptsuild.bat <target> [Debug\|Release]` | `scripts/build.sh <target> [Debug\|Release]` |
-| 전부 빌드 + 요약 | `scriptsuild_all.bat [Debug\|Release]` | `scripts/build_all.sh [Debug\|Release]` |
-| 타겟 하나 실행 | `scripts
-un.bat <target> [Debug\|Release]` | `scripts/run.sh <target> [Debug\|Release]` |
+| 타겟 하나 빌드 | `scripts\build.bat <target> [Debug\|Release]` | `scripts/build.sh <target> [Debug\|Release]` |
+| 전부 빌드 + 요약 | `scripts\build_all.bat [Debug\|Release]` | `scripts/build_all.sh [Debug\|Release]` |
+| 타겟 하나 실행 | `scripts\run.bat <target> [Debug\|Release]` | `scripts/run.sh <target> [Debug\|Release]` |
 
 타겟 이름은 `<플랫폼>-<백엔드>`입니다. 호스트 플랫폼 접두사는 생략할 수 있습니다.
 
@@ -43,12 +42,10 @@ android-vulkan  android-gles3                  (android)
 ```
 
 ```
-scriptsuild.bat vulkan          # == build.bat win-vulkan Debug
-scripts
-un.bat web-webgpu        # 로컬 서버를 띄우고 브라우저를 엽니다
-scripts
-un.bat android-gles3     # adb install + am start + logcat -s yerm
-scriptsuild_all.bat Release
+scripts\build.bat vulkan          # == build.bat win-vulkan Debug
+scripts\run.bat web-webgpu        # 로컬 서버를 띄우고 브라우저를 엽니다
+scripts\run.bat android-gles3     # adb install + am start + logcat -s yerm
+scripts\build_all.bat Release
 ```
 
 인자 없이 실행하면 타겟 목록을 출력합니다. `build_all`은 실패한 타겟이 있어도 나머지를
@@ -174,19 +171,17 @@ emsdk install 6.0.8 && emsdk activate 6.0.8 --permanent
 엉뚱한 파이썬으로 실행됩니다.
 
 `build/web-<config>/bin/<Config>`를 HTTP로 서빙해서 엽니다. `file://`로는 동작하지 않습니다.
-`scripts
-un.bat web-webgl`이 그것까지 해 줍니다.
+`scripts\run.bat web-webgl`이 그것까지 해 줍니다.
 
 ### 컴파일러 환경 (Windows)
 
 Makefile·Ninja 계열 제너레이터는 컴파일러가 PATH에 있어야 합니다. 개발자 명령 프롬프트에서
-실행하거나 `scriptsuild.bat`을 쓰십시오(vcvars를 찾아서 부릅니다). Visual Studio
+실행하거나 `scripts\build.bat`을 쓰십시오(vcvars를 찾아서 부릅니다). Visual Studio
 제너레이터는 이 과정이 필요 없습니다.
 
 ```
-scriptsuild.bat vulkan
-scripts
-un.bat vulkan
+scripts\build.bat vulkan
+scripts\run.bat vulkan
 ```
 
 콘솔 모드는 `-DYERM_USE_CONSOLE=OFF`로 끕니다. Windows에서는 서브시스템이 GUI로 바뀌고
