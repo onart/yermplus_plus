@@ -53,6 +53,18 @@ else()
     target_compile_options(yr_common INTERFACE -Wall -Wno-nullability-completeness)
 endif()
 
+# 이 프로그램은 예외를 쓰지 않습니다(사용자 결정). 오류는 반환값으로 알리고, 있을 수 없는 상태는
+# 디버그에서 YR_DEBUG_ALERT 로 멈춥니다. 표준 라이브러리가 던질 자리(할당 실패 등)는 그대로 종료됩니다.
+# MSVC 는 CMake 가 CMAKE_CXX_FLAGS 에 기본으로 넣는 /EHsc 를 걷어 내야 /EHs-c- 와 부딪히지 않습니다(D9025).
+# 디렉터리 범위 변수라 externals 를 add_subdirectory 하기 전인 여기서 걷습니다.
+if(MSVC)
+    string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    target_compile_options(yr_common INTERFACE /EHs-c-)
+    target_compile_definitions(yr_common INTERFACE _HAS_EXCEPTIONS=0)
+else()
+    target_compile_options(yr_common INTERFACE -fno-exceptions)
+endif()
+
 if(NOT YERM_USE_CONSOLE)
     target_compile_definitions(yr_common INTERFACE YR_NO_CONSOLE)
 endif()
