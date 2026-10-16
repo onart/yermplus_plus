@@ -74,6 +74,60 @@ if(EMSCRIPTEN)
     message(STATUS "[yerm] web simd  : ${YERM_WEB_SIMD}")
 endif()
 
+# x86-64 네이티브(웹 제외)면 SSE2 위 단계를 런타임에 고를 수 있습니다(yr_hardware.h 의 YR_SIMD_X86_DISPATCH 와 같은 조건).
+if(NOT EMSCRIPTEN AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
+    set(YR_SIMD_X86_DISPATCH ON)
+else()
+    set(YR_SIMD_X86_DISPATCH OFF)
+endif()
+message(STATUS "[yerm] x86 simd dispatch : ${YR_SIMD_X86_DISPATCH}")
+
+# yr_apply_simd_flags(<소스들>)
+# 이름이 <모듈>_<단계>.cpp(단계: sse3 ssse3 sse4_1 sse4_2 avx avx2)인 소스에만 그 단계의 컴파일 플래그를 붙입니다.
+# 나머지 소스는 x86-64 기본(SSE2)으로 남아야 낮은 단계 CPU 에서도 돕니다.
+#   GCC/Clang: x86-64 기본이 SSE2 라 그 위 intrinsic 은 플래그 없이 컴파일되지 않습니다(-msse3 ~ -mavx2 -mfma).
+#   MSVC:      intrinsic 은 플래그 없이도 되지만, AVX 계열은 /arch 로 그 파일 전체를 VEX 로 만들어 SSE↔AVX 전환 비용을 피합니다.
+# x86-64 네이티브가 아니면(ARM64, 웹) 아무것도 붙이지 않습니다. 그 파일의 내용은 #if YR_SIMD_X86_DISPATCH 로 비웁니다.
+# 소스 속성은 디렉터리 범위라 실행 파일을 만드는 디렉터리에서 부르십시오.
+function(yr_apply_simd_flags)
+    if(NOT YR_SIMD_X86_DISPATCH)
+        return()
+    endif()
+    foreach(f ${ARGN})
+        get_filename_component(name ${f} NAME_WE)
+        if(NOT name MATCHES "_(sse3|ssse3|sse4_1|sse4_2|avx|avx2)$")
+            continue()
+        endif()
+        set(level ${CMAKE_MATCH_1})
+        if(MSVC)
+            if(level STREQUAL "avx")
+                set(flags /arch:AVX)
+            elseif(level STREQUAL "avx2")
+                set(flags /arch:AVX2)
+            else()
+                set(flags "")   # SSE3 ~ SSE4.2 는 MSVC 에 따로 켤 플래그가 없음
+            endif()
+        else()
+            if(level STREQUAL "sse3")
+                set(flags -msse3)
+            elseif(level STREQUAL "ssse3")
+                set(flags -mssse3)
+            elseif(level STREQUAL "sse4_1")
+                set(flags -msse4.1)
+            elseif(level STREQUAL "sse4_2")
+                set(flags -msse4.2)
+            elseif(level STREQUAL "avx")
+                set(flags -mavx)
+            elseif(level STREQUAL "avx2")
+                set(flags -mavx2 -mfma)   # SimdLevel::AVX2 는 FMA 포함
+            endif()
+        endif()
+        if(flags)
+            set_property(SOURCE ${f} APPEND PROPERTY COMPILE_OPTIONS ${flags})
+        endif()
+    endforeach()
+endfunction()
+
 if(NOT YERM_USE_CONSOLE)
     target_compile_definitions(yr_common INTERFACE YR_NO_CONSOLE)
 endif()

@@ -22,6 +22,8 @@ set(YR_ENTRY_SOURCES ${_plat_sources})
 # 응용단 소스가 이 표식을 받을 경로가 없습니다. gfx 는 yr_add_backend 가 PRIVATE 로 붙입니다.
 # 소스 속성은 디렉터리 범위라 실행 파일을 만드는 이 디렉터리에서 붙여야 합니다.
 set_property(SOURCE ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS YR_INTERNAL)
+# SIMD 단계별 소스(<모듈>_<단계>.cpp)에 그 단계 플래그. 같은 까닭으로 이 디렉터리에서 붙입니다.
+yr_apply_simd_flags(${YR_CORE_SOURCES})
 
 # ------------------------------------------------------------------ 플랫폼별 링크
 if(YR_PLATFORM STREQUAL "web")
