@@ -98,4 +98,19 @@ namespace yr {
 #   define YR_LOG(...)  ::yr::detail::logPrintf(__VA_ARGS__)
 #endif
 
+// YR_DEBUG_ALERT(...): 있을 수 없는 상태를 디버그에서 크게 알립니다. LOGWITH 처럼 남긴 뒤 멈춥니다
+// (디버거가 붙어 있으면 그 자리에서 서고, 아니면 프로그램이 죽습니다). 릴리스(NDEBUG)에서는 아무것도 하지 않으므로
+// 호출부는 그 뒤에 예외성 리턴(무해한 값)을 따로 둡니다. 이 프로그램은 예외를 쓰지 않습니다.
+#ifdef NDEBUG
+#   define YR_DEBUG_ALERT(...) ((void)0)
+#else
+#   if defined(_MSC_VER)
+#       define YR_DETAIL_DEBUG_BREAK() __debugbreak()
+#   else
+#       define YR_DETAIL_DEBUG_BREAK() __builtin_trap()
+#   endif
+    // stdout 은 버퍼가 있어 비우지 않고 죽으면 알림이 사라집니다.
+#   define YR_DEBUG_ALERT(...) do { LOGWITH("!!! DEBUG ALERT !!!", __VA_ARGS__); std::fflush(nullptr); YR_DETAIL_DEBUG_BREAK(); } while (0)
+#endif
+
 #endif
