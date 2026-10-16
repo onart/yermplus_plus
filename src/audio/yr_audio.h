@@ -13,6 +13,7 @@
 // 모든 함수는 메인 스레드에서 부릅니다. 장치를 못 열면 로그만 남기고 무음으로 돕니다(play 는 빈 핸들).
 
 #include <cstdint>
+#include "../core/yr_interpolation.h"
 #include "../core/yr_shared_ptr.h"
 #include "../core/yr_unique.h"
 
@@ -30,6 +31,7 @@ namespace yr {
         uint32_t sampleRate = 48000;
         /// 스트리밍 음성 하나의 링 버퍼 길이(초). 채우는 쪽이 이만큼 멈춰도 끊기지 않습니다.
         /// 지금은 메인 스레드가 프레임마다 채우므로 프레임이 이보다 오래 멈추면 그 사이가 무음이 됩니다.
+        /// 재생 비율(speed)이 r 이면 버퍼가 버티는 시간은 이것의 1/r 입니다.
         float streamBufferSeconds = 0.5f;
     };
 
@@ -71,8 +73,9 @@ namespace yr {
         /// repeat 에 넣으면 끝없이 반복합니다.
         static constexpr uint32_t FOREVER = ~0u;
 
-        PlayOptions(uint32_t submix, uint32_t repeat = 0, bool fireAndForget = false)
-            : submix(submix), repeat(repeat), fireAndForget(fireAndForget) {}
+        PlayOptions(uint32_t submix, uint32_t repeat = 0, bool fireAndForget = false,
+            float speed = 1.0f, Interpolation interpolation = Interpolation::LINEAR)
+            : submix(submix), repeat(repeat), fireAndForget(fireAndForget), speed(speed), interpolation(interpolation) {}
 
         /// 붙일 서브믹스. Audio::MASTER 면 서브믹스를 거치지 않고 마스터에 바로 붙습니다.
         uint32_t submix;
@@ -80,6 +83,12 @@ namespace yr {
         uint32_t repeat;
         /// 빈 핸들을 돌려주고 끝까지 재생한 뒤 내부에서 회수합니다.
         bool fireAndForget;
+        /// 재생 비율(샘플링 배율). 1 이 원래 빠르기, 2 면 두 배 빠르고 한 옥타브 높음. 0 이하·NaN 이면 재생하지 않습니다.
+        /// 65536 을 넘으면 65536 으로 봅니다. Voice::setSpeed 로 재생 중에도 바꿀 수 있습니다.
+        float speed;
+        /// 비율이 1 이 아닐 때 원본 프레임 사이를 메우는 식(yr_interpolation.h, 셋 다 받음).
+        /// 위치가 원본 프레임에 딱 맞으면 원본 그대로이고, 빠르게(비율 > 1) 재생할 때 앨리어싱을 거르지는 않습니다.
+        Interpolation interpolation;
     };
 
     /// 재생 하나의 핸들. 이동만 되고, 놓으면(소멸·reset) 재생을 멈춥니다. 끝까지 둘 재생은 PlayOptions::fireAndForget 으로.
@@ -104,6 +113,10 @@ namespace yr {
         /// 이 음성의 선형 배율. 1 이 원음. 서브믹스·마스터 볼륨과 곱해집니다.
         void setVolume(float volume);
         float volume() const;
+
+        /// 재생 비율과 보간 식을 바꿉니다(PlayOptions::speed·interpolation 과 같음). 0 이하·NaN 비율이면 아무것도 하지 않습니다.
+        /// 다음 오디오 처리 단위부터 반영되며, 일시정지·virtual 중에도 됩니다(virtual 은 흐르는 시간도 비율을 따름).
+        void setSpeed(float speed, Interpolation interpolation);
 
         /// 켜면 소리를 내지도 풀지도 않고 시간만 흐릅니다. 끄면 흐른 시간만큼 뒤에서 이어 갑니다(들리기로는 음소거와 같음).
         /// STREAM 은 끌 때 파일을 그만큼 건너뜁니다(멀면 ogg 페이지 단위로 넘긴 뒤 맞춤).

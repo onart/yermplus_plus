@@ -116,21 +116,41 @@ namespace yr {
         }
 
         // ---------------------------------------------------------------- 음성 노드
-        // 입력 0, 출력 1. 음원을 커서부터 내보내고, 끝나면(반복이 남지 않았으면) 무음을 내며 done 을 세웁니다.
-        // STREAM 은 링 버퍼에서 읽습니다. 채워진 게 모자라면(채우는 쪽이 늦음) 모자란 만큼 무음을 내고 끝내지는 않습니다.
-        // ADPCM 은 출력 버퍼에 바로 풉니다. 앞 샘플의 상태를 이어받아야 하므로 채널별 상태를 들고 다니며,
-        // 블록 첫 프레임에서는 머리글에서 다시 읽습니다. virtual 로 블록 중간에 떨어지면 다음에 풀 때 머리글부터 상태만 굴려 맞춥니다.
-        // virtual 동안은 풀지 않고 커서만 흐른 시간만큼 옮깁니다.
-        // sound·cursor·adpcm·repeatsLeft 는 붙이기 전에 메인 스레드가 쓰고, 붙은 뒤에는 오디오 스레드만 씁니다.
+        // 입력 0, 출력 1. 원본을 순서대로 내놓는 쪽(readSource·passSource)과, 재생 위치에서 출력 프레임을 만드는 쪽으로 나뉩니다.
+        //
+        // 위치(pos + frac/2^32)와 원본을 내놓은 수(fed)는 원본 프레임 단위이고 반복을 펼친 값입니다(반복마다 계속 늘어남).
+        // hist 는 fed 바로 앞 4 프레임입니다(건너뛰면 0 으로 비움). 비율 1·소수부 0 이면 원본을 출력에 바로 쓰고,
+        // 아니면 위치 앞뒤(pos-1 ~ pos+2)를 resampleBuffer 에 모아 보간합니다. 그래서 보간 중에는 원본을 2 프레임 앞서 내놓습니다.
+        // 원본이 끝나면(반복이 남지 않았으면) 그 펼친 위치를 endPos 에 두고 그 뒤는 0 으로 내놓으며, 위치가 endPos 에 닿으면 done 을 세웁니다.
+        //
+        // STREAM 은 링 버퍼에서 읽습니다. 채워진 게 모자라면(채우는 쪽이 늦음) 모자란 만큼 무음을 내고 위치는 멈춥니다.
+        // ADPCM 은 내놓을 곳에 바로 풉니다. 앞 샘플의 상태를 이어받아야 하므로 채널별 상태를 들고 다니며,
+        // 블록 첫 프레임에서는 머리글에서 다시 읽습니다. 블록 중간으로 건너뛰면 다음에 풀 때 머리글부터 상태만 굴려 맞춥니다.
+        // virtual 동안은 풀지 않고 위치만 흐른 시간(× 비율)만큼 옮기며 원본은 pos-1 까지 건너뜁니다.
+        // step·interpolation·virtualOn 외의 오디오 스레드 칸은 붙이기 전에 메인 스레드가 쓰고, 붙은 뒤에는 오디오 스레드만 씁니다.
         // 일시정지는 miniaudio 노드 상태(멈춤이면 처리 함수가 불리지 않아 시간도 멈춤)로 합니다.
+        constexpr uint64_t SPEED_ONE = uint64_t(1) << 32;   // step 의 1 배(32.32 고정소수)
+        constexpr double MAX_SPEED = 65536.0;               // 넘으면 잘라 냄(위치 계산이 넘치지 않게)
+        constexpr uint64_t NO_END = ~uint64_t(0);
+        constexpr uint64_t HISTORY = 4;                     // 보간 탭 수(pos-1 ~ pos+2)
+
         struct VoiceNode {
             ma_node_base base;   // 반드시 첫 멤버
             const detail::SoundData* sound = nullptr;
-            uint64_t cursor = 0;
+            // 재생 위치와 원본 진행(위 설명)
+            uint64_t pos = 0;
+            uint32_t frac = 0;
+            uint64_t fed = 0;
+            uint64_t endPos = NO_END;
+            float hist[HISTORY * CHANNELS] = {};
+            // PCM·ADPCM 원본 상태
+            uint64_t cursor = 0;            // 원본 안의 다음 프레임
             detail::AdpcmState adpcm[2];
             bool adpcmResync = false;
             uint32_t repeatsLeft = 0;       // PCM·ADPCM 반복(STREAM 은 링의 것을 채우는 쪽이 씀)
             StreamRing* stream = nullptr;   // STREAM 일 때만
+            std::atomic<uint64_t> step{ SPEED_ONE };
+            std::atomic<Interpolation> interpolation{ Interpolation::LINEAR };
             std::atomic<bool> done{ false };
             std::atomic<bool> virtualOn{ false };
             // 메인 스레드 전용
@@ -140,6 +160,12 @@ namespace yr {
             bool owned = false;      // Voice 핸들이 쥐고 있음. 끝나도 핸들이 놓을 때까지 다시 쓰지 않음
             bool finished = false;   // 그래프에서 떼고 음원을 놓음(owned 일 때만 이 상태로 머묾)
         };
+
+        /// 비율을 32.32 고정소수로. 호출부가 speed > 0 을 확인합니다.
+        uint64_t toStep(float speed) {
+            const double s = std::min(double(speed), MAX_SPEED);
+            return std::max<uint64_t>(1, uint64_t(s * double(SPEED_ONE) + 0.5));
+        }
 
         /// 링 버퍼에서 최대 cap 프레임을 읽고 읽은 수를 돌려줍니다. 원본이 끝났고 다 읽었으면 *ended 를 세웁니다.
         ma_uint32 readStream(StreamRing& r, float* out, ma_uint32 cap, bool* ended) {
@@ -156,19 +182,21 @@ namespace yr {
             return n;
         }
 
-        /// virtual 동안: 버퍼에 있던 것은 소리 없이 넘기고 모자란 시간은 debt 로. 원본이 끝났고 다 넘겼으면 *ended.
-        void passStream(StreamRing& r, ma_uint32 cap, bool* ended) {
+        /// 링 버퍼에 있는 것을 최대 cap 프레임 소리 없이 넘기고 넘긴 수를 돌려줍니다. 원본이 끝났고 다 넘겼으면 *ended.
+        /// withDebt 면(virtual 동안만: 채우는 쪽이 쉬고 있음) 모자란 만큼을 debt 로 쌓습니다.
+        uint64_t passStream(StreamRing& r, uint64_t cap, bool withDebt, bool* ended) {
             const bool eof = r.eof.load(std::memory_order_acquire);
             const uint64_t w = r.written.load(std::memory_order_acquire);
             const uint64_t rp = r.readPos.load(std::memory_order_relaxed);
             const uint64_t n = std::min<uint64_t>(w - rp, cap);
             r.readPos.store(rp + n, std::memory_order_release);
             *ended = eof && rp + n == w;
-            if (n < cap && !*ended) { r.debt.fetch_add(cap - n, std::memory_order_release); }
+            if (withDebt && n < cap && !*ended) { r.debt.fetch_add(cap - n, std::memory_order_release); }
+            return n;
         }
 
-        /// n 프레임을 out 에 씁니다. n 은 남은 프레임 이하.
-        void readAdpcm(VoiceNode* v, float* out, ma_uint32 n) {
+        /// n 프레임을 out 에 씁니다. n 은 원본에 남은 프레임 이하.
+        void readAdpcm(VoiceNode* v, float* out, uint64_t n) {
             const detail::SoundData* s = v->sound;
             const size_t blockBytes = detail::adpcmBlockBytes(s->adpcmChannels);
             while (n > 0) {
@@ -179,7 +207,7 @@ namespace yr {
                     if (offset != 0) { detail::adpcmSeek(block, s->adpcmChannels, offset, v->adpcm); }
                     v->adpcmResync = false;
                 }
-                const ma_uint32 k = std::min<ma_uint32>(n, detail::ADPCM_BLOCK_FRAMES - offset);
+                const uint32_t k = uint32_t(std::min<uint64_t>(n, detail::ADPCM_BLOCK_FRAMES - offset));
                 detail::adpcmDecodeStereo(block, s->adpcmChannels, offset, k, v->adpcm, out);
                 out += size_t(k) * CHANNELS;
                 v->cursor += k;
@@ -187,60 +215,198 @@ namespace yr {
             }
         }
 
-        void voiceProcess(ma_node* node, const float**, ma_uint32*, float** out, ma_uint32* outCount) {
-            VoiceNode* v = reinterpret_cast<VoiceNode*>(node);
+        /// 원본을 순서대로 최대 n 프레임 out 에 내놓고 그 수를 돌려줍니다. 끝을 넘으면 남은 반복으로 감고, 반복이 없으면
+        /// endPos 를 세우고 나머지를 0 으로 채웁니다. STREAM 은 링에 있는 만큼만 내놓습니다(끝난 뒤는 0 으로 채움).
+        uint64_t readSource(VoiceNode* v, float* out, uint64_t n) {
             const detail::SoundData* s = v->sound;
-            const ma_uint32 cap = *outCount;
-            float* o = out[0];
-
-            if (v->virtualOn.load(std::memory_order_acquire)) {
-                std::memset(o, 0, size_t(cap) * CHANNELS * sizeof(float));
-                if (s->storage == SoundStorage::STREAM) {
-                    bool ended = false;
-                    passStream(*v->stream, cap, &ended);
-                    if (ended) { v->done.store(true, std::memory_order_release); }
-                    return;
-                }
-                v->cursor += cap;
-                v->adpcmResync = true;
-                while (v->cursor >= s->frameCount) {
-                    if (s->frameCount == 0 || !takeRepeat(&v->repeatsLeft)) {
-                        v->cursor = s->frameCount;
-                        v->done.store(true, std::memory_order_release);
-                        break;
-                    }
-                    v->cursor -= s->frameCount;
-                }
-                return;
-            }
-
+            uint64_t got = 0;
             if (s->storage == SoundStorage::STREAM) {
                 bool ended = false;
-                const ma_uint32 n = readStream(*v->stream, o, cap, &ended);
-                std::memset(o + size_t(n) * CHANNELS, 0, size_t(cap - n) * CHANNELS * sizeof(float));
-                if (ended) { v->done.store(true, std::memory_order_release); }
-                return;
+                got = readStream(*v->stream, out, ma_uint32(n), &ended);
+                if (ended) {
+                    if (v->endPos == NO_END) { v->endPos = v->fed + got; }
+                    std::memset(out + got * CHANNELS, 0, size_t(n - got) * CHANNELS * sizeof(float));
+                    got = n;
+                }
+                v->fed += got;
+                return got;
             }
-
-            ma_uint32 written = 0;
-            while (written < cap) {
-                const ma_uint32 n = static_cast<ma_uint32>(std::min<uint64_t>(s->frameCount - v->cursor, cap - written));
+            while (got < n) {
+                if (v->cursor >= s->frameCount) {
+                    if (s->frameCount == 0 || !takeRepeat(&v->repeatsLeft)) {
+                        if (v->endPos == NO_END) { v->endPos = v->fed + got; }
+                        std::memset(out + got * CHANNELS, 0, size_t(n - got) * CHANNELS * sizeof(float));
+                        got = n;
+                        break;
+                    }
+                    v->cursor = 0;   // ADPCM 은 0 에서 머리글을 다시 읽음
+                    v->adpcmResync = false;
+                }
+                const uint64_t k = std::min(n - got, s->frameCount - v->cursor);
                 if (s->storage == SoundStorage::ADPCM) {
-                    readAdpcm(v, o + size_t(written) * CHANNELS, n);
+                    readAdpcm(v, out + got * CHANNELS, k);
                 }
                 else {
-                    std::memcpy(o + size_t(written) * CHANNELS, s->pcm.data() + v->cursor * CHANNELS, size_t(n) * CHANNELS * sizeof(float));
-                    v->cursor += n;
+                    std::memcpy(out + got * CHANNELS, s->pcm.data() + v->cursor * CHANNELS, size_t(k) * CHANNELS * sizeof(float));
+                    v->cursor += k;
                 }
-                written += n;
-                if (v->cursor < s->frameCount) { continue; }
-                if (s->frameCount == 0 || !takeRepeat(&v->repeatsLeft)) { break; }
-                v->cursor = 0;   // ADPCM 은 0 에서 머리글을 다시 읽음
+                got += k;
             }
-            if (written < cap) {
-                std::memset(o + size_t(written) * CHANNELS, 0, size_t(cap - written) * CHANNELS * sizeof(float));
-                v->done.store(true, std::memory_order_release);
+            v->fed += got;
+            return got;
+        }
+
+        /// 원본을 target(펼친 위치)까지 풀지 않고 넘깁니다. 이미 지났으면 그대로. 넘기면 hist 는 비웁니다.
+        /// STREAM 은 링에 있는 만큼만 넘기고, withDebt(virtual 동안)면 모자란 만큼을 debt 로 넘깁니다.
+        void passSource(VoiceNode* v, uint64_t target, bool withDebt) {
+            if (v->fed >= target) { return; }
+            const uint64_t n = target - v->fed;
+            const detail::SoundData* s = v->sound;
+            std::memset(v->hist, 0, sizeof(v->hist));
+            if (s->storage == SoundStorage::STREAM) {
+                bool ended = false;
+                const uint64_t passed = passStream(*v->stream, n, withDebt, &ended);
+                if (ended && v->endPos == NO_END) { v->endPos = v->fed + passed; }
+                v->fed += (withDebt || ended) ? n : passed;
+                return;
             }
+            v->adpcmResync = true;
+            uint64_t c = v->cursor + n;
+            while (c >= s->frameCount) {
+                if (s->frameCount == 0 || !takeRepeat(&v->repeatsLeft)) {
+                    if (v->endPos == NO_END) { v->endPos = v->fed + n - (c - s->frameCount); }
+                    c = s->frameCount;
+                    break;
+                }
+                c -= s->frameCount;
+            }
+            v->cursor = c;
+            v->fed = target;
+        }
+
+        /// hist 를 (hist 뒤에 frames 를 이은 것)의 마지막 4 프레임으로.
+        void pushHistory(VoiceNode* v, const float* frames, uint64_t count) {
+            if (count >= HISTORY) {
+                std::memcpy(v->hist, frames + (count - HISTORY) * CHANNELS, sizeof(v->hist));
+                return;
+            }
+            std::memmove(v->hist, v->hist + count * CHANNELS, size_t(HISTORY - count) * CHANNELS * sizeof(float));
+            std::memcpy(v->hist + (HISTORY - count) * CHANNELS, frames, size_t(count) * CHANNELS * sizeof(float));
+        }
+
+        /// 위치를 count 출력 프레임만큼 옮깁니다.
+        void advance(VoiceNode* v, uint64_t count, uint64_t step) {
+            const uint64_t f = uint64_t(v->frac) + count * (step & 0xffffffffu);
+            v->pos += count * (step >> 32) + (f >> 32);
+            v->frac = uint32_t(f);
+        }
+
+        /// 한 프레임 보간. f 는 pos-1 프레임(4 프레임이 이어짐), t 는 [0, 1).
+        template<Interpolation I>
+        void interpolateFrame(const float* f, float t, float* out) {
+            for (ma_uint32 c = 0; c < CHANNELS; ++c) {
+                out[c] = interpolate<I>(f[c], f[CHANNELS + c], f[2 * CHANNELS + c], f[3 * CHANNELS + c], t);
+            }
+        }
+
+        /// buf(pos-1 프레임부터)에서 m 프레임을 만들어 out 에 씁니다. 위치는 옮기지 않습니다.
+        template<Interpolation I>
+        void resampleRun(const float* buf, float* out, uint64_t m, uint32_t frac, uint64_t step) {
+            constexpr float INV = 1.0f / 4294967296.0f;
+            const uint64_t stepInt = step >> 32;
+            const uint32_t stepFrac = uint32_t(step);
+            uint64_t idx = 0;
+            for (uint64_t j = 0; j < m; ++j) {
+                interpolateFrame<I>(buf + idx * CHANNELS, float(frac) * INV, out + j * CHANNELS);
+                const uint64_t f = uint64_t(frac) + stepFrac;
+                idx += stepInt + (f >> 32);
+                frac = uint32_t(f);
+            }
+        }
+
+        // 보간용 모음 버퍼. 오디오 스레드 전용(그래프는 한 스레드에서 돎).
+        constexpr uint64_t RESAMPLE_FRAMES = 1024;   // 한 번에 모으는 원본 프레임(탭 여분 제외)
+        float resampleBuffer[(RESAMPLE_FRAMES + HISTORY) * CHANNELS];
+
+        /// 비율 1·소수부 0: 원본을 out 에 바로. 쓴 프레임 수를 돌려줍니다(모자라면 링이 비었음).
+        uint64_t renderDirect(VoiceNode* v, float* out, uint64_t cap) {
+            if (v->fed < v->pos) {
+                passSource(v, v->pos, false);
+                if (v->fed < v->pos) { return 0; }
+            }
+            // 보간하다 넘어왔으면 pos ~ fed-1 은 hist 에 있음(최대 3)
+            const uint64_t have = std::min(v->fed - v->pos, cap);
+            std::memcpy(out, v->hist + (HISTORY - (v->fed - v->pos)) * CHANNELS, size_t(have) * CHANNELS * sizeof(float));
+            const uint64_t got = readSource(v, out + have * CHANNELS, cap - have);
+            pushHistory(v, out + have * CHANNELS, got);
+            v->pos += have + got;
+            return have + got;
+        }
+
+        /// 보간해서 out 에 씁니다. 쓴 프레임 수를 돌려줍니다(모자라면 링이 비었음).
+        uint64_t renderResampled(VoiceNode* v, float* out, uint64_t cap, uint64_t step, Interpolation interp) {
+            // 식은 원본을 건드리기 전에 고릅니다(덩어리 중간에 빠지면 읽은 원본과 위치가 어긋남). 덩어리마다 한 번의 간접 호출.
+            void (*run)(const float*, float*, uint64_t, uint32_t, uint64_t) = nullptr;
+            switch (interp) {
+            case Interpolation::NEAREST: run = resampleRun<Interpolation::NEAREST>; break;
+            case Interpolation::LINEAR: run = resampleRun<Interpolation::LINEAR>; break;
+            case Interpolation::CUBIC: run = resampleRun<Interpolation::CUBIC>; break;
+            default:
+                YR_DEBUG_ALERT("unknown interpolation", int(interp));
+                return 0;   // 무음, 위치는 그대로
+            }
+            float* buf = resampleBuffer;
+            uint64_t written = 0;
+            while (written < cap && v->pos < v->endPos) {
+                // 원본을 pos-1 까지 맞추고, 이미 내놓은 pos-1 ~ fed-1 은 hist 에서 가져옵니다.
+                if (v->fed + 1 < v->pos) {
+                    passSource(v, v->pos - 1, false);
+                    if (v->fed + 1 < v->pos) { break; }
+                }
+                const uint64_t e = v->fed + 1 - v->pos;   // 0 ~ 4
+                std::memcpy(buf, v->hist + (HISTORY - e) * CHANNELS, size_t(e) * CHANNELS * sizeof(float));
+                // 이번에 만들 수: 마지막 위치가 버퍼(pos-1 ~ pos+RESAMPLE_FRAMES+2) 안에 들게
+                uint64_t m = std::min(cap - written, ((RESAMPLE_FRAMES + 1) * SPEED_ONE - 1 - v->frac) / step + 1);
+                const uint64_t lastIdx = (v->frac + (m - 1) * step) >> 32;
+                const uint64_t need = lastIdx + HISTORY - e;
+                const uint64_t got = readSource(v, buf + e * CHANNELS, need);
+                pushHistory(v, buf + e * CHANNELS, got);
+                if (got < need) {   // 링이 모자람: 탭이 다 있는 데까지만
+                    const uint64_t avail = e + got;
+                    m = avail < HISTORY ? 0 : std::min(m, ((avail - HISTORY + 1) * SPEED_ONE - 1 - v->frac) / step + 1);
+                }
+                if (v->endPos <= v->pos + lastIdx) {   // 이번에 끝을 알았음: 끝 앞의 위치까지만
+                    m = v->endPos <= v->pos ? 0 : std::min(m, ((v->endPos - v->pos) * SPEED_ONE - 1 - v->frac) / step + 1);
+                }
+                run(buf, out + written * CHANNELS, m, v->frac, step);
+                advance(v, m, step);
+                written += m;
+                if (got < need || m == 0) { break; }
+            }
+            return written;
+        }
+
+        void voiceProcess(ma_node* node, const float**, ma_uint32*, float** out, ma_uint32* outCount) {
+            VoiceNode* v = reinterpret_cast<VoiceNode*>(node);
+            const ma_uint32 cap = *outCount;
+            float* o = out[0];
+            const uint64_t step = v->step.load(std::memory_order_relaxed);
+
+            // 비율이 1 로 돌아오면 소수부를 버려 바로 쓰는 길로 갑니다(1 프레임 미만 당겨짐).
+            if (step == SPEED_ONE) { v->frac = 0; }
+
+            uint64_t written = 0;
+            if (v->virtualOn.load(std::memory_order_acquire)) {
+                advance(v, cap, step);
+                if (v->pos > 0) { passSource(v, v->pos - 1, true); }   // 다시 소리 낼 때 pos-1 부터 읽게
+            }
+            else if (v->pos < v->endPos) {
+                written = step == SPEED_ONE
+                    ? renderDirect(v, o, cap)
+                    : renderResampled(v, o, cap, step, v->interpolation.load(std::memory_order_relaxed));
+            }
+            std::memset(o + written * CHANNELS, 0, size_t(cap - written) * CHANNELS * sizeof(float));
+            if (v->pos >= v->endPos) { v->done.store(true, std::memory_order_release); }
         }
 
         ma_node_vtable voiceVtable = { voiceProcess, nullptr, 0, 1, 0 };
@@ -453,6 +619,14 @@ namespace yr {
         return v ? ma_node_get_output_bus_volume(&v->base, 0) : 0.0f;
     }
 
+    void Voice::setSpeed(float speed, Interpolation interpolation) {
+        VoiceNode* v = nodeOf(get());
+        if (!v || v->finished || !(speed > 0.0f)) { return; }
+        // 둘은 따로 읽히므로 한 처리 단위 동안 새 비율에 옛 보간 식이 섞일 수 있습니다(둘 다 유효한 값이라 무해).
+        v->step.store(toStep(speed), std::memory_order_relaxed);
+        v->interpolation.store(interpolation, std::memory_order_relaxed);
+    }
+
     void Voice::setVirtual(bool on) {
         VoiceNode* v = nodeOf(get());
         if (!v || v->finished) { return; }
@@ -546,7 +720,7 @@ namespace yr {
     }
 
     Voice Audio::play(const Sound& sound, const PlayOptions& options) {
-        if (!state || !sound) { return {}; }
+        if (!state || !sound || !(options.speed > 0.0f)) { return {}; }
         ma_node* target = nullptr;
         if (options.submix == MASTER) { target = ma_node_graph_get_endpoint(&state->graph); }
         else if (options.submix < state->submixes.size()) { target = &state->submixes[options.submix]->base; }
@@ -568,9 +742,16 @@ namespace yr {
         v->stream = v->streamOwner.get();
         v->hold = sound.data;
         v->sound = v->hold.get();
+        v->pos = 0;
+        v->frac = 0;
+        v->fed = 0;
+        v->endPos = NO_END;
+        std::memset(v->hist, 0, sizeof(v->hist));   // 처음 앞(-1)은 무음
         v->cursor = 0;   // 0 에서 시작하므로 ADPCM 상태는 첫 블록 머리글에서 읽힘
         v->adpcmResync = false;
         v->repeatsLeft = options.repeat;
+        v->step.store(toStep(options.speed), std::memory_order_relaxed);
+        v->interpolation.store(options.interpolation, std::memory_order_relaxed);
         v->done.store(false, std::memory_order_relaxed);
         v->virtualOn.store(false, std::memory_order_relaxed);
         v->owned = !options.fireAndForget;
