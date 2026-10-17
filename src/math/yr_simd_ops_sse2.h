@@ -5,6 +5,7 @@
 // 모든 함수는 들어올 때 _mm_load_ps, 나갈 때 _mm_store_ps 를 합니다. 다 읽은 뒤에 쓰므로 제자리도 됩니다.
 
 #include <cmath>
+#include <cstdint>
 #include <emmintrin.h>
 
 namespace yr::simd {
@@ -100,6 +101,17 @@ namespace yr::simd {
         _mm_store_ps(out + 4, _mm_movehl_ps(t1, t0));
         _mm_store_ps(out + 8, _mm_movelh_ps(t2, t3));
         _mm_store_ps(out + 12, _mm_movehl_ps(t3, t2));
+    }
+    /// 사원수 해밀턴 곱 out = a × b. 저장은 (x, y, z, w). out 은 a·b 와 같아도 됩니다.
+    /// r = aw·b + ax·[bw, -bz, by, -bx] + ay·[bz, bw, -bx, -by] + az·[-by, bx, bw, -bz], 더하는 순서 (aw·+ax·)+(ay·+az·).
+    inline void qmul4(float* out, const float* a, const float* b) {
+        const __m128 va = _mm_load_ps(a), vb = _mm_load_ps(b);
+        const __m128 b1 = _mm_xor_ps(_mm_shuffle_ps(vb, vb, _MM_SHUFFLE(0, 1, 2, 3)), _mm_castsi128_ps(_mm_setr_epi32(0, INT32_MIN, 0, INT32_MIN)));
+        const __m128 b2 = _mm_xor_ps(_mm_shuffle_ps(vb, vb, _MM_SHUFFLE(1, 0, 3, 2)), _mm_castsi128_ps(_mm_setr_epi32(0, 0, INT32_MIN, INT32_MIN)));
+        const __m128 b3 = _mm_xor_ps(_mm_shuffle_ps(vb, vb, _MM_SHUFFLE(2, 3, 0, 1)), _mm_castsi128_ps(_mm_setr_epi32(INT32_MIN, 0, 0, INT32_MIN)));
+        const __m128 s0 = _mm_add_ps(_mm_mul_ps(_mm_shuffle_ps(va, va, _MM_SHUFFLE(3, 3, 3, 3)), vb), _mm_mul_ps(_mm_shuffle_ps(va, va, _MM_SHUFFLE(0, 0, 0, 0)), b1));
+        const __m128 s1 = _mm_add_ps(_mm_mul_ps(_mm_shuffle_ps(va, va, _MM_SHUFFLE(1, 1, 1, 1)), b2), _mm_mul_ps(_mm_shuffle_ps(va, va, _MM_SHUFFLE(2, 2, 2, 2)), b3));
+        _mm_store_ps(out, _mm_add_ps(s0, s1));
     }
     /// 앞 3칸의 외적. 넷째 칸은 0.
     inline void cross3of4(float* out, const float* a, const float* b) {

@@ -104,4 +104,88 @@ namespace yr {
             return true;
         }
     }
+
+    // ================================================================ quat
+    namespace {
+        /// 단위 사원수의 3x3 회전 행렬(수학 순서 r[행][열]).
+        void rotation33(const quat& q, float r[3][3]) {
+            const float x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z;
+            const float xx = q.x * x2, yy = q.y * y2, zz = q.z * z2;
+            const float xy = q.x * y2, xz = q.x * z2, yz = q.y * z2;
+            const float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
+            r[0][0] = 1.0f - (yy + zz); r[0][1] = xy - wz;          r[0][2] = xz + wy;
+            r[1][0] = xy + wz;          r[1][1] = 1.0f - (xx + zz); r[1][2] = yz - wx;
+            r[2][0] = xz - wy;          r[2][1] = yz + wx;          r[2][2] = 1.0f - (xx + yy);
+        }
+        /// 기본값(단위행렬)에 왼쪽 위 3x3 만 채움. at() 가 저장 순서를 맡음.
+        template<class M>
+        M fromRotation(const quat& q) {
+            float r[3][3];
+            rotation33(q, r);
+            M m;
+            for (size_t i = 0; i < 3; ++i) { for (size_t j = 0; j < 3; ++j) { m.at(i, j) = r[i][j]; } }
+            return m;
+        }
+        // T R S: [R·diag(s) | t]
+        template<class M>
+        M trs(const vec3& t, const quat& q, const vec3& s) {
+            float r[3][3];
+            rotation33(q, r);
+            M m;
+            for (size_t i = 0; i < 3; ++i) {
+                for (size_t j = 0; j < 3; ++j) { m.at(i, j) = r[i][j] * s[j]; }
+                m.at(i, 3) = t[i];
+            }
+            return m;
+        }
+        // (T R S)⁻¹ = S⁻¹ Rᵀ T⁻¹: [diag(1/s)·Rᵀ | -(diag(1/s)·Rᵀ)t]
+        template<class M>
+        M itrs(const vec3& t, const quat& q, const vec3& s) {
+            float r[3][3];
+            rotation33(q, r);
+            M m;
+            for (size_t i = 0; i < 3; ++i) {
+                const float is = 1.0f / s[i];
+                for (size_t j = 0; j < 3; ++j) { m.at(i, j) = r[j][i] * is; }
+                m.at(i, 3) = -(m.at(i, 0) * t.x + m.at(i, 1) * t.y + m.at(i, 2) * t.z);
+            }
+            return m;
+        }
+    }
+
+    void quat::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
+
+    // atan2 는 크기와 무관해 정규화가 필요 없고, acos 와 달리 각이 0·π 근처에서도 정밀합니다.
+    void quat::toAxisAngle(vec3* axis, float* angle) const {
+        const float s = std::sqrt(x * x + y * y + z * z);
+        if (s == 0.0f) { *axis = vec3(1.0f, 0.0f, 0.0f); *angle = 0.0f; return; }   // 무회전: 축은 아무거나
+        *axis = vec3(x / s, y / s, z / s);
+        *angle = 2.0f * std::atan2(s, w);
+    }
+
+    rmat4 quat::toRmat4() const { return fromRotation<rmat4>(*this); }
+    cmat4 quat::toCmat4() const { return fromRotation<cmat4>(*this); }
+
+    rmat4 rmat4::rotate(const quat& q) { return fromRotation<rmat4>(q); }
+    rmat4 rmat4::rotate(const vec3& axis, float angle) { return fromRotation<rmat4>(quat::rotation(axis, angle)); }
+    rmat4 rmat4::TRS(const vec3& t, const quat& q, const vec3& s) { return trs<rmat4>(t, q, s); }
+    rmat4 rmat4::iTRS(const vec3& t, const quat& q, const vec3& s) { return itrs<rmat4>(t, q, s); }
+    cmat4 cmat4::rotate(const quat& q) { return fromRotation<cmat4>(q); }
+    cmat4 cmat4::rotate(const vec3& axis, float angle) { return fromRotation<cmat4>(quat::rotation(axis, angle)); }
+    cmat4 cmat4::TRS(const vec3& t, const quat& q, const vec3& s) { return trs<cmat4>(t, q, s); }
+    cmat4 cmat4::iTRS(const vec3& t, const quat& q, const vec3& s) { return itrs<cmat4>(t, q, s); }
+
+    quat nlerp(const quat& a, const quat& b, float t) {
+        const quat c = a.dot(b) < 0.0f ? -b : b;
+        return (a * (1.0f - t) + c * t).normal();
+    }
+
+    quat slerp(const quat& a, const quat& b, float t) {
+        float d = a.dot(b);
+        quat c = b;
+        if (d < 0.0f) { c = -b; d = -d; }
+        if (d > 0.9995f) { return (a * (1.0f - t) + c * t).normal(); }   // sin θ 가 0 에 가까움
+        const float th = std::acos(d), s = std::sin(th);
+        return a * (std::sin((1.0f - t) * th) / s) + c * (std::sin(t * th) / s);
+    }
 }

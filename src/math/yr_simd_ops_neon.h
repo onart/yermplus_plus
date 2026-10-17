@@ -8,6 +8,7 @@
 
 #include <arm_neon.h>
 #include <cmath>
+#include <cstdint>
 
 namespace yr::simd {
 
@@ -91,6 +92,22 @@ namespace yr::simd {
         vst1q_f32(out + 4, t.val[1]);
         vst1q_f32(out + 8, t.val[2]);
         vst1q_f32(out + 12, t.val[3]);
+    }
+    /// 사원수 해밀턴 곱 out = a × b. 저장은 (x, y, z, w). out 은 a·b 와 같아도 됩니다.
+    /// r = aw·b + ax·[bw, -bz, by, -bx] + ay·[bz, bw, -bx, -by] + az·[-by, bx, bw, -bz]. a 의 칸은 레인 곱(fmul by element)으로.
+    inline void qmul4(float* out, const float* a, const float* b) {
+        const float32x4_t va = vld1q_f32(a), vb = vld1q_f32(b);
+        const auto flip = [](float32x4_t v, uint32_t s0, uint32_t s1, uint32_t s2, uint32_t s3) {
+            const uint32_t s[4] = { s0, s1, s2, s3 };
+            return vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(v), vld1q_u32(s)));
+        };
+        constexpr uint32_t N = 0x80000000u;
+        const float32x4_t b1 = flip(__builtin_shufflevector(vb, vb, 3, 2, 1, 0), 0, N, 0, N);
+        const float32x4_t b2 = flip(__builtin_shufflevector(vb, vb, 2, 3, 0, 1), 0, 0, N, N);
+        const float32x4_t b3 = flip(__builtin_shufflevector(vb, vb, 1, 0, 3, 2), N, 0, 0, N);
+        const float32x4_t s0 = vaddq_f32(vmulq_laneq_f32(vb, va, 3), vmulq_laneq_f32(b1, va, 0));
+        const float32x4_t s1 = vaddq_f32(vmulq_laneq_f32(b2, va, 1), vmulq_laneq_f32(b3, va, 2));
+        vst1q_f32(out, vaddq_f32(s0, s1));
     }
     /// 앞 3칸의 외적. 넷째 칸은 0.
     inline void cross3of4(float* out, const float* a, const float* b) {

@@ -13,6 +13,7 @@
 //         둘은 수학적 의미가 같고 저장만 전치입니다. 계산은 행 우선 기준 핵심 함수 한 벌(detail::mul44 등)을 같이 씁니다.
 //         기본값은 단위행렬, M * v 는 열벡터·v * M 은 행벡터 규약입니다.
 //         섞인 곱은 mul<R>(a, b)(결과 타입 R 을 고름), asTransposed() 는 저장을 다른 타입으로 읽어 복사 없이 전치를 줍니다.
+//   quat  사원수 (x, y, z, w) 저장, 해밀턴 곱. 회전·행렬 변환·TRS·nlerp·slerp. 오일러는 아직 없음(축 규약과 함께).
 // swizzle 은 모두 vec4 를 돌려줍니다. vec3·vec2 에서 없는 칸은 0 입니다.
 // 같음(==)은 칸마다 |차| <= float 엡실론(절대값)입니다.
 // 로그에는 _repr 로 찍힙니다(yr_log.h 가 찾아 씀).
@@ -340,6 +341,7 @@ namespace yr {
     }
 
     struct cmat4;
+    struct quat;
 
     // ================================================================ rmat4
     /// 행 우선 저장 4x4 행렬. 한 행이 16바이트 한 덩어리입니다.
@@ -405,6 +407,14 @@ namespace yr {
         static rmat4 translate(const vec3& t) { return translate(t.x, t.y, t.z); }
         static rmat4 scale(float x, float y, float z) { return { x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1 }; }
         static rmat4 scale(const vec3& s) { return scale(s.x, s.y, s.z); }
+        /// 단위 사원수 q 의 회전.
+        static rmat4 rotate(const quat& q);
+        /// axis(정규화함) 둘레로 angle(라디안) 회전.
+        static rmat4 rotate(const vec3& axis, float angle);
+        /// T × R × S(크기 → 회전 → 이동). q 는 단위 사원수.
+        static rmat4 TRS(const vec3& t, const quat& q, const vec3& s);
+        /// TRS 의 역행렬 S⁻¹ × Rᵀ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static rmat4 iTRS(const vec3& t, const quat& q, const vec3& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
         void _repr(std::ostream& os) const;
@@ -476,6 +486,14 @@ namespace yr {
         static cmat4 translate(const vec3& t) { return translate(t.x, t.y, t.z); }
         static cmat4 scale(float x, float y, float z) { return { x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1 }; }
         static cmat4 scale(const vec3& s) { return scale(s.x, s.y, s.z); }
+        /// 단위 사원수 q 의 회전.
+        static cmat4 rotate(const quat& q);
+        /// axis(정규화함) 둘레로 angle(라디안) 회전.
+        static cmat4 rotate(const vec3& axis, float angle);
+        /// T × R × S(크기 → 회전 → 이동). q 는 단위 사원수.
+        static cmat4 TRS(const vec3& t, const quat& q, const vec3& s);
+        /// TRS 의 역행렬 S⁻¹ × Rᵀ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static cmat4 iTRS(const vec3& t, const quat& q, const vec3& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
         void _repr(std::ostream& os) const;
@@ -517,6 +535,104 @@ namespace yr {
         else { return R(); }
         return r;
     }
+
+    // ================================================================ quat
+    /// 사원수. 저장은 (x, y, z, w) = (i, j, k, 1 의 계수), 16바이트 정렬. w 가 실수부입니다(옛 Quaternion 은 w 가 앞이었음).
+    /// 곱은 해밀턴 곱이고 a * b 는 "b 를 먼저, 그다음 a" 의 회전입니다.
+    /// 회전으로 쓰는 함수(rotate·toRmat4·toCmat4·행렬의 rotate·TRS·iTRS·slerp)는 단위 사원수를 전제로 합니다.
+    /// q 와 -q 는 같은 회전이지만 == 는 칸을 그대로 비교합니다.
+    struct alignas(16) quat {
+        union {
+            float entry[4];
+            struct { float x, y, z, w; };
+            /// 같은 칸의 다른 이름: ci = x, cj = y, ck = z, c1 = w.
+            struct { float ci, cj, ck, c1; };
+        };
+
+        /// 무회전 (0, 0, 0, 1).
+        quat() : entry{ 0, 0, 0, 1 } {}
+        /// 성분을 저장 순서 (x, y, z, w) 로 받습니다.
+        quat(float qx, float qy, float qz, float qw) { simd::set4(entry, qx, qy, qz, qw); }
+
+        quat& operator+=(const quat& q) { simd::add4(entry, entry, q.entry); return *this; }
+        quat& operator-=(const quat& q) { simd::sub4(entry, entry, q.entry); return *this; }
+        quat& operator*=(const quat& q) { simd::qmul4(entry, entry, q.entry); return *this; }
+        quat& operator*=(float a) { simd::mul4(entry, entry, a); return *this; }
+        quat& operator/=(float a) { simd::div4(entry, entry, a); return *this; }
+        quat operator+(const quat& q) const { quat r; simd::add4(r.entry, entry, q.entry); return r; }
+        quat operator-(const quat& q) const { quat r; simd::sub4(r.entry, entry, q.entry); return r; }
+        /// 해밀턴 곱: q 를 먼저, 그다음 이 회전.
+        quat operator*(const quat& q) const { quat r; simd::qmul4(r.entry, entry, q.entry); return r; }
+        quat operator*(float a) const { quat r; simd::mul4(r.entry, entry, a); return r; }
+        quat operator/(float a) const { quat r; simd::div4(r.entry, entry, a); return r; }
+        quat operator-() const { quat r; simd::neg4(r.entry, entry); return r; }
+        friend quat operator*(float a, const quat& q) { return q * a; }
+
+        /// 칸마다 |차| <= float 엡실론(q 와 -q 는 다르다고 봄).
+        bool operator==(const quat& q) const { return simd::nearEqual4<4>(entry, q.entry, detail::VEC_EPSILON); }
+        bool operator!=(const quat& q) const { return !operator==(q); }
+
+        /// 네 칸 내적.
+        float dot(const quat& q) const { return simd::dot4<4>(entry, q.entry); }
+        float length2() const { return dot(*this); }
+        float length() const { return std::sqrt(length2()); }
+        quat normal() const { return *this * (1.0f / length()); }
+        void normalize() { *this *= 1.0f / length(); }
+        /// 켤레 (-x, -y, -z, w). 단위 사원수에서는 곧 역(역회전)입니다.
+        quat conjugate() const { quat r; simd::mul4(r.entry, entry, CONJUGATE_SIGN); return r; }
+        /// 곱셈 역원 켤레 / |q|². 크기가 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
+        bool inverse(quat* out) const {
+            const float n2 = length2();
+            if (n2 == 0.0f || !std::isfinite(n2)) { return false; }
+            alignas(16) float c[4];
+            simd::mul4(c, entry, CONJUGATE_SIGN);
+            simd::div4(out->entry, c, n2);
+            return true;
+        }
+
+        /// 벡터 회전 q v q⁻¹. t = 2(u × v), v' = v + w·t + u × t(u 는 허수부). 넷째 칸은 그대로 둡니다.
+        /// 외적 두 번이 이어져 행렬 M * v 보다 약 2배 느림(측정) — 같은 회전으로 벡터를 많이 돌리면 toRmat4·toCmat4 로 바꿔 쓰십시오.
+        vec4 rotate(const vec4& v) const {
+            alignas(16) float t[4], wt[4];
+            simd::cross3of4(t, entry, v.entry);
+            simd::add4(t, t, t);
+            simd::swizzle4<Swizzle::W, Swizzle::W, Swizzle::W, Swizzle::W>(wt, entry);   // w 를 레지스터에서 퍼뜨림(스칼라로 읽지 않음)
+            simd::mul4(wt, wt, t);
+            vec4 r;
+            simd::cross3of4(r.entry, entry, t);
+            simd::add4(r.entry, wt, r.entry);
+            simd::add4(r.entry, v.entry, r.entry);
+            return r;
+        }
+        vec3 rotate(const vec3& v) const { return vec3(rotate(vec4(v, 0.0f))); }
+        /// 회전축(단위)과 각(라디안, 0 ~ 2π). 크기는 상관없습니다(정규화하지 않아도 됨). 무회전이면 축 (1, 0, 0)·각 0.
+        void toAxisAngle(vec3* axis, float* angle) const;
+
+        rmat4 toRmat4() const;
+        cmat4 toCmat4() const;
+
+        /// axis(정규화함) 둘레로 angle(라디안) 회전.
+        static quat rotation(const vec3& axis, float angle) { return rotationByUnit(axis.normal(), angle); }
+        /// axis 가 단위 벡터일 때.
+        static quat rotationByUnit(const vec3& axis, float angle) {
+            const float s = std::sin(angle * 0.5f), c = std::cos(angle * 0.5f);
+            return { axis.x * s, axis.y * s, axis.z * s, c };
+        }
+
+        /// [x y z w].
+        void _repr(std::ostream& os) const;
+
+    private:
+        alignas(16) static constexpr float CONJUGATE_SIGN[4] = { -1.0f, -1.0f, -1.0f, 1.0f };
+    };
+
+    static_assert(sizeof(quat) == 16 && alignof(quat) == 16, "quat 는 16바이트 정렬 16바이트");
+
+    /// 정규화 선형 보간. 내적이 음수면 b 의 부호를 뒤집어 짧은 길로 갑니다.
+    quat nlerp(const quat& a, const quat& b, float t);
+    /// 구면 선형 보간(단위 사원수). 내적이 음수면 b 의 부호를 뒤집어 짧은 길로 갑니다.
+    /// 거의 같은 방향(내적 > 0.9995)이면 sin 으로 나누는 것이 불안정해 nlerp 로 대신합니다.
+    quat slerp(const quat& a, const quat& b, float t);
 }
 
 #if defined(_MSC_VER)

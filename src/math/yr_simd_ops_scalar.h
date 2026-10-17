@@ -62,6 +62,15 @@ namespace yr::simd {
         for (int i = 0; i < 4; ++i) { for (int j = 0; j < 4; ++j) { t[j * 4 + i] = m[i * 4 + j]; } }
         for (int i = 0; i < 16; ++i) { out[i] = t[i]; }
     }
+    /// 사원수 해밀턴 곱 out = a × b. 저장은 (x, y, z, w). out 은 a·b 와 같아도 됩니다.
+    /// 칸마다 (aw·b + ax·…) + (ay·… + az·…) 순서로 더합니다.
+    inline void qmul4(float* out, const float* a, const float* b) {
+        const float ax = a[0], ay = a[1], az = a[2], aw = a[3], bx = b[0], by = b[1], bz = b[2], bw = b[3];   // 제자리 대비
+        out[0] = (aw * bx + ax * bw) + (ay * bz - az * by);
+        out[1] = (aw * by - ax * bz) + (ay * bw + az * bx);
+        out[2] = (aw * bz + ax * by) + (az * bw - ay * bx);
+        out[3] = (aw * bw - ax * bx) + (-(ay * by) - az * bz);
+    }
     /// 앞 3칸의 외적. 넷째 칸은 0.
     inline void cross3of4(float* out, const float* a, const float* b) {
         const float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];   // 제자리 대비
