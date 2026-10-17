@@ -47,6 +47,53 @@ namespace yr {
     void rmat4::_repr(std::ostream& os) const { reprMat4(os, *this); }
     void cmat4::_repr(std::ostream& os) const { reprMat4(os, *this); }
 
+    // ================================================================ 3x3
+    namespace {
+        template<class M>
+        void reprMat3(std::ostream& os, const M& m) {
+            os << '[';
+            for (size_t r = 0; r < 3; ++r) { os << (r == 0 ? "[" : " [") << m.at(r, 0) << ' ' << m.at(r, 1) << ' ' << m.at(r, 2) << ']'; }
+            os << ']';
+        }
+    }
+    void rmat3::_repr(std::ostream& os) const { reprMat3(os, *this); }
+    void cmat3::_repr(std::ostream& os) const { reprMat3(os, *this); }
+
+    namespace detail {
+        // 행 우선 저장 기준(m[r*4+c]). 전치해도 성립하므로 열 우선 저장에도 그대로 씀.
+        float det33(const float* m) {
+            return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+        }
+        bool inverse33(float* out, const float* m) {
+            const float a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10];
+            const float A = e * i - f * h, B = f * g - d * i, C = d * h - e * g;
+            const float det = a * A + b * B + c * C;
+            if (det == 0.0f || !std::isfinite(det)) { return false; }
+            const float id = 1.0f / det;
+            alignas(16) const float r[12] = {
+                A * id, (c * h - b * i) * id, (b * f - c * e) * id, 0.0f,
+                B * id, (a * i - c * g) * id, (c * d - a * f) * id, 0.0f,
+                C * id, (b * g - a * h) * id, (a * e - b * d) * id, 0.0f,
+            };
+            std::memcpy(out, r, sizeof(r));
+            return true;
+        }
+    }
+
+    // 법선 행렬 = (왼쪽 위 3x3)⁻ᵀ: 역행렬을 구해 전치.
+    bool rmat4::normalMatrix(rmat3* out) const {
+        rmat3 inv;
+        if (!rmat3(*this).inverse(&inv)) { return false; }
+        *out = inv.transpose();
+        return true;
+    }
+    bool cmat4::normalMatrix(cmat3* out) const {
+        cmat3 inv;
+        if (!cmat3(*this).inverse(&inv)) { return false; }
+        *out = inv.transpose();
+        return true;
+    }
+
     namespace detail {
 
         float det44(const float* m) { return minors44(m).det; }
@@ -165,6 +212,12 @@ namespace yr {
 
     rmat4 quat::toRmat4() const { return fromRotation<rmat4>(*this); }
     cmat4 quat::toCmat4() const { return fromRotation<cmat4>(*this); }
+    rmat3 quat::toRmat3() const { return fromRotation<rmat3>(*this); }
+    cmat3 quat::toCmat3() const { return fromRotation<cmat3>(*this); }
+    rmat3 rmat3::rotate(const quat& q) { return fromRotation<rmat3>(q); }
+    rmat3 rmat3::rotate(const vec3& axis, float angle) { return fromRotation<rmat3>(quat::rotation(axis, angle)); }
+    cmat3 cmat3::rotate(const quat& q) { return fromRotation<cmat3>(q); }
+    cmat3 cmat3::rotate(const vec3& axis, float angle) { return fromRotation<cmat3>(quat::rotation(axis, angle)); }
 
     rmat4 rmat4::rotate(const quat& q) { return fromRotation<rmat4>(q); }
     rmat4 rmat4::rotate(const vec3& axis, float angle) { return fromRotation<rmat4>(quat::rotation(axis, angle)); }

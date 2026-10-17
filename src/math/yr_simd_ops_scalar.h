@@ -56,6 +56,18 @@ namespace yr::simd {
         for (int i = 0; i < 4; ++i) { t[i] = (m[i * 4] * v[0] + m[i * 4 + 1] * v[1]) + (m[i * 4 + 2] * v[2] + m[i * 4 + 3] * v[3]); }
         out[0] = t[0]; out[1] = t[1]; out[2] = t[2]; out[3] = t[3];
     }
+    /// out[i] = dot4<4>(m + 4i, v) (i < 3), out[3] = 0. m 은 12칸(3행, 행마다 4칸). out 은 v 와 같아도 됩니다.
+    inline void dot4x3(float* out, const float* m, const float* v) {
+        float t[3];   // 제자리 대비
+        for (int i = 0; i < 3; ++i) { t[i] = (m[i * 4] * v[0] + m[i * 4 + 1] * v[1]) + (m[i * 4 + 2] * v[2] + m[i * 4 + 3] * v[3]); }
+        out[0] = t[0]; out[1] = t[1]; out[2] = t[2]; out[3] = 0.0f;
+    }
+    /// 3x3 전치. 행마다 4칸(넷째 칸은 패딩)이고, 결과의 넷째 칸은 0. out 은 m 과 같아도 됩니다.
+    inline void transpose3x3(float* out, const float* m) {
+        float t[9];   // 제자리 대비
+        for (int i = 0; i < 3; ++i) { for (int j = 0; j < 3; ++j) { t[j * 3 + i] = m[i * 4 + j]; } }
+        for (int i = 0; i < 3; ++i) { out[i * 4] = t[i * 3]; out[i * 4 + 1] = t[i * 3 + 1]; out[i * 4 + 2] = t[i * 3 + 2]; out[i * 4 + 3] = 0.0f; }
+    }
     /// 16칸(4행)의 전치. out 은 m 과 같아도 됩니다.
     inline void transpose4x4(float* out, const float* m) {
         float t[16];   // 제자리 대비

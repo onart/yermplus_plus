@@ -92,6 +92,25 @@ namespace yr::simd {
         const __m128 s23 = _mm_add_ps(_mm_shuffle_ps(p2, p3, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(p2, p3, _MM_SHUFFLE(3, 1, 3, 1)));
         _mm_store_ps(out, _mm_add_ps(_mm_shuffle_ps(s01, s23, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(s01, s23, _MM_SHUFFLE(3, 1, 3, 1))));
     }
+    /// out[i] = dot4<4>(m + 4i, v) (i < 3), out[3] = 0. m 은 12칸(3행, 행마다 4칸). out 은 v 와 같아도 됩니다.
+    /// dot4x4 에서 넷째 행을 0 으로 둔 꼴(넷째 칸은 0+0 이라 정확히 0).
+    inline void dot4x3(float* out, const float* m, const float* v) {
+        const __m128 vv = _mm_load_ps(v), z = _mm_setzero_ps();
+        const __m128 p0 = _mm_mul_ps(_mm_load_ps(m), vv), p1 = _mm_mul_ps(_mm_load_ps(m + 4), vv), p2 = _mm_mul_ps(_mm_load_ps(m + 8), vv);
+        const __m128 s01 = _mm_add_ps(_mm_shuffle_ps(p0, p1, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(p0, p1, _MM_SHUFFLE(3, 1, 3, 1)));
+        const __m128 s2z = _mm_add_ps(_mm_shuffle_ps(p2, z, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(p2, z, _MM_SHUFFLE(3, 1, 3, 1)));
+        _mm_store_ps(out, _mm_add_ps(_mm_shuffle_ps(s01, s2z, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(s01, s2z, _MM_SHUFFLE(3, 1, 3, 1))));
+    }
+    /// 3x3 전치. 행마다 4칸(넷째 칸은 패딩)이고, 결과의 넷째 칸은 0. out 은 m 과 같아도 됩니다.
+    /// transpose4x4 에서 넷째 행을 0 으로 두고 세 행만 저장.
+    inline void transpose3x3(float* out, const float* m) {
+        const __m128 r0 = _mm_load_ps(m), r1 = _mm_load_ps(m + 4), r2 = _mm_load_ps(m + 8), z = _mm_setzero_ps();
+        const __m128 t0 = _mm_unpacklo_ps(r0, r1), t1 = _mm_unpacklo_ps(r2, z);   // [a0 b0 a1 b1], [c0 0 c1 0]
+        const __m128 t2 = _mm_unpackhi_ps(r0, r1), t3 = _mm_unpackhi_ps(r2, z);   // [a2 b2 a3 b3], [c2 0 c3 0]
+        _mm_store_ps(out, _mm_movelh_ps(t0, t1));
+        _mm_store_ps(out + 4, _mm_movehl_ps(t1, t0));
+        _mm_store_ps(out + 8, _mm_movelh_ps(t2, t3));
+    }
     /// 16칸(4행)의 전치. out 은 m 과 같아도 됩니다. unpack 4번 + movelh/movehl 4번.
     inline void transpose4x4(float* out, const float* m) {
         const __m128 r0 = _mm_load_ps(m), r1 = _mm_load_ps(m + 4), r2 = _mm_load_ps(m + 8), r3 = _mm_load_ps(m + 12);

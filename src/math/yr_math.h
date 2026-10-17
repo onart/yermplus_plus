@@ -13,6 +13,7 @@
 //         둘은 수학적 의미가 같고 저장만 전치입니다. 계산은 행 우선 기준 핵심 함수 한 벌(detail::mul44 등)을 같이 씁니다.
 //         기본값은 단위행렬, M * v 는 열벡터·v * M 은 행벡터 규약입니다.
 //         섞인 곱은 mul<R>(a, b)(결과 타입 R 을 고름), asTransposed() 는 저장을 다른 타입으로 읽어 복사 없이 전치를 줍니다.
+//   rmat3 행 우선 3x3·cmat3 열 우선 3x3. 행(열)마다 16바이트 패딩(48바이트, cmat3 는 GLSL std140 mat3 배치). 2D 동차 변환 포함.
 //   quat  사원수 (x, y, z, w) 저장, 해밀턴 곱. 회전·행렬 변환·TRS·nlerp·slerp. 오일러는 아직 없음(축 규약과 함께).
 // swizzle 은 모두 vec4 를 돌려줍니다. vec3·vec2 에서 없는 칸은 0 입니다.
 // 같음(==)은 칸마다 |차| <= float 엡실론(절대값)입니다.
@@ -338,9 +339,67 @@ namespace yr {
         /// colMajor 면 저장을 열 우선으로 봅니다(마지막 행이 저장 기준으로는 마지막 열이라 이것만 순서를 알아야 함).
         /// 왼쪽 위 3x3 의 행렬식이 0 이거나 유한하지 않으면 false, out 은 건드리지 않습니다.
         bool affineInverse44(float* out, const float* m, bool colMajor);
+
+        // ---------------------------------------------------------------- 3x3
+        // float[12](16바이트 정렬): 행마다 4칸, 넷째 칸은 패딩(0 유지). 행 우선 기준으로 계산하고 cmat3 는 인자 순서를 바꿔 부릅니다.
+        // 입력이 유한하면 결과의 패딩 칸도 0 입니다. out 은 입력과 같은 자리여도 됩니다.
+
+        /// out = v(행벡터, 앞 3칸) × m. m 의 세 행을 v 의 x·y·z 로 선형결합(더하는 순서 (x+y)+z).
+        inline void mulVecMat33(float* out, const float* v, const float* m) {
+            alignas(16) float b0[4], b1[4], b2[4];
+            simd::swizzle4<Swizzle::X, Swizzle::X, Swizzle::X, Swizzle::X>(b0, v);
+            simd::swizzle4<Swizzle::Y, Swizzle::Y, Swizzle::Y, Swizzle::Y>(b1, v);
+            simd::swizzle4<Swizzle::Z, Swizzle::Z, Swizzle::Z, Swizzle::Z>(b2, v);
+            simd::mul4(b0, m, b0);
+            simd::mul4(b1, m + 4, b1);
+            simd::mul4(b2, m + 8, b2);
+            simd::add4(b0, b0, b1);
+            simd::add4(out, b0, b2);
+        }
+        /// out = a × b. 결과의 i 행 = (a 의 i 행) × b.
+        inline void mul33(float* out, const float* a, const float* b) {
+            alignas(16) float r[12];
+            for (int i = 0; i < 3; ++i) { mulVecMat33(r + i * 4, a + i * 4, b); }
+            std::memcpy(out, r, sizeof(r));
+        }
+        /// out = m × v(열벡터). 결과 넷째 칸은 0.
+        inline void mulMatVec33(float* out, const float* m, const float* v) { simd::dot4x3(out, m, v); }
+        inline void transpose33(float* out, const float* m) { simd::transpose3x3(out, m); }
+        /// out = a × bᵀ. b 를 전치한 뒤 선형결합 곱.
+        inline void mulNT33(float* out, const float* a, const float* b) {
+            alignas(16) float bt[12];
+            simd::transpose3x3(bt, b);
+            mul33(out, a, bt);
+        }
+        /// out = (a 의 L 열) × b.
+        template<Swizzle L>
+        inline void mulColVecMat33(float* out, const float* a, const float* b) {
+            alignas(16) float b0[4], b1[4], b2[4];
+            simd::swizzle4<L, L, L, L>(b0, a);
+            simd::swizzle4<L, L, L, L>(b1, a + 4);
+            simd::swizzle4<L, L, L, L>(b2, a + 8);
+            simd::mul4(b0, b, b0);
+            simd::mul4(b1, b + 4, b1);
+            simd::mul4(b2, b + 8, b2);
+            simd::add4(b0, b0, b1);
+            simd::add4(out, b0, b2);
+        }
+        /// out = aᵀ × b. 전치 없음.
+        inline void mulTN33(float* out, const float* a, const float* b) {
+            alignas(16) float r[12];
+            mulColVecMat33<Swizzle::X>(r, a, b);
+            mulColVecMat33<Swizzle::Y>(r + 4, a, b);
+            mulColVecMat33<Swizzle::Z>(r + 8, a, b);
+            std::memcpy(out, r, sizeof(r));
+        }
+        float det33(const float* m);
+        /// 역행렬. 행렬식이 0 이거나 유한하지 않으면 false, out 은 건드리지 않습니다. 결과의 패딩 칸은 0.
+        bool inverse33(float* out, const float* m);
     }
 
     struct cmat4;
+    struct rmat3;
+    struct cmat3;
     struct quat;
 
     // ================================================================ rmat4
@@ -362,6 +421,8 @@ namespace yr {
         explicit rmat4(const float* p) { for (int i = 0; i < 4; ++i) { simd::loadu4(entry + i * 4, p + i * 4); } }
         /// 같은 행렬을 행 우선 저장으로.
         explicit rmat4(const cmat4& m);
+        /// 왼쪽 위에 m, 마지막 행·열은 0 0 0 1.
+        explicit rmat4(const rmat3& m);
 
         /// r 행 c 열(0부터).
         float& at(size_t r, size_t c) { return entry[r * 4 + c]; }
@@ -400,6 +461,8 @@ namespace yr {
         bool inverse(rmat4* out) const { return detail::inverse44(out->entry, entry); }
         /// 아핀 변환(마지막 행 0 0 0 1 로 간주, 읽지 않음)의 역행렬. 왼쪽 위 3x3 이 특이면 false.
         bool affineInverse(rmat4* out) const { return detail::affineInverse44(out->entry, entry, false); }
+        /// 법선 행렬: 왼쪽 위 3x3 의 역전치. 3x3 이 특이면 false, out 은 그대로.
+        bool normalMatrix(rmat3* out) const;
         /// 같은 저장을 열 우선으로 읽은 것 = 이 행렬의 전치(복사 없음). 섞인 곱 mul<R> 과 함께 쓰면 전치를 구하지 않고 Aᵀ×B 등을 계산합니다.
         const cmat4& asTransposed() const;
 
@@ -440,6 +503,8 @@ namespace yr {
         explicit cmat4(const float* p) { for (int i = 0; i < 4; ++i) { simd::loadu4(entry + i * 4, p + i * 4); } }
         /// 같은 행렬을 열 우선 저장으로.
         explicit cmat4(const rmat4& m) { detail::transpose44(entry, m.entry); }
+        /// 왼쪽 위에 m, 마지막 행·열은 0 0 0 1.
+        explicit cmat4(const cmat3& m);
 
         /// r 행 c 열(0부터).
         float& at(size_t r, size_t c) { return entry[c * 4 + r]; }
@@ -479,6 +544,8 @@ namespace yr {
         bool inverse(cmat4* out) const { return detail::inverse44(out->entry, entry); }
         /// 아핀 변환(마지막 행 0 0 0 1 로 간주, 읽지 않음)의 역행렬. 왼쪽 위 3x3 이 특이면 false.
         bool affineInverse(cmat4* out) const { return detail::affineInverse44(out->entry, entry, true); }
+        /// 법선 행렬: 왼쪽 위 3x3 의 역전치. 3x3 이 특이면 false, out 은 그대로.
+        bool normalMatrix(cmat3* out) const;
         /// 같은 저장을 행 우선으로 읽은 것 = 이 행렬의 전치(복사 없음). 섞인 곱 mul<R> 과 함께 쓰면 전치를 구하지 않고 Aᵀ×B 등을 계산합니다.
         const rmat4& asTransposed() const;
 
@@ -532,6 +599,197 @@ namespace yr {
         R r;
         if constexpr (std::is_same_v<R, rmat4>) { detail::mulTN44(r.entry, a.entry, b.entry); }           // (aᵀ 저장)ᵀ × b
         else if constexpr (std::is_same_v<R, cmat4>) { detail::mulTN44(r.entry, b.entry, a.entry); }     // (ab)ᵀ = bᵀaᵀ
+        else { return R(); }
+        return r;
+    }
+
+    // ================================================================ rmat3
+    /// 행 우선 저장 3x3 행렬. 행마다 16바이트(넷째 칸은 패딩 _p, 0 유지) — 48바이트.
+    /// M * vec4 는 앞 3칸만 의미가 있습니다(vec4 의 _3 함수와 같은 책임 규약): v.w 는 패딩 0 과 곱해져 사라지고(유한할 때)
+    /// 결과 w 는 0 입니다. v·행렬에 무한·NaN 이 있으면 w 는 보장하지 않습니다.
+    /// 2D 동차 변환(점은 (x, y, 1))도 이 타입으로 합니다: translate2D·scale2D·rotate2D(반시계 양수).
+    struct alignas(16) rmat3 {
+        union {
+            float entry[12];
+            /// _행열(1부터), _p 는 패딩.
+            struct { float _11, _12, _13, _p1, _21, _22, _23, _p2, _31, _32, _33, _p3; };
+        };
+
+        /// 단위행렬.
+        rmat3() : entry{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } {}
+        /// 성분을 수학 순서(1행 왼쪽부터)로 받습니다.
+        rmat3(float m11, float m12, float m13, float m21, float m22, float m23, float m31, float m32, float m33)
+            : entry{ m11, m12, m13, 0, m21, m22, m23, 0, m31, m32, m33, 0 } {}
+        /// 왼쪽 위 3x3.
+        explicit rmat3(const rmat4& m) : entry{ m._11, m._12, m._13, 0, m._21, m._22, m._23, 0, m._31, m._32, m._33, 0 } {}
+        /// 같은 행렬을 행 우선 저장으로.
+        explicit rmat3(const cmat3& m);
+
+        /// r 행 c 열(0부터).
+        float& at(size_t r, size_t c) { return entry[r * 4 + c]; }
+        const float& at(size_t r, size_t c) const { return entry[r * 4 + c]; }
+        /// 넷째 칸은 패딩(0).
+        vec4 row(size_t i) const { return vec4(entry + i * 4); }
+        vec4 col(size_t i) const { return vec4(entry[i], entry[4 + i], entry[8 + i], 0.0f); }
+
+        rmat3& operator+=(const rmat3& m) { for (int i = 0; i < 12; i += 4) { simd::add4(entry + i, entry + i, m.entry + i); } return *this; }
+        rmat3& operator-=(const rmat3& m) { for (int i = 0; i < 12; i += 4) { simd::sub4(entry + i, entry + i, m.entry + i); } return *this; }
+        rmat3& operator*=(float a) { for (int i = 0; i < 12; i += 4) { simd::mul4(entry + i, entry + i, a); } return *this; }
+        rmat3& operator/=(float a) { for (int i = 0; i < 12; i += 4) { simd::div4(entry + i, entry + i, a); } return *this; }
+        rmat3& operator*=(const rmat3& m) { detail::mul33(entry, entry, m.entry); return *this; }
+        rmat3 operator+(const rmat3& m) const { rmat3 r(*this); return r += m; }
+        rmat3 operator-(const rmat3& m) const { rmat3 r(*this); return r -= m; }
+        rmat3 operator*(float a) const { rmat3 r(*this); return r *= a; }
+        rmat3 operator/(float a) const { rmat3 r(*this); return r /= a; }
+        rmat3 operator-() const { rmat3 r; for (int i = 0; i < 12; i += 4) { simd::neg4(r.entry + i, entry + i); } return r; }
+        friend rmat3 operator*(float a, const rmat3& m) { return m * a; }
+        rmat3 operator*(const rmat3& m) const { rmat3 r; detail::mul33(r.entry, entry, m.entry); return r; }
+        /// M × v(열벡터, 앞 3칸).
+        vec4 operator*(const vec4& v) const { vec4 r; detail::mulMatVec33(r.entry, entry, v.entry); return r; }
+        vec3 operator*(const vec3& v) const { return vec3(*this * vec4(v, 0.0f)); }
+        /// v(행벡터, 앞 3칸) × M.
+        friend vec4 operator*(const vec4& v, const rmat3& m) { vec4 r; detail::mulVecMat33(r.entry, v.entry, m.entry); return r; }
+        friend vec3 operator*(const vec3& v, const rmat3& m) { return vec3(vec4(v, 0.0f) * m); }
+
+        /// 3x3 칸마다 |차| <= float 엡실론(패딩은 보지 않음).
+        bool operator==(const rmat3& m) const {
+            for (int i = 0; i < 12; i += 4) { if (!simd::nearEqual4<3>(entry + i, m.entry + i, detail::VEC_EPSILON)) { return false; } }
+            return true;
+        }
+        bool operator!=(const rmat3& m) const { return !operator==(m); }
+
+        rmat3 transpose() const { rmat3 r; detail::transpose33(r.entry, entry); return r; }
+        float det() const { return detail::det33(entry); }
+        float trace() const { return _11 + _22 + _33; }
+        /// 행렬식이 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
+        bool inverse(rmat3* out) const { return detail::inverse33(out->entry, entry); }
+        /// 같은 저장을 열 우선으로 읽은 것 = 이 행렬의 전치(복사 없음).
+        const cmat3& asTransposed() const;
+
+        static rmat3 scale(float x, float y, float z) { return { x, 0, 0, 0, y, 0, 0, 0, z }; }
+        static rmat3 scale(const vec3& s) { return scale(s.x, s.y, s.z); }
+        /// 단위 사원수 q 의 회전.
+        static rmat3 rotate(const quat& q);
+        /// axis(정규화함) 둘레로 angle(라디안) 회전.
+        static rmat3 rotate(const vec3& axis, float angle);
+        /// 2D 동차: 점 (x, y, 1) 을 (x + tx, y + ty, 1) 로.
+        static rmat3 translate2D(float tx, float ty) { return { 1, 0, tx, 0, 1, ty, 0, 0, 1 }; }
+        static rmat3 translate2D(const vec2& t) { return translate2D(t.x, t.y); }
+        static rmat3 scale2D(float sx, float sy) { return { sx, 0, 0, 0, sy, 0, 0, 0, 1 }; }
+        static rmat3 scale2D(const vec2& s) { return scale2D(s.x, s.y); }
+        /// 2D 회전(라디안). x 축이 y 축 쪽으로 도는 방향이 양수(y 위쪽이면 반시계).
+        static rmat3 rotate2D(float angle) { const float c = std::cos(angle), s = std::sin(angle); return { c, -s, 0, s, c, 0, 0, 0, 1 }; }
+
+        /// 수학 순서로 한 행씩: [[_11 _12 _13] [_21 ...] ...].
+        void _repr(std::ostream& os) const;
+    };
+
+    // ================================================================ cmat3
+    /// 열 우선 저장 3x3 행렬. 열마다 16바이트(넷째 칸은 패딩) — GLSL std140·std430 의 mat3 배치와 같습니다.
+    /// 수학적 의미(성분 이름·생성자·곱의 방향·벡터 규약)는 rmat3 와 같고 저장 자리만 다릅니다.
+    struct alignas(16) cmat3 {
+        union {
+            float entry[12];
+            /// _행열(1부터). 저장은 열 우선이라 _11, _21, _31, _p1, _12, ... 순서. _p 는 패딩.
+            struct { float _11, _21, _31, _p1, _12, _22, _32, _p2, _13, _23, _33, _p3; };
+        };
+
+        /// 단위행렬.
+        cmat3() : entry{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } {}
+        /// 성분을 수학 순서(1행 왼쪽부터)로 받습니다. 저장은 열 우선으로 바꿔 넣습니다.
+        cmat3(float m11, float m12, float m13, float m21, float m22, float m23, float m31, float m32, float m33)
+            : entry{ m11, m21, m31, 0, m12, m22, m32, 0, m13, m23, m33, 0 } {}
+        /// 왼쪽 위 3x3.
+        explicit cmat3(const cmat4& m) : entry{ m._11, m._21, m._31, 0, m._12, m._22, m._32, 0, m._13, m._23, m._33, 0 } {}
+        /// 같은 행렬을 열 우선 저장으로.
+        explicit cmat3(const rmat3& m) { detail::transpose33(entry, m.entry); }
+
+        /// r 행 c 열(0부터).
+        float& at(size_t r, size_t c) { return entry[c * 4 + r]; }
+        const float& at(size_t r, size_t c) const { return entry[c * 4 + r]; }
+        vec4 row(size_t i) const { return vec4(entry[i], entry[4 + i], entry[8 + i], 0.0f); }
+        /// 넷째 칸은 패딩(0).
+        vec4 col(size_t i) const { return vec4(entry + i * 4); }
+
+        cmat3& operator+=(const cmat3& m) { for (int i = 0; i < 12; i += 4) { simd::add4(entry + i, entry + i, m.entry + i); } return *this; }
+        cmat3& operator-=(const cmat3& m) { for (int i = 0; i < 12; i += 4) { simd::sub4(entry + i, entry + i, m.entry + i); } return *this; }
+        cmat3& operator*=(float a) { for (int i = 0; i < 12; i += 4) { simd::mul4(entry + i, entry + i, a); } return *this; }
+        cmat3& operator/=(float a) { for (int i = 0; i < 12; i += 4) { simd::div4(entry + i, entry + i, a); } return *this; }
+        // 저장이 전치라 (AB)ᵀ = BᵀAᵀ: 행 우선 핵심에 인자를 바꿔 넣음.
+        cmat3& operator*=(const cmat3& m) { detail::mul33(entry, m.entry, entry); return *this; }
+        cmat3 operator+(const cmat3& m) const { cmat3 r(*this); return r += m; }
+        cmat3 operator-(const cmat3& m) const { cmat3 r(*this); return r -= m; }
+        cmat3 operator*(float a) const { cmat3 r(*this); return r *= a; }
+        cmat3 operator/(float a) const { cmat3 r(*this); return r /= a; }
+        cmat3 operator-() const { cmat3 r; for (int i = 0; i < 12; i += 4) { simd::neg4(r.entry + i, entry + i); } return r; }
+        friend cmat3 operator*(float a, const cmat3& m) { return m * a; }
+        cmat3 operator*(const cmat3& m) const { cmat3 r; detail::mul33(r.entry, m.entry, entry); return r; }
+        /// M × v(열벡터, 앞 3칸). 저장 기준으로는 열들의 선형결합.
+        vec4 operator*(const vec4& v) const { vec4 r; detail::mulVecMat33(r.entry, v.entry, entry); return r; }
+        vec3 operator*(const vec3& v) const { return vec3(*this * vec4(v, 0.0f)); }
+        /// v(행벡터, 앞 3칸) × M. 저장 기준으로는 열마다 내적.
+        friend vec4 operator*(const vec4& v, const cmat3& m) { vec4 r; detail::mulMatVec33(r.entry, m.entry, v.entry); return r; }
+        friend vec3 operator*(const vec3& v, const cmat3& m) { return vec3(vec4(v, 0.0f) * m); }
+
+        /// 3x3 칸마다 |차| <= float 엡실론(패딩은 보지 않음).
+        bool operator==(const cmat3& m) const {
+            for (int i = 0; i < 12; i += 4) { if (!simd::nearEqual4<3>(entry + i, m.entry + i, detail::VEC_EPSILON)) { return false; } }
+            return true;
+        }
+        bool operator!=(const cmat3& m) const { return !operator==(m); }
+
+        cmat3 transpose() const { cmat3 r; detail::transpose33(r.entry, entry); return r; }
+        float det() const { return detail::det33(entry); }
+        float trace() const { return _11 + _22 + _33; }
+        /// 행렬식이 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
+        bool inverse(cmat3* out) const { return detail::inverse33(out->entry, entry); }
+        /// 같은 저장을 행 우선으로 읽은 것 = 이 행렬의 전치(복사 없음).
+        const rmat3& asTransposed() const;
+
+        static cmat3 scale(float x, float y, float z) { return { x, 0, 0, 0, y, 0, 0, 0, z }; }
+        static cmat3 scale(const vec3& s) { return scale(s.x, s.y, s.z); }
+        /// 단위 사원수 q 의 회전.
+        static cmat3 rotate(const quat& q);
+        /// axis(정규화함) 둘레로 angle(라디안) 회전.
+        static cmat3 rotate(const vec3& axis, float angle);
+        /// 2D 동차: 점 (x, y, 1) 을 (x + tx, y + ty, 1) 로.
+        static cmat3 translate2D(float tx, float ty) { return { 1, 0, tx, 0, 1, ty, 0, 0, 1 }; }
+        static cmat3 translate2D(const vec2& t) { return translate2D(t.x, t.y); }
+        static cmat3 scale2D(float sx, float sy) { return { sx, 0, 0, 0, sy, 0, 0, 0, 1 }; }
+        static cmat3 scale2D(const vec2& s) { return scale2D(s.x, s.y); }
+        /// 2D 회전(라디안). x 축이 y 축 쪽으로 도는 방향이 양수(y 위쪽이면 반시계).
+        static cmat3 rotate2D(float angle) { const float c = std::cos(angle), s = std::sin(angle); return { c, -s, 0, s, c, 0, 0, 0, 1 }; }
+
+        /// 수학 순서로 한 행씩: [[_11 _12 _13] [_21 ...] ...].
+        void _repr(std::ostream& os) const;
+    };
+
+    static_assert(sizeof(rmat3) == 48 && alignof(rmat3) == 16, "rmat3 는 16바이트 정렬 48바이트");
+    static_assert(sizeof(cmat3) == 48 && alignof(cmat3) == 16, "cmat3 는 16바이트 정렬 48바이트");
+
+    inline rmat3::rmat3(const cmat3& m) { detail::transpose33(entry, m.entry); }
+    inline const cmat3& rmat3::asTransposed() const { return reinterpret_cast<const cmat3&>(*this); }
+    inline const rmat3& cmat3::asTransposed() const { return reinterpret_cast<const rmat3&>(*this); }
+    inline rmat4::rmat4(const rmat3& m) : entry{ m._11, m._12, m._13, 0, m._21, m._22, m._23, 0, m._31, m._32, m._33, 0, 0, 0, 0, 1 } {}
+    inline cmat4::cmat4(const cmat3& m) : entry{ m._11, m._21, m._31, 0, m._12, m._22, m._32, 0, m._13, m._23, m._33, 0, 0, 0, 0, 1 } {}
+
+    /// a × b. R 은 rmat3 또는 cmat3. 저장 기준 a×bᵀ(mulNT33).
+    template<class R>
+    R mul(const rmat3& a, const cmat3& b) {
+        static_assert(std::is_same_v<R, rmat3> || std::is_same_v<R, cmat3>, "mul<R>: R 은 rmat3 또는 cmat3");
+        R r;
+        if constexpr (std::is_same_v<R, rmat3>) { detail::mulNT33(r.entry, a.entry, b.entry); }
+        else if constexpr (std::is_same_v<R, cmat3>) { detail::mulNT33(r.entry, b.entry, a.entry); }
+        else { return R(); }
+        return r;
+    }
+    /// a × b. R 은 rmat3 또는 cmat3. 저장 기준 aᵀ×b(mulTN33, 전치 없음).
+    template<class R>
+    R mul(const cmat3& a, const rmat3& b) {
+        static_assert(std::is_same_v<R, rmat3> || std::is_same_v<R, cmat3>, "mul<R>: R 은 rmat3 또는 cmat3");
+        R r;
+        if constexpr (std::is_same_v<R, rmat3>) { detail::mulTN33(r.entry, a.entry, b.entry); }
+        else if constexpr (std::is_same_v<R, cmat3>) { detail::mulTN33(r.entry, b.entry, a.entry); }
         else { return R(); }
         return r;
     }
@@ -610,6 +868,8 @@ namespace yr {
 
         rmat4 toRmat4() const;
         cmat4 toCmat4() const;
+        rmat3 toRmat3() const;
+        cmat3 toCmat3() const;
 
         /// axis(정규화함) 둘레로 angle(라디안) 회전.
         static quat rotation(const vec3& axis, float angle) { return rotationByUnit(axis.normal(), angle); }

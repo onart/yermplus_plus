@@ -85,6 +85,21 @@ namespace yr::simd {
         const float32x4_t p2 = vmulq_f32(vld1q_f32(m + 8), vv), p3 = vmulq_f32(vld1q_f32(m + 12), vv);
         vst1q_f32(out, vpaddq_f32(vpaddq_f32(p0, p1), vpaddq_f32(p2, p3)));
     }
+    /// out[i] = dot4<4>(m + 4i, v) (i < 3), out[3] = 0. m 은 12칸(3행, 행마다 4칸). out 은 v 와 같아도 됩니다.
+    inline void dot4x3(float* out, const float* m, const float* v) {
+        const float32x4_t vv = vld1q_f32(v);
+        const float32x4_t p0 = vmulq_f32(vld1q_f32(m), vv), p1 = vmulq_f32(vld1q_f32(m + 4), vv), p2 = vmulq_f32(vld1q_f32(m + 8), vv);
+        vst1q_f32(out, vpaddq_f32(vpaddq_f32(p0, p1), vpaddq_f32(p2, vdupq_n_f32(0.0f))));
+    }
+    /// 3x3 전치. 행마다 4칸(넷째 칸은 패딩)이고, 결과의 넷째 칸은 0. out 은 m 과 같아도 됩니다.
+    inline void transpose3x3(float* out, const float* m) {
+        const float32x4_t r0 = vld1q_f32(m), r1 = vld1q_f32(m + 4), r2 = vld1q_f32(m + 8);
+        const float32x4x2_t ab = vzipq_f32(r0, r1);                   // [a0 b0 a1 b1], [a2 b2 a3 b3]
+        const float32x4x2_t c0 = vzipq_f32(r2, vdupq_n_f32(0.0f));    // [c0 0 c1 0], [c2 0 c3 0]
+        vst1q_f32(out, vcombine_f32(vget_low_f32(ab.val[0]), vget_low_f32(c0.val[0])));
+        vst1q_f32(out + 4, vcombine_f32(vget_high_f32(ab.val[0]), vget_high_f32(c0.val[0])));
+        vst1q_f32(out + 8, vcombine_f32(vget_low_f32(ab.val[1]), vget_low_f32(c0.val[1])));
+    }
     /// 16칸(4행)의 전치. out 은 m 과 같아도 됩니다. vld4q 가 읽으면서 칸을 나눠(= 전치) 줌.
     inline void transpose4x4(float* out, const float* m) {
         const float32x4x4_t t = vld4q_f32(m);
