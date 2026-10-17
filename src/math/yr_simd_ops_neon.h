@@ -37,6 +37,9 @@ namespace yr::simd {
     inline void sub4(float* out, float s, const float* a) { vst1q_f32(out, vsubq_f32(vdupq_n_f32(s), vld1q_f32(a))); }
     inline void neg4(float* out, const float* a) { vst1q_f32(out, vnegq_f32(vld1q_f32(a))); }
     inline void abs4(float* out, const float* a) { vst1q_f32(out, vabsq_f32(vld1q_f32(a))); }
+    /// 칸별 최소·최대. NaN 이 낀 칸의 결과는 판마다 다릅니다(보장 안 함).
+    inline void min4(float* out, const float* a, const float* b) { vst1q_f32(out, vminq_f32(vld1q_f32(a), vld1q_f32(b))); }
+    inline void max4(float* out, const float* a, const float* b) { vst1q_f32(out, vmaxq_f32(vld1q_f32(a), vld1q_f32(b))); }
     // 역수·역제곱근은 근사 명령(유효 약 8비트) 뒤 뉴턴-랩슨 두 번(vrecps·vrsqrts)입니다. 0·무한은 정확한 값(무한·0)입니다
     // (vrecps·vrsqrts 가 0×무한을 따로 처리). 비정규 수 근처의 결과는 판마다 다를 수 있습니다.
     /// out[i] = 1 / a[i].
@@ -138,6 +141,17 @@ namespace yr::simd {
     inline bool nearEqual4(const float* a, const float* b, float eps) {
         static_assert(N >= 1 && N <= 4, "nearEqual4<N>: N 은 1~4");
         const uint32x4_t ok = vcleq_f32(vabdq_f32(vld1q_f32(a), vld1q_f32(b)), vdupq_n_f32(eps));   // NaN 은 거짓
+        if constexpr (N == 1) { return vgetq_lane_u32(ok, 0) != 0; }
+        else if constexpr (N == 2) { return vminv_u32(vget_low_u32(ok)) != 0; }
+        else if constexpr (N == 3) { return vminvq_u32(vsetq_lane_u32(~0u, ok, 3)) != 0; }   // 넷째 칸은 참으로
+        else if constexpr (N == 4) { return vminvq_u32(ok) != 0; }
+        else { return false; }
+    }
+    /// 앞 N칸이 모두 a <= b 면 참(NaN 칸은 거짓).
+    template<int N>
+    inline bool lessEqual4(const float* a, const float* b) {
+        static_assert(N >= 1 && N <= 4, "lessEqual4<N>: N 은 1~4");
+        const uint32x4_t ok = vcleq_f32(vld1q_f32(a), vld1q_f32(b));
         if constexpr (N == 1) { return vgetq_lane_u32(ok, 0) != 0; }
         else if constexpr (N == 2) { return vminv_u32(vget_low_u32(ok)) != 0; }
         else if constexpr (N == 3) { return vminvq_u32(vsetq_lane_u32(~0u, ok, 3)) != 0; }   // 넷째 칸은 참으로

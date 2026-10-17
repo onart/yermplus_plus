@@ -27,6 +27,9 @@ namespace yr::simd {
     inline void sub4(float* out, float s, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = s - a[i]; } }
     inline void neg4(float* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = -a[i]; } }
     inline void abs4(float* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = std::fabs(a[i]); } }
+    /// 칸별 최소·최대. NaN 이 낀 칸의 결과는 판마다 다릅니다(보장 안 함).
+    inline void min4(float* out, const float* a, const float* b) { for (int i = 0; i < 4; ++i) { out[i] = a[i] < b[i] ? a[i] : b[i]; } }
+    inline void max4(float* out, const float* a, const float* b) { for (int i = 0; i < 4; ++i) { out[i] = a[i] > b[i] ? a[i] : b[i]; } }
     // 역수·제곱근. 이 판은 정확한 값입니다.
     /// out[i] = 1 / a[i].
     inline void rcp4(float* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = 1.0f / a[i]; } }
@@ -94,6 +97,13 @@ namespace yr::simd {
     inline bool nearEqual4(const float* a, const float* b, float eps) {
         static_assert(N >= 1 && N <= 4, "nearEqual4<N>: N 은 1~4");
         for (int i = 0; i < N; ++i) { if (!(std::fabs(a[i] - b[i]) <= eps)) { return false; } }
+        return true;
+    }
+    /// 앞 N칸이 모두 a <= b 면 참(NaN 칸은 거짓).
+    template<int N>
+    inline bool lessEqual4(const float* a, const float* b) {
+        static_assert(N >= 1 && N <= 4, "lessEqual4<N>: N 은 1~4");
+        for (int i = 0; i < N; ++i) { if (!(a[i] <= b[i])) { return false; } }
         return true;
     }
 }

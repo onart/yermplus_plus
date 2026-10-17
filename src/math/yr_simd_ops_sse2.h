@@ -38,6 +38,9 @@ namespace yr::simd {
     inline void sub4(float* out, float s, const float* a) { _mm_store_ps(out, _mm_sub_ps(_mm_set1_ps(s), _mm_load_ps(a))); }
     inline void neg4(float* out, const float* a) { _mm_store_ps(out, _mm_xor_ps(_mm_load_ps(a), detail::signMask4())); }
     inline void abs4(float* out, const float* a) { _mm_store_ps(out, _mm_andnot_ps(detail::signMask4(), _mm_load_ps(a))); }
+    /// 칸별 최소·최대. NaN 이 낀 칸의 결과는 판마다 다릅니다(보장 안 함).
+    inline void min4(float* out, const float* a, const float* b) { _mm_store_ps(out, _mm_min_ps(_mm_load_ps(a), _mm_load_ps(b))); }
+    inline void max4(float* out, const float* a, const float* b) { _mm_store_ps(out, _mm_max_ps(_mm_load_ps(a), _mm_load_ps(b))); }
     // 역수·역제곱근은 근사 명령(유효 약 12비트) 뒤 뉴턴-랩슨 한 번(상대 오차 3e-7 이하, 측정 최대 2.4e-7)입니다. 0·무한은 정확한 값(무한·0)이고,
     // 비정규 수 입력은 0 으로, 결과가 비정규 수 범위면 0 으로 나옵니다. 웹(wasm)에서는 근사 명령이 정확한 나눗셈이라 거의 정확합니다.
     /// out[i] = 1 / a[i].
@@ -147,6 +150,13 @@ namespace yr::simd {
         static_assert(N >= 1 && N <= 4, "nearEqual4<N>: N 은 1~4");
         const __m128 d = _mm_andnot_ps(detail::signMask4(), _mm_sub_ps(_mm_load_ps(a), _mm_load_ps(b)));
         const int ok = _mm_movemask_ps(_mm_cmple_ps(d, _mm_set1_ps(eps)));   // NaN 은 거짓
+        return (ok & ((1 << N) - 1)) == ((1 << N) - 1);
+    }
+    /// 앞 N칸이 모두 a <= b 면 참(NaN 칸은 거짓).
+    template<int N>
+    inline bool lessEqual4(const float* a, const float* b) {
+        static_assert(N >= 1 && N <= 4, "lessEqual4<N>: N 은 1~4");
+        const int ok = _mm_movemask_ps(_mm_cmple_ps(_mm_load_ps(a), _mm_load_ps(b)));
         return (ok & ((1 << N) - 1)) == ((1 << N) - 1);
     }
 }
