@@ -9,6 +9,10 @@
 //   vec3  12바이트(정렬 없음, 배열에 촘촘히 놓임). 성분별 스칼라 계산입니다. SIMD 로 계산하려면 vec4 를 쓰십시오
 //         (12바이트를 연산마다 SIMD 로 올리고 내리면 그 왕복이 지워지지 않아 스칼라보다 느림 — 측정).
 //   vec2  8바이트(정렬 없음). 성분별 스칼라 계산입니다.
+//   rmat4 행 우선 저장 4x4(16바이트 정렬, 한 행이 vec4 하나). cmat4 열 우선 저장 4x4(셰이더 기본 배치).
+//         둘은 수학적 의미가 같고 저장만 전치입니다. 계산은 행 우선 기준 핵심 함수 한 벌(detail::mul44 등)을 같이 씁니다.
+//         기본값은 단위행렬, M * v 는 열벡터·v * M 은 행벡터 규약입니다.
+//         섞인 곱은 mul<R>(a, b)(결과 타입 R 을 고름), asTransposed() 는 저장을 다른 타입으로 읽어 복사 없이 전치를 줍니다.
 // swizzle 은 모두 vec4 를 돌려줍니다. vec3·vec2 에서 없는 칸은 0 입니다.
 // 같음(==)은 칸마다 |차| <= float 엡실론(절대값)입니다.
 // 로그에는 _repr 로 찍힙니다(yr_log.h 가 찾아 씀).
@@ -16,8 +20,10 @@
 #include "yr_simd_ops.h"
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <iosfwd>
 #include <limits>
+#include <type_traits>
 
 #if defined(_MSC_VER)
 #   pragma warning(push)
@@ -258,6 +264,259 @@ namespace yr {
     inline vec4 vec2::swizzle() const { return vec4(*this, 0.0f, 0.0f).swizzle<P0, P1, P2, P3>(); }
     template<Swizzle P0, Swizzle P1, Swizzle P2, Swizzle P3>
     inline vec4 vec3::swizzle() const { return vec4(*this, 0.0f).swizzle<P0, P1, P2, P3>(); }
+
+    // ================================================================ 4x4 행렬 핵심
+    // float[16](16바이트 정렬)을 받는 함수. 저장을 행 우선으로 보고 계산합니다(m[r*4+c] = r행 c열).
+    // rmat4 는 그대로 부르고, cmat4 는 저장이 전치라서 인자 순서를 바꿔 부릅니다(det·역행렬·전치는 전치해도 성립해 그대로).
+    // out 은 입력과 같은 자리여도 됩니다.
+    namespace detail {
+        /// out = v(행벡터) × m. m 의 행들을 v 의 칸으로 선형결합합니다(칸마다 더하는 순서는 dot4<4> 와 같음).
+        /// v 의 칸은 v 를 한 번 올린 뒤 swizzle 로 퍼뜨립니다. 칸을 스칼라로 읽으면 MSVC 가 칸마다 따로 로드해
+        /// 독립 처리량이 37% 떨어졌음(SSE2 에는 메모리 브로드캐스트가 없음 — 측정).
+        inline void mulVecMat44(float* out, const float* v, const float* m) {
+            alignas(16) float b0[4], b1[4], b2[4], b3[4];
+            simd::swizzle4<Swizzle::X, Swizzle::X, Swizzle::X, Swizzle::X>(b0, v);
+            simd::swizzle4<Swizzle::Y, Swizzle::Y, Swizzle::Y, Swizzle::Y>(b1, v);
+            simd::swizzle4<Swizzle::Z, Swizzle::Z, Swizzle::Z, Swizzle::Z>(b2, v);
+            simd::swizzle4<Swizzle::W, Swizzle::W, Swizzle::W, Swizzle::W>(b3, v);
+            simd::mul4(b0, m, b0);
+            simd::mul4(b1, m + 4, b1);
+            simd::mul4(b2, m + 8, b2);
+            simd::mul4(b3, m + 12, b3);
+            simd::add4(b0, b0, b1);
+            simd::add4(b2, b2, b3);
+            simd::add4(out, b0, b2);
+        }
+        /// out = a × b. 결과의 i 행 = (a 의 i 행) × b.
+        inline void mul44(float* out, const float* a, const float* b) {
+            alignas(16) float r[16];
+            for (int i = 0; i < 4; ++i) { mulVecMat44(r + i * 4, a + i * 4, b); }
+            std::memcpy(out, r, sizeof(r));
+        }
+        /// out = m × v(열벡터).
+        inline void mulMatVec44(float* out, const float* m, const float* v) { simd::dot4x4(out, m, v); }
+        /// out = a × bᵀ. b 를 SIMD 로 전치한 뒤 선형결합 곱(mul44)을 합니다.
+        /// 행마다 내적(dot4x4 4번) 꼴은 전치가 필요 없지만 이것보다 3~9% 느렸음(측정).
+        inline void mulNT44(float* out, const float* a, const float* b) {
+            alignas(16) float bt[16];
+            simd::transpose4x4(bt, b);
+            alignas(16) float r[16];
+            for (int i = 0; i < 4; ++i) { mulVecMat44(r + i * 4, a + i * 4, bt); }
+            std::memcpy(out, r, sizeof(r));
+        }
+        /// out = (a 의 L 열) × b. a 의 각 행에서 L 칸을 퍼뜨려 b 의 행들을 선형결합합니다.
+        template<Swizzle L>
+        inline void mulColVecMat44(float* out, const float* a, const float* b) {
+            alignas(16) float b0[4], b1[4], b2[4], b3[4];
+            simd::swizzle4<L, L, L, L>(b0, a);
+            simd::swizzle4<L, L, L, L>(b1, a + 4);
+            simd::swizzle4<L, L, L, L>(b2, a + 8);
+            simd::swizzle4<L, L, L, L>(b3, a + 12);
+            simd::mul4(b0, b, b0);
+            simd::mul4(b1, b + 4, b1);
+            simd::mul4(b2, b + 8, b2);
+            simd::mul4(b3, b + 12, b3);
+            simd::add4(b0, b0, b1);
+            simd::add4(b2, b2, b3);
+            simd::add4(out, b0, b2);
+        }
+        /// out = aᵀ × b. 결과의 i 행 = (a 의 i 열) × b — 퍼뜨리기 16번으로 mul44 와 같은 비용, 전치 없음.
+        inline void mulTN44(float* out, const float* a, const float* b) {
+            alignas(16) float r[16];
+            mulColVecMat44<Swizzle::X>(r, a, b);
+            mulColVecMat44<Swizzle::Y>(r + 4, a, b);
+            mulColVecMat44<Swizzle::Z>(r + 8, a, b);
+            mulColVecMat44<Swizzle::W>(r + 12, a, b);
+            std::memcpy(out, r, sizeof(r));
+        }
+        inline void transpose44(float* out, const float* m) { simd::transpose4x4(out, m); }
+        float det44(const float* m);
+        /// 역행렬. 행렬식이 0 이거나 유한하지 않으면 false, out 은 건드리지 않습니다.
+        bool inverse44(float* out, const float* m);
+        /// 아핀 변환의 역행렬. 마지막 행은 읽지 않고 0 0 0 1 로 보며, 결과의 마지막 행도 정확히 0 0 0 1 입니다.
+        /// colMajor 면 저장을 열 우선으로 봅니다(마지막 행이 저장 기준으로는 마지막 열이라 이것만 순서를 알아야 함).
+        /// 왼쪽 위 3x3 의 행렬식이 0 이거나 유한하지 않으면 false, out 은 건드리지 않습니다.
+        bool affineInverse44(float* out, const float* m, bool colMajor);
+    }
+
+    struct cmat4;
+
+    // ================================================================ rmat4
+    /// 행 우선 저장 4x4 행렬. 한 행이 16바이트 한 덩어리입니다.
+    struct alignas(16) rmat4 {
+        union {
+            float entry[16];
+            /// _행열(1부터). 저장 순서 그대로.
+            struct { float _11, _12, _13, _14, _21, _22, _23, _24, _31, _32, _33, _34, _41, _42, _43, _44; };
+        };
+
+        /// 단위행렬.
+        rmat4() : entry{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } {}
+        /// 성분을 수학 순서(1행 왼쪽부터)로 받습니다.
+        rmat4(float m11, float m12, float m13, float m14, float m21, float m22, float m23, float m24,
+              float m31, float m32, float m33, float m34, float m41, float m42, float m43, float m44)
+            : entry{ m11, m12, m13, m14, m21, m22, m23, m24, m31, m32, m33, m34, m41, m42, m43, m44 } {}
+        /// 저장 순서(행 우선)대로 16칸을 읽습니다(정렬 무관).
+        explicit rmat4(const float* p) { for (int i = 0; i < 4; ++i) { simd::loadu4(entry + i * 4, p + i * 4); } }
+        /// 같은 행렬을 행 우선 저장으로.
+        explicit rmat4(const cmat4& m);
+
+        /// r 행 c 열(0부터).
+        float& at(size_t r, size_t c) { return entry[r * 4 + c]; }
+        const float& at(size_t r, size_t c) const { return entry[r * 4 + c]; }
+        vec4 row(size_t i) const { return vec4(entry + i * 4); }
+        vec4 col(size_t i) const { return vec4(entry[i], entry[4 + i], entry[8 + i], entry[12 + i]); }
+
+        rmat4& operator+=(const rmat4& m) { for (int i = 0; i < 16; i += 4) { simd::add4(entry + i, entry + i, m.entry + i); } return *this; }
+        rmat4& operator-=(const rmat4& m) { for (int i = 0; i < 16; i += 4) { simd::sub4(entry + i, entry + i, m.entry + i); } return *this; }
+        rmat4& operator*=(float a) { for (int i = 0; i < 16; i += 4) { simd::mul4(entry + i, entry + i, a); } return *this; }
+        rmat4& operator/=(float a) { for (int i = 0; i < 16; i += 4) { simd::div4(entry + i, entry + i, a); } return *this; }
+        rmat4& operator*=(const rmat4& m) { detail::mul44(entry, entry, m.entry); return *this; }
+        rmat4 operator+(const rmat4& m) const { rmat4 r(*this); return r += m; }
+        rmat4 operator-(const rmat4& m) const { rmat4 r(*this); return r -= m; }
+        rmat4 operator*(float a) const { rmat4 r(*this); return r *= a; }
+        rmat4 operator/(float a) const { rmat4 r(*this); return r /= a; }
+        rmat4 operator-() const { rmat4 r; for (int i = 0; i < 16; i += 4) { simd::neg4(r.entry + i, entry + i); } return r; }
+        friend rmat4 operator*(float a, const rmat4& m) { return m * a; }
+        rmat4 operator*(const rmat4& m) const { rmat4 r; detail::mul44(r.entry, entry, m.entry); return r; }
+        /// M × v(열벡터).
+        vec4 operator*(const vec4& v) const { vec4 r; detail::mulMatVec44(r.entry, entry, v.entry); return r; }
+        /// v(행벡터) × M.
+        friend vec4 operator*(const vec4& v, const rmat4& m) { vec4 r; detail::mulVecMat44(r.entry, v.entry, m.entry); return r; }
+
+        /// 칸마다 |차| <= float 엡실론.
+        bool operator==(const rmat4& m) const {
+            for (int i = 0; i < 16; i += 4) { if (!simd::nearEqual4<4>(entry + i, m.entry + i, detail::VEC_EPSILON)) { return false; } }
+            return true;
+        }
+        bool operator!=(const rmat4& m) const { return !operator==(m); }
+
+        rmat4 transpose() const { rmat4 r; detail::transpose44(r.entry, entry); return r; }
+        float det() const { return detail::det44(entry); }
+        float trace() const { return _11 + _22 + _33 + _44; }
+        /// 행렬식이 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
+        bool inverse(rmat4* out) const { return detail::inverse44(out->entry, entry); }
+        /// 아핀 변환(마지막 행 0 0 0 1 로 간주, 읽지 않음)의 역행렬. 왼쪽 위 3x3 이 특이면 false.
+        bool affineInverse(rmat4* out) const { return detail::affineInverse44(out->entry, entry, false); }
+        /// 같은 저장을 열 우선으로 읽은 것 = 이 행렬의 전치(복사 없음). 섞인 곱 mul<R> 과 함께 쓰면 전치를 구하지 않고 Aᵀ×B 등을 계산합니다.
+        const cmat4& asTransposed() const;
+
+        static rmat4 translate(float x, float y, float z) { return { 1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1 }; }
+        static rmat4 translate(const vec3& t) { return translate(t.x, t.y, t.z); }
+        static rmat4 scale(float x, float y, float z) { return { x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1 }; }
+        static rmat4 scale(const vec3& s) { return scale(s.x, s.y, s.z); }
+
+        /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
+        void _repr(std::ostream& os) const;
+    };
+
+    // ================================================================ cmat4
+    /// 열 우선 저장 4x4 행렬. 한 열이 16바이트 한 덩어리입니다(GLSL·SPIR-V 기본 배치).
+    /// 수학적 의미(성분 이름·생성자·곱의 방향)는 rmat4 와 같고 저장 자리만 다릅니다.
+    struct alignas(16) cmat4 {
+        union {
+            float entry[16];
+            /// _행열(1부터). 저장은 열 우선이라 _11, _21, _31, _41, _12, ... 순서.
+            struct { float _11, _21, _31, _41, _12, _22, _32, _42, _13, _23, _33, _43, _14, _24, _34, _44; };
+        };
+
+        /// 단위행렬.
+        cmat4() : entry{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } {}
+        /// 성분을 수학 순서(1행 왼쪽부터)로 받습니다. 저장은 열 우선으로 바꿔 넣습니다.
+        cmat4(float m11, float m12, float m13, float m14, float m21, float m22, float m23, float m24,
+              float m31, float m32, float m33, float m34, float m41, float m42, float m43, float m44)
+            : entry{ m11, m21, m31, m41, m12, m22, m32, m42, m13, m23, m33, m43, m14, m24, m34, m44 } {}
+        /// 저장 순서(열 우선)대로 16칸을 읽습니다(정렬 무관).
+        explicit cmat4(const float* p) { for (int i = 0; i < 4; ++i) { simd::loadu4(entry + i * 4, p + i * 4); } }
+        /// 같은 행렬을 열 우선 저장으로.
+        explicit cmat4(const rmat4& m) { detail::transpose44(entry, m.entry); }
+
+        /// r 행 c 열(0부터).
+        float& at(size_t r, size_t c) { return entry[c * 4 + r]; }
+        const float& at(size_t r, size_t c) const { return entry[c * 4 + r]; }
+        vec4 row(size_t i) const { return vec4(entry[i], entry[4 + i], entry[8 + i], entry[12 + i]); }
+        vec4 col(size_t i) const { return vec4(entry + i * 4); }
+
+        cmat4& operator+=(const cmat4& m) { for (int i = 0; i < 16; i += 4) { simd::add4(entry + i, entry + i, m.entry + i); } return *this; }
+        cmat4& operator-=(const cmat4& m) { for (int i = 0; i < 16; i += 4) { simd::sub4(entry + i, entry + i, m.entry + i); } return *this; }
+        cmat4& operator*=(float a) { for (int i = 0; i < 16; i += 4) { simd::mul4(entry + i, entry + i, a); } return *this; }
+        cmat4& operator/=(float a) { for (int i = 0; i < 16; i += 4) { simd::div4(entry + i, entry + i, a); } return *this; }
+        // 저장이 전치라 (AB)ᵀ = BᵀAᵀ: 행 우선 핵심에 인자를 바꿔 넣음.
+        cmat4& operator*=(const cmat4& m) { detail::mul44(entry, m.entry, entry); return *this; }
+        cmat4 operator+(const cmat4& m) const { cmat4 r(*this); return r += m; }
+        cmat4 operator-(const cmat4& m) const { cmat4 r(*this); return r -= m; }
+        cmat4 operator*(float a) const { cmat4 r(*this); return r *= a; }
+        cmat4 operator/(float a) const { cmat4 r(*this); return r /= a; }
+        cmat4 operator-() const { cmat4 r; for (int i = 0; i < 16; i += 4) { simd::neg4(r.entry + i, entry + i); } return r; }
+        friend cmat4 operator*(float a, const cmat4& m) { return m * a; }
+        cmat4 operator*(const cmat4& m) const { cmat4 r; detail::mul44(r.entry, m.entry, entry); return r; }
+        /// M × v(열벡터). 저장 기준으로는 열들의 선형결합.
+        vec4 operator*(const vec4& v) const { vec4 r; detail::mulVecMat44(r.entry, v.entry, entry); return r; }
+        /// v(행벡터) × M. 저장 기준으로는 열마다 내적.
+        friend vec4 operator*(const vec4& v, const cmat4& m) { vec4 r; detail::mulMatVec44(r.entry, m.entry, v.entry); return r; }
+
+        /// 칸마다 |차| <= float 엡실론.
+        bool operator==(const cmat4& m) const {
+            for (int i = 0; i < 16; i += 4) { if (!simd::nearEqual4<4>(entry + i, m.entry + i, detail::VEC_EPSILON)) { return false; } }
+            return true;
+        }
+        bool operator!=(const cmat4& m) const { return !operator==(m); }
+
+        cmat4 transpose() const { cmat4 r; detail::transpose44(r.entry, entry); return r; }
+        float det() const { return detail::det44(entry); }
+        float trace() const { return _11 + _22 + _33 + _44; }
+        /// 행렬식이 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
+        bool inverse(cmat4* out) const { return detail::inverse44(out->entry, entry); }
+        /// 아핀 변환(마지막 행 0 0 0 1 로 간주, 읽지 않음)의 역행렬. 왼쪽 위 3x3 이 특이면 false.
+        bool affineInverse(cmat4* out) const { return detail::affineInverse44(out->entry, entry, true); }
+        /// 같은 저장을 행 우선으로 읽은 것 = 이 행렬의 전치(복사 없음). 섞인 곱 mul<R> 과 함께 쓰면 전치를 구하지 않고 Aᵀ×B 등을 계산합니다.
+        const rmat4& asTransposed() const;
+
+        static cmat4 translate(float x, float y, float z) { return { 1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1 }; }
+        static cmat4 translate(const vec3& t) { return translate(t.x, t.y, t.z); }
+        static cmat4 scale(float x, float y, float z) { return { x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1 }; }
+        static cmat4 scale(const vec3& s) { return scale(s.x, s.y, s.z); }
+
+        /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
+        void _repr(std::ostream& os) const;
+    };
+
+    static_assert(sizeof(rmat4) == 64 && alignof(rmat4) == 16, "rmat4 는 16바이트 정렬 64바이트");
+    static_assert(sizeof(cmat4) == 64 && alignof(cmat4) == 16, "cmat4 는 16바이트 정렬 64바이트");
+
+    inline rmat4::rmat4(const cmat4& m) { detail::transpose44(entry, m.entry); }
+
+    // 두 타입은 같은 배치(float[16], 16바이트 정렬)라 저장을 그대로 다른 타입으로 읽습니다.
+    // 엄밀히는 타입이 다른 객체로 접근하는 것이지만 MSVC·GCC·Clang 에서는 실질적으로 정의된 동작입니다.
+    inline const cmat4& rmat4::asTransposed() const { return reinterpret_cast<const cmat4&>(*this); }
+    inline const rmat4& cmat4::asTransposed() const { return reinterpret_cast<const rmat4&>(*this); }
+
+    // ================================================================ 섞인 곱
+    // rmat4 × cmat4, cmat4 × rmat4. 결과 타입 R(rmat4 또는 cmat4)을 쓰는 쪽이 고릅니다: mul<rmat4>(a, b).
+    // 저장 기준으로 aᵀ×b(mulTN44, 전치 없이 같은 타입끼리의 곱과 같은 비용) 또는 a×bᵀ(mulNT44, 안에서 SIMD 전치 한 번 —
+    // 전치를 구해 곱하는 것과 같은 비용)가 됩니다. 전치 뷰(asTransposed)와 함께 Aᵀ×B 류를 전치 없이 계산할 때 이득입니다.
+    // 같은 타입끼리 곱해 다른 타입으로 받는 것은 저장상 전치가 꼭 필요해 두지 않았습니다(곱한 뒤 변환하십시오).
+
+    /// a × b. R 은 rmat4 또는 cmat4.
+    template<class R>
+    R mul(const rmat4& a, const cmat4& b) {
+        static_assert(std::is_same_v<R, rmat4> || std::is_same_v<R, cmat4>, "mul<R>: R 은 rmat4 또는 cmat4");
+        R r;
+        if constexpr (std::is_same_v<R, rmat4>) { detail::mulNT44(r.entry, a.entry, b.entry); }           // a × (bᵀ 저장)ᵀ
+        else if constexpr (std::is_same_v<R, cmat4>) { detail::mulNT44(r.entry, b.entry, a.entry); }     // (ab)ᵀ = bᵀaᵀ
+        else { return R(); }
+        return r;
+    }
+    /// a × b. R 은 rmat4 또는 cmat4.
+    template<class R>
+    R mul(const cmat4& a, const rmat4& b) {
+        static_assert(std::is_same_v<R, rmat4> || std::is_same_v<R, cmat4>, "mul<R>: R 은 rmat4 또는 cmat4");
+        R r;
+        if constexpr (std::is_same_v<R, rmat4>) { detail::mulTN44(r.entry, a.entry, b.entry); }           // (aᵀ 저장)ᵀ × b
+        else if constexpr (std::is_same_v<R, cmat4>) { detail::mulTN44(r.entry, b.entry, a.entry); }     // (ab)ᵀ = bᵀaᵀ
+        else { return R(); }
+        return r;
+    }
 }
 
 #if defined(_MSC_VER)

@@ -76,6 +76,22 @@ namespace yr::simd {
         else if constexpr (N == 4) { return vaddvq_f32(m); }   // (m0+m1)+(m2+m3)
         else { return 0.0f; }
     }
+    /// out[i] = dot4<4>(m + 4i, v). m 은 16칸(4행). out 은 v 와 같아도 됩니다.
+    /// 곱 4번 뒤 쌍 더하기 3번(더하는 순서는 dot4<4> 와 같음: (x+y)+(z+w)).
+    inline void dot4x4(float* out, const float* m, const float* v) {
+        const float32x4_t vv = vld1q_f32(v);
+        const float32x4_t p0 = vmulq_f32(vld1q_f32(m), vv), p1 = vmulq_f32(vld1q_f32(m + 4), vv);
+        const float32x4_t p2 = vmulq_f32(vld1q_f32(m + 8), vv), p3 = vmulq_f32(vld1q_f32(m + 12), vv);
+        vst1q_f32(out, vpaddq_f32(vpaddq_f32(p0, p1), vpaddq_f32(p2, p3)));
+    }
+    /// 16칸(4행)의 전치. out 은 m 과 같아도 됩니다. vld4q 가 읽으면서 칸을 나눠(= 전치) 줌.
+    inline void transpose4x4(float* out, const float* m) {
+        const float32x4x4_t t = vld4q_f32(m);
+        vst1q_f32(out, t.val[0]);
+        vst1q_f32(out + 4, t.val[1]);
+        vst1q_f32(out + 8, t.val[2]);
+        vst1q_f32(out + 12, t.val[3]);
+    }
     /// 앞 3칸의 외적. 넷째 칸은 0.
     inline void cross3of4(float* out, const float* a, const float* b) {
         const float32x4_t va = vld1q_f32(a), vb = vld1q_f32(b);

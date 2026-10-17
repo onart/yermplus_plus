@@ -50,6 +50,18 @@ namespace yr::simd {
         else if constexpr (N == 4) { return (a[0] * b[0] + a[1] * b[1]) + (a[2] * b[2] + a[3] * b[3]); }
         else { return 0.0f; }
     }
+    /// out[i] = dot4<4>(m + 4i, v). m 은 16칸(4행). out 은 v 와 같아도 됩니다.
+    inline void dot4x4(float* out, const float* m, const float* v) {
+        float t[4];   // 제자리 대비
+        for (int i = 0; i < 4; ++i) { t[i] = (m[i * 4] * v[0] + m[i * 4 + 1] * v[1]) + (m[i * 4 + 2] * v[2] + m[i * 4 + 3] * v[3]); }
+        out[0] = t[0]; out[1] = t[1]; out[2] = t[2]; out[3] = t[3];
+    }
+    /// 16칸(4행)의 전치. out 은 m 과 같아도 됩니다.
+    inline void transpose4x4(float* out, const float* m) {
+        float t[16];   // 제자리 대비
+        for (int i = 0; i < 4; ++i) { for (int j = 0; j < 4; ++j) { t[j * 4 + i] = m[i * 4 + j]; } }
+        for (int i = 0; i < 16; ++i) { out[i] = t[i]; }
+    }
     /// 앞 3칸의 외적. 넷째 칸은 0.
     inline void cross3of4(float* out, const float* a, const float* b) {
         const float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];   // 제자리 대비

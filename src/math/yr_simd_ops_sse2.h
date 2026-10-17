@@ -81,6 +81,26 @@ namespace yr::simd {
         }
         else { return 0.0f; }
     }
+    /// out[i] = dot4<4>(m + 4i, v). m 은 16칸(4행). out 은 v 와 같아도 됩니다.
+    /// 곱 4번 뒤 셔플로 모아 더함(더하는 순서는 dot4<4> 와 같음: (x+y)+(z+w)).
+    inline void dot4x4(float* out, const float* m, const float* v) {
+        const __m128 vv = _mm_load_ps(v);
+        const __m128 p0 = _mm_mul_ps(_mm_load_ps(m), vv), p1 = _mm_mul_ps(_mm_load_ps(m + 4), vv);
+        const __m128 p2 = _mm_mul_ps(_mm_load_ps(m + 8), vv), p3 = _mm_mul_ps(_mm_load_ps(m + 12), vv);
+        const __m128 s01 = _mm_add_ps(_mm_shuffle_ps(p0, p1, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(p0, p1, _MM_SHUFFLE(3, 1, 3, 1)));   // [0xy, 0zw, 1xy, 1zw]
+        const __m128 s23 = _mm_add_ps(_mm_shuffle_ps(p2, p3, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(p2, p3, _MM_SHUFFLE(3, 1, 3, 1)));
+        _mm_store_ps(out, _mm_add_ps(_mm_shuffle_ps(s01, s23, _MM_SHUFFLE(2, 0, 2, 0)), _mm_shuffle_ps(s01, s23, _MM_SHUFFLE(3, 1, 3, 1))));
+    }
+    /// 16칸(4행)의 전치. out 은 m 과 같아도 됩니다. unpack 4번 + movelh/movehl 4번.
+    inline void transpose4x4(float* out, const float* m) {
+        const __m128 r0 = _mm_load_ps(m), r1 = _mm_load_ps(m + 4), r2 = _mm_load_ps(m + 8), r3 = _mm_load_ps(m + 12);
+        const __m128 t0 = _mm_unpacklo_ps(r0, r1), t1 = _mm_unpacklo_ps(r2, r3);   // [a0 b0 a1 b1], [c0 d0 c1 d1]
+        const __m128 t2 = _mm_unpackhi_ps(r0, r1), t3 = _mm_unpackhi_ps(r2, r3);   // [a2 b2 a3 b3], [c2 d2 c3 d3]
+        _mm_store_ps(out, _mm_movelh_ps(t0, t1));
+        _mm_store_ps(out + 4, _mm_movehl_ps(t1, t0));
+        _mm_store_ps(out + 8, _mm_movelh_ps(t2, t3));
+        _mm_store_ps(out + 12, _mm_movehl_ps(t3, t2));
+    }
     /// 앞 3칸의 외적. 넷째 칸은 0.
     inline void cross3of4(float* out, const float* a, const float* b) {
         const __m128 va = _mm_load_ps(a), vb = _mm_load_ps(b);
