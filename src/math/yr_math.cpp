@@ -1,4 +1,5 @@
 #include "yr_math.h"
+#include "../core/yr_log.h"
 
 #include <ostream>
 
@@ -7,6 +8,61 @@ namespace yr {
     void vec2::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ']'; }
     void vec3::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ']'; }
     void vec4::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
+
+    // ================================================================ 정수 벡터
+    namespace detail {
+        template<class T> void IntVec2<T>::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ']'; }
+        template<class T> void IntVec3<T>::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ']'; }
+        template<class T> void IntVec4<T>::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
+        template struct IntVec2<int32_t>;
+        template struct IntVec2<uint32_t>;
+        template struct IntVec3<int32_t>;
+        template struct IntVec3<uint32_t>;
+        template struct IntVec4<int32_t>;
+        template struct IntVec4<uint32_t>;
+
+        // 0 으로 나누기: 디버그는 크게 알리고 0(예외성 리턴), 릴리스는 검사 없이 하드웨어 그대로(사용자 결정).
+        // INT_MIN / -1 은 x86 idiv 가 죽으므로 언제나 감싸기(INT_MIN, 나머지 0).
+        int32_t divInt(int32_t a, int32_t b) {
+#ifndef NDEBUG
+            if (b == 0) { YR_DEBUG_ALERT("정수 0 나눗셈", a); return 0; }
+#endif
+            if (b == -1) { return wrapSub(0, a); }
+            return a / b;
+        }
+        uint32_t divInt(uint32_t a, uint32_t b) {
+#ifndef NDEBUG
+            if (b == 0) { YR_DEBUG_ALERT("정수 0 나눗셈", a); return 0; }
+#endif
+            return a / b;
+        }
+        int32_t modInt(int32_t a, int32_t b) {
+#ifndef NDEBUG
+            if (b == 0) { YR_DEBUG_ALERT("정수 0 나머지", a); return 0; }
+#endif
+            if (b == -1) { return 0; }
+            return a % b;
+        }
+        uint32_t modInt(uint32_t a, uint32_t b) {
+#ifndef NDEBUG
+            if (b == 0) { YR_DEBUG_ALERT("정수 0 나머지", a); return 0; }
+#endif
+            return a % b;
+        }
+        // 칸마다 스칼라(SIMD 나눗셈 명령 없음). 다 계산한 뒤 쓰므로 out 은 입력과 같아도 됨.
+        template<class T> void div4T(T* out, const T* a, const T* b) { const T r[4] = { divInt(a[0], b[0]), divInt(a[1], b[1]), divInt(a[2], b[2]), divInt(a[3], b[3]) }; std::memcpy(out, r, sizeof(r)); }
+        template<class T> void div4T(T* out, const T* a, T s) { const T r[4] = { divInt(a[0], s), divInt(a[1], s), divInt(a[2], s), divInt(a[3], s) }; std::memcpy(out, r, sizeof(r)); }
+        template<class T> void mod4T(T* out, const T* a, const T* b) { const T r[4] = { modInt(a[0], b[0]), modInt(a[1], b[1]), modInt(a[2], b[2]), modInt(a[3], b[3]) }; std::memcpy(out, r, sizeof(r)); }
+        template<class T> void mod4T(T* out, const T* a, T s) { const T r[4] = { modInt(a[0], s), modInt(a[1], s), modInt(a[2], s), modInt(a[3], s) }; std::memcpy(out, r, sizeof(r)); }
+        void div4(int32_t* out, const int32_t* a, const int32_t* b) { div4T(out, a, b); }
+        void div4(uint32_t* out, const uint32_t* a, const uint32_t* b) { div4T(out, a, b); }
+        void div4(int32_t* out, const int32_t* a, int32_t s) { div4T(out, a, s); }
+        void div4(uint32_t* out, const uint32_t* a, uint32_t s) { div4T(out, a, s); }
+        void mod4(int32_t* out, const int32_t* a, const int32_t* b) { mod4T(out, a, b); }
+        void mod4(uint32_t* out, const uint32_t* a, const uint32_t* b) { mod4T(out, a, b); }
+        void mod4(int32_t* out, const int32_t* a, int32_t s) { mod4T(out, a, s); }
+        void mod4(uint32_t* out, const uint32_t* a, uint32_t s) { mod4T(out, a, s); }
+    }
 
     namespace {
         /// 4x4 를 수학 순서(행마다)로 찍습니다. at(r, c) 는 저장 순서를 아는 쪽이 줌.

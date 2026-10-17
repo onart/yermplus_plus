@@ -146,4 +146,62 @@ namespace yr::simd {
     }
 }
 
+// ================================================================ 정수 4칸(int32_t·uint32_t)
+// 덧셈·뺄셈·곱·부호 바꾸기는 2의 보수 감싸기. 나눗셈은 yr_math.cpp(detail::div4·mod4).
+// float → 정수 변환은 포화(NEON 변환 명령이 그대로 포화·NaN 은 0).
+namespace yr::simd {
+
+#define YR_DETAIL_INT4_OPS(T, S)                                                                                                \
+    inline void set4(T* out, T a) { vst1q_##S(out, vdupq_n_##S(a)); }                                                          \
+    inline void set4(T* out, T x, T y, T z, T w) { const T t[4] = { x, y, z, w }; vst1q_##S(out, vld1q_##S(t)); }               \
+    inline void loadu4(T* out, const T* p) { vst1q_##S(out, vld1q_##S(p)); }                                                   \
+    inline void add4(T* out, const T* a, const T* b) { vst1q_##S(out, vaddq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline void sub4(T* out, const T* a, const T* b) { vst1q_##S(out, vsubq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline void mul4(T* out, const T* a, const T* b) { vst1q_##S(out, vmulq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline void add4(T* out, const T* a, T s) { vst1q_##S(out, vaddq_##S(vld1q_##S(a), vdupq_n_##S(s))); }                     \
+    inline void sub4(T* out, const T* a, T s) { vst1q_##S(out, vsubq_##S(vld1q_##S(a), vdupq_n_##S(s))); }                     \
+    inline void mul4(T* out, const T* a, T s) { vst1q_##S(out, vmulq_n_##S(vld1q_##S(a), s)); }                                \
+    inline void neg4(T* out, const T* a) { vst1q_##S(out, vsubq_##S(vdupq_n_##S(0), vld1q_##S(a))); }                          \
+    inline void and4(T* out, const T* a, const T* b) { vst1q_##S(out, vandq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline void or4(T* out, const T* a, const T* b) { vst1q_##S(out, vorrq_##S(vld1q_##S(a), vld1q_##S(b))); }                 \
+    inline void xor4(T* out, const T* a, const T* b) { vst1q_##S(out, veorq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline void not4(T* out, const T* a) { vst1q_##S(out, vmvnq_##S(vld1q_##S(a))); }                                          \
+    /** 왼쪽 시프트. n >= 32 면 0(sshl·ushl 은 칸 폭 이상 시프트를 0 으로). */                                                   \
+    inline void shl4(T* out, const T* a, uint32_t n) { vst1q_##S(out, vshlq_##S(vld1q_##S(a), vdupq_n_s32(n >= 32 ? 32 : int32_t(n)))); } \
+    inline void min4(T* out, const T* a, const T* b) { vst1q_##S(out, vminq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline void max4(T* out, const T* a, const T* b) { vst1q_##S(out, vmaxq_##S(vld1q_##S(a), vld1q_##S(b))); }                \
+    inline bool equal4(const T* a, const T* b) { return vminvq_u32(vceqq_##S(vld1q_##S(a), vld1q_##S(b))) != 0; }               \
+    /** 앞 N칸의 내적(감싸기). */                                                                                              \
+    template<int N> inline T dot4(const T* a, const T* b) {                                                                   \
+        static_assert(N >= 2 && N <= 4, "dot4<N>: N 은 2~4");                                                                  \
+        const auto p = vmulq_##S(vld1q_##S(a), vld1q_##S(b));                                                                 \
+        if constexpr (N == 2) { return T(uint32_t(vgetq_lane_##S(p, 0)) + uint32_t(vgetq_lane_##S(p, 1))); }                                      \
+        else if constexpr (N == 3) { return T(uint32_t(vgetq_lane_##S(p, 0)) + uint32_t(vgetq_lane_##S(p, 1)) + uint32_t(vgetq_lane_##S(p, 2))); } \
+        else if constexpr (N == 4) { return vaddvq_##S(p); }                                                                  \
+        else { return T(0); }                                                                                                 \
+    }
+
+    YR_DETAIL_INT4_OPS(int32_t, s32)
+    YR_DETAIL_INT4_OPS(uint32_t, u32)
+#undef YR_DETAIL_INT4_OPS
+
+    /// 산술 오른쪽 시프트(부호 채움). n >= 32 면 부호 비트로 채움(음수 sshl 이 칸 폭 이상이면 부호 채움).
+    inline void shr4(int32_t* out, const int32_t* a, uint32_t n) { vst1q_s32(out, vshlq_s32(vld1q_s32(a), vdupq_n_s32(n >= 32 ? -32 : -int32_t(n)))); }
+    /// 논리 오른쪽 시프트. n >= 32 면 0.
+    inline void shr4(uint32_t* out, const uint32_t* a, uint32_t n) { vst1q_u32(out, vshlq_u32(vld1q_u32(a), vdupq_n_s32(n >= 32 ? -32 : -int32_t(n)))); }
+    /// INT_MIN 은 그대로(abs, 포화하는 qabs 가 아님).
+    inline void abs4(int32_t* out, const int32_t* a) { vst1q_s32(out, vabsq_s32(vld1q_s32(a))); }
+
+    // ------------------------------------------------------------ 변환
+    /// 0 쪽으로 버림.
+    inline void truncToInt4(int32_t* out, const float* a) { vst1q_s32(out, vcvtq_s32_f32(vld1q_f32(a))); }
+    /// 가까운 쪽, 반이면 짝수(fcvtns — 다른 판의 기본 반올림 모드와 같음).
+    inline void roundToInt4(int32_t* out, const float* a) { vst1q_s32(out, vcvtnq_s32_f32(vld1q_f32(a))); }
+    inline void floorToInt4(int32_t* out, const float* a) { vst1q_s32(out, vcvtmq_s32_f32(vld1q_f32(a))); }
+    inline void ceilToInt4(int32_t* out, const float* a) { vst1q_s32(out, vcvtpq_s32_f32(vld1q_f32(a))); }
+    inline void truncToUint4(uint32_t* out, const float* a) { vst1q_u32(out, vcvtq_u32_f32(vld1q_f32(a))); }
+    inline void toFloat4(float* out, const int32_t* a) { vst1q_f32(out, vcvtq_f32_s32(vld1q_s32(a))); }
+    inline void toFloat4(float* out, const uint32_t* a) { vst1q_f32(out, vcvtq_f32_u32(vld1q_u32(a))); }
+}
+
 #endif // YR_SIMD_OPS_NEON_H_

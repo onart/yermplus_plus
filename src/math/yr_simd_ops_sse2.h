@@ -151,4 +151,128 @@ namespace yr::simd {
     }
 }
 
+// ================================================================ 정수 4칸(int32_t·uint32_t)
+// 덧셈·뺄셈·곱·부호 바꾸기는 2의 보수 감싸기. 나눗셈은 yr_math.cpp(detail::div4·mod4).
+// float → 정수 변환은 포화: int 는 범위 밖이면 INT_MAX·INT_MIN, uint 는 음수면 0·너무 크면 UINT_MAX, NaN 은 0.
+// SSE2 에는 32비트 곱(하위)·min·max·부호 없는 비교·부호 없는 변환이 없어 조합으로 만듭니다.
+namespace yr::simd {
+
+    namespace detail {
+        inline __m128i loadi(const void* p) { return _mm_load_si128(static_cast<const __m128i*>(p)); }
+        inline void storei(void* p, __m128i v) { _mm_store_si128(static_cast<__m128i*>(p), v); }
+        /// 32비트 곱의 하위 32비트(부호 무관). 짝수 칸·홀수 칸을 _mm_mul_epu32 로 따로 곱해 모음.
+        inline __m128i mullo32(__m128i a, __m128i b) {
+            const __m128i even = _mm_mul_epu32(a, b);
+            const __m128i odd = _mm_mul_epu32(_mm_srli_epi64(a, 32), _mm_srli_epi64(b, 32));
+            return _mm_unpacklo_epi32(_mm_shuffle_epi32(even, _MM_SHUFFLE(0, 0, 2, 0)), _mm_shuffle_epi32(odd, _MM_SHUFFLE(0, 0, 2, 0)));
+        }
+        /// mask 가 켜진 칸은 a, 꺼진 칸은 b.
+        inline __m128i selecti(__m128i mask, __m128i a, __m128i b) { return _mm_or_si128(_mm_and_si128(mask, a), _mm_andnot_si128(mask, b)); }
+        /// 부호 없는 비교를 부호 있는 비교로: 최상위 비트를 뒤집음.
+        inline __m128i flipSign(__m128i a) { return _mm_xor_si128(a, _mm_set1_epi32(INT32_MIN)); }
+        /// 버림 변환(cvttps)을 포화로: 범위 밖은 cvttps 가 0x80000000 을 주므로 x >= 2^31 칸은 뒤집어 INT_MAX, NaN 칸은 0.
+        inline __m128i saturateInt(__m128i t, __m128 x) {
+            t = _mm_xor_si128(t, _mm_castps_si128(_mm_cmpge_ps(x, _mm_set1_ps(2147483648.0f))));
+            return _mm_and_si128(t, _mm_castps_si128(_mm_cmpord_ps(x, x)));
+        }
+        /// SSE2 에는 roundps 가 없어 버림 변환으로 floor·ceil 을 만듭니다. |x| >= 2^23 이면 이미 정수(또는 무한·NaN)라 그대로.
+        inline __m128 floorPs(__m128 x) {
+            const __m128 small = _mm_cmplt_ps(_mm_andnot_ps(_mm_set1_ps(-0.0f), x), _mm_set1_ps(8388608.0f));
+            __m128 t = _mm_cvtepi32_ps(_mm_cvttps_epi32(x));
+            t = _mm_sub_ps(t, _mm_and_ps(_mm_cmpgt_ps(t, x), _mm_set1_ps(1.0f)));
+            return _mm_or_ps(_mm_and_ps(small, t), _mm_andnot_ps(small, x));
+        }
+        inline __m128 ceilPs(__m128 x) {
+            const __m128 small = _mm_cmplt_ps(_mm_andnot_ps(_mm_set1_ps(-0.0f), x), _mm_set1_ps(8388608.0f));
+            __m128 t = _mm_cvtepi32_ps(_mm_cvttps_epi32(x));
+            t = _mm_add_ps(t, _mm_and_ps(_mm_cmplt_ps(t, x), _mm_set1_ps(1.0f)));
+            return _mm_or_ps(_mm_and_ps(small, t), _mm_andnot_ps(small, x));
+        }
+    }
+
+#define YR_DETAIL_INT4_OPS(T)                                                                                                   \
+    inline void set4(T* out, T a) { detail::storei(out, _mm_set1_epi32(int(a))); }                                             \
+    inline void set4(T* out, T x, T y, T z, T w) { detail::storei(out, _mm_setr_epi32(int(x), int(y), int(z), int(w))); }      \
+    inline void loadu4(T* out, const T* p) { detail::storei(out, _mm_loadu_si128(reinterpret_cast<const __m128i*>(p))); }      \
+    inline void add4(T* out, const T* a, const T* b) { detail::storei(out, _mm_add_epi32(detail::loadi(a), detail::loadi(b))); } \
+    inline void sub4(T* out, const T* a, const T* b) { detail::storei(out, _mm_sub_epi32(detail::loadi(a), detail::loadi(b))); } \
+    inline void mul4(T* out, const T* a, const T* b) { detail::storei(out, detail::mullo32(detail::loadi(a), detail::loadi(b))); } \
+    inline void add4(T* out, const T* a, T s) { detail::storei(out, _mm_add_epi32(detail::loadi(a), _mm_set1_epi32(int(s)))); } \
+    inline void sub4(T* out, const T* a, T s) { detail::storei(out, _mm_sub_epi32(detail::loadi(a), _mm_set1_epi32(int(s)))); } \
+    inline void mul4(T* out, const T* a, T s) { detail::storei(out, detail::mullo32(detail::loadi(a), _mm_set1_epi32(int(s)))); } \
+    inline void neg4(T* out, const T* a) { detail::storei(out, _mm_sub_epi32(_mm_setzero_si128(), detail::loadi(a))); }        \
+    inline void and4(T* out, const T* a, const T* b) { detail::storei(out, _mm_and_si128(detail::loadi(a), detail::loadi(b))); } \
+    inline void or4(T* out, const T* a, const T* b) { detail::storei(out, _mm_or_si128(detail::loadi(a), detail::loadi(b))); }  \
+    inline void xor4(T* out, const T* a, const T* b) { detail::storei(out, _mm_xor_si128(detail::loadi(a), detail::loadi(b))); } \
+    inline void not4(T* out, const T* a) { const __m128i v = detail::loadi(a); detail::storei(out, _mm_xor_si128(v, _mm_cmpeq_epi32(v, v))); } \
+    /** 왼쪽 시프트. n >= 32 면 0(psll 이 그렇게 함). */                                                                       \
+    inline void shl4(T* out, const T* a, uint32_t n) { detail::storei(out, _mm_sll_epi32(detail::loadi(a), _mm_cvtsi32_si128(int(n)))); } \
+    inline bool equal4(const T* a, const T* b) { return _mm_movemask_epi8(_mm_cmpeq_epi32(detail::loadi(a), detail::loadi(b))) == 0xFFFF; } \
+    /** 앞 N칸의 내적(감싸기 — 정수 덧셈은 순서와 무관). */                                                                    \
+    template<int N> inline T dot4(const T* a, const T* b) {                                                                   \
+        static_assert(N >= 2 && N <= 4, "dot4<N>: N 은 2~4");                                                                  \
+        const __m128i p = detail::mullo32(detail::loadi(a), detail::loadi(b));                                                \
+        const __m128i s = _mm_add_epi32(p, _mm_shuffle_epi32(p, _MM_SHUFFLE(2, 3, 0, 1)));   /* [p0+p1, _, p2+p3, _] */       \
+        if constexpr (N == 2) { return T(_mm_cvtsi128_si32(s)); }                                                             \
+        else if constexpr (N == 3) { return T(_mm_cvtsi128_si32(_mm_add_epi32(s, _mm_shuffle_epi32(p, _MM_SHUFFLE(2, 2, 2, 2))))); } \
+        else if constexpr (N == 4) { return T(_mm_cvtsi128_si32(_mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(1, 0, 3, 2))))); } \
+        else { return T(0); }                                                                                                 \
+    }
+
+    YR_DETAIL_INT4_OPS(int32_t)
+    YR_DETAIL_INT4_OPS(uint32_t)
+#undef YR_DETAIL_INT4_OPS
+
+    /// 산술 오른쪽 시프트(부호 채움). n >= 32 면 부호 비트로 채움(psrad 가 그렇게 함).
+    inline void shr4(int32_t* out, const int32_t* a, uint32_t n) { detail::storei(out, _mm_sra_epi32(detail::loadi(a), _mm_cvtsi32_si128(int(n)))); }
+    /// 논리 오른쪽 시프트. n >= 32 면 0.
+    inline void shr4(uint32_t* out, const uint32_t* a, uint32_t n) { detail::storei(out, _mm_srl_epi32(detail::loadi(a), _mm_cvtsi32_si128(int(n)))); }
+    inline void min4(int32_t* out, const int32_t* a, const int32_t* b) {
+        const __m128i va = detail::loadi(a), vb = detail::loadi(b);
+        detail::storei(out, detail::selecti(_mm_cmpgt_epi32(va, vb), vb, va));
+    }
+    inline void max4(int32_t* out, const int32_t* a, const int32_t* b) {
+        const __m128i va = detail::loadi(a), vb = detail::loadi(b);
+        detail::storei(out, detail::selecti(_mm_cmpgt_epi32(vb, va), vb, va));
+    }
+    inline void min4(uint32_t* out, const uint32_t* a, const uint32_t* b) {
+        const __m128i va = detail::loadi(a), vb = detail::loadi(b);
+        detail::storei(out, detail::selecti(_mm_cmpgt_epi32(detail::flipSign(va), detail::flipSign(vb)), vb, va));
+    }
+    inline void max4(uint32_t* out, const uint32_t* a, const uint32_t* b) {
+        const __m128i va = detail::loadi(a), vb = detail::loadi(b);
+        detail::storei(out, detail::selecti(_mm_cmpgt_epi32(detail::flipSign(vb), detail::flipSign(va)), vb, va));
+    }
+    /// INT_MIN 은 그대로(감싸기). (a ^ s) - s, s = a >> 31.
+    inline void abs4(int32_t* out, const int32_t* a) {
+        const __m128i v = detail::loadi(a), s = _mm_srai_epi32(v, 31);
+        detail::storei(out, _mm_sub_epi32(_mm_xor_si128(v, s), s));
+    }
+
+    // ------------------------------------------------------------ 변환
+    /// 0 쪽으로 버림.
+    inline void truncToInt4(int32_t* out, const float* a) { const __m128 x = _mm_load_ps(a); detail::storei(out, detail::saturateInt(_mm_cvttps_epi32(x), x)); }
+    /// 현재 반올림 모드(기본: 가까운 쪽, 반이면 짝수).
+    inline void roundToInt4(int32_t* out, const float* a) { const __m128 x = _mm_load_ps(a); detail::storei(out, detail::saturateInt(_mm_cvtps_epi32(x), x)); }
+    inline void floorToInt4(int32_t* out, const float* a) { const __m128 f = detail::floorPs(_mm_load_ps(a)); detail::storei(out, detail::saturateInt(_mm_cvttps_epi32(f), f)); }
+    inline void ceilToInt4(int32_t* out, const float* a) { const __m128 c = detail::ceilPs(_mm_load_ps(a)); detail::storei(out, detail::saturateInt(_mm_cvttps_epi32(c), c)); }
+    /// 2^31 이상은 2^31 을 빼고 변환한 뒤 최상위 비트를 다시 켬. 2^32 이상은 UINT_MAX, 0 이하·NaN 은 0.
+    inline void truncToUint4(uint32_t* out, const float* a) {
+        const __m128 x = _mm_load_ps(a), two31 = _mm_set1_ps(2147483648.0f);
+        const __m128 hi = _mm_cmpge_ps(x, two31);
+        __m128i r = _mm_cvttps_epi32(_mm_sub_ps(x, _mm_and_ps(hi, two31)));
+        r = _mm_xor_si128(r, _mm_and_si128(_mm_castps_si128(hi), _mm_set1_epi32(INT32_MIN)));
+        r = _mm_or_si128(r, _mm_castps_si128(_mm_cmpge_ps(x, _mm_set1_ps(4294967296.0f))));
+        detail::storei(out, _mm_and_si128(r, _mm_castps_si128(_mm_cmpgt_ps(x, _mm_setzero_ps()))));
+    }
+    inline void toFloat4(float* out, const int32_t* a) { _mm_store_ps(out, _mm_cvtepi32_ps(detail::loadi(a))); }
+    /// 상위·하위 16비트를 따로 변환(둘 다 정확)한 뒤 한 번 더해 한 번만 반올림.
+    inline void toFloat4(float* out, const uint32_t* a) {
+        const __m128i v = detail::loadi(a);
+        const __m128 lo = _mm_cvtepi32_ps(_mm_and_si128(v, _mm_set1_epi32(0xFFFF)));
+        const __m128 hi = _mm_mul_ps(_mm_cvtepi32_ps(_mm_srli_epi32(v, 16)), _mm_set1_ps(65536.0f));
+        _mm_store_ps(out, _mm_add_ps(hi, lo));
+    }
+}
+
 #endif // YR_SIMD_OPS_SSE2_H_

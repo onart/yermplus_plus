@@ -9,6 +9,7 @@
 //   vec3  12바이트(정렬 없음, 배열에 촘촘히 놓임). 성분별 스칼라 계산입니다. SIMD 로 계산하려면 vec4 를 쓰십시오
 //         (12바이트를 연산마다 SIMD 로 올리고 내리면 그 왕복이 지워지지 않아 스칼라보다 느림 — 측정).
 //   vec2  8바이트(정렬 없음). 성분별 스칼라 계산입니다.
+//   ivec2~4·uvec2~4 정수 벡터(int32·uint32). 4칸은 16바이트 정렬 SIMD, 2·3칸은 촘촘한 스칼라. 감싸기 산술, 나눗셈은 칸마다 스칼라.
 //   rmat4 행 우선 저장 4x4(16바이트 정렬, 한 행이 vec4 하나). cmat4 열 우선 저장 4x4(셰이더 기본 배치).
 //         둘은 수학적 의미가 같고 저장만 전치입니다. 계산은 행 우선 기준 핵심 함수 한 벌(detail::mul44 등)을 같이 씁니다.
 //         기본값은 단위행렬, M * v 는 열벡터·v * M 은 행벡터 규약입니다.
@@ -37,6 +38,18 @@ namespace yr {
     struct vec2;
     struct vec3;
     struct vec4;
+    namespace detail {
+        template<class T> struct IntVec2;
+        template<class T> struct IntVec3;
+        template<class T> struct IntVec4;
+    }
+    using ivec2 = detail::IntVec2<int32_t>;
+    using ivec3 = detail::IntVec3<int32_t>;
+    using ivec4 = detail::IntVec4<int32_t>;
+    using uvec2 = detail::IntVec2<uint32_t>;
+    using uvec3 = detail::IntVec3<uint32_t>;
+    using uvec4 = detail::IntVec4<uint32_t>;
+
 
     namespace detail {
         inline constexpr float VEC_EPSILON = std::numeric_limits<float>::epsilon();
@@ -59,6 +72,9 @@ namespace yr {
         explicit vec2(const vec3& v);
         /// 앞 2칸.
         explicit vec2(const vec4& v);
+        /// 정수 → float(가까운 쪽 반올림).
+        explicit vec2(const ivec2& v);
+        explicit vec2(const uvec2& v);
 
         vec2& operator+=(const vec2& v) { x += v.x; y += v.y; return *this; }
         vec2& operator-=(const vec2& v) { x -= v.x; y -= v.y; return *this; }
@@ -120,6 +136,9 @@ namespace yr {
         vec3(const vec2& v, float z) : entry{ v.x, v.y, z } {}
         /// 앞 3칸.
         explicit vec3(const vec4& v);
+        /// 정수 → float(가까운 쪽 반올림).
+        explicit vec3(const ivec3& v);
+        explicit vec3(const uvec3& v);
 
         vec3& operator+=(const vec3& v) { x += v.x; y += v.y; z += v.z; return *this; }
         vec3& operator-=(const vec3& v) { x -= v.x; y -= v.y; z -= v.z; return *this; }
@@ -179,6 +198,9 @@ namespace yr {
         explicit vec4(const float* p) { simd::loadu4(entry, p); }
         vec4(const vec3& v, float w) { simd::set4(entry, v.x, v.y, v.z, w); }
         vec4(const vec2& v, float z, float w) { simd::set4(entry, v.x, v.y, z, w); }
+        /// 정수 → float(가까운 쪽 반올림).
+        explicit vec4(const ivec4& v);
+        explicit vec4(const uvec4& v);
 
         vec4& operator+=(const vec4& v) { simd::add4(entry, entry, v.entry); return *this; }
         vec4& operator-=(const vec4& v) { simd::sub4(entry, entry, v.entry); return *this; }
@@ -266,6 +288,261 @@ namespace yr {
     inline vec4 vec2::swizzle() const { return vec4(*this, 0.0f, 0.0f).swizzle<P0, P1, P2, P3>(); }
     template<Swizzle P0, Swizzle P1, Swizzle P2, Swizzle P3>
     inline vec4 vec3::swizzle() const { return vec4(*this, 0.0f).swizzle<P0, P1, P2, P3>(); }
+
+    // ================================================================ 정수 벡터 ivec·uvec
+    // ivec(int32_t)·uvec(uint32_t). 4칸은 16바이트 정렬 + 4칸 SIMD 연산, 2·3칸은 촘촘한 성분별 스칼라(vec2·vec3 와 같은 결정).
+    // 덧셈·뺄셈·곱·부호 바꾸기는 2의 보수 감싸기(부호 있는 쪽도 UB 없이). 나눗셈·나머지는 칸마다 스칼라(SIMD 명령 없음):
+    // 0 으로 나누면 디버그에서는 YR_DEBUG_ALERT 후 0, 릴리스는 검사 없이 하드웨어 그대로(x86 은 죽음). INT_MIN / -1 은 INT_MIN·나머지 0.
+    // 시프트: n >= 32 면 왼쪽·논리 오른쪽은 0, 산술 오른쪽(ivec)은 부호로 채움. 오른쪽 시프트는 ivec 산술, uvec 논리.
+    // float 벡터와는 이름 있는 변환 함수로만 오갑니다(truncToInt·roundToInt·floorToInt·ceilToInt·truncToUint, explicit vecN(ivecN)).
+    namespace detail {
+        template<class T> inline T wrapAdd(T a, T b) { return T(uint32_t(a) + uint32_t(b)); }
+        template<class T> inline T wrapSub(T a, T b) { return T(uint32_t(a) - uint32_t(b)); }
+        template<class T> inline T wrapMul(T a, T b) { return T(uint32_t(a) * uint32_t(b)); }
+        inline int32_t shiftRight(int32_t a, uint32_t n) { return a >> (n >= 32 ? 31 : n); }
+        inline uint32_t shiftRight(uint32_t a, uint32_t n) { return n >= 32 ? 0u : a >> n; }
+        template<class T> inline T shiftLeft(T a, uint32_t n) { return n >= 32 ? T(0) : T(uint32_t(a) << n); }
+        int32_t divInt(int32_t a, int32_t b);
+        uint32_t divInt(uint32_t a, uint32_t b);
+        int32_t modInt(int32_t a, int32_t b);
+        uint32_t modInt(uint32_t a, uint32_t b);
+        void div4(int32_t* out, const int32_t* a, const int32_t* b);
+        void div4(uint32_t* out, const uint32_t* a, const uint32_t* b);
+        void div4(int32_t* out, const int32_t* a, int32_t s);
+        void div4(uint32_t* out, const uint32_t* a, uint32_t s);
+        void mod4(int32_t* out, const int32_t* a, const int32_t* b);
+        void mod4(uint32_t* out, const uint32_t* a, const uint32_t* b);
+        void mod4(int32_t* out, const int32_t* a, int32_t s);
+        void mod4(uint32_t* out, const uint32_t* a, uint32_t s);
+
+        // ---------------------------------------------------------------- 2칸
+        template<class T>
+        struct IntVec2 {
+            union {
+                T entry[2];
+                struct { T x, y; };
+            };
+
+            IntVec2() : entry{} {}
+            explicit IntVec2(T a) : entry{ a, a } {}
+            IntVec2(T vx, T vy) : entry{ vx, vy } {}
+            explicit IntVec2(const T* p) : entry{ p[0], p[1] } {}
+
+            IntVec2 operator+(const IntVec2& v) const { return { wrapAdd(x, v.x), wrapAdd(y, v.y) }; }
+            IntVec2 operator-(const IntVec2& v) const { return { wrapSub(x, v.x), wrapSub(y, v.y) }; }
+            IntVec2 operator*(const IntVec2& v) const { return { wrapMul(x, v.x), wrapMul(y, v.y) }; }
+            IntVec2 operator/(const IntVec2& v) const { return { divInt(x, v.x), divInt(y, v.y) }; }
+            IntVec2 operator%(const IntVec2& v) const { return { modInt(x, v.x), modInt(y, v.y) }; }
+            IntVec2 operator+(T a) const { return { wrapAdd(x, a), wrapAdd(y, a) }; }
+            IntVec2 operator-(T a) const { return { wrapSub(x, a), wrapSub(y, a) }; }
+            IntVec2 operator*(T a) const { return { wrapMul(x, a), wrapMul(y, a) }; }
+            IntVec2 operator/(T a) const { return { divInt(x, a), divInt(y, a) }; }
+            IntVec2 operator%(T a) const { return { modInt(x, a), modInt(y, a) }; }
+            IntVec2 operator&(const IntVec2& v) const { return { T(x & v.x), T(y & v.y) }; }
+            IntVec2 operator|(const IntVec2& v) const { return { T(x | v.x), T(y | v.y) }; }
+            IntVec2 operator^(const IntVec2& v) const { return { T(x ^ v.x), T(y ^ v.y) }; }
+            IntVec2 operator<<(uint32_t n) const { return { shiftLeft(x, n), shiftLeft(y, n) }; }
+            IntVec2 operator>>(uint32_t n) const { return { shiftRight(x, n), shiftRight(y, n) }; }
+            IntVec2 operator-() const { return { wrapSub(T(0), x), wrapSub(T(0), y) }; }
+            IntVec2 operator~() const { return { T(~x), T(~y) }; }
+            friend IntVec2 operator+(T a, const IntVec2& v) { return v + a; }
+            friend IntVec2 operator*(T a, const IntVec2& v) { return v * a; }
+            friend IntVec2 operator-(T a, const IntVec2& v) { return { wrapSub(a, v.x), wrapSub(a, v.y) }; }
+            IntVec2& operator+=(const IntVec2& v) { return *this = *this + v; }
+            IntVec2& operator-=(const IntVec2& v) { return *this = *this - v; }
+            IntVec2& operator*=(const IntVec2& v) { return *this = *this * v; }
+            IntVec2& operator/=(const IntVec2& v) { return *this = *this / v; }
+            IntVec2& operator%=(const IntVec2& v) { return *this = *this % v; }
+            IntVec2& operator+=(T a) { return *this = *this + a; }
+            IntVec2& operator-=(T a) { return *this = *this - a; }
+            IntVec2& operator*=(T a) { return *this = *this * a; }
+            IntVec2& operator/=(T a) { return *this = *this / a; }
+            IntVec2& operator%=(T a) { return *this = *this % a; }
+            IntVec2& operator&=(const IntVec2& v) { return *this = *this & v; }
+            IntVec2& operator|=(const IntVec2& v) { return *this = *this | v; }
+            IntVec2& operator^=(const IntVec2& v) { return *this = *this ^ v; }
+            IntVec2& operator<<=(uint32_t n) { return *this = *this << n; }
+            IntVec2& operator>>=(uint32_t n) { return *this = *this >> n; }
+
+            bool operator==(const IntVec2& v) const { return x == v.x && y == v.y; }
+            bool operator!=(const IntVec2& v) const { return !operator==(v); }
+            T& operator[](size_t i) { return entry[i]; }
+            const T& operator[](size_t i) const { return entry[i]; }
+            /// 내적(감싸기).
+            T dot(const IntVec2& v) const { return wrapAdd(wrapMul(x, v.x), wrapMul(y, v.y)); }
+            T length2() const { return dot(*this); }
+
+            /// [x y].
+            void _repr(std::ostream& os) const;
+        };
+
+        // ---------------------------------------------------------------- 3칸
+        template<class T>
+        struct IntVec3 {
+            union {
+                T entry[3];
+                struct { T x, y, z; };
+            };
+
+            IntVec3() : entry{} {}
+            explicit IntVec3(T a) : entry{ a, a, a } {}
+            IntVec3(T vx, T vy, T vz) : entry{ vx, vy, vz } {}
+            explicit IntVec3(const T* p) : entry{ p[0], p[1], p[2] } {}
+            IntVec3(const IntVec2<T>& v, T vz) : entry{ v.x, v.y, vz } {}
+
+            IntVec3 operator+(const IntVec3& v) const { return { wrapAdd(x, v.x), wrapAdd(y, v.y), wrapAdd(z, v.z) }; }
+            IntVec3 operator-(const IntVec3& v) const { return { wrapSub(x, v.x), wrapSub(y, v.y), wrapSub(z, v.z) }; }
+            IntVec3 operator*(const IntVec3& v) const { return { wrapMul(x, v.x), wrapMul(y, v.y), wrapMul(z, v.z) }; }
+            IntVec3 operator/(const IntVec3& v) const { return { divInt(x, v.x), divInt(y, v.y), divInt(z, v.z) }; }
+            IntVec3 operator%(const IntVec3& v) const { return { modInt(x, v.x), modInt(y, v.y), modInt(z, v.z) }; }
+            IntVec3 operator+(T a) const { return { wrapAdd(x, a), wrapAdd(y, a), wrapAdd(z, a) }; }
+            IntVec3 operator-(T a) const { return { wrapSub(x, a), wrapSub(y, a), wrapSub(z, a) }; }
+            IntVec3 operator*(T a) const { return { wrapMul(x, a), wrapMul(y, a), wrapMul(z, a) }; }
+            IntVec3 operator/(T a) const { return { divInt(x, a), divInt(y, a), divInt(z, a) }; }
+            IntVec3 operator%(T a) const { return { modInt(x, a), modInt(y, a), modInt(z, a) }; }
+            IntVec3 operator&(const IntVec3& v) const { return { T(x & v.x), T(y & v.y), T(z & v.z) }; }
+            IntVec3 operator|(const IntVec3& v) const { return { T(x | v.x), T(y | v.y), T(z | v.z) }; }
+            IntVec3 operator^(const IntVec3& v) const { return { T(x ^ v.x), T(y ^ v.y), T(z ^ v.z) }; }
+            IntVec3 operator<<(uint32_t n) const { return { shiftLeft(x, n), shiftLeft(y, n), shiftLeft(z, n) }; }
+            IntVec3 operator>>(uint32_t n) const { return { shiftRight(x, n), shiftRight(y, n), shiftRight(z, n) }; }
+            IntVec3 operator-() const { return { wrapSub(T(0), x), wrapSub(T(0), y), wrapSub(T(0), z) }; }
+            IntVec3 operator~() const { return { T(~x), T(~y), T(~z) }; }
+            friend IntVec3 operator+(T a, const IntVec3& v) { return v + a; }
+            friend IntVec3 operator*(T a, const IntVec3& v) { return v * a; }
+            friend IntVec3 operator-(T a, const IntVec3& v) { return { wrapSub(a, v.x), wrapSub(a, v.y), wrapSub(a, v.z) }; }
+            IntVec3& operator+=(const IntVec3& v) { return *this = *this + v; }
+            IntVec3& operator-=(const IntVec3& v) { return *this = *this - v; }
+            IntVec3& operator*=(const IntVec3& v) { return *this = *this * v; }
+            IntVec3& operator/=(const IntVec3& v) { return *this = *this / v; }
+            IntVec3& operator%=(const IntVec3& v) { return *this = *this % v; }
+            IntVec3& operator+=(T a) { return *this = *this + a; }
+            IntVec3& operator-=(T a) { return *this = *this - a; }
+            IntVec3& operator*=(T a) { return *this = *this * a; }
+            IntVec3& operator/=(T a) { return *this = *this / a; }
+            IntVec3& operator%=(T a) { return *this = *this % a; }
+            IntVec3& operator&=(const IntVec3& v) { return *this = *this & v; }
+            IntVec3& operator|=(const IntVec3& v) { return *this = *this | v; }
+            IntVec3& operator^=(const IntVec3& v) { return *this = *this ^ v; }
+            IntVec3& operator<<=(uint32_t n) { return *this = *this << n; }
+            IntVec3& operator>>=(uint32_t n) { return *this = *this >> n; }
+
+            bool operator==(const IntVec3& v) const { return x == v.x && y == v.y && z == v.z; }
+            bool operator!=(const IntVec3& v) const { return !operator==(v); }
+            T& operator[](size_t i) { return entry[i]; }
+            const T& operator[](size_t i) const { return entry[i]; }
+            /// 내적(감싸기).
+            T dot(const IntVec3& v) const { return wrapAdd(wrapAdd(wrapMul(x, v.x), wrapMul(y, v.y)), wrapMul(z, v.z)); }
+            T length2() const { return dot(*this); }
+
+            /// [x y z].
+            void _repr(std::ostream& os) const;
+        };
+
+        // ---------------------------------------------------------------- 4칸(SIMD)
+        template<class T>
+        struct alignas(16) IntVec4 {
+            union {
+                T entry[4];
+                struct { T x, y, z, w; };
+            };
+
+            IntVec4() : entry{} {}
+            explicit IntVec4(T a) { simd::set4(entry, a); }
+            IntVec4(T vx, T vy, T vz, T vw) { simd::set4(entry, vx, vy, vz, vw); }
+            /// 앞 4칸을 읽습니다(정렬 무관).
+            explicit IntVec4(const T* p) { simd::loadu4(entry, p); }
+            IntVec4(const IntVec3<T>& v, T vw) { simd::set4(entry, v.x, v.y, v.z, vw); }
+            IntVec4(const IntVec2<T>& v, T vz, T vw) { simd::set4(entry, v.x, v.y, vz, vw); }
+
+            IntVec4 operator+(const IntVec4& v) const { IntVec4 r; simd::add4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator-(const IntVec4& v) const { IntVec4 r; simd::sub4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator*(const IntVec4& v) const { IntVec4 r; simd::mul4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator/(const IntVec4& v) const { IntVec4 r; div4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator%(const IntVec4& v) const { IntVec4 r; mod4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator+(T a) const { IntVec4 r; simd::add4(r.entry, entry, a); return r; }
+            IntVec4 operator-(T a) const { IntVec4 r; simd::sub4(r.entry, entry, a); return r; }
+            IntVec4 operator*(T a) const { IntVec4 r; simd::mul4(r.entry, entry, a); return r; }
+            IntVec4 operator/(T a) const { IntVec4 r; div4(r.entry, entry, a); return r; }
+            IntVec4 operator%(T a) const { IntVec4 r; mod4(r.entry, entry, a); return r; }
+            IntVec4 operator&(const IntVec4& v) const { IntVec4 r; simd::and4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator|(const IntVec4& v) const { IntVec4 r; simd::or4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator^(const IntVec4& v) const { IntVec4 r; simd::xor4(r.entry, entry, v.entry); return r; }
+            IntVec4 operator<<(uint32_t n) const { IntVec4 r; simd::shl4(r.entry, entry, n); return r; }
+            IntVec4 operator>>(uint32_t n) const { IntVec4 r; simd::shr4(r.entry, entry, n); return r; }
+            IntVec4 operator-() const { IntVec4 r; simd::neg4(r.entry, entry); return r; }
+            IntVec4 operator~() const { IntVec4 r; simd::not4(r.entry, entry); return r; }
+            friend IntVec4 operator+(T a, const IntVec4& v) { return v + a; }
+            friend IntVec4 operator*(T a, const IntVec4& v) { return v * a; }
+            friend IntVec4 operator-(T a, const IntVec4& v) { return IntVec4(a) - v; }
+            IntVec4& operator+=(const IntVec4& v) { simd::add4(entry, entry, v.entry); return *this; }
+            IntVec4& operator-=(const IntVec4& v) { simd::sub4(entry, entry, v.entry); return *this; }
+            IntVec4& operator*=(const IntVec4& v) { simd::mul4(entry, entry, v.entry); return *this; }
+            IntVec4& operator/=(const IntVec4& v) { div4(entry, entry, v.entry); return *this; }
+            IntVec4& operator%=(const IntVec4& v) { mod4(entry, entry, v.entry); return *this; }
+            IntVec4& operator+=(T a) { simd::add4(entry, entry, a); return *this; }
+            IntVec4& operator-=(T a) { simd::sub4(entry, entry, a); return *this; }
+            IntVec4& operator*=(T a) { simd::mul4(entry, entry, a); return *this; }
+            IntVec4& operator/=(T a) { div4(entry, entry, a); return *this; }
+            IntVec4& operator%=(T a) { mod4(entry, entry, a); return *this; }
+            IntVec4& operator&=(const IntVec4& v) { simd::and4(entry, entry, v.entry); return *this; }
+            IntVec4& operator|=(const IntVec4& v) { simd::or4(entry, entry, v.entry); return *this; }
+            IntVec4& operator^=(const IntVec4& v) { simd::xor4(entry, entry, v.entry); return *this; }
+            IntVec4& operator<<=(uint32_t n) { simd::shl4(entry, entry, n); return *this; }
+            IntVec4& operator>>=(uint32_t n) { simd::shr4(entry, entry, n); return *this; }
+
+            bool operator==(const IntVec4& v) const { return simd::equal4(entry, v.entry); }
+            bool operator!=(const IntVec4& v) const { return !operator==(v); }
+            T& operator[](size_t i) { return entry[i]; }
+            const T& operator[](size_t i) const { return entry[i]; }
+            /// 내적(감싸기).
+            T dot(const IntVec4& v) const { return simd::dot4<4>(entry, v.entry); }
+            T length2() const { return dot(*this); }
+
+            /// [x y z w].
+            void _repr(std::ostream& os) const;
+        };
+    }
+
+    static_assert(sizeof(ivec2) == 8 && sizeof(ivec3) == 12 && sizeof(uvec2) == 8 && sizeof(uvec3) == 12, "ivec2·3·uvec2·3 는 촘촘");
+    static_assert(sizeof(ivec4) == 16 && alignof(ivec4) == 16 && sizeof(uvec4) == 16 && alignof(uvec4) == 16, "ivec4·uvec4 는 16바이트 정렬");
+
+    // ---------------------------------------------------------------- 자유 함수
+    template<class T> detail::IntVec2<T> min(const detail::IntVec2<T>& a, const detail::IntVec2<T>& b) { return { b.x < a.x ? b.x : a.x, b.y < a.y ? b.y : a.y }; }
+    template<class T> detail::IntVec2<T> max(const detail::IntVec2<T>& a, const detail::IntVec2<T>& b) { return { a.x < b.x ? b.x : a.x, a.y < b.y ? b.y : a.y }; }
+    template<class T> detail::IntVec3<T> min(const detail::IntVec3<T>& a, const detail::IntVec3<T>& b) { return { b.x < a.x ? b.x : a.x, b.y < a.y ? b.y : a.y, b.z < a.z ? b.z : a.z }; }
+    template<class T> detail::IntVec3<T> max(const detail::IntVec3<T>& a, const detail::IntVec3<T>& b) { return { a.x < b.x ? b.x : a.x, a.y < b.y ? b.y : a.y, a.z < b.z ? b.z : a.z }; }
+    template<class T> detail::IntVec4<T> min(const detail::IntVec4<T>& a, const detail::IntVec4<T>& b) { detail::IntVec4<T> r; simd::min4(r.entry, a.entry, b.entry); return r; }
+    template<class T> detail::IntVec4<T> max(const detail::IntVec4<T>& a, const detail::IntVec4<T>& b) { detail::IntVec4<T> r; simd::max4(r.entry, a.entry, b.entry); return r; }
+    /// INT_MIN 은 그대로(감싸기).
+    inline ivec2 abs(const ivec2& v) { return { v.x < 0 ? detail::wrapSub(0, v.x) : v.x, v.y < 0 ? detail::wrapSub(0, v.y) : v.y }; }
+    inline ivec3 abs(const ivec3& v) { return { v.x < 0 ? detail::wrapSub(0, v.x) : v.x, v.y < 0 ? detail::wrapSub(0, v.y) : v.y, v.z < 0 ? detail::wrapSub(0, v.z) : v.z }; }
+    inline ivec4 abs(const ivec4& v) { ivec4 r; simd::abs4(r.entry, v.entry); return r; }
+
+    // float → 정수(포화: int 는 INT_MIN~INT_MAX, uint 는 0~UINT_MAX, NaN 은 0). 2·3칸은 4칸 판으로 계산.
+    inline ivec4 truncToInt(const vec4& v) { ivec4 r; simd::truncToInt4(r.entry, v.entry); return r; }
+    /// 가까운 쪽, 반이면 짝수(기본 반올림 모드 기준).
+    inline ivec4 roundToInt(const vec4& v) { ivec4 r; simd::roundToInt4(r.entry, v.entry); return r; }
+    inline ivec4 floorToInt(const vec4& v) { ivec4 r; simd::floorToInt4(r.entry, v.entry); return r; }
+    inline ivec4 ceilToInt(const vec4& v) { ivec4 r; simd::ceilToInt4(r.entry, v.entry); return r; }
+    inline uvec4 truncToUint(const vec4& v) { uvec4 r; simd::truncToUint4(r.entry, v.entry); return r; }
+    inline ivec3 truncToInt(const vec3& v) { const ivec4 r = truncToInt(vec4(v, 0.0f)); return { r.x, r.y, r.z }; }
+    inline ivec3 roundToInt(const vec3& v) { const ivec4 r = roundToInt(vec4(v, 0.0f)); return { r.x, r.y, r.z }; }
+    inline ivec3 floorToInt(const vec3& v) { const ivec4 r = floorToInt(vec4(v, 0.0f)); return { r.x, r.y, r.z }; }
+    inline ivec3 ceilToInt(const vec3& v) { const ivec4 r = ceilToInt(vec4(v, 0.0f)); return { r.x, r.y, r.z }; }
+    inline uvec3 truncToUint(const vec3& v) { const uvec4 r = truncToUint(vec4(v, 0.0f)); return { r.x, r.y, r.z }; }
+    inline ivec2 truncToInt(const vec2& v) { const ivec4 r = truncToInt(vec4(v, 0.0f, 0.0f)); return { r.x, r.y }; }
+    inline ivec2 roundToInt(const vec2& v) { const ivec4 r = roundToInt(vec4(v, 0.0f, 0.0f)); return { r.x, r.y }; }
+    inline ivec2 floorToInt(const vec2& v) { const ivec4 r = floorToInt(vec4(v, 0.0f, 0.0f)); return { r.x, r.y }; }
+    inline ivec2 ceilToInt(const vec2& v) { const ivec4 r = ceilToInt(vec4(v, 0.0f, 0.0f)); return { r.x, r.y }; }
+    inline uvec2 truncToUint(const vec2& v) { const uvec4 r = truncToUint(vec4(v, 0.0f, 0.0f)); return { r.x, r.y }; }
+
+    // 정수 → float(가까운 쪽 반올림 — 2^24 를 넘으면 정확하지 않을 수 있음).
+    inline vec4::vec4(const ivec4& v) { simd::toFloat4(entry, v.entry); }
+    inline vec4::vec4(const uvec4& v) { simd::toFloat4(entry, v.entry); }
+    inline vec3::vec3(const ivec3& v) : entry{ float(v.x), float(v.y), float(v.z) } {}
+    inline vec3::vec3(const uvec3& v) : entry{ float(v.x), float(v.y), float(v.z) } {}
+    inline vec2::vec2(const ivec2& v) : entry{ float(v.x), float(v.y) } {}
+    inline vec2::vec2(const uvec2& v) : entry{ float(v.x), float(v.y) } {}
 
     // ================================================================ 4x4 행렬 핵심
     // float[16](16바이트 정렬)을 받는 함수. 저장을 행 우선으로 보고 계산합니다(m[r*4+c] = r행 c열).

@@ -4,6 +4,7 @@
 // yr_simd_ops.h 의 intrinsic 없는 판. 직접 포함하지 말고 yr_simd_ops.h 를 포함하십시오.
 
 #include <cmath>
+#include <cstdint>
 
 namespace yr::simd {
 
@@ -95,6 +96,81 @@ namespace yr::simd {
         for (int i = 0; i < N; ++i) { if (!(std::fabs(a[i] - b[i]) <= eps)) { return false; } }
         return true;
     }
+}
+
+// ================================================================ 정수 4칸(int32_t·uint32_t)
+// 덧셈·뺄셈·곱·부호 바꾸기는 2의 보수 감싸기(부호 있는 쪽도 unsigned 로 계산해 UB 를 피함). 나눗셈은 yr_math.cpp(detail::div4·mod4).
+// float → 정수 변환은 포화: int 는 범위 밖이면 INT_MAX·INT_MIN, uint 는 음수면 0·너무 크면 UINT_MAX, NaN 은 0.
+namespace yr::simd {
+
+    namespace detail {
+        template<class T> inline T wrapAdd(T a, T b) { return T(uint32_t(a) + uint32_t(b)); }
+        template<class T> inline T wrapSub(T a, T b) { return T(uint32_t(a) - uint32_t(b)); }
+        template<class T> inline T wrapMul(T a, T b) { return T(uint32_t(a) * uint32_t(b)); }
+        /// 이미 정수값(또는 버릴 값)인 x 를 포화 변환.
+        inline int32_t saturateToInt(float x) {
+            if (!(x == x)) { return 0; }
+            if (x >= 2147483648.0f) { return INT32_MAX; }
+            if (x < -2147483648.0f) { return INT32_MIN; }
+            return static_cast<int32_t>(x);
+        }
+        inline uint32_t saturateToUint(float x) {
+            if (!(x > 0.0f)) { return 0; }   // 음수·0·NaN
+            if (x >= 4294967296.0f) { return UINT32_MAX; }
+            return static_cast<uint32_t>(x);
+        }
+    }
+
+#define YR_DETAIL_INT4_OPS(T)                                                                                                   \
+    inline void set4(T* out, T a) { out[0] = a; out[1] = a; out[2] = a; out[3] = a; }                                         \
+    inline void set4(T* out, T x, T y, T z, T w) { out[0] = x; out[1] = y; out[2] = z; out[3] = w; }                          \
+    inline void loadu4(T* out, const T* p) { out[0] = p[0]; out[1] = p[1]; out[2] = p[2]; out[3] = p[3]; }                   \
+    inline void add4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapAdd(a[i], b[i]); } } \
+    inline void sub4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapSub(a[i], b[i]); } } \
+    inline void mul4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapMul(a[i], b[i]); } } \
+    inline void add4(T* out, const T* a, T s) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapAdd(a[i], s); } }          \
+    inline void sub4(T* out, const T* a, T s) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapSub(a[i], s); } }          \
+    inline void mul4(T* out, const T* a, T s) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapMul(a[i], s); } }          \
+    inline void neg4(T* out, const T* a) { for (int i = 0; i < 4; ++i) { out[i] = detail::wrapSub(T(0), a[i]); } }            \
+    inline void and4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = a[i] & b[i]; } }                \
+    inline void or4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = a[i] | b[i]; } }                 \
+    inline void xor4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = a[i] ^ b[i]; } }                \
+    inline void not4(T* out, const T* a) { for (int i = 0; i < 4; ++i) { out[i] = ~a[i]; } }                                 \
+    /** 왼쪽 시프트. n >= 32 면 0. */                                                                                          \
+    inline void shl4(T* out, const T* a, uint32_t n) { for (int i = 0; i < 4; ++i) { out[i] = n >= 32 ? T(0) : T(uint32_t(a[i]) << n); } } \
+    inline void min4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = b[i] < a[i] ? b[i] : a[i]; } }  \
+    inline void max4(T* out, const T* a, const T* b) { for (int i = 0; i < 4; ++i) { out[i] = a[i] < b[i] ? b[i] : a[i]; } }  \
+    /** 네 칸이 모두 같으면 참. */                                                                                             \
+    inline bool equal4(const T* a, const T* b) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3]; }       \
+    /** 앞 N칸의 내적(감싸기). */                                                                                              \
+    template<int N> inline T dot4(const T* a, const T* b) {                                                                   \
+        static_assert(N >= 2 && N <= 4, "dot4<N>: N 은 2~4");                                                                  \
+        T s = detail::wrapMul(a[0], b[0]);                                                                                    \
+        for (int i = 1; i < N; ++i) { s = detail::wrapAdd(s, detail::wrapMul(a[i], b[i])); }                                  \
+        return s;                                                                                                             \
+    }
+
+    YR_DETAIL_INT4_OPS(int32_t)
+    YR_DETAIL_INT4_OPS(uint32_t)
+#undef YR_DETAIL_INT4_OPS
+
+    /// 산술 오른쪽 시프트(부호 채움). n >= 32 면 부호 비트로 채움.
+    inline void shr4(int32_t* out, const int32_t* a, uint32_t n) { for (int i = 0; i < 4; ++i) { out[i] = a[i] >> (n >= 32 ? 31 : n); } }
+    /// 논리 오른쪽 시프트. n >= 32 면 0.
+    inline void shr4(uint32_t* out, const uint32_t* a, uint32_t n) { for (int i = 0; i < 4; ++i) { out[i] = n >= 32 ? 0u : a[i] >> n; } }
+    /// INT_MIN 은 그대로(감싸기).
+    inline void abs4(int32_t* out, const int32_t* a) { for (int i = 0; i < 4; ++i) { out[i] = a[i] < 0 ? detail::wrapSub(0, a[i]) : a[i]; } }
+
+    // ------------------------------------------------------------ 변환
+    /// 0 쪽으로 버림.
+    inline void truncToInt4(int32_t* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = detail::saturateToInt(a[i]); } }
+    /// 현재 반올림 모드(기본: 가까운 쪽, 반이면 짝수).
+    inline void roundToInt4(int32_t* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = detail::saturateToInt(std::nearbyint(a[i])); } }
+    inline void floorToInt4(int32_t* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = detail::saturateToInt(std::floor(a[i])); } }
+    inline void ceilToInt4(int32_t* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = detail::saturateToInt(std::ceil(a[i])); } }
+    inline void truncToUint4(uint32_t* out, const float* a) { for (int i = 0; i < 4; ++i) { out[i] = detail::saturateToUint(a[i]); } }
+    inline void toFloat4(float* out, const int32_t* a) { for (int i = 0; i < 4; ++i) { out[i] = float(a[i]); } }
+    inline void toFloat4(float* out, const uint32_t* a) { for (int i = 0; i < 4; ++i) { out[i] = float(a[i]); } }
 }
 
 #endif // YR_SIMD_OPS_SCALAR_H_
