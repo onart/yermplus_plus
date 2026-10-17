@@ -5,11 +5,12 @@
 //
 //   커버리지  Affine 비트(TRANSLATE·ROTATE·SCALE·UNIFORM_SCALE)의 조합 11종이 아핀 자유도의 닫힌 분해이고,
 //             조합마다 저장하는 멤버가 다릅니다. 없는 성분은 항등(위치 0·회전 없음·스케일 1)으로 읽힙니다.
-//   차원      Transform<D, C> 의 D(3, 2D 는 나중). 2D 와 3D 는 한 트리에 섞지 않습니다(부모·자식은 같은 D 만 받음).
+//   차원      Transform<D, C> 의 D(2 또는 3). 2D 와 3D 는 한 트리에 섞지 않습니다(부모·자식은 같은 D 만 받음).
+//             2D 회전은 단위 복소수(complex)이고 x 축을 y 축 쪽으로 돌리는 쪽이 양수입니다(화면에서 반시계인지는 투영의 y 방향이 정함).
 //   부모      부모의 커버리지는 자식의 것에 들어 있어야 합니다(isFeasibleParent). 균일 스케일 부모 밑의 비균일 스케일 자식은 됩니다.
 //   전단      회전 + 비균일 스케일 조합(ROTATE_SCALE·AFFINE)만 계층으로 겹치면 전단이 생깁니다. 이 둘은
-//             - 전역을 행렬(cmat4)로 듭니다. 합성이 행렬 곱으로 닫혀 있어서입니다. 전역 회전·스케일은 없습니다.
-//             - 지역을 T·R·H·S(위치·회전·전단·스케일, decompose·TRHS 의 꼴)로 듭니다. 그래서 재부모화의 전역 보존이 정확합니다.
+//             - 전역을 행렬(3D cmat4, 2D cmat3)로 듭니다. 합성이 행렬 곱으로 닫혀 있어서입니다. 전역 회전·스케일은 없습니다.
+//             - 지역을 T·R·H·S(위치·회전·전단·스케일, decompose·TRHS·decompose2D·TRHS2D 의 꼴)로 듭니다. 그래서 재부모화의 전역 보존이 정확합니다.
 //   갱신      pull. 지역을 바꾸면 dirty 가 아래로 퍼지고(이미 dirty 면 멈춤), 전역을 물을 때 계산합니다.
 //             읽기만 해도 전역 캐시를 쓰므로 캐시는 mutable 입니다. **tick 스레드 전용**입니다.
 //   실패      재부모화·전역 setter 는 bool 을 돌려줍니다. 역산이 정의되지 않으면(스케일 0 등) false 이고 아무것도 바꾸지 않습니다.
@@ -67,8 +68,14 @@ namespace yr {
     template<int D, Affine C> class Transform;
 
     namespace detail {
-        /// 차원마다 다른 타입 묶음. 2D(vec2·complex·float 전단·cmat3)는 2D 착수 때 둡니다.
+        /// 차원마다 다른 타입 묶음.
         template<int D> struct TransformSpace;
+        template<> struct TransformSpace<2> {
+            using Vec = vec2;
+            using Rot = complex;
+            using Shear = float;  // xy 하나. TRHS2D·decompose2D 의 꼴
+            using Mat = cmat3;
+        };
         template<> struct TransformSpace<3> {
             using Vec = vec3;
             using Rot = quat;
@@ -125,7 +132,7 @@ namespace yr {
             mutable typename S::Mat globalMatrix;
             typename S::Rot localRotation;
             typename S::Vec localScale{ 1.0f };
-            typename S::Shear localShear;
+            typename S::Shear localShear{};
         };
         template<int D> struct TransformMembers<D, Affine::ROTATE_UNIFORM_SCALE> {
             using S = TransformSpace<D>;
@@ -140,7 +147,7 @@ namespace yr {
             typename S::Rot localRotation;
             typename S::Vec localPosition;
             typename S::Vec localScale{ 1.0f };
-            typename S::Shear localShear;
+            typename S::Shear localShear{};
         };
         template<int D> struct TransformMembers<D, Affine::UNIFORM_SCALE_AFFINE> {
             using S = TransformSpace<D>;
@@ -197,13 +204,13 @@ namespace yr {
         };
     }
 
-    /// 계층 변환. D 는 차원(지금은 3), C 는 커버리지(머리말).
+    /// 계층 변환. D 는 차원(2 또는 3), C 는 커버리지(머리말).
     ///
     /// 읽기는 모든 커버리지에 있고 없는 성분은 항등입니다. 단 전단 조합의 전역 회전·스케일은 의미가 없어 막혀 있습니다.
     /// 쓰기는 그 성분이 있는 커버리지에만 있습니다(없으면 그 자리에서 static_assert).
     template<int D, Affine C>
     class Transform final : public detail::TransformNode {
-        static_assert(D == 3, "지금은 3D 만 있습니다");
+        static_assert(D == 2 || D == 3, "차원은 2 또는 3 입니다");
         static_assert(isValidAffine(C), "Affine 의 11개 조합 중 하나여야 합니다");
         template<int, Affine> friend class Transform;
         using Space = detail::TransformSpace<D>;
@@ -321,7 +328,7 @@ namespace yr {
             if constexpr (HAS_VECTOR_SCALE) { m.localScale = Vec(s); markDirty(); }
             else if constexpr (HAS_UNIFORM_SCALE) { m.localScale = s; markDirty(); }
         }
-        /// 전단 (xy, xz, yz). 재부모화가 만든 전단을 0 으로 되돌리는 데도 씁니다.
+        /// 전단 (3D 는 (xy, xz, yz), 2D 는 xy 하나). 재부모화가 만든 전단을 0 으로 되돌리는 데도 씁니다.
         template<class Gate = void>
         void setLocalShear(const Shear& h) {
             static_assert(detail::gate<Gate>(IS_SHEARING), "전단 조합(ROTATE_SCALE·AFFINE)에만 전단이 있습니다");
@@ -405,7 +412,10 @@ namespace yr {
         /// 전역 점을 부모 공간으로. 부모가 없으면 그대로. 부모 전역이 역이 없으면 false.
         bool parentPointToLocal(const Vec& g, Vec* out) const;
 
-        static bool hasZero(const Vec& v) { return v.x == 0.0f || v.y == 0.0f || v.z == 0.0f; }
+        static bool hasZero(const Vec& v) {
+            if constexpr (D == 3) { return v.x == 0.0f || v.y == 0.0f || v.z == 0.0f; }
+            else { return v.x == 0.0f || v.y == 0.0f; }
+        }
 
         detail::TransformMembers<D, C> m;
     };

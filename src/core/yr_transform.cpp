@@ -66,6 +66,27 @@ namespace yr {
         bool affineInverseOf(const cmat4& m, cmat4* out) { return m.affineInverse(out); }
         vec3 transformPoint(const cmat4& m, const vec3& p) { return vec3(m * vec4(p, 1.0f)); }
         vec3 translationOf(const cmat4& m) { return vec3(m.col(3)); }
+        cmat4 makeTS(const vec3& t, const vec3& s) {
+            cmat4 r = cmat4::scale(s);
+            r.at(0, 3) = t.x;
+            r.at(1, 3) = t.y;
+            r.at(2, 3) = t.z;
+            return r;
+        }
+
+        vec2 rotateBy(const complex& r, const vec2& v) { return r.rotate(v); }
+        cmat3 makeTRS(const vec2& t, const complex& r, const vec2& s) { return cmat3::TRS2D(t, r, s); }
+        cmat3 makeTRHS(const vec2& t, const complex& r, float h, const vec2& s) { return cmat3::TRHS2D(t, r, h, s); }
+        bool decomposeMat(const cmat3& m, vec2* t, complex* r, vec2* s, float* h) { return decompose2D(m, t, r, s, h); }
+        bool affineInverseOf(const cmat3& m, cmat3* out) { return m.affineInverse2D(out); }
+        vec2 transformPoint(const cmat3& m, const vec2& p) { return vec2(m * vec3(p, 1.0f)); }
+        vec2 translationOf(const cmat3& m) { return vec2(m.col(2)); }
+        cmat3 makeTS(const vec2& t, const vec2& s) {
+            cmat3 r = cmat3::scale2D(s);
+            r.at(0, 2) = t.x;
+            r.at(1, 2) = t.y;
+            return r;
+        }
 
         /// 물렁 포인터를 실제 타입으로. const 는 따라갑니다.
         template<int D, Affine A, class N>
@@ -176,15 +197,11 @@ namespace yr {
             return makeTRS(t, m.globalRotation, s);
         }
         else if constexpr (HAS_SCALE) {
-            Mat r = Mat::scale(Vec(m.globalScale));
-            if constexpr (HAS_POSITION) {
-                r.at(0, 3) = m.globalPosition.x;
-                r.at(1, 3) = m.globalPosition.y;
-                r.at(2, 3) = m.globalPosition.z;
-            }
-            return r;
+            Vec t;
+            if constexpr (HAS_POSITION) { t = m.globalPosition; }
+            return makeTS(t, Vec(m.globalScale));
         }
-        else { return Mat::translate(m.globalPosition); }
+        else { return makeTS(m.globalPosition, Vec(1.0f)); }
     }
 
     template<int D, Affine C>
@@ -298,7 +315,7 @@ namespace yr {
         setParent(nullptr);
     }
 
-    // 22종(지금은 3D 11종). 모든 멤버가 인스턴스화되므로 커버리지마다 빠진 구현이 빌드 때 드러납니다.
+    // 22종. 모든 멤버가 인스턴스화되므로 커버리지마다 빠진 구현이 빌드 때 드러납니다.
     template class Transform<3, Affine::TRANSLATE>;
     template class Transform<3, Affine::ROTATE>;
     template class Transform<3, Affine::SCALE>;
@@ -310,4 +327,15 @@ namespace yr {
     template class Transform<3, Affine::ROTATE_UNIFORM_SCALE>;
     template class Transform<3, Affine::AFFINE>;
     template class Transform<3, Affine::UNIFORM_SCALE_AFFINE>;
+    template class Transform<2, Affine::TRANSLATE>;
+    template class Transform<2, Affine::ROTATE>;
+    template class Transform<2, Affine::SCALE>;
+    template class Transform<2, Affine::UNIFORM_SCALE>;
+    template class Transform<2, Affine::TRANSLATE_ROTATE>;
+    template class Transform<2, Affine::TRANSLATE_SCALE>;
+    template class Transform<2, Affine::TRANSLATE_UNIFORM_SCALE>;
+    template class Transform<2, Affine::ROTATE_SCALE>;
+    template class Transform<2, Affine::ROTATE_UNIFORM_SCALE>;
+    template class Transform<2, Affine::AFFINE>;
+    template class Transform<2, Affine::UNIFORM_SCALE_AFFINE>;
 }
