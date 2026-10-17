@@ -14,6 +14,8 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <type_traits>
+#include <utility>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -46,11 +48,25 @@ namespace yr {
 #endif
         }
 
+        // YR_DECLARE_MEM_SIG_CHECKER(_repr) 는 이름이 has__repr(밑줄 둘, 예약 식별자)가 되므로 직접 씁니다.
+        template<class T, class = void>
+        struct HasRepr : std::false_type {};
+        template<class T>
+        struct HasRepr<T, std::void_t<decltype(std::declval<const T&>()._repr(std::declval<std::ostream&>()))>> : std::true_type {};
+
+        /// 값 하나를 씁니다. `void _repr(std::ostream&) const` 가 있는 타입(수학 타입 등)은 그것으로, 아니면 << 로.
+        /// _repr 를 쓰면 그 타입의 헤더가 <ostream> 을 끌어오지 않아도 됩니다.
+        template<class T>
+        inline void writeOne(std::ostream& os, const T& v) {
+            if constexpr (HasRepr<T>::value) { v._repr(os); }
+            else { os << v; }
+        }
+
         /// 인자들을 공백으로 이어 붙이고 줄바꿈을 답니다.
         template<class... T>
         inline void writeAll(std::ostream& os, const T&... v) {
             bool first = true;
-            ((os << (first ? (first = false, "") : " ") << v), ...);
+            ((os << (first ? (first = false, "") : " "), writeOne(os, v)), ...);
             os << '\n';
         }
 
