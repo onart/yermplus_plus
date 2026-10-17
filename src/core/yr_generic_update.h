@@ -536,9 +536,13 @@ namespace yr {
     /// **비면 스스로 사라지고 필요할 때 다시 만들어집니다.** 사라지는 시점은 tickAll / 수거 패스의
     /// 끝뿐입니다. Pointer 가 쥔 칸은 타입별 정적 풀에 있어 Manager 보다 오래 삽니다.
     ///
+    /// **뗄 때 소멸.** 컴포넌트를 떼면(제거든 엔티티 사망이든) onDestroy 다음에 값이 소멸합니다. Mark 계열은 묘비 칸에
+    /// 기본 생성한 T 를 다시 지어 두므로 "칸에는 늘 살아 있는 T 가 있다"가 유지됩니다(그래서 T 의 소멸자가 정리를 맡을 수 있음).
+    ///
     /// **구조 변경 규칙.** 자기 순회(tickAll) 중이거나 onDestroy 를 부르는 중에는 원소를 옮기지
     /// 않습니다. 그 동안의 제거는
-    /// - Mark 계열: 즉시 묘비만 세웁니다(옮김 없음)
+    /// - Mark 계열: 즉시 묘비만 세우고(옮김 없음), 값의 소멸(다시 짓기)은 **그 구간이 끝날 때** 합니다
+    ///   — 실행 중인 update 의 this 가 사라지면 안 되므로
     /// - SwapPop / Compact: 지연 목록에 넣고 **그 구간이 끝날 때** onDestroy + 제거합니다.
     ///   그때까지 원소는 살아 있고 순회도 됩니다. getComponent 로는 이미 안 보입니다.
     /// 순회 중 추가는 즉시 되며 **다음 순회부터** 돕니다. MarkOnly 의 구멍 재사용도 그 동안은 쉽니다.
@@ -694,9 +698,9 @@ namespace yr {
                     pos = freeList.back();
                     freeList.pop_back();
                     s = &dense[pos];
-                    // 이동 요구를 피하려고 대입 대신 다시 짓습니다. 옛 값은 여기서 비로소 소멸합니다.
-                    s->value.~T();
-                    ::new (static_cast<void*>(&s->value)) T();
+                    // 묘비의 값은 뗄 때 이미 기본값으로 다시 지어졌지만(rebuild), 새 주인에게 확실히 새 값을 주려고 한 번 더 짓습니다.
+                    rebuild(pos);
+                    settle();
                     s->e = owner;
                     s->cell = Cell(pos);
                     --tombs;
@@ -722,6 +726,7 @@ namespace yr {
             if constexpr (MARKS) {
                 detach(pos);
                 if constexpr (policy == Reap::MarkOnly) { freeList.emplace_back(pos); }
+                settle();   // onDestroy 안에서 일어난 제거의 미룬 소멸
             }
             else {
                 if (busy) {
@@ -744,6 +749,7 @@ namespace yr {
         }
 
         /// onDestroy 를 부르고 묘비로 만듭니다. 원소는 옮기지 않습니다.
+        /// Mark 계열은 값을 소멸시켜 기본값으로 다시 짓습니다(busy 면 rebuildList 에 미룸).
         void detach(uint32_t pos) {
             unmap(dense[pos]);   // 먼저 빼야 onDestroy 안에서 자기 자신을 다시 지우지 않습니다
             if constexpr (HAS_ON_DESTROY) {
@@ -758,6 +764,21 @@ namespace yr {
             s.e.reset();
             ++tombs;
             --live;
+            if constexpr (MARKS) {
+                if (busy) { rebuildList.emplace_back(pos); }
+                else { rebuild(pos); }
+            }
+        }
+
+        /// 값을 소멸시키고 기본 생성으로 다시 짓습니다. 이동 요구를 피하려고 대입이 아니라 다시 짓기입니다.
+        /// 그 동안은 busy 입니다 — T 의 소멸자가 이 저장소의 다른 컴포넌트를 떼면 그 소멸은 rebuildList 로 미뤄지고,
+        /// 구멍 재사용도 쉬어 지금 짓고 있는 칸을 다시 내주지 않습니다. 부른 쪽이 끝에 settle 합니다.
+        void rebuild(uint32_t pos) {
+            ++busy;
+            T& v = dense[pos].value;
+            v.~T();
+            ::new (static_cast<void*>(&v)) T();
+            --busy;
         }
 
         /// SwapPop / Compact 의 즉시 메우기. busy == 0 에서만.
@@ -776,10 +797,15 @@ namespace yr {
             }
         }
 
-        /// 지연된 제거를 적용합니다. busy 가 풀린 직후마다 부릅니다.
-        /// onDestroy 가 새 지연 제거를 넣을 수 있으므로 크기를 매번 다시 봅니다.
+        /// 지연된 제거(SwapPop / Compact)·미룬 소멸(Mark 계열)을 적용합니다. busy 가 풀린 직후마다 부릅니다.
+        /// onDestroy·소멸자가 새로 미룰 수 있으므로 크기를 매번 다시 봅니다.
         void settle() {
-            if constexpr (!MARKS) {
+            if constexpr (MARKS) {
+                if (busy || rebuildList.empty()) { return; }
+                for (size_t k = 0; k < rebuildList.size(); ++k) { rebuild(rebuildList[k]); }
+                rebuildList.clear();
+            }
+            else {
                 if (busy || pending.empty()) { return; }
                 for (size_t k = 0; k < pending.size(); ++k) {
                     const uint32_t pos = *pending[k];
@@ -860,6 +886,7 @@ namespace yr {
             }
             dense.shrink();
             pending.shrink();
+            rebuildList.shrink();
         }
 
         /// 프로그램 종료. onDestroy 없이 비우고 사라집니다.
@@ -869,6 +896,7 @@ namespace yr {
         PtrMap<Cell> owning;              // 엔티티 블록 -> 칸
         Piecewise<Cell, 64> pending;      // SwapPop / Compact 의 지연 제거
         Piecewise<uint32_t, 256> freeList;// MarkOnly 의 구멍
+        Piecewise<uint32_t, 64> rebuildList; // Mark 계열에서 busy 중이라 소멸을 미룬 칸
         size_t live = 0;                  // 붙어 있는 슬롯 수
         size_t tombs = 0;                 // 묘비 수
         uint32_t busy = 0;                // 원소를 옮기면 안 되는 구간의 깊이

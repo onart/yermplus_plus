@@ -14,15 +14,14 @@
 //             읽기만 해도 전역 캐시를 쓰므로 캐시는 mutable 입니다. **tick 스레드 전용**입니다.
 //   실패      재부모화·전역 setter 는 bool 을 돌려줍니다. 역산이 정의되지 않으면(스케일 0 등) false 이고 아무것도 바꾸지 않습니다.
 //
-// 저장은 Manager<…, Reap::MarkOnly> 컴포넌트입니다. 부모·자식을 주소로 잇기 때문에 원소를 옮기지 않는 정책만 됩니다
-// (복사·이동을 지웠으므로 다른 정책은 Manager 의 static_assert 에 걸립니다).
+// 소멸하면 부모의 자식 배열에서 빠지고, 자식들은 루트가 되며 전역을 보존합니다(같이 죽이는 건 쓰는 쪽 일).
+// 먼저 소멸하는 쪽이 양방향 링크를 모두 지우므로, 어떤 순서로 소멸해도 이미 죽은 노드를 만지지 않습니다.
+// 그래서 엔티티 없이(스택·힙) 써도 되고, 컴포넌트로 쓸 때는 Manager<…, Reap::MarkOnly> 입니다. 부모·자식을 주소로 잇기 때문에
+// 원소를 옮기지 않는 정책만 되고(복사·이동을 지웠으므로 다른 정책은 Manager 의 static_assert 에 걸림), Mark 계열은 뗄 때 값을 소멸시킵니다.
 //
 //     using Node = Transform3D<Affine::AFFINE>;
 //     auto t = e.addComponent<Node, NEVER, 0, Reap::MarkOnly>();
 //     parent->addChild(&*t);
-//
-// 컴포넌트가 떨어질 때(onDestroy) 자식들은 루트가 되고 전역을 보존합니다. 같이 죽이는 건 엔티티 쪽 일입니다.
-// 소멸자는 계층을 건드리지 않습니다 — 종료(finalize) 때는 onDestroy 없이 모든 Manager 가 순서 없이 비워지기 때문입니다.
 
 #include "../math/yr_math.h"
 
@@ -171,7 +170,7 @@ namespace yr {
 
         protected:
             explicit TransformNode(Affine c) : coverage(c) {}
-            /// 자식 배열만 놓습니다. 링크는 건드리지 않습니다(위 머리말).
+            /// 자식 배열만 놓습니다. 링크 정리는 Transform 의 소멸자가 먼저 합니다(타입별 역산이 필요해서).
             ~TransformNode();
 
             /// 자기와 아래를 dirty 로. 이미 dirty 면 멈춥니다(dirty 노드의 자손은 모두 dirty).
@@ -225,6 +224,9 @@ namespace yr {
 
         /// 루트, 위치 0·회전 없음·스케일 1·전단 0.
         Transform() : TransformNode(C) {}
+        /// 부모에서 빠지고 자식들을 루트로 만듭니다(전역 보존). 전단 조합 자식의 전역이 특이해 분해되지 않으면
+        /// 그 자식은 지역을 그대로 둔 채 루트가 됩니다.
+        ~Transform();
 
         // ---- 계층 ------------------------------------------------------------------
 
@@ -387,12 +389,6 @@ namespace yr {
             }
             else { return false; }
         }
-
-        // ---- Manager 훅 --------------------------------------------------------------
-
-        /// 컴포넌트가 떨어질 때 Manager 가 부릅니다. 자식들을 루트로 만들고(전역 보존) 부모에서 빠집니다.
-        /// 전단 조합 자식의 전역이 특이해 분해되지 않으면 그 자식은 지역을 그대로 둔 채 루트가 됩니다.
-        void onDestroy(const class Entity&);
 
     private:
         void updateGlobal() const {

@@ -285,7 +285,7 @@ namespace yr {
     }
 
     template<int D, Affine C>
-    void Transform<D, C>::onDestroy(const Entity&) {
+    Transform<D, C>::~Transform() {
         while (childCountValue) {
             TransformNode* c = children[childCountValue - 1];
             const bool kept = visit<D>(c, [](auto* t) { return t->reparent(nullptr); });
