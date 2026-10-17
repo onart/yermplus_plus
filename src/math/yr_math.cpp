@@ -206,6 +206,77 @@ namespace yr {
             std::memcpy(out, r, sizeof(r));
             return true;
         }
+
+        // 2D: [A t; 0 1]⁻¹ = [A⁻¹  -A⁻¹t; 0 1]. A 는 2x2.
+        bool affineInverse33(float* out, const float* m, bool colMajor) {
+            const auto at = [m, colMajor](int r, int c) { return colMajor ? m[c * 4 + r] : m[r * 4 + c]; };
+            const float a = at(0, 0), b = at(0, 1), d = at(1, 0), e = at(1, 1);
+            const float det = a * e - b * d;
+            if (det == 0.0f || !std::isfinite(det)) { return false; }
+            const float id = 1.0f / det;
+            const float inv[2][2] = { { e * id, -b * id }, { -d * id, a * id } };
+            const float tx = at(0, 2), ty = at(1, 2);
+            alignas(16) float r[12] = {};   // 패딩 0
+            const auto put = [&r, colMajor](int row, int col, float v) { r[colMajor ? col * 4 + row : row * 4 + col] = v; };
+            for (int row = 0; row < 2; ++row) {
+                put(row, 0, inv[row][0]);
+                put(row, 1, inv[row][1]);
+                put(row, 2, -(inv[row][0] * tx + inv[row][1] * ty));
+            }
+            put(2, 2, 1.0f);
+            std::memcpy(out, r, sizeof(r));
+            return true;
+        }
+    }
+
+    // ================================================================ 2D TRS·TRHS
+    namespace {
+        // T R H S: [R·H·diag(s) | t], H = [1 h; 0 1]. 열 0 = sx·(re, im), 열 1 = sy·(h·re - im, h·im + re). TRS 는 h = 0.
+        template<class M>
+        M trhs2D(const vec2& t, const complex& r, float h, const vec2& s) {
+            M m;
+            m.at(0, 0) = r.re * s.x; m.at(0, 1) = (h * r.re - r.im) * s.y; m.at(0, 2) = t.x;
+            m.at(1, 0) = r.im * s.x; m.at(1, 1) = (h * r.im + r.re) * s.y; m.at(1, 2) = t.y;
+            return m;
+        }
+        // (T R H S)⁻¹ = S⁻¹ H⁻¹ Rᵀ T⁻¹: [L | -L t], L = diag(1/s)·[1 -h; 0 1]·[re im; -im re].
+        template<class M>
+        M itrhs2D(const vec2& t, const complex& r, float h, const vec2& s) {
+            const float ix = 1.0f / s.x, iy = 1.0f / s.y;
+            M m;
+            m.at(0, 0) = (r.re + h * r.im) * ix; m.at(0, 1) = (r.im - h * r.re) * ix;
+            m.at(1, 0) = -r.im * iy;             m.at(1, 1) = r.re * iy;
+            m.at(0, 2) = -(m.at(0, 0) * t.x + m.at(0, 1) * t.y);
+            m.at(1, 2) = -(m.at(1, 0) * t.x + m.at(1, 1) * t.y);
+            return m;
+        }
+    }
+    rmat3 rmat3::TRS2D(const vec2& t, const complex& r, const vec2& s) { return trhs2D<rmat3>(t, r, 0.0f, s); }
+    rmat3 rmat3::TRS2D(const vec2& t, float angle, const vec2& s) { return trhs2D<rmat3>(t, complex::rotation(angle), 0.0f, s); }
+    rmat3 rmat3::iTRS2D(const vec2& t, const complex& r, const vec2& s) { return itrhs2D<rmat3>(t, r, 0.0f, s); }
+    rmat3 rmat3::iTRS2D(const vec2& t, float angle, const vec2& s) { return itrhs2D<rmat3>(t, complex::rotation(angle), 0.0f, s); }
+    rmat3 rmat3::TRHS2D(const vec2& t, const complex& r, float shear, const vec2& s) { return trhs2D<rmat3>(t, r, shear, s); }
+    rmat3 rmat3::iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s) { return itrhs2D<rmat3>(t, r, shear, s); }
+    cmat3 cmat3::TRS2D(const vec2& t, const complex& r, const vec2& s) { return trhs2D<cmat3>(t, r, 0.0f, s); }
+    cmat3 cmat3::TRS2D(const vec2& t, float angle, const vec2& s) { return trhs2D<cmat3>(t, complex::rotation(angle), 0.0f, s); }
+    cmat3 cmat3::iTRS2D(const vec2& t, const complex& r, const vec2& s) { return itrhs2D<cmat3>(t, r, 0.0f, s); }
+    cmat3 cmat3::iTRS2D(const vec2& t, float angle, const vec2& s) { return itrhs2D<cmat3>(t, complex::rotation(angle), 0.0f, s); }
+    cmat3 cmat3::TRHS2D(const vec2& t, const complex& r, float shear, const vec2& s) { return trhs2D<cmat3>(t, r, shear, s); }
+    cmat3 cmat3::iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s) { return itrhs2D<cmat3>(t, r, shear, s); }
+
+    // ================================================================ complex
+    void complex::_repr(std::ostream& os) const { os << '[' << re << ' ' << im << ']'; }
+
+    complex nlerp(const complex& a, const complex& b, float t) {
+        const complex c = a * (1.0f - t) + b * t;
+        if (c.length2() == 0.0f) { return slerp(a, b, t); }   // 정확히 반대: 방향을 정할 수 없음
+        return c.normal();
+    }
+
+    // b = a·d 인 d 의 각(켤레 곱의 각, (-π, π])만큼 a 에서 돌림. sin 으로 나누지 않아 거의 같은 방향에서도 안정합니다.
+    complex slerp(const complex& a, const complex& b, float t) {
+        const float d = (a.conjugate() * b).angle();
+        return a * complex::rotation(d * t);
     }
 
     // ================================================================ quat
@@ -222,7 +293,7 @@ namespace yr {
         }
         /// 기본값(단위행렬)에 왼쪽 위 3x3 만 채움. at() 가 저장 순서를 맡음.
         template<class M>
-        M fromRotation(const quat& q) {
+        M rotationMatrix(const quat& q) {
             float r[3][3];
             rotation33(q, r);
             M m;
@@ -266,21 +337,21 @@ namespace yr {
         *angle = 2.0f * std::atan2(s, w);
     }
 
-    rmat4 quat::toRmat4() const { return fromRotation<rmat4>(*this); }
-    cmat4 quat::toCmat4() const { return fromRotation<cmat4>(*this); }
-    rmat3 quat::toRmat3() const { return fromRotation<rmat3>(*this); }
-    cmat3 quat::toCmat3() const { return fromRotation<cmat3>(*this); }
-    rmat3 rmat3::rotate(const quat& q) { return fromRotation<rmat3>(q); }
-    rmat3 rmat3::rotate(const vec3& axis, float angle) { return fromRotation<rmat3>(quat::rotation(axis, angle)); }
-    cmat3 cmat3::rotate(const quat& q) { return fromRotation<cmat3>(q); }
-    cmat3 cmat3::rotate(const vec3& axis, float angle) { return fromRotation<cmat3>(quat::rotation(axis, angle)); }
+    rmat4 quat::toRmat4() const { return rotationMatrix<rmat4>(*this); }
+    cmat4 quat::toCmat4() const { return rotationMatrix<cmat4>(*this); }
+    rmat3 quat::toRmat3() const { return rotationMatrix<rmat3>(*this); }
+    cmat3 quat::toCmat3() const { return rotationMatrix<cmat3>(*this); }
+    rmat3 rmat3::rotate(const quat& q) { return rotationMatrix<rmat3>(q); }
+    rmat3 rmat3::rotate(const vec3& axis, float angle) { return rotationMatrix<rmat3>(quat::rotation(axis, angle)); }
+    cmat3 cmat3::rotate(const quat& q) { return rotationMatrix<cmat3>(q); }
+    cmat3 cmat3::rotate(const vec3& axis, float angle) { return rotationMatrix<cmat3>(quat::rotation(axis, angle)); }
 
-    rmat4 rmat4::rotate(const quat& q) { return fromRotation<rmat4>(q); }
-    rmat4 rmat4::rotate(const vec3& axis, float angle) { return fromRotation<rmat4>(quat::rotation(axis, angle)); }
+    rmat4 rmat4::rotate(const quat& q) { return rotationMatrix<rmat4>(q); }
+    rmat4 rmat4::rotate(const vec3& axis, float angle) { return rotationMatrix<rmat4>(quat::rotation(axis, angle)); }
     rmat4 rmat4::TRS(const vec3& t, const quat& q, const vec3& s) { return trs<rmat4>(t, q, s); }
     rmat4 rmat4::iTRS(const vec3& t, const quat& q, const vec3& s) { return itrs<rmat4>(t, q, s); }
-    cmat4 cmat4::rotate(const quat& q) { return fromRotation<cmat4>(q); }
-    cmat4 cmat4::rotate(const vec3& axis, float angle) { return fromRotation<cmat4>(quat::rotation(axis, angle)); }
+    cmat4 cmat4::rotate(const quat& q) { return rotationMatrix<cmat4>(q); }
+    cmat4 cmat4::rotate(const vec3& axis, float angle) { return rotationMatrix<cmat4>(quat::rotation(axis, angle)); }
     cmat4 cmat4::TRS(const vec3& t, const quat& q, const vec3& s) { return trs<cmat4>(t, q, s); }
     cmat4 cmat4::iTRS(const vec3& t, const quat& q, const vec3& s) { return itrs<cmat4>(t, q, s); }
 
@@ -297,4 +368,162 @@ namespace yr {
         const float th = std::acos(d), s = std::sin(th);
         return a * (std::sin((1.0f - t) * th) / s) + c * (std::sin(t * th) / s);
     }
+
+    // ================================================================ TRHS
+    namespace {
+        // T R H S: [R·H·diag(s) | t], H·diag(s) = [sx  xy·sy  xz·sz; 0  sy  yz·sz; 0  0  sz].
+        template<class M>
+        M trhs(const vec3& t, const quat& q, const vec3& h, const vec3& s) {
+            float r[3][3];
+            rotation33(q, r);
+            const float u[3][3] = { { s.x, h.x * s.y, h.y * s.z }, { 0.0f, s.y, h.z * s.z }, { 0.0f, 0.0f, s.z } };
+            M m;
+            for (size_t i = 0; i < 3; ++i) {
+                for (size_t j = 0; j < 3; ++j) { m.at(i, j) = r[i][0] * u[0][j] + r[i][1] * u[1][j] + r[i][2] * u[2][j]; }
+                m.at(i, 3) = t[i];
+            }
+            return m;
+        }
+        // (T R H S)⁻¹ = S⁻¹ H⁻¹ Rᵀ T⁻¹: [L | -L t], L = diag(1/s)·H⁻¹·Rᵀ, H⁻¹ = [1  -xy  xy·yz - xz; 0  1  -yz; 0  0  1].
+        template<class M>
+        M itrhs(const vec3& t, const quat& q, const vec3& h, const vec3& s) {
+            float r[3][3];
+            rotation33(q, r);
+            const float hi[3][3] = { { 1.0f, -h.x, h.x * h.z - h.y }, { 0.0f, 1.0f, -h.z }, { 0.0f, 0.0f, 1.0f } };
+            M m;
+            for (size_t i = 0; i < 3; ++i) {
+                const float is = 1.0f / s[i];
+                for (size_t j = 0; j < 3; ++j) { m.at(i, j) = (hi[i][0] * r[j][0] + hi[i][1] * r[j][1] + hi[i][2] * r[j][2]) * is; }
+                m.at(i, 3) = -(m.at(i, 0) * t.x + m.at(i, 1) * t.y + m.at(i, 2) * t.z);
+            }
+            return m;
+        }
+    }
+    rmat4 rmat4::TRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s) { return trhs<rmat4>(t, q, shear, s); }
+    rmat4 rmat4::iTRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s) { return itrhs<rmat4>(t, q, shear, s); }
+    cmat4 cmat4::TRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s) { return trhs<cmat4>(t, q, shear, s); }
+    cmat4 cmat4::iTRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s) { return itrhs<cmat4>(t, q, shear, s); }
+
+    // ================================================================ 회전 행렬 → quat, 아핀 분해
+    namespace {
+        /// 회전 행렬(수학 순서 r[행][열])의 단위 사원수(Shepperd). 대각합과 대각 원소 중 가장 큰 쪽으로 갈라
+        /// 큰 값의 제곱근으로 나눕니다(작은 값으로 나누는 불안정을 피함). 정규화해서 돌려주고 부호는 정하지 않습니다.
+        quat quatFromRotation33(const double r[3][3]) {
+            const double tr = r[0][0] + r[1][1] + r[2][2];
+            double x, y, z, w;
+            if (tr > 0.0) {
+                const double s = std::sqrt(tr + 1.0) * 2.0;   // 4w
+                w = 0.25 * s; x = (r[2][1] - r[1][2]) / s; y = (r[0][2] - r[2][0]) / s; z = (r[1][0] - r[0][1]) / s;
+            }
+            else if (r[0][0] > r[1][1] && r[0][0] > r[2][2]) {
+                const double s = std::sqrt(1.0 + r[0][0] - r[1][1] - r[2][2]) * 2.0;   // 4x
+                w = (r[2][1] - r[1][2]) / s; x = 0.25 * s; y = (r[0][1] + r[1][0]) / s; z = (r[0][2] + r[2][0]) / s;
+            }
+            else if (r[1][1] > r[2][2]) {
+                const double s = std::sqrt(1.0 + r[1][1] - r[0][0] - r[2][2]) * 2.0;   // 4y
+                w = (r[0][2] - r[2][0]) / s; x = (r[0][1] + r[1][0]) / s; y = 0.25 * s; z = (r[1][2] + r[2][1]) / s;
+            }
+            else {
+                const double s = std::sqrt(1.0 + r[2][2] - r[0][0] - r[1][1]) * 2.0;   // 4z
+                w = (r[1][0] - r[0][1]) / s; x = (r[0][2] + r[2][0]) / s; y = (r[1][2] + r[2][1]) / s; z = 0.25 * s;
+            }
+            const double n = std::sqrt(x * x + y * y + z * z + w * w);
+            return { float(x / n), float(y / n), float(z / n), float(w / n) };
+        }
+        template<class M>
+        quat fromRotationT(const M& m) {
+            double r[3][3];
+            for (size_t i = 0; i < 3; ++i) { for (size_t j = 0; j < 3; ++j) { r[i][j] = m.at(i, j); } }
+            return quatFromRotation33(r);
+        }
+
+        double dot3d(const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+        void cross3d(double* out, const double* a, const double* b) {
+            out[0] = a[1] * b[2] - a[2] * b[1];
+            out[1] = a[2] * b[0] - a[0] * b[2];
+            out[2] = a[0] * b[1] - a[1] * b[0];
+        }
+
+        // M = R·U(그람–슈미트 QR, 열 x → y → z). q[j] = R 의 j 열, U 는 상삼각.
+        template<class M>
+        bool decomposeT(const M& m, vec3* t, quat* r, vec3* s, vec3* shear) {
+            double c[3][3];   // c[j] = j 열
+            for (size_t j = 0; j < 3; ++j) {
+                for (size_t i = 0; i < 3; ++i) {
+                    c[j][i] = m.at(i, j);
+                    if (!std::isfinite(c[j][i])) { return false; }
+                }
+            }
+            const vec3 tv(m.at(0, 3), m.at(1, 3), m.at(2, 3));
+            if (!std::isfinite(tv.x) || !std::isfinite(tv.y) || !std::isfinite(tv.z)) { return false; }
+
+            double q[3][3];
+            double u00 = std::sqrt(dot3d(c[0], c[0]));
+            if (u00 == 0.0) { return false; }
+            for (size_t i = 0; i < 3; ++i) { q[0][i] = c[0][i] / u00; }
+            double u01 = dot3d(q[0], c[1]);
+            for (size_t i = 0; i < 3; ++i) { q[1][i] = c[1][i] - u01 * q[0][i]; }
+            const double u11 = std::sqrt(dot3d(q[1], q[1]));
+            if (u11 == 0.0) { return false; }
+            for (size_t i = 0; i < 3; ++i) { q[1][i] /= u11; }
+            // z 를 직교화한 방향은 ±(x × y). x × y 로 두고 U 의 z 대각을 부호 있는 투영으로 구하면 부호가 곧 행렬식의 부호.
+            cross3d(q[2], q[0], q[1]);
+            double u02 = dot3d(q[0], c[2]);
+            const double u12 = dot3d(q[1], c[2]);
+            double u22 = dot3d(q[2], c[2]);
+            if (u22 == 0.0) { return false; }
+            if (u22 < 0.0) {
+                // 반사: x 를 뒤집음(규약). R 의 x·z 열과 U 의 0행·z 대각의 부호를 바꾸면 R 은 회전이고 R·U 는 그대로.
+                for (size_t i = 0; i < 3; ++i) { q[0][i] = -q[0][i]; q[2][i] = -q[2][i]; }
+                u00 = -u00; u01 = -u01; u02 = -u02; u22 = -u22;
+            }
+
+            const double rot[3][3] = {
+                { q[0][0], q[1][0], q[2][0] },
+                { q[0][1], q[1][1], q[2][1] },
+                { q[0][2], q[1][2], q[2][2] },
+            };
+            *t = tv;
+            *r = quatFromRotation33(rot);
+            *s = vec3(float(u00), float(u11), float(u22));
+            if (shear) { *shear = vec3(float(u01 / u11), float(u02 / u22), float(u12 / u22)); }   // U = H·diag(s)
+            return true;
+        }
+
+        // 2D: M = R·U, R = [q0 q1], q1 = q0 를 반시계 90° 돌린 것.
+        template<class M>
+        bool decompose2DT(const M& m, vec2* t, complex* r, vec2* s, float* shear) {
+            const double c0[2] = { m.at(0, 0), m.at(1, 0) }, c1[2] = { m.at(0, 1), m.at(1, 1) };
+            const vec2 tv(m.at(0, 2), m.at(1, 2));
+            if (!std::isfinite(c0[0]) || !std::isfinite(c0[1]) || !std::isfinite(c1[0]) || !std::isfinite(c1[1]) ||
+                !std::isfinite(tv.x) || !std::isfinite(tv.y)) { return false; }
+            double u00 = std::sqrt(c0[0] * c0[0] + c0[1] * c0[1]);
+            if (u00 == 0.0) { return false; }
+            double q0[2] = { c0[0] / u00, c0[1] / u00 };
+            double u01 = q0[0] * c1[0] + q0[1] * c1[1];
+            // q1 · c1 = 행렬식 / |c0|. float 곱은 double 에서 정확해 행렬식이 정확히 0 이면(평행) 반드시 0 이 나옴.
+            double u11 = (c0[0] * c1[1] - c0[1] * c1[0]) / u00;
+            if (u11 == 0.0) { return false; }
+            if (u11 < 0.0) {
+                // 반사: x 를 뒤집음(규약). q0·q1 과 U 전체의 부호를 바꿈.
+                q0[0] = -q0[0]; q0[1] = -q0[1];
+                u00 = -u00; u01 = -u01; u11 = -u11;
+            }
+            *t = tv;
+            *r = complex(float(q0[0]), float(q0[1]));
+            *s = vec2(float(u00), float(u11));
+            if (shear) { *shear = float(u01 / u11); }
+            return true;
+        }
+    }
+
+    quat quat::fromRotation(const rmat3& m) { return fromRotationT(m); }
+    quat quat::fromRotation(const cmat3& m) { return fromRotationT(m); }
+    quat quat::fromRotation(const rmat4& m) { return fromRotationT(m); }
+    quat quat::fromRotation(const cmat4& m) { return fromRotationT(m); }
+
+    bool decompose(const rmat4& m, vec3* t, quat* r, vec3* s, vec3* shear) { return decomposeT(m, t, r, s, shear); }
+    bool decompose(const cmat4& m, vec3* t, quat* r, vec3* s, vec3* shear) { return decomposeT(m, t, r, s, shear); }
+    bool decompose2D(const rmat3& m, vec2* t, complex* r, vec2* s, float* shear) { return decompose2DT(m, t, r, s, shear); }
+    bool decompose2D(const cmat3& m, vec2* t, complex* r, vec2* s, float* shear) { return decompose2DT(m, t, r, s, shear); }
 }

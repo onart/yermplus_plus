@@ -15,7 +15,9 @@
 //         기본값은 단위행렬, M * v 는 열벡터·v * M 은 행벡터 규약입니다.
 //         섞인 곱은 mul<R>(a, b)(결과 타입 R 을 고름), asTransposed() 는 저장을 다른 타입으로 읽어 복사 없이 전치를 줍니다.
 //   rmat3 행 우선 3x3·cmat3 열 우선 3x3. 행(열)마다 16바이트 패딩(48바이트, cmat3 는 GLSL std140 mat3 배치). 2D 동차 변환 포함.
-//   quat  사원수 (x, y, z, w) 저장, 해밀턴 곱. 회전·행렬 변환·TRS·nlerp·slerp. 오일러는 아직 없음(축 규약과 함께).
+//   quat  사원수 (x, y, z, w) 저장, 해밀턴 곱. 회전·행렬 변환(양방향)·TRS·nlerp·slerp. 오일러는 아직 없음(축 규약과 함께).
+//   complex 복소수 (re, im) 8바이트. 2D 회전(단위 복소수)으로 씁니다: 곱·켤레·각도·행렬 변환·nlerp·slerp.
+//   decompose·decompose2D 아핀 행렬을 위치·회전·전단·스케일로 나눔(QR). 짝인 합성은 TRHS·TRHS2D.
 // swizzle 은 모두 vec4 를 돌려줍니다. vec3·vec2 에서 없는 칸은 0 입니다.
 // 같음(==)은 칸마다 |차| <= float 엡실론(절대값)입니다.
 // 로그에는 _repr 로 찍힙니다(yr_log.h 가 찾아 씀).
@@ -672,12 +674,16 @@ namespace yr {
         float det33(const float* m);
         /// 역행렬. 행렬식이 0 이거나 유한하지 않으면 false, out 은 건드리지 않습니다. 결과의 패딩 칸은 0.
         bool inverse33(float* out, const float* m);
+        /// 2D 아핀 변환(동차 3x3)의 역행렬. 마지막 행은 읽지 않고 0 0 1 로 보며, 결과의 마지막 행도 정확히 0 0 1(패딩 0)입니다.
+        /// colMajor 면 저장을 열 우선으로 봅니다. 왼쪽 위 2x2 의 행렬식이 0 이거나 유한하지 않으면 false, out 은 건드리지 않습니다.
+        bool affineInverse33(float* out, const float* m, bool colMajor);
     }
 
     struct cmat4;
     struct rmat3;
     struct cmat3;
     struct quat;
+    struct complex;
 
     // ================================================================ rmat4
     /// 행 우선 저장 4x4 행렬. 한 행이 16바이트 한 덩어리입니다.
@@ -755,6 +761,11 @@ namespace yr {
         static rmat4 TRS(const vec3& t, const quat& q, const vec3& s);
         /// TRS 의 역행렬 S⁻¹ × Rᵀ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
         static rmat4 iTRS(const vec3& t, const quat& q, const vec3& s);
+        /// T × R × H × S(크기 → 전단 → 회전 → 이동). H 는 대각 1 인 상삼각 [1 xy xz; 0 1 yz; 0 0 1]
+        /// (shear = (xy, xz, yz): y 축이 x 쪽으로 xy, z 축이 x 쪽으로 xz·y 쪽으로 yz 만큼 기움). decompose 의 짝입니다.
+        static rmat4 TRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s);
+        /// TRHS 의 역행렬 S⁻¹ × H⁻¹ × Rᵀ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static rmat4 iTRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
         void _repr(std::ostream& os) const;
@@ -838,6 +849,11 @@ namespace yr {
         static cmat4 TRS(const vec3& t, const quat& q, const vec3& s);
         /// TRS 의 역행렬 S⁻¹ × Rᵀ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
         static cmat4 iTRS(const vec3& t, const quat& q, const vec3& s);
+        /// T × R × H × S(크기 → 전단 → 회전 → 이동). H 는 대각 1 인 상삼각 [1 xy xz; 0 1 yz; 0 0 1]
+        /// (shear = (xy, xz, yz): y 축이 x 쪽으로 xy, z 축이 x 쪽으로 xz·y 쪽으로 yz 만큼 기움). decompose 의 짝입니다.
+        static cmat4 TRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s);
+        /// TRHS 의 역행렬 S⁻¹ × H⁻¹ × Rᵀ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static cmat4 iTRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
         void _repr(std::ostream& os) const;
@@ -884,7 +900,7 @@ namespace yr {
     /// 행 우선 저장 3x3 행렬. 행마다 16바이트(넷째 칸은 패딩 _p, 0 유지) — 48바이트.
     /// M * vec4 는 앞 3칸만 의미가 있습니다(vec4 의 _3 함수와 같은 책임 규약): v.w 는 패딩 0 과 곱해져 사라지고(유한할 때)
     /// 결과 w 는 0 입니다. v·행렬에 무한·NaN 이 있으면 w 는 보장하지 않습니다.
-    /// 2D 동차 변환(점은 (x, y, 1))도 이 타입으로 합니다: translate2D·scale2D·rotate2D(반시계 양수).
+    /// 2D 동차 변환(점은 (x, y, 1))도 이 타입으로 합니다: translate2D·scale2D·rotate2D(반시계 양수)·TRS2D·iTRS2D·TRHS2D·iTRHS2D·affineInverse2D.
     struct alignas(16) rmat3 {
         union {
             float entry[12];
@@ -940,6 +956,8 @@ namespace yr {
         float trace() const { return _11 + _22 + _33; }
         /// 행렬식이 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
         bool inverse(rmat3* out) const { return detail::inverse33(out->entry, entry); }
+        /// 2D 아핀 변환(마지막 행 0 0 1 로 간주, 읽지 않음)의 역행렬. 왼쪽 위 2x2 가 특이면 false, out 은 그대로.
+        bool affineInverse2D(rmat3* out) const { return detail::affineInverse33(out->entry, entry, false); }
         /// 같은 저장을 열 우선으로 읽은 것 = 이 행렬의 전치(복사 없음).
         const cmat3& asTransposed() const;
 
@@ -956,6 +974,20 @@ namespace yr {
         static rmat3 scale2D(const vec2& s) { return scale2D(s.x, s.y); }
         /// 2D 회전(라디안). x 축이 y 축 쪽으로 도는 방향이 양수(y 위쪽이면 반시계).
         static rmat3 rotate2D(float angle) { const float c = std::cos(angle), s = std::sin(angle); return { c, -s, 0, s, c, 0, 0, 0, 1 }; }
+        /// 단위 복소수 r 의 2D 회전.
+        static rmat3 rotate2D(const complex& r);
+        /// 2D T × R × S(크기 → 회전 → 이동). r 은 단위 복소수.
+        static rmat3 TRS2D(const vec2& t, const complex& r, const vec2& s);
+        /// 각도(라디안, rotate2D 와 같은 방향) 판.
+        static rmat3 TRS2D(const vec2& t, float angle, const vec2& s);
+        /// TRS2D 의 역행렬 S⁻¹ × R⁻¹ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static rmat3 iTRS2D(const vec2& t, const complex& r, const vec2& s);
+        static rmat3 iTRS2D(const vec2& t, float angle, const vec2& s);
+        /// 2D T × R × H × S(크기 → 전단 → 회전 → 이동). H = [1 shear; 0 1] 이라 y 축이 x 쪽으로 shear 만큼 기웁니다.
+        /// decompose2D 의 짝입니다.
+        static rmat3 TRHS2D(const vec2& t, const complex& r, float shear, const vec2& s);
+        /// TRHS2D 의 역행렬 S⁻¹ × H⁻¹ × R⁻¹ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static rmat3 iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13] [_21 ...] ...].
         void _repr(std::ostream& os) const;
@@ -1020,6 +1052,8 @@ namespace yr {
         float trace() const { return _11 + _22 + _33; }
         /// 행렬식이 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
         bool inverse(cmat3* out) const { return detail::inverse33(out->entry, entry); }
+        /// 2D 아핀 변환(마지막 행 0 0 1 로 간주, 읽지 않음)의 역행렬. 왼쪽 위 2x2 가 특이면 false, out 은 그대로.
+        bool affineInverse2D(cmat3* out) const { return detail::affineInverse33(out->entry, entry, true); }
         /// 같은 저장을 행 우선으로 읽은 것 = 이 행렬의 전치(복사 없음).
         const rmat3& asTransposed() const;
 
@@ -1036,6 +1070,20 @@ namespace yr {
         static cmat3 scale2D(const vec2& s) { return scale2D(s.x, s.y); }
         /// 2D 회전(라디안). x 축이 y 축 쪽으로 도는 방향이 양수(y 위쪽이면 반시계).
         static cmat3 rotate2D(float angle) { const float c = std::cos(angle), s = std::sin(angle); return { c, -s, 0, s, c, 0, 0, 0, 1 }; }
+        /// 단위 복소수 r 의 2D 회전.
+        static cmat3 rotate2D(const complex& r);
+        /// 2D T × R × S(크기 → 회전 → 이동). r 은 단위 복소수.
+        static cmat3 TRS2D(const vec2& t, const complex& r, const vec2& s);
+        /// 각도(라디안, rotate2D 와 같은 방향) 판.
+        static cmat3 TRS2D(const vec2& t, float angle, const vec2& s);
+        /// TRS2D 의 역행렬 S⁻¹ × R⁻¹ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static cmat3 iTRS2D(const vec2& t, const complex& r, const vec2& s);
+        static cmat3 iTRS2D(const vec2& t, float angle, const vec2& s);
+        /// 2D T × R × H × S(크기 → 전단 → 회전 → 이동). H = [1 shear; 0 1] 이라 y 축이 x 쪽으로 shear 만큼 기웁니다.
+        /// decompose2D 의 짝입니다.
+        static cmat3 TRHS2D(const vec2& t, const complex& r, float shear, const vec2& s);
+        /// TRHS2D 의 역행렬 S⁻¹ × H⁻¹ × R⁻¹ × T⁻¹. s 에 0 이 있으면 무한·NaN 이 나옵니다.
+        static cmat3 iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13] [_21 ...] ...].
         void _repr(std::ostream& os) const;
@@ -1155,6 +1203,13 @@ namespace yr {
             const float s = std::sin(angle * 0.5f), c = std::cos(angle * 0.5f);
             return { axis.x * s, axis.y * s, axis.z * s, c };
         }
+        /// 회전 행렬(정규직교, 행렬식 +1)의 단위 사원수. 4x4 는 왼쪽 위 3x3 만 읽습니다.
+        /// 반올림으로 살짝 벗어난 입력에도 단위 사원수가 나오게 정규화합니다. 부호(q 와 -q)는 정하지 않습니다.
+        /// 스케일·전단이 섞인 행렬은 보장하지 않습니다 — 그런 행렬은 decompose 를 쓰십시오.
+        static quat fromRotation(const rmat3& m);
+        static quat fromRotation(const cmat3& m);
+        static quat fromRotation(const rmat4& m);
+        static quat fromRotation(const cmat4& m);
 
         /// [x y z w].
         void _repr(std::ostream& os) const;
@@ -1170,6 +1225,100 @@ namespace yr {
     /// 구면 선형 보간(단위 사원수). 내적이 음수면 b 의 부호를 뒤집어 짧은 길로 갑니다.
     /// 거의 같은 방향(내적 > 0.9995)이면 sin 으로 나누는 것이 불안정해 nlerp 로 대신합니다.
     quat slerp(const quat& a, const quat& b, float t);
+
+    // ================================================================ complex
+    /// 복소수 re + im·i. 2D 회전으로 씁니다: 단위 복소수 (cos θ, sin θ) 가 θ 회전이고, 방향은 rotate2D(float) 와 같습니다
+    /// (x 축이 y 축 쪽으로 도는 쪽이 양수). 저장은 (re, im) 8바이트, 정렬 없음(vec2 와 같이 성분별 스칼라 계산).
+    /// 곱 a * b 는 두 회전의 합성이고 교환 가능합니다. 회전으로 쓰는 함수(rotate·toRmat3·toCmat3·행렬의 rotate2D·TRS2D·slerp)는
+    /// 단위 복소수를 전제로 합니다. quat 과 달리 c 와 -c 는 다른 회전(π 차이)입니다.
+    struct complex {
+        float re, im;
+
+        /// 무회전 (1, 0).
+        complex() : re(1), im(0) {}
+        complex(float r, float i) : re(r), im(i) {}
+
+        complex& operator+=(const complex& c) { re += c.re; im += c.im; return *this; }
+        complex& operator-=(const complex& c) { re -= c.re; im -= c.im; return *this; }
+        complex& operator*=(const complex& c) { *this = *this * c; return *this; }
+        complex& operator*=(float a) { re *= a; im *= a; return *this; }
+        complex& operator/=(float a) { re /= a; im /= a; return *this; }
+        complex operator+(const complex& c) const { return { re + c.re, im + c.im }; }
+        complex operator-(const complex& c) const { return { re - c.re, im - c.im }; }
+        /// 복소수 곱: c 와 이 회전의 합성.
+        complex operator*(const complex& c) const { return { re * c.re - im * c.im, re * c.im + im * c.re }; }
+        complex operator*(float a) const { return { re * a, im * a }; }
+        complex operator/(float a) const { return { re / a, im / a }; }
+        complex operator-() const { return { -re, -im }; }
+        friend complex operator*(float a, const complex& c) { return c * a; }
+
+        /// 칸마다 |차| <= float 엡실론.
+        bool operator==(const complex& c) const { return detail::nearEqual(re, c.re) && detail::nearEqual(im, c.im); }
+        bool operator!=(const complex& c) const { return !operator==(c); }
+
+        /// 두 칸 내적.
+        float dot(const complex& c) const { return re * c.re + im * c.im; }
+        float length2() const { return dot(*this); }
+        float length() const { return std::sqrt(length2()); }
+        complex normal() const { return *this * (1.0f / length()); }
+        void normalize() { *this *= 1.0f / length(); }
+        /// 켤레 (re, -im). 단위 복소수에서는 곧 역(역회전)입니다.
+        complex conjugate() const { return { re, -im }; }
+        /// 곱셈 역원 켤레 / |c|². 크기가 0 이거나 유한하지 않으면 false, out 은 그대로. out 은 자기 자신이어도 됩니다.
+        bool inverse(complex* out) const {
+            const float n2 = length2();
+            if (n2 == 0.0f || !std::isfinite(n2)) { return false; }
+            *out = { re / n2, -im / n2 };
+            return true;
+        }
+        /// 회전각(라디안, (-π, π]). 크기는 상관없습니다. im 이 -0 이어도 π 가 나오게 +0 으로 바꿔 atan2 에 넣습니다.
+        float angle() const { return std::atan2(im + 0.0f, re); }
+
+        /// 벡터 회전: (re·x - im·y, im·x + re·y).
+        vec2 rotate(const vec2& v) const { return { re * v.x - im * v.y, im * v.x + re * v.y }; }
+
+        rmat3 toRmat3() const;
+        cmat3 toCmat3() const;
+
+        /// angle(라디안) 회전.
+        static complex rotation(float angle) { return { std::cos(angle), std::sin(angle) }; }
+
+        /// [re im].
+        void _repr(std::ostream& os) const;
+    };
+
+    static_assert(sizeof(complex) == 8, "complex 는 8바이트");
+
+    inline rmat3 rmat3::rotate2D(const complex& r) { return { r.re, -r.im, 0, r.im, r.re, 0, 0, 0, 1 }; }
+    inline cmat3 cmat3::rotate2D(const complex& r) { return { r.re, -r.im, 0, r.im, r.re, 0, 0, 0, 1 }; }
+    inline rmat3 complex::toRmat3() const { return rmat3::rotate2D(*this); }
+    inline cmat3 complex::toCmat3() const { return cmat3::rotate2D(*this); }
+
+    /// 정규화 선형 보간. 정확히 반대 방향(합이 0)이면 slerp 로 대신합니다(반시계로 π).
+    complex nlerp(const complex& a, const complex& b, float t);
+    /// 각 보간(단위 복소수). a 에서 b 까지의 각 차를 (-π, π] 로 접어 짧은 길로 가고, 정확히 반대면 반시계로 갑니다.
+    complex slerp(const complex& a, const complex& b, float t);
+
+    // ================================================================ 아핀 분해
+    /// 아핀 4x4 를 위치 t·회전 r·전단 shear·스케일 s 로 나눕니다: m = TRHS(t, r, shear, s). 마지막 행은 읽지 않고 0 0 0 1 로 봅니다.
+    /// - 왼쪽 위 3x3 을 열 x → y → z 순서의 그람–슈미트로 M = R·U(QR) 로 나눕니다. R 은 회전, U 는 상삼각이고
+    ///   U = H·diag(s)(H 는 대각 1 인 상삼각, 먼저 스케일 다음 전단)로 씁니다. 그래서 s 는 U 의 대각입니다:
+    ///   x 는 x 열의 길이, y·z 는 앞 열들에 직교화한 뒤의 길이(전단이 없으면 열 길이와 같음). shear = (xy, xz, yz) 는
+    ///   H 의 위쪽 칸(U_ij / U_jj)입니다.
+    /// - 행렬식이 음수면 x 스케일을 음수로 둡니다(어느 축을 뒤집을지는 규약이고 x 로 고정). 음수 스케일이 섞인 TRS 는
+    ///   다른 (r, s) 조합으로 나올 수 있지만 다시 합치면 같습니다.
+    /// - shear 가 nullptr 면 전단을 버립니다. 그때 TRS(t, r, s) 는 전단이 없을 때만 m 과 같습니다(있으면 근사).
+    /// - r 의 부호(q 와 -q)는 정하지 않습니다.
+    /// - U 의 대각 중 하나라도 0(열 하나가 0 이거나 행렬식 0)이거나 값(위치 포함)이 유한하지 않으면 false, out 은 모두 그대로입니다.
+    ///   0 은 정확히 0 만 봅니다. 세 열이 한 평면에 있어도 반올림으로 아주 작은 스케일과 큰 전단이 나올 수 있습니다.
+    /// 계산은 double 로 합니다(아주 작은·큰 스케일에서 길이의 제곱이 사라지거나 넘치지 않게). 핫 경로용이 아닙니다.
+    bool decompose(const rmat4& m, vec3* t, quat* r, vec3* s, vec3* shear = nullptr);
+    bool decompose(const cmat4& m, vec3* t, quat* r, vec3* s, vec3* shear = nullptr);
+    /// 2D 아핀(동차 3x3)을 위치·회전·전단·스케일로 나눕니다: m = TRHS2D(t, r, shear, s). 마지막 행은 0 0 1 로 봅니다.
+    /// 규약은 3D decompose 와 같습니다(왼쪽 위 2x2 의 QR, U = [1 shear; 0 1]·diag(s), 행렬식이 음수면 x 스케일을 음수로).
+    /// 2D 는 행렬식을 정확히 계산하므로 두 열이 정확히 평행하면 반드시 false 입니다.
+    bool decompose2D(const rmat3& m, vec2* t, complex* r, vec2* s, float* shear = nullptr);
+    bool decompose2D(const cmat3& m, vec2* t, complex* r, vec2* s, float* shear = nullptr);
 }
 
 #if defined(_MSC_VER)
