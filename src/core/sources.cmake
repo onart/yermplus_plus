@@ -4,6 +4,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_app.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_update.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_generic_update.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_transform.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_exec_graph.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_system.cpp
