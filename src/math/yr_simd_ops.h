@@ -11,8 +11,10 @@
 //
 // 판은 컴파일 시간에 고릅니다(yr_hardware.h 의 표식).
 //   YR_SIMD_SSE2  yr_simd_ops_sse2.h    x86-64, 웹(wasm SIMD128)
+//   YR_SIMD_NEON  yr_simd_ops_neon.h    ARM64
 //   그 밖          yr_simd_ops_scalar.h  intrinsic·인라인 어셈 없는 판(웹 SIMD 끔 등)
-// 판이 달라도 결과는 같습니다. 단 rcp4·rsqrt4 는 SIMD 판에서 근사(상대 오차 3e-7 이하)입니다.
+// x86-64·웹에서는 SSE2 판과 스칼라 판의 결과가 비트까지 같습니다. ARM64 는 FMA 를 쓰므로(NEON 외적, 컴파일러의 a*b+c 합치기)
+// 끝자리가 다를 수 있습니다. rcp4·rsqrt4 는 SIMD 판에서 근사(SSE2 측정 상대 오차 2.4e-7, ARM 은 실기기 측정 전)입니다.
 // 모든 함수는 inline 이라 단계별 cpp(<모듈>_<단계>.cpp)에서는 포함하지 마십시오(yr_hardware.h 참고).
 
 #include "../core/yr_hardware.h"
@@ -26,6 +28,8 @@ namespace yr {
 
 #if defined(YR_SIMD_SSE2)
 #   include "yr_simd_ops_sse2.h"
+#elif defined(YR_SIMD_NEON)
+#   include "yr_simd_ops_neon.h"
 #else
 #   include "yr_simd_ops_scalar.h"
 #endif
