@@ -29,7 +29,8 @@ namespace yr {
         /// D3D11·D3D12·WebGPU, 그리고 glClipControl 로 깊이 0~1 을 쓰는 GL 4.5+. 깊이 0~1, y 위.
         STANDARD,
         /// Vulkan. 깊이 0~1, NDC y 가 아래로 +. 투영에서 y 를 뒤집습니다(VK_KHR_maintenance1 의 음수 높이 뷰포트를 요구하지 않음).
-        /// 그래서 화면에서 감김 방향이 뒤집힙니다 — Vulkan 백엔드의 앞면 설정이 숨깁니다.
+        /// 클립 공간에서는 감김이 거꾸로 되지만 Vulkan 은 감김을 y 가 아래인 프레임버퍼 좌표에서 판정하므로 상쇄되어, 화면의 상과
+        /// 감김이 함께 바로 섭니다. 앞면 설정은 뒤집지 않습니다(yr_gfx_resource.h 머리 주석, 2026-10-18 실측).
         Y_FLIPPED,
         /// GLES3·WebGL, clip control 이 없는 GL. 깊이 -1~1, y 위. 저장 깊이 d 는 z_ndc = 2d - 1 로 들어갑니다
         /// (near 1, far -1 → 창 깊이 1·0). 깊이 버퍼 정밀도에서 역 Z 의 이득은 없지만 규약은 같습니다.
