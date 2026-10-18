@@ -245,6 +245,10 @@ namespace yr {
             bool hasTransferQueue = false;
             UploadRecorder upload;
             LiveList live;                          // 핸들이 살아 있는 리소스
+            std::vector<VulkanObject*> samplers;    // 살아 있는 샘플러(SamplerObject). 같은 옵션이면 다시 씀
+            struct {                                // 디바이스를 만들 때 켠 선택 기능
+                bool anisotropy = false;            // samplerAnisotropy
+            } features;
 
             QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
 
@@ -283,8 +287,11 @@ namespace yr {
                     tq.onSubmitted();
                     releaseFinished();
                     for(QueueTimeline* q : { &gq, &tq }) {
-                        for(VulkanObject* o : q->nextRelease) o->destroy(o, vma);
-                        q->nextRelease.clear();
+                        while(!q->nextRelease.empty()) {   // 지우는 중에 딸린 것(텍스처의 기본 샘플러)이 놓일 수 있음
+                            std::vector<VulkanObject*> v;
+                            v.swap(q->nextRelease);
+                            for(VulkanObject* o : v) o->destroy(o, vma);
+                        }
                     }
                     // 핸들이 아직 살아 있는 것(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등)은 GPU 쪽만 놓습니다.
                     // 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓).
@@ -293,6 +300,7 @@ namespace yr {
                         for(VulkanObject* o = live.head; o; o = o->liveNext) o->releaseGpu(o, vma);
                         live = LiveList{};
                     }
+                    samplers.clear();
                     gq.destroy(device);
                     tq.destroy(device);
                     if(vma) vmaDestroyAllocator(vma);
@@ -300,6 +308,7 @@ namespace yr {
                 }
                 vma = VK_NULL_HANDLE;
                 hasTransferQueue = false;
+                features = {};
                 device = VK_NULL_HANDLE;
                 graphicsQueue = VK_NULL_HANDLE;
                 gpu = VK_NULL_HANDLE;
@@ -594,6 +603,7 @@ namespace yr {
                 wanted.textureCompressionETC2 = available.textureCompressionETC2;
                 wanted.tessellationShader = available.tessellationShader;
                 wanted.geometryShader = available.geometryShader;
+                wanted.samplerAnisotropy = available.samplerAnisotropy;
 
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -614,6 +624,7 @@ namespace yr {
                 ctx->graphicsFamily = family;
                 vkGetDeviceQueue(ctx->device, family, 0, &ctx->graphicsQueue);
                 ctx->hasTransferQueue = hasTransfer;
+                ctx->features.anisotropy = available.samplerAnisotropy == VK_TRUE;
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -1677,7 +1688,378 @@ namespace yr {
         return b && bufferUploaded(b);
     }
 
-    // ---- 아직 구현하지 않은 것(G2d~G2g) ---------------------------------------------------------
+    // =====================================================================
+    // 텍스처·샘플러 (spec-04b G2d)
+    // =====================================================================
+
+    namespace {
+        /// 엔진 포맷 → Vulkan 포맷. 열거형 밖이면 VK_FORMAT_UNDEFINED.
+        VkFormat toVkFormat(TextureFormat format) {
+            switch(format) {
+                case TextureFormat::NONE: return VK_FORMAT_UNDEFINED;
+                case TextureFormat::RGBA8_UNORM: return VK_FORMAT_R8G8B8A8_UNORM;
+                case TextureFormat::RGBA8_SRGB: return VK_FORMAT_R8G8B8A8_SRGB;
+                case TextureFormat::BGRA8_UNORM: return VK_FORMAT_B8G8R8A8_UNORM;
+                case TextureFormat::BGRA8_SRGB: return VK_FORMAT_B8G8R8A8_SRGB;
+                case TextureFormat::R8_UNORM: return VK_FORMAT_R8_UNORM;
+                case TextureFormat::RG8_UNORM: return VK_FORMAT_R8G8_UNORM;
+                case TextureFormat::RGBA16_FLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
+                case TextureFormat::R32_FLOAT: return VK_FORMAT_R32_SFLOAT;
+                case TextureFormat::D24_UNORM_S8_UINT: return VK_FORMAT_D24_UNORM_S8_UINT;
+                case TextureFormat::D32_FLOAT: return VK_FORMAT_D32_SFLOAT;
+            }
+            YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+            return VK_FORMAT_UNDEFINED;
+        }
+
+        /// 이미지 레이아웃 전이 배리어(규칙 6). 큐 계열 이전이면 srcFamily·dstFamily 를 주고, 아니면 둘 다 IGNORED.
+        VkImageMemoryBarrier layoutTransitionBarrier(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
+            VkAccessFlags srcAccess, VkAccessFlags dstAccess, uint32_t mipLevels, uint32_t layers,
+            uint32_t srcFamily = VK_QUEUE_FAMILY_IGNORED, uint32_t dstFamily = VK_QUEUE_FAMILY_IGNORED) {
+            VkImageMemoryBarrier b{};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.srcAccessMask = srcAccess;
+            b.dstAccessMask = dstAccess;
+            b.oldLayout = oldLayout;
+            b.newLayout = newLayout;
+            b.srcQueueFamilyIndex = srcFamily;
+            b.dstQueueFamilyIndex = dstFamily;
+            b.image = image;
+            b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, layers };
+            return b;
+        }
+
+        struct SamplerObject : VulkanObject {
+            VkSampler sampler{};
+            SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
+        };
+
+        void destroySampler(VulkanObject* o, VmaAllocator vma) {
+            auto s = static_cast<SamplerObject*>(o);
+            if(vma) vkDestroySampler(ctx->device, s->sampler, nullptr);
+            delete s;
+        }
+
+        void releaseSamplerGpu(VulkanObject* o, VmaAllocator) {
+            auto s = static_cast<SamplerObject*>(o);
+            vkDestroySampler(ctx->device, s->sampler, nullptr);
+            s->sampler = VK_NULL_HANDLE;
+        }
+
+        /// 텍스처. TQ 로 올렸으면 이미지는 TRANSFER_DST → SHADER_READ_ONLY 전이를 해제 배리어에 실어 보냈고,
+        /// 그래픽스 큐에서 처음 쓰는 노드가 같은 전이의 획득 배리어를 칩니다(G3, needsAcquire).
+        struct TextureObject : VulkanObject {
+            VkImage image{};
+            VmaAllocation alloc{};
+            VkImageView view{};
+            VkFormat format = VK_FORMAT_UNDEFINED;
+            uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
+            Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
+        };
+
+        void destroyTexture(VulkanObject* o, VmaAllocator vma) {
+            auto t = static_cast<TextureObject*>(o);
+            if(vma) {
+                vkDestroyImageView(ctx->device, t->view, nullptr);
+                vmaDestroyImage(vma, t->image, t->alloc);
+            }
+            delete t;   // defaultSampler 의 참조도 여기서 놓임
+        }
+
+        void releaseTextureGpu(VulkanObject* o, VmaAllocator vma) {
+            auto t = static_cast<TextureObject*>(o);
+            vkDestroyImageView(ctx->device, t->view, nullptr);
+            vmaDestroyImage(vma, t->image, t->alloc);
+            t->view = VK_NULL_HANDLE;
+            t->image = VK_NULL_HANDLE;
+            t->alloc = VK_NULL_HANDLE;
+        }
+    }
+
+    // ---- 샘플러 --------------------------------------------------------------------------------
+
+    Sampler Graphics::createSampler(const SamplerCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(o.maxAnisotropy == 0 || !(o.minLod <= o.maxLod)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 같은 옵션이면 있는 것을 돌려줍니다(샘플러 한도 대비). 만드는 쪽이 카운터를 올려서 넘깁니다.
+        for(VulkanObject* v : ctx->samplers) {
+            auto s = static_cast<SamplerObject*>(v);
+            if(s->options == o) {
+                ++s->refs;
+                detail::setGfxResult(GfxResult::OK);
+                return Sampler(s);
+            }
+        }
+
+        // 열거형 → Vulkan 값 표. 칸 수는 열거형의 마지막 값으로 맞춥니다.
+        constexpr VkFilter FILTERS[] = { VK_FILTER_NEAREST, VK_FILTER_LINEAR };
+        constexpr VkSamplerMipmapMode MIPMAP_MODES[] = { VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_MIPMAP_MODE_LINEAR };
+        constexpr VkSamplerAddressMode ADDRESS_MODES[] = {
+            VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE };
+        constexpr VkCompareOp COMPARE_OPS[] = {
+            VK_COMPARE_OP_NEVER, VK_COMPARE_OP_LESS, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_LESS_OR_EQUAL,
+            VK_COMPARE_OP_GREATER, VK_COMPARE_OP_NOT_EQUAL, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_ALWAYS };
+        static_assert(std::size(FILTERS) == static_cast<size_t>(Filter::LINEAR) + 1, "Filter");
+        static_assert(std::size(MIPMAP_MODES) == static_cast<size_t>(Filter::LINEAR) + 1, "Filter");
+        static_assert(std::size(ADDRESS_MODES) == static_cast<size_t>(AddressMode::CLAMP_TO_EDGE) + 1, "AddressMode");
+        static_assert(std::size(COMPARE_OPS) == static_cast<size_t>(CompareOp::ALWAYS) + 1, "CompareOp");
+        if(static_cast<size_t>(o.magFilter) >= std::size(FILTERS) || static_cast<size_t>(o.minFilter) >= std::size(FILTERS)
+            || static_cast<size_t>(o.mipFilter) >= std::size(MIPMAP_MODES)
+            || static_cast<size_t>(o.addressU) >= std::size(ADDRESS_MODES) || static_cast<size_t>(o.addressV) >= std::size(ADDRESS_MODES)
+            || static_cast<size_t>(o.addressW) >= std::size(ADDRESS_MODES)
+            || (o.compare && static_cast<size_t>(o.compareOp) >= std::size(COMPARE_OPS))) {
+            YR_DEBUG_ALERT("enum value out of range in SamplerCreationOptions");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        VkSamplerCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        info.magFilter = FILTERS[static_cast<size_t>(o.magFilter)];
+        info.minFilter = FILTERS[static_cast<size_t>(o.minFilter)];
+        info.mipmapMode = MIPMAP_MODES[static_cast<size_t>(o.mipFilter)];
+        info.addressModeU = ADDRESS_MODES[static_cast<size_t>(o.addressU)];
+        info.addressModeV = ADDRESS_MODES[static_cast<size_t>(o.addressV)];
+        info.addressModeW = ADDRESS_MODES[static_cast<size_t>(o.addressW)];
+        // 이방성은 장치 기능이 있을 때만, 상한으로 줄여서. 없으면 끈 채로 만듭니다.
+        if(o.maxAnisotropy > 1 && ctx->features.anisotropy) {
+            info.anisotropyEnable = VK_TRUE;
+            info.maxAnisotropy = std::min(static_cast<float>(o.maxAnisotropy), ctx->limits.maxSamplerAnisotropy);
+        }
+        info.compareEnable = o.compare ? VK_TRUE : VK_FALSE;
+        info.compareOp = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : VK_COMPARE_OP_ALWAYS;
+        info.minLod = o.minLod;
+        info.maxLod = o.maxLod;
+        info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;   // 경계 색 자르기는 두지 않으므로 쓰이지 않음
+
+        auto s = std::make_unique<SamplerObject>();
+        s->options = o;
+        const VkResult r = vkCreateSampler(ctx->device, &info, nullptr, &s->sampler);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        s->destroy = destroySampler;
+        s->releaseGpu = releaseSamplerGpu;
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        ctx->samplers.push_back(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Sampler(s.release());
+    }
+
+    void Sampler::disposeValue() {
+        auto s = static_cast<VulkanObject*>(get());
+        if(isCurrent(s)) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
+            auto& v = ctx->samplers;
+            v.erase(std::find(v.begin(), v.end(), s));
+        }
+        disposeObject(s);
+    }
+
+    // ---- 텍스처 --------------------------------------------------------------------------------
+
+    Texture Graphics::createTexture(const TextureCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        const VkFormat format = toVkFormat(o.format);
+        const uint32_t texel = formatBytes(o.format);
+        const bool cube = o.type == TextureType::CUBE;
+        if(o.type != TextureType::TEXTURE_2D && !cube) {
+            YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        uint32_t maxMips = 1;
+        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || !o.data
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 깊이 텍스처는 렌더 타깃(G3)에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        const uint32_t maxDim = cube ? ctx->limits.maxImageDimensionCube : ctx->limits.maxImageDimension2D;
+        if(isDepthFormat(o.format) || o.width > maxDim || o.height > maxDim) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(ctx->gpu, format, &fp);
+        if(!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+
+        auto t = std::make_unique<TextureObject>();
+        t->format = format;
+        t->width = o.width;
+        t->height = o.height;
+        t->mipLevels = o.mipLevels;
+        t->layers = cube ? 6 : 1;
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
+        t->destroy = destroyTexture;
+
+        // 이미지(GPU 전용 메모리)와 뷰. 실패하면 만든 것까지 destroyTexture 가 놓습니다(빈 핸들은 무시됨).
+        VkImageCreateInfo ii{};
+        ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        ii.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+        ii.imageType = VK_IMAGE_TYPE_2D;
+        ii.format = format;
+        ii.extent = { o.width, o.height, 1 };
+        ii.mipLevels = o.mipLevels;
+        ii.arrayLayers = t->layers;
+        ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;   // TQ 로 올리면 소유권 이전(해제·획득 배리어 쌍)
+        ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VkResult r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+        if(r == VK_SUCCESS) {
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = t->image;
+            vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = format;
+            vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, o.mipLevels, 0, t->layers };
+            r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+        }
+        if(r != VK_SUCCESS) {
+            destroyTexture(t.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+
+        // 스테이징 배치: 원본은 면마다 밉 0, 1, … 를 틈 없이 이어 붙였고, 스테이징은 칸마다 시작을 4 와 텍셀 크기의
+        // 배수로 맞춥니다(전송 전용 큐의 bufferOffset 은 4 의 배수여야 함 — vkCmdCopyBufferToImage 의 VUID).
+        const VkDeviceSize regionAlign = std::max<VkDeviceSize>(4, texel);
+        std::vector<VkBufferImageCopy> regions;
+        regions.reserve(size_t(t->layers) * o.mipLevels);
+        VkDeviceSize stagingSize = 0;
+        for(uint32_t layer = 0; layer < t->layers; ++layer) {
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                VkBufferImageCopy c{};
+                c.bufferOffset = alignUp(stagingSize, regionAlign);
+                c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
+                c.imageExtent = { w, h, 1 };
+                regions.push_back(c);
+                stagingSize = c.bufferOffset + VkDeviceSize(w) * h * texel;
+            }
+        }
+        auto staging = std::make_unique<StagingObject>();
+        uint8_t* mapped = nullptr;
+        r = createVkBuffer(stagingSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, &staging->buffer, &staging->alloc, &mapped);
+        if(r == VK_SUCCESS) {
+            r = openUploadCmd();
+            if(r != VK_SUCCESS) vmaDestroyBuffer(ctx->vma, staging->buffer, staging->alloc);
+        }
+        if(r != VK_SUCCESS) {
+            destroyTexture(t.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        const uint8_t* src = static_cast<const uint8_t*>(o.data);
+        for(const VkBufferImageCopy& c : regions) {
+            const size_t bytes = size_t(c.imageExtent.width) * c.imageExtent.height * texel;
+            std::memcpy(mapped + c.bufferOffset, src, bytes);
+            src += bytes;
+        }
+        vmaFlushAllocation(ctx->vma, staging->alloc, 0, VK_WHOLE_SIZE);   // 일관 메모리면 아무것도 안 함
+
+        // UNDEFINED → TRANSFER_DST(내용은 버림), 복사, TRANSFER_DST → SHADER_READ_ONLY.
+        // TQ 면 마지막 전이를 해제 배리어로 싣고(목적 단계·접근은 획득 쪽이 정함), 그래픽스 큐면 셰이더 읽기까지 바로 엽니다.
+        UploadRecorder& u = ctx->upload;
+        const VkImageMemoryBarrier toDst = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            0, VK_ACCESS_TRANSFER_WRITE_BIT, o.mipLevels, t->layers);
+        vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
+        vkCmdCopyBufferToImage(u.cmd, staging->buffer, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            static_cast<uint32_t>(regions.size()), regions.data());
+        if(ctx->hasTransferQueue) {
+            const VkImageMemoryBarrier release = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, 0, o.mipLevels, t->layers,
+                ctx->tq.family, ctx->gq.family);
+            vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
+            t->needsAcquire = true;
+        }
+        else {
+            const VkImageMemoryBarrier toRead = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, o.mipLevels, t->layers);
+            vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &toRead);
+        }
+
+        staging->destroy = destroyStaging;
+        staging->generation = ctx->generation;
+        for(VulkanObject* v : { static_cast<VulkanObject*>(t.get()), static_cast<VulkanObject*>(staging.get()) }) {
+            v->uploadOnTransfer = ctx->hasTransferQueue;
+            v->uploadSerial = UNSUBMITTED;
+            u.stamps.push_back(v);
+        }
+        ctx->releaseWhenDone(staging.release());   // 제출 전이라 업로드 큐의 nextRelease 로. 제출해 끝나면 해제
+
+        r = finishCreationUpload();
+        if(r != VK_SUCCESS) {   // 실행되지 않음(번호 0)
+            destroyTexture(t.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        t->releaseGpu = releaseTextureGpu;
+        t->generation = ctx->generation;
+        ctx->live.link(t.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Texture(t.release());
+    }
+
+    void Texture::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    uint32_t Texture::width() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t) { YR_DEBUG_ALERT("empty Texture handle"); return 0; }
+        return t->width;
+    }
+
+    uint32_t Texture::height() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t) { YR_DEBUG_ALERT("empty Texture handle"); return 0; }
+        return t->height;
+    }
+
+    bool Texture::isUploaded() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !isCurrent(t)) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        QueueTimeline& q = t->uploadOnTransfer ? ctx->tq : ctx->gq;
+        return q.isDone(ctx->device, t->uploadSerial);
+    }
+
+    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
+        if(!ctx || !ctx->device) return false;
+        const VkFormat vf = toVkFormat(format);
+        if(vf == VK_FORMAT_UNDEFINED) return false;
+        VkFormatFeatureFlags need = 0;
+        switch(usage) {
+            case FormatUsage::SAMPLED: need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT; break;
+            case FormatUsage::COLOR_TARGET: need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT; break;
+            case FormatUsage::DEPTH_TARGET: need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT; break;
+        }
+        if(need == 0) {
+            YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
+            return false;
+        }
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(ctx->gpu, vf, &fp);
+        return (fp.optimalTilingFeatures & need) == need;
+    }
+
+    // ---- 아직 구현하지 않은 것(G2e~G2g) ---------------------------------------------------------
 
     namespace {
         template<class H>
@@ -1687,21 +2069,13 @@ namespace yr {
         }
     }
 
-    Texture Graphics::createTexture(const TextureCreationOptions&) { return unsupported<Texture>(); }
-    Sampler Graphics::createSampler(const SamplerCreationOptions&) { return unsupported<Sampler>(); }
     ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions&) { return unsupported<ShaderModule>(); }
     Pipeline Graphics::createPipeline(const PipelineCreationOptions&) { return unsupported<Pipeline>(); }
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
 
     bool Graphics::supports(GfxFeature) { return false; }
-    bool Graphics::supportsFormat(TextureFormat, FormatUsage) { return false; }
 
     // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
-    void Sampler::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
-    void Texture::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
-    uint32_t Texture::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
-    uint32_t Texture::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
-    bool Texture::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
     void ShaderModule::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     ShaderStage ShaderModule::stage() const { YR_DEBUG_ALERT("unreachable"); return ShaderStage::VERTEX; }
     void Pipeline::disposeValue() { YR_DEBUG_ALERT("unreachable"); }

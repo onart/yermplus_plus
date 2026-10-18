@@ -446,6 +446,7 @@ namespace yr {
 
     struct TextureCreationOptions {
         TextureType type = TextureType::TEXTURE_2D;
+        /// 깊이 포맷은 UNSUPPORTED 입니다(깊이 텍스처는 렌더 타깃에서 생김).
         TextureFormat format = TextureFormat::RGBA8_UNORM;
         uint32_t width = 0;
         uint32_t height = 0;
