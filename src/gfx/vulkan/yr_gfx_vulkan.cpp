@@ -71,12 +71,15 @@ namespace yr {
         /// 아직 제출하지 않은 묶음 안의 업로드. 제출할 때 진짜 번호로 바뀝니다.
         constexpr uint64_t UNSUBMITTED = UINT64_MAX;
 
+        struct VulkanObject;
+
         struct QueueTimeline {
             struct Pending {
                 uint64_t serial;
                 VkFence fence;
                 VkCommandBuffer cmd;   // 이 큐의 업로드 명령 버퍼면 끝난 뒤 돌려받음. 노드의 제출이면 VK_NULL_HANDLE
                 bool ownedFence;       // 이 큐가 만든 펜스면 끝난 뒤 리셋해 다시 씀. 노드의 슬롯 펜스는 노드가 관리
+                std::vector<VulkanObject*> release;   // 이 제출이 끝나면 놓을 것(다른 큐도 기다려야 하면 그쪽으로 옮김)
             };
             VkQueue queue{};
             uint32_t family = 0;
@@ -86,8 +89,10 @@ namespace yr {
             std::vector<Pending> pending;   // 제출 순서(= 번호 순서)
             std::vector<VkFence> freeFences;
             std::vector<VkCommandBuffer> freeCmds;
+            std::vector<VulkanObject*> nextRelease;   // 아직 제출하지 않은 번호를 기다리는 것(기록 중인 그리기, 열린 묶음)
+            std::vector<VulkanObject*> finished;      // 칸이 끝나 나온 것. VulkanContext::releaseFinished 가 다시 판정
 
-            /// 앞에서 count 개를 끝난 것으로 거둡니다. 이 큐의 펜스는 리셋해 돌려받습니다.
+            /// 앞에서 count 개를 끝난 것으로 거둡니다. 이 큐의 펜스는 리셋해 돌려받고, 매달린 것은 finished 로 옮깁니다.
             void retireFront(VkDevice device, size_t count) {
                 if(count == 0) return;
                 for(size_t i = 0; i < count; ++i) {
@@ -97,6 +102,7 @@ namespace yr {
                         freeFences.push_back(p.fence);
                     }
                     if(p.cmd) freeCmds.push_back(p.cmd);
+                    finished.insert(finished.end(), p.release.begin(), p.release.end());
                 }
                 if(pending[count - 1].serial > completed) completed = pending[count - 1].serial;
                 pending.erase(pending.begin(), pending.begin() + static_cast<ptrdiff_t>(count));
@@ -141,6 +147,29 @@ namespace yr {
                 return false;
             }
 
+            /// o 가 serial 을 기다려야 하면 그 번호 이상인 가장 이른 칸에 매달고 true. 이미 끝났으면 false.
+            /// 제출 전인 번호면 nextRelease 에 두고, 다음 제출 때 다시 판정합니다.
+            bool attachRelease(VulkanObject* o, uint64_t serial) {
+                if(serial <= completed) return false;
+                if(serial > submitted) {
+                    nextRelease.push_back(o);
+                    return true;
+                }
+                for(Pending& p : pending) {
+                    if(p.serial >= serial) {
+                        p.release.push_back(o);
+                        return true;
+                    }
+                }
+                return false;   // completed < serial <= submitted 이면 마지막 칸(번호 submitted)이 늘 있음
+            }
+
+            /// 제출한 직후: 제출 전 번호를 기다리던 것을 다시 판정하도록 넘깁니다.
+            void onSubmitted() {
+                finished.insert(finished.end(), nextRelease.begin(), nextRelease.end());
+                nextRelease.clear();
+            }
+
             /// 디바이스 유휴 뒤: 제출한 것은 전부 끝났습니다.
             void markAllCompleted(VkDevice device) { markCompleted(device, submitted); }
 
@@ -158,6 +187,10 @@ namespace yr {
         struct VulkanObject : detail::GfxObject {
             /// 지연 해제가 끝났을 때 GPU 쪽까지 놓고 객체를 지웁니다.
             void (*destroy)(VulkanObject*, VmaAllocator) = nullptr;
+            /// 핸들이 살아 있는데 디바이스를 놓을 때 GPU 쪽만 놓습니다. 객체는 남고, 핸들은 빈 껍데기가 됩니다.
+            void (*releaseGpu)(VulkanObject*, VmaAllocator) = nullptr;
+            VulkanObject* livePrev = nullptr;   // LiveList
+            VulkanObject* liveNext = nullptr;
             uint32_t generation = 0;        // 만든 디바이스 세대
             uint64_t graphicsUse = 0;       // 그래픽스 큐에서 마지막으로 쓴 번호(G3 의 기록이 찍음)
             uint64_t uploadSerial = 0;      // 업로드 큐에서 올린 번호. 올린 게 없으면 0
@@ -171,6 +204,27 @@ namespace yr {
             std::vector<VkBufferMemoryBarrier> releases; // TQ 일 때 끝에 칠 해제 배리어
             std::vector<VulkanObject*> stamps;           // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
             uint32_t depth = 0;                          // beginUploadBatch 중첩 깊이
+        };
+
+        /// 핸들이 살아 있는 리소스(침입형 양방향 목록). 디바이스를 놓을 때 남은 것의 GPU 쪽을 강제로 놓는 데 씁니다.
+        struct LiveList {
+            VulkanObject* head = nullptr;
+            uint32_t count = 0;
+
+            void link(VulkanObject* o) {
+                o->livePrev = nullptr;
+                o->liveNext = head;
+                if(head) head->livePrev = o;
+                head = o;
+                ++count;
+            }
+            void unlink(VulkanObject* o) {
+                if(o->livePrev) o->livePrev->liveNext = o->liveNext;
+                else head = o->liveNext;
+                if(o->liveNext) o->liveNext->livePrev = o->livePrev;
+                o->livePrev = o->liveNext = nullptr;
+                --count;
+            }
         };
 
         struct VulkanContext {
@@ -190,26 +244,54 @@ namespace yr {
             QueueTimeline tq;                       // 전송 전용 패밀리가 있을 때만(hasTransferQueue)
             bool hasTransferQueue = false;
             UploadRecorder upload;
-            std::vector<VulkanObject*> retired;     // 마지막 참조가 놓였고 GPU 사용이 끝나기를 기다리는 것
-            uint32_t liveResources = 0;             // 핸들이 살아 있는 리소스 수(누수 확인용)
+            LiveList live;                          // 핸들이 살아 있는 리소스
 
             QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
+
+            /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 아직 남은 큐의 제출 칸에
+            /// 매답니다. 해제 목록을 훑지 않습니다 — 칸이 끝나면 그 칸에 매달린 것만 놓입니다(spec-04b §6.1).
+            void releaseWhenDone(VulkanObject* o) {
+                QueueTimeline& uq = o->uploadOnTransfer ? tq : gq;
+                if(gq.attachRelease(o, o->graphicsUse)) return;
+                if(uq.attachRelease(o, o->uploadSerial)) return;
+                o->destroy(o, vma);
+            }
+
+            /// 끝난 칸에서 나온 것을 다시 판정합니다(다른 큐를 아직 기다리면 그쪽 칸으로).
+            void releaseFinished() {
+                for(QueueTimeline* q : { &gq, &tq }) {
+                    while(!q->finished.empty()) {
+                        std::vector<VulkanObject*> v;
+                        v.swap(q->finished);
+                        for(VulkanObject* o : v) releaseWhenDone(o);
+                    }
+                }
+            }
 
             void destroyDevice() {
                 if(device) {
                     vkDeviceWaitIdle(device);
-                    gq.markAllCompleted(device);
-                    tq.markAllCompleted(device);
                     if(upload.depth || upload.cmd) {
                         LOGWITH("Upload batch still open at device destruction; its transfers are dropped");
                     }
                     for(VulkanObject* o : upload.stamps) o->uploadSerial = 0;   // 실행되지 않음 → 기다릴 것 없음
                     upload = UploadRecorder{};
-                    for(VulkanObject* o : retired) o->destroy(o, vma);
-                    retired.clear();
-                    if(liveResources) {
-                        // 핸들이 아직 살아 있으면 VMA 가 누수를 assert 로 멈춥니다. 그 전에 알립니다.
-                        YR_DEBUG_ALERT("graphics resources still alive at device destruction:", liveResources);
+                    // 유휴이므로 제출한 것은 모두 끝났고, 제출하지 못한 기록이 쓰던 것도 이제 놓아도 됩니다.
+                    gq.markAllCompleted(device);
+                    tq.markAllCompleted(device);
+                    gq.onSubmitted();
+                    tq.onSubmitted();
+                    releaseFinished();
+                    for(QueueTimeline* q : { &gq, &tq }) {
+                        for(VulkanObject* o : q->nextRelease) o->destroy(o, vma);
+                        q->nextRelease.clear();
+                    }
+                    // 핸들이 아직 살아 있는 것(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등)은 GPU 쪽만 놓습니다.
+                    // 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓).
+                    if(live.count) {
+                        LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
+                        for(VulkanObject* o = live.head; o; o = o->liveNext) o->releaseGpu(o, vma);
+                        live = LiveList{};
                     }
                     gq.destroy(device);
                     tq.destroy(device);
@@ -218,7 +300,6 @@ namespace yr {
                 }
                 vma = VK_NULL_HANDLE;
                 hasTransferQueue = false;
-                liveResources = 0;
                 device = VK_NULL_HANDLE;
                 graphicsQueue = VK_NULL_HANDLE;
                 gpu = VK_NULL_HANDLE;
@@ -557,24 +638,12 @@ namespace yr {
             ctx->destroyDevice();
             return createDevice();
         }
-        /// 끝난 것을 거두고, 해제 목록에서 GPU 사용이 끝난 것을 놓습니다. 목록 전체를 훑습니다(넣은 순서와 끝나는 순서가
-        /// 다를 수 있어 앞에서 멈추지 않음). 비교가 정수 몇 개라 전체를 훑어도 쌉니다.
+        /// 끝난 제출을 거두고, 그 칸에 매달려 있던 것을 놓습니다(다른 큐를 아직 기다리면 그쪽 칸으로).
+        /// 제출할 때와 생성할 때 부릅니다.
         void collectRetired() {
             ctx->gq.poll(ctx->device);
             if(ctx->hasTransferQueue) ctx->tq.poll(ctx->device);
-            auto& v = ctx->retired;
-            for(size_t i = 0; i < v.size();) {
-                VulkanObject* o = v[i];
-                QueueTimeline& uq = o->uploadOnTransfer ? ctx->tq : ctx->gq;
-                if(o->graphicsUse <= ctx->gq.completed && o->uploadSerial <= uq.completed) {
-                    o->destroy(o, ctx->vma);
-                    v[i] = v.back();
-                    v.pop_back();
-                }
-                else {
-                    ++i;
-                }
-            }
+            ctx->releaseFinished();
         }
 
         /// 디바이스 유휴를 기다리고, 그동안 제출한 것을 전부 끝난 것으로 둡니다.
@@ -590,7 +659,8 @@ namespace yr {
             const VkResult r = vkQueueSubmit(ctx->gq.queue, 1, &info, fence);
             if(r != VK_SUCCESS) return r;
             *serial = ++ctx->gq.submitted;
-            ctx->gq.pending.push_back({ *serial, fence, VK_NULL_HANDLE, false });
+            ctx->gq.pending.push_back({ *serial, fence, VK_NULL_HANDLE, false, {} });
+            ctx->gq.onSubmitted();
             collectRetired();
             return VK_SUCCESS;
         }
@@ -1167,6 +1237,13 @@ namespace yr {
             delete b;
         }
 
+        /// 디바이스를 놓을 때 핸들이 살아 있으면 GPU 쪽만 놓습니다. 객체는 핸들이 놓일 때 destroyBuffer(vma 없이)가 지웁니다.
+        void releaseBufferGpu(VulkanObject* o, VmaAllocator vma) {
+            auto b = static_cast<BufferObject*>(o);
+            for(uint32_t i = 0; i < b->copyCount; ++i) vmaDestroyBuffer(vma, b->copies[i].buffer, b->copies[i].alloc);
+            b->copyCount = 0;
+        }
+
         struct StagingObject : VulkanObject {
             VkBuffer buffer{};
             VmaAllocation alloc{};
@@ -1200,9 +1277,8 @@ namespace yr {
                 o->destroy(o, VK_NULL_HANDLE);
                 return;
             }
-            --ctx->liveResources;
-            ctx->retired.push_back(o);
-            collectRetired();
+            ctx->live.unlink(o);
+            ctx->releaseWhenDone(o);   // 거두기는 다음 제출·생성 때. 놓을 때마다 훑지 않습니다
         }
 
         // ---- 업로드 ------------------------------------------------------------------------------
@@ -1291,7 +1367,7 @@ namespace yr {
                 o->uploadSerial = UNSUBMITTED;
                 u.stamps.push_back(o);
             }
-            ctx->retired.push_back(staging.release());   // 제출해 끝나면 해제
+            ctx->releaseWhenDone(staging.release());   // 제출 전이라 업로드 큐의 nextRelease 로. 제출해 끝나면 해제
             return VK_SUCCESS;
         }
 
@@ -1337,7 +1413,7 @@ namespace yr {
             uint64_t serial = 0;
             if(r == VK_SUCCESS) {
                 serial = ++q.submitted;
-                q.pending.push_back({ serial, fence, u.cmd, true });
+                q.pending.push_back({ serial, fence, u.cmd, true, {} });
             }
             else {
                 if(fence) q.freeFences.push_back(fence);
@@ -1347,6 +1423,7 @@ namespace yr {
             u.stamps.clear();
             u.releases.clear();
             u.cmd = VK_NULL_HANDLE;
+            q.onSubmitted();   // 실패했어도 번호 0 으로 다시 판정하면 바로 놓임
             collectRetired();
             return r;
         }
@@ -1423,8 +1500,9 @@ namespace yr {
         /// 만든 객체를 핸들에 넘길 준비. 실패한 객체는 이 함수를 거치지 않고 destroyBuffer 로 지웁니다.
         BufferObject* adopt(std::unique_ptr<BufferObject> b) {
             b->destroy = destroyBuffer;
+            b->releaseGpu = releaseBufferGpu;
             b->generation = ctx->generation;
-            ++ctx->liveResources;
+            ctx->live.link(b.get());
             detail::setGfxResult(GfxResult::OK);
             return b.release();
         }
