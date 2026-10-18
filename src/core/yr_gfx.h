@@ -2,6 +2,7 @@
 #define YR_GFX_H_
 
 #include "yr_exec_graph.h"
+#include "../math/yr_projection.h"
 #include "../platform/yr_gui.h"
 
 #include <cstddef>
@@ -9,6 +10,17 @@
 #include <vector>
 
 namespace yr {
+    /// 빌드된 백엔드의 클립 공간 규약. 투영·역투영·절두체 함수에 넘깁니다(yr_projection.h).
+    /// GL 계열은 glClipControl 을 쓰지 않으므로 Z_MINUS1 입니다(GL 을 4.5+ 로 올려 쓰게 되면 GL3 만 STANDARD 로 바꿉니다).
+#if defined(YR_USE_VULKAN)
+    inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::Y_FLIPPED;
+#elif defined(YR_USE_D3D11) || defined(YR_USE_D3D12) || defined(YR_USE_WEBGPU)
+    inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::STANDARD;
+#elif defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
+    inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::Z_MINUS1;
+#endif
+    // 백엔드 표식이 없는 번역 단위(백엔드와 무관한 코드)에는 정의하지 않습니다 — 쓰면 컴파일 오류.
+
     /// 링크된 그래픽스 백엔드의 이름. src/gfx/<backend>/ 의 번역 단위가 정확히 하나 정의합니다.
     const char* backendName() noexcept;
 

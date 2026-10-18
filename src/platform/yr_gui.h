@@ -16,13 +16,9 @@
 #include <cstdint>
 #include <functional>
 #include "../core/yr_ticket_vector.h"
+#include "../math/yr_math.h"
 
 namespace yr {
-
-    /// 임시 2D 벡터. 수학 라이브러리가 들어오면 그쪽 vec2 로 바꿉니다.
-    struct vec2 {
-        float x = 0, y = 0;
-    };
 
     /// 플랫폼 공통 키 코드. 값이 0 부터 빈틈없이 이어져 상태 배열의 인덱스로 바로 씁니다.
     /// 물리 키 위치 기준입니다(배열이 다른 자판에서도 Key::Q 는 QWERTY 의 Q 자리).

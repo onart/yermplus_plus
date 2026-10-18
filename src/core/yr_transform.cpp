@@ -64,7 +64,6 @@ namespace yr {
         cmat4 makeTRHS(const vec3& t, const quat& r, const vec3& h, const vec3& s) { return cmat4::TRHS(t, r, h, s); }
         bool decomposeMat(const cmat4& m, vec3* t, quat* r, vec3* s, vec3* h) { return decompose(m, t, r, s, h); }
         bool affineInverseOf(const cmat4& m, cmat4* out) { return m.affineInverse(out); }
-        vec3 transformPoint(const cmat4& m, const vec3& p) { return vec3(m * vec4(p, 1.0f)); }
         vec3 translationOf(const cmat4& m) { return vec3(m.col(3)); }
         cmat4 makeTS(const vec3& t, const vec3& s) {
             cmat4 r = cmat4::scale(s);
@@ -79,7 +78,6 @@ namespace yr {
         cmat3 makeTRHS(const vec2& t, const complex& r, float h, const vec2& s) { return cmat3::TRHS2D(t, r, h, s); }
         bool decomposeMat(const cmat3& m, vec2* t, complex* r, vec2* s, float* h) { return decompose2D(m, t, r, s, h); }
         bool affineInverseOf(const cmat3& m, cmat3* out) { return m.affineInverse2D(out); }
-        vec2 transformPoint(const cmat3& m, const vec2& p) { return vec2(m * vec3(p, 1.0f)); }
         vec2 translationOf(const cmat3& m) { return vec2(m.col(2)); }
         cmat3 makeTS(const vec2& t, const vec2& s) {
             cmat3 r = cmat3::scale2D(s);

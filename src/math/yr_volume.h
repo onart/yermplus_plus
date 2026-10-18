@@ -361,7 +361,7 @@ namespace yr {
     };
 
     /// 절두체(평면 6개의 교집합, 법선 안쪽). 평면의 순서는 의미가 없습니다.
-    /// 기본 생성값은 공간 전체(모든 칸이 늘 통과)입니다. 투영 행렬에서 만드는 함수는 클립 규약이 정해진 뒤에 둡니다.
+    /// 기본 생성값은 공간 전체(모든 칸이 늘 통과)입니다. 투영 행렬·원근 매개변수에서 만드는 함수는 yr_projection.h 에 있습니다.
     template<class V>
     struct alignas(16) BasicFrustum {
         YR_DETAIL_VOLUME_TYPES(Volume3D);

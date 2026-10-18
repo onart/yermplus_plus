@@ -526,4 +526,199 @@ namespace yr {
     bool decompose(const cmat4& m, vec3* t, quat* r, vec3* s, vec3* shear) { return decomposeT(m, t, r, s, shear); }
     bool decompose2D(const rmat3& m, vec2* t, complex* r, vec2* s, float* shear) { return decompose2DT(m, t, r, s, shear); }
     bool decompose2D(const cmat3& m, vec2* t, complex* r, vec2* s, float* shear) { return decompose2DT(m, t, r, s, shear); }
+
+    // ================================================================ 오일러
+    namespace {
+        /// 내재적 순서의 축 번호(0 = X, 1 = Y, 2 = Z). 열거형 밖이면 false.
+        bool eulerAxes(EulerOrder order, int axes[3]) {
+            if (order == EulerOrder::XYZ) { axes[0] = 0; axes[1] = 1; axes[2] = 2; return true; }
+            if (order == EulerOrder::XZY) { axes[0] = 0; axes[1] = 2; axes[2] = 1; return true; }
+            if (order == EulerOrder::YXZ) { axes[0] = 1; axes[1] = 0; axes[2] = 2; return true; }
+            if (order == EulerOrder::YZX) { axes[0] = 1; axes[1] = 2; axes[2] = 0; return true; }
+            if (order == EulerOrder::ZXY) { axes[0] = 2; axes[1] = 0; axes[2] = 1; return true; }
+            if (order == EulerOrder::ZYX) { axes[0] = 2; axes[1] = 1; axes[2] = 0; return true; }
+            return false;
+        }
+        /// 축 번호 순서가 (X, Y, Z) 의 짝수 순열(XYZ·YZX·ZXY)이면 +1, 홀수면 -1.
+        double eulerParity(const int axes[3]) { return (axes[1] == (axes[0] + 1) % 3) ? 1.0 : -1.0; }
+    }
+
+    quat quat::fromEuler(float yaw, float pitch, float roll, EulerOrder order) {
+        int axes[3];
+        if (!eulerAxes(order, axes)) { YR_DEBUG_ALERT("열거형 밖의 EulerOrder", int(order)); return quat(); }
+        const float angle[3] = { pitch, yaw, roll };   // 축 번호 X·Y·Z 에 묶인 각
+        const vec3 unit[3] = { vec3(1.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f) };
+        return rotationByUnit(unit[axes[0]], angle[axes[0]]) * rotationByUnit(unit[axes[1]], angle[axes[1]]) * rotationByUnit(unit[axes[2]], angle[axes[2]]);
+    }
+
+    // R = R_i(a)·R_j(b)·R_k(c), e = 순서의 짝홀 부호일 때(i, j, k 는 내재적 순서의 축):
+    //   R[i][k] = e·sin b,  (R[j][k], R[k][k]) = cos b·(-e·sin a, cos a),  (R[i][j], R[i][i]) = cos b·(-e·sin c, cos c).
+    // cos b 가 0 이면(짐벌 잠금) a 와 c 가 한 각으로 묶여 R 의 j 열이 R_i(a ∓ c) 만 남기므로 c = 0 으로 두고
+    //   (R[k][j], R[j][j]) = (e·sin a, cos a) 에서 a 를 읽습니다.
+    void quat::toEuler(float* yaw, float* pitch, float* roll, EulerOrder order) const {
+        int axes[3];
+        if (!eulerAxes(order, axes)) { YR_DEBUG_ALERT("열거형 밖의 EulerOrder", int(order)); return; }
+        const int i = axes[0], j = axes[1], k = axes[2];
+        const double e = eulerParity(axes);
+
+        const double n = std::sqrt(double(x) * x + double(y) * y + double(z) * z + double(w) * w);
+        const double qx = x / n, qy = y / n, qz = z / n, qw = w / n;
+        const double r[3][3] = {
+            { 1.0 - 2.0 * (qy * qy + qz * qz), 2.0 * (qx * qy - qw * qz),       2.0 * (qx * qz + qw * qy) },
+            { 2.0 * (qx * qy + qw * qz),       1.0 - 2.0 * (qx * qx + qz * qz), 2.0 * (qy * qz - qw * qx) },
+            { 2.0 * (qx * qz - qw * qy),       2.0 * (qy * qz + qw * qx),       1.0 - 2.0 * (qx * qx + qy * qy) },
+        };
+
+        const double cb = std::sqrt(r[i][i] * r[i][i] + r[i][j] * r[i][j]);
+        double angle[3];
+        angle[j] = std::atan2(e * r[i][k], cb);
+        if (cb >= 1e-6) {
+            angle[i] = std::atan2(-e * r[j][k], r[k][k]);
+            angle[k] = std::atan2(-e * r[i][j], r[i][i]);
+        }
+        else {
+            angle[i] = std::atan2(e * r[k][j], r[j][j]);
+            angle[k] = 0.0;
+        }
+        *pitch = float(angle[0]);
+        *yaw = float(angle[1]);
+        *roll = float(angle[2]);
+    }
+
+    // ================================================================ 반정밀도(f16)
+    // half: 부호 1 · 지수 5(치우침 15) · 가수 10. 정규 최소 2⁻¹⁴, 최대 65504, 비정규 단위 2⁻²⁴.
+    uint16_t floatToHalf(float f) {
+        uint32_t u;
+        std::memcpy(&u, &f, sizeof(u));
+        const uint32_t sign = (u >> 16) & 0x8000u;
+        u &= 0x7fffffffu;
+        if (u > 0x7f800000u) { return uint16_t(sign | 0x7e00u | ((u >> 13) & 0x3ffu)); }   // NaN: 조용하게, 가수 윗자리 유지
+        if (u >= 0x477ff000u) { return uint16_t(sign | 0x7c00u); }                          // 65520 이상(반올림하면 넘침)·무한
+        if (u >= 0x38800000u) {                                                              // 정규(2⁻¹⁴ 이상)
+            const uint32_t v = u - 0x38000000u;   // 지수 치우침 127 → 15
+            uint32_t r = v >> 13;
+            const uint32_t rest = v & 0x1fffu;
+            if (rest > 0x1000u || (rest == 0x1000u && (r & 1u))) { ++r; }   // 올림이 가수를 넘치면 지수로 올라감(맞는 결과)
+            return uint16_t(sign | r);
+        }
+        if (u <= 0x33000000u) { return uint16_t(sign); }   // 2⁻²⁵ 이하: 0(정확히 2⁻²⁵ 는 반이라 짝수 0)
+        // 비정규: 값 = m·2^(e-150), 단위 2⁻²⁴ 로 m >> (126 - e). e 는 102~112 라 밀기는 14~24.
+        const uint32_t e = u >> 23;
+        const uint32_t m = (u & 0x7fffffu) | 0x800000u;
+        const uint32_t shift = 126u - e;
+        uint32_t r = m >> shift;
+        const uint32_t rest = m & ((1u << shift) - 1u), half = 1u << (shift - 1u);
+        if (rest > half || (rest == half && (r & 1u))) { ++r; }   // 0x400 이 되면 정규 최소(맞는 결과)
+        return uint16_t(sign | r);
+    }
+
+    float halfToFloat(uint16_t h) {
+        const uint32_t sign = uint32_t(h & 0x8000u) << 16;
+        const uint32_t e = (h >> 10) & 0x1fu, m = h & 0x3ffu;
+        uint32_t u;
+        if (e == 0x1fu) { u = sign | 0x7f800000u | (m ? (0x400000u | (m << 13)) : 0u); }   // 무한, NaN(조용하게)
+        else if (e != 0u) { u = sign | ((e + 112u) << 23) | (m << 13); }                  // 정규
+        else if (m != 0u) {                                                                 // 비정규: m·2⁻²⁴ 를 정규 float 로
+            uint32_t s = 0;
+            uint32_t mm = m;
+            while (!(mm & 0x400u)) { mm <<= 1; ++s; }
+            u = sign | ((113u - s) << 23) | ((mm & 0x3ffu) << 13);
+        }
+        else { u = sign; }                                                                  // ±0
+        float f;
+        std::memcpy(&f, &u, sizeof(f));
+        return f;
+    }
+
+#if defined(YR_SIMD_SSE2)
+    // 비트 연산 판(F16C 는 AVX 급이라 무조건 경로에 못 씀). 스칼라 판과 같은 규칙을 칸마다 고릅니다.
+    // 비정규 결과는 float 덧셈의 반올림(가장 가까운 짝수)을 빌립니다: |f| + 0.5 의 낮은 비트가 곧 2⁻²⁴ 단위로 반올림한 값.
+    void floatToHalf4(uint16_t* out, const float* in) {
+        const __m128i u0 = _mm_castps_si128(_mm_loadu_ps(in));
+        const __m128i sign = _mm_and_si128(_mm_srli_epi32(u0, 16), _mm_set1_epi32(0x8000));
+        const __m128i u = _mm_and_si128(u0, _mm_set1_epi32(0x7fffffff));
+        // 부호 없는 비교 대신: u 는 31비트라 부호 있는 비교로 충분
+        const __m128i isNan = _mm_cmpgt_epi32(u, _mm_set1_epi32(0x7f800000));
+        const __m128i isBig = _mm_cmpgt_epi32(u, _mm_set1_epi32(0x477fefff));
+        const __m128i isNormal = _mm_cmpgt_epi32(u, _mm_set1_epi32(0x387fffff));
+        // 정규: (u - 치우침 + 0xfff + 가수 끝 비트) >> 13
+        const __m128i odd = _mm_and_si128(_mm_srli_epi32(u, 13), _mm_set1_epi32(1));
+        const __m128i normal = _mm_srli_epi32(_mm_add_epi32(_mm_add_epi32(u, _mm_set1_epi32(int(0xc8000fffu))), odd), 13);
+        // 비정규(0 포함): float 덧셈으로 반올림
+        const __m128i magic = _mm_set1_epi32(0x3f000000);   // 0.5f
+        const __m128i sub = _mm_sub_epi32(_mm_castps_si128(_mm_add_ps(_mm_castsi128_ps(u), _mm_castsi128_ps(magic))), magic);
+        const __m128i nan = _mm_or_si128(_mm_set1_epi32(0x7e00), _mm_and_si128(_mm_srli_epi32(u, 13), _mm_set1_epi32(0x3ff)));
+        __m128i r = _mm_or_si128(_mm_and_si128(isNormal, normal), _mm_andnot_si128(isNormal, sub));
+        r = _mm_or_si128(_mm_and_si128(isBig, _mm_set1_epi32(0x7c00)), _mm_andnot_si128(isBig, r));
+        r = _mm_or_si128(_mm_and_si128(isNan, nan), _mm_andnot_si128(isNan, r));
+        r = _mm_or_si128(r, sign);
+        // 32비트 칸 4개의 아래 16비트를 모읍니다(값이 0~0xffff 라 부호 있는 포화 묶기는 못 씀 — 16비트 뽑기로 짝수 칸 모으기)
+        r = _mm_shufflelo_epi16(r, _MM_SHUFFLE(3, 3, 2, 0));
+        r = _mm_shufflehi_epi16(r, _MM_SHUFFLE(3, 3, 2, 0));
+        r = _mm_shuffle_epi32(r, _MM_SHUFFLE(3, 3, 2, 0));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(out), r);
+    }
+
+    // 정규·무한·NaN 은 지수 칸을 옮기고, 비정규는 float 뺄셈(정확)으로 정규화합니다.
+    void halfToFloat4(float* out, const uint16_t* in) {
+        const __m128i h = _mm_unpacklo_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(in)), _mm_setzero_si128());
+        const __m128i shiftedExp = _mm_set1_epi32(0x7c00 << 13);
+        __m128i o = _mm_slli_epi32(_mm_and_si128(h, _mm_set1_epi32(0x7fff)), 13);
+        const __m128i exp = _mm_and_si128(o, shiftedExp);
+        o = _mm_add_epi32(o, _mm_set1_epi32((127 - 15) << 23));
+        const __m128i isInfNan = _mm_cmpeq_epi32(exp, shiftedExp);
+        const __m128i isSub = _mm_cmpeq_epi32(exp, _mm_setzero_si128());
+        const __m128i infNan = _mm_add_epi32(o, _mm_set1_epi32((128 - 16) << 23));
+        const __m128i quiet = _mm_andnot_si128(_mm_cmpeq_epi32(_mm_and_si128(h, _mm_set1_epi32(0x3ff)), _mm_setzero_si128()), _mm_set1_epi32(0x400000));
+        const __m128i magic = _mm_set1_epi32(113 << 23);
+        const __m128i sub = _mm_castps_si128(_mm_sub_ps(_mm_castsi128_ps(_mm_add_epi32(o, _mm_set1_epi32(1 << 23))), _mm_castsi128_ps(magic)));
+        __m128i r = _mm_or_si128(_mm_and_si128(isInfNan, _mm_or_si128(infNan, quiet)), _mm_andnot_si128(isInfNan, o));
+        r = _mm_or_si128(_mm_and_si128(isSub, sub), _mm_andnot_si128(isSub, r));
+        r = _mm_or_si128(r, _mm_slli_epi32(_mm_and_si128(h, _mm_set1_epi32(0x8000)), 16));
+        _mm_storeu_ps(out, _mm_castsi128_ps(r));
+    }
+#elif defined(YR_SIMD_NEON)
+    // 변환 명령(FPCR 의 반올림 모드 — 기본 가장 가까운 짝수, NaN 은 조용하게 가수 윗자리 유지).
+    void floatToHalf4(uint16_t* out, const float* in) { vst1_u16(out, vreinterpret_u16_f16(vcvt_f16_f32(vld1q_f32(in)))); }
+    void halfToFloat4(float* out, const uint16_t* in) { vst1q_f32(out, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(in)))); }
+#else
+    void floatToHalf4(uint16_t* out, const float* in) {
+        const uint16_t r[4] = { floatToHalf(in[0]), floatToHalf(in[1]), floatToHalf(in[2]), floatToHalf(in[3]) };
+        std::memcpy(out, r, sizeof(r));
+    }
+    void halfToFloat4(float* out, const uint16_t* in) {
+        const float r[4] = { halfToFloat(in[0]), halfToFloat(in[1]), halfToFloat(in[2]), halfToFloat(in[3]) };
+        std::memcpy(out, r, sizeof(r));
+    }
+#endif
+
+    // ================================================================ sRGB
+    namespace {
+        float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }   // NaN 은 그대로
+    }
+
+    // 1 은 정확히 1 로 보냅니다(식대로면 반올림으로 끝자리가 어긋남).
+    float srgbToLinear(float c) {
+        c = clamp01(c);
+        if (c == 1.0f) { return 1.0f; }
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    }
+    float linearToSrgb(float l) {
+        l = clamp01(l);
+        if (l == 1.0f) { return 1.0f; }
+        return l <= 0.0031308f ? l * 12.92f : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
+    }
+    float srgb8ToLinear(uint8_t c) {
+        struct Table {
+            float v[256];
+            Table() {
+                for (int i = 0; i < 256; ++i) {
+                    const double s = i / 255.0;
+                    v[i] = float(s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4));
+                }
+            }
+        };
+        static const Table table;
+        return table.v[c];
+    }
 }

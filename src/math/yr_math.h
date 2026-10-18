@@ -15,9 +15,19 @@
 //         기본값은 단위행렬, M * v 는 열벡터·v * M 은 행벡터 규약입니다.
 //         섞인 곱은 mul<R>(a, b)(결과 타입 R 을 고름), asTransposed() 는 저장을 다른 타입으로 읽어 복사 없이 전치를 줍니다.
 //   rmat3 행 우선 3x3·cmat3 열 우선 3x3. 행(열)마다 16바이트 패딩(48바이트, cmat3 는 GLSL std140 mat3 배치). 2D 동차 변환 포함.
-//   quat  사원수 (x, y, z, w) 저장, 해밀턴 곱. 회전·행렬 변환(양방향)·TRS·nlerp·slerp. 오일러는 아직 없음(축 규약과 함께).
+//   quat  사원수 (x, y, z, w) 저장, 해밀턴 곱. 회전·행렬 변환(양방향)·TRS·nlerp·slerp·오일러(fromEuler·toEuler).
 //   complex 복소수 (re, im) 8바이트. 2D 회전(단위 복소수)으로 씁니다: 곱·켤레·각도·행렬 변환·nlerp·slerp.
 //   decompose·decompose2D 아핀 행렬을 위치·회전·전단·스케일로 나눔(QR). 짝인 합성은 TRHS·TRHS2D.
+//   transformPoint·transformDir·projectPoint 행렬로 점(w = 1)·방향(w = 0)을 옮김, 원근 나눗셈 판.
+//   floatToHalf·halfToFloat 반정밀도(f16) 변환. srgbToLinear·linearToSrgb sRGB 전달 함수.
+// 투영·뷰 행렬(카메라)은 yr_projection.h 에 있습니다.
+//
+// 좌표 규약(엔진 전체).
+//   3D  왼손, Y-up, 카메라 앞 +Z(화면 오른쪽 +X, 위 +Y, 안쪽 +Z). 월드·뷰 공간 모두 같습니다.
+//       외적·사원수·회전 행렬 식은 손 방향과 무관하고, 보이는 방향만 정해집니다: +Y 둘레 양의 회전은 +Z(앞)를 +X(오른쪽)로
+//       돌립니다(위에서 내려다보면 시계 방향, "오른쪽으로 도는 요").
+//   2D  y 위. 회전은 x 축이 y 축 쪽으로 도는 쪽(화면에서 반시계)이 양수입니다.
+//   오일러 요(Y) → 피치(X) → 롤(Z) 내재적이 기본(EulerOrder::YXZ, 외재적으로는 Z, X, Y 순서 적용). 라디안.
 // swizzle 은 모두 vec4 를 돌려줍니다. vec3·vec2 에서 없는 칸은 0 입니다.
 // 같음(==)은 칸마다 |차| <= float 엡실론(절대값)입니다.
 // 로그에는 _repr 로 찍힙니다(yr_log.h 가 찾아 씀).
@@ -1119,6 +1129,12 @@ namespace yr {
         return r;
     }
 
+    // ================================================================ 오일러 순서
+    /// 오일러 각의 회전 순서. 이름은 내재적(물체의 축을 따라 도는) 순서입니다: YXZ 는 Y 둘레로 돌고, 돌아간 X 둘레로, 다시 돌아간 Z
+    /// 둘레로 돕니다. 사원수로는 q = q_Y · q_X · q_Z 이고, 벡터에는 오른쪽부터(Z, X, Y 순서 = 외재적 ZXY) 걸립니다.
+    /// 각은 순서와 무관하게 축에 묶입니다: 요는 Y, 피치는 X, 롤은 Z 둘레입니다.
+    enum class EulerOrder : uint8_t { XYZ, XZY, YXZ, YZX, ZXY, ZYX };
+
     // ================================================================ quat
     /// 사원수. 저장은 (x, y, z, w) = (i, j, k, 1 의 계수), 16바이트 정렬. w 가 실수부입니다(옛 Quaternion 은 w 가 앞이었음).
     /// 곱은 해밀턴 곱이고 a * b 는 "b 를 먼저, 그다음 a" 의 회전입니다.
@@ -1210,6 +1226,15 @@ namespace yr {
         static quat fromRotation(const cmat3& m);
         static quat fromRotation(const rmat4& m);
         static quat fromRotation(const cmat4& m);
+
+        /// 오일러 각(라디안)의 회전. 요는 Y, 피치는 X, 롤은 Z 둘레이고, order 가 도는 순서입니다(EulerOrder 참고).
+        /// 기본 YXZ 에서 요가 양수면 +Z(앞)가 +X(오른쪽)로, 피치가 양수면 +Y(위)가 +Z(앞)로(고개 숙임), 롤이 양수면 +X 가 +Y 로 돕니다.
+        /// order 가 열거형 밖의 값이면 YR_DEBUG_ALERT 후 무회전입니다.
+        static quat fromEuler(float yaw, float pitch, float roll, EulerOrder order = EulerOrder::YXZ);
+        /// fromEuler 의 역. 첫째·셋째 축의 각은 (-π, π], 가운데 축의 각은 [-π/2, π/2] 로 돌려줍니다(기본 YXZ 면 요·롤, 피치).
+        /// 짐벌 잠금(가운데 각이 ±π/2, 판정은 가운데 축 코사인 < 1e-6)이면 셋째 축의 각을 0 으로 두고 나머지를 첫째 축에 몹니다.
+        /// 크기는 상관없습니다(정규화해서 읽음). 계산은 double 로 합니다. order 가 열거형 밖이면 YR_DEBUG_ALERT 후 out 은 그대로입니다.
+        void toEuler(float* yaw, float* pitch, float* roll, EulerOrder order = EulerOrder::YXZ) const;
 
         /// [x y z w].
         void _repr(std::ostream& os) const;
@@ -1319,6 +1344,54 @@ namespace yr {
     /// 2D 는 행렬식을 정확히 계산하므로 두 열이 정확히 평행하면 반드시 false 입니다.
     bool decompose2D(const rmat3& m, vec2* t, complex* r, vec2* s, float* shear = nullptr);
     bool decompose2D(const cmat3& m, vec2* t, complex* r, vec2* s, float* shear = nullptr);
+
+    // ================================================================ 점·방향 변환
+    // 3D 는 4x4 와 vec3, 2D 는 동차 3x3 과 vec2 입니다.
+    // transformPoint 는 w = 1 로 곱하고 나누지 않습니다(아핀 가정 — 마지막 행이 0 0 0 1 이 아니면 그 값은 버려짐).
+    // transformDir 는 w = 0 으로 곱합니다(이동이 빠짐). 법선은 법선 행렬(normalMatrix)로 옮기십시오.
+    // projectPoint 는 w = 1 로 곱한 뒤 결과 w 로 나눕니다(투영 행렬용). w 가 0 이거나 유한하지 않으면 false, out 은 그대로입니다.
+    inline vec3 transformPoint(const rmat4& m, const vec3& p) { return vec3(m * vec4(p, 1.0f)); }
+    inline vec3 transformPoint(const cmat4& m, const vec3& p) { return vec3(m * vec4(p, 1.0f)); }
+    inline vec3 transformDir(const rmat4& m, const vec3& d) { return vec3(m * vec4(d, 0.0f)); }
+    inline vec3 transformDir(const cmat4& m, const vec3& d) { return vec3(m * vec4(d, 0.0f)); }
+    inline vec2 transformPoint(const rmat3& m, const vec2& p) { return vec2(m * vec4(p, 1.0f, 0.0f)); }
+    inline vec2 transformPoint(const cmat3& m, const vec2& p) { return vec2(m * vec4(p, 1.0f, 0.0f)); }
+    inline vec2 transformDir(const rmat3& m, const vec2& d) { return vec2(m * vec4(d, 0.0f, 0.0f)); }
+    inline vec2 transformDir(const cmat3& m, const vec2& d) { return vec2(m * vec4(d, 0.0f, 0.0f)); }
+    namespace detail {
+        inline bool divideByW(const vec4& r, float w, vec3* out) {
+            if (w == 0.0f || !std::isfinite(w)) { return false; }
+            *out = vec3(r) * (1.0f / w);
+            return true;
+        }
+        inline bool divideByW(const vec4& r, float w, vec2* out) {
+            if (w == 0.0f || !std::isfinite(w)) { return false; }
+            *out = vec2(r) * (1.0f / w);
+            return true;
+        }
+    }
+    inline bool projectPoint(const rmat4& m, const vec3& p, vec3* out) { const vec4 r = m * vec4(p, 1.0f); return detail::divideByW(r, r.w, out); }
+    inline bool projectPoint(const cmat4& m, const vec3& p, vec3* out) { const vec4 r = m * vec4(p, 1.0f); return detail::divideByW(r, r.w, out); }
+    inline bool projectPoint(const rmat3& m, const vec2& p, vec2* out) { const vec4 r = m * vec4(p, 1.0f, 0.0f); return detail::divideByW(r, r.z, out); }
+    inline bool projectPoint(const cmat3& m, const vec2& p, vec2* out) { const vec4 r = m * vec4(p, 1.0f, 0.0f); return detail::divideByW(r, r.z, out); }
+
+    // ================================================================ 반정밀도(f16)
+    // IEEE 754 binary16 비트(uint16_t)와 float 사이의 변환입니다.
+    // float → half 는 가장 가까운 쪽으로 반올림(반이면 짝수)하고, 넘치면 ±무한, 비정규 수도 정확히 만듭니다.
+    // NaN 은 조용한 NaN 으로 바꾸고 가수의 윗자리를 남깁니다(F16C·ARM 변환 명령과 같은 비트). half → float 는 정확합니다(NaN 은 조용하게).
+    // 4칸 판은 정렬과 무관하고, SSE2(비트 연산)·NEON(변환 명령)·스칼라 판이 같은 비트를 냅니다.
+    uint16_t floatToHalf(float f);
+    float halfToFloat(uint16_t h);
+    void floatToHalf4(uint16_t* out, const float* in);
+    void halfToFloat4(float* out, const uint16_t* in);
+
+    // ================================================================ sRGB
+    // sRGB 전달 함수(IEC 61966-2-1 구간식). 입력은 [0, 1] 로 자릅니다(NaN 은 NaN).
+    // srgbToLinear·linearToSrgb 는 정확식(std::pow)입니다.
+    // srgb8ToLinear 는 8비트 값의 표(정확식, 256칸)입니다.
+    float srgbToLinear(float c);
+    float linearToSrgb(float l);
+    float srgb8ToLinear(uint8_t c);
 }
 
 #if defined(_MSC_VER)
