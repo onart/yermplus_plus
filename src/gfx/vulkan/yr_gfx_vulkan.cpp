@@ -1,6 +1,7 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_log.h"
 #include "../../platform/yr_gui_internal.h"
+#include "../../shaders/yr_shader_blob.h"
 
 #if defined(YR_PLATFORM_WINDOWS)
 #   ifndef WIN32_LEAN_AND_MEAN
@@ -227,6 +228,126 @@ namespace yr {
             }
         };
 
+        /// 세트 하나의 Vulkan 레이아웃. 바인딩 번호는 셰이더 컨테이너의 레이아웃 기술자에서 타이트 팩 규칙으로 다시 계산합니다
+        /// (ShaderResourceType 순서대로 개수가 0 이 아닌 타입에만 0, 1, 2, …). 굽는 도구가 같은 규칙으로 검증했으므로 어긋날 수 없습니다.
+        /// 세트를 만들 때(G2g) 이 객체의 bindings 를 읽습니다.
+        struct SetLayoutEntry {
+            struct Binding {
+                ShaderResourceType resource;
+                uint32_t binding;
+                uint32_t count;              // 디스크립터 배열 크기
+                VkDescriptorType type;
+            };
+            uint16_t count[SHADER_RESOURCE_TYPE_COUNT]{};   // 열쇠: 타입별 개수
+            uint32_t readonlyStorage = 0;                   // 열쇠: 읽기 전용 저장 버퍼 표시(Vulkan 은 같은 타입이지만 단계 간 일치 검사에 씀)
+            VkShaderStageFlags stages = 0;                  // 열쇠: ALL_GRAPHICS 또는 COMPUTE
+            VkDescriptorSetLayout layout{};
+            Binding bindings[SHADER_RESOURCE_TYPE_COUNT]{};
+            uint32_t bindingCount = 0;
+        };
+
+        /// 세트 레이아웃·파이프라인 레이아웃 표. 같은 기술자는 하나만 만들고 디바이스 수명 동안 둡니다(종류가 적어 참조를 세지 않음).
+        /// 바인딩·push 범위의 단계 플래그는 실제로 쓰는 단계가 아니라 ALL_GRAPHICS(컴퓨트는 COMPUTE)라, 개수가 같은 세트는
+        /// 어느 파이프라인에나 호환됩니다(세트를 셰이더 하나의 기술자로 만들어 다른 파이프라인에 묶을 수 있음).
+        struct LayoutCache {
+            struct PipelineLayoutEntry {
+                const SetLayoutEntry* sets[SHADER_SET_COUNT]{};   // 앞에서부터 setCount 개. 선언하지 않은 세트는 빈 레이아웃
+                uint32_t setCount = 0;
+                uint32_t pushSize = 0;
+                VkShaderStageFlags stages = 0;
+                VkPipelineLayout layout{};
+            };
+            std::vector<std::unique_ptr<SetLayoutEntry>> sets;
+            std::vector<std::unique_ptr<PipelineLayoutEntry>> pipelines;
+
+            /// 기술자 하나의 세트 레이아웃(없으면 만듦). 실패하면 *out 을 건드리지 않습니다.
+            VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
+                for(const auto& e : sets) {
+                    if(e->stages == stages && e->readonlyStorage == desc.readonlyStorage
+                        && std::memcmp(e->count, desc.count, sizeof(e->count)) == 0) {
+                        *out = e.get();
+                        return VK_SUCCESS;
+                    }
+                }
+                // 타입 나열 순서(ABI) 그대로의 디스크립터 타입 표.
+                constexpr VkDescriptorType TYPES[] = {
+                    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,           // STATIC_UBO
+                    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,   // DYNAMIC_UBO
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,   // COMBINED_SAMPLER
+                    VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,         // INPUT_ATTACHMENT
+                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,           // STATIC_STORAGE
+                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,   // DYNAMIC_STORAGE
+                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,            // SAMPLED_TEXTURE
+                    VK_DESCRIPTOR_TYPE_SAMPLER,                  // SAMPLER
+                };
+                static_assert(std::size(TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
+
+                auto e = std::make_unique<SetLayoutEntry>();
+                std::memcpy(e->count, desc.count, sizeof(e->count));
+                e->readonlyStorage = desc.readonlyStorage;
+                e->stages = stages;
+                VkDescriptorSetLayoutBinding vb[SHADER_RESOURCE_TYPE_COUNT]{};
+                for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    if(desc.count[t] == 0) continue;
+                    const uint32_t b = e->bindingCount++;
+                    e->bindings[b] = { static_cast<ShaderResourceType>(t), b, desc.count[t], TYPES[t] };
+                    vb[b].binding = b;
+                    vb[b].descriptorType = TYPES[t];
+                    vb[b].descriptorCount = desc.count[t];
+                    vb[b].stageFlags = stages;
+                }
+                VkDescriptorSetLayoutCreateInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                info.bindingCount = e->bindingCount;
+                info.pBindings = vb;
+                const VkResult r = vkCreateDescriptorSetLayout(device, &info, nullptr, &e->layout);
+                if(r != VK_SUCCESS) return r;
+                *out = e.get();
+                sets.push_back(std::move(e));
+                return VK_SUCCESS;
+            }
+
+            /// 세트 레이아웃들(앞에서부터 setCount 개)과 push 크기의 파이프라인 레이아웃(없으면 만듦). 실패하면 *out 을 건드리지 않습니다.
+            VkResult acquirePipeline(VkDevice device, const SetLayoutEntry* const* setLayouts, uint32_t setCount, uint32_t pushSize,
+                VkShaderStageFlags stages, const PipelineLayoutEntry** out) {
+                for(const auto& e : pipelines) {
+                    if(e->setCount == setCount && e->pushSize == pushSize && e->stages == stages
+                        && std::equal(setLayouts, setLayouts + setCount, e->sets)) {
+                        *out = e.get();
+                        return VK_SUCCESS;
+                    }
+                }
+                auto e = std::make_unique<PipelineLayoutEntry>();
+                VkDescriptorSetLayout vl[SHADER_SET_COUNT]{};
+                for(uint32_t i = 0; i < setCount; ++i) {
+                    e->sets[i] = setLayouts[i];
+                    vl[i] = setLayouts[i]->layout;
+                }
+                e->setCount = setCount;
+                e->pushSize = pushSize;
+                e->stages = stages;
+                VkPushConstantRange range{ stages, 0, pushSize };
+                VkPipelineLayoutCreateInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+                info.setLayoutCount = setCount;
+                info.pSetLayouts = vl;
+                info.pushConstantRangeCount = pushSize ? 1 : 0;
+                info.pPushConstantRanges = &range;
+                const VkResult r = vkCreatePipelineLayout(device, &info, nullptr, &e->layout);
+                if(r != VK_SUCCESS) return r;
+                *out = e.get();
+                pipelines.push_back(std::move(e));
+                return VK_SUCCESS;
+            }
+
+            void destroy(VkDevice device) {
+                for(const auto& e : pipelines) vkDestroyPipelineLayout(device, e->layout, nullptr);
+                for(const auto& e : sets) vkDestroyDescriptorSetLayout(device, e->layout, nullptr);
+                pipelines.clear();
+                sets.clear();
+            }
+        };
+
         struct VulkanContext {
             VkInstance instance{};
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
@@ -248,7 +369,10 @@ namespace yr {
             std::vector<VulkanObject*> samplers;    // 살아 있는 샘플러(SamplerObject). 같은 옵션이면 다시 씀
             struct {                                // 디바이스를 만들 때 켠 선택 기능
                 bool anisotropy = false;            // samplerAnisotropy
+                bool geometryShader = false;
+                bool tessellationShader = false;
             } features;
+            LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
 
             QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
 
@@ -301,6 +425,7 @@ namespace yr {
                         live = LiveList{};
                     }
                     samplers.clear();
+                    layouts.destroy(device);
                     gq.destroy(device);
                     tq.destroy(device);
                     if(vma) vmaDestroyAllocator(vma);
@@ -625,6 +750,8 @@ namespace yr {
                 vkGetDeviceQueue(ctx->device, family, 0, &ctx->graphicsQueue);
                 ctx->hasTransferQueue = hasTransfer;
                 ctx->features.anisotropy = available.samplerAnisotropy == VK_TRUE;
+                ctx->features.geometryShader = available.geometryShader == VK_TRUE;
+                ctx->features.tessellationShader = available.tessellationShader == VK_TRUE;
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -2059,7 +2186,167 @@ namespace yr {
         return (fp.optimalTilingFeatures & need) == need;
     }
 
-    // ---- 아직 구현하지 않은 것(G2e~G2g) ---------------------------------------------------------
+    // =====================================================================
+    // 셰이더 모듈·레이아웃 (spec-04b G2e)
+    // =====================================================================
+
+    namespace {
+        /// 셰이더 한 단계. 컨테이너에서 쓸 것(SPIR-V 로 만든 모듈, 레이아웃 기술자, push 크기, 정점 입력)을 복사해 듭니다.
+        struct ShaderModuleObject : VulkanObject {
+            VkShaderModule module{};
+            ShaderStage stage = ShaderStage::VERTEX;
+            uint32_t pushSize = 0;
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};
+            std::vector<ShaderVertexInput> vertexInputs;
+        };
+
+        void destroyShaderModule(VulkanObject* o, VmaAllocator vma) {
+            auto m = static_cast<ShaderModuleObject*>(o);
+            if(vma) vkDestroyShaderModule(ctx->device, m->module, nullptr);
+            delete m;
+        }
+
+        void releaseShaderModuleGpu(VulkanObject* o, VmaAllocator) {
+            auto m = static_cast<ShaderModuleObject*>(o);
+            vkDestroyShaderModule(ctx->device, m->module, nullptr);
+            m->module = VK_NULL_HANDLE;
+        }
+
+        /// 파이프라인의 단계들이 선언한 세트를 합쳐 파이프라인 레이아웃을 얻습니다(G2f 가 씀).
+        /// 한 세트를 여러 단계가 선언하면 단계마다 같은 레이아웃(타입별 개수·읽기 전용 표시)이어야 하고, 쓰지 않는 단계는 선언하지
+        /// 않아도 됩니다. push 크기는 단계 중 큰 쪽입니다. 바인딩 단계 플래그가 ALL_GRAPHICS 라, 장치 한도는 모든 세트의 합을
+        /// 단계당 한도와 세트 레이아웃 합 한도에 대어 봅니다.
+        struct StageLayoutMerger {
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};
+            bool declared[SHADER_SET_COUNT]{};
+            uint32_t pushSize = 0;
+
+            /// 단계 하나를 더합니다. 이미 다른 단계가 선언한 세트와 다르면 MISMATCH.
+            GfxResult add(const ShaderModuleObject& m) {
+                for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                    const ShaderSetLayout& l = m.sets[s];
+                    bool any = false;
+                    for(uint16_t c : l.count) any |= c != 0;
+                    if(!any) continue;
+                    if(!declared[s]) {
+                        sets[s] = l;
+                        declared[s] = true;
+                    }
+                    else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage) {
+                        return GfxResult::MISMATCH;
+                    }
+                }
+                pushSize = std::max(pushSize, m.pushSize);
+                return GfxResult::OK;
+            }
+
+            /// 합친 결과의 파이프라인 레이아웃. 한도를 넘으면 UNSUPPORTED, Vulkan 실패면 *vr 에 그 값.
+            GfxResult acquire(VkShaderStageFlags stages, const LayoutCache::PipelineLayoutEntry** out, VkResult* vr) const {
+                *vr = VK_SUCCESS;
+                const VkPhysicalDeviceLimits& lim = ctx->limits;
+                uint32_t total[SHADER_RESOURCE_TYPE_COUNT]{};
+                uint32_t setCount = 0;
+                for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                    if(!declared[s]) continue;
+                    setCount = s + 1;
+                    for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) total[t] += sets[s].count[t];
+                }
+                auto n = [&](ShaderResourceType t) { return total[static_cast<uint32_t>(t)]; };
+                const uint32_t ubo = n(ShaderResourceType::STATIC_UBO) + n(ShaderResourceType::DYNAMIC_UBO);
+                const uint32_t ssbo = n(ShaderResourceType::STATIC_STORAGE) + n(ShaderResourceType::DYNAMIC_STORAGE);
+                const uint32_t images = n(ShaderResourceType::SAMPLED_TEXTURE) + n(ShaderResourceType::COMBINED_SAMPLER);
+                const uint32_t samplers = n(ShaderResourceType::SAMPLER) + n(ShaderResourceType::COMBINED_SAMPLER);
+                const uint32_t inputs = n(ShaderResourceType::INPUT_ATTACHMENT);
+                if(ubo > lim.maxPerStageDescriptorUniformBuffers || ubo > lim.maxDescriptorSetUniformBuffers
+                    || n(ShaderResourceType::DYNAMIC_UBO) > lim.maxDescriptorSetUniformBuffersDynamic
+                    || ssbo > lim.maxPerStageDescriptorStorageBuffers || ssbo > lim.maxDescriptorSetStorageBuffers
+                    || n(ShaderResourceType::DYNAMIC_STORAGE) > lim.maxDescriptorSetStorageBuffersDynamic
+                    || images > lim.maxPerStageDescriptorSampledImages || images > lim.maxDescriptorSetSampledImages
+                    || samplers > lim.maxPerStageDescriptorSamplers || samplers > lim.maxDescriptorSetSamplers
+                    || inputs > lim.maxPerStageDescriptorInputAttachments || inputs > lim.maxDescriptorSetInputAttachments
+                    || ubo + ssbo + images + inputs > lim.maxPerStageResources
+                    || pushSize > lim.maxPushConstantsSize) {
+                    return GfxResult::UNSUPPORTED;
+                }
+
+                const SetLayoutEntry* layouts[SHADER_SET_COUNT]{};
+                for(uint32_t s = 0; s < setCount; ++s) {   // 선언하지 않은 앞 세트는 빈 레이아웃(sets[s] 가 0 으로 남아 있음)
+                    *vr = ctx->layouts.acquireSet(ctx->device, sets[s], stages, &layouts[s]);
+                    if(*vr != VK_SUCCESS) return toResult(*vr);
+                }
+                *vr = ctx->layouts.acquirePipeline(ctx->device, layouts, setCount, pushSize, stages, out);
+                return *vr == VK_SUCCESS ? GfxResult::OK : toResult(*vr);
+            }
+        };
+    }
+
+    ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions& o) {
+        if(!deviceReady()) return {};
+        ShaderBlob blob;
+        const ShaderBlob::Result br = o.data ? ShaderBlob::open(o.data, o.size, &blob) : ShaderBlob::Result::TRUNCATED;
+        if(br != ShaderBlob::Result::OK) {
+            // 백엔드 고유 값 자리에 어느 검사에서 걸렸는지(ShaderBlob::Result)를 둡니다. ORDER_MISMATCH·BAD_VERSION 은 다시 구울 것.
+            detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(br));
+            return {};
+        }
+        const ShaderStage stage = blob.stage();
+        if((stage == ShaderStage::GEOMETRY && !ctx->features.geometryShader)
+            || ((stage == ShaderStage::TESS_CONTROL || stage == ShaderStage::TESS_EVALUATION) && !ctx->features.tessellationShader)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+        size_t codeSize = 0;
+        const void* code = blob.code(ShaderTarget::SPIRV, &codeSize);
+        if(!code) {
+            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            return {};
+        }
+        if(codeSize % 4 != 0) {
+            detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(ShaderBlob::Result::CORRUPT));
+            return {};
+        }
+
+        // 바이트가 4 바이트 정렬이라는 보장이 없으므로(임베드 배열·asset 버퍼) 단어 배열로 옮겨 넘깁니다.
+        std::vector<uint32_t> words(codeSize / 4);
+        std::memcpy(words.data(), code, codeSize);
+        auto m = std::make_unique<ShaderModuleObject>();
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = codeSize;
+        info.pCode = words.data();
+        const VkResult r = vkCreateShaderModule(ctx->device, &info, nullptr, &m->module);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        m->stage = stage;
+        m->pushSize = blob.pushConstantSize();
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) m->sets[s] = *blob.setLayout(s);
+        uint32_t inputCount = 0;
+        const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
+        m->vertexInputs.assign(inputs, inputs + inputCount);
+
+        m->destroy = destroyShaderModule;
+        m->releaseGpu = releaseShaderModuleGpu;
+        m->generation = ctx->generation;
+        ctx->live.link(m.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ShaderModule(m.release());
+    }
+
+    // 파이프라인은 모듈을 쥐지 않으므로(만든 뒤 VkShaderModule 은 필요 없음) 쓰인 번호 없이 곧바로 놓입니다.
+    void ShaderModule::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    ShaderStage ShaderModule::stage() const {
+        auto m = static_cast<const ShaderModuleObject*>(get());
+        if(!m) {
+            YR_DEBUG_ALERT("empty ShaderModule handle");
+            return ShaderStage::VERTEX;
+        }
+        return m->stage;
+    }
+
+    // ---- 아직 구현하지 않은 것(G2f~G2g) ---------------------------------------------------------
 
     namespace {
         template<class H>
@@ -2069,15 +2356,12 @@ namespace yr {
         }
     }
 
-    ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions&) { return unsupported<ShaderModule>(); }
     Pipeline Graphics::createPipeline(const PipelineCreationOptions&) { return unsupported<Pipeline>(); }
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
 
     bool Graphics::supports(GfxFeature) { return false; }
 
     // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
-    void ShaderModule::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
-    ShaderStage ShaderModule::stage() const { YR_DEBUG_ALERT("unreachable"); return ShaderStage::VERTEX; }
     void Pipeline::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     void ShaderResourceSet::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
 }
