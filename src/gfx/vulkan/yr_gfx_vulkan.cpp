@@ -348,6 +348,65 @@ namespace yr {
             }
         };
 
+        /// TargetLayout → 호환 렌더 패스. Vulkan 1.0 은 파이프라인을 만들 때 렌더 패스가 필요하고, 호환은 첨부의 포맷·표본 수와
+        /// 서브패스 구조만 봅니다(불러오기·저장·레이아웃은 무관). 그래서 그 값만으로 만든 패스를 표에 두고 파이프라인 생성에 씁니다.
+        /// 실제로 그리는 패스(G3)는 같은 배치로 자기 패스를 만들면 이 파이프라인과 호환됩니다.
+        struct RenderPassCache {
+            struct Entry {
+                TargetLayout key;
+                VkRenderPass pass{};
+            };
+            std::vector<Entry> entries;
+
+            /// 포맷은 검사가 끝난 것이어야 합니다(색은 앞에서부터, 깊이는 깊이 포맷). 실패하면 *out 을 건드리지 않습니다.
+            VkResult acquire(VkDevice device, const TargetLayout& key, const VkFormat* colorFormats, uint32_t colorCount, VkFormat depthFormat, VkRenderPass* out) {
+                for(const Entry& e : entries) {
+                    if(e.key == key) {
+                        *out = e.pass;
+                        return VK_SUCCESS;
+                    }
+                }
+                VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+                VkAttachmentReference colorRefs[TargetLayout::MAX_COLOR_TARGETS]{};
+                VkAttachmentReference depthRef{};
+                for(uint32_t i = 0; i < colorCount + (depthFormat ? 1 : 0); ++i) {
+                    const bool depth = i == colorCount;
+                    att[i].format = depth ? depthFormat : colorFormats[i];
+                    att[i].samples = static_cast<VkSampleCountFlagBits>(key.samples);
+                    att[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    att[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    att[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    att[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    att[i].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                    att[i].finalLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    if(depth) depthRef = { i, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+                    else colorRefs[i] = { i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                }
+                VkSubpassDescription sub{};
+                sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+                sub.colorAttachmentCount = colorCount;
+                sub.pColorAttachments = colorRefs;
+                sub.pDepthStencilAttachment = depthFormat ? &depthRef : nullptr;
+                VkRenderPassCreateInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+                info.attachmentCount = colorCount + (depthFormat ? 1 : 0);
+                info.pAttachments = att;
+                info.subpassCount = 1;
+                info.pSubpasses = &sub;
+                VkRenderPass pass{};
+                const VkResult r = vkCreateRenderPass(device, &info, nullptr, &pass);
+                if(r != VK_SUCCESS) return r;
+                entries.push_back({ key, pass });
+                *out = pass;
+                return VK_SUCCESS;
+            }
+
+            void destroy(VkDevice device) {
+                for(const Entry& e : entries) vkDestroyRenderPass(device, e.pass, nullptr);
+                entries.clear();
+            }
+        };
+
         struct VulkanContext {
             VkInstance instance{};
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
@@ -371,8 +430,12 @@ namespace yr {
                 bool anisotropy = false;            // samplerAnisotropy
                 bool geometryShader = false;
                 bool tessellationShader = false;
+                bool independentBlend = false;      // 색 타깃마다 다른 블렌드
+                bool dualSrcBlend = false;          // SRC1 블렌드 인자
             } features;
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
+            RenderPassCache renderPasses;           // 파이프라인용 호환 렌더 패스 표(디바이스 수명)
+            VkPipelineCache pipelineCache{};        // 자리만(파이프라인 캐시 기능은 나중에 여기로 붙임)
 
             QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
 
@@ -426,6 +489,7 @@ namespace yr {
                     }
                     samplers.clear();
                     layouts.destroy(device);
+                    renderPasses.destroy(device);
                     gq.destroy(device);
                     tq.destroy(device);
                     if(vma) vmaDestroyAllocator(vma);
@@ -729,6 +793,8 @@ namespace yr {
                 wanted.tessellationShader = available.tessellationShader;
                 wanted.geometryShader = available.geometryShader;
                 wanted.samplerAnisotropy = available.samplerAnisotropy;
+                wanted.independentBlend = available.independentBlend;
+                wanted.dualSrcBlend = available.dualSrcBlend;
 
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -752,6 +818,8 @@ namespace yr {
                 ctx->features.anisotropy = available.samplerAnisotropy == VK_TRUE;
                 ctx->features.geometryShader = available.geometryShader == VK_TRUE;
                 ctx->features.tessellationShader = available.tessellationShader == VK_TRUE;
+                ctx->features.independentBlend = available.independentBlend == VK_TRUE;
+                ctx->features.dualSrcBlend = available.dualSrcBlend == VK_TRUE;
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -2346,7 +2414,365 @@ namespace yr {
         return m->stage;
     }
 
-    // ---- 아직 구현하지 않은 것(G2f~G2g) ---------------------------------------------------------
+    // =====================================================================
+    // 그래픽스 파이프라인 (spec-04b G2f)
+    // =====================================================================
+
+    namespace {
+        struct PipelineObject : VulkanObject {
+            VkPipeline pipeline{};
+            const LayoutCache::PipelineLayoutEntry* layout = nullptr;   // 세트 바인딩·push 에 씀(G3)
+            TargetLayout targets;                                       // 패스와 맞는지 볼 때 씀(G3)
+        };
+
+        void destroyPipeline(VulkanObject* o, VmaAllocator vma) {
+            auto p = static_cast<PipelineObject*>(o);
+            if(vma) vkDestroyPipeline(ctx->device, p->pipeline, nullptr);
+            delete p;
+        }
+
+        void releasePipelineGpu(VulkanObject* o, VmaAllocator) {
+            auto p = static_cast<PipelineObject*>(o);
+            vkDestroyPipeline(ctx->device, p->pipeline, nullptr);
+            p->pipeline = VK_NULL_HANDLE;
+        }
+    }
+
+    Pipeline Graphics::createPipeline(const PipelineCreationOptions& o) {
+        if(!deviceReady()) return {};
+
+        // ---- 셰이더: 정점 필수, 프래그먼트는 생략 가능(깊이만 그리기) ----
+        const auto vs = o.vertexShader ? static_cast<const ShaderModuleObject*>(o.vertexShader->get()) : nullptr;
+        const auto fs = o.fragmentShader ? static_cast<const ShaderModuleObject*>(o.fragmentShader->get()) : nullptr;
+        if(!vs || !isCurrent(vs) || vs->stage != ShaderStage::VERTEX
+            || (o.fragmentShader && (!fs || !isCurrent(fs) || fs->stage != ShaderStage::FRAGMENT))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이, 깊이는 깊이 포맷. 서브패스·MSAA 는 아직 ----
+        const TargetLayout& tl = o.targets;
+        if(tl.subpass != 0 || tl.samples != 1) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+        VkFormat colorFormats[TargetLayout::MAX_COLOR_TARGETS]{};
+        uint32_t colorCount = 0;
+        bool gap = false;
+        for(TextureFormat f : tl.color) {
+            if(f == TextureFormat::NONE) {
+                gap = true;
+                continue;
+            }
+            if(gap || isDepthFormat(f) || toVkFormat(f) == VK_FORMAT_UNDEFINED) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(f, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                return {};
+            }
+            colorFormats[colorCount++] = toVkFormat(f);
+        }
+        VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+        if(tl.depthStencil != TextureFormat::NONE) {
+            if(!isDepthFormat(tl.depthStencil)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                return {};
+            }
+            depthFormat = toVkFormat(tl.depthStencil);
+        }
+
+        // ---- 정점 입력: 흐름 0 = 정점(바인딩 0), 흐름 1 = 인스턴스(바인딩 1) ----
+        // [VertexType][성분 수 - 1][정규화]. 8·16비트 3성분(D3D·WebGPU 에 없음)과 정규화 32비트 정수는 없음(UNDEFINED).
+        constexpr VkFormat VERTEX_FORMATS[7][4][2] = {
+            { { VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_SFLOAT }, { VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32_SFLOAT },
+              { VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT }, { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT } },   // F32
+            { { VK_FORMAT_R8_SINT, VK_FORMAT_R8_SNORM }, { VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8_SNORM },
+              { VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SNORM } },   // I8
+            { { VK_FORMAT_R16_SINT, VK_FORMAT_R16_SNORM }, { VK_FORMAT_R16G16_SINT, VK_FORMAT_R16G16_SNORM },
+              { VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R16G16B16A16_SINT, VK_FORMAT_R16G16B16A16_SNORM } },   // I16
+            { { VK_FORMAT_R32_SINT, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R32G32_SINT, VK_FORMAT_UNDEFINED },
+              { VK_FORMAT_R32G32B32_SINT, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R32G32B32A32_SINT, VK_FORMAT_UNDEFINED } },   // I32
+            { { VK_FORMAT_R8_UINT, VK_FORMAT_R8_UNORM }, { VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_UNORM },
+              { VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_UNORM } },   // U8
+            { { VK_FORMAT_R16_UINT, VK_FORMAT_R16_UNORM }, { VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_UNORM },
+              { VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_UNORM } },   // U16
+            { { VK_FORMAT_R32_UINT, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R32G32_UINT, VK_FORMAT_UNDEFINED },
+              { VK_FORMAT_R32G32B32_UINT, VK_FORMAT_UNDEFINED }, { VK_FORMAT_R32G32B32A32_UINT, VK_FORMAT_UNDEFINED } },   // U32
+        };
+        constexpr uint32_t COMPONENT_BYTES[7] = { 4, 1, 2, 4, 1, 2, 4 };
+        static_assert(std::size(VERTEX_FORMATS) == static_cast<size_t>(VertexType::U32) + 1, "VertexType");
+
+        const uint32_t maxAttrs = ctx->limits.maxVertexInputAttributes;
+        std::vector<const VertexAttribute*> byLocation(maxAttrs, nullptr);   // 셰이더 입력 대조용
+        VkVertexInputAttributeDescription attrs[64]{};
+        VkVertexInputBindingDescription bindings[2]{};
+        uint32_t attrCount = 0, bindingCount = 0;
+        for(uint32_t stream = 0; stream < 2; ++stream) {
+            const VertexAttribute* list = stream == 0 ? o.vertexAttributes : o.instanceAttributes;
+            const uint32_t count = stream == 0 ? o.vertexAttributeCount : o.instanceAttributeCount;
+            const uint32_t stride = stream == 0 ? o.vertexStride : o.instanceStride;
+            if(count == 0) continue;
+            if(!list || stride == 0) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(stride > ctx->limits.maxVertexInputBindingStride || attrCount + count > maxAttrs || attrCount + count > std::size(attrs)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                return {};
+            }
+            bindings[bindingCount++] = { stream, stride, stream == 0 ? VK_VERTEX_INPUT_RATE_VERTEX : VK_VERTEX_INPUT_RATE_INSTANCE };
+            for(uint32_t i = 0; i < count; ++i) {
+                const VertexAttribute& a = list[i];
+                const uint32_t type = static_cast<uint32_t>(a.type);
+                if(type >= std::size(VERTEX_FORMATS) || a.components < 1 || a.components > 4 || a.location >= maxAttrs
+                    || byLocation[a.location] || a.offset + a.components * COMPONENT_BYTES[type] > stride) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                const VkFormat vf = VERTEX_FORMATS[type][a.components - 1][a.normalized ? 1 : 0];
+                VkFormatProperties fp{};
+                if(vf != VK_FORMAT_UNDEFINED) vkGetPhysicalDeviceFormatProperties(ctx->gpu, vf, &fp);
+                if(!(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED);
+                    return {};
+                }
+                byLocation[a.location] = &a;
+                attrs[attrCount++] = { a.location, stream, vf, a.offset };
+            }
+        }
+        // 셰이더가 읽는 입력마다 같은 location 의 속성이 있어야 하고 성분 수·기본 타입이 맞아야 합니다. 남는 속성은 둡니다.
+        for(const ShaderVertexInput& in : vs->vertexInputs) {
+            const VertexAttribute* a = in.location < maxAttrs ? byLocation[in.location] : nullptr;
+            if(!a) {
+                LOGWITH("Pipeline vertex input mismatch: no attribute for shader input location", uint32_t(in.location));
+                detail::setGfxResult(GfxResult::MISMATCH);
+                return {};
+            }
+            if(a->components != in.components) {
+                LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location), ": attribute has", a->components,
+                    "components, shader reads", uint32_t(in.components));
+                detail::setGfxResult(GfxResult::MISMATCH);
+                return {};
+            }
+            const bool signedInt = a->type == VertexType::I8 || a->type == VertexType::I16 || a->type == VertexType::I32;
+            const bool unsignedInt = a->type == VertexType::U8 || a->type == VertexType::U16 || a->type == VertexType::U32;
+            bool ok = false;
+            if(in.baseType == static_cast<uint8_t>(ShaderBaseType::FLOAT)) ok = a->type == VertexType::F32 || a->normalized;
+            else if(in.baseType == static_cast<uint8_t>(ShaderBaseType::INT)) ok = signedInt && !a->normalized;
+            else if(in.baseType == static_cast<uint8_t>(ShaderBaseType::UINT)) ok = unsignedInt && !a->normalized;
+            if(!ok) {
+                LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location),
+                    ": attribute type/normalization does not match shader base type", uint32_t(in.baseType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH);
+                return {};
+            }
+        }
+
+        // ---- 고정 상태: 열거형 → Vulkan 값 표(칸 수는 열거형의 마지막 값으로 맞춤) ----
+        constexpr VkPrimitiveTopology TOPOLOGIES[] = { VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
+            VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP };
+        constexpr VkCullModeFlags CULL_MODES[] = { VK_CULL_MODE_NONE, VK_CULL_MODE_BACK_BIT, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_FRONT_AND_BACK };
+        constexpr VkCompareOp COMPARE_OPS[] = { VK_COMPARE_OP_NEVER, VK_COMPARE_OP_LESS, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_LESS_OR_EQUAL,
+            VK_COMPARE_OP_GREATER, VK_COMPARE_OP_NOT_EQUAL, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_ALWAYS };
+        constexpr VkStencilOp STENCIL_OPS[] = { VK_STENCIL_OP_KEEP, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_INCREMENT_AND_CLAMP,
+            VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_INCREMENT_AND_WRAP, VK_STENCIL_OP_DECREMENT_AND_WRAP };
+        constexpr VkBlendOp BLEND_OPS[] = { VK_BLEND_OP_ADD, VK_BLEND_OP_SUBTRACT, VK_BLEND_OP_REVERSE_SUBTRACT, VK_BLEND_OP_MIN, VK_BLEND_OP_MAX };
+        constexpr VkBlendFactor BLEND_FACTORS[] = { VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_COLOR,
+            VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_SRC_ALPHA,
+            VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_DST_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA, VK_BLEND_FACTOR_CONSTANT_COLOR,
+            VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR, VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA,
+            VK_BLEND_FACTOR_SRC_ALPHA_SATURATE, VK_BLEND_FACTOR_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR, VK_BLEND_FACTOR_SRC1_ALPHA,
+            VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA };
+        static_assert(std::size(TOPOLOGIES) == static_cast<size_t>(Topology::TRIANGLE_STRIP) + 1, "Topology");
+        static_assert(std::size(CULL_MODES) == static_cast<size_t>(Culling::ALL) + 1, "Culling");
+        static_assert(std::size(COMPARE_OPS) == static_cast<size_t>(CompareOp::ALWAYS) + 1, "CompareOp");
+        static_assert(std::size(STENCIL_OPS) == static_cast<size_t>(StencilOp::MINUS1_WRAP) + 1, "StencilOp");
+        static_assert(std::size(BLEND_OPS) == static_cast<size_t>(BlendOperator::MAXIMUM) + 1, "BlendOperator");
+        static_assert(std::size(BLEND_FACTORS) == static_cast<size_t>(BlendFactor::ONE_MINUS_SRC1_ALPHA) + 1, "BlendFactor");
+
+        const DepthStencilTesting& ds = o.depthStencil;
+        bool enumsValid = static_cast<size_t>(o.topology) < std::size(TOPOLOGIES) && static_cast<size_t>(o.cullMode) < std::size(CULL_MODES)
+            && static_cast<size_t>(ds.comparison) < std::size(COMPARE_OPS)
+            && (o.frontFace == FrontFace::CLOCKWISE || o.frontFace == FrontFace::COUNTER_CLOCKWISE);
+        for(const DepthStencilTesting::StencilWorks* w : { &ds.stencilFront, &ds.stencilBack }) {
+            enumsValid = enumsValid && static_cast<size_t>(w->onFail) < std::size(STENCIL_OPS) && static_cast<size_t>(w->onDepthFail) < std::size(STENCIL_OPS)
+                && static_cast<size_t>(w->onPass) < std::size(STENCIL_OPS) && static_cast<size_t>(w->compare) < std::size(COMPARE_OPS);
+        }
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            const AlphaBlend& b = o.alphaBlend[i];
+            enumsValid = enumsValid && static_cast<size_t>(b.colorOp) < std::size(BLEND_OPS) && static_cast<size_t>(b.alphaOp) < std::size(BLEND_OPS)
+                && static_cast<size_t>(b.srcColorFactor) < std::size(BLEND_FACTORS) && static_cast<size_t>(b.dstColorFactor) < std::size(BLEND_FACTORS)
+                && static_cast<size_t>(b.srcAlphaFactor) < std::size(BLEND_FACTORS) && static_cast<size_t>(b.dstAlphaFactor) < std::size(BLEND_FACTORS);
+        }
+        if(!enumsValid) {
+            YR_DEBUG_ALERT("enum value out of range in PipelineCreationOptions");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
+        if(o.topology == Topology::POINT_LIST) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+
+        // 블렌드: 덮어쓰기면 끔. 색 타깃마다 다르면 independentBlend, SRC1 인자면 dualSrcBlend(+ 장치의 색 타깃 수 한도)가 필요합니다.
+        VkPipelineColorBlendAttachmentState blends[TargetLayout::MAX_COLOR_TARGETS]{};
+        bool dualSource = false, independent = false;
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            const AlphaBlend& b = o.alphaBlend[i];
+            for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
+                dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
+                    || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
+            }
+            independent |= i > 0 && b != o.alphaBlend[0];
+            blends[i].blendEnable = b != AlphaBlend::overwrite() ? VK_TRUE : VK_FALSE;
+            blends[i].srcColorBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.srcColorFactor)];
+            blends[i].dstColorBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.dstColorFactor)];
+            blends[i].colorBlendOp = BLEND_OPS[static_cast<size_t>(b.colorOp)];
+            blends[i].srcAlphaBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.srcAlphaFactor)];
+            blends[i].dstAlphaBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
+            blends[i].alphaBlendOp = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
+            blends[i].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        }
+        if((independent && !ctx->features.independentBlend)
+            || (dualSource && (!ctx->features.dualSrcBlend || colorCount > ctx->limits.maxFragmentDualSrcAttachments))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+
+        // ---- 레이아웃(단계 병합·한도)과 호환 렌더 패스 ----
+        StageLayoutMerger merger;
+        if(merger.add(*vs) != GfxResult::OK || (fs && merger.add(*fs) != GfxResult::OK)) {
+            LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
+            detail::setGfxResult(GfxResult::MISMATCH);
+            return {};
+        }
+        const LayoutCache::PipelineLayoutEntry* layout = nullptr;
+        VkResult r = VK_SUCCESS;
+        const GfxResult lr = merger.acquire(VK_SHADER_STAGE_ALL_GRAPHICS, &layout, &r);
+        if(lr != GfxResult::OK) {
+            detail::setGfxResult(lr, static_cast<int64_t>(r));
+            return {};
+        }
+        VkRenderPass renderPass{};
+        r = ctx->renderPasses.acquire(ctx->device, tl, colorFormats, colorCount, depthFormat, &renderPass);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+
+        // ---- 생성 ----
+        VkPipelineShaderStageCreateInfo stages[2]{};
+        stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stages[0].module = vs->module;
+        stages[0].pName = "main";
+        if(fs) {
+            stages[1] = stages[0];
+            stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+            stages[1].module = fs->module;
+        }
+
+        VkPipelineVertexInputStateCreateInfo vertexInput{};
+        vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        vertexInput.vertexBindingDescriptionCount = bindingCount;
+        vertexInput.pVertexBindingDescriptions = bindings;
+        vertexInput.vertexAttributeDescriptionCount = attrCount;
+        vertexInput.pVertexAttributeDescriptions = attrs;
+
+        VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+        inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        inputAssembly.topology = TOPOLOGIES[static_cast<size_t>(o.topology)];
+
+        VkPipelineViewportStateCreateInfo viewport{};   // 뷰포트·가위는 동적 상태(패스에서 정함)
+        viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        viewport.viewportCount = 1;
+        viewport.scissorCount = 1;
+
+        // 감김은 그대로 넣습니다. 투영의 y 뒤집기와 y 가 아래인 프레임버퍼에서의 판정이 상쇄되기 때문입니다(yr_gfx_resource.h 머리 주석).
+        VkPipelineRasterizationStateCreateInfo raster{};
+        raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.cullMode = CULL_MODES[static_cast<size_t>(o.cullMode)];
+        raster.frontFace = o.frontFace == FrontFace::CLOCKWISE ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        raster.lineWidth = 1.0f;
+
+        VkPipelineMultisampleStateCreateInfo multisample{};
+        multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+        multisample.rasterizationSamples = static_cast<VkSampleCountFlagBits>(tl.samples);
+
+        // 깊이 타깃이 없는 배치에서는 Vulkan 이 이 상태를 무시합니다(거부하지 않음).
+        VkPipelineDepthStencilStateCreateInfo depthStencil{};
+        depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        depthStencil.depthTestEnable = ds.depthTest ? VK_TRUE : VK_FALSE;
+        depthStencil.depthWriteEnable = ds.depthWrite ? VK_TRUE : VK_FALSE;
+        depthStencil.depthCompareOp = COMPARE_OPS[static_cast<size_t>(ds.comparison)];
+        depthStencil.stencilTestEnable = ds.stencilTest ? VK_TRUE : VK_FALSE;
+        VkStencilOpState* sides[2] = { &depthStencil.front, &depthStencil.back };
+        const DepthStencilTesting::StencilWorks* works[2] = { &ds.stencilFront, &ds.stencilBack };
+        for(int i = 0; i < 2; ++i) {
+            sides[i]->failOp = STENCIL_OPS[static_cast<size_t>(works[i]->onFail)];
+            sides[i]->passOp = STENCIL_OPS[static_cast<size_t>(works[i]->onPass)];
+            sides[i]->depthFailOp = STENCIL_OPS[static_cast<size_t>(works[i]->onDepthFail)];
+            sides[i]->compareOp = COMPARE_OPS[static_cast<size_t>(works[i]->compare)];
+            sides[i]->compareMask = works[i]->compareMask;
+            sides[i]->writeMask = works[i]->writeMask;
+            sides[i]->reference = works[i]->reference;
+        }
+
+        VkPipelineColorBlendStateCreateInfo colorBlend{};
+        colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        colorBlend.attachmentCount = colorCount;
+        colorBlend.pAttachments = blends;
+        for(int i = 0; i < 4; ++i) colorBlend.blendConstants[i] = o.blendConstant[i];
+
+        const VkDynamicState dynamics[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+        VkPipelineDynamicStateCreateInfo dynamic{};
+        dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        dynamic.dynamicStateCount = 2;
+        dynamic.pDynamicStates = dynamics;
+
+        VkGraphicsPipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        info.stageCount = fs ? 2 : 1;
+        info.pStages = stages;
+        info.pVertexInputState = &vertexInput;
+        info.pInputAssemblyState = &inputAssembly;
+        info.pViewportState = &viewport;
+        info.pRasterizationState = &raster;
+        info.pMultisampleState = &multisample;
+        info.pDepthStencilState = &depthStencil;
+        info.pColorBlendState = &colorBlend;
+        info.pDynamicState = &dynamic;
+        info.layout = layout->layout;
+        info.renderPass = renderPass;
+        info.subpass = 0;
+
+        auto p = std::make_unique<PipelineObject>();
+        r = vkCreateGraphicsPipelines(ctx->device, ctx->pipelineCache, 1, &info, nullptr, &p->pipeline);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        p->layout = layout;
+        p->targets = tl;
+        p->destroy = destroyPipeline;
+        p->releaseGpu = releasePipelineGpu;
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Pipeline(p.release());
+    }
+
+    void Pipeline::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    // ---- 아직 구현하지 않은 것(G2g) ---------------------------------------------------------------
 
     namespace {
         template<class H>
@@ -2356,12 +2782,10 @@ namespace yr {
         }
     }
 
-    Pipeline Graphics::createPipeline(const PipelineCreationOptions&) { return unsupported<Pipeline>(); }
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
 
     bool Graphics::supports(GfxFeature) { return false; }
 
     // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
-    void Pipeline::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     void ShaderResourceSet::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
 }

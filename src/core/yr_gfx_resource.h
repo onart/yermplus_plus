@@ -17,8 +17,10 @@
 //       GfxResult::UNSUPPORTED 로 실패합니다. 그 기능의 인터페이스는 여기 기본 옵션과 따로 둡니다.
 //
 // 규약(yr_projection.h 와 같음): 왼손, NDC y 위, 역 Z 라 깊이는 0 으로 지우고 비교 기본은 GREATER 입니다.
-// 앞면은 화면에서 시계 방향으로 감긴 삼각형입니다. Vulkan 은 호스트 투영에서 y 를 뒤집으므로 백엔드가 앞면 설정을
-// 반대로 넣어 이 차이를 숨깁니다.
+// 앞면은 화면에서 시계 방향으로 감긴 삼각형이고, 모든 백엔드가 이 감김을 그대로 넣습니다. Vulkan 도 뒤집지 않습니다 —
+// 호스트 투영의 y 뒤집기(Y_FLIPPED)가 클립 공간의 감김을 거꾸로 만들지만, Vulkan 은 감김을 y 가 아래인 프레임버퍼 좌표에서
+// 판정하므로 두 뒤집기가 상쇄되어 상과 감김이 함께 바로 섭니다(2026-10-18 실측: 행렬 투영 뒤 화면상 시계 방향 삼각형이
+// VK_FRONT_FACE_CLOCKWISE 에서 앞면).
 
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +71,8 @@ namespace yr {
         /// 한 번의 그리기로 여러 레이어·큐브 면을 고르기(패스 생성의 단순 옵션).
         LAYERED_RENDERING,
         CUBE_ARRAY,
+        /// 점 그리기(Topology::POINT_LIST).
+        POINT_LIST,
     };
 
     // =====================================================================
@@ -116,6 +120,8 @@ namespace yr {
     // =====================================================================
 
     enum class Topology : uint32_t {
+        /// 준고급(GfxFeature::POINT_LIST). Vulkan 1.0·GLES 는 정점 셰이더가 gl_PointSize 를 써야 하는데, 셰이더 도구가 그런
+        /// 셰이더를 D3D 로 굽지 못하고 컨테이너로 검사할 수도 없어 지금은 모든 백엔드에서 UNSUPPORTED 입니다.
         POINT_LIST,
         LINE_LIST,
         LINE_STRIP,
