@@ -228,6 +228,19 @@ namespace yr {
             }
         };
 
+        /// ShaderResourceType(나열 순서가 ABI) → Vulkan 디스크립터 타입.
+        constexpr VkDescriptorType DESCRIPTOR_TYPES[] = {
+            VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,           // STATIC_UBO
+            VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,   // DYNAMIC_UBO
+            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,   // COMBINED_SAMPLER
+            VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,         // INPUT_ATTACHMENT
+            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,           // STATIC_STORAGE
+            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,   // DYNAMIC_STORAGE
+            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,            // SAMPLED_TEXTURE
+            VK_DESCRIPTOR_TYPE_SAMPLER,                  // SAMPLER
+        };
+        static_assert(std::size(DESCRIPTOR_TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
+
         /// 세트 하나의 Vulkan 레이아웃. 바인딩 번호는 셰이더 컨테이너의 레이아웃 기술자에서 타이트 팩 규칙으로 다시 계산합니다
         /// (ShaderResourceType 순서대로 개수가 0 이 아닌 타입에만 0, 1, 2, …). 굽는 도구가 같은 규칙으로 검증했으므로 어긋날 수 없습니다.
         /// 세트를 만들 때(G2g) 이 객체의 bindings 를 읽습니다.
@@ -269,19 +282,6 @@ namespace yr {
                         return VK_SUCCESS;
                     }
                 }
-                // 타입 나열 순서(ABI) 그대로의 디스크립터 타입 표.
-                constexpr VkDescriptorType TYPES[] = {
-                    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,           // STATIC_UBO
-                    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,   // DYNAMIC_UBO
-                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,   // COMBINED_SAMPLER
-                    VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,         // INPUT_ATTACHMENT
-                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,           // STATIC_STORAGE
-                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,   // DYNAMIC_STORAGE
-                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,            // SAMPLED_TEXTURE
-                    VK_DESCRIPTOR_TYPE_SAMPLER,                  // SAMPLER
-                };
-                static_assert(std::size(TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
-
                 auto e = std::make_unique<SetLayoutEntry>();
                 std::memcpy(e->count, desc.count, sizeof(e->count));
                 e->readonlyStorage = desc.readonlyStorage;
@@ -290,9 +290,9 @@ namespace yr {
                 for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
                     if(desc.count[t] == 0) continue;
                     const uint32_t b = e->bindingCount++;
-                    e->bindings[b] = { static_cast<ShaderResourceType>(t), b, desc.count[t], TYPES[t] };
+                    e->bindings[b] = { static_cast<ShaderResourceType>(t), b, desc.count[t], DESCRIPTOR_TYPES[t] };
                     vb[b].binding = b;
-                    vb[b].descriptorType = TYPES[t];
+                    vb[b].descriptorType = DESCRIPTOR_TYPES[t];
                     vb[b].descriptorCount = desc.count[t];
                     vb[b].stageFlags = stages;
                 }
@@ -407,6 +407,83 @@ namespace yr {
             }
         };
 
+        /// 디스크립터 풀 블록들. 블록은 세트 SETS_PER_BLOCK 개분이고 FREE 비트라 세트를 하나씩 돌려받습니다.
+        /// Vulkan 1.0 은 풀이 모자랄 때 어떤 오류가 나는지 정해 두지 않았으므로(OUT_OF_POOL_MEMORY 는 1.1), 블록마다 남은 세트 수와
+        /// 타입별 디스크립터 수를 직접 세어 넘치게 할당하지 않습니다. 세트 하나가 블록 기본 크기보다 크면 그 크기의 블록을 따로 만듭니다.
+        struct DescriptorPools {
+            static constexpr uint32_t SETS_PER_BLOCK = 256;
+            struct Block {
+                VkDescriptorPool pool{};
+                uint32_t sets = 0;                                // 남은 세트 수
+                uint32_t count[SHADER_RESOURCE_TYPE_COUNT]{};     // 남은 타입별 디스크립터 수
+            };
+            std::vector<std::unique_ptr<Block>> blocks;
+
+            /// layout 의 세트 하나. 실패하면 *set·*block 을 건드리지 않습니다.
+            VkResult allocate(VkDevice device, const SetLayoutEntry& layout, VkDescriptorSet* set, Block** block) {
+                for(const auto& b : blocks) {
+                    bool fits = b->sets > 0;
+                    for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) fits = fits && b->count[t] >= layout.count[t];
+                    if(!fits) continue;
+                    if(allocateFrom(device, *b, layout, set) == VK_SUCCESS) {   // 조각나 실패하면 다음 블록
+                        *block = b.get();
+                        return VK_SUCCESS;
+                    }
+                }
+                // 새 블록: 타입마다 세트당 넉넉한 기본값(UBO 2·동적 UBO 1·텍스처 4·샘플러 2 → × 세트 수), 이 세트가 더 크면 그만큼.
+                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 0, 0, 4, 2 };
+                auto b = std::make_unique<Block>();
+                b->sets = SETS_PER_BLOCK;
+                VkDescriptorPoolSize sizes[SHADER_RESOURCE_TYPE_COUNT]{};
+                uint32_t sizeCount = 0;
+                for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    b->count[t] = std::max<uint32_t>(PER_SET[t] * SETS_PER_BLOCK, layout.count[t]);
+                    if(b->count[t] == 0) continue;
+                    sizes[sizeCount++] = { DESCRIPTOR_TYPES[t], b->count[t] };
+                }
+                VkDescriptorPoolCreateInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+                info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+                info.maxSets = b->sets;
+                info.poolSizeCount = sizeCount;
+                info.pPoolSizes = sizes;
+                VkResult r = vkCreateDescriptorPool(device, &info, nullptr, &b->pool);
+                if(r != VK_SUCCESS) return r;
+                r = allocateFrom(device, *b, layout, set);
+                if(r != VK_SUCCESS) {
+                    vkDestroyDescriptorPool(device, b->pool, nullptr);
+                    return r;
+                }
+                *block = b.get();
+                blocks.push_back(std::move(b));
+                return VK_SUCCESS;
+            }
+
+            VkResult allocateFrom(VkDevice device, Block& b, const SetLayoutEntry& layout, VkDescriptorSet* set) {
+                VkDescriptorSetAllocateInfo ai{};
+                ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+                ai.descriptorPool = b.pool;
+                ai.descriptorSetCount = 1;
+                ai.pSetLayouts = &layout.layout;
+                const VkResult r = vkAllocateDescriptorSets(device, &ai, set);
+                if(r != VK_SUCCESS) return r;
+                --b.sets;
+                for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) b.count[t] -= layout.count[t];
+                return VK_SUCCESS;
+            }
+
+            void free(VkDevice device, Block& b, const SetLayoutEntry& layout, VkDescriptorSet set) {
+                vkFreeDescriptorSets(device, b.pool, 1, &set);
+                ++b.sets;
+                for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) b.count[t] += layout.count[t];
+            }
+
+            void destroy(VkDevice device) {
+                for(const auto& b : blocks) vkDestroyDescriptorPool(device, b->pool, nullptr);
+                blocks.clear();
+            }
+        };
+
         struct VulkanContext {
             VkInstance instance{};
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
@@ -435,6 +512,7 @@ namespace yr {
             } features;
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
             RenderPassCache renderPasses;           // 파이프라인용 호환 렌더 패스 표(디바이스 수명)
+            DescriptorPools descriptorPools;        // 세트를 나눠 주는 풀 블록들
             VkPipelineCache pipelineCache{};        // 자리만(파이프라인 캐시 기능은 나중에 여기로 붙임)
 
             QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
@@ -488,6 +566,7 @@ namespace yr {
                         live = LiveList{};
                     }
                     samplers.clear();
+                    descriptorPools.destroy(device);   // 강제 정리한 세트는 풀과 함께 사라짐
                     layouts.destroy(device);
                     renderPasses.destroy(device);
                     gq.destroy(device);
@@ -2772,20 +2851,211 @@ namespace yr {
 
     void Pipeline::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
-    // ---- 아직 구현하지 않은 것(G2g) ---------------------------------------------------------------
+    // =====================================================================
+    // 셰이더 리소스 세트 (spec-04b G2g)
+    // =====================================================================
 
     namespace {
-        template<class H>
-        H unsupported() {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
-            return H{};
+        /// 불변 세트. 묶은 리소스의 참조를 쥐고, 세트가 놓일 때(그 세트를 쓴 제출이 끝난 뒤) 함께 놓습니다. 그래서 세트로 쓴
+        /// 리소스는 세트의 graphicsUse 만 찍으면 수명이 맞습니다.
+        ///
+        /// 갱신 가능한 버퍼는 링 사본마다 VkBuffer 가 달라, 사본 조합마다 VkDescriptorSet 변형을 그때그때 만들어 둡니다(바인딩 때
+        /// current() 로 고름 — G3). 조합 수는 3^(갱신 가능 버퍼 수) 이하이고 변형은 세트와 함께 놓입니다. G3 은 바인딩한 변형이 가리키는
+        /// 사본의 graphicsUse 도 찍어야 합니다(링 사본 재사용 판정).
+        struct SetObject : VulkanObject {
+            struct Variant {
+                uint64_t key;                        // 갱신 가능 버퍼마다 지금 사본 번호 2비트
+                VkDescriptorSet set;
+                DescriptorPools::Block* block;
+            };
+            const SetLayoutEntry* layout = nullptr;
+            std::vector<UniformBuffer> uniformBuffers;          // STATIC_UBO 자리
+            std::vector<UniformBuffer> dynamicUniformBuffers;   // DYNAMIC_UBO 자리
+            std::vector<Texture> textures;                      // SAMPLED_TEXTURE 자리
+            std::vector<Sampler> samplers;                      // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            std::vector<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
+            std::vector<Variant> variants;
+
+            /// 지금 사본 조합의 세트. 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
+            VkResult current(VkDescriptorSet* out) {
+                uint64_t key = 0;
+                for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
+                for(const Variant& v : variants) {
+                    if(v.key == key) {
+                        *out = v.set;
+                        return VK_SUCCESS;
+                    }
+                }
+
+                Variant v{ key, VK_NULL_HANDLE, nullptr };
+                const VkResult r = ctx->descriptorPools.allocate(ctx->device, *layout, &v.set, &v.block);
+                if(r != VK_SUCCESS) return r;
+
+                // 바인딩마다 쓸 정보. 포인터가 움직이지 않게 개수만큼 먼저 잡습니다.
+                std::vector<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size());
+                std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size());
+                VkWriteDescriptorSet writes[SHADER_RESOURCE_TYPE_COUNT]{};
+                uint32_t writeCount = 0;
+                size_t nb = 0, ni = 0;
+                for(uint32_t i = 0; i < layout->bindingCount; ++i) {
+                    const SetLayoutEntry::Binding& bd = layout->bindings[i];
+                    VkWriteDescriptorSet& w = writes[writeCount++];
+                    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                    w.dstSet = v.set;
+                    w.dstBinding = bd.binding;
+                    w.descriptorCount = bd.count;
+                    w.descriptorType = bd.type;
+                    if(bd.resource == ShaderResourceType::STATIC_UBO || bd.resource == ShaderResourceType::DYNAMIC_UBO) {
+                        // 동적 UBO 는 칸 하나 범위로 쓰고, 칸은 바인딩 때 동적 오프셋으로 고릅니다.
+                        const auto& list = bd.resource == ShaderResourceType::STATIC_UBO ? uniformBuffers : dynamicUniformBuffers;
+                        w.pBufferInfo = &buffers[nb];
+                        for(const UniformBuffer& u : list) {
+                            auto b = static_cast<const BufferObject*>(u.get());
+                            buffers[nb++] = { b->copies[b->fixed ? 0 : b->current].buffer, 0, b->elementSize };
+                        }
+                    }
+                    else if(bd.resource == ShaderResourceType::SAMPLED_TEXTURE) {
+                        w.pImageInfo = &images[ni];
+                        for(const Texture& t : textures) {
+                            images[ni++] = { VK_NULL_HANDLE, static_cast<const TextureObject*>(t.get())->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                        }
+                    }
+                    else if(bd.resource == ShaderResourceType::SAMPLER) {
+                        w.pImageInfo = &images[ni];
+                        for(const Sampler& s : samplers) {
+                            images[ni++] = { static_cast<const SamplerObject*>(s.get())->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
+                        }
+                    }
+                    else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러·입력 첨부·저장 버퍼)
+                        YR_DEBUG_ALERT("unsupported resource type in set", static_cast<uint32_t>(bd.resource));
+                        --writeCount;
+                    }
+                }
+                vkUpdateDescriptorSets(ctx->device, writeCount, writes, 0, nullptr);
+                variants.push_back(v);
+                *out = v.set;
+                return VK_SUCCESS;
+            }
+        };
+
+        void destroySet(VulkanObject* o, VmaAllocator vma) {
+            auto s = static_cast<SetObject*>(o);
+            if(vma) {
+                for(const SetObject::Variant& v : s->variants) ctx->descriptorPools.free(ctx->device, *v.block, *s->layout, v.set);
+            }
+            delete s;   // 묶은 리소스의 참조도 여기서 놓임
+        }
+
+        void releaseSetGpu(VulkanObject* o, VmaAllocator) {
+            static_cast<SetObject*>(o)->variants.clear();   // 풀이 곧 통째로 놓임
         }
     }
 
-    ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
+    ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions& o) {
+        if(!deviceReady()) return {};
 
+        // ---- 레이아웃: 기술자 직접(그래픽스 단계) 또는 셰이더의 세트 번호(컴퓨트 셰이더면 컴퓨트 단계) ----
+        ShaderSetLayout desc{};
+        VkShaderStageFlags stages = VK_SHADER_STAGE_ALL_GRAPHICS;
+        if(o.layout) {
+            desc = *o.layout;
+        }
+        else {
+            const auto m = o.shader ? static_cast<const ShaderModuleObject*>(o.shader->get()) : nullptr;
+            if(!m || !isCurrent(m) || o.set >= SHADER_SET_COUNT) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            desc = m->sets[o.set];
+            if(m->stage == ShaderStage::COMPUTE) stages = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼 — G5)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
+            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+
+        // ---- 개수: 레이아웃의 타입별 개수와 같아야 함. 샘플러를 생략하면 텍스처마다 기본 샘플러(개수가 같을 때만) ----
+        const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
+        if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
+            || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
+                count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
+                ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
+                count(ShaderResourceType::SAMPLER), ")");
+            detail::setGfxResult(GfxResult::MISMATCH);
+            return {};
+        }
+        if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto s = std::make_unique<SetObject>();
+        // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const UniformBuffer* const* list = dynamicSlot ? o.dynamicUniformBuffers : o.uniformBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicUniformBufferCount : o.uniformBufferCount;
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !isCurrent(b)) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "UBO slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
+                if(!b->fixed) s->updatable.push_back(b);
+            }
+        }
+        for(uint32_t i = 0; i < o.textureCount; ++i) {
+            const auto t = o.textures[i] ? static_cast<const TextureObject*>(o.textures[i]->get()) : nullptr;
+            if(!t || !isCurrent(t)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->textures.push_back(*o.textures[i]);
+            if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
+        }
+        for(uint32_t i = 0; i < o.samplerCount; ++i) {
+            const auto sm = o.samplers[i] ? static_cast<const SamplerObject*>(o.samplers[i]->get()) : nullptr;
+            if(!sm || !isCurrent(sm)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->samplers.push_back(*o.samplers[i]);
+        }
+        if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+
+        VkResult r = ctx->layouts.acquireSet(ctx->device, desc, stages, &s->layout);
+        VkDescriptorSet first{};
+        if(r == VK_SUCCESS) r = s->current(&first);   // 지금 조합의 변형을 미리 만들어 실패를 여기서 알림
+        if(r != VK_SUCCESS) {
+            destroySet(s.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        s->destroy = destroySet;
+        s->releaseGpu = releaseSetGpu;
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ShaderResourceSet(s.release());
+    }
+
+    void ShaderResourceSet::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    // 준고급 기능은 인터페이스가 생길 때 채웁니다.
     bool Graphics::supports(GfxFeature) { return false; }
-
-    // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
-    void ShaderResourceSet::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
 }
