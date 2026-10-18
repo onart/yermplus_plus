@@ -1,0 +1,434 @@
+#include "yr_shaderc_targets.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include <spirv_glsl.hpp>
+#include <spirv_hlsl.hpp>
+
+#include "src/tint/lang/core/ir/module.h"
+#include "src/tint/lang/spirv/reader/reader.h"
+#include "src/tint/lang/wgsl/program/program.h"
+#include "src/tint/lang/wgsl/reader/reader.h"
+#include "src/tint/lang/wgsl/writer/writer.h"
+#include "src/tint/utils/diagnostic/source.h"
+
+#include "yr_shaderc_compile.h"
+#include "yr_shaderc_container.h"
+
+#if defined(YRSC_HAS_D3D)
+#   ifndef WIN32_LEAN_AND_MEAN
+#       define WIN32_LEAN_AND_MEAN
+#   endif
+#   ifndef NOMINMAX
+#       define NOMINMAX
+#   endif
+#   include <Windows.h>
+#   include <d3dcompiler.h>
+#   include <dxcapi.h>
+#endif
+
+namespace yrsc {
+
+    namespace {
+
+        uint32_t bit(yr::ShaderTarget t) { return 1u << static_cast<uint32_t>(t); }
+
+        const char* const TARGET_NAMES[yr::SHADER_TARGET_COUNT] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl" };
+
+        void appendText(const std::string& text, std::vector<uint8_t>* out) {
+            out->assign(text.begin(), text.end());
+        }
+
+        // ------------------------------------------------------------ GL·GLES·WebGL
+
+        std::string blockName(uint32_t set, uint32_t binding) {
+            return "yr_s" + std::to_string(set) + "_b" + std::to_string(binding);
+        }
+
+        /// SPIRV-Cross 로 GLSL 400 또는 ESSL 300. 이름 규칙은 yr_shader_format.h 머리 주석.
+        bool makeGl(const std::string& path, const std::vector<uint32_t>& spirv, const Layout& layout, bool es, std::string* out,
+                    std::vector<yr::ShaderCombinedPair>* pairs) {
+            spirv_cross::CompilerGLSL comp(spirv);
+            spirv_cross::CompilerGLSL::Options opts = comp.get_common_options();
+            opts.version = es ? 300 : 400;
+            opts.es = es;
+            opts.vulkan_semantics = false;
+            opts.enable_420pack_extension = false;
+            opts.emit_push_constant_as_uniform_buffer = true;
+            opts.separate_shader_objects = false;
+            opts.fragment.default_float_precision = spirv_cross::CompilerGLSL::Options::Highp;
+            opts.fragment.default_int_precision = spirv_cross::CompilerGLSL::Options::Highp;
+            comp.set_common_options(opts);
+
+            // UBO 블록·결합 샘플러(원본에서부터 결합형) 이름. 엔진이 이 이름으로 바인딩 포인트·유닛을 정합니다.
+            for(const LayoutResource& r : layout.resources) {
+                if(r.type == yr::ShaderResourceType::STATIC_UBO || r.type == yr::ShaderResourceType::DYNAMIC_UBO) {
+                    comp.set_name(r.blockTypeId, blockName(r.set, r.binding));
+                }
+                else if(r.type == yr::ShaderResourceType::COMBINED_SAMPLER) {
+                    comp.set_name(r.id, blockName(r.set, r.binding));
+                }
+            }
+            if(layout.pushId) { comp.set_name(layout.pushBlockTypeId, "yr_push"); }
+
+            // 단계 사이 입출력은 GLSL 400·ESSL 300 에서 location 이 아니라 이름으로 맞물리므로 위치로 이름을 짓습니다.
+            spirv_cross::ShaderResources res = comp.get_shader_resources();
+            if(layout.stage != yr::ShaderStage::VERTEX) {
+                for(const spirv_cross::Resource& r : res.stage_inputs) {
+                    comp.set_name(r.id, "yr_io" + std::to_string(comp.get_decoration(r.id, spv::DecorationLocation)));
+                }
+            }
+            if(layout.stage != yr::ShaderStage::FRAGMENT) {
+                for(const spirv_cross::Resource& r : res.stage_outputs) {
+                    comp.set_name(r.id, "yr_io" + std::to_string(comp.get_decoration(r.id, spv::DecorationLocation)));
+                }
+            }
+
+            // 분리형 (텍스처, 샘플러) → 실제로 쓰는 쌍마다 결합 샘플러 하나. 샘플러 없이 쓰는 텍스처(texelFetch)는 가짜 샘플러와 짝짓습니다.
+            uint32_t dummy = comp.build_dummy_sampler_for_combined_images();
+            comp.build_combined_image_samplers();
+            pairs->clear();
+            const auto& combined = comp.get_combined_image_samplers();
+            for(size_t i = 0; i < combined.size(); ++i) {
+                const spirv_cross::CombinedImageSampler& c = combined[i];
+                comp.set_name(c.combined_id, "yr_cs" + std::to_string(i));
+                yr::ShaderCombinedPair p{};
+                p.textureSet = static_cast<uint8_t>(comp.get_decoration(c.image_id, spv::DecorationDescriptorSet));
+                p.textureBinding = static_cast<uint8_t>(comp.get_decoration(c.image_id, spv::DecorationBinding));
+                if(dummy && uint32_t(c.sampler_id) == dummy) {
+                    p.samplerSet = yr::SHADER_NO_REGISTER;
+                    p.samplerBinding = yr::SHADER_NO_REGISTER;
+                }
+                else {
+                    p.samplerSet = static_cast<uint8_t>(comp.get_decoration(c.sampler_id, spv::DecorationDescriptorSet));
+                    p.samplerBinding = static_cast<uint8_t>(comp.get_decoration(c.sampler_id, spv::DecorationBinding));
+                }
+                const spirv_cross::SPIRType& t = comp.get_type_from_variable(c.combined_id);
+                p.arraySize = t.array.empty() ? 1 : t.array[0];
+                pairs->push_back(p);
+            }
+
+            *out = comp.compile();
+            return validateGlGlsl(*out, layout.stage, path + (es ? " (ESSL 300)" : " (GLSL 400)"));
+        }
+
+        // ------------------------------------------------------------ D3D11·D3D12
+
+        enum class RegisterClass { B, T, S, U };
+
+        bool registerClassOf(yr::ShaderResourceType type, bool readonly, RegisterClass* cls) {
+            if(type == yr::ShaderResourceType::STATIC_UBO || type == yr::ShaderResourceType::DYNAMIC_UBO) { *cls = RegisterClass::B; return true; }
+            if(type == yr::ShaderResourceType::STATIC_STORAGE || type == yr::ShaderResourceType::DYNAMIC_STORAGE) {
+                *cls = readonly ? RegisterClass::T : RegisterClass::U;
+                return true;
+            }
+            if(type == yr::ShaderResourceType::SAMPLED_TEXTURE) { *cls = RegisterClass::T; return true; }
+            if(type == yr::ShaderResourceType::SAMPLER) { *cls = RegisterClass::S; return true; }
+            // 결합 샘플러·입력 첨부는 supportedTargets 가 이미 D3D 를 뺐습니다.
+            return false;
+        }
+
+        /// 레지스터를 매깁니다. D3D11 은 단계 안에서 세트를 이어 평탄화(b0 은 push), D3D12 는 세트마다 0 부터(space = 세트).
+        bool assignRegisters(const std::string& path, bool d3d12, Layout* layout) {
+            // D3D11 단계당 한도: 상수 버퍼 14, SRV 128, 샘플러 16, UAV 8(11.0 기준).
+            const uint32_t LIMIT[4] = { 14, 128, 16, 8 };
+            const char* const CLASS_NAMES = "btsu";
+            uint32_t next[4] = { d3d12 ? 0u : yr::SHADER_D3D11_PUSH_REGISTER + 1, 0, 0, 0 };
+            for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
+                if(d3d12) { next[0] = next[1] = next[2] = next[3] = 0; }
+                yr::ShaderSetLayout& set = layout->sets[s];
+                for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    if(set.count[t] == 0) { continue; }
+                    auto type = static_cast<yr::ShaderResourceType>(t);
+                    bool readonly = (type == yr::ShaderResourceType::STATIC_STORAGE && (set.readonlyStorage & 1u)) ||
+                                    (type == yr::ShaderResourceType::DYNAMIC_STORAGE && (set.readonlyStorage & 2u));
+                    RegisterClass cls;
+                    if(!registerClassOf(type, readonly, &cls)) { return false; }
+                    uint32_t c = static_cast<uint32_t>(cls);
+                    if(next[c] + set.count[t] > (d3d12 ? 255u : LIMIT[c])) {
+                        std::fprintf(stderr, "%s: D3D%s 레지스터 %c 가 한도를 넘습니다(%u 개 필요, 한도 %u).\n", path.c_str(), d3d12 ? "12" : "11",
+                                     CLASS_NAMES[c], next[c] + set.count[t], d3d12 ? 255u : LIMIT[c]);
+                        return false;
+                    }
+                    (d3d12 ? set.d3d12Register : set.d3d11Register)[t] = static_cast<uint8_t>(next[c]);
+                    next[c] += set.count[t];
+                }
+            }
+            return true;
+        }
+
+        bool makeHlsl(const std::string& path, const std::vector<uint32_t>& spirv, bool d3d12, Layout* layout, std::string* out) {
+            if(!assignRegisters(path, d3d12, layout)) { return false; }
+            spirv_cross::CompilerHLSL comp(spirv);
+            spirv_cross::CompilerHLSL::Options hopts = comp.get_hlsl_options();
+            hopts.shader_model = d3d12 ? 60 : 50;
+            comp.set_hlsl_options(hopts);
+
+            spv::ExecutionModel model = comp.get_execution_model();
+            for(const LayoutResource& r : layout->resources) {
+                const yr::ShaderSetLayout& set = layout->sets[r.set];
+                uint32_t t = static_cast<uint32_t>(r.type);
+                spirv_cross::HLSLResourceBinding b;
+                b.stage = model;
+                b.desc_set = r.set;
+                b.binding = r.binding;
+                spirv_cross::HLSLResourceBinding::Binding reg;
+                reg.register_space = d3d12 ? r.set : 0;
+                reg.register_binding = d3d12 ? set.d3d12Register[t] : set.d3d11Register[t];
+                b.cbv = b.srv = b.uav = b.sampler = reg;
+                comp.add_hlsl_resource_binding(b);
+            }
+            if(layout->pushId) {
+                spirv_cross::HLSLResourceBinding b;
+                b.stage = model;
+                b.desc_set = spirv_cross::ResourceBindingPushConstantDescriptorSet;
+                b.binding = spirv_cross::ResourceBindingPushConstantBinding;
+                b.cbv.register_space = d3d12 ? yr::SHADER_D3D12_PUSH_SPACE : 0;
+                b.cbv.register_binding = d3d12 ? yr::SHADER_D3D12_PUSH_REGISTER : yr::SHADER_D3D11_PUSH_REGISTER;
+                comp.add_hlsl_resource_binding(b);
+            }
+            *out = comp.compile();
+            return true;
+        }
+
+#if defined(YRSC_HAS_D3D)
+        const char* profileOf(yr::ShaderStage stage, bool sm6) {
+            if(stage == yr::ShaderStage::VERTEX) { return sm6 ? "vs_6_0" : "vs_5_0"; }
+            if(stage == yr::ShaderStage::FRAGMENT) { return sm6 ? "ps_6_0" : "ps_5_0"; }
+            if(stage == yr::ShaderStage::COMPUTE) { return sm6 ? "cs_6_0" : "cs_5_0"; }
+            return nullptr;
+        }
+
+        bool compileFxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, std::vector<uint8_t>* out) {
+            ID3DBlob* code = nullptr;
+            ID3DBlob* errors = nullptr;
+            HRESULT hr = D3DCompile(hlsl.data(), hlsl.size(), path.c_str(), nullptr, nullptr, "main", profileOf(stage, false),
+                                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+            bool ok = SUCCEEDED(hr) && code;
+            if(!ok) {
+                if(errors) { std::fprintf(stderr, "%s", static_cast<const char*>(errors->GetBufferPointer())); }
+                std::fprintf(stderr, "%s: FXC 실패(0x%08lX)\n--- HLSL ---\n%s\n", path.c_str(), static_cast<unsigned long>(hr), hlsl.c_str());
+            }
+            else {
+                const uint8_t* p = static_cast<const uint8_t*>(code->GetBufferPointer());
+                out->assign(p, p + code->GetBufferSize());
+            }
+            if(code) { code->Release(); }
+            if(errors) { errors->Release(); }
+            return ok;
+        }
+
+        bool compileDxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, std::vector<uint8_t>* out) {
+            IDxcCompiler3* compiler = nullptr;
+            if(FAILED(DxcCreateInstance(CLSID_DxcCompiler, __uuidof(IDxcCompiler3), reinterpret_cast<void**>(&compiler)))) {
+                std::fprintf(stderr, "%s: DXC(dxcompiler.dll)를 열 수 없습니다. 도구 옆에 dxcompiler.dll·dxil.dll 이 있어야 합니다.\n", path.c_str());
+                return false;
+            }
+            std::wstring profile;
+            for(const char* c = profileOf(stage, true); *c; ++c) { profile += static_cast<wchar_t>(*c); }
+            LPCWSTR args[] = { L"-E", L"main", L"-T", profile.c_str(), L"-O3", L"-Qstrip_debug", L"-Qstrip_reflect" };
+            DxcBuffer source{ hlsl.data(), hlsl.size(), DXC_CP_UTF8 };
+            IDxcResult* result = nullptr;
+            HRESULT hr = compiler->Compile(&source, args, static_cast<UINT32>(sizeof(args) / sizeof(args[0])), nullptr, __uuidof(IDxcResult),
+                                           reinterpret_cast<void**>(&result));
+            compiler->Release();
+            HRESULT status = E_FAIL;
+            if(SUCCEEDED(hr) && result) { result->GetStatus(&status); }
+
+            bool ok = SUCCEEDED(status);
+            IDxcBlobUtf8* errors = nullptr;
+            if(result) { result->GetOutput(DXC_OUT_ERRORS, __uuidof(IDxcBlobUtf8), reinterpret_cast<void**>(&errors), nullptr); }
+            if(!ok) {
+                if(errors && errors->GetStringLength()) { std::fprintf(stderr, "%s", errors->GetStringPointer()); }
+                std::fprintf(stderr, "%s: DXC 실패\n--- HLSL ---\n%s\n", path.c_str(), hlsl.c_str());
+            }
+            else {
+                IDxcBlob* object = nullptr;
+                result->GetOutput(DXC_OUT_OBJECT, __uuidof(IDxcBlob), reinterpret_cast<void**>(&object), nullptr);
+                if(object) {
+                    const uint8_t* p = static_cast<const uint8_t*>(object->GetBufferPointer());
+                    out->assign(p, p + object->GetBufferSize());
+                    object->Release();
+                }
+                // DXIL 컨테이너 머리: 'DXBC' + 16바이트 다이제스트. 다이제스트가 0 이면 dxil.dll 이 서명하지 못한 것입니다.
+                bool signedBlob = false;
+                if(out->size() >= 20) {
+                    for(size_t i = 4; i < 20; ++i) { signedBlob = signedBlob || (*out)[i] != 0; }
+                }
+                if(!signedBlob) {
+                    std::fprintf(stderr, "%s: DXIL 이 서명되지 않았습니다. 도구 옆에 dxil.dll 이 있어야 합니다.\n", path.c_str());
+                    ok = false;
+                }
+            }
+            if(errors) { errors->Release(); }
+            if(result) { result->Release(); }
+            return ok;
+        }
+#endif
+
+        // ------------------------------------------------------------ WebGPU
+
+        constexpr uint32_t OP_TYPE_POINTER = 32;
+        constexpr uint32_t OP_VARIABLE = 59;
+        constexpr uint32_t OP_DECORATE = 71;
+        constexpr uint32_t OP_TYPE_VOID = 19;
+        constexpr uint32_t STORAGE_UNIFORM = 2;
+        constexpr uint32_t STORAGE_PUSH_CONSTANT = 9;
+        constexpr uint32_t DECORATION_BINDING = 33;
+        constexpr uint32_t DECORATION_DESCRIPTOR_SET = 34;
+
+        /// push 상수 변수를 @group(SHADER_WGSL_PUSH_GROUP) @binding(0) 의 uniform 으로 바꿉니다.
+        /// PushConstant 포인터 타입을 전부 Uniform 으로 돌리고(같은 꼴 포인터가 둘이어도 SPIR-V 에서 됨) 장식 둘을 더합니다.
+        bool pushToUniform(const std::string& path, std::vector<uint32_t>* spirv, uint32_t pushId) {
+            std::vector<uint32_t>& w = *spirv;
+            size_t insertAt = 0;
+            for(size_t i = 5; i < w.size();) {
+                uint32_t op = w[i] & 0xFFFF;
+                uint32_t len = w[i] >> 16;
+                if(len == 0 || i + len > w.size()) {
+                    std::fprintf(stderr, "%s: SPIR-V 를 읽다가 망가진 명령을 만났습니다.\n", path.c_str());
+                    return false;
+                }
+                if(op == OP_TYPE_POINTER && w[i + 2] == STORAGE_PUSH_CONSTANT) { w[i + 2] = STORAGE_UNIFORM; }
+                if(op == OP_VARIABLE && w[i + 3] == STORAGE_PUSH_CONSTANT) { w[i + 3] = STORAGE_UNIFORM; }
+                // 장식은 첫 장식 앞에, 장식이 없으면 첫 타입 선언(OpTypeVoid 는 늘 있음) 앞에 넣습니다.
+                if(insertAt == 0 && (op == OP_DECORATE || op == OP_TYPE_VOID)) { insertAt = i; }
+                i += len;
+            }
+            if(insertAt == 0) {
+                std::fprintf(stderr, "%s: SPIR-V 에 장식을 넣을 자리를 찾지 못했습니다.\n", path.c_str());
+                return false;
+            }
+            const uint32_t decorations[] = {
+                (4u << 16) | OP_DECORATE, pushId, DECORATION_DESCRIPTOR_SET, yr::SHADER_WGSL_PUSH_GROUP,
+                (4u << 16) | OP_DECORATE, pushId, DECORATION_BINDING, 0,
+            };
+            w.insert(w.begin() + static_cast<std::ptrdiff_t>(insertAt), std::begin(decorations), std::end(decorations));
+            return true;
+        }
+
+        bool makeWgsl(const std::string& path, const std::vector<uint32_t>& spirv, const Layout& layout, std::string* out) {
+            std::vector<uint32_t> input = spirv;
+            if(layout.pushId) {
+                if(layout.usedSetMask & (1u << yr::SHADER_WGSL_PUSH_GROUP)) {
+                    std::fprintf(stderr, "%s: WebGPU 에서는 push 상수가 그룹 %u 을 쓰므로, push 를 쓰는 셰이더는 세트 %u 을 쓸 수 없습니다.\n",
+                                 path.c_str(), yr::SHADER_WGSL_PUSH_GROUP, yr::SHADER_WGSL_PUSH_GROUP);
+                    return false;
+                }
+                if(!pushToUniform(path, &input, layout.pushId)) { return false; }
+            }
+            auto ir = tint::spirv::reader::ReadIR(input);
+            if(ir != tint::Success) {
+                std::fprintf(stderr, "%s: Tint 가 SPIR-V 를 읽지 못했습니다:\n%s\n", path.c_str(), ir.Failure().reason.c_str());
+                return false;
+            }
+            tint::wgsl::writer::Options options;
+            auto result = tint::wgsl::writer::WgslFromIR(ir.Get(), options);
+            if(result != tint::Success) {
+                std::fprintf(stderr, "%s: Tint 가 WGSL 을 쓰지 못했습니다:\n%s\n", path.c_str(), result.Failure().reason.c_str());
+                return false;
+            }
+            *out = result->wgsl;
+
+            // 만든 WGSL 을 Tint 의 WGSL 읽기(구문 + 의미 검사)로 다시 읽어 봅니다.
+            tint::Source::File file(path + ".wgsl", *out);
+            tint::Program program = tint::wgsl::reader::Parse(&file);
+            if(!program.IsValid()) {
+                std::fprintf(stderr, "%s: 만든 WGSL 이 검사를 통과하지 못했습니다:\n%s\n--- WGSL ---\n%s\n", path.c_str(),
+                             program.Diagnostics().Str().c_str(), out->c_str());
+                return false;
+            }
+            return true;
+        }
+    }
+
+    const char* targetName(yr::ShaderTarget target) {
+        uint32_t i = static_cast<uint32_t>(target);
+        return i < yr::SHADER_TARGET_COUNT ? TARGET_NAMES[i] : "?";
+    }
+
+    bool targetFromName(const std::string& name, yr::ShaderTarget* target) {
+        for(uint32_t i = 0; i < yr::SHADER_TARGET_COUNT; ++i) {
+            if(name == TARGET_NAMES[i]) {
+                *target = static_cast<yr::ShaderTarget>(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    uint32_t hostTargets() {
+        uint32_t mask = bit(yr::ShaderTarget::SPIRV) | bit(yr::ShaderTarget::GLSL) | bit(yr::ShaderTarget::ESSL) | bit(yr::ShaderTarget::WGSL);
+#if defined(YRSC_HAS_D3D)
+        mask |= bit(yr::ShaderTarget::DXBC) | bit(yr::ShaderTarget::DXIL);
+#endif
+        return mask;
+    }
+
+    bool buildTargets(const std::string& path, const std::vector<uint32_t>& spirv, uint32_t mask, Layout* layout, TargetBlobs* out) {
+        *out = TargetBlobs{};
+        bool ok = true;
+
+        if(mask & bit(yr::ShaderTarget::SPIRV)) {
+            setAbortContext(path + " → SPIR-V 검증");
+            if(validateSpirv(spirv, path)) {
+                auto& b = out->blob[static_cast<uint32_t>(yr::ShaderTarget::SPIRV)];
+                b.resize(spirv.size() * 4);
+                std::memcpy(b.data(), spirv.data(), b.size());
+                out->mask |= bit(yr::ShaderTarget::SPIRV);
+            }
+            else { ok = false; }
+        }
+
+        std::vector<yr::ShaderCombinedPair> pairs[2];
+        bool havePairs[2] = { false, false };
+        for(int es = 0; es < 2; ++es) {
+            yr::ShaderTarget t = es ? yr::ShaderTarget::ESSL : yr::ShaderTarget::GLSL;
+            if(!(mask & bit(t))) { continue; }
+            std::string text;
+            setAbortContext(path + (es ? " → ESSL 300" : " → GLSL 400"));
+            if(makeGl(path, spirv, *layout, es != 0, &text, &pairs[es])) {
+                appendText(text, &out->blob[static_cast<uint32_t>(t)]);
+                out->mask |= bit(t);
+                havePairs[es] = true;
+            }
+            else { ok = false; }
+        }
+        if(havePairs[0] && havePairs[1] && (pairs[0].size() != pairs[1].size() ||
+           (!pairs[0].empty() && std::memcmp(pairs[0].data(), pairs[1].data(), pairs[0].size() * sizeof(yr::ShaderCombinedPair)) != 0))) {
+            std::fprintf(stderr, "%s: GLSL 과 ESSL 의 결합 쌍 표가 다릅니다(도구 버그).\n", path.c_str());
+            ok = false;
+        }
+        out->combinedPairs = havePairs[0] ? pairs[0] : pairs[1];
+
+        for(int d3d12 = 0; d3d12 < 2; ++d3d12) {
+            yr::ShaderTarget t = d3d12 ? yr::ShaderTarget::DXIL : yr::ShaderTarget::DXBC;
+            if(!(mask & bit(t))) { continue; }
+#if defined(YRSC_HAS_D3D)
+            std::string hlsl;
+            setAbortContext(path + (d3d12 ? " → HLSL SM 6.0 / DXC" : " → HLSL SM 5.0 / FXC"));
+            auto& b = out->blob[static_cast<uint32_t>(t)];
+            if(makeHlsl(path, spirv, d3d12 != 0, layout, &hlsl) &&
+               (d3d12 ? compileDxc(path, hlsl, layout->stage, &b) : compileFxc(path, hlsl, layout->stage, &b))) {
+                out->mask |= bit(t);
+            }
+            else { ok = false; }
+#else
+            std::fprintf(stderr, "%s: %s 는 Windows 호스트에서만 구울 수 있습니다.\n", path.c_str(), targetName(t));
+            ok = false;
+#endif
+        }
+
+        if(mask & bit(yr::ShaderTarget::WGSL)) {
+            std::string text;
+            setAbortContext(path + " → WGSL(Tint)");
+            if(makeWgsl(path, spirv, *layout, &text)) {
+                appendText(text, &out->blob[static_cast<uint32_t>(yr::ShaderTarget::WGSL)]);
+                out->mask |= bit(yr::ShaderTarget::WGSL);
+            }
+            else { ok = false; }
+        }
+        return ok;
+    }
+}

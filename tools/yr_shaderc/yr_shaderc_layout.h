@@ -1,0 +1,51 @@
+#ifndef YR_SHADERC_LAYOUT_H_
+#define YR_SHADERC_LAYOUT_H_
+
+// SPIR-V 반영으로 레이아웃을 읽고 타이트 팩 규칙을 검증합니다. 대상별 지원 판정의 재료(쓰는 기능)도 모읍니다.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "yr_shader_format.h"
+
+namespace yrsc {
+
+    /// 리소스 변수 하나.
+    struct LayoutResource {
+        /// SPIR-V 변수 id.
+        uint32_t id = 0;
+        /// 블록이면 블록 구조체 타입 id(이름 바꾸기에 씀), 아니면 0.
+        uint32_t blockTypeId = 0;
+        uint32_t set = 0;
+        uint32_t binding = 0;
+        uint32_t arraySize = 1;
+        yr::ShaderResourceType type = yr::ShaderResourceType::STATIC_UBO;
+        bool readonly = false;
+        std::string name;
+    };
+
+    struct Layout {
+        yr::ShaderStage stage = yr::ShaderStage::VERTEX;
+        /// 개수·읽기 전용 표시만 채웁니다. 레지스터는 대상을 만들 때 채웁니다(SHADER_NO_REGISTER 로 시작).
+        yr::ShaderSetLayout sets[yr::SHADER_SET_COUNT] = {};
+        uint32_t pushConstantSize = 0;
+        /// push 블록 변수 id(없으면 0)와 그 블록 타입 id.
+        uint32_t pushId = 0;
+        uint32_t pushBlockTypeId = 0;
+        std::vector<LayoutResource> resources;
+        std::vector<yr::ShaderVertexInput> vertexInputs;
+        /// 쓰는 세트 비트.
+        uint32_t usedSetMask = 0;
+    };
+
+    /// 반영 + 검증. 규칙을 어기면 무엇이 몇이어야 하는지 표준 오류로 알리고 false.
+    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out);
+
+    /// 쓰는 기능으로 갈 수 있는 대상(ShaderTarget 비트). why 에는 빠진 대상마다 이유를 적습니다.
+    uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why);
+
+    bool usesType(const Layout& layout, yr::ShaderResourceType type);
+}
+
+#endif

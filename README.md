@@ -209,13 +209,36 @@ Android Gradle Plugin이 정합니다.
 ## 디렉터리
 
 ```
-cmake/          YrPlatform(플랫폼 판별·공통 옵션) / YrExternals(의존성 래핑) / YrBackend(백엔드 정의)
+cmake/          YrPlatform(플랫폼 판별·공통 옵션) / YrExternals(의존성 래핑) / YrBackend(백엔드 정의) / YrShaders(셰이더 굽기)
 src/core/       플랫폼·백엔드 공통. 백엔드마다 재컴파일됩니다.
 src/gfx/        백엔드 구현. 한 디렉터리가 정적 라이브러리 하나입니다.
 src/platform/   진입점. desktop / web / android.
+src/shaders/    셰이더 원본(Vulkan GLSL), 공용 include, 구운 컨테이너 형식(yr_shader_format.h)과 읽기(yr_shader_blob).
+tools/yr_shaderc/  셰이더 굽는 호스트 도구. 엔진과 따로 구성합니다.
 externals/      벤더링된 의존성.
 android/        gradle 프로젝트.
 ```
+
+## 셰이더
+
+원본은 `src/shaders/` 의 Vulkan GLSL(`#version 450`, 텍스처·샘플러 분리형)이고, 도구 `yr_shaderc` 가
+원본 하나를 컨테이너 `.yrsh` 하나로 굽습니다. 컨테이너에는 레이아웃(세트별 타입별 개수, 타이트 팩)과
+대상별 블롭(SPIR-V, GLSL 400, ESSL 300, DXBC, DXIL, WGSL)이 들어 있고, 임베드 헤더(`<이름>_yrsh.h`)와
+asset 파일이 같은 바이트입니다. 플랫폼마다 필요한 블롭만 굽습니다(windows: spirv·glsl·dxbc·dxil,
+linux: spirv·glsl, android: spirv 또는 essl, web: essl·wgsl).
+
+도구는 호스트 실행 파일이라 웹·android 교차 빌드 안에서 만들 수 없습니다. `scripts/build.bat`·`build.sh`
+는 어느 타겟이든 먼저 `build/tools/yr_shaderc` 를 빌드합니다(처음 몇 분, 그 뒤는 바뀐 것만). Android
+Studio 나 `cmake --preset` 로 직접 빌드할 때는 도구를 먼저 빌드하십시오. 없으면 구성 단계에서 멈춥니다.
+
+```bash
+cmake -S tools/yr_shaderc -B build/tools/yr_shaderc -G Ninja
+cmake --build build/tools/yr_shaderc
+build/tools/yr_shaderc/bin/yr_shaderc --info build/windows-debug/yr_test_shaders/test/basic.vert.yrsh
+```
+
+원본 작성 규칙(바인딩 번호, 동적 UBO 매크로, `#pragma yr_backends`)은
+[src/shaders/include/yr_shader.glsl](src/shaders/include/yr_shader.glsl) 머리 주석에 있습니다.
 
 ## externals
 
@@ -231,6 +254,13 @@ android/        gradle 프로젝트.
 | `glfw`          | 3.3.4 풀소스. windows / linux 창 생성           |
 | `glad`          | OpenGL 4.0 코어 로더                            |
 | `vulkan`        | 헤더 1.3.204 + `vulkan-1.lib` / `libvulkan.so`. C++ 바인딩(`.hpp`)은 제외 |
+| `glslang`       | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(GLSL → SPIR-V). 테스트 제외 |
+| `spirv-headers` | vulkan-sdk-1.4.363.0 |
+| `spirv-tools`   | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(검증, Tint 의 SPIR-V 읽기). 테스트 제외. 빌드에 Python 3 필요 |
+| `spirv-cross`   | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(반영, GLSL·HLSL 쓰기). MSL·C API·CLI·테스트 제외 |
+| `tint`          | Dawn chromium/8110(4a4e5d06e909)의 `src/tint`·`src/utils`·`include/tint`. 셰이더 도구 전용(SPIR-V → WGSL). 테스트 제외. abseil 대신 `tools/yr_shaderc/shim` |
+
+셰이더 도구 전용 다섯은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
 
 WebGPU는 벤더링하지 않습니다. emscripten 포트를 씁니다.
 

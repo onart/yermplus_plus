@@ -1,0 +1,281 @@
+#include "yr_shaderc_layout.h"
+
+#include <algorithm>
+#include <cstdio>
+
+#include <spirv_cross.hpp>
+
+namespace yrsc {
+
+    namespace {
+
+        const char* const TYPE_NAMES[yr::SHADER_RESOURCE_TYPE_COUNT] = {
+            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러",
+        };
+
+        constexpr char DYNAMIC_PREFIX[] = "yr_dyn_";
+
+        uint32_t bit(yr::ShaderTarget t) { return 1u << static_cast<uint32_t>(t); }
+
+        bool startsWith(const std::string& s, const char* prefix) {
+            return s.rfind(prefix, 0) == 0;
+        }
+
+        /// 변수 하나를 읽어 LayoutResource 로. 배열은 1차원·고정 크기만 받습니다.
+        bool readResource(const std::string& path, const spirv_cross::Compiler& comp, const spirv_cross::Resource& r,
+                          yr::ShaderResourceType type, bool block, LayoutResource* out) {
+            const spirv_cross::SPIRType& t = comp.get_type(r.type_id);
+            if(!comp.has_decoration(r.id, spv::DecorationBinding)) {
+                std::fprintf(stderr, "%s: '%s' 에 binding 이 없습니다. layout(set = s, binding = b) 를 쓰십시오.\n", path.c_str(), r.name.c_str());
+                return false;
+            }
+            out->id = r.id;
+            out->blockTypeId = block ? uint32_t(r.base_type_id) : 0u;
+            out->set = comp.get_decoration(r.id, spv::DecorationDescriptorSet);
+            out->binding = comp.get_decoration(r.id, spv::DecorationBinding);
+            out->type = type;
+            out->name = r.name;
+            out->arraySize = 1;
+            if(t.array.size() > 1) {
+                std::fprintf(stderr, "%s: '%s' 는 다차원 배열입니다(1차원만 됨).\n", path.c_str(), r.name.c_str());
+                return false;
+            }
+            if(t.array.size() == 1) {
+                if(!t.array_size_literal[0] || t.array[0] == 0) {
+                    std::fprintf(stderr, "%s: '%s' 의 배열 크기가 고정 상수가 아닙니다(크기 없는 배열·특수화 상수는 안 됨).\n",
+                                 path.c_str(), r.name.c_str());
+                    return false;
+                }
+                out->arraySize = t.array[0];
+            }
+            if(out->arraySize > 0xFFFF) {
+                std::fprintf(stderr, "%s: '%s' 의 배열이 너무 큽니다.\n", path.c_str(), r.name.c_str());
+                return false;
+            }
+            if(out->set >= yr::SHADER_SET_COUNT) {
+                std::fprintf(stderr, "%s: '%s' 의 세트 %u — 세트는 0~%u 만 됩니다.\n", path.c_str(), r.name.c_str(), out->set,
+                             yr::SHADER_SET_COUNT - 1);
+                return false;
+            }
+            return true;
+        }
+
+        bool rejectAll(const std::string& path, const spirv_cross::SmallVector<spirv_cross::Resource>& list, const char* what) {
+            for(const spirv_cross::Resource& r : list) {
+                std::fprintf(stderr, "%s: '%s' — %s 은 아직 지원하지 않습니다.\n", path.c_str(), r.name.c_str(), what);
+            }
+            return list.empty();
+        }
+
+        bool readVertexInputs(const std::string& path, const spirv_cross::Compiler& comp,
+                              const spirv_cross::SmallVector<spirv_cross::Resource>& inputs, Layout* out) {
+            for(const spirv_cross::Resource& r : inputs) {
+                const spirv_cross::SPIRType& t = comp.get_type(r.type_id);
+                uint8_t base;
+                if(t.basetype == spirv_cross::SPIRType::Float) { base = static_cast<uint8_t>(yr::ShaderBaseType::FLOAT); }
+                else if(t.basetype == spirv_cross::SPIRType::Int) { base = static_cast<uint8_t>(yr::ShaderBaseType::INT); }
+                else if(t.basetype == spirv_cross::SPIRType::UInt) { base = static_cast<uint8_t>(yr::ShaderBaseType::UINT); }
+                else {
+                    std::fprintf(stderr, "%s: 정점 입력 '%s' 의 타입은 float·int·uint 계열만 됩니다.\n", path.c_str(), r.name.c_str());
+                    return false;
+                }
+                uint32_t location = comp.get_decoration(r.id, spv::DecorationLocation);
+                uint32_t elements = t.array.empty() ? 1 : t.array[0];
+                for(uint32_t e = 0; e < elements; ++e) {
+                    for(uint32_t c = 0; c < t.columns; ++c) {
+                        yr::ShaderVertexInput v{};
+                        v.location = static_cast<uint8_t>(location++);
+                        v.components = static_cast<uint8_t>(t.vecsize);
+                        v.baseType = base;
+                        out->vertexInputs.push_back(v);
+                    }
+                }
+            }
+            std::sort(out->vertexInputs.begin(), out->vertexInputs.end(),
+                      [](const yr::ShaderVertexInput& a, const yr::ShaderVertexInput& b) { return a.location < b.location; });
+            return true;
+        }
+
+        /// 세트마다 타입당 하나, 바인딩은 쓰는 타입 순서대로 0, 1, 2, … 인지 봅니다.
+        bool checkTightPack(const std::string& path, Layout* out) {
+            bool ok = true;
+            for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
+                const LayoutResource* byType[yr::SHADER_RESOURCE_TYPE_COUNT] = {};
+                for(const LayoutResource& r : out->resources) {
+                    if(r.set != s) { continue; }
+                    uint32_t t = static_cast<uint32_t>(r.type);
+                    if(byType[t]) {
+                        std::fprintf(stderr, "%s: 세트 %u 에 %s 이 둘입니다('%s', '%s'). 타입당 하나(배열)만 됩니다.\n", path.c_str(), s,
+                                     TYPE_NAMES[t], byType[t]->name.c_str(), r.name.c_str());
+                        ok = false;
+                    }
+                    byType[t] = &r;
+                }
+                if(!ok) { continue; }
+
+                bool setOk = true;
+                uint32_t next = 0;
+                for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    if(!byType[t]) { continue; }
+                    setOk = setOk && byType[t]->binding == next;
+                    ++next;
+                }
+                if(!setOk) {
+                    std::fprintf(stderr, "%s: 세트 %u 의 바인딩 번호가 타이트 팩 규칙과 다릅니다. 이래야 합니다:\n", path.c_str(), s);
+                    next = 0;
+                    for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                        if(!byType[t]) { continue; }
+                        std::fprintf(stderr, "    %-14s '%s'  binding = %u  (지금 %u)\n", TYPE_NAMES[t], byType[t]->name.c_str(), next,
+                                     byType[t]->binding);
+                        ++next;
+                    }
+                    ok = false;
+                    continue;
+                }
+                for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    if(!byType[t]) { continue; }
+                    out->sets[s].count[t] = static_cast<uint16_t>(byType[t]->arraySize);
+                    out->usedSetMask |= 1u << s;
+                    if(byType[t]->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_STORAGE)) {
+                        out->sets[s].readonlyStorage |= 1u;
+                    }
+                    if(byType[t]->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::DYNAMIC_STORAGE)) {
+                        out->sets[s].readonlyStorage |= 2u;
+                    }
+                }
+            }
+            return ok;
+        }
+    }
+
+    bool usesType(const Layout& layout, yr::ShaderResourceType type) {
+        for(const LayoutResource& r : layout.resources) {
+            if(r.type == type) { return true; }
+        }
+        return false;
+    }
+
+    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out) {
+        *out = Layout{};
+        out->stage = stage;
+        for(yr::ShaderSetLayout& s : out->sets) {
+            std::fill(std::begin(s.d3d11Register), std::end(s.d3d11Register), yr::SHADER_NO_REGISTER);
+            std::fill(std::begin(s.d3d12Register), std::end(s.d3d12Register), yr::SHADER_NO_REGISTER);
+        }
+
+        spirv_cross::Compiler comp(spirv);
+        spirv_cross::ShaderResources res = comp.get_shader_resources();
+
+        bool ok = true;
+        ok = rejectAll(path, res.storage_images, "저장 이미지") && ok;
+        ok = rejectAll(path, res.atomic_counters, "원자 카운터") && ok;
+        ok = rejectAll(path, res.acceleration_structures, "가속 구조") && ok;
+        ok = rejectAll(path, res.gl_plain_uniforms, "블록 밖 uniform") && ok;
+        ok = rejectAll(path, res.shader_record_buffers, "셰이더 레코드 버퍼") && ok;
+
+        for(const spirv_cross::Resource& r : res.uniform_buffers) {
+            std::string blockName = comp.get_name(r.base_type_id);
+            auto type = startsWith(blockName, DYNAMIC_PREFIX) ? yr::ShaderResourceType::DYNAMIC_UBO : yr::ShaderResourceType::STATIC_UBO;
+            LayoutResource lr;
+            ok = readResource(path, comp, r, type, true, &lr) && ok;
+            out->resources.push_back(lr);
+        }
+        for(const spirv_cross::Resource& r : res.storage_buffers) {
+            std::string blockName = comp.get_name(r.base_type_id);
+            auto type = startsWith(blockName, DYNAMIC_PREFIX) ? yr::ShaderResourceType::DYNAMIC_STORAGE
+                                                              : yr::ShaderResourceType::STATIC_STORAGE;
+            LayoutResource lr;
+            ok = readResource(path, comp, r, type, true, &lr) && ok;
+            lr.readonly = comp.get_buffer_block_flags(r.id).get(spv::DecorationNonWritable);
+            out->resources.push_back(lr);
+        }
+        auto readImages = [&](const spirv_cross::SmallVector<spirv_cross::Resource>& list, yr::ShaderResourceType type) {
+            for(const spirv_cross::Resource& r : list) {
+                if(comp.get_type(r.type_id).image.dim == spv::DimBuffer) {
+                    std::fprintf(stderr, "%s: '%s' — 텍셀 버퍼는 아직 지원하지 않습니다.\n", path.c_str(), r.name.c_str());
+                    ok = false;
+                    continue;
+                }
+                LayoutResource lr;
+                ok = readResource(path, comp, r, type, false, &lr) && ok;
+                out->resources.push_back(lr);
+            }
+        };
+        readImages(res.sampled_images, yr::ShaderResourceType::COMBINED_SAMPLER);
+        readImages(res.separate_images, yr::ShaderResourceType::SAMPLED_TEXTURE);
+        for(const spirv_cross::Resource& r : res.separate_samplers) {
+            LayoutResource lr;
+            ok = readResource(path, comp, r, yr::ShaderResourceType::SAMPLER, false, &lr) && ok;
+            out->resources.push_back(lr);
+        }
+        for(const spirv_cross::Resource& r : res.subpass_inputs) {
+            LayoutResource lr;
+            ok = readResource(path, comp, r, yr::ShaderResourceType::INPUT_ATTACHMENT, false, &lr) && ok;
+            out->resources.push_back(lr);
+        }
+        if(!ok) { return false; }
+
+        if(res.push_constant_buffers.size() > 1) {
+            std::fprintf(stderr, "%s: push 상수 블록이 둘 이상입니다.\n", path.c_str());
+            return false;
+        }
+        if(!res.push_constant_buffers.empty()) {
+            const spirv_cross::Resource& r = res.push_constant_buffers[0];
+            out->pushId = r.id;
+            out->pushBlockTypeId = r.base_type_id;
+            out->pushConstantSize = static_cast<uint32_t>(comp.get_declared_struct_size(comp.get_type(r.base_type_id)));
+            if(out->pushConstantSize > yr::SHADER_PUSH_CONSTANT_MAX) {
+                std::fprintf(stderr, "%s: push 상수 %u 바이트 — %u 바이트 이하여야 합니다.\n", path.c_str(), out->pushConstantSize,
+                             yr::SHADER_PUSH_CONSTANT_MAX);
+                return false;
+            }
+        }
+
+        if(stage == yr::ShaderStage::VERTEX && !readVertexInputs(path, comp, res.stage_inputs, out)) { return false; }
+        return checkTightPack(path, out);
+    }
+
+    uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why) {
+        uint32_t mask = (1u << yr::SHADER_TARGET_COUNT) - 1;
+        auto drop = [&](uint32_t bits, const char* reason) {
+            if(mask & bits) { why->push_back(reason); }
+            mask &= ~bits;
+        };
+        const uint32_t D3D = bit(yr::ShaderTarget::DXBC) | bit(yr::ShaderTarget::DXIL);
+        const uint32_t GLS = bit(yr::ShaderTarget::GLSL) | bit(yr::ShaderTarget::ESSL);
+        const uint32_t ESSL = bit(yr::ShaderTarget::ESSL);
+        const uint32_t WGSL = bit(yr::ShaderTarget::WGSL);
+
+        if(layout.stage == yr::ShaderStage::GEOMETRY || layout.stage == yr::ShaderStage::TESS_CONTROL ||
+           layout.stage == yr::ShaderStage::TESS_EVALUATION) {
+            drop(ESSL, "ESSL 없음: 지오메트리·테셀레이션은 GLES 3.0·WebGL 에 없음");
+            drop(D3D, "DXBC·DXIL 없음: SPIRV-Cross 의 HLSL 쓰기가 지오메트리·테셀레이션을 지원하지 않음");
+            drop(WGSL, "WGSL 없음: 지오메트리·테셀레이션은 WebGPU 에 없음");
+        }
+        if(layout.stage == yr::ShaderStage::COMPUTE) {
+            drop(GLS, "GLSL·ESSL 없음: 컴퓨트는 GL 4.3·GLES 3.1 이상(대상은 GL 4.0·GLES 3.0·WebGL 2)");
+        }
+        if(usesType(layout, yr::ShaderResourceType::STATIC_STORAGE) || usesType(layout, yr::ShaderResourceType::DYNAMIC_STORAGE)) {
+            drop(GLS, "GLSL·ESSL 없음: 저장 버퍼는 GL 4.3·GLES 3.1 이상");
+        }
+        if(usesType(layout, yr::ShaderResourceType::INPUT_ATTACHMENT)) {
+            drop(~bit(yr::ShaderTarget::SPIRV), "SPIR-V 말고 없음: 입력 첨부(서브패스)는 Vulkan 만");
+        }
+        if(usesType(layout, yr::ShaderResourceType::COMBINED_SAMPLER)) {
+            drop(D3D | WGSL, "DXBC·DXIL·WGSL 없음: 결합 샘플러는 D3D·WebGPU 에 없음");
+        }
+        bool samplerArray = false;
+        bool anyArray = false;
+        for(const LayoutResource& r : layout.resources) {
+            samplerArray = samplerArray || (r.type == yr::ShaderResourceType::SAMPLER && r.arraySize > 1);
+            anyArray = anyArray || r.arraySize > 1;
+        }
+        if(samplerArray) {
+            drop(GLS, "GLSL·ESSL 없음: 샘플러 배열은 GL 의 결합 샘플러로 옮길 수 없음(텍스처 배열 + 샘플러 하나는 됨)");
+        }
+        if(anyArray) {
+            drop(WGSL, "WGSL 없음: WebGPU 코어에 디스크립터 배열(binding_array)이 없음");
+        }
+        return mask;
+    }
+}

@@ -48,6 +48,12 @@ if errorlevel 1 (
     goto :usage
 )
 
+rem The shader tool (tools/yr_shaderc) is a host executable built apart from
+rem the engine. Every target bakes shaders with it, so build it first; it is
+rem quick when nothing changed.
+call :build_tool
+if errorlevel 1 (set "RC=1" & goto :finish)
+
 if /i "%TARGET:~0,4%"=="win-"     goto :build_win
 if /i "%TARGET:~0,4%"=="web-"     goto :build_web
 if /i "%TARGET:~0,8%"=="android-" goto :build_android
@@ -102,6 +108,22 @@ call "%YR_ROOT%\android\gradlew.bat" -p "%YR_ROOT%\android" assemble%FLAVOR%%CON
 if errorlevel 1 (set "RC=1" & goto :finish)
 echo [build] OK  %YR_ROOT%\android\app\build\outputs\apk\%BACKEND%
 set "RC=0" & goto :finish
+
+rem ------------------------------------------------------------------ shader tool
+:build_tool
+setlocal
+set "TOOL_BUILD=%YR_ROOT%\build\tools\yr_shaderc"
+if defined YR_VCVARS call "%YR_VCVARS%" >nul
+if exist "%TOOL_BUILD%\CMakeCache.txt" goto :tool_configured
+set "TOOL_GEN="
+where ninja >nul 2>&1
+if not errorlevel 1 set "TOOL_GEN=-G Ninja"
+cmake -S "%YR_ROOT%\tools\yr_shaderc" -B "%TOOL_BUILD%" %TOOL_GEN%
+if errorlevel 1 (endlocal & exit /b 1)
+:tool_configured
+cmake --build "%TOOL_BUILD%" --config Release
+if errorlevel 1 (endlocal & exit /b 1)
+endlocal & exit /b 0
 
 rem ------------------------------------------------------------------
 :usage

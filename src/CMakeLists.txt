@@ -17,8 +17,12 @@ yr_glob_headers(_audio_headers audio)
 yr_read_sources(_math_sources math)
 yr_glob_headers(_math_headers math)
 
+# 셰이더. 구운 컨테이너를 읽는 코드와 형식 헤더(도구와 함께 씀). 원본 굽기는 맨 아래 yr_add_shaders 입니다.
+yr_read_sources(_shader_sources shaders)
+yr_glob_headers(_shader_headers shaders)
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
-    ${_math_sources} ${_math_headers})
+    ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -96,3 +100,15 @@ elseif(YR_PLATFORM STREQUAL "web")
         APP_LINK_OPTIONS ${YR_WEB_COMMON_LINK_OPTIONS}
     )
 endif()
+
+# ------------------------------------------------------------------ 셰이더 굽기
+# 테스트 셰이더. 엔진 런타임은 아직 쓰지 않고, 교차 빌드(웹·android)까지 굽기·임베드 경로를 실제로 타는지 봅니다
+# (shaders/test/yr_shader_embed_check.cpp 가 헤더를 넣어 컴파일 때 머리를 검사).
+yr_add_shaders(yr_test_shaders
+    ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
+    INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
+    SOURCES test/basic.vert test/basic.frag test/texture_array.frag test/storage.comp
+)
+foreach(b ${YR_BACKENDS})
+    yr_target_shaders(yerm_${b} yr_test_shaders)
+endforeach()

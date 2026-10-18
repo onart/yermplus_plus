@@ -1,0 +1,23 @@
+#version 450
+#include "yr_shader.glsl"
+
+// 컴퓨트 + 저장 버퍼. GL 4.0·GLES 3.0·WebGL 에는 없는 기능이라 그 블롭은 만들지 않습니다.
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std140) uniform Params {
+    uint count;
+    float scale;
+} params;
+layout(set = 0, binding = 1, std430) readonly buffer Source {
+    float values[];
+} src;
+YR_DYNAMIC_SSBO(0, 2, Destination) {
+    float values[];
+} dst;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if(i < params.count) {
+        dst.values[i] = src.values[i] * params.scale;
+    }
+}

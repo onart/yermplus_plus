@@ -1,0 +1,189 @@
+#ifndef YR_SHADER_FORMAT_H_
+#define YR_SHADER_FORMAT_H_
+
+// 구운 셰이더 컨테이너(.yrsh)의 형식 정의. 굽는 도구(tools/yr_shaderc)와 엔진(yr_shader_blob.h)이 함께 씁니다.
+// 의존이 없어야 하므로 <cstdint> 말고는 아무것도 끌어오지 않습니다.
+//
+// 한 파일 = 셰이더 한 단계. 임베드(C 배열 헤더)와 asset 파일은 같은 바이트이고 읽는 코드도 하나입니다.
+// 리틀 엔디언 고정, 모든 필드는 4바이트 정렬, 블롭 시작도 4바이트 정렬입니다.
+//
+//   [ShaderFileHeader] [ShaderVertexInput × n] [ShaderCombinedPair × n] [블롭들]
+//
+// 바인딩 모델(타이트 팩): 세트 안에서 ShaderResourceType 순서대로 훑으며 개수가 0 이 아닌 타입에만
+// 0, 1, 2, … 바인딩을 줍니다. 타입당 바인딩 하나이고 개수는 디스크립터 배열 크기입니다.
+// 이 나열 순서가 구운 셰이더와 엔진 사이의 ABI 라, 새 타입은 언제나 맨 뒤에 붙이고
+// SHADER_RESOURCE_TYPE_ORDER 에도 같이 적습니다. 낡은 산출물은 resourceOrderHash 대조로 걸립니다.
+//
+// 세트가 없는 백엔드의 자리:
+//   GL·GLES·WebGL  UBO 블록 이름 yr_s<세트>_b<바인딩>, 결합 샘플러 이름 yr_cs<쌍 번호>, push 블록 이름 yr_push.
+//                  엔진이 링크 뒤 이름으로 바인딩 포인트·텍스처 유닛을 정합니다(ES 300 은 binding 한정자가 없음).
+//                  push UBO 바인딩 포인트는 SHADER_GL_PUSH_BINDING 이고 세트들은 그 다음부터 씁니다.
+//   D3D11          레지스터를 단계마다 평탄화(d3d11Register). push 는 b<SHADER_D3D11_PUSH_REGISTER>.
+//   D3D12          space = 세트, 레지스터는 space 안에서 평탄화(d3d12Register). push 는 루트 상수
+//                  b<SHADER_D3D12_PUSH_REGISTER>, space<SHADER_D3D12_PUSH_SPACE>.
+//   WebGPU         @group = 세트, @binding = 바인딩 그대로. push 는 @group(SHADER_WGSL_PUSH_GROUP) @binding(0) 의
+//                  uniform 이라, push 를 쓰는 셰이더는 그 세트를 쓰지 못합니다.
+
+#include <cstdint>
+
+namespace yr {
+
+    /// 블롭 종류. GLES 와 WebGL 은 ESSL 하나를 같이 씁니다.
+    enum class ShaderTarget : uint32_t {
+        /// Vulkan. SPIR-V 1.0 단어열.
+        SPIRV,
+        /// GL 4.0 core. GLSL 400 텍스트(끝에 NUL, size 에는 들지 않음).
+        GLSL,
+        /// GLES 3.0·WebGL 2. GLSL ES 300 텍스트(끝에 NUL, size 에는 들지 않음).
+        ESSL,
+        /// D3D11. FXC SM 5.0 바이트코드.
+        DXBC,
+        /// D3D12. DXC SM 6.0 DXIL(서명됨).
+        DXIL,
+        /// WebGPU. WGSL 텍스트(끝에 NUL, size 에는 들지 않음).
+        WGSL,
+    };
+    constexpr uint32_t SHADER_TARGET_COUNT = 6;
+
+    /// 단계는 원본 확장자로 정합니다(.vert .frag .geom .tesc .tese .comp).
+    enum class ShaderStage : uint32_t {
+        VERTEX,
+        FRAGMENT,
+        GEOMETRY,
+        TESS_CONTROL,
+        TESS_EVALUATION,
+        COMPUTE,
+    };
+    constexpr uint32_t SHADER_STAGE_COUNT = 6;
+
+    /// 리소스 타입. 나열 순서가 ABI 입니다(위 머리 주석). 새 타입은 맨 뒤에.
+    enum class ShaderResourceType : uint32_t {
+        STATIC_UBO,
+        /// 원본에서 YR_DYNAMIC_UBO 로 선언한 것(블록 이름 접두사 yr_dyn_).
+        DYNAMIC_UBO,
+        /// 준고급. D3D·WebGPU 에는 블롭이 없습니다.
+        COMBINED_SAMPLER,
+        /// 준고급(서브패스 입력). Vulkan 만.
+        INPUT_ATTACHMENT,
+        STATIC_STORAGE,
+        /// 원본에서 YR_DYNAMIC_SSBO 로 선언한 것(블록 이름 접두사 yr_dyn_).
+        DYNAMIC_STORAGE,
+        SAMPLED_TEXTURE,
+        SAMPLER,
+    };
+    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 8;
+
+    /// ShaderResourceType 의 나열 순서. 열거형을 고치면 이것도 같이 고칩니다(아래 static_assert 가 개수를 봅니다).
+    constexpr char SHADER_RESOURCE_TYPE_ORDER[] =
+        "STATIC_UBO,DYNAMIC_UBO,COMBINED_SAMPLER,INPUT_ATTACHMENT,STATIC_STORAGE,DYNAMIC_STORAGE,SAMPLED_TEXTURE,SAMPLER";
+
+    /// 세트 상한.
+    constexpr uint32_t SHADER_SET_COUNT = 4;
+    /// push 상수 상한(Vulkan 최소 보장).
+    constexpr uint32_t SHADER_PUSH_CONSTANT_MAX = 128;
+
+    constexpr uint32_t SHADER_GL_PUSH_BINDING = 0;
+    constexpr uint32_t SHADER_D3D11_PUSH_REGISTER = 0;
+    constexpr uint32_t SHADER_D3D12_PUSH_REGISTER = 0;
+    constexpr uint32_t SHADER_D3D12_PUSH_SPACE = SHADER_SET_COUNT;
+    constexpr uint32_t SHADER_WGSL_PUSH_GROUP = SHADER_SET_COUNT - 1;
+
+    /// 'Y' 'R' 'S' 'H'.
+    constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
+    /// 형식이 바뀌면 올립니다.
+    constexpr uint32_t SHADER_FILE_VERSION = 1;
+    /// ShaderSetLayout::d3d11Register·d3d12Register 에서 "그 타입 없음".
+    constexpr uint8_t SHADER_NO_REGISTER = 0xFF;
+
+    /// FNV-1a 32비트. 순서 해시용입니다.
+    constexpr uint32_t shaderFormatHash32(const char* s) {
+        uint32_t h = 2166136261u;
+        for(; *s; ++s) { h = (h ^ static_cast<uint8_t>(*s)) * 16777619u; }
+        return h;
+    }
+
+    constexpr uint32_t shaderFormatCountItems(const char* s) {
+        uint32_t n = 1;
+        for(; *s; ++s) { n += (*s == ','); }
+        return n;
+    }
+    static_assert(shaderFormatCountItems(SHADER_RESOURCE_TYPE_ORDER) == SHADER_RESOURCE_TYPE_COUNT,
+                  "SHADER_RESOURCE_TYPE_ORDER 와 ShaderResourceType 의 개수가 다릅니다.");
+
+    /// 타입 나열 순서의 해시. 구운 파일의 resourceOrderHash 와 다르면 읽지 않습니다.
+    constexpr uint32_t SHADER_RESOURCE_ORDER_HASH = shaderFormatHash32(SHADER_RESOURCE_TYPE_ORDER);
+
+    /// 세트 하나의 레이아웃.
+    struct ShaderSetLayout {
+        /// 타입별 개수(디스크립터 배열 크기). 0 이면 그 타입 없음.
+        uint16_t count[SHADER_RESOURCE_TYPE_COUNT];
+        /// D3D11 레지스터 시작 번호(b·t·s·u 는 타입이 정함, 저장 버퍼는 읽기 전용이면 t). 없으면 SHADER_NO_REGISTER.
+        uint8_t d3d11Register[SHADER_RESOURCE_TYPE_COUNT];
+        /// D3D12 레지스터 시작 번호(space = 세트). 없으면 SHADER_NO_REGISTER.
+        uint8_t d3d12Register[SHADER_RESOURCE_TYPE_COUNT];
+        /// 비트 0: STATIC_STORAGE 가 읽기 전용, 비트 1: DYNAMIC_STORAGE 가 읽기 전용. D3D 에서 SRV(t)·UAV(u)를 가릅니다.
+        uint32_t readonlyStorage;
+    };
+    static_assert(sizeof(ShaderSetLayout) == 36, "ShaderSetLayout 크기");
+
+    /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
+    struct ShaderBlobRange {
+        uint32_t offset;
+        uint32_t size;
+    };
+
+    enum class ShaderBaseType : uint8_t {
+        FLOAT,
+        INT,
+        UINT,
+    };
+
+    /// 정점 셰이더 입력 하나. 행렬은 열마다 하나씩 들어갑니다.
+    /// D3D 의 시맨틱은 TEXCOORD<location> 입니다.
+    struct ShaderVertexInput {
+        uint8_t location;
+        /// 1~4.
+        uint8_t components;
+        /// ShaderBaseType.
+        uint8_t baseType;
+        uint8_t reserved;
+    };
+
+    /// GL·GLES·WebGL 의 결합 샘플러 하나(텍스처, 샘플러 쌍). GLSL·ESSL 에서 이름은 yr_cs<이 표의 번호>입니다.
+    /// 텍스처 배열이면 arraySize 칸짜리 결합 샘플러 배열이 되고, 각 칸이 텍스처 칸과 같은 샘플러를 짝짓습니다.
+    /// 샘플러 없이 쓰는 텍스처(texelFetch 등)는 samplerSet·samplerBinding 이 SHADER_NO_REGISTER 이고, 엔진이 아무 샘플러나 붙입니다.
+    /// 샘플러 배열은 GL 계열로 옮길 수 없어 그런 셰이더에는 GLSL·ESSL 블롭이 없습니다.
+    struct ShaderCombinedPair {
+        uint8_t textureSet;
+        uint8_t textureBinding;
+        uint8_t samplerSet;
+        uint8_t samplerBinding;
+        uint32_t arraySize;
+    };
+
+    /// 파일 맨 앞.
+    struct ShaderFileHeader {
+        uint32_t magic;
+        uint32_t version;
+        /// SHADER_RESOURCE_ORDER_HASH.
+        uint32_t resourceOrderHash;
+        /// ShaderStage.
+        uint32_t stage;
+        /// 파일 전체 크기.
+        uint32_t fileSize;
+        /// push 상수 블록 크기(바이트). 0 이면 없음.
+        uint32_t pushConstantSize;
+        /// 원본과 include 전부의 FNV-1a 64비트(아래·위 32비트).
+        uint32_t contentHashLow;
+        uint32_t contentHashHigh;
+        ShaderSetLayout sets[SHADER_SET_COUNT];
+        uint32_t vertexInputCount;
+        uint32_t vertexInputOffset;
+        uint32_t combinedPairCount;
+        uint32_t combinedPairOffset;
+        ShaderBlobRange blobs[SHADER_TARGET_COUNT];
+    };
+    static_assert(sizeof(ShaderFileHeader) == 32 + 36 * 4 + 16 + 8 * 6, "ShaderFileHeader 크기");
+}
+
+#endif

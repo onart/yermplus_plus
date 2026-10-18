@@ -58,6 +58,7 @@ option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다."
 include(YrPlatform)
 include(YrExternals)
 include(YrBackend)
+include(YrShaders)
 
 add_subdirectory(src)
 
