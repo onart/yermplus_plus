@@ -34,6 +34,8 @@ namespace yr {
     public:
         /// CPU 가 GPU 보다 앞서 기록할 수 있는 프레임 수. 슬롯별 자원(펜스, 명령 버퍼 등)이 이만큼 있습니다.
         static constexpr uint32_t FRAMES_IN_FLIGHT = 2;
+        /// 갱신 가능한 버퍼(UniformBuffer·Mesh)의 링 사본 상한. 사본은 1 개로 시작해 GPU 가 쓰는 중일 때만 늘어납니다.
+        static constexpr uint32_t MAX_RING_COPIES = FRAMES_IN_FLIGHT + 1;
 
         /// 디바이스가 하던 일을 전부 끝낼 때까지 기다립니다. 디바이스가 없으면 바로 돌아갑니다.
         static void waitDeviceIdle();
@@ -47,6 +49,14 @@ namespace yr {
         static ShaderModule createShaderModule(const ShaderModuleCreationOptions& opts);
         static Pipeline createPipeline(const PipelineCreationOptions& opts);
         static ShaderResourceSet createShaderResourceSet(const ShaderResourceSetCreationOptions& opts);
+
+        /// 업로드 묶음을 엽니다. 닫을 때까지 이 스레드의 생성 함수가 올리는 전송을 명령 버퍼 하나에 모으고,
+        /// 가장 바깥 endUploadBatch 에서 한 번에 제출합니다(중첩 가능). 묶음 안에서 만든 리소스는 제출 전까지
+        /// 그리기에 쓸 수 없습니다. UploadBatch 로 감싸 쓰는 것을 권합니다.
+        static void beginUploadBatch();
+        /// 짝이 되는 beginUploadBatch 를 닫습니다. 가장 바깥이면 모은 전송을 제출합니다(CPU 는 기다리지 않음).
+        /// 짝이 없으면 무시합니다. 제출 실패는 lastResult 로 봅니다.
+        static void endUploadBatch();
 
         /// 준고급 기능을 이 백엔드·장치에서 쓸 수 있는가. 디바이스가 없으면 false.
         static bool supports(GfxFeature feature);

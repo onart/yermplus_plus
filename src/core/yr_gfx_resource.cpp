@@ -20,6 +20,9 @@ namespace yr {
     GfxResult Graphics::lastResult() { return lastGfxResult; }
     int64_t Graphics::backendResult() { return lastBackendResult; }
 
+    UploadBatch::UploadBatch() { Graphics::beginUploadBatch(); }
+    UploadBatch::~UploadBatch() { Graphics::endUploadBatch(); }
+
     // =====================================================================
     // 포맷
     // =====================================================================

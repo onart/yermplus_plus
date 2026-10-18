@@ -5,8 +5,11 @@
 // 번역 단위가 합니다(빌드당 백엔드 하나, 가상 디스패치 없음). 백엔드와 무관한 공용 부분은 yr_gfx_resource.cpp 입니다.
 //
 // 소유: 핸들은 엔진 소유자 타입(Shared)입니다. 복사하면 참조가 늘고, 마지막 참조가 놓이면 백엔드의 지연 해제
-//       목록으로 가서 인플라이트 프레임이 끝난 뒤 실제로 해제됩니다. 리소스를 묶은 쪽(세트)은 참조를 쥡니다.
-//       파이프라인은 셰이더 모듈을 쥐지 않습니다(만든 뒤 모듈을 놓아도 됩니다).
+//       목록으로 가서 그 리소스를 쓴 제출이 끝난 뒤(펜스로 관찰한 완료) 실제로 해제됩니다. 프레임 수로 추정하지
+//       않습니다. 리소스를 묶은 쪽(세트)은 참조를 쥡니다. 파이프라인은 셰이더 모듈을 쥐지 않습니다(만든 뒤 모듈을 놓아도 됩니다).
+// 업로드: 처음 데이터는 스테이징을 거쳐 전송 명령으로 올리고 CPU 는 기다리지 않습니다. 그 리소스를 쓰는 제출 직전에
+//       아직 덜 끝났으면 그때 CPU 가 기다립니다(멈칫을 피하려면 isUploaded 로 확인). 생성마다 바로 제출하고,
+//       묶음(UploadBatch) 안에서 만든 것은 묶음이 끝날 때 한 번에 제출합니다.
 // 스레드: 생성 함수, 핸들의 복사·해제, 공개 멤버 함수는 모두 tick 스레드에서만 부릅니다. 카운터는 원자적이 아닙니다.
 // 오류: 생성이 실패하면 빈 핸들을 돌려줍니다. 이유는 Graphics::lastResult()(공용)와 Graphics::backendResult()
 //       (백엔드 고유 값: VkResult, HRESULT, GLenum 등)로 묻습니다.
@@ -339,7 +342,7 @@ namespace yr {
         uint32_t indexCount = 0;
         /// 인덱스 하나의 바이트 수. 2 또는 4. 인덱스가 없으면 무시합니다.
         uint32_t indexSize = 2;
-        /// true 면 한 번 올리고 바꾸지 않습니다(GPU 전용 메모리). false 면 update 로 바꿀 수 있습니다(프레임 슬롯별 사본).
+        /// true 면 한 번 올리고 바꾸지 않습니다(GPU 전용 메모리). false 면 update 로 바꿀 수 있습니다(CPU 가 쓰는 메모리의 링 사본).
         bool fixed = true;
     };
 
@@ -348,9 +351,12 @@ namespace yr {
         YR_GFX_HANDLE_BODY(Mesh)
     public:
         /// 갱신 가능 메시의 내용을 통째로 바꿉니다. 개수는 생성 때 용량 이하이고, 그리기 범위도 이 개수가 됩니다.
-        /// 다음에 제출하는 프레임부터 보입니다. 고정 메시·용량 초과는 false(아무것도 바꾸지 않음).
+        /// 이후에 기록하는 그리기부터 보이고, GPU 가 아직 읽는 이전 내용은 그대로 둡니다(링 사본, 늘리고 기다리는 규칙은
+        /// UniformBuffer::update 와 같음).
+        /// 고정 메시·용량 초과는 false(아무것도 바꾸지 않음).
         bool update(const void* vertices, uint32_t vertexCount, const void* indices = nullptr, uint32_t indexCount = 0);
-        /// 생성 때 올린 데이터의 전송이 끝났는가. 끝나기 전에도 묶어 그릴 수 있습니다(GPU 쪽에서 기다림).
+        /// 생성 때 올린 데이터의 전송이 끝났는가(갱신 가능 메시는 늘 true). 끝나기 전에도 묶어 그릴 수 있고,
+        /// 그 그리기를 제출하기 직전에 필요하면 CPU 가 기다립니다. 묶음 안에서 만들어 아직 제출하지 않았으면 false.
         bool isUploaded() const;
     };
 
@@ -365,7 +371,7 @@ namespace yr {
         uint32_t count = 1;
         /// 셰이더의 DYNAMIC_UBO 자리에 묶을 버퍼인가.
         bool dynamic = false;
-        /// true 면 initialData 를 한 번 올리고 바꾸지 않습니다. false 면 update 로 바꿉니다(프레임 슬롯별 사본).
+        /// true 면 initialData 를 한 번 올리고 바꾸지 않습니다. false 면 update 로 바꿉니다(CPU 가 쓰는 메모리의 링 사본).
         bool fixed = false;
         /// 처음 내용(size × count 바이트). 고정이면 필수, 갱신 가능이면 nullptr 이면 0 으로 시작합니다.
         const void* initialData = nullptr;
@@ -375,9 +381,11 @@ namespace yr {
         YR_GFX_HANDLE_BODY(UniformBuffer)
     public:
         /// 칸 index 의 [offset, offset + size) 를 바꿉니다. size 0 이면 칸 끝까지.
-        /// 다음에 제출하는 프레임부터 보이고, 다른 프레임 슬롯의 사본은 엔진이 차례가 올 때 맞춥니다
-        /// (한 번만 고쳐도 이후 모든 프레임에 같은 값). 고정 버퍼·범위 밖은 false(아무것도 바꾸지 않음).
+        /// 이후에 기록하는 그리기부터 보이고, GPU 가 아직 읽는 이전 내용은 그대로 둡니다. 사본이 모두 쓰이는 중이면
+        /// 상한(Graphics::MAX_RING_COPIES)까지 사본을 늘리고, 그다음엔 가장 먼저 끝날 사본을 CPU 가 기다립니다.
+        /// 바꾸지 않은 부분은 이전 내용 그대로입니다. 고정 버퍼·범위 밖은 false(아무것도 바꾸지 않음).
         bool update(const void* data, uint32_t index = 0, uint32_t offset = 0, uint32_t size = 0);
+        /// Mesh::isUploaded 와 같습니다(갱신 가능 버퍼는 늘 true).
         bool isUploaded() const;
     };
 
@@ -543,6 +551,25 @@ namespace yr {
     };
 
 #undef YR_GFX_HANDLE_BODY
+
+    // =====================================================================
+    // 업로드 묶음
+    // =====================================================================
+
+    /// 살아 있는 동안 업로드 묶음을 엽니다(Graphics::beginUploadBatch / endUploadBatch 의 짝).
+    ///
+    ///     {
+    ///         UploadBatch batch;
+    ///         Mesh a = Graphics::createMesh(...);
+    ///         Texture b = Graphics::createTexture(...);
+    ///     }   // 여기서 둘의 전송을 한 번에 제출
+    class UploadBatch {
+    public:
+        UploadBatch();
+        ~UploadBatch();
+        UploadBatch(const UploadBatch&) = delete;
+        UploadBatch& operator=(const UploadBatch&) = delete;
+    };
 }
 
 #endif

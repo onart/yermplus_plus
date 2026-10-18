@@ -19,6 +19,23 @@
 #   include <android/native_window.h>
 #endif
 
+// VMA 구현은 이 번역 단위 하나에서 켭니다. API 1.0 이고, 로더를 링크하므로 정적 함수 포인터(기본값)를 씁니다.
+#define VMA_VULKAN_VERSION 1000000
+#define VMA_IMPLEMENTATION
+#if defined(_MSC_VER) && !defined(__clang__)
+#   pragma warning(push, 0)
+#elif defined(__clang__)
+#   pragma clang diagnostic push
+#   pragma clang diagnostic ignored "-Weverything"
+#endif
+#include "../../../externals/vulkan/vk_mem_alloc.h"
+#if defined(_MSC_VER) && !defined(__clang__)
+#   pragma warning(pop)
+#elif defined(__clang__)
+#   pragma clang diagnostic pop
+#endif
+
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -44,6 +61,118 @@ namespace yr {
         const char* const VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
         const char* const DEVICE_EXTENSIONS[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 
+        // ---- 큐 제출 번호 (spec-04b §6) ------------------------------------------------------
+        //
+        // 큐마다 제출할 때 번호를 하나씩 올리고, 그 제출의 펜스와 짝지어 제출 순서대로 둡니다. 같은 큐에서 펜스가 신호되면
+        // 그보다 앞선 제출도 전부 끝난 것입니다(사양 Fences 절: 펜스 신호의 첫 범위는 제출 순서상 앞선 명령 전부).
+        // 그래서 큐는 "끝난 번호" 하나(completed)만 들고, 리소스는 큐마다 "마지막으로 쓴 번호"를 듭니다.
+        // 해제·업로드 완료·링 사본 재사용이 모두 이 비교 하나입니다. 프레임 수로 완료를 추정하지 않습니다.
+
+        /// 아직 제출하지 않은 묶음 안의 업로드. 제출할 때 진짜 번호로 바뀝니다.
+        constexpr uint64_t UNSUBMITTED = UINT64_MAX;
+
+        struct QueueTimeline {
+            struct Pending {
+                uint64_t serial;
+                VkFence fence;
+                VkCommandBuffer cmd;   // 이 큐의 업로드 명령 버퍼면 끝난 뒤 돌려받음. 노드의 제출이면 VK_NULL_HANDLE
+                bool ownedFence;       // 이 큐가 만든 펜스면 끝난 뒤 리셋해 다시 씀. 노드의 슬롯 펜스는 노드가 관리
+            };
+            VkQueue queue{};
+            uint32_t family = 0;
+            VkCommandPool pool{};      // 업로드 명령 버퍼
+            uint64_t submitted = 0;    // 마지막으로 매긴 번호
+            uint64_t completed = 0;    // 이 번호까지 끝남(단조 증가)
+            std::vector<Pending> pending;   // 제출 순서(= 번호 순서)
+            std::vector<VkFence> freeFences;
+            std::vector<VkCommandBuffer> freeCmds;
+
+            /// 앞에서 count 개를 끝난 것으로 거둡니다. 이 큐의 펜스는 리셋해 돌려받습니다.
+            void retireFront(VkDevice device, size_t count) {
+                if(count == 0) return;
+                for(size_t i = 0; i < count; ++i) {
+                    Pending& p = pending[i];
+                    if(p.ownedFence) {
+                        vkResetFences(device, 1, &p.fence);
+                        freeFences.push_back(p.fence);
+                    }
+                    if(p.cmd) freeCmds.push_back(p.cmd);
+                }
+                if(pending[count - 1].serial > completed) completed = pending[count - 1].serial;
+                pending.erase(pending.begin(), pending.begin() + static_cast<ptrdiff_t>(count));
+            }
+
+            /// serial 까지 끝났다고 알게 됐을 때(노드가 자기 펜스를 기다린 뒤 등).
+            void markCompleted(VkDevice device, uint64_t serial) {
+                size_t n = 0;
+                while(n < pending.size() && pending[n].serial <= serial) ++n;
+                retireFront(device, n);
+                if(serial > completed) completed = serial;
+            }
+
+            /// 막지 않고 끝난 것을 거둡니다. 최신 쪽부터 보고, 신호된 것이 있으면 그보다 앞은 보지 않습니다.
+            void poll(VkDevice device) {
+                for(size_t i = pending.size(); i > 0; --i) {
+                    if(vkGetFenceStatus(device, pending[i - 1].fence) == VK_SUCCESS) {
+                        retireFront(device, i);
+                        return;
+                    }
+                }
+            }
+
+            /// serial 이 끝났는가. 모르면 한 번 거둔 뒤 다시 봅니다.
+            bool isDone(VkDevice device, uint64_t serial) {
+                if(serial <= completed) return true;
+                if(serial == UNSUBMITTED || serial > submitted) return false;
+                poll(device);
+                return serial <= completed;
+            }
+
+            /// serial 이 끝날 때까지 CPU 가 기다립니다. 그 번호 이상인 가장 이른 펜스 하나만 기다립니다.
+            /// 아직 제출하지 않은 번호면 기다릴 수 없어 false.
+            bool waitFor(VkDevice device, uint64_t serial) {
+                if(serial <= completed) return true;
+                for(const Pending& p : pending) {
+                    if(p.serial < serial) continue;
+                    if(vkWaitForFences(device, 1, &p.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
+                    markCompleted(device, p.serial);
+                    return true;
+                }
+                return false;
+            }
+
+            /// 디바이스 유휴 뒤: 제출한 것은 전부 끝났습니다.
+            void markAllCompleted(VkDevice device) { markCompleted(device, submitted); }
+
+            /// 이 큐가 만든 것을 놓습니다. 디바이스가 쉬고 있어야 합니다.
+            void destroy(VkDevice device) {
+                for(const Pending& p : pending) if(p.ownedFence) vkDestroyFence(device, p.fence, nullptr);
+                for(VkFence f : freeFences) vkDestroyFence(device, f, nullptr);
+                if(pool) vkDestroyCommandPool(device, pool, nullptr);   // 명령 버퍼도 함께
+                *this = QueueTimeline{};
+            }
+        };
+
+        // ---- 리소스 객체 공통 -------------------------------------------------------------------
+
+        struct VulkanObject : detail::GfxObject {
+            /// 지연 해제가 끝났을 때 GPU 쪽까지 놓고 객체를 지웁니다.
+            void (*destroy)(VulkanObject*, VmaAllocator) = nullptr;
+            uint32_t generation = 0;        // 만든 디바이스 세대
+            uint64_t graphicsUse = 0;       // 그래픽스 큐에서 마지막으로 쓴 번호(G3 의 기록이 찍음)
+            uint64_t uploadSerial = 0;      // 업로드 큐에서 올린 번호. 올린 게 없으면 0
+            bool uploadOnTransfer = false;  // 업로드 큐가 전송 큐(TQ)인가(아니면 그래픽스 큐)
+            bool needsAcquire = false;      // TQ 로 올려, 그래픽스 큐에서 처음 쓰기 전에 획득 배리어가 필요(G3)
+        };
+
+        /// 업로드 명령 버퍼와 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
+        struct UploadRecorder {
+            VkCommandBuffer cmd{};                       // 열려 있는 명령 버퍼. 없으면 VK_NULL_HANDLE
+            std::vector<VkBufferMemoryBarrier> releases; // TQ 일 때 끝에 칠 해제 배리어
+            std::vector<VulkanObject*> stamps;           // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
+            uint32_t depth = 0;                          // beginUploadBatch 중첩 깊이
+        };
+
         struct VulkanContext {
             VkInstance instance{};
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
@@ -54,11 +183,42 @@ namespace yr {
             std::vector<VkPhysicalDevice> excluded; // 디바이스를 만들 수 없었거나 메인 창에 present 할 수 없었던 GPU
             uint32_t generation = 0;                // 디바이스를 만들 때마다 +1
 
+            // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
+            VkPhysicalDeviceLimits limits{};
+            VmaAllocator vma{};
+            QueueTimeline gq;                       // 그래픽스 큐. 노드와(TQ 가 없으면) 업로드가 제출
+            QueueTimeline tq;                       // 전송 전용 패밀리가 있을 때만(hasTransferQueue)
+            bool hasTransferQueue = false;
+            UploadRecorder upload;
+            std::vector<VulkanObject*> retired;     // 마지막 참조가 놓였고 GPU 사용이 끝나기를 기다리는 것
+            uint32_t liveResources = 0;             // 핸들이 살아 있는 리소스 수(누수 확인용)
+
+            QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
+
             void destroyDevice() {
                 if(device) {
                     vkDeviceWaitIdle(device);
+                    gq.markAllCompleted(device);
+                    tq.markAllCompleted(device);
+                    if(upload.depth || upload.cmd) {
+                        LOGWITH("Upload batch still open at device destruction; its transfers are dropped");
+                    }
+                    for(VulkanObject* o : upload.stamps) o->uploadSerial = 0;   // 실행되지 않음 → 기다릴 것 없음
+                    upload = UploadRecorder{};
+                    for(VulkanObject* o : retired) o->destroy(o, vma);
+                    retired.clear();
+                    if(liveResources) {
+                        // 핸들이 아직 살아 있으면 VMA 가 누수를 assert 로 멈춥니다. 그 전에 알립니다.
+                        YR_DEBUG_ALERT("graphics resources still alive at device destruction:", liveResources);
+                    }
+                    gq.destroy(device);
+                    tq.destroy(device);
+                    if(vma) vmaDestroyAllocator(vma);
                     vkDestroyDevice(device, nullptr);
                 }
+                vma = VK_NULL_HANDLE;
+                hasTransferQueue = false;
+                liveResources = 0;
                 device = VK_NULL_HANDLE;
                 graphicsQueue = VK_NULL_HANDLE;
                 gpu = VK_NULL_HANDLE;
@@ -237,6 +397,60 @@ namespace yr {
             return false;
         }
 
+        /// 전송 전용 큐 계열(전송은 되고 그래픽스·컴퓨트는 안 됨). 없으면 false.
+        bool findTransferFamily(VkPhysicalDevice gpu, uint32_t* family) {
+            uint32_t n = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
+            std::vector<VkQueueFamilyProperties> v(n);
+            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, v.data());
+            for(uint32_t i = 0; i < n; ++i) {
+                const VkQueueFlags f = v[i].queueFlags;
+                if((f & VK_QUEUE_TRANSFER_BIT) && !(f & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) && v[i].queueCount > 0) {
+                    *family = i;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// 디바이스가 생긴 뒤의 리소스 준비: 한도, VMA, 큐별 업로드 명령 풀.
+        VkResult createResourceObjects(uint32_t transferFamily) {
+            VkPhysicalDeviceProperties props;
+            vkGetPhysicalDeviceProperties(ctx->gpu, &props);
+            ctx->limits = props.limits;
+
+            VmaAllocatorCreateInfo ai{};
+            ai.physicalDevice = ctx->gpu;
+            ai.device = ctx->device;
+            ai.instance = ctx->instance;
+            ai.vulkanApiVersion = VK_API_VERSION_1_0;
+            VkResult r = vmaCreateAllocator(&ai, &ctx->vma);
+            if(r != VK_SUCCESS) {
+                ctx->vma = VK_NULL_HANDLE;
+                return r;
+            }
+
+            ctx->gq.queue = ctx->graphicsQueue;
+            ctx->gq.family = ctx->graphicsFamily;
+            if(ctx->hasTransferQueue) {
+                ctx->tq.family = transferFamily;
+                vkGetDeviceQueue(ctx->device, transferFamily, 0, &ctx->tq.queue);
+            }
+            for(QueueTimeline* q : { &ctx->gq, &ctx->tq }) {
+                if(!q->queue) continue;
+                VkCommandPoolCreateInfo pi{};
+                pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+                pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT | VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+                pi.queueFamilyIndex = q->family;
+                r = vkCreateCommandPool(ctx->device, &pi, nullptr, &q->pool);
+                if(r != VK_SUCCESS) {
+                    q->pool = VK_NULL_HANDLE;
+                    return r;
+                }
+            }
+            return VK_SUCCESS;
+        }
+
         bool isExcluded(VkPhysicalDevice gpu) {
             for(VkPhysicalDevice e : ctx->excluded) if(e == gpu) return true;
             return false;
@@ -278,12 +492,17 @@ namespace yr {
                 VkPhysicalDeviceProperties props;
                 vkGetPhysicalDeviceProperties(gpu, &props);
 
+                // 그래픽스 큐 하나, 전송 전용 계열이 있으면 전송 큐 하나(spec-04b §6.5).
                 const float priority = 1.0f;
-                VkDeviceQueueCreateInfo q{};
-                q.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-                q.queueFamilyIndex = family;
-                q.queueCount = 1;
-                q.pQueuePriorities = &priority;
+                VkDeviceQueueCreateInfo q[2]{};
+                q[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+                q[0].queueFamilyIndex = family;
+                q[0].queueCount = 1;
+                q[0].pQueuePriorities = &priority;
+                uint32_t transferFamily = 0;
+                const bool hasTransfer = findTransferFamily(gpu, &transferFamily);
+                q[1] = q[0];
+                q[1].queueFamilyIndex = transferFamily;
 
                 // 구 vulkan_2 와 같이, 있으면 켜는 기능들
                 VkPhysicalDeviceFeatures available;
@@ -297,8 +516,8 @@ namespace yr {
 
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-                info.queueCreateInfoCount = 1;
-                info.pQueueCreateInfos = &q;
+                info.queueCreateInfoCount = hasTransfer ? 2 : 1;
+                info.pQueueCreateInfos = q;
                 info.pEnabledFeatures = &wanted;
                 info.enabledExtensionCount = static_cast<uint32_t>(sizeof(DEVICE_EXTENSIONS) / sizeof(DEVICE_EXTENSIONS[0]));
                 info.ppEnabledExtensionNames = DEVICE_EXTENSIONS;
@@ -313,8 +532,21 @@ namespace yr {
                 ctx->gpu = gpu;
                 ctx->graphicsFamily = family;
                 vkGetDeviceQueue(ctx->device, family, 0, &ctx->graphicsQueue);
+                ctx->hasTransferQueue = hasTransfer;
                 ++ctx->generation;
-                LOGWITH("Vulkan", props.deviceName, "type", static_cast<int>(props.deviceType), "queue family", family);
+                const VkResult rr = createResourceObjects(transferFamily);
+                if(rr != VK_SUCCESS) {
+                    LOGWITH("Failed to prepare Vulkan resource objects on", props.deviceName, static_cast<int>(rr));
+                    ctx->destroyDevice();
+                    ctx->excluded.push_back(gpu);
+                    continue;
+                }
+                if(hasTransfer) {
+                    LOGWITH("Vulkan", props.deviceName, "type", static_cast<int>(props.deviceType), "queue family", family, "transfer family", transferFamily);
+                }
+                else {
+                    LOGWITH("Vulkan", props.deviceName, "type", static_cast<int>(props.deviceType), "queue family", family, "(no transfer-only family)");
+                }
                 return true;
             }
         }
@@ -324,6 +556,43 @@ namespace yr {
             ctx->excluded.push_back(ctx->gpu);
             ctx->destroyDevice();
             return createDevice();
+        }
+        /// 끝난 것을 거두고, 해제 목록에서 GPU 사용이 끝난 것을 놓습니다. 목록 전체를 훑습니다(넣은 순서와 끝나는 순서가
+        /// 다를 수 있어 앞에서 멈추지 않음). 비교가 정수 몇 개라 전체를 훑어도 쌉니다.
+        void collectRetired() {
+            ctx->gq.poll(ctx->device);
+            if(ctx->hasTransferQueue) ctx->tq.poll(ctx->device);
+            auto& v = ctx->retired;
+            for(size_t i = 0; i < v.size();) {
+                VulkanObject* o = v[i];
+                QueueTimeline& uq = o->uploadOnTransfer ? ctx->tq : ctx->gq;
+                if(o->graphicsUse <= ctx->gq.completed && o->uploadSerial <= uq.completed) {
+                    o->destroy(o, ctx->vma);
+                    v[i] = v.back();
+                    v.pop_back();
+                }
+                else {
+                    ++i;
+                }
+            }
+        }
+
+        /// 디바이스 유휴를 기다리고, 그동안 제출한 것을 전부 끝난 것으로 둡니다.
+        void deviceWaitIdle() {
+            vkDeviceWaitIdle(ctx->device);
+            ctx->gq.markAllCompleted(ctx->device);
+            ctx->tq.markAllCompleted(ctx->device);
+        }
+
+        /// 노드가 그래픽스 큐에 제출합니다. fence 는 노드의 것(노드가 기다리고 리셋함)이고, 매긴 번호를 serial 에 씁니다.
+        /// 노드는 fence 를 기다린 뒤 gq.markCompleted(serial) 를 불러야 합니다(리셋 전에).
+        VkResult submitGraphics(const VkSubmitInfo& info, VkFence fence, uint64_t* serial) {
+            const VkResult r = vkQueueSubmit(ctx->gq.queue, 1, &info, fence);
+            if(r != VK_SUCCESS) return r;
+            *serial = ++ctx->gq.submitted;
+            ctx->gq.pending.push_back({ *serial, fence, VK_NULL_HANDLE, false });
+            collectRetired();
+            return VK_SUCCESS;
         }
     }
 
@@ -348,7 +617,7 @@ namespace yr {
     }
 
     void Graphics::waitDeviceIdle() {
-        if(ctx && ctx->device) vkDeviceWaitIdle(ctx->device);
+        if(ctx && ctx->device) deviceWaitIdle();
     }
 
     // ---- GfxGraph 백엔드 훅 (설계 03 U4). 아직 동기화 객체가 없어 비어 있습니다 ----------
@@ -361,6 +630,7 @@ namespace yr {
             VkCommandBuffer cmd{};
             VkFence fence{};          // 생성 시 신호 상태
             VkSemaphore acquired{};   // acquire 가 신호, 이 슬롯의 제출이 대기
+            uint64_t serial = 0;      // 이 슬롯의 마지막 제출 번호(그래픽스 큐)
         };
 
         struct PresentData {
@@ -405,7 +675,7 @@ namespace yr {
             /// 함께 사라졌으므로 핸들만 비웁니다.
             void destroyDeviceObjects() {
                 if(deviceObjectsValid()) {
-                    vkDeviceWaitIdle(ctx->device);
+                    deviceWaitIdle();
                     destroySwapchain();
                     for(Slot& sl : slots) {
                         if(sl.fence) vkDestroyFence(ctx->device, sl.fence, nullptr);
@@ -448,7 +718,7 @@ namespace yr {
             const bool present = hasSurface(h);
             if(present && p.surface && p.surfaceGeneration == h.surfaceGeneration) return true;
             if(p.swapchain && p.deviceObjectsValid()) {
-                vkDeviceWaitIdle(ctx->device);
+                deviceWaitIdle();
                 p.destroySwapchain();
             }
             p.destroySurface();
@@ -624,7 +894,7 @@ namespace yr {
 
         /// 디바이스 유휴를 기다린 뒤 스왑체인을 다시 만듭니다.
         VkResult rebuildSwapchain(PresentData& p, uint32_t width, uint32_t height) {
-            vkDeviceWaitIdle(ctx->device);
+            deviceWaitIdle();
             return buildSwapchain(p, width, height);
         }
 
@@ -753,6 +1023,7 @@ namespace yr {
         Slot& sl = p->slots[p->slot];
         VkResult r = vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX);
         if(r != VK_SUCCESS) { failed(r); return; }
+        ctx->gq.markCompleted(ctx->device, sl.serial);   // 펜스를 리셋하기 전에
 
         uint32_t index = 0;
         r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
@@ -763,7 +1034,7 @@ namespace yr {
             return;
         }
         if(r == VK_ERROR_SURFACE_LOST_KHR) {   // 다음 프레임에 표면부터 다시
-            vkDeviceWaitIdle(ctx->device);
+            deviceWaitIdle();
             p->destroySwapchain();
             p->destroySurface();
             status = SurfaceStatus::LOST;
@@ -785,7 +1056,7 @@ namespace yr {
         submit.pCommandBuffers = &sl.cmd;
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &p->rendered[index];
-        r = vkQueueSubmit(ctx->graphicsQueue, 1, &submit, sl.fence);
+        r = submitGraphics(submit, sl.fence, &sl.serial);
         if(r != VK_SUCCESS) { failed(r); return; }
 
         VkPresentInfoKHR present{};
@@ -813,7 +1084,7 @@ namespace yr {
                 status = SurfaceStatus::RECREATED;
                 break;
             case VK_ERROR_SURFACE_LOST_KHR:
-                vkDeviceWaitIdle(ctx->device);
+                deviceWaitIdle();
                 p->destroySwapchain();
                 p->destroySurface();
                 status = SurfaceStatus::LOST;
@@ -823,4 +1094,538 @@ namespace yr {
                 break;
         }
     }
+
+    // =====================================================================
+    // 리소스 (spec-04b G2b: 버퍼·업로드·지연 해제)
+    // =====================================================================
+    //
+    // 업로드는 업로드 큐(전송 전용 계열이 있으면 TQ, 없으면 그래픽스 큐)에 스테이징 → 복사를 제출하고 CPU 는 기다리지
+    // 않습니다. TQ 면 복사 뒤에 큐 소유권 해제 배리어를 치고, 그래픽스 큐에서 처음 쓰는 노드가 획득 배리어를 칩니다(G3,
+    // needsAcquire). 그래픽스 큐로 올렸으면 복사 뒤 메모리 배리어(전송 쓰기 → 정점·인덱스·유니폼·셰이더 읽기)로 끝입니다.
+    // 같은 큐의 뒤 제출은 그 배리어의 두 번째 범위에 들기 때문입니다.
+    //
+    // 갱신 가능한 버퍼는 CPU 가 쓰는 메모리의 링 사본입니다. 사본마다 그래픽스 큐 번호(graphicsUse)를 들고, 갱신할 때
+    // 그 번호가 끝난 사본에 씁니다. G3 의 기록은 사본과 객체 둘 다의 graphicsUse 를 찍어야 합니다.
+
+    namespace {
+        GfxResult toResult(VkResult r) {
+            switch(r) {
+                case VK_ERROR_OUT_OF_HOST_MEMORY: return GfxResult::OUT_OF_HOST_MEMORY;
+                case VK_ERROR_OUT_OF_DEVICE_MEMORY: return GfxResult::OUT_OF_DEVICE_MEMORY;
+                case VK_ERROR_DEVICE_LOST: return GfxResult::DEVICE_LOST;
+                default: return GfxResult::BACKEND_ERROR;
+            }
+        }
+
+        void failVk(VkResult r) { detail::setGfxResult(toResult(r), static_cast<int64_t>(r)); }
+
+        bool deviceReady() {
+            if(ctx && ctx->device) return true;
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return false;
+        }
+
+        /// 객체가 지금 디바이스의 것인가. 디바이스를 다시 만들었거나 free 뒤면 GPU 쪽은 이미 사라졌습니다.
+        bool isCurrent(const VulkanObject* o) { return ctx && ctx->device && o->generation == ctx->generation; }
+
+        VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize a) { return a ? (v + a - 1) / a * a : v; }
+
+        struct BufferCopy {
+            VkBuffer buffer{};
+            VmaAllocation alloc{};
+            uint8_t* mapped{};          // 갱신 가능 버퍼만(계속 매핑)
+            uint64_t graphicsUse = 0;   // 이 사본을 그래픽스 큐에서 마지막으로 쓴 번호(G3 이 찍음)
+            uint32_t vertexCount = 0;   // 메시: 이 사본의 그리기 개수
+            uint32_t indexCount = 0;
+        };
+
+        /// Mesh·UniformBuffer 공용. 고정이면 copies[0] 하나(GPU 전용 메모리, 업로드로 채움),
+        /// 갱신 가능이면 링 사본(CPU 가 쓰는 메모리)이고 current 가 지금 사본입니다.
+        struct BufferObject : VulkanObject {
+            bool fixed = true;
+            VkBufferUsageFlags usage = 0;
+            VkDeviceSize size = 0;          // 사본 하나의 바이트 수
+            BufferCopy copies[Graphics::MAX_RING_COPIES]{};
+            uint32_t copyCount = 0;
+            uint32_t current = 0;
+            // 메시
+            uint32_t vertexStride = 0, vertexCapacity = 0;
+            uint32_t indexSize = 0, indexCapacity = 0;
+            VkDeviceSize indexOffset = 0;   // 인덱스 영역 시작(4 바이트 정렬)
+            // 유니폼 버퍼
+            uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
+            bool dynamic = false;
+            std::vector<uint8_t> shadow;    // 갱신 가능 UBO 의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+        };
+
+        /// vma 가 없으면(디바이스가 이미 사라짐) CPU 쪽만 지웁니다.
+        void destroyBuffer(VulkanObject* o, VmaAllocator vma) {
+            auto b = static_cast<BufferObject*>(o);
+            if(vma) {
+                for(uint32_t i = 0; i < b->copyCount; ++i) vmaDestroyBuffer(vma, b->copies[i].buffer, b->copies[i].alloc);
+            }
+            delete b;
+        }
+
+        struct StagingObject : VulkanObject {
+            VkBuffer buffer{};
+            VmaAllocation alloc{};
+        };
+
+        void destroyStaging(VulkanObject* o, VmaAllocator vma) {
+            auto s = static_cast<StagingObject*>(o);
+            if(vma) vmaDestroyBuffer(vma, s->buffer, s->alloc);
+            delete s;
+        }
+
+        /// hostWrite 면 CPU 가 차례로 쓰는 메모리(계속 매핑, *mapped), 아니면 GPU 전용 메모리.
+        VkResult createVkBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool hostWrite, VkBuffer* buffer, VmaAllocation* alloc, uint8_t** mapped) {
+            VkBufferCreateInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            bi.size = size;
+            bi.usage = usage;
+            bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;   // TQ 로 올리면 소유권 이전(해제·획득 배리어 쌍)
+            VmaAllocationCreateInfo ai{};
+            ai.usage = hostWrite ? VMA_MEMORY_USAGE_AUTO : VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            if(hostWrite) ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            VmaAllocationInfo info{};
+            const VkResult r = vmaCreateBuffer(ctx->vma, &bi, &ai, buffer, alloc, &info);
+            if(r == VK_SUCCESS && mapped) *mapped = static_cast<uint8_t*>(info.pMappedData);
+            return r;
+        }
+
+        /// 마지막 참조가 놓인 객체를 해제 목록에 넣습니다.
+        void disposeObject(VulkanObject* o) {
+            if(!isCurrent(o)) {   // 디바이스와 함께 GPU 쪽은 이미 사라짐
+                o->destroy(o, VK_NULL_HANDLE);
+                return;
+            }
+            --ctx->liveResources;
+            ctx->retired.push_back(o);
+            collectRetired();
+        }
+
+        // ---- 업로드 ------------------------------------------------------------------------------
+
+        struct UploadRegion {
+            const void* data;
+            VkDeviceSize offset;   // 대상 버퍼(= 스테이징)의 바이트 위치
+            VkDeviceSize size;
+        };
+
+        /// 업로드 명령 버퍼를 엽니다(이미 열려 있으면 그대로).
+        VkResult openUploadCmd() {
+            UploadRecorder& u = ctx->upload;
+            if(u.cmd) return VK_SUCCESS;
+            QueueTimeline& q = ctx->uploadQueue();
+            VkCommandBuffer cmd{};
+            if(!q.freeCmds.empty()) {
+                cmd = q.freeCmds.back();
+                q.freeCmds.pop_back();
+            }
+            else {
+                VkCommandBufferAllocateInfo ai{};
+                ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+                ai.commandPool = q.pool;
+                ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                ai.commandBufferCount = 1;
+                const VkResult r = vkAllocateCommandBuffers(ctx->device, &ai, &cmd);
+                if(r != VK_SUCCESS) return r;
+            }
+            VkCommandBufferBeginInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            const VkResult r = vkBeginCommandBuffer(cmd, &bi);   // 풀이 RESET 비트라 다시 쓸 때 암묵 리셋
+            if(r != VK_SUCCESS) {
+                q.freeCmds.push_back(cmd);
+                return r;
+            }
+            u.cmd = cmd;
+            return VK_SUCCESS;
+        }
+
+        /// regions 를 스테이징에 담아 dst 의 buffer 로 복사하는 명령을 기록합니다. 스테이징의 배치는 대상과 같습니다.
+        /// 실패하면 아무것도 기록하지 않습니다. dst 와 스테이징은 제출 때 번호가 찍힙니다.
+        VkResult recordUpload(BufferObject* dst, VkBuffer buffer, const UploadRegion* regions, size_t count) {
+            VkDeviceSize total = 0;
+            for(size_t i = 0; i < count; ++i) total = std::max(total, regions[i].offset + regions[i].size);
+            if(total == 0) return VK_SUCCESS;
+
+            auto staging = std::make_unique<StagingObject>();
+            uint8_t* mapped = nullptr;
+            VkResult r = createVkBuffer(total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, &staging->buffer, &staging->alloc, &mapped);
+            if(r != VK_SUCCESS) return r;
+            r = openUploadCmd();
+            if(r != VK_SUCCESS) {
+                vmaDestroyBuffer(ctx->vma, staging->buffer, staging->alloc);
+                return r;
+            }
+
+            std::vector<VkBufferCopy> copies(count);
+            for(size_t i = 0; i < count; ++i) {
+                std::memcpy(mapped + regions[i].offset, regions[i].data, static_cast<size_t>(regions[i].size));
+                copies[i] = { regions[i].offset, regions[i].offset, regions[i].size };
+            }
+            vmaFlushAllocation(ctx->vma, staging->alloc, 0, VK_WHOLE_SIZE);   // 일관 메모리면 아무것도 안 함
+
+            UploadRecorder& u = ctx->upload;
+            vkCmdCopyBuffer(u.cmd, staging->buffer, buffer, static_cast<uint32_t>(copies.size()), copies.data());
+            if(ctx->hasTransferQueue) {
+                VkBufferMemoryBarrier b{};
+                b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                b.dstAccessMask = 0;   // 해제 쪽에서는 무시됨
+                b.srcQueueFamilyIndex = ctx->tq.family;
+                b.dstQueueFamilyIndex = ctx->gq.family;
+                b.buffer = buffer;
+                b.offset = 0;
+                b.size = VK_WHOLE_SIZE;
+                u.releases.push_back(b);
+                dst->needsAcquire = true;
+            }
+
+            staging->destroy = destroyStaging;
+            staging->generation = ctx->generation;
+            for(VulkanObject* o : { static_cast<VulkanObject*>(dst), static_cast<VulkanObject*>(staging.get()) }) {
+                o->uploadOnTransfer = ctx->hasTransferQueue;
+                o->uploadSerial = UNSUBMITTED;
+                u.stamps.push_back(o);
+            }
+            ctx->retired.push_back(staging.release());   // 제출해 끝나면 해제
+            return VK_SUCCESS;
+        }
+
+        /// 열린 업로드 명령 버퍼를 닫아 제출하고, 모은 것에 번호를 찍습니다. 열린 것이 없으면 VK_SUCCESS.
+        /// 실패하면 기록한 전송은 실행되지 않으므로 번호 0(기다릴 것 없음)을 찍습니다.
+        VkResult submitUploads() {
+            UploadRecorder& u = ctx->upload;
+            if(!u.cmd) return VK_SUCCESS;
+            QueueTimeline& q = ctx->uploadQueue();
+            if(ctx->hasTransferQueue) {
+                vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
+                    0, nullptr, static_cast<uint32_t>(u.releases.size()), u.releases.data(), 0, nullptr);
+            }
+            else {
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                    1, &mb, 0, nullptr, 0, nullptr);
+            }
+            VkResult r = vkEndCommandBuffer(u.cmd);
+            VkFence fence{};
+            if(r == VK_SUCCESS) {
+                if(!q.freeFences.empty()) {
+                    fence = q.freeFences.back();
+                    q.freeFences.pop_back();
+                }
+                else {
+                    VkFenceCreateInfo fi{};
+                    fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                    r = vkCreateFence(ctx->device, &fi, nullptr, &fence);
+                }
+            }
+            if(r == VK_SUCCESS) {
+                VkSubmitInfo si{};
+                si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                si.commandBufferCount = 1;
+                si.pCommandBuffers = &u.cmd;
+                r = vkQueueSubmit(q.queue, 1, &si, fence);
+            }
+            uint64_t serial = 0;
+            if(r == VK_SUCCESS) {
+                serial = ++q.submitted;
+                q.pending.push_back({ serial, fence, u.cmd, true });
+            }
+            else {
+                if(fence) q.freeFences.push_back(fence);
+                q.freeCmds.push_back(u.cmd);
+            }
+            for(VulkanObject* o : u.stamps) o->uploadSerial = serial;
+            u.stamps.clear();
+            u.releases.clear();
+            u.cmd = VK_NULL_HANDLE;
+            collectRetired();
+            return r;
+        }
+
+        /// 생성 하나의 업로드를 마칩니다. 묶음 밖이면 바로 제출합니다.
+        VkResult finishCreationUpload() {
+            return ctx->upload.depth ? VK_SUCCESS : submitUploads();
+        }
+
+        // ---- 링 사본 ------------------------------------------------------------------------------
+
+        /// GPU 가 다 읽은 사본을 고릅니다(지금 사본이 그렇다면 그대로). 모두 쓰이는 중이면 상한까지 늘리고, 그다음엔
+        /// 가장 먼저 끝날 사본을 기다립니다. 고른 사본이 지금 사본과 다르면 *switched = true.
+        /// 아직 제출하지 않은 기록이 쓰는 사본뿐이라 기다릴 수 없으면 false.
+        bool acquireWritableCopy(BufferObject* b, uint32_t* out, bool* switched) {
+            QueueTimeline& g = ctx->gq;
+            if(g.isDone(ctx->device, b->copies[b->current].graphicsUse)) {
+                *out = b->current;
+                *switched = false;
+                return true;
+            }
+            for(uint32_t i = 0; i < b->copyCount; ++i) {
+                if(i != b->current && g.isDone(ctx->device, b->copies[i].graphicsUse)) {
+                    *out = i;
+                    *switched = true;
+                    return true;
+                }
+            }
+            if(b->copyCount < Graphics::MAX_RING_COPIES) {
+                BufferCopy& c = b->copies[b->copyCount];
+                if(createVkBuffer(b->size, b->usage, true, &c.buffer, &c.alloc, &c.mapped) == VK_SUCCESS) {
+                    *out = b->copyCount++;
+                    *switched = true;
+                    return true;
+                }
+                c = BufferCopy{};   // 늘리지 못하면 기다립니다
+            }
+            uint32_t oldest = 0;
+            for(uint32_t i = 1; i < b->copyCount; ++i) {
+                if(b->copies[i].graphicsUse < b->copies[oldest].graphicsUse) oldest = i;
+            }
+            if(!g.waitFor(ctx->device, b->copies[oldest].graphicsUse)) {
+                YR_DEBUG_ALERT("every ring copy is used by command buffers not yet submitted");
+                return false;
+            }
+            *out = oldest;
+            *switched = oldest != b->current;
+            return true;
+        }
+
+        void writeCopy(BufferCopy& c, VkDeviceSize offset, const void* data, VkDeviceSize size) {
+            if(size == 0) return;
+            std::memcpy(c.mapped + offset, data, static_cast<size_t>(size));
+            vmaFlushAllocation(ctx->vma, c.alloc, offset, size);
+        }
+
+        bool bufferUploaded(const BufferObject* b) {
+            if(!b->fixed) return true;
+            if(!isCurrent(b)) return false;
+            QueueTimeline& q = b->uploadOnTransfer ? ctx->tq : ctx->gq;
+            return q.isDone(ctx->device, b->uploadSerial);
+        }
+
+        /// 빈 핸들·옛 디바이스의 핸들이면 알리고 nullptr.
+        BufferObject* liveBuffer(detail::GfxObject* o) {
+            auto b = static_cast<BufferObject*>(o);
+            if(!b || !isCurrent(b)) {
+                YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+                return nullptr;
+            }
+            return b;
+        }
+
+        /// 만든 객체를 핸들에 넘길 준비. 실패한 객체는 이 함수를 거치지 않고 destroyBuffer 로 지웁니다.
+        BufferObject* adopt(std::unique_ptr<BufferObject> b) {
+            b->destroy = destroyBuffer;
+            b->generation = ctx->generation;
+            ++ctx->liveResources;
+            detail::setGfxResult(GfxResult::OK);
+            return b.release();
+        }
+    }
+
+    void Graphics::beginUploadBatch() {
+        if(!ctx || !ctx->device) return;
+        ++ctx->upload.depth;
+    }
+
+    void Graphics::endUploadBatch() {
+        if(!ctx || !ctx->device || ctx->upload.depth == 0) return;
+        if(--ctx->upload.depth) return;
+        const VkResult r = submitUploads();
+        if(r == VK_SUCCESS) detail::setGfxResult(GfxResult::OK);
+        else failVk(r);
+    }
+
+    // ---- 메시 ----------------------------------------------------------------------------------
+
+    Mesh Graphics::createMesh(const MeshCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+            || (o.indices && o.indexCount == 0)
+            || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->vertexStride = o.vertexStride;
+        b->vertexCapacity = o.vertexCount;
+        b->indexSize = indexed ? o.indexSize : 0;
+        b->indexCapacity = indexed ? o.indexCount : 0;
+        const VkDeviceSize vertexBytes = VkDeviceSize(o.vertexStride) * o.vertexCount;
+        b->indexOffset = alignUp(vertexBytes, 4);
+        b->size = indexed ? b->indexOffset + VkDeviceSize(b->indexSize) * b->indexCapacity : vertexBytes;
+        b->usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+            | (indexed ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+
+        BufferCopy& c = b->copies[0];
+        VkResult r = createVkBuffer(b->size, b->usage, !o.fixed, &c.buffer, &c.alloc, &c.mapped);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        b->copyCount = 1;
+        c.vertexCount = o.vertices ? o.vertexCount : 0;
+        c.indexCount = o.indices ? o.indexCount : 0;
+
+        if(o.fixed) {
+            UploadRegion regions[2] = { { o.vertices, 0, vertexBytes }, { o.indices, b->indexOffset, VkDeviceSize(b->indexSize) * o.indexCount } };
+            r = recordUpload(b.get(), c.buffer, regions, o.indices ? 2 : 1);
+            if(r == VK_SUCCESS) r = finishCreationUpload();
+            if(r != VK_SUCCESS) {
+                destroyBuffer(b.release(), ctx->vma);   // 기록하지 못했거나 실행되지 않음(번호 0)
+                failVk(r);
+                return {};
+            }
+        }
+        else {
+            if(o.vertices) writeCopy(c, 0, o.vertices, vertexBytes);
+            if(o.indices) writeCopy(c, b->indexOffset, o.indices, VkDeviceSize(b->indexSize) * o.indexCount);
+        }
+        return Mesh(adopt(std::move(b)));
+    }
+
+    void Mesh::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    bool Mesh::update(const void* vertices, uint32_t vertexCount, const void* indices, uint32_t indexCount) {
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || vertexCount > b->vertexCapacity || indexCount > b->indexCapacity
+            || (vertexCount && !vertices) || (indexCount && !indices)) return false;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        BufferCopy& c = b->copies[ci];
+        writeCopy(c, 0, vertices, VkDeviceSize(b->vertexStride) * vertexCount);
+        writeCopy(c, b->indexOffset, indices, VkDeviceSize(b->indexSize) * indexCount);
+        c.vertexCount = vertexCount;
+        c.indexCount = indexCount;
+        b->current = ci;
+        return true;
+    }
+
+    bool Mesh::isUploaded() const {
+        const BufferObject* b = liveBuffer(get());
+        return b && bufferUploaded(b);
+    }
+
+    // ---- 유니폼 버퍼 --------------------------------------------------------------------------
+
+    UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        if(o.size == 0 || o.count == 0 || (!o.dynamic && o.count != 1) || (o.fixed && !o.initialData)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.size > ctx->limits.maxUniformBufferRange) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->elementSize = o.size;
+        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->limits.minUniformBufferOffsetAlignment) : o.size);
+        b->elementCount = o.count;
+        b->size = VkDeviceSize(b->elementStride) * o.count;
+        b->usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+
+        // initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride.
+        std::vector<UploadRegion> regions;
+        if(o.initialData) {
+            regions.reserve(o.count);
+            for(uint32_t i = 0; i < o.count; ++i) {
+                regions.push_back({ static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, VkDeviceSize(b->elementStride) * i, o.size });
+            }
+        }
+
+        BufferCopy& c = b->copies[0];
+        VkResult r = createVkBuffer(b->size, b->usage, !o.fixed, &c.buffer, &c.alloc, &c.mapped);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        b->copyCount = 1;
+
+        if(o.fixed) {
+            r = recordUpload(b.get(), c.buffer, regions.data(), regions.size());
+            if(r == VK_SUCCESS) r = finishCreationUpload();
+            if(r != VK_SUCCESS) {
+                destroyBuffer(b.release(), ctx->vma);
+                failVk(r);
+                return {};
+            }
+        }
+        else {
+            b->shadow.assign(static_cast<size_t>(b->size), 0);
+            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
+            writeCopy(c, 0, b->shadow.data(), b->size);
+        }
+        return UniformBuffer(adopt(std::move(b)));
+    }
+
+    void UniformBuffer::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    bool UniformBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * index + offset;
+        std::memcpy(b->shadow.data() + at, data, size);
+        BufferCopy& c = b->copies[ci];
+        if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
+        else writeCopy(c, at, data, size);
+        b->current = ci;
+        return true;
+    }
+
+    bool UniformBuffer::isUploaded() const {
+        const BufferObject* b = liveBuffer(get());
+        return b && bufferUploaded(b);
+    }
+
+    // ---- 아직 구현하지 않은 것(G2d~G2g) ---------------------------------------------------------
+
+    namespace {
+        template<class H>
+        H unsupported() {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return H{};
+        }
+    }
+
+    Texture Graphics::createTexture(const TextureCreationOptions&) { return unsupported<Texture>(); }
+    Sampler Graphics::createSampler(const SamplerCreationOptions&) { return unsupported<Sampler>(); }
+    ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions&) { return unsupported<ShaderModule>(); }
+    Pipeline Graphics::createPipeline(const PipelineCreationOptions&) { return unsupported<Pipeline>(); }
+    ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
+
+    bool Graphics::supports(GfxFeature) { return false; }
+    bool Graphics::supportsFormat(TextureFormat, FormatUsage) { return false; }
+
+    // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
+    void Sampler::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    void Texture::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    uint32_t Texture::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    uint32_t Texture::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    bool Texture::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
+    void ShaderModule::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    ShaderStage ShaderModule::stage() const { YR_DEBUG_ALERT("unreachable"); return ShaderStage::VERTEX; }
+    void Pipeline::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    void ShaderResourceSet::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
 }

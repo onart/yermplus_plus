@@ -23,6 +23,9 @@ namespace yr {
     Pipeline Graphics::createPipeline(const PipelineCreationOptions&) { return unsupported<Pipeline>(); }
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
 
+    void Graphics::beginUploadBatch() {}
+    void Graphics::endUploadBatch() {}
+
     bool Graphics::supports(GfxFeature) { return false; }
     bool Graphics::supportsFormat(TextureFormat, FormatUsage) { return false; }
 
