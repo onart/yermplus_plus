@@ -1,0 +1,51 @@
+// 리소스를 아직 구현하지 않은 백엔드가 링크하는 빈 정의입니다(yr_gfx_resource.h).
+// 생성은 모두 UNSUPPORTED 로 실패하므로 비어 있지 않은 핸들이 생기지 않고, 핸들 멤버 함수는 불릴 일이 없습니다.
+// 백엔드가 리소스를 구현하면 그 백엔드의 sources.cmake 에서 이 파일을 뺍니다.
+
+#include "../core/yr_gfx.h"
+#include "../core/yr_log.h"
+
+namespace yr {
+
+    namespace {
+        template<class H>
+        H unsupported() {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return H{};
+        }
+    }
+
+    Mesh Graphics::createMesh(const MeshCreationOptions&) { return unsupported<Mesh>(); }
+    UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions&) { return unsupported<UniformBuffer>(); }
+    Texture Graphics::createTexture(const TextureCreationOptions&) { return unsupported<Texture>(); }
+    Sampler Graphics::createSampler(const SamplerCreationOptions&) { return unsupported<Sampler>(); }
+    ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions&) { return unsupported<ShaderModule>(); }
+    Pipeline Graphics::createPipeline(const PipelineCreationOptions&) { return unsupported<Pipeline>(); }
+    ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions&) { return unsupported<ShaderResourceSet>(); }
+
+    bool Graphics::supports(GfxFeature) { return false; }
+    bool Graphics::supportsFormat(TextureFormat, FormatUsage) { return false; }
+
+    // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
+    void Mesh::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    bool Mesh::update(const void*, uint32_t, const void*, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
+    bool Mesh::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
+
+    void UniformBuffer::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    bool UniformBuffer::update(const void*, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
+    bool UniformBuffer::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
+
+    void Sampler::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+
+    void Texture::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    uint32_t Texture::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    uint32_t Texture::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    bool Texture::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
+
+    void ShaderModule::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    ShaderStage ShaderModule::stage() const { YR_DEBUG_ALERT("unreachable"); return ShaderStage::VERTEX; }
+
+    void Pipeline::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+
+    void ShaderResourceSet::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+}

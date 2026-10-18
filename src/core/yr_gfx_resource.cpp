@@ -1,0 +1,81 @@
+#include "yr_gfx.h"
+#include "yr_log.h"
+
+namespace yr {
+
+    // =====================================================================
+    // 결과 (생성 함수는 tick 스레드 전용이라 전역 하나)
+    // =====================================================================
+
+    namespace {
+        GfxResult lastGfxResult = GfxResult::OK;
+        int64_t lastBackendResult = 0;
+    }
+
+    void detail::setGfxResult(GfxResult result, int64_t backend) {
+        lastGfxResult = result;
+        lastBackendResult = backend;
+    }
+
+    GfxResult Graphics::lastResult() { return lastGfxResult; }
+    int64_t Graphics::backendResult() { return lastBackendResult; }
+
+    // =====================================================================
+    // 포맷
+    // =====================================================================
+
+    uint32_t formatBytes(TextureFormat format) {
+        // default 를 두지 않아, 포맷을 더하고 여기를 고치지 않으면 clang·GCC 가 경고합니다(-Wswitch). 아래 둘도 같습니다.
+        switch(format) {
+            case TextureFormat::NONE: return 0;
+            case TextureFormat::R8_UNORM: return 1;
+            case TextureFormat::RG8_UNORM: return 2;
+            case TextureFormat::RGBA8_UNORM:
+            case TextureFormat::RGBA8_SRGB:
+            case TextureFormat::BGRA8_UNORM:
+            case TextureFormat::BGRA8_SRGB:
+            case TextureFormat::R32_FLOAT:
+            case TextureFormat::D24_UNORM_S8_UINT:
+            case TextureFormat::D32_FLOAT: return 4;
+            case TextureFormat::RGBA16_FLOAT: return 8;
+        }
+        YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+        return 0;
+    }
+
+    bool isDepthFormat(TextureFormat format) {
+        switch(format) {
+            case TextureFormat::NONE:
+            case TextureFormat::RGBA8_UNORM:
+            case TextureFormat::RGBA8_SRGB:
+            case TextureFormat::BGRA8_UNORM:
+            case TextureFormat::BGRA8_SRGB:
+            case TextureFormat::R8_UNORM:
+            case TextureFormat::RG8_UNORM:
+            case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::R32_FLOAT: return false;
+            case TextureFormat::D24_UNORM_S8_UINT:
+            case TextureFormat::D32_FLOAT: return true;
+        }
+        YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+        return false;
+    }
+
+    bool hasStencil(TextureFormat format) {
+        switch(format) {
+            case TextureFormat::NONE:
+            case TextureFormat::RGBA8_UNORM:
+            case TextureFormat::RGBA8_SRGB:
+            case TextureFormat::BGRA8_UNORM:
+            case TextureFormat::BGRA8_SRGB:
+            case TextureFormat::R8_UNORM:
+            case TextureFormat::RG8_UNORM:
+            case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::R32_FLOAT:
+            case TextureFormat::D32_FLOAT: return false;
+            case TextureFormat::D24_UNORM_S8_UINT: return true;
+        }
+        YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+        return false;
+    }
+}

@@ -1,0 +1,548 @@
+#ifndef YR_GFX_RESOURCE_H_
+#define YR_GFX_RESOURCE_H_
+
+// 그래픽스 리소스의 공용 앞면. 생성 함수는 Graphics(yr_gfx.h)의 정적 함수이고, 정의는 링크된 백엔드의
+// 번역 단위가 합니다(빌드당 백엔드 하나, 가상 디스패치 없음). 백엔드와 무관한 공용 부분은 yr_gfx_resource.cpp 입니다.
+//
+// 소유: 핸들은 엔진 소유자 타입(Shared)입니다. 복사하면 참조가 늘고, 마지막 참조가 놓이면 백엔드의 지연 해제
+//       목록으로 가서 인플라이트 프레임이 끝난 뒤 실제로 해제됩니다. 리소스를 묶은 쪽(세트)은 참조를 쥡니다.
+//       파이프라인은 셰이더 모듈을 쥐지 않습니다(만든 뒤 모듈을 놓아도 됩니다).
+// 스레드: 생성 함수, 핸들의 복사·해제, 공개 멤버 함수는 모두 tick 스레드에서만 부릅니다. 카운터는 원자적이 아닙니다.
+// 오류: 생성이 실패하면 빈 핸들을 돌려줍니다. 이유는 Graphics::lastResult()(공용)와 Graphics::backendResult()
+//       (백엔드 고유 값: VkResult, HRESULT, GLenum 등)로 묻습니다.
+// 준고급: 일부 백엔드에만 있는 기능은 Graphics::supports(GfxFeature)로 먼저 묻고, 쓰면 미지원 백엔드에서는
+//       GfxResult::UNSUPPORTED 로 실패합니다. 그 기능의 인터페이스는 여기 기본 옵션과 따로 둡니다.
+//
+// 규약(yr_projection.h 와 같음): 왼손, NDC y 위, 역 Z 라 깊이는 0 으로 지우고 비교 기본은 GREATER 입니다.
+// 앞면은 화면에서 시계 방향으로 감긴 삼각형입니다. Vulkan 은 호스트 투영에서 y 를 뒤집으므로 백엔드가 앞면 설정을
+// 반대로 넣어 이 차이를 숨깁니다.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "yr_shared.h"
+#include "../shaders/yr_shader_format.h"
+
+namespace yr {
+
+    class Graphics;
+
+    // =====================================================================
+    // 결과·기능
+    // =====================================================================
+
+    /// 그래픽스 함수의 공용 결과. 백엔드 고유 값은 Graphics::backendResult() 로 따로 봅니다.
+    enum class GfxResult : uint32_t {
+        OK,
+        /// 이 백엔드·장치에 없는 기능이나 포맷.
+        UNSUPPORTED,
+        /// 옵션 값이 범위 밖이거나 서로 맞지 않음(필수 값 없음, 크기 0 등).
+        INVALID_ARGUMENT,
+        /// 셰이더 반영과 옵션이 어긋남(정점 사양, 세트 레이아웃, 리소스 개수·타입).
+        MISMATCH,
+        /// 셰이더 컨테이너를 읽을 수 없음(형식 버전·타입 순서 해시가 다름, 손상). 다시 구우십시오.
+        BAD_SHADER,
+        /// 셰이더 컨테이너에 이 백엔드의 블롭이 없음(그 대상으로 굽지 않았거나 쓰는 기능으로 못 감).
+        NO_SHADER_BLOB,
+        OUT_OF_HOST_MEMORY,
+        OUT_OF_DEVICE_MEMORY,
+        /// 디바이스가 없음(Graphics::init 전·free 뒤) 또는 소실됨.
+        DEVICE_LOST,
+        /// 위로 분류하지 못한 백엔드 실패. backendResult() 를 보십시오.
+        BACKEND_ERROR,
+    };
+
+    /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
+    enum class GfxFeature : uint32_t {
+        /// 여러 서브패스 + 입력 첨부. Vulkan 만.
+        SUBPASS,
+        GEOMETRY_SHADER,
+        TESSELLATION,
+        COMPUTE,
+        /// 결합 샘플러(ShaderResourceType::COMBINED_SAMPLER). Vulkan·GL 계열만.
+        COMBINED_SAMPLER,
+        /// 저장 버퍼(타입·생성 함수는 G5).
+        STORAGE_BUFFER,
+        /// 한 번의 그리기로 여러 레이어·큐브 면을 고르기(패스 생성의 단순 옵션).
+        LAYERED_RENDERING,
+        CUBE_ARRAY,
+    };
+
+    // =====================================================================
+    // 포맷
+    // =====================================================================
+
+    /// 텍스처·렌더 타깃 포맷. 이름은 성분 + 비트 + 해석(UNORM·SNORM·UINT·SINT·FLOAT·SRGB)입니다.
+    /// 실제로 올릴 수 있게 된 포맷만 둡니다. **새 값은 맨 뒤에** 붙입니다.
+    enum class TextureFormat : uint32_t {
+        /// 없음(TargetLayout 의 빈 칸 등).
+        NONE,
+        RGBA8_UNORM,
+        RGBA8_SRGB,
+        /// 스왑체인용.
+        BGRA8_UNORM,
+        /// 스왑체인용.
+        BGRA8_SRGB,
+        R8_UNORM,
+        RG8_UNORM,
+        RGBA16_FLOAT,
+        R32_FLOAT,
+        D24_UNORM_S8_UINT,
+        D32_FLOAT,
+    };
+
+    /// 포맷을 어디에 쓰는가. Graphics::supportsFormat 로 묻습니다.
+    enum class FormatUsage : uint32_t {
+        /// 셰이더에서 샘플링.
+        SAMPLED,
+        /// 색 타깃.
+        COLOR_TARGET,
+        /// 깊이·스텐실 타깃.
+        DEPTH_TARGET,
+    };
+
+    /// 텍셀 하나의 바이트 수. NONE·열거형 밖은 0.
+    uint32_t formatBytes(TextureFormat format);
+    /// 깊이(·스텐실) 포맷인가.
+    bool isDepthFormat(TextureFormat format);
+    /// 스텐실이 있는가.
+    bool hasStencil(TextureFormat format);
+
+    // =====================================================================
+    // 고정 상태
+    // =====================================================================
+
+    enum class Topology : uint32_t {
+        POINT_LIST,
+        LINE_LIST,
+        LINE_STRIP,
+        TRIANGLE_LIST,
+        TRIANGLE_STRIP,
+    };
+
+    enum class CompareOp : uint32_t {
+        NEVER,
+        LESS,
+        EQUAL,
+        LTE,
+        GREATER,
+        NE,
+        GTE,
+        ALWAYS,
+    };
+
+    enum class StencilOp : uint32_t {
+        KEEP,
+        ZERO,
+        REPLACE,
+        PLUS1_CLAMP,
+        MINUS1_CLAMP,
+        INVERT,
+        PLUS1_WRAP,
+        MINUS1_WRAP,
+    };
+
+    enum class BlendOperator : uint32_t {
+        ADD,
+        SUBTRACT,
+        REVERSE_SUBTRACT,
+        MINIMUM,
+        MAXIMUM,
+    };
+
+    enum class BlendFactor : uint32_t {
+        ZERO,
+        ONE,
+        SRC_COLOR,
+        ONE_MINUS_SRC_COLOR,
+        DST_COLOR,
+        ONE_MINUS_DST_COLOR,
+        SRC_ALPHA,
+        ONE_MINUS_SRC_ALPHA,
+        DST_ALPHA,
+        ONE_MINUS_DST_ALPHA,
+        CONSTANT_COLOR,
+        ONE_MINUS_CONSTANT_COLOR,
+        CONSTANT_ALPHA,
+        ONE_MINUS_CONSTANT_ALPHA,
+        SRC_ALPHA_SATURATE,
+        SRC1_COLOR,
+        ONE_MINUS_SRC1_COLOR,
+        SRC1_ALPHA,
+        ONE_MINUS_SRC1_ALPHA,
+    };
+
+    /// ALL 은 D3D·WebGPU 에 해당 상태가 없어, 그 백엔드는 이 파이프라인의 그리기를 건너뜁니다.
+    enum class Culling : uint32_t {
+        NONE,
+        BACK,
+        FRONT,
+        ALL,
+    };
+
+    /// 엔진 규약은 CLOCKWISE(머리 주석). 반대 감김 메시를 그대로 쓸 때만 바꿉니다.
+    enum class FrontFace : uint32_t {
+        CLOCKWISE,
+        COUNTER_CLOCKWISE,
+    };
+
+    struct DepthStencilTesting {
+        /// 역 Z 라 GREATER 가 기본입니다.
+        CompareOp comparison = CompareOp::GREATER;
+        bool depthTest = false;
+        bool depthWrite = false;
+        bool stencilTest = false;
+        struct StencilWorks {
+            StencilOp onFail = StencilOp::KEEP;
+            StencilOp onDepthFail = StencilOp::KEEP;
+            StencilOp onPass = StencilOp::KEEP;
+            CompareOp compare = CompareOp::ALWAYS;
+            uint32_t reference = 0;
+            uint32_t writeMask = 0xff;
+            uint32_t compareMask = 0xff;
+        } stencilFront, stencilBack;
+    };
+
+    struct AlphaBlend {
+        BlendOperator colorOp = BlendOperator::ADD;
+        BlendOperator alphaOp = BlendOperator::ADD;
+        BlendFactor srcColorFactor = BlendFactor::ONE;
+        BlendFactor dstColorFactor = BlendFactor::ZERO;
+        BlendFactor srcAlphaFactor = BlendFactor::ONE;
+        BlendFactor dstAlphaFactor = BlendFactor::ZERO;
+
+        constexpr bool operator==(const AlphaBlend& o) const {
+            return colorOp == o.colorOp && alphaOp == o.alphaOp
+                && srcColorFactor == o.srcColorFactor && dstColorFactor == o.dstColorFactor
+                && srcAlphaFactor == o.srcAlphaFactor && dstAlphaFactor == o.dstAlphaFactor;
+        }
+        constexpr bool operator!=(const AlphaBlend& o) const { return !(*this == o); }
+        /// 덮어쓰기(블렌드 없음).
+        static constexpr AlphaBlend overwrite() { return AlphaBlend{}; }
+        static constexpr AlphaBlend normal() {
+            return AlphaBlend{ BlendOperator::ADD, BlendOperator::ADD, BlendFactor::SRC_ALPHA, BlendFactor::ONE_MINUS_SRC_ALPHA,
+                               BlendFactor::ONE, BlendFactor::ONE_MINUS_SRC_ALPHA };
+        }
+        /// 미리 곱한 알파.
+        static constexpr AlphaBlend pma() {
+            return AlphaBlend{ BlendOperator::ADD, BlendOperator::ADD, BlendFactor::ONE, BlendFactor::ONE_MINUS_SRC_ALPHA,
+                               BlendFactor::ONE, BlendFactor::ONE_MINUS_SRC_ALPHA };
+        }
+    };
+
+    /// 파이프라인이 그릴 타깃의 배치. 패스 객체 대신 이 값으로 파이프라인을 만듭니다(Vulkan 은 이 값으로
+    /// 호환 렌더 패스를 만들어 둠, D3D12·WebGPU 는 타깃 포맷 그대로). 패스는 자기 배치를 이 값으로 내줍니다(G3).
+    struct TargetLayout {
+        /// 색 타깃 상한. 모든 백엔드의 공통 보장(Vulkan·GLES3·WebGL2 최소 4)입니다.
+        static constexpr uint32_t MAX_COLOR_TARGETS = 4;
+
+        /// 앞에서부터 채우고 나머지는 NONE. 하나도 없어도 됩니다(깊이만 그리기).
+        /// WebGPU 는 표본당 색 타깃 바이트 합이 32 를 넘으면 생성이 실패합니다.
+        TextureFormat color[MAX_COLOR_TARGETS] = { TextureFormat::RGBA8_UNORM, TextureFormat::NONE, TextureFormat::NONE, TextureFormat::NONE };
+        /// 깊이·스텐실 포맷. 없으면 NONE.
+        TextureFormat depthStencil = TextureFormat::NONE;
+        /// 표본 수. MSAA 는 G5 라 지금은 1 만 받습니다.
+        uint32_t samples = 1;
+        /// 서브패스 번호(준고급 SUBPASS). 0 이 아니면 서브패스 인터페이스가 생길 때까지 UNSUPPORTED 입니다.
+        uint32_t subpass = 0;
+
+        constexpr bool operator==(const TargetLayout& o) const {
+            for(uint32_t i = 0; i < MAX_COLOR_TARGETS; ++i) { if(color[i] != o.color[i]) { return false; } }
+            return depthStencil == o.depthStencil && samples == o.samples && subpass == o.subpass;
+        }
+        constexpr bool operator!=(const TargetLayout& o) const { return !(*this == o); }
+    };
+
+    // =====================================================================
+    // 정점
+    // =====================================================================
+
+    /// 정점 속성 성분의 저장 타입. 셰이더 쪽 타입(float·int·uint)과의 대응은 normalized 가 정합니다.
+    /// 8·16비트 3성분은 D3D·WebGPU 에 없어 UNSUPPORTED 입니다(4성분으로 채우십시오).
+    enum class VertexType : uint32_t {
+        F32,
+        I8,
+        I16,
+        I32,
+        U8,
+        U16,
+        U32,
+    };
+
+    /// 정점 속성 하나.
+    struct VertexAttribute {
+        /// 셰이더의 location.
+        uint32_t location;
+        /// 정점(인스턴스) 시작에서의 바이트 위치.
+        uint32_t offset;
+        /// 성분 수 1~4.
+        uint32_t components;
+        VertexType type;
+        /// 정수 타입을 [0, 1](부호 없음)·[-1, 1](부호 있음) 실수로 읽습니다. 셰이더 쪽은 float 여야 합니다.
+        /// false 면 정수 타입은 셰이더에서 int·uint 로 읽습니다. F32 에서는 뜻이 없습니다.
+        bool normalized;
+    };
+
+    // =====================================================================
+    // 핸들 공통
+    // =====================================================================
+
+    namespace detail {
+        /// 백엔드가 생성 함수 끝에 결과를 남깁니다(Graphics::lastResult·backendResult 가 읽음).
+        void setGfxResult(GfxResult result, int64_t backend = 0);
+
+        /// 백엔드 리소스 객체의 머리. 백엔드 객체가 이것을 첫 멤버(기반)로 두고, 핸들은 이 포인터를 듭니다.
+        struct GfxObject {
+            uint32_t refs = 1;
+        };
+
+        /// 리소스 핸들의 공통 기반. 카운터는 객체 안에 있고, 해제(disposeValue)는 각 핸들이 백엔드에 넘깁니다.
+        template<class D>
+        class GfxHandle : public Shared<D, GfxObject*> {
+            friend Shared<D, GfxObject*>;
+        public:
+            static constexpr GfxObject* NONE = nullptr;
+        protected:
+            GfxHandle() = default;
+            explicit GfxHandle(GfxObject* o) : Shared<D, GfxObject*>(o) {}
+        private:
+            uint32_t retainOwner() { return ++this->get()->refs; }
+            uint32_t dropOwner() { return --this->get()->refs; }
+            uint32_t countOwners() const { return this->get()->refs; }
+        };
+    }
+
+#define YR_GFX_HANDLE_BODY(Name)                                        \
+    public:                                                             \
+        Name() = default;                                               \
+    private:                                                            \
+        friend class Graphics;                                          \
+        friend Shared<Name, detail::GfxObject*>;                        \
+        explicit Name(detail::GfxObject* o) : GfxHandle(o) {}           \
+        /** 지연 해제 목록에 넣습니다. 링크된 백엔드가 정의합니다. */   \
+        void disposeValue();
+
+    // =====================================================================
+    // 메시
+    // =====================================================================
+
+    struct MeshCreationOptions {
+        /// 정점 데이터. 고정 메시는 필수, 갱신 가능 메시는 nullptr 이면 비어서 시작합니다.
+        const void* vertices = nullptr;
+        /// 정점 수(갱신 가능 메시는 용량).
+        uint32_t vertexCount = 0;
+        /// 정점 하나의 바이트 수.
+        uint32_t vertexStride = 0;
+        /// 인덱스 데이터. 없으면 nullptr(인덱스 없는 메시, 인스턴스 데이터 등).
+        const void* indices = nullptr;
+        /// 인덱스 수(갱신 가능 메시는 용량).
+        uint32_t indexCount = 0;
+        /// 인덱스 하나의 바이트 수. 2 또는 4. 인덱스가 없으면 무시합니다.
+        uint32_t indexSize = 2;
+        /// true 면 한 번 올리고 바꾸지 않습니다(GPU 전용 메모리). false 면 update 로 바꿀 수 있습니다(프레임 슬롯별 사본).
+        bool fixed = true;
+    };
+
+    /// 정점 + 인덱스. 인스턴스 데이터도 인덱스 없는 메시로 넘깁니다.
+    class Mesh : public detail::GfxHandle<Mesh> {
+        YR_GFX_HANDLE_BODY(Mesh)
+    public:
+        /// 갱신 가능 메시의 내용을 통째로 바꿉니다. 개수는 생성 때 용량 이하이고, 그리기 범위도 이 개수가 됩니다.
+        /// 다음에 제출하는 프레임부터 보입니다. 고정 메시·용량 초과는 false(아무것도 바꾸지 않음).
+        bool update(const void* vertices, uint32_t vertexCount, const void* indices = nullptr, uint32_t indexCount = 0);
+        /// 생성 때 올린 데이터의 전송이 끝났는가. 끝나기 전에도 묶어 그릴 수 있습니다(GPU 쪽에서 기다림).
+        bool isUploaded() const;
+    };
+
+    // =====================================================================
+    // 유니폼 버퍼
+    // =====================================================================
+
+    struct UniformBufferCreationOptions {
+        /// 칸 하나의 바이트 수.
+        uint32_t size = 0;
+        /// 칸 수. 동적 UBO(셰이더의 YR_DYNAMIC_UBO)면 그리기마다 칸을 고르고(G3 의 bind), 정적이면 1 이어야 합니다.
+        uint32_t count = 1;
+        /// 셰이더의 DYNAMIC_UBO 자리에 묶을 버퍼인가.
+        bool dynamic = false;
+        /// true 면 initialData 를 한 번 올리고 바꾸지 않습니다. false 면 update 로 바꿉니다(프레임 슬롯별 사본).
+        bool fixed = false;
+        /// 처음 내용(size × count 바이트). 고정이면 필수, 갱신 가능이면 nullptr 이면 0 으로 시작합니다.
+        const void* initialData = nullptr;
+    };
+
+    class UniformBuffer : public detail::GfxHandle<UniformBuffer> {
+        YR_GFX_HANDLE_BODY(UniformBuffer)
+    public:
+        /// 칸 index 의 [offset, offset + size) 를 바꿉니다. size 0 이면 칸 끝까지.
+        /// 다음에 제출하는 프레임부터 보이고, 다른 프레임 슬롯의 사본은 엔진이 차례가 올 때 맞춥니다
+        /// (한 번만 고쳐도 이후 모든 프레임에 같은 값). 고정 버퍼·범위 밖은 false(아무것도 바꾸지 않음).
+        bool update(const void* data, uint32_t index = 0, uint32_t offset = 0, uint32_t size = 0);
+        bool isUploaded() const;
+    };
+
+    // =====================================================================
+    // 샘플러
+    // =====================================================================
+
+    enum class Filter : uint32_t {
+        NEAREST,
+        LINEAR,
+    };
+
+    /// 경계 색 자르기는 GLES3·WebGPU 에 없어 두지 않습니다.
+    enum class AddressMode : uint32_t {
+        REPEAT,
+        MIRRORED_REPEAT,
+        CLAMP_TO_EDGE,
+    };
+
+    struct SamplerCreationOptions {
+        Filter magFilter = Filter::LINEAR;
+        Filter minFilter = Filter::LINEAR;
+        Filter mipFilter = Filter::LINEAR;
+        AddressMode addressU = AddressMode::CLAMP_TO_EDGE;
+        AddressMode addressV = AddressMode::CLAMP_TO_EDGE;
+        AddressMode addressW = AddressMode::CLAMP_TO_EDGE;
+        /// 1 이면 이방성 없음. 장치 상한을 넘으면 상한으로 줄입니다.
+        uint32_t maxAnisotropy = 1;
+        float minLod = 0.0f;
+        float maxLod = 1000.0f;
+        /// 깊이 비교 샘플러(그림자). 셰이더에서는 sampler2DShadow 류로 씁니다.
+        bool compare = false;
+        CompareOp compareOp = CompareOp::GREATER;
+
+        constexpr bool operator==(const SamplerCreationOptions& o) const {
+            return magFilter == o.magFilter && minFilter == o.minFilter && mipFilter == o.mipFilter
+                && addressU == o.addressU && addressV == o.addressV && addressW == o.addressW
+                && maxAnisotropy == o.maxAnisotropy && minLod == o.minLod && maxLod == o.maxLod
+                && compare == o.compare && (!compare || compareOp == o.compareOp);
+        }
+        constexpr bool operator!=(const SamplerCreationOptions& o) const { return !(*this == o); }
+    };
+
+    /// 샘플러. 같은 옵션으로 만들면 엔진이 같은 객체를 돌려줍니다(샘플러 한도 대비).
+    class Sampler : public detail::GfxHandle<Sampler> {
+        YR_GFX_HANDLE_BODY(Sampler)
+    };
+
+    // =====================================================================
+    // 텍스처
+    // =====================================================================
+
+    enum class TextureType : uint32_t {
+        TEXTURE_2D,
+        /// 면 6장. 면 순서는 +X, -X, +Y, -Y, +Z, -Z.
+        CUBE,
+    };
+
+    struct TextureCreationOptions {
+        TextureType type = TextureType::TEXTURE_2D;
+        TextureFormat format = TextureFormat::RGBA8_UNORM;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        /// 밉 수준 수(1 이상). 데이터에 모든 수준이 들어 있어야 합니다(밉 생성은 G5).
+        uint32_t mipLevels = 1;
+        /// 텍셀 데이터. 행 사이 패딩 없이, 면마다(큐브) 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다.
+        const void* data = nullptr;
+        /// 세트를 만들 때 샘플러를 생략하면 쓰는 샘플러. 비어 있으면 SamplerCreationOptions{} 의 샘플러입니다.
+        Sampler defaultSampler;
+    };
+
+    class Texture : public detail::GfxHandle<Texture> {
+        YR_GFX_HANDLE_BODY(Texture)
+    public:
+        uint32_t width() const;
+        uint32_t height() const;
+        bool isUploaded() const;
+    };
+
+    // =====================================================================
+    // 셰이더 모듈
+    // =====================================================================
+
+    struct ShaderModuleCreationOptions {
+        /// 구운 컨테이너(.yrsh) 바이트(임베드 배열 또는 asset). 필요한 것은 생성 때 복사하므로 바로 놓아도 됩니다.
+        const void* data = nullptr;
+        size_t size = 0;
+    };
+
+    /// 셰이더 한 단계. 레이아웃·정점 입력 반영은 컨테이너에서 읽습니다.
+    class ShaderModule : public detail::GfxHandle<ShaderModule> {
+        YR_GFX_HANDLE_BODY(ShaderModule)
+    public:
+        ShaderStage stage() const;
+    };
+
+    // =====================================================================
+    // 파이프라인
+    // =====================================================================
+
+    /// 지오메트리·테셀레이션 단계는 준고급이라 이 옵션에 없습니다(별도 인터페이스).
+    ///
+    /// 한 세트를 여러 단계가 쓰면 단계마다 같은 레이아웃(타입별 개수·읽기 전용 표시)으로 선언해야 합니다.
+    /// 쓰지 않는 단계는 그 세트를 선언하지 않아도 됩니다. 어긋나면 MISMATCH 입니다.
+    struct PipelineCreationOptions {
+        /// 정점 흐름. 셰이더의 정점 입력 반영과 대조합니다(location·성분 수·기본 타입).
+        const VertexAttribute* vertexAttributes = nullptr;
+        uint32_t vertexAttributeCount = 0;
+        uint32_t vertexStride = 0;
+        /// 인스턴스 흐름. 없으면 개수 0.
+        const VertexAttribute* instanceAttributes = nullptr;
+        uint32_t instanceAttributeCount = 0;
+        uint32_t instanceStride = 0;
+
+        const ShaderModule* vertexShader = nullptr;
+        const ShaderModule* fragmentShader = nullptr;
+
+        Topology topology = Topology::TRIANGLE_LIST;
+        DepthStencilTesting depthStencil;
+        /// 색 타깃마다 하나(앞에서부터, 쓰지 않는 칸은 무시).
+        AlphaBlend alphaBlend[TargetLayout::MAX_COLOR_TARGETS];
+        Culling cullMode = Culling::BACK;
+        FrontFace frontFace = FrontFace::CLOCKWISE;
+        float blendConstant[4] = {};
+        TargetLayout targets;
+    };
+
+    /// 그래픽스 파이프라인. 동적 상태는 뷰포트·가위뿐입니다(패스에서 정함, G3).
+    class Pipeline : public detail::GfxHandle<Pipeline> {
+        YR_GFX_HANDLE_BODY(Pipeline)
+    };
+
+    // =====================================================================
+    // 셰이더 리소스 세트
+    // =====================================================================
+
+    /// 세트 하나에 묶을 리소스. 각 배열의 길이는 레이아웃의 그 타입 개수와 같아야 합니다(다르면 MISMATCH).
+    /// 세트는 최대 SHADER_SET_COUNT(4)개입니다(Vulkan 최소 보장, WebGPU 기본 maxBindGroups).
+    struct ShaderResourceSetCreationOptions {
+        /// 레이아웃 출처 1: 이 세트를 선언한 셰이더 하나와 세트 번호.
+        const ShaderModule* shader = nullptr;
+        uint32_t set = 0;
+        /// 레이아웃 출처 2: 기술자 직접. nullptr 이 아니면 shader 는 보지 않습니다.
+        const ShaderSetLayout* layout = nullptr;
+
+        /// STATIC_UBO 자리(dynamic = false 로 만든 버퍼).
+        const UniformBuffer* const* uniformBuffers = nullptr;
+        uint32_t uniformBufferCount = 0;
+        /// DYNAMIC_UBO 자리(dynamic = true 로 만든 버퍼). 칸은 바인딩 때 고릅니다(G3).
+        const UniformBuffer* const* dynamicUniformBuffers = nullptr;
+        uint32_t dynamicUniformBufferCount = 0;
+        /// SAMPLED_TEXTURE 자리.
+        const Texture* const* textures = nullptr;
+        uint32_t textureCount = 0;
+        /// SAMPLER 자리. 개수 0 이고 레이아웃의 샘플러 개수가 텍스처 개수와 같으면 텍스처마다 기본 샘플러를 씁니다.
+        const Sampler* const* samplers = nullptr;
+        uint32_t samplerCount = 0;
+    };
+
+    /// 불변 세트. 갱신 API 가 없고, 바꾸려면 새로 만듭니다. 묶은 리소스의 참조를 쥡니다.
+    class ShaderResourceSet : public detail::GfxHandle<ShaderResourceSet> {
+        YR_GFX_HANDLE_BODY(ShaderResourceSet)
+    };
+
+#undef YR_GFX_HANDLE_BODY
+}
+
+#endif

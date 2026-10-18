@@ -2,6 +2,7 @@
 #define YR_GFX_H_
 
 #include "yr_exec_graph.h"
+#include "yr_gfx_resource.h"
 #include "../math/yr_projection.h"
 #include "../platform/yr_gui.h"
 
@@ -36,6 +37,26 @@ namespace yr {
 
         /// 디바이스가 하던 일을 전부 끝낼 때까지 기다립니다. 디바이스가 없으면 바로 돌아갑니다.
         static void waitDeviceIdle();
+
+        // ---- 리소스 (yr_gfx_resource.h). tick 스레드 전용, 실패하면 빈 핸들 ---------------------
+        static Mesh createMesh(const MeshCreationOptions& opts);
+        static UniformBuffer createUniformBuffer(const UniformBufferCreationOptions& opts);
+        static Texture createTexture(const TextureCreationOptions& opts);
+        /// 같은 옵션이면 이미 있는 샘플러를 돌려줍니다.
+        static Sampler createSampler(const SamplerCreationOptions& opts);
+        static ShaderModule createShaderModule(const ShaderModuleCreationOptions& opts);
+        static Pipeline createPipeline(const PipelineCreationOptions& opts);
+        static ShaderResourceSet createShaderResourceSet(const ShaderResourceSetCreationOptions& opts);
+
+        /// 준고급 기능을 이 백엔드·장치에서 쓸 수 있는가. 디바이스가 없으면 false.
+        static bool supports(GfxFeature feature);
+        /// 포맷을 그 용도로 쓸 수 있는가. 디바이스가 없으면 false.
+        static bool supportsFormat(TextureFormat format, FormatUsage usage);
+
+        /// 이 스레드(tick)에서 마지막으로 부른 생성 함수의 결과. 성공하면 OK 로 바뀝니다.
+        static GfxResult lastResult();
+        /// 그 결과의 백엔드 고유 값(VkResult, HRESULT, GLenum 등). 백엔드 호출에서 생긴 실패가 아니면 0.
+        static int64_t backendResult();
     private:
         /// 디바이스를 만듭니다. Context 가 메인 창을 만든 직후 부르고, 실패하면 앱을 시작하지 않습니다.
         /// 이미 만들어져 있으면 true. **실패하면 아무것도 남기지 않습니다**(free 를 부를 필요 없음).
