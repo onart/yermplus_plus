@@ -258,7 +258,7 @@ build/tools/yr_shaderc/bin/yr_shaderc --info build/windows-debug/yr_test_shaders
 | `spirv-headers` | vulkan-sdk-1.4.363.0 |
 | `spirv-tools`   | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(검증, Tint 의 SPIR-V 읽기). 테스트 제외. 빌드에 Python 3 필요 |
 | `spirv-cross`   | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(반영, GLSL·HLSL 쓰기). MSL·C API·CLI·테스트 제외 |
-| `tint`          | Dawn chromium/8110(4a4e5d06e909)의 `src/tint`·`src/utils`·`include/tint`. 셰이더 도구 전용(SPIR-V → WGSL). 테스트 제외. abseil 대신 `tools/yr_shaderc/shim` |
+| `tint`          | Dawn chromium/8110(4a4e5d06e909)의 `src/tint`·`src/utils`·`include/tint`(+ `LICENSE`·`AUTHORS`). 셰이더 도구 전용(SPIR-V → WGSL). 테스트 제외. abseil 대신 `tools/yr_shaderc/shim` |
 
 셰이더 도구 전용 다섯은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
 
