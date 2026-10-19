@@ -79,9 +79,10 @@ namespace yr {
             struct Pending {
                 uint64_t serial;
                 VkFence fence;
-                VkCommandBuffer cmd;   // 이 큐의 업로드 명령 버퍼면 끝난 뒤 돌려받음. 노드의 제출이면 VK_NULL_HANDLE
                 bool ownedFence;       // 이 큐가 만든 펜스면 끝난 뒤 리셋해 다시 씀. 노드의 슬롯 펜스는 노드가 관리
-                std::vector<VulkanObject*> release;   // 이 제출이 끝나면 놓을 것(다른 큐도 기다려야 하면 그쪽으로 옮김)
+                std::vector<VkCommandBuffer> cmds;    // 이 큐의 풀에서 빌린 명령 버퍼(업로드·획득). 끝나면 돌려받음
+                std::vector<VkSemaphore> semaphores;  // 이 제출이 기다린 세마포어(TQ → GQ). 끝나면 다시 씀
+                std::vector<VulkanObject*> release;   // 이 제출이 끝나면 놓을 것
             };
             VkQueue queue{};
             uint32_t family = 0;
@@ -91,6 +92,7 @@ namespace yr {
             std::vector<Pending> pending;   // 제출 순서(= 번호 순서)
             std::vector<VkFence> freeFences;
             std::vector<VkCommandBuffer> freeCmds;
+            std::vector<VkSemaphore> freeSemaphores;  // 이 큐가 기다렸다가 끝난 세마포어
             std::vector<VulkanObject*> nextRelease;   // 아직 제출하지 않은 번호를 기다리는 것(기록 중인 그리기, 열린 묶음)
             std::vector<VulkanObject*> finished;      // 칸이 끝나 나온 것. VulkanContext::releaseFinished 가 다시 판정
 
@@ -103,7 +105,8 @@ namespace yr {
                         vkResetFences(device, 1, &p.fence);
                         freeFences.push_back(p.fence);
                     }
-                    if(p.cmd) freeCmds.push_back(p.cmd);
+                    freeCmds.insert(freeCmds.end(), p.cmds.begin(), p.cmds.end());
+                    freeSemaphores.insert(freeSemaphores.end(), p.semaphores.begin(), p.semaphores.end());
                     finished.insert(finished.end(), p.release.begin(), p.release.end());
                 }
                 if(pending[count - 1].serial > completed) completed = pending[count - 1].serial;
@@ -177,8 +180,12 @@ namespace yr {
 
             /// 이 큐가 만든 것을 놓습니다. 디바이스가 쉬고 있어야 합니다.
             void destroy(VkDevice device) {
-                for(const Pending& p : pending) if(p.ownedFence) vkDestroyFence(device, p.fence, nullptr);
+                for(const Pending& p : pending) {
+                    if(p.ownedFence) vkDestroyFence(device, p.fence, nullptr);
+                    for(VkSemaphore sm : p.semaphores) vkDestroySemaphore(device, sm, nullptr);
+                }
                 for(VkFence f : freeFences) vkDestroyFence(device, f, nullptr);
+                for(VkSemaphore sm : freeSemaphores) vkDestroySemaphore(device, sm, nullptr);
                 if(pool) vkDestroyCommandPool(device, pool, nullptr);   // 명령 버퍼도 함께
                 *this = QueueTimeline{};
             }
@@ -194,16 +201,16 @@ namespace yr {
             VulkanObject* livePrev = nullptr;   // LiveList
             VulkanObject* liveNext = nullptr;
             uint32_t generation = 0;        // 만든 디바이스 세대
-            uint64_t graphicsUse = 0;       // 그래픽스 큐에서 마지막으로 쓴 번호(G3 의 기록이 찍음)
-            uint64_t uploadSerial = 0;      // 업로드 큐에서 올린 번호. 올린 게 없으면 0
-            bool uploadOnTransfer = false;  // 업로드 큐가 전송 큐(TQ)인가(아니면 그래픽스 큐)
-            bool needsAcquire = false;      // TQ 로 올려, 그래픽스 큐에서 처음 쓰기 전에 획득 배리어가 필요(G3)
+            uint64_t graphicsUse = 0;       // 그래픽스 큐에서 마지막으로 쓴 번호(기록할 때 노드의 예상 번호를 찍음)
+            uint64_t uploadSerial = 0;      // 업로드가 그래픽스 큐에서 쓸 수 있게 된 번호(TQ 면 획득 제출의 번호). 올린 게 없으면 0
         };
 
         /// 업로드 명령 버퍼와 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
         struct UploadRecorder {
             VkCommandBuffer cmd{};                       // 열려 있는 명령 버퍼. 없으면 VK_NULL_HANDLE
             std::vector<VkBufferMemoryBarrier> releases; // TQ 일 때 끝에 칠 해제 배리어
+            std::vector<VkBufferMemoryBarrier> acquireBuffers;   // TQ 일 때 그래픽스 큐에서 칠 짝 획득 배리어
+            std::vector<VkImageMemoryBarrier> acquireImages;
             std::vector<VulkanObject*> stamps;           // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
             uint32_t depth = 0;                          // beginUploadBatch 중첩 깊이
         };
@@ -518,12 +525,19 @@ namespace yr {
 
             QueueTimeline& uploadQueue() { return hasTransferQueue ? tq : gq; }
 
+            /// 노드가 기록하는 동안(패스를 연 뒤 제출 전)은 그래픽스 큐에 따로 제출하지 않고, 그 노드의 vkQueueSubmit 에 앞 배치로
+            /// 싣습니다. 그래서 기록 중에 찍는 예상 번호(gq.submitted + 1)가 늘 그 노드의 제출 번호와 같습니다.
+            struct RideBatch {
+                VkCommandBuffer cmd;   // gq 풀의 것
+                VkSemaphore wait;      // TQ 획득이면 기다릴 세마포어, 아니면 VK_NULL_HANDLE
+            };
+            bool recording = false;
+            std::vector<RideBatch> rides;
+
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 아직 남은 큐의 제출 칸에
             /// 매답니다. 해제 목록을 훑지 않습니다 — 칸이 끝나면 그 칸에 매달린 것만 놓입니다(spec-04b §6.1).
             void releaseWhenDone(VulkanObject* o) {
-                QueueTimeline& uq = o->uploadOnTransfer ? tq : gq;
-                if(gq.attachRelease(o, o->graphicsUse)) return;
-                if(uq.attachRelease(o, o->uploadSerial)) return;
+                if(gq.attachRelease(o, std::max(o->graphicsUse, o->uploadSerial))) return;
                 o->destroy(o, vma);
             }
 
@@ -546,6 +560,9 @@ namespace yr {
                     }
                     for(VulkanObject* o : upload.stamps) o->uploadSerial = 0;   // 실행되지 않음 → 기다릴 것 없음
                     upload = UploadRecorder{};
+                    for(const RideBatch& rb : rides) if(rb.wait) vkDestroySemaphore(device, rb.wait, nullptr);
+                    rides.clear();
+                    recording = false;
                     // 유휴이므로 제출한 것은 모두 끝났고, 제출하지 못한 기록이 쓰던 것도 이제 놓아도 됩니다.
                     gq.markAllCompleted(device);
                     tq.markAllCompleted(device);
@@ -945,7 +962,7 @@ namespace yr {
             const VkResult r = vkQueueSubmit(ctx->gq.queue, 1, &info, fence);
             if(r != VK_SUCCESS) return r;
             *serial = ++ctx->gq.submitted;
-            ctx->gq.pending.push_back({ *serial, fence, VK_NULL_HANDLE, false, {} });
+            ctx->gq.pending.push_back({ *serial, fence, false, {}, {}, {} });
             ctx->gq.onSubmitted();
             collectRetired();
             return VK_SUCCESS;
@@ -989,7 +1006,12 @@ namespace yr {
             uint64_t serial = 0;      // 이 슬롯의 마지막 제출 번호(그래픽스 큐)
         };
 
-        struct PresentData {
+        /// GfxGraph::data 가 가리키는 노드별 백엔드 상태의 공통 기반(PresentData·PassData). destroyBackend 가 이 타입으로 지웁니다.
+        struct NodeData {
+            virtual ~NodeData() = default;
+        };
+
+        struct PresentData : NodeData {
             VkSurfaceKHR surface{};
             uint32_t surfaceGeneration = 0;   // 표면을 만든 창 표면 세대(NativeHandle). 다르면 다시 만듦
 
@@ -1054,7 +1076,7 @@ namespace yr {
                 surface = VK_NULL_HANDLE;
             }
 
-            ~PresentData() {
+            ~PresentData() override {
                 destroyDeviceObjects();   // 스왑체인이 표면보다 먼저
                 destroySurface();
             }
@@ -1299,7 +1321,7 @@ namespace yr {
 
     void GfxGraph::createBackend() {}
     void GfxGraph::destroyBackend() {
-        delete static_cast<PresentData*>(data);
+        delete static_cast<NodeData*>(data);
         data = nullptr;
     }
     void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
@@ -1315,7 +1337,7 @@ namespace yr {
         Window& w = getWindow();
         const detail::NativeHandle h = detail::nativeHandle(w);
         auto p = new PresentData;
-        data = p;
+        data = static_cast<NodeData*>(p);
         if(!ensureSurface(*p, h)) return;   // android 표면 없음 등
 
         const bool isMain = detail::WindowInternal::value(w) == detail::WindowInternal::value(Window::getMainWindow());
@@ -1343,13 +1365,13 @@ namespace yr {
     }
 
     void PresentGraph::execute() {
-        auto p = static_cast<PresentData*>(data);
+        auto p = static_cast<PresentData*>(static_cast<NodeData*>(data));
         if(!ctx) { status = SurfaceStatus::LOST; return; }
         if(!ctx->device) { status = SurfaceStatus::DEVICE_LOST; return; }   // 쓸 GPU 가 남지 않음
         const detail::NativeHandle h = detail::nativeHandle(getWindow());
         if(!p) {
             p = new PresentData;
-            data = p;
+            data = static_cast<NodeData*>(p);
         }
         if(!ensureSurface(*p, h)) { status = SurfaceStatus::LOST; return; }
         if(!ensureDeviceObjects(*p)) { status = SurfaceStatus::LOST; return; }
@@ -1456,9 +1478,10 @@ namespace yr {
     // =====================================================================
     //
     // 업로드는 업로드 큐(전송 전용 계열이 있으면 TQ, 없으면 그래픽스 큐)에 스테이징 → 복사를 제출하고 CPU 는 기다리지
-    // 않습니다. TQ 면 복사 뒤에 큐 소유권 해제 배리어를 치고, 그래픽스 큐에서 처음 쓰는 노드가 획득 배리어를 칩니다(G3,
-    // needsAcquire). 그래픽스 큐로 올렸으면 복사 뒤 메모리 배리어(전송 쓰기 → 정점·인덱스·유니폼·셰이더 읽기)로 끝입니다.
-    // 같은 큐의 뒤 제출은 그 배리어의 두 번째 범위에 들기 때문입니다.
+    // 않습니다. TQ 면 복사 뒤에 큐 소유권 해제 배리어를 치고, 바로 이어 그 TQ 제출이 신호하는 세마포어를 기다리는 그래픽스 큐
+    // 제출에서 짝 획득 배리어를 칩니다(노드는 할 일 없음). 그래픽스 큐로 올렸으면 복사 뒤 메모리 배리어(전송 쓰기 → 정점·
+    // 인덱스·유니폼·셰이더 읽기)로 끝입니다. 같은 큐의 뒤 제출은 그 배리어의 두 번째 범위에 들기 때문입니다.
+    // 어느 쪽이든 리소스의 업로드 번호는 그래픽스 큐 번호입니다. 노드가 기록 중이면 그래픽스 큐 쪽 제출은 그 노드의 제출에 실립니다.
     //
     // 갱신 가능한 버퍼는 CPU 가 쓰는 메모리의 링 사본입니다. 사본마다 그래픽스 큐 번호(graphicsUse)를 들고, 갱신할 때
     // 그 번호가 끝난 사본에 씁니다. G3 의 기록은 사본과 객체 둘 다의 graphicsUse 를 찍어야 합니다.
@@ -1643,13 +1666,14 @@ namespace yr {
                 b.offset = 0;
                 b.size = VK_WHOLE_SIZE;
                 u.releases.push_back(b);
-                dst->needsAcquire = true;
+                b.srcAccessMask = 0;   // 획득 쪽에서는 무시됨
+                b.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+                u.acquireBuffers.push_back(b);
             }
 
             staging->destroy = destroyStaging;
             staging->generation = ctx->generation;
             for(VulkanObject* o : { static_cast<VulkanObject*>(dst), static_cast<VulkanObject*>(staging.get()) }) {
-                o->uploadOnTransfer = ctx->hasTransferQueue;
                 o->uploadSerial = UNSUBMITTED;
                 u.stamps.push_back(o);
             }
@@ -1657,12 +1681,13 @@ namespace yr {
             return VK_SUCCESS;
         }
 
-        /// 열린 업로드 명령 버퍼를 닫아 제출하고, 모은 것에 번호를 찍습니다. 열린 것이 없으면 VK_SUCCESS.
-        /// 실패하면 기록한 전송은 실행되지 않으므로 번호 0(기다릴 것 없음)을 찍습니다.
+        /// 열린 업로드 명령 버퍼를 닫아 제출하고, 모은 것에 그래픽스 큐 번호를 찍습니다. 열린 것이 없으면 VK_SUCCESS.
+        /// TQ 면 TQ 제출(세마포어 신호) 뒤 짝 획득을 그래픽스 큐에 냅니다. 노드가 기록 중이면 그래픽스 큐 쪽은 그 노드의 제출에 싣고
+        /// 예상 번호를 찍습니다. 실패하면 기록한 전송은 실행되지 않으므로 번호 0(기다릴 것 없음)을 찍습니다.
         VkResult submitUploads() {
             UploadRecorder& u = ctx->upload;
             if(!u.cmd) return VK_SUCCESS;
-            QueueTimeline& q = ctx->uploadQueue();
+            QueueTimeline& g = ctx->gq;
             if(ctx->hasTransferQueue) {
                 vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
                     0, nullptr, static_cast<uint32_t>(u.releases.size()), u.releases.data(), 0, nullptr);
@@ -1677,39 +1702,141 @@ namespace yr {
                     1, &mb, 0, nullptr, 0, nullptr);
             }
             VkResult r = vkEndCommandBuffer(u.cmd);
-            VkFence fence{};
-            if(r == VK_SUCCESS) {
-                if(!q.freeFences.empty()) {
-                    fence = q.freeFences.back();
-                    q.freeFences.pop_back();
+
+            // 그래픽스 큐에서 실행할 명령 버퍼(TQ 면 획득, 아니면 업로드 자체)와 기다릴 세마포어
+            VkCommandBuffer graphicsCmd = ctx->hasTransferQueue ? VK_NULL_HANDLE : u.cmd;
+            VkSemaphore wait{};
+            if(r == VK_SUCCESS && ctx->hasTransferQueue) {
+                QueueTimeline& t = ctx->tq;
+                VkFence fence{};
+                if(!t.freeFences.empty()) {
+                    fence = t.freeFences.back();
+                    t.freeFences.pop_back();
                 }
                 else {
                     VkFenceCreateInfo fi{};
                     fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
                     r = vkCreateFence(ctx->device, &fi, nullptr, &fence);
                 }
+                if(r == VK_SUCCESS) {
+                    if(!g.freeSemaphores.empty()) {
+                        wait = g.freeSemaphores.back();
+                        g.freeSemaphores.pop_back();
+                    }
+                    else {
+                        VkSemaphoreCreateInfo si{};
+                        si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+                        r = vkCreateSemaphore(ctx->device, &si, nullptr, &wait);
+                    }
+                }
+                if(r == VK_SUCCESS) {
+                    VkSubmitInfo si{};
+                    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                    si.commandBufferCount = 1;
+                    si.pCommandBuffers = &u.cmd;
+                    si.signalSemaphoreCount = 1;
+                    si.pSignalSemaphores = &wait;
+                    r = vkQueueSubmit(t.queue, 1, &si, fence);
+                }
+                if(r == VK_SUCCESS) {
+                    t.pending.push_back({ ++t.submitted, fence, true, { u.cmd }, {}, {} });
+                }
+                else {
+                    if(fence) t.freeFences.push_back(fence);
+                    if(wait) g.freeSemaphores.push_back(wait);
+                    wait = VK_NULL_HANDLE;
+                    t.freeCmds.push_back(u.cmd);
+                }
+
+                // 짝 획득: 세마포어 대기(모든 단계) 뒤 TQ 의 해제와 같은 배리어를 그래픽스 큐 쪽에서
+                if(r == VK_SUCCESS) {
+                    if(!g.freeCmds.empty()) {
+                        graphicsCmd = g.freeCmds.back();
+                        g.freeCmds.pop_back();
+                    }
+                    else {
+                        VkCommandBufferAllocateInfo ai{};
+                        ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+                        ai.commandPool = g.pool;
+                        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                        ai.commandBufferCount = 1;
+                        r = vkAllocateCommandBuffers(ctx->device, &ai, &graphicsCmd);
+                    }
+                }
+                if(r == VK_SUCCESS) {
+                    VkCommandBufferBeginInfo bi{};
+                    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+                    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                    r = vkBeginCommandBuffer(graphicsCmd, &bi);
+                    if(r == VK_SUCCESS) {
+                        vkCmdPipelineBarrier(graphicsCmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
+                            static_cast<uint32_t>(u.acquireBuffers.size()), u.acquireBuffers.data(),
+                            static_cast<uint32_t>(u.acquireImages.size()), u.acquireImages.data());
+                        r = vkEndCommandBuffer(graphicsCmd);
+                    }
+                    if(r != VK_SUCCESS) g.freeCmds.push_back(graphicsCmd);
+                }
+                // TQ 는 이미 제출됐는데 획득을 못 내면 세마포어가 신호된 채 남으므로 버리지 않고 기다려 정리합니다.
+                if(r != VK_SUCCESS && wait) {
+                    vkQueueWaitIdle(t.queue);
+                    vkDestroySemaphore(ctx->device, wait, nullptr);
+                    wait = VK_NULL_HANDLE;
+                }
             }
-            if(r == VK_SUCCESS) {
-                VkSubmitInfo si{};
-                si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                si.commandBufferCount = 1;
-                si.pCommandBuffers = &u.cmd;
-                r = vkQueueSubmit(q.queue, 1, &si, fence);
-            }
+
             uint64_t serial = 0;
-            if(r == VK_SUCCESS) {
-                serial = ++q.submitted;
-                q.pending.push_back({ serial, fence, u.cmd, true, {} });
+            if(r == VK_SUCCESS && ctx->recording) {
+                ctx->rides.push_back({ graphicsCmd, wait });   // 기록 중인 노드의 제출에 실음
+                serial = g.submitted + 1;
             }
-            else {
-                if(fence) q.freeFences.push_back(fence);
-                q.freeCmds.push_back(u.cmd);
+            else if(r == VK_SUCCESS) {
+                VkFence fence{};
+                if(!g.freeFences.empty()) {
+                    fence = g.freeFences.back();
+                    g.freeFences.pop_back();
+                }
+                else {
+                    VkFenceCreateInfo fi{};
+                    fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                    r = vkCreateFence(ctx->device, &fi, nullptr, &fence);
+                }
+                if(r == VK_SUCCESS) {
+                    const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+                    VkSubmitInfo si{};
+                    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                    si.waitSemaphoreCount = wait ? 1 : 0;
+                    si.pWaitSemaphores = &wait;
+                    si.pWaitDstStageMask = &waitStage;
+                    si.commandBufferCount = 1;
+                    si.pCommandBuffers = &graphicsCmd;
+                    r = vkQueueSubmit(g.queue, 1, &si, fence);
+                }
+                if(r == VK_SUCCESS) {
+                    serial = ++g.submitted;
+                    g.pending.push_back({ serial, fence, true, { graphicsCmd }, {}, {} });
+                    if(wait) g.pending.back().semaphores.push_back(wait);
+                    g.onSubmitted();
+                }
+                else {
+                    if(fence) g.freeFences.push_back(fence);
+                    g.freeCmds.push_back(graphicsCmd);
+                    if(wait) {   // TQ 는 신호하므로 다 끝난 뒤 버림
+                        vkQueueWaitIdle(ctx->tq.queue);
+                        vkDestroySemaphore(ctx->device, wait, nullptr);
+                    }
+                }
+            }
+            else if(!ctx->hasTransferQueue) {
+                g.freeCmds.push_back(u.cmd);   // 닫기에 실패한 그래픽스 큐 업로드
             }
             for(VulkanObject* o : u.stamps) o->uploadSerial = serial;
             u.stamps.clear();
             u.releases.clear();
+            u.acquireBuffers.clear();
+            u.acquireImages.clear();
             u.cmd = VK_NULL_HANDLE;
-            q.onSubmitted();   // 실패했어도 번호 0 으로 다시 판정하면 바로 놓임
+            g.onSubmitted();   // 실패했어도 번호 0 으로 다시 판정하면 바로 놓임(기록 중이면 아직 nextRelease 에 남음)
             collectRetired();
             return r;
         }
@@ -1769,8 +1896,7 @@ namespace yr {
         bool bufferUploaded(const BufferObject* b) {
             if(!b->fixed) return true;
             if(!isCurrent(b)) return false;
-            QueueTimeline& q = b->uploadOnTransfer ? ctx->tq : ctx->gq;
-            return q.isDone(ctx->device, b->uploadSerial);
+            return ctx->gq.isDone(ctx->device, b->uploadSerial);
         }
 
         /// 빈 핸들·옛 디바이스의 핸들이면 알리고 nullptr.
@@ -2021,8 +2147,8 @@ namespace yr {
             s->sampler = VK_NULL_HANDLE;
         }
 
-        /// 텍스처. TQ 로 올렸으면 이미지는 TRANSFER_DST → SHADER_READ_ONLY 전이를 해제 배리어에 실어 보냈고,
-        /// 그래픽스 큐에서 처음 쓰는 노드가 같은 전이의 획득 배리어를 칩니다(G3, needsAcquire).
+        /// 텍스처. TQ 로 올렸으면 이미지의 TRANSFER_DST → SHADER_READ_ONLY 전이를 해제 배리어에 싣고, 이어지는 그래픽스 큐의
+        /// 획득 제출이 같은 전이의 획득 배리어를 칩니다(submitUploads).
         struct TextureObject : VulkanObject {
             VkImage image{};
             VmaAllocation alloc{};
@@ -2260,7 +2386,8 @@ namespace yr {
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, 0, o.mipLevels, t->layers,
                 ctx->tq.family, ctx->gq.family);
             vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
-            t->needsAcquire = true;
+            u.acquireImages.push_back(layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, VK_ACCESS_SHADER_READ_BIT, o.mipLevels, t->layers, ctx->tq.family, ctx->gq.family));
         }
         else {
             const VkImageMemoryBarrier toRead = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -2272,7 +2399,6 @@ namespace yr {
         staging->destroy = destroyStaging;
         staging->generation = ctx->generation;
         for(VulkanObject* v : { static_cast<VulkanObject*>(t.get()), static_cast<VulkanObject*>(staging.get()) }) {
-            v->uploadOnTransfer = ctx->hasTransferQueue;
             v->uploadSerial = UNSUBMITTED;
             u.stamps.push_back(v);
         }
@@ -2311,8 +2437,7 @@ namespace yr {
             YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
             return false;
         }
-        QueueTimeline& q = t->uploadOnTransfer ? ctx->tq : ctx->gq;
-        return q.isDone(ctx->device, t->uploadSerial);
+        return ctx->gq.isDone(ctx->device, t->uploadSerial);
     }
 
     bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
@@ -3061,37 +3186,544 @@ namespace yr {
     bool Graphics::supports(GfxFeature) { return false; }
 
     // =====================================================================
-    // 패스·패스 노드 (spec-04c G3) — 아직 구현하지 않음(G3b 부터)
+    // 패스·패스 노드 (spec-04c G3b)
     // =====================================================================
+    //
+    // 렌더 패스는 서브패스 의존성 없이 만들고(파이프라인용 호환 패스 표와 같은 꼴 — 호환은 의존성도 같아야 함), 동기화는
+    // 패스를 든 노드가 패스 밖 배리어로 직접 합니다.
+    //   시작 전: 타깃마다 이전 사용(앞선 첨부 쓰기, 셰이더 읽기, 복사 읽기)을 기다리며 첨부 레이아웃으로 넘김.
+    //            불러오기가 LOAD 가 아니면 이전 레이아웃을 UNDEFINED 로 주어 내용을 버림.
+    //   끝난 뒤: sampledAfter 인 타깃을 셰이더 읽기 레이아웃으로 넘기고 첨부 쓰기를 셰이더 읽기에 보이게 함.
+    // 같은 그래픽스 큐라 뒤 제출은 이 배리어의 두 번째 범위에 들므로, 받는 노드는 할 일이 없습니다(선행 연결은 순서만 정함).
+    //
+    // 기록 중에는 쓴 리소스에 이 노드의 예상 제출 번호(gq.submitted + 1)를 바로 찍습니다. 그동안 그래픽스 큐로 가는 다른 제출
+    // (업로드·TQ 획득)은 ctx->rides 로 모였다가 이 노드의 vkQueueSubmit 에 앞 배치로 실리므로 번호가 어긋나지 않습니다.
 
     namespace {
-        template<class H>
-        H unsupported() {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
-            return H{};
+        /// 오프스크린 패스. 타깃 이미지는 텍스처 객체로 만들어 Texture 핸들로 쥡니다(sampledAfter 면 colorTarget 이 그대로 돌려줌).
+        struct RenderPassObject : VulkanObject {
+            RenderPassCreationOptions options;
+            TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
+            uint32_t colorCount = 0;
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture depth;
+            VkImageAspectFlags depthAspects = 0;       // 배리어·첨부용(D24S8 이면 깊이 + 스텐실)
+            VkImageView depthAttachmentView{};         // D24S8 을 셰이더로 읽으면 텍스처의 뷰는 깊이만이라 첨부용 뷰를 따로 둠
+            VkRenderPass pass{};
+            VkFramebuffer framebuffer{};
+            VkImageLayout colorLayout[TargetLayout::MAX_COLOR_TARGETS]{};   // 기록 순서대로 따라가는 지금 레이아웃
+            VkImageLayout depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
+            VkCommandBuffer cmd{};
+            uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예상 번호
+            const PipelineObject* pipeline = nullptr;
+        };
+
+        void destroyRenderPassObject(VulkanObject* o, VmaAllocator vma) {
+            auto p = static_cast<RenderPassObject*>(o);
+            if(vma) {
+                vkDestroyFramebuffer(ctx->device, p->framebuffer, nullptr);
+                vkDestroyRenderPass(ctx->device, p->pass, nullptr);
+                vkDestroyImageView(ctx->device, p->depthAttachmentView, nullptr);
+            }
+            delete p;   // 타깃 텍스처의 참조도 여기서 놓임
         }
+
+        void releaseRenderPassGpu(VulkanObject* o, VmaAllocator) {
+            auto p = static_cast<RenderPassObject*>(o);
+            vkDestroyFramebuffer(ctx->device, p->framebuffer, nullptr);
+            vkDestroyRenderPass(ctx->device, p->pass, nullptr);
+            vkDestroyImageView(ctx->device, p->depthAttachmentView, nullptr);
+            p->framebuffer = VK_NULL_HANDLE;
+            p->pass = VK_NULL_HANDLE;
+            p->depthAttachmentView = VK_NULL_HANDLE;
+        }
+
+        /// 패스 노드의 백엔드 상태: 노드 전용 명령 풀과 프레임 슬롯(명령 버퍼·펜스·마지막 제출 번호).
+        struct PassData : NodeData {
+            uint32_t deviceGeneration = 0;
+            VkCommandPool pool{};
+            struct Slot {
+                VkCommandBuffer cmd{};
+                VkFence fence{};       // 만들 때 신호 상태
+                uint64_t serial = 0;
+            } slots[SLOTS];
+            uint32_t slot = 0;
+
+            bool valid() const { return ctx && ctx->device && pool && deviceGeneration == ctx->generation; }
+
+            void destroy() {
+                if(valid()) {
+                    uint64_t last = 0;
+                    for(Slot& sl : slots) {
+                        if(sl.fence) vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX);
+                        last = std::max(last, sl.serial);
+                    }
+                    ctx->gq.markCompleted(ctx->device, last);   // 펜스를 지우기 전에 큐 목록에서 뺌
+                    for(Slot& sl : slots) if(sl.fence) vkDestroyFence(ctx->device, sl.fence, nullptr);
+                    vkDestroyCommandPool(ctx->device, pool, nullptr);   // 명령 버퍼도 함께
+                }
+                pool = VK_NULL_HANDLE;
+                for(Slot& sl : slots) sl = Slot{};
+                slot = 0;
+            }
+
+            ~PassData() override { destroy(); }
+        };
     }
 
-    // ---- 패스(yr_gfx_pass.h) ----
-    RenderPass Graphics::createRenderPass(const RenderPassCreationOptions&) { return unsupported<RenderPass>(); }
+    RenderPass Graphics::createRenderPass(const RenderPassCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+
+        // ---- 검사: 크기, 색 칸은 앞에서부터 빈칸 없이, 포맷과 용도 지원, 타깃 하나 이상 ----
+        if(o.width == 0 || o.height == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.width > ctx->limits.maxFramebufferWidth || o.height > ctx->limits.maxFramebufferHeight) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+        uint32_t colorCount = 0;
+        bool gap = false;
+        for(const RenderPassCreationOptions::ColorTarget& c : o.color) {
+            if(c.format == TextureFormat::NONE) {
+                gap = true;
+                continue;
+            }
+            if(gap || isDepthFormat(c.format) || toVkFormat(c.format) == VK_FORMAT_UNDEFINED
+                || static_cast<uint32_t>(c.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(c.store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET) || (c.sampledAfter && !supportsFormat(c.format, FormatUsage::SAMPLED))) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                return {};
+            }
+            ++colorCount;
+        }
+        const RenderPassCreationOptions::DepthTarget& dt = o.depth;
+        const bool hasDepth = dt.format != TextureFormat::NONE;
+        if(hasDepth && (!isDepthFormat(dt.format) || static_cast<uint32_t>(dt.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+            || static_cast<uint32_t>(dt.store) > static_cast<uint32_t>(StoreOp::DISCARD))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(hasDepth && (!supportsFormat(dt.format, FormatUsage::DEPTH_TARGET) || (dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return {};
+        }
+        if(colorCount == 0 && !hasDepth) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto p = std::make_unique<RenderPassObject>();
+        p->options = o;
+        p->colorCount = colorCount;
+        p->layout.color[0] = TextureFormat::NONE;
+        for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
+        p->layout.depthStencil = dt.format;
+        p->depthAspects = hasStencil(dt.format) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+        p->destroy = destroyRenderPassObject;
+
+        // ---- 타깃 이미지: 텍스처 객체로(용도는 sampledAfter·copySource 로 정함). 실패하면 만든 것까지 놓습니다 ----
+        VkImageView attachments[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        VkResult r = VK_SUCCESS;
+        for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0) && r == VK_SUCCESS; ++i) {
+            const bool isDepth = i == colorCount;
+            const TextureFormat format = isDepth ? dt.format : o.color[i].format;
+            const bool sampled = isDepth ? dt.sampledAfter : o.color[i].sampledAfter;
+            const bool copySource = isDepth ? dt.copySource : o.color[i].copySource;
+            auto t = std::make_unique<TextureObject>();
+            t->format = toVkFormat(format);
+            t->width = o.width;
+            t->height = o.height;
+            t->destroy = destroyTexture;
+            VkImageCreateInfo ii{};
+            ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            ii.imageType = VK_IMAGE_TYPE_2D;
+            ii.format = t->format;
+            ii.extent = { o.width, o.height, 1 };
+            ii.mipLevels = 1;
+            ii.arrayLayers = 1;
+            ii.samples = VK_SAMPLE_COUNT_1_BIT;
+            ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (copySource ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+            ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VmaAllocationCreateInfo ai{};
+            ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음
+            r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+            // 텍스처의 뷰: 색은 그대로, 깊이는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부에는 두 면짜리 뷰를 따로 만듭니다.
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = t->image;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = t->format;
+            vi.subresourceRange = { isDepth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
+            if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            attachments[i] = t->view;
+            if(r == VK_SUCCESS && isDepth && p->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
+                vi.subresourceRange.aspectMask = p->depthAspects;
+                r = vkCreateImageView(ctx->device, &vi, nullptr, &p->depthAttachmentView);
+                attachments[i] = p->depthAttachmentView;
+            }
+            if(r == VK_SUCCESS && sampled) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            if(r != VK_SUCCESS) {
+                destroyTexture(t.release(), ctx->vma);
+                break;
+            }
+            t->releaseGpu = releaseTextureGpu;
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            (isDepth ? p->depth : p->colors[i]) = Texture(t.release());
+        }
+
+        // ---- 렌더 패스(의존성 없음, 처음·마지막 레이아웃은 첨부 레이아웃 — 넘김은 패스 밖 배리어)와 프레임버퍼 ----
+        constexpr VkAttachmentLoadOp LOAD_OPS[] = { VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_DONT_CARE };
+        constexpr VkAttachmentStoreOp STORE_OPS[] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_DONT_CARE };
+        static_assert(std::size(LOAD_OPS) == static_cast<size_t>(LoadOp::DONT_CARE) + 1, "LoadOp");
+        static_assert(std::size(STORE_OPS) == static_cast<size_t>(StoreOp::DISCARD) + 1, "StoreOp");
+        if(r == VK_SUCCESS) {
+            VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            VkAttachmentReference colorRefs[TargetLayout::MAX_COLOR_TARGETS]{};
+            VkAttachmentReference depthRef{};
+            for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0); ++i) {
+                const bool isDepth = i == colorCount;
+                const VkImageLayout attLayout = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                const LoadOp load = isDepth ? dt.load : o.color[i].load;
+                const StoreOp store = isDepth ? dt.store : o.color[i].store;
+                att[i].format = isDepth ? toVkFormat(dt.format) : toVkFormat(o.color[i].format);
+                att[i].samples = VK_SAMPLE_COUNT_1_BIT;
+                att[i].loadOp = LOAD_OPS[static_cast<size_t>(load)];
+                att[i].storeOp = STORE_OPS[static_cast<size_t>(store)];
+                const bool stencil = isDepth && hasStencil(dt.format);
+                att[i].stencilLoadOp = stencil ? LOAD_OPS[static_cast<size_t>(load)] : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                att[i].stencilStoreOp = stencil ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                att[i].initialLayout = attLayout;
+                att[i].finalLayout = attLayout;
+                if(isDepth) depthRef = { i, attLayout };
+                else colorRefs[i] = { i, attLayout };
+            }
+            VkSubpassDescription sub{};
+            sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+            sub.colorAttachmentCount = colorCount;
+            sub.pColorAttachments = colorRefs;
+            sub.pDepthStencilAttachment = hasDepth ? &depthRef : nullptr;
+            VkRenderPassCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+            info.attachmentCount = colorCount + (hasDepth ? 1 : 0);
+            info.pAttachments = att;
+            info.subpassCount = 1;
+            info.pSubpasses = &sub;
+            r = vkCreateRenderPass(ctx->device, &info, nullptr, &p->pass);
+        }
+        if(r == VK_SUCCESS) {
+            VkFramebufferCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+            fi.renderPass = p->pass;
+            fi.attachmentCount = colorCount + (hasDepth ? 1 : 0);
+            fi.pAttachments = attachments;
+            fi.width = o.width;
+            fi.height = o.height;
+            fi.layers = 1;
+            r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &p->framebuffer);
+        }
+        if(r != VK_SUCCESS) {
+            destroyRenderPassObject(p.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        p->releaseGpu = releaseRenderPassGpu;
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return RenderPass(p.release());
+    }
+
+    void RenderPass::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    uint32_t RenderPass::width() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->options.width;
+    }
+
+    uint32_t RenderPass::height() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->options.height;
+    }
+
+    TargetLayout RenderPass::targetLayout() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return TargetLayout{}; }
+        return p->layout;
+    }
+
+    uint32_t RenderPass::rotationQuarters() const { return 0; }   // 오프스크린은 늘 0(화면 패스는 G3c·G3f)
+
+    Texture RenderPass::colorTarget(uint32_t i) const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};
+        return p->colors[i];
+    }
+
+    Texture RenderPass::depthTarget() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || !p->options.depth.sampledAfter) return {};
+        return p->depth;
+    }
+
+    // ---- 원시 함수(G3b 는 뷰포트·가위·파이프라인·널 메시 그리기. 세트·push·메시·인스턴스·record 는 G3d) ----
+
+    void RenderPass::setViewport(float x, float y, float width, float height) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::setViewport outside recording"); return; }
+        const VkViewport vp{ x, y, width, height, 0.0f, 1.0f };
+        vkCmdSetViewport(p->cmd, 0, 1, &vp);
+    }
+
+    void RenderPass::setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
+        const VkRect2D sc{ { x, y }, { width, height } };
+        vkCmdSetScissor(p->cmd, 0, 1, &sc);
+    }
+
+    void RenderPass::bindPipeline(const Pipeline& pipeline) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
+        auto po = static_cast<const PipelineObject*>(pipeline.get());
+        if(!po || !isCurrent(po)) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
+            YR_DEBUG_ALERT("pipeline target layout does not match the pass");
+            p->pipeline = nullptr;
+            return;
+        }
+        if(p->pipeline == po) return;   // 같은 파이프라인은 생략
+        vkCmdBindPipeline(p->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, po->pipeline);
+        const_cast<PipelineObject*>(po)->graphicsUse = p->serial;
+        p->pipeline = po;
+    }
+
+    void RenderPass::bindSet(uint32_t, const ShaderResourceSet&, const uint32_t*, uint32_t) { YR_DEBUG_ALERT("RenderPass::bindSet is not implemented yet (G3d)"); }
+    void RenderPass::push(const void*, uint32_t, uint32_t) { YR_DEBUG_ALERT("RenderPass::push is not implemented yet (G3d)"); }
+
+    void RenderPass::draw(const Mesh* mesh, uint32_t first, uint32_t count, const Mesh* instances, uint32_t firstInstance, uint32_t instanceCount) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::draw outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::draw without a (matching) pipeline — is this a mistake?"); return; }
+        if(mesh || instances) { YR_DEBUG_ALERT("RenderPass::draw with meshes is not implemented yet (G3d)"); return; }
+        if(count == 0) { YR_DEBUG_ALERT("RenderPass::draw with a null mesh and count 0 — is this a mistake?"); return; }
+        vkCmdDraw(p->cmd, count, instanceCount, first, firstInstance);
+    }
+
+    void RenderPass::record(const DrawItem&) { YR_DEBUG_ALERT("RenderPass::record is not implemented yet (G3d)"); }
+
+    // ---- 패스 노드 ----
+
+    void PassGraph::execute() {
+        if(!ctx || !ctx->device) return;
+        auto rp = static_cast<RenderPassObject*>(pass.get());
+        if(!rp || !isCurrent(rp)) return;
+
+        // 노드 상태(명령 풀·슬롯). 디바이스를 다시 만들었으면 새로.
+        auto d = data ? static_cast<PassData*>(static_cast<NodeData*>(data)) : nullptr;
+        if(!d) {
+            d = new PassData;
+            data = static_cast<NodeData*>(d);
+        }
+        if(!d->valid()) {
+            d->destroy();
+            VkCommandPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pi.queueFamilyIndex = ctx->graphicsFamily;
+            if(vkCreateCommandPool(ctx->device, &pi, nullptr, &d->pool) != VK_SUCCESS) {
+                d->pool = VK_NULL_HANDLE;
+                return;
+            }
+            d->deviceGeneration = ctx->generation;
+            VkCommandBuffer cmds[SLOTS]{};
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = d->pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = SLOTS;
+            bool ok = vkAllocateCommandBuffers(ctx->device, &ai, cmds) == VK_SUCCESS;
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            for(uint32_t i = 0; ok && i < SLOTS; ++i) {
+                d->slots[i].cmd = cmds[i];
+                ok = vkCreateFence(ctx->device, &fi, nullptr, &d->slots[i].fence) == VK_SUCCESS;
+            }
+            if(!ok) {
+                LOGWITH("Failed to create per-frame objects of a pass node");
+                d->destroy();
+                return;
+            }
+        }
+
+        // 1. 이 슬롯의 앞선 제출이 끝나기를 기다림(명령 버퍼를 다시 씀)
+        PassData::Slot& sl = d->slots[d->slot];
+        if(!sl.fence) return;   // 앞선 실패에서 펜스를 다시 만들지 못함
+        if(vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
+        ctx->gq.markCompleted(ctx->device, sl.serial);   // 펜스를 리셋하기 전에
+        vkResetFences(ctx->device, 1, &sl.fence);
+
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(sl.cmd, &bi);
+        ctx->recording = true;
+        const uint64_t serial = ctx->gq.submitted + 1;   // 이 노드의 제출 번호(기록 중 다른 그래픽스 큐 제출은 여기 실림)
+
+        // 2. 시작 배리어: 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림)
+        const RenderPassCreationOptions& o = rp->options;
+        const bool hasDepth = o.depth.format != TextureFormat::NONE;
+        VkImageMemoryBarrier barriers[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        uint32_t barrierCount = 0;
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            barriers[barrierCount++] = layoutTransitionBarrier(static_cast<TextureObject*>(rp->colors[i].get())->image,
+                o.color[i].load == LoadOp::LOAD ? rp->colorLayout[i] : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
+            rp->colorLayout[i] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+        if(hasDepth) {
+            VkImageMemoryBarrier& b = barriers[barrierCount++];
+            b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
+                o.depth.load == LoadOp::LOAD ? rp->depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 1, 1);
+            b.subresourceRange.aspectMask = rp->depthAspects;
+            rp->depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        }
+        // 첫 범위: 앞선 첨부 쓰기와 셰이더·복사 읽기(읽기는 접근 마스크 없이 실행 순서만). 둘째 범위: 첨부 단계.
+        vkCmdPipelineBarrier(sl.cmd,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+            0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+
+        // 3. 패스 시작(지울 값), 뷰포트·가위는 타깃 전체
+        VkClearValue clears[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            for(int k = 0; k < 4; ++k) clears[i].color.float32[k] = o.color[i].clear[k];
+        }
+        if(hasDepth) clears[rp->colorCount].depthStencil = { o.depth.clearDepth, o.depth.clearStencil };
+        VkRenderPassBeginInfo rbi{};
+        rbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        rbi.renderPass = rp->pass;
+        rbi.framebuffer = rp->framebuffer;
+        rbi.renderArea = { { 0, 0 }, { o.width, o.height } };
+        rbi.clearValueCount = rp->colorCount + (hasDepth ? 1 : 0);
+        rbi.pClearValues = clears;
+        vkCmdBeginRenderPass(sl.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+        const VkViewport vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
+        vkCmdSetViewport(sl.cmd, 0, 1, &vp);
+        vkCmdSetScissor(sl.cmd, 0, 1, &rbi.renderArea);
+
+        // 4. 기록 콜백. 패스와 타깃에 이 제출의 번호를 찍음
+        rp->cmd = sl.cmd;
+        rp->serial = serial;
+        rp->pipeline = nullptr;
+        rp->graphicsUse = serial;
+        for(uint32_t i = 0; i < rp->colorCount; ++i) static_cast<TextureObject*>(rp->colors[i].get())->graphicsUse = serial;
+        if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
+        if(recorder) recorder->record(pass);
+        rp->cmd = VK_NULL_HANDLE;
+        rp->pipeline = nullptr;
+
+        // 5. 패스 끝, sampledAfter 타깃을 셰이더 읽기 레이아웃으로
+        vkCmdEndRenderPass(sl.cmd);
+        barrierCount = 0;
+        VkPipelineStageFlags endSrc = 0;
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            if(!o.color[i].sampledAfter) continue;
+            barriers[barrierCount++] = layoutTransitionBarrier(static_cast<TextureObject*>(rp->colors[i].get())->image,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+            rp->colorLayout[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            endSrc |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        }
+        if(hasDepth && o.depth.sampledAfter) {
+            VkImageMemoryBarrier& b = barriers[barrierCount++];
+            b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+            b.subresourceRange.aspectMask = rp->depthAspects;
+            rp->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        }
+        if(barrierCount) {
+            vkCmdPipelineBarrier(sl.cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+        }
+        vkEndCommandBuffer(sl.cmd);
+
+        // 6. 제출: 기록 중에 모인 그래픽스 큐 제출(업로드·TQ 획득)을 앞 배치로, 이 노드를 마지막 배치로, 슬롯 펜스 하나
+        std::vector<VkSubmitInfo> infos(ctx->rides.size() + 1);
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        for(size_t i = 0; i < ctx->rides.size(); ++i) {
+            VkSubmitInfo& si = infos[i];
+            si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            si.waitSemaphoreCount = ctx->rides[i].wait ? 1 : 0;
+            si.pWaitSemaphores = &ctx->rides[i].wait;
+            si.pWaitDstStageMask = &waitStage;
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &ctx->rides[i].cmd;
+        }
+        infos.back().sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        infos.back().commandBufferCount = 1;
+        infos.back().pCommandBuffers = &sl.cmd;
+        const VkResult r = vkQueueSubmit(ctx->gq.queue, static_cast<uint32_t>(infos.size()), infos.data(), sl.fence);
+        ctx->recording = false;
+        QueueTimeline& g = ctx->gq;
+        if(r == VK_SUCCESS) {
+            g.pending.push_back({ ++g.submitted, sl.fence, false, {}, {}, {} });
+            for(const VulkanContext::RideBatch& rb : ctx->rides) {
+                g.pending.back().cmds.push_back(rb.cmd);
+                if(rb.wait) g.pending.back().semaphores.push_back(rb.wait);
+            }
+            sl.serial = g.submitted;
+        }
+        else {
+            // 아무것도 실행되지 않음: 찍은 예상 번호를 끝난 것으로 만들어 리소스가 묶이지 않게 하고, 실린 것을 거둠.
+            LOGWITH("Pass node submission failed:", static_cast<int>(r));
+            vkDeviceWaitIdle(ctx->device);   // TQ 가 신호하는 세마포어까지 끝나게
+            for(const VulkanContext::RideBatch& rb : ctx->rides) {
+                g.freeCmds.push_back(rb.cmd);
+                if(rb.wait) vkDestroySemaphore(ctx->device, rb.wait, nullptr);
+            }
+            ++g.submitted;
+            g.markAllCompleted(ctx->device);
+            // 슬롯 펜스는 신호되지 않은 채라 신호 상태로 새로 만듦
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            vkDestroyFence(ctx->device, sl.fence, nullptr);
+            if(vkCreateFence(ctx->device, &fi, nullptr, &sl.fence) != VK_SUCCESS) sl.fence = VK_NULL_HANDLE;
+            sl.serial = 0;
+        }
+        ctx->rides.clear();
+        g.onSubmitted();
+        collectRetired();
+        d->slot = (d->slot + 1) % SLOTS;
+    }
+
+    // ---- 화면 패스(G3c 에서) ----
     TargetLayout PresentGraph::targetLayout() const {
         TargetLayout t;
         t.color[0] = TextureFormat::NONE;
         return t;
     }
-    void PassGraph::execute() {}
-    void RenderPass::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
-    uint32_t RenderPass::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
-    uint32_t RenderPass::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
-    TargetLayout RenderPass::targetLayout() const { YR_DEBUG_ALERT("unreachable"); return TargetLayout{}; }
-    uint32_t RenderPass::rotationQuarters() const { YR_DEBUG_ALERT("unreachable"); return 0; }
-    Texture RenderPass::colorTarget(uint32_t) const { YR_DEBUG_ALERT("unreachable"); return {}; }
-    Texture RenderPass::depthTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
-    void RenderPass::setViewport(float, float, float, float) { YR_DEBUG_ALERT("unreachable"); }
-    void RenderPass::setScissor(int32_t, int32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
-    void RenderPass::bindPipeline(const Pipeline&) { YR_DEBUG_ALERT("unreachable"); }
-    void RenderPass::bindSet(uint32_t, const ShaderResourceSet&, const uint32_t*, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
-    void RenderPass::push(const void*, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
-    void RenderPass::draw(const Mesh*, uint32_t, uint32_t, const Mesh*, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
-    void RenderPass::record(const DrawItem&) { YR_DEBUG_ALERT("unreachable"); }
 }
