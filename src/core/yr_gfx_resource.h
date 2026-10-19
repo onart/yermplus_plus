@@ -557,7 +557,7 @@ namespace yr {
         YR_GFX_HANDLE_BODY(ShaderResourceSet)
     };
 
-#undef YR_GFX_HANDLE_BODY
+// YR_GFX_HANDLE_BODY 는 yr_gfx_pass.h(RenderPass)도 씁니다. 그 헤더 끝에서 지웁니다.
 
     // =====================================================================
     // 업로드 묶음

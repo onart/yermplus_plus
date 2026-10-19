@@ -1,0 +1,179 @@
+#ifndef YR_GFX_PASS_H_
+#define YR_GFX_PASS_H_
+
+// 명령 기록: 패스(타깃 + 기록 원시 함수), 패스 노드(실행·동기화 단위), 기록 콜백(PassRecorder), 그리기 하나의 기술(DrawItem).
+// 정의는 링크된 백엔드의 번역 단위가 합니다(빌드당 백엔드 하나). 백엔드와 무관한 부분은 yr_gfx_pass.cpp 입니다.
+//
+// 흐름: 노드(PassGraph, 화면이면 PresentGraph)가 execute 에서 패스를 열고 PassRecorder::record(pass) 를 부릅니다.
+//       PassRecorder 는 패스의 원시 함수나 record(DrawItem) 로 그리기를 하나씩 기록하고, 노드가 패스를 닫아 제출합니다.
+//       노드는 그릴 것을 보유하지 않습니다(목록·컬링·정렬은 윗단 몫).
+// 스레드: 전부 tick 스레드에서. 원시 함수는 노드가 record 를 부르는 동안에만 유효합니다(밖에서 부르면 알림 후 무시).
+// 좌표: 뷰포트·가위는 타깃 왼쪽 위가 원점인 픽셀 사각형입니다(창·입력 좌표와 같음). 깊이는 역 Z 라 지울 값 기본 0.
+// 동기화: 같은 그래픽스 큐 안의 노드 사이는 배리어입니다(세마포어 아님). 노드의 선행 연결(GfxGraph::setPredecessor)이
+//       "앞 노드가 쓴 것을 이 노드가 읽음"의 순서를 정합니다.
+
+#include "yr_gfx.h"
+
+namespace yr {
+
+    class RenderPass;
+
+    // =====================================================================
+    // 그리기 하나
+    // =====================================================================
+
+    /// 그리기 하나의 기술. RenderPass::record 가 이것을 원시 함수 호출로 풀어 기록합니다.
+    /// 리소스 칸은 날포인터입니다. 기록하는 동안만 읽고, 리소스는 지연 해제라 GPU 가 쓰는 중에 사라지지 않습니다.
+    /// 소유 참조는 이 요소를 만든 쪽(윗단에 등록된 항목)이 쥡니다.
+    struct DrawItem {
+        /// 필수입니다. nullptr 이면 그리지 않고 YR_DEBUG_ALERT 로 알립니다(빠뜨린 실수인지 확인). 같은 파이프라인이 이어지면 다시 묶지 않습니다.
+        const Pipeline* pipeline = nullptr;
+        /// 세트 자리 0~3. nullptr 이면 직전 바인딩을 유지합니다. 파이프라인이 선언하지 않은 번호는 묶지 않고 건너뜁니다.
+        const ShaderResourceSet* sets[SHADER_SET_COUNT] = {};
+        /// 위에서 묶는 세트들에 든 동적 UBO 의 칸 번호(바이트가 아니라 칸). 세트 번호 순, 세트 안에서는 바인딩 순으로 이어 붙입니다.
+        const uint32_t* dynamicIndices = nullptr;
+        uint32_t dynamicIndexCount = 0;
+        /// 정점 + 인덱스. nullptr 이면 널 메시입니다(정점 버퍼 없이 count 개의 정점을 그림 — 셰이더가 gl_VertexIndex 로 만듦).
+        const Mesh* mesh = nullptr;
+        /// 인스턴스 데이터(인덱스 없는 메시). 없으면 nullptr.
+        const Mesh* instances = nullptr;
+        /// 정점(인덱스가 있으면 인덱스) 범위. count 가 0 이면 메시 전체입니다.
+        /// 널 메시에 count 0 은 그릴 것이 없으므로 그리지 않고 YR_DEBUG_ALERT 로 알립니다(실수인지 확인).
+        uint32_t first = 0;
+        uint32_t count = 0;
+        uint32_t firstInstance = 0;
+        uint32_t instanceCount = 1;
+        /// push 상수 바이트(오프셋 0 부터 pushSize 바이트). 가리키는 메모리는 record 호출 동안만 유효하면 됩니다. 없으면 nullptr·0.
+        const void* push = nullptr;
+        uint32_t pushSize = 0;
+        /// 직접 기록 훅. 있으면 위 칸은 보지 않고(pipeline 이 nullptr 이어도 됨) hook(pass, hookUser) 만 부릅니다(패스의 원시 함수를 직접 씀).
+        void (*hook)(RenderPass& pass, void* user) = nullptr;
+        void* hookUser = nullptr;
+    };
+
+    // =====================================================================
+    // 패스
+    // =====================================================================
+
+    /// 타깃을 열 때 기존 내용을 어떻게 할지.
+    enum class LoadOp : uint32_t {
+        /// 지울 값으로 지웁니다.
+        CLEAR,
+        /// 이전 내용을 이어받습니다.
+        LOAD,
+        /// 상관없음(전부 덮어쓸 때).
+        DONT_CARE,
+    };
+
+    /// 타깃을 닫을 때 내용을 어떻게 할지.
+    enum class StoreOp : uint32_t {
+        STORE,
+        /// 버립니다(이 패스 안에서만 쓰는 깊이 등).
+        DISCARD,
+    };
+
+    struct RenderPassCreationOptions {
+        /// 타깃 크기. 화면 패스(PresentGraph::setPassOptions)에서는 무시하고 스왑체인 크기를 씁니다.
+        uint32_t width = 0;
+        uint32_t height = 0;
+
+        struct ColorTarget {
+            /// NONE 이면 이 칸 없음. 앞에서부터 빈칸 없이 채웁니다. 화면 패스의 color[0] 은 스왑체인이라 포맷을 무시합니다.
+            TextureFormat format = TextureFormat::NONE;
+            LoadOp load = LoadOp::CLEAR;
+            float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            StoreOp store = StoreOp::STORE;
+            /// 끝나면 셰이더가 읽음: 패스가 끝날 때 셰이더 읽기 레이아웃으로 넘겨 두므로, 받는 노드는 colorTarget(i) 를 세트에 넣어 읽기만 하면 됩니다.
+            bool sampledAfter = false;
+        } color[TargetLayout::MAX_COLOR_TARGETS];
+
+        struct DepthTarget {
+            /// NONE 이면 깊이 타깃 없음.
+            TextureFormat format = TextureFormat::NONE;
+            LoadOp load = LoadOp::CLEAR;
+            /// 역 Z 라 기본 0(먼 쪽).
+            float clearDepth = 0.0f;
+            uint32_t clearStencil = 0;
+            StoreOp store = StoreOp::DISCARD;
+            bool sampledAfter = false;
+        } depth;
+    };
+
+    /// 렌더 타깃 묶음과 기록 원시 함수. 크기를 바꾸는 길은 없고, 새로 만듭니다(그 타깃을 읽던 세트도 새로 만듦).
+    /// 원시 함수는 이 패스를 든 노드가 PassRecorder::record 를 부르는 동안에만 유효합니다.
+    class RenderPass : public detail::GfxHandle<RenderPass> {
+        YR_GFX_HANDLE_BODY(RenderPass)
+    public:
+        uint32_t width() const;
+        uint32_t height() const;
+        /// 이 패스에서 쓸 수 있는 파이프라인의 타깃 배치(색 포맷·깊이 포맷·표본 수). 다른 배치의 파이프라인은 알림 후 건너뜁니다.
+        TargetLayout targetLayout() const;
+        /// 화면 패스에서 클립 공간에 곱해야 할 시계 방향 회전(90° 단위, 0~3). android 프리로테이션이고, 오프스크린 패스는 늘 0.
+        /// width()·height() 는 회전 전(논리) 크기입니다.
+        uint32_t rotationQuarters() const;
+        /// sampledAfter 로 만든 색 타깃 i·깊이 타깃을 텍스처로 꺼냅니다(세트에 넣어 읽음). 아니면 빈 핸들.
+        Texture colorTarget(uint32_t i) const;
+        Texture depthTarget() const;
+
+        // ---- 원시 함수(기록 중에만) ----
+        /// 기본은 타깃 전체. 깊이 범위는 0~1 고정입니다.
+        void setViewport(float x, float y, float width, float height);
+        void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height);
+        /// 같은 파이프라인이면 생략합니다. 파이프라인 레이아웃이 바뀌어 앞서 묶은 세트가 풀리면 다음 그리기 전에 다시 묶습니다.
+        void bindPipeline(const Pipeline& pipeline);
+        /// 세트 자리 slot 에 묶습니다. 같은 세트·같은 칸 번호면 생략, 지금 파이프라인이 그 자리를 선언하지 않았으면 건너뜁니다.
+        /// dynamicIndices 는 세트에 든 동적 UBO 마다 칸 번호 하나(바인딩 순).
+        void bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices = nullptr, uint32_t dynamicIndexCount = 0);
+        /// push 상수 [offset, offset + size). 지금 파이프라인의 push 크기를 넘으면 알림 후 무시.
+        void push(const void* data, uint32_t size, uint32_t offset = 0);
+        /// 그리기. mesh 가 nullptr 이면 널 메시(count 개 정점). count 0 은 메시 전체. 같은 메시면 다시 묶지 않습니다.
+        /// 파이프라인을 묶기 전이거나 널 메시에 count 0 이면 그리지 않고 YR_DEBUG_ALERT 로 알립니다.
+        void draw(const Mesh* mesh, uint32_t first = 0, uint32_t count = 0,
+                  const Mesh* instances = nullptr, uint32_t firstInstance = 0, uint32_t instanceCount = 1);
+        /// 요소 하나를 위 원시 함수들로 풀어 기록합니다(DrawItem 주석의 규칙).
+        void record(const DrawItem& item);
+    };
+
+    // =====================================================================
+    // 기록 콜백
+    // =====================================================================
+
+    /// 노드가 패스를 연 뒤 부르는 기록 콜백. 노드는 이것을 가리키기만 하고 소유하지 않습니다.
+    /// record 안에서 pass 의 원시 함수나 record(DrawItem) 로 그리기를 기록합니다. 아무것도 기록하지 않으면 지우기·저장만 하는 패스입니다.
+    class PassRecorder {
+    public:
+        virtual ~PassRecorder() = default;
+        virtual void record(RenderPass& pass) = 0;
+    };
+
+    // =====================================================================
+    // 패스 노드
+    // =====================================================================
+
+    /// 오프스크린 패스 하나를 기록·제출하는 빌트인 노드. 패스의 참조를 쥐고 기록 콜백을 가리킵니다.
+    /// 실행 순서와 노드 사이 동기화는 GfxGraph 의 선행 연결이 정합니다.
+    class PassGraph : public GfxGraph {
+    public:
+        explicit PassGraph(RenderPass pass, PassRecorder* recorder = nullptr);
+        ~PassGraph() override;
+
+        const RenderPass& getPass() const noexcept { return pass; }
+        /// 크기를 바꿀 때 등: 새로 만든 패스로 갈아 끼웁니다(다음 실행부터).
+        void setPass(RenderPass pass);
+        PassRecorder* getRecorder() const noexcept { return recorder; }
+        void setRecorder(PassRecorder* recorder) noexcept { this->recorder = recorder; }
+
+    protected:
+        /// 슬롯 펜스 대기 → 명령 버퍼 열기 → 선행 노드가 쓴 것에 대한 배리어 → 패스 시작 → recorder->record → 패스 끝 → 제출.
+        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        void execute() override;
+
+    private:
+        RenderPass pass;
+        PassRecorder* recorder;
+    };
+}
+
+#undef YR_GFX_HANDLE_BODY
+
+#endif

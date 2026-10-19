@@ -1,4 +1,5 @@
 #include "../../core/yr_gfx.h"
+#include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -3058,4 +3059,39 @@ namespace yr {
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다.
     bool Graphics::supports(GfxFeature) { return false; }
+
+    // =====================================================================
+    // 패스·패스 노드 (spec-04c G3) — 아직 구현하지 않음(G3b 부터)
+    // =====================================================================
+
+    namespace {
+        template<class H>
+        H unsupported() {
+            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            return H{};
+        }
+    }
+
+    // ---- 패스(yr_gfx_pass.h) ----
+    RenderPass Graphics::createRenderPass(const RenderPassCreationOptions&) { return unsupported<RenderPass>(); }
+    TargetLayout PresentGraph::targetLayout() const {
+        TargetLayout t;
+        t.color[0] = TextureFormat::NONE;
+        return t;
+    }
+    void PassGraph::execute() {}
+    void RenderPass::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    uint32_t RenderPass::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    uint32_t RenderPass::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    TargetLayout RenderPass::targetLayout() const { YR_DEBUG_ALERT("unreachable"); return TargetLayout{}; }
+    uint32_t RenderPass::rotationQuarters() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    Texture RenderPass::colorTarget(uint32_t) const { YR_DEBUG_ALERT("unreachable"); return {}; }
+    Texture RenderPass::depthTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
+    void RenderPass::setViewport(float, float, float, float) { YR_DEBUG_ALERT("unreachable"); }
+    void RenderPass::setScissor(int32_t, int32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
+    void RenderPass::bindPipeline(const Pipeline&) { YR_DEBUG_ALERT("unreachable"); }
+    void RenderPass::bindSet(uint32_t, const ShaderResourceSet&, const uint32_t*, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
+    void RenderPass::push(const void*, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
+    void RenderPass::draw(const Mesh*, uint32_t, uint32_t, const Mesh*, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
+    void RenderPass::record(const DrawItem&) { YR_DEBUG_ALERT("unreachable"); }
 }

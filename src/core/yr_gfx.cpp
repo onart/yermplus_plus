@@ -1,4 +1,5 @@
 #include "yr_gfx.h"
+#include "yr_gfx_pass.h"
 #include "yr_update.h"
 #include "../platform/yr_gui_internal.h"
 #include "yr_update_priority.h"
@@ -142,13 +143,19 @@ namespace yr {
     // PresentGraph
     // =====================================================================
 
-    PresentGraph::PresentGraph(Window& w) : window(&w) {
+    PresentGraph::PresentGraph(Window& w) : passOptions(std::make_unique<RenderPassCreationOptions>()), window(&w) {
+        passOptions->color[0].clear[3] = 1.0f;   // 기본: 불투명 검정으로 지움·저장, 깊이 없음
         createSwapchain();
         FrameTrigger::add(this);
     }
 
     PresentGraph::~PresentGraph(){
         FrameTrigger::remove(this);
+    }
+
+    void PresentGraph::setPassOptions(const RenderPassCreationOptions& opts){
+        *passOptions = opts;
+        ++passOptionsVersion;
     }
 
     // PresentGraph::execute 는 링크된 백엔드의 번역 단위가 정의합니다(창 대상 패스 객체가 생기면 그쪽으로).

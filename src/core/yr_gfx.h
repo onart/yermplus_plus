@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <vector>
 
 namespace yr {
@@ -26,6 +27,9 @@ namespace yr {
     const char* backendName() noexcept;
 
     class Context;
+    class PassRecorder;               // yr_gfx_pass.h
+    class RenderPass;                 // yr_gfx_pass.h
+    struct RenderPassCreationOptions; // yr_gfx_pass.h
 
     /// 그래픽스 디바이스. 구 yermplus 의 YRGraphics(yr_graphics_base.h)와 같은 꼴입니다.
     /// 정의는 링크된 백엔드의 번역 단위가 합니다.
@@ -49,6 +53,8 @@ namespace yr {
         static ShaderModule createShaderModule(const ShaderModuleCreationOptions& opts);
         static Pipeline createPipeline(const PipelineCreationOptions& opts);
         static ShaderResourceSet createShaderResourceSet(const ShaderResourceSetCreationOptions& opts);
+        /// 오프스크린 패스(yr_gfx_pass.h). 타깃 이미지까지 만듭니다.
+        static RenderPass createRenderPass(const RenderPassCreationOptions& opts);
 
         /// 업로드 묶음을 엽니다. 닫을 때까지 이 스레드의 생성 함수가 올리는 전송을 명령 버퍼 하나에 모으고,
         /// 가장 바깥 endUploadBatch 에서 한 번에 제출합니다(중첩 가능). 묶음 안에서 만든 리소스는 제출 전까지
@@ -170,10 +176,24 @@ namespace yr {
         /// OUT_OF_DATE·SUBOPTIMAL 같은 재생성은 노드가 스스로 하므로, 알고 싶을 때만 묻습니다.
         SurfaceStatus surfaceStatus() const noexcept { return status; }
 
+        /// 화면 패스의 기록 콜백(yr_gfx_pass.h). acquire 로 이미지를 얻은 뒤 화면 패스를 열고 부릅니다. 소유하지 않습니다.
+        /// 없으면 지우기만 하고 표시합니다.
+        PassRecorder* getRecorder() const noexcept { return recorder; }
+        void setRecorder(PassRecorder* r) noexcept { recorder = r; }
+        /// 화면 패스의 구성(yr_gfx_pass.h). 크기와 color[0] 의 포맷은 스왑체인을 따르므로 무시합니다. 다음 프레임부터 반영합니다.
+        /// 기본: color[0] 지움(검정)·저장, 깊이 없음.
+        void setPassOptions(const RenderPassCreationOptions& opts);
+        /// 화면 패스에서 쓸 파이프라인의 타깃 배치(스왑체인 포맷 + 깊이). 스왑체인을 아직 만들지 못했으면 색 포맷이 NONE 입니다.
+        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        TargetLayout targetLayout() const;
+
     protected:
         void execute() override;
 
         SurfaceStatus status = SurfaceStatus::LOST;   // execute 가 매 프레임 기록
+        PassRecorder* recorder = nullptr;
+        std::unique_ptr<RenderPassCreationOptions> passOptions;   // 화면 패스 구성(yr_gfx.cpp 에서 완전한 타입)
+        uint32_t passOptionsVersion = 0;                          // setPassOptions 마다 +1. 백엔드가 바뀐 것을 알아챔
 
     private:
         /// 생성자에서 부릅니다. 스왑체인을 첫 제출이 아니라 노드 초기화 때 만들어 두는 백엔드 훅.
