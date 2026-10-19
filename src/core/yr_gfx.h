@@ -162,8 +162,8 @@ namespace yr {
     /// 살아 있는 동안 프레임 트리거(PRIORITY_RENDER 의 Updatee)에 싱크로 등록되어, 매 프레임
     /// run(0) 으로 당겨집니다. 0 이므로 중복 검사가 없습니다.
     ///
-    /// execute 는 링크된 백엔드의 번역 단위가 정의합니다. 지금은 clear(고정색) 와 present 뿐이고,
-    /// 창 대상 패스 객체가 생기면 그 패스로 기록·제출·present 하며 백엔드 차이는 패스 객체 안으로 갑니다.
+    /// execute 는 링크된 백엔드의 번역 단위가 정의합니다. 이미지를 얻고 화면 패스(스왑체인 이미지가 색 타깃 0 인 RenderPass)를 열어
+    /// 기록 콜백을 부른 뒤 제출·present 합니다. 화면 패스는 스왑체인을 다시 만들거나 구성이 바뀌면 노드가 새로 만듭니다.
     /// 아직 구현하지 않은 백엔드는 빈 execute 라 상태가 LOST 로 남습니다.
     class PresentGraph : public GfxGraph {
     public:
@@ -180,7 +180,9 @@ namespace yr {
         /// 없으면 지우기만 하고 표시합니다.
         PassRecorder* getRecorder() const noexcept { return recorder; }
         void setRecorder(PassRecorder* r) noexcept { recorder = r; }
-        /// 화면 패스의 구성(yr_gfx_pass.h). 크기와 color[0] 의 포맷은 스왑체인을 따르므로 무시합니다. 다음 프레임부터 반영합니다.
+        /// 화면 패스의 구성(yr_gfx_pass.h). 크기와 color[0] 의 포맷·sampledAfter·copySource 는 스왑체인을 따르므로 무시하고,
+        /// color[1~3] 은 쓰지 않습니다(포맷을 주면 알림). 깊이 타깃은 스왑체인 크기로 노드가 만들고 다시 만듭니다.
+        /// 다음 프레임부터 반영합니다(그때 디바이스 유휴를 기다림). 잘못되었거나 장치가 못 쓰는 깊이 타깃은 알리고 깊이 없이 그립니다.
         /// 기본: color[0] 지움(검정)·저장, 깊이 없음.
         void setPassOptions(const RenderPassCreationOptions& opts);
         /// 화면 패스에서 쓸 파이프라인의 타깃 배치(스왑체인 포맷 + 깊이). 스왑체인을 아직 만들지 못했으면 색 포맷이 NONE 입니다.

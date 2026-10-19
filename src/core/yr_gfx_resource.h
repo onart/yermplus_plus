@@ -326,6 +326,7 @@ namespace yr {
         Name() = default;                                               \
     private:                                                            \
         friend class Graphics;                                          \
+        friend class PresentGraph;   /* 화면 패스·그 깊이 타깃 */       \
         friend Shared<Name, detail::GfxObject*>;                        \
         explicit Name(detail::GfxObject* o) : GfxHandle(o) {}           \
         /** 지연 해제 목록에 넣습니다. 링크된 백엔드가 정의합니다. */   \

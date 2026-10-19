@@ -956,17 +956,6 @@ namespace yr {
             ctx->tq.markAllCompleted(ctx->device);
         }
 
-        /// 노드가 그래픽스 큐에 제출합니다. fence 는 노드의 것(노드가 기다리고 리셋함)이고, 매긴 번호를 serial 에 씁니다.
-        /// 노드는 fence 를 기다린 뒤 gq.markCompleted(serial) 를 불러야 합니다(리셋 전에).
-        VkResult submitGraphics(const VkSubmitInfo& info, VkFence fence, uint64_t* serial) {
-            const VkResult r = vkQueueSubmit(ctx->gq.queue, 1, &info, fence);
-            if(r != VK_SUCCESS) return r;
-            *serial = ++ctx->gq.submitted;
-            ctx->gq.pending.push_back({ *serial, fence, false, {}, {}, {} });
-            ctx->gq.onSubmitted();
-            collectRetired();
-            return VK_SUCCESS;
-        }
     }
 
     bool Graphics::init() {
@@ -994,7 +983,7 @@ namespace yr {
     }
 
     // ---- GfxGraph 백엔드 훅 (설계 03 U4). 아직 동기화 객체가 없어 비어 있습니다 ----------
-    // data 는 지금은 PresentGraph 만 씁니다(PresentData). 다른 GfxGraph 는 nullptr 로 둡니다.
+    // data 는 PresentGraph(PresentData)·PassGraph(PassData)가 씁니다. 다른 GfxGraph 는 nullptr 로 둡니다.
     namespace {
         constexpr uint32_t SLOTS = Graphics::FRAMES_IN_FLIGHT;
 
@@ -1025,27 +1014,49 @@ namespace yr {
             std::vector<VkImage> images;
             std::vector<VkSemaphore> rendered;   // 이미지마다 하나. 제출이 신호, present 가 대기.
                                                  // 그 이미지가 다시 acquire 되면 다시 씀(설계 03 §2.3)
+            std::vector<VkImageLayout> imageLayouts;   // 이미지마다 지금 레이아웃(처음 UNDEFINED, 표시한 뒤 PRESENT_SRC)
+            std::vector<VkImageView> views;            // 이미지마다 첨부용 뷰와 화면 패스의 프레임버퍼. 스왑체인과 함께 놓음
+            std::vector<VkFramebuffer> framebuffers;
+            uint32_t swapchainSerial = 0;              // 스왑체인을 만들 때마다 +1. 화면 패스가 따라 다시 만듦
             uint32_t builtWidth = 0, builtHeight = 0;   // 스왑체인을 만들 때의 프레임버퍼 크기
             VkExtent2D extent{};                        // 스왑체인 이미지 크기. 90/270 도 회전이면 화면과 가로세로가 바뀜
             VkSurfaceTransformFlagBitsKHR transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
                                                         // preTransform. 그리는 쪽이 이만큼 돌려서 그려야 함(프리로테이션)
+            VkFormat format = VK_FORMAT_UNDEFINED;      // 스왑체인 이미지 포맷
+            TextureFormat colorFormat = TextureFormat::NONE;   // 그 엔진 포맷. 열거형에 없는 포맷이면 NONE(맞는 파이프라인이 없음)
             bool vsync = true;        // 창 설정(WindowGfx). present 노드가 자기 차례마다 읽어 둠
             bool builtVsync = true;   // 지금 스왑체인을 만들 때의 vsync. 다르면 다시 만듦(설계 03 §2.4)
-            bool canClear = false;   // 스왑체인 이미지에 TRANSFER_DST 를 쓸 수 있음
             bool outdated = false;   // SUBOPTIMAL 등으로 다음 프레임에 다시 만들 것
+
+            // ---- 화면 패스(G3c). 렌더 패스·깊이 타깃을 든 RenderPassObject 의 핸들. 프레임버퍼는 위 이미지별 목록 ----
+            RenderPass screen;
+            uint32_t screenSwapchainSerial = 0;   // screen 을 만들 때의 swapchainSerial·구성 판(PresentGraph::passOptionsVersion)
+            uint32_t screenOptionsVersion = 0;
 
             bool deviceObjectsValid() const {
                 return ctx && ctx->device && pool && deviceGeneration == ctx->generation;
             }
 
-            /// 이미지별 세마포어와 스왑체인을 놓습니다. 디바이스가 쉬고 있어야 합니다.
+            /// 이미지별 프레임버퍼·뷰를 놓습니다. 디바이스가 쉬고 있어야 합니다.
+            void destroyFramebuffers() {
+                if(deviceObjectsValid()) {
+                    for(VkFramebuffer fb : framebuffers) vkDestroyFramebuffer(ctx->device, fb, nullptr);
+                    for(VkImageView v : views) vkDestroyImageView(ctx->device, v, nullptr);
+                }
+                framebuffers.clear();
+                views.clear();
+            }
+
+            /// 이미지별 프레임버퍼·뷰·세마포어와 스왑체인을 놓습니다. 디바이스가 쉬고 있어야 합니다.
             void destroySwapchain() {
+                destroyFramebuffers();
                 if(deviceObjectsValid()) {
                     for(VkSemaphore sm : rendered) vkDestroySemaphore(ctx->device, sm, nullptr);
                     if(swapchain) vkDestroySwapchainKHR(ctx->device, swapchain, nullptr);
                 }
                 rendered.clear();
                 images.clear();
+                imageLayouts.clear();
                 swapchain = VK_NULL_HANDLE;
             }
 
@@ -1063,7 +1074,11 @@ namespace yr {
                 }
                 rendered.clear();
                 images.clear();
+                imageLayouts.clear();
+                views.clear();
+                framebuffers.clear();
                 swapchain = VK_NULL_HANDLE;
+                screen = RenderPass{};   // 지연 해제(디바이스가 바뀌었으면 GPU 쪽은 이미 놓였고 객체만 지움)
                 for(Slot& sl : slots) sl = Slot{};
                 pool = VK_NULL_HANDLE;
                 slot = 0;
@@ -1212,7 +1227,6 @@ namespace yr {
             if(caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
 
             const VkSurfaceFormatKHR format = chooseFormat(p.surface);
-            const bool canClear = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
 
             VkCompositeAlphaFlagBitsKHR alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
             if(!(caps.supportedCompositeAlpha & alpha)) {
@@ -1229,7 +1243,7 @@ namespace yr {
             info.imageColorSpace = format.colorSpace;
             info.imageExtent = extent;
             info.imageArrayLayers = 1;
-            info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (canClear ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0);
+            info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;   // 화면 패스의 색 타깃으로만 씀(지우기도 패스가 함)
             info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;   // present 도 그래픽스 계열
             info.preTransform = transform;
             info.compositeAlpha = alpha;
@@ -1260,13 +1274,25 @@ namespace yr {
                     return VK_ERROR_OUT_OF_HOST_MEMORY;
                 }
             }
+            p.imageLayouts.assign(n, VK_IMAGE_LAYOUT_UNDEFINED);
             p.builtWidth = width;
             p.builtHeight = height;
             p.extent = extent;
             p.transform = transform;
+            p.format = format.format;
+            switch(format.format) {   // 파이프라인의 타깃 배치로 쓸 엔진 포맷
+                case VK_FORMAT_B8G8R8A8_UNORM: p.colorFormat = TextureFormat::BGRA8_UNORM; break;
+                case VK_FORMAT_B8G8R8A8_SRGB: p.colorFormat = TextureFormat::BGRA8_SRGB; break;
+                case VK_FORMAT_R8G8B8A8_UNORM: p.colorFormat = TextureFormat::RGBA8_UNORM; break;
+                case VK_FORMAT_R8G8B8A8_SRGB: p.colorFormat = TextureFormat::RGBA8_SRGB; break;
+                default:
+                    LOGWITH("Swapchain format has no engine TextureFormat; no pipeline can draw to the screen:", static_cast<int>(format.format));
+                    p.colorFormat = TextureFormat::NONE;
+                    break;
+            }
             p.builtVsync = p.vsync;
-            p.canClear = canClear;
             p.outdated = false;
+            ++p.swapchainSerial;
             return VK_SUCCESS;
         }
 
@@ -1274,40 +1300,6 @@ namespace yr {
         VkResult rebuildSwapchain(PresentData& p, uint32_t width, uint32_t height) {
             deviceWaitIdle();
             return buildSwapchain(p, width, height);
-        }
-
-        /// 그리는 노드가 아직 없으므로 고정색으로 지우고 present 용 레이아웃으로 넘깁니다.
-        /// 처음 얻은 이미지는 UNDEFINED 라 전이 없이 present 하면 검증 오류입니다(설계 03 §2.2).
-        void record(VkCommandBuffer cmd, VkImage image, bool canClear) {
-            VkCommandBufferBeginInfo bi{};
-            bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            vkBeginCommandBuffer(cmd, &bi);
-
-            VkImageMemoryBarrier b{};
-            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = image;
-            b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            b.srcAccessMask = 0;
-
-            if(canClear) {
-                b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-                b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    0, 0, nullptr, 0, nullptr, 1, &b);
-                const VkClearColorValue color{ { 0.1f, 0.3f, 0.2f, 1.0f } };
-                vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &b.subresourceRange);
-                b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-                b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            }
-            b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-            b.dstAccessMask = 0;
-            vkCmdPipelineBarrier(cmd, canClear ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-            vkEndCommandBuffer(cmd);
         }
 
         /// 창의 프레임버퍼 크기. 최소화 등으로 0 이면 false.
@@ -1326,152 +1318,6 @@ namespace yr {
     }
     void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
     void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
-
-    // ---- present 노드 (설계 03 U8/U9) --------------------------------------------------------
-
-    // 노드 초기화 때 표면과 스왑체인을 만듭니다. 메인 창인데 지금 GPU 가 이 표면에 present 할 수 없거나
-    // 스왑체인 생성이 DEVICE_LOST 로 실패하면 그 GPU 를 후보에서 빼고 디바이스를 다시 만듭니다
-    // (위 "디바이스" 주석, D3D11 과 같은 흐름). 그 밖의 실패나 최소화면 execute 가 다시 시도합니다.
-    void PresentGraph::createSwapchain() {
-        if(!ctx || !ctx->device) return;
-        Window& w = getWindow();
-        const detail::NativeHandle h = detail::nativeHandle(w);
-        auto p = new PresentData;
-        data = static_cast<NodeData*>(p);
-        if(!ensureSurface(*p, h)) return;   // android 표면 없음 등
-
-        const bool isMain = detail::WindowInternal::value(w) == detail::WindowInternal::value(Window::getMainWindow());
-        for(;;) {
-            if(!canPresent(p->surface)) {
-                if(!isMain) {
-                    LOGWITH("This GPU cannot present to the window");
-                    return;
-                }
-                LOGWITH("This GPU cannot present to the main window. Trying the next GPU");
-                if(!switchDevice()) return;
-                continue;
-            }
-            if(!ensureDeviceObjects(*p)) return;
-            uint32_t width = 0, height = 0;
-            if(!framebufferSize(h, &width, &height)) return;   // 최소화
-
-            p->vsync = detail::windowGfx(w)->vsync;
-            const VkResult r = buildSwapchain(*p, width, height);
-            if(r != VK_ERROR_DEVICE_LOST || !isMain) return;
-            LOGWITH("Swapchain creation reported device loss. Trying the next GPU");
-            p->destroyDeviceObjects();
-            if(!switchDevice()) return;
-        }
-    }
-
-    void PresentGraph::execute() {
-        auto p = static_cast<PresentData*>(static_cast<NodeData*>(data));
-        if(!ctx) { status = SurfaceStatus::LOST; return; }
-        if(!ctx->device) { status = SurfaceStatus::DEVICE_LOST; return; }   // 쓸 GPU 가 남지 않음
-        const detail::NativeHandle h = detail::nativeHandle(getWindow());
-        if(!p) {
-            p = new PresentData;
-            data = static_cast<NodeData*>(p);
-        }
-        if(!ensureSurface(*p, h)) { status = SurfaceStatus::LOST; return; }
-        if(!ensureDeviceObjects(*p)) { status = SurfaceStatus::LOST; return; }
-
-        uint32_t width = 0, height = 0;
-        if(!framebufferSize(h, &width, &height)) { status = SurfaceStatus::MINIMIZED; return; }
-        p->vsync = detail::windowGfx(getWindow())->vsync;
-
-        auto failed = [&](VkResult r) {
-            if(r == VK_NOT_READY) status = SurfaceStatus::MINIMIZED;
-            else if(r == VK_ERROR_DEVICE_LOST) status = SurfaceStatus::DEVICE_LOST;
-            else status = SurfaceStatus::LOST;
-        };
-
-        if(!p->swapchain) {   // 처음 만듦(초기화 때 못 만든 경우)
-            const VkResult r = buildSwapchain(*p, width, height);
-            if(r != VK_SUCCESS) { failed(r); return; }
-        }
-        else if(p->outdated || width != p->builtWidth || height != p->builtHeight || p->vsync != p->builtVsync) {
-            // 리사이즈·SUBOPTIMAL·vsync 변경: 다시 만들고 이 프레임은 건너뜀
-            const VkResult r = rebuildSwapchain(*p, width, height);
-            if(r != VK_SUCCESS) { failed(r); return; }
-            status = SurfaceStatus::RECREATED;
-            return;
-        }
-
-        Slot& sl = p->slots[p->slot];
-        VkResult r = vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX);
-        if(r != VK_SUCCESS) { failed(r); return; }
-        ctx->gq.markCompleted(ctx->device, sl.serial);   // 펜스를 리셋하기 전에
-
-        uint32_t index = 0;
-        r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
-        if(r == VK_ERROR_OUT_OF_DATE_KHR) {   // 세마포어는 신호되지 않음
-            r = rebuildSwapchain(*p, width, height);
-            if(r != VK_SUCCESS) { failed(r); return; }
-            status = SurfaceStatus::RECREATED;
-            return;
-        }
-        if(r == VK_ERROR_SURFACE_LOST_KHR) {   // 다음 프레임에 표면부터 다시
-            deviceWaitIdle();
-            p->destroySwapchain();
-            p->destroySurface();
-            status = SurfaceStatus::LOST;
-            return;
-        }
-        if(r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { failed(r); return; }
-        const bool suboptimal = r == VK_SUBOPTIMAL_KHR;   // 이미지는 얻었으므로 이번엔 표시
-
-        vkResetFences(ctx->device, 1, &sl.fence);
-        record(sl.cmd, p->images[index], p->canClear);
-
-        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-        VkSubmitInfo submit{};
-        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-        submit.waitSemaphoreCount = 1;
-        submit.pWaitSemaphores = &sl.acquired;
-        submit.pWaitDstStageMask = &waitStage;
-        submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &sl.cmd;
-        submit.signalSemaphoreCount = 1;
-        submit.pSignalSemaphores = &p->rendered[index];
-        r = submitGraphics(submit, sl.fence, &sl.serial);
-        if(r != VK_SUCCESS) { failed(r); return; }
-
-        VkPresentInfoKHR present{};
-        present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-        present.waitSemaphoreCount = 1;
-        present.pWaitSemaphores = &p->rendered[index];
-        present.swapchainCount = 1;
-        present.pSwapchains = &p->swapchain;
-        present.pImageIndices = &index;
-        r = vkQueuePresentKHR(ctx->graphicsQueue, &present);
-        p->slot = (p->slot + 1) % SLOTS;
-
-        switch(r) {
-            case VK_SUCCESS:
-                status = suboptimal ? SurfaceStatus::SUBOPTIMAL : SurfaceStatus::READY;
-                p->outdated = suboptimal;
-                break;
-            case VK_SUBOPTIMAL_KHR:
-                status = SurfaceStatus::SUBOPTIMAL;
-                p->outdated = true;
-                break;
-            case VK_ERROR_OUT_OF_DATE_KHR:   // 표시되지 않음. 바로 다시 만들고 이 프레임은 건너뛴 것으로
-                r = rebuildSwapchain(*p, width, height);
-                if(r != VK_SUCCESS) { failed(r); return; }
-                status = SurfaceStatus::RECREATED;
-                break;
-            case VK_ERROR_SURFACE_LOST_KHR:
-                deviceWaitIdle();
-                p->destroySwapchain();
-                p->destroySurface();
-                status = SurfaceStatus::LOST;
-                break;
-            default:
-                failed(r);
-                break;
-        }
-    }
 
     // =====================================================================
     // 리소스 (spec-04b G2b: 버퍼·업로드·지연 해제)
@@ -3213,6 +3059,10 @@ namespace yr {
             VkFramebuffer framebuffer{};
             VkImageLayout colorLayout[TargetLayout::MAX_COLOR_TARGETS]{};   // 기록 순서대로 따라가는 지금 레이아웃
             VkImageLayout depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            uint32_t rotation = 0;                     // rotationQuarters. 화면 패스만 0 이 아닐 수 있음
+            // 화면 패스(PresentGraph)는 색 타깃이 스왑체인 이미지라 colors 가 비고, 프레임버퍼는 이미지마다 PresentData 가 듭니다
+            // (framebuffer 는 비어 있음). options 의 크기는 논리 크기, 타깃·깊이 이미지는 extent 크기입니다.
+            VkExtent2D extent{};                       // 타깃 이미지 크기(렌더 영역·기본 뷰포트)
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             VkCommandBuffer cmd{};
             uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예상 번호
@@ -3322,6 +3172,7 @@ namespace yr {
 
         auto p = std::make_unique<RenderPassObject>();
         p->options = o;
+        p->extent = { o.width, o.height };
         p->colorCount = colorCount;
         p->layout.color[0] = TextureFormat::NONE;
         for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
@@ -3469,7 +3320,11 @@ namespace yr {
         return p->layout;
     }
 
-    uint32_t RenderPass::rotationQuarters() const { return 0; }   // 오프스크린은 늘 0(화면 패스는 G3c·G3f)
+    uint32_t RenderPass::rotationQuarters() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->rotation;
+    }
 
     Texture RenderPass::colorTarget(uint32_t i) const {
         auto p = static_cast<const RenderPassObject*>(get());
@@ -3720,10 +3575,486 @@ namespace yr {
         d->slot = (d->slot + 1) % SLOTS;
     }
 
-    // ---- 화면 패스(G3c 에서) ----
+    // =====================================================================
+    // 화면 패스·present 노드 (설계 03 U8/U9, spec-04c G3c)
+    // =====================================================================
+    //
+    // PresentGraph 는 스왑체인 이미지를 색 타깃 0 으로 하는 렌더 패스 하나를 듭니다. 오프스크린 패스와 같은 RenderPassObject 라
+    // 원시 함수와 호환 규칙(서브패스 의존성 없음, 처음·마지막 레이아웃은 첨부 레이아웃)이 같고, 다른 점은 셋입니다.
+    //   - 프레임버퍼는 스왑체인 이미지마다 하나(PresentData 가 듦)이고, 프레임마다 얻은 이미지의 것을 씁니다.
+    //   - 구성(setPassOptions)의 색 타깃 0 은 불러오기·지울 값·저장만 쓰고(포맷·용도는 스왑체인), 색 타깃 1~3 은 쓰지 않습니다.
+    //   - 스왑체인을 다시 만들었거나 구성이 바뀌면 디바이스 유휴를 기다린 뒤 패스(깊이 타깃 포함)와 프레임버퍼를 새로 만듭니다.
+    // 동기화: 제출은 acquire 세마포어를 색 첨부 출력 단계에서 기다리고, 시작 배리어가 같은 단계에서 이미지를 첨부 레이아웃으로
+    //        넘깁니다(세마포어 대기와 배리어가 단계로 이어짐). 끝에서 PRESENT_SRC 로 넘기고, 제출이 신호하는 이미지별 세마포어를
+    //        present 가 기다립니다. 기록 중 그래픽스 큐 제출이 노드의 제출에 앞 배치로 실리는 것은 PassGraph 와 같습니다.
+
+    // 노드 초기화 때 표면과 스왑체인을 만듭니다. 메인 창인데 지금 GPU 가 이 표면에 present 할 수 없거나
+    // 스왑체인 생성이 DEVICE_LOST 로 실패하면 그 GPU 를 후보에서 빼고 디바이스를 다시 만듭니다
+    // (위 "디바이스" 주석, D3D11 과 같은 흐름). 그 밖의 실패나 최소화면 execute 가 다시 시도합니다.
+    // 화면 패스는 첫 execute 가 만듭니다(targetLayout 은 스왑체인 포맷과 구성만으로 답함).
+    void PresentGraph::createSwapchain() {
+        if(!ctx || !ctx->device) return;
+        Window& w = getWindow();
+        const detail::NativeHandle h = detail::nativeHandle(w);
+        auto p = new PresentData;
+        data = static_cast<NodeData*>(p);
+        if(!ensureSurface(*p, h)) return;   // android 표면 없음 등
+
+        const bool isMain = detail::WindowInternal::value(w) == detail::WindowInternal::value(Window::getMainWindow());
+        for(;;) {
+            if(!canPresent(p->surface)) {
+                if(!isMain) {
+                    LOGWITH("This GPU cannot present to the window");
+                    return;
+                }
+                LOGWITH("This GPU cannot present to the main window. Trying the next GPU");
+                if(!switchDevice()) return;
+                continue;
+            }
+            if(!ensureDeviceObjects(*p)) return;
+            uint32_t width = 0, height = 0;
+            if(!framebufferSize(h, &width, &height)) return;   // 최소화
+
+            p->vsync = detail::windowGfx(w)->vsync;
+            const VkResult r = buildSwapchain(*p, width, height);
+            if(r != VK_ERROR_DEVICE_LOST || !isMain) return;
+            LOGWITH("Swapchain creation reported device loss. Trying the next GPU");
+            p->destroyDeviceObjects();
+            if(!switchDevice()) return;
+        }
+    }
+
+    void PresentGraph::execute() {
+        auto p = static_cast<PresentData*>(static_cast<NodeData*>(data));
+        if(!ctx) { status = SurfaceStatus::LOST; return; }
+        if(!ctx->device) { status = SurfaceStatus::DEVICE_LOST; return; }   // 쓸 GPU 가 남지 않음
+        const detail::NativeHandle h = detail::nativeHandle(getWindow());
+        if(!p) {
+            p = new PresentData;
+            data = static_cast<NodeData*>(p);
+        }
+        if(!ensureSurface(*p, h)) { status = SurfaceStatus::LOST; return; }
+        if(!ensureDeviceObjects(*p)) { status = SurfaceStatus::LOST; return; }
+
+        uint32_t width = 0, height = 0;
+        if(!framebufferSize(h, &width, &height)) { status = SurfaceStatus::MINIMIZED; return; }
+        p->vsync = detail::windowGfx(getWindow())->vsync;
+
+        auto failed = [&](VkResult r) {
+            if(r == VK_NOT_READY) status = SurfaceStatus::MINIMIZED;
+            else if(r == VK_ERROR_DEVICE_LOST) status = SurfaceStatus::DEVICE_LOST;
+            else status = SurfaceStatus::LOST;
+        };
+
+        if(!p->swapchain) {   // 처음 만듦(초기화 때 못 만든 경우)
+            const VkResult r = buildSwapchain(*p, width, height);
+            if(r != VK_SUCCESS) { failed(r); return; }
+        }
+        else if(p->outdated || width != p->builtWidth || height != p->builtHeight || p->vsync != p->builtVsync) {
+            // 리사이즈·SUBOPTIMAL·vsync 변경: 다시 만들고 이 프레임은 건너뜀
+            const VkResult r = rebuildSwapchain(*p, width, height);
+            if(r != VK_SUCCESS) { failed(r); return; }
+            status = SurfaceStatus::RECREATED;
+            return;
+        }
+
+        // ---- 화면 패스: 스왑체인이나 구성이 바뀌었으면 패스(깊이 타깃 포함)와 이미지별 프레임버퍼를 새로 ----
+        // 핸들 생성자가 이 클래스에만 열려 있어 여기서 만듭니다. 이미지 생성·렌더 패스 생성은 Graphics::createRenderPass 와 같은 꼴입니다.
+        if(!p->screen || p->screenSwapchainSerial != p->swapchainSerial || p->screenOptionsVersion != passOptionsVersion) {
+            if(p->screen || !p->framebuffers.empty()) {   // 앞선 프레임이 아직 쓰는 중일 수 있음
+                deviceWaitIdle();
+                p->destroyFramebuffers();
+            }
+            p->screen = RenderPass{};   // 지연 해제(유휴라 곧 놓임)
+            p->screenSwapchainSerial = p->swapchainSerial;
+            p->screenOptionsVersion = passOptionsVersion;
+
+            // 구성: 크기는 논리 크기(회전 전), 색 타깃 0 은 스왑체인, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
+            auto sp = std::make_unique<RenderPassObject>();
+            RenderPassCreationOptions& o = sp->options;
+            o = *passOptions;
+            o.width = p->builtWidth;
+            o.height = p->builtHeight;
+            o.color[0].format = p->colorFormat;
+            o.color[0].sampledAfter = false;
+            o.color[0].copySource = false;
+            if(static_cast<uint32_t>(o.color[0].load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(o.color[0].store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
+                YR_DEBUG_ALERT("invalid load/store op for the screen color target; using CLEAR/STORE");
+                o.color[0].load = LoadOp::CLEAR;
+                o.color[0].store = StoreOp::STORE;
+            }
+            for(uint32_t i = 1; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                if(o.color[i].format != TextureFormat::NONE) YR_DEBUG_ALERT("the screen pass has color target 0 only; ignoring color target", i);
+                o.color[i].format = TextureFormat::NONE;
+            }
+            RenderPassCreationOptions::DepthTarget& dt = o.depth;
+            if(dt.format != TextureFormat::NONE && (!isDepthFormat(dt.format)
+                || static_cast<uint32_t>(dt.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(dt.store) > static_cast<uint32_t>(StoreOp::DISCARD))) {
+                YR_DEBUG_ALERT("invalid depth target for the screen pass; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            if(dt.format != TextureFormat::NONE && (!Graphics::supportsFormat(dt.format, FormatUsage::DEPTH_TARGET)
+                || (dt.sampledAfter && !Graphics::supportsFormat(dt.format, FormatUsage::SAMPLED)))) {
+                LOGWITH("The device does not support the depth target of the screen pass; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            const bool hasDepth = dt.format != TextureFormat::NONE;
+            sp->colorCount = 1;
+            sp->layout.color[0] = p->colorFormat;
+            sp->layout.depthStencil = dt.format;
+            sp->depthAspects = hasStencil(dt.format) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+            sp->extent = p->extent;
+            switch(p->transform) {   // 거울 변환은 G3f 에서
+                case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR: sp->rotation = 1; break;
+                case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR: sp->rotation = 2; break;
+                case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR: sp->rotation = 3; break;
+                default: sp->rotation = 0; break;
+            }
+            sp->destroy = destroyRenderPassObject;
+
+            // 깊이 타깃 이미지: 텍스처 객체로(용도는 sampledAfter·copySource 로 정함), 크기는 스왑체인 이미지와 같음
+            VkResult r = VK_SUCCESS;
+            VkImageView depthView{};
+            if(hasDepth) {
+                auto t = std::make_unique<TextureObject>();
+                t->format = toVkFormat(dt.format);
+                t->width = p->extent.width;
+                t->height = p->extent.height;
+                t->destroy = destroyTexture;
+                VkImageCreateInfo ii{};
+                ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+                ii.imageType = VK_IMAGE_TYPE_2D;
+                ii.format = t->format;
+                ii.extent = { p->extent.width, p->extent.height, 1 };
+                ii.mipLevels = 1;
+                ii.arrayLayers = 1;
+                ii.samples = VK_SAMPLE_COUNT_1_BIT;
+                ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+                ii.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                    | (dt.sampledAfter ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (dt.copySource ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+                ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                VmaAllocationCreateInfo ai{};
+                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                // 텍스처의 뷰는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부에는 두 면짜리 뷰를 따로 만듭니다.
+                VkImageViewCreateInfo vi{};
+                vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                vi.image = t->image;
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                vi.format = t->format;
+                vi.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+                if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+                depthView = t->view;
+                if(r == VK_SUCCESS && sp->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
+                    vi.subresourceRange.aspectMask = sp->depthAspects;
+                    r = vkCreateImageView(ctx->device, &vi, nullptr, &sp->depthAttachmentView);
+                    depthView = sp->depthAttachmentView;
+                }
+                if(r == VK_SUCCESS && dt.sampledAfter) {
+                    t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                    if(!t->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
+                }
+                if(r != VK_SUCCESS) {
+                    destroyTexture(t.release(), ctx->vma);
+                }
+                else {
+                    t->releaseGpu = releaseTextureGpu;
+                    t->generation = ctx->generation;
+                    ctx->live.link(t.get());
+                    sp->depth = Texture(t.release());
+                }
+            }
+
+            // 렌더 패스(의존성 없음, 처음·마지막 레이아웃은 첨부 레이아웃 — 넘김은 패스 밖 배리어)
+            constexpr VkAttachmentLoadOp LOAD_OPS[] = { VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_DONT_CARE };
+            constexpr VkAttachmentStoreOp STORE_OPS[] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_DONT_CARE };
+            if(r == VK_SUCCESS) {
+                VkAttachmentDescription att[2]{};
+                att[0].format = p->format;
+                att[0].samples = VK_SAMPLE_COUNT_1_BIT;
+                att[0].loadOp = LOAD_OPS[static_cast<size_t>(o.color[0].load)];
+                att[0].storeOp = STORE_OPS[static_cast<size_t>(o.color[0].store)];
+                att[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                att[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                att[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                att[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                const bool stencil = hasDepth && hasStencil(dt.format);
+                att[1].format = toVkFormat(dt.format);
+                att[1].samples = VK_SAMPLE_COUNT_1_BIT;
+                att[1].loadOp = LOAD_OPS[static_cast<size_t>(dt.load)];
+                att[1].storeOp = STORE_OPS[static_cast<size_t>(dt.store)];
+                att[1].stencilLoadOp = stencil ? LOAD_OPS[static_cast<size_t>(dt.load)] : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                att[1].stencilStoreOp = stencil ? STORE_OPS[static_cast<size_t>(dt.store)] : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                att[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                att[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                const VkAttachmentReference colorRef{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                const VkAttachmentReference depthRef{ 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+                VkSubpassDescription sub{};
+                sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+                sub.colorAttachmentCount = 1;
+                sub.pColorAttachments = &colorRef;
+                sub.pDepthStencilAttachment = hasDepth ? &depthRef : nullptr;
+                VkRenderPassCreateInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+                info.attachmentCount = hasDepth ? 2 : 1;
+                info.pAttachments = att;
+                info.subpassCount = 1;
+                info.pSubpasses = &sub;
+                r = vkCreateRenderPass(ctx->device, &info, nullptr, &sp->pass);
+            }
+
+            // 이미지마다 첨부용 뷰와 프레임버퍼
+            p->views.assign(p->images.size(), VK_NULL_HANDLE);
+            p->framebuffers.assign(p->images.size(), VK_NULL_HANDLE);
+            for(size_t i = 0; i < p->images.size() && r == VK_SUCCESS; ++i) {
+                VkImageViewCreateInfo vi{};
+                vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                vi.image = p->images[i];
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                vi.format = p->format;
+                vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+                r = vkCreateImageView(ctx->device, &vi, nullptr, &p->views[i]);
+                if(r != VK_SUCCESS) break;
+                const VkImageView attachments[2] = { p->views[i], depthView };
+                VkFramebufferCreateInfo fi{};
+                fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+                fi.renderPass = sp->pass;
+                fi.attachmentCount = hasDepth ? 2 : 1;
+                fi.pAttachments = attachments;
+                fi.width = p->extent.width;
+                fi.height = p->extent.height;
+                fi.layers = 1;
+                r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &p->framebuffers[i]);
+            }
+            if(r != VK_SUCCESS) {   // 다음 프레임에 다시 시도
+                LOGWITH("Failed to create the screen pass:", static_cast<int>(r));
+                p->destroyFramebuffers();
+                destroyRenderPassObject(sp.release(), ctx->vma);
+                failed(r);
+                return;
+            }
+            sp->releaseGpu = releaseRenderPassGpu;
+            sp->generation = ctx->generation;
+            ctx->live.link(sp.get());
+            p->screen = RenderPass(sp.release());
+        }
+
+        Slot& sl = p->slots[p->slot];
+        if(!sl.fence || !sl.acquired) { status = SurfaceStatus::LOST; return; }   // 앞선 제출 실패에서 다시 만들지 못함
+        VkResult r = vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX);
+        if(r != VK_SUCCESS) { failed(r); return; }
+        ctx->gq.markCompleted(ctx->device, sl.serial);   // 펜스를 리셋하기 전에
+
+        uint32_t index = 0;
+        r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
+        if(r == VK_ERROR_OUT_OF_DATE_KHR) {   // 세마포어는 신호되지 않음
+            r = rebuildSwapchain(*p, width, height);
+            if(r != VK_SUCCESS) { failed(r); return; }
+            status = SurfaceStatus::RECREATED;
+            return;
+        }
+        if(r == VK_ERROR_SURFACE_LOST_KHR) {   // 다음 프레임에 표면부터 다시
+            deviceWaitIdle();
+            p->destroySwapchain();
+            p->destroySurface();
+            status = SurfaceStatus::LOST;
+            return;
+        }
+        if(r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { failed(r); return; }
+        const bool suboptimal = r == VK_SUBOPTIMAL_KHR;   // 이미지는 얻었으므로 이번엔 표시
+
+        vkResetFences(ctx->device, 1, &sl.fence);
+        auto rp = static_cast<RenderPassObject*>(p->screen.get());
+        const RenderPassCreationOptions& o = rp->options;
+        const bool hasDepth = o.depth.format != TextureFormat::NONE;
+
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(sl.cmd, &bi);
+        ctx->recording = true;
+        const uint64_t serial = ctx->gq.submitted + 1;   // 이 노드의 제출 번호(기록 중 다른 그래픽스 큐 제출은 여기 실림)
+
+        // 시작 배리어: 이미지는 acquire 를 기다린 색 첨부 출력 단계에서 첨부 레이아웃으로(처음 얻은 이미지는 UNDEFINED),
+        // 깊이는 앞선 사용(지난 프레임의 깊이 시험, sampledAfter 면 셰이더 읽기)을 기다리며. LOAD 가 아니면 내용을 버림.
+        VkImageMemoryBarrier barriers[2]{};
+        uint32_t barrierCount = 0;
+        barriers[barrierCount++] = layoutTransitionBarrier(p->images[index],
+            o.color[0].load == LoadOp::LOAD ? p->imageLayouts[index] : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            0, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
+        p->imageLayouts[index] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        VkPipelineStageFlags startSrc = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkPipelineStageFlags startDst = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        if(hasDepth) {
+            VkImageMemoryBarrier& b = barriers[barrierCount++];
+            b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
+                o.depth.load == LoadOp::LOAD ? rp->depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 1, 1);
+            b.subresourceRange.aspectMask = rp->depthAspects;
+            rp->depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            startSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+            startDst |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        }
+        vkCmdPipelineBarrier(sl.cmd, startSrc, startDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+
+        // 패스 시작(지울 값), 뷰포트·가위는 타깃 전체
+        VkClearValue clears[2]{};
+        for(int k = 0; k < 4; ++k) clears[0].color.float32[k] = o.color[0].clear[k];
+        clears[1].depthStencil = { o.depth.clearDepth, o.depth.clearStencil };
+        VkRenderPassBeginInfo rbi{};
+        rbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        rbi.renderPass = rp->pass;
+        rbi.framebuffer = p->framebuffers[index];
+        rbi.renderArea = { { 0, 0 }, rp->extent };
+        rbi.clearValueCount = hasDepth ? 2 : 1;
+        rbi.pClearValues = clears;
+        vkCmdBeginRenderPass(sl.cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+        const VkViewport vp{ 0.0f, 0.0f, float(rp->extent.width), float(rp->extent.height), 0.0f, 1.0f };
+        vkCmdSetViewport(sl.cmd, 0, 1, &vp);
+        vkCmdSetScissor(sl.cmd, 0, 1, &rbi.renderArea);
+
+        // 기록 콜백. 패스와 깊이 타깃에 이 제출의 번호를 찍음
+        rp->cmd = sl.cmd;
+        rp->serial = serial;
+        rp->pipeline = nullptr;
+        rp->graphicsUse = serial;
+        if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
+        if(recorder) recorder->record(p->screen);
+        rp->cmd = VK_NULL_HANDLE;
+        rp->pipeline = nullptr;
+
+        // 패스 끝: 이미지는 PRESENT_SRC 로, sampledAfter 깊이는 셰이더 읽기 레이아웃으로
+        vkCmdEndRenderPass(sl.cmd);
+        barrierCount = 0;
+        barriers[barrierCount++] = layoutTransitionBarrier(p->images[index],
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0, 1, 1);
+        p->imageLayouts[index] = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        VkPipelineStageFlags endSrc = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkPipelineStageFlags endDst = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;   // present 는 세마포어가 기다림
+        if(hasDepth && o.depth.sampledAfter) {
+            VkImageMemoryBarrier& b = barriers[barrierCount++];
+            b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+            b.subresourceRange.aspectMask = rp->depthAspects;
+            rp->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            endDst |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        }
+        vkCmdPipelineBarrier(sl.cmd, endSrc, endDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+        vkEndCommandBuffer(sl.cmd);
+
+        // 제출: 기록 중에 모인 그래픽스 큐 제출을 앞 배치로, 이 노드(acquire 대기·이미지별 세마포어 신호)를 마지막 배치로, 슬롯 펜스 하나
+        std::vector<VkSubmitInfo> infos(ctx->rides.size() + 1);
+        const VkPipelineStageFlags rideWaitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        for(size_t i = 0; i < ctx->rides.size(); ++i) {
+            VkSubmitInfo& si = infos[i];
+            si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            si.waitSemaphoreCount = ctx->rides[i].wait ? 1 : 0;
+            si.pWaitSemaphores = &ctx->rides[i].wait;
+            si.pWaitDstStageMask = &rideWaitStage;
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &ctx->rides[i].cmd;
+        }
+        const VkPipelineStageFlags acquireWaitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkSubmitInfo& submit = infos.back();
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &sl.acquired;
+        submit.pWaitDstStageMask = &acquireWaitStage;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &sl.cmd;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &p->rendered[index];
+        r = vkQueueSubmit(ctx->gq.queue, static_cast<uint32_t>(infos.size()), infos.data(), sl.fence);
+        ctx->recording = false;
+        QueueTimeline& g = ctx->gq;
+        if(r == VK_SUCCESS) {
+            g.pending.push_back({ ++g.submitted, sl.fence, false, {}, {}, {} });
+            for(const VulkanContext::RideBatch& rb : ctx->rides) {
+                g.pending.back().cmds.push_back(rb.cmd);
+                if(rb.wait) g.pending.back().semaphores.push_back(rb.wait);
+            }
+            sl.serial = g.submitted;
+        }
+        else {
+            // 아무것도 실행되지 않음: 찍은 예상 번호를 끝난 것으로 만들어 리소스가 묶이지 않게 하고, 실린 것을 거둠.
+            // 슬롯 펜스는 신호되지 않았고 acquire 세마포어는 신호된 채라 둘 다 새로 만들고, 스왑체인은 다음 프레임에 다시 만듦.
+            LOGWITH("Present node submission failed:", static_cast<int>(r));
+            vkDeviceWaitIdle(ctx->device);
+            for(const VulkanContext::RideBatch& rb : ctx->rides) {
+                g.freeCmds.push_back(rb.cmd);
+                if(rb.wait) vkDestroySemaphore(ctx->device, rb.wait, nullptr);
+            }
+            ++g.submitted;
+            g.markAllCompleted(ctx->device);
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            vkDestroyFence(ctx->device, sl.fence, nullptr);
+            if(vkCreateFence(ctx->device, &fi, nullptr, &sl.fence) != VK_SUCCESS) sl.fence = VK_NULL_HANDLE;
+            VkSemaphoreCreateInfo smi{};
+            smi.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            vkDestroySemaphore(ctx->device, sl.acquired, nullptr);
+            if(vkCreateSemaphore(ctx->device, &smi, nullptr, &sl.acquired) != VK_SUCCESS) sl.acquired = VK_NULL_HANDLE;
+            sl.serial = 0;
+            p->outdated = true;
+        }
+        ctx->rides.clear();
+        g.onSubmitted();
+        collectRetired();
+        if(r != VK_SUCCESS) {
+            p->slot = (p->slot + 1) % SLOTS;
+            failed(r);
+            return;
+        }
+
+        VkPresentInfoKHR present{};
+        present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        present.waitSemaphoreCount = 1;
+        present.pWaitSemaphores = &p->rendered[index];
+        present.swapchainCount = 1;
+        present.pSwapchains = &p->swapchain;
+        present.pImageIndices = &index;
+        r = vkQueuePresentKHR(ctx->graphicsQueue, &present);
+        p->slot = (p->slot + 1) % SLOTS;
+
+        switch(r) {
+            case VK_SUCCESS:
+                status = suboptimal ? SurfaceStatus::SUBOPTIMAL : SurfaceStatus::READY;
+                p->outdated = suboptimal;
+                break;
+            case VK_SUBOPTIMAL_KHR:
+                status = SurfaceStatus::SUBOPTIMAL;
+                p->outdated = true;
+                break;
+            case VK_ERROR_OUT_OF_DATE_KHR:   // 표시되지 않음. 바로 다시 만들고 이 프레임은 건너뛴 것으로
+                r = rebuildSwapchain(*p, width, height);
+                if(r != VK_SUCCESS) { failed(r); return; }
+                status = SurfaceStatus::RECREATED;
+                break;
+            case VK_ERROR_SURFACE_LOST_KHR:
+                deviceWaitIdle();
+                p->destroySwapchain();
+                p->destroySurface();
+                status = SurfaceStatus::LOST;
+                break;
+            default:
+                failed(r);
+                break;
+        }
+    }
+
     TargetLayout PresentGraph::targetLayout() const {
+        auto p = data ? static_cast<const PresentData*>(static_cast<const NodeData*>(data)) : nullptr;
         TargetLayout t;
-        t.color[0] = TextureFormat::NONE;
+        t.color[0] = p && p->swapchain ? p->colorFormat : TextureFormat::NONE;
+        t.depthStencil = passOptions->depth.format;
         return t;
     }
 }
