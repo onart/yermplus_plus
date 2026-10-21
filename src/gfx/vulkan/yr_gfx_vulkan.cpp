@@ -2474,6 +2474,7 @@ namespace yr {
             VkPipeline pipeline{};
             const LayoutCache::PipelineLayoutEntry* layout = nullptr;   // 세트 바인딩·push 에 씀(G3)
             TargetLayout targets;                                       // 패스와 맞는지 볼 때 씀(G3)
+            uint32_t vertexStride = 0, instanceStride = 0;              // 정점·인스턴스 흐름의 간격. 흐름이 없으면 0(그리기 때 메시와 대조)
         };
 
         void destroyPipeline(VulkanObject* o, VmaAllocator vma) {
@@ -2813,6 +2814,8 @@ namespace yr {
         }
         p->layout = layout;
         p->targets = tl;
+        p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
+        p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
         p->destroy = destroyPipeline;
         p->releaseGpu = releasePipelineGpu;
         p->generation = ctx->generation;
@@ -3064,9 +3067,44 @@ namespace yr {
             // (framebuffer 는 비어 있음). options 의 크기는 논리 크기, 타깃·깊이 이미지는 extent 크기입니다.
             VkExtent2D extent{};                       // 타깃 이미지 크기(렌더 영역·기본 뷰포트)
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
+            static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 UBO 수 상한(장치 한도는 보통 8~16)
+            /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
+            struct WantedSet {
+                SetObject* set = nullptr;
+                uint32_t offsetCount = 0;
+                uint32_t offsets[MAX_DYNAMIC_OFFSETS]{};   // 바이트(칸 번호 × 칸 간격)
+            };
+            /// 명령 버퍼에 실제로 묶인 것. layout 과 지금 파이프라인 레이아웃이 그 자리까지 호환이면 유효합니다.
+            struct BoundSet {
+                VkDescriptorSet set{};
+                const LayoutCache::PipelineLayoutEntry* layout = nullptr;
+                uint32_t offsetCount = 0;
+                uint32_t offsets[MAX_DYNAMIC_OFFSETS]{};
+            };
             VkCommandBuffer cmd{};
             uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예상 번호
             const PipelineObject* pipeline = nullptr;
+            WantedSet wanted[SHADER_SET_COUNT];
+            BoundSet bound[SHADER_SET_COUNT];
+            VkBuffer boundVertex{}, boundInstance{}, boundIndex{};   // 같은 버퍼(사본)면 다시 묶지 않음
+
+            /// 노드가 패스를 연 뒤 record 를 부르기 전에. 패스에 이 제출의 번호를 찍고 기록 상태를 비웁니다.
+            void beginRecording(VkCommandBuffer c, uint64_t s) {
+                cmd = c;
+                serial = s;
+                graphicsUse = s;
+                pipeline = nullptr;
+                for(WantedSet& w : wanted) w = WantedSet{};
+                for(BoundSet& b : bound) b = BoundSet{};
+                boundVertex = boundInstance = boundIndex = VK_NULL_HANDLE;
+            }
+
+            /// record 가 끝난 뒤. 밖에서 원시 함수를 부르면 알리도록 명령 버퍼를 비우고, 세트 참조를 남기지 않습니다.
+            void endRecording() {
+                cmd = VK_NULL_HANDLE;
+                pipeline = nullptr;
+                for(WantedSet& w : wanted) w = WantedSet{};
+            }
         };
 
         void destroyRenderPassObject(VulkanObject* o, VmaAllocator vma) {
@@ -3338,7 +3376,13 @@ namespace yr {
         return p->depth;
     }
 
-    // ---- 원시 함수(G3b 는 뷰포트·가위·파이프라인·널 메시 그리기. 세트·push·메시·인스턴스·record 는 G3d) ----
+    // ---- 원시 함수 ----
+    // 세트는 bindSet 이 정해 두기만 하고 그리기 직전에 묶습니다. 지금 파이프라인이 선언한 자리만 묶으므로 파이프라인보다 먼저
+    // 정해도 되고(씬이 공급 처음에 세트 0 을 넣는 경우), 갱신 가능 UBO 의 변형(사본 조합)도 그리기 때의 사본으로 고릅니다.
+    // 상태 생략: 같은 파이프라인, 같은 VkDescriptorSet·동적 오프셋이 호환 레이아웃으로 묶여 있는 세트, 같은 정점·인스턴스·인덱스
+    // 버퍼(사본)는 다시 묶지 않습니다. 파이프라인 레이아웃이 바뀌면 그 자리까지 호환(같은 push 크기·앞 세트 레이아웃들)이 아닌
+    // 세트를 다시 묶고, 어떤 자리를 다시 묶으면 다른 레이아웃으로 묶였던 뒤 자리도 다시 묶습니다(사양의 "disturbed"를 넉넉히 따름).
+    // 리소스에는 쓴 순간 이 제출의 번호를 찍습니다(세트는 묶은 리소스를 쥐므로 세트와 그 갱신 사본만).
 
     void RenderPass::setViewport(float x, float y, float width, float height) {
         auto p = static_cast<RenderPassObject*>(get());
@@ -3370,19 +3414,186 @@ namespace yr {
         p->pipeline = po;
     }
 
-    void RenderPass::bindSet(uint32_t, const ShaderResourceSet&, const uint32_t*, uint32_t) { YR_DEBUG_ALERT("RenderPass::bindSet is not implemented yet (G3d)"); }
-    void RenderPass::push(const void*, uint32_t, uint32_t) { YR_DEBUG_ALERT("RenderPass::push is not implemented yet (G3d)"); }
+    void RenderPass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // 동적 UBO 마다 칸 번호 하나(바인딩 순 = 세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.offsetCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.offsets[i] = dynamicIndices[i] * b->elementStride;
+        }
+        p->wanted[slot] = w;
+    }
+
+    void RenderPass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::push outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::push without a (matching) pipeline"); return; }
+        const LayoutCache::PipelineLayoutEntry* l = p->pipeline->layout;
+        // Vulkan 은 오프셋·크기가 4 의 배수여야 합니다
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > l->pushSize || size > l->pushSize - offset) {
+            YR_DEBUG_ALERT("RenderPass::push range", offset, "+", size, "does not fit the pipeline's push size", l->pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        vkCmdPushConstants(p->cmd, l->layout, l->stages, offset, size, data);
+    }
 
     void RenderPass::draw(const Mesh* mesh, uint32_t first, uint32_t count, const Mesh* instances, uint32_t firstInstance, uint32_t instanceCount) {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::draw outside recording"); return; }
         if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::draw without a (matching) pipeline — is this a mistake?"); return; }
-        if(mesh || instances) { YR_DEBUG_ALERT("RenderPass::draw with meshes is not implemented yet (G3d)"); return; }
-        if(count == 0) { YR_DEBUG_ALERT("RenderPass::draw with a null mesh and count 0 — is this a mistake?"); return; }
-        vkCmdDraw(p->cmd, count, instanceCount, first, firstInstance);
+        const PipelineObject* po = p->pipeline;
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::draw got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 범위: count 0 은 메시 전체(first 부터), 인스턴스 메시가 있으면 instanceCount 0 은 그 전체 ----
+        BufferCopy* mc = m ? &m->copies[m->fixed ? 0 : m->current] : nullptr;
+        BufferCopy* ic = inst ? &inst->copies[inst->fixed ? 0 : inst->current] : nullptr;
+        const bool indexed = m && m->indexSize;
+        if(!m && count == 0) { YR_DEBUG_ALERT("RenderPass::draw with a null mesh and count 0 — is this a mistake?"); return; }
+        if(m) {
+            const uint32_t avail = indexed ? mc->indexCount : mc->vertexCount;
+            if(count == 0) count = avail > first ? avail - first : 0;
+            if(first > avail || count > avail - first) {
+                YR_DEBUG_ALERT("draw range", first, "+", count, "exceeds the mesh's", avail, indexed ? "indices" : "vertices");
+                return;
+            }
+        }
+        if(inst) {
+            const uint32_t avail = ic->vertexCount;
+            if(instanceCount == 0) instanceCount = avail > firstInstance ? avail - firstInstance : 0;
+            if(firstInstance > avail || instanceCount > avail - firstInstance) {
+                YR_DEBUG_ALERT("instance range", firstInstance, "+", instanceCount, "exceeds the instance mesh's", avail);
+                return;
+            }
+        }
+        else if(instanceCount == 0) { YR_DEBUG_ALERT("RenderPass::draw with instanceCount 0 and no instance mesh — is this a mistake?"); return; }
+        if(count == 0 || instanceCount == 0) return;   // 비어 있는 갱신 가능 메시: 그릴 것 없음
+
+        // ---- 세트: 파이프라인이 선언한 자리마다(빈 레이아웃 자리는 선언 안 한 것) 정해 둔 세트를 묶음 ----
+        const LayoutCache::PipelineLayoutEntry* l = po->layout;
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->sets[s]->bindingCount == 0) continue;
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout"); return; }
+            VkDescriptorSet vs{};
+            const VkResult r = w.set->current(&vs);
+            if(r != VK_SUCCESS) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<int>(r));
+                return;
+            }
+            RenderPassObject::BoundSet& b = p->bound[s];
+            // 묶인 것이 그 자리까지 호환인 레이아웃(같은 객체이거나, push 크기·단계와 0~s 세트 레이아웃이 같음)으로 묶였는가
+            bool compatible = b.layout == l;
+            if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
+                compatible = std::equal(l->sets, l->sets + s + 1, b.layout->sets);
+            }
+            if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
+                || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
+                vkCmdBindDescriptorSets(p->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, l->layout, s, 1, &vs, w.offsetCount, w.offsets);
+                b.set = vs;
+                b.layout = l;
+                b.offsetCount = w.offsetCount;
+                std::memcpy(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount);
+                for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
+                    if(p->bound[k].layout != l) p->bound[k].layout = nullptr;
+                }
+            }
+            w.set->graphicsUse = p->serial;
+            for(const BufferObject* u : w.set->updatable) const_cast<BufferObject*>(u)->copies[u->current].graphicsUse = p->serial;
+        }
+
+        // ---- 버퍼: 같은 사본이면 생략. 쓴 버퍼와 사본에 번호를 찍음 ----
+        const VkDeviceSize zero = 0;
+        if(m) {
+            if(mc->buffer != p->boundVertex) {
+                vkCmdBindVertexBuffers(p->cmd, 0, 1, &mc->buffer, &zero);
+                p->boundVertex = mc->buffer;
+            }
+            if(indexed && mc->buffer != p->boundIndex) {
+                vkCmdBindIndexBuffer(p->cmd, mc->buffer, m->indexOffset, m->indexSize == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+                p->boundIndex = mc->buffer;
+            }
+            m->graphicsUse = p->serial;
+            mc->graphicsUse = p->serial;
+        }
+        if(inst) {
+            if(ic->buffer != p->boundInstance) {
+                vkCmdBindVertexBuffers(p->cmd, 1, 1, &ic->buffer, &zero);
+                p->boundInstance = ic->buffer;
+            }
+            inst->graphicsUse = p->serial;
+            ic->graphicsUse = p->serial;
+        }
+        if(indexed) vkCmdDrawIndexed(p->cmd, count, instanceCount, first, 0, firstInstance);
+        else vkCmdDraw(p->cmd, count, instanceCount, first, firstInstance);
     }
 
-    void RenderPass::record(const DrawItem&) { YR_DEBUG_ALERT("RenderPass::record is not implemented yet (G3d)"); }
+    void RenderPass::record(const DrawItem& item) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::record outside recording"); return; }
+        if(item.hook) {
+            item.hook(*this, item.hookUser);
+            return;
+        }
+        if(!item.pipeline) { YR_DEBUG_ALERT("DrawItem without a pipeline — is this a mistake?"); return; }
+        // 동적 칸 번호는 주어진 세트들의 것을 세트 번호 순으로 이어 붙인 것. 개수가 맞지 않으면 알리고 이 요소를 건너뜀
+        uint32_t need = 0;
+        for(const ShaderResourceSet* set : item.sets) {
+            if(!set) continue;
+            auto s = static_cast<const SetObject*>(set->get());
+            if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        }
+        if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
+            YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
+            return;
+        }
+        bindPipeline(*item.pipeline);
+        if(!p->pipeline) return;   // bindPipeline 이 알림
+        uint32_t used = 0;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!item.sets[s]) continue;
+            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
+            used += n;
+        }
+        if(item.push) push(item.push, item.pushSize, 0);
+        draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
+    }
 
     // ---- 패스 노드 ----
 
@@ -3488,15 +3699,11 @@ namespace yr {
         vkCmdSetScissor(sl.cmd, 0, 1, &rbi.renderArea);
 
         // 4. 기록 콜백. 패스와 타깃에 이 제출의 번호를 찍음
-        rp->cmd = sl.cmd;
-        rp->serial = serial;
-        rp->pipeline = nullptr;
-        rp->graphicsUse = serial;
+        rp->beginRecording(sl.cmd, serial);
         for(uint32_t i = 0; i < rp->colorCount; ++i) static_cast<TextureObject*>(rp->colors[i].get())->graphicsUse = serial;
         if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
         if(recorder) recorder->record(pass);
-        rp->cmd = VK_NULL_HANDLE;
-        rp->pipeline = nullptr;
+        rp->endRecording();
 
         // 5. 패스 끝, sampledAfter 타깃을 셰이더 읽기 레이아웃으로
         vkCmdEndRenderPass(sl.cmd);
@@ -3919,14 +4126,10 @@ namespace yr {
         vkCmdSetScissor(sl.cmd, 0, 1, &rbi.renderArea);
 
         // 기록 콜백. 패스와 깊이 타깃에 이 제출의 번호를 찍음
-        rp->cmd = sl.cmd;
-        rp->serial = serial;
-        rp->pipeline = nullptr;
-        rp->graphicsUse = serial;
+        rp->beginRecording(sl.cmd, serial);
         if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
         if(recorder) recorder->record(p->screen);
-        rp->cmd = VK_NULL_HANDLE;
-        rp->pipeline = nullptr;
+        rp->endRecording();
 
         // 패스 끝: 이미지는 PRESENT_SRC 로, sampledAfter 깊이는 셰이더 읽기 레이아웃으로
         vkCmdEndRenderPass(sl.cmd);

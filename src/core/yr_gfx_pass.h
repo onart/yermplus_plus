@@ -47,6 +47,7 @@ namespace yr {
         const void* push = nullptr;
         uint32_t pushSize = 0;
         /// 직접 기록 훅. 있으면 위 칸은 보지 않고(pipeline 이 nullptr 이어도 됨) hook(pass, hookUser) 만 부릅니다(패스의 원시 함수를 직접 씀).
+        /// 그리지 않고 세트만 정하는 요소(예: 공급 처음의 세트 0)도 훅으로 씁니다. 훅이 없는 요소는 늘 그리기 하나입니다.
         void (*hook)(RenderPass& pass, void* user) = nullptr;
         void* hookUser = nullptr;
     };
@@ -124,13 +125,18 @@ namespace yr {
         void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height);
         /// 같은 파이프라인이면 생략합니다. 파이프라인 레이아웃이 바뀌어 앞서 묶은 세트가 풀리면 다음 그리기 전에 다시 묶습니다.
         void bindPipeline(const Pipeline& pipeline);
-        /// 세트 자리 slot 에 묶습니다. 같은 세트·같은 칸 번호면 생략, 지금 파이프라인이 그 자리를 선언하지 않았으면 건너뜁니다.
-        /// dynamicIndices 는 세트에 든 동적 UBO 마다 칸 번호 하나(바인딩 순).
+        /// 세트 자리 slot 에 쓸 세트를 정합니다. 실제로는 다음 그리기 직전에, 그때 파이프라인이 선언한 자리만 묶으므로
+        /// 파이프라인보다 먼저 불러도 되고(예: 공급 처음에 세트 0), 선언하지 않은 자리는 건너뛰되 정한 것은 남습니다.
+        /// 같은 세트·같은 칸 번호가 이미 묶여 있으면 생략합니다. 갱신 가능 UBO 는 그리기 때의 사본을 씁니다.
+        /// dynamicIndices 는 세트에 든 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 개수가 다르거나 칸을 넘으면 알리고 무시.
         void bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices = nullptr, uint32_t dynamicIndexCount = 0);
-        /// push 상수 [offset, offset + size). 지금 파이프라인의 push 크기를 넘으면 알림 후 무시.
+        /// push 상수 [offset, offset + size). 파이프라인을 묶은 뒤에 부르고, 오프셋·크기는 4 의 배수입니다.
+        /// 지금 파이프라인의 push 크기를 넘으면 알림 후 무시. push 크기가 다른 파이프라인으로 바꾸면 값이 남지 않으니 다시 부릅니다.
         void push(const void* data, uint32_t size, uint32_t offset = 0);
-        /// 그리기. mesh 가 nullptr 이면 널 메시(count 개 정점). count 0 은 메시 전체. 같은 메시면 다시 묶지 않습니다.
+        /// 그리기. mesh 가 nullptr 이면 널 메시(count 개 정점). count 0 은 메시 전체(first 부터). 같은 메시면 다시 묶지 않습니다.
+        /// 인스턴스 메시가 있으면 instanceCount 0 은 그 전체입니다. 메시 간격·흐름이 파이프라인과 다르거나 범위를 넘으면 알리고 건너뜁니다.
         /// 파이프라인을 묶기 전이거나 널 메시에 count 0 이면 그리지 않고 YR_DEBUG_ALERT 로 알립니다.
+        /// 파이프라인이 쓰는 세트 자리에 정한 세트가 없거나 레이아웃이 다르면 알리고 건너뜁니다.
         void draw(const Mesh* mesh, uint32_t first = 0, uint32_t count = 0,
                   const Mesh* instances = nullptr, uint32_t firstInstance = 0, uint32_t instanceCount = 1);
         /// 요소 하나를 위 원시 함수들로 풀어 기록합니다(DrawItem 주석의 규칙).
