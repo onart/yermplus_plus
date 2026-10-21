@@ -3420,17 +3420,39 @@ namespace yr {
     // 세트를 다시 묶고, 어떤 자리를 다시 묶으면 다른 레이아웃으로 묶였던 뒤 자리도 다시 묶습니다(사양의 "disturbed"를 넉넉히 따름).
     // 리소스에는 쓴 순간 이 제출의 번호를 찍습니다(세트는 묶은 리소스를 쥐므로 세트와 그 갱신 사본만).
 
+    // 뷰포트·가위는 논리(회전 전) 좌표의 사각형으로 받고, 화면 패스가 프리로테이션 중이면 타깃 이미지 좌표로 돌려 넣습니다.
+    // 이미지는 논리 화면을 시계 방향으로 rotation × 90° 돌린 것이라(W×H 논리, 홀수면 이미지는 H×W), 점 (px, py) 는
+    //   1: (H − py, px)   2: (W − px, H − py)   3: (py, W − px)
+    // 로 갑니다. 클립 공간에 같은 회전을 곱한 그림(rotationQuarters)과 짝이 맞습니다.
+
     void RenderPass::setViewport(float x, float y, float width, float height) {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::setViewport outside recording"); return; }
-        const VkViewport vp{ x, y, width, height, 0.0f, 1.0f };
+        const float w = float(p->options.width), h = float(p->options.height);
+        VkViewport vp{ x, y, width, height, 0.0f, 1.0f };
+        switch(p->rotation) {
+            case 1: vp = { h - (y + height), x, height, width, 0.0f, 1.0f }; break;
+            case 2: vp = { w - (x + width), h - (y + height), width, height, 0.0f, 1.0f }; break;
+            case 3: vp = { y, w - (x + width), height, width, 0.0f, 1.0f }; break;
+            default: break;
+        }
         vkCmdSetViewport(p->cmd, 0, 1, &vp);
     }
 
     void RenderPass::setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
-        const VkRect2D sc{ { x, y }, { width, height } };
+        const int32_t w = int32_t(p->options.width), h = int32_t(p->options.height);
+        VkRect2D sc{ { x, y }, { width, height } };
+        switch(p->rotation) {
+            case 1: sc = { { h - (y + int32_t(height)), x }, { height, width } }; break;
+            case 2: sc = { { w - (x + int32_t(width)), h - (y + int32_t(height)) }, { width, height } }; break;
+            case 3: sc = { { y, w - (x + int32_t(width)) }, { height, width } }; break;
+            default: break;
+        }
+        // Vulkan 은 가위 오프셋이 음수면 안 되므로 잘라 냄(논리 사각형이 화면 밖으로 나간 부분)
+        if(sc.offset.x < 0) { sc.extent.width = uint32_t(std::max<int64_t>(0, int64_t(sc.extent.width) + sc.offset.x)); sc.offset.x = 0; }
+        if(sc.offset.y < 0) { sc.extent.height = uint32_t(std::max<int64_t>(0, int64_t(sc.extent.height) + sc.offset.y)); sc.offset.y = 0; }
         vkCmdSetScissor(p->cmd, 0, 1, &sc);
     }
 

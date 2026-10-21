@@ -122,7 +122,8 @@ namespace yr {
         Texture depthTarget() const;
 
         // ---- 원시 함수(기록 중에만) ----
-        /// 기본은 타깃 전체. 깊이 범위는 0~1 고정입니다.
+        /// 기본은 타깃 전체. 깊이 범위는 0~1 고정입니다. 사각형은 width()·height() 의 논리(회전 전) 좌표이고, 화면 패스가 프리로테이션
+        /// 중이면 백엔드가 이미지 좌표로 돌려 넣습니다(그리는 쪽은 클립 공간 회전만 곱함). 가위의 화면 밖 부분은 잘라 냅니다.
         void setViewport(float x, float y, float width, float height);
         void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height);
         /// 같은 파이프라인이면 생략합니다. 파이프라인 레이아웃이 바뀌어 앞서 묶은 세트가 풀리면 다음 그리기 전에 다시 묶습니다.
