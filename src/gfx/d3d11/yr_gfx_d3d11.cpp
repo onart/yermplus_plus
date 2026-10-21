@@ -1,6 +1,8 @@
 #include "../../core/yr_gfx.h"
+#include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
 #include "../../platform/yr_gui_internal.h"
+#include "../../shaders/yr_shader_blob.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #   define WIN32_LEAN_AND_MEAN
@@ -11,7 +13,9 @@
 #include <d3d11.h>
 #include <dxgi1_5.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <iterator>
 #include <memory>
@@ -26,6 +30,60 @@ namespace yr {
         template<class T> void release(T*& p) {
             if(p) { p->Release(); p = nullptr; }
         }
+
+        // ---- 리소스 객체 공통 -------------------------------------------------------------------
+        //
+        // D3D11 에는 지연 해제가 없습니다(사용자, 2026-10-18). 마지막 참조가 놓이면 그 자리에서 COM 객체를 놓습니다 —
+        // GPU 가 아직 쓰는 중이어도 Release 는 안전하고 실제 해제는 드라이버가 미룹니다. 밖에서 보는 계약("마지막 참조를 놓으면
+        // 해제")은 Vulkan 과 같습니다. 큐 제출 번호·배리어·소유권은 Vulkan 안쪽 장치라 대응물이 없습니다.
+
+        struct D3D11Object : detail::GfxObject {
+            D3D11Object* livePrev = nullptr;   // LiveList
+            D3D11Object* liveNext = nullptr;
+            uint32_t generation = 0;           // 만든 디바이스 세대
+
+            virtual ~D3D11Object() = default;
+            /// COM 객체를 놓고 비웁니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다(핸들은 빈 껍데기가 됨).
+            virtual void releaseGpu() = 0;
+            /// 지금 디바이스의 것인가. 디바이스를 바꿨거나(switchAdapter) free 뒤면 GPU 쪽은 이미 놓였습니다(아래 ctx 뒤에 정의).
+            bool isCurrent() const;
+            /// 마지막 참조가 놓였을 때(핸들의 disposeValue). 살아 있는 목록에서 빼고 지웁니다.
+            void dispose();
+        };
+
+        /// 핸들이 살아 있는 리소스(침입형 양방향 목록). 디바이스를 놓을 때 남은 것의 GPU 쪽을 강제로 놓는 데 씁니다.
+        struct LiveList {
+            D3D11Object* head = nullptr;
+            uint32_t count = 0;
+
+            void link(D3D11Object* o) {
+                o->livePrev = nullptr;
+                o->liveNext = head;
+                if(head) head->livePrev = o;
+                head = o;
+                ++count;
+            }
+            void unlink(D3D11Object* o) {
+                if(o->livePrev) o->livePrev->liveNext = o->liveNext;
+                else head = o->liveNext;
+                if(o->liveNext) o->liveNext->livePrev = o->livePrev;
+                o->livePrev = o->liveNext = nullptr;
+                --count;
+            }
+        };
+
+        /// 단계(정점·픽셀)마다 지금 묶여 있는 상수 버퍼·SRV·샘플러. 같은 범위가 이미 묶여 있으면 다시 부르지 않습니다.
+        /// 레지스터는 파이프라인(셰이더)이 정하므로 세트 자리가 아니라 레지스터로 기억합니다(다른 파이프라인의 다른 세트가 같은
+        /// 레지스터를 덮을 수 있음). 패스를 열 때 SRV 를 비웁니다 — 이번 타깃이 입력에 남아 있으면 런타임이 OM 에 묶으면서 그 SRV 를
+        /// 조용히 null 로 바꿔(실측: 디버그 레이어 메시지 없음) 이 기억이 실제 상태와 어긋나기 때문입니다.
+        /// ClearState 뒤에는 통째로 비웁니다.
+        struct BindCache {
+            static constexpr uint32_t STAGES = 2;   // 0 정점, 1 픽셀
+            ID3D11Buffer* cbs[STAGES][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
+            ID3D11ShaderResourceView* srvs[STAGES][D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
+            ID3D11SamplerState* samplers[STAGES][D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
+            uint32_t srvEnd[STAGES]{};               // 묶인 SRV 칸의 끝(패스를 열 때 비울 범위)
+        };
     }
 
     // ---- 디바이스 (설계 03 U5/U7) ------------------------------------------------------------
@@ -42,12 +100,36 @@ namespace yr {
             ID3D11DeviceContext* context{};
             LUID adapter{};                  // 지금 디바이스의 어댑터
             std::vector<LUID> excluded;      // 스왑체인을 만들 수 없었던 어댑터
-            uint32_t generation = 0;         // 디바이스를 만들 때마다 +1. 옛 디바이스의 스왑체인을 가려냄
+            uint32_t generation = 0;         // 디바이스를 만들 때마다 +1. 옛 디바이스의 스왑체인·리소스를 가려냄
             bool tearing = false;            // DXGI_FEATURE_PRESENT_ALLOW_TEARING. vsync 끔에 씁니다(설계 03 §2.4)
 #ifndef NDEBUG
             ID3D11InfoQueue* infoQueue{};    // 디버그 레이어가 있을 때만
 #endif
+            // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
+            LiveList live;
+            std::vector<D3D11Object*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
+            /// push 상수의 상수 버퍼(b0, 128 바이트). 단계마다 같은 것을 묶고, 바뀌었으면 그리기 직전에 그림자를 통째로 올립니다.
+            ID3D11Buffer* pushBuffer{};
+            uint8_t pushShadow[SHADER_PUSH_CONSTANT_MAX]{};
+            bool pushDirty = true;
+            BindCache bound;
+            uint64_t drawSerial = 0;          // 그리기마다 +1. 한 그리기 안에서 같은 동적 UBO 를 다른 칸으로 묶는 것을 가려냄
+
+            /// 핸들이 아직 살아 있는 리소스의 GPU 쪽을 놓습니다(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등).
+            /// 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓). 디바이스 것인 push 버퍼도 놓습니다.
+            void releaseResources() {
+                if(live.count) {
+                    LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
+                    for(D3D11Object* o = live.head; o; o = o->liveNext) o->releaseGpu();
+                    live = LiveList{};
+                }
+                samplers.clear();
+                release(pushBuffer);
+                pushDirty = true;
+                bound = BindCache{};
+            }
             void releaseDevice() {
+                releaseResources();
 #ifndef NDEBUG
                 release(infoQueue);
 #endif
@@ -60,6 +142,13 @@ namespace yr {
             }
         };
         D3D11Context* ctx{};
+
+        bool D3D11Object::isCurrent() const { return ctx && ctx->device && generation == ctx->generation; }
+
+        void D3D11Object::dispose() {
+            if(isCurrent()) ctx->live.unlink(this);   // 아니면 디바이스와 함께 이미 빠지고 GPU 쪽도 놓임
+            delete this;
+        }
 
         /// 디버그 레이어 메시지를 로그로 옮깁니다. 디버거 없이 실행해도 보이게 하려는 것입니다.
         void drainDebugMessages() {
@@ -148,7 +237,17 @@ namespace yr {
 #ifndef NDEBUG
                 ctx->device->QueryInterface(IID_PPV_ARGS(&ctx->infoQueue));   // 디버그 레이어가 없으면 실패하고 비어 있음
 #endif
-                LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing);
+                // push 상수 버퍼. 못 만들면 push 를 쓰는 파이프라인의 그리기만 건너뜁니다(알림).
+                D3D11_BUFFER_DESC bd{};
+                bd.ByteWidth = SHADER_PUSH_CONSTANT_MAX;
+                bd.Usage = D3D11_USAGE_DYNAMIC;
+                bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+                bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+                hr = ctx->device->CreateBuffer(&bd, nullptr, &ctx->pushBuffer);
+                if(FAILED(hr)) LOGWITH("Failed to create the push constant buffer:", static_cast<long>(hr));
+                ctx->pushDirty = true;
+                LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
+                    "feature level", ctx->device->GetFeatureLevel() == D3D_FEATURE_LEVEL_11_1 ? "11_1" : "11_0");
                 return true;
             }
         }
@@ -197,6 +296,7 @@ namespace yr {
         if(!ctx) return;
         waitDeviceIdle();
         if(ctx->context) ctx->context->ClearState();
+        ctx->releaseResources();   // 아래 보고에 엔진 리소스가 섞이지 않게 먼저
 #ifndef NDEBUG
         // 아직 살아 있는 객체를 보고합니다. 디바이스 자신과 이 컨텍스트가 쥔 것 외에 나오면 누수입니다.
         ID3D11Debug* debug{};
@@ -225,8 +325,1674 @@ namespace yr {
         release(query);
     }
 
-    // ---- GfxGraph 백엔드 훅 (설계 03 U4). D3D11 은 제출 순서가 곧 동기화라 비어 있습니다 ----
-    // data 는 PresentGraph 만 씁니다(PresentData). 다른 GfxGraph 는 nullptr 로 둡니다.
+    // =====================================================================
+    // 리소스 (spec-04d G4a-1: G2b~G2g 를 따라감)
+    // =====================================================================
+    //
+    // 만드는 즉시 내용이 들어갑니다(업로드 묶음은 할 일이 없고 isUploaded 는 늘 true). 갱신 가능한 버퍼는 USAGE_DYNAMIC +
+    // Map(WRITE_DISCARD) 이라, GPU 가 아직 읽는 중에 다시 써도 드라이버가 새 메모리를 줍니다(링 사본은 Vulkan 안쪽 장치라 사본 1개).
+
+    namespace {
+        /// HRESULT → 공용 결과.
+        GfxResult toResult(HRESULT hr) {
+            if(hr == E_OUTOFMEMORY) return GfxResult::OUT_OF_DEVICE_MEMORY;
+            if(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG) return GfxResult::DEVICE_LOST;
+            return GfxResult::BACKEND_ERROR;
+        }
+
+        /// 엔진 포맷 → DXGI 포맷. 열거형 밖이면 DXGI_FORMAT_UNKNOWN.
+        DXGI_FORMAT toDxgiFormat(TextureFormat format) {
+            switch(format) {
+                case TextureFormat::NONE: return DXGI_FORMAT_UNKNOWN;
+                case TextureFormat::RGBA8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
+                case TextureFormat::RGBA8_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+                case TextureFormat::BGRA8_UNORM: return DXGI_FORMAT_B8G8R8A8_UNORM;
+                case TextureFormat::BGRA8_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+                case TextureFormat::R8_UNORM: return DXGI_FORMAT_R8_UNORM;
+                case TextureFormat::RG8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
+                case TextureFormat::RGBA16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+                case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
+                case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
+                case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
+            }
+            YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+            return DXGI_FORMAT_UNKNOWN;
+        }
+
+        /// Mesh·UniformBuffer 공용.
+        /// 메시: 정점(+ 4 바이트 정렬한 인덱스) 한 버퍼. 고정이면 IMMUTABLE, 갱신 가능이면 DYNAMIC.
+        /// 유니폼 버퍼: 정적이면 칸 하나 크기의 CB(고정이면 IMMUTABLE, 갱신 가능이면 DYNAMIC 이고 update 마다 그림자를 통째로 올림).
+        ///   동적이면(11.0) 칸 하나 크기의 단일 CB 이고, 그리기 직전에 고른 칸을 그림자에서 Map(WRITE_DISCARD) 으로 옮깁니다.
+        struct BufferObject : D3D11Object {
+            ID3D11Buffer* buffer{};
+            bool fixed = true;
+            // 메시
+            uint32_t vertexStride = 0, vertexCapacity = 0, vertexCount = 0;
+            uint32_t indexSize = 0, indexCapacity = 0, indexCount = 0;
+            uint32_t indexOffset = 0;   // 인덱스 영역 시작(4 바이트 정렬)
+            // 유니폼 버퍼
+            uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
+            bool dynamic = false;
+            std::vector<uint8_t> shadow;   // 갱신 가능 UBO·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
+            uint32_t loadedIndex = UINT32_MAX;   // 동적 UBO: 단일 CB 에 지금 든 칸. 그 칸을 update 하면 UINT32_MAX(다음 그리기에 다시 올림)
+            uint64_t drawSerial = 0;             // 동적 UBO: 마지막으로 칸을 정한 그리기와 그 칸
+            uint32_t drawIndex = 0;
+
+            ~BufferObject() override { releaseGpu(); }
+            void releaseGpu() override { release(buffer); }
+        };
+    }
+
+    void Graphics::beginUploadBatch() {}   // D3D11 은 만드는 즉시 내용이 들어갑니다
+    void Graphics::endUploadBatch() {}
+
+    // ---- 메시 ----------------------------------------------------------------------------------
+
+    Mesh Graphics::createMesh(const MeshCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+            || (o.indices && o.indexCount == 0)
+            || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->vertexStride = o.vertexStride;
+        b->vertexCapacity = o.vertexCount;
+        b->indexSize = indexed ? o.indexSize : 0;
+        b->indexCapacity = indexed ? o.indexCount : 0;
+        const size_t vertexBytes = size_t(o.vertexStride) * o.vertexCount;
+        b->indexOffset = static_cast<uint32_t>((vertexBytes + 3) / 4 * 4);
+        const size_t size = indexed ? b->indexOffset + size_t(b->indexSize) * b->indexCapacity : vertexBytes;
+        b->vertexCount = o.vertices ? o.vertexCount : 0;
+        b->indexCount = o.indices ? o.indexCount : 0;
+
+        // 처음 내용(고정이면 필수). 정점과 인덱스를 한 덩어리로 모읍니다.
+        std::vector<uint8_t> bytes;
+        if(o.vertices) {
+            bytes.assign(size, 0);
+            std::memcpy(bytes.data(), o.vertices, vertexBytes);
+            if(o.indices) std::memcpy(bytes.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
+        }
+        D3D11_BUFFER_DESC bd{};
+        bd.ByteWidth = static_cast<UINT>(size);
+        bd.Usage = o.fixed ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
+        bd.BindFlags = D3D11_BIND_VERTEX_BUFFER | (indexed ? D3D11_BIND_INDEX_BUFFER : 0);
+        bd.CPUAccessFlags = o.fixed ? 0 : D3D11_CPU_ACCESS_WRITE;
+        const D3D11_SUBRESOURCE_DATA init{ bytes.data(), 0, 0 };
+        const HRESULT hr = ctx->device->CreateBuffer(&bd, bytes.empty() ? nullptr : &init, &b->buffer);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        b->generation = ctx->generation;
+        ctx->live.link(b.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Mesh(b.release());
+    }
+
+    void Mesh::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    bool Mesh::update(const void* vertices, uint32_t vertexCount, const void* indices, uint32_t indexCount) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || vertexCount > b->vertexCapacity || indexCount > b->indexCapacity
+            || (vertexCount && !vertices) || (indexCount && !indices)) return false;
+        // WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로(이전 내용은 GPU 가 다 읽을 때까지 남음) 쓸 것을 다 씁니다.
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+        if(FAILED(hr)) {
+            LOGWITH("Failed to map a mesh:", static_cast<long>(hr));
+            return false;
+        }
+        if(vertexCount) std::memcpy(m.pData, vertices, size_t(b->vertexStride) * vertexCount);
+        if(indexCount) std::memcpy(static_cast<uint8_t*>(m.pData) + b->indexOffset, indices, size_t(b->indexSize) * indexCount);
+        ctx->context->Unmap(b->buffer, 0);
+        b->vertexCount = vertexCount;
+        b->indexCount = indexCount;
+        return true;
+    }
+
+    bool Mesh::isUploaded() const {
+        auto b = static_cast<const BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;   // 만드는 즉시 들어감
+    }
+
+    // ---- 유니폼 버퍼 --------------------------------------------------------------------------
+
+    UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        if(o.size == 0 || o.count == 0 || (!o.dynamic && o.count != 1) || (o.fixed && !o.initialData)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.size > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16) {   // 상수 4096 개(64 KiB)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->elementSize = o.size;
+        // 동적 UBO 칸 정렬은 256(11.1 의 *SetConstantBuffers1 오프셋 단위 = 상수 16 개). 11.0 경로에서는 그림자 배치에만 쓰입니다.
+        b->elementStride = o.dynamic ? (o.size + 255) / 256 * 256 : o.size;
+        b->elementCount = o.count;
+        const UINT byteWidth = (o.size + 15) / 16 * 16;   // 상수 버퍼 크기는 16 의 배수
+
+        // 그림자: 동적이거나 갱신 가능하면. initialData 는 칸 사이 틈 없이 size × count 바이트, 그림자는 칸마다 stride.
+        if(o.dynamic || !o.fixed) {
+            b->shadow.assign(size_t(b->elementStride) * o.count, 0);
+            if(o.initialData) {
+                for(uint32_t i = 0; i < o.count; ++i) {
+                    std::memcpy(b->shadow.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
+                }
+            }
+        }
+        // 버퍼의 처음 내용: 정적이면 그 칸(16 의 배수로 채움). 동적은 그리기 때 옮기므로 없음.
+        std::vector<uint8_t> init;
+        if(!o.dynamic) {
+            init.assign(byteWidth, 0);
+            if(o.initialData) std::memcpy(init.data(), o.initialData, o.size);
+        }
+        D3D11_BUFFER_DESC bd{};
+        bd.ByteWidth = byteWidth;
+        bd.Usage = (o.fixed && !o.dynamic) ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
+        bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        bd.CPUAccessFlags = bd.Usage == D3D11_USAGE_DYNAMIC ? D3D11_CPU_ACCESS_WRITE : 0;
+        const D3D11_SUBRESOURCE_DATA data{ init.data(), 0, 0 };
+        const HRESULT hr = ctx->device->CreateBuffer(&bd, init.empty() ? nullptr : &data, &b->buffer);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        b->generation = ctx->generation;
+        ctx->live.link(b.get());
+        detail::setGfxResult(GfxResult::OK);
+        return UniformBuffer(b.release());
+    }
+
+    void UniformBuffer::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    bool UniformBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        std::memcpy(b->shadow.data() + size_t(b->elementStride) * index + offset, data, size);
+        if(b->dynamic) {   // 그리기 때 고른 칸을 옮기므로, 지금 든 칸을 바꿨으면 다음 그리기에 다시 올림
+            if(b->loadedIndex == index) b->loadedIndex = UINT32_MAX;
+            return true;
+        }
+        // 정적: WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로 그림자를 통째로 올립니다(이전 내용은 GPU 가 다 읽을 때까지 남음).
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+        if(FAILED(hr)) {
+            LOGWITH("Failed to map a uniform buffer:", static_cast<long>(hr));
+            return false;
+        }
+        std::memcpy(m.pData, b->shadow.data(), b->elementSize);
+        ctx->context->Unmap(b->buffer, 0);
+        return true;
+    }
+
+    bool UniformBuffer::isUploaded() const {
+        auto b = static_cast<const BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;
+    }
+
+    // =====================================================================
+    // 텍스처·샘플러 (spec-04d G4a-1, G2d 를 따라감)
+    // =====================================================================
+
+    namespace {
+        struct SamplerObject : D3D11Object {
+            ID3D11SamplerState* state{};
+            SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
+
+            ~SamplerObject() override { releaseGpu(); }
+            void releaseGpu() override { release(state); }
+        };
+
+        /// 텍스처. 렌더 타깃이면 sampledAfter 일 때만 SRV 가 있고, 첨부용 뷰(RTV·DSV)는 패스가 듭니다.
+        struct TextureObject : D3D11Object {
+            ID3D11Texture2D* texture{};
+            ID3D11ShaderResourceView* srv{};
+            uint32_t width = 0, height = 0;
+            Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
+
+            ~TextureObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                release(srv);
+                release(texture);
+            }
+        };
+    }
+
+    // ---- 샘플러 --------------------------------------------------------------------------------
+
+    Sampler Graphics::createSampler(const SamplerCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        if(o.maxAnisotropy == 0 || !(o.minLod <= o.maxLod)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 같은 옵션이면 있는 것을 돌려줍니다. D3D11 런타임도 같은 기술자면 같은 객체를 주지만, 엔진의 합치기를 그대로 둡니다
+        // (백엔드마다 다르게 하지 않음). 만드는 쪽이 카운터를 올려서 넘깁니다.
+        for(D3D11Object* v : ctx->samplers) {
+            auto s = static_cast<SamplerObject*>(v);
+            if(s->options == o) {
+                ++s->refs;
+                detail::setGfxResult(GfxResult::OK);
+                return Sampler(s);
+            }
+        }
+
+        // 열거형 → D3D11 값 표. 칸 수는 열거형의 마지막 값으로 맞춥니다.
+        constexpr D3D11_FILTER_TYPE FILTERS[] = { D3D11_FILTER_TYPE_POINT, D3D11_FILTER_TYPE_LINEAR };
+        constexpr D3D11_TEXTURE_ADDRESS_MODE ADDRESS_MODES[] = { D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_MIRROR, D3D11_TEXTURE_ADDRESS_CLAMP };
+        constexpr D3D11_COMPARISON_FUNC COMPARE_OPS[] = {
+            D3D11_COMPARISON_NEVER, D3D11_COMPARISON_LESS, D3D11_COMPARISON_EQUAL, D3D11_COMPARISON_LESS_EQUAL,
+            D3D11_COMPARISON_GREATER, D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER_EQUAL, D3D11_COMPARISON_ALWAYS };
+        static_assert(std::size(FILTERS) == static_cast<size_t>(Filter::LINEAR) + 1, "Filter");
+        static_assert(std::size(ADDRESS_MODES) == static_cast<size_t>(AddressMode::CLAMP_TO_EDGE) + 1, "AddressMode");
+        static_assert(std::size(COMPARE_OPS) == static_cast<size_t>(CompareOp::ALWAYS) + 1, "CompareOp");
+        if(static_cast<size_t>(o.magFilter) >= std::size(FILTERS) || static_cast<size_t>(o.minFilter) >= std::size(FILTERS)
+            || static_cast<size_t>(o.mipFilter) >= std::size(FILTERS)
+            || static_cast<size_t>(o.addressU) >= std::size(ADDRESS_MODES) || static_cast<size_t>(o.addressV) >= std::size(ADDRESS_MODES)
+            || static_cast<size_t>(o.addressW) >= std::size(ADDRESS_MODES)
+            || (o.compare && static_cast<size_t>(o.compareOp) >= std::size(COMPARE_OPS))) {
+            YR_DEBUG_ALERT("enum value out of range in SamplerCreationOptions");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        // 이방성은 축소·확대·밉 거르기를 모두 이방성으로 바꿉니다(D3D11 의 필터 조합). 상한 16 으로 줄입니다.
+        D3D11_SAMPLER_DESC sd{};
+        const D3D11_FILTER_REDUCTION_TYPE reduction = o.compare ? D3D11_FILTER_REDUCTION_TYPE_COMPARISON : D3D11_FILTER_REDUCTION_TYPE_STANDARD;
+        if(o.maxAnisotropy > 1) {
+            sd.Filter = static_cast<D3D11_FILTER>(D3D11_ENCODE_ANISOTROPIC_FILTER(reduction));
+            sd.MaxAnisotropy = std::min<UINT>(o.maxAnisotropy, D3D11_REQ_MAXANISOTROPY);
+        }
+        else {
+            sd.Filter = static_cast<D3D11_FILTER>(D3D11_ENCODE_BASIC_FILTER(FILTERS[static_cast<size_t>(o.minFilter)],
+                FILTERS[static_cast<size_t>(o.magFilter)], FILTERS[static_cast<size_t>(o.mipFilter)], reduction));
+            sd.MaxAnisotropy = 1;
+        }
+        sd.AddressU = ADDRESS_MODES[static_cast<size_t>(o.addressU)];
+        sd.AddressV = ADDRESS_MODES[static_cast<size_t>(o.addressV)];
+        sd.AddressW = ADDRESS_MODES[static_cast<size_t>(o.addressW)];
+        sd.ComparisonFunc = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : D3D11_COMPARISON_NEVER;
+        sd.MinLOD = o.minLod;
+        sd.MaxLOD = o.maxLod;   // 경계 색 자르기는 두지 않으므로 BorderColor 는 쓰이지 않음
+
+        auto s = std::make_unique<SamplerObject>();
+        s->options = o;
+        const HRESULT hr = ctx->device->CreateSamplerState(&sd, &s->state);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        ctx->samplers.push_back(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Sampler(s.release());
+    }
+
+    void Sampler::disposeValue() {
+        auto s = static_cast<D3D11Object*>(get());
+        if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
+            auto& v = ctx->samplers;
+            v.erase(std::find(v.begin(), v.end(), s));
+        }
+        s->dispose();
+    }
+
+    // ---- 텍스처 --------------------------------------------------------------------------------
+
+    Texture Graphics::createTexture(const TextureCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        const DXGI_FORMAT format = toDxgiFormat(o.format);
+        const uint32_t texel = formatBytes(o.format);
+        const bool cube = o.type == TextureType::CUBE;
+        if(o.type != TextureType::TEXTURE_2D && !cube) {
+            YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        uint32_t maxMips = 1;
+        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || !o.data
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 깊이 텍스처는 렌더 타깃에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        if(isDepthFormat(o.format)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
+            return {};
+        }
+        const uint32_t maxDim = cube ? D3D11_REQ_TEXTURECUBE_DIMENSION : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        if(o.width > maxDim || o.height > maxDim) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
+            return {};
+        }
+        UINT support = 0;
+        const UINT need = (cube ? D3D11_FORMAT_SUPPORT_TEXTURECUBE : D3D11_FORMAT_SUPPORT_TEXTURE2D) | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+        if(FAILED(ctx->device->CheckFormatSupport(format, &support)) || (support & need) != need) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+
+        auto t = std::make_unique<TextureObject>();
+        t->width = o.width;
+        t->height = o.height;
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
+
+        // 서브리소스 순서(면마다 밉 0, 1, …)가 원본 데이터 순서와 같습니다(D3D11CalcSubresource = 밉 + 면 × 밉 수).
+        const uint32_t layers = cube ? 6 : 1;
+        std::vector<D3D11_SUBRESOURCE_DATA> init;
+        init.reserve(size_t(layers) * o.mipLevels);
+        const uint8_t* src = static_cast<const uint8_t*>(o.data);
+        for(uint32_t layer = 0; layer < layers; ++layer) {
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                init.push_back({ src, w * texel, w * h * texel });
+                src += size_t(w) * h * texel;
+            }
+        }
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = o.width;
+        td.Height = o.height;
+        td.MipLevels = o.mipLevels;
+        td.ArraySize = layers;
+        td.Format = format;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
+        HRESULT hr = ctx->device->CreateTexture2D(&td, init.data(), &t->texture);
+        if(SUCCEEDED(hr)) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+            vd.Format = format;
+            if(cube) {
+                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+                vd.TextureCube.MipLevels = o.mipLevels;
+            }
+            else {
+                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                vd.Texture2D.MipLevels = o.mipLevels;
+            }
+            hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+        }
+        if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        t->generation = ctx->generation;
+        ctx->live.link(t.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Texture(t.release());
+    }
+
+    void Texture::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    uint32_t Texture::width() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t) { YR_DEBUG_ALERT("empty Texture handle"); return 0; }
+        return t->width;
+    }
+
+    uint32_t Texture::height() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t) { YR_DEBUG_ALERT("empty Texture handle"); return 0; }
+        return t->height;
+    }
+
+    bool Texture::isUploaded() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;
+    }
+
+    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
+        if(!ctx || !ctx->device) return false;
+        DXGI_FORMAT f = toDxgiFormat(format);
+        if(f == DXGI_FORMAT_UNKNOWN) return false;
+        UINT need = 0;
+        switch(usage) {
+            case FormatUsage::SAMPLED:
+                need = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+                // 깊이는 TYPELESS 로 만들고 색 포맷 뷰로 읽으므로 그 뷰 포맷을 봅니다(createRenderPass 와 같은 짝)
+                if(format == TextureFormat::D24_UNORM_S8_UINT) f = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+                else if(format == TextureFormat::D32_FLOAT) f = DXGI_FORMAT_R32_FLOAT;
+                break;
+            case FormatUsage::COLOR_TARGET: need = D3D11_FORMAT_SUPPORT_RENDER_TARGET; break;
+            case FormatUsage::DEPTH_TARGET: need = D3D11_FORMAT_SUPPORT_DEPTH_STENCIL; break;
+        }
+        if(need == 0) {
+            YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
+            return false;
+        }
+        UINT support = 0;
+        return SUCCEEDED(ctx->device->CheckFormatSupport(f, &support)) && (support & need) == need;
+    }
+
+    // =====================================================================
+    // 셰이더 모듈 (spec-04d G4a-1, G2e 를 따라감)
+    // =====================================================================
+
+    namespace {
+        /// 셰이더 한 단계. 컨테이너의 DXBC 로 만든 셰이더 객체와, 쓸 것(레이아웃·D3D11 레지스터, push 크기, 정점 입력)을 복사해 듭니다.
+        struct ShaderModuleObject : D3D11Object {
+            ID3D11DeviceChild* shader{};   // ID3D11VertexShader·ID3D11PixelShader·ID3D11ComputeShader
+            ShaderStage stage = ShaderStage::VERTEX;
+            uint32_t pushSize = 0;
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};
+            std::vector<ShaderVertexInput> vertexInputs;
+            std::vector<uint8_t> bytecode;   // 정점 셰이더만: 파이프라인에서 입력 레이아웃을 만들 때 씀
+
+            ~ShaderModuleObject() override { releaseGpu(); }
+            void releaseGpu() override { release(shader); }
+        };
+    }
+
+    ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        ShaderBlob blob;
+        const ShaderBlob::Result br = o.data ? ShaderBlob::open(o.data, o.size, &blob) : ShaderBlob::Result::TRUNCATED;
+        if(br != ShaderBlob::Result::OK) {
+            // 백엔드 고유 값 자리에 어느 검사에서 걸렸는지(ShaderBlob::Result)를 둡니다. ORDER_MISMATCH·BAD_VERSION 은 다시 구울 것.
+            detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(br));
+            return {};
+        }
+        // 지오메트리·테셀레이션: 장치에는 있지만 셰이더 도구가 그 단계의 D3D 블롭을 만들지 못합니다(SPIRV-Cross HLSL).
+        const ShaderStage stage = blob.stage();
+        if(stage != ShaderStage::VERTEX && stage != ShaderStage::FRAGMENT && stage != ShaderStage::COMPUTE) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
+            return {};
+        }
+        size_t codeSize = 0;
+        const void* code = blob.code(ShaderTarget::DXBC, &codeSize);
+        if(!code) {
+            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            return {};
+        }
+        // 레지스터는 굽는 도구가 단계 한도 안에서 매겼습니다. 그리기 때 그대로 배열 칸으로 쓰므로 범위를 한 번 봅니다.
+        auto m = std::make_unique<ShaderModuleObject>();
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            m->sets[s] = *blob.setLayout(s);
+            const ShaderSetLayout& l = m->sets[s];
+            const struct { ShaderResourceType type; uint32_t limit; } classes[] = {
+                { ShaderResourceType::STATIC_UBO, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT },
+                { ShaderResourceType::DYNAMIC_UBO, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT },
+                { ShaderResourceType::SAMPLED_TEXTURE, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT },
+                { ShaderResourceType::SAMPLER, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT },
+            };
+            for(const auto& c : classes) {
+                const uint32_t t = static_cast<uint32_t>(c.type);
+                if(l.count[t] && (l.d3d11Register[t] == SHADER_NO_REGISTER || uint32_t(l.d3d11Register[t]) + l.count[t] > c.limit)) {
+                    detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(ShaderBlob::Result::CORRUPT));
+                    return {};
+                }
+            }
+        }
+
+        HRESULT hr = E_FAIL;
+        if(stage == ShaderStage::VERTEX) {
+            ID3D11VertexShader* vs{};
+            hr = ctx->device->CreateVertexShader(code, codeSize, nullptr, &vs);
+            m->shader = vs;
+            const uint8_t* bytes = static_cast<const uint8_t*>(code);
+            m->bytecode.assign(bytes, bytes + codeSize);
+        }
+        else if(stage == ShaderStage::FRAGMENT) {
+            ID3D11PixelShader* ps{};
+            hr = ctx->device->CreatePixelShader(code, codeSize, nullptr, &ps);
+            m->shader = ps;
+        }
+        else if(stage == ShaderStage::COMPUTE) {
+            ID3D11ComputeShader* cs{};
+            hr = ctx->device->CreateComputeShader(code, codeSize, nullptr, &cs);
+            m->shader = cs;
+        }
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        m->stage = stage;
+        m->pushSize = blob.pushConstantSize();
+        uint32_t inputCount = 0;
+        const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
+        m->vertexInputs.assign(inputs, inputs + inputCount);
+
+        m->generation = ctx->generation;
+        ctx->live.link(m.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ShaderModule(m.release());
+    }
+
+    // 파이프라인은 셰이더 객체를 AddRef 해 쥐므로 모듈 핸들은 곧바로 놓아도 됩니다.
+    void ShaderModule::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    ShaderStage ShaderModule::stage() const {
+        auto m = static_cast<const ShaderModuleObject*>(get());
+        if(!m) {
+            YR_DEBUG_ALERT("empty ShaderModule handle");
+            return ShaderStage::VERTEX;
+        }
+        return m->stage;
+    }
+
+    // =====================================================================
+    // 그래픽스 파이프라인 (spec-04d G4a-1, G2f 를 따라감)
+    // =====================================================================
+    //
+    // D3D11 에는 PSO 가 없으니 상태 객체 묶음입니다(입력 레이아웃·래스터라이저·깊이 스텐실·블렌드·토폴로지·단계별 셰이더 객체).
+    // 공용 결정은 "파이프라인은 셰이더 모듈 핸들을 쥐지 않음"이고, 그릴 때 필요한 셰이더 COM 객체는 AddRef 해 쥡니다(핸들 수명과 별개).
+    // 타깃 배치는 D3D11 이 생성 때 요구하지 않지만 Vulkan 과 같은 검사를 하고 들고 있다가, 패스와 다르면 그릴 때 알립니다.
+
+    namespace {
+        struct PipelineObject : D3D11Object {
+            ID3D11VertexShader* vs{};
+            ID3D11PixelShader* ps{};                 // 없으면 깊이만 그리기
+            ID3D11InputLayout* inputLayout{};        // 정점·인스턴스 흐름이 없으면 없음
+            ID3D11RasterizerState* raster{};
+            ID3D11DepthStencilState* depthStencil{};
+            ID3D11BlendState* blend{};
+            D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+            UINT stencilRef = 0;
+            float blendFactor[4]{};
+            bool cullAll = false;                    // Culling::ALL: D3D 에 없어 이 파이프라인의 그리기를 건너뜀
+            TargetLayout targets;                    // 패스와 맞는지 볼 때 씀
+            uint32_t vertexStride = 0, instanceStride = 0;   // 흐름이 없으면 0(그리기 때 메시와 대조)
+            uint32_t pushSize = 0;                   // 단계 중 큰 쪽
+            bool declared[SHADER_SET_COUNT]{};       // 어느 단계든 선언한 세트(빈 레이아웃이 아닌 것)
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};   // 단계를 합친 레이아웃(세트와 대조)
+            /// [단계 0 정점·1 픽셀][세트][타입] 그 단계 셰이더의 레지스터 시작. 그 단계가 선언하지 않았으면 SHADER_NO_REGISTER.
+            uint8_t registers[BindCache::STAGES][SHADER_SET_COUNT][SHADER_RESOURCE_TYPE_COUNT]{};
+
+            ~PipelineObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                release(blend);
+                release(depthStencil);
+                release(raster);
+                release(inputLayout);
+                release(ps);
+                release(vs);
+            }
+        };
+    }
+
+    Pipeline Graphics::createPipeline(const PipelineCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 셰이더: 정점 필수, 프래그먼트는 생략 가능(깊이만 그리기) ----
+        const auto vsm = o.vertexShader ? static_cast<const ShaderModuleObject*>(o.vertexShader->get()) : nullptr;
+        const auto fsm = o.fragmentShader ? static_cast<const ShaderModuleObject*>(o.fragmentShader->get()) : nullptr;
+        if(!vsm || !vsm->isCurrent() || vsm->stage != ShaderStage::VERTEX
+            || (o.fragmentShader && (!fsm || !fsm->isCurrent() || fsm->stage != ShaderStage::FRAGMENT))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이, 깊이는 깊이 포맷. 서브패스·MSAA 는 아직 ----
+        const TargetLayout& tl = o.targets;
+        if(tl.subpass != 0) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SUBPASS);
+            return {};
+        }
+        if(tl.samples != 1) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
+            return {};
+        }
+        uint32_t colorCount = 0;
+        bool gap = false;
+        for(TextureFormat f : tl.color) {
+            if(f == TextureFormat::NONE) {
+                gap = true;
+                continue;
+            }
+            if(gap || isDepthFormat(f) || toDxgiFormat(f) == DXGI_FORMAT_UNKNOWN) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(f, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            ++colorCount;
+        }
+        if(tl.depthStencil != TextureFormat::NONE) {
+            if(!isDepthFormat(tl.depthStencil)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+                return {};
+            }
+        }
+
+        // ---- 정점 입력: 흐름 0 = 정점(입력 슬롯 0), 흐름 1 = 인스턴스(입력 슬롯 1). 시맨틱은 TEXCOORD<location> ----
+        // [VertexType][성분 수 - 1][정규화]. 8·16비트 3성분과 정규화 32비트 정수는 없음(UNKNOWN).
+        constexpr DXGI_FORMAT VERTEX_FORMATS[7][4][2] = {
+            { { DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT }, { DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32_FLOAT },
+              { DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT }, { DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT } },   // F32
+            { { DXGI_FORMAT_R8_SINT, DXGI_FORMAT_R8_SNORM }, { DXGI_FORMAT_R8G8_SINT, DXGI_FORMAT_R8G8_SNORM },
+              { DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R8G8B8A8_SINT, DXGI_FORMAT_R8G8B8A8_SNORM } },   // I8
+            { { DXGI_FORMAT_R16_SINT, DXGI_FORMAT_R16_SNORM }, { DXGI_FORMAT_R16G16_SINT, DXGI_FORMAT_R16G16_SNORM },
+              { DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R16G16B16A16_SINT, DXGI_FORMAT_R16G16B16A16_SNORM } },   // I16
+            { { DXGI_FORMAT_R32_SINT, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R32G32_SINT, DXGI_FORMAT_UNKNOWN },
+              { DXGI_FORMAT_R32G32B32_SINT, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R32G32B32A32_SINT, DXGI_FORMAT_UNKNOWN } },   // I32
+            { { DXGI_FORMAT_R8_UINT, DXGI_FORMAT_R8_UNORM }, { DXGI_FORMAT_R8G8_UINT, DXGI_FORMAT_R8G8_UNORM },
+              { DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R8G8B8A8_UINT, DXGI_FORMAT_R8G8B8A8_UNORM } },   // U8
+            { { DXGI_FORMAT_R16_UINT, DXGI_FORMAT_R16_UNORM }, { DXGI_FORMAT_R16G16_UINT, DXGI_FORMAT_R16G16_UNORM },
+              { DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R16G16B16A16_UINT, DXGI_FORMAT_R16G16B16A16_UNORM } },   // U16
+            { { DXGI_FORMAT_R32_UINT, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_UNKNOWN },
+              { DXGI_FORMAT_R32G32B32_UINT, DXGI_FORMAT_UNKNOWN }, { DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_UNKNOWN } },   // U32
+        };
+        constexpr uint32_t COMPONENT_BYTES[7] = { 4, 1, 2, 4, 1, 2, 4 };
+        static_assert(std::size(VERTEX_FORMATS) == static_cast<size_t>(VertexType::U32) + 1, "VertexType");
+
+        constexpr uint32_t MAX_ATTRS = D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT;
+        const VertexAttribute* byLocation[MAX_ATTRS]{};   // 셰이더 입력 대조용
+        D3D11_INPUT_ELEMENT_DESC elements[MAX_ATTRS]{};
+        uint32_t elementCount = 0;
+        for(uint32_t stream = 0; stream < 2; ++stream) {
+            const VertexAttribute* list = stream == 0 ? o.vertexAttributes : o.instanceAttributes;
+            const uint32_t count = stream == 0 ? o.vertexAttributeCount : o.instanceAttributeCount;
+            const uint32_t stride = stream == 0 ? o.vertexStride : o.instanceStride;
+            if(count == 0) continue;
+            if(!list || stride == 0) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(stride > D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES || elementCount + count > MAX_ATTRS) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
+                return {};
+            }
+            for(uint32_t i = 0; i < count; ++i) {
+                const VertexAttribute& a = list[i];
+                const uint32_t type = static_cast<uint32_t>(a.type);
+                if(type >= std::size(VERTEX_FORMATS) || a.components < 1 || a.components > 4 || a.location >= MAX_ATTRS
+                    || byLocation[a.location] || a.offset + a.components * COMPONENT_BYTES[type] > stride) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                const DXGI_FORMAT vf = VERTEX_FORMATS[type][a.components - 1][a.normalized ? 1 : 0];
+                UINT support = 0;
+                if(vf == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFormatSupport(vf, &support)) || !(support & D3D11_FORMAT_SUPPORT_IA_VERTEX_BUFFER)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_FORMAT);
+                    return {};
+                }
+                byLocation[a.location] = &a;
+                D3D11_INPUT_ELEMENT_DESC& e = elements[elementCount++];
+                e.SemanticName = "TEXCOORD";
+                e.SemanticIndex = a.location;
+                e.Format = vf;
+                e.InputSlot = stream;
+                e.AlignedByteOffset = a.offset;
+                e.InputSlotClass = stream == 0 ? D3D11_INPUT_PER_VERTEX_DATA : D3D11_INPUT_PER_INSTANCE_DATA;
+                e.InstanceDataStepRate = stream == 0 ? 0 : 1;
+            }
+        }
+        // 셰이더가 읽는 입력마다 같은 location 의 속성이 있어야 하고 성분 수·기본 타입이 맞아야 합니다. 남는 속성은 둡니다.
+        for(const ShaderVertexInput& in : vsm->vertexInputs) {
+            const VertexAttribute* a = in.location < MAX_ATTRS ? byLocation[in.location] : nullptr;
+            if(!a) {
+                LOGWITH("Pipeline vertex input mismatch: no attribute for shader input location", uint32_t(in.location));
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_MISSING);
+                return {};
+            }
+            if(a->components != in.components) {
+                LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location), ": attribute has", a->components,
+                    "components, shader reads", uint32_t(in.components));
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_COMPONENTS);
+                return {};
+            }
+            const bool signedInt = a->type == VertexType::I8 || a->type == VertexType::I16 || a->type == VertexType::I32;
+            const bool unsignedInt = a->type == VertexType::U8 || a->type == VertexType::U16 || a->type == VertexType::U32;
+            bool ok = false;
+            if(in.baseType == static_cast<uint8_t>(ShaderBaseType::FLOAT)) ok = a->type == VertexType::F32 || a->normalized;
+            else if(in.baseType == static_cast<uint8_t>(ShaderBaseType::INT)) ok = signedInt && !a->normalized;
+            else if(in.baseType == static_cast<uint8_t>(ShaderBaseType::UINT)) ok = unsignedInt && !a->normalized;
+            if(!ok) {
+                LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location),
+                    ": attribute type/normalization does not match shader base type", uint32_t(in.baseType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_TYPE);
+                return {};
+            }
+        }
+
+        // ---- 고정 상태: 열거형 → D3D11 값 표(칸 수는 열거형의 마지막 값으로 맞춤) ----
+        constexpr D3D11_PRIMITIVE_TOPOLOGY TOPOLOGIES[] = { D3D11_PRIMITIVE_TOPOLOGY_POINTLIST, D3D11_PRIMITIVE_TOPOLOGY_LINELIST,
+            D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP };
+        constexpr D3D11_CULL_MODE CULL_MODES[] = { D3D11_CULL_NONE, D3D11_CULL_BACK, D3D11_CULL_FRONT, D3D11_CULL_NONE };   // ALL 은 그리기를 건너뜀
+        constexpr D3D11_COMPARISON_FUNC COMPARE_OPS[] = { D3D11_COMPARISON_NEVER, D3D11_COMPARISON_LESS, D3D11_COMPARISON_EQUAL,
+            D3D11_COMPARISON_LESS_EQUAL, D3D11_COMPARISON_GREATER, D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER_EQUAL, D3D11_COMPARISON_ALWAYS };
+        constexpr D3D11_STENCIL_OP STENCIL_OPS[] = { D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_ZERO, D3D11_STENCIL_OP_REPLACE, D3D11_STENCIL_OP_INCR_SAT,
+            D3D11_STENCIL_OP_DECR_SAT, D3D11_STENCIL_OP_INVERT, D3D11_STENCIL_OP_INCR, D3D11_STENCIL_OP_DECR };
+        constexpr D3D11_BLEND_OP BLEND_OPS[] = { D3D11_BLEND_OP_ADD, D3D11_BLEND_OP_SUBTRACT, D3D11_BLEND_OP_REV_SUBTRACT, D3D11_BLEND_OP_MIN, D3D11_BLEND_OP_MAX };
+        // 색 인자. CONSTANT_ALPHA 계열은 D3D11 에 없어(상수는 색 그대로만) 아래에서 UNSUPPORTED 로 거르고, 표의 칸은 자리만 채웁니다.
+        constexpr D3D11_BLEND COLOR_FACTORS[] = { D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_SRC_COLOR,
+            D3D11_BLEND_INV_SRC_COLOR, D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_SRC_ALPHA,
+            D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_BLEND_FACTOR,
+            D3D11_BLEND_INV_BLEND_FACTOR, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR,
+            D3D11_BLEND_SRC_ALPHA_SAT, D3D11_BLEND_SRC1_COLOR, D3D11_BLEND_INV_SRC1_COLOR, D3D11_BLEND_SRC1_ALPHA,
+            D3D11_BLEND_INV_SRC1_ALPHA };
+        // 알파 인자. D3D11 은 알파 자리에 _COLOR 인자를 받지 않으므로 같은 값이 되는 _ALPHA 로 바꿉니다(알파 성분에서 색 = 알파).
+        constexpr D3D11_BLEND ALPHA_FACTORS[] = { D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_SRC_ALPHA,
+            D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_SRC_ALPHA,
+            D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_BLEND_FACTOR,
+            D3D11_BLEND_INV_BLEND_FACTOR, D3D11_BLEND_BLEND_FACTOR, D3D11_BLEND_INV_BLEND_FACTOR,
+            D3D11_BLEND_SRC_ALPHA_SAT, D3D11_BLEND_SRC1_ALPHA, D3D11_BLEND_INV_SRC1_ALPHA, D3D11_BLEND_SRC1_ALPHA,
+            D3D11_BLEND_INV_SRC1_ALPHA };
+        static_assert(std::size(TOPOLOGIES) == static_cast<size_t>(Topology::TRIANGLE_STRIP) + 1, "Topology");
+        static_assert(std::size(CULL_MODES) == static_cast<size_t>(Culling::ALL) + 1, "Culling");
+        static_assert(std::size(COMPARE_OPS) == static_cast<size_t>(CompareOp::ALWAYS) + 1, "CompareOp");
+        static_assert(std::size(STENCIL_OPS) == static_cast<size_t>(StencilOp::MINUS1_WRAP) + 1, "StencilOp");
+        static_assert(std::size(BLEND_OPS) == static_cast<size_t>(BlendOperator::MAXIMUM) + 1, "BlendOperator");
+        static_assert(std::size(COLOR_FACTORS) == static_cast<size_t>(BlendFactor::ONE_MINUS_SRC1_ALPHA) + 1, "BlendFactor");
+        static_assert(std::size(ALPHA_FACTORS) == static_cast<size_t>(BlendFactor::ONE_MINUS_SRC1_ALPHA) + 1, "BlendFactor");
+
+        const DepthStencilTesting& ds = o.depthStencil;
+        bool enumsValid = static_cast<size_t>(o.topology) < std::size(TOPOLOGIES) && static_cast<size_t>(o.cullMode) < std::size(CULL_MODES)
+            && static_cast<size_t>(ds.comparison) < std::size(COMPARE_OPS)
+            && (o.frontFace == FrontFace::CLOCKWISE || o.frontFace == FrontFace::COUNTER_CLOCKWISE);
+        for(const DepthStencilTesting::StencilWorks* w : { &ds.stencilFront, &ds.stencilBack }) {
+            enumsValid = enumsValid && static_cast<size_t>(w->onFail) < std::size(STENCIL_OPS) && static_cast<size_t>(w->onDepthFail) < std::size(STENCIL_OPS)
+                && static_cast<size_t>(w->onPass) < std::size(STENCIL_OPS) && static_cast<size_t>(w->compare) < std::size(COMPARE_OPS);
+        }
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            const AlphaBlend& b = o.alphaBlend[i];
+            enumsValid = enumsValid && static_cast<size_t>(b.colorOp) < std::size(BLEND_OPS) && static_cast<size_t>(b.alphaOp) < std::size(BLEND_OPS)
+                && static_cast<size_t>(b.srcColorFactor) < std::size(COLOR_FACTORS) && static_cast<size_t>(b.dstColorFactor) < std::size(COLOR_FACTORS)
+                && static_cast<size_t>(b.srcAlphaFactor) < std::size(ALPHA_FACTORS) && static_cast<size_t>(b.dstAlphaFactor) < std::size(ALPHA_FACTORS);
+        }
+        if(!enumsValid) {
+            YR_DEBUG_ALERT("enum value out of range in PipelineCreationOptions");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
+        if(o.topology == Topology::POINT_LIST) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
+            return {};
+        }
+        // D3D11 은 스텐실 기준값·마스크가 앞·뒷면 하나씩입니다.
+        if(ds.stencilTest && (ds.stencilFront.reference != ds.stencilBack.reference || ds.stencilFront.writeMask != ds.stencilBack.writeMask
+            || ds.stencilFront.compareMask != ds.stencilBack.compareMask)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STENCIL_FACES_DIFFER);
+            return {};
+        }
+
+        // 블렌드: 덮어쓰기면 끔. 색 타깃마다 다르면 독립 블렌드(11.0 에 늘 있음), SRC1 인자(이중 소스)는 색 타깃 0 하나일 때만 됩니다.
+        D3D11_BLEND_DESC bd{};
+        bool dualSource = false;
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            const AlphaBlend& b = o.alphaBlend[i];
+            for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
+                dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
+                    || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
+            }
+            for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor }) {
+                if(f == BlendFactor::CONSTANT_ALPHA || f == BlendFactor::ONE_MINUS_CONSTANT_ALPHA) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CONSTANT_ALPHA_COLOR_FACTOR);
+                    return {};
+                }
+            }
+            bd.IndependentBlendEnable |= i > 0 && b != o.alphaBlend[0];
+            D3D11_RENDER_TARGET_BLEND_DESC& rt = bd.RenderTarget[i];
+            rt.BlendEnable = b != AlphaBlend::overwrite() ? TRUE : FALSE;
+            rt.SrcBlend = COLOR_FACTORS[static_cast<size_t>(b.srcColorFactor)];
+            rt.DestBlend = COLOR_FACTORS[static_cast<size_t>(b.dstColorFactor)];
+            rt.BlendOp = BLEND_OPS[static_cast<size_t>(b.colorOp)];
+            rt.SrcBlendAlpha = ALPHA_FACTORS[static_cast<size_t>(b.srcAlphaFactor)];
+            rt.DestBlendAlpha = ALPHA_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
+            rt.BlendOpAlpha = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
+            rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        }
+        if(dualSource && colorCount > 1) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);
+            return {};
+        }
+
+        // ---- 레이아웃: 단계마다 같은 세트를 같게 선언했는가, push 크기는 단계 중 큰 쪽. 레지스터는 단계마다 셰이더의 것 ----
+        // 레지스터 한도는 굽는 도구가 단계마다 이미 지켰습니다(D3D11 단계당 b 14·t 128·s 16).
+        auto p = std::make_unique<PipelineObject>();
+        for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+            const ShaderModuleObject* m = st == 0 ? vsm : fsm;
+            for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                std::fill(std::begin(p->registers[st][s]), std::end(p->registers[st][s]), SHADER_NO_REGISTER);
+                if(!m) continue;
+                const ShaderSetLayout& l = m->sets[s];
+                bool any = false;
+                for(uint16_t c : l.count) any |= c != 0;
+                if(!any) continue;
+                if(!p->declared[s]) {
+                    p->sets[s] = l;
+                    p->declared[s] = true;
+                }
+                else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage) {
+                    LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
+                    return {};
+                }
+                std::copy(std::begin(l.d3d11Register), std::end(l.d3d11Register), p->registers[st][s]);
+            }
+            if(m) p->pushSize = std::max(p->pushSize, m->pushSize);
+        }
+        if(p->pushSize > SHADER_PUSH_CONSTANT_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+
+        // ---- 생성 ----
+        // 감김은 그대로 넣습니다(yr_gfx_resource.h 머리 주석). 가위는 늘 켭니다 — 꺼져 있으면 D3D11 이 가위를 무시하므로,
+        // 패스를 열 때 가위를 타깃 전체로 두고 setScissor 로 좁힙니다.
+        D3D11_RASTERIZER_DESC rd{};
+        rd.FillMode = D3D11_FILL_SOLID;
+        rd.CullMode = CULL_MODES[static_cast<size_t>(o.cullMode)];
+        rd.FrontCounterClockwise = o.frontFace == FrontFace::COUNTER_CLOCKWISE ? TRUE : FALSE;
+        rd.DepthClipEnable = TRUE;
+        rd.ScissorEnable = TRUE;
+
+        // 깊이 타깃이 없는 배치에서는 D3D11 이 깊이·스텐실 시험을 하지 않습니다(상태는 그대로 둠).
+        D3D11_DEPTH_STENCIL_DESC dd{};
+        dd.DepthEnable = ds.depthTest ? TRUE : FALSE;
+        dd.DepthWriteMask = ds.depthWrite ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        dd.DepthFunc = COMPARE_OPS[static_cast<size_t>(ds.comparison)];
+        dd.StencilEnable = ds.stencilTest ? TRUE : FALSE;
+        dd.StencilReadMask = static_cast<UINT8>(ds.stencilFront.compareMask);
+        dd.StencilWriteMask = static_cast<UINT8>(ds.stencilFront.writeMask);
+        D3D11_DEPTH_STENCILOP_DESC* sides[2] = { &dd.FrontFace, &dd.BackFace };
+        const DepthStencilTesting::StencilWorks* works[2] = { &ds.stencilFront, &ds.stencilBack };
+        for(int i = 0; i < 2; ++i) {
+            sides[i]->StencilFailOp = STENCIL_OPS[static_cast<size_t>(works[i]->onFail)];
+            sides[i]->StencilDepthFailOp = STENCIL_OPS[static_cast<size_t>(works[i]->onDepthFail)];
+            sides[i]->StencilPassOp = STENCIL_OPS[static_cast<size_t>(works[i]->onPass)];
+            sides[i]->StencilFunc = COMPARE_OPS[static_cast<size_t>(works[i]->compare)];
+        }
+
+        HRESULT hr = vsm->shader->QueryInterface(IID_PPV_ARGS(&p->vs));
+        if(SUCCEEDED(hr) && fsm) hr = fsm->shader->QueryInterface(IID_PPV_ARGS(&p->ps));
+        if(SUCCEEDED(hr) && elementCount) {
+            hr = ctx->device->CreateInputLayout(elements, elementCount, vsm->bytecode.data(), vsm->bytecode.size(), &p->inputLayout);
+        }
+        if(SUCCEEDED(hr)) hr = ctx->device->CreateRasterizerState(&rd, &p->raster);
+        if(SUCCEEDED(hr)) hr = ctx->device->CreateDepthStencilState(&dd, &p->depthStencil);
+        if(SUCCEEDED(hr)) hr = ctx->device->CreateBlendState(&bd, &p->blend);
+        if(FAILED(hr)) {   // 만든 것은 p 의 소멸자가 놓음
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        p->topology = TOPOLOGIES[static_cast<size_t>(o.topology)];
+        p->stencilRef = ds.stencilFront.reference;
+        for(int i = 0; i < 4; ++i) p->blendFactor[i] = o.blendConstant[i];
+        p->cullAll = o.cullMode == Culling::ALL;
+        p->targets = tl;
+        p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
+        p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Pipeline(p.release());
+    }
+
+    void Pipeline::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    // =====================================================================
+    // 셰이더 리소스 세트 (spec-04d G4a-1, G2g 를 따라감)
+    // =====================================================================
+    //
+    // D3D11 에는 세트가 없습니다. 세트 = 타입별 리소스 목록이고 레지스터는 파이프라인(셰이더)이 정하므로, 같은 세트도 파이프라인마다
+    // 레지스터가 다를 수 있습니다. 그래서 그리기 직전에 지금 파이프라인의 단계별 레지스터로 묶습니다(RenderPass::draw).
+
+    namespace {
+        /// 불변 세트. 묶은 리소스의 참조를 쥐고, 그리기 때 넘길 COM 포인터를 같은 순서로 모아 둡니다(핸들이 쥐므로 AddRef 하지 않음).
+        struct SetObject : D3D11Object {
+            ShaderSetLayout layout{};                         // 타입별 개수·읽기 전용 표시(파이프라인과 대조)
+            std::vector<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
+            std::vector<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
+            std::vector<Texture> textures;                    // SAMPLED_TEXTURE 자리
+            std::vector<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            std::vector<ID3D11Buffer*> cbs;
+            std::vector<ID3D11Buffer*> dynamicCbs;
+            std::vector<ID3D11ShaderResourceView*> srvs;
+            std::vector<ID3D11SamplerState*> samplerStates;
+
+            void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
+        };
+    }
+
+    ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 레이아웃: 기술자 직접 또는 셰이더의 세트 번호 ----
+        ShaderSetLayout desc{};
+        if(o.layout) {
+            desc = *o.layout;
+        }
+        else {
+            const auto m = o.shader ? static_cast<const ShaderModuleObject*>(o.shader->get()) : nullptr;
+            if(!m || !m->isCurrent() || o.set >= SHADER_SET_COUNT) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            desc = m->sets[o.set];
+        }
+        auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼 — G5)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
+            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+            return {};
+        }
+
+        // ---- 개수: 레이아웃의 타입별 개수와 같아야 함. 샘플러를 생략하면 텍스처마다 기본 샘플러(개수가 같을 때만) ----
+        const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
+        if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
+            || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
+                count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
+                ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
+                count(ShaderResourceType::SAMPLER), ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
+            return {};
+        }
+        if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto s = std::make_unique<SetObject>();
+        s->layout = desc;
+        // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const UniformBuffer* const* list = dynamicSlot ? o.dynamicUniformBuffers : o.uniformBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicUniformBufferCount : o.uniformBufferCount;
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !b->isCurrent()) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "UBO slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::UBO_DYNAMIC_FLAG);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
+                (dynamicSlot ? s->dynamicCbs : s->cbs).push_back(b->buffer);
+            }
+        }
+        for(uint32_t i = 0; i < o.textureCount; ++i) {
+            const auto t = o.textures[i] ? static_cast<const TextureObject*>(o.textures[i]->get()) : nullptr;
+            if(!t || !t->isCurrent() || !t->srv) {   // SRV 가 없으면 sampledAfter 가 아닌 렌더 타깃(그런 핸들은 꺼낼 길이 없음)
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->textures.push_back(*o.textures[i]);
+            s->srvs.push_back(t->srv);
+            if(defaultSamplers) {
+                s->samplers.push_back(t->defaultSampler);
+                s->samplerStates.push_back(static_cast<const SamplerObject*>(t->defaultSampler.get())->state);
+            }
+        }
+        for(uint32_t i = 0; i < o.samplerCount; ++i) {
+            const auto sm = o.samplers[i] ? static_cast<const SamplerObject*>(o.samplers[i]->get()) : nullptr;
+            if(!sm || !sm->isCurrent()) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->samplers.push_back(*o.samplers[i]);
+            s->samplerStates.push_back(sm->state);
+        }
+
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ShaderResourceSet(s.release());
+    }
+
+    void ShaderResourceSet::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    // 준고급 기능은 인터페이스가 생길 때 채웁니다.
+    bool Graphics::supports(GfxFeature) { return false; }
+
+    // =====================================================================
+    // 패스·패스 노드 (spec-04d G4a-2, G3 를 따라감)
+    // =====================================================================
+    //
+    // 즉시형이라 기록해 두지 않고 원시 함수가 그대로 즉시 컨텍스트 호출입니다. 명령 버퍼·제출·슬롯 펜스는 없습니다.
+    //   열기: 앞서 묶인 SRV 를 풀고(이 패스 타깃이 입력에 남아 있으면 런타임이 조용히 풀어 BindCache 가 어긋남) OMSetRenderTargets, 타깃마다 LoadOp
+    //         (CLEAR 면 지우고, LOAD·DONT_CARE 는 아무것도 안 함 — DiscardView 는 11.1 경로 때), 뷰포트·가위는 타깃 전체.
+    //   닫기: 타깃을 풂(OMSetRenderTargets(0, …)). 다음 노드가 colorTarget·depthTarget 을 SRV 로 묶을 때 런타임이 SRV 를 null 로
+    //         바꾸지 않게 하려는 것으로, Vulkan 의 "끝난 뒤 셰이더 읽기 레이아웃으로"와 같은 자리입니다. StoreOp 는 할 일이 없습니다.
+    // 노드 사이 동기화도 없습니다. 즉시 컨텍스트는 호출 순서가 곧 실행 순서이고, GfxGraph 의 선행 연결이 순서만 정합니다.
+
+    namespace {
+        /// 패스. 오프스크린이면 타깃 이미지를 텍스처 객체로 만들어 Texture 핸들로 쥐고(sampledAfter 면 colorTarget 이 그대로 돌려줌),
+        /// 첨부용 뷰(RTV·DSV)는 패스가 듭니다. 화면 패스(PresentGraph)는 색 타깃이 스왑체인 백버퍼라 colors 가 비고, rtvs[0] 은 노드가
+        /// 프레임마다 백버퍼의 것을 빌려 넣습니다(놓지 않음).
+        struct RenderPassObject : D3D11Object {
+            RenderPassCreationOptions options;
+            TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
+            uint32_t colorCount = 0;
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture depth;
+            ID3D11RenderTargetView* rtvs[TargetLayout::MAX_COLOR_TARGETS]{};
+            ID3D11DepthStencilView* dsv{};
+            bool borrowedColor = false;                // 화면 패스: rtvs[0] 은 빌린 것
+            // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
+            static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 UBO 수 상한(Vulkan 과 같음)
+            /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
+            struct WantedSet {
+                SetObject* set = nullptr;
+                uint32_t indexCount = 0;
+                uint32_t indices[MAX_DYNAMIC_INDICES]{};   // 칸 번호(11.0 은 그 칸을 단일 CB 로 옮김)
+            };
+            bool recording = false;
+            const PipelineObject* pipeline = nullptr;
+            WantedSet wanted[SHADER_SET_COUNT];
+            const SetObject* checked[SHADER_SET_COUNT]{};   // 자기 타깃을 읽는지(피드백 루프) 이미 본 세트
+            ID3D11Buffer* boundVertex{};               // 같은 버퍼면 다시 묶지 않음
+            ID3D11Buffer* boundInstance{};
+            ID3D11Buffer* boundIndex{};
+
+            /// 노드가 패스를 연 뒤 record 를 부르기 전에. 기록 상태를 비웁니다(즉시 컨텍스트의 상태는 다른 패스가 바꿨을 수 있음).
+            void beginRecording() {
+                recording = true;
+                pipeline = nullptr;
+                for(WantedSet& w : wanted) w = WantedSet{};
+                for(const SetObject*& c : checked) c = nullptr;
+                boundVertex = boundInstance = boundIndex = nullptr;
+            }
+
+            /// record 가 끝난 뒤. 밖에서 원시 함수를 부르면 알리도록 하고, 세트 포인터를 남기지 않습니다.
+            void endRecording() {
+                recording = false;
+                pipeline = nullptr;
+                for(WantedSet& w : wanted) w = WantedSet{};
+                for(const SetObject*& c : checked) c = nullptr;
+            }
+
+            ~RenderPassObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                    if(i == 0 && borrowedColor) rtvs[0] = nullptr;
+                    else release(rtvs[i]);
+                }
+                release(dsv);
+            }
+        };
+    }
+
+    RenderPass Graphics::createRenderPass(const RenderPassCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 검사: 크기, 색 칸은 앞에서부터 빈칸 없이, 포맷과 용도 지원, 타깃 하나 이상 ----
+        if(o.width == 0 || o.height == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || o.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
+            return {};
+        }
+        uint32_t colorCount = 0;
+        bool gap = false;
+        for(const RenderPassCreationOptions::ColorTarget& c : o.color) {
+            if(c.format == TextureFormat::NONE) {
+                gap = true;
+                continue;
+            }
+            if(gap || isDepthFormat(c.format) || toDxgiFormat(c.format) == DXGI_FORMAT_UNKNOWN
+                || static_cast<uint32_t>(c.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(c.store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            if(c.sampledAfter && !supportsFormat(c.format, FormatUsage::SAMPLED)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+                return {};
+            }
+            ++colorCount;
+        }
+        const RenderPassCreationOptions::DepthTarget& dt = o.depth;
+        const bool hasDepth = dt.format != TextureFormat::NONE;
+        if(hasDepth && (!isDepthFormat(dt.format) || static_cast<uint32_t>(dt.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+            || static_cast<uint32_t>(dt.store) > static_cast<uint32_t>(StoreOp::DISCARD))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+            return {};
+        }
+        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        if(colorCount == 0 && !hasDepth) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto p = std::make_unique<RenderPassObject>();
+        p->options = o;
+        p->colorCount = colorCount;
+        p->layout.color[0] = TextureFormat::NONE;
+        for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
+        p->layout.depthStencil = dt.format;
+
+        // ---- 타깃 이미지: 텍스처 객체로(sampledAfter 면 SRV 도). copySource 는 DEFAULT 사용이면 따로 할 일이 없습니다(G5 의 읽기 때 씀).
+        //      깊이를 셰이더로 읽으면 TYPELESS 로 만들고 뷰를 나눕니다(Vulkan 이 깊이만의 뷰를 따로 둔 것과 같은 자리) ----
+        HRESULT hr = S_OK;
+        for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0) && SUCCEEDED(hr); ++i) {
+            const bool isDepth = i == colorCount;
+            const TextureFormat format = isDepth ? dt.format : o.color[i].format;
+            const bool sampled = isDepth ? dt.sampledAfter : o.color[i].sampledAfter;
+            DXGI_FORMAT texFormat = toDxgiFormat(format), srvFormat = texFormat;
+            if(isDepth && sampled) {
+                if(format == TextureFormat::D24_UNORM_S8_UINT) { texFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
+                else if(format == TextureFormat::D32_FLOAT) { texFormat = DXGI_FORMAT_R32_TYPELESS; srvFormat = DXGI_FORMAT_R32_FLOAT; }
+            }
+            auto t = std::make_unique<TextureObject>();
+            t->width = o.width;
+            t->height = o.height;
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = o.width;
+            td.Height = o.height;
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.Format = texFormat;
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = (isDepth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) | (sampled ? D3D11_BIND_SHADER_RESOURCE : 0);
+            hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+            if(SUCCEEDED(hr) && isDepth) {
+                D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
+                vd.Format = toDxgiFormat(format);
+                vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                hr = ctx->device->CreateDepthStencilView(t->texture, &vd, &p->dsv);
+            }
+            else if(SUCCEEDED(hr)) {
+                hr = ctx->device->CreateRenderTargetView(t->texture, nullptr, &p->rtvs[i]);
+            }
+            if(SUCCEEDED(hr) && sampled) {
+                D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                vd.Format = srvFormat;
+                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                vd.Texture2D.MipLevels = 1;
+                hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+                if(SUCCEEDED(hr)) {
+                    t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                    if(!t->defaultSampler) hr = E_OUTOFMEMORY;
+                }
+            }
+            if(FAILED(hr)) break;   // 만든 것은 t·p 의 소멸자가 놓음
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            (isDepth ? p->depth : p->colors[i]) = Texture(t.release());
+        }
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return RenderPass(p.release());
+    }
+
+    void RenderPass::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    uint32_t RenderPass::width() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->options.width;
+    }
+
+    uint32_t RenderPass::height() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->options.height;
+    }
+
+    TargetLayout RenderPass::targetLayout() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return TargetLayout{}; }
+        return p->layout;
+    }
+
+    // D3D11 에는 표면 프리로테이션이 없습니다.
+    uint32_t RenderPass::rotationQuarters() const {
+        if(!get()) { YR_DEBUG_ALERT("empty RenderPass handle"); }
+        return 0;
+    }
+
+    Texture RenderPass::colorTarget(uint32_t i) const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};
+        return p->colors[i];
+    }
+
+    Texture RenderPass::depthTarget() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || !p->options.depth.sampledAfter) return {};
+        return p->depth;
+    }
+
+    // ---- 원시 함수 ----
+    // 세트는 bindSet 이 정해 두기만 하고 그리기 직전에 지금 파이프라인의 단계별 레지스터로 묶습니다(레지스터 단위로 이미 같은 것이
+    // 묶여 있으면 생략). 파이프라인보다 먼저 정해도 되고, 파이프라인이 바뀌어 레지스터가 달라지면 그 레지스터에 다시 묶습니다
+    // (Vulkan 의 "레이아웃이 바뀌어 풀리면 다시 묶음"과 같은 자리). 같은 파이프라인·같은 정점·인스턴스·인덱스 버퍼도 다시 묶지 않습니다.
+
+    void RenderPass::setViewport(float x, float y, float width, float height) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::setViewport outside recording"); return; }
+        const D3D11_VIEWPORT vp{ x, y, width, height, 0.0f, 1.0f };
+        ctx->context->RSSetViewports(1, &vp);
+    }
+
+    void RenderPass::setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
+        // 화면 밖(음수 오프셋) 부분은 잘라 냄(Vulkan 과 같은 결과)
+        int64_t left = x, top = y;
+        const int64_t right = left + width, bottom = top + height;
+        if(left < 0) left = 0;
+        if(top < 0) top = 0;
+        const D3D11_RECT sc{ LONG(left), LONG(top), LONG(std::max(left, right)), LONG(std::max(top, bottom)) };
+        ctx->context->RSSetScissorRects(1, &sc);
+    }
+
+    void RenderPass::bindPipeline(const Pipeline& pipeline) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
+        auto po = static_cast<const PipelineObject*>(pipeline.get());
+        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
+            YR_DEBUG_ALERT("pipeline target layout does not match the pass");
+            p->pipeline = nullptr;
+            return;
+        }
+        if(p->pipeline == po) return;   // 같은 파이프라인은 생략
+        ID3D11DeviceContext* c = ctx->context;
+        c->IASetInputLayout(po->inputLayout);
+        c->IASetPrimitiveTopology(po->topology);
+        c->VSSetShader(po->vs, nullptr, 0);
+        c->PSSetShader(po->ps, nullptr, 0);
+        c->RSSetState(po->raster);
+        c->OMSetDepthStencilState(po->depthStencil, po->stencilRef);
+        c->OMSetBlendState(po->blend, po->blendFactor, 0xffffffffu);
+        p->pipeline = po;
+    }
+
+    void RenderPass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.indexCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.indices[i] = dynamicIndices[i];
+        }
+        p->wanted[slot] = w;
+    }
+
+    void RenderPass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::push outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::push without a (matching) pipeline"); return; }
+        const uint32_t pushSize = p->pipeline->pushSize;
+        // 오프셋·크기 4 의 배수는 Vulkan 계약(D3D11 은 상관없지만 같은 규칙으로 알림)
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > pushSize || size > pushSize - offset) {
+            YR_DEBUG_ALERT("RenderPass::push range", offset, "+", size, "does not fit the pipeline's push size", pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        std::memcpy(ctx->pushShadow + offset, data, size);
+        ctx->pushDirty = true;   // 그리기 직전에 올림
+    }
+
+    void RenderPass::draw(const Mesh* mesh, uint32_t first, uint32_t count, const Mesh* instances, uint32_t firstInstance, uint32_t instanceCount) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::draw outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::draw without a (matching) pipeline — is this a mistake?"); return; }
+        const PipelineObject* po = p->pipeline;
+        if(po->cullAll) return;   // Culling::ALL: D3D 에 없는 상태라 그리기를 건너뜀(yr_gfx_resource.h)
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
+        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
+        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return;
+        }
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::draw got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 범위: count 0 은 메시 전체(first 부터), 인스턴스 메시가 있으면 instanceCount 0 은 그 전체 ----
+        const bool indexed = m && m->indexSize;
+        if(!m && count == 0) { YR_DEBUG_ALERT("RenderPass::draw with a null mesh and count 0 — is this a mistake?"); return; }
+        if(m) {
+            const uint32_t avail = indexed ? m->indexCount : m->vertexCount;
+            if(count == 0) count = avail > first ? avail - first : 0;
+            if(first > avail || count > avail - first) {
+                YR_DEBUG_ALERT("draw range", first, "+", count, "exceeds the mesh's", avail, indexed ? "indices" : "vertices");
+                return;
+            }
+        }
+        if(inst) {
+            const uint32_t avail = inst->vertexCount;
+            if(instanceCount == 0) instanceCount = avail > firstInstance ? avail - firstInstance : 0;
+            if(firstInstance > avail || instanceCount > avail - firstInstance) {
+                YR_DEBUG_ALERT("instance range", firstInstance, "+", instanceCount, "exceeds the instance mesh's", avail);
+                return;
+            }
+        }
+        else if(instanceCount == 0) { YR_DEBUG_ALERT("RenderPass::draw with instanceCount 0 and no instance mesh — is this a mistake?"); return; }
+        if(count == 0 || instanceCount == 0) return;   // 비어 있는 갱신 가능 메시: 그릴 것 없음
+
+        // ---- 세트: 파이프라인이 선언한 자리마다 정해 둔 세트를, 단계마다 그 단계 셰이더의 레지스터로 ----
+        ID3D11DeviceContext* c = ctx->context;
+        BindCache& bc = ctx->bound;
+        const uint64_t drawSerial = ++ctx->drawSerial;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            // 이 패스의 타깃을 읽는 세트(피드백 루프)는 알리고 건너뜀. 런타임이 조용히 SRV 를 null 로 바꾸기 전에 봅니다(세트가 바뀔 때만)
+            if(p->checked[s] != w.set) {
+                for(const Texture& t : so.textures) {
+                    bool own = p->depth && t.get() == p->depth.get();
+                    for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = t.get() == p->colors[i].get();
+                    if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                }
+                p->checked[s] = w.set;
+            }
+            // 동적 UBO(11.0): 단일 CB 에 고른 칸을 옮김(이미 그 칸이 들어 있으면 생략). 한 그리기에서 같은 버퍼에 다른 칸은 불가
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t index = w.indices[i];
+                if(b->drawSerial == drawSerial && b->drawIndex != index) {
+                    YR_DEBUG_ALERT("one draw binds the same dynamic UBO with two indices (", b->drawIndex, "and", index, "); D3D11 11.0 holds one");
+                    return;
+                }
+                b->drawSerial = drawSerial;
+                b->drawIndex = index;
+                if(b->loadedIndex == index) continue;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map a dynamic uniform buffer:", static_cast<long>(hr));
+                    return;
+                }
+                std::memcpy(mapped.pData, b->shadow.data() + size_t(b->elementStride) * index, b->elementSize);
+                c->Unmap(b->buffer, 0);
+                b->loadedIndex = index;
+            }
+            // 단계마다 레지스터 범위로(같은 것이 이미 묶여 있으면 생략)
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                const uint8_t* reg = po->registers[st][s];
+                const uint8_t ubo = reg[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)];
+                if(ubo != SHADER_NO_REGISTER && !so.cbs.empty()) {
+                    const UINT n = static_cast<UINT>(so.cbs.size());
+                    if(std::memcmp(bc.cbs[st] + ubo, so.cbs.data(), n * sizeof(ID3D11Buffer*)) != 0) {
+                        if(st == 0) c->VSSetConstantBuffers(ubo, n, so.cbs.data());
+                        else c->PSSetConstantBuffers(ubo, n, so.cbs.data());
+                        std::memcpy(bc.cbs[st] + ubo, so.cbs.data(), n * sizeof(ID3D11Buffer*));
+                    }
+                }
+                const uint8_t dyn = reg[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
+                if(dyn != SHADER_NO_REGISTER && !so.dynamicCbs.empty()) {
+                    const UINT n = static_cast<UINT>(so.dynamicCbs.size());
+                    if(std::memcmp(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*)) != 0) {
+                        if(st == 0) c->VSSetConstantBuffers(dyn, n, so.dynamicCbs.data());
+                        else c->PSSetConstantBuffers(dyn, n, so.dynamicCbs.data());
+                        std::memcpy(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*));
+                    }
+                }
+                const uint8_t tex = reg[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)];
+                if(tex != SHADER_NO_REGISTER && !so.srvs.empty()) {
+                    const UINT n = static_cast<UINT>(so.srvs.size());
+                    if(std::memcmp(bc.srvs[st] + tex, so.srvs.data(), n * sizeof(ID3D11ShaderResourceView*)) != 0) {
+                        if(st == 0) c->VSSetShaderResources(tex, n, so.srvs.data());
+                        else c->PSSetShaderResources(tex, n, so.srvs.data());
+                        std::memcpy(bc.srvs[st] + tex, so.srvs.data(), n * sizeof(ID3D11ShaderResourceView*));
+                        bc.srvEnd[st] = std::max(bc.srvEnd[st], uint32_t(tex) + n);
+                    }
+                }
+                const uint8_t smp = reg[static_cast<uint32_t>(ShaderResourceType::SAMPLER)];
+                if(smp != SHADER_NO_REGISTER && !so.samplerStates.empty()) {
+                    const UINT n = static_cast<UINT>(so.samplerStates.size());
+                    if(std::memcmp(bc.samplers[st] + smp, so.samplerStates.data(), n * sizeof(ID3D11SamplerState*)) != 0) {
+                        if(st == 0) c->VSSetSamplers(smp, n, so.samplerStates.data());
+                        else c->PSSetSamplers(smp, n, so.samplerStates.data());
+                        std::memcpy(bc.samplers[st] + smp, so.samplerStates.data(), n * sizeof(ID3D11SamplerState*));
+                    }
+                }
+            }
+        }
+
+        // ---- push: b0. 바뀌었으면 그림자를 통째로 올리고, 두 단계에 묶음 ----
+        if(po->pushSize) {
+            if(!ctx->pushBuffer) { YR_DEBUG_ALERT("no push constant buffer (creation failed)"); return; }
+            if(ctx->pushDirty) {
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(ctx->pushBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map the push constant buffer:", static_cast<long>(hr));
+                    return;
+                }
+                std::memcpy(mapped.pData, ctx->pushShadow, sizeof(ctx->pushShadow));
+                c->Unmap(ctx->pushBuffer, 0);
+                ctx->pushDirty = false;
+            }
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                if(bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] == ctx->pushBuffer) continue;
+                if(st == 0) c->VSSetConstantBuffers(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer);
+                else c->PSSetConstantBuffers(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer);
+                bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] = ctx->pushBuffer;
+            }
+        }
+
+        // ---- 버퍼: 같은 버퍼면 생략(갱신 가능 메시도 WRITE_DISCARD 라 객체는 그대로) ----
+        if(m) {
+            const UINT stride = m->vertexStride, offset = 0;
+            if(m->buffer != p->boundVertex) {
+                c->IASetVertexBuffers(0, 1, &m->buffer, &stride, &offset);
+                p->boundVertex = m->buffer;
+            }
+            if(indexed && m->buffer != p->boundIndex) {
+                c->IASetIndexBuffer(m->buffer, m->indexSize == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, m->indexOffset);
+                p->boundIndex = m->buffer;
+            }
+        }
+        if(inst && inst->buffer != p->boundInstance) {
+            const UINT stride = inst->vertexStride, offset = 0;
+            c->IASetVertexBuffers(1, 1, &inst->buffer, &stride, &offset);
+            p->boundInstance = inst->buffer;
+        }
+        if(indexed) c->DrawIndexedInstanced(count, instanceCount, first, 0, firstInstance);
+        else c->DrawInstanced(count, instanceCount, first, firstInstance);
+    }
+
+    void RenderPass::record(const DrawItem& item) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::record outside recording"); return; }
+        if(item.hook) {
+            item.hook(*this, item.hookUser);
+            return;
+        }
+        if(!item.pipeline) { YR_DEBUG_ALERT("DrawItem without a pipeline — is this a mistake?"); return; }
+        // 동적 칸 번호는 주어진 세트들의 것을 세트 번호 순으로 이어 붙인 것. 개수가 맞지 않으면 알리고 이 요소를 건너뜀
+        uint32_t need = 0;
+        for(const ShaderResourceSet* set : item.sets) {
+            if(!set) continue;
+            auto s = static_cast<const SetObject*>(set->get());
+            if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        }
+        if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
+            YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
+            return;
+        }
+        bindPipeline(*item.pipeline);
+        if(!p->pipeline) return;   // bindPipeline 이 알림
+        uint32_t used = 0;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!item.sets[s]) continue;
+            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
+            used += n;
+        }
+        if(item.push) push(item.push, item.pushSize, 0);
+        draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
+    }
+
+    // ---- 패스 노드 ----
+
+    void PassGraph::execute() {
+        if(!ctx || !ctx->device) return;
+        auto rp = static_cast<RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent()) return;
+        ID3D11DeviceContext* c = ctx->context;
+        const RenderPassCreationOptions& o = rp->options;
+
+        // 1. 앞서 SRV 로 묶인 것을 풂(이 패스의 타깃이 입력에 남아 있으면 OM 에 묶을 때 런타임이 조용히 풀어 BindCache 가 어긋남)
+        static ID3D11ShaderResourceView* const NULL_SRVS[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
+        BindCache& bc = ctx->bound;
+        if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
+        if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
+        for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+            std::fill(std::begin(bc.srvs[st]), std::end(bc.srvs[st]), nullptr);
+            bc.srvEnd[st] = 0;
+        }
+
+        // 2. 타깃을 묶고 CLEAR 인 것을 지움(LOAD·DONT_CARE 는 할 일 없음), 뷰포트·가위는 타깃 전체
+        c->OMSetRenderTargets(rp->colorCount, rp->rtvs, rp->dsv);
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            if(o.color[i].load == LoadOp::CLEAR) c->ClearRenderTargetView(rp->rtvs[i], o.color[i].clear);
+        }
+        if(rp->dsv && o.depth.load == LoadOp::CLEAR) {
+            const UINT flags = D3D11_CLEAR_DEPTH | (hasStencil(o.depth.format) ? D3D11_CLEAR_STENCIL : 0);
+            c->ClearDepthStencilView(rp->dsv, flags, o.depth.clearDepth, static_cast<UINT8>(o.depth.clearStencil));
+        }
+        const D3D11_VIEWPORT vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
+        c->RSSetViewports(1, &vp);
+        const D3D11_RECT sc{ 0, 0, LONG(o.width), LONG(o.height) };
+        c->RSSetScissorRects(1, &sc);
+
+        // 3. 기록 콜백
+        rp->beginRecording();
+        if(recorder) recorder->record(pass);
+        rp->endRecording();
+
+        // 4. 타깃을 풂(다음 노드가 SRV 로 읽을 수 있게)
+        c->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
+    // =====================================================================
+    // 화면 패스·present 노드 (설계 03 U7, spec-04d G4a-2)
+    // =====================================================================
+    //
+    // 스왑체인은 노드가 가집니다. 한 HWND 에 flip 모델 스왑체인은 하나뿐이므로 창 하나에 PresentGraph 를 둘 만들면 두 번째는
+    // 생성에 실패하고 LOST 로 남습니다. 화면 패스는 스왑체인 백버퍼를 색 타깃 0 으로 하는 RenderPassObject 이고 원시 함수가
+    // 오프스크린 패스와 같습니다. 다른 점은 셋입니다.
+    //   - 색 타깃 0 의 RTV 는 백버퍼의 것을 프레임마다 빌려 넣습니다.
+    //   - 구성(setPassOptions)의 색 타깃 0 은 불러오기·지울 값·저장만 쓰고(포맷은 스왑체인), 색 타깃 1~3 은 쓰지 않습니다.
+    //   - 스왑체인을 다시 만들거나 크기를 바꿨거나 구성이 바뀌면 패스(깊이 타깃 포함)를 새로 만듭니다(놓으면 드라이버가 미루므로
+    //     디바이스 유휴를 기다릴 필요가 없음).
+    // 스왑체인 포맷은 B8G8R8A8_UNORM 입니다. flip 모델은 버퍼를 _SRGB 로 만들 수 없고 RTV 만 _SRGB 로 만들 수 있는데, Vulkan 도 지금
+    // UNORM + SRGB_NONLINEAR 색 공간을 고르므로 UNORM 으로 맞춥니다(SRGB 화면이 필요해지면 두 백엔드를 함께 바꿈).
+
     namespace {
         struct PresentData {
             IDXGISwapChain1* swapchain{};
@@ -235,6 +2001,11 @@ namespace yr {
             UINT width = 0, height = 0;
             UINT flags = 0;            // 스왑체인 생성 플래그. ResizeBuffers 에 그대로 넘깁니다
             uint32_t generation = 0;   // 만든 디바이스의 세대. 다르면 다시 만듭니다
+            uint32_t serial = 0;       // 스왑체인을 만들거나 크기를 바꿀 때마다 +1. 화면 패스를 새로 만들 때를 가림
+            // ---- 화면 패스. 깊이 타깃을 든 RenderPassObject 의 핸들 ----
+            RenderPass screen;
+            uint32_t screenSerial = 0;
+            uint32_t screenOptionsVersion = 0;
 
             void reset() {
                 release(rtv);
@@ -277,6 +2048,7 @@ namespace yr {
             p.height = height;
             p.flags = sd.Flags;
             p.generation = ctx->generation;
+            ++p.serial;
             if(!createRTV(p)) {
                 LOGWITH("Failed to create back buffer view");
                 p.reset();
@@ -288,6 +2060,7 @@ namespace yr {
         bool resize(PresentData& p, UINT width, UINT height) {
             release(p.rtv);
             ctx->context->ClearState();   // 백버퍼 참조가 남아 있으면 ResizeBuffers 가 실패합니다
+            ctx->bound = BindCache{};
             HRESULT hr = p.swapchain->ResizeBuffers(BUFFER_COUNT, width, height, FORMAT, p.flags);
             if(FAILED(hr)) {
                 LOGWITH("ResizeBuffers failed:", static_cast<long>(hr));
@@ -295,6 +2068,7 @@ namespace yr {
             }
             p.width = width;
             p.height = height;
+            ++p.serial;
             return createRTV(p);
         }
 
@@ -311,6 +2085,8 @@ namespace yr {
         }
     }
 
+    // ---- GfxGraph 백엔드 훅 (설계 03 U4). D3D11 은 제출 순서가 곧 동기화라 비어 있습니다 ----
+    // data 는 PresentGraph 만 씁니다(PresentData). 다른 GfxGraph 는 nullptr 로 둡니다.
     void GfxGraph::createBackend() {}
     void GfxGraph::destroyBackend() {
         delete static_cast<PresentData*>(data);
@@ -319,12 +2095,9 @@ namespace yr {
     void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
     void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
 
-    // ---- present 노드 (설계 03 U7) -----------------------------------------------------------
-    // 스왑체인은 노드가 가집니다. 한 HWND 에 flip 모델 스왑체인은 하나뿐이므로 창 하나에
-    // PresentGraph 를 둘 만들면 두 번째는 생성에 실패하고 LOST 로 남습니다.
-
     // 노드 초기화 때 스왑체인을 만듭니다. 메인 창이고 DEVICE_REMOVED 로 실패하면 어댑터를 바꿔 다시
     // 시도합니다(위 "디바이스" 주석). 그 밖의 실패나 최소화로 못 만들면 execute 가 다시 시도합니다.
+    // 화면 패스는 첫 execute 가 만듭니다(targetLayout 은 스왑체인 유무와 구성만으로 답함).
     void PresentGraph::createSwapchain() {
         if(!ctx || !ctx->device) return;
         Window& w = getWindow();
@@ -370,10 +2143,138 @@ namespace yr {
         else if(p->width != width || p->height != height) {
             if(!resize(*p, width, height)) { status = SurfaceStatus::LOST; drainDebugMessages(); return; }
         }
+        ID3D11DeviceContext* c = ctx->context;
 
-        // 그리는 노드가 아직 없으므로 고정색으로 지웁니다.
-        const float color[4] = { 0.3f, 0.1f, 0.2f, 1.0f };
-        ctx->context->ClearRenderTargetView(p->rtv, color);
+        // ---- 화면 패스: 스왑체인·크기·구성이 바뀌었으면 패스(깊이 타깃 포함)를 새로 ----
+        // 핸들 생성자가 이 클래스에만 열려 있어 여기서 만듭니다. 깊이 이미지 생성은 Graphics::createRenderPass 와 같은 꼴입니다.
+        if(!p->screen || p->screenSerial != p->serial || p->screenOptionsVersion != passOptionsVersion) {
+            p->screen = RenderPass{};
+            p->screenSerial = p->serial;
+            p->screenOptionsVersion = passOptionsVersion;
+
+            // 구성: 크기는 스왑체인, 색 타깃 0 은 스왑체인, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
+            auto sp = std::make_unique<RenderPassObject>();
+            RenderPassCreationOptions& o = sp->options;
+            o = *passOptions;
+            o.width = p->width;
+            o.height = p->height;
+            o.color[0].format = TextureFormat::BGRA8_UNORM;
+            o.color[0].sampledAfter = false;
+            o.color[0].copySource = false;
+            if(static_cast<uint32_t>(o.color[0].load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(o.color[0].store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
+                YR_DEBUG_ALERT("invalid load/store op for the screen color target; using CLEAR/STORE");
+                o.color[0].load = LoadOp::CLEAR;
+                o.color[0].store = StoreOp::STORE;
+            }
+            for(uint32_t i = 1; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                if(o.color[i].format != TextureFormat::NONE) YR_DEBUG_ALERT("the screen pass has color target 0 only; ignoring color target", i);
+                o.color[i].format = TextureFormat::NONE;
+            }
+            RenderPassCreationOptions::DepthTarget& dt = o.depth;
+            if(dt.format != TextureFormat::NONE && (!isDepthFormat(dt.format)
+                || static_cast<uint32_t>(dt.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(dt.store) > static_cast<uint32_t>(StoreOp::DISCARD))) {
+                YR_DEBUG_ALERT("invalid depth target for the screen pass; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            if(dt.format != TextureFormat::NONE && (!Graphics::supportsFormat(dt.format, FormatUsage::DEPTH_TARGET)
+                || (dt.sampledAfter && !Graphics::supportsFormat(dt.format, FormatUsage::SAMPLED)))) {
+                LOGWITH("The device does not support the depth target of the screen pass; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            const bool hasDepth = dt.format != TextureFormat::NONE;
+            sp->colorCount = 1;
+            sp->borrowedColor = true;
+            sp->layout.color[0] = TextureFormat::BGRA8_UNORM;
+            sp->layout.depthStencil = dt.format;
+
+            // 깊이 타깃 이미지: 텍스처 객체로(sampledAfter 면 TYPELESS + 뷰를 나눔), 크기는 스왑체인과 같음
+            HRESULT hr = S_OK;
+            if(hasDepth) {
+                DXGI_FORMAT texFormat = toDxgiFormat(dt.format), srvFormat = texFormat;
+                if(dt.sampledAfter) {
+                    if(dt.format == TextureFormat::D24_UNORM_S8_UINT) { texFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
+                    else if(dt.format == TextureFormat::D32_FLOAT) { texFormat = DXGI_FORMAT_R32_TYPELESS; srvFormat = DXGI_FORMAT_R32_FLOAT; }
+                }
+                auto t = std::make_unique<TextureObject>();
+                t->width = p->width;
+                t->height = p->height;
+                D3D11_TEXTURE2D_DESC td{};
+                td.Width = p->width;
+                td.Height = p->height;
+                td.MipLevels = 1;
+                td.ArraySize = 1;
+                td.Format = texFormat;
+                td.SampleDesc.Count = 1;
+                td.Usage = D3D11_USAGE_DEFAULT;
+                td.BindFlags = D3D11_BIND_DEPTH_STENCIL | (dt.sampledAfter ? D3D11_BIND_SHADER_RESOURCE : 0);
+                hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+                if(SUCCEEDED(hr)) {
+                    D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
+                    vd.Format = toDxgiFormat(dt.format);
+                    vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                    hr = ctx->device->CreateDepthStencilView(t->texture, &vd, &sp->dsv);
+                }
+                if(SUCCEEDED(hr) && dt.sampledAfter) {
+                    D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                    vd.Format = srvFormat;
+                    vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                    vd.Texture2D.MipLevels = 1;
+                    hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+                    if(SUCCEEDED(hr)) {
+                        t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                        if(!t->defaultSampler) hr = E_OUTOFMEMORY;
+                    }
+                }
+                if(SUCCEEDED(hr)) {
+                    t->generation = ctx->generation;
+                    ctx->live.link(t.get());
+                    sp->depth = Texture(t.release());
+                }
+            }
+            if(FAILED(hr)) {   // 다음 프레임에 다시 시도. 만든 것은 소멸자가 놓음
+                LOGWITH("Failed to create the screen pass:", static_cast<long>(hr));
+                status = isDeviceLost(hr) ? SurfaceStatus::DEVICE_LOST : SurfaceStatus::LOST;
+                drainDebugMessages();
+                return;
+            }
+            sp->generation = ctx->generation;
+            ctx->live.link(sp.get());
+            p->screen = RenderPass(sp.release());
+        }
+
+        auto rp = static_cast<RenderPassObject*>(p->screen.get());
+        rp->rtvs[0] = p->rtv;   // 백버퍼의 RTV 를 빌려 넣음(크기를 바꾸면 다시 만들어짐)
+        const RenderPassCreationOptions& o = rp->options;
+
+        // 패스 열기: 앞서 SRV 로 묶인 것을 풀고, 타깃을 묶고 CLEAR 인 것을 지움, 뷰포트·가위는 타깃 전체
+        static ID3D11ShaderResourceView* const NULL_SRVS[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
+        BindCache& bc = ctx->bound;
+        if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
+        if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
+        for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+            std::fill(std::begin(bc.srvs[st]), std::end(bc.srvs[st]), nullptr);
+            bc.srvEnd[st] = 0;
+        }
+        c->OMSetRenderTargets(1, rp->rtvs, rp->dsv);
+        if(o.color[0].load == LoadOp::CLEAR) c->ClearRenderTargetView(rp->rtvs[0], o.color[0].clear);
+        if(rp->dsv && o.depth.load == LoadOp::CLEAR) {
+            const UINT flags = D3D11_CLEAR_DEPTH | (hasStencil(o.depth.format) ? D3D11_CLEAR_STENCIL : 0);
+            c->ClearDepthStencilView(rp->dsv, flags, o.depth.clearDepth, static_cast<UINT8>(o.depth.clearStencil));
+        }
+        const D3D11_VIEWPORT vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
+        c->RSSetViewports(1, &vp);
+        const D3D11_RECT sc{ 0, 0, LONG(o.width), LONG(o.height) };
+        c->RSSetScissorRects(1, &sc);
+
+        // 기록 콜백. 없으면 지우기만 하고 표시
+        rp->beginRecording();
+        if(recorder) recorder->record(p->screen);
+        rp->endRecording();
+
+        // 패스 닫기: 타깃을 풂(sampledAfter 깊이를 다음 노드가 읽을 수 있게. flip 모델은 Present 가 백버퍼도 풂)
+        c->OMSetRenderTargets(0, nullptr, nullptr);
 
         const bool vsync = detail::windowGfx(w)->vsync;
         const UINT interval = vsync ? 1 : 0;
@@ -391,5 +2292,13 @@ namespace yr {
             status = SurfaceStatus::READY;   // DXGI_STATUS_OCCLUDED 도 성공 코드라 여기에 듭니다
         }
         drainDebugMessages();
+    }
+
+    TargetLayout PresentGraph::targetLayout() const {
+        auto p = static_cast<const PresentData*>(data);
+        TargetLayout t;
+        t.color[0] = p && p->swapchain ? TextureFormat::BGRA8_UNORM : TextureFormat::NONE;
+        t.depthStencil = passOptions->depth.format;
+        return t;
     }
 }
