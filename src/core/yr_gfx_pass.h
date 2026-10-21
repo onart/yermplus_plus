@@ -85,6 +85,8 @@ namespace yr {
             float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
             StoreOp store = StoreOp::STORE;
             /// 끝나면 셰이더가 읽음: 패스가 끝날 때 셰이더 읽기 레이아웃으로 넘겨 두므로, 받는 노드는 colorTarget(i) 를 세트에 넣어 읽기만 하면 됩니다.
+            /// 만들 때부터 그 레이아웃이라(내용은 정해지지 않음) 패스 노드가 아직 돌지 않았어도 읽을 수 있습니다.
+            /// 같은 패스 안에서 자기 타깃을 읽는 세트는 그리기 때 알리고 건너뜁니다.
             bool sampledAfter = false;
             /// 복사·읽기(G5)의 원본으로 씀. 타깃 이미지의 용도는 이 두 표시로 정해집니다.
             bool copySource = false;

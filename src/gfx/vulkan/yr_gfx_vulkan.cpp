@@ -3326,6 +3326,42 @@ namespace yr {
             fi.layers = 1;
             r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &p->framebuffer);
         }
+        // ---- sampledAfter 타깃은 처음부터 셰이더 읽기 레이아웃으로(내용은 정해지지 않음). 노드가 아직 돌지 않았거나 선행 연결이
+        //      빠져도 읽는 쪽의 레이아웃이 맞습니다. 업로드 명령 버퍼(묶음 안이면 묶음 끝)로 그래픽스 큐에서 넘깁니다 —
+        //      TQ 가 있으면 그 짝 획득 제출에 싣습니다(아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음) ----
+        if(r == VK_SUCCESS) {
+            VkImageMemoryBarrier inits[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            TextureObject* targets[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            uint32_t n = 0;
+            for(uint32_t i = 0; i < colorCount; ++i) {
+                if(!o.color[i].sampledAfter) continue;
+                targets[n] = static_cast<TextureObject*>(p->colors[i].get());
+                inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                ++n;
+                p->colorLayout[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            if(hasDepth && dt.sampledAfter) {
+                targets[n] = static_cast<TextureObject*>(p->depth.get());
+                inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                inits[n].subresourceRange.aspectMask = p->depthAspects;
+                ++n;
+                p->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            if(n) r = openUploadCmd();
+            if(n && r == VK_SUCCESS) {
+                UploadRecorder& u = ctx->upload;
+                if(ctx->hasTransferQueue) u.acquireImages.insert(u.acquireImages.end(), inits, inits + n);
+                else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, n, inits);
+                for(uint32_t i = 0; i < n; ++i) {
+                    targets[i]->uploadSerial = UNSUBMITTED;
+                    u.stamps.push_back(targets[i]);
+                }
+                r = finishCreationUpload();
+            }
+        }
         if(r != VK_SUCCESS) {
             destroyRenderPassObject(p.release(), ctx->vma);
             failVk(r);
@@ -3523,6 +3559,12 @@ namespace yr {
             }
             if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
                 || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
+                // 이 패스의 타깃을 읽는 세트(피드백 루프)는 레이아웃이 맞지 않으므로 알리고 건너뜀. 묶을 때만 보면 됨(생략은 이미 본 것)
+                for(const Texture& t : w.set->textures) {
+                    bool own = p->depth && t.get() == p->depth.get();
+                    for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = t.get() == p->colors[i].get();
+                    if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                }
                 vkCmdBindDescriptorSets(p->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, l->layout, s, 1, &vs, w.offsetCount, w.offsets);
                 b.set = vs;
                 b.layout = l;
