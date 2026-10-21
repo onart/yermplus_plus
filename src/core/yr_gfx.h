@@ -186,6 +186,9 @@ namespace yr {
         /// 기본: color[0] 지움(검정)·저장, 깊이 없음.
         void setPassOptions(const RenderPassCreationOptions& opts);
         /// 화면 패스에서 쓸 파이프라인의 타깃 배치(스왑체인 포맷 + 깊이). 스왑체인을 아직 만들지 못했으면 색 포맷이 NONE 입니다.
+        /// 표면이 붙어야 정해지고(android 는 앱 시작 뒤), 표면·스왑체인을 다시 만들 때 바뀔 수 있습니다. 그래서 화면용 파이프라인은
+        /// 기록 콜백 안에서 pass.targetLayout() 을 보고, 마지막으로 만든 배치와 다르면 다시 만드는 것을 권합니다
+        /// (record 는 화면 패스가 있을 때만 불리므로 그 안의 배치는 늘 확정된 값입니다).
         /// 링크된 백엔드의 번역 단위가 정의합니다.
         TargetLayout targetLayout() const;
 
