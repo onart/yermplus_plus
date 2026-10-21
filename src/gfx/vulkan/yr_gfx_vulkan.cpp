@@ -1864,7 +1864,7 @@ namespace yr {
             return {};
         }
         if(o.size > ctx->limits.maxUniformBufferRange) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
             return {};
         }
 
@@ -2129,14 +2129,18 @@ namespace yr {
         }
         // 깊이 텍스처는 렌더 타깃(G3)에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
         const uint32_t maxDim = cube ? ctx->limits.maxImageDimensionCube : ctx->limits.maxImageDimension2D;
-        if(isDepthFormat(o.format) || o.width > maxDim || o.height > maxDim) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+        if(isDepthFormat(o.format)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
+            return {};
+        }
+        if(o.width > maxDim || o.height > maxDim) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
         VkFormatProperties fp;
         vkGetPhysicalDeviceFormatProperties(ctx->gpu, format, &fp);
         if(!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
 
@@ -2411,7 +2415,7 @@ namespace yr {
         const ShaderStage stage = blob.stage();
         if((stage == ShaderStage::GEOMETRY && !ctx->features.geometryShader)
             || ((stage == ShaderStage::TESS_CONTROL || stage == ShaderStage::TESS_EVALUATION) && !ctx->features.tessellationShader)) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
             return {};
         }
         size_t codeSize = 0;
@@ -2504,8 +2508,12 @@ namespace yr {
 
         // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이, 깊이는 깊이 포맷. 서브패스·MSAA 는 아직 ----
         const TargetLayout& tl = o.targets;
-        if(tl.subpass != 0 || tl.samples != 1) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+        if(tl.subpass != 0) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SUBPASS);
+            return {};
+        }
+        if(tl.samples != 1) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
             return {};
         }
         VkFormat colorFormats[TargetLayout::MAX_COLOR_TARGETS]{};
@@ -2521,7 +2529,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(f, FormatUsage::COLOR_TARGET)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
             colorFormats[colorCount++] = toVkFormat(f);
@@ -2533,7 +2541,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
                 return {};
             }
             depthFormat = toVkFormat(tl.depthStencil);
@@ -2575,7 +2583,7 @@ namespace yr {
                 return {};
             }
             if(stride > ctx->limits.maxVertexInputBindingStride || attrCount + count > maxAttrs || attrCount + count > std::size(attrs)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
                 return {};
             }
             bindings[bindingCount++] = { stream, stride, stream == 0 ? VK_VERTEX_INPUT_RATE_VERTEX : VK_VERTEX_INPUT_RATE_INSTANCE };
@@ -2591,7 +2599,7 @@ namespace yr {
                 VkFormatProperties fp{};
                 if(vf != VK_FORMAT_UNDEFINED) vkGetPhysicalDeviceFormatProperties(ctx->gpu, vf, &fp);
                 if(!(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) {
-                    detail::setGfxResult(GfxResult::UNSUPPORTED);
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_FORMAT);
                     return {};
                 }
                 byLocation[a.location] = &a;
@@ -2603,13 +2611,13 @@ namespace yr {
             const VertexAttribute* a = in.location < maxAttrs ? byLocation[in.location] : nullptr;
             if(!a) {
                 LOGWITH("Pipeline vertex input mismatch: no attribute for shader input location", uint32_t(in.location));
-                detail::setGfxResult(GfxResult::MISMATCH);
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_MISSING);
                 return {};
             }
             if(a->components != in.components) {
                 LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location), ": attribute has", a->components,
                     "components, shader reads", uint32_t(in.components));
-                detail::setGfxResult(GfxResult::MISMATCH);
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_COMPONENTS);
                 return {};
             }
             const bool signedInt = a->type == VertexType::I8 || a->type == VertexType::I16 || a->type == VertexType::I32;
@@ -2621,7 +2629,7 @@ namespace yr {
             if(!ok) {
                 LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location),
                     ": attribute type/normalization does not match shader base type", uint32_t(in.baseType), "(0 float, 1 int, 2 uint)");
-                detail::setGfxResult(GfxResult::MISMATCH);
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_TYPE);
                 return {};
             }
         }
@@ -2669,7 +2677,7 @@ namespace yr {
         }
         // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
         if(o.topology == Topology::POINT_LIST) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
             return {};
         }
 
@@ -2692,9 +2700,12 @@ namespace yr {
             blends[i].alphaBlendOp = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
             blends[i].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
         }
-        if((independent && !ctx->features.independentBlend)
-            || (dualSource && (!ctx->features.dualSrcBlend || colorCount > ctx->limits.maxFragmentDualSrcAttachments))) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+        if(independent && !ctx->features.independentBlend) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::INDEPENDENT_BLEND);
+            return {};
+        }
+        if(dualSource && (!ctx->features.dualSrcBlend || colorCount > ctx->limits.maxFragmentDualSrcAttachments)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);
             return {};
         }
 
@@ -2702,12 +2713,16 @@ namespace yr {
         StageLayoutMerger merger;
         if(merger.add(*vs) != GfxResult::OK || (fs && merger.add(*fs) != GfxResult::OK)) {
             LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
-            detail::setGfxResult(GfxResult::MISMATCH);
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
             return {};
         }
         const LayoutCache::PipelineLayoutEntry* layout = nullptr;
         VkResult r = VK_SUCCESS;
         const GfxResult lr = merger.acquire(VK_SHADER_STAGE_ALL_GRAPHICS, &layout, &r);
+        if(lr == GfxResult::UNSUPPORTED) {   // acquire 의 UNSUPPORTED 는 한도 초과뿐
+            detail::setGfxResult(lr, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
         if(lr != GfxResult::OK) {
             detail::setGfxResult(lr, static_cast<int64_t>(r));
             return {};
@@ -2948,7 +2963,7 @@ namespace yr {
         // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼 — G5)
         if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
             || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
 
@@ -2961,7 +2976,7 @@ namespace yr {
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
                 count(ShaderResourceType::SAMPLER), ")");
-            detail::setGfxResult(GfxResult::MISMATCH);
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
@@ -2984,7 +2999,7 @@ namespace yr {
                 }
                 if(b->dynamic != dynamicSlot) {
                     LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "UBO slot", i, "got a buffer created with dynamic =", b->dynamic);
-                    detail::setGfxResult(GfxResult::MISMATCH);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::UBO_DYNAMIC_FLAG);
                     return {};
                 }
                 (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
@@ -3009,7 +3024,7 @@ namespace yr {
             s->samplers.push_back(*o.samplers[i]);
         }
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
         }
 
@@ -3170,7 +3185,7 @@ namespace yr {
             return {};
         }
         if(o.width > ctx->limits.maxFramebufferWidth || o.height > ctx->limits.maxFramebufferHeight) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
         uint32_t colorCount = 0;
@@ -3186,8 +3201,12 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET) || (c.sampledAfter && !supportsFormat(c.format, FormatUsage::SAMPLED))) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED);
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            if(c.sampledAfter && !supportsFormat(c.format, FormatUsage::SAMPLED)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
                 return {};
             }
             ++colorCount;
@@ -3199,8 +3218,12 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(hasDepth && (!supportsFormat(dt.format, FormatUsage::DEPTH_TARGET) || (dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)))) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+        if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+            return {};
+        }
+        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
         if(colorCount == 0 && !hasDepth) {

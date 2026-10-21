@@ -11,7 +11,7 @@ namespace yr {
     namespace {
         template<class H>
         H unsupported() {
-            detail::setGfxResult(GfxResult::UNSUPPORTED);
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
             return H{};
         }
     }

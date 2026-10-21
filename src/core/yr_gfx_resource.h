@@ -11,8 +11,8 @@
 //       아직 덜 끝났으면 그때 CPU 가 기다립니다(멈칫을 피하려면 isUploaded 로 확인). 생성마다 바로 제출하고,
 //       묶음(UploadBatch) 안에서 만든 것은 묶음이 끝날 때 한 번에 제출합니다.
 // 스레드: 생성 함수, 핸들의 복사·해제, 공개 멤버 함수는 모두 tick 스레드에서만 부릅니다. 카운터는 원자적이 아닙니다.
-// 오류: 생성이 실패하면 빈 핸들을 돌려줍니다. 이유는 Graphics::lastResult()(공용)와 Graphics::backendResult()
-//       (백엔드 고유 값: VkResult, HRESULT, GLenum 등)로 묻습니다.
+// 오류: 생성이 실패하면 빈 핸들을 돌려줍니다. 이유는 Graphics::lastResult()(공용), Graphics::lastReason()(UNSUPPORTED·
+//       MISMATCH 의 구체적 원인, GfxReason)과 Graphics::backendResult()(백엔드 고유 값: VkResult, HRESULT, GLenum 등)로 묻습니다.
 // 준고급: 일부 백엔드에만 있는 기능은 Graphics::supports(GfxFeature)로 먼저 묻고, 쓰면 미지원 백엔드에서는
 //       GfxResult::UNSUPPORTED 로 실패합니다. 그 기능의 인터페이스는 여기 기본 옵션과 따로 둡니다.
 //
@@ -55,6 +55,66 @@ namespace yr {
         DEVICE_LOST,
         /// 위로 분류하지 못한 백엔드 실패. backendResult() 를 보십시오.
         BACKEND_ERROR,
+    };
+
+    /// 실패의 구체적 원인. Graphics::lastReason() 으로 묻습니다. 결과가 UNSUPPORTED·MISMATCH 일 때 채우고(값마다 어느 결과와
+    /// 짝인지 적음), 그 밖에는 NONE 입니다. 프로그램이 원인으로 갈라 대체 경로를 고를 수 있게 하려는 것입니다. 새 값은 맨 뒤에.
+    enum class GfxReason : uint32_t {
+        NONE,
+        /// UNSUPPORTED: 링크된 백엔드가 이 기능을 아직 구현하지 않음.
+        NOT_IMPLEMENTED,
+        /// UNSUPPORTED: 장치가 이 포맷을 셰이더에서 샘플링하지 못함(Graphics::supportsFormat(f, SAMPLED)).
+        FORMAT_SAMPLED,
+        /// UNSUPPORTED: 장치가 이 포맷을 색 타깃으로 쓰지 못함.
+        FORMAT_COLOR_TARGET,
+        /// UNSUPPORTED: 장치가 이 포맷을 깊이·스텐실 타깃으로 쓰지 못함.
+        FORMAT_DEPTH_TARGET,
+        /// UNSUPPORTED: 깊이 포맷 텍스처를 데이터로 만듦(깊이 텍스처는 렌더 타깃에서 생김).
+        DEPTH_TEXTURE,
+        /// UNSUPPORTED: 텍스처의 너비·높이가 장치 한도를 넘음.
+        TEXTURE_SIZE,
+        /// UNSUPPORTED: 렌더 타깃(패스)의 너비·높이가 장치 한도를 넘음.
+        TARGET_SIZE,
+        /// UNSUPPORTED: 유니폼 버퍼 칸 크기가 장치 한도를 넘음.
+        UNIFORM_BUFFER_SIZE,
+        /// UNSUPPORTED: 장치에 그 셰이더 단계(지오메트리·테셀레이션 등)가 없음.
+        SHADER_STAGE,
+        /// UNSUPPORTED: 파이프라인이 쓰는 세트 리소스 수나 push 크기가 장치 한도를 넘음.
+        RESOURCE_LIMIT,
+        /// UNSUPPORTED: 세트에 아직 채울 수 없는 리소스 타입(결합 샘플러·입력 첨부·저장 버퍼)이 있음.
+        RESOURCE_TYPE,
+        /// UNSUPPORTED: 세트 하나에 갱신 가능 UBO 가 백엔드 한도(Vulkan 32)보다 많음.
+        UPDATABLE_BUFFER_COUNT,
+        /// UNSUPPORTED: 서브패스 번호가 0 이 아님(준고급 SUBPASS).
+        SUBPASS,
+        /// UNSUPPORTED: 표본 수가 1 이 아님(MSAA 는 G5).
+        MULTISAMPLE,
+        /// UNSUPPORTED: 정점 간격이나 속성 수가 장치 한도를 넘음.
+        VERTEX_INPUT_LIMIT,
+        /// UNSUPPORTED: 정점 속성의 타입·성분 수·정규화 조합이 없음(8·16비트 3성분, 정규화 32비트 정수 등).
+        VERTEX_FORMAT,
+        /// UNSUPPORTED: 점 그리기(준고급 POINT_LIST).
+        POINT_LIST,
+        /// UNSUPPORTED: 색 타깃마다 블렌드가 다른데 장치가 독립 블렌드를 못 함.
+        INDEPENDENT_BLEND,
+        /// UNSUPPORTED: SRC1 블렌드 인자(이중 소스)를 장치가 못 하거나 색 타깃이 장치 한도보다 많음.
+        DUAL_SOURCE_BLEND,
+        /// UNSUPPORTED: 스텐실 앞·뒷면의 reference·writeMask·compareMask 가 다름(D3D11 등은 면마다 따로 두지 못함).
+        STENCIL_FACES_DIFFER,
+        /// UNSUPPORTED: 색 블렌드 인자에 CONSTANT_ALPHA·ONE_MINUS_CONSTANT_ALPHA(D3D11 등은 상수 색만 있음. 알파 인자 자리는 됨).
+        CONSTANT_ALPHA_COLOR_FACTOR,
+        /// MISMATCH: 정점 셰이더가 읽는 location 에 정점 속성이 없음.
+        VERTEX_INPUT_MISSING,
+        /// MISMATCH: 정점 속성과 셰이더 입력의 성분 수가 다름.
+        VERTEX_INPUT_COMPONENTS,
+        /// MISMATCH: 정점 속성의 타입·정규화가 셰이더 입력의 기본 타입(float·int·uint)과 맞지 않음.
+        VERTEX_INPUT_TYPE,
+        /// MISMATCH: 한 세트를 정점·프래그먼트 단계가 다르게 선언함.
+        STAGE_SET_LAYOUT,
+        /// MISMATCH: 세트에 준 리소스 개수가 레이아웃의 타입별 개수와 다름.
+        SET_RESOURCE_COUNT,
+        /// MISMATCH: 정적 UBO 자리에 dynamic = true 버퍼를, 또는 동적 자리에 dynamic = false 버퍼를 줌.
+        UBO_DYNAMIC_FLAG,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -297,8 +357,10 @@ namespace yr {
     // =====================================================================
 
     namespace detail {
-        /// 백엔드가 생성 함수 끝에 결과를 남깁니다(Graphics::lastResult·backendResult 가 읽음).
+        /// 백엔드가 생성 함수 끝에 결과를 남깁니다(Graphics::lastResult·backendResult 가 읽음). 원인은 NONE 이 됩니다.
         void setGfxResult(GfxResult result, int64_t backend = 0);
+        /// 원인과 함께 남깁니다(Graphics::lastReason 이 읽음). 백엔드 고유 값은 0 이 됩니다.
+        void setGfxResult(GfxResult result, GfxReason reason);
 
         /// 백엔드 리소스 객체의 머리. 백엔드 객체가 이것을 첫 멤버(기반)로 두고, 핸들은 이 포인터를 듭니다.
         struct GfxObject {

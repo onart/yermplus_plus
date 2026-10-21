@@ -10,15 +10,24 @@ namespace yr {
     namespace {
         GfxResult lastGfxResult = GfxResult::OK;
         int64_t lastBackendResult = 0;
+        GfxReason lastGfxReason = GfxReason::NONE;
     }
 
     void detail::setGfxResult(GfxResult result, int64_t backend) {
         lastGfxResult = result;
         lastBackendResult = backend;
+        lastGfxReason = GfxReason::NONE;
+    }
+
+    void detail::setGfxResult(GfxResult result, GfxReason reason) {
+        lastGfxResult = result;
+        lastBackendResult = 0;
+        lastGfxReason = reason;
     }
 
     GfxResult Graphics::lastResult() { return lastGfxResult; }
     int64_t Graphics::backendResult() { return lastBackendResult; }
+    GfxReason Graphics::lastReason() { return lastGfxReason; }
 
     UploadBatch::UploadBatch() { Graphics::beginUploadBatch(); }
     UploadBatch::~UploadBatch() { Graphics::endUploadBatch(); }

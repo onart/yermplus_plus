@@ -73,6 +73,8 @@ namespace yr {
         static GfxResult lastResult();
         /// 그 결과의 백엔드 고유 값(VkResult, HRESULT, GLenum 등). 백엔드 호출에서 생긴 실패가 아니면 0.
         static int64_t backendResult();
+        /// 그 결과의 구체적 원인(UNSUPPORTED·MISMATCH 일 때, yr_gfx_resource.h 의 GfxReason). 그 밖에는 NONE.
+        static GfxReason lastReason();
     private:
         /// 디바이스를 만듭니다. Context 가 메인 창을 만든 직후 부르고, 실패하면 앱을 시작하지 않습니다.
         /// 이미 만들어져 있으면 true. **실패하면 아무것도 남기지 않습니다**(free 를 부를 필요 없음).
