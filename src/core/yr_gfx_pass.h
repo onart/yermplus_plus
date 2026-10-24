@@ -41,6 +41,9 @@ namespace yr {
         /// 널 메시에 count 0 은 그릴 것이 없으므로 그리지 않고 YR_DEBUG_ALERT 로 알립니다(실수인지 확인).
         uint32_t first = 0;
         uint32_t count = 0;
+        /// first·firstInstance 가 0 이 아닐 때 셰이더가 읽는 정점·인스턴스 번호(gl_VertexIndex·gl_InstanceIndex)에 시작 값이 더해지는지는
+        /// 백엔드마다 다릅니다(Vulkan 은 더하고, D3D 의 SV_VertexID·SV_InstanceID 와 GL 계열의 gl_InstanceID 는 더하지 않음). 엔진은 보정하지
+        /// 않으니 번호를 읽는 셰이더는 시작 값을 직접 넘깁니다(push 등). 속성으로 읽는 인스턴스 데이터는 어느 백엔드든 firstInstance 부터입니다.
         uint32_t firstInstance = 0;
         uint32_t instanceCount = 1;
         /// push 상수 바이트(오프셋 0 부터 pushSize 바이트). 가리키는 메모리는 record 호출 동안만 유효하면 됩니다. 없으면 nullptr·0.
@@ -117,6 +120,9 @@ namespace yr {
         /// 화면 패스에서 클립 공간에 곱해야 할 시계 방향 회전(90° 단위, 0~3). android 프리로테이션이고, 오프스크린 패스는 늘 0.
         /// width()·height() 는 회전 전(논리) 크기입니다.
         uint32_t rotationQuarters() const;
+        /// 이 패스에 그릴 투영·역투영에 넘길 클립 규약(yr_projection.h). 화면 패스는 NATIVE_CLIP_CONVENTION 이고, 오프스크린 패스는
+        /// GLES·WebGL 만 Z_MINUS1_Y_FLIPPED 입니다(렌더 타깃 행 순서를 다른 백엔드와 맞춤 — 감김은 백엔드가 맞추므로 그대로 둠).
+        ClipConvention clipConvention() const;
         /// sampledAfter 로 만든 색 타깃 i·깊이 타깃을 텍스처로 꺼냅니다(세트에 넣어 읽음). 아니면 빈 핸들.
         Texture colorTarget(uint32_t i) const;
         Texture depthTarget() const;

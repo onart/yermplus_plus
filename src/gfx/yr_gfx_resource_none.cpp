@@ -66,6 +66,7 @@ namespace yr {
     uint32_t RenderPass::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
     TargetLayout RenderPass::targetLayout() const { YR_DEBUG_ALERT("unreachable"); return TargetLayout{}; }
     uint32_t RenderPass::rotationQuarters() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    ClipConvention RenderPass::clipConvention() const { YR_DEBUG_ALERT("unreachable"); return NATIVE_CLIP_CONVENTION; }
     Texture RenderPass::colorTarget(uint32_t) const { YR_DEBUG_ALERT("unreachable"); return {}; }
     Texture RenderPass::depthTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
     void RenderPass::setViewport(float, float, float, float) { YR_DEBUG_ALERT("unreachable"); }

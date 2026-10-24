@@ -15,7 +15,7 @@
 // SHADER_RESOURCE_TYPE_ORDER 에도 같이 적습니다. 낡은 산출물은 resourceOrderHash 대조로 걸립니다.
 //
 // 세트가 없는 백엔드의 자리:
-//   GL·GLES·WebGL  UBO 블록 이름 yr_s<세트>_b<바인딩>, 결합 샘플러 이름 yr_cs<쌍 번호>, push 블록 이름 yr_push.
+//   GL·GLES·WebGL  UBO 블록 이름 yr_s<세트>_b<바인딩>, push 블록 이름 yr_push, 결합 샘플러 이름은 쌍의 내용으로(ShaderCombinedPair).
 //                  push UBO 바인딩 포인트는 SHADER_GL_PUSH_BINDING 이고 세트들은 그 다음부터 씁니다.
 //   GL(GLSL 460)   바인딩을 셰이더에 굽습니다(layout(binding=)). 단계와 무관한 규칙이라 정점·조각 셰이더를 따로 구워도 맞물립니다.
 //                  UBO 지점: 세트 s 는 1 + s × SHADER_GL_UBO_SET_STRIDE 부터 정적 UBO 칸, 이어서 동적 UBO 칸.
@@ -157,7 +157,8 @@ namespace yr {
         uint8_t reserved;
     };
 
-    /// GL·GLES·WebGL 의 결합 샘플러 하나(텍스처, 샘플러 쌍). GLSL·ESSL 에서 이름은 yr_cs<이 표의 번호>입니다.
+    /// GL·GLES·WebGL 의 결합 샘플러 하나(텍스처, 샘플러 쌍). GLSL·ESSL 에서 이름은 yr_cs_t<텍스처 세트>_<텍스처 바인딩>_s<샘플러 세트>_<샘플러 바인딩>,
+    /// 샘플러 없는 짝은 yr_cs_t<세트>_<바인딩>_n 입니다(번호가 아니라 내용으로 지어, 링크 때 단계 사이 같은 이름 = 같은 쌍).
     /// 텍스처 배열이면 arraySize 칸짜리 결합 샘플러 배열이 되고, 각 칸이 텍스처 칸과 같은 샘플러를 짝짓습니다.
     /// 샘플러 없이 쓰는 텍스처(texelFetch 등)는 samplerSet·samplerBinding 이 SHADER_NO_REGISTER 이고, 엔진이 아무 샘플러나 붙입니다.
     /// 샘플러 배열은 GL 계열로 옮길 수 없어 그런 셰이더에는 GLSL·ESSL 블롭이 없습니다.

@@ -1,92 +1,69 @@
-#include "../../core/yr_gfx.h"
+#include "../gles_common/yr_gfx_gles_common.h"
 #include "../../core/yr_log.h"
-#include "../../platform/yr_gui_internal.h"
-#include <GLES3/gl3.h>
 #include <EGL/egl.h>
 #include <android/native_window.h>
 
-#include <cstdint>
+#include <cstring>
+#include <string>
+
+// android GLES 3.0 의 플랫폼 몫(yr_gfx_gles_common.h). 리소스·기록·화면 패스는 gles_common 이 합니다.
+// EGL 디스플레이·컨텍스트·표면은 플랫폼이 창과 함께 만들어 둡니다(yr_gui_mobile.cpp). 표면이 없는 동안(TERM_WINDOW ~ INIT_WINDOW)
+// 컨텍스트는 표면 없이 붙어 있어 리소스는 그대로 살아 있습니다.
 
 namespace yr {
     const char* backendName() noexcept { return "opengles3"; }
 
-    // ---- 디바이스 (설계 03 U5/U15) -----------------------------------------------------------
-    // EGL 디스플레이·컨텍스트·표면은 플랫폼이 창과 함께 만들어 둡니다(GL3 의 GLFW 와 같은 자리).
-    // 여기서는 메인 창 컨텍스트를 현재로 두기만 합니다. 표면이 아직 없으면 현재로 못 둘 수 있고,
-    // 그러면 정보 로그만 건너뜁니다(present 노드가 표면이 붙은 뒤 다시 붙임).
-    static bool loaded = false;
+    namespace gles_common {
+        bool GLPlatform::contextReady() { return eglGetCurrentContext() != EGL_NO_CONTEXT; }
 
-    static bool hasCurrentContext() { return eglGetCurrentContext() != EGL_NO_CONTEXT; }
-
-    bool Graphics::init() {
-        if(loaded) return true;
-        Window& w = Window::getMainWindow();
-        if(!w.isValid()) return false;
-        w.setMainThread();
-        loaded = true;
-        if(hasCurrentContext()) {
-            LOGWITH("GLES", reinterpret_cast<const char*>(glGetString(GL_VERSION)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
-        }
-        return true;
-    }
-
-    void Graphics::free() {
-        if(loaded && hasCurrentContext()) glFinish();
-        loaded = false;
-    }
-
-    void Graphics::waitDeviceIdle() {
-        if(loaded && hasCurrentContext()) glFinish();
-    }
-
-    // ---- GfxGraph 백엔드 훅 (설계 03 U4). 제출 순서가 곧 동기화라 비어 있습니다 ---------------
-    namespace {
-        /// 스왑 간격은 EGLSurface 에 붙으므로 표면이 바뀌면 다시 반영합니다.
-        struct PresentData {
-            uint32_t surfaceGeneration = 0;   // 마지막으로 반영한 표면 세대
-            int interval = -1;                // 마지막으로 반영한 스왑 간격. -1 = 아직
-        };
-    }
-
-    void GfxGraph::createBackend() {}
-    void GfxGraph::destroyBackend() {
-        delete static_cast<PresentData*>(data);
-        data = nullptr;
-    }
-    void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
-    void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
-
-    // ---- present 노드 (설계 03 U15) ----------------------------------------------------------
-    void PresentGraph::createSwapchain() {}   // 기본 프레임버퍼가 EGLSurface 와 함께 있음
-
-    void PresentGraph::execute() {
-        Window& w = getWindow();
-        const detail::NativeHandle h = detail::nativeHandle(w);
-        if(!loaded || !h.window) { status = SurfaceStatus::LOST; return; }   // TERM_WINDOW ~ INIT_WINDOW
-
-        const int width = h.width, height = h.height;
-        if(width <= 0 || height <= 0) { status = SurfaceStatus::MINIMIZED; return; }
-
-        w.setMainThread();
-
-        auto p = static_cast<PresentData*>(data);
-        if(!p) {
-            p = new PresentData;
-            data = p;
-        }
-        const int want = detail::windowGfx(w)->vsync ? 1 : 0;
-        if(p->surfaceGeneration != h.surfaceGeneration || p->interval != want) {
-            w.glRefreshInterval(want);   // 현재 표면(= 이 창) 기준
-            p->surfaceGeneration = h.surfaceGeneration;
-            p->interval = want;
+        // 타깃별 블렌드: ES 3.2 코어 함수, 없으면 OES_draw_buffers_indexed 의 OES 함수. 둘 다 eglGetProcAddress 로 읽습니다
+        // (NDK 의 GLES3/gl3.h 는 3.0 선언뿐). 표준 이름만 있고 확장이 목록에 없을 수 있어 버전·확장을 먼저 봅니다.
+        void GLPlatform::queryCaps(PlatformCaps* caps) {
+            GLint major = 0, minor = 0;
+            glGetIntegerv(GL_MAJOR_VERSION, &major);
+            glGetIntegerv(GL_MINOR_VERSION, &minor);
+            const bool es31 = major > 3 || (major == 3 && minor >= 1);
+            const bool es32 = major > 3 || (major == 3 && minor >= 2);
+            bool indexedExt = false;
+            GLint extensionCount = 0;
+            glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+            for(GLint i = 0; i < extensionCount && !indexedExt; ++i) {
+                const char* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+                indexedExt = e && std::strcmp(e, "GL_OES_draw_buffers_indexed") == 0;
+            }
+            const char* suffix = es32 ? "" : indexedExt ? "OES" : nullptr;
+            if(suffix) {
+                const std::string s(suffix);
+                caps->enablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glEnablei" + s).c_str()));
+                caps->disablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glDisablei" + s).c_str()));
+                caps->blendFuncSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum, GLenum, GLenum)>(eglGetProcAddress(("glBlendFuncSeparatei" + s).c_str()));
+                caps->blendEquationSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum)>(eglGetProcAddress(("glBlendEquationSeparatei" + s).c_str()));
+                if(!caps->enablei || !caps->disablei || !caps->blendFuncSeparatei || !caps->blendEquationSeparatei) {
+                    caps->enablei = caps->disablei = nullptr;
+                    caps->blendFuncSeparatei = nullptr;
+                    caps->blendEquationSeparatei = nullptr;
+                }
+            }
+            // ES 3.1 부터 간격 상한을 물을 수 있고, 3.0 은 상한이 없어 넉넉한 값(2048 — ES 3.1 최소 보장)으로 둡니다
+            if(es31) glGetIntegerv(0x82E5 /* GL_MAX_VERTEX_ATTRIB_STRIDE */, &caps->maxAttribStride);
+            caps->webglRules = false;
         }
 
-        // 그리는 노드가 아직 없으므로 고정색으로 지웁니다.
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, width, height);
-        glClearColor(0.1f, 0.2f, 0.3f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        bool GLPlatform::surfaceUsable(Window& w, const detail::NativeHandle& h) {
+            if(!h.window) return false;
+            w.setMainThread();   // 표면을 다시 만들었으면 여기서 새 표면을 붙임
+            return true;
+        }
 
-        status = w.glPresent() ? SurfaceStatus::READY : SurfaceStatus::DEVICE_LOST;
+        SurfaceStatus GLPlatform::present(Window& w, const detail::NativeHandle& h, uint32_t* surfaceGeneration, int* interval) {
+            // 스왑 간격은 EGLSurface 에 붙으므로 표면이 바뀌면 다시 반영합니다.
+            const int want = detail::windowGfx(w)->vsync ? 1 : 0;
+            if(*surfaceGeneration != h.surfaceGeneration || *interval != want) {
+                w.glRefreshInterval(want);   // 현재 표면(= 이 창) 기준
+                *surfaceGeneration = h.surfaceGeneration;
+                *interval = want;
+            }
+            return w.glPresent() ? SurfaceStatus::READY : SurfaceStatus::DEVICE_LOST;
+        }
     }
 }

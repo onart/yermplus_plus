@@ -30,6 +30,10 @@ namespace yr {
                 for (int j = 0; j < 4; ++j) { r[2][j] = 2.0 * r[2][j] - r[3][j]; }
                 return true;
             }
+            if (clip == ClipConvention::Z_MINUS1_Y_FLIPPED) {
+                for (int j = 0; j < 4; ++j) { r[1][j] = -r[1][j]; r[2][j] = 2.0 * r[2][j] - r[3][j]; }
+                return true;
+            }
             return false;
         }
 
@@ -149,6 +153,7 @@ namespace yr {
         if (clip == ClipConvention::STANDARD) {}
         else if (clip == ClipConvention::Y_FLIPPED) { c.y = -c.y; }
         else if (clip == ClipConvention::Z_MINUS1) { c.z = 2.0f * c.z - 1.0f; }
+        else if (clip == ClipConvention::Z_MINUS1_Y_FLIPPED) { c.y = -c.y; c.z = 2.0f * c.z - 1.0f; }
         else { YR_DEBUG_ALERT("열거형 밖의 ClipConvention", int(clip)); return false; }
         const vec4 p = invViewProj * c;
         if (p.w == 0.0f || !finite(p.w)) { return false; }
@@ -204,7 +209,7 @@ namespace yr {
         if (clip == ClipConvention::STANDARD || clip == ClipConvention::Y_FLIPPED) {
             for (int j = 0; j < 4; ++j) { farRow[j] = r[2][j]; nearRow[j] = r[3][j] - r[2][j]; }   // 0 ≤ z ≤ w
         }
-        else if (clip == ClipConvention::Z_MINUS1) {
+        else if (clip == ClipConvention::Z_MINUS1 || clip == ClipConvention::Z_MINUS1_Y_FLIPPED) {
             for (int j = 0; j < 4; ++j) { farRow[j] = r[3][j] + r[2][j]; nearRow[j] = r[3][j] - r[2][j]; }   // -w ≤ z ≤ w
         }
         else { YR_DEBUG_ALERT("열거형 밖의 ClipConvention", int(clip)); return Frustum(); }

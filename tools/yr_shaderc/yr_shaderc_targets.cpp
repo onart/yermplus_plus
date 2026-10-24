@@ -46,6 +46,14 @@ namespace yrsc {
             return "yr_s" + std::to_string(set) + "_b" + std::to_string(binding);
         }
 
+        /// 결합 샘플러 이름은 쌍의 내용으로 짓습니다(yr_shader_format.h 의 ShaderCombinedPair). 링크하면 단계 사이 같은 이름의 유니폼이
+        /// 하나로 합쳐지므로, 번호로 지으면 정점·조각 셰이더의 다른 쌍이 한 이름이 됩니다.
+        std::string combinedName(const yr::ShaderCombinedPair& p) {
+            std::string name = "yr_cs_t" + std::to_string(p.textureSet) + "_" + std::to_string(p.textureBinding);
+            if(p.samplerSet == yr::SHADER_NO_REGISTER) { return name + "_n"; }
+            return name + "_s" + std::to_string(p.samplerSet) + "_" + std::to_string(p.samplerBinding);
+        }
+
         /// SPIRV-Cross 로 GLSL 460 또는 ESSL 300. 이름 규칙과 GLSL 의 바인딩 굽기 규칙은 yr_shader_format.h 머리 주석.
         bool makeGl(const std::string& path, const std::vector<uint32_t>& spirv, const Layout& layout, bool es, std::string* out,
                     std::vector<yr::ShaderCombinedPair>* pairs) {
@@ -124,7 +132,6 @@ namespace yrsc {
             const auto& combined = comp.get_combined_image_samplers();
             for(size_t i = 0; i < combined.size(); ++i) {
                 const spirv_cross::CombinedImageSampler& c = combined[i];
-                comp.set_name(c.combined_id, "yr_cs" + std::to_string(i));
                 yr::ShaderCombinedPair p{};
                 p.textureSet = static_cast<uint8_t>(comp.get_decoration(c.image_id, spv::DecorationDescriptorSet));
                 p.textureBinding = static_cast<uint8_t>(comp.get_decoration(c.image_id, spv::DecorationBinding));
@@ -138,6 +145,7 @@ namespace yrsc {
                 }
                 const spirv_cross::SPIRType& t = comp.get_type_from_variable(c.combined_id);
                 p.arraySize = t.array.empty() ? 1 : t.array[0];
+                comp.set_name(c.combined_id, combinedName(p));
                 pairs->push_back(p);
             }
 

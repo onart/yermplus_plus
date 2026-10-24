@@ -35,11 +35,15 @@ namespace yr {
         /// GLES3·WebGL, clip control 이 없는 GL. 깊이 -1~1, y 위. 저장 깊이 d 는 z_ndc = 2d - 1 로 들어갑니다
         /// (near 1, far -1 → 창 깊이 1·0). 깊이 버퍼 정밀도에서 역 Z 의 이득은 없지만 규약은 같습니다.
         Z_MINUS1,
+        /// GLES3·WebGL 의 오프스크린 패스(RenderPass::clipConvention). Z_MINUS1 에 y 뒤집기를 더한 것입니다.
+        /// GLES 는 NDC y = -1 을 렌더 타깃 메모리 0 행에 두므로, y 를 뒤집어 그리면 오프스크린 결과의 행 순서가 다른 백엔드와 같아집니다
+        /// (샘플링해도 위아래가 뒤집히지 않음). 감김은 백엔드가 그 패스에서 앞면 설정을 반대로 넣어 맞춥니다.
+        Z_MINUS1_Y_FLIPPED,
     };
 
     // ================================================================ 투영
     // 뷰 공간 점 (x, y, z, 1) → 클립 (x_c, y_c, z_c, w_c). 아래 식은 STANDARD 기준이고, Y_FLIPPED 는 y_c 의 부호를 뒤집고,
-    // Z_MINUS1 은 z_c' = 2·z_c - w_c 로 바꿉니다. 깊이 d = z_c / w_c 는 near 면 1, far 면 0 입니다.
+    // Z_MINUS1 은 z_c' = 2·z_c - w_c 로 바꾸고, Z_MINUS1_Y_FLIPPED 는 둘 다 합니다. 깊이 d = z_c / w_c 는 near 면 1, far 면 0 입니다.
 
     /// 원근 투영. fovY 는 세로 시야각(라디안, (0, π)), aspect = 너비 / 높이(> 0), 0 < zNear < zFar.
     /// g = 1 / tan(fovY / 2): x_c = (g / aspect)·x, y_c = g·y, w_c = z, z_c = A·z + B(A = -n / (f - n), B = n·f / (f - n)).

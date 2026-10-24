@@ -217,7 +217,7 @@ namespace yrsc {
         for(uint32_t i = 0; i < h.combinedPairCount; ++i) {
             yr::ShaderCombinedPair p;
             std::memcpy(&p, bytes.data() + h.combinedPairOffset + i * sizeof(p), sizeof(p));
-            std::printf("  yr_cs%u: texture (set %u, binding %u) + sampler (set %u, binding %u) x%u\n", i, p.textureSet, p.textureBinding,
+            std::printf("  pair %u: texture (set %u, binding %u) + sampler (set %u, binding %u) x%u\n", i, p.textureSet, p.textureBinding,
                         p.samplerSet, p.samplerBinding, p.arraySize);
         }
         static const char* const TARGETS[] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl" };

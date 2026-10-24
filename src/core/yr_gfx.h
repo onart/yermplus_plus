@@ -15,7 +15,8 @@ namespace yr {
     /// 빌드된 백엔드의 클립 공간 규약. 투영·역투영·절두체 함수에 넘깁니다(yr_projection.h).
     /// GL(4.6)은 glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE) 이라 STANDARD 입니다. UPPER_LEFT 는 렌더 타깃의 행 순서를 D3D 와 같게
     /// 만들고(오프스크린 결과를 샘플링해도 뒤집히지 않음), 화면 패스는 FBO 에 그린 뒤 위아래를 뒤집어 기본 프레임버퍼로 옮깁니다.
-    /// GLES·WebGL 은 glClipControl 이 없어 Z_MINUS1 입니다.
+    /// GLES·WebGL 은 glClipControl 이 없어 Z_MINUS1 입니다. 다만 오프스크린 패스는 Z_MINUS1_Y_FLIPPED 이므로 패스에 그릴 투영은
+    /// RenderPass::clipConvention() 으로 고르는 것이 기본입니다(이 상수는 화면 패스의 값).
 #if defined(YR_USE_VULKAN)
     inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::Y_FLIPPED;
 #elif defined(YR_USE_D3D11) || defined(YR_USE_D3D12) || defined(YR_USE_WEBGPU) || defined(YR_USE_GL3)

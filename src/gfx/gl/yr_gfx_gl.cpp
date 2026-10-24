@@ -1513,6 +1513,12 @@ namespace yr {
         return 0;
     }
 
+    // 화면·오프스크린 패스 모두 빌드된 백엔드의 규약입니다.
+    ClipConvention RenderPass::clipConvention() const {
+        if(!get()) { YR_DEBUG_ALERT("empty RenderPass handle"); }
+        return NATIVE_CLIP_CONVENTION;
+    }
+
     Texture RenderPass::colorTarget(uint32_t i) const {
         auto p = static_cast<const RenderPassObject*>(get());
         if(!p || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};

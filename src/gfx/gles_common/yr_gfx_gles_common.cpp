@@ -1,0 +1,2168 @@
+#include "yr_gfx_gles_common.h"
+#include "../../core/yr_gfx_pass.h"
+#include "../../core/yr_log.h"
+#include "../../shaders/yr_shader_blob.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+// EXT_texture_filter_anisotropic(GLES3/gl3.h 에는 없음)
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#   define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#endif
+#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+#   define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#endif
+
+namespace yr {
+    using gles_common::GLPlatform;
+    using gles_common::PlatformCaps;
+
+    namespace {
+        // ---- 리소스 객체 공통 -------------------------------------------------------------------
+        //
+        // GL 4.6 과 같은 계약입니다(spec-04e·04f): 지연 해제가 없고 마지막 참조가 놓이면 그 자리에서 glDelete* 를 부릅니다(GPU 가 쓰는 중이어도
+        // 드라이버가 미룸). 모든 GL 호출은 tick 스레드에서 메인 창 컨텍스트가 붙은 채로 합니다. GLES 3.0 에는 DSA 가 없어 객체를 고칠 때 묶어야
+        // 하므로, 묶는 자리가 그리기 상태와 겹치지 않게 합니다: 버퍼는 GL_COPY_WRITE_BUFFER 에 묶어 고치고(정점·UBO 바인딩을 건드리지 않음.
+        // 인덱스 버퍼만 WebGL 규칙 때문에 기본 VAO 의 인덱스 자리에서 — createMesh),
+        // 텍스처는 유닛 0 에 묶어 고친 뒤 그 유닛의 바인딩 기억을 지우며, FBO·VAO·프로그램은 컨텍스트가 기억하는 지금 것으로 되돌려 놓습니다
+        // (기록 중에 리소스를 만들어도 그리기 상태가 바뀌지 않음).
+
+        struct GLObject : detail::GfxObject {
+            GLObject* livePrev = nullptr;   // LiveList
+            GLObject* liveNext = nullptr;
+            uint32_t generation = 0;        // 만든 디바이스 세대
+            /// 살아 있는 목록에 넣을 때 매기는 번호(디바이스 안에서 겹치지 않음). GL 이름은 지운 뒤 다시 쓰일 수 있어,
+            /// 바인딩 기억(BindCache, VAO 의 버퍼)은 이름이 아니라 이 번호로 같은지 봅니다.
+            uint64_t serial = 0;
+
+            virtual ~GLObject() = default;
+            /// GL 객체를 지우고 이름을 0 으로 둡니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다.
+            virtual void releaseGpu() = 0;
+            /// 지금 디바이스의 것인가. free 뒤면 GPU 쪽은 이미 놓였습니다(아래 ctx 뒤에 정의).
+            bool isCurrent() const;
+            /// 마지막 참조가 놓였을 때(핸들의 disposeValue). 살아 있는 목록에서 빼고 지웁니다.
+            void dispose();
+        };
+
+        /// 핸들이 살아 있는 리소스(침입형 양방향 목록). 디바이스를 놓을 때 남은 것의 GPU 쪽을 강제로 놓는 데 씁니다.
+        struct LiveList {
+            GLObject* head = nullptr;
+            uint32_t count = 0;
+            uint64_t issued = 0;   // 마지막으로 매긴 serial
+
+            void link(GLObject* o) {
+                o->serial = ++issued;
+                o->livePrev = nullptr;
+                o->liveNext = head;
+                if(head) head->livePrev = o;
+                head = o;
+                ++count;
+            }
+            void unlink(GLObject* o) {
+                if(o->livePrev) o->livePrev->liveNext = o->liveNext;
+                else head = o->liveNext;
+                if(o->liveNext) o->liveNext->livePrev = o->livePrev;
+                o->livePrev = o->liveNext = nullptr;
+                --count;
+            }
+        };
+
+        /// GL 의 고정 상태 중 파이프라인이 정하는 것. 파이프라인이 값으로 들고, 묶을 때 컨텍스트가 기억하는 지금 값과 다른 것만 넣습니다.
+        struct FixedState {
+            bool cull = false;
+            GLenum cullFace = GL_BACK;
+            GLenum frontFace = GL_CCW;
+            bool depthTest = false;
+            bool depthWrite = true;
+            GLenum depthFunc = GL_LESS;
+            bool stencilTest = false;
+            struct StencilFace {
+                GLenum func = GL_ALWAYS;
+                GLint reference = 0;
+                GLuint compareMask = 0xffffffffu;
+                GLuint writeMask = 0xffffffffu;
+                GLenum fail = GL_KEEP, depthFail = GL_KEEP, pass = GL_KEEP;
+            } stencil[2];   // 0 앞면, 1 뒷면
+            /// 타깃마다. 타깃별 블렌드가 아닌 파이프라인은 모든 칸이 칸 0 과 같습니다(전역 함수가 모든 타깃에 넣으므로).
+            struct Blend {
+                bool enable = false;
+                GLenum srcColor = GL_ONE, dstColor = GL_ZERO, srcAlpha = GL_ONE, dstAlpha = GL_ZERO;
+                GLenum colorOp = GL_FUNC_ADD, alphaOp = GL_FUNC_ADD;
+            } blend[TargetLayout::MAX_COLOR_TARGETS];
+            float blendColor[4]{};
+        };
+
+        /// 지금 묶여 있는 UBO 지점·텍스처 유닛(리소스의 serial 과 오프셋). 같은 것이 이미 묶여 있으면 다시 부르지 않습니다.
+        /// 지점·유닛은 파이프라인마다 링크 뒤 촘촘히 매기므로(사용자 2026-10-24 — 세트 폭 규칙이 ES 최소 한도 24·32 에 들지 않음) 같은 세트라도
+        /// 파이프라인이 바뀌면 자리가 다를 수 있고, 이 기억이 자리마다 같은지 봅니다. 크기는 장치 한도입니다.
+        /// push 지점(SHADER_GL_PUSH_BINDING)은 디바이스를 만들 때 한 번 묶고 여기서 다루지 않습니다.
+        struct BindCache {
+            std::vector<uint64_t> ubos;
+            std::vector<uint32_t> uboOffsets;   // 통째로 묶었으면 UINT32_MAX
+            std::vector<uint64_t> textures;
+            std::vector<uint64_t> samplers;
+        };
+    }
+
+    // ---- 디바이스 (설계 03 U5, spec-04f) ------------------------------------------------------
+    //
+    // 컨텍스트는 플랫폼이 창과 함께 만들어 둡니다(android EGL 3.0 + 깊이 24·스텐실 8, 웹 WebGL 2 + 깊이·스텐실). 여기서는 메인 창 컨텍스트를
+    // tick 스레드에 붙이고 한도·확장을 읽은 뒤 엔진이 쓰는 전역 상태를 정합니다.
+    //   - 클립 규약: glClipControl 이 없어 화면 패스는 Z_MINUS1, 오프스크린 패스는 Z_MINUS1_Y_FLIPPED(RenderPass::clipConvention, 사용자 2026-10-24).
+    //     GLES 는 NDC y = -1 을 렌더 타깃 메모리 0 행에 둡니다. 오프스크린 패스를 y 를 뒤집어 그리면 메모리 0 행이 위가 되어 D3D·Vulkan·GL 4.6 과
+    //     행 순서가 같고(샘플링해도 뒤집히지 않음), 뷰포트·가위 y 와 gl_FragCoord.y 도 메모리 행(위에서부터) 그대로입니다. 화면에서 감김이 거꾸로
+    //     보이므로 그 패스에서는 앞면 설정을 반대로 넣습니다. 화면 패스(기본 프레임버퍼)는 왼쪽 아래 원점 그대로라 뷰포트·가위 y 를 뒤집어 넣고,
+    //     gl_FragCoord.y 는 아래에서부터입니다(다른 백엔드와 다름 — 화면 패스에서 gl_FragCoord.y 를 읽는 셰이더는 주의).
+    //   - 가위는 늘 켭니다(패스를 열 때 타깃 전체로 두고 setScissor 로 좁힘). 지우기도 가위를 따릅니다.
+    //   - 큐브 경계 이음은 ES 3.0 에서 늘 켜져 있고, sRGB 타깃의 쓰기 변환도 늘 합니다(끄는 스위치 없음).
+    namespace {
+        struct GLContext {
+            uint32_t generation = 0;
+            // ---- 한도·기능 ----
+            GLint major = 3, minor = 0;
+            GLint maxTextureSize = 0, maxCubeSize = 0, maxViewport[2]{};
+            GLint uboAlignment = 256, maxUboSize = 0, maxUboBindings = 0, maxUnits = 0;
+            GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
+            GLint maxVertexAttribs = 0;
+            float maxAnisotropy = 1.0f;   // EXT_texture_filter_anisotropic 이 없으면 1
+            bool anisotropy = false;
+            bool colorBufferHalfFloat = false;   // RGBA16F 렌더 타깃(ES 3.2 코어, EXT_color_buffer_half_float, EXT_color_buffer_float)
+            bool colorBufferFloat = false;       // R32F 렌더 타깃(ES 3.2 코어, EXT_color_buffer_float)
+            PlatformCaps caps;
+            uint32_t errors = 0;   // 패스 끝에서 본 glGetError 수(디버그 빌드, 실측용)
+            // ---- 리소스 ----
+            LiveList live;
+            std::vector<GLObject*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
+            /// push 상수의 UBO(SHADER_GL_PUSH_BINDING). 바뀌었으면 그리기 직전에 그림자를 통째로 올립니다.
+            GLuint pushBuffer = 0;
+            uint8_t pushShadow[SHADER_PUSH_CONSTANT_MAX]{};
+            bool pushDirty = true;
+            /// 조각 셰이더를 생략한 파이프라인에 붙이는 빈 조각 셰이더(ES 는 정점·조각 둘 다 있어야 링크함).
+            GLuint emptyFragment = 0;
+            BindCache bound;
+            /// 지금 GL 에 들어 있는 고정 상태. stateKnown 이 거짓이면 다음 bindPipeline 이 전부 넣습니다.
+            FixedState state;
+            bool stateKnown = false;
+            GLuint program = 0;    // 지금 쓰는 프로그램·VAO·그리기 FBO·활성 유닛(같으면 다시 부르지 않고, 리소스를 만든 뒤 되돌림)
+            GLuint vao = 0;
+            GLuint drawFbo = 0;
+            GLuint activeUnit = 0;
+
+            /// 핸들이 아직 살아 있는 리소스의 GPU 쪽을 놓습니다(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등).
+            /// 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓).
+            void releaseResources() {
+                if(live.count) {
+                    LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
+                    for(GLObject* o = live.head; o; o = o->liveNext) o->releaseGpu();
+                    live = LiveList{};
+                }
+                samplers.clear();
+                if(pushBuffer) glDeleteBuffers(1, &pushBuffer);
+                if(emptyFragment) glDeleteShader(emptyFragment);
+                pushBuffer = emptyFragment = 0;
+                stateKnown = false;
+                program = vao = drawFbo = activeUnit = 0;
+            }
+        };
+        GLContext* ctx{};
+        uint32_t lastGeneration = 0;   // init 마다 +1(옛 디바이스의 핸들을 가려냄)
+
+        bool GLObject::isCurrent() const { return ctx && generation == ctx->generation; }
+
+        void GLObject::dispose() {
+            if(isCurrent()) ctx->live.unlink(this);   // 아니면 디바이스와 함께 이미 빠지고 GPU 쪽도 놓임
+            delete this;
+        }
+    }
+
+    bool Graphics::init() {
+        if(ctx) return true;
+        Window& w = Window::getMainWindow();
+        if(!w.isValid()) return false;
+        w.setMainThread();
+        if(!GLPlatform::contextReady()) {
+            LOGWITH("No current GLES context");
+            return false;
+        }
+
+        // 아래가 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다(실패하면 ctx 만 비우고 owner 가 정리).
+        auto owner = std::make_unique<GLContext>();
+        ctx = owner.get();
+        ctx->generation = ++lastGeneration;
+
+        glGetIntegerv(GL_MAJOR_VERSION, &ctx->major);
+        glGetIntegerv(GL_MINOR_VERSION, &ctx->minor);
+        const bool es32 = ctx->major > 3 || (ctx->major == 3 && ctx->minor >= 2);
+        // 확장 이름은 android 는 "GL_" 로 시작하고, 웹(emscripten)은 WebGL 이름 그대로입니다(둘 다 보도록 접두사를 떼고 비교).
+        GLint extensionCount = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+        bool halfFloatExt = false, floatExt = false;
+        for(GLint i = 0; i < extensionCount; ++i) {
+            const char* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+            if(!e) continue;
+            if(std::strncmp(e, "GL_", 3) == 0) e += 3;
+            if(std::strcmp(e, "EXT_color_buffer_half_float") == 0) halfFloatExt = true;
+            else if(std::strcmp(e, "EXT_color_buffer_float") == 0) floatExt = true;
+            else if(std::strcmp(e, "EXT_texture_filter_anisotropic") == 0) ctx->anisotropy = true;
+        }
+        ctx->colorBufferFloat = es32 || floatExt;
+        ctx->colorBufferHalfFloat = es32 || floatExt || halfFloatExt;
+
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &ctx->maxTextureSize);
+        glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &ctx->maxCubeSize);
+        glGetIntegerv(GL_MAX_VIEWPORT_DIMS, ctx->maxViewport);
+        glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &ctx->uboAlignment);
+        glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &ctx->maxUboSize);
+        glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS, &ctx->maxUboBindings);
+        glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &ctx->maxUnits);
+        glGetIntegerv(GL_MAX_VERTEX_UNIFORM_BLOCKS, &ctx->maxStageUbos[0]);
+        glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_BLOCKS, &ctx->maxStageUbos[1]);
+        glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &ctx->maxStageUnits[0]);
+        glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &ctx->maxStageUnits[1]);
+        glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &ctx->maxVertexAttribs);
+        if(ctx->anisotropy) glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &ctx->maxAnisotropy);
+        if(ctx->uboAlignment <= 0) ctx->uboAlignment = 256;
+        if(ctx->maxAnisotropy < 1.0f) ctx->maxAnisotropy = 1.0f;
+        if(ctx->maxUboBindings < 1 || ctx->maxUnits < 1) {   // push 지점조차 없음(사양 최소 24·32 라 오지 않음)
+            LOGWITH("GLES limits are too small: uniform buffer bindings", ctx->maxUboBindings, "texture units", ctx->maxUnits);
+            ctx = nullptr;
+            return false;
+        }
+        ctx->bound.ubos.assign(size_t(ctx->maxUboBindings), 0);
+        ctx->bound.uboOffsets.assign(size_t(ctx->maxUboBindings), 0);
+        ctx->bound.textures.assign(size_t(ctx->maxUnits), 0);
+        ctx->bound.samplers.assign(size_t(ctx->maxUnits), 0);
+        GLPlatform::queryCaps(&ctx->caps);
+
+        glEnable(GL_SCISSOR_TEST);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);   // 원본 행 사이에 패딩 없음(yr_gfx_resource.h)
+
+        while(glGetError() != GL_NO_ERROR) {}
+        glGenBuffers(1, &ctx->pushBuffer);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, ctx->pushBuffer);
+        glBufferData(GL_COPY_WRITE_BUFFER, SHADER_PUSH_CONSTANT_MAX, nullptr, GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        glBindBufferBase(GL_UNIFORM_BUFFER, SHADER_GL_PUSH_BINDING, ctx->pushBuffer);
+        ctx->pushDirty = true;
+
+        static const char* const EMPTY_FRAGMENT = "#version 300 es\nvoid main() {}\n";
+        ctx->emptyFragment = glCreateShader(GL_FRAGMENT_SHADER);
+        glShaderSource(ctx->emptyFragment, 1, &EMPTY_FRAGMENT, nullptr);
+        glCompileShader(ctx->emptyFragment);
+        GLint compiled = GL_FALSE;
+        glGetShaderiv(ctx->emptyFragment, GL_COMPILE_STATUS, &compiled);
+        const GLenum err = glGetError();
+        if(compiled != GL_TRUE || err != GL_NO_ERROR) {
+            LOGWITH("GLES device setup failed: empty fragment shader", compiled, "GL error", err);
+            ctx->releaseResources();
+            ctx = nullptr;
+            return false;
+        }
+
+        LOGWITH("GLES", reinterpret_cast<const char*>(glGetString(GL_VERSION)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
+            "ubo align", ctx->uboAlignment, "ubo bindings", ctx->maxUboBindings, "texture units", ctx->maxUnits,
+            "indexed blend", ctx->caps.enablei != nullptr, "float targets", ctx->colorBufferHalfFloat, ctx->colorBufferFloat,
+            "anisotropy", ctx->maxAnisotropy);
+        owner.release();
+        return true;
+    }
+
+    void Graphics::free() {
+        if(!ctx) return;
+        if(GLPlatform::contextReady()) glFinish();
+        ctx->releaseResources();
+        LOGWITH("GLES errors seen at pass ends:", ctx->errors);
+        delete ctx;
+        ctx = nullptr;
+    }
+
+    void Graphics::waitDeviceIdle() {
+        if(ctx && GLPlatform::contextReady()) glFinish();
+    }
+
+    // =====================================================================
+    // 리소스 (spec-04f G4c-1: G2b~G2g 를 따라감, 묶고 고치기)
+    // =====================================================================
+    //
+    // 만드는 즉시 내용이 들어갑니다(업로드 묶음은 할 일이 없고 isUploaded 는 늘 true). 고정 버퍼는 STATIC_DRAW, 갱신 가능은 DYNAMIC_DRAW 로 만들고
+    // glBufferSubData 로 고칩니다(GL 4.6 의 SubData 와 같은 자리). 생성 실패는 직전 오류를 비운 뒤 glGetError 로 봅니다.
+
+    namespace {
+        struct GLFormat {
+            GLenum internal;   // 저장소 포맷
+            GLenum format;     // 올릴 때 성분 배치
+            GLenum type;       // 올릴 때 성분 타입
+        };
+
+        /// 엔진 포맷 → GLES 포맷. BGRA8 은 저장소가 RGBA8 이고, 올릴 때 CPU 에서 R·B 를 바꿔 넣습니다(ES 는 GL_BGRA 업로드가 없고 WebGL 2 는
+        /// 텍스처 스위즐도 없음). 렌더 타깃이면 셰이더가 논리 색을 쓰고 읽으므로 바꿀 것이 없습니다. NONE·열거형 밖이면 internal 이 0.
+        GLFormat toGLFormat(TextureFormat format) {
+            switch(format) {
+                case TextureFormat::NONE: return { 0, 0, 0 };
+                case TextureFormat::RGBA8_UNORM: return { GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE };
+                case TextureFormat::RGBA8_SRGB: return { GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE };
+                case TextureFormat::BGRA8_UNORM: return { GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE };
+                case TextureFormat::BGRA8_SRGB: return { GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE };
+                case TextureFormat::R8_UNORM: return { GL_R8, GL_RED, GL_UNSIGNED_BYTE };
+                case TextureFormat::RG8_UNORM: return { GL_RG8, GL_RG, GL_UNSIGNED_BYTE };
+                case TextureFormat::RGBA16_FLOAT: return { GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT };
+                case TextureFormat::R32_FLOAT: return { GL_R32F, GL_RED, GL_FLOAT };
+                case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
+                case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
+            }
+            YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+            return { 0, 0, 0 };
+        }
+
+        /// Mesh·UniformBuffer 공용.
+        /// 메시: 정점 버퍼 + (인덱스가 있으면) 인덱스 버퍼 둘. WebGL 2 는 인덱스 버퍼로 한 번 묶인 버퍼를 다른 용도로 묶지 못하게 해서
+        ///   GL 4.6 처럼 한 버퍼에 담을 수 없습니다(WebGL 2 사양 5.1). android 도 같은 꼴로 둡니다.
+        /// 유니폼 버퍼: 정적이면 칸 하나(16 의 배수로 늘림), 동적이면 칸마다 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT 로 정렬한 칸 전부.
+        ///   동적 UBO 는 그리기 때 glBindBufferRange 로 고른 칸을 그대로 묶습니다.
+        struct BufferObject : GLObject {
+            GLuint buffer = 0;
+            GLuint indexBuffer = 0;
+            bool fixed = true;
+            // 메시
+            uint32_t vertexStride = 0, vertexCapacity = 0, vertexCount = 0;
+            uint32_t indexSize = 0, indexCapacity = 0, indexCount = 0;
+            // 유니폼 버퍼
+            uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
+            uint32_t bindSize = 0;      // 동적 UBO 칸을 묶을 크기(칸 크기를 16 의 배수로, 칸 간격 이하)
+            bool dynamic = false;
+
+            ~BufferObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(buffer) glDeleteBuffers(1, &buffer);
+                if(indexBuffer) glDeleteBuffers(1, &indexBuffer);
+                buffer = indexBuffer = 0;
+            }
+        };
+    }
+
+    void Graphics::beginUploadBatch() {}   // 만드는 즉시 내용이 들어갑니다
+    void Graphics::endUploadBatch() {}
+
+    // ---- 메시 ----------------------------------------------------------------------------------
+
+    Mesh Graphics::createMesh(const MeshCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        const bool indexed = o.indices || (!o.fixed && o.indexCount > 0);
+        if(o.vertexStride == 0 || o.vertexCount == 0 || (o.fixed && !o.vertices)
+            || (o.indices && o.indexCount == 0)
+            || (indexed && o.indexSize != 2 && o.indexSize != 4)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->vertexStride = o.vertexStride;
+        b->vertexCapacity = o.vertexCount;
+        b->indexSize = indexed ? o.indexSize : 0;
+        b->indexCapacity = indexed ? o.indexCount : 0;
+        b->vertexCount = o.vertices ? o.vertexCount : 0;
+        b->indexCount = o.indices ? o.indexCount : 0;
+        const GLenum usage = o.fixed ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW;
+
+        // 갱신 가능 메시는 처음 내용이 없어도 용량만큼 잡아 둡니다. 내용이 없으면 nullptr(GL 이 미정 내용으로 잡음).
+        while(glGetError() != GL_NO_ERROR) {}
+        glGenBuffers(1, &b->buffer);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+        glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(size_t(o.vertexStride) * o.vertexCount), o.vertices, usage);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        if(indexed) {
+            // WebGL 2 는 처음 묶은 자리로 버퍼 종류를 정하므로(COPY 자리도 "인덱스 아님"이 됨 — Chrome 실측) 인덱스 버퍼는 처음부터
+            // GL_ELEMENT_ARRAY_BUFFER 에 묶습니다. 그 자리는 VAO 상태라 기본 VAO(0)에서 묶고 지금 VAO 로 되돌립니다.
+            glGenBuffers(1, &b->indexBuffer);
+            if(ctx->vao != 0) glBindVertexArray(0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->indexBuffer);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(size_t(b->indexSize) * b->indexCapacity), nullptr, usage);
+            if(o.indices) glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, GLsizeiptr(size_t(b->indexSize) * o.indexCount), o.indices);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+            if(ctx->vao != 0) glBindVertexArray(ctx->vao);
+        }
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {   // 만든 이름은 b 의 소멸자가 지움
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        b->generation = ctx->generation;
+        ctx->live.link(b.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Mesh(b.release());
+    }
+
+    void Mesh::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    bool Mesh::update(const void* vertices, uint32_t vertexCount, const void* indices, uint32_t indexCount) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || vertexCount > b->vertexCapacity || indexCount > b->indexCapacity
+            || (vertexCount && !vertices) || (indexCount && !indices)) return false;
+        // 내용을 통째로 바꾸므로 같은 크기로 다시 잡아(고아 만들기) 드라이버가 GPU 가 읽는 옛 내용을 기다리지 않게 한 뒤 씁니다
+        // (GL 4.6 의 glInvalidateBufferData 자리. ES 3.0 에는 버퍼 무효화가 없음)
+        glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+        glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(size_t(b->vertexStride) * b->vertexCapacity), nullptr, GL_DYNAMIC_DRAW);
+        if(vertexCount) glBufferSubData(GL_COPY_WRITE_BUFFER, 0, GLsizeiptr(size_t(b->vertexStride) * vertexCount), vertices);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        if(b->indexBuffer) {   // 인덱스 버퍼는 인덱스 자리에만 묶을 수 있음(createMesh 주석)
+            if(ctx->vao != 0) glBindVertexArray(0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->indexBuffer);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(size_t(b->indexSize) * b->indexCapacity), nullptr, GL_DYNAMIC_DRAW);
+            if(indexCount) glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, GLsizeiptr(size_t(b->indexSize) * indexCount), indices);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+            if(ctx->vao != 0) glBindVertexArray(ctx->vao);
+        }
+        b->vertexCount = vertexCount;
+        b->indexCount = indexCount;
+        return true;
+    }
+
+    bool Mesh::isUploaded() const {
+        auto b = static_cast<const BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;   // 만드는 즉시 들어감
+    }
+
+    // ---- 유니폼 버퍼 --------------------------------------------------------------------------
+
+    UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        if(o.size == 0 || o.count == 0 || (!o.dynamic && o.count != 1) || (o.fixed && !o.initialData)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.size > uint32_t(ctx->maxUboSize)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->elementSize = o.size;
+        const uint32_t align = uint32_t(ctx->uboAlignment);
+        const uint32_t padded = (o.size + 15) / 16 * 16;   // std140 블록 크기는 16 의 배수
+        b->elementStride = o.dynamic ? (o.size + align - 1) / align * align : padded;
+        b->elementCount = o.count;
+        b->bindSize = std::min(padded, b->elementStride);
+        const size_t size = size_t(b->elementStride) * o.count;
+        if(size > UINT32_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
+            return {};
+        }
+        // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride. 없으면 0
+        std::vector<uint8_t> init(size, 0);
+        if(o.initialData) {
+            for(uint32_t i = 0; i < o.count; ++i) {
+                std::memcpy(init.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
+            }
+        }
+        while(glGetError() != GL_NO_ERROR) {}
+        glGenBuffers(1, &b->buffer);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+        glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(size), init.data(), o.fixed ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        b->generation = ctx->generation;
+        ctx->live.link(b.get());
+        detail::setGfxResult(GfxResult::OK);
+        return UniformBuffer(b.release());
+    }
+
+    void UniformBuffer::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    bool UniformBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        // 바꾸지 않은 부분은 그대로 남아야 하므로 고아로 만들지 않고 그 범위만 씁니다(이전 내용을 읽는 그리기는 드라이버가 지켜 줌)
+        glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+        glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->elementStride) * index + offset, size, data);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        return true;
+    }
+
+    bool UniformBuffer::isUploaded() const {
+        auto b = static_cast<const BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;
+    }
+
+    // =====================================================================
+    // 텍스처·샘플러 (spec-04f G4c-1, G2d 를 따라감)
+    // =====================================================================
+    //
+    // ES 3.0 은 깊이 포맷·R32F 를 선형 필터로 거르지 못합니다(비교 없는 깊이·R32F 를 LINEAR 샘플러로 읽으면 텍스처가 불완전해 0 이 나옴,
+    // ES 3.0 표 3.13·8.10). 그런 텍스처는 NEAREST 샘플러로 읽어야 합니다(Vulkan·D3D·GL 4.6 은 선형도 됨 — 쓰는 쪽 주의).
+
+    namespace {
+        struct SamplerObject : GLObject {
+            GLuint sampler = 0;
+            SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
+
+            ~SamplerObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(sampler) glDeleteSamplers(1, &sampler);
+                sampler = 0;
+            }
+        };
+
+        /// 텍스처. 렌더 타깃이면 sampledAfter 일 때만 sampled 가 참이고(세트에 넣을 수 있음), 첨부는 패스의 FBO 가 합니다.
+        struct TextureObject : GLObject {
+            GLuint texture = 0;
+            GLenum target = GL_TEXTURE_2D;
+            uint32_t width = 0, height = 0;
+            bool sampled = false;
+            Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
+
+            ~TextureObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(texture) glDeleteTextures(1, &texture);
+                texture = 0;
+            }
+        };
+    }
+
+    // ---- 샘플러 --------------------------------------------------------------------------------
+
+    Sampler Graphics::createSampler(const SamplerCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        if(o.maxAnisotropy == 0 || !(o.minLod <= o.maxLod)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 같은 옵션이면 있는 것을 돌려줍니다(엔진의 합치기). 만드는 쪽이 카운터를 올려서 넘깁니다.
+        for(GLObject* v : ctx->samplers) {
+            auto s = static_cast<SamplerObject*>(v);
+            if(s->options == o) {
+                ++s->refs;
+                detail::setGfxResult(GfxResult::OK);
+                return Sampler(s);
+            }
+        }
+
+        // 열거형 → GL 값 표. 칸 수는 열거형의 마지막 값으로 맞춥니다. 축소 필터는 [축소][밉] 조합입니다.
+        constexpr GLenum MAG_FILTERS[] = { GL_NEAREST, GL_LINEAR };
+        constexpr GLenum MIN_FILTERS[2][2] = { { GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST_MIPMAP_LINEAR }, { GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_LINEAR } };
+        constexpr GLenum ADDRESS_MODES[] = { GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE };
+        constexpr GLenum COMPARE_OPS[] = { GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS };
+        static_assert(std::size(MAG_FILTERS) == static_cast<size_t>(Filter::LINEAR) + 1, "Filter");
+        static_assert(std::size(ADDRESS_MODES) == static_cast<size_t>(AddressMode::CLAMP_TO_EDGE) + 1, "AddressMode");
+        static_assert(std::size(COMPARE_OPS) == static_cast<size_t>(CompareOp::ALWAYS) + 1, "CompareOp");
+        if(static_cast<size_t>(o.magFilter) >= std::size(MAG_FILTERS) || static_cast<size_t>(o.minFilter) >= std::size(MAG_FILTERS)
+            || static_cast<size_t>(o.mipFilter) >= std::size(MAG_FILTERS)
+            || static_cast<size_t>(o.addressU) >= std::size(ADDRESS_MODES) || static_cast<size_t>(o.addressV) >= std::size(ADDRESS_MODES)
+            || static_cast<size_t>(o.addressW) >= std::size(ADDRESS_MODES)
+            || (o.compare && static_cast<size_t>(o.compareOp) >= std::size(COMPARE_OPS))) {
+            YR_DEBUG_ALERT("enum value out of range in SamplerCreationOptions");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto s = std::make_unique<SamplerObject>();
+        s->options = o;
+        while(glGetError() != GL_NO_ERROR) {}
+        glGenSamplers(1, &s->sampler);
+        const GLuint g = s->sampler;
+        glSamplerParameteri(g, GL_TEXTURE_MAG_FILTER, GLint(MAG_FILTERS[static_cast<size_t>(o.magFilter)]));
+        glSamplerParameteri(g, GL_TEXTURE_MIN_FILTER, GLint(MIN_FILTERS[static_cast<size_t>(o.minFilter)][static_cast<size_t>(o.mipFilter)]));
+        glSamplerParameteri(g, GL_TEXTURE_WRAP_S, GLint(ADDRESS_MODES[static_cast<size_t>(o.addressU)]));
+        glSamplerParameteri(g, GL_TEXTURE_WRAP_T, GLint(ADDRESS_MODES[static_cast<size_t>(o.addressV)]));
+        glSamplerParameteri(g, GL_TEXTURE_WRAP_R, GLint(ADDRESS_MODES[static_cast<size_t>(o.addressW)]));
+        glSamplerParameterf(g, GL_TEXTURE_MIN_LOD, o.minLod);
+        glSamplerParameterf(g, GL_TEXTURE_MAX_LOD, o.maxLod);
+        // 이방성은 EXT_texture_filter_anisotropic 이 있을 때만 장치 상한으로 줄여 넣습니다(없으면 이방성 없이 — 필터는 주어진 대로)
+        if(ctx->anisotropy) glSamplerParameterf(g, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(float(o.maxAnisotropy), ctx->maxAnisotropy));
+        if(o.compare) {
+            glSamplerParameteri(g, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+            glSamplerParameteri(g, GL_TEXTURE_COMPARE_FUNC, GLint(COMPARE_OPS[static_cast<size_t>(o.compareOp)]));
+        }
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        ctx->samplers.push_back(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Sampler(s.release());
+    }
+
+    void Sampler::disposeValue() {
+        auto s = static_cast<GLObject*>(get());
+        if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
+            auto& v = ctx->samplers;
+            v.erase(std::find(v.begin(), v.end(), s));
+        }
+        s->dispose();
+    }
+
+    // ---- 텍스처 --------------------------------------------------------------------------------
+
+    Texture Graphics::createTexture(const TextureCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        const GLFormat format = toGLFormat(o.format);
+        const uint32_t texel = formatBytes(o.format);
+        const bool cube = o.type == TextureType::CUBE;
+        if(o.type != TextureType::TEXTURE_2D && !cube) {
+            YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        uint32_t maxMips = 1;
+        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        if(format.internal == 0 || o.width == 0 || o.height == 0 || !o.data
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 깊이 텍스처는 렌더 타깃에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
+        if(isDepthFormat(o.format)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
+            return {};
+        }
+        const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : ctx->maxTextureSize);
+        if(o.width > maxDim || o.height > maxDim) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
+            return {};
+        }
+
+        auto t = std::make_unique<TextureObject>();
+        t->width = o.width;
+        t->height = o.height;
+        t->sampled = true;
+        t->target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
+
+        // BGRA 원본은 R·B 를 바꾼 사본을 올립니다(toGLFormat 주석)
+        const uint8_t* src = static_cast<const uint8_t*>(o.data);
+        std::vector<uint8_t> swapped;
+        if(o.format == TextureFormat::BGRA8_UNORM || o.format == TextureFormat::BGRA8_SRGB) {
+            size_t total = 0;
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) total += size_t(std::max(1u, o.width >> mip)) * std::max(1u, o.height >> mip) * texel;
+            total *= cube ? 6 : 1;
+            swapped.assign(src, src + total);
+            for(size_t i = 0; i + 3 < total; i += 4) std::swap(swapped[i], swapped[i + 2]);
+            src = swapped.data();
+        }
+
+        // 원본은 면마다 밉 0, 1, … 순서. 행 0 이 GL 의 t = 0 행이 되어, y 를 뒤집어 그린 오프스크린 타깃과 같은 행 순서입니다(위에서부터).
+        // 유닛 0 에 묶어 고치고 그 유닛의 기억을 지웁니다(다음 그리기가 다시 묶음)
+        while(glGetError() != GL_NO_ERROR) {}
+        glGenTextures(1, &t->texture);
+        if(ctx->activeUnit != 0) {
+            glActiveTexture(GL_TEXTURE0);
+            ctx->activeUnit = 0;
+        }
+        glBindTexture(t->target, t->texture);
+        ctx->bound.textures[0] = 0;
+        glTexStorage2D(t->target, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
+        const uint32_t layers = cube ? 6 : 1;
+        for(uint32_t layer = 0; layer < layers; ++layer) {
+            const GLenum face = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer : GL_TEXTURE_2D;
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                glTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
+                src += size_t(w) * h * texel;
+            }
+        }
+        glBindTexture(t->target, 0);
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {   // 만든 이름은 t 의 소멸자가 지움
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        t->generation = ctx->generation;
+        ctx->live.link(t.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Texture(t.release());
+    }
+
+    void Texture::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    uint32_t Texture::width() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t) { YR_DEBUG_ALERT("empty Texture handle"); return 0; }
+        return t->width;
+    }
+
+    uint32_t Texture::height() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t) { YR_DEBUG_ALERT("empty Texture handle"); return 0; }
+        return t->height;
+    }
+
+    bool Texture::isUploaded() const {
+        auto t = static_cast<const TextureObject*>(get());
+        if(!t || !t->isCurrent()) {
+            YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;
+    }
+
+    // ES 3.0 의 glGetInternalformativ 는 표본 수만 물을 수 있어, 지원은 사양의 포맷 표(ES 3.0 표 3.13)와 확장으로 정합니다.
+    // 색: 8비트 포맷은 샘플링·렌더 타깃 모두 코어, RGBA16F·R32F 는 샘플링은 코어이고 렌더 타깃은 ES 3.2 또는 EXT_color_buffer_(half_)float.
+    // 깊이: D24S8·D32F 모두 깊이 타깃·샘플링 코어(선형 필터는 안 됨 — 위 텍스처 주석).
+    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
+        if(!ctx) return false;
+        const GLFormat f = toGLFormat(format);
+        if(f.internal == 0) return false;
+        switch(usage) {
+            case FormatUsage::SAMPLED:
+                return true;
+            case FormatUsage::COLOR_TARGET:
+                if(isDepthFormat(format)) return false;
+                if(format == TextureFormat::RGBA16_FLOAT) return ctx->colorBufferHalfFloat;
+                if(format == TextureFormat::R32_FLOAT) return ctx->colorBufferFloat;
+                return true;
+            case FormatUsage::DEPTH_TARGET:
+                return isDepthFormat(format);
+        }
+        YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
+        return false;
+    }
+
+    // =====================================================================
+    // 셰이더 모듈 (spec-04f G4c-1, G2e 를 따라감)
+    // =====================================================================
+    //
+    // 컨테이너의 ESSL 300 을 단계별 셰이더 객체로 컴파일해 둡니다. ESSL 300 에는 binding 한정자가 없어, UBO 지점·텍스처 유닛은 파이프라인을
+    // 링크한 뒤 이름(yr_shader_format.h)으로 매깁니다. 정점·조각 단계만 있습니다(ES 3.0·WebGL 2 에 지오메트리·테셀레이션·컴퓨트 없음).
+
+    namespace {
+        struct ShaderModuleObject : GLObject {
+            GLuint shader = 0;
+            ShaderStage stage = ShaderStage::VERTEX;
+            uint32_t pushSize = 0;
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};
+            std::vector<ShaderVertexInput> vertexInputs;
+            std::vector<ShaderCombinedPair> pairs;   // 결합 쌍 표(파이프라인이 유닛마다 텍스처·샘플러를 정할 때 씀)
+
+            ~ShaderModuleObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(shader) glDeleteShader(shader);
+                shader = 0;
+            }
+        };
+    }
+
+    ShaderModule Graphics::createShaderModule(const ShaderModuleCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        ShaderBlob blob;
+        const ShaderBlob::Result br = o.data ? ShaderBlob::open(o.data, o.size, &blob) : ShaderBlob::Result::TRUNCATED;
+        if(br != ShaderBlob::Result::OK) {
+            // 백엔드 고유 값 자리에 어느 검사에서 걸렸는지(ShaderBlob::Result)를 둡니다. ORDER_MISMATCH·BAD_VERSION 은 다시 구울 것.
+            detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(br));
+            return {};
+        }
+        const ShaderStage stage = blob.stage();
+        if(stage != ShaderStage::VERTEX && stage != ShaderStage::FRAGMENT) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
+            return {};
+        }
+        size_t codeSize = 0;
+        const char* code = static_cast<const char*>(blob.code(ShaderTarget::ESSL, &codeSize));
+        if(!code) {
+            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            return {};
+        }
+
+        auto m = std::make_unique<ShaderModuleObject>();
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) m->sets[s] = *blob.setLayout(s);
+        m->pushSize = blob.pushConstantSize();
+        uint32_t pairCount = 0;
+        const ShaderCombinedPair* pairs = blob.combinedPairs(&pairCount);
+        m->pairs.assign(pairs, pairs + pairCount);
+        // 단계 한도: UBO 블록 수(push 포함)와 샘플러 유니폼 수(결합 쌍의 칸 + 원본부터 결합형인 것).
+        const uint32_t st = stage == ShaderStage::VERTEX ? 0 : 1;
+        uint32_t ubos = m->pushSize ? 1 : 0, units = 0;
+        for(const ShaderSetLayout& l : m->sets) {
+            ubos += uint32_t(l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)]) + l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
+            units += l.count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)];
+        }
+        for(const ShaderCombinedPair& p : m->pairs) units += p.arraySize;
+        if(ubos > uint32_t(ctx->maxStageUbos[st]) || units > uint32_t(ctx->maxStageUnits[st])) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+
+        m->shader = glCreateShader(stage == ShaderStage::VERTEX ? GL_VERTEX_SHADER : GL_FRAGMENT_SHADER);
+        const GLint length = GLint(codeSize);
+        glShaderSource(m->shader, 1, &code, &length);
+        glCompileShader(m->shader);
+        GLint ok = GL_FALSE;
+        glGetShaderiv(m->shader, GL_COMPILE_STATUS, &ok);
+        if(ok != GL_TRUE) {   // 도구가 glslang 으로 검사했으므로 드라이버 차이·버그입니다
+            GLint logLength = 0;
+            glGetShaderiv(m->shader, GL_INFO_LOG_LENGTH, &logLength);
+            std::string log(size_t(std::max(logLength, 1)), '\0');
+            glGetShaderInfoLog(m->shader, GLsizei(log.size()), nullptr, &log[0]);
+            LOGWITH("GLES shader compile failed:", log.c_str());
+            detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
+            return {};
+        }
+        m->stage = stage;
+        uint32_t inputCount = 0;
+        const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
+        m->vertexInputs.assign(inputs, inputs + inputCount);
+
+        m->generation = ctx->generation;
+        ctx->live.link(m.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ShaderModule(m.release());
+    }
+
+    // 파이프라인은 링크한 프로그램만 쥐므로(셰이더 객체는 링크 뒤 뗌) 모듈 핸들은 곧바로 놓아도 됩니다.
+    void ShaderModule::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    ShaderStage ShaderModule::stage() const {
+        auto m = static_cast<const ShaderModuleObject*>(get());
+        if(!m) {
+            YR_DEBUG_ALERT("empty ShaderModule handle");
+            return ShaderStage::VERTEX;
+        }
+        return m->stage;
+    }
+
+    // =====================================================================
+    // 그래픽스 파이프라인 (spec-04f G4c-1, G2f 를 따라감)
+    // =====================================================================
+    //
+    // 파이프라인 = 링크한 프로그램 + VAO + 고정 상태 값입니다(GL 4.6 과 같음). 묶을 때 컨텍스트가 기억하는 지금 값과 다른 고정 상태만 넣습니다.
+    // ES 3.0 에는 정점 형식과 버퍼를 나눠 두는 길(glVertexAttribFormat)이 없어, VAO 는 켠 속성·나눔만 들고 속성 포인터는 그리기 때 버퍼가
+    // 바뀌면 다시 넣습니다(인스턴스 흐름은 firstInstance 도 — 그리기 함수에 base instance 가 없어 포인터를 firstInstance × 간격만큼 밀어 맞춤).
+    // 링크 뒤 이 프로그램이 실제로 쓰는 UBO 블록·결합 샘플러에만 지점·유닛을 차례로 매깁니다(push 는 지점 0 고정, 사용자 2026-10-24).
+
+    namespace {
+        /// UBO 지점 하나에 묶을 것.
+        struct UboBinding {
+            uint8_t point;
+            uint8_t set;
+            bool dynamic;
+            uint16_t index;   // 세트의 그 종류 UBO 목록 안 칸
+        };
+
+        /// 텍스처 유닛 하나에 묶을 것. 샘플러가 없는 짝(texelFetch 등)은 텍스처의 기본 샘플러를 묶습니다(샘플링 상태를 보지 않음).
+        struct UnitBinding {
+            uint8_t unit;
+            uint8_t textureSet;
+            uint16_t textureIndex;   // 세트의 텍스처 칸
+            uint8_t samplerSet;      // SHADER_NO_REGISTER 면 샘플러 없는 짝. 샘플러 칸은 늘 0(ESSL 블롭에는 샘플러 배열이 없음)
+        };
+
+        struct PipelineObject : GLObject {
+            GLuint program = 0;
+            GLuint vao = 0;
+            GLenum topology = GL_TRIANGLES;
+            FixedState state;
+            bool independentBlend = false;           // 타깃마다 다른 블렌드(확장 함수로 넣음)
+            TargetLayout targets;                    // 패스와 맞는지 볼 때 씀
+            uint32_t vertexStride = 0, instanceStride = 0;   // 흐름이 없으면 0(그리기 때 메시와 대조)
+            std::vector<VertexAttribute> attributes[2];      // 0 정점, 1 인스턴스(그리기 때 포인터를 넣음)
+            uint32_t pushSize = 0;                   // 단계 중 큰 쪽
+            bool declared[SHADER_SET_COUNT]{};       // 어느 단계든 선언한 세트(빈 레이아웃이 아닌 것)
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};   // 단계를 합친 레이아웃(세트와 대조)
+            std::vector<UboBinding> ubos;
+            std::vector<UnitBinding> units;
+            // ---- VAO·속성 포인터에 지금 들어 있는 버퍼(serial). 같으면 다시 넣지 않음 ----
+            uint64_t boundVertex = 0, boundInstance = 0, boundIndex = 0;
+            uint32_t boundFirstInstance = 0;
+
+            ~PipelineObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(program) glDeleteProgram(program);
+                if(vao) glDeleteVertexArrays(1, &vao);
+                program = vao = 0;
+            }
+        };
+    }
+
+    Pipeline Graphics::createPipeline(const PipelineCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 셰이더: 정점 필수, 프래그먼트는 생략 가능(깊이만 그리기 — ES 는 조각 셰이더가 있어야 링크하므로 빈 것을 붙임) ----
+        const auto vsm = o.vertexShader ? static_cast<const ShaderModuleObject*>(o.vertexShader->get()) : nullptr;
+        const auto fsm = o.fragmentShader ? static_cast<const ShaderModuleObject*>(o.fragmentShader->get()) : nullptr;
+        if(!vsm || !vsm->isCurrent() || vsm->stage != ShaderStage::VERTEX
+            || (o.fragmentShader && (!fsm || !fsm->isCurrent() || fsm->stage != ShaderStage::FRAGMENT))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이, 깊이는 깊이 포맷. 서브패스·MSAA 는 아직 ----
+        const TargetLayout& tl = o.targets;
+        if(tl.subpass != 0) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SUBPASS);
+            return {};
+        }
+        if(tl.samples != 1) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
+            return {};
+        }
+        uint32_t colorCount = 0;
+        bool gap = false;
+        for(TextureFormat f : tl.color) {
+            if(f == TextureFormat::NONE) {
+                gap = true;
+                continue;
+            }
+            if(gap || isDepthFormat(f) || toGLFormat(f).internal == 0) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(f, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            ++colorCount;
+        }
+        if(tl.depthStencil != TextureFormat::NONE) {
+            if(!isDepthFormat(tl.depthStencil)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+                return {};
+            }
+        }
+
+        // ---- 정점 입력: 흐름 0 = 정점, 흐름 1 = 인스턴스(나눔 1). ES 는 8·16비트 3성분·정규화 32비트 정수도 됨 ----
+        constexpr GLenum VERTEX_TYPES[] = { GL_FLOAT, GL_BYTE, GL_SHORT, GL_INT, GL_UNSIGNED_BYTE, GL_UNSIGNED_SHORT, GL_UNSIGNED_INT };
+        constexpr uint32_t COMPONENT_BYTES[] = { 4, 1, 2, 4, 1, 2, 4 };
+        static_assert(std::size(VERTEX_TYPES) == static_cast<size_t>(VertexType::U32) + 1, "VertexType");
+        static_assert(std::size(COMPONENT_BYTES) == static_cast<size_t>(VertexType::U32) + 1, "VertexType");
+        constexpr uint32_t MAX_ATTRS = 32;   // location 표의 칸(장치 한도 maxVertexAttribs 는 따로 봄, 최소 16)
+        const VertexAttribute* byLocation[MAX_ATTRS]{};   // 셰이더 입력 대조용
+        const VertexAttribute* streamAttrs[2] = { o.vertexAttributes, o.instanceAttributes };
+        const uint32_t streamCounts[2] = { o.vertexAttributeCount, o.instanceAttributeCount };
+        const uint32_t streamStrides[2] = { o.vertexStride, o.instanceStride };
+        uint32_t attrCount = 0;
+        for(uint32_t stream = 0; stream < 2; ++stream) {
+            const VertexAttribute* list = streamAttrs[stream];
+            const uint32_t count = streamCounts[stream];
+            const uint32_t stride = streamStrides[stream];
+            if(count == 0) continue;
+            if(!list || stride == 0) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(stride > uint32_t(ctx->caps.maxAttribStride) || attrCount + count > uint32_t(ctx->maxVertexAttribs)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
+                return {};
+            }
+            for(uint32_t i = 0; i < count; ++i) {
+                const VertexAttribute& a = list[i];
+                const uint32_t type = static_cast<uint32_t>(a.type);
+                if(type >= std::size(VERTEX_TYPES) || a.components < 1 || a.components > 4 || a.location >= MAX_ATTRS
+                    || byLocation[a.location] || a.offset + a.components * COMPONENT_BYTES[type] > stride) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(a.location >= uint32_t(ctx->maxVertexAttribs)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
+                    return {};
+                }
+                // WebGL: 오프셋·간격이 성분 크기의 배수여야 함
+                if(ctx->caps.webglRules && (a.offset % COMPONENT_BYTES[type] || stride % COMPONENT_BYTES[type])) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_FORMAT);
+                    return {};
+                }
+                byLocation[a.location] = &a;
+            }
+            attrCount += count;
+        }
+        // 셰이더가 읽는 입력마다 같은 location 의 속성이 있어야 하고 성분 수·기본 타입이 맞아야 합니다. 남는 속성은 둡니다.
+        for(const ShaderVertexInput& in : vsm->vertexInputs) {
+            const VertexAttribute* a = in.location < MAX_ATTRS ? byLocation[in.location] : nullptr;
+            if(!a) {
+                LOGWITH("Pipeline vertex input mismatch: no attribute for shader input location", uint32_t(in.location));
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_MISSING);
+                return {};
+            }
+            if(a->components != in.components) {
+                LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location), ": attribute has", a->components,
+                    "components, shader reads", uint32_t(in.components));
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_COMPONENTS);
+                return {};
+            }
+            const bool signedInt = a->type == VertexType::I8 || a->type == VertexType::I16 || a->type == VertexType::I32;
+            const bool unsignedInt = a->type == VertexType::U8 || a->type == VertexType::U16 || a->type == VertexType::U32;
+            bool ok = false;
+            if(in.baseType == static_cast<uint8_t>(ShaderBaseType::FLOAT)) ok = a->type == VertexType::F32 || a->normalized;
+            else if(in.baseType == static_cast<uint8_t>(ShaderBaseType::INT)) ok = signedInt && !a->normalized;
+            else if(in.baseType == static_cast<uint8_t>(ShaderBaseType::UINT)) ok = unsignedInt && !a->normalized;
+            if(!ok) {
+                LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location),
+                    ": attribute type/normalization does not match shader base type", uint32_t(in.baseType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_TYPE);
+                return {};
+            }
+        }
+
+        // ---- 고정 상태: 열거형 → GL 값 표(칸 수는 열거형의 마지막 값으로 맞춤). SRC1 인자는 표에서 0(아래에서 거름) ----
+        constexpr GLenum TOPOLOGIES[] = { GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP };
+        constexpr GLenum CULL_FACES[] = { GL_BACK, GL_BACK, GL_FRONT, GL_FRONT_AND_BACK };   // NONE 은 컬링을 끄고 면은 자리만
+        constexpr GLenum COMPARE_OPS[] = { GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS };
+        constexpr GLenum STENCIL_OPS[] = { GL_KEEP, GL_ZERO, GL_REPLACE, GL_INCR, GL_DECR, GL_INVERT, GL_INCR_WRAP, GL_DECR_WRAP };
+        constexpr GLenum BLEND_OPS[] = { GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX };
+        constexpr GLenum BLEND_FACTORS[] = { GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR,
+            GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR,
+            GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_SRC_ALPHA_SATURATE, 0, 0, 0, 0 };
+        static_assert(std::size(TOPOLOGIES) == static_cast<size_t>(Topology::TRIANGLE_STRIP) + 1, "Topology");
+        static_assert(std::size(CULL_FACES) == static_cast<size_t>(Culling::ALL) + 1, "Culling");
+        static_assert(std::size(COMPARE_OPS) == static_cast<size_t>(CompareOp::ALWAYS) + 1, "CompareOp");
+        static_assert(std::size(STENCIL_OPS) == static_cast<size_t>(StencilOp::MINUS1_WRAP) + 1, "StencilOp");
+        static_assert(std::size(BLEND_OPS) == static_cast<size_t>(BlendOperator::MAXIMUM) + 1, "BlendOperator");
+        static_assert(std::size(BLEND_FACTORS) == static_cast<size_t>(BlendFactor::ONE_MINUS_SRC1_ALPHA) + 1, "BlendFactor");
+
+        const DepthStencilTesting& ds = o.depthStencil;
+        bool enumsValid = static_cast<size_t>(o.topology) < std::size(TOPOLOGIES) && static_cast<size_t>(o.cullMode) < std::size(CULL_FACES)
+            && static_cast<size_t>(ds.comparison) < std::size(COMPARE_OPS)
+            && (o.frontFace == FrontFace::CLOCKWISE || o.frontFace == FrontFace::COUNTER_CLOCKWISE);
+        for(const DepthStencilTesting::StencilWorks* w : { &ds.stencilFront, &ds.stencilBack }) {
+            enumsValid = enumsValid && static_cast<size_t>(w->onFail) < std::size(STENCIL_OPS) && static_cast<size_t>(w->onDepthFail) < std::size(STENCIL_OPS)
+                && static_cast<size_t>(w->onPass) < std::size(STENCIL_OPS) && static_cast<size_t>(w->compare) < std::size(COMPARE_OPS);
+        }
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            const AlphaBlend& b = o.alphaBlend[i];
+            enumsValid = enumsValid && static_cast<size_t>(b.colorOp) < std::size(BLEND_OPS) && static_cast<size_t>(b.alphaOp) < std::size(BLEND_OPS)
+                && static_cast<size_t>(b.srcColorFactor) < std::size(BLEND_FACTORS) && static_cast<size_t>(b.dstColorFactor) < std::size(BLEND_FACTORS)
+                && static_cast<size_t>(b.srcAlphaFactor) < std::size(BLEND_FACTORS) && static_cast<size_t>(b.dstAlphaFactor) < std::size(BLEND_FACTORS);
+        }
+        if(!enumsValid) {
+            YR_DEBUG_ALERT("enum value out of range in PipelineCreationOptions");
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
+        if(o.topology == Topology::POINT_LIST) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
+            return {};
+        }
+
+        auto p = std::make_unique<PipelineObject>();
+        FixedState& fs = p->state;
+        // 감김은 설정 그대로 두고, y 를 뒤집어 그리는 오프스크린 패스에서 bindPipeline 이 반대로 넣습니다(위 디바이스 주석)
+        fs.cull = o.cullMode != Culling::NONE;
+        fs.cullFace = CULL_FACES[static_cast<size_t>(o.cullMode)];
+        fs.frontFace = o.frontFace == FrontFace::CLOCKWISE ? GL_CW : GL_CCW;
+        // 깊이 타깃이 없는 배치에서는 GL 이 깊이·스텐실 시험을 하지 않습니다(상태는 그대로 둠). 깊이 시험을 끄면 쓰기도 하지 않음(Vulkan 과 같음)
+        fs.depthTest = ds.depthTest;
+        fs.depthWrite = ds.depthWrite;
+        fs.depthFunc = COMPARE_OPS[static_cast<size_t>(ds.comparison)];
+        fs.stencilTest = ds.stencilTest;
+        const DepthStencilTesting::StencilWorks* works[2] = { &ds.stencilFront, &ds.stencilBack };
+        for(int i = 0; i < 2; ++i) {
+            fs.stencil[i].func = COMPARE_OPS[static_cast<size_t>(works[i]->compare)];
+            fs.stencil[i].reference = GLint(works[i]->reference);
+            fs.stencil[i].compareMask = works[i]->compareMask;
+            fs.stencil[i].writeMask = works[i]->writeMask;
+            fs.stencil[i].fail = STENCIL_OPS[static_cast<size_t>(works[i]->onFail)];
+            fs.stencil[i].depthFail = STENCIL_OPS[static_cast<size_t>(works[i]->onDepthFail)];
+            fs.stencil[i].pass = STENCIL_OPS[static_cast<size_t>(works[i]->onPass)];
+        }
+        // ES 는 앞·뒷면 기준값·마스크를 따로 두지만 WebGL 은 그리기 때 같기를 요구합니다(D3D11 과 같은 원인)
+        if(ctx->caps.webglRules && fs.stencilTest && (fs.stencil[0].reference != fs.stencil[1].reference
+            || fs.stencil[0].compareMask != fs.stencil[1].compareMask || fs.stencil[0].writeMask != fs.stencil[1].writeMask)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STENCIL_FACES_DIFFER);
+            return {};
+        }
+        // 블렌드: 덮어쓰기면 끔. 타깃마다 다르면 확장 함수가 있어야 하고, SRC1 인자(이중 소스)는 ES 3.0·WebGL 2 코어에 없음
+        bool dualSource = false;
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            const AlphaBlend& b = o.alphaBlend[i];
+            for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
+                dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
+                    || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
+            }
+            if(i > 0 && b != o.alphaBlend[0]) p->independentBlend = true;
+            FixedState::Blend& fb = fs.blend[i];
+            fb.enable = b != AlphaBlend::overwrite();
+            fb.srcColor = BLEND_FACTORS[static_cast<size_t>(b.srcColorFactor)];
+            fb.dstColor = BLEND_FACTORS[static_cast<size_t>(b.dstColorFactor)];
+            fb.srcAlpha = BLEND_FACTORS[static_cast<size_t>(b.srcAlphaFactor)];
+            fb.dstAlpha = BLEND_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
+            fb.colorOp = BLEND_OPS[static_cast<size_t>(b.colorOp)];
+            fb.alphaOp = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
+            // WebGL: 색 인자의 원본·대상에 CONSTANT_COLOR 계열과 CONSTANT_ALPHA 계열을 함께 쓰지 못함
+            const bool constantColor = fb.srcColor == GL_CONSTANT_COLOR || fb.srcColor == GL_ONE_MINUS_CONSTANT_COLOR
+                || fb.dstColor == GL_CONSTANT_COLOR || fb.dstColor == GL_ONE_MINUS_CONSTANT_COLOR;
+            const bool constantAlpha = fb.srcColor == GL_CONSTANT_ALPHA || fb.srcColor == GL_ONE_MINUS_CONSTANT_ALPHA
+                || fb.dstColor == GL_CONSTANT_ALPHA || fb.dstColor == GL_ONE_MINUS_CONSTANT_ALPHA;
+            if(ctx->caps.webglRules && fb.enable && constantColor && constantAlpha) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CONSTANT_ALPHA_COLOR_FACTOR);
+                return {};
+            }
+        }
+        if(dualSource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);
+            return {};
+        }
+        if(p->independentBlend && !ctx->caps.enablei) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::INDEPENDENT_BLEND);
+            return {};
+        }
+        if(!p->independentBlend) {   // 전역 함수가 모든 타깃에 넣는 값과 같게(칸 0 이 없으면 기본값 그대로)
+            for(uint32_t i = 1; i < TargetLayout::MAX_COLOR_TARGETS; ++i) fs.blend[i] = fs.blend[0];
+        }
+        for(int i = 0; i < 4; ++i) fs.blendColor[i] = o.blendConstant[i];
+
+        // ---- 레이아웃: 단계마다 같은 세트를 같게 선언했는가, push 크기는 단계 중 큰 쪽 ----
+        const ShaderModuleObject* modules[2] = { vsm, fsm };
+        for(const ShaderModuleObject* m : modules) {
+            if(!m) continue;
+            for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                const ShaderSetLayout& l = m->sets[s];
+                bool any = false;
+                for(uint16_t c : l.count) any |= c != 0;
+                if(!any) continue;
+                if(!p->declared[s]) {
+                    p->sets[s] = l;
+                    p->declared[s] = true;
+                }
+                else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage) {
+                    LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
+                    return {};
+                }
+            }
+            p->pushSize = std::max(p->pushSize, m->pushSize);
+        }
+        if(p->pushSize > SHADER_PUSH_CONSTANT_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+
+        // ---- 생성: 프로그램 링크(셰이더 객체는 링크 뒤 뗌) ----
+        while(glGetError() != GL_NO_ERROR) {}
+        const GLuint fragment = fsm ? fsm->shader : ctx->emptyFragment;
+        p->program = glCreateProgram();
+        glAttachShader(p->program, vsm->shader);
+        glAttachShader(p->program, fragment);
+        glLinkProgram(p->program);
+        glDetachShader(p->program, vsm->shader);
+        glDetachShader(p->program, fragment);
+        GLint linked = GL_FALSE;
+        glGetProgramiv(p->program, GL_LINK_STATUS, &linked);
+        if(linked != GL_TRUE) {
+            GLint logLength = 0;
+            glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
+            std::string log(size_t(std::max(logLength, 1)), '\0');
+            glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, &log[0]);
+            LOGWITH("GLES program link failed:", log.c_str());
+            detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
+            return {};
+        }
+
+        // ---- 바인딩: 쓰는 UBO 블록에 지점 1 부터, 쓰는 결합 샘플러에 유닛 0 부터 차례로(이름 규칙은 yr_shader_format.h) ----
+        // UBO 는 세트마다 타입당 바인딩 하나(타이트 팩)이고 개수는 블록 배열 크기입니다. 정적 UBO 가 바인딩 0, 동적은 그 다음.
+        const GLuint pushIndex = glGetUniformBlockIndex(p->program, "yr_push");
+        if(pushIndex != GL_INVALID_INDEX) glUniformBlockBinding(p->program, pushIndex, SHADER_GL_PUSH_BINDING);
+        uint32_t nextPoint = SHADER_GL_PUSH_BINDING + 1;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!p->declared[s]) continue;
+            const uint32_t statics = p->sets[s].count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)];
+            const uint32_t dynamics = p->sets[s].count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
+            for(uint32_t kind = 0; kind < 2; ++kind) {
+                const uint32_t n = kind == 0 ? statics : dynamics;
+                const uint32_t binding = kind == 0 ? 0 : (statics ? 1 : 0);
+                for(uint32_t k = 0; k < n; ++k) {
+                    std::string name = "yr_s" + std::to_string(s) + "_b" + std::to_string(binding);
+                    if(n > 1) name += "[" + std::to_string(k) + "]";
+                    const GLuint index = glGetUniformBlockIndex(p->program, name.c_str());
+                    if(index == GL_INVALID_INDEX) continue;   // 두 단계 모두 쓰지 않아 링크가 지움
+                    if(nextPoint >= uint32_t(ctx->maxUboBindings)) {
+                        detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+                        return {};
+                    }
+                    glUniformBlockBinding(p->program, index, nextPoint);
+                    p->ubos.push_back(UboBinding{ uint8_t(nextPoint), uint8_t(s), kind == 1, uint16_t(k) });
+                    ++nextPoint;
+                }
+            }
+        }
+        // 결합 샘플러: 이름이 쌍의 내용이라 두 단계의 같은 쌍은 한 유니폼입니다(유닛 하나). 샘플러 유니폼 값은 프로그램을 쓰는 중에만 넣을 수 있음
+        if(ctx->program != p->program) glUseProgram(p->program);
+        uint32_t nextUnit = 0;
+        std::vector<std::string> assigned;   // 앞 단계에서 이미 유닛을 매긴 쌍의 이름
+        for(const ShaderModuleObject* m : modules) {
+            if(!m) continue;
+            for(const ShaderCombinedPair& pair : m->pairs) {
+                std::string name = "yr_cs_t" + std::to_string(pair.textureSet) + "_" + std::to_string(pair.textureBinding);
+                name += pair.samplerSet == SHADER_NO_REGISTER ? std::string("_n")
+                    : "_s" + std::to_string(pair.samplerSet) + "_" + std::to_string(pair.samplerBinding);
+                if(std::find(assigned.begin(), assigned.end(), name) != assigned.end()) continue;
+                assigned.push_back(name);
+                const GLint location = glGetUniformLocation(p->program, name.c_str());
+                if(location < 0) continue;   // 링크가 지운 것
+                if(nextUnit + pair.arraySize > uint32_t(ctx->maxUnits)) {
+                    glUseProgram(ctx->program);
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+                    return {};
+                }
+                std::vector<GLint> values(pair.arraySize);
+                for(uint32_t k = 0; k < pair.arraySize; ++k) {
+                    values[k] = GLint(nextUnit + k);
+                    p->units.push_back(UnitBinding{ uint8_t(nextUnit + k), pair.textureSet, uint16_t(k), pair.samplerSet });
+                }
+                glUniform1iv(location, GLsizei(pair.arraySize), values.data());
+                nextUnit += pair.arraySize;
+            }
+        }
+        if(ctx->program != p->program) glUseProgram(ctx->program);
+
+        // ---- VAO: 켠 속성과 인스턴스 나눔(포인터는 그리기 때) ----
+        glGenVertexArrays(1, &p->vao);
+        glBindVertexArray(p->vao);
+        for(uint32_t stream = 0; stream < 2; ++stream) {
+            const VertexAttribute* list = streamAttrs[stream];
+            for(uint32_t i = 0; i < streamCounts[stream]; ++i) {
+                glEnableVertexAttribArray(list[i].location);
+                if(stream == 1) glVertexAttribDivisor(list[i].location, 1);
+                p->attributes[stream].push_back(list[i]);
+            }
+        }
+        glBindVertexArray(ctx->vao);
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {   // 만든 것은 p 의 소멸자가 지움
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        p->topology = TOPOLOGIES[static_cast<size_t>(o.topology)];
+        p->targets = tl;
+        p->vertexStride = o.vertexAttributeCount ? o.vertexStride : 0;
+        p->instanceStride = o.instanceAttributeCount ? o.instanceStride : 0;
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return Pipeline(p.release());
+    }
+
+    void Pipeline::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    // =====================================================================
+    // 셰이더 리소스 세트 (spec-04f G4c-1, G2g 를 따라감)
+    // =====================================================================
+    //
+    // GL 계열에는 세트가 없습니다. 세트 = 타입별 리소스 목록이고, 묶는 자리는 파이프라인이 링크 때 매긴 지점·유닛입니다(RenderPass::draw).
+
+    namespace {
+        /// 불변 세트. 묶은 리소스의 참조를 쥡니다.
+        struct SetObject : GLObject {
+            ShaderSetLayout layout{};                         // 타입별 개수·읽기 전용 표시(파이프라인과 대조)
+            std::vector<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
+            std::vector<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
+            std::vector<Texture> textures;                    // SAMPLED_TEXTURE 자리
+            std::vector<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+
+            void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
+        };
+    }
+
+    ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 레이아웃: 기술자 직접 또는 셰이더의 세트 번호 ----
+        ShaderSetLayout desc{};
+        if(o.layout) {
+            desc = *o.layout;
+        }
+        else {
+            const auto m = o.shader ? static_cast<const ShaderModuleObject*>(o.shader->get()) : nullptr;
+            if(!m || !m->isCurrent() || o.set >= SHADER_SET_COUNT) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            desc = m->sets[o.set];
+        }
+        auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼 — ES 3.0·WebGL 2 에 없음)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
+            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+            return {};
+        }
+
+        // ---- 개수: 레이아웃의 타입별 개수와 같아야 함. 샘플러를 생략하면 텍스처마다 기본 샘플러(개수가 같을 때만) ----
+        const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
+        if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
+            || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
+                count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
+                ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
+                count(ShaderResourceType::SAMPLER), ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
+            return {};
+        }
+        if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto s = std::make_unique<SetObject>();
+        s->layout = desc;
+        // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const UniformBuffer* const* list = dynamicSlot ? o.dynamicUniformBuffers : o.uniformBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicUniformBufferCount : o.uniformBufferCount;
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !b->isCurrent() || b->elementSize == 0) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "UBO slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::UBO_DYNAMIC_FLAG);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
+            }
+        }
+        for(uint32_t i = 0; i < o.textureCount; ++i) {
+            const auto t = o.textures[i] ? static_cast<const TextureObject*>(o.textures[i]->get()) : nullptr;
+            if(!t || !t->isCurrent() || !t->sampled) {   // sampledAfter 가 아닌 렌더 타깃(그런 핸들은 꺼낼 길이 없음)
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->textures.push_back(*o.textures[i]);
+            if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
+        }
+        for(uint32_t i = 0; i < o.samplerCount; ++i) {
+            const auto sm = o.samplers[i] ? static_cast<const SamplerObject*>(o.samplers[i]->get()) : nullptr;
+            if(!sm || !sm->isCurrent()) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->samplers.push_back(*o.samplers[i]);
+        }
+
+        s->generation = ctx->generation;
+        ctx->live.link(s.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ShaderResourceSet(s.release());
+    }
+
+    void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
+    bool Graphics::supports(GfxFeature) { return false; }
+
+    // =====================================================================
+    // 패스·패스 노드 (spec-04f G4c-2, G3 를 따라감)
+    // =====================================================================
+    //
+    // 즉시형이라 기록해 두지 않고 원시 함수가 그대로 GL 호출입니다. 명령 버퍼·제출·노드 사이 동기화는 없습니다(GL 4.6 과 같음).
+    //   열기: FBO 를 묶고 뷰포트·가위를 타깃 전체로, DONT_CARE 타깃은 glInvalidateFramebuffer, CLEAR 는 glClearBuffer*(지우기는 깊이·스텐실
+    //         쓰기 마스크와 가위를 따르므로 마스크를 열어 둠). LOAD 는 할 일 없음.
+    //   닫기: StoreOp::DISCARD 인 타깃은 glInvalidateFramebuffer(타일 GPU 에서 이득). STORE 는 할 일 없음.
+    // 같은 패스 안에서 자기 타깃을 읽는 세트는 정의되지 않은 동작(피드백 루프)이라 그리기 때 알리고 건너뜁니다.
+
+    namespace {
+        /// 패스. 타깃 이미지를 텍스처 객체로 만들어 Texture 핸들로 쥐고(sampledAfter 면 colorTarget 이 그대로 돌려줌) FBO 에 붙입니다.
+        /// 화면 패스(PresentGraph)는 같은 객체에 fbo 0(기본 프레임버퍼)이고 타깃 텍스처가 없습니다.
+        struct RenderPassObject : GLObject {
+            RenderPassCreationOptions options;
+            TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
+            uint32_t colorCount = 0;
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture depth;
+            GLuint fbo = 0;
+            /// 화면 패스(기본 프레임버퍼, Z_MINUS1). 거짓이면 y 를 뒤집어 그리는 오프스크린 패스(Z_MINUS1_Y_FLIPPED)
+            bool screen = false;
+            // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
+            static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 UBO 수 상한(Vulkan 과 같음)
+            /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
+            struct WantedSet {
+                SetObject* set = nullptr;
+                uint32_t indexCount = 0;
+                uint32_t indices[MAX_DYNAMIC_INDICES]{};
+            };
+            bool recording = false;
+            PipelineObject* pipeline = nullptr;
+            WantedSet wanted[SHADER_SET_COUNT];
+            const SetObject* checked[SHADER_SET_COUNT]{};   // 자기 타깃을 읽는지(피드백 루프) 이미 본 세트
+
+            /// 노드가 패스를 연 뒤 record 를 부르기 전에. 기록 상태를 비웁니다.
+            void beginRecording() {
+                recording = true;
+                pipeline = nullptr;
+                for(WantedSet& w : wanted) w = WantedSet{};
+                for(const SetObject*& c : checked) c = nullptr;
+            }
+
+            /// record 가 끝난 뒤. 밖에서 원시 함수를 부르면 알리도록 하고, 세트 포인터를 남기지 않습니다.
+            void endRecording() {
+                recording = false;
+                pipeline = nullptr;
+                for(WantedSet& w : wanted) w = WantedSet{};
+                for(const SetObject*& c : checked) c = nullptr;
+            }
+
+            ~RenderPassObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(fbo) {
+                    if(ctx && ctx->drawFbo == fbo) ctx->drawFbo = 0;   // 지운 FBO 는 묶임이 풀림
+                    glDeleteFramebuffers(1, &fbo);
+                }
+                fbo = 0;
+            }
+        };
+    }
+
+    RenderPass Graphics::createRenderPass(const RenderPassCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 검사: 크기, 색 칸은 앞에서부터 빈칸 없이, 포맷과 용도 지원, 타깃 하나 이상 ----
+        if(o.width == 0 || o.height == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.width > uint32_t(std::min(ctx->maxTextureSize, ctx->maxViewport[0]))
+            || o.height > uint32_t(std::min(ctx->maxTextureSize, ctx->maxViewport[1]))) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
+            return {};
+        }
+        uint32_t colorCount = 0;
+        bool gap = false;
+        for(const RenderPassCreationOptions::ColorTarget& c : o.color) {
+            if(c.format == TextureFormat::NONE) {
+                gap = true;
+                continue;
+            }
+            if(gap || isDepthFormat(c.format) || toGLFormat(c.format).internal == 0
+                || static_cast<uint32_t>(c.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(c.store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            ++colorCount;
+        }
+        const RenderPassCreationOptions::DepthTarget& dt = o.depth;
+        const bool hasDepth = dt.format != TextureFormat::NONE;
+        if(hasDepth && (!isDepthFormat(dt.format) || static_cast<uint32_t>(dt.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+            || static_cast<uint32_t>(dt.store) > static_cast<uint32_t>(StoreOp::DISCARD))) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(colorCount == 0 && !hasDepth) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto p = std::make_unique<RenderPassObject>();
+        p->options = o;
+        p->colorCount = colorCount;
+        p->layout.color[0] = TextureFormat::NONE;
+        for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
+        p->layout.depthStencil = dt.format;
+
+        // ---- 타깃 이미지: 텍스처 객체(밉 1)로 만들어 FBO 에 붙임. 깊이 텍스처는 샘플링하면 깊이 값을 돌려줌(비교 없는 샘플러 — NEAREST 로) ----
+        //      copySource 는 할 일이 없습니다(G5 의 읽기 때 씀). 묶은 FBO·유닛 0 은 아래에서 되돌리거나 기억을 지웁니다.
+        while(glGetError() != GL_NO_ERROR) {}
+        glGenFramebuffers(1, &p->fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo);
+        if(ctx->activeUnit != 0) {
+            glActiveTexture(GL_TEXTURE0);
+            ctx->activeUnit = 0;
+        }
+        ctx->bound.textures[0] = 0;
+        GLenum drawBuffers[TargetLayout::MAX_COLOR_TARGETS]{};
+        for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0); ++i) {
+            const bool isDepth = i == colorCount;
+            const TextureFormat format = isDepth ? dt.format : o.color[i].format;
+            const bool sampled = isDepth ? dt.sampledAfter : o.color[i].sampledAfter;
+            auto t = std::make_unique<TextureObject>();
+            t->width = o.width;
+            t->height = o.height;
+            t->sampled = sampled;
+            if(sampled) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) {   // 결과는 createSampler 가 남김
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
+                    return {};
+                }
+            }
+            glGenTextures(1, &t->texture);
+            glBindTexture(GL_TEXTURE_2D, t->texture);
+            glTexStorage2D(GL_TEXTURE_2D, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
+            const GLenum attachment = !isDepth ? GL_COLOR_ATTACHMENT0 + i : hasStencil(format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, attachment, GL_TEXTURE_2D, t->texture, 0);
+            if(!isDepth) drawBuffers[i] = attachment;
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            (isDepth ? p->depth : p->colors[i]) = Texture(t.release());
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+        if(colorCount) glDrawBuffers(GLsizei(colorCount), drawBuffers);
+        else {
+            const GLenum none = GL_NONE;
+            glDrawBuffers(1, &none);
+        }
+        const GLenum err = glGetError();
+        const GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
+        if(err != GL_NO_ERROR) {   // 만든 것은 p 와 텍스처 핸들이 놓음
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        if(status != GL_FRAMEBUFFER_COMPLETE) {   // 포맷 조합은 위에서 봤으므로 드라이버 사정입니다
+            LOGWITH("GLES framebuffer incomplete:", status);
+            detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(status));
+            return {};
+        }
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return RenderPass(p.release());
+    }
+
+    void RenderPass::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    uint32_t RenderPass::width() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->options.width;
+    }
+
+    uint32_t RenderPass::height() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return 0; }
+        return p->options.height;
+    }
+
+    TargetLayout RenderPass::targetLayout() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return TargetLayout{}; }
+        return p->layout;
+    }
+
+    // GLES 는 시스템이 프리로테이션을 합니다(표면이 늘 논리 방향).
+    uint32_t RenderPass::rotationQuarters() const {
+        if(!get()) { YR_DEBUG_ALERT("empty RenderPass handle"); }
+        return 0;
+    }
+
+    // 화면 패스는 기본 프레임버퍼 그대로, 오프스크린 패스는 y 를 뒤집어 그립니다(위 디바이스 주석).
+    ClipConvention RenderPass::clipConvention() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p) { YR_DEBUG_ALERT("empty RenderPass handle"); return NATIVE_CLIP_CONVENTION; }
+        return p->screen ? ClipConvention::Z_MINUS1 : ClipConvention::Z_MINUS1_Y_FLIPPED;
+    }
+
+    Texture RenderPass::colorTarget(uint32_t i) const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || p->screen || i >= p->colorCount || !p->options.color[i].sampledAfter) return {};
+        return p->colors[i];
+    }
+
+    Texture RenderPass::depthTarget() const {
+        auto p = static_cast<const RenderPassObject*>(get());
+        if(!p || p->screen || !p->options.depth.sampledAfter) return {};
+        return p->depth;
+    }
+
+    // ---- 원시 함수 ----
+    // 세트는 bindSet 이 정해 두기만 하고 그리기 직전에 지금 파이프라인이 매긴 지점·유닛으로 묶습니다. 자리마다 이미 같은 것이 묶여 있으면
+    // 생략합니다(BindCache). 뷰포트·가위의 y 는 오프스크린 패스면 메모리 행 그대로, 화면 패스면 아래에서부터로 뒤집어 넣습니다.
+    // ES 의 뷰포트는 정수라 가장 가까운 정수로 반올림합니다.
+
+    void RenderPass::setViewport(float x, float y, float width, float height) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::setViewport outside recording"); return; }
+        const float top = p->screen ? float(p->options.height) - y - height : y;
+        glViewport(GLint(std::lround(x)), GLint(std::lround(top)), GLsizei(std::lround(width)), GLsizei(std::lround(height)));
+    }
+
+    void RenderPass::setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
+        // 화면 밖(음수 오프셋) 부분은 잘라 냄(Vulkan 과 같은 결과)
+        int64_t left = x, top = y;
+        const int64_t right = left + width, bottom = top + height;
+        if(left < 0) left = 0;
+        if(top < 0) top = 0;
+        const int64_t h = std::max<int64_t>(0, bottom - top);
+        const int64_t glY = p->screen ? int64_t(p->options.height) - top - h : top;
+        glScissor(GLint(left), GLint(glY), GLsizei(std::max<int64_t>(0, right - left)), GLsizei(h));
+    }
+
+    void RenderPass::bindPipeline(const Pipeline& pipeline) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindPipeline outside recording"); return; }
+        auto po = static_cast<PipelineObject*>(pipeline.get());
+        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return; }
+        if(po->targets != p->layout) {   // 타깃 배치가 다른 파이프라인: 알리고 이후 그리기를 건너뜀
+            YR_DEBUG_ALERT("pipeline target layout does not match the pass");
+            p->pipeline = nullptr;
+            return;
+        }
+        if(p->pipeline == po) return;   // 같은 파이프라인은 생략
+        if(ctx->program != po->program) {
+            glUseProgram(po->program);
+            ctx->program = po->program;
+        }
+        if(ctx->vao != po->vao) {
+            glBindVertexArray(po->vao);
+            ctx->vao = po->vao;
+        }
+        // 고정 상태: 지금 값과 다른 것만(stateKnown 이 거짓이면 전부). 오프스크린 패스는 y 를 뒤집어 그리므로 앞면을 반대로
+        const bool all = !ctx->stateKnown;
+        FixedState& cur = ctx->state;
+        FixedState want = po->state;
+        if(!p->screen) want.frontFace = want.frontFace == GL_CW ? GL_CCW : GL_CW;
+        if(all || cur.cull != want.cull) { if(want.cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE); }
+        if(all || cur.cullFace != want.cullFace) glCullFace(want.cullFace);
+        if(all || cur.frontFace != want.frontFace) glFrontFace(want.frontFace);
+        if(all || cur.depthTest != want.depthTest) { if(want.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST); }
+        if(all || cur.depthWrite != want.depthWrite) glDepthMask(want.depthWrite ? GL_TRUE : GL_FALSE);
+        if(all || cur.depthFunc != want.depthFunc) glDepthFunc(want.depthFunc);
+        if(all || cur.stencilTest != want.stencilTest) { if(want.stencilTest) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST); }
+        const GLenum faces[2] = { GL_FRONT, GL_BACK };
+        for(int i = 0; i < 2; ++i) {
+            const FixedState::StencilFace& c = cur.stencil[i];
+            const FixedState::StencilFace& w = want.stencil[i];
+            if(all || c.func != w.func || c.reference != w.reference || c.compareMask != w.compareMask) glStencilFuncSeparate(faces[i], w.func, w.reference, w.compareMask);
+            if(all || c.writeMask != w.writeMask) glStencilMaskSeparate(faces[i], w.writeMask);
+            if(all || c.fail != w.fail || c.depthFail != w.depthFail || c.pass != w.pass) glStencilOpSeparate(faces[i], w.fail, w.depthFail, w.pass);
+        }
+        // 블렌드: 타깃별이면 확장 함수로 칸마다, 아니면 전역 함수 한 번(모든 칸이 같은 값이 됨)
+        bool enableDiffers = all, funcDiffers = all, opDiffers = all;
+        for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+            const FixedState::Blend& c = cur.blend[i];
+            const FixedState::Blend& w = want.blend[i];
+            enableDiffers |= c.enable != w.enable;
+            funcDiffers |= c.srcColor != w.srcColor || c.dstColor != w.dstColor || c.srcAlpha != w.srcAlpha || c.dstAlpha != w.dstAlpha;
+            opDiffers |= c.colorOp != w.colorOp || c.alphaOp != w.alphaOp;
+        }
+        if(po->independentBlend) {
+            const PlatformCaps& caps = ctx->caps;
+            for(GLuint i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                const FixedState::Blend& c = cur.blend[i];
+                const FixedState::Blend& w = want.blend[i];
+                if(all || c.enable != w.enable) { if(w.enable) caps.enablei(GL_BLEND, i); else caps.disablei(GL_BLEND, i); }
+                if(all || c.srcColor != w.srcColor || c.dstColor != w.dstColor || c.srcAlpha != w.srcAlpha || c.dstAlpha != w.dstAlpha) {
+                    caps.blendFuncSeparatei(i, w.srcColor, w.dstColor, w.srcAlpha, w.dstAlpha);
+                }
+                if(all || c.colorOp != w.colorOp || c.alphaOp != w.alphaOp) caps.blendEquationSeparatei(i, w.colorOp, w.alphaOp);
+            }
+        }
+        else {
+            const FixedState::Blend& w = want.blend[0];
+            if(enableDiffers) { if(w.enable) glEnable(GL_BLEND); else glDisable(GL_BLEND); }
+            if(funcDiffers) glBlendFuncSeparate(w.srcColor, w.dstColor, w.srcAlpha, w.dstAlpha);
+            if(opDiffers) glBlendEquationSeparate(w.colorOp, w.alphaOp);
+        }
+        if(all || std::memcmp(cur.blendColor, want.blendColor, sizeof(want.blendColor)) != 0) {
+            glBlendColor(want.blendColor[0], want.blendColor[1], want.blendColor[2], want.blendColor[3]);
+        }
+        cur = want;
+        ctx->stateKnown = true;
+        p->pipeline = po;
+    }
+
+    void RenderPass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.indexCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.indices[i] = dynamicIndices[i];
+        }
+        p->wanted[slot] = w;
+    }
+
+    void RenderPass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::push outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::push without a (matching) pipeline"); return; }
+        const uint32_t pushSize = p->pipeline->pushSize;
+        // 오프셋·크기 4 의 배수는 Vulkan 계약(GL 은 상관없지만 같은 규칙으로 알림)
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > pushSize || size > pushSize - offset) {
+            YR_DEBUG_ALERT("RenderPass::push range", offset, "+", size, "does not fit the pipeline's push size", pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        std::memcpy(ctx->pushShadow + offset, data, size);
+        ctx->pushDirty = true;   // 그리기 직전에 올림
+    }
+
+    void RenderPass::draw(const Mesh* mesh, uint32_t first, uint32_t count, const Mesh* instances, uint32_t firstInstance, uint32_t instanceCount) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::draw outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::draw without a (matching) pipeline — is this a mistake?"); return; }
+        PipelineObject* po = p->pipeline;
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
+        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
+        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return;
+        }
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::draw got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 범위: count 0 은 메시 전체(first 부터), 인스턴스 메시가 있으면 instanceCount 0 은 그 전체 ----
+        const bool indexed = m && m->indexSize;
+        if(!m && count == 0) { YR_DEBUG_ALERT("RenderPass::draw with a null mesh and count 0 — is this a mistake?"); return; }
+        if(m) {
+            const uint32_t avail = indexed ? m->indexCount : m->vertexCount;
+            if(count == 0) count = avail > first ? avail - first : 0;
+            if(first > avail || count > avail - first) {
+                YR_DEBUG_ALERT("draw range", first, "+", count, "exceeds the mesh's", avail, indexed ? "indices" : "vertices");
+                return;
+            }
+        }
+        if(inst) {
+            const uint32_t avail = inst->vertexCount;
+            if(instanceCount == 0) instanceCount = avail > firstInstance ? avail - firstInstance : 0;
+            if(firstInstance > avail || instanceCount > avail - firstInstance) {
+                YR_DEBUG_ALERT("instance range", firstInstance, "+", instanceCount, "exceeds the instance mesh's", avail);
+                return;
+            }
+        }
+        else if(instanceCount == 0) { YR_DEBUG_ALERT("RenderPass::draw with instanceCount 0 and no instance mesh — is this a mistake?"); return; }
+        if(count == 0 || instanceCount == 0) return;   // 비어 있는 갱신 가능 메시: 그릴 것 없음
+
+        // ---- 세트: 파이프라인이 선언한 자리마다 정해 둔 세트를 먼저 모두 검사한 뒤 묶음(검사에서 빠지면 아무것도 바꾸지 않음) ----
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            // 이 패스의 타깃을 읽는 세트(피드백 루프 — 정의되지 않은 동작)는 알리고 건너뜀(세트가 바뀔 때만 봄)
+            if(p->checked[s] != w.set) {
+                for(const Texture& t : so.textures) {
+                    bool own = p->depth && t.get() == p->depth.get();
+                    for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = p->colors[i] && t.get() == p->colors[i].get();
+                    if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                }
+                p->checked[s] = w.set;
+            }
+        }
+        BindCache& bc = ctx->bound;
+        // UBO: 파이프라인이 매긴 지점마다 그 세트의 정적 UBO 통째, 또는 동적 UBO 의 고른 칸(glBindBufferRange)
+        for(const UboBinding& u : po->ubos) {
+            const RenderPassObject::WantedSet& w = p->wanted[u.set];
+            const SetObject& so = *w.set;
+            auto b = static_cast<const BufferObject*>((u.dynamic ? so.dynamicUniformBuffers : so.uniformBuffers)[u.index].get());
+            const uint32_t offset = u.dynamic ? b->elementStride * w.indices[u.index] : UINT32_MAX;
+            if(bc.ubos[u.point] != b->serial || bc.uboOffsets[u.point] != offset) {
+                if(u.dynamic) glBindBufferRange(GL_UNIFORM_BUFFER, u.point, b->buffer, offset, b->bindSize);
+                else glBindBufferBase(GL_UNIFORM_BUFFER, u.point, b->buffer);
+                bc.ubos[u.point] = b->serial;
+                bc.uboOffsets[u.point] = offset;
+            }
+        }
+        // 텍스처 유닛: 파이프라인이 매긴 결합 쌍마다 그 세트의 텍스처와 짝 샘플러(없으면 텍스처의 기본 샘플러)
+        for(const UnitBinding& u : po->units) {
+            const SetObject& ts = *p->wanted[u.textureSet].set;
+            auto t = static_cast<const TextureObject*>(ts.textures[u.textureIndex].get());
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : p->wanted[u.samplerSet].set->samplers[0];
+            auto sm = static_cast<const SamplerObject*>(sampler.get());
+            if(bc.textures[u.unit] != t->serial) {
+                if(ctx->activeUnit != u.unit) {
+                    glActiveTexture(GL_TEXTURE0 + u.unit);
+                    ctx->activeUnit = u.unit;
+                }
+                glBindTexture(t->target, t->texture);
+                bc.textures[u.unit] = t->serial;
+            }
+            if(bc.samplers[u.unit] != sm->serial) {
+                glBindSampler(u.unit, sm->sampler);
+                bc.samplers[u.unit] = sm->serial;
+            }
+        }
+
+        // ---- push: 바뀌었으면 그림자를 통째로 올림(지점은 디바이스를 만들 때 묶음) ----
+        if(po->pushSize && ctx->pushDirty) {
+            glBindBuffer(GL_COPY_WRITE_BUFFER, ctx->pushBuffer);
+            glBufferSubData(GL_COPY_WRITE_BUFFER, 0, SHADER_PUSH_CONSTANT_MAX, ctx->pushShadow);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+            ctx->pushDirty = false;
+        }
+
+        // ---- 버퍼: 이 파이프라인의 VAO 에 같은 버퍼가 들어 있으면 생략. 속성 포인터는 GL_ARRAY_BUFFER 에 묶은 버퍼를 VAO 에 적음 ----
+        constexpr GLenum VERTEX_TYPES[] = { GL_FLOAT, GL_BYTE, GL_SHORT, GL_INT, GL_UNSIGNED_BYTE, GL_UNSIGNED_SHORT, GL_UNSIGNED_INT };
+        if(m && po->vertexStride && m->serial != po->boundVertex) {
+            glBindBuffer(GL_ARRAY_BUFFER, m->buffer);
+            for(const VertexAttribute& a : po->attributes[0]) {
+                const GLenum type = VERTEX_TYPES[static_cast<size_t>(a.type)];
+                const void* offset = reinterpret_cast<const void*>(uintptr_t(a.offset));
+                if(a.type == VertexType::F32 || a.normalized) glVertexAttribPointer(a.location, GLint(a.components), type, a.normalized ? GL_TRUE : GL_FALSE, GLsizei(m->vertexStride), offset);
+                else glVertexAttribIPointer(a.location, GLint(a.components), type, GLsizei(m->vertexStride), offset);
+            }
+            po->boundVertex = m->serial;
+        }
+        if(inst && (inst->serial != po->boundInstance || firstInstance != po->boundFirstInstance)) {
+            // base instance 가 없으므로 포인터를 firstInstance 칸만큼 밀어 둡니다(gl_InstanceID 는 0 부터 — yr_gfx_pass.h firstInstance 주석)
+            glBindBuffer(GL_ARRAY_BUFFER, inst->buffer);
+            const uintptr_t base = uintptr_t(firstInstance) * inst->vertexStride;
+            for(const VertexAttribute& a : po->attributes[1]) {
+                const GLenum type = VERTEX_TYPES[static_cast<size_t>(a.type)];
+                const void* offset = reinterpret_cast<const void*>(base + a.offset);
+                if(a.type == VertexType::F32 || a.normalized) glVertexAttribPointer(a.location, GLint(a.components), type, a.normalized ? GL_TRUE : GL_FALSE, GLsizei(inst->vertexStride), offset);
+                else glVertexAttribIPointer(a.location, GLint(a.components), type, GLsizei(inst->vertexStride), offset);
+            }
+            po->boundInstance = inst->serial;
+            po->boundFirstInstance = firstInstance;
+        }
+        if(indexed && m->serial != po->boundIndex) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->indexBuffer);   // VAO 상태
+            po->boundIndex = m->serial;
+        }
+        if(indexed) {
+            const GLenum type = m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+            const uintptr_t offset = uintptr_t(first) * m->indexSize;
+            glDrawElementsInstanced(po->topology, GLsizei(count), type, reinterpret_cast<const void*>(offset), GLsizei(instanceCount));
+        }
+        else {
+            glDrawArraysInstanced(po->topology, GLint(first), GLsizei(count), GLsizei(instanceCount));
+        }
+    }
+
+    void RenderPass::record(const DrawItem& item) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::record outside recording"); return; }
+        if(item.hook) {
+            item.hook(*this, item.hookUser);
+            return;
+        }
+        if(!item.pipeline) { YR_DEBUG_ALERT("DrawItem without a pipeline — is this a mistake?"); return; }
+        // 동적 칸 번호는 주어진 세트들의 것을 세트 번호 순으로 이어 붙인 것. 개수가 맞지 않으면 알리고 이 요소를 건너뜀
+        uint32_t need = 0;
+        for(const ShaderResourceSet* set : item.sets) {
+            if(!set) continue;
+            auto s = static_cast<const SetObject*>(set->get());
+            if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        }
+        if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
+            YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
+            return;
+        }
+        bindPipeline(*item.pipeline);
+        if(!p->pipeline) return;   // bindPipeline 이 알림
+        uint32_t used = 0;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!item.sets[s]) continue;
+            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
+            used += n;
+        }
+        if(item.push) push(item.push, item.pushSize, 0);
+        draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
+    }
+
+    // ---- 패스 노드 ----
+
+    void PassGraph::execute() {
+        if(!ctx) return;
+        auto rp = static_cast<RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent()) return;
+        const RenderPassCreationOptions& o = rp->options;
+
+        // 1. FBO 를 묶고 뷰포트·가위는 타깃 전체(지우기도 가위를 따름)
+        if(ctx->drawFbo != rp->fbo) {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rp->fbo);
+            ctx->drawFbo = rp->fbo;
+        }
+        glViewport(0, 0, GLsizei(o.width), GLsizei(o.height));
+        glScissor(0, 0, GLsizei(o.width), GLsizei(o.height));
+
+        // 2. DONT_CARE 는 버리고, CLEAR 는 지움(깊이·스텐실 지우기는 쓰기 마스크를 따르므로 열어 둠)
+        GLenum dontCare[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        GLsizei dontCareCount = 0;
+        const GLenum depthAttachment = hasStencil(o.depth.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            if(o.color[i].load == LoadOp::CLEAR) glClearBufferfv(GL_COLOR, GLint(i), o.color[i].clear);
+            else if(o.color[i].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR_ATTACHMENT0 + i;
+        }
+        if(rp->depth && o.depth.load == LoadOp::CLEAR) {
+            if(!ctx->state.depthWrite || !ctx->stateKnown) {
+                glDepthMask(GL_TRUE);
+                ctx->state.depthWrite = true;
+            }
+            if(hasStencil(o.depth.format)) {
+                if(ctx->state.stencil[0].writeMask != 0xffffffffu || !ctx->stateKnown) {   // 스텐실 지우기는 앞면 쓰기 마스크를 따름
+                    glStencilMaskSeparate(GL_FRONT, 0xffffffffu);
+                    ctx->state.stencil[0].writeMask = 0xffffffffu;
+                }
+                glClearBufferfi(GL_DEPTH_STENCIL, 0, o.depth.clearDepth, GLint(o.depth.clearStencil));
+            }
+            else {
+                glClearBufferfv(GL_DEPTH, 0, &o.depth.clearDepth);
+            }
+        }
+        else if(rp->depth && o.depth.load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = depthAttachment;
+        if(dontCareCount) glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, dontCareCount, dontCare);
+
+        // 3. 기록 콜백
+        rp->beginRecording();
+        if(recorder) recorder->record(pass);
+        rp->endRecording();
+
+        // 4. StoreOp::DISCARD 는 버림
+        GLenum discard[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        GLsizei discardCount = 0;
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            if(o.color[i].store == StoreOp::DISCARD) discard[discardCount++] = GL_COLOR_ATTACHMENT0 + i;
+        }
+        if(rp->depth && o.depth.store == StoreOp::DISCARD) discard[discardCount++] = depthAttachment;
+        if(discardCount) glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, discardCount, discard);
+#ifndef NDEBUG
+        for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
+            ++ctx->errors;
+            LOGWITH("GLES error after an offscreen pass:", e);
+        }
+#endif
+    }
+
+    // =====================================================================
+    // 화면 패스·present 노드 (설계 03 U5/U12/U15, spec-04f G4c-2)
+    // =====================================================================
+    //
+    // 화면 패스는 기본 프레임버퍼(EGL 표면·캔버스)에 바로 그립니다(사용자 2026-10-24 — 복사 없음). 색 타깃 0 은 RGBA8_UNORM 배치이고,
+    // 깊이는 플랫폼이 표면과 함께 만든 D24S8 입니다: 구성 깊이가 D24_UNORM_S8_UINT 이고 sampledAfter 가 아니면 그것을 쓰고, 아니면 알리고 깊이 없이
+    // 그립니다(targetLayout 도 NONE). 색 타깃 0 의 StoreOp::DISCARD 는 표시할 내용이라 무시하고, 깊이의 DISCARD 는 표시 전에 버립니다.
+    // 표면 프리로테이션은 시스템이 하고(rotationQuarters 0), 크기는 표면 크기를 매 프레임 비교해 잡습니다.
+    // 메인 창이 아닌 창은 그리지 않습니다(android 는 창이 하나, WebGL 은 캔버스 사이에 리소스를 나눌 수 없음).
+
+    namespace {
+        struct PresentData {
+            RenderPass screen;               // 화면 패스(fbo 0 인 RenderPassObject)
+            uint32_t width = 0, height = 0;
+            uint32_t screenOptionsVersion = 0;
+            uint32_t surfaceGeneration = 0;  // 스왑 간격을 마지막으로 넣은 표면 세대(GLPlatform::present)
+            int interval = -1;               // 마지막으로 넣은 스왑 간격(-1 = 아직)
+            bool warned = false;             // 메인 창이 아니라는 알림을 냈음
+        };
+
+        constexpr TextureFormat SCREEN_FORMAT = TextureFormat::RGBA8_UNORM;
+        constexpr TextureFormat SCREEN_DEPTH_FORMAT = TextureFormat::D24_UNORM_S8_UINT;
+    }
+
+    // ---- GfxGraph 백엔드 훅 (설계 03 U4). 제출 순서가 곧 동기화라 비어 있습니다 ----
+    // data 는 PresentGraph 만 씁니다(PresentData). 다른 GfxGraph 는 nullptr 로 둡니다.
+    void GfxGraph::createBackend() {}
+    void GfxGraph::destroyBackend() {
+        delete static_cast<PresentData*>(data);
+        data = nullptr;
+    }
+    void* GfxGraph::linkSync(GfxGraph&, GfxGraph&) { return nullptr; }
+    void GfxGraph::unlinkSync(GfxGraph&, GfxGraph&, void*) {}
+
+    void PresentGraph::createSwapchain() {}   // 기본 프레임버퍼가 표면과 함께 있고, 화면 패스는 첫 execute 가 만듦
+
+    void PresentGraph::execute() {
+        Window& w = getWindow();
+        const detail::NativeHandle h = detail::nativeHandle(w);
+        auto p = static_cast<PresentData*>(data);
+        if(!p) {
+            p = new PresentData;
+            data = p;
+        }
+        if(!ctx || !GLPlatform::surfaceUsable(w, h)) { status = SurfaceStatus::LOST; return; }   // android TERM_WINDOW ~ INIT_WINDOW, 웹 컨텍스트 소실
+        if(detail::WindowInternal::value(w) != detail::WindowInternal::value(Window::getMainWindow())) {
+            if(!p->warned) LOGWITH("GLES/WebGL draws only to the main window; this window stays blank");
+            p->warned = true;
+            status = SurfaceStatus::LOST;
+            return;
+        }
+        if(h.width <= 0 || h.height <= 0) { status = SurfaceStatus::MINIMIZED; return; }
+        const uint32_t width = uint32_t(h.width), height = uint32_t(h.height);
+
+        // ---- 화면 패스: 크기·구성이 바뀌었으면 새로. 핸들 생성자가 이 클래스에만 열려 있어 여기서 만듭니다(GPU 객체 없음) ----
+        if(!p->screen || !static_cast<RenderPassObject*>(p->screen.get())->isCurrent() || p->width != width || p->height != height
+            || p->screenOptionsVersion != passOptionsVersion) {
+            p->screen = RenderPass{};
+            p->width = width;
+            p->height = height;
+            p->screenOptionsVersion = passOptionsVersion;
+
+            // 구성: 크기는 표면, 색 타깃 0 은 기본 프레임버퍼, 1~3 은 없음. 깊이는 D24S8(샘플링하지 않음)만 기본 프레임버퍼의 것을 씀
+            auto sp = std::make_unique<RenderPassObject>();
+            RenderPassCreationOptions& o = sp->options;
+            o = *passOptions;
+            o.width = width;
+            o.height = height;
+            o.color[0].format = SCREEN_FORMAT;
+            o.color[0].sampledAfter = false;
+            o.color[0].copySource = false;
+            if(static_cast<uint32_t>(o.color[0].load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(o.color[0].store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
+                YR_DEBUG_ALERT("invalid load/store op for the screen color target; using CLEAR/STORE");
+                o.color[0].load = LoadOp::CLEAR;
+                o.color[0].store = StoreOp::STORE;
+            }
+            for(uint32_t i = 1; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                if(o.color[i].format != TextureFormat::NONE) YR_DEBUG_ALERT("the screen pass has color target 0 only; ignoring color target", i);
+                o.color[i].format = TextureFormat::NONE;
+            }
+            RenderPassCreationOptions::DepthTarget& dt = o.depth;
+            if(dt.format != TextureFormat::NONE && (dt.format != SCREEN_DEPTH_FORMAT || dt.sampledAfter || dt.copySource
+                || static_cast<uint32_t>(dt.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+                || static_cast<uint32_t>(dt.store) > static_cast<uint32_t>(StoreOp::DISCARD))) {
+                YR_DEBUG_ALERT("the GLES/WebGL screen pass supports only a non-sampled D24_UNORM_S8_UINT depth target; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            sp->screen = true;
+            sp->colorCount = 1;
+            sp->layout.color[0] = SCREEN_FORMAT;
+            sp->layout.depthStencil = dt.format;
+            sp->generation = ctx->generation;
+            ctx->live.link(sp.get());
+            p->screen = RenderPass(sp.release());
+        }
+
+        auto rp = static_cast<RenderPassObject*>(p->screen.get());
+        const RenderPassCreationOptions& o = rp->options;
+        const bool hasDepth = o.depth.format != TextureFormat::NONE;
+
+        // 패스 열기: 오프스크린 패스(PassGraph::execute)와 같습니다. 기본 프레임버퍼의 첨부 이름은 GL_COLOR·GL_DEPTH·GL_STENCIL
+        if(ctx->drawFbo != 0) {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+            ctx->drawFbo = 0;
+        }
+        glViewport(0, 0, GLsizei(width), GLsizei(height));
+        glScissor(0, 0, GLsizei(width), GLsizei(height));
+        GLenum dontCare[3]{};
+        GLsizei dontCareCount = 0;
+        if(o.color[0].load == LoadOp::CLEAR) glClearBufferfv(GL_COLOR, 0, o.color[0].clear);
+        else if(o.color[0].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR;
+        if(hasDepth && o.depth.load == LoadOp::CLEAR) {
+            if(!ctx->state.depthWrite || !ctx->stateKnown) {
+                glDepthMask(GL_TRUE);
+                ctx->state.depthWrite = true;
+            }
+            if(ctx->state.stencil[0].writeMask != 0xffffffffu || !ctx->stateKnown) {   // 스텐실 지우기는 앞면 쓰기 마스크를 따름
+                glStencilMaskSeparate(GL_FRONT, 0xffffffffu);
+                ctx->state.stencil[0].writeMask = 0xffffffffu;
+            }
+            glClearBufferfi(GL_DEPTH_STENCIL, 0, o.depth.clearDepth, GLint(o.depth.clearStencil));
+        }
+        else if(hasDepth && o.depth.load == LoadOp::DONT_CARE) {
+            dontCare[dontCareCount++] = GL_DEPTH;
+            dontCare[dontCareCount++] = GL_STENCIL;
+        }
+        if(dontCareCount) glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, dontCareCount, dontCare);
+
+        // 기록 콜백. 없으면 지우기만 하고 표시
+        rp->beginRecording();
+        if(recorder) recorder->record(p->screen);
+        rp->endRecording();
+
+        // 패스 닫기: 깊이의 StoreOp::DISCARD 는 표시 전에 버림(색은 표시할 내용)
+        if(hasDepth && o.depth.store == StoreOp::DISCARD) {
+            const GLenum depthStencil[2] = { GL_DEPTH, GL_STENCIL };
+            glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 2, depthStencil);
+        }
+#ifndef NDEBUG
+        for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
+            ++ctx->errors;
+            LOGWITH("GLES error after the screen pass:", e);
+        }
+#endif
+        status = GLPlatform::present(w, h, &p->surfaceGeneration, &p->interval);
+    }
+
+    TargetLayout PresentGraph::targetLayout() const {
+        TargetLayout t;
+        t.color[0] = ctx ? SCREEN_FORMAT : TextureFormat::NONE;
+        const RenderPassCreationOptions::DepthTarget& dt = passOptions->depth;
+        t.depthStencil = dt.format == SCREEN_DEPTH_FORMAT && !dt.sampledAfter && !dt.copySource ? SCREEN_DEPTH_FORMAT : TextureFormat::NONE;
+        return t;
+    }
+}
