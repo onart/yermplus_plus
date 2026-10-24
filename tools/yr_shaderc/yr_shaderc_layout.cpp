@@ -253,10 +253,12 @@ namespace yrsc {
             drop(WGSL, "WGSL 없음: 지오메트리·테셀레이션은 WebGPU 에 없음");
         }
         if(layout.stage == yr::ShaderStage::COMPUTE) {
-            drop(GLS, "GLSL·ESSL 없음: 컴퓨트는 GL 4.3·GLES 3.1 이상(대상은 GL 4.0·GLES 3.0·WebGL 2)");
+            drop(ESSL, "ESSL 없음: 컴퓨트는 GLES 3.1 이상(대상은 GLES 3.0·WebGL 2)");
         }
         if(usesType(layout, yr::ShaderResourceType::STATIC_STORAGE) || usesType(layout, yr::ShaderResourceType::DYNAMIC_STORAGE)) {
-            drop(GLS, "GLSL·ESSL 없음: 저장 버퍼는 GL 4.3·GLES 3.1 이상");
+            drop(ESSL, "ESSL 없음: 저장 버퍼는 GLES 3.1 이상");
+            // GL 4.6 에는 있지만 저장 버퍼 바인딩 지점의 최소 보장이 8 이라 세트마다 고정 폭을 줄 수 없습니다. 규칙은 G5 에서 정합니다.
+            drop(GLS, "GLSL 없음: 저장 버퍼의 GL 바인딩 규칙이 아직 없음(G5)");
         }
         if(usesType(layout, yr::ShaderResourceType::INPUT_ATTACHMENT)) {
             drop(~bit(yr::ShaderTarget::SPIRV), "SPIR-V 말고 없음: 입력 첨부(서브패스)는 Vulkan 만");

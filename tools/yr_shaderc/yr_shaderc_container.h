@@ -27,7 +27,7 @@ namespace yrsc {
     /// 외부 라이브러리(Release 의 SPIRV-Cross 등)가 메시지 없이 abort 해도 산출물을 지우고 1 로 끝나게 합니다.
     /// 지울 파일들을 등록하고 SIGABRT 처리기를 겁니다. 빈 경로는 건너뜁니다.
     void armAbortCleanup(const std::vector<std::string>& outputs);
-    /// 지금 하는 일(예: "basic.frag → GLSL 400"). 중단되면 처리기가 이것을 출력합니다.
+    /// 지금 하는 일(예: "basic.frag → GLSL 460"). 중단되면 처리기가 이것을 출력합니다.
     void setAbortContext(const std::string& context);
 
     /// 컨테이너 내용을 사람이 읽게 출력합니다(--info). 형식이 틀리면 false.

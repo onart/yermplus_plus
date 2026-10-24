@@ -3,7 +3,7 @@
 
 // SPIR-V 에서 대상별 블롭을 만들고, 만든 것을 그 자리에서 검사합니다.
 //   SPIRV  spirv-val(Vulkan 1.0)
-//   GLSL   SPIRV-Cross GLSL 400 → glslang 으로 GL 규칙 컴파일
+//   GLSL   SPIRV-Cross GLSL 460 → glslang 으로 GL 규칙 컴파일
 //   ESSL   SPIRV-Cross GLSL ES 300 → glslang 으로 ES 규칙 컴파일
 //   DXBC   SPIRV-Cross HLSL SM 5.0 → FXC(D3DCompile)
 //   DXIL   SPIRV-Cross HLSL SM 6.0 → DXC, dxil.dll 서명까지 확인

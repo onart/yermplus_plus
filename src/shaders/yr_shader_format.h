@@ -16,8 +16,12 @@
 //
 // 세트가 없는 백엔드의 자리:
 //   GL·GLES·WebGL  UBO 블록 이름 yr_s<세트>_b<바인딩>, 결합 샘플러 이름 yr_cs<쌍 번호>, push 블록 이름 yr_push.
-//                  엔진이 링크 뒤 이름으로 바인딩 포인트·텍스처 유닛을 정합니다(ES 300 은 binding 한정자가 없음).
 //                  push UBO 바인딩 포인트는 SHADER_GL_PUSH_BINDING 이고 세트들은 그 다음부터 씁니다.
+//   GL(GLSL 460)   바인딩을 셰이더에 굽습니다(layout(binding=)). 단계와 무관한 규칙이라 정점·조각 셰이더를 따로 구워도 맞물립니다.
+//                  UBO 지점: 세트 s 는 1 + s × SHADER_GL_UBO_SET_STRIDE 부터 정적 UBO 칸, 이어서 동적 UBO 칸.
+//                  텍스처 유닛: 세트 s 는 s × SHADER_GL_TEXTURE_SET_STRIDE 부터 결합 샘플러 칸, 이어서 텍스처 칸(그 텍스처와 짝지은
+//                  샘플러를 같은 유닛에 묶음). 세트 하나가 폭을 넘거나 한 텍스처를 샘플러 둘과 짝지으면 GLSL 블롭이 없습니다.
+//   GLES·WebGL     ES 300 은 binding 한정자가 없어 엔진이 링크 뒤 이름으로 바인딩 포인트·텍스처 유닛을 정합니다.
 //   D3D11          레지스터를 단계마다 평탄화(d3d11Register). push 는 b<SHADER_D3D11_PUSH_REGISTER>.
 //   D3D12          space = 세트, 레지스터는 space 안에서 평탄화(d3d12Register). push 는 루트 상수
 //                  b<SHADER_D3D12_PUSH_REGISTER>, space<SHADER_D3D12_PUSH_SPACE>.
@@ -32,7 +36,7 @@ namespace yr {
     enum class ShaderTarget : uint32_t {
         /// Vulkan. SPIR-V 1.0 단어열.
         SPIRV,
-        /// GL 4.0 core. GLSL 400 텍스트(끝에 NUL, size 에는 들지 않음).
+        /// GL 4.6 core. GLSL 460 텍스트(끝에 NUL, size 에는 들지 않음).
         GLSL,
         /// GLES 3.0·WebGL 2. GLSL ES 300 텍스트(끝에 NUL, size 에는 들지 않음).
         ESSL,
@@ -83,6 +87,10 @@ namespace yr {
     constexpr uint32_t SHADER_PUSH_CONSTANT_MAX = 128;
 
     constexpr uint32_t SHADER_GL_PUSH_BINDING = 0;
+    /// GL(GLSL 460) 세트 하나가 쓰는 UBO 바인딩 지점 수와 텍스처 유닛 수(머리 주석의 굽기 규칙). 4 세트 전부가 GL 4.6 최소 보장
+    /// (GL_MAX_UNIFORM_BUFFER_BINDINGS 84, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS 80) 안에 듭니다.
+    constexpr uint32_t SHADER_GL_UBO_SET_STRIDE = 16;
+    constexpr uint32_t SHADER_GL_TEXTURE_SET_STRIDE = 16;
     constexpr uint32_t SHADER_D3D11_PUSH_REGISTER = 0;
     constexpr uint32_t SHADER_D3D12_PUSH_REGISTER = 0;
     constexpr uint32_t SHADER_D3D12_PUSH_SPACE = SHADER_SET_COUNT;

@@ -115,6 +115,8 @@ namespace yr {
         SET_RESOURCE_COUNT,
         /// MISMATCH: 정적 UBO 자리에 dynamic = true 버퍼를, 또는 동적 자리에 dynamic = false 버퍼를 줌.
         UBO_DYNAMIC_FLAG,
+        /// MISMATCH: 한 텍스처를 정점·프래그먼트 단계가 서로 다른 샘플러와 짝지음(GL 은 텍스처 유닛 하나에 샘플러 하나뿐).
+        TEXTURE_SAMPLER_PAIR,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.

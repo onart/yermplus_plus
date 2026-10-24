@@ -371,12 +371,25 @@ namespace yr {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, 1);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        // GL 4.6 core(spec-04e). 못 만들면 낮추지 않고 창 생성이 실패합니다. 화면 패스는 노드가 만든 FBO 에 그린 뒤
+        // 기본 프레임버퍼로 옮기므로(yr_gfx_gl.cpp) 기본 프레임버퍼에는 깊이·스텐실을 두지 않습니다.
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+        glfwWindowHint(GLFW_DEPTH_BITS, 0);
+        glfwWindowHint(GLFW_STENCIL_BITS, 0);
+#   ifndef NDEBUG
+        glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, 1);   // GL_KHR_debug 메시지(yr_gfx_gl.cpp 가 로그로 옮김)
+#   endif
 #else
 #error "unexpected preprocess time branch"
 #endif
-        GLFWwindow* window = glfwCreateWindow(options.width, options.height, options.titleu8, nullptr, nullptr);
+#if defined(YR_USE_GL3)
+        // 두 번째 창부터는 메인 창 컨텍스트와 리소스를 나눕니다(그리기는 메인 창 컨텍스트에서 하고, 다른 창은 표시할 때만 씀).
+        GLFWwindow* share = mainWindowH ? mainWindowH->handle : nullptr;
+#else
+        GLFWwindow* share = nullptr;
+#endif
+        GLFWwindow* window = glfwCreateWindow(options.width, options.height, options.titleu8, nullptr, share);
         if(!window){
             LOGHERE;
             logGLFWError("Failed to create GLFW window");
@@ -411,7 +424,16 @@ namespace yr {
             return pWindow(nullptr);
         }
 #endif
+#if defined(YR_USE_GL3)
+        // 새 창은 메인 창 컨텍스트와 리소스를 나누는데(createOnGuiThread), WGL 은 나눌 컨텍스트가 다른 스레드에 current 이면
+        // 새 컨텍스트를 만들지 못합니다(실측: "WGL: Failed to create OpenGL context"). 만드는 동안만 이 스레드에서 뗍니다.
+        GLFWwindow* current = glfwGetCurrentContext();
+        if(current) glfwMakeContextCurrent(nullptr);
         WindowValue* v = onGuiThread([&]{ return createOnGuiThread(options); });
+        if(current) glfwMakeContextCurrent(current);
+#else
+        WindowValue* v = onGuiThread([&]{ return createOnGuiThread(options); });
+#endif
         if(!v){
             if(WindowValue::GLFWinstances == 0u){
 #if defined(YR_PLATFORM_WINDOWS)

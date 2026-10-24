@@ -46,12 +46,12 @@ namespace yrsc {
             return "yr_s" + std::to_string(set) + "_b" + std::to_string(binding);
         }
 
-        /// SPIRV-Cross 로 GLSL 400 또는 ESSL 300. 이름 규칙은 yr_shader_format.h 머리 주석.
+        /// SPIRV-Cross 로 GLSL 460 또는 ESSL 300. 이름 규칙과 GLSL 의 바인딩 굽기 규칙은 yr_shader_format.h 머리 주석.
         bool makeGl(const std::string& path, const std::vector<uint32_t>& spirv, const Layout& layout, bool es, std::string* out,
                     std::vector<yr::ShaderCombinedPair>* pairs) {
             spirv_cross::CompilerGLSL comp(spirv);
             spirv_cross::CompilerGLSL::Options opts = comp.get_common_options();
-            opts.version = es ? 300 : 400;
+            opts.version = es ? 300 : 460;
             opts.es = es;
             opts.vulkan_semantics = false;
             opts.enable_420pack_extension = false;
@@ -72,7 +72,39 @@ namespace yrsc {
             }
             if(layout.pushId) { comp.set_name(layout.pushBlockTypeId, "yr_push"); }
 
-            // 단계 사이 입출력은 GLSL 400·ESSL 300 에서 location 이 아니라 이름으로 맞물리므로 위치로 이름을 짓습니다.
+            // GLSL 460: UBO 바인딩 지점을 단계와 무관한 규칙으로 굽습니다(push 는 SHADER_GL_PUSH_BINDING, 세트 s 의 UBO 는
+            // 1 + s × SHADER_GL_UBO_SET_STRIDE 부터 정적 UBO 칸, 이어서 동적 UBO 칸). 결합 샘플러 유닛은 쌍을 만든 뒤 아래에서.
+            // ESSL 300 에는 binding 한정자가 없어 엔진이 링크 뒤 이름으로 정합니다.
+            if(!es) {
+                for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
+                    const yr::ShaderSetLayout& set = layout.sets[s];
+                    const uint32_t ubos = uint32_t(set.count[uint32_t(yr::ShaderResourceType::STATIC_UBO)]) +
+                                          set.count[uint32_t(yr::ShaderResourceType::DYNAMIC_UBO)];
+                    const uint32_t textures = uint32_t(set.count[uint32_t(yr::ShaderResourceType::COMBINED_SAMPLER)]) +
+                                              set.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)];
+                    if(ubos > yr::SHADER_GL_UBO_SET_STRIDE || textures > yr::SHADER_GL_TEXTURE_SET_STRIDE) {
+                        std::fprintf(stderr, "%s (GLSL 460): 세트 %u 의 UBO %u 개·텍스처(결합 샘플러 포함) %u 개가 GL 세트당 칸(UBO %u, 텍스처 %u)을 넘습니다.\n",
+                                     path.c_str(), s, ubos, textures, yr::SHADER_GL_UBO_SET_STRIDE, yr::SHADER_GL_TEXTURE_SET_STRIDE);
+                        return false;
+                    }
+                }
+                for(const LayoutResource& r : layout.resources) {
+                    const yr::ShaderSetLayout& set = layout.sets[r.set];
+                    if(r.type == yr::ShaderResourceType::STATIC_UBO) {
+                        comp.set_decoration(r.id, spv::DecorationBinding, 1 + r.set * yr::SHADER_GL_UBO_SET_STRIDE);
+                    }
+                    else if(r.type == yr::ShaderResourceType::DYNAMIC_UBO) {
+                        comp.set_decoration(r.id, spv::DecorationBinding, 1 + r.set * yr::SHADER_GL_UBO_SET_STRIDE +
+                                            set.count[uint32_t(yr::ShaderResourceType::STATIC_UBO)]);
+                    }
+                    else if(r.type == yr::ShaderResourceType::COMBINED_SAMPLER) {
+                        comp.set_decoration(r.id, spv::DecorationBinding, r.set * yr::SHADER_GL_TEXTURE_SET_STRIDE);
+                    }
+                }
+                if(layout.pushId) { comp.set_decoration(layout.pushId, spv::DecorationBinding, yr::SHADER_GL_PUSH_BINDING); }
+            }
+
+            // 단계 사이 입출력은 ESSL 300 에서 location 이 아니라 이름으로 맞물리므로 위치로 이름을 짓습니다(GLSL 460 은 location 으로도 맞지만 같게 둠).
             spirv_cross::ShaderResources res = comp.get_shader_resources();
             if(layout.stage != yr::ShaderStage::VERTEX) {
                 for(const spirv_cross::Resource& r : res.stage_inputs) {
@@ -109,8 +141,28 @@ namespace yrsc {
                 pairs->push_back(p);
             }
 
+            // GLSL 460: 결합 샘플러의 유닛은 짝의 텍스처 칸으로 정합니다(세트 s 의 텍스처 칸 k → s × SHADER_GL_TEXTURE_SET_STRIDE +
+            // 그 세트의 결합 샘플러 수 + k). 쌍 배열은 텍스처 배열 전체라 칸 0 부터입니다. 한 텍스처를 다른 샘플러 둘과 짝지으면
+            // 유닛 하나에 샘플러가 둘이 되므로 굽지 않습니다(가짜 샘플러와의 짝은 샘플러를 보지 않으므로 겹쳐도 됨).
+            if(!es) {
+                for(size_t i = 0; i < pairs->size(); ++i) {
+                    const yr::ShaderCombinedPair& p = (*pairs)[i];
+                    for(size_t j = 0; j < i; ++j) {
+                        const yr::ShaderCombinedPair& q = (*pairs)[j];
+                        if(p.textureSet == q.textureSet && p.textureBinding == q.textureBinding && p.samplerSet != yr::SHADER_NO_REGISTER &&
+                           q.samplerSet != yr::SHADER_NO_REGISTER && (p.samplerSet != q.samplerSet || p.samplerBinding != q.samplerBinding)) {
+                            std::fprintf(stderr, "%s (GLSL 460): 세트 %u 바인딩 %u 의 텍스처를 서로 다른 샘플러 둘과 씁니다. GL 은 텍스처 유닛 하나에 샘플러 하나뿐입니다.\n",
+                                         path.c_str(), uint32_t(p.textureSet), uint32_t(p.textureBinding));
+                            return false;
+                        }
+                    }
+                    comp.set_decoration(combined[i].combined_id, spv::DecorationBinding, p.textureSet * yr::SHADER_GL_TEXTURE_SET_STRIDE +
+                                        layout.sets[p.textureSet].count[uint32_t(yr::ShaderResourceType::COMBINED_SAMPLER)]);
+                }
+            }
+
             *out = comp.compile();
-            return validateGlGlsl(*out, layout.stage, path + (es ? " (ESSL 300)" : " (GLSL 400)"));
+            return validateGlGlsl(*out, layout.stage, path + (es ? " (ESSL 300)" : " (GLSL 460)"));
         }
 
         // ------------------------------------------------------------ D3D11·D3D12
@@ -387,7 +439,7 @@ namespace yrsc {
             yr::ShaderTarget t = es ? yr::ShaderTarget::ESSL : yr::ShaderTarget::GLSL;
             if(!(mask & bit(t))) { continue; }
             std::string text;
-            setAbortContext(path + (es ? " → ESSL 300" : " → GLSL 400"));
+            setAbortContext(path + (es ? " → ESSL 300" : " → GLSL 460"));
             if(makeGl(path, spirv, *layout, es != 0, &text, &pairs[es])) {
                 appendText(text, &out->blob[static_cast<uint32_t>(t)]);
                 out->mask |= bit(t);

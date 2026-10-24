@@ -13,12 +13,14 @@
 
 namespace yr {
     /// 빌드된 백엔드의 클립 공간 규약. 투영·역투영·절두체 함수에 넘깁니다(yr_projection.h).
-    /// GL 계열은 glClipControl 을 쓰지 않으므로 Z_MINUS1 입니다(GL 을 4.5+ 로 올려 쓰게 되면 GL3 만 STANDARD 로 바꿉니다).
+    /// GL(4.6)은 glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE) 이라 STANDARD 입니다. UPPER_LEFT 는 렌더 타깃의 행 순서를 D3D 와 같게
+    /// 만들고(오프스크린 결과를 샘플링해도 뒤집히지 않음), 화면 패스는 FBO 에 그린 뒤 위아래를 뒤집어 기본 프레임버퍼로 옮깁니다.
+    /// GLES·WebGL 은 glClipControl 이 없어 Z_MINUS1 입니다.
 #if defined(YR_USE_VULKAN)
     inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::Y_FLIPPED;
-#elif defined(YR_USE_D3D11) || defined(YR_USE_D3D12) || defined(YR_USE_WEBGPU)
+#elif defined(YR_USE_D3D11) || defined(YR_USE_D3D12) || defined(YR_USE_WEBGPU) || defined(YR_USE_GL3)
     inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::STANDARD;
-#elif defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
+#elif defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
     inline constexpr ClipConvention NATIVE_CLIP_CONVENTION = ClipConvention::Z_MINUS1;
 #endif
     // 백엔드 표식이 없는 번역 단위(백엔드와 무관한 코드)에는 정의하지 않습니다 — 쓰면 컴파일 오류.
