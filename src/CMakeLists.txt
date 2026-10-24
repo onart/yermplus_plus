@@ -53,7 +53,7 @@ source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_
 if(YR_PLATFORM STREQUAL "windows")
     yr_add_backend(vulkan API VULKAN DIR gfx/vulkan LINK yr::vulkan)
     yr_add_backend(d3d11  API D3D11  DIR gfx/d3d11  LINK d3d11 dxgi d3dcompiler)
-    yr_add_backend(d3d12  API D3D12  DIR gfx/d3d12  LINK d3d12 dxgi d3dcompiler)
+    yr_add_backend(d3d12  API D3D12  DIR gfx/d3d12  LINK yr::d3d12ma d3d12 dxgi d3dcompiler)
     yr_add_backend(gl3    API GL3    DIR gfx/gl     LINK yr::glad opengl32)
 
 elseif(YR_PLATFORM STREQUAL "linux")

@@ -47,6 +47,16 @@ endif()
 set_target_properties(yr_miniaudio PROPERTIES FOLDER "externals")
 add_library(yr::miniaudio ALIAS yr_miniaudio)
 
+# ---------------------------------------------------------------- D3D12MA (windows, D3D12 백엔드)
+# D3D12MemoryAllocator v3.2.0(GPUOpen). Vulkan 의 VMA 와 같은 자리입니다. 구현부가 cpp 하나라 정적 라이브러리로 묶습니다.
+if(YR_PLATFORM STREQUAL "windows")
+    add_library(yr_d3d12ma STATIC ${YR_EXTERNALS_DIR}/d3d12ma/D3D12MemAlloc.cpp)
+    target_include_directories(yr_d3d12ma PUBLIC ${YR_EXTERNALS_DIR})
+    target_link_libraries(yr_d3d12ma PUBLIC d3d12 dxgi)
+    set_target_properties(yr_d3d12ma PROPERTIES FOLDER "externals")
+    add_library(yr::d3d12ma ALIAS yr_d3d12ma)
+endif()
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")
