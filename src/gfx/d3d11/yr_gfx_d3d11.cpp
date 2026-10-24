@@ -10,7 +10,7 @@
 #ifndef NOMINMAX
 #   define NOMINMAX
 #endif
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi1_5.h>
 
 #include <algorithm>
@@ -83,7 +83,15 @@ namespace yr {
             ID3D11ShaderResourceView* srvs[STAGES][D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
             ID3D11SamplerState* samplers[STAGES][D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]{};
             uint32_t srvEnd[STAGES]{};               // 묶인 SRV 칸의 끝(패스를 열 때 비울 범위)
+            /// 11.1 오프셋 경로로 묶은 상수 버퍼의 시작 상수(16 바이트 단위). 버퍼 포인터가 같을 때만 의미가 있습니다
+            /// (정적 UBO 는 늘 통째로 묶고 동적 UBO·push 버퍼와 포인터가 겹치지 않으므로, 통째로 묶을 때는 갱신하지 않음).
+            UINT cbFirst[STAGES][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
         };
+
+        // 11.1 링(사용자, 2026-10-24). 동적 UBO 는 앞쪽에 칸 전부(stride × count)를 두고 뒤에 update 된 칸을 NO_OVERWRITE 로
+        // 이어 쓰며, 꽉 차면 DISCARD 로 새 메모리에 그림자 전체를 앞쪽에 두고 처음부터. push 는 256 바이트씩 이어 씁니다.
+        constexpr uint32_t RING_TAIL_MIN = 65536;    // 동적 UBO 링의 뒤쪽 크기 하한(뒤쪽 = max(stride × count, 이것))
+        constexpr uint32_t PUSH_RING_SIZE = 65536;   // push 링 크기(256 바이트 칸 256 개)
     }
 
     // ---- 디바이스 (설계 03 U5/U7) ------------------------------------------------------------
@@ -98,6 +106,12 @@ namespace yr {
             IDXGIFactory2* factory{};
             ID3D11Device* device{};          // switchAdapter 가 후보를 다 쓰면 nullptr
             ID3D11DeviceContext* context{};
+            /// 11.1 런타임이면(DiscardView·*SetConstantBuffers1). YR_D3D11_FORCE_11_0 이면 늘 nullptr(11.0 경로만 시험).
+            ID3D11DeviceContext1* context1{};
+            /// D3D11_OPTIONS 의 ConstantBufferOffsetting(context1 이 있을 때만). 참이면 동적 UBO·push 가 11.1 링 경로입니다.
+            /// 런타임은 ConstantBufferPartialUpdate·MapNoOverwriteOnDynamicConstantBuffer 를 이것과 늘 같게 둡니다(문서).
+            /// 기능 수준이 아니라 이 비트로 고릅니다(새 드라이버면 11_0 기능 수준에서도 참).
+            bool cbOffsetting = false;
             LUID adapter{};                  // 지금 디바이스의 어댑터
             std::vector<LUID> excluded;      // 스왑체인을 만들 수 없었던 어댑터
             uint32_t generation = 0;         // 디바이스를 만들 때마다 +1. 옛 디바이스의 스왑체인·리소스를 가려냄
@@ -108,10 +122,13 @@ namespace yr {
             // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
             LiveList live;
             std::vector<D3D11Object*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
-            /// push 상수의 상수 버퍼(b0, 128 바이트). 단계마다 같은 것을 묶고, 바뀌었으면 그리기 직전에 그림자를 통째로 올립니다.
+            /// push 상수의 상수 버퍼(b0). 단계마다 같은 것을 묶고, 바뀌었으면 그리기 직전에 그림자를 올립니다.
+            /// 11.0 은 128 바이트를 Map(WRITE_DISCARD), 11.1 은 PUSH_RING_SIZE 링의 끝에 NO_OVERWRITE 로 이어 쓰고 그 오프셋으로 묶음.
             ID3D11Buffer* pushBuffer{};
             uint8_t pushShadow[SHADER_PUSH_CONSTANT_MAX]{};
             bool pushDirty = true;
+            uint32_t pushTail = PUSH_RING_SIZE;   // 11.1: 이어 쓸 자리(처음은 꽉 찬 것으로 두어 DISCARD 부터)
+            uint32_t pushOffset = 0;              // 11.1: 지금 내용이 든 바이트 위치
             BindCache bound;
             uint64_t drawSerial = 0;          // 그리기마다 +1. 한 그리기 안에서 같은 동적 UBO 를 다른 칸으로 묶는 것을 가려냄
 
@@ -126,6 +143,8 @@ namespace yr {
                 samplers.clear();
                 release(pushBuffer);
                 pushDirty = true;
+                pushTail = PUSH_RING_SIZE;
+                pushOffset = 0;
                 bound = BindCache{};
             }
             void releaseDevice() {
@@ -133,6 +152,8 @@ namespace yr {
 #ifndef NDEBUG
                 release(infoQueue);
 #endif
+                release(context1);
+                cbOffsetting = false;
                 release(context);
                 release(device);
             }
@@ -237,17 +258,27 @@ namespace yr {
 #ifndef NDEBUG
                 ctx->device->QueryInterface(IID_PPV_ARGS(&ctx->infoQueue));   // 디버그 레이어가 없으면 실패하고 비어 있음
 #endif
-                // push 상수 버퍼. 못 만들면 push 를 쓰는 파이프라인의 그리기만 건너뜁니다(알림).
+                // 11.1 경로: 런타임이 11.1 이면 context1, 드라이버가 오프셋을 받으면 cbOffsetting
+#ifndef YR_D3D11_FORCE_11_0
+                if(SUCCEEDED(ctx->context->QueryInterface(IID_PPV_ARGS(&ctx->context1)))) {
+                    D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+                    ctx->cbOffsetting = SUCCEEDED(ctx->device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options)))
+                        && options.ConstantBufferOffsetting;
+                }
+#endif
+                // push 상수 버퍼(11.1 이면 링). 못 만들면 push 를 쓰는 파이프라인의 그리기만 건너뜁니다(알림).
                 D3D11_BUFFER_DESC bd{};
-                bd.ByteWidth = SHADER_PUSH_CONSTANT_MAX;
+                bd.ByteWidth = ctx->cbOffsetting ? PUSH_RING_SIZE : SHADER_PUSH_CONSTANT_MAX;
                 bd.Usage = D3D11_USAGE_DYNAMIC;
                 bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
                 bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
                 hr = ctx->device->CreateBuffer(&bd, nullptr, &ctx->pushBuffer);
                 if(FAILED(hr)) LOGWITH("Failed to create the push constant buffer:", static_cast<long>(hr));
                 ctx->pushDirty = true;
+                ctx->pushTail = PUSH_RING_SIZE;
                 LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
-                    "feature level", ctx->device->GetFeatureLevel() == D3D_FEATURE_LEVEL_11_1 ? "11_1" : "11_0");
+                    "feature level", ctx->device->GetFeatureLevel() == D3D_FEATURE_LEVEL_11_1 ? "11_1" : "11_0",
+                    "runtime 11.1", ctx->context1 != nullptr, "cb offsetting", ctx->cbOffsetting);
                 return true;
             }
         }
@@ -362,7 +393,9 @@ namespace yr {
         /// Mesh·UniformBuffer 공용.
         /// 메시: 정점(+ 4 바이트 정렬한 인덱스) 한 버퍼. 고정이면 IMMUTABLE, 갱신 가능이면 DYNAMIC.
         /// 유니폼 버퍼: 정적이면 칸 하나 크기의 CB(고정이면 IMMUTABLE, 갱신 가능이면 DYNAMIC 이고 update 마다 그림자를 통째로 올림).
-        ///   동적이면(11.0) 칸 하나 크기의 단일 CB 이고, 그리기 직전에 고른 칸을 그림자에서 Map(WRITE_DISCARD) 으로 옮깁니다.
+        ///   동적이면 11.0 은 칸 하나 크기의 단일 CB 이고, 그리기 직전에 고른 칸을 그림자에서 Map(WRITE_DISCARD) 으로 옮깁니다.
+        ///   11.1(cbOffsetting)은 링 CB(앞쪽에 칸 전부 + 뒤쪽 이어 쓰기)이고, 그리기 직전에 고른 칸이 링에 없으면(update 뒤) 끝에
+        ///   NO_OVERWRITE 로 이어 쓰고 그 오프셋으로 묶습니다. 꽉 차면 DISCARD 로 새 메모리에 그림자 전체를 앞쪽에 두고 처음부터.
         struct BufferObject : D3D11Object {
             ID3D11Buffer* buffer{};
             bool fixed = true;
@@ -375,8 +408,11 @@ namespace yr {
             bool dynamic = false;
             std::vector<uint8_t> shadow;   // 갱신 가능 UBO·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
             uint32_t loadedIndex = UINT32_MAX;   // 동적 UBO: 단일 CB 에 지금 든 칸. 그 칸을 update 하면 UINT32_MAX(다음 그리기에 다시 올림)
-            uint64_t drawSerial = 0;             // 동적 UBO: 마지막으로 칸을 정한 그리기와 그 칸
+            uint64_t drawSerial = 0;             // 동적 UBO(11.0): 마지막으로 칸을 정한 그리기와 그 칸
             uint32_t drawIndex = 0;
+            std::vector<uint32_t> ringOffsets;   // 동적 UBO(11.1): 칸마다 지금 내용이 든 바이트 위치. UINT32_MAX 면 없음(update 뒤·첫 DISCARD 전)
+            uint32_t ringTail = 0;               // 동적 UBO(11.1): 이어 쓸 자리(처음은 ringSize 로 두어 DISCARD 부터)
+            uint32_t ringSize = 0;               // 동적 UBO(11.1): 버퍼 크기
 
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override { release(buffer); }
@@ -494,7 +530,19 @@ namespace yr {
         // 동적 UBO 칸 정렬은 256(11.1 의 *SetConstantBuffers1 오프셋 단위 = 상수 16 개). 11.0 경로에서는 그림자 배치에만 쓰입니다.
         b->elementStride = o.dynamic ? (o.size + 255) / 256 * 256 : o.size;
         b->elementCount = o.count;
-        const UINT byteWidth = (o.size + 15) / 16 * 16;   // 상수 버퍼 크기는 16 의 배수
+        UINT byteWidth = (o.size + 15) / 16 * 16;   // 상수 버퍼 크기는 16 의 배수
+        if(o.dynamic && ctx->cbOffsetting) {   // 11.1 링: 앞쪽 칸 전부 + 뒤쪽 max(칸 전부, RING_TAIL_MIN). 첫 그리기가 DISCARD 로 채움
+            const size_t base = size_t(b->elementStride) * o.count;
+            const size_t size = base + std::max(base, size_t(RING_TAIL_MIN));
+            if(size > UINT32_MAX) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
+                return {};
+            }
+            byteWidth = static_cast<UINT>(size);
+            b->ringSize = byteWidth;
+            b->ringTail = byteWidth;
+            b->ringOffsets.assign(o.count, UINT32_MAX);
+        }
 
         // 그림자: 동적이거나 갱신 가능하면. initialData 는 칸 사이 틈 없이 size × count 바이트, 그림자는 칸마다 stride.
         if(o.dynamic || !o.fixed) {
@@ -541,7 +589,8 @@ namespace yr {
         if(size > b->elementSize - offset) return false;
         std::memcpy(b->shadow.data() + size_t(b->elementStride) * index + offset, data, size);
         if(b->dynamic) {   // 그리기 때 고른 칸을 옮기므로, 지금 든 칸을 바꿨으면 다음 그리기에 다시 올림
-            if(b->loadedIndex == index) b->loadedIndex = UINT32_MAX;
+            if(b->loadedIndex == index) b->loadedIndex = UINT32_MAX;          // 11.0: 단일 CB 에 든 칸
+            if(!b->ringOffsets.empty()) b->ringOffsets[index] = UINT32_MAX;   // 11.1: 링의 옛 자리는 GPU 가 읽도록 두고 다음에 이어 씀
             return true;
         }
         // 정적: WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로 그림자를 통째로 올립니다(이전 내용은 GPU 가 다 읽을 때까지 남음).
@@ -1414,9 +1463,12 @@ namespace yr {
     //
     // 즉시형이라 기록해 두지 않고 원시 함수가 그대로 즉시 컨텍스트 호출입니다. 명령 버퍼·제출·슬롯 펜스는 없습니다.
     //   열기: 앞서 묶인 SRV 를 풀고(이 패스 타깃이 입력에 남아 있으면 런타임이 조용히 풀어 BindCache 가 어긋남) OMSetRenderTargets, 타깃마다 LoadOp
-    //         (CLEAR 면 지우고, LOAD·DONT_CARE 는 아무것도 안 함 — DiscardView 는 11.1 경로 때), 뷰포트·가위는 타깃 전체.
-    //   닫기: 타깃을 풂(OMSetRenderTargets(0, …)). 다음 노드가 colorTarget·depthTarget 을 SRV 로 묶을 때 런타임이 SRV 를 null 로
-    //         바꾸지 않게 하려는 것으로, Vulkan 의 "끝난 뒤 셰이더 읽기 레이아웃으로"와 같은 자리입니다. StoreOp 는 할 일이 없습니다.
+    //         (CLEAR 면 지우고, LOAD 는 아무것도 안 함, DONT_CARE 는 11.1 런타임이면 DiscardView), 뷰포트·가위는 타깃 전체.
+    //   닫기: StoreOp::DISCARD 인 타깃은 11.1 런타임이면 DiscardView(STORE 는 할 일 없음). 그리고 타깃을 풂(OMSetRenderTargets(0, …)).
+    //         다음 노드가 colorTarget·depthTarget 을 SRV 로 묶을 때 런타임이 SRV 를 null 로 바꾸지 않게 하려는 것으로, Vulkan 의
+    //         "끝난 뒤 셰이더 읽기 레이아웃으로"와 같은 자리입니다.
+    //   DiscardView 는 타일 기반 GPU 에서 타일 메모리 불러오기·저장을 건너뛰게 하고, 쓸모없다고 보는 드라이버는 무시합니다(사용자, 2026-10-24).
+    //   문서상 DiscardAPIsSeenByDriver 로 경로를 나눌 필요가 없어 context1 유무만 봅니다.
     // 노드 사이 동기화도 없습니다. 즉시 컨텍스트는 호출 순서가 곧 실행 순서이고, GfxGraph 의 선행 연결이 순서만 정합니다.
 
     namespace {
@@ -1776,6 +1828,8 @@ namespace yr {
         if(count == 0 || instanceCount == 0) return;   // 비어 있는 갱신 가능 메시: 그릴 것 없음
 
         // ---- 세트: 파이프라인이 선언한 자리마다 정해 둔 세트를, 단계마다 그 단계 셰이더의 레지스터로 ----
+        // 먼저 모든 세트를 검사하고 동적 UBO 를 올린 뒤에 묶습니다. 11.1 링이 꽉 차 DISCARD 하면 같은 버퍼의 칸 자리가 모두 바뀌므로,
+        // 앞 세트에서 같은 버퍼의 다른 칸 오프셋을 미리 정해 묶으면 낡은 자리를 가리키게 되기 때문입니다.
         ID3D11DeviceContext* c = ctx->context;
         BindCache& bc = ctx->bound;
         const uint64_t drawSerial = ++ctx->drawSerial;
@@ -1796,6 +1850,35 @@ namespace yr {
                     if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
                 }
                 p->checked[s] = w.set;
+            }
+            // 동적 UBO(11.1): 고른 칸이 링에 없으면(update 뒤·첫 DISCARD 전) 끝에 NO_OVERWRITE 로 이어 씀.
+            // 꽉 차면 DISCARD 로 새 메모리에 그림자 전체를 앞쪽에 두고 처음부터(GPU 가 읽는 옛 메모리는 드라이버가 남김)
+            if(ctx->cbOffsetting) {
+                for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                    auto b = static_cast<BufferObject*>(so.dynamicUniformBuffers[i].get());
+                    const uint32_t index = w.indices[i];
+                    if(b->ringOffsets[index] != UINT32_MAX) continue;
+                    const bool full = b->ringTail + b->elementStride > b->ringSize;
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    const HRESULT hr = c->Map(b->buffer, 0, full ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+                    if(FAILED(hr)) {
+                        LOGWITH("Failed to map a dynamic uniform buffer:", static_cast<long>(hr));
+                        return;
+                    }
+                    if(full) {
+                        const uint32_t base = b->elementStride * b->elementCount;
+                        std::memcpy(mapped.pData, b->shadow.data(), base);
+                        for(uint32_t k = 0; k < b->elementCount; ++k) b->ringOffsets[k] = b->elementStride * k;
+                        b->ringTail = base;
+                    }
+                    else {
+                        std::memcpy(static_cast<uint8_t*>(mapped.pData) + b->ringTail, b->shadow.data() + size_t(b->elementStride) * index, b->elementSize);
+                        b->ringOffsets[index] = b->ringTail;
+                        b->ringTail += b->elementStride;
+                    }
+                    c->Unmap(b->buffer, 0);
+                }
+                continue;
             }
             // 동적 UBO(11.0): 단일 CB 에 고른 칸을 옮김(이미 그 칸이 들어 있으면 생략). 한 그리기에서 같은 버퍼에 다른 칸은 불가
             for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
@@ -1818,6 +1901,20 @@ namespace yr {
                 c->Unmap(b->buffer, 0);
                 b->loadedIndex = index;
             }
+        }
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            const SetObject& so = *w.set;
+            // 11.1: 동적 UBO 마다 고른 칸의 링 자리(시작 상수)와 칸 크기(상수 수, 칸 정렬 256 이라 16 의 배수)
+            UINT dynFirst[RenderPassObject::MAX_DYNAMIC_INDICES]{}, dynNum[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+            if(ctx->cbOffsetting) {
+                for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                    auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                    dynFirst[i] = b->ringOffsets[w.indices[i]] / 16;
+                    dynNum[i] = b->elementStride / 16;
+                }
+            }
             // 단계마다 레지스터 범위로(같은 것이 이미 묶여 있으면 생략)
             for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
                 const uint8_t* reg = po->registers[st][s];
@@ -1831,7 +1928,17 @@ namespace yr {
                     }
                 }
                 const uint8_t dyn = reg[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
-                if(dyn != SHADER_NO_REGISTER && !so.dynamicCbs.empty()) {
+                if(dyn != SHADER_NO_REGISTER && !so.dynamicCbs.empty() && ctx->cbOffsetting) {
+                    const UINT n = static_cast<UINT>(so.dynamicCbs.size());
+                    if(std::memcmp(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*)) != 0
+                        || std::memcmp(bc.cbFirst[st] + dyn, dynFirst, n * sizeof(UINT)) != 0) {
+                        if(st == 0) ctx->context1->VSSetConstantBuffers1(dyn, n, so.dynamicCbs.data(), dynFirst, dynNum);
+                        else ctx->context1->PSSetConstantBuffers1(dyn, n, so.dynamicCbs.data(), dynFirst, dynNum);
+                        std::memcpy(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*));
+                        std::memcpy(bc.cbFirst[st] + dyn, dynFirst, n * sizeof(UINT));
+                    }
+                }
+                else if(dyn != SHADER_NO_REGISTER && !so.dynamicCbs.empty()) {
                     const UINT n = static_cast<UINT>(so.dynamicCbs.size());
                     if(std::memcmp(bc.cbs[st] + dyn, so.dynamicCbs.data(), n * sizeof(ID3D11Buffer*)) != 0) {
                         if(st == 0) c->VSSetConstantBuffers(dyn, n, so.dynamicCbs.data());
@@ -1862,7 +1969,33 @@ namespace yr {
         }
 
         // ---- push: b0. 바뀌었으면 그림자를 통째로 올리고, 두 단계에 묶음 ----
-        if(po->pushSize) {
+        if(po->pushSize && ctx->cbOffsetting) {   // 11.1: 링 끝에 256 바이트 칸으로 이어 쓰고 그 오프셋으로. 꽉 차면 DISCARD 로 처음부터
+            if(!ctx->pushBuffer) { YR_DEBUG_ALERT("no push constant buffer (creation failed)"); return; }
+            if(ctx->pushDirty) {
+                const bool full = ctx->pushTail + 256 > PUSH_RING_SIZE;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(ctx->pushBuffer, 0, full ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map the push constant buffer:", static_cast<long>(hr));
+                    return;
+                }
+                if(full) ctx->pushTail = 0;
+                std::memcpy(static_cast<uint8_t*>(mapped.pData) + ctx->pushTail, ctx->pushShadow, sizeof(ctx->pushShadow));
+                c->Unmap(ctx->pushBuffer, 0);
+                ctx->pushOffset = ctx->pushTail;
+                ctx->pushTail += 256;
+                ctx->pushDirty = false;
+            }
+            const UINT first = ctx->pushOffset / 16, num = 16;   // 상수 수는 16 의 배수여야 함(128 바이트 = 8 개라 16 으로)
+            for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+                if(bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] == ctx->pushBuffer && bc.cbFirst[st][SHADER_D3D11_PUSH_REGISTER] == first) continue;
+                if(st == 0) ctx->context1->VSSetConstantBuffers1(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer, &first, &num);
+                else ctx->context1->PSSetConstantBuffers1(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer, &first, &num);
+                bc.cbs[st][SHADER_D3D11_PUSH_REGISTER] = ctx->pushBuffer;
+                bc.cbFirst[st][SHADER_D3D11_PUSH_REGISTER] = first;
+            }
+        }
+        else if(po->pushSize) {   // 11.0: 128 바이트 CB 를 Map(WRITE_DISCARD)
             if(!ctx->pushBuffer) { YR_DEBUG_ALERT("no push constant buffer (creation failed)"); return; }
             if(ctx->pushDirty) {
                 D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -1956,15 +2089,17 @@ namespace yr {
             bc.srvEnd[st] = 0;
         }
 
-        // 2. 타깃을 묶고 CLEAR 인 것을 지움(LOAD·DONT_CARE 는 할 일 없음), 뷰포트·가위는 타깃 전체
+        // 2. 타깃을 묶고 CLEAR 인 것을 지움(LOAD 는 할 일 없음, DONT_CARE 는 11.1 이면 DiscardView), 뷰포트·가위는 타깃 전체
         c->OMSetRenderTargets(rp->colorCount, rp->rtvs, rp->dsv);
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
             if(o.color[i].load == LoadOp::CLEAR) c->ClearRenderTargetView(rp->rtvs[i], o.color[i].clear);
+            else if(o.color[i].load == LoadOp::DONT_CARE && ctx->context1) ctx->context1->DiscardView(rp->rtvs[i]);
         }
         if(rp->dsv && o.depth.load == LoadOp::CLEAR) {
             const UINT flags = D3D11_CLEAR_DEPTH | (hasStencil(o.depth.format) ? D3D11_CLEAR_STENCIL : 0);
             c->ClearDepthStencilView(rp->dsv, flags, o.depth.clearDepth, static_cast<UINT8>(o.depth.clearStencil));
         }
+        else if(rp->dsv && o.depth.load == LoadOp::DONT_CARE && ctx->context1) ctx->context1->DiscardView(rp->dsv);
         const D3D11_VIEWPORT vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
         c->RSSetViewports(1, &vp);
         const D3D11_RECT sc{ 0, 0, LONG(o.width), LONG(o.height) };
@@ -1975,7 +2110,13 @@ namespace yr {
         if(recorder) recorder->record(pass);
         rp->endRecording();
 
-        // 4. 타깃을 풂(다음 노드가 SRV 로 읽을 수 있게)
+        // 4. StoreOp::DISCARD 는 11.1 이면 DiscardView. 타깃을 풂(다음 노드가 SRV 로 읽을 수 있게)
+        if(ctx->context1) {
+            for(uint32_t i = 0; i < rp->colorCount; ++i) {
+                if(o.color[i].store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->rtvs[i]);
+            }
+            if(rp->dsv && o.depth.store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->dsv);
+        }
         c->OMSetRenderTargets(0, nullptr, nullptr);
     }
 
@@ -2259,10 +2400,12 @@ namespace yr {
         }
         c->OMSetRenderTargets(1, rp->rtvs, rp->dsv);
         if(o.color[0].load == LoadOp::CLEAR) c->ClearRenderTargetView(rp->rtvs[0], o.color[0].clear);
+        else if(o.color[0].load == LoadOp::DONT_CARE && ctx->context1) ctx->context1->DiscardView(rp->rtvs[0]);
         if(rp->dsv && o.depth.load == LoadOp::CLEAR) {
             const UINT flags = D3D11_CLEAR_DEPTH | (hasStencil(o.depth.format) ? D3D11_CLEAR_STENCIL : 0);
             c->ClearDepthStencilView(rp->dsv, flags, o.depth.clearDepth, static_cast<UINT8>(o.depth.clearStencil));
         }
+        else if(rp->dsv && o.depth.load == LoadOp::DONT_CARE && ctx->context1) ctx->context1->DiscardView(rp->dsv);
         const D3D11_VIEWPORT vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
         c->RSSetViewports(1, &vp);
         const D3D11_RECT sc{ 0, 0, LONG(o.width), LONG(o.height) };
@@ -2273,7 +2416,12 @@ namespace yr {
         if(recorder) recorder->record(p->screen);
         rp->endRecording();
 
-        // 패스 닫기: 타깃을 풂(sampledAfter 깊이를 다음 노드가 읽을 수 있게. flip 모델은 Present 가 백버퍼도 풂)
+        // 패스 닫기: StoreOp::DISCARD 는 11.1 이면 DiscardView. 타깃을 풂(sampledAfter 깊이를 다음 노드가 읽을 수 있게.
+        // flip 모델은 Present 가 백버퍼도 풂)
+        if(ctx->context1) {
+            if(o.color[0].store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->rtvs[0]);
+            if(rp->dsv && o.depth.store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->dsv);
+        }
         c->OMSetRenderTargets(0, nullptr, nullptr);
 
         const bool vsync = detail::windowGfx(w)->vsync;
