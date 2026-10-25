@@ -177,7 +177,7 @@ namespace yr {
         }
     }
 
-    bool Graphics::init() {
+    bool Graphics::init(const GraphicsConfig&) {
         if(ctx) return true;
         Window& w = Window::getMainWindow();
         if(!w.isValid()) return false;
@@ -646,6 +646,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(o.storage) {   // 저장 텍스처는 G5e 에서
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+            return {};
+        }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || !o.data
@@ -742,6 +746,9 @@ namespace yr {
             case FormatUsage::DEPTH_TARGET:
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_DEPTH_RENDERABLE, 1, &v);
                 return v == GL_TRUE;
+            case FormatUsage::STORAGE:
+            case FormatUsage::STORAGE_READ_WRITE:
+                return false;   // 저장 텍스처는 G5e 에서
         }
         YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
         return false;
@@ -1242,9 +1249,10 @@ namespace yr {
             desc = m->sets[o.set];
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼 — G5)
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼·저장 텍스처 — G5)
         if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
-            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)) {
+            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
+            || count(ShaderResourceType::STORAGE_TEXTURE)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }

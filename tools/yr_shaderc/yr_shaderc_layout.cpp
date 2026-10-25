@@ -10,7 +10,7 @@ namespace yrsc {
     namespace {
 
         const char* const TYPE_NAMES[yr::SHADER_RESOURCE_TYPE_COUNT] = {
-            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러",
+            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러", "저장 텍스처",
         };
 
         constexpr char DYNAMIC_PREFIX[] = "yr_dyn_";
@@ -142,6 +142,13 @@ namespace yrsc {
                     if(byType[t]->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::DYNAMIC_STORAGE)) {
                         out->sets[s].readonlyStorage |= 2u;
                     }
+                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::STORAGE_TEXTURE)) {
+                        yr::ShaderStorageAccess access = byType[t]->readonly ? yr::ShaderStorageAccess::READ_ONLY
+                                                       : byType[t]->writeonly ? yr::ShaderStorageAccess::WRITE_ONLY
+                                                       : yr::ShaderStorageAccess::READ_WRITE;
+                        out->sets[s].storageTextureFormat = static_cast<uint8_t>(byType[t]->imageFormat);
+                        out->sets[s].storageTextureAccess = static_cast<uint8_t>(access);
+                    }
                 }
             }
             return ok;
@@ -167,7 +174,6 @@ namespace yrsc {
         spirv_cross::ShaderResources res = comp.get_shader_resources();
 
         bool ok = true;
-        ok = rejectAll(path, res.storage_images, "저장 이미지") && ok;
         ok = rejectAll(path, res.atomic_counters, "원자 카운터") && ok;
         ok = rejectAll(path, res.acceleration_structures, "가속 구조") && ok;
         ok = rejectAll(path, res.gl_plain_uniforms, "블록 밖 uniform") && ok;
@@ -206,6 +212,35 @@ namespace yrsc {
         for(const spirv_cross::Resource& r : res.separate_samplers) {
             LayoutResource lr;
             ok = readResource(path, comp, r, yr::ShaderResourceType::SAMPLER, false, &lr) && ok;
+            out->resources.push_back(lr);
+        }
+        // 저장 텍스처는 2D(배열 층·다중 표본 아님)만, 포맷 한정자는 엔진 포맷과 맞는 것만 받습니다.
+        for(const spirv_cross::Resource& r : res.storage_images) {
+            const spirv_cross::SPIRType& t = comp.get_type(r.type_id);
+            if(t.image.dim != spv::Dim2D || t.image.arrayed || t.image.ms) {
+                std::fprintf(stderr, "%s: '%s' — 저장 텍스처는 image2D 만 됩니다(큐브·배열 층·다중 표본·텍셀 버퍼는 안 됨).\n", path.c_str(),
+                             r.name.c_str());
+                ok = false;
+                continue;
+            }
+            LayoutResource lr;
+            ok = readResource(path, comp, r, yr::ShaderResourceType::STORAGE_TEXTURE, false, &lr) && ok;
+            lr.readonly = comp.has_decoration(r.id, spv::DecorationNonWritable);
+            lr.writeonly = comp.has_decoration(r.id, spv::DecorationNonReadable);
+            if(t.image.format == spv::ImageFormatRgba8) { lr.imageFormat = yr::ShaderImageFormat::RGBA8_UNORM; }
+            else if(t.image.format == spv::ImageFormatR8) { lr.imageFormat = yr::ShaderImageFormat::R8_UNORM; }
+            else if(t.image.format == spv::ImageFormatRg8) { lr.imageFormat = yr::ShaderImageFormat::RG8_UNORM; }
+            else if(t.image.format == spv::ImageFormatRgba16f) { lr.imageFormat = yr::ShaderImageFormat::RGBA16_FLOAT; }
+            else if(t.image.format == spv::ImageFormatR32f) { lr.imageFormat = yr::ShaderImageFormat::R32_FLOAT; }
+            else {
+                std::fprintf(stderr, "%s: '%s' 의 포맷 한정자 — rgba8·r8·rg8·rgba16f·r32f 중 하나를 layout(...) 에 쓰십시오.\n", path.c_str(),
+                             r.name.c_str());
+                ok = false;
+            }
+            if(lr.readonly && lr.writeonly) {
+                std::fprintf(stderr, "%s: '%s' 가 readonly 이면서 writeonly 입니다.\n", path.c_str(), r.name.c_str());
+                ok = false;
+            }
             out->resources.push_back(lr);
         }
         for(const spirv_cross::Resource& r : res.subpass_inputs) {
@@ -257,8 +292,9 @@ namespace yrsc {
         }
         if(usesType(layout, yr::ShaderResourceType::STATIC_STORAGE) || usesType(layout, yr::ShaderResourceType::DYNAMIC_STORAGE)) {
             drop(ESSL, "ESSL 없음: 저장 버퍼는 GLES 3.1 이상");
-            // GL 4.6 에는 있지만 저장 버퍼 바인딩 지점의 최소 보장이 8 이라 세트마다 고정 폭을 줄 수 없습니다. 규칙은 G5 에서 정합니다.
-            drop(GLS, "GLSL 없음: 저장 버퍼의 GL 바인딩 규칙이 아직 없음(G5)");
+        }
+        if(usesType(layout, yr::ShaderResourceType::STORAGE_TEXTURE)) {
+            drop(ESSL, "ESSL 없음: 저장 텍스처는 GLES 3.1 이상");
         }
         if(usesType(layout, yr::ShaderResourceType::INPUT_ATTACHMENT)) {
             drop(~bit(yr::ShaderTarget::SPIRV), "SPIR-V 말고 없음: 입력 첨부(서브패스)는 Vulkan 만");

@@ -69,10 +69,19 @@ namespace yrsc {
             opts.fragment.default_int_precision = spirv_cross::CompilerGLSL::Options::Highp;
             comp.set_common_options(opts);
 
-            // UBO 블록·결합 샘플러(원본에서부터 결합형) 이름. 엔진이 이 이름으로 바인딩 포인트·유닛을 정합니다.
+            // UBO·저장 버퍼 블록, 결합 샘플러(원본에서부터 결합형)·저장 텍스처 이름. 엔진이 이 이름으로 바인딩 포인트·유닛을 정합니다.
+            // 저장 버퍼·저장 텍스처는 GLSL 460 에서도 굽지 않으므로 원본의 binding 을 지웁니다(엔진이 링크 뒤 차례로 매김).
             for(const LayoutResource& r : layout.resources) {
                 if(r.type == yr::ShaderResourceType::STATIC_UBO || r.type == yr::ShaderResourceType::DYNAMIC_UBO) {
                     comp.set_name(r.blockTypeId, blockName(r.set, r.binding));
+                }
+                else if(r.type == yr::ShaderResourceType::STATIC_STORAGE || r.type == yr::ShaderResourceType::DYNAMIC_STORAGE) {
+                    comp.set_name(r.blockTypeId, blockName(r.set, r.binding));
+                    comp.unset_decoration(r.id, spv::DecorationBinding);
+                }
+                else if(r.type == yr::ShaderResourceType::STORAGE_TEXTURE) {
+                    comp.set_name(r.id, blockName(r.set, r.binding));
+                    comp.unset_decoration(r.id, spv::DecorationBinding);
                 }
                 else if(r.type == yr::ShaderResourceType::COMBINED_SAMPLER) {
                     comp.set_name(r.id, blockName(r.set, r.binding));
@@ -185,6 +194,10 @@ namespace yrsc {
             }
             if(type == yr::ShaderResourceType::SAMPLED_TEXTURE) { *cls = RegisterClass::T; return true; }
             if(type == yr::ShaderResourceType::SAMPLER) { *cls = RegisterClass::S; return true; }
+            if(type == yr::ShaderResourceType::STORAGE_TEXTURE) {
+                *cls = readonly ? RegisterClass::T : RegisterClass::U;
+                return true;
+            }
             // 결합 샘플러·입력 첨부는 supportedTargets 가 이미 D3D 를 뺐습니다.
             return false;
         }
@@ -202,7 +215,9 @@ namespace yrsc {
                     if(set.count[t] == 0) { continue; }
                     auto type = static_cast<yr::ShaderResourceType>(t);
                     bool readonly = (type == yr::ShaderResourceType::STATIC_STORAGE && (set.readonlyStorage & 1u)) ||
-                                    (type == yr::ShaderResourceType::DYNAMIC_STORAGE && (set.readonlyStorage & 2u));
+                                    (type == yr::ShaderResourceType::DYNAMIC_STORAGE && (set.readonlyStorage & 2u)) ||
+                                    (type == yr::ShaderResourceType::STORAGE_TEXTURE &&
+                                     set.storageTextureAccess == static_cast<uint8_t>(yr::ShaderStorageAccess::READ_ONLY));
                     RegisterClass cls;
                     if(!registerClassOf(type, readonly, &cls)) { return false; }
                     uint32_t c = static_cast<uint32_t>(cls);
@@ -223,6 +238,8 @@ namespace yrsc {
             spirv_cross::CompilerHLSL comp(spirv);
             spirv_cross::CompilerHLSL::Options hopts = comp.get_hlsl_options();
             hopts.shader_model = d3d12 ? 60 : 50;
+            // 읽기만 하는 저장 텍스처는 SRV(Texture2D)로. 레지스터 매김(assignRegisters 의 t)과 짝입니다.
+            hopts.nonwritable_uav_texture_as_srv = true;
             comp.set_hlsl_options(hopts);
 
             spv::ExecutionModel model = comp.get_execution_model();

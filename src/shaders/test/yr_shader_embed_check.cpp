@@ -8,6 +8,7 @@
 #include "test/basic_frag_yrsh.h"
 #include "test/texture_array_frag_yrsh.h"
 #include "test/storage_comp_yrsh.h"
+#include "test/storage_image_comp_yrsh.h"
 
 namespace {
 
@@ -24,4 +25,5 @@ namespace {
     static_assert(headerMatches(basic_frag_yrsh, basic_frag_yrsh_size), "basic.frag 산출물이 형식과 맞지 않습니다");
     static_assert(headerMatches(texture_array_frag_yrsh, texture_array_frag_yrsh_size), "texture_array.frag 산출물이 형식과 맞지 않습니다");
     static_assert(headerMatches(storage_comp_yrsh, storage_comp_yrsh_size), "storage.comp 산출물이 형식과 맞지 않습니다");
+    static_assert(headerMatches(storage_image_comp_yrsh, storage_image_comp_yrsh_size), "storage_image.comp 산출물이 형식과 맞지 않습니다");
 }

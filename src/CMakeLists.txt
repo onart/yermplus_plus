@@ -107,7 +107,7 @@ endif()
 yr_add_shaders(yr_test_shaders
     ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
-    SOURCES test/basic.vert test/basic.frag test/texture_array.frag test/storage.comp
+    SOURCES test/basic.vert test/basic.frag test/texture_array.frag test/storage.comp test/storage_image.comp
 )
 foreach(b ${YR_BACKENDS})
     yr_target_shaders(yerm_${b} yr_test_shaders)

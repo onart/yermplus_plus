@@ -11,6 +11,9 @@
 //       아직 덜 끝났으면 그때 CPU 가 기다립니다(멈칫을 피하려면 isUploaded 로 확인). 생성마다 바로 제출하고,
 //       묶음(UploadBatch) 안에서 만든 것은 묶음이 끝날 때 한 번에 제출합니다.
 // 스레드: 생성 함수, 핸들의 복사·해제, 공개 멤버 함수는 모두 tick 스레드에서만 부릅니다. 카운터는 원자적이 아닙니다.
+//       예외는 병렬 기록 노드(GfxGraph::setParallel)의 기록 콜백 하나입니다. 그 안에서는 그 패스의 원시 함수·record(DrawItem)·push 와
+//       이미 만든 리소스의 읽기(크기 질의 등)만 됩니다. 생성, 핸들 복사·해제, update, 업로드 묶음, 그래프 고치기, 다른 노드의 원시 함수는
+//       안 되고, 디버그 빌드는 알린 뒤 무시합니다. 갱신은 그래프 실행 전에 tick 에서 합니다. 기록 중 알림은 tick 의 lastResult 를 바꾸지 않습니다.
 // 오류: 생성이 실패하면 빈 핸들을 돌려줍니다. 이유는 Graphics::lastResult()(공용), Graphics::lastReason()(UNSUPPORTED·
 //       MISMATCH 의 구체적 원인, GfxReason)과 Graphics::backendResult()(백엔드 고유 값: VkResult, HRESULT, GLenum 등)로 묻습니다.
 // 준고급: 일부 백엔드에만 있는 기능은 Graphics::supports(GfxFeature)로 먼저 묻고, 쓰면 미지원 백엔드에서는
@@ -81,7 +84,7 @@ namespace yr {
         SHADER_STAGE,
         /// UNSUPPORTED: 파이프라인이 쓰는 세트 리소스 수나 push 크기가 장치 한도를 넘음.
         RESOURCE_LIMIT,
-        /// UNSUPPORTED: 세트에 아직 채울 수 없는 리소스 타입(결합 샘플러·입력 첨부·저장 버퍼)이 있음.
+        /// UNSUPPORTED: 세트에 채울 수 없는 리소스 타입(결합 샘플러·입력 첨부, 장치에 없는 저장 버퍼·저장 텍스처)이 있음.
         RESOURCE_TYPE,
         /// UNSUPPORTED: 세트 하나에 갱신 가능 UBO 가 백엔드 한도(Vulkan 32)보다 많음.
         UPDATABLE_BUFFER_COUNT,
@@ -117,6 +120,24 @@ namespace yr {
         UBO_DYNAMIC_FLAG,
         /// MISMATCH: 한 텍스처를 정점·프래그먼트 단계가 서로 다른 샘플러와 짝지음(GL 은 텍스처 유닛 하나에 샘플러 하나뿐).
         TEXTURE_SAMPLER_PAIR,
+        /// UNSUPPORTED: 장치가 이 포맷을 저장 텍스처로 쓰지 못함(Graphics::supportsFormat(f, STORAGE·STORAGE_READ_WRITE)).
+        FORMAT_STORAGE,
+        /// UNSUPPORTED: 저장 텍스처가 2D·밉 1 이 아님(큐브·밉은 아직 없음).
+        STORAGE_TEXTURE_TYPE,
+        /// UNSUPPORTED: 셰이더가 쓰는(writable) 저장 버퍼를 갱신 가능(fixed = false)으로 만듦(아직 없음).
+        WRITABLE_UPDATE,
+        /// UNSUPPORTED: 저장 버퍼 칸 크기가 장치 한도를 넘음.
+        STORAGE_BUFFER_SIZE,
+        /// UNSUPPORTED: 그래픽스 파이프라인(정점·조각 셰이더)이 저장 리소스에 씀(readonly 가 아닌 저장 버퍼·저장 텍스처). 컴퓨트만 씁니다.
+        GRAPHICS_STORAGE_WRITE,
+        /// MISMATCH: 정적 저장 버퍼 자리에 dynamic = true 버퍼를, 또는 동적 자리에 dynamic = false 버퍼를 줌.
+        STORAGE_DYNAMIC_FLAG,
+        /// MISMATCH: 셰이더가 쓰는 저장 버퍼 자리에 writable = false 버퍼를 줌.
+        STORAGE_WRITABLE_FLAG,
+        /// MISMATCH: 저장 텍스처 자리에 storage = false 텍스처를 줌.
+        STORAGE_TEXTURE_FLAG,
+        /// MISMATCH: 저장 텍스처의 포맷이 셰이더의 포맷 한정자와 다름.
+        STORAGE_TEXTURE_FORMAT,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -128,13 +149,18 @@ namespace yr {
         COMPUTE,
         /// 결합 샘플러(ShaderResourceType::COMBINED_SAMPLER). Vulkan·GL 계열만.
         COMBINED_SAMPLER,
-        /// 저장 버퍼(타입·생성 함수는 G5).
+        /// 저장 버퍼(StorageBuffer). COMPUTE 가 있는 백엔드에 있습니다.
         STORAGE_BUFFER,
         /// 한 번의 그리기로 여러 레이어·큐브 면을 고르기(패스 생성의 단순 옵션).
         LAYERED_RENDERING,
         CUBE_ARRAY,
         /// 점 그리기(Topology::POINT_LIST).
         POINT_LIST,
+        /// 저장 텍스처(TextureCreationOptions::storage). 포맷마다는 supportsFormat(f, STORAGE·STORAGE_READ_WRITE) 로 묻습니다.
+        STORAGE_TEXTURE,
+        /// 병렬 기록 노드(GfxGraph::setParallel)가 실제로 다른 스레드에서 기록함. 거짓이면 병렬 표시를 무시하고 직렬로 돕니다(결과는 같음).
+        /// 기록 스레드가 0 개(GraphicsConfig::recordThreads)여도 거짓입니다.
+        PARALLEL_RECORDING,
     };
 
     // =====================================================================
@@ -168,6 +194,10 @@ namespace yr {
         COLOR_TARGET,
         /// 깊이·스텐실 타깃.
         DEPTH_TARGET,
+        /// 저장 텍스처로 쓰기만 하거나 읽기만 함(셰이더의 writeonly·readonly).
+        STORAGE,
+        /// 저장 텍스처로 한 디스패치 안에서 읽고 씀(한정자 없음). 백엔드마다 좁습니다(D3D11·WebGPU 는 R32_FLOAT 정도).
+        STORAGE_READ_WRITE,
     };
 
     /// 텍셀 하나의 바이트 수. NONE·열거형 밖은 0.
@@ -461,6 +491,37 @@ namespace yr {
     };
 
     // =====================================================================
+    // 저장 버퍼
+    // =====================================================================
+
+    /// 준고급(GfxFeature::STORAGE_BUFFER). 셰이더의 STATIC_STORAGE·DYNAMIC_STORAGE 자리에 묶습니다.
+    /// 그래픽스 셰이더는 readonly 로만 읽습니다(정점 끌어오기 등). 정점·인덱스 입력으로 쓰기와 CPU 로 읽어 오기는 아직 없습니다.
+    struct StorageBufferCreationOptions {
+        /// 칸 하나의 바이트 수(4 의 배수).
+        uint32_t size = 0;
+        /// 칸 수. 동적(셰이더의 YR_DYNAMIC_SSBO)이면 바인딩 때 칸을 고르고, 정적이면 1 이어야 합니다.
+        uint32_t count = 1;
+        /// 셰이더의 DYNAMIC_STORAGE 자리에 묶을 버퍼인가.
+        bool dynamic = false;
+        /// 셰이더가 쓰는(readonly 가 아닌) 자리에 묶을 수 있는가. false 면 readonly 자리에만 묶습니다. 쓰는 버퍼도 readonly 자리에 묶을 수 있습니다.
+        bool writable = false;
+        /// true 면 initialData 를 한 번 올리고 CPU 가 바꾸지 않습니다. false 면 update 로 바꿉니다(UniformBuffer 와 같은 링 사본).
+        /// writable 과 함께 false 일 수 없습니다(UNSUPPORTED, GfxReason::WRITABLE_UPDATE).
+        bool fixed = true;
+        /// 처음 내용(size × count 바이트). nullptr 이면 0 으로 시작합니다.
+        const void* initialData = nullptr;
+    };
+
+    class StorageBuffer : public detail::GfxHandle<StorageBuffer> {
+        YR_GFX_HANDLE_BODY(StorageBuffer)
+    public:
+        /// UniformBuffer::update 와 같습니다. 고정 버퍼(쓰는 버퍼 포함)·범위 밖은 false(아무것도 바꾸지 않음).
+        bool update(const void* data, uint32_t index = 0, uint32_t offset = 0, uint32_t size = 0);
+        /// Mesh::isUploaded 와 같습니다.
+        bool isUploaded() const;
+    };
+
+    // =====================================================================
     // 샘플러
     // =====================================================================
 
@@ -523,10 +584,13 @@ namespace yr {
         uint32_t height = 0;
         /// 밉 수준 수(1 이상). 데이터에 모든 수준이 들어 있어야 합니다(밉 생성은 G5).
         uint32_t mipLevels = 1;
-        /// 텍셀 데이터. 행 사이 패딩 없이, 면마다(큐브) 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다.
+        /// 텍셀 데이터. 행 사이 패딩 없이, 면마다(큐브) 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
         const void* data = nullptr;
         /// 세트를 만들 때 샘플러를 생략하면 쓰는 샘플러. 비어 있으면 SamplerCreationOptions{} 의 샘플러입니다.
         Sampler defaultSampler;
+        /// 저장 텍스처(준고급 GfxFeature::STORAGE_TEXTURE)로도 씀: 세트의 STORAGE_TEXTURE 자리에 묶어 컴퓨트 셰이더가 씁니다. 다른 노드에서 샘플링해도 됩니다.
+        /// 2D·밉 1 만 되고(아니면 UNSUPPORTED, STORAGE_TEXTURE_TYPE), 포맷은 supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
+        bool storage = false;
     };
 
     class Texture : public detail::GfxHandle<Texture> {
@@ -590,6 +654,17 @@ namespace yr {
         YR_GFX_HANDLE_BODY(Pipeline)
     };
 
+    /// 준고급(GfxFeature::COMPUTE). 세트 배치와 push 크기는 모듈의 반영에서 읽습니다.
+    struct ComputePipelineCreationOptions {
+        /// 컴퓨트 단계 모듈(필수). 다른 단계면 INVALID_ARGUMENT 입니다.
+        const ShaderModule* computeShader = nullptr;
+    };
+
+    /// 컴퓨트 파이프라인. ComputePass(yr_gfx_pass.h)에서 묶습니다.
+    class ComputePipeline : public detail::GfxHandle<ComputePipeline> {
+        YR_GFX_HANDLE_BODY(ComputePipeline)
+    };
+
     // =====================================================================
     // 셰이더 리소스 세트
     // =====================================================================
@@ -615,6 +690,15 @@ namespace yr {
         /// SAMPLER 자리. 개수 0 이고 레이아웃의 샘플러 개수가 텍스처 개수와 같으면 텍스처마다 기본 샘플러를 씁니다.
         const Sampler* const* samplers = nullptr;
         uint32_t samplerCount = 0;
+        /// STATIC_STORAGE 자리(dynamic = false 로 만든 버퍼). 레이아웃이 readonly 가 아니면 writable 버퍼여야 합니다.
+        const StorageBuffer* const* storageBuffers = nullptr;
+        uint32_t storageBufferCount = 0;
+        /// DYNAMIC_STORAGE 자리(dynamic = true 로 만든 버퍼). 칸은 바인딩 때 고릅니다.
+        const StorageBuffer* const* dynamicStorageBuffers = nullptr;
+        uint32_t dynamicStorageBufferCount = 0;
+        /// STORAGE_TEXTURE 자리(storage = true 로 만든 텍스처, 포맷은 셰이더의 포맷 한정자와 같아야 함).
+        const Texture* const* storageTextures = nullptr;
+        uint32_t storageTextureCount = 0;
     };
 
     /// 불변 세트. 갱신 API 가 없고, 바꾸려면 새로 만듭니다. 묶은 리소스의 참조를 쥡니다.

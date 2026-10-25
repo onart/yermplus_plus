@@ -22,6 +22,10 @@ namespace yrsc {
         uint32_t arraySize = 1;
         yr::ShaderResourceType type = yr::ShaderResourceType::STATIC_UBO;
         bool readonly = false;
+        /// 저장 텍스처만: 원본의 writeonly(NonReadable).
+        bool writeonly = false;
+        /// 저장 텍스처만: 포맷 한정자.
+        yr::ShaderImageFormat imageFormat = yr::ShaderImageFormat::NONE;
         std::string name;
     };
 

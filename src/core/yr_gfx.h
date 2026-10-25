@@ -34,6 +34,13 @@ namespace yr {
     class RenderPass;                 // yr_gfx_pass.h
     struct RenderPassCreationOptions; // yr_gfx_pass.h
 
+    /// 디바이스를 만들 때의 설정. Context 가 앱 시작 때 채워 Graphics::init 에 넘깁니다(AudioConfig 와 같은 꼴).
+    struct GraphicsConfig {
+        /// 병렬 기록 노드(GfxGraph::setParallel)를 기록할 작업 스레드 수. tick 스레드도 같은 일 큐에서 일을 집습니다.
+        /// 0 이면 병렬 표시를 무시하고 모두 직렬로 돕니다(supports(PARALLEL_RECORDING) 거짓). 기본 0 — 늘 윗단이 정해 넣습니다.
+        uint32_t recordThreads = 0;
+    };
+
     /// 그래픽스 디바이스. 구 yermplus 의 YRGraphics(yr_graphics_base.h)와 같은 꼴입니다.
     /// 정의는 링크된 백엔드의 번역 단위가 합니다.
     class Graphics {
@@ -41,7 +48,7 @@ namespace yr {
     public:
         /// CPU 가 GPU 보다 앞서 기록할 수 있는 프레임 수. 슬롯별 자원(펜스, 명령 버퍼 등)이 이만큼 있습니다.
         static constexpr uint32_t FRAMES_IN_FLIGHT = 2;
-        /// 갱신 가능한 버퍼(UniformBuffer·Mesh)의 링 사본 상한. 사본은 1 개로 시작해 GPU 가 쓰는 중일 때만 늘어납니다.
+        /// 갱신 가능한 버퍼(UniformBuffer·StorageBuffer·Mesh)의 링 사본 상한. 사본은 1 개로 시작해 GPU 가 쓰는 중일 때만 늘어납니다.
         static constexpr uint32_t MAX_RING_COPIES = FRAMES_IN_FLIGHT + 1;
 
         /// 디바이스가 하던 일을 전부 끝낼 때까지 기다립니다. 디바이스가 없으면 바로 돌아갑니다.
@@ -50,11 +57,15 @@ namespace yr {
         // ---- 리소스 (yr_gfx_resource.h). tick 스레드 전용, 실패하면 빈 핸들 ---------------------
         static Mesh createMesh(const MeshCreationOptions& opts);
         static UniformBuffer createUniformBuffer(const UniformBufferCreationOptions& opts);
+        /// 준고급(GfxFeature::STORAGE_BUFFER).
+        static StorageBuffer createStorageBuffer(const StorageBufferCreationOptions& opts);
         static Texture createTexture(const TextureCreationOptions& opts);
         /// 같은 옵션이면 이미 있는 샘플러를 돌려줍니다.
         static Sampler createSampler(const SamplerCreationOptions& opts);
         static ShaderModule createShaderModule(const ShaderModuleCreationOptions& opts);
         static Pipeline createPipeline(const PipelineCreationOptions& opts);
+        /// 준고급(GfxFeature::COMPUTE).
+        static ComputePipeline createComputePipeline(const ComputePipelineCreationOptions& opts);
         static ShaderResourceSet createShaderResourceSet(const ShaderResourceSetCreationOptions& opts);
         /// 오프스크린 패스(yr_gfx_pass.h). 타깃 이미지까지 만듭니다.
         static RenderPass createRenderPass(const RenderPassCreationOptions& opts);
@@ -81,7 +92,7 @@ namespace yr {
     private:
         /// 디바이스를 만듭니다. Context 가 메인 창을 만든 직후 부르고, 실패하면 앱을 시작하지 않습니다.
         /// 이미 만들어져 있으면 true. **실패하면 아무것도 남기지 않습니다**(free 를 부를 필요 없음).
-        static bool init();
+        static bool init(const GraphicsConfig& config);
         /// 디바이스 유휴를 기다린 뒤 전부 해제합니다. 두 번 불러도 됩니다.
         /// Context 가 ManagerManager::finalize 뒤, Updator::finalize 와 창 파괴 앞에 부릅니다.
         static void free();
@@ -124,6 +135,12 @@ namespace yr {
         void setPredecessor(int key, ExecGraph* pred);
         void setPredecessor(int key, std::nullptr_t);
 
+        /// 병렬 기록 표시(opt-in, 기본 꺼짐). 켜면 이 노드의 기록 콜백을 작업 스레드에서 부를 수 있고, 콜백 안에서 되는 일이 좁아집니다
+        /// (yr_gfx_resource.h 머리의 스레드 절). 결과는 직렬과 같습니다 — 도는 순서가 곧 제출 순서이고, 병렬은 기록만 앞당깁니다.
+        /// 직렬로만 도는 백엔드(supports(PARALLEL_RECORDING) 거짓)는 표시를 무시합니다. 빌트인 PassGraph·ComputeGraph 가 따릅니다.
+        void setParallel(bool on) noexcept { parallel = on; }
+        bool isParallel() const noexcept { return parallel; }
+
     protected:
         /// 제출할 때 **기다릴** 동기화 객체들. gfx 선행 연결마다 하나, key 오름차순.
         /// f(void* sync). 연결마다 linkSync 가 준 값 그대로입니다.
@@ -136,6 +153,7 @@ namespace yr {
         }
 
         void* data{};   // 백엔드 소유
+        bool parallel = false;
 
     private:
         struct GfxEdge {

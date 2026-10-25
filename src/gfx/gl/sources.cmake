@@ -2,4 +2,5 @@
 # 헤더는 적지 않습니다 - 빌드에 영향이 없어 CMake가 자동으로 걷습니다.
 set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_gfx_gl.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../yr_gfx_compute_none.cpp
 )

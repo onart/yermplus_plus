@@ -43,7 +43,8 @@ namespace yr {
         if(!holder->p->isValid()) {
             return 1;
         }
-        if(!Graphics::init()) {   // 실패하면 아무것도 남기지 않습니다
+        GraphicsConfig graphicsConfig{};
+        if(!Graphics::init(graphicsConfig)) {   // 실패하면 아무것도 남기지 않습니다
             LOGWITH("Failed to initialize graphics device:", backendName());
             return 1;
         }

@@ -1,13 +1,17 @@
 #ifndef YR_GFX_PASS_H_
 #define YR_GFX_PASS_H_
 
-// 명령 기록: 패스(타깃 + 기록 원시 함수), 패스 노드(실행·동기화 단위), 기록 콜백(PassRecorder), 그리기 하나의 기술(DrawItem).
+// 명령 기록: 패스(타깃 + 기록 원시 함수), 패스 노드(실행·동기화 단위), 기록 콜백(PassRecorder), 그리기 하나의 기술(DrawItem),
+//       컴퓨트 패스·노드(ComputePass·ComputeGraph·ComputeRecorder, 준고급 GfxFeature::COMPUTE).
 // 정의는 링크된 백엔드의 번역 단위가 합니다(빌드당 백엔드 하나). 백엔드와 무관한 부분은 yr_gfx_pass.cpp 입니다.
 //
 // 흐름: 노드(PassGraph, 화면이면 PresentGraph)가 execute 에서 패스를 열고 PassRecorder::record(pass) 를 부릅니다.
 //       PassRecorder 는 패스의 원시 함수나 record(DrawItem) 로 그리기를 하나씩 기록하고, 노드가 패스를 닫아 제출합니다.
 //       노드는 그릴 것을 보유하지 않습니다(목록·컬링·정렬은 윗단 몫).
 // 스레드: 전부 tick 스레드에서. 원시 함수는 노드가 record 를 부르는 동안에만 유효합니다(밖에서 부르면 알림 후 무시).
+//       병렬 기록 노드(GfxGraph::setParallel)는 record 를 작업 스레드에서 부를 수 있습니다. 그 안에서 되는 일은 yr_gfx_resource.h 머리의
+//       스레드 절과 같습니다. 한 기록 콜백 객체를 병렬 노드 여럿이 가리키면 동시에 불릴 수 있고, 그 안전은 콜백 쪽 책임입니다.
+//       같은 패스를 든 병렬 노드 둘은 같은 타깃을 쓰는 것이라 알리고 둘째를 직렬로 돌립니다.
 // 좌표: 뷰포트·가위는 타깃 왼쪽 위가 원점인 픽셀 사각형입니다(창·입력 좌표와 같음). 깊이는 역 Z 라 지울 값 기본 0.
 // 동기화: 같은 그래픽스 큐 안의 노드 사이는 배리어입니다(세마포어 아님). 노드의 선행 연결(GfxGraph::setPredecessor)이
 //       "앞 노드가 쓴 것을 이 노드가 읽음"의 순서를 정합니다.
@@ -30,7 +34,7 @@ namespace yr {
         const Pipeline* pipeline = nullptr;
         /// 세트 자리 0~3. nullptr 이면 직전 바인딩을 유지합니다. 파이프라인이 선언하지 않은 번호는 묶지 않고 건너뜁니다.
         const ShaderResourceSet* sets[SHADER_SET_COUNT] = {};
-        /// 위에서 묶는 세트들에 든 동적 UBO 의 칸 번호(바이트가 아니라 칸). 세트 번호 순, 세트 안에서는 바인딩 순으로 이어 붙입니다.
+        /// 위에서 묶는 세트들에 든 동적 UBO·동적 저장 버퍼의 칸 번호(바이트가 아니라 칸). 세트 번호 순, 세트 안에서는 바인딩 순으로 이어 붙입니다.
         const uint32_t* dynamicIndices = nullptr;
         uint32_t dynamicIndexCount = 0;
         /// 정점 + 인덱스. nullptr 이면 널 메시입니다(정점 버퍼 없이 count 개의 정점을 그림 — 셰이더가 gl_VertexIndex 로 만듦).
@@ -137,7 +141,8 @@ namespace yr {
         /// 세트 자리 slot 에 쓸 세트를 정합니다. 실제로는 다음 그리기 직전에, 그때 파이프라인이 선언한 자리만 묶으므로
         /// 파이프라인보다 먼저 불러도 되고(예: 공급 처음에 세트 0), 선언하지 않은 자리는 건너뛰되 정한 것은 남습니다.
         /// 같은 세트·같은 칸 번호가 이미 묶여 있으면 생략합니다. 갱신 가능 UBO 는 그리기 때의 사본을 씁니다.
-        /// dynamicIndices 는 세트에 든 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 개수가 다르거나 칸을 넘으면 알리고 무시.
+        /// dynamicIndices 는 세트에 든 동적 UBO·동적 저장 버퍼마다 칸 번호 하나(동적 UBO 먼저, 각각 세트를 만들 때의 순서).
+        /// 개수가 다르거나 칸을 넘으면 알리고 무시.
         void bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices = nullptr, uint32_t dynamicIndexCount = 0);
         /// push 상수 [offset, offset + size). 파이프라인을 묶은 뒤에 부르고, 오프셋·크기는 4 의 배수입니다.
         /// 지금 파이프라인의 push 크기를 넘으면 알림 후 무시. push 크기가 다른 파이프라인으로 바꾸면 값이 남지 않으니 다시 부릅니다.
@@ -189,6 +194,65 @@ namespace yr {
     private:
         RenderPass pass;
         PassRecorder* recorder;
+    };
+
+    // =====================================================================
+    // 컴퓨트
+    // =====================================================================
+
+    /// 컴퓨트 노드가 기록 콜백에 주는 기록 원시 함수. 핸들이 아니고, ComputeRecorder::record 를 부르는 동안에만 유효합니다.
+    ///
+    /// 위험(hazard): 한 노드 안에서 디스패치 A 가 쓴 저장 리소스를 뒤의 디스패치 B 가 읽거나 쓰면 그 사이에 memoryBarrier 를 직접 부릅니다.
+    /// 엔진은 짐작해 치지 않으므로 빠뜨리면 결과가 정해지지 않습니다(백엔드·장치마다 다를 수 있음).
+    /// 노드 사이는 노드가 맡습니다: 노드 끝에서 이 노드가 쓰는 자리에 묶었던 저장 리소스를 다른 노드가 읽을 수 있는 상태로 넘깁니다
+    /// (선행 연결 GfxGraph::setPredecessor 로 순서만 정하면 됨).
+    class ComputePass {
+    public:
+        ComputePass(const ComputePass&) = delete;
+        ComputePass& operator=(const ComputePass&) = delete;
+
+        /// 같은 파이프라인이면 생략합니다.
+        void bindPipeline(const ComputePipeline& pipeline);
+        /// RenderPass::bindSet 과 같습니다(다음 디스패치 직전에 지금 파이프라인이 선언한 자리만 묶음).
+        void bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices = nullptr, uint32_t dynamicIndexCount = 0);
+        /// RenderPass::push 와 같습니다.
+        void push(const void* data, uint32_t size, uint32_t offset = 0);
+        /// 작업 묶음(셰이더의 local_size) x × y × z 개. 축마다 장치 한도를 넘거나 0 이면 알리고 건너뜁니다.
+        /// 파이프라인을 묶기 전이거나 쓰는 세트 자리에 정한 세트가 없으면 알리고 건너뜁니다.
+        void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
+        /// 앞 디스패치들의 저장 리소스 쓰기를 뒤 디스패치가 보게 합니다(위 위험 절).
+        void memoryBarrier();
+
+    private:
+        friend class ComputeGraph;
+        explicit ComputePass(void* state) noexcept : state(state) {}
+        void* state;   // 백엔드의 기록 상태
+    };
+
+    /// 컴퓨트 노드가 부르는 기록 콜백. 노드는 가리키기만 하고 소유하지 않습니다. 아무것도 기록하지 않으면 빈 노드입니다.
+    class ComputeRecorder {
+    public:
+        virtual ~ComputeRecorder() = default;
+        virtual void record(ComputePass& pass) = 0;
+    };
+
+    /// 컴퓨트 디스패치를 기록·제출하는 빌트인 노드(PassGraph 꼴). 실행 순서와 노드 사이 동기화는 선행 연결이 정합니다.
+    /// COMPUTE 가 없는 백엔드(GLES 3.0·WebGL)에서는 콜백을 부르지 않습니다.
+    class ComputeGraph : public GfxGraph {
+    public:
+        explicit ComputeGraph(ComputeRecorder* recorder = nullptr);
+        ~ComputeGraph() override;
+
+        ComputeRecorder* getRecorder() const noexcept { return recorder; }
+        void setRecorder(ComputeRecorder* recorder) noexcept { this->recorder = recorder; }
+
+    protected:
+        /// 슬롯 펜스 대기 → 명령 버퍼 열기 → recorder->record → 쓴 저장 리소스를 읽을 수 있게 넘김 → 제출.
+        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        void execute() override;
+
+    private:
+        ComputeRecorder* recorder;
     };
 }
 

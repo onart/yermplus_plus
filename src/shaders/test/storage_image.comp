@@ -1,0 +1,18 @@
+#version 450
+#include "yr_shader.glsl"
+
+// 컴퓨트 + 저장 텍스처. 세트 0 은 쓰기만(D3D u), 세트 1 은 읽기만(D3D t), 세트 2 는 읽고 쓰기(D3D u)입니다.
+// 저장 텍스처는 세트 안에서 포맷·접근이 하나라 포맷이 다른 것은 세트를 나눕니다.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba8) writeonly uniform image2D outColor;
+layout(set = 1, binding = 0, r32f) readonly uniform image2D inHeight;
+layout(set = 2, binding = 0, r32f) uniform image2D accum;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    float h = imageLoad(inHeight, p).r;
+    float a = imageLoad(accum, p).r + h;
+    imageStore(accum, p, vec4(a));
+    imageStore(outColor, p, vec4(h, a, 0.0, 1.0));
+}

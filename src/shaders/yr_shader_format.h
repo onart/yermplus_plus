@@ -17,12 +17,15 @@
 // 세트가 없는 백엔드의 자리:
 //   GL·GLES·WebGL  UBO 블록 이름 yr_s<세트>_b<바인딩>, push 블록 이름 yr_push, 결합 샘플러 이름은 쌍의 내용으로(ShaderCombinedPair).
 //                  push UBO 바인딩 포인트는 SHADER_GL_PUSH_BINDING 이고 세트들은 그 다음부터 씁니다.
-//   GL(GLSL 460)   바인딩을 셰이더에 굽습니다(layout(binding=)). 단계와 무관한 규칙이라 정점·조각 셰이더를 따로 구워도 맞물립니다.
+//   GL(GLSL 460)   UBO·텍스처 바인딩을 셰이더에 굽습니다(layout(binding=)). 단계와 무관한 규칙이라 정점·조각 셰이더를 따로 구워도 맞물립니다.
 //                  UBO 지점: 세트 s 는 1 + s × SHADER_GL_UBO_SET_STRIDE 부터 정적 UBO 칸, 이어서 동적 UBO 칸.
 //                  텍스처 유닛: 세트 s 는 s × SHADER_GL_TEXTURE_SET_STRIDE 부터 결합 샘플러 칸, 이어서 텍스처 칸(그 텍스처와 짝지은
 //                  샘플러를 같은 유닛에 묶음). 세트 하나가 폭을 넘거나 한 텍스처를 샘플러 둘과 짝지으면 GLSL 블롭이 없습니다.
+//                  저장 버퍼(블록 이름 yr_s<세트>_b<바인딩>)와 저장 텍스처(변수 이름 yr_s<세트>_b<바인딩>)는 굽지 않고, 엔진이 링크 뒤
+//                  파이프라인마다 0 부터 차례로 저장 버퍼 지점·이미지 유닛을 매깁니다(최소 보장이 작아 세트마다 고정 폭을 줄 수 없음).
 //   GLES·WebGL     ES 300 은 binding 한정자가 없어 엔진이 링크 뒤 이름으로 바인딩 포인트·텍스처 유닛을 정합니다.
 //   D3D11          레지스터를 단계마다 평탄화(d3d11Register). push 는 b<SHADER_D3D11_PUSH_REGISTER>.
+//                  저장 버퍼·저장 텍스처는 읽기만 하면 t(SRV), 쓰면 u(UAV)입니다(D3D12 도 같음).
 //   D3D12          space = 세트, 레지스터는 space 안에서 평탄화(d3d12Register). push 는 루트 상수
 //                  b<SHADER_D3D12_PUSH_REGISTER>, space<SHADER_D3D12_PUSH_SPACE>.
 //   WebGPU         @group = 세트, @binding = 바인딩 그대로. push 는 @group(SHADER_WGSL_PUSH_GROUP) @binding(0) 의
@@ -74,12 +77,14 @@ namespace yr {
         DYNAMIC_STORAGE,
         SAMPLED_TEXTURE,
         SAMPLER,
+        /// 저장 이미지(image2D). 원본에 포맷 한정자가 있어야 하고, 세트 안에서 포맷·접근은 하나입니다(ShaderSetLayout).
+        STORAGE_TEXTURE,
     };
-    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 8;
+    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 9;
 
     /// ShaderResourceType 의 나열 순서. 열거형을 고치면 이것도 같이 고칩니다(아래 static_assert 가 개수를 봅니다).
     constexpr char SHADER_RESOURCE_TYPE_ORDER[] =
-        "STATIC_UBO,DYNAMIC_UBO,COMBINED_SAMPLER,INPUT_ATTACHMENT,STATIC_STORAGE,DYNAMIC_STORAGE,SAMPLED_TEXTURE,SAMPLER";
+        "STATIC_UBO,DYNAMIC_UBO,COMBINED_SAMPLER,INPUT_ATTACHMENT,STATIC_STORAGE,DYNAMIC_STORAGE,SAMPLED_TEXTURE,SAMPLER,STORAGE_TEXTURE";
 
     /// 세트 상한.
     constexpr uint32_t SHADER_SET_COUNT = 4;
@@ -99,7 +104,7 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 1;
+    constexpr uint32_t SHADER_FILE_VERSION = 2;
     /// ShaderSetLayout::d3d11Register·d3d12Register 에서 "그 타입 없음".
     constexpr uint8_t SHADER_NO_REGISTER = 0xFF;
 
@@ -121,6 +126,23 @@ namespace yr {
     /// 타입 나열 순서의 해시. 구운 파일의 resourceOrderHash 와 다르면 읽지 않습니다.
     constexpr uint32_t SHADER_RESOURCE_ORDER_HASH = shaderFormatHash32(SHADER_RESOURCE_TYPE_ORDER);
 
+    /// 저장 텍스처의 포맷 한정자. 이름은 TextureFormat 과 같은 표기입니다(GLSL rgba8·r8·rg8·rgba16f·r32f). 새 값은 맨 뒤에.
+    enum class ShaderImageFormat : uint8_t {
+        NONE,
+        RGBA8_UNORM,
+        R8_UNORM,
+        RG8_UNORM,
+        RGBA16_FLOAT,
+        R32_FLOAT,
+    };
+
+    /// 저장 리소스의 접근. 원본의 readonly(NonWritable)·writeonly(NonReadable) 한정자에서 옵니다.
+    enum class ShaderStorageAccess : uint8_t {
+        READ_WRITE,
+        READ_ONLY,
+        WRITE_ONLY,
+    };
+
     /// 세트 하나의 레이아웃.
     struct ShaderSetLayout {
         /// 타입별 개수(디스크립터 배열 크기). 0 이면 그 타입 없음.
@@ -131,8 +153,13 @@ namespace yr {
         uint8_t d3d12Register[SHADER_RESOURCE_TYPE_COUNT];
         /// 비트 0: STATIC_STORAGE 가 읽기 전용, 비트 1: DYNAMIC_STORAGE 가 읽기 전용. D3D 에서 SRV(t)·UAV(u)를 가릅니다.
         uint32_t readonlyStorage;
+        /// STORAGE_TEXTURE 의 포맷(ShaderImageFormat). 없으면 NONE.
+        uint8_t storageTextureFormat;
+        /// STORAGE_TEXTURE 의 접근(ShaderStorageAccess). READ_ONLY 면 D3D 에서 t, 아니면 u 입니다.
+        uint8_t storageTextureAccess;
+        uint16_t reserved;
     };
-    static_assert(sizeof(ShaderSetLayout) == 36, "ShaderSetLayout 크기");
+    static_assert(sizeof(ShaderSetLayout) == 44, "ShaderSetLayout 크기");
 
     /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
     struct ShaderBlobRange {
@@ -192,7 +219,7 @@ namespace yr {
         uint32_t combinedPairOffset;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 36 * 4 + 16 + 8 * 6, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 44 * 4 + 16 + 8 * 6, "ShaderFileHeader 크기");
 }
 
 #endif

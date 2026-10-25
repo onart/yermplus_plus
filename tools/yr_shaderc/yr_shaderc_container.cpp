@@ -192,7 +192,9 @@ namespace yrsc {
         if(!openContainer(path, &bytes, &h)) { return false; }
         static const char* const STAGES[] = { "vertex", "fragment", "geometry", "tess_control", "tess_evaluation", "compute" };
         static const char* const TYPES[] = { "STATIC_UBO", "DYNAMIC_UBO", "COMBINED_SAMPLER", "INPUT_ATTACHMENT",
-                                             "STATIC_STORAGE", "DYNAMIC_STORAGE", "SAMPLED_TEXTURE", "SAMPLER" };
+                                             "STATIC_STORAGE", "DYNAMIC_STORAGE", "SAMPLED_TEXTURE", "SAMPLER", "STORAGE_TEXTURE" };
+        static const char* const IMAGE_FORMATS[] = { "none", "rgba8", "r8", "rg8", "rgba16f", "r32f" };
+        static const char* const ACCESSES[] = { "read_write", "read_only", "write_only" };
         std::printf("%s\n", path.c_str());
         std::printf("  stage %s, push %u bytes, content %08x%08x, %u bytes\n", h.stage < 6 ? STAGES[h.stage] : "?", h.pushConstantSize,
                     h.contentHashHigh, h.contentHashLow, h.fileSize);
@@ -207,6 +209,11 @@ namespace yrsc {
                 std::printf("\n");
             }
             if(h.sets[s].readonlyStorage) { std::printf("  set %u readonly storage mask %u\n", s, h.sets[s].readonlyStorage); }
+            if(h.sets[s].count[uint32_t(yr::ShaderResourceType::STORAGE_TEXTURE)]) {
+                uint32_t f = h.sets[s].storageTextureFormat;
+                uint32_t a = h.sets[s].storageTextureAccess;
+                std::printf("  set %u storage texture %s, %s\n", s, f < 6 ? IMAGE_FORMATS[f] : "?", a < 3 ? ACCESSES[a] : "?");
+            }
         }
         for(uint32_t i = 0; i < h.vertexInputCount; ++i) {
             yr::ShaderVertexInput v;

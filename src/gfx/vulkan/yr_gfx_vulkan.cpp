@@ -246,6 +246,7 @@ namespace yr {
             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC,   // DYNAMIC_STORAGE
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,            // SAMPLED_TEXTURE
             VK_DESCRIPTOR_TYPE_SAMPLER,                  // SAMPLER
+            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,            // STORAGE_TEXTURE
         };
         static_assert(std::size(DESCRIPTOR_TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
 
@@ -439,7 +440,7 @@ namespace yr {
                     }
                 }
                 // 새 블록: 타입마다 세트당 넉넉한 기본값(UBO 2·동적 UBO 1·텍스처 4·샘플러 2 → × 세트 수), 이 세트가 더 크면 그만큼.
-                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 0, 0, 4, 2 };
+                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 0, 0, 4, 2, 0 };
                 auto b = std::make_unique<Block>();
                 b->sets = SETS_PER_BLOCK;
                 VkDescriptorPoolSize sizes[SHADER_RESOURCE_TYPE_COUNT]{};
@@ -958,7 +959,7 @@ namespace yr {
 
     }
 
-    bool Graphics::init() {
+    bool Graphics::init(const GraphicsConfig&) {
         if(ctx) return true;
         // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
         // 실패하면 ctx 만 비우고 돌아가고(owner 가 정리), 다 성공하면 owner 가 소유를 놓습니다.
@@ -2120,6 +2121,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(o.storage) {   // 저장 텍스처는 G5b 에서
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+            return {};
+        }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || !o.data
@@ -2299,6 +2304,9 @@ namespace yr {
             case FormatUsage::SAMPLED: need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT; break;
             case FormatUsage::COLOR_TARGET: need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT; break;
             case FormatUsage::DEPTH_TARGET: need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT; break;
+            case FormatUsage::STORAGE:
+            case FormatUsage::STORAGE_READ_WRITE:
+                return false;   // 저장 텍스처는 G5b 에서
         }
         if(need == 0) {
             YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -2960,9 +2968,10 @@ namespace yr {
             if(m->stage == ShaderStage::COMPUTE) stages = VK_SHADER_STAGE_COMPUTE_BIT;
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼 — G5)
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼·저장 텍스처 — G5)
         if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
-            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)) {
+            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
+            || count(ShaderResourceType::STORAGE_TEXTURE)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
