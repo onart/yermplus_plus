@@ -1,6 +1,8 @@
 #include "yr_gfx.h"
 #include "yr_log.h"
 
+#include <thread>
+
 namespace yr {
 
     // =====================================================================
@@ -23,6 +25,17 @@ namespace yr {
         lastGfxResult = result;
         lastBackendResult = 0;
         lastGfxReason = reason;
+    }
+
+    // tick 스레드. 정적 초기화 스레드와 다를 수 있어(android 는 앱 스레드가 따로) Context 가 init 전에 정합니다.
+    namespace {
+        std::thread::id gfxTickThread;
+    }
+
+    void detail::setGfxTickThread() noexcept { gfxTickThread = std::this_thread::get_id(); }
+    bool detail::onGfxTickThread() noexcept { return std::this_thread::get_id() == gfxTickThread; }
+    void detail::alertOffTickThread([[maybe_unused]] const char* what) {
+        YR_DEBUG_ALERT(what, "called from a graphics recording thread (only the tick thread may; see yr_gfx_resource.h)");
     }
 
     GfxResult Graphics::lastResult() { return lastGfxResult; }

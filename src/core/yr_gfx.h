@@ -29,6 +29,12 @@ namespace yr {
     /// 링크된 그래픽스 백엔드의 이름. src/gfx/<backend>/ 의 번역 단위가 정확히 하나 정의합니다.
     const char* backendName() noexcept;
 
+    namespace detail {
+        /// 프레임 트리거가 싱크를 다 돈 뒤 부릅니다. 기록했지만 아직 내지 않은 병렬 노드(싱크가 표시하지 못해 조인하지 않은 것 등)를
+        /// 도는 순서대로 냅니다. 링크된 백엔드가 정의합니다(직렬 백엔드는 빈 구현).
+        void flushGraphicsFrame();
+    }
+
     class Context;
     class PassRecorder;               // yr_gfx_pass.h
     class RenderPass;                 // yr_gfx_pass.h
@@ -126,6 +132,12 @@ namespace yr {
     ///
     /// 백엔드 부분은 불투명한 data 와 private 훅 넷이고, 정의는 링크된 백엔드의 번역 단위가
     /// 합니다. 빌드당 백엔드가 하나라 가상 디스패치를 쓰지 않습니다.
+    ///
+    /// 병렬 기록(setParallel): 병렬 노드는 execute 에서 제출 번호를 예약하고 기록을 작업 스레드에 넘긴 뒤 돌아옵니다. 어떤 노드든
+    /// 제출하기 전에 먼저 돈 병렬 노드의 기록을 기다려(조인) 도는 순서대로 함께 냅니다. 그래서 제출 순서와 결과는 직렬과 같습니다.
+    /// tick 쪽에서 리소스 상태를 바꾸는 호출(update, 핸들의 마지막 해제)은 진행 중인 병렬 기록이 끝나기를 기다린 뒤 돕니다.
+    /// 전제: run 도중에는 노드 밖에서 그래픽스 큐에 내지 않습니다(그래프 실행 중 생성·업로드는 직렬 노드의 기록 콜백 안에서만 —
+    /// 그 노드의 제출에 실립니다). 어기면 백엔드가 먼저 기록된 노드를 내고 나서 냅니다.
     class GfxGraph : public ExecGraph {
     public:
         GfxGraph();

@@ -33,13 +33,14 @@ namespace yr {
         }
         gfxPreds.clear();
 
-        // 후속 연결마다 그 후속의 gfxPreds 에서 해당 key 를 찾아 지웁니다.
+        // 후속 연결마다 그 후속의 gfxPreds 에서 해당 key 를 찾아 지웁니다. 동기화 객체가 없는 백엔드는 sync 가 모두 nullptr 이라
+        // 선행 포인터까지 대조합니다(sync 만 보면 다른 선행의 연결을 지움).
         while(!gfxSuccs.empty()){
             const GfxOut o = gfxSuccs.back();
             gfxSuccs.pop_back();
             unlinkSync(*this, *o.succ, o.sync);
             for(auto it = o.succ->gfxPreds.begin(); it != o.succ->gfxPreds.end(); ++it){
-                if(it->second.sync == o.sync){ o.succ->gfxPreds.erase(it); break; }
+                if(it->second.pred == this && it->second.sync == o.sync){ o.succ->gfxPreds.erase(it); break; }
             }
         }
 
@@ -65,6 +66,7 @@ namespace yr {
     }
 
     void GfxGraph::setPredecessor(int key, GfxGraph* pred){
+        YR_GFX_TICK_ONLY();
         if(!pred){ setPredecessor(key, nullptr); return; }
         auto it = gfxPreds.find(key);
         if(it != gfxPreds.end() && it->second.pred == pred) return;   // 그대로
@@ -76,11 +78,13 @@ namespace yr {
     }
 
     void GfxGraph::setPredecessor(int key, ExecGraph* pred){
+        YR_GFX_TICK_ONLY();
         dropGfxKey(key);
         ExecGraph::setPredecessor(key, pred);
     }
 
     void GfxGraph::setPredecessor(int key, std::nullptr_t){
+        YR_GFX_TICK_ONLY();
         dropGfxKey(key);
         ExecGraph::setPredecessor(key, nullptr);
     }
@@ -127,6 +131,7 @@ namespace yr {
                         presented |= st == SurfaceStatus::READY || st == SurfaceStatus::SUBOPTIMAL;
                     }
                 }
+                detail::flushGraphicsFrame();   // 싱크가 조인하지 않은 병렬 노드(표시하지 못한 프레임 등)를 냄
                 if(!presented) Updator::notifyNoPresent();
                 running = false;
                 sinks.erase(std::remove(sinks.begin(), sinks.end(), nullptr), sinks.end());

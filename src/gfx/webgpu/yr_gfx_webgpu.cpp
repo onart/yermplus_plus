@@ -425,6 +425,9 @@ namespace yr {
         return true;
     }
 
+    // 병렬 기록이 없는 백엔드라 낼 것이 남지 않습니다.
+    void detail::flushGraphicsFrame() {}
+
     void Graphics::free() {
         if(!ctx) return;
         ++requestSerial;   // 아직 오지 않은 응답은 버리게 함

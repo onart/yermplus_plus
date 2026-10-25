@@ -44,6 +44,7 @@ namespace yr {
             return 1;
         }
         GraphicsConfig graphicsConfig{};
+        detail::setGfxTickThread();   // 이 스레드가 tick(병렬 기록 콜백의 금지 함수 검사가 씀)
         if(!Graphics::init(graphicsConfig)) {   // 실패하면 아무것도 남기지 않습니다
             LOGWITH("Failed to initialize graphics device:", backendName());
             return 1;

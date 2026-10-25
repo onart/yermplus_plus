@@ -9,6 +9,7 @@ namespace yr {
     PassGraph::~PassGraph() = default;
 
     void PassGraph::setPass(RenderPass p) {
+        YR_GFX_TICK_ONLY();
         pass = std::move(p);
     }
 

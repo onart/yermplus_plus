@@ -24,6 +24,8 @@
 
 namespace yr {
     const char* backendName() noexcept { return "d3d11"; }
+    // 병렬 기록이 없는 백엔드라 낼 것이 남지 않습니다.
+    void detail::flushGraphicsFrame() {}
 
     namespace {
         /// COM 객체를 놓고 nullptr 로 둡니다.

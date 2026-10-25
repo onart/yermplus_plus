@@ -394,6 +394,13 @@ namespace yr {
         /// 원인과 함께 남깁니다(Graphics::lastReason 이 읽음). 백엔드 고유 값은 0 이 됩니다.
         void setGfxResult(GfxResult result, GfxReason reason);
 
+        /// 지금 스레드를 tick 스레드로 정합니다. Context 가 Graphics::init 전에 부릅니다.
+        void setGfxTickThread() noexcept;
+        /// 지금 스레드가 tick 스레드인가(YR_GFX_TICK_ONLY 가 씀).
+        bool onGfxTickThread() noexcept;
+        /// tick 이 아닌 스레드에서 금지 함수를 불렀다고 알립니다(YR_DEBUG_ALERT).
+        void alertOffTickThread(const char* what);
+
         /// 백엔드 리소스 객체의 머리. 백엔드 객체가 이것을 첫 멤버(기반)로 두고, 핸들은 이 포인터를 듭니다.
         struct GfxObject {
             uint32_t refs = 1;
@@ -409,11 +416,30 @@ namespace yr {
             GfxHandle() = default;
             explicit GfxHandle(GfxObject* o) : Shared<D, GfxObject*>(o) {}
         private:
-            uint32_t retainOwner() { return ++this->get()->refs; }
-            uint32_t dropOwner() { return --this->get()->refs; }
+            // 카운터는 원자적이 아니라 tick 전용입니다. 병렬 기록 콜백 안에서 복사·해제하면 알리지만(디버그) 진행은 막지 못합니다.
+            uint32_t retainOwner() {
+#ifndef NDEBUG
+                if(!onGfxTickThread()) alertOffTickThread("graphics handle copy");
+#endif
+                return ++this->get()->refs;
+            }
+            uint32_t dropOwner() {
+#ifndef NDEBUG
+                if(!onGfxTickThread()) alertOffTickThread("graphics handle release");
+#endif
+                return --this->get()->refs;
+            }
             uint32_t countOwners() const { return this->get()->refs; }
         };
     }
+
+/// 병렬 기록 콜백에서 부르면 안 되는 함수(yr_gfx_resource.h 머리의 스레드 절)의 머리에 둡니다. 디버그 빌드에서 tick 스레드가 아니면
+/// 알리고 ret 를 돌려주며 빠집니다(void 함수는 인자 없이). 릴리스에서는 아무것도 하지 않습니다. 백엔드·엔진 내부용입니다.
+#ifndef NDEBUG
+#   define YR_GFX_TICK_ONLY(...) do { if(!::yr::detail::onGfxTickThread()) { ::yr::detail::alertOffTickThread(__func__); return __VA_ARGS__; } } while(0)
+#else
+#   define YR_GFX_TICK_ONLY(...) ((void)0)
+#endif
 
 #define YR_GFX_HANDLE_BODY(Name)                                        \
     public:                                                             \

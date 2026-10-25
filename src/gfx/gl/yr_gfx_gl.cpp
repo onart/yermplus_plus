@@ -22,6 +22,8 @@
 
 namespace yr {
     const char* backendName() noexcept { return "opengl3"; }
+    // 병렬 기록이 없는 백엔드라 낼 것이 남지 않습니다.
+    void detail::flushGraphicsFrame() {}
 
     namespace {
         // ---- 리소스 객체 공통 -------------------------------------------------------------------
