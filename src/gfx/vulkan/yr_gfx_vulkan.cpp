@@ -262,6 +262,8 @@ namespace yr {
             };
             uint16_t count[SHADER_RESOURCE_TYPE_COUNT]{};   // 열쇠: 타입별 개수
             uint32_t readonlyStorage = 0;                   // 열쇠: 읽기 전용 저장 버퍼 표시(Vulkan 은 같은 타입이지만 단계 간 일치 검사에 씀)
+            uint8_t storageTextureFormat = 0;               // 열쇠: 저장 텍스처 포맷·접근(Vulkan 레이아웃에는 없지만, 포맷이 다른 세트를
+            uint8_t storageTextureAccess = 0;               //       다른 표 항목으로 두어 바인딩 때 레이아웃 비교로 거름)
             VkShaderStageFlags stages = 0;                  // 열쇠: ALL_GRAPHICS 또는 COMPUTE
             VkDescriptorSetLayout layout{};
             Binding bindings[SHADER_RESOURCE_TYPE_COUNT]{};
@@ -286,6 +288,7 @@ namespace yr {
             VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
                 for(const auto& e : sets) {
                     if(e->stages == stages && e->readonlyStorage == desc.readonlyStorage
+                        && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess
                         && std::memcmp(e->count, desc.count, sizeof(e->count)) == 0) {
                         *out = e.get();
                         return VK_SUCCESS;
@@ -294,6 +297,8 @@ namespace yr {
                 auto e = std::make_unique<SetLayoutEntry>();
                 std::memcpy(e->count, desc.count, sizeof(e->count));
                 e->readonlyStorage = desc.readonlyStorage;
+                e->storageTextureFormat = desc.storageTextureFormat;
+                e->storageTextureAccess = desc.storageTextureAccess;
                 e->stages = stages;
                 VkDescriptorSetLayoutBinding vb[SHADER_RESOURCE_TYPE_COUNT]{};
                 for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
@@ -439,8 +444,9 @@ namespace yr {
                         return VK_SUCCESS;
                     }
                 }
-                // 새 블록: 타입마다 세트당 넉넉한 기본값(UBO 2·동적 UBO 1·텍스처 4·샘플러 2 → × 세트 수), 이 세트가 더 크면 그만큼.
-                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 0, 0, 4, 2, 0 };
+                // 새 블록: 타입마다 세트당 넉넉한 기본값(UBO 2·동적 UBO 1·저장 버퍼 1·동적 저장 버퍼 1·텍스처 4·샘플러 2·저장 텍스처 1
+                // → × 세트 수), 이 세트가 더 크면 그만큼.
+                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 1, 1, 4, 2, 1 };
                 auto b = std::make_unique<Block>();
                 b->sets = SETS_PER_BLOCK;
                 VkDescriptorPoolSize sizes[SHADER_RESOURCE_TYPE_COUNT]{};
@@ -518,6 +524,7 @@ namespace yr {
                 bool tessellationShader = false;
                 bool independentBlend = false;      // 색 타깃마다 다른 블렌드
                 bool dualSrcBlend = false;          // SRC1 블렌드 인자
+                bool compute = false;               // 그래픽스 큐 계열이 컴퓨트도 함(COMPUTE·STORAGE_BUFFER·STORAGE_TEXTURE)
             } features;
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
             RenderPassCache renderPasses;           // 파이프라인용 호환 렌더 패스 표(디바이스 수명)
@@ -918,6 +925,15 @@ namespace yr {
                 ctx->features.tessellationShader = available.tessellationShader == VK_TRUE;
                 ctx->features.independentBlend = available.independentBlend == VK_TRUE;
                 ctx->features.dualSrcBlend = available.dualSrcBlend == VK_TRUE;
+                // 컴퓨트 노드도 그래픽스 큐에 냅니다(비동기 컴퓨트 큐는 범위 밖). 그 계열이 컴퓨트를 못 하면 컴퓨트 없음.
+                // 사양은 그래픽스 계열이 있으면 그래픽스 + 컴퓨트 계열이 하나는 있다고만 하므로 고른 계열을 직접 봅니다.
+                {
+                    uint32_t n = 0;
+                    vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
+                    std::vector<VkQueueFamilyProperties> families(n);
+                    vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, families.data());
+                    ctx->features.compute = (families[family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+                }
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -1378,10 +1394,11 @@ namespace yr {
             uint32_t vertexStride = 0, vertexCapacity = 0;
             uint32_t indexSize = 0, indexCapacity = 0;
             VkDeviceSize indexOffset = 0;   // 인덱스 영역 시작(4 바이트 정렬)
-            // 유니폼 버퍼
+            // 유니폼 버퍼·저장 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
-            std::vector<uint8_t> shadow;    // 갱신 가능 UBO 의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+            bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음
+            std::vector<uint8_t> shadow;    // 갱신 가능 UBO·저장 버퍼의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
         };
 
         /// vma 가 없으면(디바이스가 이미 사라짐) CPU 쪽만 지웁니다.
@@ -1514,7 +1531,8 @@ namespace yr {
                 b.size = VK_WHOLE_SIZE;
                 u.releases.push_back(b);
                 b.srcAccessMask = 0;   // 획득 쪽에서는 무시됨
-                b.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+                b.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT
+                    | VK_ACCESS_SHADER_WRITE_BIT;   // 쓰는 저장 버퍼(컴퓨트가 덮어씀)
                 u.acquireBuffers.push_back(b);
             }
 
@@ -1543,9 +1561,11 @@ namespace yr {
                 VkMemoryBarrier mb{};
                 mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
                 mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-                mb.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+                mb.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT
+                    | VK_ACCESS_SHADER_WRITE_BIT;   // 쓰는 저장 버퍼·저장 텍스처(컴퓨트가 덮어씀 — 쓰기 뒤 쓰기)
                 vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                    VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                        | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
                     1, &mb, 0, nullptr, 0, nullptr);
             }
             VkResult r = vkEndCommandBuffer(u.cmd);
@@ -1617,7 +1637,8 @@ namespace yr {
                     r = vkBeginCommandBuffer(graphicsCmd, &bi);
                     if(r == VK_SUCCESS) {
                         vkCmdPipelineBarrier(graphicsCmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
+                            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                                | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
                             static_cast<uint32_t>(u.acquireBuffers.size()), u.acquireBuffers.data(),
                             static_cast<uint32_t>(u.acquireImages.size()), u.acquireImages.data());
                         r = vkEndCommandBuffer(graphicsCmd);
@@ -1936,6 +1957,102 @@ namespace yr {
         return b && bufferUploaded(b);
     }
 
+    // ---- 저장 버퍼 ----------------------------------------------------------------------------
+    // UBO 와 같은 꼴(고정이면 GPU 전용 메모리 + 업로드, 갱신 가능이면 링 사본)이고, 칸 간격은 저장 버퍼 오프셋 정렬입니다.
+    // 정점·인덱스 입력과 복사 원본 용도도 미리 켜 둡니다(나중에 GPU 가 만든 메시·읽어 오기를 더할 때 버퍼를 바꾸지 않도록).
+
+    StorageBuffer Graphics::createStorageBuffer(const StorageBufferCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        if(o.size == 0 || o.size % 4 || o.count == 0 || (!o.dynamic && o.count != 1)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!ctx->features.compute) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+            return {};
+        }
+        if(o.writable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
+            return {};
+        }
+        if(o.size > ctx->limits.maxStorageBufferRange) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->writable = o.writable;
+        b->elementSize = o.size;
+        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->limits.minStorageBufferOffsetAlignment) : o.size);
+        b->elementCount = o.count;
+        b->size = VkDeviceSize(b->elementStride) * o.count;
+        b->usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+            | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+
+        // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트. 없으면 0(고정이면 0 을 올림).
+        std::vector<uint8_t> zeros;
+        if(!o.initialData && o.fixed) zeros.assign(size_t(o.size) * o.count, 0);
+        const uint8_t* init = o.initialData ? static_cast<const uint8_t*>(o.initialData) : zeros.empty() ? nullptr : zeros.data();
+        std::vector<UploadRegion> regions;
+        if(init) {
+            regions.reserve(o.count);
+            for(uint32_t i = 0; i < o.count; ++i) {
+                regions.push_back({ init + size_t(o.size) * i, VkDeviceSize(b->elementStride) * i, o.size });
+            }
+        }
+
+        BufferCopy& c = b->copies[0];
+        VkResult r = createVkBuffer(b->size, b->usage, !o.fixed, &c.buffer, &c.alloc, &c.mapped);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        b->copyCount = 1;
+
+        if(o.fixed) {
+            r = recordUpload(b.get(), c.buffer, regions.data(), regions.size());
+            if(r == VK_SUCCESS) r = finishCreationUpload();
+            if(r != VK_SUCCESS) {
+                destroyBuffer(b.release(), ctx->vma);
+                failVk(r);
+                return {};
+            }
+        }
+        else {
+            b->shadow.assign(static_cast<size_t>(b->size), 0);
+            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
+            writeCopy(c, 0, b->shadow.data(), b->size);
+        }
+        return StorageBuffer(adopt(std::move(b)));
+    }
+
+    void StorageBuffer::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * index + offset;
+        std::memcpy(b->shadow.data() + at, data, size);
+        BufferCopy& c = b->copies[ci];
+        if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
+        else writeCopy(c, at, data, size);
+        b->current = ci;
+        return true;
+    }
+
+    bool StorageBuffer::isUploaded() const {
+        const BufferObject* b = liveBuffer(get());
+        return b && bufferUploaded(b);
+    }
+
     // =====================================================================
     // 텍스처·샘플러 (spec-04b G2d)
     // =====================================================================
@@ -1996,12 +2113,16 @@ namespace yr {
 
         /// 텍스처. TQ 로 올렸으면 이미지의 TRANSFER_DST → SHADER_READ_ONLY 전이를 해제 배리어에 싣고, 이어지는 그래픽스 큐의
         /// 획득 제출이 같은 전이의 획득 배리어를 칩니다(submitUploads).
+        /// 저장 텍스처는 올린 뒤 늘 GENERAL 이라(컴퓨트가 쓰고 다른 노드가 샘플링해도 전이가 없음), 노드 사이는 메모리 배리어뿐입니다.
         struct TextureObject : VulkanObject {
             VkImage image{};
             VmaAllocation alloc{};
             VkImageView view{};
             VkFormat format = VK_FORMAT_UNDEFINED;
+            TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
+            bool storage = false;
+            VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
         };
 
@@ -2121,13 +2242,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.storage) {   // 저장 텍스처는 G5b 에서
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
-            return {};
-        }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
-        if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || !o.data
+        if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -2148,13 +2265,24 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
+        if(o.storage && (cube || o.mipLevels != 1)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
+            return {};
+        }
+        if(o.storage && !supportsFormat(o.format, FormatUsage::STORAGE)) {   // 컴퓨트가 없어도 여기서 걸림
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+            return {};
+        }
 
         auto t = std::make_unique<TextureObject>();
         t->format = format;
+        t->engineFormat = o.format;
         t->width = o.width;
         t->height = o.height;
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : 1;
+        t->storage = o.storage;
+        t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
         t->destroy = destroyTexture;
@@ -2170,7 +2298,8 @@ namespace yr {
         ii.arrayLayers = t->layers;
         ii.samples = VK_SAMPLE_COUNT_1_BIT;
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+            | (o.storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
         ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;   // TQ 로 올리면 소유권 이전(해제·획득 배리어 쌍)
         ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VmaAllocationCreateInfo ai{};
@@ -2220,17 +2349,20 @@ namespace yr {
             failVk(r);
             return {};
         }
-        const uint8_t* src = static_cast<const uint8_t*>(o.data);
+        const uint8_t* src = static_cast<const uint8_t*>(o.data);   // 저장 텍스처는 없을 수 있음(0 으로 시작)
         for(const VkBufferImageCopy& c : regions) {
             const size_t bytes = size_t(c.imageExtent.width) * c.imageExtent.height * texel;
-            std::memcpy(mapped + c.bufferOffset, src, bytes);
-            src += bytes;
+            if(src) std::memcpy(mapped + c.bufferOffset, src, bytes);
+            else std::memset(mapped + c.bufferOffset, 0, bytes);
+            if(src) src += bytes;
         }
         vmaFlushAllocation(ctx->vma, staging->alloc, 0, VK_WHOLE_SIZE);   // 일관 메모리면 아무것도 안 함
 
-        // UNDEFINED → TRANSFER_DST(내용은 버림), 복사, TRANSFER_DST → SHADER_READ_ONLY.
+        // UNDEFINED → TRANSFER_DST(내용은 버림), 복사, TRANSFER_DST → SHADER_READ_ONLY(저장 텍스처는 GENERAL).
         // TQ 면 마지막 전이를 해제 배리어로 싣고(목적 단계·접근은 획득 쪽이 정함), 그래픽스 큐면 셰이더 읽기까지 바로 엽니다.
+        // 저장 텍스처는 컴퓨트가 덮어쓰므로 셰이더 쓰기까지 엽니다(쓰기 뒤 쓰기).
         UploadRecorder& u = ctx->upload;
+        const VkAccessFlags shaderAccess = VK_ACCESS_SHADER_READ_BIT | (o.storage ? VK_ACCESS_SHADER_WRITE_BIT : 0);
         const VkImageMemoryBarrier toDst = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             0, VK_ACCESS_TRANSFER_WRITE_BIT, o.mipLevels, t->layers);
         vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toDst);
@@ -2238,16 +2370,17 @@ namespace yr {
             static_cast<uint32_t>(regions.size()), regions.data());
         if(ctx->hasTransferQueue) {
             const VkImageMemoryBarrier release = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, 0, o.mipLevels, t->layers,
+                t->shaderLayout, VK_ACCESS_TRANSFER_WRITE_BIT, 0, o.mipLevels, t->layers,
                 ctx->tq.family, ctx->gq.family);
             vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
             u.acquireImages.push_back(layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, VK_ACCESS_SHADER_READ_BIT, o.mipLevels, t->layers, ctx->tq.family, ctx->gq.family));
+                t->shaderLayout, 0, shaderAccess, o.mipLevels, t->layers, ctx->tq.family, ctx->gq.family));
         }
         else {
             const VkImageMemoryBarrier toRead = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, o.mipLevels, t->layers);
-            vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                t->shaderLayout, VK_ACCESS_TRANSFER_WRITE_BIT, shaderAccess, o.mipLevels, t->layers);
+            vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &toRead);
         }
 
@@ -2304,9 +2437,13 @@ namespace yr {
             case FormatUsage::SAMPLED: need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT; break;
             case FormatUsage::COLOR_TARGET: need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT; break;
             case FormatUsage::DEPTH_TARGET: need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT; break;
+            // 포맷 한정자를 셰이더에 쓰므로(yr_shader_format.h) 쓰기만·읽고 쓰기 모두 STORAGE_IMAGE 하나로 됩니다.
+            // 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다.
             case FormatUsage::STORAGE:
             case FormatUsage::STORAGE_READ_WRITE:
-                return false;   // 저장 텍스처는 G5b 에서
+                if(!ctx->features.compute) return false;
+                need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+                break;
         }
         if(need == 0) {
             YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -2363,7 +2500,8 @@ namespace yr {
                         sets[s] = l;
                         declared[s] = true;
                     }
-                    else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage) {
+                    else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage
+                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess) {
                         return GfxResult::MISMATCH;
                     }
                 }
@@ -2388,14 +2526,16 @@ namespace yr {
                 const uint32_t images = n(ShaderResourceType::SAMPLED_TEXTURE) + n(ShaderResourceType::COMBINED_SAMPLER);
                 const uint32_t samplers = n(ShaderResourceType::SAMPLER) + n(ShaderResourceType::COMBINED_SAMPLER);
                 const uint32_t inputs = n(ShaderResourceType::INPUT_ATTACHMENT);
+                const uint32_t storageImages = n(ShaderResourceType::STORAGE_TEXTURE);
                 if(ubo > lim.maxPerStageDescriptorUniformBuffers || ubo > lim.maxDescriptorSetUniformBuffers
+                    || storageImages > lim.maxPerStageDescriptorStorageImages || storageImages > lim.maxDescriptorSetStorageImages
                     || n(ShaderResourceType::DYNAMIC_UBO) > lim.maxDescriptorSetUniformBuffersDynamic
                     || ssbo > lim.maxPerStageDescriptorStorageBuffers || ssbo > lim.maxDescriptorSetStorageBuffers
                     || n(ShaderResourceType::DYNAMIC_STORAGE) > lim.maxDescriptorSetStorageBuffersDynamic
                     || images > lim.maxPerStageDescriptorSampledImages || images > lim.maxDescriptorSetSampledImages
                     || samplers > lim.maxPerStageDescriptorSamplers || samplers > lim.maxDescriptorSetSamplers
                     || inputs > lim.maxPerStageDescriptorInputAttachments || inputs > lim.maxDescriptorSetInputAttachments
-                    || ubo + ssbo + images + inputs > lim.maxPerStageResources
+                    || ubo + ssbo + images + inputs + storageImages > lim.maxPerStageResources
                     || pushSize > lim.maxPushConstantsSize) {
                     return GfxResult::UNSUPPORTED;
                 }
@@ -2422,7 +2562,8 @@ namespace yr {
         }
         const ShaderStage stage = blob.stage();
         if((stage == ShaderStage::GEOMETRY && !ctx->features.geometryShader)
-            || ((stage == ShaderStage::TESS_CONTROL || stage == ShaderStage::TESS_EVALUATION) && !ctx->features.tessellationShader)) {
+            || ((stage == ShaderStage::TESS_CONTROL || stage == ShaderStage::TESS_EVALUATION) && !ctx->features.tessellationShader)
+            || (stage == ShaderStage::COMPUTE && !ctx->features.compute)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
             return {};
         }
@@ -2717,6 +2858,21 @@ namespace yr {
             return {};
         }
 
+        // ---- 저장 리소스: 그래픽스 단계는 읽기만(정점·조각 셰이더의 쓰기는 범위 밖 — 노드 사이 넘김이 컴퓨트 노드에만 있음) ----
+        for(const ShaderModuleObject* m : { vs, fs }) {
+            if(!m) continue;
+            for(const ShaderSetLayout& l : m->sets) {
+                const bool writes = (l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] && !(l.readonlyStorage & 2u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)]
+                        && l.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
+                if(writes) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::GRAPHICS_STORAGE_WRITE);
+                    return {};
+                }
+            }
+        }
+
         // ---- 레이아웃(단계 병합·한도)과 호환 렌더 패스 ----
         StageLayoutMerger merger;
         if(merger.add(*vs) != GfxResult::OK || (fs && merger.add(*fs) != GfxResult::OK)) {
@@ -2850,6 +3006,81 @@ namespace yr {
     void Pipeline::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
     // =====================================================================
+    // 컴퓨트 파이프라인 (spec-04j G5b)
+    // =====================================================================
+    //
+    // 레이아웃은 그래픽스와 같은 표(LayoutCache)에서 얻되 단계 플래그가 COMPUTE 라, 컴퓨트 셰이더로 만든 세트만 맞습니다.
+
+    namespace {
+        struct ComputePipelineObject : VulkanObject {
+            VkPipeline pipeline{};
+            const LayoutCache::PipelineLayoutEntry* layout = nullptr;   // 세트 바인딩·push 에 씀
+        };
+
+        void destroyComputePipeline(VulkanObject* o, VmaAllocator vma) {
+            auto p = static_cast<ComputePipelineObject*>(o);
+            if(vma) vkDestroyPipeline(ctx->device, p->pipeline, nullptr);
+            delete p;
+        }
+
+        void releaseComputePipelineGpu(VulkanObject* o, VmaAllocator) {
+            auto p = static_cast<ComputePipelineObject*>(o);
+            vkDestroyPipeline(ctx->device, p->pipeline, nullptr);
+            p->pipeline = VK_NULL_HANDLE;
+        }
+    }
+
+    ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(!ctx->features.compute) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
+            return {};
+        }
+        const auto cs = o.computeShader ? static_cast<const ShaderModuleObject*>(o.computeShader->get()) : nullptr;
+        if(!cs || !isCurrent(cs) || cs->stage != ShaderStage::COMPUTE) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        StageLayoutMerger merger;
+        merger.add(*cs);   // 단계 하나라 어긋날 일이 없음
+        const LayoutCache::PipelineLayoutEntry* layout = nullptr;
+        VkResult r = VK_SUCCESS;
+        const GfxResult lr = merger.acquire(VK_SHADER_STAGE_COMPUTE_BIT, &layout, &r);
+        if(lr == GfxResult::UNSUPPORTED) {   // acquire 의 UNSUPPORTED 는 한도 초과뿐
+            detail::setGfxResult(lr, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        if(lr != GfxResult::OK) {
+            detail::setGfxResult(lr, static_cast<int64_t>(r));
+            return {};
+        }
+
+        VkComputePipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        info.stage.module = cs->module;
+        info.stage.pName = "main";
+        info.layout = layout->layout;
+
+        auto p = std::make_unique<ComputePipelineObject>();
+        r = vkCreateComputePipelines(ctx->device, ctx->pipelineCache, 1, &info, nullptr, &p->pipeline);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return {};
+        }
+        p->layout = layout;
+        p->destroy = destroyComputePipeline;
+        p->releaseGpu = releaseComputePipelineGpu;
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ComputePipeline(p.release());
+    }
+
+    void ComputePipeline::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    // =====================================================================
     // 셰이더 리소스 세트 (spec-04b G2g)
     // =====================================================================
 
@@ -2871,6 +3102,10 @@ namespace yr {
             std::vector<UniformBuffer> dynamicUniformBuffers;   // DYNAMIC_UBO 자리
             std::vector<Texture> textures;                      // SAMPLED_TEXTURE 자리
             std::vector<Sampler> samplers;                      // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
+            std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
+            std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            bool writesStorage = false;                         // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
             std::vector<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
             std::vector<Variant> variants;
 
@@ -2890,8 +3125,9 @@ namespace yr {
                 if(r != VK_SUCCESS) return r;
 
                 // 바인딩마다 쓸 정보. 포인터가 움직이지 않게 개수만큼 먼저 잡습니다.
-                std::vector<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size());
-                std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size());
+                std::vector<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size()
+                    + storageBuffers.size() + dynamicStorageBuffers.size());
+                std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size() + storageTextures.size());
                 VkWriteDescriptorSet writes[SHADER_RESOURCE_TYPE_COUNT]{};
                 uint32_t writeCount = 0;
                 size_t nb = 0, ni = 0;
@@ -2912,10 +3148,22 @@ namespace yr {
                             buffers[nb++] = { b->copies[b->fixed ? 0 : b->current].buffer, 0, b->elementSize };
                         }
                     }
-                    else if(bd.resource == ShaderResourceType::SAMPLED_TEXTURE) {
+                    else if(bd.resource == ShaderResourceType::STATIC_STORAGE || bd.resource == ShaderResourceType::DYNAMIC_STORAGE) {
+                        // 동적 자리는 UBO 와 같이 칸 하나 범위
+                        const auto& list = bd.resource == ShaderResourceType::STATIC_STORAGE ? storageBuffers : dynamicStorageBuffers;
+                        w.pBufferInfo = &buffers[nb];
+                        for(const StorageBuffer& u : list) {
+                            auto b = static_cast<const BufferObject*>(u.get());
+                            buffers[nb++] = { b->copies[b->fixed ? 0 : b->current].buffer, 0, b->elementSize };
+                        }
+                    }
+                    else if(bd.resource == ShaderResourceType::SAMPLED_TEXTURE || bd.resource == ShaderResourceType::STORAGE_TEXTURE) {
+                        // 저장 텍스처는 늘 GENERAL 이라, 샘플링 자리에 넣어도 그 레이아웃입니다(shaderLayout).
+                        const auto& list = bd.resource == ShaderResourceType::SAMPLED_TEXTURE ? textures : storageTextures;
                         w.pImageInfo = &images[ni];
-                        for(const Texture& t : textures) {
-                            images[ni++] = { VK_NULL_HANDLE, static_cast<const TextureObject*>(t.get())->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                        for(const Texture& t : list) {
+                            auto to = static_cast<const TextureObject*>(t.get());
+                            images[ni++] = { VK_NULL_HANDLE, to->view, to->shaderLayout };
                         }
                     }
                     else if(bd.resource == ShaderResourceType::SAMPLER) {
@@ -2924,7 +3172,7 @@ namespace yr {
                             images[ni++] = { static_cast<const SamplerObject*>(s.get())->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
                         }
                     }
-                    else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러·입력 첨부·저장 버퍼)
+                    else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러·입력 첨부)
                         YR_DEBUG_ALERT("unsupported resource type in set", static_cast<uint32_t>(bd.resource));
                         --writeCount;
                     }
@@ -2968,10 +3216,10 @@ namespace yr {
             if(m->stage == ShaderStage::COMPUTE) stages = VK_SHADER_STAGE_COMPUTE_BIT;
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼·저장 텍스처 — G5)
+        // 채울 배열이 없는 타입(결합 샘플러·입력 첨부 — 준고급), 장치에 없는 저장 리소스(컴퓨트가 없는 그래픽스 계열)
         if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
-            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
-            || count(ShaderResourceType::STORAGE_TEXTURE)) {
+            || (!ctx->features.compute && (count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
+                || count(ShaderResourceType::STORAGE_TEXTURE)))) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -2980,16 +3228,23 @@ namespace yr {
         const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
         if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
             || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
-            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))
+            || o.storageBufferCount != count(ShaderResourceType::STATIC_STORAGE)
+            || o.dynamicStorageBufferCount != count(ShaderResourceType::DYNAMIC_STORAGE)
+            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)) {
             LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
-                count(ShaderResourceType::SAMPLER), ")");
+                count(ShaderResourceType::SAMPLER), ", storage buffer", o.storageBufferCount, "/", count(ShaderResourceType::STATIC_STORAGE),
+                ", dynamic storage buffer", o.dynamicStorageBufferCount, "/", count(ShaderResourceType::DYNAMIC_STORAGE),
+                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
-            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)
+            || (o.storageBufferCount && !o.storageBuffers) || (o.dynamicStorageBufferCount && !o.dynamicStorageBuffers)
+            || (o.storageTextureCount && !o.storageTextures)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -3032,6 +3287,64 @@ namespace yr {
             }
             s->samplers.push_back(*o.samplers[i]);
         }
+        // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const StorageBuffer* const* list = dynamicSlot ? o.dynamicStorageBuffers : o.storageBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicStorageBufferCount : o.storageBufferCount;
+            const bool slotWrites = !(desc.readonlyStorage & (dynamicSlot ? 2u : 1u));
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !isCurrent(b)) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "storage buffer slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_DYNAMIC_FLAG);
+                    return {};
+                }
+                if(slotWrites && !b->writable) {
+                    LOGWITH("Shader resource set mismatch: the shader writes storage buffer slot", i, "but the buffer was created with writable = false");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
+                if(!b->fixed) s->updatable.push_back(b);
+                s->writesStorage = s->writesStorage || slotWrites;
+            }
+        }
+        // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
+        constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+        const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
+        const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
+        for(uint32_t i = 0; i < o.storageTextureCount; ++i) {
+            const auto t = o.storageTextures[i] ? static_cast<const TextureObject*>(o.storageTextures[i]->get()) : nullptr;
+            if(!t || !isCurrent(t)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!t->storage) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "got a texture created with storage = false");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FLAG);
+                return {};
+            }
+            if(t->engineFormat != imageFormat) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's format qualifier is", static_cast<uint32_t>(imageFormat), "(TextureFormat values)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
+                return {};
+            }
+            if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+                return {};
+            }
+            s->storageTextures.push_back(*o.storageTextures[i]);
+        }
+        s->writesStorage = s->writesStorage
+            || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
@@ -3056,7 +3369,24 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다.
-    bool Graphics::supports(GfxFeature) { return false; }
+    bool Graphics::supports(GfxFeature feature) {
+        if(!ctx || !ctx->device) return false;
+        switch(feature) {
+            case GfxFeature::SUBPASS: return false;
+            case GfxFeature::GEOMETRY_SHADER: return false;
+            case GfxFeature::TESSELLATION: return false;
+            case GfxFeature::COMPUTE: return ctx->features.compute;
+            case GfxFeature::COMBINED_SAMPLER: return false;
+            case GfxFeature::STORAGE_BUFFER: return ctx->features.compute;
+            case GfxFeature::LAYERED_RENDERING: return false;
+            case GfxFeature::CUBE_ARRAY: return false;
+            case GfxFeature::POINT_LIST: return false;
+            case GfxFeature::STORAGE_TEXTURE: return ctx->features.compute;
+            case GfxFeature::PARALLEL_RECORDING: return false;   // G5c
+        }
+        YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
+        return false;
+    }
 
     // =====================================================================
     // 패스·패스 노드 (spec-04c G3b)
@@ -3091,7 +3421,7 @@ namespace yr {
             // (framebuffer 는 비어 있음). options 의 크기는 논리 크기, 타깃·깊이 이미지는 extent 크기입니다.
             VkExtent2D extent{};                       // 타깃 이미지 크기(렌더 영역·기본 뷰포트)
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
-            static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 UBO 수 상한(장치 한도는 보통 8~16)
+            static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 UBO + 동적 저장 버퍼 수 상한(장치 한도는 보통 8~16)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
             struct WantedSet {
                 SetObject* set = nullptr;
@@ -3385,7 +3715,7 @@ namespace yr {
             if(n && r == VK_SUCCESS) {
                 UploadRecorder& u = ctx->upload;
                 if(ctx->hasTransferQueue) u.acquireImages.insert(u.acquireImages.end(), inits, inits + n);
-                else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     0, 0, nullptr, 0, nullptr, n, inits);
                 for(uint32_t i = 0; i < n; ++i) {
                     targets[i]->uploadSerial = UNSUBMITTED;
@@ -3516,18 +3846,20 @@ namespace yr {
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
         if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
-        // 동적 UBO 마다 칸 번호 하나(바인딩 순 = 세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
-        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        // 동적 UBO·동적 저장 버퍼마다 칸 번호 하나(바인딩 순 = 동적 UBO 먼저, 각각 세트를 만들 때의 순서 — Vulkan 의 동적 오프셋 순서와 같음).
+        // 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
         if(dynamicIndexCount != n || (n && !dynamicIndices)) {
             YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
             return;
         }
-        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
         RenderPassObject::WantedSet w;
         w.set = s;
         w.offsetCount = n;
         for(uint32_t i = 0; i < n; ++i) {
-            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
             if(dynamicIndices[i] >= b->elementCount) {
                 YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
                 return;
@@ -3678,7 +4010,7 @@ namespace yr {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
             if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
-            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
             YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
@@ -3689,7 +4021,8 @@ namespace yr {
         uint32_t used = 0;
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!item.sets[s]) continue;
-            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            auto so = static_cast<const SetObject*>(item.sets[s]->get());
+            const uint32_t n = static_cast<uint32_t>(so->dynamicUniformBuffers.size() + so->dynamicStorageBuffers.size());
             bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
             used += n;
         }
@@ -3778,7 +4111,7 @@ namespace yr {
         // 첫 범위: 앞선 첨부 쓰기와 셰이더·복사 읽기(읽기는 접근 마스크 없이 실행 순서만). 둘째 범위: 첨부 단계.
         vkCmdPipelineBarrier(sl.cmd,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
-                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
             0, 0, nullptr, 0, nullptr, barrierCount, barriers);
 
@@ -3829,7 +4162,7 @@ namespace yr {
             endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         }
         if(barrierCount) {
-            vkCmdPipelineBarrier(sl.cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            vkCmdPipelineBarrier(sl.cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
         }
         vkEndCommandBuffer(sl.cmd);
@@ -3871,6 +4204,276 @@ namespace yr {
             ++g.submitted;
             g.markAllCompleted(ctx->device);
             // 슬롯 펜스는 신호되지 않은 채라 신호 상태로 새로 만듦
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            vkDestroyFence(ctx->device, sl.fence, nullptr);
+            if(vkCreateFence(ctx->device, &fi, nullptr, &sl.fence) != VK_SUCCESS) sl.fence = VK_NULL_HANDLE;
+            sl.serial = 0;
+        }
+        ctx->rides.clear();
+        g.onSubmitted();
+        collectRetired();
+        d->slot = (d->slot + 1) % SLOTS;
+    }
+
+    // =====================================================================
+    // 컴퓨트 패스·노드 (spec-04j G5b)
+    // =====================================================================
+    //
+    // 컴퓨트 노드는 패스 노드와 같은 그래픽스 큐에 같은 꼴(슬롯 펜스, 기록 중 rides, 예상 번호)로 냅니다. 렌더 패스·첨부가 없어
+    // 배리어는 메모리·실행 배리어뿐입니다(저장 텍스처는 늘 GENERAL 이라 레이아웃 전이가 없음).
+    //   시작 전: 앞선 셰이더 단계(정점·조각·컴퓨트)가 끝난 뒤 컴퓨트를 시작하는 실행 배리어. 앞 노드가 읽던 것을 이 노드가 덮어쓰는
+    //            경우(읽기 뒤 쓰기)는 실행 순서만 있으면 됩니다. 앞선 쓰기는 그 쓰기를 한 쪽(컴퓨트 노드 끝, 업로드)이 이미 넘겼습니다.
+    //   끝난 뒤: 쓰는 자리(readonly 가 아닌 저장 버퍼·저장 텍스처)가 든 세트로 디스패치했으면, 셰이더 쓰기를 뒤의 셰이더 읽기·쓰기에
+    //            보이게 하는 전역 메모리 배리어 하나. 리소스마다가 아니라 전역이라 쓴 리소스 목록이 필요 없습니다.
+    // 한 노드 안의 디스패치 사이는 콜백이 memoryBarrier 로 직접 칩니다(엔진은 짐작하지 않음, yr_gfx_pass.h).
+
+    namespace {
+        /// 컴퓨트 노드의 백엔드 상태: 패스 노드와 같은 명령 풀·슬롯에 기록 상태를 더합니다. ComputePass 의 state 가 이것을 가리킵니다.
+        struct ComputeData : PassData {
+            // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
+            VkCommandBuffer cmd{};
+            uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예상 번호
+            const ComputePipelineObject* pipeline = nullptr;
+            RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
+            RenderPassObject::BoundSet bound[SHADER_SET_COUNT];
+            bool wrote = false;                        // 쓰는 저장 자리가 든 세트로 디스패치함 → 노드 끝에서 넘김
+        };
+    }
+
+    void ComputePass::bindPipeline(const ComputePipeline& pipeline) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
+        auto po = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!po || !isCurrent(po)) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(d->pipeline == po) return;   // 같은 파이프라인은 생략
+        vkCmdBindPipeline(d->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, po->pipeline);
+        const_cast<ComputePipelineObject*>(po)->graphicsUse = d->serial;
+        d->pipeline = po;
+    }
+
+    void ComputePass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("ComputePass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.offsetCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.offsets[i] = dynamicIndices[i] * b->elementStride;
+        }
+        d->wanted[slot] = w;
+    }
+
+    void ComputePass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::push outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::push without a pipeline"); return; }
+        const LayoutCache::PipelineLayoutEntry* l = d->pipeline->layout;
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > l->pushSize || size > l->pushSize - offset) {
+            YR_DEBUG_ALERT("ComputePass::push range", offset, "+", size, "does not fit the pipeline's push size", l->pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        vkCmdPushConstants(d->cmd, l->layout, l->stages, offset, size, data);
+    }
+
+    void ComputePass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
+        const uint32_t* maxCount = ctx->limits.maxComputeWorkGroupCount;
+        if(x == 0 || y == 0 || z == 0 || x > maxCount[0] || y > maxCount[1] || z > maxCount[2]) {
+            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", maxCount[0], maxCount[1], maxCount[2]);
+            return;
+        }
+
+        // ---- 세트: RenderPass::draw 와 같은 규칙(선언한 자리마다 정해 둔 세트, 호환이면 생략) ----
+        const LayoutCache::PipelineLayoutEntry* l = d->pipeline->layout;
+        bool wrote = false;
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->sets[s]->bindingCount == 0) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout"); return; }
+            VkDescriptorSet vs{};
+            const VkResult r = w.set->current(&vs);
+            if(r != VK_SUCCESS) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<int>(r));
+                return;
+            }
+            RenderPassObject::BoundSet& b = d->bound[s];
+            bool compatible = b.layout == l;
+            if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
+                compatible = std::equal(l->sets, l->sets + s + 1, b.layout->sets);
+            }
+            if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
+                || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
+                vkCmdBindDescriptorSets(d->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, l->layout, s, 1, &vs, w.offsetCount, w.offsets);
+                b.set = vs;
+                b.layout = l;
+                b.offsetCount = w.offsetCount;
+                std::memcpy(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount);
+                for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
+                    if(d->bound[k].layout != l) d->bound[k].layout = nullptr;
+                }
+            }
+            w.set->graphicsUse = d->serial;
+            for(const BufferObject* u : w.set->updatable) const_cast<BufferObject*>(u)->copies[u->current].graphicsUse = d->serial;
+            wrote = wrote || w.set->writesStorage;
+        }
+        d->wrote = d->wrote || wrote;
+        vkCmdDispatch(d->cmd, x, y, z);
+    }
+
+    void ComputePass::memoryBarrier() {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
+        VkMemoryBarrier mb{};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(d->cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
+    void ComputeGraph::execute() {
+        if(!ctx || !ctx->device || !ctx->features.compute) return;   // 컴퓨트가 없으면 콜백을 부르지 않음(헤더)
+
+        // 노드 상태(명령 풀·슬롯). 디바이스를 다시 만들었으면 새로. PassGraph::execute 와 같습니다.
+        auto d = data ? static_cast<ComputeData*>(static_cast<NodeData*>(data)) : nullptr;
+        if(!d) {
+            d = new ComputeData;
+            data = static_cast<NodeData*>(d);
+        }
+        if(!d->valid()) {
+            d->destroy();
+            VkCommandPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pi.queueFamilyIndex = ctx->graphicsFamily;
+            if(vkCreateCommandPool(ctx->device, &pi, nullptr, &d->pool) != VK_SUCCESS) {
+                d->pool = VK_NULL_HANDLE;
+                return;
+            }
+            d->deviceGeneration = ctx->generation;
+            VkCommandBuffer cmds[SLOTS]{};
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = d->pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = SLOTS;
+            bool ok = vkAllocateCommandBuffers(ctx->device, &ai, cmds) == VK_SUCCESS;
+            VkFenceCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+            for(uint32_t i = 0; ok && i < SLOTS; ++i) {
+                d->slots[i].cmd = cmds[i];
+                ok = vkCreateFence(ctx->device, &fi, nullptr, &d->slots[i].fence) == VK_SUCCESS;
+            }
+            if(!ok) {
+                LOGWITH("Failed to create per-frame objects of a compute node");
+                d->destroy();
+                return;
+            }
+        }
+
+        // 1. 이 슬롯의 앞선 제출이 끝나기를 기다림(명령 버퍼를 다시 씀)
+        PassData::Slot& sl = d->slots[d->slot];
+        if(!sl.fence) return;   // 앞선 실패에서 펜스를 다시 만들지 못함
+        if(vkWaitForFences(ctx->device, 1, &sl.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
+        ctx->gq.markCompleted(ctx->device, sl.serial);   // 펜스를 리셋하기 전에
+        vkResetFences(ctx->device, 1, &sl.fence);
+
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(sl.cmd, &bi);
+        ctx->recording = true;
+        const uint64_t serial = ctx->gq.submitted + 1;   // 이 노드의 제출 번호(기록 중 다른 그래픽스 큐 제출은 여기 실림)
+
+        // 2. 시작 배리어: 앞선 셰이더 단계 뒤에 컴퓨트(읽기 뒤 쓰기는 실행 순서만)
+        vkCmdPipelineBarrier(sl.cmd,
+            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
+
+        // 3. 기록 콜백
+        d->cmd = sl.cmd;
+        d->serial = serial;
+        d->pipeline = nullptr;
+        for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
+        for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+        d->wrote = false;
+        if(recorder) {
+            ComputePass pass(d);
+            recorder->record(pass);
+        }
+        d->cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
+        d->pipeline = nullptr;
+        for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
+
+        // 4. 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기에(쓰기 뒤 쓰기 포함)
+        if(d->wrote) {
+            VkMemoryBarrier mb{};
+            mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(sl.cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                0, 1, &mb, 0, nullptr, 0, nullptr);
+        }
+        vkEndCommandBuffer(sl.cmd);
+
+        // 5. 제출: PassGraph::execute 와 같음(기록 중에 모인 그래픽스 큐 제출을 앞 배치로, 이 노드를 마지막 배치로, 슬롯 펜스 하나)
+        std::vector<VkSubmitInfo> infos(ctx->rides.size() + 1);
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        for(size_t i = 0; i < ctx->rides.size(); ++i) {
+            VkSubmitInfo& si = infos[i];
+            si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            si.waitSemaphoreCount = ctx->rides[i].wait ? 1 : 0;
+            si.pWaitSemaphores = &ctx->rides[i].wait;
+            si.pWaitDstStageMask = &waitStage;
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &ctx->rides[i].cmd;
+        }
+        infos.back().sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        infos.back().commandBufferCount = 1;
+        infos.back().pCommandBuffers = &sl.cmd;
+        const VkResult r = vkQueueSubmit(ctx->gq.queue, static_cast<uint32_t>(infos.size()), infos.data(), sl.fence);
+        ctx->recording = false;
+        QueueTimeline& g = ctx->gq;
+        if(r == VK_SUCCESS) {
+            g.pending.push_back({ ++g.submitted, sl.fence, false, {}, {}, {} });
+            for(const VulkanContext::RideBatch& rb : ctx->rides) {
+                g.pending.back().cmds.push_back(rb.cmd);
+                if(rb.wait) g.pending.back().semaphores.push_back(rb.wait);
+            }
+            sl.serial = g.submitted;
+        }
+        else {
+            // 아무것도 실행되지 않음: 찍은 예상 번호를 끝난 것으로 만들어 리소스가 묶이지 않게 하고, 실린 것을 거둠.
+            LOGWITH("Compute node submission failed:", static_cast<int>(r));
+            vkDeviceWaitIdle(ctx->device);   // TQ 가 신호하는 세마포어까지 끝나게
+            for(const VulkanContext::RideBatch& rb : ctx->rides) {
+                g.freeCmds.push_back(rb.cmd);
+                if(rb.wait) vkDestroySemaphore(ctx->device, rb.wait, nullptr);
+            }
+            ++g.submitted;
+            g.markAllCompleted(ctx->device);
             VkFenceCreateInfo fi{};
             fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
             fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
@@ -4206,7 +4809,7 @@ namespace yr {
             b.subresourceRange.aspectMask = rp->depthAspects;
             rp->depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             startSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
-                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+                | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
             startDst |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
         }
         vkCmdPipelineBarrier(sl.cmd, startSrc, startDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
@@ -4249,7 +4852,7 @@ namespace yr {
             b.subresourceRange.aspectMask = rp->depthAspects;
             rp->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-            endDst |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            endDst |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         }
         vkCmdPipelineBarrier(sl.cmd, endSrc, endDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
         vkEndCommandBuffer(sl.cmd);
