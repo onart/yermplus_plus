@@ -1,6 +1,7 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
+#include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
 
@@ -34,12 +35,11 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace yr {
     const char* backendName() noexcept { return "d3d12"; }
-    // 병렬 기록이 없는 백엔드라 낼 것이 남지 않습니다.
-    void detail::flushGraphicsFrame() {}
 
     namespace {
         /// COM 객체를 놓고 nullptr 로 둡니다.
@@ -67,16 +67,24 @@ namespace yr {
             ID3D12CommandQueue* queue{};
             ID3D12Fence* fence{};
             uint64_t submitted = 0;    // 마지막으로 매긴 번호(= 마지막으로 Signal 한 펜스 값)
+            uint64_t reserved = 0;     // 마지막으로 예약한 번호(≥ submitted). 그래픽스 큐의 노드는 execute 때 예약하고 묶음으로 낼 때
+                                       // 끝 번호로 신호를 겁니다(spec-04j G5c 와 같음). 예약했지만 내지 않은 번호는 "제출 전"입니다
             uint64_t completed = 0;    // 이 번호까지 끝남(단조 증가)
             std::vector<Pending> pending;   // 제출 순서(= 번호 순서)
             std::vector<ID3D12CommandAllocator*> freeAllocators;
             std::vector<D3D12Object*> nextRelease;   // 아직 제출하지 않은 번호를 기다리는 것(기록 중인 그리기, 열린 묶음)
             std::vector<D3D12Object*> finished;      // 칸이 끝나 나온 것. D3D12Context::releaseFinished 가 다시 판정
 
-            /// 큐에 다음 번호로 신호를 겁니다. 그 번호의 칸을 만들고 돌려줍니다.
+            /// 예약한 번호 serial 로 신호를 겁니다(그 앞 번호도 함께 끝남). 그 번호의 칸을 만듭니다.
+            void signalTo(uint64_t serial) {
+                queue->Signal(fence, serial);   // 실패는 디바이스 소실뿐이고, 그러면 완료 값이 UINT64_MAX 가 되어 기다림이 풀림
+                submitted = serial;
+                pending.push_back({ serial, {}, {} });
+            }
+
+            /// 큐에 다음 번호로 신호를 겁니다. 그 번호의 칸을 만들고 돌려줍니다. 예약해 두고 내지 않은 번호가 없어야 합니다.
             uint64_t signal() {
-                queue->Signal(fence, ++submitted);   // 실패는 디바이스 소실뿐이고, 그러면 완료 값이 UINT64_MAX 가 되어 기다림이 풀림
-                pending.push_back({ submitted, {}, {} });
+                signalTo(++reserved);
                 return submitted;
             }
 
@@ -157,7 +165,7 @@ namespace yr {
             D3D12Object* livePrev = nullptr;   // LiveList
             D3D12Object* liveNext = nullptr;
             uint32_t generation = 0;           // 만든 디바이스 세대
-            uint64_t graphicsUse = 0;          // 그래픽스 큐에서 마지막으로 쓴 번호(기록할 때 노드의 예상 번호를 찍음 — G4d-2)
+            uint64_t graphicsUse = 0;          // 그래픽스 큐에서 마지막으로 쓴 번호(기록할 때 노드의 예약 번호를 찍음 — G4d-2·G5d)
             uint64_t uploadSerial = 0;         // 업로드가 그래픽스 큐에서 쓸 수 있게 된 번호. 올린 게 없으면 0
 
             virtual ~D3D12Object() = default;
@@ -376,14 +384,16 @@ namespace yr {
         constexpr uint32_t CPU_DESCRIPTOR_BLOCK = 256;
 
         /// 루트 서명 하나. Vulkan 의 파이프라인 레이아웃 자리입니다(세트 레이아웃 + push 범위 = 테이블 + 루트 CBV + 루트 상수).
-        /// 루트 매개변수 순서: 세트 0~3 마다 [CBV/SRV 테이블][샘플러 테이블][동적 UBO 마다 루트 CBV], 끝에 push 루트 상수.
-        /// 테이블 안은 정적 UBO 칸(CBV) 다음 텍스처 칸(SRV)이고, 세트를 만들 때 이 순서로 디스크립터를 씁니다.
+        /// 루트 매개변수 순서: 세트 0~3 마다 [CBV/SRV/UAV 테이블][샘플러 테이블][동적 UBO 마다 루트 CBV][동적 저장 버퍼마다 루트 SRV·UAV],
+        /// 끝에 push 루트 상수. 테이블 안은 정적 UBO 칸(CBV), 텍스처 칸(SRV), 정적 저장 버퍼 칸, 저장 텍스처 칸 순이고(저장 칸은 셰이더가
+        /// 읽기만 하면 SRV, 아니면 UAV — 타입마다 하나, yr_shader_format.h), 세트를 만들 때 이 순서로 디스크립터를 씁니다.
         struct RootSignatureEntry {
             /// 세트 하나의 루트 매개변수 번호. 없으면 -1.
             struct SetParams {
-                int32_t table = -1;          // 정적 UBO + 텍스처
+                int32_t table = -1;          // 정적 UBO + 텍스처 + 정적 저장 버퍼 + 저장 텍스처
                 int32_t samplerTable = -1;
                 int32_t firstDynamic = -1;   // 동적 UBO 칸마다 하나씩 이어짐
+                int32_t firstDynamicStorage = -1;   // 동적 저장 버퍼 칸마다 하나씩 이어짐
             };
             ShaderSetLayout sets[SHADER_SET_COUNT]{};   // 열쇠: 단계를 합친 세트 레이아웃(선언하지 않은 세트는 0)
             bool declared[SHADER_SET_COUNT]{};          // 열쇠
@@ -398,15 +408,16 @@ namespace yr {
         struct RootSignatureTable {
             std::vector<std::unique_ptr<RootSignatureEntry>> entries;
 
-            /// 루트 서명 DWORD 수(테이블 1, 루트 CBV 2, 루트 상수는 4 바이트마다 1). 한도는 D3D12 의 64 입니다.
+            /// 루트 서명 DWORD 수(테이블 1, 루트 CBV·SRV·UAV 2, 루트 상수는 4 바이트마다 1). 한도는 D3D12 의 64 입니다.
             static uint32_t cost(const ShaderSetLayout* sets, const bool* declared, uint32_t pushSize) {
                 uint32_t n = 0;
                 for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
                     if(!declared[s]) continue;
                     const ShaderSetLayout& l = sets[s];
-                    if(l.count[uint32_t(ShaderResourceType::STATIC_UBO)] + l.count[uint32_t(ShaderResourceType::SAMPLED_TEXTURE)]) n += 1;
+                    if(l.count[uint32_t(ShaderResourceType::STATIC_UBO)] + l.count[uint32_t(ShaderResourceType::SAMPLED_TEXTURE)]
+                        + l.count[uint32_t(ShaderResourceType::STATIC_STORAGE)] + l.count[uint32_t(ShaderResourceType::STORAGE_TEXTURE)]) n += 1;
                     if(l.count[uint32_t(ShaderResourceType::SAMPLER)]) n += 1;
-                    n += 2u * l.count[uint32_t(ShaderResourceType::DYNAMIC_UBO)];
+                    n += 2u * (l.count[uint32_t(ShaderResourceType::DYNAMIC_UBO)] + l.count[uint32_t(ShaderResourceType::DYNAMIC_STORAGE)]);
                 }
                 return n + (pushSize + 3) / 4;
             }
@@ -425,7 +436,7 @@ namespace yr {
                 std::copy(declared, declared + SHADER_SET_COUNT, e->declared);
                 e->pushSize = pushSize;
 
-                D3D12_DESCRIPTOR_RANGE ranges[SHADER_SET_COUNT][3]{};   // [세트][CBV, SRV, 샘플러]
+                D3D12_DESCRIPTOR_RANGE ranges[SHADER_SET_COUNT][5]{};   // [세트][CBV, 텍스처 SRV, 저장 버퍼, 저장 텍스처, 샘플러]
                 std::vector<D3D12_ROOT_PARAMETER> params;
                 for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
                     if(!declared[s]) continue;
@@ -443,6 +454,15 @@ namespace yr {
                         ranges[s][rangeCount++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, count(ShaderResourceType::SAMPLED_TEXTURE),
                             reg(ShaderResourceType::SAMPLED_TEXTURE), s, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
                     }
+                    if(count(ShaderResourceType::STATIC_STORAGE)) {
+                        ranges[s][rangeCount++] = { (l.readonlyStorage & 1u) ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+                            count(ShaderResourceType::STATIC_STORAGE), reg(ShaderResourceType::STATIC_STORAGE), s, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
+                    }
+                    if(count(ShaderResourceType::STORAGE_TEXTURE)) {
+                        const bool readOnly = l.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY);
+                        ranges[s][rangeCount++] = { readOnly ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+                            count(ShaderResourceType::STORAGE_TEXTURE), reg(ShaderResourceType::STORAGE_TEXTURE), s, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
+                    }
                     if(rangeCount) {
                         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                         p.DescriptorTable = { rangeCount, ranges[s] };
@@ -450,10 +470,10 @@ namespace yr {
                         params.push_back(p);
                     }
                     if(count(ShaderResourceType::SAMPLER)) {
-                        ranges[s][2] = { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, count(ShaderResourceType::SAMPLER),
+                        ranges[s][4] = { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, count(ShaderResourceType::SAMPLER),
                             reg(ShaderResourceType::SAMPLER), s, 0 };
                         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                        p.DescriptorTable = { 1, &ranges[s][2] };
+                        p.DescriptorTable = { 1, &ranges[s][4] };
                         e->params[s].samplerTable = static_cast<int32_t>(params.size());
                         params.push_back(p);
                     }
@@ -461,6 +481,12 @@ namespace yr {
                         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
                         p.Descriptor = { reg(ShaderResourceType::DYNAMIC_UBO) + i, s };
                         if(i == 0) e->params[s].firstDynamic = static_cast<int32_t>(params.size());
+                        params.push_back(p);
+                    }
+                    for(uint32_t i = 0; i < count(ShaderResourceType::DYNAMIC_STORAGE); ++i) {
+                        p.ParameterType = (l.readonlyStorage & 2u) ? D3D12_ROOT_PARAMETER_TYPE_SRV : D3D12_ROOT_PARAMETER_TYPE_UAV;
+                        p.Descriptor = { reg(ShaderResourceType::DYNAMIC_STORAGE) + i, s };
+                        if(i == 0) e->params[s].firstDynamicStorage = static_cast<int32_t>(params.size());
                         params.push_back(p);
                     }
                 }
@@ -511,6 +537,14 @@ namespace yr {
     // 엔진인지는 알 길이 없지만 늘 만들 수 있고, 따로 돌지 않아도 큐 사이 기다림만 남습니다. 최소 요구는 기능 수준 11_0 이고
     // 리소스 바인딩 티어 1 도 받습니다(파이프라인을 만들 때 티어 한도와 대어 봄).
     namespace {
+        struct PassData;   // 노드 상태(아래 패스 노드 절)
+
+        /// 진행 중인 병렬 기록을 기다리고(tick 도 남은 일을 집음), 그 노드들이 쓴 리소스에 예약 번호를 찍습니다(spec-04j §1-7).
+        /// tick 에서 리소스 상태를 바꾸는 호출(update, 마지막 해제)과 제출 앞에서 부릅니다. 정의는 패스 노드 절.
+        void waitRecording();
+        /// 쌓인 노드를 도는 순서대로 냅니다(waitRecording 먼저). 정의는 패스 노드 절.
+        void submitPending();
+
         struct D3D12Context {
             IDXGIFactory4* factory{};
             ID3D12Device* device{};          // switchAdapter 가 후보를 다 쓰면 nullptr
@@ -539,8 +573,24 @@ namespace yr {
             RootSignatureTable rootSignatures;      // 디바이스 수명
             D3D12_RESOURCE_BINDING_TIER bindingTier = D3D12_RESOURCE_BINDING_TIER_1;
             bool alphaBlendFactor = false;          // OPTIONS13 의 AlphaBlendFactorSupported(D3D12_BLEND_ALPHA_FACTOR)
-            /// 노드가 기록하는 동안(G4d-2)은 업로드 뒤 그래픽스 큐에 따로 신호를 걸지 않고 그 노드의 제출 번호를 씁니다(Vulkan rides 와 같은 자리).
+            /// 직렬 노드가 tick 에서 기록하는 동안(G4d-2)은 업로드 뒤 그래픽스 큐에 따로 신호를 걸지 않고 그 노드의 예약 번호(recordingSerial)를
+            /// 씁니다(Vulkan rides 와 같은 자리 — COPY 큐 기다림은 큐에 바로 걸리므로 실을 것이 없음). 병렬 노드의 기록 콜백에서는 생성·업로드가
+            /// 금지라 여기 닿지 않습니다.
             bool recording = false;
+            uint64_t recordingSerial = 0;
+            /// 기록을 마쳤지만(또는 작업 스레드가 기록 중이지만) 아직 내지 않은 노드. 도는 순서(= 예약 번호 순)대로 쌓이고, submitPending 이
+            /// 앞의 기록을 기다린 뒤 노드마다 ExecuteCommandLists 하고 끝 번호로 신호를 하나 겁니다(사용자 2026-10-25 — 노드 경계마다 쇠퇴가
+            /// 일어나 저장 리소스가 노드 사이 COMMON 이라는 전제가 섬).
+            struct PendingNode {
+                ID3D12CommandList* list;
+                uint64_t serial;
+                const HRESULT* closed;   // 기록 몸통이 남긴 Close 결과. 실패면 실행하지 않고 번호만 끝냄
+            };
+            std::vector<PendingNode> pendingNodes;
+            std::unique_ptr<RecordPool> pool;      // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
+            std::vector<PassData*> activeJobs;     // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
+            std::mutex variantMutex;               // 세트 변형 생성·해제(cbvSrvGpu)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
+            std::mutex samplerMutex;               // 샘플러 링 떼기(같음). 거두기·기다리기는 tick 만(큐 상태를 바꿈 — 사용자 2026-10-25)
 
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 그래픽스 큐의 제출 칸에 매답니다.
             /// 업로드 번호도 그래픽스 큐 번호라(COPY 큐 뒤 그래픽스 큐가 기다림) 그래픽스 큐 하나만 봅니다.
@@ -561,6 +611,9 @@ namespace yr {
             /// GPU 를 쉬게 한 뒤 리소스 쪽을 전부 놓습니다(큐·펜스·디바이스는 남김). 핸들이 아직 살아 있는 것(종료 순서상
             /// Updator::finalize 가 뒤라 Updatee 가 쥔 것 등)은 GPU 쪽만 놓고, 핸들은 빈 껍데기가 됩니다(세대가 달라 isCurrent 가 거짓).
             void releaseResources() {
+                // 작업 스레드의 기록은 끝내되 내지 않습니다(남은 예약 번호는 아래 신호가 함께 끝냄).
+                waitRecording();
+                pendingNodes.clear();
                 if(gq.queue && gq.fence) gq.waitFor(gq.signal());
                 if(upload.allocator || upload.depth) {
                     LOGWITH("Upload batch still open at device destruction; its transfers are dropped");
@@ -622,10 +675,12 @@ namespace yr {
         bool D3D12Object::isCurrent() const { return ctx && ctx->device && generation == ctx->generation; }
 
         void D3D12Object::dispose() {
+            YR_GFX_TICK_ONLY();
             if(!isCurrent()) {   // 디바이스와 함께 GPU 쪽은 이미 사라짐
                 delete this;
                 return;
             }
+            waitRecording();   // 병렬 기록이 이것을 쓰는 중일 수 있고, 그 기록이 쓴 번호를 찍은 뒤에 판정해야 함
             ctx->live.unlink(this);
             ctx->releaseWhenDone(this);   // 거두기는 다음 제출·생성 때. 놓을 때마다 훑지 않습니다
         }
@@ -660,11 +715,12 @@ namespace yr {
             ctx->gq.waitFor(serial);
         }
 
-        /// 그래픽스 큐가 쉴 때까지 기다립니다. 모든 실행 제출 뒤에는 신호가 따르므로 마지막 번호만 기다리면 됩니다 — 새 신호를 걸지
-        /// 않아서 노드가 기록하는 중(제출 번호를 미리 찍어 둠)에 불러도 번호가 어긋나지 않습니다. COPY 큐의 제출은 늘 그래픽스 큐가
-        /// 뒤따라 기다리지만, 기록 중이면 그 기다림 뒤의 신호가 아직 없으므로 COPY 큐는 따로 기다립니다.
+        /// 그래픽스 큐가 쉴 때까지 기다립니다. 쌓인 노드를 먼저 내고, 모든 실행 제출 뒤에는 신호가 따르므로 마지막 번호만 기다리면
+        /// 됩니다 — 새 신호를 걸지 않아서 직렬 노드가 기록하는 중(예약 번호를 찍어 둠)에 불러도 번호가 어긋나지 않습니다. COPY 큐의 제출은
+        /// 늘 그래픽스 큐가 뒤따라 기다리지만, 기록 중이면 그 기다림 뒤의 신호가 아직 없으므로 COPY 큐는 따로 기다립니다.
         void waitIdle() {
             if(!ctx || !ctx->device || !ctx->gq.queue || !ctx->gq.fence) return;
+            submitPending();
             waitFence(ctx->gq.submitted);
             if(ctx->cq.fence) ctx->cq.waitFor(ctx->cq.submitted);
         }
@@ -807,7 +863,7 @@ namespace yr {
         }
     }
 
-    bool Graphics::init(const GraphicsConfig&) {
+    bool Graphics::init(const GraphicsConfig& config) {
         if(ctx) return true;
         // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
         // 실패하면 ctx 만 비우고 돌아가고(owner 가 정리), 다 성공하면 owner 가 소유를 놓습니다.
@@ -847,6 +903,8 @@ namespace yr {
             ctx = nullptr;
             return false;
         }
+        // 병렬 기록: 명령 목록·할당자가 노드마다라(한 노드는 한 번에 한 스레드만 기록) 스레드별로 나눌 필요가 없습니다(Vulkan 과 같음).
+        if(config.recordThreads) ctx->pool = std::make_unique<RecordPool>(config.recordThreads);
         owner.release();
         return true;
     }
@@ -1070,7 +1128,8 @@ namespace yr {
     //   - 버퍼와 텍스처는 COMMON 으로 만들고, COPY 큐의 복사가 COPY_DEST 로 암묵 승격합니다.
     //   - COPY 큐에서 쓴 리소스는 ExecuteCommandLists 가 끝나면 COMMON 으로 쇠퇴합니다.
     //   - 그래픽스 큐가 읽을 때 COMMON 에서 읽기 상태(정점·상수 버퍼, 셰이더 리소스)로 다시 암묵 승격합니다. 버퍼는 어느 상태로든,
-    //     텍스처(동시 접근 아님)는 읽기 상태로만 승격되는데 여기서는 읽기뿐입니다.
+    //     텍스처(동시 접근 아님)는 읽기 상태로만 승격되는데 여기서는 읽기뿐입니다. 저장 리소스의 쓰기(UAV)는 컴퓨트 노드가 명시로
+    //     전이하고 노드 끝에 COMMON 으로 되돌립니다(G5d, 컴퓨트 노드 절).
     //
     // 갱신 가능한 버퍼는 UPLOAD 힙(CPU 가 쓰는 메모리, GENERIC_READ 고정)의 링 사본입니다. 사본마다 그래픽스 큐 번호(graphicsUse)를 들고,
     // 갱신할 때 그 번호가 끝난 사본에 씁니다. G4d-2 의 기록은 사본과 객체 둘 다의 graphicsUse 를 찍어야 합니다.
@@ -1102,7 +1161,9 @@ namespace yr {
             return DXGI_FORMAT_UNKNOWN;
         }
 
+        /// 생성 함수 머리. 병렬 기록 콜백에서 부르면(금지) 디버그에서 알리고 실패합니다.
         bool deviceReady() {
+            YR_GFX_TICK_ONLY(false);
             if(ctx && ctx->device) return true;
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return false;
@@ -1119,9 +1180,11 @@ namespace yr {
             uint32_t indexCount = 0;
         };
 
-        /// Mesh·UniformBuffer 공용. 고정이면 copies[0] 하나(DEFAULT 힙, 업로드로 채움),
+        /// Mesh·UniformBuffer·StorageBuffer 공용. 고정이면 copies[0] 하나(DEFAULT 힙, 업로드로 채움),
         /// 갱신 가능이면 링 사본(UPLOAD 힙)이고 current 가 지금 사본입니다.
         /// 유니폼 버퍼의 칸은 CBV 규칙(주소·크기 모두 256 바이트 정렬)에 맞춰 256 의 배수 간격입니다(정적·동적 모두).
+        /// 저장 버퍼는 원시(raw) 뷰라 동적이면 칸 간격이 16 바이트 정렬이고(정적은 크기 그대로), 쓰는 버퍼(writable)는 고정이고
+        /// UAV 를 허용해 만듭니다. 상태는 노드 사이 늘 COMMON 입니다(컴퓨트 노드 절).
         struct BufferObject : D3D12Object {
             bool fixed = true;
             uint64_t size = 0;              // 사본 하나의 바이트 수
@@ -1135,7 +1198,8 @@ namespace yr {
             // 유니폼 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
-            std::vector<uint8_t> shadow;    // 갱신 가능 UBO 의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+            bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음(UAV)
+            std::vector<uint8_t> shadow;    // 갱신 가능 UBO·저장 버퍼의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
 
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
@@ -1152,7 +1216,8 @@ namespace yr {
         };
 
         /// hostWrite 면 UPLOAD 힙(GENERIC_READ, 계속 매핑), 아니면 DEFAULT 힙(COMMON — 업로드가 암묵 승격으로 씀).
-        HRESULT createD3D12Buffer(uint64_t size, bool hostWrite, D3D12MA::Allocation** alloc, uint8_t** mapped) {
+        /// unordered 면 UAV 를 허용합니다(쓰는 저장 버퍼, DEFAULT 힙만).
+        HRESULT createD3D12Buffer(uint64_t size, bool hostWrite, D3D12MA::Allocation** alloc, uint8_t** mapped, bool unordered = false) {
             D3D12_RESOURCE_DESC rd{};
             rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
             rd.Width = size;
@@ -1162,6 +1227,7 @@ namespace yr {
             rd.Format = DXGI_FORMAT_UNKNOWN;
             rd.SampleDesc.Count = 1;
             rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            rd.Flags = unordered ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
             D3D12MA::ALLOCATION_DESC ad{};
             ad.HeapType = hostWrite ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_DEFAULT;
             D3D12MA::Allocation* a{};
@@ -1182,8 +1248,8 @@ namespace yr {
             return S_OK;
         }
 
-        HRESULT createBufferCopy(uint64_t size, bool hostWrite, BufferCopy* c) {
-            const HRESULT hr = createD3D12Buffer(size, hostWrite, &c->alloc, &c->mapped);
+        HRESULT createBufferCopy(uint64_t size, bool hostWrite, BufferCopy* c, bool unordered = false) {
+            const HRESULT hr = createD3D12Buffer(size, hostWrite, &c->alloc, &c->mapped, unordered);
             if(SUCCEEDED(hr)) c->resource = c->alloc->GetResource();
             return hr;
         }
@@ -1255,11 +1321,14 @@ namespace yr {
         }
 
         /// 열린 업로드 명령 목록을 닫아 COPY 큐에 제출하고, 그래픽스 큐가 그 펜스 값을 기다리게 한 뒤 모은 것에 그래픽스 큐 번호를 찍습니다.
-        /// 열린 것이 없으면 S_OK. 노드가 기록 중이면(G4d-2) 그래픽스 큐에 신호를 따로 걸지 않고 그 노드의 예상 번호를 찍습니다.
+        /// 열린 것이 없으면 S_OK. 직렬 노드가 기록 중이면(G4d-2) 그래픽스 큐에 신호를 따로 걸지 않고 그 노드의 예약 번호를 찍습니다.
         /// 닫기에 실패하면 기록한 전송은 실행되지 않으므로 번호 0(기다릴 것 없음)을 찍습니다.
         HRESULT submitUploads() {
             UploadRecorder& u = ctx->upload;
             if(!u.allocator) return S_OK;
+            // 노드 밖이면 먼저 돈 노드 중 아직 내지 않은 것을 먼저 내 번호 순서를 지킵니다(그래프 실행 밖이면 쌓인 것이 없음).
+            // 기록 중이면 그래픽스 큐의 COPY 기다림이 쌓인 노드보다 앞에 걸리지만, 그 노드들도 함께 기다릴 뿐입니다.
+            if(!ctx->recording) submitPending();
             QueueTimeline& c = ctx->cq;
             QueueTimeline& g = ctx->gq;
             const HRESULT hr = u.list->Close();
@@ -1270,7 +1339,7 @@ namespace yr {
                 const uint64_t copySerial = c.signal();
                 c.pending.back().allocators.push_back(u.allocator);
                 g.queue->Wait(c.fence, copySerial);   // 이 뒤의 그래픽스 큐 제출은 복사가 끝난 뒤에 실행됨
-                serial = ctx->recording ? g.submitted + 1 : signal();
+                serial = ctx->recording ? ctx->recordingSerial : signal();
             }
             else {
                 c.freeAllocators.push_back(u.allocator);   // 실행하지 않았으니 바로 다시 씀
@@ -1362,11 +1431,13 @@ namespace yr {
     }
 
     void Graphics::beginUploadBatch() {
+        YR_GFX_TICK_ONLY();
         if(!ctx || !ctx->device) return;
         ++ctx->upload.depth;
     }
 
     void Graphics::endUploadBatch() {
+        YR_GFX_TICK_ONLY();
         if(!ctx || !ctx->device || ctx->upload.depth == 0) return;
         if(--ctx->upload.depth) return;
         const HRESULT hr = submitUploads();
@@ -1426,6 +1497,8 @@ namespace yr {
     void Mesh::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
 
     bool Mesh::update(const void* vertices, uint32_t vertexCount, const void* indices, uint32_t indexCount) {
+        YR_GFX_TICK_ONLY(false);
+        waitRecording();   // 진행 중인 병렬 기록은 이 갱신 전의 값을 봄(사본 고르기도 그 기록이 쓴 번호를 본 뒤)
         BufferObject* b = liveBuffer(get());
         if(!b || b->fixed || vertexCount > b->vertexCapacity || indexCount > b->indexCapacity
             || (vertexCount && !vertices) || (indexCount && !indices)) return false;
@@ -1442,6 +1515,7 @@ namespace yr {
     }
 
     bool Mesh::isUploaded() const {
+        YR_GFX_TICK_ONLY(false);
         const BufferObject* b = liveBuffer(get());
         return b && bufferUploaded(b);
     }
@@ -1505,6 +1579,8 @@ namespace yr {
     void UniformBuffer::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
 
     bool UniformBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        YR_GFX_TICK_ONLY(false);
+        waitRecording();   // Mesh::update 와 같음
         BufferObject* b = liveBuffer(get());
         if(!b || b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
         if(size == 0) size = b->elementSize - offset;
@@ -1522,6 +1598,100 @@ namespace yr {
     }
 
     bool UniformBuffer::isUploaded() const {
+        YR_GFX_TICK_ONLY(false);
+        const BufferObject* b = liveBuffer(get());
+        return b && bufferUploaded(b);
+    }
+
+    // ---- 저장 버퍼 (spec-04j G5d) -----------------------------------------------------------------
+    // UniformBuffer 와 같은 꼴입니다. 셰이더에서는 원시 버퍼(ByteAddressBuffer·RWByteAddressBuffer)라 뷰가 R32_TYPELESS + RAW 이고,
+    // 정적 자리는 테이블의 SRV·UAV, 동적 자리는 루트 SRV·UAV(버퍼 주소 + 칸 × 간격)입니다.
+
+    StorageBuffer Graphics::createStorageBuffer(const StorageBufferCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        if(o.size == 0 || o.size % 4 || o.count == 0 || (!o.dynamic && o.count != 1)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.writable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
+            return {};
+        }
+        // 원시 뷰 하나가 볼 수 있는 4 바이트 원소 수(2^27)
+        if(uint64_t(o.size) / 4 > (uint64_t(1) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->writable = o.writable;
+        b->elementSize = o.size;
+        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT) : o.size);
+        b->elementCount = o.count;
+        b->size = uint64_t(b->elementStride) * o.count;
+
+        // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트. 없으면 0(고정이면 0 을 올림).
+        std::vector<uint8_t> zeros;
+        if(!o.initialData && o.fixed) zeros.assign(size_t(o.size) * o.count, 0);
+        const uint8_t* init = o.initialData ? static_cast<const uint8_t*>(o.initialData) : zeros.empty() ? nullptr : zeros.data();
+        std::vector<UploadRegion> regions;
+        if(init) {
+            regions.reserve(o.count);
+            for(uint32_t i = 0; i < o.count; ++i) {
+                regions.push_back({ init + size_t(o.size) * i, uint64_t(b->elementStride) * i, o.size });
+            }
+        }
+
+        BufferCopy& c = b->copies[0];
+        HRESULT hr = createBufferCopy(b->size, !o.fixed, &c, o.writable);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        b->copyCount = 1;
+
+        if(o.fixed) {
+            hr = recordUpload(b.get(), c.resource, regions.data(), regions.size());
+            if(SUCCEEDED(hr)) hr = finishCreationUpload();
+            if(FAILED(hr)) {
+                detail::setGfxResult(toResult(hr), hr);
+                return {};
+            }
+        }
+        else {
+            b->shadow.assign(static_cast<size_t>(b->size), 0);
+            for(const UploadRegion& g : regions) std::memcpy(b->shadow.data() + g.offset, g.data, static_cast<size_t>(g.size));
+            writeCopy(c, 0, b->shadow.data(), b->size);
+        }
+        return StorageBuffer(adopt(std::move(b)));
+    }
+
+    void StorageBuffer::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        YR_GFX_TICK_ONLY(false);
+        waitRecording();   // Mesh::update 와 같음
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * index + offset;
+        std::memcpy(b->shadow.data() + at, data, size);
+        BufferCopy& c = b->copies[ci];
+        if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
+        else writeCopy(c, at, data, size);
+        b->current = ci;
+        return true;
+    }
+
+    bool StorageBuffer::isUploaded() const {
+        YR_GFX_TICK_ONLY(false);
         const BufferObject* b = liveBuffer(get());
         return b && bufferUploaded(b);
     }
@@ -1545,17 +1715,22 @@ namespace yr {
         };
 
         /// 텍스처. 데이터로 만든 것은 늘 COMMON 이고 읽을 때 암묵 승격됩니다(위 머리 주석). 렌더 타깃(G4d-2)은 sampledAfter 일 때만 SRV 가 있습니다.
+        /// 저장 텍스처(G5d)는 UAV 원본이 더 있고, 노드 사이 늘 COMMON 입니다(컴퓨트 노드가 쓰는 동안만 UAV — 컴퓨트 노드 절).
         struct TextureObject : D3D12Object {
             D3D12MA::Allocation* alloc{};
             ID3D12Resource* resource{};              // alloc 의 것
             DescriptorAllocator::Range srv;          // srvCpu 의 칸 하나. 없으면 빈 묶음
+            DescriptorAllocator::Range uav;          // 저장 텍스처: srvCpu 의 칸 하나(쓰는 자리). 없으면 빈 묶음
             DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+            TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
+            bool storage = false;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(srv.block) ctx->srvCpu.free(&srv);
+                if(uav.block) ctx->srvCpu.free(&uav);
                 release(alloc);
                 resource = nullptr;
             }
@@ -1632,6 +1807,7 @@ namespace yr {
     }
 
     void Sampler::disposeValue() {
+        YR_GFX_TICK_ONLY();
         auto s = static_cast<D3D12Object*>(get());
         if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
@@ -1653,13 +1829,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.storage) {   // 저장 텍스처는 G5d 에서
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
-            return {};
-        }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
-        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || !o.data
+        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1681,9 +1853,19 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
+        if(o.storage && (cube || o.mipLevels != 1)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
+            return {};
+        }
+        if(o.storage && !supportsFormat(o.format, FormatUsage::STORAGE)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+            return {};
+        }
 
         auto t = std::make_unique<TextureObject>();
         t->format = format;
+        t->engineFormat = o.format;
+        t->storage = o.storage;
         t->width = o.width;
         t->height = o.height;
         t->mipLevels = o.mipLevels;
@@ -1701,6 +1883,7 @@ namespace yr {
         rd.Format = format;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rd.Flags = o.storage ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
         D3D12MA::ALLOCATION_DESC ad{};
         ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
         HRESULT hr = ctx->memory->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, &t->alloc, IID_NULL, nullptr);
@@ -1708,6 +1891,7 @@ namespace yr {
             t->resource = t->alloc->GetResource();
             hr = ctx->srvCpu.allocate(ctx->device, 1, &t->srv);
         }
+        if(SUCCEEDED(hr) && o.storage) hr = ctx->srvCpu.allocate(ctx->device, 1, &t->uav);
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
             return {};
@@ -1724,6 +1908,12 @@ namespace yr {
             vd.Texture2D.MipLevels = o.mipLevels;
         }
         ctx->device->CreateShaderResourceView(t->resource, &vd, ctx->srvCpu.cpu(t->srv, 0));
+        if(o.storage) {
+            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+            ud.Format = format;
+            ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            ctx->device->CreateUnorderedAccessView(t->resource, nullptr, &ud, ctx->srvCpu.cpu(t->uav, 0));
+        }
 
         // 스테이징 배치: 서브리소스(= 밉 + 면 × 밉 수, 원본의 면마다 밉 0, 1, … 순서와 같음)마다 행 피치를 256 바이트로 맞춘 자리를
         // 디바이스가 알려 줍니다(GetCopyableFootprints — 서브리소스 시작은 512 바이트 정렬). 원본은 행 사이 패딩이 없으므로 행마다 옮깁니다.
@@ -1740,14 +1930,20 @@ namespace yr {
             detail::setGfxResult(toResult(hr), hr);
             return {};
         }
+        // 데이터 없는 저장 텍스처는 0 으로 시작합니다(밉 1 이라 서브리소스 하나).
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
         ID3D12Resource* stagingResource = staging->alloc->GetResource();
         for(uint32_t i = 0; i < subresources; ++i) {
             const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& fp = footprints[i];
             const size_t rowBytes = size_t(fp.Footprint.Width) * texel;
             for(UINT y = 0; y < rows[i]; ++y) {
-                std::memcpy(mapped + fp.Offset + size_t(y) * fp.Footprint.RowPitch, src, rowBytes);
-                src += rowBytes;
+                if(src) {
+                    std::memcpy(mapped + fp.Offset + size_t(y) * fp.Footprint.RowPitch, src, rowBytes);
+                    src += rowBytes;
+                }
+                else {
+                    std::memset(mapped + fp.Offset + size_t(y) * fp.Footprint.RowPitch, 0, rowBytes);
+                }
             }
             D3D12_TEXTURE_COPY_LOCATION dst{};
             dst.pResource = t->resource;
@@ -1784,6 +1980,7 @@ namespace yr {
     }
 
     bool Texture::isUploaded() const {
+        YR_GFX_TICK_ONLY(false);
         auto t = static_cast<const TextureObject*>(get());
         if(!t || !t->isCurrent()) {
             YR_DEBUG_ALERT("texture handle is empty or belongs to a destroyed device");
@@ -1806,9 +2003,17 @@ namespace yr {
                 break;
             case FormatUsage::COLOR_TARGET: need = D3D12_FORMAT_SUPPORT1_RENDER_TARGET; break;
             case FormatUsage::DEPTH_TARGET: need = D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL; break;
+            // 쓰기만은 형식 있는 UAV 저장, 읽고 쓰기는 형식 있는 UAV 읽기까지(RGBA8 등은 장치의 추가 포맷 지원에 달림).
+            // 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
             case FormatUsage::STORAGE:
-            case FormatUsage::STORAGE_READ_WRITE:
-                return false;   // 저장 텍스처는 G5d 에서
+            case FormatUsage::STORAGE_READ_WRITE: {
+                if(FAILED(ctx->device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof(fs)))) return false;
+                const D3D12_FORMAT_SUPPORT1 need1 = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE
+                    | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
+                const D3D12_FORMAT_SUPPORT2 need2 = usage == FormatUsage::STORAGE_READ_WRITE
+                    ? D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE | D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD : D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+                return (fs.Support1 & need1) == need1 && (fs.Support2 & need2) == need2;
+            }
         }
         if(need == D3D12_FORMAT_SUPPORT1_NONE) {
             YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -1853,7 +2058,8 @@ namespace yr {
                         sets[s] = l;
                         declared[s] = true;
                     }
-                    else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage) {
+                    else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage
+                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess) {
                         return GfxResult::MISMATCH;
                     }
                 }
@@ -1862,21 +2068,33 @@ namespace yr {
             }
 
             /// 합친 결과의 루트 서명. 한도를 넘으면 UNSUPPORTED, D3D12 실패면 *hr 에 그 값.
-            /// 단계당 한도(바인딩 티어): CBV 는 티어 1·2 가 14, SRV 는 티어 1 이 128, 샘플러는 티어 1 이 16 이고 그 위는 힙 크기까지입니다.
-            /// 동적 UBO 의 루트 CBV 도 CBV 수에 듭니다. 루트 서명은 64 DWORD 까지입니다.
+            /// 단계당 한도(바인딩 티어): CBV 는 티어 1·2 가 14, SRV 는 티어 1 이 128, 샘플러는 티어 1 이 16, UAV 는 티어 1 이 8(기능 수준
+            /// 11_0 기준으로 좁게)·티어 2 가 64 이고 그 위는 힙 크기까지입니다. 동적 UBO·저장 버퍼의 루트 서술자도 CBV·SRV·UAV 수에 듭니다.
+            /// 루트 서명은 64 DWORD 까지입니다.
             GfxResult acquire(const RootSignatureEntry** out, HRESULT* hr) const {
                 *hr = S_OK;
                 uint32_t total[SHADER_RESOURCE_TYPE_COUNT]{};
+                uint32_t srv = 0, uav = 0;
                 for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
                     if(!declared[s]) continue;
-                    for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) total[t] += sets[s].count[t];
+                    const ShaderSetLayout& l = sets[s];
+                    for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) total[t] += l.count[t];
+                    srv += l.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)];
+                    const uint32_t staticStorage = l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)];
+                    const uint32_t dynamicStorage = l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)];
+                    const uint32_t storageTextures = l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)];
+                    ((l.readonlyStorage & 1u) ? srv : uav) += staticStorage;
+                    ((l.readonlyStorage & 2u) ? srv : uav) += dynamicStorage;
+                    (l.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY) ? srv : uav) += storageTextures;
                 }
                 auto n = [&](ShaderResourceType t) { return total[static_cast<uint32_t>(t)]; };
                 const uint32_t cbv = n(ShaderResourceType::STATIC_UBO) + n(ShaderResourceType::DYNAMIC_UBO);
                 const D3D12_RESOURCE_BINDING_TIER tier = ctx->bindingTier;
                 if((tier <= D3D12_RESOURCE_BINDING_TIER_2 && cbv > D3D12_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)
-                    || (tier == D3D12_RESOURCE_BINDING_TIER_1 && n(ShaderResourceType::SAMPLED_TEXTURE) > D3D12_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)
+                    || (tier == D3D12_RESOURCE_BINDING_TIER_1 && srv > D3D12_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)
                     || (tier == D3D12_RESOURCE_BINDING_TIER_1 && n(ShaderResourceType::SAMPLER) > D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT)
+                    || (tier == D3D12_RESOURCE_BINDING_TIER_1 && uav > D3D12_PS_CS_UAV_REGISTER_COUNT)
+                    || (tier == D3D12_RESOURCE_BINDING_TIER_2 && uav > D3D12_UAV_SLOT_COUNT)
                     || pushSize > SHADER_PUSH_CONSTANT_MAX
                     || RootSignatureTable::cost(sets, declared, pushSize) > D3D12_MAX_ROOT_COST) {
                     return GfxResult::UNSUPPORTED;
@@ -1914,7 +2132,9 @@ namespace yr {
             m->sets[s] = *blob.setLayout(s);
             const ShaderSetLayout& l = m->sets[s];
             for(ShaderResourceType type : { ShaderResourceType::STATIC_UBO, ShaderResourceType::DYNAMIC_UBO,
-                                            ShaderResourceType::SAMPLED_TEXTURE, ShaderResourceType::SAMPLER }) {
+                                            ShaderResourceType::SAMPLED_TEXTURE, ShaderResourceType::SAMPLER,
+                                            ShaderResourceType::STATIC_STORAGE, ShaderResourceType::DYNAMIC_STORAGE,
+                                            ShaderResourceType::STORAGE_TEXTURE }) {
                 const uint32_t t = static_cast<uint32_t>(type);
                 if(l.count[t] && (l.d3d12Register[t] == SHADER_NO_REGISTER || uint32_t(l.d3d12Register[t]) + l.count[t] > SHADER_NO_REGISTER)) {
                     detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(ShaderBlob::Result::CORRUPT));
@@ -2213,6 +2433,21 @@ namespace yr {
             return {};
         }
 
+        // ---- 저장 리소스: 그래픽스 단계는 읽기만(정점·조각 셰이더의 쓰기는 범위 밖 — 노드 사이 넘김이 컴퓨트 노드에만 있음) ----
+        for(const ShaderModuleObject* m : { vsm, fsm }) {
+            if(!m) continue;
+            for(const ShaderSetLayout& l : m->sets) {
+                const bool writes = (l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] && !(l.readonlyStorage & 2u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)]
+                        && l.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
+                if(writes) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::GRAPHICS_STORAGE_WRITE);
+                    return {};
+                }
+            }
+        }
+
         // ---- 루트 서명(단계 병합·한도) ----
         StageLayoutMerger merger;
         if(merger.add(*vsm) != GfxResult::OK || (fsm && merger.add(*fsm) != GfxResult::OK)) {
@@ -2290,6 +2525,58 @@ namespace yr {
     void Pipeline::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
 
     // =====================================================================
+    // 컴퓨트 파이프라인 (spec-04j G5d)
+    // =====================================================================
+    //
+    // 루트 서명은 그래픽스와 같은 표에서 얻습니다(가시성 ALL 이라 같은 세트 배치면 그래픽스 파이프라인과 같은 루트 서명).
+
+    namespace {
+        struct ComputePipelineObject : D3D12Object {
+            ID3D12PipelineState* pso{};
+            const RootSignatureEntry* root = nullptr;
+
+            ~ComputePipelineObject() override { releaseGpu(); }
+            void releaseGpu() override { release(pso); }
+        };
+    }
+
+    ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions& o) {
+        if(!deviceReady()) return {};
+        const auto cs = o.computeShader ? static_cast<const ShaderModuleObject*>(o.computeShader->get()) : nullptr;
+        if(!cs || !cs->isCurrent() || cs->stage != ShaderStage::COMPUTE) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        StageLayoutMerger merger;
+        merger.add(*cs);   // 단계 하나라 어긋날 일이 없음
+        const RootSignatureEntry* root = nullptr;
+        HRESULT hr = S_OK;
+        const GfxResult lr = merger.acquire(&root, &hr);
+        if(lr == GfxResult::UNSUPPORTED) {   // acquire 의 UNSUPPORTED 는 한도 초과뿐
+            detail::setGfxResult(lr, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        if(lr != GfxResult::OK) {
+            detail::setGfxResult(lr, hr);
+            return {};
+        }
+
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+        pd.pRootSignature = root->rootSignature;
+        pd.CS = { cs->bytecode.data(), cs->bytecode.size() };
+        auto p = std::make_unique<ComputePipelineObject>();
+        hr = ctx->device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&p->pso));
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        p->root = root;
+        return ComputePipeline(adopt(std::move(p)));
+    }
+
+    void ComputePipeline::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    // =====================================================================
     // 셰이더 리소스 세트 (spec-04g G4d-1, G2g 를 따라감)
     // =====================================================================
     //
@@ -2301,40 +2588,57 @@ namespace yr {
         /// 불변 세트. 묶은 리소스의 참조를 쥐고, 세트가 놓일 때(그 세트를 쓴 제출이 끝난 뒤) 함께 놓습니다. 그래서 세트로 쓴
         /// 리소스는 세트의 graphicsUse 만 찍으면 수명이 맞습니다.
         ///
-        /// 갱신 가능한 정적 UBO 는 링 사본마다 주소가 달라, 사본 조합마다 CBV/SRV 칸 묶음 변형을 그때그때 만들어 둡니다(Vulkan 과 같은 규칙,
-        /// 조합 수는 3^(갱신 가능 버퍼 수) 이하이고 변형은 세트와 함께 놓임). G4d-2 는 묶은 변형이 가리키는 사본의 graphicsUse 도 찍어야 합니다.
+        /// 갱신 가능한 정적 UBO·저장 버퍼는 링 사본마다 주소가 달라, 사본 조합마다 테이블 칸 묶음 변형을 그때그때 만들어 둡니다(Vulkan 과 같은
+        /// 규칙, 조합 수는 3^(갱신 가능 버퍼 수) 이하이고 변형은 세트와 함께 놓임). G4d-2 는 묶은 변형이 가리키는 사본의 graphicsUse 도 찍어야 합니다.
+        ///
+        /// 저장 리소스(G5d): 쓰는 저장 버퍼(writable)와 저장 텍스처는 노드 사이 늘 COMMON 이고, 컴퓨트 노드가 디스패치 직전에 이 세트가
+        /// 원하는 상태(storageUses)로 명시 전이합니다(컴퓨트 노드 절). 다른 자리(읽기만 하는 저장 버퍼, 그래픽스 패스)는 암묵 승격으로 읽습니다.
         struct SetObject : D3D12Object {
             struct Variant {
-                uint64_t key;                       // 갱신 가능 정적 UBO 마다 지금 사본 번호 2비트
-                DescriptorAllocator::Range range;   // cbvSrvGpu 의 칸: 정적 UBO 칸 다음 텍스처 칸
+                uint64_t key;                       // 갱신 가능 정적 버퍼마다 지금 사본 번호 2비트
+                DescriptorAllocator::Range range;   // cbvSrvGpu 의 칸: 정적 UBO, 텍스처, 정적 저장 버퍼, 저장 텍스처 칸 순
+            };
+            /// 컴퓨트 디스패치가 맞춰 둘 상태 하나(UAV 또는 NON_PIXEL_SHADER_RESOURCE).
+            struct StorageUse {
+                ID3D12Resource* resource;
+                D3D12_RESOURCE_STATES state;
             };
             ShaderSetLayout layout{};                           // 타입별 개수(파이프라인과 대조)
             std::vector<UniformBuffer> uniformBuffers;          // STATIC_UBO 자리
             std::vector<UniformBuffer> dynamicUniformBuffers;   // DYNAMIC_UBO 자리
             std::vector<Texture> textures;                      // SAMPLED_TEXTURE 자리
             std::vector<Sampler> samplers;                      // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
-            std::vector<const BufferObject*> updatable;         // 갱신 가능 정적 UBO(변형 열쇠의 순서)
+            std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
+            std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리(루트 SRV·UAV)
+            std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            std::vector<StorageUse> storageUses;                // 쓸 수 있는 저장 리소스마다(쓰는 버퍼·저장 텍스처, 샘플링 자리의 저장 텍스처 포함)
+            std::vector<const BufferObject*> updatable;         // 갱신 가능 정적 UBO·저장 버퍼(변형 열쇠의 순서)
             std::vector<Variant> variants;
 
             ~SetObject() override { releaseGpu(); }
             void releaseGpu() override {
+                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 변형을 만들 수 있음
+                if(ctx->pool) lock.lock();
                 for(Variant& v : variants) ctx->cbvSrvGpu.free(&v.range);
                 variants.clear();
             }
 
-            /// 지금 사본 조합의 변형. 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
-            HRESULT current(const Variant** out) {
+            /// 지금 사본 조합의 변형(값). 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
+            /// 병렬 기록 노드의 작업 스레드도 부르므로, 기록 풀이 있으면 변형 목록·힙을 잠그고 봅니다(목록이 자라므로 값으로 돌려줌).
+            HRESULT current(Variant* out) {
+                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
+                if(ctx->pool) lock.lock();
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
                 for(const Variant& v : variants) {
                     if(v.key == key) {
-                        *out = &v;
+                        *out = v;
                         return S_OK;
                     }
                 }
 
                 Variant v{ key, {} };
-                const uint32_t count = static_cast<uint32_t>(uniformBuffers.size() + textures.size());
+                const uint32_t count = static_cast<uint32_t>(uniformBuffers.size() + textures.size() + storageBuffers.size() + storageTextures.size());
                 const HRESULT hr = ctx->cbvSrvGpu.allocate(ctx->device, count, &v.range);
                 if(FAILED(hr)) return hr;
                 uint32_t i = 0;
@@ -2350,8 +2654,38 @@ namespace yr {
                     ctx->device->CopyDescriptorsSimple(1, ctx->cbvSrvGpu.cpu(v.range, i++), ctx->srvCpu.cpu(to->srv, 0),
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                 }
+                // 저장 버퍼: 원시 뷰(R32_TYPELESS, 4 바이트 원소). 셰이더가 읽기만 하면 SRV, 아니면 UAV
+                const bool storageWrites = !(layout.readonlyStorage & 1u);
+                for(const StorageBuffer& u : storageBuffers) {
+                    auto b = static_cast<const BufferObject*>(u.get());
+                    ID3D12Resource* r = b->copies[b->fixed ? 0 : b->current].resource;
+                    if(storageWrites) {
+                        D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+                        ud.Format = DXGI_FORMAT_R32_TYPELESS;
+                        ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+                        ud.Buffer.NumElements = b->elementSize / 4;
+                        ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+                        ctx->device->CreateUnorderedAccessView(r, nullptr, &ud, ctx->cbvSrvGpu.cpu(v.range, i++));
+                    }
+                    else {
+                        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+                        sd.Format = DXGI_FORMAT_R32_TYPELESS;
+                        sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                        sd.Buffer.NumElements = b->elementSize / 4;
+                        sd.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+                        ctx->device->CreateShaderResourceView(r, &sd, ctx->cbvSrvGpu.cpu(v.range, i++));
+                    }
+                }
+                // 저장 텍스처: 셰이더가 읽기만 하면 SRV(샘플링 원본과 같음), 아니면 UAV 원본
+                const bool textureWrites = layout.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY);
+                for(const Texture& t : storageTextures) {
+                    auto to = static_cast<const TextureObject*>(t.get());
+                    ctx->device->CopyDescriptorsSimple(1, ctx->cbvSrvGpu.cpu(v.range, i++), ctx->srvCpu.cpu(textureWrites ? to->uav : to->srv, 0),
+                        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                }
                 variants.push_back(v);
-                *out = &variants.back();
+                *out = v;
                 return S_OK;
             }
         };
@@ -2375,10 +2709,8 @@ namespace yr {
             desc = m->sets[o.set];
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼·저장 텍스처 — G5)
-        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
-            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
-            || count(ShaderResourceType::STORAGE_TEXTURE)) {
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -2387,16 +2719,23 @@ namespace yr {
         const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
         if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
             || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
-            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))
+            || o.storageBufferCount != count(ShaderResourceType::STATIC_STORAGE)
+            || o.dynamicStorageBufferCount != count(ShaderResourceType::DYNAMIC_STORAGE)
+            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)) {
             LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
-                count(ShaderResourceType::SAMPLER), ")");
+                count(ShaderResourceType::SAMPLER), ", storage buffer", o.storageBufferCount, "/", count(ShaderResourceType::STATIC_STORAGE),
+                ", dynamic storage buffer", o.dynamicStorageBufferCount, "/", count(ShaderResourceType::DYNAMIC_STORAGE),
+                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
-            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)
+            || (o.storageBufferCount && !o.storageBuffers) || (o.dynamicStorageBufferCount && !o.dynamicStorageBuffers)
+            || (o.storageTextureCount && !o.storageTextures)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -2431,6 +2770,7 @@ namespace yr {
             }
             s->textures.push_back(*o.textures[i]);
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
+            if(t->storage) s->storageUses.push_back({ t->resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE });   // 같은 노드에서 쓴 뒤 샘플링할 수 있음
         }
         for(uint32_t i = 0; i < o.samplerCount; ++i) {
             const auto sm = o.samplers[i] ? static_cast<const SamplerObject*>(o.samplers[i]->get()) : nullptr;
@@ -2440,12 +2780,74 @@ namespace yr {
             }
             s->samplers.push_back(*o.samplers[i]);
         }
+        // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const StorageBuffer* const* list = dynamicSlot ? o.dynamicStorageBuffers : o.storageBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicStorageBufferCount : o.storageBufferCount;
+            const bool slotWrites = !(desc.readonlyStorage & (dynamicSlot ? 2u : 1u));
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !b->isCurrent()) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "storage buffer slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_DYNAMIC_FLAG);
+                    return {};
+                }
+                if(slotWrites && !b->writable) {
+                    LOGWITH("Shader resource set mismatch: the shader writes storage buffer slot", i, "but the buffer was created with writable = false");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
+                if(!dynamicSlot && !b->fixed) s->updatable.push_back(b);   // 동적 자리는 루트 서술자라 그리기 때 사본 주소를 씀
+                // 쓰는 버퍼만 UAV 가 될 수 있어 상태를 맞춤(읽기만 하는 버퍼는 늘 승격으로 읽힘 — 갱신 가능이면 UPLOAD 힙 GENERIC_READ)
+                if(b->writable) {
+                    s->storageUses.push_back({ b->copies[0].resource,
+                        slotWrites ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE });
+                }
+            }
+        }
+        // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
+        constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+        const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
+        const bool readOnly = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY);
+        const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
+        for(uint32_t i = 0; i < o.storageTextureCount; ++i) {
+            const auto t = o.storageTextures[i] ? static_cast<const TextureObject*>(o.storageTextures[i]->get()) : nullptr;
+            if(!t || !t->isCurrent()) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!t->storage) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "got a texture created with storage = false");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FLAG);
+                return {};
+            }
+            if(t->engineFormat != imageFormat) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's format qualifier is", static_cast<uint32_t>(imageFormat), "(TextureFormat values)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
+                return {};
+            }
+            if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+                return {};
+            }
+            s->storageTextures.push_back(*o.storageTextures[i]);
+            s->storageUses.push_back({ t->resource, readOnly ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS });
+        }
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
         }
 
-        const SetObject::Variant* first = nullptr;
+        SetObject::Variant first{};
         const HRESULT hr = s->current(&first);   // 지금 조합의 변형을 미리 만들어 실패를 여기서 알림
         if(FAILED(hr)) {
             if(hr == E_OUTOFMEMORY) LOGWITH("Shader-visible descriptor heap is full (", GPU_DESCRIPTOR_CAPACITY, "descriptors)");
@@ -2457,8 +2859,25 @@ namespace yr {
 
     void ShaderResourceSet::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
 
-    // 준고급 기능은 인터페이스가 생길 때 채웁니다.
-    bool Graphics::supports(GfxFeature) { return false; }
+    // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 기능 수준 11_0 이면 늘 있습니다(CS 5.0).
+    bool Graphics::supports(GfxFeature feature) {
+        if(!ctx || !ctx->device) return false;
+        switch(feature) {
+            case GfxFeature::SUBPASS: return false;
+            case GfxFeature::GEOMETRY_SHADER: return false;
+            case GfxFeature::TESSELLATION: return false;
+            case GfxFeature::COMPUTE: return true;
+            case GfxFeature::COMBINED_SAMPLER: return false;
+            case GfxFeature::STORAGE_BUFFER: return true;
+            case GfxFeature::LAYERED_RENDERING: return false;
+            case GfxFeature::CUBE_ARRAY: return false;
+            case GfxFeature::POINT_LIST: return false;
+            case GfxFeature::STORAGE_TEXTURE: return true;
+            case GfxFeature::PARALLEL_RECORDING: return ctx->pool != nullptr;
+        }
+        YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
+        return false;
+    }
 
     // =====================================================================
     // 패스·패스 노드 (spec-04g G4d-2, G3b 를 따라감)
@@ -2472,8 +2891,8 @@ namespace yr {
     //   끝난 뒤: sampledAfter 타깃을 셰이더 읽기 상태(PIXEL | NON_PIXEL_SHADER_RESOURCE)로.
     // 같은 그래픽스 큐라 뒤 제출은 이 전이 뒤에 실행되므로, 받는 노드는 할 일이 없습니다(선행 연결은 순서만 정함).
     //
-    // 기록 중에는 쓴 리소스에 이 노드의 예상 제출 번호(gq.submitted + 1)를 바로 찍습니다. 그동안 생기는 업로드는 그래픽스 큐에 COPY
-    // 큐 기다림만 걸고 신호는 걸지 않으므로(submitUploads) 이 노드의 신호가 그 번호가 됩니다.
+    // 기록 중에는 쓴 리소스에 이 노드의 예약 번호를 찍습니다(병렬 노드는 모았다가 거둘 때 — G5d). 그동안 생기는 업로드는 그래픽스 큐에
+    // COPY 큐 기다림만 걸고 신호는 걸지 않으므로(submitUploads) 이 노드가 든 묶음의 신호가 그 번호를 끝냅니다.
 
     namespace {
         /// 셰이더 읽기 상태. 정점·조각 단계 어디서든 읽을 수 있게 둘 다 켭니다(Vulkan 의 SHADER_READ_ONLY_OPTIMAL 자리).
@@ -2495,23 +2914,27 @@ namespace yr {
             bool screen = false;
             D3D12_CPU_DESCRIPTOR_HANDLE screenRtv{};   // 화면 패스: 이번 프레임 백버퍼의 RTV
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
-            static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 UBO 수 상한(루트 서명 64 DWORD 라 실제로는 더 작음)
+            static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 버퍼 수 상한(루트 서명 64 DWORD 라 실제로는 더 작음)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
             struct WantedSet {
                 SetObject* set = nullptr;
                 uint32_t offsetCount = 0;
-                uint32_t offsets[MAX_DYNAMIC_OFFSETS]{};   // 바이트(칸 번호 × 칸 간격)
+                uint32_t offsets[MAX_DYNAMIC_OFFSETS]{};   // 바이트(칸 번호 × 칸 간격). 동적 UBO 다음 동적 저장 버퍼
             };
             /// 명령 목록에 실제로 묶인 것. 루트 서명을 바꾸면 D3D12 가 루트 인자를 모두 풀므로 그때 통째로 비웁니다.
             struct BoundSet {
                 const SetObject* set = nullptr;                    // 샘플러 테이블은 세트가 같으면 그대로
-                const DescriptorAllocator::Block* tableBlock = nullptr;   // CBV/SRV 테이블의 변형
+                const DescriptorAllocator::Block* tableBlock = nullptr;   // CBV/SRV/UAV 테이블의 변형
                 uint32_t tableStart = 0;
                 uint32_t dynamicCount = 0;
-                D3D12_GPU_VIRTUAL_ADDRESS dynamic[MAX_DYNAMIC_OFFSETS]{};   // 루트 CBV 주소(사본 + 칸)
+                D3D12_GPU_VIRTUAL_ADDRESS dynamic[MAX_DYNAMIC_OFFSETS]{};   // 루트 CBV·SRV·UAV 주소(사본 + 칸), WantedSet::offsets 순
             };
             ID3D12GraphicsCommandList4* list{};
-            uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예상 번호
+            uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예약 번호
+            /// 병렬 노드가 작업 스레드에서 기록하는 중이면 그 노드의 "쓴 것 목록"(아니면 nullptr). 여러 스레드가 같은 리소스를 쓸 수 있어
+            /// 번호를 바로 찍지 않고 모았다가 tick 이 거둘 때 찍습니다(waitRecording). 이 패스와 타깃은 이 노드만 쓰므로 바로 찍습니다.
+            std::vector<uint64_t*>* used = nullptr;
+            bool parallelBusy = false;                 // 병렬 노드가 이 패스를 기록 중(거두기 전). 같은 패스를 든 둘째 병렬 노드는 직렬로
             const PipelineObject* pipeline = nullptr;
             const RootSignatureEntry* root = nullptr;  // 명령 목록에 묶인 루트 서명
             WantedSet wanted[SHADER_SET_COUNT];
@@ -2522,6 +2945,12 @@ namespace yr {
             void releaseGpu() override {
                 if(rtv.block) ctx->rtvCpu.free(&rtv);
                 if(dsv.block) ctx->dsvCpu.free(&dsv);
+            }
+
+            /// 리소스의 graphicsUse 에 이 기록의 번호를 찍습니다(병렬이면 목록에 모음).
+            void markUsed(uint64_t& use) {
+                if(used) used->push_back(&use);
+                else use = serial;
             }
 
             /// 타깃 하나(색 i 또는 깊이)를 만들어 *out 에 줍니다(핸들 생성자가 Graphics·PresentGraph 에만 열려 있어 그쪽이 colors[i]·depth 에
@@ -2692,17 +3121,29 @@ namespace yr {
             }
         };
 
-        /// 패스 노드의 백엔드 상태: 프레임 슬롯(명령 할당자·마지막 제출 번호)과 명령 목록 하나.
+        /// 패스 노드의 백엔드 상태: 프레임 슬롯(명령 할당자·마지막 예약 번호)과 명령 목록 하나. 명령 목록은 내기(ExecuteCommandLists) 전에는
+        /// 다시 열 수 없어, 같은 프레임에 다시 돌면 쌓인 것을 먼저 냅니다(lastSerial).
         struct PassData : NodeData {
             uint32_t deviceGeneration = 0;
             Slot slots[SLOTS]{};
             uint32_t slot = 0;
             ID3D12GraphicsCommandList4* list{};
+            uint64_t lastSerial = 0;        // 마지막 기록의 예약 번호
+
+            // ---- 기록 일감: execute 가 tick 에서 채우고, 기록 몸통(작업 스레드 또는 tick)이 읽음 ----
+            ID3D12GraphicsCommandList4* cmd{};   // 지금 기록하는 명령 목록(기록 중에만, 컴퓨트 원시 함수가 기록 중인지 봄)
+            uint64_t serial = 0;            // 그 예약 번호
+            HRESULT closed = S_OK;          // 기록 몸통의 Close 결과(PendingNode 가 봄)
+            RenderPass passRef;             // 패스 노드: 기록 동안 패스를 살려 둠(tick 이 복사해 넘기고, 거둘 때 놓음)
+            PassRecorder* recorder = nullptr;
+            std::vector<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
+            bool parallelJob = false;       // 풀에 던졌고 아직 거두지 않음
 
             bool valid() const { return ctx && ctx->device && list && deviceGeneration == ctx->generation; }
 
             void destroy() {
                 if(valid()) {
+                    if(!ctx->pendingNodes.empty()) submitPending();   // 이 노드의 기록이 아직 쌓여 있을 수 있음
                     uint64_t last = 0;
                     for(const Slot& s : slots) last = std::max(last, s.fenceValue);
                     waitFence(last);   // 할당자를 놓기 전에
@@ -2848,6 +3289,8 @@ namespace yr {
     //   CBV/SRV 테이블: 세트의 지금 사본 조합 변형(영구 칸)의 GPU 주소를 SetGraphicsRootDescriptorTable 로.
     //   샘플러 테이블: 세트가 바뀔 때마다 샘플러 원본을 샘플러 링으로 CopyDescriptors 해서 그 칸을 테이블로.
     //   동적 UBO: 칸마다 SetGraphicsRootConstantBufferView(버퍼 지금 사본 주소 + 칸 × 256) — Vulkan 의 동적 오프셋 자리.
+    //   동적 저장 버퍼: 같은 꼴로 SetGraphicsRootShaderResourceView(그래픽스 단계는 읽기만).
+    //   병렬 기록(G5d): 샘플러 링 떼기는 잠그고, 거두기·기다리기는 tick 에서만(큐 상태를 바꿈). 작업 스레드에서 링이 차면 알리고 건너뜀.
     // 상태 생략: 같은 파이프라인, 같은 변형·주소의 세트, 같은 정점·인스턴스·인덱스 버퍼(사본)는 다시 묶지 않습니다. 루트 서명이 바뀌면
     // D3D12 가 루트 인자를 모두 풀므로 세트를 전부 다시 묶습니다(Vulkan 의 레이아웃 호환 규칙보다 단순 — 늘 다시).
     // 리소스에는 쓴 순간 이 제출의 번호를 찍습니다(세트는 묶은 리소스를 쥐므로 세트와 그 갱신 사본만).
@@ -2888,7 +3331,7 @@ namespace yr {
         p->list->IASetPrimitiveTopology(po->topology);
         p->list->OMSetStencilRef(po->stencilRef);
         p->list->OMSetBlendFactor(po->blendFactor);
-        const_cast<PipelineObject*>(po)->graphicsUse = p->serial;
+        p->markUsed(const_cast<PipelineObject*>(po)->graphicsUse);
         p->pipeline = po;
     }
 
@@ -2898,18 +3341,19 @@ namespace yr {
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
         if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
-        // 동적 UBO 마다 칸 번호 하나(바인딩 순 = 세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
-        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        // 동적 UBO, 이어서 동적 저장 버퍼마다 칸 번호 하나(바인딩 순 = 세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
         if(dynamicIndexCount != n || (n && !dynamicIndices)) {
             YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
             return;
         }
-        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
         RenderPassObject::WantedSet w;
         w.set = s;
         w.offsetCount = n;
         for(uint32_t i = 0; i < n; ++i) {
-            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
             if(dynamicIndices[i] >= b->elementCount) {
                 YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
                 return;
@@ -2988,12 +3432,14 @@ namespace yr {
             RenderPassObject::WantedSet& w = p->wanted[s];
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const ShaderSetLayout& want = r->sets[s];
-            if(std::memcmp(w.set->layout.count, want.count, sizeof(want.count)) != 0 || w.set->layout.readonlyStorage != want.readonlyStorage) {
+            if(std::memcmp(w.set->layout.count, want.count, sizeof(want.count)) != 0 || w.set->layout.readonlyStorage != want.readonlyStorage
+                || w.set->layout.storageTextureFormat != want.storageTextureFormat || w.set->layout.storageTextureAccess != want.storageTextureAccess) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
-            const SetObject::Variant* v = nullptr;
-            const HRESULT hr = w.set->current(&v);
+            SetObject::Variant variant{};
+            const SetObject::Variant* v = &variant;
+            const HRESULT hr = w.set->current(&variant);
             if(FAILED(hr)) {
                 LOGWITH("Failed to prepare a descriptor set variant:", static_cast<long>(hr));
                 return;
@@ -3015,18 +3461,21 @@ namespace yr {
                 b.tableStart = v->range.start;
             }
             if(rp.samplerTable >= 0 && !sameSet) {
-                // 샘플러 원본을 링의 연속 칸으로 복사. 모자라면 오래된 제출을 기다려 돌려받고, 이 기록이 다 쓰고 있으면 알리고 건너뜀
+                // 샘플러 원본을 링의 연속 칸으로 복사. 모자라면 오래된 제출을 기다려 돌려받고(tick 만), 기다릴 수 없으면 알리고 건너뜀
                 const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
                 DescriptorRing& ring = ctx->samplerRing;
                 uint32_t start = 0;
-                ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
+                if(ctx->pool) lock.lock();
+                if(!p->used) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
                 while(!ring.allocate(n, p->serial, &start)) {
-                    if(ring.spans.empty() || ring.spans.front().serial == p->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
-                        YR_DEBUG_ALERT("sampler descriptor ring is full within one recording");
+                    if(p->used || ring.spans.empty() || ring.spans.front().serial == p->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
+                        YR_DEBUG_ALERT("sampler descriptor ring is full", p->used ? "during parallel recording" : "within one recording");
                         return;
                     }
                     ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
                 }
+                if(lock.owns_lock()) lock.unlock();
                 D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
                 UINT ones[std::size(sources)]{};
                 if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
@@ -3039,20 +3488,22 @@ namespace yr {
                 ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                 p->list->SetGraphicsRootDescriptorTable(static_cast<UINT>(rp.samplerTable), ring.gpuAt(start));
             }
+            const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
             for(uint32_t i = 0; i < w.offsetCount; ++i) {
-                auto u = static_cast<BufferObject*>(w.set->dynamicUniformBuffers[i].get());
+                auto u = static_cast<BufferObject*>(i < nu ? w.set->dynamicUniformBuffers[i].get() : w.set->dynamicStorageBuffers[i - nu].get());
                 BufferCopy& c = u->copies[u->fixed ? 0 : u->current];
                 const D3D12_GPU_VIRTUAL_ADDRESS address = c.resource->GetGPUVirtualAddress() + w.offsets[i];
                 if(!sameSet || b.dynamicCount <= i || b.dynamic[i] != address) {
-                    p->list->SetGraphicsRootConstantBufferView(static_cast<UINT>(rp.firstDynamic) + i, address);
+                    if(i < nu) p->list->SetGraphicsRootConstantBufferView(static_cast<UINT>(rp.firstDynamic) + i, address);
+                    else p->list->SetGraphicsRootShaderResourceView(static_cast<UINT>(rp.firstDynamicStorage) + (i - nu), address);
                     b.dynamic[i] = address;
                 }
-                c.graphicsUse = p->serial;   // 링 사본 재사용 판정
+                p->markUsed(c.graphicsUse);   // 링 사본 재사용 판정
             }
             b.dynamicCount = w.offsetCount;
             b.set = w.set;
-            w.set->graphicsUse = p->serial;
-            for(const BufferObject* u : w.set->updatable) const_cast<BufferObject*>(u)->copies[u->current].graphicsUse = p->serial;
+            p->markUsed(w.set->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
         }
 
         // ---- 버퍼: 같은 사본이면 생략. 쓴 버퍼와 사본에 번호를 찍음 ----
@@ -3069,8 +3520,8 @@ namespace yr {
                 p->list->IASetIndexBuffer(&view);
                 p->boundIndex = address;
             }
-            m->graphicsUse = p->serial;
-            mc->graphicsUse = p->serial;
+            p->markUsed(m->graphicsUse);
+            p->markUsed(mc->graphicsUse);
         }
         if(inst) {
             const D3D12_GPU_VIRTUAL_ADDRESS address = ic->resource->GetGPUVirtualAddress();
@@ -3079,8 +3530,8 @@ namespace yr {
                 p->list->IASetVertexBuffers(1, 1, &view);
                 p->boundInstance = address;
             }
-            inst->graphicsUse = p->serial;
-            ic->graphicsUse = p->serial;
+            p->markUsed(inst->graphicsUse);
+            p->markUsed(ic->graphicsUse);
         }
         if(indexed) p->list->DrawIndexedInstanced(count, instanceCount, first, 0, firstInstance);
         else p->list->DrawInstanced(count, instanceCount, first, firstInstance);
@@ -3100,7 +3551,7 @@ namespace yr {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
             if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
-            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
             YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
@@ -3111,12 +3562,65 @@ namespace yr {
         uint32_t used = 0;
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!item.sets[s]) continue;
-            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            auto so = static_cast<const SetObject*>(item.sets[s]->get());
+            const uint32_t n = static_cast<uint32_t>(so->dynamicUniformBuffers.size() + so->dynamicStorageBuffers.size());
             bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
             used += n;
         }
         if(item.push) push(item.push, item.pushSize, 0);
         draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
+    }
+
+    // ---- 노드 제출(spec-04j G5c 조인 꼴, G5d) ----
+    // 노드는 execute 때 제출 번호를 예약하고(gq.reserved), 기록을 마치면(병렬이면 풀에 던지면) pendingNodes 에 쌓습니다. 직렬 노드·화면
+    // 노드·프레임 끝(flushGraphicsFrame)은 submitPending 으로 앞의 병렬 기록을 기다린 뒤 쌓인 것을 도는 순서대로 냅니다. 노드마다
+    // ExecuteCommandLists 하고 묶음 끝에 신호 하나(끝 번호)라(사용자 2026-10-25), 노드 경계마다 쇠퇴가 일어나 저장 리소스가 노드 사이
+    // COMMON 이라는 전제(컴퓨트 노드 절)가 섭니다. 제출 순서와 번호는 직렬로만 돌 때와 같습니다.
+
+    namespace {
+        void waitRecording() {
+            if(!ctx || ctx->activeJobs.empty()) return;
+            ctx->pool->wait();   // tick 도 남은 기록을 집어 함
+            std::vector<PassData*> jobs;
+            jobs.swap(ctx->activeJobs);   // 아래에서 패스를 놓다가 다시 불려도 할 일이 없게
+            for(PassData* d : jobs) {
+                // 번호는 도는 순서로 커지지만, 그사이 tick 의 직렬 노드가 더 큰 번호를 바로 찍었을 수 있어 큰 쪽을 남깁니다.
+                for(uint64_t* g : d->used) *g = std::max(*g, d->serial);
+                d->used.clear();
+                d->parallelJob = false;
+                if(auto rp = static_cast<RenderPassObject*>(d->passRef.get())) {
+                    rp->used = nullptr;
+                    rp->parallelBusy = false;
+                }
+                d->passRef = RenderPass{};
+            }
+        }
+
+        void submitPending() {
+            if(!ctx) return;
+            std::vector<D3D12Context::PendingNode>& nodes = ctx->pendingNodes;
+            if(nodes.empty()) return;
+            waitRecording();
+            QueueTimeline& g = ctx->gq;
+            // 닫지 못한 목록은 실행하지 않되 번호는 끝내, 찍은 예약 번호가 곧 끝난 것이 되게 함
+            for(const D3D12Context::PendingNode& n : nodes) {
+                if(SUCCEEDED(*n.closed)) {
+                    ID3D12CommandList* lists[] = { n.list };
+                    g.queue->ExecuteCommandLists(1, lists);
+                }
+                else {
+                    LOGWITH("Node command list failed to close:", static_cast<long>(*n.closed));
+                }
+            }
+            g.signalTo(nodes.back().serial);
+            nodes.clear();
+            g.onSubmitted();
+            collectRetired();
+        }
+    }
+
+    void detail::flushGraphicsFrame() {
+        if(ctx && ctx->device) submitPending();
     }
 
     // ---- 패스 노드 ----
@@ -3132,6 +3636,7 @@ namespace yr {
             d = new PassData;
             data = static_cast<NodeData*>(d);
         }
+        if(d->parallelJob) waitRecording();   // 같은 프레임에 다시 돌면 앞 기록을 거둔 뒤에 일감을 다시 씀
         if(!d->valid()) {
             d->destroy();
             bool ok = true;
@@ -3148,33 +3653,363 @@ namespace yr {
             d->deviceGeneration = ctx->generation;
         }
 
-        // 1. 이 슬롯의 앞선 제출이 끝나기를 기다림(할당자를 다시 씀)
+        // 1. 이 슬롯의 앞선 제출이 끝나기를 기다리고(할당자를 다시 씀) 명령 목록을 열고 번호를 예약
         Slot& sl = d->slots[d->slot];
+        if(d->lastSerial > ctx->gq.submitted) submitPending();   // 목록이 아직 쌓여 있으면 먼저 냄(내기 전에는 다시 열 수 없음)
         waitFence(sl.fenceValue);
         sl.allocator->Reset();
         d->list->Reset(sl.allocator, nullptr);
-        ctx->recording = true;
-        const uint64_t serial = ctx->gq.submitted + 1;   // 이 노드의 제출 번호(기록 중 업로드는 신호를 걸지 않음)
-
-        // 2~4. 시작 전이·패스 시작, 기록 콜백, 패스 끝·sampledAfter 전이
-        rp->open(d->list, serial);
-        if(recorder) recorder->record(pass);
-        rp->close();
-
-        // 5. 제출. 닫지 못했으면 실행하지 않되 번호는 매겨, 찍은 예상 번호가 곧 끝난 것이 되게 함
-        const HRESULT hr = d->list->Close();
-        if(SUCCEEDED(hr)) {
-            ID3D12CommandList* lists[] = { d->list };
-            ctx->gq.queue->ExecuteCommandLists(1, lists);
-        }
-        else {
-            LOGWITH("Pass node command list failed to close:", static_cast<long>(hr));
-        }
-        ctx->recording = false;
-        sl.fenceValue = signal();
-        if(sl.fenceValue != serial) YR_DEBUG_ALERT("pass node submission number differs from the recorded one", sl.fenceValue, serial);
-        collectRetired();
+        const uint64_t serial = ++ctx->gq.reserved;
+        sl.fenceValue = serial;
+        d->lastSerial = serial;
         d->slot = (d->slot + 1) % SLOTS;
+        d->cmd = d->list;
+        d->serial = serial;
+        d->closed = S_OK;
+
+        // 2. 기록 일감. 같은 패스를 든 병렬 노드가 아직 기록 중이면(같은 타깃) 알리고 그것을 거둔 뒤 직렬로.
+        d->recorder = recorder;
+        d->passRef = pass;
+        bool parallel = isParallel() && ctx->pool;
+        if(parallel && rp->parallelBusy) {
+            LOGWITH("Two parallel pass nodes hold the same render pass; recording the second one serially");
+            waitRecording();
+            d->passRef = pass;   // waitRecording 이 놓았을 수 있음(같은 노드가 두 번 돈 경우)
+            parallel = false;
+        }
+
+        // 3. 기록 몸통: 시작 전이·패스 시작 → record → 패스 끝·sampledAfter 전이 → 닫기.
+        //    병렬이면 작업 스레드(또는 기다리는 tick)가, 아니면 지금 tick 이 부릅니다. 쓰는 것은 d 와 그 패스(이 노드 것)뿐입니다.
+        void (*body)(void*) = [](void* user) {
+            auto d = static_cast<PassData*>(user);
+            auto rp = static_cast<RenderPassObject*>(d->passRef.get());
+            rp->open(d->cmd, d->serial);
+            if(d->recorder) d->recorder->record(d->passRef);
+            rp->close();
+            d->closed = d->cmd->Close();
+            d->cmd = nullptr;
+        };
+
+        if(parallel) {
+            // 작업 스레드로. 쓴 리소스는 목록에 모으고(rp->used), 제출은 뒤에 도는 노드나 프레임 끝이 함께 냄
+            d->parallelJob = true;
+            rp->used = &d->used;
+            rp->parallelBusy = true;
+            ctx->activeJobs.push_back(d);
+            ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
+            {   // 작업 스레드는 샘플러 링을 거두지 못하므로 던지기 전에 끝난 칸을 거둬 둠
+                std::lock_guard<std::mutex> lock(ctx->samplerMutex);
+                ctx->samplerRing.reclaim([](uint64_t done) { return ctx->gq.isDone(done); });
+            }
+            ctx->pool->push(body, d);
+            return;
+        }
+
+        // 직렬: tick 에서 기록하고(기록 중 업로드는 이 노드의 번호를 씀), 앞의 병렬 노드와 함께 바로 냄
+        rp->used = nullptr;
+        ctx->recording = true;
+        ctx->recordingSerial = serial;
+        body(d);
+        ctx->recording = false;
+        d->passRef = RenderPass{};
+        ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
+        submitPending();
+        drainDebugMessages();
+    }
+
+    // =====================================================================
+    // 컴퓨트 패스·노드 (spec-04j G5d)
+    // =====================================================================
+    //
+    // 컴퓨트 노드는 패스 노드와 같은 그래픽스 큐에 같은 꼴(슬롯, 예약 번호, 묶음 제출)로 냅니다. 렌더 패스·타깃이 없습니다.
+    // 저장 리소스 상태(사용자 2026-10-25): 쓰는 저장 버퍼·저장 텍스처는 노드 사이 늘 COMMON 입니다. 버퍼는 ExecuteCommandLists 가
+    // 끝나면 어느 상태든 COMMON 으로 쇠퇴하고, 텍스처는 이 노드가 끝에서 명시로 되돌립니다. 그래서
+    //   - 디스패치 직전: 묶을 세트들이 원하는 상태(쓰는 자리 UAV, 읽는 자리 NON_PIXEL_SHADER_RESOURCE — SetObject::storageUses)로
+    //     이 노드 안에서 따라가는 지금 상태(states, 처음은 COMMON)에서 명시 전이합니다. 이 노드 안의 접근은 모두 이 전이를 거치므로
+    //     암묵 승격이 섞이지 않습니다. 같은 리소스를 쓴 뒤 읽는 것은 이 전이가 넘깁니다.
+    //   - 노드 끝: 옮긴 것을 모두 COMMON 으로. 쓰기를 뒤 노드에 넘기는 일도 이 전이와 노드 경계(ExecuteCommandLists)가 합니다.
+    //   - 다른 노드(그래픽스 패스, 읽기만 하는 자리)는 COMMON 에서 암묵 승격으로 읽습니다.
+    // 같은 상태 안 디스패치 사이(쓰기 뒤 쓰기·읽기 — UAV 그대로)는 콜백이 memoryBarrier(UAV 배리어)로 직접 칩니다(yr_gfx_pass.h).
+
+    namespace {
+        /// 컴퓨트 노드의 백엔드 상태: 패스 노드와 같은 할당자·명령 목록에 기록 상태를 더합니다. ComputePass 의 state 가 이것을 가리킵니다.
+        /// 기록 중 여부·명령 목록·예약 번호는 기반(PassData)의 cmd·serial 을 씁니다.
+        struct ComputeData : PassData {
+            // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
+            ComputeRecorder* computeRecorder = nullptr;
+            const ComputePipelineObject* pipeline = nullptr;
+            const RootSignatureEntry* root = nullptr;                // 명령 목록에 묶인 루트 서명
+            RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
+            RenderPassObject::BoundSet bound[SHADER_SET_COUNT];
+            std::vector<SetObject::StorageUse> states;              // 이 노드가 COMMON 에서 옮긴 저장 리소스의 지금 상태
+
+            /// 리소스의 graphicsUse 에 이 기록의 번호를 찍습니다(병렬이면 목록에 모아 waitRecording 이 찍음 — RenderPassObject::markUsed 와 같음).
+            void markUsed(uint64_t& use) {
+                if(parallelJob) used.push_back(&use);
+                else use = serial;
+            }
+        };
+    }
+
+    void ComputePass::bindPipeline(const ComputePipeline& pipeline) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
+        auto po = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(d->pipeline == po) return;   // 같은 파이프라인은 생략
+        if(d->root != po->root) {   // 루트 서명을 바꾸면 루트 인자가 모두 풀림
+            d->cmd->SetComputeRootSignature(po->root->rootSignature);
+            d->root = po->root;
+            for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+        }
+        d->cmd->SetPipelineState(po->pso);
+        d->markUsed(const_cast<ComputePipelineObject*>(po)->graphicsUse);
+        d->pipeline = po;
+    }
+
+    void ComputePass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("ComputePass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_OFFSETS) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.offsetCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.offsets[i] = dynamicIndices[i] * b->elementStride;
+        }
+        d->wanted[slot] = w;
+    }
+
+    void ComputePass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::push outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::push without a pipeline"); return; }
+        const RootSignatureEntry* r = d->pipeline->root;
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > r->pushSize || size > r->pushSize - offset) {
+            YR_DEBUG_ALERT("ComputePass::push range", offset, "+", size, "does not fit the pipeline's push size", r->pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        d->cmd->SetComputeRoot32BitConstants(static_cast<UINT>(r->pushParam), size / 4, data, offset / 4);
+    }
+
+    void ComputePass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
+        constexpr uint32_t MAX_GROUPS = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+        if(x == 0 || y == 0 || z == 0 || x > MAX_GROUPS || y > MAX_GROUPS || z > MAX_GROUPS) {
+            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", MAX_GROUPS);
+            return;
+        }
+
+        // ---- 세트: RenderPass::draw 와 같은 규칙(선언한 자리마다 정해 둔 세트). 묶기 전에 저장 리소스 상태를 맞춤 ----
+        const RootSignatureEntry* r = d->pipeline->root;
+        std::vector<D3D12_RESOURCE_BARRIER> barriers;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const ShaderSetLayout& want = r->sets[s];
+            if(std::memcmp(w.set->layout.count, want.count, sizeof(want.count)) != 0 || w.set->layout.readonlyStorage != want.readonlyStorage
+                || w.set->layout.storageTextureFormat != want.storageTextureFormat || w.set->layout.storageTextureAccess != want.storageTextureAccess) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+        }
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            for(const SetObject::StorageUse& u : d->wanted[s].set->storageUses) {
+                auto it = std::find_if(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == u.resource; });
+                const D3D12_RESOURCE_STATES now = it == d->states.end() ? D3D12_RESOURCE_STATE_COMMON : it->state;
+                if(now == u.state) continue;
+                barriers.push_back(layoutTransitionBarrier(u.resource, now, u.state));
+                if(it == d->states.end()) d->states.push_back(u);
+                else it->state = u.state;
+            }
+        }
+        if(!barriers.empty()) d->cmd->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            SetObject::Variant v{};
+            const HRESULT hr = w.set->current(&v);
+            if(FAILED(hr)) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<long>(hr));
+                return;
+            }
+            RenderPassObject::BoundSet& b = d->bound[s];
+            const RootSignatureEntry::SetParams& rp = r->params[s];
+            const bool sameSet = b.set == w.set;
+            if(rp.table >= 0 && (!sameSet || b.tableBlock != v.range.block || b.tableStart != v.range.start)) {
+                d->cmd->SetComputeRootDescriptorTable(static_cast<UINT>(rp.table), ctx->cbvSrvGpu.gpu(v.range, 0));
+                b.tableBlock = v.range.block;
+                b.tableStart = v.range.start;
+            }
+            if(rp.samplerTable >= 0 && !sameSet) {
+                // RenderPass::draw 와 같음(잠그고 떼기, 거두기·기다리기는 tick 만)
+                const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                DescriptorRing& ring = ctx->samplerRing;
+                uint32_t start = 0;
+                std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
+                if(ctx->pool) lock.lock();
+                if(!d->parallelJob) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                while(!ring.allocate(n, d->serial, &start)) {
+                    if(d->parallelJob || ring.spans.empty() || ring.spans.front().serial == d->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
+                        YR_DEBUG_ALERT("sampler descriptor ring is full", d->parallelJob ? "during parallel recording" : "within one recording");
+                        return;
+                    }
+                    ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                }
+                if(lock.owns_lock()) lock.unlock();
+                D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
+                UINT ones[std::size(sources)]{};
+                if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
+                for(uint32_t i = 0; i < n; ++i) {
+                    sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
+                    ones[i] = 1;
+                }
+                const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
+                const UINT dstCount = n;
+                ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                d->cmd->SetComputeRootDescriptorTable(static_cast<UINT>(rp.samplerTable), ring.gpuAt(start));
+            }
+            // 동적 UBO 는 루트 CBV, 동적 저장 버퍼는 셰이더가 읽기만 하면 루트 SRV, 아니면 루트 UAV
+            const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
+            const bool storageReadOnly = (w.set->layout.readonlyStorage & 2u) != 0;
+            for(uint32_t i = 0; i < w.offsetCount; ++i) {
+                auto u = static_cast<BufferObject*>(i < nu ? w.set->dynamicUniformBuffers[i].get() : w.set->dynamicStorageBuffers[i - nu].get());
+                BufferCopy& c = u->copies[u->fixed ? 0 : u->current];
+                const D3D12_GPU_VIRTUAL_ADDRESS address = c.resource->GetGPUVirtualAddress() + w.offsets[i];
+                if(!sameSet || b.dynamicCount <= i || b.dynamic[i] != address) {
+                    if(i < nu) d->cmd->SetComputeRootConstantBufferView(static_cast<UINT>(rp.firstDynamic) + i, address);
+                    else if(storageReadOnly) d->cmd->SetComputeRootShaderResourceView(static_cast<UINT>(rp.firstDynamicStorage) + (i - nu), address);
+                    else d->cmd->SetComputeRootUnorderedAccessView(static_cast<UINT>(rp.firstDynamicStorage) + (i - nu), address);
+                    b.dynamic[i] = address;
+                }
+                d->markUsed(c.graphicsUse);   // 링 사본 재사용 판정
+            }
+            b.dynamicCount = w.offsetCount;
+            b.set = w.set;
+            d->markUsed(w.set->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) d->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+        }
+        d->cmd->Dispatch(x, y, z);
+    }
+
+    void ComputePass::memoryBarrier() {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        b.UAV.pResource = nullptr;   // 모든 UAV 접근
+        d->cmd->ResourceBarrier(1, &b);
+    }
+
+    void ComputeGraph::execute() {
+        if(!ctx || !ctx->device) return;
+
+        // 노드 상태(할당자·명령 목록). 디바이스를 다시 만들었으면 새로. PassGraph::execute 와 같습니다.
+        auto d = data ? static_cast<ComputeData*>(static_cast<NodeData*>(data)) : nullptr;
+        if(!d) {
+            d = new ComputeData;
+            data = static_cast<NodeData*>(d);
+        }
+        if(d->parallelJob) waitRecording();   // 같은 프레임에 다시 돌면 앞 기록을 거둔 뒤에 일감을 다시 씀
+        if(!d->valid()) {
+            d->destroy();
+            bool ok = true;
+            for(Slot& s : d->slots) {
+                ok = ok && SUCCEEDED(ctx->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.allocator)));
+            }
+            ok = ok && SUCCEEDED(ctx->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d->slots[0].allocator, nullptr, IID_PPV_ARGS(&d->list)));
+            if(!ok) {
+                LOGWITH("Failed to create per-frame objects of a compute node");
+                d->destroy();
+                return;
+            }
+            d->list->Close();   // 기록 상태로 만들어지므로 닫아 둠
+            d->deviceGeneration = ctx->generation;
+        }
+
+        // 1. 슬롯 기다림·명령 목록 열기·번호 예약
+        Slot& sl = d->slots[d->slot];
+        if(d->lastSerial > ctx->gq.submitted) submitPending();   // 목록이 아직 쌓여 있으면 먼저 냄(내기 전에는 다시 열 수 없음)
+        waitFence(sl.fenceValue);
+        sl.allocator->Reset();
+        d->list->Reset(sl.allocator, nullptr);
+        const uint64_t serial = ++ctx->gq.reserved;
+        sl.fenceValue = serial;
+        d->lastSerial = serial;
+        d->slot = (d->slot + 1) % SLOTS;
+        d->cmd = d->list;
+        d->serial = serial;
+        d->closed = S_OK;
+
+        // 2. 기록 일감
+        d->computeRecorder = recorder;
+        const bool parallel = isParallel() && ctx->pool;
+        d->parallelJob = parallel;   // 기록 몸통의 markUsed 가 봄(던지기 전에 정함)
+
+        // 3. 기록 몸통: 힙 묶기 → record → 옮긴 저장 리소스를 COMMON 으로 → 닫기. 병렬이면 작업 스레드(또는 기다리는 tick)가 부릅니다.
+        void (*body)(void*) = [](void* user) {
+            auto d = static_cast<ComputeData*>(user);
+            ID3D12DescriptorHeap* heaps[] = { ctx->cbvSrvGpu.blocks[0]->heap, ctx->samplerRing.heap };
+            d->cmd->SetDescriptorHeaps(2, heaps);
+            d->pipeline = nullptr;
+            d->root = nullptr;
+            for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
+            for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+            d->states.clear();
+            if(d->computeRecorder) {
+                ComputePass pass(d);
+                d->computeRecorder->record(pass);
+            }
+            d->pipeline = nullptr;
+            for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
+
+            // 노드 끝: 옮긴 저장 리소스를 COMMON 으로(쓰기를 뒤 노드에 넘김, 위 머리 주석)
+            std::vector<D3D12_RESOURCE_BARRIER> barriers;
+            for(const SetObject::StorageUse& e : d->states) {
+                if(e.state != D3D12_RESOURCE_STATE_COMMON) barriers.push_back(layoutTransitionBarrier(e.resource, e.state, D3D12_RESOURCE_STATE_COMMON));
+            }
+            if(!barriers.empty()) d->cmd->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+            d->states.clear();
+            d->closed = d->cmd->Close();
+            d->cmd = nullptr;   // 밖에서 원시 함수를 부르면 알림
+        };
+
+        if(parallel) {
+            ctx->activeJobs.push_back(d);
+            ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
+            {   // 작업 스레드는 샘플러 링을 거두지 못하므로 던지기 전에 끝난 칸을 거둬 둠
+                std::lock_guard<std::mutex> lock(ctx->samplerMutex);
+                ctx->samplerRing.reclaim([](uint64_t done) { return ctx->gq.isDone(done); });
+            }
+            ctx->pool->push(body, d);
+            return;
+        }
+        ctx->recording = true;
+        ctx->recordingSerial = serial;
+        body(d);
+        ctx->recording = false;
+        ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
+        submitPending();
         drainDebugMessages();
     }
 
@@ -3303,16 +4138,21 @@ namespace yr {
         }
 
         Slot& s = p->slots[p->slot];
+        if(s.fenceValue > ctx->gq.submitted) submitPending();   // 화면 노드는 바로 내므로 보통은 없음
         waitFence(s.fenceValue);   // 이 슬롯의 지난 제출이 끝나야 할당자를 다시 씀
         s.allocator->Reset();
         p->list->Reset(s.allocator, nullptr);
+        // 화면 노드는 늘 직렬(병렬 표시를 보지 않음 — 스왑체인 상태가 tick 것). 번호를 예약하고 기록 중 업로드는 이 번호를 씀
+        const uint64_t serial = ++ctx->gq.reserved;
+        s.fenceValue = serial;
         ctx->recording = true;
-        const uint64_t serial = ctx->gq.submitted + 1;   // 이 노드의 제출 번호(기록 중 업로드는 신호를 걸지 않음)
+        ctx->recordingSerial = serial;
 
         // 백버퍼 PRESENT → RENDER_TARGET, 화면 패스(깊이 전이 포함)를 열고 기록 콜백, 패스를 닫고 RENDER_TARGET → PRESENT
         const UINT index = p->swapchain->GetCurrentBackBufferIndex();
         ID3D12Resource* back = p->buffers[index];
         auto rp = static_cast<RenderPassObject*>(p->screen.get());
+        rp->used = nullptr;
         const D3D12_RESOURCE_BARRIER toRT = layoutTransitionBarrier(back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
         p->list->ResourceBarrier(1, &toRT);
         rp->screenRtv = rtvHandle(*p, index);
@@ -3323,6 +4163,10 @@ namespace yr {
         p->list->ResourceBarrier(1, &toPresent);
 
         const HRESULT closed = p->list->Close();
+        ctx->recording = false;
+        // 앞의 병렬 노드를 먼저 내고(도는 순서), 이 노드를 내고 표시한 뒤 이 번호로 신호. 신호를 표시 뒤에 걸어 이 번호가 끝나면
+        // 표시의 큐 작업도 끝난 것이 됩니다(스왑체인을 놓기 전 유휴 대기가 표시까지 덮음).
+        submitPending();
         if(SUCCEEDED(closed)) {
             ID3D12CommandList* lists[] = { p->list };
             ctx->gq.queue->ExecuteCommandLists(1, lists);
@@ -3330,16 +4174,15 @@ namespace yr {
         else {
             LOGWITH("Present node command list failed to close:", static_cast<long>(closed));
         }
-        ctx->recording = false;
 
         const bool vsync = detail::windowGfx(w)->vsync;
         const UINT interval = vsync ? 1 : 0;
         const UINT presentFlags = (!vsync && ctx->tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
         const HRESULT hr = SUCCEEDED(closed) ? p->swapchain->Present(interval, presentFlags) : closed;
-        s.fenceValue = signal();
-        if(s.fenceValue != serial) YR_DEBUG_ALERT("present node submission number differs from the recorded one", s.fenceValue, serial);
-        p->slot = (p->slot + 1) % SLOTS;
+        ctx->gq.signalTo(serial);
+        ctx->gq.onSubmitted();
         collectRetired();
+        p->slot = (p->slot + 1) % SLOTS;
 
         if(isDeviceLost(hr)) {
             LOGWITH("D3D12 device lost:", static_cast<long>(ctx->device->GetDeviceRemovedReason()));
