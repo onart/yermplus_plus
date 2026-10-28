@@ -225,6 +225,7 @@ namespace yr {
 
     private:
         friend class ComputeGraph;
+        friend class GfxLowLevel;
         explicit ComputePass(void* state) noexcept : state(state) {}
         void* state;   // 백엔드의 기록 상태
     };

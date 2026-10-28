@@ -37,6 +37,7 @@
 #elif defined(__clang__)
 #   pragma clang diagnostic pop
 #endif
+#include "yr_gfx_vulkan.h"   // 저수준 접근(GfxLowLevel). VMA 구현 뒤에 둠(헤더의 VMA include 는 선언만 다시 봄)
 
 #include <algorithm>
 #include <atomic>
@@ -2175,6 +2176,7 @@ namespace yr {
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
             bool storage = false;
+            bool target = false;      // 패스 타깃(레이아웃은 패스가 따라감 — RenderPassObject::colorLayout·depthLayout)
             VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
         };
@@ -3529,6 +3531,9 @@ namespace yr {
             };
             VkCommandBuffer cmd{};
             uint64_t serial = 0;                       // 이 기록이 들어갈 제출의 예약 번호
+            VkImage screenImage{};                     // 화면 패스: 지금 스왑체인 이미지·뷰·프레임버퍼(저수준 접근이 읽음)
+            VkImageView screenView{};
+            VkFramebuffer screenFramebuffer{};
             const PipelineObject* pipeline = nullptr;
             WantedSet wanted[SHADER_SET_COUNT];
             BoundSet bound[SHADER_SET_COUNT];
@@ -3701,6 +3706,7 @@ namespace yr {
             t->format = toVkFormat(format);
             t->width = o.width;
             t->height = o.height;
+            t->target = true;
             t->destroy = destroyTexture;
             VkImageCreateInfo ii{};
             ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -4812,6 +4818,7 @@ namespace yr {
                 t->format = toVkFormat(dt.format);
                 t->width = p->extent.width;
                 t->height = p->extent.height;
+                t->target = true;
                 t->destroy = destroyTexture;
                 VkImageCreateInfo ii{};
                 ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -5013,9 +5020,15 @@ namespace yr {
 
         // 기록 콜백. 패스와 깊이 타깃에 이 제출의 번호를 찍음
         rp->beginRecording(sl.cmd, serial);
+        rp->screenImage = p->images[index];
+        rp->screenView = p->views[index];
+        rp->screenFramebuffer = p->framebuffers[index];
         if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
         if(recorder) recorder->record(p->screen);
         rp->endRecording();
+        rp->screenImage = VK_NULL_HANDLE;
+        rp->screenView = VK_NULL_HANDLE;
+        rp->screenFramebuffer = VK_NULL_HANDLE;
 
         // 패스 끝: 이미지는 PRESENT_SRC 로, sampledAfter 깊이는 셰이더 읽기 레이아웃으로
         vkCmdEndRenderPass(sl.cmd);
@@ -5103,5 +5116,275 @@ namespace yr {
         t.color[0] = p && p->swapchain ? p->colorFormat : TextureFormat::NONE;
         t.depthStencil = passOptions->depth.format;
         return t;
+    }
+
+    // =====================================================================
+    // 저수준 접근 (spec-04l G6a, yr_gfx_vulkan.h)
+    // =====================================================================
+    //
+    // 엔진이 들고 있는 것을 그대로 돌려줍니다(새로 만들지 않음 — 세트 변형만 없으면 만듦). 화면 패스는 색 타깃이 스왑체인 이미지라
+    // colors 가 비어 있고(colorCount 1), 지금 이미지·뷰·프레임버퍼는 화면 노드가 record 동안 screenImage 등에 둡니다.
+
+    VkInstance GfxLowLevel::getInstance() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx ? ctx->instance : VK_NULL_HANDLE;
+    }
+
+    VkPhysicalDevice GfxLowLevel::getPhysicalDevice() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx && ctx->device ? ctx->gpu : VK_NULL_HANDLE;
+    }
+
+    VkDevice GfxLowLevel::getDevice() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx ? ctx->device : VK_NULL_HANDLE;
+    }
+
+    VmaAllocator GfxLowLevel::getAllocator() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx && ctx->device ? ctx->vma : VK_NULL_HANDLE;
+    }
+
+    VkQueue GfxLowLevel::getGraphicsQueue() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx && ctx->device ? ctx->gq.queue : VK_NULL_HANDLE;
+    }
+
+    uint32_t GfxLowLevel::getGraphicsQueueFamily() {
+        YR_GFX_TICK_ONLY(0);
+        return ctx && ctx->device ? ctx->gq.family : 0;
+    }
+
+    VkQueue GfxLowLevel::getTransferQueue() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx && ctx->device && ctx->hasTransferQueue ? ctx->tq.queue : VK_NULL_HANDLE;
+    }
+
+    uint32_t GfxLowLevel::getTransferQueueFamily() {
+        YR_GFX_TICK_ONLY(VK_QUEUE_FAMILY_IGNORED);
+        return ctx && ctx->device && ctx->hasTransferQueue ? ctx->tq.family : VK_QUEUE_FAMILY_IGNORED;
+    }
+
+    VkPipelineCache GfxLowLevel::getPipelineCache() {
+        YR_GFX_TICK_ONLY(VK_NULL_HANDLE);
+        return ctx && ctx->device ? ctx->pipelineCache : VK_NULL_HANDLE;
+    }
+
+    uint64_t GfxLowLevel::lastSubmitted() {
+        YR_GFX_TICK_ONLY(0);
+        return ctx && ctx->device ? ctx->gq.submitted : 0;
+    }
+
+    uint64_t GfxLowLevel::lastCompleted() {
+        YR_GFX_TICK_ONLY(0);
+        if(!ctx || !ctx->device) return 0;
+        ctx->gq.poll(ctx->device);   // 막지 않고 끝난 칸을 거둠(거둔 해제 대상은 다음 releaseFinished 가 판정)
+        return ctx->gq.completed;
+    }
+
+    void GfxLowLevel::forgetState() {}
+
+    VkCommandBuffer GfxLowLevel::getCommandBuffer(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("GfxLowLevel::getCommandBuffer(RenderPass) outside recording"); return VK_NULL_HANDLE; }
+        return p->cmd;
+    }
+
+    VkCommandBuffer GfxLowLevel::getCommandBuffer(const ComputePass& pass) {
+        auto d = static_cast<const ComputeData*>(pass.state);
+        if(!d->cmd) { YR_DEBUG_ALERT("GfxLowLevel::getCommandBuffer(ComputePass) outside recording"); return VK_NULL_HANDLE; }
+        return d->cmd;
+    }
+
+    VkRenderPass GfxLowLevel::getRenderPass(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
+        return p->pass;
+    }
+
+    VkFramebuffer GfxLowLevel::getFramebuffer(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
+        if(p->framebuffer) return p->framebuffer;
+        // 화면 패스: 지금 이미지의 것(record 안에서만)
+        if(!p->screenFramebuffer) YR_DEBUG_ALERT("GfxLowLevel::getFramebuffer of the screen pass outside recording");
+        return p->screenFramebuffer;
+    }
+
+    VkImage GfxLowLevel::getColorImage(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorImage index", i, "out of range; the pass has", p->colorCount, "color targets"); return VK_NULL_HANDLE; }
+        if(p->colors[i]) return static_cast<const TextureObject*>(p->colors[i].get())->image;
+        if(!p->screenImage) YR_DEBUG_ALERT("GfxLowLevel::getColorImage of the screen pass outside recording");
+        return p->screenImage;
+    }
+
+    VkImageView GfxLowLevel::getColorView(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorView index", i, "out of range; the pass has", p->colorCount, "color targets"); return VK_NULL_HANDLE; }
+        if(p->colors[i]) return static_cast<const TextureObject*>(p->colors[i].get())->view;
+        if(!p->screenView) YR_DEBUG_ALERT("GfxLowLevel::getColorView of the screen pass outside recording");
+        return p->screenView;
+    }
+
+    VkImage GfxLowLevel::getDepthImage(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthImage: the pass has no depth target"); return VK_NULL_HANDLE; }
+        return static_cast<const TextureObject*>(p->depth.get())->image;
+    }
+
+    VkImageView GfxLowLevel::getDepthView(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthView: the pass has no depth target"); return VK_NULL_HANDLE; }
+        // D24S8 을 셰이더로 읽으면 텍스처의 뷰는 깊이만이라 첨부용 뷰를 따로 둠(createRenderPass)
+        return p->depthAttachmentView ? p->depthAttachmentView : static_cast<const TextureObject*>(p->depth.get())->view;
+    }
+
+    VkImageLayout GfxLowLevel::getLayout(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getLayout index", i, "out of range; the pass has", p->colorCount, "color targets"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        if(p->colors[i]) return p->colorLayout[i];
+        // 화면 패스: 스왑체인 이미지는 record 동안만 첨부 레이아웃이고, 그 밖은 화면 노드의 것
+        if(!p->screenImage) { YR_DEBUG_ALERT("GfxLowLevel::getLayout of the screen pass outside recording"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    VkImageLayout GfxLowLevel::getDepthLayout(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthLayout: the pass has no depth target"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        return p->depthLayout;
+    }
+
+    void GfxLowLevel::forgetState(RenderPass& pass) {
+        auto p = static_cast<RenderPassObject*>(pass.get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(RenderPass) outside recording"); return; }
+        p->pipeline = nullptr;
+        for(RenderPassObject::BoundSet& b : p->bound) b = RenderPassObject::BoundSet{};
+        p->boundVertex = p->boundInstance = p->boundIndex = VK_NULL_HANDLE;
+    }
+
+    void GfxLowLevel::forgetState(ComputePass& pass) {
+        auto d = static_cast<ComputeData*>(pass.state);
+        if(!d->cmd) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(ComputePass) outside recording"); return; }
+        d->pipeline = nullptr;
+        for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+    }
+
+    VkBuffer GfxLowLevel::getBuffer(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return VK_NULL_HANDLE; }
+        return b->copies[b->current].buffer;
+    }
+
+    VkBuffer GfxLowLevel::getBuffer(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return VK_NULL_HANDLE; }
+        return b->copies[b->current].buffer;
+    }
+
+    VkBuffer GfxLowLevel::getBuffer(const StorageBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return VK_NULL_HANDLE; }
+        return b->copies[b->current].buffer;
+    }
+
+    VmaAllocation GfxLowLevel::getAllocation(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return VK_NULL_HANDLE; }
+        return b->copies[b->current].alloc;
+    }
+
+    VmaAllocation GfxLowLevel::getAllocation(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return VK_NULL_HANDLE; }
+        return b->copies[b->current].alloc;
+    }
+
+    VmaAllocation GfxLowLevel::getAllocation(const StorageBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return VK_NULL_HANDLE; }
+        return b->copies[b->current].alloc;
+    }
+
+    VkDeviceSize GfxLowLevel::getIndexOffset(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->indexCapacity ? b->indexOffset : 0;
+    }
+
+    VkImage GfxLowLevel::getImage(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("empty or stale Texture handle"); return VK_NULL_HANDLE; }
+        return t->image;
+    }
+
+    VkImageView GfxLowLevel::getImageView(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("empty or stale Texture handle"); return VK_NULL_HANDLE; }
+        return t->view;
+    }
+
+    VmaAllocation GfxLowLevel::getAllocation(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("empty or stale Texture handle"); return VK_NULL_HANDLE; }
+        return t->alloc;
+    }
+
+    VkImageLayout GfxLowLevel::getLayout(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("empty or stale Texture handle"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        if(t->target) { YR_DEBUG_ALERT("GfxLowLevel::getLayout: a render pass target follows its pass; use getLayout(pass, i) or getDepthLayout(pass)"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        return t->shaderLayout;
+    }
+
+    VkSampler GfxLowLevel::getSampler(const Sampler& sampler) {
+        auto s = static_cast<const SamplerObject*>(sampler.get());
+        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale Sampler handle"); return VK_NULL_HANDLE; }
+        return s->sampler;
+    }
+
+    VkPipeline GfxLowLevel::getPipeline(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return VK_NULL_HANDLE; }
+        return p->pipeline;
+    }
+
+    VkPipelineLayout GfxLowLevel::getPipelineLayout(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return VK_NULL_HANDLE; }
+        return p->layout->layout;
+    }
+
+    VkPipeline GfxLowLevel::getPipeline(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return VK_NULL_HANDLE; }
+        return p->pipeline;
+    }
+
+    VkPipelineLayout GfxLowLevel::getPipelineLayout(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return VK_NULL_HANDLE; }
+        return p->layout->layout;
+    }
+
+    VkDescriptorSet GfxLowLevel::getDescriptorSet(const ShaderResourceSet& set) {
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return VK_NULL_HANDLE; }
+        VkDescriptorSet out = VK_NULL_HANDLE;
+        const VkResult r = s->current(&out);
+        if(r != VK_SUCCESS) { YR_DEBUG_ALERT("GfxLowLevel::getDescriptorSet: failed to make the current variant:", static_cast<int>(r)); return VK_NULL_HANDLE; }
+        return out;
+    }
+
+    VkDescriptorSetLayout GfxLowLevel::getDescriptorSetLayout(const ShaderResourceSet& set) {
+        auto s = static_cast<const SetObject*>(set.get());
+        if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return VK_NULL_HANDLE; }
+        return s->layout->layout;
     }
 }

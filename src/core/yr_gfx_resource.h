@@ -34,6 +34,9 @@
 namespace yr {
 
     class Graphics;
+    /// 저수준 접근: 엔진이 쓰는 백엔드 객체를 꺼내 줍니다. 정의는 백엔드마다 src/gfx/<backend>/yr_gfx_<backend>.h
+    /// (GLES·WebGL 은 gles_common/yr_gfx_gles_lowlevel.h)이고, 쓰는 쪽이 골라 include 합니다. 공개 클래스들의 friend 입니다.
+    class GfxLowLevel;
 
     // =====================================================================
     // 결과·기능
@@ -449,6 +452,7 @@ namespace yr {
     private:                                                            \
         friend class Graphics;                                          \
         friend class PresentGraph;   /* 화면 패스·그 깊이 타깃 */       \
+        friend class GfxLowLevel;                                       \
         friend Shared<Name, detail::GfxObject*>;                        \
         explicit Name(detail::GfxObject* o) : GfxHandle(o) {}           \
         /** 지연 해제 목록에 넣습니다. 링크된 백엔드가 정의합니다. */   \

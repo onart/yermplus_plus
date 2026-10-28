@@ -51,6 +51,7 @@ namespace yr {
     /// 정의는 링크된 백엔드의 번역 단위가 합니다.
     class Graphics {
         friend class Context;
+        friend class GfxLowLevel;
     public:
         /// CPU 가 GPU 보다 앞서 기록할 수 있는 프레임 수. 슬롯별 자원(펜스, 명령 버퍼 등)이 이만큼 있습니다.
         static constexpr uint32_t FRAMES_IN_FLIGHT = 2;
@@ -139,6 +140,7 @@ namespace yr {
     /// 전제: run 도중에는 노드 밖에서 그래픽스 큐에 내지 않습니다(그래프 실행 중 생성·업로드는 직렬 노드의 기록 콜백 안에서만 —
     /// 그 노드의 제출에 실립니다). 어기면 백엔드가 먼저 기록된 노드를 내고 나서 냅니다.
     class GfxGraph : public ExecGraph {
+        friend class GfxLowLevel;
     public:
         GfxGraph();
         ~GfxGraph() override;

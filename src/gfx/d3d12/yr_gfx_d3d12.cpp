@@ -27,6 +27,7 @@
 #elif defined(__clang__)
 #   pragma clang diagnostic pop
 #endif
+#include "yr_gfx_d3d12.h"   // 저수준 접근(GfxLowLevel)
 
 #include <algorithm>
 #include <atomic>
@@ -1726,6 +1727,7 @@ namespace yr {
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
             bool storage = false;
+            bool target = false;      // 패스 타깃(상태는 패스가 따라감 — RenderPassObject::colorState·depthState)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -2944,6 +2946,7 @@ namespace yr {
             D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_COMMON;
             bool screen = false;
             D3D12_CPU_DESCRIPTOR_HANDLE screenRtv{};   // 화면 패스: 이번 프레임 백버퍼의 RTV
+            ID3D12Resource* screenResource{};          // 화면 패스: record 동안 이번 프레임 백버퍼(저수준 접근이 읽음)
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 버퍼 수 상한(루트 서명 64 DWORD 라 실제로는 더 작음)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
@@ -3021,6 +3024,7 @@ namespace yr {
                 t->format = viewFormat;
                 t->width = width;
                 t->height = height;
+                t->target = true;
                 HRESULT hr = ctx->memory->CreateResource(&ad, &rd, state, &clear, &t->alloc, IID_NULL, nullptr);
                 if(FAILED(hr)) return hr;
                 t->resource = t->alloc->GetResource();
@@ -4187,9 +4191,11 @@ namespace yr {
         const D3D12_RESOURCE_BARRIER toRT = layoutTransitionBarrier(back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
         p->list->ResourceBarrier(1, &toRT);
         rp->screenRtv = rtvHandle(*p, index);
+        rp->screenResource = back;
         rp->open(p->list, serial);
         if(recorder) recorder->record(p->screen);
         rp->close();
+        rp->screenResource = nullptr;
         const D3D12_RESOURCE_BARRIER toPresent = layoutTransitionBarrier(back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
         p->list->ResourceBarrier(1, &toPresent);
 
@@ -4235,5 +4241,311 @@ namespace yr {
         t.color[0] = p && p->swapchain ? SCREEN_FORMAT : TextureFormat::NONE;
         t.depthStencil = passOptions->depth.format;
         return t;
+    }
+
+    // =====================================================================
+    // 저수준 접근 (spec-04l G6a, yr_gfx_d3d12.h)
+    // =====================================================================
+    //
+    // 엔진이 들고 있는 것을 AddRef 없이 그대로 돌려줍니다(세트 변형만 없으면 만듦). 화면 패스는 색 타깃 0 이 백버퍼라 colors[0] 이 비어
+    // 있고(screen), 지금 백버퍼·RTV 는 화면 노드가 record 동안 screenResource·screenRtv 에 둡니다.
+
+    IDXGIFactory4* GfxLowLevel::getFactory() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx ? ctx->factory : nullptr;
+    }
+
+    LUID GfxLowLevel::getAdapterLuid() {
+        YR_GFX_TICK_ONLY(LUID{});
+        return ctx && ctx->device ? ctx->adapter : LUID{};
+    }
+
+    ID3D12Device* GfxLowLevel::getDevice() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx ? ctx->device : nullptr;
+    }
+
+    D3D12MA::Allocator* GfxLowLevel::getAllocator() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx && ctx->device ? ctx->memory : nullptr;
+    }
+
+    ID3D12CommandQueue* GfxLowLevel::getDirectQueue() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx && ctx->device ? ctx->gq.queue : nullptr;
+    }
+
+    ID3D12Fence* GfxLowLevel::getFence() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx && ctx->device ? ctx->gq.fence : nullptr;
+    }
+
+    uint64_t GfxLowLevel::lastSubmitted() {
+        YR_GFX_TICK_ONLY(0);
+        return ctx && ctx->device ? ctx->gq.submitted : 0;
+    }
+
+    uint64_t GfxLowLevel::lastCompleted() {
+        YR_GFX_TICK_ONLY(0);
+        if(!ctx || !ctx->device) return 0;
+        ctx->gq.poll();   // 막지 않고 끝난 칸을 거둠(거둔 해제 대상은 다음 releaseFinished 가 판정)
+        return ctx->gq.completed;
+    }
+
+    ID3D12DescriptorHeap* GfxLowLevel::getCbvSrvUavHeap() {
+        return ctx && ctx->device ? ctx->cbvSrvGpu.blocks[0]->heap : nullptr;
+    }
+
+    ID3D12DescriptorHeap* GfxLowLevel::getSamplerHeap() {
+        return ctx && ctx->device ? ctx->samplerRing.heap : nullptr;
+    }
+
+    void GfxLowLevel::forgetState() {}
+
+    ID3D12GraphicsCommandList4* GfxLowLevel::getCommandList(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->list) { YR_DEBUG_ALERT("GfxLowLevel::getCommandList(RenderPass) outside recording"); return nullptr; }
+        return p->list;
+    }
+
+    ID3D12GraphicsCommandList4* GfxLowLevel::getCommandList(const ComputePass& pass) {
+        auto d = static_cast<const ComputeData*>(pass.state);
+        if(!d->cmd) { YR_DEBUG_ALERT("GfxLowLevel::getCommandList(ComputePass) outside recording"); return nullptr; }
+        return d->cmd;
+    }
+
+    ID3D12Resource* GfxLowLevel::getColorResource(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return nullptr; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorResource index", i, "out of range; the pass has", p->colorCount, "color targets"); return nullptr; }
+        if(p->colors[i]) return static_cast<const TextureObject*>(p->colors[i].get())->resource;
+        if(!p->screenResource) YR_DEBUG_ALERT("GfxLowLevel::getColorResource of the screen pass outside recording");
+        return p->screenResource;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE GfxLowLevel::getRtv(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return {}; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getRtv index", i, "out of range; the pass has", p->colorCount, "color targets"); return {}; }
+        if(!(p->screen && i == 0)) return ctx->rtvCpu.cpu(p->rtv, i);
+        if(!p->screenResource) { YR_DEBUG_ALERT("GfxLowLevel::getRtv of the screen pass outside recording"); return {}; }
+        return p->screenRtv;
+    }
+
+    ID3D12Resource* GfxLowLevel::getDepthResource(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return nullptr; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthResource: the pass has no depth target"); return nullptr; }
+        return static_cast<const TextureObject*>(p->depth.get())->resource;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE GfxLowLevel::getDsv(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return {}; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDsv: the pass has no depth target"); return {}; }
+        return ctx->dsvCpu.cpu(p->dsv, 0);
+    }
+
+    D3D12_RESOURCE_STATES GfxLowLevel::getState(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getState index", i, "out of range; the pass has", p->colorCount, "color targets"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(!(p->screen && i == 0)) return p->colorState[i];
+        // 화면 패스: 백버퍼는 record 동안만 RENDER_TARGET 이고, 그 밖은 화면 노드의 것(PRESENT)
+        if(!p->screenResource) { YR_DEBUG_ALERT("GfxLowLevel::getState of the screen pass outside recording"); return D3D12_RESOURCE_STATE_COMMON; }
+        return D3D12_RESOURCE_STATE_RENDER_TARGET;
+    }
+
+    D3D12_RESOURCE_STATES GfxLowLevel::getDepthState(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthState: the pass has no depth target"); return D3D12_RESOURCE_STATE_COMMON; }
+        return p->depthState;
+    }
+
+    void GfxLowLevel::forgetState(RenderPass& pass) {
+        auto p = static_cast<RenderPassObject*>(pass.get());
+        if(!p || !p->list) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(RenderPass) outside recording"); return; }
+        p->pipeline = nullptr;
+        p->root = nullptr;
+        for(RenderPassObject::BoundSet& b : p->bound) b = RenderPassObject::BoundSet{};
+        p->boundVertex = p->boundInstance = p->boundIndex = 0;
+        // 힙은 엔진이 명령 목록을 열 때 한 번만 묶으므로(open) 여기서 다시 묶음
+        ID3D12DescriptorHeap* heaps[] = { ctx->cbvSrvGpu.blocks[0]->heap, ctx->samplerRing.heap };
+        p->list->SetDescriptorHeaps(2, heaps);
+    }
+
+    void GfxLowLevel::forgetState(ComputePass& pass) {
+        auto d = static_cast<ComputeData*>(pass.state);
+        if(!d->cmd) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(ComputePass) outside recording"); return; }
+        d->pipeline = nullptr;
+        d->root = nullptr;
+        for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+        ID3D12DescriptorHeap* heaps[] = { ctx->cbvSrvGpu.blocks[0]->heap, ctx->samplerRing.heap };
+        d->cmd->SetDescriptorHeaps(2, heaps);
+    }
+
+    ID3D12Resource* GfxLowLevel::getResource(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return nullptr; }
+        return b->copies[b->current].resource;
+    }
+
+    ID3D12Resource* GfxLowLevel::getResource(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return nullptr; }
+        return b->copies[b->current].resource;
+    }
+
+    ID3D12Resource* GfxLowLevel::getResource(const StorageBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return nullptr; }
+        return b->copies[b->current].resource;
+    }
+
+    D3D12MA::Allocation* GfxLowLevel::getAllocation(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return nullptr; }
+        return b->copies[b->current].alloc;
+    }
+
+    D3D12MA::Allocation* GfxLowLevel::getAllocation(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return nullptr; }
+        return b->copies[b->current].alloc;
+    }
+
+    D3D12MA::Allocation* GfxLowLevel::getAllocation(const StorageBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return nullptr; }
+        return b->copies[b->current].alloc;
+    }
+
+    uint64_t GfxLowLevel::getIndexOffset(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->indexCapacity ? b->indexOffset : 0;
+    }
+
+    ID3D12Resource* GfxLowLevel::getResource(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return nullptr; }
+        return t->resource;
+    }
+
+    D3D12MA::Allocation* GfxLowLevel::getAllocation(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return nullptr; }
+        return t->alloc;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE GfxLowLevel::getSrvDescriptor(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return {}; }
+        return t->srv.block ? ctx->srvCpu.cpu(t->srv, 0) : D3D12_CPU_DESCRIPTOR_HANDLE{};
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE GfxLowLevel::getUavDescriptor(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return {}; }
+        return t->uav.block ? ctx->srvCpu.cpu(t->uav, 0) : D3D12_CPU_DESCRIPTOR_HANDLE{};
+    }
+
+    D3D12_RESOURCE_STATES GfxLowLevel::getState(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(t->target) { YR_DEBUG_ALERT("GfxLowLevel::getState: a render pass target follows its pass; use getState(pass, i) or getDepthState(pass)"); return D3D12_RESOURCE_STATE_COMMON; }
+        return D3D12_RESOURCE_STATE_COMMON;
+    }
+
+    D3D12_RESOURCE_STATES GfxLowLevel::getState(const ComputePass& pass, const Texture& texture) {
+        auto d = static_cast<const ComputeData*>(pass.state);
+        if(!d->cmd) { YR_DEBUG_ALERT("GfxLowLevel::getState(ComputePass, Texture) outside recording"); return D3D12_RESOURCE_STATE_COMMON; }
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(t->target) { YR_DEBUG_ALERT("GfxLowLevel::getState: a render pass target follows its pass; use getState(pass, i) or getDepthState(pass)"); return D3D12_RESOURCE_STATE_COMMON; }
+        for(const SetObject::StorageUse& u : d->states) {
+            if(u.resource == t->resource) return u.state;
+        }
+        return D3D12_RESOURCE_STATE_COMMON;
+    }
+
+    D3D12_RESOURCE_STATES GfxLowLevel::getState(const ComputePass& pass, const StorageBuffer& buffer) {
+        auto d = static_cast<const ComputeData*>(pass.state);
+        if(!d->cmd) { YR_DEBUG_ALERT("GfxLowLevel::getState(ComputePass, StorageBuffer) outside recording"); return D3D12_RESOURCE_STATE_COMMON; }
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return D3D12_RESOURCE_STATE_COMMON; }
+        if(!b->fixed) return D3D12_RESOURCE_STATE_GENERIC_READ;   // 갱신 가능 사본은 UPLOAD 힙
+        for(const SetObject::StorageUse& u : d->states) {
+            if(u.resource == b->copies[0].resource) return u.state;
+        }
+        return D3D12_RESOURCE_STATE_COMMON;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE GfxLowLevel::getSamplerDescriptor(const Sampler& sampler) {
+        auto s = static_cast<const SamplerObject*>(sampler.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale Sampler handle"); return {}; }
+        return ctx->samplerCpu.cpu(s->descriptor, 0);
+    }
+
+    ID3D12PipelineState* GfxLowLevel::getPipelineState(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return nullptr; }
+        return p->pso;
+    }
+
+    ID3D12RootSignature* GfxLowLevel::getRootSignature(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return nullptr; }
+        return p->root->rootSignature;
+    }
+
+    ID3D12PipelineState* GfxLowLevel::getPipelineState(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return nullptr; }
+        return p->pso;
+    }
+
+    ID3D12RootSignature* GfxLowLevel::getRootSignature(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return nullptr; }
+        return p->root->rootSignature;
+    }
+
+    GfxLowLevel::RootParameters GfxLowLevel::getRootParameters(const Pipeline& pipeline, uint32_t set) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return {}; }
+        if(set >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("GfxLowLevel::getRootParameters set out of range:", set); return {}; }
+        const RootSignatureEntry::SetParams& sp = p->root->params[set];
+        return { sp.table, sp.samplerTable, sp.firstDynamic, sp.firstDynamicStorage };
+    }
+
+    GfxLowLevel::RootParameters GfxLowLevel::getRootParameters(const ComputePipeline& pipeline, uint32_t set) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return {}; }
+        if(set >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("GfxLowLevel::getRootParameters set out of range:", set); return {}; }
+        const RootSignatureEntry::SetParams& sp = p->root->params[set];
+        return { sp.table, sp.samplerTable, sp.firstDynamic, sp.firstDynamicStorage };
+    }
+
+    int32_t GfxLowLevel::getPushParameter(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return -1; }
+        return p->root->pushParam;
+    }
+
+    int32_t GfxLowLevel::getPushParameter(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return -1; }
+        return p->root->pushParam;
+    }
+
+    D3D12_GPU_DESCRIPTOR_HANDLE GfxLowLevel::getDescriptorTable(const ShaderResourceSet& set) {
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return {}; }
+        SetObject::Variant v{};
+        const HRESULT hr = s->current(&v);
+        if(FAILED(hr)) { YR_DEBUG_ALERT("GfxLowLevel::getDescriptorTable: failed to make the current variant:", static_cast<int64_t>(hr)); return {}; }
+        return v.range.block ? ctx->cbvSrvGpu.gpu(v.range, 0) : D3D12_GPU_DESCRIPTOR_HANDLE{};
     }
 }
