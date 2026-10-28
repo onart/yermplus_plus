@@ -39,6 +39,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -3159,21 +3160,43 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
+            /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
+            struct VariantList {
+                std::vector<Variant> items;
+                std::unique_ptr<VariantList> older;
+            };
             bool writesStorage = false;                         // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
             std::vector<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
-            std::vector<Variant> variants;
+            std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
+
+            ~SetObject() { delete variants.load(std::memory_order_relaxed); }
 
             /// 지금 사본 조합의 세트. 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
-            /// 병렬 기록 노드의 작업 스레드도 부르므로, 기록 풀이 있으면 변형 목록·디스크립터 풀을 잠그고 봅니다.
+            /// 병렬 기록 노드의 작업 스레드도 부릅니다. 찾기는 내보낸 판을 잠금 없이 읽고(그리기마다 불려 잠그면 스레드끼리 다툼 —
+            /// G5 측정), 없어서 만들 때만 기록 풀이 있으면 디스크립터 풀·판 교체를 잠급니다.
             VkResult current(VkDescriptorSet* out) {
-                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
-                if(ctx->pool) lock.lock();
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
-                for(const Variant& v : variants) {
-                    if(v.key == key) {
-                        *out = v.set;
-                        return VK_SUCCESS;
+                const VariantList* list = variants.load(std::memory_order_acquire);
+                if(list) {
+                    for(const Variant& v : list->items) {
+                        if(v.key == key) {
+                            *out = v.set;
+                            return VK_SUCCESS;
+                        }
+                    }
+                }
+
+                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
+                if(ctx->pool) lock.lock();
+                VariantList* head = variants.load(std::memory_order_relaxed);   // 잠그는 동안 다른 스레드가 같은 변형을 만들었을 수 있음
+                if(head != list) {
+                    for(const Variant& v : head->items) {
+                        if(v.key == key) {
+                            *out = v.set;
+                            return VK_SUCCESS;
+                        }
                     }
                 }
 
@@ -3235,7 +3258,11 @@ namespace yr {
                     }
                 }
                 vkUpdateDescriptorSets(ctx->device, writeCount, writes, 0, nullptr);
-                variants.push_back(v);
+                auto next = std::make_unique<VariantList>();
+                if(head) next->items = head->items;
+                next->items.push_back(v);
+                next->older.reset(head);
+                variants.store(next.release(), std::memory_order_release);
                 *out = v.set;
                 return VK_SUCCESS;
             }
@@ -3246,13 +3273,15 @@ namespace yr {
             if(vma) {
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 풀에서 변형을 만들 수 있음
                 if(ctx->pool) lock.lock();
-                for(const SetObject::Variant& v : s->variants) ctx->descriptorPools.free(ctx->device, *v.block, *s->layout, v.set);
+                if(const SetObject::VariantList* list = s->variants.load(std::memory_order_relaxed)) {
+                    for(const SetObject::Variant& v : list->items) ctx->descriptorPools.free(ctx->device, *v.block, *s->layout, v.set);
+                }
             }
             delete s;   // 묶은 리소스의 참조도 여기서 놓임
         }
 
         void releaseSetGpu(VulkanObject* o, VmaAllocator) {
-            static_cast<SetObject*>(o)->variants.clear();   // 풀이 곧 통째로 놓임
+            delete static_cast<SetObject*>(o)->variants.exchange(nullptr, std::memory_order_relaxed);   // 풀이 곧 통째로 놓임
         }
     }
 

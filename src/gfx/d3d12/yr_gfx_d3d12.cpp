@@ -29,6 +29,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <cstring>
@@ -2612,28 +2613,51 @@ namespace yr {
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리(루트 SRV·UAV)
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
             std::vector<StorageUse> storageUses;                // 쓸 수 있는 저장 리소스마다(쓰는 버퍼·저장 텍스처, 샘플링 자리의 저장 텍스처 포함)
+            /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
+            /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
+            struct VariantList {
+                std::vector<Variant> items;
+                std::unique_ptr<VariantList> older;
+            };
             std::vector<const BufferObject*> updatable;         // 갱신 가능 정적 UBO·저장 버퍼(변형 열쇠의 순서)
-            std::vector<Variant> variants;
+            std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
 
             ~SetObject() override { releaseGpu(); }
             void releaseGpu() override {
                 std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);   // 작업 스레드가 같은 힙에서 변형을 만들 수 있음
                 if(ctx->pool) lock.lock();
-                for(Variant& v : variants) ctx->cbvSrvGpu.free(&v.range);
-                variants.clear();
+                VariantList* list = variants.exchange(nullptr, std::memory_order_relaxed);
+                if(list) {
+                    for(Variant& v : list->items) ctx->cbvSrvGpu.free(&v.range);
+                }
+                delete list;
             }
 
             /// 지금 사본 조합의 변형(값). 없으면 만들어 씁니다. 실패하면 *out 을 건드리지 않습니다.
-            /// 병렬 기록 노드의 작업 스레드도 부르므로, 기록 풀이 있으면 변형 목록·힙을 잠그고 봅니다(목록이 자라므로 값으로 돌려줌).
+            /// 병렬 기록 노드의 작업 스레드도 부릅니다. 찾기는 내보낸 판을 잠금 없이 읽고(그리기마다 불려 잠그면 스레드끼리 다툼 —
+            /// G5 측정), 없어서 만들 때만 기록 풀이 있으면 힙·판 교체를 잠급니다.
             HRESULT current(Variant* out) {
-                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
-                if(ctx->pool) lock.lock();
                 uint64_t key = 0;
                 for(size_t k = 0; k < updatable.size(); ++k) key |= uint64_t(updatable[k]->current) << (2 * k);
-                for(const Variant& v : variants) {
-                    if(v.key == key) {
-                        *out = v;
-                        return S_OK;
+                const VariantList* list = variants.load(std::memory_order_acquire);
+                if(list) {
+                    for(const Variant& v : list->items) {
+                        if(v.key == key) {
+                            *out = v;
+                            return S_OK;
+                        }
+                    }
+                }
+
+                std::unique_lock<std::mutex> lock(ctx->variantMutex, std::defer_lock);
+                if(ctx->pool) lock.lock();
+                VariantList* head = variants.load(std::memory_order_relaxed);   // 잠그는 동안 다른 스레드가 같은 변형을 만들었을 수 있음
+                if(head != list) {
+                    for(const Variant& v : head->items) {
+                        if(v.key == key) {
+                            *out = v;
+                            return S_OK;
+                        }
                     }
                 }
 
@@ -2684,7 +2708,11 @@ namespace yr {
                     ctx->device->CopyDescriptorsSimple(1, ctx->cbvSrvGpu.cpu(v.range, i++), ctx->srvCpu.cpu(textureWrites ? to->uav : to->srv, 0),
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                 }
-                variants.push_back(v);
+                auto next = std::make_unique<VariantList>();
+                if(head) next->items = head->items;
+                next->items.push_back(v);
+                next->older.reset(head);
+                variants.store(next.release(), std::memory_order_release);
                 *out = v;
                 return S_OK;
             }
