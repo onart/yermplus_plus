@@ -1,7 +1,8 @@
-// 컴퓨트·저장 버퍼를 아직 구현하지 않은 백엔드가 링크하는 빈 정의입니다(yr_gfx_resource.h 의 StorageBuffer·ComputePipeline,
-// yr_gfx_pass.h 의 ComputePass·ComputeGraph::execute). 생성은 모두 UNSUPPORTED 로 실패하므로 비어 있지 않은 핸들이 생기지 않고,
-// 핸들 멤버 함수는 불릴 일이 없습니다. 컴퓨트 노드는 콜백을 부르지 않습니다.
-// 백엔드가 컴퓨트를 구현하면 그 백엔드의 sources.cmake 에서 이 파일을 뺍니다.
+// 컴퓨트가 없는 백엔드(GLES 3.0·WebGL 2)가 링크하는 빈 정의입니다(yr_gfx_resource.h 의 StorageBuffer·ComputePipeline,
+// yr_gfx_pass.h 의 ComputePass·ComputeGraph::execute). GLES 3.1 컴퓨트는 범위 밖이라(spec-04j §8) "아직 안 함"이 아니라
+// "이 백엔드에는 없음"으로, 컴퓨트가 없는 Vulkan 장치와 같은 원인을 냅니다(사용자 2026-10-25): 저장 버퍼는 RESOURCE_TYPE,
+// 컴퓨트 파이프라인은 SHADER_STAGE(저장 텍스처는 각 백엔드의 createTexture 가 FORMAT_STORAGE 로 거름).
+// 생성이 모두 실패하므로 비어 있지 않은 핸들이 생기지 않고, 핸들 멤버 함수는 불릴 일이 없습니다. 컴퓨트 노드는 콜백을 부르지 않습니다.
 
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
@@ -9,16 +10,15 @@
 
 namespace yr {
 
-    namespace {
-        template<class H>
-        H unsupported() {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
-            return H{};
-        }
+    StorageBuffer Graphics::createStorageBuffer(const StorageBufferCreationOptions&) {
+        detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
+        return {};
     }
 
-    StorageBuffer Graphics::createStorageBuffer(const StorageBufferCreationOptions&) { return unsupported<StorageBuffer>(); }
-    ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions&) { return unsupported<ComputePipeline>(); }
+    ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions&) {
+        detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
+        return {};
+    }
 
     // 아래는 비어 있지 않은 핸들·기록 중인 컴퓨트 패스에서만 불리므로 닿지 않습니다.
     void StorageBuffer::disposeValue() { YR_DEBUG_ALERT("unreachable"); }

@@ -392,8 +392,12 @@ namespace yr {
             return DXGI_FORMAT_UNKNOWN;
         }
 
-        /// Mesh·UniformBuffer 공용.
+        /// Mesh·UniformBuffer·StorageBuffer 공용.
         /// 메시: 정점(+ 4 바이트 정렬한 인덱스) 한 버퍼. 고정이면 IMMUTABLE, 갱신 가능이면 DYNAMIC.
+        /// 저장 버퍼(G5e): 원시(raw) 버퍼(MISC_BUFFER_ALLOW_RAW_VIEWS)이고 셰이더에서는 ByteAddressBuffer·RWByteAddressBuffer 입니다.
+        ///   쓰는 버퍼는 DEFAULT + UAV, 읽기만 하는 고정 버퍼는 IMMUTABLE, 갱신 가능이면 DYNAMIC(update 마다 그림자를 통째로 올림).
+        ///   정적이면 버퍼 전체의 SRV(쓰면 UAV 도)를 만들 때 만들고, 동적이면 SRV·UAV 에 동적 오프셋이 없어 칸마다 따로 만든 뷰
+        ///   (FirstElement = 칸 위치)를 골라 묶습니다 — 뷰는 그 칸을 처음 묶을 때 만들어 둡니다(사용자 2026-10-25).
         /// 유니폼 버퍼: 정적이면 칸 하나 크기의 CB(고정이면 IMMUTABLE, 갱신 가능이면 DYNAMIC 이고 update 마다 그림자를 통째로 올림).
         ///   동적이면 11.0 은 칸 하나 크기의 단일 CB 이고, 그리기 직전에 고른 칸을 그림자에서 Map(WRITE_DISCARD) 으로 옮깁니다.
         ///   11.1(cbOffsetting)은 링 CB(앞쪽에 칸 전부 + 뒤쪽 이어 쓰기)이고, 그리기 직전에 고른 칸이 링에 없으면(update 뒤) 끝에
@@ -415,9 +419,52 @@ namespace yr {
             std::vector<uint32_t> ringOffsets;   // 동적 UBO(11.1): 칸마다 지금 내용이 든 바이트 위치. UINT32_MAX 면 없음(update 뒤·첫 DISCARD 전)
             uint32_t ringTail = 0;               // 동적 UBO(11.1): 이어 쓸 자리(처음은 ringSize 로 두어 DISCARD 부터)
             uint32_t ringSize = 0;               // 동적 UBO(11.1): 버퍼 크기
+            // 저장 버퍼
+            bool storage = false;
+            bool writable = false;
+            ID3D11ShaderResourceView* srv{};      // 정적: 버퍼 전체
+            ID3D11UnorderedAccessView* uav{};     // 정적·쓰는 버퍼: 버퍼 전체
+            std::vector<ID3D11ShaderResourceView*> elementSrvs;   // 동적: 칸마다(처음 쓸 때 만듦)
+            std::vector<ID3D11UnorderedAccessView*> elementUavs;  // 동적·쓰는 버퍼: 칸마다(처음 쓸 때 만듦)
+
+            /// 동적 저장 버퍼 칸 index 의 뷰(없으면 만듦). 쓰면 UAV, 아니면 SRV 를 *srvOut·*uavOut 중 하나에. 실패하면 false.
+            bool elementView(uint32_t index, bool write, ID3D11ShaderResourceView** srvOut, ID3D11UnorderedAccessView** uavOut) {
+                if(write) {
+                    if(!elementUavs[index]) {
+                        D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+                        ud.Format = DXGI_FORMAT_R32_TYPELESS;
+                        ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                        ud.Buffer.FirstElement = elementStride / 4 * index;
+                        ud.Buffer.NumElements = elementSize / 4;
+                        ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+                        const HRESULT hr = ctx->device->CreateUnorderedAccessView(buffer, &ud, &elementUavs[index]);
+                        if(FAILED(hr)) { LOGWITH("Failed to create a storage buffer element view:", static_cast<long>(hr)); return false; }
+                    }
+                    *uavOut = elementUavs[index];
+                    return true;
+                }
+                if(!elementSrvs[index]) {
+                    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+                    sd.Format = DXGI_FORMAT_R32_TYPELESS;
+                    sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+                    sd.BufferEx.FirstElement = elementStride / 4 * index;
+                    sd.BufferEx.NumElements = elementSize / 4;
+                    sd.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+                    const HRESULT hr = ctx->device->CreateShaderResourceView(buffer, &sd, &elementSrvs[index]);
+                    if(FAILED(hr)) { LOGWITH("Failed to create a storage buffer element view:", static_cast<long>(hr)); return false; }
+                }
+                *srvOut = elementSrvs[index];
+                return true;
+            }
 
             ~BufferObject() override { releaseGpu(); }
-            void releaseGpu() override { release(buffer); }
+            void releaseGpu() override {
+                for(ID3D11ShaderResourceView*& v : elementSrvs) release(v);
+                for(ID3D11UnorderedAccessView*& v : elementUavs) release(v);
+                release(uav);
+                release(srv);
+                release(buffer);
+            }
         };
     }
 
@@ -616,6 +663,122 @@ namespace yr {
         return true;
     }
 
+    // ---- 저장 버퍼 (spec-04j G5e) -----------------------------------------------------------------
+
+    StorageBuffer Graphics::createStorageBuffer(const StorageBufferCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        if(o.size == 0 || o.size % 4 || o.count == 0 || (!o.dynamic && o.count != 1)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.writable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
+            return {};
+        }
+        // 원시 뷰 하나가 볼 수 있는 4 바이트 원소 수(2^27)
+        if(uint64_t(o.size) / 4 > (uint64_t(1) << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->storage = true;
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->writable = o.writable;
+        b->elementSize = o.size;
+        b->elementStride = o.dynamic ? (o.size + D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT - 1) / D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT * D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT : o.size;
+        b->elementCount = o.count;
+        const size_t size = size_t(b->elementStride) * o.count;
+        if(size > UINT32_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
+        if(o.dynamic) {
+            b->elementSrvs.assign(o.count, nullptr);
+            if(o.writable) b->elementUavs.assign(o.count, nullptr);
+        }
+
+        // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride. 없으면 0. 갱신 가능이면 그림자가 처음 내용
+        std::vector<uint8_t> init(size, 0);
+        if(o.initialData) {
+            for(uint32_t i = 0; i < o.count; ++i) {
+                std::memcpy(init.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
+            }
+        }
+        // 정점·인덱스 입력 용도는 나중에 더하기만 하도록 미리 켭니다(사용자 2026-10-25, 원시 버퍼는 둘과 함께 쓸 수 있음).
+        D3D11_BUFFER_DESC bd{};
+        bd.ByteWidth = static_cast<UINT>(size);
+        bd.Usage = o.writable ? D3D11_USAGE_DEFAULT : o.fixed ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
+        bd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER
+            | (o.writable ? D3D11_BIND_UNORDERED_ACCESS : 0);
+        bd.CPUAccessFlags = bd.Usage == D3D11_USAGE_DYNAMIC ? D3D11_CPU_ACCESS_WRITE : 0;
+        bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        const D3D11_SUBRESOURCE_DATA data{ init.data(), 0, 0 };
+        HRESULT hr = ctx->device->CreateBuffer(&bd, &data, &b->buffer);
+        if(SUCCEEDED(hr) && !o.dynamic) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = DXGI_FORMAT_R32_TYPELESS;
+            sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+            sd.BufferEx.NumElements = o.size / 4;
+            sd.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+            hr = ctx->device->CreateShaderResourceView(b->buffer, &sd, &b->srv);
+            if(SUCCEEDED(hr) && o.writable) {
+                D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = DXGI_FORMAT_R32_TYPELESS;
+                ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+                ud.Buffer.NumElements = o.size / 4;
+                ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+                hr = ctx->device->CreateUnorderedAccessView(b->buffer, &ud, &b->uav);
+            }
+        }
+        if(FAILED(hr)) {   // 만든 것은 b 의 소멸자가 놓음
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        if(!o.fixed) b->shadow = std::move(init);
+        b->generation = ctx->generation;
+        ctx->live.link(b.get());
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b.release());
+    }
+
+    void StorageBuffer::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        std::memcpy(b->shadow.data() + size_t(b->elementStride) * index + offset, data, size);
+        // WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로 그림자를 통째로 올립니다(UniformBuffer 정적과 같음). 뷰는 그대로 유효합니다.
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+        if(FAILED(hr)) {
+            LOGWITH("Failed to map a storage buffer:", static_cast<long>(hr));
+            return false;
+        }
+        std::memcpy(m.pData, b->shadow.data(), b->shadow.size());
+        ctx->context->Unmap(b->buffer, 0);
+        return true;
+    }
+
+    bool StorageBuffer::isUploaded() const {
+        auto b = static_cast<const BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;
+    }
+
     // =====================================================================
     // 텍스처·샘플러 (spec-04d G4a-1, G2d 를 따라감)
     // =====================================================================
@@ -630,14 +793,19 @@ namespace yr {
         };
 
         /// 텍스처. 렌더 타깃이면 sampledAfter 일 때만 SRV 가 있고, 첨부용 뷰(RTV·DSV)는 패스가 듭니다.
+        /// 저장 텍스처(G5e)는 DEFAULT + UAV 이고, 셰이더가 읽기만 하는 자리에는 SRV 를 묶습니다.
         struct TextureObject : D3D11Object {
             ID3D11Texture2D* texture{};
             ID3D11ShaderResourceView* srv{};
+            ID3D11UnorderedAccessView* uav{};          // 저장 텍스처만
             uint32_t width = 0, height = 0;
+            TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
+            bool storage = false;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
+                release(uav);
                 release(srv);
                 release(texture);
             }
@@ -742,13 +910,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.storage) {   // 저장 텍스처는 G5e 에서
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
-            return {};
-        }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
-        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || !o.data
+        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -769,18 +933,31 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
+        if(o.storage && (cube || o.mipLevels != 1)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
+            return {};
+        }
+        if(o.storage && !supportsFormat(o.format, FormatUsage::STORAGE)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+            return {};
+        }
 
         auto t = std::make_unique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
+        t->engineFormat = o.format;
+        t->storage = o.storage;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
         // 서브리소스 순서(면마다 밉 0, 1, …)가 원본 데이터 순서와 같습니다(D3D11CalcSubresource = 밉 + 면 × 밉 수).
+        // 데이터 없는 저장 텍스처는 0 으로 시작합니다.
         const uint32_t layers = cube ? 6 : 1;
         std::vector<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
-        const uint8_t* src = static_cast<const uint8_t*>(o.data);
+        std::vector<uint8_t> zeros;
+        if(!o.data) zeros.assign(size_t(o.width) * o.height * texel, 0);
+        const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
         for(uint32_t layer = 0; layer < layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
@@ -795,8 +972,8 @@ namespace yr {
         td.ArraySize = layers;
         td.Format = format;
         td.SampleDesc.Count = 1;
-        td.Usage = D3D11_USAGE_IMMUTABLE;
-        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.Usage = o.storage ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (o.storage ? D3D11_BIND_UNORDERED_ACCESS : 0);
         td.MiscFlags = cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0;
         HRESULT hr = ctx->device->CreateTexture2D(&td, init.data(), &t->texture);
         if(SUCCEEDED(hr)) {
@@ -811,6 +988,12 @@ namespace yr {
                 vd.Texture2D.MipLevels = o.mipLevels;
             }
             hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+        }
+        if(SUCCEEDED(hr) && o.storage) {
+            D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+            ud.Format = format;
+            ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+            hr = ctx->device->CreateUnorderedAccessView(t->texture, &ud, &t->uav);
         }
         if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
             detail::setGfxResult(toResult(hr), hr);
@@ -859,9 +1042,19 @@ namespace yr {
                 break;
             case FormatUsage::COLOR_TARGET: need = D3D11_FORMAT_SUPPORT_RENDER_TARGET; break;
             case FormatUsage::DEPTH_TARGET: need = D3D11_FORMAT_SUPPORT_DEPTH_STENCIL; break;
+            // 쓰기만은 형식 있는 UAV 저장, 읽고 쓰기는 형식 있는 UAV 읽기까지(기능 수준 11_0 은 R32 계열만 — 장치가 답함).
+            // 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
             case FormatUsage::STORAGE:
-            case FormatUsage::STORAGE_READ_WRITE:
-                return false;   // 저장 텍스처는 G5e 에서
+            case FormatUsage::STORAGE_READ_WRITE: {
+                UINT support = 0;
+                const UINT need1 = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+                if(FAILED(ctx->device->CheckFormatSupport(f, &support)) || (support & need1) != need1) return false;
+                D3D11_FEATURE_DATA_FORMAT_SUPPORT2 fs2{ f, 0 };
+                const UINT need2 = usage == FormatUsage::STORAGE_READ_WRITE
+                    ? D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE | D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD : D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+                return SUCCEEDED(ctx->device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &fs2, sizeof(fs2)))
+                    && (fs2.OutFormatSupport2 & need2) == need2;
+            }
         }
         if(need == 0) {
             YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
@@ -924,6 +1117,11 @@ namespace yr {
                 { ShaderResourceType::DYNAMIC_UBO, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT },
                 { ShaderResourceType::SAMPLED_TEXTURE, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT },
                 { ShaderResourceType::SAMPLER, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT },
+                // 저장 리소스는 읽기만 하면 t, 쓰면 u(도구가 기능 수준 11_0 의 8 칸 안에서 매김)
+                { ShaderResourceType::STATIC_STORAGE, uint32_t((l.readonlyStorage & 1u) ? D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT : D3D11_PS_CS_UAV_REGISTER_COUNT) },
+                { ShaderResourceType::DYNAMIC_STORAGE, uint32_t((l.readonlyStorage & 2u) ? D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT : D3D11_PS_CS_UAV_REGISTER_COUNT) },
+                { ShaderResourceType::STORAGE_TEXTURE, uint32_t(l.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY)
+                    ? D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT : D3D11_PS_CS_UAV_REGISTER_COUNT) },
             };
             for(const auto& c : classes) {
                 const uint32_t t = static_cast<uint32_t>(c.type);
@@ -1257,6 +1455,21 @@ namespace yr {
             return {};
         }
 
+        // ---- 저장 리소스: 그래픽스 단계는 읽기만(정점·조각 셰이더의 쓰기는 범위 밖 — 노드 사이 넘김이 컴퓨트 노드에만 있음) ----
+        for(const ShaderModuleObject* m : { vsm, fsm }) {
+            if(!m) continue;
+            for(const ShaderSetLayout& l : m->sets) {
+                const bool writes = (l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] && !(l.readonlyStorage & 2u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)]
+                        && l.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
+                if(writes) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::GRAPHICS_STORAGE_WRITE);
+                    return {};
+                }
+            }
+        }
+
         // ---- 레이아웃: 단계마다 같은 세트를 같게 선언했는가, push 크기는 단계 중 큰 쪽. 레지스터는 단계마다 셰이더의 것 ----
         // 레지스터 한도는 굽는 도구가 단계마다 이미 지켰습니다(D3D11 단계당 b 14·t 128·s 16).
         auto p = std::make_unique<PipelineObject>();
@@ -1273,7 +1486,8 @@ namespace yr {
                     p->sets[s] = l;
                     p->declared[s] = true;
                 }
-                else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage) {
+                else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -1342,6 +1556,57 @@ namespace yr {
     void Pipeline::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
 
     // =====================================================================
+    // 컴퓨트 파이프라인 (spec-04j G5e)
+    // =====================================================================
+    //
+    // 컴퓨트 셰이더 객체 하나와, 세트를 묶을 때 쓸 레이아웃·레지스터(그래픽스 파이프라인의 한 단계 몫)입니다.
+
+    namespace {
+        struct ComputePipelineObject : D3D11Object {
+            ID3D11ComputeShader* cs{};
+            uint32_t pushSize = 0;
+            bool declared[SHADER_SET_COUNT]{};
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};
+
+            ~ComputePipelineObject() override { releaseGpu(); }
+            void releaseGpu() override { release(cs); }
+        };
+    }
+
+    ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions& o) {
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        const auto csm = o.computeShader ? static_cast<const ShaderModuleObject*>(o.computeShader->get()) : nullptr;
+        if(!csm || !csm->isCurrent() || csm->stage != ShaderStage::COMPUTE) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(csm->pushSize > SHADER_PUSH_CONSTANT_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        auto p = std::make_unique<ComputePipelineObject>();
+        const HRESULT hr = csm->shader->QueryInterface(IID_PPV_ARGS(&p->cs));
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        p->pushSize = csm->pushSize;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            p->sets[s] = csm->sets[s];
+            for(uint16_t c : p->sets[s].count) p->declared[s] |= c != 0;
+        }
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ComputePipeline(p.release());
+    }
+
+    void ComputePipeline::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
+
+    // =====================================================================
     // 셰이더 리소스 세트 (spec-04d G4a-1, G2g 를 따라감)
     // =====================================================================
     //
@@ -1350,16 +1615,24 @@ namespace yr {
 
     namespace {
         /// 불변 세트. 묶은 리소스의 참조를 쥐고, 그리기 때 넘길 COM 포인터를 같은 순서로 모아 둡니다(핸들이 쥐므로 AddRef 하지 않음).
+        /// 저장 리소스(G5e)는 셰이더가 읽기만 하는 자리면 SRV(t), 쓰면 UAV(u)를 모읍니다. 동적 저장 버퍼는 칸마다 뷰가 달라 묶을 때 고릅니다.
         struct SetObject : D3D11Object {
             ShaderSetLayout layout{};                         // 타입별 개수·읽기 전용 표시(파이프라인과 대조)
             std::vector<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
             std::vector<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
             std::vector<Texture> textures;                    // SAMPLED_TEXTURE 자리
             std::vector<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            std::vector<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
+            std::vector<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
+            std::vector<Texture> storageTextures;             // STORAGE_TEXTURE 자리
             std::vector<ID3D11Buffer*> cbs;
             std::vector<ID3D11Buffer*> dynamicCbs;
             std::vector<ID3D11ShaderResourceView*> srvs;
             std::vector<ID3D11SamplerState*> samplerStates;
+            std::vector<ID3D11ShaderResourceView*> storageSrvs;          // STATIC_STORAGE(읽기만 하는 자리)
+            std::vector<ID3D11UnorderedAccessView*> storageUavs;         // STATIC_STORAGE(쓰는 자리)
+            std::vector<ID3D11ShaderResourceView*> storageTextureSrvs;   // STORAGE_TEXTURE(읽기만 하는 자리)
+            std::vector<ID3D11UnorderedAccessView*> storageTextureUavs;  // STORAGE_TEXTURE(쓰는 자리)
 
             void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
         };
@@ -1385,10 +1658,8 @@ namespace yr {
             desc = m->sets[o.set];
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼·저장 텍스처 — G5)
-        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
-            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
-            || count(ShaderResourceType::STORAGE_TEXTURE)) {
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -1397,16 +1668,23 @@ namespace yr {
         const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
         if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
             || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
-            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))
+            || o.storageBufferCount != count(ShaderResourceType::STATIC_STORAGE)
+            || o.dynamicStorageBufferCount != count(ShaderResourceType::DYNAMIC_STORAGE)
+            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)) {
             LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
-                count(ShaderResourceType::SAMPLER), ")");
+                count(ShaderResourceType::SAMPLER), ", storage buffer", o.storageBufferCount, "/", count(ShaderResourceType::STATIC_STORAGE),
+                ", dynamic storage buffer", o.dynamicStorageBufferCount, "/", count(ShaderResourceType::DYNAMIC_STORAGE),
+                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
-            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)
+            || (o.storageBufferCount && !o.storageBuffers) || (o.dynamicStorageBufferCount && !o.dynamicStorageBuffers)
+            || (o.storageTextureCount && !o.storageTextures)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -1420,7 +1698,7 @@ namespace yr {
             const uint32_t n = dynamicSlot ? o.dynamicUniformBufferCount : o.uniformBufferCount;
             for(uint32_t i = 0; i < n; ++i) {
                 const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
-                if(!b || !b->isCurrent()) {
+                if(!b || !b->isCurrent() || b->storage) {
                     detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                     return {};
                 }
@@ -1455,6 +1733,65 @@ namespace yr {
             s->samplers.push_back(*o.samplers[i]);
             s->samplerStates.push_back(sm->state);
         }
+        // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const StorageBuffer* const* list = dynamicSlot ? o.dynamicStorageBuffers : o.storageBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicStorageBufferCount : o.storageBufferCount;
+            const bool slotWrites = !(desc.readonlyStorage & (dynamicSlot ? 2u : 1u));
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !b->isCurrent() || !b->storage) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "storage buffer slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_DYNAMIC_FLAG);
+                    return {};
+                }
+                if(slotWrites && !b->writable) {
+                    LOGWITH("Shader resource set mismatch: the shader writes storage buffer slot", i, "but the buffer was created with writable = false");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
+                if(!dynamicSlot && slotWrites) s->storageUavs.push_back(b->uav);
+                else if(!dynamicSlot) s->storageSrvs.push_back(b->srv);
+            }
+        }
+        // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
+        constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+        const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
+        const bool readOnly = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY);
+        const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
+        for(uint32_t i = 0; i < o.storageTextureCount; ++i) {
+            const auto t = o.storageTextures[i] ? static_cast<const TextureObject*>(o.storageTextures[i]->get()) : nullptr;
+            if(!t || !t->isCurrent()) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!t->storage) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "got a texture created with storage = false");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FLAG);
+                return {};
+            }
+            if(t->engineFormat != imageFormat) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's format qualifier is", static_cast<uint32_t>(imageFormat), "(TextureFormat values)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
+                return {};
+            }
+            if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+                return {};
+            }
+            s->storageTextures.push_back(*o.storageTextures[i]);
+            if(readOnly) s->storageTextureSrvs.push_back(t->srv);
+            else s->storageTextureUavs.push_back(t->uav);
+        }
 
         s->generation = ctx->generation;
         ctx->live.link(s.get());
@@ -1464,8 +1801,25 @@ namespace yr {
 
     void ShaderResourceSet::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
 
-    // 준고급 기능은 인터페이스가 생길 때 채웁니다.
-    bool Graphics::supports(GfxFeature) { return false; }
+    // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 기능 수준 11_0 이면 늘 있습니다(CS 5.0). 병렬 기록은 없습니다(즉시형).
+    bool Graphics::supports(GfxFeature feature) {
+        if(!ctx || !ctx->device) return false;
+        switch(feature) {
+            case GfxFeature::SUBPASS: return false;
+            case GfxFeature::GEOMETRY_SHADER: return false;
+            case GfxFeature::TESSELLATION: return false;
+            case GfxFeature::COMPUTE: return true;
+            case GfxFeature::COMBINED_SAMPLER: return false;
+            case GfxFeature::STORAGE_BUFFER: return true;
+            case GfxFeature::LAYERED_RENDERING: return false;
+            case GfxFeature::CUBE_ARRAY: return false;
+            case GfxFeature::POINT_LIST: return false;
+            case GfxFeature::STORAGE_TEXTURE: return true;
+            case GfxFeature::PARALLEL_RECORDING: return false;
+        }
+        YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
+        return false;
+    }
 
     // =====================================================================
     // 패스·패스 노드 (spec-04d G4a-2, G3 를 따라감)
@@ -1495,12 +1849,12 @@ namespace yr {
             ID3D11DepthStencilView* dsv{};
             bool borrowedColor = false;                // 화면 패스: rtvs[0] 은 빌린 것
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
-            static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 UBO 수 상한(Vulkan 과 같음)
+            static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 버퍼 수 상한(Vulkan 과 같음)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
             struct WantedSet {
                 SetObject* set = nullptr;
                 uint32_t indexCount = 0;
-                uint32_t indices[MAX_DYNAMIC_INDICES]{};   // 칸 번호(11.0 은 그 칸을 단일 CB 로 옮김)
+                uint32_t indices[MAX_DYNAMIC_INDICES]{};   // 칸 번호: 동적 UBO(11.0 은 그 칸을 단일 CB 로 옮김) 다음 동적 저장 버퍼(칸 뷰)
             };
             bool recording = false;
             const PipelineObject* pipeline = nullptr;
@@ -1759,18 +2113,19 @@ namespace yr {
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
         if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
-        // 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
-        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        // 동적 UBO, 이어서 동적 저장 버퍼마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
         if(dynamicIndexCount != n || (n && !dynamicIndices)) {
             YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
             return;
         }
-        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
         RenderPassObject::WantedSet w;
         w.set = s;
         w.indexCount = n;
         for(uint32_t i = 0; i < n; ++i) {
-            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
             if(dynamicIndices[i] >= b->elementCount) {
                 YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
                 return;
@@ -1854,7 +2209,8 @@ namespace yr {
             RenderPassObject::WantedSet& w = p->wanted[s];
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
-            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage) {
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -1981,6 +2337,27 @@ namespace yr {
                         std::memcpy(bc.samplers[st] + smp, so.samplerStates.data(), n * sizeof(ID3D11SamplerState*));
                     }
                 }
+                // 저장 리소스(그래픽스 단계는 읽기만 — 파이프라인이 거름): 텍스처와 같은 SRV 칸(t). 동적 저장 버퍼는 고른 칸의 뷰
+                ID3D11ShaderResourceView* dynSrvs[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+                const size_t nu = so.dynamicUniformBuffers.size();
+                for(size_t i = 0; i < so.dynamicStorageBuffers.size(); ++i) {
+                    auto b = static_cast<BufferObject*>(so.dynamicStorageBuffers[i].get());
+                    if(!b->elementView(w.indices[nu + i], false, &dynSrvs[i], nullptr)) return;
+                }
+                const struct { uint8_t reg; UINT n; ID3D11ShaderResourceView* const* views; } storageSrvs[] = {
+                    { reg[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)], UINT(so.storageSrvs.size()), so.storageSrvs.data() },
+                    { reg[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)], UINT(so.dynamicStorageBuffers.size()), dynSrvs },
+                    { reg[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)], UINT(so.storageTextureSrvs.size()), so.storageTextureSrvs.data() },
+                };
+                for(const auto& v : storageSrvs) {
+                    if(v.reg == SHADER_NO_REGISTER || v.n == 0) continue;
+                    if(std::memcmp(bc.srvs[st] + v.reg, v.views, v.n * sizeof(ID3D11ShaderResourceView*)) != 0) {
+                        if(st == 0) c->VSSetShaderResources(v.reg, v.n, v.views);
+                        else c->PSSetShaderResources(v.reg, v.n, v.views);
+                        std::memcpy(bc.srvs[st] + v.reg, v.views, v.n * sizeof(ID3D11ShaderResourceView*));
+                        bc.srvEnd[st] = std::max(bc.srvEnd[st], uint32_t(v.reg) + v.n);
+                    }
+                }
             }
         }
 
@@ -2067,7 +2444,7 @@ namespace yr {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
             if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
-            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
             YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
@@ -2078,7 +2455,8 @@ namespace yr {
         uint32_t used = 0;
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!item.sets[s]) continue;
-            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            auto so = static_cast<const SetObject*>(item.sets[s]->get());
+            const uint32_t n = static_cast<uint32_t>(so->dynamicUniformBuffers.size() + so->dynamicStorageBuffers.size());
             bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
             used += n;
         }
@@ -2134,6 +2512,284 @@ namespace yr {
             if(rp->dsv && o.depth.store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->dsv);
         }
         c->OMSetRenderTargets(0, nullptr, nullptr);
+    }
+
+    // =====================================================================
+    // 컴퓨트 패스·노드 (spec-04j G5e)
+    // =====================================================================
+    //
+    // 즉시형이라 원시 함수가 그대로 CS 단계 호출입니다(Vulkan 처럼 정해 둔 세트를 디스패치 직전에 묶음). 디스패치 사이·노드 사이의
+    // 메모리 위험은 런타임이 맞추므로 memoryBarrier 는 할 일이 없습니다. 런타임이 하지 않는 것은 묶음 충돌 정리뿐입니다 — 한 리소스를
+    // 입력(SRV)과 출력(UAV)에 함께 묶을 수 없어, 겹치면 런타임이 조용히 입력 쪽을 null 로 바꿉니다(디버그 레이어는 경고). 그래서
+    //   노드 시작: 정점·조각 단계에 SRV 로 묶인 것을 풂(이 노드가 UAV 로 묶을 리소스가 남아 있으면 BindCache 가 실제와 어긋남 — 패스 열기와 같음).
+    //   디스패치마다: CS 의 UAV 를 먼저 풀고 SRV, 이어서 UAV 를 묶음(앞 디스패치가 쓴 것을 이번에 SRV 로 읽을 수 있게).
+    //   노드 끝: CS 의 UAV·SRV 를 풂(다음 노드가 쓴 것을 SRV 로 읽을 수 있게). spec-04j §4-4 의 "UAV 묶음을 풀어 SRV 로" 자리입니다.
+    // CS 묶음은 기억하지 않고 디스패치마다 다시 묶습니다(BindCache 는 정점·조각만).
+
+    namespace {
+        /// 컴퓨트 노드의 기록 상태(노드가 record 를 부르는 동안만, execute 의 지역 변수). ComputePass 의 state 가 이것을 가리킵니다.
+        struct ComputeData {
+            bool recording = false;
+            const ComputePipelineObject* pipeline = nullptr;
+            RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
+            uint32_t srvEnd = 0;   // CS 에 묶은 SRV 칸의 끝(노드 끝에 풂)
+        };
+
+        ID3D11ShaderResourceView* const NULL_SRVS[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
+        ID3D11UnorderedAccessView* const NULL_UAVS[D3D11_PS_CS_UAV_REGISTER_COUNT]{};
+    }
+
+    void ComputePass::bindPipeline(const ComputePipeline& pipeline) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
+        auto po = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(d->pipeline == po) return;   // 같은 파이프라인은 생략
+        ctx->context->CSSetShader(po->cs, nullptr, 0);
+        d->pipeline = po;
+    }
+
+    void ComputePass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("ComputePass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.indexCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.indices[i] = dynamicIndices[i];
+        }
+        d->wanted[slot] = w;
+    }
+
+    void ComputePass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::push outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::push without a pipeline"); return; }
+        const uint32_t pushSize = d->pipeline->pushSize;
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > pushSize || size > pushSize - offset) {
+            YR_DEBUG_ALERT("ComputePass::push range", offset, "+", size, "does not fit the pipeline's push size", pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        std::memcpy(ctx->pushShadow + offset, data, size);
+        ctx->pushDirty = true;   // 디스패치 직전에 올림
+    }
+
+    void ComputePass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
+        constexpr uint32_t MAX_GROUPS = D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+        if(x == 0 || y == 0 || z == 0 || x > MAX_GROUPS || y > MAX_GROUPS || z > MAX_GROUPS) {
+            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", MAX_GROUPS);
+            return;
+        }
+        const ComputePipelineObject* po = d->pipeline;
+        ID3D11DeviceContext* c = ctx->context;
+
+        // ---- 세트: RenderPass::draw 와 같은 규칙. 먼저 모두 검사하고 동적 UBO 를 올린 뒤에 묶음(draw 의 주석) ----
+        const uint64_t drawSerial = ++ctx->drawSerial;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            // 동적 UBO(11.1): 고른 칸이 링에 없으면 끝에 NO_OVERWRITE 로 이어 씀, 꽉 차면 DISCARD 로 처음부터(draw 와 같음)
+            if(ctx->cbOffsetting) {
+                for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                    auto b = static_cast<BufferObject*>(so.dynamicUniformBuffers[i].get());
+                    const uint32_t index = w.indices[i];
+                    if(b->ringOffsets[index] != UINT32_MAX) continue;
+                    const bool full = b->ringTail + b->elementStride > b->ringSize;
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    const HRESULT hr = c->Map(b->buffer, 0, full ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+                    if(FAILED(hr)) {
+                        LOGWITH("Failed to map a dynamic uniform buffer:", static_cast<long>(hr));
+                        return;
+                    }
+                    if(full) {
+                        const uint32_t base = b->elementStride * b->elementCount;
+                        std::memcpy(mapped.pData, b->shadow.data(), base);
+                        for(uint32_t k = 0; k < b->elementCount; ++k) b->ringOffsets[k] = b->elementStride * k;
+                        b->ringTail = base;
+                    }
+                    else {
+                        std::memcpy(static_cast<uint8_t*>(mapped.pData) + b->ringTail, b->shadow.data() + size_t(b->elementStride) * index, b->elementSize);
+                        b->ringOffsets[index] = b->ringTail;
+                        b->ringTail += b->elementStride;
+                    }
+                    c->Unmap(b->buffer, 0);
+                }
+                continue;
+            }
+            // 동적 UBO(11.0): 단일 CB 에 고른 칸을 옮김(draw 와 같음)
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t index = w.indices[i];
+                if(b->drawSerial == drawSerial && b->drawIndex != index) {
+                    YR_DEBUG_ALERT("one dispatch binds the same dynamic UBO with two indices (", b->drawIndex, "and", index, "); D3D11 11.0 holds one");
+                    return;
+                }
+                b->drawSerial = drawSerial;
+                b->drawIndex = index;
+                if(b->loadedIndex == index) continue;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map a dynamic uniform buffer:", static_cast<long>(hr));
+                    return;
+                }
+                std::memcpy(mapped.pData, b->shadow.data() + size_t(b->elementStride) * index, b->elementSize);
+                c->Unmap(b->buffer, 0);
+                b->loadedIndex = index;
+            }
+        }
+        c->CSSetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, NULL_UAVS, nullptr);
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = d->wanted[s];
+            const SetObject& so = *w.set;
+            const uint8_t* reg = po->sets[s].d3d11Register;
+            auto r = [&](ShaderResourceType t) { return reg[static_cast<uint32_t>(t)]; };
+            // 상수 버퍼: 정적, 동적(11.1 은 고른 칸의 링 자리, 11.0 은 단일 CB)
+            if(r(ShaderResourceType::STATIC_UBO) != SHADER_NO_REGISTER && !so.cbs.empty()) {
+                c->CSSetConstantBuffers(r(ShaderResourceType::STATIC_UBO), UINT(so.cbs.size()), so.cbs.data());
+            }
+            if(r(ShaderResourceType::DYNAMIC_UBO) != SHADER_NO_REGISTER && !so.dynamicCbs.empty()) {
+                const UINT n = UINT(so.dynamicCbs.size());
+                if(ctx->cbOffsetting) {
+                    UINT first[RenderPassObject::MAX_DYNAMIC_INDICES]{}, num[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+                    for(UINT i = 0; i < n; ++i) {
+                        auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                        first[i] = b->ringOffsets[w.indices[i]] / 16;
+                        num[i] = b->elementStride / 16;
+                    }
+                    ctx->context1->CSSetConstantBuffers1(r(ShaderResourceType::DYNAMIC_UBO), n, so.dynamicCbs.data(), first, num);
+                }
+                else {
+                    c->CSSetConstantBuffers(r(ShaderResourceType::DYNAMIC_UBO), n, so.dynamicCbs.data());
+                }
+            }
+            if(r(ShaderResourceType::SAMPLER) != SHADER_NO_REGISTER && !so.samplerStates.empty()) {
+                c->CSSetSamplers(r(ShaderResourceType::SAMPLER), UINT(so.samplerStates.size()), so.samplerStates.data());
+            }
+            // 동적 저장 버퍼: 고른 칸의 뷰(셰이더가 읽기만 하면 SRV, 아니면 UAV)
+            const bool dynamicWrites = !(so.layout.readonlyStorage & 2u);
+            ID3D11ShaderResourceView* dynSrvs[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+            ID3D11UnorderedAccessView* dynUavs[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+            const size_t nu = so.dynamicUniformBuffers.size();
+            for(size_t i = 0; i < so.dynamicStorageBuffers.size(); ++i) {
+                auto b = static_cast<BufferObject*>(so.dynamicStorageBuffers[i].get());
+                if(!b->elementView(w.indices[nu + i], dynamicWrites, &dynSrvs[i], &dynUavs[i])) return;
+            }
+            // SRV(t): 텍스처, 읽기만 하는 저장 버퍼·저장 텍스처
+            const struct { uint8_t reg; UINT n; ID3D11ShaderResourceView* const* views; } srvLists[] = {
+                { r(ShaderResourceType::SAMPLED_TEXTURE), UINT(so.srvs.size()), so.srvs.data() },
+                { r(ShaderResourceType::STATIC_STORAGE), UINT(so.storageSrvs.size()), so.storageSrvs.data() },
+                { r(ShaderResourceType::DYNAMIC_STORAGE), dynamicWrites ? 0u : UINT(so.dynamicStorageBuffers.size()), dynSrvs },
+                { r(ShaderResourceType::STORAGE_TEXTURE), UINT(so.storageTextureSrvs.size()), so.storageTextureSrvs.data() },
+            };
+            for(const auto& v : srvLists) {
+                if(v.reg == SHADER_NO_REGISTER || v.n == 0) continue;
+                c->CSSetShaderResources(v.reg, v.n, v.views);
+                d->srvEnd = std::max(d->srvEnd, uint32_t(v.reg) + v.n);
+            }
+            // UAV(u): 쓰는 저장 버퍼·저장 텍스처
+            const struct { uint8_t reg; UINT n; ID3D11UnorderedAccessView* const* views; } uavLists[] = {
+                { r(ShaderResourceType::STATIC_STORAGE), UINT(so.storageUavs.size()), so.storageUavs.data() },
+                { r(ShaderResourceType::DYNAMIC_STORAGE), dynamicWrites ? UINT(so.dynamicStorageBuffers.size()) : 0u, dynUavs },
+                { r(ShaderResourceType::STORAGE_TEXTURE), UINT(so.storageTextureUavs.size()), so.storageTextureUavs.data() },
+            };
+            for(const auto& v : uavLists) {
+                if(v.reg == SHADER_NO_REGISTER || v.n == 0) continue;
+                c->CSSetUnorderedAccessViews(v.reg, v.n, v.views, nullptr);
+            }
+        }
+
+        // ---- push: b0(draw 와 같은 올리기, CS 에 묶음) ----
+        if(po->pushSize) {
+            if(!ctx->pushBuffer) { YR_DEBUG_ALERT("no push constant buffer (creation failed)"); return; }
+            if(ctx->pushDirty) {
+                const bool full = ctx->cbOffsetting && ctx->pushTail + 256 > PUSH_RING_SIZE;
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT hr = c->Map(ctx->pushBuffer, 0, (!ctx->cbOffsetting || full) ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+                if(FAILED(hr)) {
+                    LOGWITH("Failed to map the push constant buffer:", static_cast<long>(hr));
+                    return;
+                }
+                if(full) ctx->pushTail = 0;
+                const uint32_t at = ctx->cbOffsetting ? ctx->pushTail : 0;
+                std::memcpy(static_cast<uint8_t*>(mapped.pData) + at, ctx->pushShadow, sizeof(ctx->pushShadow));
+                c->Unmap(ctx->pushBuffer, 0);
+                if(ctx->cbOffsetting) {
+                    ctx->pushOffset = ctx->pushTail;
+                    ctx->pushTail += 256;
+                }
+                ctx->pushDirty = false;
+            }
+            if(ctx->cbOffsetting) {
+                const UINT first = ctx->pushOffset / 16, num = 16;
+                ctx->context1->CSSetConstantBuffers1(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer, &first, &num);
+            }
+            else {
+                c->CSSetConstantBuffers(SHADER_D3D11_PUSH_REGISTER, 1, &ctx->pushBuffer);
+            }
+        }
+        c->Dispatch(x, y, z);
+    }
+
+    // 디스패치 사이 위험은 런타임이 맞춥니다(위 머리 주석).
+    void ComputePass::memoryBarrier() {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
+    }
+
+    void ComputeGraph::execute() {
+        if(!ctx || !ctx->device) return;
+        ID3D11DeviceContext* c = ctx->context;
+
+        // 1. 정점·조각 단계에 SRV 로 묶인 것을 풂(위 머리 주석, PassGraph::execute 와 같음)
+        BindCache& bc = ctx->bound;
+        if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
+        if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
+        for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
+            std::fill(std::begin(bc.srvs[st]), std::end(bc.srvs[st]), nullptr);
+            bc.srvEnd[st] = 0;
+        }
+
+        // 2. 기록 콜백
+        ComputeData d;
+        d.recording = true;
+        if(recorder) {
+            ComputePass pass(&d);
+            recorder->record(pass);
+        }
+        d.recording = false;
+
+        // 3. CS 의 UAV·SRV 를 풂(다음 노드가 이 노드가 쓴 것을 SRV 로 읽을 수 있게)
+        c->CSSetUnorderedAccessViews(0, D3D11_PS_CS_UAV_REGISTER_COUNT, NULL_UAVS, nullptr);
+        if(d.srvEnd) c->CSSetShaderResources(0, d.srvEnd, NULL_SRVS);
+        drainDebugMessages();
     }
 
     // =====================================================================

@@ -99,13 +99,21 @@ namespace yr {
         /// 지금 묶여 있는 UBO 지점·텍스처 유닛(리소스의 serial 과 오프셋). 같은 것이 이미 묶여 있으면 다시 부르지 않습니다.
         /// 지점·유닛은 셰이더에 구운 규칙(yr_shader_format.h)이 세트 자리로 정하므로, 파이프라인이 바뀌어도 같은 세트는 같은 자리입니다.
         /// push 지점(SHADER_GL_PUSH_BINDING)은 디바이스를 만들 때 한 번 묶고 여기서 다루지 않습니다.
+        /// 저장 버퍼 지점·이미지 유닛(G5e)은 파이프라인마다 0 부터 차례로 매기므로(yr_shader_format.h) 같은 자리라도 파이프라인마다 다른
+        /// 세트가 들 수 있어, 리소스(serial)·오프셋·접근으로 같은지 봅니다. 엔진이 쓰는 칸 수는 STORAGE_POINTS·IMAGE_UNITS 까지입니다.
         struct BindCache {
             static constexpr uint32_t UBO_POINTS = 1 + SHADER_SET_COUNT * SHADER_GL_UBO_SET_STRIDE;
             static constexpr uint32_t UNITS = SHADER_SET_COUNT * SHADER_GL_TEXTURE_SET_STRIDE;
+            static constexpr uint32_t STORAGE_POINTS = 32;
+            static constexpr uint32_t IMAGE_UNITS = 32;
             uint64_t ubos[UBO_POINTS]{};
             uint32_t uboOffsets[UBO_POINTS]{};   // 통째로 묶었으면 UINT32_MAX
             uint64_t textures[UNITS]{};
             uint64_t samplers[UNITS]{};
+            uint64_t ssbos[STORAGE_POINTS]{};
+            uint32_t ssboOffsets[STORAGE_POINTS]{};   // 통째로 묶었으면 UINT32_MAX
+            uint64_t images[IMAGE_UNITS]{};
+            GLenum imageAccess[IMAGE_UNITS]{};
         };
     }
 
@@ -130,6 +138,10 @@ namespace yr {
             GLint maxVertexAttribs = 0, maxAttribStride = 0, maxAttribOffset = 0;
             GLint maxDualSource = 0;
             float maxAnisotropy = 1.0f;
+            // 컴퓨트·저장 리소스(G5e). 단계 칸은 0 정점, 1 조각, 2 컴퓨트
+            GLint ssboAlignment = 256, maxSsboSize = 0, maxSsboBindings = 0, maxImageUnits = 0;
+            GLint maxStageSsbos[3]{}, maxStageImages[3]{}, maxStageUbos2 = 0, maxStageUnits2 = 0;
+            GLint maxWorkGroups[3]{};
             uint32_t debugMessages = 0;      // KHR_debug 로 받은 메시지 수(실측용)
             // ---- 리소스 ----
             LiveList live;
@@ -231,6 +243,13 @@ namespace yr {
             { reinterpret_cast<const void*>(glad_glViewportIndexedf), "glViewportIndexedf" },
             { reinterpret_cast<const void*>(glad_glDrawArraysInstancedBaseInstance), "glDrawArraysInstancedBaseInstance" },
             { reinterpret_cast<const void*>(glad_glDrawElementsInstancedBaseVertexBaseInstance), "glDrawElementsInstancedBaseVertexBaseInstance" },
+            { reinterpret_cast<const void*>(glad_glDispatchCompute), "glDispatchCompute" },
+            { reinterpret_cast<const void*>(glad_glMemoryBarrier), "glMemoryBarrier" },
+            { reinterpret_cast<const void*>(glad_glBindImageTexture), "glBindImageTexture" },
+            { reinterpret_cast<const void*>(glad_glShaderStorageBlockBinding), "glShaderStorageBlockBinding" },
+            { reinterpret_cast<const void*>(glad_glGetProgramResourceIndex), "glGetProgramResourceIndex" },
+            { reinterpret_cast<const void*>(glad_glProgramUniform1i), "glProgramUniform1i" },
+            { reinterpret_cast<const void*>(glad_glClearTexImage), "glClearTexImage" },
         };
         for(const auto& r : required) {
             if(!r.fn) {
@@ -261,6 +280,22 @@ namespace yr {
         glGetIntegerv(GL_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET, &ctx->maxAttribOffset);
         glGetIntegerv(GL_MAX_DUAL_SOURCE_DRAW_BUFFERS, &ctx->maxDualSource);
         glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &ctx->maxAnisotropy);
+        glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &ctx->ssboAlignment);
+        glGetIntegerv(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &ctx->maxSsboSize);
+        glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &ctx->maxSsboBindings);
+        glGetIntegerv(GL_MAX_IMAGE_UNITS, &ctx->maxImageUnits);
+        glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &ctx->maxStageSsbos[0]);
+        glGetIntegerv(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS, &ctx->maxStageSsbos[1]);
+        glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &ctx->maxStageSsbos[2]);
+        glGetIntegerv(GL_MAX_VERTEX_IMAGE_UNIFORMS, &ctx->maxStageImages[0]);
+        glGetIntegerv(GL_MAX_FRAGMENT_IMAGE_UNIFORMS, &ctx->maxStageImages[1]);
+        glGetIntegerv(GL_MAX_COMPUTE_IMAGE_UNIFORMS, &ctx->maxStageImages[2]);
+        glGetIntegerv(GL_MAX_COMPUTE_UNIFORM_BLOCKS, &ctx->maxStageUbos2);
+        glGetIntegerv(GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS, &ctx->maxStageUnits2);
+        for(GLuint i = 0; i < 3; ++i) glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, i, &ctx->maxWorkGroups[i]);
+        if(ctx->ssboAlignment <= 0) ctx->ssboAlignment = 256;
+        ctx->maxSsboBindings = std::min<GLint>(ctx->maxSsboBindings, BindCache::STORAGE_POINTS);
+        ctx->maxImageUnits = std::min<GLint>(ctx->maxImageUnits, BindCache::IMAGE_UNITS);
         if(ctx->uboAlignment <= 0) ctx->uboAlignment = 256;
         if(ctx->maxAnisotropy < 1.0f) ctx->maxAnisotropy = 1.0f;
         // 구운 규칙의 지점·유닛이 들어가는가(4.6 최소 보장 84·80 이면 늘 들어감)
@@ -345,8 +380,10 @@ namespace yr {
             return { 0, 0, 0 };
         }
 
-        /// Mesh·UniformBuffer 공용.
+        /// Mesh·UniformBuffer·StorageBuffer 공용.
         /// 메시: 정점(+ 4 바이트 정렬한 인덱스) 한 버퍼. VAO 에서 정점 버퍼와 인덱스 버퍼로 같은 것을 묶습니다.
+        /// 저장 버퍼(G5e): 동적이면 칸마다 GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT 로 정렬한 칸 전부이고, 그리기·디스패치 때
+        ///   glBindBufferRange 로 고른 칸을 묶습니다(동적 UBO 와 같음). 갱신은 UBO 와 같이 그 범위만 glNamedBufferSubData.
         /// 유니폼 버퍼: 정적이면 칸 하나(16 의 배수로 늘림), 동적이면 칸마다 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT 로 정렬한 칸 전부.
         ///   동적 UBO 는 그리기 때 glBindBufferRange 로 고른 칸을 그대로 묶으므로(D3D11 11.0 같은 옮기기가 없음) 그림자가 필요 없습니다.
         struct BufferObject : GLObject {
@@ -360,6 +397,9 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             uint32_t bindSize = 0;      // 동적 UBO 칸을 묶을 크기(칸 크기를 16 의 배수로, 칸 간격 이하)
             bool dynamic = false;
+            // 저장 버퍼
+            bool storage = false;
+            bool writable = false;
 
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
@@ -524,6 +564,86 @@ namespace yr {
         return true;
     }
 
+    // ---- 저장 버퍼 (spec-04j G5e) -----------------------------------------------------------------
+
+    StorageBuffer Graphics::createStorageBuffer(const StorageBufferCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        if(o.size == 0 || o.size % 4 || o.count == 0 || (!o.dynamic && o.count != 1)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.writable && !o.fixed) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
+            return {};
+        }
+        if(o.size > uint32_t(ctx->maxSsboSize)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
+
+        auto b = std::make_unique<BufferObject>();
+        b->storage = true;
+        b->fixed = o.fixed;
+        b->dynamic = o.dynamic;
+        b->writable = o.writable;
+        b->elementSize = o.size;
+        const uint32_t align = uint32_t(ctx->ssboAlignment);
+        b->elementStride = o.dynamic ? (o.size + align - 1) / align * align : o.size;
+        b->elementCount = o.count;
+        b->bindSize = o.size;
+        const size_t size = size_t(b->elementStride) * o.count;
+        if(size > UINT32_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
+        // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride. 없으면 0
+        std::vector<uint8_t> init(size, 0);
+        if(o.initialData) {
+            for(uint32_t i = 0; i < o.count; ++i) {
+                std::memcpy(init.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
+            }
+        }
+        while(glGetError() != GL_NO_ERROR) {}
+        glCreateBuffers(1, &b->buffer);
+        glNamedBufferStorage(b->buffer, GLsizeiptr(size), init.data(), o.fixed ? 0 : GL_DYNAMIC_STORAGE_BIT);
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        b->generation = ctx->generation;
+        ctx->live.link(b.get());
+        detail::setGfxResult(GfxResult::OK);
+        return StorageBuffer(b.release());
+    }
+
+    void StorageBuffer::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    bool StorageBuffer::update(const void* data, uint32_t index, uint32_t offset, uint32_t size) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || !data || index >= b->elementCount || offset > b->elementSize) return false;
+        if(size == 0) size = b->elementSize - offset;
+        if(size > b->elementSize - offset) return false;
+        glNamedBufferSubData(b->buffer, GLintptr(b->elementStride) * index + offset, size, data);   // UniformBuffer::update 와 같음
+        return true;
+    }
+
+    bool StorageBuffer::isUploaded() const {
+        auto b = static_cast<const BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        return true;
+    }
+
     // =====================================================================
     // 텍스처·샘플러 (spec-04e G4b-1, G2d 를 따라감)
     // =====================================================================
@@ -541,10 +661,14 @@ namespace yr {
         };
 
         /// 텍스처. 렌더 타깃이면 sampledAfter 일 때만 sampled 가 참이고(세트에 넣을 수 있음), 첨부는 패스의 FBO 가 합니다.
+        /// 저장 텍스처(G5e)는 이미지 유닛에 저장소 포맷 그대로 묶습니다(glBindImageTexture).
         struct TextureObject : GLObject {
             GLuint texture = 0;
             uint32_t width = 0, height = 0;
             bool sampled = false;
+            bool storage = false;
+            TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
+            GLenum internalFormat = 0;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
@@ -648,13 +772,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.storage) {   // 저장 텍스처는 G5e 에서
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
-            return {};
-        }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
-        if(format.internal == 0 || o.width == 0 || o.height == 0 || !o.data
+        if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -676,11 +796,22 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
+        if(o.storage && (cube || o.mipLevels != 1)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
+            return {};
+        }
+        if(o.storage && !supportsFormat(o.format, FormatUsage::STORAGE)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+            return {};
+        }
 
         auto t = std::make_unique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
         t->sampled = true;
+        t->storage = o.storage;
+        t->engineFormat = o.format;
+        t->internalFormat = format.internal;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
@@ -691,7 +822,8 @@ namespace yr {
         glTextureStorage2D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
         const uint32_t layers = cube ? 6 : 1;
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
-        for(uint32_t layer = 0; layer < layers; ++layer) {
+        if(!src) glClearTexImage(t->texture, 0, format.format, format.type, nullptr);   // 데이터 없는 저장 텍스처는 0 으로 시작
+        for(uint32_t layer = 0; layer < layers && src; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
                 if(cube) glTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1, format.format, format.type, src);
@@ -748,9 +880,15 @@ namespace yr {
             case FormatUsage::DEPTH_TARGET:
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_DEPTH_RENDERABLE, 1, &v);
                 return v == GL_TRUE;
+            // 이미지 저장(쓰기만), 읽고 쓰기는 이미지 읽기까지. 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
             case FormatUsage::STORAGE:
-            case FormatUsage::STORAGE_READ_WRITE:
-                return false;   // 저장 텍스처는 G5e 에서
+            case FormatUsage::STORAGE_READ_WRITE: {
+                GLint sampled = GL_NONE, store = GL_NONE, load = GL_NONE;
+                glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_FRAGMENT_TEXTURE, 1, &sampled);
+                glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_SHADER_IMAGE_STORE, 1, &store);
+                glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_SHADER_IMAGE_LOAD, 1, &load);
+                return sampled != GL_NONE && store != GL_NONE && (usage == FormatUsage::STORAGE || load != GL_NONE);
+            }
         }
         YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
         return false;
@@ -813,15 +951,20 @@ namespace yr {
         uint32_t pairCount = 0;
         const ShaderCombinedPair* pairs = blob.combinedPairs(&pairCount);
         m->pairs.assign(pairs, pairs + pairCount);
-        // 단계 한도: UBO 블록 수(push 포함)와 텍스처 유닛 수. 정점·조각만 봅니다(나머지 단계는 파이프라인 인터페이스가 아직 없음).
-        if(stage == ShaderStage::VERTEX || stage == ShaderStage::FRAGMENT) {
-            const uint32_t st = stage == ShaderStage::VERTEX ? 0 : 1;
-            uint32_t ubos = m->pushSize ? 1 : 0, units = 0;
+        // 단계 한도: UBO 블록 수(push 포함), 텍스처 유닛 수, 저장 블록 수, 이미지 수. 정점·조각·컴퓨트만 봅니다(나머지 단계는 파이프라인
+        // 인터페이스가 아직 없음).
+        if(stage == ShaderStage::VERTEX || stage == ShaderStage::FRAGMENT || stage == ShaderStage::COMPUTE) {
+            const uint32_t st = stage == ShaderStage::VERTEX ? 0 : stage == ShaderStage::FRAGMENT ? 1 : 2;
+            uint32_t ubos = m->pushSize ? 1 : 0, units = 0, ssbos = 0, images = 0;
             for(const ShaderSetLayout& l : m->sets) {
                 ubos += uint32_t(l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)]) + l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
                 units += uint32_t(l.count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)]) + l.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)];
+                ssbos += uint32_t(l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)]) + l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)];
+                images += l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)];
             }
-            if(ubos > uint32_t(ctx->maxStageUbos[st]) || units > uint32_t(ctx->maxStageUnits[st])) {
+            const uint32_t maxUbos = uint32_t(st == 2 ? ctx->maxStageUbos2 : ctx->maxStageUbos[st]);
+            const uint32_t maxUnits = uint32_t(st == 2 ? ctx->maxStageUnits2 : ctx->maxStageUnits[st]);
+            if(ubos > maxUbos || units > maxUnits || ssbos > uint32_t(ctx->maxStageSsbos[st]) || images > uint32_t(ctx->maxStageImages[st])) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
                 return {};
             }
@@ -882,6 +1025,68 @@ namespace yr {
             uint8_t samplerSet;      // SHADER_NO_REGISTER 면 샘플러 없는 짝. 샘플러 칸은 늘 0(GL 블롭에는 샘플러 배열이 없음)
         };
 
+        struct SetObject;
+
+        /// 파이프라인(그래픽스·컴퓨트)의 저장 버퍼 지점·이미지 유닛(G5e). 굽기 규칙에 자리가 없어(yr_shader_format.h) 링크 뒤 세트 순서대로
+        /// 0 부터 차례로 매깁니다(사용자 2026-10-25): 세트마다 정적 저장 버퍼, 동적 저장 버퍼, 저장 텍스처 순.
+        struct StorageBindings {
+            uint8_t point[SHADER_SET_COUNT][2]{};   // [세트][0 정적, 1 동적] 저장 버퍼의 첫 지점
+            uint8_t unit[SHADER_SET_COUNT]{};       // 세트의 저장 텍스처 첫 이미지 유닛
+            GLenum access[SHADER_SET_COUNT]{};      // 세트의 저장 텍스처 접근(glBindImageTexture)
+
+            /// 링크한 program 의 저장 블록·이미지 유니폼(이름 yr_s<세트>_b<바인딩>, 배열이면 [k])에 자리를 매깁니다. 한도를 넘으면 false.
+            /// 쓰이지 않아 빠진 것(GL_INVALID_INDEX·위치 -1)도 자리는 차지합니다(세트 쪽 순서와 맞춤).
+            bool assign(GLuint program, const ShaderSetLayout* sets, const bool* declared) {
+                uint32_t points = 0, units = 0;
+                for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                    if(!declared[s]) continue;
+                    points += uint32_t(sets[s].count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)])
+                        + sets[s].count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)];
+                    units += sets[s].count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)];
+                }
+                if(points > uint32_t(ctx->maxSsboBindings) || units > uint32_t(ctx->maxImageUnits)) return false;
+                constexpr GLenum ACCESS[] = { GL_READ_WRITE, GL_READ_ONLY, GL_WRITE_ONLY };
+                static_assert(std::size(ACCESS) == static_cast<size_t>(ShaderStorageAccess::WRITE_ONLY) + 1, "ShaderStorageAccess");
+                uint32_t nextPoint = 0, nextUnit = 0;
+                for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                    if(!declared[s]) continue;
+                    const ShaderSetLayout& l = sets[s];
+                    uint32_t binding = 0;   // 타이트 팩 바인딩 번호
+                    for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                        const uint32_t n = l.count[t];
+                        if(n == 0) continue;
+                        const ShaderResourceType type = static_cast<ShaderResourceType>(t);
+                        const std::string base = "yr_s" + std::to_string(s) + "_b" + std::to_string(binding);
+                        if(type == ShaderResourceType::STATIC_STORAGE || type == ShaderResourceType::DYNAMIC_STORAGE) {
+                            point[s][type == ShaderResourceType::DYNAMIC_STORAGE ? 1 : 0] = uint8_t(nextPoint);
+                            for(uint32_t k = 0; k < n; ++k) {
+                                const std::string name = n > 1 ? base + "[" + std::to_string(k) + "]" : base;
+                                const GLuint index = glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name.c_str());
+                                if(index != GL_INVALID_INDEX) glShaderStorageBlockBinding(program, index, nextPoint);
+                                ++nextPoint;
+                            }
+                        }
+                        else if(type == ShaderResourceType::STORAGE_TEXTURE) {
+                            unit[s] = uint8_t(nextUnit);
+                            access[s] = l.storageTextureAccess < std::size(ACCESS) ? ACCESS[l.storageTextureAccess] : GL_READ_WRITE;
+                            for(uint32_t k = 0; k < n; ++k) {
+                                const std::string name = n > 1 ? base + "[" + std::to_string(k) + "]" : base;
+                                const GLint location = glGetUniformLocation(program, name.c_str());
+                                if(location >= 0) glProgramUniform1i(program, location, GLint(nextUnit));
+                                ++nextUnit;
+                            }
+                        }
+                        ++binding;
+                    }
+                }
+                return true;
+            }
+
+            /// 선언한 세트마다 정해 둔 세트(sets[s])의 저장 리소스를 매긴 자리에 묶습니다. 동적 저장 버퍼의 칸은 indices[s] 의 동적 UBO 다음
+            /// 칸 번호입니다. 같은 것이 이미 묶여 있으면 생략합니다(BindCache). 정의는 세트 절 뒤.
+            void bind(const bool* declared, const SetObject* const* sets, const uint32_t* const* indices) const;
+        };
+
         struct PipelineObject : GLObject {
             GLuint program = 0;
             GLuint vao = 0;
@@ -893,6 +1098,7 @@ namespace yr {
             bool declared[SHADER_SET_COUNT]{};       // 어느 단계든 선언한 세트(빈 레이아웃이 아닌 것)
             ShaderSetLayout sets[SHADER_SET_COUNT]{};   // 단계를 합친 레이아웃(세트와 대조)
             std::vector<UnitBinding> units;
+            StorageBindings storage;                 // 읽기만 하는 저장 리소스(그래픽스 단계의 쓰기는 거름)
             // ---- VAO 에 지금 묶인 버퍼(serial). 같으면 다시 묶지 않음 ----
             uint64_t boundVertex = 0, boundInstance = 0, boundIndex = 0;
 
@@ -1067,6 +1273,20 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
             return {};
         }
+        // 저장 리소스: 그래픽스 단계는 읽기만(정점·조각 셰이더의 쓰기는 범위 밖 — 노드 사이 넘김이 컴퓨트 노드에만 있음)
+        for(const ShaderModuleObject* m : { vsm, fsm }) {
+            if(!m) continue;
+            for(const ShaderSetLayout& l : m->sets) {
+                const bool writes = (l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] && !(l.readonlyStorage & 2u))
+                    || (l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)]
+                        && l.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
+                if(writes) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::GRAPHICS_STORAGE_WRITE);
+                    return {};
+                }
+            }
+        }
 
         auto p = std::make_unique<PipelineObject>();
         FixedState& fs = p->state;
@@ -1125,7 +1345,8 @@ namespace yr {
                     p->sets[s] = l;
                     p->declared[s] = true;
                 }
-                else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage) {
+                else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -1181,6 +1402,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
             return {};
         }
+        if(!p->storage.assign(p->program, p->sets, p->declared)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
         glCreateVertexArrays(1, &p->vao);
         for(uint32_t stream = 0; stream < 2; ++stream) {
             const VertexAttribute* list = streamAttrs[stream];
@@ -1213,6 +1438,91 @@ namespace yr {
     void Pipeline::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
     // =====================================================================
+    // 컴퓨트 파이프라인 (spec-04j G5e)
+    // =====================================================================
+    //
+    // 컴퓨트 셰이더 하나를 링크한 프로그램입니다. UBO·텍스처 자리는 구운 규칙 그대로이고, 저장 리소스는 그래픽스와 같이 링크 뒤 매깁니다.
+
+    namespace {
+        struct ComputePipelineObject : GLObject {
+            GLuint program = 0;
+            uint32_t pushSize = 0;
+            bool declared[SHADER_SET_COUNT]{};
+            ShaderSetLayout sets[SHADER_SET_COUNT]{};
+            std::vector<UnitBinding> units;   // 결합 쌍마다(그래픽스 파이프라인과 같은 꼴)
+            StorageBindings storage;
+
+            ~ComputePipelineObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(program) glDeleteProgram(program);
+                program = 0;
+            }
+        };
+    }
+
+    ComputePipeline Graphics::createComputePipeline(const ComputePipelineCreationOptions& o) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        const auto csm = o.computeShader ? static_cast<const ShaderModuleObject*>(o.computeShader->get()) : nullptr;
+        if(!csm || !csm->isCurrent() || csm->stage != ShaderStage::COMPUTE) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(csm->pushSize > SHADER_PUSH_CONSTANT_MAX) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        auto p = std::make_unique<ComputePipelineObject>();
+        p->pushSize = csm->pushSize;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            p->sets[s] = csm->sets[s];
+            for(uint16_t c : p->sets[s].count) p->declared[s] |= c != 0;
+        }
+        // 텍스처 유닛: 결합 쌍을 굽기 규칙의 유닛으로(createPipeline 의 단계 하나 몫)
+        for(const ShaderCombinedPair& pair : csm->pairs) {
+            const uint32_t base = uint32_t(pair.textureSet) * SHADER_GL_TEXTURE_SET_STRIDE
+                + csm->sets[pair.textureSet].count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)];
+            for(uint32_t k = 0; k < pair.arraySize; ++k) {
+                const UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(k), pair.samplerSet };
+                if(std::none_of(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; })) p->units.push_back(u);
+            }
+        }
+        while(glGetError() != GL_NO_ERROR) {}
+        p->program = glCreateProgram();
+        glAttachShader(p->program, csm->shader);
+        glLinkProgram(p->program);
+        glDetachShader(p->program, csm->shader);
+        GLint linked = GL_FALSE;
+        glGetProgramiv(p->program, GL_LINK_STATUS, &linked);
+        if(linked != GL_TRUE) {
+            GLint logLength = 0;
+            glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
+            std::string log(size_t(std::max(logLength, 1)), '\0');
+            glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, log.data());
+            LOGWITH("GL compute program link failed:", log.c_str());
+            detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
+            return {};
+        }
+        if(!p->storage.assign(p->program, p->sets, p->declared)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
+            return {};
+        }
+        const GLenum err = glGetError();
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        p->generation = ctx->generation;
+        ctx->live.link(p.get());
+        detail::setGfxResult(GfxResult::OK);
+        return ComputePipeline(p.release());
+    }
+
+    void ComputePipeline::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    // =====================================================================
     // 셰이더 리소스 세트 (spec-04e G4b-1, G2g 를 따라감)
     // =====================================================================
     //
@@ -1226,9 +1536,45 @@ namespace yr {
             std::vector<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
             std::vector<Texture> textures;                    // SAMPLED_TEXTURE 자리
             std::vector<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            std::vector<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
+            std::vector<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
+            std::vector<Texture> storageTextures;             // STORAGE_TEXTURE 자리
+            bool writesStorage = false;                       // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
 
             void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
         };
+
+        void StorageBindings::bind(const bool* declared, const SetObject* const* sets, const uint32_t* const* indices) const {
+            BindCache& bc = ctx->bound;
+            for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                if(!declared[s]) continue;
+                const SetObject& so = *sets[s];
+                const size_t nu = so.dynamicUniformBuffers.size();
+                for(uint32_t pass = 0; pass < 2; ++pass) {
+                    const std::vector<StorageBuffer>& list = pass ? so.dynamicStorageBuffers : so.storageBuffers;
+                    uint32_t p = point[s][pass];
+                    for(size_t i = 0; i < list.size(); ++i, ++p) {
+                        auto b = static_cast<const BufferObject*>(list[i].get());
+                        const uint32_t offset = pass ? b->elementStride * indices[s][nu + i] : UINT32_MAX;
+                        if(bc.ssbos[p] == b->serial && bc.ssboOffsets[p] == offset) continue;
+                        if(pass) glBindBufferRange(GL_SHADER_STORAGE_BUFFER, p, b->buffer, offset, b->bindSize);
+                        else glBindBufferBase(GL_SHADER_STORAGE_BUFFER, p, b->buffer);
+                        bc.ssbos[p] = b->serial;
+                        bc.ssboOffsets[p] = offset;
+                    }
+                }
+                uint32_t u = unit[s];
+                for(const Texture& tx : so.storageTextures) {
+                    auto t = static_cast<const TextureObject*>(tx.get());
+                    if(bc.images[u] != t->serial || bc.imageAccess[u] != access[s]) {
+                        glBindImageTexture(u, t->texture, 0, GL_FALSE, 0, access[s], t->internalFormat);
+                        bc.images[u] = t->serial;
+                        bc.imageAccess[u] = access[s];
+                    }
+                    ++u;
+                }
+            }
+        }
     }
 
     ShaderResourceSet Graphics::createShaderResourceSet(const ShaderResourceSetCreationOptions& o) {
@@ -1251,10 +1597,8 @@ namespace yr {
             desc = m->sets[o.set];
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급, 저장 버퍼·저장 텍스처 — G5)
-        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
-            || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
-            || count(ShaderResourceType::STORAGE_TEXTURE)) {
+        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -1263,16 +1607,23 @@ namespace yr {
         const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
         if(o.uniformBufferCount != count(ShaderResourceType::STATIC_UBO) || o.dynamicUniformBufferCount != count(ShaderResourceType::DYNAMIC_UBO)
             || o.textureCount != count(ShaderResourceType::SAMPLED_TEXTURE)
-            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))) {
+            || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))
+            || o.storageBufferCount != count(ShaderResourceType::STATIC_STORAGE)
+            || o.dynamicStorageBufferCount != count(ShaderResourceType::DYNAMIC_STORAGE)
+            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)) {
             LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
-                count(ShaderResourceType::SAMPLER), ")");
+                count(ShaderResourceType::SAMPLER), ", storage buffer", o.storageBufferCount, "/", count(ShaderResourceType::STATIC_STORAGE),
+                ", dynamic storage buffer", o.dynamicStorageBufferCount, "/", count(ShaderResourceType::DYNAMIC_STORAGE),
+                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
-            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)) {
+            || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)
+            || (o.storageBufferCount && !o.storageBuffers) || (o.dynamicStorageBufferCount && !o.dynamicStorageBuffers)
+            || (o.storageTextureCount && !o.storageTextures)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -1286,7 +1637,7 @@ namespace yr {
             const uint32_t n = dynamicSlot ? o.dynamicUniformBufferCount : o.uniformBufferCount;
             for(uint32_t i = 0; i < n; ++i) {
                 const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
-                if(!b || !b->isCurrent() || b->elementSize == 0) {
+                if(!b || !b->isCurrent() || b->elementSize == 0 || b->storage) {
                     detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                     return {};
                 }
@@ -1315,6 +1666,63 @@ namespace yr {
             }
             s->samplers.push_back(*o.samplers[i]);
         }
+        // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
+        for(uint32_t pass = 0; pass < 2; ++pass) {
+            const bool dynamicSlot = pass == 1;
+            const StorageBuffer* const* list = dynamicSlot ? o.dynamicStorageBuffers : o.storageBuffers;
+            const uint32_t n = dynamicSlot ? o.dynamicStorageBufferCount : o.storageBufferCount;
+            const bool slotWrites = !(desc.readonlyStorage & (dynamicSlot ? 2u : 1u));
+            for(uint32_t i = 0; i < n; ++i) {
+                const auto b = list[i] ? static_cast<const BufferObject*>(list[i]->get()) : nullptr;
+                if(!b || !b->isCurrent() || !b->storage) {
+                    detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                    return {};
+                }
+                if(b->dynamic != dynamicSlot) {
+                    LOGWITH("Shader resource set mismatch:", dynamicSlot ? "dynamic" : "static", "storage buffer slot", i, "got a buffer created with dynamic =", b->dynamic);
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_DYNAMIC_FLAG);
+                    return {};
+                }
+                if(slotWrites && !b->writable) {
+                    LOGWITH("Shader resource set mismatch: the shader writes storage buffer slot", i, "but the buffer was created with writable = false");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
+                    return {};
+                }
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
+                s->writesStorage = s->writesStorage || slotWrites;
+            }
+        }
+        // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
+        constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+        const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
+        const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
+        for(uint32_t i = 0; i < o.storageTextureCount; ++i) {
+            const auto t = o.storageTextures[i] ? static_cast<const TextureObject*>(o.storageTextures[i]->get()) : nullptr;
+            if(!t || !t->isCurrent()) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!t->storage) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "got a texture created with storage = false");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FLAG);
+                return {};
+            }
+            if(t->engineFormat != imageFormat) {
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's format qualifier is", static_cast<uint32_t>(imageFormat), "(TextureFormat values)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
+                return {};
+            }
+            if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
+                return {};
+            }
+            s->storageTextures.push_back(*o.storageTextures[i]);
+        }
+        s->writesStorage = s->writesStorage
+            || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
 
         s->generation = ctx->generation;
         ctx->live.link(s.get());
@@ -1324,8 +1732,25 @@ namespace yr {
 
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
-    // 준고급 기능은 인터페이스가 생길 때 채웁니다(Vulkan·D3D11 과 같음).
-    bool Graphics::supports(GfxFeature) { return false; }
+    // 준고급 기능은 인터페이스가 생길 때 채웁니다(Vulkan·D3D11 과 같음). 컴퓨트·저장 리소스는 4.6 코어라 늘 있습니다. 병렬 기록은 없습니다.
+    bool Graphics::supports(GfxFeature feature) {
+        if(!ctx) return false;
+        switch(feature) {
+            case GfxFeature::SUBPASS: return false;
+            case GfxFeature::GEOMETRY_SHADER: return false;
+            case GfxFeature::TESSELLATION: return false;
+            case GfxFeature::COMPUTE: return true;
+            case GfxFeature::COMBINED_SAMPLER: return false;
+            case GfxFeature::STORAGE_BUFFER: return true;
+            case GfxFeature::LAYERED_RENDERING: return false;
+            case GfxFeature::CUBE_ARRAY: return false;
+            case GfxFeature::POINT_LIST: return false;
+            case GfxFeature::STORAGE_TEXTURE: return true;
+            case GfxFeature::PARALLEL_RECORDING: return false;
+        }
+        YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
+        return false;
+    }
 
     // =====================================================================
     // 패스·패스 노드 (spec-04e G4b-2, G3 를 따라감)
@@ -1349,7 +1774,7 @@ namespace yr {
             Texture depth;
             GLuint fbo = 0;
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
-            static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 UBO 수 상한(Vulkan 과 같음)
+            static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 버퍼 수 상한(Vulkan 과 같음). 동적 UBO 다음 동적 저장 버퍼
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
             struct WantedSet {
                 SetObject* set = nullptr;
@@ -1624,18 +2049,19 @@ namespace yr {
         if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("RenderPass::bindSet slot out of range:", slot); return; }
         auto s = static_cast<SetObject*>(set.get());
         if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
-        // 동적 UBO 마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
-        const uint32_t n = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        // 동적 UBO, 이어서 동적 저장 버퍼마다 칸 번호 하나(세트를 만들 때의 순서). 칸 범위를 넘으면 알리고 이 바인딩을 버림(직전 것 유지)
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
         if(dynamicIndexCount != n || (n && !dynamicIndices)) {
             YR_DEBUG_ALERT("RenderPass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
             return;
         }
-        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic UBOs in a set:", n); return; }
+        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
         RenderPassObject::WantedSet w;
         w.set = s;
         w.indexCount = n;
         for(uint32_t i = 0; i < n; ++i) {
-            auto b = static_cast<const BufferObject*>(s->dynamicUniformBuffers[i].get());
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
             if(dynamicIndices[i] >= b->elementCount) {
                 YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
                 return;
@@ -1713,7 +2139,8 @@ namespace yr {
             const RenderPassObject::WantedSet& w = p->wanted[s];
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
-            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage) {
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -1769,6 +2196,16 @@ namespace yr {
                 bc.samplers[u.unit] = sm->serial;
             }
         }
+        // 저장 리소스(읽기만): 파이프라인이 매긴 지점·유닛으로
+        {
+            const SetObject* sets[SHADER_SET_COUNT]{};
+            const uint32_t* indices[SHADER_SET_COUNT]{};
+            for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                sets[s] = p->wanted[s].set;
+                indices[s] = p->wanted[s].indices;
+            }
+            po->storage.bind(po->declared, sets, indices);
+        }
 
         // ---- push: 바뀌었으면 그림자를 통째로 올림(지점은 디바이스를 만들 때 묶음) ----
         if(po->pushSize && ctx->pushDirty) {
@@ -1816,7 +2253,7 @@ namespace yr {
             if(!set) continue;
             auto s = static_cast<const SetObject*>(set->get());
             if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("DrawItem has an empty or stale set"); return; }
-            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+            need += static_cast<uint32_t>(s->dynamicUniformBuffers.size() + s->dynamicStorageBuffers.size());
         }
         if(need != item.dynamicIndexCount || (need && !item.dynamicIndices)) {
             YR_DEBUG_ALERT("DrawItem needs", need, "dynamic indices, got", item.dynamicIndexCount);
@@ -1827,7 +2264,8 @@ namespace yr {
         uint32_t used = 0;
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!item.sets[s]) continue;
-            const uint32_t n = static_cast<uint32_t>(static_cast<const SetObject*>(item.sets[s]->get())->dynamicUniformBuffers.size());
+            auto so = static_cast<const SetObject*>(item.sets[s]->get());
+            const uint32_t n = static_cast<uint32_t>(so->dynamicUniformBuffers.size() + so->dynamicStorageBuffers.size());
             bindSet(s, *item.sets[s], n ? item.dynamicIndices + used : nullptr, n);
             used += n;
         }
@@ -1888,6 +2326,183 @@ namespace yr {
         }
         if(rp->depth && o.depth.store == StoreOp::DISCARD) discard[discardCount++] = depthAttachment;
         if(discardCount) glInvalidateNamedFramebufferData(rp->fbo, discardCount, discard);
+    }
+
+    // =====================================================================
+    // 컴퓨트 패스·노드 (spec-04j G5e)
+    // =====================================================================
+    //
+    // 즉시형이라 원시 함수가 그대로 GL 호출입니다(정해 둔 세트를 디스패치 직전에 묶음 — 패스와 같은 규칙과 BindCache).
+    // GL 은 셰이더의 저장 쓰기(SSBO·이미지)를 뒤 읽기에 보이게 하려면 glMemoryBarrier 가 있어야 합니다(다른 쓰기와 달리 암묵 동기화가 없음).
+    //   디스패치 사이: 콜백의 memoryBarrier 가 SHADER_STORAGE·SHADER_IMAGE_ACCESS 비트로 칩니다(yr_gfx_pass.h).
+    //   노드 끝: 쓰는 저장 자리가 든 세트로 디스패치했으면 뒤 노드의 읽기 꼴(저장 버퍼·이미지, 텍스처 샘플링, 유니폼)에 맞는 비트로 한 번.
+
+    namespace {
+        /// 컴퓨트 노드의 기록 상태(노드가 record 를 부르는 동안만, execute 의 지역 변수). ComputePass 의 state 가 이것을 가리킵니다.
+        struct ComputeData {
+            bool recording = false;
+            ComputePipelineObject* pipeline = nullptr;
+            RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
+            bool wrote = false;   // 쓰는 저장 자리가 든 세트로 디스패치함 → 노드 끝에서 넘김
+        };
+    }
+
+    void ComputePass::bindPipeline(const ComputePipeline& pipeline) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::bindPipeline outside recording"); return; }
+        auto po = static_cast<ComputePipelineObject*>(pipeline.get());
+        if(!po || !po->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return; }
+        if(d->pipeline == po) return;   // 같은 파이프라인은 생략
+        if(ctx->program != po->program) {
+            glUseProgram(po->program);
+            ctx->program = po->program;
+        }
+        d->pipeline = po;
+    }
+
+    void ComputePass::bindSet(uint32_t slot, const ShaderResourceSet& set, const uint32_t* dynamicIndices, uint32_t dynamicIndexCount) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::bindSet outside recording"); return; }
+        if(slot >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("ComputePass::bindSet slot out of range:", slot); return; }
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return; }
+        // RenderPass::bindSet 과 같은 규칙: 동적 UBO 먼저, 이어서 동적 저장 버퍼마다 칸 번호 하나
+        const uint32_t nu = static_cast<uint32_t>(s->dynamicUniformBuffers.size());
+        const uint32_t n = nu + static_cast<uint32_t>(s->dynamicStorageBuffers.size());
+        if(dynamicIndexCount != n || (n && !dynamicIndices)) {
+            YR_DEBUG_ALERT("ComputePass::bindSet needs", n, "dynamic indices, got", dynamicIndexCount);
+            return;
+        }
+        if(n > RenderPassObject::MAX_DYNAMIC_INDICES) { YR_DEBUG_ALERT("too many dynamic buffers in a set:", n); return; }
+        RenderPassObject::WantedSet w;
+        w.set = s;
+        w.indexCount = n;
+        for(uint32_t i = 0; i < n; ++i) {
+            auto b = static_cast<const BufferObject*>(i < nu ? s->dynamicUniformBuffers[i].get() : s->dynamicStorageBuffers[i - nu].get());
+            if(dynamicIndices[i] >= b->elementCount) {
+                YR_DEBUG_ALERT("dynamic index", dynamicIndices[i], "out of range for a buffer of", b->elementCount, "elements");
+                return;
+            }
+            w.indices[i] = dynamicIndices[i];
+        }
+        d->wanted[slot] = w;
+    }
+
+    void ComputePass::push(const void* data, uint32_t size, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::push outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::push without a pipeline"); return; }
+        const uint32_t pushSize = d->pipeline->pushSize;
+        if(!data || size == 0 || offset % 4 || size % 4 || offset > pushSize || size > pushSize - offset) {
+            YR_DEBUG_ALERT("ComputePass::push range", offset, "+", size, "does not fit the pipeline's push size", pushSize, "(or not 4-byte aligned)");
+            return;
+        }
+        std::memcpy(ctx->pushShadow + offset, data, size);
+        ctx->pushDirty = true;   // 디스패치 직전에 올림
+    }
+
+    void ComputePass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
+        const GLint* maxCount = ctx->maxWorkGroups;
+        if(x == 0 || y == 0 || z == 0 || x > uint32_t(maxCount[0]) || y > uint32_t(maxCount[1]) || z > uint32_t(maxCount[2])) {
+            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", maxCount[0], maxCount[1], maxCount[2]);
+            return;
+        }
+        ComputePipelineObject* po = d->pipeline;
+
+        // ---- 세트: RenderPass::draw 와 같은 규칙(먼저 모두 검사한 뒤 묶음) ----
+        bool wrote = false;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            wrote = wrote || so.writesStorage;
+        }
+        BindCache& bc = ctx->bound;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = d->wanted[s];
+            const SetObject& so = *w.set;
+            // UBO: 지점 1 + s × 16 부터 정적, 이어서 동적(draw 와 같음)
+            uint32_t point = 1 + s * SHADER_GL_UBO_SET_STRIDE;
+            for(const UniformBuffer& u : so.uniformBuffers) {
+                auto b = static_cast<const BufferObject*>(u.get());
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != UINT32_MAX) {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, point, b->buffer);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = UINT32_MAX;
+                }
+                ++point;
+            }
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t offset = b->elementStride * w.indices[i];
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != offset) {
+                    glBindBufferRange(GL_UNIFORM_BUFFER, point, b->buffer, offset, b->bindSize);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = offset;
+                }
+                ++point;
+            }
+        }
+        // 텍스처 유닛: 결합 쌍마다(draw 와 같음)
+        for(const UnitBinding& u : po->units) {
+            const SetObject& ts = *d->wanted[u.textureSet].set;
+            auto t = static_cast<const TextureObject*>(ts.textures[u.textureIndex].get());
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : d->wanted[u.samplerSet].set->samplers[0];
+            auto sm = static_cast<const SamplerObject*>(sampler.get());
+            if(bc.textures[u.unit] != t->serial) {
+                glBindTextureUnit(u.unit, t->texture);
+                bc.textures[u.unit] = t->serial;
+            }
+            if(bc.samplers[u.unit] != sm->serial) {
+                glBindSampler(u.unit, sm->sampler);
+                bc.samplers[u.unit] = sm->serial;
+            }
+        }
+        // 저장 리소스: 파이프라인이 매긴 지점·유닛으로
+        const SetObject* sets[SHADER_SET_COUNT]{};
+        const uint32_t* indices[SHADER_SET_COUNT]{};
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            sets[s] = d->wanted[s].set;
+            indices[s] = d->wanted[s].indices;
+        }
+        po->storage.bind(po->declared, sets, indices);
+
+        // ---- push: 바뀌었으면 그림자를 통째로 올림(draw 와 같음) ----
+        if(po->pushSize && ctx->pushDirty) {
+            glNamedBufferSubData(ctx->pushBuffer, 0, SHADER_PUSH_CONSTANT_MAX, ctx->pushShadow);
+            ctx->pushDirty = false;
+        }
+        d->wrote = d->wrote || wrote;
+        glDispatchCompute(x, y, z);
+    }
+
+    void ComputePass::memoryBarrier() {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    }
+
+    void ComputeGraph::execute() {
+        if(!ctx) return;
+        ComputeData d;
+        d.recording = true;
+        if(recorder) {
+            ComputePass pass(&d);
+            recorder->record(pass);
+        }
+        d.recording = false;
+        // 노드 끝: 쓴 것을 뒤 노드의 읽기에(저장 버퍼·이미지, 텍스처 샘플링, 유니폼으로 읽기)
+        if(d.wrote) glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT);
     }
 
     // =====================================================================
