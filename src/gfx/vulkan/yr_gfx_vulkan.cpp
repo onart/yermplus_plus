@@ -2496,6 +2496,9 @@ namespace yr {
             // 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다.
             case FormatUsage::STORAGE:
             case FormatUsage::STORAGE_READ_WRITE:
+                // 셰이더 이미지 포맷(ShaderImageFormat)에 있는 것만. 장치가 되더라도 나머지(BGRA8·D32 등)는 엔진 셰이더로 묶을 수 없어 저수준 몫(G6)
+                if(format != TextureFormat::RGBA8_UNORM && format != TextureFormat::R8_UNORM && format != TextureFormat::RG8_UNORM
+                    && format != TextureFormat::RGBA16_FLOAT && format != TextureFormat::R32_FLOAT) return false;
                 if(!ctx->features.compute) return false;
                 need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
                 break;

@@ -883,6 +883,9 @@ namespace yr {
             // 이미지 저장(쓰기만), 읽고 쓰기는 이미지 읽기까지. 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
             case FormatUsage::STORAGE:
             case FormatUsage::STORAGE_READ_WRITE: {
+                // 셰이더 이미지 포맷(ShaderImageFormat)에 있는 것만. 장치가 되더라도 나머지(BGRA8·D32 등)는 엔진 셰이더로 묶을 수 없어 저수준 몫(G6)
+                if(format != TextureFormat::RGBA8_UNORM && format != TextureFormat::R8_UNORM && format != TextureFormat::RG8_UNORM
+                    && format != TextureFormat::RGBA16_FLOAT && format != TextureFormat::R32_FLOAT) return false;
                 GLint sampled = GL_NONE, store = GL_NONE, load = GL_NONE;
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_FRAGMENT_TEXTURE, 1, &sampled);
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_SHADER_IMAGE_STORE, 1, &store);

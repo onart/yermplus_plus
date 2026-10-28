@@ -195,8 +195,10 @@ namespace yr {
         /// 깊이·스텐실 타깃.
         DEPTH_TARGET,
         /// 저장 텍스처로 쓰기만 하거나 읽기만 함(셰이더의 writeonly·readonly).
+        /// 저장 두 가지는 셰이더 이미지 포맷(ShaderImageFormat: RGBA8_UNORM·R8_UNORM·RG8_UNORM·RGBA16_FLOAT·R32_FLOAT)만 참이 될 수 있습니다.
+        /// 장치가 되더라도 나머지(BGRA8·깊이 등)는 엔진 셰이더로 묶을 수 없어 저수준 접근으로 씁니다.
         STORAGE,
-        /// 저장 텍스처로 한 디스패치 안에서 읽고 씀(한정자 없음). 백엔드마다 좁습니다(D3D11·WebGPU 는 R32_FLOAT 정도).
+        /// 저장 텍스처로 한 디스패치 안에서 읽고 씀(한정자 없음). 백엔드마다 좁습니다(WebGPU 는 R32_FLOAT 만, D3D 는 R32 밖이 장치 능력에 달림).
         STORAGE_READ_WRITE,
     };
 
