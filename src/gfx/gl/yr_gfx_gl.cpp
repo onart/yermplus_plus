@@ -6,6 +6,7 @@
 #include "../../../externals/glad/glad.h" // 어떤 GL 헤더보다 먼저 와야 합니다.
 #define GLFW_INCLUDE_NONE                  // GL 선언은 glad 가 합니다
 #include "../../../externals/glfw/include/GLFW/glfw3.h"
+#include "yr_gfx_gl.h"   // 저수준 접근(GfxLowLevel)
 
 #include <algorithm>
 #include <cstdint>
@@ -2732,5 +2733,166 @@ namespace yr {
         t.color[0] = ctx ? SCREEN_FORMAT : TextureFormat::NONE;
         t.depthStencil = passOptions->depth.format;
         return t;
+    }
+
+    // =====================================================================
+    // 저수준 접근 (spec-04l G6b, yr_gfx_gl.h)
+    // =====================================================================
+    //
+    // 엔진이 들고 있는 이름을 그대로 돌려줍니다. 즉시형이라 잊기는 기억만 지우고(BindCache·고정 상태·프로그램·VAO, 패스의 파이프라인),
+    // 패스 쪽은 엔진이 패스를 열 때 한 번만 묶는 FBO 를 다시 묶습니다.
+
+    void GfxLowLevel::forgetState() {
+        YR_GFX_TICK_ONLY();
+        if(!ctx) return;
+        ctx->bound = BindCache{};
+        ctx->stateKnown = false;
+        ctx->program = ctx->vao = 0;
+        // push 지점은 디바이스를 만들 때 한 번만 묶으므로(init) 여기서 다시 묶음
+        glBindBufferBase(GL_UNIFORM_BUFFER, SHADER_GL_PUSH_BINDING, ctx->pushBuffer);
+    }
+
+    GLuint GfxLowLevel::getFramebuffer(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
+        return p->fbo;
+    }
+
+    GLuint GfxLowLevel::getColorTexture(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorTexture index", i, "out of range; the pass has", p->colorCount, "color targets"); return 0; }
+        return static_cast<const TextureObject*>(p->colors[i].get())->texture;
+    }
+
+    GLuint GfxLowLevel::getDepthTexture(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthTexture: the pass has no depth target"); return 0; }
+        return static_cast<const TextureObject*>(p->depth.get())->texture;
+    }
+
+    void GfxLowLevel::forgetState(RenderPass& pass) {
+        auto p = static_cast<RenderPassObject*>(pass.get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(RenderPass) outside recording"); return; }
+        p->pipeline = nullptr;
+        // FBO 는 엔진이 패스를 열 때 한 번만 묶으므로(PassGraph::execute) 여기서 다시 묶음
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo);
+    }
+
+    void GfxLowLevel::forgetState(ComputePass& pass) {
+        auto d = static_cast<ComputeData*>(pass.state);
+        if(!d->recording) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(ComputePass) outside recording"); return; }
+        d->pipeline = nullptr;
+    }
+
+    GLuint GfxLowLevel::getBuffer(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->buffer;
+    }
+
+    GLuint GfxLowLevel::getBuffer(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return 0; }
+        return b->buffer;
+    }
+
+    GLuint GfxLowLevel::getBuffer(const StorageBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return 0; }
+        return b->buffer;
+    }
+
+    uint32_t GfxLowLevel::getIndexOffset(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->indexCapacity ? b->indexOffset : 0;
+    }
+
+    GLuint GfxLowLevel::getTexture(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return 0; }
+        return t->texture;
+    }
+
+    GLuint GfxLowLevel::getSampler(const Sampler& sampler) {
+        auto s = static_cast<const SamplerObject*>(sampler.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale Sampler handle"); return 0; }
+        return s->sampler;
+    }
+
+    GLuint GfxLowLevel::getProgram(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return 0; }
+        return p->program;
+    }
+
+    GLuint GfxLowLevel::getVertexArray(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return 0; }
+        return p->vao;
+    }
+
+    GLuint GfxLowLevel::getProgram(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return 0; }
+        return p->program;
+    }
+
+    GLint GfxLowLevel::getUniformPoint(const Pipeline& pipeline, uint32_t set, bool dynamic, uint32_t index) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return -1; }
+        if(set >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("GfxLowLevel::getUniformPoint set out of range:", set); return -1; }
+        if(!p->declared[set]) return -1;
+        // 굽기 규칙(yr_shader_format.h): 세트 s 는 1 + s × STRIDE 부터 정적 UBO 칸, 이어서 동적 UBO 칸
+        const uint32_t nStatic = p->sets[set].count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)];
+        const uint32_t nDynamic = p->sets[set].count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)];
+        if(index >= (dynamic ? nDynamic : nStatic)) return -1;
+        return GLint(1 + set * SHADER_GL_UBO_SET_STRIDE + (dynamic ? nStatic : 0) + index);
+    }
+
+    GLint GfxLowLevel::getTextureUnit(const Pipeline& pipeline, uint32_t set, uint32_t textureIndex) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return -1; }
+        for(const UnitBinding& u : p->units) {
+            if(u.textureSet == set && u.textureIndex == textureIndex) return GLint(u.unit);
+        }
+        return -1;
+    }
+
+    GLint GfxLowLevel::getTextureUnit(const ComputePipeline& pipeline, uint32_t set, uint32_t textureIndex) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return -1; }
+        for(const UnitBinding& u : p->units) {
+            if(u.textureSet == set && u.textureIndex == textureIndex) return GLint(u.unit);
+        }
+        return -1;
+    }
+
+    GLint GfxLowLevel::getStoragePoint(const Pipeline& pipeline, uint32_t set, bool dynamic) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return -1; }
+        if(set >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("GfxLowLevel::getStoragePoint set out of range:", set); return -1; }
+        const ShaderResourceType type = dynamic ? ShaderResourceType::DYNAMIC_STORAGE : ShaderResourceType::STATIC_STORAGE;
+        if(!p->declared[set] || p->sets[set].count[static_cast<uint32_t>(type)] == 0) return -1;
+        return GLint(p->storage.point[set][dynamic ? 1 : 0]);
+    }
+
+    GLint GfxLowLevel::getStoragePoint(const ComputePipeline& pipeline, uint32_t set, bool dynamic) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return -1; }
+        if(set >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("GfxLowLevel::getStoragePoint set out of range:", set); return -1; }
+        const ShaderResourceType type = dynamic ? ShaderResourceType::DYNAMIC_STORAGE : ShaderResourceType::STATIC_STORAGE;
+        if(!p->declared[set] || p->sets[set].count[static_cast<uint32_t>(type)] == 0) return -1;
+        return GLint(p->storage.point[set][dynamic ? 1 : 0]);
+    }
+
+    GLint GfxLowLevel::getImageUnit(const ComputePipeline& pipeline, uint32_t set) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return -1; }
+        if(set >= SHADER_SET_COUNT) { YR_DEBUG_ALERT("GfxLowLevel::getImageUnit set out of range:", set); return -1; }
+        if(!p->declared[set] || p->sets[set].count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)] == 0) return -1;
+        return GLint(p->storage.unit[set]);
     }
 }

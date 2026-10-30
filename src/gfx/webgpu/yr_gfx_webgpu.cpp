@@ -4,6 +4,7 @@
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
 #include <webgpu/webgpu.h>
+#include "yr_gfx_webgpu.h"   // 저수준 접근(GfxLowLevel)
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
@@ -1996,6 +1997,7 @@ namespace yr {
             WGPUTextureView colorViews[TargetLayout::MAX_COLOR_TARGETS]{};
             WGPUTextureView depthView{};               // 첨부용(깊이·스텐실 전부)
             bool borrowedColor = false;                // 화면 패스: colorViews[0] 은 빌린 것
+            WGPUTexture screenTexture{};               // 화면 패스: record 동안 이번 프레임 표면 텍스처(저수준 접근이 읽음)
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             static constexpr uint32_t MAX_DYNAMIC_INDICES = 2;   // 세트 하나의 동적 버퍼 수(WGSL 이라 동적 UBO 하나 + 동적 저장 버퍼 하나)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
@@ -2897,6 +2899,7 @@ namespace yr {
         auto rp = static_cast<RenderPassObject*>(p->screen.get());
         WGPUTextureView view = wgpuTextureCreateView(st.texture, nullptr);
         rp->colorViews[0] = view;   // 표면 텍스처의 보기를 빌려 넣음
+        rp->screenTexture = st.texture;
 
         // 패스 열기 → 기록 콜백(없으면 지우기만 하고 표시) → 패스 닫기 → 제출
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
@@ -2911,6 +2914,7 @@ namespace yr {
         wgpuCommandEncoderRelease(cmd);
 
         rp->colorViews[0] = nullptr;
+        rp->screenTexture = nullptr;
         wgpuTextureViewRelease(view);
         wgpuTextureRelease(st.texture);
         status = result;
@@ -2923,5 +2927,188 @@ namespace yr {
             : p->format == WGPUTextureFormat_RGBA8Unorm ? TextureFormat::RGBA8_UNORM : TextureFormat::BGRA8_UNORM;
         t.depthStencil = passOptions->depth.format;
         return t;
+    }
+
+    // =====================================================================
+    // 저수준 접근 (spec-04l G6b, yr_gfx_webgpu.h)
+    // =====================================================================
+    //
+    // 엔진이 들고 있는 것을 참조를 늘리지 않고 그대로 돌려줍니다(세트 변형만 없으면 만듦). 화면 패스는 색 타깃 0 이 표면 텍스처라
+    // colors[0] 이 비어 있고(borrowedColor), 지금 텍스처·보기는 화면 노드가 record 동안 screenTexture·colorViews[0] 에 둡니다.
+
+    WGPUInstance GfxLowLevel::getInstance() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx ? ctx->instance : nullptr;
+    }
+
+    WGPUAdapter GfxLowLevel::getAdapter() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx ? ctx->adapter : nullptr;
+    }
+
+    WGPUDevice GfxLowLevel::getDevice() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx ? ctx->device : nullptr;
+    }
+
+    WGPUQueue GfxLowLevel::getQueue() {
+        YR_GFX_TICK_ONLY(nullptr);
+        return ctx && ctx->device ? ctx->queue : nullptr;
+    }
+
+    void GfxLowLevel::forgetState() {}
+
+    WGPURenderPassEncoder GfxLowLevel::getRenderPassEncoder(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->encoder) { YR_DEBUG_ALERT("GfxLowLevel::getRenderPassEncoder outside recording"); return nullptr; }
+        return p->encoder;
+    }
+
+    WGPUComputePassEncoder GfxLowLevel::getComputePassEncoder(const ComputePass& pass) {
+        auto d = static_cast<const ComputeData*>(pass.state);
+        if(!d->encoder) { YR_DEBUG_ALERT("GfxLowLevel::getComputePassEncoder outside recording"); return nullptr; }
+        return d->encoder;
+    }
+
+    WGPUTexture GfxLowLevel::getColorTexture(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return nullptr; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorTexture index", i, "out of range; the pass has", p->colorCount, "color targets"); return nullptr; }
+        if(p->colors[i]) return static_cast<const TextureObject*>(p->colors[i].get())->texture;
+        if(!p->screenTexture) YR_DEBUG_ALERT("GfxLowLevel::getColorTexture of the screen pass outside recording");
+        return p->screenTexture;
+    }
+
+    WGPUTextureView GfxLowLevel::getColorView(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return nullptr; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorView index", i, "out of range; the pass has", p->colorCount, "color targets"); return nullptr; }
+        if(!p->colorViews[i]) YR_DEBUG_ALERT("GfxLowLevel::getColorView of the screen pass outside recording");
+        return p->colorViews[i];
+    }
+
+    WGPUTexture GfxLowLevel::getDepthTexture(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return nullptr; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthTexture: the pass has no depth target"); return nullptr; }
+        return static_cast<const TextureObject*>(p->depth.get())->texture;
+    }
+
+    WGPUTextureView GfxLowLevel::getDepthView(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return nullptr; }
+        if(!p->depthView) { YR_DEBUG_ALERT("GfxLowLevel::getDepthView: the pass has no depth target"); return nullptr; }
+        return p->depthView;
+    }
+
+    void GfxLowLevel::forgetState(RenderPass& pass) {
+        auto p = static_cast<RenderPassObject*>(pass.get());
+        if(!p || !p->encoder) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(RenderPass) outside recording"); return; }
+        p->pipeline = nullptr;
+        for(RenderPassObject::BoundSet& b : p->bound) b = RenderPassObject::BoundSet{};
+        p->boundVertex = p->boundInstance = p->boundIndex = nullptr;
+        p->boundInstanceSlot = 0;
+    }
+
+    void GfxLowLevel::forgetState(ComputePass& pass) {
+        auto d = static_cast<ComputeData*>(pass.state);
+        if(!d->encoder) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(ComputePass) outside recording"); return; }
+        d->pipeline = nullptr;
+        for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+    }
+
+    WGPUBuffer GfxLowLevel::getBuffer(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return nullptr; }
+        return b->copies[b->current].buffer;
+    }
+
+    WGPUBuffer GfxLowLevel::getBuffer(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return nullptr; }
+        return b->copies[b->current].buffer;
+    }
+
+    WGPUBuffer GfxLowLevel::getBuffer(const StorageBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale StorageBuffer handle"); return nullptr; }
+        return b->copies[b->current].buffer;
+    }
+
+    uint64_t GfxLowLevel::getIndexOffset(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->indexCapacity ? b->indexOffset : 0;
+    }
+
+    WGPUTexture GfxLowLevel::getTexture(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return nullptr; }
+        return t->texture;
+    }
+
+    WGPUTextureView GfxLowLevel::getTextureView(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return nullptr; }
+        return t->view;
+    }
+
+    WGPUSampler GfxLowLevel::getSampler(const Sampler& sampler) {
+        auto s = static_cast<const SamplerObject*>(sampler.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale Sampler handle"); return nullptr; }
+        return s->sampler;
+    }
+
+    WGPURenderPipeline GfxLowLevel::getRenderPipeline(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return nullptr; }
+        return p->pipeline;
+    }
+
+    WGPUComputePipeline GfxLowLevel::getComputePipeline(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return nullptr; }
+        return p->pipeline;
+    }
+
+    WGPUPipelineLayout GfxLowLevel::getPipelineLayout(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return nullptr; }
+        return p->layout->layout;
+    }
+
+    WGPUPipelineLayout GfxLowLevel::getPipelineLayout(const ComputePipeline& pipeline) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return nullptr; }
+        return p->layout->layout;
+    }
+
+    WGPUBindGroupLayout GfxLowLevel::getBindGroupLayout(const Pipeline& pipeline, uint32_t group) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return nullptr; }
+        const LayoutCache::PipelineLayoutEntry* l = p->layout;
+        if(group >= l->setCount) { YR_DEBUG_ALERT("GfxLowLevel::getBindGroupLayout group", group, "out of range; the layout has", l->setCount, "groups"); return nullptr; }
+        // acquirePipeline 과 같은 규칙: push 가 있으면 그룹 3 은 push 레이아웃
+        return (l->pushSize && group == SHADER_WGSL_PUSH_GROUP) ? ctx->pushLayout : l->sets[group]->layout;
+    }
+
+    WGPUBindGroupLayout GfxLowLevel::getBindGroupLayout(const ComputePipeline& pipeline, uint32_t group) {
+        auto p = static_cast<const ComputePipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale ComputePipeline handle"); return nullptr; }
+        const LayoutCache::PipelineLayoutEntry* l = p->layout;
+        if(group >= l->setCount) { YR_DEBUG_ALERT("GfxLowLevel::getBindGroupLayout group", group, "out of range; the layout has", l->setCount, "groups"); return nullptr; }
+        return (l->pushSize && group == SHADER_WGSL_PUSH_GROUP) ? ctx->pushLayout : l->sets[group]->layout;
+    }
+
+    WGPUBindGroup GfxLowLevel::getBindGroup(const ShaderResourceSet& set) {
+        auto s = static_cast<SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return nullptr; }
+        return s->current();
+    }
+
+    WGPUBindGroupLayout GfxLowLevel::getBindGroupLayout(const ShaderResourceSet& set) {
+        auto s = static_cast<const SetObject*>(set.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return nullptr; }
+        return s->layout->layout;
     }
 }

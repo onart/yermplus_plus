@@ -1,4 +1,5 @@
 #include "yr_gfx_gles_common.h"
+#include "yr_gfx_gles_lowlevel.h"   // 저수준 접근(GfxLowLevel)
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -2175,5 +2176,123 @@ namespace yr {
         const RenderPassCreationOptions::DepthTarget& dt = passOptions->depth;
         t.depthStencil = dt.format == SCREEN_DEPTH_FORMAT && !dt.sampledAfter && !dt.copySource ? SCREEN_DEPTH_FORMAT : TextureFormat::NONE;
         return t;
+    }
+
+    // =====================================================================
+    // 저수준 접근 (spec-04l G6b, yr_gfx_gles_lowlevel.h)
+    // =====================================================================
+    //
+    // 엔진이 들고 있는 이름을 그대로 돌려줍니다. 즉시형이라 잊기는 기억만 지웁니다. 프로그램·VAO·그리기 FBO·활성 유닛은 엔진이 리소스를
+    // 만든 뒤 되돌릴 때도 쓰는 값이라(지운 값으로 두면 엉뚱한 것을 되돌림) GL 에서 지금 값을 읽어 맞춥니다.
+
+    void GfxLowLevel::forgetState() {
+        YR_GFX_TICK_ONLY();
+        if(!ctx) return;
+        std::fill(ctx->bound.ubos.begin(), ctx->bound.ubos.end(), 0);
+        std::fill(ctx->bound.uboOffsets.begin(), ctx->bound.uboOffsets.end(), 0);
+        std::fill(ctx->bound.textures.begin(), ctx->bound.textures.end(), 0);
+        std::fill(ctx->bound.samplers.begin(), ctx->bound.samplers.end(), 0);
+        ctx->stateKnown = false;
+        GLint v = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &v);
+        ctx->program = GLuint(v);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &v);
+        ctx->vao = GLuint(v);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &v);
+        ctx->drawFbo = GLuint(v);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &v);
+        ctx->activeUnit = GLuint(v) - GL_TEXTURE0;
+        // push 지점은 디바이스를 만들 때 한 번만 묶으므로(init) 여기서 다시 묶음
+        glBindBufferBase(GL_UNIFORM_BUFFER, SHADER_GL_PUSH_BINDING, ctx->pushBuffer);
+    }
+
+    GLuint GfxLowLevel::getFramebuffer(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
+        return p->fbo;
+    }
+
+    GLuint GfxLowLevel::getColorTexture(const RenderPass& pass, uint32_t i) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
+        if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getColorTexture index", i, "out of range; the pass has", p->colorCount, "color targets"); return 0; }
+        if(!p->colors[i]) { YR_DEBUG_ALERT("GfxLowLevel::getColorTexture: the screen pass draws to the default framebuffer"); return 0; }
+        return static_cast<const TextureObject*>(p->colors[i].get())->texture;
+    }
+
+    GLuint GfxLowLevel::getDepthTexture(const RenderPass& pass) {
+        auto p = static_cast<const RenderPassObject*>(pass.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return 0; }
+        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthTexture: the pass has no depth texture"); return 0; }
+        return static_cast<const TextureObject*>(p->depth.get())->texture;
+    }
+
+    void GfxLowLevel::forgetState(RenderPass& pass) {
+        auto p = static_cast<RenderPassObject*>(pass.get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("GfxLowLevel::forgetState(RenderPass) outside recording"); return; }
+        p->pipeline = nullptr;
+        // FBO 는 엔진이 패스를 열 때 한 번만 묶으므로 여기서 다시 묶음
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo);
+        ctx->drawFbo = p->fbo;
+    }
+
+    GLuint GfxLowLevel::getBuffer(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->buffer;
+    }
+
+    GLuint GfxLowLevel::getIndexBuffer(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->indexBuffer;
+    }
+
+    GLuint GfxLowLevel::getBuffer(const UniformBuffer& buffer) {
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale UniformBuffer handle"); return 0; }
+        return b->buffer;
+    }
+
+    GLuint GfxLowLevel::getTexture(const Texture& texture) {
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("empty or stale Texture handle"); return 0; }
+        return t->texture;
+    }
+
+    GLuint GfxLowLevel::getSampler(const Sampler& sampler) {
+        auto s = static_cast<const SamplerObject*>(sampler.get());
+        if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale Sampler handle"); return 0; }
+        return s->sampler;
+    }
+
+    GLuint GfxLowLevel::getProgram(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return 0; }
+        return p->program;
+    }
+
+    GLuint GfxLowLevel::getVertexArray(const Pipeline& pipeline) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return 0; }
+        return p->vao;
+    }
+
+    GLint GfxLowLevel::getUniformPoint(const Pipeline& pipeline, uint32_t set, bool dynamic, uint32_t index) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return -1; }
+        for(const UboBinding& u : p->ubos) {
+            if(u.set == set && u.dynamic == dynamic && u.index == index) return GLint(u.point);
+        }
+        return -1;
+    }
+
+    GLint GfxLowLevel::getTextureUnit(const Pipeline& pipeline, uint32_t set, uint32_t textureIndex) {
+        auto p = static_cast<const PipelineObject*>(pipeline.get());
+        if(!p || !p->isCurrent()) { YR_DEBUG_ALERT("empty or stale Pipeline handle"); return -1; }
+        for(const UnitBinding& u : p->units) {
+            if(u.textureSet == set && u.textureIndex == textureIndex) return GLint(u.unit);
+        }
+        return -1;
     }
 }
