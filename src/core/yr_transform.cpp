@@ -94,8 +94,13 @@ namespace yr {
         }
 
         /// 노드의 실제 타입으로 f 를 부릅니다(물렁 포인터 + 커버리지 → 캐스트). f 는 bool 을 돌려줍니다.
+        /// 말단은 Transform 이 아니라 풀 수 없습니다. 말단 자식은 부르는 쪽이 먼저 걸러내고, 부모 자리에는 말단이 올 수 없습니다.
         template<int D, class N, class F>
         bool visit(N* n, F&& f) {
+            if (n->isTap()) {
+                YR_DEBUG_ALERT("말단(TransformTap)은 Transform 으로 풀 수 없습니다 — 부모 자리에 말단이 왔습니다", int(D));
+                return false;
+            }
             switch (n->getCoverage()) {
             case Affine::TRANSLATE: return f(castNode<D, Affine::TRANSLATE>(n));
             case Affine::ROTATE: return f(castNode<D, Affine::ROTATE>(n));
@@ -303,6 +308,12 @@ namespace yr {
     Transform<D, C>::~Transform() {
         while (childCountValue) {
             TransformNode* c = children[childCountValue - 1];
+            if (c->isTap()) {
+                // 말단: 지역이 없어 전역을 보존할 수 없으므로 부모 없음(항등)으로 둡니다.
+                c->setParent(nullptr);
+                c->markDirty();
+                continue;
+            }
             const bool kept = visit<D>(c, [](auto* t) { return t->reparent(nullptr); });
             if (!kept) {
                 // 전역이 특이해 분해되지 않는 전단 조합 자식: 지역을 그대로 둔 채 루트로.

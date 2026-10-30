@@ -16,6 +16,7 @@
 //   실패      재부모화·전역 setter 는 bool 을 돌려줍니다. 역산이 정의되지 않으면(스케일 0 등) false 이고 아무것도 바꾸지 않습니다.
 //
 // 소멸하면 부모의 자식 배열에서 빠지고, 자식들은 루트가 되며 전역을 보존합니다(같이 죽이는 건 쓰는 쪽 일).
+// 말단(TransformTap) 자식은 지역이 없어 보존할 수 없으므로 부모 없음(항등)이 되고 dirty 가 켜집니다.
 // 먼저 소멸하는 쪽이 양방향 링크를 모두 지우므로, 어떤 순서로 소멸해도 이미 죽은 노드를 만지지 않습니다.
 // 그래서 엔티티 없이(스택·힙) 써도 되고, 컴포넌트로 쓸 때는 Manager<…, Reap::MarkOnly> 입니다. 부모·자식을 주소로 잇기 때문에
 // 원소를 옮기지 않는 정책만 되고(복사·이동을 지웠으므로 다른 정책은 Manager 의 static_assert 에 걸림), Mark 계열은 뗄 때 값을 소멸시킵니다.
@@ -165,10 +166,13 @@ namespace yr {
 
         /// 계층 노드. 차원·커버리지와 무관한 부분(부모·자식 링크, dirty 전파)이고 구현은 cpp 입니다.
         /// 자식은 부모가 든 배열에 있고, 자식이 그 안의 자기 자리 번호를 듭니다(형제 순서는 의미 없음 — 뺄 때 마지막 것이 빈자리로 옴).
+        /// 말단(TransformTap)도 이 노드입니다. 말단은 자식이 될 수만 있고 부모는 될 수 없으며, 그 커버리지는 의미가 없습니다.
         class TransformNode {
             template<int, Affine> friend class yr::Transform;
         public:
             Affine getCoverage() const { return coverage; }
+            /// 말단(TransformTap)인가. 참이면 Transform<D, C> 가 아니므로 커버리지로 캐스트하면 안 됩니다.
+            bool isTap() const { return tap; }
             bool hasParent() const { return parent != nullptr; }
             uint32_t childCount() const { return childCountValue; }
 
@@ -176,7 +180,7 @@ namespace yr {
             TransformNode& operator=(const TransformNode&) = delete;
 
         protected:
-            explicit TransformNode(Affine c) : coverage(c) {}
+            TransformNode(Affine c, bool isTapNode) : coverage(c), tap(isTapNode) {}
             /// 자식 배열만 놓습니다. 링크 정리는 Transform 의 소멸자가 먼저 합니다(타입별 역산이 필요해서).
             ~TransformNode();
 
@@ -193,6 +197,7 @@ namespace yr {
             uint32_t childCapacity = INLINE_CHILDREN;
             uint32_t indexInParent = 0;
             const Affine coverage;
+            const bool tap;   // coverage 뒤 채움 자리라 노드 크기는 그대로입니다
             mutable bool dirty = true;
 
         private:
@@ -230,7 +235,7 @@ namespace yr {
         static constexpr bool IS_SHEARING = isShearingAffine(C);
 
         /// 루트, 위치 0·회전 없음·스케일 1·전단 0.
-        Transform() : TransformNode(C) {}
+        Transform() : TransformNode(C, false) {}
         /// 부모에서 빠지고 자식들을 루트로 만듭니다(전역 보존). 전단 조합 자식의 전역이 특이해 분해되지 않으면
         /// 그 자식은 지역을 그대로 둔 채 루트가 됩니다.
         ~Transform();
