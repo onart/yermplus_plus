@@ -436,6 +436,31 @@ namespace yr {
         return true;
     }
 
+    bool Mesh::updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount, const void* indices, uint32_t firstIndex, uint32_t indexCount) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || (vertexCount && !vertices) || (indexCount && !indices)
+            || (vertexCount && (vertexCount > b->vertexCount || firstVertex > b->vertexCount - vertexCount))
+            || (indexCount && (indexCount > b->indexCount || firstIndex > b->indexCount - indexCount))) return false;
+        // 바꾸지 않은 부분은 그대로 남아야 하므로 고아로 만들지 않고 그 범위만 씁니다(UniformBuffer::update 와 같음)
+        if(vertexCount) {
+            glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+            glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->vertexStride) * firstVertex, GLsizeiptr(size_t(b->vertexStride) * vertexCount), vertices);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        }
+        if(indexCount) {   // 인덱스 버퍼는 인덱스 자리에만 묶을 수 있음(createMesh 주석)
+            if(ctx->vao != 0) glBindVertexArray(0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->indexBuffer);
+            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, GLintptr(b->indexSize) * firstIndex, GLsizeiptr(size_t(b->indexSize) * indexCount), indices);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+            if(ctx->vao != 0) glBindVertexArray(ctx->vao);
+        }
+        return true;
+    }
+
     bool Mesh::isUploaded() const {
         auto b = static_cast<const BufferObject*>(get());
         if(!b || !b->isCurrent()) {
@@ -512,6 +537,31 @@ namespace yr {
         // 바꾸지 않은 부분은 그대로 남아야 하므로 고아로 만들지 않고 그 범위만 씁니다(이전 내용을 읽는 그리기는 드라이버가 지켜 줌)
         glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
         glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->elementStride) * index + offset, size, data);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        return true;
+    }
+
+    bool UniformBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        // update 와 같이 그 범위만 씁니다. 원본 간격이 칸 간격과 같으면 한 번, 다르면 칸마다
+        const auto src = static_cast<const uint8_t*>(data);
+        glBindBuffer(GL_COPY_WRITE_BUFFER, b->buffer);
+        if(srcStride == b->elementStride) {
+            glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->elementStride) * first, GLsizeiptr(b->elementStride) * (count - 1) + b->elementSize, src);
+        }
+        else {
+            for(uint32_t i = 0; i < count; ++i) {
+                glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b->elementStride) * (first + i), b->elementSize, src + size_t(srcStride) * i);
+            }
+        }
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
         return true;
     }

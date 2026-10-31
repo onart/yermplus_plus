@@ -535,7 +535,7 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             uint32_t bindSize = 0;          // 바인드 그룹에 적는 크기(UBO 는 elementSize 를 16 으로 올림, 저장 버퍼는 elementSize)
             bool dynamic = false;
-            std::vector<uint8_t> shadow;    // 갱신 가능 UBO·저장 버퍼의 최신 내용(size 바이트). 사본을 바꿀 때 통째로 옮깁니다
+            std::vector<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용(size 바이트). 사본을 바꿀 때 통째로 옮깁니다
             // 저장 버퍼(G5e): 동적이면 칸 간격이 minStorageBufferOffsetAlignment
             bool storage = false;
             bool writable = false;
@@ -638,6 +638,11 @@ namespace yr {
         b->copyCount = 1;
         if(o.vertices) b->writeCopy(c, 0, o.vertices, static_cast<size_t>(vertexBytes));
         if(o.indices) b->writeCopy(c, b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
+        if(!o.fixed) {   // updateRange 가 사본을 바꿀 때 옮길 내용
+            b->shadow.assign(static_cast<size_t>(b->size), 0);
+            if(o.vertices) std::memcpy(b->shadow.data(), o.vertices, static_cast<size_t>(vertexBytes));
+            if(o.indices) std::memcpy(b->shadow.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
+        }
         c.vertexCount = o.vertices ? o.vertexCount : 0;
         c.indexCount = o.indices ? o.indexCount : 0;
 
@@ -660,11 +665,51 @@ namespace yr {
         uint32_t ci = 0;
         bool switched = false;
         if(!b->acquireWritableCopy(&ci, &switched)) return false;
+        if(vertexCount) std::memcpy(b->shadow.data(), vertices, size_t(b->vertexStride) * vertexCount);
+        if(indexCount) std::memcpy(b->shadow.data() + b->indexOffset, indices, size_t(b->indexSize) * indexCount);
         BufferCopy& c = b->copies[ci];
         b->writeCopy(c, 0, vertices, size_t(b->vertexStride) * vertexCount);
         b->writeCopy(c, b->indexOffset, indices, size_t(b->indexSize) * indexCount);
         c.vertexCount = vertexCount;
         c.indexCount = indexCount;
+        b->current = ci;
+        return true;
+    }
+
+    bool Mesh::updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount, const void* indices, uint32_t firstIndex, uint32_t indexCount) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || (vertexCount && !vertices) || (indexCount && !indices)) return false;
+        const uint32_t drawVertices = b->copies[b->current].vertexCount, drawIndices = b->copies[b->current].indexCount;
+        if((vertexCount && (vertexCount > drawVertices || firstVertex > drawVertices - vertexCount))
+            || (indexCount && (indexCount > drawIndices || firstIndex > drawIndices - indexCount))) return false;
+        if(!vertexCount && !indexCount) return true;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!b->acquireWritableCopy(&ci, &switched)) return false;
+        const size_t vertexAt = size_t(b->vertexStride) * firstVertex, vertexBytes = size_t(b->vertexStride) * vertexCount;
+        const size_t indexAt = size_t(b->indexOffset) + size_t(b->indexSize) * firstIndex, indexBytes = size_t(b->indexSize) * indexCount;
+        if(vertexCount) std::memcpy(b->shadow.data() + vertexAt, vertices, vertexBytes);
+        if(indexCount) std::memcpy(b->shadow.data() + indexAt, indices, indexBytes);
+        BufferCopy& c = b->copies[ci];
+        if(switched) {   // 다른 사본은 낡았을 수 있어 통째로, 그리기 개수도 지금 사본의 것
+            b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());
+            c.vertexCount = drawVertices;
+            c.indexCount = drawIndices;
+        }
+        else {   // UniformBuffer::update 와 같이 바뀐 범위를 감싸는 4 바이트 경계로 그림자에서 올림
+            if(vertexCount) {
+                const size_t begin = vertexAt / 4 * 4, end = std::min<size_t>(alignUp(vertexAt + vertexBytes, 4), b->shadow.size());
+                b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
+            }
+            if(indexCount) {
+                const size_t begin = indexAt / 4 * 4, end = std::min<size_t>(alignUp(indexAt + indexBytes, 4), b->shadow.size());
+                b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
+            }
+        }
         b->current = ci;
         return true;
     }
@@ -750,6 +795,34 @@ namespace yr {
         }
         else {   // WriteBuffer 는 오프셋·크기가 4 의 배수라 바뀐 범위를 감싸는 4 바이트 경계로 그림자에서 올림
             const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size, 4), b->shadow.size());
+            b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
+        }
+        b->current = ci;
+        return true;
+    }
+
+    bool UniformBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!b->acquireWritableCopy(&ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * first;
+        const auto src = static_cast<const uint8_t*>(data);
+        for(uint32_t i = 0; i < count; ++i) std::memcpy(b->shadow.data() + at + size_t(b->elementStride) * i, src + size_t(srcStride) * i, b->elementSize);
+        const BufferCopy& c = b->copies[ci];
+        if(switched) {
+            b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());   // 다른 사본은 낡았을 수 있어 통째로
+        }
+        else {   // update 와 같이 바뀐 칸들을 감싸는 4 바이트 경계로(칸 사이 틈은 그림자 그대로)
+            const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size_t(b->elementStride) * (count - 1) + b->elementSize, 4), b->shadow.size());
             b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
         }
         b->current = ci;
@@ -844,6 +917,34 @@ namespace yr {
         }
         else {   // UniformBuffer::update 와 같이 바뀐 범위를 감싸는 4 바이트 경계로
             const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size, 4), b->shadow.size());
+            b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
+        }
+        b->current = ci;
+        return true;
+    }
+
+    bool StorageBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!b->acquireWritableCopy(&ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * first;
+        const auto src = static_cast<const uint8_t*>(data);
+        for(uint32_t i = 0; i < count; ++i) std::memcpy(b->shadow.data() + at + size_t(b->elementStride) * i, src + size_t(srcStride) * i, b->elementSize);
+        const BufferCopy& c = b->copies[ci];
+        if(switched) {
+            b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());   // 다른 사본은 낡았을 수 있어 통째로
+        }
+        else {   // UniformBuffer::updateRange 와 같음
+            const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size_t(b->elementStride) * (count - 1) + b->elementSize, 4), b->shadow.size());
             b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
         }
         b->current = ci;

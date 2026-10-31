@@ -23,6 +23,7 @@ namespace yr {
     // 아래는 비어 있지 않은 핸들·기록 중인 컴퓨트 패스에서만 불리므로 닿지 않습니다.
     void StorageBuffer::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     bool StorageBuffer::update(const void*, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
+    bool StorageBuffer::updateRange(const void*, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
     bool StorageBuffer::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
 
     void ComputePipeline::disposeValue() { YR_DEBUG_ALERT("unreachable"); }

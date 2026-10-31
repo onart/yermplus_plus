@@ -488,6 +488,11 @@ namespace yr {
         /// UniformBuffer::update 와 같음).
         /// 고정 메시·용량 초과는 false(아무것도 바꾸지 않음).
         bool update(const void* vertices, uint32_t vertexCount, const void* indices = nullptr, uint32_t indexCount = 0);
+        /// 갱신 가능 메시의 정점 [firstVertex, firstVertex + vertexCount) 와 인덱스 [firstIndex, firstIndex + indexCount) 를 바꿉니다.
+        /// 그리기 개수는 그대로이고, 두 범위는 지금 그리기 개수 안이어야 합니다. 개수 0 인 쪽은 건드리지 않습니다.
+        /// update 와 같은 규칙(이후 기록하는 그리기부터 보임, 바꾸지 않은 부분은 그대로). 고정 메시·범위 밖은 false(아무것도 바꾸지 않음).
+        bool updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount,
+            const void* indices = nullptr, uint32_t firstIndex = 0, uint32_t indexCount = 0);
         /// 생성 때 올린 데이터의 전송이 끝났는가(갱신 가능 메시는 늘 true). 끝나기 전에도 묶어 그릴 수 있고,
         /// 그 그리기를 제출하기 직전에 필요하면 CPU 가 기다립니다. 묶음 안에서 만들어 아직 제출하지 않았으면 false.
         bool isUploaded() const;
@@ -518,6 +523,11 @@ namespace yr {
         /// 상한(Graphics::MAX_RING_COPIES)까지 사본을 늘리고, 그다음엔 가장 먼저 끝날 사본을 CPU 가 기다립니다.
         /// 바꾸지 않은 부분은 이전 내용 그대로입니다. 고정 버퍼·범위 밖은 false(아무것도 바꾸지 않음).
         bool update(const void* data, uint32_t index = 0, uint32_t offset = 0, uint32_t size = 0);
+        /// 칸 [first, first + count) 를 통째로 바꿉니다. 칸 i 는 data + srcStride × (i - first) 에서 칸 크기만큼 읽습니다
+        /// (srcStride 0 이면 칸 크기, 0 이 아니면 칸 크기 이상). 칸마다 update 를 부른 것과 결과가 같고, 사본 고르기는 한 번입니다.
+        /// update 와 같은 규칙(이후 기록하는 그리기부터 보임, 바꾸지 않은 칸은 그대로). count 0 이면 아무것도 바꾸지 않고 true.
+        /// 고정 버퍼·범위 밖은 false(아무것도 바꾸지 않음).
+        bool updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride = 0);
         /// Mesh::isUploaded 와 같습니다(갱신 가능 버퍼는 늘 true).
         bool isUploaded() const;
     };
@@ -549,6 +559,8 @@ namespace yr {
     public:
         /// UniformBuffer::update 와 같습니다. 고정 버퍼(쓰는 버퍼 포함)·범위 밖은 false(아무것도 바꾸지 않음).
         bool update(const void* data, uint32_t index = 0, uint32_t offset = 0, uint32_t size = 0);
+        /// UniformBuffer::updateRange 와 같습니다.
+        bool updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride = 0);
         /// Mesh::isUploaded 와 같습니다.
         bool isUploaded() const;
     };

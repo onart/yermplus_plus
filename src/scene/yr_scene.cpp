@@ -430,20 +430,26 @@ namespace yr {
                     continue;
                 }
                 // 새 버퍼: 모든 칸을 올립니다.
-                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+                b.buffer.updateRange(b.instances.data(), 0, n);
                 for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
                 b.dirtySlots.clear();
                 continue;
             }
             if (!b.buffer) { continue; }
             if (motion == SceneMotion::DYNAMIC) {
-                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+                b.buffer.updateRange(b.instances.data(), 0, n);
             }
             else {
-                for (uint32_t i : b.dirtySlots) {
-                    if (i < n) { b.buffer.update(&b.instances[i], i); }
-                    b.slotDirty[i] = 0;
+                // 바뀐 칸을 번호순으로 놓고 이어진 구간마다 한 번 올립니다. 빠진 뒤 남은 번호(n 이상)는 맨 뒤로 모입니다.
+                std::sort(b.dirtySlots.begin(), b.dirtySlots.end());
+                const size_t k = b.dirtySlots.size();
+                for (size_t j = 0; j < k && b.dirtySlots[j] < n;) {
+                    const uint32_t first = b.dirtySlots[j];
+                    uint32_t last = first;
+                    while (++j < k && b.dirtySlots[j] == last + 1 && b.dirtySlots[j] < n) { last = b.dirtySlots[j]; }
+                    b.buffer.updateRange(&b.instances[first], first, last - first + 1);
                 }
+                for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
                 b.dirtySlots.clear();
             }
         }
@@ -748,7 +754,7 @@ namespace yr {
             }
         }
         if (buffer) {
-            for (uint32_t i = 0; i < n; ++i) { buffer.update(&slots[i], i); }
+            buffer.updateRange(slots.data(), 0, n);
         }
 
         // 5. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.
@@ -1175,20 +1181,26 @@ namespace yr {
                     continue;
                 }
                 // 새 버퍼: 모든 칸을 올립니다.
-                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+                b.buffer.updateRange(b.instances.data(), 0, n);
                 for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
                 b.dirtySlots.clear();
                 continue;
             }
             if (!b.buffer) { continue; }
             if (motion == SceneMotion::DYNAMIC) {
-                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+                b.buffer.updateRange(b.instances.data(), 0, n);
             }
             else {
-                for (uint32_t i : b.dirtySlots) {
-                    if (i < n) { b.buffer.update(&b.instances[i], i); }
-                    b.slotDirty[i] = 0;
+                // 바뀐 칸을 번호순으로 놓고 이어진 구간마다 한 번 올립니다. 빠진 뒤 남은 번호(n 이상)는 맨 뒤로 모입니다.
+                std::sort(b.dirtySlots.begin(), b.dirtySlots.end());
+                const size_t k = b.dirtySlots.size();
+                for (size_t j = 0; j < k && b.dirtySlots[j] < n;) {
+                    const uint32_t first = b.dirtySlots[j];
+                    uint32_t last = first;
+                    while (++j < k && b.dirtySlots[j] == last + 1 && b.dirtySlots[j] < n) { last = b.dirtySlots[j]; }
+                    b.buffer.updateRange(&b.instances[first], first, last - first + 1);
                 }
+                for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
                 b.dirtySlots.clear();
             }
         }
@@ -1471,7 +1483,7 @@ namespace yr {
             }
         }
         if (buffer) {
-            for (uint32_t i = 0; i < n; ++i) { buffer.update(&slots[i], i); }
+            buffer.updateRange(slots.data(), 0, n);
         }
 
         // 5. 컬링 사각형: 카메라 공간 [0, 가장 넓은 너비] × [0, 가장 높은 높이] 를 카메라 전역 행렬로 감쌉니다. 조합이 없으면 컬링하지 않습니다.

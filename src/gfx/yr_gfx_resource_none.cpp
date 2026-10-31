@@ -33,10 +33,12 @@ namespace yr {
     // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
     void Mesh::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     bool Mesh::update(const void*, uint32_t, const void*, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
+    bool Mesh::updateRange(const void*, uint32_t, uint32_t, const void*, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
     bool Mesh::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
 
     void UniformBuffer::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     bool UniformBuffer::update(const void*, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
+    bool UniformBuffer::updateRange(const void*, uint32_t, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); return false; }
     bool UniformBuffer::isUploaded() const { YR_DEBUG_ALERT("unreachable"); return false; }
 
     void Sampler::disposeValue() { YR_DEBUG_ALERT("unreachable"); }

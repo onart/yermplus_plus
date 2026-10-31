@@ -1201,7 +1201,7 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음(UAV)
-            std::vector<uint8_t> shadow;    // 갱신 가능 UBO·저장 버퍼의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+            std::vector<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
 
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
@@ -1490,6 +1490,9 @@ namespace yr {
             }
         }
         else {
+            b->shadow.assign(static_cast<size_t>(b->size), 0);   // updateRange 가 사본을 바꿀 때 옮길 내용
+            if(o.vertices) std::memcpy(b->shadow.data(), o.vertices, static_cast<size_t>(vertexBytes));
+            if(o.indices) std::memcpy(b->shadow.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
             if(o.vertices) writeCopy(c, 0, o.vertices, vertexBytes);
             if(o.indices) writeCopy(c, b->indexOffset, o.indices, uint64_t(b->indexSize) * o.indexCount);
         }
@@ -1507,11 +1510,43 @@ namespace yr {
         uint32_t ci = 0;
         bool switched = false;
         if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        if(vertexCount) std::memcpy(b->shadow.data(), vertices, size_t(b->vertexStride) * vertexCount);
+        if(indexCount) std::memcpy(b->shadow.data() + b->indexOffset, indices, size_t(b->indexSize) * indexCount);
         BufferCopy& c = b->copies[ci];
         writeCopy(c, 0, vertices, uint64_t(b->vertexStride) * vertexCount);
         writeCopy(c, b->indexOffset, indices, uint64_t(b->indexSize) * indexCount);
         c.vertexCount = vertexCount;
         c.indexCount = indexCount;
+        b->current = ci;
+        return true;
+    }
+
+    bool Mesh::updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount, const void* indices, uint32_t firstIndex, uint32_t indexCount) {
+        YR_GFX_TICK_ONLY(false);
+        waitRecording();   // Mesh::update 와 같음
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || (vertexCount && !vertices) || (indexCount && !indices)) return false;
+        const uint32_t drawVertices = b->copies[b->current].vertexCount, drawIndices = b->copies[b->current].indexCount;
+        if((vertexCount && (vertexCount > drawVertices || firstVertex > drawVertices - vertexCount))
+            || (indexCount && (indexCount > drawIndices || firstIndex > drawIndices - indexCount))) return false;
+        if(!vertexCount && !indexCount) return true;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        const uint64_t vertexAt = uint64_t(b->vertexStride) * firstVertex, vertexBytes = uint64_t(b->vertexStride) * vertexCount;
+        const uint64_t indexAt = b->indexOffset + uint64_t(b->indexSize) * firstIndex, indexBytes = uint64_t(b->indexSize) * indexCount;
+        if(vertexCount) std::memcpy(b->shadow.data() + vertexAt, vertices, static_cast<size_t>(vertexBytes));
+        if(indexCount) std::memcpy(b->shadow.data() + indexAt, indices, static_cast<size_t>(indexBytes));
+        BufferCopy& c = b->copies[ci];
+        if(switched) {   // 다른 사본은 낡았을 수 있어 통째로, 그리기 개수도 지금 사본의 것
+            writeCopy(c, 0, b->shadow.data(), b->size);
+            c.vertexCount = drawVertices;
+            c.indexCount = drawIndices;
+        }
+        else {
+            writeCopy(c, vertexAt, vertices, vertexBytes);
+            writeCopy(c, indexAt, indices, indexBytes);
+        }
         b->current = ci;
         return true;
     }
@@ -1595,6 +1630,27 @@ namespace yr {
         BufferCopy& c = b->copies[ci];
         if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
         else writeCopy(c, at, data, size);
+        b->current = ci;
+        return true;
+    }
+
+    bool UniformBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        YR_GFX_TICK_ONLY(false);
+        waitRecording();   // update 와 같음(검사·기다림·사본 고르기는 묶음에 한 번)
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * first;
+        const auto src = static_cast<const uint8_t*>(data);
+        for(uint32_t i = 0; i < count; ++i) std::memcpy(b->shadow.data() + at + size_t(b->elementStride) * i, src + size_t(srcStride) * i, b->elementSize);
+        BufferCopy& c = b->copies[ci];
+        if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
+        else writeCopy(c, at, b->shadow.data() + at, uint64_t(b->elementStride) * (count - 1) + b->elementSize);   // 칸 사이 틈은 그림자 그대로
         b->current = ci;
         return true;
     }
@@ -1688,6 +1744,27 @@ namespace yr {
         BufferCopy& c = b->copies[ci];
         if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
         else writeCopy(c, at, data, size);
+        b->current = ci;
+        return true;
+    }
+
+    bool StorageBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        YR_GFX_TICK_ONLY(false);
+        waitRecording();   // UniformBuffer::updateRange 와 같음
+        BufferObject* b = liveBuffer(get());
+        if(!b || b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        uint32_t ci = 0;
+        bool switched = false;
+        if(!acquireWritableCopy(b, &ci, &switched)) return false;
+        const size_t at = size_t(b->elementStride) * first;
+        const auto src = static_cast<const uint8_t*>(data);
+        for(uint32_t i = 0; i < count; ++i) std::memcpy(b->shadow.data() + at + size_t(b->elementStride) * i, src + size_t(srcStride) * i, b->elementSize);
+        BufferCopy& c = b->copies[ci];
+        if(switched) writeCopy(c, 0, b->shadow.data(), b->size);   // 다른 사본은 낡았을 수 있어 통째로
+        else writeCopy(c, at, b->shadow.data() + at, uint64_t(b->elementStride) * (count - 1) + b->elementSize);   // 칸 사이 틈은 그림자 그대로
         b->current = ci;
         return true;
     }

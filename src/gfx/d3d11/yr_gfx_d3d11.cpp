@@ -413,7 +413,7 @@ namespace yr {
             // 유니폼 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
-            std::vector<uint8_t> shadow;   // 갱신 가능 UBO·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
+            std::vector<uint8_t> shadow;   // 갱신 가능 버퍼(메시 포함)·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
             uint32_t loadedIndex = UINT32_MAX;   // 동적 UBO: 단일 CB 에 지금 든 칸. 그 칸을 update 하면 UINT32_MAX(다음 그리기에 다시 올림)
             uint64_t drawSerial = 0;             // 동적 UBO(11.0): 마지막으로 칸을 정한 그리기와 그 칸
             uint32_t drawIndex = 0;
@@ -517,6 +517,10 @@ namespace yr {
             detail::setGfxResult(toResult(hr), hr);
             return {};
         }
+        if(!o.fixed) {   // updateRange 가 WRITE_DISCARD 로 통째로 다시 쓸 내용
+            if(bytes.empty()) bytes.assign(size, 0);
+            b->shadow = std::move(bytes);
+        }
         b->generation = ctx->generation;
         ctx->live.link(b.get());
         detail::setGfxResult(GfxResult::OK);
@@ -543,8 +547,35 @@ namespace yr {
         if(vertexCount) std::memcpy(m.pData, vertices, size_t(b->vertexStride) * vertexCount);
         if(indexCount) std::memcpy(static_cast<uint8_t*>(m.pData) + b->indexOffset, indices, size_t(b->indexSize) * indexCount);
         ctx->context->Unmap(b->buffer, 0);
+        if(vertexCount) std::memcpy(b->shadow.data(), vertices, size_t(b->vertexStride) * vertexCount);
+        if(indexCount) std::memcpy(b->shadow.data() + b->indexOffset, indices, size_t(b->indexSize) * indexCount);
         b->vertexCount = vertexCount;
         b->indexCount = indexCount;
+        return true;
+    }
+
+    bool Mesh::updateRange(const void* vertices, uint32_t firstVertex, uint32_t vertexCount, const void* indices, uint32_t firstIndex, uint32_t indexCount) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || (vertexCount && !vertices) || (indexCount && !indices)
+            || (vertexCount && (vertexCount > b->vertexCount || firstVertex > b->vertexCount - vertexCount))
+            || (indexCount && (indexCount > b->indexCount || firstIndex > b->indexCount - indexCount))) return false;
+        if(!vertexCount && !indexCount) return true;
+        // WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로 그림자에 바꾼 뒤 그리는 범위를 통째로 올립니다.
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+        if(FAILED(hr)) {
+            LOGWITH("Failed to map a mesh:", static_cast<long>(hr));
+            return false;
+        }
+        if(vertexCount) std::memcpy(b->shadow.data() + size_t(b->vertexStride) * firstVertex, vertices, size_t(b->vertexStride) * vertexCount);
+        if(indexCount) std::memcpy(b->shadow.data() + b->indexOffset + size_t(b->indexSize) * firstIndex, indices, size_t(b->indexSize) * indexCount);
+        std::memcpy(m.pData, b->shadow.data(), size_t(b->vertexStride) * b->vertexCount);
+        if(b->indexCount) std::memcpy(static_cast<uint8_t*>(m.pData) + b->indexOffset, b->shadow.data() + b->indexOffset, size_t(b->indexSize) * b->indexCount);
+        ctx->context->Unmap(b->buffer, 0);
         return true;
     }
 
@@ -644,6 +675,37 @@ namespace yr {
             return true;
         }
         // 정적: WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로 그림자를 통째로 올립니다(이전 내용은 GPU 가 다 읽을 때까지 남음).
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+        if(FAILED(hr)) {
+            LOGWITH("Failed to map a uniform buffer:", static_cast<long>(hr));
+            return false;
+        }
+        std::memcpy(m.pData, b->shadow.data(), b->elementSize);
+        ctx->context->Unmap(b->buffer, 0);
+        return true;
+    }
+
+    bool UniformBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        const auto src = static_cast<const uint8_t*>(data);
+        for(uint32_t i = 0; i < count; ++i) {
+            std::memcpy(b->shadow.data() + size_t(b->elementStride) * (first + i), src + size_t(srcStride) * i, b->elementSize);
+        }
+        if(b->dynamic) {   // update 와 같이, 바꾼 칸이 든 자리를 버려 다음 그리기에 다시 올림
+            if(b->loadedIndex >= first && b->loadedIndex - first < count) b->loadedIndex = UINT32_MAX;
+            if(!b->ringOffsets.empty()) std::fill(b->ringOffsets.begin() + first, b->ringOffsets.begin() + first + count, UINT32_MAX);
+            return true;
+        }
+        // 정적은 칸 하나(update 와 같음)
         D3D11_MAPPED_SUBRESOURCE m{};
         const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
         if(FAILED(hr)) {
@@ -760,6 +822,32 @@ namespace yr {
         if(size > b->elementSize - offset) return false;
         std::memcpy(b->shadow.data() + size_t(b->elementStride) * index + offset, data, size);
         // WRITE_DISCARD 는 버퍼 전체를 새 메모리로 주므로 그림자를 통째로 올립니다(UniformBuffer 정적과 같음). 뷰는 그대로 유효합니다.
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+        if(FAILED(hr)) {
+            LOGWITH("Failed to map a storage buffer:", static_cast<long>(hr));
+            return false;
+        }
+        std::memcpy(m.pData, b->shadow.data(), b->shadow.size());
+        ctx->context->Unmap(b->buffer, 0);
+        return true;
+    }
+
+    bool StorageBuffer::updateRange(const void* data, uint32_t first, uint32_t count, uint32_t srcStride) {
+        auto b = static_cast<BufferObject*>(get());
+        if(!b || !b->isCurrent()) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return false;
+        }
+        if(b->fixed || first > b->elementCount || count > b->elementCount - first || (count && !data)
+            || (srcStride && srcStride < b->elementSize)) return false;
+        if(count == 0) return true;
+        if(srcStride == 0) srcStride = b->elementSize;
+        const auto src = static_cast<const uint8_t*>(data);
+        for(uint32_t i = 0; i < count; ++i) {
+            std::memcpy(b->shadow.data() + size_t(b->elementStride) * (first + i), src + size_t(srcStride) * i, b->elementSize);
+        }
+        // update 와 같이 그림자를 통째로 한 번 올립니다.
         D3D11_MAPPED_SUBRESOURCE m{};
         const HRESULT hr = ctx->context->Map(b->buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
         if(FAILED(hr)) {
