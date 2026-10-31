@@ -158,6 +158,11 @@ namespace yr::simd {
         else if constexpr (N == 4) { return vminvq_u32(ok) != 0; }
         else { return false; }
     }
+    /// 칸 i 가 a[i] <= b[i] 면 비트 i 가 1(NaN 칸은 0). 4칸 묶음 커널이 칸별 결과를 한 번에 꺼낼 때 씁니다.
+    inline int lessEqualMask4(const float* a, const float* b) {
+        static const uint32_t bit[4] = { 1, 2, 4, 8 };
+        return int(vaddvq_u32(vandq_u32(vcleq_f32(vld1q_f32(a), vld1q_f32(b)), vld1q_u32(bit))));
+    }
 }
 
 // ================================================================ 정수 4칸(int32_t·uint32_t)

@@ -106,6 +106,12 @@ namespace yr::simd {
         for (int i = 0; i < N; ++i) { if (!(a[i] <= b[i])) { return false; } }
         return true;
     }
+    /// 칸 i 가 a[i] <= b[i] 면 비트 i 가 1(NaN 칸은 0). 4칸 묶음 커널이 칸별 결과를 한 번에 꺼낼 때 씁니다.
+    inline int lessEqualMask4(const float* a, const float* b) {
+        int m = 0;
+        for (int i = 0; i < 4; ++i) { m |= (a[i] <= b[i]) ? (1 << i) : 0; }
+        return m;
+    }
 }
 
 // ================================================================ 정수 4칸(int32_t·uint32_t)

@@ -976,4 +976,272 @@ namespace yr {
         template class Volume3D<vec4>;
         template class Volume2D<vec2>;
     }
+
+    // ================================================================ 묶음 컬링
+    // 객체 4개를 칸에 담고, 평면(축)마다 같은 계수를 퍼뜨린 4칸과 곱합니다. 식과 연산 순서는 하나씩 하는 판정(frustumAll·roundOriented·
+    // orientedOriented2D)과 같게 둡니다. 통과 조건 "a <= b" 는 b - a >= 0 으로 바꿔 칸마다 최소값을 모으고 끝에 한 번 비교합니다
+    // (유한한 float 에서 둘은 같음 — 비정규수를 0 으로 내리는 모드가 아닐 때). 절두체의 채움 칸 6·7 은 늘 통과라 보지 않습니다.
+// 칸별 결과는 lessEqualMask4 로 한 번에 꺼내고, 넷 다 빠지거나 넷 다 통과하는 묶음은 칸을 하나씩 보지 않습니다.
+
+    uint32_t cullSpheres(const Frustum& f, const float* cx, const float* cy, const float* cz, const float* r, uint32_t n, uint32_t* out) {
+#ifndef NDEBUG
+        if (((reinterpret_cast<uintptr_t>(cx) | reinterpret_cast<uintptr_t>(cy) | reinterpret_cast<uintptr_t>(cz) | reinterpret_cast<uintptr_t>(r)) & 15) != 0) {
+            YR_DEBUG_ALERT("cullSpheres: 입력 배열이 16바이트 정렬이 아님");
+            return 0;
+        }
+        if (!finiteFrustum(f)) { YR_DEBUG_ALERT("cullSpheres: 절두체에 NaN·무한"); return 0; }
+        bool alerted = false;
+#endif
+        alignas(16) float pnx[6][4], pny[6][4], pnz[6][4], pd[6][4];
+        for (int p = 0; p < 6; ++p) { simd::set4(pnx[p], f.nx[p]); simd::set4(pny[p], f.ny[p]); simd::set4(pnz[p], f.nz[p]); simd::set4(pd[p], f.d[p]); }
+        alignas(16) const float zero[4] = { 0, 0, 0, 0 };
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < n; i += 4) {
+            alignas(16) float m[4], dist[4], t[4];
+            for (int p = 0; p < 6; ++p) {
+                simd::mul4(dist, pnx[p], cx + i);
+                simd::mul4(t, pny[p], cy + i);
+                simd::add4(dist, dist, t);
+                simd::mul4(t, pnz[p], cz + i);
+                simd::add4(dist, dist, t);
+                simd::sub4(dist, dist, pd[p]);
+                simd::add4(dist, dist, r + i);
+                if (p == 0) { simd::add4(m, dist, 0.0f); }
+                else { simd::min4(m, m, dist); }
+            }
+            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            int mask = simd::lessEqualMask4(zero, m) & ((1 << lanes) - 1);
+#ifndef NDEBUG
+            for (uint32_t k = 0; k < lanes; ++k) {
+                if (!finiteAll(cx[i + k], cy[i + k], cz[i + k], r[i + k])) {
+                    if (!alerted) { YR_DEBUG_ALERT("cullSpheres: NaN·무한 입력 도형을 뺌"); alerted = true; }
+                    mask &= ~(1 << k);
+                }
+            }
+#endif
+            if (mask == 0xF) {
+                out[count] = i; out[count + 1] = i + 1; out[count + 2] = i + 2; out[count + 3] = i + 3;
+                count += 4;
+            }
+            else if (mask != 0) {
+                for (uint32_t k = 0; k < lanes; ++k) {
+                    out[count] = i + k;
+                    count += uint32_t(mask >> k) & 1u;
+                }
+            }
+        }
+        return count;
+    }
+
+    uint32_t cullAABBs(const Frustum& f, const float* cx, const float* cy, const float* cz,
+                       const float* ex, const float* ey, const float* ez, uint32_t n, uint32_t* out) {
+#ifndef NDEBUG
+        if (((reinterpret_cast<uintptr_t>(cx) | reinterpret_cast<uintptr_t>(cy) | reinterpret_cast<uintptr_t>(cz) |
+              reinterpret_cast<uintptr_t>(ex) | reinterpret_cast<uintptr_t>(ey) | reinterpret_cast<uintptr_t>(ez)) & 15) != 0) {
+            YR_DEBUG_ALERT("cullAABBs: 입력 배열이 16바이트 정렬이 아님");
+            return 0;
+        }
+        if (!finiteFrustum(f)) { YR_DEBUG_ALERT("cullAABBs: 절두체에 NaN·무한"); return 0; }
+        bool alerted = false;
+#endif
+        alignas(16) float pnx[6][4], pny[6][4], pnz[6][4], pd[6][4], pax[6][4], pay[6][4], paz[6][4];
+        for (int p = 0; p < 6; ++p) {
+            simd::set4(pnx[p], f.nx[p]); simd::set4(pny[p], f.ny[p]); simd::set4(pnz[p], f.nz[p]); simd::set4(pd[p], f.d[p]);
+            simd::abs4(pax[p], pnx[p]); simd::abs4(pay[p], pny[p]); simd::abs4(paz[p], pnz[p]);
+        }
+        alignas(16) const float zero[4] = { 0, 0, 0, 0 };
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < n; i += 4) {
+            alignas(16) float m[4], dist[4], t[4], e[4];
+            for (int p = 0; p < 6; ++p) {
+                simd::mul4(dist, pnx[p], cx + i);
+                simd::mul4(t, pny[p], cy + i);
+                simd::add4(dist, dist, t);
+                simd::mul4(t, pnz[p], cz + i);
+                simd::add4(dist, dist, t);
+                simd::sub4(dist, dist, pd[p]);
+                simd::mul4(e, pax[p], ex + i);   // |n|·e = |nx|ex + |ny|ey + |nz|ez
+                simd::mul4(t, pay[p], ey + i);
+                simd::add4(e, e, t);
+                simd::mul4(t, paz[p], ez + i);
+                simd::add4(e, e, t);
+                simd::add4(dist, dist, e);
+                if (p == 0) { simd::add4(m, dist, 0.0f); }
+                else { simd::min4(m, m, dist); }
+            }
+            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            int mask = simd::lessEqualMask4(zero, m) & ((1 << lanes) - 1);
+#ifndef NDEBUG
+            for (uint32_t k = 0; k < lanes; ++k) {
+                if (!finiteAll(cx[i + k], cy[i + k], cz[i + k], ex[i + k], ey[i + k], ez[i + k])) {
+                    if (!alerted) { YR_DEBUG_ALERT("cullAABBs: NaN·무한 입력 도형을 뺌"); alerted = true; }
+                    mask &= ~(1 << k);
+                }
+            }
+#endif
+            if (mask == 0xF) {
+                out[count] = i; out[count + 1] = i + 1; out[count + 2] = i + 2; out[count + 3] = i + 3;
+                count += 4;
+            }
+            else if (mask != 0) {
+                for (uint32_t k = 0; k < lanes; ++k) {
+                    out[count] = i + k;
+                    count += uint32_t(mask >> k) & 1u;
+                }
+            }
+        }
+        return count;
+    }
+
+    uint32_t cullCircles(const Rect& view, const float* cx, const float* cy, const float* r, uint32_t n, uint32_t* out) {
+#ifndef NDEBUG
+        if (((reinterpret_cast<uintptr_t>(cx) | reinterpret_cast<uintptr_t>(cy) | reinterpret_cast<uintptr_t>(r)) & 15) != 0) {
+            YR_DEBUG_ALERT("cullCircles: 입력 배열이 16바이트 정렬이 아님");
+            return 0;
+        }
+        if (!finiteAll(view.center, view.halfExtent, view.rotation)) { YR_DEBUG_ALERT("cullCircles: 보기 사각형에 NaN·무한"); return 0; }
+        bool alerted = false;
+#endif
+        // roundOriented: l = conj(rot)·(c - view.c), q = clamp(l, -h, h), |q - l|² <= r²
+        const complex inv = view.rotation.conjugate();
+        alignas(16) float vcx[4], vcy[4], re[4], im[4], hx[4], hy[4], nhx[4], nhy[4];
+        simd::set4(vcx, view.center.x); simd::set4(vcy, view.center.y);
+        simd::set4(re, inv.re); simd::set4(im, inv.im);
+        simd::set4(hx, view.halfExtent.x); simd::set4(hy, view.halfExtent.y);
+        simd::neg4(nhx, hx); simd::neg4(nhy, hy);
+        alignas(16) const float zero[4] = { 0, 0, 0, 0 };
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < n; i += 4) {
+            alignas(16) float dx[4], dy[4], lx[4], ly[4], t[4], d2[4];
+            simd::sub4(dx, cx + i, vcx);
+            simd::sub4(dy, cy + i, vcy);
+            simd::mul4(lx, re, dx);          // complex::rotate: re·x - im·y, im·x + re·y
+            simd::mul4(t, im, dy);
+            simd::sub4(lx, lx, t);
+            simd::mul4(ly, im, dx);
+            simd::mul4(t, re, dy);
+            simd::add4(ly, ly, t);
+            simd::min4(dx, lx, hx);          // dx·dy 를 q 로 다시 씀
+            simd::max4(dx, nhx, dx);
+            simd::min4(dy, ly, hy);
+            simd::max4(dy, nhy, dy);
+            simd::sub4(dx, dx, lx);
+            simd::sub4(dy, dy, ly);
+            simd::mul4(d2, dx, dx);
+            simd::mul4(t, dy, dy);
+            simd::add4(d2, d2, t);
+            simd::mul4(t, r + i, r + i);
+            simd::sub4(t, t, d2);
+            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            int mask = simd::lessEqualMask4(zero, t) & ((1 << lanes) - 1);
+#ifndef NDEBUG
+            for (uint32_t k = 0; k < lanes; ++k) {
+                if (!finiteAll(cx[i + k], cy[i + k], r[i + k])) {
+                    if (!alerted) { YR_DEBUG_ALERT("cullCircles: NaN·무한 입력 도형을 뺌"); alerted = true; }
+                    mask &= ~(1 << k);
+                }
+            }
+#endif
+            if (mask == 0xF) {
+                out[count] = i; out[count + 1] = i + 1; out[count + 2] = i + 2; out[count + 3] = i + 3;
+                count += 4;
+            }
+            else if (mask != 0) {
+                for (uint32_t k = 0; k < lanes; ++k) {
+                    out[count] = i + k;
+                    count += uint32_t(mask >> k) & 1u;
+                }
+            }
+        }
+        return count;
+    }
+
+    uint32_t cullAABBs2D(const Rect& view, const float* cx, const float* cy, const float* ex, const float* ey, uint32_t n, uint32_t* out) {
+#ifndef NDEBUG
+        if (((reinterpret_cast<uintptr_t>(cx) | reinterpret_cast<uintptr_t>(cy) | reinterpret_cast<uintptr_t>(ex) | reinterpret_cast<uintptr_t>(ey)) & 15) != 0) {
+            YR_DEBUG_ALERT("cullAABBs2D: 입력 배열이 16바이트 정렬이 아님");
+            return 0;
+        }
+        if (!finiteAll(view.center, view.halfExtent, view.rotation)) { YR_DEBUG_ALERT("cullAABBs2D: 보기 사각형에 NaN·무한"); return 0; }
+        bool alerted = false;
+#endif
+        // orientedOriented2D(A = view, B = 회전 없는 상자): B 축이 단위축이라 R[i][j] = a[i] 의 j 칸.
+        const vec2 a0 = view.rotation.rotate(vec2(1, 0)), a1 = view.rotation.rotate(vec2(0, 1));
+        alignas(16) float vcx[4], vcy[4], r00[4], r01[4], r10[4], r11[4], ar00[4], ar01[4], ar10[4], ar11[4], hx[4], hy[4];
+        simd::set4(vcx, view.center.x); simd::set4(vcy, view.center.y);
+        simd::set4(r00, a0.x); simd::set4(r01, a0.y); simd::set4(r10, a1.x); simd::set4(r11, a1.y);
+        simd::abs4(ar00, r00); simd::abs4(ar01, r01); simd::abs4(ar10, r10); simd::abs4(ar11, r11);
+        simd::set4(hx, view.halfExtent.x); simd::set4(hy, view.halfExtent.y);
+        // B 축 j 의 ra = hA.x·|R[0][j]| + hA.y·|R[1][j]| 는 상자와 무관해 미리 구함
+        alignas(16) float ra0[4], ra1[4], t[4];
+        simd::mul4(ra0, hx, ar00);
+        simd::mul4(t, hy, ar10);
+        simd::add4(ra0, ra0, t);
+        simd::mul4(ra1, hx, ar01);
+        simd::mul4(t, hy, ar11);
+        simd::add4(ra1, ra1, t);
+        alignas(16) const float zero[4] = { 0, 0, 0, 0 };
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < n; i += 4) {
+            alignas(16) float dx[4], dy[4], t0[4], t1[4], lhs[4], rhs[4], m[4];
+            simd::sub4(dx, cx + i, vcx);
+            simd::sub4(dy, cy + i, vcy);
+            simd::mul4(t0, dx, r00);         // t[i] = d·a[i]
+            simd::mul4(lhs, dy, r01);
+            simd::add4(t0, t0, lhs);
+            simd::mul4(t1, dx, r10);
+            simd::mul4(lhs, dy, r11);
+            simd::add4(t1, t1, lhs);
+            // A 축 0·1: |t[i]| <= hA[i] + eB.x·|R[i][0]| + eB.y·|R[i][1]|
+            simd::mul4(rhs, ex + i, ar00);
+            simd::add4(rhs, hx, rhs);
+            simd::mul4(lhs, ey + i, ar01);
+            simd::add4(rhs, rhs, lhs);
+            simd::abs4(lhs, t0);
+            simd::sub4(m, rhs, lhs);
+            simd::mul4(rhs, ex + i, ar10);
+            simd::add4(rhs, hy, rhs);
+            simd::mul4(lhs, ey + i, ar11);
+            simd::add4(rhs, rhs, lhs);
+            simd::abs4(lhs, t1);
+            simd::sub4(rhs, rhs, lhs);
+            simd::min4(m, m, rhs);
+            // B 축 0·1: |t[0]·R[0][j] + t[1]·R[1][j]| <= ra_j + eB[j]
+            simd::mul4(lhs, t0, r00);
+            simd::mul4(rhs, t1, r10);
+            simd::add4(lhs, lhs, rhs);
+            simd::abs4(lhs, lhs);
+            simd::add4(rhs, ra0, ex + i);
+            simd::sub4(rhs, rhs, lhs);
+            simd::min4(m, m, rhs);
+            simd::mul4(lhs, t0, r01);
+            simd::mul4(rhs, t1, r11);
+            simd::add4(lhs, lhs, rhs);
+            simd::abs4(lhs, lhs);
+            simd::add4(rhs, ra1, ey + i);
+            simd::sub4(rhs, rhs, lhs);
+            simd::min4(m, m, rhs);
+            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            int mask = simd::lessEqualMask4(zero, m) & ((1 << lanes) - 1);
+#ifndef NDEBUG
+            for (uint32_t k = 0; k < lanes; ++k) {
+                if (!finiteAll(cx[i + k], cy[i + k], ex[i + k], ey[i + k])) {
+                    if (!alerted) { YR_DEBUG_ALERT("cullAABBs2D: NaN·무한 입력 도형을 뺌"); alerted = true; }
+                    mask &= ~(1 << k);
+                }
+            }
+#endif
+            if (mask == 0xF) {
+                out[count] = i; out[count + 1] = i + 1; out[count + 2] = i + 2; out[count + 3] = i + 3;
+                count += 4;
+            }
+            else if (mask != 0) {
+                for (uint32_t k = 0; k < lanes; ++k) {
+                    out[count] = i + k;
+                    count += uint32_t(mask >> k) & 1u;
+                }
+            }
+        }
+        return count;
+    }
 }

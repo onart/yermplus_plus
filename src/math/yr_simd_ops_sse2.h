@@ -159,6 +159,8 @@ namespace yr::simd {
         const int ok = _mm_movemask_ps(_mm_cmple_ps(_mm_load_ps(a), _mm_load_ps(b)));
         return (ok & ((1 << N) - 1)) == ((1 << N) - 1);
     }
+    /// 칸 i 가 a[i] <= b[i] 면 비트 i 가 1(NaN 칸은 0). 4칸 묶음 커널이 칸별 결과를 한 번에 꺼낼 때 씁니다.
+    inline int lessEqualMask4(const float* a, const float* b) { return _mm_movemask_ps(_mm_cmple_ps(_mm_load_ps(a), _mm_load_ps(b))); }
 }
 
 // ================================================================ 정수 4칸(int32_t·uint32_t)

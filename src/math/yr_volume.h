@@ -546,6 +546,26 @@ namespace yr {
     /// AABB 를 칸마다 margin 만큼 넓힙니다(음수면 좁힘 — 빈 AABB 가 될 수 있음).
     template<class S>
     void inflate(S* a, typename S::Elem margin) { S::Ops::inflate(a, margin); }
+
+    // ================================================================ 묶음 컬링
+
+    // 도형 n 개를 한 번에 시험해 겹치는 것의 번호를 out 앞에서부터 오름차순으로 채우고 그 개수를 돌려줍니다(out 은 n 칸).
+    // 판정은 같은 도형 쌍의 intersects 와 같은 식·같은 연산 순서입니다(절두체는 보수적, Rect 는 정확).
+    // 입력은 성분별 배열(SoA)입니다. 배열마다 16바이트 정렬이고, n 을 4 의 배수로 올린 개수까지 읽을 수 있어야 합니다
+    // (끝의 채움 칸은 읽기만 하고 결과에 넣지 않으므로 값은 아무것이어도 됨). 반지름·반 크기는 0 이상입니다.
+    // 디버그에서만 검사합니다: 정렬이 어긋나거나 절두체·Rect 가 유한하지 않으면 YR_DEBUG_ALERT 후 0,
+    // NaN·무한 입력 도형은 알린 뒤 뺍니다. 릴리스는 검사하지 않으며 그런 입력의 결과를 보장하지 않습니다.
+    // 판은 vec4 와 같이 컴파일 때 정해집니다(SSE2·NEON·스칼라). 객체 4개를 칸에 나눠 담아 평면(축)마다 한꺼번에 봅니다.
+
+    /// 구(중심 cx·cy·cz, 반지름 r) × 절두체. intersects(f, Sphere) 와 같습니다.
+    uint32_t cullSpheres(const Frustum& f, const float* cx, const float* cy, const float* cz, const float* r, uint32_t n, uint32_t* out);
+    /// AABB(중심 cx·cy·cz, 반 크기 ex·ey·ez) × 절두체. 중심·반 크기가 (min + max) / 2·(max - min) / 2 인 AABB3D 의 intersects 와 같습니다.
+    uint32_t cullAABBs(const Frustum& f, const float* cx, const float* cy, const float* cz,
+                       const float* ex, const float* ey, const float* ez, uint32_t n, uint32_t* out);
+    /// 원(중심 cx·cy, 반지름 r) × 보기 사각형. intersects(Circle, view) 와 같습니다.
+    uint32_t cullCircles(const Rect& view, const float* cx, const float* cy, const float* r, uint32_t n, uint32_t* out);
+    /// 2D AABB(중심 cx·cy, 반 크기 ex·ey) × 보기 사각형. 회전 없는 Rect(c, e) 와 view 의 intersects(view, 그 Rect) 와 같습니다.
+    uint32_t cullAABBs2D(const Rect& view, const float* cx, const float* cy, const float* ex, const float* ey, uint32_t n, uint32_t* out);
 }
 
 #endif // YR_VOLUME_H_
