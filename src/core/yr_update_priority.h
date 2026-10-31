@@ -11,7 +11,7 @@ namespace yr {
     /// 끼워 넣는** 산술을 응용단이 그대로 쓰게 하려는 것이라, 값 사이를 넓게 벌려 둡니다.
     ///
     /// 프레임 작업(주기 0)끼리의 순서:
-    ///     응용단 기본(0) -> 수거 -> 씬 갱신 -> 렌더
+    ///     응용단 기본(0) -> 수거 -> 씬 갱신 -> 보기 컬링 -> 렌더
     /// 수거가 렌더보다 앞이라 이번 프레임에 죽은 엔티티는 그려지지 않습니다.
     /// 씬 갱신은 수거 뒤라 죽은 렌더 항목이 이미 빠져 있습니다. 응용단이 PRIORITY_RENDER - 1 처럼 씬 갱신 뒤에 끼워 넣은 일의
     /// Transform 변경은 이번 프레임 씬에 반영되지 않습니다(다음 프레임에 반영).
@@ -21,7 +21,8 @@ namespace yr {
         PRIORITY_EARLIEST = INT_MIN,
         PRIORITY_DEFAULT  = 0,          // 응용단 기본
         PRIORITY_REAP     = 1 << 28,    // 컴포넌트 수거 패스
-        PRIORITY_SCENE    = (1 << 28) + (1 << 27),   // 렌더 씬 갱신(scene/yr_scene.h). 보기 컬링은 그 바로 뒤에 둘 자리
+        PRIORITY_SCENE    = (1 << 28) + (1 << 27),   // 렌더 씬 갱신(scene/yr_scene.h)
+        PRIORITY_VIEW     = (1 << 28) + (1 << 27) + (1 << 26),   // 보기 컬링·세트 1(scene/yr_scene.h View3D). 씬 갱신 뒤
         PRIORITY_RENDER   = 1 << 29,    // 렌더 그래프의 싱크를 당기는 프레임 트리거
         PRIORITY_TRIM     = INT_MAX,    // 메모리 트림 패스(주기 작업)
     };

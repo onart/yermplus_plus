@@ -1,9 +1,12 @@
 #include "yr_scene.h"
 #include "../core/yr_gfx.h"
+#include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <type_traits>
 
@@ -131,6 +134,7 @@ namespace yr {
             for (size_t i = 0; i < b.items.size(); ++i) { b.items[i]->dropRegistration(b.registrationSlot[i]); }
         }
         for (size_t i = 0; i < pending.items.size(); ++i) { pending.items[i]->dropRegistration(pending.registrationSlot[i]); }
+        for (View3D* v : views) { v->dropScene(this); }
     }
 
     bool Scene3DBase::addItem(RenderItem3DBase* item) {
@@ -174,6 +178,7 @@ namespace yr {
             pending.registrationSlot.pop_back();
             return;
         }
+        ++revision;
         Block& b = blocks[static_cast<uint32_t>(motion)];
         const uint32_t last = static_cast<uint32_t>(b.items.size() - 1);
         if (i != last) {
@@ -332,10 +337,290 @@ namespace yr {
         }
     }
 
+    // ================================================================ View3D
+
+    View3D::View3D() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_VIEW), zFar(std::numeric_limits<float>::infinity()) {}
+
+    View3D::~View3D() {
+        for (Link& l : links) {
+            std::vector<View3D*>& v = l.scene->views;
+            v.erase(std::find(v.begin(), v.end(), this));
+        }
+    }
+
+    void View3D::setPerspective(float fovY_, float zNear_, float zFar_) {
+        if (!(fovY_ > 0.0f && fovY_ < 3.14159265f && zNear_ > 0.0f && zFar_ > zNear_)) {
+            YR_DEBUG_ALERT("View3D::setPerspective: 잘못된 인자");
+            return;
+        }
+        fovY = fovY_; zNear = zNear_; zFar = zFar_;
+        perspectiveMode = true;
+    }
+
+    void View3D::setOrthographic(float height, float zNear_, float zFar_) {
+        if (!(height > 0.0f && zFar_ > zNear_ && std::isfinite(height) && std::isfinite(zNear_) && std::isfinite(zFar_))) {
+            YR_DEBUG_ALERT("View3D::setOrthographic: 잘못된 인자");
+            return;
+        }
+        orthoHeight = height; zNear = zNear_; zFar = zFar_;
+        perspectiveMode = false;
+    }
+
+    void View3D::setSortMode(ViewSortMode mode, const vec3& axis) {
+        if (mode == ViewSortMode::AXIS) {
+            const float len = axis.length();
+            if (!(len > 0.0f) || !std::isfinite(len)) { YR_DEBUG_ALERT("View3D::setSortMode: 축이 0 이거나 유한하지 않음"); return; }
+            sortAxis = vec4(axis.x / len, axis.y / len, axis.z / len, 0.0f);
+        }
+        sortMode = mode;
+    }
+
+    bool View3D::addScene(Scene3DBase* scene) {
+        if (!scene) { YR_DEBUG_ALERT("View3D::addScene: nullptr"); return false; }
+        for (const Link& l : links) {
+            if (l.scene == scene) { YR_DEBUG_ALERT("View3D::addScene: 이미 있는 씬"); return false; }
+        }
+        links.emplace_back();
+        Link& l = links.back();
+        l.scene = scene;
+        l.revision = scene->revision;
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+        scene->views.push_back(this);
+        return true;
+    }
+
+    void View3D::removeScene(Scene3DBase* scene) {
+        for (size_t i = 0; i < links.size(); ++i) {
+            if (links[i].scene != scene) { continue; }
+            std::vector<View3D*>& v = scene->views;
+            v.erase(std::find(v.begin(), v.end(), this));
+            links.erase(links.begin() + std::ptrdiff_t(i));
+            return;
+        }
+        YR_DEBUG_ALERT("View3D::removeScene: 보고 있지 않은 씬");
+    }
+
+    void View3D::dropScene(Scene3DBase* scene) {
+        for (size_t i = 0; i < links.size(); ++i) {
+            if (links[i].scene == scene) { links.erase(links.begin() + std::ptrdiff_t(i)); return; }
+        }
+    }
+
+    bool View3D::addTarget(PassGraph* node) {
+        if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
+        for (const Target& t : targets) {
+            if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
+        }
+        targets.push_back({ node, nullptr });
+        return true;
+    }
+
+    bool View3D::addTarget(PresentGraph* node) {
+        if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
+        for (const Target& t : targets) {
+            if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
+        }
+        targets.push_back({ nullptr, node });
+        return true;
+    }
+
+    void View3D::removeTarget(GfxGraph* node) {
+        for (size_t i = 0; node && i < targets.size(); ++i) {
+            const Target& t = targets[i];
+            if (static_cast<GfxGraph*>(t.pass) != node && static_cast<GfxGraph*>(t.present) != node) { continue; }
+            targets.erase(targets.begin() + std::ptrdiff_t(i));
+            return;
+        }
+        YR_DEBUG_ALERT("View3D::removeTarget: 등록하지 않은 노드");
+    }
+
+    View3D::VisibleList View3D::visible(uint32_t sceneIndex, SceneMotion motion) const {
+        VisibleList r{ nullptr, nullptr, 0 };
+        if (sceneIndex >= links.size()) { YR_DEBUG_ALERT("View3D::visible: 씬 번호가 범위 밖", sceneIndex); return r; }
+        const Link& l = links[sceneIndex];
+        const uint32_t k = static_cast<uint32_t>(motion);
+        if (l.count[k] == 0) { return r; }
+        if (l.revision != l.scene->revision) { YR_DEBUG_ALERT("View3D::visible: 컬링 뒤 씬이 바뀜(해제·갱신)"); return r; }
+        r.indices = l.indices[k].data();
+        r.keys = l.keys[k].data();
+        r.count = l.count[k];
+        return r;
+    }
+
+    uint32_t View3D::viewSlot(const RenderPass& pass) const {
+        const ClipConvention clip = pass.clipConvention();
+        const uint32_t rotation = pass.rotationQuarters(), w = pass.width(), h = pass.height();
+        uint32_t sameRotation = UINT32_MAX, sameClip = UINT32_MAX;
+        for (uint32_t i = 0; i < combos.size(); ++i) {
+            const Combo& c = combos[i];
+            if (c.clip != clip) { continue; }
+            if (c.rotation == rotation) {
+                if (c.width == w && c.height == h) { return i; }
+                if (sameRotation == UINT32_MAX) { sameRotation = i; }
+            }
+            if (sameClip == UINT32_MAX) { sameClip = i; }
+        }
+        if (sameRotation != UINT32_MAX) { return sameRotation; }
+        if (sameClip != UINT32_MAX) { return sameClip; }
+        return 0;
+    }
+
+    void View3D::update(std::chrono::nanoseconds) {
+        for (Link& l : links) {
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+        }
+        if (!enabled) { return; }
+
+        // 1. 카메라.
+        const cmat4 g = camera.getGlobalTransform();
+        cmat4 view;
+        if (!g.affineInverse(&view)) {
+            if (!alerted) { YR_DEBUG_ALERT("View3D: 카메라 전역 행렬이 역이 없음(스케일 0 등)"); alerted = true; }
+            return;
+        }
+        const vec4 eye(g.entry[12], g.entry[13], g.entry[14], 1.0f);
+
+        // 2. 패스 조합. 크기가 0 인(아직 없는) 패스는 건너뜁니다.
+        combos.clear();
+        for (const Target& t : targets) {
+            Combo c{};
+            if (t.pass) {
+                const RenderPass& rp = t.pass->getPass();
+                if (!rp) { continue; }
+                c.width = rp.width(); c.height = rp.height();
+                c.clip = rp.clipConvention();
+                c.rotation = static_cast<uint8_t>(rp.rotationQuarters());
+            }
+            else {
+                c.width = t.present->passWidth(); c.height = t.present->passHeight();
+                c.clip = NATIVE_CLIP_CONVENTION;
+                c.rotation = static_cast<uint8_t>(t.present->passRotationQuarters());
+            }
+            if (c.width == 0 || c.height == 0) { continue; }
+            bool seen = false;
+            for (const Combo& d : combos) {
+                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { seen = true; break; }
+            }
+            if (!seen) { combos.push_back(c); }
+        }
+
+        // 3. 세트 1 칸. 화면 회전 R 은 클립 (x, y) 에 곱합니다: 1 → (-y, x), 2 → (-x, -y), 3 → (y, -x)
+        //    (Vulkan 화면 패스의 픽셀 대응 (px, py) → (H − py, px) 등과 짝, yr_gfx_vulkan.cpp setViewport 주석).
+        float maxAspect = 0.0f;
+        slots.resize(combos.size());
+        for (size_t i = 0; i < combos.size(); ++i) {
+            const Combo& c = combos[i];
+            const float w = float(c.width), h = float(c.height), aspect = w / h;
+            maxAspect = std::max(maxAspect, aspect);
+            cmat4 proj;
+            if (perspectiveMode) {
+                proj = std::isinf(zFar) ? perspectiveInfinite<cmat4>(fovY, aspect, zNear, c.clip) : perspective<cmat4>(fovY, aspect, zNear, zFar, c.clip);
+            }
+            else {
+                const float hh = orthoHeight * 0.5f, hw = hh * aspect;
+                proj = orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, c.clip);
+            }
+            if (c.rotation != 0) {
+                cmat4 r;
+                r.entry[0] = r.entry[5] = 0.0f;
+                if (c.rotation == 1) { r.entry[4] = -1.0f; r.entry[1] = 1.0f; }
+                else if (c.rotation == 2) { r.entry[0] = -1.0f; r.entry[5] = -1.0f; }
+                else { r.entry[4] = 1.0f; r.entry[1] = -1.0f; }
+                proj = r * proj;
+            }
+            SceneViewData& d = slots[i];
+            d.view = view;
+            d.proj = proj;
+            d.viewProj = proj * view;
+            d.cameraPosition = eye;
+            d.targetSize = vec4(w, h, 1.0f / w, 1.0f / h);
+        }
+
+        // 4. 세트 1 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
+        const uint32_t n = static_cast<uint32_t>(slots.size());
+        if (n > capacity) {
+            const uint32_t cap = std::max(n, capacity * 2);
+            UniformBufferCreationOptions o;
+            o.size = sizeof(SceneViewData);
+            o.count = cap;
+            o.dynamic = true;
+            o.fixed = false;
+            UniformBuffer nb = Graphics::createUniformBuffer(o);
+            ShaderResourceSet ns;
+            if (nb) {
+                ShaderSetLayout layout{};
+                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                const UniformBuffer* buffers[1] = { &nb };
+                ShaderResourceSetCreationOptions so;
+                so.layout = &layout;
+                so.dynamicUniformBuffers = buffers;
+                so.dynamicUniformBufferCount = 1;
+                ns = Graphics::createShaderResourceSet(so);
+            }
+            if (ns) {
+                buffer = nb;
+                set = ns;
+                capacity = cap;
+            }
+            else {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !alerted) {
+                    YR_DEBUG_ALERT("View3D: 세트 1 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    alerted = true;
+                }
+                buffer = UniformBuffer();
+                set = ShaderResourceSet();
+                capacity = 0;
+            }
+        }
+        if (buffer) {
+            for (uint32_t i = 0; i < n; ++i) { buffer.update(&slots[i], i); }
+        }
+
+        // 5. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.
+        const float aspect = maxAspect > 0.0f ? maxAspect : 1.0f;
+        if (perspectiveMode) { frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar); }
+        else {
+            const float hh = orthoHeight * 0.5f, hw = hh * aspect;
+            frustum = frustumFromViewProj(orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD) * view, ClipConvention::STANDARD);
+        }
+
+        // 6. (씬, 구분)마다 컬링과 정렬 기준값.
+        for (Link& l : links) {
+            const Scene3DBase& sc = *l.scene;
+            l.revision = sc.revision;
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                const Scene3DBase::BoundsView b = sc.bounds(static_cast<SceneMotion>(k));
+                if (b.count == 0) { continue; }
+                std::vector<uint32_t>& idx = l.indices[k];
+                std::vector<float>& key = l.keys[k];
+                if (idx.size() < b.count) { idx.resize(b.count); key.resize(b.count); }
+                const uint32_t m = sc.boundsKind() == SceneBounds::AABB
+                    ? cullAABBs(frustum, b.cx, b.cy, b.cz, b.ex, b.ey, b.ez, b.count, idx.data())
+                    : cullSpheres(frustum, b.cx, b.cy, b.cz, b.r, b.count, idx.data());
+                for (uint32_t j = 0; j < m; ++j) {
+                    const uint32_t i = idx[j];
+                    const float x = b.cx[i], y = b.cy[i], z = b.cz[i];
+                    float v;
+                    if (sortMode == ViewSortMode::DISTANCE) {
+                        const float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
+                        v = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    }
+                    else if (sortMode == ViewSortMode::DEPTH) { v = view.entry[2] * x + view.entry[6] * y + view.entry[10] * z + view.entry[14]; }
+                    else { v = sortAxis.x * x + sortAxis.y * y + sortAxis.z * z; }
+                    key[j] = v;
+                }
+                l.count[k] = m;
+            }
+        }
+    }
+
     // ================================================================ Scene3D<Source>
 
     template<class Source>
     void Scene3D<Source>::update(std::chrono::nanoseconds) {
+        ++revision;
         // 1. 대기 목록: 첫 당김 후 구분의 구획 끝에 붙입니다.
         for (size_t p = 0; p < pending.items.size(); ++p) {
             RenderItem3DBase* item = pending.items[p];

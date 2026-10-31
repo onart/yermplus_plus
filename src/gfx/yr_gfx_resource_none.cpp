@@ -60,6 +60,9 @@ namespace yr {
         t.color[0] = TextureFormat::NONE;
         return t;
     }
+    uint32_t PresentGraph::passWidth() const { return 0; }
+    uint32_t PresentGraph::passHeight() const { return 0; }
+    uint32_t PresentGraph::passRotationQuarters() const { return 0; }
     void PassGraph::execute() {}
     void RenderPass::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
     uint32_t RenderPass::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }

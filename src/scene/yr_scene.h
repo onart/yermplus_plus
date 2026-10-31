@@ -33,11 +33,28 @@
 //           DYNAMIC·SEMI 는 칸이 모자라면 두 배로 새로 만들고(세트 핸들이 바뀜) 모든 칸을 다시 올립니다. 처음 크기는 reserve 로.
 //           그래서 세트는 그릴 때마다 씬에서 다시 읽습니다. 디바이스가 없거나 생성이 실패하면 세트는 빈 핸들이고 경계·목록은 그대로
 //           돌며, 다음 씬 갱신에서 다시 시도합니다(원인은 Graphics::lastResult, 디바이스가 있는데 실패하면 디버그에서 알림).
+//
+// 보기(View3D): 카메라 하나로 씬 여럿을 보고, 공급할 패스 노드들에 맞춰 세트 1 을 만들고, (씬, 구분)마다 컬링합니다.
+//   씬·보기  다대다. 보기에 씬을 더한 순서가 쌓기 순서입니다. 씬이 먼저 소멸하면 그것을 보던 보기에서 빠지고, 보기가 먼저 소멸하면
+//           씬들에서 빠집니다.
+//   시간    보기 갱신은 PRIORITY_VIEW(씬 갱신 뒤·렌더 앞)의 Updatee 입니다. 카메라를 당기고, 세트 1 칸을 쓰고, 컬링합니다.
+//           꺼진 보기(setEnabled(false))는 아무것도 하지 않고 보이는 목록이 빕니다.
+//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모아 조합마다 칸 하나(SceneViewData)를 씁니다.
+//           record 는 viewSlot(pass) 로 칸만 고릅니다. 화면 패스는 노드가 마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는
+//           맞는 칸이 없을 수 있고 그때는 같은 규약·회전의 칸을 씁니다(한 프레임 비율이 어긋남).
+//           세트는 동적 UBO 하나이고 셰이더는 세트 SCENE_VIEW_SET 에 블록 꼴을 SceneViewData 와 맞춰(std140) 선언합니다.
+//           칸이 모자라면 두 배로 새로 만들어(세트 핸들이 바뀜) 그릴 때마다 다시 읽습니다. 실패는 세트 3 과 같게 다룹니다.
+//   컬링    절두체는 보기마다 하나이고 클립 규약과 무관합니다. 비율은 조합들 중 가장 넓은 것이라 모든 패스를 덮습니다.
+//           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
+//           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
+//           (visible 이 디버그에서 알리고 빈 목록을 줌).
+//   수명    등록한 노드(addTarget)는 보기가 가리키는 동안 살아 있어야 합니다(removeTarget 뒤 소멸). 감지하지 않습니다.
 
 #include "../core/yr_gfx_resource.h"
 #include "../core/yr_transform.h"
 #include "../core/yr_update.h"
 #include "../core/yr_update_priority.h"
+#include "../math/yr_projection.h"
 #include "../math/yr_volume.h"
 
 #include <cstdint>
@@ -48,6 +65,11 @@ namespace yr {
 
     class Scene3DBase;
     template<class Source> class Scene3D;
+    class View3D;
+    class GfxGraph;
+    class PassGraph;
+    class PresentGraph;
+    class RenderPass;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -78,6 +100,33 @@ namespace yr {
     static_assert(sizeof(SceneInstanceData) == 128, "SceneInstanceData 는 128B");
     /// 빌트인 규약에서 물체 데이터가 들어가는 세트 번호.
     constexpr uint32_t SCENE_INSTANCE_SET = 3;
+
+    /// 세트 1 칸 하나(224B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    struct alignas(16) SceneViewData {
+        /// 월드 → 뷰(카메라 전역 행렬의 역).
+        cmat4 view;
+        /// 뷰 → 클립. 그 조합의 클립 규약·비율로 만들고 화면 회전을 곱한 것.
+        cmat4 proj;
+        /// proj × view.
+        cmat4 viewProj;
+        /// 카메라의 월드 위치(w = 1).
+        vec4 cameraPosition;
+        /// 패스의 논리(회전 전) 크기: (너비, 높이, 1/너비, 1/높이).
+        vec4 targetSize;
+    };
+    static_assert(sizeof(SceneViewData) == 224, "SceneViewData 는 224B");
+    /// 빌트인 규약에서 패스·보기 데이터가 들어가는 세트 번호.
+    constexpr uint32_t SCENE_VIEW_SET = 1;
+
+    /// 정렬 기준값을 재는 방식(기준점은 월드 경계의 중심).
+    enum class ViewSortMode : uint8_t {
+        /// 카메라 위치까지의 거리.
+        DISTANCE,
+        /// 시선 깊이(뷰 공간 z, 카메라 앞이 +).
+        DEPTH,
+        /// 지정 축과의 내적(setSortMode 의 axis).
+        AXIS,
+    };
 
     /// 커버리지를 C 하나로 약속한 쪽의 출처. Transform<D, C> 를 가리키기만 합니다(포인터 하나). 말단(TransformTap)과 달리
     /// 계층에 끼지 않아 부모의 자식 칸을 쓰지 않고 dirty 전파도 닿지 않으며, 당길 때 커버리지 분기가 없습니다.
@@ -204,6 +253,7 @@ namespace yr {
     /// 복사·이동하지 않습니다.
     class Scene3DBase : Updatee {
         friend class RenderItem3DBase;
+        friend class View3D;
     public:
         Scene3DBase(const Scene3DBase&) = delete;
         Scene3DBase& operator=(const Scene3DBase&) = delete;
@@ -277,6 +327,8 @@ namespace yr {
 
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;
+        std::vector<View3D*> views;   // 이 씬을 보는 보기
+        uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1. 보기의 컬링 결과가 아직 맞는지 봄
         SceneBounds boundsType;
     };
 
@@ -296,6 +348,101 @@ namespace yr {
 
     private:
         void update(std::chrono::nanoseconds dt) override;
+    };
+
+    /// 3D 보기. 머리말의 "보기". 복사·이동하지 않습니다. tick 스레드 전용(viewSet·viewSlot·visible 은 record 에서 읽기만).
+    class View3D final : Updatee {
+        friend class Scene3DBase;
+    public:
+        /// 켜짐, 원근(fovY 60°, near 0.1, far 무한), 정렬 DISTANCE.
+        View3D();
+        /// 보던 씬들에서 빠집니다.
+        ~View3D() override;
+        View3D(const View3D&) = delete;
+        View3D& operator=(const View3D&) = delete;
+
+        /// 카메라. 원하는 Transform 에 attachTo 로 붙입니다(없으면 원점에서 +Z 를 봄). 뷰 행렬은 그 전역 행렬의 역입니다.
+        TransformTap<3> camera;
+
+        /// 원근 투영. 0 < fovY < π, 0 < zNear < zFar(zFar 가 +무한이면 무한 원근). 잘못되면 알린 뒤 그대로 둠.
+        void setPerspective(float fovY, float zNear, float zFar);
+        /// 직교 투영. 세로 높이 height(> 0, 너비는 height × 비율), zNear < zFar. 잘못되면 알린 뒤 그대로 둠.
+        void setOrthographic(float height, float zNear, float zFar);
+
+        void setEnabled(bool on) noexcept { enabled = on; }
+        bool isEnabled() const noexcept { return enabled; }
+        /// 정렬 기준값을 재는 방식. AXIS 의 axis 는 정규화해 씁니다(0 이거나 유한하지 않으면 알린 뒤 그대로 둠).
+        void setSortMode(ViewSortMode mode, const vec3& axis = vec3(0, 0, 1));
+        ViewSortMode getSortMode() const noexcept { return sortMode; }
+
+        /// 볼 씬을 뒤에 더합니다(쌓기 순서). nullptr·이미 있음은 알린 뒤 false.
+        bool addScene(Scene3DBase* scene);
+        /// 뺍니다. 없으면 알린 뒤 아무것도 하지 않습니다. 뒤 씬들의 번호가 하나씩 당겨집니다.
+        void removeScene(Scene3DBase* scene);
+        uint32_t sceneCount() const noexcept { return static_cast<uint32_t>(links.size()); }
+        Scene3DBase* scene(uint32_t i) const { return links[i].scene; }
+
+        /// 이 보기가 공급할 노드. 세트 1 조합을 모으는 데만 씁니다(기록 콜백 연결은 노드 쪽 setRecorder). nullptr·이미 있음은 알린 뒤 false.
+        bool addTarget(PassGraph* node);
+        bool addTarget(PresentGraph* node);
+        /// 없으면 알린 뒤 아무것도 하지 않습니다.
+        void removeTarget(GfxGraph* node);
+
+        /// 마지막 보기 갱신 때의 컬링 결과. sceneIndex 번째 씬의 구분 motion 구획에서 보이는 번호(그 씬 bounds(motion) 의 번호,
+        /// 오름차순)와 같은 자리의 정렬 기준값. 그 뒤 씬에 해제·갱신이 있었으면 디버그에서 알리고 빈 목록.
+        struct VisibleList {
+            const uint32_t* indices;
+            const float* keys;
+            uint32_t count;
+        };
+        VisibleList visible(uint32_t sceneIndex, SceneMotion motion) const;
+        /// 마지막 보기 갱신 때의 컬링 절두체(규약 무관).
+        const Frustum& cullingFrustum() const noexcept { return frustum; }
+
+        /// 세트 1(동적 UBO 하나, 칸은 viewSlot). 없으면(조합 없음·디바이스 없음·생성 실패) 빈 핸들. 그릴 때마다 다시 읽습니다.
+        const ShaderResourceSet& viewSet() const noexcept { return set; }
+        /// record 안에서 pass 에 맞는 세트 1 칸 번호. 맞는 조합이 없으면 같은 규약·회전, 그다음 같은 규약의 첫 칸, 없으면 0.
+        uint32_t viewSlot(const RenderPass& pass) const;
+
+    private:
+        struct Link {
+            Scene3DBase* scene;
+            uint32_t revision;                               // 컬링했을 때 씬의 revision
+            std::vector<uint32_t> indices[SCENE_MOTION_COUNT];
+            std::vector<float> keys[SCENE_MOTION_COUNT];
+            uint32_t count[SCENE_MOTION_COUNT];
+        };
+        struct Target {
+            PassGraph* pass;
+            PresentGraph* present;
+        };
+        struct Combo {
+            uint32_t width, height;
+            ClipConvention clip;
+            uint8_t rotation;
+        };
+
+        void update(std::chrono::nanoseconds dt) override;
+        /// 씬이 소멸할 때(Scene3DBase 소멸자) 그 씬을 목록에서만 뺍니다.
+        void dropScene(Scene3DBase* scene);
+
+        std::vector<Link> links;
+        std::vector<Target> targets;
+        std::vector<Combo> combos;
+        std::vector<SceneViewData> slots;   // 칸 사본(combos 와 같은 자리)
+        UniformBuffer buffer;
+        ShaderResourceSet set;
+        Frustum frustum;
+        vec4 sortAxis{ 0, 0, 1, 0 };
+        float fovY = 1.04719755f;            // 60°
+        float zNear = 0.1f;
+        float zFar;                          // 생성자에서 +무한
+        float orthoHeight = 1.0f;
+        uint32_t capacity = 0;
+        bool perspectiveMode = true;
+        bool enabled = true;
+        bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
+        ViewSortMode sortMode = ViewSortMode::DISTANCE;
     };
 }
 

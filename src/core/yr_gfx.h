@@ -228,6 +228,13 @@ namespace yr {
         /// (record 는 화면 패스가 있을 때만 불리므로 그 안의 배치는 늘 확정된 값입니다).
         /// 링크된 백엔드의 번역 단위가 정의합니다.
         TargetLayout targetLayout() const;
+        /// 마지막으로 만든 화면 패스의 너비·높이(논리, 회전 전)와 클립 공간 회전(RenderPass 의 width·height·rotationQuarters).
+        /// 화면 패스가 아직 없으면 0. 클립 규약은 늘 NATIVE_CLIP_CONVENTION 입니다. tick 에서 투영을 미리 만들 때 씁니다.
+        /// 스왑체인은 execute 안에서 다시 만들어지므로, 크기·회전이 바뀐 프레임에는 그 record 의 값과 다를 수 있습니다.
+        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        uint32_t passWidth() const;
+        uint32_t passHeight() const;
+        uint32_t passRotationQuarters() const;
 
     protected:
         void execute() override;

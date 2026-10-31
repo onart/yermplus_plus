@@ -2735,6 +2735,21 @@ namespace yr {
         return t;
     }
 
+    uint32_t PresentGraph::passWidth() const {
+        auto p = static_cast<const PresentData*>(data);
+        return p && p->screen ? p->screen.width() : 0;
+    }
+
+    uint32_t PresentGraph::passHeight() const {
+        auto p = static_cast<const PresentData*>(data);
+        return p && p->screen ? p->screen.height() : 0;
+    }
+
+    uint32_t PresentGraph::passRotationQuarters() const {
+        auto p = static_cast<const PresentData*>(data);
+        return p && p->screen ? p->screen.rotationQuarters() : 0;
+    }
+
     // =====================================================================
     // 저수준 접근 (spec-04l G6b, yr_gfx_gl.h)
     // =====================================================================
