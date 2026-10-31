@@ -21,8 +21,12 @@ yr_glob_headers(_math_headers math)
 yr_read_sources(_shader_sources shaders)
 yr_glob_headers(_shader_headers shaders)
 
+# 렌더 씬. 백엔드와 무관한 공통 구현입니다.
+yr_read_sources(_scene_sources scene)
+yr_glob_headers(_scene_headers scene)
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
-    ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers})
+    ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
