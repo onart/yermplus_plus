@@ -1,0 +1,68 @@
+#ifndef YR_MATERIAL_H_
+#define YR_MATERIAL_H_
+
+// 머티리얼: 패스 종류(ScenePass)마다의 파이프라인 조리법과, 모든 종류가 함께 쓰는 세트 2 를 듭니다. 2D·3D 공통입니다.
+//
+//   조리법  종류마다 PipelineCreationOptions 하나(setPass). 정점·인스턴스 속성 배열과 셰이더 모듈 핸들은 사본으로 쥐고,
+//           targets 는 무시합니다(배치는 그릴 패스가 정함). 조리법이 없는 종류에서는 이 머티리얼을 그리지 않습니다.
+//   캐시    종류마다 (타깃 배치 → 파이프라인)을 둡니다. 파이프라인은 배치를 굳혀 담으므로 배치가 다르면 따로 만듭니다.
+//           prepare(tick)가 없으면 만들고, pipeline(record)은 찾기만 합니다. 조리법을 다시 주거나 빼면 그 종류의 캐시를 버립니다
+//           (놓은 파이프라인은 그것을 쓴 제출이 끝난 뒤 백엔드가 풂). 캐시는 줄이지 않습니다(배치는 몇 개뿐).
+//   실패    생성이 실패한 (종류, 배치)는 기억하고 다시 시도하지 않습니다(디버그에서 한 번 알림). 조리법을 다시 주면 다시 시도합니다.
+//           디바이스가 없거나 잃었으면(DEVICE_LOST) 기억하지도 알리지도 않고, 다음 prepare 에서 다시 시도합니다.
+//   세트 2  setSet 의 세트를 모든 종류가 함께 씁니다. 동적 UBO·동적 저장 버퍼가 없어야 합니다(칸 번호를 넘기지 않음, 검사 안 함).
+//   수명    항목들이 가리키는 동안 살아 있어야 합니다. 감지하지 않습니다. 복사·이동하지 않습니다.
+//   스레드  pipeline·getSet·hasPass 는 기록 콜백(병렬 노드 포함)에서 읽어도 됩니다. 나머지는 tick 스레드 전용이고, 기록 중에는
+//           부르지 않습니다.
+
+#include "yr_scene.h"
+#include "../core/yr_gfx_resource.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace yr {
+    class Material {
+    public:
+        Material() = default;
+        ~Material() = default;
+        Material(const Material&) = delete;
+        Material& operator=(const Material&) = delete;
+
+        /// 종류 kind 의 조리법을 줍니다(opts 를 복사, targets 는 무시). 그 종류의 캐시와 실패 기록을 버립니다.
+        /// 빈 종류, 정점 셰이더 없음, 개수가 있는데 속성 배열이 nullptr 이면 알린 뒤 false(그대로 둠).
+        bool setPass(ScenePass kind, const PipelineCreationOptions& opts);
+        /// 조리법을 뺍니다(캐시도). 빈 종류는 알린 뒤 아무것도 하지 않습니다.
+        void clearPass(ScenePass kind);
+        bool hasPass(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present; }
+
+        void setSet(const ShaderResourceSet& s) { set = s; }
+        const ShaderResourceSet& getSet() const noexcept { return set; }
+
+        /// kind 를 layout 에 그릴 파이프라인을 준비합니다(없으면 만듦). 있으면 true, 조리법이 없거나 실패했거나 실패 기록이 있으면 false.
+        bool prepare(ScenePass kind, const TargetLayout& layout);
+        /// 준비된 파이프라인. 없으면(준비 안 함·실패·조리법 없음) nullptr, 빈 종류는 알린 뒤 nullptr. 포인터는 다음 prepare·setPass·
+        /// clearPass 까지 유효합니다(같은 프레임의 기록 동안은 유효).
+        const Pipeline* pipeline(ScenePass kind, const TargetLayout& layout) const;
+
+    private:
+        struct Cached {
+            TargetLayout layout;
+            Pipeline pipeline;   // 비었으면 실패 기록
+        };
+        struct Recipe {
+            PipelineCreationOptions opts;   // 속성 배열·셰이더 포인터는 아래 사본을 가리킴
+            std::vector<VertexAttribute> vertexAttributes;
+            std::vector<VertexAttribute> instanceAttributes;
+            ShaderModule vertexShader;
+            ShaderModule fragmentShader;
+            std::vector<Cached> cache;
+            bool present = false;
+        };
+
+        Recipe recipes[SCENE_PASS_MAX];
+        ShaderResourceSet set;
+    };
+}
+
+#endif // YR_MATERIAL_H_

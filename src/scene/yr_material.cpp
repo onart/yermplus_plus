@@ -1,0 +1,69 @@
+#include "yr_material.h"
+#include "../core/yr_gfx.h"
+#include "../core/yr_log.h"
+
+#include <utility>
+
+namespace yr {
+    bool Material::setPass(ScenePass kind, const PipelineCreationOptions& opts) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setPass: 빈 종류"); return false; }
+        if (!opts.vertexShader || !*opts.vertexShader) { YR_DEBUG_ALERT("Material::setPass: 정점 셰이더 없음", kind.index()); return false; }
+        if ((opts.vertexAttributeCount && !opts.vertexAttributes) || (opts.instanceAttributeCount && !opts.instanceAttributes)) {
+            YR_DEBUG_ALERT("Material::setPass: 속성 개수가 있는데 배열이 없음", kind.index());
+            return false;
+        }
+        Recipe& r = recipes[kind.index()];
+        r.vertexAttributes.assign(opts.vertexAttributes, opts.vertexAttributes + opts.vertexAttributeCount);
+        r.instanceAttributes.assign(opts.instanceAttributes, opts.instanceAttributes + opts.instanceAttributeCount);
+        r.vertexShader = *opts.vertexShader;
+        r.fragmentShader = opts.fragmentShader ? *opts.fragmentShader : ShaderModule();
+        r.opts = opts;
+        r.opts.vertexAttributes = r.vertexAttributes.data();
+        r.opts.instanceAttributes = r.instanceAttributes.data();
+        r.opts.vertexShader = &r.vertexShader;
+        r.opts.fragmentShader = opts.fragmentShader ? &r.fragmentShader : nullptr;
+        r.opts.targets = TargetLayout();
+        r.cache.clear();
+        r.present = true;
+        return true;
+    }
+
+    void Material::clearPass(ScenePass kind) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::clearPass: 빈 종류"); return; }
+        Recipe& r = recipes[kind.index()];
+        r.vertexAttributes.clear();
+        r.instanceAttributes.clear();
+        r.vertexShader = ShaderModule();
+        r.fragmentShader = ShaderModule();
+        r.opts = PipelineCreationOptions();
+        r.cache.clear();
+        r.present = false;
+    }
+
+    bool Material::prepare(ScenePass kind, const TargetLayout& layout) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::prepare: 빈 종류"); return false; }
+        Recipe& r = recipes[kind.index()];
+        if (!r.present) { return false; }   // 조리법이 없는 종류에서는 그리지 않음(정상)
+        for (const Cached& c : r.cache) {
+            if (c.layout == layout) { return static_cast<bool>(c.pipeline); }
+        }
+        r.opts.targets = layout;
+        Pipeline p = Graphics::createPipeline(r.opts);
+        if (!p) {
+            // 디바이스가 없거나 잃었으면 기억하지 않고 다음에 다시 시도합니다. 그 밖의 실패는 기억해 (종류, 배치)마다 한 번만 알립니다.
+            if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return false; }
+            YR_DEBUG_ALERT("Material::prepare: 파이프라인을 만들지 못함", kind.index(), static_cast<uint32_t>(Graphics::lastResult()));
+        }
+        r.cache.push_back({ layout, std::move(p) });
+        return static_cast<bool>(r.cache.back().pipeline);
+    }
+
+    const Pipeline* Material::pipeline(ScenePass kind, const TargetLayout& layout) const {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::pipeline: 빈 종류"); return nullptr; }
+        const Recipe& r = recipes[kind.index()];
+        for (const Cached& c : r.cache) {
+            if (c.layout == layout) { return c.pipeline ? &c.pipeline : nullptr; }
+        }
+        return nullptr;
+    }
+}
