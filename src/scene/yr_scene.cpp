@@ -406,21 +406,21 @@ namespace yr {
         }
     }
 
-    bool View3D::addTarget(PassGraph* node) {
+    bool View3D::addTarget(PassGraph* node, ViewSortOrder order) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
         for (const Target& t : targets) {
             if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        targets.push_back({ node, nullptr });
+        targets.push_back({ node, nullptr, order });
         return true;
     }
 
-    bool View3D::addTarget(PresentGraph* node) {
+    bool View3D::addTarget(PresentGraph* node, ViewSortOrder order) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
         for (const Target& t : targets) {
             if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        targets.push_back({ nullptr, node });
+        targets.push_back({ nullptr, node, order });
         return true;
     }
 
@@ -463,6 +463,81 @@ namespace yr {
         if (sameRotation != UINT32_MAX) { return sameRotation; }
         if (sameClip != UINT32_MAX) { return sameClip; }
         return 0;
+    }
+
+    void View3D::record(RenderPass& pass) {
+        if (!enabled || !set) { return; }
+        // 노드의 정렬 순서: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
+        ViewSortOrder order = ViewSortOrder::NONE;
+        bool found = false;
+        for (const Target& t : targets) {
+            if (t.pass && t.pass->getPass().get() == pass.get()) { order = t.order; found = true; break; }
+        }
+        if (!found) {
+            for (const Target& t : targets) {
+                if (t.present) { order = t.order; found = true; break; }
+            }
+        }
+        if (!found) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(정렬 없음으로 그림)"); }
+        const uint32_t viewIndex = viewSlot(pass);
+
+        // 씬마다 보이는 항목을 모아 정렬합니다. 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
+        struct Entry {
+            float key;
+            int16_t priority;
+            uint8_t motion;
+            uint32_t index;
+        };
+        static thread_local std::vector<Entry> entries;
+        for (const Link& l : links) {
+            const Scene3DBase& sc = *l.scene;
+            entries.clear();
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
+                if (v.count == 0) { continue; }
+                const Scene3DBase::Block& b = sc.blocks[k];
+                for (uint32_t j = 0; j < v.count; ++j) {
+                    const RenderItem3DBase& item = *b.items[v.indices[j]];
+                    entries.push_back({ v.keys[j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), v.indices[j] });
+                }
+            }
+            if (order == ViewSortOrder::FRONT_TO_BACK) {
+                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+                    if (a.priority != b.priority) { return a.priority < b.priority; }
+                    if (a.key != b.key) { return a.key < b.key; }
+                    if (a.motion != b.motion) { return a.motion < b.motion; }
+                    return a.index < b.index;
+                });
+            }
+            else if (order == ViewSortOrder::BACK_TO_FRONT) {
+                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+                    if (a.priority != b.priority) { return a.priority < b.priority; }
+                    if (a.key != b.key) { return a.key > b.key; }
+                    if (a.motion != b.motion) { return a.motion < b.motion; }
+                    return a.index < b.index;
+                });
+            }
+            for (const Entry& e : entries) {
+                const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
+                const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
+                if (!d.pipeline || !instanceSet) { continue; }
+                const uint32_t dynamicIndices[2] = { viewIndex, e.index };
+                DrawItem di;
+                di.pipeline = &d.pipeline;
+                di.sets[SCENE_VIEW_SET] = &set;
+                if (d.materialSet) { di.sets[2] = &d.materialSet; }
+                di.sets[SCENE_INSTANCE_SET] = &instanceSet;
+                di.dynamicIndices = dynamicIndices;
+                di.dynamicIndexCount = 2;
+                if (d.mesh) { di.mesh = &d.mesh; }
+                if (d.instances) { di.instances = &d.instances; }
+                di.first = d.first;
+                di.count = d.count;
+                di.firstInstance = d.firstInstance;
+                di.instanceCount = d.instanceCount;
+                pass.record(di);
+            }
+        }
     }
 
     void View3D::update(std::chrono::nanoseconds) {

@@ -49,7 +49,16 @@
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
 //           (visible 이 디버그에서 알리고 빈 목록을 줌).
 //   수명    등록한 노드(addTarget)는 보기가 가리키는 동안 살아 있어야 합니다(removeTarget 뒤 소멸). 감지하지 않습니다.
+//   공급    보기는 PassRecorder 입니다. 노드에 setRecorder 로 붙이면 record 에서 씬 순서대로(쌓기), 씬마다 그 씬의 보이는 항목을
+//           (세 구분을 합쳐) 노드의 정렬 순서(ViewSortOrder)로 정렬해 DrawItem 으로 넘깁니다. 정렬은 씬 안에서 끝납니다.
+//           정렬 키는 (항목 우선순위 오름차순, 기준값 + 항목 보정의 앞→뒤 또는 뒤→앞, 구분·번호)이고 NONE 은 정렬하지 않습니다
+//           (구분 STATIC·DYNAMIC·SEMI 순, 그 안에서 번호 순). 정렬 배열은 스레드마다 하나(thread_local)라 병렬 노드가 같은
+//           보기를 동시에 불러도 됩니다. 꺼졌거나 세트 1 이 없으면 아무것도 그리지 않습니다.
+//           그리는 것은 항목의 그리기 칸(SceneDraw, S3 의 패스 표 전까지의 임시 칸)이고 모든 패스에 같습니다. 세트 1 은 보기의 칸,
+//           세트 2 는 항목의 머티리얼 세트(동적 버퍼 없음), 세트 3 은 씬의 구분별 세트이고 칸 번호는 (세트 1 칸, 항목 번호)입니다.
+//           세트 0 은 묶지 않습니다(직전 바인딩 유지). 파이프라인이 없거나 그 구분의 세트 3 이 없는 항목은 건너뜁니다.
 
+#include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
 #include "../core/yr_transform.h"
 #include "../core/yr_update.h"
@@ -67,9 +76,7 @@ namespace yr {
     template<class Source> class Scene3D;
     class View3D;
     class GfxGraph;
-    class PassGraph;
     class PresentGraph;
-    class RenderPass;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -117,6 +124,32 @@ namespace yr {
     static_assert(sizeof(SceneViewData) == 224, "SceneViewData 는 224B");
     /// 빌트인 규약에서 패스·보기 데이터가 들어가는 세트 번호.
     constexpr uint32_t SCENE_VIEW_SET = 1;
+
+    /// 노드별 정렬 순서(View3D::addTarget). 머리말의 "공급".
+    enum class ViewSortOrder : uint8_t {
+        /// 정렬하지 않음(우선순위·보정도 보지 않음).
+        NONE,
+        /// 우선순위 → 기준값 + 보정 오름차순(가까운 것 먼저, 불투명).
+        FRONT_TO_BACK,
+        /// 우선순위 → 기준값 + 보정 내림차순(먼 것 먼저, 반투명).
+        BACK_TO_FRONT,
+    };
+
+    /// 항목의 그리기 칸(S3 의 패스별 표 전까지의 임시 칸). 모든 패스에 같은 것을 그립니다. 핸들은 항목이 쥡니다(소유 참조).
+    struct SceneDraw {
+        /// 비어 있으면 그 항목을 그리지 않습니다.
+        Pipeline pipeline;
+        /// 세트 2. 동적 UBO·동적 저장 버퍼가 없어야 합니다(칸 번호를 넘기지 않음). 비어 있으면 직전 바인딩 유지.
+        ShaderResourceSet materialSet;
+        /// 비어 있으면 널 메시.
+        Mesh mesh;
+        Mesh instances;
+        /// DrawItem 의 같은 이름.
+        uint32_t first = 0;
+        uint32_t count = 0;
+        uint32_t firstInstance = 0;
+        uint32_t instanceCount = 1;
+    };
 
     /// 정렬 기준값을 재는 방식(기준점은 월드 경계의 중심).
     enum class ViewSortMode : uint8_t {
@@ -213,6 +246,16 @@ namespace yr {
         void setUserData(const vec4& v) noexcept { userData = v; }
         const vec4& getUserData() const noexcept { return userData; }
 
+        /// 그리기 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 비어 있어 그리지 않음.
+        void setDraw(const SceneDraw& d) { draw = d; }
+        const SceneDraw& getDraw() const noexcept { return draw; }
+        /// 정렬 우선순위(작을수록 먼저, 기준값보다 먼저 비교). 기본 0.
+        void setSortPriority(int16_t p) noexcept { sortPriority = p; }
+        int16_t getSortPriority() const noexcept { return sortPriority; }
+        /// 정렬 기준값에 더하는 보정. 기본 0.
+        void setSortBias(float b) noexcept { sortBias = b; }
+        float getSortBias() const noexcept { return sortBias; }
+
     protected:
         /// 지역 경계는 빈 AABB, 구분은 DYNAMIC.
         RenderItem3DBase();
@@ -230,6 +273,9 @@ namespace yr {
 
         alignas(16) float localBounds[8];   // AABB: min(0~3)·max(4~7), 구: 중심(0~3)·반지름(4)
         vec4 userData{ 0, 0, 0, 0 };
+        SceneDraw draw;
+        float sortBias = 0.0f;
+        int16_t sortPriority = 0;
         Registration inlineRegistrations[INLINE_REGISTRATIONS];
         Registration* registrations = inlineRegistrations;
         uint16_t registrationCount = 0;
@@ -351,7 +397,7 @@ namespace yr {
     };
 
     /// 3D 보기. 머리말의 "보기". 복사·이동하지 않습니다. tick 스레드 전용(viewSet·viewSlot·visible 은 record 에서 읽기만).
-    class View3D final : Updatee {
+    class View3D final : Updatee, public PassRecorder {
         friend class Scene3DBase;
     public:
         /// 켜짐, 원근(fovY 60°, near 0.1, far 무한), 정렬 DISTANCE.
@@ -382,9 +428,11 @@ namespace yr {
         uint32_t sceneCount() const noexcept { return static_cast<uint32_t>(links.size()); }
         Scene3DBase* scene(uint32_t i) const { return links[i].scene; }
 
-        /// 이 보기가 공급할 노드. 세트 1 조합을 모으는 데만 씁니다(기록 콜백 연결은 노드 쪽 setRecorder). nullptr·이미 있음은 알린 뒤 false.
-        bool addTarget(PassGraph* node);
-        bool addTarget(PresentGraph* node);
+        /// 이 보기가 공급할 노드와 그 노드의 정렬 순서. 세트 1 조합을 모으고 record 에서 순서를 고르는 데 씁니다(기록 콜백 연결은
+        /// 노드 쪽 setRecorder). nullptr·이미 있음은 알린 뒤 false. record 는 패스 노드를 패스 핸들로 찾고, 못 찾으면 첫 화면 노드의
+        /// 순서를, 그것도 없으면 디버그에서 알린 뒤 NONE 을 씁니다.
+        bool addTarget(PassGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
+        bool addTarget(PresentGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
         /// 없으면 알린 뒤 아무것도 하지 않습니다.
         void removeTarget(GfxGraph* node);
 
@@ -404,6 +452,9 @@ namespace yr {
         /// record 안에서 pass 에 맞는 세트 1 칸 번호. 맞는 조합이 없으면 같은 규약·회전, 그다음 같은 규약의 첫 칸, 없으면 0.
         uint32_t viewSlot(const RenderPass& pass) const;
 
+        /// 공급(머리말 "공급"). 노드가 부릅니다.
+        void record(RenderPass& pass) override;
+
     private:
         struct Link {
             Scene3DBase* scene;
@@ -415,6 +466,7 @@ namespace yr {
         struct Target {
             PassGraph* pass;
             PresentGraph* present;
+            ViewSortOrder order;
         };
         struct Combo {
             uint32_t width, height;
