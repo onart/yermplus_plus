@@ -18,7 +18,17 @@
 //   시간    씬 갱신은 PRIORITY_SCENE(수거 뒤·렌더 앞)의 Updatee 입니다. 이번 프레임에 죽은 항목은 수거 때 이미 빠져 있습니다.
 //           새로 등록한 항목은 다음 씬 갱신부터 경계 목록(bounds)에 들어갑니다.
 //   스레드  전부 tick 스레드에서. 경계 목록은 다음 씬 갱신 전까지 읽기 전용이라, 그 사이에는 다른 스레드가 읽어도 됩니다.
+//   세트 3  씬은 움직임 구분마다 물체 데이터(SceneInstanceData) 칸을 든 동적 UBO 와 그것 하나만 묶은 세트를 듭니다(instanceSet).
+//           구획의 i 번 항목이 칸 i 입니다(그리기의 dynamicIndices). 셰이더는 세트 SCENE_INSTANCE_SET 에 동적 UBO 하나만 선언하고
+//           블록 꼴을 SceneInstanceData 와 맞춥니다(std140). 다른 세트 구성이 달라도 같은 세트를 묶을 수 있습니다.
+//             STATIC   고정 버퍼(링 없음). 등록·해제가 있던 씬 갱신에서 통째로 새로 만듭니다(세트 핸들이 바뀜).
+//             DYNAMIC  갱신 가능 버퍼. 매 씬 갱신마다 모든 칸을 올립니다.
+//             SEMI     갱신 가능 버퍼. 다시 쓴 칸(행렬·사용자 값이 바뀜, 구멍 메우기로 옮겨짐)만 올립니다.
+//           DYNAMIC·SEMI 는 칸이 모자라면 두 배로 새로 만들고(세트 핸들이 바뀜) 모든 칸을 다시 올립니다. 처음 크기는 reserve 로.
+//           그래서 세트는 그릴 때마다 씬에서 다시 읽습니다. 디바이스가 없거나 생성이 실패하면 세트는 빈 핸들이고 경계·목록은 그대로
+//           돌며, 다음 씬 갱신에서 다시 시도합니다(원인은 Graphics::lastResult, 디바이스가 있는데 실패하면 디버그에서 알림).
 
+#include "../core/yr_gfx_resource.h"
 #include "../core/yr_transform.h"
 #include "../core/yr_update.h"
 #include "../core/yr_update_priority.h"
@@ -47,6 +57,19 @@ namespace yr {
         /// 지역 구를 행렬로 감싼 구(bound(Sphere, m)).
         SPHERE,
     };
+
+    /// 세트 3 칸 하나(128B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다.
+    struct alignas(16) SceneInstanceData {
+        /// 지역 → 월드(말단이 당긴 부모의 전역 행렬).
+        cmat4 model;
+        /// 법선 행렬: model 왼쪽 위 3×3 의 역전치(열 우선, 열마다 채움 1칸 — std140 mat3). 특이하면 0.
+        cmat3 normal;
+        /// 항목의 사용자 값(RenderItem3D::setUserData).
+        vec4 user;
+    };
+    static_assert(sizeof(SceneInstanceData) == 128, "SceneInstanceData 는 128B");
+    /// 빌트인 규약에서 물체 데이터가 들어가는 세트 번호.
+    constexpr uint32_t SCENE_INSTANCE_SET = 3;
 
     namespace detail {
         /// 16바이트 정렬 float 배열. 용량은 늘 4 의 배수이고 크기 밖의 칸은 0 이라, 묶음 컬링 커널(cullAABBs 등)에 그대로 넘깁니다.
@@ -103,6 +126,11 @@ namespace yr {
         bool setMotion(SceneMotion m);
         SceneMotion getMotion() const noexcept { return motion; }
 
+        /// 세트 3 칸의 사용자 값(SceneInstanceData::user). 기본 0. 등록된 동안에도 바꿀 수 있고, DYNAMIC·SEMI 는 다음 씬 갱신에
+        /// 반영됩니다. STATIC 은 첫 당김 때의 값으로 남습니다(바꾸려면 빼고 다시 등록).
+        void setUserData(const vec4& v) noexcept { userData = v; }
+        const vec4& getUserData() const noexcept { return userData; }
+
     private:
         struct Registration {
             Scene3D* scene;
@@ -114,6 +142,7 @@ namespace yr {
         void dropRegistration(uint32_t i);
 
         alignas(16) float localBounds[8];   // AABB: min(0~3)·max(4~7), 구: 중심(0~3)·반지름(4)
+        vec4 userData{ 0, 0, 0, 0 };
         Registration inlineRegistrations[INLINE_REGISTRATIONS];
         Registration* registrations = inlineRegistrations;
         uint16_t registrationCount = 0;
@@ -157,13 +186,28 @@ namespace yr {
         };
         BoundsView bounds(SceneMotion motion) const;
 
+        /// 한 구획의 세트 3(동적 UBO 하나, 칸 i = bounds 의 i 번). 마지막 씬 갱신 때의 것이고, 없으면(비었음·디바이스 없음·생성 실패) 빈 핸들.
+        /// 칸을 늘리거나 STATIC 을 다시 만들면 핸들이 바뀌므로 그릴 때마다 다시 읽습니다.
+        const ShaderResourceSet& instanceSet(SceneMotion motion) const { return blocks[static_cast<uint32_t>(motion)].set; }
+        /// DYNAMIC·SEMI 구획의 칸을 적어도 count 개로 잡아 둡니다(다음 씬 갱신에서 만듦). 늘리기만 하고 줄이지 않습니다.
+        /// STATIC 은 등록 수에 꼭 맞춰 다시 만들므로 무시합니다.
+        void reserve(SceneMotion motion, uint32_t count);
+
     private:
-        /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계가 같은 칸에 있습니다.
+        /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
             std::vector<RenderItem3D*> items;
             std::vector<uint32_t> registrationSlot;   // items[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, ex, ey, ez, r;
-            std::vector<cmat4> lastMatrix;             // SEMI 만: 마지막으로 경계를 쓴 행렬
+            std::vector<SceneInstanceData> instances;  // 마지막으로 쓴 칸(GPU 로 올린 것의 CPU 사본). SEMI 는 이것과 비교
+            UniformBuffer buffer;
+            ShaderResourceSet set;
+            uint32_t capacity = 0;                     // buffer 의 칸 수(DYNAMIC·SEMI)
+            uint32_t reserved = 0;
+            bool stale = false;                        // STATIC: 다시 만들어야 함
+            bool alerted = false;                      // 생성 실패 알림을 한 번만
+            std::vector<uint32_t> dirtySlots;          // SEMI: 올릴 칸(중복 없음)
+            std::vector<uint8_t> slotDirty;
         };
         /// 아직 첫 당김 전인 등록.
         struct Pending {
@@ -176,8 +220,12 @@ namespace yr {
         void removeAt(SceneMotion motion, bool pending, uint32_t i);
         /// 항목 기록이 옮겨졌을 때(dropRegistration) 이 씬 쪽 역참조를 고칩니다.
         void setRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
-        /// 행렬 m 으로 i 번 경계를 씁니다.
-        void writeBounds(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m);
+        /// 행렬 m 으로 i 번 경계와 칸 사본을 씁니다.
+        void writeInstance(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m);
+        /// SEMI 의 칸 i 를 올릴 목록에 넣습니다.
+        static void markSlot(Block& b, uint32_t i);
+        /// 구획마다 버퍼·세트를 만들거나 늘리고 바뀐 칸을 올립니다(씬 갱신 끝).
+        void upload();
 
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;

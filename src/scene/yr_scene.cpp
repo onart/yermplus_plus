@@ -1,6 +1,8 @@
 #include "yr_scene.h"
+#include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 
+#include <algorithm>
 #include <cstring>
 #include <new>
 
@@ -177,11 +179,13 @@ namespace yr {
             b.items[i] = b.items[last];
             b.registrationSlot[i] = b.registrationSlot[last];
             b.items[i]->registrations[b.registrationSlot[i]].index = i;
-            if (!b.lastMatrix.empty()) { b.lastMatrix[i] = b.lastMatrix[last]; }
+            b.instances[i] = b.instances[last];
+            if (motion == SceneMotion::SEMI) { markSlot(b, i); }   // 옮겨진 칸을 다시 올림
         }
         b.items.pop_back();
         b.registrationSlot.pop_back();
-        if (!b.lastMatrix.empty()) { b.lastMatrix.pop_back(); }
+        b.instances.pop_back();
+        if (motion == SceneMotion::STATIC) { b.stale = true; }
         if (boundsType == SceneBounds::AABB) {
             b.cx.swapRemove(i); b.cy.swapRemove(i); b.cz.swapRemove(i);
             b.ex.swapRemove(i); b.ey.swapRemove(i); b.ez.swapRemove(i);
@@ -197,7 +201,23 @@ namespace yr {
         else { blocks[static_cast<uint32_t>(motion)].registrationSlot[i] = slot; }
     }
 
-    void Scene3D::writeBounds(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m) {
+    void Scene3D::markSlot(Block& b, uint32_t i) {
+        if (b.slotDirty.size() <= i) { b.slotDirty.resize(size_t(i) + 1, 0); }
+        if (b.slotDirty[i]) { return; }
+        b.slotDirty[i] = 1;
+        b.dirtySlots.push_back(i);
+    }
+
+    void Scene3D::reserve(SceneMotion motion, uint32_t count) {
+        Block& b = blocks[static_cast<uint32_t>(motion)];
+        if (count > b.reserved) { b.reserved = count; }
+    }
+
+    void Scene3D::writeInstance(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m) {
+        SceneInstanceData& d = b.instances[i];
+        d.model = m;
+        if (!m.normalMatrix(&d.normal)) { std::memset(&d.normal, 0, sizeof(d.normal)); }
+        d.user = item.userData;
         if (boundsType == SceneBounds::AABB) {
             const AABB3D w = bound(item.getLocalAABB(), m);
             const vec4 c = (w.min + w.max) * 0.5f, e = (w.max - w.min) * 0.5f;
@@ -241,8 +261,10 @@ namespace yr {
                 b.cx.push(0); b.cy.push(0); b.cz.push(0);
                 b.r.push(0);
             }
-            if (item->motion == SceneMotion::SEMI) { b.lastMatrix.push_back(m); }
-            writeBounds(b, i, *item, m);
+            b.instances.emplace_back();
+            writeInstance(b, i, *item, m);
+            if (item->motion == SceneMotion::STATIC) { b.stale = true; }
+            else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }
             reg.index = i;
             reg.pending = false;
         }
@@ -254,18 +276,19 @@ namespace yr {
             Block& b = blocks[static_cast<uint32_t>(SceneMotion::DYNAMIC)];
             for (uint32_t i = 0; i < b.items.size(); ++i) {
                 const cmat4 m = b.items[i]->tap.getGlobalTransform();
-                writeBounds(b, i, *b.items[i], m);
+                writeInstance(b, i, *b.items[i], m);
             }
         }
 
-        // 3. SEMI: 마지막으로 쓴 행렬과 메모리가 다를 때만 다시 씀.
+        // 3. SEMI: 마지막으로 쓴 행렬·사용자 값과 메모리가 다를 때만 다시 씀.
         {
             Block& b = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
             for (uint32_t i = 0; i < b.items.size(); ++i) {
                 const cmat4 m = b.items[i]->tap.getGlobalTransform();
-                if (std::memcmp(&m, &b.lastMatrix[i], sizeof(cmat4)) == 0) { continue; }
-                b.lastMatrix[i] = m;
-                writeBounds(b, i, *b.items[i], m);
+                const SceneInstanceData& d = b.instances[i];
+                if (std::memcmp(&m, &d.model, sizeof(cmat4)) == 0 && std::memcmp(&b.items[i]->userData, &d.user, sizeof(vec4)) == 0) { continue; }
+                writeInstance(b, i, *b.items[i], m);
+                markSlot(b, i);
             }
         }
 
@@ -278,5 +301,97 @@ namespace yr {
             }
         }
 #endif
+
+        // 5. 세트 3.
+        upload();
+    }
+
+    void Scene3D::upload() {
+        // 세트 3 레이아웃: 동적 UBO 하나. 세트 호환은 타입별 개수로 판정하므로(레지스터는 파이프라인 쪽) 셰이더 없이 기술자로 만듭니다.
+        ShaderSetLayout layout{};
+        std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+        std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+        layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+            Block& b = blocks[k];
+            const SceneMotion motion = static_cast<SceneMotion>(k);
+            const uint32_t n = static_cast<uint32_t>(b.items.size());
+            bool created = false;
+            UniformBuffer buffer;
+            if (motion == SceneMotion::STATIC) {
+                if (!b.stale) { continue; }
+                if (n == 0) {
+                    b.buffer = UniformBuffer();
+                    b.set = ShaderResourceSet();
+                    b.stale = false;
+                    continue;
+                }
+                UniformBufferCreationOptions o;
+                o.size = sizeof(SceneInstanceData);
+                o.count = n;
+                o.dynamic = true;
+                o.fixed = true;
+                o.initialData = b.instances.data();
+                buffer = Graphics::createUniformBuffer(o);
+                created = true;
+            }
+            else if (std::max(n, b.reserved) > b.capacity) {
+                const uint32_t cap = std::max(std::max(n, b.reserved), b.capacity * 2);
+                UniformBufferCreationOptions o;
+                o.size = sizeof(SceneInstanceData);
+                o.count = cap;
+                o.dynamic = true;
+                o.fixed = false;
+                buffer = Graphics::createUniformBuffer(o);
+                created = true;
+                if (buffer) { b.capacity = cap; }
+            }
+
+            if (created) {
+                ShaderResourceSet set;
+                if (buffer) {
+                    const UniformBuffer* buffers[1] = { &buffer };
+                    ShaderResourceSetCreationOptions so;
+                    so.layout = &layout;
+                    so.dynamicUniformBuffers = buffers;
+                    so.dynamicUniformBufferCount = 1;
+                    set = Graphics::createShaderResourceSet(so);
+                }
+                if (!set) {
+                    // 디바이스가 없으면(DEVICE_LOST) 조용히, 있는데 실패하면 한 번 알립니다. 다음 갱신에서 다시 시도합니다.
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !b.alerted) {
+                        YR_DEBUG_ALERT("Scene3D: 세트 3 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                        b.alerted = true;
+                    }
+                    if (motion != SceneMotion::STATIC) { b.capacity = 0; }
+                    b.buffer = UniformBuffer();
+                    b.set = ShaderResourceSet();
+                    continue;
+                }
+                b.buffer = buffer;
+                b.set = set;
+                if (motion == SceneMotion::STATIC) {
+                    b.stale = false;
+                    continue;
+                }
+                // 새 버퍼: 모든 칸을 올립니다.
+                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+                for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
+                b.dirtySlots.clear();
+                continue;
+            }
+            if (!b.buffer) { continue; }
+            if (motion == SceneMotion::DYNAMIC) {
+                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+            }
+            else {
+                for (uint32_t i : b.dirtySlots) {
+                    if (i < n) { b.buffer.update(&b.instances[i], i); }
+                    b.slotDirty[i] = 0;
+                }
+                b.dirtySlots.clear();
+            }
+        }
     }
 }
