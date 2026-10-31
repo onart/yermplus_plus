@@ -779,4 +779,711 @@ namespace yr {
     template class Scene3D<TransformRef<3, Affine::ROTATE_UNIFORM_SCALE>>;
     template class Scene3D<TransformRef<3, Affine::AFFINE>>;
     template class Scene3D<TransformRef<3, Affine::UNIFORM_SCALE_AFFINE>>;
+
+    // ================================================================ RenderItem2DBase
+
+    RenderItem2DBase::RenderItem2DBase() {
+        const AABB2D empty;
+        localBounds[0] = empty.min.x; localBounds[1] = empty.min.y;
+        localBounds[2] = empty.max.x; localBounds[3] = empty.max.y;
+    }
+
+    RenderItem2DBase::~RenderItem2DBase() {
+        // 뒤에서부터 빼면 기록을 옮길 일이 없습니다.
+        while (registrationCount > 0) {
+            const Registration& r = registrations[registrationCount - 1];
+            r.scene->removeAt(motion, r.pending, r.index);
+            --registrationCount;
+        }
+        if (registrations != inlineRegistrations) { delete[] registrations; }
+    }
+
+    bool RenderItem2DBase::setLocalAABB(const AABB2D& b) {
+        if (registrationCount > 0) {
+            if (boundsKind != SceneBounds2D::AABB) { YR_DEBUG_ALERT("RenderItem2D::setLocalAABB: 등록된 동안 경계 종류를 바꿀 수 없음"); return false; }
+            if (b.isEmpty()) { YR_DEBUG_ALERT("RenderItem2D::setLocalAABB: 등록된 동안 빈 AABB"); return false; }
+        }
+        localBounds[0] = b.min.x; localBounds[1] = b.min.y;
+        localBounds[2] = b.max.x; localBounds[3] = b.max.y;
+        boundsKind = SceneBounds2D::AABB;
+        return true;
+    }
+
+    bool RenderItem2DBase::setLocalCircle(const Circle& c) {
+        if (registrationCount > 0 && boundsKind != SceneBounds2D::CIRCLE) {
+            YR_DEBUG_ALERT("RenderItem2D::setLocalCircle: 등록된 동안 경계 종류를 바꿀 수 없음");
+            return false;
+        }
+        localBounds[0] = c.center.x; localBounds[1] = c.center.y;
+        localBounds[2] = c.radius;
+        localBounds[3] = 0.0f;
+        boundsKind = SceneBounds2D::CIRCLE;
+        return true;
+    }
+
+    AABB2D RenderItem2DBase::getLocalAABB() const {
+        if (boundsKind != SceneBounds2D::AABB) { YR_DEBUG_ALERT("RenderItem2D::getLocalAABB: 지역 경계가 원"); return AABB2D(); }
+        return AABB2D(vec2(localBounds[0], localBounds[1]), vec2(localBounds[2], localBounds[3]));
+    }
+
+    Circle RenderItem2DBase::getLocalCircle() const {
+        if (boundsKind != SceneBounds2D::CIRCLE) { YR_DEBUG_ALERT("RenderItem2D::getLocalCircle: 지역 경계가 AABB"); return Circle(); }
+        return Circle(vec2(localBounds[0], localBounds[1]), localBounds[2]);
+    }
+
+    bool RenderItem2DBase::setMotion(SceneMotion m) {
+        if (registrationCount > 0) { YR_DEBUG_ALERT("RenderItem2D::setMotion: 등록된 동안 움직임 구분을 바꿀 수 없음"); return false; }
+        motion = m;
+        return true;
+    }
+
+    void RenderItem2DBase::pushRegistration(const Registration& r) {
+        if (registrationCount == registrationCapacity) {
+            const uint32_t cap = uint32_t(registrationCapacity) * 2;
+            Registration* grown = new Registration[cap];
+            for (uint32_t i = 0; i < registrationCount; ++i) { grown[i] = registrations[i]; }
+            if (registrations != inlineRegistrations) { delete[] registrations; }
+            registrations = grown;
+            registrationCapacity = static_cast<uint16_t>(cap);
+        }
+        registrations[registrationCount++] = r;
+    }
+
+    void RenderItem2DBase::dropRegistration(uint32_t i) {
+        const uint32_t last = uint32_t(registrationCount) - 1;
+        if (i != last) {
+            registrations[i] = registrations[last];
+            const Registration& moved = registrations[i];
+            moved.scene->setRegistrationSlot(motion, moved.pending, moved.index, i);
+        }
+        --registrationCount;
+    }
+
+    // ================================================================ Scene2DBase
+
+    Scene2DBase::Scene2DBase(SceneBounds2D bounds) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_SCENE), boundsType(bounds) {}
+
+    Scene2DBase::~Scene2DBase() {
+        // 항목 쪽 기록만 지웁니다. 같은 항목의 다른 기록이 옮겨지며 이 씬의 역참조를 고칠 수 있으므로 배열은 끝까지 둡니다.
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+            Block& b = blocks[k];
+            for (size_t i = 0; i < b.items.size(); ++i) { b.items[i]->dropRegistration(b.registrationSlot[i]); }
+        }
+        for (size_t i = 0; i < pending.items.size(); ++i) { pending.items[i]->dropRegistration(pending.registrationSlot[i]); }
+        for (View2D* v : views) { v->dropScene(this); }
+    }
+
+    bool Scene2DBase::addItem(RenderItem2DBase* item) {
+        if (!item) { YR_DEBUG_ALERT("Scene2D::add: nullptr"); return false; }
+        for (uint32_t s = 0; s < item->registrationCount; ++s) {
+            if (item->registrations[s].scene == this) { YR_DEBUG_ALERT("Scene2D::add: 이미 이 씬에 등록된 항목"); return false; }
+        }
+        if (item->boundsKind != boundsType) { YR_DEBUG_ALERT("Scene2D::add: 지역 경계 종류가 씬과 다름"); return false; }
+        if (boundsType == SceneBounds2D::AABB && item->getLocalAABB().isEmpty()) { YR_DEBUG_ALERT("Scene2D::add: 지역 AABB 가 빔"); return false; }
+        if (item->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene2D::add: 한 항목의 등록 수 한도"); return false; }
+        const uint32_t index = static_cast<uint32_t>(pending.items.size());
+        const uint32_t slot = item->registrationCount;
+        pending.items.push_back(item);
+        pending.registrationSlot.push_back(slot);
+        item->pushRegistration({ this, index, true });
+        return true;
+    }
+
+    void Scene2DBase::removeItem(RenderItem2DBase* item) {
+        if (item) {
+            for (uint32_t s = 0; s < item->registrationCount; ++s) {
+                const RenderItem2DBase::Registration r = item->registrations[s];
+                if (r.scene != this) { continue; }
+                removeAt(item->motion, r.pending, r.index);
+                item->dropRegistration(s);
+                return;
+            }
+        }
+        YR_DEBUG_ALERT("Scene2D::remove: 이 씬에 등록되지 않은 항목");
+    }
+
+    void Scene2DBase::removeAt(SceneMotion motion, bool isPending, uint32_t i) {
+        if (isPending) {
+            const uint32_t last = static_cast<uint32_t>(pending.items.size() - 1);
+            if (i != last) {
+                pending.items[i] = pending.items[last];
+                pending.registrationSlot[i] = pending.registrationSlot[last];
+                pending.items[i]->registrations[pending.registrationSlot[i]].index = i;
+            }
+            pending.items.pop_back();
+            pending.registrationSlot.pop_back();
+            return;
+        }
+        ++revision;
+        Block& b = blocks[static_cast<uint32_t>(motion)];
+        const uint32_t last = static_cast<uint32_t>(b.items.size() - 1);
+        if (i != last) {
+            b.items[i] = b.items[last];
+            b.registrationSlot[i] = b.registrationSlot[last];
+            b.items[i]->registrations[b.registrationSlot[i]].index = i;
+            b.instances[i] = b.instances[last];
+            if (motion == SceneMotion::SEMI) { markSlot(b, i); }   // 옮겨진 칸을 다시 올림
+        }
+        b.items.pop_back();
+        b.registrationSlot.pop_back();
+        b.instances.pop_back();
+        if (motion == SceneMotion::STATIC) { b.stale = true; }
+        if (boundsType == SceneBounds2D::AABB) {
+            b.cx.swapRemove(i); b.cy.swapRemove(i);
+            b.ex.swapRemove(i); b.ey.swapRemove(i);
+        }
+        else {
+            b.cx.swapRemove(i); b.cy.swapRemove(i);
+            b.r.swapRemove(i);
+        }
+    }
+
+    void Scene2DBase::setRegistrationSlot(SceneMotion motion, bool isPending, uint32_t i, uint32_t slot) {
+        if (isPending) { pending.registrationSlot[i] = slot; }
+        else { blocks[static_cast<uint32_t>(motion)].registrationSlot[i] = slot; }
+    }
+
+    void Scene2DBase::markSlot(Block& b, uint32_t i) {
+        if (b.slotDirty.size() <= i) { b.slotDirty.resize(size_t(i) + 1, 0); }
+        if (b.slotDirty[i]) { return; }
+        b.slotDirty[i] = 1;
+        b.dirtySlots.push_back(i);
+    }
+
+    void Scene2DBase::reserve(SceneMotion motion, uint32_t count) {
+        Block& b = blocks[static_cast<uint32_t>(motion)];
+        if (count > b.reserved) { b.reserved = count; }
+    }
+
+    void Scene2DBase::writeInstance(Block& b, uint32_t i, const RenderItem2DBase& item, const cmat3& m) {
+        SceneInstanceData2D& d = b.instances[i];
+        d.model = m;
+        d.user = item.userData;
+        if (boundsType == SceneBounds2D::AABB) {
+            const AABB2D w = bound(item.getLocalAABB(), m);
+            b.cx[i] = (w.min.x + w.max.x) * 0.5f; b.cy[i] = (w.min.y + w.max.y) * 0.5f;
+            b.ex[i] = (w.max.x - w.min.x) * 0.5f; b.ey[i] = (w.max.y - w.min.y) * 0.5f;
+        }
+        else {
+            const Circle w = bound(item.getLocalCircle(), m);
+            b.cx[i] = w.center.x; b.cy[i] = w.center.y;
+            b.r[i] = w.radius;
+        }
+    }
+
+    Scene2DBase::BoundsView Scene2DBase::bounds(SceneMotion motion) const {
+        const Block& b = blocks[static_cast<uint32_t>(motion)];
+        BoundsView v{};
+        v.cx = b.cx.data(); v.cy = b.cy.data();
+        if (boundsType == SceneBounds2D::AABB) { v.ex = b.ex.data(); v.ey = b.ey.data(); }
+        else { v.r = b.r.data(); }
+        v.items = b.items.data();
+        v.count = static_cast<uint32_t>(b.items.size());
+        return v;
+    }
+
+    void Scene2DBase::upload() {
+        // 세트 3 레이아웃: 동적 UBO 하나. 세트 호환은 타입별 개수로 판정하므로(레지스터는 파이프라인 쪽) 셰이더 없이 기술자로 만듭니다.
+        ShaderSetLayout layout{};
+        std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+        std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+        layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+            Block& b = blocks[k];
+            const SceneMotion motion = static_cast<SceneMotion>(k);
+            const uint32_t n = static_cast<uint32_t>(b.items.size());
+            bool created = false;
+            UniformBuffer buffer;
+            if (motion == SceneMotion::STATIC) {
+                if (!b.stale) { continue; }
+                if (n == 0) {
+                    b.buffer = UniformBuffer();
+                    b.set = ShaderResourceSet();
+                    b.stale = false;
+                    continue;
+                }
+                UniformBufferCreationOptions o;
+                o.size = sizeof(SceneInstanceData2D);
+                o.count = n;
+                o.dynamic = true;
+                o.fixed = true;
+                o.initialData = b.instances.data();
+                buffer = Graphics::createUniformBuffer(o);
+                created = true;
+            }
+            else if (std::max(n, b.reserved) > b.capacity) {
+                const uint32_t cap = std::max(std::max(n, b.reserved), b.capacity * 2);
+                UniformBufferCreationOptions o;
+                o.size = sizeof(SceneInstanceData2D);
+                o.count = cap;
+                o.dynamic = true;
+                o.fixed = false;
+                buffer = Graphics::createUniformBuffer(o);
+                created = true;
+                if (buffer) { b.capacity = cap; }
+            }
+
+            if (created) {
+                ShaderResourceSet set;
+                if (buffer) {
+                    const UniformBuffer* buffers[1] = { &buffer };
+                    ShaderResourceSetCreationOptions so;
+                    so.layout = &layout;
+                    so.dynamicUniformBuffers = buffers;
+                    so.dynamicUniformBufferCount = 1;
+                    set = Graphics::createShaderResourceSet(so);
+                }
+                if (!set) {
+                    // 디바이스가 없으면(DEVICE_LOST) 조용히, 있는데 실패하면 한 번 알립니다. 다음 갱신에서 다시 시도합니다.
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !b.alerted) {
+                        YR_DEBUG_ALERT("Scene2D: 세트 3 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                        b.alerted = true;
+                    }
+                    if (motion != SceneMotion::STATIC) { b.capacity = 0; }
+                    b.buffer = UniformBuffer();
+                    b.set = ShaderResourceSet();
+                    continue;
+                }
+                b.buffer = buffer;
+                b.set = set;
+                if (motion == SceneMotion::STATIC) {
+                    b.stale = false;
+                    continue;
+                }
+                // 새 버퍼: 모든 칸을 올립니다.
+                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+                for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
+                b.dirtySlots.clear();
+                continue;
+            }
+            if (!b.buffer) { continue; }
+            if (motion == SceneMotion::DYNAMIC) {
+                for (uint32_t i = 0; i < n; ++i) { b.buffer.update(&b.instances[i], i); }
+            }
+            else {
+                for (uint32_t i : b.dirtySlots) {
+                    if (i < n) { b.buffer.update(&b.instances[i], i); }
+                    b.slotDirty[i] = 0;
+                }
+                b.dirtySlots.clear();
+            }
+        }
+    }
+
+    // ================================================================ View2D
+
+    View2D::View2D() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_VIEW) {}
+
+    View2D::~View2D() {
+        for (Link& l : links) {
+            std::vector<View2D*>& v = l.scene->views;
+            v.erase(std::find(v.begin(), v.end(), this));
+        }
+    }
+
+    void View2D::setSortMode(ViewSortMode2D mode, const vec2& axis) {
+        if (mode == ViewSortMode2D::AXIS) {
+            const float len = axis.length();
+            if (!(len > 0.0f) || !std::isfinite(len)) { YR_DEBUG_ALERT("View2D::setSortMode: 축이 0 이거나 유한하지 않음"); return; }
+            sortAxis = vec2(axis.x / len, axis.y / len);
+        }
+        sortMode = mode;
+    }
+
+    bool View2D::addScene(Scene2DBase* scene) {
+        if (!scene) { YR_DEBUG_ALERT("View2D::addScene: nullptr"); return false; }
+        for (const Link& l : links) {
+            if (l.scene == scene) { YR_DEBUG_ALERT("View2D::addScene: 이미 있는 씬"); return false; }
+        }
+        links.emplace_back();
+        Link& l = links.back();
+        l.scene = scene;
+        l.revision = scene->revision;
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+        scene->views.push_back(this);
+        return true;
+    }
+
+    void View2D::removeScene(Scene2DBase* scene) {
+        for (size_t i = 0; i < links.size(); ++i) {
+            if (links[i].scene != scene) { continue; }
+            std::vector<View2D*>& v = scene->views;
+            v.erase(std::find(v.begin(), v.end(), this));
+            links.erase(links.begin() + std::ptrdiff_t(i));
+            return;
+        }
+        YR_DEBUG_ALERT("View2D::removeScene: 보고 있지 않은 씬");
+    }
+
+    void View2D::dropScene(Scene2DBase* scene) {
+        for (size_t i = 0; i < links.size(); ++i) {
+            if (links[i].scene == scene) { links.erase(links.begin() + std::ptrdiff_t(i)); return; }
+        }
+    }
+
+    bool View2D::addTarget(PassGraph* node, ViewSortOrder order) {
+        if (!node) { YR_DEBUG_ALERT("View2D::addTarget: nullptr"); return false; }
+        for (const Target& t : targets) {
+            if (t.pass == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
+        }
+        targets.push_back({ node, nullptr, order });
+        return true;
+    }
+
+    bool View2D::addTarget(PresentGraph* node, ViewSortOrder order) {
+        if (!node) { YR_DEBUG_ALERT("View2D::addTarget: nullptr"); return false; }
+        for (const Target& t : targets) {
+            if (t.present == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
+        }
+        targets.push_back({ nullptr, node, order });
+        return true;
+    }
+
+    void View2D::removeTarget(GfxGraph* node) {
+        for (size_t i = 0; node && i < targets.size(); ++i) {
+            const Target& t = targets[i];
+            if (static_cast<GfxGraph*>(t.pass) != node && static_cast<GfxGraph*>(t.present) != node) { continue; }
+            targets.erase(targets.begin() + std::ptrdiff_t(i));
+            return;
+        }
+        YR_DEBUG_ALERT("View2D::removeTarget: 등록하지 않은 노드");
+    }
+
+    View2D::VisibleList View2D::visible(uint32_t sceneIndex, SceneMotion motion) const {
+        VisibleList r{ nullptr, nullptr, 0 };
+        if (sceneIndex >= links.size()) { YR_DEBUG_ALERT("View2D::visible: 씬 번호가 범위 밖", sceneIndex); return r; }
+        const Link& l = links[sceneIndex];
+        const uint32_t k = static_cast<uint32_t>(motion);
+        if (l.count[k] == 0) { return r; }
+        if (l.revision != l.scene->revision) { YR_DEBUG_ALERT("View2D::visible: 컬링 뒤 씬이 바뀜(해제·갱신)"); return r; }
+        r.indices = l.indices[k].data();
+        r.keys = l.keys[k].data();
+        r.count = l.count[k];
+        return r;
+    }
+
+    uint32_t View2D::viewSlot(const RenderPass& pass) const {
+        const ClipConvention clip = pass.clipConvention();
+        const uint32_t rotation = pass.rotationQuarters(), w = pass.width(), h = pass.height();
+        uint32_t sameRotation = UINT32_MAX, sameClip = UINT32_MAX;
+        for (uint32_t i = 0; i < combos.size(); ++i) {
+            const Combo& c = combos[i];
+            if (c.clip != clip) { continue; }
+            if (c.rotation == rotation) {
+                if (c.width == w && c.height == h) { return i; }
+                if (sameRotation == UINT32_MAX) { sameRotation = i; }
+            }
+            if (sameClip == UINT32_MAX) { sameClip = i; }
+        }
+        if (sameRotation != UINT32_MAX) { return sameRotation; }
+        if (sameClip != UINT32_MAX) { return sameClip; }
+        return 0;
+    }
+
+    void View2D::record(RenderPass& pass) {
+        if (!enabled || !set) { return; }
+        // 노드의 정렬 순서: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
+        ViewSortOrder order = ViewSortOrder::NONE;
+        bool found = false;
+        for (const Target& t : targets) {
+            if (t.pass && t.pass->getPass().get() == pass.get()) { order = t.order; found = true; break; }
+        }
+        if (!found) {
+            for (const Target& t : targets) {
+                if (t.present) { order = t.order; found = true; break; }
+            }
+        }
+        if (!found) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(정렬 없음으로 그림)"); }
+        const uint32_t viewIndex = viewSlot(pass);
+
+        // 씬마다 보이는 항목을 모아 정렬합니다. 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
+        struct Entry {
+            float key;
+            int16_t priority;
+            uint8_t motion;
+            uint32_t index;
+        };
+        static thread_local std::vector<Entry> entries;
+        for (const Link& l : links) {
+            const Scene2DBase& sc = *l.scene;
+            entries.clear();
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
+                if (v.count == 0) { continue; }
+                const Scene2DBase::Block& b = sc.blocks[k];
+                for (uint32_t j = 0; j < v.count; ++j) {
+                    const RenderItem2DBase& item = *b.items[v.indices[j]];
+                    entries.push_back({ v.keys[j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), v.indices[j] });
+                }
+            }
+            if (order == ViewSortOrder::FRONT_TO_BACK) {
+                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+                    if (a.priority != b.priority) { return a.priority < b.priority; }
+                    if (a.key != b.key) { return a.key < b.key; }
+                    if (a.motion != b.motion) { return a.motion < b.motion; }
+                    return a.index < b.index;
+                });
+            }
+            else if (order == ViewSortOrder::BACK_TO_FRONT) {
+                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+                    if (a.priority != b.priority) { return a.priority < b.priority; }
+                    if (a.key != b.key) { return a.key > b.key; }
+                    if (a.motion != b.motion) { return a.motion < b.motion; }
+                    return a.index < b.index;
+                });
+            }
+            for (const Entry& e : entries) {
+                const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
+                const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
+                if (!d.pipeline || !instanceSet) { continue; }
+                const uint32_t dynamicIndices[2] = { viewIndex, e.index };
+                DrawItem di;
+                di.pipeline = &d.pipeline;
+                di.sets[SCENE_VIEW_SET] = &set;
+                if (d.materialSet) { di.sets[2] = &d.materialSet; }
+                di.sets[SCENE_INSTANCE_SET] = &instanceSet;
+                di.dynamicIndices = dynamicIndices;
+                di.dynamicIndexCount = 2;
+                if (d.mesh) { di.mesh = &d.mesh; }
+                if (d.instances) { di.instances = &d.instances; }
+                di.first = d.first;
+                di.count = d.count;
+                di.firstInstance = d.firstInstance;
+                di.instanceCount = d.instanceCount;
+                pass.record(di);
+            }
+        }
+    }
+
+    void View2D::update(std::chrono::nanoseconds) {
+        for (Link& l : links) {
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+        }
+        if (!enabled) { return; }
+
+        // 1. 카메라.
+        const cmat3 g = camera.getGlobalTransform();
+        cmat3 view;
+        if (!g.affineInverse2D(&view)) {
+            if (!alerted) { YR_DEBUG_ALERT("View2D: 카메라 전역 행렬이 역이 없음(스케일 0 등)"); alerted = true; }
+            return;
+        }
+        const vec2 eye(g.entry[8], g.entry[9]);
+
+        // 2. 패스 조합. 크기가 0 인(아직 없는) 패스는 건너뜁니다.
+        combos.clear();
+        for (const Target& t : targets) {
+            Combo c{};
+            if (t.pass) {
+                const RenderPass& rp = t.pass->getPass();
+                if (!rp) { continue; }
+                c.width = rp.width(); c.height = rp.height();
+                c.clip = rp.clipConvention();
+                c.rotation = static_cast<uint8_t>(rp.rotationQuarters());
+            }
+            else {
+                c.width = t.present->passWidth(); c.height = t.present->passHeight();
+                c.clip = NATIVE_CLIP_CONVENTION;
+                c.rotation = static_cast<uint8_t>(t.present->passRotationQuarters());
+            }
+            if (c.width == 0 || c.height == 0) { continue; }
+            bool seen = false;
+            for (const Combo& d : combos) {
+                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { seen = true; break; }
+            }
+            if (!seen) { combos.push_back(c); }
+        }
+
+        // 3. 세트 1 칸. 픽셀 투영의 x·y 행만 씁니다. 화면 회전은 View3D 와 같게 클립 (x, y) 에 곱합니다.
+        float maxWidth = 0.0f, maxHeight = 0.0f;
+        slots.resize(combos.size());
+        for (size_t i = 0; i < combos.size(); ++i) {
+            const Combo& c = combos[i];
+            const float w = float(c.width), h = float(c.height);
+            maxWidth = std::max(maxWidth, w);
+            maxHeight = std::max(maxHeight, h);
+            const cmat4 p = projectionPixels<cmat4>(w, h, c.clip);
+            cmat3 proj(p._11, p._12, p._14,
+                       p._21, p._22, p._24,
+                       0.0f, 0.0f, 1.0f);
+            if (c.rotation != 0) {
+                cmat3 r;
+                r.entry[0] = r.entry[5] = 0.0f;
+                if (c.rotation == 1) { r.entry[4] = -1.0f; r.entry[1] = 1.0f; }
+                else if (c.rotation == 2) { r.entry[0] = -1.0f; r.entry[5] = -1.0f; }
+                else { r.entry[4] = 1.0f; r.entry[1] = -1.0f; }
+                proj = r * proj;
+            }
+            SceneViewData2D& d = slots[i];
+            d.view = view;
+            d.proj = proj;
+            d.viewProj = proj * view;
+            d.cameraPosition = vec4(eye.x, eye.y, 0.0f, 1.0f);
+            d.targetSize = vec4(w, h, 1.0f / w, 1.0f / h);
+        }
+
+        // 4. 세트 1 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
+        const uint32_t n = static_cast<uint32_t>(slots.size());
+        if (n > capacity) {
+            const uint32_t cap = std::max(n, capacity * 2);
+            UniformBufferCreationOptions o;
+            o.size = sizeof(SceneViewData2D);
+            o.count = cap;
+            o.dynamic = true;
+            o.fixed = false;
+            UniformBuffer nb = Graphics::createUniformBuffer(o);
+            ShaderResourceSet ns;
+            if (nb) {
+                ShaderSetLayout layout{};
+                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                const UniformBuffer* buffers[1] = { &nb };
+                ShaderResourceSetCreationOptions so;
+                so.layout = &layout;
+                so.dynamicUniformBuffers = buffers;
+                so.dynamicUniformBufferCount = 1;
+                ns = Graphics::createShaderResourceSet(so);
+            }
+            if (ns) {
+                buffer = nb;
+                set = ns;
+                capacity = cap;
+            }
+            else {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !alerted) {
+                    YR_DEBUG_ALERT("View2D: 세트 1 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    alerted = true;
+                }
+                buffer = UniformBuffer();
+                set = ShaderResourceSet();
+                capacity = 0;
+            }
+        }
+        if (buffer) {
+            for (uint32_t i = 0; i < n; ++i) { buffer.update(&slots[i], i); }
+        }
+
+        // 5. 컬링 사각형: 카메라 공간 [0, 가장 넓은 너비] × [0, 가장 높은 높이] 를 카메라 전역 행렬로 감쌉니다. 조합이 없으면 컬링하지 않습니다.
+        if (combos.empty()) { return; }
+        rect = bound(Rect(vec2(maxWidth * 0.5f, maxHeight * 0.5f), vec2(maxWidth * 0.5f, maxHeight * 0.5f), complex()), g);
+
+        // 6. (씬, 구분)마다 컬링과 정렬 기준값.
+        for (Link& l : links) {
+            const Scene2DBase& sc = *l.scene;
+            l.revision = sc.revision;
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                const Scene2DBase::BoundsView b = sc.bounds(static_cast<SceneMotion>(k));
+                if (b.count == 0) { continue; }
+                std::vector<uint32_t>& idx = l.indices[k];
+                std::vector<float>& key = l.keys[k];
+                if (idx.size() < b.count) { idx.resize(b.count); key.resize(b.count); }
+                const uint32_t m = sc.boundsKind() == SceneBounds2D::AABB
+                    ? cullAABBs2D(rect, b.cx, b.cy, b.ex, b.ey, b.count, idx.data())
+                    : cullCircles(rect, b.cx, b.cy, b.r, b.count, idx.data());
+                for (uint32_t j = 0; j < m; ++j) {
+                    const uint32_t i = idx[j];
+                    const float x = b.cx[i], y = b.cy[i];
+                    float v;
+                    if (sortMode == ViewSortMode2D::DISTANCE) {
+                        const float dx = x - eye.x, dy = y - eye.y;
+                        v = std::sqrt(dx * dx + dy * dy);
+                    }
+                    else { v = sortAxis.x * x + sortAxis.y * y; }
+                    key[j] = v;
+                }
+                l.count[k] = m;
+            }
+        }
+    }
+
+    // ================================================================ Scene2D<Source>
+
+    template<class Source>
+    void Scene2D<Source>::update(std::chrono::nanoseconds) {
+        ++revision;
+        // 1. 대기 목록: 첫 당김 후 구분의 구획 끝에 붙입니다.
+        for (size_t p = 0; p < pending.items.size(); ++p) {
+            RenderItem2DBase* item = pending.items[p];
+            const uint32_t slot = pending.registrationSlot[p];
+            RenderItem2DBase::Registration& reg = item->registrations[slot];
+            Block& b = blocks[static_cast<uint32_t>(item->motion)];
+            const uint32_t i = static_cast<uint32_t>(b.items.size());
+            const cmat3 m = static_cast<RenderItem2D<Source>*>(item)->source.getGlobalTransform();
+            b.items.push_back(item);
+            b.registrationSlot.push_back(slot);
+            if (boundsType == SceneBounds2D::AABB) {
+                b.cx.push(0); b.cy.push(0);
+                b.ex.push(0); b.ey.push(0);
+            }
+            else {
+                b.cx.push(0); b.cy.push(0);
+                b.r.push(0);
+            }
+            b.instances.emplace_back();
+            writeInstance(b, i, *item, m);
+            if (item->motion == SceneMotion::STATIC) { b.stale = true; }
+            else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }
+            reg.index = i;
+            reg.pending = false;
+        }
+        pending.items.clear();
+        pending.registrationSlot.clear();
+
+        // 2. DYNAMIC: 전부 다시 씀.
+        {
+            Block& b = blocks[static_cast<uint32_t>(SceneMotion::DYNAMIC)];
+            for (uint32_t i = 0; i < b.items.size(); ++i) {
+                const cmat3 m = static_cast<RenderItem2D<Source>*>(b.items[i])->source.getGlobalTransform();
+                writeInstance(b, i, *b.items[i], m);
+            }
+        }
+
+        // 3. SEMI: 마지막으로 쓴 행렬·사용자 값과 메모리가 다를 때만 다시 씀.
+        {
+            Block& b = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
+            for (uint32_t i = 0; i < b.items.size(); ++i) {
+                const cmat3 m = static_cast<RenderItem2D<Source>*>(b.items[i])->source.getGlobalTransform();
+                const SceneInstanceData2D& d = b.instances[i];
+                if (std::memcmp(&m, &d.model, sizeof(cmat3)) == 0 && std::memcmp(&b.items[i]->userData, &d.user, sizeof(vec4)) == 0) { continue; }
+                writeInstance(b, i, *b.items[i], m);
+                markSlot(b, i);
+            }
+        }
+
+#ifndef NDEBUG
+        // 4. STATIC 계약 검사(디버그만). 말단: 첫 당김 뒤 조상이 바뀌었으면 dirty 가 다시 켜져 있습니다(지우지 않고 읽기만).
+        //    TransformRef: dirty 가 없으므로 당겨서 첫 당김 때 쓴 행렬과 비교합니다.
+        {
+            const Block& b = blocks[static_cast<uint32_t>(SceneMotion::STATIC)];
+            for (uint32_t i = 0; i < b.items.size(); ++i) {
+                const RenderItem2D<Source>* item = static_cast<const RenderItem2D<Source>*>(b.items[i]);
+                bool moved;
+                if constexpr (std::is_same_v<Source, TransformTap<2>>) { moved = item->source.isDirty(); }
+                else {
+                    const cmat3 m = item->source.getGlobalTransform();
+                    moved = std::memcmp(&m, &b.instances[i].model, sizeof(cmat3)) != 0;
+                }
+                if (moved) { YR_DEBUG_ALERT("Scene2D: STATIC 으로 등록한 항목이 움직임(계약 위반)", i); }
+            }
+        }
+#endif
+
+        // 5. 세트 3.
+        upload();
+    }
+
+    template class Scene2D<TransformTap<2>>;
+    template class Scene2D<TransformRef<2, Affine::TRANSLATE>>;
+    template class Scene2D<TransformRef<2, Affine::ROTATE>>;
+    template class Scene2D<TransformRef<2, Affine::SCALE>>;
+    template class Scene2D<TransformRef<2, Affine::UNIFORM_SCALE>>;
+    template class Scene2D<TransformRef<2, Affine::TRANSLATE_ROTATE>>;
+    template class Scene2D<TransformRef<2, Affine::TRANSLATE_SCALE>>;
+    template class Scene2D<TransformRef<2, Affine::TRANSLATE_UNIFORM_SCALE>>;
+    template class Scene2D<TransformRef<2, Affine::ROTATE_SCALE>>;
+    template class Scene2D<TransformRef<2, Affine::ROTATE_UNIFORM_SCALE>>;
+    template class Scene2D<TransformRef<2, Affine::AFFINE>>;
+    template class Scene2D<TransformRef<2, Affine::UNIFORM_SCALE_AFFINE>>;
 }

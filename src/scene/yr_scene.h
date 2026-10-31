@@ -496,6 +496,318 @@ namespace yr {
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
     };
+
+    // ================================================================ 2D
+    // 2D 씬·보기는 3D 와 타입이 따로이고(spec-06 축 8) 꼴은 같습니다: 머리말의 소속·값·출처·움직임 구분·시간·스레드·세트 3·보기·공급이
+    // 그대로이고 차원에 따라 다른 것만 아래에 씁니다.
+    //   출처    TransformTap<2>(기본) 또는 TransformRef<2, C>. 행렬은 2D 동차 cmat3.
+    //   경계    SceneBounds2D(AABB2D 또는 원).
+    //   세트    세트 3 칸은 SceneInstanceData2D, 세트 1 칸은 SceneViewData2D. 세트 번호는 3D 와 같습니다(SCENE_INSTANCE_SET·SCENE_VIEW_SET).
+    //   투영    픽셀 단위. 카메라 공간의 (0, 0) 이 패스의 왼쪽 위, y 가 아래로 +, 1 단위가 패스의 논리 픽셀 하나입니다
+    //           (projectionPixels). 그래서 패스 크기가 다르면 보이는 영역도 다릅니다. 카메라 Transform 의 위치가 화면 왼쪽 위입니다.
+    //   컬링    보기 사각형은 카메라 공간 [0, 가장 넓은 너비] × [0, 가장 높은 높이] 를 카메라 전역 행렬로 감싼 Rect 입니다(모든 패스를 덮음).
+    //           공급할 패스가 하나도 없으면 컬링하지 않습니다(보이는 것 없음).
+
+    class Scene2DBase;
+    template<class Source> class Scene2D;
+    class View2D;
+
+    /// 2D 씬이 컬링에 쓰는 월드 경계의 종류.
+    enum class SceneBounds2D : uint8_t {
+        /// 지역 AABB2D 를 행렬로 감싼 AABB2D(bound(AABB2D, m)).
+        AABB,
+        /// 지역 원을 행렬로 감싼 원(bound(Circle, m)).
+        CIRCLE,
+    };
+
+    /// 2D 세트 3 칸 하나(64B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다.
+    struct alignas(16) SceneInstanceData2D {
+        /// 지역 → 월드(출처가 당긴 부모의 전역 행렬, 2D 동차).
+        cmat3 model;
+        /// 항목의 사용자 값(RenderItem2D::setUserData).
+        vec4 user;
+    };
+    static_assert(sizeof(SceneInstanceData2D) == 64, "SceneInstanceData2D 는 64B");
+
+    /// 2D 세트 1 칸 하나(176B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    struct alignas(16) SceneViewData2D {
+        /// 월드 → 카메라(카메라 전역 행렬의 역).
+        cmat3 view;
+        /// 카메라 → 클립 (x, y, w = 1). 그 조합의 규약·크기로 만든 픽셀 투영에 화면 회전을 곱한 것. 깊이는 셰이더가 정합니다
+        /// (projectionPixels 의 규약은 1 = near).
+        cmat3 proj;
+        /// proj × view.
+        cmat3 viewProj;
+        /// 카메라의 월드 위치(x, y, 0, 1).
+        vec4 cameraPosition;
+        /// 패스의 논리(회전 전) 크기: (너비, 높이, 1/너비, 1/높이).
+        vec4 targetSize;
+    };
+    static_assert(sizeof(SceneViewData2D) == 176, "SceneViewData2D 는 176B");
+
+    /// 2D 정렬 기준값을 재는 방식(기준점은 월드 경계의 중심).
+    enum class ViewSortMode2D : uint8_t {
+        /// 카메라 위치까지의 거리.
+        DISTANCE,
+        /// 지정 축과의 내적(setSortMode 의 axis). 기본 축 (0, -1) 은 y 가 작을수록(화면 위일수록) 큰 값이라,
+        /// BACK_TO_FRONT 노드에서 화면 위의 것부터 그립니다(탑뷰 y 정렬).
+        AXIS,
+    };
+
+    /// 2D 렌더 항목의 출처와 무관한 부분. RenderItem3DBase 와 같고 경계만 2D 입니다. 직접 만들지 않고 RenderItem2D<Source> 로 만듭니다.
+    class RenderItem2DBase {
+        friend class Scene2DBase;
+        template<class> friend class Scene2D;
+    public:
+        /// 등록 기록을 힙 없이 담는 칸 수. 넘으면 힙 배열로 옮깁니다.
+        static constexpr uint32_t INLINE_REGISTRATIONS = 1;
+
+        RenderItem2DBase(const RenderItem2DBase&) = delete;
+        RenderItem2DBase& operator=(const RenderItem2DBase&) = delete;
+
+        /// 지역 경계를 AABB2D 로 정합니다. 등록된 동안 종류가 바뀌거나(지금 원) 빈 AABB 면 알린 뒤 false(그대로 둠).
+        bool setLocalAABB(const AABB2D& b);
+        /// 지역 경계를 원으로 정합니다. 등록된 동안 종류가 바뀌면(지금 AABB) 알린 뒤 false(그대로 둠).
+        bool setLocalCircle(const Circle& c);
+        SceneBounds2D getLocalBoundsKind() const noexcept { return boundsKind; }
+        /// 종류가 다르면 알린 뒤 빈 AABB·기본 원을 돌려줍니다.
+        AABB2D getLocalAABB() const;
+        Circle getLocalCircle() const;
+
+        /// 움직임 구분을 정합니다. 등록된 동안에는 알린 뒤 false(그대로 둠).
+        bool setMotion(SceneMotion m);
+        SceneMotion getMotion() const noexcept { return motion; }
+
+        /// 세트 3 칸의 사용자 값(SceneInstanceData2D::user). 반영 시점은 RenderItem3DBase::setUserData 와 같습니다.
+        void setUserData(const vec4& v) noexcept { userData = v; }
+        const vec4& getUserData() const noexcept { return userData; }
+
+        /// 그리기 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 비어 있어 그리지 않음.
+        void setDraw(const SceneDraw& d) { draw = d; }
+        const SceneDraw& getDraw() const noexcept { return draw; }
+        /// 정렬 우선순위(작을수록 먼저, 기준값보다 먼저 비교). 기본 0. 2D 의 층 나누기에 씁니다.
+        void setSortPriority(int16_t p) noexcept { sortPriority = p; }
+        int16_t getSortPriority() const noexcept { return sortPriority; }
+        /// 정렬 기준값에 더하는 보정. 기본 0.
+        void setSortBias(float b) noexcept { sortBias = b; }
+        float getSortBias() const noexcept { return sortBias; }
+
+    protected:
+        /// 지역 경계는 빈 AABB, 구분은 DYNAMIC.
+        RenderItem2DBase();
+        ~RenderItem2DBase();
+
+    private:
+        struct Registration {
+            Scene2DBase* scene;
+            uint32_t index;        // 씬의 구획(대기 중이면 대기 목록) 안 번호
+            bool pending;          // 아직 첫 당김 전(대기 목록에 있음)
+        };
+        void pushRegistration(const Registration& r);
+        /// i 번 기록을 맨 끝 기록으로 메웁니다. 옮겨진 기록이 가리키는 씬의 역참조도 고칩니다.
+        void dropRegistration(uint32_t i);
+
+        float localBounds[4];   // AABB: min x·y, max x·y / 원: 중심 x·y, 반지름, 0
+        vec4 userData{ 0, 0, 0, 0 };
+        SceneDraw draw;
+        float sortBias = 0.0f;
+        int16_t sortPriority = 0;
+        Registration inlineRegistrations[INLINE_REGISTRATIONS];
+        Registration* registrations = inlineRegistrations;
+        uint16_t registrationCount = 0;
+        uint16_t registrationCapacity = INLINE_REGISTRATIONS;
+        SceneBounds2D boundsKind = SceneBounds2D::AABB;
+        SceneMotion motion = SceneMotion::DYNAMIC;
+    };
+
+    /// 2D 씬에 등록하는 그릴 것 하나. Source 는 TransformTap<2> 또는 TransformRef<2, C>. 나머지는 RenderItem2DBase.
+    template<class Source = TransformTap<2>>
+    class RenderItem2D final : public RenderItem2DBase {
+        static_assert(detail::IsSceneSource<Source, 2>::value, "출처는 TransformTap<2> 또는 TransformRef<2, C> 입니다");
+    public:
+        RenderItem2D() = default;
+
+        /// 행렬을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(없으면 항등).
+        Source source;
+    };
+
+    /// 2D 렌더 씬의 출처와 무관한 부분. Scene3DBase 와 같고 경계·칸만 2D 입니다. 직접 만들지 않고 Scene2D<Source> 로 만듭니다.
+    class Scene2DBase : Updatee {
+        friend class RenderItem2DBase;
+        friend class View2D;
+    public:
+        Scene2DBase(const Scene2DBase&) = delete;
+        Scene2DBase& operator=(const Scene2DBase&) = delete;
+
+        SceneBounds2D boundsKind() const noexcept { return boundsType; }
+
+        /// 한 구획의 월드 경계(SoA, 읽기 전용). AABB 씬은 중심 cx·cy 와 반 크기 ex·ey, 원 씬은 중심과 반지름 r 이 있고
+        /// 나머지는 nullptr 입니다. 배열은 cullAABBs2D·cullCircles 에 그대로 넘깁니다. 무효 조건은 Scene3DBase::bounds 와 같습니다.
+        struct BoundsView {
+            const float* cx;
+            const float* cy;
+            const float* ex;
+            const float* ey;
+            const float* r;
+            RenderItem2DBase* const* items;
+            uint32_t count;
+        };
+        BoundsView bounds(SceneMotion motion) const;
+
+        /// 한 구획의 세트 3(칸 SceneInstanceData2D). 나머지는 Scene3DBase::instanceSet 과 같습니다.
+        const ShaderResourceSet& instanceSet(SceneMotion motion) const { return blocks[static_cast<uint32_t>(motion)].set; }
+        /// Scene3DBase::reserve 와 같습니다.
+        void reserve(SceneMotion motion, uint32_t count);
+
+    protected:
+        explicit Scene2DBase(SceneBounds2D bounds);
+        /// 남은 항목의 등록을 지웁니다(항목은 그대로 삶).
+        ~Scene2DBase() override;
+
+        /// Scene2D::add·remove 의 몸통.
+        bool addItem(RenderItem2DBase* item);
+        void removeItem(RenderItem2DBase* item);
+
+        /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
+        struct Block {
+            std::vector<RenderItem2DBase*> items;
+            std::vector<uint32_t> registrationSlot;    // items[i]->registrations 안 번호
+            detail::AlignedFloatArray cx, cy, ex, ey, r;
+            std::vector<SceneInstanceData2D> instances; // 마지막으로 쓴 칸(CPU 사본). SEMI 는 이것과 비교
+            UniformBuffer buffer;
+            ShaderResourceSet set;
+            uint32_t capacity = 0;                      // buffer 의 칸 수(DYNAMIC·SEMI)
+            uint32_t reserved = 0;
+            bool stale = false;                         // STATIC: 다시 만들어야 함
+            bool alerted = false;                       // 생성 실패 알림을 한 번만
+            std::vector<uint32_t> dirtySlots;           // SEMI: 올릴 칸(중복 없음)
+            std::vector<uint8_t> slotDirty;
+        };
+        /// 아직 첫 당김 전인 등록.
+        struct Pending {
+            std::vector<RenderItem2DBase*> items;
+            std::vector<uint32_t> registrationSlot;
+        };
+
+        /// 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 항목의 기록 번호를 고칩니다.
+        void removeAt(SceneMotion motion, bool pending, uint32_t i);
+        /// 항목 기록이 옮겨졌을 때(dropRegistration) 이 씬 쪽 역참조를 고칩니다.
+        void setRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
+        /// 행렬 m 으로 i 번 경계와 칸 사본을 씁니다.
+        void writeInstance(Block& b, uint32_t i, const RenderItem2DBase& item, const cmat3& m);
+        /// SEMI 의 칸 i 를 올릴 목록에 넣습니다.
+        static void markSlot(Block& b, uint32_t i);
+        /// 구획마다 버퍼·세트를 만들거나 늘리고 바뀐 칸을 올립니다(씬 갱신 끝).
+        void upload();
+
+        Block blocks[SCENE_MOTION_COUNT];
+        Pending pending;
+        std::vector<View2D*> views;   // 이 씬을 보는 보기
+        uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1
+        SceneBounds2D boundsType;
+    };
+
+    /// 2D 렌더 씬. 출처가 Source 인 항목만 받습니다. 출처 12가지(TransformTap<2>, TransformRef<2, C> 11가지)를 명시적으로 인스턴스화합니다.
+    template<class Source = TransformTap<2>>
+    class Scene2D final : public Scene2DBase {
+        static_assert(detail::IsSceneSource<Source, 2>::value, "출처는 TransformTap<2> 또는 TransformRef<2, C> 입니다");
+    public:
+        explicit Scene2D(SceneBounds2D bounds = SceneBounds2D::AABB) : Scene2DBase(bounds) {}
+
+        /// Scene3D::add 와 같습니다.
+        bool add(RenderItem2D<Source>* item) { return addItem(item); }
+        /// Scene3D::remove 와 같습니다.
+        void remove(RenderItem2D<Source>* item) { removeItem(item); }
+
+    private:
+        void update(std::chrono::nanoseconds dt) override;
+    };
+
+    /// 2D 보기. View3D 와 같고 투영·컬링·정렬 기준값만 2D 입니다(위 "2D"). 복사·이동하지 않습니다. tick 스레드 전용.
+    class View2D final : Updatee, public PassRecorder {
+        friend class Scene2DBase;
+    public:
+        /// 켜짐, 정렬 AXIS (0, -1).
+        View2D();
+        /// 보던 씬들에서 빠집니다.
+        ~View2D() override;
+        View2D(const View2D&) = delete;
+        View2D& operator=(const View2D&) = delete;
+
+        /// 카메라. 원하는 Transform 에 attachTo 로 붙입니다(없으면 월드 원점이 화면 왼쪽 위). 뷰 행렬은 그 전역 행렬의 역입니다.
+        TransformTap<2> camera;
+
+        void setEnabled(bool on) noexcept { enabled = on; }
+        bool isEnabled() const noexcept { return enabled; }
+        /// 정렬 기준값을 재는 방식. AXIS 의 axis 는 정규화해 씁니다(0 이거나 유한하지 않으면 알린 뒤 그대로 둠).
+        void setSortMode(ViewSortMode2D mode, const vec2& axis = vec2(0, -1));
+        ViewSortMode2D getSortMode() const noexcept { return sortMode; }
+
+        /// View3D 의 같은 이름과 같습니다.
+        bool addScene(Scene2DBase* scene);
+        void removeScene(Scene2DBase* scene);
+        uint32_t sceneCount() const noexcept { return static_cast<uint32_t>(links.size()); }
+        Scene2DBase* scene(uint32_t i) const { return links[i].scene; }
+
+        /// View3D 의 같은 이름과 같습니다.
+        bool addTarget(PassGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
+        bool addTarget(PresentGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
+        void removeTarget(GfxGraph* node);
+
+        /// View3D::visible 과 같습니다.
+        struct VisibleList {
+            const uint32_t* indices;
+            const float* keys;
+            uint32_t count;
+        };
+        VisibleList visible(uint32_t sceneIndex, SceneMotion motion) const;
+        /// 마지막 보기 갱신 때의 컬링 사각형(월드). 공급할 패스가 없었으면 의미 없음.
+        const Rect& cullingRect() const noexcept { return rect; }
+
+        /// 세트 1(칸 SceneViewData2D). View3D::viewSet 과 같습니다.
+        const ShaderResourceSet& viewSet() const noexcept { return set; }
+        /// View3D::viewSlot 과 같습니다.
+        uint32_t viewSlot(const RenderPass& pass) const;
+
+        /// 공급. View3D::record 와 같습니다.
+        void record(RenderPass& pass) override;
+
+    private:
+        struct Link {
+            Scene2DBase* scene;
+            uint32_t revision;                               // 컬링했을 때 씬의 revision
+            std::vector<uint32_t> indices[SCENE_MOTION_COUNT];
+            std::vector<float> keys[SCENE_MOTION_COUNT];
+            uint32_t count[SCENE_MOTION_COUNT];
+        };
+        struct Target {
+            PassGraph* pass;
+            PresentGraph* present;
+            ViewSortOrder order;
+        };
+        struct Combo {
+            uint32_t width, height;
+            ClipConvention clip;
+            uint8_t rotation;
+        };
+
+        void update(std::chrono::nanoseconds dt) override;
+        /// 씬이 소멸할 때(Scene2DBase 소멸자) 그 씬을 목록에서만 뺍니다.
+        void dropScene(Scene2DBase* scene);
+
+        std::vector<Link> links;
+        std::vector<Target> targets;
+        std::vector<Combo> combos;
+        std::vector<SceneViewData2D> slots;   // 칸 사본(combos 와 같은 자리)
+        UniformBuffer buffer;
+        ShaderResourceSet set;
+        Rect rect;
+        vec2 sortAxis{ 0, -1 };
+        uint32_t capacity = 0;
+        bool enabled = true;
+        bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
+        ViewSortMode2D sortMode = ViewSortMode2D::AXIS;
+    };
 }
 
 #endif // YR_SCENE_H_
