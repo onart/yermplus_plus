@@ -347,4 +347,34 @@ namespace yr {
     template class Transform<2, Affine::ROTATE_UNIFORM_SCALE>;
     template class Transform<2, Affine::AFFINE>;
     template class Transform<2, Affine::UNIFORM_SCALE_AFFINE>;
+
+    // ================================================================ TransformTap
+
+    template<int D>
+    TransformTap<D>::~TransformTap() {
+        setParent(nullptr);
+    }
+
+    template<int D>
+    void TransformTap<D>::detach() {
+        if (!parent) { return; }
+        setParent(nullptr);
+        markDirty();
+    }
+
+    template<int D>
+    typename TransformTap<D>::Mat TransformTap<D>::getGlobalTransform() const {
+        Mat g;
+        if (parent) {
+            visit<D>(static_cast<const TransformNode*>(parent), [&](auto* p) {
+                g = p->getGlobalTransform();
+                return true;
+            });
+        }
+        dirty = false;
+        return g;
+    }
+
+    template class TransformTap<3>;
+    template class TransformTap<2>;
 }

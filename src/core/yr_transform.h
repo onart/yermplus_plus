@@ -425,6 +425,40 @@ namespace yr {
         detail::TransformMembers<D, C> m;
     };
 
+    /// 계층의 말단. 지역 값·자식이 없고 부모의 전역 행렬만 가져옵니다. 부모가 없으면 항등입니다.
+    /// 렌더 컴포넌트·소리·카메라처럼 Transform 의 전역만 필요한 쪽이 붙습니다.
+    ///
+    /// 어떤 커버리지의 부모에도 붙을 수 있고(행렬만 받으니 자유도 제약이 없음), 부모는 될 수 없습니다.
+    /// dirty 는 "마지막으로 가져온 뒤 부모·조상이 바뀌었거나 붙이고 뗐다"입니다. 가져오기만 지웁니다.
+    /// 부모가 소멸하면 부모 없음(항등)이 되고 dirty 가 켜집니다. Transform 처럼 tick 스레드 전용입니다.
+    template<int D>
+    class TransformTap final : public detail::TransformNode {
+        static_assert(D == 2 || D == 3, "차원은 2 또는 3 입니다");
+        using Space = detail::TransformSpace<D>;
+
+    public:
+        using Mat = typename Space::Mat;
+
+        /// 부모 없음(항등), dirty.
+        TransformTap() : TransformNode(Affine::AFFINE, true) {}
+        /// 부모에서 빠집니다.
+        ~TransformTap();
+
+        /// p 의 말단으로 붙습니다. 이미 그 부모면 아무것도 하지 않습니다. 실패하지 않습니다.
+        template<Affine C>
+        void attachTo(Transform<D, C>* p) {
+            if (p == parent) { return; }
+            setParent(p);
+            markDirty();
+        }
+        /// 부모에서 떼어 항등으로 둡니다. 이미 부모가 없으면 아무것도 하지 않습니다.
+        void detach();
+        /// 부모의 전역 행렬(3D cmat4, 2D cmat3). 부모가 없으면 단위행렬. dirty 를 지웁니다.
+        Mat getGlobalTransform() const;
+        /// dirty 를 지우지 않고 읽습니다.
+        bool isDirty() const { return dirty; }
+    };
+
     template<Affine C = Affine::AFFINE> using Transform3D = Transform<3, C>;
     template<Affine C = Affine::AFFINE> using Transform2D = Transform<2, C>;
 }
