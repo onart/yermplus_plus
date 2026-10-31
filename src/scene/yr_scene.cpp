@@ -39,23 +39,82 @@ namespace yr {
 
     // ================================================================ RenderItem3D
 
+    RenderItem3D::RenderItem3D() {
+        const AABB3D empty;
+        std::memcpy(localBounds, empty.min.entry, sizeof(float) * 4);
+        std::memcpy(localBounds + 4, empty.max.entry, sizeof(float) * 4);
+    }
+
     RenderItem3D::~RenderItem3D() {
         // 뒤에서부터 빼면 기록을 옮길 일이 없습니다.
-        while (!registrations.empty()) {
-            const Registration& r = registrations.back();
-            r.scene->removeAt(r.motion, r.pending, r.index);
-            registrations.pop_back();
+        while (registrationCount > 0) {
+            const Registration& r = registrations[registrationCount - 1];
+            r.scene->removeAt(motion, r.pending, r.index);
+            --registrationCount;
         }
+        if (registrations != inlineRegistrations) { delete[] registrations; }
+    }
+
+    bool RenderItem3D::setLocalAABB(const AABB3D& b) {
+        if (registrationCount > 0) {
+            if (boundsKind != SceneBounds::AABB) { YR_DEBUG_ALERT("RenderItem3D::setLocalAABB: 등록된 동안 경계 종류를 바꿀 수 없음"); return false; }
+            if (b.isEmpty()) { YR_DEBUG_ALERT("RenderItem3D::setLocalAABB: 등록된 동안 빈 AABB"); return false; }
+        }
+        std::memcpy(localBounds, b.min.entry, sizeof(float) * 4);
+        std::memcpy(localBounds + 4, b.max.entry, sizeof(float) * 4);
+        boundsKind = SceneBounds::AABB;
+        return true;
+    }
+
+    bool RenderItem3D::setLocalSphere(const Sphere& s) {
+        if (registrationCount > 0 && boundsKind != SceneBounds::SPHERE) {
+            YR_DEBUG_ALERT("RenderItem3D::setLocalSphere: 등록된 동안 경계 종류를 바꿀 수 없음");
+            return false;
+        }
+        std::memcpy(localBounds, s.center.entry, sizeof(float) * 4);
+        localBounds[4] = s.radius;
+        localBounds[5] = localBounds[6] = localBounds[7] = 0.0f;
+        boundsKind = SceneBounds::SPHERE;
+        return true;
+    }
+
+    AABB3D RenderItem3D::getLocalAABB() const {
+        if (boundsKind != SceneBounds::AABB) { YR_DEBUG_ALERT("RenderItem3D::getLocalAABB: 지역 경계가 구"); return AABB3D(); }
+        return AABB3D(vec4(localBounds[0], localBounds[1], localBounds[2], localBounds[3]),
+                      vec4(localBounds[4], localBounds[5], localBounds[6], localBounds[7]));
+    }
+
+    Sphere RenderItem3D::getLocalSphere() const {
+        if (boundsKind != SceneBounds::SPHERE) { YR_DEBUG_ALERT("RenderItem3D::getLocalSphere: 지역 경계가 AABB"); return Sphere(); }
+        return Sphere(vec4(localBounds[0], localBounds[1], localBounds[2], localBounds[3]), localBounds[4]);
+    }
+
+    bool RenderItem3D::setMotion(SceneMotion m) {
+        if (registrationCount > 0) { YR_DEBUG_ALERT("RenderItem3D::setMotion: 등록된 동안 움직임 구분을 바꿀 수 없음"); return false; }
+        motion = m;
+        return true;
+    }
+
+    void RenderItem3D::pushRegistration(const Registration& r) {
+        if (registrationCount == registrationCapacity) {
+            const uint32_t cap = uint32_t(registrationCapacity) * 2;
+            Registration* grown = new Registration[cap];
+            for (uint32_t i = 0; i < registrationCount; ++i) { grown[i] = registrations[i]; }
+            if (registrations != inlineRegistrations) { delete[] registrations; }
+            registrations = grown;
+            registrationCapacity = static_cast<uint16_t>(cap);
+        }
+        registrations[registrationCount++] = r;
     }
 
     void RenderItem3D::dropRegistration(uint32_t i) {
-        const uint32_t last = static_cast<uint32_t>(registrations.size() - 1);
+        const uint32_t last = uint32_t(registrationCount) - 1;
         if (i != last) {
             registrations[i] = registrations[last];
             const Registration& moved = registrations[i];
-            moved.scene->setRegistrationSlot(moved.motion, moved.pending, moved.index, i);
+            moved.scene->setRegistrationSlot(motion, moved.pending, moved.index, i);
         }
-        registrations.pop_back();
+        --registrationCount;
     }
 
     // ================================================================ Scene3D
@@ -71,29 +130,28 @@ namespace yr {
         for (size_t i = 0; i < pending.items.size(); ++i) { pending.items[i]->dropRegistration(pending.registrationSlot[i]); }
     }
 
-    bool Scene3D::add(RenderItem3D* item, SceneMotion motion) {
+    bool Scene3D::add(RenderItem3D* item) {
         if (!item) { YR_DEBUG_ALERT("Scene3D::add: nullptr"); return false; }
-        for (const RenderItem3D::Registration& r : item->registrations) {
-            if (r.scene == this) { YR_DEBUG_ALERT("Scene3D::add: 이미 이 씬에 등록된 항목"); return false; }
+        for (uint32_t s = 0; s < item->registrationCount; ++s) {
+            if (item->registrations[s].scene == this) { YR_DEBUG_ALERT("Scene3D::add: 이미 이 씬에 등록된 항목"); return false; }
         }
-        if (boundsType == SceneBounds::AABB && item->localAABB.isEmpty()) {
-            YR_DEBUG_ALERT("Scene3D::add: AABB 씬인데 지역 AABB 가 빔");
-            return false;
-        }
+        if (item->boundsKind != boundsType) { YR_DEBUG_ALERT("Scene3D::add: 지역 경계 종류가 씬과 다름"); return false; }
+        if (boundsType == SceneBounds::AABB && item->getLocalAABB().isEmpty()) { YR_DEBUG_ALERT("Scene3D::add: 지역 AABB 가 빔"); return false; }
+        if (item->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene3D::add: 한 항목의 등록 수 한도"); return false; }
         const uint32_t index = static_cast<uint32_t>(pending.items.size());
-        const uint32_t slot = static_cast<uint32_t>(item->registrations.size());
+        const uint32_t slot = item->registrationCount;
         pending.items.push_back(item);
         pending.registrationSlot.push_back(slot);
-        item->registrations.push_back({ this, index, motion, true });
+        item->pushRegistration({ this, index, true });
         return true;
     }
 
     void Scene3D::remove(RenderItem3D* item) {
         if (item) {
-            for (uint32_t s = 0; s < item->registrations.size(); ++s) {
+            for (uint32_t s = 0; s < item->registrationCount; ++s) {
                 const RenderItem3D::Registration r = item->registrations[s];
                 if (r.scene != this) { continue; }
-                removeAt(r.motion, r.pending, r.index);
+                removeAt(item->motion, r.pending, r.index);
                 item->dropRegistration(s);
                 return;
             }
@@ -141,13 +199,13 @@ namespace yr {
 
     void Scene3D::writeBounds(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m) {
         if (boundsType == SceneBounds::AABB) {
-            const AABB3D w = bound(item.localAABB, m);
+            const AABB3D w = bound(item.getLocalAABB(), m);
             const vec4 c = (w.min + w.max) * 0.5f, e = (w.max - w.min) * 0.5f;
             b.cx[i] = c.x; b.cy[i] = c.y; b.cz[i] = c.z;
             b.ex[i] = e.x; b.ey[i] = e.y; b.ez[i] = e.z;
         }
         else {
-            const Sphere w = bound(item.localSphere, m);
+            const Sphere w = bound(item.getLocalSphere(), m);
             b.cx[i] = w.center.x; b.cy[i] = w.center.y; b.cz[i] = w.center.z;
             b.r[i] = w.radius;
         }
@@ -170,7 +228,7 @@ namespace yr {
             RenderItem3D* item = pending.items[p];
             const uint32_t slot = pending.registrationSlot[p];
             RenderItem3D::Registration& reg = item->registrations[slot];
-            Block& b = blocks[static_cast<uint32_t>(reg.motion)];
+            Block& b = blocks[static_cast<uint32_t>(item->motion)];
             const uint32_t i = static_cast<uint32_t>(b.items.size());
             const cmat4 m = item->tap.getGlobalTransform();
             b.items.push_back(item);
@@ -183,7 +241,7 @@ namespace yr {
                 b.cx.push(0); b.cy.push(0); b.cz.push(0);
                 b.r.push(0);
             }
-            if (reg.motion == SceneMotion::SEMI) { b.lastMatrix.push_back(m); }
+            if (item->motion == SceneMotion::SEMI) { b.lastMatrix.push_back(m); }
             writeBounds(b, i, *item, m);
             reg.index = i;
             reg.pending = false;

@@ -6,13 +6,15 @@
 //   소속    push. 렌더 항목(RenderItem3D)을 윗단이 씬에 등록(add)하고, 항목이 소멸하면 등록된 모든 씬에서 빠집니다.
 //           씬이 먼저 소멸하면 남은 항목의 등록을 지웁니다. 한 항목을 씬 여럿에 등록할 수 있습니다(씬마다 한 번).
 //   값      pull. 씬은 항목의 말단(TransformTap)에서 부모의 전역 행렬을 당겨 월드 경계를 만듭니다.
-//   등록 구분 윗단이 등록 때 정합니다(SceneMotion). 엔진은 추측하지 않습니다.
+//   움직임 구분 항목의 성질입니다(SceneMotion, 씬마다 다르지 않음). 윗단이 정하고 엔진은 추측하지 않습니다. 기본 DYNAMIC.
 //             STATIC   첫 씬 갱신에서 한 번 당기고 다시 보지 않습니다. 등록 뒤 움직이면 계약 위반(디버그에서 알림).
 //             DYNAMIC  매 씬 갱신마다 당겨 비교 없이 다시 씁니다.
-//             SEMI     매 씬 갱신마다 당겨 직전에 쓴 행렬과 비교하고, 다를 때만 다시 씁니다.
-//           STATIC·SEMI 는 행렬만 보므로, 등록 뒤 지역 경계를 바꾸려면 빼고 다시 등록합니다. 구분을 바꿀 때도 같습니다.
+//             SEMI     매 씬 갱신마다 당겨 그 씬이 직전에 쓴 행렬과 비교하고, 다를 때만 다시 씁니다.
+//           등록된 동안에는 구분을 바꿀 수 없습니다(모든 씬에서 빼고 바꾼 뒤 다시 등록).
+//           STATIC·SEMI 는 행렬만 보므로, 등록 뒤 지역 경계 값을 바꾸면 행렬이 바뀔 때까지 반영되지 않습니다(바로 반영하려면 빼고 다시 등록).
 //           씬은 말단의 dirty 로 변경을 판정하지 않습니다(씬 여럿에 등록해도 서로 방해하지 않음). dirty 는 STATIC 검사에 읽기만 합니다.
-//   경계    씬마다 하나를 고릅니다(SceneBounds). 항목은 지역 AABB 와 지역 구를 둘 다 들고, 씬은 자기 종류만 읽습니다.
+//   경계    씬마다 종류 하나를 고릅니다(SceneBounds). 항목도 지역 경계를 종류 하나로 들고, 종류가 같은 씬에만 등록됩니다.
+//           등록된 동안에는 경계 종류를 바꿀 수 없습니다(같은 종류 안에서 값 바꾸기는 됨).
 //   시간    씬 갱신은 PRIORITY_SCENE(수거 뒤·렌더 앞)의 Updatee 입니다. 이번 프레임에 죽은 항목은 수거 때 이미 빠져 있습니다.
 //           새로 등록한 항목은 다음 씬 갱신부터 경계 목록(bounds)에 들어갑니다.
 //   스레드  전부 tick 스레드에서. 경계 목록은 다음 씬 갱신 전까지 읽기 전용이라, 그 사이에는 다른 스레드가 읽어도 됩니다.
@@ -76,27 +78,48 @@ namespace yr {
     class RenderItem3D {
         friend class Scene3D;
     public:
-        RenderItem3D() = default;
+        /// 등록 기록을 힙 없이 담는 칸 수. 넘으면 힙 배열로 옮깁니다.
+        static constexpr uint32_t INLINE_REGISTRATIONS = 1;
+
+        /// 지역 경계는 빈 AABB, 구분은 DYNAMIC.
+        RenderItem3D();
         ~RenderItem3D();
         RenderItem3D(const RenderItem3D&) = delete;
         RenderItem3D& operator=(const RenderItem3D&) = delete;
 
         /// 행렬을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(부모가 없으면 항등).
         TransformTap<3> tap;
-        /// 지역 경계. AABB 씬은 localAABB 를, 구 씬은 localSphere 를 읽습니다. AABB 씬에 등록할 때 비어 있으면 안 됩니다.
-        AABB3D localAABB;
-        Sphere localSphere;
+
+        /// 지역 경계를 AABB 로 정합니다. 등록된 동안 종류가 바뀌거나(지금 구) 빈 AABB 면 알린 뒤 false(그대로 둠).
+        bool setLocalAABB(const AABB3D& b);
+        /// 지역 경계를 구로 정합니다. 등록된 동안 종류가 바뀌면(지금 AABB) 알린 뒤 false(그대로 둠).
+        bool setLocalSphere(const Sphere& s);
+        SceneBounds getLocalBoundsKind() const noexcept { return boundsKind; }
+        /// 종류가 다르면 알린 뒤 빈 AABB·기본 구를 돌려줍니다.
+        AABB3D getLocalAABB() const;
+        Sphere getLocalSphere() const;
+
+        /// 움직임 구분을 정합니다. 등록된 동안에는 알린 뒤 false(그대로 둠).
+        bool setMotion(SceneMotion m);
+        SceneMotion getMotion() const noexcept { return motion; }
 
     private:
         struct Registration {
             Scene3D* scene;
             uint32_t index;        // 씬의 구획(대기 중이면 대기 목록) 안 번호
-            SceneMotion motion;
             bool pending;          // 아직 첫 당김 전(대기 목록에 있음)
         };
+        void pushRegistration(const Registration& r);
         /// i 번 기록을 맨 끝 기록으로 메웁니다. 옮겨진 기록이 가리키는 씬의 역참조도 고칩니다.
         void dropRegistration(uint32_t i);
-        std::vector<Registration> registrations;
+
+        alignas(16) float localBounds[8];   // AABB: min(0~3)·max(4~7), 구: 중심(0~3)·반지름(4)
+        Registration inlineRegistrations[INLINE_REGISTRATIONS];
+        Registration* registrations = inlineRegistrations;
+        uint16_t registrationCount = 0;
+        uint16_t registrationCapacity = INLINE_REGISTRATIONS;
+        SceneBounds boundsKind = SceneBounds::AABB;
+        SceneMotion motion = SceneMotion::DYNAMIC;
     };
 
     /// 3D 렌더 씬. 머리말 참고. 복사·이동하지 않습니다.
@@ -111,9 +134,9 @@ namespace yr {
 
         SceneBounds boundsKind() const noexcept { return boundsType; }
 
-        /// 등록합니다. 다음 씬 갱신에서 첫 당김을 하고 경계 목록에 들어갑니다.
-        /// nullptr·이미 이 씬에 있음·AABB 씬인데 지역 AABB 가 빔은 알린 뒤 false(등록 안 함).
-        bool add(RenderItem3D* item, SceneMotion motion);
+        /// 등록합니다. 항목의 움직임 구분에 맞는 구획으로, 다음 씬 갱신에서 첫 당김을 하고 경계 목록에 들어갑니다.
+        /// nullptr·이미 이 씬에 있음·지역 경계 종류가 씬과 다름·지역 AABB 가 빔은 알린 뒤 false(등록 안 함).
+        bool add(RenderItem3D* item);
         /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
         void remove(RenderItem3D* item);
 
