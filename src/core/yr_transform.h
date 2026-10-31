@@ -164,48 +164,66 @@ namespace yr {
         /// 이런 멤버는 템플릿이라 클래스의 명시적 인스턴스화에 끌려 들어가지 않습니다.
         template<class> constexpr bool gate(bool b) { return b; }
 
-        /// 계층 노드. 차원·커버리지와 무관한 부분(부모·자식 링크, dirty 전파)이고 구현은 cpp 입니다.
-        /// 자식은 부모가 든 배열에 있고, 자식이 그 안의 자기 자리 번호를 듭니다(형제 순서는 의미 없음 — 뺄 때 마지막 것이 빈자리로 옴).
-        /// 말단(TransformTap)도 이 노드입니다. 말단은 자식이 될 수만 있고 부모는 될 수 없으며, 그 커버리지는 의미가 없습니다.
-        class TransformNode {
+        class TransformNode;
+
+        /// 계층의 링크 부분: 부모 쪽 링크(부모·부모 배열 안 자리)와 dirty. 자식이 될 수 있는 모든 것(Transform·말단)의 기반이고 16B 입니다.
+        /// 자식 배열은 TransformNode 가 듭니다. 말단(TransformTap)은 자식을 갖지 않으므로 이것만 상속합니다.
+        class TransformLink {
             template<int, Affine> friend class yr::Transform;
+            friend class TransformNode;
         public:
+            /// 말단이면 의미가 없습니다(AFFINE 으로 둠).
             Affine getCoverage() const { return coverage; }
-            /// 말단(TransformTap)인가. 참이면 Transform<D, C> 가 아니므로 커버리지로 캐스트하면 안 됩니다.
+            /// 말단(TransformTap)인가. 참이면 TransformNode·Transform<D, C> 가 아니므로 캐스트하면 안 됩니다.
             bool isTap() const { return tap; }
             bool hasParent() const { return parent != nullptr; }
-            uint32_t childCount() const { return childCountValue; }
 
-            TransformNode(const TransformNode&) = delete;
-            TransformNode& operator=(const TransformNode&) = delete;
+            TransformLink(const TransformLink&) = delete;
+            TransformLink& operator=(const TransformLink&) = delete;
 
         protected:
-            TransformNode(Affine c, bool isTapNode) : coverage(c), tap(isTapNode) {}
-            /// 자식 배열만 놓습니다. 링크 정리는 Transform 의 소멸자가 먼저 합니다(타입별 역산이 필요해서).
-            ~TransformNode();
+            TransformLink(Affine c, bool isTapNode) : coverage(c), tap(isTapNode) {}
+            ~TransformLink() = default;
 
-            /// 자기와 아래를 dirty 로. 이미 dirty 면 멈춥니다(dirty 노드의 자손은 모두 dirty).
+            /// 자기와 아래를 dirty 로. 이미 dirty 면 멈춥니다(dirty 노드의 자손은 모두 dirty). 말단은 자기만.
             void markDirty();
             /// 부모를 바꿉니다(nullptr 면 루트). 옛 부모의 배열에서 빼고 새 부모의 배열 끝에 넣습니다. 값은 건드리지 않습니다.
             void setParent(TransformNode* p);
+
+            TransformNode* parent = nullptr;
+            uint32_t indexInParent = 0;
+            const Affine coverage;
+            const bool tap;
+            mutable bool dirty = true;
+        };
+
+        /// 계층 노드: 링크 + 자식 배열. 차원·커버리지와 무관한 부분이고 구현은 cpp 입니다.
+        /// 자식은 부모가 든 배열에 있고, 자식이 그 안의 자기 자리 번호를 듭니다(형제 순서는 의미 없음 — 뺄 때 마지막 것이 빈자리로 옴).
+        /// 자식 칸은 링크(TransformLink)라 Transform 과 말단이 섞입니다. 말단은 자식이 될 수만 있고 부모는 될 수 없습니다.
+        class TransformNode : public TransformLink {
+            template<int, Affine> friend class yr::Transform;
+            friend class TransformLink;
+        public:
+            uint32_t childCount() const { return childCountValue; }
+
+        protected:
+            explicit TransformNode(Affine c) : TransformLink(c, false) {}
+            /// 자식 배열만 놓습니다. 링크 정리는 Transform 의 소멸자가 먼저 합니다(타입별 역산이 필요해서).
+            ~TransformNode();
+
             /// p 가 이 노드이거나 그 자손인가.
             bool isSelfOrDescendant(const TransformNode* p) const;
 
-            TransformNode* parent = nullptr;
-            TransformNode** children = inlineChildren;
+            TransformLink** children = inlineChildren;
             uint32_t childCountValue = 0;
             uint32_t childCapacity = INLINE_CHILDREN;
-            uint32_t indexInParent = 0;
-            const Affine coverage;
-            const bool tap;   // coverage 뒤 채움 자리라 노드 크기는 그대로입니다
-            mutable bool dirty = true;
 
         private:
             static constexpr uint32_t INLINE_CHILDREN = 2;
-            void pushChild(TransformNode* c);
+            void pushChild(TransformLink* c);
             void removeChildAt(uint32_t i);
 
-            TransformNode* inlineChildren[INLINE_CHILDREN] = {};
+            TransformLink* inlineChildren[INLINE_CHILDREN] = {};
         };
     }
 
@@ -235,7 +253,7 @@ namespace yr {
         static constexpr bool IS_SHEARING = isShearingAffine(C);
 
         /// 루트, 위치 0·회전 없음·스케일 1·전단 0.
-        Transform() : TransformNode(C, false) {}
+        Transform() : TransformNode(C) {}
         /// 부모에서 빠지고 자식들을 루트로 만듭니다(전역 보존). 전단 조합 자식의 전역이 특이해 분해되지 않으면
         /// 그 자식은 지역을 그대로 둔 채 루트가 됩니다.
         ~Transform();
@@ -432,7 +450,7 @@ namespace yr {
     /// dirty 는 "마지막으로 가져온 뒤 부모·조상이 바뀌었거나 붙이고 뗐다"입니다. 가져오기만 지웁니다.
     /// 부모가 소멸하면 부모 없음(항등)이 되고 dirty 가 켜집니다. Transform 처럼 tick 스레드 전용입니다.
     template<int D>
-    class TransformTap final : public detail::TransformNode {
+    class TransformTap final : public detail::TransformLink {
         static_assert(D == 2 || D == 3, "차원은 2 또는 3 입니다");
         using Space = detail::TransformSpace<D>;
 
@@ -440,7 +458,7 @@ namespace yr {
         using Mat = typename Space::Mat;
 
         /// 부모 없음(항등), dirty.
-        TransformTap() : TransformNode(Affine::AFFINE, true) {}
+        TransformTap() : TransformLink(Affine::AFFINE, true) {}
         /// 부모에서 빠집니다.
         ~TransformTap();
 

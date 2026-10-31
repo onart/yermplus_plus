@@ -5,27 +5,29 @@
 
 namespace yr {
 
-    // ================================================================ TransformNode
+    // ================================================================ TransformLink·TransformNode
 
     namespace detail {
 
-        TransformNode::~TransformNode() {
-            if (children != inlineChildren) { delete[] children; }
-        }
-
-        void TransformNode::markDirty() {
+        void TransformLink::markDirty() {
             if (dirty) { return; }
             dirty = true;
-            for (uint32_t i = 0; i < childCountValue; ++i) { children[i]->markDirty(); }
+            if (tap) { return; }
+            const TransformNode* n = static_cast<const TransformNode*>(this);
+            for (uint32_t i = 0; i < n->childCountValue; ++i) { n->children[i]->markDirty(); }
         }
 
-        void TransformNode::setParent(TransformNode* p) {
+        void TransformLink::setParent(TransformNode* p) {
             if (parent) { parent->removeChildAt(indexInParent); }
             parent = p;
             if (p) {
                 indexInParent = p->childCountValue;
                 p->pushChild(this);
             }
+        }
+
+        TransformNode::~TransformNode() {
+            if (children != inlineChildren) { delete[] children; }
         }
 
         bool TransformNode::isSelfOrDescendant(const TransformNode* p) const {
@@ -35,10 +37,10 @@ namespace yr {
             return false;
         }
 
-        void TransformNode::pushChild(TransformNode* c) {
+        void TransformNode::pushChild(TransformLink* c) {
             if (childCountValue == childCapacity) {
                 const uint32_t cap = childCapacity * 2;
-                TransformNode** grown = new TransformNode*[cap];
+                TransformLink** grown = new TransformLink*[cap];
                 for (uint32_t i = 0; i < childCountValue; ++i) { grown[i] = children[i]; }
                 if (children != inlineChildren) { delete[] children; }
                 children = grown;
@@ -48,7 +50,7 @@ namespace yr {
         }
 
         void TransformNode::removeChildAt(uint32_t i) {
-            TransformNode* last = children[--childCountValue];
+            TransformLink* last = children[--childCountValue];
             if (i != childCountValue) {
                 children[i] = last;
                 last->indexInParent = i;
@@ -86,7 +88,7 @@ namespace yr {
             return r;
         }
 
-        /// 물렁 포인터를 실제 타입으로. const 는 따라갑니다.
+        /// 물렁 포인터(TransformLink·TransformNode)를 실제 타입으로. const 는 따라갑니다.
         template<int D, Affine A, class N>
         auto castNode(N* n) {
             if constexpr (std::is_const_v<N>) { return static_cast<const Transform<D, A>*>(n); }
@@ -307,7 +309,7 @@ namespace yr {
     template<int D, Affine C>
     Transform<D, C>::~Transform() {
         while (childCountValue) {
-            TransformNode* c = children[childCountValue - 1];
+            TransformLink* c = children[childCountValue - 1];
             if (c->isTap()) {
                 // 말단: 지역이 없어 전역을 보존할 수 없으므로 부모 없음(항등)으로 둡니다.
                 c->setParent(nullptr);
@@ -366,7 +368,7 @@ namespace yr {
     typename TransformTap<D>::Mat TransformTap<D>::getGlobalTransform() const {
         Mat g;
         if (parent) {
-            visit<D>(static_cast<const TransformNode*>(parent), [&](auto* p) {
+            visit<D>(static_cast<const detail::TransformNode*>(parent), [&](auto* p) {
                 g = p->getGlobalTransform();
                 return true;
             });
