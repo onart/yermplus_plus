@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <new>
+#include <type_traits>
 
 namespace yr {
 
@@ -39,15 +40,15 @@ namespace yr {
         }
     }
 
-    // ================================================================ RenderItem3D
+    // ================================================================ RenderItem3DBase
 
-    RenderItem3D::RenderItem3D() {
+    RenderItem3DBase::RenderItem3DBase() {
         const AABB3D empty;
         std::memcpy(localBounds, empty.min.entry, sizeof(float) * 4);
         std::memcpy(localBounds + 4, empty.max.entry, sizeof(float) * 4);
     }
 
-    RenderItem3D::~RenderItem3D() {
+    RenderItem3DBase::~RenderItem3DBase() {
         // 뒤에서부터 빼면 기록을 옮길 일이 없습니다.
         while (registrationCount > 0) {
             const Registration& r = registrations[registrationCount - 1];
@@ -57,7 +58,7 @@ namespace yr {
         if (registrations != inlineRegistrations) { delete[] registrations; }
     }
 
-    bool RenderItem3D::setLocalAABB(const AABB3D& b) {
+    bool RenderItem3DBase::setLocalAABB(const AABB3D& b) {
         if (registrationCount > 0) {
             if (boundsKind != SceneBounds::AABB) { YR_DEBUG_ALERT("RenderItem3D::setLocalAABB: 등록된 동안 경계 종류를 바꿀 수 없음"); return false; }
             if (b.isEmpty()) { YR_DEBUG_ALERT("RenderItem3D::setLocalAABB: 등록된 동안 빈 AABB"); return false; }
@@ -68,7 +69,7 @@ namespace yr {
         return true;
     }
 
-    bool RenderItem3D::setLocalSphere(const Sphere& s) {
+    bool RenderItem3DBase::setLocalSphere(const Sphere& s) {
         if (registrationCount > 0 && boundsKind != SceneBounds::SPHERE) {
             YR_DEBUG_ALERT("RenderItem3D::setLocalSphere: 등록된 동안 경계 종류를 바꿀 수 없음");
             return false;
@@ -80,24 +81,24 @@ namespace yr {
         return true;
     }
 
-    AABB3D RenderItem3D::getLocalAABB() const {
+    AABB3D RenderItem3DBase::getLocalAABB() const {
         if (boundsKind != SceneBounds::AABB) { YR_DEBUG_ALERT("RenderItem3D::getLocalAABB: 지역 경계가 구"); return AABB3D(); }
         return AABB3D(vec4(localBounds[0], localBounds[1], localBounds[2], localBounds[3]),
                       vec4(localBounds[4], localBounds[5], localBounds[6], localBounds[7]));
     }
 
-    Sphere RenderItem3D::getLocalSphere() const {
+    Sphere RenderItem3DBase::getLocalSphere() const {
         if (boundsKind != SceneBounds::SPHERE) { YR_DEBUG_ALERT("RenderItem3D::getLocalSphere: 지역 경계가 AABB"); return Sphere(); }
         return Sphere(vec4(localBounds[0], localBounds[1], localBounds[2], localBounds[3]), localBounds[4]);
     }
 
-    bool RenderItem3D::setMotion(SceneMotion m) {
+    bool RenderItem3DBase::setMotion(SceneMotion m) {
         if (registrationCount > 0) { YR_DEBUG_ALERT("RenderItem3D::setMotion: 등록된 동안 움직임 구분을 바꿀 수 없음"); return false; }
         motion = m;
         return true;
     }
 
-    void RenderItem3D::pushRegistration(const Registration& r) {
+    void RenderItem3DBase::pushRegistration(const Registration& r) {
         if (registrationCount == registrationCapacity) {
             const uint32_t cap = uint32_t(registrationCapacity) * 2;
             Registration* grown = new Registration[cap];
@@ -109,7 +110,7 @@ namespace yr {
         registrations[registrationCount++] = r;
     }
 
-    void RenderItem3D::dropRegistration(uint32_t i) {
+    void RenderItem3DBase::dropRegistration(uint32_t i) {
         const uint32_t last = uint32_t(registrationCount) - 1;
         if (i != last) {
             registrations[i] = registrations[last];
@@ -119,11 +120,11 @@ namespace yr {
         --registrationCount;
     }
 
-    // ================================================================ Scene3D
+    // ================================================================ Scene3DBase
 
-    Scene3D::Scene3D(SceneBounds bounds) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_SCENE), boundsType(bounds) {}
+    Scene3DBase::Scene3DBase(SceneBounds bounds) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_SCENE), boundsType(bounds) {}
 
-    Scene3D::~Scene3D() {
+    Scene3DBase::~Scene3DBase() {
         // 항목 쪽 기록만 지웁니다. 같은 항목의 다른 기록이 옮겨지며 이 씬의 역참조를 고칠 수 있으므로 배열은 끝까지 둡니다.
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
             Block& b = blocks[k];
@@ -132,7 +133,7 @@ namespace yr {
         for (size_t i = 0; i < pending.items.size(); ++i) { pending.items[i]->dropRegistration(pending.registrationSlot[i]); }
     }
 
-    bool Scene3D::add(RenderItem3D* item) {
+    bool Scene3DBase::addItem(RenderItem3DBase* item) {
         if (!item) { YR_DEBUG_ALERT("Scene3D::add: nullptr"); return false; }
         for (uint32_t s = 0; s < item->registrationCount; ++s) {
             if (item->registrations[s].scene == this) { YR_DEBUG_ALERT("Scene3D::add: 이미 이 씬에 등록된 항목"); return false; }
@@ -148,10 +149,10 @@ namespace yr {
         return true;
     }
 
-    void Scene3D::remove(RenderItem3D* item) {
+    void Scene3DBase::removeItem(RenderItem3DBase* item) {
         if (item) {
             for (uint32_t s = 0; s < item->registrationCount; ++s) {
-                const RenderItem3D::Registration r = item->registrations[s];
+                const RenderItem3DBase::Registration r = item->registrations[s];
                 if (r.scene != this) { continue; }
                 removeAt(item->motion, r.pending, r.index);
                 item->dropRegistration(s);
@@ -161,7 +162,7 @@ namespace yr {
         YR_DEBUG_ALERT("Scene3D::remove: 이 씬에 등록되지 않은 항목");
     }
 
-    void Scene3D::removeAt(SceneMotion motion, bool isPending, uint32_t i) {
+    void Scene3DBase::removeAt(SceneMotion motion, bool isPending, uint32_t i) {
         if (isPending) {
             const uint32_t last = static_cast<uint32_t>(pending.items.size() - 1);
             if (i != last) {
@@ -196,24 +197,24 @@ namespace yr {
         }
     }
 
-    void Scene3D::setRegistrationSlot(SceneMotion motion, bool isPending, uint32_t i, uint32_t slot) {
+    void Scene3DBase::setRegistrationSlot(SceneMotion motion, bool isPending, uint32_t i, uint32_t slot) {
         if (isPending) { pending.registrationSlot[i] = slot; }
         else { blocks[static_cast<uint32_t>(motion)].registrationSlot[i] = slot; }
     }
 
-    void Scene3D::markSlot(Block& b, uint32_t i) {
+    void Scene3DBase::markSlot(Block& b, uint32_t i) {
         if (b.slotDirty.size() <= i) { b.slotDirty.resize(size_t(i) + 1, 0); }
         if (b.slotDirty[i]) { return; }
         b.slotDirty[i] = 1;
         b.dirtySlots.push_back(i);
     }
 
-    void Scene3D::reserve(SceneMotion motion, uint32_t count) {
+    void Scene3DBase::reserve(SceneMotion motion, uint32_t count) {
         Block& b = blocks[static_cast<uint32_t>(motion)];
         if (count > b.reserved) { b.reserved = count; }
     }
 
-    void Scene3D::writeInstance(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m) {
+    void Scene3DBase::writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m) {
         SceneInstanceData& d = b.instances[i];
         d.model = m;
         if (!m.normalMatrix(&d.normal)) { std::memset(&d.normal, 0, sizeof(d.normal)); }
@@ -231,7 +232,7 @@ namespace yr {
         }
     }
 
-    Scene3D::BoundsView Scene3D::bounds(SceneMotion motion) const {
+    Scene3DBase::BoundsView Scene3DBase::bounds(SceneMotion motion) const {
         const Block& b = blocks[static_cast<uint32_t>(motion)];
         BoundsView v{};
         v.cx = b.cx.data(); v.cy = b.cy.data(); v.cz = b.cz.data();
@@ -242,71 +243,7 @@ namespace yr {
         return v;
     }
 
-    void Scene3D::update(std::chrono::nanoseconds) {
-        // 1. 대기 목록: 첫 당김 후 구분의 구획 끝에 붙입니다.
-        for (size_t p = 0; p < pending.items.size(); ++p) {
-            RenderItem3D* item = pending.items[p];
-            const uint32_t slot = pending.registrationSlot[p];
-            RenderItem3D::Registration& reg = item->registrations[slot];
-            Block& b = blocks[static_cast<uint32_t>(item->motion)];
-            const uint32_t i = static_cast<uint32_t>(b.items.size());
-            const cmat4 m = item->tap.getGlobalTransform();
-            b.items.push_back(item);
-            b.registrationSlot.push_back(slot);
-            if (boundsType == SceneBounds::AABB) {
-                b.cx.push(0); b.cy.push(0); b.cz.push(0);
-                b.ex.push(0); b.ey.push(0); b.ez.push(0);
-            }
-            else {
-                b.cx.push(0); b.cy.push(0); b.cz.push(0);
-                b.r.push(0);
-            }
-            b.instances.emplace_back();
-            writeInstance(b, i, *item, m);
-            if (item->motion == SceneMotion::STATIC) { b.stale = true; }
-            else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }
-            reg.index = i;
-            reg.pending = false;
-        }
-        pending.items.clear();
-        pending.registrationSlot.clear();
-
-        // 2. DYNAMIC: 전부 다시 씀.
-        {
-            Block& b = blocks[static_cast<uint32_t>(SceneMotion::DYNAMIC)];
-            for (uint32_t i = 0; i < b.items.size(); ++i) {
-                const cmat4 m = b.items[i]->tap.getGlobalTransform();
-                writeInstance(b, i, *b.items[i], m);
-            }
-        }
-
-        // 3. SEMI: 마지막으로 쓴 행렬·사용자 값과 메모리가 다를 때만 다시 씀.
-        {
-            Block& b = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
-            for (uint32_t i = 0; i < b.items.size(); ++i) {
-                const cmat4 m = b.items[i]->tap.getGlobalTransform();
-                const SceneInstanceData& d = b.instances[i];
-                if (std::memcmp(&m, &d.model, sizeof(cmat4)) == 0 && std::memcmp(&b.items[i]->userData, &d.user, sizeof(vec4)) == 0) { continue; }
-                writeInstance(b, i, *b.items[i], m);
-                markSlot(b, i);
-            }
-        }
-
-#ifndef NDEBUG
-        // 4. STATIC 계약 검사(디버그만): 첫 당김 뒤 조상이 바뀌었으면 dirty 가 다시 켜져 있습니다. 지우지 않고 읽기만 합니다.
-        {
-            const Block& b = blocks[static_cast<uint32_t>(SceneMotion::STATIC)];
-            for (uint32_t i = 0; i < b.items.size(); ++i) {
-                if (b.items[i]->tap.isDirty()) { YR_DEBUG_ALERT("Scene3D: STATIC 으로 등록한 항목이 움직임(계약 위반)", i); }
-            }
-        }
-#endif
-
-        // 5. 세트 3.
-        upload();
-    }
-
-    void Scene3D::upload() {
+    void Scene3DBase::upload() {
         // 세트 3 레이아웃: 동적 UBO 하나. 세트 호환은 타입별 개수로 판정하므로(레지스터는 파이프라인 쪽) 셰이더 없이 기술자로 만듭니다.
         ShaderSetLayout layout{};
         std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
@@ -394,4 +331,92 @@ namespace yr {
             }
         }
     }
+
+    // ================================================================ Scene3D<Source>
+
+    template<class Source>
+    void Scene3D<Source>::update(std::chrono::nanoseconds) {
+        // 1. 대기 목록: 첫 당김 후 구분의 구획 끝에 붙입니다.
+        for (size_t p = 0; p < pending.items.size(); ++p) {
+            RenderItem3DBase* item = pending.items[p];
+            const uint32_t slot = pending.registrationSlot[p];
+            RenderItem3DBase::Registration& reg = item->registrations[slot];
+            Block& b = blocks[static_cast<uint32_t>(item->motion)];
+            const uint32_t i = static_cast<uint32_t>(b.items.size());
+            const cmat4 m = static_cast<RenderItem3D<Source>*>(item)->source.getGlobalTransform();
+            b.items.push_back(item);
+            b.registrationSlot.push_back(slot);
+            if (boundsType == SceneBounds::AABB) {
+                b.cx.push(0); b.cy.push(0); b.cz.push(0);
+                b.ex.push(0); b.ey.push(0); b.ez.push(0);
+            }
+            else {
+                b.cx.push(0); b.cy.push(0); b.cz.push(0);
+                b.r.push(0);
+            }
+            b.instances.emplace_back();
+            writeInstance(b, i, *item, m);
+            if (item->motion == SceneMotion::STATIC) { b.stale = true; }
+            else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }
+            reg.index = i;
+            reg.pending = false;
+        }
+        pending.items.clear();
+        pending.registrationSlot.clear();
+
+        // 2. DYNAMIC: 전부 다시 씀.
+        {
+            Block& b = blocks[static_cast<uint32_t>(SceneMotion::DYNAMIC)];
+            for (uint32_t i = 0; i < b.items.size(); ++i) {
+                const cmat4 m = static_cast<RenderItem3D<Source>*>(b.items[i])->source.getGlobalTransform();
+                writeInstance(b, i, *b.items[i], m);
+            }
+        }
+
+        // 3. SEMI: 마지막으로 쓴 행렬·사용자 값과 메모리가 다를 때만 다시 씀.
+        {
+            Block& b = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
+            for (uint32_t i = 0; i < b.items.size(); ++i) {
+                const cmat4 m = static_cast<RenderItem3D<Source>*>(b.items[i])->source.getGlobalTransform();
+                const SceneInstanceData& d = b.instances[i];
+                if (std::memcmp(&m, &d.model, sizeof(cmat4)) == 0 && std::memcmp(&b.items[i]->userData, &d.user, sizeof(vec4)) == 0) { continue; }
+                writeInstance(b, i, *b.items[i], m);
+                markSlot(b, i);
+            }
+        }
+
+#ifndef NDEBUG
+        // 4. STATIC 계약 검사(디버그만). 말단: 첫 당김 뒤 조상이 바뀌었으면 dirty 가 다시 켜져 있습니다(지우지 않고 읽기만).
+        //    TransformRef: dirty 가 없으므로 당겨서 첫 당김 때 쓴 행렬과 비교합니다.
+        {
+            const Block& b = blocks[static_cast<uint32_t>(SceneMotion::STATIC)];
+            for (uint32_t i = 0; i < b.items.size(); ++i) {
+                const RenderItem3D<Source>* item = static_cast<const RenderItem3D<Source>*>(b.items[i]);
+                bool moved;
+                if constexpr (std::is_same_v<Source, TransformTap<3>>) { moved = item->source.isDirty(); }
+                else {
+                    const cmat4 m = item->source.getGlobalTransform();
+                    moved = std::memcmp(&m, &b.instances[i].model, sizeof(cmat4)) != 0;
+                }
+                if (moved) { YR_DEBUG_ALERT("Scene3D: STATIC 으로 등록한 항목이 움직임(계약 위반)", i); }
+            }
+        }
+#endif
+
+        // 5. 세트 3.
+        upload();
+    }
+
+    template class Scene3D<TransformTap<3>>;
+    template class Scene3D<TransformRef<3, Affine::TRANSLATE>>;
+    template class Scene3D<TransformRef<3, Affine::ROTATE>>;
+    template class Scene3D<TransformRef<3, Affine::SCALE>>;
+    template class Scene3D<TransformRef<3, Affine::UNIFORM_SCALE>>;
+    template class Scene3D<TransformRef<3, Affine::TRANSLATE_ROTATE>>;
+    template class Scene3D<TransformRef<3, Affine::TRANSLATE_SCALE>>;
+    template class Scene3D<TransformRef<3, Affine::TRANSLATE_UNIFORM_SCALE>>;
+    template class Scene3D<TransformRef<3, Affine::ROTATE_SCALE>>;
+    template class Scene3D<TransformRef<3, Affine::ROTATE_UNIFORM_SCALE>>;
+    template class Scene3D<TransformRef<3, Affine::AFFINE>>;
+    template class Scene3D<TransformRef<3, Affine::UNIFORM_SCALE_AFFINE>>;
 }

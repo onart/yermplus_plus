@@ -5,14 +5,20 @@
 //
 //   소속    push. 렌더 항목(RenderItem3D)을 윗단이 씬에 등록(add)하고, 항목이 소멸하면 등록된 모든 씬에서 빠집니다.
 //           씬이 먼저 소멸하면 남은 항목의 등록을 지웁니다. 한 항목을 씬 여럿에 등록할 수 있습니다(씬마다 한 번).
-//   값      pull. 씬은 항목의 말단(TransformTap)에서 부모의 전역 행렬을 당겨 월드 경계를 만듭니다.
+//   값      pull. 씬은 항목의 출처(source)에서 Transform 의 전역 행렬을 당겨 월드 경계를 만듭니다.
+//   출처    항목·씬의 템플릿 인자(Source)로 고릅니다. 한 씬의 항목은 출처 타입이 모두 같습니다.
+//             TransformTap<3>       말단(16B). 어떤 커버리지의 Transform 에도 붙고, 부모가 소멸하면 항등이 됩니다. 기본.
+//             TransformRef<3, C>    커버리지를 C 하나로 약속한 쪽(8B). 계층에 끼지 않고(부모의 자식 칸·dirty 전파 없음)
+//                                   당길 때 커버리지 분기도 없습니다. 가리키는 Transform 은 가리키는 동안 살아 있어야 합니다.
+//           보기(컬링·공급)는 출처와 무관한 기반 Scene3DBase·RenderItem3DBase 만 봅니다.
 //   움직임 구분 항목의 성질입니다(SceneMotion, 씬마다 다르지 않음). 윗단이 정하고 엔진은 추측하지 않습니다. 기본 DYNAMIC.
 //             STATIC   첫 씬 갱신에서 한 번 당기고 다시 보지 않습니다. 등록 뒤 움직이면 계약 위반(디버그에서 알림).
 //             DYNAMIC  매 씬 갱신마다 당겨 비교 없이 다시 씁니다.
 //             SEMI     매 씬 갱신마다 당겨 그 씬이 직전에 쓴 행렬과 비교하고, 다를 때만 다시 씁니다.
 //           등록된 동안에는 구분을 바꿀 수 없습니다(모든 씬에서 빼고 바꾼 뒤 다시 등록).
 //           STATIC·SEMI 는 행렬만 보므로, 등록 뒤 지역 경계 값을 바꾸면 행렬이 바뀔 때까지 반영되지 않습니다(바로 반영하려면 빼고 다시 등록).
-//           씬은 말단의 dirty 로 변경을 판정하지 않습니다(씬 여럿에 등록해도 서로 방해하지 않음). dirty 는 STATIC 검사에 읽기만 합니다.
+//           씬은 말단의 dirty 로 변경을 판정하지 않습니다(씬 여럿에 등록해도 서로 방해하지 않음). STATIC 검사(디버그)는
+//           말단이면 dirty 를 읽기만 하고, TransformRef 면 매 갱신 당겨 첫 당김 때의 행렬과 비교합니다.
 //   경계    씬마다 종류 하나를 고릅니다(SceneBounds). 항목도 지역 경계를 종류 하나로 들고, 종류가 같은 씬에만 등록됩니다.
 //           등록된 동안에는 경계 종류를 바꿀 수 없습니다(같은 종류 안에서 값 바꾸기는 됨).
 //   시간    씬 갱신은 PRIORITY_SCENE(수거 뒤·렌더 앞)의 Updatee 입니다. 이번 프레임에 죽은 항목은 수거 때 이미 빠져 있습니다.
@@ -35,11 +41,13 @@
 #include "../math/yr_volume.h"
 
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace yr {
 
-    class Scene3D;
+    class Scene3DBase;
+    template<class Source> class Scene3D;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -71,7 +79,36 @@ namespace yr {
     /// 빌트인 규약에서 물체 데이터가 들어가는 세트 번호.
     constexpr uint32_t SCENE_INSTANCE_SET = 3;
 
+    /// 커버리지를 C 하나로 약속한 쪽의 출처. Transform<D, C> 를 가리키기만 합니다(포인터 하나). 말단(TransformTap)과 달리
+    /// 계층에 끼지 않아 부모의 자식 칸을 쓰지 않고 dirty 전파도 닿지 않으며, 당길 때 커버리지 분기가 없습니다.
+    /// 가리키는 Transform 은 가리키는 동안 살아 있어야 합니다(소멸 전에 detach). 감지하지 않습니다. tick 스레드 전용.
+    template<int D, Affine C>
+    class TransformRef {
+        static_assert(D == 2 || D == 3, "차원은 2 또는 3 입니다");
+    public:
+        using Mat = typename detail::TransformSpace<D>::Mat;
+
+        /// 가리키는 것 없음(항등).
+        TransformRef() = default;
+        TransformRef(const TransformRef&) = delete;
+        TransformRef& operator=(const TransformRef&) = delete;
+
+        void attachTo(Transform<D, C>* p) noexcept { parent = p; }
+        void detach() noexcept { parent = nullptr; }
+        bool hasParent() const noexcept { return parent != nullptr; }
+        /// 가리키는 Transform 의 전역 행렬(3D cmat4, 2D cmat3). 없으면 단위행렬.
+        Mat getGlobalTransform() const { return parent ? parent->getGlobalTransform() : Mat(); }
+
+    private:
+        Transform<D, C>* parent = nullptr;
+    };
+
     namespace detail {
+        /// 씬 출처로 쓸 수 있는 타입(D 차원의 TransformTap·TransformRef).
+        template<class S, int D> struct IsSceneSource : std::false_type {};
+        template<int D> struct IsSceneSource<TransformTap<D>, D> : std::true_type {};
+        template<int D, Affine C> struct IsSceneSource<TransformRef<D, C>, D> : std::true_type {};
+
         /// 16바이트 정렬 float 배열. 용량은 늘 4 의 배수이고 크기 밖의 칸은 0 이라, 묶음 컬링 커널(cullAABBs 등)에 그대로 넘깁니다.
         class AlignedFloatArray {
         public:
@@ -95,23 +132,19 @@ namespace yr {
         };
     }
 
-    /// 씬에 등록하는 그릴 것 하나(합친 묶음도 하나). 복사·이동하지 않습니다(말단이 Transform 계층의 노드라 주소가 고정되어야 함).
+    /// 렌더 항목의 출처와 무관한 부분(지역 경계·구분·사용자 값·등록 기록). 직접 만들지 않고 RenderItem3D<Source> 로 만듭니다.
+    /// 복사·이동하지 않습니다(씬이 주소를 들고, 말단은 Transform 계층의 노드라 주소가 고정되어야 함).
     /// 엔티티 컴포넌트로 쓰려면 윗단 컴포넌트가 멤버로 들고, 그 Manager 는 MarkOnly 정책이어야 합니다.
     /// 소멸하면 등록된 모든 씬에서 빠집니다.
-    class RenderItem3D {
-        friend class Scene3D;
+    class RenderItem3DBase {
+        friend class Scene3DBase;
+        template<class> friend class Scene3D;
     public:
         /// 등록 기록을 힙 없이 담는 칸 수. 넘으면 힙 배열로 옮깁니다.
         static constexpr uint32_t INLINE_REGISTRATIONS = 1;
 
-        /// 지역 경계는 빈 AABB, 구분은 DYNAMIC.
-        RenderItem3D();
-        ~RenderItem3D();
-        RenderItem3D(const RenderItem3D&) = delete;
-        RenderItem3D& operator=(const RenderItem3D&) = delete;
-
-        /// 행렬을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(부모가 없으면 항등).
-        TransformTap<3> tap;
+        RenderItem3DBase(const RenderItem3DBase&) = delete;
+        RenderItem3DBase& operator=(const RenderItem3DBase&) = delete;
 
         /// 지역 경계를 AABB 로 정합니다. 등록된 동안 종류가 바뀌거나(지금 구) 빈 AABB 면 알린 뒤 false(그대로 둠).
         bool setLocalAABB(const AABB3D& b);
@@ -131,9 +164,14 @@ namespace yr {
         void setUserData(const vec4& v) noexcept { userData = v; }
         const vec4& getUserData() const noexcept { return userData; }
 
+    protected:
+        /// 지역 경계는 빈 AABB, 구분은 DYNAMIC.
+        RenderItem3DBase();
+        ~RenderItem3DBase();
+
     private:
         struct Registration {
-            Scene3D* scene;
+            Scene3DBase* scene;
             uint32_t index;        // 씬의 구획(대기 중이면 대기 목록) 안 번호
             bool pending;          // 아직 첫 당김 전(대기 목록에 있음)
         };
@@ -151,23 +189,26 @@ namespace yr {
         SceneMotion motion = SceneMotion::DYNAMIC;
     };
 
-    /// 3D 렌더 씬. 머리말 참고. 복사·이동하지 않습니다.
-    class Scene3D final : Updatee {
-        friend class RenderItem3D;
+    /// 씬에 등록하는 그릴 것 하나(합친 묶음도 하나). Source 는 머리말의 "출처". 나머지는 RenderItem3DBase.
+    template<class Source = TransformTap<3>>
+    class RenderItem3D final : public RenderItem3DBase {
+        static_assert(detail::IsSceneSource<Source, 3>::value, "출처는 TransformTap<3> 또는 TransformRef<3, C> 입니다");
     public:
-        explicit Scene3D(SceneBounds bounds = SceneBounds::AABB);
-        /// 남은 항목의 등록을 지웁니다(항목은 그대로 삶).
-        ~Scene3D() override;
-        Scene3D(const Scene3D&) = delete;
-        Scene3D& operator=(const Scene3D&) = delete;
+        RenderItem3D() = default;
+
+        /// 행렬을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(없으면 항등).
+        Source source;
+    };
+
+    /// 3D 렌더 씬의 출처와 무관한 부분(구획·경계 목록·세트 3). 직접 만들지 않고 Scene3D<Source> 로 만듭니다. 머리말 참고.
+    /// 복사·이동하지 않습니다.
+    class Scene3DBase : Updatee {
+        friend class RenderItem3DBase;
+    public:
+        Scene3DBase(const Scene3DBase&) = delete;
+        Scene3DBase& operator=(const Scene3DBase&) = delete;
 
         SceneBounds boundsKind() const noexcept { return boundsType; }
-
-        /// 등록합니다. 항목의 움직임 구분에 맞는 구획으로, 다음 씬 갱신에서 첫 당김을 하고 경계 목록에 들어갑니다.
-        /// nullptr·이미 이 씬에 있음·지역 경계 종류가 씬과 다름·지역 AABB 가 빔은 알린 뒤 false(등록 안 함).
-        bool add(RenderItem3D* item);
-        /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
-        void remove(RenderItem3D* item);
 
         /// 한 구획의 월드 경계(SoA, 읽기 전용). 마지막 씬 갱신 때의 값이고, 그 뒤 등록한 것은 아직 없습니다.
         /// AABB 씬은 중심 cx·cy·cz 와 반 크기 ex·ey·ez, 구 씬은 중심과 반지름 r 이 있고 나머지는 nullptr 입니다.
@@ -181,7 +222,7 @@ namespace yr {
             const float* ey;
             const float* ez;
             const float* r;
-            RenderItem3D* const* items;
+            RenderItem3DBase* const* items;
             uint32_t count;
         };
         BoundsView bounds(SceneMotion motion) const;
@@ -193,10 +234,18 @@ namespace yr {
         /// STATIC 은 등록 수에 꼭 맞춰 다시 만들므로 무시합니다.
         void reserve(SceneMotion motion, uint32_t count);
 
-    private:
+    protected:
+        explicit Scene3DBase(SceneBounds bounds);
+        /// 남은 항목의 등록을 지웁니다(항목은 그대로 삶).
+        ~Scene3DBase() override;
+
+        /// Scene3D::add·remove 의 몸통(출처 타입은 Scene3D 가 이미 맞춤).
+        bool addItem(RenderItem3DBase* item);
+        void removeItem(RenderItem3DBase* item);
+
         /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
-            std::vector<RenderItem3D*> items;
+            std::vector<RenderItem3DBase*> items;
             std::vector<uint32_t> registrationSlot;   // items[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, ex, ey, ez, r;
             std::vector<SceneInstanceData> instances;  // 마지막으로 쓴 칸(GPU 로 올린 것의 CPU 사본). SEMI 는 이것과 비교
@@ -211,17 +260,16 @@ namespace yr {
         };
         /// 아직 첫 당김 전인 등록.
         struct Pending {
-            std::vector<RenderItem3D*> items;
+            std::vector<RenderItem3DBase*> items;
             std::vector<uint32_t> registrationSlot;
         };
 
-        void update(std::chrono::nanoseconds dt) override;
         /// 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 항목의 기록 번호를 고칩니다.
         void removeAt(SceneMotion motion, bool pending, uint32_t i);
         /// 항목 기록이 옮겨졌을 때(dropRegistration) 이 씬 쪽 역참조를 고칩니다.
         void setRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
         /// 행렬 m 으로 i 번 경계와 칸 사본을 씁니다.
-        void writeInstance(Block& b, uint32_t i, const RenderItem3D& item, const cmat4& m);
+        void writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m);
         /// SEMI 의 칸 i 를 올릴 목록에 넣습니다.
         static void markSlot(Block& b, uint32_t i);
         /// 구획마다 버퍼·세트를 만들거나 늘리고 바뀐 칸을 올립니다(씬 갱신 끝).
@@ -230,6 +278,24 @@ namespace yr {
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;
         SceneBounds boundsType;
+    };
+
+    /// 3D 렌더 씬. 출처가 Source 인 항목만 받습니다. 나머지는 Scene3DBase.
+    /// 출처 12가지(TransformTap<3>, TransformRef<3, C> 11가지)를 명시적으로 인스턴스화합니다.
+    template<class Source = TransformTap<3>>
+    class Scene3D final : public Scene3DBase {
+        static_assert(detail::IsSceneSource<Source, 3>::value, "출처는 TransformTap<3> 또는 TransformRef<3, C> 입니다");
+    public:
+        explicit Scene3D(SceneBounds bounds = SceneBounds::AABB) : Scene3DBase(bounds) {}
+
+        /// 등록합니다. 항목의 움직임 구분에 맞는 구획으로, 다음 씬 갱신에서 첫 당김을 하고 경계 목록에 들어갑니다.
+        /// nullptr·이미 이 씬에 있음·지역 경계 종류가 씬과 다름·지역 AABB 가 빔은 알린 뒤 false(등록 안 함).
+        bool add(RenderItem3D<Source>* item) { return addItem(item); }
+        /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
+        void remove(RenderItem3D<Source>* item) { removeItem(item); }
+
+    private:
+        void update(std::chrono::nanoseconds dt) override;
     };
 }
 
