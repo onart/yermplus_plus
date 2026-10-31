@@ -52,8 +52,11 @@
 //   공급    보기는 PassRecorder 입니다. 노드에 setRecorder 로 붙이면 record 에서 씬 순서대로(쌓기), 씬마다 그 씬의 보이는 항목을
 //           (세 구분을 합쳐) 노드의 정렬 순서(ViewSortOrder)로 정렬해 DrawItem 으로 넘깁니다. 정렬은 씬 안에서 끝납니다.
 //           정렬 키는 (항목 우선순위 오름차순, 기준값 + 항목 보정의 앞→뒤 또는 뒤→앞, 구분·번호)이고 NONE 은 정렬하지 않습니다
-//           (구분 STATIC·DYNAMIC·SEMI 순, 그 안에서 번호 순). 정렬 배열은 스레드마다 하나(thread_local)라 병렬 노드가 같은
-//           보기를 동시에 불러도 됩니다. 꺼졌거나 세트 1 이 없으면 아무것도 그리지 않습니다.
+//           (구분 STATIC·DYNAMIC·SEMI 순, 그 안에서 번호 순). 정렬은 보기 갱신에서 (씬, 등록된 노드들이 쓰는 순서)마다 한 번 하고
+//           (그때의 우선순위·보정으로), record 는 그 결과를 훑기만 하므로 병렬 노드가 같은 보기를 동시에 불러도 됩니다. 보기 갱신 뒤
+//           더한 노드의 순서가 그 프레임에 정렬되어 있지 않으면 그 프레임은 NONE 으로 그립니다. 정렬은 지난 프레임의 순서에서
+//           삽입 정렬로 고치고, 많이 바뀌었으면 기수 정렬로 새로 합니다(detail::ViewSortCache). 꺼졌거나 세트 1 이 없으면 아무것도
+//           그리지 않습니다.
 //           그리는 것은 항목의 그리기 칸(SceneDraw, S3 의 패스 표 전까지의 임시 칸)이고 모든 패스에 같습니다. 세트 1 은 보기의 칸,
 //           세트 2 는 항목의 머티리얼 세트(동적 버퍼 없음), 세트 3 은 씬의 구분별 세트이고 칸 번호는 (세트 1 칸, 항목 번호)입니다.
 //           세트 0 은 묶지 않습니다(직전 바인딩 유지). 파이프라인이 없거나 그 구분의 세트 3 이 없는 항목은 건너뜁니다.
@@ -211,6 +214,46 @@ namespace yr {
             float* p = nullptr;
             uint32_t size = 0;
             uint32_t capacity = 0;
+        };
+
+        /// 보기의 정렬 결과 하나((씬, 정렬 순서)마다, View3D·View2D 공용). 순서는 (우선순위 오름차순, 키의 앞→뒤 또는 뒤→앞,
+        /// 구분·번호 오름차순)이라 전순서이고, 어느 길로 정렬해도 결과가 같습니다.
+        ///   1. 지난 결과 중 이번에도 보이는 것(같은 구분·번호 자리에 같은 항목)을 지난 순서대로 모아 새 키로 삽입 정렬합니다.
+        ///      옮김이 4n + 64 번을 넘으면 그만두고 이번 항목 전부를 기수 정렬합니다.
+        ///   2. 새로 보이거나 자리가 바뀐 것은 따로(32 개 이하는 삽입, 넘으면 기수) 정렬해 1 과 병합합니다.
+        /// 기수 정렬은 (우선순위, 키) 64비트 LSD 8비트 × 6 이고 안정이라, 모은 순서(구분·번호)로 넣으면 동률이 그 순서로 남습니다.
+        /// 항목 포인터는 같은지 비교만 하고 따라가지 않으므로 그 사이 소멸한 항목이 있어도 됩니다. 키의 -0 은 +0 으로 봅니다.
+        /// NaN 키는 순서를 보장하지 않습니다. tick 스레드 전용.
+        class ViewSortCache {
+        public:
+            struct Entry {
+                float key;              // 기준값 + 보정
+                int16_t priority;
+                uint8_t motion;
+                uint32_t index;         // 그 구분 구획 안 번호
+                const void* item;       // 같은 항목인지 보는 데만 씀
+            };
+            /// entries: 이번 보이는 항목, 모은 순서(구분 오름차순, 그 안에서 번호 오름차순). order 는 FRONT_TO_BACK 또는 BACK_TO_FRONT.
+            void sort(const std::vector<Entry>& entries, ViewSortOrder order);
+            /// 정렬 결과(sort 를 부른 뒤 다음 sort·clear 까지).
+            const std::vector<Entry>& result() const noexcept { return sorted; }
+            /// 이번 프레임에 이 순서가 정렬되었는지.
+            bool isValid() const noexcept { return valid; }
+            /// 결과를 이번 프레임에는 무효로 둡니다(지난 순서는 다음 sort 를 위해 남김).
+            void invalidate() noexcept { valid = false; }
+            /// 결과와 지난 순서를 버립니다(이번 프레임에 이 순서를 쓰는 노드가 없음).
+            void clear();
+
+        private:
+            bool less(const Entry& a, const Entry& b) const;
+            /// v 를 (우선순위, 키) 로 안정 기수 정렬합니다.
+            void radixSort(std::vector<Entry>& v);
+
+            std::vector<Entry> sorted, old, fresh, tmp;
+            std::vector<uint64_t> keys, tmpKeys;
+            std::vector<uint32_t> mark[SCENE_MOTION_COUNT];   // (구분, 번호) → entries 안 자리 + 1, 쓰고 나면 0
+            ViewSortOrder direction = ViewSortOrder::FRONT_TO_BACK;
+            bool valid = false;
         };
     }
 
@@ -462,6 +505,7 @@ namespace yr {
             std::vector<uint32_t> indices[SCENE_MOTION_COUNT];
             std::vector<float> keys[SCENE_MOTION_COUNT];
             uint32_t count[SCENE_MOTION_COUNT];
+            detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
         };
         struct Target {
             PassGraph* pass;
@@ -482,6 +526,7 @@ namespace yr {
         std::vector<Target> targets;
         std::vector<Combo> combos;
         std::vector<SceneViewData> slots;   // 칸 사본(combos 와 같은 자리)
+        std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         UniformBuffer buffer;
         ShaderResourceSet set;
         Frustum frustum;
@@ -779,6 +824,7 @@ namespace yr {
             std::vector<uint32_t> indices[SCENE_MOTION_COUNT];
             std::vector<float> keys[SCENE_MOTION_COUNT];
             uint32_t count[SCENE_MOTION_COUNT];
+            detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
         };
         struct Target {
             PassGraph* pass;
@@ -799,6 +845,7 @@ namespace yr {
         std::vector<Target> targets;
         std::vector<Combo> combos;
         std::vector<SceneViewData2D> slots;   // 칸 사본(combos 와 같은 자리)
+        std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         UniformBuffer buffer;
         ShaderResourceSet set;
         Rect rect;

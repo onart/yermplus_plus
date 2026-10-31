@@ -41,6 +41,118 @@ namespace yr {
             if (size) { std::memset(p, 0, sizeof(float) * size); }
             size = 0;
         }
+
+        // ================================================================ ViewSortCache
+
+        bool ViewSortCache::less(const Entry& a, const Entry& b) const {
+            if (a.priority != b.priority) { return a.priority < b.priority; }
+            if (a.key != b.key) { return direction == ViewSortOrder::BACK_TO_FRONT ? a.key > b.key : a.key < b.key; }
+            if (a.motion != b.motion) { return a.motion < b.motion; }
+            return a.index < b.index;
+        }
+
+        void ViewSortCache::clear() {
+            sorted.clear();
+            valid = false;
+        }
+
+        void ViewSortCache::radixSort(std::vector<Entry>& v) {
+            const size_t n = v.size();
+            if (n < 2) { return; }
+            tmp.resize(n);
+            keys.resize(n);
+            tmpKeys.resize(n);
+            const bool descending = direction == ViewSortOrder::BACK_TO_FRONT;
+            for (size_t i = 0; i < n; ++i) {
+                uint32_t u;
+                std::memcpy(&u, &v[i].key, sizeof(u));
+                u = (u & 0x80000000u) ? ~u : (u | 0x80000000u);   // float 의 대소 = 부호 없는 정수의 대소
+                if (descending) { u = ~u; }
+                keys[i] = (uint64_t(uint16_t(int32_t(v[i].priority) + 32768)) << 32) | u;
+            }
+            for (uint32_t shift = 0; shift < 48; shift += 8) {
+                size_t count[257] = {};
+                for (size_t i = 0; i < n; ++i) { ++count[((keys[i] >> shift) & 0xFF) + 1]; }
+                if (count[((keys[0] >> shift) & 0xFF) + 1] == n) { continue; }   // 이 자리가 모두 같음
+                for (uint32_t b = 0; b < 256; ++b) { count[b + 1] += count[b]; }
+                for (size_t i = 0; i < n; ++i) {
+                    const size_t d = count[(keys[i] >> shift) & 0xFF]++;
+                    tmp[d] = v[i];
+                    tmpKeys[d] = keys[i];
+                }
+                v.swap(tmp);
+                keys.swap(tmpKeys);
+            }
+        }
+
+        void ViewSortCache::sort(const std::vector<Entry>& entries, ViewSortOrder order) {
+            if (order != direction) {   // 다른 순서의 지난 결과는 이어 쓰지 않음
+                sorted.clear();
+                direction = order;
+            }
+            valid = true;
+            const uint32_t n = static_cast<uint32_t>(entries.size());
+            // 1. 이번 항목의 자리 표시.
+            for (uint32_t j = 0; j < n; ++j) {
+                std::vector<uint32_t>& m = mark[entries[j].motion];
+                if (m.size() <= entries[j].index) { m.resize(size_t(entries[j].index) + 1, 0); }
+                m[entries[j].index] = j + 1;
+            }
+            // 2. 지난 순서에서 이어지는 것(같은 자리에 같은 항목). 가져간 자리는 표시를 지웁니다.
+            old.clear();
+            for (const Entry& e : sorted) {
+                std::vector<uint32_t>& m = mark[e.motion];
+                if (e.index >= m.size() || m[e.index] == 0) { continue; }
+                const Entry& now = entries[m[e.index] - 1];
+                if (now.item != e.item) { continue; }
+                m[e.index] = 0;
+                old.push_back(now);
+                if (old.back().key == 0.0f) { old.back().key = 0.0f; }   // -0 → +0
+            }
+            // 3. 나머지(새로 보이거나 자리가 바뀜)는 모은 순서대로. 남은 표시를 모두 지웁니다.
+            fresh.clear();
+            for (uint32_t j = 0; j < n; ++j) {
+                uint32_t& m = mark[entries[j].motion][entries[j].index];
+                if (m == 0) { continue; }
+                m = 0;
+                fresh.push_back(entries[j]);
+                if (fresh.back().key == 0.0f) { fresh.back().key = 0.0f; }
+            }
+            // 4. 이어진 것은 삽입 정렬. 옮김이 한도를 넘으면 전부 기수 정렬.
+            const size_t budget = size_t(n) * 4 + 64;
+            size_t moves = 0;
+            for (size_t i = 1; i < old.size() && moves <= budget; ++i) {
+                const Entry x = old[i];
+                size_t j = i;
+                while (j > 0 && less(x, old[j - 1])) {
+                    old[j] = old[j - 1];
+                    --j;
+                    ++moves;
+                }
+                old[j] = x;
+            }
+            if (moves > budget) {
+                sorted.assign(entries.begin(), entries.end());
+                for (Entry& e : sorted) { if (e.key == 0.0f) { e.key = 0.0f; } }
+                radixSort(sorted);
+                return;
+            }
+            // 5. 나머지를 정렬해 병합.
+            if (fresh.size() <= 32) {
+                for (size_t i = 1; i < fresh.size(); ++i) {
+                    const Entry x = fresh[i];
+                    size_t j = i;
+                    while (j > 0 && less(x, fresh[j - 1])) {
+                        fresh[j] = fresh[j - 1];
+                        --j;
+                    }
+                    fresh[j] = x;
+                }
+            }
+            else { radixSort(fresh); }
+            sorted.resize(old.size() + fresh.size());
+            std::merge(old.begin(), old.end(), fresh.begin(), fresh.end(), sorted.begin(), [this](const Entry& a, const Entry& b) { return less(a, b); });
+        }
     }
 
     // ================================================================ RenderItem3DBase
@@ -481,43 +593,27 @@ namespace yr {
         if (!found) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(정렬 없음으로 그림)"); }
         const uint32_t viewIndex = viewSlot(pass);
 
-        // 씬마다 보이는 항목을 모아 정렬합니다. 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
-        struct Entry {
-            float key;
-            int16_t priority;
-            uint8_t motion;
-            uint32_t index;
-        };
-        static thread_local std::vector<Entry> entries;
+        // 씬마다 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은 모은 순서이고, 그 배열은
+        // 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
+        using Entry = detail::ViewSortCache::Entry;
+        const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
+        static thread_local std::vector<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene3DBase& sc = *l.scene;
-            entries.clear();
-            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
-                if (v.count == 0) { continue; }
-                const Scene3DBase::Block& b = sc.blocks[k];
-                for (uint32_t j = 0; j < v.count; ++j) {
-                    const RenderItem3DBase& item = *b.items[v.indices[j]];
-                    entries.push_back({ v.keys[j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), v.indices[j] });
+            const std::vector<Entry>* list;
+            if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
+                if (l.revision != sc.revision) { YR_DEBUG_ALERT("View3D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
+                list = &l.sorted[sortSlot].result();
+            }
+            else {
+                gatheredHere.clear();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                    const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
+                    for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
                 }
+                list = &gatheredHere;
             }
-            if (order == ViewSortOrder::FRONT_TO_BACK) {
-                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-                    if (a.priority != b.priority) { return a.priority < b.priority; }
-                    if (a.key != b.key) { return a.key < b.key; }
-                    if (a.motion != b.motion) { return a.motion < b.motion; }
-                    return a.index < b.index;
-                });
-            }
-            else if (order == ViewSortOrder::BACK_TO_FRONT) {
-                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-                    if (a.priority != b.priority) { return a.priority < b.priority; }
-                    if (a.key != b.key) { return a.key > b.key; }
-                    if (a.motion != b.motion) { return a.motion < b.motion; }
-                    return a.index < b.index;
-                });
-            }
-            for (const Entry& e : entries) {
+            for (const Entry& e : *list) {
                 const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
                 const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
                 if (!d.pipeline || !instanceSet) { continue; }
@@ -543,6 +639,8 @@ namespace yr {
     void View3D::update(std::chrono::nanoseconds) {
         for (Link& l : links) {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+            l.sorted[0].invalidate();
+            l.sorted[1].invalidate();
         }
         if (!enabled) { return; }
 
@@ -688,6 +786,31 @@ namespace yr {
                 }
                 l.count[k] = m;
             }
+        }
+
+        // 7. 정렬: 등록된 노드가 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
+        bool need[2] = { false, false };
+        for (const Target& t : targets) {
+            if (t.order == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
+            else if (t.order == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+        }
+        for (Link& l : links) {
+            if (need[0] || need[1]) {
+                const Scene3DBase& sc = *l.scene;
+                gathered.clear();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                    const Scene3DBase::Block& b = sc.blocks[k];
+                    for (uint32_t j = 0; j < l.count[k]; ++j) {
+                        const uint32_t i = l.indices[k][j];
+                        const RenderItem3DBase& item = *b.items[i];
+                        gathered.push_back({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
+                    }
+                }
+            }
+            if (need[0]) { l.sorted[0].sort(gathered, ViewSortOrder::FRONT_TO_BACK); }
+            else { l.sorted[0].clear(); }
+            if (need[1]) { l.sorted[1].sort(gathered, ViewSortOrder::BACK_TO_FRONT); }
+            else { l.sorted[1].clear(); }
         }
     }
 
@@ -1197,43 +1320,27 @@ namespace yr {
         if (!found) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(정렬 없음으로 그림)"); }
         const uint32_t viewIndex = viewSlot(pass);
 
-        // 씬마다 보이는 항목을 모아 정렬합니다. 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
-        struct Entry {
-            float key;
-            int16_t priority;
-            uint8_t motion;
-            uint32_t index;
-        };
-        static thread_local std::vector<Entry> entries;
+        // 씬마다 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은 모은 순서이고, 그 배열은
+        // 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
+        using Entry = detail::ViewSortCache::Entry;
+        const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
+        static thread_local std::vector<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene2DBase& sc = *l.scene;
-            entries.clear();
-            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
-                if (v.count == 0) { continue; }
-                const Scene2DBase::Block& b = sc.blocks[k];
-                for (uint32_t j = 0; j < v.count; ++j) {
-                    const RenderItem2DBase& item = *b.items[v.indices[j]];
-                    entries.push_back({ v.keys[j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), v.indices[j] });
+            const std::vector<Entry>* list;
+            if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
+                if (l.revision != sc.revision) { YR_DEBUG_ALERT("View2D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
+                list = &l.sorted[sortSlot].result();
+            }
+            else {
+                gatheredHere.clear();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                    const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
+                    for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
                 }
+                list = &gatheredHere;
             }
-            if (order == ViewSortOrder::FRONT_TO_BACK) {
-                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-                    if (a.priority != b.priority) { return a.priority < b.priority; }
-                    if (a.key != b.key) { return a.key < b.key; }
-                    if (a.motion != b.motion) { return a.motion < b.motion; }
-                    return a.index < b.index;
-                });
-            }
-            else if (order == ViewSortOrder::BACK_TO_FRONT) {
-                std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
-                    if (a.priority != b.priority) { return a.priority < b.priority; }
-                    if (a.key != b.key) { return a.key > b.key; }
-                    if (a.motion != b.motion) { return a.motion < b.motion; }
-                    return a.index < b.index;
-                });
-            }
-            for (const Entry& e : entries) {
+            for (const Entry& e : *list) {
                 const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
                 const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
                 if (!d.pipeline || !instanceSet) { continue; }
@@ -1259,6 +1366,8 @@ namespace yr {
     void View2D::update(std::chrono::nanoseconds) {
         for (Link& l : links) {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+            l.sorted[0].invalidate();
+            l.sorted[1].invalidate();
         }
         if (!enabled) { return; }
 
@@ -1395,6 +1504,31 @@ namespace yr {
                 }
                 l.count[k] = m;
             }
+        }
+
+        // 7. 정렬: 등록된 노드가 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
+        bool need[2] = { false, false };
+        for (const Target& t : targets) {
+            if (t.order == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
+            else if (t.order == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+        }
+        for (Link& l : links) {
+            if (need[0] || need[1]) {
+                const Scene2DBase& sc = *l.scene;
+                gathered.clear();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                    const Scene2DBase::Block& b = sc.blocks[k];
+                    for (uint32_t j = 0; j < l.count[k]; ++j) {
+                        const uint32_t i = l.indices[k][j];
+                        const RenderItem2DBase& item = *b.items[i];
+                        gathered.push_back({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
+                    }
+                }
+            }
+            if (need[0]) { l.sorted[0].sort(gathered, ViewSortOrder::FRONT_TO_BACK); }
+            else { l.sorted[0].clear(); }
+            if (need[1]) { l.sorted[1].sort(gathered, ViewSortOrder::BACK_TO_FRONT); }
+            else { l.sorted[1].clear(); }
         }
     }
 
