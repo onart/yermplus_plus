@@ -49,15 +49,16 @@
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
 //           (visible 이 디버그에서 알리고 빈 목록을 줌).
 //   수명    등록한 노드(addTarget)는 보기가 가리키는 동안 살아 있어야 합니다(removeTarget 뒤 소멸). 감지하지 않습니다.
-//   공급    보기는 PassRecorder 입니다. 노드에 setRecorder 로 붙이면 record 에서 씬 순서대로(쌓기), 씬마다 그 씬의 보이는 항목을
-//           (세 구분을 합쳐) 노드의 정렬 순서(ViewSortOrder)로 정렬해 DrawItem 으로 넘깁니다. 정렬은 씬 안에서 끝납니다.
+//   공급    보기는 PassRecorder 입니다. 노드에 setRecorder 로 붙이면 record 에서 씬 순서대로(쌓기), 씬마다 노드에 등록한 패스 종류
+//           (ScenePass) 순서대로 그 씬의 보이는 항목을 (세 구분을 합쳐) 종류의 정렬 순서(ViewSortOrder)로 정렬해 DrawItem 으로
+//           넘깁니다. 한 씬의 종류를 다 그린 뒤 다음 씬으로 갑니다. 정렬은 씬 안에서 끝납니다.
 //           정렬 키는 (항목 우선순위 오름차순, 기준값 + 항목 보정의 앞→뒤 또는 뒤→앞, 구분·번호)이고 NONE 은 정렬하지 않습니다
-//           (구분 STATIC·DYNAMIC·SEMI 순, 그 안에서 번호 순). 정렬은 보기 갱신에서 (씬, 등록된 노드들이 쓰는 순서)마다 한 번 하고
+//           (구분 STATIC·DYNAMIC·SEMI 순, 그 안에서 번호 순). 정렬은 보기 갱신에서 (씬, 등록된 노드의 종류들이 쓰는 순서)마다 한 번 하고
 //           (그때의 우선순위·보정으로), record 는 그 결과를 훑기만 하므로 병렬 노드가 같은 보기를 동시에 불러도 됩니다. 보기 갱신 뒤
 //           더한 노드의 순서가 그 프레임에 정렬되어 있지 않으면 그 프레임은 NONE 으로 그립니다. 정렬은 지난 프레임의 순서에서
 //           삽입 정렬로 고치고, 많이 바뀌었으면 기수 정렬로 새로 합니다(detail::ViewSortCache). 꺼졌거나 세트 1 이 없으면 아무것도
 //           그리지 않습니다.
-//           그리는 것은 항목의 그리기 칸(SceneDraw, S3 의 패스 표 전까지의 임시 칸)이고 모든 패스에 같습니다. 세트 1 은 보기의 칸,
+//           그리는 것은 항목의 그리기 칸(SceneDraw, S3 의 패스 표 전까지의 임시 칸)이고 모든 패스·종류에 같습니다. 세트 1 은 보기의 칸,
 //           세트 2 는 항목의 머티리얼 세트(동적 버퍼 없음), 세트 3 은 씬의 구분별 세트이고 칸 번호는 (세트 1 칸, 항목 번호)입니다.
 //           세트 0 은 묶지 않습니다(직전 바인딩 유지). 파이프라인이 없거나 그 구분의 세트 3 이 없는 항목은 건너뜁니다.
 
@@ -136,6 +137,31 @@ namespace yr {
         FRONT_TO_BACK,
         /// 우선순위 → 기준값 + 보정 내림차순(먼 것 먼저, 반투명).
         BACK_TO_FRONT,
+    };
+
+    /// 패스 종류의 상한(ScenePass::create).
+    constexpr uint32_t SCENE_PASS_MAX = 16;
+
+    /// 패스 종류(깊이 선행·불투명·반투명·사용자 정의 등). 빌트인과 사용자 정의가 같은 경로로 등록하고, 종류가 정렬 순서를 정합니다.
+    /// 보기의 addTarget 이 노드마다 그릴 종류들을 받습니다. 번호는 전역이고 해제하지 않습니다(프로그램 내내 씀).
+    class ScenePass {
+    public:
+        /// 빈 값(isValid 거짓). addTarget 이 받지 않습니다.
+        constexpr ScenePass() noexcept = default;
+        /// 새 종류를 등록합니다. 번호는 0 부터 등록 순서대로입니다. 상한(SCENE_PASS_MAX)을 넘으면 알린 뒤 빈 값. tick 스레드 전용.
+        static ScenePass create(ViewSortOrder order);
+
+        bool isValid() const noexcept { return id != INVALID; }
+        uint32_t index() const noexcept { return id; }
+        ViewSortOrder sortOrder() const noexcept { return order; }
+        bool operator==(const ScenePass& o) const noexcept { return id == o.id; }
+        bool operator!=(const ScenePass& o) const noexcept { return id != o.id; }
+
+    private:
+        static constexpr uint8_t INVALID = 0xff;
+        constexpr ScenePass(uint8_t id, ViewSortOrder order) noexcept : id(id), order(order) {}
+        uint8_t id = INVALID;
+        ViewSortOrder order = ViewSortOrder::NONE;
     };
 
     /// 항목의 그리기 칸(S3 의 패스별 표 전까지의 임시 칸). 모든 패스에 같은 것을 그립니다. 핸들은 항목이 쥡니다(소유 참조).
@@ -471,11 +497,12 @@ namespace yr {
         uint32_t sceneCount() const noexcept { return static_cast<uint32_t>(links.size()); }
         Scene3DBase* scene(uint32_t i) const { return links[i].scene; }
 
-        /// 이 보기가 공급할 노드와 그 노드의 정렬 순서. 세트 1 조합을 모으고 record 에서 순서를 고르는 데 씁니다(기록 콜백 연결은
-        /// 노드 쪽 setRecorder). nullptr·이미 있음은 알린 뒤 false. record 는 패스 노드를 패스 핸들로 찾고, 못 찾으면 첫 화면 노드의
-        /// 순서를, 그것도 없으면 디버그에서 알린 뒤 NONE 을 씁니다.
-        bool addTarget(PassGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
-        bool addTarget(PresentGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
+        /// 이 보기가 공급할 노드와 그 노드에서 차례로 그릴 패스 종류들(passes[0..count), 복사함). 세트 1 조합을 모으고 record 에서
+        /// 종류를 고르는 데 씁니다(기록 콜백 연결은 노드 쪽 setRecorder). count 가 0 이면 세트 1 조합에만 들고 그리지 않습니다.
+        /// nullptr 노드·이미 있음·빈 종류·겹친 종류·count > SCENE_PASS_MAX 는 알린 뒤 false. record 는 패스 노드를 패스 핸들로 찾고,
+        /// 못 찾으면 첫 화면 노드의 종류들을, 그것도 없으면 디버그에서 알린 뒤 그리지 않습니다.
+        bool addTarget(PassGraph* node, const ScenePass* passes, uint32_t count);
+        bool addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count);
         /// 없으면 알린 뒤 아무것도 하지 않습니다.
         void removeTarget(GfxGraph* node);
 
@@ -510,7 +537,8 @@ namespace yr {
         struct Target {
             PassGraph* pass;
             PresentGraph* present;
-            ViewSortOrder order;
+            ScenePass passes[SCENE_PASS_MAX];
+            uint32_t passCount;
         };
         struct Combo {
             uint32_t width, height;
@@ -795,8 +823,8 @@ namespace yr {
         Scene2DBase* scene(uint32_t i) const { return links[i].scene; }
 
         /// View3D 의 같은 이름과 같습니다.
-        bool addTarget(PassGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
-        bool addTarget(PresentGraph* node, ViewSortOrder order = ViewSortOrder::NONE);
+        bool addTarget(PassGraph* node, const ScenePass* passes, uint32_t count);
+        bool addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count);
         void removeTarget(GfxGraph* node);
 
         /// View3D::visible 과 같습니다.
@@ -829,7 +857,8 @@ namespace yr {
         struct Target {
             PassGraph* pass;
             PresentGraph* present;
-            ViewSortOrder order;
+            ScenePass passes[SCENE_PASS_MAX];
+            uint32_t passCount;
         };
         struct Combo {
             uint32_t width, height;

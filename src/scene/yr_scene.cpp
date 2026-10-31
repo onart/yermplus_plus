@@ -455,6 +455,18 @@ namespace yr {
         }
     }
 
+    // ================================================================ ScenePass
+
+    ScenePass ScenePass::create(ViewSortOrder order) {
+        static uint32_t created = 0;
+        if (order != ViewSortOrder::NONE && order != ViewSortOrder::FRONT_TO_BACK && order != ViewSortOrder::BACK_TO_FRONT) {
+            YR_DEBUG_ALERT("ScenePass::create: 정렬 순서가 열거형 밖", static_cast<uint32_t>(order));
+            return {};
+        }
+        if (created >= SCENE_PASS_MAX) { YR_DEBUG_ALERT("ScenePass::create: 종류가 상한을 넘음", SCENE_PASS_MAX); return {}; }
+        return ScenePass(static_cast<uint8_t>(created++), order);
+    }
+
     // ================================================================ View3D
 
     View3D::View3D() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_VIEW), zFar(std::numeric_limits<float>::infinity()) {}
@@ -524,21 +536,39 @@ namespace yr {
         }
     }
 
-    bool View3D::addTarget(PassGraph* node, ViewSortOrder order) {
+    bool View3D::addTarget(PassGraph* node, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
+        if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        targets.push_back({ node, nullptr, order });
+        Target added{ node, nullptr, {}, count };
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
+            for (uint32_t j = 0; j < i; ++j) {
+                if (passes[j] == passes[i]) { YR_DEBUG_ALERT("View3D::addTarget: 겹친 종류", i); return false; }
+            }
+            added.passes[i] = passes[i];
+        }
+        targets.push_back(added);
         return true;
     }
 
-    bool View3D::addTarget(PresentGraph* node, ViewSortOrder order) {
+    bool View3D::addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
+        if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        targets.push_back({ nullptr, node, order });
+        Target added{ nullptr, node, {}, count };
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
+            for (uint32_t j = 0; j < i; ++j) {
+                if (passes[j] == passes[i]) { YR_DEBUG_ALERT("View3D::addTarget: 겹친 종류", i); return false; }
+            }
+            added.passes[i] = passes[i];
+        }
+        targets.push_back(added);
         return true;
     }
 
@@ -585,59 +615,65 @@ namespace yr {
 
     void View3D::record(RenderPass& pass) {
         if (!enabled || !set) { return; }
-        // 노드의 정렬 순서: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
-        ViewSortOrder order = ViewSortOrder::NONE;
-        bool found = false;
+        // 노드의 종류들: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
+        const Target* target = nullptr;
         for (const Target& t : targets) {
-            if (t.pass && t.pass->getPass().get() == pass.get()) { order = t.order; found = true; break; }
+            if (t.pass && t.pass->getPass().get() == pass.get()) { target = &t; break; }
         }
-        if (!found) {
+        if (!target) {
             for (const Target& t : targets) {
-                if (t.present) { order = t.order; found = true; break; }
+                if (t.present) { target = &t; break; }
             }
         }
-        if (!found) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(정렬 없음으로 그림)"); }
+        if (!target) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t viewIndex = viewSlot(pass);
 
-        // 씬마다 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은 모은 순서이고, 그 배열은
-        // 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
+        // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
+        // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
         using Entry = detail::ViewSortCache::Entry;
-        const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
         static thread_local std::vector<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene3DBase& sc = *l.scene;
-            const std::vector<Entry>* list;
-            if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
-                if (l.revision != sc.revision) { YR_DEBUG_ALERT("View3D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
-                list = &l.sorted[sortSlot].result();
-            }
-            else {
-                gatheredHere.clear();
-                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                    const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
-                    for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
+            bool gatheredScene = false;
+            for (uint32_t p = 0; p < target->passCount; ++p) {
+                const ViewSortOrder order = target->passes[p].sortOrder();
+                const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
+                const std::vector<Entry>* list;
+                if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
+                    if (l.revision != sc.revision) { YR_DEBUG_ALERT("View3D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
+                    list = &l.sorted[sortSlot].result();
                 }
-                list = &gatheredHere;
-            }
-            for (const Entry& e : *list) {
-                const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
-                const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
-                if (!d.pipeline || !instanceSet) { continue; }
-                const uint32_t dynamicIndices[2] = { viewIndex, e.index };
-                DrawItem di;
-                di.pipeline = &d.pipeline;
-                di.sets[SCENE_VIEW_SET] = &set;
-                if (d.materialSet) { di.sets[2] = &d.materialSet; }
-                di.sets[SCENE_INSTANCE_SET] = &instanceSet;
-                di.dynamicIndices = dynamicIndices;
-                di.dynamicIndexCount = 2;
-                if (d.mesh) { di.mesh = &d.mesh; }
-                if (d.instances) { di.instances = &d.instances; }
-                di.first = d.first;
-                di.count = d.count;
-                di.firstInstance = d.firstInstance;
-                di.instanceCount = d.instanceCount;
-                pass.record(di);
+                else {
+                    if (!gatheredScene) {
+                        gatheredHere.clear();
+                        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                            const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
+                            for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
+                        }
+                        gatheredScene = true;
+                    }
+                    list = &gatheredHere;
+                }
+                for (const Entry& e : *list) {
+                    const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
+                    const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
+                    if (!d.pipeline || !instanceSet) { continue; }
+                    const uint32_t dynamicIndices[2] = { viewIndex, e.index };
+                    DrawItem di;
+                    di.pipeline = &d.pipeline;
+                    di.sets[SCENE_VIEW_SET] = &set;
+                    if (d.materialSet) { di.sets[2] = &d.materialSet; }
+                    di.sets[SCENE_INSTANCE_SET] = &instanceSet;
+                    di.dynamicIndices = dynamicIndices;
+                    di.dynamicIndexCount = 2;
+                    if (d.mesh) { di.mesh = &d.mesh; }
+                    if (d.instances) { di.instances = &d.instances; }
+                    di.first = d.first;
+                    di.count = d.count;
+                    di.firstInstance = d.firstInstance;
+                    di.instanceCount = d.instanceCount;
+                    pass.record(di);
+                }
             }
         }
     }
@@ -794,11 +830,14 @@ namespace yr {
             }
         }
 
-        // 7. 정렬: 등록된 노드가 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
+        // 7. 정렬: 등록된 노드의 종류들이 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
         bool need[2] = { false, false };
         for (const Target& t : targets) {
-            if (t.order == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
-            else if (t.order == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+            for (uint32_t p = 0; p < t.passCount; ++p) {
+                const ViewSortOrder o = t.passes[p].sortOrder();
+                if (o == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
+                else if (o == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+            }
         }
         for (Link& l : links) {
             if (need[0] || need[1]) {
@@ -1257,21 +1296,39 @@ namespace yr {
         }
     }
 
-    bool View2D::addTarget(PassGraph* node, ViewSortOrder order) {
+    bool View2D::addTarget(PassGraph* node, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View2D::addTarget: nullptr"); return false; }
+        if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View2D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.pass == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
         }
-        targets.push_back({ node, nullptr, order });
+        Target added{ node, nullptr, {}, count };
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!passes[i].isValid()) { YR_DEBUG_ALERT("View2D::addTarget: 빈 종류", i); return false; }
+            for (uint32_t j = 0; j < i; ++j) {
+                if (passes[j] == passes[i]) { YR_DEBUG_ALERT("View2D::addTarget: 겹친 종류", i); return false; }
+            }
+            added.passes[i] = passes[i];
+        }
+        targets.push_back(added);
         return true;
     }
 
-    bool View2D::addTarget(PresentGraph* node, ViewSortOrder order) {
+    bool View2D::addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View2D::addTarget: nullptr"); return false; }
+        if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View2D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.present == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
         }
-        targets.push_back({ nullptr, node, order });
+        Target added{ nullptr, node, {}, count };
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!passes[i].isValid()) { YR_DEBUG_ALERT("View2D::addTarget: 빈 종류", i); return false; }
+            for (uint32_t j = 0; j < i; ++j) {
+                if (passes[j] == passes[i]) { YR_DEBUG_ALERT("View2D::addTarget: 겹친 종류", i); return false; }
+            }
+            added.passes[i] = passes[i];
+        }
+        targets.push_back(added);
         return true;
     }
 
@@ -1318,59 +1375,65 @@ namespace yr {
 
     void View2D::record(RenderPass& pass) {
         if (!enabled || !set) { return; }
-        // 노드의 정렬 순서: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
-        ViewSortOrder order = ViewSortOrder::NONE;
-        bool found = false;
+        // 노드의 종류들: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
+        const Target* target = nullptr;
         for (const Target& t : targets) {
-            if (t.pass && t.pass->getPass().get() == pass.get()) { order = t.order; found = true; break; }
+            if (t.pass && t.pass->getPass().get() == pass.get()) { target = &t; break; }
         }
-        if (!found) {
+        if (!target) {
             for (const Target& t : targets) {
-                if (t.present) { order = t.order; found = true; break; }
+                if (t.present) { target = &t; break; }
             }
         }
-        if (!found) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(정렬 없음으로 그림)"); }
+        if (!target) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t viewIndex = viewSlot(pass);
 
-        // 씬마다 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은 모은 순서이고, 그 배열은
-        // 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
+        // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
+        // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
         using Entry = detail::ViewSortCache::Entry;
-        const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
         static thread_local std::vector<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene2DBase& sc = *l.scene;
-            const std::vector<Entry>* list;
-            if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
-                if (l.revision != sc.revision) { YR_DEBUG_ALERT("View2D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
-                list = &l.sorted[sortSlot].result();
-            }
-            else {
-                gatheredHere.clear();
-                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                    const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
-                    for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
+            bool gatheredScene = false;
+            for (uint32_t p = 0; p < target->passCount; ++p) {
+                const ViewSortOrder order = target->passes[p].sortOrder();
+                const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
+                const std::vector<Entry>* list;
+                if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
+                    if (l.revision != sc.revision) { YR_DEBUG_ALERT("View2D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
+                    list = &l.sorted[sortSlot].result();
                 }
-                list = &gatheredHere;
-            }
-            for (const Entry& e : *list) {
-                const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
-                const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
-                if (!d.pipeline || !instanceSet) { continue; }
-                const uint32_t dynamicIndices[2] = { viewIndex, e.index };
-                DrawItem di;
-                di.pipeline = &d.pipeline;
-                di.sets[SCENE_VIEW_SET] = &set;
-                if (d.materialSet) { di.sets[2] = &d.materialSet; }
-                di.sets[SCENE_INSTANCE_SET] = &instanceSet;
-                di.dynamicIndices = dynamicIndices;
-                di.dynamicIndexCount = 2;
-                if (d.mesh) { di.mesh = &d.mesh; }
-                if (d.instances) { di.instances = &d.instances; }
-                di.first = d.first;
-                di.count = d.count;
-                di.firstInstance = d.firstInstance;
-                di.instanceCount = d.instanceCount;
-                pass.record(di);
+                else {
+                    if (!gatheredScene) {
+                        gatheredHere.clear();
+                        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                            const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
+                            for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
+                        }
+                        gatheredScene = true;
+                    }
+                    list = &gatheredHere;
+                }
+                for (const Entry& e : *list) {
+                    const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
+                    const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
+                    if (!d.pipeline || !instanceSet) { continue; }
+                    const uint32_t dynamicIndices[2] = { viewIndex, e.index };
+                    DrawItem di;
+                    di.pipeline = &d.pipeline;
+                    di.sets[SCENE_VIEW_SET] = &set;
+                    if (d.materialSet) { di.sets[2] = &d.materialSet; }
+                    di.sets[SCENE_INSTANCE_SET] = &instanceSet;
+                    di.dynamicIndices = dynamicIndices;
+                    di.dynamicIndexCount = 2;
+                    if (d.mesh) { di.mesh = &d.mesh; }
+                    if (d.instances) { di.instances = &d.instances; }
+                    di.first = d.first;
+                    di.count = d.count;
+                    di.firstInstance = d.firstInstance;
+                    di.instanceCount = d.instanceCount;
+                    pass.record(di);
+                }
             }
         }
     }
@@ -1518,11 +1581,14 @@ namespace yr {
             }
         }
 
-        // 7. 정렬: 등록된 노드가 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
+        // 7. 정렬: 등록된 노드의 종류들이 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
         bool need[2] = { false, false };
         for (const Target& t : targets) {
-            if (t.order == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
-            else if (t.order == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+            for (uint32_t p = 0; p < t.passCount; ++p) {
+                const ViewSortOrder o = t.passes[p].sortOrder();
+                if (o == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
+                else if (o == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+            }
         }
         for (Link& l : links) {
             if (need[0] || need[1]) {
