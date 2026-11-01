@@ -58,9 +58,13 @@
 //           더한 노드의 순서가 그 프레임에 정렬되어 있지 않으면 그 프레임은 NONE 으로 그립니다. 정렬은 지난 프레임의 순서에서
 //           삽입 정렬로 고치고, 많이 바뀌었으면 기수 정렬로 새로 합니다(detail::ViewSortCache). 꺼졌거나 세트 1 이 없으면 아무것도
 //           그리지 않습니다.
-//           그리는 것은 항목의 그리기 칸(SceneDraw, S3 의 패스 표 전까지의 임시 칸)이고 모든 패스·종류에 같습니다. 세트 1 은 보기의 칸,
-//           세트 2 는 항목의 머티리얼 세트(동적 버퍼 없음), 세트 3 은 씬의 구분별 세트이고 칸 번호는 (세트 1 칸, 항목 번호)입니다.
-//           세트 0 은 묶지 않습니다(직전 바인딩 유지). 파이프라인이 없거나 그 구분의 세트 3 이 없는 항목은 건너뜁니다.
+//           종류마다 항목의 그 종류 머티리얼(passMaterial: 안 그림 → 덮어쓰기 → 기본)의 파이프라인을 패스의 타깃 배치로 찾아
+//           그리고, 기하는 항목의 SceneGeometry 입니다. 세트 1 은 보기의 칸, 세트 2 는 그 머티리얼의 세트(동적 버퍼 없음, 비었으면
+//           직전 바인딩 유지), 세트 3 은 씬의 구분별 세트이고 칸 번호는 (세트 1 칸, 항목 번호)입니다. 세트 0 은 묶지 않습니다(직전
+//           바인딩 유지). 머티리얼이 없거나, 그 배치의 파이프라인이 없거나, 그 구분의 세트 3 이 없는 항목은 건너뜁니다.
+//   파이프라인 보기 갱신(tick)이 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼에 Material::prepare 를 부릅니다
+//           (바로 앞 항목과 같은 머티리얼은 다시 부르지 않음). record 는 찾기만 합니다. 화면 노드는 스왑체인이 아직 없으면(색 NONE)
+//           건너뛰므로 첫 프레임, 그리고 표면을 다시 만들며 포맷이 바뀐 프레임에는 맞는 파이프라인이 없어 그리지 않습니다.
 
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
@@ -71,6 +75,7 @@
 #include "../math/yr_volume.h"
 
 #include <cstdint>
+#include <memory>
 #include <type_traits>
 #include <vector>
 
@@ -81,6 +86,7 @@ namespace yr {
     class View3D;
     class GfxGraph;
     class PresentGraph;
+    class Material;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -164,12 +170,8 @@ namespace yr {
         ViewSortOrder order = ViewSortOrder::NONE;
     };
 
-    /// 항목의 그리기 칸(S3 의 패스별 표 전까지의 임시 칸). 모든 패스에 같은 것을 그립니다. 핸들은 항목이 쥡니다(소유 참조).
-    struct SceneDraw {
-        /// 비어 있으면 그 항목을 그리지 않습니다.
-        Pipeline pipeline;
-        /// 세트 2. 동적 UBO·동적 저장 버퍼가 없어야 합니다(칸 번호를 넘기지 않음). 비어 있으면 직전 바인딩 유지.
-        ShaderResourceSet materialSet;
+    /// 항목의 기하 칸(setGeometry). 모든 종류에 같은 것을 그립니다. 핸들은 항목이 쥡니다(소유 참조).
+    struct SceneGeometry {
         /// 비어 있으면 널 메시.
         Mesh mesh;
         Mesh instances;
@@ -315,9 +317,23 @@ namespace yr {
         void setUserData(const vec4& v) noexcept { userData = v; }
         const vec4& getUserData() const noexcept { return userData; }
 
-        /// 그리기 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 비어 있어 그리지 않음.
-        void setDraw(const SceneDraw& d) { draw = d; }
-        const SceneDraw& getDraw() const noexcept { return draw; }
+        /// 기하 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 널 메시·개수 0.
+        void setGeometry(const SceneGeometry& g) { geometry = g; }
+        const SceneGeometry& getGeometry() const noexcept { return geometry; }
+        /// 기본 머티리얼(종류 표의 빈 칸). nullptr 이면 빈 칸인 종류에서 그리지 않습니다. 기본 nullptr.
+        /// 머티리얼은 항목이 가리키는 동안 살아 있어야 합니다(감지하지 않음). 아래 셋과 함께 tick 스레드에서 바꿉니다.
+        void setMaterial(Material* m) noexcept { material = m; }
+        Material* getMaterial() const noexcept { return material; }
+        /// 종류 kind 만 다른 머티리얼로 그립니다(덮어쓰기). nullptr 이면 빈 칸(기본 머티리얼)으로 되돌립니다. 빈 종류는 알린 뒤 false.
+        bool setPassMaterial(ScenePass kind, Material* m);
+        /// kind 의 덮어쓰기. 없으면 nullptr(빈 종류는 알린 뒤 nullptr).
+        Material* getPassMaterial(ScenePass kind) const;
+        /// 종류 kind 에서 그리지 않습니다(명시 값, 덮어쓰기보다 먼저 봄). 빈 종류는 알린 뒤 false.
+        bool setPassHidden(ScenePass kind, bool hidden);
+        bool getPassHidden(ScenePass kind) const noexcept { return kind.isValid() && ((hiddenPasses >> kind.index()) & 1u) != 0; }
+        /// 종류 kind 에서 그릴 머티리얼: 안 그림이면 nullptr, 덮어쓰기가 있으면 그것, 아니면 기본(빈 종류는 알린 뒤 nullptr).
+        /// 기록 콜백에서 읽어도 됩니다.
+        Material* passMaterial(ScenePass kind) const;
         /// 정렬 우선순위(작을수록 먼저, 기준값보다 먼저 비교). 기본 0.
         void setSortPriority(int16_t p) noexcept { sortPriority = p; }
         int16_t getSortPriority() const noexcept { return sortPriority; }
@@ -342,7 +358,15 @@ namespace yr {
 
         alignas(16) float localBounds[8];   // AABB: min(0~3)·max(4~7), 구: 중심(0~3)·반지름(4)
         vec4 userData{ 0, 0, 0, 0 };
-        SceneDraw draw;
+        struct PassOverride {
+            Material* material;
+            uint8_t kind;
+        };
+        std::unique_ptr<PassOverride[]> overrides;   // 종류가 겹치지 않음(많아야 SCENE_PASS_MAX)
+        Material* material = nullptr;
+        SceneGeometry geometry;
+        uint16_t hiddenPasses = 0;                   // 종류 번호 비트
+        uint8_t overrideCount = 0;
         float sortBias = 0.0f;
         int16_t sortPriority = 0;
         Registration inlineRegistrations[INLINE_REGISTRATIONS];
@@ -655,9 +679,23 @@ namespace yr {
         void setUserData(const vec4& v) noexcept { userData = v; }
         const vec4& getUserData() const noexcept { return userData; }
 
-        /// 그리기 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 비어 있어 그리지 않음.
-        void setDraw(const SceneDraw& d) { draw = d; }
-        const SceneDraw& getDraw() const noexcept { return draw; }
+        /// 기하 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 널 메시·개수 0.
+        void setGeometry(const SceneGeometry& g) { geometry = g; }
+        const SceneGeometry& getGeometry() const noexcept { return geometry; }
+        /// 기본 머티리얼(종류 표의 빈 칸). nullptr 이면 빈 칸인 종류에서 그리지 않습니다. 기본 nullptr.
+        /// 머티리얼은 항목이 가리키는 동안 살아 있어야 합니다(감지하지 않음). 아래 셋과 함께 tick 스레드에서 바꿉니다.
+        void setMaterial(Material* m) noexcept { material = m; }
+        Material* getMaterial() const noexcept { return material; }
+        /// 종류 kind 만 다른 머티리얼로 그립니다(덮어쓰기). nullptr 이면 빈 칸(기본 머티리얼)으로 되돌립니다. 빈 종류는 알린 뒤 false.
+        bool setPassMaterial(ScenePass kind, Material* m);
+        /// kind 의 덮어쓰기. 없으면 nullptr(빈 종류는 알린 뒤 nullptr).
+        Material* getPassMaterial(ScenePass kind) const;
+        /// 종류 kind 에서 그리지 않습니다(명시 값, 덮어쓰기보다 먼저 봄). 빈 종류는 알린 뒤 false.
+        bool setPassHidden(ScenePass kind, bool hidden);
+        bool getPassHidden(ScenePass kind) const noexcept { return kind.isValid() && ((hiddenPasses >> kind.index()) & 1u) != 0; }
+        /// 종류 kind 에서 그릴 머티리얼: 안 그림이면 nullptr, 덮어쓰기가 있으면 그것, 아니면 기본(빈 종류는 알린 뒤 nullptr).
+        /// 기록 콜백에서 읽어도 됩니다.
+        Material* passMaterial(ScenePass kind) const;
         /// 정렬 우선순위(작을수록 먼저, 기준값보다 먼저 비교). 기본 0. 2D 의 층 나누기에 씁니다.
         void setSortPriority(int16_t p) noexcept { sortPriority = p; }
         int16_t getSortPriority() const noexcept { return sortPriority; }
@@ -682,7 +720,15 @@ namespace yr {
 
         float localBounds[4];   // AABB: min x·y, max x·y / 원: 중심 x·y, 반지름, 0
         vec4 userData{ 0, 0, 0, 0 };
-        SceneDraw draw;
+        struct PassOverride {
+            Material* material;
+            uint8_t kind;
+        };
+        std::unique_ptr<PassOverride[]> overrides;   // 종류가 겹치지 않음(많아야 SCENE_PASS_MAX)
+        Material* material = nullptr;
+        SceneGeometry geometry;
+        uint16_t hiddenPasses = 0;                   // 종류 번호 비트
+        uint8_t overrideCount = 0;
         float sortBias = 0.0f;
         int16_t sortPriority = 0;
         Registration inlineRegistrations[INLINE_REGISTRATIONS];

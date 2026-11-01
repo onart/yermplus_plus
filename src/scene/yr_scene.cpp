@@ -1,4 +1,5 @@
 #include "yr_scene.h"
+#include "yr_material.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -205,6 +206,47 @@ namespace yr {
     Sphere RenderItem3DBase::getLocalSphere() const {
         if (boundsKind != SceneBounds::SPHERE) { YR_DEBUG_ALERT("RenderItem3D::getLocalSphere: 지역 경계가 AABB"); return Sphere(); }
         return Sphere(vec4(localBounds[0], localBounds[1], localBounds[2], localBounds[3]), localBounds[4]);
+    }
+
+    bool RenderItem3DBase::setPassMaterial(ScenePass kind, Material* m) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem3D::setPassMaterial: 빈 종류"); return false; }
+        for (uint32_t i = 0; i < overrideCount; ++i) {
+            if (overrides[i].kind != kind.index()) { continue; }
+            if (m) { overrides[i].material = m; }
+            else { overrides[i] = overrides[overrideCount - 1u]; --overrideCount; }
+            return true;
+        }
+        if (!m) { return true; }
+        std::unique_ptr<PassOverride[]> grown(new PassOverride[overrideCount + 1u]);
+        for (uint32_t i = 0; i < overrideCount; ++i) { grown[i] = overrides[i]; }
+        grown[overrideCount] = { m, static_cast<uint8_t>(kind.index()) };
+        overrides = std::move(grown);
+        ++overrideCount;
+        return true;
+    }
+
+    Material* RenderItem3DBase::getPassMaterial(ScenePass kind) const {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem3D::getPassMaterial: 빈 종류"); return nullptr; }
+        for (uint32_t i = 0; i < overrideCount; ++i) {
+            if (overrides[i].kind == kind.index()) { return overrides[i].material; }
+        }
+        return nullptr;
+    }
+
+    bool RenderItem3DBase::setPassHidden(ScenePass kind, bool hidden) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem3D::setPassHidden: 빈 종류"); return false; }
+        const uint16_t bit = static_cast<uint16_t>(1u << kind.index());
+        hiddenPasses = static_cast<uint16_t>(hidden ? (hiddenPasses | bit) : (hiddenPasses & ~bit));
+        return true;
+    }
+
+    Material* RenderItem3DBase::passMaterial(ScenePass kind) const {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem3D::passMaterial: 빈 종류"); return nullptr; }
+        if ((hiddenPasses >> kind.index()) & 1u) { return nullptr; }
+        for (uint32_t i = 0; i < overrideCount; ++i) {
+            if (overrides[i].kind == kind.index()) { return overrides[i].material; }
+        }
+        return material;
     }
 
     bool RenderItem3DBase::setMotion(SceneMotion m) {
@@ -627,6 +669,7 @@ namespace yr {
         }
         if (!target) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t viewIndex = viewSlot(pass);
+        const TargetLayout layout = pass.targetLayout();
 
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
@@ -636,7 +679,8 @@ namespace yr {
             const Scene3DBase& sc = *l.scene;
             bool gatheredScene = false;
             for (uint32_t p = 0; p < target->passCount; ++p) {
-                const ViewSortOrder order = target->passes[p].sortOrder();
+                const ScenePass kind = target->passes[p];
+                const ViewSortOrder order = kind.sortOrder();
                 const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
                 const std::vector<Entry>* list;
                 if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
@@ -656,13 +700,17 @@ namespace yr {
                 }
                 for (const Entry& e : *list) {
                     const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
-                    const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
-                    if (!d.pipeline || !instanceSet) { continue; }
+                    if (!instanceSet) { continue; }
+                    const auto& item = *sc.blocks[e.motion].items[e.index];
+                    const Material* m = item.passMaterial(kind);
+                    const Pipeline* pipeline = m ? m->pipeline(kind, layout) : nullptr;
+                    if (!pipeline) { continue; }
+                    const SceneGeometry& d = item.getGeometry();
                     const uint32_t dynamicIndices[2] = { viewIndex, e.index };
                     DrawItem di;
-                    di.pipeline = &d.pipeline;
+                    di.pipeline = pipeline;
                     di.sets[SCENE_VIEW_SET] = &set;
-                    if (d.materialSet) { di.sets[2] = &d.materialSet; }
+                    if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
                     di.dynamicIndices = dynamicIndices;
                     di.dynamicIndexCount = 2;
@@ -857,6 +905,37 @@ namespace yr {
             if (need[1]) { l.sorted[1].sort(gathered, ViewSortOrder::BACK_TO_FRONT); }
             else { l.sorted[1].clear(); }
         }
+
+        // 8. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
+        //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
+        for (const Target& t : targets) {
+            TargetLayout layout;
+            if (t.pass) {
+                const RenderPass& rp = t.pass->getPass();
+                if (!rp) { continue; }
+                layout = rp.targetLayout();
+            }
+            else {
+                layout = t.present->targetLayout();
+                if (layout.color[0] == TextureFormat::NONE) { continue; }
+            }
+            for (uint32_t p = 0; p < t.passCount; ++p) {
+                const ScenePass kind = t.passes[p];
+                const Material* last = nullptr;
+                for (const Link& l : links) {
+                    const Scene3DBase& sc = *l.scene;
+                    for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                        const Scene3DBase::Block& b = sc.blocks[k];
+                        for (uint32_t j = 0; j < l.count[k]; ++j) {
+                            Material* m = b.items[l.indices[k][j]]->passMaterial(kind);
+                            if (!m || m == last) { continue; }
+                            m->prepare(kind, layout);
+                            last = m;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ================================================================ Scene3D<Source>
@@ -997,6 +1076,47 @@ namespace yr {
     Circle RenderItem2DBase::getLocalCircle() const {
         if (boundsKind != SceneBounds2D::CIRCLE) { YR_DEBUG_ALERT("RenderItem2D::getLocalCircle: 지역 경계가 AABB"); return Circle(); }
         return Circle(vec2(localBounds[0], localBounds[1]), localBounds[2]);
+    }
+
+    bool RenderItem2DBase::setPassMaterial(ScenePass kind, Material* m) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem2D::setPassMaterial: 빈 종류"); return false; }
+        for (uint32_t i = 0; i < overrideCount; ++i) {
+            if (overrides[i].kind != kind.index()) { continue; }
+            if (m) { overrides[i].material = m; }
+            else { overrides[i] = overrides[overrideCount - 1u]; --overrideCount; }
+            return true;
+        }
+        if (!m) { return true; }
+        std::unique_ptr<PassOverride[]> grown(new PassOverride[overrideCount + 1u]);
+        for (uint32_t i = 0; i < overrideCount; ++i) { grown[i] = overrides[i]; }
+        grown[overrideCount] = { m, static_cast<uint8_t>(kind.index()) };
+        overrides = std::move(grown);
+        ++overrideCount;
+        return true;
+    }
+
+    Material* RenderItem2DBase::getPassMaterial(ScenePass kind) const {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem2D::getPassMaterial: 빈 종류"); return nullptr; }
+        for (uint32_t i = 0; i < overrideCount; ++i) {
+            if (overrides[i].kind == kind.index()) { return overrides[i].material; }
+        }
+        return nullptr;
+    }
+
+    bool RenderItem2DBase::setPassHidden(ScenePass kind, bool hidden) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem2D::setPassHidden: 빈 종류"); return false; }
+        const uint16_t bit = static_cast<uint16_t>(1u << kind.index());
+        hiddenPasses = static_cast<uint16_t>(hidden ? (hiddenPasses | bit) : (hiddenPasses & ~bit));
+        return true;
+    }
+
+    Material* RenderItem2DBase::passMaterial(ScenePass kind) const {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("RenderItem2D::passMaterial: 빈 종류"); return nullptr; }
+        if ((hiddenPasses >> kind.index()) & 1u) { return nullptr; }
+        for (uint32_t i = 0; i < overrideCount; ++i) {
+            if (overrides[i].kind == kind.index()) { return overrides[i].material; }
+        }
+        return material;
     }
 
     bool RenderItem2DBase::setMotion(SceneMotion m) {
@@ -1387,6 +1507,7 @@ namespace yr {
         }
         if (!target) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t viewIndex = viewSlot(pass);
+        const TargetLayout layout = pass.targetLayout();
 
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
@@ -1396,7 +1517,8 @@ namespace yr {
             const Scene2DBase& sc = *l.scene;
             bool gatheredScene = false;
             for (uint32_t p = 0; p < target->passCount; ++p) {
-                const ViewSortOrder order = target->passes[p].sortOrder();
+                const ScenePass kind = target->passes[p];
+                const ViewSortOrder order = kind.sortOrder();
                 const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
                 const std::vector<Entry>* list;
                 if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
@@ -1416,13 +1538,17 @@ namespace yr {
                 }
                 for (const Entry& e : *list) {
                     const ShaderResourceSet& instanceSet = sc.blocks[e.motion].set;
-                    const SceneDraw& d = sc.blocks[e.motion].items[e.index]->getDraw();
-                    if (!d.pipeline || !instanceSet) { continue; }
+                    if (!instanceSet) { continue; }
+                    const auto& item = *sc.blocks[e.motion].items[e.index];
+                    const Material* m = item.passMaterial(kind);
+                    const Pipeline* pipeline = m ? m->pipeline(kind, layout) : nullptr;
+                    if (!pipeline) { continue; }
+                    const SceneGeometry& d = item.getGeometry();
                     const uint32_t dynamicIndices[2] = { viewIndex, e.index };
                     DrawItem di;
-                    di.pipeline = &d.pipeline;
+                    di.pipeline = pipeline;
                     di.sets[SCENE_VIEW_SET] = &set;
-                    if (d.materialSet) { di.sets[2] = &d.materialSet; }
+                    if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
                     di.dynamicIndices = dynamicIndices;
                     di.dynamicIndexCount = 2;
@@ -1607,6 +1733,37 @@ namespace yr {
             else { l.sorted[0].clear(); }
             if (need[1]) { l.sorted[1].sort(gathered, ViewSortOrder::BACK_TO_FRONT); }
             else { l.sorted[1].clear(); }
+        }
+
+        // 8. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
+        //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
+        for (const Target& t : targets) {
+            TargetLayout layout;
+            if (t.pass) {
+                const RenderPass& rp = t.pass->getPass();
+                if (!rp) { continue; }
+                layout = rp.targetLayout();
+            }
+            else {
+                layout = t.present->targetLayout();
+                if (layout.color[0] == TextureFormat::NONE) { continue; }
+            }
+            for (uint32_t p = 0; p < t.passCount; ++p) {
+                const ScenePass kind = t.passes[p];
+                const Material* last = nullptr;
+                for (const Link& l : links) {
+                    const Scene2DBase& sc = *l.scene;
+                    for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                        const Scene2DBase::Block& b = sc.blocks[k];
+                        for (uint32_t j = 0; j < l.count[k]; ++j) {
+                            Material* m = b.items[l.indices[k][j]]->passMaterial(kind);
+                            if (!m || m == last) { continue; }
+                            m->prepare(kind, layout);
+                            last = m;
+                        }
+                    }
+                }
+            }
         }
     }
 
