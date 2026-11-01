@@ -1,5 +1,6 @@
 // 빌트인 unlit(yr_unlit.h)의 세트 선언. unlit.vert·unlit.frag 가 같이 씁니다.
 // 세트 1·3 의 블록 꼴은 yr_scene.h 의 SceneViewData·SceneInstanceData 와 같습니다(std140). 세트 0 은 쓰지 않습니다.
+// 세트 1 칸은 SceneViewData 뒤에 빛 블록(SceneLightBlock)이 이어지지만 unlit 은 빛을 쓰지 않아 앞부분만 선언합니다.
 #include "yr_shader.glsl"
 
 YR_DYNAMIC_UBO(1, 0, View) {

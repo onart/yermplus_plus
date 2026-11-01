@@ -277,18 +277,215 @@ namespace yr {
         --registrationCount;
     }
 
+    // ================================================================ SceneLightBase
+
+    SceneLightBase::~SceneLightBase() {
+        // 뒤에서부터 빼면 기록을 옮길 일이 없습니다.
+        while (registrationCount > 0) {
+            const Registration& r = registrations[registrationCount - 1];
+            r.scene->removeLightAt(motion, r.pending, r.index);
+            --registrationCount;
+        }
+        if (registrations != inlineRegistrations) { delete[] registrations; }
+    }
+
+    bool SceneLightBase::setType(LightType t) {
+        if (t != LightType::DIRECTIONAL && t != LightType::POINT && t != LightType::SPOT) {
+            YR_DEBUG_ALERT("SceneLight::setType: 종류가 열거형 밖", static_cast<uint32_t>(t));
+            return false;
+        }
+        params.type = static_cast<uint32_t>(t);
+        return true;
+    }
+
+    bool SceneLightBase::setColor(const vec3& c) {
+        if (!(c.x >= 0.0f && c.y >= 0.0f && c.z >= 0.0f && std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z))) {
+            YR_DEBUG_ALERT("SceneLight::setColor: 음수이거나 유한하지 않은 성분");
+            return false;
+        }
+        params.color[0] = c.x; params.color[1] = c.y; params.color[2] = c.z;
+        return true;
+    }
+
+    bool SceneLightBase::setIntensity(float i) {
+        if (!(i >= 0.0f && std::isfinite(i))) { YR_DEBUG_ALERT("SceneLight::setIntensity: 음수이거나 유한하지 않음"); return false; }
+        params.intensity = i;
+        return true;
+    }
+
+    bool SceneLightBase::setRange(float r) {
+        if (!(r > 0.0f && std::isfinite(r))) { YR_DEBUG_ALERT("SceneLight::setRange: 0 이하이거나 유한하지 않음"); return false; }
+        params.range = r;
+        return true;
+    }
+
+    bool SceneLightBase::setSpotAngles(float inner, float outer) {
+        if (!(inner >= 0.0f && inner <= outer && outer < 1.57079632f)) { YR_DEBUG_ALERT("SceneLight::setSpotAngles: 0 ≤ inner ≤ outer < π/2 가 아님"); return false; }
+        params.inner = inner;
+        params.outer = outer;
+        return true;
+    }
+
+    bool SceneLightBase::setMotion(SceneMotion m) {
+        if (registrationCount > 0) { YR_DEBUG_ALERT("SceneLight::setMotion: 등록된 동안 움직임 구분을 바꿀 수 없음"); return false; }
+        motion = m;
+        return true;
+    }
+
+    void SceneLightBase::pushRegistration(const Registration& r) {
+        if (registrationCount == registrationCapacity) {
+            const uint32_t cap = uint32_t(registrationCapacity) * 2;
+            Registration* grown = new Registration[cap];
+            for (uint32_t i = 0; i < registrationCount; ++i) { grown[i] = registrations[i]; }
+            if (registrations != inlineRegistrations) { delete[] registrations; }
+            registrations = grown;
+            registrationCapacity = static_cast<uint16_t>(cap);
+        }
+        registrations[registrationCount++] = r;
+    }
+
+    void SceneLightBase::dropRegistration(uint32_t i) {
+        const uint32_t last = uint32_t(registrationCount) - 1;
+        if (i != last) {
+            registrations[i] = registrations[last];
+            const Registration& moved = registrations[i];
+            moved.scene->setLightRegistrationSlot(motion, moved.pending, moved.index, i);
+        }
+        --registrationCount;
+    }
+
     // ================================================================ Scene3DBase
 
     Scene3DBase::Scene3DBase(SceneBounds bounds) : boundsType(bounds) {}
 
     Scene3DBase::~Scene3DBase() {
-        // 항목 쪽 기록만 지웁니다. 같은 항목의 다른 기록이 옮겨지며 이 씬의 역참조를 고칠 수 있으므로 배열은 끝까지 둡니다.
+        // 항목·빛 쪽 기록만 지웁니다. 같은 항목의 다른 기록이 옮겨지며 이 씬의 역참조를 고칠 수 있으므로 배열은 끝까지 둡니다.
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
             Block& b = blocks[k];
             for (size_t i = 0; i < b.items.size(); ++i) { b.items[i]->dropRegistration(b.registrationSlot[i]); }
+            LightBlock& lb = lightBlocks[k];
+            for (size_t i = 0; i < lb.lights.size(); ++i) { lb.lights[i]->dropRegistration(lb.registrationSlot[i]); }
         }
         for (size_t i = 0; i < pending.items.size(); ++i) { pending.items[i]->dropRegistration(pending.registrationSlot[i]); }
+        for (size_t i = 0; i < lightPending.lights.size(); ++i) { lightPending.lights[i]->dropRegistration(lightPending.registrationSlot[i]); }
         for (View3D* v : views) { v->dropScene(this); }
+    }
+
+    bool Scene3DBase::addLightItem(SceneLightBase* light) {
+        if (!light) { YR_DEBUG_ALERT("Scene3D::addLight: nullptr"); return false; }
+        for (uint32_t s = 0; s < light->registrationCount; ++s) {
+            if (light->registrations[s].scene == this) { YR_DEBUG_ALERT("Scene3D::addLight: 이미 이 씬에 등록된 빛"); return false; }
+        }
+        if (light->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene3D::addLight: 한 빛의 등록 수 한도"); return false; }
+        const uint32_t index = static_cast<uint32_t>(lightPending.lights.size());
+        const uint32_t slot = light->registrationCount;
+        lightPending.lights.push_back(light);
+        lightPending.registrationSlot.push_back(slot);
+        light->pushRegistration({ this, index, true });
+        return true;
+    }
+
+    void Scene3DBase::removeLightItem(SceneLightBase* light) {
+        if (light) {
+            for (uint32_t s = 0; s < light->registrationCount; ++s) {
+                const SceneLightBase::Registration r = light->registrations[s];
+                if (r.scene != this) { continue; }
+                removeLightAt(light->motion, r.pending, r.index);
+                light->dropRegistration(s);
+                return;
+            }
+        }
+        YR_DEBUG_ALERT("Scene3D::removeLight: 이 씬에 등록되지 않은 빛");
+    }
+
+    void Scene3DBase::removeLightAt(SceneMotion motion, bool isPending, uint32_t i) {
+        if (isPending) {
+            const uint32_t last = static_cast<uint32_t>(lightPending.lights.size() - 1);
+            if (i != last) {
+                lightPending.lights[i] = lightPending.lights[last];
+                lightPending.registrationSlot[i] = lightPending.registrationSlot[last];
+                lightPending.lights[i]->registrations[lightPending.registrationSlot[i]].index = i;
+            }
+            lightPending.lights.pop_back();
+            lightPending.registrationSlot.pop_back();
+            return;
+        }
+        // 빛 블록은 보기 갱신 때의 사본이라 revision 은 그대로 둡니다(항목 컬링 결과를 무효로 하지 않음).
+        LightBlock& b = lightBlocks[static_cast<uint32_t>(motion)];
+        const uint32_t last = static_cast<uint32_t>(b.lights.size() - 1);
+        if (i != last) {
+            b.lights[i] = b.lights[last];
+            b.registrationSlot[i] = b.registrationSlot[last];
+            b.lights[i]->registrations[b.registrationSlot[i]].index = i;
+            b.data[i] = b.data[last];
+            b.models[i] = b.models[last];
+            b.params[i] = b.params[last];
+        }
+        b.lights.pop_back();
+        b.registrationSlot.pop_back();
+        b.data.pop_back();
+        b.models.pop_back();
+        b.params.pop_back();
+        b.cx.swapRemove(i); b.cy.swapRemove(i); b.cz.swapRemove(i);
+        b.r.swapRemove(i);
+    }
+
+    void Scene3DBase::setLightRegistrationSlot(SceneMotion motion, bool isPending, uint32_t i, uint32_t slot) {
+        if (isPending) { lightPending.registrationSlot[i] = slot; }
+        else { lightBlocks[static_cast<uint32_t>(motion)].registrationSlot[i] = slot; }
+    }
+
+    void Scene3DBase::writeLight(LightBlock& b, uint32_t i, const SceneLightBase& light, const cmat4& m) {
+        const SceneLightBase::Params& p = light.params;
+        // 방향은 +Z 축. 길이가 0(크기 0)이거나 유한하지 않으면 +Z 로 둡니다.
+        vec4 dir(m.entry[8], m.entry[9], m.entry[10], 0.0f);
+        const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+        if (len > 0.0f && std::isfinite(len)) { dir = vec4(dir.x / len, dir.y / len, dir.z / len, 0.0f); }
+        else { dir = vec4(0.0f, 0.0f, 1.0f, 0.0f); }
+        const vec4 pos(m.entry[12], m.entry[13], m.entry[14], 1.0f);
+        const LightType type = static_cast<LightType>(p.type);
+        SceneLightData& d = b.data[i];
+        d.positionRange = vec4(pos.x, pos.y, pos.z, p.range);
+        d.directionType = vec4(dir.x, dir.y, dir.z, float(p.type));
+        d.colorIntensity = vec4(p.color[0], p.color[1], p.color[2], p.intensity);
+        d.spot = vec4(std::cos(p.inner), std::cos(p.outer), 0.0f, 0.0f);
+        b.models[i] = m;
+        b.params[i] = p;
+        if (type == LightType::DIRECTIONAL) {
+            b.cx[i] = 0.0f; b.cy[i] = 0.0f; b.cz[i] = 0.0f; b.r[i] = 0.0f;
+        }
+        else if (type == LightType::POINT) {
+            b.cx[i] = pos.x; b.cy[i] = pos.y; b.cz[i] = pos.z; b.r[i] = p.range;
+        }
+        else {
+            // 비추는 곳(꼭짓점 pos 에서 거리 range 이하, 축 dir 과의 각 outer 이하)을 감싸는 구. 테두리 원은 축 거리 range cos,
+            // 반지름 range sin 입니다. 반각 45° 이하면 꼭짓점과 테두리 원을 지나는 구(중심 range / (2 cos), 반지름 같음),
+            // 넘으면 테두리 원의 구(중심 range cos, 반지름 range sin). 둘 다 축 끝(거리 range)을 품습니다.
+            const float c = std::cos(p.outer);
+            float t, radius;
+            if (p.outer <= 0.785398163f) { t = p.range / (2.0f * c); radius = t; }
+            else { t = p.range * c; radius = p.range * std::sin(p.outer); }
+            b.cx[i] = pos.x + dir.x * t; b.cy[i] = pos.y + dir.y * t; b.cz[i] = pos.z + dir.z * t; b.r[i] = radius;
+        }
+    }
+
+    Scene3DBase::LightView Scene3DBase::lights(SceneMotion motion) const {
+        const LightBlock& b = lightBlocks[static_cast<uint32_t>(motion)];
+        LightView v{};
+        v.cx = b.cx.data(); v.cy = b.cy.data(); v.cz = b.cz.data(); v.r = b.r.data();
+        v.data = b.data.data();
+        v.lights = b.lights.data();
+        v.count = static_cast<uint32_t>(b.lights.size());
+        return v;
+    }
+
+    void Scene3DBase::setAmbient(const vec3& sky, const vec3& ground) {
+        const float v[6] = { sky.x, sky.y, sky.z, ground.x, ground.y, ground.z };
+        for (float f : v) {
+            if (!(f >= 0.0f && std::isfinite(f))) { YR_DEBUG_ALERT("Scene3D::setAmbient: 음수이거나 유한하지 않은 성분"); return; }
+        }
+        ambientSky = vec4(sky.x, sky.y, sky.z, 0.0f);
+        ambientGround = vec4(ground.x, ground.y, ground.z, 0.0f);
     }
 
     bool Scene3DBase::addItem(RenderItem3DBase* item) {
@@ -535,6 +732,7 @@ namespace yr {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
             l.sorted[0].invalidate();
             l.sorted[1].invalidate();
+            l.lights.counts = uvec4(0, 0, 0, 0);
         }
     }
 
@@ -692,7 +890,21 @@ namespace yr {
         return r;
     }
 
-    uint32_t View3D::viewSlot(const RenderPass& pass) const {
+    const SceneLightBlock& View3D::visibleLights(uint32_t sceneIndex) const {
+        static const SceneLightBlock empty{};
+        if (sceneIndex >= links.size()) { YR_DEBUG_ALERT("View3D::visibleLights: 씬 번호가 범위 밖", sceneIndex); return empty; }
+        return links[sceneIndex].lights;
+    }
+
+    uint32_t View3D::viewSlot(const RenderPass& pass, uint32_t sceneIndex) const {
+        if (sceneIndex >= std::max<size_t>(links.size(), 1)) {
+            YR_DEBUG_ALERT("View3D::viewSlot: 씬 번호가 범위 밖", sceneIndex);
+            sceneIndex = 0;
+        }
+        return sceneIndex * static_cast<uint32_t>(combos.size()) + comboSlot(pass);
+    }
+
+    uint32_t View3D::comboSlot(const RenderPass& pass) const {
         const ClipConvention clip = pass.clipConvention();
         const uint32_t rotation = pass.rotationQuarters(), w = pass.width(), h = pass.height();
         uint32_t sameRotation = UINT32_MAX, sameClip = UINT32_MAX;
@@ -723,7 +935,7 @@ namespace yr {
             }
         }
         if (!target) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
-        const uint32_t viewIndex = viewSlot(pass);
+        const uint32_t combo = comboSlot(pass), comboCount = static_cast<uint32_t>(combos.size());
         const TargetLayout layout = pass.targetLayout();
         const ShaderResourceSet* frame = frameSet && *frameSet ? frameSet : nullptr;
 
@@ -733,6 +945,7 @@ namespace yr {
         static thread_local std::vector<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene3DBase& sc = *l.scene;
+            const uint32_t viewIndex = static_cast<uint32_t>(&l - links.data()) * comboCount + combo;   // 세트 1 칸 (씬, 조합)
             bool gatheredScene = false;
             for (uint32_t p = 0; p < target->passCount; ++p) {
                 const ScenePass kind = target->passes[p];
@@ -790,6 +1003,7 @@ namespace yr {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
             l.sorted[0].invalidate();
             l.sorted[1].invalidate();
+            l.lights.counts = uvec4(0, 0, 0, 0);
         }
 
         // 1. 카메라.
@@ -825,10 +1039,10 @@ namespace yr {
             if (!seen) { combos.push_back(c); }
         }
 
-        // 3. 세트 1 칸. 화면 회전 R 은 클립 (x, y) 에 곱합니다: 1 → (-y, x), 2 → (-x, -y), 3 → (y, -x)
+        // 3. 조합마다의 값. 화면 회전 R 은 클립 (x, y) 에 곱합니다: 1 → (-y, x), 2 → (-x, -y), 3 → (y, -x)
         //    (Vulkan 화면 패스의 픽셀 대응 (px, py) → (H − py, px) 등과 짝, yr_gfx_vulkan.cpp setViewport 주석).
         float maxAspect = 0.0f;
-        slots.resize(combos.size());
+        comboViews.resize(combos.size());
         for (size_t i = 0; i < combos.size(); ++i) {
             const Combo& c = combos[i];
             const float w = float(c.width), h = float(c.height), aspect = w / h;
@@ -849,7 +1063,7 @@ namespace yr {
                 else { r.entry[4] = 1.0f; r.entry[1] = -1.0f; }
                 proj = r * proj;
             }
-            SceneViewData& d = slots[i];
+            SceneViewData& d = comboViews[i];
             d.view = view;
             d.proj = proj;
             d.viewProj = proj * view;
@@ -857,12 +1071,74 @@ namespace yr {
             d.targetSize = vec4(w, h, 1.0f / w, 1.0f / h);
         }
 
-        // 4. 세트 1 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
+        // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.
+        const float aspect = maxAspect > 0.0f ? maxAspect : 1.0f;
+        if (perspectiveMode) { frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar); }
+        else {
+            const float hh = orthoHeight * 0.5f, hw = hh * aspect;
+            frustum = frustumFromViewProj(orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD) * view, ClipConvention::STANDARD);
+        }
+
+        // 5. (씬)마다 빛: 점·스폿은 구를 컬링, 방향광은 늘 넣고, 상한을 넘으면 (방향광, 세기 / 거리², 구분·번호) 순으로 자릅니다.
+        for (Link& l : links) {
+            const Scene3DBase& sc = *l.scene;
+            lightCandidates.clear();
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                const Scene3DBase::LightView lv = sc.lights(static_cast<SceneMotion>(k));
+                if (lv.count == 0) { continue; }
+                if (lightIndices.size() < lv.count) { lightIndices.resize(lv.count); }
+                const uint32_t m = cullSpheres(frustum, lv.cx, lv.cy, lv.cz, lv.r, lv.count, lightIndices.data());
+                for (uint32_t j = 0; j < m; ++j) {
+                    const uint32_t i = lightIndices[j];
+                    const SceneLightData& d = lv.data[i];
+                    if (d.directionType.w == float(static_cast<uint32_t>(LightType::DIRECTIONAL))) { continue; }   // 아래에서 늘 넣음
+                    const float dx = lv.cx[i] - eye.x, dy = lv.cy[i] - eye.y, dz = lv.cz[i] - eye.z;
+                    const float gap = std::max(std::sqrt(dx * dx + dy * dy + dz * dz) - lv.r[i], 0.01f);
+                    const float strength = d.colorIntensity.w * std::max(d.colorIntensity.x, std::max(d.colorIntensity.y, d.colorIntensity.z));
+                    lightCandidates.push_back({ strength / (gap * gap), static_cast<uint8_t>(k), i });
+                }
+                for (uint32_t i = 0; i < lv.count; ++i) {
+                    if (lv.data[i].directionType.w == float(static_cast<uint32_t>(LightType::DIRECTIONAL))) {
+                        lightCandidates.push_back({ std::numeric_limits<float>::infinity(), static_cast<uint8_t>(k), i });
+                    }
+                }
+            }
+            const auto before = [](const LightCandidate& a, const LightCandidate& b) {
+                if (a.score != b.score) { return a.score > b.score; }
+                if (a.motion != b.motion) { return a.motion < b.motion; }
+                return a.index < b.index;
+            };
+            const size_t chosen = std::min<size_t>(lightCandidates.size(), SCENE_LIGHT_MAX);
+            if (lightCandidates.size() > SCENE_LIGHT_MAX) {
+                std::nth_element(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), lightCandidates.end(), before);
+            }
+            std::sort(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), before);
+            SceneLightBlock& lb = l.lights;
+            lb.ambientSky = sc.ambientSky;
+            lb.ambientGround = sc.ambientGround;
+            lb.counts = uvec4(static_cast<uint32_t>(chosen), 0, 0, 0);
+            for (size_t j = 0; j < chosen; ++j) {
+                lb.lights[j] = sc.lightBlocks[lightCandidates[j].motion].data[lightCandidates[j].index];
+            }
+        }
+
+        // 6. 세트 1 칸((씬, 조합)마다, 씬이 없어도 씬 0 자리)과 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
+        //    고르지 않은 빛 칸은 지난 값이 남아도 됩니다(셰이더는 counts.x 까지만 읽음).
+        const size_t sceneSlots = std::max<size_t>(links.size(), 1);
+        slots.resize(sceneSlots * combos.size());
+        for (size_t s = 0; s < sceneSlots; ++s) {
+            for (size_t c = 0; c < combos.size(); ++c) {
+                Slot& d = slots[s * combos.size() + c];
+                d.view = comboViews[c];
+                if (s < links.size()) { d.lights = links[s].lights; }
+                else { d.lights.ambientSky = d.lights.ambientGround = vec4(0, 0, 0, 0); d.lights.counts = uvec4(0, 0, 0, 0); }
+            }
+        }
         const uint32_t n = static_cast<uint32_t>(slots.size());
         if (n > capacity) {
             const uint32_t cap = std::max(n, capacity * 2);
             UniformBufferCreationOptions o;
-            o.size = sizeof(SceneViewData);
+            o.size = sizeof(Slot);
             o.count = cap;
             o.dynamic = true;
             o.fixed = false;
@@ -899,15 +1175,7 @@ namespace yr {
             buffer.updateRange(slots.data(), 0, n);
         }
 
-        // 5. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.
-        const float aspect = maxAspect > 0.0f ? maxAspect : 1.0f;
-        if (perspectiveMode) { frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar); }
-        else {
-            const float hh = orthoHeight * 0.5f, hw = hh * aspect;
-            frustum = frustumFromViewProj(orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD) * view, ClipConvention::STANDARD);
-        }
-
-        // 6. (씬, 구분)마다 컬링과 정렬 기준값.
+        // 7. (씬, 구분)마다 컬링과 정렬 기준값.
         for (Link& l : links) {
             const Scene3DBase& sc = *l.scene;
             l.revision = sc.revision;
@@ -936,7 +1204,7 @@ namespace yr {
             }
         }
 
-        // 7. 정렬: 등록된 노드의 종류들이 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
+        // 8. 정렬: 등록된 노드의 종류들이 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
         bool need[2] = { false, false };
         for (const Target& t : targets) {
             for (uint32_t p = 0; p < t.passCount; ++p) {
@@ -964,7 +1232,7 @@ namespace yr {
             else { l.sorted[1].clear(); }
         }
 
-        // 8. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
+        // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
         for (const Target& t : targets) {
             TargetLayout layout;
@@ -1070,6 +1338,58 @@ namespace yr {
 
         // 5. 세트 3.
         upload();
+
+        // 6. 빛: 항목과 같은 차례(대기 승격 → DYNAMIC 전부 → SEMI 는 행렬·값이 다를 때만 → 디버그 STATIC 검사). GPU 로 올리지 않고
+        //    보기 갱신이 컬링해 세트 1 칸에 씁니다.
+        for (size_t p = 0; p < lightPending.lights.size(); ++p) {
+            SceneLightBase* light = lightPending.lights[p];
+            const uint32_t slot = lightPending.registrationSlot[p];
+            SceneLightBase::Registration& reg = light->registrations[slot];
+            LightBlock& b = lightBlocks[static_cast<uint32_t>(light->motion)];
+            const uint32_t i = static_cast<uint32_t>(b.lights.size());
+            const cmat4 m = static_cast<SceneLight<Source>*>(light)->source.getGlobalTransform();
+            b.lights.push_back(light);
+            b.registrationSlot.push_back(slot);
+            b.cx.push(0); b.cy.push(0); b.cz.push(0); b.r.push(0);
+            b.data.emplace_back();
+            b.models.emplace_back();
+            b.params.emplace_back();
+            writeLight(b, i, *light, m);
+            reg.index = i;
+            reg.pending = false;
+        }
+        lightPending.lights.clear();
+        lightPending.registrationSlot.clear();
+        {
+            LightBlock& b = lightBlocks[static_cast<uint32_t>(SceneMotion::DYNAMIC)];
+            for (uint32_t i = 0; i < b.lights.size(); ++i) {
+                writeLight(b, i, *b.lights[i], static_cast<SceneLight<Source>*>(b.lights[i])->source.getGlobalTransform());
+            }
+        }
+        {
+            LightBlock& b = lightBlocks[static_cast<uint32_t>(SceneMotion::SEMI)];
+            for (uint32_t i = 0; i < b.lights.size(); ++i) {
+                const cmat4 m = static_cast<SceneLight<Source>*>(b.lights[i])->source.getGlobalTransform();
+                if (std::memcmp(&m, &b.models[i], sizeof(cmat4)) == 0
+                    && std::memcmp(&b.lights[i]->params, &b.params[i], sizeof(SceneLightBase::Params)) == 0) { continue; }
+                writeLight(b, i, *b.lights[i], m);
+            }
+        }
+#ifndef NDEBUG
+        {
+            const LightBlock& b = lightBlocks[static_cast<uint32_t>(SceneMotion::STATIC)];
+            for (uint32_t i = 0; i < b.lights.size(); ++i) {
+                const SceneLight<Source>* light = static_cast<const SceneLight<Source>*>(b.lights[i]);
+                bool moved;
+                if constexpr (std::is_same_v<Source, TransformTap<3>>) { moved = light->source.isDirty(); }
+                else {
+                    const cmat4 m = light->source.getGlobalTransform();
+                    moved = std::memcmp(&m, &b.models[i], sizeof(cmat4)) != 0;
+                }
+                if (moved) { YR_DEBUG_ALERT("Scene3D: STATIC 으로 등록한 빛이 움직임(계약 위반)", i); }
+            }
+        }
+#endif
     }
 
     template class Scene3D<TransformTap<3>>;

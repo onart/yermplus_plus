@@ -51,11 +51,20 @@
 //           버퍼를 고치느라 그 기록을 기다립니다(결과는 같고 느려짐). 그때는 윗단이 빈 합류 노드 J 를 싱크의 가장 작은 키 선행으로 두고
 //           보기마다 precede(&J, k) 를 겁니다. 모든 씬·보기 갱신이 첫 기록을 던지기 전에 끝나 기다림이 없어집니다(addTarget 의 선행은
 //           그대로 안전망이고, 번호가 0 이 아니면 두 번 돌지 않음). 보기 하나·갈래 하나면 필요 없습니다.
-//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모아 조합마다 칸 하나(SceneViewData)를 씁니다.
-//           record 는 viewSlot(pass) 로 칸만 고릅니다. 화면 패스는 노드가 마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는
-//           맞는 칸이 없을 수 있고 그때는 같은 규약·회전의 칸을 씁니다(한 프레임 비율이 어긋남).
-//           세트는 동적 UBO 하나이고 셰이더는 세트 SCENE_VIEW_SET 에 블록 꼴을 SceneViewData 와 맞춰(std140) 선언합니다.
+//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나를 씁니다. 칸은
+//           SceneViewData(조합의 값) 바로 뒤에 SceneLightBlock(그 씬의 보이는 빛)이 오는 꼴이고, 번호는 씬 번호 × 조합 수 + 조합 번호
+//           입니다(씬이 없어도 씬 0 자리 칸은 있고 빛 수는 0). record 는 viewSlot(pass, 씬 번호) 로 칸만 고릅니다. 화면 패스는 노드가
+//           마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는 맞는 조합이 없을 수 있고 그때는 같은 규약·회전의 조합을 씁니다
+//           (한 프레임 비율이 어긋남). 세트는 동적 UBO 하나이고 셰이더는 세트 SCENE_VIEW_SET 에 블록 꼴을 SceneViewData(+ 빛을 쓰면
+//           SceneLightBlock)와 맞춰(std140) 선언합니다. 빛을 쓰지 않는 셰이더는 앞의 SceneViewData 만 선언해도 됩니다(같은 세트를 묶음).
 //           칸이 모자라면 두 배로 새로 만들어(세트 핸들이 바뀜) 그릴 때마다 다시 읽습니다. 실패는 세트 3 과 같게 다룹니다.
+//   빛      빛(SceneLight)은 항목과 같은 꼴로 씬에 등록합니다(소속 push·값 pull·출처·움직임 구분·씬 여럿). 지역 경계는 없고, 씬 갱신이
+//           출처의 위치·+Z 방향(크기는 보지 않음)과 빛의 값으로 월드 값(SceneLightData)과 컬링 구(점광은 범위 구, 스폿은 원뿔을 감싼 구)를
+//           만듭니다. 빛의 값(종류·색·세기·범위·각)의 반영 시점은 항목의 사용자 값과 같습니다(DYNAMIC 은 다음 씬 갱신, SEMI 는 행렬이나
+//           값이 바뀐 갱신, STATIC 은 첫 당김 때의 값). 보기 갱신이 (보기, 씬)마다 구를 컬링하고(방향광은 늘 보임), 상한
+//           SCENE_LIGHT_MAX 를 넘으면 방향광 → 세기(세기 × 색의 가장 큰 성분) / 거리² 큰 순으로 자릅니다. 거리는 카메라에서 컬링 구의
+//           겉까지이고(구 안이면 0.01 로 봄), 같으면 구분·번호 순입니다. 고른 빛은 그 순서대로 세트 1 칸의 빛 블록에 들어갑니다.
+//           빛의 등록·해제는 씬의 revision 을 바꾸지 않습니다(빛 블록은 보기 갱신 때의 사본이라 컬링 결과를 무효로 하지 않음).
 //   컬링    절두체는 보기마다 하나이고 클립 규약과 무관합니다. 비율은 조합들 중 가장 넓은 것이라 모든 패스를 덮습니다.
 //           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
@@ -149,6 +158,46 @@ namespace yr {
         vec4 targetSize;
     };
     static_assert(sizeof(SceneViewData) == 224, "SceneViewData 는 224B");
+
+    /// 빛 종류(SceneLight). 빛이 나아가는 방향은 출처 전역 행렬의 +Z 축입니다(카메라가 보는 쪽과 같음).
+    enum class LightType : uint8_t {
+        /// 방향광. 위치·범위를 보지 않고 늘 보입니다.
+        DIRECTIONAL,
+        /// 점광. 출처 위치에서 범위(range)까지.
+        POINT,
+        /// 스폿광. 출처 위치에서 +Z 쪽으로 범위까지, 바깥 각(setSpotAngles) 안.
+        SPOT,
+    };
+
+    /// (보기, 씬)마다 세트 1 칸에 넣는 빛의 상한. 보이는 빛이 이보다 많으면 방향광을 먼저 넣고, 나머지를 세기 / 거리² 가 큰
+    /// 순서로 넣어 넘치는 것은 버립니다(알리지 않음). 머리말 "빛".
+    constexpr uint32_t SCENE_LIGHT_MAX = 32;
+
+    /// 빛 하나(64B). 셰이더의 빛 배열 원소와 std140 으로 같은 꼴입니다. 값은 월드 공간입니다.
+    struct alignas(16) SceneLightData {
+        /// 월드 위치(방향광은 출처 위치 그대로, 셰이더는 보지 않음)와 범위.
+        vec4 positionRange;
+        /// 빛이 나아가는 월드 방향(정규화)과 종류(LightType 의 값을 float 로).
+        vec4 directionType;
+        /// 선형 RGB 색과 세기.
+        vec4 colorIntensity;
+        /// 스폿의 cos(안쪽 각)·cos(바깥 각). z·w 는 0(그림자 칸 자리, S4c).
+        vec4 spot;
+    };
+    static_assert(sizeof(SceneLightData) == 64, "SceneLightData 는 64B");
+
+    /// (보기, 씬)의 빛 블록. 세트 1 칸에서 SceneViewData 바로 뒤에 놓입니다(머리말 "세트 1"). std140 으로 셰이더와 같은 꼴입니다.
+    struct alignas(16) SceneLightBlock {
+        /// 씬의 반구 환경광(Scene3DBase::setAmbient): 위(+Y)·아래 색, w = 0.
+        vec4 ambientSky;
+        vec4 ambientGround;
+        /// x = 빛 수(SCENE_LIGHT_MAX 이하), 나머지 0.
+        uvec4 counts;
+        /// 앞 counts.x 개만 유효합니다. 방향광이 앞에 옵니다.
+        SceneLightData lights[SCENE_LIGHT_MAX];
+    };
+    static_assert(sizeof(SceneLightBlock) == 48 + 64 * SCENE_LIGHT_MAX, "SceneLightBlock 은 머리 48B + 빛 64B × 상한");
+
     /// 빌트인 규약에서 프레임 데이터가 들어가는 세트 번호(View3D::setFrameSet).
     constexpr uint32_t SCENE_FRAME_SET = 0;
     /// 빌트인 규약에서 패스·보기 데이터가 들어가는 세트 번호.
@@ -407,10 +456,87 @@ namespace yr {
         Source source;
     };
 
+    /// 빛의 출처와 무관한 부분(종류·값·구분·등록 기록). 직접 만들지 않고 SceneLight<Source> 로 만듭니다. 머리말 "빛".
+    /// 복사·이동하지 않습니다. 소멸하면 등록된 모든 씬에서 빠집니다. tick 스레드 전용.
+    class SceneLightBase {
+        friend class Scene3DBase;
+        template<class> friend class Scene3D;
+    public:
+        /// 등록 기록을 힙 없이 담는 칸 수. 넘으면 힙 배열로 옮깁니다.
+        static constexpr uint32_t INLINE_REGISTRATIONS = 1;
+
+        SceneLightBase(const SceneLightBase&) = delete;
+        SceneLightBase& operator=(const SceneLightBase&) = delete;
+
+        /// 종류. 열거형 밖이면 알린 뒤 false(그대로 둠).
+        bool setType(LightType t);
+        LightType getType() const noexcept { return static_cast<LightType>(params.type); }
+        /// 선형 RGB 색. 성분이 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 (1, 1, 1).
+        bool setColor(const vec3& c);
+        vec3 getColor() const noexcept { return vec3(params.color[0], params.color[1], params.color[2]); }
+        /// 세기(색에 곱함). 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 1.
+        bool setIntensity(float i);
+        float getIntensity() const noexcept { return params.intensity; }
+        /// 범위(월드 단위, 점광·스폿). 0 이하이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 10.
+        bool setRange(float r);
+        float getRange() const noexcept { return params.range; }
+        /// 스폿의 안쪽·바깥 반각(라디안). 0 ≤ inner ≤ outer < π/2 가 아니면 알린 뒤 false(그대로 둠). 기본 0·π/4.
+        bool setSpotAngles(float inner, float outer);
+        float getInnerAngle() const noexcept { return params.inner; }
+        float getOuterAngle() const noexcept { return params.outer; }
+
+        /// 움직임 구분을 정합니다. 등록된 동안에는 알린 뒤 false(그대로 둠). 기본 DYNAMIC.
+        bool setMotion(SceneMotion m);
+        SceneMotion getMotion() const noexcept { return motion; }
+
+    protected:
+        /// 점광, 흰색, 세기 1, 범위 10, 스폿 각 0·π/4, 구분 DYNAMIC.
+        SceneLightBase() = default;
+        ~SceneLightBase();
+
+    private:
+        /// 빛의 값. 씬이 SEMI 비교에 사본을 들고 memcmp 하므로 채움 칸이 없게 4바이트 칸만 둡니다.
+        struct Params {
+            float color[3];
+            float intensity;
+            float range;
+            float inner;
+            float outer;
+            uint32_t type;
+        };
+        struct Registration {
+            Scene3DBase* scene;
+            uint32_t index;        // 씬의 빛 구획(대기 중이면 대기 목록) 안 번호
+            bool pending;          // 아직 첫 당김 전(대기 목록에 있음)
+        };
+        void pushRegistration(const Registration& r);
+        /// i 번 기록을 맨 끝 기록으로 메웁니다. 옮겨진 기록이 가리키는 씬의 역참조도 고칩니다.
+        void dropRegistration(uint32_t i);
+
+        Params params{ { 1.0f, 1.0f, 1.0f }, 1.0f, 10.0f, 0.0f, 0.785398163f, static_cast<uint32_t>(LightType::POINT) };
+        Registration inlineRegistrations[INLINE_REGISTRATIONS];
+        Registration* registrations = inlineRegistrations;
+        uint16_t registrationCount = 0;
+        uint16_t registrationCapacity = INLINE_REGISTRATIONS;
+        SceneMotion motion = SceneMotion::DYNAMIC;
+    };
+
+    /// 씬에 등록하는 빛 하나. Source 는 머리말의 "출처"(위치와 +Z 방향을 당김). 나머지는 SceneLightBase.
+    template<class Source = TransformTap<3>>
+    class SceneLight final : public SceneLightBase {
+        static_assert(detail::IsSceneSource<Source, 3>::value, "출처는 TransformTap<3> 또는 TransformRef<3, C> 입니다");
+    public:
+        SceneLight() = default;
+
+        /// 위치·방향을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(없으면 원점에서 +Z).
+        Source source;
+    };
+
     /// 3D 렌더 씬의 출처와 무관한 부분(구획·경계 목록·세트 3). 직접 만들지 않고 Scene3D<Source> 로 만듭니다. 머리말 참고.
     /// 복사·이동하지 않습니다. 실행 그래프 노드이고(머리말 "시간"), 보기만 선행으로 겁니다.
     class Scene3DBase : ExecGraph {
         friend class RenderItem3DBase;
+        friend class SceneLightBase;
         friend class View3D;
     public:
         Scene3DBase(const Scene3DBase&) = delete;
@@ -442,14 +568,36 @@ namespace yr {
         /// STATIC 은 등록 수에 꼭 맞춰 다시 만들므로 무시합니다.
         void reserve(SceneMotion motion, uint32_t count);
 
+        /// 한 구획의 빛(SoA, 읽기 전용). 마지막 씬 갱신 때의 값이고, 그 뒤 등록한 것은 아직 없습니다. 컬링 구는 중심 cx·cy·cz 와
+        /// 반지름 r(16바이트 정렬, 4 의 배수까지 읽힘)이고 방향광은 (0, 0, 0)·0 입니다(보기는 종류로 걸러 늘 넣음).
+        /// data[i]·lights[i] 가 i 번 빛의 월드 값과 빛입니다. 빛의 등록·해제·씬 갱신이 있으면 무효입니다.
+        struct LightView {
+            const float* cx;
+            const float* cy;
+            const float* cz;
+            const float* r;
+            const SceneLightData* data;
+            SceneLightBase* const* lights;
+            uint32_t count;
+        };
+        LightView lights(SceneMotion motion) const;
+        /// 반구 환경광: 위(+Y)·아래 선형 RGB(셰이더가 법선 y 로 섞음). 성분이 음수이거나 유한하지 않으면 알린 뒤 그대로 둠. 기본 0.
+        /// 다음 보기 갱신부터 빛 블록에 들어갑니다.
+        void setAmbient(const vec3& sky, const vec3& ground);
+        vec3 getAmbientSky() const noexcept { return vec3(ambientSky.x, ambientSky.y, ambientSky.z); }
+        vec3 getAmbientGround() const noexcept { return vec3(ambientGround.x, ambientGround.y, ambientGround.z); }
+
     protected:
         explicit Scene3DBase(SceneBounds bounds);
-        /// 남은 항목의 등록을 지웁니다(항목은 그대로 삶).
+        /// 남은 항목·빛의 등록을 지웁니다(항목·빛은 그대로 삶).
         ~Scene3DBase() override;
 
         /// Scene3D::add·remove 의 몸통(출처 타입은 Scene3D 가 이미 맞춤).
         bool addItem(RenderItem3DBase* item);
         void removeItem(RenderItem3DBase* item);
+        /// Scene3D::addLight·removeLight 의 몸통.
+        bool addLightItem(SceneLightBase* light);
+        void removeLightItem(SceneLightBase* light);
 
         /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
@@ -483,8 +631,31 @@ namespace yr {
         /// 구획마다 버퍼·세트를 만들거나 늘리고 바뀐 칸을 올립니다(씬 갱신 끝).
         void upload();
 
+        /// 구분 하나의 빛 구획. 번호 i 의 빛·역참조·구·월드 값·당긴 행렬·값 사본이 같은 자리에 있습니다.
+        struct LightBlock {
+            std::vector<SceneLightBase*> lights;
+            std::vector<uint32_t> registrationSlot;    // lights[i]->registrations 안 번호
+            detail::AlignedFloatArray cx, cy, cz, r;
+            std::vector<SceneLightData> data;
+            std::vector<cmat4> models;                 // 마지막으로 당긴 행렬(SEMI 비교·TransformRef STATIC 검사)
+            std::vector<SceneLightBase::Params> params; // 마지막으로 쓴 값(SEMI 비교)
+        };
+        struct LightPending {
+            std::vector<SceneLightBase*> lights;
+            std::vector<uint32_t> registrationSlot;
+        };
+        /// 빛 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 빛의 기록 번호를 고칩니다.
+        void removeLightAt(SceneMotion motion, bool pending, uint32_t i);
+        void setLightRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
+        /// 행렬 m 으로 i 번 빛의 월드 값·구·사본을 씁니다.
+        static void writeLight(LightBlock& b, uint32_t i, const SceneLightBase& light, const cmat4& m);
+
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;
+        LightBlock lightBlocks[SCENE_MOTION_COUNT];
+        LightPending lightPending;
+        vec4 ambientSky{ 0, 0, 0, 0 };
+        vec4 ambientGround{ 0, 0, 0, 0 };
         std::vector<View3D*> views;   // 이 씬을 보는 보기
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1. 보기의 컬링 결과가 아직 맞는지 봄
         SceneBounds boundsType;
@@ -503,6 +674,11 @@ namespace yr {
         bool add(RenderItem3D<Source>* item) { return addItem(item); }
         /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
         void remove(RenderItem3D<Source>* item) { removeItem(item); }
+        /// 빛을 등록합니다. 빛의 움직임 구분에 맞는 구획으로, 다음 씬 갱신에서 첫 당김을 합니다.
+        /// nullptr·이미 이 씬에 있음은 알린 뒤 false(등록 안 함).
+        bool addLight(SceneLight<Source>* light) { return addLightItem(light); }
+        /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
+        void removeLight(SceneLight<Source>* light) { removeLightItem(light); }
 
     private:
         /// 씬 갱신.
@@ -579,10 +755,15 @@ namespace yr {
         void setFrameSet(const ShaderResourceSet* s) noexcept { frameSet = s; }
         const ShaderResourceSet* getFrameSet() const noexcept { return frameSet; }
 
+        /// 마지막 보기 갱신 때 sceneIndex 번째 씬에서 고른 빛(세트 1 칸의 빛 블록과 같은 것, 머리말 "빛"). 다음 보기 갱신까지 유효하고
+        /// 그 사이 빛이 해제되어도 사본이라 그대로입니다. 범위 밖 번호는 디버그에서 알린 뒤 빈 블록(빛 0).
+        const SceneLightBlock& visibleLights(uint32_t sceneIndex) const;
+
         /// 세트 1(동적 UBO 하나, 칸은 viewSlot). 없으면(조합 없음·디바이스 없음·생성 실패) 빈 핸들. 그릴 때마다 다시 읽습니다.
         const ShaderResourceSet& viewSet() const noexcept { return set; }
-        /// record 안에서 pass 에 맞는 세트 1 칸 번호. 맞는 조합이 없으면 같은 규약·회전, 그다음 같은 규약의 첫 칸, 없으면 0.
-        uint32_t viewSlot(const RenderPass& pass) const;
+        /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
+        /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
+        uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
 
         /// 공급(머리말 "공급"). 노드가 부릅니다.
         void record(RenderPass& pass) override;
@@ -595,6 +776,18 @@ namespace yr {
             std::vector<float> keys[SCENE_MOTION_COUNT];
             uint32_t count[SCENE_MOTION_COUNT];
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
+            SceneLightBlock lights;                          // 이번 보기 갱신에서 고른 빛
+        };
+        /// 세트 1 칸 하나((씬, 조합)마다).
+        struct Slot {
+            SceneViewData view;
+            SceneLightBlock lights;
+        };
+        /// 빛 고르기의 후보.
+        struct LightCandidate {
+            float score;          // 방향광은 +무한
+            uint8_t motion;
+            uint32_t index;       // 그 구분 빛 구획 안 번호
         };
         struct Target {
             PassGraph* pass;
@@ -614,12 +807,17 @@ namespace yr {
         void execute() override;
         /// 씬이 소멸할 때(Scene3DBase 소멸자) 그 씬을 목록과 선행에서만 뺍니다(뒤 씬들의 키를 당김).
         void dropScene(Scene3DBase* scene);
+        /// pass 에 맞는 조합 번호(viewSlot 의 조합 고르기).
+        uint32_t comboSlot(const RenderPass& pass) const;
 
         std::vector<Link> links;
         std::vector<Target> targets;
         std::vector<Combo> combos;
-        std::vector<SceneViewData> slots;   // 칸 사본(combos 와 같은 자리)
+        std::vector<SceneViewData> comboViews;   // 조합마다의 값(combos 와 같은 자리, 갱신 중에만)
+        std::vector<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
+        std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)
+        std::vector<uint32_t> lightIndices;                   // 빛 컬링 출력(갱신 중에만)
         UniformBuffer buffer;
         ShaderResourceSet set;
         const ShaderResourceSet* frameSet = nullptr;
