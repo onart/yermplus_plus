@@ -670,6 +670,7 @@ namespace yr {
         if (!target) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t viewIndex = viewSlot(pass);
         const TargetLayout layout = pass.targetLayout();
+        const ShaderResourceSet* frame = frameSet && *frameSet ? frameSet : nullptr;
 
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
@@ -709,6 +710,7 @@ namespace yr {
                     const uint32_t dynamicIndices[2] = { viewIndex, e.index };
                     DrawItem di;
                     di.pipeline = pipeline;
+                    if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
                     di.sets[SCENE_VIEW_SET] = &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
@@ -1508,6 +1510,7 @@ namespace yr {
         if (!target) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t viewIndex = viewSlot(pass);
         const TargetLayout layout = pass.targetLayout();
+        const ShaderResourceSet* frame = frameSet && *frameSet ? frameSet : nullptr;
 
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
@@ -1547,6 +1550,7 @@ namespace yr {
                     const uint32_t dynamicIndices[2] = { viewIndex, e.index };
                     DrawItem di;
                     di.pipeline = pipeline;
+                    if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
                     di.sets[SCENE_VIEW_SET] = &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;

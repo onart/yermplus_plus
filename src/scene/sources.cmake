@@ -2,4 +2,5 @@
 set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_material.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_unlit.cpp
 )

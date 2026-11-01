@@ -58,6 +58,9 @@
 //           더한 노드의 순서가 그 프레임에 정렬되어 있지 않으면 그 프레임은 NONE 으로 그립니다. 정렬은 지난 프레임의 순서에서
 //           삽입 정렬로 고치고, 많이 바뀌었으면 기수 정렬로 새로 합니다(detail::ViewSortCache). 꺼졌거나 세트 1 이 없으면 아무것도
 //           그리지 않습니다.
+//   세트 0  윗단이 만든 프레임 세트를 setFrameSet 으로 가리키면 record 가 모든 그리기의 세트 0 에 넣습니다(선언하지 않은 파이프라인은
+//           기록기가 건너뜀). 내용·갱신·수명은 윗단 몫이고(가리키는 동안 살아 있음), 동적 UBO·동적 저장 버퍼가 없어야 합니다
+//           (칸 번호를 넘기지 않음, 검사 안 함). 비었거나 nullptr 이면 묶지 않습니다.
 //           종류마다 항목의 그 종류 머티리얼(passMaterial: 안 그림 → 덮어쓰기 → 기본)의 파이프라인을 패스의 타깃 배치로 찾아
 //           그리고, 기하는 항목의 SceneGeometry 입니다. 세트 1 은 보기의 칸, 세트 2 는 그 머티리얼의 세트(동적 버퍼 없음, 비었으면
 //           직전 바인딩 유지), 세트 3 은 씬의 구분별 세트이고 칸 번호는 (세트 1 칸, 항목 번호)입니다. 세트 0 은 묶지 않습니다(직전
@@ -132,6 +135,8 @@ namespace yr {
         vec4 targetSize;
     };
     static_assert(sizeof(SceneViewData) == 224, "SceneViewData 는 224B");
+    /// 빌트인 규약에서 프레임 데이터가 들어가는 세트 번호(View3D::setFrameSet).
+    constexpr uint32_t SCENE_FRAME_SET = 0;
     /// 빌트인 규약에서 패스·보기 데이터가 들어가는 세트 번호.
     constexpr uint32_t SCENE_VIEW_SET = 1;
 
@@ -541,6 +546,10 @@ namespace yr {
         /// 마지막 보기 갱신 때의 컬링 절두체(규약 무관).
         const Frustum& cullingFrustum() const noexcept { return frustum; }
 
+        /// 세트 0(머리말의 "세트 0"). nullptr 이면 묶지 않습니다. 세트는 가리키는 동안 살아 있어야 합니다.
+        void setFrameSet(const ShaderResourceSet* s) noexcept { frameSet = s; }
+        const ShaderResourceSet* getFrameSet() const noexcept { return frameSet; }
+
         /// 세트 1(동적 UBO 하나, 칸은 viewSlot). 없으면(조합 없음·디바이스 없음·생성 실패) 빈 핸들. 그릴 때마다 다시 읽습니다.
         const ShaderResourceSet& viewSet() const noexcept { return set; }
         /// record 안에서 pass 에 맞는 세트 1 칸 번호. 맞는 조합이 없으면 같은 규약·회전, 그다음 같은 규약의 첫 칸, 없으면 0.
@@ -581,6 +590,7 @@ namespace yr {
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         UniformBuffer buffer;
         ShaderResourceSet set;
+        const ShaderResourceSet* frameSet = nullptr;
         Frustum frustum;
         vec4 sortAxis{ 0, 0, 1, 0 };
         float fovY = 1.04719755f;            // 60°
@@ -883,6 +893,10 @@ namespace yr {
         /// 마지막 보기 갱신 때의 컬링 사각형(월드). 공급할 패스가 없었으면 의미 없음.
         const Rect& cullingRect() const noexcept { return rect; }
 
+        /// View3D::setFrameSet 과 같습니다.
+        void setFrameSet(const ShaderResourceSet* s) noexcept { frameSet = s; }
+        const ShaderResourceSet* getFrameSet() const noexcept { return frameSet; }
+
         /// 세트 1(칸 SceneViewData2D). View3D::viewSet 과 같습니다.
         const ShaderResourceSet& viewSet() const noexcept { return set; }
         /// View3D::viewSlot 과 같습니다.
@@ -923,6 +937,7 @@ namespace yr {
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         UniformBuffer buffer;
         ShaderResourceSet set;
+        const ShaderResourceSet* frameSet = nullptr;
         Rect rect;
         vec2 sortAxis{ 0, -1 };
         uint32_t capacity = 0;
