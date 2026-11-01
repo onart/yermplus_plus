@@ -101,7 +101,7 @@ namespace yr {
         VERTEX_FORMAT,
         /// UNSUPPORTED: 점 그리기(준고급 POINT_LIST).
         POINT_LIST,
-        /// UNSUPPORTED: 색 타깃마다 블렌드가 다른데 장치가 독립 블렌드를 못 함.
+        /// UNSUPPORTED: 색 타깃마다 블렌드나 색 쓰기 마스크가 다른데 장치가 독립 블렌드를 못 함.
         INDEPENDENT_BLEND,
         /// UNSUPPORTED: SRC1 블렌드 인자(이중 소스)를 장치가 못 하거나 색 타깃이 장치 한도보다 많음.
         DUAL_SOURCE_BLEND,
@@ -335,6 +335,13 @@ namespace yr {
                                BlendFactor::ONE, BlendFactor::ONE_MINUS_SRC_ALPHA };
         }
     };
+
+    /// 색 쓰기 마스크(PipelineCreationOptions::colorWriteMask)의 비트. 꺼진 성분은 타깃에 쓰지 않습니다(블렌드 결과도).
+    constexpr uint8_t COLOR_WRITE_R = 1;
+    constexpr uint8_t COLOR_WRITE_G = 2;
+    constexpr uint8_t COLOR_WRITE_B = 4;
+    constexpr uint8_t COLOR_WRITE_A = 8;
+    constexpr uint8_t COLOR_WRITE_ALL = 0xf;
 
     /// 파이프라인이 그릴 타깃의 배치. 패스 객체 대신 이 값으로 파이프라인을 만듭니다(Vulkan 은 이 값으로
     /// 호환 렌더 패스를 만들어 둠, D3D12·WebGPU 는 타깃 포맷 그대로). 패스는 자기 배치를 이 값으로 내줍니다(G3).
@@ -687,6 +694,10 @@ namespace yr {
         DepthStencilTesting depthStencil;
         /// 색 타깃마다 하나(앞에서부터, 쓰지 않는 칸은 무시).
         AlphaBlend alphaBlend[TargetLayout::MAX_COLOR_TARGETS];
+        /// 색 타깃마다 쓰기 마스크(COLOR_WRITE_* 의 합, 앞에서부터, 쓰지 않는 칸은 무시). 4비트 밖이 켜져 있으면 INVALID_ARGUMENT.
+        /// 타깃마다 다르면 블렌드처럼 독립 블렌드가 필요합니다(없으면 UNSUPPORTED, INDEPENDENT_BLEND). 조각 셰이더가 없는 파이프라인(깊이만
+        /// 그리기)을 색 타깃이 있는 패스에 쓰려면 0 으로 두십시오(아니면 색 출력이 백엔드마다 정의되지 않음). 패스의 지우기에는 영향이 없습니다.
+        uint8_t colorWriteMask[TargetLayout::MAX_COLOR_TARGETS] = { COLOR_WRITE_ALL, COLOR_WRITE_ALL, COLOR_WRITE_ALL, COLOR_WRITE_ALL };
         Culling cullMode = Culling::BACK;
         FrontFace frontFace = FrontFace::CLOCKWISE;
         float blendConstant[4] = {};

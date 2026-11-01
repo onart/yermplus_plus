@@ -1553,6 +1553,10 @@ namespace yr {
         bool dualSource = false;
         for(uint32_t i = 0; i < colorCount; ++i) {
             const AlphaBlend& b = o.alphaBlend[i];
+            if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
                 dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
                     || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
@@ -1575,7 +1579,8 @@ namespace yr {
             WGPUColorTargetState& ct = colorTargets[i] = WGPU_COLOR_TARGET_STATE_INIT;
             ct.format = toWGPUFormat(tl.color[i]);
             ct.blend = b != AlphaBlend::overwrite() ? &bs : nullptr;
-            ct.writeMask = fsm ? WGPUColorWriteMask_All : WGPUColorWriteMask_None;   // 조각 셰이더가 없으면 빈 셰이더 + 쓰지 않음
+            // COLOR_WRITE_* 와 비트가 같음. 조각 셰이더가 없으면 빈 셰이더를 붙이므로 쓰지 않음(검증이 출력 없는 타깃의 쓰기를 막음)
+            ct.writeMask = fsm ? WGPUColorWriteMask(o.colorWriteMask[i]) : WGPUColorWriteMask_None;
         }
         if(dualSource && (!ctx->dualSource || colorCount > 1)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);

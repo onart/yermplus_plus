@@ -38,10 +38,12 @@ namespace yr {
                 caps->disablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glDisablei" + s).c_str()));
                 caps->blendFuncSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum, GLenum, GLenum)>(eglGetProcAddress(("glBlendFuncSeparatei" + s).c_str()));
                 caps->blendEquationSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum)>(eglGetProcAddress(("glBlendEquationSeparatei" + s).c_str()));
-                if(!caps->enablei || !caps->disablei || !caps->blendFuncSeparatei || !caps->blendEquationSeparatei) {
+                caps->colorMaski = reinterpret_cast<void (*)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean)>(eglGetProcAddress(("glColorMaski" + s).c_str()));
+                if(!caps->enablei || !caps->disablei || !caps->blendFuncSeparatei || !caps->blendEquationSeparatei || !caps->colorMaski) {
                     caps->enablei = caps->disablei = nullptr;
                     caps->blendFuncSeparatei = nullptr;
                     caps->blendEquationSeparatei = nullptr;
+                    caps->colorMaski = nullptr;
                 }
             }
             // ES 3.1 부터 간격 상한을 물을 수 있고, 3.0 은 상한이 없어 넉넉한 값(2048 — ES 3.1 최소 보장)으로 둡니다

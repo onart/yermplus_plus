@@ -7,7 +7,7 @@
 //   종류    UnlitPipeline 이 종류 셋을 등록합니다: 깊이 선행(앞→뒤), 불투명(앞→뒤), 반투명(뒤→앞). 노드에 이 순서로
 //           addTarget(node, pipeline.passes(), UnlitPipeline::PASS_COUNT) 처럼 주고, 노드의 패스에는 깊이 타깃이 있어야 합니다.
 //           깊이는 역 Z 입니다(지울 값 0, 가까울수록 큼).
-//   모드    UnlitMaterial 의 SOLID 는 깊이 선행(깊이만 씀, 조각 셰이더 없음)과 불투명(깊이 EQUAL, 쓰지 않음)에 그리고,
+//   모드    UnlitMaterial 의 SOLID 는 깊이 선행(깊이만 씀, 조각 셰이더 없음, 색 쓰기 마스크 0)과 불투명(깊이 EQUAL, 쓰지 않음)에 그리고,
 //           BLENDED 는 반투명(깊이 GREATER, 쓰지 않음, AlphaBlend::normal)에만 그립니다. 불투명은 깊이 선행이 쓴 깊이와 같은
 //           곳만 칠하므로, SOLID 를 그리는 노드에는 깊이 선행 종류가 불투명보다 앞에 있어야 합니다.
 //   정점    위치 float×3(location 0, 바이트 0) + uv float×2(location 1, 바이트 12), 간격 20. 인스턴스 흐름은 없습니다(물체는 세트 3).

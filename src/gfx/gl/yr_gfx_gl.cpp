@@ -93,6 +93,7 @@ namespace yr {
                 bool enable = false;
                 GLenum srcColor = GL_ONE, dstColor = GL_ZERO, srcAlpha = GL_ONE, dstAlpha = GL_ZERO;
                 GLenum colorOp = GL_FUNC_ADD, alphaOp = GL_FUNC_ADD;
+                uint8_t writeMask = COLOR_WRITE_ALL;   // COLOR_WRITE_* (색 지우기도 따르므로 지우기 앞에서 엶)
             } blend[TargetLayout::MAX_COLOR_TARGETS];
             float blendColor[4]{};
         };
@@ -1372,10 +1373,14 @@ namespace yr {
             fs.stencil[i].depthFail = STENCIL_OPS[static_cast<size_t>(works[i]->onDepthFail)];
             fs.stencil[i].pass = STENCIL_OPS[static_cast<size_t>(works[i]->onPass)];
         }
-        // 블렌드: 덮어쓰기면 끔. 타깃마다 따로(4.0 의 glBlendFuncSeparatei 등), SRC1 인자(이중 소스)는 색 타깃이 장치 한도(보통 1) 이하일 때만
+        // 블렌드: 덮어쓰기면 끔. 타깃마다 따로(4.0 의 glBlendFuncSeparatei·glColorMaski 등), SRC1 인자(이중 소스)는 색 타깃이 장치 한도(보통 1) 이하일 때만
         bool dualSource = false;
         for(uint32_t i = 0; i < colorCount; ++i) {
             const AlphaBlend& b = o.alphaBlend[i];
+            if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
                 dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
                     || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
@@ -1388,6 +1393,7 @@ namespace yr {
             fb.dstAlpha = BLEND_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
             fb.colorOp = BLEND_OPS[static_cast<size_t>(b.colorOp)];
             fb.alphaOp = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
+            fb.writeMask = o.colorWriteMask[i];
         }
         if(dualSource && colorCount > uint32_t(ctx->maxDualSource)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);
@@ -2097,6 +2103,9 @@ namespace yr {
                 glBlendFuncSeparatei(i, w.srcColor, w.dstColor, w.srcAlpha, w.dstAlpha);
             }
             if(all || c.colorOp != w.colorOp || c.alphaOp != w.alphaOp) glBlendEquationSeparatei(i, w.colorOp, w.alphaOp);
+            if(all || c.writeMask != w.writeMask) {
+                glColorMaski(i, (w.writeMask & COLOR_WRITE_R) != 0, (w.writeMask & COLOR_WRITE_G) != 0, (w.writeMask & COLOR_WRITE_B) != 0, (w.writeMask & COLOR_WRITE_A) != 0);
+            }
         }
         if(all || std::memcmp(cur.blendColor, want.blendColor, sizeof(want.blendColor)) != 0) {
             glBlendColor(want.blendColor[0], want.blendColor[1], want.blendColor[2], want.blendColor[3]);
@@ -2353,6 +2362,15 @@ namespace yr {
         GLenum dontCare[TargetLayout::MAX_COLOR_TARGETS + 1]{};
         GLsizei dontCareCount = 0;
         const GLenum depthAttachment = hasStencil(o.depth.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+        // 색 지우기는 색 쓰기 마스크를 따르므로 열어 둠(전역 함수가 모든 타깃에 넣음)
+        {
+            bool open = ctx->stateKnown;
+            for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) open = open && ctx->state.blend[i].writeMask == COLOR_WRITE_ALL;
+            if(!open) {
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
+            }
+        }
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
             if(o.color[i].load == LoadOp::CLEAR) glClearNamedFramebufferfv(rp->fbo, GL_COLOR, GLint(i), o.color[i].clear);
             else if(o.color[i].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR_ATTACHMENT0 + i;
@@ -2720,6 +2738,15 @@ namespace yr {
         GLenum dontCare[2]{};
         GLsizei dontCareCount = 0;
         const GLenum depthAttachment = hasStencil(o.depth.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+        // 색 지우기는 색 쓰기 마스크를 따르므로 열어 둠(전역 함수가 모든 타깃에 넣음)
+        {
+            bool open = ctx->stateKnown;
+            for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) open = open && ctx->state.blend[i].writeMask == COLOR_WRITE_ALL;
+            if(!open) {
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
+            }
+        }
         if(o.color[0].load == LoadOp::CLEAR) glClearNamedFramebufferfv(rp->fbo, GL_COLOR, 0, o.color[0].clear);
         else if(o.color[0].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR_ATTACHMENT0;
         if(rp->depth && o.depth.load == LoadOp::CLEAR) {
@@ -2768,6 +2795,13 @@ namespace yr {
         else {
             glScissor(0, 0, GLsizei(width), GLsizei(height));
             glDisable(GL_FRAMEBUFFER_SRGB);
+            // blit 도 색 쓰기 마스크를 따를 수 있어 열어 둠(이 컨텍스트의 마지막 파이프라인이 막았을 수 있음)
+            bool open = ctx->stateKnown;
+            for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) open = open && ctx->state.blend[i].writeMask == COLOR_WRITE_ALL;
+            if(!open) {
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
+            }
         }
         glBlitNamedFramebuffer(source, 0, 0, 0, GLint(width), GLint(height), 0, GLint(height), GLint(width), 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         if(isMain) glEnable(GL_FRAMEBUFFER_SRGB);

@@ -15,11 +15,12 @@ namespace yr::gles_common {
 
     /// 플랫폼이 init 때 채우는 차이.
     struct PlatformCaps {
-        /// 타깃별 블렌드(ES 3.2 코어 또는 OES_draw_buffers_indexed). 없으면 nullptr 이고, 타깃마다 다른 블렌드는 UNSUPPORTED 입니다.
+        /// 타깃별 블렌드·색 쓰기 마스크(ES 3.2 코어 또는 OES_draw_buffers_indexed). 없으면 nullptr 이고, 타깃마다 다른 블렌드·마스크는 UNSUPPORTED 입니다.
         void (*enablei)(GLenum cap, GLuint index) = nullptr;
         void (*disablei)(GLenum cap, GLuint index) = nullptr;
         void (*blendFuncSeparatei)(GLuint buf, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha) = nullptr;
         void (*blendEquationSeparatei)(GLuint buf, GLenum modeRGB, GLenum modeAlpha) = nullptr;
+        void (*colorMaski)(GLuint buf, GLboolean r, GLboolean g, GLboolean b, GLboolean a) = nullptr;
         /// 정점 속성 간격 상한(ES 3.1+ 는 GL_MAX_VERTEX_ATTRIB_STRIDE, WebGL 은 255).
         GLint maxAttribStride = 2048;
         /// WebGL 의 추가 제약(WebGL 2 사양 §5·WebGL 1 §6): 정점 속성 오프셋·간격이 성분 크기의 배수, 스텐실 앞·뒷면 기준값·마스크가 같음,

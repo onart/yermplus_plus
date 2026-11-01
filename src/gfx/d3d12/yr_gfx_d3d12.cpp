@@ -2499,7 +2499,11 @@ namespace yr {
                     return {};
                 }
             }
-            bd.IndependentBlendEnable |= i > 0 && b != o.alphaBlend[0];
+            if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            bd.IndependentBlendEnable |= i > 0 && (b != o.alphaBlend[0] || o.colorWriteMask[i] != o.colorWriteMask[0]);
             D3D12_RENDER_TARGET_BLEND_DESC& rt = bd.RenderTarget[i];
             rt.BlendEnable = b != AlphaBlend::overwrite() ? TRUE : FALSE;
             rt.SrcBlend = COLOR_FACTORS[static_cast<size_t>(b.srcColorFactor)];
@@ -2509,7 +2513,7 @@ namespace yr {
             rt.DestBlendAlpha = ALPHA_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
             rt.BlendOpAlpha = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
             rt.LogicOp = D3D12_LOGIC_OP_NOOP;
-            rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+            rt.RenderTargetWriteMask = o.colorWriteMask[i];   // COLOR_WRITE_* 와 비트가 같음
         }
         if(dualSource && colorCount > 1) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);

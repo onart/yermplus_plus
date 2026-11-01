@@ -22,6 +22,9 @@ namespace {
     EM_JS(void, yrWebglBlendEquationSeparatei, (unsigned buf, unsigned modeRGB, unsigned modeAlpha), {
         GLctx.yrIndexedBlend.blendEquationSeparateiOES(buf, modeRGB, modeAlpha);
     });
+    EM_JS(void, yrWebglColorMaski, (GLuint buf, GLboolean r, GLboolean g, GLboolean b, GLboolean a), {
+        GLctx.yrIndexedBlend.colorMaskiOES(buf, !!r, !!g, !!b, !!a);
+    });
 }
 
 namespace yr {
@@ -39,6 +42,7 @@ namespace yr {
                 caps->disablei = yrWebglDisablei;
                 caps->blendFuncSeparatei = yrWebglBlendFuncSeparatei;
                 caps->blendEquationSeparatei = yrWebglBlendEquationSeparatei;
+                caps->colorMaski = yrWebglColorMaski;
             }
             caps->maxAttribStride = 255;   // WebGL 1 §6.6, WebGL 2 도 같음
             caps->webglRules = true;

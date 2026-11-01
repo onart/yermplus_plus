@@ -93,7 +93,10 @@ namespace yr {
         if (mode_ == UnlitMode::SOLID) {
             po.depthStencil.comparison = CompareOp::GREATER;
             po.depthStencil.depthWrite = true;
+            // 조각 셰이더가 없으므로 색을 쓰지 않음(패스의 색 타깃 수와 무관하게 모든 칸)
+            for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = 0; }
             setPass(pipeline.depthPrepass(), po);
+            for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
             po.fragmentShader = &pipeline.fragmentShader;
             po.depthStencil.comparison = CompareOp::EQUAL;
             po.depthStencil.depthWrite = false;

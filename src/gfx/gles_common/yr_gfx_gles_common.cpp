@@ -96,6 +96,7 @@ namespace yr {
                 bool enable = false;
                 GLenum srcColor = GL_ONE, dstColor = GL_ZERO, srcAlpha = GL_ONE, dstAlpha = GL_ZERO;
                 GLenum colorOp = GL_FUNC_ADD, alphaOp = GL_FUNC_ADD;
+                uint8_t writeMask = COLOR_WRITE_ALL;   // COLOR_WRITE_* (색 지우기도 따르므로 지우기 앞에서 엶)
             } blend[TargetLayout::MAX_COLOR_TARGETS];
             float blendColor[4]{};
         };
@@ -1181,11 +1182,15 @@ namespace yr {
         bool dualSource = false;
         for(uint32_t i = 0; i < colorCount; ++i) {
             const AlphaBlend& b = o.alphaBlend[i];
+            if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
                 dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
                     || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
             }
-            if(i > 0 && b != o.alphaBlend[0]) p->independentBlend = true;
+            if(i > 0 && (b != o.alphaBlend[0] || o.colorWriteMask[i] != o.colorWriteMask[0])) p->independentBlend = true;
             FixedState::Blend& fb = fs.blend[i];
             fb.enable = b != AlphaBlend::overwrite();
             fb.srcColor = BLEND_FACTORS[static_cast<size_t>(b.srcColorFactor)];
@@ -1194,6 +1199,7 @@ namespace yr {
             fb.dstAlpha = BLEND_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
             fb.colorOp = BLEND_OPS[static_cast<size_t>(b.colorOp)];
             fb.alphaOp = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
+            fb.writeMask = o.colorWriteMask[i];
             // WebGL: 색 인자의 원본·대상에 CONSTANT_COLOR 계열과 CONSTANT_ALPHA 계열을 함께 쓰지 못함
             const bool constantColor = fb.srcColor == GL_CONSTANT_COLOR || fb.srcColor == GL_ONE_MINUS_CONSTANT_COLOR
                 || fb.dstColor == GL_CONSTANT_COLOR || fb.dstColor == GL_ONE_MINUS_CONSTANT_COLOR;
@@ -1751,11 +1757,12 @@ namespace yr {
             if(all || c.fail != w.fail || c.depthFail != w.depthFail || c.pass != w.pass) glStencilOpSeparate(faces[i], w.fail, w.depthFail, w.pass);
         }
         // 블렌드: 타깃별이면 확장 함수로 칸마다, 아니면 전역 함수 한 번(모든 칸이 같은 값이 됨)
-        bool enableDiffers = all, funcDiffers = all, opDiffers = all;
+        bool enableDiffers = all, funcDiffers = all, opDiffers = all, maskDiffers = all;
         for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
             const FixedState::Blend& c = cur.blend[i];
             const FixedState::Blend& w = want.blend[i];
             enableDiffers |= c.enable != w.enable;
+            maskDiffers |= c.writeMask != w.writeMask;
             funcDiffers |= c.srcColor != w.srcColor || c.dstColor != w.dstColor || c.srcAlpha != w.srcAlpha || c.dstAlpha != w.dstAlpha;
             opDiffers |= c.colorOp != w.colorOp || c.alphaOp != w.alphaOp;
         }
@@ -1769,6 +1776,9 @@ namespace yr {
                     caps.blendFuncSeparatei(i, w.srcColor, w.dstColor, w.srcAlpha, w.dstAlpha);
                 }
                 if(all || c.colorOp != w.colorOp || c.alphaOp != w.alphaOp) caps.blendEquationSeparatei(i, w.colorOp, w.alphaOp);
+                if(all || c.writeMask != w.writeMask) {
+                    caps.colorMaski(i, (w.writeMask & COLOR_WRITE_R) != 0, (w.writeMask & COLOR_WRITE_G) != 0, (w.writeMask & COLOR_WRITE_B) != 0, (w.writeMask & COLOR_WRITE_A) != 0);
+                }
             }
         }
         else {
@@ -1776,6 +1786,9 @@ namespace yr {
             if(enableDiffers) { if(w.enable) glEnable(GL_BLEND); else glDisable(GL_BLEND); }
             if(funcDiffers) glBlendFuncSeparate(w.srcColor, w.dstColor, w.srcAlpha, w.dstAlpha);
             if(opDiffers) glBlendEquationSeparate(w.colorOp, w.alphaOp);
+            if(maskDiffers) {
+                glColorMask((w.writeMask & COLOR_WRITE_R) != 0, (w.writeMask & COLOR_WRITE_G) != 0, (w.writeMask & COLOR_WRITE_B) != 0, (w.writeMask & COLOR_WRITE_A) != 0);
+            }
         }
         if(all || std::memcmp(cur.blendColor, want.blendColor, sizeof(want.blendColor)) != 0) {
             glBlendColor(want.blendColor[0], want.blendColor[1], want.blendColor[2], want.blendColor[3]);
@@ -2028,6 +2041,15 @@ namespace yr {
         GLenum dontCare[TargetLayout::MAX_COLOR_TARGETS + 1]{};
         GLsizei dontCareCount = 0;
         const GLenum depthAttachment = hasStencil(o.depth.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+        // 색 지우기는 색 쓰기 마스크를 따르므로 열어 둠(전역 함수가 모든 타깃에 넣음)
+        {
+            bool open = ctx->stateKnown;
+            for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) open = open && ctx->state.blend[i].writeMask == COLOR_WRITE_ALL;
+            if(!open) {
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
+            }
+        }
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
             if(o.color[i].load == LoadOp::CLEAR) glClearBufferfv(GL_COLOR, GLint(i), o.color[i].clear);
             else if(o.color[i].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR_ATTACHMENT0 + i;
@@ -2182,6 +2204,15 @@ namespace yr {
         glScissor(0, 0, GLsizei(width), GLsizei(height));
         GLenum dontCare[3]{};
         GLsizei dontCareCount = 0;
+        // 색 지우기는 색 쓰기 마스크를 따르므로 열어 둠(전역 함수가 모든 타깃에 넣음)
+        {
+            bool open = ctx->stateKnown;
+            for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) open = open && ctx->state.blend[i].writeMask == COLOR_WRITE_ALL;
+            if(!open) {
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) ctx->state.blend[i].writeMask = COLOR_WRITE_ALL;
+            }
+        }
         if(o.color[0].load == LoadOp::CLEAR) glClearBufferfv(GL_COLOR, 0, o.color[0].clear);
         else if(o.color[0].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR;
         if(hasDepth && o.depth.load == LoadOp::CLEAR) {

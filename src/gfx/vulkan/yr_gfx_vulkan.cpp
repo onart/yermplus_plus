@@ -2967,16 +2967,20 @@ namespace yr {
             return {};
         }
 
-        // 블렌드: 덮어쓰기면 끔. 색 타깃마다 다르면 independentBlend, SRC1 인자면 dualSrcBlend(+ 장치의 색 타깃 수 한도)가 필요합니다.
+        // 블렌드: 덮어쓰기면 끔. 색 타깃마다 블렌드·쓰기 마스크가 다르면 independentBlend, SRC1 인자면 dualSrcBlend(+ 장치의 색 타깃 수 한도)가 필요합니다.
         VkPipelineColorBlendAttachmentState blends[TargetLayout::MAX_COLOR_TARGETS]{};
         bool dualSource = false, independent = false;
         for(uint32_t i = 0; i < colorCount; ++i) {
             const AlphaBlend& b = o.alphaBlend[i];
+            if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
                 dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
                     || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
             }
-            independent |= i > 0 && b != o.alphaBlend[0];
+            independent |= i > 0 && (b != o.alphaBlend[0] || o.colorWriteMask[i] != o.colorWriteMask[0]);
             blends[i].blendEnable = b != AlphaBlend::overwrite() ? VK_TRUE : VK_FALSE;
             blends[i].srcColorBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.srcColorFactor)];
             blends[i].dstColorBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.dstColorFactor)];
@@ -2984,7 +2988,7 @@ namespace yr {
             blends[i].srcAlphaBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.srcAlphaFactor)];
             blends[i].dstAlphaBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.dstAlphaFactor)];
             blends[i].alphaBlendOp = BLEND_OPS[static_cast<size_t>(b.alphaOp)];
-            blends[i].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            blends[i].colorWriteMask = VkColorComponentFlags(o.colorWriteMask[i]);   // COLOR_WRITE_* 와 비트가 같음
         }
         if(independent && !ctx->features.independentBlend) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::INDEPENDENT_BLEND);
