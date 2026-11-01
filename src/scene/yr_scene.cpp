@@ -279,7 +279,7 @@ namespace yr {
 
     // ================================================================ Scene3DBase
 
-    Scene3DBase::Scene3DBase(SceneBounds bounds) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_SCENE), boundsType(bounds) {}
+    Scene3DBase::Scene3DBase(SceneBounds bounds) : boundsType(bounds) {}
 
     Scene3DBase::~Scene3DBase() {
         // 항목 쪽 기록만 지웁니다. 같은 항목의 다른 기록이 옮겨지며 이 씬의 역참조를 고칠 수 있으므로 배열은 끝까지 둡니다.
@@ -511,12 +511,30 @@ namespace yr {
 
     // ================================================================ View3D
 
-    View3D::View3D() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_VIEW), zFar(std::numeric_limits<float>::infinity()) {}
+    View3D::View3D() : zFar(std::numeric_limits<float>::infinity()) {}
 
     View3D::~View3D() {
+        // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             std::vector<View3D*>& v = l.scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
+        }
+        for (const Target& t : targets) {
+            if (!hasSuccessor(t.graph)) { continue; }   // 노드가 먼저 소멸함(또는 윗단이 키를 덮어씀): 건드리지 않음
+            if (t.pass && t.pass->getRecorder() == this) { t.pass->setRecorder(nullptr); }
+            if (t.present && t.present->getRecorder() == this) { t.present->setRecorder(nullptr); }
+        }
+    }
+
+    void View3D::setEnabled(bool on) {
+        enabled = on;
+        freeze(!on);
+        if (on) { return; }
+        // 얼면 실행이 없으므로 목록을 여기서 비웁니다(낡은 목록으로 그리지 않게).
+        for (Link& l : links) {
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+            l.sorted[0].invalidate();
+            l.sorted[1].invalidate();
         }
     }
 
@@ -558,15 +576,16 @@ namespace yr {
         l.revision = scene->revision;
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
         scene->views.push_back(this);
+        setPredecessor(int(links.size() - 1), static_cast<ExecGraph*>(scene));
         return true;
     }
 
     void View3D::removeScene(Scene3DBase* scene) {
-        for (size_t i = 0; i < links.size(); ++i) {
-            if (links[i].scene != scene) { continue; }
+        for (const Link& l : links) {
+            if (l.scene != scene) { continue; }
             std::vector<View3D*>& v = scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
-            links.erase(links.begin() + std::ptrdiff_t(i));
+            dropScene(scene);
             return;
         }
         YR_DEBUG_ALERT("View3D::removeScene: 보고 있지 않은 씬");
@@ -574,17 +593,23 @@ namespace yr {
 
     void View3D::dropScene(Scene3DBase* scene) {
         for (size_t i = 0; i < links.size(); ++i) {
-            if (links[i].scene == scene) { links.erase(links.begin() + std::ptrdiff_t(i)); return; }
+            if (links[i].scene != scene) { continue; }
+            links.erase(links.begin() + std::ptrdiff_t(i));
+            // 선행 키 = 씬 번호. 뒤 씬들을 한 칸씩 당기고 끝 칸을 비웁니다(빠진 씬은 덮이거나 비워지며 끊김).
+            for (size_t j = i; j < links.size(); ++j) { setPredecessor(int(j), static_cast<ExecGraph*>(links[j].scene)); }
+            setPredecessor(int(links.size()), nullptr);
+            return;
         }
     }
 
-    bool View3D::addTarget(PassGraph* node, const ScenePass* passes, uint32_t count) {
+    bool View3D::addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
         if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        Target added{ node, nullptr, {}, count };
+        if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        Target added{ node, nullptr, {}, count, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -592,17 +617,20 @@ namespace yr {
             }
             added.passes[i] = passes[i];
         }
+        if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
         targets.push_back(added);
         return true;
     }
 
-    bool View3D::addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count) {
+    bool View3D::addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
         if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        Target added{ nullptr, node, {}, count };
+        if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        Target added{ nullptr, node, {}, count, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -610,6 +638,8 @@ namespace yr {
             }
             added.passes[i] = passes[i];
         }
+        if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
         targets.push_back(added);
         return true;
     }
@@ -618,10 +648,35 @@ namespace yr {
         for (size_t i = 0; node && i < targets.size(); ++i) {
             const Target& t = targets[i];
             if (static_cast<GfxGraph*>(t.pass) != node && static_cast<GfxGraph*>(t.present) != node) { continue; }
+            if (hasSuccessor(t.graph)) {   // 노드가 살아 있고 이 보기가 아직 선행일 때만
+                if (t.pass && t.pass->getRecorder() == this) { t.pass->setRecorder(nullptr); }
+                if (t.present && t.present->getRecorder() == this) { t.present->setRecorder(nullptr); }
+                if (node->getPredecessor(t.key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(t.key, nullptr); }
+            }
             targets.erase(targets.begin() + std::ptrdiff_t(i));
             return;
         }
         YR_DEBUG_ALERT("View3D::removeTarget: 등록하지 않은 노드");
+    }
+
+    void View3D::precede(ExecGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View3D::precede: nullptr"); return; }
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
+    }
+
+    void View3D::precede(GfxGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View3D::precede: nullptr"); return; }
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
+    }
+
+    void View3D::unprecede(ExecGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View3D::unprecede: nullptr"); return; }
+        if (hasSuccessor(node) && node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+    }
+
+    void View3D::unprecede(GfxGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View3D::unprecede: nullptr"); return; }
+        if (hasSuccessor(node) && node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
     }
 
     View3D::VisibleList View3D::visible(uint32_t sceneIndex, SceneMotion motion) const {
@@ -656,15 +711,15 @@ namespace yr {
     }
 
     void View3D::record(RenderPass& pass) {
-        if (!enabled || !set) { return; }
+        if (!set) { return; }   // 꺼진 보기는 목록이 비어 그릴 것이 없음(setEnabled)
         // 노드의 종류들: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
         const Target* target = nullptr;
         for (const Target& t : targets) {
-            if (t.pass && t.pass->getPass().get() == pass.get()) { target = &t; break; }
+            if (t.pass && hasSuccessor(t.graph) && t.pass->getPass().get() == pass.get()) { target = &t; break; }
         }
         if (!target) {
             for (const Target& t : targets) {
-                if (t.present) { target = &t; break; }
+                if (t.present && hasSuccessor(t.graph)) { target = &t; break; }
             }
         }
         if (!target) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
@@ -728,13 +783,14 @@ namespace yr {
         }
     }
 
-    void View3D::update(std::chrono::nanoseconds) {
+    void View3D::execute() {
+        // 먼저 소멸한 노드(또는 윗단이 키를 덮어써 이 보기를 당기지 않는 노드)는 목록에서 뺍니다.
+        targets.erase(std::remove_if(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
         for (Link& l : links) {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
             l.sorted[0].invalidate();
             l.sorted[1].invalidate();
         }
-        if (!enabled) { return; }
 
         // 1. 카메라.
         const cmat4 g = camera.getGlobalTransform();
@@ -943,7 +999,7 @@ namespace yr {
     // ================================================================ Scene3D<Source>
 
     template<class Source>
-    void Scene3D<Source>::update(std::chrono::nanoseconds) {
+    void Scene3D<Source>::execute() {
         ++revision;
         // 1. 대기 목록: 첫 당김 후 구분의 구획 끝에 붙입니다.
         for (size_t p = 0; p < pending.items.size(); ++p) {
@@ -1151,7 +1207,7 @@ namespace yr {
 
     // ================================================================ Scene2DBase
 
-    Scene2DBase::Scene2DBase(SceneBounds2D bounds) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_SCENE), boundsType(bounds) {}
+    Scene2DBase::Scene2DBase(SceneBounds2D bounds) : boundsType(bounds) {}
 
     Scene2DBase::~Scene2DBase() {
         // 항목 쪽 기록만 지웁니다. 같은 항목의 다른 기록이 옮겨지며 이 씬의 역참조를 고칠 수 있으므로 배열은 끝까지 둡니다.
@@ -1369,12 +1425,30 @@ namespace yr {
 
     // ================================================================ View2D
 
-    View2D::View2D() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_VIEW) {}
+    View2D::View2D() {}
 
     View2D::~View2D() {
+        // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             std::vector<View2D*>& v = l.scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
+        }
+        for (const Target& t : targets) {
+            if (!hasSuccessor(t.graph)) { continue; }   // 노드가 먼저 소멸함(또는 윗단이 키를 덮어씀): 건드리지 않음
+            if (t.pass && t.pass->getRecorder() == this) { t.pass->setRecorder(nullptr); }
+            if (t.present && t.present->getRecorder() == this) { t.present->setRecorder(nullptr); }
+        }
+    }
+
+    void View2D::setEnabled(bool on) {
+        enabled = on;
+        freeze(!on);
+        if (on) { return; }
+        // 얼면 실행이 없으므로 목록을 여기서 비웁니다(낡은 목록으로 그리지 않게).
+        for (Link& l : links) {
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
+            l.sorted[0].invalidate();
+            l.sorted[1].invalidate();
         }
     }
 
@@ -1398,15 +1472,16 @@ namespace yr {
         l.revision = scene->revision;
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
         scene->views.push_back(this);
+        setPredecessor(int(links.size() - 1), static_cast<ExecGraph*>(scene));
         return true;
     }
 
     void View2D::removeScene(Scene2DBase* scene) {
-        for (size_t i = 0; i < links.size(); ++i) {
-            if (links[i].scene != scene) { continue; }
+        for (const Link& l : links) {
+            if (l.scene != scene) { continue; }
             std::vector<View2D*>& v = scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
-            links.erase(links.begin() + std::ptrdiff_t(i));
+            dropScene(scene);
             return;
         }
         YR_DEBUG_ALERT("View2D::removeScene: 보고 있지 않은 씬");
@@ -1414,17 +1489,23 @@ namespace yr {
 
     void View2D::dropScene(Scene2DBase* scene) {
         for (size_t i = 0; i < links.size(); ++i) {
-            if (links[i].scene == scene) { links.erase(links.begin() + std::ptrdiff_t(i)); return; }
+            if (links[i].scene != scene) { continue; }
+            links.erase(links.begin() + std::ptrdiff_t(i));
+            // 선행 키 = 씬 번호. 뒤 씬들을 한 칸씩 당기고 끝 칸을 비웁니다(빠진 씬은 덮이거나 비워지며 끊김).
+            for (size_t j = i; j < links.size(); ++j) { setPredecessor(int(j), static_cast<ExecGraph*>(links[j].scene)); }
+            setPredecessor(int(links.size()), nullptr);
+            return;
         }
     }
 
-    bool View2D::addTarget(PassGraph* node, const ScenePass* passes, uint32_t count) {
+    bool View2D::addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View2D::addTarget: nullptr"); return false; }
         if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View2D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.pass == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
         }
-        Target added{ node, nullptr, {}, count };
+        if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View2D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        Target added{ node, nullptr, {}, count, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View2D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -1432,17 +1513,20 @@ namespace yr {
             }
             added.passes[i] = passes[i];
         }
+        if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
         targets.push_back(added);
         return true;
     }
 
-    bool View2D::addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count) {
+    bool View2D::addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count) {
         if (!node) { YR_DEBUG_ALERT("View2D::addTarget: nullptr"); return false; }
         if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View2D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.present == node) { YR_DEBUG_ALERT("View2D::addTarget: 이미 있는 노드"); return false; }
         }
-        Target added{ nullptr, node, {}, count };
+        if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View2D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        Target added{ nullptr, node, {}, count, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View2D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -1450,6 +1534,8 @@ namespace yr {
             }
             added.passes[i] = passes[i];
         }
+        if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
         targets.push_back(added);
         return true;
     }
@@ -1458,10 +1544,35 @@ namespace yr {
         for (size_t i = 0; node && i < targets.size(); ++i) {
             const Target& t = targets[i];
             if (static_cast<GfxGraph*>(t.pass) != node && static_cast<GfxGraph*>(t.present) != node) { continue; }
+            if (hasSuccessor(t.graph)) {   // 노드가 살아 있고 이 보기가 아직 선행일 때만
+                if (t.pass && t.pass->getRecorder() == this) { t.pass->setRecorder(nullptr); }
+                if (t.present && t.present->getRecorder() == this) { t.present->setRecorder(nullptr); }
+                if (node->getPredecessor(t.key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(t.key, nullptr); }
+            }
             targets.erase(targets.begin() + std::ptrdiff_t(i));
             return;
         }
         YR_DEBUG_ALERT("View2D::removeTarget: 등록하지 않은 노드");
+    }
+
+    void View2D::precede(ExecGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View2D::precede: nullptr"); return; }
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
+    }
+
+    void View2D::precede(GfxGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View2D::precede: nullptr"); return; }
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
+    }
+
+    void View2D::unprecede(ExecGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View2D::unprecede: nullptr"); return; }
+        if (hasSuccessor(node) && node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+    }
+
+    void View2D::unprecede(GfxGraph* node, int key) {
+        if (!node) { YR_DEBUG_ALERT("View2D::unprecede: nullptr"); return; }
+        if (hasSuccessor(node) && node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
     }
 
     View2D::VisibleList View2D::visible(uint32_t sceneIndex, SceneMotion motion) const {
@@ -1496,15 +1607,15 @@ namespace yr {
     }
 
     void View2D::record(RenderPass& pass) {
-        if (!enabled || !set) { return; }
+        if (!set) { return; }   // 꺼진 보기는 목록이 비어 그릴 것이 없음(setEnabled)
         // 노드의 종류들: 패스 노드는 패스 핸들로, 못 찾으면 첫 화면 노드.
         const Target* target = nullptr;
         for (const Target& t : targets) {
-            if (t.pass && t.pass->getPass().get() == pass.get()) { target = &t; break; }
+            if (t.pass && hasSuccessor(t.graph) && t.pass->getPass().get() == pass.get()) { target = &t; break; }
         }
         if (!target) {
             for (const Target& t : targets) {
-                if (t.present) { target = &t; break; }
+                if (t.present && hasSuccessor(t.graph)) { target = &t; break; }
             }
         }
         if (!target) { YR_DEBUG_ALERT("View2D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
@@ -1568,13 +1679,14 @@ namespace yr {
         }
     }
 
-    void View2D::update(std::chrono::nanoseconds) {
+    void View2D::execute() {
+        // 먼저 소멸한 노드(또는 윗단이 키를 덮어써 이 보기를 당기지 않는 노드)는 목록에서 뺍니다.
+        targets.erase(std::remove_if(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
         for (Link& l : links) {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
             l.sorted[0].invalidate();
             l.sorted[1].invalidate();
         }
-        if (!enabled) { return; }
 
         // 1. 카메라.
         const cmat3 g = camera.getGlobalTransform();
@@ -1774,7 +1886,7 @@ namespace yr {
     // ================================================================ Scene2D<Source>
 
     template<class Source>
-    void Scene2D<Source>::update(std::chrono::nanoseconds) {
+    void Scene2D<Source>::execute() {
         ++revision;
         // 1. 대기 목록: 첫 당김 후 구분의 구획 끝에 붙입니다.
         for (size_t p = 0; p < pending.items.size(); ++p) {

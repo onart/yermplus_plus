@@ -55,6 +55,15 @@ namespace yr {
         if(pred) pred->succs.push_back(this);
     }
 
+    ExecGraph* ExecGraph::getPredecessor(int key) const{
+        auto it = preds.find(key);
+        return it != preds.end() ? it->second : nullptr;
+    }
+
+    bool ExecGraph::hasSuccessor(const ExecGraph* node) const noexcept{
+        return std::find(succs.begin(), succs.end(), node) != succs.end();
+    }
+
     void ExecGraph::run(uint64_t frame){
         // 순환(특히 frame 0 은 스탬프가 끊어 주지 않음)과 과도한 깊이를 여기서 끊습니다.
         if(depth >= MAX_DEPTH){

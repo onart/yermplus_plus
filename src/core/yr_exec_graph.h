@@ -44,6 +44,13 @@ namespace yr {
         /// 순환은 검사하지 않습니다 - run 의 MAX_DEPTH 가 끊습니다.
         void setPredecessor(int key, ExecGraph* pred);
 
+        /// key 자리의 선행. 없으면 nullptr.
+        ExecGraph* getPredecessor(int key) const;
+
+        /// node 가 이 노드를 선행으로 건 후속인지. 이 노드의 후속 목록에서 포인터만 비교하고 node 를 읽지 않으므로, 이미 파괴된
+        /// 노드의 주소를 넘겨도 됩니다(파괴된 후속은 소멸자가 목록에서 뺐으므로 거짓). 선행이 후속의 생사를 알 때 씁니다.
+        bool hasSuccessor(const ExecGraph* node) const noexcept;
+
         /// 선행을 먼저, 그다음 자기를 실행합니다. 보통은 프레임 트리거가 싱크에 대해 부릅니다.
         /// frame != 0: 이미 이 frame 에 실행됐으면 아무것도 하지 않습니다.
         /// frame == 0: 중복 검사 없이 매번 실행합니다. 스탬프도 남기지 않습니다.

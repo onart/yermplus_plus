@@ -5,7 +5,7 @@
 // 세트 0 은 쓰지 않습니다. 사용자 정의 패스와 같은 길(ScenePass·Material)을 탑니다.
 //
 //   종류    UnlitPipeline 이 종류 셋을 등록합니다: 깊이 선행(앞→뒤), 불투명(앞→뒤), 반투명(뒤→앞). 노드에 이 순서로
-//           addTarget(node, pipeline.passes(), UnlitPipeline::PASS_COUNT) 처럼 주고, 노드의 패스에는 깊이 타깃이 있어야 합니다.
+//           addTarget(node, key, pipeline.passes(), UnlitPipeline::PASS_COUNT) 처럼 주고, 노드의 패스에는 깊이 타깃이 있어야 합니다.
 //           깊이는 역 Z 입니다(지울 값 0, 가까울수록 큼).
 //   모드    UnlitMaterial 의 SOLID 는 깊이 선행(깊이만 씀, 조각 셰이더 없음, 색 쓰기 마스크 0)과 불투명(깊이 EQUAL, 쓰지 않음)에 그리고,
 //           BLENDED 는 반투명(깊이 GREATER, 쓰지 않음, AlphaBlend::normal)에만 그립니다. 불투명은 깊이 선행이 쓴 깊이와 같은

@@ -21,8 +21,11 @@
 //           말단이면 dirty 를 읽기만 하고, TransformRef 면 매 갱신 당겨 첫 당김 때의 행렬과 비교합니다.
 //   경계    씬마다 종류 하나를 고릅니다(SceneBounds). 항목도 지역 경계를 종류 하나로 들고, 종류가 같은 씬에만 등록됩니다.
 //           등록된 동안에는 경계 종류를 바꿀 수 없습니다(같은 종류 안에서 값 바꾸기는 됨).
-//   시간    씬 갱신은 PRIORITY_SCENE(수거 뒤·렌더 앞)의 Updatee 입니다. 이번 프레임에 죽은 항목은 수거 때 이미 빠져 있습니다.
-//           새로 등록한 항목은 다음 씬 갱신부터 경계 목록(bounds)에 들어갑니다.
+//   시간    씬은 실행 그래프(ExecGraph)의 노드이고 씬 갱신이 그 실행입니다. 보기가 addScene 으로 씬을 자기 선행에 겁니다(아래 "보기").
+//           그래서 싱크에서 보기를 거쳐 닿는 씬만 돌고, 돌리는 쪽이 0 이 아닌 번호를 주면(프레임 트리거는 Context::frameSN) 보기 여럿이
+//           봐도 프레임에 한 번입니다. 0 이면 닿는 경로마다 다시 갱신합니다. 어느 보기에서도 닿지 않는 씬은 쉬고, **그 동안 경계·세트 3 은
+//           낡습니다**(쉬는 동안의 등록·해제·움직임은 다음에 닿을 때 따라잡음). 렌더 그래프는 수거 뒤(PRIORITY_RENDER)에 돌므로
+//           이번 프레임에 죽은 항목은 이미 빠져 있습니다. 새로 등록한 항목은 다음 씬 갱신부터 경계 목록(bounds)에 들어갑니다.
 //   스레드  전부 tick 스레드에서. 경계 목록은 다음 씬 갱신 전까지 읽기 전용이라, 그 사이에는 다른 스레드가 읽어도 됩니다.
 //   세트 3  씬은 움직임 구분마다 물체 데이터(SceneInstanceData) 칸을 든 동적 UBO 와 그것 하나만 묶은 세트를 듭니다(instanceSet).
 //           구획의 i 번 항목이 칸 i 입니다(그리기의 dynamicIndices). 셰이더는 세트 SCENE_INSTANCE_SET 에 동적 UBO 하나만 선언하고
@@ -37,8 +40,17 @@
 // 보기(View3D): 카메라 하나로 씬 여럿을 보고, 공급할 패스 노드들에 맞춰 세트 1 을 만들고, (씬, 구분)마다 컬링합니다.
 //   씬·보기  다대다. 보기에 씬을 더한 순서가 쌓기 순서입니다. 씬이 먼저 소멸하면 그것을 보던 보기에서 빠지고, 보기가 먼저 소멸하면
 //           씬들에서 빠집니다.
-//   시간    보기 갱신은 PRIORITY_VIEW(씬 갱신 뒤·렌더 앞)의 Updatee 입니다. 카메라를 당기고, 세트 1 칸을 쓰고, 컬링합니다.
-//           꺼진 보기(setEnabled(false))는 아무것도 하지 않고 보이는 목록이 빕니다.
+//   시간    보기도 실행 그래프의 노드이고 보기 갱신(카메라를 당기고, 세트 1 칸을 쓰고, 컬링·정렬하고, 머티리얼을 prepare)이 그 실행입니다.
+//           선행은 본 씬들뿐이고(키 = 씬 번호, 보기의 키 공간이라 윗단 키와 부딪히지 않음), addTarget 이 보기를 노드의 선행으로 겁니다.
+//           그래서 노드가 기록하기 전에 보기와 그 씬들이 끝나 있습니다. 보기·씬은 ExecGraph 를 비공개로 이어 윗단이 직접 선행을 걸거나
+//           얼리지 못합니다(freeze 는 setEnabled 가 목록과 함께 다룸). 그래프 구조를 바꾸므로 addScene·removeScene·addTarget·removeTarget·
+//           precede·unprecede 는 그래프 실행 중(어떤 노드의 execute 안)에 부르지 않습니다(ExecGraph 의 규칙, 디버그 로그).
+//           꺼진 보기(setEnabled(false))는 얼어서 돌지 않고(그 보기로만 닿던 씬도) 보이는 목록이 그 자리에서 빕니다. 노드는 돌지만
+//           아무것도 그리지 않습니다. 켜면 다음 실행부터 다시 돕니다.
+//   병렬    병렬 기록 노드(GfxGraph::setParallel)가 갈래 여럿에 있으면, 앞 갈래의 노드가 기록을 던진 뒤 뒤 갈래의 씬·보기 갱신이
+//           버퍼를 고치느라 그 기록을 기다립니다(결과는 같고 느려짐). 그때는 윗단이 빈 합류 노드 J 를 싱크의 가장 작은 키 선행으로 두고
+//           보기마다 precede(&J, k) 를 겁니다. 모든 씬·보기 갱신이 첫 기록을 던지기 전에 끝나 기다림이 없어집니다(addTarget 의 선행은
+//           그대로 안전망이고, 번호가 0 이 아니면 두 번 돌지 않음). 보기 하나·갈래 하나면 필요 없습니다.
 //   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모아 조합마다 칸 하나(SceneViewData)를 씁니다.
 //           record 는 viewSlot(pass) 로 칸만 고릅니다. 화면 패스는 노드가 마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는
 //           맞는 칸이 없을 수 있고 그때는 같은 규약·회전의 칸을 씁니다(한 프레임 비율이 어긋남).
@@ -48,16 +60,19 @@
 //           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
 //           (visible 이 디버그에서 알리고 빈 목록을 줌).
-//   수명    등록한 노드(addTarget)는 보기가 가리키는 동안 살아 있어야 합니다(removeTarget 뒤 소멸). 감지하지 않습니다.
-//   공급    보기는 PassRecorder 입니다. 노드에 setRecorder 로 붙이면 record 에서 씬 순서대로(쌓기), 씬마다 노드에 등록한 패스 종류
+//   수명    보기·씬·등록한 노드(addTarget)·precede 로 건 노드는 어느 것이 먼저 소멸해도 됩니다. 그래프 연결은 ExecGraph 가 끊고, 보기는
+//           노드를 만지기 전에 자기가 아직 그 노드의 선행인지(hasSuccessor) 봅니다: 노드가 먼저 소멸하면 다음 보기 갱신에서 목록에서 빠지고,
+//           보기가 먼저 소멸하면 살아 있는 노드의 기록 콜백(이 보기일 때)을 비웁니다. 윗단이 addTarget 의 키 자리를 다른 선행으로 덮어쓰면
+//           보기는 그 노드를 먼저 소멸한 것과 같이 다룹니다(목록에서 빠지고 기록 콜백은 건드리지 않음 — 윗단이 정리).
+//   공급    보기는 PassRecorder 입니다. addTarget 이 노드의 기록 콜백으로 붙이면 record 에서 씬 순서대로(쌓기), 씬마다 노드에 등록한 패스 종류
 //           (ScenePass) 순서대로 그 씬의 보이는 항목을 (세 구분을 합쳐) 종류의 정렬 순서(ViewSortOrder)로 정렬해 DrawItem 으로
 //           넘깁니다. 한 씬의 종류를 다 그린 뒤 다음 씬으로 갑니다. 정렬은 씬 안에서 끝납니다.
 //           정렬 키는 (항목 우선순위 오름차순, 기준값 + 항목 보정의 앞→뒤 또는 뒤→앞, 구분·번호)이고 NONE 은 정렬하지 않습니다
 //           (구분 STATIC·DYNAMIC·SEMI 순, 그 안에서 번호 순). 정렬은 보기 갱신에서 (씬, 등록된 노드의 종류들이 쓰는 순서)마다 한 번 하고
 //           (그때의 우선순위·보정으로), record 는 그 결과를 훑기만 하므로 병렬 노드가 같은 보기를 동시에 불러도 됩니다. 보기 갱신 뒤
 //           더한 노드의 순서가 그 프레임에 정렬되어 있지 않으면 그 프레임은 NONE 으로 그립니다. 정렬은 지난 프레임의 순서에서
-//           삽입 정렬로 고치고, 많이 바뀌었으면 기수 정렬로 새로 합니다(detail::ViewSortCache). 꺼졌거나 세트 1 이 없으면 아무것도
-//           그리지 않습니다.
+//           삽입 정렬로 고치고, 많이 바뀌었으면 기수 정렬로 새로 합니다(detail::ViewSortCache). 꺼졌거나(목록이 빔) 세트 1 이 없으면
+//           아무것도 그리지 않습니다.
 //   세트 0  윗단이 만든 프레임 세트를 setFrameSet 으로 가리키면 record 가 모든 그리기의 세트 0 에 넣습니다(선언하지 않은 파이프라인은
 //           기록기가 건너뜀). 내용·갱신·수명은 윗단 몫이고(가리키는 동안 살아 있음), 동적 UBO·동적 저장 버퍼가 없어야 합니다
 //           (칸 번호를 넘기지 않음, 검사 안 함). 비었거나 nullptr 이면 묶지 않습니다.
@@ -69,11 +84,10 @@
 //           (바로 앞 항목과 같은 머티리얼은 다시 부르지 않음). record 는 찾기만 합니다. 화면 노드는 스왑체인이 아직 없으면(색 NONE)
 //           건너뛰므로 첫 프레임, 그리고 표면을 다시 만들며 포맷이 바뀐 프레임에는 맞는 파이프라인이 없어 그리지 않습니다.
 
+#include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
 #include "../core/yr_transform.h"
-#include "../core/yr_update.h"
-#include "../core/yr_update_priority.h"
 #include "../math/yr_projection.h"
 #include "../math/yr_volume.h"
 
@@ -394,8 +408,8 @@ namespace yr {
     };
 
     /// 3D 렌더 씬의 출처와 무관한 부분(구획·경계 목록·세트 3). 직접 만들지 않고 Scene3D<Source> 로 만듭니다. 머리말 참고.
-    /// 복사·이동하지 않습니다.
-    class Scene3DBase : Updatee {
+    /// 복사·이동하지 않습니다. 실행 그래프 노드이고(머리말 "시간"), 보기만 선행으로 겁니다.
+    class Scene3DBase : ExecGraph {
         friend class RenderItem3DBase;
         friend class View3D;
     public:
@@ -491,16 +505,18 @@ namespace yr {
         void remove(RenderItem3D<Source>* item) { removeItem(item); }
 
     private:
-        void update(std::chrono::nanoseconds dt) override;
+        /// 씬 갱신.
+        void execute() override;
     };
 
     /// 3D 보기. 머리말의 "보기". 복사·이동하지 않습니다. tick 스레드 전용(viewSet·viewSlot·visible 은 record 에서 읽기만).
-    class View3D final : Updatee, public PassRecorder {
+    /// 실행 그래프 노드이고(머리말 "시간"), ExecGraph 를 비공개로 잇습니다.
+    class View3D final : ExecGraph, public PassRecorder {
         friend class Scene3DBase;
     public:
         /// 켜짐, 원근(fovY 60°, near 0.1, far 무한), 정렬 DISTANCE.
         View3D();
-        /// 보던 씬들에서 빠집니다.
+        /// 보던 씬들에서 빠지고, 노드들의 기록 콜백이 이 보기면 비웁니다.
         ~View3D() override;
         View3D(const View3D&) = delete;
         View3D& operator=(const View3D&) = delete;
@@ -513,27 +529,40 @@ namespace yr {
         /// 직교 투영. 세로 높이 height(> 0, 너비는 height × 비율), zNear < zFar. 잘못되면 알린 뒤 그대로 둠.
         void setOrthographic(float height, float zNear, float zFar);
 
-        void setEnabled(bool on) noexcept { enabled = on; }
+        /// 끄면 얼리고(freeze) 보이는 목록을 그 자리에서 비웁니다. 켜면 녹입니다. 머리말 "시간".
+        void setEnabled(bool on);
         bool isEnabled() const noexcept { return enabled; }
         /// 정렬 기준값을 재는 방식. AXIS 의 axis 는 정규화해 씁니다(0 이거나 유한하지 않으면 알린 뒤 그대로 둠).
         void setSortMode(ViewSortMode mode, const vec3& axis = vec3(0, 0, 1));
         ViewSortMode getSortMode() const noexcept { return sortMode; }
 
-        /// 볼 씬을 뒤에 더합니다(쌓기 순서). nullptr·이미 있음은 알린 뒤 false.
+        /// 볼 씬을 뒤에 더합니다(쌓기 순서). 씬을 이 보기의 선행(키 = 씬 번호)에 겁니다. nullptr·이미 있음은 알린 뒤 false.
         bool addScene(Scene3DBase* scene);
-        /// 뺍니다. 없으면 알린 뒤 아무것도 하지 않습니다. 뒤 씬들의 번호가 하나씩 당겨집니다.
+        /// 뺍니다. 없으면 알린 뒤 아무것도 하지 않습니다. 뒤 씬들의 번호(선행 키)가 하나씩 당겨집니다.
         void removeScene(Scene3DBase* scene);
         uint32_t sceneCount() const noexcept { return static_cast<uint32_t>(links.size()); }
         Scene3DBase* scene(uint32_t i) const { return links[i].scene; }
 
         /// 이 보기가 공급할 노드와 그 노드에서 차례로 그릴 패스 종류들(passes[0..count), 복사함). 세트 1 조합을 모으고 record 에서
-        /// 종류를 고르는 데 씁니다(기록 콜백 연결은 노드 쪽 setRecorder). count 가 0 이면 세트 1 조합에만 들고 그리지 않습니다.
-        /// nullptr 노드·이미 있음·빈 종류·겹친 종류·count > SCENE_PASS_MAX 는 알린 뒤 false. record 는 패스 노드를 패스 핸들로 찾고,
-        /// 못 찾으면 첫 화면 노드의 종류들을, 그것도 없으면 디버그에서 알린 뒤 그리지 않습니다.
-        bool addTarget(PassGraph* node, const ScenePass* passes, uint32_t count);
-        bool addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count);
-        /// 없으면 알린 뒤 아무것도 하지 않습니다.
+        /// 종류를 고르는 데 씁니다. count 가 0 이면 세트 1 조합에만 들고 그리지 않습니다.
+        /// 노드의 기록 콜백을 이 보기로 하고(setRecorder, count 0 이면 콜백은 건드리지 않음 — 세트 1 을 읽는 윗단 콜백을 둘 수 있음),
+        /// 노드의 key 자리 선행에 이 보기를 겁니다(setPredecessor 의 규칙대로 그 자리에 있던 것은 대체됨). 엔진이 예약하는 키는
+        /// 없습니다. 노드보다 먼저 돌아야 할 다른 선행보다 작은 키를 고르면 됩니다.
+        /// nullptr 노드·이미 있음·노드에 다른 기록 콜백이 있음(count > 0)·빈 종류·겹친 종류·count > SCENE_PASS_MAX 는 알린 뒤 false(아무것도 안 바꿈).
+        /// record 는 패스 노드를 패스 핸들로 찾고, 못 찾으면 첫 화면 노드의 종류들을, 그것도 없으면 디버그에서 알린 뒤 그리지 않습니다.
+        bool addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count);
+        bool addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count);
+        /// addTarget 이 한 것을 모두 풉니다: 기록 콜백이 이 보기면 비우고, 그 키 자리에 아직 이 보기가 있으면 비웁니다(노드가 이미
+        /// 소멸했으면 목록에서만 뺌). 없으면 알린 뒤 아무것도 하지 않습니다.
         void removeTarget(GfxGraph* node);
+
+        /// 이 보기를 node 의 key 자리 선행에 겁니다(머리말 "병렬"의 합류 노드 J). 그 자리에 있던 것은 대체되고, nullptr 은 알린 뒤 무시.
+        /// gfx 노드는 GfxGraph 판으로 넘깁니다(gfx 연결 정리를 거침).
+        void precede(ExecGraph* node, int key);
+        void precede(GfxGraph* node, int key);
+        /// node 의 key 자리에 이 보기가 있으면 비웁니다(다른 선행이거나 node 가 이미 소멸했으면 아무것도 안 함). nullptr 은 알린 뒤 무시.
+        void unprecede(ExecGraph* node, int key);
+        void unprecede(GfxGraph* node, int key);
 
         /// 마지막 보기 갱신 때의 컬링 결과. sceneIndex 번째 씬의 구분 motion 구획에서 보이는 번호(그 씬 bounds(motion) 의 번호,
         /// 오름차순)와 같은 자리의 정렬 기준값. 그 뒤 씬에 해제·갱신이 있었으면 디버그에서 알리고 빈 목록.
@@ -572,6 +601,8 @@ namespace yr {
             PresentGraph* present;
             ScenePass passes[SCENE_PASS_MAX];
             uint32_t passCount;
+            int key;                                         // 노드 쪽 선행 키
+            const ExecGraph* graph;                          // pass 나 present(살았는지 hasSuccessor 로 봄)
         };
         struct Combo {
             uint32_t width, height;
@@ -579,8 +610,9 @@ namespace yr {
             uint8_t rotation;
         };
 
-        void update(std::chrono::nanoseconds dt) override;
-        /// 씬이 소멸할 때(Scene3DBase 소멸자) 그 씬을 목록에서만 뺍니다.
+        /// 보기 갱신.
+        void execute() override;
+        /// 씬이 소멸할 때(Scene3DBase 소멸자) 그 씬을 목록과 선행에서만 뺍니다(뒤 씬들의 키를 당김).
         void dropScene(Scene3DBase* scene);
 
         std::vector<Link> links;
@@ -761,7 +793,7 @@ namespace yr {
     };
 
     /// 2D 렌더 씬의 출처와 무관한 부분. Scene3DBase 와 같고 경계·칸만 2D 입니다. 직접 만들지 않고 Scene2D<Source> 로 만듭니다.
-    class Scene2DBase : Updatee {
+    class Scene2DBase : ExecGraph {
         friend class RenderItem2DBase;
         friend class View2D;
     public:
@@ -849,16 +881,17 @@ namespace yr {
         void remove(RenderItem2D<Source>* item) { removeItem(item); }
 
     private:
-        void update(std::chrono::nanoseconds dt) override;
+        /// 씬 갱신.
+        void execute() override;
     };
 
     /// 2D 보기. View3D 와 같고 투영·컬링·정렬 기준값만 2D 입니다(위 "2D"). 복사·이동하지 않습니다. tick 스레드 전용.
-    class View2D final : Updatee, public PassRecorder {
+    class View2D final : ExecGraph, public PassRecorder {
         friend class Scene2DBase;
     public:
         /// 켜짐, 정렬 AXIS (0, -1).
         View2D();
-        /// 보던 씬들에서 빠집니다.
+        /// 보던 씬들에서 빠지고, 노드들의 기록 콜백이 이 보기면 비웁니다.
         ~View2D() override;
         View2D(const View2D&) = delete;
         View2D& operator=(const View2D&) = delete;
@@ -866,7 +899,8 @@ namespace yr {
         /// 카메라. 원하는 Transform 에 attachTo 로 붙입니다(없으면 월드 원점이 화면 왼쪽 위). 뷰 행렬은 그 전역 행렬의 역입니다.
         TransformTap<2> camera;
 
-        void setEnabled(bool on) noexcept { enabled = on; }
+        /// View3D::setEnabled 와 같습니다.
+        void setEnabled(bool on);
         bool isEnabled() const noexcept { return enabled; }
         /// 정렬 기준값을 재는 방식. AXIS 의 axis 는 정규화해 씁니다(0 이거나 유한하지 않으면 알린 뒤 그대로 둠).
         void setSortMode(ViewSortMode2D mode, const vec2& axis = vec2(0, -1));
@@ -879,9 +913,13 @@ namespace yr {
         Scene2DBase* scene(uint32_t i) const { return links[i].scene; }
 
         /// View3D 의 같은 이름과 같습니다.
-        bool addTarget(PassGraph* node, const ScenePass* passes, uint32_t count);
-        bool addTarget(PresentGraph* node, const ScenePass* passes, uint32_t count);
+        bool addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count);
+        bool addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count);
         void removeTarget(GfxGraph* node);
+        void precede(ExecGraph* node, int key);
+        void precede(GfxGraph* node, int key);
+        void unprecede(ExecGraph* node, int key);
+        void unprecede(GfxGraph* node, int key);
 
         /// View3D::visible 과 같습니다.
         struct VisibleList {
@@ -919,6 +957,8 @@ namespace yr {
             PresentGraph* present;
             ScenePass passes[SCENE_PASS_MAX];
             uint32_t passCount;
+            int key;                                         // 노드 쪽 선행 키
+            const ExecGraph* graph;                          // pass 나 present(살았는지 hasSuccessor 로 봄)
         };
         struct Combo {
             uint32_t width, height;
@@ -926,8 +966,9 @@ namespace yr {
             uint8_t rotation;
         };
 
-        void update(std::chrono::nanoseconds dt) override;
-        /// 씬이 소멸할 때(Scene2DBase 소멸자) 그 씬을 목록에서만 뺍니다.
+        /// 보기 갱신.
+        void execute() override;
+        /// 씬이 소멸할 때(Scene2DBase 소멸자) 그 씬을 목록과 선행에서만 뺍니다(뒤 씬들의 키를 당김).
         void dropScene(Scene2DBase* scene);
 
         std::vector<Link> links;

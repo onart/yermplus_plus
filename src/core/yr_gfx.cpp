@@ -1,4 +1,5 @@
 #include "yr_gfx.h"
+#include "yr_app.h"
 #include "yr_gfx_pass.h"
 #include "yr_update.h"
 #include "../platform/yr_gui_internal.h"
@@ -94,7 +95,7 @@ namespace yr {
     // =====================================================================
 
     namespace {
-        /// 등록된 싱크를 매 프레임 run(0) 으로 당기는 Updatee.
+        /// 등록된 싱크를 매 프레임 run(Context::frameSN) 으로 당기는 Updatee.
         /// 첫 싱크가 등록될 때 생기고 마지막 싱크가 빠질 때 사라집니다. 그래서 싱크(창)를
         /// 전부 정리하면 Updator::finalize 전에 알아서 내려갑니다.
         class FrameTrigger final : public Updatee {
@@ -125,7 +126,7 @@ namespace yr {
                 bool presented = false;
                 for(size_t i = 0; i < n; ++i){
                     if(!sinks[i]) continue;
-                    sinks[i]->run(0);   // 0: 중복 검사 없음
+                    sinks[i]->run(static_cast<uint64_t>(Context::frameSN));   // 0 이 아님: 싱크들이 공유한 노드도 프레임에 한 번
                     if(sinks[i]){       // run 도중 자기가 빠졌을 수 있음
                         const SurfaceStatus st = sinks[i]->surfaceStatus();
                         presented |= st == SurfaceStatus::READY || st == SurfaceStatus::SUBOPTIMAL;
