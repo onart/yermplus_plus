@@ -1,5 +1,6 @@
 # 이 디렉터리에서 컴파일할 파일. 손으로 적습니다.
 set(YR_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/yr_lit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_material.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_unlit.cpp

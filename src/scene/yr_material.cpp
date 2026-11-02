@@ -23,8 +23,18 @@ namespace yr {
         r.opts.vertexShader = &r.vertexShader;
         r.opts.fragmentShader = opts.fragmentShader ? &r.fragmentShader : nullptr;
         r.opts.targets = TargetLayout();
+        r.srgbFragmentShader = ShaderModule();
         r.cache.clear();
         r.present = true;
+        return true;
+    }
+
+    bool Material::setSrgbFragmentShader(ScenePass kind, const ShaderModule* fragment) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setSrgbFragmentShader: 빈 종류"); return false; }
+        Recipe& r = recipes[kind.index()];
+        if (!r.present) { YR_DEBUG_ALERT("Material::setSrgbFragmentShader: 조리법이 없는 종류", kind.index()); return false; }
+        r.srgbFragmentShader = fragment ? *fragment : ShaderModule();
+        r.cache.clear();
         return true;
     }
 
@@ -35,6 +45,7 @@ namespace yr {
         r.instanceAttributes.clear();
         r.vertexShader = ShaderModule();
         r.fragmentShader = ShaderModule();
+        r.srgbFragmentShader = ShaderModule();
         r.opts = PipelineCreationOptions();
         r.cache.clear();
         r.present = false;
@@ -48,7 +59,11 @@ namespace yr {
             if (c.layout == layout) { return static_cast<bool>(c.pipeline); }
         }
         r.opts.targets = layout;
+        const bool srgb = layout.color[0] == TextureFormat::RGBA8_SRGB || layout.color[0] == TextureFormat::BGRA8_SRGB;
+        const ShaderModule* const fragment = r.opts.fragmentShader;
+        if (srgb && r.srgbFragmentShader) { r.opts.fragmentShader = &r.srgbFragmentShader; }
         Pipeline p = Graphics::createPipeline(r.opts);
+        r.opts.fragmentShader = fragment;
         if (!p) {
             // 디바이스가 없거나 잃었으면 기억하지 않고 다음에 다시 시도합니다. 그 밖의 실패는 기억해 (종류, 배치)마다 한 번만 알립니다.
             if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return false; }

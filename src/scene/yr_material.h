@@ -5,6 +5,9 @@
 //
 //   조리법  종류마다 PipelineCreationOptions 하나(setPass). 정점·인스턴스 속성 배열과 셰이더 모듈 핸들은 사본으로 쥐고,
 //           targets 는 무시합니다(배치는 그릴 패스가 정함). 조리법이 없는 종류에서는 이 머티리얼을 그리지 않습니다.
+//   sRGB    종류마다 sRGB 타깃용 조각 셰이더를 따로 둘 수 있습니다(setSrgbFragmentShader). 색 타깃 0 의 포맷이 *_SRGB 인 배치에서는
+//           조리법의 조각 셰이더 대신 그것으로 만듭니다(하드웨어가 인코딩하므로 셰이더 끝의 sRGB 인코딩을 빼는 데 씀). 고르는 것은 배치이고
+//           엔진의 정책이 아닙니다(포맷에 따른 정확성).
 //   캐시    종류마다 (타깃 배치 → 파이프라인)을 둡니다. 파이프라인은 배치를 굳혀 담으므로 배치가 다르면 따로 만듭니다.
 //           prepare(tick)가 없으면 만들고, pipeline(record)은 찾기만 합니다. 조리법을 다시 주거나 빼면 그 종류의 캐시를 버립니다
 //           (놓은 파이프라인은 그것을 쓴 제출이 끝난 뒤 백엔드가 풂). 캐시는 줄이지 않습니다(배치는 몇 개뿐).
@@ -35,6 +38,9 @@ namespace yr {
         /// 조리법을 뺍니다(캐시도). 빈 종류는 알린 뒤 아무것도 하지 않습니다.
         void clearPass(ScenePass kind);
         bool hasPass(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present; }
+        /// 종류 kind 를 색 타깃 0 이 sRGB 포맷(RGBA8_SRGB·BGRA8_SRGB)인 배치에 그릴 때 쓸 조각 셰이더. nullptr 이면 뺍니다(조리법의 것을 씀).
+        /// 그 종류의 캐시와 실패 기록을 버립니다. setPass·clearPass 가 이것도 뺍니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
+        bool setSrgbFragmentShader(ScenePass kind, const ShaderModule* fragment);
 
         void setSet(const ShaderResourceSet& s) { set = s; }
         const ShaderResourceSet& getSet() const noexcept { return set; }
@@ -56,6 +62,7 @@ namespace yr {
             std::vector<VertexAttribute> instanceAttributes;
             ShaderModule vertexShader;
             ShaderModule fragmentShader;
+            ShaderModule srgbFragmentShader;   // 비었으면 sRGB 배치도 fragmentShader
             std::vector<Cached> cache;
             bool present = false;
         };

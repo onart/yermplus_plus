@@ -303,16 +303,17 @@ namespace yrsc {
             drop(D3D | WGSL, "DXBC·DXIL·WGSL 없음: 결합 샘플러는 D3D·WebGPU 에 없음");
         }
         bool samplerArray = false;
-        bool anyArray = false;
+        bool otherArray = false;
         for(const LayoutResource& r : layout.resources) {
             samplerArray = samplerArray || (r.type == yr::ShaderResourceType::SAMPLER && r.arraySize > 1);
-            anyArray = anyArray || r.arraySize > 1;
+            // 텍스처·샘플러 배열은 WGSL 에서 원소마다 바인딩으로 풉니다(yr_shaderc_targets.cpp 의 splitArraysForWgsl).
+            otherArray = otherArray || (r.arraySize > 1 && r.type != yr::ShaderResourceType::SAMPLED_TEXTURE && r.type != yr::ShaderResourceType::SAMPLER);
         }
         if(samplerArray) {
             drop(GLS, "GLSL·ESSL 없음: 샘플러 배열은 GL 의 결합 샘플러로 옮길 수 없음(텍스처 배열 + 샘플러 하나는 됨)");
         }
-        if(anyArray) {
-            drop(WGSL, "WGSL 없음: WebGPU 코어에 디스크립터 배열(binding_array)이 없음");
+        if(otherArray) {
+            drop(WGSL, "WGSL 없음: WebGPU 코어에 디스크립터 배열(binding_array)이 없음(텍스처·샘플러 배열만 원소마다 바인딩으로 풂)");
         }
         return mask;
     }

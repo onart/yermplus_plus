@@ -763,6 +763,19 @@ namespace yr {
         sortMode = mode;
     }
 
+    void View3D::setExposure(float e) {
+        if (!(e > 0.0f && std::isfinite(e))) { YR_DEBUG_ALERT("View3D::setExposure: 0 이하이거나 유한하지 않음"); return; }
+        exposure = e;
+    }
+
+    void View3D::setToneMapCurve(ToneMapCurve c) {
+        if (c != ToneMapCurve::ACES && c != ToneMapCurve::REINHARD && c != ToneMapCurve::NONE) {
+            YR_DEBUG_ALERT("View3D::setToneMapCurve: 곡선이 열거형 밖", static_cast<uint32_t>(c));
+            return;
+        }
+        toneMapCurve = c;
+    }
+
     bool View3D::addScene(Scene3DBase* scene) {
         if (!scene) { YR_DEBUG_ALERT("View3D::addScene: nullptr"); return false; }
         for (const Link& l : links) {
@@ -1069,6 +1082,7 @@ namespace yr {
             d.viewProj = proj * view;
             d.cameraPosition = eye;
             d.targetSize = vec4(w, h, 1.0f / w, 1.0f / h);
+            d.toneMap = vec4(exposure, float(static_cast<uint32_t>(toneMapCurve)), 0.0f, 0.0f);
         }
 
         // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.

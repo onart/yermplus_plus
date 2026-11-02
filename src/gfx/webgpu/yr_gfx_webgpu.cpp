@@ -93,11 +93,12 @@ namespace yr {
             COMPARISON,
         };
 
-        /// 세트 하나의 바인드 그룹 레이아웃. 바인딩 번호는 타이트 팩 규칙(ShaderResourceType 순서대로 개수가 0 이 아닌 타입에만
-        /// 0, 1, 2, …)으로 다시 계산합니다. 가시성은 정점|조각|컴퓨트라 같은 열쇠의 세트는 어느 파이프라인에나 맞습니다(사용자 2026-10-25).
+        /// 세트 하나의 바인드 그룹 레이아웃. 바인딩 번호는 타이트 팩 순서(ShaderResourceType 순서)대로 원소마다 하나씩 0, 1, 2, …
+        /// 입니다. WebGPU 코어에 디스크립터 배열이 없어 도구가 WGSL 에서 텍스처·샘플러 배열을 원소마다 따로 바인딩으로 풀고 같은 번호를
+        /// 매깁니다(yr_shaderc 의 splitArraysForWgsl). 배열이 없으면 타입마다 하나라 타이트 팩 번호와 같습니다. 가시성은 정점|조각|컴퓨트라 같은 열쇠의 세트는 어느 파이프라인에나 맞습니다(사용자 2026-10-25).
         /// 다만 쓰는 저장 버퍼·저장 텍스처는 정점 단계에 보일 수 없어(사양) 그런 세트는 조각|컴퓨트입니다(그래픽스의 저장 쓰기는 어차피 거름).
         struct SetLayoutEntry {
-            uint16_t count[SHADER_RESOURCE_TYPE_COUNT]{};   // 열쇠: 타입별 개수(WGSL 이라 0 또는 1)
+            uint16_t count[SHADER_RESOURCE_TYPE_COUNT]{};   // 열쇠: 타입별 개수(배열 크기, 원소마다 바인딩 하나)
             uint32_t readonlyStorage = 0;                   // 열쇠: 저장 버퍼의 읽기 전용 비트(ShaderSetLayout 과 같음)
             uint8_t storageTextureFormat = 0;               // 열쇠: ShaderImageFormat
             uint8_t storageTextureAccess = 0;               // 열쇠: ShaderStorageAccess
@@ -149,11 +150,11 @@ namespace yr {
                 constexpr WGPUStorageTextureAccess ACCESS[] = { WGPUStorageTextureAccess_ReadWrite, WGPUStorageTextureAccess_ReadOnly,
                     WGPUStorageTextureAccess_WriteOnly };
                 static_assert(std::size(ACCESS) == static_cast<size_t>(ShaderStorageAccess::WRITE_ONLY) + 1, "ShaderStorageAccess");
-                WGPUBindGroupLayoutEntry entries[SHADER_RESOURCE_TYPE_COUNT];
+                std::vector<WGPUBindGroupLayoutEntry> entries;
                 uint32_t n = 0;
-                for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
-                    if(count[t] == 0) continue;
-                    WGPUBindGroupLayoutEntry& b = entries[n] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+                for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) for(uint32_t k = 0; k < count[t]; ++k) {
+                    entries.push_back(WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
+                    WGPUBindGroupLayoutEntry& b = entries.back();
                     b.binding = n++;
                     b.visibility = (writes ? WGPUShaderStage_None : WGPUShaderStage_Vertex) | WGPUShaderStage_Fragment | WGPUShaderStage_Compute;
                     const ShaderResourceType type = static_cast<ShaderResourceType>(t);
@@ -184,7 +185,7 @@ namespace yr {
                 }
                 WGPUBindGroupLayoutDescriptor d = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
                 d.entryCount = n;
-                d.entries = entries;
+                d.entries = entries.data();
                 e->layout = wgpuDeviceCreateBindGroupLayout(device, &d);
                 sets.push_back(std::move(e));
                 return sets.back().get();
@@ -1820,8 +1821,9 @@ namespace yr {
                 for(const Variant& v : variants) {
                     if(v.key == key) return v.group;
                 }
-                // 바인딩은 타이트 팩 순서(정적 UBO, 동적 UBO, 정적 저장 버퍼, 동적 저장 버퍼, 텍스처, 샘플러, 저장 텍스처)
-                WGPUBindGroupEntry entries[SHADER_RESOURCE_TYPE_COUNT];
+                // 바인딩은 타이트 팩 순서(정적 UBO, 동적 UBO, 정적 저장 버퍼, 동적 저장 버퍼, 텍스처, 샘플러, 저장 텍스처)대로 원소마다 하나
+                std::vector<WGPUBindGroupEntry> entries(uniformBuffers.size() + dynamicUniformBuffers.size() + storageBuffers.size()
+                    + dynamicStorageBuffers.size() + textures.size() + samplers.size() + storageTextures.size());
                 uint32_t n = 0;
                 for(const std::vector<UniformBuffer>* list : { &uniformBuffers, &dynamicUniformBuffers }) {
                     for(const UniformBuffer& u : *list) {
@@ -1861,7 +1863,7 @@ namespace yr {
                 WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
                 d.layout = layout->layout;
                 d.entryCount = n;
-                d.entries = entries;
+                d.entries = entries.data();
                 variants.push_back({ key, wgpuDeviceCreateBindGroup(ctx->device, &d) });
                 return variants.back().group;
             }
@@ -1899,13 +1901,6 @@ namespace yr {
         if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
-        }
-        // WebGPU 코어에는 디스크립터 배열이 없어(WGSL 블롭도 없음) 타입마다 하나까지입니다.
-        for(uint16_t c : desc.count) {
-            if(c > 1) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
-                return {};
-            }
         }
 
         // ---- 개수: 레이아웃의 타입별 개수와 같아야 함. 샘플러를 생략하면 텍스처마다 기본 샘플러(개수가 같을 때만) ----
@@ -1963,6 +1958,12 @@ namespace yr {
                 return {};
             }
             s->textures.push_back(*o.textures[i]);
+            // 그룹 하나의 텍스처는 종류가 하나입니다(셰이더에서 읽은 종류도 세트마다 하나). 배열 원소끼리 다르면 맞출 수 없음.
+            if(i > 0 && t->kind != textureKind) {
+                LOGWITH("Shader resource set mismatch: textures of one set differ in kind", static_cast<int>(textureKind), static_cast<int>(t->kind));
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             textureKind = t->kind;
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
         }
@@ -1974,7 +1975,15 @@ namespace yr {
             }
             s->samplers.push_back(*o.samplers[i]);
         }
-        for(const Sampler& sm : s->samplers) samplerKind = static_cast<const SamplerObject*>(sm.get())->options.compare ? SamplerKind::COMPARISON : SamplerKind::FILTERING;
+        for(size_t i = 0; i < s->samplers.size(); ++i) {
+            const SamplerKind k = static_cast<const SamplerObject*>(s->samplers[i].get())->options.compare ? SamplerKind::COMPARISON : SamplerKind::FILTERING;
+            if(i > 0 && k != samplerKind) {   // 그룹 하나의 샘플러도 종류가 하나(비교·필터를 섞을 수 없음)
+                LOGWITH("Shader resource set mismatch: samplers of one set differ in kind (comparison and filtering)");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            samplerKind = k;
+        }
         // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
         for(uint32_t pass = 0; pass < 2; ++pass) {
             const bool dynamicSlot = pass == 1;

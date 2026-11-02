@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include <spirv_glsl.hpp>
 #include <spirv_hlsl.hpp>
@@ -385,8 +386,209 @@ namespace yrsc {
             return true;
         }
 
+        constexpr uint32_t OP_NAME = 5;
+        constexpr uint32_t OP_TYPE_IMAGE = 25;
+        constexpr uint32_t OP_TYPE_SAMPLER = 26;
+        constexpr uint32_t OP_TYPE_ARRAY = 28;
+        constexpr uint32_t OP_CONSTANT = 43;
+        constexpr uint32_t OP_LOAD = 61;
+        constexpr uint32_t OP_ACCESS_CHAIN = 65;
+        constexpr uint32_t OP_IN_BOUNDS_ACCESS_CHAIN = 66;
+        constexpr uint32_t STORAGE_UNIFORM_CONSTANT = 0;
+
+        /// WGSL 에서 원소마다 따로 바인딩이 되는 배열(텍스처·샘플러). WebGPU 코어에 디스크립터 배열이 없어 이렇게 풉니다.
+        bool splitsInWgsl(const LayoutResource& r) {
+            return r.arraySize > 1 && (r.type == yr::ShaderResourceType::SAMPLED_TEXTURE || r.type == yr::ShaderResourceType::SAMPLER);
+        }
+
+        /// 문자열을 SPIR-V 리터럴 단어로(널 포함, 4바이트 채움).
+        void pushString(std::vector<uint32_t>* w, const std::string& s) {
+            const size_t words = s.size() / 4 + 1;
+            const size_t at = w->size();
+            w->resize(at + words, 0);
+            std::memcpy(w->data() + at, s.data(), s.size());
+        }
+
+        /// 텍스처·샘플러 배열 변수를 원소마다 따로 변수로 쪼개고, 모든 리소스의 바인딩을 WGSL 번호로 다시 매깁니다.
+        /// WGSL 번호: 세트마다 타입 순서(타이트 팩)대로 원소마다 하나씩 0, 1, 2, … (WebGPU 백엔드의 바인드 그룹 항목과 같은 규칙).
+        /// 배열 원소는 상수 번호로만 꺼내야 합니다(OpAccessChain 의 번호가 OpConstant). 꺼낸 포인터는 OpLoad 로만 씁니다.
+        bool splitArraysForWgsl(const std::string& path, std::vector<uint32_t>* spirv, const Layout& layout) {
+            std::vector<uint32_t>& w = *spirv;
+            // 1. WGSL 바인딩 번호(변수 id → 첫 번호)와 쪼갤 변수.
+            struct Split {
+                uint32_t var;
+                uint32_t count;
+                uint32_t firstBinding;
+                uint32_t elemPtr = 0;          // 원소 포인터 타입
+                bool newElemPtr = false;       // 이 배열이 원소 포인터 선언을 원소 타입 바로 뒤에 넣음(있던 것이면 옮김)
+                uint32_t varPtr = 0;           // 배열 변수의 포인터 타입
+                uint32_t elemType = 0;
+                uint32_t arrayType = 0;
+                std::vector<uint32_t> vars;    // 원소 변수 id
+                std::string name;
+            };
+            std::vector<std::pair<uint32_t, uint32_t>> bindingOf;   // (변수, WGSL 번호)
+            std::vector<Split> splits;
+            for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
+                uint32_t next = 0;
+                for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    for(const LayoutResource& r : layout.resources) {
+                        if(r.set != s || static_cast<uint32_t>(r.type) != t) { continue; }
+                        bindingOf.push_back({ r.id, next });
+                        if(splitsInWgsl(r)) {
+                            Split sp{};
+                            sp.var = r.id;
+                            sp.count = r.arraySize;
+                            sp.firstBinding = next;
+                            sp.name = r.name;
+                            splits.push_back(sp);
+                        }
+                        next += r.arraySize;
+                    }
+                }
+            }
+            if(splits.empty()) { return true; }
+
+            // 2. 명령 훑기: 상수·포인터 타입·배열 타입·변수의 포인터 타입.
+            std::vector<std::pair<size_t, uint32_t>> instr;   // (시작, 길이)
+            for(size_t i = 5; i < w.size();) {
+                const uint32_t len = w[i] >> 16;
+                if(len == 0 || i + len > w.size()) {
+                    std::fprintf(stderr, "%s: SPIR-V 를 읽다가 망가진 명령을 만났습니다.\n", path.c_str());
+                    return false;
+                }
+                instr.push_back({ i, len });
+                i += len;
+            }
+            auto find = [&](uint32_t op, uint32_t resultWord, uint32_t id) -> const uint32_t* {
+                for(const auto& in : instr) {
+                    if((w[in.first] & 0xFFFF) == op && in.second > resultWord && w[in.first + resultWord] == id) { return &w[in.first]; }
+                }
+                return nullptr;
+            };
+            uint32_t bound = w[3];
+            for(Split& sp : splits) {
+                const uint32_t* var = find(OP_VARIABLE, 2, sp.var);
+                const uint32_t* ptr = var ? find(OP_TYPE_POINTER, 1, var[1]) : nullptr;
+                const uint32_t* arr = ptr ? find(OP_TYPE_ARRAY, 1, ptr[3]) : nullptr;
+                if(!var || !ptr || !arr || var[3] != STORAGE_UNIFORM_CONSTANT) {
+                    std::fprintf(stderr, "%s: '%s' 배열을 WGSL 용으로 쪼개지 못했습니다(변수·타입을 찾지 못함).\n", path.c_str(), sp.name.c_str());
+                    return false;
+                }
+                sp.varPtr = var[1];
+                sp.arrayType = arr[1];
+                const uint32_t elem = sp.elemType = arr[2];
+                // 원소 포인터 타입: 같은 원소 타입의 앞 배열이 정했으면 그것. 아니면 있던 것(glslang 은 꺼낼 때 처음 선언해 배열 변수보다
+                // 뒤일 수 있으므로 원소 타입 바로 뒤로 옮김) 또는 새 id. 같은 타입을 두 번 선언하지 않습니다.
+                for(const Split& q : splits) {
+                    if(&q == &sp) { break; }
+                    if(q.elemType == elem) { sp.elemPtr = q.elemPtr; break; }
+                }
+                if(!sp.elemPtr) {
+                    for(const auto& in : instr) {
+                        const uint32_t* p = &w[in.first];
+                        if((p[0] & 0xFFFF) == OP_TYPE_POINTER && p[2] == STORAGE_UNIFORM_CONSTANT && p[3] == elem) { sp.elemPtr = p[1]; break; }
+                    }
+                    if(!sp.elemPtr) { sp.elemPtr = bound++; }
+                    sp.newElemPtr = true;
+                }
+                for(uint32_t k = 0; k < sp.count; ++k) { sp.vars.push_back(bound++); }
+            }
+            auto splitOf = [&](uint32_t id) -> const Split* {
+                for(const Split& sp : splits) { if(sp.var == id) { return &sp; } }
+                return nullptr;
+            };
+            auto constantOf = [&](uint32_t id, uint32_t* value) {
+                const uint32_t* c = find(OP_CONSTANT, 2, id);
+                if(!c || (c[0] >> 16) != 4) { return false; }
+                *value = c[3];
+                return true;
+            };
+
+            // 3. 다시 쓰기.
+            std::vector<std::pair<uint32_t, uint32_t>> chainTo;   // (꺼낸 포인터 id, 원소 변수 id)
+            std::vector<uint32_t> o(w.begin(), w.begin() + 5);
+            for(const auto& in : instr) {
+                const uint32_t* p = &w[in.first];
+                const uint32_t op = p[0] & 0xFFFF, len = in.second;
+                if(op == OP_NAME && splitOf(p[1])) {
+                    const Split& sp = *splitOf(p[1]);
+                    for(uint32_t k = 0; k < sp.count; ++k) {
+                        const size_t at = o.size();
+                        o.push_back(0);
+                        o.push_back(sp.vars[k]);
+                        pushString(&o, sp.name + "_" + std::to_string(k));
+                        o[at] = (static_cast<uint32_t>(o.size() - at) << 16) | OP_NAME;
+                    }
+                    continue;
+                }
+                if(op == OP_DECORATE && len >= 3 && splitOf(p[1])) {
+                    const Split& sp = *splitOf(p[1]);
+                    for(uint32_t k = 0; k < sp.count; ++k) {
+                        const size_t at = o.size();
+                        o.insert(o.end(), p, p + len);
+                        o[at + 1] = sp.vars[k];
+                        if(p[2] == DECORATION_BINDING) { o[at + 3] = sp.firstBinding + k; }
+                    }
+                    continue;
+                }
+                if(op == OP_DECORATE && len == 4 && p[2] == DECORATION_BINDING) {
+                    const size_t at = o.size();
+                    o.insert(o.end(), p, p + len);
+                    for(const auto& b : bindingOf) { if(b.first == p[1]) { o[at + 3] = b.second; } }
+                    continue;
+                }
+                if(op == OP_TYPE_POINTER || op == OP_TYPE_ARRAY) {
+                    // 원소 타입 뒤로 옮긴 원소 포인터, 그리고 쪼갠 배열의 타입·포인터 타입(Tint 는 쓰지 않는 핸들 배열 타입도 거부)은 뺍니다.
+                    bool drop = false;
+                    for(const Split& sp : splits) {
+                        drop = drop || (op == OP_TYPE_POINTER && ((sp.newElemPtr && sp.elemPtr == p[1]) || sp.varPtr == p[1]))
+                            || (op == OP_TYPE_ARRAY && sp.arrayType == p[1]);
+                    }
+                    if(drop) { continue; }
+                }
+                if(op == OP_TYPE_IMAGE || op == OP_TYPE_SAMPLER) {
+                    // 새 원소 포인터 타입은 원소 타입 선언 바로 뒤에(쓰는 변수보다 앞). 같은 원소 포인터는 처음 만든 배열만 넣습니다.
+                    o.insert(o.end(), p, p + len);
+                    for(const Split& sp : splits) {
+                        if(sp.newElemPtr && sp.elemType == p[1]) {
+                            o.insert(o.end(), { (4u << 16) | OP_TYPE_POINTER, sp.elemPtr, STORAGE_UNIFORM_CONSTANT, sp.elemType });
+                        }
+                    }
+                    continue;
+                }
+                if(op == OP_VARIABLE && splitOf(p[2])) {
+                    const Split& sp = *splitOf(p[2]);
+                    for(uint32_t k = 0; k < sp.count; ++k) { o.insert(o.end(), { (4u << 16) | OP_VARIABLE, sp.elemPtr, sp.vars[k], STORAGE_UNIFORM_CONSTANT }); }
+                    continue;
+                }
+                if((op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN) && len >= 4 && splitOf(p[3])) {
+                    const Split& sp = *splitOf(p[3]);
+                    uint32_t k = 0;
+                    if(len != 5 || !constantOf(p[4], &k) || k >= sp.count) {
+                        std::fprintf(stderr, "%s: WebGPU 용 WGSL 에서는 '%s' 의 원소를 상수 번호(0~%u)로만 꺼낼 수 있습니다.\n", path.c_str(),
+                                     sp.name.c_str(), sp.count - 1);
+                        return false;
+                    }
+                    chainTo.push_back({ p[2], sp.vars[k] });
+                    continue;
+                }
+                if(op == OP_LOAD && len >= 4) {
+                    const size_t at = o.size();
+                    o.insert(o.end(), p, p + len);
+                    for(const auto& c : chainTo) { if(c.first == p[3]) { o[at + 3] = c.second; } }
+                    continue;
+                }
+                o.insert(o.end(), p, p + len);
+            }
+            o[3] = bound;
+            w.swap(o);
+            return true;
+        }
+
         bool makeWgsl(const std::string& path, const std::vector<uint32_t>& spirv, const Layout& layout, std::string* out) {
             std::vector<uint32_t> input = spirv;
+            if(!splitArraysForWgsl(path, &input, layout)) { return false; }
             if(layout.pushId) {
                 if(layout.usedSetMask & (1u << yr::SHADER_WGSL_PUSH_GROUP)) {
                     std::fprintf(stderr, "%s: WebGPU 에서는 push 상수가 그룹 %u 을 쓰므로, push 를 쓰는 셰이더는 세트 %u 을 쓸 수 없습니다.\n",

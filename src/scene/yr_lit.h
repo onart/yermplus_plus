@@ -1,0 +1,223 @@
+#ifndef YR_LIT_H_
+#define YR_LIT_H_
+
+// 빌트인 lit: 빛을 받는 PBR metallic-roughness 3D 패스 구성(평범한 forward)과 톤 매핑 패스입니다. 세트 규약(1 보기 / 2 머티리얼 / 3 물체)을
+// 따르고 세트 0 은 쓰지 않습니다. 사용자 정의 패스와 같은 길(ScenePass·Material)을 탑니다. 셰이딩은 src/shaders/scene/lit_shading.glsl 머리.
+//
+//   빛      셰이더가 세트 1 칸의 빛 블록(View3D 가 (보기, 씬)마다 고른 빛, yr_scene.h 머리 "빛")을 모두 돕니다. 환경광은 씬의 반구 두 색.
+//   출력    LitPipeline 을 만들 때 고릅니다(LitOutput, 윗단이 구성을 고름).
+//             HDR         선형 HDR 을 그대로 냅니다. RGBA16_FLOAT 오프스크린에 그리고 ToneMapper 로 화면에 옮기는 기본 구성입니다.
+//                         부동소수 타깃은 GLES·WebGL 에서 확장에 달려 Graphics::supportsFormat(RGBA16_FLOAT, COLOR_TARGET) 로 묻습니다.
+//             TONEMAPPED  셰이더 끝에서 보기의 노출·곡선(View3D::setExposure·setToneMapCurve)으로 톤 매핑하고, 타깃 색 0 이 UNORM 이면
+//                         sRGB 로 인코딩합니다(*_SRGB 타깃이면 하드웨어가 하므로 하지 않음 — Material::setSrgbFragmentShader). 화면에 바로 그림.
+//   종류    LitPipeline 이 종류 셋을 등록합니다: 깊이 선행(앞→뒤), 불투명(앞→뒤), 반투명(뒤→앞). 노드에 이 순서로
+//           addTarget(node, key, pipeline.passes(), LitPipeline::PASS_COUNT) 처럼 주고, 노드의 패스에는 깊이 타깃이 있어야 합니다(역 Z).
+//           unlit 의 종류와는 따로라 두 빌트인을 한 노드에 그리면 두 목록을 이어 줍니다(조리법이 없는 종류에서는 그 머티리얼을 그리지 않음).
+//   모드    LitMaterial 의 SOLID 는 깊이 선행(깊이만 씀, 조각 셰이더 없음, 색 쓰기 마스크 0)과 불투명(깊이 EQUAL, 쓰지 않음)에 그리고,
+//           BLENDED 는 반투명(깊이 GREATER, 쓰지 않음, AlphaBlend::normal, 알파 = 기본색 알파)에만 그립니다.
+//   정점    위치 float×3(location 0, 바이트 0) + 법선 float×3(1, 12) + uv float×2(2, 24) + 접선 float×4(3, 32, w = 종법선 부호), 간격 48.
+//           접선이 0 이면 법선 맵을 쓰지 않습니다. 감김은 엔진 규약(CLOCKWISE 앞면)이고 뒷면을 버립니다(Material::setPass 로 바꿈).
+//   텍스처  넷(LitTexture). 기본색·방출은 *_SRGB 포맷으로 만들면 하드웨어가 선형으로 읽습니다. 법선(접선 공간)·금속도·거칠기(G 거칠기,
+//           B 금속도 — glTF)는 UNORM. 비면 흰색(법선은 평면 (0.5, 0.5, 1)). 샘플러 하나를 넷이 함께 씁니다(기본 LINEAR·REPEAT).
+//           WebGPU 에서는 텍스처 배열이 원소마다 바인딩으로 풀립니다(셰이더 도구).
+//   셰이더  src/shaders/scene/lit.vert·lit.frag·lit_tonemap.frag·lit_tonemap_srgb.frag, tonemap.*(굽기는 src/CMakeLists.txt 의 yr_scene_shaders).
+//   수명    LitPipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고 풀리지
+//           않으므로(ScenePass), LitPipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
+//   스레드  전부 tick 스레드에서(ToneMapper::record 는 기록 콜백).
+//
+// 톤 매핑 패스(ToneMapper): HDR 텍스처(setSource)를 노출·곡선(setExposure·setCurve)으로 0~1 로 옮겨 타깃 노드(setTarget)의 패스에 전체 화면
+//   삼각형으로 그립니다. 타깃 색 0 이 UNORM 이면 sRGB 로 인코딩하고 *_SRGB 면 하지 않습니다(파이프라인 변형 둘, 배치로 고름).
+//   원본과 타깃은 같은 크기여야 1:1 입니다(NEAREST 로 읽음). 타깃의 클립 규약(행 순서)과 화면 회전은 record 가 패스에서 읽어 맞춥니다.
+//   실행 그래프 노드이고 setTarget 이 타깃 노드의 key 자리 선행에 겁니다. 그 실행(tick)이 타깃 배치의 파이프라인을 준비하고(화면 노드는
+//   스왑체인 전 건너뜀) record 는 찾기만 합니다. 원본 텍스처를 쓰는 HDR 패스 노드는 윗단이 타깃 노드의 선행으로 둡니다(읽기 순서).
+//   수명은 View3D 와 같습니다(어느 쪽이 먼저 소멸해도 됨, 노드를 만지기 전에 hasSuccessor 로 봄). 원본 텍스처는 핸들을 쥡니다.
+
+#include "yr_material.h"
+#include "yr_scene.h"
+#include "../core/yr_exec_graph.h"
+#include "../core/yr_gfx_pass.h"
+#include "../math/yr_math.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace yr {
+    class LitMaterial;
+
+    /// LitPipeline 의 출력 꼴(머리말 "출력").
+    enum class LitOutput : uint8_t {
+        HDR,
+        TONEMAPPED,
+    };
+
+    /// LitMaterial 이 그리는 종류(머리말 "모드").
+    enum class LitMode : uint8_t {
+        /// 깊이 선행 + 불투명.
+        SOLID,
+        /// 반투명.
+        BLENDED,
+    };
+
+    /// LitMaterial 의 텍스처 자리(머리말 "텍스처"). 셰이더의 materialTextures 번호와 같습니다.
+    enum class LitTexture : uint8_t {
+        BASE_COLOR,
+        NORMAL,
+        METALLIC_ROUGHNESS,
+        EMISSIVE,
+    };
+    /// 텍스처 자리 수.
+    constexpr uint32_t LIT_TEXTURE_COUNT = 4;
+
+    /// 빌트인 lit 의 종류 셋과 셰이더 모듈, 빈 자리에 쓰는 1×1 텍스처(흰색·평면 법선)와 기본 샘플러.
+    class LitPipeline {
+    public:
+        static constexpr uint32_t PASS_COUNT = 3;
+
+        LitPipeline() = default;
+        ~LitPipeline() = default;
+        LitPipeline(const LitPipeline&) = delete;
+        LitPipeline& operator=(const LitPipeline&) = delete;
+
+        /// 종류 셋을 등록하고(처음 한 번) output 의 셰이더 모듈·텍스처·샘플러를 만듭니다. 이미 만들었으면 아무것도 하지 않고 true
+        /// (출력 꼴은 처음 만든 것 그대로, 다르면 알린 뒤 false). 실패하면 만든 것을 버리고 false 이고 다시 부를 수 있습니다(종류는 다시
+        /// 등록하지 않음). 디바이스가 없거나 잃었으면(DEVICE_LOST) 조용히, 그 밖에는 디버그에서 알립니다. 출력이 열거형 밖이면 알린 뒤 false.
+        bool create(LitOutput output = LitOutput::HDR);
+        bool isCreated() const noexcept { return static_cast<bool>(white); }
+        LitOutput getOutput() const noexcept { return output; }
+
+        ScenePass depthPrepass() const noexcept { return kinds[0]; }
+        ScenePass opaque() const noexcept { return kinds[1]; }
+        ScenePass transparent() const noexcept { return kinds[2]; }
+        /// 깊이 선행·불투명·반투명 순서의 PASS_COUNT 개(addTarget 에 그대로).
+        const ScenePass* passes() const noexcept { return kinds; }
+
+    private:
+        friend class LitMaterial;
+
+        ScenePass kinds[PASS_COUNT];
+        ShaderModule vertexShader;
+        ShaderModule fragmentShader;
+        ShaderModule srgbFragmentShader;    // TONEMAPPED 의 sRGB 타깃용(HDR 이면 빔)
+        Texture white;
+        Texture flatNormal;
+        Sampler sampler;
+        LitOutput output = LitOutput::HDR;
+    };
+
+    /// lit 머티리얼: 값(세트 2 의 정적 UBO)과 텍스처 넷 + 샘플러. 항목에 Material 로 그대로 줍니다(item.setMaterial(&m)).
+    /// 값은 기본색 × 기본색 텍스처, 금속도 × 텍스처 B, 거칠기 × 텍스처 G, 방출 × 방출 텍스처, 법선 맵의 xy × 법선 배율입니다.
+    class LitMaterial : public Material {
+    public:
+        LitMaterial() = default;
+        ~LitMaterial() = default;
+
+        /// pipeline(만든 것이어야 함)으로 mode 의 조리법을 주고(다른 종류는 뺌) 값 UBO·세트 2 를 만듭니다. 다시 부르면 모드를 바꾸고
+        /// 값·텍스처는 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
+        bool create(const LitPipeline& pipeline, LitMode mode);
+        bool isCreated() const noexcept { return static_cast<bool>(valueBuffer); }
+        LitMode getMode() const noexcept { return mode; }
+
+        /// 아래 값들은 만들기 전이면 기억했다가 create 때 올립니다. 올리기 실패면 false(값은 바뀜). 범위 밖이면 알린 뒤 false(그대로 둠).
+        /// 기본색(선형 RGBA, 성분 ≥ 0 유한). 기본 (1, 1, 1, 1).
+        bool setBaseColor(const vec4& c);
+        const vec4& getBaseColor() const noexcept { return values.baseColor; }
+        /// 금속도 0~1. 기본 0.
+        bool setMetallic(float m);
+        float getMetallic() const noexcept { return values.params.x; }
+        /// 거칠기 0~1(셰이더는 0.045 이상으로 씀). 기본 0.5.
+        bool setRoughness(float r);
+        float getRoughness() const noexcept { return values.params.y; }
+        /// 방출(선형 RGB, 성분 ≥ 0 유한, 빛과 같은 단위로 더함). 기본 0.
+        bool setEmissive(const vec3& e);
+        vec3 getEmissive() const noexcept { return vec3(values.emissive.x, values.emissive.y, values.emissive.z); }
+        /// 법선 맵 xy 배율(유한). 기본 1.
+        bool setNormalScale(float s);
+        float getNormalScale() const noexcept { return values.params.z; }
+
+        /// 텍스처 자리 slot 의 텍스처. nullptr 이면 빈 자리(흰색·평면 법선). 세트 2 를 새로 만듭니다(세트는 불변). 만들기 전이면 기억만
+        /// 합니다. 세트 생성 실패면 이전 세트 그대로 false(기억은 바뀜). 자리가 열거형 밖이면 알린 뒤 false.
+        bool setTexture(LitTexture slot, const Texture* texture);
+        /// 텍스처 넷이 함께 쓰는 샘플러. nullptr 이면 LitPipeline 의 기본(LINEAR·REPEAT). 세트 다루기는 setTexture 와 같습니다.
+        bool setSampler(const Sampler* sampler);
+
+    private:
+        /// 세트 2 의 UBO 블록(셰이더의 Material 과 같은 꼴, std140).
+        struct Values {
+            vec4 baseColor{ 1, 1, 1, 1 };
+            vec4 emissive{ 0, 0, 0, 0 };
+            vec4 params{ 0.0f, 0.5f, 1.0f, 0.0f };   // 금속도, 거칠기, 법선 배율, 0
+        };
+        bool upload();
+        /// 지금 텍스처·샘플러로 세트 2 를 새로 만들어 바꿉니다(실패면 그대로 false).
+        bool rebuildSet(const char* what);
+
+        Texture defaults[LIT_TEXTURE_COUNT];   // 빈 자리(pipeline 에서 받음)
+        Texture textures[LIT_TEXTURE_COUNT];
+        Sampler defaultSampler;
+        Sampler sampler;
+        ShaderModule shader;                   // 세트 2 레이아웃(D3D 레지스터 포함)의 출처(pipeline 의 조각 셰이더)
+        UniformBuffer valueBuffer;
+        Values values;
+        LitMode mode = LitMode::SOLID;
+    };
+
+    /// 톤 매핑 패스(머리말 "톤 매핑 패스"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
+    /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다.
+    class ToneMapper final : ExecGraph, public PassRecorder {
+    public:
+        ToneMapper() = default;
+        /// 타깃 노드의 기록 콜백이 이것이면 비웁니다(그래프 연결은 ExecGraph 가 끊음).
+        ~ToneMapper() override;
+        ToneMapper(const ToneMapper&) = delete;
+        ToneMapper& operator=(const ToneMapper&) = delete;
+
+        /// 셰이더 모듈·샘플러(NEAREST)를 만듭니다. 이미 만들었으면 true. 실패는 LitPipeline::create 와 같게 다룹니다.
+        bool create();
+        bool isCreated() const noexcept { return static_cast<bool>(sampler); }
+
+        /// 원본 HDR 텍스처(예: HDR 패스의 colorTarget(0), sampledAfter). nullptr 이면 그리지 않습니다. 세트 0 을 새로 만들고(만들기 전이면
+        /// 기억만, create 가 만듦), 실패면 그리지 않고 false(기억은 바뀜). 패스를 다시 만들면(크기 바뀜) 새 텍스처로 다시 부릅니다.
+        bool setSource(const Texture* hdr);
+        /// 노출(> 0, 유한). 잘못되면 알린 뒤 그대로 둠. 기본 1.
+        void setExposure(float e);
+        float getExposure() const noexcept { return exposure; }
+        /// 곡선. 열거형 밖이면 알린 뒤 그대로 둠. 기본 ACES.
+        void setCurve(ToneMapCurve c);
+        ToneMapCurve getCurve() const noexcept { return curve; }
+
+        /// 그릴 노드. 노드의 기록 콜백을 이것으로 하고 노드의 key 자리 선행에 이것을 겁니다(그 자리에 있던 것은 대체됨). 있던 타깃은
+        /// 먼저 풉니다(clearTarget). nullptr·노드에 다른 기록 콜백이 있음은 알린 뒤 false(아무것도 안 바꿈).
+        bool setTarget(PassGraph* node, int key);
+        bool setTarget(PresentGraph* node, int key);
+        /// setTarget 이 한 것을 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐). 타깃이 없으면 아무것도 하지 않습니다.
+        void clearTarget();
+
+        /// 공급. 노드가 부릅니다.
+        void record(RenderPass& pass) override;
+
+    private:
+        struct Cached {
+            TargetLayout layout;
+            Pipeline pipeline;   // 비었으면 실패 기록
+        };
+        /// 타깃 배치의 파이프라인 준비.
+        void execute() override;
+        bool rebuildSet();
+
+        std::vector<Cached> cache;
+        ShaderModule vertexShader;
+        ShaderModule fragmentShader;       // UNORM 타깃(셰이더가 sRGB 인코딩)
+        ShaderModule srgbFragmentShader;   // *_SRGB 타깃
+        Sampler sampler;
+        Texture source;
+        ShaderResourceSet set;
+        PassGraph* pass = nullptr;
+        PresentGraph* present = nullptr;
+        const ExecGraph* graph = nullptr;  // pass 나 present(살았는지 hasSuccessor 로 봄)
+        int key = 0;
+        float exposure = 1.0f;
+        ToneMapCurve curve = ToneMapCurve::ACES;
+    };
+}
+
+#endif // YR_LIT_H_

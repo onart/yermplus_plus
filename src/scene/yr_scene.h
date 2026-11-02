@@ -51,7 +51,7 @@
 //           버퍼를 고치느라 그 기록을 기다립니다(결과는 같고 느려짐). 그때는 윗단이 빈 합류 노드 J 를 싱크의 가장 작은 키 선행으로 두고
 //           보기마다 precede(&J, k) 를 겁니다. 모든 씬·보기 갱신이 첫 기록을 던지기 전에 끝나 기다림이 없어집니다(addTarget 의 선행은
 //           그대로 안전망이고, 번호가 0 이 아니면 두 번 돌지 않음). 보기 하나·갈래 하나면 필요 없습니다.
-//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나를 씁니다. 칸은
+//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(2336B)를 씁니다. 칸은
 //           SceneViewData(조합의 값) 바로 뒤에 SceneLightBlock(그 씬의 보이는 빛)이 오는 꼴이고, 번호는 씬 번호 × 조합 수 + 조합 번호
 //           입니다(씬이 없어도 씬 0 자리 칸은 있고 빛 수는 0). record 는 viewSlot(pass, 씬 번호) 로 칸만 고릅니다. 화면 패스는 노드가
 //           마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는 맞는 조합이 없을 수 있고 그때는 같은 규약·회전의 조합을 씁니다
@@ -144,7 +144,18 @@ namespace yr {
     /// 빌트인 규약에서 물체 데이터가 들어가는 세트 번호.
     constexpr uint32_t SCENE_INSTANCE_SET = 3;
 
-    /// 세트 1 칸 하나(224B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    /// 톤 매핑 곡선(선형 HDR → 0~1). 노출을 곱한 뒤 씁니다. 빌트인 ToneMapper(yr_lit.h)와, 셰이더 끝에서 톤 매핑하는 빌트인
+    /// 셰이더(LitOutput::TONEMAPPED, 보기 값 View3D::setToneMapCurve)가 씁니다.
+    enum class ToneMapCurve : uint8_t {
+        /// ACES 근사(Narkowicz 2015): x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14), 0~1 로 자름.
+        ACES,
+        /// Reinhard: x / (1 + x).
+        REINHARD,
+        /// 곡선 없음(0~1 로 자르기만).
+        NONE,
+    };
+
+    /// 세트 1 칸의 앞부분(240B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
     struct alignas(16) SceneViewData {
         /// 월드 → 뷰(카메라 전역 행렬의 역).
         cmat4 view;
@@ -156,8 +167,11 @@ namespace yr {
         vec4 cameraPosition;
         /// 패스의 논리(회전 전) 크기: (너비, 높이, 1/너비, 1/높이).
         vec4 targetSize;
+        /// 보기의 톤 매핑 값: x = 노출(View3D::setExposure), y = 곡선(ToneMapCurve 의 값을 float 로), z·w = 0.
+        /// 셰이더 끝에서 톤 매핑하는 셰이더만 읽습니다.
+        vec4 toneMap;
     };
-    static_assert(sizeof(SceneViewData) == 224, "SceneViewData 는 224B");
+    static_assert(sizeof(SceneViewData) == 240, "SceneViewData 는 240B");
 
     /// 빛 종류(SceneLight). 빛이 나아가는 방향은 출처 전역 행렬의 +Z 축입니다(카메라가 보는 쪽과 같음).
     enum class LightType : uint8_t {
@@ -711,6 +725,12 @@ namespace yr {
         /// 정렬 기준값을 재는 방식. AXIS 의 axis 는 정규화해 씁니다(0 이거나 유한하지 않으면 알린 뒤 그대로 둠).
         void setSortMode(ViewSortMode mode, const vec3& axis = vec3(0, 0, 1));
         ViewSortMode getSortMode() const noexcept { return sortMode; }
+        /// 셰이더 끝에서 톤 매핑하는 셰이더가 쓸 노출(> 0, 유한)과 곡선. 세트 1 칸(SceneViewData::toneMap)에 다음 보기 갱신부터 들어갑니다.
+        /// 잘못되면 알린 뒤 그대로 둠. 기본 1·ACES. 톤 매핑 패스(ToneMapper)는 자기 값을 따로 씁니다.
+        void setExposure(float e);
+        float getExposure() const noexcept { return exposure; }
+        void setToneMapCurve(ToneMapCurve c);
+        ToneMapCurve getToneMapCurve() const noexcept { return toneMapCurve; }
 
         /// 볼 씬을 뒤에 더합니다(쌓기 순서). 씬을 이 보기의 선행(키 = 씬 번호)에 겁니다. nullptr·이미 있음은 알린 뒤 false.
         bool addScene(Scene3DBase* scene);
@@ -827,11 +847,13 @@ namespace yr {
         float zNear = 0.1f;
         float zFar;                          // 생성자에서 +무한
         float orthoHeight = 1.0f;
+        float exposure = 1.0f;
         uint32_t capacity = 0;
         bool perspectiveMode = true;
         bool enabled = true;
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
+        ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
     };
 
     // ================================================================ 2D

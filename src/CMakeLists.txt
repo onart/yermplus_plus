@@ -113,11 +113,13 @@ yr_add_shaders(yr_test_shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
     SOURCES test/basic.vert test/basic.frag test/texture_array.frag test/storage.comp test/storage_image.comp
 )
-# 씬 빌트인 셰이더(scene/yr_unlit.cpp 가 임베드 헤더를 넣음).
+# 씬 빌트인 셰이더(scene/yr_unlit.cpp·yr_lit.cpp 가 임베드 헤더를 넣음).
 yr_add_shaders(yr_scene_shaders
     ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
     SOURCES scene/unlit.vert scene/unlit.frag
+            scene/lit.vert scene/lit.frag scene/lit_tonemap.frag scene/lit_tonemap_srgb.frag
+            scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag
 )
 foreach(b ${YR_BACKENDS})
     yr_target_shaders(yerm_${b} yr_test_shaders)
