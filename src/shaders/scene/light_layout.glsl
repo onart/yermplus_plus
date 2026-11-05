@@ -1,6 +1,8 @@
-// 빌트인 lit(yr_lit.h)의 세트 선언. lit.vert·lit 조각 셰이더가 같이 씁니다.
-// 세트 1 은 yr_scene.h 의 SceneViewData + SceneLightBlock, 세트 3 은 SceneInstanceData 와 같은 꼴입니다(std140). 세트 0 은 쓰지 않습니다.
-// 세트 2 는 LitMaterial 의 값(정적 UBO)과 텍스처 넷(배열 하나, WebGPU 에서는 도구가 원소마다 바인딩으로 풂) + 샘플러 하나입니다.
+// 빛 받는 3D 셰이더의 공용 선언(빌트인 lit 만의 것이 아님). 세트 1 은 yr_scene.h 의 SceneViewData + SceneLightBlock, 세트 3 은
+// SceneInstanceData 와 같은 꼴입니다(std140). 세트 0 은 쓰지 않고, 세트 2(머티리얼)는 셰이더마다 다릅니다(빌트인은 lit_material.glsl).
+// 빛 하나가 표면 점에 주는 값은 yrLightIncoming 으로 읽습니다(빌트인 lit 과 같은 감쇠·원뿔).
+#ifndef YR_LIGHT_LAYOUT_GLSL_
+#define YR_LIGHT_LAYOUT_GLSL_
 #include "yr_shader.glsl"
 
 #define YR_LIGHT_MAX 32
@@ -28,17 +30,46 @@ YR_DYNAMIC_UBO(1, 0, View) {
     YrLight lights[YR_LIGHT_MAX];
 } view;
 
-layout(set = 2, binding = 0, std140) uniform Material {
-    vec4 baseColor;         // 선형 RGBA
-    vec4 emissive;          // 선형 RGB, 0
-    vec4 params;            // 금속도, 거칠기, 법선 배율, 0
-} material;
-// 0 기본색(sRGB 포맷이면 하드웨어가 선형으로), 1 법선(접선 공간, UNORM), 2 금속도·거칠기(G 거칠기, B 금속도 — glTF), 3 방출(sRGB)
-layout(set = 2, binding = 1) uniform texture2D materialTextures[4];
-layout(set = 2, binding = 2) uniform sampler materialSampler;
-
 YR_DYNAMIC_UBO(3, 0, Instance) {
     mat4 model;
     mat3 normal;
     vec4 user;
 } instance;
+
+// 보기의 빛 수(YR_LIGHT_MAX 로 자름).
+uint yrLightCount() {
+    return min(view.counts.x, uint(YR_LIGHT_MAX));
+}
+
+// 빛 하나가 월드 점 world 에 주는 들어오는 값(선형 RGB)과 점에서 빛 쪽 방향 l(정규화).
+// 방향광 = 색 × 세기, 점광 = 색 × 세기 × 창(1 − (d / 범위)⁴)² / max(d², 0.0001),
+// 스폿 = 점광 × 원뿔((cosθ − cos바깥) / max(cos안 − cos바깥, 0.0001) 을 0~1 로 자른 것의 제곱).
+vec3 yrLightIncoming(YrLight light, vec3 world, out vec3 l) {
+    int type = int(light.directionType.w + 0.5);
+    vec3 radiance = light.colorIntensity.rgb * light.colorIntensity.w;
+    if (type == YR_LIGHT_DIRECTIONAL) {
+        l = -light.directionType.xyz;
+        return radiance;
+    }
+    vec3 toLight = light.positionRange.xyz - world;
+    float d2 = dot(toLight, toLight);
+    float d = sqrt(d2);
+    l = toLight / max(d, 1e-6);
+    float q = d / light.positionRange.w;
+    float window = clamp(1.0 - q * q * q * q, 0.0, 1.0);
+    radiance *= window * window / max(d2, 1e-4);
+    if (type == YR_LIGHT_SPOT) {
+        float cd = dot(-l, light.directionType.xyz);
+        float s = clamp((cd - light.spot.y) / max(light.spot.x - light.spot.y, 1e-4), 0.0, 1.0);
+        radiance *= s * s;
+    }
+    return radiance;
+}
+
+// 월드 점 world 에서 카메라 쪽 방향(정규화). 직교 카메라는 카메라 +Z 의 반대입니다.
+vec3 yrViewDirection(vec3 world) {
+    if (view.proj[3][3] == 1.0) { return -normalize(vec3(view.view[0][2], view.view[1][2], view.view[2][2])); }
+    return normalize(view.cameraPosition.xyz - world);
+}
+
+#endif

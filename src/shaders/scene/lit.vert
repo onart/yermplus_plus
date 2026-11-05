@@ -2,6 +2,7 @@
 // 빌트인 lit 정점 셰이더. 깊이 선행·불투명·반투명이 모두 이것을 씁니다(깊이 선행은 조각 셰이더 없이).
 // 깊이 선행과 불투명이 같은 깊이를 내야 불투명의 EQUAL 비교가 맞으므로 gl_Position 을 invariant 로 둡니다.
 #include "light_layout.glsl"
+#include "lit_material.glsl"   // 깊이 선행은 이 셰이더뿐이라 세트 2 도 여기서 선언(레이아웃이 조각 셰이더 있는 종류와 같게)
 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;

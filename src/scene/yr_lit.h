@@ -2,7 +2,7 @@
 #define YR_LIT_H_
 
 // 빌트인 lit: 빛을 받는 PBR metallic-roughness 3D 패스 구성(평범한 forward)과 톤 매핑 패스입니다. 세트 규약(1 보기 / 2 머티리얼 / 3 물체)을
-// 따르고 세트 0 은 쓰지 않습니다. 사용자 정의 패스와 같은 길(ScenePass·Material)을 탑니다. 셰이딩은 src/shaders/scene/lit_shading.glsl 머리.
+// 따르고 세트 0 은 쓰지 않습니다. 사용자 정의 패스와 같은 길(ScenePass·Material)을 탑니다. 셰이딩은 src/shaders/scene/lit_lighting.glsl 머리.
 //
 //   빛      셰이더가 세트 1 칸의 빛 블록(View3D 가 (보기, 씬)마다 고른 빛, yr_scene.h 머리 "빛")을 모두 돕니다. 환경광은 씬의 반구 두 색.
 //   출력    LitPipeline 을 만들 때 고릅니다(LitOutput, 윗단이 구성을 고름).
@@ -21,6 +21,12 @@
 //           B 금속도 — glTF)는 UNORM. 비면 흰색(법선은 평면 (0.5, 0.5, 1)). 샘플러 하나를 넷이 함께 씁니다(기본 LINEAR·REPEAT).
 //           WebGPU 에서는 텍스처 배열이 원소마다 바인딩으로 풀립니다(셰이더 도구).
 //   셰이더  src/shaders/scene/lit.vert·lit.frag·lit_tonemap.frag·lit_tonemap_srgb.frag, tonemap.*(굽기는 src/CMakeLists.txt 의 yr_scene_shaders).
+//           조각: light_layout.glsl(공용 세트 1·3 + 빛 읽기 yrLightIncoming), lit_material.glsl(세트 2), lit_surface.glsl(입력 → YrSurface),
+//           lit_lighting.glsl(조명), lit_main.glsl(main·출력), tonemap.glsl(곡선·인코딩), tonemap_main.glsl(톤 매핑 패스 main).
+//   바꾸기  일부: 조명 조각만 바꾼 조각 셰이더를 윗단이 굽고(lit_main.glsl 머리) LitMaterial::create 에 줍니다. 값·텍스처·세트 2·종류는
+//           빌트인 그대로라 같은 패스에서 빌트인과 섞입니다. 톤 매핑 곡선도 같은 꼴입니다(tonemap_main.glsl 머리, ToneMapper::create).
+//           전체: 공용 선언(light_layout.glsl)만 쓰는 자기 셰이더 + 자기 Material(setPass)로 그리고, 깊이 선행 조리법은
+//           LitPipeline::depthPrepassOptions 로 빌립니다. 조각 파일은 src/shaders/scene 이라 윗단 굽기의 포함 경로에 둡니다.
 //   수명    LitPipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고 풀리지
 //           않으므로(ScenePass), LitPipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
 //   스레드  전부 tick 스레드에서(ToneMapper::record 는 기록 콜백).
@@ -91,6 +97,13 @@ namespace yr {
         /// 깊이 선행·불투명·반투명 순서의 PASS_COUNT 개(addTarget 에 그대로).
         const ScenePass* passes() const noexcept { return kinds; }
 
+        /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점"),
+        /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면
+        /// lit.vert 이고 그 세트 2 는 lit_material.glsl 꼴이므로, 세트 2 가 다른 머티리얼은 자기 정점 셰이더(같은 정점 꼴·같은 깊이,
+        /// gl_Position invariant)를 줍니다. 포인터는 이것(또는 vertexShader)을 가리키므로 setPass 까지만 씁니다(setPass 가 핸들을 쥠).
+        /// 만들기 전이거나 options 가 nullptr 이면 알린 뒤 false.
+        bool depthPrepassOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader = nullptr) const;
+
     private:
         friend class LitMaterial;
 
@@ -111,9 +124,12 @@ namespace yr {
         LitMaterial() = default;
         ~LitMaterial() = default;
 
-        /// pipeline(만든 것이어야 함)으로 mode 의 조리법을 주고(다른 종류는 뺌) 값 UBO·세트 2 를 만듭니다. 다시 부르면 모드를 바꾸고
-        /// 값·텍스처는 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
-        bool create(const LitPipeline& pipeline, LitMode mode);
+        /// pipeline(만든 것이어야 함)으로 mode 의 조리법을 주고(다른 종류는 뺌) 값 UBO·세트 2 를 만듭니다. 다시 부르면 모드·셰이더를
+        /// 바꾸고 값·텍스처는 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
+        /// fragment 는 빌트인 대신 쓸 조각 셰이더(머리말 "바꾸기", 세트 2 는 lit_material.glsl 꼴이어야 함)이고 nullptr 이면 빌트인입니다.
+        /// srgbFragment 는 *_SRGB 타깃용(Material::setSrgbFragmentShader)이고 fragment 를 줄 때만 줍니다(TONEMAPPED 이면 줌, 없으면
+        /// sRGB 타깃에도 fragment). fragment 없이 srgbFragment 만 주거나 빈 모듈이면 알린 뒤 false.
+        bool create(const LitPipeline& pipeline, LitMode mode, const ShaderModule* fragment = nullptr, const ShaderModule* srgbFragment = nullptr);
         bool isCreated() const noexcept { return static_cast<bool>(valueBuffer); }
         LitMode getMode() const noexcept { return mode; }
 
@@ -155,7 +171,7 @@ namespace yr {
         Texture textures[LIT_TEXTURE_COUNT];
         Sampler defaultSampler;
         Sampler sampler;
-        ShaderModule shader;                   // 세트 2 레이아웃(D3D 레지스터 포함)의 출처(pipeline 의 조각 셰이더)
+        ShaderModule shader;                   // 세트 2 레이아웃(D3D 레지스터 포함)의 출처(쓰는 조각 셰이더)
         UniformBuffer valueBuffer;
         Values values;
         LitMode mode = LitMode::SOLID;
@@ -171,8 +187,11 @@ namespace yr {
         ToneMapper(const ToneMapper&) = delete;
         ToneMapper& operator=(const ToneMapper&) = delete;
 
-        /// 셰이더 모듈·샘플러(NEAREST)를 만듭니다. 이미 만들었으면 true. 실패는 LitPipeline::create 와 같게 다룹니다.
-        bool create();
+        /// 셰이더 모듈·샘플러(NEAREST)를 만듭니다. 실패는 LitPipeline::create 와 같게 다룹니다(실패면 이전 그대로).
+        /// fragment·srgbFragment 는 빌트인 대신 쓸 조각 셰이더 짝(UNORM 타깃용·*_SRGB 타깃용, 머리말 "바꾸기", 세트 0·push 는
+        /// tonemap_main.glsl 꼴)이고 둘 다 nullptr 이면 빌트인입니다. 하나만 주거나 빈 모듈이면 알린 뒤 false. 다시 부르면 조각 셰이더를
+        /// 바꾸고(파이프라인 캐시를 버리고 세트 0 을 다시 만듦) 이미 그 셰이더면 아무것도 하지 않고 true.
+        bool create(const ShaderModule* fragment = nullptr, const ShaderModule* srgbFragment = nullptr);
         bool isCreated() const noexcept { return static_cast<bool>(sampler); }
 
         /// 원본 HDR 텍스처(예: HDR 패스의 colorTarget(0), sampledAfter). nullptr 이면 그리지 않습니다. 세트 0 을 새로 만들고(만들기 전이면
@@ -208,6 +227,7 @@ namespace yr {
         ShaderModule vertexShader;
         ShaderModule fragmentShader;       // UNORM 타깃(셰이더가 sRGB 인코딩)
         ShaderModule srgbFragmentShader;   // *_SRGB 타깃
+        bool customShaders = false;        // 조각 셰이더 짝이 윗단 것
         Sampler sampler;
         Texture source;
         ShaderResourceSet set;

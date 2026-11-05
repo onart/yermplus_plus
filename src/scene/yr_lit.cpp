@@ -13,6 +13,14 @@
 #include "scene/tonemap_srgb_frag_yrsh.h"
 
 namespace yr {
+    /// 머리말 "정점"(depthPrepassOptions 가 가리키므로 정적).
+    static const VertexAttribute LIT_VERTEX_ATTRIBUTES[4] = {
+        { 0, 0, 3, VertexType::F32, false },
+        { 1, 12, 3, VertexType::F32, false },
+        { 2, 24, 2, VertexType::F32, false },
+        { 3, 32, 4, VertexType::F32, false },
+    };
+
     bool LitPipeline::create(LitOutput output_) {
         if (output_ != LitOutput::HDR && output_ != LitOutput::TONEMAPPED) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
@@ -75,12 +83,33 @@ namespace yr {
         return true;
     }
 
-    bool LitMaterial::create(const LitPipeline& pipeline, LitMode mode_) {
+    bool LitPipeline::depthPrepassOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader_) const {
+        if (!options) { YR_DEBUG_ALERT("LitPipeline::depthPrepassOptions: nullptr"); return false; }
+        if (!isCreated()) { YR_DEBUG_ALERT("LitPipeline::depthPrepassOptions: 만들기 전"); return false; }
+        if (vertexShader_ && !*vertexShader_) { YR_DEBUG_ALERT("LitPipeline::depthPrepassOptions: 빈 정점 셰이더"); return false; }
+        options->vertexAttributes = LIT_VERTEX_ATTRIBUTES;
+        options->vertexAttributeCount = 4;
+        options->vertexStride = 48;
+        options->vertexShader = vertexShader_ ? vertexShader_ : &vertexShader;
+        options->fragmentShader = nullptr;
+        options->depthStencil.depthTest = true;
+        options->depthStencil.comparison = CompareOp::GREATER;
+        options->depthStencil.depthWrite = true;
+        // 조각 셰이더가 없으므로 색을 쓰지 않음(패스의 색 타깃 수와 무관하게 모든 칸)
+        for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { options->colorWriteMask[i] = 0; }
+        return true;
+    }
+
+    bool LitMaterial::create(const LitPipeline& pipeline, LitMode mode_, const ShaderModule* fragment, const ShaderModule* srgbFragment) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("LitMaterial::create: 만들지 않은 LitPipeline"); return false; }
         if (mode_ != LitMode::SOLID && mode_ != LitMode::BLENDED) {
             YR_DEBUG_ALERT("LitMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
+        if (srgbFragment && !fragment) { YR_DEBUG_ALERT("LitMaterial::create: fragment 없이 srgbFragment 만 줌"); return false; }
+        if ((fragment && !*fragment) || (srgbFragment && !*srgbFragment)) { YR_DEBUG_ALERT("LitMaterial::create: 빈 셰이더 모듈"); return false; }
+        const ShaderModule& fs = fragment ? *fragment : pipeline.fragmentShader;
+        const ShaderModule* srgb = fragment ? srgbFragment : (pipeline.srgbFragmentShader ? &pipeline.srgbFragmentShader : nullptr);
         UniformBuffer ub = valueBuffer;
         if (!ub) {
             UniformBufferCreationOptions uo;
@@ -96,7 +125,7 @@ namespace yr {
             for (uint32_t i = 0; i < LIT_TEXTURE_COUNT; ++i) { ts[i] = textures[i] ? &textures[i] : fallback[i]; }
             const Sampler* ss[1] = { sampler ? &sampler : &pipeline.sampler };
             ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.fragmentShader;
+            o.shader = &fs;
             o.set = 2;
             o.uniformBuffers = ubs;
             o.uniformBufferCount = 1;
@@ -113,27 +142,12 @@ namespace yr {
             return false;
         }
 
-        const VertexAttribute attributes[4] = {
-            { 0, 0, 3, VertexType::F32, false },
-            { 1, 12, 3, VertexType::F32, false },
-            { 2, 24, 2, VertexType::F32, false },
-            { 3, 32, 4, VertexType::F32, false },
-        };
         PipelineCreationOptions po;
-        po.vertexAttributes = attributes;
-        po.vertexAttributeCount = 4;
-        po.vertexStride = 48;
-        po.vertexShader = &pipeline.vertexShader;
-        po.depthStencil.depthTest = true;
-        const ShaderModule* srgb = pipeline.srgbFragmentShader ? &pipeline.srgbFragmentShader : nullptr;
+        pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
         if (mode_ == LitMode::SOLID) {
-            po.depthStencil.comparison = CompareOp::GREATER;
-            po.depthStencil.depthWrite = true;
-            // 조각 셰이더가 없으므로 색을 쓰지 않음(패스의 색 타깃 수와 무관하게 모든 칸)
-            for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = 0; }
             setPass(pipeline.depthPrepass(), po);
             for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
-            po.fragmentShader = &pipeline.fragmentShader;
+            po.fragmentShader = &fs;
             po.depthStencil.comparison = CompareOp::EQUAL;
             po.depthStencil.depthWrite = false;
             setPass(pipeline.opaque(), po);
@@ -141,7 +155,8 @@ namespace yr {
             clearPass(pipeline.transparent());
         }
         else {
-            po.fragmentShader = &pipeline.fragmentShader;
+            for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
+            po.fragmentShader = &fs;
             po.depthStencil.comparison = CompareOp::GREATER;
             po.depthStencil.depthWrite = false;
             po.alphaBlend[0] = AlphaBlend::normal();
@@ -156,7 +171,7 @@ namespace yr {
         defaults[2] = pipeline.white;
         defaults[3] = pipeline.white;
         defaultSampler = pipeline.sampler;
-        shader = pipeline.fragmentShader;
+        shader = fs;
         mode = mode_;
         setSet(s);
         return true;
@@ -249,22 +264,40 @@ namespace yr {
         }
     }
 
-    bool ToneMapper::create() {
-        if (isCreated()) { return true; }
+    bool ToneMapper::create(const ShaderModule* fragment, const ShaderModule* srgbFragment) {
+        if (!fragment != !srgbFragment) { YR_DEBUG_ALERT("ToneMapper::create: 조각 셰이더 짝 중 하나만 줌"); return false; }
+        if (fragment && (!*fragment || !*srgbFragment)) { YR_DEBUG_ALERT("ToneMapper::create: 빈 셰이더 모듈"); return false; }
+        if (isCreated()) {
+            if (!fragment && !customShaders) { return true; }
+            if (fragment && customShaders && fragment->get() == fragmentShader.get() && srgbFragment->get() == srgbFragmentShader.get()) { return true; }
+        }
         ShaderModuleCreationOptions so;
-        so.data = tonemap_vert_yrsh;
-        so.size = tonemap_vert_yrsh_size;
-        ShaderModule vs = Graphics::createShaderModule(so);
-        so.data = tonemap_frag_yrsh;
-        so.size = tonemap_frag_yrsh_size;
-        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
-        so.data = tonemap_srgb_frag_yrsh;
-        so.size = tonemap_srgb_frag_yrsh_size;
-        ShaderModule fsSrgb = fs ? Graphics::createShaderModule(so) : ShaderModule();
-        SamplerCreationOptions sa;
-        sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
-        Sampler smp = fsSrgb ? Graphics::createSampler(sa) : Sampler();
-        if (!smp) {
+        ShaderModule vs = vertexShader;
+        if (!vs) {
+            so.data = tonemap_vert_yrsh;
+            so.size = tonemap_vert_yrsh_size;
+            vs = Graphics::createShaderModule(so);
+        }
+        ShaderModule fs, fsSrgb;
+        if (fragment) {
+            fs = *fragment;
+            fsSrgb = *srgbFragment;
+        }
+        else if (vs) {
+            so.data = tonemap_frag_yrsh;
+            so.size = tonemap_frag_yrsh_size;
+            fs = Graphics::createShaderModule(so);
+            so.data = tonemap_srgb_frag_yrsh;
+            so.size = tonemap_srgb_frag_yrsh_size;
+            fsSrgb = fs ? Graphics::createShaderModule(so) : ShaderModule();
+        }
+        Sampler smp = sampler;
+        if (!smp && vs && fsSrgb) {
+            SamplerCreationOptions sa;
+            sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+            smp = Graphics::createSampler(sa);
+        }
+        if (!vs || !fsSrgb || !smp) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("ToneMapper::create: 셰이더·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
@@ -273,7 +306,10 @@ namespace yr {
         vertexShader = vs;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
+        customShaders = fragment != nullptr;
         sampler = smp;
+        cache.clear();   // 조각 셰이더가 바뀜
+        set = ShaderResourceSet();
         if (source) { rebuildSet(); }
         return true;
     }
