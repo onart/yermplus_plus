@@ -29,14 +29,17 @@ USAGE
 [[ "$TARGET" == linux-* || "$TARGET" == web-* || "$TARGET" == android-* ]] || TARGET="linux-$TARGET"
 [[ " $YR_TARGETS_ALL " == *" $TARGET "* ]] || { echo "[build] 알 수 없는 타겟입니다: $TARGET"; usage; }
 
-# 셰이더 도구(tools/yr_shaderc)는 호스트 실행 파일이라 엔진과 따로 빌드합니다. 어느 타겟이든 굽기에 쓰므로 먼저 만듭니다(바뀐 게 없으면 금방 끝남).
-tool_build="$ROOT/build/tools/yr_shaderc"
-if [[ ! -f "$tool_build/CMakeCache.txt" ]]; then
-    gen=()
-    command -v ninja >/dev/null 2>&1 && gen=(-G Ninja)
-    cmake -S "$ROOT/tools/yr_shaderc" -B "$tool_build" "${gen[@]}"
-fi
-cmake --build "$tool_build" --config Release
+# 셰이더 도구(tools/yr_shaderc)·글꼴 굽는 도구(tools/yr_fontbake)는 호스트 실행 파일이라 엔진과 따로 빌드합니다.
+# 어느 타겟이든 굽기에 쓰므로 먼저 만듭니다(바뀐 게 없으면 금방 끝남).
+for tool in yr_shaderc yr_fontbake; do
+    tool_build="$ROOT/build/tools/$tool"
+    if [[ ! -f "$tool_build/CMakeCache.txt" ]]; then
+        gen=()
+        command -v ninja >/dev/null 2>&1 && gen=(-G Ninja)
+        cmake -S "$ROOT/tools/$tool" -B "$tool_build" "${gen[@]}"
+    fi
+    cmake --build "$tool_build" --config Release
+done
 
 case "$TARGET" in
 linux-*)

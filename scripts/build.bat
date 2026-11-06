@@ -50,8 +50,11 @@ if errorlevel 1 (
 
 rem The shader tool (tools/yr_shaderc) is a host executable built apart from
 rem the engine. Every target bakes shaders with it, so build it first; it is
-rem quick when nothing changed.
-call :build_tool
+rem quick when nothing changed. The font tool (tools/yr_fontbake) is the same
+rem kind of host tool (cmake/YrFonts.cmake looks for it).
+call :build_tool yr_shaderc
+if errorlevel 1 (set "RC=1" & goto :finish)
+call :build_tool yr_fontbake
 if errorlevel 1 (set "RC=1" & goto :finish)
 
 if /i "%TARGET:~0,4%"=="win-"     goto :build_win
@@ -109,16 +112,17 @@ if errorlevel 1 (set "RC=1" & goto :finish)
 echo [build] OK  %YR_ROOT%\android\app\build\outputs\apk\%BACKEND%
 set "RC=0" & goto :finish
 
-rem ------------------------------------------------------------------ shader tool
+rem ------------------------------------------------------------------ host tools
+rem %1 = tool folder under tools\ (yr_shaderc, yr_fontbake)
 :build_tool
 setlocal
-set "TOOL_BUILD=%YR_ROOT%\build\tools\yr_shaderc"
+set "TOOL_BUILD=%YR_ROOT%\build\tools\%~1"
 if defined YR_VCVARS call "%YR_VCVARS%" >nul
 if exist "%TOOL_BUILD%\CMakeCache.txt" goto :tool_configured
 set "TOOL_GEN="
 where ninja >nul 2>&1
 if not errorlevel 1 set "TOOL_GEN=-G Ninja"
-cmake -S "%YR_ROOT%\tools\yr_shaderc" -B "%TOOL_BUILD%" %TOOL_GEN%
+cmake -S "%YR_ROOT%\tools\%~1" -B "%TOOL_BUILD%" %TOOL_GEN%
 if errorlevel 1 (endlocal & exit /b 1)
 :tool_configured
 cmake --build "%TOOL_BUILD%" --config Release

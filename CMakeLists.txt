@@ -59,6 +59,7 @@ include(YrPlatform)
 include(YrExternals)
 include(YrBackend)
 include(YrShaders)
+include(YrFonts)
 
 add_subdirectory(src)
 
