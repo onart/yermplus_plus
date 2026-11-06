@@ -1008,6 +1008,22 @@ namespace yr {
         shadowAtlas = depth ? *depth : Texture();
     }
 
+    bool View3D::setOcclusionResolution(uint32_t width, uint32_t height) {
+        if (width == 0 || height == 0 || width > OcclusionBuffer::MAX_SIZE || height > OcclusionBuffer::MAX_SIZE) {
+            YR_DEBUG_ALERT("View3D::setOcclusionResolution: 크기가 0 이거나 상한을 넘음", width, height);
+            return false;
+        }
+        occlusionWidth = width;
+        occlusionHeight = height;
+        return true;
+    }
+
+    bool View3D::setOcclusionMinSize(float ratio) {
+        if (!(ratio >= 0.0f && std::isfinite(ratio))) { YR_DEBUG_ALERT("View3D::setOcclusionMinSize: 음수이거나 유한하지 않음"); return false; }
+        occlusionMinSize = ratio;
+        return true;
+    }
+
     void View3D::setSortMode(ViewSortMode mode, const vec3& axis) {
         if (mode == ViewSortMode::AXIS) {
             const float len = axis.length();
@@ -1273,6 +1289,8 @@ namespace yr {
             l.lights.counts = uvec4(0, 0, 0, 0);
         }
 
+        // ---------------------------------------------------------------- (A) 보기의 값만 씀: 카메라·조합·절두체·빛·컬링·가림·정렬
+
         // 1. 카메라.
         const cmat4 g = camera.getGlobalTransform();
         cmat4 view;
@@ -1349,13 +1367,31 @@ namespace yr {
             d.toneMap = vec4(exposure, float(static_cast<uint32_t>(toneMapCurve)), 0.0f, 0.0f);
         }
 
-        // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.
+        // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1. 가림의 시점도 같은 카메라·비율의 STANDARD 투영입니다.
+        //    가림의 투영 크기: 원근은 반지름 × occlusionScale / 거리, 직교는 반지름 × occlusionScale 이 화면 높이 비율입니다.
         const float aspect = maxAspect > 0.0f ? maxAspect : 1.0f;
-        if (matrixMode) { frustum = frustumFromViewProj(projectionMatrix * view, ClipConvention::STANDARD); }
-        else if (perspectiveMode) { frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar); }
+        cmat4 occlusionViewProj;
+        float occlusionScale;
+        bool occlusionPerspective;
+        if (matrixMode) {
+            occlusionViewProj = projectionMatrix * view;
+            frustum = frustumFromViewProj(occlusionViewProj, ClipConvention::STANDARD);
+            occlusionScale = std::fabs(projectionMatrix.entry[5]);
+            occlusionPerspective = projectionMatrix.entry[11] != 0.0f;
+        }
+        else if (perspectiveMode) {
+            frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar);
+            occlusionViewProj = (std::isinf(zFar) ? perspectiveInfinite<cmat4>(fovY, aspect, zNear, ClipConvention::STANDARD)
+                                                  : perspective<cmat4>(fovY, aspect, zNear, zFar, ClipConvention::STANDARD)) * view;
+            occlusionScale = 1.0f / std::tan(fovY * 0.5f);
+            occlusionPerspective = true;
+        }
         else {
             const float hh = orthoHeight * 0.5f, hw = hh * aspect;
-            frustum = frustumFromViewProj(orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD) * view, ClipConvention::STANDARD);
+            occlusionViewProj = orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD) * view;
+            frustum = frustumFromViewProj(occlusionViewProj, ClipConvention::STANDARD);
+            occlusionScale = 2.0f / orthoHeight;
+            occlusionPerspective = false;
         }
 
         // 5. (씬)마다 빛: 점·스폿은 구를 컬링, 방향광은 늘 넣고, 상한을 넘으면 (방향광, 세기 / 거리², 구분·번호) 순으로 자릅니다.
@@ -1429,7 +1465,121 @@ namespace yr {
             lb.counts = uvec4(static_cast<uint32_t>(chosen), shadowUsed, 0, 0);
         }
 
-        // 6. 세트 1 칸((씬, 조합)마다, 씬이 없어도 씬 0 자리)과 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
+        // 6. (씬, 구분)마다 컬링, 가림(켰으면, 머리말 "가림"), 정렬 기준값. 가림 버퍼는 씬마다 지웁니다.
+        bool occlude = false;
+        if (occlusionEnabled && !links.empty()) {
+            if (occlusion.width() != occlusionWidth || occlusion.height() != occlusionHeight) { occlusion.resize(occlusionWidth, occlusionHeight); }
+            occlude = occlusion.width() == occlusionWidth && occlusion.height() == occlusionHeight && occlusion.setViewProj(occlusionViewProj);
+        }
+        for (Link& l : links) {
+            const Scene3DBase& sc = *l.scene;
+            l.revision = sc.revision;
+            // 6a. 가리개: 절두체 → 최소 크기 → 가까운 순 → (예산까지) 자기 시험 뒤 그리기.
+            uint32_t drawn = 0;
+            if (occlude) {
+                occlusion.clear();
+                occluderCandidates.clear();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                    const Scene3DBase::OccluderView ov = sc.occluders(static_cast<SceneMotion>(k));
+                    if (ov.count == 0) { continue; }
+                    if (occluderIndices.size() < ov.count) { occluderIndices.resize(ov.count); }
+                    const uint32_t m = cullAABBs(frustum, ov.cx, ov.cy, ov.cz, ov.ex, ov.ey, ov.ez, ov.count, occluderIndices.data());
+                    for (uint32_t j = 0; j < m; ++j) {
+                        const uint32_t i = occluderIndices[j];
+                        const float px = ov.cx[i] - eye.x, py = ov.cy[i] - eye.y, pz = ov.cz[i] - eye.z;
+                        if (occlusionMinSize > 0.0f) {
+                            const float radius = std::sqrt(ov.ex[i] * ov.ex[i] + ov.ey[i] * ov.ey[i] + ov.ez[i] * ov.ez[i]);
+                            const float centerDistance = std::sqrt(px * px + py * py + pz * pz);
+                            const bool inside = occlusionPerspective && centerDistance <= radius;
+                            const float size = occlusionPerspective ? radius * occlusionScale / centerDistance : radius * occlusionScale;
+                            if (!inside && size < occlusionMinSize) { continue; }
+                        }
+                        const float dx = std::max(std::fabs(px) - ov.ex[i], 0.0f), dy = std::max(std::fabs(py) - ov.ey[i], 0.0f);
+                        const float dz = std::max(std::fabs(pz) - ov.ez[i], 0.0f);
+                        occluderCandidates.push_back({ std::sqrt(dx * dx + dy * dy + dz * dz), static_cast<uint8_t>(k), i });
+                    }
+                }
+                std::sort(occluderCandidates.begin(), occluderCandidates.end(), [](const OccluderCandidate& a, const OccluderCandidate& b) {
+                    if (a.distance != b.distance) { return a.distance < b.distance; }
+                    if (a.motion != b.motion) { return a.motion < b.motion; }
+                    return a.index < b.index;
+                });
+                for (const OccluderCandidate& c : occluderCandidates) {
+                    if (occlusionBudget != 0 && drawn >= occlusionBudget) { break; }
+                    const Scene3DBase::OccluderView ov = sc.occluders(static_cast<SceneMotion>(c.motion));
+                    const uint32_t i = c.index;
+                    if (!occlusion.testAABB(vec4(ov.cx[i], ov.cy[i], ov.cz[i], 0.0f), vec4(ov.ex[i], ov.ey[i], ov.ez[i], 0.0f))) { continue; }   // 이미 가림
+                    const SceneOccluderData& d = ov.data[i];
+                    if (d.shape == OccluderShape::BOX) { occlusion.drawBox(d.center, d.axisX, d.axisY, d.axisZ); }
+                    else if (d.shape == OccluderShape::QUAD) { occlusion.drawQuad(d.center, d.axisX, d.axisY); }
+                    else if (d.shape == OccluderShape::SPHERE) { occlusion.drawSphere(d.center, d.center.w); }
+                    else if (d.shape == OccluderShape::MESH) { continue; }   // 아직 없음(설정 함수가 없어 오지 않음)
+                    else { YR_DEBUG_ALERT("View3D: 가리개 모양이 열거형 밖", static_cast<uint32_t>(d.shape)); continue; }
+                    ++drawn;
+                }
+            }
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                const Scene3DBase::BoundsView b = sc.bounds(static_cast<SceneMotion>(k));
+                if (b.count == 0) { continue; }
+                std::vector<uint32_t>& idx = l.indices[k];
+                std::vector<float>& key = l.keys[k];
+                if (idx.size() < b.count) { idx.resize(b.count); key.resize(b.count); }
+                uint32_t m = sc.boundsKind() == SceneBounds::AABB
+                    ? cullAABBs(frustum, b.cx, b.cy, b.cz, b.ex, b.ey, b.ez, b.count, idx.data())
+                    : cullSpheres(frustum, b.cx, b.cy, b.cz, b.r, b.count, idx.data());
+                // 6b. 가림: 다 가린 항목을 뺍니다(번호 순서는 그대로).
+                if (drawn > 0 && m > 0) {
+                    m = sc.boundsKind() == SceneBounds::AABB
+                        ? occlusion.testAABBs(b.cx, b.cy, b.cz, b.ex, b.ey, b.ez, idx.data(), m, idx.data())
+                        : occlusion.testSpheres(b.cx, b.cy, b.cz, b.r, idx.data(), m, idx.data());
+                }
+                for (uint32_t j = 0; j < m; ++j) {
+                    const uint32_t i = idx[j];
+                    const float x = b.cx[i], y = b.cy[i], z = b.cz[i];
+                    float v;
+                    if (sortMode == ViewSortMode::DISTANCE) {
+                        const float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
+                        v = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    }
+                    else if (sortMode == ViewSortMode::DEPTH) { v = view.entry[2] * x + view.entry[6] * y + view.entry[10] * z + view.entry[14]; }
+                    else { v = sortAxis.x * x + sortAxis.y * y + sortAxis.z * z; }
+                    key[j] = v;
+                }
+                l.count[k] = m;
+            }
+        }
+
+        // 7. 정렬: 등록된 노드의 종류들이 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
+        bool need[2] = { false, false };
+        for (const Target& t : targets) {
+            for (uint32_t p = 0; p < t.passCount; ++p) {
+                const ViewSortOrder o = t.passes[p].sortOrder();
+                if (o == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
+                else if (o == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
+            }
+        }
+        for (Link& l : links) {
+            if (need[0] || need[1]) {
+                const Scene3DBase& sc = *l.scene;
+                gathered.clear();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                    const Scene3DBase::Block& b = sc.blocks[k];
+                    for (uint32_t j = 0; j < l.count[k]; ++j) {
+                        const uint32_t i = l.indices[k][j];
+                        const RenderItem3DBase& item = *b.items[i];
+                        gathered.push_back({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
+                    }
+                }
+            }
+            if (need[0]) { l.sorted[0].sort(gathered, ViewSortOrder::FRONT_TO_BACK); }
+            else { l.sorted[0].clear(); }
+            if (need[1]) { l.sorted[1].sort(gathered, ViewSortOrder::BACK_TO_FRONT); }
+            else { l.sorted[1].clear(); }
+        }
+
+        // ---------------------------------------------------------------- (B) tick 전용: 세트 1 버퍼·세트, 머티리얼 prepare
+
+        // 8. 세트 1 칸((씬, 조합)마다, 씬이 없어도 씬 0 자리)과 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
         //    고르지 않은 빛 칸은 지난 값이 남아도 됩니다(셰이더는 counts.x 까지만 읽음).
         const size_t sceneSlots = std::max<size_t>(links.size(), 1);
         slots.resize(sceneSlots * combos.size());
@@ -1511,63 +1661,6 @@ namespace yr {
         }
         if (buffer) {
             buffer.updateRange(slots.data(), 0, n);
-        }
-
-        // 7. (씬, 구분)마다 컬링과 정렬 기준값.
-        for (Link& l : links) {
-            const Scene3DBase& sc = *l.scene;
-            l.revision = sc.revision;
-            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                const Scene3DBase::BoundsView b = sc.bounds(static_cast<SceneMotion>(k));
-                if (b.count == 0) { continue; }
-                std::vector<uint32_t>& idx = l.indices[k];
-                std::vector<float>& key = l.keys[k];
-                if (idx.size() < b.count) { idx.resize(b.count); key.resize(b.count); }
-                const uint32_t m = sc.boundsKind() == SceneBounds::AABB
-                    ? cullAABBs(frustum, b.cx, b.cy, b.cz, b.ex, b.ey, b.ez, b.count, idx.data())
-                    : cullSpheres(frustum, b.cx, b.cy, b.cz, b.r, b.count, idx.data());
-                for (uint32_t j = 0; j < m; ++j) {
-                    const uint32_t i = idx[j];
-                    const float x = b.cx[i], y = b.cy[i], z = b.cz[i];
-                    float v;
-                    if (sortMode == ViewSortMode::DISTANCE) {
-                        const float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
-                        v = std::sqrt(dx * dx + dy * dy + dz * dz);
-                    }
-                    else if (sortMode == ViewSortMode::DEPTH) { v = view.entry[2] * x + view.entry[6] * y + view.entry[10] * z + view.entry[14]; }
-                    else { v = sortAxis.x * x + sortAxis.y * y + sortAxis.z * z; }
-                    key[j] = v;
-                }
-                l.count[k] = m;
-            }
-        }
-
-        // 8. 정렬: 등록된 노드의 종류들이 쓰는 순서마다 씬별로 한 번(record 는 훑기만). 쓰지 않는 순서는 지난 결과도 버립니다.
-        bool need[2] = { false, false };
-        for (const Target& t : targets) {
-            for (uint32_t p = 0; p < t.passCount; ++p) {
-                const ViewSortOrder o = t.passes[p].sortOrder();
-                if (o == ViewSortOrder::FRONT_TO_BACK) { need[0] = true; }
-                else if (o == ViewSortOrder::BACK_TO_FRONT) { need[1] = true; }
-            }
-        }
-        for (Link& l : links) {
-            if (need[0] || need[1]) {
-                const Scene3DBase& sc = *l.scene;
-                gathered.clear();
-                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                    const Scene3DBase::Block& b = sc.blocks[k];
-                    for (uint32_t j = 0; j < l.count[k]; ++j) {
-                        const uint32_t i = l.indices[k][j];
-                        const RenderItem3DBase& item = *b.items[i];
-                        gathered.push_back({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
-                    }
-                }
-            }
-            if (need[0]) { l.sorted[0].sort(gathered, ViewSortOrder::FRONT_TO_BACK); }
-            else { l.sorted[0].clear(); }
-            if (need[1]) { l.sorted[1].sort(gathered, ViewSortOrder::BACK_TO_FRONT); }
-            else { l.sorted[1].clear(); }
         }
 
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는

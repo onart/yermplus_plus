@@ -81,6 +81,17 @@
 //           윗단이 계산합니다(CSM 도우미 csmSplits·csmCascade, yr_lit.h). 연결은 그림자 보기 → 아틀라스 노드 → 주 패스 노드(윗단이
 //           아틀라스 노드를 주 패스 노드의 선행으로)이고 보기 사이 순서는 필요 없습니다. 그림자 보기는 빛 블록을 읽지 않으므로
 //           setLightsEnabled(false) 로 두면 빛 고르기 비용이 없습니다(엔진이 대신 끄지 않음).
+//   가림    보기마다 윗단이 켭니다(setOcclusionEnabled, 기본 끔 — 엔진이 알아서 켜지 않음). 켜면 보기 갱신이 (보기, 씬)마다
+//           절두체 컬링 바로 뒤에 그 씬의 가리개(머리말 "가리개")를 CPU 깊이 버퍼(OcclusionBuffer, 해상도 setOcclusionResolution)에 그리고
+//           보이는 항목의 월드 경계를 시험해 다 가린 것을 뺍니다. 씬마다 버퍼를 지우므로 한 씬의 가리개는 그 씬의 항목만 가립니다.
+//           가리개는 절두체에 걸린 것을 카메라에서 감싸는 상자까지의 거리가 가까운 순(같으면 구분·번호)으로 그리고, 그리기 전에 이미
+//           그린 깊이로 자기 감싸는 상자를 먼저 시험해 다 가렸으면 건너뜁니다. 투영 크기(감싸는 상자를 담는 구의 지름 / 화면 높이)가
+//           setOcclusionMinSize 보다 작은 가리개는 그리지 않고, setOcclusionBudget 이 0 이 아니면 그 수만큼 그린 뒤 멈춥니다(단위는
+//           가리개 수 — 무거운 가리개를 고르는 것은 윗단 몫). 보수적입니다: 보이는 항목을 빼지 않고, 예산·최소 크기는 빼는 것을 줄이기만
+//           합니다. 시점은 컬링 절두체와 같은 카메라·비율의 STANDARD 투영이라 패스 규약·회전과 무관합니다. 빼는 것은 보이는 번호(visible)
+//           뿐이고 정렬·공급·prepare 는 그 결과를 씁니다.
+//   단계    보기 갱신은 (A) 보기의 값만 쓰는 단계(카메라·조합·절두체·빛 고르기·컬링·가림·정렬)와 (B) tick 전용 단계(세트 1 버퍼·세트 만들기와
+//           올리기, 머티리얼 prepare) 순서로 돕니다.
 //   컬링    절두체는 보기마다 하나이고 클립 규약과 무관합니다. 비율은 조합들 중 가장 넓은 것이라 모든 패스를 덮습니다.
 //           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
@@ -115,6 +126,7 @@
 #include "../core/yr_transform.h"
 #include "../math/yr_projection.h"
 #include "../math/yr_volume.h"
+#include "yr_occlusion.h"
 
 #include <cstdint>
 #include <memory>
@@ -946,6 +958,19 @@ namespace yr {
         /// visibleLights 도 같음). 빛 블록을 읽지 않는 보기(그림자 보기 등)에 씁니다. 다음 보기 갱신부터. 기본 켬.
         void setLightsEnabled(bool on) noexcept { lightsEnabled = on; }
         bool areLightsEnabled() const noexcept { return lightsEnabled; }
+        /// 가림(머리말 "가림"). 다음 보기 갱신부터. 기본 끔. 버퍼는 처음 켜진 갱신에서 만듭니다.
+        void setOcclusionEnabled(bool on) noexcept { occlusionEnabled = on; }
+        bool isOcclusionEnabled() const noexcept { return occlusionEnabled; }
+        /// 가림 버퍼 크기(픽셀). 0 이거나 OcclusionBuffer::MAX_SIZE 를 넘으면 알린 뒤 false(그대로 둠). 기본 320×180.
+        bool setOcclusionResolution(uint32_t width, uint32_t height);
+        uint32_t getOcclusionWidth() const noexcept { return occlusionWidth; }
+        uint32_t getOcclusionHeight() const noexcept { return occlusionHeight; }
+        /// 씬마다 그릴 가리개 수의 상한. 0 이면 상한 없음(기본).
+        void setOcclusionBudget(uint32_t count) noexcept { occlusionBudget = count; }
+        uint32_t getOcclusionBudget() const noexcept { return occlusionBudget; }
+        /// 그릴 가리개의 최소 투영 크기(화면 높이 비율). 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 0 이면 다 그림(기본).
+        bool setOcclusionMinSize(float ratio);
+        float getOcclusionMinSize() const noexcept { return occlusionMinSize; }
 
         /// 볼 씬을 뒤에 더합니다(쌓기 순서). 씬을 이 보기의 선행(키 = 씬 번호)에 겁니다. nullptr·이미 있음은 알린 뒤 false.
         bool addScene(Scene3DBase* scene);
@@ -1020,6 +1045,12 @@ namespace yr {
             SceneViewData view;
             SceneLightBlock lights;
         };
+        /// 가림의 가리개 후보.
+        struct OccluderCandidate {
+            float distance;       // 카메라에서 감싸는 상자까지(안이면 0)
+            uint8_t motion;
+            uint32_t index;       // 그 구분 가리개 구획 안 번호
+        };
         /// 빛 고르기의 후보.
         struct LightCandidate {
             float score;          // 방향광은 +무한
@@ -1055,6 +1086,9 @@ namespace yr {
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)
         std::vector<uint32_t> lightIndices;                   // 빛 컬링 출력(갱신 중에만)
+        std::vector<OccluderCandidate> occluderCandidates;    // 가림의 가리개(갱신 중에만)
+        std::vector<uint32_t> occluderIndices;                // 가리개 컬링 출력(갱신 중에만)
+        OcclusionBuffer occlusion;                            // 가림 버퍼(씬마다 지움)
         UniformBuffer buffer;
         ShaderResourceSet set;
         const ShaderResourceSet* frameSet = nullptr;
@@ -1075,6 +1109,10 @@ namespace yr {
         bool perspectiveMode = true;
         bool enabled = true;
         bool lightsEnabled = true;          // setLightsEnabled
+        bool occlusionEnabled = false;      // setOcclusionEnabled
+        uint32_t occlusionWidth = 320, occlusionHeight = 180;
+        uint32_t occlusionBudget = 0;
+        float occlusionMinSize = 0.0f;
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
