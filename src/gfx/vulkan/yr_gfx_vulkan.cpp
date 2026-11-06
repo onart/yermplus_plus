@@ -521,6 +521,7 @@ namespace yr {
             // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
             VkPhysicalDeviceLimits limits{};
             VmaAllocator vma{};
+            bool lazyMemory = false;                // LAZILY_ALLOCATED 메모리 형이 있음(버리는 첨부를 지연 할당으로)
             QueueTimeline gq;                       // 그래픽스 큐. 노드와(TQ 가 없으면) 업로드가 제출
             QueueTimeline tq;                       // 전송 전용 패밀리가 있을 때만(hasTransferQueue)
             bool hasTransferQueue = false;
@@ -852,6 +853,12 @@ namespace yr {
             if(r != VK_SUCCESS) {
                 ctx->vma = VK_NULL_HANDLE;
                 return r;
+            }
+            VkPhysicalDeviceMemoryProperties mp;
+            vkGetPhysicalDeviceMemoryProperties(ctx->gpu, &mp);
+            ctx->lazyMemory = false;
+            for(uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+                if(mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) ctx->lazyMemory = true;
             }
 
             ctx->gq.queue = ctx->graphicsQueue;
@@ -3797,6 +3804,7 @@ namespace yr {
             const TextureFormat format = isDepth ? dt.format : o.color[i].format;
             const bool sampled = isDepth ? dt.sampledAfter : o.color[i].sampledAfter;
             const bool copySource = isDepth ? dt.copySource : o.color[i].copySource;
+            const StoreOp store = isDepth ? dt.store : o.color[i].store;
             auto t = std::make_unique<TextureObject>();
             t->format = toVkFormat(format);
             t->width = o.width;
@@ -3817,9 +3825,20 @@ namespace yr {
             ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             VmaAllocationCreateInfo ai{};
-            ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
             ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음
-            r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+            // 패스 밖에서 내용을 쓰지 않는 첨부(버리고, 읽지도 복사하지도 않음)는 지연 할당 메모리로(타일 메모리에만 있고 실제 메모리를
+            // 잡지 않을 수 있음). 그 메모리 형이 없거나 이 이미지에 맞지 않으면 보통 할당입니다.
+            r = VK_ERROR_FEATURE_NOT_PRESENT;
+            if(ctx->lazyMemory && store == StoreOp::DISCARD && !sampled && !copySource) {
+                ii.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+                ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                if(r != VK_SUCCESS) ii.usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+            }
+            if(r != VK_SUCCESS) {
+                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+            }
             // 텍스처의 뷰: 색은 그대로, 깊이는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부에는 두 면짜리 뷰를 따로 만듭니다.
             VkImageViewCreateInfo vi{};
             vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -4929,9 +4948,19 @@ namespace yr {
                 ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
                 ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 VmaAllocationCreateInfo ai{};
-                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
                 ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음
-                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                // 버리는 깊이(읽지도 복사하지도 않음)는 지연 할당 메모리로. 그 메모리 형이 없거나 맞지 않으면 보통 할당입니다.
+                r = VK_ERROR_FEATURE_NOT_PRESENT;
+                if(ctx->lazyMemory && dt.store == StoreOp::DISCARD && !dt.sampledAfter && !dt.copySource) {
+                    ii.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+                    ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
+                    r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                    if(r != VK_SUCCESS) ii.usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+                }
+                if(r != VK_SUCCESS) {
+                    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                    r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                }
                 // 텍스처의 뷰는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부에는 두 면짜리 뷰를 따로 만듭니다.
                 VkImageViewCreateInfo vi{};
                 vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;

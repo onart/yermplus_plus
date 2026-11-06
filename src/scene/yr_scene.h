@@ -66,6 +66,7 @@
 //           SCENE_LIGHT_MAX 를 넘으면 방향광 → 세기(세기 × 색의 가장 큰 성분) / 거리² 큰 순으로 자릅니다. 거리는 카메라에서 컬링 구의
 //           겉까지이고(구 안이면 0.01 로 봄), 같으면 구분·번호 순입니다. 고른 빛은 그 순서대로 세트 1 칸의 빛 블록에 들어갑니다.
 //           빛의 등록·해제는 씬의 revision 을 바꾸지 않습니다(빛 블록은 보기 갱신 때의 사본이라 컬링 결과를 무효로 하지 않음).
+//           빛 블록을 읽지 않는 보기(그림자 보기 등)는 setLightsEnabled(false) 로 빛 고르기를 건너뜁니다(빛·그림자 칸 0, 환경광은 그대로).
 //   그림자  그림자 보기는 보통 View3D 이고, 아틀라스 칸에 그리므로 투영을 행렬로 줍니다(setProjectionMatrix, 방향광 CSM 은 캐스케이드마다
 //           보기 하나, 스폿은 칸 하나). 아틀라스는 깊이 타깃 하나(sampledAfter)를 칸으로 나눈 패스 노드이고, ShadowAtlas 가 그 노드의 기록
 //           콜백으로서 보기마다 setViewport(칸) 뒤 보기의 record 를 부릅니다(보기는 addTarget(…, setRecorder = false)). 받는 쪽: 윗단이
@@ -73,7 +74,8 @@
 //           (setShadowAtlas). 보기 갱신이 고른 빛 순서로 칸을 빛 블록(shadows, 빛의 spot.z·w 가 가리킴)에 넣고, 셰이더가 세트 1 의 아틀라스를
 //           비교 샘플러로 읽습니다(빌트인은 3×3 PCF, light_layout.glsl 의 yrShadow). 엔진은 그림자 보기·카메라를 만들지 않고 행렬은
 //           윗단이 계산합니다(CSM 도우미 csmSplits·csmCascade, yr_lit.h). 연결은 그림자 보기 → 아틀라스 노드 → 주 패스 노드(윗단이
-//           아틀라스 노드를 주 패스 노드의 선행으로)이고 보기 사이 순서는 필요 없습니다.
+//           아틀라스 노드를 주 패스 노드의 선행으로)이고 보기 사이 순서는 필요 없습니다. 그림자 보기는 빛 블록을 읽지 않으므로
+//           setLightsEnabled(false) 로 두면 빛 고르기 비용이 없습니다(엔진이 대신 끄지 않음).
 //   컬링    절두체는 보기마다 하나이고 클립 규약과 무관합니다. 비율은 조합들 중 가장 넓은 것이라 모든 패스를 덮습니다.
 //           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
@@ -798,6 +800,10 @@ namespace yr {
         /// 않습니다. 아틀라스를 다시 만들면(크기) 새 텍스처로 다시 부릅니다. 핸들을 쥡니다.
         void setShadowAtlas(const Texture* depth);
         const Texture& getShadowAtlas() const noexcept { return shadowAtlas; }
+        /// 빛 고르기(머리말 "빛"). 끄면 보기 갱신이 빛을 컬링·고르지 않고 빛 블록의 빛·그림자 칸 수를 0 으로 둡니다(환경광은 넣음,
+        /// visibleLights 도 같음). 빛 블록을 읽지 않는 보기(그림자 보기 등)에 씁니다. 다음 보기 갱신부터. 기본 켬.
+        void setLightsEnabled(bool on) noexcept { lightsEnabled = on; }
+        bool areLightsEnabled() const noexcept { return lightsEnabled; }
 
         /// 볼 씬을 뒤에 더합니다(쌓기 순서). 씬을 이 보기의 선행(키 = 씬 번호)에 겁니다. nullptr·이미 있음은 알린 뒤 false.
         bool addScene(Scene3DBase* scene);
@@ -926,6 +932,7 @@ namespace yr {
         bool matrixMode = false;
         bool perspectiveMode = true;
         bool enabled = true;
+        bool lightsEnabled = true;          // setLightsEnabled
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
@@ -1200,7 +1207,8 @@ namespace yr {
 
         /// 보기를 칸(픽셀 x, y, 너비, 높이 — 패스의 논리 좌표, 0 행이 위)에 더합니다. 보기를 노드의 key 자리 선행으로 겁니다
         /// (view->addTarget(node, key, 종류, setRecorder = false)). 타깃이 없음·nullptr·이미 있음·크기 ≤ 0·유한하지 않음·addTarget 실패는
-        /// 알린 뒤 false. 칸끼리 겹치는지는 보지 않습니다. 보기의 투영은 칸 비율로 윗단이 줍니다(setProjectionMatrix).
+        /// 알린 뒤 false. 칸끼리 겹치는지는 보지 않습니다. 보기의 투영은 칸 비율로 윗단이 줍니다(setProjectionMatrix). 깊이만 그리는
+        /// 보기라면 윗단이 view->setLightsEnabled(false) 로 빛 고르기를 끄면 됩니다(이것은 보기 설정을 바꾸지 않음).
         bool addView(View3D* view, int key, float x, float y, float width, float height);
         /// 보기를 뺍니다(view->removeTarget). 없으면 알린 뒤 아무것도 하지 않습니다.
         void removeView(View3D* view);

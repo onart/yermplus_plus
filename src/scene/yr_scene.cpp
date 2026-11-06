@@ -1154,8 +1154,14 @@ namespace yr {
         }
 
         // 5. (씬)마다 빛: 점·스폿은 구를 컬링, 방향광은 늘 넣고, 상한을 넘으면 (방향광, 세기 / 거리², 구분·번호) 순으로 자릅니다.
+        //    빛 고르기를 껐으면(setLightsEnabled) 환경광만 넣고 빛·그림자 칸은 0 입니다.
         for (Link& l : links) {
             const Scene3DBase& sc = *l.scene;
+            if (!lightsEnabled) {
+                l.lights.ambientSky = sc.ambientSky;
+                l.lights.ambientGround = sc.ambientGround;
+                continue;   // counts 는 갱신 처음에 0
+            }
             lightCandidates.clear();
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                 const Scene3DBase::LightView lv = sc.lights(static_cast<SceneMotion>(k));
