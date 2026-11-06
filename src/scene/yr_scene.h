@@ -67,6 +67,11 @@
 //           겉까지이고(구 안이면 0.01 로 봄), 같으면 구분·번호 순입니다. 고른 빛은 그 순서대로 세트 1 칸의 빛 블록에 들어갑니다.
 //           빛의 등록·해제는 씬의 revision 을 바꾸지 않습니다(빛 블록은 보기 갱신 때의 사본이라 컬링 결과를 무효로 하지 않음).
 //           빛 블록을 읽지 않는 보기(그림자 보기 등)는 setLightsEnabled(false) 로 빛 고르기를 건너뜁니다(빛·그림자 칸 0, 환경광은 그대로).
+//   가리개  CPU 가림의 가리개(SceneOccluder)도 항목과 같은 꼴로 씬에 등록합니다(소속 push·값 pull·출처·움직임 구분·씬 여럿).
+//           모양은 지역 상자·사각형(지역 XY 면)·구 하나이고(OccluderShape, 메시는 자리만), 씬 갱신이 출처 행렬로 월드 모양
+//           (SceneOccluderData: 상자는 평행육면체, 구는 행렬의 최소 배율(최소 특잇값)을 곱한 안쪽 반지름)과 그것을 감싸는 축 정렬
+//           상자를 만듭니다. 가리개는 실제 물체 안쪽에 있다는 것을 윗단이 보장하는 데이터이고, 엔진은 받은 모양을 그대로 씁니다.
+//           모양 값의 반영 시점은 빛의 값과 같습니다. 등록·해제는 씬의 revision 을 바꾸지 않습니다. GPU 로 올리지 않습니다.
 //   그림자  그림자 보기는 보통 View3D 이고, 아틀라스 칸에 그리므로 투영을 행렬로 줍니다(setProjectionMatrix, 방향광 CSM 은 캐스케이드마다
 //           보기 하나, 스폿은 칸 하나). 아틀라스는 깊이 타깃 하나(sampledAfter)를 칸으로 나눈 패스 노드이고, ShadowAtlas 가 그 노드의 기록
 //           콜백으로서 보기마다 setViewport(칸) 뒤 보기의 record 를 부릅니다(보기는 addTarget(…, setRecorder = false)). 받는 쪽: 윗단이
@@ -251,6 +256,27 @@ namespace yr {
         SceneShadowData shadows[SCENE_SHADOW_MAX];
     };
     static_assert(sizeof(SceneLightBlock) == 48 + 64 * SCENE_LIGHT_MAX + 96 * SCENE_SHADOW_MAX, "SceneLightBlock 은 머리 48B + 빛 64B × 상한 + 그림자 96B × 상한");
+
+    /// 가리개 모양(SceneOccluder). 머리말 "가리개".
+    enum class OccluderShape : uint8_t {
+        /// 상자: 지역 중심 ± 반 크기(축 정렬). 월드에서는 출처 행렬을 받은 평행육면체.
+        BOX,
+        /// 사각형: 지역 XY 면 위의 중심 ± 반 크기(두께 없음, 양쪽에서 가림).
+        QUAD,
+        /// 구: 지역 중심·반지름.
+        SPHERE,
+        /// 메시. 자리만 있고 아직 설정 함수가 없습니다.
+        MESH,
+    };
+
+    /// 씬 갱신이 만든 가리개 하나의 월드 모양. 값은 OcclusionBuffer 의 drawBox·drawQuad·drawSphere 인자 그대로입니다.
+    struct alignas(16) SceneOccluderData {
+        /// 중심. w 는 구의 반지름(안쪽 값)이고 상자·사각형은 0.
+        vec4 center;
+        /// 반 축(w = 0). 상자는 셋, 사각형은 둘(axisZ = 0), 구는 모두 0.
+        vec4 axisX, axisY, axisZ;
+        OccluderShape shape;
+    };
 
     /// 빌트인 규약에서 프레임 데이터가 들어가는 세트 번호(View3D::setFrameSet).
     constexpr uint32_t SCENE_FRAME_SET = 0;
@@ -604,11 +630,83 @@ namespace yr {
         Source source;
     };
 
+    /// 가리개의 출처와 무관한 부분(모양·구분·등록 기록). 직접 만들지 않고 SceneOccluder<Source> 로 만듭니다. 머리말 "가리개".
+    /// 복사·이동하지 않습니다. 소멸하면 등록된 모든 씬에서 빠집니다. tick 스레드 전용.
+    class SceneOccluderBase {
+        friend class Scene3DBase;
+        friend class View3D;
+        template<class> friend class Scene3D;
+    public:
+        /// 등록 기록을 힙 없이 담는 칸 수. 넘으면 힙 배열로 옮깁니다.
+        static constexpr uint32_t INLINE_REGISTRATIONS = 1;
+
+        SceneOccluderBase(const SceneOccluderBase&) = delete;
+        SceneOccluderBase& operator=(const SceneOccluderBase&) = delete;
+
+        /// 상자(지역 중심 ± 반 크기, 구성품 xyz). 유한하지 않거나 반 크기 성분이 0 이하이면 알린 뒤 false(그대로 둠).
+        bool setBox(const vec4& center, const vec4& halfExtent);
+        /// 사각형(지역 XY 면 위의 중심 ± 반 크기). 유한하지 않거나 반 크기 성분이 0 이하이면 알린 뒤 false(그대로 둠).
+        bool setQuad(const vec4& center, const vec2& halfSize);
+        /// 구. 유한하지 않거나 반지름이 0 이하이면 알린 뒤 false(그대로 둠).
+        bool setSphere(const vec4& center, float radius);
+        OccluderShape getShape() const noexcept { return static_cast<OccluderShape>(params.shape); }
+        /// 지역 중심(w = 0).
+        vec4 getCenter() const noexcept { return vec4(params.center[0], params.center[1], params.center[2], 0.0f); }
+        /// 반 크기(w = 0): 상자는 xyz, 사각형은 xy(z = 0), 구는 x = 반지름(나머지 0).
+        vec4 getHalfExtent() const noexcept { return vec4(params.extent[0], params.extent[1], params.extent[2], 0.0f); }
+        /// 구의 반지름(다른 모양은 반 크기 x).
+        float getRadius() const noexcept { return params.extent[0]; }
+
+        /// 움직임 구분을 정합니다. 등록된 동안에는 알린 뒤 false(그대로 둠). 기본 DYNAMIC.
+        bool setMotion(SceneMotion m);
+        SceneMotion getMotion() const noexcept { return motion; }
+
+    protected:
+        /// 상자(중심 0, 반 크기 0.5), 구분 DYNAMIC.
+        SceneOccluderBase() = default;
+        ~SceneOccluderBase();
+
+    private:
+        /// 모양 값. 씬이 SEMI 비교에 사본을 들고 memcmp 하므로 채움 칸이 없게 4바이트 칸만 둡니다.
+        struct Params {
+            float center[3];
+            float extent[3];
+            uint32_t shape;
+        };
+        struct Registration {
+            Scene3DBase* scene;
+            uint32_t index;        // 씬의 가리개 구획(대기 중이면 대기 목록) 안 번호
+            bool pending;          // 아직 첫 당김 전(대기 목록에 있음)
+        };
+        void pushRegistration(const Registration& r);
+        /// i 번 기록을 맨 끝 기록으로 메웁니다. 옮겨진 기록이 가리키는 씬의 역참조도 고칩니다.
+        void dropRegistration(uint32_t i);
+
+        Params params{ { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, static_cast<uint32_t>(OccluderShape::BOX) };
+        Registration inlineRegistrations[INLINE_REGISTRATIONS];
+        Registration* registrations = inlineRegistrations;
+        uint16_t registrationCount = 0;
+        uint16_t registrationCapacity = INLINE_REGISTRATIONS;
+        SceneMotion motion = SceneMotion::DYNAMIC;
+    };
+
+    /// 씬에 등록하는 가리개 하나. Source 는 머리말의 "출처". 나머지는 SceneOccluderBase.
+    template<class Source = TransformTap<3>>
+    class SceneOccluder final : public SceneOccluderBase {
+        static_assert(detail::IsSceneSource<Source, 3>::value, "출처는 TransformTap<3> 또는 TransformRef<3, C> 입니다");
+    public:
+        SceneOccluder() = default;
+
+        /// 행렬을 가져올 곳. 원하는 Transform 에 attachTo 로 붙입니다(없으면 항등).
+        Source source;
+    };
+
     /// 3D 렌더 씬의 출처와 무관한 부분(구획·경계 목록·세트 3). 직접 만들지 않고 Scene3D<Source> 로 만듭니다. 머리말 참고.
     /// 복사·이동하지 않습니다. 실행 그래프 노드이고(머리말 "시간"), 보기만 선행으로 겁니다.
     class Scene3DBase : ExecGraph {
         friend class RenderItem3DBase;
         friend class SceneLightBase;
+        friend class SceneOccluderBase;
         friend class View3D;
     public:
         Scene3DBase(const Scene3DBase&) = delete;
@@ -653,6 +751,21 @@ namespace yr {
             uint32_t count;
         };
         LightView lights(SceneMotion motion) const;
+        /// 한 구획의 가리개(읽기 전용). 마지막 씬 갱신 때의 값이고, 그 뒤 등록한 것은 아직 없습니다. data[i] 가 i 번 가리개의 월드 모양,
+        /// cx·cy·cz·ex·ey·ez 가 그것을 감싸는 축 정렬 상자의 중심·반 크기(16바이트 정렬, 4 의 배수까지 읽힘)라 cullAABBs 에 그대로
+        /// 넘깁니다. occluders[i] 가 i 번 가리개입니다. 가리개의 등록·해제·씬 갱신이 있으면 무효입니다.
+        struct OccluderView {
+            const float* cx;
+            const float* cy;
+            const float* cz;
+            const float* ex;
+            const float* ey;
+            const float* ez;
+            const SceneOccluderData* data;
+            SceneOccluderBase* const* occluders;
+            uint32_t count;
+        };
+        OccluderView occluders(SceneMotion motion) const;
         /// 반구 환경광: 위(+Y)·아래 선형 RGB(셰이더가 법선 y 로 섞음). 성분이 음수이거나 유한하지 않으면 알린 뒤 그대로 둠. 기본 0.
         /// 다음 보기 갱신부터 빛 블록에 들어갑니다.
         void setAmbient(const vec3& sky, const vec3& ground);
@@ -661,7 +774,7 @@ namespace yr {
 
     protected:
         explicit Scene3DBase(SceneBounds bounds);
-        /// 남은 항목·빛의 등록을 지웁니다(항목·빛은 그대로 삶).
+        /// 남은 항목·빛·가리개의 등록을 지웁니다(항목·빛·가리개는 그대로 삶).
         ~Scene3DBase() override;
 
         /// Scene3D::add·remove 의 몸통(출처 타입은 Scene3D 가 이미 맞춤).
@@ -670,6 +783,9 @@ namespace yr {
         /// Scene3D::addLight·removeLight 의 몸통.
         bool addLightItem(SceneLightBase* light);
         void removeLightItem(SceneLightBase* light);
+        /// Scene3D::addOccluder·removeOccluder 의 몸통.
+        bool addOccluderItem(SceneOccluderBase* occluder);
+        void removeOccluderItem(SceneOccluderBase* occluder);
 
         /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
@@ -722,10 +838,31 @@ namespace yr {
         /// 행렬 m 으로 i 번 빛의 월드 값·구·사본을 씁니다.
         static void writeLight(LightBlock& b, uint32_t i, const SceneLightBase& light, const cmat4& m);
 
+        /// 구분 하나의 가리개 구획. 번호 i 의 가리개·역참조·감싸는 상자·월드 모양·당긴 행렬·값 사본이 같은 자리에 있습니다.
+        struct OccluderBlock {
+            std::vector<SceneOccluderBase*> occluders;
+            std::vector<uint32_t> registrationSlot;    // occluders[i]->registrations 안 번호
+            detail::AlignedFloatArray cx, cy, cz, ex, ey, ez;
+            std::vector<SceneOccluderData> data;
+            std::vector<cmat4> models;                 // 마지막으로 당긴 행렬(SEMI 비교·TransformRef STATIC 검사)
+            std::vector<SceneOccluderBase::Params> params; // 마지막으로 쓴 값(SEMI 비교)
+        };
+        struct OccluderPending {
+            std::vector<SceneOccluderBase*> occluders;
+            std::vector<uint32_t> registrationSlot;
+        };
+        /// 가리개 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 가리개의 기록 번호를 고칩니다.
+        void removeOccluderAt(SceneMotion motion, bool pending, uint32_t i);
+        void setOccluderRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
+        /// 행렬 m 으로 i 번 가리개의 월드 모양·감싸는 상자·사본을 씁니다.
+        static void writeOccluder(OccluderBlock& b, uint32_t i, const SceneOccluderBase& occluder, const cmat4& m);
+
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;
         LightBlock lightBlocks[SCENE_MOTION_COUNT];
         LightPending lightPending;
+        OccluderBlock occluderBlocks[SCENE_MOTION_COUNT];
+        OccluderPending occluderPending;
         vec4 ambientSky{ 0, 0, 0, 0 };
         vec4 ambientGround{ 0, 0, 0, 0 };
         std::vector<View3D*> views;   // 이 씬을 보는 보기
@@ -751,6 +888,11 @@ namespace yr {
         bool addLight(SceneLight<Source>* light) { return addLightItem(light); }
         /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
         void removeLight(SceneLight<Source>* light) { removeLightItem(light); }
+        /// 가리개를 등록합니다. 가리개의 움직임 구분에 맞는 구획으로, 다음 씬 갱신에서 첫 당김을 합니다.
+        /// nullptr·이미 이 씬에 있음은 알린 뒤 false(등록 안 함).
+        bool addOccluder(SceneOccluder<Source>* occluder) { return addOccluderItem(occluder); }
+        /// 이 씬에서 뺍니다. 등록되어 있지 않으면 알린 뒤 아무것도 하지 않습니다.
+        void removeOccluder(SceneOccluder<Source>* occluder) { removeOccluderItem(occluder); }
 
     private:
         /// 씬 갱신.
