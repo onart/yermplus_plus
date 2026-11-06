@@ -25,8 +25,13 @@ yr_glob_headers(_shader_headers shaders)
 yr_read_sources(_scene_sources scene)
 yr_glob_headers(_scene_headers scene)
 
+# 글꼴. 구운 글꼴(.yrfont)을 읽고 basisu 로 아틀라스 페이지를 변환합니다. 형식 헤더는 굽는 도구와 함께 씁니다.
+yr_read_sources(_font_sources font)
+yr_glob_headers(_font_headers font)
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
-    ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers})
+    ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
+    ${_font_sources} ${_font_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.
@@ -50,6 +55,8 @@ else()
 endif()
 # 오디오(miniaudio)는 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::miniaudio)
+# 글꼴 페이지 변환기(basisu)도 전 플랫폼 공통입니다.
+list(APPEND YR_PLATFORM_LINK yr::basisu)
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
 

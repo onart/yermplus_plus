@@ -57,6 +57,23 @@ if(YR_PLATFORM STREQUAL "windows")
     add_library(yr::d3d12ma ALIAS yr_d3d12ma)
 endif()
 
+# ---------------------------------------------------------------- basisu 변환기 (전 플랫폼)
+# Basis Universal v2_50(Binomial LLC, Apache-2.0, NOTICE 함께)의 transcoder/ 만 둡니다. 인코더는 굽는 도구(H3) 몫입니다.
+# KTX2 는 끕니다(zstd 를 들이지 않음, 글꼴 페이지는 .basis 그대로 — yr_font_format.h). 엔진이 내지 않는 대상(PVRTC·ATC·FXT1)도 끕니다.
+# KTX2 두 매크로는 헤더도 보므로 PUBLIC, 나머지는 구현부만 보므로 PRIVATE 입니다. 원본은 고치지 않고 경고는 끕니다.
+add_library(yr_basisu STATIC ${YR_EXTERNALS_DIR}/basisu/transcoder/basisu_transcoder.cpp)
+target_include_directories(yr_basisu PUBLIC ${YR_EXTERNALS_DIR})
+target_compile_definitions(yr_basisu PUBLIC BASISD_SUPPORT_KTX2=0 BASISD_SUPPORT_KTX2_ZSTD=0
+    PRIVATE BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)
+if(MSVC)
+    target_compile_options(yr_basisu PRIVATE /utf-8 /W0 /EHs-c-)
+    target_compile_definitions(yr_basisu PRIVATE _HAS_EXCEPTIONS=0)   # 엔진과 같게(예외 없음)
+else()
+    target_compile_options(yr_basisu PRIVATE -w -fno-exceptions)
+endif()
+set_target_properties(yr_basisu PROPERTIES FOLDER "externals")
+add_library(yr::basisu ALIAS yr_basisu)
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")

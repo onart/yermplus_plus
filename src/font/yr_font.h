@@ -1,0 +1,128 @@
+#ifndef YR_FONT_H_
+#define YR_FONT_H_
+
+// 구운 글꼴(.yrfont, 형식은 yr_font_format.h)을 읽어 표를 들고, 아틀라스 페이지를 GPU 텍스처로 올립니다(spec-10 H2).
+//
+//   FontCreationOptions o;
+//   o.data = bytes; o.size = size;          // 임베드 배열이든 yr_file 로 읽은 바이트든 같은 길. 만든 뒤 놓아도 됩니다(표는 복사).
+//   Font font;
+//   if(Font::create(o, &font) != Font::Result::OK) { ... }
+//   uint32_t g = font.glyphIndex(U'가');    // 없으면 FONT_NO_GLYPH
+//
+// 페이지 포맷 고르기: 윗단이 준 목록(없으면 FONT_DEFAULT_FORMATS)을 앞에서부터 보고 Graphics::supportsFormat(f, SAMPLED) 가 참인 첫 포맷으로
+// 모든 BASIS 페이지를 변환합니다. 목록에 둘 수 있는 것은 단일 채널 대상 BC4_UNORM·EAC_R11_UNORM·ASTC_4X4_UNORM·R8_UNORM 입니다
+// (ASTC 는 RGBA 블록이고 R 에 값이 들어감, R8 은 basisu 가 RGBA32 로 푼 R 성분). RAW 페이지는 고르지 않고 그 포맷 그대로 올립니다.
+// 셰이더는 어느 포맷이든 .r 을 읽습니다.
+//
+// tick 스레드에서 부릅니다(Graphics::createTexture). 페이지 텍스처는 밉 그대로(BASIS 파일의 수준 수)이고 기본 샘플러는
+// TextureCreationOptions 의 기본(SamplerCreationOptions{}, LINEAR)입니다. 비트맵을 정수 픽셀로 그리면 필터와 무관합니다.
+
+#include "yr_font_format.h"
+#include "../core/yr_gfx.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace yr {
+
+    /// glyphIndex 가 못 찾았을 때.
+    constexpr uint32_t FONT_NO_GLYPH = 0xFFFFFFFFu;
+
+    /// 포맷 목록을 주지 않았을 때의 순서(spec-10 §0: PC 는 BC4, android 는 EAC R11).
+    constexpr TextureFormat FONT_DEFAULT_FORMATS[] = {
+        TextureFormat::BC4_UNORM, TextureFormat::EAC_R11_UNORM, TextureFormat::ASTC_4X4_UNORM, TextureFormat::R8_UNORM };
+
+    struct FontCreationOptions {
+        /// 구운 파일 바이트. 필수입니다.
+        const void* data = nullptr;
+        size_t size = 0;
+        /// BASIS 페이지를 변환할 대상의 순서. nullptr 이면 FONT_DEFAULT_FORMATS.
+        const TextureFormat* formats = nullptr;
+        uint32_t formatCount = 0;
+    };
+
+    /// 구운 글꼴 하나. 옮길 수만 있습니다.
+    class Font {
+    public:
+        enum class Result {
+            OK,
+            /// 머리보다 짧거나 머리의 파일 크기와 다름.
+            TRUNCATED,
+            /// 매직이 다름(.yrfont 가 아님).
+            BAD_MAGIC,
+            /// 형식 버전이 다름. 다시 구우십시오.
+            BAD_VERSION,
+            /// 표·페이지 자리가 파일 밖이거나, 값이 엉뚱함(정렬·범위·basis 파일 검사 실패 포함).
+            CORRUPT,
+            /// 옵션이 잘못됨(데이터 없음, 목록에 단일 채널 대상이 아닌 포맷).
+            INVALID_ARGUMENT,
+            /// 목록의 어느 포맷도 이 장치가 샘플링하지 못함, 또는 RAW 페이지의 포맷을 샘플링하지 못함.
+            NO_FORMAT,
+            /// basisu 변환 실패.
+            TRANSCODE_FAILED,
+            /// 텍스처 생성 실패. Graphics::lastResult()·lastReason() 을 보십시오.
+            GRAPHICS,
+        };
+
+        Font() = default;
+        ~Font() = default;
+        Font(Font&&) noexcept = default;
+        Font& operator=(Font&&) noexcept = default;
+        Font(const Font&) = delete;
+        Font& operator=(const Font&) = delete;
+
+        /// 검사하고 표를 복사하고 페이지를 올립니다. 실패하면 out 은 건드리지 않습니다.
+        static Result create(const FontCreationOptions& options, Font* out);
+
+        bool isCreated() const noexcept { return unitsPerEm_ != 0; }
+
+        // ---- 지표(글꼴 단위) ----
+        int32_t unitsPerEm() const noexcept { return unitsPerEm_; }
+        int32_t ascent() const noexcept { return ascent_; }
+        int32_t descent() const noexcept { return descent_; }
+        int32_t lineGap() const noexcept { return lineGap_; }
+        bool hasVertical() const noexcept { return vertical_; }
+        int32_t verticalAscent() const noexcept { return verticalAscent_; }
+        int32_t verticalDescent() const noexcept { return verticalDescent_; }
+        int32_t verticalLineGap() const noexcept { return verticalLineGap_; }
+
+        // ---- 글리프 ----
+        uint32_t glyphCount() const noexcept { return static_cast<uint32_t>(glyphs_.size()); }
+        /// 코드 포인트의 글리프 번호. 없으면 FONT_NO_GLYPH.
+        uint32_t glyphIndex(uint32_t codepoint) const;
+        /// 글리프 지표. 범위 밖이면 알린 뒤 0 지표.
+        const FontGlyph& glyph(uint32_t glyph) const;
+        /// 앞·뒤 글리프 쌍의 커닝(글꼴 단위). 없으면 0.
+        int32_t kerning(uint32_t first, uint32_t second) const;
+        /// 세로 대체 글리프. 없으면 glyph 그대로.
+        uint32_t verticalSubstitute(uint32_t glyph) const;
+
+        // ---- 굽기·페이지 ----
+        uint32_t strikeCount() const noexcept { return static_cast<uint32_t>(strikes_.size()); }
+        /// 범위 밖이면 알린 뒤 0 으로 채운 굽기.
+        const FontStrike& strike(uint32_t strike) const;
+        /// 범위 밖이면 알린 뒤 page 가 FONT_NO_PAGE 인 사각형.
+        const FontGlyphRect& glyphRect(uint32_t strike, uint32_t glyph) const;
+        uint32_t pageCount() const noexcept { return static_cast<uint32_t>(pages_.size()); }
+        /// 범위 밖이면 알린 뒤 빈 핸들.
+        const Texture& page(uint32_t page) const;
+        /// 페이지를 올린 포맷. 범위 밖이면 알린 뒤 NONE.
+        TextureFormat pageFormat(uint32_t page) const;
+
+    private:
+        int32_t unitsPerEm_ = 0, ascent_ = 0, descent_ = 0, lineGap_ = 0;
+        int32_t verticalAscent_ = 0, verticalDescent_ = 0, verticalLineGap_ = 0;
+        bool vertical_ = false;
+        std::vector<FontStrike> strikes_;
+        std::vector<FontGlyph> glyphs_;
+        std::vector<FontGlyphRect> rects_;
+        std::vector<FontCodepoint> codepoints_;
+        std::vector<FontKerning> kernings_;
+        std::vector<FontSubstitution> verticalSubstitutions_;
+        std::vector<Texture> pages_;
+        std::vector<TextureFormat> pageFormats_;
+    };
+}
+
+#endif
