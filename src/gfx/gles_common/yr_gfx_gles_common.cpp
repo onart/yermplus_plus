@@ -20,6 +20,22 @@
 #ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
 #   define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 #endif
+// 압축 확장 포맷(GLES3/gl3.h 에는 ETC2·EAC 만 있음): EXT_texture_compression_rgtc·_bptc, KHR_texture_compression_astc_ldr
+#ifndef GL_COMPRESSED_RED_RGTC1_EXT
+#   define GL_COMPRESSED_RED_RGTC1_EXT 0x8DBB
+#endif
+#ifndef GL_COMPRESSED_RGBA_BPTC_UNORM_EXT
+#   define GL_COMPRESSED_RGBA_BPTC_UNORM_EXT 0x8E8C
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT
+#   define GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT 0x8E8D
+#endif
+#ifndef GL_COMPRESSED_RGBA_ASTC_4x4_KHR
+#   define GL_COMPRESSED_RGBA_ASTC_4x4_KHR 0x93B0
+#endif
+#ifndef GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR
+#   define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR 0x93D0
+#endif
 
 namespace yr {
     using gles_common::GLPlatform;
@@ -138,6 +154,10 @@ namespace yr {
             bool anisotropy = false;
             bool colorBufferHalfFloat = false;   // RGBA16F 렌더 타깃(ES 3.2 코어, EXT_color_buffer_half_float, EXT_color_buffer_float)
             bool colorBufferFloat = false;       // R32F 렌더 타깃(ES 3.2 코어, EXT_color_buffer_float)
+            bool compressionRgtc = false;        // BC4(EXT_texture_compression_rgtc)
+            bool compressionBptc = false;        // BC7(EXT_texture_compression_bptc)
+            bool compressionEtc2 = false;        // ETC2·EAC(GLES 3.0 코어, WebGL 2 는 WEBGL_compressed_texture_etc)
+            bool compressionAstc = false;        // ASTC 4×4(KHR_texture_compression_astc_ldr, WebGL 은 WEBGL_compressed_texture_astc)
             PlatformCaps caps;
             uint32_t errors = 0;   // 패스 끝에서 본 glGetError 수(디버그 빌드, 실측용)
             // ---- 리소스 ----
@@ -204,9 +224,10 @@ namespace yr {
         glGetIntegerv(GL_MINOR_VERSION, &ctx->minor);
         const bool es32 = ctx->major > 3 || (ctx->major == 3 && ctx->minor >= 2);
         // 확장 이름은 android 는 "GL_" 로 시작하고, 웹(emscripten)은 WebGL 이름 그대로입니다(둘 다 보도록 접두사를 떼고 비교).
+        // 웹의 압축 확장은 emscripten 이 컨텍스트를 만들 때 켜 둡니다(enableExtensionsByDefault 기본값). 목록에 있으면 켜진 것입니다.
         GLint extensionCount = 0;
         glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
-        bool halfFloatExt = false, floatExt = false;
+        bool halfFloatExt = false, floatExt = false, etcExt = false;
         for(GLint i = 0; i < extensionCount; ++i) {
             const char* e = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
             if(!e) continue;
@@ -214,6 +235,12 @@ namespace yr {
             if(std::strcmp(e, "EXT_color_buffer_half_float") == 0) halfFloatExt = true;
             else if(std::strcmp(e, "EXT_color_buffer_float") == 0) floatExt = true;
             else if(std::strcmp(e, "EXT_texture_filter_anisotropic") == 0) ctx->anisotropy = true;
+            else if(std::strcmp(e, "EXT_texture_compression_rgtc") == 0) ctx->compressionRgtc = true;
+            else if(std::strcmp(e, "EXT_texture_compression_bptc") == 0) ctx->compressionBptc = true;
+            else if(std::strcmp(e, "WEBGL_compressed_texture_etc") == 0) etcExt = true;
+            else if(std::strcmp(e, "KHR_texture_compression_astc_ldr") == 0 || std::strcmp(e, "WEBGL_compressed_texture_astc") == 0) {
+                ctx->compressionAstc = true;
+            }
         }
         ctx->colorBufferFloat = es32 || floatExt;
         ctx->colorBufferHalfFloat = es32 || floatExt || halfFloatExt;
@@ -243,6 +270,7 @@ namespace yr {
         ctx->bound.textures.assign(size_t(ctx->maxUnits), 0);
         ctx->bound.samplers.assign(size_t(ctx->maxUnits), 0);
         GLPlatform::queryCaps(&ctx->caps);
+        ctx->compressionEtc2 = ctx->caps.etc2Core || etcExt;
 
         glEnable(GL_SCISSOR_TEST);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);   // 원본 행 사이에 패딩 없음(yr_gfx_resource.h)
@@ -272,7 +300,8 @@ namespace yr {
         LOGWITH("GLES", reinterpret_cast<const char*>(glGetString(GL_VERSION)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
             "ubo align", ctx->uboAlignment, "ubo bindings", ctx->maxUboBindings, "texture units", ctx->maxUnits,
             "indexed blend", ctx->caps.enablei != nullptr, "float targets", ctx->colorBufferHalfFloat, ctx->colorBufferFloat,
-            "anisotropy", ctx->maxAnisotropy);
+            "anisotropy", ctx->maxAnisotropy, "compression rgtc bptc etc2 astc", ctx->compressionRgtc, ctx->compressionBptc,
+            ctx->compressionEtc2, ctx->compressionAstc);
         owner.release();
         return true;
     }
@@ -322,6 +351,15 @@ namespace yr {
                 case TextureFormat::R32_FLOAT: return { GL_R32F, GL_RED, GL_FLOAT };
                 case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
                 case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
+                // 압축 포맷은 internal 만 씁니다(glCompressedTexSubImage2D). 되는지는 확장으로 정합니다(supportsFormat).
+                case TextureFormat::BC4_UNORM: return { GL_COMPRESSED_RED_RGTC1_EXT, 0, 0 };
+                case TextureFormat::BC7_UNORM: return { GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, 0, 0 };
+                case TextureFormat::BC7_SRGB: return { GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT, 0, 0 };
+                case TextureFormat::EAC_R11_UNORM: return { GL_COMPRESSED_R11_EAC, 0, 0 };
+                case TextureFormat::ETC2_RGBA8_UNORM: return { GL_COMPRESSED_RGBA8_ETC2_EAC, 0, 0 };
+                case TextureFormat::ETC2_RGBA8_SRGB: return { GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, 0, 0 };
+                case TextureFormat::ASTC_4X4_UNORM: return { GL_COMPRESSED_RGBA_ASTC_4x4_KHR, 0, 0 };
+                case TextureFormat::ASTC_4X4_SRGB: return { GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR, 0, 0 };
             }
             YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
             return { 0, 0, 0 };
@@ -698,7 +736,9 @@ namespace yr {
             return {};
         }
         const GLFormat format = toGLFormat(o.format);
-        const uint32_t texel = formatBytes(o.format);
+        const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
+        const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
+        const bool compressed = isCompressedFormat(o.format);
         const bool cube = o.type == TextureType::CUBE;
         if(o.type != TextureType::TEXTURE_2D && !cube) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
@@ -712,7 +752,8 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || !o.data
-            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -724,6 +765,10 @@ namespace yr {
         const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : ctx->maxTextureSize);
         if(o.width > maxDim || o.height > maxDim) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
+            return {};
+        }
+        if(!supportsFormat(o.format, FormatUsage::SAMPLED)) {   // 압축 포맷은 확장에 달림
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
 
@@ -740,7 +785,7 @@ namespace yr {
         std::vector<uint8_t> swapped;
         if(o.format == TextureFormat::BGRA8_UNORM || o.format == TextureFormat::BGRA8_SRGB) {
             size_t total = 0;
-            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) total += size_t(std::max(1u, o.width >> mip)) * std::max(1u, o.height >> mip) * texel;
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) total += size_t(std::max(1u, o.width >> mip)) * std::max(1u, o.height >> mip) * blockBytes;
             total *= cube ? 6 : 1;
             swapped.assign(src, src + total);
             for(size_t i = 0; i + 3 < total; i += 4) std::swap(swapped[i], swapped[i + 2]);
@@ -763,8 +808,11 @@ namespace yr {
             const GLenum face = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer : GL_TEXTURE_2D;
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
-                glTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
-                src += size_t(w) * h * texel;
+                const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
+                // 압축은 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나)
+                if(compressed) glCompressedTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.internal, GLsizei(bytes), src);
+                else glTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
+                src += bytes;
             }
         }
         glBindTexture(t->target, 0);
@@ -805,15 +853,22 @@ namespace yr {
     // ES 3.0 의 glGetInternalformativ 는 표본 수만 물을 수 있어, 지원은 사양의 포맷 표(ES 3.0 표 3.13)와 확장으로 정합니다.
     // 색: 8비트 포맷은 샘플링·렌더 타깃 모두 코어, RGBA16F·R32F 는 샘플링은 코어이고 렌더 타깃은 ES 3.2 또는 EXT_color_buffer_(half_)float.
     // 깊이: D24S8·D32F 모두 깊이 타깃·샘플링 코어(선형 필터는 안 됨 — 위 텍스처 주석).
+    // 압축: 샘플링만, 확장마다(init 의 compression*).
     bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
         if(!ctx) return false;
         const GLFormat f = toGLFormat(format);
         if(f.internal == 0) return false;
         switch(usage) {
             case FormatUsage::SAMPLED:
+                if(format == TextureFormat::BC4_UNORM) return ctx->compressionRgtc;
+                if(format == TextureFormat::BC7_UNORM || format == TextureFormat::BC7_SRGB) return ctx->compressionBptc;
+                if(format == TextureFormat::EAC_R11_UNORM || format == TextureFormat::ETC2_RGBA8_UNORM
+                    || format == TextureFormat::ETC2_RGBA8_SRGB) return ctx->compressionEtc2;
+                if(format == TextureFormat::ASTC_4X4_UNORM || format == TextureFormat::ASTC_4X4_SRGB) return ctx->compressionAstc;
                 return true;
             case FormatUsage::COLOR_TARGET:
-                if(isDepthFormat(format)) return false;
+                if(isDepthFormat(format) || isCompressedFormat(format)) return false;
+
                 if(format == TextureFormat::RGBA16_FLOAT) return ctx->colorBufferHalfFloat;
                 if(format == TextureFormat::R32_FLOAT) return ctx->colorBufferFloat;
                 return true;

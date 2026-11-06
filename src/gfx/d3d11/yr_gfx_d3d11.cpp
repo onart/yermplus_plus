@@ -389,6 +389,15 @@ namespace yr {
                 case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
+                case TextureFormat::BC4_UNORM: return DXGI_FORMAT_BC4_UNORM;
+                case TextureFormat::BC7_UNORM: return DXGI_FORMAT_BC7_UNORM;
+                case TextureFormat::BC7_SRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
+                // D3D 에 없는 압축 포맷. 열거형 안이므로 알리지 않고, 부르는 쪽이 UNSUPPORTED 로 답합니다.
+                case TextureFormat::EAC_R11_UNORM:
+                case TextureFormat::ETC2_RGBA8_UNORM:
+                case TextureFormat::ETC2_RGBA8_SRGB:
+                case TextureFormat::ASTC_4X4_UNORM:
+                case TextureFormat::ASTC_4X4_SRGB: return DXGI_FORMAT_UNKNOWN;
             }
             YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
             return DXGI_FORMAT_UNKNOWN;
@@ -993,7 +1002,8 @@ namespace yr {
             return {};
         }
         const DXGI_FORMAT format = toDxgiFormat(o.format);
-        const uint32_t texel = formatBytes(o.format);
+        const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
+        const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         if(o.type != TextureType::TEXTURE_2D && !cube) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
@@ -1002,8 +1012,10 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
-        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
-            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+        // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
+        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -1019,7 +1031,7 @@ namespace yr {
         }
         UINT support = 0;
         const UINT need = (cube ? D3D11_FORMAT_SUPPORT_TEXTURECUBE : D3D11_FORMAT_SUPPORT_TEXTURE2D) | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
-        if(FAILED(ctx->device->CheckFormatSupport(format, &support)) || (support & need) != need) {
+        if(format == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFormatSupport(format, &support)) || (support & need) != need) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -1041,18 +1053,20 @@ namespace yr {
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
         // 서브리소스 순서(면마다 밉 0, 1, …)가 원본 데이터 순서와 같습니다(D3D11CalcSubresource = 밉 + 면 × 밉 수).
-        // 데이터 없는 저장 텍스처는 0 으로 시작합니다.
+        // 데이터 없는 저장 텍스처는 0 으로 시작합니다(저장 텍스처는 비압축이라 밉 0 크기면 됨).
+        // 압축 포맷의 행 간격은 블록 한 행입니다.
         const uint32_t layers = cube ? 6 : 1;
         std::vector<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
         std::vector<uint8_t> zeros;
-        if(!o.data) zeros.assign(size_t(o.width) * o.height * texel, 0);
+        if(!o.data) zeros.assign(size_t(o.width) * o.height * blockBytes, 0);
         const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
         for(uint32_t layer = 0; layer < layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
-                init.push_back({ src, w * texel, w * h * texel });
-                src += size_t(w) * h * texel;
+                const uint32_t rowBytes = (w + blockW - 1) / blockW * blockBytes, rows = (h + blockH - 1) / blockH;
+                init.push_back({ src, rowBytes, rowBytes * rows });
+                src += size_t(rowBytes) * rows;
             }
         }
         D3D11_TEXTURE2D_DESC td{};
@@ -1344,7 +1358,7 @@ namespace yr {
                 gap = true;
                 continue;
             }
-            if(gap || isDepthFormat(f) || toDxgiFormat(f) == DXGI_FORMAT_UNKNOWN) {
+            if(gap || isDepthFormat(f) || (toDxgiFormat(f) == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(f))) {   // 압축은 아래에서 UNSUPPORTED
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
@@ -2019,8 +2033,9 @@ namespace yr {
                 gap = true;
                 continue;
             }
-            if(gap || isDepthFormat(c.format) || toDxgiFormat(c.format) == DXGI_FORMAT_UNKNOWN
+            if(gap || isDepthFormat(c.format) || (toDxgiFormat(c.format) == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(c.format))   // 압축은 아래에서 UNSUPPORTED
                 || static_cast<uint32_t>(c.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
+
                 || static_cast<uint32_t>(c.store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};

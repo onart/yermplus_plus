@@ -63,9 +63,95 @@ namespace yr {
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return 4;
             case TextureFormat::RGBA16_FLOAT: return 8;
+            case TextureFormat::BC4_UNORM: return 8;
+            case TextureFormat::BC7_UNORM:
+            case TextureFormat::BC7_SRGB: return 16;
+            case TextureFormat::EAC_R11_UNORM: return 8;
+            case TextureFormat::ETC2_RGBA8_UNORM:
+            case TextureFormat::ETC2_RGBA8_SRGB:
+            case TextureFormat::ASTC_4X4_UNORM:
+            case TextureFormat::ASTC_4X4_SRGB: return 16;
         }
         YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
         return 0;
+    }
+
+    uint32_t formatBlockWidth(TextureFormat format) {
+        switch(format) {
+            case TextureFormat::NONE: return 0;
+            case TextureFormat::RGBA8_UNORM:
+            case TextureFormat::RGBA8_SRGB:
+            case TextureFormat::BGRA8_UNORM:
+            case TextureFormat::BGRA8_SRGB:
+            case TextureFormat::R8_UNORM:
+            case TextureFormat::RG8_UNORM:
+            case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::R32_FLOAT:
+            case TextureFormat::D24_UNORM_S8_UINT:
+            case TextureFormat::D32_FLOAT: return 1;
+            case TextureFormat::BC4_UNORM:
+            case TextureFormat::BC7_UNORM:
+            case TextureFormat::BC7_SRGB:
+            case TextureFormat::EAC_R11_UNORM:
+            case TextureFormat::ETC2_RGBA8_UNORM:
+            case TextureFormat::ETC2_RGBA8_SRGB:
+            case TextureFormat::ASTC_4X4_UNORM:
+            case TextureFormat::ASTC_4X4_SRGB: return 4;
+        }
+        YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+        return 0;
+    }
+
+    uint32_t formatBlockHeight(TextureFormat format) {
+        switch(format) {
+            case TextureFormat::NONE: return 0;
+            case TextureFormat::RGBA8_UNORM:
+            case TextureFormat::RGBA8_SRGB:
+            case TextureFormat::BGRA8_UNORM:
+            case TextureFormat::BGRA8_SRGB:
+            case TextureFormat::R8_UNORM:
+            case TextureFormat::RG8_UNORM:
+            case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::R32_FLOAT:
+            case TextureFormat::D24_UNORM_S8_UINT:
+            case TextureFormat::D32_FLOAT: return 1;
+            case TextureFormat::BC4_UNORM:
+            case TextureFormat::BC7_UNORM:
+            case TextureFormat::BC7_SRGB:
+            case TextureFormat::EAC_R11_UNORM:
+            case TextureFormat::ETC2_RGBA8_UNORM:
+            case TextureFormat::ETC2_RGBA8_SRGB:
+            case TextureFormat::ASTC_4X4_UNORM:
+            case TextureFormat::ASTC_4X4_SRGB: return 4;
+        }
+        YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+        return 0;
+    }
+
+    bool isCompressedFormat(TextureFormat format) {
+        switch(format) {
+            case TextureFormat::NONE:
+            case TextureFormat::RGBA8_UNORM:
+            case TextureFormat::RGBA8_SRGB:
+            case TextureFormat::BGRA8_UNORM:
+            case TextureFormat::BGRA8_SRGB:
+            case TextureFormat::R8_UNORM:
+            case TextureFormat::RG8_UNORM:
+            case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::R32_FLOAT:
+            case TextureFormat::D24_UNORM_S8_UINT:
+            case TextureFormat::D32_FLOAT: return false;
+            case TextureFormat::BC4_UNORM:
+            case TextureFormat::BC7_UNORM:
+            case TextureFormat::BC7_SRGB:
+            case TextureFormat::EAC_R11_UNORM:
+            case TextureFormat::ETC2_RGBA8_UNORM:
+            case TextureFormat::ETC2_RGBA8_SRGB:
+            case TextureFormat::ASTC_4X4_UNORM:
+            case TextureFormat::ASTC_4X4_SRGB: return true;
+        }
+        YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
+        return false;
     }
 
     bool isDepthFormat(TextureFormat format) {
@@ -81,6 +167,14 @@ namespace yr {
             case TextureFormat::R32_FLOAT: return false;
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return true;
+            case TextureFormat::BC4_UNORM:
+            case TextureFormat::BC7_UNORM:
+            case TextureFormat::BC7_SRGB:
+            case TextureFormat::EAC_R11_UNORM:
+            case TextureFormat::ETC2_RGBA8_UNORM:
+            case TextureFormat::ETC2_RGBA8_SRGB:
+            case TextureFormat::ASTC_4X4_UNORM:
+            case TextureFormat::ASTC_4X4_SRGB: return false;
         }
         YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
         return false;
@@ -99,6 +193,14 @@ namespace yr {
             case TextureFormat::R32_FLOAT:
             case TextureFormat::D32_FLOAT: return false;
             case TextureFormat::D24_UNORM_S8_UINT: return true;
+            case TextureFormat::BC4_UNORM:
+            case TextureFormat::BC7_UNORM:
+            case TextureFormat::BC7_SRGB:
+            case TextureFormat::EAC_R11_UNORM:
+            case TextureFormat::ETC2_RGBA8_UNORM:
+            case TextureFormat::ETC2_RGBA8_SRGB:
+            case TextureFormat::ASTC_4X4_UNORM:
+            case TextureFormat::ASTC_4X4_SRGB: return false;
         }
         YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
         return false;

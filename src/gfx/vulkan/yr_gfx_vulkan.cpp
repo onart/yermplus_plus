@@ -2214,6 +2214,14 @@ namespace yr {
                 case TextureFormat::R32_FLOAT: return VK_FORMAT_R32_SFLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return VK_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return VK_FORMAT_D32_SFLOAT;
+                case TextureFormat::BC4_UNORM: return VK_FORMAT_BC4_UNORM_BLOCK;
+                case TextureFormat::BC7_UNORM: return VK_FORMAT_BC7_UNORM_BLOCK;
+                case TextureFormat::BC7_SRGB: return VK_FORMAT_BC7_SRGB_BLOCK;
+                case TextureFormat::EAC_R11_UNORM: return VK_FORMAT_EAC_R11_UNORM_BLOCK;
+                case TextureFormat::ETC2_RGBA8_UNORM: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+                case TextureFormat::ETC2_RGBA8_SRGB: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
+                case TextureFormat::ASTC_4X4_UNORM: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+                case TextureFormat::ASTC_4X4_SRGB: return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
             }
             YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
             return VK_FORMAT_UNDEFINED;
@@ -2379,7 +2387,8 @@ namespace yr {
         if(!deviceReady()) return {};
         collectRetired();
         const VkFormat format = toVkFormat(o.format);
-        const uint32_t texel = formatBytes(o.format);
+        const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
+        const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         if(o.type != TextureType::TEXTURE_2D && !cube) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
@@ -2389,7 +2398,8 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
-            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -2464,11 +2474,14 @@ namespace yr {
             return {};
         }
 
-        // 스테이징 배치: 원본은 면마다 밉 0, 1, … 를 틈 없이 이어 붙였고, 스테이징은 칸마다 시작을 4 와 텍셀 크기의
-        // 배수로 맞춥니다(전송 전용 큐의 bufferOffset 은 4 의 배수여야 함 — vkCmdCopyBufferToImage 의 VUID).
-        const VkDeviceSize regionAlign = std::max<VkDeviceSize>(4, texel);
+        // 스테이징 배치: 원본은 면마다 밉 0, 1, … 를 틈 없이 이어 붙였고, 스테이징은 칸마다 시작을 4 와 블록 크기의
+        // 배수로 맞춥니다(전송 전용 큐의 bufferOffset 은 4 의 배수, 압축 포맷은 블록 바이트의 배수 — vkCmdCopyBufferToImage 의 VUID).
+        // 압축 포맷의 imageExtent 는 텍셀 크기 그대로입니다(블록 배수가 아니어도 밉의 끝까지면 됨). 데이터는 블록 행 단위로 붙어 있습니다.
+        const VkDeviceSize regionAlign = std::max<VkDeviceSize>(4, blockBytes);
         std::vector<VkBufferImageCopy> regions;
+        std::vector<size_t> regionBytes;
         regions.reserve(size_t(t->layers) * o.mipLevels);
+        regionBytes.reserve(size_t(t->layers) * o.mipLevels);
         VkDeviceSize stagingSize = 0;
         for(uint32_t layer = 0; layer < t->layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
@@ -2478,7 +2491,9 @@ namespace yr {
                 c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
                 c.imageExtent = { w, h, 1 };
                 regions.push_back(c);
-                stagingSize = c.bufferOffset + VkDeviceSize(w) * h * texel;
+                const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
+                regionBytes.push_back(bytes);
+                stagingSize = c.bufferOffset + bytes;
             }
         }
         auto staging = std::make_unique<StagingObject>();
@@ -2494,8 +2509,9 @@ namespace yr {
             return {};
         }
         const uint8_t* src = static_cast<const uint8_t*>(o.data);   // 저장 텍스처는 없을 수 있음(0 으로 시작)
-        for(const VkBufferImageCopy& c : regions) {
-            const size_t bytes = size_t(c.imageExtent.width) * c.imageExtent.height * texel;
+        for(size_t i = 0; i < regions.size(); ++i) {
+            const VkBufferImageCopy& c = regions[i];
+            const size_t bytes = regionBytes[i];
             if(src) std::memcpy(mapped + c.bufferOffset, src, bytes);
             else std::memset(mapped + c.bufferOffset, 0, bytes);
             if(src) src += bytes;

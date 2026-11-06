@@ -46,6 +46,7 @@ namespace yr {
             }
             caps->maxAttribStride = 255;   // WebGL 1 §6.6, WebGL 2 도 같음
             caps->webglRules = true;
+            caps->etc2Core = false;   // WebGL 2 는 ETC2 를 코어에서 뺐음(WEBGL_compressed_texture_etc)
         }
 
         // 탭이 숨으면 rAF 자체가 멈추므로 execute 가 불리지 않습니다. 컨텍스트 소실은 감지만 하고 복구하지 않습니다(설계 03 §3.4).

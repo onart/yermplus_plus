@@ -1159,6 +1159,15 @@ namespace yr {
                 case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
+                case TextureFormat::BC4_UNORM: return DXGI_FORMAT_BC4_UNORM;
+                case TextureFormat::BC7_UNORM: return DXGI_FORMAT_BC7_UNORM;
+                case TextureFormat::BC7_SRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
+                // D3D 에 없는 압축 포맷. 열거형 안이므로 알리지 않고, 부르는 쪽이 UNSUPPORTED 로 답합니다.
+                case TextureFormat::EAC_R11_UNORM:
+                case TextureFormat::ETC2_RGBA8_UNORM:
+                case TextureFormat::ETC2_RGBA8_SRGB:
+                case TextureFormat::ASTC_4X4_UNORM:
+                case TextureFormat::ASTC_4X4_SRGB: return DXGI_FORMAT_UNKNOWN;
             }
             YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
             return DXGI_FORMAT_UNKNOWN;
@@ -1903,7 +1912,7 @@ namespace yr {
         if(!deviceReady()) return {};
         collectRetired();
         const DXGI_FORMAT format = toDxgiFormat(o.format);
-        const uint32_t texel = formatBytes(o.format);
+        const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         if(o.type != TextureType::TEXTURE_2D && !cube) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
@@ -1912,8 +1921,10 @@ namespace yr {
         }
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
-        if(format == DXGI_FORMAT_UNKNOWN || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
-            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+        // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
+        if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -1930,7 +1941,8 @@ namespace yr {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT fs{ format };
         const D3D12_FORMAT_SUPPORT1 need = (cube ? D3D12_FORMAT_SUPPORT1_TEXTURECUBE : D3D12_FORMAT_SUPPORT1_TEXTURE2D)
             | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
-        if(FAILED(ctx->device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof(fs))) || (fs.Support1 & need) != need) {
+        if(format == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof(fs)))
+            || (fs.Support1 & need) != need) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -1998,11 +2010,13 @@ namespace yr {
 
         // 스테이징 배치: 서브리소스(= 밉 + 면 × 밉 수, 원본의 면마다 밉 0, 1, … 순서와 같음)마다 행 피치를 256 바이트로 맞춘 자리를
         // 디바이스가 알려 줍니다(GetCopyableFootprints — 서브리소스 시작은 512 바이트 정렬). 원본은 행 사이 패딩이 없으므로 행마다 옮깁니다.
+        // 압축 포맷은 행 = 블록 한 행이고 행 수·행 바이트도 블록 단위로 돌려줍니다(4 보다 작은 밉도 블록 하나).
         const uint32_t subresources = t->layers * o.mipLevels;
         std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(subresources);
         std::vector<UINT> rows(subresources);
+        std::vector<UINT64> rowSizes(subresources);
         UINT64 stagingSize = 0;
-        ctx->device->GetCopyableFootprints(&rd, 0, subresources, 0, footprints.data(), rows.data(), nullptr, &stagingSize);
+        ctx->device->GetCopyableFootprints(&rd, 0, subresources, 0, footprints.data(), rows.data(), rowSizes.data(), &stagingSize);
         auto staging = std::make_unique<StagingObject>();
         uint8_t* mapped = nullptr;
         hr = createD3D12Buffer(stagingSize, true, &staging->alloc, &mapped);
@@ -2016,7 +2030,7 @@ namespace yr {
         ID3D12Resource* stagingResource = staging->alloc->GetResource();
         for(uint32_t i = 0; i < subresources; ++i) {
             const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& fp = footprints[i];
-            const size_t rowBytes = size_t(fp.Footprint.Width) * texel;
+            const size_t rowBytes = static_cast<size_t>(rowSizes[i]);
             for(UINT y = 0; y < rows[i]; ++y) {
                 if(src) {
                     std::memcpy(mapped + fp.Offset + size_t(y) * fp.Footprint.RowPitch, src, rowBytes);
@@ -2302,7 +2316,7 @@ namespace yr {
                 gap = true;
                 continue;
             }
-            if(gap || isDepthFormat(f) || toDxgiFormat(f) == DXGI_FORMAT_UNKNOWN) {
+            if(gap || isDepthFormat(f) || (toDxgiFormat(f) == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(f))) {   // 압축은 아래에서 UNSUPPORTED
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
@@ -3301,7 +3315,8 @@ namespace yr {
                 gap = true;
                 continue;
             }
-            if(gap || isDepthFormat(c.format) || toDxgiFormat(c.format) == DXGI_FORMAT_UNKNOWN
+            if(gap || isDepthFormat(c.format) || (toDxgiFormat(c.format) == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(c.format))   // 압축은 아래에서 UNSUPPORTED
+
                 || static_cast<uint32_t>(c.load) > static_cast<uint32_t>(LoadOp::DONT_CARE)
                 || static_cast<uint32_t>(c.store) > static_cast<uint32_t>(StoreOp::DISCARD)) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);

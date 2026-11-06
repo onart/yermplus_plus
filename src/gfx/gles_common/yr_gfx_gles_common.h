@@ -26,6 +26,8 @@ namespace yr::gles_common {
         /// WebGL 의 추가 제약(WebGL 2 사양 §5·WebGL 1 §6): 정점 속성 오프셋·간격이 성분 크기의 배수, 스텐실 앞·뒷면 기준값·마스크가 같음,
         /// 색 인자에 CONSTANT_COLOR 계열과 CONSTANT_ALPHA 계열을 함께 쓰지 않음. 어기면 그리기가 INVALID_OPERATION 이라 만들 때 거릅니다.
         bool webglRules = false;
+        /// ETC2·EAC 압축이 코어인가(GLES 3.0 은 코어, WebGL 2 는 WEBGL_compressed_texture_etc 확장).
+        bool etc2Core = true;
     };
 
     /// 플랫폼별 정의(gles/yr_gfx_gles.cpp, webgl/yr_gfx_webgl.cpp). 모두 tick 스레드에서 부릅니다.

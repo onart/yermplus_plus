@@ -366,6 +366,8 @@ namespace yr {
         };
 
         /// 엔진 포맷 → GL 포맷. BGRA8 은 저장소가 RGBA8 이고 올릴 때만 GL_BGRA 로 바꿔 읽습니다. NONE·열거형 밖이면 internal 이 0.
+        /// 압축 포맷은 internal 만 쓰고(glCompressedTextureSubImage*), BC 는 코어(RGTC 3.0·BPTC 4.2), ETC2·EAC 는 코어 4.3,
+        /// ASTC 는 KHR_texture_compression_astc_ldr 입니다. 장치가 되는지는 glGetInternalformativ 가 답합니다.
         GLFormat toGLFormat(TextureFormat format) {
             switch(format) {
                 case TextureFormat::NONE: return { 0, 0, 0 };
@@ -379,6 +381,14 @@ namespace yr {
                 case TextureFormat::R32_FLOAT: return { GL_R32F, GL_RED, GL_FLOAT };
                 case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
                 case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
+                case TextureFormat::BC4_UNORM: return { GL_COMPRESSED_RED_RGTC1, 0, 0 };
+                case TextureFormat::BC7_UNORM: return { GL_COMPRESSED_RGBA_BPTC_UNORM_ARB, 0, 0 };
+                case TextureFormat::BC7_SRGB: return { GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_ARB, 0, 0 };
+                case TextureFormat::EAC_R11_UNORM: return { GL_COMPRESSED_R11_EAC, 0, 0 };
+                case TextureFormat::ETC2_RGBA8_UNORM: return { GL_COMPRESSED_RGBA8_ETC2_EAC, 0, 0 };
+                case TextureFormat::ETC2_RGBA8_SRGB: return { GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, 0, 0 };
+                case TextureFormat::ASTC_4X4_UNORM: return { GL_COMPRESSED_RGBA_ASTC_4x4_KHR, 0, 0 };
+                case TextureFormat::ASTC_4X4_SRGB: return { GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR, 0, 0 };
             }
             YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
             return { 0, 0, 0 };
@@ -828,7 +838,9 @@ namespace yr {
             return {};
         }
         const GLFormat format = toGLFormat(o.format);
-        const uint32_t texel = formatBytes(o.format);
+        const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
+        const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
+        const bool compressed = isCompressedFormat(o.format);
         const bool cube = o.type == TextureType::CUBE;
         if(o.type != TextureType::TEXTURE_2D && !cube) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
@@ -838,7 +850,8 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
-            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -855,7 +868,7 @@ namespace yr {
         const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
         GLint support = GL_NONE;
         glGetInternalformativ(target, format.internal, GL_FRAGMENT_TEXTURE, 1, &support);
-        if(support == GL_NONE) {
+        if(support == GL_NONE || !supportsFormat(o.format, FormatUsage::SAMPLED)) {   // 뒤는 ASTC 확장(supportsFormat 주석)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -889,9 +902,17 @@ namespace yr {
         for(uint32_t layer = 0; layer < layers && src; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
-                if(cube) glTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1, format.format, format.type, src);
-                else glTextureSubImage2D(t->texture, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
-                src += size_t(w) * h * texel;
+                const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
+                if(compressed) {   // 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나)
+                    if(cube) glCompressedTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1,
+                        format.internal, GLsizei(bytes), src);
+                    else glCompressedTextureSubImage2D(t->texture, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.internal, GLsizei(bytes), src);
+                }
+                else {
+                    if(cube) glTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1, format.format, format.type, src);
+                    else glTextureSubImage2D(t->texture, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
+                }
+                src += bytes;
             }
         }
         const GLenum err = glGetError();
@@ -935,11 +956,16 @@ namespace yr {
         GLint v = 0;
         switch(usage) {
             case FormatUsage::SAMPLED:
+                // ASTC 는 확장이 없어도 질의가 지원이라 답하는 드라이버가 있어(NVIDIA, 만들면 GL 오류 — 2026-11-06 실측) 확장을 먼저 봅니다.
+                if((format == TextureFormat::ASTC_4X4_UNORM || format == TextureFormat::ASTC_4X4_SRGB) && !GLAD_GL_KHR_texture_compression_astc_ldr) {
+                    return false;
+                }
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_FRAGMENT_TEXTURE, 1, &v);
                 return v != GL_NONE;
             case FormatUsage::COLOR_TARGET:
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_COLOR_RENDERABLE, 1, &v);
-                return v == GL_TRUE && !isDepthFormat(format);
+                return v == GL_TRUE && !isDepthFormat(format) && !isCompressedFormat(format);
+
             case FormatUsage::DEPTH_TARGET:
                 glGetInternalformativ(GL_TEXTURE_2D, f.internal, GL_DEPTH_RENDERABLE, 1, &v);
                 return v == GL_TRUE;

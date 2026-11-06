@@ -187,6 +187,21 @@ namespace yr {
         R32_FLOAT,
         D24_UNORM_S8_UINT,
         D32_FLOAT,
+        /// 아래는 블록 압축 포맷입니다. 샘플링(FormatUsage::SAMPLED)만 되고, 장치마다 다르니 supportsFormat 으로 묻습니다.
+        /// 데이터 크기·밉 규칙은 TextureCreationOptions::data 에 있습니다.
+        /// 4×4 블록 8바이트, 성분 R 하나(BC4·RGTC1).
+        BC4_UNORM,
+        /// 4×4 블록 16바이트, RGBA(BPTC).
+        BC7_UNORM,
+        BC7_SRGB,
+        /// 4×4 블록 8바이트, 성분 R 하나(11비트 정밀도로 풀림).
+        EAC_R11_UNORM,
+        /// 4×4 블록 16바이트, RGBA(ETC2 색 + EAC 알파).
+        ETC2_RGBA8_UNORM,
+        ETC2_RGBA8_SRGB,
+        /// 4×4 블록 16바이트, RGBA(LDR).
+        ASTC_4X4_UNORM,
+        ASTC_4X4_SRGB,
     };
 
     /// 포맷을 어디에 쓰는가. Graphics::supportsFormat 로 묻습니다.
@@ -205,8 +220,14 @@ namespace yr {
         STORAGE_READ_WRITE,
     };
 
-    /// 텍셀 하나의 바이트 수. NONE·열거형 밖은 0.
+    /// 블록 하나의 바이트 수. 비압축 포맷은 1×1 블록이라 텍셀 하나의 바이트 수입니다. NONE·열거형 밖은 0.
     uint32_t formatBytes(TextureFormat format);
+    /// 블록의 너비(텍셀). 비압축은 1, 압축은 4 입니다. NONE·열거형 밖은 0.
+    uint32_t formatBlockWidth(TextureFormat format);
+    /// 블록의 높이(텍셀). 비압축은 1, 압축은 4 입니다. NONE·열거형 밖은 0.
+    uint32_t formatBlockHeight(TextureFormat format);
+    /// 블록 압축 포맷인가(BC4_UNORM ~ ASTC_4X4_SRGB).
+    bool isCompressedFormat(TextureFormat format);
     /// 깊이(·스텐실) 포맷인가.
     bool isDepthFormat(TextureFormat format);
     /// 스텐실이 있는가.
@@ -643,6 +664,14 @@ namespace yr {
         /// 밉 수준 수(1 이상). 데이터에 모든 수준이 들어 있어야 합니다(밉 생성은 G5).
         uint32_t mipLevels = 1;
         /// 텍셀 데이터. 행 사이 패딩 없이, 면마다(큐브) 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
+        ///
+        /// 압축 포맷(isCompressedFormat)은 블록 단위입니다.
+        /// - 밉 0 의 너비·높이는 블록 크기(4)의 배수여야 합니다(아니면 INVALID_ARGUMENT).
+        /// - 밉 m 의 크기는 비압축과 같이 max(1, width >> m) × max(1, height >> m) 텍셀입니다.
+        /// - 밉 m 의 데이터는 ceil(w/4) × ceil(h/4) 블록 × formatBytes 바이트이고, 블록 행 사이 패딩이 없습니다.
+        ///   4 보다 작은 밉도 블록 하나를 다 채웁니다(남는 텍셀은 쓰이지 않음).
+        /// - 저장 텍스처로 쓰지 못합니다(UNSUPPORTED, FORMAT_STORAGE). 렌더 타깃 포맷으로도 쓰지 못합니다(FORMAT_COLOR_TARGET).
+        /// - 장치가 샘플링하지 못하면 UNSUPPORTED, FORMAT_SAMPLED 입니다.
         const void* data = nullptr;
         /// 세트를 만들 때 샘플러를 생략하면 쓰는 샘플러. 비어 있으면 SamplerCreationOptions{} 의 샘플러입니다.
         Sampler defaultSampler;

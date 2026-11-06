@@ -260,6 +260,9 @@ namespace yr {
             bool lost = false;         // 디바이스 소실
             WGPULimits limits = WGPU_LIMITS_INIT;
             bool float32Filterable = false;
+            bool compressionBC = false;     // texture-compression-bc(BC4·BC7)
+            bool compressionETC2 = false;   // texture-compression-etc2(ETC2·EAC)
+            bool compressionASTC = false;   // texture-compression-astc
             bool dualSource = false;
             // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
             LiveList live;
@@ -370,6 +373,9 @@ namespace yr {
             ctx->limits = WGPU_LIMITS_INIT;
             wgpuDeviceGetLimits(device, &ctx->limits);
             ctx->float32Filterable = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
+            ctx->compressionBC = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionBC);
+            ctx->compressionETC2 = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionETC2);
+            ctx->compressionASTC = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionASTC);
             ctx->dualSource = wgpuDeviceHasFeature(device, WGPUFeatureName_DualSourceBlending);
 
             // 디바이스 것: 빈 그룹, push 그룹 레이아웃, 빈 조각 셰이더
@@ -397,6 +403,7 @@ namespace yr {
             ctx->emptyFragment = wgpuDeviceCreateShaderModule(device, &sd);
 
             LOGWITH("WebGPU device ready. float32-filterable", ctx->float32Filterable, "dual-source-blending", ctx->dualSource,
+                "compression bc etc2 astc", ctx->compressionBC, ctx->compressionETC2, ctx->compressionASTC,
                 "min UBO offset alignment", ctx->limits.minUniformBufferOffsetAlignment);
         }
 
@@ -418,10 +425,14 @@ namespace yr {
                 wgpuAdapterInfoFreeMembers(info);
             }
 
-            WGPUFeatureName features[2];
+            // 압축 기능은 어댑터에 있으면 모두 켭니다(켜지 않으면 그 포맷으로 텍스처를 만들 수 없음 — Vulkan 의 textureCompression* 기능과 같음).
+            WGPUFeatureName features[5];
             size_t featureCount = 0;
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_Float32Filterable)) features[featureCount++] = WGPUFeatureName_Float32Filterable;
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[featureCount++] = WGPUFeatureName_DualSourceBlending;
+            if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionBC)) features[featureCount++] = WGPUFeatureName_TextureCompressionBC;
+            if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionETC2)) features[featureCount++] = WGPUFeatureName_TextureCompressionETC2;
+            if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionASTC)) features[featureCount++] = WGPUFeatureName_TextureCompressionASTC;
 
             WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
             desc.requiredFeatureCount = featureCount;
@@ -507,6 +518,15 @@ namespace yr {
                 case TextureFormat::R32_FLOAT: return WGPUTextureFormat_R32Float;
                 case TextureFormat::D24_UNORM_S8_UINT: return WGPUTextureFormat_Depth24PlusStencil8;
                 case TextureFormat::D32_FLOAT: return WGPUTextureFormat_Depth32Float;
+                // 압축 포맷은 기능(texture-compression-bc·etc2·astc)이 있어야 쓸 수 있습니다(supportsFormat).
+                case TextureFormat::BC4_UNORM: return WGPUTextureFormat_BC4RUnorm;
+                case TextureFormat::BC7_UNORM: return WGPUTextureFormat_BC7RGBAUnorm;
+                case TextureFormat::BC7_SRGB: return WGPUTextureFormat_BC7RGBAUnormSrgb;
+                case TextureFormat::EAC_R11_UNORM: return WGPUTextureFormat_EACR11Unorm;
+                case TextureFormat::ETC2_RGBA8_UNORM: return WGPUTextureFormat_ETC2RGBA8Unorm;
+                case TextureFormat::ETC2_RGBA8_SRGB: return WGPUTextureFormat_ETC2RGBA8UnormSrgb;
+                case TextureFormat::ASTC_4X4_UNORM: return WGPUTextureFormat_ASTC4x4Unorm;
+                case TextureFormat::ASTC_4X4_SRGB: return WGPUTextureFormat_ASTC4x4UnormSrgb;
             }
             YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
             return WGPUTextureFormat_Undefined;
@@ -1087,7 +1107,8 @@ namespace yr {
             return {};
         }
         const WGPUTextureFormat format = toWGPUFormat(o.format);
-        const uint32_t texel = formatBytes(o.format);
+        const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
+        const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         if(o.type != TextureType::TEXTURE_2D && !cube) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
@@ -1097,7 +1118,8 @@ namespace yr {
         uint32_t maxMips = 1;
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format == WGPUTextureFormat_Undefined || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
-            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)) {
+            || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
@@ -1110,7 +1132,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
-        if(!supportsFormat(o.format, FormatUsage::SAMPLED)) {   // R32F 는 float32-filterable 이 있어야 filtering 샘플러로 읽힘
+        if(!supportsFormat(o.format, FormatUsage::SAMPLED)) {   // R32F 는 float32-filterable 이 있어야 filtering 샘플러로 읽힘, 압축은 기능에 달림
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -1133,6 +1155,8 @@ namespace yr {
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
         // 큐브는 층 6 장의 2D 텍스처 + 큐브 보기. 원본 데이터 순서(면마다 밉 0, 1, …)대로 WriteTexture(행 정렬 제약 없음 — 사양)
+        // 압축 포맷은 행 = 블록 한 행이고(bytesPerRow·rowsPerImage 도 블록 단위), 복사 크기는 블록의 배수여야 해서 4 보다 작은 밉은
+        // 블록 하나로 늘려 씁니다(밉의 물리 크기 — 사양 copy 의 physical size).
         const uint32_t layers = cube ? 6 : 1;
         WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
         td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | (o.storage ? WGPUTextureUsage_StorageBinding : WGPUTextureUsage_None);
@@ -1150,15 +1174,16 @@ namespace yr {
         for(uint32_t layer = 0; layer < layers && src; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                const uint32_t blocksX = (w + blockW - 1) / blockW, blocksY = (h + blockH - 1) / blockH;
                 WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
                 dst.texture = t->texture;
                 dst.mipLevel = mip;
                 dst.origin = WGPUOrigin3D{ 0, 0, layer };
                 WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-                layout.bytesPerRow = w * texel;
-                layout.rowsPerImage = h;
-                const WGPUExtent3D extent{ w, h, 1 };
-                const size_t bytes = size_t(w) * h * texel;
+                layout.bytesPerRow = blocksX * blockBytes;
+                layout.rowsPerImage = blocksY;
+                const WGPUExtent3D extent{ blocksX * blockW, blocksY * blockH, 1 };
+                const size_t bytes = size_t(blocksX) * blocksY * blockBytes;
                 wgpuQueueWriteTexture(ctx->queue, &dst, src, bytes, &layout, &extent);
                 src += bytes;
             }
@@ -1196,14 +1221,22 @@ namespace yr {
         return true;
     }
 
-    // 엔진 포맷은 모두 WebGPU 코어의 렌더 가능·샘플 가능 포맷입니다(사양 texture format capabilities). 다만 R32F 는 기능
+    // 비압축 엔진 포맷은 모두 WebGPU 코어의 렌더 가능·샘플 가능 포맷입니다(사양 texture format capabilities). 다만 R32F 는 기능
     // float32-filterable 이 없으면 unfilterable-float 라 filtering 샘플러로 못 읽으므로 SAMPLED 가 거짓이고, 깊이는 비교 샘플러로만 읽습니다.
+    // 압축 포맷은 기능이 있으면 샘플링만 됩니다.
     bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
         if(!ctx || !ctx->device) return false;
         if(format == TextureFormat::NONE || toWGPUFormat(format) == WGPUTextureFormat_Undefined) return false;
         switch(usage) {
-            case FormatUsage::SAMPLED: return format != TextureFormat::R32_FLOAT || ctx->float32Filterable;
-            case FormatUsage::COLOR_TARGET: return !isDepthFormat(format);
+            case FormatUsage::SAMPLED:
+                if(format == TextureFormat::BC4_UNORM || format == TextureFormat::BC7_UNORM || format == TextureFormat::BC7_SRGB) {
+                    return ctx->compressionBC;
+                }
+                if(format == TextureFormat::EAC_R11_UNORM || format == TextureFormat::ETC2_RGBA8_UNORM
+                    || format == TextureFormat::ETC2_RGBA8_SRGB) return ctx->compressionETC2;
+                if(format == TextureFormat::ASTC_4X4_UNORM || format == TextureFormat::ASTC_4X4_SRGB) return ctx->compressionASTC;
+                return format != TextureFormat::R32_FLOAT || ctx->float32Filterable;
+            case FormatUsage::COLOR_TARGET: return !isDepthFormat(format) && !isCompressedFormat(format);
             case FormatUsage::DEPTH_TARGET: return isDepthFormat(format);
             // 코어의 저장 포맷 중 엔진 포맷은 RGBA8_UNORM·RGBA16_FLOAT·R32_FLOAT(쓰기만·읽기만)이고, 읽고 쓰기는 R32_FLOAT 뿐입니다(사양
             // texture format capabilities). 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
@@ -1382,6 +1415,10 @@ namespace yr {
             }
             if(gap || isDepthFormat(f) || toWGPUFormat(f) == WGPUTextureFormat_Undefined) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(f, FormatUsage::COLOR_TARGET)) {   // 압축 포맷
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
             ++colorCount;
@@ -2228,7 +2265,12 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {   // 압축 포맷
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
             if(c.sampledAfter && !supportsFormat(c.format, FormatUsage::SAMPLED)) {
+
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
                 return {};
             }
