@@ -2,6 +2,7 @@
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "scene/lit_vert_yrsh.h"
@@ -31,14 +32,16 @@ namespace yr {
             return true;
         }
         if (!kinds[0].isValid()) {
-            const ScenePass k[PASS_COUNT] = {
+            const ScenePass k[PASS_COUNT + 1] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::BACK_TO_FRONT),
+                ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // 그림자
             };
             // 상한을 넘으면 create 가 이미 알림. 일부만 등록된 것은 풀 수 없으니 버림
-            if (!k[0].isValid() || !k[1].isValid() || !k[2].isValid()) { return false; }
+            if (!k[0].isValid() || !k[1].isValid() || !k[2].isValid() || !k[3].isValid()) { return false; }
             for (uint32_t i = 0; i < PASS_COUNT; ++i) { kinds[i] = k[i]; }
+            shadowKind = k[PASS_COUNT];
         }
         ShaderModuleCreationOptions so;
         so.data = lit_vert_yrsh;
@@ -100,6 +103,14 @@ namespace yr {
         return true;
     }
 
+    bool LitPipeline::shadowOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader_) const {
+        if (!depthPrepassOptions(options, vertexShader_)) { return false; }   // 알림은 그쪽에서
+        options->depthStencil.depthBiasConstant = -1.0f;
+        options->depthStencil.depthBiasSlope = -1.5f;
+        options->depthStencil.depthBiasClamp = 0.0f;
+        return true;
+    }
+
     bool LitMaterial::create(const LitPipeline& pipeline, LitMode mode_, const ShaderModule* fragment, const ShaderModule* srgbFragment) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("LitMaterial::create: 만들지 않은 LitPipeline"); return false; }
         if (mode_ != LitMode::SOLID && mode_ != LitMode::BLENDED) {
@@ -153,6 +164,17 @@ namespace yr {
             setPass(pipeline.opaque(), po);
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
             clearPass(pipeline.transparent());
+            PipelineCreationOptions so;
+            pipeline.shadowOptions(&so);
+            if (customShadowBias) {
+                so.depthStencil.depthBiasConstant = shadowBias[0];
+                so.depthStencil.depthBiasSlope = shadowBias[1];
+                so.depthStencil.depthBiasClamp = shadowBias[2];
+            }
+            shadowVertexShader = pipeline.vertexShader;
+            so.vertexShader = &shadowVertexShader;
+            setPass(pipeline.shadow(), so);
+            shadowRecipe = so;
         }
         else {
             for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
@@ -162,6 +184,7 @@ namespace yr {
             po.alphaBlend[0] = AlphaBlend::normal();
             clearPass(pipeline.depthPrepass());
             clearPass(pipeline.opaque());
+            clearPass(pipeline.shadow());   // 반투명은 그림자를 드리우지 않음
             setPass(pipeline.transparent(), po);
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
         }
@@ -172,6 +195,7 @@ namespace yr {
         defaults[3] = pipeline.white;
         defaultSampler = pipeline.sampler;
         shader = fs;
+        shadowKind = pipeline.shadow();
         mode = mode_;
         setSet(s);
         return true;
@@ -229,6 +253,21 @@ namespace yr {
         return rebuildSet("LitMaterial::setSampler: 세트를 만들지 못함");
     }
 
+    bool LitMaterial::setShadowBias(float constant, float slope, float clamp) {
+        if (!std::isfinite(constant) || !std::isfinite(slope) || !std::isfinite(clamp)) { YR_DEBUG_ALERT("LitMaterial::setShadowBias: 유한하지 않음"); return false; }
+        shadowBias[0] = constant;
+        shadowBias[1] = slope;
+        shadowBias[2] = clamp;
+        customShadowBias = true;
+        if (isCreated() && mode == LitMode::SOLID) {
+            shadowRecipe.depthStencil.depthBiasConstant = constant;
+            shadowRecipe.depthStencil.depthBiasSlope = slope;
+            shadowRecipe.depthStencil.depthBiasClamp = clamp;
+            setPass(shadowKind, shadowRecipe);
+        }
+        return true;
+    }
+
     bool LitMaterial::rebuildSet(const char* what) {
         if (!valueBuffer) { return true; }
         const UniformBuffer* ubs[1] = { &valueBuffer };
@@ -251,6 +290,63 @@ namespace yr {
             return false;
         }
         setSet(s);
+        return true;
+    }
+
+    // ================================================================ CSM 도우미
+
+    bool csmSplits(float zNear, float zFar, float lambda, uint32_t count, float* out) {
+        if (!(zNear > 0.0f && zFar > zNear && std::isfinite(zFar) && lambda >= 0.0f && lambda <= 1.0f && count >= 1 && out)) {
+            YR_DEBUG_ALERT("csmSplits: 잘못된 인자");
+            return false;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            const float t = float(i + 1) / float(count);
+            const float logSplit = zNear * std::pow(zFar / zNear, t);
+            const float linSplit = zNear + (zFar - zNear) * t;
+            out[i] = lambda * logSplit + (1.0f - lambda) * linSplit;
+        }
+        out[count - 1] = zFar;   // 끝은 정확히
+        return true;
+    }
+
+    bool csmCascade(const cmat4& camera, float fovY, float aspect, const vec3& lightDirection, float splitNear, float splitFar,
+                    uint32_t resolution, CsmCascade* out) {
+        const float dirLength = lightDirection.length();
+        if (!(splitNear > 0.0f && splitFar > splitNear && std::isfinite(splitFar) && fovY > 0.0f && fovY < 3.14159265f && aspect > 0.0f
+              && std::isfinite(aspect) && resolution >= 2 && dirLength > 0.0f && std::isfinite(dirLength) && out)) {
+            YR_DEBUG_ALERT("csmCascade: 잘못된 인자");
+            return false;
+        }
+        // 조각을 감싸는 구: 축 위 중심 zc 에서 가까운·먼 모서리까지 거리가 같게(먼 쪽을 넘으면 먼 면 중심), k = tan²(fovY/2)(1 + aspect²).
+        const float t = std::tan(fovY * 0.5f), k = t * t * (1.0f + aspect * aspect);
+        const float n = splitNear, f = splitFar;
+        const float zc = std::min((n + f) * (1.0f + k) * 0.5f, f);
+        // 스냅이 중심을 축마다 반 텍셀(r / resolution)까지 옮기므로 반지름에 여유(× (1 + 2/resolution))를 둡니다:
+        // r(1 − 1/res) ≥ 감싸는 반지름 이면 옮긴 뒤에도 덮고, res ≥ 2 에서 이 여유로 성립합니다. r 은 카메라 자세와 무관해(조각·시야·비율만)
+        // 카메라가 움직여도 크기가 그대로입니다.
+        const float r = std::sqrt((f - zc) * (f - zc) + f * f * k) * (1.0f + 2.0f / float(resolution));
+        const vec4 c4 = camera * vec4(0.0f, 0.0f, zc, 1.0f);
+        const vec3 forward = lightDirection / dirLength;
+        const vec3 up = std::abs(forward.y) > 0.99f ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 1.0f, 0.0f);
+        // 빛 공간(회전만, 원점)에서 중심을 텍셀에 맞춤
+        const cmat4 lightRotation = lookTo<cmat4>(vec3(0.0f, 0.0f, 0.0f), forward, up);
+        cmat4 lightRotationInverse;
+        if (!lightRotation.affineInverse(&lightRotationInverse)) { YR_DEBUG_ALERT("csmCascade: 빛 방향으로 기저를 만들 수 없음"); return false; }
+        const float texel = 2.0f * r / float(resolution);
+        vec4 lc = lightRotation * vec4(c4.x, c4.y, c4.z, 1.0f);
+        lc.x = std::round(lc.x / texel) * texel;
+        lc.y = std::round(lc.y / texel) * texel;
+        const vec4 snapped = lightRotationInverse * lc;
+        const vec3 center(snapped.x, snapped.y, snapped.z);
+        const vec3 eye = center - forward * (r * 3.0f);   // 구 앞(빛 쪽)으로 지름만큼 더
+        const cmat4 view = lookTo<cmat4>(eye, forward, up);
+        cmat4 global;
+        if (!view.affineInverse(&global)) { YR_DEBUG_ALERT("csmCascade: 빛 방향으로 기저를 만들 수 없음"); return false; }
+        out->position = eye;
+        out->rotation = quat::fromRotation(global);
+        out->projection = orthographic<cmat4>(-r, r, -r, r, 0.0f, r * 4.0f, ClipConvention::STANDARD);
+        out->viewProj = out->projection * view;
         return true;
     }
 

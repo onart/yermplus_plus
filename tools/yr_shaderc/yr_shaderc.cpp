@@ -125,6 +125,7 @@ namespace {
         if(!yrsc::compileGlsl(in, &compiled)) { return false; }
         yrsc::Layout layout;
         if(!yrsc::reflectLayout(a.input, compiled.spirv, in.stage, &layout)) { return false; }
+        layout.comparisonSetMask = compiled.comparisonSetMask;
 
         std::vector<std::string> why;
         uint32_t mask = requested & yrsc::supportedTargets(layout, &why);

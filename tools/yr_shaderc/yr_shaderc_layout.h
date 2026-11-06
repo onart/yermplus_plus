@@ -41,6 +41,8 @@ namespace yrsc {
         std::vector<yr::ShaderVertexInput> vertexInputs;
         /// 쓰는 세트 비트.
         uint32_t usedSetMask = 0;
+        /// samplerShadow 를 선언한 세트 비트(CompileOutput::comparisonSetMask, main 이 옮김).
+        uint32_t comparisonSetMask = 0;
     };
 
     /// 반영 + 검증. 규칙을 어기면 무엇이 몇이어야 하는지 표준 오류로 알리고 false.

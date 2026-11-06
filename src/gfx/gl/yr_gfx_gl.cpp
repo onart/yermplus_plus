@@ -9,6 +9,7 @@
 #include "yr_gfx_gl.h"   // 저수준 접근(GfxLowLevel)
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -81,6 +82,7 @@ namespace yr {
             bool depthTest = false;
             bool depthWrite = true;
             GLenum depthFunc = GL_LESS;
+            float biasConstant = 0.0f, biasSlope = 0.0f, biasClamp = 0.0f;   // 둘 다 0 이면 GL_POLYGON_OFFSET_FILL 끔
             bool stencilTest = false;
             struct StencilFace {
                 GLenum func = GL_ALWAYS;
@@ -1332,6 +1334,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(!std::isfinite(ds.depthBiasConstant) || !std::isfinite(ds.depthBiasSlope) || !std::isfinite(ds.depthBiasClamp)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
         // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
         if(o.topology == Topology::POINT_LIST) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
@@ -1362,6 +1368,9 @@ namespace yr {
         fs.depthTest = ds.depthTest;
         fs.depthWrite = ds.depthWrite;
         fs.depthFunc = COMPARE_OPS[static_cast<size_t>(ds.comparison)];
+        fs.biasConstant = ds.depthBiasConstant;
+        fs.biasSlope = ds.depthBiasSlope;
+        fs.biasClamp = ds.depthBiasClamp;
         fs.stencilTest = ds.stencilTest;
         const DepthStencilTesting::StencilWorks* works[2] = { &ds.stencilFront, &ds.stencilBack };
         for(int i = 0; i < 2; ++i) {   // GL 은 앞·뒷면 기준값·마스크를 따로 둠(D3D11 과 달리 STENCIL_FACES_DIFFER 없음)
@@ -2086,6 +2095,15 @@ namespace yr {
         if(all || cur.depthTest != want.depthTest) { if(want.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST); }
         if(all || cur.depthWrite != want.depthWrite) glDepthMask(want.depthWrite ? GL_TRUE : GL_FALSE);
         if(all || cur.depthFunc != want.depthFunc) glDepthFunc(want.depthFunc);
+        {
+            // glPolygonOffset(기울기, 상수). clamp 는 glPolygonOffsetClamp(4.6 코어, glad 는 확장 이름으로 읽어 없으면 비어 있음 — 그때 무시)
+            const bool cb = cur.biasConstant != 0.0f || cur.biasSlope != 0.0f, wb = want.biasConstant != 0.0f || want.biasSlope != 0.0f;
+            if(all || cb != wb) { if(wb) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL); }
+            if(wb && (all || cur.biasConstant != want.biasConstant || cur.biasSlope != want.biasSlope || cur.biasClamp != want.biasClamp)) {
+                if(glad_glPolygonOffsetClamp) glPolygonOffsetClamp(want.biasSlope, want.biasConstant, want.biasClamp);
+                else glPolygonOffset(want.biasSlope, want.biasConstant);
+            }
+        }
         if(all || cur.stencilTest != want.stencilTest) { if(want.stencilTest) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST); }
         const GLenum faces[2] = { GL_FRONT, GL_BACK };
         for(int i = 0; i < 2; ++i) {

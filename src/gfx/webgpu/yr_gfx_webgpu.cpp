@@ -9,6 +9,7 @@
 #include <emscripten/html5.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -1535,6 +1536,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(!std::isfinite(ds.depthBiasConstant) || !std::isfinite(ds.depthBiasSlope) || !std::isfinite(ds.depthBiasClamp)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
         // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(yr_gfx_resource.h).
         if(o.topology == Topology::POINT_LIST) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
@@ -1668,6 +1673,9 @@ namespace yr {
             dss.format = toWGPUFormat(tl.depthStencil);
             dss.depthWriteEnabled = (ds.depthTest && ds.depthWrite) ? WGPUOptionalBool_True : WGPUOptionalBool_False;
             dss.depthCompare = ds.depthTest ? COMPARE_OPS[static_cast<size_t>(ds.comparison)] : WGPUCompareFunction_Always;
+            dss.depthBias = static_cast<int32_t>(std::lround(ds.depthBiasConstant));
+            dss.depthBiasSlopeScale = ds.depthBiasSlope;
+            dss.depthBiasClamp = ds.depthBiasClamp;
             if(ds.stencilTest && hasStencil(tl.depthStencil)) {
                 WGPUStencilFaceState* sides[2] = { &dss.stencilFront, &dss.stencilBack };
                 const DepthStencilTesting::StencilWorks* works[2] = { &ds.stencilFront, &ds.stencilBack };

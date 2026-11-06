@@ -28,6 +28,8 @@ namespace yrsc {
         /// #pragma yr_backends 가 있었는지와 그 대상(ShaderTarget 비트). 없으면 모든 대상.
         bool hasBackendPragma = false;
         uint32_t pragmaTargetMask = 0;
+        /// samplerShadow 를 선언한 세트 비트(쓰지 않아도 — 링커 객체에서). WGSL 에서 그 세트의 텍스처·샘플러를 깊이·비교로 적습니다.
+        uint32_t comparisonSetMask = 0;
     };
 
     /// 확장자로 단계를 정합니다. 모르는 확장자면 false.

@@ -25,7 +25,7 @@ void main() {
     uint count = yrLightCount();
     for (uint i = 0u; i < count; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrShadow(view.lights[i], s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
     color += yrLitAmbient(s);

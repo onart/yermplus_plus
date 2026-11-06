@@ -15,6 +15,7 @@
 #include "yr_gfx_d3d11.h"   // 저수준 접근(GfxLowLevel)
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -1505,6 +1506,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(!std::isfinite(ds.depthBiasConstant) || !std::isfinite(ds.depthBiasSlope) || !std::isfinite(ds.depthBiasClamp)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
         // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
         if(o.topology == Topology::POINT_LIST) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
@@ -1607,6 +1612,9 @@ namespace yr {
         rd.FrontCounterClockwise = o.frontFace == FrontFace::COUNTER_CLOCKWISE ? TRUE : FALSE;
         rd.DepthClipEnable = TRUE;
         rd.ScissorEnable = TRUE;
+        rd.DepthBias = static_cast<INT>(std::lround(ds.depthBiasConstant));
+        rd.SlopeScaledDepthBias = ds.depthBiasSlope;
+        rd.DepthBiasClamp = ds.depthBiasClamp;
 
         // 깊이 타깃이 없는 배치에서는 D3D11 이 깊이·스텐실 시험을 하지 않습니다(상태는 그대로 둠).
         D3D11_DEPTH_STENCIL_DESC dd{};

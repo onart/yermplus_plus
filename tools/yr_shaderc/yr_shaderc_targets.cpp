@@ -610,6 +610,26 @@ namespace yrsc {
             }
             *out = result->wgsl;
 
+            // samplerShadow 를 선언한 세트: 그 단계에서 쓰지 않아 일반 종류로 적힌 텍스처·샘플러 선언을 깊이·비교로 고칩니다(쓰면 Tint 가
+            // 이미 그렇게 적음). 세트마다 종류가 하나라(WebGPU 백엔드) 그 세트에 일반 샘플러가 있으면 오류입니다.
+            for(uint32_t set = 0; set < yr::SHADER_SET_COUNT; ++set) {
+                if(!(layout.comparisonSetMask & (1u << set))) { continue; }
+                const std::string group = "@group(" + std::to_string(set) + "u)";
+                for(size_t at = out->find(group); at != std::string::npos; at = out->find(group, at + 1)) {
+                    const size_t end = out->find(';', at);
+                    if(end == std::string::npos) { break; }
+                    const size_t colon = out->find(" : ", at);
+                    if(colon == std::string::npos || colon > end) { continue; }
+                    const std::string type = out->substr(colon + 3, end - colon - 3);
+                    if(type == "texture_2d<f32>") { out->replace(colon + 3, end - colon - 3, "texture_depth_2d"); }
+                    else if(type == "sampler") { out->replace(colon + 3, end - colon - 3, "sampler_comparison"); }
+                    else if(type.rfind("texture_depth", 0) != 0 && type != "sampler_comparison" && type.rfind("texture", 0) == 0) {
+                        std::fprintf(stderr, "%s: 세트 %u 에 samplerShadow 가 있어 텍스처는 깊이로만 읽을 수 있습니다(%s).\n", path.c_str(), set, type.c_str());
+                        return false;
+                    }
+                }
+            }
+
             // 만든 WGSL 을 Tint 의 WGSL 읽기(구문 + 의미 검사)로 다시 읽어 봅니다.
             tint::Source::File file(path + ".wgsl", *out);
             tint::Program program = tint::wgsl::reader::Parse(&file);

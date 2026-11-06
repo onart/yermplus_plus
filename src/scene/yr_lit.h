@@ -27,6 +27,10 @@
 //           빌트인 그대로라 같은 패스에서 빌트인과 섞입니다. 톤 매핑 곡선도 같은 꼴입니다(tonemap_main.glsl 머리, ToneMapper::create).
 //           전체: 공용 선언(light_layout.glsl)만 쓰는 자기 셰이더 + 자기 Material(setPass)로 그리고, 깊이 선행 조리법은
 //           LitPipeline::depthPrepassOptions 로 빌립니다. 조각 파일은 src/shaders/scene 이라 윗단 굽기의 포함 경로에 둡니다.
+//   그림자  LitPipeline 은 그림자 종류(shadow(), passes() 밖)도 등록합니다. 아틀라스 노드에 ShadowAtlas::setTarget(node, key, &shadow, 1)
+//           로 줍니다(yr_scene.h 머리말 "그림자"). SOLID 머티리얼은 그 종류에 깊이만(조각 셰이더 없음, 마스크 0, GREATER·씀) + 깊이
+//           바이어스(setShadowBias, 기본 상수 -1·기울기 -1.5·clamp 0 — 역 Z 라 음수가 빛에서 멀어짐)로 그리고, BLENDED 는 그리지 않습니다.
+//           받는 쪽은 lit_main.glsl 이 빛마다 yrShadow(light_layout.glsl)를 곱합니다. CSM 행렬은 csmSplits·csmCascade 로 셉니다.
 //   수명    LitPipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고 풀리지
 //           않으므로(ScenePass), LitPipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
 //   스레드  전부 tick 스레드에서(ToneMapper::record 는 기록 콜백).
@@ -96,6 +100,8 @@ namespace yr {
         ScenePass transparent() const noexcept { return kinds[2]; }
         /// 깊이 선행·불투명·반투명 순서의 PASS_COUNT 개(addTarget 에 그대로).
         const ScenePass* passes() const noexcept { return kinds; }
+        /// 그림자 종류(앞→뒤). passes() 에 들지 않고 아틀라스 노드에 따로 줍니다(머리말 "그림자").
+        ScenePass shadow() const noexcept { return shadowKind; }
 
         /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점"),
         /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면
@@ -103,11 +109,15 @@ namespace yr {
         /// gl_Position invariant)를 줍니다. 포인터는 이것(또는 vertexShader)을 가리키므로 setPass 까지만 씁니다(setPass 가 핸들을 쥠).
         /// 만들기 전이거나 options 가 nullptr 이면 알린 뒤 false.
         bool depthPrepassOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader = nullptr) const;
+        /// 빌트인 그림자 조리법을 채웁니다(Material::setPass(shadow(), *options) 로 빌림): depthPrepassOptions 와 같고 깊이 바이어스
+        /// 기본값(상수 -1, 기울기 -1.5, clamp 0)을 더합니다. 규칙은 depthPrepassOptions 와 같습니다.
+        bool shadowOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader = nullptr) const;
 
     private:
         friend class LitMaterial;
 
         ScenePass kinds[PASS_COUNT];
+        ScenePass shadowKind;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         ShaderModule srgbFragmentShader;    // TONEMAPPED 의 sRGB 타깃용(HDR 이면 빔)
@@ -155,6 +165,9 @@ namespace yr {
         bool setTexture(LitTexture slot, const Texture* texture);
         /// 텍스처 넷이 함께 쓰는 샘플러. nullptr 이면 LitPipeline 의 기본(LINEAR·REPEAT). 세트 다루기는 setTexture 와 같습니다.
         bool setSampler(const Sampler* sampler);
+        /// 그림자 조리법의 깊이 바이어스(PipelineCreationOptions 의 depthBias*, 역 Z 라 음수가 빛에서 멀어짐). 만든 뒤면 그림자 조리법을
+        /// 다시 줍니다(그 종류의 파이프라인을 다시 만듦). 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 -1·-1.5·0(shadowOptions).
+        bool setShadowBias(float constant, float slope, float clamp);
 
     private:
         /// 세트 2 의 UBO 블록(셰이더의 Material 과 같은 꼴, std140).
@@ -172,10 +185,37 @@ namespace yr {
         Sampler defaultSampler;
         Sampler sampler;
         ShaderModule shader;                   // 세트 2 레이아웃(D3D 레지스터 포함)의 출처(쓰는 조각 셰이더)
+        ShaderModule shadowVertexShader;       // 그림자 조리법의 정점 셰이더(shadowRecipe 가 가리킴)
+        PipelineCreationOptions shadowRecipe;  // SOLID 일 때 그림자 종류에 준 조리법(바이어스를 바꾸면 다시 줌)
+        ScenePass shadowKind;
+        float shadowBias[3] = { 0.0f, 0.0f, 0.0f };
+        bool customShadowBias = false;
         UniformBuffer valueBuffer;
         Values values;
         LitMode mode = LitMode::SOLID;
     };
+
+    /// CSM 캐스케이드 하나(csmCascade): 그림자 보기의 카메라(Transform 에 setLocalPosition·setLocalRotation)와 투영(setProjectionMatrix),
+    /// 그리고 빛에 줄 ShadowSlot::viewProj(= 투영 × 카메라의 역).
+    struct CsmCascade {
+        vec3 position;
+        quat rotation;
+        cmat4 projection;
+        cmat4 viewProj;
+    };
+
+    /// 캐스케이드 count 개의 끝 거리(카메라 뷰 공간 깊이)를 out[0..count) 에 씁니다(마지막은 zFar). i 번 끝은 로그 나눔 n(f/n)^((i+1)/count)
+    /// 과 선형 나눔 n + (f - n)(i + 1)/count 를 lambda(0 선형 ~ 1 로그)로 섞은 것. 0 < zNear < zFar(유한), 0 ≤ lambda ≤ 1, count ≥ 1,
+    /// out 이 nullptr 아님이 아니면 알린 뒤 false.
+    bool csmSplits(float zNear, float zFar, float lambda, uint32_t count, float* out);
+
+    /// 원근 카메라(전역 행렬 camera, 세로 시야 fovY, 비율 aspect, +Z 를 봄)의 뷰 공간 깊이 splitNear~splitFar 조각을 덮는 빛 쪽 직교
+    /// 그림자 카메라. 조각을 감싸는 가장 작은 구(스냅 여유 × (1 + 2/resolution), 카메라 자세와 무관)로 크기를 고정하고 중심을 빛 공간에서 텍셀(지름 / resolution)에 맞춰
+    /// 카메라가 움직여도 그림자 가장자리가 떨리지 않게 합니다. 빛 쪽으로 구 지름만큼 더 물러나 그 사이 가리는 물체도 담습니다
+    /// (깊이 범위 0 ~ 지름 × 2). lightDirection 은 빛이 나아가는 방향(길이 무관). 잘못되면(0 < splitNear < splitFar 유한,
+    /// 0 < fovY < π, aspect > 0, resolution ≥ 2, 방향 0·유한하지 않음, out nullptr) 알린 뒤 false.
+    bool csmCascade(const cmat4& camera, float fovY, float aspect, const vec3& lightDirection, float splitNear, float splitFar,
+                    uint32_t resolution, CsmCascade* out);
 
     /// 톤 매핑 패스(머리말 "톤 매핑 패스"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
     /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다.

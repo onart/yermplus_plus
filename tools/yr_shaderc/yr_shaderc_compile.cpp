@@ -8,6 +8,7 @@
 
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
+#include <glslang/MachineIndependent/localintermediate.h>
 #include <SPIRV/GlslangToSpv.h>
 #include <spirv-tools/libspirv.hpp>
 
@@ -223,6 +224,22 @@ namespace yrsc {
             std::fprintf(stderr, "%s", program.getInfoLog());
             std::fprintf(stderr, "%s: 링크 실패\n", in.path.c_str());
             return false;
+        }
+        // 링커 객체(쓰지 않은 전역도 남음)에서 samplerShadow 를 선언한 세트를 모읍니다. SPIR-V 의 OpTypeSampler 에는 비교 여부가 없어,
+        // 그 단계에서 쓰지 않으면 Tint 가 일반 sampler·texture_2d<f32> 로 적기 때문입니다(WebGPU 는 세트마다 종류가 하나).
+        if(glslang::TIntermAggregate* root = program.getIntermediate(lang)->getTreeRoot()->getAsAggregate()) {
+            for(TIntermNode* node : root->getSequence()) {
+                glslang::TIntermAggregate* objects = node->getAsAggregate();
+                if(!objects || objects->getOp() != glslang::EOpLinkerObjects) { continue; }
+                for(TIntermNode* o : objects->getSequence()) {
+                    const glslang::TIntermSymbol* sym = o->getAsSymbolNode();
+                    if(!sym) { continue; }
+                    const glslang::TType& t = sym->getType();
+                    if(t.getBasicType() != glslang::EbtSampler || !t.getSampler().isPureSampler() || !t.getSampler().isShadow()) { continue; }
+                    const glslang::TQualifier& q = t.getQualifier();
+                    if(q.hasSet() && q.layoutSet < 32) { out->comparisonSetMask |= 1u << q.layoutSet; }
+                }
+            }
         }
         glslang::SpvOptions options;
         options.generateDebugInfo = false;

@@ -297,6 +297,13 @@ namespace yr {
         CompareOp comparison = CompareOp::GREATER;
         bool depthTest = false;
         bool depthWrite = false;
+        /// 깊이 바이어스(그림자 여드름 막기 등). 깊이 = 깊이 + 상수 × (깊이 형식의 최소 단위) + 기울기 × (삼각형의 최대 깊이 기울기)이고,
+        /// clamp 가 0 이 아니면 바이어스의 크기를 그 값으로 자릅니다(부호 같음). 셋 다 0 이면 끔. 역 Z 라 멀리 미는 쪽은 음수입니다.
+        /// 상수는 D3D·WebGPU 에서 정수로 반올림됩니다. clamp 는 GLES3·WebGL2 와 Vulkan 의 depthBiasClamp 기능이 없는 기기에서 무시됩니다.
+        /// 유한하지 않으면 INVALID_ARGUMENT.
+        float depthBiasConstant = 0.0f;
+        float depthBiasSlope = 0.0f;
+        float depthBiasClamp = 0.0f;
         bool stencilTest = false;
         struct StencilWorks {
             StencilOp onFail = StencilOp::KEEP;

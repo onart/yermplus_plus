@@ -326,6 +326,41 @@ namespace yr {
         return true;
     }
 
+    bool SceneLightBase::setShadow(const ShadowSlot* slots, uint32_t count, float normalOffset, float blendWidth) {
+        const LightType t = getType();
+        const uint32_t most = t == LightType::DIRECTIONAL ? MAX_SHADOW_SLOTS : t == LightType::SPOT ? 1u : 0u;
+        if (!slots || count == 0 || count > most) {
+            YR_DEBUG_ALERT("SceneLight::setShadow: 칸 수가 종류에 맞지 않음(방향광 1~4, 스폿 1, 점광 없음)", count);
+            return false;
+        }
+        if (!(normalOffset >= 0.0f && std::isfinite(normalOffset) && blendWidth >= 0.0f && std::isfinite(blendWidth))) {
+            YR_DEBUG_ALERT("SceneLight::setShadow: 법선 오프셋·섞기 폭이 음수이거나 유한하지 않음");
+            return false;
+        }
+        float lastFar = 0.0f;
+        for (uint32_t i = 0; i < count; ++i) {
+            const ShadowSlot& c = slots[i];
+            for (float e : c.viewProj.entry) {
+                if (!std::isfinite(e)) { YR_DEBUG_ALERT("SceneLight::setShadow: 행렬이 유한하지 않음", i); return false; }
+            }
+            const vec4& r = c.rect;
+            if (!(r.x >= 0.0f && r.y >= 0.0f && r.z > 0.0f && r.w > 0.0f && r.x + r.z <= 1.0f && r.y + r.w <= 1.0f)) {
+                YR_DEBUG_ALERT("SceneLight::setShadow: 칸 사각형이 0~1 밖이거나 크기 0", i);
+                return false;
+            }
+            if (t == LightType::DIRECTIONAL && !(c.splitFar > lastFar && std::isfinite(c.splitFar))) {
+                YR_DEBUG_ALERT("SceneLight::setShadow: splitFar 가 양의 오름차순이 아님", i);
+                return false;
+            }
+            lastFar = c.splitFar;
+        }
+        for (uint32_t i = 0; i < count; ++i) { shadowSlots[i] = slots[i]; }
+        shadowCount = count;
+        shadowNormalOffset = normalOffset;
+        shadowBlendWidth = blendWidth;
+        return true;
+    }
+
     bool SceneLightBase::setMotion(SceneMotion m) {
         if (registrationCount > 0) { YR_DEBUG_ALERT("SceneLight::setMotion: 등록된 동안 움직임 구분을 바꿀 수 없음"); return false; }
         motion = m;
@@ -448,7 +483,7 @@ namespace yr {
         d.positionRange = vec4(pos.x, pos.y, pos.z, p.range);
         d.directionType = vec4(dir.x, dir.y, dir.z, float(p.type));
         d.colorIntensity = vec4(p.color[0], p.color[1], p.color[2], p.intensity);
-        d.spot = vec4(std::cos(p.inner), std::cos(p.outer), 0.0f, 0.0f);
+        d.spot = vec4(std::cos(p.inner), std::cos(p.outer), -1.0f, 0.0f);   // 그림자 칸은 보기가 채움
         b.models[i] = m;
         b.params[i] = p;
         if (type == LightType::DIRECTIONAL) {
@@ -743,6 +778,7 @@ namespace yr {
         }
         fovY = fovY_; zNear = zNear_; zFar = zFar_;
         perspectiveMode = true;
+        matrixMode = false;
     }
 
     void View3D::setOrthographic(float height, float zNear_, float zFar_) {
@@ -752,6 +788,19 @@ namespace yr {
         }
         orthoHeight = height; zNear = zNear_; zFar = zFar_;
         perspectiveMode = false;
+        matrixMode = false;
+    }
+
+    void View3D::setProjectionMatrix(const cmat4& m) {
+        for (float e : m.entry) {
+            if (!std::isfinite(e)) { YR_DEBUG_ALERT("View3D::setProjectionMatrix: 유한하지 않은 성분"); return; }
+        }
+        projectionMatrix = m;
+        matrixMode = true;
+    }
+
+    void View3D::setShadowAtlas(const Texture* depth) {
+        shadowAtlas = depth ? *depth : Texture();
     }
 
     void View3D::setSortMode(ViewSortMode mode, const vec3& axis) {
@@ -813,13 +862,13 @@ namespace yr {
         }
     }
 
-    bool View3D::addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count) {
+    bool View3D::addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
         if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
         Target added{ node, nullptr, {}, count, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
@@ -828,19 +877,19 @@ namespace yr {
             }
             added.passes[i] = passes[i];
         }
-        if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        if (setRecorder && count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
         targets.push_back(added);
         return true;
     }
 
-    bool View3D::addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count) {
+    bool View3D::addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder) {
         if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
         if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
         for (const Target& t : targets) {
             if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
-        if (count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
         Target added{ nullptr, node, {}, count, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
@@ -849,7 +898,7 @@ namespace yr {
             }
             added.passes[i] = passes[i];
         }
-        if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        if (setRecorder && count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
         targets.push_back(added);
         return true;
@@ -1061,7 +1110,17 @@ namespace yr {
             const float w = float(c.width), h = float(c.height), aspect = w / h;
             maxAspect = std::max(maxAspect, aspect);
             cmat4 proj;
-            if (perspectiveMode) {
+            if (matrixMode) {
+                // STANDARD 행렬을 조합의 규약으로: y 뒤집기는 y 행의 부호, 깊이 -1~1 은 z' = 2z - w(저장 깊이가 STANDARD 의 z 와 같음).
+                proj = projectionMatrix;
+                if (c.clip == ClipConvention::Y_FLIPPED || c.clip == ClipConvention::Z_MINUS1_Y_FLIPPED) {
+                    for (int k = 0; k < 4; ++k) { proj.entry[k * 4 + 1] = -proj.entry[k * 4 + 1]; }
+                }
+                if (c.clip == ClipConvention::Z_MINUS1 || c.clip == ClipConvention::Z_MINUS1_Y_FLIPPED) {
+                    for (int k = 0; k < 4; ++k) { proj.entry[k * 4 + 2] = 2.0f * proj.entry[k * 4 + 2] - proj.entry[k * 4 + 3]; }
+                }
+            }
+            else if (perspectiveMode) {
                 proj = std::isinf(zFar) ? perspectiveInfinite<cmat4>(fovY, aspect, zNear, c.clip) : perspective<cmat4>(fovY, aspect, zNear, zFar, c.clip);
             }
             else {
@@ -1087,7 +1146,8 @@ namespace yr {
 
         // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1.
         const float aspect = maxAspect > 0.0f ? maxAspect : 1.0f;
-        if (perspectiveMode) { frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar); }
+        if (matrixMode) { frustum = frustumFromViewProj(projectionMatrix * view, ClipConvention::STANDARD); }
+        else if (perspectiveMode) { frustum = frustumFromPerspective(view, fovY, aspect, zNear, zFar); }
         else {
             const float hh = orthoHeight * 0.5f, hw = hh * aspect;
             frustum = frustumFromViewProj(orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD) * view, ClipConvention::STANDARD);
@@ -1130,10 +1190,32 @@ namespace yr {
             SceneLightBlock& lb = l.lights;
             lb.ambientSky = sc.ambientSky;
             lb.ambientGround = sc.ambientGround;
-            lb.counts = uvec4(static_cast<uint32_t>(chosen), 0, 0, 0);
+            // 그림자 칸: 아틀라스가 있으면 고른 빛 순서로, 빛의 칸이 다 들어갈 때만(방향광 캐스케이드, 스폿 1). 빛 값은 지금 것(setShadow).
+            uint32_t shadowUsed = 0;
             for (size_t j = 0; j < chosen; ++j) {
-                lb.lights[j] = sc.lightBlocks[lightCandidates[j].motion].data[lightCandidates[j].index];
+                const LightCandidate& c = lightCandidates[j];
+                SceneLightData& d = lb.lights[j];
+                d = sc.lightBlocks[c.motion].data[c.index];
+                d.spot.z = -1.0f;
+                d.spot.w = 0.0f;
+                if (!shadowAtlas) { continue; }
+                const SceneLightBase& light = *sc.lightBlocks[c.motion].lights[c.index];
+                const uint32_t type = static_cast<uint32_t>(d.directionType.w + 0.5f);
+                const uint32_t want = type == static_cast<uint32_t>(LightType::DIRECTIONAL) ? light.shadowCount
+                    : type == static_cast<uint32_t>(LightType::SPOT) ? std::min(light.shadowCount, 1u) : 0u;
+                if (want == 0 || shadowUsed + want > SCENE_SHADOW_MAX) { continue; }
+                for (uint32_t k = 0; k < want; ++k) {
+                    const ShadowSlot& from = light.shadowSlots[k];
+                    SceneShadowData& to = lb.shadows[shadowUsed + k];
+                    to.viewProj = from.viewProj;
+                    to.rect = from.rect;
+                    to.params = vec4(from.splitFar, light.shadowNormalOffset, light.shadowBlendWidth, 0.0f);
+                }
+                d.spot.z = float(shadowUsed);
+                d.spot.w = float(want);
+                shadowUsed += want;
             }
+            lb.counts = uvec4(static_cast<uint32_t>(chosen), shadowUsed, 0, 0);
         }
 
         // 6. 세트 1 칸((씬, 조합)마다, 씬이 없어도 씬 0 자리)과 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
@@ -1149,31 +1231,61 @@ namespace yr {
             }
         }
         const uint32_t n = static_cast<uint32_t>(slots.size());
-        if (n > capacity) {
-            const uint32_t cap = std::max(n, capacity * 2);
-            UniformBufferCreationOptions o;
-            o.size = sizeof(Slot);
-            o.count = cap;
-            o.dynamic = true;
-            o.fixed = false;
-            UniformBuffer nb = Graphics::createUniformBuffer(o);
+        //    아틀라스가 없으면 1×1 빈 깊이(돌지 않는 패스의 깊이 타깃, 처음부터 셰이더 읽기 상태)를 넣습니다. 아틀라스가 바뀌면 세트만 새로.
+        if (!shadowAtlas && !emptyAtlasPass && n > 0) {
+            RenderPassCreationOptions po;
+            po.width = 1;
+            po.height = 1;
+            po.depth.format = TextureFormat::D32_FLOAT;
+            po.depth.sampledAfter = true;
+            emptyAtlasPass = Graphics::createRenderPass(po);
+        }
+        if (!shadowSampler && n > 0) {
+            SamplerCreationOptions so;
+            so.mipFilter = Filter::NEAREST;
+            so.compare = true;
+            so.compareOp = CompareOp::GTE;   // 받는 점의 깊이 ≥ 저장 깊이(역 Z 라 더 가깝거나 같음)면 빛을 받음
+            shadowSampler = Graphics::createSampler(so);
+        }
+        const Texture atlas = shadowAtlas ? shadowAtlas : (emptyAtlasPass ? emptyAtlasPass.depthTarget() : Texture());
+        if (n > capacity || (buffer && atlas.get() != setAtlas)) {
+            const bool grow = n > capacity;
+            const uint32_t cap = grow ? std::max(n, capacity * 2) : capacity;
+            UniformBuffer nb = buffer;
+            if (grow) {
+                UniformBufferCreationOptions o;
+                o.size = sizeof(Slot);
+                o.count = cap;
+                o.dynamic = true;
+                o.fixed = false;
+                nb = Graphics::createUniformBuffer(o);
+            }
             ShaderResourceSet ns;
-            if (nb) {
+            if (nb && atlas && shadowSampler) {
                 ShaderSetLayout layout{};
                 std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
                 std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 1;
                 const UniformBuffer* buffers[1] = { &nb };
+                const Texture* textures[1] = { &atlas };
+                const Sampler* samplers[1] = { &shadowSampler };
                 ShaderResourceSetCreationOptions so;
                 so.layout = &layout;
                 so.dynamicUniformBuffers = buffers;
                 so.dynamicUniformBufferCount = 1;
+                so.textures = textures;
+                so.textureCount = 1;
+                so.samplers = samplers;
+                so.samplerCount = 1;
                 ns = Graphics::createShaderResourceSet(so);
             }
             if (ns) {
                 buffer = nb;
                 set = ns;
                 capacity = cap;
+                setAtlas = atlas.get();
             }
             else {
                 if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !alerted) {
@@ -1183,6 +1295,7 @@ namespace yr {
                 buffer = UniformBuffer();
                 set = ShaderResourceSet();
                 capacity = 0;
+                setAtlas = nullptr;
             }
         }
         if (buffer) {
@@ -1275,6 +1388,86 @@ namespace yr {
                     }
                 }
             }
+        }
+    }
+
+    // ================================================================ ShadowAtlas
+
+    ShadowAtlas::~ShadowAtlas() {
+        // 그래프 연결(노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백·보기 등록은 여기서(노드가 살아 있고 아직 이것이 선행일 때만).
+        clearTarget();
+    }
+
+    bool ShadowAtlas::setTarget(PassGraph* node_, int key_, const ScenePass* passes_, uint32_t count) {
+        if (!node_) { YR_DEBUG_ALERT("ShadowAtlas::setTarget: nullptr"); return false; }
+        if (count == 0 || count > SCENE_PASS_MAX || !passes_) { YR_DEBUG_ALERT("ShadowAtlas::setTarget: 종류 목록이 잘못됨", count); return false; }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!passes_[i].isValid()) { YR_DEBUG_ALERT("ShadowAtlas::setTarget: 빈 종류", i); return false; }
+        }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("ShadowAtlas::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        for (uint32_t i = 0; i < count; ++i) { passes[i] = passes_[i]; }
+        passCount = count;
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        node = node_;
+        key = key_;
+        return true;
+    }
+
+    void ShadowAtlas::clearTarget() {
+        if (node && hasSuccessor(node)) {   // 노드가 살아 있고 이것이 아직 선행일 때만
+            for (const Entry& e : entries) {
+                if (node->getPredecessor(e.key) == static_cast<ExecGraph*>(e.view)) { e.view->removeTarget(node); }   // 살아 있는 보기만
+            }
+            if (node->getRecorder() == this) { node->setRecorder(nullptr); }
+            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+        }
+        entries.clear();
+        node = nullptr;
+        passCount = 0;
+    }
+
+    bool ShadowAtlas::addView(View3D* view, int key_, float x, float y, float width, float height) {
+        if (!node || !hasSuccessor(node)) { YR_DEBUG_ALERT("ShadowAtlas::addView: 타깃이 없음"); return false; }
+        if (!view) { YR_DEBUG_ALERT("ShadowAtlas::addView: nullptr"); return false; }
+        if (key_ == key) { YR_DEBUG_ALERT("ShadowAtlas::addView: 아틀라스의 키와 같음", key_); return false; }
+        if (!(width > 0.0f && height > 0.0f && std::isfinite(x) && std::isfinite(y) && std::isfinite(width) && std::isfinite(height))) {
+            YR_DEBUG_ALERT("ShadowAtlas::addView: 칸이 잘못됨");
+            return false;
+        }
+        for (const Entry& e : entries) {
+            if (e.view == view) { YR_DEBUG_ALERT("ShadowAtlas::addView: 이미 있는 보기"); return false; }
+        }
+        if (!view->addTarget(node, key_, passes, passCount, false)) { return false; }   // 실패는 addTarget 이 알림
+        entries.push_back({ view, key_, x, y, width, height });
+        return true;
+    }
+
+    void ShadowAtlas::removeView(View3D* view) {
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const Entry& e = entries[i];
+            if (e.view != view) { continue; }
+            if (node && hasSuccessor(node) && node->getPredecessor(e.key) == static_cast<ExecGraph*>(e.view)) { e.view->removeTarget(node); }
+            entries.erase(entries.begin() + std::ptrdiff_t(i));
+            return;
+        }
+        YR_DEBUG_ALERT("ShadowAtlas::removeView: 등록하지 않은 보기");
+    }
+
+    void ShadowAtlas::execute() {
+        // 노드가 먼저 소멸했으면 보기를 만지지 않고 비웁니다. 보기가 먼저 소멸했거나(그 키 자리가 비거나 바뀜) 윗단이 키를 덮어쓴 칸은 뺍니다.
+        if (!node || !hasSuccessor(node)) { entries.clear(); node = nullptr; return; }
+        entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                     [this](const Entry& e) { return node->getPredecessor(e.key) != static_cast<ExecGraph*>(e.view); }),
+                      entries.end());
+    }
+
+    void ShadowAtlas::record(RenderPass& pass) {
+        for (const Entry& e : entries) {
+            if (node->getPredecessor(e.key) != static_cast<ExecGraph*>(e.view)) { continue; }   // 실행 뒤 그래프는 바뀌지 않지만 안전망
+            pass.setViewport(e.x, e.y, e.width, e.height);
+            e.view->record(pass);
         }
     }
 

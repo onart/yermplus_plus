@@ -40,6 +40,7 @@
 #include "yr_gfx_vulkan.h"   // 저수준 접근(GfxLowLevel). VMA 구현 뒤에 둠(헤더의 VMA include 는 선언만 다시 봄)
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -532,6 +533,7 @@ namespace yr {
                 bool tessellationShader = false;
                 bool independentBlend = false;      // 색 타깃마다 다른 블렌드
                 bool dualSrcBlend = false;          // SRC1 블렌드 인자
+                bool depthBiasClamp = false;        // 깊이 바이어스 clamp(없으면 clamp 를 무시)
                 bool compute = false;               // 그래픽스 큐 계열이 컴퓨트도 함(COMPUTE·STORAGE_BUFFER·STORAGE_TEXTURE)
             } features;
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
@@ -938,6 +940,7 @@ namespace yr {
                 wanted.samplerAnisotropy = available.samplerAnisotropy;
                 wanted.independentBlend = available.independentBlend;
                 wanted.dualSrcBlend = available.dualSrcBlend;
+                wanted.depthBiasClamp = available.depthBiasClamp;
 
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -963,6 +966,7 @@ namespace yr {
                 ctx->features.tessellationShader = available.tessellationShader == VK_TRUE;
                 ctx->features.independentBlend = available.independentBlend == VK_TRUE;
                 ctx->features.dualSrcBlend = available.dualSrcBlend == VK_TRUE;
+                ctx->features.depthBiasClamp = available.depthBiasClamp == VK_TRUE;
                 // 컴퓨트 노드도 그래픽스 큐에 냅니다(비동기 컴퓨트 큐는 범위 밖). 그 계열이 컴퓨트를 못 하면 컴퓨트 없음.
                 // 사양은 그래픽스 계열이 있으면 그래픽스 + 컴퓨트 계열이 하나는 있다고만 하므로 고른 계열을 직접 봅니다.
                 {
@@ -2961,6 +2965,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(!std::isfinite(ds.depthBiasConstant) || !std::isfinite(ds.depthBiasSlope) || !std::isfinite(ds.depthBiasClamp)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
         // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
         if(o.topology == Topology::POINT_LIST) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
@@ -3074,6 +3082,12 @@ namespace yr {
         raster.cullMode = CULL_MODES[static_cast<size_t>(o.cullMode)];
         raster.frontFace = o.frontFace == FrontFace::CLOCKWISE ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
         raster.lineWidth = 1.0f;
+        if(ds.depthBiasConstant != 0.0f || ds.depthBiasSlope != 0.0f) {
+            raster.depthBiasEnable = VK_TRUE;
+            raster.depthBiasConstantFactor = ds.depthBiasConstant;
+            raster.depthBiasSlopeFactor = ds.depthBiasSlope;
+            raster.depthBiasClamp = ctx->features.depthBiasClamp ? ds.depthBiasClamp : 0.0f;   // 기능이 없으면 0 이어야 함
+        }
 
         VkPipelineMultisampleStateCreateInfo multisample{};
         multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;

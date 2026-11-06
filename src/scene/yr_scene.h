@@ -51,12 +51,13 @@
 //           버퍼를 고치느라 그 기록을 기다립니다(결과는 같고 느려짐). 그때는 윗단이 빈 합류 노드 J 를 싱크의 가장 작은 키 선행으로 두고
 //           보기마다 precede(&J, k) 를 겁니다. 모든 씬·보기 갱신이 첫 기록을 던지기 전에 끝나 기다림이 없어집니다(addTarget 의 선행은
 //           그대로 안전망이고, 번호가 0 이 아니면 두 번 돌지 않음). 보기 하나·갈래 하나면 필요 없습니다.
-//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(2336B)를 씁니다. 칸은
+//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(3104B)를 씁니다. 칸은
 //           SceneViewData(조합의 값) 바로 뒤에 SceneLightBlock(그 씬의 보이는 빛)이 오는 꼴이고, 번호는 씬 번호 × 조합 수 + 조합 번호
 //           입니다(씬이 없어도 씬 0 자리 칸은 있고 빛 수는 0). record 는 viewSlot(pass, 씬 번호) 로 칸만 고릅니다. 화면 패스는 노드가
 //           마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는 맞는 조합이 없을 수 있고 그때는 같은 규약·회전의 조합을 씁니다
-//           (한 프레임 비율이 어긋남). 세트는 동적 UBO 하나이고 셰이더는 세트 SCENE_VIEW_SET 에 블록 꼴을 SceneViewData(+ 빛을 쓰면
-//           SceneLightBlock)와 맞춰(std140) 선언합니다. 빛을 쓰지 않는 셰이더는 앞의 SceneViewData 만 선언해도 됩니다(같은 세트를 묶음).
+//           (한 프레임 비율이 어긋남). 세트는 동적 UBO 하나(바인딩 0) + 그림자 아틀라스 깊이 텍스처(1) + 비교 샘플러(2)이고, 셰이더는
+//           세트 SCENE_VIEW_SET 에 블록 꼴을 SceneViewData(+ 빛을 쓰면 SceneLightBlock)와 맞춰(std140) 선언하고 텍스처·샘플러도 늘
+//           선언합니다(레이아웃이 하나라야 같은 세트를 묶음). 빛을 쓰지 않는 셰이더는 블록의 앞 SceneViewData 만 선언해도 됩니다.
 //           칸이 모자라면 두 배로 새로 만들어(세트 핸들이 바뀜) 그릴 때마다 다시 읽습니다. 실패는 세트 3 과 같게 다룹니다.
 //   빛      빛(SceneLight)은 항목과 같은 꼴로 씬에 등록합니다(소속 push·값 pull·출처·움직임 구분·씬 여럿). 지역 경계는 없고, 씬 갱신이
 //           출처의 위치·+Z 방향(크기는 보지 않음)과 빛의 값으로 월드 값(SceneLightData)과 컬링 구(점광은 범위 구, 스폿은 원뿔을 감싼 구)를
@@ -65,6 +66,14 @@
 //           SCENE_LIGHT_MAX 를 넘으면 방향광 → 세기(세기 × 색의 가장 큰 성분) / 거리² 큰 순으로 자릅니다. 거리는 카메라에서 컬링 구의
 //           겉까지이고(구 안이면 0.01 로 봄), 같으면 구분·번호 순입니다. 고른 빛은 그 순서대로 세트 1 칸의 빛 블록에 들어갑니다.
 //           빛의 등록·해제는 씬의 revision 을 바꾸지 않습니다(빛 블록은 보기 갱신 때의 사본이라 컬링 결과를 무효로 하지 않음).
+//   그림자  그림자 보기는 보통 View3D 이고, 아틀라스 칸에 그리므로 투영을 행렬로 줍니다(setProjectionMatrix, 방향광 CSM 은 캐스케이드마다
+//           보기 하나, 스폿은 칸 하나). 아틀라스는 깊이 타깃 하나(sampledAfter)를 칸으로 나눈 패스 노드이고, ShadowAtlas 가 그 노드의 기록
+//           콜백으로서 보기마다 setViewport(칸) 뒤 보기의 record 를 부릅니다(보기는 addTarget(…, setRecorder = false)). 받는 쪽: 윗단이
+//           빛에 칸(ShadowSlot: 같은 행렬 + 아틀라스 텍스처 좌표 + 캐스케이드 끝)을 주고(setShadow), 주 보기에 아틀라스를 줍니다
+//           (setShadowAtlas). 보기 갱신이 고른 빛 순서로 칸을 빛 블록(shadows, 빛의 spot.z·w 가 가리킴)에 넣고, 셰이더가 세트 1 의 아틀라스를
+//           비교 샘플러로 읽습니다(빌트인은 3×3 PCF, light_layout.glsl 의 yrShadow). 엔진은 그림자 보기·카메라를 만들지 않고 행렬은
+//           윗단이 계산합니다(CSM 도우미 csmSplits·csmCascade, yr_lit.h). 연결은 그림자 보기 → 아틀라스 노드 → 주 패스 노드(윗단이
+//           아틀라스 노드를 주 패스 노드의 선행으로)이고 보기 사이 순서는 필요 없습니다.
 //   컬링    절두체는 보기마다 하나이고 클립 규약과 무관합니다. 비율은 조합들 중 가장 넓은 것이라 모든 패스를 덮습니다.
 //           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
@@ -195,22 +204,51 @@ namespace yr {
         vec4 directionType;
         /// 선형 RGB 색과 세기.
         vec4 colorIntensity;
-        /// 스폿의 cos(안쪽 각)·cos(바깥 각). z·w 는 0(그림자 칸 자리, S4c).
+        /// 스폿의 cos(안쪽 각)·cos(바깥 각). z = 이 빛의 첫 그림자 칸 번호(SceneLightBlock::shadows, 없으면 -1), w = 칸 수.
+        /// z·w 는 보기 갱신이 블록을 채울 때 정합니다(씬의 빛 구획 값은 -1·0).
         vec4 spot;
     };
     static_assert(sizeof(SceneLightData) == 64, "SceneLightData 는 64B");
+
+    /// (보기, 씬)마다 빛 블록에 넣는 그림자 칸의 상한(예: 방향광 캐스케이드 4 + 스폿 4). 고른 빛 순서(방향광 먼저)로 채우고, 빛 하나의
+    /// 칸이 다 들어가지 않으면 그 빛은 그림자 없이 넣습니다(알리지 않음). 머리말 "그림자".
+    constexpr uint32_t SCENE_SHADOW_MAX = 8;
+
+    /// 윗단이 빛에 주는 그림자 칸 하나(SceneLightBase::setShadow). 머리말 "그림자".
+    struct ShadowSlot {
+        /// 월드 → 그림자 클립(엔진 규약 ClipConvention::STANDARD, 역 Z). 그 칸을 그린 그림자 보기의 투영(setProjectionMatrix) × 카메라
+        /// 전역 행렬의 역과 같아야 합니다(CSM 도우미 csmCascade 가 둘 다 냄).
+        cmat4 viewProj;
+        /// 아틀라스 안 칸의 텍스처 좌표(x, y, 너비, 높이, 0~1, 0 행이 위). ShadowAtlas::addView 의 픽셀 사각형 / 아틀라스 크기입니다.
+        vec4 rect;
+        /// 방향광 캐스케이드가 맡는 카메라 뷰 공간 깊이의 끝(> 0, 캐스케이드마다 오름차순). 스폿은 보지 않습니다.
+        float splitFar = 0.0f;
+    };
+
+    /// 빛 블록의 그림자 칸 하나(96B). 셰이더와 std140 으로 같은 꼴입니다.
+    struct alignas(16) SceneShadowData {
+        /// ShadowSlot::viewProj.
+        cmat4 viewProj;
+        /// ShadowSlot::rect.
+        vec4 rect;
+        /// x = splitFar, y = 법선 오프셋, z = 캐스케이드 섞기 폭(setShadow), w = 0.
+        vec4 params;
+    };
+    static_assert(sizeof(SceneShadowData) == 96, "SceneShadowData 는 96B");
 
     /// (보기, 씬)의 빛 블록. 세트 1 칸에서 SceneViewData 바로 뒤에 놓입니다(머리말 "세트 1"). std140 으로 셰이더와 같은 꼴입니다.
     struct alignas(16) SceneLightBlock {
         /// 씬의 반구 환경광(Scene3DBase::setAmbient): 위(+Y)·아래 색, w = 0.
         vec4 ambientSky;
         vec4 ambientGround;
-        /// x = 빛 수(SCENE_LIGHT_MAX 이하), 나머지 0.
+        /// x = 빛 수(SCENE_LIGHT_MAX 이하), y = 그림자 칸 수(SCENE_SHADOW_MAX 이하), 나머지 0.
         uvec4 counts;
         /// 앞 counts.x 개만 유효합니다. 방향광이 앞에 옵니다.
         SceneLightData lights[SCENE_LIGHT_MAX];
+        /// 앞 counts.y 개만 유효합니다. 빛의 spot.z·w 가 가리킵니다.
+        SceneShadowData shadows[SCENE_SHADOW_MAX];
     };
-    static_assert(sizeof(SceneLightBlock) == 48 + 64 * SCENE_LIGHT_MAX, "SceneLightBlock 은 머리 48B + 빛 64B × 상한");
+    static_assert(sizeof(SceneLightBlock) == 48 + 64 * SCENE_LIGHT_MAX + 96 * SCENE_SHADOW_MAX, "SceneLightBlock 은 머리 48B + 빛 64B × 상한 + 그림자 96B × 상한");
 
     /// 빌트인 규약에서 프레임 데이터가 들어가는 세트 번호(View3D::setFrameSet).
     constexpr uint32_t SCENE_FRAME_SET = 0;
@@ -474,6 +512,7 @@ namespace yr {
     /// 복사·이동하지 않습니다. 소멸하면 등록된 모든 씬에서 빠집니다. tick 스레드 전용.
     class SceneLightBase {
         friend class Scene3DBase;
+        friend class View3D;
         template<class> friend class Scene3D;
     public:
         /// 등록 기록을 힙 없이 담는 칸 수. 넘으면 힙 배열로 옮깁니다.
@@ -502,6 +541,19 @@ namespace yr {
         /// 움직임 구분을 정합니다. 등록된 동안에는 알린 뒤 false(그대로 둠). 기본 DYNAMIC.
         bool setMotion(SceneMotion m);
         SceneMotion getMotion() const noexcept { return motion; }
+
+        /// 빛 하나의 그림자 칸 상한(방향광 캐스케이드 수).
+        static constexpr uint32_t MAX_SHADOW_SLOTS = 4;
+        /// 그림자 칸(머리말 "그림자", 복사함). 방향광은 캐스케이드 1~MAX_SHADOW_SLOTS 개(splitFar 오름차순), 스폿은 1 개이고 점광은 받지
+        /// 않습니다(지금 종류로 봄). normalOffset(월드 단위)은 받는 점을 법선 쪽으로 미는 거리, blendWidth 는 캐스케이드 끝 앞에서 다음
+        /// 캐스케이드와 섞는 뷰 공간 깊이 폭이고 둘 다 ≥ 0. 값이 잘못되면(개수·유한하지 않음·rect 가 0~1 밖이거나 크기 0·splitFar)
+        /// 알린 뒤 false(그대로 둠). 보기 갱신이 그때의 값을 읽으므로(씬 갱신의 반영 시점과 무관) 매 프레임 바꿔도 됩니다.
+        /// 나중에 종류가 점광으로 바뀌면 보기가 그림자를 넣지 않습니다.
+        bool setShadow(const ShadowSlot* slots, uint32_t count, float normalOffset, float blendWidth);
+        /// 그림자를 뺍니다.
+        void clearShadow() noexcept { shadowCount = 0; }
+        uint32_t getShadowCount() const noexcept { return shadowCount; }
+        const ShadowSlot& getShadowSlot(uint32_t i) const { return shadowSlots[i]; }
 
     protected:
         /// 점광, 흰색, 세기 1, 범위 10, 스폿 각 0·π/4, 구분 DYNAMIC.
@@ -533,6 +585,10 @@ namespace yr {
         uint16_t registrationCount = 0;
         uint16_t registrationCapacity = INLINE_REGISTRATIONS;
         SceneMotion motion = SceneMotion::DYNAMIC;
+        ShadowSlot shadowSlots[MAX_SHADOW_SLOTS];
+        uint32_t shadowCount = 0;
+        float shadowNormalOffset = 0.0f;
+        float shadowBlendWidth = 0.0f;
     };
 
     /// 씬에 등록하는 빛 하나. Source 는 머리말의 "출처"(위치와 +Z 방향을 당김). 나머지는 SceneLightBase.
@@ -703,6 +759,7 @@ namespace yr {
     /// 실행 그래프 노드이고(머리말 "시간"), ExecGraph 를 비공개로 잇습니다.
     class View3D final : ExecGraph, public PassRecorder {
         friend class Scene3DBase;
+        friend class ShadowAtlas;
     public:
         /// 켜짐, 원근(fovY 60°, near 0.1, far 무한), 정렬 DISTANCE.
         View3D();
@@ -718,6 +775,10 @@ namespace yr {
         void setPerspective(float fovY, float zNear, float zFar);
         /// 직교 투영. 세로 높이 height(> 0, 너비는 height × 비율), zNear < zFar. 잘못되면 알린 뒤 그대로 둠.
         void setOrthographic(float height, float zNear, float zFar);
+        /// 투영 행렬을 그대로(엔진 규약 ClipConvention::STANDARD, 역 Z). 타깃 비율은 보지 않고, 패스마다 클립 규약·화면 회전만 맞춥니다.
+        /// 그림자 보기처럼 아틀라스 칸에 그리는 보기에 씁니다(머리말 "그림자"). 컬링 절두체도 이 행렬에서 냅니다. 성분이 유한하지
+        /// 않으면 알린 뒤 그대로 둠. setPerspective·setOrthographic 을 부르면 그쪽으로 돌아갑니다.
+        void setProjectionMatrix(const cmat4& m);
 
         /// 끄면 얼리고(freeze) 보이는 목록을 그 자리에서 비웁니다. 켜면 녹입니다. 머리말 "시간".
         void setEnabled(bool on);
@@ -731,6 +792,12 @@ namespace yr {
         float getExposure() const noexcept { return exposure; }
         void setToneMapCurve(ToneMapCurve c);
         ToneMapCurve getToneMapCurve() const noexcept { return toneMapCurve; }
+
+        /// 받는 쪽이 그림자를 읽을 깊이 아틀라스(ShadowAtlas 노드 패스의 depthTarget, sampledAfter). 세트 1 에 비교 샘플러와 함께
+        /// 들어가고(머리말 "세트 1") 다음 보기 갱신부터 씁니다. nullptr 이면 1×1 빈 깊이를 넣고, 그동안 빛 블록에 그림자 칸을 넣지
+        /// 않습니다. 아틀라스를 다시 만들면(크기) 새 텍스처로 다시 부릅니다. 핸들을 쥡니다.
+        void setShadowAtlas(const Texture* depth);
+        const Texture& getShadowAtlas() const noexcept { return shadowAtlas; }
 
         /// 볼 씬을 뒤에 더합니다(쌓기 순서). 씬을 이 보기의 선행(키 = 씬 번호)에 겁니다. nullptr·이미 있음은 알린 뒤 false.
         bool addScene(Scene3DBase* scene);
@@ -746,8 +813,10 @@ namespace yr {
         /// 없습니다. 노드보다 먼저 돌아야 할 다른 선행보다 작은 키를 고르면 됩니다.
         /// nullptr 노드·이미 있음·노드에 다른 기록 콜백이 있음(count > 0)·빈 종류·겹친 종류·count > SCENE_PASS_MAX 는 알린 뒤 false(아무것도 안 바꿈).
         /// record 는 패스 노드를 패스 핸들로 찾고, 못 찾으면 첫 화면 노드의 종류들을, 그것도 없으면 디버그에서 알린 뒤 그리지 않습니다.
-        bool addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count);
-        bool addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count);
+        /// setRecorder 가 false 면 기록 콜백은 건드리지 않고(다른 콜백이 있어도 됨) 종류만 준비합니다. 그 콜백이 이 보기의 record 를
+        /// 부릅니다(ShadowAtlas).
+        bool addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder = true);
+        bool addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder = true);
         /// addTarget 이 한 것을 모두 풉니다: 기록 콜백이 이 보기면 비우고, 그 키 자리에 아직 이 보기가 있으면 비웁니다(노드가 이미
         /// 소멸했으면 목록에서만 뺌). 없으면 알린 뒤 아무것도 하지 않습니다.
         void removeTarget(GfxGraph* node);
@@ -849,6 +918,12 @@ namespace yr {
         float orthoHeight = 1.0f;
         float exposure = 1.0f;
         uint32_t capacity = 0;
+        cmat4 projectionMatrix;              // matrixMode 일 때(STANDARD)
+        Texture shadowAtlas;                 // setShadowAtlas(빈 핸들이면 emptyAtlas)
+        RenderPass emptyAtlasPass;           // 1×1 깊이(sampledAfter, 돌지 않음 — 처음부터 셰이더 읽기 상태, 내용은 읽지 않음)
+        Sampler shadowSampler;               // 비교(GTE)·선형·가장자리
+        const detail::GfxObject* setAtlas = nullptr;   // 지금 세트 1 에 든 아틀라스(바뀌면 세트를 다시 만듦)
+        bool matrixMode = false;
         bool perspectiveMode = true;
         bool enabled = true;
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
@@ -1103,6 +1178,51 @@ namespace yr {
     private:
         /// 씬 갱신.
         void execute() override;
+    };
+
+    /// 그림자 아틀라스의 기록 콜백(머리말 "그림자"). 깊이 아틀라스 패스 노드 하나에 보기 여럿을 칸마다(setViewport) 그립니다.
+    /// 실행 그래프 노드이고(ExecGraph 를 비공개로 이음) 노드의 key 자리 선행이 되어, 어느 쪽이 먼저 소멸해도 됩니다(ToneMapper 와 같은 꼴).
+    /// 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
+    class ShadowAtlas final : ExecGraph, public PassRecorder {
+    public:
+        ShadowAtlas() = default;
+        /// 노드의 기록 콜백이 이것이면 비우고, 살아 있는 보기의 노드 등록을 풉니다(그래프 연결은 ExecGraph 가 끊음).
+        ~ShadowAtlas() override;
+        ShadowAtlas(const ShadowAtlas&) = delete;
+        ShadowAtlas& operator=(const ShadowAtlas&) = delete;
+
+        /// 아틀라스 패스 노드. 노드의 기록 콜백을 이것으로 하고 key 자리 선행에 이것을 겁니다. passes[0..count) 는 보기들이 그 노드에
+        /// 그릴 종류(예: LitPipeline::shadow(), 복사함). 있던 타깃은 먼저 풉니다(등록한 보기는 빠짐). nullptr·노드에 다른 기록 콜백이
+        /// 있음·count 0 이거나 SCENE_PASS_MAX 초과·빈 종류는 알린 뒤 false(아무것도 안 바꿈).
+        bool setTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count);
+        /// setTarget 이 한 것과 등록한 보기를 모두 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐).
+        void clearTarget();
+
+        /// 보기를 칸(픽셀 x, y, 너비, 높이 — 패스의 논리 좌표, 0 행이 위)에 더합니다. 보기를 노드의 key 자리 선행으로 겁니다
+        /// (view->addTarget(node, key, 종류, setRecorder = false)). 타깃이 없음·nullptr·이미 있음·크기 ≤ 0·유한하지 않음·addTarget 실패는
+        /// 알린 뒤 false. 칸끼리 겹치는지는 보지 않습니다. 보기의 투영은 칸 비율로 윗단이 줍니다(setProjectionMatrix).
+        bool addView(View3D* view, int key, float x, float y, float width, float height);
+        /// 보기를 뺍니다(view->removeTarget). 없으면 알린 뒤 아무것도 하지 않습니다.
+        void removeView(View3D* view);
+        uint32_t viewCount() const noexcept { return static_cast<uint32_t>(entries.size()); }
+
+        /// 공급. 노드가 부릅니다. 살아 있는 보기마다 setViewport 뒤 그 보기의 record.
+        void record(RenderPass& pass) override;
+
+    private:
+        struct Entry {
+            View3D* view;
+            int key;
+            float x, y, width, height;
+        };
+        /// 먼저 소멸한 보기(노드의 key 자리에 더는 없음)를 목록에서 뺍니다.
+        void execute() override;
+
+        std::vector<Entry> entries;
+        ScenePass passes[SCENE_PASS_MAX];
+        uint32_t passCount = 0;
+        PassGraph* node = nullptr;
+        int key = 0;
     };
 
     /// 2D 보기. View3D 와 같고 투영·컬링·정렬 기준값만 2D 입니다(위 "2D"). 복사·이동하지 않습니다. tick 스레드 전용.

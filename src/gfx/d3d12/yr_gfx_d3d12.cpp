@@ -30,6 +30,7 @@
 #include "yr_gfx_d3d12.h"   // 저수준 접근(GfxLowLevel)
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <climits>
 #include <cstdint>
@@ -2471,6 +2472,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(!std::isfinite(ds.depthBiasConstant) || !std::isfinite(ds.depthBiasSlope) || !std::isfinite(ds.depthBiasClamp)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
         // 점 그리기는 준고급(GfxFeature::POINT_LIST)이고 아직 어느 백엔드에도 없습니다(gl_PointSize 요구 — yr_gfx_resource.h).
         if(o.topology == Topology::POINT_LIST) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::POINT_LIST);
@@ -2566,6 +2571,9 @@ namespace yr {
         pd.RasterizerState.CullMode = CULL_MODES[static_cast<size_t>(o.cullMode)];
         pd.RasterizerState.FrontCounterClockwise = o.frontFace == FrontFace::COUNTER_CLOCKWISE ? TRUE : FALSE;
         pd.RasterizerState.DepthClipEnable = TRUE;
+        pd.RasterizerState.DepthBias = static_cast<INT>(std::lround(ds.depthBiasConstant));
+        pd.RasterizerState.SlopeScaledDepthBias = ds.depthBiasSlope;
+        pd.RasterizerState.DepthBiasClamp = ds.depthBiasClamp;
         // 깊이 타깃이 없는 배치에서는 깊이·스텐실 시험을 끈 채 넣습니다(DSV 포맷이 없는데 켜 두면 디버그 레이어가 알림).
         if(depthFormat != DXGI_FORMAT_UNKNOWN) {
             D3D12_DEPTH_STENCIL_DESC& dd = pd.DepthStencilState;
