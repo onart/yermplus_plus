@@ -1027,7 +1027,8 @@ namespace yr {
 
     bool View3D::setLightClustersEnabled(bool on) {
         if (on && !Graphics::supports(GfxFeature::STORAGE_BUFFER)) {
-            YR_DEBUG_ALERT("View3D::setLightClustersEnabled: 저장 버퍼가 없는 백엔드(또는 디바이스 전)");
+            // 기능 확인용 호출도 정상이라 멈추지 않고 남기기만 합니다(있을 수 없는 상태가 아님).
+            LOGWITH("View3D::setLightClustersEnabled: 저장 버퍼가 없는 백엔드(또는 디바이스 전) — 켜지 않음");
             return false;
         }
         lightClustersEnabled = on;

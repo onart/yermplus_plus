@@ -984,7 +984,7 @@ namespace yr {
         bool setOcclusionMinSize(float ratio);
         float getOcclusionMinSize() const noexcept { return occlusionMinSize; }
         /// 빛 클러스터(머리말 "forward+"). 다음 보기 갱신부터. 기본 끔. 켜기는 저장 버퍼가 없는 백엔드(Graphics::supports(STORAGE_BUFFER)
-        /// 가 거짓, 디바이스를 만들기 전 포함)에서 알린 뒤 false(꺼진 그대로). 끄기는 늘 true.
+        /// 가 거짓, 디바이스를 만들기 전 포함)에서 로그 한 줄을 남기고 false(꺼진 그대로, Debug 에서도 멈추지 않음). 끄기는 늘 true.
         bool setLightClustersEnabled(bool on);
         bool areLightClustersEnabled() const noexcept { return lightClustersEnabled; }
         /// 클러스터 격자: 타일 한 변 픽셀(패스 논리 크기 기준, ≥ 1), 깊이 조각 수(≥ 1), 조각 분포 0 < near < far(유한). 잘못되면 알린 뒤
