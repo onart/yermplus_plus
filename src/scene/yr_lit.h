@@ -5,6 +5,10 @@
 // 따르고 세트 0 은 쓰지 않습니다. 사용자 정의 패스와 같은 길(ScenePass·Material)을 탑니다. 셰이딩은 src/shaders/scene/lit_lighting.glsl 머리.
 //
 //   빛      셰이더가 세트 1 칸의 빛 블록(View3D 가 (보기, 씬)마다 고른 빛, yr_scene.h 머리 "빛")을 모두 돕니다. 환경광은 씬의 반구 두 색.
+//   forward+ 저장 버퍼가 있는 백엔드(Graphics::supports(STORAGE_BUFFER))면 LitPipeline 이 forward+ 판 셰이더(lit_cluster.*,
+//           YR_LIGHT_CLUSTERS)도 만들고, LitMaterial 이 불투명·반투명 종류에 클러스터 변형(Material::setLightClusterShaders)으로 넣습니다.
+//           빛 클러스터를 켠 보기(View3D::setLightClustersEnabled)에서는 블록의 방향광 뒤 픽셀의 클러스터 목록을 돌고, 끈 보기·
+//           저장 버퍼 없는 백엔드는 위 블록 경로 그대로입니다. 깊이 선행·그림자 종류는 변형이 없습니다(조각 셰이더 없음, 세트 1 보통 판).
 //   출력    LitPipeline 을 만들 때 고릅니다(LitOutput, 윗단이 구성을 고름).
 //             HDR         선형 HDR 을 그대로 냅니다. RGBA16_FLOAT 오프스크린에 그리고 ToneMapper 로 화면에 옮기는 기본 구성입니다.
 //                         부동소수 타깃은 GLES·WebGL 에서 확장에 달려 Graphics::supportsFormat(RGBA16_FLOAT, COLOR_TARGET) 로 묻습니다.
@@ -121,6 +125,9 @@ namespace yr {
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         ShaderModule srgbFragmentShader;    // TONEMAPPED 의 sRGB 타깃용(HDR 이면 빔)
+        ShaderModule clusterVertexShader;   // forward+ 판(머리말 "forward+", 저장 버퍼가 없으면 빔)
+        ShaderModule clusterFragmentShader;
+        ShaderModule clusterSrgbFragmentShader;
         Texture white;
         Texture flatNormal;
         Sampler sampler;
@@ -138,8 +145,13 @@ namespace yr {
         /// 바꾸고 값·텍스처는 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
         /// fragment 는 빌트인 대신 쓸 조각 셰이더(머리말 "바꾸기", 세트 2 는 lit_material.glsl 꼴이어야 함)이고 nullptr 이면 빌트인입니다.
         /// srgbFragment 는 *_SRGB 타깃용(Material::setSrgbFragmentShader)이고 fragment 를 줄 때만 줍니다(TONEMAPPED 이면 줌, 없으면
-        /// sRGB 타깃에도 fragment). fragment 없이 srgbFragment 만 주거나 빈 모듈이면 알린 뒤 false.
-        bool create(const LitPipeline& pipeline, LitMode mode, const ShaderModule* fragment = nullptr, const ShaderModule* srgbFragment = nullptr);
+        /// sRGB 타깃에도 fragment). clusterFragment·clusterSrgbFragment 는 그 forward+ 판(머리말 "forward+", YR_LIGHT_CLUSTERS 로 구운 짝,
+        /// 정점은 LitPipeline 의 forward+ 판)입니다. fragment 가 nullptr 이면 빌트인 forward+ 판을 쓰고, fragment 를 주고 clusterFragment 를
+        /// 주지 않으면 변형이 없습니다(켜진 보기에서도 블록 경로). 저장 버퍼가 없는 백엔드(LitPipeline 이 forward+ 판을 만들지 않음)에서는
+        /// clusterFragment 를 보지 않습니다. fragment 없이 srgbFragment 만, clusterFragment 없이 clusterSrgbFragment 만 주거나 빈 모듈이면
+        /// 알린 뒤 false.
+        bool create(const LitPipeline& pipeline, LitMode mode, const ShaderModule* fragment = nullptr, const ShaderModule* srgbFragment = nullptr,
+                    const ShaderModule* clusterFragment = nullptr, const ShaderModule* clusterSrgbFragment = nullptr);
         bool isCreated() const noexcept { return static_cast<bool>(valueBuffer); }
         LitMode getMode() const noexcept { return mode; }
 

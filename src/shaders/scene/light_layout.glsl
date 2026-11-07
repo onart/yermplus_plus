@@ -2,6 +2,10 @@
 // 그림자 아틀라스(깊이 텍스처 1 + 비교 샘플러 2), 세트 3 은 SceneInstanceData 와 같은 꼴입니다(std140). 세트 0 은 쓰지 않고, 세트 2(머티리얼)는
 // 셰이더마다 다릅니다(빌트인은 lit_material.glsl). 빛 하나가 표면 점에 주는 값은 yrLightIncoming, 그림자는 yrShadow 로 읽습니다.
 // 아틀라스는 samplerShadow 로 선언하므로 쓰지 않는 단계에서도 WebGPU 종류가 깊이·비교로 맞습니다(셰이더 도구).
+// forward+: 넣기 전에 YR_LIGHT_CLUSTERS 를 정하면 세트 1 이 클러스터 판입니다(yr_scene.h 머리말 "forward+": 동적 UBO 0 + 클러스터 칸
+// 동적 저장 버퍼 1 + 아틀라스 2 + 비교 샘플러 3, 칸 꼴은 yr_cluster.h). 그 판은 저장 버퍼가 있는 백엔드에만 굽습니다(#pragma yr_backends).
+// 같은 세트를 쓰는 단계는 모두 같은 판이어야 합니다(정점 셰이더 포함). 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
+// 픽셀의 클러스터(yrClusterIndex) 목록(yrClusterLightCount·yrClusterLight)을 돕니다(lit_main.glsl).
 #ifndef YR_LIGHT_LAYOUT_GLSL_
 #define YR_LIGHT_LAYOUT_GLSL_
 #include "yr_shader.glsl"
@@ -34,12 +38,27 @@ YR_DYNAMIC_UBO(1, 0, View) {
     vec4 toneMap;           // 노출, 곡선, 0, 0
     vec4 ambientSky;
     vec4 ambientGround;
-    uvec4 counts;           // 빛 수, 그림자 칸 수, 0, 0
+    uvec4 counts;           // 빛 수, 그림자 칸 수, 앞의 방향광 수, 0
     YrLight lights[YR_LIGHT_MAX];
     YrShadow shadows[YR_SHADOW_MAX];
 } view;
+#ifdef YR_LIGHT_CLUSTERS
+// 클러스터 칸(SceneClusterHeader + words): 빛 배열(빛마다 YrLight 16 단어)·클러스터 표((목록 안 시작, 개수))·번호 목록.
+readonly YR_DYNAMIC_SSBO(1, 1, Clusters) {
+    uvec4 grid;             // 열·행·조각 수, 빛 수
+    vec4 scale;             // 타일 배율 x·y, 조각 식 기울기·치우침
+    vec4 rowX;              // 뷰 → 클립(STANDARD, 회전 전)의 x·y·w 행
+    vec4 rowY;
+    vec4 rowW;
+    uvec4 offsets;          // words 안 시작: 빛 배열, 클러스터 표, 번호 목록, 단어 수
+    uint words[];
+} clusters;
+layout(set = 1, binding = 2) uniform texture2D shadowAtlas;
+layout(set = 1, binding = 3) uniform samplerShadow shadowSampler;
+#else
 layout(set = 1, binding = 1) uniform texture2D shadowAtlas;
 layout(set = 1, binding = 2) uniform samplerShadow shadowSampler;
+#endif
 
 YR_DYNAMIC_UBO(3, 0, Instance) {
     mat4 model;
@@ -51,6 +70,40 @@ YR_DYNAMIC_UBO(3, 0, Instance) {
 uint yrLightCount() {
     return min(view.counts.x, uint(YR_LIGHT_MAX));
 }
+
+// 블록 앞의 방향광 수(view.lights[0 .. 이것)). forward+ 판은 블록에서 이것만 돕니다.
+uint yrDirectionalLightCount() {
+    return min(view.counts.z, yrLightCount());
+}
+
+#ifdef YR_LIGHT_CLUSTERS
+// 월드 점의 클러스터 번호(LightClusterBuilder::clusterIndex 와 같은 식, yr_cluster.h 머리말 "좌표").
+uint yrClusterIndex(vec3 world) {
+    vec4 v = view.view * vec4(world, 1.0);
+    float w = dot(clusters.rowW, v);
+    vec2 ndc = vec2(dot(clusters.rowX, v), dot(clusters.rowY, v)) / w;
+    vec3 f = floor(vec3((ndc * 0.5 + 0.5) * clusters.scale.xy, log(max(v.z, 1.175494e-38)) * clusters.scale.z + clusters.scale.w));
+    uvec3 c = uvec3(min(max(f, vec3(0.0)), vec3(clusters.grid.xyz - uvec3(1u))));
+    return (c.z * clusters.grid.y + c.y) * clusters.grid.x + c.x;
+}
+
+// 클러스터의 빛 수.
+uint yrClusterLightCount(uint cluster) {
+    return clusters.words[clusters.offsets.y + cluster * 2u + 1u];
+}
+
+// 클러스터 목록의 j 번째 빛(빛 배열 순서 = 보기의 빛 고르기 점수 순서). 그림자 칸 번호는 블록의 것(yrShadow 로 그대로 읽음).
+YrLight yrClusterLight(uint cluster, uint j) {
+    uint i = clusters.words[clusters.offsets.z + clusters.words[clusters.offsets.y + cluster * 2u] + j];
+    uint o = clusters.offsets.x + i * 16u;
+    YrLight l;
+    l.positionRange = uintBitsToFloat(uvec4(clusters.words[o], clusters.words[o + 1u], clusters.words[o + 2u], clusters.words[o + 3u]));
+    l.directionType = uintBitsToFloat(uvec4(clusters.words[o + 4u], clusters.words[o + 5u], clusters.words[o + 6u], clusters.words[o + 7u]));
+    l.colorIntensity = uintBitsToFloat(uvec4(clusters.words[o + 8u], clusters.words[o + 9u], clusters.words[o + 10u], clusters.words[o + 11u]));
+    l.spot = uintBitsToFloat(uvec4(clusters.words[o + 12u], clusters.words[o + 13u], clusters.words[o + 14u], clusters.words[o + 15u]));
+    return l;
+}
+#endif
 
 // 빛 하나가 월드 점 world 에 주는 들어오는 값(선형 RGB)과 점에서 빛 쪽 방향 l(정규화).
 // 방향광 = 색 × 세기, 점광 = 색 × 세기 × 창(1 − (d / 범위)⁴)² / max(d², 0.0001),

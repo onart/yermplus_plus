@@ -9,6 +9,10 @@
 #include "scene/lit_frag_yrsh.h"
 #include "scene/lit_tonemap_frag_yrsh.h"
 #include "scene/lit_tonemap_srgb_frag_yrsh.h"
+#include "scene/lit_cluster_vert_yrsh.h"
+#include "scene/lit_cluster_frag_yrsh.h"
+#include "scene/lit_cluster_tonemap_frag_yrsh.h"
+#include "scene/lit_cluster_tonemap_srgb_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
 #include "scene/tonemap_frag_yrsh.h"
 #include "scene/tonemap_srgb_frag_yrsh.h"
@@ -56,7 +60,23 @@ namespace yr {
             so.size = lit_tonemap_srgb_frag_yrsh_size;
             fsSrgb = Graphics::createShaderModule(so);
         }
-        const bool shadersOk = fs && (output_ == LitOutput::HDR || fsSrgb);
+        // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다.
+        ShaderModule cvs, cfs, cfsSrgb;
+        const bool clusters = Graphics::supports(GfxFeature::STORAGE_BUFFER);
+        if (clusters && fs && (output_ == LitOutput::HDR || fsSrgb)) {
+            so.data = lit_cluster_vert_yrsh;
+            so.size = lit_cluster_vert_yrsh_size;
+            cvs = Graphics::createShaderModule(so);
+            if (output_ == LitOutput::HDR) { so.data = lit_cluster_frag_yrsh; so.size = lit_cluster_frag_yrsh_size; }
+            else { so.data = lit_cluster_tonemap_frag_yrsh; so.size = lit_cluster_tonemap_frag_yrsh_size; }
+            cfs = cvs ? Graphics::createShaderModule(so) : ShaderModule();
+            if (output_ == LitOutput::TONEMAPPED && cfs) {
+                so.data = lit_cluster_tonemap_srgb_frag_yrsh;
+                so.size = lit_cluster_tonemap_srgb_frag_yrsh_size;
+                cfsSrgb = Graphics::createShaderModule(so);
+            }
+        }
+        const bool shadersOk = fs && (output_ == LitOutput::HDR || fsSrgb) && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
         static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
         static const uint8_t FLAT[4] = { 128, 128, 255, 255 };   // 접선 공간 (0, 0, 1)(glTF 관례, 8비트라 xy 는 0.004)
         TextureCreationOptions to;
@@ -79,6 +99,9 @@ namespace yr {
         vertexShader = vs;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
+        clusterVertexShader = cvs;
+        clusterFragmentShader = cfs;
+        clusterSrgbFragmentShader = cfsSrgb;
         flatNormal = n;
         sampler = smp;
         output = output_;
@@ -111,16 +134,26 @@ namespace yr {
         return true;
     }
 
-    bool LitMaterial::create(const LitPipeline& pipeline, LitMode mode_, const ShaderModule* fragment, const ShaderModule* srgbFragment) {
+    bool LitMaterial::create(const LitPipeline& pipeline, LitMode mode_, const ShaderModule* fragment, const ShaderModule* srgbFragment,
+                             const ShaderModule* clusterFragment, const ShaderModule* clusterSrgbFragment) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("LitMaterial::create: 만들지 않은 LitPipeline"); return false; }
         if (mode_ != LitMode::SOLID && mode_ != LitMode::BLENDED) {
             YR_DEBUG_ALERT("LitMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
             return false;
         }
         if (srgbFragment && !fragment) { YR_DEBUG_ALERT("LitMaterial::create: fragment 없이 srgbFragment 만 줌"); return false; }
-        if ((fragment && !*fragment) || (srgbFragment && !*srgbFragment)) { YR_DEBUG_ALERT("LitMaterial::create: 빈 셰이더 모듈"); return false; }
+        if (clusterSrgbFragment && !clusterFragment) { YR_DEBUG_ALERT("LitMaterial::create: clusterFragment 없이 clusterSrgbFragment 만 줌"); return false; }
+        if ((fragment && !*fragment) || (srgbFragment && !*srgbFragment) || (clusterFragment && !*clusterFragment) || (clusterSrgbFragment && !*clusterSrgbFragment)) {
+            YR_DEBUG_ALERT("LitMaterial::create: 빈 셰이더 모듈");
+            return false;
+        }
         const ShaderModule& fs = fragment ? *fragment : pipeline.fragmentShader;
         const ShaderModule* srgb = fragment ? srgbFragment : (pipeline.srgbFragmentShader ? &pipeline.srgbFragmentShader : nullptr);
+        // forward+ 변형: 파이프라인에 forward+ 판이 있을 때만. 사용자 조각을 주면 그 짝(없으면 변형 없음), 아니면 빌트인 짝.
+        const bool clusters = static_cast<bool>(pipeline.clusterVertexShader);
+        const ShaderModule* cfs = !clusters ? nullptr : clusterFragment ? clusterFragment : fragment ? nullptr : &pipeline.clusterFragmentShader;
+        const ShaderModule* cfsSrgb = !cfs ? nullptr : clusterFragment ? clusterSrgbFragment
+                                    : (pipeline.clusterSrgbFragmentShader ? &pipeline.clusterSrgbFragmentShader : nullptr);
         UniformBuffer ub = valueBuffer;
         if (!ub) {
             UniformBufferCreationOptions uo;
@@ -163,6 +196,7 @@ namespace yr {
             po.depthStencil.depthWrite = false;
             setPass(pipeline.opaque(), po);
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
+            if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
             clearPass(pipeline.transparent());
             PipelineCreationOptions so;
             pipeline.shadowOptions(&so);
@@ -187,6 +221,7 @@ namespace yr {
             clearPass(pipeline.shadow());   // 반투명은 그림자를 드리우지 않음
             setPass(pipeline.transparent(), po);
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
+            if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
         }
         valueBuffer = ub;
         defaults[0] = pipeline.white;
