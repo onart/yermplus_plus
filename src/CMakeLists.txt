@@ -132,3 +132,35 @@ foreach(b ${YR_BACKENDS})
     yr_target_shaders(yerm_${b} yr_test_shaders)
     yr_target_shaders(yerm_${b} yr_scene_shaders)
 endforeach()
+
+# ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c)
+# 백엔드마다 시험 앱 yerm_gputest_<b>: 엔진 소스 + tests/gpu(틀·블록). YR_GPU_TEST 는 yr_app.cpp 의 진입 걸이만 켭니다.
+# 엔진 소스를 다시 컴파일하므로(yr_app.cpp 하나가 다름) scripts/build.bat 의 yerm_<b> 빌드에는 들어가지 않습니다.
+# 지금은 PC 만입니다(android·웹 배관은 G8d).
+if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
+    yr_read_sources(_gputest_sources ../tests/gpu)
+    yr_glob_headers(_gputest_headers ../tests/gpu)
+    get_filename_component(_gputest_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)
+    source_group(TREE ${_gputest_dir} PREFIX gputest FILES ${_gputest_sources} ${_gputest_headers})
+    if(MSVC)
+        set_property(SOURCE ${_gputest_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+    endif()
+    yr_add_shaders(yr_gputest_shaders
+        ROOT    ${_gputest_dir}/shaders
+        SOURCES pattern.vert pattern.frag
+    )
+    foreach(b ${YR_BACKENDS})
+        set(app yerm_gputest_${b})
+        add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers})
+        target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK})
+        target_compile_definitions(${app} PRIVATE YR_GPU_TEST)
+        target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
+        set_target_properties(${app} PROPERTIES FOLDER "test")
+        yr_target_shaders(${app} yr_test_shaders)
+        yr_target_shaders(${app} yr_scene_shaders)
+        yr_target_shaders(${app} yr_gputest_shaders)
+        add_custom_command(TARGET ${app} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
+            VERBATIM)
+    endforeach()
+endif()

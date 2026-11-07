@@ -215,6 +215,8 @@ src/gfx/        백엔드 구현. 한 디렉터리가 정적 라이브러리 하
 src/platform/   진입점. desktop / web / android.
 src/shaders/    셰이더 원본(Vulkan GLSL), 공용 include, 구운 컨테이너 형식(yr_shader_format.h)과 읽기(yr_shader_blob).
 tools/yr_shaderc/  셰이더 굽는 호스트 도구. 엔진과 따로 구성합니다.
+tools/yr_imgcmp/   GPU 시험 이미지(.yrimg) 비교 호스트 도구.
+tests/gpu/      GPU 시험 틀과 장면 블록(시험 앱 yerm_gputest_<백엔드>).
 externals/      벤더링된 의존성.
 android/        gradle 프로젝트.
 ```
@@ -239,6 +241,23 @@ build/tools/yr_shaderc/bin/yr_shaderc --info build/windows-debug/yr_test_shaders
 
 원본 작성 규칙(바인딩 번호, 동적 UBO 매크로, `#pragma yr_backends`)은
 [src/shaders/include/yr_shader.glsl](src/shaders/include/yr_shader.glsl) 머리 주석에 있습니다.
+
+## GPU 시험
+
+`tests/gpu/` 의 장면 블록을 오프스크린 패스에 그리고, 정한 프레임을 읽기(`Graphics::readback`)로 받아
+원시 이미지(`.yrimg`)와 PNG 로 씁니다. 창은 열지만 화면 노드는 돌리지 않습니다. 시험 앱은 백엔드마다
+`yerm_gputest_<백엔드>`(지금은 PC 만)이고 `scripts/build.bat` 의 빌드에는 들어가지 않습니다.
+
+```
+cmake --build build/windows-debug --target yerm_gputest_vulkan yerm_gputest_d3d11 yerm_gputest_d3d12 yerm_gputest_gl3
+build\windows-debug\bin\Debug\yerm_gputest_vulkan.exe --list
+build\windows-debug\bin\Debug\yerm_gputest_vulkan.exe --block shadow --size 640x360 --frames 6 --out .
+scripts\gputest.bat shadow 640x360 6     # 백엔드마다 두 번 → 결정성 + Vulkan 대비 비교(build/gputest/)
+```
+
+종료 코드는 0 성공, 1 틀 실패(인자·생성·읽기), 2 블록 자기 검사 실패입니다. 블록 등록·명령줄 규칙은
+[tests/gpu/yr_gputest.h](tests/gpu/yr_gputest.h) 머리 주석, 비교 도구 `tools/yr_imgcmp` 의 옵션(`--tol`·`--allow`·`--diff`)은
+그 소스 머리 주석에 있습니다. 기준 이미지는 저장소에 두지 않고 같은 실행의 Vulkan 결과와 비교합니다.
 
 ## externals
 

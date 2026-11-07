@@ -6,6 +6,9 @@
 #include "../audio/yr_audio.h"
 #include "yr_update.h"
 #include "yr_generic_update.h"
+#ifdef YR_GPU_TEST
+#include "../../tests/gpu/yr_gputest.h"   // 시험 앱 타깃 yerm_gputest_<b> 만(src/CMakeLists.txt)
+#endif
 
 #include <map>
 #include <memory>
@@ -33,7 +36,8 @@ namespace yr {
         return std::chrono::steady_clock::now() - startTime;
     }
 
-    int Context::appMain(int, char**) {
+    int Context::appMain(int argc, char** argv) {
+        (void)argc; (void)argv;
         GUIConfig cfg{};
         Window::configure(cfg);
 
@@ -58,9 +62,16 @@ namespace yr {
 
         // init codes
         _frameStartTime = std::chrono::steady_clock::now();
+#ifdef YR_GPU_TEST
+        GpuTest::start(argc, argv);   // 시험 틀: 블록을 돌리고 끝나면 창을 닫음
+#endif
         boot();
 
+#ifdef YR_GPU_TEST
+        return GpuTest::exitCode();   // 웹은 boot() 가 바로 돌아오므로 뜻이 없음(G8d)
+#else
         return 0;
+#endif
     }
 
     bool Context::tick(){

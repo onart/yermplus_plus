@@ -1,0 +1,64 @@
+#ifndef YR_GPUTEST_H_
+#define YR_GPUTEST_H_
+
+// GPU 시험 틀(spec-04n G8c). 시험 앱 타깃 yerm_gputest_<backend> 에만 들어갑니다(src/CMakeLists.txt).
+//
+// 흐름: yr_app.cpp 가 YR_GPU_TEST 일 때 boot() 앞에서 GpuTest::start(argc, argv) 를 부르고, 끝나면 GpuTest::exitCode() 를 돌려줍니다.
+//   틀은 블록 하나를 만들고, 블록이 고른 구성(passOptions)에 명령줄 크기를 넣어 오프스크린 패스 노드를 만들어 setup 에 줍니다.
+//   그 노드가 싱크이고 틀이 매 프레임 run(Context::frameSN) 합니다. 화면 노드(PresentGraph)는 만들지 않습니다(창은 열되 찍지 않음).
+//   찍을 프레임(--frames)이면 run 전에 copyColorAfter(·copyDepthAfter) 를 걸고, run 뒤 같은 tick 에 readback 을 요청합니다.
+//   결과는 <out>/<block>_<backend>_f<frame>.yrimg·.png(깊이는 _depth 를 붙임)로 쓰고 블록의 check 에 넘깁니다.
+//   찍을 프레임이 다 지나고 읽기가 다 오고 블록이 busy 가 아니면 창을 닫습니다.
+//
+// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] | --list
+//   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
+// 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).
+//
+// 블록 등록: yr_gputest_blocks.cpp 의 표(GpuTest::blocks)에 손으로 적습니다. 자기 등록은 없습니다.
+
+#include "../../src/core/yr_gfx_pass.h"
+
+#include <cstdint>
+
+namespace yr {
+
+    /// 장면 블록 하나. 틀이 만들고(표의 생성 함수) 끝에 지웁니다(창을 닫기 전, Graphics::free 전).
+    class GpuTestBlock {
+    public:
+        virtual ~GpuTestBlock() = default;
+        /// 찍을 패스의 구성. 틀이 width·height(명령줄)와 color[0].copySource 를 덮어씁니다.
+        /// depth.format 이 있고 depth.copySource 이면 깊이도 찍습니다. 기본은 RGBA8_UNORM 색 하나(검정 지움).
+        virtual RenderPassCreationOptions passOptions() const;
+        /// 틀이 만든 노드에 장면을 붙입니다(기록 콜백·선행). false 면 틀 실패(종료 코드 1).
+        virtual bool setup(PassGraph& target) = 0;
+        /// 매 프레임 노드를 run 하기 전(tick). frame 은 1 부터.
+        virtual void update(uint32_t frame) { (void)frame; }
+        /// 찍은 프레임의 색 읽기 결과(콜백 안, data 는 이 안에서만 유효). false 면 블록 검사 실패(종료 코드 2). 로그는 블록이 남깁니다.
+        virtual bool check(uint32_t frame, const ReadbackResult& color) { (void)frame; (void)color; return true; }
+        /// 깊이를 찍었으면 그 결과(D32_FLOAT).
+        virtual bool checkDepth(uint32_t frame, const ReadbackResult& depth) { (void)frame; (void)depth; return true; }
+        /// 블록이 스스로 낸 일(자기 읽기 등)이 남았으면 true. 틀은 false 가 될 때까지 끝내지 않습니다(시간 넘김까지).
+        virtual bool busy() const { return false; }
+        /// 블록 자기 검사가 실패했으면 false(check 밖에서 본 것, 예: 자기 읽기). 끝날 때 한 번 묻습니다.
+        virtual bool passed() const { return true; }
+    };
+
+    class GpuTest {
+    public:
+        using Factory = GpuTestBlock* (*)();
+        struct Entry {
+            const char* name;
+            const char* description;
+            Factory create;
+        };
+        /// 등록 표(yr_gputest_blocks.cpp). 끝은 name 이 nullptr 인 칸.
+        static const Entry blocks[];
+
+        /// 명령줄을 읽고 틀의 Updatee 를 올립니다. 인자가 틀렸거나 --list 여도 Updatee 를 올리고 첫 tick 에 창을 닫습니다.
+        static void start(int argc, char** argv);
+        /// 끝난 뒤의 종료 코드.
+        static int exitCode();
+    };
+}
+
+#endif

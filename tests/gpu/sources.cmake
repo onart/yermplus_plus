@@ -1,0 +1,9 @@
+# GPU 시험 틀(spec-04n G8c). 시험 앱 타깃 yerm_gputest_<backend> 에만 들어갑니다(src/CMakeLists.txt). 손으로 적습니다.
+# 블록을 더하면 파일을 여기에, 이름을 yr_gputest_blocks.cpp 의 표에 적습니다.
+set(YR_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gputest.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gputest_blocks.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_gputest_stb.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_pattern.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_shadow.cpp
+)
