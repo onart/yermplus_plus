@@ -90,8 +90,19 @@
 //           가리개 수 — 무거운 가리개를 고르는 것은 윗단 몫). 보수적입니다: 보이는 항목을 빼지 않고, 예산·최소 크기는 빼는 것을 줄이기만
 //           합니다. 시점은 컬링 절두체와 같은 카메라·비율의 STANDARD 투영이라 패스 규약·회전과 무관합니다. 빼는 것은 보이는 번호(visible)
 //           뿐이고 정렬·공급·prepare 는 그 결과를 씁니다.
-//   단계    보기 갱신은 (A) 보기의 값만 쓰는 단계(카메라·조합·절두체·빛 고르기·컬링·가림·정렬)와 (B) tick 전용 단계(세트 1 버퍼·세트 만들기와
-//           올리기, 머티리얼 prepare) 순서로 돕니다.
+//   forward+ 보기마다 윗단이 켭니다(setLightClustersEnabled, 기본 끔 — 끄면 위 "세트 1"·"빛" 그대로). 저장 버퍼가 없는 백엔드
+//           (GLES3·WebGL2)에서는 켜기를 거절합니다. 켜면 빛 고르기가 방향광 + 점·스폿을 씬 상한(setLightClusterLimits)까지 같은 점수 순서로
+//           고르고(빛 블록은 그 앞 SCENE_LIGHT_MAX 개 그대로, counts.z 는 그중 방향광 수), 조합마다 클러스터 격자(setLightClusterGrid:
+//           타일 픽셀 크기로 열·행 = 올림(논리 크기 / 타일), 조각 수, 분포 near·far)와 그 조합의 STANDARD·회전 전 투영으로
+//           (씬, 조합)마다 LightClusterBuilder(yr_cluster.h)가 클러스터 칸을 만듭니다(점·스폿만, 방향광은 블록에서). 클러스터 빛 배열의
+//           빛 중 블록에도 든 것은 블록과 같은 그림자 칸 번호를 듭니다. 칸은 동적 저장 버퍼 하나에 세트 1 칸과 같은 번호로 들어갑니다
+//           (칸 크기는 가장 큰 칸, 모자라면 두 배로 새로 만듦). 세트 1 은 두 벌입니다: 보통 판(viewSet)과 클러스터 판
+//           (lightClusterViewSet: 동적 UBO 0 + 동적 저장 버퍼 1 + 아틀라스 2 + 비교 샘플러 3, 동적 번호는 UBO 칸·저장 버퍼 칸 순서이고
+//           둘 다 viewSlot). record 는 항목 머티리얼의 그 종류에 클러스터 변형(Material::setLightClusterShaders)이 있으면 변형 파이프라인과
+//           클러스터 판을, 없으면 보통 파이프라인과 보통 판을 씁니다. 빛 고르기를 껐거나(setLightsEnabled), 조합의 클러스터 수가
+//           LightClusterBuilder::MAX_CLUSTERS 를 넘으면(디버그에서 한 번 알림) 그 조합은 보통 판으로 그립니다.
+//   단계    보기 갱신은 (A) 보기의 값만 쓰는 단계(카메라·조합·절두체·빛 고르기·컬링·가림·정렬·클러스터 칸 만들기)와 (B) tick 전용 단계
+//           (세트 1 버퍼·세트 만들기와 올리기, 머티리얼 prepare) 순서로 돕니다.
 //   컬링    절두체는 보기마다 하나이고 클립 규약과 무관합니다. 비율은 조합들 중 가장 넓은 것이라 모든 패스를 덮습니다.
 //           (씬, 구분)마다 보이는 번호(그 씬 bounds 의 번호, 오름차순)와 정렬 기준값을 만듭니다. 기준점은 월드 경계의 중심이고
 //           재는 방식은 ViewSortMode 입니다. 결과는 다음 보기 갱신까지 유효하고, 그 사이 씬에 해제·갱신이 있으면 무효입니다
@@ -141,6 +152,7 @@ namespace yr {
     class GfxGraph;
     class PresentGraph;
     class Material;
+    class LightClusterBuilder;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -260,7 +272,7 @@ namespace yr {
         /// 씬의 반구 환경광(Scene3DBase::setAmbient): 위(+Y)·아래 색, w = 0.
         vec4 ambientSky;
         vec4 ambientGround;
-        /// x = 빛 수(SCENE_LIGHT_MAX 이하), y = 그림자 칸 수(SCENE_SHADOW_MAX 이하), 나머지 0.
+        /// x = 빛 수(SCENE_LIGHT_MAX 이하), y = 그림자 칸 수(SCENE_SHADOW_MAX 이하), z = 앞의 방향광 수(x 이하), w = 0.
         uvec4 counts;
         /// 앞 counts.x 개만 유효합니다. 방향광이 앞에 옵니다.
         SceneLightData lights[SCENE_LIGHT_MAX];
@@ -971,6 +983,22 @@ namespace yr {
         /// 그릴 가리개의 최소 투영 크기(화면 높이 비율). 음수이거나 유한하지 않으면 알린 뒤 false(그대로 둠). 0 이면 다 그림(기본).
         bool setOcclusionMinSize(float ratio);
         float getOcclusionMinSize() const noexcept { return occlusionMinSize; }
+        /// 빛 클러스터(머리말 "forward+"). 다음 보기 갱신부터. 기본 끔. 켜기는 저장 버퍼가 없는 백엔드(Graphics::supports(STORAGE_BUFFER)
+        /// 가 거짓, 디바이스를 만들기 전 포함)에서 알린 뒤 false(꺼진 그대로). 끄기는 늘 true.
+        bool setLightClustersEnabled(bool on);
+        bool areLightClustersEnabled() const noexcept { return lightClustersEnabled; }
+        /// 클러스터 격자: 타일 한 변 픽셀(패스 논리 크기 기준, ≥ 1), 깊이 조각 수(≥ 1), 조각 분포 0 < near < far(유한). 잘못되면 알린 뒤
+        /// false(그대로 둠). 기본 64·24·0.1·1000(잠정, S6d 실측 뒤 확정).
+        bool setLightClusterGrid(uint32_t tilePixels, uint32_t slices, float depthNear, float depthFar);
+        uint32_t getLightClusterTileSize() const noexcept { return clusterTile; }
+        uint32_t getLightClusterSlices() const noexcept { return clusterSlices; }
+        float getLightClusterNear() const noexcept { return clusterNear; }
+        float getLightClusterFar() const noexcept { return clusterFar; }
+        /// 클러스터 상한: 씬마다 클러스터 빛 배열에 넣는 점·스폿 수(SCENE_LIGHT_MAX 이상 — 빛 블록의 점·스폿이 늘 들어감)와 클러스터마다
+        /// 빛 수(≥ 1). 넘치면 빛 고르기 점수 순서로 자르고 알리지 않습니다. 잘못되면 알린 뒤 false(그대로 둠). 기본 1024·64(잠정).
+        bool setLightClusterLimits(uint32_t sceneLights, uint32_t perCluster);
+        uint32_t getLightClusterSceneLimit() const noexcept { return clusterSceneLimit; }
+        uint32_t getLightClusterMax() const noexcept { return clusterMax; }
 
         /// 볼 씬을 뒤에 더합니다(쌓기 순서). 씬을 이 보기의 선행(키 = 씬 번호)에 겁니다. nullptr·이미 있음은 알린 뒤 false.
         bool addScene(Scene3DBase* scene);
@@ -1023,6 +1051,11 @@ namespace yr {
 
         /// 세트 1(동적 UBO 하나, 칸은 viewSlot). 없으면(조합 없음·디바이스 없음·생성 실패) 빈 핸들. 그릴 때마다 다시 읽습니다.
         const ShaderResourceSet& viewSet() const noexcept { return set; }
+        /// 세트 1 의 클러스터 판(머리말 "forward+", 동적 번호 둘 다 viewSlot). 빛 클러스터를 껐거나 만들지 못했으면 빈 핸들.
+        const ShaderResourceSet& lightClusterViewSet() const noexcept { return clusterSet; }
+        /// 마지막 보기 갱신 때 세트 1 칸 slot(viewSlot 번호)의 클러스터 칸(SceneClusterHeader + words, yr_cluster.h). 클러스터가 없는
+        /// 칸·범위 밖은 빈 배열. 다음 보기 갱신까지 유효합니다(올린 것의 CPU 사본).
+        const std::vector<uint32_t>& lightClusterSlot(uint32_t slot) const;
         /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
         /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
         uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
@@ -1039,6 +1072,7 @@ namespace yr {
             uint32_t count[SCENE_MOTION_COUNT];
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
             SceneLightBlock lights;                          // 이번 보기 갱신에서 고른 빛
+            std::vector<SceneLightData> clusterLights;       // forward+: 클러스터 빛 배열(점·스폿, 점수 순)
         };
         /// 세트 1 칸 하나((씬, 조합)마다).
         struct Slot {
@@ -1062,6 +1096,7 @@ namespace yr {
             PresentGraph* present;
             ScenePass passes[SCENE_PASS_MAX];
             uint32_t passCount;
+            uint32_t combo;                                  // 이번 보기 갱신의 조합 번호(없으면 UINT32_MAX)
             int key;                                         // 노드 쪽 선행 키
             const ExecGraph* graph;                          // pass 나 present(살았는지 hasSuccessor 로 봄)
         };
@@ -1091,6 +1126,23 @@ namespace yr {
         OcclusionBuffer occlusion;                            // 가림 버퍼(씬마다 지움)
         UniformBuffer buffer;
         ShaderResourceSet set;
+        // forward+(머리말 "forward+"). 빌더·격자 값은 조합과 같은 자리, 칸은 세트 1 칸과 같은 자리.
+        struct ClusterGrid {
+            uint32_t columns, rows, slices;
+            float scaleX, scaleY, depthNear, depthFar;
+            cmat4 projection;
+            bool ok;                                         // 빌더 준비됨(클러스터 수 상한 안)
+        };
+        std::vector<LightClusterBuilder> clusterBuilders;
+        std::vector<ClusterGrid> clusterGrids;
+        std::vector<std::vector<uint32_t>> clusterWords;
+        std::vector<uint32_t> clusterStaging;                // 올릴 칸(칸 크기 간격)
+        StorageBuffer clusterBuffer;
+        ShaderResourceSet clusterSet;
+        uint32_t clusterCapacity = 0, clusterStride = 0;     // 칸 수, 칸 바이트
+        const detail::GfxObject* clusterSetBuffer = nullptr; // 클러스터 판에 든 세트 1 UBO·아틀라스(바뀌면 다시 만듦)
+        const detail::GfxObject* clusterSetAtlas = nullptr;
+        bool clusterFrame = false;                           // 이번 보기 갱신이 클러스터 칸을 만들었는가
         const ShaderResourceSet* frameSet = nullptr;
         Frustum frustum;
         vec4 sortAxis{ 0, 0, 1, 0 };
@@ -1113,6 +1165,11 @@ namespace yr {
         uint32_t occlusionWidth = 320, occlusionHeight = 180;
         uint32_t occlusionBudget = 0;
         float occlusionMinSize = 0.0f;
+        bool lightClustersEnabled = false;  // setLightClustersEnabled
+        uint32_t clusterTile = 64, clusterSlices = 24;
+        float clusterNear = 0.1f, clusterFar = 1000.0f;
+        uint32_t clusterSceneLimit = 1024, clusterMax = 64;
+        bool clusterAlerted = false;        // 클러스터 수 상한·생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;

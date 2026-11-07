@@ -1,4 +1,5 @@
 #include "yr_scene.h"
+#include "yr_cluster.h"
 #include "yr_material.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
@@ -1024,6 +1025,42 @@ namespace yr {
         return true;
     }
 
+    bool View3D::setLightClustersEnabled(bool on) {
+        if (on && !Graphics::supports(GfxFeature::STORAGE_BUFFER)) {
+            YR_DEBUG_ALERT("View3D::setLightClustersEnabled: 저장 버퍼가 없는 백엔드(또는 디바이스 전)");
+            return false;
+        }
+        lightClustersEnabled = on;
+        return true;
+    }
+
+    bool View3D::setLightClusterGrid(uint32_t tilePixels, uint32_t slices, float depthNear, float depthFar) {
+        if (tilePixels == 0 || slices == 0 || !(depthNear > 0.0f) || !(depthFar > depthNear) || !std::isfinite(depthFar)) {
+            YR_DEBUG_ALERT("View3D::setLightClusterGrid: 잘못된 격자", tilePixels, slices, depthNear, depthFar);
+            return false;
+        }
+        clusterTile = tilePixels;
+        clusterSlices = slices;
+        clusterNear = depthNear;
+        clusterFar = depthFar;
+        return true;
+    }
+
+    bool View3D::setLightClusterLimits(uint32_t sceneLights, uint32_t perCluster) {
+        if (sceneLights < SCENE_LIGHT_MAX || perCluster == 0) {
+            YR_DEBUG_ALERT("View3D::setLightClusterLimits: 씬 상한 < SCENE_LIGHT_MAX 이거나 클러스터 상한 0", sceneLights, perCluster);
+            return false;
+        }
+        clusterSceneLimit = sceneLights;
+        clusterMax = perCluster;
+        return true;
+    }
+
+    const std::vector<uint32_t>& View3D::lightClusterSlot(uint32_t slot) const {
+        static const std::vector<uint32_t> empty;
+        return slot < clusterWords.size() ? clusterWords[slot] : empty;
+    }
+
     void View3D::setSortMode(ViewSortMode mode, const vec3& axis) {
         if (mode == ViewSortMode::AXIS) {
             const float len = axis.length();
@@ -1090,7 +1127,7 @@ namespace yr {
             if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
         if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
-        Target added{ node, nullptr, {}, count, key, node };
+        Target added{ node, nullptr, {}, count, UINT32_MAX, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -1111,7 +1148,7 @@ namespace yr {
             if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
         if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
-        Target added{ nullptr, node, {}, count, key, node };
+        Target added{ nullptr, node, {}, count, UINT32_MAX, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
             for (uint32_t j = 0; j < i; ++j) {
@@ -1220,6 +1257,8 @@ namespace yr {
         if (!target) { YR_DEBUG_ALERT("View3D::record: 등록하지 않은 노드의 패스(그리지 않음)"); return; }
         const uint32_t combo = comboSlot(pass), comboCount = static_cast<uint32_t>(combos.size());
         const TargetLayout layout = pass.targetLayout();
+        // forward+: 이 조합에 클러스터 칸이 있으면 변형이 있는 머티리얼은 클러스터 판으로(머리말 "forward+").
+        const bool clusteredPass = clusterSet && combo < clusterGrids.size() && clusterGrids[combo].ok;
         const ShaderResourceSet* frame = frameSet && *frameSet ? frameSet : nullptr;
 
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
@@ -1255,18 +1294,20 @@ namespace yr {
                     if (!instanceSet) { continue; }
                     const auto& item = *sc.blocks[e.motion].items[e.index];
                     const Material* m = item.passMaterial(kind);
-                    const Pipeline* pipeline = m ? m->pipeline(kind, layout) : nullptr;
+                    const bool variant = clusteredPass && m && m->hasLightClusterShaders(kind);
+                    const Pipeline* pipeline = m ? m->pipeline(kind, layout, variant) : nullptr;
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
-                    const uint32_t dynamicIndices[2] = { viewIndex, e.index };
+                    // 동적 번호는 세트 순서, 세트 안에서는 UBO·저장 버퍼 순서: (세트 1 UBO 칸[, 저장 버퍼 칸], 세트 3 칸).
+                    const uint32_t dynamicIndices[3] = { viewIndex, variant ? viewIndex : e.index, e.index };
                     DrawItem di;
                     di.pipeline = pipeline;
                     if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
-                    di.sets[SCENE_VIEW_SET] = &set;
+                    di.sets[SCENE_VIEW_SET] = variant ? &clusterSet : &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
                     di.dynamicIndices = dynamicIndices;
-                    di.dynamicIndexCount = 2;
+                    di.dynamicIndexCount = variant ? 3 : 2;
                     if (d.mesh) { di.mesh = &d.mesh; }
                     if (d.instances) { di.instances = &d.instances; }
                     di.first = d.first;
@@ -1302,7 +1343,8 @@ namespace yr {
 
         // 2. 패스 조합. 크기가 0 인(아직 없는) 패스는 건너뜁니다.
         combos.clear();
-        for (const Target& t : targets) {
+        for (Target& t : targets) {
+            t.combo = UINT32_MAX;
             Combo c{};
             if (t.pass) {
                 const RenderPass& rp = t.pass->getPass();
@@ -1317,11 +1359,14 @@ namespace yr {
                 c.rotation = static_cast<uint8_t>(t.present->passRotationQuarters());
             }
             if (c.width == 0 || c.height == 0) { continue; }
-            bool seen = false;
-            for (const Combo& d : combos) {
-                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { seen = true; break; }
+            for (uint32_t i = 0; i < combos.size(); ++i) {
+                const Combo& d = combos[i];
+                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { t.combo = i; break; }
             }
-            if (!seen) { combos.push_back(c); }
+            if (t.combo == UINT32_MAX) {
+                t.combo = static_cast<uint32_t>(combos.size());
+                combos.push_back(c);
+            }
         }
 
         // 3. 조합마다의 값. 화면 회전 R 은 클립 (x, y) 에 곱합니다: 1 → (-y, x), 2 → (-x, -y), 3 → (y, -x)
@@ -1395,15 +1440,19 @@ namespace yr {
         }
 
         // 5. (씬)마다 빛: 점·스폿은 구를 컬링, 방향광은 늘 넣고, 상한을 넘으면 (방향광, 세기 / 거리², 구분·번호) 순으로 자릅니다.
-        //    빛 고르기를 껐으면(setLightsEnabled) 환경광만 넣고 빛·그림자 칸은 0 입니다.
+        //    빛 고르기를 껐으면(setLightsEnabled) 환경광만 넣고 빛·그림자 칸은 0 입니다. forward+ 면 같은 순서로 씬 상한까지 더 골라
+        //    점·스폿을 클러스터 빛 배열로 둡니다(블록에 든 것은 블록 값 그대로 — 그림자 칸 번호 포함).
+        const bool clustered = lightClustersEnabled && lightsEnabled;
         for (Link& l : links) {
             const Scene3DBase& sc = *l.scene;
+            l.clusterLights.clear();
             if (!lightsEnabled) {
                 l.lights.ambientSky = sc.ambientSky;
                 l.lights.ambientGround = sc.ambientGround;
                 continue;   // counts 는 갱신 처음에 0
             }
             lightCandidates.clear();
+            size_t directional = 0;
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                 const Scene3DBase::LightView lv = sc.lights(static_cast<SceneMotion>(k));
                 if (lv.count == 0) { continue; }
@@ -1421,6 +1470,7 @@ namespace yr {
                 for (uint32_t i = 0; i < lv.count; ++i) {
                     if (lv.data[i].directionType.w == float(static_cast<uint32_t>(LightType::DIRECTIONAL))) {
                         lightCandidates.push_back({ std::numeric_limits<float>::infinity(), static_cast<uint8_t>(k), i });
+                        ++directional;
                     }
                 }
             }
@@ -1429,8 +1479,9 @@ namespace yr {
                 if (a.motion != b.motion) { return a.motion < b.motion; }
                 return a.index < b.index;
             };
-            const size_t chosen = std::min<size_t>(lightCandidates.size(), SCENE_LIGHT_MAX);
-            if (lightCandidates.size() > SCENE_LIGHT_MAX) {
+            const size_t blockCount = std::min<size_t>(lightCandidates.size(), SCENE_LIGHT_MAX);
+            const size_t chosen = clustered ? std::max(blockCount, std::min<size_t>(lightCandidates.size(), directional + clusterSceneLimit)) : blockCount;
+            if (lightCandidates.size() > chosen) {
                 std::nth_element(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), lightCandidates.end(), before);
             }
             std::sort(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), before);
@@ -1439,7 +1490,7 @@ namespace yr {
             lb.ambientGround = sc.ambientGround;
             // 그림자 칸: 아틀라스가 있으면 고른 빛 순서로, 빛의 칸이 다 들어갈 때만(방향광 캐스케이드, 스폿 1). 빛 값은 지금 것(setShadow).
             uint32_t shadowUsed = 0;
-            for (size_t j = 0; j < chosen; ++j) {
+            for (size_t j = 0; j < blockCount; ++j) {
                 const LightCandidate& c = lightCandidates[j];
                 SceneLightData& d = lb.lights[j];
                 d = sc.lightBlocks[c.motion].data[c.index];
@@ -1462,7 +1513,15 @@ namespace yr {
                 d.spot.w = float(want);
                 shadowUsed += want;
             }
-            lb.counts = uvec4(static_cast<uint32_t>(chosen), shadowUsed, 0, 0);
+            lb.counts = uvec4(static_cast<uint32_t>(blockCount), shadowUsed, static_cast<uint32_t>(std::min(directional, blockCount)), 0);
+            if (clustered) {
+                for (size_t j = 0; j < chosen && l.clusterLights.size() < clusterSceneLimit; ++j) {
+                    const LightCandidate& c = lightCandidates[j];
+                    const SceneLightData& from = j < blockCount ? lb.lights[j] : sc.lightBlocks[c.motion].data[c.index];
+                    if (from.directionType.w == float(static_cast<uint32_t>(LightType::DIRECTIONAL))) { continue; }
+                    l.clusterLights.push_back(from);   // 블록 밖 빛은 씬 값 그대로(그림자 칸 -1·0)
+                }
+            }
         }
 
         // 6. (씬, 구분)마다 컬링, 가림(켰으면, 머리말 "가림"), 정렬 기준값. 가림 버퍼는 씬마다 지웁니다.
@@ -1577,6 +1636,62 @@ namespace yr {
             else { l.sorted[1].clear(); }
         }
 
+        // 7b. forward+: 조합마다 격자(타일 픽셀 → 열·행)와 STANDARD·회전 전 투영을 맞추고(바뀐 것만 빌더에 줌), (씬, 조합)마다 클러스터
+        //     칸을 만듭니다. 칸 번호는 세트 1 칸과 같습니다. 클러스터 수 상한을 넘는 조합은 칸 없이(보통 판으로) 그립니다.
+        clusterFrame = false;
+        if (clustered && !combos.empty()) {
+            clusterBuilders.resize(combos.size());
+            clusterGrids.resize(combos.size());
+            for (size_t c = 0; c < combos.size(); ++c) {
+                const Combo& cb = combos[c];
+                ClusterGrid g{};
+                g.columns = (cb.width + clusterTile - 1) / clusterTile;
+                g.rows = (cb.height + clusterTile - 1) / clusterTile;
+                g.slices = clusterSlices;
+                g.scaleX = float(cb.width) / float(clusterTile);
+                g.scaleY = float(cb.height) / float(clusterTile);
+                g.depthNear = clusterNear;
+                g.depthFar = clusterFar;
+                const float a = float(cb.width) / float(cb.height);
+                if (matrixMode) { g.projection = projectionMatrix; }
+                else if (perspectiveMode) {
+                    g.projection = std::isinf(zFar) ? perspectiveInfinite<cmat4>(fovY, a, zNear, ClipConvention::STANDARD)
+                                                    : perspective<cmat4>(fovY, a, zNear, zFar, ClipConvention::STANDARD);
+                }
+                else {
+                    const float hh = orthoHeight * 0.5f, hw = hh * a;
+                    g.projection = orthographic<cmat4>(-hw, hw, -hh, hh, zNear, zFar, ClipConvention::STANDARD);
+                }
+                ClusterGrid& old = clusterGrids[c];
+                const bool same = old.columns == g.columns && old.rows == g.rows && old.slices == g.slices && old.scaleX == g.scaleX &&
+                                  old.scaleY == g.scaleY && old.depthNear == g.depthNear && old.depthFar == g.depthFar &&
+                                  std::memcmp(old.projection.entry, g.projection.entry, sizeof(g.projection.entry)) == 0;
+                if (same) { continue; }
+                if (uint64_t(g.columns) * g.rows * g.slices > LightClusterBuilder::MAX_CLUSTERS) {
+                    if (!clusterAlerted) { YR_DEBUG_ALERT("View3D: 클러스터 수가 상한을 넘음(그 조합은 보통 판)", g.columns, g.rows, g.slices); clusterAlerted = true; }
+                    g.ok = false;
+                }
+                else {
+                    LightClusterBuilder& b = clusterBuilders[c];
+                    g.ok = b.setGrid(g.columns, g.rows, g.slices, g.scaleX, g.scaleY, g.depthNear, g.depthFar) && b.setProjection(g.projection);
+                }
+                old = g;
+            }
+            const size_t sceneCount = std::max<size_t>(links.size(), 1);
+            clusterWords.resize(sceneCount * combos.size());
+            for (size_t sIndex = 0; sIndex < sceneCount; ++sIndex) {
+                const std::vector<SceneLightData>* lights = sIndex < links.size() ? &links[sIndex].clusterLights : nullptr;
+                for (size_t c = 0; c < combos.size(); ++c) {
+                    std::vector<uint32_t>& w = clusterWords[sIndex * combos.size() + c];
+                    if (!clusterGrids[c].ok) { w.clear(); continue; }
+                    const uint32_t count = lights ? static_cast<uint32_t>(lights->size()) : 0;
+                    clusterBuilders[c].build(view, count ? lights->data() : nullptr, count, clusterMax, &w);
+                    clusterFrame = true;
+                }
+            }
+        }
+        else { clusterWords.clear(); }
+
         // ---------------------------------------------------------------- (B) tick 전용: 세트 1 버퍼·세트, 머티리얼 prepare
 
         // 8. 세트 1 칸((씬, 조합)마다, 씬이 없어도 씬 0 자리)과 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
@@ -1663,6 +1778,83 @@ namespace yr {
             buffer.updateRange(slots.data(), 0, n);
         }
 
+        // 8b. forward+: 저장 버퍼(칸 = 세트 1 칸, 칸 크기 = 가장 큰 클러스터 칸, 모자라면 두 배로 새로)와 클러스터 판 세트 1
+        //     (UBO 0 + 저장 버퍼 1 + 아틀라스 2 + 샘플러 3). UBO·아틀라스·저장 버퍼가 바뀌면 세트만 새로 만듭니다.
+        if (clusterFrame && set) {
+            uint32_t words = 1;
+            for (const std::vector<uint32_t>& w : clusterWords) { words = std::max(words, static_cast<uint32_t>(w.size())); }
+            const uint32_t bytes = words * 4;
+            const bool grow = n > clusterCapacity || bytes > clusterStride;
+            const uint32_t cap = n > clusterCapacity ? std::max(n, clusterCapacity * 2) : clusterCapacity;
+            const uint32_t stride = bytes > clusterStride ? std::max(bytes, clusterStride * 2) : clusterStride;
+            StorageBuffer sb = clusterBuffer;
+            if (grow) {
+                StorageBufferCreationOptions o;
+                o.size = stride;
+                o.count = cap;
+                o.dynamic = true;
+                o.fixed = false;
+                sb = Graphics::createStorageBuffer(o);
+            }
+            ShaderResourceSet ns = clusterSet;
+            if (sb && (grow || buffer.get() != clusterSetBuffer || atlas.get() != clusterSetAtlas)) {
+                ShaderSetLayout layout{};
+                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 1;
+                layout.readonlyStorage = 2;   // DYNAMIC_STORAGE 읽기 전용
+                const UniformBuffer* buffers[1] = { &buffer };
+                const StorageBuffer* storages[1] = { &sb };
+                const Texture* textures[1] = { &atlas };
+                const Sampler* samplers[1] = { &shadowSampler };
+                ShaderResourceSetCreationOptions so;
+                so.layout = &layout;
+                so.dynamicUniformBuffers = buffers;
+                so.dynamicUniformBufferCount = 1;
+                so.dynamicStorageBuffers = storages;
+                so.dynamicStorageBufferCount = 1;
+                so.textures = textures;
+                so.textureCount = 1;
+                so.samplers = samplers;
+                so.samplerCount = 1;
+                ns = Graphics::createShaderResourceSet(so);
+            }
+            if (sb && ns) {
+                clusterBuffer = sb;
+                clusterSet = ns;
+                clusterCapacity = cap;
+                clusterStride = stride;
+                clusterSetBuffer = buffer.get();
+                clusterSetAtlas = atlas.get();
+                const uint32_t strideWords = clusterStride / 4;
+                clusterStaging.resize(size_t(n) * strideWords);
+                for (uint32_t i = 0; i < n; ++i) {
+                    const std::vector<uint32_t>& w = clusterWords[i];
+                    if (!w.empty()) { std::memcpy(clusterStaging.data() + size_t(i) * strideWords, w.data(), w.size() * 4); }
+                }
+                clusterBuffer.updateRange(clusterStaging.data(), 0, n);
+            }
+            else {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !clusterAlerted) {
+                    YR_DEBUG_ALERT("View3D: 클러스터 저장 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    clusterAlerted = true;
+                }
+                clusterBuffer = StorageBuffer();
+                clusterSet = ShaderResourceSet();
+                clusterCapacity = clusterStride = 0;
+                clusterSetBuffer = clusterSetAtlas = nullptr;
+            }
+        }
+        else {
+            clusterBuffer = StorageBuffer();
+            clusterSet = ShaderResourceSet();
+            clusterCapacity = clusterStride = 0;
+            clusterSetBuffer = clusterSetAtlas = nullptr;
+        }
+
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
         for (const Target& t : targets) {
@@ -1676,6 +1868,7 @@ namespace yr {
                 layout = t.present->targetLayout();
                 if (layout.color[0] == TextureFormat::NONE) { continue; }
             }
+            const bool clusteredTarget = clusterSet && t.combo < clusterGrids.size() && clusterGrids[t.combo].ok;
             for (uint32_t p = 0; p < t.passCount; ++p) {
                 const ScenePass kind = t.passes[p];
                 const Material* last = nullptr;
@@ -1686,7 +1879,7 @@ namespace yr {
                         for (uint32_t j = 0; j < l.count[k]; ++j) {
                             Material* m = b.items[l.indices[k][j]]->passMaterial(kind);
                             if (!m || m == last) { continue; }
-                            m->prepare(kind, layout);
+                            m->prepare(kind, layout, clusteredTarget);
                             last = m;
                         }
                     }

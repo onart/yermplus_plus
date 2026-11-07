@@ -8,7 +8,11 @@
 //   sRGB    종류마다 sRGB 타깃용 조각 셰이더를 따로 둘 수 있습니다(setSrgbFragmentShader). 색 타깃 0 의 포맷이 *_SRGB 인 배치에서는
 //           조리법의 조각 셰이더 대신 그것으로 만듭니다(하드웨어가 인코딩하므로 셰이더 끝의 sRGB 인코딩을 빼는 데 씀). 고르는 것은 배치이고
 //           엔진의 정책이 아닙니다(포맷에 따른 정확성).
-//   캐시    종류마다 (타깃 배치 → 파이프라인)을 둡니다. 파이프라인은 배치를 굳혀 담으므로 배치가 다르면 따로 만듭니다.
+//   클러스터 종류마다 forward+ 판 셰이더를 따로 둘 수 있습니다(setLightClusterShaders). 그 셰이더는 세트 1 을 클러스터 판
+//           (보기의 lightClusterViewSet: 보통 판 + 동적 저장 버퍼, yr_scene.h 머리말 "forward+")으로 선언합니다. 빛 클러스터를 켠 보기는
+//           prepare·pipeline 을 clustered = true 로 부르고, 변형이 있는 종류는 그것으로 만든 파이프라인과 클러스터 판 세트 1 을, 없는
+//           종류는 보통 파이프라인과 보통 세트 1 을 씁니다(판정은 이 머티리얼이 듦 — gfx 에 파이프라인 레이아웃 조회가 없음).
+//   캐시    종류마다 (타깃 배치, 클러스터 변형 → 파이프라인)을 둡니다. 파이프라인은 배치를 굳혀 담으므로 배치가 다르면 따로 만듭니다.
 //           prepare(tick)가 없으면 만들고, pipeline(record)은 찾기만 합니다. 조리법을 다시 주거나 빼면 그 종류의 캐시를 버립니다
 //           (놓은 파이프라인은 그것을 쓴 제출이 끝난 뒤 백엔드가 풂). 캐시는 줄이지 않습니다(배치는 몇 개뿐).
 //   실패    생성이 실패한 (종류, 배치)는 기억하고 다시 시도하지 않습니다(디버그에서 한 번 알림). 조리법을 다시 주면 다시 시도합니다.
@@ -41,19 +45,26 @@ namespace yr {
         /// 종류 kind 를 색 타깃 0 이 sRGB 포맷(RGBA8_SRGB·BGRA8_SRGB)인 배치에 그릴 때 쓸 조각 셰이더. nullptr 이면 뺍니다(조리법의 것을 씀).
         /// 그 종류의 캐시와 실패 기록을 버립니다. setPass·clearPass 가 이것도 뺍니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
         bool setSrgbFragmentShader(ScenePass kind, const ShaderModule* fragment);
+        /// 종류 kind 의 클러스터 변형(머리말 "클러스터"): 조각 셰이더 fragment(nullptr 이면 변형을 뺌), 정점 셰이더 vertex(nullptr 이면
+        /// 조리법의 것), sRGB 배치용 조각 셰이더 srgbFragment(nullptr 이면 sRGB 배치도 fragment). 나머지 조리법은 같습니다.
+        /// 그 종류의 캐시와 실패 기록을 버립니다. setPass·clearPass 가 이것도 뺍니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
+        bool setLightClusterShaders(ScenePass kind, const ShaderModule* vertex, const ShaderModule* fragment, const ShaderModule* srgbFragment);
+        bool hasLightClusterShaders(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].clusterFragmentShader; }
 
         void setSet(const ShaderResourceSet& s) { set = s; }
         const ShaderResourceSet& getSet() const noexcept { return set; }
 
-        /// kind 를 layout 에 그릴 파이프라인을 준비합니다(없으면 만듦). 있으면 true, 조리법이 없거나 실패했거나 실패 기록이 있으면 false.
-        bool prepare(ScenePass kind, const TargetLayout& layout);
-        /// 준비된 파이프라인. 없으면(준비 안 함·실패·조리법 없음) nullptr, 빈 종류는 알린 뒤 nullptr. 포인터는 다음 prepare·setPass·
-        /// clearPass 까지 유효합니다(같은 프레임의 기록 동안은 유효).
-        const Pipeline* pipeline(ScenePass kind, const TargetLayout& layout) const;
+        /// kind 를 layout 에 그릴 파이프라인을 준비합니다(없으면 만듦). clustered 이고 그 종류에 클러스터 변형이 있으면 변형으로 만듭니다.
+        /// 있으면 true, 조리법이 없거나 실패했거나 실패 기록이 있으면 false.
+        bool prepare(ScenePass kind, const TargetLayout& layout, bool clustered = false);
+        /// 준비된 파이프라인(clustered 의 뜻은 prepare 와 같음). 없으면(준비 안 함·실패·조리법 없음) nullptr, 빈 종류는 알린 뒤 nullptr.
+        /// 포인터는 다음 prepare·setPass·clearPass 까지 유효합니다(같은 프레임의 기록 동안은 유효).
+        const Pipeline* pipeline(ScenePass kind, const TargetLayout& layout, bool clustered = false) const;
 
     private:
         struct Cached {
             TargetLayout layout;
+            bool clustered;      // 클러스터 변형으로 만들었는가
             Pipeline pipeline;   // 비었으면 실패 기록
         };
         struct Recipe {
@@ -63,6 +74,9 @@ namespace yr {
             ShaderModule vertexShader;
             ShaderModule fragmentShader;
             ShaderModule srgbFragmentShader;   // 비었으면 sRGB 배치도 fragmentShader
+            ShaderModule clusterVertexShader;          // 클러스터 변형(비었으면 vertexShader)
+            ShaderModule clusterFragmentShader;        // 비었으면 변형 없음
+            ShaderModule clusterSrgbFragmentShader;    // 비었으면 sRGB 배치도 clusterFragmentShader
             std::vector<Cached> cache;
             bool present = false;
         };

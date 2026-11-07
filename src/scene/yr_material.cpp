@@ -24,6 +24,9 @@ namespace yr {
         r.opts.fragmentShader = opts.fragmentShader ? &r.fragmentShader : nullptr;
         r.opts.targets = TargetLayout();
         r.srgbFragmentShader = ShaderModule();
+        r.clusterVertexShader = ShaderModule();
+        r.clusterFragmentShader = ShaderModule();
+        r.clusterSrgbFragmentShader = ShaderModule();
         r.cache.clear();
         r.present = true;
         return true;
@@ -38,6 +41,18 @@ namespace yr {
         return true;
     }
 
+    bool Material::setLightClusterShaders(ScenePass kind, const ShaderModule* vertex, const ShaderModule* fragment, const ShaderModule* srgbFragment) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setLightClusterShaders: 빈 종류"); return false; }
+        Recipe& r = recipes[kind.index()];
+        if (!r.present) { YR_DEBUG_ALERT("Material::setLightClusterShaders: 조리법이 없는 종류", kind.index()); return false; }
+        const bool on = fragment && *fragment;
+        r.clusterVertexShader = on && vertex ? *vertex : ShaderModule();
+        r.clusterFragmentShader = on ? *fragment : ShaderModule();
+        r.clusterSrgbFragmentShader = on && srgbFragment ? *srgbFragment : ShaderModule();
+        r.cache.clear();
+        return true;
+    }
+
     void Material::clearPass(ScenePass kind) {
         if (!kind.isValid()) { YR_DEBUG_ALERT("Material::clearPass: 빈 종류"); return; }
         Recipe& r = recipes[kind.index()];
@@ -46,38 +61,49 @@ namespace yr {
         r.vertexShader = ShaderModule();
         r.fragmentShader = ShaderModule();
         r.srgbFragmentShader = ShaderModule();
+        r.clusterVertexShader = ShaderModule();
+        r.clusterFragmentShader = ShaderModule();
+        r.clusterSrgbFragmentShader = ShaderModule();
         r.opts = PipelineCreationOptions();
         r.cache.clear();
         r.present = false;
     }
 
-    bool Material::prepare(ScenePass kind, const TargetLayout& layout) {
+    bool Material::prepare(ScenePass kind, const TargetLayout& layout, bool clustered) {
         if (!kind.isValid()) { YR_DEBUG_ALERT("Material::prepare: 빈 종류"); return false; }
         Recipe& r = recipes[kind.index()];
         if (!r.present) { return false; }   // 조리법이 없는 종류에서는 그리지 않음(정상)
+        const bool variant = clustered && r.clusterFragmentShader;
         for (const Cached& c : r.cache) {
-            if (c.layout == layout) { return static_cast<bool>(c.pipeline); }
+            if (c.layout == layout && c.clustered == variant) { return static_cast<bool>(c.pipeline); }
         }
         r.opts.targets = layout;
         const bool srgb = layout.color[0] == TextureFormat::RGBA8_SRGB || layout.color[0] == TextureFormat::BGRA8_SRGB;
+        const ShaderModule* const vertex = r.opts.vertexShader;
         const ShaderModule* const fragment = r.opts.fragmentShader;
-        if (srgb && r.srgbFragmentShader) { r.opts.fragmentShader = &r.srgbFragmentShader; }
+        if (variant) {
+            if (r.clusterVertexShader) { r.opts.vertexShader = &r.clusterVertexShader; }
+            r.opts.fragmentShader = srgb && r.clusterSrgbFragmentShader ? &r.clusterSrgbFragmentShader : &r.clusterFragmentShader;
+        }
+        else if (srgb && r.srgbFragmentShader) { r.opts.fragmentShader = &r.srgbFragmentShader; }
         Pipeline p = Graphics::createPipeline(r.opts);
+        r.opts.vertexShader = vertex;
         r.opts.fragmentShader = fragment;
         if (!p) {
             // 디바이스가 없거나 잃었으면 기억하지 않고 다음에 다시 시도합니다. 그 밖의 실패는 기억해 (종류, 배치)마다 한 번만 알립니다.
             if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return false; }
             YR_DEBUG_ALERT("Material::prepare: 파이프라인을 만들지 못함", kind.index(), static_cast<uint32_t>(Graphics::lastResult()));
         }
-        r.cache.push_back({ layout, std::move(p) });
+        r.cache.push_back({ layout, variant, std::move(p) });
         return static_cast<bool>(r.cache.back().pipeline);
     }
 
-    const Pipeline* Material::pipeline(ScenePass kind, const TargetLayout& layout) const {
+    const Pipeline* Material::pipeline(ScenePass kind, const TargetLayout& layout, bool clustered) const {
         if (!kind.isValid()) { YR_DEBUG_ALERT("Material::pipeline: 빈 종류"); return nullptr; }
         const Recipe& r = recipes[kind.index()];
+        const bool variant = clustered && r.clusterFragmentShader;
         for (const Cached& c : r.cache) {
-            if (c.layout == layout) { return c.pipeline ? &c.pipeline : nullptr; }
+            if (c.layout == layout && c.clustered == variant) { return c.pipeline ? &c.pipeline : nullptr; }
         }
         return nullptr;
     }
