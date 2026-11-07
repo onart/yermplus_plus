@@ -176,6 +176,8 @@ namespace yr {
         // ---- 페이지 변환·올리기 ----
         f.pages_.reserve(pages.size());
         f.pageFormats_.reserve(pages.size());
+        f.pageWidths_.reserve(pages.size());
+        f.pageHeights_.reserve(pages.size());
         std::vector<uint8_t> pixels, level;
         for(const FontPage& p : pages) {
             const uint8_t* src = bytes + p.offset;
@@ -227,6 +229,8 @@ namespace yr {
             if(!tex) { return Result::GRAPHICS; }   // 결과·원인은 Graphics 에 남음
             f.pages_.push_back(std::move(tex));
             f.pageFormats_.push_back(to.format);
+            f.pageWidths_.push_back(p.width);
+            f.pageHeights_.push_back(p.height);
         }
         *out = std::move(f);
         return Result::OK;
@@ -258,6 +262,22 @@ namespace yr {
         auto it = std::lower_bound(verticalSubstitutions_.begin(), verticalSubstitutions_.end(), g,
             [](const FontSubstitution& s, uint32_t v) { return s.from < v; });
         return it != verticalSubstitutions_.end() && it->from == g ? it->to : g;
+    }
+
+    uint32_t Font::findStrike(FontStrikeMode mode, float emPixels) const {
+        for(uint32_t s = 0; s < strikes_.size(); ++s) {
+            if(mode == FontStrikeMode::BITMAP) {
+                if(strikes_[s].mode == FontStrikeMode::BITMAP && strikes_[s].emPixels == emPixels) { return s; }
+            }
+            else if(mode == FontStrikeMode::SDF) {
+                if(strikes_[s].mode == FontStrikeMode::SDF) { return s; }
+            }
+            else {
+                YR_DEBUG_ALERT("unknown strike mode", uint32_t(mode));
+                return FONT_NO_STRIKE;
+            }
+        }
+        return FONT_NO_STRIKE;
     }
 
     const FontStrike& Font::strike(uint32_t s) const {
@@ -293,5 +313,21 @@ namespace yr {
             return TextureFormat::NONE;
         }
         return pageFormats_[p];
+    }
+
+    uint32_t Font::pageWidth(uint32_t p) const {
+        if(p >= pageWidths_.size()) {
+            YR_DEBUG_ALERT("page out of range", p, pageWidths_.size());
+            return 0;
+        }
+        return pageWidths_[p];
+    }
+
+    uint32_t Font::pageHeight(uint32_t p) const {
+        if(p >= pageHeights_.size()) {
+            YR_DEBUG_ALERT("page out of range", p, pageHeights_.size());
+            return 0;
+        }
+        return pageHeights_[p];
     }
 }

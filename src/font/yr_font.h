@@ -28,6 +28,8 @@ namespace yr {
 
     /// glyphIndex 가 못 찾았을 때.
     constexpr uint32_t FONT_NO_GLYPH = 0xFFFFFFFFu;
+    /// findStrike 가 못 찾았을 때.
+    constexpr uint32_t FONT_NO_STRIKE = 0xFFFFFFFFu;
 
     /// 포맷 목록을 주지 않았을 때의 순서(spec-10 §0: PC 는 BC4, android 는 EAC R11).
     constexpr TextureFormat FONT_DEFAULT_FORMATS[] = {
@@ -100,6 +102,10 @@ namespace yr {
 
         // ---- 굽기·페이지 ----
         uint32_t strikeCount() const noexcept { return static_cast<uint32_t>(strikes_.size()); }
+        /// 굽기 찾기(spec-10 Q7 사용 책임: 엔진은 구운 크기 밖을 메우지 않습니다).
+        /// BITMAP: emPixels 가 정확히 같은 첫 굽기. SDF: 첫 SDF 굽기(SDF 는 글꼴마다 하나로 봅니다, emPixels 는 보지 않음).
+        /// 없으면 FONT_NO_STRIKE.
+        uint32_t findStrike(FontStrikeMode mode, float emPixels) const;
         /// 범위 밖이면 알린 뒤 0 으로 채운 굽기.
         const FontStrike& strike(uint32_t strike) const;
         /// 범위 밖이면 알린 뒤 page 가 FONT_NO_PAGE 인 사각형.
@@ -109,6 +115,9 @@ namespace yr {
         const Texture& page(uint32_t page) const;
         /// 페이지를 올린 포맷. 범위 밖이면 알린 뒤 NONE.
         TextureFormat pageFormat(uint32_t page) const;
+        /// 페이지 크기(텍셀, 밉 0). 범위 밖이면 알린 뒤 0.
+        uint32_t pageWidth(uint32_t page) const;
+        uint32_t pageHeight(uint32_t page) const;
 
     private:
         int32_t unitsPerEm_ = 0, ascent_ = 0, descent_ = 0, lineGap_ = 0;
@@ -122,6 +131,8 @@ namespace yr {
         std::vector<FontSubstitution> verticalSubstitutions_;
         std::vector<Texture> pages_;
         std::vector<TextureFormat> pageFormats_;
+        std::vector<uint32_t> pageWidths_;
+        std::vector<uint32_t> pageHeights_;
     };
 }
 
