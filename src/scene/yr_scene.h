@@ -988,14 +988,14 @@ namespace yr {
         bool setLightClustersEnabled(bool on);
         bool areLightClustersEnabled() const noexcept { return lightClustersEnabled; }
         /// 클러스터 격자: 타일 한 변 픽셀(패스 논리 크기 기준, ≥ 1), 깊이 조각 수(≥ 1), 조각 분포 0 < near < far(유한). 잘못되면 알린 뒤
-        /// false(그대로 둠). 기본 64·24·0.1·1000(잠정, S6d 실측 뒤 확정).
+        /// false(그대로 둠). 기본 64·24·0.1·1000(S6d 측정으로 정함).
         bool setLightClusterGrid(uint32_t tilePixels, uint32_t slices, float depthNear, float depthFar);
         uint32_t getLightClusterTileSize() const noexcept { return clusterTile; }
         uint32_t getLightClusterSlices() const noexcept { return clusterSlices; }
         float getLightClusterNear() const noexcept { return clusterNear; }
         float getLightClusterFar() const noexcept { return clusterFar; }
         /// 클러스터 상한: 씬마다 클러스터 빛 배열에 넣는 점·스폿 수(SCENE_LIGHT_MAX 이상 — 빛 블록의 점·스폿이 늘 들어감)와 클러스터마다
-        /// 빛 수(≥ 1). 넘치면 빛 고르기 점수 순서로 자르고 알리지 않습니다. 잘못되면 알린 뒤 false(그대로 둠). 기본 1024·64(잠정).
+        /// 빛 수(≥ 1). 넘치면 빛 고르기 점수 순서로 자르고 알리지 않습니다. 잘못되면 알린 뒤 false(그대로 둠). 기본 1024·256(S6d: 64 는 빛이 빽빽한 장면에서 많이 잘리고, 256 의 추가 비용은 작음).
         bool setLightClusterLimits(uint32_t sceneLights, uint32_t perCluster);
         uint32_t getLightClusterSceneLimit() const noexcept { return clusterSceneLimit; }
         uint32_t getLightClusterMax() const noexcept { return clusterMax; }
@@ -1168,7 +1168,7 @@ namespace yr {
         bool lightClustersEnabled = false;  // setLightClustersEnabled
         uint32_t clusterTile = 64, clusterSlices = 24;
         float clusterNear = 0.1f, clusterFar = 1000.0f;
-        uint32_t clusterSceneLimit = 1024, clusterMax = 64;
+        uint32_t clusterSceneLimit = 1024, clusterMax = 256;
         bool clusterAlerted = false;        // 클러스터 수 상한·생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
