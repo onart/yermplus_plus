@@ -141,6 +141,9 @@ namespace yr {
         STORAGE_TEXTURE_FLAG,
         /// MISMATCH: 저장 텍스처의 포맷이 셰이더의 포맷 한정자와 다름.
         STORAGE_TEXTURE_FORMAT,
+        /// UNSUPPORTED: 복사·읽기의 원본이 될 수 없음(타깃에 copySource 표시 없음, 화면 패스, 압축 포맷,
+        /// 저장 텍스처·복사 받는 쪽이 아닌 텍스처).
+        COPY_SOURCE,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -572,7 +575,8 @@ namespace yr {
     // =====================================================================
 
     /// 준고급(GfxFeature::STORAGE_BUFFER). 셰이더의 STATIC_STORAGE·DYNAMIC_STORAGE 자리에 묶습니다.
-    /// 그래픽스 셰이더는 readonly 로만 읽습니다(정점 끌어오기 등). 정점·인덱스 입력으로 쓰기와 CPU 로 읽어 오기는 아직 없습니다.
+    /// 그래픽스 셰이더는 readonly 로만 읽습니다(정점 끌어오기 등). 정점·인덱스 입력으로 쓰기는 아직 없습니다.
+    /// CPU 로 읽어 오기는 Graphics::readback, GPU 위 복사는 TransferPass::copy 입니다(복사·읽기 절).
     struct StorageBufferCreationOptions {
         /// 칸 하나의 바이트 수(4 의 배수).
         uint32_t size = 0;
@@ -686,6 +690,77 @@ namespace yr {
         uint32_t width() const;
         uint32_t height() const;
         bool isUploaded() const;
+    };
+
+    // =====================================================================
+    // 복사·읽기 (spec-04n G8)
+    // =====================================================================
+    //
+    // 두 층을 따로 씁니다.
+    //   복사: 패스 결과나 GPU 리소스를 **패스 밖 GPU 리소스**(CopyTarget)로 옮깁니다. 노드에 걸거나(PassGraph::copyColorAfter·copyDepthAfter,
+    //         그 노드의 기록 끝) 복사 노드(TransferGraph)의 기록 콜백에서 합니다. 순서·배리어는 그래프의 선행 연결이 정합니다.
+    //   읽기: 패스 밖 리소스(CopyTarget·저장 텍스처·저장 버퍼)를 **CPU 로** 가져옵니다(Graphics::readback). 비동기이고, 펜스가 지나면
+    //         tick 의 읽기 펌프(PRIORITY_READBACK)가 콜백을 **꼭 한 번** 부릅니다(실패해도).
+    // CPU 로 받으려면 복사 → 읽기를 잇습니다. 복사만 하면 GPU 위의 스냅숏 텍스처이고, 읽기만 하면 저장 리소스를 회수합니다.
+    //
+    // 읽기가 보는 값: **요청한 순간까지 낸 GPU 일**의 결과입니다. 같은 프레임 그래프가 아직 돌지 않았으면 그 결과는 들어 있지 않으니,
+    // 그래프가 쓴 것은 다음 tick 에 요청합니다. 엔진은 요청 때 원본을 자기 중간 버퍼(링, 다시 씀)로 옮기는 GPU 복사를 내므로,
+    // 콜백을 기다리는 동안 원본(CopyTarget 포함)을 다시 써도 결과는 바뀌지 않습니다.
+    //
+    // 깊이: 복사 층은 받는 쪽 포맷을 숨기지 않습니다(CopyTarget::format — 백엔드에 따라 변환 그리기로 바뀐 포맷). 읽기 층의 깊이 결과는
+    // 모든 백엔드에서 float32 [0, 1](D32_FLOAT)이고 스텐실은 넣지 않습니다.
+    // 압축 포맷·화면 패스는 원본이 될 수 없습니다(UNSUPPORTED, GfxReason::COPY_SOURCE).
+
+    /// 받는 쪽의 종류.
+    enum class CopyTargetKind : uint32_t {
+        /// 선형 버퍼. 셰이더에 묶지 못하고, 읽기(readback)의 원본으로 씁니다.
+        BUFFER,
+        /// 샘플링되는 텍스처(CopyTarget::texture). GPU 위의 스냅숏입니다.
+        TEXTURE,
+        /// 이 백엔드에서 단계가 적은 쪽: 직접 복사가 되면 BUFFER, 깊이처럼 변환 그리기가 필요하면 TEXTURE(그리기 결과를 그대로 받음).
+        /// 무엇을 골랐는지는 CopyTarget::kind 로 봅니다.
+        AUTO,
+    };
+
+    /// 복사를 받는 패스 밖 GPU 리소스. Graphics::create*CopyTarget 이 원본을 보고 맞는 크기·포맷으로 만들고, 여러 번 다시 씁니다.
+    /// 복사는 받는 쪽 크기만큼의 사각형(버퍼 원본이면 바이트 범위)을 옮깁니다.
+    class CopyTarget : public detail::GfxHandle<CopyTarget> {
+        YR_GFX_HANDLE_BODY(CopyTarget)
+    public:
+        /// BUFFER 또는 TEXTURE(AUTO 는 만들 때 정해짐).
+        CopyTargetKind kind() const;
+        /// 받는 쪽에 든 내용의 포맷. 원본과 같거나, 깊이 변환이면 바뀐 포맷입니다. 저장 버퍼에서 만든 것은 NONE.
+        TextureFormat format() const;
+        /// 텍셀 사각형의 너비·높이. 저장 버퍼에서 만든 것은 0.
+        uint32_t width() const;
+        uint32_t height() const;
+        /// 저장 버퍼에서 만든 것의 바이트 수. 텍스처 원본은 0.
+        uint64_t size() const;
+        /// TEXTURE 종류면 세트에 넣어 읽을 텍스처(복사를 받은 뒤 셰이더 읽기 레이아웃). BUFFER 면 빈 핸들.
+        Texture texture() const;
+    };
+
+    /// 읽기의 결과. 콜백 동안만 유효합니다(data 를 쥐고 있으려면 복사).
+    struct ReadbackResult {
+        /// OK 가 아니면 data 는 nullptr 입니다. 장치를 잃었으면 DEVICE_LOST, 원본이 맞지 않았으면 UNSUPPORTED·INVALID_ARGUMENT.
+        GfxResult result = GfxResult::OK;
+        /// 원본 포맷 그대로의 바이트, 행 사이 패딩 없이 꽉 채움(깊이는 float32). 버퍼 원본은 그 바이트 그대로.
+        const void* data = nullptr;
+        size_t size = 0;
+        /// 텍셀 포맷. 깊이는 D32_FLOAT. 버퍼 원본은 NONE.
+        TextureFormat format = TextureFormat::NONE;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        /// 한 행의 바이트 수(width × 텍셀 바이트). 버퍼 원본은 0.
+        uint32_t rowBytes = 0;
+    };
+
+    /// 읽기 콜백. tick 의 읽기 펌프가 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다.
+    using ReadbackCallback = void (*)(const ReadbackResult& result, void* user);
+
+    /// 읽기 요청의 표. Graphics::isReadbackDone 으로 콜백을 불렀는지 묻습니다. 0 은 빈 표입니다.
+    struct ReadbackTicket {
+        uint64_t id = 0;
     };
 
     // =====================================================================

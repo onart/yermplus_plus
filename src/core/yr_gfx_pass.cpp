@@ -1,4 +1,5 @@
 #include "yr_gfx_pass.h"
+#include "yr_log.h"
 
 namespace yr {
 
@@ -13,7 +14,24 @@ namespace yr {
         pass = std::move(p);
     }
 
+    void PassGraph::copyColorAfter(uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
+        YR_GFX_TICK_ONLY();
+        if(colorIndex >= TargetLayout::MAX_COLOR_TARGETS) { YR_DEBUG_ALERT("PassGraph::copyColorAfter color index out of range:", colorIndex); return; }
+        if(!target) { YR_DEBUG_ALERT("PassGraph::copyColorAfter with an empty CopyTarget"); return; }
+        copyRequests.push_back({ colorIndex, target, x, y });
+    }
+
+    void PassGraph::copyDepthAfter(const CopyTarget& target, uint32_t x, uint32_t y) {
+        YR_GFX_TICK_ONLY();
+        if(!target) { YR_DEBUG_ALERT("PassGraph::copyDepthAfter with an empty CopyTarget"); return; }
+        copyRequests.push_back({ detail::PassCopyRequest::DEPTH, target, x, y });
+    }
+
     ComputeGraph::ComputeGraph(ComputeRecorder* r) : recorder(r) {}
 
     ComputeGraph::~ComputeGraph() = default;
+
+    TransferGraph::TransferGraph(TransferRecorder* r) : recorder(r) {}
+
+    TransferGraph::~TransferGraph() = default;
 }

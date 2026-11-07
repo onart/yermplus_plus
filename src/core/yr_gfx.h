@@ -33,6 +33,18 @@ namespace yr {
         /// 프레임 트리거가 싱크를 다 돈 뒤 부릅니다. 기록했지만 아직 내지 않은 병렬 노드(싱크가 표시하지 못해 조인하지 않은 것 등)를
         /// 도는 순서대로 냅니다. 링크된 백엔드가 정의합니다(직렬 백엔드는 빈 구현).
         void flushGraphicsFrame();
+
+        // ---- 읽기 표 (yr_gfx.cpp). 백엔드가 씁니다 ----
+        /// 새 표를 냅니다. 콜백을 부를 때까지 "기다리는 표"로 남고, 그동안 읽기 펌프(PRIORITY_READBACK 의 Updatee)가 살아 있습니다.
+        uint64_t issueReadbackTicket();
+        /// 백엔드가 그 표의 콜백을 부른 직후에.
+        void retireReadbackTicket(uint64_t id);
+        /// 원본이 맞지 않는 등 바로 실패한 요청: 표를 내고, 다음 펌프에서 실패 결과로 콜백을 부릅니다.
+        ReadbackTicket failReadback(ReadbackCallback callback, void* user, GfxResult result);
+        /// 미뤄 둔 실패 콜백을 지금 부릅니다. 백엔드가 Graphics::free 에서 자기 것을 DEVICE_LOST 로 부른 뒤 부릅니다.
+        void flushReadbackFailures();
+        /// 읽기 펌프가 매 프레임 부릅니다. 펜스가 지난 읽기의 콜백을 부릅니다. 링크된 백엔드가 정의합니다.
+        void pollReadbacks();
     }
 
     class Context;
@@ -89,6 +101,30 @@ namespace yr {
         static bool supports(GfxFeature feature);
         /// 포맷을 그 용도로 쓸 수 있는가. 디바이스가 없으면 false.
         static bool supportsFormat(TextureFormat format, FormatUsage usage);
+
+        // ---- 복사·읽기 (yr_gfx_resource.h 의 복사·읽기 절). tick 스레드 전용 ----------------------------
+        /// 복사 받는 쪽을 원본에 맞춰 만듭니다. width·height 가 0 이면 원본 전체 크기입니다. 실패하면 빈 핸들(lastResult·lastReason).
+        /// 패스 색 타깃 i 는 copySource 표시가 있어야 합니다(아니면 UNSUPPORTED, COPY_SOURCE). 화면 패스는 원본이 될 수 없습니다.
+        static CopyTarget createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0);
+        /// 패스 깊이 타깃(copySource 표시 필요). 받는 쪽 포맷은 CopyTarget::format 으로 봅니다(백엔드에 따라 변환된 포맷).
+        static CopyTarget createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0);
+        /// 저장 텍스처(TextureCreationOptions::storage) 원본.
+        static CopyTarget createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0);
+        /// 저장 버퍼 원본. 받는 쪽은 늘 BUFFER 이고, size 는 바이트 수(4 의 배수)입니다. 0 이면 버퍼 전체이고, 정적 버퍼는 칸 크기,
+        /// 동적 버퍼는 칸 간격 × 칸 수입니다(간격은 장치의 오프셋 정렬이라 백엔드마다 다를 수 있음).
+        static CopyTarget createCopyTarget(const StorageBuffer& buffer, uint64_t size = 0);
+
+        /// 원본을 CPU 로 읽습니다. 요청한 순간까지 낸 GPU 일의 결과이고, 펜스가 지나면 읽기 펌프가 callback(result, user) 을 꼭 한 번 부릅니다.
+        /// 원본이 맞지 않으면 다음 펌프에서 실패로 부르고 lastResult·lastReason 에도 남깁니다. callback 이 nullptr 이면 빈 표(아무것도 안 함).
+        /// 직렬 노드의 기록 콜백 안에서 부르면 그 노드의 제출 앞에 실립니다(그 노드가 쓰는 것은 아직 들어 있지 않음).
+        static ReadbackTicket readback(const CopyTarget& target, ReadbackCallback callback, void* user = nullptr);
+        /// 저장 텍스처의 사각형 [x, x + width) × [y, y + height). width·height 가 0 이면 (x, y) 부터 끝까지.
+        static ReadbackTicket readback(const Texture& texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+            ReadbackCallback callback, void* user = nullptr);
+        /// 저장 버퍼의 [offset, offset + size) 바이트(4 의 배수). size 가 0 이면 끝까지.
+        static ReadbackTicket readback(const StorageBuffer& buffer, uint64_t offset, uint64_t size, ReadbackCallback callback, void* user = nullptr);
+        /// 그 표의 콜백을 이미 불렀는가. 빈 표는 true.
+        static bool isReadbackDone(ReadbackTicket ticket);
 
         /// 이 스레드(tick)에서 마지막으로 부른 생성 함수의 결과. 성공하면 OK 로 바뀝니다.
         static GfxResult lastResult();

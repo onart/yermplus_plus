@@ -22,6 +22,18 @@ namespace yr {
 
     class RenderPass;
 
+    namespace detail {
+        /// PassGraph::copyColorAfter·copyDepthAfter 의 요청 하나. 백엔드의 PassGraph::execute 가 소비합니다.
+        struct PassCopyRequest {
+            static constexpr uint32_t DEPTH = UINT32_MAX;
+            /// 색 타깃 번호. DEPTH 면 깊이 타깃.
+            uint32_t colorIndex;
+            CopyTarget target;
+            uint32_t x;
+            uint32_t y;
+        };
+    }
+
     // =====================================================================
     // 그리기 하나
     // =====================================================================
@@ -186,10 +198,21 @@ namespace yr {
         PassRecorder* getRecorder() const noexcept { return recorder; }
         void setRecorder(PassRecorder* recorder) noexcept { this->recorder = recorder; }
 
+        /// 일회성 복사 요청(spec-04n (가)): 이 노드가 다음에 돌 때 기록 끝(패스를 닫은 뒤)에 색 타깃 colorIndex 의 (x, y) 부터
+        /// target 크기만큼을 target 으로 복사합니다. 다음 실행이 요청을 소비하고, 노드가 돌지 않으면 그다음 실행까지 남습니다.
+        /// 여러 번 부르면 부른 순서대로 다 합니다. 타깃·받는 쪽이 맞지 않으면 그 실행에서 알리고 건너뜁니다(TransferPass::copyColor 와 같은 검사).
+        /// 같은 노드에 복사 노드를 따로 거는 것보다 노드와 배리어가 하나 덜 듭니다. tick 전용.
+        void copyColorAfter(uint32_t colorIndex, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
+        /// 깊이 타깃의 일회성 복사(copyColorAfter 와 같은 규칙).
+        void copyDepthAfter(const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
+
     protected:
-        /// 슬롯 펜스 대기 → 명령 버퍼 열기 → 선행 노드가 쓴 것에 대한 배리어 → 패스 시작 → recorder->record → 패스 끝 → 제출.
-        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        /// 슬롯 펜스 대기 → 명령 버퍼 열기 → 선행 노드가 쓴 것에 대한 배리어 → 패스 시작 → recorder->record → 패스 끝
+        /// → 일회성 복사 요청 → 제출. 링크된 백엔드의 번역 단위가 정의합니다.
         void execute() override;
+
+        /// copyColorAfter·copyDepthAfter 로 쌓인 요청. execute 가 소비하고 비웁니다.
+        std::vector<detail::PassCopyRequest> copyRequests;
 
     private:
         RenderPass pass;
@@ -254,6 +277,61 @@ namespace yr {
 
     private:
         ComputeRecorder* recorder;
+    };
+
+    // =====================================================================
+    // 복사 노드 (spec-04n G8 (나))
+    // =====================================================================
+
+    /// 복사 노드가 기록 콜백에 주는 원시 함수. 핸들이 아니고, TransferRecorder::record 를 부르는 동안에만 유효합니다.
+    /// 복사마다 받는 쪽 크기만큼(버퍼는 그 바이트 수)을 원본의 (x, y)(버퍼는 offset)부터 옮깁니다. 원본을 쓴 노드는 윗단이
+    /// 선행으로 겁니다(GfxGraph::setPredecessor). 한 노드 안의 복사끼리는 엔진이 순서를 맞춥니다(앞 복사가 받은 것을 뒤 복사가 덮어씀).
+    /// 원본이 맞지 않으면(copySource 표시 없음, 포맷·크기 다름, 범위 밖) 알리고 건너뜁니다.
+    class TransferPass {
+    public:
+        TransferPass(const TransferPass&) = delete;
+        TransferPass& operator=(const TransferPass&) = delete;
+
+        /// 패스 색 타깃 colorIndex(copySource 표시). 받는 쪽은 그 타깃으로 만든 것(createColorCopyTarget)과 같은 포맷이어야 합니다.
+        void copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
+        /// 패스 깊이 타깃(copySource 표시). 받는 쪽은 createDepthCopyTarget 으로 만든 것입니다.
+        void copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
+        /// 저장 텍스처.
+        void copy(const Texture& texture, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
+        /// 저장 버퍼의 [offset, offset + target.size()) 바이트(offset 은 4 의 배수).
+        void copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset = 0);
+
+    private:
+        friend class TransferGraph;
+        friend class GfxLowLevel;
+        explicit TransferPass(void* state) noexcept : state(state) {}
+        void* state;   // 백엔드의 기록 상태
+    };
+
+    /// 복사 노드가 부르는 기록 콜백. 노드는 가리키기만 하고 소유하지 않습니다. 아무것도 기록하지 않으면 빈 노드입니다.
+    class TransferRecorder {
+    public:
+        virtual ~TransferRecorder() = default;
+        virtual void record(TransferPass& pass) = 0;
+    };
+
+    /// 복사를 기록·제출하는 빌트인 노드(ComputeGraph 꼴). 실행 순서와 노드 사이 동기화는 선행 연결이 정합니다.
+    /// 병렬 표시(setParallel)는 받지만 무시하고 늘 직렬로 기록합니다(기록이 가벼움). 컴퓨트가 없는 백엔드에서도 돕니다.
+    class TransferGraph : public GfxGraph {
+    public:
+        explicit TransferGraph(TransferRecorder* recorder = nullptr);
+        ~TransferGraph() override;
+
+        TransferRecorder* getRecorder() const noexcept { return recorder; }
+        void setRecorder(TransferRecorder* recorder) noexcept { this->recorder = recorder; }
+
+    protected:
+        /// 슬롯 펜스 대기 → 명령 버퍼 열기 → 앞선 쓰기를 복사가 보게 하는 배리어 → recorder->record → 받은 것을 뒤 노드가 읽게 넘김 → 제출.
+        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        void execute() override;
+
+    private:
+        TransferRecorder* recorder;
     };
 }
 

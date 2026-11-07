@@ -595,6 +595,29 @@ namespace yr {
             std::mutex variantMutex;               // 세트 변형 생성·해제(cbvSrvGpu)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
             std::mutex samplerMutex;               // 샘플러 링 떼기(같음). 거두기·기다리기는 tick 만(큐 상태를 바꿈 — 사용자 2026-10-25)
 
+            // ---- 읽기(spec-04n G8): 요청마다 원본을 READBACK 힙 버퍼(늘 COPY_DEST, 계속 매핑)로 옮기는 그래픽스 큐 제출 하나 ----
+            struct ReadbackStaging {
+                D3D12MA::Allocation* alloc{};
+                ID3D12Resource* resource{};
+                uint8_t* mapped = nullptr;
+                uint64_t capacity = 0;
+            };
+            struct PendingReadback {
+                uint64_t ticket = 0;
+                ReadbackCallback callback = nullptr;
+                void* user = nullptr;
+                uint64_t serial = 0;                       // 옮기는 제출의 번호. 끝나면 콜백
+                ReadbackStaging staging;                   // lost 면 비어 있음
+                ID3D12CommandAllocator* allocator{};       // 옮기는 명령의 할당자. 끝나면 gq.freeAllocators 로
+                bool lost = false;                         // 디바이스를 놓았음 → DEVICE_LOST 로 콜백
+                bool depth24 = false;                      // D24 정수(32비트 칸의 아래 24비트) → float32 로 풀어 줌
+                uint32_t rowPitch = 0;                     // 중간 버퍼의 행 간격(256 정렬). 0 이면 꽉 찬 바이트(버퍼 원본)
+                ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
+            };
+            ID3D12GraphicsCommandList* readbackList{};     // DIRECT. 요청마다 열고 바로 내므로 하나를 계속 씀
+            std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 중간 버퍼(링)
+            std::vector<PendingReadback> readbacks;        // 요청 순서
+
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 그래픽스 큐의 제출 칸에 매답니다.
             /// 업로드 번호도 그래픽스 큐 번호라(COPY 큐 뒤 그래픽스 큐가 기다림) 그래픽스 큐 하나만 봅니다.
             void releaseWhenDone(D3D12Object* o) {
@@ -646,6 +669,19 @@ namespace yr {
                     live = LiveList{};
                 }
                 samplers.clear();
+                // 읽기 중간 버퍼: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
+                for(ReadbackStaging& s : freeStaging) release(s.alloc);
+                freeStaging.clear();
+                for(PendingReadback& p : readbacks) {
+                    release(p.staging.alloc);
+                    p.staging = ReadbackStaging{};
+                    if(p.allocator) gq.freeAllocators.push_back(p.allocator);   // 유휴이므로 다시 써도 됨(아래 gq.destroy 가 놓음)
+                    p.allocator = nullptr;
+                    p.lost = true;
+                }
+                release(readbackList);
+                for(ID3D12CommandAllocator* a : gq.freeAllocators) a->Release();   // 읽기 명령 할당자(유휴라 다 돌아와 있음)
+                gq.freeAllocators.clear();
                 rootSignatures.destroy();
                 srvCpu.destroy();
                 samplerCpu.destroy();
@@ -914,6 +950,10 @@ namespace yr {
 
     void Graphics::free() {
         if(!ctx) return;
+        // 기다리던 읽기는 꼭 한 번 콜백합니다: 유휴를 기다려 끝난 것은 결과와 함께, 나머지(디바이스를 이미 놓은 것)는 DEVICE_LOST 로.
+        waitIdle();
+        detail::pollReadbacks();
+        detail::flushReadbackFailures();
         ctx->releaseResources();   // 유휴를 기다린 뒤. 아래 보고에 엔진 리소스가 섞이지 않게 먼저
 #ifndef NDEBUG
         // 아직 살아 있는 객체를 보고합니다. 디바이스와 이 컨텍스트가 쥔 것(큐·펜스) 외에 나오면 누수입니다.
@@ -3275,6 +3315,7 @@ namespace yr {
             RenderPass passRef;             // 패스 노드: 기록 동안 패스를 살려 둠(tick 이 복사해 넘기고, 거둘 때 놓음)
             PassRecorder* recorder = nullptr;
             std::vector<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
+            std::vector<detail::PassCopyRequest> copies;   // 패스 노드: 이번 기록 끝의 일회성 복사(tick 이 옮겨 넣고, 거둘 때 놓음)
             bool parallelJob = false;       // 풀에 던졌고 아직 거두지 않음
 
             bool valid() const { return ctx && ctx->device && list && deviceGeneration == ctx->generation; }
@@ -3710,6 +3751,697 @@ namespace yr {
         draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
     }
 
+    // =====================================================================
+    // 복사·읽기 (spec-04n G8a)
+    // =====================================================================
+    //
+    // 받는 쪽(CopyTarget)
+    //   BUFFER : DEFAULT 힙 버퍼, 노드 사이 COMMON. 텍셀 원본은 배치 발자국(GetCopyableFootprints — 행 피치 256 정렬)대로 담고, 읽기가
+    //            행 패딩을 풉니다. D24S8 의 깊이 면(평면 0)은 32비트 칸의 아래 24비트, D32F 는 float 그대로입니다.
+    //   TEXTURE: 원본과 같은 포맷 계열의 DEFAULT 힙 텍스처(깊이는 TYPELESS + 깊이 허용, SRV 는 R32_FLOAT·R24_UNORM_X8). 복사 사이 늘 셰이더 읽기.
+    //   AUTO   : 색·깊이 모두 버퍼로 직접 복사되므로 늘 BUFFER 입니다.
+    // 복사 기록(TransferRecording): 복사마다 앞 전이(원본 → COPY_SOURCE, 받는 쪽 → COPY_DEST)와 뒤 전이(원래 상태로)를 칩니다. 패스 타깃의
+    //   상태 추적(colorState·depthState)은 바뀌지 않고, 저장 리소스는 노드 사이 COMMON 규칙(컴퓨트 노드 절)을 지킵니다. 업로드 힙 버퍼(갱신
+    //   가능 저장 버퍼)는 GENERIC_READ 고정이라 전이하지 않습니다. D3D12 의 전이는 Vulkan 의 레이아웃 전이와 실행·메모리 의존을 함께 맡습니다.
+    // 읽기: 요청 때 원본 → READBACK 힙 버퍼(늘 COPY_DEST, Vulkan 의 HOST_CACHED 중간 버퍼 자리) 복사를 그래픽스 큐에 바로 냅니다.
+    //   직렬 노드가 기록 중이면 번호를 그 노드의 것으로 씁니다(신호는 그 노드의 묶음이 겖). 그 번호가 끝나면 펌프가 콜백.
+
+    namespace {
+        struct CopyTargetObject : D3D12Object {
+            enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
+            Source source = Source::COLOR;
+            CopyTargetKind kind = CopyTargetKind::BUFFER;
+            TextureFormat format = TextureFormat::NONE;
+            uint32_t width = 0, height = 0;
+            uint64_t size = 0;                                  // BUFFER 의 바이트 수(텍셀 원본은 발자국 전체)
+            DXGI_FORMAT sourceFormat = DXGI_FORMAT_UNKNOWN;     // 텍셀 원본 리소스의 포맷(발자국·텍스처 포맷 계열)
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};     // BUFFER + 텍셀 원본: 버퍼 안의 배치
+            D3D12MA::Allocation* alloc{};
+            ID3D12Resource* buffer{};                           // alloc 의 것
+            Texture texture;
+
+            ~CopyTargetObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                release(alloc);
+                buffer = nullptr;
+            }
+
+            /// 필드를 채운 뒤 GPU 쪽을 만듭니다. TEXTURE 는 처음부터 셰이더 읽기 상태이고, 만든 텍스처 객체를 *made 로 돌려줍니다
+            /// (핸들은 Graphics 가 씌움 — 생성자가 friend 전용).
+            HRESULT allocate(TextureObject** made) {
+                if(kind == CopyTargetKind::BUFFER) {
+                    if(source != Source::BUFFER) {
+                        D3D12_RESOURCE_DESC rd{};
+                        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                        rd.Width = width;
+                        rd.Height = height;
+                        rd.DepthOrArraySize = 1;
+                        rd.MipLevels = 1;
+                        rd.Format = sourceFormat;
+                        rd.SampleDesc.Count = 1;
+                        UINT rows = 0;
+                        UINT64 rowSize = 0, total = 0;
+                        ctx->device->GetCopyableFootprints(&rd, 0, 1, 0, &footprint, &rows, &rowSize, &total);
+                        size = total;
+                    }
+                    HRESULT hr = createD3D12Buffer(size, false, &alloc, nullptr);
+                    if(SUCCEEDED(hr)) buffer = alloc->GetResource();
+                    return hr;
+                }
+                const bool depth = isDepthFormat(format);
+                DXGI_FORMAT resourceFormat = toDxgiFormat(format), srvFormat = resourceFormat;
+                if(depth) {
+                    resourceFormat = format == TextureFormat::D24_UNORM_S8_UINT ? DXGI_FORMAT_R24G8_TYPELESS : DXGI_FORMAT_R32_TYPELESS;
+                    srvFormat = format == TextureFormat::D24_UNORM_S8_UINT ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : DXGI_FORMAT_R32_FLOAT;
+                }
+                D3D12_RESOURCE_DESC rd{};
+                rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                rd.Width = width;
+                rd.Height = height;
+                rd.DepthOrArraySize = 1;
+                rd.MipLevels = 1;
+                rd.Format = resourceFormat;
+                rd.SampleDesc.Count = 1;
+                rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+                rd.Flags = depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE;
+                D3D12MA::ALLOCATION_DESC ad{};
+                ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+                auto t = std::make_unique<TextureObject>();
+                t->format = toDxgiFormat(format);
+                t->engineFormat = format;
+                t->width = width;
+                t->height = height;
+                HRESULT hr = ctx->memory->CreateResource(&ad, &rd, SHADER_READ, nullptr, &t->alloc, IID_NULL, nullptr);
+                if(SUCCEEDED(hr)) {
+                    t->resource = t->alloc->GetResource();
+                    hr = ctx->srvCpu.allocate(ctx->device, 1, &t->srv);
+                }
+                if(FAILED(hr)) return hr;   // t 의 소멸자가 놓음
+                D3D12_SHADER_RESOURCE_VIEW_DESC vd{};
+                vd.Format = srvFormat;
+                vd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                vd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                vd.Texture2D.MipLevels = 1;
+                ctx->device->CreateShaderResourceView(t->resource, &vd, ctx->srvCpu.cpu(t->srv, 0));
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) return E_OUTOFMEMORY;
+                t->generation = ctx->generation;
+                ctx->live.link(t.get());
+                *made = t.release();
+                return S_OK;
+            }
+        };
+
+        /// 빈 핸들·옛 디바이스의 핸들이면 nullptr.
+        CopyTargetObject* liveCopyTarget(detail::GfxObject* o) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            return c && c->isCurrent() ? c : nullptr;
+        }
+
+        /// 텍스처 원본의 w × h 를 버퍼로 옮길 때의 발자국(행 피치 256 정렬). *rowBytes 는 꽉 찬 행 바이트.
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprintOf(DXGI_FORMAT format, uint32_t w, uint32_t h, uint64_t* total) {
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            rd.Width = w;
+            rd.Height = h;
+            rd.DepthOrArraySize = 1;
+            rd.MipLevels = 1;
+            rd.Format = format;
+            rd.SampleDesc.Count = 1;
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+            UINT rows = 0;
+            UINT64 rowSize = 0;
+            ctx->device->GetCopyableFootprints(&rd, 0, 1, 0, &fp, &rows, &rowSize, total);
+            return fp;
+        }
+
+        /// 복사를 기록하는 동안의 상태. 복사 노드·패스 노드의 일회성 복사·읽기가 함께 씁니다. 검사에 걸리면 알리고 false(기록 안 함).
+        struct TransferRecording {
+            ID3D12GraphicsCommandList* list{};
+            uint64_t serial = 0;
+            std::vector<uint64_t*>* used = nullptr;   // 병렬 패스 노드의 기록이면 모았다가 waitRecording 이 찍음
+
+            void markUsed(uint64_t& use) {
+                if(used) used->push_back(&use);
+                else use = serial;
+            }
+
+            /// 이미지 src(서브리소스 0)의 (x, y) 부터 w × h 를 버퍼(발자국 fp) 또는 받는 텍스처로 옮깁니다. *state 는 원본의 지금 상태이고
+            /// 복사 뒤 그대로 되돌립니다. dstBufferCommon 이면 받는 버퍼를 COMMON ↔ COPY_DEST 로 전이합니다(READBACK 힙은 늘 COPY_DEST).
+            void copyImage(ID3D12Resource* src, D3D12_RESOURCE_STATES state, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                ID3D12Resource* dstBuffer, bool dstBufferCommon, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT* fp, TextureObject* dstTexture) {
+                D3D12_RESOURCE_BARRIER barriers[2]{};
+                UINT n = 0;
+                if(state != D3D12_RESOURCE_STATE_COPY_SOURCE) barriers[n++] = layoutTransitionBarrier(src, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                if(dstTexture) barriers[n++] = layoutTransitionBarrier(dstTexture->resource, SHADER_READ, D3D12_RESOURCE_STATE_COPY_DEST);
+                else if(dstBufferCommon) barriers[n++] = layoutTransitionBarrier(dstBuffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+                if(n) list->ResourceBarrier(n, barriers);
+
+                D3D12_TEXTURE_COPY_LOCATION from{};
+                from.pResource = src;
+                from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                from.SubresourceIndex = 0;
+                const D3D12_BOX box{ x, y, 0, x + w, y + h, 1 };
+                D3D12_TEXTURE_COPY_LOCATION to{};
+                if(dstTexture) {
+                    to.pResource = dstTexture->resource;
+                    to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    to.SubresourceIndex = 0;
+                }
+                else {
+                    to.pResource = dstBuffer;
+                    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                    to.PlacedFootprint = *fp;
+                }
+                list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+
+                n = 0;
+                if(state != D3D12_RESOURCE_STATE_COPY_SOURCE) barriers[n++] = layoutTransitionBarrier(src, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+                if(dstTexture) barriers[n++] = layoutTransitionBarrier(dstTexture->resource, D3D12_RESOURCE_STATE_COPY_DEST, SHADER_READ);
+                else if(dstBufferCommon) barriers[n++] = layoutTransitionBarrier(dstBuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+                if(n) list->ResourceBarrier(n, barriers);
+            }
+
+            /// 버퍼 [offset, offset + size) → dst 의 0 부터. srcCommon 이면 원본을 COMMON ↔ COPY_SOURCE 로(업로드 힙은 GENERIC_READ 그대로),
+            /// dstCommon 이면 받는 쪽을 COMMON ↔ COPY_DEST 로 전이합니다.
+            void copyBuffer(ID3D12Resource* src, bool srcCommon, uint64_t offset, ID3D12Resource* dst, bool dstCommon, uint64_t size) {
+                D3D12_RESOURCE_BARRIER barriers[2]{};
+                UINT n = 0;
+                if(srcCommon) barriers[n++] = layoutTransitionBarrier(src, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                if(dstCommon) barriers[n++] = layoutTransitionBarrier(dst, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+                if(n) list->ResourceBarrier(n, barriers);
+                list->CopyBufferRegion(dst, 0, src, offset, size);
+                n = 0;
+                if(srcCommon) barriers[n++] = layoutTransitionBarrier(src, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+                if(dstCommon) barriers[n++] = layoutTransitionBarrier(dst, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+                if(n) list->ResourceBarrier(n, barriers);
+            }
+
+            /// 받는 쪽으로의 텍셀 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
+            void copyImageToTarget(ID3D12Resource* src, D3D12_RESOURCE_STATES state, uint32_t x, uint32_t y, CopyTargetObject* c) {
+                auto t = static_cast<TextureObject*>(c->texture.get());
+                copyImage(src, state, x, y, c->width, c->height, c->buffer, true, &c->footprint, t);
+                markUsed(c->graphicsUse);
+                if(t) markUsed(t->graphicsUse);
+            }
+
+            /// 패스 색 타깃 i → 받는 쪽.
+            bool copyColor(RenderPassObject* rp, uint32_t i, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyColor: empty or stale RenderPass handle"); return false; }
+                if(i >= rp->colorCount || !rp->colors[i]) { YR_DEBUG_ALERT("copyColor: the pass has no off-screen color target", i); return false; }
+                if(!rp->options.color[i].copySource) { YR_DEBUG_ALERT("copyColor: color target", i, "was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyColor: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::COLOR || c->format != rp->options.color[i].format) {
+                    YR_DEBUG_ALERT("copyColor: the CopyTarget was not made for a color target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyColor: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                auto t = static_cast<TextureObject*>(rp->colors[i].get());
+                copyImageToTarget(t->resource, rp->colorState[i], x, y, c);
+                markUsed(t->graphicsUse);
+                markUsed(rp->graphicsUse);
+                return true;
+            }
+
+            /// 패스 깊이 타깃 → 받는 쪽(깊이 면, 서브리소스 0).
+            bool copyDepth(RenderPassObject* rp, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyDepth: empty or stale RenderPass handle"); return false; }
+                if(!rp->depth) { YR_DEBUG_ALERT("copyDepth: the pass has no depth target"); return false; }
+                if(!rp->options.depth.copySource) { YR_DEBUG_ALERT("copyDepth: the depth target was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyDepth: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::DEPTH || c->format != rp->options.depth.format) {
+                    YR_DEBUG_ALERT("copyDepth: the CopyTarget was not made for a depth target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyDepth: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                auto t = static_cast<TextureObject*>(rp->depth.get());
+                copyImageToTarget(t->resource, rp->depthState, x, y, c);
+                markUsed(t->graphicsUse);
+                markUsed(rp->graphicsUse);
+                return true;
+            }
+        };
+
+        // ---- 읽기 요청 하나(Graphics::readback 세 갈래가 함께 씀) ----
+        struct ReadbackRequest {
+            D3D12Context::ReadbackStaging staging;
+            ID3D12CommandAllocator* allocator{};
+            TransferRecording rec;
+
+            /// need 바이트가 드는 중간 버퍼를 고르고(없으면 만듦) 그래픽스 큐 명령 목록을 엽니다. 실패하면 아무것도 남기지 않습니다.
+            HRESULT open(uint64_t need) {
+                std::vector<D3D12Context::ReadbackStaging>& pool = ctx->freeStaging;
+                size_t best = pool.size();
+                for(size_t i = 0; i < pool.size(); ++i) {
+                    if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
+                }
+                HRESULT hr = S_OK;
+                if(best < pool.size()) {
+                    staging = pool[best];
+                    pool.erase(pool.begin() + static_cast<ptrdiff_t>(best));
+                }
+                else {
+                    D3D12_RESOURCE_DESC rd{};
+                    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                    rd.Width = alignUp(std::max<uint64_t>(need, 4), 4096);
+                    rd.Height = 1;
+                    rd.DepthOrArraySize = 1;
+                    rd.MipLevels = 1;
+                    rd.Format = DXGI_FORMAT_UNKNOWN;
+                    rd.SampleDesc.Count = 1;
+                    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                    D3D12MA::ALLOCATION_DESC ad{};
+                    ad.HeapType = D3D12_HEAP_TYPE_READBACK;
+                    hr = ctx->memory->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, &staging.alloc, IID_NULL, nullptr);
+                    if(FAILED(hr)) return hr;
+                    staging.resource = staging.alloc->GetResource();
+                    staging.capacity = rd.Width;
+                    void* p = nullptr;
+                    hr = staging.resource->Map(0, nullptr, &p);   // READBACK 힙은 계속 매핑해 두고 펜스 뒤에 읽음
+                    if(FAILED(hr)) {
+                        release(staging.alloc);
+                        return hr;
+                    }
+                    staging.mapped = static_cast<uint8_t*>(p);
+                }
+                QueueTimeline& g = ctx->gq;
+                if(!g.freeAllocators.empty()) {
+                    allocator = g.freeAllocators.back();
+                    g.freeAllocators.pop_back();
+                    hr = allocator->Reset();
+                }
+                else {
+                    hr = ctx->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+                }
+                if(SUCCEEDED(hr)) {
+                    if(ctx->readbackList) hr = ctx->readbackList->Reset(allocator, nullptr);
+                    else hr = ctx->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&ctx->readbackList));
+                }
+                if(FAILED(hr)) {
+                    if(allocator) g.freeAllocators.push_back(allocator);
+                    allocator = nullptr;
+                    ctx->freeStaging.push_back(staging);
+                    return hr;
+                }
+                // 번호: 기록 중인 직렬 노드면 그 번호, 아니면 다음에 걸 신호(쌓인 노드를 먼저 내므로 reserved + 1)
+                rec.list = ctx->readbackList;
+                rec.serial = ctx->recording ? ctx->recordingSerial : g.reserved + 1;
+                return S_OK;
+            }
+
+            /// 닫아 냅니다. 성공하면 기다리는 읽기로 쌓고 표를 돌려줍니다. 실패하면 되돌리고 실패 콜백을 예약합니다.
+            ReadbackTicket submit(ReadbackCallback callback, void* user, const ReadbackResult& meta, bool depth24, uint32_t rowPitch) {
+                HRESULT hr = ctx->readbackList->Close();
+                uint64_t serial = 0;
+                if(SUCCEEDED(hr)) {
+                    if(!ctx->recording) submitPending();   // 먼저 돈 노드를 먼저 냄(그래프 실행 밖이면 쌓인 것이 없음)
+                    ID3D12CommandList* lists[] = { ctx->readbackList };
+                    ctx->gq.queue->ExecuteCommandLists(1, lists);
+                    serial = ctx->recording ? ctx->recordingSerial : signal();   // 기록 중이면 그 노드의 묶음 신호가 끝냄
+                }
+                if(FAILED(hr)) {
+                    ctx->gq.freeAllocators.push_back(allocator);   // 실행하지 않았으니 바로 다시 씀
+                    ctx->freeStaging.push_back(staging);
+                    detail::setGfxResult(toResult(hr), hr);
+                    return detail::failReadback(callback, user, toResult(hr));
+                }
+                D3D12Context::PendingReadback p;
+                p.ticket = detail::issueReadbackTicket();
+                p.callback = callback;
+                p.user = user;
+                p.serial = serial;
+                p.staging = staging;
+                p.allocator = allocator;
+                p.depth24 = depth24;
+                p.rowPitch = rowPitch;
+                p.meta = meta;
+                ctx->readbacks.push_back(p);
+                drainDebugMessages();
+                detail::setGfxResult(GfxResult::OK);
+                return { p.ticket };
+            }
+        };
+    }
+
+    // ---- 받는 쪽 만들기 ----
+
+    CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || colorIndex >= TargetLayout::MAX_COLOR_TARGETS || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(colorIndex >= rp->colorCount || !rp->colors[colorIndex] || !rp->options.color[colorIndex].copySource) {   // 화면 패스는 colors 가 빔
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.color[colorIndex].format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::COLOR;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
+        c->format = format;
+        c->width = width;
+        c->height = height;
+        c->sourceFormat = static_cast<TextureObject*>(rp->colors[colorIndex].get())->resource->GetDesc().Format;
+        TextureObject* made = nullptr;
+        const HRESULT hr = c->allocate(&made);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        return CopyTarget(adopt(std::move(c)));
+    }
+
+    CopyTarget Graphics::createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!rp->depth || !rp->options.depth.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.depth.format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::DEPTH;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이 면도 버퍼로 직접 복사됨
+        c->format = format;
+        c->width = width;
+        c->height = height;
+        c->sourceFormat = static_cast<TextureObject*>(rp->depth.get())->resource->GetDesc().Format;
+        TextureObject* made = nullptr;
+        const HRESULT hr = c->allocate(&made);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        return CopyTarget(adopt(std::move(c)));
+    }
+
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        if(width == 0) width = t->width;
+        if(height == 0) height = t->height;
+        if(width > t->width || height > t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::TEXTURE;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
+        c->format = t->engineFormat;
+        c->width = width;
+        c->height = height;
+        c->sourceFormat = t->format;
+        TextureObject* made = nullptr;
+        const HRESULT hr = c->allocate(&made);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        return CopyTarget(adopt(std::move(c)));
+    }
+
+    CopyTarget Graphics::createCopyTarget(const StorageBuffer& buffer, uint64_t size) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent() || size % 4 || size > b->size) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::BUFFER;
+        c->kind = CopyTargetKind::BUFFER;
+        c->size = size ? size : b->size;
+        TextureObject* made = nullptr;
+        const HRESULT hr = c->allocate(&made);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        return CopyTarget(adopt(std::move(c)));
+    }
+
+    void CopyTarget::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    CopyTargetKind CopyTarget::kind() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return CopyTargetKind::BUFFER; }
+        return c->kind;
+    }
+
+    TextureFormat CopyTarget::format() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return TextureFormat::NONE; }
+        return c->format;
+    }
+
+    uint32_t CopyTarget::width() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->width;
+    }
+
+    uint32_t CopyTarget::height() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->height;
+    }
+
+    uint64_t CopyTarget::size() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->source == CopyTargetObject::Source::BUFFER ? c->size : 0;
+    }
+
+    Texture CopyTarget::texture() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return {}; }
+        return c->texture;
+    }
+
+    // ---- 읽기 ----
+
+    ReadbackTicket Graphics::readback(const CopyTarget& target, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        collectRetired();
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!c) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        const bool buffer = c->source == CopyTargetObject::Source::BUFFER;
+        const bool depth = c->source == CopyTargetObject::Source::DEPTH;
+        ReadbackResult meta;
+        meta.format = buffer ? TextureFormat::NONE : depth ? TextureFormat::D32_FLOAT : c->format;
+        meta.width = c->width;
+        meta.height = c->height;
+        meta.rowBytes = buffer ? 0 : c->width * formatBytes(meta.format);
+        meta.size = buffer ? static_cast<size_t>(c->size) : size_t(meta.rowBytes) * c->height;
+
+        // 텍셀 원본은 발자국(행 피치 256)대로: BUFFER 는 이미 그 배치, TEXTURE 는 같은 발자국으로 옮김
+        uint64_t need = c->size;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp = c->footprint;
+        if(c->kind == CopyTargetKind::TEXTURE) fp = footprintOf(c->sourceFormat, c->width, c->height, &need);
+        ReadbackRequest q;
+        const HRESULT hr = q.open(need);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return detail::failReadback(callback, user, toResult(hr));
+        }
+        if(c->kind == CopyTargetKind::BUFFER) {
+            q.rec.copyBuffer(c->buffer, true, 0, q.staging.resource, false, c->size);
+        }
+        else {
+            auto t = static_cast<TextureObject*>(c->texture.get());
+            q.rec.copyImage(t->resource, SHADER_READ, 0, 0, c->width, c->height, q.staging.resource, false, &fp, nullptr);
+            q.rec.markUsed(t->graphicsUse);
+        }
+        q.rec.markUsed(c->graphicsUse);
+        return q.submit(callback, user, meta, depth && c->format == TextureFormat::D24_UNORM_S8_UINT, buffer ? 0 : fp.Footprint.RowPitch);
+    }
+
+    ReadbackTicket Graphics::readback(const Texture& texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+        ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        collectRetired();
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
+        }
+        if(x >= t->width || y >= t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(width == 0) width = t->width - x;
+        if(height == 0) height = t->height - y;
+        if(width > t->width - x || height > t->height - y) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        ReadbackResult meta;
+        meta.format = t->engineFormat;
+        meta.width = width;
+        meta.height = height;
+        meta.rowBytes = width * formatBytes(t->engineFormat);
+        meta.size = size_t(meta.rowBytes) * height;
+
+        uint64_t need = 0;
+        const D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp = footprintOf(t->format, width, height, &need);
+        ReadbackRequest q;
+        const HRESULT hr = q.open(need);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return detail::failReadback(callback, user, toResult(hr));
+        }
+        q.rec.copyImage(t->resource, D3D12_RESOURCE_STATE_COMMON, x, y, width, height, q.staging.resource, false, &fp, nullptr);   // 저장 텍스처는 노드 사이 COMMON
+        q.rec.markUsed(t->graphicsUse);
+        return q.submit(callback, user, meta, false, fp.Footprint.RowPitch);
+    }
+
+    ReadbackTicket Graphics::readback(const StorageBuffer& buffer, uint64_t offset, uint64_t size, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        collectRetired();
+        auto b = static_cast<BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent() || offset % 4 || size % 4 || offset >= b->size || size > b->size - offset) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(size == 0) size = b->size - offset;
+        ReadbackResult meta;
+        meta.size = static_cast<size_t>(size);
+
+        ReadbackRequest q;
+        const HRESULT hr = q.open(size);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return detail::failReadback(callback, user, toResult(hr));
+        }
+        BufferCopy& src = b->copies[b->fixed ? 0 : b->current];   // 갱신 가능 버퍼는 지금 사본(업로드 힙, GENERIC_READ 그대로)
+        q.rec.copyBuffer(src.resource, b->fixed, offset, q.staging.resource, false, size);
+        q.rec.markUsed(src.graphicsUse);
+        q.rec.markUsed(b->graphicsUse);
+        return q.submit(callback, user, meta, false, 0);
+    }
+
+    void detail::pollReadbacks() {
+        if(!ctx) return;
+        if(ctx->device) collectRetired();
+        // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
+        std::vector<D3D12Context::PendingReadback> done;
+        std::vector<D3D12Context::PendingReadback>& v = ctx->readbacks;
+        for(size_t i = 0; i < v.size();) {
+            if(v[i].lost || (ctx->device && ctx->gq.isDone(v[i].serial))) {
+                done.push_back(v[i]);
+                v.erase(v.begin() + static_cast<ptrdiff_t>(i));
+            }
+            else ++i;
+        }
+        std::vector<uint8_t> packed;
+        for(D3D12Context::PendingReadback& p : done) {
+            ReadbackResult res = p.meta;
+            if(p.lost) {
+                res = ReadbackResult{};
+                res.result = GfxResult::DEVICE_LOST;
+            }
+            else {
+                const uint8_t* src = p.staging.mapped;
+                const size_t texelBytes = p.depth24 ? 4 : (res.width ? res.rowBytes / res.width : 0);
+                if(p.rowPitch && (p.rowPitch != res.width * texelBytes || p.depth24)) {   // 행 패딩을 풀고, D24 는 float 로
+                    packed.resize(res.size);
+                    for(uint32_t y = 0; y < res.height; ++y) {
+                        const uint8_t* row = src + size_t(y) * p.rowPitch;
+                        uint8_t* out = packed.data() + size_t(y) * res.rowBytes;
+                        if(p.depth24) {
+                            for(uint32_t x = 0; x < res.width; ++x) {
+                                uint32_t bits;
+                                std::memcpy(&bits, row + size_t(x) * 4, 4);
+                                const float f = float(bits & 0xFFFFFFu) / 16777215.0f;
+                                std::memcpy(out + size_t(x) * 4, &f, 4);
+                            }
+                        }
+                        else std::memcpy(out, row, res.rowBytes);
+                    }
+                    src = packed.data();
+                }
+                res.data = src;
+            }
+            retireReadbackTicket(p.ticket);
+            p.callback(res, p.user);
+            if(p.allocator) {
+                if(ctx && ctx->device) ctx->gq.freeAllocators.push_back(p.allocator);
+                else p.allocator->Release();
+            }
+            if(p.staging.alloc) {
+                if(ctx && ctx->device && ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);   // 링: 넷까지
+                else release(p.staging.alloc);
+            }
+        }
+    }
+
     // ---- 노드 제출(spec-04j G5c 조인 꼴, G5d) ----
     // 노드는 execute 때 제출 번호를 예약하고(gq.reserved), 기록을 마치면(병렬이면 풀에 던지면) pendingNodes 에 쌓습니다. 직렬 노드·화면
     // 노드·프레임 끝(flushGraphicsFrame)은 submitPending 으로 앞의 병렬 기록을 기다린 뒤 쌓인 것을 도는 순서대로 냅니다. 노드마다
@@ -3732,6 +4464,7 @@ namespace yr {
                     rp->parallelBusy = false;
                 }
                 d->passRef = RenderPass{};
+                d->copies.clear();   // 받는 쪽 핸들은 tick 에서 놓음
             }
         }
 
@@ -3809,6 +4542,8 @@ namespace yr {
         // 2. 기록 일감. 같은 패스를 든 병렬 노드가 아직 기록 중이면(같은 타깃) 알리고 그것을 거둔 뒤 직렬로.
         d->recorder = recorder;
         d->passRef = pass;
+        d->copies.swap(copyRequests);   // 일회성 복사는 이 실행이 소비(핸들은 거둘 때 tick 에서 놓음)
+        copyRequests.clear();
         bool parallel = isParallel() && ctx->pool;
         if(parallel && rp->parallelBusy) {
             LOGWITH("Two parallel pass nodes hold the same render pass; recording the second one serially");
@@ -3825,6 +4560,18 @@ namespace yr {
             rp->open(d->cmd, d->serial);
             if(d->recorder) d->recorder->record(d->passRef);
             rp->close();
+            // 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록(복사마다 앞뒤 전이)
+            if(!d->copies.empty()) {
+                TransferRecording rec;
+                rec.list = d->cmd;
+                rec.serial = d->serial;
+                rec.used = rp->used;
+                for(const detail::PassCopyRequest& q : d->copies) {
+                    CopyTargetObject* c = liveCopyTarget(q.target.get());
+                    if(q.colorIndex == detail::PassCopyRequest::DEPTH) rec.copyDepth(rp, c, q.x, q.y);
+                    else rec.copyColor(rp, q.colorIndex, c, q.x, q.y);
+                }
+            }
             d->closed = d->cmd->Close();
             d->cmd = nullptr;
         };
@@ -3851,6 +4598,7 @@ namespace yr {
         body(d);
         ctx->recording = false;
         d->passRef = RenderPass{};
+        d->copies.clear();
         ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
         submitPending();
         drainDebugMessages();
@@ -4146,6 +4894,122 @@ namespace yr {
         ctx->recording = true;
         ctx->recordingSerial = serial;
         body(d);
+        ctx->recording = false;
+        ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
+        submitPending();
+        drainDebugMessages();
+    }
+
+    // =====================================================================
+    // 복사 노드 (spec-04n G8a)
+    // =====================================================================
+    //
+    // 컴퓨트 노드와 같은 꼴(슬롯, 예약 번호, 묶음 제출)이고 늘 직렬로 기록합니다. 전이는 복사·읽기 절의 TransferRecording 이 복사마다
+    // 앞뒤로 쳐서 원래 상태로 되돌리므로, 노드 끝에 따로 할 일이 없습니다(저장 리소스는 COMMON 으로 돌아옴).
+
+    namespace {
+        /// 복사 노드의 백엔드 상태. TransferPass 의 state 가 이것을 가리킵니다. 기록 중 여부는 rec.list 로 봅니다.
+        struct TransferData : PassData {
+            TransferRecording rec;
+        };
+    }
+
+    void TransferPass::copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::copyColor outside recording"); return; }
+        d->rec.copyColor(static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
+        d->rec.copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
+        if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        }
+        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        }
+        d->rec.copyImageToTarget(t->resource, D3D12_RESOURCE_STATE_COMMON, x, y, c);   // 저장 텍스처는 노드 사이 COMMON
+        d->rec.markUsed(t->graphicsUse);
+    }
+
+    void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto b = static_cast<BufferObject*>(buffer.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale StorageBuffer handle"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::BUFFER) { YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage buffer"); return; }
+        if(offset % 4 || offset > b->size || c->size > b->size - offset) {
+            YR_DEBUG_ALERT("TransferPass::copy: range", offset, "+", c->size, "exceeds the buffer of", b->size, "bytes (or not 4-byte aligned)"); return;
+        }
+        BufferCopy& src = b->copies[b->fixed ? 0 : b->current];   // 갱신 가능 버퍼는 지금 사본(업로드 힙)
+        d->rec.copyBuffer(src.resource, b->fixed, offset, c->buffer, true, c->size);
+        d->rec.markUsed(src.graphicsUse);
+        d->rec.markUsed(b->graphicsUse);
+        d->rec.markUsed(c->graphicsUse);
+    }
+
+    void TransferGraph::execute() {
+        if(!ctx || !ctx->device) return;
+
+        // 노드 상태(할당자·명령 목록). 디바이스를 다시 만들었으면 새로. ComputeGraph::execute 와 같습니다.
+        auto d = data ? static_cast<TransferData*>(static_cast<NodeData*>(data)) : nullptr;
+        if(!d) {
+            d = new TransferData;
+            data = static_cast<NodeData*>(d);
+        }
+        if(!d->valid()) {
+            d->destroy();
+            bool ok = true;
+            for(Slot& s : d->slots) {
+                ok = ok && SUCCEEDED(ctx->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.allocator)));
+            }
+            ok = ok && SUCCEEDED(ctx->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d->slots[0].allocator, nullptr, IID_PPV_ARGS(&d->list)));
+            if(!ok) {
+                LOGWITH("Failed to create per-frame objects of a transfer node");
+                d->destroy();
+                return;
+            }
+            d->list->Close();   // 기록 상태로 만들어지므로 닫아 둠
+            d->deviceGeneration = ctx->generation;
+        }
+
+        // 1. 슬롯 기다림·명령 목록 열기·번호 예약
+        Slot& sl = d->slots[d->slot];
+        if(d->lastSerial > ctx->gq.submitted) submitPending();   // 목록이 아직 쌓여 있으면 먼저 냄(내기 전에는 다시 열 수 없음)
+        waitFence(sl.fenceValue);
+        sl.allocator->Reset();
+        d->list->Reset(sl.allocator, nullptr);
+        const uint64_t serial = ++ctx->gq.reserved;
+        sl.fenceValue = serial;
+        d->lastSerial = serial;
+        d->slot = (d->slot + 1) % SLOTS;
+
+        // 2. 기록: record(복사마다 앞뒤 전이) → 닫기. 병렬 표시는 무시하고 tick 에서 기록합니다(헤더)
+        ctx->recording = true;
+        ctx->recordingSerial = serial;
+        d->rec.list = d->list;
+        d->rec.serial = serial;
+        d->rec.used = nullptr;
+        if(recorder) {
+            TransferPass pass(d);
+            recorder->record(pass);
+        }
+        d->rec.list = nullptr;   // 밖에서 원시 함수를 부르면 알림
+        d->closed = d->list->Close();
         ctx->recording = false;
         ctx->pendingNodes.push_back({ d->list, serial, &d->closed });
         submitPending();

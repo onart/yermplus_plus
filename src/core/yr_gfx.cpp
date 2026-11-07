@@ -4,6 +4,7 @@
 #include "yr_update.h"
 #include "../platform/yr_gui_internal.h"
 #include "yr_update_priority.h"
+#include "yr_log.h"
 
 #include <algorithm>
 
@@ -143,6 +144,84 @@ namespace yr {
             std::vector<PresentGraph*> sinks;
             bool running = false;
         };
+    }
+
+    // =====================================================================
+    // 읽기 표·펌프 (spec-04n G8)
+    // =====================================================================
+    //
+    // 표 번호는 1 부터 단조 증가합니다. 콜백을 부르기 전인 표만 waiting 에 두고, isReadbackDone 은 "낸 적 있고 기다리는 중이 아님"입니다.
+    // 펌프는 기다리는 표가 있을 때만 살아 있는 프레임 작업(PRIORITY_READBACK)이고, 매 프레임 미뤄 둔 실패와 백엔드의 펜스를 봅니다.
+    // 그래서 화면 노드가 없어도(헤드리스 시험 틀) 돕니다.
+
+    namespace {
+        struct FailedReadback {
+            uint64_t id;
+            ReadbackCallback callback;
+            void* user;
+            GfxResult result;
+        };
+
+        uint64_t lastTicket = 0;
+        std::vector<uint64_t> waitingTickets;
+        std::vector<FailedReadback> failedReadbacks;
+
+        class ReadbackPump final : public Updatee {
+        public:
+            static void ensure(){
+                if(!inst) inst = new ReadbackPump;
+            }
+
+        private:
+            ReadbackPump() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_READBACK) {}
+
+            void update(std::chrono::nanoseconds) override {
+                detail::flushReadbackFailures();
+                detail::pollReadbacks();
+                if(waitingTickets.empty()){ inst = nullptr; delete this; }   // 자기 update 안의 파괴는 안전(설계 01)
+            }
+
+            inline static ReadbackPump* inst = nullptr;
+        };
+    }
+
+    uint64_t detail::issueReadbackTicket(){
+        const uint64_t id = ++lastTicket;
+        waitingTickets.push_back(id);
+        ReadbackPump::ensure();
+        return id;
+    }
+
+    void detail::retireReadbackTicket(uint64_t id){
+        auto it = std::find(waitingTickets.begin(), waitingTickets.end(), id);
+        if(it == waitingTickets.end()){ YR_DEBUG_ALERT("retiring an unknown readback ticket:", id); return; }
+        *it = waitingTickets.back();
+        waitingTickets.pop_back();
+    }
+
+    ReadbackTicket detail::failReadback(ReadbackCallback callback, void* user, GfxResult result){
+        if(!callback) return {};
+        const uint64_t id = issueReadbackTicket();
+        failedReadbacks.push_back({ id, callback, user, result });
+        return { id };
+    }
+
+    void detail::flushReadbackFailures(){
+        // 콜백 안에서 새 실패가 쌓일 수 있어 바꿔 들고 돕니다(새 것은 다음 펌프).
+        std::vector<FailedReadback> v;
+        v.swap(failedReadbacks);
+        for(const FailedReadback& f : v){
+            ReadbackResult r;
+            r.result = f.result;
+            retireReadbackTicket(f.id);
+            f.callback(r, f.user);
+        }
+    }
+
+    bool Graphics::isReadbackDone(ReadbackTicket ticket){
+        if(ticket.id == 0) return true;
+        if(ticket.id > lastTicket){ YR_DEBUG_ALERT("unknown readback ticket:", ticket.id); return true; }
+        return std::find(waitingTickets.begin(), waitingTickets.end(), ticket.id) == waitingTickets.end();
     }
 
     // =====================================================================

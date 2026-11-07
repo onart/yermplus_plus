@@ -570,6 +570,26 @@ namespace yr {
             std::vector<PassData*> activeJobs;          // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
             std::mutex variantMutex;                    // 세트 변형 생성·해제(디스크립터 풀)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
 
+            // ---- 읽기(spec-04n G8): 요청마다 원본을 중간 버퍼(CPU 가 읽는 메모리)로 옮기는 그래픽스 큐 제출 하나 ----
+            struct ReadbackStaging {
+                VkBuffer buffer{};
+                VmaAllocation alloc{};
+                uint8_t* mapped = nullptr;
+                VkDeviceSize capacity = 0;
+            };
+            struct PendingReadback {
+                uint64_t ticket = 0;
+                ReadbackCallback callback = nullptr;
+                void* user = nullptr;
+                uint64_t serial = 0;           // 옮기는 제출의 번호. 끝나면 콜백
+                ReadbackStaging staging;       // lost 면 비어 있음
+                bool lost = false;             // 디바이스를 놓았거나 제출이 실패함 → DEVICE_LOST 로 콜백
+                bool depth24 = false;          // D24 정수(32비트 칸의 아래 24비트) → float32 로 풀어 줌
+                ReadbackResult meta;           // data 를 뺀 결과(크기·포맷)
+            };
+            std::vector<ReadbackStaging> freeStaging;   // 다시 쓸 중간 버퍼(링). 크기가 맞는 것을 골라 씀
+            std::vector<PendingReadback> readbacks;     // 요청 순서
+
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 아직 남은 큐의 제출 칸에
             /// 매답니다. 해제 목록을 훑지 않습니다 — 칸이 끝나면 그 칸에 매달린 것만 놓입니다(spec-04b §6.1).
             void releaseWhenDone(VulkanObject* o) {
@@ -627,6 +647,14 @@ namespace yr {
                         live = LiveList{};
                     }
                     samplers.clear();
+                    // 읽기 중간 버퍼: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
+                    for(ReadbackStaging& s : freeStaging) vmaDestroyBuffer(vma, s.buffer, s.alloc);
+                    freeStaging.clear();
+                    for(PendingReadback& p : readbacks) {
+                        if(p.staging.buffer) vmaDestroyBuffer(vma, p.staging.buffer, p.staging.alloc);
+                        p.staging = ReadbackStaging{};
+                        p.lost = true;
+                    }
                     descriptorPools.destroy(device);   // 강제 정리한 세트는 풀과 함께 사라짐
                     layouts.destroy(device);
                     renderPasses.destroy(device);
@@ -1042,6 +1070,10 @@ namespace yr {
 
     void Graphics::free() {
         if(!ctx) return;
+        // 기다리던 읽기는 꼭 한 번 콜백합니다: 유휴를 기다려 끝난 것은 결과와 함께, 나머지(디바이스를 이미 놓은 것)는 DEVICE_LOST 로.
+        if(ctx->device) deviceWaitIdle();
+        detail::pollReadbacks();
+        detail::flushReadbackFailures();
         delete ctx;
         ctx = nullptr;
     }
@@ -3725,6 +3757,7 @@ namespace yr {
             RenderPass passRef;             // 패스 노드: 기록 동안 패스를 살려 둠(tick 이 복사해 넘기고, 거둘 때 놓음)
             PassRecorder* recorder = nullptr;
             std::vector<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
+            std::vector<detail::PassCopyRequest> copies;   // 패스 노드: 이번 기록 끝의 일회성 복사(tick 이 옮겨 넣고, 거둘 때 놓음)
             bool parallelJob = false;       // 풀에 던졌고 아직 거두지 않음
 
             bool valid() const { return ctx && ctx->device && pool && deviceGeneration == ctx->generation; }
@@ -4275,6 +4308,777 @@ namespace yr {
         draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
     }
 
+    // =====================================================================
+    // 복사·읽기 (spec-04n G8a)
+    // =====================================================================
+    //
+    // 받는 쪽(CopyTarget)
+    //   BUFFER : GPU 전용 메모리의 버퍼(전송 받기·보내기). 텍셀은 행 패딩 없이 꽉 채웁니다(bufferRowLength 0). D24S8 의 깊이 면은
+    //            32비트 칸의 아래 24비트(위 8비트는 정해지지 않음), D32F 는 float 그대로입니다(사양 Copying Data Between Buffers and Images).
+    //   TEXTURE: 원본과 같은 포맷의 샘플링 이미지(깊이면 깊이 이미지, 뷰는 깊이 면). 복사 사이에는 늘 SHADER_READ_ONLY 입니다.
+    //   AUTO   : Vulkan 은 색·깊이 모두 버퍼로 직접 복사되므로 늘 BUFFER 입니다.
+    // 복사 기록(TransferRecording)
+    //   시작에 전역 배리어 하나(앞선 첨부·셰이더·전송 쓰기 → 전송 단계). 복사마다 앞 배리어로 원본을 TRANSFER_SRC·받는 쪽을 TRANSFER_DST 로
+    //   넘기고(앞 복사의 쓰기 → 이 복사도 함께), 뒤 배리어로 되돌립니다. 뒤 배리어의 둘째 범위가 정점 입력·셰이더·첨부·전송이라 뒤 노드의
+    //   읽기(받은 것)와 쓰기(원본을 덮어씀)가 모두 이 복사 뒤에 옵니다 — 컴퓨트 노드의 시작 배리어는 전송 단계를 기다리지 않으므로 여기서 맞춥니다.
+    //   원본의 레이아웃은 되돌리므로 패스의 레이아웃 추적(colorLayout·depthLayout)이 바뀌지 않습니다(UNDEFINED 였으면 TRANSFER_SRC 로 남김).
+    // 읽기
+    //   요청 때 원본 → 중간 버퍼(CPU 가 읽는 메모리, 링으로 다시 씀) 복사를 그래픽스 큐에 바로 냅니다. 직렬 노드가 기록 중이면 그 제출 앞에
+    //   싣습니다. 그 번호가 끝나면 펌프(detail::pollReadbacks)가 콜백을 부릅니다.
+
+    namespace {
+        struct CopyTargetObject : VulkanObject {
+            enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
+            Source source = Source::COLOR;
+            CopyTargetKind kind = CopyTargetKind::BUFFER;
+            TextureFormat format = TextureFormat::NONE;
+            uint32_t width = 0, height = 0;
+            VkDeviceSize size = 0;            // BUFFER 의 바이트 수
+            VkImageAspectFlags aspects = 0;   // TEXTURE 의 배리어 면(D24S8 이면 깊이 + 스텐실)
+            VkBuffer buffer{};
+            VmaAllocation alloc{};
+            Texture texture;
+
+            /// 필드를 채운 뒤 GPU 쪽을 만듭니다. TEXTURE 는 처음부터 SHADER_READ_ONLY 로 넘기고(createRenderPass 의 sampledAfter 와 같은 꼴),
+            /// 만든 텍스처 객체를 *made 로 돌려줍니다(핸들은 Graphics 가 씌움 — 생성자가 friend 전용).
+            VkResult allocate(TextureObject** made) {
+                if(kind == CopyTargetKind::BUFFER) {
+                    return createVkBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false, &buffer, &alloc, nullptr);
+                }
+                const bool depth = isDepthFormat(format);
+                aspects = depth ? (hasStencil(format) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT))
+                    : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT);
+                auto t = std::make_unique<TextureObject>();
+                t->format = toVkFormat(format);
+                t->engineFormat = format;
+                t->width = width;
+                t->height = height;
+                t->destroy = destroyTexture;
+                VkImageCreateInfo ii{};
+                ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+                ii.imageType = VK_IMAGE_TYPE_2D;
+                ii.format = t->format;
+                ii.extent = { width, height, 1 };
+                ii.mipLevels = 1;
+                ii.arrayLayers = 1;
+                ii.samples = VK_SAMPLE_COUNT_1_BIT;
+                ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+                ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                VmaAllocationCreateInfo ai{};
+                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                VkResult r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                if(r == VK_SUCCESS) {
+                    VkImageViewCreateInfo vi{};
+                    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                    vi.image = t->image;
+                    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                    vi.format = t->format;
+                    vi.subresourceRange = { depth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
+                    r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+                }
+                if(r == VK_SUCCESS) {
+                    t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                    if(!t->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
+                }
+                if(r == VK_SUCCESS) r = openUploadCmd();
+                if(r != VK_SUCCESS) {
+                    destroyTexture(t.release(), ctx->vma);
+                    return r;
+                }
+                VkImageMemoryBarrier init = layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                init.subresourceRange.aspectMask = aspects;
+                UploadRecorder& u = ctx->upload;
+                if(ctx->hasTransferQueue) u.acquireImages.push_back(init);   // 아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음
+                else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                    | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &init);
+                t->uploadSerial = UNSUBMITTED;
+                u.stamps.push_back(t.get());
+                r = finishCreationUpload();
+                if(r != VK_SUCCESS) {   // 실행되지 않음(번호 0)
+                    destroyTexture(t.release(), ctx->vma);
+                    return r;
+                }
+                t->releaseGpu = releaseTextureGpu;
+                t->generation = ctx->generation;
+                ctx->live.link(t.get());
+                *made = t.release();
+                return VK_SUCCESS;
+            }
+        };
+
+        void destroyCopyTarget(VulkanObject* o, VmaAllocator vma) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            if(vma && c->buffer) vmaDestroyBuffer(vma, c->buffer, c->alloc);
+            delete c;   // 텍스처의 참조도 여기서 놓임
+        }
+
+        void releaseCopyTargetGpu(VulkanObject* o, VmaAllocator vma) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            if(c->buffer) vmaDestroyBuffer(vma, c->buffer, c->alloc);
+            c->buffer = VK_NULL_HANDLE;
+            c->alloc = VK_NULL_HANDLE;
+        }
+
+        /// 빈 핸들·옛 디바이스의 핸들이면 nullptr.
+        CopyTargetObject* liveCopyTarget(detail::GfxObject* o) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            return c && isCurrent(c) ? c : nullptr;
+        }
+
+        /// 뒤 배리어의 둘째 범위: 받은 것을 읽거나 원본을 덮어쓸 수 있는 모든 단계(정점 입력·셰이더·첨부·전송).
+        constexpr VkPipelineStageFlags AFTER_COPY_STAGES = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        constexpr VkAccessFlags AFTER_COPY_ACCESS = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT
+            | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+            | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+
+        /// 복사를 기록하는 동안의 상태. 복사 노드·패스 노드의 일회성 복사·읽기가 함께 씁니다. 검사에 걸리면 알리고 false(기록 안 함).
+        struct TransferRecording {
+            VkCommandBuffer cmd{};
+            uint64_t serial = 0;
+            std::vector<uint64_t*>* used = nullptr;   // 병렬 패스 노드의 기록이면 모았다가 waitRecording 이 찍음(RenderPassObject::markUsed 와 같음)
+
+            void markUsed(uint64_t& graphicsUse) {
+                if(used) used->push_back(&graphicsUse);
+                else graphicsUse = serial;
+            }
+
+            /// 앞선 쓰기(첨부·셰이더·전송)를 전송 단계가 보게 합니다. 복사들 앞에 한 번.
+            void begin() {
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT
+                    | VK_ACCESS_TRANSFER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                        | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+            }
+
+            /// 이미지의 (x, y) 부터 width × height 를 dstBuffer(꽉 채움) 또는 dstTexture 로 옮깁니다.
+            /// *layout 은 원본의 지금 레이아웃이고, GENERAL(저장 텍스처)이면 넘기지 않습니다.
+            void copyImage(VkImage image, VkImageAspectFlags barrierAspects, VkImageAspectFlags copyAspect, VkImageLayout* layout,
+                uint32_t x, uint32_t y, uint32_t width, uint32_t height, VkBuffer dstBuffer, TextureObject* dstTexture, VkImageAspectFlags dstAspects) {
+                const VkImageLayout old = *layout;
+                const bool general = old == VK_IMAGE_LAYOUT_GENERAL;
+                const VkImageLayout srcLayout = general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                const VkImageLayout after = general ? VK_IMAGE_LAYOUT_GENERAL : old == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : old;
+
+                // 앞: 원본 → TRANSFER_SRC, 받는 텍스처 → TRANSFER_DST, 앞 복사의 쓰기 → 이 복사(같은 받는 쪽을 다시 쓰는 경우)
+                VkImageMemoryBarrier barriers[2]{};
+                uint32_t n = 0;
+                if(!general) {
+                    barriers[n] = layoutTransitionBarrier(image, old, srcLayout, 0, VK_ACCESS_TRANSFER_READ_BIT, 1, 1);
+                    barriers[n++].subresourceRange.aspectMask = barrierAspects;
+                }
+                if(dstTexture) {
+                    barriers[n] = layoutTransitionBarrier(dstTexture->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        0, VK_ACCESS_TRANSFER_WRITE_BIT, 1, 1);
+                    barriers[n++].subresourceRange.aspectMask = dstAspects;
+                }
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, n, barriers);
+
+                if(dstTexture) {
+                    VkImageCopy c{};
+                    c.srcSubresource = { copyAspect, 0, 0, 1 };
+                    c.srcOffset = { int32_t(x), int32_t(y), 0 };
+                    c.dstSubresource = { copyAspect, 0, 0, 1 };
+                    c.extent = { width, height, 1 };
+                    vkCmdCopyImage(cmd, image, srcLayout, dstTexture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+                }
+                else {
+                    VkBufferImageCopy c{};
+                    c.imageSubresource = { copyAspect, 0, 0, 1 };
+                    c.imageOffset = { int32_t(x), int32_t(y), 0 };
+                    c.imageExtent = { width, height, 1 };
+                    vkCmdCopyImageToBuffer(cmd, image, srcLayout, dstBuffer, 1, &c);
+                }
+
+                // 뒤: 원본을 되돌리고, 받은 텍스처를 셰이더 읽기로, 받은 쓰기를 뒤의 읽기·쓰기에(AFTER_COPY_*)
+                n = 0;
+                if(!general) {
+                    barriers[n] = layoutTransitionBarrier(image, srcLayout, after, 0, AFTER_COPY_ACCESS, 1, 1);
+                    barriers[n++].subresourceRange.aspectMask = barrierAspects;
+                }
+                if(dstTexture) {
+                    barriers[n] = layoutTransitionBarrier(dstTexture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, AFTER_COPY_ACCESS, 1, 1);
+                    barriers[n++].subresourceRange.aspectMask = dstAspects;
+                }
+                mb.dstAccessMask = AFTER_COPY_ACCESS;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, AFTER_COPY_STAGES, 0, 1, &mb, 0, nullptr, n, barriers);
+                *layout = after;
+            }
+
+            /// 버퍼 [offset, offset + size) → dst 의 0 부터.
+            void copyBuffer(VkBuffer src, VkDeviceSize offset, VkBuffer dst, VkDeviceSize size) {
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+                const VkBufferCopy c{ offset, 0, size };
+                vkCmdCopyBuffer(cmd, src, dst, 1, &c);
+                mb.dstAccessMask = AFTER_COPY_ACCESS;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, AFTER_COPY_STAGES, 0, 1, &mb, 0, nullptr, 0, nullptr);
+            }
+
+            /// 받는 쪽으로의 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
+            void copyImageToTarget(VkImage image, VkImageAspectFlags barrierAspects, VkImageAspectFlags copyAspect, VkImageLayout* layout,
+                uint32_t x, uint32_t y, CopyTargetObject* c) {
+                auto t = static_cast<TextureObject*>(c->texture.get());
+                copyImage(image, barrierAspects, copyAspect, layout, x, y, c->width, c->height, c->buffer, t, c->aspects);
+                markUsed(c->graphicsUse);
+                if(t) markUsed(t->graphicsUse);
+            }
+
+            /// 패스 색 타깃 i → 받는 쪽.
+            bool copyColor(RenderPassObject* rp, uint32_t i, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !isCurrent(rp)) { YR_DEBUG_ALERT("copyColor: empty or stale RenderPass handle"); return false; }
+                if(i >= rp->colorCount || !rp->colors[i]) { YR_DEBUG_ALERT("copyColor: the pass has no off-screen color target", i); return false; }
+                if(!rp->options.color[i].copySource) { YR_DEBUG_ALERT("copyColor: color target", i, "was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyColor: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::COLOR || c->format != rp->options.color[i].format) {
+                    YR_DEBUG_ALERT("copyColor: the CopyTarget was not made for a color target of this format"); return false;
+                }
+                if(x > rp->extent.width || c->width > rp->extent.width - x || y > rp->extent.height || c->height > rp->extent.height - y) {
+                    YR_DEBUG_ALERT("copyColor: rectangle", x, y, c->width, c->height, "exceeds the target", rp->extent.width, rp->extent.height); return false;
+                }
+                auto t = static_cast<TextureObject*>(rp->colors[i].get());
+                copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &rp->colorLayout[i], x, y, c);
+                markUsed(t->graphicsUse);
+                markUsed(rp->graphicsUse);
+                return true;
+            }
+
+            /// 패스 깊이 타깃 → 받는 쪽(깊이 면만).
+            bool copyDepth(RenderPassObject* rp, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !isCurrent(rp)) { YR_DEBUG_ALERT("copyDepth: empty or stale RenderPass handle"); return false; }
+                if(!rp->depth) { YR_DEBUG_ALERT("copyDepth: the pass has no depth target"); return false; }
+                if(!rp->options.depth.copySource) { YR_DEBUG_ALERT("copyDepth: the depth target was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyDepth: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::DEPTH || c->format != rp->options.depth.format) {
+                    YR_DEBUG_ALERT("copyDepth: the CopyTarget was not made for a depth target of this format"); return false;
+                }
+                if(x > rp->extent.width || c->width > rp->extent.width - x || y > rp->extent.height || c->height > rp->extent.height - y) {
+                    YR_DEBUG_ALERT("copyDepth: rectangle", x, y, c->width, c->height, "exceeds the target", rp->extent.width, rp->extent.height); return false;
+                }
+                auto t = static_cast<TextureObject*>(rp->depth.get());
+                copyImageToTarget(t->image, rp->depthAspects, VK_IMAGE_ASPECT_DEPTH_BIT, &rp->depthLayout, x, y, c);
+                markUsed(t->graphicsUse);
+                markUsed(rp->graphicsUse);
+                return true;
+            }
+        };
+
+        // ---- 읽기 요청 하나(Graphics::readback 세 갈래가 함께 씀) ----
+        struct ReadbackRequest {
+            VkCommandBuffer cmd{};
+            VulkanContext::ReadbackStaging staging;
+            TransferRecording rec;
+
+            /// need 바이트가 드는 중간 버퍼를 고르고(없으면 만듦) 그래픽스 큐 명령 버퍼를 엽니다. 실패하면 아무것도 남기지 않습니다.
+            VkResult open(VkDeviceSize need) {
+                std::vector<VulkanContext::ReadbackStaging>& pool = ctx->freeStaging;
+                size_t best = pool.size();
+                for(size_t i = 0; i < pool.size(); ++i) {
+                    if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
+                }
+                if(best < pool.size()) {
+                    staging = pool[best];
+                    pool.erase(pool.begin() + static_cast<ptrdiff_t>(best));
+                }
+                else {
+                    VkBufferCreateInfo bi{};
+                    bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+                    bi.size = alignUp(std::max<VkDeviceSize>(need, 4), 4096);
+                    bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                    bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                    VmaAllocationCreateInfo ai{};
+                    ai.usage = VMA_MEMORY_USAGE_AUTO;
+                    ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;   // CPU 가 읽음(캐시되는 메모리 선호)
+                    VmaAllocationInfo info{};
+                    const VkResult r = vmaCreateBuffer(ctx->vma, &bi, &ai, &staging.buffer, &staging.alloc, &info);
+                    if(r != VK_SUCCESS) return r;
+                    staging.mapped = static_cast<uint8_t*>(info.pMappedData);
+                    staging.capacity = bi.size;
+                }
+                QueueTimeline& g = ctx->gq;
+                VkResult r = VK_SUCCESS;
+                if(!g.freeCmds.empty()) {
+                    cmd = g.freeCmds.back();
+                    g.freeCmds.pop_back();
+                }
+                else {
+                    VkCommandBufferAllocateInfo ai{};
+                    ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+                    ai.commandPool = g.pool;
+                    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                    ai.commandBufferCount = 1;
+                    r = vkAllocateCommandBuffers(ctx->device, &ai, &cmd);
+                }
+                if(r == VK_SUCCESS) {
+                    VkCommandBufferBeginInfo bi{};
+                    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+                    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                    r = vkBeginCommandBuffer(cmd, &bi);
+                    if(r != VK_SUCCESS) g.freeCmds.push_back(cmd);
+                }
+                if(r != VK_SUCCESS) {
+                    cmd = VK_NULL_HANDLE;
+                    ctx->freeStaging.push_back(staging);
+                    return r;
+                }
+                // 번호는 낼 때 정해지므로, 원본에 찍을 번호는 기록 중인 직렬 노드면 그 번호, 아니면 다음에 낼 번호(쌓인 노드를 먼저 냄)
+                rec.cmd = cmd;
+                rec.serial = ctx->recording ? ctx->recordingSerial : g.reserved + 1;
+                rec.begin();
+                return VK_SUCCESS;
+            }
+
+            /// 중간 버퍼를 CPU 가 읽게 넘기고 닫아 냅니다. 성공하면 기다리는 읽기로 쌓고 표를 돌려줍니다.
+            /// 실패하면 중간 버퍼를 돌려놓고 실패 콜백을 예약합니다.
+            ReadbackTicket submit(ReadbackCallback callback, void* user, const ReadbackResult& meta, bool depth24) {
+                VkMemoryBarrier mb{};
+                mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+                VkResult r = vkEndCommandBuffer(cmd);
+                QueueTimeline& g = ctx->gq;
+                uint64_t serial = 0;
+                if(r == VK_SUCCESS && ctx->recording) {
+                    ctx->rides.push_back({ cmd, VK_NULL_HANDLE });   // 기록 중인 직렬 노드의 제출 앞에 실음
+                    serial = ctx->recordingSerial;
+                }
+                else if(r == VK_SUCCESS) {
+                    r = submitPending();   // 먼저 돈 노드를 먼저 냄(그래프 실행 밖이면 쌓인 것이 없음)
+                    VkFence fence{};
+                    if(r == VK_SUCCESS && !g.freeFences.empty()) {
+                        fence = g.freeFences.back();
+                        g.freeFences.pop_back();
+                    }
+                    else if(r == VK_SUCCESS) {
+                        VkFenceCreateInfo fi{};
+                        fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                        r = vkCreateFence(ctx->device, &fi, nullptr, &fence);
+                    }
+                    if(r == VK_SUCCESS) {
+                        VkSubmitInfo si{};
+                        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                        si.commandBufferCount = 1;
+                        si.pCommandBuffers = &cmd;
+                        r = vkQueueSubmit(g.queue, 1, &si, fence);
+                    }
+                    if(r == VK_SUCCESS) {
+                        serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음(open 이 찍은 번호와 같음)
+                        g.submitted = serial;
+                        g.pending.push_back({ serial, fence, true, { cmd }, {}, {} });
+                        g.onSubmitted();
+                    }
+                    else {
+                        if(fence) g.freeFences.push_back(fence);
+                        g.freeCmds.push_back(cmd);
+                    }
+                }
+                else {
+                    g.freeCmds.push_back(cmd);
+                }
+                cmd = VK_NULL_HANDLE;
+                if(r != VK_SUCCESS) {
+                    ctx->freeStaging.push_back(staging);
+                    failVk(r);
+                    return detail::failReadback(callback, user, toResult(r));
+                }
+                VulkanContext::PendingReadback p;
+                p.ticket = detail::issueReadbackTicket();
+                p.callback = callback;
+                p.user = user;
+                p.serial = serial;
+                p.staging = staging;
+                p.depth24 = depth24;
+                p.meta = meta;
+                ctx->readbacks.push_back(p);
+                detail::setGfxResult(GfxResult::OK);
+                return { p.ticket };
+            }
+        };
+    }
+
+    // ---- 받는 쪽 만들기 ----
+
+    CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !isCurrent(rp) || colorIndex >= TargetLayout::MAX_COLOR_TARGETS || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(colorIndex >= rp->colorCount || !rp->colors[colorIndex] || !rp->options.color[colorIndex].copySource) {   // 화면 패스는 colors 가 빔
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.color[colorIndex].format;
+        if(width == 0) width = rp->extent.width;
+        if(height == 0) height = rp->extent.height;
+        if(width > rp->extent.width || height > rp->extent.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::COLOR;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
+        c->format = format;
+        c->width = width;
+        c->height = height;
+        c->size = VkDeviceSize(width) * height * formatBytes(format);
+        c->destroy = destroyCopyTarget;
+        TextureObject* made = nullptr;
+        const VkResult r = c->allocate(&made);
+        if(r != VK_SUCCESS) {
+            destroyCopyTarget(c.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->releaseGpu = releaseCopyTargetGpu;
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !isCurrent(rp) || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!rp->depth || !rp->options.depth.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.depth.format;
+        if(width == 0) width = rp->extent.width;
+        if(height == 0) height = rp->extent.height;
+        if(width > rp->extent.width || height > rp->extent.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::DEPTH;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이 면도 버퍼로 직접 복사됨
+        c->format = format;
+        c->width = width;
+        c->height = height;
+        c->size = VkDeviceSize(width) * height * 4;   // D32F 는 float, D24S8 의 깊이 면은 32비트 칸
+        c->destroy = destroyCopyTarget;
+        TextureObject* made = nullptr;
+        const VkResult r = c->allocate(&made);
+        if(r != VK_SUCCESS) {
+            destroyCopyTarget(c.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->releaseGpu = releaseCopyTargetGpu;
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !isCurrent(t) || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        if(width == 0) width = t->width;
+        if(height == 0) height = t->height;
+        if(width > t->width || height > t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::TEXTURE;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
+        c->format = t->engineFormat;
+        c->width = width;
+        c->height = height;
+        c->size = VkDeviceSize(width) * height * formatBytes(t->engineFormat);
+        c->destroy = destroyCopyTarget;
+        TextureObject* made = nullptr;
+        const VkResult r = c->allocate(&made);
+        if(r != VK_SUCCESS) {
+            destroyCopyTarget(c.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->releaseGpu = releaseCopyTargetGpu;
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createCopyTarget(const StorageBuffer& buffer, uint64_t size) {
+        if(!deviceReady()) return {};
+        collectRetired();
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !isCurrent(b) || size % 4 || size > b->size) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::BUFFER;
+        c->kind = CopyTargetKind::BUFFER;
+        c->size = size ? size : b->size;
+        c->destroy = destroyCopyTarget;
+        TextureObject* made = nullptr;
+        const VkResult r = c->allocate(&made);
+        if(r != VK_SUCCESS) {
+            destroyCopyTarget(c.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->releaseGpu = releaseCopyTargetGpu;
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    void CopyTarget::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    CopyTargetKind CopyTarget::kind() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return CopyTargetKind::BUFFER; }
+        return c->kind;
+    }
+
+    TextureFormat CopyTarget::format() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return TextureFormat::NONE; }
+        return c->format;
+    }
+
+    uint32_t CopyTarget::width() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->width;
+    }
+
+    uint32_t CopyTarget::height() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->height;
+    }
+
+    uint64_t CopyTarget::size() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->source == CopyTargetObject::Source::BUFFER ? c->size : 0;
+    }
+
+    Texture CopyTarget::texture() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return {}; }
+        return c->texture;
+    }
+
+    // ---- 읽기 ----
+
+    ReadbackTicket Graphics::readback(const CopyTarget& target, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        collectRetired();
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!c) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        const bool buffer = c->source == CopyTargetObject::Source::BUFFER;
+        const bool depth = c->source == CopyTargetObject::Source::DEPTH;
+        ReadbackResult meta;
+        meta.format = buffer ? TextureFormat::NONE : depth ? TextureFormat::D32_FLOAT : c->format;
+        meta.width = c->width;
+        meta.height = c->height;
+        meta.rowBytes = buffer ? 0 : c->width * formatBytes(meta.format);
+        meta.size = buffer ? static_cast<size_t>(c->size) : size_t(meta.rowBytes) * c->height;
+        ReadbackRequest q;
+        VkResult r = q.open(c->size);   // 텍스처 원본도 꽉 찬 텍셀 바이트 수(깊이는 텍셀당 4)
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return detail::failReadback(callback, user, toResult(r));
+        }
+        if(c->kind == CopyTargetKind::BUFFER) {
+            q.rec.copyBuffer(c->buffer, 0, q.staging.buffer, c->size);
+        }
+        else {
+            auto t = static_cast<TextureObject*>(c->texture.get());
+            VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 복사 사이에는 늘 이 레이아웃
+            q.rec.copyImage(t->image, c->aspects, depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, &layout,
+                0, 0, c->width, c->height, q.staging.buffer, nullptr, 0);
+            q.rec.markUsed(t->graphicsUse);
+        }
+        q.rec.markUsed(c->graphicsUse);
+        return q.submit(callback, user, meta, depth && c->format == TextureFormat::D24_UNORM_S8_UINT);
+    }
+
+    ReadbackTicket Graphics::readback(const Texture& texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+        ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        collectRetired();
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !isCurrent(t)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
+        }
+        if(x >= t->width || y >= t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(width == 0) width = t->width - x;
+        if(height == 0) height = t->height - y;
+        if(width > t->width - x || height > t->height - y) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        ReadbackResult meta;
+        meta.format = t->engineFormat;
+        meta.width = width;
+        meta.height = height;
+        meta.rowBytes = width * formatBytes(t->engineFormat);
+        meta.size = size_t(meta.rowBytes) * height;
+
+        ReadbackRequest q;
+        VkResult r = q.open(meta.size);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return detail::failReadback(callback, user, toResult(r));
+        }
+        VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;   // 저장 텍스처는 늘 GENERAL
+        q.rec.copyImage(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &layout, x, y, width, height, q.staging.buffer, nullptr, 0);
+        q.rec.markUsed(t->graphicsUse);
+        return q.submit(callback, user, meta, false);
+    }
+
+    ReadbackTicket Graphics::readback(const StorageBuffer& buffer, uint64_t offset, uint64_t size, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        collectRetired();
+        auto b = static_cast<BufferObject*>(buffer.get());
+        if(!b || !isCurrent(b) || offset % 4 || size % 4 || offset >= b->size || size > b->size - offset) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(size == 0) size = b->size - offset;
+        ReadbackResult meta;
+        meta.size = static_cast<size_t>(size);
+
+        ReadbackRequest q;
+        VkResult r = q.open(size);
+        if(r != VK_SUCCESS) {
+            failVk(r);
+            return detail::failReadback(callback, user, toResult(r));
+        }
+        BufferCopy& src = b->copies[b->current];   // 갱신 가능 버퍼는 지금 사본(마지막 update 의 내용)
+        q.rec.copyBuffer(src.buffer, offset, q.staging.buffer, size);
+        q.rec.markUsed(src.graphicsUse);
+        q.rec.markUsed(b->graphicsUse);
+        return q.submit(callback, user, meta, false);
+    }
+
+    void detail::pollReadbacks() {
+        if(!ctx) return;
+        if(ctx->device) collectRetired();
+        // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
+        std::vector<VulkanContext::PendingReadback> done;
+        std::vector<VulkanContext::PendingReadback>& v = ctx->readbacks;
+        for(size_t i = 0; i < v.size();) {
+            if(v[i].lost || (ctx->device && ctx->gq.isDone(ctx->device, v[i].serial))) {
+                done.push_back(v[i]);
+                v.erase(v.begin() + static_cast<ptrdiff_t>(i));
+            }
+            else ++i;
+        }
+        std::vector<float> unpacked;
+        for(VulkanContext::PendingReadback& p : done) {
+            ReadbackResult res = p.meta;
+            if(p.lost) {
+                res = ReadbackResult{};
+                res.result = GfxResult::DEVICE_LOST;
+            }
+            else {
+                vmaInvalidateAllocation(ctx->vma, p.staging.alloc, 0, VK_WHOLE_SIZE);   // 일관 메모리면 아무것도 안 함
+                res.data = p.staging.mapped;
+                if(p.depth24) {   // 32비트 칸의 아래 24비트 정수 → [0, 1] float
+                    const size_t n = size_t(res.width) * res.height;
+                    unpacked.resize(n);
+                    for(size_t k = 0; k < n; ++k) {
+                        uint32_t bits;
+                        std::memcpy(&bits, p.staging.mapped + k * 4, 4);
+                        unpacked[k] = float(bits & 0xFFFFFFu) / 16777215.0f;
+                    }
+                    res.data = unpacked.data();
+                }
+            }
+            retireReadbackTicket(p.ticket);
+            p.callback(res, p.user);
+            if(p.staging.buffer && ctx && ctx->device) {
+                // 링: 넷까지 두고 나머지는 놓음
+                if(ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);
+                else vmaDestroyBuffer(ctx->vma, p.staging.buffer, p.staging.alloc);
+            }
+        }
+    }
+
     // ---- 노드 제출(spec-04j G5c 조인 꼴) ----
     // 노드는 execute 때 제출 번호를 예약하고(gq.reserved), 기록을 마치면(병렬이면 풀에 던지면) pendingNodes 에 쌓습니다. 직렬 노드·화면
     // 노드·프레임 끝(flushGraphicsFrame)은 submitPending 으로 앞의 병렬 기록을 기다린 뒤 쌓인 것을 도는 순서대로 한 번에 냅니다. 그래서
@@ -4296,6 +5100,7 @@ namespace yr {
                     rp->parallelBusy = false;
                 }
                 d->passRef = RenderPass{};
+                d->copies.clear();   // 받는 쪽 핸들은 tick 에서 놓음
             }
         }
 
@@ -4433,6 +5238,8 @@ namespace yr {
         d->serial = serial;
         d->recorder = recorder;
         d->passRef = pass;
+        d->copies.swap(copyRequests);   // 일회성 복사는 이 실행이 소비(핸들은 거둘 때 tick 에서 놓음)
+        copyRequests.clear();
         bool parallel = isParallel() && ctx->pool;
         if(parallel && rp->parallelBusy) {
             LOGWITH("Two parallel pass nodes hold the same render pass; recording the second one serially");
@@ -4529,6 +5336,21 @@ namespace yr {
                 vkCmdPipelineBarrier(cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     0, 0, nullptr, 0, nullptr, barrierCount, barriers);
             }
+
+            // 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록(앞 전역 배리어, 복사마다 앞뒤 배리어)
+            if(!d->copies.empty()) {
+                TransferRecording rec;
+                rec.cmd = cmd;
+                rec.serial = serial;
+                rec.used = rp->used;
+                rec.begin();
+                for(const detail::PassCopyRequest& q : d->copies) {
+                    auto c = static_cast<CopyTargetObject*>(q.target.get());
+                    if(c && !isCurrent(c)) c = nullptr;
+                    if(q.colorIndex == detail::PassCopyRequest::DEPTH) rec.copyDepth(rp, c, q.x, q.y);
+                    else rec.copyColor(rp, q.colorIndex, c, q.x, q.y);
+                }
+            }
             vkEndCommandBuffer(cmd);
         };
 
@@ -4551,6 +5373,7 @@ namespace yr {
         ctx->recording = false;
         d->cmd = VK_NULL_HANDLE;
         d->passRef = RenderPass{};
+        d->copies.clear();
         ctx->pendingNodes.push_back({ sl.cmd, serial, std::move(ctx->rides) });
         ctx->rides.clear();
         submitPending();
@@ -4795,6 +5618,136 @@ namespace yr {
         ctx->recording = true;
         ctx->recordingSerial = serial;
         body(d);
+        ctx->recording = false;
+        ctx->pendingNodes.push_back({ sl.cmd, serial, std::move(ctx->rides) });
+        ctx->rides.clear();
+        submitPending();
+    }
+
+    // =====================================================================
+    // 복사 노드 (spec-04n G8a)
+    // =====================================================================
+    //
+    // 컴퓨트 노드와 같은 꼴(노드 명령 풀·슬롯, 기록 중 rides, 예약 번호)이고 늘 직렬로 기록합니다. 배리어는 복사·읽기 절의 TransferRecording 이
+    // 칩니다: 시작에 전역 배리어 하나, 복사마다 앞뒤 배리어. 노드 끝에서 따로 넘길 것이 없습니다(뒤 배리어가 이미 뒤 노드의 모든 단계에 엶).
+
+    namespace {
+        /// 복사 노드의 백엔드 상태. TransferPass 의 state 가 이것을 가리킵니다. 기록 중 여부는 rec.cmd 로 봅니다.
+        struct TransferData : PassData {
+            TransferRecording rec;
+        };
+    }
+
+    void TransferPass::copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.cmd) { YR_DEBUG_ALERT("TransferPass::copyColor outside recording"); return; }
+        d->rec.copyColor(static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.cmd) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
+        d->rec.copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.cmd) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
+        if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        }
+        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        }
+        VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;   // 저장 텍스처는 늘 GENERAL
+        d->rec.copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &layout, x, y, c);
+        d->rec.markUsed(t->graphicsUse);
+    }
+
+    void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->rec.cmd) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto b = static_cast<BufferObject*>(buffer.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!b || !isCurrent(b)) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale StorageBuffer handle"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::BUFFER) { YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage buffer"); return; }
+        if(offset % 4 || offset > b->size || c->size > b->size - offset) {
+            YR_DEBUG_ALERT("TransferPass::copy: range", offset, "+", c->size, "exceeds the buffer of", b->size, "bytes (or not 4-byte aligned)"); return;
+        }
+        BufferCopy& src = b->copies[b->current];   // 갱신 가능 버퍼는 지금 사본
+        d->rec.copyBuffer(src.buffer, offset, c->buffer, c->size);
+        d->rec.markUsed(src.graphicsUse);
+        d->rec.markUsed(b->graphicsUse);
+        d->rec.markUsed(c->graphicsUse);
+    }
+
+    void TransferGraph::execute() {
+        if(!ctx || !ctx->device) return;
+
+        // 노드 상태(명령 풀·슬롯). 디바이스를 다시 만들었으면 새로. ComputeGraph::execute 와 같습니다.
+        auto d = data ? static_cast<TransferData*>(static_cast<NodeData*>(data)) : nullptr;
+        if(!d) {
+            d = new TransferData;
+            data = static_cast<NodeData*>(d);
+        }
+        if(!d->valid()) {
+            d->destroy();
+            VkCommandPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pi.queueFamilyIndex = ctx->graphicsFamily;
+            if(vkCreateCommandPool(ctx->device, &pi, nullptr, &d->pool) != VK_SUCCESS) {
+                d->pool = VK_NULL_HANDLE;
+                return;
+            }
+            d->deviceGeneration = ctx->generation;
+            VkCommandBuffer cmds[SLOTS]{};
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = d->pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = SLOTS;
+            if(vkAllocateCommandBuffers(ctx->device, &ai, cmds) != VK_SUCCESS) {
+                LOGWITH("Failed to create per-frame objects of a transfer node");
+                d->destroy();
+                return;
+            }
+            for(uint32_t i = 0; i < SLOTS; ++i) d->slots[i].cmd = cmds[i];
+        }
+
+        // 1. 이 슬롯의 앞선 제출이 끝나기를 기다림(명령 버퍼를 다시 씀). 아직 내지 않았으면 먼저 냄
+        PassData::Slot& sl = d->slots[d->slot];
+        if(sl.serial > ctx->gq.submitted) submitPending();
+        if(!ctx->gq.waitFor(ctx->device, sl.serial)) return;
+
+        // 2. 제출 번호 예약. 병렬 표시는 무시하고 tick 에서 기록합니다(헤더)
+        const uint64_t serial = ++ctx->gq.reserved;
+        sl.serial = serial;
+        d->slot = (d->slot + 1) % SLOTS;
+
+        // 3. 기록: 시작 배리어 → record(복사마다 앞뒤 배리어) → 닫기
+        ctx->recording = true;
+        ctx->recordingSerial = serial;
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(sl.cmd, &bi);
+        d->rec.cmd = sl.cmd;
+        d->rec.serial = serial;
+        d->rec.used = nullptr;
+        d->rec.begin();
+        if(recorder) {
+            TransferPass pass(d);
+            recorder->record(pass);
+        }
+        d->rec.cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
+        vkEndCommandBuffer(sl.cmd);
         ctx->recording = false;
         ctx->pendingNodes.push_back({ sl.cmd, serial, std::move(ctx->rides) });
         ctx->rides.clear();
