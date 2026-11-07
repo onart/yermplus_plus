@@ -4,6 +4,7 @@
 /android/local.properties
 /android/app/build/
 /android/app/.cxx/
+/android/app/build-gputest/
 /.vs/
 /.vscode/
 CMakeUserPresets.json

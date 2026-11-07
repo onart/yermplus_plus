@@ -14,6 +14,13 @@
 //   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
 // 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).
 //
+// 플랫폼 배관(G8d):
+//   PC      명령줄 그대로, 파일은 --out 에 씀(scripts/gputest.bat·.sh).
+//   웹      인자는 URL 쿼리 ?yr_args=... 하나(공백으로 자름). 파일은 시험 서버(scripts/gputest_server.py)로 비동기 fetch POST 하고,
+//           다 보낸 뒤 /gputest/exit?code=N 을 보내고 창을 닫습니다(scripts/gputest_web.bat·.sh).
+//   android 인자는 인텐트 extra 문자열 yr_args(yr_entry_mobile.cpp 가 읽음), --out 이 없으면 앱 외부 파일 폴더의 gputest/.
+//           종료 코드는 돌려줄 수 없으므로 <out>/gputest_exit.txt(첫 줄 코드, 둘째 줄 요약)를 남깁니다(scripts/gputest_android.bat·.sh).
+//
 // 블록 등록: yr_gputest_blocks.cpp 의 표(GpuTest::blocks)에 손으로 적습니다. 자기 등록은 없습니다.
 
 #include "../../src/core/yr_gfx_pass.h"

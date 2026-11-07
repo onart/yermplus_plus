@@ -2,6 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+// GPU 시험 앱(spec-04n G8d, scripts/gputest_android): -Pyrgputest 이면 .so 를 yerm_gputest_<b> 로 바꾸고, 패키지에 .gputest 를 붙여
+// 본 앱과 따로 설치되게 하며, 빌드 산출물(build-gputest/)도 따로 둡니다. 태스크 이름은 그대로(assembleVulkanDebug 등)입니다.
+def yrGpuTest = project.hasProperty('yrgputest')
+if (yrGpuTest) {
+    project.layout.buildDirectory.set(file('build-gputest'))
+}
+def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : "yerm_${b}" }
+
 android {
     namespace 'onart.yermplus'
     compileSdk 35
@@ -13,6 +21,7 @@ android {
         targetSdk 35
         versionCode 1
         versionName "1.0"
+        if (yrGpuTest) { applicationIdSuffix ".gputest" }
         ndk { abiFilters "arm64-v8a", "x86_64" }
         externalNativeBuild {
             cmake {
@@ -27,13 +36,19 @@ android {
     productFlavors {
         vulkan {
             dimension "gfx"
-            externalNativeBuild { cmake { arguments "-DYERM_ANDROID_BACKEND=vulkan" } }
-            manifestPlaceholders = [nativeLibName: "yerm_vulkan"]
+            externalNativeBuild { cmake {
+                arguments "-DYERM_ANDROID_BACKEND=vulkan"
+                if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("vulkan") }
+            } }
+            manifestPlaceholders = [nativeLibName: yrLib("vulkan")]
         }
         gles3 {
             dimension "gfx"
-            externalNativeBuild { cmake { arguments "-DYERM_ANDROID_BACKEND=gles3" } }
-            manifestPlaceholders = [nativeLibName: "yerm_gles3"]
+            externalNativeBuild { cmake {
+                arguments "-DYERM_ANDROID_BACKEND=gles3"
+                if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("gles3") }
+            } }
+            manifestPlaceholders = [nativeLibName: yrLib("gles3")]
         }
     }
 
@@ -65,6 +80,7 @@ android {
         cmake {
             path file('../../CMakeLists.txt')
             version '3.22.1'
+            if (yrGpuTest) { buildStagingDirectory file('build-gputest/.cxx') }
         }
     }
 }

@@ -133,11 +133,12 @@ foreach(b ${YR_BACKENDS})
     yr_target_shaders(yerm_${b} yr_scene_shaders)
 endforeach()
 
-# ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c)
-# 백엔드마다 시험 앱 yerm_gputest_<b>: 엔진 소스 + tests/gpu(틀·블록). YR_GPU_TEST 는 yr_app.cpp 의 진입 걸이만 켭니다.
-# 엔진 소스를 다시 컴파일하므로(yr_app.cpp 하나가 다름) scripts/build.bat 의 yerm_<b> 빌드에는 들어가지 않습니다.
-# 지금은 PC 만입니다(android·웹 배관은 G8d).
-if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
+# ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c·G8d)
+# 백엔드마다 시험 앱 yerm_gputest_<b>: 엔진 소스 + tests/gpu(틀·블록). YR_GPU_TEST 는 yr_app.cpp·yr_entry_mobile.cpp 의 진입 걸이만 켭니다.
+# 엔진 소스를 다시 컴파일하므로(진입 걸이만 다름) scripts/build.bat 의 yerm_<b> 빌드에는 들어가지 않습니다.
+# PC·웹은 늘 만들고, android 는 gradle 속성 -Pyrgputest 가 넘기는 YERM_GPU_TEST_APP 일 때만 만듭니다(gradle 은 모든 타깃을 빌드하므로).
+option(YERM_GPU_TEST_APP "android: GPU 시험 앱 yerm_gputest_<b> 를 만듭니다(gradle -Pyrgputest)." OFF)
+if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
     yr_read_sources(_gputest_sources ../tests/gpu)
     yr_glob_headers(_gputest_headers ../tests/gpu)
     get_filename_component(_gputest_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)
@@ -151,16 +152,33 @@ if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux")
     )
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})
-        add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers})
-        target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK})
+        if(YR_PLATFORM STREQUAL "android")
+            add_library(${app} SHARED ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers})
+            # yr_add_backend 와 같은 까닭(GameActivity JNI 진입점을 끌어옴)
+            target_link_options(${app} PRIVATE "-Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")
+        else()
+            add_executable(${app} ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES} ${_gputest_sources} ${_gputest_headers})
+        endif()
+        get_property(_app_link TARGET yr_gfx_${b} PROPERTY YR_APP_LINK)
+        get_property(_app_link_options TARGET yr_gfx_${b} PROPERTY YR_APP_LINK_OPTIONS)
+        target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
+        if(_app_link_options)
+            target_link_options(${app} PRIVATE ${_app_link_options})
+        endif()
         target_compile_definitions(${app} PRIVATE YR_GPU_TEST)
         target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
         set_target_properties(${app} PROPERTIES FOLDER "test")
         yr_target_shaders(${app} yr_test_shaders)
         yr_target_shaders(${app} yr_scene_shaders)
         yr_target_shaders(${app} yr_gputest_shaders)
-        add_custom_command(TARGET ${app} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
-            VERBATIM)
+        if(YR_PLATFORM STREQUAL "web")
+            set_target_properties(${app} PROPERTIES SUFFIX ".html")
+            file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)
+            set_property(TARGET ${app} APPEND PROPERTY LINK_DEPENDS ${_assets})
+        elseif(NOT YR_PLATFORM STREQUAL "android")
+            add_custom_command(TARGET ${app} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory ${YR_ASSET_DIR} $<TARGET_FILE_DIR:${app}>/assets
+                VERBATIM)
+        endif()
     endforeach()
 endif()

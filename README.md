@@ -246,7 +246,7 @@ build/tools/yr_shaderc/bin/yr_shaderc --info build/windows-debug/yr_test_shaders
 
 `tests/gpu/` 의 장면 블록을 오프스크린 패스에 그리고, 정한 프레임을 읽기(`Graphics::readback`)로 받아
 원시 이미지(`.yrimg`)와 PNG 로 씁니다. 창은 열지만 화면 노드는 돌리지 않습니다. 시험 앱은 백엔드마다
-`yerm_gputest_<백엔드>`(지금은 PC 만)이고 `scripts/build.bat` 의 빌드에는 들어가지 않습니다.
+`yerm_gputest_<백엔드>`이고 `scripts/build.bat` 의 빌드에는 들어가지 않습니다.
 
 ```
 cmake --build build/windows-debug --target yerm_gputest_vulkan yerm_gputest_d3d11 yerm_gputest_d3d12 yerm_gputest_gl3
@@ -254,6 +254,17 @@ build\windows-debug\bin\Debug\yerm_gputest_vulkan.exe --list
 build\windows-debug\bin\Debug\yerm_gputest_vulkan.exe --block shadow --size 640x360 --frames 6 --out .
 scripts\gputest.bat shadow 640x360 6     # 백엔드마다 두 번 → 결정성 + Vulkan 대비 비교(build/gputest/)
 ```
+
+웹과 android 는 같은 블록을 각자의 배관으로 돌립니다. 같은 블록·크기의 PC Vulkan 결과가 `build/gputest/` 에 있으면 그것과도 비교합니다.
+
+```
+cmake --build build/web-debug --target yerm_gputest_webgl yerm_gputest_webgpu
+scripts\gputest_web.bat shadow 640x360 6      # 로컬 서버(scripts/gputest_server.py)가 페이지를 열고 POST 로 받음. 탭을 앞에 두십시오
+android\gradlew.bat -p android assembleVulkanDebug assembleGles3Debug -Pyrgputest
+scripts\gputest_android.bat shadow 640x360 6  # adb install → am start(--es yr_args) → 결과 파일 pull. 화면 잠금을 푸십시오
+```
+
+`-Pyrgputest` 는 패키지 `onart.yermplus.gputest`(본 앱과 따로 설치)를 `android/app/build-gputest/` 에 만듭니다.
 
 종료 코드는 0 성공, 1 틀 실패(인자·생성·읽기), 2 블록 자기 검사 실패입니다. 블록 등록·명령줄 규칙은
 [tests/gpu/yr_gputest.h](tests/gpu/yr_gputest.h) 머리 주석, 비교 도구 `tools/yr_imgcmp` 의 옵션(`--tol`·`--allow`·`--diff`)은

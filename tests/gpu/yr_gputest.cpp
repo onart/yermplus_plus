@@ -18,6 +18,32 @@
 #include <string>
 #include <vector>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// 웹 배관(spec-04n G8d): 결과 파일은 시험 서버(scripts/gputest_server.py)로 비동기 fetch POST, 끝에 종료 코드.
+// 인자는 URL 쿼리 ?yr_args=... 하나(공백으로 자름).
+EM_JS_DEPS(yr_gputest, "$UTF8ToString,$stringToNewUTF8");
+EM_JS(void, yr_gputest_post, (const char* name, const void* data, int size), {
+    if (!Module.yrGputest) { Module.yrGputest = { pending: 0, failed: 0 }; }
+    const st = Module.yrGputest;
+    const body = HEAPU8.slice(data, data + size);
+    st.pending++;
+    fetch('/gputest/file/' + encodeURIComponent(UTF8ToString(name)), { method: 'POST', body: body })
+        .then((r) => { if (!r.ok) { st.failed++; } })
+        .catch(() => { st.failed++; })
+        .finally(() => { st.pending--; });
+});
+EM_JS(int, yr_gputest_pending, (), { return Module.yrGputest ? Module.yrGputest.pending : 0; });
+EM_JS(int, yr_gputest_failed, (), { return Module.yrGputest ? Module.yrGputest.failed : 0; });
+EM_JS(void, yr_gputest_exit, (int code, const char* summary), {
+    fetch('/gputest/exit?code=' + code, { method: 'POST', body: UTF8ToString(summary) }).catch(() => {});
+});
+EM_JS(char*, yr_gputest_query_args, (), {
+    const v = new URLSearchParams(location.search).get('yr_args');
+    return v === null ? 0 : stringToNewUTF8(v);
+});
+#endif
+
 namespace yr {
 
     RenderPassCreationOptions GpuTestBlock::passOptions() const {
@@ -73,8 +99,10 @@ namespace yr {
             int startDelay = 0;          // WebGPU 디바이스가 비동기로 오는 동안 기다릴 tick 수
             bool harnessFailed = false;  // 종료 코드 1
             bool checkFailed = false;    // 종료 코드 2
-            bool finished = false;
+            bool finished = false;       // 블록·노드를 놓음(웹은 보내기를 기다리는 중일 수 있음)
+            bool closed = false;         // 창을 닫음
             std::chrono::steady_clock::time_point waitStart;   // 마지막 찍은 프레임 뒤 기다리기 시작한 시각
+            std::chrono::steady_clock::time_point finishTime;
 
             void fail(const char* what) {
                 std::printf("[gputest] FAIL %s\n", what);
@@ -94,13 +122,35 @@ namespace yr {
                 if(block && !block->passed()) { checkFailed = true; }
                 // GPU 자원은 창을 닫기 전(Graphics::free 전)에 놓습니다.
                 release();
+                finishTime = std::chrono::steady_clock::now();
+#ifdef __EMSCRIPTEN__
+                // 보낸 파일이 다 갈 때까지 창을 닫지 않습니다(update 의 finished 가지).
+#else
+                close();
+#endif
+            }
+
+            /// 종료 코드를 정하고 요약을 남긴 뒤 창을 닫습니다. 웹은 서버에 종료 코드를, android 는 gputest_exit.txt 를 남깁니다.
+            void close() {
                 gExit = harnessFailed ? 1 : checkFailed ? 2 : 0;
-                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime).count();
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(finishTime - startTime).count();
+                char summary[256] = {};
                 if(!args.list && args.error.empty()) {
-                    std::printf("[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld\n", args.block.c_str(), backendName(),
-                        args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms));
+                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld",
+                        args.block.c_str(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms));
+                    std::printf("%s\n", summary);
                 }
                 std::fflush(stdout);
+#ifdef __EMSCRIPTEN__
+                yr_gputest_exit(gExit, summary);
+#elif defined(YR_PLATFORM_ANDROID)
+                // 앱은 종료 코드를 돌려줄 수 없으므로 스크립트(gputest_android)가 이 파일을 기다립니다.
+                if(FILE* fp = std::fopen((args.out + "/gputest_exit.txt").c_str(), "w")) {
+                    std::fprintf(fp, "%d\n%s\n", gExit, summary);
+                    std::fclose(fp);
+                }
+#endif
+                closed = true;
                 Window::getMainWindow().close();
             }
 
@@ -154,16 +204,17 @@ namespace yr {
                         std::printf("[gputest] unexpected readback format %u\n", unsigned(r.format));
                         return false;
                 }
-                const std::string base = args.out + "/" + args.block + "_" + backendName() + "_f" + std::to_string(f) + (depth ? "_depth" : "");
+                const std::string base = args.block + "_" + backendName() + "_f" + std::to_string(f) + (depth ? "_depth" : "");
                 std::snprintf(h.label, sizeof(h.label), "%s %s f%u %s", args.block.c_str(), backendName(), f, depth ? "depth" : "color");
 
-                FILE* fp = std::fopen((base + ".yrimg").c_str(), "wb");
-                if(!fp) { std::printf("[gputest] cannot open %s.yrimg\n", base.c_str()); return false; }
-                bool ok = std::fwrite(&h, sizeof(h), 1, fp) == 1;
-                if(h.type == GpuTestImageHeader::TYPE_UNORM8) { ok = ok && std::fwrite(u8.data(), 1, u8.size(), fp) == u8.size(); }
-                else { ok = ok && std::fwrite(f32.data(), 4, f32.size(), fp) == f32.size(); }
-                ok = std::fclose(fp) == 0 && ok;
-                if(!ok) { std::printf("[gputest] write failed %s.yrimg\n", base.c_str()); return false; }
+                std::vector<uint8_t> file(sizeof(h));
+                std::memcpy(file.data(), &h, sizeof(h));
+                if(h.type == GpuTestImageHeader::TYPE_UNORM8) { file.insert(file.end(), u8.begin(), u8.end()); }
+                else {
+                    const uint8_t* fb = reinterpret_cast<const uint8_t*>(f32.data());
+                    file.insert(file.end(), fb, fb + f32.size() * 4);
+                }
+                if(!emitFile(base + ".yrimg", file)) { return false; }
 
                 // 눈으로 볼 PNG. float 는 유한값의 최소~최대를 0~255 로 펼칩니다(깊이), RGBA16F 는 0~1 을 자릅니다.
                 if(h.type == GpuTestImageHeader::TYPE_FLOAT32) {
@@ -179,12 +230,34 @@ namespace yr {
                         u8[i] = uint8_t(std::lround(v * 255.0f));
                     }
                 }
-                if(!stbi_write_png((base + ".png").c_str(), int(h.width), int(h.height), int(h.channels), u8.data(), int(h.width * h.channels))) {
-                    std::printf("[gputest] png write failed %s.png\n", base.c_str());
+                std::vector<uint8_t> png;
+                auto sink = [](void* ctx, void* data, int size) {
+                    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+                    v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+                };
+                if(!stbi_write_png_to_func(sink, &png, int(h.width), int(h.height), int(h.channels), u8.data(), int(h.width * h.channels))) {
+                    std::printf("[gputest] png encode failed %s.png\n", base.c_str());
                     return false;
                 }
+                if(!emitFile(base + ".png", png)) { return false; }
                 ++written;
                 return true;
+            }
+
+            /// 결과 파일 하나. PC·android 는 --out 디렉터리에 쓰고, 웹은 시험 서버로 보냅니다(비동기, finish 가 다 갈 때까지 기다림).
+            bool emitFile(const std::string& name, const std::vector<uint8_t>& bytes) {
+#ifdef __EMSCRIPTEN__
+                yr_gputest_post(name.c_str(), bytes.data(), int(bytes.size()));
+                return true;
+#else
+                const std::string path = args.out + "/" + name;
+                FILE* fp = std::fopen(path.c_str(), "wb");
+                if(!fp) { std::printf("[gputest] cannot open %s\n", path.c_str()); return false; }
+                bool ok = std::fwrite(bytes.data(), 1, bytes.size(), fp) == bytes.size();
+                ok = std::fclose(fp) == 0 && ok;
+                if(!ok) { std::printf("[gputest] write failed %s\n", path.c_str()); }
+                return ok;
+#endif
             }
 
             static void onReadback(const ReadbackResult& r, void* user) {
@@ -241,7 +314,18 @@ namespace yr {
             }
 
             void update(std::chrono::nanoseconds) override {
-                if(finished) { return; }
+                if(closed) { return; }
+                if(finished) {
+#ifdef __EMSCRIPTEN__
+                    if(yr_gputest_pending() > 0 && std::chrono::steady_clock::now() - finishTime < std::chrono::seconds(30)) { return; }
+                    if(yr_gputest_pending() > 0 || yr_gputest_failed() > 0) {
+                        std::printf("[gputest] FAIL upload: %d pending, %d failed\n", yr_gputest_pending(), yr_gputest_failed());
+                        harnessFailed = true;
+                    }
+#endif
+                    close();
+                    return;
+                }
                 if(args.list) {
                     for(const GpuTest::Entry* e = GpuTest::blocks; e->name; ++e) { std::printf("%-12s %s\n", e->name, e->description); }
                     finish();
@@ -328,6 +412,26 @@ namespace yr {
 
     void GpuTest::start(int argc, char** argv) {
         gExit = 1;
+#ifdef __EMSCRIPTEN__
+        // 웹: 명령줄이 없으므로 URL 쿼리 yr_args 를 공백으로 잘라 씁니다.
+        std::vector<std::string> words{ "yerm_gputest" };
+        if(char* q = yr_gputest_query_args()) {
+            const std::string s = q;
+            std::free(q);
+            size_t i = 0;
+            while(i < s.size()) {
+                while(i < s.size() && s[i] == ' ') { ++i; }
+                size_t j = i;
+                while(j < s.size() && s[j] != ' ') { ++j; }
+                if(j > i) { words.push_back(s.substr(i, j - i)); }
+                i = j;
+            }
+        }
+        std::vector<char*> av;
+        for(std::string& w : words) { av.push_back(&w[0]); }
+        argc = int(av.size());
+        argv = av.data();
+#endif
         new GpuTestRunner(parseArgs(argc, argv));   // Updator 가 끝날 때 지움(GPU 자원은 finish 가 먼저 놓음)
     }
 

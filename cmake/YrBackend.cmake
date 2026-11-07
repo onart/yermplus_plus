@@ -96,6 +96,9 @@ function(yr_add_backend name)
     # core·platform 쪽은 src/CMakeLists.txt 가 소스 단위로 붙입니다.
     target_compile_definitions(${gfx} PRIVATE YR_INTERNAL)
     set_target_properties(${gfx} PROPERTIES FOLDER "gfx")
+    # 실행 파일에만 붙이는 것. 같은 백엔드의 다른 앱 타깃(GPU 시험 앱, src/CMakeLists.txt)이 읽어 똑같이 붙입니다.
+    set_property(TARGET ${gfx} PROPERTY YR_APP_LINK ${A_APP_LINK})
+    set_property(TARGET ${gfx} PROPERTY YR_APP_LINK_OPTIONS ${A_APP_LINK_OPTIONS})
     source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_sources} ${_headers})
 
     set(app yerm_${name})
