@@ -160,6 +160,23 @@ namespace yr {
             bool stateKnown = false;
             GLuint program = 0;              // 지금 쓰는 프로그램·VAO(같으면 다시 부르지 않음)
             GLuint vao = 0;
+            // ---- 읽기(spec-04n G8b): 요청마다 원본을 읽기용 버퍼(PBO)로 옮기고 펜스를 겁니다 ----
+            struct ReadbackStaging {
+                GLuint buffer = 0;
+                uint64_t capacity = 0;
+            };
+            struct PendingReadback {
+                uint64_t ticket = 0;
+                ReadbackCallback callback = nullptr;
+                void* user = nullptr;
+                GLsync fence = nullptr;                    // 옮기기 뒤에 건 펜스. 지나면 콜백
+                ReadbackStaging staging;                   // lost 면 비어 있음
+                bool lost = false;                         // 디바이스를 놓았음 → DEVICE_LOST 로 콜백
+                bool depth24 = false;                      // D24 정수(32비트 칸의 위 24비트, GL_UNSIGNED_INT_24_8) → float32 로 풀어 줌
+                ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
+            };
+            std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 읽기용 버퍼(링, 넷까지)
+            std::vector<PendingReadback> readbacks;        // 요청 순서
 
             /// 핸들이 아직 살아 있는 리소스의 GPU 쪽을 놓습니다(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등).
             /// 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓).
@@ -168,6 +185,16 @@ namespace yr {
                     LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                     for(GLObject* o = live.head; o; o = o->liveNext) o->releaseGpu();
                     live = LiveList{};
+                }
+                // 읽기: 기다리던 것은 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
+                for(ReadbackStaging& s : freeStaging) glDeleteBuffers(1, &s.buffer);
+                freeStaging.clear();
+                for(PendingReadback& p : readbacks) {
+                    if(p.fence) glDeleteSync(p.fence);
+                    if(p.staging.buffer) glDeleteBuffers(1, &p.staging.buffer);
+                    p.fence = nullptr;
+                    p.staging = ReadbackStaging{};
+                    p.lost = true;
                 }
                 samplers.clear();
                 if(pushBuffer) glDeleteBuffers(1, &pushBuffer);
@@ -254,6 +281,11 @@ namespace yr {
             { reinterpret_cast<const void*>(glad_glGetProgramResourceIndex), "glGetProgramResourceIndex" },
             { reinterpret_cast<const void*>(glad_glProgramUniform1i), "glProgramUniform1i" },
             { reinterpret_cast<const void*>(glad_glClearTexImage), "glClearTexImage" },
+            { reinterpret_cast<const void*>(glad_glGetTextureSubImage), "glGetTextureSubImage" },
+            { reinterpret_cast<const void*>(glad_glCopyImageSubData), "glCopyImageSubData" },
+            { reinterpret_cast<const void*>(glad_glCopyNamedBufferSubData), "glCopyNamedBufferSubData" },
+            { reinterpret_cast<const void*>(glad_glMapNamedBufferRange), "glMapNamedBufferRange" },
+            { reinterpret_cast<const void*>(glad_glUnmapNamedBuffer), "glUnmapNamedBuffer" },
         };
         for(const auto& r : required) {
             if(!r.fn) {
@@ -323,6 +355,7 @@ namespace yr {
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
         glEnable(GL_FRAMEBUFFER_SRGB);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);   // 원본 행 사이에 패딩 없음(yr_gfx_resource.h)
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);     // 읽기(복사·읽기 절)도 행 사이 패딩 없이 꽉 채움
 
         glCreateBuffers(1, &ctx->pushBuffer);
         glNamedBufferStorage(ctx->pushBuffer, SHADER_PUSH_CONSTANT_MAX, nullptr, GL_DYNAMIC_STORAGE_BIT);
@@ -338,7 +371,10 @@ namespace yr {
 
     void Graphics::free() {
         if(!ctx) return;
+        // 기다리던 읽기는 꼭 한 번 콜백합니다: 유휴를 기다려 끝난 것은 결과와 함께.
         glFinish();
+        detail::pollReadbacks();
+        detail::flushReadbackFailures();
         ctx->releaseResources();
         if(glad_glDebugMessageCallback) glDebugMessageCallback(nullptr, nullptr);
         LOGWITH("GL debug messages:", ctx->debugMessages);
@@ -2389,6 +2425,545 @@ namespace yr {
         draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
     }
 
+    // =====================================================================
+    // 복사·읽기 (spec-04n G8b)
+    // =====================================================================
+    //
+    // 받는 쪽(CopyTarget)
+    //   BUFFER : 버퍼 객체. 텍셀 원본은 glGetTextureSubImage 를 그 버퍼(GL_PIXEL_PACK_BUFFER)로 받아 꽉 찬 행으로 담습니다(GL_PACK_ALIGNMENT 1).
+    //            성분 배치는 엔진 포맷 그대로이고(BGRA8 은 GL_BGRA), D24S8 은 GL_UNSIGNED_INT_24_8(32비트 칸의 위 24비트가 깊이),
+    //            D32F 는 float 입니다.
+    //   TEXTURE: 원본과 같은 저장소 포맷의 텍스처로 glCopyImageSubData(깊이도 됨).
+    //   AUTO   : 깊이도 직접 읽히므로 늘 BUFFER 입니다.
+    // UPPER_LEFT 라 텍스처 메모리 0 행이 위라 행 순서가 Vulkan·D3D 와 같습니다. 즉시형이라 호출 순서가 실행 순서이고, 컴퓨트가 쓴 것은
+    //   컴퓨트 노드 끝의 glMemoryBarrier(버퍼·텍스처 갱신 비트 포함)가 복사에 넘깁니다.
+    // 읽기: 요청 때 원본 → 읽기용 버퍼 복사와 펜스(glFenceSync)를 바로 냅니다. 펜스가 지나면 펌프가 맵해서(D24 는 float 로) 콜백합니다.
+
+    namespace {
+        struct CopyTargetObject : GLObject {
+            enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
+            Source source = Source::COLOR;
+            CopyTargetKind kind = CopyTargetKind::BUFFER;
+            TextureFormat format = TextureFormat::NONE;
+            uint32_t width = 0, height = 0;
+            uint64_t size = 0;      // BUFFER 의 바이트 수(텍셀 원본은 꽉 찬 w × h × 텍셀 바이트)
+            GLuint buffer = 0;      // BUFFER
+            Texture texture;        // TEXTURE
+
+            ~CopyTargetObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(buffer) glDeleteBuffers(1, &buffer);
+                buffer = 0;
+            }
+
+            /// 필드를 채운 뒤 GPU 쪽을 만듭니다. TEXTURE 는 만든 텍스처 객체를 *made 로 돌려줍니다(핸들은 Graphics 가 씌움 — 생성자가 friend 전용).
+            /// 실패하면 GL 오류(0 이면 성공).
+            GLenum allocate(TextureObject** made) {
+                while(glGetError() != GL_NO_ERROR) {}
+                if(kind == CopyTargetKind::BUFFER) {
+                    if(source != Source::BUFFER) size = uint64_t(width) * height * formatBytes(format);
+                    glCreateBuffers(1, &buffer);
+                    glNamedBufferStorage(buffer, GLsizeiptr(size), nullptr, 0);
+                    return glGetError();
+                }
+                auto t = std::make_unique<TextureObject>();
+                t->width = width;
+                t->height = height;
+                t->sampled = true;
+                t->engineFormat = format;
+                t->internalFormat = toGLFormat(format).internal;
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) return GL_OUT_OF_MEMORY;
+                glCreateTextures(GL_TEXTURE_2D, 1, &t->texture);
+                glTextureStorage2D(t->texture, 1, t->internalFormat, GLsizei(width), GLsizei(height));
+                const GLenum err = glGetError();
+                if(err != GL_NO_ERROR) return err;   // t 의 소멸자가 놓음
+                t->generation = ctx->generation;
+                ctx->live.link(t.get());
+                *made = t.release();
+                return GL_NO_ERROR;
+            }
+        };
+
+        /// 빈 핸들·옛 디바이스의 핸들이면 nullptr.
+        CopyTargetObject* liveCopyTarget(detail::GfxObject* o) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            return c && c->isCurrent() ? c : nullptr;
+        }
+
+        /// 복사 기록. 복사 노드·패스 노드의 일회성 복사·읽기가 함께 씁니다. 검사에 걸리면 알리고 false(기록 안 함).
+        struct TransferRecording {
+            /// 텍스처 src(밉 0, 엔진 포맷 format)의 (x, y) 부터 w × h 를 버퍼 dst 의 0 부터 꽉 찬 행으로 받습니다.
+            static void readImage(GLuint src, TextureFormat format, uint32_t x, uint32_t y, uint32_t w, uint32_t h, GLuint dst) {
+                const GLFormat f = toGLFormat(format);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, dst);
+                glGetTextureSubImage(src, 0, GLint(x), GLint(y), 0, GLsizei(w), GLsizei(h), 1, f.format, f.type,
+                    GLsizei(uint64_t(w) * h * formatBytes(format)), nullptr);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            }
+
+            /// 받는 쪽으로의 텍셀 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
+            static void copyImageToTarget(GLuint src, uint32_t x, uint32_t y, CopyTargetObject* c) {
+                if(c->kind == CopyTargetKind::BUFFER) {
+                    readImage(src, c->format, x, y, c->width, c->height, c->buffer);
+                    return;
+                }
+                auto t = static_cast<TextureObject*>(c->texture.get());
+                glCopyImageSubData(src, GL_TEXTURE_2D, 0, GLint(x), GLint(y), 0, t->texture, GL_TEXTURE_2D, 0, 0, 0, 0,
+                    GLsizei(c->width), GLsizei(c->height), 1);
+            }
+
+            /// 패스 색 타깃 i → 받는 쪽.
+            static bool copyColor(RenderPassObject* rp, uint32_t i, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyColor: empty or stale RenderPass handle"); return false; }
+                if(i >= rp->colorCount || !rp->colors[i]) { YR_DEBUG_ALERT("copyColor: the pass has no off-screen color target", i); return false; }
+                if(!rp->options.color[i].copySource) { YR_DEBUG_ALERT("copyColor: color target", i, "was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyColor: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::COLOR || c->format != rp->options.color[i].format) {
+                    YR_DEBUG_ALERT("copyColor: the CopyTarget was not made for a color target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyColor: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                copyImageToTarget(static_cast<TextureObject*>(rp->colors[i].get())->texture, x, y, c);
+                return true;
+            }
+
+            /// 패스 깊이 타깃 → 받는 쪽.
+            static bool copyDepth(RenderPassObject* rp, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyDepth: empty or stale RenderPass handle"); return false; }
+                if(!rp->depth) { YR_DEBUG_ALERT("copyDepth: the pass has no depth target"); return false; }
+                if(!rp->options.depth.copySource) { YR_DEBUG_ALERT("copyDepth: the depth target was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyDepth: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::DEPTH || c->format != rp->options.depth.format) {
+                    YR_DEBUG_ALERT("copyDepth: the CopyTarget was not made for a depth target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyDepth: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                copyImageToTarget(static_cast<TextureObject*>(rp->depth.get())->texture, x, y, c);
+                return true;
+            }
+        };
+
+        // ---- 읽기 요청 하나(Graphics::readback 세 갈래가 함께 씀) ----
+        struct ReadbackRequest {
+            GLContext::ReadbackStaging staging;
+
+            /// need 바이트가 드는 읽기용 버퍼를 고릅니다(없으면 만듦). 실패하면 GL 오류.
+            GLenum open(uint64_t need) {
+                while(glGetError() != GL_NO_ERROR) {}   // submit 이 옮기기의 오류만 보게
+                std::vector<GLContext::ReadbackStaging>& pool = ctx->freeStaging;
+                size_t best = pool.size();
+                for(size_t i = 0; i < pool.size(); ++i) {
+                    if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
+                }
+                if(best < pool.size()) {
+                    staging = pool[best];
+                    pool.erase(pool.begin() + static_cast<ptrdiff_t>(best));
+                    return GL_NO_ERROR;
+                }
+                staging.capacity = std::max<uint64_t>(need, 4);
+                glCreateBuffers(1, &staging.buffer);
+                glNamedBufferStorage(staging.buffer, GLsizeiptr(staging.capacity), nullptr, GL_MAP_READ_BIT | GL_CLIENT_STORAGE_BIT);
+                const GLenum err = glGetError();
+                if(err != GL_NO_ERROR) {
+                    glDeleteBuffers(1, &staging.buffer);
+                    staging = GLContext::ReadbackStaging{};
+                }
+                return err;
+            }
+
+            /// 옮기기 뒤에 펜스를 걸고 기다리는 읽기로 쌓아 표를 돌려줍니다. 옮기기에서 GL 오류가 났으면 되돌리고 실패 콜백을 예약합니다.
+            ReadbackTicket submit(ReadbackCallback callback, void* user, const ReadbackResult& meta, bool depth24) {
+                const GLenum err = glGetError();
+                GLsync fence = err == GL_NO_ERROR ? glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0) : nullptr;
+                if(!fence) {
+                    ctx->freeStaging.push_back(staging);
+                    const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
+                    detail::setGfxResult(r, int64_t(err));
+                    return detail::failReadback(callback, user, r);
+                }
+                glFlush();   // 펌프가 기다리지 않고 묻으므로 여기서 GPU 로 보냄
+                GLContext::PendingReadback p;
+                p.ticket = detail::issueReadbackTicket();
+                p.callback = callback;
+                p.user = user;
+                p.fence = fence;
+                p.staging = staging;
+                p.depth24 = depth24;
+                p.meta = meta;
+                ctx->readbacks.push_back(p);
+                detail::setGfxResult(GfxResult::OK);
+                return { p.ticket };
+            }
+        };
+    }
+
+    // ---- 받는 쪽 만들기 ----
+
+    CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || colorIndex >= TargetLayout::MAX_COLOR_TARGETS || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(colorIndex >= rp->colorCount || !rp->colors[colorIndex] || !rp->options.color[colorIndex].copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.color[colorIndex].format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::COLOR;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 읽히므로 버퍼
+        c->format = format;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        const GLenum err = c->allocate(&made);
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!rp->depth || !rp->options.depth.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.depth.format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::DEPTH;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이도 직접 읽힘
+        c->format = format;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        const GLenum err = c->allocate(&made);
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        if(width == 0) width = t->width;
+        if(height == 0) height = t->height;
+        if(width > t->width || height > t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::TEXTURE;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 읽히므로 버퍼
+        c->format = t->engineFormat;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        const GLenum err = c->allocate(&made);
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createCopyTarget(const StorageBuffer& buffer, uint64_t size) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        const uint64_t total = b ? uint64_t(b->elementStride) * b->elementCount : 0;
+        if(!b || !b->isCurrent() || size % 4 || size > total) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::BUFFER;
+        c->kind = CopyTargetKind::BUFFER;
+        c->size = size ? size : total;
+        TextureObject* made = nullptr;
+        const GLenum err = c->allocate(&made);
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    void CopyTarget::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    CopyTargetKind CopyTarget::kind() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return CopyTargetKind::BUFFER; }
+        return c->kind;
+    }
+
+    TextureFormat CopyTarget::format() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return TextureFormat::NONE; }
+        return c->format;
+    }
+
+    uint32_t CopyTarget::width() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->width;
+    }
+
+    uint32_t CopyTarget::height() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->height;
+    }
+
+    uint64_t CopyTarget::size() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->source == CopyTargetObject::Source::BUFFER ? c->size : 0;
+    }
+
+    Texture CopyTarget::texture() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return {}; }
+        return c->texture;
+    }
+
+    // ---- 읽기 ----
+
+    ReadbackTicket Graphics::readback(const CopyTarget& target, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!c) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        const bool buffer = c->source == CopyTargetObject::Source::BUFFER;
+        const bool depth = c->source == CopyTargetObject::Source::DEPTH;
+        ReadbackResult meta;
+        meta.format = buffer ? TextureFormat::NONE : depth ? TextureFormat::D32_FLOAT : c->format;
+        meta.width = c->width;
+        meta.height = c->height;
+        meta.rowBytes = buffer ? 0 : c->width * formatBytes(meta.format);
+        meta.size = buffer ? static_cast<size_t>(c->size) : size_t(meta.rowBytes) * c->height;
+
+        const uint64_t need = buffer ? c->size : uint64_t(c->width) * c->height * formatBytes(c->format);
+        ReadbackRequest q;
+        const GLenum err = q.open(need);
+        if(err != GL_NO_ERROR) {
+            const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
+            detail::setGfxResult(r, int64_t(err));
+            return detail::failReadback(callback, user, r);
+        }
+        if(c->kind == CopyTargetKind::BUFFER) glCopyNamedBufferSubData(c->buffer, q.staging.buffer, 0, 0, GLsizeiptr(need));
+        else TransferRecording::readImage(static_cast<TextureObject*>(c->texture.get())->texture, c->format, 0, 0, c->width, c->height, q.staging.buffer);
+        return q.submit(callback, user, meta, depth && c->format == TextureFormat::D24_UNORM_S8_UINT);
+    }
+
+    ReadbackTicket Graphics::readback(const Texture& texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+        ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
+        }
+        if(x >= t->width || y >= t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(width == 0) width = t->width - x;
+        if(height == 0) height = t->height - y;
+        if(width > t->width - x || height > t->height - y) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        ReadbackResult meta;
+        meta.format = t->engineFormat;
+        meta.width = width;
+        meta.height = height;
+        meta.rowBytes = width * formatBytes(t->engineFormat);
+        meta.size = size_t(meta.rowBytes) * height;
+
+        ReadbackRequest q;
+        const GLenum err = q.open(meta.size);
+        if(err != GL_NO_ERROR) {
+            const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
+            detail::setGfxResult(r, int64_t(err));
+            return detail::failReadback(callback, user, r);
+        }
+        TransferRecording::readImage(t->texture, t->engineFormat, x, y, width, height, q.staging.buffer);
+        return q.submit(callback, user, meta, false);
+    }
+
+    ReadbackTicket Graphics::readback(const StorageBuffer& buffer, uint64_t offset, uint64_t size, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        auto b = static_cast<BufferObject*>(buffer.get());
+        const uint64_t total = b ? uint64_t(b->elementStride) * b->elementCount : 0;
+        if(!b || !b->isCurrent() || offset % 4 || size % 4 || offset >= total || size > total - offset) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(size == 0) size = total - offset;
+        ReadbackResult meta;
+        meta.size = static_cast<size_t>(size);
+
+        ReadbackRequest q;
+        const GLenum err = q.open(size);
+        if(err != GL_NO_ERROR) {
+            const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
+            detail::setGfxResult(r, int64_t(err));
+            return detail::failReadback(callback, user, r);
+        }
+        glCopyNamedBufferSubData(b->buffer, q.staging.buffer, GLintptr(offset), 0, GLsizeiptr(size));
+        return q.submit(callback, user, meta, false);
+    }
+
+    void detail::pollReadbacks() {
+        if(!ctx) return;
+        // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
+        std::vector<GLContext::PendingReadback> done;
+        std::vector<GLContext::PendingReadback>& v = ctx->readbacks;
+        for(size_t i = 0; i < v.size();) {
+            bool finished = v[i].lost;
+            if(!finished) {
+                const GLenum s = glClientWaitSync(v[i].fence, 0, 0);
+                if(s == GL_WAIT_FAILED) v[i].lost = true;
+                finished = s != GL_TIMEOUT_EXPIRED;
+            }
+            if(finished) {
+                done.push_back(v[i]);
+                v.erase(v.begin() + static_cast<ptrdiff_t>(i));
+            }
+            else ++i;
+        }
+        std::vector<uint8_t> packed;
+        for(GLContext::PendingReadback& p : done) {
+            ReadbackResult res = p.meta;
+            bool mapped = false;
+            if(p.lost) {
+                res = ReadbackResult{};
+                res.result = GfxResult::DEVICE_LOST;
+            }
+            else {
+                const void* m = glMapNamedBufferRange(p.staging.buffer, 0, GLsizeiptr(res.size ? res.size : 4), GL_MAP_READ_BIT);
+                if(!m) {
+                    res = ReadbackResult{};
+                    res.result = GfxResult::BACKEND_ERROR;
+                }
+                else {
+                    mapped = true;
+                    const uint8_t* src = static_cast<const uint8_t*>(m);
+                    if(p.depth24) {   // D24 정수(위 24비트) → float
+                        packed.resize(res.size);
+                        for(size_t i = 0; i < res.size / 4; ++i) {
+                            uint32_t bits;
+                            std::memcpy(&bits, src + i * 4, 4);
+                            const float f = float(bits >> 8) / 16777215.0f;
+                            std::memcpy(packed.data() + i * 4, &f, 4);
+                        }
+                        src = packed.data();
+                    }
+                    res.data = src;
+                }
+            }
+            retireReadbackTicket(p.ticket);
+            p.callback(res, p.user);
+            if(mapped && ctx) glUnmapNamedBuffer(p.staging.buffer);
+            if(p.fence && ctx) glDeleteSync(p.fence);
+            if(p.staging.buffer && ctx) {
+                if(ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);   // 링: 넷까지
+                else glDeleteBuffers(1, &p.staging.buffer);
+            }
+        }
+    }
+
     // ---- 패스 노드 ----
 
     void PassGraph::execute() {
@@ -2451,6 +3026,17 @@ namespace yr {
         }
         if(rp->depth && o.depth.store == StoreOp::DISCARD) discard[discardCount++] = depthAttachment;
         if(discardCount) glInvalidateNamedFramebufferData(rp->fbo, discardCount, discard);
+
+        // 5. 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록. 이 실행이 소비합니다
+        if(!copyRequests.empty()) {
+            std::vector<detail::PassCopyRequest> copies;
+            copies.swap(copyRequests);
+            for(const detail::PassCopyRequest& q : copies) {
+                CopyTargetObject* t = liveCopyTarget(q.target.get());
+                if(q.colorIndex == detail::PassCopyRequest::DEPTH) TransferRecording::copyDepth(rp, t, q.x, q.y);
+                else TransferRecording::copyColor(rp, q.colorIndex, t, q.x, q.y);
+            }
+        }
     }
 
     // =====================================================================
@@ -2626,8 +3212,78 @@ namespace yr {
             recorder->record(pass);
         }
         d.recording = false;
-        // 노드 끝: 쓴 것을 뒤 노드의 읽기에(저장 버퍼·이미지, 텍스처 샘플링, 유니폼으로 읽기)
-        if(d.wrote) glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT);
+        // 노드 끝: 쓴 것을 뒤 노드의 읽기에(저장 버퍼·이미지, 텍스처 샘플링, 유니폼으로 읽기, 복사·읽기 절의 버퍼·텍스처 복사)
+        if(d.wrote) glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT
+            | GL_BUFFER_UPDATE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT);
+    }
+
+    // =====================================================================
+    // 복사 노드 (spec-04n G8b)
+    // =====================================================================
+    //
+    // 즉시형이라 기록 콜백의 복사가 그대로 GL 호출입니다(복사·읽기 절의 TransferRecording). 받는 쪽을 뒤 노드가 읽는 것은 GL 이 맞춥니다
+    // (셰이더 쓰기가 아니므로 glMemoryBarrier 가 필요 없음).
+
+    namespace {
+        /// 복사 노드의 기록 상태(execute 의 지역 변수). TransferPass 의 state 가 이것을 가리킵니다.
+        struct TransferData {
+            bool recording = false;
+        };
+    }
+
+    void TransferPass::copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyColor outside recording"); return; }
+        TransferRecording::copyColor(static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
+        TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
+        if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        }
+        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        }
+        TransferRecording::copyImageToTarget(t->texture, x, y, c);
+    }
+
+    void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto b = static_cast<BufferObject*>(buffer.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale StorageBuffer handle"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::BUFFER) { YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage buffer"); return; }
+        const uint64_t total = uint64_t(b->elementStride) * b->elementCount;
+        if(offset % 4 || offset > total || c->size > total - offset) {
+            YR_DEBUG_ALERT("TransferPass::copy: range", offset, "+", c->size, "exceeds the buffer of", total, "bytes (or not 4-byte aligned)"); return;
+        }
+        glCopyNamedBufferSubData(b->buffer, c->buffer, GLintptr(offset), 0, GLsizeiptr(c->size));
+    }
+
+    void TransferGraph::execute() {
+        if(!ctx) return;
+        TransferData d;
+        d.recording = true;
+        if(recorder) {
+            TransferPass pass(&d);
+            recorder->record(pass);
+        }
+        d.recording = false;
     }
 
     // =====================================================================

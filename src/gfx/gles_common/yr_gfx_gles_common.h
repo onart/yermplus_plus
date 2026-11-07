@@ -41,6 +41,9 @@ namespace yr::gles_common {
         static bool surfaceUsable(Window& w, const detail::NativeHandle& h);
         /// 화면 패스를 그린 뒤 표시합니다. 스왑 간격은 표면에 붙으므로 표면 세대·간격이 바뀌었을 때만 넣고 두 값을 고칩니다.
         static SurfaceStatus present(Window& w, const detail::NativeHandle& h, uint32_t* surfaceGeneration, int* interval);
+        /// GL_COPY_READ_BUFFER 에 묶인 버퍼의 앞 size 바이트를 out 으로 옮깁니다(읽기, spec-04n). 펜스가 지난 뒤에 부릅니다.
+        /// GLES 는 glMapBufferRange(READ), WebGL 2 는 getBufferSubData(읽기 매핑이 없음)입니다. 실패하면 false.
+        static bool readBuffer(GLsizeiptr size, void* out);
     };
 }
 

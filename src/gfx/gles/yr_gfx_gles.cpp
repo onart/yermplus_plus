@@ -67,5 +67,12 @@ namespace yr {
             }
             return w.glPresent() ? SurfaceStatus::READY : SurfaceStatus::DEVICE_LOST;
         }
+
+        bool GLPlatform::readBuffer(GLsizeiptr size, void* out) {
+            const void* p = glMapBufferRange(GL_COPY_READ_BUFFER, 0, size, GL_MAP_READ_BIT);
+            if(!p) return false;
+            std::memcpy(out, p, size_t(size));
+            return glUnmapBuffer(GL_COPY_READ_BUFFER) == GL_TRUE;
+        }
     }
 }

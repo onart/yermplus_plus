@@ -177,6 +177,43 @@ namespace yr {
             GLuint vao = 0;
             GLuint drawFbo = 0;
             GLuint activeUnit = 0;
+            // ---- 복사·읽기(spec-04n G8b) ----
+            /// 깊이 → RGBA8 비트 포장 그리기(전체 화면 삼각형, texelFetch, 비교 없는 NEAREST 샘플러). 처음 쓸 때 만들고, 실패하면 failed.
+            struct DepthPackProgram {
+                GLuint program = 0, vao = 0, sampler = 0, fbo = 0;
+                GLint origin = -1;     // uniform ivec2: 원본 사각형의 (x, y)
+                bool failed = false;
+                void destroy() {
+                    if(program) glDeleteProgram(program);
+                    if(vao) glDeleteVertexArrays(1, &vao);
+                    if(sampler) glDeleteSamplers(1, &sampler);
+                    if(fbo) glDeleteFramebuffers(1, &fbo);
+                    *this = DepthPackProgram{};
+                }
+            } depthPack;
+            GLuint copyReadFbo = 0;   // 텍스처를 붙여 glReadPixels·glCopyTexSubImage2D 의 원본으로 쓰는 FBO(쓸 때만 GL_READ_FRAMEBUFFER 에 묶음)
+            /// 읽기: 요청마다 원본을 읽기용 버퍼(PBO)로 옮기고 펜스를 겁니다.
+            struct ReadbackStaging {
+                GLuint buffer = 0;
+                uint64_t capacity = 0;
+            };
+            struct PendingReadback {
+                uint64_t ticket = 0;
+                ReadbackCallback callback = nullptr;
+                void* user = nullptr;
+                GLsync fence = nullptr;                    // 옮기기 뒤에 건 펜스. 지나면 콜백
+                ReadbackStaging staging;                   // lost 면 비어 있음
+                bool lost = false;                         // 디바이스를 놓았음 → DEVICE_LOST 로 콜백
+                /// 중간 버퍼의 배치 → 엔진 포맷. 색은 읽기 꼴(RGBA8 또는 RGBA32F)에서 이 포맷으로 고르고 바꿈, 깊이(D32_FLOAT)는 포장 그대로.
+                TextureFormat source = TextureFormat::NONE;   // NONE 이면 버퍼 원본(그대로)
+                uint64_t readBytes = 0;                    // 중간 버퍼에서 읽을 바이트 수
+                ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
+            };
+            std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 읽기용 버퍼(링, 넷까지)
+            std::vector<PendingReadback> readbacks;        // 요청 순서
+            /// glFinish 로 유휴를 기다렸음(Graphics::free). WebGL 은 펜스 상태가 작업(task) 사이에만 바뀌어 glFinish 뒤에도 펜스가
+            /// 지나지 않은 것으로 보이므로, 이때는 펜스를 묻지 않고 끝난 것으로 봅니다.
+            bool idle = false;
 
             /// 핸들이 아직 살아 있는 리소스의 GPU 쪽을 놓습니다(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등).
             /// 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(세대가 달라 isCurrent 가 거짓).
@@ -185,6 +222,19 @@ namespace yr {
                     LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                     for(GLObject* o = live.head; o; o = o->liveNext) o->releaseGpu();
                     live = LiveList{};
+                }
+                // 복사·읽기: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(다음 펌프 또는 Graphics::free).
+                depthPack.destroy();
+                if(copyReadFbo) glDeleteFramebuffers(1, &copyReadFbo);
+                copyReadFbo = 0;
+                for(ReadbackStaging& s : freeStaging) glDeleteBuffers(1, &s.buffer);
+                freeStaging.clear();
+                for(PendingReadback& p : readbacks) {
+                    if(p.fence) glDeleteSync(p.fence);
+                    if(p.staging.buffer) glDeleteBuffers(1, &p.staging.buffer);
+                    p.fence = nullptr;
+                    p.staging = ReadbackStaging{};
+                    p.lost = true;
                 }
                 samplers.clear();
                 if(pushBuffer) glDeleteBuffers(1, &pushBuffer);
@@ -274,6 +324,7 @@ namespace yr {
 
         glEnable(GL_SCISSOR_TEST);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);   // 원본 행 사이에 패딩 없음(yr_gfx_resource.h)
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);     // 읽기도 행 사이 패딩 없이(복사·읽기 절 — 읽기 꼴은 텍셀 4·16 바이트라 어차피 없음)
 
         while(glGetError() != GL_NO_ERROR) {}
         glGenBuffers(1, &ctx->pushBuffer);
@@ -311,7 +362,14 @@ namespace yr {
 
     void Graphics::free() {
         if(!ctx) return;
-        if(GLPlatform::contextReady()) glFinish();
+        // 기다리던 읽기는 꼭 한 번 콜백합니다: 유휴를 기다려 끝난 것은 결과와 함께(컨텍스트가 없으면 DEVICE_LOST).
+        if(GLPlatform::contextReady()) {
+            glFinish();
+            ctx->idle = true;
+        }
+        else for(GLContext::PendingReadback& p : ctx->readbacks) p.lost = true;
+        detail::pollReadbacks();
+        detail::flushReadbackFailures();
         ctx->releaseResources();
         LOGWITH("GLES errors seen at pass ends:", ctx->errors);
         delete ctx;
@@ -2090,6 +2148,640 @@ namespace yr {
         draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
     }
 
+    // =====================================================================
+    // 복사·읽기 (spec-04n G8b)
+    // =====================================================================
+    //
+    // ES 3.0·WebGL 2 에는 텍스처 → 버퍼 직접 복사·텍스처 읽기·깊이 glReadPixels 가 없어, 원본을 FBO(copyReadFbo)에 붙여 glReadPixels 로 PBO 에
+    // 받습니다. glReadPixels 가 코어에서 받는 꼴은 RGBA/UNSIGNED_BYTE(정규화 고정 소수)와 RGBA/FLOAT(부동 소수 타깃)뿐이라, 색은 그
+    // "읽기 꼴"로 받고 읽기 단계에서 엔진 포맷의 꽉 찬 바이트로 고릅니다(R8·RG8 은 성분만, BGRA8 은 R·B 바꿈, RGBA16F 는 float → half,
+    // R32F 는 R 만 — 모두 손실 없음).
+    // 받는 쪽(CopyTarget)
+    //   BUFFER : 버퍼 객체에 읽기 꼴 그대로(색) 또는 포장한 깊이를 담습니다. 읽기만 하는 자리라 꼴은 밖에서 보이지 않습니다.
+    //   TEXTURE: 색은 같은 저장소 포맷 텍스처로 glCopyTexSubImage2D, 깊이는 RGBA8 텍스처로 DepthPackProgram 그리기.
+    //   AUTO   : 색은 BUFFER(읽기 한 번), 깊이는 TEXTURE(그리기 결과를 그대로 받음 — 버퍼면 그리기 뒤 읽기가 더 듦).
+    // 깊이(사용자 2026-11-07): 깊이 텍스처를 비교 없는 NEAREST 샘플러로 texelFetch 해 floatBitsToUint 를 바이트 넷(작은 끝)으로 RGBA8 에
+    //   씁니다. k/255 라 손실이 없어 바이트가 곧 float32 입니다. 받는 쪽 포맷은 RGBA8_UNORM 으로 알리고(CopyTarget::format), 읽기 결과는
+    //   D32_FLOAT 입니다. D24 는 하드웨어가 바꾼 float 그대로입니다(24비트 양자화 안).
+    // 행 순서: 오프스크린 패스는 y 를 뒤집어 그려 메모리 0 행이 위이고, glReadPixels·gl_FragCoord 도 메모리 행이라 그대로 맞습니다.
+    // 저장 텍스처·저장 버퍼는 이 백엔드에 없어(컴퓨트 없음) 원본이 될 수 없습니다(UNSUPPORTED, COPY_SOURCE).
+    // 읽기: 요청 때 원본 → 읽기용 버퍼 복사와 펜스를 바로 냅니다. 펜스가 지나면 펌프가 GLPlatform::readBuffer 로 가져와 고르고 콜백합니다.
+
+    namespace {
+        struct CopyTargetObject : GLObject {
+            enum class Source : uint32_t { COLOR, DEPTH };
+            Source source = Source::COLOR;
+            CopyTargetKind kind = CopyTargetKind::BUFFER;
+            TextureFormat format = TextureFormat::NONE;         // 알리는 포맷(깊이는 RGBA8_UNORM)
+            TextureFormat sourceFormat = TextureFormat::NONE;   // 원본 타깃의 포맷
+            uint32_t width = 0, height = 0;
+            uint64_t size = 0;      // BUFFER 의 바이트 수(w × h × 읽기 꼴 텍셀 바이트)
+            GLuint buffer = 0;      // BUFFER
+            GLuint packed = 0;      // BUFFER + 깊이: 포장 그리기를 받는 RGBA8 텍스처(그다음 버퍼로 읽음)
+            Texture texture;        // TEXTURE
+
+            ~CopyTargetObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(buffer) glDeleteBuffers(1, &buffer);
+                if(packed) glDeleteTextures(1, &packed);
+                buffer = packed = 0;
+            }
+
+            /// 필드를 채운 뒤 GPU 쪽을 만듭니다. TEXTURE 는 만든 텍스처 객체를 *made 로 돌려줍니다(핸들은 Graphics 가 씌움 — 생성자가 friend 전용).
+            /// 유닛 0 에 묶어 만들고 그 기억을 지웁니다(리소스 절과 같음). 실패하면 GL 오류(0 이면 성공).
+            GLenum allocate(TextureObject** made) {
+                const bool depth = source == Source::DEPTH;
+                const bool readFloat = sourceFormat == TextureFormat::RGBA16_FLOAT || sourceFormat == TextureFormat::R32_FLOAT;
+                while(glGetError() != GL_NO_ERROR) {}
+                if(ctx->activeUnit != 0) {
+                    glActiveTexture(GL_TEXTURE0);
+                    ctx->activeUnit = 0;
+                }
+                ctx->bound.textures[0] = 0;
+                if(kind == CopyTargetKind::BUFFER) {
+                    size = uint64_t(width) * height * (readFloat ? 16 : 4);
+                    glGenBuffers(1, &buffer);
+                    glBindBuffer(GL_COPY_WRITE_BUFFER, buffer);
+                    glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(size), nullptr, GL_STREAM_COPY);
+                    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+                    if(depth) {
+                        glGenTextures(1, &packed);
+                        glBindTexture(GL_TEXTURE_2D, packed);
+                        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, GLsizei(width), GLsizei(height));
+                        glBindTexture(GL_TEXTURE_2D, 0);
+                    }
+                    return glGetError();
+                }
+                auto t = std::make_unique<TextureObject>();
+                t->width = width;
+                t->height = height;
+                t->sampled = true;
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) return GL_OUT_OF_MEMORY;
+                glGenTextures(1, &t->texture);
+                glBindTexture(GL_TEXTURE_2D, t->texture);
+                glTexStorage2D(GL_TEXTURE_2D, 1, depth ? GL_RGBA8 : toGLFormat(sourceFormat).internal, GLsizei(width), GLsizei(height));
+                glBindTexture(GL_TEXTURE_2D, 0);
+                const GLenum err = glGetError();
+                if(err != GL_NO_ERROR) return err;   // t 의 소멸자가 놓음
+                t->generation = ctx->generation;
+                ctx->live.link(t.get());
+                *made = t.release();
+                return GL_NO_ERROR;
+            }
+        };
+
+        /// 빈 핸들·옛 디바이스의 핸들이면 nullptr.
+        CopyTargetObject* liveCopyTarget(detail::GfxObject* o) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            return c && c->isCurrent() ? c : nullptr;
+        }
+
+        /// 복사 기록. 복사 노드·패스 노드의 일회성 복사·읽기가 함께 씁니다. 검사에 걸리면 알리고 false(기록 안 함).
+        /// 묶음을 바꾼 것(읽기 FBO, PBO, 복사 버퍼 자리, 유닛 0)은 되돌리거나 기억을 지웁니다.
+        struct TransferRecording {
+            /// 텍스처 tex(밉 0)를 copyReadFbo 의 색 0 에 붙여 GL_READ_FRAMEBUFFER 에 묶습니다(없으면 만듦).
+            static void bindRead(GLuint tex) {
+                if(!ctx->copyReadFbo) glGenFramebuffers(1, &ctx->copyReadFbo);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, ctx->copyReadFbo);
+                glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+            }
+            static void unbindRead() {
+                glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+            }
+
+            /// 색 텍스처 tex 의 (x, y) 부터 w × h 를 버퍼 dst 의 0 부터 읽기 꼴(readFloat 면 RGBA/FLOAT, 아니면 RGBA/UNSIGNED_BYTE)로 받습니다.
+            static void readPixels(GLuint tex, uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool readFloat, GLuint dst) {
+                bindRead(tex);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, dst);
+                glReadPixels(GLint(x), GLint(y), GLsizei(w), GLsizei(h), GL_RGBA, readFloat ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+                glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+                unbindRead();
+            }
+
+            /// 깊이 텍스처 depthTex 의 (x, y) 부터 w × h 를 RGBA8 텍스처 dst 로 포장해 그립니다. 프로그램을 만들 수 없으면 알리고 false.
+            /// 그리기 상태를 바꾸므로 끝나면 고정 상태를 모른다고 두어(stateKnown) 다음 파이프라인이 다 넣게 합니다.
+            static bool packDepth(GLuint depthTex, uint32_t x, uint32_t y, uint32_t w, uint32_t h, GLuint dst) {
+                GLContext::DepthPackProgram& d = ctx->depthPack;
+                if(!d.program && !d.failed) {
+                    static const char* const VS =
+                        "#version 300 es\n"
+                        "void main() {\n"
+                        "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+                        "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+                        "}\n";
+                    static const char* const FS =
+                        "#version 300 es\n"
+                        "precision highp float;\n"
+                        "precision highp int;\n"
+                        "uniform highp sampler2D depthTex;\n"
+                        "uniform ivec2 origin;\n"
+                        "out highp vec4 color;\n"
+                        "void main() {\n"
+                        "    uint bits = floatBitsToUint(texelFetch(depthTex, ivec2(gl_FragCoord.xy) + origin, 0).r);\n"
+                        "    color = vec4(uvec4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & 0xFFu) / 255.0;\n"
+                        "}\n";
+                    while(glGetError() != GL_NO_ERROR) {}
+                    GLuint vs = glCreateShader(GL_VERTEX_SHADER), fs = glCreateShader(GL_FRAGMENT_SHADER);
+                    glShaderSource(vs, 1, &VS, nullptr);
+                    glShaderSource(fs, 1, &FS, nullptr);
+                    glCompileShader(vs);
+                    glCompileShader(fs);
+                    d.program = glCreateProgram();
+                    glAttachShader(d.program, vs);
+                    glAttachShader(d.program, fs);
+                    glLinkProgram(d.program);
+                    glDeleteShader(vs);
+                    glDeleteShader(fs);
+                    GLint linked = GL_FALSE;
+                    glGetProgramiv(d.program, GL_LINK_STATUS, &linked);
+                    if(linked == GL_TRUE) {
+                        d.origin = glGetUniformLocation(d.program, "origin");
+                        glUseProgram(d.program);
+                        glUniform1i(glGetUniformLocation(d.program, "depthTex"), 0);
+                        ctx->program = d.program;
+                        glGenVertexArrays(1, &d.vao);
+                        glGenSamplers(1, &d.sampler);
+                        glSamplerParameteri(d.sampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                        glSamplerParameteri(d.sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                        glSamplerParameteri(d.sampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+                        glGenFramebuffers(1, &d.fbo);
+                    }
+                    const GLenum err = glGetError();
+                    if(linked != GL_TRUE || err != GL_NO_ERROR) {
+                        char log[512] = {};
+                        glGetProgramInfoLog(d.program, sizeof(log), nullptr, log);
+                        LOGWITH("Depth pack program setup failed: link", linked, "GL error", err, log);
+                        d.destroy();
+                        d.failed = true;
+                    }
+                }
+                if(d.failed) { YR_DEBUG_ALERT("copyDepth: the depth pack program is not available"); return false; }
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, d.fbo);
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
+                glViewport(0, 0, GLsizei(w), GLsizei(h));
+                glScissor(0, 0, GLsizei(w), GLsizei(h));
+                glDisable(GL_DEPTH_TEST);
+                glDisable(GL_STENCIL_TEST);
+                glDisable(GL_BLEND);
+                glDisable(GL_CULL_FACE);
+                glDisable(GL_POLYGON_OFFSET_FILL);
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                const GLboolean dither = glIsEnabled(GL_DITHER);
+                if(dither) glDisable(GL_DITHER);
+                glUseProgram(d.program);
+                glUniform2i(d.origin, GLint(x), GLint(y));
+                glBindVertexArray(d.vao);
+                if(ctx->activeUnit != 0) {
+                    glActiveTexture(GL_TEXTURE0);
+                    ctx->activeUnit = 0;
+                }
+                glBindTexture(GL_TEXTURE_2D, depthTex);
+                glBindSampler(0, d.sampler);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+                glBindTexture(GL_TEXTURE_2D, 0);
+                glBindSampler(0, 0);
+                if(dither) glEnable(GL_DITHER);
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
+                ctx->bound.textures[0] = 0;
+                ctx->bound.samplers[0] = 0;
+                ctx->program = d.program;
+                ctx->vao = d.vao;
+                ctx->stateKnown = false;
+                return true;
+            }
+
+            /// 패스 색 타깃 i → 받는 쪽.
+            static bool copyColor(RenderPassObject* rp, uint32_t i, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyColor: empty or stale RenderPass handle"); return false; }
+                if(i >= rp->colorCount || !rp->colors[i]) { YR_DEBUG_ALERT("copyColor: the pass has no off-screen color target", i); return false; }
+                if(!rp->options.color[i].copySource) { YR_DEBUG_ALERT("copyColor: color target", i, "was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyColor: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::COLOR || c->sourceFormat != rp->options.color[i].format) {
+                    YR_DEBUG_ALERT("copyColor: the CopyTarget was not made for a color target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyColor: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                const GLuint src = static_cast<TextureObject*>(rp->colors[i].get())->texture;
+                if(c->kind == CopyTargetKind::BUFFER) {
+                    const bool readFloat = c->sourceFormat == TextureFormat::RGBA16_FLOAT || c->sourceFormat == TextureFormat::R32_FLOAT;
+                    readPixels(src, x, y, c->width, c->height, readFloat, c->buffer);
+                    return true;
+                }
+                bindRead(src);
+                if(ctx->activeUnit != 0) {
+                    glActiveTexture(GL_TEXTURE0);
+                    ctx->activeUnit = 0;
+                }
+                glBindTexture(GL_TEXTURE_2D, static_cast<TextureObject*>(c->texture.get())->texture);
+                glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GLint(x), GLint(y), GLsizei(c->width), GLsizei(c->height));
+                glBindTexture(GL_TEXTURE_2D, 0);
+                ctx->bound.textures[0] = 0;
+                unbindRead();
+                return true;
+            }
+
+            /// 패스 깊이 타깃 → 받는 쪽(포장 그리기, BUFFER 면 이어서 버퍼로 읽음).
+            static bool copyDepth(RenderPassObject* rp, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyDepth: empty or stale RenderPass handle"); return false; }
+                if(!rp->depth) { YR_DEBUG_ALERT("copyDepth: the pass has no depth target"); return false; }
+                if(!rp->options.depth.copySource) { YR_DEBUG_ALERT("copyDepth: the depth target was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyDepth: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::DEPTH || c->sourceFormat != rp->options.depth.format) {
+                    YR_DEBUG_ALERT("copyDepth: the CopyTarget was not made for a depth target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyDepth: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                const GLuint src = static_cast<TextureObject*>(rp->depth.get())->texture;
+                if(c->kind == CopyTargetKind::TEXTURE) return packDepth(src, x, y, c->width, c->height, static_cast<TextureObject*>(c->texture.get())->texture);
+                if(!packDepth(src, x, y, c->width, c->height, c->packed)) return false;
+                readPixels(c->packed, 0, 0, c->width, c->height, false, c->buffer);
+                return true;
+            }
+        };
+
+        // ---- 읽기 요청 하나(Graphics::readback 이 씀) ----
+        struct ReadbackRequest {
+            GLContext::ReadbackStaging staging;
+
+            /// need 바이트가 드는 읽기용 버퍼를 고릅니다(없으면 만듦). 실패하면 GL 오류.
+            GLenum open(uint64_t need) {
+                while(glGetError() != GL_NO_ERROR) {}   // submit 이 옮기기의 오류만 보게
+                std::vector<GLContext::ReadbackStaging>& pool = ctx->freeStaging;
+                size_t best = pool.size();
+                for(size_t i = 0; i < pool.size(); ++i) {
+                    if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
+                }
+                if(best < pool.size()) {
+                    staging = pool[best];
+                    pool.erase(pool.begin() + static_cast<ptrdiff_t>(best));
+                    return GL_NO_ERROR;
+                }
+                staging.capacity = std::max<uint64_t>(need, 4);
+                glGenBuffers(1, &staging.buffer);
+                glBindBuffer(GL_COPY_WRITE_BUFFER, staging.buffer);
+                glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(staging.capacity), nullptr, GL_STREAM_READ);
+                glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+                const GLenum err = glGetError();
+                if(err != GL_NO_ERROR) {
+                    glDeleteBuffers(1, &staging.buffer);
+                    staging = GLContext::ReadbackStaging{};
+                }
+                return err;
+            }
+
+            /// 옮기기 뒤에 펜스를 걸고 기다리는 읽기로 쌓아 표를 돌려줍니다. 옮기기에서 GL 오류가 났으면 되돌리고 실패 콜백을 예약합니다.
+            ReadbackTicket submit(ReadbackCallback callback, void* user, const ReadbackResult& meta, TextureFormat source, uint64_t readBytes) {
+                const GLenum err = glGetError();
+                GLsync fence = err == GL_NO_ERROR ? glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0) : nullptr;
+                if(!fence) {
+                    ctx->freeStaging.push_back(staging);
+                    const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
+                    detail::setGfxResult(r, int64_t(err));
+                    return detail::failReadback(callback, user, r);
+                }
+                glFlush();   // 펌프가 기다리지 않고 묻으므로 여기서 GPU 로 보냄
+                GLContext::PendingReadback p;
+                p.ticket = detail::issueReadbackTicket();
+                p.callback = callback;
+                p.user = user;
+                p.fence = fence;
+                p.staging = staging;
+                p.source = source;
+                p.readBytes = readBytes;
+                p.meta = meta;
+                ctx->readbacks.push_back(p);
+                detail::setGfxResult(GfxResult::OK);
+                return { p.ticket };
+            }
+        };
+    }
+
+    // ---- 받는 쪽 만들기 ----
+
+    CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || colorIndex >= TargetLayout::MAX_COLOR_TARGETS || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(colorIndex >= rp->colorCount || !rp->colors[colorIndex] || !rp->options.color[colorIndex].copySource) {   // 화면 패스는 colors 가 빔
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.color[colorIndex].format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::COLOR;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 읽기 한 번이라 버퍼
+        c->format = c->sourceFormat = format;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        const GLenum err = c->allocate(&made);
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!rp->depth || !rp->options.depth.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::DEPTH;
+        c->kind = kind == CopyTargetKind::BUFFER ? CopyTargetKind::BUFFER : CopyTargetKind::TEXTURE;   // AUTO: 포장 그리기 결과를 그대로 받음
+        c->format = TextureFormat::RGBA8_UNORM;   // 바뀐 포맷을 알림(사용자 2026-11-07)
+        c->sourceFormat = rp->options.depth.format;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        const GLenum err = c->allocate(&made);
+        if(err != GL_NO_ERROR) {
+            detail::setGfxResult(err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR, int64_t(err));
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    // 저장 텍스처·저장 버퍼가 없는 백엔드입니다(머리 주석).
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind, uint32_t, uint32_t) {
+        detail::setGfxResult(texture ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT, texture ? GfxReason::COPY_SOURCE : GfxReason::NONE);
+        return {};
+    }
+
+    CopyTarget Graphics::createCopyTarget(const StorageBuffer& buffer, uint64_t) {
+        detail::setGfxResult(buffer ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT, buffer ? GfxReason::COPY_SOURCE : GfxReason::NONE);
+        return {};
+    }
+
+    void CopyTarget::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
+
+    CopyTargetKind CopyTarget::kind() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return CopyTargetKind::BUFFER; }
+        return c->kind;
+    }
+
+    TextureFormat CopyTarget::format() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return TextureFormat::NONE; }
+        return c->format;
+    }
+
+    uint32_t CopyTarget::width() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->width;
+    }
+
+    uint32_t CopyTarget::height() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->height;
+    }
+
+    uint64_t CopyTarget::size() const {
+        if(!get()) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return 0;   // 버퍼 원본이 없음
+    }
+
+    Texture CopyTarget::texture() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return {}; }
+        return c->texture;
+    }
+
+    // ---- 읽기 ----
+
+    ReadbackTicket Graphics::readback(const CopyTarget& target, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !GLPlatform::contextReady()) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!c) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        const bool depth = c->source == CopyTargetObject::Source::DEPTH;
+        const bool readFloat = c->sourceFormat == TextureFormat::RGBA16_FLOAT || c->sourceFormat == TextureFormat::R32_FLOAT;
+        ReadbackResult meta;
+        meta.format = depth ? TextureFormat::D32_FLOAT : c->sourceFormat;
+        meta.width = c->width;
+        meta.height = c->height;
+        meta.rowBytes = c->width * formatBytes(meta.format);
+        meta.size = size_t(meta.rowBytes) * c->height;
+
+        const uint64_t need = uint64_t(c->width) * c->height * (readFloat ? 16 : 4);
+        ReadbackRequest q;
+        const GLenum err = q.open(need);
+        if(err != GL_NO_ERROR) {
+            const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
+            detail::setGfxResult(r, int64_t(err));
+            return detail::failReadback(callback, user, r);
+        }
+        if(c->kind == CopyTargetKind::BUFFER) {
+            glBindBuffer(GL_COPY_READ_BUFFER, c->buffer);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, q.staging.buffer);
+            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, GLsizeiptr(need));
+            glBindBuffer(GL_COPY_READ_BUFFER, 0);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+        }
+        else {
+            TransferRecording::readPixels(static_cast<TextureObject*>(c->texture.get())->texture, 0, 0, c->width, c->height, readFloat, q.staging.buffer);
+        }
+        return q.submit(callback, user, meta, meta.format, need);
+    }
+
+    // 저장 텍스처·저장 버퍼가 없는 백엔드입니다(머리 주석). 다음 펌프에서 실패로 콜백합니다.
+    ReadbackTicket Graphics::readback(const Texture& texture, uint32_t, uint32_t, uint32_t, uint32_t, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        const GfxResult r = texture ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT;
+        detail::setGfxResult(r, texture ? GfxReason::COPY_SOURCE : GfxReason::NONE);
+        return detail::failReadback(callback, user, r);
+    }
+
+    ReadbackTicket Graphics::readback(const StorageBuffer& buffer, uint64_t, uint64_t, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        const GfxResult r = buffer ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT;
+        detail::setGfxResult(r, buffer ? GfxReason::COPY_SOURCE : GfxReason::NONE);
+        return detail::failReadback(callback, user, r);
+    }
+
+    void detail::pollReadbacks() {
+        if(!ctx) return;
+        const bool usable = GLPlatform::contextReady();
+        // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
+        std::vector<GLContext::PendingReadback> done;
+        std::vector<GLContext::PendingReadback>& v = ctx->readbacks;
+        for(size_t i = 0; i < v.size();) {
+            bool finished = v[i].lost || (usable && ctx->idle);
+            if(!finished && usable) {
+                const GLenum s = glClientWaitSync(v[i].fence, 0, 0);
+                if(s == GL_WAIT_FAILED) v[i].lost = true;
+                finished = s != GL_TIMEOUT_EXPIRED;
+            }
+            if(finished) {
+                done.push_back(v[i]);
+                v.erase(v.begin() + static_cast<ptrdiff_t>(i));
+            }
+            else ++i;
+        }
+        std::vector<uint8_t> raw, out;
+        for(GLContext::PendingReadback& p : done) {
+            ReadbackResult res = p.meta;
+            raw.resize(size_t(p.readBytes));
+            bool ok = !p.lost;
+            if(ok) {
+                glBindBuffer(GL_COPY_READ_BUFFER, p.staging.buffer);
+                ok = GLPlatform::readBuffer(GLsizeiptr(p.readBytes), raw.data());
+                glBindBuffer(GL_COPY_READ_BUFFER, 0);
+            }
+            if(!ok) {
+                res = ReadbackResult{};
+                res.result = p.lost ? GfxResult::DEVICE_LOST : GfxResult::BACKEND_ERROR;
+            }
+            else {
+                // 읽기 꼴(RGBA8 4 바이트·RGBA32F 16 바이트) → 엔진 포맷의 꽉 찬 바이트
+                const size_t n = size_t(res.width) * res.height;
+                const uint8_t* src = raw.data();
+                switch(p.source) {
+                    case TextureFormat::RGBA8_UNORM:
+                    case TextureFormat::RGBA8_SRGB:
+                    case TextureFormat::D32_FLOAT:   // 포장 바이트가 곧 float32(작은 끝)
+                        break;
+                    case TextureFormat::BGRA8_UNORM:
+                    case TextureFormat::BGRA8_SRGB:
+                        out.resize(n * 4);
+                        for(size_t i = 0; i < n; ++i) {
+                            out[i * 4] = src[i * 4 + 2];
+                            out[i * 4 + 1] = src[i * 4 + 1];
+                            out[i * 4 + 2] = src[i * 4];
+                            out[i * 4 + 3] = src[i * 4 + 3];
+                        }
+                        src = out.data();
+                        break;
+                    case TextureFormat::R8_UNORM:
+                    case TextureFormat::RG8_UNORM: {
+                        const size_t k = p.source == TextureFormat::R8_UNORM ? 1 : 2;
+                        out.resize(n * k);
+                        for(size_t i = 0; i < n; ++i) std::memcpy(&out[i * k], &src[i * 4], k);
+                        src = out.data();
+                        break;
+                    }
+                    case TextureFormat::R32_FLOAT:
+                        out.resize(n * 4);
+                        for(size_t i = 0; i < n; ++i) std::memcpy(&out[i * 4], &src[i * 16], 4);
+                        src = out.data();
+                        break;
+                    case TextureFormat::RGBA16_FLOAT:
+                        // half 에서 온 float 라 정확히 표현됨. 반올림은 짝수 쪽(일반적인 float → half)
+                        out.resize(n * 8);
+                        for(size_t i = 0; i < n * 4; ++i) {
+                            uint32_t f;
+                            std::memcpy(&f, &src[i * 4], 4);
+                            const uint32_t sign = (f >> 16) & 0x8000u, exp8 = (f >> 23) & 0xFFu;
+                            uint32_t mant = f & 0x7FFFFFu;
+                            const int32_t e = int32_t(exp8) - 127 + 15;
+                            uint32_t h;
+                            if(exp8 == 0xFFu) h = sign | 0x7C00u | (mant ? 0x200u | (mant >> 13) : 0);
+                            else if(e >= 31) h = sign | 0x7C00u;
+                            else if(e <= 0) {
+                                if(e < -10) h = sign;
+                                else {
+                                    mant |= 0x800000u;
+                                    const uint32_t shift = uint32_t(14 - e), half = 1u << (shift - 1);
+                                    uint32_t hm = mant >> shift;
+                                    const uint32_t rem = mant & ((1u << shift) - 1);
+                                    if(rem > half || (rem == half && (hm & 1))) ++hm;
+                                    h = sign | hm;
+                                }
+                            }
+                            else {
+                                h = sign | (uint32_t(e) << 10) | (mant >> 13);
+                                const uint32_t rem = mant & 0x1FFFu;
+                                if(rem > 0x1000u || (rem == 0x1000u && (h & 1))) ++h;
+                            }
+                            const uint16_t h16 = uint16_t(h);
+                            std::memcpy(&out[i * 2], &h16, 2);
+                        }
+                        src = out.data();
+                        break;
+                    case TextureFormat::NONE:
+                    case TextureFormat::D24_UNORM_S8_UINT:
+                    case TextureFormat::BC4_UNORM:
+                    case TextureFormat::BC7_UNORM:
+                    case TextureFormat::BC7_SRGB:
+                    case TextureFormat::EAC_R11_UNORM:
+                    case TextureFormat::ETC2_RGBA8_UNORM:
+                    case TextureFormat::ETC2_RGBA8_SRGB:
+                    case TextureFormat::ASTC_4X4_UNORM:
+                    case TextureFormat::ASTC_4X4_SRGB:
+                        YR_DEBUG_ALERT("readback: unexpected source format", static_cast<uint32_t>(p.source));
+                        break;
+                }
+                res.data = src;
+            }
+            retireReadbackTicket(p.ticket);
+            p.callback(res, p.user);
+            if(ctx && usable && p.fence) glDeleteSync(p.fence);
+            if(ctx && p.staging.buffer) {
+                if(usable && ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);   // 링: 넷까지
+                else if(usable) glDeleteBuffers(1, &p.staging.buffer);
+            }
+        }
+    }
+
     // ---- 패스 노드 ----
 
     void PassGraph::execute() {
@@ -2155,10 +2847,72 @@ namespace yr {
         }
         if(rp->depth && o.depth.store == StoreOp::DISCARD) discard[discardCount++] = depthAttachment;
         if(discardCount) glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, discardCount, discard);
+
+        // 5. 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록. 이 실행이 소비합니다
+        if(!copyRequests.empty()) {
+            std::vector<detail::PassCopyRequest> copies;
+            copies.swap(copyRequests);
+            for(const detail::PassCopyRequest& q : copies) {
+                CopyTargetObject* t = liveCopyTarget(q.target.get());
+                if(q.colorIndex == detail::PassCopyRequest::DEPTH) TransferRecording::copyDepth(rp, t, q.x, q.y);
+                else TransferRecording::copyColor(rp, q.colorIndex, t, q.x, q.y);
+            }
+        }
 #ifndef NDEBUG
         for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
             ++ctx->errors;
             LOGWITH("GLES error after an offscreen pass:", e);
+        }
+#endif
+    }
+
+    // =====================================================================
+    // 복사 노드 (spec-04n G8b)
+    // =====================================================================
+    //
+    // 즉시형이라 기록 콜백의 복사가 그대로 GL 호출입니다(복사·읽기 절의 TransferRecording). 컴퓨트가 없어도 돕니다.
+
+    namespace {
+        /// 복사 노드의 기록 상태(execute 의 지역 변수). TransferPass 의 state 가 이것을 가리킵니다.
+        struct TransferData {
+            bool recording = false;
+        };
+    }
+
+    void TransferPass::copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyColor outside recording"); return; }
+        TransferRecording::copyColor(static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
+        TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+    }
+
+    // 저장 텍스처·저장 버퍼가 없는 백엔드라(복사·읽기 절) 받는 쪽을 만들 수 없어 닿지 않습니다.
+    void TransferPass::copy(const Texture&, const CopyTarget&, uint32_t, uint32_t) {
+        YR_DEBUG_ALERT("TransferPass::copy: this backend has no storage textures");
+    }
+
+    void TransferPass::copy(const StorageBuffer&, const CopyTarget&, uint64_t) {
+        YR_DEBUG_ALERT("TransferPass::copy: this backend has no storage buffers");
+    }
+
+    void TransferGraph::execute() {
+        if(!ctx) return;
+        TransferData d;
+        d.recording = true;
+        if(recorder) {
+            TransferPass pass(&d);
+            recorder->record(pass);
+        }
+        d.recording = false;
+#ifndef NDEBUG
+        for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
+            ++ctx->errors;
+            LOGWITH("GLES error after a transfer node:", e);
         }
 #endif
     }

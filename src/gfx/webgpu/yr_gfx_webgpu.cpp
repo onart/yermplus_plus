@@ -287,6 +287,38 @@ namespace yr {
             // ---- 제출 ----
             uint64_t submitSerial = 0;          // 제출할 때마다 +1. 열린 인코더는 submitSerial + 1 로 제출됨
             bool recording = false;             // 노드가 인코더를 연 동안(이때 놓이는 버퍼·텍스처는 destroy 하지 않음)
+            // ---- 복사·읽기(spec-04n G8b) ----
+            /// 깊이 → R32F 변환 그리기(전체 화면 삼각형, textureLoad, 샘플러 없음). depth24plus 와 깊이 부분 사각형에 씁니다.
+            /// 처음 쓸 때 만듭니다(오류 객체를 돌려주므로 늘 성공으로 봄).
+            struct DepthConvertPipeline {
+                WGPUBindGroupLayout groupLayout{};
+                WGPUPipelineLayout layout{};
+                WGPURenderPipeline pipeline{};
+                void destroy() {
+                    if(pipeline) wgpuRenderPipelineRelease(pipeline);
+                    if(layout) wgpuPipelineLayoutRelease(layout);
+                    if(groupLayout) wgpuBindGroupLayoutRelease(groupLayout);
+                    *this = DepthConvertPipeline{};
+                }
+            } depthConvert;
+            /// 읽기: 요청마다 원본을 MapRead 버퍼로 옮기는 제출 하나와 mapAsync. 맵이 끝나면(콜백이 mapped 를 세움) 펌프가 콜백.
+            struct PendingReadback {
+                uint64_t ticket = 0;
+                ReadbackCallback callback = nullptr;
+                void* user = nullptr;
+                WGPUBuffer staging{};                      // MapRead | CopyDst. 끝나면 놓음
+                uint64_t stagingSize = 0;
+                bool mapped = false;                       // mapAsync 가 성공으로 끝남
+                bool lost = false;                         // 맵 실패·디바이스를 놓음 → DEVICE_LOST 로 콜백
+                uint32_t rowPitch = 0;                     // 중간 버퍼의 행 간격(256 정렬). 0 이면 꽉 찬 바이트(버퍼 원본)
+                ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
+            };
+            std::vector<PendingReadback> readbacks;        // 요청 순서
+            struct ReadbackStaging {
+                WGPUBuffer buffer{};
+                uint64_t capacity = 0;
+            };
+            std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 MapRead 버퍼(링, 넷까지 — 맵을 푼 것)
 
             /// 기록을 마친 명령 버퍼를 제출합니다. 이번 제출에 쓴 push 칸을 먼저 올리고, 링을 처음으로 되돌립니다.
             void submit(WGPUCommandBuffer cmd) {
@@ -320,6 +352,17 @@ namespace yr {
                 if(emptyFragment) { wgpuShaderModuleRelease(emptyFragment); emptyFragment = nullptr; }
                 layouts.release();
                 emptySet = nullptr;
+                // 복사·읽기: 기다리던 읽기는 결과 없이 DEVICE_LOST 로 콜백합니다(Graphics::free 가 먼저 부름)
+                depthConvert.destroy();
+                for(ReadbackStaging& s : freeStaging) {
+                    wgpuBufferDestroy(s.buffer);
+                    wgpuBufferRelease(s.buffer);
+                }
+                freeStaging.clear();
+                for(PendingReadback& p : readbacks) {
+                    if(p.staging) { wgpuBufferRelease(p.staging); p.staging = nullptr; }
+                    p.lost = true;
+                }
             }
 
             ~WebGPUContext() {
@@ -480,6 +523,10 @@ namespace yr {
 
     void Graphics::free() {
         if(!ctx) return;
+        // 기다리던 읽기는 꼭 한 번 콜백합니다. GPU 를 기다릴 수단이 없어 이미 맵이 끝난 것만 결과와 함께, 나머지는 DEVICE_LOST 로.
+        for(WebGPUContext::PendingReadback& p : ctx->readbacks) if(!p.mapped) p.lost = true;
+        detail::pollReadbacks();
+        detail::flushReadbackFailures();
         ++requestSerial;   // 아직 오지 않은 응답은 버리게 함
         delete ctx;
         ctx = nullptr;
@@ -1159,7 +1206,9 @@ namespace yr {
         // 블록 하나로 늘려 씁니다(밉의 물리 크기 — 사양 copy 의 physical size).
         const uint32_t layers = cube ? 6 : 1;
         WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
-        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | (o.storage ? WGPUTextureUsage_StorageBinding : WGPUTextureUsage_None);
+        // 저장 텍스처는 복사·읽기의 원본이 되므로 CopySrc 도(spec-04n)
+        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
+            | (o.storage ? WGPUTextureUsage_StorageBinding | WGPUTextureUsage_CopySrc : WGPUTextureUsage_None);
         td.dimension = WGPUTextureDimension_2D;
         td.size = WGPUExtent3D{ o.width, o.height, layers };
         td.format = format;
@@ -2306,8 +2355,9 @@ namespace yr {
             t->width = o.width;
             t->height = o.height;
             t->kind = isDepth ? TextureKind::DEPTH_2D : TextureKind::FLOAT_2D;
+            // 깊이 copySource 는 변환 그리기(복사·읽기 절)가 textureLoad 로 읽으므로 TextureBinding 도
             WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
-            td.usage = WGPUTextureUsage_RenderAttachment | (sampled ? WGPUTextureUsage_TextureBinding : WGPUTextureUsage_None)
+            td.usage = WGPUTextureUsage_RenderAttachment | (sampled || (isDepth && copySource) ? WGPUTextureUsage_TextureBinding : WGPUTextureUsage_None)
                 | (copySource ? WGPUTextureUsage_CopySrc : WGPUTextureUsage_None);
             td.dimension = WGPUTextureDimension_2D;
             td.size = WGPUExtent3D{ o.width, o.height, 1 };
@@ -2654,6 +2704,688 @@ namespace yr {
         draw(item.mesh, item.first, item.count, item.instances, item.firstInstance, item.instanceCount);
     }
 
+    // =====================================================================
+    // 복사·읽기 (spec-04n G8b)
+    // =====================================================================
+    //
+    // 받는 쪽(CopyTarget)
+    //   BUFFER : CopySrc | CopyDst 버퍼. 텍셀 원본은 copyTextureToBuffer 의 배치(행 간격 256 정렬)대로 담고, 읽기가 행 패딩을 풉니다.
+    //   TEXTURE: 같은 포맷 텍스처로 copyTextureToTexture(깊이 D32F 통째는 Depth32Float, 셰이더 읽기는 깊이만의 보기).
+    //   AUTO   : 직접 복사가 되면 BUFFER, 변환 그리기가 필요하면 TEXTURE(R32F 를 샘플링할 수 없는 장치면 BUFFER).
+    // 깊이(사용자 2026-11-07): WebGPU 는 depth24plus 의 깊이를 복사할 수 없고, 깊이 포맷은 서브리소스 통째로만 복사합니다. 그래서
+    //   D24 이거나 사각형이 타깃 전체가 아니면 DepthConvertPipeline(texture_depth_2d 를 textureLoad → R32F)으로 그립니다. 받는 쪽 포맷은
+    //   R32_FLOAT 로 알립니다(CopyTarget::format). D32F 통째는 직접 복사(깊이 면)이고 포맷은 D32_FLOAT 그대로입니다.
+    //   depth24plus 는 구현이 고른 정밀도(24비트 또는 float)의 값 그대로입니다.
+    // 배리어가 없습니다(구현이 사용을 추적). 노드 안의 복사는 그 노드의 인코더에 이어 기록해 함께 제출합니다.
+    // 읽기: 요청 때 원본 → MapRead 버퍼 복사를 따로 인코딩해 바로 제출하고 mapAsync 를 겁니다. 노드가 기록 중이어도 그 인코더와 push 링을
+    //   건드리지 않게 ctx->submit 이 아니라 큐에 바로 냅니다(제출 번호도 올리지 않음 — 링 사본을 쓰지 않으므로). 맵이 끝나면 펌프가 콜백.
+
+    namespace {
+        struct CopyTargetObject : WebGPUObject {
+            enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
+            Source source = Source::COLOR;
+            CopyTargetKind kind = CopyTargetKind::BUFFER;
+            TextureFormat format = TextureFormat::NONE;         // 알리는 포맷(변환하면 R32_FLOAT)
+            TextureFormat sourceFormat = TextureFormat::NONE;   // 원본의 포맷
+            uint32_t width = 0, height = 0;
+            uint64_t size = 0;           // BUFFER 의 바이트 수
+            uint32_t rowPitch = 0;       // BUFFER + 텍셀 원본: 행 간격(256 정렬)
+            bool convert = false;        // 깊이: 변환 그리기(R32F)
+            WGPUBuffer buffer{};         // BUFFER
+            WGPUTexture converted{};     // BUFFER + convert: 변환 그리기를 받는 R32F 텍스처(그다음 버퍼로 복사)
+            WGPUTextureView convertedView{};
+            Texture texture;             // TEXTURE
+
+            ~CopyTargetObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                if(convertedView) { wgpuTextureViewRelease(convertedView); convertedView = nullptr; }
+                if(converted) {
+                    if(!ctx->recording) wgpuTextureDestroy(converted);
+                    wgpuTextureRelease(converted);
+                    converted = nullptr;
+                }
+                if(buffer) {
+                    if(!ctx->recording) wgpuBufferDestroy(buffer);
+                    wgpuBufferRelease(buffer);
+                    buffer = nullptr;
+                }
+            }
+
+            /// 필드를 채운 뒤 GPU 쪽을 만듭니다. TEXTURE 는 만든 텍스처 객체를 *made 로 돌려줍니다(핸들은 Graphics 가 씌움 — 생성자가 friend 전용).
+            /// WebGPU 는 실패해도 오류 객체를 돌려주므로 null 일 때만 false.
+            bool allocate(TextureObject** made) {
+                const WGPUTextureFormat texFormat = convert ? WGPUTextureFormat_R32Float : toWGPUFormat(sourceFormat);
+                if(kind == CopyTargetKind::BUFFER) {
+                    if(source != Source::BUFFER) {
+                        rowPitch = uint32_t(alignUp(uint64_t(width) * formatBytes(convert ? TextureFormat::R32_FLOAT : sourceFormat), 256));
+                        size = uint64_t(rowPitch) * height;
+                    }
+                    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+                    bd.usage = WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst;
+                    bd.size = size;
+                    buffer = wgpuDeviceCreateBuffer(ctx->device, &bd);
+                    if(!buffer) return false;
+                    if(convert) {
+                        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+                        td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+                        td.dimension = WGPUTextureDimension_2D;
+                        td.size = WGPUExtent3D{ width, height, 1 };
+                        td.format = texFormat;
+                        td.mipLevelCount = 1;
+                        td.sampleCount = 1;
+                        converted = wgpuDeviceCreateTexture(ctx->device, &td);
+                        if(!converted) return false;
+                        convertedView = wgpuTextureCreateView(converted, nullptr);
+                    }
+                    return true;
+                }
+                const bool depthTexture = source == Source::DEPTH && !convert;   // D32F 통째
+                auto t = std::make_unique<TextureObject>();
+                t->width = width;
+                t->height = height;
+                t->kind = depthTexture ? TextureKind::DEPTH_2D : TextureKind::FLOAT_2D;
+                t->engineFormat = format;
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) return false;
+                WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+                td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc
+                    | (convert ? WGPUTextureUsage_RenderAttachment : WGPUTextureUsage_None);
+                td.dimension = WGPUTextureDimension_2D;
+                td.size = WGPUExtent3D{ width, height, 1 };
+                td.format = texFormat;
+                td.mipLevelCount = 1;
+                td.sampleCount = 1;
+                t->texture = wgpuDeviceCreateTexture(ctx->device, &td);
+                if(!t->texture) return false;   // t 의 소멸자가 놓음
+                WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+                vd.dimension = WGPUTextureViewDimension_2D;
+                vd.aspect = depthTexture ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;
+                t->view = wgpuTextureCreateView(t->texture, &vd);
+                t->generation = ctx->generation;
+                ctx->live.link(t.get());
+                *made = t.release();
+                return true;
+            }
+        };
+
+        /// 빈 핸들·옛 디바이스의 핸들이면 nullptr.
+        CopyTargetObject* liveCopyTarget(detail::GfxObject* o) {
+            auto c = static_cast<CopyTargetObject*>(o);
+            return c && c->isCurrent() ? c : nullptr;
+        }
+
+        /// 복사 기록. 복사 노드·패스 노드의 일회성 복사·읽기가 주어진 인코더에 기록합니다. 검사에 걸리면 알리고 false(기록 안 함).
+        struct TransferRecording {
+            /// 텍스처 src(밉 0, 면 aspect)의 (x, y) 부터 w × h 를 버퍼 dst 의 0 부터 행 간격 rowPitch 로.
+            static void copyImageToBuffer(WGPUCommandEncoder cmd, WGPUTexture src, WGPUTextureAspect aspect, uint32_t x, uint32_t y,
+                uint32_t w, uint32_t h, WGPUBuffer dst, uint32_t rowPitch) {
+                WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                from.texture = src;
+                from.origin = WGPUOrigin3D{ x, y, 0 };
+                from.aspect = aspect;
+                WGPUTexelCopyBufferInfo to = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+                to.buffer = dst;
+                to.layout.bytesPerRow = rowPitch;
+                to.layout.rowsPerImage = h;
+                const WGPUExtent3D extent{ w, h, 1 };
+                wgpuCommandEncoderCopyTextureToBuffer(cmd, &from, &to, &extent);
+            }
+
+            /// 깊이 텍스처 src 의 (x, y) 부터 dst 크기만큼을 R32F 보기 dst 로 변환해 그립니다(DepthConvertPipeline, 처음 쓸 때 만듦).
+            static void convertDepth(WGPUCommandEncoder cmd, WGPUTexture src, uint32_t x, uint32_t y, WGPUTextureView dst) {
+                WebGPUContext::DepthConvertPipeline& d = ctx->depthConvert;
+                if(!d.pipeline) {
+                    // 원점은 인스턴스 번호에 x | y << 16 으로 실어 조각으로 넘깁니다(버퍼 없이). 깊이 텍스처 한도(8192)가 16비트에 듦.
+                    static const char WGSL[] =
+                        "@group(0) @binding(0) var depthTex: texture_depth_2d;\n"
+                        "struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) origin: vec2i };\n"
+                        "@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) o: u32) -> V {\n"
+                        "    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));\n"
+                        "    var v: V;\n"
+                        "    v.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);\n"
+                        "    v.origin = vec2i(i32(o & 0xFFFFu), i32(o >> 16u));\n"
+                        "    return v;\n"
+                        "}\n"
+                        "@fragment fn fs(v: V) -> @location(0) f32 {\n"
+                        "    return textureLoad(depthTex, vec2i(v.pos.xy) + v.origin, 0);\n"
+                        "}\n";
+                    WGPUShaderSourceWGSL code = WGPU_SHADER_SOURCE_WGSL_INIT;
+                    code.code = WGPUStringView{ WGSL, WGPU_STRLEN };
+                    WGPUShaderModuleDescriptor sd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+                    sd.nextInChain = &code.chain;
+                    WGPUShaderModule module = wgpuDeviceCreateShaderModule(ctx->device, &sd);
+                    WGPUBindGroupLayoutEntry e = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+                    e.binding = 0;
+                    e.visibility = WGPUShaderStage_Fragment;
+                    e.texture.sampleType = WGPUTextureSampleType_Depth;
+                    e.texture.viewDimension = WGPUTextureViewDimension_2D;
+                    WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+                    ld.entryCount = 1;
+                    ld.entries = &e;
+                    d.groupLayout = wgpuDeviceCreateBindGroupLayout(ctx->device, &ld);
+                    WGPUPipelineLayoutDescriptor pl = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+                    pl.bindGroupLayoutCount = 1;
+                    pl.bindGroupLayouts = &d.groupLayout;
+                    d.layout = wgpuDeviceCreatePipelineLayout(ctx->device, &pl);
+                    WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
+                    target.format = WGPUTextureFormat_R32Float;
+                    WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
+                    fs.module = module;
+                    fs.entryPoint = WGPUStringView{ "fs", WGPU_STRLEN };
+                    fs.targetCount = 1;
+                    fs.targets = &target;
+                    WGPURenderPipelineDescriptor pd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+                    pd.layout = d.layout;
+                    pd.vertex.module = module;
+                    pd.vertex.entryPoint = WGPUStringView{ "vs", WGPU_STRLEN };
+                    pd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+                    pd.multisample.count = 1;
+                    pd.fragment = &fs;
+                    d.pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &pd);
+                    wgpuShaderModuleRelease(module);
+                }
+                WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+                vd.dimension = WGPUTextureViewDimension_2D;
+                vd.aspect = WGPUTextureAspect_DepthOnly;
+                WGPUTextureView view = wgpuTextureCreateView(src, &vd);
+                WGPUBindGroupEntry be = WGPU_BIND_GROUP_ENTRY_INIT;
+                be.binding = 0;
+                be.textureView = view;
+                WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+                gd.layout = d.groupLayout;
+                gd.entryCount = 1;
+                gd.entries = &be;
+                WGPUBindGroup group = wgpuDeviceCreateBindGroup(ctx->device, &gd);
+                WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+                ca.view = dst;
+                ca.loadOp = WGPULoadOp_Clear;
+                ca.storeOp = WGPUStoreOp_Store;
+                WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+                rd.colorAttachmentCount = 1;
+                rd.colorAttachments = &ca;
+                WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(cmd, &rd);
+                wgpuRenderPassEncoderSetPipeline(pass, d.pipeline);
+                wgpuRenderPassEncoderSetBindGroup(pass, 0, group, 0, nullptr);
+                wgpuRenderPassEncoderDraw(pass, 3, 1, 0, x | (y << 16));
+                wgpuRenderPassEncoderEnd(pass);
+                wgpuRenderPassEncoderRelease(pass);
+                wgpuBindGroupRelease(group);   // 인코더가 참조를 쥠
+                wgpuTextureViewRelease(view);
+            }
+
+            /// 받는 쪽으로의 텍셀 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
+            static void copyToTarget(WGPUCommandEncoder cmd, WGPUTexture src, bool depth, uint32_t x, uint32_t y, CopyTargetObject* c) {
+                auto t = static_cast<TextureObject*>(c->texture.get());
+                if(c->convert) {
+                    convertDepth(cmd, src, x, y, t ? t->view : c->convertedView);
+                    if(!t) copyImageToBuffer(cmd, c->converted, WGPUTextureAspect_All, 0, 0, c->width, c->height, c->buffer, c->rowPitch);
+                    return;
+                }
+                const WGPUTextureAspect aspect = depth ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;
+                if(!t) {
+                    copyImageToBuffer(cmd, src, aspect, x, y, c->width, c->height, c->buffer, c->rowPitch);
+                    return;
+                }
+                WGPUTexelCopyTextureInfo from = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                from.texture = src;
+                from.origin = WGPUOrigin3D{ x, y, 0 };
+                from.aspect = aspect;
+                WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                to.texture = t->texture;
+                to.aspect = aspect;
+                const WGPUExtent3D extent{ c->width, c->height, 1 };
+                wgpuCommandEncoderCopyTextureToTexture(cmd, &from, &to, &extent);
+            }
+
+            /// 패스 색 타깃 i → 받는 쪽.
+            static bool copyColor(WGPUCommandEncoder cmd, RenderPassObject* rp, uint32_t i, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyColor: empty or stale RenderPass handle"); return false; }
+                if(i >= rp->colorCount || !rp->colors[i]) { YR_DEBUG_ALERT("copyColor: the pass has no off-screen color target", i); return false; }
+                if(!rp->options.color[i].copySource) { YR_DEBUG_ALERT("copyColor: color target", i, "was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyColor: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::COLOR || c->sourceFormat != rp->options.color[i].format) {
+                    YR_DEBUG_ALERT("copyColor: the CopyTarget was not made for a color target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyColor: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                copyToTarget(cmd, static_cast<TextureObject*>(rp->colors[i].get())->texture, false, x, y, c);
+                return true;
+            }
+
+            /// 패스 깊이 타깃 → 받는 쪽.
+            static bool copyDepth(WGPUCommandEncoder cmd, RenderPassObject* rp, CopyTargetObject* c, uint32_t x, uint32_t y) {
+                if(!rp || !rp->isCurrent()) { YR_DEBUG_ALERT("copyDepth: empty or stale RenderPass handle"); return false; }
+                if(!rp->depth) { YR_DEBUG_ALERT("copyDepth: the pass has no depth target"); return false; }
+                if(!rp->options.depth.copySource) { YR_DEBUG_ALERT("copyDepth: the depth target was not created with copySource"); return false; }
+                if(!c) { YR_DEBUG_ALERT("copyDepth: empty or stale CopyTarget handle"); return false; }
+                if(c->source != CopyTargetObject::Source::DEPTH || c->sourceFormat != rp->options.depth.format) {
+                    YR_DEBUG_ALERT("copyDepth: the CopyTarget was not made for a depth target of this format"); return false;
+                }
+                const uint32_t tw = rp->options.width, th = rp->options.height;
+                if(x > tw || c->width > tw - x || y > th || c->height > th - y) {
+                    YR_DEBUG_ALERT("copyDepth: rectangle", x, y, c->width, c->height, "exceeds the target", tw, th); return false;
+                }
+                copyToTarget(cmd, static_cast<TextureObject*>(rp->depth.get())->texture, true, x, y, c);
+                return true;
+            }
+        };
+
+        /// mapAsync 의 끝. userdata1 은 표, userdata2 는 요청 세대(free 뒤의 응답은 버림).
+        void onReadbackMapped(WGPUMapAsyncStatus status, WGPUStringView, void* ticket, void* serial) {
+            if(!isCurrent(serial)) return;
+            for(WebGPUContext::PendingReadback& p : ctx->readbacks) {
+                if(uintptr_t(p.ticket) != reinterpret_cast<uintptr_t>(ticket)) continue;
+                if(status == WGPUMapAsyncStatus_Success) p.mapped = true;
+                else p.lost = true;
+            }
+        }
+
+        // ---- 읽기 요청 하나(Graphics::readback 세 갈래가 함께 씀) ----
+        struct ReadbackRequest {
+            WebGPUContext::ReadbackStaging staging;
+            WGPUCommandEncoder cmd{};
+
+            /// need 바이트가 드는 MapRead 버퍼를 고르고(없으면 만듦) 인코더를 엽니다. 실패하면 false.
+            bool open(uint64_t need) {
+                need = alignUp(std::max<uint64_t>(need, 4), 4);
+                std::vector<WebGPUContext::ReadbackStaging>& pool = ctx->freeStaging;
+                size_t best = pool.size();
+                for(size_t i = 0; i < pool.size(); ++i) {
+                    if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
+                }
+                if(best < pool.size()) {
+                    staging = pool[best];
+                    pool.erase(pool.begin() + static_cast<ptrdiff_t>(best));
+                }
+                else {
+                    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+                    bd.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+                    bd.size = need;
+                    staging.buffer = wgpuDeviceCreateBuffer(ctx->device, &bd);
+                    staging.capacity = need;
+                    if(!staging.buffer) return false;
+                }
+                cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
+                return true;
+            }
+
+            /// 인코딩을 끝내 큐에 바로 내고(머리 주석) mapAsync 를 건 뒤 기다리는 읽기로 쌓아 표를 돌려줍니다.
+            ReadbackTicket submit(ReadbackCallback callback, void* user, const ReadbackResult& meta, uint32_t rowPitch, uint64_t bytes) {
+                WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(cmd, nullptr);
+                wgpuQueueSubmit(ctx->queue, 1, &buffer);
+                wgpuCommandBufferRelease(buffer);
+                wgpuCommandEncoderRelease(cmd);
+                WebGPUContext::PendingReadback p;
+                p.ticket = detail::issueReadbackTicket();
+                p.callback = callback;
+                p.user = user;
+                p.staging = staging.buffer;
+                p.stagingSize = staging.capacity;
+                p.rowPitch = rowPitch;
+                p.meta = meta;
+                ctx->readbacks.push_back(p);
+                WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+                cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                cb.callback = onReadbackMapped;
+                cb.userdata1 = reinterpret_cast<void*>(uintptr_t(p.ticket));
+                cb.userdata2 = reinterpret_cast<void*>(requestSerial);
+                wgpuBufferMapAsync(staging.buffer, WGPUMapMode_Read, 0, size_t(alignUp(std::max<uint64_t>(bytes, 4), 4)), cb);
+                detail::setGfxResult(GfxResult::OK);
+                return { p.ticket };
+            }
+        };
+    }
+
+    // ---- 받는 쪽 만들기 ----
+
+    CopyTarget Graphics::createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || colorIndex >= TargetLayout::MAX_COLOR_TARGETS || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(colorIndex >= rp->colorCount || !rp->colors[colorIndex] || !rp->options.color[colorIndex].copySource) {   // 화면 패스는 colors 가 빔
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.color[colorIndex].format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(kind == CopyTargetKind::TEXTURE && !supportsFormat(format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::COLOR;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
+        c->format = c->sourceFormat = format;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        if(!c->allocate(&made)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto rp = static_cast<const RenderPassObject*>(pass.get());
+        if(!rp || !rp->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!rp->depth || !rp->options.depth.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        const TextureFormat format = rp->options.depth.format;
+        if(width == 0) width = rp->options.width;
+        if(height == 0) height = rp->options.height;
+        if(width > rp->options.width || height > rp->options.height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        // depth24plus 이거나 부분 사각형이면 변환 그리기(머리 주석)
+        const bool convert = format != TextureFormat::D32_FLOAT || width != rp->options.width || height != rp->options.height;
+        const TextureFormat stored = convert ? TextureFormat::R32_FLOAT : format;
+        const bool sampleable = supportsFormat(stored, FormatUsage::SAMPLED);   // R32F 는 float32-filterable 이 있어야 함
+        if(kind == CopyTargetKind::TEXTURE && !sampleable) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::DEPTH;
+        c->kind = kind == CopyTargetKind::AUTO ? (convert && sampleable ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER) : kind;
+        c->convert = convert;
+        c->format = stored;   // 바뀐 포맷을 알림(사용자 2026-11-07)
+        c->sourceFormat = format;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        if(!c->allocate(&made)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto t = static_cast<const TextureObject*>(texture.get());
+        if(!t || !t->isCurrent() || static_cast<uint32_t>(kind) > static_cast<uint32_t>(CopyTargetKind::AUTO)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+        if(width == 0) width = t->width;
+        if(height == 0) height = t->height;
+        if(width > t->width || height > t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::TEXTURE;
+        c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
+        c->format = c->sourceFormat = t->engineFormat;
+        c->width = width;
+        c->height = height;
+        TextureObject* made = nullptr;
+        if(!c->allocate(&made)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return {};
+        }
+        if(made) c->texture = Texture(made);
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    CopyTarget Graphics::createCopyTarget(const StorageBuffer& buffer, uint64_t size) {
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+        auto b = static_cast<const BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent() || size % 4 || size > b->size) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto c = std::make_unique<CopyTargetObject>();
+        c->source = CopyTargetObject::Source::BUFFER;
+        c->kind = CopyTargetKind::BUFFER;
+        c->size = size ? size : b->size;
+        TextureObject* made = nullptr;
+        if(!c->allocate(&made)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return {};
+        }
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return CopyTarget(c.release());
+    }
+
+    void CopyTarget::disposeValue() { static_cast<WebGPUObject*>(get())->dispose(); }
+
+    CopyTargetKind CopyTarget::kind() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return CopyTargetKind::BUFFER; }
+        return c->kind;
+    }
+
+    TextureFormat CopyTarget::format() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return TextureFormat::NONE; }
+        return c->format;
+    }
+
+    uint32_t CopyTarget::width() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->width;
+    }
+
+    uint32_t CopyTarget::height() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->height;
+    }
+
+    uint64_t CopyTarget::size() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return 0; }
+        return c->source == CopyTargetObject::Source::BUFFER ? c->size : 0;
+    }
+
+    Texture CopyTarget::texture() const {
+        auto c = static_cast<const CopyTargetObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty CopyTarget handle"); return {}; }
+        return c->texture;
+    }
+
+    // ---- 읽기 ----
+
+    ReadbackTicket Graphics::readback(const CopyTarget& target, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!c) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        const bool buffer = c->source == CopyTargetObject::Source::BUFFER;
+        const bool depth = c->source == CopyTargetObject::Source::DEPTH;
+        ReadbackResult meta;
+        meta.format = buffer ? TextureFormat::NONE : depth ? TextureFormat::D32_FLOAT : c->format;
+        meta.width = c->width;
+        meta.height = c->height;
+        meta.rowBytes = buffer ? 0 : c->width * formatBytes(meta.format);
+        meta.size = buffer ? static_cast<size_t>(c->size) : size_t(meta.rowBytes) * c->height;
+
+        // 텍셀 원본은 행 간격 256 배치로: BUFFER 는 이미 그 배치, TEXTURE 는 같은 배치로 옮김
+        const uint32_t rowPitch = buffer ? 0 : uint32_t(alignUp(uint64_t(c->width) * formatBytes(c->format), 256));
+        const uint64_t need = buffer ? c->size : uint64_t(rowPitch) * c->height;
+        ReadbackRequest q;
+        if(!q.open(need)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return detail::failReadback(callback, user, GfxResult::BACKEND_ERROR);
+        }
+        if(c->kind == CopyTargetKind::BUFFER) {
+            wgpuCommandEncoderCopyBufferToBuffer(q.cmd, c->buffer, 0, q.staging.buffer, 0, need);
+        }
+        else {
+            const bool depthTexture = depth && !c->convert;
+            TransferRecording::copyImageToBuffer(q.cmd, static_cast<TextureObject*>(c->texture.get())->texture,
+                depthTexture ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All, 0, 0, c->width, c->height, q.staging.buffer, rowPitch);
+        }
+        return q.submit(callback, user, meta, rowPitch, need);
+    }
+
+    ReadbackTicket Graphics::readback(const Texture& texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+        ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        auto t = static_cast<TextureObject*>(texture.get());
+        if(!t || !t->isCurrent()) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(!t->storage) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
+        }
+        if(x >= t->width || y >= t->height) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(width == 0) width = t->width - x;
+        if(height == 0) height = t->height - y;
+        if(width > t->width - x || height > t->height - y) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        ReadbackResult meta;
+        meta.format = t->engineFormat;
+        meta.width = width;
+        meta.height = height;
+        meta.rowBytes = width * formatBytes(t->engineFormat);
+        meta.size = size_t(meta.rowBytes) * height;
+
+        const uint32_t rowPitch = uint32_t(alignUp(meta.rowBytes, 256));
+        const uint64_t need = uint64_t(rowPitch) * height;
+        ReadbackRequest q;
+        if(!q.open(need)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return detail::failReadback(callback, user, GfxResult::BACKEND_ERROR);
+        }
+        TransferRecording::copyImageToBuffer(q.cmd, t->texture, WGPUTextureAspect_All, x, y, width, height, q.staging.buffer, rowPitch);
+        return q.submit(callback, user, meta, rowPitch, need);
+    }
+
+    ReadbackTicket Graphics::readback(const StorageBuffer& buffer, uint64_t offset, uint64_t size, ReadbackCallback callback, void* user) {
+        YR_GFX_TICK_ONLY(ReadbackTicket{});
+        if(!callback) return {};
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return detail::failReadback(callback, user, GfxResult::DEVICE_LOST);
+        }
+        auto b = static_cast<BufferObject*>(buffer.get());
+        if(!b || !b->isCurrent() || offset % 4 || size % 4 || offset >= b->size || size > b->size - offset) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
+        }
+        if(size == 0) size = b->size - offset;
+        ReadbackResult meta;
+        meta.size = static_cast<size_t>(size);
+
+        ReadbackRequest q;
+        if(!q.open(size)) {
+            detail::setGfxResult(GfxResult::BACKEND_ERROR);
+            return detail::failReadback(callback, user, GfxResult::BACKEND_ERROR);
+        }
+        const BufferCopy& src = b->copies[b->fixed ? 0 : b->current];   // 갱신 가능 버퍼는 지금 사본
+        wgpuCommandEncoderCopyBufferToBuffer(q.cmd, src.buffer, offset, q.staging.buffer, 0, size);
+        return q.submit(callback, user, meta, 0, size);
+    }
+
+    void detail::pollReadbacks() {
+        if(!ctx) return;
+        // 맵이 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
+        std::vector<WebGPUContext::PendingReadback> done;
+        std::vector<WebGPUContext::PendingReadback>& v = ctx->readbacks;
+        for(size_t i = 0; i < v.size();) {
+            if(v[i].mapped || v[i].lost) {
+                done.push_back(v[i]);
+                v.erase(v.begin() + static_cast<ptrdiff_t>(i));
+            }
+            else ++i;
+        }
+        std::vector<uint8_t> packed;
+        for(WebGPUContext::PendingReadback& p : done) {
+            ReadbackResult res = p.meta;
+            const uint8_t* src = p.mapped && p.staging ? static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(p.staging, 0, size_t(p.stagingSize))) : nullptr;
+            if(!src) {
+                res = ReadbackResult{};
+                res.result = GfxResult::DEVICE_LOST;
+            }
+            else {
+                if(p.rowPitch && p.rowPitch != res.rowBytes) {   // 행 패딩을 풂
+                    packed.resize(res.size);
+                    for(uint32_t y = 0; y < res.height; ++y) std::memcpy(packed.data() + size_t(y) * res.rowBytes, src + size_t(y) * p.rowPitch, res.rowBytes);
+                    src = packed.data();
+                }
+                res.data = src;
+            }
+            retireReadbackTicket(p.ticket);
+            p.callback(res, p.user);
+            if(!p.staging) continue;
+            if(p.mapped) wgpuBufferUnmap(p.staging);
+            if(ctx && ctx->device && p.mapped && ctx->freeStaging.size() < 4) ctx->freeStaging.push_back({ p.staging, p.stagingSize });   // 링: 넷까지
+            else {
+                wgpuBufferDestroy(p.staging);
+                wgpuBufferRelease(p.staging);
+            }
+        }
+    }
+
     // ---- 패스 노드 ----
 
     void PassGraph::execute() {
@@ -2666,6 +3398,16 @@ namespace yr {
         rp->open(cmd);
         if(recorder) recorder->record(pass);
         rp->close();
+        // 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록을 이 인코더에 이어서. 이 실행이 소비합니다
+        if(!copyRequests.empty()) {
+            std::vector<detail::PassCopyRequest> copies;
+            copies.swap(copyRequests);
+            for(const detail::PassCopyRequest& q : copies) {
+                CopyTargetObject* t = liveCopyTarget(q.target.get());
+                if(q.colorIndex == detail::PassCopyRequest::DEPTH) TransferRecording::copyDepth(cmd, rp, t, q.x, q.y);
+                else TransferRecording::copyColor(cmd, rp, q.colorIndex, t, q.x, q.y);
+            }
+        }
         WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(cmd, nullptr);
         ctx->submit(buffer);
         ctx->recording = false;
@@ -2850,6 +3592,82 @@ namespace yr {
         ctx->recording = false;
         wgpuCommandBufferRelease(buffer);
         wgpuCommandEncoderRelease(cmd);
+    }
+
+    // =====================================================================
+    // 복사 노드 (spec-04n G8b)
+    // =====================================================================
+    //
+    // 컴퓨트 노드와 같은 기록형입니다. 인코더를 열고 기록 콜백의 복사를 이어 기록한 뒤(복사·읽기 절의 TransferRecording) 제출합니다.
+    // 배리어가 없습니다(구현이 사용을 추적).
+
+    namespace {
+        /// 복사 노드의 기록 상태(execute 의 지역 변수). TransferPass 의 state 가 이것을 가리킵니다. 기록 중 여부는 cmd 로 봅니다.
+        struct TransferData {
+            WGPUCommandEncoder cmd{};
+        };
+    }
+
+    void TransferPass::copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("TransferPass::copyColor outside recording"); return; }
+        TransferRecording::copyColor(d->cmd, static_cast<RenderPassObject*>(pass.get()), colorIndex, liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("TransferPass::copyDepth outside recording"); return; }
+        TransferRecording::copyDepth(d->cmd, static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
+    }
+
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto t = static_cast<TextureObject*>(texture.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
+        if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->sourceFormat != t->engineFormat) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        }
+        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        }
+        TransferRecording::copyToTarget(d->cmd, t->texture, false, x, y, c);
+    }
+
+    void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {
+        auto d = static_cast<TransferData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
+        auto b = static_cast<BufferObject*>(buffer.get());
+        CopyTargetObject* c = liveCopyTarget(target.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale StorageBuffer handle"); return; }
+        if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
+        if(c->source != CopyTargetObject::Source::BUFFER) { YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage buffer"); return; }
+        if(offset % 4 || offset > b->size || c->size > b->size - offset) {
+            YR_DEBUG_ALERT("TransferPass::copy: range", offset, "+", c->size, "exceeds the buffer of", b->size, "bytes (or not 4-byte aligned)"); return;
+        }
+        BufferCopy& src = b->copies[b->fixed ? 0 : b->current];   // 갱신 가능 버퍼는 지금 사본. 제출 전에 덮지 않게 이 제출에 씀을 찍음
+        src.graphicsUse = ctx->submitSerial + 1;
+        wgpuCommandEncoderCopyBufferToBuffer(d->cmd, src.buffer, offset, c->buffer, 0, c->size);
+    }
+
+    void TransferGraph::execute() {
+        if(!ctx || !ctx->device || ctx->lost) return;
+        TransferData d;
+        d.cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
+        ctx->recording = true;
+        if(recorder) {
+            TransferPass pass(&d);
+            recorder->record(pass);
+        }
+        WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(d.cmd, nullptr);
+        ctx->submit(buffer);
+        ctx->recording = false;
+        wgpuCommandBufferRelease(buffer);
+        wgpuCommandEncoderRelease(d.cmd);
+        d.cmd = nullptr;
     }
 
     // =====================================================================

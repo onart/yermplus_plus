@@ -2,6 +2,7 @@
 #include "../../core/yr_log.h"
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
+#include <webgl/webgl2.h>   // glGetBufferSubData
 
 // WebGL 2 의 플랫폼 몫(yr_gfx_gles_common.h). 리소스·기록·화면 패스는 gles_common 이 합니다.
 // 컨텍스트는 플랫폼이 캔버스와 함께 만들어 둡니다(yr_gui_web.cpp). 표시는 암묵입니다(rAF 콜백이 끝나면 브라우저가 합성).
@@ -58,5 +59,11 @@ namespace yr {
 
         // vsync 는 바꿀 수 없어 무시합니다.
         SurfaceStatus GLPlatform::present(Window&, const detail::NativeHandle&, uint32_t*, int*) { return SurfaceStatus::READY; }
+
+        // WebGL 2 의 getBufferSubData(emscripten 이 glGetBufferSubData 로 내줌, GLES3 헤더에는 없음). 펜스 뒤라 기다리지 않습니다.
+        bool GLPlatform::readBuffer(GLsizeiptr size, void* out) {
+            glGetBufferSubData(GL_COPY_READ_BUFFER, 0, size, out);
+            return glGetError() == GL_NO_ERROR;
+        }
     }
 }
