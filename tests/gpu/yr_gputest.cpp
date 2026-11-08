@@ -144,6 +144,9 @@ namespace yr {
                         gLockNote.empty() ? "" : " ", gLockNote.c_str());
                     std::printf("%s\n", summary);
                 }
+                else if(!args.error.empty()) {   // 인자 오류: 요약 자리에 오류를(android 스크립트가 gputest_exit.txt 둘째 줄을 찍음)
+                    std::snprintf(summary, sizeof(summary), "[gputest] bad arguments: %s exit=%d", args.error.c_str(), gExit);
+                }
                 std::fflush(stdout);
 #ifdef __EMSCRIPTEN__
                 yr_gputest_exit(gExit, summary);
@@ -433,6 +436,13 @@ namespace yr {
                 else { a.error = "unknown argument: " + s; }
             }
             if(a.error.empty() && !a.list && a.block.empty()) { a.error = "--block <name> or --list is required"; }
+            // 오류에서 멈췄어도 --out 은 마저 찾습니다: android 는 종료 코드를 out 의 gputest_exit.txt 로만 알리는데, entry_mobile 이 --out 을
+            // 인자 끝에 붙이므로 앞 인자가 틀리면 out 이 기본값(.)으로 남아 스크립트가 타임아웃까지 기다렸습니다.
+            if(!a.error.empty()) {
+                for(int i = 1; i + 1 < argc; ++i) {
+                    if(std::strcmp(argv[i], "--out") == 0) { a.out = argv[i + 1]; }
+                }
+            }
             return a;
         }
     }
