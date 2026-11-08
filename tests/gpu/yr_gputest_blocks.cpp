@@ -15,6 +15,7 @@ namespace yr {
     GpuTestBlock* createLightingTonemappedBlock();
     GpuTestBlock* createDeferredBlock();
     GpuTestBlock* createDeferredTonemappedBlock();
+    GpuTestBlock* createDeferredPerfBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -30,6 +31,7 @@ namespace yr {
         { "lighting_tm", "S7c deferred vs forward, TONEMAPPED (lighting pass tone maps into an sRGB accumulation)", createLightingTonemappedBlock },
         { "deferred", "S7d built-in deferred chain (gbufferChainOptions: G-buffer -> lighting -> forward-only + transparent -> tone map subpass, HDR) vs forward + ToneMapper", createDeferredBlock },
         { "deferred_tm", "S7d built-in deferred chain, TONEMAPPED (3 subpasses, result in attachment 0) vs forward", createDeferredTonemappedBlock },
+        { "deferredperf", "S7e frame times: forward / forward+ / deferred chain / deferred + clusters x light count x HDR/TONEMAPPED (measurement; --frames 1000, YR_CHAIN_UNMERGED=1 for Vulkan unmerged)", createDeferredPerfBlock },
         { nullptr, nullptr, nullptr },
     };
 }

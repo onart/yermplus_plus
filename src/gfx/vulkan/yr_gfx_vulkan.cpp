@@ -43,6 +43,7 @@
 #include <cmath>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -377,6 +378,8 @@ namespace yr {
         /// 쓰지 않는 서브패스 사이(처음·마지막 참조 사이)의 첨부는 보존합니다.
         /// 의존성: 앞 서브패스 i → 뒤 서브패스 k 마다 하나(첨부 쓰기 → 입력 읽기·첨부 읽기·쓰기, 같은 픽셀이라 BY_REGION).
         /// 처음·마지막 레이아웃은 첨부 레이아웃이고(사슬 밖 넘김은 노드의 배리어), 불러오기·저장은 DONT_CARE 로 두니 실제 사슬이 덮어씁니다.
+        /// only 를 주면 엮지 않는 판(YR_CHAIN_UNMERGED — 시험용): 서브패스 only 하나만, 그 서브패스가 참조하는 첨부만 담습니다(att 칸은 사슬
+        /// 첨부 번호 순으로 당김 — attIndex 가 바뀜, 색 참조 칸은 그대로 location). 보존 없음, 의존성은 앞 패스 → 0 하나(VK_SUBPASS_EXTERNAL).
         /// 안에 자기 배열을 가리키는 포인터가 있어 복사하지 않습니다.
         VkFormat toVkFormat(TextureFormat format);   // 텍스처 절
         struct ChainPassDescription {
@@ -397,10 +400,12 @@ namespace yr {
             ChainPassDescription(const ChainPassDescription&) = delete;
             ChainPassDescription& operator=(const ChainPassDescription&) = delete;
 
-            explicit ChainPassDescription(const detail::ChainLayout& l) {
+            explicit ChainPassDescription(const detail::ChainLayout& l, uint32_t only = UINT32_MAX) {
+                const bool single = only != UINT32_MAX;
+                const uint32_t referenced = single ? l.subpasses[only].colorMask | l.subpasses[only].inputMask : ~0u;
                 for(uint32_t a = 0; a < MAX_COLOR; ++a) {
                     attIndex[a] = VK_ATTACHMENT_UNUSED;
-                    if(l.color[a] == TextureFormat::NONE) continue;
+                    if(l.color[a] == TextureFormat::NONE || !((referenced >> a) & 1u)) continue;
                     attIndex[a] = attCount;
                     VkAttachmentDescription& d = att[attCount++];
                     d.format = toVkFormat(l.color[a]);
@@ -412,7 +417,7 @@ namespace yr {
                     d.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                     d.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 }
-                if(l.depth != TextureFormat::NONE) {
+                if(l.depth != TextureFormat::NONE && (!single || l.subpasses[only].depth != SubpassDepth::NONE)) {
                     depthIndex = attCount;
                     VkAttachmentDescription& d = att[attCount++];
                     d.format = toVkFormat(l.depth);
@@ -440,39 +445,41 @@ namespace yr {
                     }
                 }
                 uint32_t depCount = 0;
-                for(uint32_t k = 0; k < l.subpassCount; ++k) {
+                const uint32_t k0 = single ? only : 0, k1 = single ? only + 1 : l.subpassCount;
+                for(uint32_t k = k0; k < k1; ++k) {
                     const detail::ChainLayout::Subpass& s = l.subpasses[k];
+                    const uint32_t q = k - k0;   // 이 설명 안의 서브패스 칸
                     uint32_t colorCount = 0, inputCount = 0, preserveCount = 0;
                     for(uint32_t a = 0; a < MAX_COLOR; ++a) {
                         if((s.colorMask >> a) & 1u) {
-                            for(; colorCount < a; ++colorCount) colorRefs[k][colorCount] = { VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED };
-                            colorRefs[k][colorCount++] = { attIndex[a], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                            for(; colorCount < a; ++colorCount) colorRefs[q][colorCount] = { VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED };
+                            colorRefs[q][colorCount++] = { attIndex[a], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
                         }
-                        if((s.inputMask >> a) & 1u) inputRefs[k][inputCount++] = { attIndex[a], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-                        if(!(((s.colorMask | s.inputMask) >> a) & 1u) && attIndex[a] != VK_ATTACHMENT_UNUSED && first[a] < k && k < last[a]) {
-                            preserve[k][preserveCount++] = attIndex[a];
+                        if((s.inputMask >> a) & 1u) inputRefs[q][inputCount++] = { attIndex[a], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                        if(!(((s.colorMask | s.inputMask) >> a) & 1u) && attIndex[a] != VK_ATTACHMENT_UNUSED && !single && first[a] < k && k < last[a]) {
+                            preserve[q][preserveCount++] = attIndex[a];
                         }
                     }
-                    if(s.depth == SubpassDepth::NONE && depthIndex != VK_ATTACHMENT_UNUSED && first[MAX_COLOR] < k && k < last[MAX_COLOR]) {
-                        preserve[k][preserveCount++] = depthIndex;
+                    if(s.depth == SubpassDepth::NONE && depthIndex != VK_ATTACHMENT_UNUSED && !single && first[MAX_COLOR] < k && k < last[MAX_COLOR]) {
+                        preserve[q][preserveCount++] = depthIndex;
                     }
-                    if(s.depth == SubpassDepth::INPUT) inputRefs[k][inputCount++] = { depthIndex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
+                    if(s.depth == SubpassDepth::INPUT) inputRefs[q][inputCount++] = { depthIndex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
                     const bool depthAttached = s.depth == SubpassDepth::READ_WRITE || s.depth == SubpassDepth::READ_ONLY;
-                    depthRefs[k] = { depthIndex, s.depth == SubpassDepth::READ_ONLY ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                    depthRefs[q] = { depthIndex, s.depth == SubpassDepth::READ_ONLY ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                                                                     : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
-                    VkSubpassDescription& d = subs[k];
+                    VkSubpassDescription& d = subs[q];
                     d.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
                     d.colorAttachmentCount = colorCount;
-                    d.pColorAttachments = colorRefs[k];
+                    d.pColorAttachments = colorRefs[q];
                     d.inputAttachmentCount = inputCount;
-                    d.pInputAttachments = inputRefs[k];
-                    d.pDepthStencilAttachment = depthAttached ? &depthRefs[k] : nullptr;
+                    d.pInputAttachments = inputRefs[q];
+                    d.pDepthStencilAttachment = depthAttached ? &depthRefs[q] : nullptr;
                     d.preserveAttachmentCount = preserveCount;
-                    d.pPreserveAttachments = preserve[k];
-                    for(uint32_t i = 0; i < k; ++i) {
+                    d.pPreserveAttachments = preserve[q];
+                    for(uint32_t i = single ? k : 0; i < k + (single ? 1u : 0u); ++i) {
                         VkSubpassDependency& e = deps[depCount++];
-                        e.srcSubpass = i;
-                        e.dstSubpass = k;
+                        e.srcSubpass = single ? VK_SUBPASS_EXTERNAL : i;   // 엮지 않는 판: 앞 서브패스의 패스 → 이 패스
+                        e.dstSubpass = q;
                         // 조각 셰이더 단계: 앞 서브패스가 입력으로 읽은 첨부를 뒤에서 쓰는 읽기 뒤 쓰기(WAR — 실행 의존만, 접근 마스크 없음)
                         e.srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                             | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -487,7 +494,7 @@ namespace yr {
                 info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
                 info.attachmentCount = attCount;
                 info.pAttachments = att;
-                info.subpassCount = l.subpassCount;
+                info.subpassCount = k1 - k0;
                 info.pSubpasses = subs;
                 info.dependencyCount = depCount;
                 info.pDependencies = deps;
@@ -548,17 +555,19 @@ namespace yr {
             }
 
             /// 사슬 배치 번호 id 의 호환 패스(서브패스 전부). 표의 열쇠는 chain 만 채운 TargetLayout 입니다.
-            VkResult acquireChain(VkDevice device, uint32_t id, const detail::ChainLayout& layout, VkRenderPass* out) {
+            /// only 를 주면 엮지 않는 판(서브패스 only 하나의 패스, 열쇠의 subpass = only).
+            VkResult acquireChain(VkDevice device, uint32_t id, const detail::ChainLayout& layout, uint32_t only, VkRenderPass* out) {
                 TargetLayout key;
                 key.color[0] = TextureFormat::NONE;
                 key.chain = id;
+                key.subpass = only == UINT32_MAX ? 0 : only;
                 for(const Entry& e : entries) {
                     if(e.key == key) {
                         *out = e.pass;
                         return VK_SUCCESS;
                     }
                 }
-                const ChainPassDescription d(layout);
+                const ChainPassDescription d(layout, only);
                 VkRenderPass pass{};
                 const VkResult r = vkCreateRenderPass(device, &d.info, nullptr, &pass);
                 if(r != VK_SUCCESS) return r;
@@ -668,6 +677,7 @@ namespace yr {
             VkPhysicalDeviceLimits limits{};
             VmaAllocator vma{};
             bool lazyMemory = false;                // LAZILY_ALLOCATED 메모리 형이 있음(버리는 첨부를 지연 할당으로)
+            bool chainUnmerged = false;             // 시험용 YR_CHAIN_UNMERGED=1: 사슬을 서브패스마다 따로 렌더 패스로(merged() 거짓)
             QueueTimeline gq;                       // 그래픽스 큐. 노드와(TQ 가 없으면) 업로드가 제출
             QueueTimeline tq;                       // 전송 전용 패밀리가 있을 때만(hasTransferQueue)
             bool hasTransferQueue = false;
@@ -1037,6 +1047,18 @@ namespace yr {
             ctx->lazyMemory = false;
             for(uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
                 if(mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) ctx->lazyMemory = true;
+            }
+            {
+#if defined(_MSC_VER)
+                char* e = nullptr;
+                size_t len = 0;
+                ctx->chainUnmerged = _dupenv_s(&e, &len, "YR_CHAIN_UNMERGED") == 0 && e && e[0] == '1';
+                std::free(e);
+#else
+                const char* e = std::getenv("YR_CHAIN_UNMERGED");
+                ctx->chainUnmerged = e && e[0] == '1';
+#endif
+                if(ctx->chainUnmerged) LOGWITH("YR_CHAIN_UNMERGED: render pass chains run unmerged (one render pass per subpass)");
             }
 
             ctx->gq.queue = ctx->graphicsQueue;
@@ -3270,7 +3292,7 @@ namespace yr {
             return {};
         }
         VkRenderPass renderPass{};
-        r = chain ? ctx->renderPasses.acquireChain(ctx->device, tl.chain, *chain, &renderPass)
+        r = chain ? ctx->renderPasses.acquireChain(ctx->device, tl.chain, *chain, ctx->chainUnmerged ? tl.subpass : UINT32_MAX, &renderPass)
                   : ctx->renderPasses.acquire(ctx->device, tl, colorFormats, colorCount, depthFormat, &renderPass);
         if(r != VK_SUCCESS) {
             failVk(r);
@@ -3368,7 +3390,7 @@ namespace yr {
         info.pDynamicState = &dynamic;
         info.layout = layout->layout;
         info.renderPass = renderPass;
-        info.subpass = tl.subpass;
+        info.subpass = ctx->chainUnmerged ? 0 : tl.subpass;   // 엮지 않는 판은 서브패스마다 한 서브패스짜리 패스
 
         auto p = std::make_unique<PipelineObject>();
         r = vkCreateGraphicsPipelines(ctx->device, ctx->pipelineCache, 1, &info, nullptr, &p->pipeline);
@@ -3491,6 +3513,11 @@ namespace yr {
             VkImageView depthAttachmentView{};        // D24S8 첨부용 두 면 뷰(텍스처의 뷰는 깊이만)
             VkRenderPass pass{};
             VkFramebuffer framebuffer{};
+            // 엮지 않는 판(ctx->chainUnmerged)이면 pass·framebuffer 대신 서브패스마다 패스·프레임버퍼와 그 지우기 값(설명의 att 순서)
+            VkRenderPass subPasses[MAX_SUB]{};
+            VkFramebuffer subFramebuffers[MAX_SUB]{};
+            VkClearValue subClears[MAX_SUB][MAX_COLOR + 1]{};
+            uint32_t subClearCount[MAX_SUB]{};
             RenderPass passes[MAX_SUB];
             VkImageLayout colorLayout[MAX_COLOR]{};   // 사슬 밖에서의 지금 레이아웃(시작·끝 배리어)
             VkImageLayout depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -5653,6 +5680,10 @@ namespace yr {
             if(vma) {
                 vkDestroyFramebuffer(ctx->device, c->framebuffer, nullptr);
                 vkDestroyRenderPass(ctx->device, c->pass, nullptr);
+                for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) {
+                    vkDestroyFramebuffer(ctx->device, c->subFramebuffers[k], nullptr);
+                    vkDestroyRenderPass(ctx->device, c->subPasses[k], nullptr);
+                }
                 vkDestroyImageView(ctx->device, c->depthAttachmentView, nullptr);
                 vkDestroyCommandPool(ctx->device, c->pool, nullptr);   // 주 명령 버퍼도 함께
             }
@@ -5663,6 +5694,12 @@ namespace yr {
             auto c = static_cast<ChainObject*>(o);
             vkDestroyFramebuffer(ctx->device, c->framebuffer, nullptr);
             vkDestroyRenderPass(ctx->device, c->pass, nullptr);
+            for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) {
+                vkDestroyFramebuffer(ctx->device, c->subFramebuffers[k], nullptr);
+                vkDestroyRenderPass(ctx->device, c->subPasses[k], nullptr);
+                c->subFramebuffers[k] = VK_NULL_HANDLE;
+                c->subPasses[k] = VK_NULL_HANDLE;
+            }
             vkDestroyImageView(ctx->device, c->depthAttachmentView, nullptr);
             vkDestroyCommandPool(ctx->device, c->pool, nullptr);
             c->framebuffer = VK_NULL_HANDLE;
@@ -5751,12 +5788,25 @@ namespace yr {
             rbi.renderArea = { { 0, 0 }, { options.width, options.height } };
             rbi.clearValueCount = n;
             rbi.pClearValues = clears;
-            vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-            for(uint32_t k = 0; k < layout.subpassCount; ++k) {
-                if(k) vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-                if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+            if(ctx->chainUnmerged) {   // 엮지 않는 판: 서브패스마다 자기 렌더 패스(사이 의존은 패스의 EXTERNAL → 0)
+                for(uint32_t k = 0; k < layout.subpassCount; ++k) {
+                    rbi.renderPass = subPasses[k];
+                    rbi.framebuffer = subFramebuffers[k];
+                    rbi.clearValueCount = subClearCount[k];
+                    rbi.pClearValues = subClears[k];
+                    vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+                    if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+                    vkCmdEndRenderPass(cmd);
+                }
             }
-            vkCmdEndRenderPass(cmd);
+            else {
+                vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+                for(uint32_t k = 0; k < layout.subpassCount; ++k) {
+                    if(k) vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+                    if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+                }
+                vkCmdEndRenderPass(cmd);
+            }
 
             // 4. 끝: sampledAfter 첨부를 셰이더 읽기 레이아웃으로
             n = 0;
@@ -5897,7 +5947,7 @@ namespace yr {
             VmaAllocationCreateInfo ai{};
             ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
             r = VK_ERROR_FEATURE_NOT_PRESENT;
-            if(ctx->lazyMemory && store == StoreOp::DISCARD && load != LoadOp::LOAD && !sampled) {
+            if(ctx->lazyMemory && !ctx->chainUnmerged && store == StoreOp::DISCARD && load != LoadOp::LOAD && !sampled) {   // 엮지 않으면 서브패스 사이에 저장
                 ii.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
                 ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
                 r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
@@ -5938,7 +5988,7 @@ namespace yr {
         // ---- 렌더 패스(호환 구조 + 이 사슬의 불러오기·저장)와 프레임버퍼 ----
         constexpr VkAttachmentLoadOp LOAD_OPS[] = { VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_DONT_CARE };
         constexpr VkAttachmentStoreOp STORE_OPS[] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_DONT_CARE };
-        if(r == VK_SUCCESS) {
+        if(r == VK_SUCCESS && !ctx->chainUnmerged) {
             VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             std::memcpy(att, desc.att, sizeof(att));
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
@@ -5960,7 +6010,7 @@ namespace yr {
             info.pAttachments = att;
             r = vkCreateRenderPass(ctx->device, &info, nullptr, &c->pass);
         }
-        if(r == VK_SUCCESS) {
+        if(r == VK_SUCCESS && !ctx->chainUnmerged) {
             VkFramebufferCreateInfo fi{};
             fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
             fi.renderPass = c->pass;
@@ -5970,6 +6020,65 @@ namespace yr {
             fi.height = o.height;
             fi.layers = 1;
             r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &c->framebuffer);
+        }
+        // ---- 엮지 않는 판(YR_CHAIN_UNMERGED): 서브패스마다 그 서브패스가 참조하는 첨부만의 렌더 패스·프레임버퍼 ----
+        // 첨부는 처음 참조하는 서브패스가 사슬의 불러오기로, 뒤는 LOAD. 마지막으로 참조하는 서브패스가 사슬의 저장으로(sampledAfter 면 저장),
+        // 앞은 STORE(다음 패스가 다시 불러옴) — 서브패스 사이에 첨부가 메모리를 거칩니다.
+        if(r == VK_SUCCESS && ctx->chainUnmerged) {
+            constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
+            uint32_t first[MAX_COLOR + 1], last[MAX_COLOR + 1];
+            for(uint32_t i = 0; i <= MAX_COLOR; ++i) { first[i] = UINT32_MAX; last[i] = 0; }
+            for(uint32_t k = 0; k < layout.subpassCount; ++k) {
+                const detail::ChainLayout::Subpass& s = layout.subpasses[k];
+                for(uint32_t a = 0; a <= MAX_COLOR; ++a) {
+                    const bool refd = a == MAX_COLOR ? s.depth != SubpassDepth::NONE : (((s.colorMask | s.inputMask) >> a) & 1u) != 0;
+                    if(!refd) continue;
+                    first[a] = std::min(first[a], k);
+                    last[a] = std::max(last[a], k);
+                }
+            }
+            for(uint32_t k = 0; r == VK_SUCCESS && k < layout.subpassCount; ++k) {
+                const ChainPassDescription d(layout, k);
+                VkAttachmentDescription att[MAX_COLOR + 1]{};
+                VkImageView views[MAX_COLOR + 1]{};
+                std::memcpy(att, d.att, sizeof(att));
+                for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                    const uint32_t i = d.attIndex[a];
+                    if(i == VK_ATTACHMENT_UNUSED) continue;
+                    const StoreOp store = o.color[a].sampledAfter ? StoreOp::STORE : o.color[a].store;
+                    att[i].loadOp = k == first[a] ? LOAD_OPS[static_cast<size_t>(o.color[a].load)] : VK_ATTACHMENT_LOAD_OP_LOAD;
+                    att[i].storeOp = k == last[a] ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_STORE;
+                    views[i] = attachments[desc.attIndex[a]];
+                    for(int ch = 0; ch < 4; ++ch) c->subClears[k][i].color.float32[ch] = o.color[a].clear[ch];
+                }
+                if(d.depthIndex != VK_ATTACHMENT_UNUSED) {
+                    const uint32_t i = d.depthIndex;
+                    const StoreOp store = dt.sampledAfter ? StoreOp::STORE : dt.store;
+                    const bool stencil = hasStencil(dt.format);
+                    const VkAttachmentLoadOp lo = k == first[MAX_COLOR] ? LOAD_OPS[static_cast<size_t>(dt.load)] : VK_ATTACHMENT_LOAD_OP_LOAD;
+                    const VkAttachmentStoreOp so = k == last[MAX_COLOR] ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_STORE;
+                    att[i].loadOp = lo;
+                    att[i].storeOp = so;
+                    att[i].stencilLoadOp = stencil ? lo : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    att[i].stencilStoreOp = stencil ? so : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    views[i] = attachments[desc.depthIndex];
+                    c->subClears[k][i].depthStencil = { dt.clearDepth, dt.clearStencil };
+                }
+                c->subClearCount[k] = d.attCount;
+                VkRenderPassCreateInfo info = d.info;
+                info.pAttachments = att;
+                r = vkCreateRenderPass(ctx->device, &info, nullptr, &c->subPasses[k]);
+                if(r != VK_SUCCESS) break;
+                VkFramebufferCreateInfo fi{};
+                fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+                fi.renderPass = c->subPasses[k];
+                fi.attachmentCount = d.attCount;
+                fi.pAttachments = views;
+                fi.width = o.width;
+                fi.height = o.height;
+                fi.layers = 1;
+                r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &c->subFramebuffers[k]);
+            }
         }
         // ---- 엮어 내는 주 명령 버퍼(사슬 전용 풀) ----
         if(r == VK_SUCCESS) {
@@ -6097,7 +6206,7 @@ namespace yr {
 
     bool RenderPassChain::merged() const {
         if(!get()) { YR_DEBUG_ALERT("empty RenderPassChain handle"); }
-        return true;
+        return !ctx || !ctx->chainUnmerged;   // 시험용 YR_CHAIN_UNMERGED 이면 서브패스마다 따로 렌더 패스
     }
 
     void SubpassGraph::execute() {
@@ -6183,9 +6292,9 @@ namespace yr {
             const ChainObject* c = rp->chain;
             VkCommandBufferInheritanceInfo inh{};
             inh.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
-            inh.renderPass = c->pass;
-            inh.subpass = rp->subpass;
-            inh.framebuffer = c->framebuffer;
+            inh.renderPass = ctx->chainUnmerged ? c->subPasses[rp->subpass] : c->pass;
+            inh.subpass = ctx->chainUnmerged ? 0 : rp->subpass;
+            inh.framebuffer = ctx->chainUnmerged ? c->subFramebuffers[rp->subpass] : c->framebuffer;
             VkCommandBufferBeginInfo bi{};
             bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;

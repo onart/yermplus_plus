@@ -19,7 +19,10 @@ rem sprite TOL 1 - S23 rounds the blended/alpha-128 pixels one step apart from
 rem windows vulkan; subpass, deferred TOL 1, lighting_tm, deferred_tm TOL 3,
 rem lighting TOL 0.01, gbuffer TOL 0.04 - S23 float math in the lighting and
 rem tone map rounds apart from windows vulkan, measured 2026-11-08).
-rem Pick a device with ANDROID_SERIAL.
+rem Pick a device with ANDROID_SERIAL. YR_GPUTEST_ENV="NAME=VALUE [NAME=VALUE ...]"
+rem passes each pair as --env to the app (set before graphics start, e.g.
+rem YR_LIGHT_CLUSTERS=1 or YR_CHAIN_UNMERGED=1). Each run also saves
+rem adb logcat -s yerm (block output, YR_LOG) as <run>\logcat_<backend>.txt.
 rem Exit code: 0 all good, 1 something failed.
 rem The whole run holds the GPU test lock (spec-04p G8f) through
 rem build\tools\yr_gpulock (built when missing). Set YR_GPUTEST_LOCK_ARGS to
@@ -132,7 +135,18 @@ if exist "%OUT%" rmdir /s /q "%OUT%"
 mkdir "%OUT%\run1" "%OUT%\run2"
 set "FAILS=0"
 
-echo ---------------------------------------------------------------- %BLOCK% %SIZE% frames %FRAMES% [%CONFIG%]
+set "EXTRA="
+rem for /f splits on spaces only (a plain for would also split NAME=VALUE at "=").
+set "ENVREST=%YR_GPUTEST_ENV%"
+:env_loop
+if not defined ENVREST goto :env_done
+for /f "tokens=1* delims= " %%a in ("!ENVREST!") do (
+    set "EXTRA=!EXTRA! --env %%a"
+    set "ENVREST=%%b"
+)
+goto :env_loop
+:env_done
+echo ---------------------------------------------------------------- %BLOCK% %SIZE% frames %FRAMES% [%CONFIG%]!EXTRA!
 for %%b in (vulkan gles3) do (
     set "APK=%YR_ROOT%\android\app\build-gputest\outputs\apk\%%b\%CFG%\app-%%b-%CFG%.apk"
     if not exist "!APK!" (
@@ -202,7 +216,8 @@ rem ------------------------------------------------------------------
 rem %1 = backend (vulkan, gles3), %2 = run1 or run2
 :run_once
 adb shell "rm -rf %DEV%" >nul 2>&1
-adb shell "am start -S -W -n %PKG%/onart.yermplus.MainActivity --es yr_args '--block %BLOCK% --size %SIZE% --frames %FRAMES%'" >nul
+adb logcat -c >nul 2>&1
+adb shell "am start -S -W -n %PKG%/onart.yermplus.MainActivity --es yr_args '--block %BLOCK% --size %SIZE% --frames %FRAMES%!EXTRA!'" >nul
 set "CODE="
 set /a T=0
 :wait_exit
@@ -224,6 +239,7 @@ if not defined CODE (
         echo [gputest_android] %1 %2 pull failed
         set /a FAILS+=1
     )
+    adb logcat -d -s yerm > "%OUT%\%2\logcat_%1.txt" 2>nul
     if not "!CODE!"=="0" (
         echo [gputest_android] %1 %2 exited !CODE!
         set /a FAILS+=1

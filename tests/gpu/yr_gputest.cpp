@@ -448,6 +448,20 @@ namespace yr {
             if(std::strcmp(argv[i], "--show") == 0) { options.hidden = false; }
             else if(std::strcmp(argv[i], "--no-wait") == 0) { lockWait = false; }
             else if(std::strcmp(argv[i], "--no-lock") == 0) { lockOff = true; }
+            else if(std::strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
+                // 그래픽스 초기화가 읽는 환경 변수(예 YR_CHAIN_UNMERGED)도 보이게 창·그래픽스보다 먼저 둡니다. 형식 검사·오류는 parseArgs 몫
+                // (거기서 다시 둠). 웹은 인자가 URL 쿼리라 여기서는 못 보고 start 뒤에만 둡니다.
+                const char* v = argv[++i];
+                const char* eq = std::strchr(v, '=');
+                if(eq && eq != v) {
+                    const std::string name(v, eq);
+#ifdef _WIN32
+                    _putenv_s(name.c_str(), eq + 1);
+#else
+                    setenv(name.c_str(), eq + 1, 1);
+#endif
+                }
+            }
             else if(std::strcmp(argv[i], "--lock-timeout") == 0) {
                 char* end = nullptr;
                 const long v = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : -1;

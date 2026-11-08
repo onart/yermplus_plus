@@ -10,6 +10,8 @@
 # 확인: 실행마다 종료 코드 0, run2 = run1(정확히), build/gputest/<block>_<WxH>/run1 에 PC vulkan 결과가 있으면 그것과 비교
 # (허용 차는 gputest_web 과 같은 변수·기본값. 기기 GPU 가 달라 기본값은 아직 실측 전입니다).
 # 기기가 여럿이면 ANDROID_SERIAL 로 고르십시오. 종료 코드: 0 모두 통과, 1 실패가 있음.
+# YR_GPUTEST_ENV="NAME=VALUE [NAME=VALUE ...]" 는 쌍마다 앱에 --env 로 넘깁니다(그래픽스 시작 전에 둠 — 예 YR_LIGHT_CLUSTERS=1·YR_CHAIN_UNMERGED=1).
+# 실행마다 adb logcat -s yerm(블록 출력, YR_LOG)을 <run>/logcat_<backend>.txt 로 남깁니다.
 # 실행 전체가 GPU 시험 잠금을 쥡니다(spec-04p G8f, build/tools/yr_gpulock, 없으면 빌드). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait·--no-lock 을 넘깁니다.
 set -uo pipefail
 
@@ -82,14 +84,17 @@ rm -rf "$OUT"
 mkdir -p "$OUT/run1" "$OUT/run2"
 fails=0
 
-echo "---------------------------------------------------------------- $BLOCK $SIZE frames $FRAMES [$CONFIG]"
+extra=""
+for e in ${YR_GPUTEST_ENV:-}; do extra="$extra --env $e"; done
+echo "---------------------------------------------------------------- $BLOCK $SIZE frames $FRAMES [$CONFIG]$extra"
 for b in vulkan gles3; do
     apk="$ROOT/android/app/build-gputest/outputs/apk/$b/$cfg/app-$b-$cfg.apk"
     if [[ ! -f "$apk" ]]; then echo "[gputest_android] 빌드되지 않음: $apk"; fails=$((fails + 1)); continue; fi
     adb install -r "$apk" >/dev/null || { echo "[gputest_android] $b 설치 실패"; fails=$((fails + 1)); continue; }
     for r in run1 run2; do
         adb shell "rm -rf $DEV" >/dev/null 2>&1
-        adb shell "am start -S -W -n $PKG/onart.yermplus.MainActivity --es yr_args '--block $BLOCK --size $SIZE --frames $FRAMES'" >/dev/null
+        adb logcat -c >/dev/null 2>&1
+        adb shell "am start -S -W -n $PKG/onart.yermplus.MainActivity --es yr_args '--block $BLOCK --size $SIZE --frames $FRAMES$extra'" >/dev/null
         code=""
         for ((t = 0; t < TIMEOUT; ++t)); do
             code="$(adb shell "cat $DEV/gputest_exit.txt 2>/dev/null" | head -1 | tr -d '\r')"
@@ -102,6 +107,7 @@ for b in vulkan gles3; do
         else
             adb shell "sed -n 2p $DEV/gputest_exit.txt" | tr -d '\r' | sed "s/^/$r /"
             adb pull "$DEV/." "$OUT/$r" >/dev/null || { echo "[gputest_android] $b $r pull 실패"; fails=$((fails + 1)); }
+            adb logcat -d -s yerm > "$OUT/$r/logcat_$b.txt" 2>/dev/null
             [[ "$code" == 0 ]] || { echo "[gputest_android] $b $r 종료 코드 $code"; fails=$((fails + 1)); }
         fi
         adb shell "am force-stop $PKG" >/dev/null 2>&1
