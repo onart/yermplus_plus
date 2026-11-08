@@ -1,0 +1,174 @@
+#include "yr_thread_pool.h"
+#include "yr_log.h"
+
+#include <algorithm>
+
+namespace yr {
+
+    ThreadPool::ThreadPool(uint32_t threads) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        if (threads != 0) {
+            YR_DEBUG_ALERT("ThreadPool: this build has no threads; using 0 worker threads", threads);
+            threads = 0;
+        }
+#endif
+        workers.reserve(threads);
+        for (uint32_t i = 0; i < threads; ++i) { workers.emplace_back([this] { workerMain(); }); }
+    }
+
+    ThreadPool::~ThreadPool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping = true;
+            queue.clear();
+        }
+        changed.notify_all();
+        for (std::thread& t : workers) { t.join(); }
+    }
+
+    ThreadPool::Ticket ThreadPool::post(std::function<variant8()> work, std::function<void(variant8)> handler, uint8_t strand) {
+        if (!work) { return 0; }
+        if (workers.empty()) {
+            // 그 자리에서 돌리고 콜백은 플러시 때
+            Ticket t;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                t = nextTicket++;
+            }
+            const variant8 r = work();
+            std::lock_guard<std::mutex> lock(mutex);
+            done.push_back({ t, std::move(handler), r });
+            return t;
+        }
+        Ticket t;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            t = nextTicket++;
+            queue.push_back({ t, std::move(work), std::move(handler), strand });
+        }
+        changed.notify_all();
+        return t;
+    }
+
+    void ThreadPool::flush() {
+        std::vector<Done> now;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            now.swap(done);
+        }
+        for (Done& d : now) {
+            if (d.handler) { d.handler(d.result); }
+        }
+    }
+
+    void ThreadPool::flushAll() {
+        std::unique_lock<std::mutex> lock(mutex);
+        // 부른 때까지 넣은 표만 기다립니다(그 뒤 표는 last 보다 큼).
+        const Ticket last = nextTicket - 1;
+        for (;;) {
+            bool waiting = false;
+            for (const Job& j : queue) { if (j.ticket <= last) { waiting = true; break; } }
+            if (!waiting) {
+                for (Ticket t : running) { if (t <= last) { waiting = true; break; } }
+            }
+            if (!waiting) { break; }
+            // 큐에서 지금 돌릴 수 있는 것(strand 가 빈 것)을 이 스레드도 집어 돌림
+            auto it = std::find_if(queue.begin(), queue.end(), [&](const Job& j) {
+                return j.ticket <= last && (j.strand == 0 || !strandRunning[j.strand]);
+            });
+            if (it == queue.end()) {
+                changed.wait(lock);
+                continue;
+            }
+            Job job = std::move(*it);
+            queue.erase(it);
+            if (job.strand) { strandRunning[job.strand] = true; }
+            running.push_back(job.ticket);
+            lock.unlock();
+            const variant8 r = job.work();
+            lock.lock();
+            if (job.strand) { strandRunning[job.strand] = false; }
+            running.erase(std::find(running.begin(), running.end(), job.ticket));
+            done.push_back({ job.ticket, std::move(job.handler), r });
+            changed.notify_all();
+        }
+        lock.unlock();
+        flush();
+    }
+
+    bool ThreadPool::finish(Ticket ticket) {
+        if (ticket == 0) { return false; }
+        std::unique_lock<std::mutex> lock(mutex);
+        for (;;) {
+            auto d = std::find_if(done.begin(), done.end(), [&](const Done& x) { return x.ticket == ticket; });
+            if (d != done.end()) {
+                Done mine = std::move(*d);
+                done.erase(d);
+                lock.unlock();
+                if (mine.handler) { mine.handler(mine.result); }
+                return true;
+            }
+            auto q = std::find_if(queue.begin(), queue.end(), [&](const Job& j) { return j.ticket == ticket; });
+            if (q != queue.end() && (q->strand == 0 || !strandRunning[q->strand])) {
+                // 같은 strand 의 앞선 work 가 큐에 남아 있으면 순서를 지키려고 기다립니다(작업 스레드가 먼저 집음).
+                const uint8_t s = q->strand;
+                const bool earlier = s != 0 && std::any_of(queue.begin(), q, [&](const Job& j) { return j.strand == s; });
+                if (!earlier) {
+                    Job job = std::move(*q);
+                    queue.erase(q);
+                    if (job.strand) { strandRunning[job.strand] = true; }
+                    running.push_back(job.ticket);
+                    lock.unlock();
+                    const variant8 r = job.work();
+                    lock.lock();
+                    if (job.strand) { strandRunning[job.strand] = false; }
+                    running.erase(std::find(running.begin(), running.end(), job.ticket));
+                    changed.notify_all();
+                    lock.unlock();
+                    if (job.handler) { job.handler(r); }
+                    return true;
+                }
+            }
+            const bool pending = q != queue.end() || std::find(running.begin(), running.end(), ticket) != running.end();
+            if (!pending) { return false; }
+            changed.wait(lock);
+        }
+    }
+
+    void ThreadPool::cancelAll() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            queue.clear();
+        }
+        changed.notify_all();
+    }
+
+    bool ThreadPool::busy() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return !queue.empty() || !running.empty();
+    }
+
+    void ThreadPool::workerMain() {
+        std::unique_lock<std::mutex> lock(mutex);
+        for (;;) {
+            if (stopping) { return; }
+            // 넣은 순서대로 보며 strand 가 빈 첫 work. 같은 strand 의 앞선 것이 먼저 걸리므로 strand 안의 순서가 지켜집니다.
+            auto it = std::find_if(queue.begin(), queue.end(), [&](const Job& j) { return j.strand == 0 || !strandRunning[j.strand]; });
+            if (it == queue.end()) {
+                changed.wait(lock);
+                continue;
+            }
+            Job job = std::move(*it);
+            queue.erase(it);
+            if (job.strand) { strandRunning[job.strand] = true; }
+            running.push_back(job.ticket);
+            lock.unlock();
+            const variant8 r = job.work();
+            lock.lock();
+            if (job.strand) { strandRunning[job.strand] = false; }
+            running.erase(std::find(running.begin(), running.end(), job.ticket));
+            done.push_back({ job.ticket, std::move(job.handler), r });
+            changed.notify_all();
+        }
+    }
+}
