@@ -20,24 +20,35 @@ namespace yr::ui {
         uint32_t order;
     };
 
+    /// 공개 입력 함수 안. 가장 바깥이 끝날 때 미룬 버리기를 합니다.
+    struct Root::InputScope {
+        Root* root;
+        explicit InputScope(Root* r) : root(r) { ++root->inputDepth_; }
+        ~InputScope() {
+            if (--root->inputDepth_ == 0 && root->dispatching_ == 0) { root->flushRemovals(); }
+        }
+        InputScope(const InputScope&) = delete;
+        InputScope& operator=(const InputScope&) = delete;
+    };
+
     Root::Root() = default;
     Root::~Root() {
         // 트리가 문서의 글을 가리키므로 문서 핸들보다 먼저 놓습니다.
         top_.reset();
     }
 
-    Root::Result Root::build(const AssetRef<Document>& document) {
+    Root::Result Root::build(const AssetRef<Document>& document, const Registry& registry) {
         if (!document.get()) { return Result::NO_DOCUMENT; }
-        return build(document.get(), new detail::RefHolder<Document, false>(document));
+        return build(document.get(), new detail::RefHolder<Document, false>(document), registry);
     }
 
-    Root::Result Root::build(const AssetRefMT<Document>& document) {
+    Root::Result Root::build(const AssetRefMT<Document>& document, const Registry& registry) {
         if (!document.get()) { return Result::NO_DOCUMENT; }
-        return build(document.get(), new detail::RefHolder<Document, true>(document));
+        return build(document.get(), new detail::RefHolder<Document, true>(document), registry);
     }
 
-    Root::Result Root::build(const Document* doc, detail::ErasedRef* owner) {
-        if (dispatching_) {
+    Root::Result Root::build(const Document* doc, detail::ErasedRef* owner, const Registry& registry) {
+        if (dispatching_ || inputDepth_) {
             YR_DEBUG_ALERT("Root::build: called inside an event");
             delete owner;
             return Result::BUSY;
@@ -45,8 +56,10 @@ namespace yr::ui {
         // 옛 트리는 옛 문서의 글을 가리키므로 먼저 버립니다.
         layers_.clear();
         pointers_.clear();
+        pendingRemovals_.clear();
         focus_ = nullptr;
         top_.reset();
+        registry_ = &registry;
         ids_.clear();
         styleRefs_.clear();
         byId_.clear();
@@ -77,7 +90,7 @@ namespace yr::ui {
         std::vector<Element*> byNode(t.nodeCount(), nullptr);
         for (uint32_t i = 0; i < t.nodeCount(); ++i) {
             const XmlTree::Node& n = t.node(i);
-            auto owned = std::make_unique<Element>();
+            std::unique_ptr<Element> owned = registry.create(t.str(n.name));
             Element* e = owned.get();
             e->root_ = this;
             e->node_ = i;
@@ -111,6 +124,7 @@ namespace yr::ui {
         std::vector<std::pair<uint64_t, uint32_t>> matches;            // (우선순위 열쇠, styleRefs_ 번호)
         std::vector<const std::vector<uint32_t>*> lists;
         std::vector<Element::Property> pending;                         // 낮은 우선순위부터
+        Element* redone = nullptr;                                      // disabled 클래스를 맞추려 다시 푼 성분
         while (!stack.empty()) {
             Element* e = stack.back();
             stack.pop_back();
@@ -158,7 +172,7 @@ namespace yr::ui {
                     pending.push_back(Element::Property{ name, st.str(st.attribute(a).value) });
                 }
             }
-            {
+            if (e->node_ != Element::NO_NODE) {
                 const XmlTree::Node& n = t.node(e->node_);
                 for (uint32_t a = n.firstAttribute; a < n.firstAttribute + n.attributeCount; ++a) {
                     const std::string_view name = t.str(t.attribute(a).name);
@@ -177,7 +191,7 @@ namespace yr::ui {
             }
             // 물려받기(축 3: 글자 값만). 부모는 먼저 풀렸습니다.
             if (e->parent_) {
-                static const std::string_view INHERITED[] = { "font", "font-size", "text-color" };
+                static const std::string_view INHERITED[] = { "font", "font-size", "text-color", "font-mode" };
                 for (std::string_view name : INHERITED) {
                     bool mine = false, theirs = false;
                     e->property(name, &mine);
@@ -192,7 +206,7 @@ namespace yr::ui {
             float rotation = 0, scale = 1, opacity = 1;
             vec2 offset{ 0, 0 };
             uint32_t background = 0, tint = 0xFFFFFFFFu;
-            bool hasBackground = false, clip = false, focusable = false;
+            bool hasBackground = false, clip = false, focusable = false, enabled = true;
             HitMode hit = e->parent_ ? HitMode::SELF : HitMode::PASS;   // 최상위는 대상 전체라 기본 통과
             const Atlas* imageAtlas = nullptr;
             const Atlas::Region* imageRegion = nullptr;
@@ -283,6 +297,11 @@ namespace yr::ui {
                     else if (p.value == "false") { focusable = false; }
                     else { bad = true; }
                 }
+                else if (p.name == "enabled") {
+                    if (p.value == "true") { enabled = true; }
+                    else if (p.value == "false") { enabled = false; }
+                    else { bad = true; }
+                }
                 else if (p.name == "image") {
                     // 아틀라스 경로#구획
                     const size_t hash = p.value.find('#');
@@ -299,8 +318,17 @@ namespace yr::ui {
                     if (p.name == "rotation") { rotation = 0; }
                     if (p.name == "scale") { scale = 1; }
                     if (p.name == "opacity") { opacity = 1; }
-                    // background·tint·clip·image·hit·focusable 은 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
+                    // background·tint·clip·image·hit·focusable·enabled 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
                 }
+            }
+            // enabled 와 disabled 클래스를 맞춥니다. 클래스가 바뀌면 선택자가 달라지므로 이 성분을 한 번 더 풉니다
+            // (스타일이 그 클래스로 enabled 를 다시 뒤집으면 두 번째에서 멈춤 — 클래스와 값이 어긋난 채로 둠).
+            if (enabled == e->hasClass("disabled") && redone != e) {
+                if (enabled) { e->classes_.erase(std::find(e->classes_.begin(), e->classes_.end(), std::string_view("disabled"))); }
+                else { e->classes_.push_back("disabled"); }
+                redone = e;
+                stack.push_back(e);
+                continue;
             }
             e->layout_ = L;
             e->rotation_ = rotation;
@@ -313,6 +341,7 @@ namespace yr::ui {
             e->clip_ = clip;
             e->hit_ = hit;
             e->focusable_ = focusable;
+            e->enabled_ = enabled;
             e->imageAtlas_ = imageAtlas;
             e->imageRegion_ = imageRegion;
             e->measureDirty_ = true;
@@ -401,6 +430,7 @@ namespace yr::ui {
         if (L.mode == LayoutMode::ANCHOR) {
             for (const auto& c : e->children_) {
                 measure(c.get(), inner[0], inner[1]);
+                if (c->layered_) { continue; }   // 층은 부모 크기에 들지 않음
                 content[0] = std::max(content[0], c->desiredWidth_);
                 content[1] = std::max(content[1], c->desiredHeight_);
             }
@@ -413,6 +443,7 @@ namespace yr::ui {
             uint32_t visible = 0;
             for (const auto& c : e->children_) {
                 if (!c->layout_.visible) { measure(c.get(), 0, 0); continue; }
+                if (c->layered_) { measure(c.get(), inner[0], inner[1]); continue; }
                 ++visible;
                 const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
                 if (cs.mode == SizeMode::FILL) {
@@ -431,7 +462,7 @@ namespace yr::ui {
             const float gaps = visible > 1 ? L.gap * float(visible - 1) : 0.0f;
             const float remaining = std::max(0.0f, inner[m] - sum - gaps);
             for (const auto& c : e->children_) {
-                if (!c->layout_.visible) { continue; }
+                if (!c->layout_.visible || c->layered_) { continue; }
                 const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
                 if (cs.mode != SizeMode::FILL) { continue; }
                 const float marginMain = m == 0 ? c->layout_.margin.left + c->layout_.margin.right : c->layout_.margin.top + c->layout_.margin.bottom;
@@ -523,7 +554,7 @@ namespace yr::ui {
         uint32_t visible = 0;
         for (const auto& c : e->children_) {
             const Layout& cl = c->layout_;
-            if (!cl.visible) { continue; }
+            if (!cl.visible || c->layered_) { continue; }
             ++visible;
             const SizeSpec cs = m == 0 ? cl.width : cl.height;
             const float lo = m == 0 ? cl.margin.left : cl.margin.top, hi = m == 0 ? cl.margin.right : cl.margin.bottom;
@@ -542,6 +573,13 @@ namespace yr::ui {
             const Layout& cl = c->layout_;
             if (!cl.visible) {
                 arrange(c.get(), Rect{ innerPos[0], innerPos[1], 0, 0 });
+                continue;
+            }
+            if (c->layered_) {
+                // 층: 쌓기 차례에 들지 않고 내용 상자 왼쪽 위에 원하는 크기로
+                arrange(c.get(), Rect{ innerPos[0] + cl.margin.left, innerPos[1] + cl.margin.top,
+                                       std::max(0.0f, c->desiredWidth_ - cl.margin.left - cl.margin.right),
+                                       std::max(0.0f, c->desiredHeight_ - cl.margin.top - cl.margin.bottom) });
                 continue;
             }
             const SizeSpec spec[2] = { cl.width, cl.height };
@@ -584,12 +622,12 @@ namespace yr::ui {
         if (!placeDirty_) { return; }
         ++drawSerial_;
         const float s = scale();
-        if (top_ && s > 0 && std::isfinite(s)) { place(top_.get(), Affine{}, Affine{}, false, Rect{}, 1.0f); }
+        if (top_ && s > 0 && std::isfinite(s)) { place(top_.get(), Affine{}, Affine{}, false, Rect{}, 1.0f, false); }
         placeDirty_ = false;
     }
 
-    void Root::place(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity) {
-        if (!e->layout_.visible) { return; }
+    void Root::place(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity, bool cullSelf) {
+        if (!e->layout_.visible || e->removing_) { return; }
         const float op = opacity * e->opacity_;
         const float k = e->scale_;
         if (!(op > 0) || !(k != 0) || !std::isfinite(k) || !std::isfinite(e->rotation_) || !std::isfinite(e->offset_.x) || !std::isfinite(e->offset_.y)) { return; }
@@ -602,6 +640,12 @@ namespace yr::ui {
         const float cs = std::cos(rad) * k, sn = std::sin(rad) * k;
         const Affine local{ cs, sn, -sn, cs, cx + e->offset_.x * s - (cs * cx - sn * cy), cy + e->offset_.y * s - (sn * cx + cs * cy) };
         const Affine world = parent * local;
+        if (cullSelf) {
+            const vec2 w[4] = { world.apply(r.x, r.y), world.apply(r.x + r.width, r.y), world.apply(r.x, r.y + r.height), world.apply(r.x + r.width, r.y + r.height) };
+            const float sx0 = std::min(std::min(w[0].x, w[1].x), std::min(w[2].x, w[3].x)), sx1 = std::max(std::max(w[0].x, w[1].x), std::max(w[2].x, w[3].x));
+            const float sy0 = std::min(std::min(w[0].y, w[1].y), std::min(w[2].y, w[3].y)), sy1 = std::max(std::max(w[0].y, w[1].y), std::max(w[2].y, w[3].y));
+            if (!(sx1 > cull.x) || !(sx0 < cull.x + cull.width) || !(sy1 > cull.y) || !(sy0 < cull.y + cull.height)) { return; }
+        }
         e->world_ = world;
         e->clipMap_ = clipped ? clip * local : Affine{};
         e->cull_ = cull;
@@ -645,10 +689,17 @@ namespace yr::ui {
             childClip = Affine{ iw, 0, 0, ih, -bx0 * iw, -by0 * ih };
             childClipped = true;
         }
+        // 자식 옮기기(스크롤): 자식의 부모 좌표를 옮긴 것으로 봅니다(클립은 이 성분 기준 그대로).
+        const vec2 shift{ e->childOffset_.x * s, e->childOffset_.y * s };
+        const bool shifted = shift.x != 0 || shift.y != 0;
+        const Affine move{ 1, 0, 0, 1, shift.x, shift.y };
+        const Affine childWorld = shifted ? world * move : world;
+        if (shifted && childClipped) { childClip = childClip * move; }
+        const bool cullKids = e->cullChildren_ && e->clip_;
         for (auto& c : e->children_) {
             // 층으로 올린 갈래는 조상의 클립을 따르지 않습니다.
-            if (c->layered_) { place(c.get(), world, Affine{}, false, Rect{}, op); }
-            else { place(c.get(), world, childClip, childClipped, childCull, op); }
+            if (c->layered_) { place(c.get(), childWorld, Affine{}, false, Rect{}, op, false); }
+            else { place(c.get(), childWorld, childClip, childClipped, childCull, op, cullKids); }
         }
     }
 
@@ -721,7 +772,7 @@ namespace yr::ui {
             }
             if (!eaten) { eaten = e->onEvent(ev); }
         }
-        --dispatching_;
+        --dispatching_;   // 미룬 버리기는 공개 입력 함수(InputScope)가 끝날 때
         return eaten;
     }
 
@@ -768,6 +819,7 @@ namespace yr::ui {
 
     bool Root::pointerDown(int64_t pointer, vec2 pos) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerDown: called inside an event"); return false; }
+        InputScope scope(this);
         Element* blocking;
         Element* h = hitTest(pos, &blocking);
         PointerState* st = pointerState(pointer, h != nullptr);
@@ -783,7 +835,7 @@ namespace yr::ui {
             return true;
         }
         Element* f = h;
-        while (f && !f->focusable_) { f = f->parent_; }
+        while (f && !(f->focusable_ && f->enabled_)) { f = f->parent_; }
         setFocus(f);
         st->capture = h;
         ev.type = EventType::POINTER_DOWN;
@@ -793,6 +845,7 @@ namespace yr::ui {
 
     bool Root::pointerMove(int64_t pointer, vec2 pos) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerMove: called inside an event"); return false; }
+        InputScope scope(this);
         Element* blocking;
         Element* h = hitTest(pos, &blocking);
         PointerState* st = pointerState(pointer, h != nullptr);
@@ -815,6 +868,7 @@ namespace yr::ui {
 
     bool Root::pointerUp(int64_t pointer, vec2 pos) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerUp: called inside an event"); return false; }
+        InputScope scope(this);
         Element* blocking;
         Element* h = hitTest(pos, &blocking);
         PointerState* st = pointerState(pointer, h != nullptr);
@@ -840,6 +894,7 @@ namespace yr::ui {
 
     void Root::pointerLeave(int64_t pointer) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerLeave: called inside an event"); return; }
+        InputScope scope(this);
         PointerState* st = pointerState(pointer, false);
         if (!st) { return; }
         st->capture = nullptr;
@@ -849,6 +904,7 @@ namespace yr::ui {
 
     bool Root::wheel(vec2 pos, vec2 delta) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::wheel: called inside an event"); return false; }
+        InputScope scope(this);
         Element* blocking;
         Element* h = hitTest(pos, &blocking);
         if (!h) { return blocking != nullptr; }
@@ -863,6 +919,7 @@ namespace yr::ui {
 
     bool Root::key(Key k, bool down) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::key: called inside an event"); return false; }
+        InputScope scope(this);
         Event ev;
         ev.type = EventType::KEY;
         ev.key = k;
@@ -872,6 +929,7 @@ namespace yr::ui {
 
     bool Root::text(char32_t codepoint) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::text: called inside an event"); return false; }
+        InputScope scope(this);
         Event ev;
         ev.type = EventType::TEXT;
         ev.codepoint = codepoint;
@@ -880,6 +938,7 @@ namespace yr::ui {
 
     bool Root::navigate(Navigation n) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::navigate: called inside an event"); return false; }
+        InputScope scope(this);
         Event ev;
         ev.type = EventType::NAVIGATE;
         ev.navigation = n;
@@ -923,7 +982,7 @@ namespace yr::ui {
                     const vec2 c = e->clipMap_.apply(cx, cy);
                     inside = c.x >= 0 && c.x < 1 && c.y >= 0 && c.y < 1;
                 }
-                if (e->focusable_ && inside) { candidates.push_back(e); }
+                if (e->focusable_ && e->enabled_ && inside) { candidates.push_back(e); }
                 for (size_t i = e->children_.size(); i-- > 0;) {
                     if (!e->children_[i]->layered_) { stack.push_back(e->children_[i].get()); }
                 }
@@ -957,8 +1016,11 @@ namespace yr::ui {
     void Root::setFocus(Element* e) {
         if (e && e->root_ != this) { YR_DEBUG_ALERT("Root::setFocus: element of another root"); return; }
         if (e == focus_) { return; }
+        InputScope scope(this);
         Element* old = focus_;
         focus_ = e;
+        if (old) { old->removeClass("focused"); }
+        if (e) { e->addClass("focused"); }
         Event ev;
         if (old) {
             ev.type = EventType::BLUR;
@@ -976,6 +1038,7 @@ namespace yr::ui {
         if (e->layered_) { YR_DEBUG_ALERT("Root::pushLayer: already a layer"); return; }
         e->layered_ = true;
         layers_.push_back(Layer{ e, blockBelow });
+        e->parent_->markLayoutDirty();   // 부모 크기에서 빠짐
         drawDirty_ = true;
         placeDirty_ = true;
     }
@@ -985,9 +1048,78 @@ namespace yr::ui {
             if (layers_[i].element != e) { continue; }
             layers_.erase(layers_.begin() + ptrdiff_t(i));
             e->layered_ = false;
+            e->parent_->markLayoutDirty();
             drawDirty_ = true;
             placeDirty_ = true;
             return;
         }
+    }
+
+    bool Root::capturePointer(int64_t pointer, Element* e) {
+        if (!e || e->root_ != this) { YR_DEBUG_ALERT("Root::capturePointer: not an element of this root"); return false; }
+        PointerState* st = pointerState(pointer, false);
+        if (!st || !st->capture) { return false; }
+        Element* old = st->capture;
+        if (old == e) { return true; }
+        st->capture = e;
+        InputScope scope(this);
+        Event ev;
+        ev.type = EventType::POINTER_CANCEL;
+        ev.pointer = pointer;
+        dispatch(old, ev);
+        return true;
+    }
+
+    void Root::remove(Element* e) {
+        if (dispatching_ || inputDepth_) {
+            if (!e->removing_) {
+                e->removing_ = true;
+                pendingRemovals_.push_back(e);
+                drawDirty_ = true;
+                placeDirty_ = true;
+            }
+            return;
+        }
+        destroy(e);
+    }
+
+    void Root::flushRemovals() {
+        while (!pendingRemovals_.empty()) {
+            Element* e = pendingRemovals_.back();
+            pendingRemovals_.pop_back();
+            destroy(e);   // 하위의 미룬 것도 목록에서 뺌
+        }
+    }
+
+    void Root::destroy(Element* e) {
+        // 갈래의 성분을 루트 상태에서 모두 뺍니다.
+        std::vector<Element*> stack{ e };
+        while (!stack.empty()) {
+            Element* x = stack.back();
+            stack.pop_back();
+            if (focus_ == x) { focus_ = nullptr; }
+            for (PointerState& p : pointers_) {
+                if (p.capture == x) { p.capture = nullptr; }
+                p.hover.erase(std::remove(p.hover.begin(), p.hover.end(), x), p.hover.end());
+            }
+            layers_.erase(std::remove_if(layers_.begin(), layers_.end(), [x](const Layer& l) { return l.element == x; }), layers_.end());
+            pendingRemovals_.erase(std::remove(pendingRemovals_.begin(), pendingRemovals_.end(), x), pendingRemovals_.end());
+            if (!x->id_.empty()) {
+                auto it = ids_.find(x->id_);
+                if (it != ids_.end() && it->second == x) { ids_.erase(it); }
+            }
+            for (auto& c : x->children_) { stack.push_back(c.get()); }
+        }
+        pointers_.erase(std::remove_if(pointers_.begin(), pointers_.end(), [](const PointerState& p) { return p.hover.empty() && !p.capture; }), pointers_.end());
+        Element* parent = e->parent_;
+        for (size_t i = 0; i < parent->children_.size(); ++i) {
+            if (parent->children_[i].get() == e) {
+                parent->children_.erase(parent->children_.begin() + ptrdiff_t(i));
+                break;
+            }
+        }
+        parent->markLayoutDirty();
+        drawDirty_ = true;
+        placeDirty_ = true;
     }
 }

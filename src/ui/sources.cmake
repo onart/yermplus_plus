@@ -3,10 +3,12 @@
 set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_atlas.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_binding.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ui_components.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_document.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_draw_list.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_element.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_input.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ui_registry.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_renderer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_root.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_style.cpp

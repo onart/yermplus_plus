@@ -35,6 +35,11 @@
 //   hit         self(기본 — 사각형 안이면 맞음) / pass(자기는 통과, 하위는 맞음) / none(갈래 통째 통과). 최상위 성분(ui 요소)만 기본이
 //               pass 입니다(대상 전체라 self 면 아래 루트가 늘 가려짐 — 배경을 둔 모달은 hit="self" 로).
 //   focusable   true 면 포커스·방향 이동 후보이고, 누르면(이 성분이나 하위를) 포커스를 받습니다. 기본 false.
+//   enabled     false 면 포커스·방향 이동 후보가 아니고 누름으로 포커스를 받지 않으며, 클래스 disabled 가 붙습니다(스타일이 모양을
+//               바꿈). 이벤트는 그대로 오고, 기초 성분(P5)은 끈 동안 반응하지 않습니다. 기본 true.
+// 상태 클래스(spec-08a P5): 루트가 포커스 성분에 focused 를, 위 enabled 가 disabled 를 붙입니다. 기초 성분은 hover·pressed·checked·
+//   open 을 스스로 붙입니다. 클래스가 바뀌면 그 성분 갈래를 다시 풉니다.
+// 코드가 만든 성분(addChild): 마크업 속성·글·id 가 없고, 종류·클래스·setProperty 와 스타일로 풉니다.
 // 배치는 두 단계입니다: 재기(measure, 자식부터 원하는 크기) → 놓기(arrange, 부모부터 사각형). 바뀐 성분은 위쪽으로 더러움 표시가 번지고,
 //   재기는 더럽지 않고 쓸 수 있는 크기가 같으면 지난 값을 씁니다.
 
@@ -54,6 +59,7 @@ namespace yr::ui {
 
     class Root;
     class DrawList;
+    class Registry;
 
     /// 사각형(x, y 는 왼쪽 위, y 는 아래가 +).
     struct Rect {
@@ -126,6 +132,12 @@ namespace yr::ui {
         size_t childCount() const noexcept { return children_.size(); }
         Element* child(size_t i) const noexcept { return children_[i].get(); }
         Root* root() const noexcept { return root_; }
+        /// 코드로 자식을 끝에 더합니다. registry 가 nullptr 이면 루트가 build 에 받은 표. 스타일을 풀고 배치를 더럽힙니다.
+        /// 루트에 들지 않은 성분이면 nullptr. 이벤트 안에서도 됩니다.
+        Element* addChild(std::string_view type, const Registry* registry = nullptr);
+        /// 자식(과 그 갈래)을 버립니다. 루트의 포커스·독점·호버·층·id 에서도 뺍니다. 이벤트 처리 중이면 그 입력 함수가 끝날 때 버리고,
+        /// 그때까지는 그리지도 맞지도 않습니다. 자식이 아니면 false.
+        bool removeChild(Element* child);
 
         // ---- 속성 ----
         /// 풀린 속성 값. 없으면 found 가 false(빈 값과 가림). 값은 다음 다시 풀기까지 유효합니다.
@@ -154,15 +166,20 @@ namespace yr::ui {
         void markDrawDirty() noexcept;
         /// 풀린 clip 속성.
         bool clips() const noexcept { return clip_; }
+        /// 풀린 image 속성의 구획(없으면 nullptr).
+        const Atlas::Region* imageRegion() const noexcept { return imageRegion_; }
 
         // ---- 입력 ----
         /// 이벤트 핸들러. 받는 성분과 이벤트를 받고, true 면 부모로 올리지 않습니다(올라가는 이벤트만). onEvent 보다 먼저 불립니다.
         using EventHandler = std::function<bool(Element& self, const Event& event)>;
         /// 핸들러를 겁니다(빈 값이면 뗌). 이벤트 안에서 바꿔도 됩니다(그 이벤트에는 옛 것이 끝까지 불림).
         void setEventHandler(EventHandler handler);
-        /// 풀린 hit·focusable 속성.
+        /// 풀린 hit·focusable·enabled 속성.
         HitMode hit() const noexcept { return hit_; }
         bool focusable() const noexcept { return focusable_; }
+        bool enabled() const noexcept { return enabled_; }
+        /// 루트의 층 스택에 올라 있는지.
+        bool layered() const noexcept { return layered_; }
         /// 대상 좌표 pos 를 이 성분의 놓인 좌표(변환 전 사각형의 좌표)로 옮깁니다. 이번 배치·변환에서 빠진 성분(숨김 등)이거나
         /// 변환이 납작하면 false(local 은 그대로).
         bool toLocal(vec2 pos, vec2* local) const;
@@ -178,6 +195,17 @@ namespace yr::ui {
         virtual void drawContent(DrawList* list) const;
         /// 이벤트를 받습니다(핸들러 뒤). true 면 부모로 올리지 않습니다(올라가는 이벤트만). 성분 종류(P5)가 씁니다. 기본은 false.
         virtual bool onEvent(const Event& event);
+        /// 이 성분부터 올라가는 이벤트를 냅니다(CLICK·CHANGE 등, target 은 이 성분). 누가 먹으면 true. 루트에 들지 않았으면 false.
+        bool emit(Event event);
+        // ---- 성분 종류가 onPropertiesResolved 안에서 풀린 값을 고치는 자리 ----
+        Layout& resolvedLayout() noexcept { return layout_; }
+        void setResolvedClip(bool clip) noexcept { clip_ = clip; }
+        /// 자식들을 그리기·적중에서 이만큼(UI 단위) 옮깁니다(그리기 전용 — 다시 놓지 않음). 스크롤이 씁니다.
+        void setChildOffset(vec2 offset) noexcept;
+        vec2 childOffset() const noexcept { return childOffset_; }
+        /// true 면 변환한 사각형의 경계 상자가 이 성분의 클립 밖인 자식 갈래를 통째로 건너뜁니다(자식이 자기 사각형 밖에 그리지 않는다고
+        /// 봄 — 스크롤 목록의 "보이는 범위만"). clip 이 아닌 성분에서는 뜻이 없습니다.
+        void setCullChildren(bool cull) noexcept;
 
     private:
         struct Property {
@@ -190,9 +218,12 @@ namespace yr::ui {
         Root* root_ = nullptr;
         Element* parent_ = nullptr;
         std::vector<std::unique_ptr<Element>> children_;
-        /// 문서의 노드 번호.
+        /// 문서의 노드 번호. 코드가 만든 성분은 NO_NODE.
+        static constexpr uint32_t NO_NODE = 0xFFFFFFFFu;
         uint32_t node_ = 0;
         std::string_view type_, id_, text_;
+        /// 코드가 만든 성분의 종류 글(type_ 이 가리킴).
+        std::string ownedType_;
         std::vector<std::string_view> classes_;
         /// addClass·setProperty 로 넣은 글(주소가 바뀌지 않게 deque).
         std::deque<std::string> ownedClasses_;
@@ -215,6 +246,11 @@ namespace yr::ui {
         // ---- 입력 속성·상태 ----
         HitMode hit_ = HitMode::SELF;
         bool focusable_ = false;
+        bool enabled_ = true;
+        /// 버리기로 함(이벤트 처리가 끝나면 루트가 버림).
+        bool removing_ = false;
+        bool cullChildren_ = false;
+        vec2 childOffset_{ 0, 0 };
         /// 루트의 층 스택에 올라 있음.
         bool layered_ = false;
         EventHandler handler_;

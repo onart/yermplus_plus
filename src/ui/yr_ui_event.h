@@ -34,6 +34,12 @@ namespace yr::ui {
         NAVIGATE,
         /// 아래를 막은 층의 바깥(막힌 쪽)을 누름. 그 층의 성분(target)에게 갑니다.
         OUTSIDE_PRESS,
+        /// 성분이 눌렸음(버튼 등 — 누른 뒤 안에서 뗌, 포커스 중 CONFIRM). 성분이 냅니다(Element::emit).
+        CLICK,
+        /// 성분의 값이 사용자 조작으로 바뀜(value 에 새 값). 코드가 set* 로 바꾼 것은 내지 않습니다.
+        CHANGE,
+        /// 독점을 빼앗김(Root::capturePointer). 옛 독점 성분부터 올라갑니다(누른 리프의 조상인 버튼이 알게). 이 포인터의 뗌은 오지 않습니다.
+        POINTER_CANCEL,
         // ---- 그 성분에게만(올라가지 않음, 반환값은 보지 않음) ----
         /// 포인터가 이 성분(또는 그 하위)에 들어옴. 바깥 성분부터.
         POINTER_ENTER,
@@ -60,6 +66,8 @@ namespace yr::ui {
         bool down = false;
         char32_t codepoint = 0;
         Navigation navigation = Navigation::CONFIRM;
+        /// CHANGE 의 새 값(체크는 0·1, 드롭다운은 고른 번호, 스크롤은 위치(UI 단위)).
+        float value = 0;
     };
 }
 

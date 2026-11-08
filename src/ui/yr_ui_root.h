@@ -34,9 +34,11 @@
 //   - 방향 이동: 방향을 아무도 먹지 않으면 포커스를 옮깁니다. 후보는 지금 받을 수 있는 층(막는 층이 있으면 그 층과 위, 없으면 전부)의
 //     focusable 성분이고, 변환한 사각형 가운데끼리 견주어 그 방향으로 앞에 있는 것(앞 거리 > 0) 가운데 앞 거리 + 2 × 옆 거리가 가장
 //     작은 것입니다(같으면 위 층, 트리 순서 앞). 포커스가 없거나 받을 수 없는 층에 있으면 맨 위 층부터 트리 순서로 첫 후보입니다.
+//   - 독점 옮기기: capturePointer 로 누른 포인터의 독점을 다른 성분에 넘기면 옛 성분부터 POINTER_CANCEL 이 올라갑니다(스크롤 끌기).
 //   - 층(대상 층 스택): pushLayer 로 성분을 올리면 그 갈래는 바닥 트리(와 앞 층)보다 위로 그리고 먼저 적중합니다. 배치·변환·투명도는
 //     트리 자리를 따르고, 조상의 클립은 따르지 않습니다(팝업이 스크롤 목록 밖으로 나오게 — 단 조상이 클립으로 통째 빠지면 층도 빠짐). blockBelow 면 그 층(과 위)에서 맞지 않은
 //     포인터는 아래로 가지 않고 먹은 것이 되며, 누름은 그 층 성분에 OUTSIDE_PRESS 로 갑니다. 그 층이 숨어 있으면(조상 포함) 막지 않습니다.
+//     층으로 올린 성분은 부모의 크기 재기(내용에 맞춤)와 쌓기 차례에 들지 않습니다(쌓기 안이면 내용 상자 왼쪽 위에 놓임).
 //   - 이벤트 처리 중(핸들러·onEvent 안)에는 build(BUSY 를 냄)와 입력 함수(알리고 false)를 부르지 않습니다. 다른 것(setProperty·
 //     setFocus·pushLayer 등)은 됩니다.
 
@@ -48,6 +50,7 @@
 
 #include "../core/yr_asset_manager.h"
 #include "yr_ui_element.h"
+#include "yr_ui_registry.h"
 
 namespace yr::ui {
 
@@ -70,8 +73,9 @@ namespace yr::ui {
         ~Root();
 
         /// 문서로 성분 트리를 만듭니다(있던 트리는 버림). 문서의 스타일·의존은 애셋 관리자가 묶어 둔 것을 씁니다.
-        Result build(const AssetRef<Document>& document);
-        Result build(const AssetRefMT<Document>& document);
+        /// 요소 이름마다 registry 의 성분을 만듭니다. registry 는 루트(의 트리)보다 오래 살아야 합니다(addChild 가 씀).
+        Result build(const AssetRef<Document>& document, const Registry& registry = Registry::builtin());
+        Result build(const AssetRefMT<Document>& document, const Registry& registry = Registry::builtin());
 
         /// 대상 안의 사각형(픽셀). 바뀌면 다시 놓습니다.
         void setTarget(const Rect& pixels);
@@ -107,6 +111,8 @@ namespace yr::ui {
         /// 포커스를 둡니다(nullptr 이면 뺌). focusable 이 아니어도 됩니다. 옛 성분에 BLUR, 새 성분에 FOCUS.
         void setFocus(Element* e);
         Element* focus() const noexcept { return focus_; }
+        /// 누른 포인터의 독점을 e 로 옮깁니다. 옛 성분부터 POINTER_CANCEL(올라감). 그 포인터가 독점 중이 아니면 false. 이벤트 안에서도 됩니다.
+        bool capturePointer(int64_t pointer, Element* e);
         /// e(이 루트의 성분, 최상위 아님)의 갈래를 층으로 올립니다. 이미 올라 있으면 알리고 그대로.
         void pushLayer(Element* e, bool blockBelow);
         /// e 의 층을 내립니다(맨 위가 아니어도 그 층만). 없으면 아무 일도 없음.
@@ -115,6 +121,7 @@ namespace yr::ui {
 
     private:
         struct StyleRef;
+        struct InputScope;
         struct Layer {
             Element* element;
             bool blockBelow;
@@ -129,14 +136,15 @@ namespace yr::ui {
         };
         Root(const Root&) = delete;
         Root& operator=(const Root&) = delete;
-        Result build(const Document* document, detail::ErasedRef* owner);
+        Result build(const Document* document, detail::ErasedRef* owner, const Registry& registry);
         /// e 와 하위의 속성을 다시 풉니다.
         void restyle(Element* e);
         void measure(Element* e, float availWidth, float availHeight);
         void arrange(Element* e, const Rect& box);
         /// e 와 하위를 목록에 넣습니다. parent 는 부모의 놓인 좌표 → 대상 좌표, clip 은 부모의 놓인 좌표 → 클립 0~1(clipped 일 때),
         /// cull 은 클립의 대상 좌표 경계 상자, opacity 는 부모까지 곱한 투명도입니다.
-        void place(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity);
+        /// cullSelf 면 e 의 변환한 경계 상자가 cull 밖일 때 e 갈래를 건너뜁니다(부모의 setCullChildren).
+        void place(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity, bool cullSelf);
         /// 변환이 더러우면 다시 셉니다(drawSerial_ 이 올라감).
         void placeIfDirty();
         /// e 와 하위(층으로 올린 갈래는 빼고)를 목록에 넣습니다.
@@ -152,6 +160,12 @@ namespace yr::ui {
         /// 포인터의 호버 사슬을 hit 의 사슬로 바꾸며 나감·들어옴을 줍니다.
         void hover(PointerState* state, Element* hit, vec2 pos);
         PointerState* pointerState(int64_t pointer, bool create);
+        /// e 갈래를 버립니다(이벤트 중이면 미룸).
+        void remove(Element* e);
+        /// e 갈래를 지금 버립니다.
+        void destroy(Element* e);
+        /// 미룬 버리기를 합니다.
+        void flushRemovals();
 
         std::unique_ptr<detail::ErasedRef> owner_;
         const Document* document_ = nullptr;
@@ -176,8 +190,11 @@ namespace yr::ui {
         std::vector<Layer> layers_;
         std::vector<PointerState> pointers_;
         Element* focus_ = nullptr;
-        /// 이벤트 처리 깊이.
+        /// 이벤트 처리 깊이와 공개 입력 함수 깊이(InputScope).
         uint32_t dispatching_ = 0;
+        uint32_t inputDepth_ = 0;
+        std::vector<Element*> pendingRemovals_;
+        const Registry* registry_ = &Registry::builtin();
     };
 }
 

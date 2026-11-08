@@ -1,4 +1,5 @@
 #include "yr_ui_element.h"
+#include "yr_ui_registry.h"
 #include "yr_ui_root.h"
 
 namespace yr::ui {
@@ -105,6 +106,44 @@ namespace yr::ui {
     }
 
     bool Element::onEvent(const Event&) { return false; }
+
+    bool Element::emit(Event event) {
+        if (!root_) { return false; }
+        return root_->dispatch(this, event);
+    }
+
+    void Element::setChildOffset(vec2 offset) noexcept {
+        if (offset.x == childOffset_.x && offset.y == childOffset_.y) { return; }
+        childOffset_ = offset;
+        markDrawDirty();
+    }
+
+    void Element::setCullChildren(bool cull) noexcept {
+        if (cull == cullChildren_) { return; }
+        cullChildren_ = cull;
+        markDrawDirty();
+    }
+
+    Element* Element::addChild(std::string_view type, const Registry* registry) {
+        if (!root_) { return nullptr; }
+        const Registry& reg = registry ? *registry : *root_->registry_;
+        std::unique_ptr<Element> owned = reg.create(type);
+        Element* e = owned.get();
+        e->root_ = root_;
+        e->parent_ = this;
+        e->node_ = NO_NODE;
+        e->ownedType_.assign(type.data(), type.size());
+        e->type_ = e->ownedType_;
+        children_.push_back(std::move(owned));
+        root_->restyle(e);
+        return e;
+    }
+
+    bool Element::removeChild(Element* child) {
+        if (!child || child->parent_ != this || !root_) { return false; }
+        root_->remove(child);
+        return true;
+    }
 
     void Element::drawContent(DrawList*) const {}
 
