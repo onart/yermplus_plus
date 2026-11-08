@@ -51,7 +51,7 @@
 //           버퍼를 고치느라 그 기록을 기다립니다(결과는 같고 느려짐). 그때는 윗단이 빈 합류 노드 J 를 싱크의 가장 작은 키 선행으로 두고
 //           보기마다 precede(&J, k) 를 겁니다. 모든 씬·보기 갱신이 첫 기록을 던지기 전에 끝나 기다림이 없어집니다(addTarget 의 선행은
 //           그대로 안전망이고, 번호가 0 이 아니면 두 번 돌지 않음). 보기 하나·갈래 하나면 필요 없습니다.
-//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(3104B)를 씁니다. 칸은
+//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(3248B)를 씁니다. 칸은
 //           SceneViewData(조합의 값) 바로 뒤에 SceneLightBlock(그 씬의 보이는 빛)이 오는 꼴이고, 번호는 씬 번호 × 조합 수 + 조합 번호
 //           입니다(씬이 없어도 씬 0 자리 칸은 있고 빛 수는 0). record 는 viewSlot(pass, 씬 번호) 로 칸만 고릅니다. 화면 패스는 노드가
 //           마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는 맞는 조합이 없을 수 있고 그때는 같은 규약·회전의 조합을 씁니다
@@ -195,7 +195,8 @@ namespace yr {
         NONE,
     };
 
-    /// 세트 1 칸의 앞부분(240B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    /// 세트 1 칸의 앞부분(384B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    /// 광선 기법 칸(invViewProj·prevViewProj·pixelToNdc, spec-09a RT1)은 끝에 있어 앞부분만 선언한 셰이더는 그대로 돕니다.
     struct alignas(16) SceneViewData {
         /// 월드 → 뷰(카메라 전역 행렬의 역).
         cmat4 view;
@@ -210,8 +211,18 @@ namespace yr {
         /// 보기의 톤 매핑 값: x = 노출(View3D::setExposure), y = 곡선(ToneMapCurve 의 값을 float 로), z·w = 0.
         /// 셰이더 끝에서 톤 매핑하는 셰이더만 읽습니다.
         vec4 toneMap;
+        /// viewProj 의 역(클립 → 월드). 카메라 전역 행렬 × proj 의 역으로 만듭니다.
+        cmat4 invViewProj;
+        /// 지난 보기 갱신의 같은 조합(크기·규약·회전)의 viewProj. 첫 갱신, 그 조합이 지난 갱신에 없었음, 끊김(View3D::cutHistory)이면
+        /// 이번 값과 같습니다.
+        cmat4 prevViewProj;
+        /// 조각 셰이더의 픽셀 좌표(FragCoord.xy, 회전 뒤 물리 타깃)·저장 깊이 → NDC: x = 2 / 물리 너비, y = ±2 / 물리 높이,
+        /// z = 깊이 배율(1 또는 2), w = 0. ndc.x = px·x − 1, ndc.y = py·y − sign(y), ndc.z = d·z + (1 − z).
+        /// y 는 STANDARD 가 음수(픽셀 y 가 아래로 +, NDC y 위)이고 나머지 규약은 양수입니다. z 는 Z_MINUS1 계열이 2 입니다.
+        /// 뷰포트가 타깃 전체라고 봅니다(아틀라스 칸에 그리는 그림자 보기에서는 맞지 않음). 공용 조각은 view_ray.glsl.
+        vec4 pixelToNdc;
     };
-    static_assert(sizeof(SceneViewData) == 240, "SceneViewData 는 240B");
+    static_assert(sizeof(SceneViewData) == 384, "SceneViewData 는 384B");
 
     /// 빛 종류(SceneLight). 빛이 나아가는 방향은 출처 전역 행렬의 +Z 축입니다(카메라가 보는 쪽과 같음).
     enum class LightType : uint8_t {
@@ -342,6 +353,18 @@ namespace yr {
         ViewSortOrder order = ViewSortOrder::NONE;
     };
 
+    /// 항목의 기하 종류(SceneGeometry::kind, spec-09a RT1). 래스터는 종류와 무관하게 mesh 를 그리고(NONE 만 그리지 않음), 광선 기법은
+    /// 종류로 가속 구조의 기하를 고릅니다(RT2).
+    enum class SceneGeometryKind : uint8_t {
+        /// 삼각형 메시(지금까지의 항목).
+        TRIANGLES,
+        /// 절차적 항목. 광선 기법의 기하는 항목의 지역 AABB 이고(지역 경계가 구인 항목은 상자가 없음), 래스터는 윗단이 준 대리 상자
+        /// 메시를 그 머티리얼로 그립니다(보통 보수적 깊이를 쓰는 조각 셰이더가 표면 깊이를 씀). 엔진이 상자 메시를 만들지 않습니다.
+        PROCEDURAL_AABB,
+        /// 기하 없음. 래스터에서 그리지 않고(record 가 건너뜀) 광선 기법에도 넣지 않습니다. 인스턴스 저장 버퍼에는 칸이 있습니다.
+        NONE,
+    };
+
     /// 항목의 기하 칸(setGeometry). 모든 종류에 같은 것을 그립니다. 핸들은 항목이 쥡니다(소유 참조).
     struct SceneGeometry {
         /// 비어 있으면 널 메시.
@@ -352,7 +375,25 @@ namespace yr {
         uint32_t count = 0;
         uint32_t firstInstance = 0;
         uint32_t instanceCount = 1;
+        /// 기하 종류. 기본 TRIANGLES.
+        SceneGeometryKind kind = SceneGeometryKind::TRIANGLES;
     };
+
+    /// 씬 전체 인스턴스 저장 버퍼의 칸 하나(144B, Scene3DBase::instanceRecords, spec-09a RT1). 셰이더의 저장 버퍼 원소와 std430 으로
+    /// 같은 꼴입니다. 광선 기법(가속 구조 인스턴스의 사용자 번호 = 이 버퍼의 칸 번호)과 프로브 GI 의 맞은 점 셰이딩이 읽습니다.
+    struct alignas(16) SceneInstanceRecord {
+        /// 지역 → 월드 3×4, 행 우선(world[r] = 행렬의 r 행). Vulkan·D3D12 가속 구조 인스턴스 변환과 같은 꼴입니다.
+        vec4 world[3];
+        /// 지난 씬 갱신의 world. STATIC 은 늘 world, DYNAMIC 은 지난 갱신의 값, SEMI 는 다시 쓸 때만 옮깁니다(spec-09a Q9). 새로 등록한
+        /// 항목의 첫 갱신은 world 와 같습니다.
+        vec4 prevWorld[3];
+        /// x = 움직임 구분(SceneMotion 의 값), y = 그 구분 구획 안 번호(세트 3 칸 번호와 같음), z = 기하 종류(SceneGeometryKind 의 값), w = 0.
+        uvec4 ids;
+        /// 대표 알베도(선형 RGB, w = 1)와 방출(선형 RGB, w = 0). RenderItem3DBase::setRepresentativeColor, 없으면 머티리얼의 값.
+        vec4 albedo;
+        vec4 emissive;
+    };
+    static_assert(sizeof(SceneInstanceRecord) == 144, "SceneInstanceRecord 는 144B");
 
     /// 정렬 기준값을 재는 방식(기준점은 월드 경계의 중심).
     enum class ViewSortMode : uint8_t {
@@ -488,6 +529,13 @@ namespace yr {
         /// 반영됩니다. STATIC 은 첫 당김 때의 값으로 남습니다(바꾸려면 빼고 다시 등록).
         void setUserData(const vec4& v) noexcept { userData = v; }
         const vec4& getUserData() const noexcept { return userData; }
+        /// 인스턴스 저장 버퍼 칸의 대표 알베도·방출(선형 RGB)을 정합니다(spec-09a Q5). 정하지 않으면 씬 갱신이 그때의 머티리얼에서
+        /// 얻습니다(Material::getRepresentativeColor — LitMaterial 은 기본색·방출 인자이고 텍스처 평균이 아님, 머티리얼이 없거나 값을
+        /// 내지 않으면 0). 반영 시점은 사용자 값과 같고, SEMI 는 행렬·사용자 값이 바뀌어 다시 쓸 때 읽습니다. 성분이 음수이거나 유한하지
+        /// 않으면 알린 뒤 false(그대로 둠).
+        bool setRepresentativeColor(const vec3& albedo, const vec3& emissive);
+        /// 정한 값을 out 에 주고 true. 정하지 않았으면 false(out 은 그대로).
+        bool getRepresentativeColor(vec3* albedo, vec3* emissive) const;
 
         /// 기하 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 널 메시·개수 0.
         void setGeometry(const SceneGeometry& g) { geometry = g; }
@@ -530,6 +578,9 @@ namespace yr {
 
         alignas(16) float localBounds[8];   // AABB: min(0~3)·max(4~7), 구: 중심(0~3)·반지름(4)
         vec4 userData{ 0, 0, 0, 0 };
+        vec4 representativeAlbedo{ 0, 0, 0, 0 };     // setRepresentativeColor(hasRepresentative 일 때)
+        vec4 representativeEmissive{ 0, 0, 0, 0 };
+        bool hasRepresentative = false;
         struct PassOverride {
             Material* material;
             uint8_t kind;
@@ -762,6 +813,16 @@ namespace yr {
         /// STATIC 은 등록 수에 꼭 맞춰 다시 만들므로 무시합니다.
         void reserve(SceneMotion motion, uint32_t count);
 
+        /// 씬 전체 인스턴스 저장 버퍼(칸 SceneInstanceRecord, spec-09a RT1). 저장 버퍼가 있는 백엔드(Graphics::supports(STORAGE_BUFFER))
+        /// 에서만 만들고 없으면 빈 핸들입니다. 세트에 묶지 않으므로 읽는 쪽(광선 기법 노드 등)이 묶습니다. 버퍼 하나를 구분마다 구획으로
+        /// 나누고(instanceRecordBase), 구획의 i 번 칸이 세트 3 의 칸 i 와 같은 항목입니다. 씬 갱신이 세트 3 과 같은 차례로 같은 원본에서
+        /// 채웁니다(STATIC 은 등록·해제가 있던 갱신, DYNAMIC 은 매 갱신 전부, SEMI 는 다시 쓴 칸). 구획이 모자라면 두 배로 새로 만들어
+        /// (핸들이 바뀜) 통째로 올리므로 쓸 때마다 다시 읽습니다. 실패는 세트 3 과 같게 다룹니다. 정적 저장 버퍼 하나(칸 크기 = 144B ×
+        /// 전체 칸 수, 칸 수 1)라 셰이더는 STATIC_STORAGE 자리에 readonly 원소 배열로 선언합니다.
+        const StorageBuffer& instanceRecords() const noexcept { return recordBuffer; }
+        /// 구분 motion 구획의 첫 칸 번호(instanceRecords 안). 버퍼를 새로 만들면 바뀝니다.
+        uint32_t instanceRecordBase(SceneMotion motion) const noexcept { return recordBase[static_cast<uint32_t>(motion)]; }
+
         /// 한 구획의 빛(SoA, 읽기 전용). 마지막 씬 갱신 때의 값이고, 그 뒤 등록한 것은 아직 없습니다. 컬링 구는 중심 cx·cy·cz 와
         /// 반지름 r(16바이트 정렬, 4 의 배수까지 읽힘)이고 방향광은 (0, 0, 0)·0 입니다(보기는 종류로 걸러 늘 넣음).
         /// data[i]·lights[i] 가 i 번 빛의 월드 값과 빛입니다. 빛의 등록·해제·씬 갱신이 있으면 무효입니다.
@@ -817,6 +878,9 @@ namespace yr {
             std::vector<uint32_t> registrationSlot;   // items[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, ex, ey, ez, r;
             std::vector<SceneInstanceData> instances;  // 마지막으로 쓴 칸(GPU 로 올린 것의 CPU 사본). SEMI 는 이것과 비교
+            std::vector<SceneInstanceRecord> records;  // 인스턴스 저장 버퍼 칸(instances 와 같은 자리, 저장 버퍼가 없어도 채움)
+            uint32_t recordCapacity = 0;               // 저장 버퍼의 이 구획 칸 수
+            bool recordStale = false;                  // STATIC: 저장 버퍼 구획을 다시 올려야 함
             UniformBuffer buffer;
             ShaderResourceSet set;
             uint32_t capacity = 0;                     // buffer 의 칸 수(DYNAMIC·SEMI)
@@ -836,8 +900,10 @@ namespace yr {
         void removeAt(SceneMotion motion, bool pending, uint32_t i);
         /// 항목 기록이 옮겨졌을 때(dropRegistration) 이 씬 쪽 역참조를 고칩니다.
         void setRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
-        /// 행렬 m 으로 i 번 경계와 칸 사본을 씁니다.
-        void writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m);
+        /// 행렬 m 으로 i 번 경계와 칸 사본(세트 3·인스턴스 저장 버퍼)을 씁니다. fresh 면 저장 버퍼 칸의 지난 행렬도 m 입니다.
+        void writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m, bool fresh);
+        /// 인스턴스 저장 버퍼를 만들거나 늘리고 바뀐 칸을 올립니다(upload 끝, 저장 버퍼가 있는 백엔드만).
+        void uploadRecords();
         /// SEMI 의 칸 i 를 올릴 목록에 넣습니다.
         static void markSlot(Block& b, uint32_t i);
         /// 구획마다 버퍼·세트를 만들거나 늘리고 바뀐 칸을 올립니다(씬 갱신 끝).
@@ -889,6 +955,10 @@ namespace yr {
         OccluderPending occluderPending;
         vec4 ambientSky{ 0, 0, 0, 0 };
         vec4 ambientGround{ 0, 0, 0, 0 };
+        StorageBuffer recordBuffer;                    // instanceRecords
+        uint32_t recordBase[SCENE_MOTION_COUNT] = {};
+        std::vector<uint32_t> recordDirty;             // 이번 upload 의 SEMI 칸(정렬, 저장 버퍼용 사본)
+        bool recordAlerted = false;                    // 생성 실패 알림을 한 번만
         std::vector<View3D*> views;   // 이 씬을 보는 보기
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1. 보기의 컬링 결과가 아직 맞는지 봄
         SceneBounds boundsType;
@@ -960,6 +1030,9 @@ namespace yr {
         float getExposure() const noexcept { return exposure; }
         void setToneMapCurve(ToneMapCurve c);
         ToneMapCurve getToneMapCurve() const noexcept { return toneMapCurve; }
+        /// 카메라를 끊어 옮겼다고 알립니다(장면 전환·순간 이동). 다음 보기 갱신에서 세트 1 칸의 prevViewProj 가 이번 값과 같아집니다.
+        /// 엔진은 끊김을 추측하지 않습니다(spec-09a Q9). 한 번 쓰이고 지워집니다.
+        void cutHistory() noexcept { historyCut = true; }
 
         /// 받는 쪽이 그림자를 읽을 깊이 아틀라스(ShadowAtlas 노드 패스의 depthTarget, sampledAfter). 세트 1 에 비교 샘플러와 함께
         /// 들어가고(머리말 "세트 1") 다음 보기 갱신부터 씁니다. nullptr 이면 1×1 빈 깊이를 넣고, 그동안 빛 블록에 그림자 칸을 넣지
@@ -1121,6 +1194,9 @@ namespace yr {
         std::vector<Target> targets;
         std::vector<Combo> combos;
         std::vector<SceneViewData> comboViews;   // 조합마다의 값(combos 와 같은 자리, 갱신 중에만)
+        std::vector<Combo> prevCombos;           // 지난 보기 갱신의 조합과 그 viewProj(prevViewProj 를 찾음)
+        std::vector<cmat4> prevViewProjs;
+        bool historyCut = false;                 // cutHistory
         std::vector<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)

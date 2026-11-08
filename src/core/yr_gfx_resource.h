@@ -510,6 +510,19 @@ namespace yr {
     // 메시
     // =====================================================================
 
+    /// 메시 정점의 위치 형식(MeshCreationOptions::positionFormat). 광선 기법의 가속 구조(spec-09a RT2)가 정점 버퍼에서 위치를 읽는
+    /// 꼴이고, Vulkan·D3D12 가속 구조가 둘 다 받는 것만 둡니다. 래스터 그리기는 이 값을 보지 않습니다(파이프라인의 정점 속성이 정함).
+    enum class MeshPositionFormat : uint8_t {
+        /// float 셋(12B).
+        FLOAT3,
+        /// float 둘(8B, z = 0).
+        FLOAT2,
+        /// 부호 있는 정규화 16비트 넷(8B, w 는 보지 않음).
+        SNORM16X4,
+        /// 부호 있는 정규화 16비트 둘(4B, z = 0).
+        SNORM16X2,
+    };
+
     struct MeshCreationOptions {
         /// 정점 데이터. 고정 메시는 필수, 갱신 가능 메시는 nullptr 이면 비어서 시작합니다.
         const void* vertices = nullptr;
@@ -525,6 +538,10 @@ namespace yr {
         uint32_t indexSize = 2;
         /// true 면 한 번 올리고 바꾸지 않습니다(GPU 전용 메모리). false 면 update 로 바꿀 수 있습니다(CPU 가 쓰는 메모리의 링 사본).
         bool fixed = true;
+        /// 정점 안 위치의 바이트 위치와 형식. 가속 구조를 만들 때(spec-09a RT2) 읽고, 그때 오프셋 + 형식 크기 ≤ vertexStride 를 봅니다.
+        /// 지금 생성은 이 둘을 보지 않습니다(인스턴스 데이터처럼 위치가 없는 메시도 기본값 그대로 만듦). 기본 0·FLOAT3.
+        uint32_t positionOffset = 0;
+        MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
     };
 
     /// 정점 + 인덱스. 인스턴스 데이터도 인덱스 없는 메시로 넘깁니다.

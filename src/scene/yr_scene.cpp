@@ -186,6 +186,24 @@ namespace yr {
         return true;
     }
 
+    bool RenderItem3DBase::setRepresentativeColor(const vec3& albedo, const vec3& emissive) {
+        const float v[6] = { albedo.x, albedo.y, albedo.z, emissive.x, emissive.y, emissive.z };
+        for (float x : v) {
+            if (!(x >= 0.0f) || !std::isfinite(x)) { YR_DEBUG_ALERT("RenderItem3D::setRepresentativeColor: 음수이거나 유한하지 않은 성분"); return false; }
+        }
+        representativeAlbedo = vec4(albedo.x, albedo.y, albedo.z, 1.0f);
+        representativeEmissive = vec4(emissive.x, emissive.y, emissive.z, 0.0f);
+        hasRepresentative = true;
+        return true;
+    }
+
+    bool RenderItem3DBase::getRepresentativeColor(vec3* albedo, vec3* emissive) const {
+        if (!hasRepresentative) { return false; }
+        *albedo = vec3(representativeAlbedo.x, representativeAlbedo.y, representativeAlbedo.z);
+        *emissive = vec3(representativeEmissive.x, representativeEmissive.y, representativeEmissive.z);
+        return true;
+    }
+
     bool RenderItem3DBase::setLocalSphere(const Sphere& s) {
         if (registrationCount > 0 && boundsKind != SceneBounds::SPHERE) {
             YR_DEBUG_ALERT("RenderItem3D::setLocalSphere: 등록된 동안 경계 종류를 바꿀 수 없음");
@@ -778,12 +796,15 @@ namespace yr {
             b.registrationSlot[i] = b.registrationSlot[last];
             b.items[i]->registrations[b.registrationSlot[i]].index = i;
             b.instances[i] = b.instances[last];
+            b.records[i] = b.records[last];
+            b.records[i].ids.y = i;
             if (motion == SceneMotion::SEMI) { markSlot(b, i); }   // 옮겨진 칸을 다시 올림
         }
         b.items.pop_back();
         b.registrationSlot.pop_back();
         b.instances.pop_back();
-        if (motion == SceneMotion::STATIC) { b.stale = true; }
+        b.records.pop_back();
+        if (motion == SceneMotion::STATIC) { b.stale = true; b.recordStale = true; }
         if (boundsType == SceneBounds::AABB) {
             b.cx.swapRemove(i); b.cy.swapRemove(i); b.cz.swapRemove(i);
             b.ex.swapRemove(i); b.ey.swapRemove(i); b.ez.swapRemove(i);
@@ -811,11 +832,28 @@ namespace yr {
         if (count > b.reserved) { b.reserved = count; }
     }
 
-    void Scene3DBase::writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m) {
+    void Scene3DBase::writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m, bool fresh) {
         SceneInstanceData& d = b.instances[i];
         d.model = m;
         if (!m.normalMatrix(&d.normal)) { std::memset(&d.normal, 0, sizeof(d.normal)); }
         d.user = item.userData;
+        // 인스턴스 저장 버퍼 칸(spec-09a RT1): 3×4 행 우선, 지난 행렬은 이 칸이 마지막으로 쓴 행렬(새 칸이면 지금 행렬).
+        SceneInstanceRecord& r = b.records[i];
+        for (int row = 0; row < 3; ++row) {
+            r.prevWorld[row] = fresh ? vec4(m.entry[row], m.entry[4 + row], m.entry[8 + row], m.entry[12 + row]) : r.world[row];
+            r.world[row] = vec4(m.entry[row], m.entry[4 + row], m.entry[8 + row], m.entry[12 + row]);
+        }
+        r.ids = uvec4(static_cast<uint32_t>(item.motion), i, static_cast<uint32_t>(item.geometry.kind), 0u);
+        if (item.hasRepresentative) {
+            r.albedo = item.representativeAlbedo;
+            r.emissive = item.representativeEmissive;
+        }
+        else {
+            vec3 albedo(0, 0, 0), emissive(0, 0, 0);
+            if (!item.material || !item.material->getRepresentativeColor(&albedo, &emissive)) { albedo = vec3(0, 0, 0); emissive = vec3(0, 0, 0); }
+            r.albedo = vec4(albedo.x, albedo.y, albedo.z, 1.0f);
+            r.emissive = vec4(emissive.x, emissive.y, emissive.z, 0.0f);
+        }
         if (boundsType == SceneBounds::AABB) {
             const AABB3D w = bound(item.getLocalAABB(), m);
             const vec4 c = (w.min + w.max) * 0.5f, e = (w.max - w.min) * 0.5f;
@@ -841,6 +879,15 @@ namespace yr {
     }
 
     void Scene3DBase::upload() {
+        // 인스턴스 저장 버퍼(저장 버퍼가 있는 백엔드만, 끝에서 uploadRecords)는 세트 3 과 같은 SEMI 칸을 올리므로, 세트 3 이 비우기 전에
+        // 정렬된 사본을 둡니다.
+        const bool records = Graphics::supports(GfxFeature::STORAGE_BUFFER);
+        if (records) {
+            const Block& semi = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
+            recordDirty.assign(semi.dirtySlots.begin(), semi.dirtySlots.end());
+            std::sort(recordDirty.begin(), recordDirty.end());
+        }
+
         // 세트 3 레이아웃: 동적 UBO 하나. 세트 호환은 타입별 개수로 판정하므로(레지스터는 파이프라인 쪽) 셰이더 없이 기술자로 만듭니다.
         ShaderSetLayout layout{};
         std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
@@ -932,6 +979,81 @@ namespace yr {
                 for (uint32_t i : b.dirtySlots) { b.slotDirty[i] = 0; }
                 b.dirtySlots.clear();
             }
+        }
+        if (records) { uploadRecords(); }
+    }
+
+    void Scene3DBase::uploadRecords() {
+        // 구획 용량: 모자라면 max(필요, 두 배)로 늘리고 버퍼를 새로 만들어 모든 구획을 통째로 올립니다(구획 시작이 바뀜).
+        uint32_t need[SCENE_MOTION_COUNT];
+        bool grow = !recordBuffer;
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+            const Block& b = blocks[k];
+            need[k] = std::max(static_cast<uint32_t>(b.items.size()), k == 0 ? 0u : b.reserved);
+            if (need[k] > b.recordCapacity) { grow = true; }
+        }
+        uint32_t total = 0;
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { total += need[k]; }
+        if (grow && total == 0) {
+            // 칸이 없으면 버퍼를 만들지 않습니다(빈 핸들).
+            recordBuffer = StorageBuffer();
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { blocks[k].recordCapacity = 0; recordBase[k] = 0; blocks[k].recordStale = false; }
+            return;
+        }
+        if (grow) {
+            uint32_t cap[SCENE_MOTION_COUNT];
+            uint32_t sum = 0;
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                cap[k] = need[k] > blocks[k].recordCapacity ? std::max(need[k], blocks[k].recordCapacity * 2) : blocks[k].recordCapacity;
+                sum += cap[k];
+            }
+            StorageBufferCreationOptions o;
+            o.size = static_cast<uint32_t>(sizeof(SceneInstanceRecord)) * sum;
+            o.count = 1;
+            o.dynamic = false;
+            o.writable = false;
+            o.fixed = false;
+            StorageBuffer buffer = Graphics::createStorageBuffer(o);
+            if (!buffer) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !recordAlerted) {
+                    YR_DEBUG_ALERT("Scene3D: 인스턴스 저장 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    recordAlerted = true;
+                }
+                recordBuffer = StorageBuffer();
+                for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { blocks[k].recordCapacity = 0; recordBase[k] = 0; }
+                return;
+            }
+            recordBuffer = buffer;
+            uint32_t base = 0;
+            for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+                Block& b = blocks[k];
+                b.recordCapacity = cap[k];
+                recordBase[k] = base;
+                base += cap[k];
+                const uint32_t n = static_cast<uint32_t>(b.records.size());
+                if (n) { recordBuffer.update(b.records.data(), 0, recordBase[k] * static_cast<uint32_t>(sizeof(SceneInstanceRecord)), n * static_cast<uint32_t>(sizeof(SceneInstanceRecord))); }
+                b.recordStale = false;
+            }
+            return;
+        }
+        // 같은 버퍼: STATIC 은 등록·해제가 있던 갱신에 구획 전부, DYNAMIC 은 매 갱신 전부, SEMI 는 세트 3 과 같은 칸(upload 가 dirtySlots 를
+        // 비우기 전에 recordDirty 로 옮겨 둠).
+        const uint32_t stride = static_cast<uint32_t>(sizeof(SceneInstanceRecord));
+        for (uint32_t k = 0; k < 2; ++k) {
+            Block& b = blocks[k];
+            const uint32_t n = static_cast<uint32_t>(b.records.size());
+            if (k == 0 && !b.recordStale) { continue; }
+            if (n) { recordBuffer.update(b.records.data(), 0, recordBase[k] * stride, n * stride); }
+            b.recordStale = false;
+        }
+        Block& b = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
+        const uint32_t n = static_cast<uint32_t>(b.records.size());
+        const size_t count = recordDirty.size();
+        for (size_t j = 0; j < count && recordDirty[j] < n;) {
+            const uint32_t first = recordDirty[j];
+            uint32_t last = first;
+            while (++j < count && recordDirty[j] == last + 1 && recordDirty[j] < n) { last = recordDirty[j]; }
+            recordBuffer.update(&b.records[first], 0, (recordBase[2] + first) * stride, (last - first + 1) * stride);
         }
     }
 
@@ -1323,6 +1445,7 @@ namespace yr {
                     const Pipeline* pipeline = m ? m->pipeline(kind, layout, variant) : nullptr;
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
+                    if (d.kind == SceneGeometryKind::NONE) { continue; }
                     // 동적 번호는 세트 순서, 세트 안에서는 UBO·저장 버퍼 순서: (세트 1 UBO 칸[, 저장 버퍼 칸], 세트 3 칸).
                     const uint32_t dynamicIndices[3] = { viewIndex, variant ? viewIndex : e.index, e.index };
                     DrawItem di;
@@ -1435,7 +1558,29 @@ namespace yr {
             d.cameraPosition = eye;
             d.targetSize = vec4(w, h, 1.0f / w, 1.0f / h);
             d.toneMap = vec4(exposure, float(static_cast<uint32_t>(toneMapCurve)), 0.0f, 0.0f);
+            // 광선 기법 칸(spec-09a RT1). 역은 카메라 전역 행렬 × proj 의 역(viewProj 를 통째로 뒤집는 것보다 오차가 작음).
+            cmat4 invProj;
+            if (!proj.inverse(&invProj)) {
+                if (!alerted) { YR_DEBUG_ALERT("View3D: 투영 행렬이 역이 없음"); alerted = true; }
+                invProj = cmat4();
+            }
+            d.invViewProj = g * invProj;
+            d.prevViewProj = d.viewProj;
+            if (!historyCut) {
+                for (size_t k = 0; k < prevCombos.size(); ++k) {
+                    const Combo& p = prevCombos[k];
+                    if (p.width == c.width && p.height == c.height && p.clip == c.clip && p.rotation == c.rotation) { d.prevViewProj = prevViewProjs[k]; break; }
+                }
+            }
+            const bool swap = (c.rotation & 1u) != 0;
+            const float pw = swap ? h : w, ph = swap ? w : h;
+            const bool zMinus1 = c.clip == ClipConvention::Z_MINUS1 || c.clip == ClipConvention::Z_MINUS1_Y_FLIPPED;
+            d.pixelToNdc = vec4(2.0f / pw, (c.clip == ClipConvention::STANDARD ? -2.0f : 2.0f) / ph, zMinus1 ? 2.0f : 1.0f, 0.0f);
         }
+        prevCombos = combos;
+        prevViewProjs.resize(combos.size());
+        for (size_t i = 0; i < combos.size(); ++i) { prevViewProjs[i] = comboViews[i].viewProj; }
+        historyCut = false;
 
         // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1. 가림의 시점도 같은 카메라·비율의 STANDARD 투영입니다.
         //    가림의 투영 크기: 원근은 반지름 × occlusionScale / 거리, 직교는 반지름 × occlusionScale 이 화면 높이 비율입니다.
@@ -2017,8 +2162,9 @@ namespace yr {
                 b.r.push(0);
             }
             b.instances.emplace_back();
-            writeInstance(b, i, *item, m);
-            if (item->motion == SceneMotion::STATIC) { b.stale = true; }
+            b.records.emplace_back();
+            writeInstance(b, i, *item, m, true);
+            if (item->motion == SceneMotion::STATIC) { b.stale = true; b.recordStale = true; }
             else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }
             reg.index = i;
             reg.pending = false;
@@ -2031,7 +2177,7 @@ namespace yr {
             Block& b = blocks[static_cast<uint32_t>(SceneMotion::DYNAMIC)];
             for (uint32_t i = 0; i < b.items.size(); ++i) {
                 const cmat4 m = static_cast<RenderItem3D<Source>*>(b.items[i])->source.getGlobalTransform();
-                writeInstance(b, i, *b.items[i], m);
+                writeInstance(b, i, *b.items[i], m, false);
             }
         }
 
@@ -2042,7 +2188,7 @@ namespace yr {
                 const cmat4 m = static_cast<RenderItem3D<Source>*>(b.items[i])->source.getGlobalTransform();
                 const SceneInstanceData& d = b.instances[i];
                 if (std::memcmp(&m, &d.model, sizeof(cmat4)) == 0 && std::memcmp(&b.items[i]->userData, &d.user, sizeof(vec4)) == 0) { continue; }
-                writeInstance(b, i, *b.items[i], m);
+                writeInstance(b, i, *b.items[i], m, false);
                 markSlot(b, i);
             }
         }
@@ -2759,6 +2905,7 @@ namespace yr {
                     const Pipeline* pipeline = m ? m->pipeline(kind, layout) : nullptr;
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
+                    if (d.kind == SceneGeometryKind::NONE) { continue; }
                     const uint32_t dynamicIndices[2] = { viewIndex, e.index };
                     DrawItem di;
                     di.pipeline = pipeline;

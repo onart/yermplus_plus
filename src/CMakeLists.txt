@@ -162,7 +162,9 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
     endif()
     yr_add_shaders(yr_gputest_shaders
         ROOT    ${_gputest_dir}/shaders
+        INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include ${CMAKE_CURRENT_LIST_DIR}/shaders/scene
         SOURCES pattern.vert pattern.frag subpass_full.vert subpass_hdr.frag subpass_tone.frag subpass_tone_tex.frag subpass_blit.frag
+                viewray_raster.vert viewray_raster.frag viewray_sweep.frag proxybox_color.frag proxybox_sphere.frag
     )
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})

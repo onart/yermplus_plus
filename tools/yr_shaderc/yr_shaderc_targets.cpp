@@ -69,6 +69,13 @@ namespace yrsc {
             opts.fragment.default_float_precision = spirv_cross::CompilerGLSL::Options::Highp;
             opts.fragment.default_int_precision = spirv_cross::CompilerGLSL::Options::Highp;
             comp.set_common_options(opts);
+            // ESSL 300 은 보수적 깊이(depth_less·depth_greater)를 GL_EXT_conservative_depth 의 require 로 내므로 확장이 없는 기기에서
+            // 컴파일이 깨집니다. 표시는 힌트라 지워도 결과 픽셀이 같으므로 ESSL 에서는 지우고 일반 깊이 쓰기로 굽습니다(spec-09a RT0
+            // 결정 4). GLSL 460 은 4.2 코어라 그대로 둡니다.
+            if(es) {
+                comp.unset_execution_mode(spv::ExecutionModeDepthLess);
+                comp.unset_execution_mode(spv::ExecutionModeDepthGreater);
+            }
 
             // UBO·저장 버퍼 블록, 결합 샘플러(원본에서부터 결합형)·저장 텍스처 이름. 엔진이 이 이름으로 바인딩 포인트·유닛을 정합니다.
             // 저장 버퍼·저장 텍스처는 GLSL 460 에서도 굽지 않으므로 원본의 binding 을 지웁니다(엔진이 링크 뒤 차례로 매김).
@@ -276,6 +283,14 @@ namespace yrsc {
                 comp.add_hlsl_resource_binding(b);
             }
             *out = comp.compile();
+            // 보수적 깊이(layout(depth_less)·depth_greater → SV_DepthLessEqual·SV_DepthGreaterEqual)를 쓰면 FXC·DXC 가 기본 보간
+            // (linear)인 SV_Position 입력을 거절합니다. 입력 선언에 noperspective centroid 를 붙입니다(spec-09a RT0 결정 3:
+            // MSAA 가장자리 픽셀에서 FragCoord.xy 가 centroid 가 되는 것은 받아들임). FragCoord 를 읽지 않으면 선언이 없어 그대로입니다.
+            if(out->find("SV_DepthLessEqual") != std::string::npos || out->find("SV_DepthGreaterEqual") != std::string::npos) {
+                const std::string decl = "float4 gl_FragCoord : SV_Position;";
+                size_t at = out->find(decl);
+                if(at != std::string::npos) { out->insert(at, "noperspective centroid "); }
+            }
             return true;
         }
 
@@ -606,6 +621,21 @@ namespace yrsc {
                     return false;
                 }
                 if(!pushToUniform(path, &input, layout.pushId)) { return false; }
+            }
+            // Tint 는 보수적 깊이 실행 모드(DepthLess·DepthGreater)를 거절합니다. 표시는 힌트라 지워도 결과 픽셀이 같으므로
+            // OpExecutionMode 명령을 빼고 일반 깊이 쓰기(frag_depth)로 굽습니다(spec-09a RT0 결정 4).
+            {
+                const uint32_t OP_EXECUTION_MODE = 16, MODE_DEPTH_GREATER = 14, MODE_DEPTH_LESS = 15;
+                std::vector<uint32_t> o(input.begin(), input.begin() + 5);
+                for(size_t i = 5; i < input.size();) {
+                    const uint32_t len = input[i] >> 16;
+                    if(len == 0 || i + len > input.size()) { o.insert(o.end(), input.begin() + i, input.end()); break; }
+                    const bool drop = (input[i] & 0xFFFF) == OP_EXECUTION_MODE && len >= 3 &&
+                                      (input[i + 2] == MODE_DEPTH_GREATER || input[i + 2] == MODE_DEPTH_LESS);
+                    if(!drop) { o.insert(o.end(), input.begin() + i, input.begin() + i + len); }
+                    i += len;
+                }
+                input.swap(o);
             }
             auto ir = tint::spirv::reader::ReadIR(input);
             if(ir != tint::Success) {

@@ -36,6 +36,9 @@ YR_DYNAMIC_UBO(1, 0, View) {
     vec4 cameraPosition;
     vec4 targetSize;
     vec4 toneMap;           // 노출, 곡선, 0, 0
+    mat4 invViewProj;       // 클립 → 월드(광선 기법 칸, view_ray.glsl)
+    mat4 prevViewProj;      // 지난 보기 갱신의 viewProj
+    vec4 pixelToNdc;        // 픽셀·저장 깊이 → NDC(yr_scene.h SceneViewData::pixelToNdc)
     vec4 ambientSky;
     vec4 ambientGround;
     uvec4 counts;           // 빛 수, 그림자 칸 수, 앞의 방향광 수, 0

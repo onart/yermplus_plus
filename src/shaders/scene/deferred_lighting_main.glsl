@@ -2,7 +2,8 @@
 // 입력으로 읽어(gbuffer.glsl 로 풂) 표면을 복원하고, forward(lit_main.glsl)와 같은 빛 돌기·조명 조각(lit_lighting.glsl)을 씁니다.
 // 세트 0 = 입력 첨부(1·2·3 + 깊이), 세트 1 = 보기(light_layout.glsl, 세트 3 없음). push.params: x = 화면 회전, y = 1 이면 클립 z 가 -1~1.
 // 매크로(넣기 전에 정함): YR_LIT_TONEMAP(TONEMAPPED 판 — 환경광·방출까지 더해 톤 매핑, 누적 첨부 0 에 그대로 씀),
-//   YR_LIT_ENCODE(UNORM 누적이면 sRGB 인코딩), YR_LIGHT_CLUSTERS(forward+ 판).
+//   YR_LIT_ENCODE(UNORM 누적이면 sRGB 인코딩), YR_LIGHT_CLUSTERS(forward+ 판),
+//   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의).
 //   HDR 판은 빛만 내고 파이프라인이 누적에 더합니다(환경광·방출은 G 버퍼 쓰기가 먼저 씀).
 #define YR_LIGHT_NO_INSTANCE
 #include "light_layout.glsl"
@@ -10,6 +11,9 @@
 #include "gbuffer.glsl"
 #include "tonemap.glsl"
 #include "lit_lighting.glsl"
+#ifndef YR_VISIBILITY_CUSTOM
+#include "visibility_shadowmap.glsl"
+#endif
 
 YR_INPUT_ATTACHMENTS(0, 0xE)
 YR_INPUT_DEPTH(0)
@@ -71,7 +75,7 @@ void main() {
     uint directional = yrDirectionalLightCount();
     for (uint i = 0u; i < directional; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrShadow(view.lights[i], s.world, s.normal);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrVisibility(view.lights[i], s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
     uint cluster = yrClusterIndex(s.world);
@@ -79,14 +83,14 @@ void main() {
     for (uint j = 0u; j < count; ++j) {
         YrLight light = yrClusterLight(cluster, j);
         vec3 l;
-        vec3 radiance = yrLightIncoming(light, s.world, l) * yrShadow(light, s.world, s.normal);
+        vec3 radiance = yrLightIncoming(light, s.world, l) * yrVisibility(light, s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
 #else
     uint count = yrLightCount();
     for (uint i = 0u; i < count; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrShadow(view.lights[i], s.world, s.normal);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrVisibility(view.lights[i], s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
 #endif

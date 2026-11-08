@@ -1,7 +1,8 @@
 // 빌트인 lit 조각 셰이더의 main·출력 조각. 색 = Σ 빛 yrLitLight + yrLitAmbient + 방출, 알파 = 기본색 알파.
 // 매크로(넣기 전에 정함): YR_LIT_TONEMAP(보기의 노출·곡선으로 톤 매핑), YR_LIT_ENCODE(선형 → sRGB),
 //   YR_LIT_CUSTOM_LIGHTING(조명 조각 lit_lighting.glsl 을 넣지 않음 — 윗단이 yrLitLight·yrLitAmbient 를 정의),
-//   YR_LIGHT_CLUSTERS(forward+ 판: 블록의 방향광 뒤 픽셀의 클러스터 목록을 돎, light_layout.glsl 머리).
+//   YR_LIGHT_CLUSTERS(forward+ 판: 블록의 방향광 뒤 픽셀의 클러스터 목록을 돎, light_layout.glsl 머리),
+//   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의).
 //
 // 조명만 바꾸기(예: 셀 셰이딩). 나머지(입력·출력, LitMaterial 의 값·텍스처·세트 2)는 그대로 씁니다:
 //     #version 450
@@ -15,6 +16,9 @@
 // (#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)) LitMaterial::create 의 clusterFragment·clusterSrgbFragment 로 줍니다.
 #include "lit_surface.glsl"
 #include "tonemap.glsl"
+#ifndef YR_VISIBILITY_CUSTOM
+#include "visibility_shadowmap.glsl"
+#endif
 #ifndef YR_LIT_CUSTOM_LIGHTING
 #include "lit_lighting.glsl"
 #endif
@@ -28,7 +32,7 @@ void main() {
     uint directional = yrDirectionalLightCount();
     for (uint i = 0u; i < directional; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrShadow(view.lights[i], s.world, s.normal);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrVisibility(view.lights[i], s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
     uint cluster = yrClusterIndex(s.world);
@@ -36,14 +40,14 @@ void main() {
     for (uint j = 0u; j < count; ++j) {
         YrLight light = yrClusterLight(cluster, j);
         vec3 l;
-        vec3 radiance = yrLightIncoming(light, s.world, l) * yrShadow(light, s.world, s.normal);
+        vec3 radiance = yrLightIncoming(light, s.world, l) * yrVisibility(light, s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
 #else
     uint count = yrLightCount();
     for (uint i = 0u; i < count; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrShadow(view.lights[i], s.world, s.normal);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrVisibility(view.lights[i], s.world, s.normal);
         color += yrLitLight(s, l, radiance);
     }
 #endif

@@ -32,7 +32,7 @@ namespace yr {
     class Material {
     public:
         Material() = default;
-        ~Material() = default;
+        virtual ~Material() = default;
         Material(const Material&) = delete;
         Material& operator=(const Material&) = delete;
 
@@ -50,6 +50,10 @@ namespace yr {
         /// 그 종류의 캐시와 실패 기록을 버립니다. setPass·clearPass 가 이것도 뺍니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
         bool setLightClusterShaders(ScenePass kind, const ShaderModule* vertex, const ShaderModule* fragment, const ShaderModule* srgbFragment);
         bool hasLightClusterShaders(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].clusterFragmentShader; }
+
+        /// 씬의 인스턴스 저장 버퍼에 넣을 대표 알베도(선형 RGB)·방출(선형 RGB)(spec-09a Q5). 항목이 값을 정하지 않았을 때 씬 갱신이
+        /// 부릅니다(RenderItem3DBase::setRepresentativeColor). 값을 내면 true. 기본은 값이 없어 false(씬은 0 을 씀).
+        virtual bool getRepresentativeColor(vec3* albedo, vec3* emissive) const { (void)albedo; (void)emissive; return false; }
 
         void setSet(const ShaderResourceSet& s) { set = s; }
         const ShaderResourceSet& getSet() const noexcept { return set; }

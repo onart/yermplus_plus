@@ -191,7 +191,7 @@ namespace yr {
     class LitMaterial : public Material {
     public:
         LitMaterial() = default;
-        ~LitMaterial() = default;
+        ~LitMaterial() override = default;
 
         /// pipeline(만든 것이어야 함)으로 mode 의 조리법을 주고(다른 종류는 뺌) 값 UBO·세트 2 를 만듭니다. 다시 부르면 모드·셰이더를
         /// 바꾸고 값·텍스처는 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
@@ -224,6 +224,12 @@ namespace yr {
         /// 법선 맵 xy 배율(유한). 기본 1.
         bool setNormalScale(float s);
         float getNormalScale() const noexcept { return values.params.z; }
+        /// 대표값(Material::getRepresentativeColor): 기본색의 RGB 와 방출 인자. 텍스처는 보지 않습니다. 늘 true.
+        bool getRepresentativeColor(vec3* albedo, vec3* emissive) const override {
+            *albedo = vec3(values.baseColor.x, values.baseColor.y, values.baseColor.z);
+            *emissive = getEmissive();
+            return true;
+        }
 
         /// 텍스처 자리 slot 의 텍스처. nullptr 이면 빈 자리(흰색·평면 법선). 세트 2 를 새로 만듭니다(세트는 불변). 만들기 전이면 기억만
         /// 합니다. 세트 생성 실패면 이전 세트 그대로 false(기억은 바뀜). 자리가 열거형 밖이면 알린 뒤 false.
