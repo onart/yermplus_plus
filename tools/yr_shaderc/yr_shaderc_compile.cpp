@@ -357,14 +357,17 @@ namespace yrsc {
                 p += "#extension GL_EXT_samplerless_texture_functions : require\n";
                 decl = "layout(set = s, binding = 0) uniform texture2D yr_input_attachments" + n + ";";
             }
-            else if(variant == InputVariant::FETCH) {   // 깊이는 fetch 로 못 읽음(fetch 판을 만들지 않음 — yr_shaderc.cpp)
+            else if(variant == InputVariant::FETCH) {
                 for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
                     if(!((mask >> a) & 1u)) { continue; }
                     decl += " layout(location = " + std::to_string(a) + ") out vec4 yr_input_attachment_" + std::to_string(a) + ";";
                 }
+                // 깊이: 자리표시 출력(location 7 — 색 첨부 상한 밖). ESSL_FETCH 를 만들 때 선언을 지우고 gl_LastFragDepthARM 으로 바꿉니다
+                // (yr_shaderc_targets.cpp, GL_ARM_shader_framebuffer_fetch_depth_stencil).
+                if(depth) { decl += " layout(location = 7) out vec4 yr_input_depth_fetch;"; }
             }
             p += "#define YR_INPUT_ATTACHMENTS(s, m) " + (colors ? decl : std::string()) + "\n";
-            p += "#define YR_INPUT_DEPTH(s) " + (colors || variant == InputVariant::FETCH ? std::string() : decl) + "\n";
+            p += "#define YR_INPUT_DEPTH(s) " + (colors ? std::string() : decl) + "\n";
             p += "#define YR_IA_LOAD_CAT(a) YR_IA_LOAD_##a\n";
             p += "#define YR_INPUT_ATTACHMENT_LOAD(a) YR_IA_LOAD_CAT(a)\n";
             uint32_t j = 0;
@@ -381,7 +384,7 @@ namespace yrsc {
                 p += "#define YR_INPUT_DEPTH_LOAD() ";
                 if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ").r\n"; }
                 else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0).r\n"; }
-                else { p += "0.0\n"; }
+                else { p += "yr_input_depth_fetch.x\n"; }
             }
             return p;
         }

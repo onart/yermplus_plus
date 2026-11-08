@@ -318,7 +318,9 @@ namespace yr {
         /// sampledAfter 로 만든 색 첨부 i·깊이 첨부(사슬이 끝난 뒤 세트에 넣어 읽음). 아니면 빈 핸들.
         Texture colorTarget(uint32_t i) const;
         Texture depthTarget() const;
-        /// 렌더 패스 하나로 엮였는가(Graphics::supports(SUBPASS) 와 같은 값을 만들 때 고정). 거짓이면 폴백입니다.
+        /// 렌더 패스 하나로 엮였는가(만들 때 고정). 거짓이면 폴백입니다. 보통 Graphics::supports(SUBPASS) 와 같습니다. GLES 는 기본으로 엮지 않고
+        /// 시험용 YR_CHAIN_FETCH=1 일 때만 framebuffer fetch 로 엮으며, 깊이 입력 서브패스가 있으면 ARM_shader_framebuffer_fetch_depth_stencil 도
+        /// 있어야 참이라 더 좁을 수 있습니다. 시험용 YR_CHAIN_UNMERGED=1 이면 Vulkan·GLES 모두 거짓.
         bool merged() const;
     };
 

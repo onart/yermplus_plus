@@ -146,9 +146,8 @@ namespace {
             }
             yrsc::CompileInput fin = in;
             fin.variant = yrsc::InputVariant::FETCH;
-            // 깊이 입력은 framebuffer fetch 로 읽지 못하므로(EXT 는 색만) fetch 판을 만들지 않습니다(GLES 는 폴백).
-            const bool depthInput = (compiled.inputAttachmentMask & yr::SHADER_INPUT_DEPTH_BIT) != 0;
-            if(!depthInput && (!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false))) {
+            // 깊이 입력도 fetch 판을 만듭니다(ESSL_FETCH 가 GL_ARM_shader_framebuffer_fetch_depth_stencil 도 요구 — 없는 기기는 그 사슬이 폴백).
+            if(!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false)) {
                 std::fprintf(stderr, "%s: 입력 첨부의 fetch 판을 만들지 못했습니다.\n", a.input.c_str());
                 return false;
             }
@@ -172,8 +171,7 @@ namespace {
         sources.vulkan = &compiled.spirv;
         sources.texture = compiled.hasInputAttachments ? &textured.spirv : &compiled.spirv;
         sources.textureLayout = compiled.hasInputAttachments ? &texturedLayout : &layout;
-        const bool fetchable = compiled.hasInputAttachments && !(compiled.inputAttachmentMask & yr::SHADER_INPUT_DEPTH_BIT);
-        if(compiled.hasInputAttachments && !fetchable) { mask &= ~(1u << static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH)); }
+        const bool fetchable = compiled.hasInputAttachments;
         sources.fetch = fetchable ? &fetched.spirv : nullptr;
         sources.fetchLayout = fetchable ? &fetchedLayout : nullptr;
         sources.inputAttachmentMask = compiled.inputAttachmentMask;
