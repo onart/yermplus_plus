@@ -10,7 +10,8 @@
 //   결과는 <out>/<block>_<backend>_f<frame>.yrimg·.png(깊이는 _depth 를 붙임)로 쓰고 블록의 check 에 넘깁니다.
 //   찍을 프레임이 다 지나고 읽기가 다 오고 블록이 busy 가 아니면 창을 닫습니다.
 //
-// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] [--show] | --list
+// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] [--show] [--env NAME=VALUE]... | --list
+//   --env 는 블록이 읽는 환경 변수를 블록을 만들기 전에 둡니다(android 인텐트·웹 쿼리로도 넘김, 값에 공백 없이).
 //   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
 //   창은 기본으로 숨깁니다(데스크톱, spec-04o G8e). --show 면 보입니다. 창은 GpuTest::windowOptions 가 argv 를 먼저 보고 정합니다.
 // 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).

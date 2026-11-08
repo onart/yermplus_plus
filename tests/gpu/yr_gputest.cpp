@@ -377,6 +377,21 @@ namespace yr {
                 const std::string s = argv[i];
                 if(s == "--list") { a.list = true; }
                 else if(s == "--show") {}   // 창 옵션(windowOptions 가 창을 만들기 전에 봄)
+                else if(s == "--env") {
+                    // 블록이 읽는 환경 변수를 둡니다(android·웹은 환경 변수를 줄 길이 없음). 블록을 만들기 전입니다.
+                    const char* v = need(i, "--env");
+                    const char* eq = v ? std::strchr(v, '=') : nullptr;
+                    if(v && (!eq || eq == v)) { a.error = std::string("bad --env ") + v + " (NAME=VALUE)"; }
+                    else if(v) {
+                        const std::string name(v, eq);
+#ifdef _WIN32
+                        const bool set = _putenv_s(name.c_str(), eq + 1) == 0;
+#else
+                        const bool set = setenv(name.c_str(), eq + 1, 1) == 0;
+#endif
+                        if(!set) { a.error = std::string("cannot set --env ") + v; }
+                    }
+                }
                 else if(s == "--block") { if(const char* v = need(i, "--block")) { a.block = v; } }
                 else if(s == "--out") { if(const char* v = need(i, "--out")) { a.out = v; } }
                 else if(s == "--size") {

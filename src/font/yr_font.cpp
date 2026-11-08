@@ -148,13 +148,23 @@ namespace yr {
         }
 
         // ---- 변환 대상(BASIS 페이지가 있을 때만) ----
-        const TextureFormat* list = o.formats ? o.formats : FONT_DEFAULT_FORMATS;
-        const uint32_t listCount = o.formats ? o.formatCount : uint32_t(std::size(FONT_DEFAULT_FORMATS));
+        const auto firstBasis = std::find_if(pages.begin(), pages.end(), [](const FontPage& p) { return p.encoding == FontPageEncoding::BASIS; });
+        const bool anyBasis = firstBasis != pages.end();
+        if(anyBasis) { initBasis(); }
+        // 기본 표: UASTC 파일은 ASTC 를 맨 앞으로(UASTC → ASTC 4×4 는 거의 무손실, S23 실측에서 BC4·EAC 평균 오차의 0.4 배, spec-10 H6).
+        // 모드는 첫 BASIS 페이지의 것(굽는 도구는 파일 하나를 한 모드로 구움). 머리가 깨졌으면 아래 페이지 검사가 CORRUPT 로 거릅니다.
+        bool uastc = false;
+        if(anyBasis && !o.formats) {
+            basist::basisu_transcoder peek;
+            const uint8_t* src = bytes + firstBasis->offset;
+            uastc = peek.validate_header(src, firstBasis->size) && peek.get_basis_tex_format(src, firstBasis->size) == basist::basis_tex_format::cUASTC_LDR_4x4;
+        }
+        const TextureFormat* list = o.formats ? o.formats : uastc ? FONT_UASTC_DEFAULT_FORMATS : FONT_DEFAULT_FORMATS;
+        const uint32_t listCount = o.formats ? o.formatCount : uint32_t(uastc ? std::size(FONT_UASTC_DEFAULT_FORMATS) : std::size(FONT_DEFAULT_FORMATS));
         basist::transcoder_texture_format unused;
         for(uint32_t i = 0; i < listCount; ++i) {
             if(!basisTarget(list[i], &unused)) { return Result::INVALID_ARGUMENT; }
         }
-        const bool anyBasis = std::any_of(pages.begin(), pages.end(), [](const FontPage& p) { return p.encoding == FontPageEncoding::BASIS; });
         TextureFormat target = TextureFormat::NONE;
         basist::transcoder_texture_format basisFormat = basist::transcoder_texture_format::cTFRGBA32;
         if(anyBasis) {
@@ -165,7 +175,6 @@ namespace yr {
                 }
             }
             if(target == TextureFormat::NONE) { return Result::NO_FORMAT; }
-            initBasis();
         }
         for(const FontPage& p : pages) {
             if(p.encoding == FontPageEncoding::RAW && !Graphics::supportsFormat(static_cast<TextureFormat>(p.format), FormatUsage::SAMPLED)) {

@@ -9,7 +9,7 @@
 //   if(Font::create(o, &font) != Font::Result::OK) { ... }
 //   uint32_t g = font.glyphIndex(U'가');    // 없으면 FONT_NO_GLYPH
 //
-// 페이지 포맷 고르기: 윗단이 준 목록(없으면 FONT_DEFAULT_FORMATS)을 앞에서부터 보고 Graphics::supportsFormat(f, SAMPLED) 가 참인 첫 포맷으로
+// 페이지 포맷 고르기: 윗단이 준 목록(없으면 UASTC 파일은 FONT_UASTC_DEFAULT_FORMATS, 그 밖은 FONT_DEFAULT_FORMATS)을 앞에서부터 보고 Graphics::supportsFormat(f, SAMPLED) 가 참인 첫 포맷으로
 // 모든 BASIS 페이지를 변환합니다. 목록에 둘 수 있는 것은 단일 채널 대상 BC4_UNORM·EAC_R11_UNORM·ASTC_4X4_UNORM·R8_UNORM 입니다
 // (ASTC 는 RGBA 블록이고 R 에 값이 들어감, R8 은 basisu 가 RGBA32 로 푼 R 성분). RAW 페이지는 고르지 않고 그 포맷 그대로 올립니다.
 // 셰이더는 어느 포맷이든 .r 을 읽습니다.
@@ -31,15 +31,19 @@ namespace yr {
     /// findStrike 가 못 찾았을 때.
     constexpr uint32_t FONT_NO_STRIKE = 0xFFFFFFFFu;
 
-    /// 포맷 목록을 주지 않았을 때의 순서(spec-10 §0: PC 는 BC4, android 는 EAC R11).
+    /// 포맷 목록을 주지 않았을 때의 순서(spec-10 §0: PC 는 BC4, android 는 EAC R11). ETC1S 파일과 RAW 만 든 파일.
     constexpr TextureFormat FONT_DEFAULT_FORMATS[] = {
         TextureFormat::BC4_UNORM, TextureFormat::EAC_R11_UNORM, TextureFormat::ASTC_4X4_UNORM, TextureFormat::R8_UNORM };
+    /// 포맷 목록을 주지 않았고 UASTC 파일(첫 BASIS 페이지가 UASTC)일 때의 순서. UASTC → ASTC 4×4 는 거의 무손실이라
+    /// ASTC 를 받는 장치(모바일)에서는 그것을 고릅니다(spec-10 H6 S23 실측: BC4·EAC 평균 오차의 약 0.4 배, R8 과 거의 같음).
+    constexpr TextureFormat FONT_UASTC_DEFAULT_FORMATS[] = {
+        TextureFormat::ASTC_4X4_UNORM, TextureFormat::BC4_UNORM, TextureFormat::EAC_R11_UNORM, TextureFormat::R8_UNORM };
 
     struct FontCreationOptions {
         /// 구운 파일 바이트. 필수입니다.
         const void* data = nullptr;
         size_t size = 0;
-        /// BASIS 페이지를 변환할 대상의 순서. nullptr 이면 FONT_DEFAULT_FORMATS.
+        /// BASIS 페이지를 변환할 대상의 순서. nullptr 이면 FONT_UASTC_DEFAULT_FORMATS(UASTC 파일) 또는 FONT_DEFAULT_FORMATS.
         const TextureFormat* formats = nullptr;
         uint32_t formatCount = 0;
     };

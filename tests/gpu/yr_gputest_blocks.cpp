@@ -6,12 +6,16 @@ namespace yr {
     GpuTestBlock* createShadowBlock();
     GpuTestBlock* createSpriteBlock();
     GpuTestBlock* createGlyphBlock();
+    GpuTestBlock* createFontRealBlock();
+    GpuTestBlock* createFontPerfBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
         { "shadow",  "S4c/S4d shadow scene (CSM + spot + tilted panel), self-checks against the CPU reference", createShadowBlock },
         { "sprite",  "H5 2D sprites (solid/blended, rotation, pivot, flip, layers, item transform), checks against the CPU reference", createSpriteBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
+        { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },
+        { "fontperf", "H6 10k glyphs: layout, GlyphRun update and draw timings (YR_GPUTEST_FONT or a built-in font)", createFontPerfBlock },
         { nullptr, nullptr, nullptr },
     };
 }
