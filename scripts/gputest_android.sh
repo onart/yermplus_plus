@@ -10,6 +10,7 @@
 # 확인: 실행마다 종료 코드 0, run2 = run1(정확히), build/gputest/<block>_<WxH>/run1 에 PC vulkan 결과가 있으면 그것과 비교
 # (허용 차는 gputest_web 과 같은 변수·기본값. 기기 GPU 가 달라 기본값은 아직 실측 전입니다).
 # 기기가 여럿이면 ANDROID_SERIAL 로 고르십시오. 종료 코드: 0 모두 통과, 1 실패가 있음.
+# 실행 전체가 GPU 시험 잠금을 쥡니다(spec-04p G8f, build/tools/yr_gpulock, 없으면 빌드). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait·--no-lock 을 넘깁니다.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -51,6 +52,25 @@ if [[ ! -x "$CMP" ]]; then
     cmake --build "$tb" --config Release || exit 1
     CMP="$ROOT/build/tools/yr_imgcmp/bin/yr_imgcmp"
     [[ -f "$CMP.exe" ]] && CMP="$CMP.exe"
+fi
+
+# GPU 시험 상호 배제(spec-04p G8f): 기기 쪽 앱은 잠금을 모르므로 나머지를 yr_gpulock 으로 감쌉니다(데스크톱 시험 앱과 같은 잠금 yerm_gpu_test).
+# YR_GPUTEST_LOCK_ARGS 를 그대로 넘깁니다(--lock-timeout N 기본 600 · --no-wait · --no-lock).
+if [[ "${YR_GPULOCK_HELD:-}" != 1 ]]; then
+    LOCK="$ROOT/build/tools/yr_gpulock/bin/yr_gpulock"
+    [[ -f "$LOCK.exe" ]] && LOCK="$LOCK.exe"
+    if [[ ! -x "$LOCK" ]]; then
+        tb="$ROOT/build/tools/yr_gpulock"
+        if [[ ! -f "$tb/CMakeCache.txt" ]]; then
+            gen=(); command -v ninja >/dev/null 2>&1 && gen=(-G Ninja)
+            cmake -S "$ROOT/tools/yr_gpulock" -B "$tb" "${gen[@]}" || exit 1
+        fi
+        cmake --build "$tb" --config Release || exit 1
+        LOCK="$ROOT/build/tools/yr_gpulock/bin/yr_gpulock"
+        [[ -f "$LOCK.exe" ]] && LOCK="$LOCK.exe"
+    fi
+    # shellcheck disable=SC2086
+    exec "$LOCK" ${YR_GPUTEST_LOCK_ARGS:-} -- "$BASH" "${BASH_SOURCE[0]}" "$@"
 fi
 
 rm -rf "$OUT"

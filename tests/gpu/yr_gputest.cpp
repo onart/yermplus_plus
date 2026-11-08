@@ -1,5 +1,6 @@
 #include "yr_gputest.h"
 #include "yr_gputest_image.h"
+#include "yr_gputest_lock.h"
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_update.h"
@@ -55,6 +56,8 @@ namespace yr {
 
     namespace {
         int gExit = 1;
+        GpuTestLock gLock;        // windowOptions 가 잡고, 프로세스 끝(정적 소멸, Graphics::free 뒤)에 놓음
+        std::string gLockNote;    // 요약 줄에 붙임(lock_wait_ms=N · lock=off · lock=parent, 잠금 없는 플랫폼은 빔)
 
         /// 틀 본체. 렌더 트리거(PRIORITY_RENDER) 뒤에 돌며, 화면 노드 대신 자기 노드를 싱크로 당깁니다.
         class GpuTestRunner final : public Updatee {
@@ -134,10 +137,11 @@ namespace yr {
             void close() {
                 gExit = harnessFailed ? 1 : checkFailed ? 2 : 0;
                 const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(finishTime - startTime).count();
-                char summary[256] = {};
+                char summary[320] = {};
                 if(!args.list && args.error.empty()) {
-                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld",
-                        args.block.c_str(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms));
+                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld%s%s",
+                        args.block.c_str(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms),
+                        gLockNote.empty() ? "" : " ", gLockNote.c_str());
                     std::printf("%s\n", summary);
                 }
                 std::fflush(stdout);
@@ -377,6 +381,13 @@ namespace yr {
                 const std::string s = argv[i];
                 if(s == "--list") { a.list = true; }
                 else if(s == "--show") {}   // 창 옵션(windowOptions 가 창을 만들기 전에 봄)
+                else if(s == "--no-wait" || s == "--no-lock") {}   // 잠금 옵션(windowOptions 가 봄, android·웹은 무시)
+                else if(s == "--lock-timeout") {
+                    const char* v = need(i, "--lock-timeout");
+                    char* end = nullptr;
+                    const long n = v ? std::strtol(v, &end, 10) : 0;
+                    if(v && (end == v || *end || n < 0 || n > 86400)) { a.error = std::string("bad --lock-timeout ") + v; }
+                }
                 else if(s == "--env") {
                     // 블록이 읽는 환경 변수를 둡니다(android·웹은 환경 변수를 줄 길이 없음). 블록을 만들기 전입니다.
                     const char* v = need(i, "--env");
@@ -429,9 +440,50 @@ namespace yr {
     WindowCreationOptions GpuTest::windowOptions(int argc, char** argv) {
         WindowCreationOptions options{};
         options.hidden = true;
+        bool lockWait = true;
+        bool lockOff = false;
+        int lockTimeout = GpuTestLock::DEFAULT_TIMEOUT_SECONDS;
+        const char* badLockArg = nullptr;
         for(int i = 1; i < argc; ++i) {
             if(std::strcmp(argv[i], "--show") == 0) { options.hidden = false; }
+            else if(std::strcmp(argv[i], "--no-wait") == 0) { lockWait = false; }
+            else if(std::strcmp(argv[i], "--no-lock") == 0) { lockOff = true; }
+            else if(std::strcmp(argv[i], "--lock-timeout") == 0) {
+                char* end = nullptr;
+                const long v = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : -1;
+                if(i + 1 >= argc || end == argv[i + 1] || *end || v < 0 || v > 86400) { badLockArg = i + 1 < argc ? argv[i + 1] : "(none)"; }
+                else { lockTimeout = int(v); }
+                ++i;
+            }
         }
+        // GPU 시험 상호 배제(spec-04p G8f): 창·그래픽스를 만들기 전에 잡고 프로세스 끝(gLock 소멸)에 놓습니다.
+        // 못 잡으면 아무것도 만들기 전에 틀 실패(1)로 끝냅니다. android·웹은 잠금이 없습니다(호스트 스크립트가 yr_gpulock 으로 잡음).
+#if YR_GPUTEST_LOCK_SUPPORTED
+        if(badLockArg) {
+            std::printf("[gputest] FAIL bad --lock-timeout %s (0..86400 seconds) exit=1\n", badLockArg);
+            std::fflush(stdout);
+            std::exit(1);
+        }
+        const char* held = std::getenv(GpuTestLock::HELD_ENV);
+        if(lockOff) { gLockNote = "lock=off"; }
+        else if(held && std::strcmp(held, "1") == 0) { gLockNote = "lock=parent"; }
+        else {
+            const GpuTestLock::Result r = gLock.acquire(lockWait, lockTimeout, "gputest");
+            if(r != GpuTestLock::Result::ACQUIRED) {
+                std::printf("[gputest] FAIL lock: %s exit=1\n", gLock.reason().c_str());
+                std::fflush(stdout);
+                std::exit(1);
+            }
+            if(gLock.waitedMs() >= 100 || gLock.wasAbandoned()) {
+                std::printf("[gputest] lock acquired after %lld ms%s\n", static_cast<long long>(gLock.waitedMs()),
+                    gLock.wasAbandoned() ? " (previous holder ended without releasing)" : "");
+                std::fflush(stdout);
+            }
+            gLockNote = "lock_wait_ms=" + std::to_string(gLock.waitedMs());
+        }
+#else
+        (void)lockWait; (void)lockOff; (void)lockTimeout; (void)badLockArg;
+#endif
         return options;
     }
 

@@ -14,6 +14,12 @@
 //   --env 는 블록이 읽는 환경 변수를 블록을 만들기 전에 둡니다(android 인텐트·웹 쿼리로도 넘김, 값에 공백 없이).
 //   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
 //   창은 기본으로 숨깁니다(데스크톱, spec-04o G8e). --show 면 보입니다. 창은 GpuTest::windowOptions 가 argv 를 먼저 보고 정합니다.
+//   GPU 시험 상호 배제(spec-04p G8f, yr_gputest_lock.h): 데스크톱 시험 앱은 windowOptions 에서 창·그래픽스보다 먼저 잠금을 잡고 프로세스 끝에 놓습니다.
+//     다른 시험이 쥐고 있으면 "waiting" 을 한 번 출력하고 기다립니다. 요약 줄에 lock_wait_ms=N(또는 lock=off·lock=parent)을 붙입니다.
+//     [--lock-timeout <초>] 기다림 상한(기본 600, 0..86400). 넘으면 틀 실패(1).
+//     [--no-wait]           쥔 프로세스가 있으면 기다리지 않고 바로 틀 실패(1).
+//     [--no-lock]           잠금을 잡지 않음(혼자 돌 때).
+//     환경 YR_GPULOCK_HELD=1(yr_gpulock 이 자식에 둠)이면 잡지 않습니다. android·웹은 이 인자들을 받고 무시합니다.
 // 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).
 //
 // 플랫폼 배관(G8d):
@@ -66,6 +72,8 @@ namespace yr {
 
         /// 메인 창을 만들기 전에(yr_app.cpp) argv 에서 창 옵션만 봅니다. 기본은 숨김이고 --show 가 있으면 보입니다.
         /// 다른 인자는 보지 않고 잘못된 인자도 탓하지 않습니다(그것은 start 가 함). 웹·android 는 hidden 을 무시합니다.
+        /// 잠금 인자(--lock-timeout·--no-wait·--no-lock)도 여기서 보고 GPU 시험 잠금을 잡습니다(spec-04p). 못 잡거나 --lock-timeout 값이
+        /// 틀리면 이유를 출력하고 std::exit(1) 합니다(아직 아무것도 만들지 않았음).
         static WindowCreationOptions windowOptions(int argc, char** argv);
         /// 명령줄을 읽고 틀의 Updatee 를 올립니다. 인자가 틀렸거나 --list 여도 Updatee 를 올리고 첫 tick 에 창을 닫습니다.
         static void start(int argc, char** argv);

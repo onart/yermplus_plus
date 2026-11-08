@@ -10,6 +10,7 @@
 # YR_GPUTEST_ALLOW(허용 차를 넘어도 되는 픽셀 수). shadow 블록은 기본 색 2·픽셀 1(아래). 다른 곳의 실행 파일은 YR_GPUTEST_BIN(폴더)·YR_GPUTEST_BACKENDS("vulkan gl3")로.
 # 시험 창은 숨깁니다(spec-04o G8e). 보려면 YR_GPUTEST_SHOW=1(실행에 --show 를 붙임).
 # 종료 코드: 0 모두 통과, 1 실패가 있음.
+# 시험 앱마다 도는 동안 GPU 시험 잠금을 쥐고 다른 GPU 시험을 기다립니다(spec-04p G8f). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait·--no-lock 을 넘깁니다.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -64,7 +65,7 @@ for b in $BACKENDS; do
     [[ -f "$exe.exe" ]] && exe="$exe.exe"
     if [[ ! -f "$exe" ]]; then echo "[gputest] 빌드되지 않음: $exe"; fails=$((fails + 1)); continue; fi
     for r in run1 run2; do
-        "$exe" --block "$BLOCK" --size "$SIZE" --frames "$FRAMES" --out "$OUT/$r" "${SHOWARG[@]}" > "$OUT/$r/$b.log" 2>&1
+        "$exe" --block "$BLOCK" --size "$SIZE" --frames "$FRAMES" --out "$OUT/$r" "${SHOWARG[@]}" ${YR_GPUTEST_LOCK_ARGS:-} > "$OUT/$r/$b.log" 2>&1
         rc=$?
         grep -h "exit=" "$OUT/$r/$b.log" | sed "s/^/$r /"
         if [[ $rc -ne 0 ]]; then echo "[gputest] $b $r 종료 코드 $rc, $OUT/$r/$b.log"; fails=$((fails + 1)); fi

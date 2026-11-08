@@ -18,6 +18,9 @@ rem image matches it (same variables and defaults as gputest_web.bat, plus
 rem sprite TOL 1 - S23 rounds the blended/alpha-128 pixels one step apart from
 rem windows vulkan). Pick a device with ANDROID_SERIAL.
 rem Exit code: 0 all good, 1 something failed.
+rem The whole run holds the GPU test lock (spec-04p G8f) through
+rem build\tools\yr_gpulock (built when missing). Set YR_GPUTEST_LOCK_ARGS to
+rem pass --lock-timeout N (default 600), --no-wait or --no-lock to it.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
 
@@ -79,6 +82,29 @@ if not exist "%CMP%" (
         echo [gputest_android] could not build yr_imgcmp
         set "RC=1" & goto :finish
     )
+)
+
+rem GPU test mutual exclusion (spec-04p G8f): the app on the device does not
+rem lock, so the rest of this script runs under yr_gpulock, which holds the same
+rem lock as the desktop test apps (yerm_gpu_test). YR_GPUTEST_LOCK_ARGS is passed
+rem to it (--lock-timeout N, default 600 / --no-wait / --no-lock).
+if not "%YR_GPULOCK_HELD%"=="1" (
+    set "LOCK=%YR_ROOT%\build\tools\yr_gpulock\bin\yr_gpulock.exe"
+    if not exist "!LOCK!" (
+        if defined YR_VCVARS call "%YR_VCVARS%" >nul
+        set "TOOL_GEN="
+        where ninja >nul 2>&1
+        if not errorlevel 1 set "TOOL_GEN=-G Ninja"
+        if not exist "%YR_ROOT%\build\tools\yr_gpulock\CMakeCache.txt" cmake -S "%YR_ROOT%\tools\yr_gpulock" -B "%YR_ROOT%\build\tools\yr_gpulock" !TOOL_GEN!
+        cmake --build "%YR_ROOT%\build\tools\yr_gpulock" --config Release
+        if not exist "!LOCK!" (
+            echo [gputest_android] could not build yr_gpulock
+            set "RC=1" & goto :finish
+        )
+    )
+    "!LOCK!" %YR_GPUTEST_LOCK_ARGS% -- "%~f0" %*
+    set "RC=!errorlevel!"
+    goto :finish
 )
 
 if exist "%OUT%" rmdir /s /q "%OUT%"

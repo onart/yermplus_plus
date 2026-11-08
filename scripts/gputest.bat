@@ -20,6 +20,9 @@ rem           (398,126 at 640x360; also in the old window captures, not investig
 rem   glyph   TOL 8 - fwidth differs between vulkan/gl3 and d3d11/d3d12, which
 rem           moves SDF edge pixels by up to 8 (bitmap pixels are equal)
 rem Exit code: 0 all good, 1 something failed.
+rem Each test app holds the GPU test lock while it runs (spec-04p G8f) and
+rem waits for other GPU tests. Set YR_GPUTEST_LOCK_ARGS to pass
+rem --lock-timeout N (default 600), --no-wait or --no-lock to every app.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
 
@@ -91,7 +94,7 @@ for %%b in (vulkan d3d11 d3d12 gl3) do (
         set /a FAILS+=1
     ) else (
         for %%r in (run1 run2) do (
-            "!EXE!" --block %BLOCK% --size %SIZE% --frames %FRAMES% --out "%OUT%\%%r" %SHOWARG% > "%OUT%\%%r\%%b.log" 2>&1
+            "!EXE!" --block %BLOCK% --size %SIZE% --frames %FRAMES% --out "%OUT%\%%r" %SHOWARG% %YR_GPUTEST_LOCK_ARGS% > "%OUT%\%%r\%%b.log" 2>&1
             set "RUNRC=!errorlevel!"
             for /f "delims=" %%l in ('findstr /c:"exit=" "%OUT%\%%r\%%b.log"') do echo %%r %%l
             if not "!RUNRC!"=="0" (
