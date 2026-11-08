@@ -28,7 +28,7 @@ namespace yr {
     void Graphics::endUploadBatch() {}
 
     bool Graphics::supports(GfxFeature) { return false; }
-    bool Graphics::supportsFormat(TextureFormat, FormatUsage) { return false; }
+    bool Graphics::supportsFormat(TextureFormat, FormatUsage, uint32_t) { return false; }
 
     // 아래는 비어 있지 않은 핸들에서만 불리므로 닿지 않습니다.
     void Mesh::disposeValue() { YR_DEBUG_ALERT("unreachable"); }

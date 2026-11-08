@@ -182,7 +182,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         SOURCES pattern.vert pattern.frag subpass_full.vert subpass_hdr.frag subpass_tone.frag subpass_tone_tex.frag subpass_blit.frag
                 ktx2.vert ktx2_2d.frag ktx2_array.frag ktx2_cube.frag
                 viewray_raster.vert viewray_raster.frag viewray_sweep.frag proxybox_color.frag proxybox_sphere.frag
-                rq_object.vert rq_object.frag
+                rq_object.vert rq_object.frag msaa.vert msaa.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures

@@ -96,6 +96,13 @@ namespace yr {
         /// 타깃 크기. 화면 패스(PresentGraph::setPassOptions)에서는 무시하고 스왑체인 크기를 씁니다.
         uint32_t width = 0;
         uint32_t height = 0;
+        /// 표본 수(MSAA, spec-04q G9a) 1·2·4·8. 색·깊이 타깃 모두 이 수이고(섞인 수는 없음) targetLayout().samples 가 됩니다.
+        /// 1 밖이면 색 타깃마다 MSAA 본체와 단일 표본 결과가 짝이고, 패스 끝에 결과로 resolve(평균)합니다. store·sampledAfter·copySource·
+        /// colorTarget·복사는 모두 결과를 가리킵니다. 본체는 패스 안에서만 삽니다(Vulkan 지연 할당, GLES·WebGL 은 버림 표시).
+        /// MSAA 타깃은 LoadOp::LOAD 를 받지 않고, 깊이는 store DISCARD 이고 sampledAfter·copySource 가 없어야 합니다(UNSUPPORTED, MULTISAMPLE_TARGET).
+        /// 포맷마다 Graphics::supportsFormat(f, COLOR_TARGET·DEPTH_TARGET, sampleCount) 가 참이어야 합니다(UNSUPPORTED, MULTISAMPLE·FORMAT_MULTISAMPLE).
+        /// 그 밖의 값은 INVALID_ARGUMENT. 화면 패스(PresentGraph::setPassOptions)도 이 칸을 씁니다(스왑체인으로 resolve).
+        uint32_t sampleCount = 1;
 
         struct ColorTarget {
             /// NONE 이면 이 칸 없음. 앞에서부터 빈칸 없이 채웁니다. 화면 패스의 color[0] 은 스왑체인이라 포맷을 무시합니다.

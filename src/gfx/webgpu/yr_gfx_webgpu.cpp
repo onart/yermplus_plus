@@ -1289,9 +1289,16 @@ namespace yr {
     // 비압축 엔진 포맷은 모두 WebGPU 코어의 렌더 가능·샘플 가능 포맷입니다(사양 texture format capabilities). 다만 R32F 는 기능
     // float32-filterable 이 없으면 unfilterable-float 라 filtering 샘플러로 못 읽으므로 SAMPLED 가 거짓이고, 깊이는 비교 샘플러로만 읽습니다.
     // 압축 포맷은 기능이 있으면 샘플링만 됩니다.
-    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
+    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples) {
         if(!ctx || !ctx->device) return false;
         if(format == TextureFormat::NONE || toWGPUFormat(format) == WGPUTextureFormat_Undefined) return false;
+        // 표본 수: WebGPU 는 1·4 만(사양). 4 는 타깃 둘만이고, 사양의 포맷 능력 표에서 다중 표본·resolve 가 되는 것만입니다 —
+        // 엔진 색 포맷 중 R32_FLOAT 는 다중 표본이 안 되고(코어), 나머지 색·깊이 포맷은 됩니다.
+        if(samples != 1) {
+            if(samples != 4) return false;
+            if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
+            if(format == TextureFormat::R32_FLOAT) return false;
+        }
         switch(usage) {
             case FormatUsage::SAMPLED:
                 if(format == TextureFormat::BC4_UNORM || format == TextureFormat::BC7_UNORM || format == TextureFormat::BC7_SRGB) {
@@ -1491,7 +1498,12 @@ namespace yr {
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
-        if(tl.samples != 1) {
+        // 표본 수: 1·2·4·8 만 받고, WebGPU 는 1·4 만 됨(2·8 은 MULTISAMPLE). 사슬 서브패스는 1 만(G9c)
+        if(tl.samples != 1 && tl.samples != 2 && tl.samples != 4 && tl.samples != 8) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(tl.samples != 1 && (tl.samples != 4 || chain)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
             return {};
         }
@@ -1510,6 +1522,10 @@ namespace yr {
             }
             if(!supportsFormat(f, FormatUsage::COLOR_TARGET)) {   // 압축 포맷
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            if(!supportsFormat(f, FormatUsage::COLOR_TARGET, tl.samples)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
                 return {};
             }
             colorCount = i + 1;
@@ -1838,7 +1854,8 @@ namespace yr {
         pd.primitive.frontFace = o.frontFace == FrontFace::COUNTER_CLOCKWISE ? WGPUFrontFace_CCW : WGPUFrontFace_CW;
         pd.primitive.cullMode = CULL_MODES[static_cast<size_t>(o.cullMode)];
         pd.depthStencil = tl.depthStencil != TextureFormat::NONE ? &dss : nullptr;
-        pd.multisample.count = 1;
+        pd.multisample.count = tl.samples;
+        pd.multisample.alphaToCoverageEnabled = o.alphaToCoverage && tl.samples > 1;   // 표본 1 에서는 무시(spec-04q Q5)
         pd.fragment = (fsm || colorCount) ? &fs : nullptr;
 
         auto p = std::make_unique<PipelineObject>();
@@ -2313,6 +2330,11 @@ namespace yr {
             Texture depth;
             WGPUTextureView colorViews[TargetLayout::MAX_COLOR_TARGETS]{};
             WGPUTextureView depthView{};               // 첨부용(깊이·스텐실 전부)
+            /// 표본 수 > 1(spec-04q G9a, WebGPU 는 4): 색 타깃마다 MSAA 본체와 그 보기. 그리기는 본체에, colorViews 는 단일 표본 결과(화면 패스는
+            /// 표면 텍스처)라 색 첨부의 resolveTarget 이 됩니다(Vulkan resolve 첨부 자리). 본체는 늘 버리고(storeOp discard), 깊이는 MSAA 텍스처
+            /// 그대로(패스 안에서만)입니다.
+            WGPUTexture msaaColors[TargetLayout::MAX_COLOR_TARGETS]{};
+            WGPUTextureView msaaViews[TargetLayout::MAX_COLOR_TARGETS]{};
             bool borrowedColor = false;                // 화면 패스: colorViews[0] 은 빌린 것
             WGPUTexture screenTexture{};               // 화면 패스: record 동안 이번 프레임 표면 텍스처(저수준 접근이 읽음)
             /// 사슬 서브패스의 패스(사슬 절): 칸 = 첨부 번호이고 첨부 보기는 그 서브패스가 쓰는 것만 있음(빈칸 null — 빈 첨부).
@@ -2354,6 +2376,11 @@ namespace yr {
                     ca[i].loadOp = c.load == LoadOp::LOAD ? WGPULoadOp_Load : WGPULoadOp_Clear;
                     ca[i].storeOp = c.store == StoreOp::STORE ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
                     ca[i].clearValue = WGPUColor{ c.clear[0], c.clear[1], c.clear[2], c.clear[3] };
+                    if(msaaViews[i]) {   // MSAA: 본체에 그리고 STORE 면 결과로 resolve(평균), 본체는 버림
+                        ca[i].view = msaaViews[i];
+                        ca[i].resolveTarget = c.store == StoreOp::STORE ? colorViews[i] : nullptr;
+                        ca[i].storeOp = WGPUStoreOp_Discard;
+                    }
                 }
                 const RenderPassCreationOptions::DepthTarget& dt = options.depth;
                 WGPURenderPassDepthStencilAttachment da = WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
@@ -2394,6 +2421,10 @@ namespace yr {
                     else if(colorViews[i]) { wgpuTextureViewRelease(colorViews[i]); colorViews[i] = nullptr; }
                 }
                 if(depthView) { wgpuTextureViewRelease(depthView); depthView = nullptr; }
+                for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                    if(msaaViews[i]) { wgpuTextureViewRelease(msaaViews[i]); msaaViews[i] = nullptr; }
+                    if(msaaColors[i]) { wgpuTextureRelease(msaaColors[i]); msaaColors[i] = nullptr; }
+                }
             }
         };
     }
@@ -2448,6 +2479,32 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        // ---- 표본 수(spec-04q G9a): 1·2·4·8 을 받고 WebGPU 는 1·4 만. MSAA 타깃은 LOAD 없음, 깊이는 패스 안에서만 ----
+        const uint32_t samples = o.sampleCount;
+        if(samples != 1 && samples != 2 && samples != 4 && samples != 8) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(samples > 1) {
+            bool misuse = hasDepth && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
+            for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || o.color[i].load == LoadOp::LOAD;
+            if(misuse) {
+                LOGWITH("A multisampled render pass takes no LOAD, and its depth target must be DISCARD without sampledAfter/copySource");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                return {};
+            }
+            if(samples != 4) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
+                return {};
+            }
+            for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0); ++i) {
+                const bool isDepth = i == colorCount;
+                if(!supportsFormat(isDepth ? dt.format : o.color[i].format, isDepth ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+        }
 
         auto p = std::make_unique<RenderPassObject>();
         p->options = o;
@@ -2455,6 +2512,7 @@ namespace yr {
         p->layout.color[0] = TextureFormat::NONE;
         for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
         p->layout.depthStencil = dt.format;
+        p->layout.samples = samples;
 
         // ---- 타깃 이미지: 텍스처 객체로. 첨부용 보기는 패스가, sampledAfter 면 셰이더용 보기(깊이·스텐실이면 깊이만 — Vulkan 이
         //      깊이만의 보기를 따로 둔 것과 같은 자리)와 기본 샘플러는 텍스처 객체가 듭니다. copySource 는 COPY_SRC 용도(G5 의 읽기 때 씀) ----
@@ -2475,13 +2533,23 @@ namespace yr {
             td.size = WGPUExtent3D{ o.width, o.height, 1 };
             td.format = toWGPUFormat(format);
             td.mipLevelCount = 1;
-            td.sampleCount = 1;
+            td.sampleCount = isDepth ? samples : 1;
             t->texture = wgpuDeviceCreateTexture(ctx->device, &td);
             if(!t->texture) {   // 만든 것은 t·p 의 소멸자가 놓음
                 detail::setGfxResult(GfxResult::BACKEND_ERROR);
                 return {};
             }
             (isDepth ? p->depthView : p->colorViews[i]) = wgpuTextureCreateView(t->texture, nullptr);
+            if(!isDepth && samples > 1) {   // MSAA 본체: 첨부로만(패스 안에서만 삶)
+                td.usage = WGPUTextureUsage_RenderAttachment;
+                td.sampleCount = samples;
+                p->msaaColors[i] = wgpuDeviceCreateTexture(ctx->device, &td);
+                if(!p->msaaColors[i]) {
+                    detail::setGfxResult(GfxResult::BACKEND_ERROR);
+                    return {};
+                }
+                p->msaaViews[i] = wgpuTextureCreateView(p->msaaColors[i], nullptr);
+            }
             if(sampled) {
                 WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
                 vd.dimension = WGPUTextureViewDimension_2D;
@@ -3824,6 +3892,8 @@ namespace yr {
             RenderPass screen;
             uint32_t screenSerial = 0;
             uint32_t screenOptionsVersion = 0;
+            /// 구성의 표본 수를 표면 포맷·깊이 포맷이 못 함(spec-04q G9a): 표본 수를 내리지 않고, 지우기·표시만 하며 기록 콜백을 부르지 않음.
+            bool screenUnsupported = false;
 
             ~PresentData() {
                 if(!surface) return;
@@ -3969,10 +4039,50 @@ namespace yr {
                 YR_DEBUG_ALERT("invalid depth target for the screen pass; drawing without depth");
                 dt.format = TextureFormat::NONE;
             }
+            // 표본 수(spec-04q G9a): MSAA 색 본체 → 표면 텍스처로 resolveTarget. 잘못된 구성은 위와 같이 알리고 고쳐 그리고, 장치가 그 표본 수를
+            // 못 하면(WebGPU 는 4 만) 내리지 않고 지우기·표시만 합니다.
+            if(o.sampleCount != 1 && o.sampleCount != 2 && o.sampleCount != 4 && o.sampleCount != 8) {
+                YR_DEBUG_ALERT("invalid sample count for the screen pass; using 1", o.sampleCount);
+                o.sampleCount = 1;
+            }
+            if(o.sampleCount > 1 && o.color[0].load == LoadOp::LOAD) {
+                YR_DEBUG_ALERT("a multisampled screen pass takes no LOAD; using CLEAR");
+                o.color[0].load = LoadOp::CLEAR;
+            }
+            if(o.sampleCount > 1 && dt.format != TextureFormat::NONE
+                && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource)) {
+                YR_DEBUG_ALERT("the depth target of a multisampled screen pass must be DISCARD without LOAD/sampledAfter/copySource; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            sp->layout.samples = o.sampleCount;
+            p->screenUnsupported = o.sampleCount > 1 && (!Graphics::supportsFormat(o.color[0].format, FormatUsage::COLOR_TARGET, o.sampleCount)
+                || (dt.format != TextureFormat::NONE && !Graphics::supportsFormat(dt.format, FormatUsage::DEPTH_TARGET, o.sampleCount)));
+            if(p->screenUnsupported) {
+                LOGWITH("The device does not support", o.sampleCount, "samples for the screen pass; clearing and presenting without the recorder");
+                o.sampleCount = 1;
+            }
+            const uint32_t samples = o.sampleCount;
             sp->colorCount = 1;
             sp->borrowedColor = true;
             sp->layout.color[0] = o.color[0].format;
             sp->layout.depthStencil = dt.format;
+            if(samples > 1) {   // MSAA 색 본체(표면 크기·포맷, 첨부로만)
+                WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+                td.usage = WGPUTextureUsage_RenderAttachment;
+                td.dimension = WGPUTextureDimension_2D;
+                td.size = WGPUExtent3D{ p->width, p->height, 1 };
+                td.format = p->format;
+                td.mipLevelCount = 1;
+                td.sampleCount = samples;
+                sp->msaaColors[0] = wgpuDeviceCreateTexture(ctx->device, &td);
+                if(!sp->msaaColors[0]) {   // 다음 프레임에 다시 시도
+                    LOGWITH("Failed to create the multisampled color target of the screen pass");
+                    wgpuTextureRelease(st.texture);
+                    status = SurfaceStatus::LOST;
+                    return;
+                }
+                sp->msaaViews[0] = wgpuTextureCreateView(sp->msaaColors[0], nullptr);
+            }
 
             // 깊이 타깃 이미지: 텍스처 객체로(sampledAfter 면 깊이만의 셰이더용 보기 + 기본 샘플러), 크기는 표면과 같음
             if(dt.format != TextureFormat::NONE) {
@@ -3987,7 +4097,7 @@ namespace yr {
                 td.size = WGPUExtent3D{ p->width, p->height, 1 };
                 td.format = toWGPUFormat(dt.format);
                 td.mipLevelCount = 1;
-                td.sampleCount = 1;
+                td.sampleCount = samples;
                 t->texture = wgpuDeviceCreateTexture(ctx->device, &td);
                 if(t->texture) {
                     sp->depthView = wgpuTextureCreateView(t->texture, nullptr);
@@ -4023,7 +4133,7 @@ namespace yr {
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
         rp->open(cmd);
-        if(recorder) recorder->record(p->screen);
+        if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->close();
         WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(cmd, nullptr);
         ctx->submit(buffer);
@@ -4044,6 +4154,7 @@ namespace yr {
         t.color[0] = !p || !p->generation ? TextureFormat::NONE
             : p->format == WGPUTextureFormat_RGBA8Unorm ? TextureFormat::RGBA8_UNORM : TextureFormat::BGRA8_UNORM;
         t.depthStencil = passOptions->depth.format;
+        t.samples = passOptions->sampleCount;
         return t;
     }
 

@@ -109,7 +109,9 @@ namespace yr {
         /// 준고급 기능을 이 백엔드·장치에서 쓸 수 있는가. 디바이스가 없으면 false.
         static bool supports(GfxFeature feature);
         /// 포맷을 그 용도로 쓸 수 있는가. 디바이스가 없으면 false.
-        static bool supportsFormat(TextureFormat format, FormatUsage usage);
+        /// samples 는 표본 수 1·2·4·8 이고, 1 밖은 COLOR_TARGET·DEPTH_TARGET 에서만 참이 될 수 있습니다(다중 표본 텍스처를 샘플링·저장하는 길은 없음).
+        /// WebGPU 는 4 만, GLES 3.0·WebGL2 는 렌더버퍼 한도(GL_MAX_SAMPLES·포맷마다 GL_SAMPLES)까지입니다. 엔진은 표본 수를 내리지 않습니다.
+        static bool supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples = 1);
 
         // ---- 복사·읽기 (yr_gfx_resource.h 의 복사·읽기 절). tick 스레드 전용 ----------------------------
         /// 복사 받는 쪽을 원본에 맞춰 만듭니다. width·height 가 0 이면 원본 전체 크기입니다. 실패하면 빈 핸들(lastResult·lastReason).
@@ -267,6 +269,9 @@ namespace yr {
         /// color[1~3] 은 쓰지 않습니다(포맷을 주면 알림). 깊이 타깃은 스왑체인 크기로 노드가 만들고 다시 만듭니다.
         /// 다음 프레임부터 반영합니다(그때 디바이스 유휴를 기다림). 잘못되었거나 장치가 못 쓰는 깊이 타깃은 알리고 깊이 없이 그립니다.
         /// 기본: color[0] 지움(검정)·저장, 깊이 없음.
+        /// sampleCount(spec-04q G9a)가 1 밖이면 MSAA 색(·깊이)에 그리고 표시 전에 스왑체인(GLES·WebGL 은 기본 프레임버퍼로 blit)으로 resolve 합니다.
+        /// 그때 color[0] 의 LOAD 는 알리고 CLEAR 로, 깊이가 LOAD·STORE·sampledAfter·copySource 면 알리고 깊이 없이 그립니다. 장치가 그 표본 수를
+        /// 못 하면(supportsFormat 거짓) 표본 수를 내리지 않고 알린 뒤 지우기·표시만 하며 기록 콜백을 부르지 않습니다(targetLayout 은 구성의 수).
         void setPassOptions(const RenderPassCreationOptions& opts);
         /// 화면 패스에서 쓸 파이프라인의 타깃 배치(스왑체인 포맷 + 깊이). 스왑체인을 아직 만들지 못했으면 색 포맷이 NONE 입니다.
         /// 표면이 붙어야 정해지고(android 는 앱 시작 뒤), 표면·스왑체인을 다시 만들 때 바뀔 수 있습니다. 그래서 화면용 파이프라인은

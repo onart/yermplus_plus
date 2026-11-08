@@ -96,7 +96,8 @@ namespace yr {
         /// MISMATCH: 파이프라인의 TargetLayout 이 사슬 서브패스와 맞지 않음(모르는 사슬 배치, 번호가 사슬 밖, 색·깊이 포맷이 그 서브패스와
         /// 다름, 깊이를 읽기 전용으로 쓰는 서브패스에 깊이 쓰기). 사슬 없이 번호만 0 이 아니어도 이것입니다.
         SUBPASS,
-        /// UNSUPPORTED: 표본 수가 1 이 아님(MSAA 는 G5).
+        /// UNSUPPORTED: 장치(백엔드)가 그 표본 수를 어느 타깃 포맷으로도 못 함(WebGPU 의 2·8, 장치 한도 밖 등 — spec-04q G9a).
+        /// 포맷 하나만 안 되면 FORMAT_MULTISAMPLE 입니다.
         MULTISAMPLE,
         /// UNSUPPORTED: 정점 간격이나 속성 수가 장치 한도를 넘음.
         VERTEX_INPUT_LIMIT,
@@ -157,6 +158,11 @@ namespace yr {
         /// UNSUPPORTED: 판·확장은 있는데 기능 비트가 꺼져 있음(RAY_QUERY: Vulkan accelerationStructure·rayQuery·bufferDeviceAddress·컴퓨트 큐,
         /// D3D12 RaytracingTier 1.1 미만).
         DEVICE_FEATURE,
+        /// UNSUPPORTED: 장치가 이 포맷을 그 표본 수의 타깃으로 쓰지 못함(Graphics::supportsFormat(f, COLOR_TARGET·DEPTH_TARGET, samples)).
+        FORMAT_MULTISAMPLE,
+        /// UNSUPPORTED: 표본 수가 1 보다 큰 패스의 타깃에 받지 않는 것을 줌 — 색·깊이 LoadOp::LOAD(이전 표본이 남지 않음),
+        /// 깊이의 StoreOp::STORE·sampledAfter·copySource(MSAA 깊이는 그 패스 안에서만 씀).
+        MULTISAMPLE_TARGET,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -404,7 +410,9 @@ namespace yr {
         TextureFormat color[MAX_COLOR_TARGETS] = { TextureFormat::RGBA8_UNORM, TextureFormat::NONE, TextureFormat::NONE, TextureFormat::NONE };
         /// 깊이·스텐실 포맷. 없으면 NONE.
         TextureFormat depthStencil = TextureFormat::NONE;
-        /// 표본 수. MSAA 는 G5 라 지금은 1 만 받습니다.
+        /// 표본 수 1·2·4·8(패스의 RenderPassCreationOptions::sampleCount, 색·깊이 모두 같은 수). 파이프라인의 래스터 표본 수이기도 합니다.
+        /// 1 밖이면 색·깊이 포맷마다 Graphics::supportsFormat(f, 쓰임, samples) 가 참이어야 합니다(아니면 UNSUPPORTED, MULTISAMPLE·FORMAT_MULTISAMPLE).
+        /// 사슬 서브패스는 아직 1 만 됩니다(G9c).
         uint32_t samples = 1;
         /// 사슬 서브패스 번호. chain 이 0 이면 0 이어야 합니다(아니면 MISMATCH, SUBPASS).
         uint32_t subpass = 0;
@@ -856,6 +864,9 @@ namespace yr {
         Culling cullMode = Culling::BACK;
         FrontFace frontFace = FrontFace::CLOCKWISE;
         float blendConstant[4] = {};
+        /// 알파 투 커버리지: 조각 셰이더 색 출력 0 의 알파로 표본 커버리지 마스크를 정합니다(자르기 머티리얼의 가장자리를 MSAA 로 부드럽게).
+        /// targets.samples 가 1 이면 무시합니다.
+        bool alphaToCoverage = false;
         TargetLayout targets;
     };
 

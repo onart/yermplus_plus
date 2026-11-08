@@ -1181,11 +1181,21 @@ namespace yr {
         return true;
     }
 
-    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage) {
+    bool Graphics::supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples) {
         if(!ctx || !ctx->device) return false;
         DXGI_FORMAT f = toDxgiFormat(format);
         if(f == DXGI_FORMAT_UNKNOWN) return false;
-        UINT need = 0;
+        // 표본 수 1 밖은 타깃 둘만(다중 표본 텍스처를 샘플링·저장하는 길은 없음). 그 수의 품질 수준이 하나 이상이어야 하고(표준 패턴을 씀),
+        // 색은 MSAA 렌더 타깃·resolve 능력도 봅니다(깊이는 resolve 하지 않음 — G9a).
+        UINT msNeed = 0;
+        if(samples != 1) {
+            if(samples != 2 && samples != 4 && samples != 8) return false;
+            if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
+            UINT quality = 0;
+            if(FAILED(ctx->device->CheckMultisampleQualityLevels(f, samples, &quality)) || quality == 0) return false;
+            if(usage == FormatUsage::COLOR_TARGET) msNeed = D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET | D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE;
+        }
+        UINT need = msNeed;
         switch(usage) {
             case FormatUsage::SAMPLED:
                 need = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
@@ -1193,8 +1203,8 @@ namespace yr {
                 if(format == TextureFormat::D24_UNORM_S8_UINT) f = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
                 else if(format == TextureFormat::D32_FLOAT) f = DXGI_FORMAT_R32_FLOAT;
                 break;
-            case FormatUsage::COLOR_TARGET: need = D3D11_FORMAT_SUPPORT_RENDER_TARGET; break;
-            case FormatUsage::DEPTH_TARGET: need = D3D11_FORMAT_SUPPORT_DEPTH_STENCIL; break;
+            case FormatUsage::COLOR_TARGET: need |= D3D11_FORMAT_SUPPORT_RENDER_TARGET; break;
+            case FormatUsage::DEPTH_TARGET: need |= D3D11_FORMAT_SUPPORT_DEPTH_STENCIL; break;
             // 쓰기만은 형식 있는 UAV 저장, 읽고 쓰기는 형식 있는 UAV 읽기까지(R32 계열 밖은 기능 수준이 아니라 장치의 선택 능력
             // TypedUAVLoadAdditionalFormats 에 달림 — 장치가 답함. 11_0 강제 장치도 그 능력이 있으면 됨, 2026-10-28 실측).
             // 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
@@ -1418,7 +1428,13 @@ namespace yr {
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
-        if(tl.samples != 1) {
+        // 표본 수: 1·2·4·8 만, 사슬 서브패스는 1 만(G9c). 포맷마다의 지원은 아래 포맷 검사에서. 그 수를 RGBA8_UNORM·D32_FLOAT 로도 못 하면
+        // 장치가 그 수를 못 하는 것으로 봅니다(MULTISAMPLE)
+        if(tl.samples != 1 && tl.samples != 2 && tl.samples != 4 && tl.samples != 8) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(tl.samples != 1 && chain) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
             return {};
         }
@@ -1439,6 +1455,11 @@ namespace yr {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
+            if(!supportsFormat(f, FormatUsage::COLOR_TARGET, tl.samples)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, tl.samples)
+                    ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                return {};
+            }
             colorCount = i + 1;
             ++realColors;
         }
@@ -1449,6 +1470,11 @@ namespace yr {
             }
             if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+                return {};
+            }
+            if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET, tl.samples)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, tl.samples)
+                    ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
         }
@@ -1613,6 +1639,7 @@ namespace yr {
 
         // 블렌드: 덮어쓰기면 끔. 색 타깃마다 다르면 독립 블렌드(11.0 에 늘 있음), SRC1 인자(이중 소스)는 색 타깃 0 하나일 때만 됩니다.
         D3D11_BLEND_DESC bd{};
+        bd.AlphaToCoverageEnable = o.alphaToCoverage && tl.samples > 1 ? TRUE : FALSE;   // 표본 1 에서는 무시(spec-04q Q5)
         bool dualSource = false;
         uint32_t firstColor = UINT32_MAX;   // 사슬 서브패스의 빈칸(RTV 없음)은 블렌드 상태를 보지 않으므로 건너뜀
         for(uint32_t i = 0; i < colorCount; ++i) {
@@ -1705,6 +1732,7 @@ namespace yr {
         rd.FrontCounterClockwise = o.frontFace == FrontFace::COUNTER_CLOCKWISE ? TRUE : FALSE;
         rd.DepthClipEnable = TRUE;
         rd.ScissorEnable = TRUE;
+        rd.MultisampleEnable = tl.samples > 1 ? TRUE : FALSE;   // 10.1 이상에서 삼각형은 타깃 표본 수를 따르고, 이 칸은 선(사각형 선) 그리기에만 듦
         rd.DepthBias = static_cast<INT>(std::lround(ds.depthBiasConstant));
         rd.SlopeScaledDepthBias = ds.depthBiasSlope;
         rd.DepthBiasClamp = ds.depthBiasClamp;
@@ -2101,6 +2129,9 @@ namespace yr {
             uint32_t colorCount = 0;
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
+            /// 표본 수 > 1(spec-04q G9a): 색 타깃마다 MSAA 본체. rtvs 는 본체의 것이고 colors 는 단일 표본 결과(패스 끝 ResolveSubresource),
+            /// depth 는 MSAA 텍스처 그대로(패스 안에서만). 화면 패스는 본체 칸 0 만 있고 결과는 백버퍼입니다.
+            ID3D11Texture2D* msaaColors[TargetLayout::MAX_COLOR_TARGETS]{};
             ID3D11RenderTargetView* rtvs[TargetLayout::MAX_COLOR_TARGETS]{};
             ID3D11DepthStencilView* dsv{};
             bool borrowedColor = false;                // 화면 패스: rtvs[0] 은 빌린 것
@@ -2145,6 +2176,7 @@ namespace yr {
                 for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
                     if(i == 0 && borrowedColor) rtvs[0] = nullptr;
                     else release(rtvs[i]);
+                    release(msaaColors[i]);
                 }
                 release(dsv);
             }
@@ -2209,6 +2241,34 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        // ---- 표본 수(spec-04q G9a): 1·2·4·8. MSAA 타깃은 LOAD 없음, 깊이는 패스 안에서만. 포맷마다 그 표본 수의 타깃이 되는가 ----
+        const uint32_t samples = o.sampleCount;
+        if(samples != 1 && samples != 2 && samples != 4 && samples != 8) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(samples > 1) {
+            bool misuse = hasDepth && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
+            for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || o.color[i].load == LoadOp::LOAD;
+            if(misuse) {
+                LOGWITH("A multisampled render pass takes no LOAD, and its depth target must be DISCARD without sampledAfter/copySource");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                return {};
+            }
+            for(uint32_t i = 0; i < colorCount; ++i) {
+                if(!supportsFormat(o.color[i].format, FormatUsage::COLOR_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, samples)
+                        ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                    return {};
+                }
+            }
+            if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET, samples)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, samples)
+                    ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                return {};
+            }
+        }
+        const bool msaa = samples > 1;
 
         auto p = std::make_unique<RenderPassObject>();
         p->options = o;
@@ -2216,6 +2276,7 @@ namespace yr {
         p->layout.color[0] = TextureFormat::NONE;
         for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
         p->layout.depthStencil = dt.format;
+        p->layout.samples = samples;
 
         // ---- 타깃 이미지: 텍스처 객체로(sampledAfter 면 SRV 도). copySource 는 DEFAULT 사용이면 따로 할 일이 없습니다(G5 의 읽기 때 씀).
         //      깊이를 셰이더로 읽으면 TYPELESS 로 만들고 뷰를 나눕니다(Vulkan 이 깊이만의 뷰를 따로 둔 것과 같은 자리) ----
@@ -2238,18 +2299,27 @@ namespace yr {
             td.MipLevels = 1;
             td.ArraySize = 1;
             td.Format = texFormat;
-            td.SampleDesc.Count = 1;
+            // MSAA 깊이는 그 표본 수(표준 패턴 — Vulkan 의 표준 표본 위치와 같음). 색은 결과라 단일 표본이고 본체는 아래에서 따로
+            td.SampleDesc.Count = isDepth ? samples : 1;
+            td.SampleDesc.Quality = isDepth && msaa ? D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
             td.Usage = D3D11_USAGE_DEFAULT;
             td.BindFlags = (isDepth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) | (sampled ? D3D11_BIND_SHADER_RESOURCE : 0);
             hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
             if(SUCCEEDED(hr) && isDepth) {
                 D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
                 vd.Format = toDxgiFormat(format);
-                vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                vd.ViewDimension = msaa ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
                 hr = ctx->device->CreateDepthStencilView(t->texture, &vd, &p->dsv);
             }
-            else if(SUCCEEDED(hr)) {
+            else if(SUCCEEDED(hr) && !msaa) {
                 hr = ctx->device->CreateRenderTargetView(t->texture, nullptr, &p->rtvs[i]);
+            }
+            else if(SUCCEEDED(hr)) {   // MSAA 본체(그리는 곳)와 그 RTV. 결과(t)는 패스 끝 resolve 만 받음
+                td.SampleDesc.Count = samples;
+                td.SampleDesc.Quality = D3D11_STANDARD_MULTISAMPLE_PATTERN;
+                td.BindFlags = D3D11_BIND_RENDER_TARGET;
+                hr = ctx->device->CreateTexture2D(&td, nullptr, &p->msaaColors[i]);
+                if(SUCCEEDED(hr)) hr = ctx->device->CreateRenderTargetView(p->msaaColors[i], nullptr, &p->rtvs[i]);
             }
             if(SUCCEEDED(hr) && sampled) {
                 D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
@@ -3401,10 +3471,15 @@ namespace yr {
         if(recorder) recorder->record(pass);
         rp->endRecording();
 
-        // 4. StoreOp::DISCARD 는 11.1 이면 DiscardView. 타깃을 풂(다음 노드가 SRV 로 읽을 수 있게)
+        // 4. MSAA(표본 수 > 1)면 STORE 인 색 타깃을 본체 → 결과로 resolve(평균)하고 본체는 버림. StoreOp::DISCARD 는 11.1 이면 DiscardView.
+        //    타깃을 풂(다음 노드가 SRV 로 읽을 수 있게)
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            if(!rp->msaaColors[i] || o.color[i].store != StoreOp::STORE) continue;
+            c->ResolveSubresource(static_cast<TextureObject*>(rp->colors[i].get())->texture, 0, rp->msaaColors[i], 0, toDxgiFormat(o.color[i].format));
+        }
         if(ctx->context1) {
             for(uint32_t i = 0; i < rp->colorCount; ++i) {
-                if(rp->rtvs[i] && o.color[i].store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->rtvs[i]);
+                if(rp->rtvs[i] && (o.color[i].store == StoreOp::DISCARD || rp->msaaColors[i])) ctx->context1->DiscardView(rp->rtvs[i]);
             }
             if(rp->dsv && o.depth.store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->dsv);
         }
@@ -3806,6 +3881,8 @@ namespace yr {
             RenderPass screen;
             uint32_t screenSerial = 0;
             uint32_t screenOptionsVersion = 0;
+            /// 구성의 표본 수를 백버퍼 포맷·깊이 포맷이 못 함(spec-04q G9a): 표본 수를 내리지 않고, 지우기·표시만 하며 기록 콜백을 부르지 않음.
+            bool screenUnsupported = false;
 
             void reset() {
                 release(rtv);
@@ -3987,9 +4064,33 @@ namespace yr {
                 LOGWITH("The device does not support the depth target of the screen pass; drawing without depth");
                 dt.format = TextureFormat::NONE;
             }
+            // 표본 수(spec-04q G9a): MSAA 색 본체 → 백버퍼로 ResolveSubresource(flip 모델 스왑체인은 다중 표본이 될 수 없음).
+            // 잘못된 구성은 위와 같이 알리고 고쳐 그리고, 장치가 그 표본 수를 못 하면 내리지 않고 지우기·표시만 합니다.
+            if(o.sampleCount != 1 && o.sampleCount != 2 && o.sampleCount != 4 && o.sampleCount != 8) {
+                YR_DEBUG_ALERT("invalid sample count for the screen pass; using 1", o.sampleCount);
+                o.sampleCount = 1;
+            }
+            if(o.sampleCount > 1 && o.color[0].load == LoadOp::LOAD) {
+                YR_DEBUG_ALERT("a multisampled screen pass takes no LOAD; using CLEAR");
+                o.color[0].load = LoadOp::CLEAR;
+            }
+            if(o.sampleCount > 1 && dt.format != TextureFormat::NONE
+                && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource)) {
+                YR_DEBUG_ALERT("the depth target of a multisampled screen pass must be DISCARD without LOAD/sampledAfter/copySource; drawing without depth");
+                dt.format = TextureFormat::NONE;
+            }
+            sp->layout.samples = o.sampleCount;
+            p->screenUnsupported = o.sampleCount > 1 && (!Graphics::supportsFormat(TextureFormat::BGRA8_UNORM, FormatUsage::COLOR_TARGET, o.sampleCount)
+                || (dt.format != TextureFormat::NONE && !Graphics::supportsFormat(dt.format, FormatUsage::DEPTH_TARGET, o.sampleCount)));
+            if(p->screenUnsupported) {
+                LOGWITH("The device does not support", o.sampleCount, "samples for the screen pass; clearing and presenting without the recorder");
+                o.sampleCount = 1;
+            }
+            const uint32_t samples = o.sampleCount;
+            const bool msaa = samples > 1;
             const bool hasDepth = dt.format != TextureFormat::NONE;
             sp->colorCount = 1;
-            sp->borrowedColor = true;
+            sp->borrowedColor = !msaa;   // MSAA 면 rtvs[0] 은 자기 본체의 것
             sp->layout.color[0] = TextureFormat::BGRA8_UNORM;
             sp->layout.depthStencil = dt.format;
 
@@ -4010,14 +4111,15 @@ namespace yr {
                 td.MipLevels = 1;
                 td.ArraySize = 1;
                 td.Format = texFormat;
-                td.SampleDesc.Count = 1;
+                td.SampleDesc.Count = samples;
+                td.SampleDesc.Quality = msaa ? D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
                 td.Usage = D3D11_USAGE_DEFAULT;
                 td.BindFlags = D3D11_BIND_DEPTH_STENCIL | (dt.sampledAfter ? D3D11_BIND_SHADER_RESOURCE : 0);
                 hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
                 if(SUCCEEDED(hr)) {
                     D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
                     vd.Format = toDxgiFormat(dt.format);
-                    vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                    vd.ViewDimension = msaa ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
                     hr = ctx->device->CreateDepthStencilView(t->texture, &vd, &sp->dsv);
                 }
                 if(SUCCEEDED(hr) && dt.sampledAfter) {
@@ -4037,6 +4139,20 @@ namespace yr {
                     sp->depth = Texture(t.release());
                 }
             }
+            if(SUCCEEDED(hr) && msaa) {   // MSAA 색 본체(백버퍼 크기·포맷)와 그 RTV
+                D3D11_TEXTURE2D_DESC td{};
+                td.Width = p->width;
+                td.Height = p->height;
+                td.MipLevels = 1;
+                td.ArraySize = 1;
+                td.Format = FORMAT;
+                td.SampleDesc.Count = samples;
+                td.SampleDesc.Quality = D3D11_STANDARD_MULTISAMPLE_PATTERN;
+                td.Usage = D3D11_USAGE_DEFAULT;
+                td.BindFlags = D3D11_BIND_RENDER_TARGET;
+                hr = ctx->device->CreateTexture2D(&td, nullptr, &sp->msaaColors[0]);
+                if(SUCCEEDED(hr)) hr = ctx->device->CreateRenderTargetView(sp->msaaColors[0], nullptr, &sp->rtvs[0]);
+            }
             if(FAILED(hr)) {   // 다음 프레임에 다시 시도. 만든 것은 소멸자가 놓음
                 LOGWITH("Failed to create the screen pass:", static_cast<long>(hr));
                 status = isDeviceLost(hr) ? SurfaceStatus::DEVICE_LOST : SurfaceStatus::LOST;
@@ -4049,7 +4165,7 @@ namespace yr {
         }
 
         auto rp = static_cast<RenderPassObject*>(p->screen.get());
-        rp->rtvs[0] = p->rtv;   // 백버퍼의 RTV 를 빌려 넣음(크기를 바꾸면 다시 만들어짐)
+        if(!rp->msaaColors[0]) rp->rtvs[0] = p->rtv;   // 백버퍼의 RTV 를 빌려 넣음(크기를 바꾸면 다시 만들어짐). MSAA 면 본체의 것
         const RenderPassCreationOptions& o = rp->options;
 
         // 패스 열기: 앞서 SRV 로 묶인 것을 풀고, 타깃을 묶고 CLEAR 인 것을 지움, 뷰포트·가위는 타깃 전체
@@ -4076,13 +4192,20 @@ namespace yr {
 
         // 기록 콜백. 없으면 지우기만 하고 표시
         rp->beginRecording();
-        if(recorder) recorder->record(p->screen);
+        if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->endRecording();
 
-        // 패스 닫기: StoreOp::DISCARD 는 11.1 이면 DiscardView. 타깃을 풂(sampledAfter 깊이를 다음 노드가 읽을 수 있게.
-        // flip 모델은 Present 가 백버퍼도 풂)
+        // 패스 닫기: MSAA 면 본체 → 백버퍼 resolve 뒤 본체를 버림(STORE 일 때. DISCARD 면 백버퍼를 버림). StoreOp::DISCARD 는 11.1 이면 DiscardView.
+        // 타깃을 풂(sampledAfter 깊이를 다음 노드가 읽을 수 있게. flip 모델은 Present 가 백버퍼도 풂)
+        if(rp->msaaColors[0] && o.color[0].store == StoreOp::STORE) {
+            ID3D11Resource* back{};
+            p->rtv->GetResource(&back);
+            c->ResolveSubresource(back, 0, rp->msaaColors[0], 0, FORMAT);
+            release(back);
+        }
         if(ctx->context1) {
-            if(o.color[0].store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->rtvs[0]);
+            if(rp->msaaColors[0]) ctx->context1->DiscardView(rp->rtvs[0]);
+            if(o.color[0].store == StoreOp::DISCARD) ctx->context1->DiscardView(p->rtv);
             if(rp->dsv && o.depth.store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->dsv);
         }
         c->OMSetRenderTargets(0, nullptr, nullptr);
@@ -4110,6 +4233,7 @@ namespace yr {
         TargetLayout t;
         t.color[0] = p && p->swapchain ? TextureFormat::BGRA8_UNORM : TextureFormat::NONE;
         t.depthStencil = passOptions->depth.format;
+        t.samples = passOptions->sampleCount;
         return t;
     }
 
