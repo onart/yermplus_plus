@@ -1,4 +1,4 @@
-#include "yr_file.h"
+#include "yr_file_internal.h"
 #include "../core/yr_log.h"
 
 #include <filesystem>
@@ -55,8 +55,8 @@ namespace yr {
             return assetRoot() / std::filesystem::u8path(path);
         }
 
-        struct StdStream {
-            mutable std::ifstream file;   // tellg 가 const 가 아님
+        struct StdFile {
+            std::ifstream file;
             int64_t size = 0;
         };
     }
@@ -65,58 +65,60 @@ namespace yr {
         std::ifstream f(assetPath(path), std::ios::binary | std::ios::ate);
         if (!f) {
             LOGWITH("Failed to open asset:", path);
+            detail::setAssetReason(AssetReason::NOT_FOUND);
             return {};
         }
         const std::streamoff size = f.tellg();
+        if (static_cast<uint64_t>(size) > SIZE_MAX) {
+            LOGWITH("Asset too large:", path);
+            detail::setAssetReason(AssetReason::TOO_LARGE);
+            return {};
+        }
         std::vector<uint8_t> data(static_cast<size_t>(size));
         f.seekg(0);
         if (size > 0 && !f.read(reinterpret_cast<char*>(data.data()), size)) {
             LOGWITH("Failed to read asset:", path);
+            detail::setAssetReason(AssetReason::IO);
             return {};
         }
+        detail::setAssetReason(AssetReason::NONE);
         return data;
     }
 
-    AssetStream AssetStream::open(const char* path) {
-        auto s = std::make_unique<StdStream>();
-        s->file.open(assetPath(path), std::ios::binary | std::ios::ate);
-        if (!s->file) {
-            LOGWITH("Failed to open asset:", path);
-            return {};
+    namespace detail {
+        void* openAssetFile(const char* path) {
+            auto s = std::make_unique<StdFile>();
+            s->file.open(assetPath(path), std::ios::binary | std::ios::ate);
+            if (!s->file) {
+                LOGWITH("Failed to open asset:", path);
+                return nullptr;
+            }
+            s->size = static_cast<int64_t>(s->file.tellg());
+            s->file.seekg(0);
+            return s.release();
         }
-        s->size = static_cast<int64_t>(s->file.tellg());
-        s->file.seekg(0);
-        return AssetStream(s.release());
-    }
 
-    size_t AssetStream::read(void* dst, size_t n) {
-        if (!*this || n == 0) { return 0; }
-        auto s = static_cast<StdStream*>(get());
-        s->file.read(static_cast<char*>(dst), static_cast<std::streamsize>(n));
-        const size_t got = static_cast<size_t>(s->file.gcount());
-        if (s->file.eof()) { s->file.clear(); }   // 끝에 닿은 것은 오류가 아님. 이후 seek·tell 이 되도록
-        return got;
-    }
+        size_t readAssetFile(void* file, void* dst, size_t n) {
+            auto s = static_cast<StdFile*>(file);
+            s->file.read(static_cast<char*>(dst), static_cast<std::streamsize>(n));
+            const size_t got = static_cast<size_t>(s->file.gcount());
+            if (s->file.eof()) { s->file.clear(); }   // 끝에 닿은 것은 오류가 아님. 이후 seek 가 되도록
+            return got;
+        }
 
-    bool AssetStream::seek(int64_t offset) {
-        if (!*this) { return false; }
-        auto s = static_cast<StdStream*>(get());
-        if (offset < 0 || offset > s->size) { return false; }
-        s->file.clear();
-        s->file.seekg(static_cast<std::streamoff>(offset));
-        return static_cast<bool>(s->file);
-    }
+        bool seekAssetFile(void* file, int64_t offset) {
+            auto s = static_cast<StdFile*>(file);
+            s->file.clear();
+            s->file.seekg(static_cast<std::streamoff>(offset));
+            return static_cast<bool>(s->file);
+        }
 
-    int64_t AssetStream::tell() const {
-        if (!*this) { return 0; }
-        return static_cast<int64_t>(static_cast<StdStream*>(get())->file.tellg());
-    }
+        int64_t assetFileSize(void* file) {
+            return static_cast<StdFile*>(file)->size;
+        }
 
-    int64_t AssetStream::size() const {
-        return *this ? static_cast<StdStream*>(get())->size : 0;
-    }
-
-    void AssetStream::disposeValue() {
-        delete static_cast<StdStream*>(get());
+        void closeAssetFile(void* file) {
+            delete static_cast<StdFile*>(file);
+        }
     }
 }

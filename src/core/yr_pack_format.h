@@ -1,0 +1,105 @@
+#ifndef YR_PACK_FORMAT_H_
+#define YR_PACK_FORMAT_H_
+
+// 애셋 팩(.yrpack)의 형식 정의. 굽는 도구(tools/yr_pack)와 엔진(platform/yr_file.h 의 팩 읽기)이 함께 씁니다.
+// 의존이 없어야 하므로 <cstdint> 말고는 아무것도 끌어오지 않습니다.
+//
+// 팩 = 애셋 여럿을 묶은 파일 하나. 아말가메이티드(실행 파일에 넣은 C 배열)와 파일은 같은 바이트이고 읽는 코드도 하나입니다.
+// 리틀 엔디언 고정. 표는 아래 순서로 틈 없이 이어지고, 표의 자리는 머리의 개수로 셉니다(따로 적지 않음).
+// 영역 데이터는 표 뒤 아무 곳에나 둘 수 있고 자리는 PackRegion 이 적습니다(도구는 8 바이트 정렬로 늘어놓음).
+//
+//   [PackFileHeader] [PackBundle × bundleCount] [PackRegion × regionCount] [PackEntry × entryCount] [경로 글자 × pathBytes] [영역 데이터…]
+//
+// 묶음(PackBundle) = 함께 읽히는 단위. 영역의 열입니다(firstRegion 부터 regionCount 개, 영역은 묶음 순서로 이어짐).
+// 영역(PackRegion) = 코덱 하나로 통째로 압축한 바이트 덩어리. 안의 애셋 하나를 꺼내려면 영역을 통째로 풉니다.
+// 항목(PackEntry)  = 탐색 표. (타입, 가상 경로) → (영역, 푼 뒤의 오프셋, 크기). 타입 오름차순, 같은 타입 안에서는 경로 바이트의
+//                    사전순(짧은 쪽이 앞)으로 정렬되어 있고 (타입, 경로)는 겹치지 않습니다. 경로는 ASCII 소문자로 접은 것입니다.
+// 경로 글자는 항목마다 경로 바이트 뒤에 NUL 하나를 둡니다(pathLength 에는 들지 않음).
+
+#include <cstdint>
+
+namespace yr {
+
+    /// 'YRPK'(리틀 엔디언으로 읽은 값).
+    constexpr uint32_t PACK_FILE_MAGIC = 0x4B505259u;
+    /// 형식이 바뀌면 올립니다. 다르면 다시 굽습니다.
+    constexpr uint32_t PACK_FILE_VERSION = 1;
+
+    /// 식별자의 첫 층(빌트인 리소스 타입). 값이 팩에 그대로 들어가므로 새 타입은 맨 뒤에 붙입니다.
+    /// 도구의 목록 파일에서는 열거자 이름 그대로 씁니다(SHADER, FONT …).
+    enum class AssetType : uint32_t {
+        /// 구운 셰이더(.yrsh).
+        SHADER,
+        /// 구운 글꼴(.yrfont).
+        FONT,
+        /// 문자열 표.
+        STRING_TABLE,
+        /// 소리(ogg 등).
+        AUDIO,
+        /// 텍스처(KTX2).
+        TEXTURE,
+        /// 게임이 정의한 형식. 엔진은 바이트만 넘깁니다.
+        BLOB,
+    };
+    constexpr uint32_t ASSET_TYPE_COUNT = 6;
+
+    /// 영역의 코덱.
+    enum class PackCodec : uint32_t {
+        /// 압축 안 함. 이미 압축된 애셋(ogg·basis 등)과 조금씩 읽을 애셋(STREAM 소리)은 여기에 둡니다.
+        NONE,
+        /// LZ4 블록 형식(프레임 아님). 풀기가 빠릅니다.
+        LZ4,
+        /// zstd 프레임 하나. 기본입니다.
+        ZSTD,
+    };
+    constexpr uint32_t PACK_CODEC_COUNT = 3;
+
+    struct PackFileHeader {
+        uint32_t magic;
+        uint32_t version;
+        /// 파일 전체 바이트 수.
+        uint64_t fileSize;
+        uint32_t bundleCount;
+        uint32_t regionCount;
+        uint32_t entryCount;
+        /// 경로 글자 표의 바이트 수(NUL 포함).
+        uint32_t pathBytes;
+    };
+    static_assert(sizeof(PackFileHeader) == 32, "PackFileHeader");
+
+    struct PackBundle {
+        /// 묶음 이름의 자리(경로 글자 표 안, NUL 로 끝남). 이름은 도구의 목록 파일에 적은 것이고 런타임은 진단에만 씁니다.
+        uint32_t nameOffset;
+        uint32_t nameLength;
+        uint32_t firstRegion;
+        uint32_t regionCount;
+    };
+    static_assert(sizeof(PackBundle) == 16, "PackBundle");
+
+    struct PackRegion {
+        PackCodec codec;
+        /// 이 영역이 속한 묶음.
+        uint32_t bundle;
+        /// 파일 처음부터의 자리.
+        uint64_t offset;
+        /// 파일 안의 바이트 수(압축된 크기). NONE 이면 rawSize 와 같습니다.
+        uint64_t storedSize;
+        /// 푼 뒤의 바이트 수.
+        uint64_t rawSize;
+    };
+    static_assert(sizeof(PackRegion) == 32, "PackRegion");
+
+    struct PackEntry {
+        AssetType type;
+        /// 가상 경로의 자리(경로 글자 표 안).
+        uint32_t pathOffset;
+        uint32_t pathLength;
+        uint32_t region;
+        /// 영역을 푼 뒤의 자리.
+        uint64_t offset;
+        uint64_t size;
+    };
+    static_assert(sizeof(PackEntry) == 32, "PackEntry");
+}
+
+#endif // YR_PACK_FORMAT_H_

@@ -74,6 +74,48 @@ endif()
 set_target_properties(yr_basisu PROPERTIES FOLDER "externals")
 add_library(yr::basisu ALIAS yr_basisu)
 
+# ---------------------------------------------------------------- zstd 풀기 (전 플랫폼)
+# zstd v1.5.7(Meta, BSD, 릴리스 tar.gz 를 내려받아 lib/ 의 common·compress·decompress 와 머리 셋만 둠). 런타임은 풀기만 빌드하고
+# 압축(compress/)은 굽는 도구(tools/yr_pack) 몫입니다. 애셋 팩의 zstd 영역을 풀고, K5 에서 basisu 의 KTX2 zstd 풀기도 이것을 씁니다.
+#   ZSTD_DISABLE_ASM      huf_decompress_amd64.S 를 쓰지 않음(MSVC 는 원래 안 씀, 다른 컴파일러도 C 경로 하나로)
+#   ZSTD_LEGACY_SUPPORT=0 옛 형식(v0.x) 풀기 없음
+# 쓰는 곳은 <zstd/zstd.h> 로 넣습니다(externals/ 가 인클루드 루트). 원본은 고치지 않고 경고는 끕니다.
+set(_zstd ${YR_EXTERNALS_DIR}/zstd)
+add_library(yr_zstd STATIC
+    ${_zstd}/common/debug.c
+    ${_zstd}/common/entropy_common.c
+    ${_zstd}/common/error_private.c
+    ${_zstd}/common/fse_decompress.c
+    ${_zstd}/common/xxhash.c
+    ${_zstd}/common/zstd_common.c
+    ${_zstd}/decompress/huf_decompress.c
+    ${_zstd}/decompress/zstd_ddict.c
+    ${_zstd}/decompress/zstd_decompress.c
+    ${_zstd}/decompress/zstd_decompress_block.c
+)
+target_include_directories(yr_zstd PUBLIC ${YR_EXTERNALS_DIR})
+target_compile_definitions(yr_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0)
+if(MSVC)
+    target_compile_options(yr_zstd PRIVATE /W0)
+else()
+    target_compile_options(yr_zstd PRIVATE -w)
+endif()
+set_target_properties(yr_zstd PROPERTIES FOLDER "externals")
+add_library(yr::zstd ALIAS yr_zstd)
+
+# ---------------------------------------------------------------- LZ4 풀기 (전 플랫폼)
+# LZ4 v1.10.0(Yann Collet, BSD-2, 릴리스 tar.gz 의 lib/ 에서 lz4.c·lz4.h·lz4hc.c·lz4hc.h). 런타임은 lz4.c(블록 형식) 하나이고
+# 풀기만 부릅니다(압축 함수는 같은 파일에 있지만 링크에서 빠짐). lz4hc 는 굽는 도구 몫입니다. 쓰는 곳은 <lz4/lz4.h>.
+add_library(yr_lz4 STATIC ${YR_EXTERNALS_DIR}/lz4/lz4.c)
+target_include_directories(yr_lz4 PUBLIC ${YR_EXTERNALS_DIR})
+if(MSVC)
+    target_compile_options(yr_lz4 PRIVATE /W0)
+else()
+    target_compile_options(yr_lz4 PRIVATE -w)
+endif()
+set_target_properties(yr_lz4 PROPERTIES FOLDER "externals")
+add_library(yr::lz4 ALIAS yr_lz4)
+
 # ---------------------------------------------------------------- vulkan
 # 헤더는 항상 벤더링된 것을 씁니다(버전 고정). 로더는 플랫폼마다 다릅니다.
 if(YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "linux" OR YR_PLATFORM STREQUAL "android")

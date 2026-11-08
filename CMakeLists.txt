@@ -60,6 +60,7 @@ include(YrExternals)
 include(YrBackend)
 include(YrShaders)
 include(YrFonts)
+include(YrPacks)
 
 add_subdirectory(src)
 

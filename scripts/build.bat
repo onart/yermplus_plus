@@ -51,10 +51,13 @@ if errorlevel 1 (
 rem The shader tool (tools/yr_shaderc) is a host executable built apart from
 rem the engine. Every target bakes shaders with it, so build it first; it is
 rem quick when nothing changed. The font tool (tools/yr_fontbake) is the same
-rem kind of host tool (cmake/YrFonts.cmake looks for it).
+rem kind of host tool (cmake/YrFonts.cmake looks for it), and so is the asset
+rem pack tool (tools/yr_pack, cmake/YrPacks.cmake).
 call :build_tool yr_shaderc
 if errorlevel 1 (set "RC=1" & goto :finish)
 call :build_tool yr_fontbake
+if errorlevel 1 (set "RC=1" & goto :finish)
+call :build_tool yr_pack
 if errorlevel 1 (set "RC=1" & goto :finish)
 
 if /i "%TARGET:~0,4%"=="win-"     goto :build_win

@@ -216,6 +216,7 @@ src/platform/   진입점. desktop / web / android.
 src/shaders/    셰이더 원본(Vulkan GLSL), 공용 include, 구운 컨테이너 형식(yr_shader_format.h)과 읽기(yr_shader_blob).
 tools/yr_shaderc/  셰이더 굽는 호스트 도구. 엔진과 따로 구성합니다.
 tools/yr_imgcmp/   GPU 시험 이미지(.yrimg) 비교 호스트 도구.
+tools/yr_pack/     애셋 팩(.yrpack) 굽는 호스트 도구(cmake/YrPacks.cmake 의 yr_add_pack).
 tests/gpu/      GPU 시험 틀과 장면 블록(시험 앱 yerm_gputest_<백엔드>).
 externals/      벤더링된 의존성.
 android/        gradle 프로젝트.
@@ -289,6 +290,8 @@ scripts\gputest_android.bat shadow 640x360 6  # adb install → am start(--es yr
 | `spirv-tools`   | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(검증, Tint 의 SPIR-V 읽기). 테스트 제외. 빌드에 Python 3 필요 |
 | `spirv-cross`   | vulkan-sdk-1.4.363.0. 셰이더 도구 전용(반영, GLSL·HLSL 쓰기). MSL·C API·CLI·테스트 제외 |
 | `tint`          | Dawn chromium/8110(4a4e5d06e909)의 `src/tint`·`src/utils`·`include/tint`(+ `LICENSE`·`AUTHORS`). 셰이더 도구 전용(SPIR-V → WGSL). 테스트 제외. abseil 대신 `tools/yr_shaderc/shim` |
+| `zstd`          | v1.5.7 릴리스 tar.gz 의 `lib/common`·`compress`·`decompress` + 머리 셋, `LICENSE`. 런타임은 풀기만(애셋 팩 영역), 압축은 팩 도구 |
+| `lz4`           | v1.10.0 릴리스 tar.gz 의 `lz4.c`·`lz4.h`·`lz4hc.c`·`lz4hc.h`, `LICENSE`. 런타임은 `lz4.c`(풀기), `lz4hc` 는 팩 도구 |
 
 셰이더 도구 전용 다섯은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
 

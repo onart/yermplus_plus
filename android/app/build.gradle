@@ -74,6 +74,10 @@ android {
             assets.srcDirs += ['../../assets']
         }
     }
+    // 애셋 팩은 압축하지 않고 넣습니다(안이 이미 영역별로 압축되어 있고, 영역을 시크로 바로 읽으므로).
+    androidResources {
+        noCompress += ['yrpack']
+    }
 
     // 리포 루트의 CMakeLists.txt를 그대로 씁니다. 안드로이드용 빌드 규칙이 따로 존재하지 않습니다.
     externalNativeBuild {

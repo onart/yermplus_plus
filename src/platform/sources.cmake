@@ -44,5 +44,5 @@ foreach(f ${_plat_all})
     endif()
 endforeach()
 
-# 플랫폼 공통
-set(YR_SOURCES ${_plat_all} ${CMAKE_CURRENT_LIST_DIR}/yr_input.cpp)
+# 플랫폼 공통. yr_file.cpp 는 낱개 파일 위의 AssetStream·애셋 팩(zstd·LZ4 풀기)입니다.
+set(YR_SOURCES ${_plat_all} ${CMAKE_CURRENT_LIST_DIR}/yr_input.cpp ${CMAKE_CURRENT_LIST_DIR}/yr_file.cpp)

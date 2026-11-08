@@ -57,6 +57,8 @@ endif()
 list(APPEND YR_PLATFORM_LINK yr::miniaudio)
 # 글꼴 페이지 변환기(basisu)도 전 플랫폼 공통입니다.
 list(APPEND YR_PLATFORM_LINK yr::basisu)
+# 애셋 팩 영역 풀기(platform/yr_file.cpp)도 전 플랫폼 공통입니다.
+list(APPEND YR_PLATFORM_LINK yr::zstd yr::lz4)
 
 source_group(TREE ${CMAKE_CURRENT_LIST_DIR} FILES ${YR_CORE_SOURCES} ${YR_ENTRY_SOURCES})
 
