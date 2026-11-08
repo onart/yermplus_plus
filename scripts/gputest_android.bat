@@ -14,8 +14,9 @@ rem node, so losing the surface does not stop the loop (S23, spec-04o G8e).
 rem Output: build\gputest\<block>_<WxH>_android\run1, run2 and diff_*.png.
 rem Checks: every run exits 0, run2 equals run1 (exact), and when
 rem build\gputest\<block>_<WxH>\run1 holds a Windows vulkan result, each android
-rem image matches it (same variables and defaults as gputest_web.bat; not yet
-rem measured on a device). Pick a device with ANDROID_SERIAL.
+rem image matches it (same variables and defaults as gputest_web.bat, plus
+rem sprite TOL 1 - S23 rounds the blended/alpha-128 pixels one step apart from
+rem windows vulkan). Pick a device with ANDROID_SERIAL.
 rem Exit code: 0 all good, 1 something failed.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
@@ -47,6 +48,9 @@ if not defined CFG (
 if /i "%BLOCK%"=="shadow" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=2"
     if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
+)
+if /i "%BLOCK%"=="sprite" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
 )
 if /i "%BLOCK%"=="glyph" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
@@ -159,7 +163,8 @@ for /f "delims=" %%c in ('adb shell "cat %DEV%/gputest_exit.txt 2>/dev/null"') d
 if defined CODE goto :got_exit
 set /a T+=1
 if !T! geq %YR_GPUTEST_TIMEOUT% goto :got_exit
-timeout /t 1 /nobreak >nul
+rem timeout fails at once when stdin is not a console (the loop then spins); ping waits ~1s anywhere.
+ping -n 2 127.0.0.1 >nul
 goto :wait_exit
 :got_exit
 if not defined CODE (
