@@ -35,6 +35,19 @@
 //           로 줍니다(yr_scene.h 머리말 "그림자"). SOLID 머티리얼은 그 종류에 깊이만(조각 셰이더 없음, 마스크 0, GREATER·씀) + 깊이
 //           바이어스(setShadowBias, 기본 상수 -1·기울기 -1.5·clamp 0 — 역 Z 라 음수가 빛에서 멀어짐)로 그리고, BLENDED 는 그리지 않습니다.
 //           받는 쪽은 lit_main.glsl 이 빛마다 yrShadow(light_layout.glsl)를 곱합니다. CSM 행렬은 csmSplits·csmCascade 로 셉니다.
+//   G 버퍼  deferred(spec-06f) 용으로 LitPipeline 은 종류 둘을 더 등록합니다(passes() 밖): gbuffer()(앞→뒤)·forwardOnly()(앞→뒤).
+//           빌트인 조각 셰이더로 만든 SOLID 머티리얼은 gbuffer 에 G 버퍼 쓰기(lit_gbuffer.frag, 깊이 선행 없이 GREATER·씀)를 받고,
+//           조각 셰이더를 바꾼 SOLID(사용자 조명 모델)는 G 버퍼에 담을 수 없으므로 gbuffer 대신 forwardOnly 에 불투명 조리법(GREATER·씀,
+//           forward+ 변형·sRGB 판 같음)을 받습니다. BLENDED 는 둘 다 없습니다(반투명 종류 그대로). 조리법이 없는 머티리얼은 그 종류에
+//           그려지지 않으므로 G 버퍼 노드에는 gbuffer, 그 뒤 누적 타깃에 그리는 노드에는 forwardOnly·transparent 를 줍니다.
+//           첨부(번호 = 셰이더 출력 location, 담기·풀기는 src/shaders/scene/gbuffer.glsl):
+//             0  누적. HDR 판 RGBA16_FLOAT(G 버퍼 쓰기가 환경광 + 방출을 먼저 쓰고 조명 패스가 더함),
+//                TONEMAPPED 판 RGBA8 sRGB(G 버퍼 쓰기는 건드리지 않음 — 조명 패스가 환경광·방출까지 톤 매핑해 씀).
+//                forward 전용·반투명·톤 매핑이 location 0 에 쓰는 셰이더 그대로 이것에 그립니다.
+//             1  RGBA8_SRGB 기본색(선형으로 씀), A 가림(텍스처가 없어 1).
+//             2  RGBA8_UNORM 월드 법선 팔면체 12+12비트(RGB), A 거칠기.
+//             3  RGBA8_UNORM R 금속도 6비트 + 셰이딩 모델 2비트(지금 0), GBA 방출(TONEMAPPED 판, 상한 8 의 sqrt 인코딩 — HDR 판은 0).
+//             깊이는 노드의 것(역 Z). 셰이딩 모델은 자리만 있고 조명 패스는 0 만 압니다.
 //   수명    LitPipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고 풀리지
 //           않으므로(ScenePass), LitPipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
 //   스레드  전부 tick 스레드에서(ToneMapper::record 는 기록 콜백).
@@ -106,6 +119,10 @@ namespace yr {
         const ScenePass* passes() const noexcept { return kinds; }
         /// 그림자 종류(앞→뒤). passes() 에 들지 않고 아틀라스 노드에 따로 줍니다(머리말 "그림자").
         ScenePass shadow() const noexcept { return shadowKind; }
+        /// G 버퍼 쓰기 종류(앞→뒤, 머리말 "G 버퍼"). passes() 에 들지 않습니다.
+        ScenePass gbuffer() const noexcept { return gbufferKind; }
+        /// deferred 에서 G 버퍼에 담지 못하는 불투명(조각 셰이더를 바꾼 SOLID)을 누적 타깃에 그리는 종류(앞→뒤). passes() 에 들지 않습니다.
+        ScenePass forwardOnly() const noexcept { return forwardOnlyKind; }
 
         /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점"),
         /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면
@@ -122,8 +139,11 @@ namespace yr {
 
         ScenePass kinds[PASS_COUNT];
         ScenePass shadowKind;
+        ScenePass gbufferKind;
+        ScenePass forwardOnlyKind;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
+        ShaderModule gbufferFragmentShader;     // G 버퍼 쓰기(출력 꼴의 판)
         ShaderModule srgbFragmentShader;    // TONEMAPPED 의 sRGB 타깃용(HDR 이면 빔)
         ShaderModule clusterVertexShader;   // forward+ 판(머리말 "forward+", 저장 버퍼가 없으면 빔)
         ShaderModule clusterFragmentShader;
@@ -143,6 +163,7 @@ namespace yr {
 
         /// pipeline(만든 것이어야 함)으로 mode 의 조리법을 주고(다른 종류는 뺌) 값 UBO·세트 2 를 만듭니다. 다시 부르면 모드·셰이더를
         /// 바꾸고 값·텍스처는 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
+        /// SOLID 는 G 버퍼 종류(fragment 가 nullptr 일 때)나 forward 전용 종류(fragment 를 줄 때)도 받습니다(LitPipeline 머리말 "G 버퍼").
         /// fragment 는 빌트인 대신 쓸 조각 셰이더(머리말 "바꾸기", 세트 2 는 lit_material.glsl 꼴이어야 함)이고 nullptr 이면 빌트인입니다.
         /// srgbFragment 는 *_SRGB 타깃용(Material::setSrgbFragmentShader)이고 fragment 를 줄 때만 줍니다(TONEMAPPED 이면 줌, 없으면
         /// sRGB 타깃에도 fragment). clusterFragment·clusterSrgbFragment 는 그 forward+ 판(머리말 "forward+", YR_LIGHT_CLUSTERS 로 구운 짝,

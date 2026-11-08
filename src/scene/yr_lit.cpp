@@ -13,6 +13,8 @@
 #include "scene/lit_cluster_frag_yrsh.h"
 #include "scene/lit_cluster_tonemap_frag_yrsh.h"
 #include "scene/lit_cluster_tonemap_srgb_frag_yrsh.h"
+#include "scene/lit_gbuffer_frag_yrsh.h"
+#include "scene/lit_gbuffer_tonemap_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
 #include "scene/tonemap_frag_yrsh.h"
 #include "scene/tonemap_srgb_frag_yrsh.h"
@@ -36,16 +38,22 @@ namespace yr {
             return true;
         }
         if (!kinds[0].isValid()) {
-            const ScenePass k[PASS_COUNT + 1] = {
+            const ScenePass k[PASS_COUNT + 3] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::BACK_TO_FRONT),
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // 그림자
+                ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // G 버퍼
+                ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // forward 전용
             };
             // 상한을 넘으면 create 가 이미 알림. 일부만 등록된 것은 풀 수 없으니 버림
-            if (!k[0].isValid() || !k[1].isValid() || !k[2].isValid() || !k[3].isValid()) { return false; }
+            for (uint32_t i = 0; i < PASS_COUNT + 3; ++i) {
+                if (!k[i].isValid()) { return false; }
+            }
             for (uint32_t i = 0; i < PASS_COUNT; ++i) { kinds[i] = k[i]; }
             shadowKind = k[PASS_COUNT];
+            gbufferKind = k[PASS_COUNT + 1];
+            forwardOnlyKind = k[PASS_COUNT + 2];
         }
         ShaderModuleCreationOptions so;
         so.data = lit_vert_yrsh;
@@ -60,10 +68,16 @@ namespace yr {
             so.size = lit_tonemap_srgb_frag_yrsh_size;
             fsSrgb = Graphics::createShaderModule(so);
         }
+        ShaderModule gfs;
+        if (fs && (output_ == LitOutput::HDR || fsSrgb)) {
+            if (output_ == LitOutput::HDR) { so.data = lit_gbuffer_frag_yrsh; so.size = lit_gbuffer_frag_yrsh_size; }
+            else { so.data = lit_gbuffer_tonemap_frag_yrsh; so.size = lit_gbuffer_tonemap_frag_yrsh_size; }
+            gfs = Graphics::createShaderModule(so);
+        }
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다.
         ShaderModule cvs, cfs, cfsSrgb;
         const bool clusters = Graphics::supports(GfxFeature::STORAGE_BUFFER);
-        if (clusters && fs && (output_ == LitOutput::HDR || fsSrgb)) {
+        if (clusters && gfs) {
             so.data = lit_cluster_vert_yrsh;
             so.size = lit_cluster_vert_yrsh_size;
             cvs = Graphics::createShaderModule(so);
@@ -76,7 +90,7 @@ namespace yr {
                 cfsSrgb = Graphics::createShaderModule(so);
             }
         }
-        const bool shadersOk = fs && (output_ == LitOutput::HDR || fsSrgb) && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
+        const bool shadersOk = gfs && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
         static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
         static const uint8_t FLAT[4] = { 128, 128, 255, 255 };   // 접선 공간 (0, 0, 1)(glTF 관례, 8비트라 xy 는 0.004)
         TextureCreationOptions to;
@@ -99,6 +113,7 @@ namespace yr {
         vertexShader = vs;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
+        gbufferFragmentShader = gfs;
         clusterVertexShader = cvs;
         clusterFragmentShader = cfs;
         clusterSrgbFragmentShader = cfsSrgb;
@@ -198,6 +213,21 @@ namespace yr {
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
             clearPass(pipeline.transparent());
+            // deferred(머리말 "G 버퍼"): 깊이 선행 없이 GREATER·씀. 빌트인 조명이면 G 버퍼, 바꾼 조명이면 forward 전용(같은 조리법).
+            po.depthStencil.comparison = CompareOp::GREATER;
+            po.depthStencil.depthWrite = true;
+            if (fragment) {
+                clearPass(pipeline.gbuffer());
+                setPass(pipeline.forwardOnly(), po);
+                if (srgb) { setSrgbFragmentShader(pipeline.forwardOnly(), srgb); }
+                if (cfs) { setLightClusterShaders(pipeline.forwardOnly(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
+            }
+            else {
+                clearPass(pipeline.forwardOnly());
+                po.fragmentShader = &pipeline.gbufferFragmentShader;
+                if (pipeline.output == LitOutput::TONEMAPPED) { po.colorWriteMask[0] = 0; }   // 누적은 조명 패스가 씀
+                setPass(pipeline.gbuffer(), po);
+            }
             PipelineCreationOptions so;
             pipeline.shadowOptions(&so);
             if (customShadowBias) {
@@ -219,6 +249,8 @@ namespace yr {
             clearPass(pipeline.depthPrepass());
             clearPass(pipeline.opaque());
             clearPass(pipeline.shadow());   // 반투명은 그림자를 드리우지 않음
+            clearPass(pipeline.gbuffer());
+            clearPass(pipeline.forwardOnly());
             setPass(pipeline.transparent(), po);
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }

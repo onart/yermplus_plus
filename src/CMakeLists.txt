@@ -129,6 +129,7 @@ yr_add_shaders(yr_scene_shaders
     SOURCES scene/unlit.vert scene/unlit.frag
             scene/lit.vert scene/lit.frag scene/lit_tonemap.frag scene/lit_tonemap_srgb.frag
             scene/lit_cluster.vert scene/lit_cluster.frag scene/lit_cluster_tonemap.frag scene/lit_cluster_tonemap_srgb.frag
+            scene/lit_gbuffer.frag scene/lit_gbuffer_tonemap.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag
 )
 # 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼도 이것을 씀).

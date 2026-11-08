@@ -8,6 +8,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_pattern.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_fontperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_fontreal.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_gbuffer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_glyph.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_shadow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_sprite.cpp

@@ -9,6 +9,8 @@ namespace yr {
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
     GpuTestBlock* createSubpassBlock();
+    GpuTestBlock* createGBufferBlock();
+    GpuTestBlock* createGBufferTonemappedBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -18,6 +20,8 @@ namespace yr {
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },
         { "fontperf", "H6 10k glyphs: layout, GlyphRun update and draw timings (YR_GPUTEST_FONT or a built-in font)", createFontPerfBlock },
         { "subpass", "S7a render pass chain (HDR -> tone map via input attachment) vs the same work as two plain passes, self-checks both halves equal", createSubpassBlock },
+        { "gbuffer", "S7b lit G-buffer kind (HDR) into 4 attachments + depth, checks every attachment against the CPU reference", createGBufferBlock },
+        { "gbuffer_tm", "S7b lit G-buffer kind (TONEMAPPED: emissive in attachment 3, accumulation untouched), same checks", createGBufferTonemappedBlock },
         { nullptr, nullptr, nullptr },
     };
 }
