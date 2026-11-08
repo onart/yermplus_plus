@@ -5,7 +5,7 @@
 #   ./gputest_android.sh <block> [WxH] [frames] [Debug|Release]
 #
 # 실행마다: 이전 결과를 지우고 → am start -S(인텐트 extra yr_args) → 앱이 gputest_exit.txt 를 남길 때까지 기다림(YR_GPUTEST_TIMEOUT 초,
-# 기본 120) → 앱 외부 파일 폴더의 gputest/ 를 adb pull → am force-stop. 화면이 잠겨 있으면 루프가 서서 시간을 넘길 수 있습니다.
+# 기본 120) → 앱 외부 파일 폴더의 gputest/ 를 adb pull → am force-stop. 화면이 꺼지고 잠겨 있어도 됩니다(틀은 화면 노드가 없어 표면을 잃어도 루프가 돎, S23, spec-04o G8e).
 # 출력: build/gputest/<block>_<WxH>_android/run1·run2 와 diff_*.png.
 # 확인: 실행마다 종료 코드 0, run2 = run1(정확히), build/gputest/<block>_<WxH>/run1 에 PC vulkan 결과가 있으면 그것과 비교
 # (허용 차는 gputest_web 과 같은 변수·기본값. 기기 GPU 가 달라 기본값은 아직 실측 전입니다).
@@ -71,7 +71,7 @@ for b in vulkan gles3; do
             sleep 1
         done
         if [[ -z "$code" ]]; then
-            echo "$b $r: 시간 넘김(${TIMEOUT}초) - 화면이 잠겼거나 앱이 죽었는지 adb logcat -s yerm 으로 보십시오"
+            echo "$b $r: 시간 넘김(${TIMEOUT}초) - 앱이 죽었는지 adb logcat -s yerm 으로 보십시오"
             fails=$((fails + 1))
         else
             adb shell "sed -n 2p $DEV/gputest_exit.txt" | tr -d '\r' | sed "s/^/$r /"

@@ -9,7 +9,8 @@ rem
 rem Each run: clear the old results, am start -S with the intent extra yr_args,
 rem wait until the app leaves gputest_exit.txt (YR_GPUTEST_TIMEOUT seconds,
 rem default 120), adb pull the app's external files gputest\ folder, then
-rem am force-stop. A locked screen stops the loop and the run times out.
+rem am force-stop. The screen may be off and locked: the test makes no present
+rem node, so losing the surface does not stop the loop (S23, spec-04o G8e).
 rem Output: build\gputest\<block>_<WxH>_android\run1, run2 and diff_*.png.
 rem Checks: every run exits 0, run2 equals run1 (exact), and when
 rem build\gputest\<block>_<WxH>\run1 holds a Windows vulkan result, each android
@@ -162,7 +163,7 @@ timeout /t 1 /nobreak >nul
 goto :wait_exit
 :got_exit
 if not defined CODE (
-    echo %1 %2: timed out after %YR_GPUTEST_TIMEOUT%s - screen locked or app died? see adb logcat -s yerm
+    echo %1 %2: timed out after %YR_GPUTEST_TIMEOUT%s - app died? see adb logcat -s yerm
     set /a FAILS+=1
 ) else (
     for /f "skip=1 delims=" %%l in ('adb shell "cat %DEV%/gputest_exit.txt"') do echo %2 %%l
