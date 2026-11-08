@@ -742,7 +742,33 @@ namespace yrsc {
                 std::fprintf(stderr, "%s: fetch 판 ESSL 의 첫 줄이 #version 300 es 가 아닙니다(도구 버그).\n", path.c_str());
                 fetchOk = false;
             }
+            // 깊이 입력: 자리표시 출력(yr_input_depth_fetch, location 7)의 선언 줄을 지우고 쓰임을 gl_LastFragDepthARM 으로 바꿉니다.
+            const bool depthInput = (src.inputAttachmentMask & yr::SHADER_INPUT_DEPTH_BIT) != 0;
+            if(fetchOk && depthInput) {
+                const std::string name = "yr_input_depth_fetch";
+                const size_t named = text.find(" " + name + ";");
+                const size_t begin = named == std::string::npos ? std::string::npos : text.rfind('\n', named);
+                const size_t end = named == std::string::npos ? std::string::npos : text.find('\n', named);
+                if(begin == std::string::npos || end == std::string::npos || text.compare(begin + 1, 7, "layout(") != 0) {
+                    std::fprintf(stderr, "%s: fetch 판 ESSL 에서 깊이 입력 자리표시의 선언을 찾지 못했습니다(도구 버그).\n--- ESSL ---\n%s\n", path.c_str(),
+                                 text.c_str());
+                    fetchOk = false;
+                }
+                else {
+                    text.erase(begin + 1, end - begin);
+                    const std::string with = "vec4(gl_LastFragDepthARM)";
+                    const auto ident = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+                    size_t at = text.find(name);
+                    while(at != std::string::npos) {
+                        const bool whole = (at == 0 || !ident(text[at - 1])) && (at + name.size() >= text.size() || !ident(text[at + name.size()]));
+                        if(whole) { text.replace(at, name.size(), with); at += with.size(); }
+                        else { at += name.size(); }
+                        at = text.find(name, at);
+                    }
+                }
+            }
             if(fetchOk) {
+                if(depthInput) { text.insert(version + 1, "#extension GL_ARM_shader_framebuffer_fetch_depth_stencil : require\n"); }
                 text.insert(version + 1, "#extension GL_EXT_shader_framebuffer_fetch : require\n");
                 appendText(text, &out->blob[static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH)]);
                 out->mask |= bit(yr::ShaderTarget::ESSL_FETCH);

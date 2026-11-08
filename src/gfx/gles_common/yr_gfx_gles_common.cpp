@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <memory>
@@ -160,6 +161,10 @@ namespace yr {
             bool compressionBptc = false;        // BC7(EXT_texture_compression_bptc)
             bool compressionEtc2 = false;        // ETC2·EAC(GLES 3.0 코어, WebGL 2 는 WEBGL_compressed_texture_etc)
             bool compressionAstc = false;        // ASTC 4×4(KHR_texture_compression_astc_ldr, WebGL 은 WEBGL_compressed_texture_astc)
+            bool fetchColor = false;             // EXT_shader_framebuffer_fetch(사슬 엮기 — 사슬 절)
+            bool fetchDepth = false;             // ARM_shader_framebuffer_fetch_depth_stencil(깊이 입력 사슬 엮기)
+            bool chainFetch = false;             // 시험용 YR_CHAIN_FETCH=1 일 때만 엮음(기본 끔 — S23 Adreno 740 에서 엮은 판이 14~16% 느림, spec-06f)
+            bool chainUnmerged = false;          // 시험용 YR_CHAIN_UNMERGED=1: YR_CHAIN_FETCH 가 있어도 엮지 않음
             PlatformCaps caps;
             uint32_t errors = 0;   // 패스 끝에서 본 glGetError 수(디버그 빌드, 실측용)
             // ---- 리소스 ----
@@ -260,6 +265,18 @@ namespace yr {
             if(isCurrent()) ctx->live.unlink(this);   // 아니면 디바이스와 함께 이미 빠지고 GPU 쪽도 놓임
             delete this;
         }
+
+        /// 사슬을 framebuffer fetch 로 엮는가(사슬 절): YR_CHAIN_FETCH=1(기본 끔)이고 EXT fetch·타깃별 블렌드·마스크가 있고, 깊이 입력 서브패스가
+        /// 있으면 ARM 깊이 fetch 도.
+        /// 사슬 배치와 장치로만 정해지므로 사슬 생성·파이프라인 생성·셰이더 모듈이 같은 답을 봅니다.
+        bool chainFetchCapable() { return ctx && ctx->chainFetch && ctx->fetchColor && !ctx->chainUnmerged && ctx->caps.colorMaski; }
+        bool chainMerges(const detail::ChainLayout& l) {
+            if(!chainFetchCapable()) return false;
+            for(uint32_t k = 0; k < l.subpassCount; ++k) {
+                if(l.subpasses[k].depth == SubpassDepth::INPUT && !ctx->fetchDepth) return false;
+            }
+            return true;
+        }
     }
 
     bool Graphics::init(const GraphicsConfig&) {
@@ -295,9 +312,19 @@ namespace yr {
             else if(std::strcmp(e, "EXT_texture_compression_rgtc") == 0) ctx->compressionRgtc = true;
             else if(std::strcmp(e, "EXT_texture_compression_bptc") == 0) ctx->compressionBptc = true;
             else if(std::strcmp(e, "WEBGL_compressed_texture_etc") == 0) etcExt = true;
+            else if(std::strcmp(e, "EXT_shader_framebuffer_fetch") == 0) ctx->fetchColor = true;
+            else if(std::strcmp(e, "ARM_shader_framebuffer_fetch_depth_stencil") == 0) ctx->fetchDepth = true;
             else if(std::strcmp(e, "KHR_texture_compression_astc_ldr") == 0 || std::strcmp(e, "WEBGL_compressed_texture_astc") == 0) {
                 ctx->compressionAstc = true;
             }
+        }
+        {
+            const char* fetch = std::getenv("YR_CHAIN_FETCH");
+            ctx->chainFetch = fetch && fetch[0] == '1';
+            const char* unmerged = std::getenv("YR_CHAIN_UNMERGED");
+            ctx->chainUnmerged = unmerged && unmerged[0] == '1';
+            if(ctx->chainUnmerged) LOGWITH("YR_CHAIN_UNMERGED: render pass chains run unmerged (no framebuffer fetch)");
+            else if(ctx->chainFetch) LOGWITH("YR_CHAIN_FETCH: render pass chains merge with framebuffer fetch where the device allows");
         }
         ctx->colorBufferFloat = es32 || floatExt;
         ctx->colorBufferHalfFloat = es32 || floatExt || halfFloatExt;
@@ -971,11 +998,13 @@ namespace yr {
             std::vector<ShaderVertexInput> vertexInputs;
             std::vector<ShaderCombinedPair> pairs;   // 결합 쌍 표(파이프라인이 유닛마다 텍스처·샘플러를 정할 때 씀)
             uint32_t inputAttachmentMask = 0;        // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
+            GLuint fetchShader = 0;                  // ESSL_FETCH 판(입력 첨부가 있고 장치가 엮을 수 있을 때 — 엮인 사슬 서브패스의 파이프라인이 씀)
 
             ~ShaderModuleObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(shader) glDeleteShader(shader);
-                shader = 0;
+                if(fetchShader) glDeleteShader(fetchShader);
+                shader = fetchShader = 0;
             }
         };
     }
@@ -1040,6 +1069,28 @@ namespace yr {
         }
         m->stage = stage;
         m->inputAttachmentMask = blob.inputAttachmentMask();
+        // 입력 첨부의 fetch 판: 엮을 수 있는 장치에서만 컴파일(깊이 입력이면 ARM 깊이 fetch 도). 없거나 실패하면 엮인 사슬의 파이프라인이 거절
+        if(m->inputAttachmentMask && chainFetchCapable() && (!(m->inputAttachmentMask & SHADER_INPUT_DEPTH_BIT) || ctx->fetchDepth)) {
+            size_t fetchSize = 0;
+            const char* fetchCode = static_cast<const char*>(blob.code(ShaderTarget::ESSL_FETCH, &fetchSize));
+            if(fetchCode) {
+                m->fetchShader = glCreateShader(GL_FRAGMENT_SHADER);
+                const GLint fetchLength = GLint(fetchSize);
+                glShaderSource(m->fetchShader, 1, &fetchCode, &fetchLength);
+                glCompileShader(m->fetchShader);
+                GLint fetchOk = GL_FALSE;
+                glGetShaderiv(m->fetchShader, GL_COMPILE_STATUS, &fetchOk);
+                if(fetchOk != GL_TRUE) {
+                    GLint logLength = 0;
+                    glGetShaderiv(m->fetchShader, GL_INFO_LOG_LENGTH, &logLength);
+                    std::string log(size_t(std::max(logLength, 1)), '\0');
+                    glGetShaderInfoLog(m->fetchShader, GLsizei(log.size()), nullptr, &log[0]);
+                    LOGWITH("GLES framebuffer fetch shader compile failed (merged chain pipelines will refuse it):", log.c_str());
+                    glDeleteShader(m->fetchShader);
+                    m->fetchShader = 0;
+                }
+            }
+        }
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputs + inputCount);
@@ -1408,9 +1459,34 @@ namespace yr {
             return {};
         }
 
+        // ---- 엮인 사슬 서브패스(사슬 절): FBO 하나에 사슬 첨부가 다 붙어 있으므로, 입력만 하는 칸은 블렌드·쓰기를 끄고(타깃별 상태 —
+        // 셰이더의 inout 이 읽은 값을 다시 내보내므로), 깊이를 붙이지 않는 서브패스(입력·없음)는 깊이·스텐실 시험을 끕니다. 조각 셰이더는 fetch 판 ----
+        const bool fetchChain = chain && chainMerges(*chain);
+        if(fetchChain) {
+            const detail::ChainLayout::Subpass& sp = chain->subpasses[tl.subpass];
+            const uint32_t inputOnly = sp.inputMask & ~sp.colorMask & ((1u << TargetLayout::MAX_COLOR_TARGETS) - 1u);
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                if(!((inputOnly >> a) & 1u)) continue;
+                fs.blend[a].enable = false;
+                fs.blend[a].writeMask = 0;
+                p->independentBlend = true;
+            }
+            if(sp.depth != SubpassDepth::READ_WRITE && sp.depth != SubpassDepth::READ_ONLY) {
+                fs.depthTest = false;
+                fs.depthWrite = false;
+                fs.stencilTest = false;
+            }
+            if(fsm && fsm->inputAttachmentMask && !fsm->fetchShader) {
+                LOGWITH("Pipeline for a merged render pass chain subpass needs the framebuffer fetch variant of its fragment shader (ESSL_FETCH), "
+                        "which the blob does not have or the driver did not compile");
+                detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+                return {};
+            }
+        }
+
         // ---- 생성: 프로그램 링크(셰이더 객체는 링크 뒤 뗌) ----
         while(glGetError() != GL_NO_ERROR) {}
-        const GLuint fragment = fsm ? fsm->shader : ctx->emptyFragment;
+        const GLuint fragment = fsm ? (fetchChain && fsm->inputAttachmentMask ? fsm->fetchShader : fsm->shader) : ctx->emptyFragment;
         p->program = glCreateProgram();
         glAttachShader(p->program, vsm->shader);
         glAttachShader(p->program, fragment);
@@ -1550,12 +1626,21 @@ namespace yr {
             RenderPass passes[MAX_SUB];
             std::unique_ptr<ChainPassGraph> nodes[MAX_SUB];
             uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
+            bool merged = false; // framebuffer fetch 로 엮음(chainMerges): 첨부 전부를 붙인 FBO 하나(fbo)를 서브패스 패스들이 같이 씀
+            GLuint fbo = 0;
 
             /// 서브패스 k 를 기록 콜백 r 로 돕니다(r 이 nullptr 이면 지우기·저장만).
             void runSubpass(uint32_t k, PassRecorder* r);
             /// 남은 서브패스를 빈 채로 돌려 닫습니다. 열려 있지 않으면 아무것도 안 함.
             void close();
-            void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
+            ~ChainObject() override { releaseGpu(); }
+            void releaseGpu() override {   // 그 밖에 쥔 것은 각 리소스의 핸들(각자 놓임)
+                if(fbo) {
+                    if(ctx && ctx->drawFbo == fbo) ctx->drawFbo = 0;
+                    glDeleteFramebuffers(1, &fbo);
+                }
+                fbo = 0;
+            }
         };
 
         /// 불변 세트. 묶은 리소스의 참조를 쥡니다.
@@ -1686,7 +1771,10 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
-    bool Graphics::supports(GfxFeature) { return false; }
+    bool Graphics::supports(GfxFeature feature) {
+        // SUBPASS: 사슬을 framebuffer fetch 로 엮을 수 있음(깊이 입력 사슬은 ARM 깊이 fetch 도 있어야 엮임 — RenderPassChain::merged 가 사슬마다)
+        return feature == GfxFeature::SUBPASS && chainFetchCapable();
+    }
 
     // =====================================================================
     // 패스·패스 노드 (spec-04f G4c-2, G3 를 따라감)
@@ -1716,6 +1804,10 @@ namespace yr {
             uint32_t chainWrites = 0;
             bool chainDepth = false;
             bool chainRun = false;
+            /// 엮인 사슬(사슬 절): FBO 는 사슬 것(지우지 않음)이고, 열 때 이 서브패스의 그리기 버퍼(쓰기·입력 칸)를 넣습니다.
+            bool chainSharedFbo = false;
+            GLenum chainDrawBuffers[TargetLayout::MAX_COLOR_TARGETS]{};
+            GLsizei chainDrawCount = 0;
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             static constexpr uint32_t MAX_DYNAMIC_INDICES = 32;   // 세트 하나의 동적 UBO 수 상한(Vulkan 과 같음)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
@@ -1747,7 +1839,7 @@ namespace yr {
 
             ~RenderPassObject() override { releaseGpu(); }
             void releaseGpu() override {
-                if(fbo) {
+                if(fbo && !chainSharedFbo) {
                     if(ctx && ctx->drawFbo == fbo) ctx->drawFbo = 0;   // 지운 FBO 는 묶임이 풀림
                     glDeleteFramebuffers(1, &fbo);
                 }
@@ -2907,6 +2999,7 @@ namespace yr {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rp->fbo);
             ctx->drawFbo = rp->fbo;
         }
+        if(rp->chainSharedFbo) glDrawBuffers(rp->chainDrawCount, rp->chainDrawBuffers);   // 엮인 사슬: 서브패스마다 그리기 버퍼
         glViewport(0, 0, GLsizei(o.width), GLsizei(o.height));
         glScissor(0, 0, GLsizei(o.width), GLsizei(o.height));
 
@@ -3337,10 +3430,16 @@ namespace yr {
 }
 
 // =====================================================================
-// 렌더 패스 사슬·서브패스 노드 (spec-06f S7a) — 폴백
+// 렌더 패스 사슬·서브패스 노드 (spec-06f S7a, 엮기는 S7 뒤 GLES fetch)
 // =====================================================================
 //
-// 엮지 않습니다(supports(SUBPASS) 거짓 — framebuffer fetch 로 엮는 것은 뒤 단계). 첨부는 텍스처이고, 서브패스마다 패스 하나(passes[k])를
+// 엮인 판(chainMerges — 시험용 YR_CHAIN_FETCH=1 일 때만(기본 끔: S23 Adreno 740 에서 폴백보다 14~16% 느렸음, spec-06f), EXT_shader_framebuffer_fetch·
+// 타깃별 블렌드/마스크, 깊이 입력이 있으면 ARM_shader_framebuffer_fetch_depth_stencil 도, YR_CHAIN_UNMERGED 가 아님): 사슬 첨부를 전부 COLOR_ATTACHMENT<a>·깊이로 붙인 FBO 하나(ChainObject::fbo)를 서브패스 패스들이 같이 쓰고,
+// 서브패스를 열 때 그리기 버퍼를 그 서브패스가 쓰거나 읽는 칸으로 바꿉니다(나머지 GL_NONE). 입력은 셰이더의 fetch 판(ESSL_FETCH —
+// 색은 inout location a, 깊이는 gl_LastFragDepthARM)이 같은 픽셀을 읽고, 입력만 하는 칸은 파이프라인이 블렌드·쓰기를 끕니다(타깃별 상태).
+// 깊이를 붙이지 않는 서브패스(입력·없음)의 파이프라인은 깊이·스텐실 시험을 끕니다. 불러오기·저장은 아래 폴백과 같은 규칙(입력도 쓰임으로
+// 셈)이라 첫 쓰임에 지우고 마지막 쓰임 뒤 버림(glInvalidateFramebuffer) — FBO 를 바꾸지 않으므로 타일 GPU 가 서브패스 사이에 내보내지 않습니다.
+// 폴백(그 밖): 엮지 않습니다. 첨부는 텍스처이고, 서브패스마다 패스 하나(passes[k])를
 // 사슬의 내부 노드(nodes[k])가 패스 노드 실행 그대로 돕니다. 서브패스 패스의 FBO 에는 그 서브패스가 쓰는 첨부만 COLOR_ATTACHMENT<a> 로
 // 붙고(glDrawBuffers 의 i 번째 = COLOR_ATTACHMENTi 또는 GL_NONE 이라 칸 = 첨부 번호 = 셰이더 출력 location), 불러오기·저장은
 //   처음 쓰는(앞 서브패스가 쓰지도 읽지도 않은) 서브패스: 사슬의 load / 그 뒤: LOAD
@@ -3480,8 +3579,92 @@ namespace yr {
         }
         glBindTexture(GL_TEXTURE_2D, 0);
 
-        // ---- 서브패스마다 패스: 그 서브패스가 쓰는 첨부만 붙인 FBO, 불러오기·저장은 절 머리의 규칙 ----
-        for(uint32_t k = 0; k < layout.subpassCount; ++k) {
+        // ---- 엮음(절 머리 "엮인 판"): 사슬 첨부를 전부 붙인 FBO 하나 ----
+        c->merged = chainMerges(layout);
+        if(c->merged) {
+            glGenFramebuffers(1, &c->fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c->fbo);
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                if(!c->colors[a]) continue;
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + a, GL_TEXTURE_2D, static_cast<TextureObject*>(c->colors[a].get())->texture, 0);
+            }
+            if(hasDepth) {
+                glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, hasStencil(dt.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                    static_cast<TextureObject*>(c->depth.get())->texture, 0);
+            }
+            GLenum all[MAX_COLOR]{};
+            GLsizei allCount = 0;
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                all[a] = c->colors[a] ? GL_COLOR_ATTACHMENT0 + a : GL_NONE;
+                if(c->colors[a]) allCount = GLsizei(a + 1);
+            }
+            if(allCount) glDrawBuffers(allCount, all);
+            const GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
+            if(status != GL_FRAMEBUFFER_COMPLETE) {
+                LOGWITH("GLES framebuffer incomplete (merged render pass chain):", status);
+                detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(status));
+                return {};
+            }
+        }
+
+        // ---- 서브패스마다 패스: 그 서브패스가 쓰는 첨부만 붙인 FBO(엮였으면 사슬 FBO), 불러오기·저장은 절 머리의 규칙 ----
+        for(uint32_t k = 0; c->merged && k < layout.subpassCount; ++k) {
+            const detail::ChainLayout::Subpass& sp = layout.subpasses[k];
+            uint32_t earlier = 0, later = 0;
+            bool depthEarlier = false, depthLater = false;
+            for(uint32_t j = 0; j < layout.subpassCount; ++j) {
+                const uint32_t uses = layout.subpasses[j].colorMask | layout.subpasses[j].inputMask;
+                const bool depthUse = layout.subpasses[j].depth != SubpassDepth::NONE;
+                if(j < k) { earlier |= uses; depthEarlier = depthEarlier || depthUse; }
+                if(j > k) { later |= uses; depthLater = depthLater || depthUse; }
+            }
+            auto p = std::make_unique<RenderPassObject>();
+            p->options.width = o.width;
+            p->options.height = o.height;
+            p->fbo = c->fbo;
+            p->chainSharedFbo = true;
+            const uint32_t uses = sp.colorMask | sp.inputMask;
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                RenderPassCreationOptions::ColorTarget& ct = p->options.color[a];
+                ct = o.color[a];
+                p->colors[a] = c->colors[a];
+                p->chainDrawBuffers[a] = GL_NONE;
+                if(!((uses >> a) & 1u)) {   // 쓰지도 읽지도 않는 칸: 그리기 버퍼 GL_NONE, 지우지도 버리지도 않게
+                    ct.load = LoadOp::LOAD;
+                    ct.store = StoreOp::STORE;
+                    continue;
+                }
+                if((earlier >> a) & 1u) ct.load = LoadOp::LOAD;
+                ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store;
+                p->chainDrawBuffers[a] = GL_COLOR_ATTACHMENT0 + a;   // 입력만 하는 칸도(inout 이 읽음 — 쓰기는 파이프라인이 막음)
+                p->chainDrawCount = GLsizei(a + 1);
+            }
+            if(p->chainDrawCount == 0) {
+                p->chainDrawBuffers[0] = GL_NONE;
+                p->chainDrawCount = 1;
+            }
+            p->options.depth = dt;
+            p->depth = c->depth;
+            if(sp.depth != SubpassDepth::NONE) {
+                if(depthEarlier) p->options.depth.load = LoadOp::LOAD;
+                p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
+            }
+            else {
+                p->options.depth.load = LoadOp::LOAD;
+                p->options.depth.store = StoreOp::STORE;
+            }
+            p->chainDepth = sp.depth == SubpassDepth::READ_WRITE || sp.depth == SubpassDepth::READ_ONLY;
+            p->colorCount = MAX_COLOR;
+            p->layout = layout.targetLayout(c->layoutId, k);
+            p->chain = c.get();
+            p->chainWrites = sp.colorMask;
+            p->generation = ctx->generation;
+            ctx->live.link(p.get());
+            c->passes[k] = RenderPass(p.release());
+            c->nodes[k] = std::make_unique<ChainPassGraph>(c->passes[k]);
+        }
+        for(uint32_t k = 0; !c->merged && k < layout.subpassCount; ++k) {
             const detail::ChainLayout::Subpass& sp = layout.subpasses[k];
             uint32_t earlier = 0, later = 0;   // 앞·뒤 서브패스가 쓰거나 읽는 색 첨부
             bool depthEarlier = false, depthLater = false;
@@ -3598,8 +3781,9 @@ namespace yr {
     }
 
     bool RenderPassChain::merged() const {
-        if(!get()) { YR_DEBUG_ALERT("empty RenderPassChain handle"); }
-        return false;
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return false; }
+        return c->merged;
     }
 
     void SubpassGraph::execute() {
