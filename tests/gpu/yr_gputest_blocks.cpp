@@ -13,6 +13,8 @@ namespace yr {
     GpuTestBlock* createGBufferTonemappedBlock();
     GpuTestBlock* createLightingBlock();
     GpuTestBlock* createLightingTonemappedBlock();
+    GpuTestBlock* createDeferredBlock();
+    GpuTestBlock* createDeferredTonemappedBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -26,6 +28,8 @@ namespace yr {
         { "gbuffer_tm", "S7b lit G-buffer kind (TONEMAPPED: emissive in attachment 3, accumulation untouched), same checks", createGBufferTonemappedBlock },
         { "lighting", "S7c deferred (G-buffer -> DeferredLighting with depth input, HDR) vs forward on the same scene, halves within G-buffer quantization (YR_LIGHT_CLUSTERS=1: forward+)", createLightingBlock },
         { "lighting_tm", "S7c deferred vs forward, TONEMAPPED (lighting pass tone maps into an sRGB accumulation)", createLightingTonemappedBlock },
+        { "deferred", "S7d built-in deferred chain (gbufferChainOptions: G-buffer -> lighting -> forward-only + transparent -> tone map subpass, HDR) vs forward + ToneMapper", createDeferredBlock },
+        { "deferred_tm", "S7d built-in deferred chain, TONEMAPPED (3 subpasses, result in attachment 0) vs forward", createDeferredTonemappedBlock },
         { nullptr, nullptr, nullptr },
     };
 }

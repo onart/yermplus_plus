@@ -43,8 +43,8 @@
 //           첨부(번호 = 셰이더 출력 location, 담기·풀기는 src/shaders/scene/gbuffer.glsl):
 //             0  누적. HDR 판 RGBA16_FLOAT(G 버퍼 쓰기가 환경광 + 방출을 먼저 쓰고 조명 패스가 더함),
 //                TONEMAPPED 판 RGBA8 sRGB(G 버퍼 쓰기는 건드리지 않음 — 조명 패스가 환경광·방출까지 톤 매핑해 씀).
-//                forward 전용·반투명·톤 매핑이 location 0 에 쓰는 셰이더 그대로 이것에 그립니다.
-//             1  RGBA8_SRGB 기본색(선형으로 씀), A 가림(텍스처가 없어 1).
+//                forward 전용·반투명은 location 0 에 쓰는 셰이더 그대로 이것에 그립니다.
+//             1  RGBA8_SRGB 기본색(선형으로 씀), A 가림(텍스처가 없어 1). HDR 사슬에서는 조명 뒤 톤 매핑 결과(아래 "사슬").
 //             2  RGBA8_UNORM 월드 법선 팔면체 12+12비트(RGB), A 거칠기.
 //             3  RGBA8_UNORM R 금속도 6비트 + 셰이딩 모델 2비트(지금 0), GBA 방출(TONEMAPPED 판, 상한 8 의 sqrt 인코딩 — HDR 판은 0).
 //             깊이는 노드의 것(역 Z). 셰이딩 모델은 자리만 있고 조명 패스는 0 만 압니다.
@@ -55,12 +55,27 @@
 //             sceneIndex 번째 씬, 그 보기가 빛 클러스터를 켜고 칸이 있으면 forward+ 판). HDR 판은 빛만 누적에 더하고(블렌드 ONE·ONE),
 //             TONEMAPPED 판은 환경광 × 가림 + 방출까지 더해 톤 매핑해 누적에 씁니다(UNORM 누적이면 sRGB 인코딩). 깊이가 0(먼 면,
 //             그린 것 없음)인 픽셀은 건드리지 않습니다. 셰이더: deferred_lighting.vert·deferred_lighting*.frag(본문 deferred_lighting_main.glsl).
+//   사슬    LitPipeline::gbufferChainOptions(width, height) 가 위 첨부로 빌트인 deferred 사슬 옵션을 채웁니다(spec-06f S7d). 서브패스:
+//             GBUFFER_SUBPASS(0)   G 버퍼. 보기가 addTarget(노드, 키, &gbuffer(), 1).
+//             LIGHTING_SUBPASS(1)  조명. DeferredLighting::setTarget.
+//             FORWARD_SUBPASS(2)   forward 전용 + 반투명(색 0x01, 깊이 READ_WRITE — G 버퍼 깊이로 가림). 보기가 종류 {forwardOnly(), transparent()}
+//                                  를 이 순서로 addTarget(불투명 앞→뒤 다음 반투명 뒤→앞). 반투명 조리법은 깊이를 쓰지 않습니다.
+//             TONEMAP_SUBPASS(3)   HDR 판만. ToneMapper::setTarget(SubpassGraph*) 가 누적(입력 0)을 톤 매핑해 G 버퍼가 끝난 첨부 1
+//                                  (RGBA8_SRGB)에 씁니다(색 0x02, 입력 0x01). 사슬 결과는 첨부 1(store·sampledAfter)이고 누적은 사슬 안에서만.
+//           TONEMAPPED 판은 서브패스 셋이고 결과는 첨부 0(store·sampledAfter, 이미 톤 매핑됨). 반투명은 톤 매핑된 공간에서 섞입니다(forward
+//           TONEMAPPED 와 같음). 나머지 첨부·깊이는 DISCARD(엮인 백엔드에서 타일 메모리일 수 있음)이고 load 는 모두 CLEAR(색 0, 깊이 0 — 역 Z).
+//           깊이는 D32_FLOAT. 돌려받은 값을 윗단이 더 고쳐(load·store·표시) createRenderPassChain 에 줍니다. 노드 순서는 서브패스 번호대로
+//           윗단이 선행으로 잇습니다(SubpassGraph 의 규칙).
 //   수명    LitPipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고 풀리지
 //           않으므로(ScenePass), LitPipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
 //   스레드  전부 tick 스레드에서(ToneMapper::record 는 기록 콜백).
 //
 // 톤 매핑 패스(ToneMapper): HDR 텍스처(setSource)를 노출·곡선(setExposure·setCurve)으로 0~1 로 옮겨 타깃 노드(setTarget)의 패스에 전체 화면
 //   삼각형으로 그립니다. 타깃 색 0 이 UNORM 이면 sRGB 로 인코딩하고 *_SRGB 면 하지 않습니다(파이프라인 변형 둘, 배치로 고름).
+//   사슬 판: 타깃이 사슬 서브패스 노드(setTarget(SubpassGraph*))이면 원본은 텍스처 대신 그 서브패스의 입력 첨부 0 이고(setSource 를
+//   보지 않음) 결과는 첨부 1 에 씁니다(서브패스 색 0x02·입력 0x01, 깊이 없음 — LitPipeline 머리말 "사슬"의 TONEMAP_SUBPASS). 인코딩은
+//   첨부 1 의 포맷으로 고릅니다. 빌트인 셰이더는 tonemap_input*.frag(tonemap_main.glsl 에 YR_TONEMAP_INPUT)이고, 윗단 셰이더 짝
+//   (create)은 타깃 꼴에 맞게 굽습니다(사슬이면 YR_TONEMAP_INPUT).
 //   원본과 타깃은 같은 크기여야 1:1 입니다(NEAREST 로 읽음). 타깃의 클립 규약(행 순서)과 화면 회전은 record 가 패스에서 읽어 맞춥니다.
 //   실행 그래프 노드이고 setTarget 이 타깃 노드의 key 자리 선행에 겁니다. 그 실행(tick)이 타깃 배치의 파이프라인을 준비하고(화면 노드는
 //   스왑체인 전 건너뜀) record 는 찾기만 합니다. 원본 텍스처를 쓰는 HDR 패스 노드는 윗단이 타깃 노드의 선행으로 둡니다(읽기 순서).
@@ -140,6 +155,16 @@ namespace yr {
         /// 빌트인 그림자 조리법을 채웁니다(Material::setPass(shadow(), *options) 로 빌림): depthPrepassOptions 와 같고 깊이 바이어스
         /// 기본값(상수 -1, 기울기 -1.5, clamp 0)을 더합니다. 규칙은 depthPrepassOptions 와 같습니다.
         bool shadowOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader = nullptr) const;
+
+        /// 빌트인 deferred 사슬의 서브패스 번호(머리말 "사슬").
+        static constexpr uint32_t GBUFFER_SUBPASS = 0;
+        static constexpr uint32_t LIGHTING_SUBPASS = 1;
+        static constexpr uint32_t FORWARD_SUBPASS = 2;
+        /// HDR 판만 있습니다(TONEMAPPED 사슬은 서브패스 셋).
+        static constexpr uint32_t TONEMAP_SUBPASS = 3;
+        /// 이 출력 꼴의 빌트인 deferred 사슬 옵션(머리말 "사슬"). 만들기 전이거나 크기가 0 이면 알린 뒤 subpassCount 0 인 옵션
+        /// (createRenderPassChain 이 INVALID_ARGUMENT)을 돌려줍니다. HDR 판의 RGBA16_FLOAT 지원은 윗단이 묻습니다(머리말 "출력").
+        RenderPassChainCreationOptions gbufferChainOptions(uint32_t width, uint32_t height) const;
 
     private:
         friend class LitMaterial;
@@ -269,7 +294,7 @@ namespace yr {
 
         /// 셰이더 모듈·샘플러(NEAREST)를 만듭니다. 실패는 LitPipeline::create 와 같게 다룹니다(실패면 이전 그대로).
         /// fragment·srgbFragment 는 빌트인 대신 쓸 조각 셰이더 짝(UNORM 타깃용·*_SRGB 타깃용, 머리말 "바꾸기", 세트 0·push 는
-        /// tonemap_main.glsl 꼴)이고 둘 다 nullptr 이면 빌트인입니다. 하나만 주거나 빈 모듈이면 알린 뒤 false. 다시 부르면 조각 셰이더를
+        /// tonemap_main.glsl 꼴 — 사슬 타깃이면 YR_TONEMAP_INPUT 판)이고 둘 다 nullptr 이면 빌트인(두 타깃 꼴 판 모두)입니다. 하나만 주거나 빈 모듈이면 알린 뒤 false. 다시 부르면 조각 셰이더를
         /// 바꾸고(파이프라인 캐시를 버리고 세트 0 을 다시 만듦) 이미 그 셰이더면 아무것도 하지 않고 true.
         bool create(const ShaderModule* fragment = nullptr, const ShaderModule* srgbFragment = nullptr);
         bool isCreated() const noexcept { return static_cast<bool>(sampler); }
@@ -288,6 +313,9 @@ namespace yr {
         /// 먼저 풉니다(clearTarget). nullptr·노드에 다른 기록 콜백이 있음은 알린 뒤 false(아무것도 안 바꿈).
         bool setTarget(PassGraph* node, int key);
         bool setTarget(PresentGraph* node, int key);
+        /// 사슬 판(머리말 "톤 매핑 패스"): 그 서브패스는 첨부 1 을 쓰고(colorMask 0x2) 첨부 0 을 입력으로 읽고(inputMask 0x1) 깊이가
+        /// 없어야 합니다. 입력 세트는 실행(tick)이 사슬로 만듭니다(사슬을 갈아 끼우면 다시). 규칙은 위와 같습니다.
+        bool setTarget(SubpassGraph* node, int key);
         /// setTarget 이 한 것을 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐). 타깃이 없으면 아무것도 하지 않습니다.
         void clearTarget();
 
@@ -299,7 +327,7 @@ namespace yr {
             TargetLayout layout;
             Pipeline pipeline;   // 비었으면 실패 기록
         };
-        /// 타깃 배치의 파이프라인 준비.
+        /// 타깃 배치의 파이프라인 준비(사슬 판은 입력 세트도).
         void execute() override;
         bool rebuildSet();
 
@@ -307,13 +335,18 @@ namespace yr {
         ShaderModule vertexShader;
         ShaderModule fragmentShader;       // UNORM 타깃(셰이더가 sRGB 인코딩)
         ShaderModule srgbFragmentShader;   // *_SRGB 타깃
+        ShaderModule inputFragmentShader;      // 사슬 판(빌트인은 tonemap_input*, 윗단 짝이면 위와 같음)
+        ShaderModule inputSrgbFragmentShader;
         bool customShaders = false;        // 조각 셰이더 짝이 윗단 것
         Sampler sampler;
         Texture source;
         ShaderResourceSet set;
+        ShaderResourceSet inputSet;        // 사슬 판 세트 0(입력 첨부 0)
+        RenderPassChain inputChain;        // inputSet 을 만든 사슬(갈아 끼웠는지 봄)
         PassGraph* pass = nullptr;
         PresentGraph* present = nullptr;
-        const ExecGraph* graph = nullptr;  // pass 나 present(살았는지 hasSuccessor 로 봄)
+        SubpassGraph* subpass = nullptr;
+        const ExecGraph* graph = nullptr;  // pass·present·subpass 중 하나(살았는지 hasSuccessor 로 봄)
         int key = 0;
         float exposure = 1.0f;
         ToneMapCurve curve = ToneMapCurve::ACES;

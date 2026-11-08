@@ -19,7 +19,7 @@ rem   shadow  TOL 2, ALLOW 1 - d3d12 and gl3 draw one floor pixel black
 rem           (398,126 at 640x360; also in the old window captures, not investigated)
 rem   glyph   TOL 8 - fwidth differs between vulkan/gl3 and d3d11/d3d12, which
 rem           moves SDF edge pixels by up to 8 (bitmap pixels are equal)
-rem   lighting TOL 0.002, lighting_tm TOL 1 - shader compilers round the
+rem   lighting TOL 0.002, lighting_tm, deferred, deferred_tm TOL 1 - shader compilers round the
 rem           lighting math differently (both halves, float ULPs)
 rem Exit code: 0 all good, 1 something failed.
 rem Each test app holds the GPU test lock while it runs (spec-04p G8f) and
@@ -63,6 +63,12 @@ if /i "%BLOCK%"=="lighting" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.002"
 )
 if /i "%BLOCK%"=="lighting_tm" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
+)
+if /i "%BLOCK%"=="deferred" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
+)
+if /i "%BLOCK%"=="deferred_tm" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
 )
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"

@@ -25,6 +25,8 @@
 #include "scene/tonemap_vert_yrsh.h"
 #include "scene/tonemap_frag_yrsh.h"
 #include "scene/tonemap_srgb_frag_yrsh.h"
+#include "scene/tonemap_input_frag_yrsh.h"
+#include "scene/tonemap_input_srgb_frag_yrsh.h"
 
 namespace yr {
     /// 머리말 "정점"(depthPrepassOptions 가 가리키므로 정적).
@@ -146,6 +148,41 @@ namespace yr {
         // 조각 셰이더가 없으므로 색을 쓰지 않음(패스의 색 타깃 수와 무관하게 모든 칸)
         for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { options->colorWriteMask[i] = 0; }
         return true;
+    }
+
+    RenderPassChainCreationOptions LitPipeline::gbufferChainOptions(uint32_t width, uint32_t height) const {
+        RenderPassChainCreationOptions o;
+        if (!isCreated() || width == 0 || height == 0) {
+            YR_DEBUG_ALERT("LitPipeline::gbufferChainOptions: 만들기 전이거나 크기가 0", width, height);
+            return o;
+        }
+        const bool hdr = output == LitOutput::HDR;
+        o.width = width;
+        o.height = height;
+        o.color[0].format = hdr ? TextureFormat::RGBA16_FLOAT : TextureFormat::RGBA8_SRGB;
+        o.color[1].format = TextureFormat::RGBA8_SRGB;
+        o.color[2].format = TextureFormat::RGBA8_UNORM;
+        o.color[3].format = TextureFormat::RGBA8_UNORM;
+        for (uint32_t a = 0; a < 4; ++a) { o.color[a].store = StoreOp::DISCARD; }
+        const uint32_t result = hdr ? 1u : 0u;   // 사슬 결과(머리말 "사슬")
+        o.color[result].store = StoreOp::STORE;
+        o.color[result].sampledAfter = true;
+        o.depth.format = TextureFormat::D32_FLOAT;
+        o.depth.store = StoreOp::DISCARD;
+        o.subpasses[GBUFFER_SUBPASS].colorMask = hdr ? 0xFu : 0xEu;
+        o.subpasses[GBUFFER_SUBPASS].depth = SubpassDepth::READ_WRITE;
+        o.subpasses[LIGHTING_SUBPASS].colorMask = 0x1u;
+        o.subpasses[LIGHTING_SUBPASS].inputMask = 0xEu;
+        o.subpasses[LIGHTING_SUBPASS].depth = SubpassDepth::INPUT;
+        o.subpasses[FORWARD_SUBPASS].colorMask = 0x1u;
+        o.subpasses[FORWARD_SUBPASS].depth = SubpassDepth::READ_WRITE;
+        o.subpassCount = 3;
+        if (hdr) {
+            o.subpasses[TONEMAP_SUBPASS].colorMask = 0x2u;
+            o.subpasses[TONEMAP_SUBPASS].inputMask = 0x1u;
+            o.subpassCount = 4;
+        }
+        return o;
     }
 
     bool LitPipeline::shadowOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader_) const {
@@ -431,6 +468,7 @@ namespace yr {
         if (graph && hasSuccessor(graph)) {
             if (pass && pass->getRecorder() == this) { pass->setRecorder(nullptr); }
             if (present && present->getRecorder() == this) { present->setRecorder(nullptr); }
+            if (subpass && subpass->getRecorder() == this) { subpass->setRecorder(nullptr); }
         }
     }
 
@@ -448,10 +486,10 @@ namespace yr {
             so.size = tonemap_vert_yrsh_size;
             vs = Graphics::createShaderModule(so);
         }
-        ShaderModule fs, fsSrgb;
+        ShaderModule fs, fsSrgb, ifs, ifsSrgb;
         if (fragment) {
-            fs = *fragment;
-            fsSrgb = *srgbFragment;
+            fs = ifs = *fragment;
+            fsSrgb = ifsSrgb = *srgbFragment;
         }
         else if (vs) {
             so.data = tonemap_frag_yrsh;
@@ -460,14 +498,20 @@ namespace yr {
             so.data = tonemap_srgb_frag_yrsh;
             so.size = tonemap_srgb_frag_yrsh_size;
             fsSrgb = fs ? Graphics::createShaderModule(so) : ShaderModule();
+            so.data = tonemap_input_frag_yrsh;
+            so.size = tonemap_input_frag_yrsh_size;
+            ifs = fsSrgb ? Graphics::createShaderModule(so) : ShaderModule();
+            so.data = tonemap_input_srgb_frag_yrsh;
+            so.size = tonemap_input_srgb_frag_yrsh_size;
+            ifsSrgb = ifs ? Graphics::createShaderModule(so) : ShaderModule();
         }
         Sampler smp = sampler;
-        if (!smp && vs && fsSrgb) {
+        if (!smp && vs && ifsSrgb) {
             SamplerCreationOptions sa;
             sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
             smp = Graphics::createSampler(sa);
         }
-        if (!vs || !fsSrgb || !smp) {
+        if (!vs || !ifsSrgb || !smp) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("ToneMapper::create: 셰이더·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
@@ -476,10 +520,14 @@ namespace yr {
         vertexShader = vs;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
+        inputFragmentShader = ifs;
+        inputSrgbFragmentShader = ifsSrgb;
         customShaders = fragment != nullptr;
         sampler = smp;
         cache.clear();   // 조각 셰이더가 바뀜
         set = ShaderResourceSet();
+        inputSet = ShaderResourceSet();
+        inputChain = RenderPassChain();
         if (source) { rebuildSet(); }
         return true;
     }
@@ -548,16 +596,32 @@ namespace yr {
         return true;
     }
 
+    bool ToneMapper::setTarget(SubpassGraph* node, int key_) {
+        if (!node) { YR_DEBUG_ALERT("ToneMapper::setTarget: nullptr"); return false; }
+        if (node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("ToneMapper::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node->setRecorder(this);
+        node->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        subpass = node;
+        graph = node;
+        key = key_;
+        return true;
+    }
+
     void ToneMapper::clearTarget() {
         if (graph && hasSuccessor(graph)) {   // 노드가 살아 있고 이것이 아직 선행일 때만
-            GfxGraph* node = pass ? static_cast<GfxGraph*>(pass) : static_cast<GfxGraph*>(present);
+            GfxGraph* node = pass ? static_cast<GfxGraph*>(pass) : present ? static_cast<GfxGraph*>(present) : static_cast<GfxGraph*>(subpass);
             if (pass && pass->getRecorder() == this) { pass->setRecorder(nullptr); }
             if (present && present->getRecorder() == this) { present->setRecorder(nullptr); }
+            if (subpass && subpass->getRecorder() == this) { subpass->setRecorder(nullptr); }
             if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
         }
         pass = nullptr;
         present = nullptr;
+        subpass = nullptr;
         graph = nullptr;
+        inputSet = ShaderResourceSet();
+        inputChain = RenderPassChain();
     }
 
     void ToneMapper::execute() {
@@ -569,17 +633,44 @@ namespace yr {
             if (!rp) { return; }
             layout = rp.targetLayout();
         }
-        else {
+        else if (present) {
             layout = present->targetLayout();
             if (layout.color[0] == TextureFormat::NONE) { return; }   // 스왑체인 전
+        }
+        else {
+            const RenderPassChain& chain = subpass->getChain();
+            const RenderPass rp = chain.pass(subpass->getSubpass());
+            if (!rp) { return; }
+            // 입력 세트: 사슬을 갈아 끼웠으면 다시(세트 0 은 입력 첨부뿐이라 두 판의 레이아웃이 같음)
+            if (inputChain.get() != chain.get()) {
+                ShaderResourceSetCreationOptions o;
+                o.shader = &inputFragmentShader;
+                o.set = 0;
+                o.inputChain = &chain;
+                o.inputSubpass = subpass->getSubpass();
+                inputSet = Graphics::createShaderResourceSet(o);
+                if (!inputSet) {   // 다음 실행에서 다시
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                        YR_DEBUG_ALERT("ToneMapper: 입력 세트를 만들지 못함(사슬 꼴은 yr_lit.h 머리말 \"톤 매핑 패스\")", static_cast<uint32_t>(Graphics::lastResult()));
+                    }
+                    inputChain = RenderPassChain();
+                    return;
+                }
+                inputChain = chain;
+            }
+            layout = rp.targetLayout();
         }
         for (const Cached& c : cache) {
             if (c.layout == layout) { return; }
         }
-        const bool srgb = layout.color[0] == TextureFormat::RGBA8_SRGB || layout.color[0] == TextureFormat::BGRA8_SRGB;
+        // 인코딩은 쓰는 첫 색 칸의 포맷으로(사슬 판은 첨부 1)
+        TextureFormat out = TextureFormat::NONE;
+        for (uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS && out == TextureFormat::NONE; ++a) { out = layout.color[a]; }
+        const bool srgb = out == TextureFormat::RGBA8_SRGB || out == TextureFormat::BGRA8_SRGB;
         PipelineCreationOptions po;
         po.vertexShader = &vertexShader;
-        po.fragmentShader = srgb ? &srgbFragmentShader : &fragmentShader;
+        if (subpass) { po.fragmentShader = srgb ? &inputSrgbFragmentShader : &inputFragmentShader; }
+        else { po.fragmentShader = srgb ? &srgbFragmentShader : &fragmentShader; }
         po.cullMode = Culling::NONE;   // 회전·뒤집기로 감김이 바뀜
         po.targets = layout;
         Pipeline p = Graphics::createPipeline(po);
@@ -591,7 +682,8 @@ namespace yr {
     }
 
     void ToneMapper::record(RenderPass& pass_) {
-        if (!set) { return; }
+        const ShaderResourceSet& s = subpass ? inputSet : set;
+        if (!s) { return; }
         const TargetLayout layout = pass_.targetLayout();
         const Pipeline* pipeline = nullptr;
         for (const Cached& c : cache) {
@@ -607,7 +699,7 @@ namespace yr {
         };
         DrawItem d;
         d.pipeline = pipeline;
-        d.sets[0] = &set;
+        d.sets[0] = &s;
         d.push = params;
         d.pushSize = sizeof(params);
         d.count = 3;

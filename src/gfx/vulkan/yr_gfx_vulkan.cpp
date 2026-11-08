@@ -473,8 +473,9 @@ namespace yr {
                         VkSubpassDependency& e = deps[depCount++];
                         e.srcSubpass = i;
                         e.dstSubpass = k;
-                        e.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-                            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                        // 조각 셰이더 단계: 앞 서브패스가 입력으로 읽은 첨부를 뒤에서 쓰는 읽기 뒤 쓰기(WAR — 실행 의존만, 접근 마스크 없음)
+                        e.srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
                         e.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                             | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
                         e.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
