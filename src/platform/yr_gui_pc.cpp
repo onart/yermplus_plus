@@ -9,6 +9,7 @@
 #include <future>
 #include <functional>
 #include <vector>
+#include <string>
 #include <algorithm>
 #include <iterator>
 #include <filesystem>
@@ -43,11 +44,12 @@ namespace yr {
     /// 이벤트 레코드. 종류 1바이트 + 창 + 내용(유니언). 한 벡터에 같은 크기로 들어갑니다.
     /// DROP 만 경로를 소유하므로 이동만 됩니다.
     struct WindowEvent{
-        enum class Type : uint8_t { KEY, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE };
+        enum class Type : uint8_t { KEY, TEXT, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE };
         Type type;
         WindowValue* window;
         union Payload{
             struct { int key, scancode, action, modifiers; } key;
+            uint32_t codepoint;             // TEXT
             struct { int button, action, modifiers; } mouseButton;
             struct { double x, y; } mousePos;
             struct { double x, y; } scroll;
@@ -104,6 +106,7 @@ namespace yr {
         std::vector<WindowEvent> eventsC;   // 메인 스레드만
         std::mutex eventsMtx;
         std::vector<WindowValue*> liveWindows;   // 이벤트 스레드가 아는 창(크기 최신값 넘김용)
+        std::vector<WindowValue*> openWindows;   // 메인 스레드가 아는 창(클립보드 요청을 창마다 채움)
 
         inline void logGLFWError(const char* desc){
             const char* err{};
@@ -208,6 +211,10 @@ namespace yr {
 
     static void keyCallback(GLFWwindow* p, int key, int scancode, int action, int modifiers){
         eventsA.emplace_back(WindowEvent::Type::KEY, valueOf(p)).payload.key = { key, scancode, action, modifiers };
+    }
+
+    static void charCallback(GLFWwindow* p, unsigned int codepoint){
+        eventsA.emplace_back(WindowEvent::Type::TEXT, valueOf(p)).payload.codepoint = codepoint;
     }
 
     static void mouseButtonCallback(GLFWwindow* p, int button, int action, int modifiers){
@@ -328,6 +335,9 @@ namespace yr {
                 if(e.payload.key.action == GLFW_REPEAT) break;
                 detail::inputKey(v->input, mapKey(e.payload.key.key), e.payload.key.action == GLFW_PRESS);
                 break;
+            case WindowEvent::Type::TEXT:
+                detail::inputText(v->input, char32_t(e.payload.codepoint));
+                break;
             case WindowEvent::Type::MOUSE_BUTTON:
                 // GLFW 의 4, 5 번 버튼(0 부터 3, 4)이 뒤로·앞으로
                 if(e.payload.mouseButton.button < int(MouseButton::COUNT)){
@@ -401,6 +411,7 @@ namespace yr {
         glfwSetWindowUserPointer(window, v);
         glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
         glfwSetKeyCallback(window, keyCallback);
+        glfwSetCharCallback(window, charCallback);
         glfwSetMouseButtonCallback(window, mouseButtonCallback);
         glfwSetCursorPosCallback(window, mousePosCallback);
         glfwSetScrollCallback(window, scrollCallback);
@@ -445,6 +456,7 @@ namespace yr {
             return pWindow(nullptr);
         }
         WindowValue::GLFWinstances++;
+        openWindows.push_back(v);
         detail::notifyResize(v->input, v->width, v->height);   // 첫 크기는 기록만
         if(!mainWindowH) mainWindowH = v;
         return pWindow(v);
@@ -481,6 +493,7 @@ namespace yr {
             eventsB.erase(std::remove_if(eventsB.begin(), eventsB.end(), isV), eventsB.end());
         }
         eventsC.erase(std::remove_if(eventsC.begin(), eventsC.end(), isV), eventsC.end());
+        openWindows.erase(std::remove(openWindows.begin(), openWindows.end(), v), openWindows.end());
         delete v;
         p = nullptr;
         if(--WindowValue::GLFWinstances == 0u){
@@ -532,6 +545,19 @@ namespace yr {
         detail::beginInputFrame();
         for(const WindowEvent& e : eventsC) dispatch(e);
         eventsC.clear();
+        // 클립보드 요청. GLFW 의 클립보드는 GLFW 스레드에서만 부릅니다(windows 는 이벤트 스레드). 글은 요청이 있을 때 한 번만 읽습니다.
+        // 콜백이 창을 파괴할 수 있어 번호로 돕니다(그때 밀려 건너뛴 창은 다음 pollEvents 에서 채움).
+        for(size_t i = 0; i < openWindows.size(); ++i){
+            WindowValue* w = openWindows[i];
+            if(w->input.clipboardRequests.empty()) continue;
+            std::string text = onGuiThread([w]{
+                const char* c = glfwGetClipboardString(w->handle);
+                std::string out = c ? c : "";
+                glfwGetError(nullptr);   // 글이 없으면 GLFW_FORMAT_UNAVAILABLE 이 남음. 다음 오류 기록에 섞이지 않게 비움
+                return out;
+            });
+            detail::deliverClipboard(w->input, text.c_str(), text.size());
+        }
         if(WV->closed){
             return true;
         }
@@ -545,6 +571,16 @@ namespace yr {
         }
         WV->closed = true;
     }
+
+    void Window::setClipboardText(const char* textu8){
+        if(!p || !textu8) return;
+        GLFWwindow* h = WV->handle;
+        onGuiThread([h, textu8]{ glfwSetClipboardString(h, textu8); });   // GLFW 가 글을 복사합니다
+    }
+
+    // PC 는 물리 키보드뿐이라 할 일이 없습니다.
+    void Window::showSoftKeyboard(){}
+    void Window::hideSoftKeyboard(){}
 
 #if defined(YR_USE_GL3)
     // 컨텍스트를 current 로 두기·스왑 간격·스왑은 아무 스레드에서나 됩니다(GLFW).

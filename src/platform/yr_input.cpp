@@ -130,6 +130,23 @@ namespace yr {
         s.resizeCallbacks.forEach([width, height](ResizeCallback& f) { f(width, height); });
     }
 
+    void detail::inputText(InputState& s, char32_t c) {
+        // 제어 문자 C0·DEL·C1, 서로게이트, 범위 밖
+        if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || (c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF) { return; }
+        if (s.frameTextFrame != inputFrame) {
+            s.frameText.clear();
+            s.frameTextFrame = inputFrame;
+        }
+        s.frameText.push_back(c);
+        s.textCallbacks.forEach([c](TextCallback& f) { f(c); });
+    }
+
+    void detail::deliverClipboard(InputState& s, const char* textu8, size_t length) {
+        std::vector<ClipboardCallback> todo;
+        todo.swap(s.clipboardRequests);
+        for (ClipboardCallback& f : todo) { f(textu8, length); }
+    }
+
     // ---- 응용단 질의 --------------------------------------------------------------------------
 
     bool Touch::isPressed() const { return frame > 0; }
@@ -165,7 +182,25 @@ namespace yr {
         return { s->touches, s->touches + Touch::MAX_TOUCHES };
     }
 
+    ConstRange<char32_t> Window::frameTextInputs() const {
+        const detail::InputState* s = detail::inputState(*this);
+        if (!s || s->frameTextFrame != inputFrame || s->frameText.empty()) { return { nullptr, nullptr }; }
+        return { s->frameText.data(), s->frameText.data() + s->frameText.size() };
+    }
+
+    void Window::requestClipboardText(ClipboardCallback callback) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !callback) { return; }
+        s->clipboardRequests.push_back(std::move(callback));
+    }
+
     // ---- 콜백 등록 ----------------------------------------------------------------------------
+
+    UniqueTicket Window::addTextCallback(TextCallback callback) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !callback) { return {}; }
+        return s->textCallbacks.emplace(std::move(callback));
+    }
 
     UniqueTicket Window::addKeyCallback(Key key, KeyCallback callback) {
         detail::InputState* s = detail::inputState(*this);

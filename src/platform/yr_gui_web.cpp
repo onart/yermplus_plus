@@ -6,6 +6,7 @@
 #include <emscripten/html5.h>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 // Web (emscripten) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
@@ -27,6 +28,7 @@ namespace yr {
         GUIConfig config{};
         detail::WindowGfx gfx{};
         std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
+        bool clipboardReading = false;               // navigator.clipboard.readText 를 기다리는 중(Module.yrClip 에 결과)
 #if defined(YR_USE_WEBGL)
         EMSCRIPTEN_WEBGL_CONTEXT_HANDLE glContext{}; // 캔버스의 WebGL2 컨텍스트. 창과 함께 만들고 지웁니다
 #endif
@@ -38,12 +40,12 @@ namespace yr {
     /// 브라우저 입력 이벤트는 프레임 사이에 바로 오므로 쌓아 두었다가 pollEvents 에서 넣습니다.
     /// 바로 넣으면 이미 지난 프레임 번호로 찍혀 다음 프레임에 '이번 프레임 입력'으로 보이지 않습니다.
     struct WebInput {
-        enum class Type : uint8_t { KEY, BUTTON, CURSOR, SCROLL, TOUCH, RELEASE_ALL };
+        enum class Type : uint8_t { KEY, TEXT, BUTTON, CURSOR, SCROLL, TOUCH, RELEASE_ALL };
         Type type;
         bool down = false;
         detail::TouchAction touch = detail::TouchAction::DOWN;
         uint16_t code = 0;      // Key 또는 MouseButton
-        int64_t id = 0;         // 터치 identifier
+        int64_t id = 0;         // 터치 identifier, TEXT 는 코드 포인트
         vec2 v;
     };
     static std::vector<WebInput> pendingInput;
@@ -169,15 +171,42 @@ namespace yr {
         return Key::COUNT;
     }
 
+    /// 숨긴 입력칸(registerCallbacks 가 만듦)에 포커스가 있는지. 있으면 문자는 그 칸의 input 사건으로 받습니다.
+    static bool textAreaFocused(){
+        return EM_ASM_INT({ return Module.yrTextArea && document.activeElement === Module.yrTextArea ? 1 : 0; }) != 0;
+    }
+
     static EM_BOOL onKey(int type, const EmscriptenKeyboardEvent* e, void*){
-        if(e->repeat) return EM_TRUE;
+        const bool area = textAreaFocused();
+        // 문자: 입력칸이 없을 때 keydown 의 key 가 코드 포인트 하나면 그것(반복 입력도 문자는 냄 — GLFW 의 charCallback 과 같게).
+        // 단축키(ctrl·meta, AltGr 은 ctrl+alt 라 살림)와 IME 조합 중(keyCode 229)은 빼고, 'Enter' 같은 이름은
+        // 여러 코드 포인트라 걸러집니다.
+        if(!area && type == EMSCRIPTEN_EVENT_KEYDOWN && e->keyCode != 229 && (!(e->ctrlKey || e->metaKey) || (e->ctrlKey && e->altKey))){
+            const unsigned char* s = reinterpret_cast<const unsigned char*>(e->key);
+            uint32_t c = 0;
+            int n = 0;
+            if(s[0] < 0x80){ c = s[0]; n = 1; }
+            else if((s[0] & 0xE0) == 0xC0){ c = s[0] & 0x1F; n = 2; }
+            else if((s[0] & 0xF0) == 0xE0){ c = s[0] & 0x0F; n = 3; }
+            else if((s[0] & 0xF8) == 0xF0){ c = s[0] & 0x07; n = 4; }
+            bool ok = s[0] != 0 && n > 0;
+            for(int i = 1; ok && i < n; ++i){
+                ok = (s[i] & 0xC0) == 0x80;
+                c = (c << 6) | (s[i] & 0x3F);
+            }
+            if(ok && s[n] == 0){
+                pendingInput.emplace_back(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
+            }
+        }
+        if(e->repeat) return area ? EM_FALSE : EM_TRUE;
         const Key k = mapCode(e->code);
         if(k != Key::COUNT){
             WebInput& in = pendingInput.emplace_back(WebInput{ WebInput::Type::KEY });
             in.code = uint16_t(k);
             in.down = type == EMSCRIPTEN_EVENT_KEYDOWN;
         }
-        return EM_TRUE; // 브라우저 기본 동작(스크롤 등) 차단
+        // 브라우저 기본 동작(스크롤 등) 차단. 입력칸에 포커스가 있으면 글자가 칸에 들어가야 하므로 막지 않습니다.
+        return area ? EM_FALSE : EM_TRUE;
     }
 
     static EM_BOOL onMouseButton(int type, const EmscriptenMouseEvent* e, void*){
@@ -227,7 +256,9 @@ namespace yr {
         return EM_TRUE;
     }
 
-    static EM_BOOL onFocusChange(int type, const EmscriptenFocusEvent*, void*){
+    static EM_BOOL onFocusChange(int type, const EmscriptenFocusEvent* e, void*){
+        // 창에 단 콜백은 캡처 단계라 문서 안 요소(숨긴 입력칸)의 focus·blur 도 받습니다. 창 자신의 것만 봅니다.
+        if(std::strcmp(e->nodeName, "#window") != 0) return EM_FALSE;
         const bool focused = type == EMSCRIPTEN_EVENT_FOCUS;
         windowFocusCallback(focused);
         // 포커스를 잃으면 브라우저는 눌려 있던 키의 keyup 을 보내지 않습니다.
@@ -276,6 +307,29 @@ namespace yr {
         emscripten_set_visibilitychange_callback(nullptr, EM_TRUE, onVisibility);
         emscripten_set_resize_callback(w, nullptr, EM_TRUE, onResize);
         emscripten_set_beforeunload_callback(nullptr, onBeforeUnload);
+
+        // 숨긴 입력칸. showSoftKeyboard 가 포커스를 주면 모바일 브라우저가 키보드를 띄우고, 브라우저 IME 가 조합한 글이
+        // 이 칸에 들어옵니다. 조합이 끝난 글만 코드 포인트로 쌓고(pollEvents 가 꺼냄) 칸을 비웁니다. 조합 중 글은 P6.
+        EM_ASM({
+            var t = document.createElement('textarea');
+            t.id = 'yr-text-input';
+            t.setAttribute('autocomplete', 'off');
+            t.setAttribute('autocorrect', 'off');
+            t.setAttribute('autocapitalize', 'off');
+            t.setAttribute('spellcheck', 'false');
+            t.setAttribute('aria-hidden', 'true');
+            t.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0;resize:none;pointer-events:none;';
+            document.body.appendChild(t);
+            Module.yrText = [];
+            var take = function() {
+                var s = t.value;
+                t.value = "";
+                for (var ch of s) Module.yrText.push(ch.codePointAt(0));
+            };
+            t.addEventListener('input', function(e) { if (!e.isComposing) take(); });
+            t.addEventListener('compositionend', function() { take(); });
+            Module.yrTextArea = t;
+        });
     }
 
     static void unregisterCallbacks(){
@@ -300,6 +354,13 @@ namespace yr {
         emscripten_set_visibilitychange_callback(nullptr, EM_TRUE, nullptr);
         emscripten_set_resize_callback(w, nullptr, EM_TRUE, nullptr);
         emscripten_set_beforeunload_callback(nullptr, nullptr);
+
+        EM_ASM({
+            if (Module.yrTextArea) Module.yrTextArea.remove();
+            Module.yrTextArea = null;
+            Module.yrText = [];
+            Module.yrClip = null;
+        });
     }
 
 #if defined(YR_USE_WEBGL)
@@ -378,6 +439,7 @@ namespace yr {
         for(const WebInput& in : pendingInput){
             switch(in.type){
                 case WebInput::Type::KEY: detail::inputKey(*gui.input, Key(in.code), in.down); break;
+                case WebInput::Type::TEXT: detail::inputText(*gui.input, char32_t(in.id)); break;
                 case WebInput::Type::BUTTON: detail::inputMouseButton(*gui.input, MouseButton(in.code), in.down); break;
                 case WebInput::Type::CURSOR: detail::inputCursor(*gui.input, in.v); break;
                 case WebInput::Type::SCROLL: detail::inputScroll(*gui.input, in.v); break;
@@ -386,8 +448,57 @@ namespace yr {
             }
         }
         pendingInput.clear();
+        // 숨긴 입력칸에서 확정된 문자
+        for(;;){
+            const int c = EM_ASM_INT({ var q = Module.yrText; return q && q.length ? q.shift() : -1; });
+            if(c < 0) break;
+            detail::inputText(*gui.input, char32_t(c));
+        }
+        // 클립보드 읽기는 비동기입니다. 요청이 있으면 한 번 시작하고, 끝난 뒤의 pollEvents 에서 그동안 쌓인 요청을 모두 채웁니다.
+        if(gui.clipboardReading){
+            const int len = EM_ASM_INT({
+                var s = Module.yrClip;
+                if (s === null || s === undefined) return -1;
+                Module.yrClipBytes = new TextEncoder().encode(s);
+                return Module.yrClipBytes.length;
+            });
+            if(len >= 0){
+                std::string text(size_t(len), '\0');
+                EM_ASM({ HEAPU8.set(Module.yrClipBytes, $0); Module.yrClipBytes = null; Module.yrClip = null; }, text.data());
+                gui.clipboardReading = false;
+                detail::deliverClipboard(*gui.input, text.c_str(), text.size());
+                if(!gui.input) return true;   // 콜백이 창을 부순 경우(gui 는 정적이라 읽어도 됨)
+            }
+        }
+        if(!gui.clipboardReading && !gui.input->clipboardRequests.empty()){
+            gui.clipboardReading = true;
+            EM_ASM({
+                Module.yrClip = null;
+                var done = function(s) { Module.yrClip = typeof s === 'string' ? s : ""; };
+                if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(done, function() { done(""); });
+                else done("");
+            });
+        }
         detail::notifyResize(*gui.input, gui.width, gui.height);   // 크기는 onResize 가 바로 바꿔 둠. 콜백은 여기서
         return false;
+    }
+
+    void Window::setClipboardText(const char* textu8){
+        if(!isValid() || !textu8) return;
+        EM_ASM({
+            var s = UTF8ToString($0);
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).catch(function() {});
+        }, textu8);
+    }
+
+    void Window::showSoftKeyboard(){
+        if(!isValid()) return;
+        EM_ASM({ if (Module.yrTextArea) Module.yrTextArea.focus({ preventScroll: true }); });
+    }
+
+    void Window::hideSoftKeyboard(){
+        if(!isValid()) return;
+        EM_ASM({ if (Module.yrTextArea && document.activeElement === Module.yrTextArea) Module.yrTextArea.blur(); });
     }
 
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------

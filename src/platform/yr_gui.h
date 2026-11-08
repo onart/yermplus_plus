@@ -69,6 +69,11 @@ namespace yr {
     using KeyCallback = std::function<void(Key key, bool down)>;
     /// 창(프레임버퍼) 크기 콜백. 최소화 등으로 0 이 될 수 있습니다.
     using ResizeCallback = std::function<void(int width, int height)>;
+    /// 문자 콜백. 확정된 문자 하나(유니코드 코드 포인트)마다 불립니다. 제어 문자(U+0000~001F, U+007F~009F)와
+    /// 서로게이트는 오지 않습니다(엔터·백스페이스·탭은 키 입력으로 봅니다). IME 조합 중인 글자도 오지 않습니다.
+    using TextCallback = std::function<void(char32_t codepoint)>;
+    /// 클립보드 읽기 콜백. 글이 없거나 읽지 못했으면 빈 문자열입니다. 문자열은 콜백 동안만 유효합니다.
+    using ClipboardCallback = std::function<void(const char* textu8, size_t length)>;
 
     /// 연속된 원소를 range-for 로 읽기 위한 얇은 범위.
     template<class T>
@@ -142,6 +147,22 @@ namespace yr {
             ConstRange<KeyInput> frameKeyInputs() const;
             /// 터치 칸 전부(MAX_TOUCHES 개). 쓰는 칸은 isPressed() 나 isUpNow() 로 거릅니다.
             ConstRange<Touch> touches() const;
+            /// 이번 프레임에 들어온 확정 문자를 들어온 순서대로(TextCallback 과 같은 거름).
+            /// 문자는 늘 받습니다(켜고 끄는 함수가 없음). 문자를 쓸지는 응용단(UI 의 입력칸 등)이 정합니다.
+            ConstRange<char32_t> frameTextInputs() const;
+        public:
+            // ---- 클립보드·소프트 키보드 ----
+            /// 클립보드에 UTF-8 글을 씁니다. web 은 브라우저에 맡기고 결과를 알 수 없습니다(사용자 조작 직후가 아니면
+            /// 브라우저가 거절할 수 있음).
+            void setClipboardText(const char* textu8);
+            /// 클립보드 글을 읽어 callback 에 줍니다. **바로 부르지 않고** 뒤의 pollEvents 안에서 부릅니다(web 은 읽기가
+            /// 비동기라 몇 프레임 뒤일 수 있음, 브라우저가 권한을 물을 수 있음). 그 전에 창이 파괴되면 부르지 않습니다.
+            void requestClipboardText(ClipboardCallback callback);
+            /// 소프트 키보드를 띄웁니다. android 는 시스템 키보드, web 은 숨긴 입력칸에 포커스를 주어 모바일 브라우저의
+            /// 키보드가 뜨게 합니다(브라우저가 사용자 조작 없이는 거절할 수 있음). windows·linux 는 아무 일도 하지 않습니다.
+            void showSoftKeyboard();
+            /// 소프트 키보드를 내립니다. windows·linux 는 아무 일도 하지 않습니다.
+            void hideSoftKeyboard();
         public:
             // ---- 콜백 등록. 돌려받은 티켓이 사라지거나 reset 되면 해지됩니다 ----
             // 콜백은 pollEvents 안에서 이벤트를 처리하는 순서대로 불리고, 그 시점의 질의 상태는 이미 갱신돼 있습니다.
@@ -151,6 +172,8 @@ namespace yr {
             UniqueTicket addKeyCallback(Key key, KeyCallback callback);
             /// 창 크기가 바뀔 때. 연속으로 바뀌면 최신 값만 올 수 있습니다.
             UniqueTicket addResizeCallback(ResizeCallback callback);
+            /// 확정 문자가 들어올 때.
+            UniqueTicket addTextCallback(TextCallback callback);
 #if defined(YR_USE_GL3) || defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
         public:
             // GL 계열 전용. 다른 백엔드 빌드에는 선언 자체가 없습니다(설계 03 §3.2).

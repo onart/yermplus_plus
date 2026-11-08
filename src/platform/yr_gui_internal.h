@@ -105,6 +105,13 @@ namespace yr::detail {
         TicketVector<ResizeCallback, 4> resizeCallbacks;
         int lastWidth = 0, lastHeight = 0;   // 크기 콜백에 마지막으로 알린 값
         bool sizeKnown = false;
+
+        // ---- 문자·클립보드 ----
+        std::vector<char32_t> frameText;
+        int32_t frameTextFrame = 0;
+        TicketVector<TextCallback, 4> textCallbacks;
+        /// requestClipboardText 가 쌓은 것. 플랫폼 구현이 pollEvents 안에서 글을 얻어 deliverClipboard 로 넘깁니다.
+        std::vector<ClipboardCallback> clipboardRequests;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };
@@ -125,6 +132,10 @@ namespace yr::detail {
     /// 창(프레임버퍼) 크기를 알립니다. 지난번 알린 값과 다를 때만 크기 콜백을 부릅니다. 처음 한 번은
     /// 기록만 합니다. pollEvents 안에서 부릅니다(콜백이 tick 안에서만 돌도록).
     void notifyResize(InputState& s, int width, int height);
+    /// 확정 문자 하나. 제어 문자·서로게이트·범위 밖은 버립니다(공개 헤더의 TextCallback 설명).
+    void inputText(InputState& s, char32_t codepoint);
+    /// 쌓인 클립보드 요청을 모두 이 글로 부르고 비웁니다. 콜백 안에서 다시 요청한 것은 다음 번으로 남습니다.
+    void deliverClipboard(InputState& s, const char* textu8, size_t length);
 }
 
 #endif // YR_GUI_INTERNAL_H_

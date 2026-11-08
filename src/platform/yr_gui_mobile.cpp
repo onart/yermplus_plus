@@ -2,7 +2,10 @@
 #include "yr_gui_internal.h"
 #include "../core/yr_log.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
+#include <jni.h>
 #include <memory>
+#include <string>
+#include <vector>
 #if defined(YR_USE_GLES3)
 #   include <EGL/egl.h>
 #   include <EGL/eglext.h>
@@ -225,6 +228,11 @@ namespace yr {
     }
 
     static void keyCallback(const GameActivityKeyEvent* e){
+        // 하드웨어 자판의 문자(반복 입력도 문자는 냄 — PC 와 같게). 소프트 키보드가 떠 있는 동안의 글은 텍스트 입력 상태로
+        // 받으므로(textStateCallback) 여기서는 받지 않습니다. 죽은 키(COMBINING_ACCENT 비트)는 inputText 가 범위 밖으로 거릅니다.
+        if(e->action == AKEY_EVENT_ACTION_DOWN && e->unicodeChar != 0 && !GameActivity_isSoftwareKeyboardVisible(gui.app->activity)){
+            detail::inputText(*gui.input, char32_t(uint32_t(e->unicodeChar)));
+        }
         if(e->repeatCount > 0) return;
         if(e->action != AKEY_EVENT_ACTION_DOWN && e->action != AKEY_EVENT_ACTION_UP) return;
         detail::inputKey(*gui.input, mapKey(e->keyCode), e->action == AKEY_EVENT_ACTION_DOWN);
@@ -293,6 +301,101 @@ namespace yr {
             mouseButtons(state);
         }
     }
+
+    /// 소프트 키보드(IME)의 텍스트 입력 상태에서 얻은 것. 콜백 안에서는 라이브러리 상태를 잡고 있으므로 거기서 바로 상태를 바꾸거나
+    /// 응용단 콜백을 부르지 않고 여기 모았다가 콜백이 끝난 뒤 처리합니다.
+    struct TextStateWork {
+        std::vector<char32_t> committed;   // 조합 구역 밖의 글(확정)
+        bool reset = false;                // 버퍼를 keep 으로 바꿀지
+        std::string keep;                  // 조합 중인 글(수정 UTF-8 그대로)
+        int32_t keepUnits = 0;             // keep 의 UTF-16 단위 수
+    };
+
+    /// GameTextInput 상태 → 확정 문자. 버퍼에는 조합 중인 글만 남기고 나머지는 꺼내 비웁니다(버퍼가 비어야 소프트 키보드의
+    /// 지우기가 KEYCODE_DEL 키 입력으로 옵니다). 글은 수정 UTF-8(UTF-16 단위마다 따로, 서로게이트도 3 바이트씩)이고,
+    /// 구역(조합·선택)은 UTF-16 단위 번호입니다.
+    static void textStateCallback(void* context, const GameTextInputState* st){
+        TextStateWork& w = *static_cast<TextStateWork*>(context);
+        const unsigned char* s = reinterpret_cast<const unsigned char*>(st->text_UTF8);
+        const int32_t n = s ? st->text_length : 0;
+        std::vector<char16_t> units;
+        std::vector<int32_t> at;   // 단위마다 시작 바이트, 끝에 n
+        for(int32_t i = 0; i < n;){
+            const unsigned c = s[i];
+            const int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+            if(len == 0 || i + len > n){ ++i; continue; }
+            uint32_t u = len == 1 ? c : len == 2 ? (c & 0x1F) : len == 3 ? (c & 0x0F) : (c & 0x07);
+            bool ok = true;
+            for(int k = 1; k < len; ++k){
+                ok = ok && (s[i + k] & 0xC0) == 0x80;
+                u = (u << 6) | (s[i + k] & 0x3F);
+            }
+            if(!ok){ ++i; continue; }
+            if(u >= 0x10000){
+                // 표준 UTF-8 의 4 바이트(수정 UTF-8 에는 없지만 받아 둠). 두 단위가 같은 바이트에서 시작합니다(구역 경계가 쌍 가운데 오지 않음).
+                at.push_back(i); units.push_back(char16_t(0xD800 + ((u - 0x10000) >> 10)));
+                at.push_back(i); units.push_back(char16_t(0xDC00 + ((u - 0x10000) & 0x3FF)));
+            }
+            else{
+                at.push_back(i); units.push_back(char16_t(u));
+            }
+            i += len;
+        }
+        at.push_back(n);
+        const int32_t size = int32_t(units.size());
+        int32_t cs = st->composingRegion.start, ce = st->composingRegion.end;
+        if(cs < 0 || ce < cs || ce > size){ cs = size; ce = size; }   // 조합 없음: 전부 확정
+        if(cs == 0 && ce == size) return;   // 밖에 글이 없음(빈 버퍼 포함)
+        for(int pass = 0; pass < 2; ++pass){
+            const int32_t b = pass == 0 ? 0 : ce, e = pass == 0 ? cs : size;
+            for(int32_t i = b; i < e; ++i){
+                const char16_t u = units[i];
+                if(u >= 0xD800 && u <= 0xDBFF && i + 1 < e && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF){
+                    w.committed.push_back(char32_t(0x10000 + ((u - 0xD800) << 10) + (units[i + 1] - 0xDC00)));
+                    ++i;
+                }
+                else{
+                    w.committed.push_back(char32_t(u));   // 짝 없는 서로게이트는 inputText 가 거름
+                }
+            }
+        }
+        w.reset = true;
+        w.keep.assign(st->text_UTF8 + at[cs], size_t(at[ce] - at[cs]));
+        w.keepUnits = ce - cs;
+    }
+
+    /// 이 스레드의 JNIEnv. 붙어 있지 않으면 붙였다가 뗍니다. 지역 참조는 틀(PushLocalFrame) 안에서 만들고 나갈 때 한꺼번에 놓습니다
+    /// (android_main 스레드는 Java 로 돌아가지 않아 지역 참조가 저절로 풀리지 않음). 남은 예외는 지웁니다.
+    class JniScope {
+        public:
+            JniScope(){
+                JavaVM* vm = gui.app->activity->vm;
+                if(vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED){
+                    if(vm->AttachCurrentThread(&env, nullptr) != JNI_OK){ env = nullptr; return; }
+                    attached = true;
+                }
+                if(env && env->PushLocalFrame(32) != 0){ env->ExceptionClear(); framed = false; }
+                else framed = env != nullptr;
+            }
+            ~JniScope(){
+                if(!env) return;
+                if(env->ExceptionCheck()) env->ExceptionClear();
+                if(framed) env->PopLocalFrame(nullptr);
+                if(attached) gui.app->activity->vm->DetachCurrentThread();
+            }
+            /// 예외가 났으면 지우고 true.
+            bool failed(){
+                if(!env->ExceptionCheck()) return false;
+                env->ExceptionClear();
+                return true;
+            }
+            JNIEnv* env{};
+        private:
+            bool attached = false;
+            bool framed = false;
+            JniScope(const JniScope&) = delete;
+            JniScope& operator=(const JniScope&) = delete;
+    };
 
     static void windowCloseCallback(){
         gui.closed = true;
@@ -443,6 +546,80 @@ namespace yr {
             if(ib->motionEventsCount) android_app_clear_motion_events(ib);
         }
 
+        // 소프트 키보드의 글. 깃발을 먼저 내리고 읽어, 읽는 사이 바뀐 것은 다음 번에 다시 봅니다.
+        if(gui.app->textInputState){
+            gui.app->textInputState = 0;
+            TextStateWork w;
+            GameActivity_getTextInputState(gui.app->activity, textStateCallback, &w);
+            if(w.reset){
+                GameTextInputState ns{};
+                ns.text_UTF8 = w.keep.c_str();
+                ns.text_length = int32_t(w.keep.size());
+                ns.selection = { w.keepUnits, w.keepUnits };
+                ns.composingRegion = w.keepUnits ? GameTextInputSpan{ 0, w.keepUnits } : GameTextInputSpan{ SPAN_UNDEFINED, SPAN_UNDEFINED };
+                GameActivity_setTextInputState(gui.app->activity, &ns);
+            }
+            for(char32_t c : w.committed) detail::inputText(*gui.input, c);
+        }
+
+        // 클립보드 요청. ClipboardManager 를 JNI 로 부릅니다(android 10 부터 초점이 있는 앱만 읽을 수 있음 — 못 읽으면 빈 글).
+        if(!gui.input->clipboardRequests.empty()){
+            std::string text;
+            {
+                JniScope j;
+                JNIEnv* env = j.env;
+                do{
+                    if(!env) break;
+                    jobject act = gui.app->activity->javaGameActivity;
+                    jclass actCls = env->GetObjectClass(act);
+                    jmethodID getSys = env->GetMethodID(actCls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+                    if(j.failed() || !getSys) break;
+                    jobject cm = env->CallObjectMethod(act, getSys, env->NewStringUTF("clipboard"));
+                    if(j.failed() || !cm) break;
+                    jmethodID getClip = env->GetMethodID(env->GetObjectClass(cm), "getPrimaryClip", "()Landroid/content/ClipData;");
+                    if(j.failed() || !getClip) break;
+                    jobject clip = env->CallObjectMethod(cm, getClip);
+                    if(j.failed() || !clip) break;
+                    jclass clipCls = env->GetObjectClass(clip);
+                    jmethodID count = env->GetMethodID(clipCls, "getItemCount", "()I");
+                    jmethodID itemAt = env->GetMethodID(clipCls, "getItemAt", "(I)Landroid/content/ClipData$Item;");
+                    if(j.failed() || !count || !itemAt || env->CallIntMethod(clip, count) <= 0 || j.failed()) break;
+                    jobject item = env->CallObjectMethod(clip, itemAt, 0);
+                    if(j.failed() || !item) break;
+                    jmethodID coerce = env->GetMethodID(env->GetObjectClass(item), "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;");
+                    if(j.failed() || !coerce) break;
+                    jobject seq = env->CallObjectMethod(item, coerce, act);
+                    if(j.failed() || !seq) break;
+                    jmethodID toString = env->GetMethodID(env->GetObjectClass(seq), "toString", "()Ljava/lang/String;");
+                    if(j.failed() || !toString) break;
+                    jstring str = static_cast<jstring>(env->CallObjectMethod(seq, toString));
+                    if(j.failed() || !str) break;
+                    // UTF-16 → UTF-8. 짝 없는 서로게이트는 U+FFFD 로
+                    const jsize len = env->GetStringLength(str);
+                    const jchar* u = env->GetStringChars(str, nullptr);
+                    if(!u) break;
+                    text.reserve(size_t(len));
+                    for(jsize i = 0; i < len; ++i){
+                        uint32_t c = u[i];
+                        if(c >= 0xD800 && c <= 0xDBFF && i + 1 < len && u[i + 1] >= 0xDC00 && u[i + 1] <= 0xDFFF){
+                            c = 0x10000 + ((c - 0xD800) << 10) + (u[i + 1] - 0xDC00);
+                            ++i;
+                        }
+                        else if(c >= 0xD800 && c <= 0xDFFF){
+                            c = 0xFFFD;
+                        }
+                        if(c < 0x80){ text += char(c); }
+                        else if(c < 0x800){ text += char(0xC0 | (c >> 6)); text += char(0x80 | (c & 0x3F)); }
+                        else if(c < 0x10000){ text += char(0xE0 | (c >> 12)); text += char(0x80 | ((c >> 6) & 0x3F)); text += char(0x80 | (c & 0x3F)); }
+                        else{ text += char(0xF0 | (c >> 18)); text += char(0x80 | ((c >> 12) & 0x3F)); text += char(0x80 | ((c >> 6) & 0x3F)); text += char(0x80 | (c & 0x3F)); }
+                    }
+                    env->ReleaseStringChars(str, u);
+                }while(false);
+            }
+            detail::deliverClipboard(*gui.input, text.c_str(), text.size());
+            if(!gui.input) return true;   // 콜백이 창을 부순 경우(gui 는 정적이라 읽어도 됨)
+        }
+
         notifyResizeIfAny();
         if(gui.app->destroyRequested) gui.closed = true;
         if(gui.closed){
@@ -487,6 +664,67 @@ namespace yr {
         return true;
     }
 #endif
+
+    void Window::setClipboardText(const char* textu8){
+        if(!isValid() || !textu8) return;
+        // UTF-8 → UTF-16(NewStringUTF 는 수정 UTF-8 을 받으므로 4 바이트 글자를 위해 직접 바꿈). 깨진 바이트는 U+FFFD 로
+        std::vector<jchar> u;
+        const unsigned char* s = reinterpret_cast<const unsigned char*>(textu8);
+        for(size_t i = 0; s[i];){
+            const unsigned c = s[i];
+            const int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+            uint32_t v = len == 1 ? c : len == 2 ? (c & 0x1F) : len == 3 ? (c & 0x0F) : (c & 0x07);
+            bool ok = len != 0;
+            for(int k = 1; ok && k < len; ++k){
+                ok = (s[i + k] & 0xC0) == 0x80;   // 끝의 0 도 여기서 걸림
+                v = (v << 6) | (s[i + k] & 0x3F);
+            }
+            if(!ok){ u.push_back(0xFFFD); ++i; continue; }
+            i += size_t(len);
+            if(v >= 0x10000 && v <= 0x10FFFF){
+                u.push_back(jchar(0xD800 + ((v - 0x10000) >> 10)));
+                u.push_back(jchar(0xDC00 + ((v - 0x10000) & 0x3FF)));
+            }
+            else if(v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)){
+                u.push_back(0xFFFD);
+            }
+            else{
+                u.push_back(jchar(v));
+            }
+        }
+        JniScope j;
+        JNIEnv* env = j.env;
+        if(!env) return;
+        jobject act = gui.app->activity->javaGameActivity;
+        jmethodID getSys = env->GetMethodID(env->GetObjectClass(act), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+        if(j.failed() || !getSys) return;
+        jobject cm = env->CallObjectMethod(act, getSys, env->NewStringUTF("clipboard"));
+        if(j.failed() || !cm) return;
+        jclass clipCls = env->FindClass("android/content/ClipData");
+        if(j.failed() || !clipCls) return;
+        jmethodID newPlain = env->GetStaticMethodID(clipCls, "newPlainText", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;");
+        if(j.failed() || !newPlain) return;
+        const jchar none = 0;
+        jstring str = env->NewString(u.empty() ? &none : u.data(), jsize(u.size()));
+        if(j.failed() || !str) return;
+        jobject clip = env->CallStaticObjectMethod(clipCls, newPlain, env->NewStringUTF(""), str);
+        if(j.failed() || !clip) return;
+        jmethodID setClip = env->GetMethodID(env->GetObjectClass(cm), "setPrimaryClip", "(Landroid/content/ClipData;)V");
+        if(j.failed() || !setClip) return;
+        env->CallVoidMethod(cm, setClip, clip);
+        if(j.failed()) LOGWITH("setPrimaryClip failed");
+    }
+
+    // GameActivity 가 Java 메인 스레드로 넘겨 부릅니다(아무 스레드에서나 됨).
+    void Window::showSoftKeyboard(){
+        if(!isValid()) return;
+        GameActivity_showSoftInput(gui.app->activity, 0);
+    }
+
+    void Window::hideSoftKeyboard(){
+        if(!isValid()) return;
+        GameActivity_hideSoftInput(gui.app->activity, 0);
+    }
 
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;
