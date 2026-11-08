@@ -1018,6 +1018,9 @@ namespace yr {
         /// 부릅니다(ShadowAtlas).
         bool addTarget(PassGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder = true);
         bool addTarget(PresentGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder = true);
+        /// 사슬의 서브패스 노드(spec-06f S7c). 패스는 chain.pass(subpass) 이고 record 가 그 핸들로 찾습니다(규칙은 패스 노드와 같음).
+        /// 사슬을 갈아 끼우면(setChain) 다음 보기 갱신부터 새 패스를 씁니다.
+        bool addTarget(SubpassGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder = true);
         /// addTarget 이 한 것을 모두 풉니다: 기록 콜백이 이 보기면 비우고, 그 키 자리에 아직 이 보기가 있으면 비웁니다(노드가 이미
         /// 소멸했으면 목록에서만 뺌). 없으면 알린 뒤 아무것도 하지 않습니다.
         void removeTarget(GfxGraph* node);
@@ -1098,7 +1101,8 @@ namespace yr {
             uint32_t passCount;
             uint32_t combo;                                  // 이번 보기 갱신의 조합 번호(없으면 UINT32_MAX)
             int key;                                         // 노드 쪽 선행 키
-            const ExecGraph* graph;                          // pass 나 present(살았는지 hasSuccessor 로 봄)
+            const ExecGraph* graph;                          // pass·present·subpass 중 하나(살았는지 hasSuccessor 로 봄)
+            SubpassGraph* subpass = nullptr;                 // 사슬의 서브패스 노드(pass·present 는 nullptr)
         };
         struct Combo {
             uint32_t width, height;

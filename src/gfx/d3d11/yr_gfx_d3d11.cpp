@@ -1885,7 +1885,7 @@ namespace yr {
         }
         const uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
         uint32_t inputCount = 0;
-        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;   // 깊이 입력(마지막 칸)까지
         if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
             LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
                 chain ? "" : "(no inputChain given)");
@@ -2030,6 +2030,10 @@ namespace yr {
             if(!((inputMask >> a) & 1u)) continue;
             s->inputAttachments.push_back(chain->colors[a]);
             s->inputSrvs.push_back(static_cast<const TextureObject*>(chain->colors[a].get())->srv);
+        }
+        if(inputMask & detail::CHAIN_INPUT_DEPTH_BIT) {   // 깊이 입력: 배열의 마지막 칸(사슬이 깊이를 TYPELESS + SRV 로 만듦)
+            s->inputAttachments.push_back(chain->depth);
+            s->inputSrvs.push_back(static_cast<const TextureObject*>(chain->depth.get())->srv);
         }
 
         s->generation = ctx->generation;
@@ -4357,7 +4361,7 @@ namespace yr {
             return {};
         }
         constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
-        uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 색 첨부
+        uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 첨부(비트 MAX_COLOR = 깊이, CHAIN_INPUT_DEPTH_BIT)
         for(uint32_t k = 0; k < layout.subpassCount; ++k) inputs |= layout.subpasses[k].inputMask;
         for(uint32_t a = 0; a < MAX_COLOR; ++a) {
             const RenderPassCreationOptions::ColorTarget& c = o.color[a];
@@ -4389,7 +4393,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
             return {};
         }
-        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+        if(hasDepth && (dt.sampledAfter || (inputs & detail::CHAIN_INPUT_DEPTH_BIT)) && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -4410,7 +4414,7 @@ namespace yr {
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
-            const bool sampled = sampledAfter || (!isDepth && ((inputs >> a) & 1u));
+            const bool sampled = sampledAfter || ((inputs >> a) & 1u);   // 깊이는 a = MAX_COLOR(깊이 입력)
             DXGI_FORMAT texFormat = toDxgiFormat(format), srvFormat = texFormat;
             if(isDepth && sampled) {
                 if(format == TextureFormat::D24_UNORM_S8_UINT) { texFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
@@ -4471,7 +4475,8 @@ namespace yr {
             }
             p->options.depth = dt;
             p->depth = c->depth;
-            if(SUCCEEDED(hr) && sp.depth != SubpassDepth::NONE) {
+            // 깊이 입력(INPUT)은 DSV 를 붙이지 않고 세트의 SRV 로 읽음
+            if(SUCCEEDED(hr) && (sp.depth == SubpassDepth::READ_WRITE || sp.depth == SubpassDepth::READ_ONLY)) {
                 if(depthEarlier) p->options.depth.load = LoadOp::LOAD;
                 p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
                 D3D11_DEPTH_STENCIL_VIEW_DESC vd{};

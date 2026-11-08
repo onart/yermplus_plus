@@ -961,6 +961,7 @@ namespace yr {
             if (!hasSuccessor(t.graph)) { continue; }   // 노드가 먼저 소멸함(또는 윗단이 키를 덮어씀): 건드리지 않음
             if (t.pass && t.pass->getRecorder() == this) { t.pass->setRecorder(nullptr); }
             if (t.present && t.present->getRecorder() == this) { t.present->setRecorder(nullptr); }
+            if (t.subpass && t.subpass->getRecorder() == this) { t.subpass->setRecorder(nullptr); }
         }
     }
 
@@ -1163,13 +1164,35 @@ namespace yr {
         return true;
     }
 
+    bool View3D::addTarget(SubpassGraph* node, int key, const ScenePass* passes, uint32_t count, bool setRecorder) {
+        if (!node) { YR_DEBUG_ALERT("View3D::addTarget: nullptr"); return false; }
+        if (count > SCENE_PASS_MAX || (count && !passes)) { YR_DEBUG_ALERT("View3D::addTarget: 종류 목록이 잘못됨", count); return false; }
+        for (const Target& t : targets) {
+            if (t.subpass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
+        }
+        if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        Target added{ nullptr, nullptr, {}, count, UINT32_MAX, key, node, node };
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
+            for (uint32_t j = 0; j < i; ++j) {
+                if (passes[j] == passes[i]) { YR_DEBUG_ALERT("View3D::addTarget: 겹친 종류", i); return false; }
+            }
+            added.passes[i] = passes[i];
+        }
+        if (setRecorder && count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
+        node->setPredecessor(key, static_cast<ExecGraph*>(this));
+        targets.push_back(added);
+        return true;
+    }
+
     void View3D::removeTarget(GfxGraph* node) {
         for (size_t i = 0; node && i < targets.size(); ++i) {
             const Target& t = targets[i];
-            if (static_cast<GfxGraph*>(t.pass) != node && static_cast<GfxGraph*>(t.present) != node) { continue; }
+            if (static_cast<GfxGraph*>(t.pass) != node && static_cast<GfxGraph*>(t.present) != node && static_cast<GfxGraph*>(t.subpass) != node) { continue; }
             if (hasSuccessor(t.graph)) {   // 노드가 살아 있고 이 보기가 아직 선행일 때만
                 if (t.pass && t.pass->getRecorder() == this) { t.pass->setRecorder(nullptr); }
                 if (t.present && t.present->getRecorder() == this) { t.present->setRecorder(nullptr); }
+                if (t.subpass && t.subpass->getRecorder() == this) { t.subpass->setRecorder(nullptr); }
                 if (node->getPredecessor(t.key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(t.key, nullptr); }
             }
             targets.erase(targets.begin() + std::ptrdiff_t(i));
@@ -1249,6 +1272,7 @@ namespace yr {
         const Target* target = nullptr;
         for (const Target& t : targets) {
             if (t.pass && hasSuccessor(t.graph) && t.pass->getPass().get() == pass.get()) { target = &t; break; }
+            if (t.subpass && hasSuccessor(t.graph) && t.subpass->getChain().pass(t.subpass->getSubpass()).get() == pass.get()) { target = &t; break; }
         }
         if (!target) {
             for (const Target& t : targets) {
@@ -1347,8 +1371,8 @@ namespace yr {
         for (Target& t : targets) {
             t.combo = UINT32_MAX;
             Combo c{};
-            if (t.pass) {
-                const RenderPass& rp = t.pass->getPass();
+            if (t.pass || t.subpass) {
+                const RenderPass rp = t.pass ? t.pass->getPass() : t.subpass->getChain().pass(t.subpass->getSubpass());
                 if (!rp) { continue; }
                 c.width = rp.width(); c.height = rp.height();
                 c.clip = rp.clipConvention();
@@ -1860,8 +1884,8 @@ namespace yr {
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
         for (const Target& t : targets) {
             TargetLayout layout;
-            if (t.pass) {
-                const RenderPass& rp = t.pass->getPass();
+            if (t.pass || t.subpass) {
+                const RenderPass rp = t.pass ? t.pass->getPass() : t.subpass->getChain().pass(t.subpass->getSubpass());
                 if (!rp) { continue; }
                 layout = rp.targetLayout();
             }

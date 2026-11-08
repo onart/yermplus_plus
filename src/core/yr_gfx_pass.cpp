@@ -74,16 +74,20 @@ namespace yr {
             l.depth = o.depth.format;
             l.subpassCount = o.subpassCount;
             uint32_t written = loaded;
+            bool depthWritten = o.depth.load == LoadOp::LOAD;
             for(uint32_t k = 0; k < o.subpassCount; ++k) {
                 const RenderPassChainCreationOptions::Subpass& s = o.subpasses[k];
-                if(static_cast<uint32_t>(s.depth) > static_cast<uint32_t>(SubpassDepth::READ_ONLY)) { return false; }
+                if(static_cast<uint32_t>(s.depth) > static_cast<uint32_t>(SubpassDepth::INPUT)) { return false; }
                 if((s.colorMask & ~present) || (s.inputMask & ~present) || (s.colorMask & s.inputMask)) { return false; }
                 if((s.inputMask & ~written) != 0) { return false; }
                 if(s.depth != SubpassDepth::NONE && l.depth == TextureFormat::NONE) { return false; }
-                if(s.colorMask == 0 && s.depth == SubpassDepth::NONE) { return false; }
+                if(s.depth == SubpassDepth::INPUT && !depthWritten) { return false; }
+                // 깊이 입력만으로는 쓰는 것이 없음(색이 있어야 함)
+                if(s.colorMask == 0 && (s.depth == SubpassDepth::NONE || s.depth == SubpassDepth::INPUT)) { return false; }
                 written |= s.colorMask;
+                depthWritten = depthWritten || s.depth == SubpassDepth::READ_WRITE;
                 l.subpasses[k].colorMask = s.colorMask;
-                l.subpasses[k].inputMask = s.inputMask;
+                l.subpasses[k].inputMask = s.inputMask | (s.depth == SubpassDepth::INPUT ? CHAIN_INPUT_DEPTH_BIT : 0u);
                 l.subpasses[k].depth = s.depth;
             }
             *out = l;
@@ -114,7 +118,7 @@ namespace yr {
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
                 t.color[a] = (s.colorMask >> a) & 1u ? color[a] : TextureFormat::NONE;
             }
-            t.depthStencil = s.depth != SubpassDepth::NONE ? depth : TextureFormat::NONE;
+            t.depthStencil = s.depth == SubpassDepth::READ_WRITE || s.depth == SubpassDepth::READ_ONLY ? depth : TextureFormat::NONE;
             t.subpass = subpass;
             t.chain = id;
             return t;

@@ -373,7 +373,8 @@ namespace yr {
         /// 사슬 배치(detail::ChainLayout)의 VkRenderPass 생성 정보. 파이프라인용 호환 패스(RenderPassCache)와 실제 사슬(RenderPassChain)이
         /// 같은 구조여야 호환이라(서브패스·참조·의존성까지 같아야 함 — 불러오기·저장·레이아웃만 달라도 됨) 이 한 곳에서 짓습니다.
         /// 첨부 순서: 있는 색 첨부(번호 순) 다음 깊이. 서브패스 k 의 색 참조는 칸 a = 사슬 첨부 a(빈 칸 UNUSED, location 과 같음), 입력 참조 j 는
-        /// inputMask 의 j 번째 비트(셰이더의 배열 칸 j). 쓰지 않는 서브패스 사이(처음·마지막 참조 사이)의 첨부는 보존합니다.
+        /// inputMask 의 j 번째 비트(셰이더의 배열 칸 j, 깊이 입력이면 마지막 칸이 깊이 첨부 — DEPTH_STENCIL_READ_ONLY, 깊이 참조 없음).
+        /// 쓰지 않는 서브패스 사이(처음·마지막 참조 사이)의 첨부는 보존합니다.
         /// 의존성: 앞 서브패스 i → 뒤 서브패스 k 마다 하나(첨부 쓰기 → 입력 읽기·첨부 읽기·쓰기, 같은 픽셀이라 BY_REGION).
         /// 처음·마지막 레이아웃은 첨부 레이아웃이고(사슬 밖 넘김은 노드의 배리어), 불러오기·저장은 DONT_CARE 로 두니 실제 사슬이 덮어씁니다.
         /// 안에 자기 배열을 가리키는 포인터가 있어 복사하지 않습니다.
@@ -386,7 +387,7 @@ namespace yr {
             uint32_t attIndex[MAX_COLOR]{};      // 사슬 색 첨부 a → att 칸(없는 첨부는 VK_ATTACHMENT_UNUSED)
             uint32_t depthIndex = VK_ATTACHMENT_UNUSED;
             VkAttachmentReference colorRefs[MAX_SUB][MAX_COLOR]{};
-            VkAttachmentReference inputRefs[MAX_SUB][MAX_COLOR]{};
+            VkAttachmentReference inputRefs[MAX_SUB][MAX_COLOR + 1]{};
             VkAttachmentReference depthRefs[MAX_SUB]{};
             uint32_t preserve[MAX_SUB][MAX_COLOR + 1]{};
             VkSubpassDescription subs[MAX_SUB]{};
@@ -455,6 +456,8 @@ namespace yr {
                     if(s.depth == SubpassDepth::NONE && depthIndex != VK_ATTACHMENT_UNUSED && first[MAX_COLOR] < k && k < last[MAX_COLOR]) {
                         preserve[k][preserveCount++] = depthIndex;
                     }
+                    if(s.depth == SubpassDepth::INPUT) inputRefs[k][inputCount++] = { depthIndex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
+                    const bool depthAttached = s.depth == SubpassDepth::READ_WRITE || s.depth == SubpassDepth::READ_ONLY;
                     depthRefs[k] = { depthIndex, s.depth == SubpassDepth::READ_ONLY ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                                                                     : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
                     VkSubpassDescription& d = subs[k];
@@ -463,7 +466,7 @@ namespace yr {
                     d.pColorAttachments = colorRefs[k];
                     d.inputAttachmentCount = inputCount;
                     d.pInputAttachments = inputRefs[k];
-                    d.pDepthStencilAttachment = s.depth != SubpassDepth::NONE ? &depthRefs[k] : nullptr;
+                    d.pDepthStencilAttachment = depthAttached ? &depthRefs[k] : nullptr;
                     d.preserveAttachmentCount = preserveCount;
                     d.pPreserveAttachments = preserve[k];
                     for(uint32_t i = 0; i < k; ++i) {
@@ -3521,6 +3524,7 @@ namespace yr {
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
             std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부, 서브패스 안 레이아웃 SHADER_READ_ONLY)
+            bool inputDepth = false;                            // inputAttachments 의 마지막이 깊이 첨부(레이아웃 DEPTH_STENCIL_READ_ONLY)
             /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
@@ -3615,8 +3619,10 @@ namespace yr {
                     }
                     else if(bd.resource == ShaderResourceType::INPUT_ATTACHMENT) {
                         w.pImageInfo = &images[ni];
-                        for(const Texture& t : inputAttachments) {
-                            images[ni++] = { VK_NULL_HANDLE, static_cast<const TextureObject*>(t.get())->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                        for(size_t i = 0; i < inputAttachments.size(); ++i) {
+                            const bool depthInput = inputDepth && i + 1 == inputAttachments.size();
+                            images[ni++] = { VK_NULL_HANDLE, static_cast<const TextureObject*>(inputAttachments[i].get())->view,
+                                             depthInput ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
                         }
                     }
                     else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러)
@@ -3679,7 +3685,7 @@ namespace yr {
         }
         uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
         uint32_t inputCount = 0;
-        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;   // 깊이 입력(마지막 칸)까지
         if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
             LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
                 chain ? "" : "(no inputChain given)");
@@ -3818,6 +3824,8 @@ namespace yr {
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
         }
+        s->inputDepth = (inputMask & detail::CHAIN_INPUT_DEPTH_BIT) != 0;
+        if(s->inputDepth) s->inputAttachments.push_back(chain->depth);
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
@@ -5865,7 +5873,7 @@ namespace yr {
             const bool sampled = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
             const LoadOp load = isDepth ? dt.load : o.color[a].load;
             const StoreOp store = isDepth ? dt.store : o.color[a].store;
-            const bool input = !isDepth && ((inputs >> a) & 1u);
+            const bool input = ((inputs >> a) & 1u) != 0;   // 깊이(a = MAX_COLOR_TARGETS)는 CHAIN_INPUT_DEPTH_BIT 와 같은 자리
             auto t = std::make_unique<TextureObject>();
             t->format = toVkFormat(format);
             t->width = o.width;

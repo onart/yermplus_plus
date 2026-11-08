@@ -11,6 +11,8 @@ namespace yr {
     GpuTestBlock* createSubpassBlock();
     GpuTestBlock* createGBufferBlock();
     GpuTestBlock* createGBufferTonemappedBlock();
+    GpuTestBlock* createLightingBlock();
+    GpuTestBlock* createLightingTonemappedBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -22,6 +24,8 @@ namespace yr {
         { "subpass", "S7a render pass chain (HDR -> tone map via input attachment) vs the same work as two plain passes, self-checks both halves equal", createSubpassBlock },
         { "gbuffer", "S7b lit G-buffer kind (HDR) into 4 attachments + depth, checks every attachment against the CPU reference", createGBufferBlock },
         { "gbuffer_tm", "S7b lit G-buffer kind (TONEMAPPED: emissive in attachment 3, accumulation untouched), same checks", createGBufferTonemappedBlock },
+        { "lighting", "S7c deferred (G-buffer -> DeferredLighting with depth input, HDR) vs forward on the same scene, halves within G-buffer quantization (YR_LIGHT_CLUSTERS=1: forward+)", createLightingBlock },
+        { "lighting_tm", "S7c deferred vs forward, TONEMAPPED (lighting pass tone maps into an sRGB accumulation)", createLightingTonemappedBlock },
         { nullptr, nullptr, nullptr },
     };
 }

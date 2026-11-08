@@ -20,7 +20,8 @@ rem z_ndc = 2d - 1, which moves D24 values by one step), YR_GPUTEST_ALLOW
 rem (pixels over the tolerance, default 0). Block defaults: shadow TOL 2,
 rem ALLOW 1 (webgpu on Windows runs on D3D12 and draws the same black pixel);
 rem glyph TOL 8 (fwidth moves SDF edge pixels; on Windows both web backends
-rem match d3d11/d3d12, not vulkan).
+rem match d3d11/d3d12, not vulkan); lighting TOL 0.002, lighting_tm TOL 1
+rem (shader compilers round the lighting math differently).
 rem Exit code: 0 all good, 1 something failed.
 rem The whole run holds the GPU test lock (spec-04p G8f) through
 rem build\tools\yr_gpulock (built when missing). Set YR_GPUTEST_LOCK_ARGS to
@@ -58,6 +59,12 @@ if /i "%BLOCK%"=="shadow" (
 )
 if /i "%BLOCK%"=="glyph" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
+if /i "%BLOCK%"=="lighting" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.002"
+)
+if /i "%BLOCK%"=="lighting_tm" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
 )
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"

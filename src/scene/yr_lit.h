@@ -48,6 +48,13 @@
 //             2  RGBA8_UNORM 월드 법선 팔면체 12+12비트(RGB), A 거칠기.
 //             3  RGBA8_UNORM R 금속도 6비트 + 셰이딩 모델 2비트(지금 0), GBA 방출(TONEMAPPED 판, 상한 8 의 sqrt 인코딩 — HDR 판은 0).
 //             깊이는 노드의 것(역 Z). 셰이딩 모델은 자리만 있고 조명 패스는 0 만 압니다.
+//   조명 패스 DeferredLighting: G 버퍼를 사슬 서브패스의 입력으로 읽어 빛을 더하는 전체 화면 패스(spec-06f S7c). 사슬 꼴:
+//             첨부 0~3 = 위 "G 버퍼", 깊이 하나. 서브패스 G 버퍼(색 0x0F — TONEMAPPED 는 0x0E, 깊이 READ_WRITE, 보기가 gbuffer 종류를
+//             addTarget(SubpassGraph*)) → 조명(색 0x01, 입력 0x0E, 깊이 INPUT, DeferredLighting::setTarget). 셰이더는 G 버퍼를 풀어
+//             forward 와 같은 YrSurface 를 만들고(월드 위치는 깊이와 보기의 viewProj 역) 같은 빛 돌기·조명 조각을 씁니다(빛은 보기의
+//             sceneIndex 번째 씬, 그 보기가 빛 클러스터를 켜고 칸이 있으면 forward+ 판). HDR 판은 빛만 누적에 더하고(블렌드 ONE·ONE),
+//             TONEMAPPED 판은 환경광 × 가림 + 방출까지 더해 톤 매핑해 누적에 씁니다(UNORM 누적이면 sRGB 인코딩). 깊이가 0(먼 면,
+//             그린 것 없음)인 픽셀은 건드리지 않습니다. 셰이더: deferred_lighting.vert·deferred_lighting*.frag(본문 deferred_lighting_main.glsl).
 //   수명    LitPipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고 풀리지
 //           않으므로(ScenePass), LitPipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
 //   스레드  전부 tick 스레드에서(ToneMapper::record 는 기록 콜백).
@@ -310,6 +317,60 @@ namespace yr {
         int key = 0;
         float exposure = 1.0f;
         ToneMapCurve curve = ToneMapCurve::ACES;
+    };
+
+    /// deferred 조명 패스(머리말 "조명 패스"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
+    /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다.
+    class DeferredLighting final : ExecGraph, public PassRecorder {
+    public:
+        DeferredLighting() = default;
+        /// 타깃 노드의 기록 콜백이 이것이면 비웁니다(그래프 연결은 ExecGraph 가 끊음).
+        ~DeferredLighting() override;
+        DeferredLighting(const DeferredLighting&) = delete;
+        DeferredLighting& operator=(const DeferredLighting&) = delete;
+
+        /// pipeline(만든 것)의 출력 꼴로 셰이더 모듈을 만듭니다(저장 버퍼가 있는 백엔드는 forward+ 판도). 이미 같은 꼴로 만들었으면
+        /// 아무것도 하지 않고 true, 다른 꼴이면 셰이더를 바꿉니다(파이프라인 캐시·입력 세트를 버림). 실패는 LitPipeline::create 와 같게
+        /// 다룹니다(실패면 이전 그대로). 만들지 않은 pipeline 은 알린 뒤 false.
+        bool create(const LitPipeline& pipeline);
+        bool isCreated() const noexcept { return static_cast<bool>(vertexShader); }
+
+        /// 빛·카메라를 읽을 보기와 그 씬 번호(빛 블록은 씬마다). 보기는 G 버퍼 서브패스 노드에 addTarget 한 것이어야 세트 1 조합이
+        /// 이 패스(같은 크기·규약·회전)에 맞습니다. nullptr 이면 그리지 않습니다. 보기가 이것보다 오래 살아야 합니다(감지하지 않음).
+        void setView(const View3D* view, uint32_t sceneIndex = 0);
+
+        /// 그릴 사슬의 서브패스 노드. 그 서브패스는 첨부 0 을 쓰고(colorMask 0x1), 1·2·3 을 입력으로 읽고(inputMask 0xE), 깊이를
+        /// 입력으로 읽어야 합니다(SubpassDepth::INPUT, 사슬 꼴은 머리말 "조명 패스"). 노드의 기록 콜백을 이것으로 하고 key 자리 선행에
+        /// 이것을 겁니다(ToneMapper::setTarget 과 같은 규칙). 있던 타깃은 먼저 풉니다. nullptr·다른 기록 콜백은 알린 뒤 false.
+        bool setTarget(SubpassGraph* node, int key);
+        /// setTarget 이 한 것을 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐). 타깃이 없으면 아무것도 하지 않습니다.
+        void clearTarget();
+
+        /// 공급. 노드가 부릅니다.
+        void record(RenderPass& pass) override;
+
+    private:
+        struct Cached {
+            TargetLayout layout;
+            Pipeline pipeline;          // 비었으면 실패 기록
+            Pipeline clusterPipeline;   // forward+ 판(없으면 빔)
+        };
+        /// 타깃 배치의 파이프라인·입력 세트 준비(사슬을 갈아 끼웠으면 입력 세트를 다시 만듦).
+        void execute() override;
+
+        std::vector<Cached> cache;
+        ShaderModule vertexShader;
+        ShaderModule fragmentShader;            // HDR 판, TONEMAPPED 의 UNORM 누적 판
+        ShaderModule srgbFragmentShader;        // TONEMAPPED 의 *_SRGB 누적 판(HDR 이면 빔)
+        ShaderModule clusterFragmentShader;     // forward+ 판(저장 버퍼가 없으면 빔)
+        ShaderModule clusterSrgbFragmentShader;
+        ShaderResourceSet inputSet;             // 세트 0: 사슬 입력(첨부 1·2·3 + 깊이)
+        RenderPassChain inputChain;             // inputSet 을 만든 사슬(갈아 끼웠는지 봄)
+        SubpassGraph* node = nullptr;
+        const View3D* view = nullptr;
+        uint32_t sceneIndex = 0;
+        int key = 0;
+        LitOutput output = LitOutput::HDR;
     };
 }
 

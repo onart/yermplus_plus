@@ -2073,7 +2073,7 @@ namespace yr {
         }
         const uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
         uint32_t inputCount = 0;
-        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;   // 깊이 입력(마지막 칸)까지
         if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
             LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
                 chain ? "" : "(no inputChain given)");
@@ -2224,6 +2224,9 @@ namespace yr {
         }
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+        }
+        if(inputMask & detail::CHAIN_INPUT_DEPTH_BIT) {   // 깊이 입력: 배열의 마지막 칸(텍스처로 읽음)
+            s->inputAttachments.push_back(chain->depth);
         }
 
         // ---- 종류: 셰이더에서 만들면 그 셰이더의 WGSL 선언과 대조합니다(기술자로 만들면 그리기 때 파이프라인과 대조).
@@ -4320,7 +4323,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
             return {};
         }
-        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+        if(hasDepth && (dt.sampledAfter || (inputs & detail::CHAIN_INPUT_DEPTH_BIT)) && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -4340,7 +4343,7 @@ namespace yr {
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
-            const bool sampled = sampledAfter || (!isDepth && ((inputs >> a) & 1u));
+            const bool sampled = sampledAfter || ((inputs >> a) & 1u);
             auto t = std::make_unique<TextureObject>();
             t->width = o.width;
             t->height = o.height;
@@ -4397,7 +4400,7 @@ namespace yr {
             }
             p->options.depth = dt;
             p->depth = c->depth;
-            if(sp.depth != SubpassDepth::NONE) {
+            if(sp.depth == SubpassDepth::READ_WRITE || sp.depth == SubpassDepth::READ_ONLY) {   // 깊이 입력(INPUT)은 붙이지 않고 텍스처로 읽음
                 if(depthEarlier) p->options.depth.load = LoadOp::LOAD;
                 p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
                 p->depthView = wgpuTextureCreateView(static_cast<TextureObject*>(c->depth.get())->texture, nullptr);

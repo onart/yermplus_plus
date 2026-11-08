@@ -1589,7 +1589,7 @@ namespace yr {
         }
         const uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
         uint32_t inputCount = 0;
-        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;   // 깊이 입력(마지막 칸)까지
         if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
             LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
                 chain ? "" : "(no inputChain given)");
@@ -1663,6 +1663,9 @@ namespace yr {
 
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+        }
+        if(inputMask & detail::CHAIN_INPUT_DEPTH_BIT) {   // 깊이 입력: 배열의 마지막 칸(텍스처로 읽음)
+            s->inputAttachments.push_back(chain->depth);
         }
         s->generation = ctx->generation;
         ctx->live.link(s.get());
@@ -3418,7 +3421,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
             return {};
         }
-        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+        if(hasDepth && (dt.sampledAfter || (inputs & detail::CHAIN_INPUT_DEPTH_BIT)) && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -3448,7 +3451,7 @@ namespace yr {
             t->width = o.width;
             t->height = o.height;
             t->sampled = sampledAfter;
-            if(sampledAfter || (!isDepth && ((inputs >> a) & 1u))) {
+            if(sampledAfter || ((inputs >> a) & 1u)) {
                 SamplerCreationOptions so;
                 if(!sampledAfter) {   // 입력만: texelFetch 라 거르지 않음(거를 수 없는 포맷도 완전한 텍스처)
                     so.magFilter = Filter::NEAREST;
@@ -3506,7 +3509,7 @@ namespace yr {
             }
             p->options.depth = dt;
             p->depth = c->depth;
-            if(sp.depth != SubpassDepth::NONE) {
+            if(sp.depth == SubpassDepth::READ_WRITE || sp.depth == SubpassDepth::READ_ONLY) {   // 깊이 입력(INPUT)은 붙이지 않고 텍스처로 읽음
                 if(depthEarlier) p->options.depth.load = LoadOp::LOAD;
                 p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
                 glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, hasStencil(dt.format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,

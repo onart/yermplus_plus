@@ -2968,9 +2968,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        const uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
+        const uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;   // 비트 MAX_COLOR = 깊이 입력(마지막 칸)
         uint32_t inputCount = 0;
-        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
         if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
             LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
                 chain ? "" : "(no inputChain given)");
@@ -3112,6 +3112,9 @@ namespace yr {
         }
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+        }
+        if(inputMask & detail::CHAIN_INPUT_DEPTH_BIT) {   // 깊이 입력: 사슬이 깊이를 TYPELESS + SRV 로 만듦
+            s->inputAttachments.push_back(chain->depth);
         }
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
@@ -3330,7 +3333,7 @@ namespace yr {
                     for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
                         if(((chainWrites | chainInputs) >> i) & 1u) markUsed(static_cast<TextureObject*>(colors[i].get())->graphicsUse);
                     }
-                    if(hasDepth) markUsed(static_cast<TextureObject*>(depth.get())->graphicsUse);
+                    if(hasDepth || (chainInputs & detail::CHAIN_INPUT_DEPTH_BIT)) markUsed(static_cast<TextureObject*>(depth.get())->graphicsUse);
                 }
                 for(uint32_t i = screen ? 1 : 0; i < colorCount; ++i) {
                     if(chain && !((chainWrites >> i) & 1u)) continue;
@@ -5747,7 +5750,7 @@ namespace yr {
         }
         constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
         const uint32_t count = layout.subpassCount;
-        uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 색 첨부
+        uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 첨부(비트 MAX_COLOR = 깊이, CHAIN_INPUT_DEPTH_BIT)
         for(uint32_t k = 0; k < count; ++k) inputs |= layout.subpasses[k].inputMask;
         for(uint32_t a = 0; a < MAX_COLOR; ++a) {
             const RenderPassCreationOptions::ColorTarget& c = o.color[a];
@@ -5779,7 +5782,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
             return {};
         }
-        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+        if(hasDepth && (dt.sampledAfter || (inputs & detail::CHAIN_INPUT_DEPTH_BIT)) && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
@@ -5795,8 +5798,12 @@ namespace yr {
         for(uint32_t a = 0; a <= MAX_COLOR; ++a) {
             const bool isDepth = a == MAX_COLOR;
             const D3D12_RESOURCE_STATES drawState = isDepth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
-            auto writes = [&](uint32_t k) { return isDepth ? layout.subpasses[k].depth != SubpassDepth::NONE : ((layout.subpasses[k].colorMask >> a) & 1u) != 0; };
-            auto reads = [&](uint32_t k) { return !isDepth && ((layout.subpasses[k].inputMask >> a) & 1u) != 0; };
+            // 깊이: DSV 를 붙이는 서브패스(READ_WRITE·READ_ONLY)가 "쓰는" 쪽, 깊이 입력(INPUT — inputMask 의 비트 MAX_COLOR)이 읽는 쪽
+            auto writes = [&](uint32_t k) {
+                return isDepth ? layout.subpasses[k].depth == SubpassDepth::READ_WRITE || layout.subpasses[k].depth == SubpassDepth::READ_ONLY
+                               : ((layout.subpasses[k].colorMask >> a) & 1u) != 0;
+            };
+            auto reads = [&](uint32_t k) { return ((layout.subpasses[k].inputMask >> a) & 1u) != 0; };
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
             uint32_t last = UINT32_MAX;
             for(uint32_t k = 0; k < count; ++k) if(writes(k)) last = k;
@@ -5827,7 +5834,7 @@ namespace yr {
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
-            const bool sampled = sampledAfter || (!isDepth && ((inputs >> a) & 1u));
+            const bool sampled = sampledAfter || ((inputs >> a) & 1u);   // 깊이는 a = MAX_COLOR(깊이 입력)
             const DXGI_FORMAT viewFormat = toDxgiFormat(format);
             DXGI_FORMAT resourceFormat = viewFormat, srvFormat = viewFormat;
             if(isDepth && sampled) {
@@ -5898,7 +5905,7 @@ namespace yr {
             p->chain = c.get();
             p->chainWrites = sp.colorMask;
             p->chainInputs = sp.inputMask;
-            p->chainDepth = sp.depth != SubpassDepth::NONE;
+            p->chainDepth = sp.depth == SubpassDepth::READ_WRITE || sp.depth == SubpassDepth::READ_ONLY;   // 깊이 입력은 DSV 없이 SRV
             p->chainReadAfter = readAfter[k];
             p->chainDepthReadAfter = depthReadAfter[k];
             hr = ctx->rtvCpu.allocate(ctx->device, MAX_COLOR, &p->rtv);
@@ -5933,7 +5940,8 @@ namespace yr {
                 ctx->device->CreateDepthStencilView(static_cast<TextureObject*>(c->depth.get())->resource, &dd, ctx->dsvCpu.cpu(p->dsv, 0));
                 p->chainDepthBefore = rest[MAX_COLOR];
                 for(uint32_t j = 0; j < k; ++j) {
-                    if(layout.subpasses[j].depth != SubpassDepth::NONE) p->chainDepthBefore = depthReadAfter[j] ? SHADER_READ : D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                    const SubpassDepth dj = layout.subpasses[j].depth;
+                    if(dj == SubpassDepth::READ_WRITE || dj == SubpassDepth::READ_ONLY) p->chainDepthBefore = depthReadAfter[j] ? SHADER_READ : D3D12_RESOURCE_STATE_DEPTH_WRITE;
                 }
             }
             c->passes[k] = RenderPass(adopt(std::move(p)));

@@ -4,25 +4,13 @@
 #define YR_LIT_SURFACE_GLSL_
 #include "light_layout.glsl"
 #include "lit_material.glsl"
+#include "lit_types.glsl"
 
 layout(location = 0) in vec3 inWorld;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUV;
 layout(location = 3) in vec4 inTangent;
 
-const float YR_PI = 3.14159265358979;
-
-struct YrSurface {
-    vec3 world;         // 월드 위치
-    vec3 normal;        // 월드 법선(법선 맵 적용, 정규화)
-    vec3 view;          // 카메라 쪽 방향(정규화)
-    vec2 uv;
-    vec3 baseColor;     // 선형, 기본색 × 텍스처
-    float alpha;
-    float metallic;     // 0~1, 값 × 텍스처 B
-    float roughness;    // 0.045~1, 값 × 텍스처 G
-    vec3 emissive;      // 선형, 값 × 텍스처
-};
 
 YrSurface yrLitSurface() {
     YrSurface s;

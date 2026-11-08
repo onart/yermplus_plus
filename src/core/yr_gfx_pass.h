@@ -228,7 +228,8 @@ namespace yr {
     //   엮임(supports(SUBPASS)): Vulkan 은 렌더 패스 하나(서브패스 + 입력 첨부, 서브패스마다 보조 명령 버퍼), GLES3 는 framebuffer fetch 가
     //       있으면 FBO 하나(서브패스가 쓰지 않는 첨부는 쓰기 마스크 0). 사슬 안에서만 쓰는 첨부는 타일 메모리에만 있을 수 있습니다.
     //   폴백(그 밖): 첨부는 텍스처이고 서브패스마다 패스 하나입니다. 입력은 같은 픽셀의 텍스처 읽기가 됩니다.
-    //   노드·기록 콜백·셰이더 원천(YR_INPUT_ATTACHMENTS·YR_INPUT_ATTACHMENT_LOAD)은 어느 쪽이든 같습니다.
+    //   노드·기록 콜백·셰이더 원천(YR_INPUT_ATTACHMENTS·YR_INPUT_ATTACHMENT_LOAD, 깊이는 YR_INPUT_DEPTH·YR_INPUT_DEPTH_LOAD)은 어느 쪽이든 같습니다.
+    //   깊이 입력(SubpassDepth::INPUT)은 framebuffer fetch 로 읽지 못하므로 그 사슬은 GLES3 에서도 폴백입니다.
     // 번호: 색 첨부 칸 번호 a 가 셰이더의 출력 location 이자 YR_INPUT_ATTACHMENT_LOAD(a) 의 번호입니다(빈 칸 허용). 서브패스 k 의
     //   파이프라인은 pass(k).targetLayout() 으로 만듭니다(칸 a 에 그 서브패스가 쓰는 첨부의 포맷, 나머지 NONE).
     // 순서: 서브패스 k 노드는 k − 1 노드 바로 뒤에 돌아야 합니다. 선행 연결은 윗단이 겁니다(GfxGraph::setPredecessor). 엔진은 실행 때 어긋나면
@@ -241,8 +242,12 @@ namespace yr {
         NONE,
         /// 깊이 시험·쓰기(파이프라인의 깊이 쓰기를 따름).
         READ_WRITE,
-        /// 깊이 시험만. 파이프라인이 깊이를 쓰면 MISMATCH(SUBPASS). 깊이를 입력으로 읽는 것은 아직 없습니다(S7c).
+        /// 깊이 시험만. 파이프라인이 깊이를 쓰면 MISMATCH(SUBPASS).
         READ_ONLY,
+        /// 깊이를 시험·쓰기 없이 입력으로만 읽음(spec-06f S7c). 앞 서브패스가 깊이를 썼거나 깊이 load 가 LOAD 여야 합니다. 셰이더는
+        /// YR_INPUT_DEPTH(set) 로 선언하고 YR_INPUT_DEPTH_LOAD() 로 그 픽셀의 깊이(0~1, 역 Z)를 읽습니다. 세트의 입력 첨부 배열에서는
+        /// 색 입력들 뒤 마지막 칸입니다(inputMask 의 비트 수 + 1 개). 그 서브패스의 배치에는 깊이가 없습니다(파이프라인 깊이 시험 없음).
+        INPUT,
     };
 
     struct RenderPassChainCreationOptions {
@@ -268,6 +273,10 @@ namespace yr {
     };
 
     namespace detail {
+        /// ChainLayout::Subpass::inputMask 에서 깊이 입력(SubpassDepth::INPUT)의 비트. 셰이더 컨테이너의 입력 첨부 마스크와 같은 자리입니다
+        /// (yr_shader_format.h 의 SHADER_INPUT_DEPTH_BIT).
+        constexpr uint32_t CHAIN_INPUT_DEPTH_BIT = 1u << TargetLayout::MAX_COLOR_TARGETS;
+
         /// 사슬의 배치(첨부 포맷 + 서브패스 구성). 파이프라인이 TargetLayout::chain 번호로 가리킵니다. 같은 내용이면 같은 번호입니다
         /// (yr_gfx_pass.cpp 의 표, 프로세스 수명, tick 전용).
         class ChainLayout {
@@ -277,12 +286,13 @@ namespace yr {
             uint32_t subpassCount = 0;
             struct Subpass {
                 uint32_t colorMask = 0;
+                /// 옵션의 inputMask 에 깊이 입력이면 CHAIN_INPUT_DEPTH_BIT 를 더한 것(셰이더 마스크와 견줌).
                 uint32_t inputMask = 0;
                 SubpassDepth depth = SubpassDepth::NONE;
             } subpasses[RenderPassChainCreationOptions::MAX_SUBPASSES];
 
             /// 옵션의 구성 검사(포맷 지원은 백엔드 몫): 크기, 서브패스 수, 마스크가 있는 첨부만 가리킴, 쓰기·입력 겹침, 입력은 앞에서 썼거나 LOAD,
-            /// 깊이를 쓰는 서브패스면 깊이 첨부가 있음, 서브패스마다 쓰는 것이 있음. 틀리면 false(INVALID_ARGUMENT).
+            /// 깊이를 쓰는 서브패스면 깊이 첨부가 있음, 깊이 입력은 앞에서 깊이를 썼거나 LOAD, 서브패스마다 쓰는 것이 있음. 틀리면 false(INVALID_ARGUMENT).
             static bool build(const RenderPassChainCreationOptions& o, ChainLayout* out);
             /// 표에 넣고 번호(1 부터)를 돌려줍니다. 같은 내용이 있으면 그 번호.
             static uint32_t intern(const ChainLayout& layout);

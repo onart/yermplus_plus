@@ -95,6 +95,8 @@ namespace yr {
     constexpr uint32_t SHADER_SET_COUNT = 4;
     /// 입력 첨부 마스크의 비트 수(사슬 색 첨부 수 = TargetLayout::MAX_COLOR_TARGETS).
     constexpr uint32_t SHADER_INPUT_ATTACHMENT_MAX = 4;
+    /// 입력 첨부 마스크에서 깊이 입력(YR_INPUT_DEPTH, SubpassDepth::INPUT)의 비트. 색 비트들 뒤라 배열의 마지막 칸입니다.
+    constexpr uint32_t SHADER_INPUT_DEPTH_BIT = 1u << SHADER_INPUT_ATTACHMENT_MAX;
     /// push 상수 상한(Vulkan 최소 보장).
     constexpr uint32_t SHADER_PUSH_CONSTANT_MAX = 128;
 

@@ -60,11 +60,13 @@ layout(set = 1, binding = 1) uniform texture2D shadowAtlas;
 layout(set = 1, binding = 2) uniform samplerShadow shadowSampler;
 #endif
 
+#ifndef YR_LIGHT_NO_INSTANCE   // 물체 없이 그리는 셰이더(조명 패스)는 정해서 세트 3 을 빼냄
 YR_DYNAMIC_UBO(3, 0, Instance) {
     mat4 model;
     mat3 normal;
     vec4 user;
 } instance;
+#endif
 
 // 보기의 빛 수(YR_LIGHT_MAX 로 자름).
 uint yrLightCount() {

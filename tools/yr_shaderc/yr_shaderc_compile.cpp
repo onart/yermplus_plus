@@ -158,7 +158,9 @@ namespace yrsc {
         const char* const SCAN_PREAMBLE =
             "#extension GL_GOOGLE_include_directive : require\n"
             "#define YR_INPUT_ATTACHMENTS(s, m) yr_input_attachments_decl(s, m)\n"
-            "#define YR_INPUT_ATTACHMENT_LOAD(a) yr_input_attachment_load(a)\n";
+            "#define YR_INPUT_ATTACHMENT_LOAD(a) yr_input_attachment_load(a)\n"
+            "#define YR_INPUT_DEPTH(s) yr_input_depth_decl(s)\n"
+            "#define YR_INPUT_DEPTH_LOAD() yr_input_depth_load()\n";
 
         /// 정수 상수식 하나(10진·16진, u 접미사, ( ) ~ - * + << >> & ^ |). 전처리 결과의 매크로 인자를 읽는 데만 씁니다.
         class IntExpr {
@@ -247,12 +249,46 @@ namespace yrsc {
 
         /// 전처리 결과에서 yr_input_attachments_decl(세트, 마스크) 를 찾아 읽습니다. 없으면 hasInputAttachments 가 거짓으로 남습니다.
         bool readInputAttachments(const std::string& path, yr::ShaderStage stage, const std::string& preprocessed, CompileOutput* out) {
+            // 깊이 입력(YR_INPUT_DEPTH(set)): 마스크에 SHADER_INPUT_DEPTH_BIT 를 더합니다. 색 입력과 함께 쓰면 세트가 같아야 합니다.
+            int64_t depthSet = -1;
+            {
+                const std::string dmark = "yr_input_depth_decl";
+                const size_t d = preprocessed.find(dmark);
+                if(d == std::string::npos) {
+                    if(preprocessed.find("yr_input_depth_load") != std::string::npos) {
+                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH_LOAD 를 쓰려면 YR_INPUT_DEPTH(set) 로 먼저 선언합니다.\n", path.c_str());
+                        return false;
+                    }
+                }
+                else {
+                    if(preprocessed.find(dmark, d + dmark.size()) != std::string::npos) {
+                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH 가 둘 이상입니다(셰이더마다 하나).\n", path.c_str());
+                        return false;
+                    }
+                    if(stage != yr::ShaderStage::FRAGMENT) {
+                        std::fprintf(stderr, "%s: 깊이 입력(YR_INPUT_DEPTH)은 조각 셰이더에서만 씁니다.\n", path.c_str());
+                        return false;
+                    }
+                    const size_t open = preprocessed.find('(', d);
+                    const size_t close = open == std::string::npos ? std::string::npos : preprocessed.find(')', open);
+                    if(close == std::string::npos || !IntExpr(preprocessed.substr(open + 1, close - open - 1)).parse(&depthSet) ||
+                       depthSet < 0 || depthSet >= int64_t(yr::SHADER_SET_COUNT)) {
+                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH(set) 의 인자는 0~%u 의 정수 상수식이어야 합니다.\n", path.c_str(), yr::SHADER_SET_COUNT - 1);
+                        return false;
+                    }
+                }
+            }
             const std::string mark = "yr_input_attachments_decl";
             size_t at = preprocessed.find(mark);
             if(at == std::string::npos) {
                 if(preprocessed.find("yr_input_attachment_load") != std::string::npos) {
                     std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENT_LOAD 를 쓰려면 YR_INPUT_ATTACHMENTS(set, mask) 로 먼저 선언합니다.\n", path.c_str());
                     return false;
+                }
+                if(depthSet >= 0) {
+                    out->hasInputAttachments = true;
+                    out->inputAttachmentSet = static_cast<uint32_t>(depthSet);
+                    out->inputAttachmentMask = yr::SHADER_INPUT_DEPTH_BIT;
                 }
                 return true;
             }
@@ -290,9 +326,14 @@ namespace yrsc {
                              (1u << yr::SHADER_INPUT_ATTACHMENT_MAX) - 1);
                 return false;
             }
+            if(depthSet >= 0 && depthSet != set) {
+                std::fprintf(stderr, "%s: YR_INPUT_DEPTH(%lld) 와 YR_INPUT_ATTACHMENTS(%lld, ...) 의 세트가 다릅니다(같은 배열의 마지막 칸).\n", path.c_str(),
+                             static_cast<long long>(depthSet), static_cast<long long>(set));
+                return false;
+            }
             out->hasInputAttachments = true;
             out->inputAttachmentSet = static_cast<uint32_t>(set);
-            out->inputAttachmentMask = static_cast<uint32_t>(mask);
+            out->inputAttachmentMask = static_cast<uint32_t>(mask) | (depthSet >= 0 ? yr::SHADER_INPUT_DEPTH_BIT : 0u);
             return true;
         }
 
@@ -302,24 +343,28 @@ namespace yrsc {
             std::string p = PREAMBLE;
             if(mask == 0) { return p; }
             uint32_t count = 0;
-            for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) { count += (mask >> a) & 1u; }
+            for(uint32_t a = 0; a <= yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) { count += (mask >> a) & 1u; }   // 깊이 비트(마지막 칸)까지
+            const bool colors = (mask & (yr::SHADER_INPUT_DEPTH_BIT - 1u)) != 0;
+            const bool depth = (mask & yr::SHADER_INPUT_DEPTH_BIT) != 0;
             // 하나면 배열이 아닌 변수로 둡니다(Tint 가 길이 1 인 핸들 배열을 읽지 못함 — 레이아웃의 개수는 1 로 같음).
             const std::string n = count == 1 ? std::string() : "[" + std::to_string(count) + "]";
+            // 선언은 배열 하나이고 색 입력이 있으면 YR_INPUT_ATTACHMENTS 가, 깊이만이면 YR_INPUT_DEPTH 가 냅니다(다른 쪽은 빈 매크로).
+            std::string decl;
             if(variant == InputVariant::VULKAN) {
-                p += "#define YR_INPUT_ATTACHMENTS(s, m) layout(input_attachment_index = 0, set = s, binding = 0) uniform subpassInput yr_input_attachments" + n + ";\n";
+                decl = "layout(input_attachment_index = 0, set = s, binding = 0) uniform subpassInput yr_input_attachments" + n + ";";
             }
             else if(variant == InputVariant::TEXTURE) {
                 p += "#extension GL_EXT_samplerless_texture_functions : require\n";
-                p += "#define YR_INPUT_ATTACHMENTS(s, m) layout(set = s, binding = 0) uniform texture2D yr_input_attachments" + n + ";\n";
+                decl = "layout(set = s, binding = 0) uniform texture2D yr_input_attachments" + n + ";";
             }
-            else if(variant == InputVariant::FETCH) {
-                p += "#define YR_INPUT_ATTACHMENTS(s, m)";
+            else if(variant == InputVariant::FETCH) {   // 깊이는 fetch 로 못 읽음(fetch 판을 만들지 않음 — yr_shaderc.cpp)
                 for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
                     if(!((mask >> a) & 1u)) { continue; }
-                    p += " layout(location = " + std::to_string(a) + ") out vec4 yr_input_attachment_" + std::to_string(a) + ";";
+                    decl += " layout(location = " + std::to_string(a) + ") out vec4 yr_input_attachment_" + std::to_string(a) + ";";
                 }
-                p += "\n";
             }
+            p += "#define YR_INPUT_ATTACHMENTS(s, m) " + (colors ? decl : std::string()) + "\n";
+            p += "#define YR_INPUT_DEPTH(s) " + (colors || variant == InputVariant::FETCH ? std::string() : decl) + "\n";
             p += "#define YR_IA_LOAD_CAT(a) YR_IA_LOAD_##a\n";
             p += "#define YR_INPUT_ATTACHMENT_LOAD(a) YR_IA_LOAD_CAT(a)\n";
             uint32_t j = 0;
@@ -330,6 +375,13 @@ namespace yrsc {
                 if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ")\n"; }
                 else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0)\n"; }
                 else if(variant == InputVariant::FETCH) { p += "yr_input_attachment_" + std::to_string(a) + "\n"; }
+            }
+            if(depth) {
+                const std::string slot = count == 1 ? std::string("yr_input_attachments") : "yr_input_attachments[" + std::to_string(count - 1) + "]";
+                p += "#define YR_INPUT_DEPTH_LOAD() ";
+                if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ").r\n"; }
+                else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0).r\n"; }
+                else { p += "0.0\n"; }
             }
             return p;
         }
