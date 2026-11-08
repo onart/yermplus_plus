@@ -496,6 +496,7 @@ namespace yr {
         for (size_t i = 0; i < lightPending.lights.size(); ++i) { lightPending.lights[i]->dropRegistration(lightPending.registrationSlot[i]); }
         for (size_t i = 0; i < occluderPending.occluders.size(); ++i) { occluderPending.occluders[i]->dropRegistration(occluderPending.registrationSlot[i]); }
         for (View3D* v : views) { v->dropScene(this); }
+        if (accel) { accel->scene = nullptr; }   // 선행 연결은 ExecGraph 소멸자가 끊음
     }
 
     bool Scene3DBase::addLightItem(SceneLightBase* light) {
@@ -981,6 +982,7 @@ namespace yr {
             }
         }
         if (records) { uploadRecords(); }
+        if (accel) { accel->gather(); }   // 머리말 "광선": 인스턴스 저장 버퍼 칸 번호가 정해진 뒤
     }
 
     void Scene3DBase::uploadRecords() {
@@ -1183,6 +1185,12 @@ namespace yr {
     const std::vector<uint32_t>& View3D::lightClusterSlot(uint32_t slot) const {
         static const std::vector<uint32_t> empty;
         return slot < clusterWords.size() ? clusterWords[slot] : empty;
+    }
+
+    const ShaderResourceSet& View3D::rayQueryViewSet(uint32_t sceneIndex) const {
+        static const ShaderResourceSet empty;
+        if (sceneIndex >= links.size()) { YR_DEBUG_ALERT("View3D::rayQueryViewSet: 씬 번호가 범위 밖", sceneIndex); return empty; }
+        return links[sceneIndex].rayQuerySet;
     }
 
     void View3D::setSortMode(ViewSortMode mode, const vec3& axis) {
@@ -1415,6 +1423,7 @@ namespace yr {
         for (const Link& l : links) {
             const Scene3DBase& sc = *l.scene;
             const uint32_t viewIndex = static_cast<uint32_t>(&l - links.data()) * comboCount + combo;   // 세트 1 칸 (씬, 조합)
+            const ShaderResourceSet* rayQuerySet = l.rayQuerySet ? &l.rayQuerySet : nullptr;   // 머리말 "광선"
             bool gatheredScene = false;
             for (uint32_t p = 0; p < target->passCount; ++p) {
                 const ScenePass kind = target->passes[p];
@@ -1441,7 +1450,9 @@ namespace yr {
                     if (!instanceSet) { continue; }
                     const auto& item = *sc.blocks[e.motion].items[e.index];
                     const Material* m = item.passMaterial(kind);
-                    const bool variant = clusteredPass && m && m->hasLightClusterShaders(kind);
+                    const bool rayQueryItem = m && m->usesRayQueryViewSet(kind);
+                    if (rayQueryItem && !rayQuerySet) { continue; }   // 이 씬에 광선 판이 없음
+                    const bool variant = !rayQueryItem && clusteredPass && m && m->hasLightClusterShaders(kind);
                     const Pipeline* pipeline = m ? m->pipeline(kind, layout, variant) : nullptr;
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
@@ -1451,7 +1462,7 @@ namespace yr {
                     DrawItem di;
                     di.pipeline = pipeline;
                     if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
-                    di.sets[SCENE_VIEW_SET] = variant ? &clusterSet : &set;
+                    di.sets[SCENE_VIEW_SET] = rayQueryItem ? rayQuerySet : variant ? &clusterSet : &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
                     di.dynamicIndices = dynamicIndices;
@@ -2025,6 +2036,53 @@ namespace yr {
             clusterSetBuffer = clusterSetAtlas = nullptr;
         }
 
+        // 8c. 광선 판(머리말 "광선"): 씬마다 그 빌더의 TLAS 로 (UBO 0 + 아틀라스 1 + 샘플러 2 + TLAS 3). TLAS·UBO·아틀라스가 바뀌면 다시.
+        const bool rayQuery = set && Graphics::supports(GfxFeature::RAY_QUERY);
+        for (Link& l : links) {
+            const SceneAccelBuilder* ab = rayQuery ? l.scene->accel : nullptr;
+            const AccelerationStructure* tlas = ab && ab->topLevel() ? &ab->topLevel() : nullptr;
+            if (!tlas) {
+                l.rayQuerySet = ShaderResourceSet();
+                l.rayQueryTlas = l.rayQueryBuffer = l.rayQueryAtlas = nullptr;
+                continue;
+            }
+            if (l.rayQuerySet && tlas->get() == l.rayQueryTlas && buffer.get() == l.rayQueryBuffer && atlas.get() == l.rayQueryAtlas) { continue; }
+            ShaderSetLayout layout{};
+            std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+            std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+            layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+            layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 1;
+            layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 1;
+            layout.count[static_cast<uint32_t>(ShaderResourceType::ACCELERATION_STRUCTURE)] = 1;
+            const UniformBuffer* buffers[1] = { &buffer };
+            const Texture* textures[1] = { &atlas };
+            const Sampler* samplers[1] = { &shadowSampler };
+            const AccelerationStructure* structures[1] = { tlas };
+            ShaderResourceSetCreationOptions so;
+            so.layout = &layout;
+            so.dynamicUniformBuffers = buffers;
+            so.dynamicUniformBufferCount = 1;
+            so.textures = textures;
+            so.textureCount = 1;
+            so.samplers = samplers;
+            so.samplerCount = 1;
+            so.accelerationStructures = structures;
+            so.accelerationStructureCount = 1;
+            l.rayQuerySet = Graphics::createShaderResourceSet(so);
+            if (l.rayQuerySet) {
+                l.rayQueryTlas = tlas->get();
+                l.rayQueryBuffer = buffer.get();
+                l.rayQueryAtlas = atlas.get();
+            }
+            else {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !rayQueryAlerted) {
+                    YR_DEBUG_ALERT("View3D: 세트 1 광선 판을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    rayQueryAlerted = true;
+                }
+                l.rayQueryTlas = l.rayQueryBuffer = l.rayQueryAtlas = nullptr;
+            }
+        }
+
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
         for (const Target& t : targets) {
@@ -2056,6 +2114,124 @@ namespace yr {
                 }
             }
         }
+    }
+
+    // ================================================================ SceneAccelBuilder
+
+    SceneAccelBuilder::SceneAccelBuilder() : ComputeGraph(this) {}
+
+    SceneAccelBuilder::~SceneAccelBuilder() {
+        // 선행 연결은 ExecGraph 소멸자가 끊습니다. 씬 쪽 포인터만 비웁니다.
+        if (scene && scene->accel == this) { scene->accel = nullptr; }
+    }
+
+    bool SceneAccelBuilder::setScene(Scene3DBase* scene_) {
+        if (scene_ == scene) { return true; }
+        if (scene_ && scene_->accel) { YR_DEBUG_ALERT("SceneAccelBuilder::setScene: 그 씬에 이미 다른 빌더가 있음"); return false; }
+        if (scene) {
+            scene->accel = nullptr;
+            setPredecessor(0, nullptr);
+        }
+        scene = scene_;
+        if (scene) {
+            scene->accel = this;
+            setPredecessor(0, static_cast<ExecGraph*>(scene));
+        }
+        return true;
+    }
+
+    uint64_t SceneAccelBuilder::memorySize() const {
+        uint64_t n = tlas ? tlas.memorySize() : 0;
+        for (const auto& kv : bottoms) {
+            if (kv.second.blas) { n += kv.second.blas.memorySize(); }
+        }
+        return n;
+    }
+
+    size_t SceneAccelBuilder::BottomKeyHash::operator()(const BottomKey& k) const noexcept {
+        uint64_t h = reinterpret_cast<uintptr_t>(k.mesh);
+        h ^= (uint64_t(k.first) << 32 | k.count) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+        return static_cast<size_t>(h);
+    }
+
+    void SceneAccelBuilder::gather() {
+        if (!Graphics::supports(GfxFeature::RAY_QUERY)) { return; }
+        for (auto& kv : bottoms) { kv.second.used = false; }
+        instances.clear();
+        instanceBlas.clear();
+        for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
+            const Scene3DBase::Block& b = scene->blocks[k];
+            const uint32_t base = scene->instanceRecordBase(static_cast<SceneMotion>(k));
+            for (uint32_t i = 0; i < static_cast<uint32_t>(b.items.size()); ++i) {
+                const SceneGeometry& g = b.items[i]->getGeometry();
+                if (g.kind != SceneGeometryKind::TRIANGLES || !g.mesh || g.instances || g.count == 0) { continue; }
+                const BottomKey key{ g.mesh.get(), g.first, g.count };
+                auto it = bottoms.find(key);
+                if (it == bottoms.end()) {
+                    Bottom e;
+                    e.mesh = g.mesh;
+                    BottomLevelCreationOptions bo;
+                    bo.first = g.first;
+                    bo.count = g.count;
+                    e.blas = Graphics::createBottomLevel(g.mesh, bo);
+                    if (e.blas) { fresh.push_back(e.blas); }
+                    // 갱신 가능 메시(UNSUPPORTED)는 머리말 "광선"대로 조용히 뺌
+                    else if (Graphics::lastResult() != GfxResult::DEVICE_LOST && Graphics::lastResult() != GfxResult::UNSUPPORTED && !alerted) {
+                        YR_DEBUG_ALERT("SceneAccelBuilder: BLAS 를 만들지 못함(그 메시는 넣지 않음)", static_cast<uint32_t>(Graphics::lastResult()));
+                        alerted = true;
+                    }
+                    it = bottoms.emplace(key, std::move(e)).first;
+                }
+                it->second.used = true;
+                if (!it->second.blas) { continue; }
+                AccelerationInstance a;
+                std::memcpy(a.transform, b.records[i].world, sizeof(a.transform));
+                a.customIndex = base + i;
+                a.bottomLevel = &it->second.blas;
+                instances.push_back(a);
+                instanceBlas.push_back(it->second.blas.get());
+            }
+        }
+        // 이번에 쓰지 않은 BLAS 는 놓습니다(지난 TLAS 가 쥔 참조는 그 제출이 끝난 뒤 풀림).
+        for (auto it = bottoms.begin(); it != bottoms.end();) {
+            if (it->second.used) { ++it; }
+            else { it = bottoms.erase(it); }
+        }
+        const uint32_t count = static_cast<uint32_t>(instances.size());
+        bool same = tlas && count == lastInstances.size();
+        for (uint32_t i = 0; same && i < count; ++i) {
+            const AccelerationInstance& a = instances[i];
+            const AccelerationInstance& o = lastInstances[i];
+            same = instanceBlas[i] == lastBlas[i] && a.customIndex == o.customIndex && a.mask == o.mask
+                && std::memcmp(a.transform, o.transform, sizeof(a.transform)) == 0;
+        }
+        if (same) { return; }
+        if (!tlas || count > tlas.capacity()) {
+            const uint32_t cap = std::max(count, tlas ? tlas.capacity() * 2 : 16u);
+            AccelerationStructure t = Graphics::createTopLevel(cap);
+            if (!t) {   // 지난 TLAS 그대로, 다음 씬 갱신에서 다시
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !alerted) {
+                    YR_DEBUG_ALERT("SceneAccelBuilder: TLAS 를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    alerted = true;
+                }
+                return;
+            }
+            tlas = t;
+        }
+        if (!tlas.update(instances.data(), count)) {
+            YR_DEBUG_ALERT("SceneAccelBuilder: TLAS 인스턴스를 바꾸지 못함(사용자 번호가 24비트를 넘음)", count);
+            return;
+        }
+        lastInstances.swap(instances);
+        lastBlas.swap(instanceBlas);
+    }
+
+    void SceneAccelBuilder::record(ComputePass& pass) {
+        if (!tlas) { return; }
+        for (const AccelerationStructure& b : fresh) { pass.build(b); }
+        if (!fresh.empty()) { pass.memoryBarrier(); }   // BLAS 쓰기 → TLAS 빌드의 읽기
+        fresh.clear();
+        pass.build(tlas);
     }
 
     // ================================================================ ShadowAtlas

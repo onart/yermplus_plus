@@ -37,7 +37,7 @@ namespace yr {
 
     /// 블롭 종류. GLES 와 WebGL 은 ESSL 하나를 같이 씁니다.
     enum class ShaderTarget : uint32_t {
-        /// Vulkan. SPIR-V 1.0 단어열.
+        /// Vulkan. SPIR-V 1.0 단어열(#pragma yr_ray_query 셰이더는 1.4, SHADER_FLAG_RAY_QUERY).
         SPIRV,
         /// GL 4.6 core. GLSL 460 텍스트(끝에 NUL, size 에는 들지 않음).
         GLSL,
@@ -45,7 +45,7 @@ namespace yr {
         ESSL,
         /// D3D11. FXC SM 5.0 바이트코드.
         DXBC,
-        /// D3D12. DXC SM 6.0 DXIL(서명됨).
+        /// D3D12. DXC SM 6.0 DXIL(서명됨, #pragma yr_ray_query 셰이더는 SM 6.5).
         DXIL,
         /// WebGPU. WGSL 텍스트(끝에 NUL, size 에는 들지 않음).
         WGSL,
@@ -84,12 +84,16 @@ namespace yr {
         SAMPLER,
         /// 저장 이미지(image2D). 원본에 포맷 한정자가 있어야 하고, 세트 안에서 포맷·접근은 하나입니다(ShaderSetLayout).
         STORAGE_TEXTURE,
+        /// 가속 구조(TLAS, accelerationStructureEXT, spec-09a RT2). Vulkan ACCELERATION_STRUCTURE_KHR, D3D12 t 레지스터(SRV). 그 밖의
+        /// 대상에는 블롭이 없습니다(#pragma yr_ray_query 셰이더만 씀).
+        ACCELERATION_STRUCTURE,
     };
-    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 9;
+    constexpr uint32_t SHADER_RESOURCE_TYPE_COUNT = 10;
 
     /// ShaderResourceType 의 나열 순서. 열거형을 고치면 이것도 같이 고칩니다(아래 static_assert 가 개수를 봅니다).
     constexpr char SHADER_RESOURCE_TYPE_ORDER[] =
-        "STATIC_UBO,DYNAMIC_UBO,COMBINED_SAMPLER,INPUT_ATTACHMENT,STATIC_STORAGE,DYNAMIC_STORAGE,SAMPLED_TEXTURE,SAMPLER,STORAGE_TEXTURE";
+        "STATIC_UBO,DYNAMIC_UBO,COMBINED_SAMPLER,INPUT_ATTACHMENT,STATIC_STORAGE,DYNAMIC_STORAGE,SAMPLED_TEXTURE,SAMPLER,STORAGE_TEXTURE,"
+        "ACCELERATION_STRUCTURE";
 
     /// 세트 상한.
     constexpr uint32_t SHADER_SET_COUNT = 4;
@@ -113,7 +117,10 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 3;
+    constexpr uint32_t SHADER_FILE_VERSION = 4;
+    /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
+    /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
+    constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
     /// ShaderSetLayout::d3d11Register·d3d12Register 에서 "그 타입 없음".
     constexpr uint8_t SHADER_NO_REGISTER = 0xFF;
 
@@ -168,7 +175,7 @@ namespace yr {
         uint8_t storageTextureAccess;
         uint16_t reserved;
     };
-    static_assert(sizeof(ShaderSetLayout) == 44, "ShaderSetLayout 크기");
+    static_assert(sizeof(ShaderSetLayout) == 48, "ShaderSetLayout 크기");
 
     /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
     struct ShaderBlobRange {
@@ -229,9 +236,11 @@ namespace yr {
         /// 입력 첨부(YR_INPUT_ATTACHMENTS)의 세트 번호와 마스크(비트 a = 사슬 색 첨부 a). 없으면 마스크 0.
         uint32_t inputAttachmentSet;
         uint32_t inputAttachmentMask;
+        /// SHADER_FLAG_* 의 합.
+        uint32_t flags;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 44 * 4 + 16 + 8 + 8 * 7, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 48 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
 }
 
 #endif

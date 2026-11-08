@@ -27,6 +27,7 @@ namespace yr {
         r.clusterVertexShader = ShaderModule();
         r.clusterFragmentShader = ShaderModule();
         r.clusterSrgbFragmentShader = ShaderModule();
+        r.rayQuery = false;
         r.cache.clear();
         r.present = true;
         return true;
@@ -67,6 +68,15 @@ namespace yr {
         r.opts = PipelineCreationOptions();
         r.cache.clear();
         r.present = false;
+        r.rayQuery = false;
+    }
+
+    bool Material::setRayQueryViewSet(ScenePass kind, bool on) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setRayQueryViewSet: 빈 종류"); return false; }
+        Recipe& r = recipes[kind.index()];
+        if (!r.present) { YR_DEBUG_ALERT("Material::setRayQueryViewSet: 조리법이 없는 종류", kind.index()); return false; }
+        r.rayQuery = on;
+        return true;
     }
 
     bool Material::prepare(ScenePass kind, const TargetLayout& layout, bool clustered) {

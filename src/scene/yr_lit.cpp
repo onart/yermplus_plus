@@ -15,6 +15,8 @@
 #include "scene/lit_cluster_tonemap_srgb_frag_yrsh.h"
 #include "scene/lit_gbuffer_frag_yrsh.h"
 #include "scene/lit_gbuffer_tonemap_frag_yrsh.h"
+#include "scene/lit_rayquery_vert_yrsh.h"
+#include "scene/lit_rayquery_frag_yrsh.h"
 #include "scene/deferred_lighting_vert_yrsh.h"
 #include "scene/deferred_lighting_frag_yrsh.h"
 #include "scene/deferred_lighting_tonemap_frag_yrsh.h"
@@ -37,15 +39,25 @@ namespace yr {
         { 3, 32, 4, VertexType::F32, false },
     };
 
-    bool LitPipeline::create(LitOutput output_) {
+    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_) {
         if (output_ != LitOutput::HDR && output_ != LitOutput::TONEMAPPED) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
             return false;
         }
+        if (shadowMode_ != LitShadowMode::SHADOW_MAP && shadowMode_ != LitShadowMode::RAY_QUERY) {
+            YR_DEBUG_ALERT("LitPipeline::create: 모르는 그림자 꼴", static_cast<uint32_t>(shadowMode_));
+            return false;
+        }
+        if (shadowMode_ == LitShadowMode::RAY_QUERY && output_ != LitOutput::HDR) {
+            YR_DEBUG_ALERT("LitPipeline::create: RAY_QUERY 는 HDR 출력만");
+            return false;
+        }
         if (isCreated()) {
             if (output_ != output) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 출력 꼴로 만듦"); return false; }
+            if (shadowMode_ != shadowMode) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 그림자 꼴로 만듦"); return false; }
             return true;
         }
+        const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
         if (!kinds[0].isValid()) {
             const ScenePass k[PASS_COUNT + 3] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
@@ -68,9 +80,17 @@ namespace yr {
         so.data = lit_vert_yrsh;
         so.size = lit_vert_yrsh_size;
         ShaderModule vs = Graphics::createShaderModule(so);
-        if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
+        // ray query 판(머리말 "그림자"): 정점·조각 둘 다 세트 1 광선 판. RAY_QUERY 없는 백엔드는 모듈 생성이 UNSUPPORTED(원인은 lastReason).
+        ShaderModule rqvs;
+        if (rq && vs) {
+            so.data = lit_rayquery_vert_yrsh;
+            so.size = lit_rayquery_vert_yrsh_size;
+            rqvs = Graphics::createShaderModule(so);
+        }
+        if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
+        else if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
         else { so.data = lit_tonemap_frag_yrsh; so.size = lit_tonemap_frag_yrsh_size; }
-        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        ShaderModule fs = vs && (!rq || rqvs) ? Graphics::createShaderModule(so) : ShaderModule();
         ShaderModule fsSrgb;
         if (output_ == LitOutput::TONEMAPPED && fs) {
             so.data = lit_tonemap_srgb_frag_yrsh;
@@ -85,7 +105,7 @@ namespace yr {
         }
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다.
         ShaderModule cvs, cfs, cfsSrgb;
-        const bool clusters = Graphics::supports(GfxFeature::STORAGE_BUFFER);
+        const bool clusters = !rq && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query 판은 forward+ 변형 없음
         if (clusters && gfs) {
             so.data = lit_cluster_vert_yrsh;
             so.size = lit_cluster_vert_yrsh_size;
@@ -114,12 +134,16 @@ namespace yr {
         sa.addressU = sa.addressV = sa.addressW = AddressMode::REPEAT;
         Sampler smp = n ? Graphics::createSampler(sa) : Sampler();
         if (!smp) {
-            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+            // RAY_QUERY 를 지원하지 않는 백엔드에서 ray query 판을 고른 것은 윗단이 supports 로 미리 물을 일이라 조용히(원인은 lastReason)
+            const bool unsupportedRq = rq && !rqvs && Graphics::lastResult() == GfxResult::UNSUPPORTED;
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !unsupportedRq) {
                 YR_DEBUG_ALERT("LitPipeline::create: 셰이더·텍스처·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
         vertexShader = vs;
+        rayQueryVertexShader = rqvs;
+        shadowMode = shadowMode_;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
         gbufferFragmentShader = gfs;
@@ -245,6 +269,8 @@ namespace yr {
             return false;
         }
 
+        // ray query 판(LitShadowMode::RAY_QUERY, 빌트인 조각일 때): 불투명·반투명은 정점도 광선 판이고 세트 1 광선 판으로 그립니다.
+        const bool rq = !fragment && pipeline.shadowMode == LitShadowMode::RAY_QUERY;
         PipelineCreationOptions po;
         pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
         if (mode_ == LitMode::SOLID) {
@@ -253,7 +279,10 @@ namespace yr {
             po.fragmentShader = &fs;
             po.depthStencil.comparison = CompareOp::EQUAL;
             po.depthStencil.depthWrite = false;
+            if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
             setPass(pipeline.opaque(), po);
+            if (rq) { setRayQueryViewSet(pipeline.opaque(), true); }
+            po.vertexShader = &pipeline.vertexShader;
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
             clearPass(pipeline.transparent());
@@ -295,7 +324,9 @@ namespace yr {
             clearPass(pipeline.shadow());   // 반투명은 그림자를 드리우지 않음
             clearPass(pipeline.gbuffer());
             clearPass(pipeline.forwardOnly());
+            if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
             setPass(pipeline.transparent(), po);
+            if (rq) { setRayQueryViewSet(pipeline.transparent(), true); }
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
         }

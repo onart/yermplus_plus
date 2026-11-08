@@ -215,6 +215,8 @@ namespace yrsc {
                 *cls = readonly ? RegisterClass::T : RegisterClass::U;
                 return true;
             }
+            // 가속 구조는 SRV(RaytracingAccelerationStructure)라 t 입니다. DXIL(D3D12)만 닿습니다(supportedTargets 가 DXBC 를 뺌).
+            if(type == yr::ShaderResourceType::ACCELERATION_STRUCTURE) { *cls = RegisterClass::T; return true; }
             // 결합 샘플러는 supportedTargets 가 이미 D3D 를 뺐습니다.
             return false;
         }
@@ -250,11 +252,11 @@ namespace yrsc {
             return true;
         }
 
-        bool makeHlsl(const std::string& path, const std::vector<uint32_t>& spirv, bool d3d12, Layout* layout, std::string* out) {
+        bool makeHlsl(const std::string& path, const std::vector<uint32_t>& spirv, bool d3d12, bool rayQuery, Layout* layout, std::string* out) {
             if(!assignRegisters(path, d3d12, layout)) { return false; }
             spirv_cross::CompilerHLSL comp(spirv);
             spirv_cross::CompilerHLSL::Options hopts = comp.get_hlsl_options();
-            hopts.shader_model = d3d12 ? 60 : 50;
+            hopts.shader_model = d3d12 ? (rayQuery ? 65 : 60) : 50;
             // 읽기만 하는 저장 텍스처는 SRV(Texture2D)로. 레지스터 매김(assignRegisters 의 t)과 짝입니다.
             hopts.nonwritable_uav_texture_as_srv = true;
             comp.set_hlsl_options(hopts);
@@ -295,10 +297,11 @@ namespace yrsc {
         }
 
 #if defined(YRSC_HAS_D3D)
-        const char* profileOf(yr::ShaderStage stage, bool sm6) {
-            if(stage == yr::ShaderStage::VERTEX) { return sm6 ? "vs_6_0" : "vs_5_0"; }
-            if(stage == yr::ShaderStage::FRAGMENT) { return sm6 ? "ps_6_0" : "ps_5_0"; }
-            if(stage == yr::ShaderStage::COMPUTE) { return sm6 ? "cs_6_0" : "cs_5_0"; }
+        /// sm6 이면 DXC 프로필(rayQuery 면 *_6_5 — #pragma yr_ray_query), 아니면 FXC *_5_0.
+        const char* profileOf(yr::ShaderStage stage, bool sm6, bool rayQuery = false) {
+            if(stage == yr::ShaderStage::VERTEX) { return sm6 ? (rayQuery ? "vs_6_5" : "vs_6_0") : "vs_5_0"; }
+            if(stage == yr::ShaderStage::FRAGMENT) { return sm6 ? (rayQuery ? "ps_6_5" : "ps_6_0") : "ps_5_0"; }
+            if(stage == yr::ShaderStage::COMPUTE) { return sm6 ? (rayQuery ? "cs_6_5" : "cs_6_0") : "cs_5_0"; }
             return nullptr;
         }
 
@@ -321,14 +324,14 @@ namespace yrsc {
             return ok;
         }
 
-        bool compileDxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, std::vector<uint8_t>* out) {
+        bool compileDxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, bool rayQuery, std::vector<uint8_t>* out) {
             IDxcCompiler3* compiler = nullptr;
             if(FAILED(DxcCreateInstance(CLSID_DxcCompiler, __uuidof(IDxcCompiler3), reinterpret_cast<void**>(&compiler)))) {
                 std::fprintf(stderr, "%s: DXC(dxcompiler.dll)를 열 수 없습니다. 도구 옆에 dxcompiler.dll·dxil.dll 이 있어야 합니다.\n", path.c_str());
                 return false;
             }
             std::wstring profile;
-            for(const char* c = profileOf(stage, true); *c; ++c) { profile += static_cast<wchar_t>(*c); }
+            for(const char* c = profileOf(stage, true, rayQuery); *c; ++c) { profile += static_cast<wchar_t>(*c); }
             LPCWSTR args[] = { L"-E", L"main", L"-T", profile.c_str(), L"-O3", L"-Qstrip_debug", L"-Qstrip_reflect" };
             DxcBuffer source{ hlsl.data(), hlsl.size(), DXC_CP_UTF8 };
             IDxcResult* result = nullptr;
@@ -715,7 +718,7 @@ namespace yrsc {
 
         if(mask & bit(yr::ShaderTarget::SPIRV)) {
             setAbortContext(path + " → SPIR-V 검증");
-            if(validateSpirv(spirv, path)) {
+            if(validateSpirv(spirv, path, src.rayQuery)) {
                 auto& b = out->blob[static_cast<uint32_t>(yr::ShaderTarget::SPIRV)];
                 b.resize(spirv.size() * 4);
                 std::memcpy(b.data(), spirv.data(), b.size());
@@ -811,10 +814,10 @@ namespace yrsc {
             if(!(mask & bit(t))) { continue; }
 #if defined(YRSC_HAS_D3D)
             std::string hlsl;
-            setAbortContext(path + (d3d12 ? " → HLSL SM 6.0 / DXC" : " → HLSL SM 5.0 / FXC"));
+            setAbortContext(path + (d3d12 ? (src.rayQuery ? " → HLSL SM 6.5 / DXC" : " → HLSL SM 6.0 / DXC") : " → HLSL SM 5.0 / FXC"));
             auto& b = out->blob[static_cast<uint32_t>(t)];
-            if(makeHlsl(path, texture, d3d12 != 0, layout, &hlsl) &&
-               (d3d12 ? compileDxc(path, hlsl, layout->stage, &b) : compileFxc(path, hlsl, layout->stage, &b))) {
+            if(makeHlsl(path, texture, d3d12 != 0, src.rayQuery, layout, &hlsl) &&
+               (d3d12 ? compileDxc(path, hlsl, layout->stage, src.rayQuery, &b) : compileFxc(path, hlsl, layout->stage, &b))) {
                 out->mask |= bit(t);
             }
             else { ok = false; }

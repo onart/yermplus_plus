@@ -18,6 +18,8 @@ namespace yr {
     GpuTestBlock* createDeferredPerfBlock();
     GpuTestBlock* createViewRayBlock();
     GpuTestBlock* createProxyBoxBlock();
+    GpuTestBlock* createRayQueryBlock();
+    GpuTestBlock* createRtShadowBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -36,6 +38,8 @@ namespace yr {
         { "deferredperf", "S7e frame times: forward / forward+ / deferred chain / deferred + clusters x light count x HDR/TONEMAPPED (measurement; --frames 1000, YR_CHAIN_UNMERGED=1 for Vulkan unmerged)", createDeferredPerfBlock },
         { "viewray", "RT1 view_ray.glsl: pixel/depth -> world -> depth on this backend's offscreen convention (raster half) and on 4 conventions x 4 rotations (sweep half), plus prevViewProj with camera moves and cutHistory", createViewRayBlock },
         { "proxybox", "RT1 PROCEDURAL_AABB proxy box with conservative depth vs raster box (mutual occlusion, CPU ray-traced reference), NONE not drawn, scene instance storage buffer contents (frames > 6)", createProxyBoxBlock },
+        { "rayquery", "RT2 acceleration structures (3 mesh position layouts, moving instance, BLAS swap) + ray query shadow vs a CPU ray tracer (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRayQueryBlock },
+        { "rtshadow", "RT2 lit directional shadow: shadow map (left) vs ray query via SceneAccelBuilder (right), HDR forward, moving box (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtShadowBlock },
         { nullptr, nullptr, nullptr },
     };
 }

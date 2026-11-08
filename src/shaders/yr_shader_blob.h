@@ -43,6 +43,8 @@ namespace yr {
         /// 입력 첨부(YR_INPUT_ATTACHMENTS)의 세트 번호와 마스크(비트 a = 사슬 색 첨부 a). 입력 첨부가 없으면 마스크 0.
         uint32_t inputAttachmentSet() const;
         uint32_t inputAttachmentMask() const;
+        /// ray query 셰이더(원본의 #pragma yr_ray_query, SHADER_FLAG_RAY_QUERY)인가.
+        bool rayQuery() const;
         /// 세트의 레이아웃(개수·D3D 레지스터·읽기 전용 표시). set 이 범위 밖이면 nullptr.
         const ShaderSetLayout* setLayout(uint32_t set) const;
         /// 그 대상의 블롭. 없으면(미지원·굽지 않음) nullptr 이고 size 는 0. 텍스트 블롭은 NUL 로 끝납니다(size 에는 안 듦).

@@ -35,6 +35,10 @@
 //           로 줍니다(yr_scene.h 머리말 "그림자"). SOLID 머티리얼은 그 종류에 깊이만(조각 셰이더 없음, 마스크 0, GREATER·씀) + 깊이
 //           바이어스(setShadowBias, 기본 상수 -1·기울기 -1.5·clamp 0 — 역 Z 라 음수가 빛에서 멀어짐)로 그리고, BLENDED 는 그리지 않습니다.
 //           받는 쪽은 lit_main.glsl 이 빛마다 yrShadow(light_layout.glsl)를 곱합니다. CSM 행렬은 csmSplits·csmCascade 로 셉니다.
+//           ray query 판(LitShadowMode::RAY_QUERY, spec-09a RT2): 방향광은 TLAS 에 광선 하나(visibility_rayquery.glsl), 점·스폿은
+//           그림자 맵 그대로. 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_rayquery.*(세트 1 광선 판,
+//           Material::setRayQueryViewSet)이고, 보기는 그 씬의 SceneAccelBuilder TLAS 로 만든 광선 판 세트 1(View3D::rayQueryViewSet)로
+//           그립니다(없으면 그 종류를 그리지 않음). 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다. forward+ 변형은 없습니다.
 //   G 버퍼  deferred(spec-06f) 용으로 LitPipeline 은 종류 둘을 더 등록합니다(passes() 밖): gbuffer()(앞→뒤)·forwardOnly()(앞→뒤).
 //           빌트인 조각 셰이더로 만든 SOLID 머티리얼은 gbuffer 에 G 버퍼 쓰기(lit_gbuffer.frag, 깊이 선행 없이 GREATER·씀)를 받고,
 //           조각 셰이더를 바꾼 SOLID(사용자 조명 모델)는 G 버퍼에 담을 수 없으므로 gbuffer 대신 forwardOnly 에 불투명 조리법(GREATER·씀,
@@ -99,6 +103,14 @@ namespace yr {
         TONEMAPPED,
     };
 
+    /// LitPipeline 의 방향광 그림자 꼴(머리말 "그림자", spec-09a Q7).
+    enum class LitShadowMode : uint8_t {
+        /// 그림자 맵(아틀라스, yrShadow).
+        SHADOW_MAP,
+        /// 방향광은 TLAS 에 광선 하나(ray query), 점·스폿은 그림자 맵. HDR 출력만, Graphics::supports(RAY_QUERY) 인 백엔드만.
+        RAY_QUERY,
+    };
+
     /// LitMaterial 이 그리는 종류(머리말 "모드").
     enum class LitMode : uint8_t {
         /// 깊이 선행 + 불투명.
@@ -130,9 +142,13 @@ namespace yr {
         /// 종류 셋을 등록하고(처음 한 번) output 의 셰이더 모듈·텍스처·샘플러를 만듭니다. 이미 만들었으면 아무것도 하지 않고 true
         /// (출력 꼴은 처음 만든 것 그대로, 다르면 알린 뒤 false). 실패하면 만든 것을 버리고 false 이고 다시 부를 수 있습니다(종류는 다시
         /// 등록하지 않음). 디바이스가 없거나 잃었으면(DEVICE_LOST) 조용히, 그 밖에는 디버그에서 알립니다. 출력이 열거형 밖이면 알린 뒤 false.
-        bool create(LitOutput output = LitOutput::HDR);
+        /// shadowMode 가 RAY_QUERY 이면 불투명·반투명 조각·정점 셰이더가 ray query 판(lit_rayquery.*, 세트 1 광선 판)이고 forward+ 판을
+        /// 만들지 않습니다. HDR 출력이 아니면 알린 뒤 false, 셰이더를 만들지 못하면(RAY_QUERY 없는 백엔드 — Graphics::lastReason) false.
+        /// 이미 만든 것과 그림자 꼴이 다르면 알린 뒤 false.
+        bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP);
         bool isCreated() const noexcept { return static_cast<bool>(white); }
         LitOutput getOutput() const noexcept { return output; }
+        LitShadowMode getShadowMode() const noexcept { return shadowMode; }
 
         ScenePass depthPrepass() const noexcept { return kinds[0]; }
         ScenePass opaque() const noexcept { return kinds[1]; }
@@ -180,10 +196,12 @@ namespace yr {
         ShaderModule clusterVertexShader;   // forward+ 판(머리말 "forward+", 저장 버퍼가 없으면 빔)
         ShaderModule clusterFragmentShader;
         ShaderModule clusterSrgbFragmentShader;
+        ShaderModule rayQueryVertexShader;  // RAY_QUERY 판(세트 1 광선 판, SHADOW_MAP 이면 빔) — 조각은 fragmentShader 자리
         Texture white;
         Texture flatNormal;
         Sampler sampler;
         LitOutput output = LitOutput::HDR;
+        LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP;
     };
 
     /// lit 머티리얼: 값(세트 2 의 정적 UBO)과 텍스처 넷 + 샘플러. 항목에 Material 로 그대로 줍니다(item.setMaterial(&m)).

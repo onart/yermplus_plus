@@ -130,6 +130,18 @@
 //   파이프라인 보기 갱신(tick)이 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼에 Material::prepare 를 부릅니다
 //           (바로 앞 항목과 같은 머티리얼은 다시 부르지 않음). record 는 찾기만 합니다. 화면 노드는 스왑체인이 아직 없으면(색 NONE)
 //           건너뛰므로 첫 프레임, 그리고 표면을 다시 만들며 포맷이 바뀐 프레임에는 맞는 파이프라인이 없어 그리지 않습니다.
+//   광선    가속 구조(spec-09a RT2, 준고급 GfxFeature::RAY_QUERY). 윗단이 씬마다 SceneAccelBuilder 하나를 두고(setScene, 엔진이 알아서
+//           만들지 않음) 광선을 읽는 패스 노드의 선행으로 겁니다. 씬 갱신 끝(세트 3·인스턴스 저장 버퍼를 올린 뒤)이 빌더의 TLAS 인스턴스를
+//           모읍니다: 구분 STATIC·DYNAMIC·SEMI 순서로 구획마다, 기하 종류 TRIANGLES 이고 메시가 있고 인스턴스 메시가 없고 count 가
+//           0 이 아닌 항목 하나가 인스턴스 하나입니다(변환 = 인스턴스 저장 버퍼 칸의 world, 사용자 번호 = instanceRecordBase(구분) + 번호,
+//           마스크 0xFF). 안 그림·덮어쓰기는 보지 않습니다(광선은 머티리얼 종류와 무관). PROCEDURAL_AABB·인스턴스 메시 항목은 아직
+//           넣지 않고, 갱신 가능 메시(BLAS 가 UNSUPPORTED)도 알리지 않고 뺍니다. BLAS 는 (메시, first, count)마다 하나를 빌더가 만들어 들고, 이번 갱신에 쓰지 않은 것은 놓습니다(TLAS 를 쓴
+//           제출이 끝난 뒤 풀림). 인스턴스가 지난 갱신과 같으면 TLAS 를 고치지 않고(빌드 없음), 용량이 모자라면 두 배로 새로 만듭니다
+//           (핸들이 바뀜). 빌더의 실행(컴퓨트 노드)이 새 BLAS 들 → memoryBarrier → TLAS 를 빌드합니다. RAY_QUERY 가 없는 백엔드에서는
+//           모으지 않고 TLAS 는 빈 핸들입니다.
+//           보기는 세트 1 의 광선 판(rayQueryViewSet: 보통 판 세 자리 + TLAS — 바인딩 3, 씬마다 한 벌)을 그 씬 빌더의 TLAS 로 만들고,
+//           record 는 항목 머티리얼의 그 종류가 광선 판을 쓰면(Material::setRayQueryViewSet) 그 씬의 광선 판으로 그립니다(동적 번호는
+//           보통 판과 같음). 광선 판이 없는 씬(빌더 없음·TLAS 없음·RAY_QUERY 없음)에서는 그 항목을 그리지 않습니다.
 
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
@@ -142,6 +154,7 @@
 #include <cstdint>
 #include <memory>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace yr {
@@ -153,6 +166,7 @@ namespace yr {
     class PresentGraph;
     class Material;
     class LightClusterBuilder;
+    class SceneAccelBuilder;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -783,6 +797,7 @@ namespace yr {
         friend class SceneLightBase;
         friend class SceneOccluderBase;
         friend class View3D;
+        friend class SceneAccelBuilder;
     public:
         Scene3DBase(const Scene3DBase&) = delete;
         Scene3DBase& operator=(const Scene3DBase&) = delete;
@@ -960,6 +975,7 @@ namespace yr {
         std::vector<uint32_t> recordDirty;             // 이번 upload 의 SEMI 칸(정렬, 저장 버퍼용 사본)
         bool recordAlerted = false;                    // 생성 실패 알림을 한 번만
         std::vector<View3D*> views;   // 이 씬을 보는 보기
+        SceneAccelBuilder* accel = nullptr;   // 이 씬의 가속 구조 빌더(머리말 "광선", setScene)
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1. 보기의 컬링 결과가 아직 맞는지 봄
         SceneBounds boundsType;
     };
@@ -1132,6 +1148,9 @@ namespace yr {
         /// 마지막 보기 갱신 때 세트 1 칸 slot(viewSlot 번호)의 클러스터 칸(SceneClusterHeader + words, yr_cluster.h). 클러스터가 없는
         /// 칸·범위 밖은 빈 배열. 다음 보기 갱신까지 유효합니다(올린 것의 CPU 사본).
         const std::vector<uint32_t>& lightClusterSlot(uint32_t slot) const;
+        /// sceneIndex 번째 씬의 세트 1 광선 판(머리말 "광선": 동적 UBO 0 + 아틀라스 1 + 비교 샘플러 2 + TLAS 3, 동적 번호는 viewSlot).
+        /// 그 씬에 빌더·TLAS 가 없거나 RAY_QUERY 가 없거나 만들지 못했으면 빈 핸들. 범위 밖 번호는 디버그에서 알린 뒤 빈 핸들.
+        const ShaderResourceSet& rayQueryViewSet(uint32_t sceneIndex) const;
         /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
         /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
         uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
@@ -1149,6 +1168,10 @@ namespace yr {
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
             SceneLightBlock lights;                          // 이번 보기 갱신에서 고른 빛
             std::vector<SceneLightData> clusterLights;       // forward+: 클러스터 빛 배열(점·스폿, 점수 순)
+            ShaderResourceSet rayQuerySet;                   // 세트 1 광선 판(rayQueryViewSet)
+            const detail::GfxObject* rayQueryTlas = nullptr; // 광선 판에 든 TLAS·세트 1 UBO·아틀라스(바뀌면 다시 만듦)
+            const detail::GfxObject* rayQueryBuffer = nullptr;
+            const detail::GfxObject* rayQueryAtlas = nullptr;
         };
         /// 세트 1 칸 하나((씬, 조합)마다).
         struct Slot {
@@ -1250,9 +1273,60 @@ namespace yr {
         float clusterNear = 0.1f, clusterFar = 1000.0f;
         uint32_t clusterSceneLimit = 1024, clusterMax = 256;
         bool clusterAlerted = false;        // 클러스터 수 상한·생성 실패 알림을 한 번만
+        bool rayQueryAlerted = false;       // 광선 판 생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
+    };
+
+    /// 씬 하나의 가속 구조 빌더(머리말 "광선", spec-09a RT2). 컴퓨트 노드이고(기록 콜백은 자기), 광선을 읽는 패스 노드의 선행으로
+    /// 윗단이 겁니다. 빌드는 직렬 노드에서만 되므로 setParallel 을 켜지 않습니다. 복사·이동하지 않습니다. tick 스레드 전용.
+    /// 빌더와 씬은 어느 것이 먼저 소멸해도 됩니다(씬이 먼저면 빌더는 씬 없음, TLAS 는 마지막 것 그대로).
+    class SceneAccelBuilder final : public ComputeGraph, ComputeRecorder {
+        friend class Scene3DBase;
+    public:
+        SceneAccelBuilder();
+        /// 씬에서 떼어냅니다.
+        ~SceneAccelBuilder() override;
+        SceneAccelBuilder(const SceneAccelBuilder&) = delete;
+        SceneAccelBuilder& operator=(const SceneAccelBuilder&) = delete;
+
+        /// 모을 씬. 씬을 이 노드의 선행(키 0)에 겁니다. nullptr 이면 떼어냅니다(TLAS·BLAS 는 그대로 둠). 씬에 이미 다른 빌더가 있으면
+        /// 알린 뒤 false(아무것도 안 바꿈). 다음 씬 갱신부터 모읍니다. 그래프 구조를 바꾸므로 그래프 실행 중에 부르지 않습니다.
+        bool setScene(Scene3DBase* scene);
+        Scene3DBase* getScene() const noexcept { return scene; }
+        /// 마지막 씬 갱신이 모은 TLAS(셰이더 세트의 ACCELERATION_STRUCTURE 자리). 없으면 빈 핸들. 용량을 늘리면 핸들이 바뀝니다.
+        const AccelerationStructure& topLevel() const noexcept { return tlas; }
+        /// 들고 있는 BLAS 와 TLAS 결과 버퍼의 바이트 합(측정용, AccelerationStructure::memorySize).
+        uint64_t memorySize() const;
+
+    private:
+        struct BottomKey {
+            const detail::GfxObject* mesh;
+            uint32_t first, count;
+            bool operator==(const BottomKey& o) const noexcept { return mesh == o.mesh && first == o.first && count == o.count; }
+        };
+        struct BottomKeyHash {
+            size_t operator()(const BottomKey& k) const noexcept;
+        };
+        struct Bottom {
+            Mesh mesh;                     // 키의 메시를 쥠(주소가 다른 메시에 다시 쓰이지 않게)
+            AccelerationStructure blas;    // 비었으면 만들지 못함(다시 시도하지 않음)
+            bool used = false;
+        };
+        /// 씬 갱신 끝(Scene3DBase::upload)에서 부름.
+        void gather();
+        void record(ComputePass& pass) override;
+
+        std::unordered_map<BottomKey, Bottom, BottomKeyHash> bottoms;
+        std::vector<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
+        std::vector<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
+        std::vector<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)
+        std::vector<AccelerationInstance> lastInstances;    // TLAS 에 준 것(bottomLevel 은 따라가지 않음)
+        std::vector<const detail::GfxObject*> lastBlas;     // lastInstances 의 BLAS(TLAS 가 쥐고 있어 주소가 다시 쓰이지 않음)
+        AccelerationStructure tlas;
+        Scene3DBase* scene = nullptr;
+        bool alerted = false;                               // 생성 실패 알림을 한 번만
     };
 
     // ================================================================ 2D

@@ -373,8 +373,13 @@ namespace yr {
         /// 작업 묶음(셰이더의 local_size) x × y × z 개. 축마다 장치 한도를 넘거나 0 이면 알리고 건너뜁니다.
         /// 파이프라인을 묶기 전이거나 쓰는 세트 자리에 정한 세트가 없으면 알리고 건너뜁니다.
         void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
-        /// 앞 디스패치들의 저장 리소스 쓰기를 뒤 디스패치가 보게 합니다(위 위험 절).
+        /// 앞 디스패치들의 저장 리소스 쓰기를 뒤 디스패치가 보게 합니다(위 위험 절). 가속 구조 빌드(build)도 같은 규칙입니다: 앞에서 빌드한
+        /// BLAS 를 뒤 TLAS 빌드가 읽거나, 빌드 결과를 뒤 디스패치가 읽으면 그 사이에 부릅니다.
         void memoryBarrier();
+        /// 가속 구조를 빌드합니다(준고급 RAY_QUERY, yr_gfx_resource.h 의 가속 구조 절). BLAS 는 아직 빌드하지 않았을 때만, TLAS 는 인스턴스가
+        /// 바뀐 뒤 처음일 때만 빌드하고 그 밖에는 아무것도 하지 않습니다. 빌드를 기록한 노드는 끝에서 결과를 뒤 노드의 셰이더 읽기에 넘깁니다.
+        /// TLAS 의 인스턴스가 가리키는 BLAS 는 이 노드의 앞쪽 build(뒤에 memoryBarrier)나 앞선 노드에서 빌드되어 있어야 합니다(아니면 알리고 건너뜀).
+        void build(const AccelerationStructure& structure);
 
     private:
         friend class ComputeGraph;

@@ -22,8 +22,11 @@
 #   include <android/native_window.h>
 #endif
 
-// VMA 구현은 이 번역 단위 하나에서 켭니다. API 1.0 이고, 로더를 링크하므로 정적 함수 포인터(기본값)를 씁니다.
-#define VMA_VULKAN_VERSION 1000000
+// VMA 구현은 이 번역 단위 하나에서 켭니다. 1.2 까지의 길을 컴파일하고(VULKAN_API_CAP), 판은 만들 때 장치 판을 줍니다. 함수는 동적으로
+// 얻습니다(vkGetInstanceProcAddr·vkGetDeviceProcAddr) — 정적이면 1.1·1.2 함수를 링크해야 하는데 android-28 의 libvulkan 에는 1.2 가 없음.
+#define VMA_VULKAN_VERSION 1002000
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #define VMA_IMPLEMENTATION
 #if defined(_MSC_VER) && !defined(__clang__)
 #   pragma warning(push, 0)
@@ -68,6 +71,12 @@ namespace yr {
     namespace {
         const char* const VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
         const char* const DEVICE_EXTENSIONS[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+        /// 인스턴스·장치 API 판의 상한(spec-09a Q1). 인스턴스·장치는 로더·장치가 내는 판과 이것 중 작은 쪽으로 만듭니다. 1.0 장치는 그대로
+        /// 돌고 RAY_QUERY 만 거짓입니다. 올릴 때는 이 상수와 VMA_VULKAN_VERSION 을 함께 올립니다(1.4 는 헤더도, spec-09a 「상한 비교」).
+        constexpr uint32_t VULKAN_API_CAP = VK_API_VERSION_1_2;
+        /// RAY_QUERY 에 필요한 장치 확장(1.2 코어 밖). buffer_device_address·descriptor_indexing·spirv_1_4 는 1.2 코어입니다.
+        const char* const RAY_QUERY_EXTENSIONS[] = { VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+            VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME };
 
         // ---- 큐 제출 번호 (spec-04b §6) ------------------------------------------------------
         //
@@ -255,6 +264,7 @@ namespace yr {
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,            // SAMPLED_TEXTURE
             VK_DESCRIPTOR_TYPE_SAMPLER,                  // SAMPLER
             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,            // STORAGE_TEXTURE
+            VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,   // ACCELERATION_STRUCTURE(장치가 RAY_QUERY 일 때만 세트에 옴)
         };
         static_assert(std::size(DESCRIPTOR_TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
 
@@ -606,14 +616,16 @@ namespace yr {
                     }
                 }
                 // 새 블록: 타입마다 세트당 넉넉한 기본값(UBO 2·동적 UBO 1·저장 버퍼 1·동적 저장 버퍼 1·텍스처 4·샘플러 2·저장 텍스처 1
-                // → × 세트 수), 이 세트가 더 크면 그만큼.
-                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 1, 1, 4, 2, 1 };
+                // → × 세트 수), 이 세트가 더 크면 그만큼. 가속 구조는 그 확장을 켠 장치에서만 풀에 둘 수 있어 기본값이 0 이고, 그 타입을 쓰는
+                // 세트가 처음 올 때 세트 16 개분을 둡니다(세트 1 광선 판 — 씬·조합마다 하나라 적음).
+                constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 1, 1, 4, 2, 1, 0 };
+                constexpr uint32_t ACCEL = static_cast<uint32_t>(ShaderResourceType::ACCELERATION_STRUCTURE);
                 auto b = std::make_unique<Block>();
                 b->sets = SETS_PER_BLOCK;
                 VkDescriptorPoolSize sizes[SHADER_RESOURCE_TYPE_COUNT]{};
                 uint32_t sizeCount = 0;
                 for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
-                    b->count[t] = std::max<uint32_t>(PER_SET[t] * SETS_PER_BLOCK, layout.count[t]);
+                    b->count[t] = std::max<uint32_t>(PER_SET[t] * SETS_PER_BLOCK, t == ACCEL ? layout.count[t] * 16u : layout.count[t]);
                     if(b->count[t] == 0) continue;
                     sizes[sizeCount++] = { DESCRIPTOR_TYPES[t], b->count[t] };
                 }
@@ -693,6 +705,21 @@ namespace yr {
                 bool depthBiasClamp = false;        // 깊이 바이어스 clamp(없으면 clamp 를 무시)
                 bool compute = false;               // 그래픽스 큐 계열이 컴퓨트도 함(COMPUTE·STORAGE_BUFFER·STORAGE_TEXTURE)
             } features;
+            uint32_t instanceApi = VK_API_VERSION_1_0;   // 인스턴스를 만든 판(로더 판과 VULKAN_API_CAP 중 작은 쪽)
+            uint32_t deviceApi = VK_API_VERSION_1_0;     // 장치를 쓰는 판(장치 판·instanceApi 중 작은 쪽)
+            /// ray query(spec-09a RT2). 켜졌으면 확장·기능을 켠 장치이고 아래 함수가 있습니다. 꺼졌으면 reason 이 원인(GfxReason).
+            struct {
+                bool enabled = false;
+                GfxReason reason = GfxReason::API_VERSION;
+                VkDeviceSize scratchAlignment = 1;          // minAccelerationStructureScratchOffsetAlignment
+                PFN_vkGetBufferDeviceAddress getBufferDeviceAddress = nullptr;
+                PFN_vkCreateAccelerationStructureKHR createAccelerationStructure = nullptr;
+                PFN_vkDestroyAccelerationStructureKHR destroyAccelerationStructure = nullptr;
+                PFN_vkGetAccelerationStructureBuildSizesKHR getBuildSizes = nullptr;
+                PFN_vkGetAccelerationStructureDeviceAddressKHR getAccelerationStructureAddress = nullptr;
+                PFN_vkCmdBuildAccelerationStructuresKHR cmdBuild = nullptr;
+                uint64_t batch = 1;                         // 빌드 묶음 번호(ComputePass::build 가 모으고 flushBuilds 가 올림)
+            } rq;
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
             RenderPassCache renderPasses;           // 파이프라인용 호환 렌더 패스 표(디바이스 수명)
             DescriptorPools descriptorPools;        // 세트를 나눠 주는 풀 블록들
@@ -826,6 +853,8 @@ namespace yr {
                 vma = VK_NULL_HANDLE;
                 hasTransferQueue = false;
                 features = {};
+                rq = {};
+                deviceApi = VK_API_VERSION_1_0;
                 device = VK_NULL_HANDLE;
                 graphicsQueue = VK_NULL_HANDLE;
                 gpu = VK_NULL_HANDLE;
@@ -930,7 +959,12 @@ namespace yr {
             app.pEngineName = "YERM";
             app.applicationVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
             app.engineVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
-            app.apiVersion = VK_API_VERSION_1_0;
+            // 로더 판(1.0 로더에는 vkEnumerateInstanceVersion 이 없음)과 상한 중 작은 쪽. 1.0 로더에 더 높은 판을 주면 생성이 실패합니다.
+            uint32_t loaderApi = VK_API_VERSION_1_0;
+            auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+            if(enumerateVersion && enumerateVersion(&loaderApi) != VK_SUCCESS) loaderApi = VK_API_VERSION_1_0;
+            ctx->instanceApi = std::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(loaderApi), VK_API_VERSION_MINOR(loaderApi), 0), VULKAN_API_CAP);
+            app.apiVersion = ctx->instanceApi;
 
             std::vector<const char*> ext = instanceExtensions();
             std::vector<const char*> layers;
@@ -1032,15 +1066,36 @@ namespace yr {
             vkGetPhysicalDeviceProperties(ctx->gpu, &props);
             ctx->limits = props.limits;
 
+            VmaVulkanFunctions vf{};
+            vf.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+            vf.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
             VmaAllocatorCreateInfo ai{};
             ai.physicalDevice = ctx->gpu;
             ai.device = ctx->device;
             ai.instance = ctx->instance;
-            ai.vulkanApiVersion = VK_API_VERSION_1_0;
+            ai.vulkanApiVersion = ctx->deviceApi;
+            ai.pVulkanFunctions = &vf;
+            if(ctx->rq.enabled) ai.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;   // 가속 구조 입력·결과·스크래치의 장치 주소
             VkResult r = vmaCreateAllocator(&ai, &ctx->vma);
             if(r != VK_SUCCESS) {
                 ctx->vma = VK_NULL_HANDLE;
                 return r;
+            }
+            if(ctx->rq.enabled) {
+                auto load = [](const char* name) { return vkGetDeviceProcAddr(ctx->device, name); };
+                ctx->rq.getBufferDeviceAddress = reinterpret_cast<PFN_vkGetBufferDeviceAddress>(load("vkGetBufferDeviceAddress"));
+                ctx->rq.createAccelerationStructure = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(load("vkCreateAccelerationStructureKHR"));
+                ctx->rq.destroyAccelerationStructure = reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(load("vkDestroyAccelerationStructureKHR"));
+                ctx->rq.getBuildSizes = reinterpret_cast<PFN_vkGetAccelerationStructureBuildSizesKHR>(load("vkGetAccelerationStructureBuildSizesKHR"));
+                ctx->rq.getAccelerationStructureAddress =
+                    reinterpret_cast<PFN_vkGetAccelerationStructureDeviceAddressKHR>(load("vkGetAccelerationStructureDeviceAddressKHR"));
+                ctx->rq.cmdBuild = reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(load("vkCmdBuildAccelerationStructuresKHR"));
+                if(!ctx->rq.getBufferDeviceAddress || !ctx->rq.createAccelerationStructure || !ctx->rq.destroyAccelerationStructure
+                    || !ctx->rq.getBuildSizes || !ctx->rq.getAccelerationStructureAddress || !ctx->rq.cmdBuild) {
+                    LOGWITH("Vulkan ray query functions are missing although the extensions are enabled; RAY_QUERY is off");
+                    ctx->rq.enabled = false;
+                    ctx->rq.reason = GfxReason::DEVICE_EXTENSION;
+                }
             }
             VkPhysicalDeviceMemoryProperties mp;
             vkGetPhysicalDeviceMemoryProperties(ctx->gpu, &mp);
@@ -1149,13 +1204,68 @@ namespace yr {
                 wanted.dualSrcBlend = available.dualSrcBlend;
                 wanted.depthBiasClamp = available.depthBiasClamp;
 
+                // ---- ray query(spec-09a RT2): 판 1.2 이상 + 확장 셋 + 기능 비트(Features2 사슬로 묻고 켬) + 컴퓨트 큐(빌드 명령) ----
+                const uint32_t deviceApi = std::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), 0),
+                    ctx->instanceApi);
+                uint32_t familyCount = 0;
+                vkGetPhysicalDeviceQueueFamilyProperties(gpu, &familyCount, nullptr);
+                std::vector<VkQueueFamilyProperties> families(familyCount);
+                vkGetPhysicalDeviceQueueFamilyProperties(gpu, &familyCount, families.data());
+                const bool computeFamily = (families[family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+                std::vector<const char*> extensions(std::begin(DEVICE_EXTENSIONS), std::end(DEVICE_EXTENSIONS));
+                VkPhysicalDeviceFeatures2 features2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+                VkPhysicalDeviceVulkan12Features vk12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+                VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+                VkPhysicalDeviceRayQueryFeaturesKHR rqFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+                GfxReason rqReason = GfxReason::NONE;
+                VkDeviceSize scratchAlignment = 1;
+                if(deviceApi < VK_API_VERSION_1_2) rqReason = GfxReason::API_VERSION;
+                else {
+                    for(const char* e : RAY_QUERY_EXTENSIONS) if(!hasDeviceExtension(gpu, e)) rqReason = GfxReason::DEVICE_EXTENSION;
+                }
+                auto getFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(vkGetInstanceProcAddr(ctx->instance, "vkGetPhysicalDeviceFeatures2"));
+                auto getProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(ctx->instance, "vkGetPhysicalDeviceProperties2"));
+                if(rqReason == GfxReason::NONE && (!getFeatures2 || !getProperties2)) rqReason = GfxReason::API_VERSION;
+                if(rqReason == GfxReason::NONE) {
+                    features2.pNext = &vk12;
+                    vk12.pNext = &asFeatures;
+                    asFeatures.pNext = &rqFeatures;
+                    getFeatures2(gpu, &features2);
+                    if(!vk12.bufferDeviceAddress || !asFeatures.accelerationStructure || !rqFeatures.rayQuery || !computeFamily) {
+                        rqReason = GfxReason::DEVICE_FEATURE;
+                    }
+                    VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+                    VkPhysicalDeviceProperties2 props2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+                    props2.pNext = &asProps;
+                    getProperties2(gpu, &props2);
+                    scratchAlignment = std::max<VkDeviceSize>(1, asProps.minAccelerationStructureScratchOffsetAlignment);
+                }
+                if(rqReason == GfxReason::NONE) {
+                    // 켤 것만 남깁니다(물은 값에는 쓰지 않는 기능도 켜져 있음). 나머지 기능은 Features2 의 features 로.
+                    VkPhysicalDeviceVulkan12Features want12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+                    want12.bufferDeviceAddress = VK_TRUE;
+                    vk12 = want12;
+                    VkPhysicalDeviceAccelerationStructureFeaturesKHR wantAs{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+                    wantAs.accelerationStructure = VK_TRUE;
+                    asFeatures = wantAs;
+                    VkPhysicalDeviceRayQueryFeaturesKHR wantRq{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+                    wantRq.rayQuery = VK_TRUE;
+                    rqFeatures = wantRq;
+                    features2.pNext = &vk12;
+                    vk12.pNext = &asFeatures;
+                    asFeatures.pNext = &rqFeatures;
+                    features2.features = wanted;
+                    for(const char* e : RAY_QUERY_EXTENSIONS) extensions.push_back(e);
+                }
+
                 VkDeviceCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
                 info.queueCreateInfoCount = hasTransfer ? 2 : 1;
                 info.pQueueCreateInfos = q;
-                info.pEnabledFeatures = &wanted;
-                info.enabledExtensionCount = static_cast<uint32_t>(sizeof(DEVICE_EXTENSIONS) / sizeof(DEVICE_EXTENSIONS[0]));
-                info.ppEnabledExtensionNames = DEVICE_EXTENSIONS;
+                info.pEnabledFeatures = rqReason == GfxReason::NONE ? nullptr : &wanted;   // 사슬이면 features2.features 로
+                info.pNext = rqReason == GfxReason::NONE ? &features2 : nullptr;
+                info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+                info.ppEnabledExtensionNames = extensions.data();
 
                 const VkResult r = vkCreateDevice(gpu, &info, nullptr, &ctx->device);
                 if(r != VK_SUCCESS) {
@@ -1166,6 +1276,10 @@ namespace yr {
                 }
                 ctx->gpu = gpu;
                 ctx->graphicsFamily = family;
+                ctx->deviceApi = deviceApi;
+                ctx->rq.enabled = rqReason == GfxReason::NONE;
+                ctx->rq.reason = rqReason;
+                ctx->rq.scratchAlignment = scratchAlignment;
                 vkGetDeviceQueue(ctx->device, family, 0, &ctx->graphicsQueue);
                 ctx->hasTransferQueue = hasTransfer;
                 ctx->features.anisotropy = available.samplerAnisotropy == VK_TRUE;
@@ -1176,13 +1290,7 @@ namespace yr {
                 ctx->features.depthBiasClamp = available.depthBiasClamp == VK_TRUE;
                 // 컴퓨트 노드도 그래픽스 큐에 냅니다(비동기 컴퓨트 큐는 범위 밖). 그 계열이 컴퓨트를 못 하면 컴퓨트 없음.
                 // 사양은 그래픽스 계열이 있으면 그래픽스 + 컴퓨트 계열이 하나는 있다고만 하므로 고른 계열을 직접 봅니다.
-                {
-                    uint32_t n = 0;
-                    vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
-                    std::vector<VkQueueFamilyProperties> families(n);
-                    vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, families.data());
-                    ctx->features.compute = (families[family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
-                }
+                ctx->features.compute = computeFamily;
                 ++ctx->generation;
                 const VkResult rr = createResourceObjects(transferFamily);
                 if(rr != VK_SUCCESS) {
@@ -1197,6 +1305,9 @@ namespace yr {
                 else {
                     LOGWITH("Vulkan", props.deviceName, "type", static_cast<int>(props.deviceType), "queue family", family, "(no transfer-only family)");
                 }
+                LOGWITH("Vulkan API", VK_API_VERSION_MAJOR(ctx->deviceApi), ".", VK_API_VERSION_MINOR(ctx->deviceApi), "(instance",
+                    VK_API_VERSION_MAJOR(ctx->instanceApi), ".", VK_API_VERSION_MINOR(ctx->instanceApi), "), ray query",
+                    ctx->rq.enabled ? "on" : "off", "reason", static_cast<uint32_t>(ctx->rq.reason));
                 return true;
             }
         }
@@ -1649,6 +1760,8 @@ namespace yr {
             uint32_t vertexStride = 0, vertexCapacity = 0;
             uint32_t indexSize = 0, indexCapacity = 0;
             VkDeviceSize indexOffset = 0;   // 인덱스 영역 시작(4 바이트 정렬)
+            uint32_t positionOffset = 0;    // 가속 구조가 읽는 위치(MeshCreationOptions, 생성은 보지 않음 — createBottomLevel 이 검사)
+            MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
             // 유니폼 버퍼·저장 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
@@ -2088,6 +2201,12 @@ namespace yr {
         b->size = indexed ? b->indexOffset + VkDeviceSize(b->indexSize) * b->indexCapacity : vertexBytes;
         b->usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
             | (indexed ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+        // ray query 장치의 고정 메시는 BLAS 입력이 될 수 있게(장치 주소). 메시 쪽에서는 알 수 없으므로 모두 켭니다.
+        if(o.fixed && ctx->rq.enabled) {
+            b->usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        }
+        b->positionOffset = o.positionOffset;
+        b->positionFormat = o.positionFormat;
 
         BufferCopy& c = b->copies[0];
         VkResult r = createVkBuffer(b->size, b->usage, !o.fixed, &c.buffer, &c.alloc, &c.mapped);
@@ -2939,6 +3058,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
             return {};
         }
+        // ray query 셰이더(SPIR-V 1.4)는 ray query 장치에서만(아니면 그 원인)
+        if(blob.rayQuery() && !ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
         size_t codeSize = 0;
         const void* code = blob.code(ShaderTarget::SPIRV, &codeSize);
         if(!code) {
@@ -3488,6 +3612,344 @@ namespace yr {
     void ComputePipeline::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
     // =====================================================================
+    // 가속 구조 (spec-09a RT2)
+    // =====================================================================
+    //
+    // 결과 버퍼(ACCELERATION_STRUCTURE_STORAGE + 장치 주소) 하나에 VkAccelerationStructureKHR 하나입니다. 생성은 빌드 크기만 물어 만들고,
+    // 빌드는 컴퓨트 노드의 ComputePass::build 가 노드 명령 버퍼에 장치 빌드로 기록합니다(직접 인자만 — indirectBuild·hostCommands 없음).
+    //   BLAS  입력은 고정 메시 버퍼의 위치·인덱스(장치 주소). 한 번 빌드하면 다시 빌드하지 않습니다. 크기 질의는 그 삼각형 수로.
+    //   TLAS  인스턴스 버퍼는 CPU 가 쓰는 메모리의 링 사본이고(갱신 가능 버퍼와 같은 사본 규칙), update 는 그림자(shadow)만 바꿉니다.
+    //         빌드할 때 바뀌었으면 쓸 수 있는 사본에 그림자를 통째로 옮겨 그 사본으로 다시 빌드합니다(크기 질의는 용량으로). 인스턴스가
+    //         가리키는 BLAS 의 참조는 그림자 쪽(refs)과 지금 GPU 구조 쪽(builtRefs)이 쥐고, 다시 빌드할 때 지난 builtRefs 를 그 빌드 노드의
+    //         번호에 매달아 놓습니다(지난 구조를 훑던 그리기는 모두 그 앞 번호로 냄).
+    // 배리어: 노드의 첫 빌드 앞에 전역 배리어 하나(앞선 모든 쓰기 → 빌드 입력 읽기, 앞선 훑기 → 다시 빌드), 노드 끝에 빌드 쓰기 → 뒤의 셰이더
+    // 읽기(ComputeGraph::execute). 빌드끼리(BLAS → TLAS)는 콜백의 memoryBarrier 가 칩니다. 빌드는 모았다가 memoryBarrier·dispatch·기록 끝에서
+    // 명령 하나로 냅니다(스크래치는 그 묶음 하나로 잡고 칸마다 장치 정렬).
+
+    namespace {
+        struct AccelObject : VulkanObject {
+            AccelerationStructureKind kind = AccelerationStructureKind::BOTTOM_LEVEL;
+            VkBuffer buffer{};
+            VmaAllocation alloc{};
+            VkAccelerationStructureKHR handle{};
+            VkDeviceAddress address = 0;
+            VkDeviceSize size = 0;              // 결과 버퍼
+            VkDeviceSize buildScratch = 0;      // 빌드 스크래치
+            bool built = false;                 // 빌드를 기록함
+            uint64_t builtBatch = 0;            // 그 빌드의 묶음 번호(같은 묶음의 TLAS 가 읽으면 memoryBarrier 가 빠진 것)
+            // BLAS
+            Mesh mesh;
+            VkDeviceAddress vertexAddress = 0;  // 범위의 첫 정점 위치
+            VkDeviceAddress indexAddress = 0;   // 범위의 첫 인덱스(인덱스 없는 메시는 0)
+            VkFormat vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+            VkDeviceSize vertexStride = 0;
+            uint32_t maxVertex = 0;
+            VkIndexType indexType = VK_INDEX_TYPE_NONE_KHR;
+            uint32_t primitiveCount = 0;
+            // TLAS
+            uint32_t capacity = 0;
+            bool fastTrace = false;
+            bool dirty = false;                 // 그림자가 지난 빌드 뒤에 바뀜
+            std::vector<VkAccelerationStructureInstanceKHR> shadow;   // 지금 인스턴스(개수 = shadow.size())
+            std::vector<AccelerationStructure> refs;                  // shadow[i] 의 BLAS
+            std::vector<AccelerationStructure> builtRefs;             // 지금 GPU 구조가 가리키는 BLAS
+            BufferCopy copies[Graphics::MAX_RING_COPIES]{};           // 인스턴스 버퍼 링 사본(CPU 가 쓰는 메모리, 용량 × 64B)
+            uint32_t copyCount = 0;
+        };
+
+        void destroyAccel(VulkanObject* o, VmaAllocator vma) {
+            auto a = static_cast<AccelObject*>(o);
+            if(vma) {
+                if(a->handle) ctx->rq.destroyAccelerationStructure(ctx->device, a->handle, nullptr);
+                if(a->buffer) vmaDestroyBuffer(vma, a->buffer, a->alloc);
+                for(uint32_t i = 0; i < a->copyCount; ++i) vmaDestroyBuffer(vma, a->copies[i].buffer, a->copies[i].alloc);
+            }
+            delete a;   // 메시·BLAS 참조도 여기서 놓임
+        }
+
+        void releaseAccelGpu(VulkanObject* o, VmaAllocator vma) {
+            auto a = static_cast<AccelObject*>(o);
+            if(a->handle) ctx->rq.destroyAccelerationStructure(ctx->device, a->handle, nullptr);
+            if(a->buffer) vmaDestroyBuffer(vma, a->buffer, a->alloc);
+            for(uint32_t i = 0; i < a->copyCount; ++i) vmaDestroyBuffer(vma, a->copies[i].buffer, a->copies[i].alloc);
+            a->handle = VK_NULL_HANDLE;
+            a->buffer = VK_NULL_HANDLE;
+            a->copyCount = 0;
+        }
+
+        /// 다시 빌드한 TLAS 가 더는 가리키지 않는 BLAS 참조 묶음. 그 빌드 노드의 번호가 끝나면 놓입니다.
+        struct AccelRefsObject : VulkanObject {
+            std::vector<AccelerationStructure> refs;
+        };
+
+        void destroyAccelRefs(VulkanObject* o, VmaAllocator) { delete static_cast<AccelRefsObject*>(o); }
+
+        /// 빈 핸들·옛 디바이스의 것이면 알리고 nullptr.
+        AccelObject* liveAccel(detail::GfxObject* o) {
+            auto a = static_cast<AccelObject*>(o);
+            if(!a || !isCurrent(a)) {
+                YR_DEBUG_ALERT("acceleration structure handle is empty or belongs to a destroyed device");
+                return nullptr;
+            }
+            return a;
+        }
+    }
+
+    AccelerationStructure Graphics::createBottomLevel(const Mesh& mesh, const BottomLevelCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(!ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        collectRetired();
+        const auto m = static_cast<const BufferObject*>(mesh.get());
+        if(!m || !isCurrent(m) || m->vertexStride == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!m->fixed) {   // 모양이 바뀌는 메시의 다시 빌드·refit 은 아직 없음
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+            return {};
+        }
+        // 위치 형식(spec-09a 보충 1): 오프셋 + 형식 크기 ≤ 정점 간격, 주소·간격은 성분 크기의 배수
+        constexpr VkFormat FORMATS[] = { VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16_SNORM };
+        constexpr uint32_t BYTES[] = { 12, 8, 8, 4 };
+        constexpr uint32_t COMPONENT[] = { 4, 4, 2, 2 };
+        const uint32_t f = static_cast<uint32_t>(m->positionFormat);
+        if(f >= std::size(FORMATS) || m->positionOffset + BYTES[f] > m->vertexStride || m->positionOffset % COMPONENT[f] || m->vertexStride % COMPONENT[f]) {
+            LOGWITH("createBottomLevel: position offset", m->positionOffset, "/ format", f, "does not fit the vertex stride", m->vertexStride);
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        VkFormatProperties fp{};
+        vkGetPhysicalDeviceFormatProperties(ctx->gpu, FORMATS[f], &fp);
+        if(!(fp.bufferFeatures & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_FORMAT);
+            return {};
+        }
+        const bool indexed = m->indexSize != 0;
+        const uint32_t total = indexed ? m->copies[0].indexCount : m->copies[0].vertexCount;
+        const uint32_t count = o.count ? o.count : (o.first <= total ? total - o.first : 0);
+        if(o.first > total || count > total - o.first || count == 0 || count % 3) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto a = std::make_unique<AccelObject>();
+        a->kind = AccelerationStructureKind::BOTTOM_LEVEL;
+        VkBufferDeviceAddressInfo bai{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+        bai.buffer = m->copies[0].buffer;
+        const VkDeviceAddress base = ctx->rq.getBufferDeviceAddress(ctx->device, &bai);
+        a->vertexFormat = FORMATS[f];
+        a->vertexStride = m->vertexStride;
+        a->vertexAddress = base + m->positionOffset + (indexed ? 0 : VkDeviceSize(o.first) * m->vertexStride);
+        a->indexAddress = indexed ? base + m->indexOffset + VkDeviceSize(o.first) * m->indexSize : 0;
+        a->indexType = indexed ? (m->indexSize == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32) : VK_INDEX_TYPE_NONE_KHR;
+        a->maxVertex = indexed ? m->copies[0].vertexCount - 1 : count - 1;
+        a->primitiveCount = count / 3;
+        a->mesh = mesh;
+
+        VkAccelerationStructureGeometryKHR g{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+        g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+        g.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+        g.geometry.triangles.vertexFormat = a->vertexFormat;
+        g.geometry.triangles.vertexData.deviceAddress = a->vertexAddress;
+        g.geometry.triangles.vertexStride = a->vertexStride;
+        g.geometry.triangles.maxVertex = a->maxVertex;
+        g.geometry.triangles.indexType = a->indexType;
+        g.geometry.triangles.indexData.deviceAddress = a->indexAddress;
+        VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+        info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        info.geometryCount = 1;
+        info.pGeometries = &g;
+        VkAccelerationStructureBuildSizesInfoKHR sizes{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        ctx->rq.getBuildSizes(ctx->device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &a->primitiveCount, &sizes);
+
+        VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bi.size = sizes.accelerationStructureSize;
+        bi.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VkResult r = vmaCreateBuffer(ctx->vma, &bi, &ai, &a->buffer, &a->alloc, nullptr);
+        if(r == VK_SUCCESS) {
+            VkAccelerationStructureCreateInfoKHR ci{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+            ci.buffer = a->buffer;
+            ci.size = sizes.accelerationStructureSize;
+            ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+            r = ctx->rq.createAccelerationStructure(ctx->device, &ci, nullptr, &a->handle);
+        }
+        if(r != VK_SUCCESS) {
+            destroyAccel(a.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        VkAccelerationStructureDeviceAddressInfoKHR adi{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
+        adi.accelerationStructure = a->handle;
+        a->address = ctx->rq.getAccelerationStructureAddress(ctx->device, &adi);
+        a->size = sizes.accelerationStructureSize;
+        a->buildScratch = sizes.buildScratchSize;
+        a->destroy = destroyAccel;
+        a->releaseGpu = releaseAccelGpu;
+        a->generation = ctx->generation;
+        ctx->live.link(a.get());
+        detail::setGfxResult(GfxResult::OK);
+        return AccelerationStructure(a.release());
+    }
+
+    AccelerationStructure Graphics::createTopLevel(uint32_t capacity, const TopLevelCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(!ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        collectRetired();
+        if(capacity == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto a = std::make_unique<AccelObject>();
+        a->kind = AccelerationStructureKind::TOP_LEVEL;
+        a->capacity = capacity;
+        a->fastTrace = o.preferFastTrace;
+
+        VkAccelerationStructureGeometryKHR g{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+        g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+        g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+        g.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+        g.geometry.instances.arrayOfPointers = VK_FALSE;
+        VkAccelerationStructureBuildGeometryInfoKHR info{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+        info.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+        info.flags = a->fastTrace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
+        info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+        info.geometryCount = 1;
+        info.pGeometries = &g;
+        VkAccelerationStructureBuildSizesInfoKHR sizes{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+        ctx->rq.getBuildSizes(ctx->device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &capacity, &sizes);
+
+        VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bi.size = sizes.accelerationStructureSize;
+        bi.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VmaAllocationCreateInfo ai{};
+        ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        VkResult r = vmaCreateBuffer(ctx->vma, &bi, &ai, &a->buffer, &a->alloc, nullptr);
+        if(r == VK_SUCCESS) {
+            VkAccelerationStructureCreateInfoKHR ci{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR };
+            ci.buffer = a->buffer;
+            ci.size = sizes.accelerationStructureSize;
+            ci.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+            r = ctx->rq.createAccelerationStructure(ctx->device, &ci, nullptr, &a->handle);
+        }
+        if(r != VK_SUCCESS) {
+            destroyAccel(a.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        VkAccelerationStructureDeviceAddressInfoKHR adi{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR };
+        adi.accelerationStructure = a->handle;
+        a->address = ctx->rq.getAccelerationStructureAddress(ctx->device, &adi);
+        a->size = sizes.accelerationStructureSize;
+        a->buildScratch = sizes.buildScratchSize;
+        a->dirty = true;   // 인스턴스 0 개로도 한 번은 빌드해야 셰이더가 읽을 수 있음
+        a->destroy = destroyAccel;
+        a->releaseGpu = releaseAccelGpu;
+        a->generation = ctx->generation;
+        ctx->live.link(a.get());
+        detail::setGfxResult(GfxResult::OK);
+        return AccelerationStructure(a.release());
+    }
+
+    void AccelerationStructure::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    AccelerationStructureKind AccelerationStructure::kind() const {
+        auto a = static_cast<const AccelObject*>(get());
+        if(!a) {
+            YR_DEBUG_ALERT("empty AccelerationStructure handle");
+            return AccelerationStructureKind::BOTTOM_LEVEL;
+        }
+        return a->kind;
+    }
+
+    bool AccelerationStructure::update(const AccelerationInstance* instances, uint32_t count) {
+        YR_GFX_TICK_ONLY(false);
+        AccelObject* a = liveAccel(get());
+        if(!a || a->kind != AccelerationStructureKind::TOP_LEVEL || count > a->capacity || (count && !instances)) return false;
+        for(uint32_t i = 0; i < count; ++i) {
+            const auto b = instances[i].bottomLevel ? static_cast<const AccelObject*>(instances[i].bottomLevel->get()) : nullptr;
+            if(!b || !isCurrent(b) || b->kind != AccelerationStructureKind::BOTTOM_LEVEL || instances[i].customIndex >= (1u << 24)) {
+                YR_DEBUG_ALERT("AccelerationStructure::update: instance", i, "has no live bottom level or a custom index over 24 bits");
+                return false;
+            }
+        }
+        a->shadow.resize(count);
+        a->refs.resize(count);
+        for(uint32_t i = 0; i < count; ++i) {
+            const AccelerationInstance& s = instances[i];
+            VkAccelerationStructureInstanceKHR& v = a->shadow[i];
+            std::memcpy(&v.transform, s.transform, sizeof(v.transform));
+            v.instanceCustomIndex = s.customIndex;
+            v.mask = s.mask;
+            v.instanceShaderBindingTableRecordOffset = 0;
+            v.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+            v.accelerationStructureReference = static_cast<const AccelObject*>(s.bottomLevel->get())->address;
+            if(a->refs[i].get() != s.bottomLevel->get()) a->refs[i] = *s.bottomLevel;
+        }
+        a->dirty = true;
+        return true;
+    }
+
+    bool AccelerationStructure::updateRange(const AccelerationInstance* instances, uint32_t first, uint32_t count) {
+        YR_GFX_TICK_ONLY(false);
+        AccelObject* a = liveAccel(get());
+        if(!a || a->kind != AccelerationStructureKind::TOP_LEVEL || first > a->shadow.size() || count > a->shadow.size() - first
+            || (count && !instances)) return false;
+        for(uint32_t i = 0; i < count; ++i) {
+            const auto b = instances[i].bottomLevel ? static_cast<const AccelObject*>(instances[i].bottomLevel->get()) : nullptr;
+            if(!b || !isCurrent(b) || b->kind != AccelerationStructureKind::BOTTOM_LEVEL || instances[i].customIndex >= (1u << 24)) {
+                YR_DEBUG_ALERT("AccelerationStructure::updateRange: instance", first + i, "has no live bottom level or a custom index over 24 bits");
+                return false;
+            }
+        }
+        for(uint32_t i = 0; i < count; ++i) {
+            const AccelerationInstance& s = instances[i];
+            VkAccelerationStructureInstanceKHR& v = a->shadow[first + i];
+            std::memcpy(&v.transform, s.transform, sizeof(v.transform));
+            v.instanceCustomIndex = s.customIndex;
+            v.mask = s.mask;
+            v.instanceShaderBindingTableRecordOffset = 0;
+            v.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+            v.accelerationStructureReference = static_cast<const AccelObject*>(s.bottomLevel->get())->address;
+            if(a->refs[first + i].get() != s.bottomLevel->get()) a->refs[first + i] = *s.bottomLevel;
+        }
+        if(count) a->dirty = true;
+        return true;
+    }
+
+    uint32_t AccelerationStructure::capacity() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a && a->kind == AccelerationStructureKind::TOP_LEVEL ? a->capacity : 0;
+    }
+
+    uint32_t AccelerationStructure::instanceCount() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a && a->kind == AccelerationStructureKind::TOP_LEVEL ? static_cast<uint32_t>(a->shadow.size()) : 0;
+    }
+
+    uint64_t AccelerationStructure::memorySize() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a ? a->size : 0;
+    }
+
+    bool AccelerationStructure::isBuilt() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a && isCurrent(a) && a->built;
+    }
+
+    // =====================================================================
     // 셰이더 리소스 세트 (spec-04b G2g)
     // =====================================================================
 
@@ -3552,6 +4014,8 @@ namespace yr {
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
             std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부, 서브패스 안 레이아웃 SHADER_READ_ONLY)
+            std::vector<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS)
+            std::vector<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
             bool inputDepth = false;                            // inputAttachments 의 마지막이 깊이 첨부(레이아웃 DEPTH_STENCIL_READ_ONLY)
             /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
@@ -3601,6 +4065,11 @@ namespace yr {
                 std::vector<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size()
                     + storageBuffers.size() + dynamicStorageBuffers.size());
                 std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size() + storageTextures.size() + inputAttachments.size());
+                std::vector<VkAccelerationStructureKHR> accelHandles;
+                for(const AccelObject* a : accelObjects) accelHandles.push_back(a->handle);
+                VkWriteDescriptorSetAccelerationStructureKHR accelWrite{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
+                accelWrite.accelerationStructureCount = static_cast<uint32_t>(accelHandles.size());
+                accelWrite.pAccelerationStructures = accelHandles.data();
                 VkWriteDescriptorSet writes[SHADER_RESOURCE_TYPE_COUNT]{};
                 uint32_t writeCount = 0;
                 size_t nb = 0, ni = 0;
@@ -3652,6 +4121,9 @@ namespace yr {
                             images[ni++] = { VK_NULL_HANDLE, static_cast<const TextureObject*>(inputAttachments[i].get())->view,
                                              depthInput ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
                         }
+                    }
+                    else if(bd.resource == ShaderResourceType::ACCELERATION_STRUCTURE) {
+                        w.pNext = &accelWrite;
                     }
                     else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러)
                         YR_DEBUG_ALERT("unsupported resource type in set", static_cast<uint32_t>(bd.resource));
@@ -3727,6 +4199,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
+        // 가속 구조 자리는 ray query 장치에서만(아니면 그 원인)
+        if(count(ShaderResourceType::ACCELERATION_STRUCTURE) && !ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
 
         // ---- 개수: 레이아웃의 타입별 개수와 같아야 함. 샘플러를 생략하면 텍스처마다 기본 샘플러(개수가 같을 때만) ----
         const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
@@ -3735,25 +4212,37 @@ namespace yr {
             || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))
             || o.storageBufferCount != count(ShaderResourceType::STATIC_STORAGE)
             || o.dynamicStorageBufferCount != count(ShaderResourceType::DYNAMIC_STORAGE)
-            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)) {
+            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)
+            || o.accelerationStructureCount != count(ShaderResourceType::ACCELERATION_STRUCTURE)) {
             LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
                 count(ShaderResourceType::SAMPLER), ", storage buffer", o.storageBufferCount, "/", count(ShaderResourceType::STATIC_STORAGE),
                 ", dynamic storage buffer", o.dynamicStorageBufferCount, "/", count(ShaderResourceType::DYNAMIC_STORAGE),
-                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ")");
+                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ", acceleration structure",
+                o.accelerationStructureCount, "/", count(ShaderResourceType::ACCELERATION_STRUCTURE), ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
             || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)
             || (o.storageBufferCount && !o.storageBuffers) || (o.dynamicStorageBufferCount && !o.dynamicStorageBuffers)
-            || (o.storageTextureCount && !o.storageTextures)) {
+            || (o.storageTextureCount && !o.storageTextures) || (o.accelerationStructureCount && !o.accelerationStructures)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
 
         auto s = std::make_unique<SetObject>();
+        // 가속 구조: 지금 디바이스의 TLAS
+        for(uint32_t i = 0; i < o.accelerationStructureCount; ++i) {
+            const auto a = o.accelerationStructures[i] ? static_cast<AccelObject*>(o.accelerationStructures[i]->get()) : nullptr;
+            if(!a || !isCurrent(a) || a->kind != AccelerationStructureKind::TOP_LEVEL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->accels.push_back(*o.accelerationStructures[i]);
+            s->accelObjects.push_back(a);
+        }
         // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
         for(uint32_t pass = 0; pass < 2; ++pass) {
             const bool dynamicSlot = pass == 1;
@@ -3892,6 +4381,7 @@ namespace yr {
             case GfxFeature::POINT_LIST: return false;
             case GfxFeature::STORAGE_TEXTURE: return ctx->features.compute;
             case GfxFeature::PARALLEL_RECORDING: return ctx->pool != nullptr;
+            case GfxFeature::RAY_QUERY: return ctx->rq.enabled;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -4516,6 +5006,7 @@ namespace yr {
             }
             p->markUsed(w.set->graphicsUse);
             for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* a : w.set->accelObjects) p->markUsed(a->graphicsUse);
         }
 
         // ---- 버퍼: 같은 사본이면 생략. 쓴 버퍼와 사본에 번호를 찍음 ----
@@ -6348,11 +6839,156 @@ namespace yr {
             RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
             RenderPassObject::BoundSet bound[SHADER_SET_COUNT];
             bool wrote = false;                        // 쓰는 저장 자리가 든 세트로 디스패치함 → 노드 끝에서 넘김
+            // ---- 가속 구조 빌드(spec-09a RT2, 직렬 노드만) ----
+            std::vector<AccelObject*> builds;          // 모은 빌드(memoryBarrier·dispatch·기록 끝에서 명령 하나로)
+            bool buildBarrier = false;                 // 이 기록의 첫 빌드 앞 전역 배리어를 쳤음
+            bool built = false;                        // 빌드를 기록함 → 노드 끝에서 넘김
 
             /// 리소스의 graphicsUse 에 이 기록의 번호를 찍습니다(병렬이면 목록에 모아 waitRecording 이 찍음 — RenderPassObject::markUsed 와 같음).
             void markUsed(uint64_t& graphicsUse) {
                 if(parallelJob) used.push_back(&graphicsUse);
                 else graphicsUse = serial;
+            }
+
+            /// 모은 빌드를 명령 하나로 기록합니다(머리말 "가속 구조"). 없으면 아무것도 안 함.
+            void flushBuilds() {
+                if(builds.empty()) return;
+                if(!buildBarrier) {   // 앞선 모든 쓰기(메시 업로드·컴퓨트) → 빌드 입력 읽기, 앞선 훑기 → 다시 빌드(쓰기)
+                    VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+                    mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+                    mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
+                        1, &mb, 0, nullptr, 0, nullptr);
+                    buildBarrier = true;
+                }
+                const size_t n = builds.size();
+                // 스크래치: 묶음 하나, 칸마다 장치 정렬
+                const VkDeviceSize align = ctx->rq.scratchAlignment;
+                std::vector<VkDeviceSize> offsets(n);
+                VkDeviceSize total = 0;
+                for(size_t i = 0; i < n; ++i) {
+                    offsets[i] = alignUp(total, align);
+                    total = offsets[i] + std::max<VkDeviceSize>(builds[i]->buildScratch, 1);
+                }
+                auto scratch = std::make_unique<StagingObject>();
+                VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+                bi.size = total;
+                bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+                bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                VmaAllocationCreateInfo ai{};
+                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                if(vmaCreateBufferWithAlignment(ctx->vma, &bi, &ai, align, &scratch->buffer, &scratch->alloc, nullptr) != VK_SUCCESS) {
+                    LOGWITH("Failed to allocate acceleration structure build scratch of", static_cast<uint64_t>(total), "bytes; builds skipped");
+                    for(AccelObject* a : builds) a->built = false;
+                    builds.clear();
+                    return;
+                }
+                VkBufferDeviceAddressInfo bai{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+                bai.buffer = scratch->buffer;
+                const VkDeviceAddress scratchAddress = ctx->rq.getBufferDeviceAddress(ctx->device, &bai);
+
+                std::vector<VkAccelerationStructureGeometryKHR> geometries(n);
+                std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(n);
+                std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(n);
+                std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangePointers(n);
+                size_t m = 0;
+                for(size_t i = 0; i < n; ++i) {
+                    AccelObject* a = builds[i];
+                    VkAccelerationStructureGeometryKHR& g = geometries[m];
+                    g = VkAccelerationStructureGeometryKHR{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+                    g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+                    VkAccelerationStructureBuildGeometryInfoKHR& info = infos[m];
+                    info = VkAccelerationStructureBuildGeometryInfoKHR{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+                    info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+                    info.dstAccelerationStructure = a->handle;
+                    info.geometryCount = 1;
+                    info.pGeometries = &g;
+                    info.scratchData.deviceAddress = scratchAddress + offsets[i];
+                    ranges[m] = VkAccelerationStructureBuildRangeInfoKHR{};
+                    if(a->kind == AccelerationStructureKind::BOTTOM_LEVEL) {
+                        g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+                        g.geometry.triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+                        g.geometry.triangles.vertexFormat = a->vertexFormat;
+                        g.geometry.triangles.vertexData.deviceAddress = a->vertexAddress;
+                        g.geometry.triangles.vertexStride = a->vertexStride;
+                        g.geometry.triangles.maxVertex = a->maxVertex;
+                        g.geometry.triangles.indexType = a->indexType;
+                        g.geometry.triangles.indexData.deviceAddress = a->indexAddress;
+                        info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+                        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+                        ranges[m].primitiveCount = a->primitiveCount;
+                        markUsed(static_cast<BufferObject*>(a->mesh.get())->graphicsUse);
+                    }
+                    else {
+                        // 인스턴스 버퍼: GPU 가 다 읽은 사본(없으면 상한까지 늘리고, 그다음엔 가장 먼저 끝날 것을 기다림)에 그림자를 통째로
+                        QueueTimeline& gq = ctx->gq;
+                        uint32_t pick = UINT32_MAX;
+                        for(uint32_t c = 0; c < a->copyCount && pick == UINT32_MAX; ++c) {
+                            if(gq.isDone(ctx->device, a->copies[c].graphicsUse)) pick = c;
+                        }
+                        if(pick == UINT32_MAX && a->copyCount < Graphics::MAX_RING_COPIES) {
+                            BufferCopy& c = a->copies[a->copyCount];
+                            if(createVkBuffer(VkDeviceSize(a->capacity) * sizeof(VkAccelerationStructureInstanceKHR),
+                                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true,
+                                &c.buffer, &c.alloc, &c.mapped) == VK_SUCCESS) {
+                                pick = a->copyCount++;
+                            }
+                            else c = BufferCopy{};
+                        }
+                        if(pick == UINT32_MAX && a->copyCount) {
+                            uint32_t oldest = 0;
+                            for(uint32_t c = 1; c < a->copyCount; ++c) {
+                                if(a->copies[c].graphicsUse < a->copies[oldest].graphicsUse) oldest = c;
+                            }
+                            if(gq.waitFor(ctx->device, a->copies[oldest].graphicsUse)) pick = oldest;
+                        }
+                        if(pick == UINT32_MAX) {
+                            YR_DEBUG_ALERT("no instance buffer copy for a top level build; skipped");
+                            a->built = false;
+                            continue;
+                        }
+                        BufferCopy& c = a->copies[pick];
+                        const size_t bytes = a->shadow.size() * sizeof(VkAccelerationStructureInstanceKHR);
+                        if(bytes) {
+                            std::memcpy(c.mapped, a->shadow.data(), bytes);
+                            vmaFlushAllocation(ctx->vma, c.alloc, 0, bytes);
+                        }
+                        markUsed(c.graphicsUse);
+                        VkBufferDeviceAddressInfo ib{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+                        ib.buffer = c.buffer;
+                        g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+                        g.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+                        g.geometry.instances.arrayOfPointers = VK_FALSE;
+                        g.geometry.instances.data.deviceAddress = ctx->rq.getBufferDeviceAddress(ctx->device, &ib);
+                        info.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+                        info.flags = a->fastTrace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+                                                  : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
+                        ranges[m].primitiveCount = static_cast<uint32_t>(a->shadow.size());
+                        // 지난 구조가 가리키던 BLAS 는 이 빌드 노드가 끝난 뒤에 놓습니다(그 구조를 훑던 그리기는 모두 앞 번호).
+                        if(!a->builtRefs.empty()) {
+                            auto holder = std::make_unique<AccelRefsObject>();
+                            holder->refs.swap(a->builtRefs);
+                            holder->destroy = destroyAccelRefs;
+                            holder->generation = ctx->generation;
+                            holder->graphicsUse = serial;
+                            ctx->releaseWhenDone(holder.release());
+                        }
+                        a->builtRefs = a->refs;
+                        a->dirty = false;
+                    }
+                    markUsed(a->graphicsUse);
+                    rangePointers[m] = &ranges[m];
+                    info.pGeometries = &geometries[m];
+                    ++m;
+                }
+                if(m) ctx->rq.cmdBuild(cmd, static_cast<uint32_t>(m), infos.data(), rangePointers.data());
+                scratch->destroy = destroyStaging;
+                scratch->generation = ctx->generation;
+                scratch->graphicsUse = serial;
+                ctx->releaseWhenDone(scratch.release());   // 이 노드를 내고 끝나면 놓임
+                built = built || m > 0;
+                builds.clear();
+                ++ctx->rq.batch;
             }
         };
     }
@@ -6450,20 +7086,55 @@ namespace yr {
             }
             d->markUsed(w.set->graphicsUse);
             for(const BufferObject* u : w.set->updatable) d->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* a : w.set->accelObjects) d->markUsed(a->graphicsUse);
             wrote = wrote || w.set->writesStorage;
         }
         d->wrote = d->wrote || wrote;
+        d->flushBuilds();   // 모은 빌드는 이 디스패치 앞(도는 순서 = 부른 순서)
         vkCmdDispatch(d->cmd, x, y, z);
     }
 
     void ComputePass::memoryBarrier() {
         auto d = static_cast<ComputeData*>(state);
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
+        d->flushBuilds();
         VkMemoryBarrier mb{};
         mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
         mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(d->cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        if(ctx->rq.enabled) {   // 빌드 → 빌드(BLAS → TLAS)·빌드 → 디스패치(ray query)·디스패치 → 빌드
+            mb.srcAccessMask |= VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+            mb.dstAccessMask |= VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+            stages |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        }
+        vkCmdPipelineBarrier(d->cmd, stages, stages, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
+    void ComputePass::build(const AccelerationStructure& structure) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::build outside recording"); return; }
+        auto a = static_cast<AccelObject*>(structure.get());
+        if(!a || !isCurrent(a)) { YR_DEBUG_ALERT("empty or stale AccelerationStructure handle"); return; }
+        if(d->parallelJob) { YR_DEBUG_ALERT("ComputePass::build in a parallel compute node; build in a serial node"); return; }
+        if(a->kind == AccelerationStructureKind::BOTTOM_LEVEL) {
+            if(a->built) return;   // 모양이 바뀌지 않음(고정 메시)
+        }
+        else {
+            if(a->built && !a->dirty) return;
+            for(const AccelerationStructure& r : a->refs) {
+                auto b = static_cast<const AccelObject*>(r.get());
+                if(!b->built) { YR_DEBUG_ALERT("ComputePass::build: a top level instance's bottom level is not built yet; skipped"); return; }
+                if(b->builtBatch == ctx->rq.batch) {   // 아직 내지 않은 묶음(이 노드의 앞쪽 build, 배리어 없음)
+                    YR_DEBUG_ALERT("ComputePass::build: a bottom level built in the same batch; call memoryBarrier between them. skipped");
+                    return;
+                }
+            }
+            for(AccelObject* p : d->builds) if(p == a) return;   // 같은 묶음에 이미 있음
+        }
+        a->built = true;
+        a->builtBatch = ctx->rq.batch;
+        d->builds.push_back(a);
     }
 
     void ComputeGraph::execute() {
@@ -6539,12 +7210,25 @@ namespace yr {
             for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
             for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
             d->wrote = false;
+            d->builds.clear();
+            d->buildBarrier = false;
+            d->built = false;
             if(d->computeRecorder) {
                 ComputePass pass(d);
                 d->computeRecorder->record(pass);
             }
+            d->flushBuilds();
             d->pipeline = nullptr;
             for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
+            // 빌드를 기록했으면: 빌드 쓰기를 뒤 노드의 ray query(셰이더)·빌드 읽기에
+            if(d->built) {
+                VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+                mb.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+                mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                        | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &mb, 0, nullptr, 0, nullptr);
+            }
 
             // 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기에(쓰기 뒤 쓰기 포함)
             if(d->wrote) {

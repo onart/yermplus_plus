@@ -163,6 +163,20 @@ namespace {
             }
             mask &= compiled.pragmaTargetMask;
         }
+        // ray query 셰이더(#pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 만 굽습니다(spec-09a RT0 결정 2 — D3D11(FXC)·GL·GLES·WebGPU 는 뺌).
+        if(compiled.rayQuery) {
+            const uint32_t keep = (1u << static_cast<uint32_t>(yr::ShaderTarget::SPIRV)) | (1u << static_cast<uint32_t>(yr::ShaderTarget::DXIL));
+            for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
+                if((mask & (1u << t)) && !(keep & (1u << t))) {
+                    why.push_back(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_ray_query(SPIR-V·DXIL 만)");
+                }
+            }
+            mask &= keep;
+        }
+        else if(yrsc::usesType(layout, yr::ShaderResourceType::ACCELERATION_STRUCTURE)) {
+            std::fprintf(stderr, "%s: 가속 구조는 ray query 셰이더에서만 씁니다(#pragma yr_ray_query).\n", a.input.c_str());
+            return false;
+        }
         if(a.verbose) {
             for(const std::string& w : why) { std::printf("%s: %s\n", a.input.c_str(), w.c_str()); }
         }
@@ -175,10 +189,11 @@ namespace {
         sources.fetch = fetchable ? &fetched.spirv : nullptr;
         sources.fetchLayout = fetchable ? &fetchedLayout : nullptr;
         sources.inputAttachmentMask = compiled.inputAttachmentMask;
+        sources.rayQuery = compiled.rayQuery;
         yrsc::TargetBlobs blobs;
         if(!yrsc::buildTargets(a.input, sources, mask, &blobs)) { return false; }
         std::vector<uint8_t> bytes = yrsc::buildContainer(*sources.textureLayout, blobs, compiled.contentHash, compiled.inputAttachmentSet,
-                                                          compiled.inputAttachmentMask);
+                                                          compiled.inputAttachmentMask, compiled.rayQuery ? yr::SHADER_FLAG_RAY_QUERY : 0u);
 
         if(!yrsc::writeFileAtomic(a.output, bytes.data(), bytes.size())) { return false; }
         if(!a.header.empty()) {

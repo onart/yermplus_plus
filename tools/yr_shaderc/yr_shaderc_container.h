@@ -15,7 +15,7 @@ namespace yrsc {
 
     /// inputAttachmentMask 가 0 이면 입력 첨부 없음(세트 번호는 0 으로 적음).
     std::vector<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash, uint32_t inputAttachmentSet,
-                                        uint32_t inputAttachmentMask);
+                                        uint32_t inputAttachmentMask, uint32_t flags);
 
     /// 임베드 헤더 텍스트. symbol[] 과 symbol_size 를 inline constexpr 로 둡니다.
     std::string makeEmbedHeader(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName);

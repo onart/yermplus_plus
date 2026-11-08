@@ -1017,6 +1017,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
             return {};
         }
+        // ray query 셰이더(#pragma yr_ray_query)는 이 백엔드에 없습니다(GfxFeature::RAY_QUERY 의 원인과 같음).
+        if(blob.rayQuery()) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+            return {};
+        }
         size_t codeSize = 0;
         const char* code = static_cast<const char*>(blob.code(ShaderTarget::ESSL, &codeSize));
         if(!code) {
@@ -1682,10 +1687,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
-        // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급, 저장 버퍼·저장 텍스처 — ES 3.0·WebGL 2 에 없음)
+        // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급, 저장 버퍼·저장 텍스처 — ES 3.0·WebGL 2 에 없음, 가속 구조 — Vulkan·D3D12 만)
         if(count(ShaderResourceType::COMBINED_SAMPLER)
             || count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
-            || count(ShaderResourceType::STORAGE_TEXTURE)) {
+            || count(ShaderResourceType::STORAGE_TEXTURE) || count(ShaderResourceType::ACCELERATION_STRUCTURE)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }

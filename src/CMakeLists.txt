@@ -130,6 +130,7 @@ yr_add_shaders(yr_scene_shaders
             scene/lit.vert scene/lit.frag scene/lit_tonemap.frag scene/lit_tonemap_srgb.frag
             scene/lit_cluster.vert scene/lit_cluster.frag scene/lit_cluster_tonemap.frag scene/lit_cluster_tonemap_srgb.frag
             scene/lit_gbuffer.frag scene/lit_gbuffer_tonemap.frag
+            scene/lit_rayquery.vert scene/lit_rayquery.frag
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag
@@ -165,6 +166,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include ${CMAKE_CURRENT_LIST_DIR}/shaders/scene
         SOURCES pattern.vert pattern.frag subpass_full.vert subpass_hdr.frag subpass_tone.frag subpass_tone_tex.frag subpass_blit.frag
                 viewray_raster.vert viewray_raster.frag viewray_sweep.frag proxybox_color.frag proxybox_sphere.frag
+                rq_object.vert rq_object.frag
     )
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})
