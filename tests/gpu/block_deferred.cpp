@@ -7,6 +7,7 @@
 // 환경 변수: YR_LIGHT_CLUSTERS=1 이면 두 보기 다 빛 클러스터를 켬(forward+ 판). YR_SHADOWOFF=1 이면 아틀라스를 주지 않음.
 // 검사: 성분마다 8비트 |차| ≤ 3, 넘는 픽셀 ≤ 0.1%(실루엣 가장자리), 그려진 픽셀이 넉넉히 있음.
 #include "yr_gputest.h"
+#include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/math/yr_projection.h"
@@ -89,12 +90,12 @@ namespace yr {
                 target = &node;
                 W = node.getPass().width();
                 H = node.getPass().height();
-                if (W < 64 || H < 64 || (W & 1u)) { std::printf("[deferred] size must be at least 64x64 with an even width\n"); return false; }
+                if (W < 64 || H < 64 || (W & 1u)) { YR_LOG("[deferred] size must be at least 64x64 with an even width\n"); return false; }
                 half = W / 2;
                 const bool hdr = output == LitOutput::HDR;
                 const TextureFormat accum = hdr ? TextureFormat::RGBA16_FLOAT : TextureFormat::RGBA8_SRGB;
                 if (hdr && !Graphics::supportsFormat(accum, FormatUsage::COLOR_TARGET)) {
-                    std::printf("[deferred] RGBA16_FLOAT color target unsupported\n");
+                    YR_LOG("[deferred] RGBA16_FLOAT color target unsupported\n");
                     return false;
                 }
                 if (!buildScene() || !buildShadow()) { return false; }
@@ -102,8 +103,8 @@ namespace yr {
                 // ---- deferred: 빌트인 사슬 ----
                 const RenderPassChainCreationOptions co = lit.gbufferChainOptions(half, H);
                 chain = Graphics::createRenderPassChain(co);
-                if (!chain) { std::printf("[deferred] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                std::printf("[deferred] chain merged %u, subpasses %u, clusters %u (storage %u)\n", unsigned(chain.merged()), co.subpassCount,
+                if (!chain) { YR_LOG("[deferred] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                YR_LOG("[deferred] chain merged %u, subpasses %u, clusters %u (storage %u)\n", unsigned(chain.merged()), co.subpassCount,
                             unsigned(clusters), unsigned(Graphics::supports(GfxFeature::STORAGE_BUFFER)));
                 for (uint32_t k = 0; k < co.subpassCount; ++k) {
                     subNodes[k] = std::make_unique<SubpassGraph>(chain, k);
@@ -114,14 +115,14 @@ namespace yr {
                 const ScenePass fk[2] = { lit.forwardOnly(), lit.transparent() };
                 if (!deferredView.addTarget(subNodes[LitPipeline::GBUFFER_SUBPASS].get(), 0, &gk, 1) ||
                     !deferredView.addTarget(subNodes[LitPipeline::FORWARD_SUBPASS].get(), 0, fk, 2)) {
-                    std::printf("[deferred] addTarget(SubpassGraph)\n");
+                    YR_LOG("[deferred] addTarget(SubpassGraph)\n");
                     return false;
                 }
-                if (!lighting.create(lit)) { std::printf("[deferred] DeferredLighting::create\n"); return false; }
+                if (!lighting.create(lit)) { YR_LOG("[deferred] DeferredLighting::create\n"); return false; }
                 lighting.setView(&deferredView, 0);
                 if (!lighting.setTarget(subNodes[LitPipeline::LIGHTING_SUBPASS].get(), 0)) { return false; }
                 if (hdr && (!chainTone.create() || !chainTone.setTarget(subNodes[LitPipeline::TONEMAP_SUBPASS].get(), 0))) {
-                    std::printf("[deferred] chain ToneMapper\n");
+                    YR_LOG("[deferred] chain ToneMapper\n");
                     return false;
                 }
                 subNodes[0]->setPredecessor(-5, &atlasNode);
@@ -134,10 +135,10 @@ namespace yr {
                 fo.color[0].sampledAfter = true;
                 fo.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass fp = Graphics::createRenderPass(fo);
-                if (!fp) { std::printf("[deferred] forward pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!fp) { YR_LOG("[deferred] forward pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 forwardNode = std::make_unique<PassGraph>(fp);
                 forwardNode->setPredecessor(-5, &atlasNode);
-                if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { std::printf("[deferred] forward addTarget\n"); return false; }
+                if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[deferred] forward addTarget\n"); return false; }
                 GfxGraph* forwardLast = forwardNode.get();
                 Texture forwardResult = fp.colorTarget(0);
                 if (hdr) {
@@ -147,11 +148,11 @@ namespace yr {
                     lo.color[0].format = TextureFormat::RGBA8_SRGB;
                     lo.color[0].sampledAfter = true;
                     RenderPass lp = Graphics::createRenderPass(lo);
-                    if (!lp) { std::printf("[deferred] forward LDR pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                    if (!lp) { YR_LOG("[deferred] forward LDR pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                     ldrNode = std::make_unique<PassGraph>(lp);
                     forwardHdr = fp.colorTarget(0);
                     if (!forwardTone.create() || !forwardTone.setSource(&forwardHdr) || !forwardTone.setTarget(ldrNode.get(), 0)) {
-                        std::printf("[deferred] forward ToneMapper\n");
+                        YR_LOG("[deferred] forward ToneMapper\n");
                         return false;
                     }
                     ldrNode->setPredecessor(1, forwardNode.get());
@@ -182,7 +183,7 @@ namespace yr {
                 bs.textures = list;
                 bs.textureCount = 2;
                 blitSet = blit ? Graphics::createShaderResourceSet(bs) : ShaderResourceSet();
-                if (!blitSet) { std::printf("[deferred] blit (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!blitSet) { YR_LOG("[deferred] blit (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 node.setRecorder(this);
                 node.setPredecessor(0, lastSub);   // 사슬 전부가 사이에 다른 노드 없이 돈 다음
                 node.setPredecessor(1, forwardLast);
@@ -202,7 +203,7 @@ namespace yr {
 
             bool check(uint32_t frame, const ReadbackResult& r) override {
                 if (r.width != W || r.height != H || r.format != TextureFormat::RGBA8_SRGB) {
-                    std::printf("[deferred] frame %u: %ux%u format %u\n", frame, r.width, r.height, unsigned(r.format));
+                    YR_LOG("[deferred] frame %u: %ux%u format %u\n", frame, r.width, r.height, unsigned(r.format));
                     return false;
                 }
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
@@ -224,7 +225,7 @@ namespace yr {
                     }
                 }
                 const uint32_t total = half * H, allow = total / 1000;
-                std::printf("[deferred] frame %u (%s, clusters %u): over tolerance %u of %u (allow %u, first %u,%u), max |diff| %d, lit %u\n",
+                YR_LOG("[deferred] frame %u (%s, clusters %u): over tolerance %u of %u (allow %u, first %u,%u), max |diff| %d, lit %u\n",
                             frame, output == LitOutput::HDR ? "HDR" : "TONEMAPPED", unsigned(clusters), over, total, allow, firstX, firstY, worst, lit_);
                 return over <= allow && lit_ > total / 4;
             }
@@ -305,7 +306,7 @@ namespace yr {
                 ao.depth.sampledAfter = true;
                 ao.depth.store = StoreOp::STORE;
                 RenderPass ap = Graphics::createRenderPass(ao);
-                if (!ap) { std::printf("[deferred] atlas pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!ap) { YR_LOG("[deferred] atlas pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 atlasNode.setPass(ap);
                 atlasTex = ap.depthTarget();
                 const ScenePass sk = lit.shadow();
@@ -316,7 +317,7 @@ namespace yr {
                 slot.viewProj = spotProjection * inv;
                 slot.rect = vec4(0.0f, 0.0f, 1.0f, 1.0f);
                 ok = ok && spot.setShadow(&slot, 1, 0.03f, 0.0f);
-                if (!ok) { std::printf("[deferred] shadow setup\n"); return false; }
+                if (!ok) { YR_LOG("[deferred] shadow setup\n"); return false; }
                 const char* off = std::getenv("YR_SHADOWOFF");
                 if (!(off && off[0] == '1')) {
                     deferredView.setShadowAtlas(&atlasTex);
@@ -326,7 +327,7 @@ namespace yr {
             }
 
             bool buildScene() {
-                if (!lit.create(output)) { std::printf("[deferred] LitPipeline::create\n"); return false; }
+                if (!lit.create(output)) { YR_LOG("[deferred] LitPipeline::create\n"); return false; }
                 const bool hdr = output == LitOutput::HDR;
                 // "윗단 셰이더": 빌트인 forward 조각 셰이더를 그대로 줌(조각 셰이더를 바꾼 SOLID 라 forward 전용 종류로 그려짐)
                 const unsigned char* data[4] = { hdr ? lit_frag_yrsh : lit_tonemap_frag_yrsh, lit_tonemap_srgb_frag_yrsh,
@@ -341,7 +342,7 @@ namespace yr {
                     sm.data = data[i];
                     sm.size = size[i];
                     customFs[i] = Graphics::createShaderModule(sm);
-                    if (!customFs[i]) { std::printf("[deferred] custom fragment %d (%u)\n", i, unsigned(Graphics::lastResult())); return false; }
+                    if (!customFs[i]) { YR_LOG("[deferred] custom fragment %d (%u)\n", i, unsigned(Graphics::lastResult())); return false; }
                 }
                 struct M { vec4 base; float metal, rough; vec3 emissive; };
                 const M ms[7] = {
@@ -379,7 +380,7 @@ namespace yr {
                     const vec3 c(0, 0, 0), u(0, 0.7f, 0), v(0.9f, 0, 0), n(0, 0, -1);   // 카메라(-Z 쪽)를 봄
                     paneMesh = makeQuads(&c, &u, &v, &n, 1);
                 }
-                if (!ok || !floorMesh || !boxMesh || !paneMesh) { std::printf("[deferred] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!ok || !floorMesh || !boxMesh || !paneMesh) { YR_LOG("[deferred] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 place(floorItem, floorT, floorMesh, 6, vec3(0, -0.6f, 10.0f), vec3(10, 0.01f, 15), &mats[0]);
                 const vec3 at[5] = { vec3(-1.4f, 0.0f, 6.5f), vec3(0.2f, 0.0f, 8.0f), vec3(1.6f, 0.0f, 6.0f), vec3(-0.4f, 0.0f, 10.5f),
                                      vec3(2.6f, 0.0f, 9.0f) };

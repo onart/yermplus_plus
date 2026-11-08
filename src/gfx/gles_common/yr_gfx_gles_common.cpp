@@ -330,6 +330,7 @@ namespace yr {
         ctx->compressionEtc2 = ctx->caps.etc2Core || etcExt;
 
         glEnable(GL_SCISSOR_TEST);
+        glDisable(GL_DITHER);   // 기본 켜짐(GL 1.0 유산). 다른 백엔드엔 디더가 없어 끔 — Adreno(S23)는 8비트 지우기·쓰기를 픽셀마다 ±1 흩뜨림
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);   // 원본 행 사이에 패딩 없음(yr_gfx_resource.h)
         glPixelStorei(GL_PACK_ALIGNMENT, 1);     // 읽기도 행 사이 패딩 없이(복사·읽기 절 — 읽기 꼴은 텍셀 4·16 바이트라 어차피 없음)
 
@@ -2425,8 +2426,6 @@ namespace yr {
                 glDisable(GL_CULL_FACE);
                 glDisable(GL_POLYGON_OFFSET_FILL);
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-                const GLboolean dither = glIsEnabled(GL_DITHER);
-                if(dither) glDisable(GL_DITHER);
                 glUseProgram(d.program);
                 glUniform2i(d.origin, GLint(x), GLint(y));
                 glBindVertexArray(d.vao);
@@ -2439,7 +2438,6 @@ namespace yr {
                 glDrawArrays(GL_TRIANGLES, 0, 3);
                 glBindTexture(GL_TEXTURE_2D, 0);
                 glBindSampler(0, 0);
-                if(dither) glEnable(GL_DITHER);
                 glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
                 ctx->bound.textures[0] = 0;

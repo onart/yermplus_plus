@@ -357,6 +357,7 @@ namespace yr {
 
         glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
         glEnable(GL_SCISSOR_TEST);
+        glDisable(GL_DITHER);   // 기본 켜짐(GL 1.0 유산). 다른 백엔드엔 디더가 없어 끔 — 구현에 따라 8비트 지우기·쓰기를 흩뜨림(GLES 절과 같음)
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
         glEnable(GL_FRAMEBUFFER_SRGB);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);   // 원본 행 사이에 패딩 없음(yr_gfx_resource.h)

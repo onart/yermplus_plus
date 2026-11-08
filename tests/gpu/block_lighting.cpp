@@ -8,6 +8,7 @@
 // 검사: 두 절반의 차가 G 버퍼 양자화 안(HDR: 성분마다 |차| ≤ 0.02 + 0.03 × 값, TONEMAPPED: 8비트 ≤ 3), 넘는 픽셀 ≤ 0.1%(실루엣
 // 가장자리 — forward 의 깊이 선행 EQUAL 과 deferred 의 GREATER 가 같은 픽셀을 덮음), 그려진 픽셀이 넉넉히 있음.
 #include "yr_gputest.h"
+#include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/math/yr_projection.h"
@@ -80,11 +81,11 @@ namespace yr {
                 target = &node;
                 W = node.getPass().width();
                 H = node.getPass().height();
-                if (W < 64 || H < 64 || (W & 1u)) { std::printf("[lighting] size must be at least 64x64 with an even width\n"); return false; }
+                if (W < 64 || H < 64 || (W & 1u)) { YR_LOG("[lighting] size must be at least 64x64 with an even width\n"); return false; }
                 half = W / 2;
                 const TextureFormat accum = passOptions().color[0].format;
                 if (output == LitOutput::HDR && !Graphics::supportsFormat(accum, FormatUsage::COLOR_TARGET)) {
-                    std::printf("[lighting] RGBA16_FLOAT color target unsupported\n");
+                    YR_LOG("[lighting] RGBA16_FLOAT color target unsupported\n");
                     return false;
                 }
                 if (!buildScene() || !buildShadow()) { return false; }
@@ -110,14 +111,14 @@ namespace yr {
                 co.subpasses[1].inputMask = 0xEu;
                 co.subpasses[1].depth = SubpassDepth::INPUT;
                 chain = Graphics::createRenderPassChain(co);
-                if (!chain) { std::printf("[lighting] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                std::printf("[lighting] chain merged %u, clusters %u (storage %u)\n", unsigned(chain.merged()), unsigned(clusters),
+                if (!chain) { YR_LOG("[lighting] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                YR_LOG("[lighting] chain merged %u, clusters %u (storage %u)\n", unsigned(chain.merged()), unsigned(clusters),
                             unsigned(Graphics::supports(GfxFeature::STORAGE_BUFFER)));
                 gbufferNode = std::make_unique<SubpassGraph>(chain, 0);
                 lightingNode = std::make_unique<SubpassGraph>(chain, 1);
                 const ScenePass gk = lit.gbuffer();
-                if (!deferredView.addTarget(gbufferNode.get(), 0, &gk, 1)) { std::printf("[lighting] addTarget(SubpassGraph)\n"); return false; }
-                if (!lighting.create(lit)) { std::printf("[lighting] DeferredLighting::create\n"); return false; }
+                if (!deferredView.addTarget(gbufferNode.get(), 0, &gk, 1)) { YR_LOG("[lighting] addTarget(SubpassGraph)\n"); return false; }
+                if (!lighting.create(lit)) { YR_LOG("[lighting] DeferredLighting::create\n"); return false; }
                 lighting.setView(&deferredView, 0);
                 if (!lighting.setTarget(lightingNode.get(), 0)) { return false; }
                 lightingNode->setPredecessor(1, gbufferNode.get());
@@ -131,10 +132,10 @@ namespace yr {
                 fo.color[0].sampledAfter = true;
                 fo.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass fp = Graphics::createRenderPass(fo);
-                if (!fp) { std::printf("[lighting] forward pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!fp) { YR_LOG("[lighting] forward pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 forwardNode = std::make_unique<PassGraph>(fp);
                 forwardNode->setPredecessor(-5, &atlasNode);
-                if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { std::printf("[lighting] forward addTarget\n"); return false; }
+                if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[lighting] forward addTarget\n"); return false; }
                 if (clusters) {
                     deferredView.setLightClustersEnabled(true);
                     forwardView.setLightClustersEnabled(true);
@@ -159,7 +160,7 @@ namespace yr {
                 bs.textures = list;
                 bs.textureCount = 2;
                 blitSet = blit ? Graphics::createShaderResourceSet(bs) : ShaderResourceSet();
-                if (!blitSet) { std::printf("[lighting] blit (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!blitSet) { YR_LOG("[lighting] blit (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 node.setRecorder(this);
                 node.setPredecessor(0, lightingNode.get());   // 사슬(G 버퍼 → 조명)이 사이에 다른 노드 없이 돈 다음
                 node.setPredecessor(1, forwardNode.get());
@@ -180,7 +181,7 @@ namespace yr {
             bool check(uint32_t frame, const ReadbackResult& r) override {
                 const bool hdr = output == LitOutput::HDR;
                 if (r.width != W || r.height != H || r.format != passOptions().color[0].format) {
-                    std::printf("[lighting] frame %u: %ux%u format %u\n", frame, r.width, r.height, unsigned(r.format));
+                    YR_LOG("[lighting] frame %u: %ux%u format %u\n", frame, r.width, r.height, unsigned(r.format));
                     return false;
                 }
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
@@ -210,7 +211,7 @@ namespace yr {
                     }
                 }
                 const uint32_t total = half * H, allow = total / 1000;
-                std::printf("[lighting] frame %u (%s, clusters %u): over tolerance %u of %u (allow %u, first %u,%u), worst %.3g of tolerance, max |diff| %.4g, lit %u\n",
+                YR_LOG("[lighting] frame %u (%s, clusters %u): over tolerance %u of %u (allow %u, first %u,%u), worst %.3g of tolerance, max |diff| %.4g, lit %u\n",
                             frame, hdr ? "HDR" : "TONEMAPPED", unsigned(clusters), over, total, allow, firstX, firstY, worst, worstAbs, lit);
                 return over <= allow && lit > total / 4;
             }
@@ -287,7 +288,7 @@ namespace yr {
                 ao.depth.sampledAfter = true;
                 ao.depth.store = StoreOp::STORE;
                 RenderPass ap = Graphics::createRenderPass(ao);
-                if (!ap) { std::printf("[lighting] atlas pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!ap) { YR_LOG("[lighting] atlas pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 atlasNode.setPass(ap);
                 atlasTex = ap.depthTarget();
                 const ScenePass sk = lit.shadow();
@@ -298,7 +299,7 @@ namespace yr {
                 slot.viewProj = spotProjection * inv;
                 slot.rect = vec4(0.0f, 0.0f, 1.0f, 1.0f);
                 ok = ok && spot.setShadow(&slot, 1, 0.03f, 0.0f);
-                if (!ok) { std::printf("[lighting] shadow setup\n"); return false; }
+                if (!ok) { YR_LOG("[lighting] shadow setup\n"); return false; }
                 const char* off = std::getenv("YR_SHADOWOFF");
                 if (!(off && off[0] == '1')) {
                     deferredView.setShadowAtlas(&atlasTex);
@@ -308,7 +309,7 @@ namespace yr {
             }
 
             bool buildScene() {
-                if (!lit.create(output)) { std::printf("[lighting] LitPipeline::create\n"); return false; }
+                if (!lit.create(output)) { YR_LOG("[lighting] LitPipeline::create\n"); return false; }
                 struct M { vec4 base; float metal, rough; vec3 emissive; };
                 const M ms[5] = {
                     { vec4(0.7f, 0.7f, 0.65f, 1), 0.0f, 0.8f, vec3(0, 0, 0) },        // 바닥
@@ -334,7 +335,7 @@ namespace yr {
                     const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
                     boxMesh = makeQuads(cs, us, vs, ns, 6);
                 }
-                if (!ok || !floorMesh || !boxMesh) { std::printf("[lighting] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!ok || !floorMesh || !boxMesh) { YR_LOG("[lighting] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 place(floorItem, floorT, floorMesh, 6, vec3(0, -0.6f, 10.0f), vec3(10, 0.01f, 15), &mats[0]);
                 const vec3 at[4] = { vec3(-1.4f, 0.0f, 6.5f), vec3(0.2f, 0.0f, 8.0f), vec3(1.6f, 0.0f, 6.0f), vec3(-0.4f, 0.0f, 10.5f) };
                 for (int i = 0; i < 4; ++i) {

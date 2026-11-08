@@ -44,7 +44,7 @@ namespace yr {
                 const RenderPass& pass = target.getPass();
                 W = pass.width();
                 H = pass.height();
-                if(W < 64 || H < 64 || (W & 1u)) { std::printf("[subpass] size must be at least 64x64 with an even width\n"); return false; }
+                if(W < 64 || H < 64 || (W & 1u)) { YR_LOG("[subpass] size must be at least 64x64 with an even width\n"); return false; }
                 half = W / 2;
 
                 ShaderModule vs = module(subpass_full_vert_yrsh, subpass_full_vert_yrsh_size);
@@ -52,7 +52,7 @@ namespace yr {
                 ShaderModule tone = module(subpass_tone_frag_yrsh, subpass_tone_frag_yrsh_size);
                 ShaderModule toneTex = module(subpass_tone_tex_frag_yrsh, subpass_tone_tex_frag_yrsh_size);
                 ShaderModule blit = module(subpass_blit_frag_yrsh, subpass_blit_frag_yrsh_size);
-                if(!vs || !hdr || !tone || !toneTex || !blit) { std::printf("[subpass] shader modules (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if(!vs || !hdr || !tone || !toneTex || !blit) { YR_LOG("[subpass] shader modules (%u)\n", unsigned(Graphics::lastResult())); return false; }
 
                 // ---- 사슬: 첨부 0 = HDR(사슬 안에서만, 버림), 첨부 1 = LDR(사슬 뒤에 읽음) ----
                 RenderPassChainCreationOptions co;
@@ -67,8 +67,8 @@ namespace yr {
                 co.subpasses[1].colorMask = 0x2;
                 co.subpasses[1].inputMask = 0x1;
                 chain = Graphics::createRenderPassChain(co);
-                if(!chain) { std::printf("[subpass] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                std::printf("[subpass] chain merged %u, supports(SUBPASS) %u\n", unsigned(chain.merged()), unsigned(Graphics::supports(GfxFeature::SUBPASS)));
+                if(!chain) { YR_LOG("[subpass] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                YR_LOG("[subpass] chain merged %u, supports(SUBPASS) %u\n", unsigned(chain.merged()), unsigned(Graphics::supports(GfxFeature::SUBPASS)));
 
                 if(!pipeline(&chainHdr.pipeline, vs, hdr, chain.pass(0).targetLayout(), "chain HDR")) { return false; }
                 if(!pipeline(&chainTone.pipeline, vs, tone, chain.pass(1).targetLayout(), "chain tone")) { return false; }
@@ -78,7 +78,7 @@ namespace yr {
                 inputs.inputChain = &chain;
                 inputs.inputSubpass = 1;
                 chainTone.set = Graphics::createShaderResourceSet(inputs);
-                if(!chainTone.set) { std::printf("[subpass] input set (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                if(!chainTone.set) { YR_LOG("[subpass] input set (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 sub0 = std::make_unique<SubpassGraph>(chain, 0, &chainHdr);
                 sub1 = std::make_unique<SubpassGraph>(chain, 1, &chainTone);
                 sub1->setPredecessor(0, sub0.get());
@@ -96,7 +96,7 @@ namespace yr {
                 lo.color[0].format = TextureFormat::RGBA8_UNORM;
                 lo.color[0].sampledAfter = true;
                 ldrPass = Graphics::createRenderPass(lo);
-                if(!hdrPass || !ldrPass) { std::printf("[subpass] plain passes\n"); return false; }
+                if(!hdrPass || !ldrPass) { YR_LOG("[subpass] plain passes\n"); return false; }
                 if(!pipeline(&plainHdr.pipeline, vs, hdr, hdrPass.targetLayout(), "plain HDR")) { return false; }
                 if(!pipeline(&plainTone.pipeline, vs, toneTex, ldrPass.targetLayout(), "plain tone")) { return false; }
                 const Texture hdrTex = hdrPass.colorTarget(0);
@@ -107,7 +107,7 @@ namespace yr {
                 ts.textures = hdrList;
                 ts.textureCount = 1;
                 plainTone.set = Graphics::createShaderResourceSet(ts);
-                if(!plainTone.set) { std::printf("[subpass] plain tone set (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if(!plainTone.set) { YR_LOG("[subpass] plain tone set (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 plain0 = std::make_unique<PassGraph>(hdrPass, &plainHdr);
                 plain1 = std::make_unique<PassGraph>(ldrPass, &plainTone);
                 plain1->setPredecessor(0, plain0.get());
@@ -115,7 +115,7 @@ namespace yr {
                 // ---- 찍는 패스: 왼쪽 = 사슬 LDR, 오른쪽 = 보통 LDR ----
                 if(!pipeline(&blitter.pipeline, vs, blit, pass.targetLayout(), "blit")) { return false; }
                 const Texture results[2] = { chain.colorTarget(1), ldrPass.colorTarget(0) };
-                if(!results[0] || !results[1]) { std::printf("[subpass] result textures\n"); return false; }
+                if(!results[0] || !results[1]) { YR_LOG("[subpass] result textures\n"); return false; }
                 const Texture* resultList[2] = { &results[0], &results[1] };
                 ShaderResourceSetCreationOptions bs;
                 bs.shader = &blit;
@@ -123,7 +123,7 @@ namespace yr {
                 bs.textures = resultList;
                 bs.textureCount = 2;
                 blitter.set = Graphics::createShaderResourceSet(bs);
-                if(!blitter.set) { std::printf("[subpass] blit set (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if(!blitter.set) { YR_LOG("[subpass] blit set (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 blitter.push = int32_t(half);
                 blitter.hasPush = true;
                 target.setRecorder(&blitter);
@@ -134,7 +134,7 @@ namespace yr {
 
             bool check(uint32_t frame, const ReadbackResult& r) override {
                 if(r.result != GfxResult::OK || r.width != W || r.height != H || r.format != TextureFormat::RGBA8_UNORM) {
-                    std::printf("[subpass] frame %u: result %u %ux%u format %u\n", frame, unsigned(r.result), r.width, r.height, unsigned(r.format));
+                    YR_LOG("[subpass] frame %u: result %u %ux%u format %u\n", frame, unsigned(r.result), r.width, r.height, unsigned(r.format));
                     return false;
                 }
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
@@ -154,7 +154,7 @@ namespace yr {
                         bright += a[0] > 128 ? 1u : 0u;
                     }
                 }
-                std::printf("[subpass] frame %u: %u of %u pixels differ (max %u, first %u,%u), bright %u\n", frame, diff, half * H, maxDelta,
+                YR_LOG("[subpass] frame %u: %u of %u pixels differ (max %u, first %u,%u), bright %u\n", frame, diff, half * H, maxDelta,
                             firstX, firstY, bright);
                 // 톤 매핑이 돌았으면 밝은 픽셀(> 128)이 넉넉히 있습니다(HDR 6 배 → c / (1 + c) 가 0.5 를 넘는 쪽이 많음).
                 return diff == 0 && bright > half * H / 4;
@@ -173,7 +173,7 @@ namespace yr {
                 p.cullMode = Culling::NONE;
                 p.targets = targets;
                 *out = Graphics::createPipeline(p);
-                if(!*out) { std::printf("[subpass] %s pipeline (%u, reason %u)\n", what, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
+                if(!*out) { YR_LOG("[subpass] %s pipeline (%u, reason %u)\n", what, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); }
                 return bool(*out);
             }
 

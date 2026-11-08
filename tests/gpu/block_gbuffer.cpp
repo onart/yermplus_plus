@@ -7,6 +7,7 @@
 //   (TONEMAPPED sqrt 인코딩 ±1 / HDR 0), 첨부 0(HDR: 환경광 + 방출, 상대·절대 4e-3 + 텍스처 sRGB 풀기 0.6 바이트 / TONEMAPPED: 지운 값 그대로), 칸 20·21 은 모든 첨부가
 //   배경(칸 사이 픽셀)과 같음. 첨부 0 은 틀이 찍고(백엔드끼리 비교), 1~3 은 블록이 프레임 1 에 복사해 프레임 2 에 읽습니다.
 #include "yr_gputest.h"
+#include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/math/yr_projection.h"
@@ -58,15 +59,15 @@ namespace yr {
                 target = &node;
                 W = node.getPass().width();
                 H = node.getPass().height();
-                if (W < 160 || H < 90) { std::printf("[gbuffer] size must be at least 160x90\n"); return false; }
+                if (W < 160 || H < 90) { YR_LOG("[gbuffer] size must be at least 160x90\n"); return false; }
                 if (output == LitOutput::HDR && !Graphics::supportsFormat(TextureFormat::RGBA16_FLOAT, FormatUsage::COLOR_TARGET)) {
-                    std::printf("[gbuffer] RGBA16_FLOAT color target unsupported\n");
+                    YR_LOG("[gbuffer] RGBA16_FLOAT color target unsupported\n");
                     return false;
                 }
                 if (!build()) { return false; }
                 for (uint32_t i = 1; i < 4; ++i) {
                     copies[i - 1] = Graphics::createColorCopyTarget(node.getPass(), i, CopyTargetKind::BUFFER);
-                    if (!copies[i - 1]) { std::printf("[gbuffer] copy target %u (%u)\n", i, unsigned(Graphics::lastResult())); return false; }
+                    if (!copies[i - 1]) { YR_LOG("[gbuffer] copy target %u (%u)\n", i, unsigned(Graphics::lastResult())); return false; }
                 }
                 return true;
             }
@@ -86,7 +87,7 @@ namespace yr {
             bool check(uint32_t, const ReadbackResult& color) override { return checkTarget(0, color); }
             bool busy() const override { return pending > 0; }
             bool passed() const override {
-                if (checkedTargets != 3) { std::printf("[gbuffer] attachments 1..3 checked %u of 3 (needs at least 2 frames)\n", checkedTargets); return false; }
+                if (checkedTargets != 3) { YR_LOG("[gbuffer] attachments 1..3 checked %u of 3 (needs at least 2 frames)\n", checkedTargets); return false; }
                 return auxOk;
             }
 
@@ -140,7 +141,7 @@ namespace yr {
                 Reader* q = static_cast<Reader*>(user);
                 --q->self->pending;
                 if (r.result != GfxResult::OK || !r.data) {
-                    std::printf("[gbuffer] readback attachment %u failed (%u)\n", q->index, unsigned(r.result));
+                    YR_LOG("[gbuffer] readback attachment %u failed (%u)\n", q->index, unsigned(r.result));
                     q->self->auxOk = false;
                     return;
                 }
@@ -152,7 +153,7 @@ namespace yr {
                 const TextureFormat want = a == 0 ? (output == LitOutput::HDR ? TextureFormat::RGBA16_FLOAT : TextureFormat::RGBA8_SRGB)
                                          : a == 1 ? TextureFormat::RGBA8_SRGB : TextureFormat::RGBA8_UNORM;
                 if (img.format != want || img.width != W || img.height != H) {
-                    std::printf("[gbuffer] attachment %u: format %u size %ux%u\n", a, unsigned(img.format), img.width, img.height);
+                    YR_LOG("[gbuffer] attachment %u: format %u size %ux%u\n", a, unsigned(img.format), img.width, img.height);
                     return false;
                 }
                 const bool half = img.format == TextureFormat::RGBA16_FLOAT;
@@ -175,7 +176,9 @@ namespace yr {
                     const uint8_t* p = at(x, y);
                     char why[160] = {};
                     if (t == BLENDED_TILE || t == CUSTOM_TILE || (a == 0 && output == LitOutput::TONEMAPPED)) {
-                        if (std::memcmp(p, bg, texel) != 0) { std::snprintf(why, sizeof(why), "not background"); }
+                        if (std::memcmp(p, bg, texel) != 0) {
+                            std::snprintf(why, sizeof(why), "not background: bytes %u %u %u %u vs %u %u %u %u", p[0], p[1], p[2], p[3], bg[0], bg[1], bg[2], bg[3]);
+                        }
                     }
                     else if (a == 0) {
                         const vec3 n = normals[t];
@@ -229,11 +232,11 @@ namespace yr {
                         if (!ok) { std::snprintf(why, sizeof(why), "material %u %u %u %u (metal %d)", p[0], p[1], p[2], p[3], metal); }
                     }
                     if (why[0]) {
-                        if (fails < 8) { std::printf("[gbuffer] attachment %u tile %u (%u,%u): %s\n", a, t, x, y, why); }
+                        if (fails < 8) { YR_LOG("[gbuffer] attachment %u tile %u (%u,%u): %s\n", a, t, x, y, why); }
                         ++fails;
                     }
                 }
-                std::printf("[gbuffer] attachment %u (%s): %d failing tiles, worst byte %d, worst normal %.5f rad, worst accumulation %.3g of tolerance\n",
+                YR_LOG("[gbuffer] attachment %u (%s): %d failing tiles, worst byte %d, worst normal %.5f rad, worst accumulation %.3g of tolerance\n",
                     a, output == LitOutput::HDR ? "HDR" : "TONEMAPPED", fails, worstByte, worstAngle, worstRel);
                 return fails == 0;
             }
@@ -311,9 +314,9 @@ namespace yr {
                 SamplerCreationOptions so;
                 so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
                 nearest = Graphics::createSampler(so);
-                if (!baseTex || !mrTex || !emissiveTex || !nearest) { std::printf("[gbuffer] textures (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!baseTex || !mrTex || !emissiveTex || !nearest) { YR_LOG("[gbuffer] textures (%u)\n", unsigned(Graphics::lastResult())); return false; }
 
-                if (!lit.create(output)) { std::printf("[gbuffer] LitPipeline::create\n"); return false; }
+                if (!lit.create(output)) { YR_LOG("[gbuffer] LitPipeline::create\n"); return false; }
                 bool ok = mat.create(lit, LitMode::SOLID) && mat.setBaseColor(vec4(1, 1, 1, 1)) && mat.setMetallic(1.0f) && mat.setRoughness(1.0f)
                     && mat.setEmissive(vec3(EMISSIVE, EMISSIVE, EMISSIVE)) && mat.setSampler(&nearest) && mat.setTexture(LitTexture::BASE_COLOR, &baseTex)
                     && mat.setTexture(LitTexture::METALLIC_ROUGHNESS, &mrTex) && mat.setTexture(LitTexture::EMISSIVE, &emissiveTex);
@@ -323,12 +326,12 @@ namespace yr {
                 sm.size = output == LitOutput::HDR ? lit_frag_yrsh_size : lit_tonemap_frag_yrsh_size;
                 customFragment = Graphics::createShaderModule(sm);   // "바꾼" 조각 셰이더(내용은 빌트인과 같아도 윗단 것으로 줌)
                 ok = ok && customFragment && customMat.create(lit, LitMode::SOLID, &customFragment);
-                if (!ok) { std::printf("[gbuffer] materials (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!ok) { YR_LOG("[gbuffer] materials (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 // 종류 배정(머리말 "G 버퍼")
                 const bool kinds = mat.hasPass(lit.gbuffer()) && !mat.hasPass(lit.forwardOnly())
                     && !blendedMat.hasPass(lit.gbuffer()) && !blendedMat.hasPass(lit.forwardOnly())
                     && !customMat.hasPass(lit.gbuffer()) && customMat.hasPass(lit.forwardOnly()) && customMat.hasPass(lit.opaque());
-                if (!kinds) { std::printf("[gbuffer] kind assignment wrong\n"); return false; }
+                if (!kinds) { YR_LOG("[gbuffer] kind assignment wrong\n"); return false; }
 
                 std::vector<uint32_t> tiles;
                 for (uint32_t t = 0; t < TILES; ++t) {
@@ -337,13 +340,13 @@ namespace yr {
                 tilesMesh = quads(tiles, normals, uvs);
                 blendedMesh = quads({ BLENDED_TILE }, normals, uvs);
                 customMesh = quads({ CUSTOM_TILE }, normals, uvs);
-                if (!tilesMesh || !blendedMesh || !customMesh) { std::printf("[gbuffer] meshes\n"); return false; }
+                if (!tilesMesh || !blendedMesh || !customMesh) { YR_LOG("[gbuffer] meshes\n"); return false; }
                 place(item, itemT, tilesMesh, uint32_t(tiles.size()) * 6, &mat);
                 place(blendedItem, blendedT, blendedMesh, 6, &blendedMat);
                 place(customItem, customT, customMesh, 6, &customMat);
                 const ScenePass k = lit.gbuffer();
-                if (!view.addTarget(target, 0, &k, 1)) { std::printf("[gbuffer] addTarget\n"); return false; }
-                std::printf("[gbuffer] ready (%s)\n", output == LitOutput::HDR ? "HDR" : "TONEMAPPED");
+                if (!view.addTarget(target, 0, &k, 1)) { YR_LOG("[gbuffer] addTarget\n"); return false; }
+                YR_LOG("[gbuffer] ready (%s)\n", output == LitOutput::HDR ? "HDR" : "TONEMAPPED");
                 return true;
             }
         };

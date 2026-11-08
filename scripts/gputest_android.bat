@@ -16,7 +16,10 @@ rem Checks: every run exits 0, run2 equals run1 (exact), and when
 rem build\gputest\<block>_<WxH>\run1 holds a Windows vulkan result, each android
 rem image matches it (same variables and defaults as gputest_web.bat, plus
 rem sprite TOL 1 - S23 rounds the blended/alpha-128 pixels one step apart from
-rem windows vulkan). Pick a device with ANDROID_SERIAL.
+rem windows vulkan; subpass, deferred TOL 1, lighting_tm, deferred_tm TOL 3,
+rem lighting TOL 0.01, gbuffer TOL 0.04 - S23 float math in the lighting and
+rem tone map rounds apart from windows vulkan, measured 2026-11-08).
+rem Pick a device with ANDROID_SERIAL.
 rem Exit code: 0 all good, 1 something failed.
 rem The whole run holds the GPU test lock (spec-04p G8f) through
 rem build\tools\yr_gpulock (built when missing). Set YR_GPUTEST_LOCK_ARGS to
@@ -57,6 +60,24 @@ if /i "%BLOCK%"=="sprite" (
 )
 if /i "%BLOCK%"=="glyph" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
+if /i "%BLOCK%"=="subpass" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
+)
+if /i "%BLOCK%"=="deferred" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
+)
+if /i "%BLOCK%"=="lighting_tm" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=3"
+)
+if /i "%BLOCK%"=="deferred_tm" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=3"
+)
+if /i "%BLOCK%"=="lighting" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.01"
+)
+if /i "%BLOCK%"=="gbuffer" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.04"
 )
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"

@@ -31,6 +31,11 @@ dtol=0; dallow=0
 [[ "$BLOCK" == shadow ]] && { dtol=2; dallow=1; }
 [[ "$BLOCK" == glyph ]] && { dtol=8; }   # SDF 경계의 fwidth 차(gputest.sh)
 [[ "$BLOCK" == sprite ]] && { dtol=1; }  # S23 이 반투명·알파 128 픽셀을 windows vulkan 과 한 단계 다르게 반올림
+# S23 의 조명·톤 매핑 부동소수 반올림이 windows vulkan 과 다름(2026-11-08 측정)
+[[ "$BLOCK" == subpass || "$BLOCK" == deferred ]] && { dtol=1; }
+[[ "$BLOCK" == lighting_tm || "$BLOCK" == deferred_tm ]] && { dtol=3; }
+[[ "$BLOCK" == lighting ]] && { dtol=0.01; }
+[[ "$BLOCK" == gbuffer ]] && { dtol=0.04; }
 TOL="${YR_GPUTEST_TOL:-$dtol}"
 DTOL="${YR_GPUTEST_DEPTH_TOL:-0.000001}"
 ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"
