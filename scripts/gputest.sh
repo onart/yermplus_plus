@@ -27,6 +27,8 @@ fi
 # 블록 기본값(변수가 없을 때). shadow: d3d12·gl3 이 바닥 한 픽셀을 검정으로 그림(640×360 의 398,126, 옛 창 캡처에도 있음, 미조사).
 dtol=0; dallow=0
 [[ "$BLOCK" == shadow ]] && { dtol=2; dallow=1; }
+# glyph: fwidth 가 백엔드마다 달라(vulkan·gl3 와 d3d11·d3d12) SDF 경계 픽셀이 8 까지 움직임(비트맵 픽셀은 같음).
+[[ "$BLOCK" == glyph ]] && { dtol=8; }
 TOL="${YR_GPUTEST_TOL:-$dtol}"
 DTOL="${YR_GPUTEST_DEPTH_TOL:-0}"
 ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"

@@ -128,9 +128,17 @@ yr_add_shaders(yr_scene_shaders
             scene/lit.vert scene/lit.frag scene/lit_tonemap.frag scene/lit_tonemap_srgb.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag
 )
+# 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼도 이것을 씀).
+yr_add_shaders(yr_sprite_shaders
+    ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
+    INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
+    SOURCES sprite/sprite.vert sprite/sprite.frag
+            sprite/glyph.vert sprite/glyph_snap.vert sprite/glyph_bitmap.frag sprite/glyph_sdf.frag
+)
 foreach(b ${YR_BACKENDS})
     yr_target_shaders(yerm_${b} yr_test_shaders)
     yr_target_shaders(yerm_${b} yr_scene_shaders)
+    yr_target_shaders(yerm_${b} yr_sprite_shaders)
 endforeach()
 
 # ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c·G8d)
@@ -170,6 +178,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         set_target_properties(${app} PROPERTIES FOLDER "test")
         yr_target_shaders(${app} yr_test_shaders)
         yr_target_shaders(${app} yr_scene_shaders)
+        yr_target_shaders(${app} yr_sprite_shaders)
         yr_target_shaders(${app} yr_gputest_shaders)
         if(YR_PLATFORM STREQUAL "web")
             set_target_properties(${app} PROPERTIES SUFFIX ".html")

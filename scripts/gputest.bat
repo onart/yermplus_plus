@@ -15,6 +15,8 @@ rem   YR_GPUTEST_ALLOW      pixels allowed over the tolerance
 rem Block defaults (used when the variable is not set):
 rem   shadow  TOL 2, ALLOW 1 - d3d12 and gl3 draw one floor pixel black
 rem           (398,126 at 640x360; also in the old window captures, not investigated)
+rem   glyph   TOL 8 - fwidth differs between vulkan/gl3 and d3d11/d3d12, which
+rem           moves SDF edge pixels by up to 8 (bitmap pixels are equal)
 rem Exit code: 0 all good, 1 something failed.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
@@ -46,6 +48,9 @@ if not defined CFG (
 if /i "%BLOCK%"=="shadow" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=2"
     if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
+)
+if /i "%BLOCK%"=="glyph" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
 )
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0"

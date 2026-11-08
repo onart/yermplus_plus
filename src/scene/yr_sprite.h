@@ -1,0 +1,161 @@
+#ifndef YR_SPRITE_H_
+#define YR_SPRITE_H_
+
+// 2D 빌트인: 스프라이트(텍스처 × 색)와 글자(font/yr_glyph_run.h 의 GlyphMaterial·GlyphRun)를 그리는 2D 패스 구성입니다(spec-10 H5).
+// Scene2D·View2D 의 공개 API 위에 있고, 사용자 정의 패스와 같은 길(ScenePass·Material·RenderItem2D)을 탑니다.
+// 세트 규약은 2D 씬과 같고(1 보기 SceneViewData2D / 2 머티리얼 / 3 물체 SceneInstanceData2D) 세트 0 은 쓰지 않습니다.
+//
+//   종류    SpritePipeline 이 BACK_TO_FRONT 종류 하나를 등록합니다. 2D 는 깊이 없이 그리는 순서가 겹침을 정하므로 불투명·블렌드가
+//           같은 종류에 그립니다(불투명은 블렌드만 끔). 층은 항목의 정렬 우선순위(setSortPriority, 작을수록 먼저 = 아래)로 나눕니다.
+//           노드에 addTarget(node, key, &pipeline.pass(), 1) 처럼 줍니다. 깊이 타깃은 쓰지 않습니다(있어도 시험·쓰기 없음).
+//   흐름    정점 버퍼가 없습니다(널 메시, TRIANGLE_STRIP 정점 넷 — 셰이더가 gl_VertexIndex 로 귀퉁이를 만듦). 사각형 하나가 인스턴스
+//           하나이고, 묶음(SpriteBatch·GlyphRun)이 갱신 가능 인스턴스 메시를 들고 그리기 한 번에 그립니다. 묶음을 합치는 것은 윗단 몫입니다
+//           (엔진은 항목을 알아서 합치지 않음). 뒷면을 버리지 않습니다(뒤집은 크기·Transform 도 그림).
+//   좌표    2D 씬과 같습니다(y 아래, 1 단위 = 패스의 논리 픽셀). 사각형은 항목의 지역 좌표이고 항목의 Transform 을 따릅니다.
+//   셰이더  src/shaders/sprite/(굽기는 src/CMakeLists.txt 의 yr_sprite_shaders).
+//   수명    SpritePipeline 은 머티리얼을 만드는 동안만 있으면 됩니다(머티리얼이 셰이더·텍스처·샘플러 핸들을 쥠). 종류 번호는 전역이고
+//           풀리지 않으므로(ScenePass), SpritePipeline 을 여럿 만들면 종류도 그만큼 등록됩니다.
+//   스레드  전부 tick 스레드에서.
+//
+//   SpritePipeline pipe;  pipe.create();
+//   SpriteMaterial mat;   mat.create(pipe, SpriteMode::BLENDED);  mat.setTexture(&tex);
+//   SpriteBatch batch;    batch.update(sprites, n);  batch.apply(&item);   // update 할 때마다 apply 도
+//   item.setMaterial(&mat);  scene.add(&item);
+//   view.addTarget(&node, 0, &pipe.pass(), 1);
+
+#include "yr_material.h"
+#include "../math/yr_math.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace yr {
+    class SpriteMaterial;
+    class GlyphMaterial;
+
+    /// 2D 빌트인의 종류 하나와 셰이더 모듈(스프라이트·글자), 텍스처 없는 스프라이트가 쓰는 흰 1×1 텍스처.
+    class SpritePipeline {
+    public:
+        SpritePipeline() = default;
+        ~SpritePipeline() = default;
+        SpritePipeline(const SpritePipeline&) = delete;
+        SpritePipeline& operator=(const SpritePipeline&) = delete;
+
+        /// 종류를 등록하고(처음 한 번) 셰이더 모듈·흰 텍스처를 만듭니다. 이미 만들었으면 아무것도 하지 않고 true.
+        /// 실패하면 만든 것을 버리고 false 이고 다시 부를 수 있습니다(종류는 다시 등록하지 않음). 디바이스가 없거나 잃었으면(DEVICE_LOST)
+        /// 조용히, 그 밖에는 디버그에서 알립니다.
+        bool create();
+        bool isCreated() const noexcept { return static_cast<bool>(white); }
+
+        /// 2D 빌트인이 그리는 종류(BACK_TO_FRONT). addTarget 에 &pass(), 1 로.
+        const ScenePass& pass() const noexcept { return kind; }
+
+    private:
+        friend class SpriteMaterial;
+        friend class GlyphMaterial;
+
+        ScenePass kind;
+        ShaderModule spriteVertex;
+        ShaderModule spriteFragment;
+        ShaderModule glyphVertex;
+        ShaderModule glyphSnapVertex;
+        ShaderModule glyphBitmapFragment;
+        ShaderModule glyphSdfFragment;
+        Texture white;
+    };
+
+    /// SpriteMaterial 의 블렌드.
+    enum class SpriteMode : uint8_t {
+        /// 블렌드 없음(색·알파를 그대로 씀).
+        SOLID,
+        /// 보통 알파 블렌드(AlphaBlend::normal, 곱하지 않은 알파).
+        BLENDED,
+    };
+
+    /// 스프라이트 머티리얼: 텍스처 × 색(세트 2 의 정적 UBO) × 스프라이트마다의 색. 항목에 Material 로 그대로 줍니다.
+    class SpriteMaterial : public Material {
+    public:
+        SpriteMaterial() = default;
+        ~SpriteMaterial() = default;
+
+        /// pipeline(만든 것이어야 함)으로 mode 의 조리법을 주고 색 UBO·세트 2 를 만듭니다. 다시 부르면 모드를 바꾸고 색·텍스처는
+        /// 그대로입니다. 실패하면 이전 상태 그대로 false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림).
+        bool create(const SpritePipeline& pipeline, SpriteMode mode);
+        bool isCreated() const noexcept { return static_cast<bool>(colorBuffer); }
+        SpriteMode getMode() const noexcept { return mode; }
+
+        /// 색(텍스처에 곱함). 기본 (1, 1, 1, 1). 만들기 전이면 기억했다가 create 때 올립니다. 올리기 실패면 false(값은 바뀜).
+        bool setColor(const vec4& c);
+        const vec4& getColor() const noexcept { return color; }
+        /// 텍스처와 샘플러. texture 가 nullptr 이면 흰 텍스처, sampler 가 nullptr 이면 텍스처의 기본 샘플러.
+        /// 세트 2 를 새로 만듭니다(세트는 불변). 만들기 전이면 기억만 합니다. 세트 생성 실패면 이전 세트 그대로 false(기억은 바뀜).
+        bool setTexture(const Texture* texture, const Sampler* sampler = nullptr);
+
+    private:
+        Texture white;          // 텍스처가 없을 때 쓰는 것(pipeline 에서 받음)
+        ShaderModule shader;    // 세트 2 레이아웃의 출처(pipeline 의 스프라이트 조각 셰이더)
+        Texture texture;
+        Sampler sampler;
+        UniformBuffer colorBuffer;
+        vec4 color{ 1, 1, 1, 1 };
+        SpriteMode mode = SpriteMode::BLENDED;
+    };
+
+    /// 스프라이트 하나(항목의 지역 좌표). 귀퉁이 c(0~1) 의 점 = position + R(angle) × ((c − pivot) × size).
+    struct Sprite {
+        /// 기준점의 자리.
+        vec2 position{ 0, 0 };
+        /// 너비·높이. 음수면 뒤집어 그립니다.
+        vec2 size{ 1, 1 };
+        /// 기준점(크기에 대한 비율, (0, 0) = 왼쪽 위, (0.5, 0.5) = 가운데). 회전의 중심입니다.
+        vec2 pivot{ 0, 0 };
+        /// 회전(라디안). y 가 아래라 양의 값은 화면에서 시계 방향입니다.
+        float angle = 0.0f;
+        /// 텍스처 좌표 (u0, v0, u1, v1): 왼쪽 위·오른쪽 아래 귀퉁이의 것.
+        vec4 uv{ 0, 0, 1, 1 };
+        /// 색 RGBA8(R 이 가장 낮은 바이트, 0xAABBGGRR). 머티리얼 색과 텍스처에 곱합니다.
+        uint32_t color = 0xFFFFFFFFu;
+    };
+
+    /// 스프라이트 묶음: 스프라이트 여럿을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 머티리얼(텍스처)은 항목의 것 하나입니다.
+    /// 복사하지 않습니다(옮기기는 됨). tick 스레드 전용.
+    class SpriteBatch {
+    public:
+        /// 인스턴스 하나의 바이트 수(셰이더 sprite.vert 의 입력과 같은 꼴).
+        static constexpr uint32_t INSTANCE_STRIDE = 52;
+
+        SpriteBatch() = default;
+        ~SpriteBatch() = default;
+        SpriteBatch(SpriteBatch&&) noexcept = default;
+        SpriteBatch& operator=(SpriteBatch&&) noexcept = default;
+        SpriteBatch(const SpriteBatch&) = delete;
+        SpriteBatch& operator=(const SpriteBatch&) = delete;
+
+        /// 처음 용량(스프라이트 수). 지금보다 크면 메시를 새로 만들어 둡니다(내용은 비움). 실패하면 false(그대로 둠).
+        bool reserve(uint32_t count);
+        /// 내용을 통째로 바꿉니다. 용량 안이면 메시를 갱신하고(Mesh::update), 넘치면 max(count, 용량 × 2) 로 새로 만듭니다(핸들이 바뀜).
+        /// 지역 경계도 다시 셉니다. count 0 이면 비웁니다(그리지 않음). 유한하지 않은 값이 있으면 알린 뒤 false, 메시 생성·갱신 실패면
+        /// false(DEVICE_LOST 는 조용히, 그 밖에는 디버그에서 알림). false 면 이전 내용 그대로입니다.
+        bool update(const Sprite* sprites, uint32_t count);
+        /// 항목에 기하(널 메시 정점 넷 + 인스턴스)와 지역 AABB 를 줍니다. update 할 때마다 다시 부르십시오(메시 핸들·경계가 바뀔 수 있음).
+        /// 비었으면 기하만 주고(인스턴스 0) 경계는 그대로 둡니다. 경계가 바뀌는 묶음의 항목은 DYNAMIC 이어야 바로 반영됩니다(yr_scene.h
+        /// "움직임 구분"). nullptr 은 알린 뒤 아무것도 하지 않습니다.
+        void apply(RenderItem2DBase* item) const;
+
+        uint32_t count() const noexcept { return instanceCount; }
+        uint32_t capacity() const noexcept { return instanceCapacity; }
+        /// 스프라이트 전부를 감싼 지역 AABB(비었으면 빈 AABB).
+        const AABB2D& bounds() const noexcept { return localBounds; }
+        /// 항목에 줄 기하(apply 가 주는 것).
+        SceneGeometry geometry() const;
+
+    private:
+        Mesh instances;
+        std::vector<uint8_t> staging;
+        AABB2D localBounds;
+        uint32_t instanceCount = 0;
+        uint32_t instanceCapacity = 0;
+    };
+}
+
+#endif // YR_SPRITE_H_

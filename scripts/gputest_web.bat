@@ -18,7 +18,9 @@ rem Tolerances for that check (environment): YR_GPUTEST_TOL (color, default 0),
 rem YR_GPUTEST_DEPTH_TOL (depth, default 0.000001 - WebGL stores depth as
 rem z_ndc = 2d - 1, which moves D24 values by one step), YR_GPUTEST_ALLOW
 rem (pixels over the tolerance, default 0). Block defaults: shadow TOL 2,
-rem ALLOW 1 (webgpu on Windows runs on D3D12 and draws the same black pixel).
+rem ALLOW 1 (webgpu on Windows runs on D3D12 and draws the same black pixel);
+rem glyph TOL 8 (fwidth moves SDF edge pixels; on Windows both web backends
+rem match d3d11/d3d12, not vulkan).
 rem Exit code: 0 all good, 1 something failed.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
@@ -50,6 +52,9 @@ if not defined CFG (
 if /i "%BLOCK%"=="shadow" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=2"
     if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
+)
+if /i "%BLOCK%"=="glyph" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
 )
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"

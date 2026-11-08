@@ -47,6 +47,9 @@ if /i "%BLOCK%"=="shadow" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=2"
     if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
 )
+if /i "%BLOCK%"=="glyph" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"
 if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=0"
