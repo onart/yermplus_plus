@@ -20,7 +20,7 @@ rem z_ndc = 2d - 1, which moves D24 values by one step), YR_GPUTEST_ALLOW
 rem (pixels over the tolerance, default 0). Block defaults: shadow TOL 2,
 rem ALLOW 1 (webgpu on Windows runs on D3D12 and draws the same black pixel);
 rem glyph TOL 8 (fwidth moves SDF edge pixels; on Windows both web backends
-rem match d3d11/d3d12, not vulkan); lighting TOL 0.002, lighting_tm, deferred,
+rem match d3d11/d3d12, not vulkan); ui TOL 8 (same SDF edge); lighting TOL 0.002, lighting_tm, deferred,
 rem deferred_tm TOL 1
 rem (shader compilers round the lighting math differently).
 rem Exit code: 0 all good, 1 something failed.
@@ -59,6 +59,9 @@ if /i "%BLOCK%"=="shadow" (
     if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
 )
 if /i "%BLOCK%"=="glyph" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
+if /i "%BLOCK%"=="ui" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
 )
 if /i "%BLOCK%"=="lighting" (

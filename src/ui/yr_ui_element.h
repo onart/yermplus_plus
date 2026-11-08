@@ -20,6 +20,16 @@
 //   visible       false 면 배치·그리기에서 빠집니다(크기 0). 기본 true.
 // 그리기 전용 값(축 11·Q4 — 바꿔도 다시 재지 않음, 놓기는 변환 전 사각형): rotation(도, 시계 방향), scale(균일 배율), offset "x y"(UI 단위),
 //   opacity(0~1). 중심은 사각형 가운데입니다. 속성으로 처음 값을 주고 코드가 set* 로 바꿉니다(다시 풀면 속성 값으로 돌아감).
+//   변환은 하위로 물려집니다(자식은 부모의 회전·배율·offset 을 따름). opacity 는 하위로 곱해집니다.
+// 그리기 속성(spec-08a P3, 루트의 buildDrawList 가 그림 — 없으면 그리지 않음):
+//   background  "#rrggbb" 또는 "#rrggbbaa". 사각형 전체를 그 색으로.
+//   image       "아틀라스 경로#구획"(yr_ui_atlas.h). 사각형 전체에 늘입니다. 구획에 9-slice 여백이 있으면 귀퉁이는 늘이지 않고
+//               (텍셀 하나 = UI 단위 하나, 사각형이 여백 합보다 작으면 여백을 같은 비율로 줄임) 변과 가운데만 늘입니다. 배경 위에 그립니다.
+//   tint        "#..". 그림에 곱하는 색(기본 흰색).
+//   clip        true 면 하위(자기 그림은 아님)를 이 성분의 내용 상자(사각형 − padding)로 자릅니다. 기본 false.
+//               돌린 성분은 그 지역 좌표의 사각형으로 자릅니다. 겹친 클립은 바깥 클립을 안쪽 성분의 좌표로 옮긴 축 정렬 경계 상자와
+//               겹친 것이라, 서로 다르게 돌린 클립끼리는 바깥 쪽이 넉넉해집니다(같은 각이면 정확).
+//   그리기 순서는 트리 순서(자기 배경 → 그림 → 내용(drawContent) → 자식들)입니다.
 // 배치는 두 단계입니다: 재기(measure, 자식부터 원하는 크기) → 놓기(arrange, 부모부터 사각형). 바뀐 성분은 위쪽으로 더러움 표시가 번지고,
 //   재기는 더럽지 않고 쓸 수 있는 크기가 같으면 지난 값을 씁니다.
 
@@ -31,10 +41,12 @@
 #include <vector>
 
 #include "../math/yr_math.h"
+#include "yr_ui_atlas.h"
 
 namespace yr::ui {
 
     class Root;
+    class DrawList;
 
     /// 사각형(x, y 는 왼쪽 위, y 는 아래가 +).
     struct Rect {
@@ -53,6 +65,25 @@ namespace yr::ui {
     enum class LayoutMode : uint8_t { ANCHOR, ROW, COLUMN };
     enum class Align : uint8_t { START, CENTER, END, STRETCH };
 
+    /// 2D 아핀 변환: (x, y) → (a x + c y + tx, b x + d y + ty). 기본은 항등.
+    struct Affine {
+        float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+        /// this ∘ o (o 를 먼저 적용).
+        Affine operator*(const Affine& o) const noexcept {
+            return Affine{ a * o.a + c * o.b, b * o.a + d * o.b, a * o.c + c * o.d, b * o.c + d * o.d,
+                           a * o.tx + c * o.ty + tx, b * o.tx + d * o.ty + ty };
+        }
+        vec2 apply(float x, float y) const noexcept { return vec2{ a * x + c * y + tx, b * x + d * y + ty }; }
+        /// 역변환. 행렬식이 0 이면 false(out 은 그대로).
+        bool inverse(Affine* out) const noexcept {
+            const float det = a * d - b * c;
+            if (!(det != 0)) { return false; }
+            const float i = 1.0f / det;
+            *out = Affine{ d * i, -b * i, -c * i, a * i, (c * ty - d * tx) * i, (b * tx - a * ty) * i };
+            return true;
+        }
+    };
+
     /// 풀린 배치 속성.
     struct Layout {
         SizeSpec width, height;
@@ -66,6 +97,7 @@ namespace yr::ui {
 
     class Element {
         friend class Root;
+        friend class DrawList;
     public:
         Element();
         virtual ~Element();
@@ -105,10 +137,15 @@ namespace yr::ui {
         float scale() const noexcept { return scale_; }
         vec2 offset() const noexcept { return offset_; }
         float opacity() const noexcept { return opacity_; }
-        void setRotation(float degrees) noexcept { rotation_ = degrees; }
-        void setScale(float s) noexcept { scale_ = s; }
-        void setOffset(vec2 o) noexcept { offset_ = o; }
-        void setOpacity(float a) noexcept { opacity_ = a; }
+        /// 바꾸면 루트의 그리기 목록을 다시 만듭니다(배치는 그대로).
+        void setRotation(float degrees) noexcept;
+        void setScale(float s) noexcept;
+        void setOffset(vec2 o) noexcept;
+        void setOpacity(float a) noexcept;
+        /// 그리기 목록을 다시 만들게 합니다(배치와 무관한 그림이 바뀐 성분이 부름 — 글자 색 등).
+        void markDrawDirty() noexcept;
+        /// 풀린 clip 속성.
+        bool clips() const noexcept { return clip_; }
 
     protected:
         /// 내용 상자에 그릴 자기 내용(글자·그림)의 크기(UI 단위). availWidth·availHeight 는 내용 상자로 쓸 수 있는 크기이고
@@ -116,6 +153,9 @@ namespace yr::ui {
         virtual void measureContent(float availWidth, float availHeight, float* width, float* height);
         /// 속성을 (다시) 푼 뒤. 성분 종류가 자기 속성을 읽는 자리입니다.
         virtual void onPropertiesResolved();
+        /// 자기 내용(글자 등)을 그립니다. 루트가 배경·그림 뒤, 자식 앞에 부릅니다. list 의 add* 에 *this 를 넘기면 이 성분의 변환·클립·
+        /// 투명도로 들어갑니다. 기본은 아무것도 하지 않습니다.
+        virtual void drawContent(DrawList* list) const;
 
     private:
         struct Property {
@@ -146,6 +186,20 @@ namespace yr::ui {
         float desiredWidth_ = 0, desiredHeight_ = 0; // 여백 포함 원하는 크기
         Rect box_{ -1, -1, -1, -1 };                 // 마지막으로 놓인 사각형(여백 뺀 상자)
         Rect rect_;
+        // ---- 그리기 속성(풀린 것) ----
+        uint32_t background_ = 0;                    // RGBA8(R 이 가장 낮은 바이트)
+        bool hasBackground_ = false;
+        bool clip_ = false;
+        const Atlas* imageAtlas_ = nullptr;
+        const Atlas::Region* imageRegion_ = nullptr;
+        uint32_t tint_ = 0xFFFFFFFFu;
+        // ---- 그리기 상태(루트의 마지막 buildDrawList 가 센 것, drawSerial_ 이 루트의 것과 같을 때만 뜻이 있음) ----
+        uint64_t drawSerial_ = 0;
+        Affine world_;                               // 놓인 좌표(픽셀) → 대상 좌표
+        Affine clipMap_;                             // 놓인 좌표 → 클립 사각형을 0~1 로 편 좌표(hasClipState_ 일 때)
+        Rect cull_;                                  // 클립의 대상 좌표 경계 상자(hasClipState_ 일 때)
+        float drawOpacity_ = 1;                      // 위에서 곱한 투명도
+        bool hasClipState_ = false;
     };
 }
 

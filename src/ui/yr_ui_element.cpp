@@ -59,7 +59,34 @@ namespace yr::ui {
             e->measureDirty_ = true;
             e->arrangeDirty_ = true;
         }
+        if (root_) { root_->drawDirty_ = true; }
     }
+
+    void Element::setRotation(float degrees) noexcept {
+        rotation_ = degrees;
+        markDrawDirty();
+    }
+
+    void Element::setScale(float s) noexcept {
+        scale_ = s;
+        markDrawDirty();
+    }
+
+    void Element::setOffset(vec2 o) noexcept {
+        offset_ = o;
+        markDrawDirty();
+    }
+
+    void Element::setOpacity(float a) noexcept {
+        opacity_ = a;
+        markDrawDirty();
+    }
+
+    void Element::markDrawDirty() noexcept {
+        if (root_) { root_->drawDirty_ = true; }
+    }
+
+    void Element::drawContent(DrawList*) const {}
 
     void Element::measureContent(float, float, float* width, float* height) {
         *width = 0;

@@ -39,3 +39,18 @@ for i in range(3):
     png("layer%d.png" % i, 32, 32, smooth(2 + i))
 for i in range(6):
     png("face%d.png" % i, 16, 16, hashed(10 + i))
+
+
+def ui_atlas(x, y):
+    """ui 블록(tests/gpu/block_ui.cpp)의 아틀라스 64×32: panel(0 0 24 24, 9-slice 8) 조각마다 단색, icon(32 0 16 16) 왼쪽 반 자홍·오른쪽 반 청록."""
+    if x < 24 and y < 24:
+        col, row = x // 8, y // 8
+        return [[(230, 40, 40, 255), (150, 150, 150, 255), (40, 200, 60, 255)],
+                [(90, 90, 90, 255), (240, 240, 240, 255), (90, 90, 90, 255)],
+                [(40, 80, 230, 255), (150, 150, 150, 255), (230, 210, 40, 255)]][row][col]
+    if 32 <= x < 48 and y < 16:
+        return (220, 40, 200, 255) if x < 40 else (40, 210, 220, 255)
+    return (0, 0, 0, 0)
+
+
+png("ui_atlas.png", 64, 32, ui_atlas)

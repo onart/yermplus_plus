@@ -145,10 +145,17 @@ yr_add_shaders(yr_sprite_shaders
     SOURCES sprite/sprite.vert sprite/sprite.frag
             sprite/glyph.vert sprite/glyph_snap.vert sprite/glyph_bitmap.frag sprite/glyph_sdf.frag
 )
+# UI 빌트인 셰이더(ui/yr_ui_renderer.cpp 가 임베드 헤더를 넣음, spec-08a P3).
+yr_add_shaders(yr_ui_shaders
+    ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
+    INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
+    SOURCES ui/ui.vert ui/ui.frag
+)
 foreach(b ${YR_BACKENDS})
     yr_target_shaders(yerm_${b} yr_test_shaders)
     yr_target_shaders(yerm_${b} yr_scene_shaders)
     yr_target_shaders(yerm_${b} yr_sprite_shaders)
+    yr_target_shaders(yerm_${b} yr_ui_shaders)
 endforeach()
 
 # ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c·G8d)
@@ -172,7 +179,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures
         ROOT    ${_gputest_dir}/textures
-        SOURCES k_uastc.texbake k_etc1s.texbake k_raw.texbake k_srgb.texbake k_array.texbake k_cube.texbake
+        SOURCES k_uastc.texbake k_etc1s.texbake k_raw.texbake k_srgb.texbake k_array.texbake k_cube.texbake ui_atlas.texbake
     )
     yr_add_pack(yr_gputest_ktx2 OUTPUT gputest_ktx2.yrpack EMBED
         ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
@@ -183,6 +190,12 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
             "k zstd TEXTURE k/srgb k_srgb.ktx2"
             "k none TEXTURE k/array k_array.ktx2"
             "k lz4 TEXTURE k/cube k_cube.ktx2"
+    )
+    # ui 블록(spec-08a P3): 아틀라스 텍스처. 문서·스타일·아틀라스 글은 블록이 메모리 팩으로 붙입니다.
+    yr_add_pack(yr_gputest_ui OUTPUT gputest_ui.yrpack EMBED
+        ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
+        ENTRIES
+            "u none TEXTURE u/atlas.tex ui_atlas.ktx2"
     )
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})
@@ -205,8 +218,10 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         yr_target_shaders(${app} yr_test_shaders)
         yr_target_shaders(${app} yr_scene_shaders)
         yr_target_shaders(${app} yr_sprite_shaders)
+        yr_target_shaders(${app} yr_ui_shaders)
         yr_target_shaders(${app} yr_gputest_shaders)
         yr_target_pack(${app} yr_gputest_ktx2)
+        yr_target_pack(${app} yr_gputest_ui)
         if(YR_PLATFORM STREQUAL "web")
             set_target_properties(${app} PROPERTIES SUFFIX ".html")
             file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)

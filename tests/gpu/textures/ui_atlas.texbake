@@ -1,0 +1,6 @@
+# ui 블록: UI 아틀라스(압축 안 함 RGBA8, 밉 없음 — 9-slice 조각이 단색이라 확대·축소해도 조각 안은 같은 값)
+inputs = ui_atlas.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

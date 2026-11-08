@@ -19,6 +19,7 @@ rem   shadow  TOL 2, ALLOW 1 - d3d12 and gl3 draw one floor pixel black
 rem           (398,126 at 640x360; also in the old window captures, not investigated)
 rem   glyph   TOL 8 - fwidth differs between vulkan/gl3 and d3d11/d3d12, which
 rem           moves SDF edge pixels by up to 8 (bitmap pixels are equal)
+rem   ui      TOL 8 - same SDF glyph edge, and the clip edge coverage (fwidth)
 rem   lighting TOL 0.002, lighting_tm, deferred, deferred_tm TOL 1 - shader compilers round the
 rem           lighting math differently (both halves, float ULPs)
 rem Exit code: 0 all good, 1 something failed.
@@ -57,6 +58,9 @@ if /i "%BLOCK%"=="shadow" (
     if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
 )
 if /i "%BLOCK%"=="glyph" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
+if /i "%BLOCK%"=="ui" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
 )
 if /i "%BLOCK%"=="lighting" (

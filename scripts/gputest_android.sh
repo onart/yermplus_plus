@@ -32,6 +32,7 @@ command -v adb >/dev/null 2>&1 || { echo "[gputest_android] adb 가 PATH 에 없
 dtol=0; dallow=0
 [[ "$BLOCK" == shadow ]] && { dtol=2; dallow=1; }
 [[ "$BLOCK" == glyph ]] && { dtol=8; }   # SDF 경계의 fwidth 차(gputest.sh)
+[[ "$BLOCK" == ui ]] && { dtol=8; }      # glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
 [[ "$BLOCK" == sprite ]] && { dtol=1; }  # S23 이 반투명·알파 128 픽셀을 windows vulkan 과 한 단계 다르게 반올림
 # S23 의 조명·톤 매핑 부동소수 반올림이 windows vulkan 과 다름(2026-11-08 측정)
 [[ "$BLOCK" == subpass || "$BLOCK" == deferred ]] && { dtol=1; }

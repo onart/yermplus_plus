@@ -1,5 +1,6 @@
 #include "yr_ui_root.h"
 #include "yr_ui_document.h"
+#include "yr_ui_draw_list.h"
 #include "yr_ui_style.h"
 #include "yr_ui_values.h"
 #include "../core/yr_log.h"
@@ -91,6 +92,7 @@ namespace yr::ui {
         }
         restyle(top_.get());
         forceArrange_ = true;
+        drawDirty_ = true;
         return Result::OK;
     }
 
@@ -180,6 +182,10 @@ namespace yr::ui {
             Layout L;
             float rotation = 0, scale = 1, opacity = 1;
             vec2 offset{ 0, 0 };
+            uint32_t background = 0, tint = 0xFFFFFFFFu;
+            bool hasBackground = false, clip = false;
+            const Atlas* imageAtlas = nullptr;
+            const Atlas::Region* imageRegion = nullptr;
             for (const Element::Property& p : e->properties_) {
                 bool bad = false;
                 if (p.name == "width" || p.name == "height") {
@@ -238,12 +244,41 @@ namespace yr::ui {
                     if (Values::parseFloats(p.value, v, 2) == 2) { offset = vec2{ v[0], v[1] }; }
                     else { bad = true; }
                 }
+                else if (p.name == "background" || p.name == "tint") {
+                    float c[4];
+                    if (Values::parseColor(p.value, c)) {
+                        uint32_t packed = 0;
+                        for (int k = 0; k < 4; ++k) { packed |= uint32_t(std::lround(c[k] * 255.0f)) << (8 * k); }
+                        if (p.name == "background") {
+                            background = packed;
+                            hasBackground = true;
+                        }
+                        else { tint = packed; }
+                    }
+                    else { bad = true; }
+                }
+                else if (p.name == "clip") {
+                    if (p.value == "true") { clip = true; }
+                    else if (p.value == "false") { clip = false; }
+                    else { bad = true; }
+                }
+                else if (p.name == "image") {
+                    // 아틀라스 경로#구획
+                    const size_t hash = p.value.find('#');
+                    imageAtlas = hash == std::string_view::npos ? nullptr : document_->atlas(p.value.substr(0, hash));
+                    imageRegion = imageAtlas ? imageAtlas->region(p.value.substr(hash + 1)) : nullptr;
+                    if (!imageRegion) {
+                        imageAtlas = nullptr;
+                        bad = true;
+                    }
+                }
                 if (bad) {
                     LOGWITH("ui: bad value", e->type_, e->id_, p.name, p.value);
                     if (p.name == "gap") { L.gap = 0; }
                     if (p.name == "rotation") { rotation = 0; }
                     if (p.name == "scale") { scale = 1; }
                     if (p.name == "opacity") { opacity = 1; }
+                    // background·tint·clip·image 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
                 }
             }
             e->layout_ = L;
@@ -251,6 +286,12 @@ namespace yr::ui {
             e->scale_ = scale;
             e->offset_ = offset;
             e->opacity_ = opacity;
+            e->background_ = background;
+            e->hasBackground_ = hasBackground;
+            e->tint_ = tint;
+            e->clip_ = clip;
+            e->imageAtlas_ = imageAtlas;
+            e->imageRegion_ = imageRegion;
             e->measureDirty_ = true;
             e->arrangeDirty_ = true;
             e->onPropertiesResolved();
@@ -263,6 +304,7 @@ namespace yr::ui {
         if (pixels.x == target_.x && pixels.y == target_.y && pixels.width == target_.width && pixels.height == target_.height) { return; }
         target_ = pixels;
         forceArrange_ = true;
+        drawDirty_ = true;
     }
 
     void Root::setScale(float scale) {
@@ -273,6 +315,7 @@ namespace yr::ui {
         if (scale == userScale_) { return; }
         userScale_ = scale;
         forceArrange_ = true;
+        drawDirty_ = true;
     }
 
     float Root::scale() const noexcept {
@@ -495,5 +538,87 @@ namespace yr::ui {
             cursor += lo[m] + size[m] + hi[m] + L.gap;
             arrange(c.get(), Rect{ pos[0], pos[1], size[0], size[1] });
         }
+    }
+
+    void Root::buildDrawList(DrawList* list) {
+        if (!list) { YR_DEBUG_ALERT("Root::buildDrawList: nullptr"); return; }
+        if (!drawDirty_ && lastList_ == list && lastListVersion_ == list->version_) { return; }
+        list->clear();
+        ++drawSerial_;
+        const float s = scale();
+        if (top_ && s > 0 && std::isfinite(s)) { draw(top_.get(), Affine{}, Affine{}, false, Rect{}, 1.0f, list); }
+        drawDirty_ = false;
+        lastList_ = list;
+        lastListVersion_ = list->version_;
+    }
+
+    void Root::draw(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity, DrawList* list) {
+        if (!e->layout_.visible) { return; }
+        const float op = opacity * e->opacity_;
+        const float k = e->scale_;
+        if (!(op > 0) || !(k != 0) || !std::isfinite(k) || !std::isfinite(e->rotation_) || !std::isfinite(e->offset_.x) || !std::isfinite(e->offset_.y)) { return; }
+        const float s = scale();
+        const Rect& r = e->rect_;
+
+        // 자기 변환: 사각형 가운데를 중심으로 배율·회전(도, 시계 방향 — y 가 아래라 표준 회전 행렬), 그다음 offset(UI 단위).
+        const float cx = r.x + r.width * 0.5f, cy = r.y + r.height * 0.5f;
+        const float rad = e->rotation_ * (3.14159265358979f / 180.0f);
+        const float cs = std::cos(rad) * k, sn = std::sin(rad) * k;
+        const Affine local{ cs, sn, -sn, cs, cx + e->offset_.x * s - (cs * cx - sn * cy), cy + e->offset_.y * s - (sn * cx + cs * cy) };
+        const Affine world = parent * local;
+        e->world_ = world;
+        e->clipMap_ = clipped ? clip * local : Affine{};
+        e->cull_ = cull;
+        e->hasClipState_ = clipped;
+        e->drawOpacity_ = op;
+        e->drawSerial_ = drawSerial_;
+
+        // 자기 그림: 배경 → 그림 → 내용.
+        if (e->hasBackground_) {
+            Quad q;
+            q.rect = r;
+            q.color = e->background_;
+            list->add(*e, q);
+        }
+        if (e->imageRegion_) { list->addRegion(*e, r, *e->imageAtlas_, *e->imageRegion_, s, e->tint_); }
+        e->drawContent(list);
+        if (e->children_.empty()) { return; }
+
+        // 자식의 클립. 클립하지 않으면 이 성분의 것을 그대로(이 성분의 놓인 좌표 기준).
+        Affine childClip = e->clipMap_;
+        bool childClipped = clipped;
+        Rect childCull = cull;
+        if (e->clip_) {
+            const Edges& pd = e->layout_.padding;
+            float bx0 = r.x + pd.left * s, by0 = r.y + pd.top * s;
+            float bx1 = r.x + r.width - pd.right * s, by1 = r.y + r.height - pd.bottom * s;
+            if (clipped) {
+                // 바깥 클립(0~1)을 이 성분의 좌표로 옮긴 경계 상자와 겹침(같은 각이면 정확).
+                Affine inv;
+                if (!e->clipMap_.inverse(&inv)) { return; }
+                const vec2 c[4] = { inv.apply(0, 0), inv.apply(1, 0), inv.apply(0, 1), inv.apply(1, 1) };
+                bx0 = std::max(bx0, std::min(std::min(c[0].x, c[1].x), std::min(c[2].x, c[3].x)));
+                bx1 = std::min(bx1, std::max(std::max(c[0].x, c[1].x), std::max(c[2].x, c[3].x)));
+                by0 = std::max(by0, std::min(std::min(c[0].y, c[1].y), std::min(c[2].y, c[3].y)));
+                by1 = std::min(by1, std::max(std::max(c[0].y, c[1].y), std::max(c[2].y, c[3].y)));
+            }
+            if (!(bx1 > bx0) || !(by1 > by0)) { return; }
+            // 내용 상자의 대상 좌표 경계 상자. 바깥 클립 밖이면 하위를 통째로 건너뜀.
+            const vec2 w[4] = { world.apply(bx0, by0), world.apply(bx1, by0), world.apply(bx0, by1), world.apply(bx1, by1) };
+            float sx0 = std::min(std::min(w[0].x, w[1].x), std::min(w[2].x, w[3].x)), sx1 = std::max(std::max(w[0].x, w[1].x), std::max(w[2].x, w[3].x));
+            float sy0 = std::min(std::min(w[0].y, w[1].y), std::min(w[2].y, w[3].y)), sy1 = std::max(std::max(w[0].y, w[1].y), std::max(w[2].y, w[3].y));
+            if (clipped) {
+                sx0 = std::max(sx0, cull.x);
+                sy0 = std::max(sy0, cull.y);
+                sx1 = std::min(sx1, cull.x + cull.width);
+                sy1 = std::min(sy1, cull.y + cull.height);
+                if (!(sx1 > sx0) || !(sy1 > sy0)) { return; }
+            }
+            childCull = Rect{ sx0, sy0, sx1 - sx0, sy1 - sy0 };
+            const float iw = 1.0f / (bx1 - bx0), ih = 1.0f / (by1 - by0);
+            childClip = Affine{ iw, 0, 0, ih, -bx0 * iw, -by0 * ih };
+            childClipped = true;
+        }
+        for (auto& c : e->children_) { draw(c.get(), world, childClip, childClipped, childCull, op, list); }
     }
 }

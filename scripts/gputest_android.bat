@@ -64,6 +64,9 @@ if /i "%BLOCK%"=="sprite" (
 if /i "%BLOCK%"=="glyph" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
 )
+if /i "%BLOCK%"=="ui" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
 if /i "%BLOCK%"=="subpass" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
 )

@@ -17,6 +17,8 @@ namespace yr {
     GpuTestBlock* createDeferredBlock();
     GpuTestBlock* createDeferredTonemappedBlock();
     GpuTestBlock* createDeferredPerfBlock();
+    GpuTestBlock* createUiBlock();
+    GpuTestBlock* createUiPerfBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -34,6 +36,8 @@ namespace yr {
         { "deferred", "S7d built-in deferred chain (gbufferChainOptions: G-buffer -> lighting -> forward-only + transparent -> tone map subpass, HDR) vs forward + ToneMapper", createDeferredBlock },
         { "deferred_tm", "S7d built-in deferred chain, TONEMAPPED (3 subpasses, result in attachment 0) vs forward", createDeferredTonemappedBlock },
         { "deferredperf", "S7e frame times: forward / forward+ / deferred chain / deferred + clusters x light count x HDR/TONEMAPPED (measurement; --frames 1000, YR_CHAIN_UNMERGED=1 for Vulkan unmerged)", createDeferredPerfBlock },
+        { "ui", "P3 UI root -> draw list -> UI renderer: 9-slice, clip (axis-aligned and rotated), rotation, scale, opacity, bitmap/SDF glyphs, checks hand-placed pixels (640x360; YR_UI_NOBATCH=1: one draw per item, same image)", createUiBlock },
+        { "uiperf", "P3 UI with 1k/10k elements: measure+arrange, draw list build, draw calls, GPU record time (measurement; YR_UIPERF_COUNT=1000|10000, YR_UI_NOBATCH=1)", createUiPerfBlock },
         { nullptr, nullptr, nullptr },
     };
 }

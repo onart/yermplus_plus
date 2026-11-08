@@ -37,6 +37,7 @@ done
 dtol=0; dallow=0
 [[ "$BLOCK" == shadow ]] && { dtol=2; dallow=1; }
 [[ "$BLOCK" == glyph ]] && { dtol=8; }   # SDF 경계의 fwidth 차(gputest.sh)
+[[ "$BLOCK" == ui ]] && { dtol=8; }      # glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
 TOL="${YR_GPUTEST_TOL:-$dtol}"
 DTOL="${YR_GPUTEST_DEPTH_TOL:-0.000001}"
 ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"
