@@ -10,10 +10,13 @@
 //
 // 서브믹스 수는 시작 때 AudioConfig 로 정해지고 바뀌지 않습니다.
 // 노드는 내부 구현에만 보이고, 응용단에는 볼륨과 음성 핸들(Voice)만 엽니다.
-// 모든 함수는 메인 스레드에서 부릅니다. 장치를 못 열면 로그만 남기고 무음으로 돕니다(play 는 빈 핸들).
+// 모든 함수는 메인 스레드에서 부릅니다(Sound 를 만드는 decode·load 는 예외: 아래). 장치를 못 열면 로그만 남기고 무음으로 돕니다
+// (play 는 빈 핸들).
 
+#include <cstddef>
 #include <cstdint>
 #include "../core/yr_interpolation.h"
+#include "../core/yr_pack_format.h"
 #include "../core/yr_shared_ptr.h"
 #include "../core/yr_unique.h"
 
@@ -51,8 +54,8 @@ namespace yr {
     class Sound {
         friend class Audio;
     public:
-        Sound() = default;
-        // SoundData 가 여기서 불완전하므로 복사·해제는 cpp 에서 정의합니다.
+        // SoundData 가 여기서 불완전하므로 생성·복사·해제는 cpp 에서 정의합니다(기본 생성도 해제를 끌어들임: 애셋 로더가 만듦).
+        Sound();
         Sound(const Sound&);
         Sound(Sound&&) noexcept;
         Sound& operator=(const Sound&);
@@ -61,6 +64,12 @@ namespace yr {
         /// asset 의 ogg vorbis 를 storage 꼴로 들고 있습니다(PCM·ADPCM 은 통째로 디코드, STREAM 은 머리만 확인).
         /// 실패하거나 오디오가 없으면 빈 Sound.
         static Sound load(const char* assetPath, SoundStorage storage = SoundStorage::PCM);
+        /// 붙인 팩의 (type, path) 로 같은 일을 합니다(readAsset(type, path)·AssetStream::open(type, path)).
+        /// STREAM 은 압축 안 함 영역에 있어야 합니다(아니면 빈 Sound, lastAssetReason() 이 COMPRESSED_REGION).
+        static Sound load(AssetType type, const char* path, SoundStorage storage = SoundStorage::PCM);
+        /// ogg vorbis 바이트를 PCM 또는 ADPCM 으로 디코드합니다(data 는 부른 뒤 놓아도 됨). STREAM 이나 실패면 빈 Sound.
+        /// load 와 이것은 작업 스레드에서 불러도 됩니다. 다만 Audio 가 init 된 뒤·free 전이어야 합니다(그래프 레이트로 바꿈).
+        static Sound decode(const void* data, size_t size, SoundStorage storage = SoundStorage::PCM);
         explicit operator bool() const { return static_cast<bool>(data); }
         /// 그래프 샘플레이트 기준 프레임 수. STREAM 은 파일의 마지막 페이지에서 읽은 값으로 추정하며, 모르면 0.
         uint64_t frameCount() const;

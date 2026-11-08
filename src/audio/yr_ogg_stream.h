@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include "../core/yr_pack_format.h"
 
 namespace yr::detail {
 
@@ -25,10 +26,11 @@ namespace yr::detail {
         OggStream& operator=(const OggStream&) = delete;
 
         /// 파일을 열어 머리만 확인하고 닫습니다. 실패하면 false.
-        static bool probe(const char* assetPath, Info* info);
+        /// packType 이 있으면 붙인 팩의 (*packType, assetPath) 를, 없으면 낱개 파일을 엽니다(open·restart 도 같음).
+        static bool probe(const char* assetPath, Info* info, const AssetType* packType = nullptr);
 
         /// 재생용으로 엽니다. 출력은 스테레오 f32, outRate. 실패하면 false.
-        bool open(const char* assetPath, uint32_t outRate);
+        bool open(const char* assetPath, uint32_t outRate, const AssetType* packType = nullptr);
         /// 같은 파일·레이트로 다시 열어 처음으로 되감습니다. 실패하면 false(이후 ended).
         bool restart();
         /// 최대 frames 프레임을 out(스테레오 인터리브)에 쓰고 쓴 수를 돌려줍니다. 끝에 닿으면 frames 보다 적습니다.

@@ -3,6 +3,7 @@
 #include "yr_update.h"
 #include "yr_update_priority.h"
 #include "../platform/yr_file.h"
+#include "../platform/yr_file_internal.h"
 
 #include <algorithm>
 #include <map>
@@ -104,7 +105,7 @@ namespace yr::detail {
 
         AssetManagerCore* core;
         ThreadPool pool;
-        ErasedLoader* loaders[ASSET_TYPE_COUNT] = {};
+        std::vector<std::pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
         std::vector<ErasedLoader*> retiredLoaders;   // 바꾼 로더(불러오는 중인 기록이 아직 가리킬 수 있음)
         std::map<std::pair<uint32_t, std::string>, std::unique_ptr<Record>> records;
         std::vector<std::unique_ptr<Record>> graveyard;
@@ -124,6 +125,24 @@ namespace yr::detail {
                 if (c >= 'A' && c <= 'Z') { c = static_cast<char>(c - 'A' + 'a'); }
             }
             return r;
+        }
+
+        ErasedLoader* loaderOf(const void* key) const {
+            for (const auto& [t, l] : loaders) {
+                if (l->key == key) { return l; }
+            }
+            return nullptr;
+        }
+
+        /// 의존에 쓸 로더: 그 타입의 로더가 꼭 하나일 때만.
+        ErasedLoader* onlyLoaderOf(AssetType type) const {
+            ErasedLoader* found = nullptr;
+            for (const auto& [t, l] : loaders) {
+                if (t != type) { continue; }
+                if (found) { return nullptr; }
+                found = l;
+            }
+            return found;
         }
 
         bool idle() const {
@@ -280,6 +299,19 @@ namespace yr::detail {
             const std::string path = rec->path;
             rec->ticket = pool.post([loader, type, path]() -> variant8 {
                 auto* res = new StageResult;
+                if (loader->streamed) {
+                    detail::setAssetReason(AssetReason::NONE);   // 로더가 읽기 전에 실패해도 이전 이유를 쓰지 않게
+                    res->staged = loader->open(AssetId{ type, path }, &res->detail);
+                    if (!res->staged) {
+                        const AssetReason why = lastAssetReason();
+                        if (why != AssetReason::NONE) {
+                            res->result = AssetLoadResult::READ;
+                            res->detail = uint32_t(why);
+                        }
+                        else { res->result = AssetLoadResult::DECODE; }
+                    }
+                    return variant8(static_cast<void*>(res));
+                }
                 res->bytes = readAsset(type, path.c_str());
                 const AssetReason why = lastAssetReason();
                 if (why != AssetReason::NONE) {
@@ -297,20 +329,22 @@ namespace yr::detail {
             }, [this, rec](variant8 v) { onStage1(rec, static_cast<StageResult*>(v.vp)); });
         }
 
-        /// (type, 접은 경로)의 기록을 찾거나 새로 시작합니다. READY 이고 살아 있으면 *alive 에 새 강한 참조.
-        /// 로더가 없으면 nullptr.
-        Record* findOrStart(AssetType type, const std::string& folded, ErasedRef** alive) {
+        /// (type, 접은 경로)의 기록을 찾거나 loader 로 새로 시작합니다. READY 이고 살아 있으면 *alive 에 새 강한 참조.
+        /// 그 식별자를 지금 다른 T 로 들고 있으면 nullptr.
+        Record* findOrStart(AssetType type, ErasedLoader* loader, const std::string& folded, ErasedRef** alive) {
             *alive = nullptr;
-            ErasedLoader* loader = loaders[uint32_t(type)];
-            if (!loader) { return nullptr; }
             auto key = std::make_pair(uint32_t(type), folded);
             auto it = records.find(key);
             if (it != records.end()) {
                 Record* rec = it->second.get();
-                if (!rec->ready) { return rec; }
+                if (!rec->ready) { return rec->loader->key == loader->key ? rec : nullptr; }
                 if (ErasedRef* r = rec->weak->lock()) {
-                    *alive = r;
-                    return rec;
+                    if (rec->loader->key == loader->key) {
+                        *alive = r;
+                        return rec;
+                    }
+                    delete r;
+                    return nullptr;
                 }
                 records.erase(it);   // 다 놓여 내려간 것. 새로 읽습니다.
             }
@@ -363,10 +397,15 @@ namespace yr::detail {
                     failRecord(rec, AssetLoadResult::DECODE, 0);
                     break;
                 }
-                ErasedRef* alive = nullptr;
-                Record* d = findOrStart(id.type, id.path, &alive);
-                if (!d) {
+                ErasedLoader* depLoader = onlyLoaderOf(id.type);
+                if (!depLoader) {
                     failRecord(rec, AssetLoadResult::DEPENDENCY, uint32_t(AssetLoadResult::NO_LOADER));
+                    break;
+                }
+                ErasedRef* alive = nullptr;
+                Record* d = findOrStart(id.type, depLoader, id.path, &alive);
+                if (!d) {
+                    failRecord(rec, AssetLoadResult::DEPENDENCY, uint32_t(AssetLoadResult::TYPE_MISMATCH));
                     break;
                 }
                 if (alive) {
@@ -490,7 +529,7 @@ namespace yr::detail {
         impl->orders.clear();
         impl->records.clear();
         impl->graveyard.clear();
-        for (ErasedLoader* l : impl->loaders) { delete l; }
+        for (auto& [t, l] : impl->loaders) { delete l; }
         for (ErasedLoader* l : impl->retiredLoaders) { delete l; }
         delete impl;
     }
@@ -501,11 +540,17 @@ namespace yr::detail {
             delete loader;
             return;
         }
-        if (impl->loaders[uint32_t(type)]) { impl->retiredLoaders.push_back(impl->loaders[uint32_t(type)]); }
-        impl->loaders[uint32_t(type)] = loader;
+        for (auto& [t, l] : impl->loaders) {
+            if (l->key == loader->key) {
+                impl->retiredLoaders.push_back(l);
+                l = loader;
+                return;
+            }
+        }
+        impl->loaders.push_back({ type, loader });
     }
 
-    AssetOrder AssetManagerCore::request(AssetType type, const char* path, Deliver deliver, ReceiptState* receipt,
+    AssetOrder AssetManagerCore::request(AssetType type, const void* key, const char* path, Deliver deliver, ReceiptState* receipt,
                                          const AssetDeadline* deadline) {
         auto owned = std::make_unique<Impl::Order>();
         Impl::Order* o = owned.get();
@@ -524,13 +569,15 @@ namespace yr::detail {
             receipt->status = STATUS_WAITING;
         }
         impl->orders.emplace(o->id, std::move(owned));
-        if (uint32_t(type) >= ASSET_TYPE_COUNT || !impl->loaders[uint32_t(type)]) {
+        ErasedLoader* loader = impl->loaderOf(key);
+        if (!loader) {
             impl->complete(o, nullptr, AssetLoadResult::NO_LOADER, 0);
         }
         else {
             ErasedRef* alive = nullptr;
-            Impl::Record* rec = impl->findOrStart(type, Impl::fold(path ? path : ""), &alive);
-            if (alive) { impl->complete(o, alive, AssetLoadResult::OK, 0); }
+            Impl::Record* rec = impl->findOrStart(type, loader, Impl::fold(path ? path : ""), &alive);
+            if (!rec) { impl->complete(o, nullptr, AssetLoadResult::TYPE_MISMATCH, 0); }
+            else if (alive) { impl->complete(o, alive, AssetLoadResult::OK, 0); }
             else {
                 o->rec = rec;
                 rec->orders.push_back(o);

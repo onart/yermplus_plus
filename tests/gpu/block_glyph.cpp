@@ -12,15 +12,21 @@
 //           페이지 샘플러가 LINEAR 라 스냅이 없으면 이웃 텍셀과 섞여 틀립니다. YR_GLYPH_NOSNAP=1 이면 스냅을 끄는 역시험(실패해야 함).
 //   SDF     원 경계에서 화면 거리 |s| > 1.5 인 픽셀은 안 = 글자 색, 밖 = 배경(차 1 이하). 경계 띠는 덮임이 clamp(s / (|nx| + |ny|) + 0.5)
 //           (fwidth 는 L1 기울기)와 0.25 이하로 맞아야 함.
+// YR_GLYPH_ASSET=1 이면 글꼴 셋을 Font::create 대신 애셋 관리자로 만듭니다(spec-07a K4 의 AssetLoader<Font>): 같은 바이트를
+// 메모리 팩(압축 안 함 영역 하나)으로 붙이고 order + wait. 검사는 같습니다(픽셀이 같아야 함).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/font/yr_glyph_run.h"
+#include "../../src/font/yr_font_asset.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/platform/yr_file.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace yr {
@@ -80,15 +86,15 @@ namespace yr {
                 if (!makeFonts()) { return false; }
 
                 // 머티리얼: 페이지마다 하나.
-                bool ok = matF1.create(pipe, fontF1, 0) && matF1.setColor(vec4(1.0f, 0.8f, 0.6f, 1.0f));
-                ok = ok && matF3.create(pipe, fontF3, 0) && matF2.create(pipe, fontF2, 0);
+                bool ok = matF1.create(pipe, *f1, 0) && matF1.setColor(vec4(1.0f, 0.8f, 0.6f, 1.0f));
+                ok = ok && matF3.create(pipe, *f3, 0) && matF2.create(pipe, *f2, 0);
                 if (!ok) { std::printf("[glyph] materials\n"); return false; }
                 const char* noSnap = std::getenv("YR_GLYPH_NOSNAP");
                 if (noSnap && noSnap[0] == '1' && !matF1.setSnap(false)) { std::printf("[glyph] setSnap\n"); return false; }
                 std::printf("[glyph] modes F1 %u snap %d, F2 %u snap %d\n", unsigned(matF1.getMode()), int(matF1.getSnap()), unsigned(matF2.getMode()), int(matF2.getSnap()));
 
                 // 가로: F1 → F3 대체.
-                const Font* chain[2] = { &fontF1, &fontF3 };
+                const Font* chain[2] = { f1, f3 };
                 TextLayoutOptions o;
                 o.fonts = chain; o.fontCount = 2; o.mode = FontStrikeMode::BITMAP; o.size = 16.0f;
                 const char* text = "AB\xEA\xB0\x80 AZB";
@@ -102,7 +108,7 @@ namespace yr {
                 if (!ok || layV.layout(vtext, std::strlen(vtext), o) != TextLayout::Result::OK) { std::printf("[glyph] layout V\n"); return false; }
                 ok = runV.update(layV, 0, 0);
                 // SDF: 크기 64·16.
-                const Font* sdfChain[1] = { &fontF2 };
+                const Font* sdfChain[1] = { f2 };
                 TextLayoutOptions s;
                 s.fonts = sdfChain; s.fontCount = 1; s.mode = FontStrikeMode::SDF; s.size = 64.0f;
                 if (!ok || layS1.layout("O", 1, s) != TextLayout::Result::OK) { std::printf("[glyph] layout S1\n"); return false; }
@@ -265,6 +271,10 @@ namespace yr {
             SpritePipeline pipe;
             HandFont handF1, handF2, handF3;
             Font fontF1, fontF2, fontF3;
+            const Font* f1 = &fontF1;
+            const Font* f2 = &fontF2;
+            const Font* f3 = &fontF3;
+            AssetRef<Font> refF[3];   // YR_GLYPH_ASSET=1: 관리자가 만든 글꼴(블록이 사는 동안 쥠)
             GlyphMaterial matF1, matF2, matF3;
             TextLayout layH, layV, layS1, layS2;
             std::vector<uint32_t> colorsH;
@@ -312,6 +322,12 @@ namespace yr {
                     }
                 }
                 const HandFont* hs[3] = { &handF1, &handF2, &handF3 };
+                const char* asset = std::getenv("YR_GLYPH_ASSET");
+                if (asset && asset[0] == '1') {
+                    std::vector<uint8_t> files[3];
+                    for (int i = 0; i < 3; ++i) { files[i] = writeFont(*hs[i]); }
+                    return makeFontsByAsset(files);
+                }
                 Font* fs[3] = { &fontF1, &fontF2, &fontF3 };
                 for (int i = 0; i < 3; ++i) {
                     const std::vector<uint8_t> bytes = writeFont(*hs[i]);
@@ -320,6 +336,55 @@ namespace yr {
                     const Font::Result r = Font::create(fo, fs[i]);
                     if (r != Font::Result::OK) { std::printf("[glyph] Font::create %d -> %d\n", i, int(r)); return false; }
                 }
+                return true;
+            }
+
+            /// 글꼴 셋을 메모리 팩(묶음 "g", 압축 안 함 영역 하나, FONT g/f1·g/f2·g/f3)으로 붙이고 관리자로 만듭니다.
+            /// 팩은 떼지 않으므로 바이트는 프로그램 끝까지 둡니다(블록을 다시 만들면 같은 경로가 앞의 팩에서 먼저 찾아지나 바이트가 같음).
+            bool makeFontsByAsset(const std::vector<uint8_t> (&files)[3]) {
+                static std::vector<uint8_t> pack;
+                const char* paths[3] = { "g/f1", "g/f2", "g/f3" };
+                std::string chars("g", 2);   // 묶음 이름 "g" + NUL
+                uint32_t pathAt[3];
+                for (int i = 0; i < 3; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
+                const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 3 * sizeof(PackEntry) + chars.size();
+                const size_t dataAt = (tables + 7) & ~size_t(7);
+                size_t raw = 0;
+                for (const auto& f : files) { raw += f.size(); }
+                pack.assign(dataAt + raw, 0);
+                PackFileHeader h{ PACK_FILE_MAGIC, PACK_FILE_VERSION, pack.size(), 1, 1, 3, uint32_t(chars.size()) };
+                PackBundle bu{ 0, 1, 0, 1 };
+                PackRegion rg{ PackCodec::NONE, 0, dataAt, raw, raw };
+                size_t at = sizeof(h);
+                std::memcpy(pack.data(), &h, sizeof(h));
+                std::memcpy(pack.data() + at, &bu, sizeof(bu)); at += sizeof(bu);
+                std::memcpy(pack.data() + at, &rg, sizeof(rg)); at += sizeof(rg);
+                uint64_t off = 0;
+                for (int i = 0; i < 3; ++i) {
+                    const PackEntry e{ AssetType::FONT, pathAt[i], uint32_t(std::strlen(paths[i])), 0, off, files[i].size() };
+                    std::memcpy(pack.data() + at, &e, sizeof(e)); at += sizeof(e);
+                    std::memcpy(pack.data() + dataAt + off, files[i].data(), files[i].size());
+                    off += files[i].size();
+                }
+                std::memcpy(pack.data() + at, chars.data(), chars.size());
+                if (!attachAssetPack(pack.data(), pack.size())) {
+                    YR_LOG("[glyph] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                    return false;
+                }
+                AssetManager assets(1);
+                assets.addLoader<Font>();
+                AssetReceipt<Font> slots[3];
+                for (int i = 0; i < 3; ++i) { assets.order<Font>(paths[i], &slots[i]); }
+                for (int i = 0; i < 3; ++i) {
+                    assets.wait(slots[i].order());
+                    if (slots[i].status() != AssetReceipt<Font>::Status::RECEIVED) {
+                        YR_LOG("[glyph] asset font %d -> result %u detail %u\n", i, unsigned(slots[i].result()), slots[i].detail());
+                        return false;
+                    }
+                    refF[i] = slots[i].ref();
+                }
+                f1 = refF[0].get(); f2 = refF[1].get(); f3 = refF[2].get();
+                YR_LOG("[glyph] fonts by AssetManager (glyphs %u %u %u)\n", f1->glyphCount(), f2->glyphCount(), f3->glyphCount());
                 return true;
             }
         };

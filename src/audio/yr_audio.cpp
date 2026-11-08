@@ -26,6 +26,8 @@ namespace yr {
             std::vector<uint8_t> adpcm;   // ADPCM: yr_adpcm.h 의 블록들
             uint32_t adpcmChannels = 0;   // ADPCM: 1 또는 2
             std::string path;             // STREAM: 재생마다 여는 asset
+            bool packed = false;          // STREAM: path 가 붙인 팩의 (packType, path) 인가(아니면 낱개 파일)
+            AssetType packType{};
         };
     }
 
@@ -486,6 +488,7 @@ namespace yr {
     }
 
     // ---------------------------------------------------------------- Sound
+    Sound::Sound() = default;
     Sound::Sound(const Sound&) = default;
     Sound::Sound(Sound&&) noexcept = default;
     Sound& Sound::operator=(const Sound&) = default;
@@ -508,11 +511,44 @@ namespace yr {
         }
         std::vector<uint8_t> file = readAsset(assetPath);
         if (file.empty()) { return {}; }
+        Sound s = decode(file.data(), file.size(), storage);
+        if (!s) { LOGWITH("Failed to load sound:", assetPath); }
+        return s;
+    }
 
+    Sound Sound::load(AssetType type, const char* path, SoundStorage storage) {
+        if (!state) { return {}; }
+        if (storage == SoundStorage::STREAM) {
+            // 머리만 확인합니다(낱개 파일 판과 같음). 압축 영역이면 여기서 열기가 실패합니다.
+            detail::OggStream::Info info;
+            if (!detail::OggStream::probe(path, &info, &type)) { return {}; }
+            auto data = makeShared<detail::SoundData>();
+            data->storage = storage;
+            data->frameCount = info.sampleRate ? info.frames * state->sampleRate / info.sampleRate : 0;
+            data->path = path;
+            data->packed = true;
+            data->packType = type;
+            Sound s;
+            s.data = std::move(data);
+            return s;
+        }
+        std::vector<uint8_t> file = readAsset(type, path);
+        if (file.empty()) { return {}; }
+        Sound s = decode(file.data(), file.size(), storage);
+        if (!s) { LOGWITH("Failed to load sound:", uint32_t(type), path); }
+        return s;
+    }
+
+    Sound Sound::decode(const void* bytes, size_t size, SoundStorage storage) {
+        if (!state) { return {}; }
+        if (storage == SoundStorage::STREAM || !bytes || size == 0 || size > size_t(INT32_MAX)) {
+            LOGWITH("Sound::decode: STREAM or empty/too large data, size", size);
+            return {};
+        }
         int err = 0;
-        stb_vorbis* vorbis = stb_vorbis_open_memory(file.data(), static_cast<int>(file.size()), &err, nullptr);
+        stb_vorbis* vorbis = stb_vorbis_open_memory(static_cast<const unsigned char*>(bytes), static_cast<int>(size), &err, nullptr);
         if (!vorbis) {
-            LOGWITH("Failed to open ogg vorbis:", assetPath, "error", err);
+            LOGWITH("Sound::decode: failed to open ogg vorbis, error", err);
             return {};
         }
         const stb_vorbis_info info = stb_vorbis_get_info(vorbis);
@@ -527,7 +563,7 @@ namespace yr {
         }
         stb_vorbis_close(vorbis);
         if (got == 0) {
-            LOGWITH("Empty ogg vorbis:", assetPath);
+            LOGWITH("Sound::decode: empty ogg vorbis");
             return {};
         }
 
@@ -536,7 +572,7 @@ namespace yr {
         const ma_uint64 dstFrames = ma_convert_frames(nullptr, 0, ma_format_f32, channels, state->sampleRate,
             src.data(), got, ma_format_f32, ma_uint32(info.channels), ma_uint32(info.sample_rate));
         if (dstFrames == 0) {
-            LOGWITH("Failed to convert sound:", assetPath);
+            LOGWITH("Sound::decode: failed to convert sound");
             return {};
         }
         std::vector<float> pcm(size_t(dstFrames) * channels);
@@ -729,7 +765,8 @@ namespace yr {
         std::unique_ptr<StreamRing> ring;
         if (sound.data->storage == SoundStorage::STREAM) {
             ring = std::make_unique<StreamRing>();
-            if (!ring->source.open(sound.data->path.c_str(), state->sampleRate)) { return {}; }
+            const AssetType packType = sound.data->packType;
+            if (!ring->source.open(sound.data->path.c_str(), state->sampleRate, sound.data->packed ? &packType : nullptr)) { return {}; }
             ring->length = sound.data->frameCount;
             ring->repeatsLeft = options.repeat;   // 처음 채우기 전에 정해야 짧은 파일도 반복됨
             ring->capacity = state->streamFrames;

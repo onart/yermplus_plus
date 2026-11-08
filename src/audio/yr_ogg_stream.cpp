@@ -39,6 +39,8 @@ namespace yr::detail {
 
     struct OggStream::Impl {
         std::string path;
+        bool packed = false;
+        AssetType packType{};
         uint32_t outRate = 0;
         uint32_t srcRate = 0;
         AssetStream file;
@@ -181,21 +183,23 @@ namespace yr::detail {
     OggStream::OggStream() = default;
     OggStream::~OggStream() = default;
 
-    bool OggStream::probe(const char* assetPath, Info* info) {
+    bool OggStream::probe(const char* assetPath, Info* info, const AssetType* packType) {
         OggStream s;
-        if (!s.open(assetPath, 48000)) { return false; }
+        if (!s.open(assetPath, 48000, packType)) { return false; }
         info->channels = s.impl->channels;
         info->sampleRate = s.impl->srcRate;
         info->frames = lastGranule(s.impl->file);
         return true;
     }
 
-    bool OggStream::open(const char* assetPath, uint32_t outRate) {
+    bool OggStream::open(const char* assetPath, uint32_t outRate, const AssetType* packType) {
         impl.reset();
         auto p = std::make_unique<Impl>();
         p->path = assetPath;
         p->outRate = outRate;
-        p->file = AssetStream::open(assetPath);
+        p->packed = packType != nullptr;
+        if (packType) { p->packType = *packType; }
+        p->file = packType ? AssetStream::open(*packType, assetPath) : AssetStream::open(assetPath);
         if (!p->file) { return false; }
         // 머리 패킷 셋이 다 들어올 때까지 읽어 가며 엽니다.
         for (;;) {
@@ -236,7 +240,8 @@ namespace yr::detail {
         if (!impl) { return false; }
         const std::string path = impl->path;
         const uint32_t outRate = impl->outRate;
-        return open(path.c_str(), outRate);
+        const AssetType packType = impl->packType;
+        return open(path.c_str(), outRate, impl->packed ? &packType : nullptr);
     }
 
     uint64_t OggStream::read(float* out, uint64_t frames) {

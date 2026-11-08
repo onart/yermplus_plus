@@ -20,6 +20,7 @@
 //
 // 공유: 같은 (타입, 경로)는 누군가 핸들을 쥔 동안 같은 객체를 돌려줍니다(약한 기록). 다 놓으면 바로 내려가고 다음 청은 새로 읽습니다.
 //       애셋에서 온 객체는 불변이라 공유해도 됩니다(spec-07 축 6). 경로는 ASCII 소문자로 접어 셉니다.
+//       한 식별자는 한때 한 T 로만 듭니다(한 타입에 로더가 여럿일 때, 예: 소리 꼴별 타입). 다른 T 로 청하면 TYPE_MISMATCH.
 // 실패: 빈 핸들 + AssetLoadResult + 세부 값(READ 면 AssetReason, DECODE 면 로더가 정한 값, DEPENDENCY 면 의존의 AssetLoadResult).
 //
 // MT: AssetManagerMT 는 결과가 SharedPtrMT(원자 카운터)라 핸들을 다른 스레드로 넘겨도 됩니다. 관리자 자체는 두 판 모두
@@ -30,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -61,6 +63,8 @@ namespace yr {
         CYCLE,
         /// 수령 자리의 주문이 취소됨(cancel). 콜백형에는 오지 않습니다.
         CANCELLED,
+        /// 같은 (타입, 경로)를 지금 다른 T 로 들고 있음(예: 같은 소리를 Sound 와 StreamSound 로). 그것을 다 놓은 뒤에는 됩니다.
+        TYPE_MISMATCH,
     };
 
     /// 주문 번호. 0 은 없음입니다.
@@ -87,6 +91,10 @@ namespace yr {
         template<class T, bool MT> using AssetRefOf = std::conditional_t<MT, SharedPtrMT<T, true>, SharedPtr<T, true>>;
         template<class T, bool MT> using AssetWeakOf = std::conditional_t<MT, WeakPtrMT<T>, WeakPtr<T>>;
 
+        /// T 마다 다른 주소(로더·기록·핸들이 어느 T 의 것인지 가림). 한 타입에 로더가 여럿일 수 있어 타입만으로는 못 가립니다.
+        template<class T> struct LoaderKey { static constexpr char id = 0; };
+        template<class T> constexpr const void* loaderKey() { return &LoaderKey<T>::id; }
+
         /// 타입을 지운 강한·약한 참조. 관리자 안에서만 씁니다.
         struct ErasedWeak {
             virtual ~ErasedWeak() = default;
@@ -98,6 +106,8 @@ namespace yr {
             virtual ~ErasedRef() = default;
             virtual ErasedRef* clone() const = 0;
             virtual ErasedWeak* weak() const = 0;
+            /// 든 T 의 loaderKey.
+            virtual const void* key() const = 0;
         };
         template<class T, bool MT> struct RefHolder;
         template<class T, bool MT> struct WeakHolder final : ErasedWeak {
@@ -111,6 +121,7 @@ namespace yr {
             explicit RefHolder(AssetRefOf<T, MT> v) : r(std::move(v)) {}
             ErasedRef* clone() const override { return new RefHolder(r); }
             ErasedWeak* weak() const override { return new WeakHolder<T, MT>(r); }
+            const void* key() const override { return loaderKey<T>(); }
         };
         template<class T, bool MT> ErasedRef* WeakHolder<T, MT>::lock() const {
             AssetRefOf<T, MT> r = w.lock();
@@ -132,7 +143,7 @@ namespace yr {
             AssetDepsOf(const std::vector<AssetId>* ids, const std::vector<ErasedRef*>* refs) : ids(ids), refs(refs) {}
             size_t size() const { return ids->size(); }
             const AssetId& id(size_t i) const { return (*ids)[i]; }
-            /// i 번 의존의 핸들. 타입이 다르면(목록의 타입과 U 의 로더 타입이 다름) 빈 핸들.
+            /// i 번 의존의 핸들. 타입이 다르면(그 의존을 U 가 아닌 T 로 만들었음) 빈 핸들.
             template<class U> AssetRefOf<U, MT> get(size_t i) const;
         private:
             const std::vector<AssetId>* ids;
@@ -142,7 +153,13 @@ namespace yr {
         /// 타입을 지운 로더(AssetLoader<T> 하나와 관리자 판 하나의 조합).
         struct ErasedLoader {
             virtual ~ErasedLoader() = default;
+            /// 만드는 T 의 loaderKey.
+            const void* key = nullptr;
             bool hasDependencies = false;
+            /// 바이트를 통째로 읽지 않고 open 이 스스로 엶(STREAMED).
+            bool streamed = false;
+            /// 작업 스레드. streamed 일 때만. 실패면 nullptr.
+            virtual ErasedStaged* open(const AssetId& id, uint32_t* detail) const = 0;
             /// 작업 스레드.
             virtual bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const = 0;
             /// 작업 스레드. 실패면 nullptr.
@@ -188,7 +205,8 @@ namespace yr {
 
         protected:
             void setLoader(AssetType type, ErasedLoader* loader);
-            AssetOrder request(AssetType type, const char* path, Deliver deliver, ReceiptState* receipt, const AssetDeadline* deadline);
+            AssetOrder request(AssetType type, const void* key, const char* path, Deliver deliver, ReceiptState* receipt,
+                               const AssetDeadline* deadline);
             void detachReceipt(ReceiptState* receipt);
 
         private:
@@ -205,7 +223,9 @@ namespace yr {
             /// 작업 스레드 threads 개(0 이면 주문 자리에서 바로 읽고 디코드함, web).
             explicit AssetManagerOf(uint32_t threads) : AssetManagerCore(threads) {}
 
-            /// T 의 로더(AssetLoader<T>)를 등록합니다. 같은 타입을 다시 등록하면 바꿉니다(그 뒤 주문부터).
+            /// T 의 로더(AssetLoader<T>)를 등록합니다. 같은 T 를 다시 등록하면 바꿉니다(그 뒤 주문부터).
+            /// 한 AssetType 에 T 여럿을 둘 수 있습니다(소리 꼴별 타입). 다만 의존(dependencies 가 낸 식별자)은 타입만 있으므로,
+            /// 의존으로 쓰는 타입은 로더가 하나여야 합니다(없거나 여럿이면 DEPENDENCY + 세부 값 NO_LOADER).
             template<class T> void addLoader();
             /// 콜백형. 다 되면 프레임 맨 앞(또는 wait)에 callback(핸들, 결과, 세부 값)을 이 스레드에서 부릅니다.
             template<class T>
@@ -271,6 +291,12 @@ namespace yr {
     ///       template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, T* out, uint32_t* detail);
     ///   };
     ///
+    /// 조금씩 읽는 형식(STREAM 소리처럼 바이트를 통째로 받지 않고 팩 영역 위의 창을 들 것)은 STREAMED 를 둡니다. 그러면
+    /// 관리자가 읽지 않고, dependencies·decode 대신 open 이 작업 스레드에서 불립니다(의존 없음). 압축 영역이면 열기가 실패합니다.
+    ///       static constexpr bool STREAMED = true;
+    ///       // 작업 스레드. 실패면 false. 그때 lastAssetReason() 이 NONE 이 아니면 READ(세부 값은 그 이유), 아니면 DECODE.
+    ///       static bool open(const AssetId& id, Staged* out, uint32_t* detail);
+    ///
     /// 로더는 의존을 따라 읽지 않습니다(목록만 냄). 같은 바이트면 같은 결과여야 합니다(자명한 공유의 전제).
     template<class T> struct AssetLoader;
 
@@ -301,21 +327,46 @@ namespace yr {
     namespace detail {
         template<bool MT> template<class U>
         AssetRefOf<U, MT> AssetDepsOf<MT>::get(size_t i) const {
-            if (i >= refs->size() || (*ids)[i].type != AssetLoader<U>::TYPE || !(*refs)[i]) { return {}; }
+            if (i >= refs->size() || !(*refs)[i] || (*refs)[i]->key() != loaderKey<U>()) { return {}; }
             return static_cast<RefHolder<U, MT>*>((*refs)[i])->r;
         }
+
+        /// 로더가 STREAMED 를 두었는가(없으면 false).
+        template<class L, class = void> struct StreamedOf { static constexpr bool value = false; };
+        template<class L> struct StreamedOf<L, std::void_t<decltype(L::STREAMED)>> { static constexpr bool value = L::STREAMED; };
 
         template<class T, bool MT>
         struct LoaderOf final : ErasedLoader {
             using L = AssetLoader<T>;
-            LoaderOf() { hasDependencies = L::HAS_DEPENDENCIES; }
+            static constexpr bool STREAMED = StreamedOf<L>::value;
+            static_assert(!(STREAMED && L::HAS_DEPENDENCIES), "a STREAMED loader has no dependencies");
+            LoaderOf() {
+                key = loaderKey<T>();
+                hasDependencies = L::HAS_DEPENDENCIES;
+                streamed = STREAMED;
+            }
+            ErasedStaged* open(const AssetId& id, uint32_t* detail) const override {
+                if constexpr (STREAMED) {
+                    auto h = std::make_unique<StagedHolder<typename L::Staged>>();
+                    if (!L::open(id, &h->s, detail)) { return nullptr; }
+                    return h.release();
+                }
+                else {
+                    (void)id; (void)detail;
+                    return nullptr;
+                }
+            }
             bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const override {
-                return L::dependencies(bytes, out, detail);
+                if constexpr (STREAMED) { (void)bytes; (void)out; (void)detail; return true; }
+                else { return L::dependencies(bytes, out, detail); }
             }
             ErasedStaged* decode(std::vector<uint8_t>&& bytes, uint32_t* detail) const override {
-                auto h = std::make_unique<StagedHolder<typename L::Staged>>();
-                if (!L::decode(std::move(bytes), &h->s, detail)) { return nullptr; }
-                return h.release();
+                if constexpr (STREAMED) { (void)bytes; (void)detail; return nullptr; }
+                else {
+                    auto h = std::make_unique<StagedHolder<typename L::Staged>>();
+                    if (!L::decode(std::move(bytes), &h->s, detail)) { return nullptr; }
+                    return h.release();
+                }
             }
             ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
                               uint32_t* detail) const override {
@@ -341,14 +392,14 @@ namespace yr {
                 if (!cb) { return; }
                 cb(ref ? static_cast<RefHolder<T, MT>*>(ref)->r : AssetRefOf<T, MT>(), r, detail);
             };
-            return request(AssetLoader<T>::TYPE, path, std::move(d), nullptr, deadline);
+            return request(AssetLoader<T>::TYPE, loaderKey<T>(), path, std::move(d), nullptr, deadline);
         }
 
         template<bool MT> template<class T>
         AssetOrder AssetManagerOf<MT>::order(const char* path, AssetReceiptOf<T, MT>* receipt, const AssetDeadline* deadline) {
             receipt->reset();
             receipt->state = std::make_unique<ReceiptState>();
-            return request(AssetLoader<T>::TYPE, path, {}, receipt->state.get(), deadline);
+            return request(AssetLoader<T>::TYPE, loaderKey<T>(), path, {}, receipt->state.get(), deadline);
         }
     }
 }
