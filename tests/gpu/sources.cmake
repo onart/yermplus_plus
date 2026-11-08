@@ -17,6 +17,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_glyph.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ktx2.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_lighting.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_mesh.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_shadow.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_sprite.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_subpass.cpp

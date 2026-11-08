@@ -2105,8 +2105,18 @@ namespace yr {
                     for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                         const Scene3DBase::Block& b = sc.blocks[k];
                         for (uint32_t j = 0; j < l.count[k]; ++j) {
-                            Material* m = b.items[l.indices[k][j]]->passMaterial(kind);
-                            if (!m || m == last) { continue; }
+                            const RenderItem3DBase* item = b.items[l.indices[k][j]];
+                            Material* m = item->passMaterial(kind);
+                            if (!m) { continue; }
+#ifndef NDEBUG
+                            // 메시 꼴과 조리법의 정점 꼴(SceneGeometry::vertexLayout, spec-07b Q2)
+                            const MeshVertexLayout& vl = item->getGeometry().vertexLayout;
+                            const PipelineCreationOptions* po = vl.empty() ? nullptr : m->passOptions(kind);
+                            if (po && !vl.matches(*po)) {
+                                YR_DEBUG_ALERT("View3D: 항목 메시의 정점 꼴이 머티리얼 조리법과 다름", kind.index(), uint32_t(vl.stride), po->vertexStride);
+                            }
+#endif
+                            if (m == last) { continue; }
                             m->prepare(kind, layout, clusteredTarget);
                             last = m;
                         }
@@ -3296,8 +3306,18 @@ namespace yr {
                     for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                         const Scene2DBase::Block& b = sc.blocks[k];
                         for (uint32_t j = 0; j < l.count[k]; ++j) {
-                            Material* m = b.items[l.indices[k][j]]->passMaterial(kind);
-                            if (!m || m == last) { continue; }
+                            const auto* item = b.items[l.indices[k][j]];
+                            Material* m = item->passMaterial(kind);
+                            if (!m) { continue; }
+#ifndef NDEBUG
+                            // 메시 꼴과 조리법의 정점 꼴(SceneGeometry::vertexLayout, spec-07b Q2)
+                            const MeshVertexLayout& vl = item->getGeometry().vertexLayout;
+                            const PipelineCreationOptions* po = vl.empty() ? nullptr : m->passOptions(kind);
+                            if (po && !vl.matches(*po)) {
+                                YR_DEBUG_ALERT("View2D: 항목 메시의 정점 꼴이 머티리얼 조리법과 다름", kind.index(), uint32_t(vl.stride), po->vertexStride);
+                            }
+#endif
+                            if (m == last) { continue; }
                             m->prepare(kind, layout);
                             last = m;
                         }

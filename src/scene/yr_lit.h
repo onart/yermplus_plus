@@ -20,7 +20,12 @@
 //   모드    LitMaterial 의 SOLID 는 깊이 선행(깊이만 씀, 조각 셰이더 없음, 색 쓰기 마스크 0)과 불투명(깊이 EQUAL, 쓰지 않음)에 그리고,
 //           BLENDED 는 반투명(깊이 GREATER, 쓰지 않음, AlphaBlend::normal, 알파 = 기본색 알파)에만 그립니다.
 //   정점    위치 float×3(location 0, 바이트 0) + 법선 float×3(1, 12) + uv float×2(2, 24) + 접선 float×4(3, 32, w = 종법선 부호), 간격 48.
-//           접선이 0 이면 법선 맵을 쓰지 않습니다. 감김은 엔진 규약(CLOCKWISE 앞면)이고 뒷면을 버립니다(Material::setPass 로 바꿈).
+//           LitPipeline 을 LitVertexFormat::QUANTIZED 로 만들면 양자화 판(spec-07b Q6-2, src/scene/lit_quantized.yrpipe): 위치 float×3(0, 0) +
+//           법선 I16 정규화×4(1, 12, w 는 쓰지 않음) + uv U16 정규화×2(2, 20) + 접선 I16 정규화×4(3, 24), 간격 32. 셰이더는 같습니다(정규화
+//           정수를 float 로 읽음). 한 LitPipeline 의 머티리얼은 모두 그 꼴이라, 두 꼴을 섞으려면 LitPipeline 을 둘 둡니다.
+//           접선이 0 이면 법선 맵을 쓰지 않습니다. 감김은 엔진 규약(CLOCKWISE 앞면)이고 뒷면을 버립니다(LitMaterial::setDoubleSided 로 끔).
+//           구운 메시(MeshAsset)의 꼴은 SceneGeometry::vertexLayout 에 주면 디버그에서 조리법과 대조합니다.
+//   애셋    머티리얼 속성 표(MaterialAsset) → LitMaterial 변환기는 AssetLoader<LitMaterial>(yr_lit_asset.h)입니다.
 //   텍스처  넷(LitTexture). 기본색·방출은 *_SRGB 포맷으로 만들면 하드웨어가 선형으로 읽습니다. 법선(접선 공간)·금속도·거칠기(G 거칠기,
 //           B 금속도 — glTF)는 UNORM. 비면 흰색(법선은 평면 (0.5, 0.5, 1)). 샘플러 하나를 넷이 함께 씁니다(기본 LINEAR·REPEAT).
 //           WebGPU 에서는 텍스처 배열이 원소마다 바인딩으로 풀립니다(셰이더 도구).
@@ -111,6 +116,14 @@ namespace yr {
         RAY_QUERY,
     };
 
+    /// LitPipeline 의 정점 꼴(머리말 "정점", spec-07b Q6-2).
+    enum class LitVertexFormat : uint8_t {
+        /// float 48 바이트(src/scene/lit.yrpipe).
+        FLOAT,
+        /// 법선·접선 I16 정규화, uv U16 정규화, 위치 float — 32 바이트(src/scene/lit_quantized.yrpipe).
+        QUANTIZED,
+    };
+
     /// LitMaterial 이 그리는 종류(머리말 "모드").
     enum class LitMode : uint8_t {
         /// 깊이 선행 + 불투명.
@@ -144,11 +157,14 @@ namespace yr {
         /// 등록하지 않음). 디바이스가 없거나 잃었으면(DEVICE_LOST) 조용히, 그 밖에는 디버그에서 알립니다. 출력이 열거형 밖이면 알린 뒤 false.
         /// shadowMode 가 RAY_QUERY 이면 불투명·반투명 조각·정점 셰이더가 ray query 판(lit_rayquery.*, 세트 1 광선 판)이고 forward+ 판을
         /// 만들지 않습니다. HDR 출력이 아니면 알린 뒤 false, 셰이더를 만들지 못하면(RAY_QUERY 없는 백엔드 — Graphics::lastReason) false.
-        /// 이미 만든 것과 그림자 꼴이 다르면 알린 뒤 false.
-        bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP);
+        /// 이미 만든 것과 그림자 꼴이 다르면 알린 뒤 false. vertexFormat 은 이 파이프라인의 모든 조리법(depthPrepassOptions 와 머티리얼)의
+        /// 정점 꼴입니다(머리말 "정점"). 열거형 밖이거나 이미 만든 것과 다르면 알린 뒤 false.
+        bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP,
+                    LitVertexFormat vertexFormat = LitVertexFormat::FLOAT);
         bool isCreated() const noexcept { return static_cast<bool>(white); }
         LitOutput getOutput() const noexcept { return output; }
         LitShadowMode getShadowMode() const noexcept { return shadowMode; }
+        LitVertexFormat getVertexFormat() const noexcept { return vertexFormat; }
 
         ScenePass depthPrepass() const noexcept { return kinds[0]; }
         ScenePass opaque() const noexcept { return kinds[1]; }
@@ -162,7 +178,7 @@ namespace yr {
         /// deferred 에서 G 버퍼에 담지 못하는 불투명(조각 셰이더를 바꾼 SOLID)을 누적 타깃에 그리는 종류(앞→뒤). passes() 에 들지 않습니다.
         ScenePass forwardOnly() const noexcept { return forwardOnlyKind; }
 
-        /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점"),
+        /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점", getVertexFormat 판),
         /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면
         /// lit.vert 이고 그 세트 2 는 lit_material.glsl 꼴이므로, 세트 2 가 다른 머티리얼은 자기 정점 셰이더(같은 정점 꼴·같은 깊이,
         /// gl_Position invariant)를 줍니다. 포인터는 이것(또는 vertexShader)을 가리키므로 setPass 까지만 씁니다(setPass 가 핸들을 쥠).
@@ -202,6 +218,7 @@ namespace yr {
         Sampler sampler;
         LitOutput output = LitOutput::HDR;
         LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP;
+        LitVertexFormat vertexFormat = LitVertexFormat::FLOAT;
     };
 
     /// lit 머티리얼: 값(세트 2 의 정적 UBO)과 텍스처 넷 + 샘플러. 항목에 Material 로 그대로 줍니다(item.setMaterial(&m)).
@@ -257,6 +274,11 @@ namespace yr {
         /// 그림자 조리법의 깊이 바이어스(PipelineCreationOptions 의 depthBias*, 역 Z 라 음수가 빛에서 멀어짐). 만든 뒤면 그림자 조리법을
         /// 다시 줍니다(그 종류의 파이프라인을 다시 만듦). 유한하지 않으면 알린 뒤 false(그대로 둠). 기본 -1·-1.5·0(shadowOptions).
         bool setShadowBias(float constant, float slope, float clamp);
+        /// 양면(glTF doubleSided): 켜면 모든 조리법(그림자 포함)이 뒷면을 버리지 않습니다(Culling::NONE). 끄면 BACK. 만든 뒤면 그 종류들의
+        /// 조리법 컬링만 바꿉니다(Material::setCullMode, 파이프라인을 다시 만듦). 만들기 전이면 기억했다가 create 때 씁니다. 늘 true.
+        /// 뒷면의 법선은 뒤집지 않습니다(셰이더 그대로 — 뒤에서 보면 앞면 법선으로 비침).
+        bool setDoubleSided(bool on);
+        bool isDoubleSided() const noexcept { return doubleSided; }
 
     private:
         /// 세트 2 의 UBO 블록(셰이더의 Material 과 같은 꼴, std140).
@@ -277,8 +299,10 @@ namespace yr {
         ShaderModule shadowVertexShader;       // 그림자 조리법의 정점 셰이더(shadowRecipe 가 가리킴)
         PipelineCreationOptions shadowRecipe;  // SOLID 일 때 그림자 종류에 준 조리법(바이어스를 바꾸면 다시 줌)
         ScenePass shadowKind;
+        ScenePass litKinds[6];                 // 깊이 선행·불투명·반투명·그림자·G 버퍼·forward 전용(setDoubleSided 가 돎)
         float shadowBias[3] = { 0.0f, 0.0f, 0.0f };
         bool customShadowBias = false;
+        bool doubleSided = false;
         UniformBuffer valueBuffer;
         Values values;
         LitMode mode = LitMode::SOLID;

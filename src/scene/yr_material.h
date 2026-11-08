@@ -43,6 +43,14 @@ namespace yr {
         /// 조리법을 뺍니다(캐시도). 빈 종류는 알린 뒤 아무것도 하지 않습니다.
         void clearPass(ScenePass kind);
         bool hasPass(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present; }
+        /// 종류 kind 의 조리법(targets 는 마지막 prepare 의 배치일 수 있음). 없거나 빈 종류면 nullptr. 포인터는 다음 setPass·clearPass·
+        /// setCullMode 까지 유효합니다. 씬의 디버그 정점 꼴 대조(SceneGeometry::vertexLayout)가 읽습니다.
+        const PipelineCreationOptions* passOptions(ScenePass kind) const noexcept {
+            return kind.isValid() && recipes[kind.index()].present ? &recipes[kind.index()].opts : nullptr;
+        }
+        /// 종류 kind 조리법의 컬링만 바꿉니다(양면 등). 그 종류의 캐시와 실패 기록을 버립니다. 같은 값이면 아무것도 하지 않습니다.
+        /// 빈 종류·조리법 없음·열거형 밖은 알린 뒤 false(그대로 둠).
+        bool setCullMode(ScenePass kind, Culling mode);
         /// 종류 kind 를 색 타깃 0 이 sRGB 포맷(RGBA8_SRGB·BGRA8_SRGB)인 배치에 그릴 때 쓸 조각 셰이더. nullptr 이면 뺍니다(조리법의 것을 씀).
         /// 그 종류의 캐시와 실패 기록을 버립니다. setPass·clearPass 가 이것도 뺍니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
         bool setSrgbFragmentShader(ScenePass kind, const ShaderModule* fragment);

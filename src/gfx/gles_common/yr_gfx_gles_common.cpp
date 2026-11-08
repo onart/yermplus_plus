@@ -1285,7 +1285,7 @@ namespace yr {
             }
             attrCount += count;
         }
-        // 셰이더가 읽는 입력마다 같은 location 의 속성이 있어야 하고 성분 수·기본 타입이 맞아야 합니다. 남는 속성은 둡니다.
+        // 셰이더가 읽는 입력마다 같은 location 의 속성이 있어야 하고 성분 수가 셰이더가 읽는 수 이상이고(남는 성분은 API 가 버림 — 양자화 법선 I16×4 를 vec3 로 읽기 등) 기본 타입이 맞아야 합니다. 남는 속성은 둡니다.
         for(const ShaderVertexInput& in : vsm->vertexInputs) {
             const VertexAttribute* a = in.location < MAX_ATTRS ? byLocation[in.location] : nullptr;
             if(!a) {
@@ -1293,7 +1293,7 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_MISSING);
                 return {};
             }
-            if(a->components != in.components) {
+            if(a->components < in.components) {
                 LOGWITH("Pipeline vertex input mismatch at location", uint32_t(in.location), ": attribute has", a->components,
                     "components, shader reads", uint32_t(in.components));
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::VERTEX_INPUT_COMPONENTS);

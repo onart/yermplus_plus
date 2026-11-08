@@ -84,6 +84,9 @@ namespace yr {
         static AssetDeadline afterTime(std::chrono::nanoseconds t, int priority) { return { Kind::TIME, 0, t, priority }; }
     };
 
+    /// 형식 로더 계약(아래 정의의 머리 주석).
+    template<class T> struct AssetLoader;
+
     template<class T> using AssetRef = SharedPtr<T, true>;
     template<class T> using AssetRefMT = SharedPtrMT<T, true>;
 
@@ -226,7 +229,11 @@ namespace yr {
             /// T 의 로더(AssetLoader<T>)를 등록합니다. 같은 T 를 다시 등록하면 바꿉니다(그 뒤 주문부터).
             /// 한 AssetType 에 T 여럿을 둘 수 있습니다(소리 꼴별 타입). 다만 의존(dependencies 가 낸 식별자)은 타입만 있으므로,
             /// 의존으로 쓰는 타입은 로더가 하나여야 합니다(없거나 여럿이면 DEPENDENCY + 세부 값 NO_LOADER).
+            /// 문맥(Context)이 있는 로더는 아래 겹침으로만 등록합니다.
             template<class T> void addLoader();
+            /// 문맥이 있는 로더(AssetLoader<T>::Context, 아래 계약)를 등록합니다. 문맥은 복사해 로더가 들고 모든 단계에 줍니다.
+            /// 로더가 checkContext 를 두었고 그것이 거절하면 등록하지 않고 false(이전 로더 그대로). 그 밖에는 true.
+            template<class T> bool addLoader(const typename AssetLoader<T>::Context& context);
             /// 콜백형. 다 되면 프레임 맨 앞(또는 wait)에 callback(핸들, 결과, 세부 값)을 이 스레드에서 부릅니다.
             template<class T>
             AssetOrder load(const char* path, std::function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
@@ -287,9 +294,17 @@ namespace yr {
     ///       static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail);
     ///       // 작업 스레드. 읽기·풀기·디코드. GPU 를 만지지 않습니다.
     ///       static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail);
-    ///       // 관리자 스레드(tick). 의존이 다 만들어진 뒤. GPU 리소스는 여기서 고정(불변)으로 만듭니다. T 는 기본 생성·이동이 됩니다.
+    ///       // 관리자 스레드(tick). 의존이 다 만들어진 뒤. GPU 리소스는 여기서 고정(불변)으로 만듭니다. T 는 기본 생성이 되어야 합니다
+    ///       // (관리자가 힙에 기본 생성한 것을 out 으로 주고 그 자리에 둡니다 — 이동·복사가 없어도 됨). 실패하면 그 객체는 버립니다.
     ///       template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, T* out, uint32_t* detail);
     ///   };
+    ///
+    /// 등록 때 윗단이 건넬 것이 있는 형식(변환기가 쓸 파이프라인 등)은 Context 를 둡니다. 그러면 addLoader<T>(context) 로만 등록하고,
+    /// 모든 단계가 맨 앞 인자로 const Context& 를 받습니다(dependencies(context, bytes, …), decode(context, …), create<MT>(context, …),
+    /// STREAMED 면 open(context, …)). 작업 스레드 단계도 받으므로 문맥이 가리키는 것은 등록 동안 바뀌지 않아야 합니다.
+    ///       using Context = ...;                            // 복사 가능
+    ///       // 선택. addLoader 때 한 번. false 면 등록하지 않음(알림은 로더가).
+    ///       static bool checkContext(const Context& context);
     ///
     /// 조금씩 읽는 형식(STREAM 소리처럼 바이트를 통째로 받지 않고 팩 영역 위의 창을 들 것)은 STREAMED 를 둡니다. 그러면
     /// 관리자가 읽지 않고, dependencies·decode 대신 open 이 작업 스레드에서 불립니다(의존 없음). 압축 영역이면 열기가 실패합니다.
@@ -335,12 +350,24 @@ namespace yr {
         template<class L, class = void> struct StreamedOf { static constexpr bool value = false; };
         template<class L> struct StreamedOf<L, std::void_t<decltype(L::STREAMED)>> { static constexpr bool value = L::STREAMED; };
 
+        /// 로더가 Context 를 두었는가(없으면 자리만 차지하는 빈 타입).
+        struct NoContext {};
+        template<class L, class = void> struct ContextOf { static constexpr bool value = false; using type = NoContext; };
+        template<class L> struct ContextOf<L, std::void_t<typename L::Context>> { static constexpr bool value = true; using type = typename L::Context; };
+        /// 로더가 checkContext 를 두었는가.
+        template<class L, class = void> struct CheckContextOf { static constexpr bool value = false; };
+        template<class L> struct CheckContextOf<L, std::void_t<decltype(L::checkContext(std::declval<const typename L::Context&>()))>> {
+            static constexpr bool value = true;
+        };
+
         template<class T, bool MT>
         struct LoaderOf final : ErasedLoader {
             using L = AssetLoader<T>;
+            using C = typename ContextOf<L>::type;
             static constexpr bool STREAMED = StreamedOf<L>::value;
+            static constexpr bool HAS_CONTEXT = ContextOf<L>::value;
             static_assert(!(STREAMED && L::HAS_DEPENDENCIES), "a STREAMED loader has no dependencies");
-            LoaderOf() {
+            explicit LoaderOf(const C& c = C()) : context(c) {
                 key = loaderKey<T>();
                 hasDependencies = L::HAS_DEPENDENCIES;
                 streamed = STREAMED;
@@ -348,7 +375,10 @@ namespace yr {
             ErasedStaged* open(const AssetId& id, uint32_t* detail) const override {
                 if constexpr (STREAMED) {
                     auto h = std::make_unique<StagedHolder<typename L::Staged>>();
-                    if (!L::open(id, &h->s, detail)) { return nullptr; }
+                    bool ok;
+                    if constexpr (HAS_CONTEXT) { ok = L::open(context, id, &h->s, detail); }
+                    else { ok = L::open(id, &h->s, detail); }
+                    if (!ok) { return nullptr; }
                     return h.release();
                 }
                 else {
@@ -358,31 +388,49 @@ namespace yr {
             }
             bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const override {
                 if constexpr (STREAMED) { (void)bytes; (void)out; (void)detail; return true; }
+                else if constexpr (HAS_CONTEXT) { return L::dependencies(context, bytes, out, detail); }
                 else { return L::dependencies(bytes, out, detail); }
             }
             ErasedStaged* decode(std::vector<uint8_t>&& bytes, uint32_t* detail) const override {
                 if constexpr (STREAMED) { (void)bytes; (void)detail; return nullptr; }
                 else {
                     auto h = std::make_unique<StagedHolder<typename L::Staged>>();
-                    if (!L::decode(std::move(bytes), &h->s, detail)) { return nullptr; }
+                    bool ok;
+                    if constexpr (HAS_CONTEXT) { ok = L::decode(context, std::move(bytes), &h->s, detail); }
+                    else { ok = L::decode(std::move(bytes), &h->s, detail); }
+                    if (!ok) { return nullptr; }
                     return h.release();
                 }
             }
             ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
                               uint32_t* detail) const override {
-                T value;
-                if (!L::template create<MT>(std::move(static_cast<StagedHolder<typename L::Staged>*>(staged)->s),
-                                            AssetDepsOf<MT>(&ids, &refs), &value, detail)) {
-                    return nullptr;
-                }
-                if constexpr (MT) { return new RefHolder<T, MT>(makeSharedMT<T, true>(std::move(value))); }
-                else { return new RefHolder<T, MT>(makeShared<T, true>(std::move(value))); }
+                // 힙에 기본 생성한 것을 그 자리에서 채웁니다(이동할 수 없는 T — Material 등 — 도 됨).
+                AssetRefOf<T, MT> ref;
+                if constexpr (MT) { ref = makeSharedMT<T, true>(); }
+                else { ref = makeShared<T, true>(); }
+                auto&& s = std::move(static_cast<StagedHolder<typename L::Staged>*>(staged)->s);
+                bool ok;
+                if constexpr (HAS_CONTEXT) { ok = L::template create<MT>(context, std::move(s), AssetDepsOf<MT>(&ids, &refs), ref.get(), detail); }
+                else { ok = L::template create<MT>(std::move(s), AssetDepsOf<MT>(&ids, &refs), ref.get(), detail); }
+                if (!ok) { return nullptr; }
+                return new RefHolder<T, MT>(std::move(ref));
             }
+            C context;
         };
 
         template<bool MT> template<class T>
         void AssetManagerOf<MT>::addLoader() {
+            static_assert(!ContextOf<AssetLoader<T>>::value, "a loader with a Context is registered with addLoader<T>(context)");
             setLoader(AssetLoader<T>::TYPE, new LoaderOf<T, MT>());
+        }
+
+        template<bool MT> template<class T>
+        bool AssetManagerOf<MT>::addLoader(const typename AssetLoader<T>::Context& context) {
+            if constexpr (CheckContextOf<AssetLoader<T>>::value) {
+                if (!AssetLoader<T>::checkContext(context)) { return false; }
+            }
+            setLoader(AssetLoader<T>::TYPE, new LoaderOf<T, MT>(context));
+            return true;
         }
 
         template<bool MT> template<class T>

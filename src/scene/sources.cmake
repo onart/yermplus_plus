@@ -2,6 +2,7 @@
 set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_cluster.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_lit.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_lit_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_material.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_occlusion.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp

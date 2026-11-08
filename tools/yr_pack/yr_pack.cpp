@@ -13,6 +13,10 @@
 //               경고), 접은 뒤 같은 (타입, 경로)가 둘이면 실패입니다.
 //     파일      구운 파일. --root(없으면 목록 파일의 폴더) 기준 상대 경로 가능.
 //     stream    조금씩 읽을 애셋(AssetStream::open(타입, 경로), STREAM 소리 등). 압축 영역은 조금씩 읽을 수 없으므로 코덱이 none 이 아니면 실패입니다.
+//   include <목록>
+//     다른 목록 파일을 그 자리에 끼웁니다(빌드 때 생기는 목록 — yr_gltf 의 <이름>.yrpack.lst 등). 상대 경로는 이 줄이 든 목록의 파일 기준
+//     폴더(맨 위 목록은 --root) 기준이고, 끼운 목록 안의 파일·include 는 끼운 목록의 폴더 기준입니다. 8 단까지(돌고 돌면 거기서 실패).
+//     끼운 목록도 depfile 에 들어갑니다.
 //
 // 같은 입력이면 같은 출력입니다(시각·경로가 결과에 들어가지 않음). 압축한 영역은 바로 풀어 원본과 대조합니다.
 // 실패하면 산출물(.yrpack·헤더·depfile)을 지우고 1 로 끝납니다. 다시 굽는 판단은 빌드 시스템(CMake DEPFILE)만 합니다.
@@ -30,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -136,26 +141,48 @@ namespace yrpk {
         deps->push_back(fs::absolute(listPath).generic_u8string());
         const fs::path root = args.root.empty() ? fs::absolute(listPath).parent_path() : fs::u8path(args.root);
 
+        // 읽는 목록들(include 로 들어간 것이 위). 끼운 목록의 파일은 그 목록의 폴더 기준입니다.
+        struct ListFile {
+            std::unique_ptr<std::ifstream> in;
+            std::string name;
+            fs::path root;
+            size_t lineNo = 0;
+        };
+        std::vector<ListFile> lists;
+        lists.push_back(ListFile{ std::make_unique<std::ifstream>(std::move(lf)), args.input, root, 0 });
+
         std::vector<Item> items;
         std::vector<Bundle> bundles;
         std::vector<Region> regions;
         std::map<std::string, uint32_t> bundleIndex;
-        std::map<std::pair<uint32_t, std::string>, size_t> seen;   // (타입, 경로) → 줄
+        std::map<std::pair<uint32_t, std::string>, std::string> seen;   // (타입, 경로) → 목록:줄
         std::string line;
-        size_t lineNo = 0;
         bool ok = true;
         auto fail = [&](const char* what, const std::string& detail) {
-            std::fprintf(stderr, "%s:%zu: %s%s%s\n", args.input.c_str(), lineNo, what, detail.empty() ? "" : ": ", detail.c_str());
+            std::fprintf(stderr, "%s:%zu: %s%s%s\n", lists.back().name.c_str(), lists.back().lineNo, what, detail.empty() ? "" : ": ", detail.c_str());
             ok = false;
         };
-        while(std::getline(lf, line)) {
-            ++lineNo;
+        while(!lists.empty()) {
+            if(!std::getline(*lists.back().in, line)) { lists.pop_back(); continue; }
+            const size_t lineNo = ++lists.back().lineNo;
+            const fs::path listRoot = lists.back().root;
             if(!line.empty() && line.back() == '\r') { line.pop_back(); }
             if(lineNo == 1 && line.size() >= 3 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) { line.erase(0, 3); }
             std::istringstream ls(line);
             std::vector<std::string> f;
             for(std::string t; ls >> t;) { f.push_back(t); }
             if(f.empty() || f[0][0] == '#') { continue; }
+            if(f[0] == "include") {
+                if(f.size() != 2) { fail("include 는 칸이 2 개(include <목록>)여야 합니다", line); continue; }
+                if(lists.size() >= 8) { fail("include 가 너무 깊습니다(8 단 상한, 돌고 도는지 보십시오)", f[1]); continue; }
+                fs::path inc = fs::u8path(f[1]);
+                if(inc.is_relative()) { inc = listRoot / inc; }
+                auto in = std::make_unique<std::ifstream>(inc, std::ios::binary);
+                deps->push_back(fs::absolute(inc).generic_u8string());
+                if(!*in) { fail("끼울 목록을 열 수 없습니다", inc.generic_u8string()); continue; }
+                lists.push_back(ListFile{ std::move(in), inc.generic_u8string(), fs::absolute(inc).parent_path(), 0 });
+                continue;
+            }
             if(f.size() != 5 && f.size() != 6) { fail("칸이 5 개(또는 끝에 stream)여야 합니다", line); continue; }
             const bool stream = f.size() == 6;
             if(stream && f[5] != "stream") { fail("여섯째 칸은 stream 만 됩니다", f[5]); continue; }
@@ -209,19 +236,19 @@ namespace yrpk {
             }
             if(nonAscii) {
                 std::fprintf(stderr, "%s:%zu: 경고: 가상 경로에 ASCII 밖 글자가 있습니다. 대소문자는 ASCII 만 접습니다: %s\n",
-                             args.input.c_str(), lineNo, vp.c_str());
+                             lists.back().name.c_str(), lineNo, vp.c_str());
             }
             auto key = std::make_pair(type, vp);
             auto dup = seen.find(key);
             if(dup != seen.end()) {
-                fail("같은 (타입, 가상 경로)가 이미 있습니다", vp + " (" + std::to_string(dup->second) + " 번째 줄)");
+                fail("같은 (타입, 가상 경로)가 이미 있습니다", vp + " (" + dup->second + ")");
                 continue;
             }
-            seen.emplace(key, lineNo);
+            seen.emplace(key, lists.back().name + ":" + std::to_string(lineNo));
 
             // 파일
             fs::path file = fs::u8path(f[4]);
-            if(file.is_relative()) { file = root / file; }
+            if(file.is_relative()) { file = listRoot / file; }
             Item it;
             it.line = lineNo;
             it.type = yr::AssetType(type);

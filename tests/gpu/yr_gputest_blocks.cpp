@@ -23,6 +23,7 @@ namespace yr {
     GpuTestBlock* createProxyBoxBlock();
     GpuTestBlock* createRayQueryBlock();
     GpuTestBlock* createRtShadowBlock();
+    GpuTestBlock* createMeshBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -46,6 +47,7 @@ namespace yr {
         { "proxybox", "RT1 PROCEDURAL_AABB proxy box with conservative depth vs raster box (mutual occlusion, CPU ray-traced reference), NONE not drawn, scene instance storage buffer contents (frames > 6)", createProxyBoxBlock },
         { "rayquery", "RT2 acceleration structures (3 mesh position layouts, moving instance, BLAS swap) + ray query shadow vs a CPU ray tracer (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRayQueryBlock },
         { "rtshadow", "RT2 lit directional shadow: shadow map (left) vs ray query via SceneAccelBuilder (right), HDR forward, moving box (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtShadowBlock },
+        { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { nullptr, nullptr, nullptr },
     };
 }

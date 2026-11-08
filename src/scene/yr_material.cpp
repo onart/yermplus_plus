@@ -54,6 +54,17 @@ namespace yr {
         return true;
     }
 
+    bool Material::setCullMode(ScenePass kind, Culling mode) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setCullMode: 빈 종류"); return false; }
+        if (uint32_t(mode) > uint32_t(Culling::ALL)) { YR_DEBUG_ALERT("Material::setCullMode: 열거형 밖", uint32_t(mode)); return false; }
+        Recipe& r = recipes[kind.index()];
+        if (!r.present) { YR_DEBUG_ALERT("Material::setCullMode: 조리법이 없는 종류", kind.index()); return false; }
+        if (r.opts.cullMode == mode) { return true; }
+        r.opts.cullMode = mode;
+        r.cache.clear();
+        return true;
+    }
+
     void Material::clearPass(ScenePass kind) {
         if (!kind.isValid()) { YR_DEBUG_ALERT("Material::clearPass: 빈 종류"); return; }
         Recipe& r = recipes[kind.index()];

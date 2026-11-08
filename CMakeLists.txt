@@ -62,6 +62,7 @@ include(YrShaders)
 include(YrFonts)
 include(YrPacks)
 include(YrTextures)
+include(YrGltf)
 
 add_subdirectory(src)
 

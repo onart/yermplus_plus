@@ -38,8 +38,15 @@ namespace yr {
         { 2, 24, 2, VertexType::F32, false },
         { 3, 32, 4, VertexType::F32, false },
     };
+    /// 머리말 "정점"의 양자화 판(LitVertexFormat::QUANTIZED, src/scene/lit_quantized.yrpipe).
+    static const VertexAttribute LIT_QUANTIZED_VERTEX_ATTRIBUTES[4] = {
+        { 0, 0, 3, VertexType::F32, false },
+        { 1, 12, 4, VertexType::I16, true },
+        { 2, 20, 2, VertexType::U16, true },
+        { 3, 24, 4, VertexType::I16, true },
+    };
 
-    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_) {
+    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_, LitVertexFormat vertexFormat_) {
         if (output_ != LitOutput::HDR && output_ != LitOutput::TONEMAPPED) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
             return false;
@@ -52,9 +59,14 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: RAY_QUERY 는 HDR 출력만");
             return false;
         }
+        if (vertexFormat_ != LitVertexFormat::FLOAT && vertexFormat_ != LitVertexFormat::QUANTIZED) {
+            YR_DEBUG_ALERT("LitPipeline::create: 모르는 정점 꼴", static_cast<uint32_t>(vertexFormat_));
+            return false;
+        }
         if (isCreated()) {
             if (output_ != output) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 출력 꼴로 만듦"); return false; }
             if (shadowMode_ != shadowMode) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 그림자 꼴로 만듦"); return false; }
+            if (vertexFormat_ != vertexFormat) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 정점 꼴로 만듦"); return false; }
             return true;
         }
         const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
@@ -153,6 +165,7 @@ namespace yr {
         flatNormal = n;
         sampler = smp;
         output = output_;
+        vertexFormat = vertexFormat_;
         white = w;
         return true;
     }
@@ -161,9 +174,10 @@ namespace yr {
         if (!options) { YR_DEBUG_ALERT("LitPipeline::depthPrepassOptions: nullptr"); return false; }
         if (!isCreated()) { YR_DEBUG_ALERT("LitPipeline::depthPrepassOptions: 만들기 전"); return false; }
         if (vertexShader_ && !*vertexShader_) { YR_DEBUG_ALERT("LitPipeline::depthPrepassOptions: 빈 정점 셰이더"); return false; }
-        options->vertexAttributes = LIT_VERTEX_ATTRIBUTES;
+        const bool quantized = vertexFormat == LitVertexFormat::QUANTIZED;
+        options->vertexAttributes = quantized ? LIT_QUANTIZED_VERTEX_ATTRIBUTES : LIT_VERTEX_ATTRIBUTES;
         options->vertexAttributeCount = 4;
-        options->vertexStride = 48;
+        options->vertexStride = quantized ? 32 : 48;
         options->vertexShader = vertexShader_ ? vertexShader_ : &vertexShader;
         options->fragmentShader = nullptr;
         options->depthStencil.depthTest = true;
@@ -273,6 +287,8 @@ namespace yr {
         const bool rq = !fragment && pipeline.shadowMode == LitShadowMode::RAY_QUERY;
         PipelineCreationOptions po;
         pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
+        const Culling cull = doubleSided ? Culling::NONE : Culling::BACK;   // setDoubleSided
+        po.cullMode = cull;
         if (mode_ == LitMode::SOLID) {
             setPass(pipeline.depthPrepass(), po);
             for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
@@ -310,6 +326,7 @@ namespace yr {
             }
             shadowVertexShader = pipeline.vertexShader;
             so.vertexShader = &shadowVertexShader;
+            so.cullMode = cull;
             setPass(pipeline.shadow(), so);
             shadowRecipe = so;
         }
@@ -338,8 +355,27 @@ namespace yr {
         defaultSampler = pipeline.sampler;
         shader = fs;
         shadowKind = pipeline.shadow();
+        litKinds[0] = pipeline.depthPrepass();
+        litKinds[1] = pipeline.opaque();
+        litKinds[2] = pipeline.transparent();
+        litKinds[3] = pipeline.shadow();
+        litKinds[4] = pipeline.gbuffer();
+        litKinds[5] = pipeline.forwardOnly();
         mode = mode_;
         setSet(s);
+        return true;
+    }
+
+    bool LitMaterial::setDoubleSided(bool on) {
+        if (on == doubleSided) { return true; }
+        doubleSided = on;
+        const Culling cull = on ? Culling::NONE : Culling::BACK;
+        shadowRecipe.cullMode = cull;
+        if (!isCreated()) { return true; }
+        // 조리법이 있는 종류(모드에 따라 다름)만 바꿉니다. 그림자 기억(shadowRecipe)도 같이 바꿔 setShadowBias 가 되돌리지 않게 합니다.
+        for (const ScenePass& k : litKinds) {
+            if (hasPass(k)) { setCullMode(k, cull); }
+        }
         return true;
     }
 

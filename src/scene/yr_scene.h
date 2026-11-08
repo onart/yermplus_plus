@@ -146,6 +146,7 @@
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
+#include "../core/yr_mesh_asset.h"
 #include "../core/yr_transform.h"
 #include "../math/yr_projection.h"
 #include "../math/yr_volume.h"
@@ -391,6 +392,10 @@ namespace yr {
         uint32_t instanceCount = 1;
         /// 기하 종류. 기본 TRIANGLES.
         SceneGeometryKind kind = SceneGeometryKind::TRIANGLES;
+        /// mesh 의 정점 꼴(spec-07b Q2, 애셋 메시면 MeshAsset::vertexLayout()). 비어 있지 않으면 디버그 빌드에서 보기가 종류마다 파이프라인을
+        /// 준비할 때 그 종류 머티리얼 조리법의 정점 꼴(Material::passOptions)과 대조하고, 읽히지 않으면 알립니다(YR_DEBUG_ALERT). 릴리스는
+        /// 보지 않습니다. 기본 빔(대조 안 함 — 손으로 만든 메시).
+        MeshVertexLayout vertexLayout;
     };
 
     /// 씬 전체 인스턴스 저장 버퍼의 칸 하나(144B, Scene3DBase::instanceRecords, spec-09a RT1). 셰이더의 저장 버퍼 원소와 std430 으로

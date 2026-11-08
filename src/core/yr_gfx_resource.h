@@ -114,7 +114,7 @@ namespace yr {
         CONSTANT_ALPHA_COLOR_FACTOR,
         /// MISMATCH: 정점 셰이더가 읽는 location 에 정점 속성이 없음.
         VERTEX_INPUT_MISSING,
-        /// MISMATCH: 정점 속성과 셰이더 입력의 성분 수가 다름.
+        /// MISMATCH: 정점 속성의 성분 수가 셰이더 입력이 읽는 수보다 적음(많은 것은 됨 — 남는 성분은 버려짐).
         VERTEX_INPUT_COMPONENTS,
         /// MISMATCH: 정점 속성의 타입·정규화가 셰이더 입력의 기본 타입(float·int·uint)과 맞지 않음.
         VERTEX_INPUT_TYPE,
