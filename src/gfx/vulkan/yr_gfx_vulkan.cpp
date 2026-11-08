@@ -2597,7 +2597,8 @@ namespace yr {
         const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
-        if(o.type != TextureType::TEXTURE_2D && !cube) {
+        const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -2606,6 +2607,7 @@ namespace yr {
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -2616,7 +2618,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
-        if(o.width > maxDim || o.height > maxDim) {
+        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > ctx->limits.maxImageArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -2626,7 +2628,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || o.mipLevels != 1)) {
+        if(o.storage && (cube || array || o.mipLevels != 1)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -2641,7 +2643,7 @@ namespace yr {
         t->width = o.width;
         t->height = o.height;
         t->mipLevels = o.mipLevels;
-        t->layers = cube ? 6 : 1;
+        t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->storage = o.storage;
         t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
@@ -2670,7 +2672,7 @@ namespace yr {
             VkImageViewCreateInfo vi{};
             vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
             vi.image = t->image;
-            vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+            vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
             vi.format = format;
             vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, o.mipLevels, 0, t->layers };
             r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);

@@ -78,7 +78,7 @@ namespace yr {
         FORMAT_DEPTH_TARGET,
         /// UNSUPPORTED: 깊이 포맷 텍스처를 데이터로 만듦(깊이 텍스처는 렌더 타깃에서 생김).
         DEPTH_TEXTURE,
-        /// UNSUPPORTED: 텍스처의 너비·높이가 장치 한도를 넘음.
+        /// UNSUPPORTED: 텍스처의 너비·높이(배열이면 층 수도)가 장치 한도를 넘음.
         TEXTURE_SIZE,
         /// UNSUPPORTED: 렌더 타깃(패스)의 너비·높이가 장치 한도를 넘음.
         TARGET_SIZE,
@@ -667,6 +667,9 @@ namespace yr {
         TEXTURE_2D,
         /// 면 6장. 면 순서는 +X, -X, +Y, -Y, +Z, -Z.
         CUBE,
+        /// 같은 크기·포맷·밉의 2D 층 arrayLayers 장. 셰이더에서는 sampler2DArray(texture2DArray)로 읽습니다.
+        /// 층 수 한도는 장치마다 다릅니다(넘으면 UNSUPPORTED, TEXTURE_SIZE. 최소 보장은 256 — WebGPU 기본 한도).
+        TEXTURE_2D_ARRAY,
     };
 
     struct TextureCreationOptions {
@@ -677,7 +680,9 @@ namespace yr {
         uint32_t height = 0;
         /// 밉 수준 수(1 이상). 데이터에 모든 수준이 들어 있어야 합니다(밉 생성은 G5).
         uint32_t mipLevels = 1;
-        /// 텍셀 데이터. 행 사이 패딩 없이, 면마다(큐브) 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
+        /// TEXTURE_2D_ARRAY 의 층 수(1 이상). 다른 타입은 1 이어야 합니다(큐브의 면 6 은 타입이 정함). 아니면 INVALID_ARGUMENT.
+        uint32_t arrayLayers = 1;
+        /// 텍셀 데이터. 행 사이 패딩 없이, 면(큐브)·층(배열)마다 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
         ///
         /// 압축 포맷(isCompressedFormat)은 블록 단위입니다.
         /// - 밉 0 의 너비·높이는 블록 크기(4)의 배수여야 합니다(아니면 INVALID_ARGUMENT).
@@ -690,7 +695,7 @@ namespace yr {
         /// 세트를 만들 때 샘플러를 생략하면 쓰는 샘플러. 비어 있으면 SamplerCreationOptions{} 의 샘플러입니다.
         Sampler defaultSampler;
         /// 저장 텍스처(준고급 GfxFeature::STORAGE_TEXTURE)로도 씀: 세트의 STORAGE_TEXTURE 자리에 묶어 컴퓨트 셰이더가 씁니다. 다른 노드에서 샘플링해도 됩니다.
-        /// 2D·밉 1 만 되고(아니면 UNSUPPORTED, STORAGE_TEXTURE_TYPE), 포맷은 supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
+        /// 2D(배열 아님)·밉 1 만 되고(아니면 UNSUPPORTED, STORAGE_TEXTURE_TYPE), 포맷은 supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
         bool storage = false;
     };
 

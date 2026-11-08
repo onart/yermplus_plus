@@ -1,0 +1,7 @@
+# ktx2 블록: 큐브(면 +X -X +Y -Y +Z -Z), 압축 안 함
+type = cube
+inputs = face0.png face1.png face2.png face3.png face4.png face5.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

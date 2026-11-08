@@ -163,6 +163,22 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
     yr_add_shaders(yr_gputest_shaders
         ROOT    ${_gputest_dir}/shaders
         SOURCES pattern.vert pattern.frag subpass_full.vert subpass_hdr.frag subpass_tone.frag subpass_tone_tex.frag subpass_blit.frag
+                ktx2.vert ktx2_2d.frag ktx2_array.frag ktx2_cube.frag
+    )
+    # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
+    yr_add_textures(yr_gputest_textures
+        ROOT    ${_gputest_dir}/textures
+        SOURCES k_uastc.texbake k_etc1s.texbake k_raw.texbake k_srgb.texbake k_array.texbake k_cube.texbake
+    )
+    yr_add_pack(yr_gputest_ktx2 OUTPUT gputest_ktx2.yrpack EMBED
+        ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
+        ENTRIES
+            "k none TEXTURE k/uastc k_uastc.ktx2"
+            "k none TEXTURE k/etc1s k_etc1s.ktx2"
+            "k none TEXTURE k/raw k_raw.ktx2"
+            "k zstd TEXTURE k/srgb k_srgb.ktx2"
+            "k none TEXTURE k/array k_array.ktx2"
+            "k lz4 TEXTURE k/cube k_cube.ktx2"
     )
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})
@@ -186,6 +202,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         yr_target_shaders(${app} yr_scene_shaders)
         yr_target_shaders(${app} yr_sprite_shaders)
         yr_target_shaders(${app} yr_gputest_shaders)
+        yr_target_pack(${app} yr_gputest_ktx2)
         if(YR_PLATFORM STREQUAL "web")
             set_target_properties(${app} PROPERTIES SUFFIX ".html")
             file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)

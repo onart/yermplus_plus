@@ -1,0 +1,6 @@
+# ktx2 블록: 압축 안 함 RGBA8 sRGB(샘플링 때 선형으로 풀림)
+inputs = smooth64.png
+format = R8G8B8A8_SRGB
+encode = none
+mipmaps = no
+zstd = 0

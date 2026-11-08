@@ -6,6 +6,7 @@ namespace yr {
     GpuTestBlock* createShadowBlock();
     GpuTestBlock* createSpriteBlock();
     GpuTestBlock* createGlyphBlock();
+    GpuTestBlock* createKtx2Block();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
     GpuTestBlock* createSubpassBlock();
@@ -23,6 +24,7 @@ namespace yr {
         { "sprite",  "H5 2D sprites (solid/blended, rotation, pivot, flip, layers, item transform), checks against the CPU reference", createSpriteBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },
+        { "ktx2",    "K5 KTX2 textures (UASTC, ETC1S, raw, sRGB, 2D array, cube; mips) loaded by the asset manager, checks against the CPU transcode", createKtx2Block },
         { "fontperf", "H6 10k glyphs: layout, GlyphRun update and draw timings (YR_GPUTEST_FONT or a built-in font)", createFontPerfBlock },
         { "subpass", "S7a render pass chain (HDR -> tone map via input attachment) vs the same work as two plain passes, self-checks both halves equal", createSubpassBlock },
         { "gbuffer", "S7b lit G-buffer kind (HDR) into 4 attachments + depth, checks every attachment against the CPU reference", createGBufferBlock },

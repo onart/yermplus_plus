@@ -1,10 +1,11 @@
 # 애셋 팩 굽기. 도구(tools/yr_pack)는 호스트 실행 파일이라 이 구성 안에서 만들지 않고 찾기만 합니다.
 # 팩(.yrpack)은 플랫폼과 무관합니다. 형식은 src/core/yr_pack_format.h, 런타임은 src/platform/yr_file.h 입니다.
 #
-#   yr_add_pack(<이름> OUTPUT <assets 기준 경로> [ROOT <폴더>] [EMBED]
+#   yr_add_pack(<이름> OUTPUT <assets 기준 경로> [ROOT <폴더>] [EMBED] [DEPENDS <타겟>...]
 #               ENTRIES "<묶음> <코덱> <타입> <가상 경로> <파일> [stream]" ...)
 #       <이름> 커스텀 타겟을 만들고 <빌드>/<이름>/<OUTPUT> 에 팩을 굽습니다. ENTRIES 의 한 원소가 애셋 하나이고 칸의 뜻은
 #       tools/yr_pack/yr_pack.cpp 머리 주석에 있습니다(칸 안에 공백 없음). <파일> 의 상대 경로는 ROOT(기본: 부른 CMakeLists 의 폴더) 기준.
+#       DEPENDS 는 애셋을 만드는 타겟(yr_add_textures 등)이고 그것을 먼저 하게 합니다(그 뒤 바뀜은 DEPFILE 이 봄).
 #       EMBED 면 아말가메이티드 헤더 <이름>_yrpack.h(배열 <이름>_yrpack, 크기 <이름>_yrpack_size)도 냅니다.
 #   yr_target_pack(<타겟> <이름>)
 #       타겟이 팩을 쓰게 합니다. 굽기를 먼저 하게 하고,
@@ -24,7 +25,7 @@ endif()
 set(YR_PACK_TOOL "${_yr_pack_tool_default}" CACHE FILEPATH "호스트용 애셋 팩 굽는 도구(tools/yr_pack) 실행 파일")
 
 function(yr_add_pack name)
-    cmake_parse_arguments(A "EMBED" "OUTPUT;ROOT" "ENTRIES" ${ARGN})
+    cmake_parse_arguments(A "EMBED" "OUTPUT;ROOT" "ENTRIES;DEPENDS" ${ARGN})
     if(NOT A_OUTPUT OR NOT A_ENTRIES)
         message(FATAL_ERROR "yr_add_pack(${name}): OUTPUT 과 ENTRIES 가 필요합니다.")
     endif()
@@ -78,6 +79,9 @@ function(yr_add_pack name)
         VERBATIM)
 
     add_custom_target(${name} DEPENDS ${outputs})
+    if(A_DEPENDS)
+        add_dependencies(${name} ${A_DEPENDS})
+    endif()
     set_target_properties(${name} PROPERTIES FOLDER "packs")
     set_property(TARGET ${name} PROPERTY YR_PACK_FILE "${pack}")
     set_property(TARGET ${name} PROPERTY YR_PACK_OUTPUT "${A_OUTPUT}")

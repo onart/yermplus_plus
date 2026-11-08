@@ -16,4 +16,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_ticket_vector.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_thread_pool.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_asset_manager.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ktx2.cpp
 )

@@ -148,7 +148,7 @@ namespace yr {
             uint32_t generation = 0;
             // ---- 한도·기능 ----
             GLint major = 3, minor = 0;
-            GLint maxTextureSize = 0, maxCubeSize = 0, maxViewport[2]{};
+            GLint maxTextureSize = 0, maxCubeSize = 0, maxArrayLayers = 0, maxViewport[2]{};
             GLint uboAlignment = 256, maxUboSize = 0, maxUboBindings = 0, maxUnits = 0;
             GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
             GLint maxVertexAttribs = 0;
@@ -304,6 +304,7 @@ namespace yr {
 
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &ctx->maxTextureSize);
         glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &ctx->maxCubeSize);
+        glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &ctx->maxArrayLayers);
         glGetIntegerv(GL_MAX_VIEWPORT_DIMS, ctx->maxViewport);
         glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &ctx->uboAlignment);
         glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &ctx->maxUboSize);
@@ -804,7 +805,8 @@ namespace yr {
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool compressed = isCompressedFormat(o.format);
         const bool cube = o.type == TextureType::CUBE;
-        if(o.type != TextureType::TEXTURE_2D && !cube) {
+        const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -817,6 +819,7 @@ namespace yr {
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || !o.data
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -827,7 +830,7 @@ namespace yr {
             return {};
         }
         const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : ctx->maxTextureSize);
-        if(o.width > maxDim || o.height > maxDim) {
+        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > uint32_t(ctx->maxArrayLayers))) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -840,7 +843,7 @@ namespace yr {
         t->width = o.width;
         t->height = o.height;
         t->sampled = true;
-        t->target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+        t->target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
@@ -850,7 +853,7 @@ namespace yr {
         if(o.format == TextureFormat::BGRA8_UNORM || o.format == TextureFormat::BGRA8_SRGB) {
             size_t total = 0;
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) total += size_t(std::max(1u, o.width >> mip)) * std::max(1u, o.height >> mip) * blockBytes;
-            total *= cube ? 6 : 1;
+            total *= cube ? 6 : array ? o.arrayLayers : 1;
             swapped.assign(src, src + total);
             for(size_t i = 0; i + 3 < total; i += 4) std::swap(swapped[i], swapped[i + 2]);
             src = swapped.data();
@@ -866,15 +869,21 @@ namespace yr {
         }
         glBindTexture(t->target, t->texture);
         ctx->bound.textures[0] = 0;
-        glTexStorage2D(t->target, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
-        const uint32_t layers = cube ? 6 : 1;
+        if(array) glTexStorage3D(t->target, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height), GLsizei(o.arrayLayers));
+        else glTexStorage2D(t->target, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
+        const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         for(uint32_t layer = 0; layer < layers; ++layer) {
             const GLenum face = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer : GL_TEXTURE_2D;
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
-                // 압축은 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나)
-                if(compressed) glCompressedTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.internal, GLsizei(bytes), src);
+                // 압축은 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나). 배열은 층을 z 로.
+                if(array) {
+                    if(compressed) glCompressedTexSubImage3D(t->target, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1,
+                        format.internal, GLsizei(bytes), src);
+                    else glTexSubImage3D(t->target, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1, format.format, format.type, src);
+                }
+                else if(compressed) glCompressedTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.internal, GLsizei(bytes), src);
                 else glTexSubImage2D(face, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
                 src += bytes;
             }

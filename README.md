@@ -217,6 +217,8 @@ src/shaders/    셰이더 원본(Vulkan GLSL), 공용 include, 구운 컨테이�
 tools/yr_shaderc/  셰이더 굽는 호스트 도구. 엔진과 따로 구성합니다.
 tools/yr_imgcmp/   GPU 시험 이미지(.yrimg) 비교 호스트 도구.
 tools/yr_pack/     애셋 팩(.yrpack) 굽는 호스트 도구(cmake/YrPacks.cmake 의 yr_add_pack).
+tools/ktx/         KTX2 텍스처 굽는 호스트 도구. KTX-Software(고정 판)를 빌드 때 한 번 내려받아 ktx 만 빌드합니다
+                   (cmake/YrTextures.cmake 의 yr_add_textures). 런타임 KTX2 읽기는 src/core/yr_ktx2.*.
 tests/gpu/      GPU 시험 틀과 장면 블록(시험 앱 yerm_gputest_<백엔드>).
 externals/      벤더링된 의존성.
 android/        gradle 프로젝트.

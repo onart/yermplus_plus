@@ -87,6 +87,8 @@ namespace yr {
             DEPTH_CUBE,
             /// 정수 텍스처 등 엔진 포맷으로는 채울 수 없는 것.
             OTHER,
+            /// 2D 배열(texture_2d_array<f32>). 값은 뒤에 붙여 위 번호(로그)를 지킵니다.
+            FLOAT_2D_ARRAY,
         };
         enum class SamplerKind : uint8_t {
             NONE,
@@ -178,7 +180,8 @@ namespace yr {
                         const bool cube = texture == TextureKind::FLOAT_CUBE || texture == TextureKind::DEPTH_CUBE;
                         b.texture.sampleType = depth ? WGPUTextureSampleType_Depth
                             : texture == TextureKind::OTHER ? WGPUTextureSampleType_Uint : WGPUTextureSampleType_Float;
-                        b.texture.viewDimension = cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D;
+                        b.texture.viewDimension = cube ? WGPUTextureViewDimension_Cube
+                            : texture == TextureKind::FLOAT_2D_ARRAY ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
                     }
                     else if(type == ShaderResourceType::SAMPLER) {
                         b.sampler.type = sampler == SamplerKind::COMPARISON ? WGPUSamplerBindingType_Comparison : WGPUSamplerBindingType_Filtering;
@@ -1167,7 +1170,8 @@ namespace yr {
         const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
-        if(o.type != TextureType::TEXTURE_2D && !cube) {
+        const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1176,6 +1180,7 @@ namespace yr {
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format == WGPUTextureFormat_Undefined || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1185,7 +1190,8 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
-        if(o.width > ctx->limits.maxTextureDimension2D || o.height > ctx->limits.maxTextureDimension2D) {
+        if(o.width > ctx->limits.maxTextureDimension2D || o.height > ctx->limits.maxTextureDimension2D
+            || (array && o.arrayLayers > ctx->limits.maxTextureArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -1193,7 +1199,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || o.mipLevels != 1)) {
+        if(o.storage && (cube || array || o.mipLevels != 1)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -1205,7 +1211,7 @@ namespace yr {
         auto t = std::make_unique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
-        t->kind = cube ? TextureKind::FLOAT_CUBE : TextureKind::FLOAT_2D;
+        t->kind = cube ? TextureKind::FLOAT_CUBE : array ? TextureKind::FLOAT_2D_ARRAY : TextureKind::FLOAT_2D;
         t->storage = o.storage;
         t->engineFormat = o.format;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
@@ -1214,7 +1220,7 @@ namespace yr {
         // 큐브는 층 6 장의 2D 텍스처 + 큐브 보기. 원본 데이터 순서(면마다 밉 0, 1, …)대로 WriteTexture(행 정렬 제약 없음 — 사양)
         // 압축 포맷은 행 = 블록 한 행이고(bytesPerRow·rowsPerImage 도 블록 단위), 복사 크기는 블록의 배수여야 해서 4 보다 작은 밉은
         // 블록 하나로 늘려 씁니다(밉의 물리 크기 — 사양 copy 의 physical size).
-        const uint32_t layers = cube ? 6 : 1;
+        const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
         // 저장 텍스처는 복사·읽기의 원본이 되므로 CopySrc 도(spec-04n)
         td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
@@ -1248,7 +1254,7 @@ namespace yr {
             }
         }
         WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-        vd.dimension = cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2D;
+        vd.dimension = cube ? WGPUTextureViewDimension_Cube : array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
         t->view = wgpuTextureCreateView(t->texture, &vd);
 
         t->generation = ctx->generation;
@@ -1377,6 +1383,7 @@ namespace yr {
             else if(type.rfind("texture_depth_2d", 0) == 0) m->textures[group] = TextureKind::DEPTH_2D;
             else if(type.rfind("texture_cube<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_CUBE;
             else if(type.rfind("texture_2d<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_2D;
+            else if(type.rfind("texture_2d_array<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_2D_ARRAY;
             else if(type.rfind("texture", 0) == 0) m->textures[group] = TextureKind::OTHER;
             else if(type.rfind("sampler_comparison", 0) == 0) m->samplers[group] = SamplerKind::COMPARISON;
             else if(type.rfind("sampler", 0) == 0) m->samplers[group] = SamplerKind::FILTERING;
@@ -2236,7 +2243,7 @@ namespace yr {
                 && (shader->textures[o.set] == TextureKind::FLOAT_2D || shader->textures[o.set] == TextureKind::FLOAT_CUBE);
             LOGWITH("Shader resource set mismatch: texture/sampler kind", static_cast<int>(textureKind), static_cast<int>(samplerKind),
                 "differs from the shader's", static_cast<int>(shader->textures[o.set]), static_cast<int>(shader->samplers[o.set]),
-                "(texture 1 2d, 2 cube, 3 depth 2d, 4 depth cube; sampler 1 filtering, 2 comparison). WebGPU reads depth only with a comparison sampler");
+                "(texture 1 2d, 2 cube, 3 depth 2d, 4 depth cube, 6 2d array; sampler 1 filtering, 2 comparison). WebGPU reads depth only with a comparison sampler");
             if(depthAsFloat) detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             else detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};

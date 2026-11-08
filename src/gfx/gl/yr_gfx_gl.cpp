@@ -136,7 +136,7 @@ namespace yr {
         struct GLContext {
             uint32_t generation = 0;
             // ---- 한도 ----
-            GLint maxTextureSize = 0, maxCubeSize = 0, maxFramebufferWidth = 0, maxFramebufferHeight = 0;
+            GLint maxTextureSize = 0, maxCubeSize = 0, maxArrayLayers = 0, maxFramebufferWidth = 0, maxFramebufferHeight = 0;
             GLint uboAlignment = 256, maxUboSize = 0, maxUboBindings = 0, maxUnits = 0;
             GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
             GLint maxVertexAttribs = 0, maxAttribStride = 0, maxAttribOffset = 0;
@@ -306,6 +306,7 @@ namespace yr {
 
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &ctx->maxTextureSize);
         glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &ctx->maxCubeSize);
+        glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &ctx->maxArrayLayers);
         glGetIntegerv(GL_MAX_FRAMEBUFFER_WIDTH, &ctx->maxFramebufferWidth);
         glGetIntegerv(GL_MAX_FRAMEBUFFER_HEIGHT, &ctx->maxFramebufferHeight);
         glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &ctx->uboAlignment);
@@ -884,7 +885,8 @@ namespace yr {
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool compressed = isCompressedFormat(o.format);
         const bool cube = o.type == TextureType::CUBE;
-        if(o.type != TextureType::TEXTURE_2D && !cube) {
+        const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -893,6 +895,7 @@ namespace yr {
         for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -903,18 +906,18 @@ namespace yr {
             return {};
         }
         const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : ctx->maxTextureSize);
-        if(o.width > maxDim || o.height > maxDim) {
+        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > uint32_t(ctx->maxArrayLayers))) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
-        const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+        const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
         GLint support = GL_NONE;
         glGetInternalformativ(target, format.internal, GL_FRAGMENT_TEXTURE, 1, &support);
         if(support == GL_NONE || !supportsFormat(o.format, FormatUsage::SAMPLED)) {   // 뒤는 ASTC 확장(supportsFormat 주석)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || o.mipLevels != 1)) {
+        if(o.storage && (cube || array || o.mipLevels != 1)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -933,12 +936,14 @@ namespace yr {
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
-        // 원본은 면마다 밉 0, 1, … 순서. 큐브는 DSA 에서 층 6 개짜리로 다루므로 면을 z 로 줍니다.
+        // 원본은 면(층)마다 밉 0, 1, … 순서. 큐브는 DSA 에서 층 6 개짜리로 다루므로 면을 z 로 줍니다(배열은 층을 z 로).
         // 행 0 이 GL 의 t = 0 행이 되어, UPPER_LEFT 로 그린 타깃과 같은 행 순서입니다(위에서부터).
         while(glGetError() != GL_NO_ERROR) {}
         glCreateTextures(target, 1, &t->texture);
-        glTextureStorage2D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
-        const uint32_t layers = cube ? 6 : 1;
+        if(array) glTextureStorage3D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height), GLsizei(o.arrayLayers));
+        else glTextureStorage2D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
+        const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
+        const bool layered = cube || array;
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
         if(!src) glClearTexImage(t->texture, 0, format.format, format.type, nullptr);   // 데이터 없는 저장 텍스처는 0 으로 시작
         for(uint32_t layer = 0; layer < layers && src; ++layer) {
@@ -946,12 +951,12 @@ namespace yr {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
                 if(compressed) {   // 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나)
-                    if(cube) glCompressedTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1,
+                    if(layered) glCompressedTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1,
                         format.internal, GLsizei(bytes), src);
                     else glCompressedTextureSubImage2D(t->texture, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.internal, GLsizei(bytes), src);
                 }
                 else {
-                    if(cube) glTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1, format.format, format.type, src);
+                    if(layered) glTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1, format.format, format.type, src);
                     else glTextureSubImage2D(t->texture, GLint(mip), 0, 0, GLsizei(w), GLsizei(h), format.format, format.type, src);
                 }
                 src += bytes;

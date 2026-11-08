@@ -1,0 +1,6 @@
+# ktx2 블록: 2D 배열 3 층, UASTC
+type = array
+inputs = layer0.png layer1.png layer2.png
+format = R8G8B8A8_UNORM
+encode = uastc
+mipmaps = no

@@ -1047,7 +1047,8 @@ namespace yr {
         const uint32_t blockBytes = formatBytes(o.format);   // 비압축은 텍셀 하나
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
-        if(o.type != TextureType::TEXTURE_2D && !cube) {
+        const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1057,6 +1058,7 @@ namespace yr {
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
         if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1067,7 +1069,7 @@ namespace yr {
             return {};
         }
         const uint32_t maxDim = cube ? D3D11_REQ_TEXTURECUBE_DIMENSION : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
-        if(o.width > maxDim || o.height > maxDim) {
+        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -1077,7 +1079,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || o.mipLevels != 1)) {
+        if(o.storage && (cube || array || o.mipLevels != 1)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -1097,7 +1099,7 @@ namespace yr {
         // 서브리소스 순서(면마다 밉 0, 1, …)가 원본 데이터 순서와 같습니다(D3D11CalcSubresource = 밉 + 면 × 밉 수).
         // 데이터 없는 저장 텍스처는 0 으로 시작합니다(저장 텍스처는 비압축이라 밉 0 크기면 됨).
         // 압축 포맷의 행 간격은 블록 한 행입니다.
-        const uint32_t layers = cube ? 6 : 1;
+        const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         std::vector<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
         std::vector<uint8_t> zeros;
@@ -1128,6 +1130,11 @@ namespace yr {
             if(cube) {
                 vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
                 vd.TextureCube.MipLevels = o.mipLevels;
+            }
+            else if(array) {
+                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                vd.Texture2DArray.MipLevels = o.mipLevels;
+                vd.Texture2DArray.ArraySize = layers;
             }
             else {
                 vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
