@@ -82,3 +82,21 @@ namespace yr {
     void RenderPass::draw(const Mesh*, uint32_t, uint32_t, const Mesh*, uint32_t, uint32_t) { YR_DEBUG_ALERT("unreachable"); }
     void RenderPass::record(const DrawItem&) { YR_DEBUG_ALERT("unreachable"); }
 }
+
+// ---- 렌더 패스 사슬 (spec-06f S7a) — 이 백엔드는 아직 폴백을 구현하지 않았습니다. 생성은 UNSUPPORTED(NOT_IMPLEMENTED)라
+//      비어 있지 않은 사슬이 생기지 않고, 핸들 멤버 함수와 노드는 할 일이 없습니다 ----
+namespace yr {
+    RenderPassChain Graphics::createRenderPassChain(const RenderPassChainCreationOptions&) {
+        detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+        return {};
+    }
+    void RenderPassChain::disposeValue() { YR_DEBUG_ALERT("unreachable"); }
+    uint32_t RenderPassChain::width() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    uint32_t RenderPassChain::height() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    uint32_t RenderPassChain::subpassCount() const { YR_DEBUG_ALERT("unreachable"); return 0; }
+    RenderPass RenderPassChain::pass(uint32_t) const { YR_DEBUG_ALERT("unreachable"); return {}; }
+    Texture RenderPassChain::colorTarget(uint32_t) const { YR_DEBUG_ALERT("unreachable"); return {}; }
+    Texture RenderPassChain::depthTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
+    bool RenderPassChain::merged() const { YR_DEBUG_ALERT("unreachable"); return false; }
+    void SubpassGraph::execute() {}
+}

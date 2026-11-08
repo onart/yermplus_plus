@@ -315,7 +315,8 @@ namespace yr {
                     vb[b].binding = b;
                     vb[b].descriptorType = DESCRIPTOR_TYPES[t];
                     vb[b].descriptorCount = desc.count[t];
-                    vb[b].stageFlags = stages;
+                    // 입력 첨부는 조각 단계에서만 보일 수 있습니다(VUID-VkDescriptorSetLayoutBinding-descriptorType-01510)
+                    vb[b].stageFlags = static_cast<ShaderResourceType>(t) == ShaderResourceType::INPUT_ATTACHMENT ? VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT) : stages;
                 }
                 VkDescriptorSetLayoutCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -369,6 +370,126 @@ namespace yr {
             }
         };
 
+        /// 사슬 배치(detail::ChainLayout)의 VkRenderPass 생성 정보. 파이프라인용 호환 패스(RenderPassCache)와 실제 사슬(RenderPassChain)이
+        /// 같은 구조여야 호환이라(서브패스·참조·의존성까지 같아야 함 — 불러오기·저장·레이아웃만 달라도 됨) 이 한 곳에서 짓습니다.
+        /// 첨부 순서: 있는 색 첨부(번호 순) 다음 깊이. 서브패스 k 의 색 참조는 칸 a = 사슬 첨부 a(빈 칸 UNUSED, location 과 같음), 입력 참조 j 는
+        /// inputMask 의 j 번째 비트(셰이더의 배열 칸 j). 쓰지 않는 서브패스 사이(처음·마지막 참조 사이)의 첨부는 보존합니다.
+        /// 의존성: 앞 서브패스 i → 뒤 서브패스 k 마다 하나(첨부 쓰기 → 입력 읽기·첨부 읽기·쓰기, 같은 픽셀이라 BY_REGION).
+        /// 처음·마지막 레이아웃은 첨부 레이아웃이고(사슬 밖 넘김은 노드의 배리어), 불러오기·저장은 DONT_CARE 로 두니 실제 사슬이 덮어씁니다.
+        /// 안에 자기 배열을 가리키는 포인터가 있어 복사하지 않습니다.
+        VkFormat toVkFormat(TextureFormat format);   // 텍스처 절
+        struct ChainPassDescription {
+            static constexpr uint32_t MAX_SUB = RenderPassChainCreationOptions::MAX_SUBPASSES;
+            static constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
+            VkAttachmentDescription att[MAX_COLOR + 1]{};
+            uint32_t attCount = 0;
+            uint32_t attIndex[MAX_COLOR]{};      // 사슬 색 첨부 a → att 칸(없는 첨부는 VK_ATTACHMENT_UNUSED)
+            uint32_t depthIndex = VK_ATTACHMENT_UNUSED;
+            VkAttachmentReference colorRefs[MAX_SUB][MAX_COLOR]{};
+            VkAttachmentReference inputRefs[MAX_SUB][MAX_COLOR]{};
+            VkAttachmentReference depthRefs[MAX_SUB]{};
+            uint32_t preserve[MAX_SUB][MAX_COLOR + 1]{};
+            VkSubpassDescription subs[MAX_SUB]{};
+            VkSubpassDependency deps[MAX_SUB * (MAX_SUB - 1) / 2]{};
+            VkRenderPassCreateInfo info{};
+
+            ChainPassDescription(const ChainPassDescription&) = delete;
+            ChainPassDescription& operator=(const ChainPassDescription&) = delete;
+
+            explicit ChainPassDescription(const detail::ChainLayout& l) {
+                for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                    attIndex[a] = VK_ATTACHMENT_UNUSED;
+                    if(l.color[a] == TextureFormat::NONE) continue;
+                    attIndex[a] = attCount;
+                    VkAttachmentDescription& d = att[attCount++];
+                    d.format = toVkFormat(l.color[a]);
+                    d.samples = VK_SAMPLE_COUNT_1_BIT;
+                    d.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    d.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    d.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    d.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    d.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    d.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                }
+                if(l.depth != TextureFormat::NONE) {
+                    depthIndex = attCount;
+                    VkAttachmentDescription& d = att[attCount++];
+                    d.format = toVkFormat(l.depth);
+                    d.samples = VK_SAMPLE_COUNT_1_BIT;
+                    d.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    d.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    d.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    d.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    d.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                    d.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                }
+                // 첨부마다 처음·마지막으로 참조하는 서브패스(보존 범위)
+                uint32_t first[MAX_COLOR + 1], last[MAX_COLOR + 1];
+                for(uint32_t i = 0; i <= MAX_COLOR; ++i) { first[i] = UINT32_MAX; last[i] = 0; }
+                for(uint32_t k = 0; k < l.subpassCount; ++k) {
+                    const detail::ChainLayout::Subpass& s = l.subpasses[k];
+                    for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                        if(!(((s.colorMask | s.inputMask) >> a) & 1u)) continue;
+                        first[a] = std::min(first[a], k);
+                        last[a] = std::max(last[a], k);
+                    }
+                    if(s.depth != SubpassDepth::NONE) {
+                        first[MAX_COLOR] = std::min(first[MAX_COLOR], k);
+                        last[MAX_COLOR] = std::max(last[MAX_COLOR], k);
+                    }
+                }
+                uint32_t depCount = 0;
+                for(uint32_t k = 0; k < l.subpassCount; ++k) {
+                    const detail::ChainLayout::Subpass& s = l.subpasses[k];
+                    uint32_t colorCount = 0, inputCount = 0, preserveCount = 0;
+                    for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                        if((s.colorMask >> a) & 1u) {
+                            for(; colorCount < a; ++colorCount) colorRefs[k][colorCount] = { VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED };
+                            colorRefs[k][colorCount++] = { attIndex[a], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                        }
+                        if((s.inputMask >> a) & 1u) inputRefs[k][inputCount++] = { attIndex[a], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                        if(!(((s.colorMask | s.inputMask) >> a) & 1u) && attIndex[a] != VK_ATTACHMENT_UNUSED && first[a] < k && k < last[a]) {
+                            preserve[k][preserveCount++] = attIndex[a];
+                        }
+                    }
+                    if(s.depth == SubpassDepth::NONE && depthIndex != VK_ATTACHMENT_UNUSED && first[MAX_COLOR] < k && k < last[MAX_COLOR]) {
+                        preserve[k][preserveCount++] = depthIndex;
+                    }
+                    depthRefs[k] = { depthIndex, s.depth == SubpassDepth::READ_ONLY ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                                                    : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+                    VkSubpassDescription& d = subs[k];
+                    d.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+                    d.colorAttachmentCount = colorCount;
+                    d.pColorAttachments = colorRefs[k];
+                    d.inputAttachmentCount = inputCount;
+                    d.pInputAttachments = inputRefs[k];
+                    d.pDepthStencilAttachment = s.depth != SubpassDepth::NONE ? &depthRefs[k] : nullptr;
+                    d.preserveAttachmentCount = preserveCount;
+                    d.pPreserveAttachments = preserve[k];
+                    for(uint32_t i = 0; i < k; ++i) {
+                        VkSubpassDependency& e = deps[depCount++];
+                        e.srcSubpass = i;
+                        e.dstSubpass = k;
+                        e.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                        e.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                        e.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                        e.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                        e.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+                    }
+                }
+                info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+                info.attachmentCount = attCount;
+                info.pAttachments = att;
+                info.subpassCount = l.subpassCount;
+                info.pSubpasses = subs;
+                info.dependencyCount = depCount;
+                info.pDependencies = deps;
+            }
+        };
+
         /// TargetLayout → 호환 렌더 패스. Vulkan 1.0 은 파이프라인을 만들 때 렌더 패스가 필요하고, 호환은 첨부의 포맷·표본 수와
         /// 서브패스 구조만 봅니다(불러오기·저장·레이아웃은 무관). 그래서 그 값만으로 만든 패스를 표에 두고 파이프라인 생성에 씁니다.
         /// 실제로 그리는 패스(G3)는 같은 배치로 자기 패스를 만들면 이 파이프라인과 호환됩니다.
@@ -416,6 +537,26 @@ namespace yr {
                 info.pSubpasses = &sub;
                 VkRenderPass pass{};
                 const VkResult r = vkCreateRenderPass(device, &info, nullptr, &pass);
+                if(r != VK_SUCCESS) return r;
+                entries.push_back({ key, pass });
+                *out = pass;
+                return VK_SUCCESS;
+            }
+
+            /// 사슬 배치 번호 id 의 호환 패스(서브패스 전부). 표의 열쇠는 chain 만 채운 TargetLayout 입니다.
+            VkResult acquireChain(VkDevice device, uint32_t id, const detail::ChainLayout& layout, VkRenderPass* out) {
+                TargetLayout key;
+                key.color[0] = TextureFormat::NONE;
+                key.chain = id;
+                for(const Entry& e : entries) {
+                    if(e.key == key) {
+                        *out = e.pass;
+                        return VK_SUCCESS;
+                    }
+                }
+                const ChainPassDescription d(layout);
+                VkRenderPass pass{};
+                const VkResult r = vkCreateRenderPass(device, &d.info, nullptr, &pass);
                 if(r != VK_SUCCESS) return r;
                 entries.push_back({ key, pass });
                 *out = pass;
@@ -507,6 +648,7 @@ namespace yr {
         };
 
         struct PassData;   // 노드 상태(아래 패스 노드 절)
+        struct ChainObject;   // 렌더 패스 사슬(아래 사슬 절)
 
         struct VulkanContext {
             VkInstance instance{};
@@ -569,6 +711,10 @@ namespace yr {
             std::unique_ptr<RecordPool> pool;           // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
             std::vector<PassData*> activeJobs;          // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
             std::mutex variantMutex;                    // 세트 변형 생성·해제(디스크립터 풀)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
+            /// 서브패스를 일부만 기록하고 아직 엮어 내지 않은 사슬(spec-06f S7a). 한 번에 하나이고, 다른 노드가 돌거나 프레임이 끝나면
+            /// 알리고 남은 서브패스를 빈 채로 닫아 냅니다. 닫을 때까지 참조를 쥡니다.
+            ChainObject* openChain = nullptr;
+            RenderPassChain openChainRef;
 
             // ---- 읽기(spec-04n G8): 요청마다 원본을 중간 버퍼(CPU 가 읽는 메모리)로 옮기는 그래픽스 큐 제출 하나 ----
             struct ReadbackStaging {
@@ -1070,6 +1216,9 @@ namespace yr {
 
     void Graphics::free() {
         if(!ctx) return;
+        // 엮어 내지 못한 사슬은 버립니다(기록한 보조 명령 버퍼는 노드의 명령 풀과 함께 놓임).
+        ctx->openChain = nullptr;
+        ctx->openChainRef = RenderPassChain{};
         // 기다리던 읽기는 꼭 한 번 콜백합니다: 유휴를 기다려 끝난 것은 결과와 함께, 나머지(디바이스를 이미 놓은 것)는 DEVICE_LOST 로.
         if(ctx->device) deviceWaitIdle();
         detail::pollReadbacks();
@@ -2662,6 +2811,7 @@ namespace yr {
             uint32_t pushSize = 0;
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
             std::vector<ShaderVertexInput> vertexInputs;
+            uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
         };
 
         void destroyShaderModule(VulkanObject* o, VmaAllocator vma) {
@@ -2793,6 +2943,7 @@ namespace yr {
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputs + inputCount);
+        m->inputAttachmentMask = blob.inputAttachmentMask();
 
         m->destroy = destroyShaderModule;
         m->releaseGpu = releaseShaderModuleGpu;
@@ -2851,10 +3002,24 @@ namespace yr {
             return {};
         }
 
-        // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이, 깊이는 깊이 포맷. 서브패스·MSAA 는 아직 ----
+        // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이(사슬 서브패스는 칸 = 첨부 번호라 빈칸 허용), 깊이는 깊이 포맷. MSAA 는 아직 ----
         const TargetLayout& tl = o.targets;
-        if(tl.subpass != 0) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SUBPASS);
+        const detail::ChainLayout* chain = tl.chain ? detail::ChainLayout::find(tl.chain) : nullptr;
+        if((tl.chain == 0 && tl.subpass != 0) || (tl.chain != 0 && (!chain || tl != chain->targetLayout(tl.chain, tl.subpass)))) {
+            LOGWITH("Pipeline target layout does not match a subpass of a render pass chain (chain", tl.chain, ", subpass", tl.subpass, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SUBPASS);
+            return {};
+        }
+        if(chain && chain->subpasses[tl.subpass].depth == SubpassDepth::READ_ONLY && o.depthStencil.depthWrite) {
+            LOGWITH("Pipeline writes depth in a subpass that uses depth read-only (subpass", tl.subpass, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SUBPASS);
+            return {};
+        }
+        // 입력 첨부: 조각 셰이더의 마스크가 그 서브패스의 inputMask 와 같아야 배열 칸이 맞습니다(사슬이 아니면 입력 첨부를 쓸 수 없음).
+        if(fs && fs->inputAttachmentMask && (!chain || fs->inputAttachmentMask != chain->subpasses[tl.subpass].inputMask)) {
+            LOGWITH("Fragment shader input attachments (mask", fs->inputAttachmentMask, ") do not match the subpass inputs (mask",
+                chain ? chain->subpasses[tl.subpass].inputMask : 0u, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
         if(tl.samples != 1) {
@@ -2862,14 +3027,15 @@ namespace yr {
             return {};
         }
         VkFormat colorFormats[TargetLayout::MAX_COLOR_TARGETS]{};
-        uint32_t colorCount = 0;
+        uint32_t colorCount = 0;   // 마지막 색 칸 + 1(사슬 서브패스는 빈칸 포함 — 서브패스의 색 참조 수와 같음)
         bool gap = false;
-        for(TextureFormat f : tl.color) {
+        for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+            const TextureFormat f = tl.color[i];
             if(f == TextureFormat::NONE) {
                 gap = true;
                 continue;
             }
-            if(gap || isDepthFormat(f) || toVkFormat(f) == VK_FORMAT_UNDEFINED) {
+            if((gap && !chain) || isDepthFormat(f) || toVkFormat(f) == VK_FORMAT_UNDEFINED) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
@@ -2877,7 +3043,8 @@ namespace yr {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
-            colorFormats[colorCount++] = toVkFormat(f);
+            colorFormats[i] = toVkFormat(f);
+            colorCount = i + 1;
         }
         VkFormat depthFormat = VK_FORMAT_UNDEFINED;
         if(tl.depthStencil != TextureFormat::NONE) {
@@ -3033,7 +3200,10 @@ namespace yr {
         // 블렌드: 덮어쓰기면 끔. 색 타깃마다 블렌드·쓰기 마스크가 다르면 independentBlend, SRC1 인자면 dualSrcBlend(+ 장치의 색 타깃 수 한도)가 필요합니다.
         VkPipelineColorBlendAttachmentState blends[TargetLayout::MAX_COLOR_TARGETS]{};
         bool dualSource = false, independent = false;
+        uint32_t firstColor = UINT32_MAX;   // 사슬 서브패스의 빈칸(UNUSED 참조)은 블렌드 상태를 보지 않으므로 건너뜀
         for(uint32_t i = 0; i < colorCount; ++i) {
+            if(tl.color[i] == TextureFormat::NONE) continue;
+            if(firstColor == UINT32_MAX) firstColor = i;
             const AlphaBlend& b = o.alphaBlend[i];
             if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
@@ -3043,7 +3213,7 @@ namespace yr {
                 dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
                     || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
             }
-            independent |= i > 0 && (b != o.alphaBlend[0] || o.colorWriteMask[i] != o.colorWriteMask[0]);
+            independent |= i > firstColor && (b != o.alphaBlend[firstColor] || o.colorWriteMask[i] != o.colorWriteMask[firstColor]);
             blends[i].blendEnable = b != AlphaBlend::overwrite() ? VK_TRUE : VK_FALSE;
             blends[i].srcColorBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.srcColorFactor)];
             blends[i].dstColorBlendFactor = BLEND_FACTORS[static_cast<size_t>(b.dstColorFactor)];
@@ -3096,7 +3266,8 @@ namespace yr {
             return {};
         }
         VkRenderPass renderPass{};
-        r = ctx->renderPasses.acquire(ctx->device, tl, colorFormats, colorCount, depthFormat, &renderPass);
+        r = chain ? ctx->renderPasses.acquireChain(ctx->device, tl.chain, *chain, &renderPass)
+                  : ctx->renderPasses.acquire(ctx->device, tl, colorFormats, colorCount, depthFormat, &renderPass);
         if(r != VK_SUCCESS) {
             failVk(r);
             return {};
@@ -3193,7 +3364,7 @@ namespace yr {
         info.pDynamicState = &dynamic;
         info.layout = layout->layout;
         info.renderPass = renderPass;
-        info.subpass = 0;
+        info.subpass = tl.subpass;
 
         auto p = std::make_unique<PipelineObject>();
         r = vkCreateGraphicsPipelines(ctx->device, ctx->pipelineCache, 1, &info, nullptr, &p->pipeline);
@@ -3301,6 +3472,40 @@ namespace yr {
         /// 갱신 가능한 버퍼는 링 사본마다 VkBuffer 가 달라, 사본 조합마다 VkDescriptorSet 변형을 그때그때 만들어 둡니다(바인딩 때
         /// current() 로 고름 — G3). 조합 수는 3^(갱신 가능 버퍼 수) 이하이고 변형은 세트와 함께 놓입니다. G3 은 바인딩한 변형이 가리키는
         /// 사본의 graphicsUse 도 찍어야 합니다(링 사본 재사용 판정).
+        /// 렌더 패스 사슬(spec-06f S7a, 정의는 아래 사슬 절 — 세트가 첨부를 꺼내므로 여기 둠). 첨부 이미지는 텍스처 객체(Texture 핸들)이고,
+        /// 서브패스마다 원시 함수의 기록 상태를 든 RenderPassObject(passes[k], 자기 VkRenderPass 없음)를 둡니다.
+        /// 엮어 내는 주 명령 버퍼는 사슬 전용 풀의 것입니다(닫기는 늘 tick — 어느 노드가 닫든 같은 풀).
+        struct ChainObject : VulkanObject {
+            static constexpr uint32_t MAX_SUB = RenderPassChainCreationOptions::MAX_SUBPASSES;
+            static constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
+            RenderPassChainCreationOptions options;
+            detail::ChainLayout layout;
+            uint32_t layoutId = 0;
+            Texture colors[MAX_COLOR];
+            Texture depth;
+            VkImageAspectFlags depthAspects = 0;
+            VkImageView depthAttachmentView{};        // D24S8 첨부용 두 면 뷰(텍스처의 뷰는 깊이만)
+            VkRenderPass pass{};
+            VkFramebuffer framebuffer{};
+            RenderPass passes[MAX_SUB];
+            VkImageLayout colorLayout[MAX_COLOR]{};   // 사슬 밖에서의 지금 레이아웃(시작·끝 배리어)
+            VkImageLayout depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VkCommandPool pool{};
+            struct ChainSlot {
+                VkCommandBuffer cmd{};
+                uint64_t serial = 0;
+            } slots[SLOTS];
+            uint32_t slot = 0;
+            // ---- 한 번의 실행(서브패스 0 노드 ~ 닫기) ----
+            uint32_t next = 0;                         // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
+            VkCommandBuffer recorded[MAX_SUB]{};       // 서브패스마다 기록한 보조 명령 버퍼(없으면 빈 서브패스)
+            uint64_t* recordedSlot[MAX_SUB]{};         // 그 버퍼를 기록한 노드 슬롯의 번호 칸(닫을 때 제출 번호를 찍음)
+            std::vector<uint64_t*> used[MAX_SUB];      // 서브패스 기록이 쓴 리소스의 graphicsUse(닫을 때 제출 번호로 찍음)
+
+            /// 기록한 서브패스를 렌더 패스 하나로 엮어 제출 목록에 넣습니다(남은 서브패스는 빈 채로). 열려 있지 않으면 아무것도 안 함.
+            void close();
+        };
+
         struct SetObject : VulkanObject {
             struct Variant {
                 uint64_t key;                        // 갱신 가능 버퍼마다 지금 사본 번호 2비트
@@ -3315,6 +3520,7 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부, 서브패스 안 레이아웃 SHADER_READ_ONLY)
             /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
@@ -3362,7 +3568,7 @@ namespace yr {
                 // 바인딩마다 쓸 정보. 포인터가 움직이지 않게 개수만큼 먼저 잡습니다.
                 std::vector<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size()
                     + storageBuffers.size() + dynamicStorageBuffers.size());
-                std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size() + storageTextures.size());
+                std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size() + storageTextures.size() + inputAttachments.size());
                 VkWriteDescriptorSet writes[SHADER_RESOURCE_TYPE_COUNT]{};
                 uint32_t writeCount = 0;
                 size_t nb = 0, ni = 0;
@@ -3407,7 +3613,13 @@ namespace yr {
                             images[ni++] = { static_cast<const SamplerObject*>(s.get())->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
                         }
                     }
-                    else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러·입력 첨부)
+                    else if(bd.resource == ShaderResourceType::INPUT_ATTACHMENT) {
+                        w.pImageInfo = &images[ni];
+                        for(const Texture& t : inputAttachments) {
+                            images[ni++] = { VK_NULL_HANDLE, static_cast<const TextureObject*>(t.get())->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                        }
+                    }
+                    else {   // 생성에서 걸렀으므로 닿지 않음(결합 샘플러)
                         YR_DEBUG_ALERT("unsupported resource type in set", static_cast<uint32_t>(bd.resource));
                         --writeCount;
                     }
@@ -3459,8 +3671,23 @@ namespace yr {
             if(m->stage == ShaderStage::COMPUTE) stages = VK_SHADER_STAGE_COMPUTE_BIT;
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 없는 타입(결합 샘플러·입력 첨부 — 준고급), 장치에 없는 저장 리소스(컴퓨트가 없는 그래픽스 계열)
-        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)
+        // 입력 첨부: 사슬의 서브패스 입력 수와 개수가 같아야 함(배열 칸 j = inputMask 의 j 번째 비트)
+        const auto chain = o.inputChain ? static_cast<const ChainObject*>(o.inputChain->get()) : nullptr;
+        if(o.inputChain && (!chain || !isCurrent(chain) || o.inputSubpass >= chain->layout.subpassCount)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
+        uint32_t inputCount = 0;
+        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
+            LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
+                chain ? "" : "(no inputChain given)");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
+            return {};
+        }
+        // 채울 배열이 없는 타입(결합 샘플러 — 준고급), 장치에 없는 저장 리소스(컴퓨트가 없는 그래픽스 계열)
+        if(count(ShaderResourceType::COMBINED_SAMPLER)
             || (!ctx->features.compute && (count(ShaderResourceType::STATIC_STORAGE) || count(ShaderResourceType::DYNAMIC_STORAGE)
                 || count(ShaderResourceType::STORAGE_TEXTURE)))) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
@@ -3588,6 +3815,9 @@ namespace yr {
         }
         s->writesStorage = s->writesStorage
             || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
+        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+            if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+        }
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
@@ -3615,7 +3845,7 @@ namespace yr {
     bool Graphics::supports(GfxFeature feature) {
         if(!ctx || !ctx->device) return false;
         switch(feature) {
-            case GfxFeature::SUBPASS: return false;
+            case GfxFeature::SUBPASS: return true;
             case GfxFeature::GEOMETRY_SHADER: return false;
             case GfxFeature::TESSELLATION: return false;
             case GfxFeature::COMPUTE: return ctx->features.compute;
@@ -3664,6 +3894,10 @@ namespace yr {
             // 화면 패스(PresentGraph)는 색 타깃이 스왑체인 이미지라 colors 가 비고, 프레임버퍼는 이미지마다 PresentData 가 듭니다
             // (framebuffer 는 비어 있음). options 의 크기는 논리 크기, 타깃·깊이 이미지는 extent 크기입니다.
             VkExtent2D extent{};                       // 타깃 이미지 크기(렌더 영역·기본 뷰포트)
+            // 사슬 서브패스의 패스(RenderPassChain::pass(k))면 그 사슬과 번호. VkRenderPass·프레임버퍼는 사슬이 들고(pass 가 비어 있음),
+            // 기록은 사슬 렌더 패스를 상속한 보조 명령 버퍼입니다. colors 는 사슬 첨부(칸 = 첨부 번호, colorCount 는 MAX)입니다.
+            ChainObject* chain = nullptr;
+            uint32_t subpass = 0;
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 UBO + 동적 저장 버퍼 수 상한(장치 한도는 보통 8~16)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
@@ -5183,15 +5417,28 @@ namespace yr {
     }
 
     void detail::flushGraphicsFrame() {
-        if(ctx && ctx->device) submitPending();
+        if(!ctx || !ctx->device) return;
+        if(ctx->openChain) {
+            LOGWITH("the frame ended while a render pass chain ran only part of its subpasses; closing the chain");
+            ctx->openChain->close();
+        }
+        submitPending();
     }
 
     // ---- 패스 노드 ----
 
     void PassGraph::execute() {
         if(!ctx || !ctx->device) return;
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a pass node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
         auto rp = static_cast<RenderPassObject*>(pass.get());
         if(!rp || !isCurrent(rp)) return;
+        if(rp->chain) {
+            YR_DEBUG_ALERT("PassGraph holds a subpass pass of a render pass chain (use SubpassGraph)");
+            return;
+        }
 
         // 노드 상태(명령 풀·슬롯). 디바이스를 다시 만들었으면 새로.
         auto d = data ? static_cast<PassData*>(static_cast<NodeData*>(data)) : nullptr;
@@ -5380,6 +5627,588 @@ namespace yr {
     }
 
     // =====================================================================
+    // 렌더 패스 사슬·서브패스 노드 (spec-06f S7a)
+    // =====================================================================
+    //
+    // 사슬 하나 = VkRenderPass 하나(서브패스 = 사슬의 서브패스, 구조는 ChainPassDescription). 서브패스 노드는 자기 명령 풀의 보조 명령 버퍼에
+    // (사슬 렌더 패스, 번호)를 상속해 기록하고(병렬 표시면 작업 스레드), 제출 번호는 아직 정하지 않습니다 — 쓴 리소스는 사슬이 서브패스마다
+    // 목록으로 모읍니다. 마지막 서브패스 노드(또는 순서가 어긋나 닫을 때)가 사슬 전용 풀의 주 명령 버퍼에
+    //   시작 배리어 → vkCmdBeginRenderPass(SECONDARY) → 서브패스마다 vkCmdExecuteCommands·vkCmdNextSubpass → 끝 → sampledAfter 배리어
+    // 를 엮고, 그때 번호를 예약해 모은 리소스·첨부·노드 슬롯에 찍은 뒤 다른 노드처럼 냅니다(submitPending). 번호를 닫을 때 잡으므로 사이에
+    // 다른 노드가 돌면 그 노드가 먼저 사슬을 닫아(그 노드의 execute 처음) 제출 순서와 번호 순서가 어긋나지 않습니다.
+    // 사슬 밖 동기화는 패스 노드와 같습니다(시작 전 첨부 레이아웃으로, 끝에 sampledAfter 를 셰이더 읽기로). 사슬 안은 서브패스 의존성입니다.
+
+    namespace {
+        void destroyChainObject(VulkanObject* o, VmaAllocator vma) {
+            auto c = static_cast<ChainObject*>(o);
+            if(vma) {
+                vkDestroyFramebuffer(ctx->device, c->framebuffer, nullptr);
+                vkDestroyRenderPass(ctx->device, c->pass, nullptr);
+                vkDestroyImageView(ctx->device, c->depthAttachmentView, nullptr);
+                vkDestroyCommandPool(ctx->device, c->pool, nullptr);   // 주 명령 버퍼도 함께
+            }
+            delete c;   // 첨부 텍스처·서브패스 패스의 참조도 여기서 놓임
+        }
+
+        void releaseChainGpu(VulkanObject* o, VmaAllocator) {
+            auto c = static_cast<ChainObject*>(o);
+            vkDestroyFramebuffer(ctx->device, c->framebuffer, nullptr);
+            vkDestroyRenderPass(ctx->device, c->pass, nullptr);
+            vkDestroyImageView(ctx->device, c->depthAttachmentView, nullptr);
+            vkDestroyCommandPool(ctx->device, c->pool, nullptr);
+            c->framebuffer = VK_NULL_HANDLE;
+            c->pass = VK_NULL_HANDLE;
+            c->depthAttachmentView = VK_NULL_HANDLE;
+            c->pool = VK_NULL_HANDLE;
+            for(ChainObject::ChainSlot& sl : c->slots) sl = ChainObject::ChainSlot{};
+            c->next = 0;
+        }
+
+        void ChainObject::close() {
+            if(next == 0) return;
+            RenderPassChain keep;   // 닫는 동안 살려 둠(마지막 참조가 열린 사슬 표시였을 수 있음)
+            if(ctx->openChain == this) {
+                keep = std::move(ctx->openChainRef);
+                ctx->openChainRef = RenderPassChain{};
+                ctx->openChain = nullptr;
+            }
+            waitRecording();   // 병렬로 기록한 보조 명령 버퍼가 다 닫혀야 엮을 수 있음
+            const uint32_t ran = next;
+            next = 0;
+            auto clear = [&]() {
+                for(uint32_t k = 0; k < MAX_SUB; ++k) {
+                    recorded[k] = VK_NULL_HANDLE;
+                    recordedSlot[k] = nullptr;
+                    used[k].clear();
+                }
+            };
+            if(!isCurrent(this) || !pool) {
+                clear();
+                return;
+            }
+
+            // 1. 이 사슬 슬롯의 앞선 제출이 끝나기를 기다림(주 명령 버퍼를 다시 씀)
+            ChainSlot& sl = slots[slot];
+            if(sl.serial > ctx->gq.submitted) submitPending();
+            if(!ctx->gq.waitFor(ctx->device, sl.serial)) {
+                clear();
+                return;
+            }
+            const uint64_t serial = ++ctx->gq.reserved;
+            sl.serial = serial;
+            slot = (slot + 1) % SLOTS;
+            const VkCommandBuffer cmd = sl.cmd;
+            VkCommandBufferBeginInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            vkBeginCommandBuffer(cmd, &bi);
+
+            // 2. 시작 배리어: 첨부마다 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 첨부 순서는 ChainPassDescription 과 같음
+            const bool hasDepth = layout.depth != TextureFormat::NONE;
+            VkImageMemoryBarrier barriers[MAX_COLOR + 1]{};
+            VkClearValue clears[MAX_COLOR + 1]{};
+            uint32_t n = 0;
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                if(layout.color[a] == TextureFormat::NONE) continue;
+                const RenderPassCreationOptions::ColorTarget& o = options.color[a];
+                for(int i = 0; i < 4; ++i) clears[n].color.float32[i] = o.clear[i];
+                barriers[n++] = layoutTransitionBarrier(static_cast<TextureObject*>(colors[a].get())->image,
+                    o.load == LoadOp::LOAD ? colorLayout[a] : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                        | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT, 1, 1);
+                colorLayout[a] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            }
+            if(hasDepth) {
+                clears[n].depthStencil = { options.depth.clearDepth, options.depth.clearStencil };
+                VkImageMemoryBarrier& b = barriers[n++];
+                b = layoutTransitionBarrier(static_cast<TextureObject*>(depth.get())->image,
+                    options.depth.load == LoadOp::LOAD ? depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 1, 1);
+                b.subresourceRange.aspectMask = depthAspects;
+                depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            }
+            vkCmdPipelineBarrier(cmd,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                    | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                    | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, n, barriers);
+
+            // 3. 렌더 패스: 서브패스마다 기록한 보조 명령 버퍼(없으면 빈 서브패스 — 지우기·보존은 그대로)
+            VkRenderPassBeginInfo rbi{};
+            rbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            rbi.renderPass = pass;
+            rbi.framebuffer = framebuffer;
+            rbi.renderArea = { { 0, 0 }, { options.width, options.height } };
+            rbi.clearValueCount = n;
+            rbi.pClearValues = clears;
+            vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+            for(uint32_t k = 0; k < layout.subpassCount; ++k) {
+                if(k) vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+                if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+            }
+            vkCmdEndRenderPass(cmd);
+
+            // 4. 끝: sampledAfter 첨부를 셰이더 읽기 레이아웃으로
+            n = 0;
+            VkPipelineStageFlags endSrc = 0;
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                if(layout.color[a] == TextureFormat::NONE || !options.color[a].sampledAfter) continue;
+                barriers[n++] = layoutTransitionBarrier(static_cast<TextureObject*>(colors[a].get())->image,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                colorLayout[a] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                endSrc |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            }
+            if(hasDepth && options.depth.sampledAfter) {
+                VkImageMemoryBarrier& b = barriers[n++];
+                b = layoutTransitionBarrier(static_cast<TextureObject*>(depth.get())->image,
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                b.subresourceRange.aspectMask = depthAspects;
+                depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            }
+            if(n) {
+                vkCmdPipelineBarrier(cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, n, barriers);
+            }
+            vkEndCommandBuffer(cmd);
+
+            // 5. 번호 찍기: 서브패스 기록이 쓴 것, 첨부, 서브패스 패스, 사슬, 보조 명령 버퍼를 기록한 노드 슬롯
+            for(uint32_t k = 0; k < MAX_SUB; ++k) {
+                for(uint64_t* g : used[k]) *g = std::max(*g, serial);
+                if(recordedSlot[k]) *recordedSlot[k] = serial;
+            }
+            for(const Texture& t : colors) {
+                if(t) static_cast<TextureObject*>(t.get())->graphicsUse = serial;
+            }
+            if(depth) static_cast<TextureObject*>(depth.get())->graphicsUse = serial;
+            for(uint32_t k = 0; k < layout.subpassCount; ++k) static_cast<RenderPassObject*>(passes[k].get())->graphicsUse = serial;
+            graphicsUse = serial;
+            clear();
+            ctx->pendingNodes.push_back({ cmd, serial, {} });
+            submitPending();
+        }
+    }
+
+    RenderPassChain Graphics::createRenderPassChain(const RenderPassChainCreationOptions& o) {
+        if(!deviceReady()) return {};
+        collectRetired();
+
+        // ---- 검사: 구성(공용), 크기 한도, 포맷과 용도 ----
+        detail::ChainLayout layout;
+        if(!detail::ChainLayout::build(o, &layout)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.width > ctx->limits.maxFramebufferWidth || o.height > ctx->limits.maxFramebufferHeight) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
+            return {};
+        }
+        uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 색 첨부
+        for(uint32_t k = 0; k < layout.subpassCount; ++k) inputs |= layout.subpasses[k].inputMask;
+        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+            const RenderPassCreationOptions::ColorTarget& c = o.color[a];
+            if(c.format == TextureFormat::NONE) continue;
+            if(isDepthFormat(c.format) || toVkFormat(c.format) == VK_FORMAT_UNDEFINED) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            if(c.sampledAfter && !supportsFormat(c.format, FormatUsage::SAMPLED)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+                return {};
+            }
+            if(c.copySource) {   // 사슬 첨부의 복사·읽기는 아직 없음
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+                return {};
+            }
+        }
+        const RenderPassCreationOptions::DepthTarget& dt = o.depth;
+        const bool hasDepth = dt.format != TextureFormat::NONE;
+        if(hasDepth && !isDepthFormat(dt.format)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+            return {};
+        }
+        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        if(hasDepth && dt.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+
+        auto c = std::make_unique<ChainObject>();
+        c->options = o;
+        c->layout = layout;
+        c->layoutId = detail::ChainLayout::intern(layout);
+        c->depthAspects = hasStencil(dt.format) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+        c->destroy = destroyChainObject;
+
+        // ---- 첨부 이미지: 텍스처 객체로. 사슬 안에서만 쓰는 것(처음 내용 없음, 버림, 사슬 밖에서 안 읽음)은 지연 할당 메모리 ----
+        const ChainPassDescription desc(layout);
+        VkImageView attachments[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        VkResult r = VK_SUCCESS;
+        for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS && r == VK_SUCCESS; ++a) {
+            const bool isDepth = a == TargetLayout::MAX_COLOR_TARGETS;
+            const TextureFormat format = isDepth ? dt.format : o.color[a].format;
+            if(format == TextureFormat::NONE) continue;
+            const bool sampled = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            const LoadOp load = isDepth ? dt.load : o.color[a].load;
+            const StoreOp store = isDepth ? dt.store : o.color[a].store;
+            const bool input = !isDepth && ((inputs >> a) & 1u);
+            auto t = std::make_unique<TextureObject>();
+            t->format = toVkFormat(format);
+            t->width = o.width;
+            t->height = o.height;
+            t->target = true;
+            t->destroy = destroyTexture;
+            VkImageCreateInfo ii{};
+            ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            ii.imageType = VK_IMAGE_TYPE_2D;
+            ii.format = t->format;
+            ii.extent = { o.width, o.height, 1 };
+            ii.mipLevels = 1;
+            ii.arrayLayers = 1;
+            ii.samples = VK_SAMPLE_COUNT_1_BIT;
+            ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (input ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0);
+            ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VmaAllocationCreateInfo ai{};
+            ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            r = VK_ERROR_FEATURE_NOT_PRESENT;
+            if(ctx->lazyMemory && store == StoreOp::DISCARD && load != LoadOp::LOAD && !sampled) {
+                ii.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+                ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+                if(r != VK_SUCCESS) ii.usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+            }
+            if(r != VK_SUCCESS) {
+                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+            }
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = t->image;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = t->format;
+            vi.subresourceRange = { isDepth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
+            if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            const uint32_t at = isDepth ? desc.depthIndex : desc.attIndex[a];
+            attachments[at] = t->view;
+            if(r == VK_SUCCESS && isDepth && c->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
+                vi.subresourceRange.aspectMask = c->depthAspects;
+                r = vkCreateImageView(ctx->device, &vi, nullptr, &c->depthAttachmentView);
+                attachments[at] = c->depthAttachmentView;
+            }
+            if(r == VK_SUCCESS && sampled) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            if(r != VK_SUCCESS) {
+                destroyTexture(t.release(), ctx->vma);
+                break;
+            }
+            t->releaseGpu = releaseTextureGpu;
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
+        }
+
+        // ---- 렌더 패스(호환 구조 + 이 사슬의 불러오기·저장)와 프레임버퍼 ----
+        constexpr VkAttachmentLoadOp LOAD_OPS[] = { VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_DONT_CARE };
+        constexpr VkAttachmentStoreOp STORE_OPS[] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_DONT_CARE };
+        if(r == VK_SUCCESS) {
+            VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            std::memcpy(att, desc.att, sizeof(att));
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                if(desc.attIndex[a] == VK_ATTACHMENT_UNUSED) continue;
+                // sampledAfter 는 사슬 뒤에 읽으므로 저장(DISCARD 를 줬어도)
+                const StoreOp store = o.color[a].sampledAfter ? StoreOp::STORE : o.color[a].store;
+                att[desc.attIndex[a]].loadOp = LOAD_OPS[static_cast<size_t>(o.color[a].load)];
+                att[desc.attIndex[a]].storeOp = STORE_OPS[static_cast<size_t>(store)];
+            }
+            if(hasDepth) {
+                const StoreOp store = dt.sampledAfter ? StoreOp::STORE : dt.store;
+                const bool stencil = hasStencil(dt.format);
+                att[desc.depthIndex].loadOp = LOAD_OPS[static_cast<size_t>(dt.load)];
+                att[desc.depthIndex].storeOp = STORE_OPS[static_cast<size_t>(store)];
+                att[desc.depthIndex].stencilLoadOp = stencil ? LOAD_OPS[static_cast<size_t>(dt.load)] : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                att[desc.depthIndex].stencilStoreOp = stencil ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            }
+            VkRenderPassCreateInfo info = desc.info;
+            info.pAttachments = att;
+            r = vkCreateRenderPass(ctx->device, &info, nullptr, &c->pass);
+        }
+        if(r == VK_SUCCESS) {
+            VkFramebufferCreateInfo fi{};
+            fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+            fi.renderPass = c->pass;
+            fi.attachmentCount = desc.attCount;
+            fi.pAttachments = attachments;
+            fi.width = o.width;
+            fi.height = o.height;
+            fi.layers = 1;
+            r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &c->framebuffer);
+        }
+        // ---- 엮어 내는 주 명령 버퍼(사슬 전용 풀) ----
+        if(r == VK_SUCCESS) {
+            VkCommandPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pi.queueFamilyIndex = ctx->graphicsFamily;
+            r = vkCreateCommandPool(ctx->device, &pi, nullptr, &c->pool);
+        }
+        if(r == VK_SUCCESS) {
+            VkCommandBuffer cmds[SLOTS]{};
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = c->pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ai.commandBufferCount = SLOTS;
+            r = vkAllocateCommandBuffers(ctx->device, &ai, cmds);
+            for(uint32_t i = 0; r == VK_SUCCESS && i < SLOTS; ++i) c->slots[i].cmd = cmds[i];
+        }
+        // ---- sampledAfter 첨부는 처음부터 셰이더 읽기 레이아웃으로(createRenderPass 와 같음) ----
+        if(r == VK_SUCCESS) {
+            VkImageMemoryBarrier inits[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            TextureObject* targets[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            uint32_t n = 0;
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                if(o.color[a].format == TextureFormat::NONE || !o.color[a].sampledAfter) continue;
+                targets[n] = static_cast<TextureObject*>(c->colors[a].get());
+                inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                ++n;
+                c->colorLayout[a] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            if(hasDepth && dt.sampledAfter) {
+                targets[n] = static_cast<TextureObject*>(c->depth.get());
+                inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                inits[n++].subresourceRange.aspectMask = c->depthAspects;
+                c->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            if(n) r = openUploadCmd();
+            if(n && r == VK_SUCCESS) {
+                UploadRecorder& u = ctx->upload;
+                if(ctx->hasTransferQueue) u.acquireImages.insert(u.acquireImages.end(), inits, inits + n);
+                else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, n, inits);
+                for(uint32_t i = 0; i < n; ++i) {
+                    targets[i]->uploadSerial = UNSUBMITTED;
+                    u.stamps.push_back(targets[i]);
+                }
+                r = finishCreationUpload();
+            }
+        }
+        // ---- 서브패스마다 원시 함수 상태(RenderPassObject). 자기 VkRenderPass 없이 사슬 첨부를 칸 = 첨부 번호로 듦 ----
+        for(uint32_t k = 0; r == VK_SUCCESS && k < layout.subpassCount; ++k) {
+            auto p = std::make_unique<RenderPassObject>();
+            p->options.width = o.width;
+            p->options.height = o.height;
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                p->options.color[a] = o.color[a];
+                p->colors[a] = c->colors[a];
+            }
+            p->options.depth = dt;
+            p->depth = c->depth;
+            p->depthAspects = c->depthAspects;
+            p->colorCount = TargetLayout::MAX_COLOR_TARGETS;
+            p->layout = layout.targetLayout(c->layoutId, k);
+            p->extent = { o.width, o.height };
+            p->chain = c.get();
+            p->subpass = k;
+            p->destroy = destroyRenderPassObject;
+            p->releaseGpu = releaseRenderPassGpu;
+            p->generation = ctx->generation;
+            ctx->live.link(p.get());
+            c->passes[k] = RenderPass(p.release());
+        }
+        if(r != VK_SUCCESS) {
+            destroyChainObject(c.release(), ctx->vma);
+            failVk(r);
+            return {};
+        }
+        c->releaseGpu = releaseChainGpu;
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return RenderPassChain(c.release());
+    }
+
+    void RenderPassChain::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
+
+    uint32_t RenderPassChain::width() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return 0; }
+        return c->options.width;
+    }
+
+    uint32_t RenderPassChain::height() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return 0; }
+        return c->options.height;
+    }
+
+    uint32_t RenderPassChain::subpassCount() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return 0; }
+        return c->layout.subpassCount;
+    }
+
+    RenderPass RenderPassChain::pass(uint32_t subpass) const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c || subpass >= c->layout.subpassCount) return {};
+        return c->passes[subpass];
+    }
+
+    Texture RenderPassChain::colorTarget(uint32_t i) const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c || i >= TargetLayout::MAX_COLOR_TARGETS || !c->options.color[i].sampledAfter) return {};
+        return c->colors[i];
+    }
+
+    Texture RenderPassChain::depthTarget() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c || !c->options.depth.sampledAfter) return {};
+        return c->depth;
+    }
+
+    bool RenderPassChain::merged() const {
+        if(!get()) { YR_DEBUG_ALERT("empty RenderPassChain handle"); }
+        return true;
+    }
+
+    void SubpassGraph::execute() {
+        if(!ctx || !ctx->device) return;
+        auto c = static_cast<ChainObject*>(chain.get());
+        if(!c || !isCurrent(c)) return;
+        if(subpass >= c->layout.subpassCount) {
+            YR_DEBUG_ALERT("SubpassGraph: subpass", subpass, "is outside its render pass chain");
+            return;
+        }
+        // ---- 순서(yr_gfx_pass.h 사슬 절): 다른 사슬이 열려 있으면 닫고, 번호가 다음 것이 아니면 열린 사슬을 닫고 0 이 아니면 건너뜀 ----
+        if(ctx->openChain && ctx->openChain != c) {
+            LOGWITH("a subpass node of another chain ran inside an open render pass chain; closing that chain");
+            ctx->openChain->close();
+        }
+        if(subpass != c->next) {
+            if(c->next != 0) {
+                LOGWITH("render pass chain: subpass", subpass, "ran while subpass", c->next, "was expected; closing the chain");
+                c->close();
+            }
+            if(subpass != 0) {
+                LOGWITH("render pass chain: subpass", subpass, "ran without the earlier subpasses; skipped");
+                return;
+            }
+        }
+
+        // ---- 노드 상태(명령 풀·슬롯의 보조 명령 버퍼). 디바이스를 다시 만들었으면 새로 ----
+        auto d = data ? static_cast<PassData*>(static_cast<NodeData*>(data)) : nullptr;
+        if(!d) {
+            d = new PassData;
+            data = static_cast<NodeData*>(d);
+        }
+        if(d->parallelJob) waitRecording();
+        if(!d->valid()) {
+            d->destroy();
+            VkCommandPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pi.queueFamilyIndex = ctx->graphicsFamily;
+            if(vkCreateCommandPool(ctx->device, &pi, nullptr, &d->pool) != VK_SUCCESS) {
+                d->pool = VK_NULL_HANDLE;
+                return;
+            }
+            d->deviceGeneration = ctx->generation;
+            VkCommandBuffer cmds[SLOTS]{};
+            VkCommandBufferAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            ai.commandPool = d->pool;
+            ai.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+            ai.commandBufferCount = SLOTS;
+            if(vkAllocateCommandBuffers(ctx->device, &ai, cmds) != VK_SUCCESS) {
+                LOGWITH("Failed to create per-frame objects of a subpass node");
+                d->destroy();
+                return;
+            }
+            for(uint32_t i = 0; i < SLOTS; ++i) d->slots[i].cmd = cmds[i];
+        }
+        // 이 슬롯의 보조 명령 버퍼를 실은 앞선 제출이 끝나기를 기다림
+        PassData::Slot& sl = d->slots[d->slot];
+        if(sl.serial > ctx->gq.submitted) submitPending();
+        if(!ctx->gq.waitFor(ctx->device, sl.serial)) return;
+        d->slot = (d->slot + 1) % SLOTS;
+        d->cmd = sl.cmd;
+        d->serial = 0;   // 제출 번호는 사슬을 닫을 때
+        d->recorder = recorder;
+        d->passRef = c->passes[subpass];
+        d->copies.clear();
+        auto rp = static_cast<RenderPassObject*>(d->passRef.get());
+        c->recorded[subpass] = sl.cmd;
+        c->recordedSlot[subpass] = &sl.serial;
+        c->used[subpass].clear();
+        rp->used = &c->used[subpass];   // 번호를 아직 모르므로 쓴 리소스는 사슬이 모음(닫을 때 찍음)
+        if(subpass == 0) {
+            ctx->openChain = c;
+            ctx->openChainRef = chain;
+        }
+        c->next = subpass + 1;
+
+        // ---- 기록 몸통: 사슬 렌더 패스·번호를 상속한 보조 명령 버퍼. 병렬이면 작업 스레드가, 아니면 지금 tick 이 부릅니다 ----
+        void (*body)(void*) = [](void* user) {
+            auto d = static_cast<PassData*>(user);
+            auto rp = static_cast<RenderPassObject*>(d->passRef.get());
+            const ChainObject* c = rp->chain;
+            VkCommandBufferInheritanceInfo inh{};
+            inh.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
+            inh.renderPass = c->pass;
+            inh.subpass = rp->subpass;
+            inh.framebuffer = c->framebuffer;
+            VkCommandBufferBeginInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+            bi.pInheritanceInfo = &inh;
+            vkBeginCommandBuffer(d->cmd, &bi);
+            const VkViewport vp{ 0.0f, 0.0f, float(c->options.width), float(c->options.height), 0.0f, 1.0f };
+            const VkRect2D area{ { 0, 0 }, { c->options.width, c->options.height } };
+            vkCmdSetViewport(d->cmd, 0, 1, &vp);
+            vkCmdSetScissor(d->cmd, 0, 1, &area);
+            rp->beginRecording(d->cmd, rp->graphicsUse);   // 번호는 그대로 두고(used 로 모음) 기록 상태만 비움
+            if(d->recorder) d->recorder->record(d->passRef);
+            rp->endRecording();
+            vkEndCommandBuffer(d->cmd);
+        };
+
+        if(isParallel() && ctx->pool && !rp->parallelBusy) {
+            // 작업 스레드로. 닫기(waitRecording)가 거둡니다
+            d->parallelJob = true;
+            rp->parallelBusy = true;
+            ctx->activeJobs.push_back(d);
+            ctx->pool->push(body, d);
+        }
+        else {
+            body(d);
+            rp->used = nullptr;
+            d->cmd = VK_NULL_HANDLE;
+            d->passRef = RenderPass{};
+        }
+        if(subpass + 1 == c->layout.subpassCount) c->close();
+    }
+
+    // =====================================================================
     // 컴퓨트 패스·노드 (spec-04j G5b)
     // =====================================================================
     //
@@ -5521,6 +6350,10 @@ namespace yr {
 
     void ComputeGraph::execute() {
         if(!ctx || !ctx->device || !ctx->features.compute) return;   // 컴퓨트가 없으면 콜백을 부르지 않음(헤더)
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a compute node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
 
         // 노드 상태(명령 풀·슬롯). 디바이스를 다시 만들었으면 새로. PassGraph::execute 와 같습니다.
         auto d = data ? static_cast<ComputeData*>(static_cast<NodeData*>(data)) : nullptr;
@@ -5689,6 +6522,10 @@ namespace yr {
 
     void TransferGraph::execute() {
         if(!ctx || !ctx->device) return;
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a transfer node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
 
         // 노드 상태(명령 풀·슬롯). 디바이스를 다시 만들었으면 새로. ComputeGraph::execute 와 같습니다.
         auto d = data ? static_cast<TransferData*>(static_cast<NodeData*>(data)) : nullptr;
@@ -5807,6 +6644,10 @@ namespace yr {
         auto p = static_cast<PresentData*>(static_cast<NodeData*>(data));
         if(!ctx) { status = SurfaceStatus::LOST; return; }
         if(!ctx->device) { status = SurfaceStatus::DEVICE_LOST; return; }   // 쓸 GPU 가 남지 않음
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a present node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
         const detail::NativeHandle h = detail::nativeHandle(getWindow());
         if(!p) {
             p = new PresentData;

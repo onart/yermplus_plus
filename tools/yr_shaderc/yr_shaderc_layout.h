@@ -46,7 +46,8 @@ namespace yrsc {
     };
 
     /// 반영 + 검증. 규칙을 어기면 무엇이 몇이어야 하는지 표준 오류로 알리고 false.
-    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out);
+    /// checkPack 이 거짓이면 타이트 팩 검사를 건너뜁니다(입력 첨부의 fetch 판: 입력 첨부 자리가 빠져 뒤 바인딩이 비어 있음).
+    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack = true);
 
     /// 쓰는 기능으로 갈 수 있는 대상(ShaderTarget 비트). why 에는 빠진 대상마다 이유를 적습니다.
     uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why);

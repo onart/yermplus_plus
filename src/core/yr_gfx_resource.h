@@ -37,6 +37,7 @@ namespace yr {
     /// 저수준 접근: 엔진이 쓰는 백엔드 객체를 꺼내 줍니다. 정의는 백엔드마다 src/gfx/<backend>/yr_gfx_<backend>.h
     /// (GLES·WebGL 은 gles_common/yr_gfx_gles_lowlevel.h)이고, 쓰는 쪽이 골라 include 합니다. 공개 클래스들의 friend 입니다.
     class GfxLowLevel;
+    class RenderPassChain;   // yr_gfx_pass.h
 
     // =====================================================================
     // 결과·기능
@@ -91,7 +92,8 @@ namespace yr {
         RESOURCE_TYPE,
         /// UNSUPPORTED: 세트 하나에 갱신 가능 UBO 가 백엔드 한도(Vulkan 32)보다 많음.
         UPDATABLE_BUFFER_COUNT,
-        /// UNSUPPORTED: 서브패스 번호가 0 이 아님(준고급 SUBPASS).
+        /// MISMATCH: 파이프라인의 TargetLayout 이 사슬 서브패스와 맞지 않음(모르는 사슬 배치, 번호가 사슬 밖, 색·깊이 포맷이 그 서브패스와
+        /// 다름, 깊이를 읽기 전용으로 쓰는 서브패스에 깊이 쓰기). 사슬 없이 번호만 0 이 아니어도 이것입니다.
         SUBPASS,
         /// UNSUPPORTED: 표본 수가 1 이 아님(MSAA 는 G5).
         MULTISAMPLE,
@@ -144,11 +146,15 @@ namespace yr {
         /// UNSUPPORTED: 복사·읽기의 원본이 될 수 없음(타깃에 copySource 표시 없음, 화면 패스, 압축 포맷,
         /// 저장 텍스처·복사 받는 쪽이 아닌 텍스처).
         COPY_SOURCE,
+        /// MISMATCH: 입력 첨부가 서브패스와 맞지 않음 — 조각 셰이더의 YR_INPUT_ATTACHMENTS 마스크가 그 서브패스의 inputMask 와 다름(파이프라인),
+        /// 또는 세트의 INPUT_ATTACHMENT 자리에 사슬을 주지 않았거나 개수가 그 서브패스의 입력 수와 다름(세트).
+        INPUT_ATTACHMENTS,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
     enum class GfxFeature : uint32_t {
-        /// 여러 서브패스 + 입력 첨부. Vulkan 만.
+        /// 렌더 패스 사슬(RenderPassChain, yr_gfx_pass.h)이 렌더 패스 하나로 엮임: Vulkan(서브패스 + 입력 첨부), GLES3(framebuffer fetch,
+        /// EXT_shader_framebuffer_fetch). 거짓이어도 사슬은 폴백(서브패스마다 패스, 입력은 같은 픽셀 텍스처 읽기)으로 돕니다.
         SUBPASS,
         GEOMETRY_SHADER,
         TESSELLATION,
@@ -381,18 +387,22 @@ namespace yr {
         static constexpr uint32_t MAX_COLOR_TARGETS = 4;
 
         /// 앞에서부터 채우고 나머지는 NONE. 하나도 없어도 됩니다(깊이만 그리기).
+        /// 사슬 서브패스(chain 이 0 이 아님)는 칸 번호가 사슬 첨부 번호(셰이더의 출력 location)라 빈 칸이 있을 수 있습니다.
         /// WebGPU 는 표본당 색 타깃 바이트 합이 32 를 넘으면 생성이 실패합니다.
         TextureFormat color[MAX_COLOR_TARGETS] = { TextureFormat::RGBA8_UNORM, TextureFormat::NONE, TextureFormat::NONE, TextureFormat::NONE };
         /// 깊이·스텐실 포맷. 없으면 NONE.
         TextureFormat depthStencil = TextureFormat::NONE;
         /// 표본 수. MSAA 는 G5 라 지금은 1 만 받습니다.
         uint32_t samples = 1;
-        /// 서브패스 번호(준고급 SUBPASS). 0 이 아니면 서브패스 인터페이스가 생길 때까지 UNSUPPORTED 입니다.
+        /// 사슬 서브패스 번호. chain 이 0 이면 0 이어야 합니다(아니면 MISMATCH, SUBPASS).
         uint32_t subpass = 0;
+        /// 사슬 배치 번호. RenderPassChain::pass(k).targetLayout() 이 채웁니다(같은 첨부 포맷·서브패스 구성의 사슬은 같은 번호 —
+        /// 그 파이프라인은 그런 사슬 어디에나 씀). 0 이면 보통 패스입니다. 손으로 채우지 않습니다.
+        uint32_t chain = 0;
 
         constexpr bool operator==(const TargetLayout& o) const {
             for(uint32_t i = 0; i < MAX_COLOR_TARGETS; ++i) { if(color[i] != o.color[i]) { return false; } }
-            return depthStencil == o.depthStencil && samples == o.samples && subpass == o.subpass;
+            return depthStencil == o.depthStencil && samples == o.samples && subpass == o.subpass && chain == o.chain;
         }
         constexpr bool operator!=(const TargetLayout& o) const { return !(*this == o); }
     };
@@ -803,7 +813,7 @@ namespace yr {
 
         Topology topology = Topology::TRIANGLE_LIST;
         DepthStencilTesting depthStencil;
-        /// 색 타깃마다 하나(앞에서부터, 쓰지 않는 칸은 무시).
+        /// 색 타깃마다 하나(앞에서부터, 쓰지 않는 칸은 무시). 사슬 서브패스는 칸 번호가 사슬 첨부 번호입니다(colorWriteMask 도 같음).
         AlphaBlend alphaBlend[TargetLayout::MAX_COLOR_TARGETS];
         /// 색 타깃마다 쓰기 마스크(COLOR_WRITE_* 의 합, 앞에서부터, 쓰지 않는 칸은 무시). 4비트 밖이 켜져 있으면 INVALID_ARGUMENT.
         /// 타깃마다 다르면 블렌드처럼 독립 블렌드가 필요합니다(없으면 UNSUPPORTED, INDEPENDENT_BLEND). 조각 셰이더가 없는 파이프라인(깊이만
@@ -865,6 +875,11 @@ namespace yr {
         /// STORAGE_TEXTURE 자리(storage = true 로 만든 텍스처, 포맷은 셰이더의 포맷 한정자와 같아야 함).
         const Texture* const* storageTextures = nullptr;
         uint32_t storageTextureCount = 0;
+        /// INPUT_ATTACHMENT 자리(셰이더의 YR_INPUT_ATTACHMENTS): 사슬 inputChain 의 서브패스 inputSubpass 가 읽는 색 첨부. 배열 칸 j 는 그 서브패스
+        /// inputMask 의 j 번째 비트라, 레이아웃의 개수가 그 입력 수와 같아야 합니다(아니면 MISMATCH, INPUT_ATTACHMENTS). 이 세트는 그 서브패스의
+        /// 그리기에만 씁니다. 백엔드마다 내용이 다릅니다(Vulkan 입력 첨부, 폴백은 첨부 텍스처, GLES framebuffer fetch 는 자리 없음).
+        const RenderPassChain* inputChain = nullptr;
+        uint32_t inputSubpass = 0;
     };
 
     /// 불변 세트. 갱신 API 가 없고, 바꾸려면 새로 만듭니다. 묶은 리소스의 참조를 쥡니다.

@@ -13,10 +13,21 @@
 
 namespace yrsc {
 
+    /// 입력 첨부(YR_INPUT_ATTACHMENTS·YR_INPUT_ATTACHMENT_LOAD)를 무엇으로 펼칠지. 입력 첨부를 쓰지 않는 셰이더는 셋이 같습니다.
+    enum class InputVariant {
+        /// subpassInput 배열(SPIR-V 블롭과 레이아웃).
+        VULKAN,
+        /// 같은 자리의 texture2D 배열 + texelFetch(gl_FragCoord)(GLSL·ESSL·DXBC·DXIL·WGSL 블롭).
+        TEXTURE,
+        /// 첨부 번호 a 마다 layout(location = a) 출력 변수를 읽음(ESSL_FETCH 블롭, 뒤에서 inout 으로 고침).
+        FETCH,
+    };
+
     struct CompileInput {
         std::string path;
         yr::ShaderStage stage = yr::ShaderStage::VERTEX;
         std::vector<std::string> includeDirs;
+        InputVariant variant = InputVariant::VULKAN;
     };
 
     struct CompileOutput {
@@ -30,6 +41,10 @@ namespace yrsc {
         uint32_t pragmaTargetMask = 0;
         /// samplerShadow 를 선언한 세트 비트(쓰지 않아도 — 링커 객체에서). WGSL 에서 그 세트의 텍스처·샘플러를 깊이·비교로 적습니다.
         uint32_t comparisonSetMask = 0;
+        /// 원본이 YR_INPUT_ATTACHMENTS(set, mask) 를 썼는지와 그 값(전처리 결과에서 읽음).
+        bool hasInputAttachments = false;
+        uint32_t inputAttachmentSet = 0;
+        uint32_t inputAttachmentMask = 0;
     };
 
     /// 확장자로 단계를 정합니다. 모르는 확장자면 false.
@@ -40,6 +55,9 @@ namespace yrsc {
     void finalizeCompiler();
 
     bool compileGlsl(const CompileInput& in, CompileOutput* out);
+    /// 입력 첨부 배열(이름 yr_input_attachments)의 Binding 장식을 타이트 팩 자리로 고칩니다. 원본 매크로는 자리를 모르고 0 을 씁니다.
+    /// 그 세트에서 INPUT_ATTACHMENT 보다 앞 타입(STATIC_UBO·DYNAMIC_UBO·COMBINED_SAMPLER) 중 있는 것의 수가 자리입니다. 배열이 없으면 그대로.
+    bool fixInputAttachmentBinding(const std::string& path, std::vector<uint32_t>* spirv);
 
     /// Vulkan 1.0 규칙으로 SPIR-V 를 검증합니다(spirv-val 과 같음).
     bool validateSpirv(const std::vector<uint32_t>& spirv, const std::string& what);

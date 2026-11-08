@@ -220,6 +220,124 @@ namespace yr {
     };
 
     // =====================================================================
+    // 렌더 패스 사슬 (spec-06f S7a)
+    // =====================================================================
+    //
+    // 같은 크기의 패스 여럿을 "앞 서브패스가 쓴 첨부를 같은 픽셀에서만 읽음"으로 잇는 묶음입니다. 사슬이 첨부와 서브패스마다의 첨부 선택을
+    // 정의하고, 서브패스 노드(SubpassGraph)는 (사슬, 번호)만 듭니다 — 노드는 다른 노드를 가리키지 않습니다.
+    //   엮임(supports(SUBPASS)): Vulkan 은 렌더 패스 하나(서브패스 + 입력 첨부, 서브패스마다 보조 명령 버퍼), GLES3 는 framebuffer fetch 가
+    //       있으면 FBO 하나(서브패스가 쓰지 않는 첨부는 쓰기 마스크 0). 사슬 안에서만 쓰는 첨부는 타일 메모리에만 있을 수 있습니다.
+    //   폴백(그 밖): 첨부는 텍스처이고 서브패스마다 패스 하나입니다. 입력은 같은 픽셀의 텍스처 읽기가 됩니다.
+    //   노드·기록 콜백·셰이더 원천(YR_INPUT_ATTACHMENTS·YR_INPUT_ATTACHMENT_LOAD)은 어느 쪽이든 같습니다.
+    // 번호: 색 첨부 칸 번호 a 가 셰이더의 출력 location 이자 YR_INPUT_ATTACHMENT_LOAD(a) 의 번호입니다(빈 칸 허용). 서브패스 k 의
+    //   파이프라인은 pass(k).targetLayout() 으로 만듭니다(칸 a 에 그 서브패스가 쓰는 첨부의 포맷, 나머지 NONE).
+    // 순서: 서브패스 k 노드는 k − 1 노드 바로 뒤에 돌아야 합니다. 선행 연결은 윗단이 겁니다(GfxGraph::setPredecessor). 엔진은 실행 때 어긋나면
+    //   로그로 알립니다(LOGWITH — Debug 에서도 멈추지 않음): 번호를 건너뜀, 사이에 다른 노드가 돎, 프레임이 끝날 때 일부만 돎. 어긋난 노드는 건너뛰고, 열려 있던 사슬은
+    //   남은 서브패스를 빈 채로 닫아 냅니다.
+
+    /// 서브패스가 사슬의 깊이 첨부를 어떻게 쓰는지.
+    enum class SubpassDepth : uint32_t {
+        /// 깊이 없이 그림.
+        NONE,
+        /// 깊이 시험·쓰기(파이프라인의 깊이 쓰기를 따름).
+        READ_WRITE,
+        /// 깊이 시험만. 파이프라인이 깊이를 쓰면 MISMATCH(SUBPASS). 깊이를 입력으로 읽는 것은 아직 없습니다(S7c).
+        READ_ONLY,
+    };
+
+    struct RenderPassChainCreationOptions {
+        static constexpr uint32_t MAX_SUBPASSES = 8;
+
+        uint32_t width = 0;
+        uint32_t height = 0;
+        /// 사슬의 첨부. 색은 칸 번호가 곧 첨부 번호라 빈 칸(NONE)이 있어도 됩니다. load 는 사슬 처음, store 는 사슬 끝에 적용합니다.
+        /// sampledAfter·copySource 는 사슬이 끝난 뒤의 쓰임입니다(사슬 안의 읽기는 입력이라 표시가 필요 없음). store DISCARD 이고 두 표시가
+        /// 없는 첨부는 사슬 안에서만 쓰는 것이라 엮인 백엔드에서 지연 할당(타일 메모리)일 수 있습니다.
+        RenderPassCreationOptions::ColorTarget color[TargetLayout::MAX_COLOR_TARGETS];
+        RenderPassCreationOptions::DepthTarget depth;
+
+        struct Subpass {
+            /// 이 서브패스가 쓰는 색 첨부(비트 a = 첨부 a). 깊이도 없으면 0 일 수 없습니다.
+            uint32_t colorMask = 0;
+            /// 입력으로 읽는 색 첨부. colorMask 와 겹치면 안 되고, 앞 서브패스가 썼거나 load 가 LOAD 인 첨부여야 합니다.
+            uint32_t inputMask = 0;
+            SubpassDepth depth = SubpassDepth::NONE;
+        } subpasses[MAX_SUBPASSES];
+        /// 1 ~ MAX_SUBPASSES.
+        uint32_t subpassCount = 0;
+    };
+
+    namespace detail {
+        /// 사슬의 배치(첨부 포맷 + 서브패스 구성). 파이프라인이 TargetLayout::chain 번호로 가리킵니다. 같은 내용이면 같은 번호입니다
+        /// (yr_gfx_pass.cpp 의 표, 프로세스 수명, tick 전용).
+        class ChainLayout {
+        public:
+            TextureFormat color[TargetLayout::MAX_COLOR_TARGETS] = {};
+            TextureFormat depth = TextureFormat::NONE;
+            uint32_t subpassCount = 0;
+            struct Subpass {
+                uint32_t colorMask = 0;
+                uint32_t inputMask = 0;
+                SubpassDepth depth = SubpassDepth::NONE;
+            } subpasses[RenderPassChainCreationOptions::MAX_SUBPASSES];
+
+            /// 옵션의 구성 검사(포맷 지원은 백엔드 몫): 크기, 서브패스 수, 마스크가 있는 첨부만 가리킴, 쓰기·입력 겹침, 입력은 앞에서 썼거나 LOAD,
+            /// 깊이를 쓰는 서브패스면 깊이 첨부가 있음, 서브패스마다 쓰는 것이 있음. 틀리면 false(INVALID_ARGUMENT).
+            static bool build(const RenderPassChainCreationOptions& o, ChainLayout* out);
+            /// 표에 넣고 번호(1 부터)를 돌려줍니다. 같은 내용이 있으면 그 번호.
+            static uint32_t intern(const ChainLayout& layout);
+            /// 번호의 배치. 없으면 nullptr.
+            static const ChainLayout* find(uint32_t id);
+            /// 서브패스 k 의 파이프라인 배치.
+            TargetLayout targetLayout(uint32_t id, uint32_t subpass) const;
+
+            bool operator==(const ChainLayout& o) const;
+        };
+    }
+
+    /// 렌더 패스 사슬. 첨부 이미지까지 만듭니다. 크기를 바꾸려면 새로 만듭니다(노드는 SubpassGraph::setChain).
+    class RenderPassChain : public detail::GfxHandle<RenderPassChain> {
+        YR_GFX_HANDLE_BODY(RenderPassChain)
+    public:
+        uint32_t width() const;
+        uint32_t height() const;
+        uint32_t subpassCount() const;
+        /// 서브패스 k 의 패스. targetLayout() 은 그 서브패스의 배치(파이프라인 생성에), 기록 콜백이 받는 패스가 이것입니다.
+        /// colorTarget·depthTarget 은 사슬의 것과 같습니다. 범위 밖이면 빈 핸들.
+        RenderPass pass(uint32_t subpass) const;
+        /// sampledAfter 로 만든 색 첨부 i·깊이 첨부(사슬이 끝난 뒤 세트에 넣어 읽음). 아니면 빈 핸들.
+        Texture colorTarget(uint32_t i) const;
+        Texture depthTarget() const;
+        /// 렌더 패스 하나로 엮였는가(Graphics::supports(SUBPASS) 와 같은 값을 만들 때 고정). 거짓이면 폴백입니다.
+        bool merged() const;
+    };
+
+    /// 사슬의 서브패스 하나를 기록하는 빌트인 노드. 기록 콜백은 chain.pass(subpass) 를 받습니다. 병렬 표시를 따릅니다
+    /// (엮인 Vulkan 에서는 서브패스마다 보조 명령 버퍼라 사슬 안 노드끼리도 나란히 기록하고, 마지막 서브패스 노드가 엮어 냅니다).
+    class SubpassGraph : public GfxGraph {
+    public:
+        SubpassGraph(RenderPassChain chain, uint32_t subpass, PassRecorder* recorder = nullptr);
+        ~SubpassGraph() override;
+
+        const RenderPassChain& getChain() const noexcept { return chain; }
+        uint32_t getSubpass() const noexcept { return subpass; }
+        /// 크기를 바꿀 때 등: 같은 구성으로 새로 만든 사슬로 갈아 끼웁니다(다음 실행부터, 사슬의 노드 전부를 같이 바꿈).
+        void setChain(RenderPassChain chain);
+        PassRecorder* getRecorder() const noexcept { return recorder; }
+        void setRecorder(PassRecorder* recorder) noexcept { this->recorder = recorder; }
+
+    protected:
+        /// 순서 검사 → (엮임) 보조 명령 버퍼에 기록, 마지막 번호면 렌더 패스로 엮어 제출 / (폴백) 서브패스 하나를 패스로 기록·제출.
+        /// 링크된 백엔드의 번역 단위가 정의합니다.
+        void execute() override;
+
+    private:
+        RenderPassChain chain;
+        uint32_t subpass;
+        PassRecorder* recorder;
+    };
+
+    // =====================================================================
     // 컴퓨트
     // =====================================================================
 

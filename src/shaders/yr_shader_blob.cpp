@@ -21,6 +21,7 @@ namespace yr {
         if(h->resourceOrderHash != SHADER_RESOURCE_ORDER_HASH) { return Result::ORDER_MISMATCH; }
         if(h->fileSize != size) { return Result::TRUNCATED; }
         if(h->stage >= SHADER_STAGE_COUNT) { return Result::CORRUPT; }
+        if(h->inputAttachmentMask != 0 && (h->inputAttachmentSet >= SHADER_SET_COUNT || h->inputAttachmentMask >= (1u << SHADER_INPUT_ATTACHMENT_MAX))) { return Result::CORRUPT; }
         if(!inFile(h->vertexInputOffset, uint64_t(h->vertexInputCount) * sizeof(ShaderVertexInput), h->fileSize)) { return Result::CORRUPT; }
         if(!inFile(h->combinedPairOffset, uint64_t(h->combinedPairCount) * sizeof(ShaderCombinedPair), h->fileSize)) { return Result::CORRUPT; }
         for(const ShaderBlobRange& b : h->blobs) {
@@ -29,7 +30,7 @@ namespace yr {
         }
         // 텍스트 블롭은 끝에 NUL 이 있어야 합니다(size 바로 뒤 한 바이트).
         const uint8_t* bytes = static_cast<const uint8_t*>(data);
-        for(ShaderTarget t : { ShaderTarget::GLSL, ShaderTarget::ESSL, ShaderTarget::WGSL }) {
+        for(ShaderTarget t : { ShaderTarget::GLSL, ShaderTarget::ESSL, ShaderTarget::WGSL, ShaderTarget::ESSL_FETCH }) {
             const ShaderBlobRange& b = h->blobs[static_cast<uint32_t>(t)];
             if(b.size == 0) { continue; }
             if(uint64_t(b.offset) + b.size + 1 > h->fileSize || bytes[b.offset + b.size] != 0) { return Result::CORRUPT; }
@@ -46,6 +47,10 @@ namespace yr {
     }
 
     uint32_t ShaderBlob::pushConstantSize() const { return header_->pushConstantSize; }
+
+    uint32_t ShaderBlob::inputAttachmentSet() const { return header_->inputAttachmentSet; }
+
+    uint32_t ShaderBlob::inputAttachmentMask() const { return header_->inputAttachmentMask; }
 
     const ShaderSetLayout* ShaderBlob::setLayout(uint32_t set) const {
         if(set >= SHADER_SET_COUNT) {

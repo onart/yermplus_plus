@@ -49,8 +49,11 @@ namespace yr {
         DXIL,
         /// WebGPU. WGSL 텍스트(끝에 NUL, size 에는 들지 않음).
         WGSL,
+        /// GLES 3.0 의 framebuffer fetch 판(EXT_shader_framebuffer_fetch). 입력 첨부를 쓰는 조각 셰이더에만 있습니다(ESSL 은 텍스처 판).
+        /// 입력 첨부 a 는 `layout(location = a) inout` 변수이고 세트에 자리가 없습니다. 결합 쌍 표는 ESSL 과 같이 쓰되 입력 첨부의 쌍은 이 판에 없습니다.
+        ESSL_FETCH,
     };
-    constexpr uint32_t SHADER_TARGET_COUNT = 6;
+    constexpr uint32_t SHADER_TARGET_COUNT = 7;
 
     /// 단계는 원본 확장자로 정합니다(.vert .frag .geom .tesc .tese .comp).
     enum class ShaderStage : uint32_t {
@@ -70,7 +73,9 @@ namespace yr {
         DYNAMIC_UBO,
         /// 준고급. D3D·WebGPU 에는 블롭이 없습니다.
         COMBINED_SAMPLER,
-        /// 준고급(서브패스 입력). Vulkan 만.
+        /// 서브패스 입력(원본의 YR_INPUT_ATTACHMENTS(set, mask)). 배열 칸 j = mask 의 j 번째 비트(사슬 색 첨부 번호). 조각 셰이더만.
+        /// Vulkan 은 subpassInput, 그 밖의 블롭은 같은 자리의 텍스처 배열(texelFetch(gl_FragCoord))이고, D3D 레지스터는 t, GL 텍스처 유닛은
+        /// 그 세트의 결합 샘플러·텍스처 칸 뒤, ESSL_FETCH 는 자리 없음입니다.
         INPUT_ATTACHMENT,
         STATIC_STORAGE,
         /// 원본에서 YR_DYNAMIC_SSBO 로 선언한 것(블록 이름 접두사 yr_dyn_).
@@ -88,6 +93,8 @@ namespace yr {
 
     /// 세트 상한.
     constexpr uint32_t SHADER_SET_COUNT = 4;
+    /// 입력 첨부 마스크의 비트 수(사슬 색 첨부 수 = TargetLayout::MAX_COLOR_TARGETS).
+    constexpr uint32_t SHADER_INPUT_ATTACHMENT_MAX = 4;
     /// push 상수 상한(Vulkan 최소 보장).
     constexpr uint32_t SHADER_PUSH_CONSTANT_MAX = 128;
 
@@ -104,7 +111,7 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 2;
+    constexpr uint32_t SHADER_FILE_VERSION = 3;
     /// ShaderSetLayout::d3d11Register·d3d12Register 에서 "그 타입 없음".
     constexpr uint8_t SHADER_NO_REGISTER = 0xFF;
 
@@ -217,9 +224,12 @@ namespace yr {
         uint32_t vertexInputOffset;
         uint32_t combinedPairCount;
         uint32_t combinedPairOffset;
+        /// 입력 첨부(YR_INPUT_ATTACHMENTS)의 세트 번호와 마스크(비트 a = 사슬 색 첨부 a). 없으면 마스크 0.
+        uint32_t inputAttachmentSet;
+        uint32_t inputAttachmentMask;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 44 * 4 + 16 + 8 * 6, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 44 * 4 + 16 + 8 + 8 * 7, "ShaderFileHeader 크기");
 }
 
 #endif

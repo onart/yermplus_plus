@@ -8,6 +8,7 @@
 //   DXBC   SPIRV-Cross HLSL SM 5.0 → FXC(D3DCompile)
 //   DXIL   SPIRV-Cross HLSL SM 6.0 → DXC, dxil.dll 서명까지 확인
 //   WGSL   push 를 uniform 으로 바꾼 SPIR-V → Tint → Tint 의 WGSL 읽기로 다시 검사
+//   ESSL_FETCH  fetch 판 SPIR-V → SPIRV-Cross GLSL ES 300 → 입력 첨부 출력을 inout 으로 고침
 
 #include <cstdint>
 #include <string>
@@ -29,8 +30,21 @@ namespace yrsc {
     /// 이 호스트에서 만들 수 있는 대상(D3D 는 Windows 만).
     uint32_t hostTargets();
 
-    /// mask 의 대상을 전부 만듭니다. D3D 레지스터 표는 layout 에 채웁니다. 하나라도 실패하면 false.
-    bool buildTargets(const std::string& path, const std::vector<uint32_t>& spirv, uint32_t mask, Layout* layout, TargetBlobs* out);
+    /// 입력 첨부의 판마다 SPIR-V 와 그 반영(yr_shaderc_compile.h 의 InputVariant). 입력 첨부가 없으면 vulkan·texture 가 같은 것이고 fetch 는 없습니다.
+    struct TargetSources {
+        /// SPIRV 블롭.
+        const std::vector<uint32_t>* vulkan = nullptr;
+        /// GLSL·ESSL·DXBC·DXIL·WGSL 블롭. D3D 레지스터 표는 textureLayout 에 채우고, 컨테이너도 이 레이아웃을 씁니다.
+        const std::vector<uint32_t>* texture = nullptr;
+        Layout* textureLayout = nullptr;
+        /// ESSL_FETCH 블롭(입력 첨부가 있을 때만).
+        const std::vector<uint32_t>* fetch = nullptr;
+        const Layout* fetchLayout = nullptr;
+        uint32_t inputAttachmentMask = 0;
+    };
+
+    /// mask 의 대상을 전부 만듭니다. 하나라도 실패하면 false.
+    bool buildTargets(const std::string& path, const TargetSources& src, uint32_t mask, TargetBlobs* out);
 
     const char* targetName(yr::ShaderTarget target);
     bool targetFromName(const std::string& name, yr::ShaderTarget* target);

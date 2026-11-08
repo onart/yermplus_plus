@@ -16,7 +16,7 @@ namespace yrsc {
 
         bool isTextTarget(uint32_t t) {
             return t == static_cast<uint32_t>(yr::ShaderTarget::GLSL) || t == static_cast<uint32_t>(yr::ShaderTarget::ESSL) ||
-                   t == static_cast<uint32_t>(yr::ShaderTarget::WGSL);
+                   t == static_cast<uint32_t>(yr::ShaderTarget::WGSL) || t == static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH);
         }
 
         void padTo4(std::vector<uint8_t>* v) {
@@ -56,7 +56,8 @@ namespace yrsc {
         }
     }
 
-    std::vector<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash) {
+    std::vector<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash, uint32_t inputAttachmentSet,
+                                        uint32_t inputAttachmentMask) {
         yr::ShaderFileHeader h{};
         h.magic = yr::SHADER_FILE_MAGIC;
         h.version = yr::SHADER_FILE_VERSION;
@@ -66,6 +67,8 @@ namespace yrsc {
         h.contentHashLow = static_cast<uint32_t>(contentHash);
         h.contentHashHigh = static_cast<uint32_t>(contentHash >> 32);
         for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) { h.sets[s] = layout.sets[s]; }
+        h.inputAttachmentSet = inputAttachmentMask ? inputAttachmentSet : 0;
+        h.inputAttachmentMask = inputAttachmentMask;
 
         std::vector<uint8_t> body;
         size_t base = sizeof(yr::ShaderFileHeader);
@@ -227,10 +230,12 @@ namespace yrsc {
             std::printf("  pair %u: texture (set %u, binding %u) + sampler (set %u, binding %u) x%u\n", i, p.textureSet, p.textureBinding,
                         p.samplerSet, p.samplerBinding, p.arraySize);
         }
-        static const char* const TARGETS[] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl" };
+        if(h.inputAttachmentMask) { std::printf("  input attachments: set %u, mask 0x%x\n", h.inputAttachmentSet, h.inputAttachmentMask); }
+        static const char* const TARGETS[] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl", "essl_fetch" };
+        static_assert(sizeof(TARGETS) / sizeof(TARGETS[0]) == yr::SHADER_TARGET_COUNT, "대상 이름");
         for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
-            if(h.blobs[t].size) { std::printf("  %-5s %u bytes @ %u\n", TARGETS[t], h.blobs[t].size, h.blobs[t].offset); }
-            else { std::printf("  %-5s -\n", TARGETS[t]); }
+            if(h.blobs[t].size) { std::printf("  %-10s %u bytes @ %u\n", TARGETS[t], h.blobs[t].size, h.blobs[t].offset); }
+            else { std::printf("  %-10s -\n", TARGETS[t]); }
         }
         return true;
     }

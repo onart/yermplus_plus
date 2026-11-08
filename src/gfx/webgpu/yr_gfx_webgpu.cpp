@@ -183,6 +183,10 @@ namespace yr {
                     else if(type == ShaderResourceType::SAMPLER) {
                         b.sampler.type = sampler == SamplerKind::COMPARISON ? WGPUSamplerBindingType_Comparison : WGPUSamplerBindingType_Filtering;
                     }
+                    else if(type == ShaderResourceType::INPUT_ATTACHMENT) {   // 사슬 폴백의 텍스처 판(textureLoad 만 — 거르지 않는 포맷도 됨)
+                        b.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+                        b.texture.viewDimension = WGPUTextureViewDimension_2D;
+                    }
                 }
                 WGPUBindGroupLayoutDescriptor d = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
                 d.entryCount = n;
@@ -250,6 +254,8 @@ namespace yr {
     // 생성 함수가 먼저 검사해 빈 핸들 + 원인으로 돌려주고, 그 밖의 것은 잡히지 않은 오류 콜백이 로그 + YR_DEBUG_ALERT 로 알립니다
     // (사용자 (가), 2026-10-25).
     namespace {
+        struct ChainObject;   // 렌더 패스 사슬(아래 사슬 절)
+
         struct WebGPUContext {
             WGPUInstance instance{};
             WGPUAdapter adapter{};
@@ -319,6 +325,9 @@ namespace yr {
                 uint64_t capacity = 0;
             };
             std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 MapRead 버퍼(링, 넷까지 — 맵을 푼 것)
+            /// 서브패스 일부만 돈 렌더 패스 사슬(yr_gfx_pass.h 사슬 절). 다른 노드·프레임 끝이 남은 서브패스를 빈 채로 돌려 닫습니다.
+            ChainObject* openChain = nullptr;
+            RenderPassChain openChainRef;   // 열려 있는 동안 사슬을 살려 둠
 
             /// 기록을 마친 명령 버퍼를 제출합니다. 이번 제출에 쓴 push 칸을 먼저 올리고, 링을 처음으로 되돌립니다.
             void submit(WGPUCommandBuffer cmd) {
@@ -336,6 +345,8 @@ namespace yr {
             /// 핸들이 아직 살아 있는 리소스의 GPU 쪽을 놓습니다(종료 순서상 Updator::finalize 가 뒤라 Updatee 가 쥔 것 등).
             /// 핸들은 빈 껍데기가 되고, 놓일 때 CPU 쪽만 지웁니다(isCurrent 가 거짓). 디바이스 것(레이아웃·push 링 등)도 놓습니다.
             void releaseResources() {
+                openChain = nullptr;
+                openChainRef = RenderPassChain{};   // 마지막 참조면 여기서 놓임(아직 살아 있는 목록에 있음)
                 if(live.count) {
                     LOGWITH("Releasing GPU memory of", live.count, "graphics resources whose handles are still alive");
                     for(WebGPUObject* o = live.head; o; o = o->liveNext) o->releaseGpu();
@@ -519,7 +530,6 @@ namespace yr {
     }
 
     // 병렬 기록이 없는 백엔드라 낼 것이 남지 않습니다.
-    void detail::flushGraphicsFrame() {}
 
     void Graphics::free() {
         if(!ctx) return;
@@ -1313,6 +1323,7 @@ namespace yr {
             TextureKind textures[SHADER_SET_COUNT]{};
             SamplerKind samplers[SHADER_SET_COUNT]{};
             bool blendSource1 = false;   // 조각 셰이더가 @blend_src(1) 을 내는가(SRC1 블렌드 인자에 필요)
+            uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
             std::vector<ShaderVertexInput> vertexInputs;
 
             ~ShaderModuleObject() override { releaseGpu(); }
@@ -1361,6 +1372,7 @@ namespace yr {
             if(group >= SHADER_SET_COUNT || colon == std::string::npos) continue;
             const std::string type = line.substr(colon + 3);
             if(type.rfind("texture_storage", 0) == 0) continue;   // 저장 텍스처는 레이아웃의 포맷·접근으로(G5e)
+            if(line.find("yr_input_attachments") != std::string::npos) continue;   // 입력 첨부는 그 타입의 레이아웃 칸으로(사슬 폴백)
             if(type.rfind("texture_depth_cube", 0) == 0) m->textures[group] = TextureKind::DEPTH_CUBE;
             else if(type.rfind("texture_depth_2d", 0) == 0) m->textures[group] = TextureKind::DEPTH_2D;
             else if(type.rfind("texture_cube<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_CUBE;
@@ -1382,6 +1394,7 @@ namespace yr {
         }
         m->stage = stage;
         m->pushSize = blob.pushConstantSize();
+        m->inputAttachmentMask = blob.inputAttachmentMask();
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputs + inputCount);
@@ -1446,23 +1459,40 @@ namespace yr {
 
         // ---- 타깃 배치: 색은 앞에서부터 빈칸 없이, 깊이는 깊이 포맷. 서브패스·MSAA 는 아직 ----
         // 표본당 색 타깃 바이트 합(maxColorAttachmentBytesPerSample, 기본 32)은 엔진 포맷 4 개로는 넘지 않습니다(가장 큰 것이 8).
+        // 사슬 서브패스는 칸 = 첨부 번호라 빈칸을 허용합니다(빈칸은 format Undefined 의 빈 타깃).
         const TargetLayout& tl = o.targets;
-        if(tl.subpass != 0) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SUBPASS);
+        const detail::ChainLayout* chain = tl.chain ? detail::ChainLayout::find(tl.chain) : nullptr;
+        if((tl.chain == 0 && tl.subpass != 0) || (tl.chain != 0 && (!chain || tl != chain->targetLayout(tl.chain, tl.subpass)))) {
+            LOGWITH("Pipeline target layout does not match a subpass of a render pass chain (chain", tl.chain, ", subpass", tl.subpass, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SUBPASS);
+            return {};
+        }
+        if(chain && chain->subpasses[tl.subpass].depth == SubpassDepth::READ_ONLY && o.depthStencil.depthWrite) {
+            LOGWITH("Pipeline writes depth in a subpass that uses depth read-only (subpass", tl.subpass, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SUBPASS);
+            return {};
+        }
+        // 입력 첨부: 조각 셰이더의 마스크가 그 서브패스의 inputMask 와 같아야 배열 칸이 맞습니다(사슬이 아니면 입력 첨부를 쓸 수 없음).
+        if(fsm && fsm->inputAttachmentMask && (!chain || fsm->inputAttachmentMask != chain->subpasses[tl.subpass].inputMask)) {
+            LOGWITH("Fragment shader input attachments (mask", fsm->inputAttachmentMask, ") do not match the subpass inputs (mask",
+                chain ? chain->subpasses[tl.subpass].inputMask : 0u, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
         if(tl.samples != 1) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
             return {};
         }
-        uint32_t colorCount = 0;
+        uint32_t colorCount = 0;   // 마지막 색 칸 + 1
+        uint32_t realColors = 0;
         bool gap = false;
-        for(TextureFormat f : tl.color) {
+        for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+            const TextureFormat f = tl.color[i];
             if(f == TextureFormat::NONE) {
                 gap = true;
                 continue;
             }
-            if(gap || isDepthFormat(f) || toWGPUFormat(f) == WGPUTextureFormat_Undefined) {
+            if((gap && !chain) || isDepthFormat(f) || toWGPUFormat(f) == WGPUTextureFormat_Undefined) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
@@ -1470,7 +1500,8 @@ namespace yr {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
-            ++colorCount;
+            colorCount = i + 1;
+            ++realColors;
         }
         if(tl.depthStencil != TextureFormat::NONE && !isDepthFormat(tl.depthStencil)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
@@ -1612,6 +1643,7 @@ namespace yr {
                 && static_cast<size_t>(w->onPass) < std::size(STENCIL_OPS) && static_cast<size_t>(w->compare) < std::size(COMPARE_OPS);
         }
         for(uint32_t i = 0; i < colorCount; ++i) {
+            if(tl.color[i] == TextureFormat::NONE) continue;
             const AlphaBlend& b = o.alphaBlend[i];
             enumsValid = enumsValid && static_cast<size_t>(b.colorOp) < std::size(BLEND_OPS) && static_cast<size_t>(b.alphaOp) < std::size(BLEND_OPS)
                 && static_cast<size_t>(b.srcColorFactor) < std::size(FACTORS) && static_cast<size_t>(b.dstColorFactor) < std::size(FACTORS)
@@ -1644,6 +1676,11 @@ namespace yr {
         WGPUColorTargetState colorTargets[TargetLayout::MAX_COLOR_TARGETS];
         bool dualSource = false;
         for(uint32_t i = 0; i < colorCount; ++i) {
+            if(tl.color[i] == TextureFormat::NONE) {   // 사슬 서브패스의 빈칸: 빈 타깃(format Undefined)
+                colorTargets[i] = WGPU_COLOR_TARGET_STATE_INIT;
+                colorTargets[i].format = WGPUTextureFormat_Undefined;
+                continue;
+            }
             const AlphaBlend& b = o.alphaBlend[i];
             if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
@@ -1674,7 +1711,7 @@ namespace yr {
             // COLOR_WRITE_* 와 비트가 같음. 조각 셰이더가 없으면 빈 셰이더를 붙이므로 쓰지 않음(검증이 출력 없는 타깃의 쓰기를 막음)
             ct.writeMask = fsm ? WGPUColorWriteMask(o.colorWriteMask[i]) : WGPUColorWriteMask_None;
         }
-        if(dualSource && (!ctx->dualSource || colorCount > 1)) {
+        if(dualSource && (!ctx->dualSource || realColors > 1 || tl.color[0] == TextureFormat::NONE)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DUAL_SOURCE_BLEND);
             return {};
         }
@@ -1888,6 +1925,37 @@ namespace yr {
     // =====================================================================
 
     namespace {
+        /// 사슬 서브패스 하나를 도는 내부 패스 노드(폴백: 서브패스마다 패스 하나). 패스 노드의 실행을 그대로 씁니다.
+        class ChainPassGraph final : public PassGraph {
+        public:
+            using PassGraph::PassGraph;
+            void run(PassRecorder* r) {
+                setRecorder(r);
+                execute();
+            }
+        };
+
+        /// 렌더 패스 사슬(spec-06f S7a, 정의는 아래 사슬 절 — 세트가 첨부를 꺼내므로 여기 둠). 폴백이라 첨부는 텍스처 객체이고, 서브패스마다
+        /// 그 서브패스가 쓰는 첨부만 첨부 보기로 든 RenderPassObject(passes[k], 칸 = 첨부 번호, 빈칸 null)와 그것을 도는 내부 노드(nodes[k])를
+        /// 둡니다. 입력으로 읽는 첨부는 텍스처 보기로 같은 픽셀을 읽습니다(셰이더의 텍스처 판).
+        struct ChainObject : WebGPUObject {
+            static constexpr uint32_t MAX_SUB = RenderPassChainCreationOptions::MAX_SUBPASSES;
+            RenderPassChainCreationOptions options;
+            detail::ChainLayout layout;
+            uint32_t layoutId = 0;
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture depth;
+            RenderPass passes[MAX_SUB];
+            std::unique_ptr<ChainPassGraph> nodes[MAX_SUB];
+            uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
+
+            /// 서브패스 k 를 기록 콜백 r 로 돕니다(r 이 nullptr 이면 지우기·저장만).
+            void runSubpass(uint32_t k, PassRecorder* r);
+            /// 남은 서브패스를 빈 채로 돌려 닫습니다. 열려 있지 않으면 아무것도 안 함.
+            void close();
+            void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
+        };
+
         /// 불변 세트 = 바인드 그룹. 묶은 리소스의 참조를 쥡니다.
         ///
         /// 갱신 가능한 UBO 는 링 사본마다 WGPUBuffer 가 달라, 사본 조합마다 바인드 그룹 변형을 그때그때 만들어 둡니다(사용자, 2026-10-25,
@@ -1905,6 +1973,7 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 textureLoad)
             std::vector<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
             std::vector<Variant> variants;
 
@@ -1915,9 +1984,9 @@ namespace yr {
                 for(const Variant& v : variants) {
                     if(v.key == key) return v.group;
                 }
-                // 바인딩은 타이트 팩 순서(정적 UBO, 동적 UBO, 정적 저장 버퍼, 동적 저장 버퍼, 텍스처, 샘플러, 저장 텍스처)대로 원소마다 하나
-                std::vector<WGPUBindGroupEntry> entries(uniformBuffers.size() + dynamicUniformBuffers.size() + storageBuffers.size()
-                    + dynamicStorageBuffers.size() + textures.size() + samplers.size() + storageTextures.size());
+                // 바인딩은 타이트 팩 순서(정적 UBO, 동적 UBO, 입력 첨부, 정적 저장 버퍼, 동적 저장 버퍼, 텍스처, 샘플러, 저장 텍스처)대로 원소마다 하나
+                std::vector<WGPUBindGroupEntry> entries(uniformBuffers.size() + dynamicUniformBuffers.size() + inputAttachments.size()
+                    + storageBuffers.size() + dynamicStorageBuffers.size() + textures.size() + samplers.size() + storageTextures.size());
                 uint32_t n = 0;
                 for(const std::vector<UniformBuffer>* list : { &uniformBuffers, &dynamicUniformBuffers }) {
                     for(const UniformBuffer& u : *list) {
@@ -1928,6 +1997,11 @@ namespace yr {
                         e.offset = 0;
                         e.size = b->bindSize;
                     }
+                }
+                for(const Texture& t : inputAttachments) {
+                    WGPUBindGroupEntry& e = entries[n] = WGPU_BIND_GROUP_ENTRY_INIT;
+                    e.binding = n++;
+                    e.textureView = static_cast<const TextureObject*>(t.get())->view;
                 }
                 for(const std::vector<StorageBuffer>* list : { &storageBuffers, &dynamicStorageBuffers }) {
                     for(const StorageBuffer& u : *list) {
@@ -1991,8 +2065,23 @@ namespace yr {
             desc = shader->sets[o.set];
         }
         auto count = [&](ShaderResourceType t) { return uint32_t(desc.count[static_cast<uint32_t>(t)]); };
-        // 채울 배열이 아직 없는 타입(결합 샘플러·입력 첨부 — 준고급)
-        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::INPUT_ATTACHMENT)) {
+        // 입력 첨부: 사슬의 서브패스 입력 수와 개수가 같아야 함(배열 칸 j = inputMask 의 j 번째 비트)
+        const auto chain = o.inputChain ? static_cast<const ChainObject*>(o.inputChain->get()) : nullptr;
+        if(o.inputChain && (!chain || !chain->isCurrent() || o.inputSubpass >= chain->layout.subpassCount)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        const uint32_t inputMask = chain ? chain->layout.subpasses[o.inputSubpass].inputMask : 0;
+        uint32_t inputCount = 0;
+        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) inputCount += (inputMask >> a) & 1u;
+        if(count(ShaderResourceType::INPUT_ATTACHMENT) != (chain ? inputCount : 0) || (chain && inputCount == 0)) {
+            LOGWITH("Shader resource set mismatch: input attachment slots", count(ShaderResourceType::INPUT_ATTACHMENT), "/ subpass inputs", inputCount,
+                chain ? "" : "(no inputChain given)");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
+            return {};
+        }
+        // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급)
+        if(count(ShaderResourceType::COMBINED_SAMPLER)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -2133,6 +2222,9 @@ namespace yr {
             }
             s->storageTextures.push_back(*o.storageTextures[i]);
         }
+        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+            if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+        }
 
         // ---- 종류: 셰이더에서 만들면 그 셰이더의 WGSL 선언과 대조합니다(기술자로 만들면 그리기 때 파이프라인과 대조).
         //      깊이를 일반 샘플러(texture_2d<f32>)로 읽으려 하면 WebGPU 에서는 못 하므로 원인과 함께 UNSUPPORTED ----
@@ -2207,6 +2299,10 @@ namespace yr {
             WGPUTextureView depthView{};               // 첨부용(깊이·스텐실 전부)
             bool borrowedColor = false;                // 화면 패스: colorViews[0] 은 빌린 것
             WGPUTexture screenTexture{};               // 화면 패스: record 동안 이번 프레임 표면 텍스처(저수준 접근이 읽음)
+            /// 사슬 서브패스의 패스(사슬 절): 칸 = 첨부 번호이고 첨부 보기는 그 서브패스가 쓰는 것만 있음(빈칸 null — 빈 첨부).
+            /// 사슬의 내부 노드만 돌립니다(chainRun).
+            const ChainObject* chain = nullptr;
+            bool chainRun = false;
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             static constexpr uint32_t MAX_DYNAMIC_INDICES = 2;   // 세트 하나의 동적 버퍼 수(WGSL 이라 동적 UBO 하나 + 동적 저장 버퍼 하나)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
@@ -2591,10 +2687,13 @@ namespace yr {
             }
             if(b.group != group || b.offsetCount != w.indexCount || std::memcmp(b.offsets, offsets, sizeof(uint32_t) * w.indexCount) != 0) {
                 // 이 패스의 타깃을 읽는 세트(피드백 루프)는 사용 범위 오류라 알리고 건너뜀. 묶을 때만 보면 됨(생략은 이미 본 것)
-                for(const Texture& t : w.set->textures) {
-                    bool own = p->depth && t.get() == p->depth.get();
-                    for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = t.get() == p->colors[i].get();
-                    if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                // 사슬 서브패스의 패스는 모든 첨부를 들지만 붙는 것(보기가 있는 칸)은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
+                for(const std::vector<Texture>* list : { &w.set->textures, &w.set->inputAttachments }) {
+                    for(const Texture& t : *list) {
+                        bool own = p->depth && p->depthView && t.get() == p->depth.get();
+                        for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = p->colorViews[i] && t.get() == p->colors[i].get();
+                        if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                    }
                 }
                 wgpuRenderPassEncoderSetBindGroup(p->encoder, s, group, w.indexCount, offsets);
                 b.group = group;
@@ -3391,6 +3490,14 @@ namespace yr {
     void PassGraph::execute() {
         if(!ctx || !ctx->device || ctx->lost) return;
         auto rp = static_cast<RenderPassObject*>(pass.get());
+        if(rp && rp->chain && !rp->chainRun) {
+            YR_DEBUG_ALERT("PassGraph holds a subpass pass of a render pass chain (use SubpassGraph)");
+            return;
+        }
+        if(ctx->openChain && !(rp && rp->chain)) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절). 사슬의 내부 노드는 제외
+            LOGWITH("a pass node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
         if(!rp || !rp->isCurrent()) return;
 
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
@@ -3576,6 +3683,10 @@ namespace yr {
 
     void ComputeGraph::execute() {
         if(!ctx || !ctx->device || ctx->lost) return;
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a compute node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
         ComputeData d;
@@ -3655,6 +3766,10 @@ namespace yr {
 
     void TransferGraph::execute() {
         if(!ctx || !ctx->device || ctx->lost) return;
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a transfer node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
         TransferData d;
         d.cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
@@ -3762,6 +3877,10 @@ namespace yr {
         if(!ctx) { status = SurfaceStatus::LOST; return; }
         if(ctx->failed || ctx->lost) { status = SurfaceStatus::DEVICE_LOST; return; }
         if(!ctx->device) { status = SurfaceStatus::LOST; return; }   // 아직 준비 중
+        if(ctx->openChain) {   // 사슬 서브패스 사이에 다른 노드(yr_gfx_pass.h 사슬 절)
+            LOGWITH("a present node ran inside an open render pass chain; closing the chain");
+            ctx->openChain->close();
+        }
 
         const detail::NativeHandle h = detail::nativeHandle(getWindow());
         if(!h.canvas) { status = SurfaceStatus::LOST; return; }
@@ -4108,5 +4227,271 @@ namespace yr {
         auto s = static_cast<const SetObject*>(set.get());
         if(!s || !s->isCurrent()) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return nullptr; }
         return s->layout->layout;
+    }
+}
+
+// =====================================================================
+// 렌더 패스 사슬·서브패스 노드 (spec-06f S7a) — 폴백
+// =====================================================================
+//
+// 엮지 않습니다(supports(SUBPASS) 거짓). 첨부는 텍스처이고, 서브패스마다 패스 하나(passes[k])를 사슬의 내부 노드(nodes[k])가 패스 노드
+// 실행 그대로 돕니다. 서브패스 패스는 그 서브패스가 쓰는 첨부만 첨부 보기로 붙이고(칸 = 첨부 번호, 빈칸은 null 보기 = 빈 첨부 — 파이프라인의
+// 빈칸은 format Undefined), 불러오기·저장은
+//   처음 쓰는(앞 서브패스가 쓰지도 읽지도 않은) 서브패스: 사슬의 load / 그 뒤: LOAD
+//   뒤 서브패스가 쓰지도 읽지도 않는 마지막 서브패스: 사슬의 store(sampledAfter 면 STORE) / 그 앞: STORE
+// 입니다. 입력으로 읽는 첨부는 텍스처 보기(셰이더의 텍스처 판 — 같은 픽셀 textureLoad)이고, 사용 추적은 구현이 합니다.
+// 순서 알림은 엮인 백엔드와 같습니다(어긋나면 로그, 열린 사슬은 다른 노드·프레임 끝이 남은 서브패스를 빈 채로 돌려 닫음).
+namespace yr {
+    namespace {
+        void ChainObject::runSubpass(uint32_t k, PassRecorder* r) {
+            auto rp = static_cast<RenderPassObject*>(passes[k].get());
+            rp->chainRun = true;
+            nodes[k]->run(r);
+            rp->chainRun = false;
+        }
+
+        void ChainObject::close() {
+            if(next == 0) return;
+            RenderPassChain keep;   // 닫는 동안 살려 둠(마지막 참조가 열린 사슬 표시였을 수 있음)
+            if(ctx->openChain == this) {
+                keep = std::move(ctx->openChainRef);
+                ctx->openChainRef = RenderPassChain{};
+                ctx->openChain = nullptr;
+            }
+            const uint32_t from = next;
+            next = 0;
+            if(!isCurrent()) return;
+            for(uint32_t k = from; k < layout.subpassCount; ++k) runSubpass(k, nullptr);
+        }
+    }
+
+    void detail::flushGraphicsFrame() {
+        if(!ctx || !ctx->device || ctx->lost || !ctx->openChain) return;
+        LOGWITH("the frame ended while a render pass chain ran only part of its subpasses; closing the chain");
+        ctx->openChain->close();
+    }
+
+    RenderPassChain Graphics::createRenderPassChain(const RenderPassChainCreationOptions& o) {
+        if(!ctx || !ctx->device || ctx->lost) {
+            detail::setGfxResult(GfxResult::DEVICE_LOST);
+            return {};
+        }
+
+        // ---- 검사: 구성(공용), 크기 한도, 포맷과 용도(입력으로 읽는 첨부는 텍스처로 읽음) ----
+        detail::ChainLayout layout;
+        if(!detail::ChainLayout::build(o, &layout)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(o.width > ctx->limits.maxTextureDimension2D || o.height > ctx->limits.maxTextureDimension2D) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
+            return {};
+        }
+        constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
+        uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 색 첨부
+        for(uint32_t k = 0; k < layout.subpassCount; ++k) inputs |= layout.subpasses[k].inputMask;
+        for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+            const RenderPassCreationOptions::ColorTarget& c = o.color[a];
+            if(c.format == TextureFormat::NONE) continue;
+            if(isDepthFormat(c.format) || toWGPUFormat(c.format) == WGPUTextureFormat_Undefined) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
+                return {};
+            }
+            if((c.sampledAfter || ((inputs >> a) & 1u)) && !supportsFormat(c.format, FormatUsage::SAMPLED)) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+                return {};
+            }
+            if(c.copySource) {   // 사슬 첨부의 복사·읽기는 아직 없음
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+                return {};
+            }
+        }
+        const RenderPassCreationOptions::DepthTarget& dt = o.depth;
+        const bool hasDepth = dt.format != TextureFormat::NONE;
+        if(hasDepth && !isDepthFormat(dt.format)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_DEPTH_TARGET);
+            return {};
+        }
+        if(hasDepth && dt.sampledAfter && !supportsFormat(dt.format, FormatUsage::SAMPLED)) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        if(hasDepth && dt.copySource) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
+            return {};
+        }
+
+        auto c = std::make_unique<ChainObject>();
+        c->options = o;
+        c->layout = layout;
+        c->layoutId = detail::ChainLayout::intern(layout);
+
+        // ---- 첨부 이미지: 텍스처 객체(sampledAfter·입력이면 셰이더용 보기, 깊이는 깊이만 — createRenderPass 와 같음) ----
+        for(uint32_t a = 0; a <= MAX_COLOR; ++a) {
+            const bool isDepth = a == MAX_COLOR;
+            const TextureFormat format = isDepth ? dt.format : o.color[a].format;
+            if(format == TextureFormat::NONE) continue;
+            const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            const bool sampled = sampledAfter || (!isDepth && ((inputs >> a) & 1u));
+            auto t = std::make_unique<TextureObject>();
+            t->width = o.width;
+            t->height = o.height;
+            t->kind = isDepth ? TextureKind::DEPTH_2D : TextureKind::FLOAT_2D;
+            WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            td.usage = WGPUTextureUsage_RenderAttachment | (sampled ? WGPUTextureUsage_TextureBinding : WGPUTextureUsage_None);
+            td.dimension = WGPUTextureDimension_2D;
+            td.size = WGPUExtent3D{ o.width, o.height, 1 };
+            td.format = toWGPUFormat(format);
+            td.mipLevelCount = 1;
+            td.sampleCount = 1;
+            t->texture = wgpuDeviceCreateTexture(ctx->device, &td);
+            if(!t->texture) {   // 만든 것은 t·c 의 소멸자가 놓음
+                detail::setGfxResult(GfxResult::BACKEND_ERROR);
+                return {};
+            }
+            if(sampled) {
+                WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+                vd.dimension = WGPUTextureViewDimension_2D;
+                vd.aspect = isDepth ? WGPUTextureAspect_DepthOnly : WGPUTextureAspect_All;
+                t->view = wgpuTextureCreateView(t->texture, &vd);
+            }
+            if(sampledAfter) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
+            }
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
+        }
+
+        // ---- 서브패스마다 패스: 그 서브패스가 쓰는 첨부의 첨부 보기, 불러오기·저장은 절 머리의 규칙 ----
+        for(uint32_t k = 0; k < layout.subpassCount; ++k) {
+            const detail::ChainLayout::Subpass& sp = layout.subpasses[k];
+            uint32_t earlier = 0, later = 0;   // 앞·뒤 서브패스가 쓰거나 읽는 색 첨부
+            bool depthEarlier = false, depthLater = false;
+            for(uint32_t j = 0; j < layout.subpassCount; ++j) {
+                const uint32_t uses = layout.subpasses[j].colorMask | layout.subpasses[j].inputMask;
+                const bool depthUse = layout.subpasses[j].depth != SubpassDepth::NONE;
+                if(j < k) { earlier |= uses; depthEarlier = depthEarlier || depthUse; }
+                if(j > k) { later |= uses; depthLater = depthLater || depthUse; }
+            }
+            auto p = std::make_unique<RenderPassObject>();
+            p->options.width = o.width;
+            p->options.height = o.height;
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                RenderPassCreationOptions::ColorTarget& ct = p->options.color[a];
+                ct = o.color[a];
+                p->colors[a] = c->colors[a];
+                if(!((sp.colorMask >> a) & 1u)) continue;   // 빈칸(보기 null)
+                if((earlier >> a) & 1u) ct.load = LoadOp::LOAD;
+                ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store;
+                p->colorViews[a] = wgpuTextureCreateView(static_cast<TextureObject*>(c->colors[a].get())->texture, nullptr);
+            }
+            p->options.depth = dt;
+            p->depth = c->depth;
+            if(sp.depth != SubpassDepth::NONE) {
+                if(depthEarlier) p->options.depth.load = LoadOp::LOAD;
+                p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
+                p->depthView = wgpuTextureCreateView(static_cast<TextureObject*>(c->depth.get())->texture, nullptr);
+            }
+            p->colorCount = MAX_COLOR;
+            p->layout = layout.targetLayout(c->layoutId, k);
+            p->chain = c.get();
+            p->generation = ctx->generation;
+            ctx->live.link(p.get());
+            c->passes[k] = RenderPass(p.release());
+            c->nodes[k] = std::make_unique<ChainPassGraph>(c->passes[k]);
+        }
+        c->generation = ctx->generation;
+        ctx->live.link(c.get());
+        detail::setGfxResult(GfxResult::OK);
+        return RenderPassChain(c.release());
+    }
+
+    void RenderPassChain::disposeValue() { static_cast<WebGPUObject*>(get())->dispose(); }
+
+    uint32_t RenderPassChain::width() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return 0; }
+        return c->options.width;
+    }
+
+    uint32_t RenderPassChain::height() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return 0; }
+        return c->options.height;
+    }
+
+    uint32_t RenderPassChain::subpassCount() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c) { YR_DEBUG_ALERT("empty RenderPassChain handle"); return 0; }
+        return c->layout.subpassCount;
+    }
+
+    RenderPass RenderPassChain::pass(uint32_t subpass) const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c || subpass >= c->layout.subpassCount) return {};
+        return c->passes[subpass];
+    }
+
+    Texture RenderPassChain::colorTarget(uint32_t i) const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c || i >= TargetLayout::MAX_COLOR_TARGETS || !c->options.color[i].sampledAfter) return {};
+        return c->colors[i];
+    }
+
+    Texture RenderPassChain::depthTarget() const {
+        auto c = static_cast<const ChainObject*>(get());
+        if(!c || !c->options.depth.sampledAfter) return {};
+        return c->depth;
+    }
+
+    bool RenderPassChain::merged() const {
+        if(!get()) { YR_DEBUG_ALERT("empty RenderPassChain handle"); }
+        return false;
+    }
+
+    void SubpassGraph::execute() {
+        if(!ctx || !ctx->device || ctx->lost) return;
+        auto c = static_cast<ChainObject*>(chain.get());
+        if(!c || !c->isCurrent()) return;
+        if(subpass >= c->layout.subpassCount) {
+            YR_DEBUG_ALERT("SubpassGraph: subpass", subpass, "is outside its render pass chain");
+            return;
+        }
+        // ---- 순서(yr_gfx_pass.h 사슬 절): 다른 사슬이 열려 있으면 닫고, 번호가 다음 것이 아니면 열린 사슬을 닫고 0 이 아니면 건너뜀 ----
+        if(ctx->openChain && ctx->openChain != c) {
+            LOGWITH("a subpass node of another chain ran inside an open render pass chain; closing that chain");
+            ctx->openChain->close();
+        }
+        if(subpass != c->next) {
+            if(c->next != 0) {
+                LOGWITH("render pass chain: subpass", subpass, "ran while subpass", c->next, "was expected; closing the chain");
+                c->close();
+            }
+            if(subpass != 0) {
+                LOGWITH("render pass chain: subpass", subpass, "ran without the earlier subpasses; skipped");
+                return;
+            }
+        }
+        // ---- 열린 사슬 표시(마지막 서브패스면 닫힘) 뒤 서브패스 하나를 패스로 ----
+        c->next = subpass + 1 < c->layout.subpassCount ? subpass + 1 : 0;
+        if(c->next != 0 && ctx->openChain != c) {
+            ctx->openChain = c;
+            ctx->openChainRef = chain;
+        }
+        else if(c->next == 0 && ctx->openChain == c) {
+            ctx->openChain = nullptr;
+            ctx->openChainRef = RenderPassChain{};   // 이 노드가 참조를 쥐므로 놓이지 않음
+        }
+        c->runSubpass(subpass, recorder);
     }
 }

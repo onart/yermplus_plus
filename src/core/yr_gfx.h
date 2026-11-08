@@ -51,6 +51,7 @@ namespace yr {
     class PassRecorder;               // yr_gfx_pass.h
     class RenderPass;                 // yr_gfx_pass.h
     struct RenderPassCreationOptions; // yr_gfx_pass.h
+    struct RenderPassChainCreationOptions; // yr_gfx_pass.h
 
     /// 디바이스를 만들 때의 설정. Context 가 앱 시작 때 채워 Graphics::init 에 넘깁니다(AudioConfig 와 같은 꼴).
     struct GraphicsConfig {
@@ -88,6 +89,9 @@ namespace yr {
         static ShaderResourceSet createShaderResourceSet(const ShaderResourceSetCreationOptions& opts);
         /// 오프스크린 패스(yr_gfx_pass.h). 타깃 이미지까지 만듭니다.
         static RenderPass createRenderPass(const RenderPassCreationOptions& opts);
+        /// 렌더 패스 사슬(yr_gfx_pass.h, spec-06f S7a). 첨부 이미지까지 만듭니다. 구성이 틀리면 INVALID_ARGUMENT, 포맷은 createRenderPass 와 같은 검사
+        /// (입력으로 읽는 첨부는 폴백에서 텍스처라 SAMPLED 도 봄).
+        static RenderPassChain createRenderPassChain(const RenderPassChainCreationOptions& opts);
 
         /// 업로드 묶음을 엽니다. 닫을 때까지 이 스레드의 생성 함수가 올리는 전송을 명령 버퍼 하나에 모으고,
         /// 가장 바깥 endUploadBatch 에서 한 번에 제출합니다(중첩 가능). 묶음 안에서 만든 리소스는 제출 전까지

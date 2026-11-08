@@ -1,7 +1,7 @@
 // yr_shaderc: Vulkan GLSL 원본 하나를 구운 셰이더 컨테이너(.yrsh)로 만듭니다.
 //
 //   yr_shaderc <원본> -o <out.yrsh> [--header <out_yrsh.h> --symbol <이름>] [--depfile <out.d>]
-//              [-I <폴더>]... [--targets spirv,glsl,essl,dxbc,dxil,wgsl] [-v]
+//              [-I <폴더>]... [--targets spirv,glsl,essl,dxbc,dxil,wgsl,essl_fetch] [-v]
 //   yr_shaderc --info <file.yrsh>
 //   yr_shaderc --extract <대상> <file.yrsh> <출력 파일>
 //
@@ -36,7 +36,7 @@ namespace {
     int usage() {
         std::fprintf(stderr,
                      "yr_shaderc <원본> -o <out.yrsh> [--header <h> --symbol <이름>] [--depfile <d>] [-I <폴더>]...\n"
-                     "           [--targets spirv,glsl,essl,dxbc,dxil,wgsl] [-v]\n"
+                     "           [--targets spirv,glsl,essl,dxbc,dxil,wgsl,essl_fetch] [-v]\n"
                      "yr_shaderc --info <file.yrsh>\n"
                      "yr_shaderc --extract <대상> <file.yrsh> <출력>\n");
         return 2;
@@ -123,9 +123,34 @@ namespace {
 
         yrsc::CompileOutput compiled;
         if(!yrsc::compileGlsl(in, &compiled)) { return false; }
+        if(compiled.hasInputAttachments && !yrsc::fixInputAttachmentBinding(a.input, &compiled.spirv)) { return false; }
         yrsc::Layout layout;
         if(!yrsc::reflectLayout(a.input, compiled.spirv, in.stage, &layout)) { return false; }
         layout.comparisonSetMask = compiled.comparisonSetMask;
+
+        // 입력 첨부를 쓰면 텍스처 판(Vulkan 밖 블롭)과 fetch 판(ESSL_FETCH)을 따로 컴파일합니다. 텍스처 판의 레이아웃은 Vulkan 판과 같아야 합니다.
+        yrsc::CompileOutput textured, fetched;
+        yrsc::Layout texturedLayout, fetchedLayout;
+        if(compiled.hasInputAttachments) {
+            yrsc::CompileInput tin = in;
+            tin.variant = yrsc::InputVariant::TEXTURE;
+            if(!yrsc::compileGlsl(tin, &textured) || !yrsc::fixInputAttachmentBinding(a.input, &textured.spirv) ||
+               !yrsc::reflectLayout(a.input, textured.spirv, in.stage, &texturedLayout)) {
+                std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판을 만들지 못했습니다.\n", a.input.c_str());
+                return false;
+            }
+            texturedLayout.comparisonSetMask = textured.comparisonSetMask;
+            if(std::memcmp(texturedLayout.sets, layout.sets, sizeof(layout.sets)) != 0) {
+                std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판과 Vulkan 판의 레이아웃이 다릅니다(도구 버그).\n", a.input.c_str());
+                return false;
+            }
+            yrsc::CompileInput fin = in;
+            fin.variant = yrsc::InputVariant::FETCH;
+            if(!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false)) {
+                std::fprintf(stderr, "%s: 입력 첨부의 fetch 판을 만들지 못했습니다.\n", a.input.c_str());
+                return false;
+            }
+        }
 
         std::vector<std::string> why;
         uint32_t mask = requested & yrsc::supportedTargets(layout, &why);
@@ -141,9 +166,17 @@ namespace {
             for(const std::string& w : why) { std::printf("%s: %s\n", a.input.c_str(), w.c_str()); }
         }
 
+        yrsc::TargetSources sources;
+        sources.vulkan = &compiled.spirv;
+        sources.texture = compiled.hasInputAttachments ? &textured.spirv : &compiled.spirv;
+        sources.textureLayout = compiled.hasInputAttachments ? &texturedLayout : &layout;
+        sources.fetch = compiled.hasInputAttachments ? &fetched.spirv : nullptr;
+        sources.fetchLayout = compiled.hasInputAttachments ? &fetchedLayout : nullptr;
+        sources.inputAttachmentMask = compiled.inputAttachmentMask;
         yrsc::TargetBlobs blobs;
-        if(!yrsc::buildTargets(a.input, compiled.spirv, mask, &layout, &blobs)) { return false; }
-        std::vector<uint8_t> bytes = yrsc::buildContainer(layout, blobs, compiled.contentHash);
+        if(!yrsc::buildTargets(a.input, sources, mask, &blobs)) { return false; }
+        std::vector<uint8_t> bytes = yrsc::buildContainer(*sources.textureLayout, blobs, compiled.contentHash, compiled.inputAttachmentSet,
+                                                          compiled.inputAttachmentMask);
 
         if(!yrsc::writeFileAtomic(a.output, bytes.data(), bytes.size())) { return false; }
         if(!a.header.empty()) {

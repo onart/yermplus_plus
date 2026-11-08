@@ -35,7 +35,7 @@ namespace yrsc {
 
         uint32_t bit(yr::ShaderTarget t) { return 1u << static_cast<uint32_t>(t); }
 
-        const char* const TARGET_NAMES[yr::SHADER_TARGET_COUNT] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl" };
+        const char* const TARGET_NAMES[yr::SHADER_TARGET_COUNT] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl", "essl_fetch" };
 
         void appendText(const std::string& text, std::vector<uint8_t>* out) {
             out->assign(text.begin(), text.end());
@@ -99,7 +99,8 @@ namespace yrsc {
                     const uint32_t ubos = uint32_t(set.count[uint32_t(yr::ShaderResourceType::STATIC_UBO)]) +
                                           set.count[uint32_t(yr::ShaderResourceType::DYNAMIC_UBO)];
                     const uint32_t textures = uint32_t(set.count[uint32_t(yr::ShaderResourceType::COMBINED_SAMPLER)]) +
-                                              set.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)];
+                                              set.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)] +
+                                              set.count[uint32_t(yr::ShaderResourceType::INPUT_ATTACHMENT)];
                     if(ubos > yr::SHADER_GL_UBO_SET_STRIDE || textures > yr::SHADER_GL_TEXTURE_SET_STRIDE) {
                         std::fprintf(stderr, "%s (GLSL 460): 세트 %u 의 UBO %u 개·텍스처(결합 샘플러 포함) %u 개가 GL 세트당 칸(UBO %u, 텍스처 %u)을 넘습니다.\n",
                                      path.c_str(), s, ubos, textures, yr::SHADER_GL_UBO_SET_STRIDE, yr::SHADER_GL_TEXTURE_SET_STRIDE);
@@ -174,8 +175,15 @@ namespace yrsc {
                             return false;
                         }
                     }
-                    comp.set_decoration(combined[i].combined_id, spv::DecorationBinding, p.textureSet * yr::SHADER_GL_TEXTURE_SET_STRIDE +
-                                        layout.sets[p.textureSet].count[uint32_t(yr::ShaderResourceType::COMBINED_SAMPLER)]);
+                    // 입력 첨부(텍스처 판)는 그 세트의 텍스처 칸 뒤 유닛입니다.
+                    const yr::ShaderSetLayout& ts = layout.sets[p.textureSet];
+                    uint32_t unit = p.textureSet * yr::SHADER_GL_TEXTURE_SET_STRIDE + ts.count[uint32_t(yr::ShaderResourceType::COMBINED_SAMPLER)];
+                    for(const LayoutResource& r : layout.resources) {
+                        if(r.type == yr::ShaderResourceType::INPUT_ATTACHMENT && r.set == p.textureSet && r.binding == p.textureBinding) {
+                            unit += ts.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)];
+                        }
+                    }
+                    comp.set_decoration(combined[i].combined_id, spv::DecorationBinding, unit);
                 }
             }
 
@@ -193,13 +201,14 @@ namespace yrsc {
                 *cls = readonly ? RegisterClass::T : RegisterClass::U;
                 return true;
             }
-            if(type == yr::ShaderResourceType::SAMPLED_TEXTURE) { *cls = RegisterClass::T; return true; }
+            // 입력 첨부는 텍스처 판(Texture2D 배열)이라 t 입니다.
+            if(type == yr::ShaderResourceType::SAMPLED_TEXTURE || type == yr::ShaderResourceType::INPUT_ATTACHMENT) { *cls = RegisterClass::T; return true; }
             if(type == yr::ShaderResourceType::SAMPLER) { *cls = RegisterClass::S; return true; }
             if(type == yr::ShaderResourceType::STORAGE_TEXTURE) {
                 *cls = readonly ? RegisterClass::T : RegisterClass::U;
                 return true;
             }
-            // 결합 샘플러·입력 첨부는 supportedTargets 가 이미 D3D 를 뺐습니다.
+            // 결합 샘플러는 supportedTargets 가 이미 D3D 를 뺐습니다.
             return false;
         }
 
@@ -398,7 +407,8 @@ namespace yrsc {
 
         /// WGSL 에서 원소마다 따로 바인딩이 되는 배열(텍스처·샘플러). WebGPU 코어에 디스크립터 배열이 없어 이렇게 풉니다.
         bool splitsInWgsl(const LayoutResource& r) {
-            return r.arraySize > 1 && (r.type == yr::ShaderResourceType::SAMPLED_TEXTURE || r.type == yr::ShaderResourceType::SAMPLER);
+            return r.arraySize > 1 && (r.type == yr::ShaderResourceType::SAMPLED_TEXTURE || r.type == yr::ShaderResourceType::SAMPLER ||
+                                       r.type == yr::ShaderResourceType::INPUT_ATTACHMENT);
         }
 
         /// 문자열을 SPIR-V 리터럴 단어로(널 포함, 4바이트 채움).
@@ -658,16 +668,20 @@ namespace yrsc {
     }
 
     uint32_t hostTargets() {
-        uint32_t mask = bit(yr::ShaderTarget::SPIRV) | bit(yr::ShaderTarget::GLSL) | bit(yr::ShaderTarget::ESSL) | bit(yr::ShaderTarget::WGSL);
+        uint32_t mask = bit(yr::ShaderTarget::SPIRV) | bit(yr::ShaderTarget::GLSL) | bit(yr::ShaderTarget::ESSL) | bit(yr::ShaderTarget::WGSL) |
+                        bit(yr::ShaderTarget::ESSL_FETCH);
 #if defined(YRSC_HAS_D3D)
         mask |= bit(yr::ShaderTarget::DXBC) | bit(yr::ShaderTarget::DXIL);
 #endif
         return mask;
     }
 
-    bool buildTargets(const std::string& path, const std::vector<uint32_t>& spirv, uint32_t mask, Layout* layout, TargetBlobs* out) {
+    bool buildTargets(const std::string& path, const TargetSources& src, uint32_t mask, TargetBlobs* out) {
         *out = TargetBlobs{};
         bool ok = true;
+        const std::vector<uint32_t>& spirv = *src.vulkan;
+        const std::vector<uint32_t>& texture = *src.texture;
+        Layout* layout = src.textureLayout;
 
         if(mask & bit(yr::ShaderTarget::SPIRV)) {
             setAbortContext(path + " → SPIR-V 검증");
@@ -687,7 +701,7 @@ namespace yrsc {
             if(!(mask & bit(t))) { continue; }
             std::string text;
             setAbortContext(path + (es ? " → ESSL 300" : " → GLSL 460"));
-            if(makeGl(path, spirv, *layout, es != 0, &text, &pairs[es])) {
+            if(makeGl(path, texture, *layout, es != 0, &text, &pairs[es])) {
                 appendText(text, &out->blob[static_cast<uint32_t>(t)]);
                 out->mask |= bit(t);
                 havePairs[es] = true;
@@ -701,6 +715,41 @@ namespace yrsc {
         }
         out->combinedPairs = havePairs[0] ? pairs[0] : pairs[1];
 
+        // ESSL_FETCH: fetch 판에서 만든 ESSL 의 입력 첨부 출력 변수를 inout 으로 고치고 확장을 켭니다. 결합 쌍 표는 ESSL 의 것을 같이 씁니다
+        // (입력 첨부의 쌍만 이 판에 없음).
+        if(mask & bit(yr::ShaderTarget::ESSL_FETCH)) {
+            std::string text;
+            std::vector<yr::ShaderCombinedPair> fetchPairs;
+            setAbortContext(path + " → ESSL 300 framebuffer fetch");
+            bool fetchOk = makeGl(path, *src.fetch, *src.fetchLayout, true, &text, &fetchPairs);
+            for(uint32_t a = 0; fetchOk && a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
+                if(!((src.inputAttachmentMask >> a) & 1u)) { continue; }
+                // 선언 줄: "layout(location = a) out [highp ]vec4 yr_input_attachment_a;" — 정밀도는 기본 정밀도에 따라 붙거나 빠집니다.
+                const std::string name = " yr_input_attachment_" + std::to_string(a) + ";";
+                const size_t named = text.find(name);
+                const size_t line = named == std::string::npos ? std::string::npos : text.rfind('\n', named);
+                const size_t at = named == std::string::npos ? std::string::npos : text.find(") out ", line == std::string::npos ? 0 : line);
+                if(at == std::string::npos || at > named) {
+                    std::fprintf(stderr, "%s: fetch 판 ESSL 에서 입력 첨부 %u 의 출력 선언을 찾지 못했습니다(도구 버그).\n--- ESSL ---\n%s\n", path.c_str(), a,
+                                 text.c_str());
+                    fetchOk = false;
+                    break;
+                }
+                text.insert(at + 2, "in");
+            }
+            const size_t version = text.find('\n');
+            if(fetchOk && (version == std::string::npos || text.compare(0, 15, "#version 300 es") != 0)) {
+                std::fprintf(stderr, "%s: fetch 판 ESSL 의 첫 줄이 #version 300 es 가 아닙니다(도구 버그).\n", path.c_str());
+                fetchOk = false;
+            }
+            if(fetchOk) {
+                text.insert(version + 1, "#extension GL_EXT_shader_framebuffer_fetch : require\n");
+                appendText(text, &out->blob[static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH)]);
+                out->mask |= bit(yr::ShaderTarget::ESSL_FETCH);
+            }
+            else { ok = false; }
+        }
+
         for(int d3d12 = 0; d3d12 < 2; ++d3d12) {
             yr::ShaderTarget t = d3d12 ? yr::ShaderTarget::DXIL : yr::ShaderTarget::DXBC;
             if(!(mask & bit(t))) { continue; }
@@ -708,7 +757,7 @@ namespace yrsc {
             std::string hlsl;
             setAbortContext(path + (d3d12 ? " → HLSL SM 6.0 / DXC" : " → HLSL SM 5.0 / FXC"));
             auto& b = out->blob[static_cast<uint32_t>(t)];
-            if(makeHlsl(path, spirv, d3d12 != 0, layout, &hlsl) &&
+            if(makeHlsl(path, texture, d3d12 != 0, layout, &hlsl) &&
                (d3d12 ? compileDxc(path, hlsl, layout->stage, &b) : compileFxc(path, hlsl, layout->stage, &b))) {
                 out->mask |= bit(t);
             }
@@ -722,7 +771,7 @@ namespace yrsc {
         if(mask & bit(yr::ShaderTarget::WGSL)) {
             std::string text;
             setAbortContext(path + " → WGSL(Tint)");
-            if(makeWgsl(path, spirv, *layout, &text)) {
+            if(makeWgsl(path, texture, *layout, &text)) {
                 appendText(text, &out->blob[static_cast<uint32_t>(yr::ShaderTarget::WGSL)]);
                 out->mask |= bit(yr::ShaderTarget::WGSL);
             }

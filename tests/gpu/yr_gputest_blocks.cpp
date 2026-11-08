@@ -8,6 +8,7 @@ namespace yr {
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
+    GpuTestBlock* createSubpassBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -16,6 +17,7 @@ namespace yr {
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },
         { "fontperf", "H6 10k glyphs: layout, GlyphRun update and draw timings (YR_GPUTEST_FONT or a built-in font)", createFontPerfBlock },
+        { "subpass", "S7a render pass chain (HDR -> tone map via input attachment) vs the same work as two plain passes, self-checks both halves equal", createSubpassBlock },
         { nullptr, nullptr, nullptr },
     };
 }

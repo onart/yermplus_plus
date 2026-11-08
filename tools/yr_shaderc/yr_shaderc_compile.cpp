@@ -1,6 +1,8 @@
 #include "yr_shaderc_compile.h"
 
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -11,6 +13,7 @@
 #include <glslang/MachineIndependent/localintermediate.h>
 #include <SPIRV/GlslangToSpv.h>
 #include <spirv-tools/libspirv.hpp>
+#include <spirv_cross.hpp>
 
 namespace fs = std::filesystem;
 
@@ -151,11 +154,190 @@ namespace yrsc {
 
         constexpr EShMessages VULKAN_MESSAGES = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
         const char* const PREAMBLE = "#extension GL_GOOGLE_include_directive : require\n";
+        /// 전처리 단계: 입력 첨부 매크로를 표식으로만 펼쳐 세트·마스크를 읽습니다.
+        const char* const SCAN_PREAMBLE =
+            "#extension GL_GOOGLE_include_directive : require\n"
+            "#define YR_INPUT_ATTACHMENTS(s, m) yr_input_attachments_decl(s, m)\n"
+            "#define YR_INPUT_ATTACHMENT_LOAD(a) yr_input_attachment_load(a)\n";
+
+        /// 정수 상수식 하나(10진·16진, u 접미사, ( ) ~ - * + << >> & ^ |). 전처리 결과의 매크로 인자를 읽는 데만 씁니다.
+        class IntExpr {
+        public:
+            explicit IntExpr(const std::string& text) : s_(text) {}
+
+            bool parse(int64_t* value) {
+                if(!orExpr(value)) { return false; }
+                skip();
+                return p_ == s_.size();
+            }
+
+        private:
+            void skip() { while(p_ < s_.size() && (s_[p_] == ' ' || s_[p_] == '\t')) { ++p_; } }
+            bool eat(const char* op) {
+                skip();
+                size_t n = std::strlen(op);
+                if(s_.compare(p_, n, op) != 0) { return false; }
+                p_ += n;
+                return true;
+            }
+            bool primary(int64_t* v) {
+                skip();
+                if(eat("(")) { return orExpr(v) && eat(")"); }
+                if(eat("~")) { if(!primary(v)) { return false; } *v = ~*v; return true; }
+                if(eat("-")) { if(!primary(v)) { return false; } *v = -*v; return true; }
+                if(p_ >= s_.size() || !std::isdigit(static_cast<unsigned char>(s_[p_]))) { return false; }
+                int base = 10;
+                if(s_.compare(p_, 2, "0x") == 0 || s_.compare(p_, 2, "0X") == 0) { base = 16; p_ += 2; }
+                int64_t x = 0;
+                bool any = false;
+                while(p_ < s_.size() && std::isxdigit(static_cast<unsigned char>(s_[p_]))) {
+                    char c = s_[p_];
+                    int d = std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : (std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
+                    if(d >= base) { return false; }
+                    x = x * base + d;
+                    any = true;
+                    ++p_;
+                }
+                if(p_ < s_.size() && (s_[p_] == 'u' || s_[p_] == 'U')) { ++p_; }
+                *v = x;
+                return any;
+            }
+            bool mul(int64_t* v) {
+                if(!primary(v)) { return false; }
+                for(int64_t r; eat("*");) { if(!primary(&r)) { return false; } *v *= r; }
+                return true;
+            }
+            bool add(int64_t* v) {
+                if(!mul(v)) { return false; }
+                for(;;) {
+                    int64_t r;
+                    if(eat("+")) { if(!mul(&r)) { return false; } *v += r; }
+                    else if(eat("-")) { if(!mul(&r)) { return false; } *v -= r; }
+                    else { return true; }
+                }
+            }
+            bool shift(int64_t* v) {
+                if(!add(v)) { return false; }
+                for(;;) {
+                    int64_t r;
+                    if(eat("<<")) { if(!add(&r) || r < 0 || r > 31) { return false; } *v <<= r; }
+                    else if(eat(">>")) { if(!add(&r) || r < 0 || r > 31) { return false; } *v >>= r; }
+                    else { return true; }
+                }
+            }
+            bool andExpr(int64_t* v) {
+                if(!shift(v)) { return false; }
+                for(int64_t r; eat("&");) { if(!shift(&r)) { return false; } *v &= r; }
+                return true;
+            }
+            bool xorExpr(int64_t* v) {
+                if(!andExpr(v)) { return false; }
+                for(int64_t r; eat("^");) { if(!andExpr(&r)) { return false; } *v ^= r; }
+                return true;
+            }
+            bool orExpr(int64_t* v) {
+                if(!xorExpr(v)) { return false; }
+                for(int64_t r; eat("|");) { if(!xorExpr(&r)) { return false; } *v |= r; }
+                return true;
+            }
+
+            const std::string& s_;
+            size_t p_ = 0;
+        };
+
+        /// 전처리 결과에서 yr_input_attachments_decl(세트, 마스크) 를 찾아 읽습니다. 없으면 hasInputAttachments 가 거짓으로 남습니다.
+        bool readInputAttachments(const std::string& path, yr::ShaderStage stage, const std::string& preprocessed, CompileOutput* out) {
+            const std::string mark = "yr_input_attachments_decl";
+            size_t at = preprocessed.find(mark);
+            if(at == std::string::npos) {
+                if(preprocessed.find("yr_input_attachment_load") != std::string::npos) {
+                    std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENT_LOAD 를 쓰려면 YR_INPUT_ATTACHMENTS(set, mask) 로 먼저 선언합니다.\n", path.c_str());
+                    return false;
+                }
+                return true;
+            }
+            if(preprocessed.find(mark, at + mark.size()) != std::string::npos) {
+                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS 가 둘 이상입니다(셰이더마다 하나).\n", path.c_str());
+                return false;
+            }
+            if(stage != yr::ShaderStage::FRAGMENT) {
+                std::fprintf(stderr, "%s: 입력 첨부(YR_INPUT_ATTACHMENTS)는 조각 셰이더에서만 씁니다.\n", path.c_str());
+                return false;
+            }
+            size_t open = preprocessed.find('(', at);
+            int depth = 0;
+            size_t comma = std::string::npos, close = std::string::npos;
+            for(size_t i = open; open != std::string::npos && i < preprocessed.size(); ++i) {
+                char c = preprocessed[i];
+                if(c == '(') { ++depth; }
+                else if(c == ')') { if(--depth == 0) { close = i; break; } }
+                else if(c == ',' && depth == 1) {
+                    if(comma != std::string::npos) { comma = std::string::npos; break; }
+                    comma = i;
+                }
+            }
+            int64_t set = -1, mask = -1;
+            bool ok = comma != std::string::npos && close != std::string::npos &&
+                      IntExpr(preprocessed.substr(open + 1, comma - open - 1)).parse(&set) &&
+                      IntExpr(preprocessed.substr(comma + 1, close - comma - 1)).parse(&mask);
+            if(!ok) {
+                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS(set, mask) 의 두 인자는 정수 상수식이어야 합니다.\n", path.c_str());
+                return false;
+            }
+            if(set < 0 || set >= int64_t(yr::SHADER_SET_COUNT) || mask <= 0 || mask >= (int64_t(1) << yr::SHADER_INPUT_ATTACHMENT_MAX)) {
+                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS(%lld, %lld) — 세트는 0~%u, 마스크는 1~%u 이어야 합니다.\n", path.c_str(),
+                             static_cast<long long>(set), static_cast<long long>(mask), yr::SHADER_SET_COUNT - 1,
+                             (1u << yr::SHADER_INPUT_ATTACHMENT_MAX) - 1);
+                return false;
+            }
+            out->hasInputAttachments = true;
+            out->inputAttachmentSet = static_cast<uint32_t>(set);
+            out->inputAttachmentMask = static_cast<uint32_t>(mask);
+            return true;
+        }
+
+        /// 컴파일 단계의 입력 첨부 매크로. 배열 칸 j 는 마스크의 j 번째 비트이고, 마스크에 없는 번호를 읽으면 YR_IA_LOAD_<a> 가
+        /// 선언되지 않은 이름으로 남아 컴파일 오류가 납니다. 번호는 정수 글자(또는 그렇게 펼쳐지는 매크로)여야 합니다.
+        std::string inputPreamble(InputVariant variant, uint32_t mask) {
+            std::string p = PREAMBLE;
+            if(mask == 0) { return p; }
+            uint32_t count = 0;
+            for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) { count += (mask >> a) & 1u; }
+            // 하나면 배열이 아닌 변수로 둡니다(Tint 가 길이 1 인 핸들 배열을 읽지 못함 — 레이아웃의 개수는 1 로 같음).
+            const std::string n = count == 1 ? std::string() : "[" + std::to_string(count) + "]";
+            if(variant == InputVariant::VULKAN) {
+                p += "#define YR_INPUT_ATTACHMENTS(s, m) layout(input_attachment_index = 0, set = s, binding = 0) uniform subpassInput yr_input_attachments" + n + ";\n";
+            }
+            else if(variant == InputVariant::TEXTURE) {
+                p += "#extension GL_EXT_samplerless_texture_functions : require\n";
+                p += "#define YR_INPUT_ATTACHMENTS(s, m) layout(set = s, binding = 0) uniform texture2D yr_input_attachments" + n + ";\n";
+            }
+            else if(variant == InputVariant::FETCH) {
+                p += "#define YR_INPUT_ATTACHMENTS(s, m)";
+                for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
+                    if(!((mask >> a) & 1u)) { continue; }
+                    p += " layout(location = " + std::to_string(a) + ") out vec4 yr_input_attachment_" + std::to_string(a) + ";";
+                }
+                p += "\n";
+            }
+            p += "#define YR_IA_LOAD_CAT(a) YR_IA_LOAD_##a\n";
+            p += "#define YR_INPUT_ATTACHMENT_LOAD(a) YR_IA_LOAD_CAT(a)\n";
+            uint32_t j = 0;
+            for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
+                if(!((mask >> a) & 1u)) { continue; }
+                const std::string slot = count == 1 ? std::string("yr_input_attachments") : "yr_input_attachments[" + std::to_string(j++) + "]";
+                p += "#define YR_IA_LOAD_" + std::to_string(a) + " ";
+                if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ")\n"; }
+                else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0)\n"; }
+                else if(variant == InputVariant::FETCH) { p += "yr_input_attachment_" + std::to_string(a) + "\n"; }
+            }
+            return p;
+        }
 
         void setupVulkanShader(glslang::TShader* shader, EShLanguage lang, const char* const* text, const int* len,
-                               const char* const* name) {
+                               const char* const* name, const std::string& preamble) {
             shader->setStringsWithLengthsAndNames(text, len, name, 1);
-            shader->setPreamble(PREAMBLE);
+            shader->setPreamble(preamble.c_str());
             shader->setEnvInput(glslang::EShSourceGlsl, lang, glslang::EShClientVulkan, 100);
             shader->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
             shader->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
@@ -195,10 +377,11 @@ namespace yrsc {
         int len = static_cast<int>(source.size());
         const char* name = rootName.c_str();
 
-        // 1. 전처리만 해서 #pragma yr_backends 를 읽습니다.
+        // 1. 전처리만 해서 #pragma yr_backends 와 입력 첨부(세트·마스크)를 읽습니다.
+        const std::string scanPreamble = SCAN_PREAMBLE;
         {
             glslang::TShader pre(lang);
-            setupVulkanShader(&pre, lang, &text, &len, &name);
+            setupVulkanShader(&pre, lang, &text, &len, &name, scanPreamble);
             Includer includer(in.includeDirs, out, false);
             std::string preprocessed;
             if(!pre.preprocess(GetDefaultResources(), 450, ENoProfile, false, false, VULKAN_MESSAGES, &preprocessed, includer)) {
@@ -207,11 +390,13 @@ namespace yrsc {
                 return false;
             }
             if(!readBackendPragma(in.path, preprocessed, out)) { return false; }
+            if(!readInputAttachments(in.path, in.stage, preprocessed, out)) { return false; }
         }
 
-        // 2. 컴파일. 이때 include 를 의존성과 해시에 넣습니다.
+        // 2. 컴파일. 이때 include 를 의존성과 해시에 넣습니다. 입력 첨부는 in.variant 의 꼴로 펼칩니다.
+        const std::string preamble = inputPreamble(in.variant, out->inputAttachmentMask);
         glslang::TShader shader(lang);
-        setupVulkanShader(&shader, lang, &text, &len, &name);
+        setupVulkanShader(&shader, lang, &text, &len, &name, preamble);
         Includer includer(in.includeDirs, out, true);
         if(!shader.parse(GetDefaultResources(), 450, false, VULKAN_MESSAGES, includer)) {
             std::fprintf(stderr, "%s", shader.getInfoLog());
@@ -251,6 +436,46 @@ namespace yrsc {
         if(!messages.empty()) { std::fprintf(stderr, "%s: %s", in.path.c_str(), messages.c_str()); }
         if(out->spirv.empty()) {
             std::fprintf(stderr, "%s: SPIR-V 생성 실패\n", in.path.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    bool fixInputAttachmentBinding(const std::string& path, std::vector<uint32_t>* spirv) {
+        std::vector<uint32_t>& w = *spirv;
+        // 이름으로 배열 변수를 찾습니다(OpName, 이름은 NUL 로 끝나는 단어열).
+        uint32_t target = 0;
+        for(size_t i = 5; i < w.size();) {
+            const uint32_t op = w[i] & 0xFFFFu, n = w[i] >> 16;
+            if(n == 0 || i + n > w.size()) { break; }
+            if(op == 5 && n >= 3 && std::strcmp(reinterpret_cast<const char*>(&w[i + 2]), "yr_input_attachments") == 0) { target = w[i + 1]; }
+            i += n;
+        }
+        if(!target) { return true; }
+        // 같은 세트의 정적 UBO·동적 UBO(블록 이름 접두사 yr_dyn_)·결합 샘플러가 있는지를 반영으로 봅니다.
+        spirv_cross::Compiler comp(w);
+        const uint32_t set = comp.get_decoration(target, spv::DecorationDescriptorSet);
+        spirv_cross::ShaderResources res = comp.get_shader_resources();
+        bool hasStatic = false, hasDynamic = false, hasCombined = false;
+        for(const spirv_cross::Resource& r : res.uniform_buffers) {
+            if(comp.get_decoration(r.id, spv::DecorationDescriptorSet) != set) { continue; }
+            (comp.get_name(r.base_type_id).rfind("yr_dyn_", 0) == 0 ? hasDynamic : hasStatic) = true;
+        }
+        for(const spirv_cross::Resource& r : res.sampled_images) {
+            if(comp.get_decoration(r.id, spv::DecorationDescriptorSet) == set) { hasCombined = true; }
+        }
+        const uint32_t binding = uint32_t(hasStatic) + uint32_t(hasDynamic) + uint32_t(hasCombined);
+        bool patched = false;
+        for(size_t i = 5; i < w.size();) {
+            const uint32_t op = w[i] & 0xFFFFu, n = w[i] >> 16;
+            if(op == 71 && n == 4 && w[i + 1] == target && w[i + 2] == uint32_t(spv::DecorationBinding)) {
+                w[i + 3] = binding;
+                patched = true;
+            }
+            i += n;
+        }
+        if(!patched) {
+            std::fprintf(stderr, "%s: 입력 첨부 배열에 Binding 장식이 없습니다(도구 버그).\n", path.c_str());
             return false;
         }
         return true;

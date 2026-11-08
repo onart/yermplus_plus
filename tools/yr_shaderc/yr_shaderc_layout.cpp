@@ -162,7 +162,7 @@ namespace yrsc {
         return false;
     }
 
-    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out) {
+    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack) {
         *out = Layout{};
         out->stage = stage;
         for(yr::ShaderSetLayout& s : out->sets) {
@@ -202,8 +202,11 @@ namespace yrsc {
                     ok = false;
                     continue;
                 }
+                // 입력 첨부의 텍스처 판(InputVariant::TEXTURE)은 이름 yr_input_attachments 의 texture2D 배열이고, Vulkan 판과 같은 자리라
+                // INPUT_ATTACHMENT 로 셉니다.
+                const bool input = type == yr::ShaderResourceType::SAMPLED_TEXTURE && r.name == "yr_input_attachments";
                 LayoutResource lr;
-                ok = readResource(path, comp, r, type, false, &lr) && ok;
+                ok = readResource(path, comp, r, input ? yr::ShaderResourceType::INPUT_ATTACHMENT : type, false, &lr) && ok;
                 out->resources.push_back(lr);
             }
         };
@@ -267,7 +270,7 @@ namespace yrsc {
         }
 
         if(stage == yr::ShaderStage::VERTEX && !readVertexInputs(path, comp, res.stage_inputs, out)) { return false; }
-        return checkTightPack(path, out);
+        return !checkPack || checkTightPack(path, out);
     }
 
     uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why) {
@@ -296,8 +299,9 @@ namespace yrsc {
         if(usesType(layout, yr::ShaderResourceType::STORAGE_TEXTURE)) {
             drop(ESSL, "ESSL 없음: 저장 텍스처는 GLES 3.1 이상");
         }
-        if(usesType(layout, yr::ShaderResourceType::INPUT_ATTACHMENT)) {
-            drop(~bit(yr::ShaderTarget::SPIRV), "SPIR-V 말고 없음: 입력 첨부(서브패스)는 Vulkan 만");
+        // 입력 첨부: SPIR-V 는 subpassInput, 그 밖은 텍스처 판에서 만들고 ESSL_FETCH 는 fetch 판입니다. 입력 첨부가 없으면 ESSL_FETCH 가 없습니다.
+        if(!usesType(layout, yr::ShaderResourceType::INPUT_ATTACHMENT)) {
+            mask &= ~bit(yr::ShaderTarget::ESSL_FETCH);
         }
         if(usesType(layout, yr::ShaderResourceType::COMBINED_SAMPLER)) {
             drop(D3D | WGSL, "DXBC·DXIL·WGSL 없음: 결합 샘플러는 D3D·WebGPU 에 없음");
@@ -307,7 +311,9 @@ namespace yrsc {
         for(const LayoutResource& r : layout.resources) {
             samplerArray = samplerArray || (r.type == yr::ShaderResourceType::SAMPLER && r.arraySize > 1);
             // 텍스처·샘플러 배열은 WGSL 에서 원소마다 바인딩으로 풉니다(yr_shaderc_targets.cpp 의 splitArraysForWgsl).
-            otherArray = otherArray || (r.arraySize > 1 && r.type != yr::ShaderResourceType::SAMPLED_TEXTURE && r.type != yr::ShaderResourceType::SAMPLER);
+            // 입력 첨부의 텍스처 판도 텍스처 배열이라 같이 풉니다.
+            otherArray = otherArray || (r.arraySize > 1 && r.type != yr::ShaderResourceType::SAMPLED_TEXTURE && r.type != yr::ShaderResourceType::SAMPLER &&
+                                        r.type != yr::ShaderResourceType::INPUT_ATTACHMENT);
         }
         if(samplerArray) {
             drop(GLS, "GLSL·ESSL 없음: 샘플러 배열은 GL 의 결합 샘플러로 옮길 수 없음(텍스처 배열 + 샘플러 하나는 됨)");
