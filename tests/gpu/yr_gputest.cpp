@@ -376,6 +376,7 @@ namespace yr {
             for(int i = 1; i < argc && a.error.empty(); ++i) {
                 const std::string s = argv[i];
                 if(s == "--list") { a.list = true; }
+                else if(s == "--show") {}   // 창 옵션(windowOptions 가 창을 만들기 전에 봄)
                 else if(s == "--block") { if(const char* v = need(i, "--block")) { a.block = v; } }
                 else if(s == "--out") { if(const char* v = need(i, "--out")) { a.out = v; } }
                 else if(s == "--size") {
@@ -408,6 +409,15 @@ namespace yr {
             if(a.error.empty() && !a.list && a.block.empty()) { a.error = "--block <name> or --list is required"; }
             return a;
         }
+    }
+
+    WindowCreationOptions GpuTest::windowOptions(int argc, char** argv) {
+        WindowCreationOptions options{};
+        options.hidden = true;
+        for(int i = 1; i < argc; ++i) {
+            if(std::strcmp(argv[i], "--show") == 0) { options.hidden = false; }
+        }
+        return options;
     }
 
     void GpuTest::start(int argc, char** argv) {

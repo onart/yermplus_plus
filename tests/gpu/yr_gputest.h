@@ -10,8 +10,9 @@
 //   결과는 <out>/<block>_<backend>_f<frame>.yrimg·.png(깊이는 _depth 를 붙임)로 쓰고 블록의 check 에 넘깁니다.
 //   찍을 프레임이 다 지나고 읽기가 다 오고 블록이 busy 가 아니면 창을 닫습니다.
 //
-// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] | --list
+// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] [--show] | --list
 //   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
+//   창은 기본으로 숨깁니다(데스크톱, spec-04o G8e). --show 면 보입니다. 창은 GpuTest::windowOptions 가 argv 를 먼저 보고 정합니다.
 // 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).
 //
 // 플랫폼 배관(G8d):
@@ -24,6 +25,7 @@
 // 블록 등록: yr_gputest_blocks.cpp 의 표(GpuTest::blocks)에 손으로 적습니다. 자기 등록은 없습니다.
 
 #include "../../src/core/yr_gfx_pass.h"
+#include "../../src/platform/yr_gui.h"
 
 #include <cstdint>
 
@@ -61,6 +63,9 @@ namespace yr {
         /// 등록 표(yr_gputest_blocks.cpp). 끝은 name 이 nullptr 인 칸.
         static const Entry blocks[];
 
+        /// 메인 창을 만들기 전에(yr_app.cpp) argv 에서 창 옵션만 봅니다. 기본은 숨김이고 --show 가 있으면 보입니다.
+        /// 다른 인자는 보지 않고 잘못된 인자도 탓하지 않습니다(그것은 start 가 함). 웹·android 는 hidden 을 무시합니다.
+        static WindowCreationOptions windowOptions(int argc, char** argv);
         /// 명령줄을 읽고 틀의 Updatee 를 올립니다. 인자가 틀렸거나 --list 여도 Updatee 를 올리고 첫 tick 에 창을 닫습니다.
         static void start(int argc, char** argv);
         /// 끝난 뒤의 종료 코드.

@@ -41,7 +41,11 @@ namespace yr {
         GUIConfig cfg{};
         Window::configure(cfg);
 
+#ifdef YR_GPU_TEST
+        const WindowCreationOptions options = GpuTest::windowOptions(argc, argv);   // 시험 앱은 기본 숨김(--show 면 보임, spec-04o)
+#else
         WindowCreationOptions options{};
+#endif
         // 실패 분기에서는 holder 가 창을 정리합니다. 다 성공하면 소유를 넘깁니다.
         auto holder = std::make_unique<MainWindowHolder>(options);
         if(!holder->p->isValid()) {

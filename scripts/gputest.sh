@@ -8,6 +8,7 @@
 # 확인: 실행마다 종료 코드 0(블록 자기 검사 통과), run2 = run1(결정성, 정확히), 백엔드마다 run1 이 vulkan 의 run1 과 맞음.
 # 백엔드 비교의 허용 차(환경 변수, 기본 0): YR_GPUTEST_TOL(색, 8비트 성분), YR_GPUTEST_DEPTH_TOL(깊이, float 절댓값),
 # YR_GPUTEST_ALLOW(허용 차를 넘어도 되는 픽셀 수). shadow 블록은 기본 색 2·픽셀 1(아래). 다른 곳의 실행 파일은 YR_GPUTEST_BIN(폴더)·YR_GPUTEST_BACKENDS("vulkan gl3")로.
+# 시험 창은 숨깁니다(spec-04o G8e). 보려면 YR_GPUTEST_SHOW=1(실행에 --show 를 붙임).
 # 종료 코드: 0 모두 통과, 1 실패가 있음.
 set -uo pipefail
 
@@ -35,6 +36,7 @@ ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"
 BIN="${YR_GPUTEST_BIN:-$ROOT/build/linux-$cfg/bin/$CONFIG}"
 BACKENDS="${YR_GPUTEST_BACKENDS:-vulkan gl3}"
 OUT="$ROOT/build/gputest/${BLOCK}_${SIZE}"
+SHOWARG=(); [[ "${YR_GPUTEST_SHOW:-}" == 1 ]] && SHOWARG=(--show)
 
 # 백엔드 타깃 이름 → 파일 이름에 쓰는 backendName()
 backend_name() { [[ "$1" == gl3 ]] && echo opengl3 || echo "$1"; }
@@ -62,7 +64,7 @@ for b in $BACKENDS; do
     [[ -f "$exe.exe" ]] && exe="$exe.exe"
     if [[ ! -f "$exe" ]]; then echo "[gputest] 빌드되지 않음: $exe"; fails=$((fails + 1)); continue; fi
     for r in run1 run2; do
-        "$exe" --block "$BLOCK" --size "$SIZE" --frames "$FRAMES" --out "$OUT/$r" > "$OUT/$r/$b.log" 2>&1
+        "$exe" --block "$BLOCK" --size "$SIZE" --frames "$FRAMES" --out "$OUT/$r" "${SHOWARG[@]}" > "$OUT/$r/$b.log" 2>&1
         rc=$?
         grep -h "exit=" "$OUT/$r/$b.log" | sed "s/^/$r /"
         if [[ $rc -ne 0 ]]; then echo "[gputest] $b $r 종료 코드 $rc, $OUT/$r/$b.log"; fails=$((fails + 1)); fi

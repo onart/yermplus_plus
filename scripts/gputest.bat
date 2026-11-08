@@ -12,6 +12,8 @@ rem Tolerances for the cross-backend check (environment, default 0):
 rem   YR_GPUTEST_TOL        color, per 8-bit channel
 rem   YR_GPUTEST_DEPTH_TOL  depth, absolute float
 rem   YR_GPUTEST_ALLOW      pixels allowed over the tolerance
+rem The test window is hidden (spec-04o G8e). Set YR_GPUTEST_SHOW=1 to pass
+rem --show and see it.
 rem Block defaults (used when the variable is not set):
 rem   shadow  TOL 2, ALLOW 1 - d3d12 and gl3 draw one floor pixel black
 rem           (398,126 at 640x360; also in the old window captures, not investigated)
@@ -56,6 +58,9 @@ if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0"
 if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=0"
 
+set "SHOWARG="
+if "%YR_GPUTEST_SHOW%"=="1" set "SHOWARG=--show"
+
 set "BIN=%YR_ROOT%\build\windows-%CFG%\bin\%CONFIG%"
 set "CMP=%YR_ROOT%\build\tools\yr_imgcmp\bin\yr_imgcmp.exe"
 set "OUT=%YR_ROOT%\build\gputest\%BLOCK%_%SIZE%"
@@ -86,7 +91,7 @@ for %%b in (vulkan d3d11 d3d12 gl3) do (
         set /a FAILS+=1
     ) else (
         for %%r in (run1 run2) do (
-            "!EXE!" --block %BLOCK% --size %SIZE% --frames %FRAMES% --out "%OUT%\%%r" > "%OUT%\%%r\%%b.log" 2>&1
+            "!EXE!" --block %BLOCK% --size %SIZE% --frames %FRAMES% --out "%OUT%\%%r" %SHOWARG% > "%OUT%\%%r\%%b.log" 2>&1
             set "RUNRC=!errorlevel!"
             for /f "delims=" %%l in ('findstr /c:"exit=" "%OUT%\%%r\%%b.log"') do echo %%r %%l
             if not "!RUNRC!"=="0" (

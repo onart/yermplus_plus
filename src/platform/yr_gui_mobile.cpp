@@ -381,6 +381,7 @@ namespace yr {
         }
         
         if(gui.instance) return pWindow(nullptr);
+        // hidden 은 android 에서 의미가 없습니다(창은 액티비티의 표면이라 늘 보임).
         gui.input = std::make_unique<detail::InputState>();
 #if defined(YR_USE_GLES3)
         if(!createEGL()){

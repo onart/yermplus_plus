@@ -340,7 +340,7 @@ namespace yr {
         gui.canvas = YR_CANVAS;
         gui.input = std::make_unique<detail::InputState>();
 
-        // resizable / decorated 는 웹에서 의미가 없습니다.
+        // resizable / decorated / hidden 은 웹에서 의미가 없습니다(캔버스는 늘 보임).
         EM_ASM({ document.title = UTF8ToString($0); }, options.titleu8);
 
         // 창 크기 = 프레임버퍼 크기. 요청한 크기로 캔버스를 맞춥니다.

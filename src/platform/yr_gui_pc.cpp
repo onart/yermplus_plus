@@ -409,7 +409,7 @@ namespace yr {
         glfwSetWindowCloseCallback(window, windowCloseCallback);
         glfwSetDropCallback(window, dropCallback);
         liveWindows.push_back(v);
-        glfwShowWindow(window);
+        if(!options.hidden) glfwShowWindow(window);   // 숨긴 창은 보이지 않고 포커스도 받지 않습니다(active false 로 시작)
         v->active = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;   // 이후 변화는 FOCUS 레코드로
         return v;
     }

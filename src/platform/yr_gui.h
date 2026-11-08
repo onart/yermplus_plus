@@ -85,6 +85,9 @@ namespace yr {
         int width = 640, height = 360;
         bool resizable = true;
         bool decorated = true;
+        /// true 면 창을 화면에 보이지 않게 만듭니다(포커스도 가져가지 않음). 데스크톱(windows·linux)만 뜻이 있고,
+        /// android·web 은 이 칸을 무시하고 늘 보입니다. 숨긴 창도 이벤트·tick·프레임버퍼 크기는 보이는 창과 같습니다.
+        bool hidden = false;
         char titleu8[128] = u8"YERM";
     };
 
