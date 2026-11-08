@@ -1,0 +1,24 @@
+# 빌트인 lit 의 양자화 정점 판(spec-07b Q6-2). 문법은 lit.yrpipe 머리 주석. 값·텍스처는 lit 과 같고 정점 꼴만 다릅니다.
+#   위치 F32 그대로(12B), 법선 I16 정규화 ×4(8B, w 는 0), uv U16 정규화 ×2(4B), 접선 I16 정규화 ×4(8B, w = 종법선 부호) → 32B.
+#   셰이더는 정규화 정수를 float 로 읽으므로 lit 셰이더는 그대로입니다(파이프라인의 정점 선언만 이 꼴).
+#   uv 가 [0, 1] 밖인 메시는 도구가 그 메시의 uv 를 F32x2 로 남기고 알립니다.
+
+name = lit_quantized
+vertex = POSITION:F32x3 NORMAL:I16Nx4 TEXCOORD0:U16Nx2 TANGENT:I16Nx4
+
+value = baseColorFactor vec4 1 1 1 1
+value = metallicFactor float 1
+value = roughnessFactor float 1
+value = emissiveFactor vec3 0 0 0
+value = KHR_materials_emissive_strength.emissiveStrength float 1
+value = normalTexture.scale float 1
+value = alphaMode string OPAQUE
+value = doubleSided bool 0
+
+texture = baseColorTexture srgb rgba
+texture = normalTexture linear rgb
+texture = metallicRoughnessTexture linear gb
+texture = emissiveTexture srgb rgb
+
+alpha = OPAQUE BLEND
+doubleSided = yes

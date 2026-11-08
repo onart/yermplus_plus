@@ -8,7 +8,7 @@
 //     묶음      함께 읽히는 단위의 이름. 처음 나온 순서대로 묶음 번호가 붙습니다.
 //     코덱      none | lz4 | zstd, 뒤에 :<수준> 을 붙일 수 있음(lz4 는 LZ4HC 수준 1~12, 기본 9 / zstd 는 1~22, 기본 19).
 //               한 묶음 안에서 같은 코덱(수준까지)의 애셋은 한 영역으로 붙여 통째로 압축합니다. 영역은 묶음 안에서 처음 나온 순서입니다.
-//     타입      AssetType 열거자 이름(SHADER FONT STRING_TABLE AUDIO TEXTURE BLOB UI_DOCUMENT UI_STYLE UI_ATLAS MESH).
+//     타입      AssetType 열거자 이름(SHADER FONT STRING_TABLE AUDIO TEXTURE BLOB UI_DOCUMENT UI_STYLE UI_ATLAS MESH MATERIAL MODEL PIPELINE_DESC).
 //     가상 경로 런타임이 찾는 이름. '/' 로 나누고, 빈 칸·'\'·앞뒤 '/' 는 안 됩니다. ASCII 대문자는 소문자로 접고(ASCII 밖은 접지 않으므로
 //               경고), 접은 뒤 같은 (타입, 경로)가 둘이면 실패입니다.
 //     파일      구운 파일. --root(없으면 목록 파일의 폴더) 기준 상대 경로 가능.
@@ -71,7 +71,7 @@ namespace yrpk {
         std::vector<uint32_t> regions;
     };
 
-    const char* const TYPE_NAMES[yr::ASSET_TYPE_COUNT] = { "SHADER", "FONT", "STRING_TABLE", "AUDIO", "TEXTURE", "BLOB", "UI_DOCUMENT", "UI_STYLE", "UI_ATLAS", "MESH" };
+    const char* const TYPE_NAMES[yr::ASSET_TYPE_COUNT] = { "SHADER", "FONT", "STRING_TABLE", "AUDIO", "TEXTURE", "BLOB", "UI_DOCUMENT", "UI_STYLE", "UI_ATLAS", "MESH", "MATERIAL", "MODEL", "PIPELINE_DESC" };
     const char* const CODEC_NAMES[yr::PACK_CODEC_COUNT] = { "none", "lz4", "zstd" };
 
     int usage() {

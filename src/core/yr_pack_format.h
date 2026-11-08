@@ -48,8 +48,14 @@ namespace yr {
         UI_ATLAS,
         /// 구운 메시(.yrmesh, yr_mesh_format.h).
         MESH,
+        /// 머티리얼 속성 표(.yrmat, yr_material_format.h).
+        MATERIAL,
+        /// 모델(.yrmodel, yr_model_format.h): 노드 트리 + 메시별 머티리얼 경로.
+        MODEL,
+        /// 파이프라인 기술(.yrpipe 텍스트, 굽지 않음).
+        PIPELINE_DESC,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 10;
+    constexpr uint32_t ASSET_TYPE_COUNT = 13;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

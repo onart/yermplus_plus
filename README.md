@@ -219,6 +219,7 @@ tools/yr_imgcmp/   GPU 시험 이미지(.yrimg) 비교 호스트 도구.
 tools/yr_pack/     애셋 팩(.yrpack) 굽는 호스트 도구(cmake/YrPacks.cmake 의 yr_add_pack).
 tools/ktx/         KTX2 텍스처 굽는 호스트 도구. KTX-Software(고정 판)를 빌드 때 한 번 내려받아 ktx 만 빌드합니다
                    (cmake/YrTextures.cmake 의 yr_add_textures). 런타임 KTX2 읽기는 src/core/yr_ktx2.*.
+tools/yr_gltf/     glTF·glb → 메시·머티리얼 속성 표·모델·KTX2 + yr_pack 목록 줄을 굽는 호스트 도구(사용법은 yr_gltf.cpp 머리).
 tests/gpu/      GPU 시험 틀과 장면 블록(시험 앱 yerm_gputest_<백엔드>).
 externals/      벤더링된 의존성.
 android/        gradle 프로젝트.
@@ -294,8 +295,11 @@ scripts\gputest_android.bat shadow 640x360 6  # adb install → am start(--es yr
 | `tint`          | Dawn chromium/8110(4a4e5d06e909)의 `src/tint`·`src/utils`·`include/tint`(+ `LICENSE`·`AUTHORS`). 셰이더 도구 전용(SPIR-V → WGSL). 테스트 제외. abseil 대신 `tools/yr_shaderc/shim` |
 | `zstd`          | v1.5.7 릴리스 tar.gz 의 `lib/common`·`compress`·`decompress` + 머리 셋, `LICENSE`. 런타임은 풀기만(애셋 팩 영역), 압축은 팩 도구 |
 | `lz4`           | v1.10.0 릴리스 tar.gz 의 `lz4.c`·`lz4.h`·`lz4hc.c`·`lz4hc.h`, `LICENSE`. 런타임은 `lz4.c`(풀기), `lz4hc` 는 팩 도구 |
+| `cgltf`         | v1.15 태그 tar.gz(sha256 84e35209…)의 `cgltf.h`, `LICENSE`(MIT). glTF 가져오기 도구 전용 |
+| `meshoptimizer` | v1.3 태그 tar.gz(sha256 ca4f47d4…)의 `src/` 전부, `LICENSE.md`(MIT). glTF 가져오기 도구 전용 |
+| `mikktspace`    | 릴리스가 없어 master 3e895b4(2020-03-25) tar.gz(sha256 aeba65dd…)의 `mikktspace.c`·`.h`(zlib, 머리에 조건). glTF 가져오기 도구 전용 |
 
-셰이더 도구 전용 다섯은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
+셰이더 도구 전용 다섯과 glTF 도구 전용 셋은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
 
 WebGPU는 벤더링하지 않습니다. emscripten 포트를 씁니다.
 

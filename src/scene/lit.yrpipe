@@ -1,0 +1,30 @@
+# 빌트인 lit(scene/yr_lit.h)의 파이프라인 기술(spec-07b Q7). 가져오기 도구(tools/yr_gltf)와 런타임이 함께 읽습니다.
+# 문법: 줄마다 `키 = 값`, # 으로 시작하는 줄과 빈 줄은 건너뜁니다. 값의 칸은 공백으로 나눕니다(칸 안에 공백 없음).
+#   name     = <이름>
+#   vertex   = <의미>:<형식>x<성분 수> ...      정점 꼴. 차례대로 붙이고 오프셋은 4 바이트에 맞춥니다.
+#              의미 POSITION NORMAL TANGENT TEXCOORD0 TEXCOORD1 COLOR0 JOINTS0 WEIGHTS0,
+#              형식 F32 I8 I16 I32 U8 U16 U32, 정규화 정수는 뒤에 N(I16N·U16N·I8N·U8N).
+#   value    = <키> <float|vec2|vec3|vec4|int|bool|string> <기본값...>   쓰는 머티리얼 값(키는 glTF 이름, 표에 없으면 기본값).
+#   texture  = <키> <srgb|linear> <쓰는 채널 r·g·b·a 의 조합>   쓰는 텍스처. 도구는 이 키의 텍스처만 그 색 공간으로 굽습니다.
+#   alpha    = <OPAQUE|MASK|BLEND> ...           받는 glTF 알파 꼴.
+#   doubleSided = yes | no                       양면을 받는가.
+
+name = lit
+vertex = POSITION:F32x3 NORMAL:F32x3 TEXCOORD0:F32x2 TANGENT:F32x4
+
+value = baseColorFactor vec4 1 1 1 1
+value = metallicFactor float 1
+value = roughnessFactor float 1
+value = emissiveFactor vec3 0 0 0
+value = KHR_materials_emissive_strength.emissiveStrength float 1
+value = normalTexture.scale float 1
+value = alphaMode string OPAQUE
+value = doubleSided bool 0
+
+texture = baseColorTexture srgb rgba
+texture = normalTexture linear rgb
+texture = metallicRoughnessTexture linear gb
+texture = emissiveTexture srgb rgb
+
+alpha = OPAQUE BLEND
+doubleSided = yes
