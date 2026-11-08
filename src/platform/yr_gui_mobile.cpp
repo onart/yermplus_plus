@@ -1,5 +1,6 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
+#include "yr_text_mirror.h"
 #include "../core/yr_log.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 #include <jni.h>
@@ -34,6 +35,8 @@ namespace yr {
         detail::WindowGfx gfx{};
         std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
+        detail::TextMirror textMirror;   // 소프트 키보드 버퍼의 거울(확정 글의 차이 → 문자·지우기, R4)
+        bool editorAction = false;       // IME 동작(완료 등)이 옴 — 이번 글을 낸 뒤 Enter 로(R3)
 #if defined(YR_USE_GLES3)
         // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
         // 표면은 ANativeWindow 가 붙어 있는 동안만(INIT_WINDOW 에서 만들고 TERM_WINDOW 에서 버림).
@@ -305,21 +308,18 @@ namespace yr {
     /// 소프트 키보드(IME)의 텍스트 입력 상태에서 얻은 것. 콜백 안에서는 라이브러리 상태를 잡고 있으므로 거기서 바로 상태를 바꾸거나
     /// 응용단 콜백을 부르지 않고 여기 모았다가 콜백이 끝난 뒤 처리합니다.
     struct TextStateWork {
-        std::vector<char32_t> committed;   // 조합 구역 밖의 글(확정)
-        bool reset = false;                // 버퍼를 keep 으로 바꿀지
-        std::string keep;                  // 조합 중인 글(수정 UTF-8 그대로)
-        int32_t keepUnits = 0;             // keep 의 UTF-16 단위 수
+        std::vector<char16_t> units;       // 버퍼 전체(UTF-16 단위)
+        int32_t composeStart = -1, composeEnd = -1;   // 조합 구역(단위 번호, 없으면 -1)
     };
 
-    /// GameTextInput 상태 → 확정 문자. 버퍼에는 조합 중인 글만 남기고 나머지는 꺼내 비웁니다(버퍼가 비어야 소프트 키보드의
-    /// 지우기가 KEYCODE_DEL 키 입력으로 옵니다). 글은 수정 UTF-8(UTF-16 단위마다 따로, 서로게이트도 3 바이트씩)이고,
-    /// 구역(조합·선택)은 UTF-16 단위 번호입니다.
+    /// GameTextInput 상태 → UTF-16 단위와 조합 구역. 글은 수정 UTF-8(UTF-16 단위마다 따로, 서로게이트도 3 바이트씩)이고,
+    /// 구역(조합·선택)은 UTF-16 단위 번호입니다. 버퍼는 비우지 않습니다 — 확정마다 비우면 IME 가 바깥 커서 변경으로 보고 다음 조합을
+    /// 끊습니다(R4, S23 삼성 키보드). 확정 글의 차이는 TextMirror 가 셉니다.
     static void textStateCallback(void* context, const GameTextInputState* st){
         TextStateWork& w = *static_cast<TextStateWork*>(context);
         const unsigned char* s = reinterpret_cast<const unsigned char*>(st->text_UTF8);
         const int32_t n = s ? st->text_length : 0;
-        std::vector<char16_t> units;
-        std::vector<int32_t> at;   // 단위마다 시작 바이트, 끝에 n
+        std::vector<char16_t>& units = w.units;
         for(int32_t i = 0; i < n;){
             const unsigned c = s[i];
             const int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
@@ -332,36 +332,17 @@ namespace yr {
             }
             if(!ok){ ++i; continue; }
             if(u >= 0x10000){
-                // 표준 UTF-8 의 4 바이트(수정 UTF-8 에는 없지만 받아 둠). 두 단위가 같은 바이트에서 시작합니다(구역 경계가 쌍 가운데 오지 않음).
-                at.push_back(i); units.push_back(char16_t(0xD800 + ((u - 0x10000) >> 10)));
-                at.push_back(i); units.push_back(char16_t(0xDC00 + ((u - 0x10000) & 0x3FF)));
+                // 표준 UTF-8 의 4 바이트(수정 UTF-8 에는 없지만 받아 둠)
+                units.push_back(char16_t(0xD800 + ((u - 0x10000) >> 10)));
+                units.push_back(char16_t(0xDC00 + ((u - 0x10000) & 0x3FF)));
             }
             else{
-                at.push_back(i); units.push_back(char16_t(u));
+                units.push_back(char16_t(u));
             }
             i += len;
         }
-        at.push_back(n);
-        const int32_t size = int32_t(units.size());
-        int32_t cs = st->composingRegion.start, ce = st->composingRegion.end;
-        if(cs < 0 || ce < cs || ce > size){ cs = size; ce = size; }   // 조합 없음: 전부 확정
-        if(cs == 0 && ce == size) return;   // 밖에 글이 없음(빈 버퍼 포함)
-        for(int pass = 0; pass < 2; ++pass){
-            const int32_t b = pass == 0 ? 0 : ce, e = pass == 0 ? cs : size;
-            for(int32_t i = b; i < e; ++i){
-                const char16_t u = units[i];
-                if(u >= 0xD800 && u <= 0xDBFF && i + 1 < e && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF){
-                    w.committed.push_back(char32_t(0x10000 + ((u - 0xD800) << 10) + (units[i + 1] - 0xDC00)));
-                    ++i;
-                }
-                else{
-                    w.committed.push_back(char32_t(u));   // 짝 없는 서로게이트는 inputText 가 거름
-                }
-            }
-        }
-        w.reset = true;
-        w.keep.assign(st->text_UTF8 + at[cs], size_t(at[ce] - at[cs]));
-        w.keepUnits = ce - cs;
+        w.composeStart = st->composingRegion.start;
+        w.composeEnd = st->composingRegion.end;
     }
 
     /// 이 스레드의 JNIEnv. 붙어 있지 않으면 붙였다가 뗍니다. 지역 참조는 틀(PushLocalFrame) 안에서 만들고 나갈 때 한꺼번에 놓습니다
@@ -465,6 +446,7 @@ namespace yr {
             // 아래는 응용단에 알리는 길(3단계의 이벤트 전달)이 생기면 연결합니다. 지금은 로그만.
             // PAUSE/RESUME 은 초점(GAINED/LOST_FOCUS)과 거의 겹칩니다(멀티 윈도우에서 보이지만 앞이 아닐 때 차이).
             // SAVE_STATE 는 곧 프로세스가 죽을 수 있으니 저장하라는 신호입니다(glue 의 savedState 로 넘김).
+            case APP_CMD_EDITOR_ACTION: gui.editorAction = true; break;   // 글을 낸 뒤 Enter 로(pollEvents)
             case APP_CMD_PAUSE:        LOGWITH("pause");      break;
             case APP_CMD_RESUME:       LOGWITH("resume");     break;
             case APP_CMD_SAVE_STATE:   LOGWITH("save state"); break;
@@ -546,20 +528,28 @@ namespace yr {
             if(ib->motionEventsCount) android_app_clear_motion_events(ib);
         }
 
-        // 소프트 키보드의 글. 깃발을 먼저 내리고 읽어, 읽는 사이 바뀐 것은 다음 번에 다시 봅니다.
+        // 소프트 키보드의 글. 깃발을 먼저 내리고 읽어, 읽는 사이 바뀐 것은 다음 번에 다시 봅니다. 앞서 낸 확정 글보다 줄었으면
+        // 그만큼 BACKSPACE 를 누르고 떼고(이번에 친 글을 지울 때 — 빈 버퍼의 지우기는 gti 가 삼켜 오지 않음, R2), 늘어난 글은 문자로.
+        // 한 번 읽은 것 안에서는 지우기가 문자보다 먼저입니다.
         if(gui.app->textInputState){
             gui.app->textInputState = 0;
             TextStateWork w;
             GameActivity_getTextInputState(gui.app->activity, textStateCallback, &w);
-            if(w.reset){
-                GameTextInputState ns{};
-                ns.text_UTF8 = w.keep.c_str();
-                ns.text_length = int32_t(w.keep.size());
-                ns.selection = { w.keepUnits, w.keepUnits };
-                ns.composingRegion = w.keepUnits ? GameTextInputSpan{ 0, w.keepUnits } : GameTextInputSpan{ SPAN_UNDEFINED, SPAN_UNDEFINED };
-                GameActivity_setTextInputState(gui.app->activity, &ns);
+            uint32_t erase = 0;
+            std::vector<char32_t> text;
+            gui.textMirror.update(w.units.data(), int32_t(w.units.size()), w.composeStart, w.composeEnd, &erase, &text);
+            for(uint32_t i = 0; i < erase; ++i){
+                detail::inputKey(*gui.input, Key::BACKSPACE, true);
+                detail::inputKey(*gui.input, Key::BACKSPACE, false);
             }
-            for(char32_t c : w.committed) detail::inputText(*gui.input, c);
+            for(char32_t c : text) detail::inputText(*gui.input, c);
+        }
+        // IME 동작(완료·이동·검색 등, 값은 버림)은 Enter 를 누르고 뗀 것으로 — web 의 숨긴 입력칸 Enter 와 같은 꼴(R3).
+        // 동작 직전에 IME 가 조합을 끝내 확정하므로 그 글을 낸 뒤에 둡니다(명령은 글보다 먼저 처리되므로 미뤄 둔 것).
+        if(gui.editorAction){
+            gui.editorAction = false;
+            detail::inputKey(*gui.input, Key::ENTER, true);
+            detail::inputKey(*gui.input, Key::ENTER, false);
         }
 
         // 클립보드 요청. ClipboardManager 를 JNI 로 부릅니다(android 10 부터 초점이 있는 앱만 읽을 수 있음 — 못 읽으면 빈 글).
@@ -718,6 +708,16 @@ namespace yr {
     // GameActivity 가 Java 메인 스레드로 넘겨 부릅니다(아무 스레드에서나 됨).
     void Window::showSoftKeyboard(){
         if(!isValid()) return;
+        // 내려 있는 동안 남은 버퍼를 비우고 띄웁니다. 떠 있는 동안 비우면 IME 가 조합을 끊으므로(R4) 그때는 그대로 둡니다.
+        if(!GameActivity_isSoftwareKeyboardVisible(gui.app->activity)){
+            GameTextInputState ns{};
+            ns.text_UTF8 = "";
+            ns.text_length = 0;
+            ns.selection = { 0, 0 };
+            ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };
+            GameActivity_setTextInputState(gui.app->activity, &ns);
+            gui.textMirror.reset();
+        }
         GameActivity_showSoftInput(gui.app->activity, 0);
     }
 
