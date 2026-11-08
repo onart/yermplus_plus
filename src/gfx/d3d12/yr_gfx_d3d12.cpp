@@ -3515,6 +3515,49 @@ namespace yr {
         /// 셰이더 읽기 상태. 정점·조각 단계 어디서든 읽을 수 있게 둘 다 켭니다(Vulkan 의 SHADER_READ_ONLY_OPTIMAL 자리).
         constexpr D3D12_RESOURCE_STATES SHADER_READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
+        /// 한 기록 안에서 샘플러 링에 이미 복사한 샘플러 목록과 그 칸(spec-08a P6 R6). 세트가 바뀔 때마다 샘플러를 링으로 복사하면
+        /// 같은 샘플러를 쓰는 세트가 번갈아 묶일 때(UI 의 흰 텍스처·아틀라스 등) 한 기록에서 2048 칸을 넘기므로, 목록(순서·객체)이 같으면
+        /// 그 칸을 다시 씁니다. 칸은 이 기록의 번호로 떼었으므로 기록이 끝나 그 제출이 끝날 때까지 돌려받히지 않습니다.
+        /// 기록을 열 때 비웁니다. 세트는 기록 동안 번호가 찍혀 살아 있으므로(markUsed) 그 샘플러 목록을 그대로 비교합니다.
+        struct SamplerTableCache {
+            static constexpr uint32_t CAPACITY = 8;   // 서로 다른 목록 수. 넘치면 가장 오래된 것을 덮음
+            struct Entry {
+                const SetObject* set = nullptr;   // 목록을 읽을 세트(같은 목록의 다른 세트일 수 있음)
+                uint32_t start = 0;               // 링 칸
+            };
+            Entry entries[CAPACITY];
+            uint32_t count = 0;   // 찬 칸 수
+            uint32_t next = 0;    // 다음에 덮을 칸
+
+            /// 이 기록에서 set 과 같은 샘플러 목록을 복사했으면 그 칸을 *start 에 두고 true.
+            bool find(const SetObject* set, uint32_t* start) const {
+                const size_t n = set->samplers.size();
+                for(uint32_t i = 0; i < count; ++i) {
+                    const SetObject* e = entries[i].set;
+                    if(e != set) {
+                        if(e->samplers.size() != n) continue;
+                        size_t k = 0;
+                        while(k < n && e->samplers[k].get() == set->samplers[k].get()) ++k;
+                        if(k != n) continue;
+                    }
+                    *start = entries[i].start;
+                    return true;
+                }
+                return false;
+            }
+
+            void remember(const SetObject* set, uint32_t start) {
+                entries[next] = Entry{ set, start };
+                next = (next + 1) % CAPACITY;
+                if(count < CAPACITY) ++count;
+            }
+
+            void clear() {
+                count = 0;
+                next = 0;
+            }
+        };
+
         /// 렌더 패스(오프스크린·화면). 타깃 이미지는 텍스처 객체로 만들어 Texture 핸들로 쥡니다(sampledAfter 면 colorTarget 이 그대로 돌려줌).
         /// 화면 패스(PresentGraph)는 색 타깃 0 이 스왑체인 백버퍼라 colors 가 비고, 그 리소스와 RTV 를 present 노드가 프레임마다 넣습니다
         /// (그 상태 전이 PRESENT ↔ RENDER_TARGET 도 present 노드가 침).
@@ -3569,6 +3612,7 @@ namespace yr {
             const RootSignatureEntry* root = nullptr;  // 명령 목록에 묶인 루트 서명
             WantedSet wanted[SHADER_SET_COUNT];
             BoundSet bound[SHADER_SET_COUNT];
+            SamplerTableCache samplerTables;           // 이 기록에서 링에 복사한 샘플러 목록(open 이 비움)
             D3D12_GPU_VIRTUAL_ADDRESS boundVertex = 0, boundInstance = 0, boundIndex = 0;   // 같은 버퍼(사본)면 다시 묶지 않음
 
             ~RenderPassObject() override { releaseGpu(); }
@@ -3663,6 +3707,7 @@ namespace yr {
                 root = nullptr;
                 for(WantedSet& w : wanted) w = WantedSet{};
                 for(BoundSet& b : bound) b = BoundSet{};
+                samplerTables.clear();
                 boundVertex = boundInstance = boundIndex = 0;
 
                 const bool hasDepth = options.depth.format != TextureFormat::NONE && (!chain || chainDepth);
@@ -4121,30 +4166,34 @@ namespace yr {
             }
             if(rp.samplerTable >= 0 && !sameSet) {
                 // 샘플러 원본을 링의 연속 칸으로 복사. 모자라면 오래된 제출을 기다려 돌려받고(tick 만), 기다릴 수 없으면 알리고 건너뜀
-                const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                // 이 기록에서 같은 샘플러 목록을 이미 복사했으면 그 칸을 다시 씀(R6)
                 DescriptorRing& ring = ctx->samplerRing;
                 uint32_t start = 0;
-                std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
-                if(ctx->pool) lock.lock();
-                if(!p->used) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
-                while(!ring.allocate(n, p->serial, &start)) {
-                    if(p->used || ring.spans.empty() || ring.spans.front().serial == p->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
-                        YR_DEBUG_ALERT("sampler descriptor ring is full", p->used ? "during parallel recording" : "within one recording");
-                        return;
+                if(!p->samplerTables.find(w.set, &start)) {
+                    const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                    std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
+                    if(ctx->pool) lock.lock();
+                    if(!p->used) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    while(!ring.allocate(n, p->serial, &start)) {
+                        if(p->used || ring.spans.empty() || ring.spans.front().serial == p->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
+                            YR_DEBUG_ALERT("sampler descriptor ring is full", p->used ? "during parallel recording" : "within one recording");
+                            return;
+                        }
+                        ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
                     }
-                    ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    if(lock.owns_lock()) lock.unlock();
+                    D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
+                    UINT ones[std::size(sources)]{};
+                    if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
+                    for(uint32_t i = 0; i < n; ++i) {
+                        sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
+                        ones[i] = 1;
+                    }
+                    const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
+                    const UINT dstCount = n;
+                    ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    p->samplerTables.remember(w.set, start);
                 }
-                if(lock.owns_lock()) lock.unlock();
-                D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
-                UINT ones[std::size(sources)]{};
-                if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
-                for(uint32_t i = 0; i < n; ++i) {
-                    sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
-                    ones[i] = 1;
-                }
-                const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
-                const UINT dstCount = n;
-                ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                 p->list->SetGraphicsRootDescriptorTable(static_cast<UINT>(rp.samplerTable), ring.gpuAt(start));
             }
             const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
@@ -5113,6 +5162,7 @@ namespace yr {
             const RootSignatureEntry* root = nullptr;                // 명령 목록에 묶인 루트 서명
             RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
             RenderPassObject::BoundSet bound[SHADER_SET_COUNT];
+            SamplerTableCache samplerTables;                         // 이 기록에서 링에 복사한 샘플러 목록(기록 몸통이 비움)
             std::vector<SetObject::StorageUse> states;              // 이 노드가 COMMON 에서 옮긴 저장 리소스의 지금 상태
             // ---- 가속 구조 빌드(spec-09a RT2, 직렬 노드만) ----
             std::vector<AccelObject*> builds;          // 모은 빌드(memoryBarrier·dispatch·기록 끝에서 냄)
@@ -5343,30 +5393,34 @@ namespace yr {
             }
             if(rp.samplerTable >= 0 && !sameSet) {
                 // RenderPass::draw 와 같음(잠그고 떼기, 거두기·기다리기는 tick 만)
-                const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                // 이 기록에서 같은 샘플러 목록을 이미 복사했으면 그 칸을 다시 씀(R6)
                 DescriptorRing& ring = ctx->samplerRing;
                 uint32_t start = 0;
-                std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
-                if(ctx->pool) lock.lock();
-                if(!d->parallelJob) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
-                while(!ring.allocate(n, d->serial, &start)) {
-                    if(d->parallelJob || ring.spans.empty() || ring.spans.front().serial == d->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
-                        YR_DEBUG_ALERT("sampler descriptor ring is full", d->parallelJob ? "during parallel recording" : "within one recording");
-                        return;
+                if(!d->samplerTables.find(w.set, &start)) {
+                    const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                    std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
+                    if(ctx->pool) lock.lock();
+                    if(!d->parallelJob) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    while(!ring.allocate(n, d->serial, &start)) {
+                        if(d->parallelJob || ring.spans.empty() || ring.spans.front().serial == d->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
+                            YR_DEBUG_ALERT("sampler descriptor ring is full", d->parallelJob ? "during parallel recording" : "within one recording");
+                            return;
+                        }
+                        ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
                     }
-                    ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    if(lock.owns_lock()) lock.unlock();
+                    D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
+                    UINT ones[std::size(sources)]{};
+                    if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
+                    for(uint32_t i = 0; i < n; ++i) {
+                        sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
+                        ones[i] = 1;
+                    }
+                    const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
+                    const UINT dstCount = n;
+                    ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    d->samplerTables.remember(w.set, start);
                 }
-                if(lock.owns_lock()) lock.unlock();
-                D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
-                UINT ones[std::size(sources)]{};
-                if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
-                for(uint32_t i = 0; i < n; ++i) {
-                    sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
-                    ones[i] = 1;
-                }
-                const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
-                const UINT dstCount = n;
-                ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
                 d->cmd->SetComputeRootDescriptorTable(static_cast<UINT>(rp.samplerTable), ring.gpuAt(start));
             }
             // 동적 UBO 는 루트 CBV, 동적 저장 버퍼는 셰이더가 읽기만 하면 루트 SRV, 아니면 루트 UAV
@@ -5488,6 +5542,7 @@ namespace yr {
             d->root = nullptr;
             for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
             for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
+            d->samplerTables.clear();
             d->states.clear();
             d->builds.clear();
             d->built = false;
