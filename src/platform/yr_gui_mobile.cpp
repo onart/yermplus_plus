@@ -37,6 +37,7 @@ namespace yr {
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
         detail::TextMirror textMirror;   // 소프트 키보드 버퍼의 거울(확정 글의 차이 → 문자·지우기, R4)
         bool editorAction = false;       // IME 동작(완료 등)이 옴 — 이번 글을 낸 뒤 Enter 로(R3)
+        std::vector<char16_t> imeUnits;  // 마지막으로 읽은 IME 버퍼 전체(cancelComposition 이 조합을 확정 글로 바꿔 되돌려 씀)
 #if defined(YR_USE_GLES3)
         // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
         // 표면은 ANativeWindow 가 붙어 있는 동안만(INIT_WINDOW 에서 만들고 TERM_WINDOW 에서 버림).
@@ -236,7 +237,10 @@ namespace yr {
         if(e->action == AKEY_EVENT_ACTION_DOWN && e->unicodeChar != 0 && !GameActivity_isSoftwareKeyboardVisible(gui.app->activity)){
             detail::inputText(*gui.input, char32_t(uint32_t(e->unicodeChar)));
         }
-        if(e->repeatCount > 0) return;
+        if(e->repeatCount > 0){
+            if(e->action == AKEY_EVENT_ACTION_DOWN) detail::inputKeyRepeat(*gui.input, mapKey(e->keyCode));
+            return;
+        }
         if(e->action != AKEY_EVENT_ACTION_DOWN && e->action != AKEY_EVENT_ACTION_UP) return;
         detail::inputKey(*gui.input, mapKey(e->keyCode), e->action == AKEY_EVENT_ACTION_DOWN);
     }
@@ -310,6 +314,7 @@ namespace yr {
     struct TextStateWork {
         std::vector<char16_t> units;       // 버퍼 전체(UTF-16 단위)
         int32_t composeStart = -1, composeEnd = -1;   // 조합 구역(단위 번호, 없으면 -1)
+        int32_t selectionEnd = -1;                    // 커서(선택 끝, 단위 번호)
     };
 
     /// GameTextInput 상태 → UTF-16 단위와 조합 구역. 글은 수정 UTF-8(UTF-16 단위마다 따로, 서로게이트도 3 바이트씩)이고,
@@ -343,6 +348,7 @@ namespace yr {
         }
         w.composeStart = st->composingRegion.start;
         w.composeEnd = st->composingRegion.end;
+        w.selectionEnd = st->selection.end;
     }
 
     /// 이 스레드의 JNIEnv. 붙어 있지 않으면 붙였다가 뗍니다. 지역 참조는 틀(PushLocalFrame) 안에서 만들고 나갈 때 한꺼번에 놓습니다
@@ -543,6 +549,25 @@ namespace yr {
                 detail::inputKey(*gui.input, Key::BACKSPACE, false);
             }
             for(char32_t c : text) detail::inputText(*gui.input, c);
+            // 조합 중 글 = 조합 구역(TextMirror 와 같은 거름 — 맞지 않는 구역은 조합 없음). 커서는 구역 안의 선택 끝(코드 포인트).
+            std::vector<char32_t> comp;
+            uint32_t cursor = 0;
+            const int32_t size = int32_t(w.units.size()), cs = w.composeStart, ce = w.composeEnd;
+            if(cs >= 0 && ce > cs && ce <= size){
+                const int32_t caret = w.selectionEnd < cs ? cs : w.selectionEnd > ce ? ce : w.selectionEnd;
+                for(int32_t i = cs; i < ce; ++i){
+                    const char16_t u = w.units[size_t(i)];
+                    if(i == caret) cursor = uint32_t(comp.size());
+                    if(u >= 0xD800 && u <= 0xDBFF && i + 1 < ce && w.units[size_t(i) + 1] >= 0xDC00 && w.units[size_t(i) + 1] <= 0xDFFF){
+                        comp.push_back(char32_t(0x10000 + ((u - 0xD800) << 10) + (w.units[size_t(i) + 1] - 0xDC00)));
+                        ++i;
+                    }
+                    else comp.push_back(char32_t(u));
+                }
+                if(caret >= ce) cursor = uint32_t(comp.size());
+            }
+            detail::inputComposition(*gui.input, comp.data(), comp.size(), cursor);
+            gui.imeUnits.swap(w.units);
         }
         // IME 동작(완료·이동·검색 등, 값은 버림)은 Enter 를 누르고 뗀 것으로 — web 의 숨긴 입력칸 Enter 와 같은 꼴(R3).
         // 동작 직전에 IME 가 조합을 끝내 확정하므로 그 글을 낸 뒤에 둡니다(명령은 글보다 먼저 처리되므로 미뤄 둔 것).
@@ -717,6 +742,8 @@ namespace yr {
             ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };
             GameActivity_setTextInputState(gui.app->activity, &ns);
             gui.textMirror.reset();
+            gui.imeUnits.clear();
+            detail::inputComposition(*gui.input, nullptr, 0, 0);
         }
         GameActivity_showSoftInput(gui.app->activity, 0);
     }
@@ -725,6 +752,40 @@ namespace yr {
         if(!isValid()) return;
         GameActivity_hideSoftInput(gui.app->activity, 0);
     }
+
+    // 조합 구역을 지운 같은 글을 IME 에 되돌려 써서 조합을 끝내고(조합 글은 확정 글로 남음 — 입력칸이 이미 넣은 것), 거울도 그 글을
+    // 낸 것으로 맞춥니다(뒤에 IME 가 같은 글을 확정으로 보내도 차이가 없음).
+    void Window::cancelComposition(){
+        if(!isValid()) return;
+        if(gui.input->composing.empty()) return;
+        detail::inputComposition(*gui.input, nullptr, 0, 0);
+        const std::vector<char16_t>& u = gui.imeUnits;
+        std::string text;   // 수정 UTF-8(단위마다 — 서로게이트도 3 바이트씩)
+        for(char16_t c : u){
+            if(c < 0x80 && c != 0) text.push_back(char(c));
+            else if(c < 0x800){
+                text.push_back(char(0xC0 | (c >> 6)));
+                text.push_back(char(0x80 | (c & 0x3F)));
+            }
+            else{
+                text.push_back(char(0xE0 | (c >> 12)));
+                text.push_back(char(0x80 | ((c >> 6) & 0x3F)));
+                text.push_back(char(0x80 | (c & 0x3F)));
+            }
+        }
+        GameTextInputState ns{};
+        ns.text_UTF8 = text.c_str();
+        ns.text_length = int32_t(text.size());
+        ns.selection = { int32_t(u.size()), int32_t(u.size()) };
+        ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };
+        GameActivity_setTextInputState(gui.app->activity, &ns);
+        uint32_t erase = 0;
+        std::vector<char32_t> ignored;
+        gui.textMirror.update(u.data(), int32_t(u.size()), -1, -1, &erase, &ignored);
+    }
+
+    // OS IME 의 후보 창 자리는 IME 가 정합니다(GameTextInput 에 커서 사각형을 넘기는 길이 없음).
+    void Window::setTextCaret(vec2, vec2){}
 
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;

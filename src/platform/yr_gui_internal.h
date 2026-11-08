@@ -112,6 +112,13 @@ namespace yr::detail {
         TicketVector<TextCallback, 4> textCallbacks;
         /// requestClipboardText 가 쌓은 것. 플랫폼 구현이 pollEvents 안에서 글을 얻어 deliverClipboard 로 넘깁니다.
         std::vector<ClipboardCallback> clipboardRequests;
+
+        // ---- 조합(P6) ----
+        /// 지금 조합 중인 글(프레임과 무관하게 이어짐 — 플랫폼이 inputComposition 으로 바꿈).
+        std::vector<char32_t> composing;
+        uint32_t composingCursor = 0;
+        /// 손조합 창의 한/영 상태(PC 만 씀).
+        bool hangulMode = false;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };
@@ -122,6 +129,10 @@ namespace yr::detail {
     /// 입력 프레임을 하나 넘깁니다. pollEvents 가 이벤트를 처리하기 전에 한 번 부릅니다.
     void beginInputFrame();
     void inputKey(InputState& s, Key key, bool down);
+    /// 길게 눌러 생긴 반복 하나. frameKeys 에만 넣습니다(눌림 상태·키 콜백은 그대로).
+    void inputKeyRepeat(InputState& s, Key key);
+    /// 조합 중인 글을 바꿉니다(text 가 비면 조합 없음). cursor 는 0~size 로 자릅니다.
+    void inputComposition(InputState& s, const char32_t* text, size_t size, uint32_t cursor);
     void inputMouseButton(InputState& s, MouseButton button, bool down);
     void inputCursor(InputState& s, vec2 pos);
     void inputScroll(InputState& s, vec2 delta);

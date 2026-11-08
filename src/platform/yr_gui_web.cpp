@@ -29,6 +29,8 @@ namespace yr {
         detail::WindowGfx gfx{};
         std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
         bool clipboardReading = false;               // navigator.clipboard.readText 를 기다리는 중(Module.yrClip 에 결과)
+        int compositionVersion = 0;                  // 마지막으로 읽은 Module.yrCompVer(조합 글이 바뀔 때마다 늚)
+        float caret[4] = { -1, -1, -1, -1 };         // 마지막으로 옮긴 숨긴 입력칸 자리(setTextCaret)
 #if defined(YR_USE_WEBGL)
         EMSCRIPTEN_WEBGL_CONTEXT_HANDLE glContext{}; // 캔버스의 WebGL2 컨텍스트. 창과 함께 만들고 지웁니다
 #endif
@@ -43,6 +45,7 @@ namespace yr {
         enum class Type : uint8_t { KEY, TEXT, BUTTON, CURSOR, SCROLL, TOUCH, RELEASE_ALL };
         Type type;
         bool down = false;
+        bool repeat = false;    // KEY: 길게 눌러 생긴 반복
         detail::TouchAction touch = detail::TouchAction::DOWN;
         uint16_t code = 0;      // Key 또는 MouseButton
         int64_t id = 0;         // 터치 identifier, TEXT 는 코드 포인트
@@ -198,12 +201,21 @@ namespace yr {
                 pendingInput.emplace_back(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
             }
         }
-        if(e->repeat) return area ? EM_FALSE : EM_TRUE;
+        // IME 가 처리 중인 키(keyCode 229 — 조합 중 백스페이스·Enter 등)는 키로 내지 않습니다. 조합을 고치는 것이라 입력칸의 확정 글을
+        // 지우면 안 되고, 조합 중 Enter 는 확정(compositionend) 뒤에 keyCode 13 으로 한 번 더 옵니다(Chromium).
+        if(area && e->keyCode == 229) return EM_FALSE;
+        // 입력칸이 앞서 확정한 글을 이 키보다 먼저 넣습니다(확정 → Enter 차례가 KeyInput::textIndex 에 남게).
+        for(;;){
+            const int c = EM_ASM_INT({ var q = Module.yrText; return q && q.length ? q.shift() : -1; });
+            if(c < 0) break;
+            pendingInput.emplace_back(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
+        }
         const Key k = mapCode(e->code);
         if(k != Key::COUNT){
             WebInput& in = pendingInput.emplace_back(WebInput{ WebInput::Type::KEY });
             in.code = uint16_t(k);
             in.down = type == EMSCRIPTEN_EVENT_KEYDOWN;
+            in.repeat = e->repeat != 0 && in.down;
         }
         // 브라우저 기본 동작(스크롤 등) 차단. 입력칸에 포커스가 있으면 글자가 칸에 들어가야 하므로 막지 않습니다.
         return area ? EM_FALSE : EM_TRUE;
@@ -309,7 +321,9 @@ namespace yr {
         emscripten_set_beforeunload_callback(nullptr, onBeforeUnload);
 
         // 숨긴 입력칸. showSoftKeyboard 가 포커스를 주면 모바일 브라우저가 키보드를 띄우고, 브라우저 IME 가 조합한 글이
-        // 이 칸에 들어옵니다. 조합이 끝난 글만 코드 포인트로 쌓고(pollEvents 가 꺼냄) 칸을 비웁니다. 조합 중 글은 P6.
+        // 이 칸에 들어옵니다. 조합이 끝난 글만 코드 포인트로 쌓고(pollEvents 가 꺼냄) 칸을 비웁니다. 조합 중 글은 compositionupdate 의
+        // data 로 받아 Module.yrComp 에 두고 Module.yrCompVer 를 늘립니다(pollEvents 가 바뀌었을 때만 읽음). Module.yrDrop 이면
+        // (cancelComposition) 다음 compositionend 의 글을 버립니다.
         EM_ASM({
             var t = document.createElement('textarea');
             t.id = 'yr-text-input';
@@ -326,8 +340,25 @@ namespace yr {
                 t.value = "";
                 for (var ch of s) Module.yrText.push(ch.codePointAt(0));
             };
+            Module.yrComp = [];
+            Module.yrCompVer = 0;
+            Module.yrDrop = false;
+            var setComp = function(s) {
+                Module.yrComp = [];
+                for (var ch of s) Module.yrComp.push(ch.codePointAt(0));
+                Module.yrCompVer++;
+            };
             t.addEventListener('input', function(e) { if (!e.isComposing) take(); });
-            t.addEventListener('compositionend', function() { take(); });
+            t.addEventListener('compositionupdate', function(e) { setComp(e.data || ""); });
+            t.addEventListener('compositionend', function() {
+                if (Module.yrComp.length) setComp("");
+                if (Module.yrDrop) {
+                    Module.yrDrop = false;
+                    t.value = "";
+                    return;
+                }
+                take();
+            });
             Module.yrTextArea = t;
         });
     }
@@ -359,6 +390,7 @@ namespace yr {
             if (Module.yrTextArea) Module.yrTextArea.remove();
             Module.yrTextArea = null;
             Module.yrText = [];
+            Module.yrComp = [];
             Module.yrClip = null;
         });
     }
@@ -438,7 +470,10 @@ namespace yr {
         detail::beginInputFrame();
         for(const WebInput& in : pendingInput){
             switch(in.type){
-                case WebInput::Type::KEY: detail::inputKey(*gui.input, Key(in.code), in.down); break;
+                case WebInput::Type::KEY:
+                    if(in.repeat) detail::inputKeyRepeat(*gui.input, Key(in.code));
+                    else detail::inputKey(*gui.input, Key(in.code), in.down);
+                    break;
                 case WebInput::Type::TEXT: detail::inputText(*gui.input, char32_t(in.id)); break;
                 case WebInput::Type::BUTTON: detail::inputMouseButton(*gui.input, MouseButton(in.code), in.down); break;
                 case WebInput::Type::CURSOR: detail::inputCursor(*gui.input, in.v); break;
@@ -453,6 +488,15 @@ namespace yr {
             const int c = EM_ASM_INT({ var q = Module.yrText; return q && q.length ? q.shift() : -1; });
             if(c < 0) break;
             detail::inputText(*gui.input, char32_t(c));
+        }
+        // 조합 중 글(바뀌었을 때만 읽음). 커서는 늘 조합 끝(브라우저가 조합 안 커서를 주지 않음).
+        const int compositionVersion = EM_ASM_INT({ return Module.yrCompVer | 0; });
+        if(compositionVersion != gui.compositionVersion){
+            gui.compositionVersion = compositionVersion;
+            const int n = EM_ASM_INT({ return Module.yrComp ? Module.yrComp.length : 0; });
+            std::vector<char32_t> comp(size_t(n > 0 ? n : 0));
+            if(n > 0) EM_ASM({ for (var i = 0; i < $1; i++) HEAPU32[($0 >> 2) + i] = Module.yrComp[i]; }, comp.data(), n);
+            detail::inputComposition(*gui.input, comp.data(), comp.size(), uint32_t(comp.size()));
         }
         // 클립보드 읽기는 비동기입니다. 요청이 있으면 한 번 시작하고, 끝난 뒤의 pollEvents 에서 그동안 쌓인 요청을 모두 채웁니다.
         if(gui.clipboardReading){
@@ -499,6 +543,40 @@ namespace yr {
     void Window::hideSoftKeyboard(){
         if(!isValid()) return;
         EM_ASM({ if (Module.yrTextArea && document.activeElement === Module.yrTextArea) Module.yrTextArea.blur(); });
+    }
+
+    void Window::cancelComposition(){
+        if(!isValid()) return;
+        detail::inputComposition(*gui.input, nullptr, 0, 0);
+        // 브라우저의 조합은 입력칸에서 포커스를 빼야 끝납니다. 끝나며 오는 compositionend 의 글은 버리고, 포커스는 되돌립니다.
+        EM_ASM({
+            var t = Module.yrTextArea;
+            if (!t || !Module.yrComp || !Module.yrComp.length) return;
+            Module.yrDrop = true;
+            var had = document.activeElement === t;
+            t.blur();   // compositionend 가 (대개 이 안에서) 와서 yrDrop 을 내림 — 늦게 와도 그 글은 버림
+            t.value = "";
+            Module.yrComp = [];
+            Module.yrCompVer++;
+            if (had) t.focus({ preventScroll: true });
+        });
+        gui.compositionVersion = EM_ASM_INT({ return Module.yrCompVer | 0; });
+    }
+
+    void Window::setTextCaret(vec2 pos, vec2 size){
+        if(!isValid()) return;
+        if(gui.caret[0] == pos.x && gui.caret[1] == pos.y && gui.caret[2] == size.x && gui.caret[3] == size.y) return;
+        gui.caret[0] = pos.x; gui.caret[1] = pos.y; gui.caret[2] = size.x; gui.caret[3] = size.y;
+        // 캔버스 CSS 픽셀 = drawing buffer 픽셀(창 좌표 정책). 칸은 보이지 않지만 브라우저가 조합·후보 창을 그 자리에 둡니다.
+        EM_ASM({
+            var t = Module.yrTextArea;
+            var c = document.querySelector(UTF8ToString($4));
+            if (!t || !c) return;
+            var r = c.getBoundingClientRect();
+            t.style.left = (r.left + $0) + 'px';
+            t.style.top = (r.top + $1) + 'px';
+            t.style.height = Math.max(1, $3) + 'px';
+        }, pos.x, pos.y, size.x, size.y, gui.canvas);
     }
 
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------

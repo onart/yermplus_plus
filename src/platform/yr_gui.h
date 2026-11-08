@@ -45,10 +45,16 @@ namespace yr {
         COUNT
     };
 
-    /// 한 프레임 안에 들어온 키 입력 하나. 길게 눌러 생기는 반복 입력은 들어가지 않습니다.
+    /// 한 프레임 안에 들어온 키 입력 하나.
     struct KeyInput {
         Key key;
         bool down;
+        /// 이 키 앞에 이번 프레임 frameTextInputs 에 들어온 문자 수. 키와 문자를 들어온 차례로 섞을 때 씁니다
+        /// (손조합의 Enter 는 마지막 음절 확정 → Enter, android 의 고침은 지우기 → 문자).
+        uint32_t textIndex = 0;
+        /// 길게 눌러 생긴 OS 반복(down 은 true). 반복은 이 목록에만 들어가고 isKeyDown·isKeyDownNow·키 콜백은 보지 않습니다.
+        /// 반복 속도는 OS 설정입니다.
+        bool repeat = false;
     };
 
     /// 터치 하나. 창마다 고정 칸(MAX_TOUCHES)에 담기고, 같은 터치는 끝날 때까지 같은 칸에 있습니다.
@@ -93,6 +99,10 @@ namespace yr {
         /// true 면 창을 화면에 보이지 않게 만듭니다(포커스도 가져가지 않음). 데스크톱(windows·linux)만 뜻이 있고,
         /// android·web 은 이 칸을 무시하고 늘 보입니다. 숨긴 창도 이벤트·tick·프레임버퍼 크기는 보이는 창과 같습니다.
         bool hidden = false;
+        /// true 면 한글 두벌식 손조합을 씁니다(PC 만 — android·web 은 무시하고 OS IME). Windows 는 창의 IME 문맥을 떼어
+        /// OS IME 를 끄고, 날 키를 엔진이 조합해 composingText·확정 문자로 냅니다. 한/영 바꿈은 한/영 키와 오른쪽 Alt,
+        /// 처음은 영문입니다(isHangulMode). false(기본)면 PC 는 OS IME 가 확정한 문자만 받습니다.
+        bool handComposition = false;
         char titleu8[128] = u8"YERM";
     };
 
@@ -150,6 +160,20 @@ namespace yr {
             /// 이번 프레임에 들어온 확정 문자를 들어온 순서대로(TextCallback 과 같은 거름).
             /// 문자는 늘 받습니다(켜고 끄는 함수가 없음). 문자를 쓸지는 응용단(UI 의 입력칸 등)이 정합니다.
             ConstRange<char32_t> frameTextInputs() const;
+            /// 지금 조합 중인 글(코드 포인트, 확정 전). 없으면 빈 범위. 프레임마다 질의합니다(바뀜 콜백 없음). android·web 은
+            /// OS IME 의 조합 구역, PC 손조합 창은 엔진이 조합 중인 음절입니다. 확정되면 frameTextInputs 로 오고 여기서 빠집니다.
+            /// 범위는 다음 pollEvents·cancelComposition 까지 유효합니다.
+            ConstRange<char32_t> composingText() const;
+            /// 조합 중인 글 안의 커서(코드 포인트 번호, 0~composingText().size()).
+            uint32_t composingCursor() const;
+            /// 지금 조합을 보내지 않고 버립니다(입력칸이 보이던 조합 글을 스스로 확정으로 넣은 뒤 — 포커스 잃음 등).
+            /// 그 뒤 OS IME 가 늦게 보내는 같은 글의 확정은 오지 않습니다.
+            void cancelComposition();
+            /// 캐럿 사각형(창 왼쪽 위 기준 픽셀)을 알립니다. web 은 숨긴 입력칸을 그 자리로 옮겨 브라우저의 조합·후보 창이 거기
+            /// 뜨게 합니다. android·PC 는 할 일이 없습니다(PC 손조합은 후보 창이 없음, Windows IMM32 자리 잡기는 하지 않음).
+            void setTextCaret(vec2 pos, vec2 size);
+            /// 손조합 창이 지금 한글 입력인지. 손조합이 아닌 창은 늘 false.
+            bool isHangulMode() const;
         public:
             // ---- 클립보드·소프트 키보드 ----
             /// 클립보드에 UTF-8 글을 씁니다. web 은 브라우저에 맡기고 결과를 알 수 없습니다(사용자 조작 직후가 아니면

@@ -16,6 +16,7 @@ namespace yr::ui {
             r.add("scroll", [] { return std::unique_ptr<Element>(new ScrollList()); });
             r.add("dropdown", [] { return std::unique_ptr<Element>(new Dropdown()); });
             r.add("option", [] { return std::unique_ptr<Element>(new Option()); });
+            r.add("input", [] { return std::unique_ptr<Element>(new TextField()); });
             return r;
         }();
         return table;

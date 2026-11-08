@@ -63,10 +63,26 @@ namespace yr {
             s.frameKeys.clear();
             s.frameKeysFrame = inputFrame;
         }
-        s.frameKeys.push_back(KeyInput{ key, down });
+        const uint32_t textIndex = s.frameTextFrame == inputFrame ? uint32_t(s.frameText.size()) : 0u;
+        s.frameKeys.push_back(KeyInput{ key, down, textIndex, false });
         if (auto& cbs = s.keyCallbacks[i]) {
             cbs->forEach([key, down](KeyCallback& f) { f(key, down); });
         }
+    }
+
+    void detail::inputKeyRepeat(InputState& s, Key key) {
+        if (static_cast<size_t>(key) >= static_cast<size_t>(Key::COUNT)) { return; }
+        if (s.frameKeysFrame != inputFrame) {
+            s.frameKeys.clear();
+            s.frameKeysFrame = inputFrame;
+        }
+        const uint32_t textIndex = s.frameTextFrame == inputFrame ? uint32_t(s.frameText.size()) : 0u;
+        s.frameKeys.push_back(KeyInput{ key, true, textIndex, true });
+    }
+
+    void detail::inputComposition(InputState& s, const char32_t* text, size_t size, uint32_t cursor) {
+        s.composing.assign(text, text + size);
+        s.composingCursor = cursor < size ? cursor : uint32_t(size);
     }
 
     void detail::inputMouseButton(InputState& s, MouseButton button, bool down) {
@@ -186,6 +202,22 @@ namespace yr {
         const detail::InputState* s = detail::inputState(*this);
         if (!s || s->frameTextFrame != inputFrame || s->frameText.empty()) { return { nullptr, nullptr }; }
         return { s->frameText.data(), s->frameText.data() + s->frameText.size() };
+    }
+
+    ConstRange<char32_t> Window::composingText() const {
+        const detail::InputState* s = detail::inputState(*this);
+        if (!s || s->composing.empty()) { return { nullptr, nullptr }; }
+        return { s->composing.data(), s->composing.data() + s->composing.size() };
+    }
+
+    uint32_t Window::composingCursor() const {
+        const detail::InputState* s = detail::inputState(*this);
+        return s ? s->composingCursor : 0u;
+    }
+
+    bool Window::isHangulMode() const {
+        const detail::InputState* s = detail::inputState(*this);
+        return s && s->hangulMode;
     }
 
     void Window::requestClipboardText(ClipboardCallback callback) {

@@ -917,13 +917,25 @@ namespace yr::ui {
         return true;
     }
 
-    bool Root::key(Key k, bool down) {
+    bool Root::key(Key k, bool down, bool repeat) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::key: called inside an event"); return false; }
         InputScope scope(this);
         Event ev;
         ev.type = EventType::KEY;
         ev.key = k;
-        ev.down = down;
+        ev.down = down || repeat;
+        ev.repeat = repeat;
+        return dispatch(focus_, ev);
+    }
+
+    bool Root::compose(const char32_t* text, uint32_t length, uint32_t cursor) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::compose: called inside an event"); return false; }
+        InputScope scope(this);
+        Event ev;
+        ev.type = EventType::COMPOSE;
+        ev.text = length ? text : nullptr;
+        ev.length = text ? length : 0;
+        ev.cursor = cursor < ev.length ? cursor : ev.length;
         return dispatch(focus_, ev);
     }
 

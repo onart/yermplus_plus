@@ -26,10 +26,12 @@ namespace yr::ui {
         POINTER_MOVE,
         /// 휠(delta 는 Window::scroll 과 같은 단위·방향).
         WHEEL,
-        /// 키 누름·뗌(포커스 성분에게). 길게 눌러 생기는 반복은 오지 않습니다.
+        /// 키 누름·뗌(포커스 성분에게). 길게 눌러 생긴 OS 반복은 down·repeat 가 참인 KEY 로 옵니다.
         KEY,
         /// 확정 문자(포커스 성분에게).
         TEXT,
+        /// 조합 중인 글이 바뀜(포커스 성분에게, OS IME·손조합 — 확정 전). text·length·cursor, 빈 글이면 조합 끝(확정은 TEXT 로 따로 옴).
+        COMPOSE,
         /// 방향 이동 입력(포커스 성분에게). 방향은 아무도 먹지 않으면 루트가 포커스를 그 방향으로 옮깁니다.
         NAVIGATE,
         /// 아래를 막은 층의 바깥(막힌 쪽)을 누름. 그 층의 성분(target)에게 갑니다.
@@ -38,6 +40,8 @@ namespace yr::ui {
         CLICK,
         /// 성분의 값이 사용자 조작으로 바뀜(value 에 새 값). 코드가 set* 로 바꾼 것은 내지 않습니다.
         CHANGE,
+        /// 입력칸에서 Enter(손조합·IME 의 마지막 확정 뒤). 성분이 냅니다.
+        SUBMIT,
         /// 독점을 빼앗김(Root::capturePointer). 옛 독점 성분부터 올라갑니다(누른 리프의 조상인 버튼이 알게). 이 포인터의 뗌은 오지 않습니다.
         POINTER_CANCEL,
         // ---- 그 성분에게만(올라가지 않음, 반환값은 보지 않음) ----
@@ -64,7 +68,13 @@ namespace yr::ui {
         Key key = Key::COUNT;
         /// KEY: 누름이면 true.
         bool down = false;
+        /// KEY: 길게 눌러 생긴 OS 반복(down 도 true).
+        bool repeat = false;
         char32_t codepoint = 0;
+        /// COMPOSE: 조합 중인 글(코드 포인트 length 개, 이벤트 동안만 유효)과 그 안의 커서(0~length).
+        const char32_t* text = nullptr;
+        uint32_t length = 0;
+        uint32_t cursor = 0;
         Navigation navigation = Navigation::CONFIRM;
         /// CHANGE 의 새 값(체크는 0·1, 드롭다운은 고른 번호, 스크롤은 위치(UI 단위)).
         float value = 0;

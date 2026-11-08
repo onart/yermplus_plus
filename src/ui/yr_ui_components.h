@@ -41,6 +41,15 @@
 //           항목은 마크업의 option 자식들의 요소 글(@키 풀림)이거나 setOptions 의 것입니다.
 //   selected  고른 번호(기본 0).
 // option    드롭다운의 항목 글. 보이지 않습니다.
+// input     한 줄 입력칸(P6, ui::TextField). text 처럼 글꼴·크기·색 속성을 쓰되 늘 한 줄(wrap·overflow·text-align·writing 은 보지 않음 —
+//           왼쪽 정렬, 가로)이고, 넘치면 캐럿이 보이게 가로로 밉니다(내용 상자 밖 글자는 잘라 냄). 너비가 fit 이면 글 길이를 따릅니다.
+//           포커스를 받으려면 focusable="true" 가 필요합니다(다른 성분과 같음). 포커스 중: 문자(TEXT)는 캐럿 자리에(선택은 바꿈), 조합 중 글
+//           (COMPOSE)은 캐럿 자리에 밑줄로 보이고(확정되면 TEXT 로 들어옴), 포커스를 잃으면 보이던 조합 글을 확정으로 넣습니다.
+//           키: 왼쪽·오른쪽(Shift 면 선택 넓힘)·Home·End·Backspace·Delete·Ctrl(또는 Super)+A·C·X·V, Enter·숫자판 Enter 는 SUBMIT. 위·아래는
+//           먹지 않아 방향 이동이 됩니다. 누르면 그 자리로 캐럿(Shift 면 선택), 끌면 선택. 글이 사용자 조작으로 바뀌면 CHANGE(value 없음 —
+//           TextField::text 로 읽음). 소프트 키보드·조합 취소·캐럿 자리·클립보드는 ui::Input 이 창에 잇습니다(yr_ui_input.h).
+//   text             처음 글(값 속성 — 처음과 속성 글이 바뀔 때만 따름, "@키" 풂). 사용자 글에는 '@' 풀기를 하지 않습니다.
+//   caret-color      기본 = text-color.   selection-color  기본 "#3366CC80".
 
 #include <string>
 #include <string_view>
@@ -76,18 +85,21 @@ namespace yr::ui {
         void setShownOverride(std::string_view text);
 
 
-    private:
+    protected:
+        // 입력칸(TextField)이 같은 글꼴·배치를 씁니다.
         static constexpr uint32_t MAX_FONTS = 8;
-        std::string_view shown_;
-        std::string override_;
-        bool hasOverride_ = false;
         const Font* fonts_[MAX_FONTS] = {};
         uint32_t fontCount_ = 0;
-        float fontSize_ = 16;
         bool sdf_ = true;
         uint32_t color_ = 0xFFFFFFFFu;
         TextLayoutOptions options_;
         mutable TextLayout layout_;
+
+    private:
+        std::string_view shown_;
+        std::string override_;
+        bool hasOverride_ = false;
+        float fontSize_ = 16;
         mutable bool cached_ = false, cachedOk_ = false;
         mutable float cachedWidth_ = 0, cachedHeight_ = 0, cachedSize_ = 0;
     };
@@ -221,6 +233,50 @@ namespace yr::ui {
     class Option : public Element {
     protected:
         void onPropertiesResolved() override;
+    };
+
+    class Input;
+
+    class TextField : public Text {
+        friend class Input;
+    public:
+        /// 지금 글(UTF-8, 조합 중 글은 뺌). 요소의 글(Element::text)을 가립니다.
+        std::string_view text() const noexcept { return value_; }
+        /// 캐럿 사각형(대상 좌표 픽셀, 성분의 변환 전 — 조합 중이면 조합 안 커서 자리). update 뒤에 맞습니다.
+        Rect caretRect() const;
+
+    protected:
+        void onPropertiesResolved() override;
+        void drawContent(DrawList* list) const override;
+        bool onEvent(const Event& event) override;
+
+    private:
+        /// 선택을 지우고 캐럿 자리에 넣음(사용자 조작). 바뀌었으면 true.
+        bool replaceSelection(const char32_t* chars, size_t count);
+        /// 보이는 글(확정 + 캐럿 자리의 조합)을 다시 만들고 배치를 더럽힘.
+        void rebuild();
+        /// 배치(한 줄)하고 밀기를 캐럿이 보이게 맞춤. 내용 상자 왼쪽 위(x, y)와 너비를 냄. 배치 실패면 false.
+        bool place(float* x, float* y, float* width) const;
+        /// 보이는 글의 코드 포인트 경계 i 의 펜 x(배치 기준, place 뒤).
+        float caretX(uint32_t i) const;
+        /// 붙이기(ui::Input 이 클립보드 글을 받아 부름).
+        void pasteText(std::string_view textu8);
+
+        std::vector<char32_t> chars_;     // 확정 글
+        std::string value_;               // chars_ 의 UTF-8
+        std::string valueText_;           // 마지막으로 따른 text 속성 글
+        bool followed_ = false;           // text 속성을 한 번이라도 따랐는지
+        uint32_t caret_ = 0, anchor_ = 0; // 코드 포인트 번호(선택 = 둘 사이)
+        std::vector<char32_t> comp_;      // 조합 중 글(캐럿 자리에 보임)
+        uint32_t compCursor_ = 0;
+        bool shift_ = false, ctrl_ = false, pressing_ = false;
+        int64_t pointer_ = 0;
+        uint32_t caretColor_ = 0xFFFFFFFFu, selectionColor_ = 0x80CC6633u;
+        bool hasCaretColor_ = false;
+        mutable float scroll_ = 0;        // 가로 밀기(픽셀)
+        // ui::Input 이 창에 잇는 것
+        std::string clipboardOut_;
+        bool hasClipboardOut_ = false, pasteWanted_ = false;
     };
 }
 

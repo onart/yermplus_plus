@@ -1,4 +1,5 @@
 #include "yr_ui_input.h"
+#include "yr_ui_components.h"
 #include "yr_ui_root.h"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ namespace yr::ui {
         owners_.erase(std::remove_if(owners_.begin(), owners_.end(), [root](const Owner& o) { return o.root == root; }), owners_.end());
     }
 
-    void Input::feed(const Window& window) {
+    void Input::feed(Window& window) {
         // 높은 층부터, 같은 층이면 나중에 add 한 것부터.
         std::vector<Root*> order(roots_.rbegin(), roots_.rend());
         std::stable_sort(order.begin(), order.end(), [](const Root* a, const Root* b) { return a->layer() > b->layer(); });
@@ -120,15 +121,23 @@ namespace yr::ui {
                 if (r->wheel(cursor, scroll)) { break; }
             }
         }
+        // 키와 문자는 들어온 차례로: 키 앞의 문자(textIndex 개)를 먼저 줍니다.
+        const ConstRange<char32_t> texts = window.frameTextInputs();
+        size_t given = 0;
         for (const KeyInput& k : window.frameKeyInputs()) {
+            for (; given < k.textIndex && given < texts.size(); ++given) {
+                for (Root* r : order) {
+                    if (r->text(texts.first[given])) { break; }
+                }
+            }
             bool eaten = false;
             for (Root* r : order) {
-                if (r->key(k.key, k.down)) {
+                if (r->key(k.key, k.down && !k.repeat, k.repeat)) {
                     eaten = true;
                     break;
                 }
             }
-            if (eaten || !k.down) { continue; }
+            if (eaten || !k.down || k.repeat) { continue; }
             Navigation n;
             if (k.key == Key::LEFT) { n = Navigation::LEFT; }
             else if (k.key == Key::RIGHT) { n = Navigation::RIGHT; }
@@ -141,10 +150,67 @@ namespace yr::ui {
                 if (r->navigate(n)) { break; }
             }
         }
-        for (char32_t c : window.frameTextInputs()) {
+        for (; given < texts.size(); ++given) {
             for (Root* r : order) {
-                if (r->text(c)) { break; }
+                if (r->text(texts.first[given])) { break; }
             }
+        }
+
+        // ---- 입력칸(P6): 글을 받는 루트의 입력칸이 바뀌었는지 ----
+        Root* fieldRoot = nullptr;
+        TextField* field = nullptr;
+        for (Root* r : order) {
+            if (TextField* f = dynamic_cast<TextField*>(r->focus())) {
+                fieldRoot = r;
+                field = f;
+                break;
+            }
+        }
+        if (field != field_ || fieldRoot != fieldRoot_) {
+            if (field_) { window.cancelComposition(); }   // 옛 입력칸은 BLUR 때 보이던 조합을 확정으로 넣었음
+            if (field) { window.showSoftKeyboard(); }
+            else if (field_) { window.hideSoftKeyboard(); }
+            field_ = field;
+            fieldRoot_ = fieldRoot;
+        }
+        // 조합 중 글이 바뀌었으면 줌(취소한 뒤면 빈 글로).
+        const ConstRange<char32_t> comp = window.composingText();
+        const uint32_t compCursor = window.composingCursor();
+        if (compCursor != composingCursor_ || comp.size() != composing_.size() || !std::equal(comp.begin(), comp.end(), composing_.begin())) {
+            composing_.assign(comp.begin(), comp.end());
+            composingCursor_ = compCursor;
+            for (Root* r : order) {
+                if (r->compose(composing_.data(), uint32_t(composing_.size()), composingCursor_)) { break; }
+            }
+        }
+        // 붙이기 결과(앞 pollEvents 에서 옴) — 같은 입력칸이 아직 그 루트의 포커스일 때만
+        if (paste_ && paste_->ready) {
+            const std::shared_ptr<Paste> p = std::move(paste_);
+            if (std::find(roots_.begin(), roots_.end(), p->root) != roots_.end() && p->root->focus() == p->field) {
+                static_cast<TextField*>(p->root->focus())->pasteText(p->text);
+            }
+        }
+        if (field) {
+            // 복사·붙이기 요청(입력칸이 키 처리에서 남김)
+            if (field->hasClipboardOut_) {
+                field->hasClipboardOut_ = false;
+                window.setClipboardText(field->clipboardOut_.c_str());
+            }
+            if (field->pasteWanted_) {
+                field->pasteWanted_ = false;
+                if (!paste_) {
+                    paste_ = std::make_shared<Paste>();
+                    paste_->root = fieldRoot;
+                    paste_->field = field;
+                    std::shared_ptr<Paste> box = paste_;
+                    window.requestClipboardText([box](const char* textu8, size_t length) {
+                        box->text.assign(textu8, length);
+                        box->ready = true;
+                    });
+                }
+            }
+            const Rect c = field->caretRect();
+            window.setTextCaret(vec2{ c.x, c.y }, vec2{ c.width, c.height });
         }
     }
 }

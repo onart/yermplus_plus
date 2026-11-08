@@ -6,10 +6,13 @@
 //             spun(45° 돌린 단색).
 //   turn      30° 돌린 반투명 상자(clip). 안의 turnchild(icon) 가 오른쪽으로 넘쳐 돌린 좌표의 클립에서 잘림.
 //   ghost     opacity 0.5, scale 1.5. small  12×40 panel(가로 여백이 사각형보다 커서 줄어듦, 가운데 열 없음).
+//   field     입력칸(P6, 40×24, padding 4, 비트맵 F1 16px) 글 "ABBA" + 포커스 + 조합 중 "B" → 내용 상자 32 를 넘어 24 밀림(셋째 'B' 는
+//             왼쪽이 잘림), 조합 밑줄, 오른쪽 끝에 붙은 캐럿. sel  입력칸(60×24) 글 "AB" 전부 선택(Ctrl+A), 포커스 없음 → 선택 사각형.
 //   textbox   clip 상자. 그 안의 label 성분으로 비트맵 글자 "AB"(손 글꼴 F1, 16px)와 SDF 'O'(손 글꼴 F2, 64px, 아래가 넘쳐 잘림)를
 //             목록 끝에 더함(DrawList::addGlyphs).
 // 검사(성분 차 TOLERANCE 이하): 9-slice 조각 안쪽, 단색·블렌드, 축 정렬 클립의 경계 양쪽 픽셀, 돌린 클립 안·밖, 투명도·배율,
-//   줄어든 9-slice, 비트맵 글자(텍셀마다), SDF 원 안·잘린 쪽. 묶음: 그리기 수 = 줄 수(YR_UI_NOBATCH=1 이면 항목 수, 그림은 같아야 함).
+//   줄어든 9-slice, 비트맵 글자(텍셀마다), SDF 원 안·잘린 쪽, 입력칸(잘린 글자 텍셀·밑줄·캐럿·선택·패딩).
+//   setup 에서 진짜 TextLayout 의 글자 경계(collectCarets)를 손으로 센 펜 자리와 맞춥니다. 묶음: 그리기 수 = 줄 수(YR_UI_NOBATCH=1 이면 항목 수, 그림은 같아야 함).
 #include "yr_gputest.h"
 #include "yr_gputest_ui_yrpack.h"
 #include "../../src/core/yr_gfx.h"
@@ -19,7 +22,9 @@
 #include "../../src/platform/yr_file.h"
 #include "../../src/font/yr_font.h"
 #include "../../src/font/yr_text_layout.h"
+#include "../../src/font/yr_font_asset.h"
 #include "../../src/ui/yr_ui_asset.h"
+#include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_draw_list.h"
 #include "../../src/ui/yr_ui_renderer.h"
 #include "../../src/ui/yr_ui_root.h"
@@ -47,6 +52,10 @@ namespace yr {
             "  </box>\n"
             "  <box id=\"ghost\" background=\"#ffffff\" width=\"120\" height=\"60\" anchor=\"bottom-left\" margin=\"20\" opacity=\"0.5\" scale=\"1.5\"/>\n"
             "  <panel id=\"small\" class=\"framed\" width=\"12\" height=\"40\" anchor=\"bottom\" margin=\"20\"/>\n"
+            "  <input id=\"field\" font=\"ut/f1\" font-mode=\"bitmap\" font-size=\"16\" text=\"ABBA\" background=\"#304050\" width=\"40\" height=\"24\"\n"
+            "         padding=\"4\" margin=\"220 0 0 340\" focusable=\"true\"/>\n"
+            "  <input id=\"sel\" font=\"ut/f1\" font-mode=\"bitmap\" font-size=\"16\" text=\"AB\" background=\"#304050\" width=\"60\" height=\"24\"\n"
+            "         padding=\"4\" margin=\"250 0 0 340\" focusable=\"true\"/>\n"
             "  <box id=\"textbox\" background=\"#202020\" width=\"200\" height=\"60\" anchor=\"bottom-right\" margin=\"20\" clip=\"true\">\n"
             "    <box id=\"label\" width=\"fill\" height=\"fill\"/>\n"
             "  </box>\n"
@@ -119,11 +128,24 @@ namespace yr {
                 if (!renderer.create()) { YR_LOG("[ui] renderer\n"); return false; }
                 const char* noBatch = std::getenv("YR_UI_NOBATCH");
                 renderer.setBatching(!(noBatch && noBatch[0] == '1'));
-                if (!loadDocument() || !makeFonts()) { return false; }
+                if (!makeFonts() || !loadDocument()) { return false; }
                 if (root.build(document) != ui::Root::Result::OK) { YR_LOG("[ui] build\n"); return false; }
                 root.setTarget(ui::Rect{ 0, 0, 640, 360 });
                 label = root.find("label");
                 if (!label) { YR_LOG("[ui] no label\n"); return false; }
+                field = dynamic_cast<ui::TextField*>(root.find("field"));
+                sel = dynamic_cast<ui::TextField*>(root.find("sel"));
+                if (!field || !sel) { YR_LOG("[ui] no input\n"); return false; }
+                // 입력칸 상태: sel 은 전부 선택(포커스를 옮겨도 남음), field 는 포커스 + 조합 중 'B'
+                root.update();
+                root.setFocus(sel);
+                root.key(Key::LEFT_CONTROL, true);
+                root.key(Key::A, true);
+                root.key(Key::LEFT_CONTROL, false);
+                root.setFocus(field);
+                const char32_t comp[1] = { U'B' };
+                root.compose(comp, 1, 1);
+                if (field->text() != "ABBA" || sel->text() != "AB") { YR_LOG("[ui] input text\n"); return false; }
 
                 const Font* bitmapChain[1] = { &fontF1 };
                 TextLayoutOptions o;
@@ -133,6 +155,23 @@ namespace yr {
                 TextLayoutOptions s;
                 s.fonts = sdfChain; s.fontCount = 1; s.mode = FontStrikeMode::SDF; s.size = 64.0f;
                 if (laySdf.layout("O", 1, s) != TextLayout::Result::OK || laySdf.quads().size() != 1) { YR_LOG("[ui] layout sdf\n"); return false; }
+                // 글자 경계(P6): "ABBA" 의 펜 = 0, 10, 22, 34, 44(A 전진 625, B 750 / 1000 × 16), 기준선 12.8, 바이트 자리 0~4
+                {
+                    TextLayoutOptions c = o;
+                    c.collectCarets = true;
+                    TextLayout lay;
+                    const float pens[5] = { 0, 10, 22, 34, 44 };
+                    bool ok = lay.layout("ABBA", 4, c) == TextLayout::Result::OK && lay.carets().size() == 5;
+                    for (size_t i = 0; ok && i < 5; ++i) {
+                        const TextCaret& k = lay.carets()[i];
+                        ok = k.textOffset == i && std::fabs(k.x - pens[i]) < 1e-3f && std::fabs(k.y - 12.8f) < 1e-3f;
+                    }
+                    TextLayout off;
+                    ok = ok && off.layout("ABBA", 4, o) == TextLayout::Result::OK && off.carets().empty();   // 끄면 안 모음
+                    TextLayout none;
+                    ok = ok && none.layout("", 0, c) == TextLayout::Result::OK && none.carets().size() == 1 && none.carets()[0].x == 0.0f;
+                    if (!ok) { YR_LOG("[ui] carets\n"); return false; }
+                }
                 target.setRecorder(this);
                 YR_LOG("[ui] batching %d\n", int(renderer.batching()));
                 return true;
@@ -252,6 +291,26 @@ namespace yr {
                 expect(ix, inY, 255, 0xE0, 0x40, "sdf inside clip");
                 expect(ix, outY, CLEAR[0], CLEAR[1], CLEAR[2], "sdf clipped");
 
+                // 입력칸 field: 사각형 (340, 220, 40, 24), 내용 상자 (344, 224) 너비 32. 보이는 글 "ABBAB"(조합 B) 펜 0·10·22·34·44·56,
+                // 밀기 56 − 32 = 24. 글자 꼭대기 = 반올림(12.8) − 12 = 1 → 225 부터.
+                const float bgR = 0x30, bgG = 0x40, bgB = 0x50;
+                expect(342, 230, bgR, bgG, bgB, "field padding left");
+                {
+                    // 셋째 글자 'B'(펜 22 → −2): 왼쪽 2 열이 잘려 344 = 텍셀 (12 + 2, 3 + 5)
+                    const float cov = float(handF1.page[size_t(3 + 5) * 64 + 14]);
+                    expect(344, 230, blend(255, cov, bgR), blend(255, cov, bgG), blend(255, cov, bgB), "field clipped glyph");
+                }
+                // 조합 밑줄: 기준선 236.8 + 1 → 줄 238, 펜 44 − 24 = 20 → 364 ~ 375. 확정 글 아래는 없음.
+                expect(366, 238, 255, 255, 255, "field underline");
+                expect(350, 238, bgR, bgG, bgB, "field no underline");
+                // 캐럿: 56 − 24 = 32 = 끝 → 상자 안쪽 375 에 붙음(줄 224 ~ 239)
+                expect(375, 226, 255, 255, 255, "field caret");
+                expect(375, 239, 255, 255, 255, "field caret bottom");
+                expect(377, 230, bgR, bgG, bgB, "field padding right");
+                // sel: 내용 상자 (344, 254), "AB" 펜 0 ~ 22 전부 선택(기본 #3366CC80). 'A' 는 펜 + 1 부터라 344 열은 선택만.
+                expect(344, 256, blend(0x33, 0x80, bgR), blend(0x66, 0x80, bgG), blend(0xCC, 0x80, bgB), "sel selection");
+                expect(366, 256, bgR, bgG, bgB, "sel after selection");
+
                 // 묶음: 그리기 수.
                 const uint32_t wantDraws = renderer.batching() ? list.runCount() : list.itemCount();
                 if (renderer.lastDrawCount() != wantDraws) {
@@ -273,18 +332,23 @@ namespace yr {
                     }
                     // 글 애셋 셋: 묶음 "ut", 압축 안 함 영역 하나.
                     static std::vector<uint8_t> pack;
-                    const char* paths[3] = { "ut/menu", "ut/style", "ut/atlas" };
-                    const AssetType types[3] = { AssetType::UI_DOCUMENT, AssetType::UI_STYLE, AssetType::UI_ATLAS };
-                    const char* texts[3] = { DOC_TEXT, STYLE_TEXT, ATLAS_TEXT };
+                    // 입력칸 글꼴(P6): 손 글꼴 F1 의 .yrfont 바이트
+                    static std::vector<uint8_t> fontBytes;
+                    fontBytes = writeFont(handF1);
+                    const char* paths[4] = { "ut/f1", "ut/menu", "ut/style", "ut/atlas" };   // 형식 번호 순(FONT 가 앞)
+                    const AssetType types[4] = { AssetType::FONT, AssetType::UI_DOCUMENT, AssetType::UI_STYLE, AssetType::UI_ATLAS };
+                    const uint8_t* datas[4] = { fontBytes.data(), reinterpret_cast<const uint8_t*>(DOC_TEXT), reinterpret_cast<const uint8_t*>(STYLE_TEXT),
+                                                reinterpret_cast<const uint8_t*>(ATLAS_TEXT) };
+                    const size_t sizes[4] = { fontBytes.size(), std::strlen(DOC_TEXT), std::strlen(STYLE_TEXT), std::strlen(ATLAS_TEXT) };
                     std::string chars("ut", 3);   // 묶음 이름 "ut" + NUL
-                    uint32_t pathAt[3];
-                    for (int i = 0; i < 3; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
-                    const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 3 * sizeof(PackEntry) + chars.size();
+                    uint32_t pathAt[4];
+                    for (int i = 0; i < 4; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
+                    const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 4 * sizeof(PackEntry) + chars.size();
                     const size_t dataAt = (tables + 7) & ~size_t(7);
                     size_t raw = 0;
-                    for (const char* t : texts) { raw += std::strlen(t); }
+                    for (size_t n : sizes) { raw += n; }
                     pack.assign(dataAt + raw, 0);
-                    PackFileHeader h{ PACK_FILE_MAGIC, PACK_FILE_VERSION, pack.size(), 1, 1, 3, uint32_t(chars.size()) };
+                    PackFileHeader h{ PACK_FILE_MAGIC, PACK_FILE_VERSION, pack.size(), 1, 1, 4, uint32_t(chars.size()) };
                     PackBundle bu{ 0, 2, 0, 1 };   // 이름 길이 2
                     PackRegion rg{ PackCodec::NONE, 0, dataAt, raw, raw };
                     size_t at = sizeof(h);
@@ -292,11 +356,11 @@ namespace yr {
                     std::memcpy(pack.data() + at, &bu, sizeof(bu)); at += sizeof(bu);
                     std::memcpy(pack.data() + at, &rg, sizeof(rg)); at += sizeof(rg);
                     uint64_t off = 0;
-                    for (int i = 0; i < 3; ++i) {
-                        const size_t n = std::strlen(texts[i]);
+                    for (int i = 0; i < 4; ++i) {
+                        const size_t n = sizes[i];
                         const PackEntry e{ types[i], pathAt[i], uint32_t(std::strlen(paths[i])), 0, off, n };
                         std::memcpy(pack.data() + at, &e, sizeof(e)); at += sizeof(e);
-                        std::memcpy(pack.data() + dataAt + off, texts[i], n);
+                        std::memcpy(pack.data() + dataAt + off, datas[i], n);
                         off += n;
                     }
                     std::memcpy(pack.data() + at, chars.data(), chars.size());
@@ -312,6 +376,7 @@ namespace yr {
                 AssetManager assets(1);
 #endif
                 assets.addLoader<Texture>();
+                assets.addLoader<Font>();
                 assets.addLoader<ui::Atlas>();
                 assets.addLoader<ui::StyleSheet>();
                 assets.addLoader<ui::Document>();
@@ -369,6 +434,8 @@ namespace yr {
             ui::Root root;
             AssetRef<ui::Document> document;
             ui::Element* label = nullptr;
+            ui::TextField* field = nullptr;
+            ui::TextField* sel = nullptr;
             HandFont handF1, handF2;
             Font fontF1, fontF2;
             const Font* fontsF1[1] = { &fontF1 };

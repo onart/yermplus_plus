@@ -104,6 +104,8 @@ namespace yr {
         float minSize = 0.0f;
         /// SHRINK 만: 최소 크기에서도 넘칠 때(NONE·CLIP·ELLIPSIS).
         TextOverflow shrinkFallback = TextOverflow::ELLIPSIS;
+        /// 글자 경계의 펜 자리(TextLayout::carets)를 모을지. 입력칸의 캐럿·선택·클릭 자리에 씁니다. 끄면 비용이 없습니다.
+        bool collectCarets = false;
     };
 
     /// 그릴 글리프 사각형 하나. 그릴 것이 없는 글리프(공백 등)는 내지 않습니다.
@@ -121,6 +123,15 @@ namespace yr {
         /// 이 글리프를 낸 코드 포인트의 문자열 안 바이트 자리. 말줄임표는 그 줄의 textEnd(덜어 낸 자리).
         uint32_t textOffset;
         bool rotated;
+    };
+
+    /// 글자 경계 하나의 펜 자리(TextLayoutOptions::collectCarets). 줄마다 그 줄의 글자 앞마다 하나, 그리고 줄 끝(마지막 글자의 전진폭 뒤,
+    /// 자간 뺌)에 하나입니다. 빈 줄은 하나. 말줄임으로 덜어 낸 글자에는 없습니다.
+    struct TextCaret {
+        /// 이 경계 뒤 글자의 바이트 자리(줄 끝은 그 줄 마지막 글자의 끝).
+        uint32_t textOffset;
+        /// 펜 자리(픽셀, 상자 기준). 가로: 기준선 위, 세로: 열 가운데 선 위. 커닝·자간을 넣은 배치의 값 그대로(비트맵의 반올림 전).
+        float x, y;
     };
 
     /// 한 줄(세로면 한 열).
@@ -154,6 +165,8 @@ namespace yr {
         const std::vector<GlyphQuad>& quads() const noexcept { return quads_; }
         /// 줄은 늘 하나 이상입니다(빈 문자열도 빈 줄 하나).
         const std::vector<TextLine>& lines() const noexcept { return lines_; }
+        /// collectCarets 일 때만 찹니다(줄 차례, 줄 안은 글자 차례).
+        const std::vector<TextCaret>& carets() const noexcept { return carets_; }
         /// 내용의 자리와 크기(정렬 뒤, 펜 기준: 가로 = 줄 길이 × (ascent − descent 부터 마지막 줄까지), 세로는 축을 바꿔).
         float contentX() const noexcept { return contentX_; }
         float contentY() const noexcept { return contentY_; }
@@ -181,6 +194,7 @@ namespace yr {
         std::vector<Item> items_;
         std::vector<GlyphQuad> quads_;
         std::vector<TextLine> lines_;
+        std::vector<TextCaret> carets_;
         std::vector<uint32_t> strikes_;
         float contentX_ = 0.0f, contentY_ = 0.0f, contentWidth_ = 0.0f, contentHeight_ = 0.0f;
         float layoutSize_ = 0.0f;

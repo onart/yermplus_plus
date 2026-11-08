@@ -71,6 +71,7 @@ namespace yr {
         items_.clear();
         quads_.clear();
         lines_.clear();
+        carets_.clear();
         strikes_.clear();
         contentX_ = contentY_ = contentWidth_ = contentHeight_ = 0.0f;
         layoutSize_ = 0.0f;
@@ -492,6 +493,9 @@ namespace yr {
                         pen += float(f.kerning(prev.glyph, it.glyph)) * (sz / float(f.unitsPerEm()));
                     }
                 }
+                if(o.collectCarets && !isEllipsis) {
+                    carets_.push_back(vertical ? TextCaret{ it.textOffset, line.x, line.y + pen } : TextCaret{ it.textOffset, line.x + pen, line.y });
+                }
                 const Font& f = *o.fonts[it.font];
                 const uint32_t strike = strikes_[it.font];
                 const FontGlyphRect& r = f.glyphRect(strike, it.glyph);
@@ -551,6 +555,15 @@ namespace yr {
                 quads_.push_back(gq);
             }
             line.quadCount = uint32_t(quads_.size()) - line.firstQuad;
+            if(o.collectCarets) {
+                // 줄 끝: 마지막 글자의 펜 + 전진폭(빈 줄은 펜 0)
+                float pe = 0.0f;
+                if(sp.end > sp.begin) {
+                    const TextCaret& lastCaret = carets_.back();
+                    pe = (vertical ? lastCaret.y - line.y : lastCaret.x - line.x) + items_[sp.end - 1].advance * sz;
+                }
+                carets_.push_back(vertical ? TextCaret{ line.textEnd, line.x, line.y + pe } : TextCaret{ line.textEnd, line.x + pe, line.y });
+            }
             lines_.push_back(line);
         }
 

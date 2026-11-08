@@ -105,8 +105,11 @@ namespace yr::ui {
         /// 포인터가 사라짐(터치 끝·다른 루트가 가림). 호버 사슬에 POINTER_LEAVE 를 주고 잊습니다. 독점 중이면 독점도 풉니다(POINTER_UP 없이).
         void pointerLeave(int64_t pointer);
         bool wheel(vec2 pos, vec2 delta);
-        bool key(Key key, bool down);
+        /// repeat 는 길게 눌러 생긴 OS 반복(down 도 true).
+        bool key(Key key, bool down, bool repeat = false);
         bool text(char32_t codepoint);
+        /// 조합 중인 글(length 0 이면 조합 끝)을 포커스 성분부터 올립니다(COMPOSE). 글은 이 호출 동안만 봅니다.
+        bool compose(const char32_t* text, uint32_t length, uint32_t cursor);
         bool navigate(Navigation navigation);
         /// 포커스를 둡니다(nullptr 이면 뺌). focusable 이 아니어도 됩니다. 옛 성분에 BLUR, 새 성분에 FOCUS.
         void setFocus(Element* e);

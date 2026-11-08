@@ -1,5 +1,6 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
+#include "yr_hangul_composer.h"
 #include "../../externals/glfw/include/GLFW/glfw3.h"
 #include "../core/yr_log.h"
 #include <cstdint>
@@ -81,6 +82,19 @@ namespace yr {
         }
     };
 
+    /// 손조합 창의 조합기(spec-08a P6). 메인 스레드(dispatch·cancelComposition)에서만 씁니다.
+    struct HandComposition{
+        detail::HangulComposer composer;
+        std::vector<char32_t> committed;   // 조합기가 낸 확정(publish 가 비움)
+        /// 확정을 문자로 내고 조합 중 음절을 입력 상태에 맞춥니다.
+        void publish(detail::InputState& s){
+            for(char32_t c : committed) detail::inputText(s, c);
+            committed.clear();
+            const char32_t c = composer.composing();
+            detail::inputComposition(s, &c, c ? 1 : 0, c ? 1 : 0);
+        }
+    };
+
     struct WindowValue{
         GLFWwindow* handle{};
         // ---- 메인 스레드 사본. 레코드를 처리하며 갱신 ----
@@ -90,6 +104,8 @@ namespace yr {
         bool closed = false;
         detail::WindowGfx gfx{};
         detail::InputState input;
+        bool handComposition = false;   // 만들 때 정하고 바뀌지 않음
+        HandComposition hand;
         // ---- 이벤트 스레드 전용. 최신값만 넘기는 것 ----
         int pendingWidth = 0, pendingHeight = 0;
         bool sizeDirty = false;
@@ -322,6 +338,11 @@ namespace yr {
                 break;
             case WindowEvent::Type::FOCUS:
                 v->active = e.payload.on;
+                if(v->handComposition && !e.payload.on){
+                    // 창이 초점을 잃으면 조합 중 음절을 확정(OS IME 와 같은 꼴)
+                    v->hand.composer.flush(&v->hand.committed);
+                    v->hand.publish(v->input);
+                }
                 LOGWITH((uint64_t)v->handle, "focus", e.payload.on);
                 break;
             case WindowEvent::Type::MINIMIZE:
@@ -331,13 +352,53 @@ namespace yr {
             case WindowEvent::Type::CLOSE:
                 v->closed = true;
                 break;
-            case WindowEvent::Type::KEY:
-                if(e.payload.key.action == GLFW_REPEAT) break;
-                detail::inputKey(v->input, mapKey(e.payload.key.key), e.payload.key.action == GLFW_PRESS);
+            case WindowEvent::Type::KEY:{
+                const int action = e.payload.key.action, glfwKey = e.payload.key.key, mods = e.payload.key.modifiers;
+                const Key key = mapKey(glfwKey);
+                if(v->handComposition && action != GLFW_RELEASE){
+                    // 손조합(spec-08a P6). 한/영 키는 GLFW 가 키로 주지 않아 스캔코드로 봅니다(Windows LANG1 0xF2 계열 — 드라이버에 따라
+                    // 오른쪽 Alt 로 오기도 함, linux X11 은 키코드 130).
+#if defined(YR_PLATFORM_WINDOWS)
+                    const int sc = e.payload.key.scancode;
+                    const bool hangulKey = glfwKey == GLFW_KEY_UNKNOWN && (sc == 0x1F2 || sc == 0xF2 || sc == 0x172 || sc == 0x72);
+#else
+                    const bool hangulKey = glfwKey == GLFW_KEY_UNKNOWN && e.payload.key.scancode == 130;
+#endif
+                    HandComposition& hand = v->hand;
+                    const bool chord = (mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER)) != 0;
+                    if((key == Key::RIGHT_ALT || hangulKey) && action == GLFW_PRESS){
+                        hand.composer.flush(&hand.committed);
+                        hand.publish(v->input);
+                        v->input.hangulMode = !v->input.hangulMode;
+                    }
+                    else if(v->input.hangulMode && !chord && inRange(glfwKey, GLFW_KEY_A, GLFW_KEY_Z)){
+                        // 글쇠는 조합기로(문자 콜백의 라틴 글자는 TEXT 에서 버림). 키 입력도 그대로 냅니다(입력칸은 글쇠 키를 쓰지 않음).
+                        hand.composer.key(char('a' + (glfwKey - GLFW_KEY_A)), (mods & GLFW_MOD_SHIFT) != 0, &hand.committed);
+                        hand.publish(v->input);
+                    }
+                    else if(key == Key::BACKSPACE && !chord && hand.composer.backspace()){
+                        hand.publish(v->input);
+                        break;   // 조합 중 낱자를 지웠으면 백스페이스 키는 내지 않음(확정 글을 지우지 않게)
+                    }
+                    else if(key != Key::LEFT_SHIFT && key != Key::RIGHT_SHIFT && key != Key::LEFT_CONTROL && key != Key::RIGHT_CONTROL
+                            && key != Key::LEFT_ALT && key != Key::LEFT_SUPER && key != Key::RIGHT_SUPER && key != Key::CAPS_LOCK
+                            && key != Key::NUM_LOCK && key != Key::SCROLL_LOCK){
+                        // 자모 아닌 키(공백·숫자·Enter·방향 키·Ctrl 조합 등): 조합 중 음절을 먼저 확정 → 그 키(textIndex 가 확정 뒤를 가리킴)
+                        hand.composer.flush(&hand.committed);
+                        hand.publish(v->input);
+                    }
+                }
+                if(action == GLFW_REPEAT) detail::inputKeyRepeat(v->input, key);
+                else detail::inputKey(v->input, key, action == GLFW_PRESS);
                 break;
-            case WindowEvent::Type::TEXT:
-                detail::inputText(v->input, char32_t(e.payload.codepoint));
+            }
+            case WindowEvent::Type::TEXT:{
+                const uint32_t c = e.payload.codepoint;
+                // 한글 입력 중의 라틴 글자는 글쇠가 조합기로 갔으므로 버림
+                if(v->handComposition && v->input.hangulMode && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) break;
+                detail::inputText(v->input, char32_t(c));
                 break;
+            }
             case WindowEvent::Type::MOUSE_BUTTON:
                 // GLFW 의 4, 5 번 버튼(0 부터 3, 4)이 뒤로·앞으로
                 if(e.payload.mouseButton.button < int(MouseButton::COUNT)){
@@ -368,6 +429,8 @@ namespace yr {
         }
         WindowValue::config = cfg;
     }
+
+    static void detachImeContext(GLFWwindow* window);   // 파일 끝(Windows 네이티브 헤더 뒤)
 
     /// GLFW 스레드에서 창을 만듭니다. 실패하면 nullptr.
     static WindowValue* createOnGuiThread(const WindowCreationOptions& options){
@@ -407,6 +470,8 @@ namespace yr {
         }
         WindowValue* v = new WindowValue;
         v->handle = window;
+        v->handComposition = options.handComposition;
+        if(options.handComposition) detachImeContext(window);
         glfwGetFramebufferSize(window, &v->width, &v->height);   // 첫 크기는 레코드 없이 바로(메인 스레드가 기다리는 중)
         glfwSetWindowUserPointer(window, v);
         glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
@@ -582,6 +647,15 @@ namespace yr {
     void Window::showSoftKeyboard(){}
     void Window::hideSoftKeyboard(){}
 
+    void Window::cancelComposition(){
+        if(!p) return;
+        WV->hand.composer.reset();
+        detail::inputComposition(WV->input, nullptr, 0, 0);
+    }
+
+    // 손조합은 후보 창이 없고, OS IME 창의 자리 잡기(IMM32)는 하지 않습니다(spec-08a Q5-1).
+    void Window::setTextCaret(vec2, vec2){}
+
 #if defined(YR_USE_GL3)
     // 컨텍스트를 current 로 두기·스왑 간격·스왑은 아무 스레드에서나 됩니다(GLFW).
     void Window::setMainThread(){
@@ -614,9 +688,20 @@ namespace yr {
 #   endif
 #   define GLFW_EXPOSE_NATIVE_WIN32
 #   include "../../externals/glfw/include/GLFW/glfw3native.h"
+#   include <imm.h>
 #endif
 
 namespace yr {
+    /// 손조합 창의 OS IME 를 끕니다(창의 IME 문맥을 뗌 — 조합 창·좌상단 창이 뜨지 않고 키는 라틴 글자로 옴). GLFW 스레드에서.
+    /// linux 는 X 입력기를 끄는 길이 GLFW 에 없어 아무 일도 하지 않습니다(입력기가 한글이면 확정 글이 겹칠 수 있음 — 사용자 몫).
+    static void detachImeContext(GLFWwindow* window){
+#if defined(YR_PLATFORM_WINDOWS)
+        if(!ImmAssociateContextEx(glfwGetWin32Window(window), nullptr, 0)) LOGWITH("ImmAssociateContextEx failed");
+#else
+        (void)window;
+#endif
+    }
+
     detail::NativeHandle detail::nativeHandle(const Window& w){
         NativeHandle h{};
         auto v = reinterpret_cast<WindowValue*>(WindowInternal::value(w));
