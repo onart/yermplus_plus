@@ -46,8 +46,10 @@ namespace yr {
         UI_STYLE,
         /// UI 아틀라스 구획(XML 부분집합 텍스트, ui::Atlas). 텍스처는 TEXTURE 로 따로 둡니다.
         UI_ATLAS,
+        /// 구운 메시(.yrmesh, yr_mesh_format.h).
+        MESH,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 9;
+    constexpr uint32_t ASSET_TYPE_COUNT = 10;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {
