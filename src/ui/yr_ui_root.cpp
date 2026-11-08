@@ -37,7 +37,15 @@ namespace yr::ui {
     }
 
     Root::Result Root::build(const Document* doc, detail::ErasedRef* owner) {
+        if (dispatching_) {
+            YR_DEBUG_ALERT("Root::build: called inside an event");
+            delete owner;
+            return Result::BUSY;
+        }
         // 옛 트리는 옛 문서의 글을 가리키므로 먼저 버립니다.
+        layers_.clear();
+        pointers_.clear();
+        focus_ = nullptr;
         top_.reset();
         ids_.clear();
         styleRefs_.clear();
@@ -93,6 +101,7 @@ namespace yr::ui {
         restyle(top_.get());
         forceArrange_ = true;
         drawDirty_ = true;
+        placeDirty_ = true;
         return Result::OK;
     }
 
@@ -183,7 +192,8 @@ namespace yr::ui {
             float rotation = 0, scale = 1, opacity = 1;
             vec2 offset{ 0, 0 };
             uint32_t background = 0, tint = 0xFFFFFFFFu;
-            bool hasBackground = false, clip = false;
+            bool hasBackground = false, clip = false, focusable = false;
+            HitMode hit = e->parent_ ? HitMode::SELF : HitMode::PASS;   // 최상위는 대상 전체라 기본 통과
             const Atlas* imageAtlas = nullptr;
             const Atlas::Region* imageRegion = nullptr;
             for (const Element::Property& p : e->properties_) {
@@ -262,6 +272,17 @@ namespace yr::ui {
                     else if (p.value == "false") { clip = false; }
                     else { bad = true; }
                 }
+                else if (p.name == "hit") {
+                    if (p.value == "self") { hit = HitMode::SELF; }
+                    else if (p.value == "pass") { hit = HitMode::PASS; }
+                    else if (p.value == "none") { hit = HitMode::NONE; }
+                    else { bad = true; }
+                }
+                else if (p.name == "focusable") {
+                    if (p.value == "true") { focusable = true; }
+                    else if (p.value == "false") { focusable = false; }
+                    else { bad = true; }
+                }
                 else if (p.name == "image") {
                     // 아틀라스 경로#구획
                     const size_t hash = p.value.find('#');
@@ -278,7 +299,7 @@ namespace yr::ui {
                     if (p.name == "rotation") { rotation = 0; }
                     if (p.name == "scale") { scale = 1; }
                     if (p.name == "opacity") { opacity = 1; }
-                    // background·tint·clip·image 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
+                    // background·tint·clip·image·hit·focusable 은 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
                 }
             }
             e->layout_ = L;
@@ -290,6 +311,8 @@ namespace yr::ui {
             e->hasBackground_ = hasBackground;
             e->tint_ = tint;
             e->clip_ = clip;
+            e->hit_ = hit;
+            e->focusable_ = focusable;
             e->imageAtlas_ = imageAtlas;
             e->imageRegion_ = imageRegion;
             e->measureDirty_ = true;
@@ -305,6 +328,7 @@ namespace yr::ui {
         target_ = pixels;
         forceArrange_ = true;
         drawDirty_ = true;
+        placeDirty_ = true;
     }
 
     void Root::setScale(float scale) {
@@ -316,6 +340,7 @@ namespace yr::ui {
         userScale_ = scale;
         forceArrange_ = true;
         drawDirty_ = true;
+        placeDirty_ = true;
     }
 
     float Root::scale() const noexcept {
@@ -440,6 +465,9 @@ namespace yr::ui {
         if (!forceArrange_ && !e->arrangeDirty_ && same) { return; }
         e->box_ = box;
         e->arrangeDirty_ = false;
+        // 놓기가 돌면 그림·변환도 다시(놓기 전에 그리기·입력이 먼저 셌을 수 있음).
+        drawDirty_ = true;
+        placeDirty_ = true;
         const Layout& L = e->layout_;
         // 화면 픽셀: 모서리를 반올림(이웃한 성분 사이에 틈이 생기지 않게 크기가 아니라 모서리를)
         const float s = scale();
@@ -542,17 +570,25 @@ namespace yr::ui {
 
     void Root::buildDrawList(DrawList* list) {
         if (!list) { YR_DEBUG_ALERT("Root::buildDrawList: nullptr"); return; }
+        placeIfDirty();
         if (!drawDirty_ && lastList_ == list && lastListVersion_ == list->version_) { return; }
         list->clear();
-        ++drawSerial_;
-        const float s = scale();
-        if (top_ && s > 0 && std::isfinite(s)) { draw(top_.get(), Affine{}, Affine{}, false, Rect{}, 1.0f, list); }
+        if (top_) { draw(top_.get(), list); }
+        for (const Layer& l : layers_) { draw(l.element, list); }
         drawDirty_ = false;
         lastList_ = list;
         lastListVersion_ = list->version_;
     }
 
-    void Root::draw(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity, DrawList* list) {
+    void Root::placeIfDirty() {
+        if (!placeDirty_) { return; }
+        ++drawSerial_;
+        const float s = scale();
+        if (top_ && s > 0 && std::isfinite(s)) { place(top_.get(), Affine{}, Affine{}, false, Rect{}, 1.0f); }
+        placeDirty_ = false;
+    }
+
+    void Root::place(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity) {
         if (!e->layout_.visible) { return; }
         const float op = opacity * e->opacity_;
         const float k = e->scale_;
@@ -572,16 +608,6 @@ namespace yr::ui {
         e->hasClipState_ = clipped;
         e->drawOpacity_ = op;
         e->drawSerial_ = drawSerial_;
-
-        // 자기 그림: 배경 → 그림 → 내용.
-        if (e->hasBackground_) {
-            Quad q;
-            q.rect = r;
-            q.color = e->background_;
-            list->add(*e, q);
-        }
-        if (e->imageRegion_) { list->addRegion(*e, r, *e->imageAtlas_, *e->imageRegion_, s, e->tint_); }
-        e->drawContent(list);
         if (e->children_.empty()) { return; }
 
         // 자식의 클립. 클립하지 않으면 이 성분의 것을 그대로(이 성분의 놓인 좌표 기준).
@@ -619,6 +645,349 @@ namespace yr::ui {
             childClip = Affine{ iw, 0, 0, ih, -bx0 * iw, -by0 * ih };
             childClipped = true;
         }
-        for (auto& c : e->children_) { draw(c.get(), world, childClip, childClipped, childCull, op, list); }
+        for (auto& c : e->children_) {
+            // 층으로 올린 갈래는 조상의 클립을 따르지 않습니다.
+            if (c->layered_) { place(c.get(), world, Affine{}, false, Rect{}, op); }
+            else { place(c.get(), world, childClip, childClipped, childCull, op); }
+        }
+    }
+
+    void Root::draw(Element* e, DrawList* list) {
+        if (e->drawSerial_ != drawSerial_) { return; }   // 이번 변환 셈에서 빠진 갈래
+        // 자기 그림: 배경 → 그림 → 내용 → 자식(층으로 올린 것은 빼고).
+        const Rect& r = e->rect_;
+        if (e->hasBackground_) {
+            Quad q;
+            q.rect = r;
+            q.color = e->background_;
+            list->add(*e, q);
+        }
+        if (e->imageRegion_) { list->addRegion(*e, r, *e->imageAtlas_, *e->imageRegion_, scale(), e->tint_); }
+        e->drawContent(list);
+        for (auto& c : e->children_) {
+            if (!c->layered_) { draw(c.get(), list); }
+        }
+    }
+
+    // ---- 입력 ----
+
+    Element* Root::hit(Element* e, vec2 pos) {
+        if (e->drawSerial_ != drawSerial_ || e->hit_ == HitMode::NONE) { return nullptr; }
+        // 뒤의 자식이 위에 그려지므로 뒤에서부터, 갈래 안에서는 리프가 위.
+        for (size_t i = e->children_.size(); i-- > 0;) {
+            Element* c = e->children_[i].get();
+            if (c->layered_) { continue; }
+            if (Element* h = hit(c, pos)) { return h; }
+        }
+        if (e->hit_ != HitMode::SELF) { return nullptr; }
+        Affine inv;
+        if (!e->world_.inverse(&inv)) { return nullptr; }
+        const vec2 l = inv.apply(pos.x, pos.y);
+        const Rect& r = e->rect_;
+        if (!(l.x >= r.x && l.x < r.x + r.width && l.y >= r.y && l.y < r.y + r.height)) { return nullptr; }
+        if (e->hasClipState_) {
+            const vec2 c = e->clipMap_.apply(l.x, l.y);
+            if (!(c.x >= 0 && c.x < 1 && c.y >= 0 && c.y < 1)) { return nullptr; }
+        }
+        return e;
+    }
+
+    Element* Root::hitTest(vec2 pos, Element** blocking) {
+        *blocking = nullptr;
+        placeIfDirty();
+        for (size_t i = layers_.size(); i-- > 0;) {
+            Element* l = layers_[i].element;
+            if (Element* h = hit(l, pos)) { return h; }
+            if (layers_[i].blockBelow && l->drawSerial_ == drawSerial_) {
+                *blocking = l;
+                return nullptr;
+            }
+        }
+        return top_ ? hit(top_.get(), pos) : nullptr;
+    }
+
+    bool Root::dispatch(Element* target, Event ev) {
+        if (!target) { return false; }
+        ev.target = target;
+        vec2 local;
+        if (target->toLocal(ev.pos, &local)) { ev.local = local; }
+        ++dispatching_;
+        bool eaten = false;
+        for (Element* e = target; e && !eaten; e = e->parent_) {
+            if (e->handler_) {
+                // 핸들러가 자기 핸들러를 바꿔도 이번 부름이 끝까지 가게 사본으로 부릅니다.
+                const Element::EventHandler h = e->handler_;
+                eaten = h(*e, ev);
+            }
+            if (!eaten) { eaten = e->onEvent(ev); }
+        }
+        --dispatching_;
+        return eaten;
+    }
+
+    void Root::send(Element* e, Event ev) {
+        ev.target = e;
+        vec2 local;
+        if (e->toLocal(ev.pos, &local)) { ev.local = local; }
+        ++dispatching_;
+        if (e->handler_) {
+            const Element::EventHandler h = e->handler_;
+            h(*e, ev);
+        }
+        e->onEvent(ev);
+        --dispatching_;
+    }
+
+    Root::PointerState* Root::pointerState(int64_t pointer, bool create) {
+        for (PointerState& p : pointers_) {
+            if (p.pointer == pointer) { return &p; }
+        }
+        if (!create) { return nullptr; }
+        pointers_.push_back(PointerState{ pointer, {}, nullptr });
+        return &pointers_.back();
+    }
+
+    void Root::hover(PointerState* state, Element* hit, vec2 pos) {
+        // 새 사슬을 먼저 들고(이벤트 안에서 보이는 상태가 새 것이게) 옛 사슬과 견줍니다.
+        std::vector<Element*> old;
+        old.swap(state->hover);
+        for (Element* e = hit; e; e = e->parent_) { state->hover.push_back(e); }
+        const std::vector<Element*>& now = state->hover;
+        Event ev;
+        ev.pointer = state->pointer;
+        ev.pos = pos;
+        ev.type = EventType::POINTER_LEAVE;
+        for (Element* e : old) {
+            if (std::find(now.begin(), now.end(), e) == now.end()) { send(e, ev); }
+        }
+        ev.type = EventType::POINTER_ENTER;
+        for (size_t i = now.size(); i-- > 0;) {
+            if (std::find(old.begin(), old.end(), now[i]) == old.end()) { send(now[i], ev); }
+        }
+    }
+
+    bool Root::pointerDown(int64_t pointer, vec2 pos) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::pointerDown: called inside an event"); return false; }
+        Element* blocking;
+        Element* h = hitTest(pos, &blocking);
+        PointerState* st = pointerState(pointer, h != nullptr);
+        if (st) { hover(st, h, pos); }
+        Event ev;
+        ev.pointer = pointer;
+        ev.pos = pos;
+        if (!h) {
+            if (st && !st->capture) { pointers_.erase(pointers_.begin() + (st - pointers_.data())); }
+            if (!blocking) { return false; }
+            ev.type = EventType::OUTSIDE_PRESS;
+            dispatch(blocking, ev);
+            return true;
+        }
+        Element* f = h;
+        while (f && !f->focusable_) { f = f->parent_; }
+        setFocus(f);
+        st->capture = h;
+        ev.type = EventType::POINTER_DOWN;
+        dispatch(h, ev);
+        return true;
+    }
+
+    bool Root::pointerMove(int64_t pointer, vec2 pos) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::pointerMove: called inside an event"); return false; }
+        Element* blocking;
+        Element* h = hitTest(pos, &blocking);
+        PointerState* st = pointerState(pointer, h != nullptr);
+        if (st) { hover(st, h, pos); }
+        Event ev;
+        ev.type = EventType::POINTER_MOVE;
+        ev.pointer = pointer;
+        ev.pos = pos;
+        if (st && st->capture) {
+            dispatch(st->capture, ev);
+            return true;
+        }
+        if (h) {
+            dispatch(h, ev);
+            return true;
+        }
+        if (st) { pointers_.erase(pointers_.begin() + (st - pointers_.data())); }
+        return blocking != nullptr;
+    }
+
+    bool Root::pointerUp(int64_t pointer, vec2 pos) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::pointerUp: called inside an event"); return false; }
+        Element* blocking;
+        Element* h = hitTest(pos, &blocking);
+        PointerState* st = pointerState(pointer, h != nullptr);
+        if (st) { hover(st, h, pos); }
+        Event ev;
+        ev.type = EventType::POINTER_UP;
+        ev.pointer = pointer;
+        ev.pos = pos;
+        if (st && st->capture) {
+            Element* c = st->capture;
+            st->capture = nullptr;
+            if (st->hover.empty()) { pointers_.erase(pointers_.begin() + (st - pointers_.data())); }
+            dispatch(c, ev);
+            return true;
+        }
+        if (h) {
+            dispatch(h, ev);
+            return true;
+        }
+        if (st) { pointers_.erase(pointers_.begin() + (st - pointers_.data())); }
+        return blocking != nullptr;
+    }
+
+    void Root::pointerLeave(int64_t pointer) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::pointerLeave: called inside an event"); return; }
+        PointerState* st = pointerState(pointer, false);
+        if (!st) { return; }
+        st->capture = nullptr;
+        hover(st, nullptr, vec2{ 0, 0 });
+        pointers_.erase(pointers_.begin() + (st - pointers_.data()));
+    }
+
+    bool Root::wheel(vec2 pos, vec2 delta) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::wheel: called inside an event"); return false; }
+        Element* blocking;
+        Element* h = hitTest(pos, &blocking);
+        if (!h) { return blocking != nullptr; }
+        Event ev;
+        ev.type = EventType::WHEEL;
+        ev.pointer = -1;
+        ev.pos = pos;
+        ev.delta = delta;
+        dispatch(h, ev);
+        return true;
+    }
+
+    bool Root::key(Key k, bool down) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::key: called inside an event"); return false; }
+        Event ev;
+        ev.type = EventType::KEY;
+        ev.key = k;
+        ev.down = down;
+        return dispatch(focus_, ev);
+    }
+
+    bool Root::text(char32_t codepoint) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::text: called inside an event"); return false; }
+        Event ev;
+        ev.type = EventType::TEXT;
+        ev.codepoint = codepoint;
+        return dispatch(focus_, ev);
+    }
+
+    bool Root::navigate(Navigation n) {
+        if (dispatching_) { YR_DEBUG_ALERT("Root::navigate: called inside an event"); return false; }
+        Event ev;
+        ev.type = EventType::NAVIGATE;
+        ev.navigation = n;
+        if (focus_) {
+            if (dispatch(focus_, ev)) { return true; }
+        }
+        else if (n == Navigation::CANCEL && !layers_.empty()) {
+            return dispatch(layers_.back().element, ev);
+        }
+        vec2 dir;
+        if (n == Navigation::LEFT) { dir = vec2{ -1, 0 }; }
+        else if (n == Navigation::RIGHT) { dir = vec2{ 1, 0 }; }
+        else if (n == Navigation::UP) { dir = vec2{ 0, -1 }; }
+        else if (n == Navigation::DOWN) { dir = vec2{ 0, 1 }; }
+        else if (n == Navigation::CONFIRM || n == Navigation::CANCEL) { return false; }
+        else { YR_DEBUG_ALERT("Root::navigate: unexpected navigation", int(n)); return false; }
+
+        // 받을 수 있는 층: 위 층부터, 막는 층(숨지 않은 것)에서 멈춤. 막지 않으면 바닥 트리까지.
+        placeIfDirty();
+        std::vector<Element*> regions;
+        bool blocked = false;
+        for (size_t i = layers_.size(); i-- > 0 && !blocked;) {
+            regions.push_back(layers_[i].element);
+            blocked = layers_[i].blockBelow && layers_[i].element->drawSerial_ == drawSerial_;
+        }
+        if (!blocked && top_) { regions.push_back(top_.get()); }
+        // 후보: 층마다 트리 순서(앞 순회, 층으로 올린 갈래는 그 층에서). 클립 안에 가운데가 있는 focusable 성분.
+        std::vector<Element*> candidates, stack;
+        bool focusActive = false;
+        for (Element* region : regions) {
+            stack.push_back(region);
+            while (!stack.empty()) {
+                Element* e = stack.back();
+                stack.pop_back();
+                if (e->drawSerial_ != drawSerial_) { continue; }
+                if (e == focus_) { focusActive = true; }
+                const Rect& r = e->rect_;
+                const float cx = r.x + r.width * 0.5f, cy = r.y + r.height * 0.5f;
+                bool inside = true;
+                if (e->hasClipState_) {
+                    const vec2 c = e->clipMap_.apply(cx, cy);
+                    inside = c.x >= 0 && c.x < 1 && c.y >= 0 && c.y < 1;
+                }
+                if (e->focusable_ && inside) { candidates.push_back(e); }
+                for (size_t i = e->children_.size(); i-- > 0;) {
+                    if (!e->children_[i]->layered_) { stack.push_back(e->children_[i].get()); }
+                }
+            }
+        }
+        Element* next = nullptr;
+        if (focusActive) {
+            const Rect& fr = focus_->rect_;
+            const vec2 from = focus_->world_.apply(fr.x + fr.width * 0.5f, fr.y + fr.height * 0.5f);
+            float best = std::numeric_limits<float>::infinity();
+            for (Element* c : candidates) {
+                if (c == focus_) { continue; }
+                const Rect& r = c->rect_;
+                const vec2 to = c->world_.apply(r.x + r.width * 0.5f, r.y + r.height * 0.5f);
+                const float dx = to.x - from.x, dy = to.y - from.y;
+                const float along = dx * dir.x + dy * dir.y;
+                if (!(along > 0)) { continue; }
+                const float score = along + 2.0f * std::fabs(dx * dir.y - dy * dir.x);
+                if (score < best) {
+                    best = score;
+                    next = c;
+                }
+            }
+        }
+        else if (!candidates.empty()) { next = candidates[0]; }
+        if (!next) { return false; }
+        setFocus(next);
+        return true;
+    }
+
+    void Root::setFocus(Element* e) {
+        if (e && e->root_ != this) { YR_DEBUG_ALERT("Root::setFocus: element of another root"); return; }
+        if (e == focus_) { return; }
+        Element* old = focus_;
+        focus_ = e;
+        Event ev;
+        if (old) {
+            ev.type = EventType::BLUR;
+            send(old, ev);
+        }
+        // BLUR 안에서 포커스를 또 바꿨으면 그쪽이 이깁니다.
+        if (e && focus_ == e) {
+            ev.type = EventType::FOCUS;
+            send(e, ev);
+        }
+    }
+
+    void Root::pushLayer(Element* e, bool blockBelow) {
+        if (!e || e->root_ != this || e == top_.get()) { YR_DEBUG_ALERT("Root::pushLayer: not a non-top element of this root"); return; }
+        if (e->layered_) { YR_DEBUG_ALERT("Root::pushLayer: already a layer"); return; }
+        e->layered_ = true;
+        layers_.push_back(Layer{ e, blockBelow });
+        drawDirty_ = true;
+        placeDirty_ = true;
+    }
+
+    void Root::popLayer(Element* e) {
+        for (size_t i = 0; i < layers_.size(); ++i) {
+            if (layers_[i].element != e) { continue; }
+            layers_.erase(layers_.begin() + ptrdiff_t(i));
+            e->layered_ = false;
+            drawDirty_ = true;
+            placeDirty_ = true;
+            return;
+        }
     }
 }

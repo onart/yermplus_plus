@@ -1,0 +1,66 @@
+#ifndef YR_UI_EVENT_H_
+#define YR_UI_EVENT_H_
+
+// UI 입력 이벤트(spec-08 축 7, spec-08a P4). 루트(ui::Root)가 성분의 이벤트 핸들러(Element::setEventHandler)와
+// onEvent 에 줍니다. 차례와 전파는 yr_ui_root.h 의 "입력"을 보십시오.
+
+#include <cstdint>
+
+#include "../math/yr_math.h"
+#include "../platform/yr_gui.h"
+
+namespace yr::ui {
+
+    class Element;
+
+    /// 방향 이동 입력(입력원 중립 — 키보드는 ui::Input 이 방향키·Enter·Escape 를 이것으로 바꿈, 패드는 자리만).
+    enum class Navigation : uint8_t { LEFT, RIGHT, UP, DOWN, CONFIRM, CANCEL };
+
+    enum class EventType : uint8_t {
+        // ---- 리프(target)에서 부모로 올라가는 것. 핸들러·onEvent 가 true 를 내면 거기서 멈춤 ----
+        /// 누름. 누른 성분(target)이 뗄 때까지 그 포인터를 혼자 가집니다.
+        POINTER_DOWN,
+        /// 뗌. 독점한 성분에게 갑니다(포인터가 그 밖에 있어도).
+        POINTER_UP,
+        /// 움직임. 독점 중이면 독점한 성분, 아니면 맞은 성분에게.
+        POINTER_MOVE,
+        /// 휠(delta 는 Window::scroll 과 같은 단위·방향).
+        WHEEL,
+        /// 키 누름·뗌(포커스 성분에게). 길게 눌러 생기는 반복은 오지 않습니다.
+        KEY,
+        /// 확정 문자(포커스 성분에게).
+        TEXT,
+        /// 방향 이동 입력(포커스 성분에게). 방향은 아무도 먹지 않으면 루트가 포커스를 그 방향으로 옮깁니다.
+        NAVIGATE,
+        /// 아래를 막은 층의 바깥(막힌 쪽)을 누름. 그 층의 성분(target)에게 갑니다.
+        OUTSIDE_PRESS,
+        // ---- 그 성분에게만(올라가지 않음, 반환값은 보지 않음) ----
+        /// 포인터가 이 성분(또는 그 하위)에 들어옴. 바깥 성분부터.
+        POINTER_ENTER,
+        /// 포인터가 이 성분(과 그 하위)에서 나감. 안쪽 성분부터.
+        POINTER_LEAVE,
+        FOCUS,
+        BLUR,
+    };
+
+    struct Event {
+        EventType type = EventType::POINTER_MOVE;
+        /// 이벤트를 처음 받은 성분(올라가는 이벤트의 리프). 핸들러의 Element& 는 지금 받는 성분입니다.
+        Element* target = nullptr;
+        /// 포인터 번호(포인터 이벤트): 마우스 왼·오른·가운데 단추 -1·-2·-3(호버는 -1), 터치는 터치 번호(0 이상).
+        int64_t pointer = 0;
+        /// 대상 좌표(Root::setTarget 의 좌표계, 픽셀). 포인터·휠 이벤트.
+        vec2 pos{ 0, 0 };
+        /// pos 를 target 의 놓인 좌표(변환 전 사각형의 좌표, 픽셀)로 옮긴 것. 다른 성분의 좌표는 Element::toLocal.
+        vec2 local{ 0, 0 };
+        /// 휠 양.
+        vec2 delta{ 0, 0 };
+        Key key = Key::COUNT;
+        /// KEY: 누름이면 true.
+        bool down = false;
+        char32_t codepoint = 0;
+        Navigation navigation = Navigation::CONFIRM;
+    };
+}
+
+#endif // YR_UI_EVENT_H_

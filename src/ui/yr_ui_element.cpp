@@ -59,7 +59,10 @@ namespace yr::ui {
             e->measureDirty_ = true;
             e->arrangeDirty_ = true;
         }
-        if (root_) { root_->drawDirty_ = true; }
+        if (root_) {
+            root_->drawDirty_ = true;
+            root_->placeDirty_ = true;
+        }
     }
 
     void Element::setRotation(float degrees) noexcept {
@@ -83,8 +86,25 @@ namespace yr::ui {
     }
 
     void Element::markDrawDirty() noexcept {
-        if (root_) { root_->drawDirty_ = true; }
+        if (root_) {
+            root_->drawDirty_ = true;
+            root_->placeDirty_ = true;
+        }
     }
+
+    void Element::setEventHandler(EventHandler handler) { handler_ = std::move(handler); }
+
+    bool Element::toLocal(vec2 pos, vec2* local) const {
+        if (!root_) { return false; }
+        root_->placeIfDirty();
+        if (drawSerial_ != root_->drawSerial_) { return false; }
+        Affine inv;
+        if (!world_.inverse(&inv)) { return false; }
+        *local = inv.apply(pos.x, pos.y);
+        return true;
+    }
+
+    bool Element::onEvent(const Event&) { return false; }
 
     void Element::drawContent(DrawList*) const {}
 

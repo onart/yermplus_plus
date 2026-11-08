@@ -25,7 +25,7 @@ namespace yr::ui {
     }
 
     void DrawList::add(const Element& e, const Quad& q) {
-        if (!e.root_ || e.drawSerial_ != e.root_->drawSerial_) { return; }   // 마지막 목록 만들기에서 건너뛴 성분
+        if (!e.root_ || e.drawSerial_ != e.root_->drawSerial_) { return; }   // 마지막 변환 셈에서 빠진 성분(숨김·클립 밖 등)
         const Rect& r = q.rect;
         const float values[11] = { r.x, r.y, r.width, r.height, q.u0, q.v0, q.u1, q.v1, q.sdfEdge, q.insetU, q.insetV };
         for (float v : values) {

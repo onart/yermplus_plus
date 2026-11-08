@@ -29,12 +29,18 @@
 //   clip        true 면 하위(자기 그림은 아님)를 이 성분의 내용 상자(사각형 − padding)로 자릅니다. 기본 false.
 //               돌린 성분은 그 지역 좌표의 사각형으로 자릅니다. 겹친 클립은 바깥 클립을 안쪽 성분의 좌표로 옮긴 축 정렬 경계 상자와
 //               겹친 것이라, 서로 다르게 돌린 클립끼리는 바깥 쪽이 넉넉해집니다(같은 각이면 정확).
-//   그리기 순서는 트리 순서(자기 배경 → 그림 → 내용(drawContent) → 자식들)입니다.
+//   그리기 순서는 트리 순서(자기 배경 → 그림 → 내용(drawContent) → 자식들)입니다. 루트의 층(Root::pushLayer)으로 올린 갈래는 예외로
+//   바닥 트리 뒤에 층 차례로 그립니다.
+// 입력 속성(spec-08a P4, 루트의 "입력"):
+//   hit         self(기본 — 사각형 안이면 맞음) / pass(자기는 통과, 하위는 맞음) / none(갈래 통째 통과). 최상위 성분(ui 요소)만 기본이
+//               pass 입니다(대상 전체라 self 면 아래 루트가 늘 가려짐 — 배경을 둔 모달은 hit="self" 로).
+//   focusable   true 면 포커스·방향 이동 후보이고, 누르면(이 성분이나 하위를) 포커스를 받습니다. 기본 false.
 // 배치는 두 단계입니다: 재기(measure, 자식부터 원하는 크기) → 놓기(arrange, 부모부터 사각형). 바뀐 성분은 위쪽으로 더러움 표시가 번지고,
 //   재기는 더럽지 않고 쓸 수 있는 크기가 같으면 지난 값을 씁니다.
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -42,6 +48,7 @@
 
 #include "../math/yr_math.h"
 #include "yr_ui_atlas.h"
+#include "yr_ui_event.h"
 
 namespace yr::ui {
 
@@ -64,6 +71,7 @@ namespace yr::ui {
     enum class Anchor : uint8_t { TOP_LEFT, TOP, TOP_RIGHT, LEFT, CENTER, RIGHT, BOTTOM_LEFT, BOTTOM, BOTTOM_RIGHT };
     enum class LayoutMode : uint8_t { ANCHOR, ROW, COLUMN };
     enum class Align : uint8_t { START, CENTER, END, STRETCH };
+    enum class HitMode : uint8_t { SELF, PASS, NONE };
 
     /// 2D 아핀 변환: (x, y) → (a x + c y + tx, b x + d y + ty). 기본은 항등.
     struct Affine {
@@ -147,6 +155,18 @@ namespace yr::ui {
         /// 풀린 clip 속성.
         bool clips() const noexcept { return clip_; }
 
+        // ---- 입력 ----
+        /// 이벤트 핸들러. 받는 성분과 이벤트를 받고, true 면 부모로 올리지 않습니다(올라가는 이벤트만). onEvent 보다 먼저 불립니다.
+        using EventHandler = std::function<bool(Element& self, const Event& event)>;
+        /// 핸들러를 겁니다(빈 값이면 뗌). 이벤트 안에서 바꿔도 됩니다(그 이벤트에는 옛 것이 끝까지 불림).
+        void setEventHandler(EventHandler handler);
+        /// 풀린 hit·focusable 속성.
+        HitMode hit() const noexcept { return hit_; }
+        bool focusable() const noexcept { return focusable_; }
+        /// 대상 좌표 pos 를 이 성분의 놓인 좌표(변환 전 사각형의 좌표)로 옮깁니다. 이번 배치·변환에서 빠진 성분(숨김 등)이거나
+        /// 변환이 납작하면 false(local 은 그대로).
+        bool toLocal(vec2 pos, vec2* local) const;
+
     protected:
         /// 내용 상자에 그릴 자기 내용(글자·그림)의 크기(UI 단위). availWidth·availHeight 는 내용 상자로 쓸 수 있는 크기이고
         /// 무한일 수 있습니다(제한 없음). 기본은 0, 0 입니다. 결과가 바뀌는 일이 생기면 markLayoutDirty 를 부르십시오.
@@ -156,6 +176,8 @@ namespace yr::ui {
         /// 자기 내용(글자 등)을 그립니다. 루트가 배경·그림 뒤, 자식 앞에 부릅니다. list 의 add* 에 *this 를 넘기면 이 성분의 변환·클립·
         /// 투명도로 들어갑니다. 기본은 아무것도 하지 않습니다.
         virtual void drawContent(DrawList* list) const;
+        /// 이벤트를 받습니다(핸들러 뒤). true 면 부모로 올리지 않습니다(올라가는 이벤트만). 성분 종류(P5)가 씁니다. 기본은 false.
+        virtual bool onEvent(const Event& event);
 
     private:
         struct Property {
@@ -190,10 +212,16 @@ namespace yr::ui {
         uint32_t background_ = 0;                    // RGBA8(R 이 가장 낮은 바이트)
         bool hasBackground_ = false;
         bool clip_ = false;
+        // ---- 입력 속성·상태 ----
+        HitMode hit_ = HitMode::SELF;
+        bool focusable_ = false;
+        /// 루트의 층 스택에 올라 있음.
+        bool layered_ = false;
+        EventHandler handler_;
         const Atlas* imageAtlas_ = nullptr;
         const Atlas::Region* imageRegion_ = nullptr;
         uint32_t tint_ = 0xFFFFFFFFu;
-        // ---- 그리기 상태(루트의 마지막 buildDrawList 가 센 것, drawSerial_ 이 루트의 것과 같을 때만 뜻이 있음) ----
+        // ---- 그리기·적중 상태(루트의 마지막 변환 셈이 센 것, drawSerial_ 이 루트의 것과 같을 때만 뜻이 있음 — 다르면 빠진 성분) ----
         uint64_t drawSerial_ = 0;
         Affine world_;                               // 놓인 좌표(픽셀) → 대상 좌표
         Affine clipMap_;                             // 놓인 좌표 → 클립 사각형을 0~1 로 편 좌표(hasClipState_ 일 때)

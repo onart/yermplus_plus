@@ -17,7 +17,28 @@
 // 그리기(P3): update 뒤 buildDrawList 가 트리 순서로 그리기 목록(yr_ui_draw_list.h)을 채웁니다. 배치·속성·그리기 값이 바뀌지 않았고
 //   같은 목록을 지난번에 이 루트가 채운 그대로면 손대지 않습니다(CPU 목록 재사용, GPU 는 렌더러가 매 프레임 전체를 그림).
 //   변환은 대상 좌표(setTarget 의 원점을 더한 픽셀)에서 셉니다. 숨김·투명도 0·배율 0 인 갈래와, 클립하는 성분의 내용 상자가
-//   바깥 클립 밖인 갈래는 통째로 건너뜁니다(단순한 컬링).
+//   바깥 클립 밖인 갈래는 통째로 건너뜁니다(단순한 컬링). 층으로 올린 갈래(아래 "층")는 바닥 트리 뒤에 층 차례로 그립니다.
+//   변환(회전·배율·offset·클립)은 그리기와 적중이 함께 쓰며, 바뀐 뒤 처음 그리기·입력 때 다시 셉니다.
+//
+// 입력(P4, spec-08 축 7): 윗단이 대상 좌표(setTarget 과 같은 좌표계)로 포인터·키·문자·방향 이동을 먹입니다. 창 입력은 ui::Input
+//   (yr_ui_input.h)이 루트들에 나눠 줍니다. 입력 전에 update 를 부르십시오(놓인 사각형 기준).
+//   - 적중(레이캐스트): 맞은 것 가운데 맨 위에 그려진 것 — 위 층부터, 한 층 안에서는 트리 순서로 뒤의 갈래가 위이고 그 안에서 리프로
+//     내려갑니다. 성분의 hit(yr_ui_element.h)가 self 이고 변환한 사각형 안이며 클립(그리기와 같은 클립) 안이어야 맞습니다.
+//     숨김·투명도 0·배율 0·클립으로 빠진 갈래는 맞지 않습니다.
+//   - 전파: 올라가는 이벤트(yr_ui_event.h)는 리프의 핸들러 → onEvent → 부모 …로, 어느 쪽이 true 를 내면 멈춥니다.
+//   - 포인터 함수의 반환값("먹음")은 이 루트에 맞은 것이 있었거나 막는 층이 막았는지, 독점 중인 포인터인지입니다(핸들러 반환과 무관).
+//     키·문자·방향 이동 함수는 핸들러가 true 를 냈는지(방향은 포커스를 옮겼는지도)입니다. ui::Input 은 높은 층의 루트부터 주고 먹으면 멈춥니다.
+//   - 독점: 누른 리프가 뗄 때까지 그 포인터의 움직임·뗌을 받습니다. 호버(들어옴·나감)는 독점 중에도 적중을 따릅니다.
+//   - 포커스: 루트마다 하나. 누르면 맞은 리프부터 위로 가장 가까운 focusable 성분이 포커스를 받고, 없으면 포커스가 빠집니다.
+//     키·문자·방향 이동은 포커스 성분부터 올라갑니다(포커스가 없으면 먹지 않음 — 단 CANCEL 은 맨 위 층이 있으면 그 성분부터).
+//   - 방향 이동: 방향을 아무도 먹지 않으면 포커스를 옮깁니다. 후보는 지금 받을 수 있는 층(막는 층이 있으면 그 층과 위, 없으면 전부)의
+//     focusable 성분이고, 변환한 사각형 가운데끼리 견주어 그 방향으로 앞에 있는 것(앞 거리 > 0) 가운데 앞 거리 + 2 × 옆 거리가 가장
+//     작은 것입니다(같으면 위 층, 트리 순서 앞). 포커스가 없거나 받을 수 없는 층에 있으면 맨 위 층부터 트리 순서로 첫 후보입니다.
+//   - 층(대상 층 스택): pushLayer 로 성분을 올리면 그 갈래는 바닥 트리(와 앞 층)보다 위로 그리고 먼저 적중합니다. 배치·변환·투명도는
+//     트리 자리를 따르고, 조상의 클립은 따르지 않습니다(팝업이 스크롤 목록 밖으로 나오게 — 단 조상이 클립으로 통째 빠지면 층도 빠짐). blockBelow 면 그 층(과 위)에서 맞지 않은
+//     포인터는 아래로 가지 않고 먹은 것이 되며, 누름은 그 층 성분에 OUTSIDE_PRESS 로 갑니다. 그 층이 숨어 있으면(조상 포함) 막지 않습니다.
+//   - 이벤트 처리 중(핸들러·onEvent 안)에는 build(BUSY 를 냄)와 입력 함수(알리고 false)를 부르지 않습니다. 다른 것(setProperty·
+//     setFocus·pushLayer 등)은 됩니다.
 
 #include <cstdint>
 #include <memory>
@@ -41,6 +62,8 @@ namespace yr::ui {
             OK,
             /// 빈 핸들.
             NO_DOCUMENT,
+            /// 이벤트 처리 중(트리를 버릴 수 없음).
+            BUSY,
         };
 
         Root();
@@ -71,8 +94,39 @@ namespace yr::ui {
         /// 그리기 목록을 채웁니다(update 뒤). 위 "그리기"처럼 바뀐 것이 없으면 그대로 둡니다. 다시 채울 때는 비우고 처음부터입니다.
         void buildDrawList(DrawList* list);
 
+        // ---- 입력(위 "입력") ----
+        bool pointerDown(int64_t pointer, vec2 pos);
+        bool pointerMove(int64_t pointer, vec2 pos);
+        bool pointerUp(int64_t pointer, vec2 pos);
+        /// 포인터가 사라짐(터치 끝·다른 루트가 가림). 호버 사슬에 POINTER_LEAVE 를 주고 잊습니다. 독점 중이면 독점도 풉니다(POINTER_UP 없이).
+        void pointerLeave(int64_t pointer);
+        bool wheel(vec2 pos, vec2 delta);
+        bool key(Key key, bool down);
+        bool text(char32_t codepoint);
+        bool navigate(Navigation navigation);
+        /// 포커스를 둡니다(nullptr 이면 뺌). focusable 이 아니어도 됩니다. 옛 성분에 BLUR, 새 성분에 FOCUS.
+        void setFocus(Element* e);
+        Element* focus() const noexcept { return focus_; }
+        /// e(이 루트의 성분, 최상위 아님)의 갈래를 층으로 올립니다. 이미 올라 있으면 알리고 그대로.
+        void pushLayer(Element* e, bool blockBelow);
+        /// e 의 층을 내립니다(맨 위가 아니어도 그 층만). 없으면 아무 일도 없음.
+        void popLayer(Element* e);
+        size_t layerCount() const noexcept { return layers_.size(); }
+
     private:
         struct StyleRef;
+        struct Layer {
+            Element* element;
+            bool blockBelow;
+        };
+        /// 포인터 하나의 상태.
+        struct PointerState {
+            int64_t pointer;
+            /// 호버 사슬(맞은 리프 → 위로 최상위까지).
+            std::vector<Element*> hover;
+            /// 독점한 성분(없으면 nullptr).
+            Element* capture;
+        };
         Root(const Root&) = delete;
         Root& operator=(const Root&) = delete;
         Result build(const Document* document, detail::ErasedRef* owner);
@@ -82,7 +136,22 @@ namespace yr::ui {
         void arrange(Element* e, const Rect& box);
         /// e 와 하위를 목록에 넣습니다. parent 는 부모의 놓인 좌표 → 대상 좌표, clip 은 부모의 놓인 좌표 → 클립 0~1(clipped 일 때),
         /// cull 은 클립의 대상 좌표 경계 상자, opacity 는 부모까지 곱한 투명도입니다.
-        void draw(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity, DrawList* list);
+        void place(Element* e, const Affine& parent, const Affine& clip, bool clipped, const Rect& cull, float opacity);
+        /// 변환이 더러우면 다시 셉니다(drawSerial_ 이 올라감).
+        void placeIfDirty();
+        /// e 와 하위(층으로 올린 갈래는 빼고)를 목록에 넣습니다.
+        void draw(Element* e, DrawList* list);
+        /// pos 에 맞은 리프. 막는 층이 막았으면 nullptr 과 *blocking 에 그 층 성분.
+        Element* hitTest(vec2 pos, Element** blocking);
+        /// e 의 갈래(층으로 올린 갈래는 빼고)에서 pos 에 맞은 리프.
+        Element* hit(Element* e, vec2 pos);
+        /// 올라가는 이벤트를 target 부터 줍니다. 누가 먹으면 true.
+        bool dispatch(Element* target, Event ev);
+        /// 그 성분에게만.
+        void send(Element* e, Event ev);
+        /// 포인터의 호버 사슬을 hit 의 사슬로 바꾸며 나감·들어옴을 줍니다.
+        void hover(PointerState* state, Element* hit, vec2 pos);
+        PointerState* pointerState(int64_t pointer, bool create);
 
         std::unique_ptr<detail::ErasedRef> owner_;
         const Document* document_ = nullptr;
@@ -101,6 +170,14 @@ namespace yr::ui {
         uint64_t drawSerial_ = 0;
         const DrawList* lastList_ = nullptr;
         uint64_t lastListVersion_ = 0;
+        /// 변환(그리기·적중 상태)을 다시 셀 것.
+        bool placeDirty_ = true;
+        // ---- 입력 ----
+        std::vector<Layer> layers_;
+        std::vector<PointerState> pointers_;
+        Element* focus_ = nullptr;
+        /// 이벤트 처리 깊이.
+        uint32_t dispatching_ = 0;
     };
 }
 
