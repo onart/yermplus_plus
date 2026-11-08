@@ -1,8 +1,10 @@
 # 셰이더 굽기. 도구(tools/yr_shaderc)는 호스트 실행 파일이라 이 구성 안에서 만들지 않고 찾기만 합니다.
 # 웹·android 처럼 교차 빌드여도 도구는 호스트에서 돌고, 같은 원본에서 그 플랫폼에 필요한 블롭만 굽습니다.
 #
-#   yr_add_shaders(<이름> ROOT <원본 루트> [INCLUDE <폴더>...] SOURCES <ROOT 기준 경로>...)
+#   yr_add_shaders(<이름> ROOT <원본 루트> [NO_ESSL] [INCLUDE <폴더>...] SOURCES <ROOT 기준 경로>...)
 #       <이름> 커스텀 타겟과, 산출물 헤더가 들어 있는 폴더 <이름>_INCLUDE_DIR 을 만듭니다.
+#       NO_ESSL: ESSL 3.0 블롭을 굽지 않음(다중 표본 텍스처처럼 ESSL 3.0 에 없는 것을 쓰는 빌트인 — 그 백엔드는 쓰지 않음).
+#       남는 대상이 없으면(android gles3) 아무것도 굽지 않는 빈 타겟입니다.
 #       원본 ROOT/a/b.vert → <빌드>/<이름>/a/b.vert.yrsh(asset 형식) + a/b_vert_yrsh.h(임베드, 배열 b_vert_yrsh)
 #   yr_target_shaders(<타겟> <이름>)
 #       타겟이 그 헤더를 #include "a/b_vert_yrsh.h" 로 쓸 수 있게 하고, 굽기를 먼저 하게 합니다.
@@ -44,12 +46,20 @@ function(_yr_shader_targets out_var)
 endfunction()
 
 function(yr_add_shaders name)
-    cmake_parse_arguments(A "" "ROOT" "INCLUDE;SOURCES" ${ARGN})
+    cmake_parse_arguments(A "NO_ESSL" "ROOT" "INCLUDE;SOURCES" ${ARGN})
     if(NOT A_ROOT OR NOT A_SOURCES)
         message(FATAL_ERROR "yr_add_shaders(${name}): ROOT 와 SOURCES 가 필요합니다.")
     endif()
     get_filename_component(root "${A_ROOT}" ABSOLUTE)
     _yr_shader_targets(targets)
+    if(A_NO_ESSL)
+        string(REPLACE "," ";" targets "${targets}")
+        list(REMOVE_ITEM targets essl essl_fetch)
+        string(REPLACE ";" "," targets "${targets}")
+        if(targets STREQUAL "")
+            set(A_SOURCES "")
+        endif()
+    endif()
     set(out_root "${CMAKE_BINARY_DIR}/${name}")
 
     set(include_args "")

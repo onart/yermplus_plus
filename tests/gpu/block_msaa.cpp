@@ -9,7 +9,8 @@
 //         알파 투 커버리지(표본 N): 왼쪽 반 알파 0.5·오른쪽 반 알파 1 인 흰 사각형(블렌드 없음) — 왼쪽 평균이 64~192, 오른쪽은 모두 255.
 //         같은 파이프라인 설정을 표본 1 패스에(무시돼야 함): 왼쪽도 모두 255.
 //   setup 의 질의·실패 길: supportsFormat(f, 쓰임, 2·4·8) 표를 남기고 WebGPU 는 2·8 거짓·4 참, 모든 백엔드에서 SAMPLED·표본 3 거짓,
-//         표본 3 패스 INVALID_ARGUMENT, MSAA 색 LOAD·깊이 STORE·깊이 sampledAfter·깊이 copySource 는 UNSUPPORTED + MULTISAMPLE_TARGET,
+//         표본 3 패스 INVALID_ARGUMENT, keepSamples 없는 MSAA 색·깊이 LOAD 는 UNSUPPORTED + MULTISAMPLE_TARGET(깊이 결과·LOAD 이어받기는
+//         G9b 의 msaaresolve 블록),
 //         WebGPU 의 표본 8 패스·파이프라인은 UNSUPPORTED + MULTISAMPLE.
 //   YR_MSAA_SCREEN=1: 메인 창에 화면 패스(같은 표본 수, D32F 깊이)를 선행으로 붙여 같은 장면을 그립니다(화면은 읽지 못하므로 표시 상태 READY 와
 //         기록 콜백이 불렸는지만 봄 — 검증·디버그 레이어 오류는 로그로).
@@ -133,15 +134,6 @@ namespace yr {
                     o.color[0].load = LoadOp::LOAD;
                     fails = expectFail(o, GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET, "MSAA color LOAD") && fails;
                     o.color[0].load = LoadOp::CLEAR;
-                    o.depth.store = StoreOp::STORE;
-                    fails = expectFail(o, GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET, "MSAA depth STORE") && fails;
-                    o.depth.store = StoreOp::DISCARD;
-                    o.depth.sampledAfter = true;
-                    fails = expectFail(o, GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET, "MSAA depth sampledAfter") && fails;
-                    o.depth.sampledAfter = false;
-                    o.depth.copySource = true;
-                    fails = expectFail(o, GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET, "MSAA depth copySource") && fails;
-                    o.depth.copySource = false;
                     o.depth.load = LoadOp::LOAD;
                     fails = expectFail(o, GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET, "MSAA depth LOAD") && fails;
                     o.depth.load = LoadOp::CLEAR;

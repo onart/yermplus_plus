@@ -92,43 +92,23 @@ namespace yr {
         DISCARD,
     };
 
-    struct RenderPassCreationOptions {
-        /// 타깃 크기. 화면 패스(PresentGraph::setPassOptions)에서는 무시하고 스왑체인 크기를 씁니다.
-        uint32_t width = 0;
-        uint32_t height = 0;
-        /// 표본 수(MSAA, spec-04q G9a) 1·2·4·8. 색·깊이 타깃 모두 이 수이고(섞인 수는 없음) targetLayout().samples 가 됩니다.
-        /// 1 밖이면 색 타깃마다 MSAA 본체와 단일 표본 결과가 짝이고, 패스 끝에 결과로 resolve(평균)합니다. store·sampledAfter·copySource·
-        /// colorTarget·복사는 모두 결과를 가리킵니다. 본체는 패스 안에서만 삽니다(Vulkan 지연 할당, GLES·WebGL 은 버림 표시).
-        /// MSAA 타깃은 LoadOp::LOAD 를 받지 않고, 깊이는 store DISCARD 이고 sampledAfter·copySource 가 없어야 합니다(UNSUPPORTED, MULTISAMPLE_TARGET).
-        /// 포맷마다 Graphics::supportsFormat(f, COLOR_TARGET·DEPTH_TARGET, sampleCount) 가 참이어야 합니다(UNSUPPORTED, MULTISAMPLE·FORMAT_MULTISAMPLE).
-        /// 그 밖의 값은 INVALID_ARGUMENT. 화면 패스(PresentGraph::setPassOptions)도 이 칸을 씁니다(스왑체인으로 resolve).
-        uint32_t sampleCount = 1;
+    /// 표본 수 > 1 인 패스의 색 타깃을 단일 표본 결과로 resolve 하는 법(spec-04q G9b).
+    enum class ColorResolve : uint32_t {
+        /// 표본 평균(고정 기능). 색 타깃용 기본.
+        AVERAGE,
+        /// 표본 0 그대로(셰이더 resolve). 법선·모션 벡터·물체 번호 같은 데이터 타깃용 — 평균하면 틀린 값이 됩니다.
+        /// GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO 가 거짓이면 패스 만들기가 UNSUPPORTED(RESOLVE_MODE)입니다.
+        SAMPLE_ZERO,
+    };
 
-        struct ColorTarget {
-            /// NONE 이면 이 칸 없음. 앞에서부터 빈칸 없이 채웁니다. 화면 패스의 color[0] 은 스왑체인이라 포맷을 무시합니다.
-            TextureFormat format = TextureFormat::NONE;
-            LoadOp load = LoadOp::CLEAR;
-            float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-            StoreOp store = StoreOp::STORE;
-            /// 끝나면 셰이더가 읽음: 패스가 끝날 때 셰이더 읽기 레이아웃으로 넘겨 두므로, 받는 노드는 colorTarget(i) 를 세트에 넣어 읽기만 하면 됩니다.
-            /// 만들 때부터 그 레이아웃이라(내용은 정해지지 않음) 패스 노드가 아직 돌지 않았어도 읽을 수 있습니다.
-            /// 같은 패스 안에서 자기 타깃을 읽는 세트는 그리기 때 알리고 건너뜁니다.
-            bool sampledAfter = false;
-            /// 복사·읽기(G5)의 원본으로 씀. 타깃 이미지의 용도는 이 두 표시로 정해집니다.
-            bool copySource = false;
-        } color[TargetLayout::MAX_COLOR_TARGETS];
-
-        struct DepthTarget {
-            /// NONE 이면 깊이 타깃 없음.
-            TextureFormat format = TextureFormat::NONE;
-            LoadOp load = LoadOp::CLEAR;
-            /// 역 Z 라 기본 0(먼 쪽).
-            float clearDepth = 0.0f;
-            uint32_t clearStencil = 0;
-            StoreOp store = StoreOp::DISCARD;
-            bool sampledAfter = false;
-            bool copySource = false;
-        } depth;
+    /// 표본 수 > 1 인 패스의 깊이 타깃을 단일 표본 결과로 resolve 하는 법(spec-04q G9b). 역 Z 라 가까운 쪽이 저장 깊이의 최대입니다.
+    enum class DepthResolve : uint32_t {
+        /// 표본 가운데 가장 가까운 깊이(저장값 최대). 기본 — 배치·가림 쪽이 보통 이것을 원합니다.
+        NEAREST,
+        /// 표본 0. 어느 백엔드든 됩니다(GLES 3.0·WebGL2 는 blit 이라 구현이 고른 표본 하나).
+        SAMPLE_ZERO,
+        /// 표본 가운데 가장 먼 깊이(저장값 최소).
+        FARTHEST,
     };
 
     /// 렌더 타깃 묶음과 기록 원시 함수. 크기를 바꾸는 길은 없고, 새로 만듭니다(그 타깃을 읽던 세트도 새로 만듦).
@@ -174,6 +154,75 @@ namespace yr {
                   const Mesh* instances = nullptr, uint32_t firstInstance = 0, uint32_t instanceCount = 1);
         /// 요소 하나를 위 원시 함수들로 풀어 기록합니다(DrawItem 주석의 규칙).
         void record(const DrawItem& item);
+    };
+
+    struct RenderPassCreationOptions {
+        /// 타깃 크기. 화면 패스(PresentGraph::setPassOptions)에서는 무시하고 스왑체인 크기를 씁니다.
+        uint32_t width = 0;
+        uint32_t height = 0;
+        /// 표본 수(MSAA, spec-04q G9a·G9b) 1·2·4·8. 색·깊이 타깃 모두 이 수이고(섞인 수는 없음) targetLayout().samples 가 됩니다.
+        /// 1 밖이면 타깃마다 MSAA 본체와 단일 표본 결과가 짝이고, 패스 끝에 결과로 resolve 합니다(타깃의 resolve 모드). store·sampledAfter·
+        /// copySource·colorTarget·depthTarget·복사는 모두 결과를 가리킵니다.
+        ///   색: 결과가 늘 있습니다. 깊이: store STORE·sampledAfter·copySource 가운데 하나가 있을 때만 결과를 두고 resolve 합니다.
+        ///   본체는 keepSamples 가 없으면 패스 안에서만 삽니다(Vulkan 지연 할당, GLES·WebGL 은 버림 표시).
+        ///   LoadOp::LOAD 는 본체가 남아 있을 때만 받습니다: 자기 본체면 keepSamples, shareFrom 으로 빌린 본체면 원본의 keepSamples
+        ///   (아니면 UNSUPPORTED, MULTISAMPLE_TARGET).
+        /// 포맷마다 Graphics::supportsFormat(f, COLOR_TARGET·DEPTH_TARGET, sampleCount) 가 참이어야 합니다(UNSUPPORTED, MULTISAMPLE·FORMAT_MULTISAMPLE).
+        /// 그 밖의 값은 INVALID_ARGUMENT. 화면 패스(PresentGraph::setPassOptions)도 이 칸을 씁니다(스왑체인으로 평균 resolve). 화면 패스는
+        /// MSAA 에서 LOAD·깊이 결과를 받지 않고 shareFrom·keepSamples·색 SAMPLE_ZERO 를 늘 받지 않습니다 — 다른 잘못된 구성처럼 알리고 고쳐
+        /// 그립니다(그 칸을 무시, 깊이는 없이).
+        uint32_t sampleCount = 1;
+
+        // 타깃 공유(shareFrom, spec-04q G9b): 다른 오프스크린 패스의 타깃을 빌려 이어 그립니다(깊이 선행 패스 → 주 패스의 깊이 LOAD 등).
+        //   빌리는 것은 그리는 면입니다 — 표본 1 이면 타깃 이미지 그대로, 표본 > 1 이면 MSAA 본체(원본이 keepSamples 로 만든 것만)이고
+        //   그때 결과(단일 표본)는 이 패스 것입니다. 크기·표본 수·포맷이 원본과 같아야 합니다. 표본 1 의 이미지 용도는 원본이 정하므로
+        //   이 패스의 sampledAfter·copySource 는 원본이 켠 것만 켤 수 있습니다. 원본이 빈 핸들·화면 패스·사슬 서브패스이거나 그 타깃이
+        //   없거나 위 조건이 맞지 않으면 INVALID_ARGUMENT·SHARED_TARGET 입니다.
+        //   원본 핸들은 만들 때만 읽습니다(이 패스가 이미지 참조를 쥐므로 원본을 놓아도 됨). 공유한 이미지의 상태(레이아웃)는 이미지가
+        //   따라가므로, 같은 이미지를 쓰는 노드 사이의 순서는 선행 연결(GfxGraph::setPredecessor)로 정합니다.
+        //   load·clear·store·resolve·keepSamples 는 패스마다 따로입니다.
+
+        struct ColorTarget {
+            /// NONE 이면 이 칸 없음. 앞에서부터 빈칸 없이 채웁니다. 화면 패스의 color[0] 은 스왑체인이라 포맷을 무시합니다.
+            TextureFormat format = TextureFormat::NONE;
+            LoadOp load = LoadOp::CLEAR;
+            float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            StoreOp store = StoreOp::STORE;
+            /// 끝나면 셰이더가 읽음: 패스가 끝날 때 셰이더 읽기 레이아웃으로 넘겨 두므로, 받는 노드는 colorTarget(i) 를 세트에 넣어 읽기만 하면 됩니다.
+            /// 만들 때부터 그 레이아웃이라(내용은 정해지지 않음) 패스 노드가 아직 돌지 않았어도 읽을 수 있습니다.
+            /// 같은 패스 안에서 자기 타깃을 읽는 세트는 그리기 때 알리고 건너뜁니다.
+            bool sampledAfter = false;
+            /// 복사·읽기(G5)의 원본으로 씀. 타깃 이미지의 용도는 이 두 표시로 정해집니다.
+            bool copySource = false;
+            /// 표본 수 > 1 에서 결과로 resolve 하는 법. 표본 1 이면 무시합니다.
+            ColorResolve resolve = ColorResolve::AVERAGE;
+            /// 표본 수 > 1 에서 MSAA 본체를 패스 끝에 남깁니다(본체만큼 메모리를 늘 잡음). 다음 실행이나 shareFrom 으로 빌린 패스가 LOAD 로
+            /// 표본을 이어받습니다. 표본 1 이면 무시합니다.
+            bool keepSamples = false;
+            /// 비어 있지 않으면 그 패스의 색 타깃 shareIndex 를 빌립니다(위 타깃 공유 절).
+            RenderPass shareFrom;
+            uint32_t shareIndex = 0;
+        } color[TargetLayout::MAX_COLOR_TARGETS];
+
+        struct DepthTarget {
+            /// NONE 이면 깊이 타깃 없음.
+            TextureFormat format = TextureFormat::NONE;
+            LoadOp load = LoadOp::CLEAR;
+            /// 역 Z 라 기본 0(먼 쪽).
+            float clearDepth = 0.0f;
+            uint32_t clearStencil = 0;
+            StoreOp store = StoreOp::DISCARD;
+            bool sampledAfter = false;
+            bool copySource = false;
+            /// 표본 수 > 1 에서 깊이 결과(store STORE·sampledAfter·copySource 가운데 하나가 있을 때)로 resolve 하는 법. 스텐실은 resolve 하지
+            /// 않습니다(결과의 스텐실은 정해지지 않음). NEAREST·FARTHEST 는 GfxFeature::DEPTH_RESOLVE_MODES 가 참이어야 합니다(아니면
+            /// UNSUPPORTED, RESOLVE_MODE — 엔진이 SAMPLE_ZERO 로 내리지 않음). 결과가 없거나 표본 1 이면 무시합니다.
+            DepthResolve resolve = DepthResolve::NEAREST;
+            /// ColorTarget::keepSamples 와 같음.
+            bool keepSamples = false;
+            /// 비어 있지 않으면 그 패스의 깊이 타깃을 빌립니다(위 타깃 공유 절).
+            RenderPass shareFrom;
+        } depth;
     };
 
     // =====================================================================

@@ -27,6 +27,7 @@ namespace yr {
     GpuTestBlock* createDataMeshBlock();
     GpuTestBlock* createMsaaBlock();
     GpuTestBlock* createMsaaPerfBlock();
+    GpuTestBlock* createMsaaResolveBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -53,6 +54,7 @@ namespace yr {
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "datamesh", "K6d data-driven pipeline: Lit emulated by a descriptor (AssetLoader<DataPipeline> + AssetLoader<DataMaterial>) vs builtin Lit, pixel diff 0, mismatched descriptors rejected with reasons, new kind, converter build times", createDataMeshBlock },
         { "msaa", "G9a MSAA: YR_MSAA_SAMPLES (default 4) pass with in-pass MSAA depth + resolve vs standard sample positions, 1-sample reference, alpha to coverage, support queries and failure paths (YR_MSAA_SCREEN=1: screen pass too)", createMsaaBlock },
+        { "msaaresolve", "G9b MSAA resolve: depth NEAREST/SAMPLE_ZERO/FARTHEST vs CPU, color SAMPLE_ZERO, depth prepass -> main pass via shareFrom + LOAD (MSAA and 1-sample) vs one-pass reference, failure paths (YR_MSAA_SAMPLES, default 4)", createMsaaResolveBlock },
         { "msaaperf", "G9a MSAA frame time and target memory per sample count 1/2/4/8 (measurement; --frames 200, YR_MSAAPERF_TRIS, YR_VK_NO_LAZY=1)", createMsaaPerfBlock },
         { nullptr, nullptr, nullptr },
     };

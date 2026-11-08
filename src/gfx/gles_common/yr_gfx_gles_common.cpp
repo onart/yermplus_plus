@@ -735,12 +735,16 @@ namespace yr {
             GLenum target = GL_TEXTURE_2D;
             uint32_t width = 0, height = 0;
             bool sampled = false;
+            /// 패스의 MSAA 본체(spec-04q G9a·G9b): 텍스처가 아니라 다중 표본 렌더버퍼(texture 는 0). keptSamples 면 LOAD·공유 가능.
+            GLuint renderbuffer = 0;
+            bool keptSamples = false;
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
                 if(texture) glDeleteTextures(1, &texture);
-                texture = 0;
+                if(renderbuffer) glDeleteRenderbuffers(1, &renderbuffer);
+                texture = renderbuffer = 0;
             }
         };
     }
@@ -1809,6 +1813,7 @@ namespace yr {
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
     bool Graphics::supports(GfxFeature feature) {
         // SUBPASS: 사슬을 framebuffer fetch 로 엮을 수 있음(깊이 입력 사슬은 ARM 깊이 fetch 도 있어야 엮임 — RenderPassChain::merged 가 사슬마다)
+        // DEPTH_RESOLVE_MODES·COLOR_RESOLVE_SAMPLE_ZERO: 다중 표본 텍스처가 없어 resolve 는 blit 뿐(깊이는 구현이 고른 표본 하나) — 거짓
         return feature == GfxFeature::SUBPASS && chainFetchCapable();
     }
 
@@ -1831,13 +1836,15 @@ namespace yr {
             uint32_t colorCount = 0;
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
-            /// 그리는 FBO. 표본 수 > 1(spec-04q G9a)이면 다중 표본 렌더버퍼(msaaColors·msaaDepth, 패스 안에서만 — 닫을 때 버림)가 붙고,
-            /// colors 는 resolveFbo 에 붙은 단일 표본 결과입니다(패스 끝 glBlitFramebuffer 로 resolve). 그때 depth 는 비어 있습니다.
+            /// 그리는 FBO. 표본 수 > 1(spec-04q G9a·G9b)이면 다중 표본 렌더버퍼(msaaColors·msaaDepth — keepSamples 가 없으면 닫을 때 버림)가 붙고,
+            /// colors·depth 는 resolveFbo 에 붙은 단일 표본 결과입니다(패스 끝 glBlitFramebuffer 로 resolve — 색은 평균, 깊이는 구현이 고른 표본
+            /// 하나라 DepthResolve::SAMPLE_ZERO 만 받음). 깊이 결과는 store STORE·sampledAfter·copySource 일 때만 있습니다.
             /// MSAA 화면 패스는 fbo 가 0 이 아니고(본체·깊이 렌더버퍼) resolveFbo 가 0(기본 프레임버퍼)입니다.
+            /// 타깃 공유(shareFrom)면 빌린 텍스처·렌더버퍼의 참조를 쥐고 이 패스의 FBO 에 붙입니다.
             GLuint fbo = 0;
             GLuint resolveFbo = 0;
-            GLuint msaaColors[TargetLayout::MAX_COLOR_TARGETS]{};
-            GLuint msaaDepth = 0;
+            Texture msaaColors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture msaaDepth;
             /// 화면 패스(기본 프레임버퍼, Z_MINUS1). 거짓이면 y 를 뒤집어 그리는 오프스크린 패스(Z_MINUS1_Y_FLIPPED)
             bool screen = false;
             /// 사슬 서브패스의 패스(사슬 절): 칸 = 첨부 번호이고 FBO 에는 그 서브패스가 쓰는 것만 붙음(chainWrites·chainDepth).
@@ -1889,10 +1896,7 @@ namespace yr {
                     if(ctx && ctx->drawFbo == resolveFbo) ctx->drawFbo = 0;
                     glDeleteFramebuffers(1, &resolveFbo);
                 }
-                glDeleteRenderbuffers(GLsizei(std::size(msaaColors)), msaaColors);   // 0 은 무시됨
-                if(msaaDepth) glDeleteRenderbuffers(1, &msaaDepth);
-                fbo = resolveFbo = msaaDepth = 0;
-                for(GLuint& r : msaaColors) r = 0;
+                fbo = resolveFbo = 0;   // 본체 렌더버퍼는 핸들이 놓음
             }
         };
     }
@@ -1943,20 +1947,14 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // ---- 표본 수(spec-04q G9a): 1·2·4·8. MSAA 타깃은 LOAD 없음, 깊이는 패스 안에서만. 포맷마다 그 표본 수의 타깃이 되는가 ----
+        // ---- 표본 수(spec-04q G9a): 1·2·4·8. 포맷마다 그 표본 수의 타깃이 되는가 ----
         const uint32_t samples = o.sampleCount;
         if(samples != 1 && samples != 2 && samples != 4 && samples != 8) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(samples > 1) {
-            bool misuse = hasDepth && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
-            for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || o.color[i].load == LoadOp::LOAD;
-            if(misuse) {
-                LOGWITH("A multisampled render pass takes no LOAD, and its depth target must be DISCARD without sampledAfter/copySource");
-                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
-                return {};
-            }
+        const bool msaa = samples > 1;
+        if(msaa) {
             for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0); ++i) {
                 const bool isDepth = i == colorCount;
                 if(!supportsFormat(isDepth ? dt.format : o.color[i].format, isDepth ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET, samples)) {
@@ -1965,80 +1963,139 @@ namespace yr {
                 }
             }
         }
-        const bool msaa = samples > 1;
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            if(static_cast<uint32_t>(o.color[i].resolve) > static_cast<uint32_t>(ColorResolve::SAMPLE_ZERO)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+        }
+        if(hasDepth && static_cast<uint32_t>(dt.resolve) > static_cast<uint32_t>(DepthResolve::FARTHEST)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        constexpr uint32_t DEPTH_T = TargetLayout::MAX_COLOR_TARGETS;   // 타깃 칸: 색 번호, 깊이는 이것
+
+        // ---- 타깃 공유(spec-04q G9b): 원본 패스의 그리는 면(표본 1 이면 텍스처, MSAA 면 keepSamples 로 만든 본체 렌더버퍼)을 빌림 ----
+        Texture borrowed[TargetLayout::MAX_COLOR_TARGETS + 1];
+        for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+            const bool isDepth = t == DEPTH_T;
+            if(isDepth ? !hasDepth : t >= colorCount) continue;
+            const RenderPass& from = isDepth ? dt.shareFrom : o.color[t].shareFrom;
+            if(!from) continue;
+            auto src = static_cast<const RenderPassObject*>(from.get());
+            const uint32_t k = isDepth ? 0 : o.color[t].shareIndex;
+            bool ok = src->isCurrent() && !src->screen && !src->chain && src->options.width == o.width && src->options.height == o.height
+                && src->layout.samples == samples
+                && (isDepth ? src->layout.depthStencil == dt.format : k < src->colorCount && src->layout.color[k] == o.color[t].format);
+            const Texture* image = !ok ? nullptr : msaa ? (isDepth ? &src->msaaDepth : &src->msaaColors[k]) : (isDepth ? &src->depth : &src->colors[k]);
+            auto ti = image && *image ? static_cast<const TextureObject*>(image->get()) : nullptr;
+            ok = ti != nullptr;
+            if(ok && msaa) ok = ti->keptSamples;
+            if(ok && !msaa) ok = !(isDepth ? dt.sampledAfter : o.color[t].sampledAfter) || ti->sampled;   // 복사 원본은 따로 할 일이 없음
+            if(!ok) {
+                LOGWITH("shareFrom does not match: the source must be a current off-screen pass of the same size, sample count and format,"
+                    " with keepSamples for a multisampled body and the same usage for a single-sample image; target", t);
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::SHARED_TARGET);
+                return {};
+            }
+            borrowed[t] = *image;
+        }
+
+        // ---- MSAA 의 LOAD·resolve(spec-04q G9b): LOAD 는 본체가 남아 있을 때만(자기 본체 keepSamples, 빌린 본체는 위에서 봄).
+        //      resolve 는 blit 뿐: 색 SAMPLE_ZERO 는 못 하고, 깊이 결과는 구현이 고른 표본 하나라 SAMPLE_ZERO 만(엔진이 모드를 내리지 않음) ----
+        const bool depthResult = msaa && hasDepth && (dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
+        if(msaa) {
+            bool misuse = hasDepth && dt.load == LoadOp::LOAD && !dt.keepSamples && !borrowed[DEPTH_T];
+            for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || (o.color[i].load == LoadOp::LOAD && !o.color[i].keepSamples && !borrowed[i]);
+            if(misuse) {
+                LOGWITH("A multisampled target takes LOAD only when its body is kept (keepSamples, or shareFrom of a kept body)");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                return {};
+            }
+            bool mode = depthResult && dt.resolve != DepthResolve::SAMPLE_ZERO;
+            for(uint32_t i = 0; i < colorCount; ++i) mode = mode || o.color[i].resolve == ColorResolve::SAMPLE_ZERO;
+            if(mode) {
+                LOGWITH("GLES/WebGL resolve by blit only: color SAMPLE_ZERO and depth NEAREST/FARTHEST are unsupported (use DepthResolve::SAMPLE_ZERO)");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOLVE_MODE);
+                return {};
+            }
+        }
 
         auto p = std::make_unique<RenderPassObject>();
         p->options = o;
+        for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
+        p->options.depth.shareFrom = RenderPass{};
         p->colorCount = colorCount;
         p->layout.color[0] = TextureFormat::NONE;
         for(uint32_t i = 0; i < colorCount; ++i) p->layout.color[i] = o.color[i].format;
         p->layout.depthStencil = dt.format;
         p->layout.samples = samples;
 
-        // ---- 타깃 이미지: 텍스처 객체(밉 1)로 만들어 FBO 에 붙임. 깊이 텍스처는 샘플링하면 깊이 값을 돌려줌(비교 없는 샘플러 — NEAREST 로) ----
-        //      copySource 는 할 일이 없습니다(G5 의 읽기 때 씀). 묶은 FBO·유닛 0 은 아래에서 되돌리거나 기억을 지웁니다.
-        //      MSAA 면 그리는 FBO 에 다중 표본 렌더버퍼(색 본체·깊이)를, resolveFbo 에 색 결과 텍스처를 붙입니다(결과 FBO 를 먼저 짓고 그리는 FBO).
+        // ---- 타깃: 표본 1 이면 텍스처(밉 1)를 그리는 FBO 에, MSAA 면 다중 표본 렌더버퍼(본체)를 그리는 FBO 에·결과 텍스처를 resolveFbo 에 붙임.
+        //      빌린 것은 참조만 늘림. 깊이 텍스처는 샘플링하면 깊이 값을 돌려줌(비교 없는 샘플러 — NEAREST 로). copySource 는 할 일이 없습니다
+        //      (G5 의 읽기 때 씀). 묶은 FBO·유닛 0 은 아래에서 되돌리거나 기억을 지웁니다(결과 FBO 를 먼저 짓고 그리는 FBO).
         while(glGetError() != GL_NO_ERROR) {}
         glGenFramebuffers(1, &p->fbo);
         if(msaa) glGenFramebuffers(1, &p->resolveFbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, msaa ? p->resolveFbo : p->fbo);
         if(ctx->activeUnit != 0) {
             glActiveTexture(GL_TEXTURE0);
             ctx->activeUnit = 0;
         }
         ctx->bound.textures[0] = 0;
         GLenum drawBuffers[TargetLayout::MAX_COLOR_TARGETS]{};
-        for(uint32_t i = 0; i < colorCount + (hasDepth && !msaa ? 1 : 0); ++i) {
-            const bool isDepth = i == colorCount;
-            const TextureFormat format = isDepth ? dt.format : o.color[i].format;
-            const bool sampled = isDepth ? dt.sampledAfter : o.color[i].sampledAfter;
-            auto t = std::make_unique<TextureObject>();
-            t->width = o.width;
-            t->height = o.height;
-            t->sampled = sampled;
-            if(sampled) {
-                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
-                if(!t->defaultSampler) {   // 결과는 createSampler 가 남김
-                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
-                    return {};
-                }
-            }
-            glGenTextures(1, &t->texture);
-            glBindTexture(GL_TEXTURE_2D, t->texture);
-            glTexStorage2D(GL_TEXTURE_2D, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
-            const GLenum attachment = !isDepth ? GL_COLOR_ATTACHMENT0 + i : hasStencil(format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
-            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, attachment, GL_TEXTURE_2D, t->texture, 0);
-            if(!isDepth) drawBuffers[i] = attachment;
-            t->generation = ctx->generation;
-            ctx->live.link(t.get());
-            (isDepth ? p->depth : p->colors[i]) = Texture(t.release());
-        }
-        glBindTexture(GL_TEXTURE_2D, 0);
-        if(colorCount) glDrawBuffers(GLsizei(colorCount), drawBuffers);
-        else {
-            const GLenum none = GL_NONE;
-            glDrawBuffers(1, &none);
-        }
+        for(uint32_t i = 0; i < colorCount; ++i) drawBuffers[i] = GL_COLOR_ATTACHMENT0 + i;
         GLenum resolveStatus = GL_FRAMEBUFFER_COMPLETE;
-        if(msaa) {   // 결과 FBO 를 확인하고 그리는 FBO 에 렌더버퍼를 붙임
-            if(colorCount) resolveStatus = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p->fbo);
-            for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0); ++i) {
-                const bool isDepth = i == colorCount;
-                const TextureFormat format = isDepth ? dt.format : o.color[i].format;
-                GLuint& body = isDepth ? p->msaaDepth : p->msaaColors[i];
-                glGenRenderbuffers(1, &body);
-                glBindRenderbuffer(GL_RENDERBUFFER, body);
-                glRenderbufferStorageMultisample(GL_RENDERBUFFER, GLsizei(samples), toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
-                const GLenum attachment = !isDepth ? GL_COLOR_ATTACHMENT0 + i : hasStencil(format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
-                glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, attachment, GL_RENDERBUFFER, body);
+        for(uint32_t role = msaa ? 1u : 0u; ; role = 0) {   // 1 = MSAA 결과(resolveFbo, 먼저), 0 = 그리는 면(fbo)
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, role == 1 ? p->resolveFbo : p->fbo);
+            for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+                const bool isDepth = t == DEPTH_T;
+                if(isDepth ? !hasDepth || (role == 1 && !depthResult) : t >= colorCount) continue;
+                const TextureFormat format = isDepth ? dt.format : o.color[t].format;
+                const GLenum attachment = !isDepth ? GL_COLOR_ATTACHMENT0 + t : hasStencil(format) ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+                const bool body = msaa && role == 0;
+                Texture& slot = isDepth ? (body ? p->msaaDepth : p->depth) : (body ? p->msaaColors[t] : p->colors[t]);
+                if(role == 0 && borrowed[t]) slot = borrowed[t];
+                else {
+                    const bool sampled = !body && (isDepth ? dt.sampledAfter : o.color[t].sampledAfter);
+                    auto tex = std::make_unique<TextureObject>();
+                    tex->width = o.width;
+                    tex->height = o.height;
+                    tex->sampled = sampled;
+                    tex->keptSamples = body && (isDepth ? dt.keepSamples : o.color[t].keepSamples);
+                    if(sampled) {
+                        tex->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                        if(!tex->defaultSampler) {   // 결과는 createSampler 가 남김
+                            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
+                            return {};
+                        }
+                    }
+                    if(body) {
+                        glGenRenderbuffers(1, &tex->renderbuffer);
+                        glBindRenderbuffer(GL_RENDERBUFFER, tex->renderbuffer);
+                        glRenderbufferStorageMultisample(GL_RENDERBUFFER, GLsizei(samples), toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
+                        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+                    }
+                    else {
+                        glGenTextures(1, &tex->texture);
+                        glBindTexture(GL_TEXTURE_2D, tex->texture);
+                        glTexStorage2D(GL_TEXTURE_2D, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
+                        glBindTexture(GL_TEXTURE_2D, 0);
+                    }
+                    tex->generation = ctx->generation;
+                    ctx->live.link(tex.get());
+                    slot = Texture(tex.release());
+                }
+                auto st = static_cast<const TextureObject*>(slot.get());
+                if(st->renderbuffer) glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, attachment, GL_RENDERBUFFER, st->renderbuffer);
+                else glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, attachment, GL_TEXTURE_2D, st->texture, 0);
             }
-            glBindRenderbuffer(GL_RENDERBUFFER, 0);
             if(colorCount) glDrawBuffers(GLsizei(colorCount), drawBuffers);
             else {
                 const GLenum none = GL_NONE;
                 glDrawBuffers(1, &none);
             }
+            if(role == 0) break;
+            if(colorCount || depthResult) resolveStatus = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);   // 결과 FBO 를 확인하고 그리는 FBO 로
         }
         const GLenum err = glGetError();
         GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
@@ -3165,6 +3222,14 @@ namespace yr {
                 glDrawBuffers(GLsizei(i + 1), drawBuffers);
                 glBlitFramebuffer(0, 0, GLint(o.width), GLint(o.height), 0, 0, GLint(o.width), GLint(o.height), GL_COLOR_BUFFER_BIT, GL_NEAREST);
             }
+            // 깊이 결과(spec-04q G9b, DepthResolve::SAMPLE_ZERO — blit 은 구현이 고른 표본 하나). 깊이 쓰기 마스크도 열어 둠(색과 같은 조심)
+            if(rp->depth) {
+                if(!ctx->state.depthWrite || !ctx->stateKnown) {
+                    glDepthMask(GL_TRUE);
+                    ctx->state.depthWrite = true;
+                }
+                glBlitFramebuffer(0, 0, GLint(o.width), GLint(o.height), 0, 0, GLint(o.width), GLint(o.height), GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+            }
             for(uint32_t k = 0; k < rp->colorCount; ++k) drawBuffers[k] = GL_COLOR_ATTACHMENT0 + k;
             if(rp->colorCount) glDrawBuffers(GLsizei(rp->colorCount), drawBuffers);
             glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -3179,13 +3244,13 @@ namespace yr {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, rp->fbo);
         }
 
-        // 5. StoreOp::DISCARD 는 버림(MSAA 면 그리는 FBO 의 본체·깊이를 모두)
+        // 5. 버림: StoreOp::DISCARD 인 것(MSAA 면 그리는 FBO 의 keepSamples 없는 본체)
         GLenum discard[TargetLayout::MAX_COLOR_TARGETS + 1]{};
         GLsizei discardCount = 0;
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
-            if(o.color[i].store == StoreOp::DISCARD || rp->resolveFbo) discard[discardCount++] = GL_COLOR_ATTACHMENT0 + i;
+            if(rp->resolveFbo ? !o.color[i].keepSamples : o.color[i].store == StoreOp::DISCARD) discard[discardCount++] = GL_COLOR_ATTACHMENT0 + i;
         }
-        if(hasDepthTarget && o.depth.store == StoreOp::DISCARD) discard[discardCount++] = depthAttachment;
+        if(hasDepthTarget && (rp->resolveFbo ? !o.depth.keepSamples : o.depth.store == StoreOp::DISCARD)) discard[discardCount++] = depthAttachment;
         if(discardCount) glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, discardCount, discard);
 
         // 5. 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록. 이 실행이 소비합니다
@@ -3367,6 +3432,15 @@ namespace yr {
                 YR_DEBUG_ALERT("a multisampled screen pass takes no LOAD; using CLEAR");
                 o.color[0].load = LoadOp::CLEAR;
             }
+            // 화면 패스는 타깃 공유·본체 남기기·색 표본 0 resolve 를 받지 않음(spec-04q G9b)
+            if(o.color[0].shareFrom || dt.shareFrom) YR_DEBUG_ALERT("the screen pass takes no shareFrom; ignoring it");
+            for(RenderPassCreationOptions::ColorTarget& c : o.color) c.shareFrom = RenderPass{};
+            dt.shareFrom = RenderPass{};
+            if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
+                YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
+                o.color[0].keepSamples = dt.keepSamples = false;
+                o.color[0].resolve = ColorResolve::AVERAGE;
+            }
             if(o.sampleCount > 1 && dt.format != TextureFormat::NONE && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE)) {
                 YR_DEBUG_ALERT("the depth target of a multisampled screen pass must be DISCARD without LOAD; drawing without depth");
                 dt.format = TextureFormat::NONE;
@@ -3391,12 +3465,17 @@ namespace yr {
                 const bool screenDepth = dt.format != TextureFormat::NONE;
                 for(uint32_t i = 0; i < (screenDepth ? 2u : 1u); ++i) {
                     const bool isDepth = i == 1;
-                    GLuint& body = isDepth ? sp->msaaDepth : sp->msaaColors[0];
-                    glGenRenderbuffers(1, &body);
-                    glBindRenderbuffer(GL_RENDERBUFFER, body);
+                    auto body = std::make_unique<TextureObject>();
+                    body->width = width;
+                    body->height = height;
+                    glGenRenderbuffers(1, &body->renderbuffer);
+                    glBindRenderbuffer(GL_RENDERBUFFER, body->renderbuffer);
                     glRenderbufferStorageMultisample(GL_RENDERBUFFER, GLsizei(o.sampleCount), isDepth ? GL_DEPTH24_STENCIL8 : alphaBits > 0 ? GL_RGBA8 : GL_RGB8,
                         GLsizei(width), GLsizei(height));
-                    glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, isDepth ? GL_DEPTH_STENCIL_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, body);
+                    glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, isDepth ? GL_DEPTH_STENCIL_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, body->renderbuffer);
+                    body->generation = ctx->generation;
+                    ctx->live.link(body.get());
+                    (isDepth ? sp->msaaDepth : sp->msaaColors[0]) = Texture(body.release());
                 }
                 glBindRenderbuffer(GL_RENDERBUFFER, 0);
                 const GLenum err = glGetError();

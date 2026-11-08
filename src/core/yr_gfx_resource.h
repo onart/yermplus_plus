@@ -66,7 +66,7 @@ namespace yr {
     };
 
     /// 실패의 구체적 원인. Graphics::lastReason() 으로 묻습니다. 결과가 UNSUPPORTED·MISMATCH 일 때 채우고(값마다 어느 결과와
-    /// 짝인지 적음), 그 밖에는 NONE 입니다. 프로그램이 원인으로 갈라 대체 경로를 고를 수 있게 하려는 것입니다. 새 값은 맨 뒤에.
+    /// 짝인지 적음 — INVALID_ARGUMENT 에도 짝이 적힌 값이 있음: SHARED_TARGET), 그 밖에는 NONE 입니다. 프로그램이 원인으로 갈라 대체 경로를 고를 수 있게 하려는 것입니다. 새 값은 맨 뒤에.
     enum class GfxReason : uint32_t {
         NONE,
         /// UNSUPPORTED: 링크된 백엔드가 이 기능을 아직 구현하지 않음.
@@ -160,9 +160,15 @@ namespace yr {
         DEVICE_FEATURE,
         /// UNSUPPORTED: 장치가 이 포맷을 그 표본 수의 타깃으로 쓰지 못함(Graphics::supportsFormat(f, COLOR_TARGET·DEPTH_TARGET, samples)).
         FORMAT_MULTISAMPLE,
-        /// UNSUPPORTED: 표본 수가 1 보다 큰 패스의 타깃에 받지 않는 것을 줌 — 색·깊이 LoadOp::LOAD(이전 표본이 남지 않음),
-        /// 깊이의 StoreOp::STORE·sampledAfter·copySource(MSAA 깊이는 그 패스 안에서만 씀).
+        /// UNSUPPORTED: 표본 수가 1 보다 큰 패스의 타깃에 받지 않는 것을 줌 — 본체가 남지 않는 타깃의 LoadOp::LOAD(keepSamples 없음,
+        /// yr_gfx_pass.h RenderPassCreationOptions::sampleCount).
         MULTISAMPLE_TARGET,
+        /// UNSUPPORTED: 이 장치가 그 resolve 모드를 못 함 — 색 ColorResolve::SAMPLE_ZERO(GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO 거짓),
+        /// 깊이 DepthResolve::NEAREST·FARTHEST(GfxFeature::DEPTH_RESOLVE_MODES 거짓), 또는 셰이더 resolve 에 쓸 다중 표본 읽기가 그 표본 수에서 안 됨.
+        RESOLVE_MODE,
+        /// INVALID_ARGUMENT: 타깃 공유(ColorTarget·DepthTarget::shareFrom)가 맞지 않음 — 원본이 빈 핸들·화면 패스·사슬 서브패스, 그 타깃 없음,
+        /// 크기·표본 수·포맷 다름, keepSamples 없이 만든 MSAA 본체, 원본이 켜지 않은 용도(표본 1 의 sampledAfter·copySource).
+        SHARED_TARGET,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -191,6 +197,11 @@ namespace yr {
         /// (RaytracingTier 1.1 + SM 6.5)만 참이 될 수 있습니다. 거짓이면 가속 구조·그 셰이더 모듈 생성이 UNSUPPORTED 이고 lastReason 이
         /// API_VERSION·DEVICE_EXTENSION·DEVICE_FEATURE(Vulkan·D3D12) 또는 NOT_IMPLEMENTED(그 밖의 백엔드)입니다.
         RAY_QUERY,
+        /// 깊이 resolve 의 DepthResolve::NEAREST·FARTHEST(spec-04q G9b). SAMPLE_ZERO 는 늘 됩니다. GLES 3.0·WebGL2 는 거짓(blit 이라 모드를 못 고름).
+        /// Vulkan 은 depthStencilResolve(1.2·VK_KHR_depth_stencil_resolve)가 그 모드를 하면 고정 기능, 아니면 셰이더 resolve 입니다.
+        DEPTH_RESOLVE_MODES,
+        /// 색 resolve 의 ColorResolve::SAMPLE_ZERO(셰이더 resolve, spec-04q G9b). GLES 3.0·WebGL2 는 거짓(다중 표본 텍스처가 없음).
+        COLOR_RESOLVE_SAMPLE_ZERO,
     };
 
     // =====================================================================

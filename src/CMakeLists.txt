@@ -156,7 +156,15 @@ yr_add_shaders(yr_ui_shaders
     INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include
     SOURCES ui/ui.vert ui/ui.frag
 )
+# gfx 백엔드 빌트인 셰이더(셰이더 resolve, spec-04q G9b). 다중 표본 텍스처를 읽어 ESSL 3.0 판은 없습니다(GLES·WebGL 은 blit).
+yr_add_shaders(yr_gfx_shaders NO_ESSL
+    ROOT    ${CMAKE_CURRENT_LIST_DIR}/shaders
+    INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/gfx
+    SOURCES gfx/msaa_resolve.vert gfx/msaa_resolve_color.frag
+            gfx/msaa_resolve_depth_nearest.frag gfx/msaa_resolve_depth_farthest.frag gfx/msaa_resolve_depth_sample0.frag
+)
 foreach(b ${YR_BACKENDS})
+    yr_target_shaders(yr_gfx_${b} yr_gfx_shaders)
     yr_target_shaders(yerm_${b} yr_test_shaders)
     yr_target_shaders(yerm_${b} yr_scene_shaders)
     yr_target_shaders(yerm_${b} yr_sprite_shaders)

@@ -41,6 +41,12 @@
 #   pragma clang diagnostic pop
 #endif
 #include "yr_gfx_vulkan.h"   // 저수준 접근(GfxLowLevel). VMA 구현 뒤에 둠(헤더의 VMA include 는 선언만 다시 봄)
+// 셰이더 resolve 빌트인(spec-04q G9b, src/shaders/gfx)
+#include "gfx/msaa_resolve_vert_yrsh.h"
+#include "gfx/msaa_resolve_color_frag_yrsh.h"
+#include "gfx/msaa_resolve_depth_nearest_frag_yrsh.h"
+#include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
+#include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -675,6 +681,178 @@ namespace yr {
         struct PassData;   // 노드 상태(아래 패스 노드 절)
         struct ChainObject;   // 렌더 패스 사슬(아래 사슬 절)
 
+        /// MSAA resolve(spec-04q G9b)의 장치 공용 객체. 고정 기능 깊이 resolve(1.2 depthStencilResolve)의 함수·모드와, 셰이더 resolve 의
+        /// 본체 하나를 읽는 세트 레이아웃·파이프라인 레이아웃·셰이더 모듈, (결과 포맷, 종류)마다 결과 하나짜리 렌더 패스와 파이프라인.
+        /// 셰이더 쪽은 처음 쓸 때 만들고 디바이스와 함께 놓습니다.
+        struct ResolveKit {
+            enum Kind : uint32_t { COLOR_SAMPLE_ZERO, DEPTH_NEAREST, DEPTH_SAMPLE_ZERO, DEPTH_FARTHEST, KIND_COUNT };
+            struct Entry {
+                VkFormat format;
+                uint32_t kind;
+                VkRenderPass pass;
+                VkPipeline pipeline;
+            };
+            PFN_vkCreateRenderPass2 createRenderPass2 = nullptr;   // 1.2 이고 깊이 resolve 가 표본 0·최소·최대를 다 하면(아니면 셰이더)
+            VkResolveModeFlags stencilModes = 0;                  // D24S8 의 스텐실 resolve 모드(supportedStencilResolveModes)
+            bool independentResolveNone = false;                  // 스텐실을 resolve 하지 않고(NONE) 깊이만
+            bool independentResolve = false;                      // 깊이·스텐실 모드가 달라도 됨
+            VkDescriptorSetLayout setLayout{};
+            VkPipelineLayout layout{};
+            VkShaderModule vert{};
+            VkShaderModule frag[KIND_COUNT]{};
+            std::vector<Entry> entries;
+
+            /// (포맷, 종류)의 렌더 패스·파이프라인. 없으면 만들고, 실패하면 nullptr(*r 에 결과).
+            const Entry* get(VkDevice dev, VkFormat format, uint32_t kind, VkResult* r) {
+                for(const Entry& e : entries) if(e.format == format && e.kind == kind) return &e;
+                *r = VK_SUCCESS;
+                if(!setLayout) {
+                    VkDescriptorSetLayoutBinding b{};
+                    b.binding = 0;
+                    b.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                    b.descriptorCount = 1;
+                    b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+                    VkDescriptorSetLayoutCreateInfo li{};
+                    li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                    li.bindingCount = 1;
+                    li.pBindings = &b;
+                    *r = vkCreateDescriptorSetLayout(dev, &li, nullptr, &setLayout);
+                    if(*r != VK_SUCCESS) { setLayout = VK_NULL_HANDLE; return nullptr; }
+                }
+                if(!layout) {
+                    VkPipelineLayoutCreateInfo pi{};
+                    pi.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+                    pi.setLayoutCount = 1;
+                    pi.pSetLayouts = &setLayout;
+                    *r = vkCreatePipelineLayout(dev, &pi, nullptr, &layout);
+                    if(*r != VK_SUCCESS) { layout = VK_NULL_HANDLE; return nullptr; }
+                }
+                // 셰이더 모듈: 구운 컨테이너의 SPIR-V(바이트 정렬 보장이 없어 단어로 옮김)
+                const unsigned char* const DATA[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
+                    msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, msaa_resolve_vert_yrsh };
+                const size_t SIZE[KIND_COUNT + 1] = { sizeof(msaa_resolve_color_frag_yrsh), sizeof(msaa_resolve_depth_nearest_frag_yrsh),
+                    sizeof(msaa_resolve_depth_sample0_frag_yrsh), sizeof(msaa_resolve_depth_farthest_frag_yrsh), sizeof(msaa_resolve_vert_yrsh) };
+                for(uint32_t k : { kind, uint32_t(KIND_COUNT) }) {
+                    VkShaderModule& m = k == KIND_COUNT ? vert : frag[k];
+                    if(m) continue;
+                    ShaderBlob blob;
+                    size_t size = 0;
+                    const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::SPIRV, &size) : nullptr;
+                    if(!code || size % 4) { *r = VK_ERROR_INITIALIZATION_FAILED; return nullptr; }
+                    std::vector<uint32_t> words(size / 4);
+                    std::memcpy(words.data(), code, size);
+                    VkShaderModuleCreateInfo mi{};
+                    mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+                    mi.codeSize = size;
+                    mi.pCode = words.data();
+                    *r = vkCreateShaderModule(dev, &mi, nullptr, &m);
+                    if(*r != VK_SUCCESS) { m = VK_NULL_HANDLE; return nullptr; }
+                }
+                // 결과 하나짜리 렌더 패스(내용은 다 덮으니 불러오기 상관없음, 처음·마지막 레이아웃은 첨부 레이아웃 — 넘김은 패스 밖 배리어)
+                const bool depth = kind != COLOR_SAMPLE_ZERO;
+                const VkImageLayout attLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                VkAttachmentDescription att{};
+                att.format = format;
+                att.samples = VK_SAMPLE_COUNT_1_BIT;
+                att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                att.initialLayout = attLayout;
+                att.finalLayout = attLayout;
+                const VkAttachmentReference ref{ 0, attLayout };
+                VkSubpassDescription sub{};
+                sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+                sub.colorAttachmentCount = depth ? 0 : 1;
+                sub.pColorAttachments = depth ? nullptr : &ref;
+                sub.pDepthStencilAttachment = depth ? &ref : nullptr;
+                VkRenderPassCreateInfo rpi{};
+                rpi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+                rpi.attachmentCount = 1;
+                rpi.pAttachments = &att;
+                rpi.subpassCount = 1;
+                rpi.pSubpasses = &sub;
+                Entry e{ format, kind, VK_NULL_HANDLE, VK_NULL_HANDLE };
+                *r = vkCreateRenderPass(dev, &rpi, nullptr, &e.pass);
+                if(*r != VK_SUCCESS) return nullptr;
+                // 파이프라인: 정점 입력 없음, 전체 화면 삼각형, 깊이는 늘 통과·쓰기(gl_FragDepth), 색은 섞지 않고 다 씀
+                VkPipelineShaderStageCreateInfo stages[2]{};
+                stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+                stages[0].module = vert;
+                stages[0].pName = "main";
+                stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+                stages[1].module = frag[kind];
+                stages[1].pName = "main";
+                VkPipelineVertexInputStateCreateInfo vin{};
+                vin.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+                VkPipelineInputAssemblyStateCreateInfo ia{};
+                ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+                ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+                VkPipelineViewportStateCreateInfo vp{};
+                vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+                vp.viewportCount = 1;
+                vp.scissorCount = 1;
+                VkPipelineRasterizationStateCreateInfo rs{};
+                rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+                rs.polygonMode = VK_POLYGON_MODE_FILL;
+                rs.cullMode = VK_CULL_MODE_NONE;
+                rs.lineWidth = 1.0f;
+                VkPipelineMultisampleStateCreateInfo ms{};
+                ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+                ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+                VkPipelineDepthStencilStateCreateInfo ds{};
+                ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+                ds.depthTestEnable = depth ? VK_TRUE : VK_FALSE;
+                ds.depthWriteEnable = depth ? VK_TRUE : VK_FALSE;
+                ds.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+                VkPipelineColorBlendAttachmentState cba{};
+                cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+                VkPipelineColorBlendStateCreateInfo cb{};
+                cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+                cb.attachmentCount = depth ? 0 : 1;
+                cb.pAttachments = &cba;
+                const VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+                VkPipelineDynamicStateCreateInfo dy{};
+                dy.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+                dy.dynamicStateCount = 2;
+                dy.pDynamicStates = dyn;
+                VkGraphicsPipelineCreateInfo gi{};
+                gi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+                gi.stageCount = 2;
+                gi.pStages = stages;
+                gi.pVertexInputState = &vin;
+                gi.pInputAssemblyState = &ia;
+                gi.pViewportState = &vp;
+                gi.pRasterizationState = &rs;
+                gi.pMultisampleState = &ms;
+                gi.pDepthStencilState = &ds;
+                gi.pColorBlendState = &cb;
+                gi.pDynamicState = &dy;
+                gi.layout = layout;
+                gi.renderPass = e.pass;
+                *r = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gi, nullptr, &e.pipeline);
+                if(*r != VK_SUCCESS) {
+                    vkDestroyRenderPass(dev, e.pass, nullptr);
+                    return nullptr;
+                }
+                entries.push_back(e);
+                return &entries.back();
+            }
+
+            void destroy(VkDevice dev) {
+                for(const Entry& e : entries) {
+                    vkDestroyPipeline(dev, e.pipeline, nullptr);
+                    vkDestroyRenderPass(dev, e.pass, nullptr);
+                }
+                for(VkShaderModule m : frag) vkDestroyShaderModule(dev, m, nullptr);
+                vkDestroyShaderModule(dev, vert, nullptr);
+                vkDestroyPipelineLayout(dev, layout, nullptr);
+                vkDestroyDescriptorSetLayout(dev, setLayout, nullptr);
+                *this = ResolveKit{};
+            }
+        };
+
         struct VulkanContext {
             VkInstance instance{};
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
@@ -723,6 +901,7 @@ namespace yr {
             } rq;
             LayoutCache layouts;                    // 세트·파이프라인 레이아웃 표(디바이스 수명)
             RenderPassCache renderPasses;           // 파이프라인용 호환 렌더 패스 표(디바이스 수명)
+            ResolveKit resolve;                     // MSAA resolve(spec-04q G9b, 디바이스 수명)
             DescriptorPools descriptorPools;        // 세트를 나눠 주는 풀 블록들
             VkPipelineCache pipelineCache{};        // 자리만(파이프라인 캐시 기능은 나중에 여기로 붙임)
 
@@ -846,6 +1025,7 @@ namespace yr {
                     descriptorPools.destroy(device);   // 강제 정리한 세트는 풀과 함께 사라짐
                     layouts.destroy(device);
                     renderPasses.destroy(device);
+                    resolve.destroy(device);
                     gq.destroy(device);
                     tq.destroy(device);
                     if(vma) vmaDestroyAllocator(vma);
@@ -1293,6 +1473,34 @@ namespace yr {
                 ctx->rq.enabled = rqReason == GfxReason::NONE;
                 ctx->rq.reason = rqReason;
                 ctx->rq.scratchAlignment = scratchAlignment;
+                // 고정 기능 깊이 resolve(spec-04q G9b): 1.2 의 depthStencilResolve 가 표본 0·최소·최대를 다 하면 vkCreateRenderPass2 로.
+                // 하나라도 없으면 셰이더 resolve 입니다(모드마다 길이 갈리지 않게). 시험용 YR_VK_SHADER_RESOLVE=1 이면 늘 셰이더.
+                bool shaderResolveOnly = false;
+                {
+#if defined(_MSC_VER)
+                    char* e = nullptr;
+                    size_t len = 0;
+                    shaderResolveOnly = _dupenv_s(&e, &len, "YR_VK_SHADER_RESOLVE") == 0 && e && e[0] == '1';
+                    std::free(e);
+#else
+                    const char* e = std::getenv("YR_VK_SHADER_RESOLVE");
+                    shaderResolveOnly = e && e[0] == '1';
+#endif
+                    if(shaderResolveOnly) LOGWITH("YR_VK_SHADER_RESOLVE: depth resolve always uses the shader path");
+                }
+                if(deviceApi >= VK_API_VERSION_1_2 && getProperties2 && !shaderResolveOnly) {
+                    VkPhysicalDeviceDepthStencilResolveProperties dsr{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES };
+                    VkPhysicalDeviceProperties2 props2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+                    props2.pNext = &dsr;
+                    getProperties2(gpu, &props2);
+                    constexpr VkResolveModeFlags NEED = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT | VK_RESOLVE_MODE_MIN_BIT | VK_RESOLVE_MODE_MAX_BIT;
+                    if((dsr.supportedDepthResolveModes & NEED) == NEED) {
+                        ctx->resolve.createRenderPass2 = reinterpret_cast<PFN_vkCreateRenderPass2>(vkGetDeviceProcAddr(ctx->device, "vkCreateRenderPass2"));
+                        ctx->resolve.stencilModes = dsr.supportedStencilResolveModes;
+                        ctx->resolve.independentResolveNone = dsr.independentResolveNone == VK_TRUE;
+                        ctx->resolve.independentResolve = dsr.independentResolve == VK_TRUE;
+                    }
+                }
                 vkGetDeviceQueue(ctx->device, family, 0, &ctx->graphicsQueue);
                 ctx->hasTransferQueue = hasTransfer;
                 ctx->features.anisotropy = available.samplerAnisotropy == VK_TRUE;
@@ -2613,7 +2821,11 @@ namespace yr {
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
             bool storage = false;
-            bool target = false;      // 패스 타깃(레이아웃은 패스가 따라감 — RenderPassObject::colorLayout·depthLayout)
+            bool target = false;      // 패스 타깃(레이아웃은 아래 layout 이 따라감 — 타깃 공유로 패스 여럿이 같은 이미지를 쓸 수 있음)
+            VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // 패스 타깃: 기록 순서대로 따라가는 지금 레이아웃
+            VkImageUsageFlags usage = 0;   // 패스 타깃: 만든 용도(공유하는 패스의 sampledAfter·copySource 검사)
+            bool keptSamples = false; // MSAA 본체를 keepSamples 로 만듦(지연 할당 아님 — LOAD·공유 가능)
+            bool shared = false;      // 다른 패스가 shareFrom 으로 빌렸음(이 이미지를 쓰는 노드는 직렬로 기록 — 레이아웃 추적이 기록 순서를 따름)
             VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
         };
@@ -4425,6 +4637,9 @@ namespace yr {
             case GfxFeature::STORAGE_TEXTURE: return ctx->features.compute;
             case GfxFeature::PARALLEL_RECORDING: return ctx->pool != nullptr;
             case GfxFeature::RAY_QUERY: return ctx->rq.enabled;
+            // 고정 기능이 없어도 셰이더 resolve 가 있음(표본 수마다의 다중 표본 읽기는 패스를 만들 때 봄 — RESOLVE_MODE)
+            case GfxFeature::DEPTH_RESOLVE_MODES: return true;
+            case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -4453,15 +4668,45 @@ namespace yr {
             uint32_t colorCount = 0;
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
-            // 표본 수 > 1(spec-04q G9a): 색 타깃마다 MSAA 본체(패스 안에서만, 지연 할당). colors 는 단일 표본 결과(resolve 첨부)이고,
-            // depth 는 MSAA 이미지 그대로(패스 안에서만). 첨부 순서는 본체(0~c-1)·결과(c~2c-1)·깊이(2c), 표본 1 이면 색(0~c-1)·깊이(c).
+            // 표본 수 > 1(spec-04q G9a·G9b): 타깃마다 MSAA 본체(첨부)와 단일 표본 결과. colors·depth 는 결과(깊이는 store STORE·sampledAfter·
+            // copySource 가 있을 때만)이고 msaaColors·msaaDepth 가 본체입니다. 표본 1 이면 colors·depth 가 첨부 그대로이고 본체는 비어 있습니다.
+            // 첨부 순서: 색 첨부(본체 또는 이미지, 0~c-1) · 고정 기능 색 결과(평균) · 깊이 첨부 · 고정 기능 깊이 결과(depthStencilResolve).
+            // 타깃 공유(shareFrom)면 빌린 이미지의 참조를 함께 쥡니다. 레이아웃은 이미지(TextureObject::layout)가 따라갑니다.
             Texture msaaColors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture msaaDepth;
             VkImageAspectFlags depthAspects = 0;       // 배리어·첨부용(D24S8 이면 깊이 + 스텐실)
-            VkImageView depthAttachmentView{};         // D24S8 을 셰이더로 읽으면 텍스처의 뷰는 깊이만이라 첨부용 뷰를 따로 둠
+            VkImageView depthAttachmentView{};         // D24S8 을 셰이더로 읽으면 텍스처의 뷰는 깊이만이라 첨부용 뷰를 따로 둠(깊이 첨부)
+            VkImageView depthResultView{};             // D24S8 깊이 결과의 두 면 뷰(resolve 첨부·셰이더 resolve 프레임버퍼)
             VkRenderPass pass{};
             VkFramebuffer framebuffer{};
-            VkImageLayout colorLayout[TargetLayout::MAX_COLOR_TARGETS]{};   // 기록 순서대로 따라가는 지금 레이아웃
-            VkImageLayout depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            uint32_t depthAttachmentIndex = 0;         // 렌더 패스의 깊이 첨부 번호(지울 값 칸)
+            uint32_t attachmentCount = 0;
+            bool screen = false;                       // 화면 패스(PresentGraph) — 공유할 수 없음
+            /// 셰이더 resolve(spec-04q G9b — 색 SAMPLE_ZERO, 고정 기능이 없는 깊이 모드): 렌더 패스 뒤에 대상마다 결과를 첨부로 한 작은 패스에
+            /// 전체 화면 삼각형 하나(ResolveKit). target 은 색 번호, 깊이는 DEPTH_TARGET.
+            static constexpr uint32_t DEPTH_TARGET = TargetLayout::MAX_COLOR_TARGETS;
+            struct ShaderResolve {
+                uint32_t target = 0;
+                uint32_t kind = 0;                     // ResolveKit::Kind
+                VkRenderPass pass{};                   // ResolveKit 의 것(디바이스 수명 — 기록 스레드가 표를 찾지 않게 옮겨 둠)
+                VkPipeline pipeline{};
+                VkFramebuffer framebuffer{};
+                VkDescriptorSet set{};
+            } shaderResolves[TargetLayout::MAX_COLOR_TARGETS + 1];
+            uint32_t shaderResolveCount = 0;
+            VkDescriptorPool resolvePool{};            // 셰이더 resolve 세트(본체 읽기)
+            /// 깊이 첨부 텍스처(표본 > 1 이면 본체).
+            Texture& depthAttachment() { return msaaDepth ? msaaDepth : depth; }
+            const Texture& depthAttachment() const { return msaaDepth ? msaaDepth : depth; }
+            /// 타깃 가운데 다른 패스와 함께 쓰는 이미지가 있는가(병렬 기록 안 함).
+            bool sharesImages() const {
+                for(uint32_t i = 0; i < colorCount; ++i) {
+                    if(colors[i] && static_cast<const TextureObject*>(colors[i].get())->shared) return true;
+                    if(msaaColors[i] && static_cast<const TextureObject*>(msaaColors[i].get())->shared) return true;
+                }
+                return (depth && static_cast<const TextureObject*>(depth.get())->shared)
+                    || (msaaDepth && static_cast<const TextureObject*>(msaaDepth.get())->shared);
+            }
             uint32_t rotation = 0;                     // rotationQuarters. 화면 패스만 0 이 아닐 수 있음
             // 화면 패스(PresentGraph)는 색 타깃이 스왑체인 이미지라 colors 가 비고, 프레임버퍼는 이미지마다 PresentData 가 듭니다
             // (framebuffer 는 비어 있음). options 의 크기는 논리 크기, 타깃·깊이 이미지는 extent 크기입니다.
@@ -4530,6 +4775,9 @@ namespace yr {
                 vkDestroyFramebuffer(ctx->device, p->framebuffer, nullptr);
                 vkDestroyRenderPass(ctx->device, p->pass, nullptr);
                 vkDestroyImageView(ctx->device, p->depthAttachmentView, nullptr);
+                vkDestroyImageView(ctx->device, p->depthResultView, nullptr);
+                for(uint32_t i = 0; i < p->shaderResolveCount; ++i) vkDestroyFramebuffer(ctx->device, p->shaderResolves[i].framebuffer, nullptr);
+                vkDestroyDescriptorPool(ctx->device, p->resolvePool, nullptr);   // 세트도 함께
             }
             delete p;   // 타깃 텍스처의 참조도 여기서 놓임
         }
@@ -4539,9 +4787,17 @@ namespace yr {
             vkDestroyFramebuffer(ctx->device, p->framebuffer, nullptr);
             vkDestroyRenderPass(ctx->device, p->pass, nullptr);
             vkDestroyImageView(ctx->device, p->depthAttachmentView, nullptr);
+            vkDestroyImageView(ctx->device, p->depthResultView, nullptr);
+            for(uint32_t i = 0; i < p->shaderResolveCount; ++i) {
+                vkDestroyFramebuffer(ctx->device, p->shaderResolves[i].framebuffer, nullptr);
+                p->shaderResolves[i].framebuffer = VK_NULL_HANDLE;
+            }
+            vkDestroyDescriptorPool(ctx->device, p->resolvePool, nullptr);
             p->framebuffer = VK_NULL_HANDLE;
             p->pass = VK_NULL_HANDLE;
             p->depthAttachmentView = VK_NULL_HANDLE;
+            p->depthResultView = VK_NULL_HANDLE;
+            p->resolvePool = VK_NULL_HANDLE;
         }
 
         /// 패스 노드(컴퓨트 노드의 기반)의 백엔드 상태: 노드 전용 명령 풀과 프레임 슬롯(명령 버퍼·마지막 예약 번호), 그리고 기록 일감.
@@ -4640,20 +4896,14 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        // ---- 표본 수(spec-04q G9a): 1·2·4·8. MSAA 타깃은 LOAD 없음, 깊이는 패스 안에서만. 포맷마다 그 표본 수의 타깃이 되는가 ----
+        // ---- 표본 수(spec-04q G9a): 1·2·4·8. 포맷마다 그 표본 수의 타깃이 되는가 ----
         const uint32_t samples = o.sampleCount;
         if(samples != 1 && samples != 2 && samples != 4 && samples != 8) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(samples > 1) {
-            bool misuse = hasDepth && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
-            for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || o.color[i].load == LoadOp::LOAD;
-            if(misuse) {
-                LOGWITH("A multisampled render pass takes no LOAD, and its depth target must be DISCARD without sampledAfter/copySource");
-                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
-                return {};
-            }
+        const bool msaa = samples > 1;
+        if(msaa) {
             for(uint32_t i = 0; i < colorCount; ++i) {
                 if(!supportsFormat(o.color[i].format, FormatUsage::COLOR_TARGET, samples)) {
                     detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->limits.framebufferColorSampleCounts & samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
@@ -4665,10 +4915,93 @@ namespace yr {
                 return {};
             }
         }
-        const bool msaa = samples > 1;
+        constexpr uint32_t DEPTH_T = RenderPassObject::DEPTH_TARGET;   // 타깃 칸: 색 번호, 깊이는 이것
+        for(uint32_t i = 0; i < colorCount; ++i) {
+            if(static_cast<uint32_t>(o.color[i].resolve) > static_cast<uint32_t>(ColorResolve::SAMPLE_ZERO)) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+        }
+        if(hasDepth && static_cast<uint32_t>(dt.resolve) > static_cast<uint32_t>(DepthResolve::FARTHEST)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        // ---- 타깃 공유(spec-04q G9b): 원본 패스의 그리는 면(표본 1 이면 이미지, MSAA 면 keepSamples 로 만든 본체)을 빌림 ----
+        Texture borrowed[TargetLayout::MAX_COLOR_TARGETS + 1];
+        for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+            const bool isDepth = t == DEPTH_T;
+            if(isDepth ? !hasDepth : t >= colorCount) continue;
+            const RenderPass& from = isDepth ? dt.shareFrom : o.color[t].shareFrom;
+            if(!from) continue;
+            auto src = static_cast<const RenderPassObject*>(from.get());
+            const uint32_t k = isDepth ? 0 : o.color[t].shareIndex;
+            bool ok = isCurrent(src) && !src->screen && !src->chain && src->extent.width == o.width && src->extent.height == o.height
+                && src->layout.samples == samples
+                && (isDepth ? src->layout.depthStencil == dt.format : k < src->colorCount && src->layout.color[k] == o.color[t].format);
+            const Texture* image = !ok ? nullptr : msaa ? (isDepth ? &src->msaaDepth : &src->msaaColors[k]) : (isDepth ? &src->depth : &src->colors[k]);
+            auto ti = image && *image ? static_cast<const TextureObject*>(image->get()) : nullptr;
+            ok = ti != nullptr;
+            if(ok && msaa) ok = ti->keptSamples;
+            if(ok && !msaa) {
+                const bool sampled = isDepth ? dt.sampledAfter : o.color[t].sampledAfter;
+                const bool copy = isDepth ? dt.copySource : o.color[t].copySource;
+                ok = (!sampled || (ti->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) && (!copy || (ti->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
+            }
+            if(!ok) {
+                LOGWITH("shareFrom does not match: the source must be a current off-screen pass of the same size, sample count and format,"
+                    " with keepSamples for a multisampled body and the same usage for a single-sample image; target", t);
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::SHARED_TARGET);
+                return {};
+            }
+            borrowed[t] = *image;
+        }
+
+        // ---- MSAA 의 LOAD·resolve 모드(spec-04q G9b) ----
+        //   LOAD 는 본체가 남아 있을 때만: 자기 본체는 keepSamples, 빌린 본체는 위에서 본 원본의 keepSamples.
+        //   색 SAMPLE_ZERO 와 고정 기능이 없는 깊이 모드는 셰이더 resolve(본체를 그 표본 수로 셰이더가 읽음).
+        //   고정 기능 깊이 resolve: depthStencilResolve(1.2)가 있고, D24S8 이면 스텐실 쪽 모드를 맞출 수 있을 때(스텐실은 resolve 하지 않거나 표본 0).
+        const bool depthResult = msaa && hasDepth && (dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource);
+        bool shaderColor[TargetLayout::MAX_COLOR_TARGETS]{};
+        bool shaderDepth = false;
+        bool fixedDepth = false;
+        VkResolveModeFlagBits stencilResolve = VK_RESOLVE_MODE_NONE;
+        if(msaa) {
+            bool misuse = hasDepth && dt.load == LoadOp::LOAD && !dt.keepSamples && !borrowed[DEPTH_T];
+            for(uint32_t i = 0; i < colorCount; ++i) misuse = misuse || (o.color[i].load == LoadOp::LOAD && !o.color[i].keepSamples && !borrowed[i]);
+            if(misuse) {
+                LOGWITH("A multisampled target takes LOAD only when its body is kept (keepSamples, or shareFrom of a kept body)");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                return {};
+            }
+            for(uint32_t i = 0; i < colorCount; ++i) shaderColor[i] = o.color[i].resolve == ColorResolve::SAMPLE_ZERO;
+            if(depthResult && ctx->resolve.createRenderPass2) {
+                if(!hasStencil(dt.format)) fixedDepth = true;
+                else if(ctx->resolve.independentResolveNone) fixedDepth = true;
+                else if((ctx->resolve.stencilModes & VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) && (ctx->resolve.independentResolve || dt.resolve == DepthResolve::SAMPLE_ZERO)) {
+                    fixedDepth = true;
+                    stencilResolve = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+                }
+            }
+            shaderDepth = depthResult && !fixedDepth;
+            bool unreadable = shaderDepth && !(ctx->limits.sampledImageDepthSampleCounts & samples);
+            for(uint32_t i = 0; i < colorCount; ++i) unreadable = unreadable || (shaderColor[i] && !(ctx->limits.sampledImageColorSampleCounts & samples));
+            // 빌린 본체는 원본이 셰이더 읽기 용도로 만들었어야 함(keepSamples 본체는 읽을 수 있는 표본 수면 그 용도)
+            if(shaderDepth && borrowed[DEPTH_T]) unreadable = unreadable || !(static_cast<const TextureObject*>(borrowed[DEPTH_T].get())->usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+            for(uint32_t i = 0; i < colorCount; ++i) {
+                if(shaderColor[i] && borrowed[i]) unreadable = unreadable || !(static_cast<const TextureObject*>(borrowed[i].get())->usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+            }
+            if(unreadable) {
+                LOGWITH("The device cannot read", samples, "samples in a shader for the shader resolve");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOLVE_MODE);
+                return {};
+            }
+        }
 
         auto p = std::make_unique<RenderPassObject>();
         p->options = o;
+        for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
+        p->options.depth.shareFrom = RenderPass{};
         p->extent = { o.width, o.height };
         p->colorCount = colorCount;
         p->layout.color[0] = TextureFormat::NONE;
@@ -4678,176 +5011,318 @@ namespace yr {
         p->depthAspects = hasStencil(dt.format) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
         p->destroy = destroyRenderPassObject;
 
-        // ---- 타깃 이미지: 텍스처 객체로(용도는 sampledAfter·copySource 로 정함). 실패하면 만든 것까지 놓습니다 ----
-        // 칸 i: 색 결과(0~c-1, 단일 표본), 깊이(c, 패스 표본 수), MSAA 면 색 본체(c+1~2c, 패스 표본 수 — 버리고 읽지 않으니 지연 할당 후보).
-        // 첨부 칸(attachments)은 렌더 패스 첨부 순서(본체·결과·깊이, 표본 1 이면 색·깊이)입니다.
-        VkImageView attachments[TargetLayout::MAX_COLOR_TARGETS * 2 + 1]{};
-        const uint32_t depthAttachment = msaa ? colorCount * 2 : colorCount;
+        // ---- 타깃 이미지: 텍스처 객체로(빌린 것은 참조만). 타깃마다 그리는 면(표본 1 이면 이미지, MSAA 면 본체)과 MSAA 결과 ----
+        //   용도: 결과·이미지는 sampledAfter·copySource. 본체는 셰이더 resolve 가 읽거나 keepSamples(빌린 패스가 셰이더 resolve 할 수 있음)면
+        //   셰이더 읽기. 패스 밖에서 내용을 쓰지 않는 것(버리고, 읽지도 복사하지도 않음 — keepSamples 없는 본체가 늘 이 경우)은 지연 할당 후보.
         VkResult r = VK_SUCCESS;
-        for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0) + (msaa ? colorCount : 0) && r == VK_SUCCESS; ++i) {
-            const bool isDepth = hasDepth && i == colorCount;
-            const bool isBody = i > colorCount || (!hasDepth && i == colorCount);
-            const uint32_t ci = isBody ? i - colorCount - (hasDepth ? 1 : 0) : i;   // 색 칸 번호
-            const TextureFormat format = isDepth ? dt.format : o.color[ci].format;
-            const bool sampled = isBody ? false : isDepth ? dt.sampledAfter : o.color[ci].sampledAfter;
-            const bool copySource = isBody ? false : isDepth ? dt.copySource : o.color[ci].copySource;
-            const StoreOp store = isBody ? StoreOp::DISCARD : isDepth ? dt.store : o.color[ci].store;
-            const uint32_t attachment = isDepth ? depthAttachment : isBody ? ci : msaa ? colorCount + ci : ci;
-            auto t = std::make_unique<TextureObject>();
-            t->format = toVkFormat(format);
-            t->width = o.width;
-            t->height = o.height;
-            t->target = true;
-            t->destroy = destroyTexture;
-            VkImageCreateInfo ii{};
-            ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-            ii.imageType = VK_IMAGE_TYPE_2D;
-            ii.format = t->format;
-            ii.extent = { o.width, o.height, 1 };
-            ii.mipLevels = 1;
-            ii.arrayLayers = 1;
-            ii.samples = isDepth || isBody ? static_cast<VkSampleCountFlagBits>(samples) : VK_SAMPLE_COUNT_1_BIT;
-            ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-            ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
-                | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (copySource ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
-            ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            VmaAllocationCreateInfo ai{};
-            ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음
-            // 패스 밖에서 내용을 쓰지 않는 첨부(버리고, 읽지도 복사하지도 않음)는 지연 할당 메모리로(타일 메모리에만 있고 실제 메모리를
-            // 잡지 않을 수 있음). 그 메모리 형이 없거나 이 이미지에 맞지 않으면 보통 할당입니다. MSAA 본체·MSAA 깊이가 늘 이 경우입니다.
-            r = VK_ERROR_FEATURE_NOT_PRESENT;
-            if(ctx->lazyMemory && !ctx->noLazyTargets && store == StoreOp::DISCARD && !sampled && !copySource) {
-                ii.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
-                ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
-                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
-                if(r != VK_SUCCESS) ii.usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+        for(uint32_t t = 0; t <= DEPTH_T && r == VK_SUCCESS; ++t) {
+            const bool isDepth = t == DEPTH_T;
+            if(isDepth ? !hasDepth : t >= colorCount) continue;
+            for(uint32_t role = 0; role < 2 && r == VK_SUCCESS; ++role) {   // 0 = 그리는 면, 1 = MSAA 결과
+                if(role == 1 && (!msaa || (isDepth && !depthResult))) continue;
+                const bool body = msaa && role == 0;
+                Texture& slot = isDepth ? (body ? p->msaaDepth : p->depth) : (body ? p->msaaColors[t] : p->colors[t]);
+                if(role == 0 && borrowed[t]) {
+                    slot = borrowed[t];
+                    continue;
+                }
+                const TextureFormat format = isDepth ? dt.format : o.color[t].format;
+                const bool sampled = !body && (isDepth ? dt.sampledAfter : o.color[t].sampledAfter);
+                const bool copySource = !body && (isDepth ? dt.copySource : o.color[t].copySource);
+                const bool keep = body && (isDepth ? dt.keepSamples : o.color[t].keepSamples);
+                const bool msRead = body && ((isDepth ? shaderDepth : shaderColor[t])
+                    || (keep && ((isDepth ? ctx->limits.sampledImageDepthSampleCounts : ctx->limits.sampledImageColorSampleCounts) & samples)));
+                const bool discard = body ? !keep : (isDepth ? dt.store : o.color[t].store) == StoreOp::DISCARD;
+                auto tex = std::make_unique<TextureObject>();
+                tex->format = toVkFormat(format);
+                tex->width = o.width;
+                tex->height = o.height;
+                tex->target = true;
+                tex->keptSamples = keep;
+                tex->destroy = destroyTexture;
+                VkImageCreateInfo ii{};
+                ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+                ii.imageType = VK_IMAGE_TYPE_2D;
+                ii.format = tex->format;
+                ii.extent = { o.width, o.height, 1 };
+                ii.mipLevels = 1;
+                ii.arrayLayers = 1;
+                ii.samples = role == 0 ? static_cast<VkSampleCountFlagBits>(samples) : VK_SAMPLE_COUNT_1_BIT;
+                ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+                ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                    | (sampled || msRead ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (copySource ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+                ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                VmaAllocationCreateInfo ai{};
+                ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음
+                // 지연 할당 메모리(타일 메모리에만 있고 실제 메모리를 잡지 않을 수 있음). 그 메모리 형이 없거나 이 이미지에 맞지 않으면 보통 할당.
+                r = VK_ERROR_FEATURE_NOT_PRESENT;
+                if(ctx->lazyMemory && !ctx->noLazyTargets && discard && !sampled && !copySource && !msRead) {
+                    ii.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+                    ai.usage = VMA_MEMORY_USAGE_GPU_LAZILY_ALLOCATED;
+                    r = vmaCreateImage(ctx->vma, &ii, &ai, &tex->image, &tex->alloc, nullptr);
+                    if(r != VK_SUCCESS) ii.usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+                }
+                if(r != VK_SUCCESS) {
+                    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                    r = vmaCreateImage(ctx->vma, &ii, &ai, &tex->image, &tex->alloc, nullptr);
+                }
+                tex->usage = ii.usage;
+                // 텍스처의 뷰: 색은 그대로, 깊이는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부용 두 면 뷰는 아래에서 따로.
+                VkImageViewCreateInfo vi{};
+                vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                vi.image = tex->image;
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                vi.format = tex->format;
+                vi.subresourceRange = { isDepth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
+                if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &tex->view);
+                if(r == VK_SUCCESS && sampled) {
+                    tex->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                    if(!tex->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
+                }
+                if(r != VK_SUCCESS) {
+                    destroyTexture(tex.release(), ctx->vma);
+                    break;
+                }
+                tex->releaseGpu = releaseTextureGpu;
+                tex->generation = ctx->generation;
+                ctx->live.link(tex.get());
+                slot = Texture(tex.release());
             }
-            if(r != VK_SUCCESS) {
-                ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-                r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+        }
+        // D24S8 첨부(깊이 첨부·고정 기능 resolve 결과·셰이더 resolve 결과)는 두 면짜리 뷰. 빌린 이미지도 이 패스가 뷰를 따로 만듦
+        if(r == VK_SUCCESS && hasDepth && p->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
+            for(uint32_t k = 0; k < 2 && r == VK_SUCCESS; ++k) {
+                const Texture& tx = k == 0 ? p->depthAttachment() : p->depth;
+                if(k == 1 && !depthResult) continue;
+                VkImageViewCreateInfo vi{};
+                vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                vi.image = static_cast<const TextureObject*>(tx.get())->image;
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                vi.format = toVkFormat(dt.format);
+                vi.subresourceRange = { p->depthAspects, 0, 1, 0, 1 };
+                r = vkCreateImageView(ctx->device, &vi, nullptr, k == 0 ? &p->depthAttachmentView : &p->depthResultView);
             }
-            // 텍스처의 뷰: 색은 그대로, 깊이는 깊이 면만(셰이더로 읽을 수 있는 꼴). D24S8 첨부에는 두 면짜리 뷰를 따로 만듭니다.
-            VkImageViewCreateInfo vi{};
-            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            vi.image = t->image;
-            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            vi.format = t->format;
-            vi.subresourceRange = { isDepth ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1 };
-            if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
-            attachments[attachment] = t->view;
-            if(r == VK_SUCCESS && isDepth && p->depthAspects != VK_IMAGE_ASPECT_DEPTH_BIT) {
-                vi.subresourceRange.aspectMask = p->depthAspects;
-                r = vkCreateImageView(ctx->device, &vi, nullptr, &p->depthAttachmentView);
-                attachments[attachment] = p->depthAttachmentView;
-            }
-            if(r == VK_SUCCESS && sampled) {
-                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
-                if(!t->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
-            }
-            if(r != VK_SUCCESS) {
-                destroyTexture(t.release(), ctx->vma);
-                break;
-            }
-            t->releaseGpu = releaseTextureGpu;
-            t->generation = ctx->generation;
-            ctx->live.link(t.get());
-            (isDepth ? p->depth : isBody ? p->msaaColors[ci] : p->colors[ci]) = Texture(t.release());
         }
 
         // ---- 렌더 패스(의존성 없음, 처음·마지막 레이아웃은 첨부 레이아웃 — 넘김은 패스 밖 배리어)와 프레임버퍼 ----
+        // 첨부 순서: 색 첨부(본체·이미지 0~c-1) · 고정 기능 색 결과(평균 resolve 첨부) · 깊이 첨부 · 고정 기능 깊이 결과.
+        // MSAA 색 결과의 resolve 참조는 셰이더 resolve 면 UNUSED. 서브패스 하나짜리라 resolve 참조는 파이프라인용 호환 패스(RenderPassCache)와의
+        // 호환에서 보지 않습니다(사양의 서브패스 하나 예외 — 깊이 resolve 포함).
         constexpr VkAttachmentLoadOp LOAD_OPS[] = { VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_DONT_CARE };
         constexpr VkAttachmentStoreOp STORE_OPS[] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_DONT_CARE };
         static_assert(std::size(LOAD_OPS) == static_cast<size_t>(LoadOp::DONT_CARE) + 1, "LoadOp");
         static_assert(std::size(STORE_OPS) == static_cast<size_t>(StoreOp::DISCARD) + 1, "StoreOp");
-        // MSAA: 색 참조는 본체, resolve 참조는 결과(불러오기 상관없음·저장은 그 타깃의 store), 본체는 버림. 서브패스 하나짜리라 resolve 참조는
-        // 파이프라인용 호환 패스(RenderPassCache)와의 호환에서 보지 않습니다(사양의 서브패스 하나 예외).
-        const uint32_t attachmentCount = colorCount * (msaa ? 2 : 1) + (hasDepth ? 1 : 0);
+        VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
+        VkImageView attachments[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
+        VkAttachmentReference colorRefs[TargetLayout::MAX_COLOR_TARGETS]{};
+        VkAttachmentReference resolveRefs[TargetLayout::MAX_COLOR_TARGETS]{};
+        VkAttachmentReference depthRef{}, depthResolveRef{};
+        uint32_t n = 0;
         if(r == VK_SUCCESS) {
-            VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS * 2 + 1]{};
-            VkAttachmentReference colorRefs[TargetLayout::MAX_COLOR_TARGETS]{};
-            VkAttachmentReference resolveRefs[TargetLayout::MAX_COLOR_TARGETS]{};
-            VkAttachmentReference depthRef{};
-            for(uint32_t a = 0; a < attachmentCount; ++a) {
-                const bool isDepth = hasDepth && a == depthAttachment;
-                const bool isResolve = msaa && !isDepth && a >= colorCount;
-                const uint32_t ci = isResolve ? a - colorCount : a;
-                const VkImageLayout attLayout = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                const LoadOp load = isDepth ? dt.load : isResolve ? LoadOp::DONT_CARE : o.color[ci].load;
-                const StoreOp store = isDepth ? dt.store : (msaa && !isResolve) ? StoreOp::DISCARD : o.color[ci].store;
-                att[a].format = isDepth ? toVkFormat(dt.format) : toVkFormat(o.color[ci].format);
-                att[a].samples = isResolve ? VK_SAMPLE_COUNT_1_BIT : static_cast<VkSampleCountFlagBits>(samples);
-                att[a].loadOp = LOAD_OPS[static_cast<size_t>(load)];
-                att[a].storeOp = STORE_OPS[static_cast<size_t>(store)];
-                const bool stencil = isDepth && hasStencil(dt.format);
-                att[a].stencilLoadOp = stencil ? LOAD_OPS[static_cast<size_t>(load)] : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-                att[a].stencilStoreOp = stencil ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_DONT_CARE;
-                att[a].initialLayout = attLayout;
-                att[a].finalLayout = attLayout;
-                if(isDepth) depthRef = { a, attLayout };
-                else if(isResolve) resolveRefs[ci] = { a, attLayout };
-                else colorRefs[ci] = { a, attLayout };
+            for(uint32_t k = 0; k < 2; ++k) {   // 0 = 색 첨부, 1 = 고정 기능 색 결과(MSAA 평균)
+                for(uint32_t i = 0; i < colorCount; ++i) {
+                    const bool result = k == 1;
+                    if(result && !msaa) continue;
+                    if(result && shaderColor[i]) {
+                        resolveRefs[i] = { VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED };
+                        continue;
+                    }
+                    const RenderPassCreationOptions::ColorTarget& c = o.color[i];
+                    VkAttachmentDescription& a = att[n];
+                    a.format = toVkFormat(c.format);
+                    a.samples = result ? VK_SAMPLE_COUNT_1_BIT : static_cast<VkSampleCountFlagBits>(samples);
+                    a.loadOp = result ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : LOAD_OPS[static_cast<size_t>(c.load)];
+                    // MSAA 본체: 남기거나(keepSamples) 셰이더 resolve 가 패스 뒤에 읽으면 저장
+                    a.storeOp = msaa && !result ? (c.keepSamples || shaderColor[i] ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        : STORE_OPS[static_cast<size_t>(c.store)];
+                    a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    attachments[n] = static_cast<const TextureObject*>((msaa && !result ? p->msaaColors[i] : p->colors[i]).get())->view;
+                    (result ? resolveRefs[i] : colorRefs[i]) = { n, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+                    ++n;
+                }
             }
+            if(hasDepth) {
+                // MSAA 본체는 이 패스의 keepSamples(빌린 본체도 패스마다 따로 — 마지막으로 쓰는 패스는 버려도 됨)나 셰이더 resolve 면 저장
+                const VkAttachmentStoreOp store = msaa ? (dt.keepSamples || shaderDepth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                    : STORE_OPS[static_cast<size_t>(dt.store)];
+                const bool stencil = hasStencil(dt.format);
+                for(uint32_t k = 0; k < (fixedDepth ? 2u : 1u); ++k) {
+                    VkAttachmentDescription& a = att[n];
+                    a.format = toVkFormat(dt.format);
+                    a.samples = k == 0 ? static_cast<VkSampleCountFlagBits>(samples) : VK_SAMPLE_COUNT_1_BIT;
+                    a.loadOp = k == 0 ? LOAD_OPS[static_cast<size_t>(dt.load)] : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    a.storeOp = k == 0 ? store : VK_ATTACHMENT_STORE_OP_STORE;
+                    a.stencilLoadOp = stencil ? a.loadOp : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    a.stencilStoreOp = stencil && k == 0 ? store : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    a.initialLayout = a.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                    const Texture& tx = k == 0 ? p->depthAttachment() : p->depth;
+                    const VkImageView twoAspects = k == 0 ? p->depthAttachmentView : p->depthResultView;
+                    attachments[n] = twoAspects ? twoAspects : static_cast<const TextureObject*>(tx.get())->view;
+                    (k == 0 ? depthRef : depthResolveRef) = { n, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
+                    if(k == 0) p->depthAttachmentIndex = n;
+                    ++n;
+                }
+            }
+            p->attachmentCount = n;
             VkSubpassDescription sub{};
             sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
             sub.colorAttachmentCount = colorCount;
             sub.pColorAttachments = colorRefs;
             sub.pResolveAttachments = msaa && colorCount ? resolveRefs : nullptr;
             sub.pDepthStencilAttachment = hasDepth ? &depthRef : nullptr;
-            VkRenderPassCreateInfo info{};
-            info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-            info.attachmentCount = attachmentCount;
-            info.pAttachments = att;
-            info.subpassCount = 1;
-            info.pSubpasses = &sub;
-            r = vkCreateRenderPass(ctx->device, &info, nullptr, &p->pass);
+            if(!fixedDepth) {
+                VkRenderPassCreateInfo info{};
+                info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+                info.attachmentCount = n;
+                info.pAttachments = att;
+                info.subpassCount = 1;
+                info.pSubpasses = &sub;
+                r = vkCreateRenderPass(ctx->device, &info, nullptr, &p->pass);
+            }
+            else {
+                // 고정 기능 깊이 resolve: 같은 기술을 renderpass2 꼴로 옮기고 서브패스에 깊이 resolve 를 붙임
+                VkAttachmentDescription2 att2[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
+                for(uint32_t a = 0; a < n; ++a) {
+                    att2[a].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
+                    att2[a].format = att[a].format;
+                    att2[a].samples = att[a].samples;
+                    att2[a].loadOp = att[a].loadOp;
+                    att2[a].storeOp = att[a].storeOp;
+                    att2[a].stencilLoadOp = att[a].stencilLoadOp;
+                    att2[a].stencilStoreOp = att[a].stencilStoreOp;
+                    att2[a].initialLayout = att[a].initialLayout;
+                    att2[a].finalLayout = att[a].finalLayout;
+                }
+                VkAttachmentReference2 color2[TargetLayout::MAX_COLOR_TARGETS]{}, resolve2[TargetLayout::MAX_COLOR_TARGETS]{}, depth2{}, depthResolve2{};
+                for(uint32_t i = 0; i < colorCount; ++i) {
+                    color2[i] = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, colorRefs[i].attachment, colorRefs[i].layout, VK_IMAGE_ASPECT_COLOR_BIT };
+                    resolve2[i] = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, resolveRefs[i].attachment, resolveRefs[i].layout, VK_IMAGE_ASPECT_COLOR_BIT };
+                }
+                depth2 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, depthRef.attachment, depthRef.layout, p->depthAspects };
+                depthResolve2 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, depthResolveRef.attachment, depthResolveRef.layout, p->depthAspects };
+                // 역 Z: 가장 가까움 = 최대, 가장 멂 = 최소
+                VkSubpassDescriptionDepthStencilResolve dsr{ VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE };
+                dsr.depthResolveMode = dt.resolve == DepthResolve::NEAREST ? VK_RESOLVE_MODE_MAX_BIT
+                    : dt.resolve == DepthResolve::FARTHEST ? VK_RESOLVE_MODE_MIN_BIT : VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+                dsr.stencilResolveMode = stencilResolve;
+                dsr.pDepthStencilResolveAttachment = &depthResolve2;
+                VkSubpassDescription2 sub2{ VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2 };
+                sub2.pNext = &dsr;
+                sub2.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+                sub2.colorAttachmentCount = colorCount;
+                sub2.pColorAttachments = color2;
+                sub2.pResolveAttachments = colorCount ? resolve2 : nullptr;
+                sub2.pDepthStencilAttachment = &depth2;
+                VkRenderPassCreateInfo2 info2{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2 };
+                info2.attachmentCount = n;
+                info2.pAttachments = att2;
+                info2.subpassCount = 1;
+                info2.pSubpasses = &sub2;
+                r = ctx->resolve.createRenderPass2(ctx->device, &info2, nullptr, &p->pass);
+            }
         }
         if(r == VK_SUCCESS) {
             VkFramebufferCreateInfo fi{};
             fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
             fi.renderPass = p->pass;
-            fi.attachmentCount = attachmentCount;
+            fi.attachmentCount = n;
             fi.pAttachments = attachments;
             fi.width = o.width;
             fi.height = o.height;
             fi.layers = 1;
             r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &p->framebuffer);
         }
-        // ---- sampledAfter 타깃은 처음부터 셰이더 읽기 레이아웃으로(내용은 정해지지 않음). 노드가 아직 돌지 않았거나 선행 연결이
-        //      빠져도 읽는 쪽의 레이아웃이 맞습니다. 업로드 명령 버퍼(묶음 안이면 묶음 끝)로 그래픽스 큐에서 넘깁니다 —
-        //      TQ 가 있으면 그 짝 획득 제출에 싣습니다(아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음) ----
+        // ---- 셰이더 resolve(spec-04q G9b): 대상마다 (결과 포맷, 종류) 파이프라인, 결과 하나짜리 프레임버퍼, 본체를 읽는 세트 ----
+        if(r == VK_SUCCESS && msaa) {
+            for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+                const bool isDepth = t == DEPTH_T;
+                if(isDepth ? !shaderDepth : t >= colorCount || !shaderColor[t]) continue;
+                RenderPassObject::ShaderResolve& sr = p->shaderResolves[p->shaderResolveCount++];
+                sr.target = t;
+                sr.kind = !isDepth ? ResolveKit::COLOR_SAMPLE_ZERO : dt.resolve == DepthResolve::NEAREST ? ResolveKit::DEPTH_NEAREST
+                    : dt.resolve == DepthResolve::FARTHEST ? ResolveKit::DEPTH_FARTHEST : ResolveKit::DEPTH_SAMPLE_ZERO;
+            }
+        }
+        if(r == VK_SUCCESS && p->shaderResolveCount) {
+            VkDescriptorPoolSize ps{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, p->shaderResolveCount };
+            VkDescriptorPoolCreateInfo pi{};
+            pi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            pi.maxSets = p->shaderResolveCount;
+            pi.poolSizeCount = 1;
+            pi.pPoolSizes = &ps;
+            r = vkCreateDescriptorPool(ctx->device, &pi, nullptr, &p->resolvePool);
+            for(uint32_t i = 0; i < p->shaderResolveCount && r == VK_SUCCESS; ++i) {
+                RenderPassObject::ShaderResolve& sr = p->shaderResolves[i];
+                const bool isDepth = sr.target == DEPTH_T;
+                const auto result = static_cast<const TextureObject*>((isDepth ? p->depth : p->colors[sr.target]).get());
+                const auto body = static_cast<const TextureObject*>((isDepth ? p->msaaDepth : p->msaaColors[sr.target]).get());
+                const ResolveKit::Entry* e = ctx->resolve.get(ctx->device, result->format, sr.kind, &r);
+                if(!e) break;
+                sr.pass = e->pass;
+                sr.pipeline = e->pipeline;
+                const VkImageView view = isDepth && p->depthResultView ? p->depthResultView : result->view;
+                VkFramebufferCreateInfo fi{};
+                fi.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+                fi.renderPass = e->pass;
+                fi.attachmentCount = 1;
+                fi.pAttachments = &view;
+                fi.width = o.width;
+                fi.height = o.height;
+                fi.layers = 1;
+                r = vkCreateFramebuffer(ctx->device, &fi, nullptr, &sr.framebuffer);
+                VkDescriptorSetAllocateInfo ai{};
+                ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+                ai.descriptorPool = p->resolvePool;
+                ai.descriptorSetCount = 1;
+                ai.pSetLayouts = &ctx->resolve.setLayout;
+                if(r == VK_SUCCESS) r = vkAllocateDescriptorSets(ctx->device, &ai, &sr.set);
+                if(r != VK_SUCCESS) break;
+                const VkDescriptorImageInfo ii{ VK_NULL_HANDLE, body->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+                VkWriteDescriptorSet w{};
+                w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                w.dstSet = sr.set;
+                w.descriptorCount = 1;
+                w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                w.pImageInfo = &ii;
+                vkUpdateDescriptorSets(ctx->device, 1, &w, 0, nullptr);
+            }
+        }
+        // ---- sampledAfter 타깃(자기 이미지·결과)은 처음부터 셰이더 읽기 레이아웃으로(내용은 정해지지 않음). 노드가 아직 돌지 않았거나 선행
+        //      연결이 빠져도 읽는 쪽의 레이아웃이 맞습니다. 빌린 이미지는 원본이 이미 했습니다. 업로드 명령 버퍼(묶음 안이면 묶음 끝)로 그래픽스
+        //      큐에서 넘깁니다 — TQ 가 있으면 그 짝 획득 제출에 싣습니다(아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음) ----
         if(r == VK_SUCCESS) {
             VkImageMemoryBarrier inits[TargetLayout::MAX_COLOR_TARGETS + 1]{};
             TextureObject* targets[TargetLayout::MAX_COLOR_TARGETS + 1]{};
-            uint32_t n = 0;
-            for(uint32_t i = 0; i < colorCount; ++i) {
-                if(!o.color[i].sampledAfter) continue;
-                targets[n] = static_cast<TextureObject*>(p->colors[i].get());
-                inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            uint32_t count = 0;
+            for(uint32_t t = 0; t <= DEPTH_T; ++t) {
+                const bool isDepth = t == DEPTH_T;
+                if(isDepth ? !hasDepth || !dt.sampledAfter : t >= colorCount || !o.color[t].sampledAfter) continue;
+                if(!msaa && borrowed[t]) continue;
+                targets[count] = static_cast<TextureObject*>((isDepth ? p->depth : p->colors[t]).get());
+                inits[count] = layoutTransitionBarrier(targets[count]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
-                ++n;
-                p->colorLayout[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                if(isDepth) inits[count].subresourceRange.aspectMask = p->depthAspects;
+                targets[count]->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                ++count;
             }
-            if(hasDepth && dt.sampledAfter) {
-                targets[n] = static_cast<TextureObject*>(p->depth.get());
-                inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
-                inits[n].subresourceRange.aspectMask = p->depthAspects;
-                ++n;
-                p->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            }
-            if(n) r = openUploadCmd();
-            if(n && r == VK_SUCCESS) {
+            if(count) r = openUploadCmd();
+            if(count && r == VK_SUCCESS) {
                 UploadRecorder& u = ctx->upload;
-                if(ctx->hasTransferQueue) u.acquireImages.insert(u.acquireImages.end(), inits, inits + n);
+                if(ctx->hasTransferQueue) u.acquireImages.insert(u.acquireImages.end(), inits, inits + count);
                 else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    0, 0, nullptr, 0, nullptr, n, inits);
-                for(uint32_t i = 0; i < n; ++i) {
+                    0, 0, nullptr, 0, nullptr, count, inits);
+                for(uint32_t i = 0; i < count; ++i) {
                     targets[i]->uploadSerial = UNSUBMITTED;
                     u.stamps.push_back(targets[i]);
                 }
                 r = finishCreationUpload();
             }
+        }
+        if(r == VK_SUCCESS) {
+            for(const Texture& b : borrowed) if(b) static_cast<TextureObject*>(const_cast<Texture&>(b).get())->shared = true;
         }
         if(r != VK_SUCCESS) {
             destroyRenderPassObject(p.release(), ctx->vma);
@@ -5169,7 +5644,7 @@ namespace yr {
     //   시작에 전역 배리어 하나(앞선 첨부·셰이더·전송 쓰기 → 전송 단계). 복사마다 앞 배리어로 원본을 TRANSFER_SRC·받는 쪽을 TRANSFER_DST 로
     //   넘기고(앞 복사의 쓰기 → 이 복사도 함께), 뒤 배리어로 되돌립니다. 뒤 배리어의 둘째 범위가 정점 입력·셰이더·첨부·전송이라 뒤 노드의
     //   읽기(받은 것)와 쓰기(원본을 덮어씀)가 모두 이 복사 뒤에 옵니다 — 컴퓨트 노드의 시작 배리어는 전송 단계를 기다리지 않으므로 여기서 맞춥니다.
-    //   원본의 레이아웃은 되돌리므로 패스의 레이아웃 추적(colorLayout·depthLayout)이 바뀌지 않습니다(UNDEFINED 였으면 TRANSFER_SRC 로 남김).
+    //   원본의 레이아웃은 되돌리므로 타깃의 레이아웃 추적(TextureObject::layout)이 바뀌지 않습니다(UNDEFINED 였으면 TRANSFER_SRC 로 남김).
     // 읽기
     //   요청 때 원본 → 중간 버퍼(CPU 가 읽는 메모리, 링으로 다시 씀) 복사를 그래픽스 큐에 바로 냅니다. 직렬 노드가 기록 중이면 그 제출 앞에
     //   싣습니다. 그 번호가 끝나면 펌프(detail::pollReadbacks)가 콜백을 부릅니다.
@@ -5402,7 +5877,7 @@ namespace yr {
                     YR_DEBUG_ALERT("copyColor: rectangle", x, y, c->width, c->height, "exceeds the target", rp->extent.width, rp->extent.height); return false;
                 }
                 auto t = static_cast<TextureObject*>(rp->colors[i].get());
-                copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &rp->colorLayout[i], x, y, c);
+                copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &t->layout, x, y, c);
                 markUsed(t->graphicsUse);
                 markUsed(rp->graphicsUse);
                 return true;
@@ -5421,7 +5896,7 @@ namespace yr {
                     YR_DEBUG_ALERT("copyDepth: rectangle", x, y, c->width, c->height, "exceeds the target", rp->extent.width, rp->extent.height); return false;
                 }
                 auto t = static_cast<TextureObject*>(rp->depth.get());
-                copyImageToTarget(t->image, rp->depthAspects, VK_IMAGE_ASPECT_DEPTH_BIT, &rp->depthLayout, x, y, c);
+                copyImageToTarget(t->image, rp->depthAspects, VK_IMAGE_ASPECT_DEPTH_BIT, &t->layout, x, y, c);
                 markUsed(t->graphicsUse);
                 markUsed(rp->graphicsUse);
                 return true;
@@ -6101,7 +6576,8 @@ namespace yr {
         d->passRef = pass;
         d->copies.swap(copyRequests);   // 일회성 복사는 이 실행이 소비(핸들은 거둘 때 tick 에서 놓음)
         copyRequests.clear();
-        bool parallel = isParallel() && ctx->pool;
+        // 다른 패스와 함께 쓰는 이미지(타깃 공유)가 있으면 직렬: 레이아웃 추적이 기록 순서를 따르므로(spec-04q G9b)
+        bool parallel = isParallel() && ctx->pool && !rp->sharesImages();
         if(parallel && rp->parallelBusy) {
             LOGWITH("Two parallel pass nodes hold the same render pass; recording the second one serially");
             waitRecording();
@@ -6121,88 +6597,129 @@ namespace yr {
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(cmd, &bi);
 
-            // 시작 배리어: 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림)
+            // 시작 배리어: 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 레이아웃은 이미지가 따라감(타깃 공유).
+            // 첨부마다: 색 첨부(본체·이미지), 고정 기능 결과(평균 색·깊이 resolve — 다 덮으니 버림), 깊이 첨부. 셰이더 resolve 결과는 패스 뒤에.
             const RenderPassCreationOptions& o = rp->options;
             const bool hasDepth = o.depth.format != TextureFormat::NONE;
             const bool msaa = o.sampleCount > 1;
-            VkImageMemoryBarrier barriers[TargetLayout::MAX_COLOR_TARGETS * 2 + 1]{};
+            bool shaderResolved[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            for(uint32_t i = 0; i < rp->shaderResolveCount; ++i) shaderResolved[rp->shaderResolves[i].target] = true;
+            VkImageMemoryBarrier barriers[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
             uint32_t barrierCount = 0;
-            for(uint32_t i = 0; i < rp->colorCount; ++i) {
-                barriers[barrierCount++] = layoutTransitionBarrier(static_cast<TextureObject*>(rp->colors[i].get())->image,
-                    o.color[i].load == LoadOp::LOAD ? rp->colorLayout[i] : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
-                rp->colorLayout[i] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                // MSAA 본체는 늘 내용을 버리고 엶(LOAD 없음). 결과는 resolve 가 덮어씀
-                if(msaa) {
-                    barriers[barrierCount++] = layoutTransitionBarrier(static_cast<TextureObject*>(rp->msaaColors[i].get())->image,
-                        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
+            for(uint32_t t = 0; t <= RenderPassObject::DEPTH_TARGET; ++t) {
+                const bool isDepth = t == RenderPassObject::DEPTH_TARGET;
+                if(isDepth ? !hasDepth : t >= rp->colorCount) continue;
+                for(uint32_t k = 0; k < 2; ++k) {   // 0 = 첨부, 1 = 고정 기능 결과
+                    if(k == 1 && (!msaa || shaderResolved[t])) continue;
+                    Texture& tx = isDepth ? (k == 0 ? rp->depthAttachment() : rp->depth) : (k == 0 && msaa ? rp->msaaColors[t] : rp->colors[t]);
+                    if(!tx) continue;   // 결과가 없는 MSAA 깊이
+                    auto ti = static_cast<TextureObject*>(tx.get());
+                    const LoadOp load = isDepth ? o.depth.load : o.color[t].load;
+                    const VkImageLayout to = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    VkImageMemoryBarrier& b = barriers[barrierCount++];
+                    b = layoutTransitionBarrier(ti->image, k == 0 && load == LoadOp::LOAD ? ti->layout : VK_IMAGE_LAYOUT_UNDEFINED, to,
+                        isDepth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                        isDepth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                            : VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
+                    if(isDepth) b.subresourceRange.aspectMask = rp->depthAspects;
+                    ti->layout = to;
                 }
             }
-            if(hasDepth) {
-                VkImageMemoryBarrier& b = barriers[barrierCount++];
-                b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
-                    o.depth.load == LoadOp::LOAD ? rp->depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 1, 1);
-                b.subresourceRange.aspectMask = rp->depthAspects;
-                rp->depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            }
-            // 첫 범위: 앞선 첨부 쓰기와 셰이더·복사 읽기(읽기는 접근 마스크 없이 실행 순서만). 둘째 범위: 첨부 단계.
+            // 첫 범위: 앞선 첨부 쓰기와 셰이더·복사 읽기(읽기는 접근 마스크 없이 실행 순서만). 둘째 범위: 첨부 단계(깊이 resolve 쓰기는 색 출력 단계).
             vkCmdPipelineBarrier(cmd,
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
                     | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
 
-            // 패스 시작(지울 값 — 칸은 첨부 번호: MSAA 면 본체·결과·깊이), 뷰포트·가위는 타깃 전체
-            VkClearValue clears[TargetLayout::MAX_COLOR_TARGETS * 2 + 1]{};
+            // 패스 시작(지울 값 — 칸은 첨부 번호: 색 첨부 0~c-1, 깊이는 depthAttachmentIndex), 뷰포트·가위는 타깃 전체
+            VkClearValue clears[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
             for(uint32_t i = 0; i < rp->colorCount; ++i) {
                 for(int k = 0; k < 4; ++k) clears[i].color.float32[k] = o.color[i].clear[k];
             }
-            const uint32_t depthAttachment = rp->colorCount * (msaa ? 2 : 1);
-            if(hasDepth) clears[depthAttachment].depthStencil = { o.depth.clearDepth, o.depth.clearStencil };
+            if(hasDepth) clears[rp->depthAttachmentIndex].depthStencil = { o.depth.clearDepth, o.depth.clearStencil };
             VkRenderPassBeginInfo rbi{};
             rbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
             rbi.renderPass = rp->pass;
             rbi.framebuffer = rp->framebuffer;
             rbi.renderArea = { { 0, 0 }, { o.width, o.height } };
-            rbi.clearValueCount = depthAttachment + (hasDepth ? 1 : 0);
+            rbi.clearValueCount = rp->attachmentCount;
             rbi.pClearValues = clears;
             vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_INLINE);
             const VkViewport vp{ 0.0f, 0.0f, float(o.width), float(o.height), 0.0f, 1.0f };
             vkCmdSetViewport(cmd, 0, 1, &vp);
             vkCmdSetScissor(cmd, 0, 1, &rbi.renderArea);
 
-            // 기록 콜백. 패스와 타깃(이 노드만 씀)에 이 제출의 번호를 찍음
+            // 기록 콜백. 패스와 타깃(본체·결과)에 이 제출의 번호를 찍음
             rp->beginRecording(cmd, serial);
             for(uint32_t i = 0; i < rp->colorCount; ++i) {
                 static_cast<TextureObject*>(rp->colors[i].get())->graphicsUse = serial;
                 if(msaa) static_cast<TextureObject*>(rp->msaaColors[i].get())->graphicsUse = serial;
             }
-            if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
+            if(rp->depth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
+            if(rp->msaaDepth) static_cast<TextureObject*>(rp->msaaDepth.get())->graphicsUse = serial;
             if(d->recorder) d->recorder->record(d->passRef);
             rp->endRecording();
-
-            // 패스 끝, sampledAfter 타깃을 셰이더 읽기 레이아웃으로
             vkCmdEndRenderPass(cmd);
+
+            // 셰이더 resolve(spec-04q G9b): 본체 → 셰이더 읽기, 결과 → 첨부(다 덮으니 버림). 대상마다 결과 하나짜리 패스에 전체 화면 삼각형 하나
+            if(rp->shaderResolveCount) {
+                barrierCount = 0;
+                for(uint32_t i = 0; i < rp->shaderResolveCount; ++i) {
+                    const RenderPassObject::ShaderResolve& sr = rp->shaderResolves[i];
+                    const bool isDepth = sr.target == RenderPassObject::DEPTH_TARGET;
+                    auto body = static_cast<TextureObject*>((isDepth ? rp->msaaDepth : rp->msaaColors[sr.target]).get());
+                    auto result = static_cast<TextureObject*>((isDepth ? rp->depth : rp->colors[sr.target]).get());
+                    const VkImageLayout to = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    VkImageMemoryBarrier& bb = barriers[barrierCount++];
+                    bb = layoutTransitionBarrier(body->image, body->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        isDepth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                    VkImageMemoryBarrier& rb = barriers[barrierCount++];
+                    rb = layoutTransitionBarrier(result->image, VK_IMAGE_LAYOUT_UNDEFINED, to, 0,
+                        isDepth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
+                    if(isDepth) bb.subresourceRange.aspectMask = rb.subresourceRange.aspectMask = rp->depthAspects;
+                    body->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    result->layout = to;
+                }
+                // 첫 범위: 본체의 첨부 쓰기와 결과의 앞선 읽기(셰이더·복사)
+                vkCmdPipelineBarrier(cmd,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
+                        | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                        | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                    0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+                for(uint32_t i = 0; i < rp->shaderResolveCount; ++i) {
+                    const RenderPassObject::ShaderResolve& sr = rp->shaderResolves[i];
+                    VkRenderPassBeginInfo ri{};
+                    ri.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+                    ri.renderPass = sr.pass;
+                    ri.framebuffer = sr.framebuffer;
+                    ri.renderArea = rbi.renderArea;
+                    vkCmdBeginRenderPass(cmd, &ri, VK_SUBPASS_CONTENTS_INLINE);
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sr.pipeline);
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ctx->resolve.layout, 0, 1, &sr.set, 0, nullptr);
+                    vkCmdSetViewport(cmd, 0, 1, &vp);
+                    vkCmdSetScissor(cmd, 0, 1, &rbi.renderArea);
+                    vkCmdDraw(cmd, 3, 1, 0, 0);
+                    vkCmdEndRenderPass(cmd);
+                }
+            }
+
+            // sampledAfter 타깃(이미지·결과)을 셰이더 읽기 레이아웃으로. 깊이 결과의 고정 기능 resolve 쓰기는 색 출력 단계·색 첨부 쓰기
             barrierCount = 0;
             VkPipelineStageFlags endSrc = 0;
-            for(uint32_t i = 0; i < rp->colorCount; ++i) {
-                if(!o.color[i].sampledAfter) continue;
-                barriers[barrierCount++] = layoutTransitionBarrier(static_cast<TextureObject*>(rp->colors[i].get())->image,
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
-                rp->colorLayout[i] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                endSrc |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            }
-            if(hasDepth && o.depth.sampledAfter) {
+            for(uint32_t t = 0; t <= RenderPassObject::DEPTH_TARGET; ++t) {
+                const bool isDepth = t == RenderPassObject::DEPTH_TARGET;
+                if(isDepth ? !hasDepth || !o.depth.sampledAfter : t >= rp->colorCount || !o.color[t].sampledAfter) continue;
+                auto ti = static_cast<TextureObject*>((isDepth ? rp->depth : rp->colors[t]).get());
                 VkImageMemoryBarrier& b = barriers[barrierCount++];
-                b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
-                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
-                b.subresourceRange.aspectMask = rp->depthAspects;
-                rp->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                b = layoutTransitionBarrier(ti->image, ti->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    isDepth ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_ACCESS_SHADER_READ_BIT, 1, 1);
+                if(isDepth) b.subresourceRange.aspectMask = rp->depthAspects;
+                ti->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                endSrc |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                if(isDepth) endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
             }
             if(barrierCount) {
                 vkCmdPipelineBarrier(cmd, endSrc, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -7630,6 +8147,15 @@ namespace yr {
                 YR_DEBUG_ALERT("a multisampled screen pass takes no LOAD; using CLEAR");
                 o.color[0].load = LoadOp::CLEAR;
             }
+            // 화면 패스는 타깃 공유·본체 남기기·색 표본 0 resolve 를 받지 않음(spec-04q G9b)
+            if(o.color[0].shareFrom || dt.shareFrom) YR_DEBUG_ALERT("the screen pass takes no shareFrom; ignoring it");
+            for(RenderPassCreationOptions::ColorTarget& c : o.color) c.shareFrom = RenderPass{};
+            dt.shareFrom = RenderPass{};
+            if(o.color[0].keepSamples || dt.keepSamples || o.color[0].resolve != ColorResolve::AVERAGE) {
+                YR_DEBUG_ALERT("the screen pass takes no keepSamples or SAMPLE_ZERO color resolve; ignoring them");
+                o.color[0].keepSamples = dt.keepSamples = false;
+                o.color[0].resolve = ColorResolve::AVERAGE;
+            }
             if(o.sampleCount > 1 && dt.format != TextureFormat::NONE
                 && (dt.load == LoadOp::LOAD || dt.store == StoreOp::STORE || dt.sampledAfter || dt.copySource)) {
                 YR_DEBUG_ALERT("the depth target of a multisampled screen pass must be DISCARD without LOAD/sampledAfter/copySource; drawing without depth");
@@ -7656,6 +8182,7 @@ namespace yr {
                 case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR: sp->rotation = 3; break;
                 default: sp->rotation = 0; break;
             }
+            sp->screen = true;
             sp->destroy = destroyRenderPassObject;
 
             // 깊이 타깃 이미지와 MSAA 색 본체: 텍스처 객체로(깊이 용도는 sampledAfter·copySource 로 정함), 크기는 스왑체인 이미지와 같음.
@@ -7724,7 +8251,7 @@ namespace yr {
                     t->releaseGpu = releaseTextureGpu;
                     t->generation = ctx->generation;
                     ctx->live.link(t.get());
-                    (isBody ? sp->msaaColors[0] : sp->depth) = Texture(t.release());
+                    (isBody ? sp->msaaColors[0] : msaa ? sp->msaaDepth : sp->depth) = Texture(t.release());
                 }
             }
 
@@ -7874,11 +8401,12 @@ namespace yr {
         }
         if(hasDepth) {
             VkImageMemoryBarrier& b = barriers[barrierCount++];
-            b = layoutTransitionBarrier(static_cast<TextureObject*>(rp->depth.get())->image,
-                o.depth.load == LoadOp::LOAD ? rp->depthLayout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            auto dtex = static_cast<TextureObject*>(rp->depthAttachment().get());
+            b = layoutTransitionBarrier(dtex->image,
+                o.depth.load == LoadOp::LOAD ? dtex->layout : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                 VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 1, 1);
             b.subresourceRange.aspectMask = rp->depthAspects;
-            rp->depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            dtex->layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             startSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
                 | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
             startDst |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -7908,7 +8436,7 @@ namespace yr {
         rp->screenImage = p->images[index];
         rp->screenView = p->views[index];
         rp->screenFramebuffer = p->framebuffers[index];
-        if(hasDepth) static_cast<TextureObject*>(rp->depth.get())->graphicsUse = serial;
+        if(hasDepth) static_cast<TextureObject*>(rp->depthAttachment().get())->graphicsUse = serial;
         if(msaa) static_cast<TextureObject*>(rp->msaaColors[0].get())->graphicsUse = serial;
         if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->endRecording();
@@ -7930,7 +8458,7 @@ namespace yr {
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
             b.subresourceRange.aspectMask = rp->depthAspects;
-            rp->depthLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            static_cast<TextureObject*>(rp->depth.get())->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             endSrc |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
             endDst |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         }
@@ -8134,23 +8662,24 @@ namespace yr {
     VkImage GfxLowLevel::getDepthImage(const RenderPass& pass) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
         if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
-        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthImage: the pass has no depth target"); return VK_NULL_HANDLE; }
-        return static_cast<const TextureObject*>(p->depth.get())->image;
+        // 깊이 첨부(표본 > 1 이면 MSAA 본체 — 결과는 패스 뒤에 resolve 됨)
+        if(!p->depthAttachment()) { YR_DEBUG_ALERT("GfxLowLevel::getDepthImage: the pass has no depth target"); return VK_NULL_HANDLE; }
+        return static_cast<const TextureObject*>(p->depthAttachment().get())->image;
     }
 
     VkImageView GfxLowLevel::getDepthView(const RenderPass& pass) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
         if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_NULL_HANDLE; }
-        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthView: the pass has no depth target"); return VK_NULL_HANDLE; }
+        if(!p->depthAttachment()) { YR_DEBUG_ALERT("GfxLowLevel::getDepthView: the pass has no depth target"); return VK_NULL_HANDLE; }
         // D24S8 을 셰이더로 읽으면 텍스처의 뷰는 깊이만이라 첨부용 뷰를 따로 둠(createRenderPass)
-        return p->depthAttachmentView ? p->depthAttachmentView : static_cast<const TextureObject*>(p->depth.get())->view;
+        return p->depthAttachmentView ? p->depthAttachmentView : static_cast<const TextureObject*>(p->depthAttachment().get())->view;
     }
 
     VkImageLayout GfxLowLevel::getLayout(const RenderPass& pass, uint32_t i) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
         if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_IMAGE_LAYOUT_UNDEFINED; }
         if(i >= p->colorCount) { YR_DEBUG_ALERT("GfxLowLevel::getLayout index", i, "out of range; the pass has", p->colorCount, "color targets"); return VK_IMAGE_LAYOUT_UNDEFINED; }
-        if(p->colors[i]) return p->colorLayout[i];
+        if(p->colors[i]) return static_cast<const TextureObject*>(p->colors[i].get())->layout;
         // 화면 패스: 스왑체인 이미지는 record 동안만 첨부 레이아웃이고, 그 밖은 화면 노드의 것
         if(!p->screenImage) { YR_DEBUG_ALERT("GfxLowLevel::getLayout of the screen pass outside recording"); return VK_IMAGE_LAYOUT_UNDEFINED; }
         return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -8159,8 +8688,8 @@ namespace yr {
     VkImageLayout GfxLowLevel::getDepthLayout(const RenderPass& pass) {
         auto p = static_cast<const RenderPassObject*>(pass.get());
         if(!p || !isCurrent(p)) { YR_DEBUG_ALERT("empty or stale RenderPass handle"); return VK_IMAGE_LAYOUT_UNDEFINED; }
-        if(!p->depth) { YR_DEBUG_ALERT("GfxLowLevel::getDepthLayout: the pass has no depth target"); return VK_IMAGE_LAYOUT_UNDEFINED; }
-        return p->depthLayout;
+        if(!p->depthAttachment()) { YR_DEBUG_ALERT("GfxLowLevel::getDepthLayout: the pass has no depth target"); return VK_IMAGE_LAYOUT_UNDEFINED; }
+        return static_cast<const TextureObject*>(p->depthAttachment().get())->layout;
     }
 
     void GfxLowLevel::forgetState(RenderPass& pass) {

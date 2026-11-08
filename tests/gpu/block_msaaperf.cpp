@@ -5,6 +5,8 @@
 // 나눔(ms/프레임, GPU 몫 포함 — 읽기 한 번의 지연이 덤으로 붙음). 메모리는 타깃 크기로 셈한 바이트(결과 + MSAA 본체 + MSAA 깊이 — 지연 할당이면
 // 본체·깊이는 실제로 잡히지 않을 수 있음; 장치에 그 메모리 형이 있는지는 Vulkan 초기화 로그가 아니라 이 셈과 실측 비교로 봄).
 // 찍을 프레임은 구성 수 × PHASE 뒤(예 --frames 200). 결과는 끝(passed)에 YR_LOG 로 냅니다.
+// G9b: YR_MSAAPERF_DEPTH=nearest·sample0·farthest 면 깊이를 STORE 로 두어 그 모드로 resolve 합니다(깊이 결과 D32F 한 장이 메모리에 더해짐).
+//   Vulkan 은 YR_VK_SHADER_RESOLVE=1 로 고정 기능 대신 셰이더 resolve 를 잽니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
@@ -13,6 +15,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -41,6 +44,11 @@ namespace yr {
                 H = node.getPass().height();
                 const char* t = std::getenv("YR_MSAAPERF_TRIS");
                 const uint32_t tris = t && t[0] ? uint32_t(std::atoi(t)) : 20000u;
+                const char* dm = std::getenv("YR_MSAAPERF_DEPTH");
+                const bool depthResult = dm && dm[0];
+                const DepthResolve depthMode = !depthResult ? DepthResolve::NEAREST : std::strcmp(dm, "sample0") == 0 ? DepthResolve::SAMPLE_ZERO
+                    : std::strcmp(dm, "farthest") == 0 ? DepthResolve::FARTHEST : DepthResolve::NEAREST;
+                if(depthResult) YR_LOG("[msaaperf] depth result STORE, resolve mode %u\n", unsigned(depthMode));
                 ShaderModuleCreationOptions vso{ msaa_vert_yrsh, msaa_vert_yrsh_size }, fso{ msaa_frag_yrsh, msaa_frag_yrsh_size };
                 vs = Graphics::createShaderModule(vso);
                 fs = Graphics::createShaderModule(fso);
@@ -61,7 +69,8 @@ namespace yr {
                     o.color[0].clear[3] = 1.0f;
                     o.color[0].copySource = true;
                     o.depth.format = TextureFormat::D32_FLOAT;
-                    o.depth.store = StoreOp::DISCARD;
+                    o.depth.store = depthResult ? StoreOp::STORE : StoreOp::DISCARD;
+                    o.depth.resolve = depthMode;
                     c->pass = Graphics::createRenderPass(o);
                     if(!c->pass) { YR_LOG("[msaaperf] %u-sample pass (%u, reason %u)\n", n, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                     const VertexAttribute va[2] = { { 0, 0, 4, VertexType::F32, false }, { 1, 16, 4, VertexType::F32, false } };
@@ -79,7 +88,7 @@ namespace yr {
                     c->node = std::make_unique<PassGraph>(c->pass, &c->rec);
                     // 결과(단일 표본 RGBA8) + 본체(n 표본 RGBA8) + 깊이(n 표본 D32F). 표본 1 은 색 + 깊이
                     const uint64_t px = uint64_t(W) * H;
-                    c->bytes = n == 1 ? px * 8 : px * 4 + px * 4 * n + px * 4 * n;
+                    c->bytes = (n == 1 ? px * 8 : px * 4 + px * 4 * n + px * 4 * n) + (depthResult && n > 1 ? px * 4 : 0);
                     configs.push_back(std::move(c));
                 }
                 own.resize(configs.size());
