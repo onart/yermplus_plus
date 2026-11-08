@@ -21,6 +21,7 @@ namespace yr {
         if(h->resourceOrderHash != SHADER_RESOURCE_ORDER_HASH) { return Result::ORDER_MISMATCH; }
         if(h->fileSize != size) { return Result::TRUNCATED; }
         if(h->stage >= SHADER_STAGE_COUNT) { return Result::CORRUPT; }
+        if(h->flags & ~SHADER_FLAG_RAY_QUERY) { return Result::CORRUPT; }
         if(h->inputAttachmentMask != 0 && (h->inputAttachmentSet >= SHADER_SET_COUNT || h->inputAttachmentMask >= (SHADER_INPUT_DEPTH_BIT << 1))) { return Result::CORRUPT; }
         if(!inFile(h->vertexInputOffset, uint64_t(h->vertexInputCount) * sizeof(ShaderVertexInput), h->fileSize)) { return Result::CORRUPT; }
         if(!inFile(h->combinedPairOffset, uint64_t(h->combinedPairCount) * sizeof(ShaderCombinedPair), h->fileSize)) { return Result::CORRUPT; }
@@ -51,6 +52,8 @@ namespace yr {
     uint32_t ShaderBlob::inputAttachmentSet() const { return header_->inputAttachmentSet; }
 
     uint32_t ShaderBlob::inputAttachmentMask() const { return header_->inputAttachmentMask; }
+
+    bool ShaderBlob::rayQuery() const { return (header_->flags & SHADER_FLAG_RAY_QUERY) != 0; }
 
     const ShaderSetLayout* ShaderBlob::setLayout(uint32_t set) const {
         if(set >= SHADER_SET_COUNT) {

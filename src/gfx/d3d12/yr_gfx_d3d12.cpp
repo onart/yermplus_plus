@@ -420,7 +420,7 @@ namespace yr {
                     const ShaderSetLayout& l = sets[s];
                     if(l.count[uint32_t(ShaderResourceType::STATIC_UBO)] + l.count[uint32_t(ShaderResourceType::SAMPLED_TEXTURE)]
                         + l.count[uint32_t(ShaderResourceType::STATIC_STORAGE)] + l.count[uint32_t(ShaderResourceType::STORAGE_TEXTURE)]
-                        + l.count[uint32_t(ShaderResourceType::INPUT_ATTACHMENT)]) n += 1;
+                        + l.count[uint32_t(ShaderResourceType::INPUT_ATTACHMENT)] + l.count[uint32_t(ShaderResourceType::ACCELERATION_STRUCTURE)]) n += 1;
                     if(l.count[uint32_t(ShaderResourceType::SAMPLER)]) n += 1;
                     n += 2u * (l.count[uint32_t(ShaderResourceType::DYNAMIC_UBO)] + l.count[uint32_t(ShaderResourceType::DYNAMIC_STORAGE)]);
                 }
@@ -441,7 +441,7 @@ namespace yr {
                 std::copy(declared, declared + SHADER_SET_COUNT, e->declared);
                 e->pushSize = pushSize;
 
-                D3D12_DESCRIPTOR_RANGE ranges[SHADER_SET_COUNT][6]{};   // [세트][CBV, 텍스처 SRV, 저장 버퍼, 저장 텍스처, 입력 첨부 SRV, 샘플러]
+                D3D12_DESCRIPTOR_RANGE ranges[SHADER_SET_COUNT][7]{};   // [세트][CBV, 텍스처 SRV, 저장 버퍼, 저장 텍스처, 입력 첨부 SRV, 가속 구조 SRV, 샘플러]
                 std::vector<D3D12_ROOT_PARAMETER> params;
                 for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
                     if(!declared[s]) continue;
@@ -472,6 +472,10 @@ namespace yr {
                         ranges[s][rangeCount++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, count(ShaderResourceType::INPUT_ATTACHMENT),
                             reg(ShaderResourceType::INPUT_ATTACHMENT), s, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
                     }
+                    if(count(ShaderResourceType::ACCELERATION_STRUCTURE)) {   // TLAS SRV(RaytracingAccelerationStructure)
+                        ranges[s][rangeCount++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, count(ShaderResourceType::ACCELERATION_STRUCTURE),
+                            reg(ShaderResourceType::ACCELERATION_STRUCTURE), s, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND };
+                    }
                     if(rangeCount) {
                         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
                         p.DescriptorTable = { rangeCount, ranges[s] };
@@ -479,10 +483,10 @@ namespace yr {
                         params.push_back(p);
                     }
                     if(count(ShaderResourceType::SAMPLER)) {
-                        ranges[s][5] = { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, count(ShaderResourceType::SAMPLER),
+                        ranges[s][6] = { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, count(ShaderResourceType::SAMPLER),
                             reg(ShaderResourceType::SAMPLER), s, 0 };
                         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-                        p.DescriptorTable = { 1, &ranges[s][5] };
+                        p.DescriptorTable = { 1, &ranges[s][6] };
                         e->params[s].samplerTable = static_cast<int32_t>(params.size());
                         params.push_back(p);
                     }
@@ -583,6 +587,13 @@ namespace yr {
             RootSignatureTable rootSignatures;      // 디바이스 수명
             D3D12_RESOURCE_BINDING_TIER bindingTier = D3D12_RESOURCE_BINDING_TIER_1;
             bool alphaBlendFactor = false;          // OPTIONS13 의 AlphaBlendFactorSupported(D3D12_BLEND_ALPHA_FACTOR)
+            /// ray query(spec-09a RT2): RaytracingTier 1.1 + 셰이더 모델 6.5. 꺼졌으면 reason 이 원인(GfxReason).
+            struct {
+                bool enabled = false;
+                GfxReason reason = GfxReason::API_VERSION;
+                ID3D12Device5* device5{};                // 빌드 크기 질의
+                uint64_t batch = 1;                      // 빌드 묶음 번호(ComputePass::build 가 모으고 flushBuilds 가 올림)
+            } rq;
             /// 직렬 노드가 tick 에서 기록하는 동안(G4d-2)은 업로드 뒤 그래픽스 큐에 따로 신호를 걸지 않고 그 노드의 예약 번호(recordingSerial)를
             /// 씁니다(Vulkan rides 와 같은 자리 — COPY 큐 기다림은 큐에 바로 걸리므로 실을 것이 없음). 병렬 노드의 기록 콜백에서는 생성·업로드가
             /// 금지라 여기 닿지 않습니다.
@@ -712,6 +723,8 @@ namespace yr {
 #endif
                 gq.destroy();
                 cq.destroy();
+                release(rq.device5);
+                rq = {};
                 release(device);
                 bindingTier = D3D12_RESOURCE_BINDING_TIER_1;
                 alphaBlendFactor = false;
@@ -867,6 +880,17 @@ namespace yr {
             D3D12_FEATURE_DATA_D3D12_OPTIONS13 options13{};
             ctx->alphaBlendFactor = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS13, &options13, sizeof(options13)))
                 && options13.AlphaBlendFactorSupported;
+            // ray query(spec-09a RT2): 셰이더 모델 6.5(ray query 셰이더가 *_6_5) + RaytracingTier 1.1(inline) + ID3D12Device5(빌드 크기 질의)
+            D3D12_FEATURE_DATA_SHADER_MODEL sm{ D3D_SHADER_MODEL_6_5 };
+            const bool sm65 = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm))) && sm.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
+            ctx->rq.enabled = false;
+            if(!sm65) ctx->rq.reason = GfxReason::API_VERSION;
+            else if(options5.RaytracingTier < D3D12_RAYTRACING_TIER_1_1) ctx->rq.reason = GfxReason::DEVICE_FEATURE;
+            else if(FAILED(device->QueryInterface(IID_PPV_ARGS(&ctx->rq.device5)))) ctx->rq.reason = GfxReason::API_VERSION;
+            else {
+                ctx->rq.enabled = true;
+                ctx->rq.reason = GfxReason::NONE;
+            }
             return S_OK;
         }
 
@@ -899,7 +923,7 @@ namespace yr {
 #endif
                 LOGWITH("D3D12", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
                     "binding tier", static_cast<int>(ctx->bindingTier), "render pass tier", static_cast<int>(ctx->renderPassTier),
-                    "alpha blend factor", ctx->alphaBlendFactor);
+                    "alpha blend factor", ctx->alphaBlendFactor, "ray query", ctx->rq.enabled ? "on" : "off", "reason", static_cast<uint32_t>(ctx->rq.reason));
                 return true;
             }
         }
@@ -1259,6 +1283,8 @@ namespace yr {
             uint32_t vertexStride = 0, vertexCapacity = 0;
             uint32_t indexSize = 0, indexCapacity = 0;
             uint64_t indexOffset = 0;       // 인덱스 영역 시작(4 바이트 정렬)
+            uint32_t positionOffset = 0;    // 가속 구조가 읽는 위치(MeshCreationOptions, 생성은 보지 않음 — createBottomLevel 이 검사)
+            MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
             // 유니폼 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
@@ -1531,6 +1557,8 @@ namespace yr {
         const uint64_t vertexBytes = uint64_t(o.vertexStride) * o.vertexCount;
         b->indexOffset = alignUp(vertexBytes, 4);
         b->size = indexed ? b->indexOffset + uint64_t(b->indexSize) * b->indexCapacity : vertexBytes;
+        b->positionOffset = o.positionOffset;
+        b->positionFormat = o.positionFormat;
 
         BufferCopy& c = b->copies[0];
         HRESULT hr = createBufferCopy(b->size, !o.fixed, &c);
@@ -2237,7 +2265,8 @@ namespace yr {
                     if(!declared[s]) continue;
                     const ShaderSetLayout& l = sets[s];
                     for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) total[t] += l.count[t];
-                    srv += uint32_t(l.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)]) + l.count[static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT)];
+                    srv += uint32_t(l.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)]) + l.count[static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT)]
+                        + l.count[static_cast<uint32_t>(ShaderResourceType::ACCELERATION_STRUCTURE)];
                     const uint32_t staticStorage = l.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)];
                     const uint32_t dynamicStorage = l.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)];
                     const uint32_t storageTextures = l.count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)];
@@ -2278,6 +2307,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
             return {};
         }
+        // ray query 셰이더(SM 6.5)는 ray query 장치에서만(아니면 그 원인)
+        if(blob.rayQuery() && !ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
         size_t codeSize = 0;
         const void* code = blob.code(ShaderTarget::DXIL, &codeSize);
         if(!code) {
@@ -2292,7 +2326,8 @@ namespace yr {
             for(ShaderResourceType type : { ShaderResourceType::STATIC_UBO, ShaderResourceType::DYNAMIC_UBO,
                                             ShaderResourceType::SAMPLED_TEXTURE, ShaderResourceType::SAMPLER,
                                             ShaderResourceType::STATIC_STORAGE, ShaderResourceType::DYNAMIC_STORAGE,
-                                            ShaderResourceType::STORAGE_TEXTURE, ShaderResourceType::INPUT_ATTACHMENT }) {
+                                            ShaderResourceType::STORAGE_TEXTURE, ShaderResourceType::INPUT_ATTACHMENT,
+                                            ShaderResourceType::ACCELERATION_STRUCTURE }) {
                 const uint32_t t = static_cast<uint32_t>(type);
                 if(l.count[t] && (l.d3d12Register[t] == SHADER_NO_REGISTER || uint32_t(l.d3d12Register[t]) + l.count[t] > SHADER_NO_REGISTER)) {
                     detail::setGfxResult(GfxResult::BAD_SHADER, static_cast<int64_t>(ShaderBlob::Result::CORRUPT));
@@ -2770,6 +2805,280 @@ namespace yr {
     void ComputePipeline::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
 
     // =====================================================================
+    // 가속 구조 (spec-09a RT2)
+    // =====================================================================
+    //
+    // Vulkan 과 같은 꼴입니다(그쪽 머리말). 결과 버퍼는 DEFAULT 힙(UAV 허용)이고 처음부터 끝까지 RAYTRACING_ACCELERATION_STRUCTURE 상태라
+    // 전이가 없습니다. 빌드 입력(메시 버퍼)은 COMMON 에서 암묵 승격으로 읽히고, 스크래치는 UAV 를 허용한 버퍼(COMMON 에서 암묵 승격)입니다. 인스턴스 버퍼는
+    // UPLOAD 힙의 링 사본입니다. 빌드끼리(BLAS → TLAS)는 콜백의 memoryBarrier(전역 UAV 배리어)가, 뒤 노드로는 노드 끝의 UAV 배리어와
+    // 노드 경계(ExecuteCommandLists)가 넘깁니다.
+
+    namespace {
+        struct AccelObject : D3D12Object {
+            AccelerationStructureKind kind = AccelerationStructureKind::BOTTOM_LEVEL;
+            D3D12MA::Allocation* alloc{};          // 결과 버퍼(리소스를 함께 쥠)
+            D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+            uint64_t size = 0;                     // 결과 버퍼
+            uint64_t buildScratch = 0;             // 빌드 스크래치
+            bool built = false;                    // 빌드를 기록함
+            uint64_t builtBatch = 0;               // 그 빌드의 묶음 번호(같은 묶음의 TLAS 가 읽으면 memoryBarrier 가 빠진 것)
+            // BLAS
+            Mesh mesh;
+            D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC triangles{};
+            // TLAS
+            uint32_t capacity = 0;
+            bool fastTrace = false;
+            bool dirty = false;                    // 그림자가 지난 빌드 뒤에 바뀜
+            std::vector<D3D12_RAYTRACING_INSTANCE_DESC> shadow;   // 지금 인스턴스(개수 = shadow.size())
+            std::vector<AccelerationStructure> refs;              // shadow[i] 의 BLAS
+            std::vector<AccelerationStructure> builtRefs;         // 지금 GPU 구조가 가리키는 BLAS
+            BufferCopy copies[Graphics::MAX_RING_COPIES]{};       // 인스턴스 버퍼 링 사본(UPLOAD 힙, 용량 × 64B)
+            uint32_t copyCount = 0;
+
+            ~AccelObject() override { releaseGpu(); }
+            void releaseGpu() override {
+                release(alloc);
+                for(uint32_t i = 0; i < copyCount; ++i) release(copies[i].alloc);
+                copyCount = 0;
+            }
+        };
+
+        /// 다시 빌드한 TLAS 가 더는 가리키지 않는 BLAS 참조 묶음. 그 빌드 노드의 번호가 끝나면 놓입니다.
+        struct AccelRefsObject : D3D12Object {
+            std::vector<AccelerationStructure> refs;
+            void releaseGpu() override {}   // GPU 쪽이 없음
+        };
+
+        /// 빈 핸들·옛 디바이스의 것이면 알리고 nullptr.
+        AccelObject* liveAccel(detail::GfxObject* o) {
+            auto a = static_cast<AccelObject*>(o);
+            if(!a || !a->isCurrent()) {
+                YR_DEBUG_ALERT("acceleration structure handle is empty or belongs to a destroyed device");
+                return nullptr;
+            }
+            return a;
+        }
+    }
+
+    AccelerationStructure Graphics::createBottomLevel(const Mesh& mesh, const BottomLevelCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(!ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        collectRetired();
+        const auto m = static_cast<const BufferObject*>(mesh.get());
+        if(!m || !m->isCurrent() || m->vertexStride == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(!m->fixed) {   // 모양이 바뀌는 메시의 다시 빌드·refit 은 아직 없음
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+            return {};
+        }
+        // 위치 형식(spec-09a 보충 1): 오프셋 + 형식 크기 ≤ 정점 간격, 주소·간격은 성분 크기의 배수
+        constexpr DXGI_FORMAT FORMATS[] = { DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R16G16B16A16_SNORM, DXGI_FORMAT_R16G16_SNORM };
+        constexpr uint32_t BYTES[] = { 12, 8, 8, 4 };
+        constexpr uint32_t COMPONENT[] = { 4, 4, 2, 2 };
+        const uint32_t f = static_cast<uint32_t>(m->positionFormat);
+        if(f >= std::size(FORMATS) || m->positionOffset + BYTES[f] > m->vertexStride || m->positionOffset % COMPONENT[f] || m->vertexStride % COMPONENT[f]) {
+            LOGWITH("createBottomLevel: position offset", m->positionOffset, "/ format", f, "does not fit the vertex stride", m->vertexStride);
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        const bool indexed = m->indexSize != 0;
+        const uint32_t total = indexed ? m->copies[0].indexCount : m->copies[0].vertexCount;
+        const uint32_t count = o.count ? o.count : (o.first <= total ? total - o.first : 0);
+        if(o.first > total || count > total - o.first || count == 0 || count % 3) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+
+        auto a = std::make_unique<AccelObject>();
+        a->kind = AccelerationStructureKind::BOTTOM_LEVEL;
+        const D3D12_GPU_VIRTUAL_ADDRESS base = m->copies[0].resource->GetGPUVirtualAddress();
+        D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC& t = a->triangles;
+        t.VertexFormat = FORMATS[f];
+        t.VertexBuffer.StartAddress = base + m->positionOffset + (indexed ? 0 : uint64_t(o.first) * m->vertexStride);
+        t.VertexBuffer.StrideInBytes = m->vertexStride;
+        t.VertexCount = indexed ? m->copies[0].vertexCount : count;
+        t.IndexFormat = indexed ? (m->indexSize == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT) : DXGI_FORMAT_UNKNOWN;
+        t.IndexCount = indexed ? count : 0;
+        t.IndexBuffer = indexed ? base + m->indexOffset + uint64_t(o.first) * m->indexSize : 0;
+        a->mesh = mesh;
+
+        D3D12_RAYTRACING_GEOMETRY_DESC g{};
+        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        g.Triangles = t;
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
+        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        in.NumDescs = 1;
+        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        in.pGeometryDescs = &g;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+        ctx->rq.device5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = info.ResultDataMaxSizeInBytes;
+        rd.Height = 1;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.Format = DXGI_FORMAT_UNKNOWN;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        D3D12MA::ALLOCATION_DESC ad{};
+        ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+        const HRESULT hr = ctx->memory->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, &a->alloc, IID_NULL, nullptr);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        a->address = a->alloc->GetResource()->GetGPUVirtualAddress();
+        a->size = info.ResultDataMaxSizeInBytes;
+        a->buildScratch = info.ScratchDataSizeInBytes;
+        return AccelerationStructure(adopt(std::move(a)));
+    }
+
+    AccelerationStructure Graphics::createTopLevel(uint32_t capacity, const TopLevelCreationOptions& o) {
+        if(!deviceReady()) return {};
+        if(!ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
+        collectRetired();
+        if(capacity == 0) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        auto a = std::make_unique<AccelObject>();
+        a->kind = AccelerationStructureKind::TOP_LEVEL;
+        a->capacity = capacity;
+        a->fastTrace = o.preferFastTrace;
+
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
+        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        in.Flags = a->fastTrace ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE
+                                : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+        in.NumDescs = capacity;
+        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+        ctx->rq.device5->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = info.ResultDataMaxSizeInBytes;
+        rd.Height = 1;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.Format = DXGI_FORMAT_UNKNOWN;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        D3D12MA::ALLOCATION_DESC ad{};
+        ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+        const HRESULT hr = ctx->memory->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, nullptr, &a->alloc, IID_NULL, nullptr);
+        if(FAILED(hr)) {
+            detail::setGfxResult(toResult(hr), hr);
+            return {};
+        }
+        a->address = a->alloc->GetResource()->GetGPUVirtualAddress();
+        a->size = info.ResultDataMaxSizeInBytes;
+        a->buildScratch = info.ScratchDataSizeInBytes;
+        a->dirty = true;   // 인스턴스 0 개로도 한 번은 빌드해야 셰이더가 읽을 수 있음
+        return AccelerationStructure(adopt(std::move(a)));
+    }
+
+    void AccelerationStructure::disposeValue() { static_cast<D3D12Object*>(get())->dispose(); }
+
+    AccelerationStructureKind AccelerationStructure::kind() const {
+        auto a = static_cast<const AccelObject*>(get());
+        if(!a) {
+            YR_DEBUG_ALERT("empty AccelerationStructure handle");
+            return AccelerationStructureKind::BOTTOM_LEVEL;
+        }
+        return a->kind;
+    }
+
+    bool AccelerationStructure::update(const AccelerationInstance* instances, uint32_t count) {
+        YR_GFX_TICK_ONLY(false);
+        AccelObject* a = liveAccel(get());
+        if(!a || a->kind != AccelerationStructureKind::TOP_LEVEL || count > a->capacity || (count && !instances)) return false;
+        for(uint32_t i = 0; i < count; ++i) {
+            const auto b = instances[i].bottomLevel ? static_cast<const AccelObject*>(instances[i].bottomLevel->get()) : nullptr;
+            if(!b || !b->isCurrent() || b->kind != AccelerationStructureKind::BOTTOM_LEVEL || instances[i].customIndex >= (1u << 24)) {
+                YR_DEBUG_ALERT("AccelerationStructure::update: instance", i, "has no live bottom level or a custom index over 24 bits");
+                return false;
+            }
+        }
+        a->shadow.resize(count);
+        a->refs.resize(count);
+        for(uint32_t i = 0; i < count; ++i) {
+            const AccelerationInstance& s = instances[i];
+            D3D12_RAYTRACING_INSTANCE_DESC& v = a->shadow[i];
+            std::memcpy(v.Transform, s.transform, sizeof(v.Transform));
+            v.InstanceID = s.customIndex;
+            v.InstanceMask = s.mask;
+            v.InstanceContributionToHitGroupIndex = 0;
+            v.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
+            v.AccelerationStructure = static_cast<const AccelObject*>(s.bottomLevel->get())->address;
+            if(a->refs[i].get() != s.bottomLevel->get()) a->refs[i] = *s.bottomLevel;
+        }
+        a->dirty = true;
+        return true;
+    }
+
+    bool AccelerationStructure::updateRange(const AccelerationInstance* instances, uint32_t first, uint32_t count) {
+        YR_GFX_TICK_ONLY(false);
+        AccelObject* a = liveAccel(get());
+        if(!a || a->kind != AccelerationStructureKind::TOP_LEVEL || first > a->shadow.size() || count > a->shadow.size() - first
+            || (count && !instances)) return false;
+        for(uint32_t i = 0; i < count; ++i) {
+            const auto b = instances[i].bottomLevel ? static_cast<const AccelObject*>(instances[i].bottomLevel->get()) : nullptr;
+            if(!b || !b->isCurrent() || b->kind != AccelerationStructureKind::BOTTOM_LEVEL || instances[i].customIndex >= (1u << 24)) {
+                YR_DEBUG_ALERT("AccelerationStructure::updateRange: instance", first + i, "has no live bottom level or a custom index over 24 bits");
+                return false;
+            }
+        }
+        for(uint32_t i = 0; i < count; ++i) {
+            const AccelerationInstance& s = instances[i];
+            D3D12_RAYTRACING_INSTANCE_DESC& v = a->shadow[first + i];
+            std::memcpy(v.Transform, s.transform, sizeof(v.Transform));
+            v.InstanceID = s.customIndex;
+            v.InstanceMask = s.mask;
+            v.InstanceContributionToHitGroupIndex = 0;
+            v.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
+            v.AccelerationStructure = static_cast<const AccelObject*>(s.bottomLevel->get())->address;
+            if(a->refs[first + i].get() != s.bottomLevel->get()) a->refs[first + i] = *s.bottomLevel;
+        }
+        if(count) a->dirty = true;
+        return true;
+    }
+
+    uint32_t AccelerationStructure::capacity() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a && a->kind == AccelerationStructureKind::TOP_LEVEL ? a->capacity : 0;
+    }
+
+    uint32_t AccelerationStructure::instanceCount() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a && a->kind == AccelerationStructureKind::TOP_LEVEL ? static_cast<uint32_t>(a->shadow.size()) : 0;
+    }
+
+    uint64_t AccelerationStructure::memorySize() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a ? a->size : 0;
+    }
+
+    bool AccelerationStructure::isBuilt() const {
+        auto a = static_cast<const AccelObject*>(get());
+        return a && a->isCurrent() && a->built;
+    }
+
+    // =====================================================================
     // 셰이더 리소스 세트 (spec-04g G4d-1, G2g 를 따라감)
     // =====================================================================
     //
@@ -2837,7 +3146,9 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리(루트 SRV·UAV)
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
-            std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기, 테이블 끝)
+            std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
+            std::vector<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS SRV, 테이블 끝)
+            std::vector<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
             std::vector<StorageUse> storageUses;                // 쓸 수 있는 저장 리소스마다(쓰는 버퍼·저장 텍스처, 샘플링 자리의 저장 텍스처 포함)
             /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
@@ -2889,7 +3200,7 @@ namespace yr {
 
                 Variant v{ key, {} };
                 const uint32_t count = static_cast<uint32_t>(uniformBuffers.size() + textures.size() + storageBuffers.size() + storageTextures.size()
-                    + inputAttachments.size());
+                    + inputAttachments.size() + accelObjects.size());
                 const HRESULT hr = ctx->cbvSrvGpu.allocate(ctx->device, count, &v.range);
                 if(FAILED(hr)) return hr;
                 uint32_t i = 0;
@@ -2940,6 +3251,13 @@ namespace yr {
                     ctx->device->CopyDescriptorsSimple(1, ctx->cbvSrvGpu.cpu(v.range, i++), ctx->srvCpu.cpu(to->srv, 0),
                         D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
                 }
+                for(const AccelObject* a : accelObjects) {   // 가속 구조 SRV 는 리소스 없이 GPU 주소로
+                    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+                    sd.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+                    sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                    sd.RaytracingAccelerationStructure.Location = a->address;
+                    ctx->device->CreateShaderResourceView(nullptr, &sd, ctx->cbvSrvGpu.cpu(v.range, i++));
+                }
                 auto next = std::make_unique<VariantList>();
                 if(head) next->items = head->items;
                 next->items.push_back(v);
@@ -2989,6 +3307,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
+        // 가속 구조 자리는 ray query 장치에서만(아니면 그 원인)
+        if(count(ShaderResourceType::ACCELERATION_STRUCTURE) && !ctx->rq.enabled) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, ctx->rq.reason);
+            return {};
+        }
 
         // ---- 개수: 레이아웃의 타입별 개수와 같아야 함. 샘플러를 생략하면 텍스처마다 기본 샘플러(개수가 같을 때만) ----
         const bool defaultSamplers = o.samplerCount == 0 && count(ShaderResourceType::SAMPLER) > 0;
@@ -2997,26 +3320,38 @@ namespace yr {
             || (defaultSamplers ? count(ShaderResourceType::SAMPLER) != o.textureCount : o.samplerCount != count(ShaderResourceType::SAMPLER))
             || o.storageBufferCount != count(ShaderResourceType::STATIC_STORAGE)
             || o.dynamicStorageBufferCount != count(ShaderResourceType::DYNAMIC_STORAGE)
-            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)) {
+            || o.storageTextureCount != count(ShaderResourceType::STORAGE_TEXTURE)
+            || o.accelerationStructureCount != count(ShaderResourceType::ACCELERATION_STRUCTURE)) {
             LOGWITH("Shader resource set mismatch: resource counts differ from the set layout (UBO", o.uniformBufferCount, "/",
                 count(ShaderResourceType::STATIC_UBO), ", dynamic UBO", o.dynamicUniformBufferCount, "/", count(ShaderResourceType::DYNAMIC_UBO),
                 ", texture", o.textureCount, "/", count(ShaderResourceType::SAMPLED_TEXTURE), ", sampler", o.samplerCount, "/",
                 count(ShaderResourceType::SAMPLER), ", storage buffer", o.storageBufferCount, "/", count(ShaderResourceType::STATIC_STORAGE),
                 ", dynamic storage buffer", o.dynamicStorageBufferCount, "/", count(ShaderResourceType::DYNAMIC_STORAGE),
-                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ")");
+                ", storage texture", o.storageTextureCount, "/", count(ShaderResourceType::STORAGE_TEXTURE), ", acceleration structure",
+                o.accelerationStructureCount, "/", count(ShaderResourceType::ACCELERATION_STRUCTURE), ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SET_RESOURCE_COUNT);
             return {};
         }
         if((o.uniformBufferCount && !o.uniformBuffers) || (o.dynamicUniformBufferCount && !o.dynamicUniformBuffers)
             || (o.textureCount && !o.textures) || (o.samplerCount && !o.samplers)
             || (o.storageBufferCount && !o.storageBuffers) || (o.dynamicStorageBufferCount && !o.dynamicStorageBuffers)
-            || (o.storageTextureCount && !o.storageTextures)) {
+            || (o.storageTextureCount && !o.storageTextures) || (o.accelerationStructureCount && !o.accelerationStructures)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
 
         auto s = std::make_unique<SetObject>();
         s->layout = desc;
+        // 가속 구조: 지금 디바이스의 TLAS
+        for(uint32_t i = 0; i < o.accelerationStructureCount; ++i) {
+            const auto a = o.accelerationStructures[i] ? static_cast<AccelObject*>(o.accelerationStructures[i]->get()) : nullptr;
+            if(!a || !a->isCurrent() || a->kind != AccelerationStructureKind::TOP_LEVEL) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            s->accels.push_back(*o.accelerationStructures[i]);
+            s->accelObjects.push_back(a);
+        }
         // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
         for(uint32_t pass = 0; pass < 2; ++pass) {
             const bool dynamicSlot = pass == 1;
@@ -3155,6 +3490,7 @@ namespace yr {
             case GfxFeature::POINT_LIST: return false;
             case GfxFeature::STORAGE_TEXTURE: return true;
             case GfxFeature::PARALLEL_RECORDING: return ctx->pool != nullptr;
+            case GfxFeature::RAY_QUERY: return ctx->rq.enabled;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -3826,6 +4162,7 @@ namespace yr {
             b.dynamicCount = w.offsetCount;
             b.set = w.set;
             p->markUsed(w.set->graphicsUse);
+            for(AccelObject* a : w.set->accelObjects) p->markUsed(a->graphicsUse);
             for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
         }
 
@@ -4777,11 +5114,119 @@ namespace yr {
             RenderPassObject::WantedSet wanted[SHADER_SET_COUNT];   // 패스와 같은 규칙(정해 두고 디스패치 직전에 묶음)
             RenderPassObject::BoundSet bound[SHADER_SET_COUNT];
             std::vector<SetObject::StorageUse> states;              // 이 노드가 COMMON 에서 옮긴 저장 리소스의 지금 상태
+            // ---- 가속 구조 빌드(spec-09a RT2, 직렬 노드만) ----
+            std::vector<AccelObject*> builds;          // 모은 빌드(memoryBarrier·dispatch·기록 끝에서 냄)
+            bool built = false;                        // 빌드를 기록함 → 노드 끝에서 UAV 배리어
 
             /// 리소스의 graphicsUse 에 이 기록의 번호를 찍습니다(병렬이면 목록에 모아 waitRecording 이 찍음 — RenderPassObject::markUsed 와 같음).
             void markUsed(uint64_t& use) {
                 if(parallelJob) used.push_back(&use);
                 else use = serial;
+            }
+
+            /// 모은 빌드를 기록합니다(머리말 "가속 구조"). 없으면 아무것도 안 함.
+            void flushBuilds() {
+                if(builds.empty()) return;
+                const size_t n = builds.size();
+                // 스크래치: 묶음 하나(DEFAULT 힙, UAV 허용 — 버퍼라 COMMON 으로 만들고 빌드가 암묵 승격으로 씀), 칸마다 256 정렬
+                std::vector<uint64_t> offsets(n);
+                uint64_t total = 0;
+                for(size_t i = 0; i < n; ++i) {
+                    offsets[i] = alignUp(total, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
+                    total = offsets[i] + std::max<uint64_t>(builds[i]->buildScratch, 1);
+                }
+                auto scratch = std::make_unique<StagingObject>();
+                D3D12_RESOURCE_DESC rd{};
+                rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                rd.Width = total;
+                rd.Height = 1;
+                rd.DepthOrArraySize = 1;
+                rd.MipLevels = 1;
+                rd.Format = DXGI_FORMAT_UNKNOWN;
+                rd.SampleDesc.Count = 1;
+                rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+                D3D12MA::ALLOCATION_DESC ad{};
+                ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+                if(FAILED(ctx->memory->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, &scratch->alloc, IID_NULL, nullptr))) {
+                    LOGWITH("Failed to allocate acceleration structure build scratch of", total, "bytes; builds skipped");
+                    for(AccelObject* a : builds) a->built = false;
+                    builds.clear();
+                    return;
+                }
+                const D3D12_GPU_VIRTUAL_ADDRESS scratchAddress = scratch->alloc->GetResource()->GetGPUVirtualAddress();
+                bool any = false;
+                for(size_t i = 0; i < n; ++i) {
+                    AccelObject* a = builds[i];
+                    D3D12_RAYTRACING_GEOMETRY_DESC g{};
+                    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
+                    desc.DestAccelerationStructureData = a->address;
+                    desc.ScratchAccelerationStructureData = scratchAddress + offsets[i];
+                    desc.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+                    if(a->kind == AccelerationStructureKind::BOTTOM_LEVEL) {
+                        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+                        g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+                        g.Triangles = a->triangles;
+                        desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+                        desc.Inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+                        desc.Inputs.NumDescs = 1;
+                        desc.Inputs.pGeometryDescs = &g;
+                        markUsed(static_cast<BufferObject*>(a->mesh.get())->graphicsUse);
+                    }
+                    else {
+                        // 인스턴스 버퍼: GPU 가 다 읽은 사본(없으면 상한까지 늘리고, 그다음엔 가장 먼저 끝날 것을 기다림)에 그림자를 통째로
+                        QueueTimeline& gq = ctx->gq;
+                        uint32_t pick = UINT32_MAX;
+                        for(uint32_t c = 0; c < a->copyCount && pick == UINT32_MAX; ++c) {
+                            if(gq.isDone(a->copies[c].graphicsUse)) pick = c;
+                        }
+                        if(pick == UINT32_MAX && a->copyCount < Graphics::MAX_RING_COPIES) {
+                            BufferCopy& c = a->copies[a->copyCount];
+                            if(SUCCEEDED(createBufferCopy(uint64_t(a->capacity) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC), true, &c))) pick = a->copyCount++;
+                            else c = BufferCopy{};
+                        }
+                        if(pick == UINT32_MAX && a->copyCount) {
+                            uint32_t oldest = 0;
+                            for(uint32_t c = 1; c < a->copyCount; ++c) {
+                                if(a->copies[c].graphicsUse < a->copies[oldest].graphicsUse) oldest = c;
+                            }
+                            if(gq.waitFor(a->copies[oldest].graphicsUse)) pick = oldest;
+                        }
+                        if(pick == UINT32_MAX) {
+                            YR_DEBUG_ALERT("no instance buffer copy for a top level build; skipped");
+                            a->built = false;
+                            continue;
+                        }
+                        BufferCopy& c = a->copies[pick];
+                        const size_t bytes = a->shadow.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
+                        if(bytes) std::memcpy(c.mapped, a->shadow.data(), bytes);   // UPLOAD 힙은 쓰기 결합(플러시 없음)
+                        markUsed(c.graphicsUse);
+                        desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+                        desc.Inputs.Flags = a->fastTrace ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE
+                                                         : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+                        desc.Inputs.NumDescs = static_cast<UINT>(a->shadow.size());
+                        desc.Inputs.InstanceDescs = c.resource->GetGPUVirtualAddress();
+                        // 지난 구조가 가리키던 BLAS 는 이 빌드 노드가 끝난 뒤에 놓습니다(그 구조를 훑던 그리기는 모두 앞 번호).
+                        if(!a->builtRefs.empty()) {
+                            auto holder = std::make_unique<AccelRefsObject>();
+                            holder->refs.swap(a->builtRefs);
+                            holder->generation = ctx->generation;
+                            holder->graphicsUse = serial;
+                            ctx->releaseWhenDone(holder.release());
+                        }
+                        a->builtRefs = a->refs;
+                        a->dirty = false;
+                    }
+                    cmd->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
+                    markUsed(a->graphicsUse);
+                    any = true;
+                }
+                scratch->generation = ctx->generation;
+                scratch->graphicsUse = serial;
+                ctx->releaseWhenDone(scratch.release());   // 이 노드를 내고 끝나면 놓임
+                built = built || any;
+                builds.clear();
+                ++ctx->rq.batch;
             }
         };
     }
@@ -4943,17 +5388,46 @@ namespace yr {
             b.set = w.set;
             d->markUsed(w.set->graphicsUse);
             for(const BufferObject* u : w.set->updatable) d->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* a : w.set->accelObjects) d->markUsed(a->graphicsUse);
         }
+        d->flushBuilds();   // 모은 빌드는 이 디스패치 앞(도는 순서 = 부른 순서)
         d->cmd->Dispatch(x, y, z);
     }
 
     void ComputePass::memoryBarrier() {
         auto d = static_cast<ComputeData*>(state);
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
+        d->flushBuilds();
         D3D12_RESOURCE_BARRIER b{};
         b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        b.UAV.pResource = nullptr;   // 모든 UAV 접근
+        b.UAV.pResource = nullptr;   // 모든 UAV 접근(가속 구조 빌드 쓰기 → 읽기 포함)
         d->cmd->ResourceBarrier(1, &b);
+    }
+
+    void ComputePass::build(const AccelerationStructure& structure) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::build outside recording"); return; }
+        auto a = static_cast<AccelObject*>(structure.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("empty or stale AccelerationStructure handle"); return; }
+        if(d->parallelJob) { YR_DEBUG_ALERT("ComputePass::build in a parallel compute node; build in a serial node"); return; }
+        if(a->kind == AccelerationStructureKind::BOTTOM_LEVEL) {
+            if(a->built) return;   // 모양이 바뀌지 않음(고정 메시)
+        }
+        else {
+            if(a->built && !a->dirty) return;
+            for(const AccelerationStructure& r : a->refs) {
+                auto b = static_cast<const AccelObject*>(r.get());
+                if(!b->built) { YR_DEBUG_ALERT("ComputePass::build: a top level instance's bottom level is not built yet; skipped"); return; }
+                if(b->builtBatch == ctx->rq.batch) {   // 아직 내지 않은 묶음(이 노드의 앞쪽 build, 배리어 없음)
+                    YR_DEBUG_ALERT("ComputePass::build: a bottom level built in the same batch; call memoryBarrier between them. skipped");
+                    return;
+                }
+            }
+            for(AccelObject* p : d->builds) if(p == a) return;   // 같은 묶음에 이미 있음
+        }
+        a->built = true;
+        a->builtBatch = ctx->rq.batch;
+        d->builds.push_back(a);
     }
 
     void ComputeGraph::execute() {
@@ -5015,12 +5489,21 @@ namespace yr {
             for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
             for(RenderPassObject::BoundSet& b : d->bound) b = RenderPassObject::BoundSet{};
             d->states.clear();
+            d->builds.clear();
+            d->built = false;
             if(d->computeRecorder) {
                 ComputePass pass(d);
                 d->computeRecorder->record(pass);
             }
+            d->flushBuilds();
             d->pipeline = nullptr;
             for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
+            if(d->built) {   // 빌드 쓰기를 뒤 노드의 ray query·빌드 읽기에(노드 경계도 넘기지만 분명히)
+                D3D12_RESOURCE_BARRIER ub{};
+                ub.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                ub.UAV.pResource = nullptr;
+                d->cmd->ResourceBarrier(1, &ub);
+            }
 
             // 노드 끝: 옮긴 저장 리소스를 COMMON 으로(쓰기를 뒤 노드에 넘김, 위 머리 주석)
             std::vector<D3D12_RESOURCE_BARRIER> barriers;

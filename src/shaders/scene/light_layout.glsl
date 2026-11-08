@@ -4,7 +4,8 @@
 // 아틀라스는 samplerShadow 로 선언하므로 쓰지 않는 단계에서도 WebGPU 종류가 깊이·비교로 맞습니다(셰이더 도구).
 // forward+: 넣기 전에 YR_LIGHT_CLUSTERS 를 정하면 세트 1 이 클러스터 판입니다(yr_scene.h 머리말 "forward+": 동적 UBO 0 + 클러스터 칸
 // 동적 저장 버퍼 1 + 아틀라스 2 + 비교 샘플러 3, 칸 꼴은 yr_cluster.h). 그 판은 저장 버퍼가 있는 백엔드에만 굽습니다(#pragma yr_backends).
-// 같은 세트를 쓰는 단계는 모두 같은 판이어야 합니다(정점 셰이더 포함). 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
+// 같은 세트를 쓰는 단계는 모두 같은 판이어야 합니다(정점 셰이더 포함). 광선 판: 넣기 전에 YR_RAY_QUERY 를 정하면 세트 1 끝에 TLAS(바인딩 3)가
+// 붙습니다(spec-09a RT2, Vulkan·D3D12 만 — #pragma yr_ray_query). 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
 // 픽셀의 클러스터(yrClusterIndex) 목록(yrClusterLightCount·yrClusterLight)을 돕니다(lit_main.glsl).
 #ifndef YR_LIGHT_LAYOUT_GLSL_
 #define YR_LIGHT_LAYOUT_GLSL_
@@ -36,6 +37,9 @@ YR_DYNAMIC_UBO(1, 0, View) {
     vec4 cameraPosition;
     vec4 targetSize;
     vec4 toneMap;           // 노출, 곡선, 0, 0
+    mat4 invViewProj;       // 클립 → 월드(광선 기법 칸, view_ray.glsl)
+    mat4 prevViewProj;      // 지난 보기 갱신의 viewProj
+    vec4 pixelToNdc;        // 픽셀·저장 깊이 → NDC(yr_scene.h SceneViewData::pixelToNdc)
     vec4 ambientSky;
     vec4 ambientGround;
     uvec4 counts;           // 빛 수, 그림자 칸 수, 앞의 방향광 수, 0
@@ -58,6 +62,15 @@ layout(set = 1, binding = 3) uniform samplerShadow shadowSampler;
 #else
 layout(set = 1, binding = 1) uniform texture2D shadowAtlas;
 layout(set = 1, binding = 2) uniform samplerShadow shadowSampler;
+#endif
+#ifdef YR_RAY_QUERY
+#ifdef YR_LIGHT_CLUSTERS
+// 광선 판은 보통 판 + TLAS 라 클러스터 판과 함께 쓰지 않습니다(spec-09a Q7·Q8). 아래 문구는 전처리기가 토큰으로 읽으므로 숫자를 넣지 않음
+#error YR_RAY_QUERY and YR_LIGHT_CLUSTERS together
+#endif
+// 세트 1 광선 판(yr_scene.h 머리말 "광선"): 보통 판 뒤 TLAS 하나(바인딩 3). 넣는 셰이더는 GL_EXT_ray_query 를 켜고 #pragma yr_ray_query 를
+// 적습니다(같은 세트를 쓰는 단계는 모두 — 정점 셰이더 포함).
+layout(set = 1, binding = 3) uniform accelerationStructureEXT yr_tlas;
 #endif
 
 #ifndef YR_LIGHT_NO_INSTANCE   // 물체 없이 그리는 셰이더(조명 패스)는 정해서 세트 3 을 빼냄

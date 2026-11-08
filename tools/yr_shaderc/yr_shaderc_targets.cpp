@@ -69,6 +69,13 @@ namespace yrsc {
             opts.fragment.default_float_precision = spirv_cross::CompilerGLSL::Options::Highp;
             opts.fragment.default_int_precision = spirv_cross::CompilerGLSL::Options::Highp;
             comp.set_common_options(opts);
+            // ESSL 300 은 보수적 깊이(depth_less·depth_greater)를 GL_EXT_conservative_depth 의 require 로 내므로 확장이 없는 기기에서
+            // 컴파일이 깨집니다. 표시는 힌트라 지워도 결과 픽셀이 같으므로 ESSL 에서는 지우고 일반 깊이 쓰기로 굽습니다(spec-09a RT0
+            // 결정 4). GLSL 460 은 4.2 코어라 그대로 둡니다.
+            if(es) {
+                comp.unset_execution_mode(spv::ExecutionModeDepthLess);
+                comp.unset_execution_mode(spv::ExecutionModeDepthGreater);
+            }
 
             // UBO·저장 버퍼 블록, 결합 샘플러(원본에서부터 결합형)·저장 텍스처 이름. 엔진이 이 이름으로 바인딩 포인트·유닛을 정합니다.
             // 저장 버퍼·저장 텍스처는 GLSL 460 에서도 굽지 않으므로 원본의 binding 을 지웁니다(엔진이 링크 뒤 차례로 매김).
@@ -208,6 +215,8 @@ namespace yrsc {
                 *cls = readonly ? RegisterClass::T : RegisterClass::U;
                 return true;
             }
+            // 가속 구조는 SRV(RaytracingAccelerationStructure)라 t 입니다. DXIL(D3D12)만 닿습니다(supportedTargets 가 DXBC 를 뺌).
+            if(type == yr::ShaderResourceType::ACCELERATION_STRUCTURE) { *cls = RegisterClass::T; return true; }
             // 결합 샘플러는 supportedTargets 가 이미 D3D 를 뺐습니다.
             return false;
         }
@@ -243,11 +252,11 @@ namespace yrsc {
             return true;
         }
 
-        bool makeHlsl(const std::string& path, const std::vector<uint32_t>& spirv, bool d3d12, Layout* layout, std::string* out) {
+        bool makeHlsl(const std::string& path, const std::vector<uint32_t>& spirv, bool d3d12, bool rayQuery, Layout* layout, std::string* out) {
             if(!assignRegisters(path, d3d12, layout)) { return false; }
             spirv_cross::CompilerHLSL comp(spirv);
             spirv_cross::CompilerHLSL::Options hopts = comp.get_hlsl_options();
-            hopts.shader_model = d3d12 ? 60 : 50;
+            hopts.shader_model = d3d12 ? (rayQuery ? 65 : 60) : 50;
             // 읽기만 하는 저장 텍스처는 SRV(Texture2D)로. 레지스터 매김(assignRegisters 의 t)과 짝입니다.
             hopts.nonwritable_uav_texture_as_srv = true;
             comp.set_hlsl_options(hopts);
@@ -276,14 +285,23 @@ namespace yrsc {
                 comp.add_hlsl_resource_binding(b);
             }
             *out = comp.compile();
+            // 보수적 깊이(layout(depth_less)·depth_greater → SV_DepthLessEqual·SV_DepthGreaterEqual)를 쓰면 FXC·DXC 가 기본 보간
+            // (linear)인 SV_Position 입력을 거절합니다. 입력 선언에 noperspective centroid 를 붙입니다(spec-09a RT0 결정 3:
+            // MSAA 가장자리 픽셀에서 FragCoord.xy 가 centroid 가 되는 것은 받아들임). FragCoord 를 읽지 않으면 선언이 없어 그대로입니다.
+            if(out->find("SV_DepthLessEqual") != std::string::npos || out->find("SV_DepthGreaterEqual") != std::string::npos) {
+                const std::string decl = "float4 gl_FragCoord : SV_Position;";
+                size_t at = out->find(decl);
+                if(at != std::string::npos) { out->insert(at, "noperspective centroid "); }
+            }
             return true;
         }
 
 #if defined(YRSC_HAS_D3D)
-        const char* profileOf(yr::ShaderStage stage, bool sm6) {
-            if(stage == yr::ShaderStage::VERTEX) { return sm6 ? "vs_6_0" : "vs_5_0"; }
-            if(stage == yr::ShaderStage::FRAGMENT) { return sm6 ? "ps_6_0" : "ps_5_0"; }
-            if(stage == yr::ShaderStage::COMPUTE) { return sm6 ? "cs_6_0" : "cs_5_0"; }
+        /// sm6 이면 DXC 프로필(rayQuery 면 *_6_5 — #pragma yr_ray_query), 아니면 FXC *_5_0.
+        const char* profileOf(yr::ShaderStage stage, bool sm6, bool rayQuery = false) {
+            if(stage == yr::ShaderStage::VERTEX) { return sm6 ? (rayQuery ? "vs_6_5" : "vs_6_0") : "vs_5_0"; }
+            if(stage == yr::ShaderStage::FRAGMENT) { return sm6 ? (rayQuery ? "ps_6_5" : "ps_6_0") : "ps_5_0"; }
+            if(stage == yr::ShaderStage::COMPUTE) { return sm6 ? (rayQuery ? "cs_6_5" : "cs_6_0") : "cs_5_0"; }
             return nullptr;
         }
 
@@ -306,14 +324,14 @@ namespace yrsc {
             return ok;
         }
 
-        bool compileDxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, std::vector<uint8_t>* out) {
+        bool compileDxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, bool rayQuery, std::vector<uint8_t>* out) {
             IDxcCompiler3* compiler = nullptr;
             if(FAILED(DxcCreateInstance(CLSID_DxcCompiler, __uuidof(IDxcCompiler3), reinterpret_cast<void**>(&compiler)))) {
                 std::fprintf(stderr, "%s: DXC(dxcompiler.dll)를 열 수 없습니다. 도구 옆에 dxcompiler.dll·dxil.dll 이 있어야 합니다.\n", path.c_str());
                 return false;
             }
             std::wstring profile;
-            for(const char* c = profileOf(stage, true); *c; ++c) { profile += static_cast<wchar_t>(*c); }
+            for(const char* c = profileOf(stage, true, rayQuery); *c; ++c) { profile += static_cast<wchar_t>(*c); }
             LPCWSTR args[] = { L"-E", L"main", L"-T", profile.c_str(), L"-O3", L"-Qstrip_debug", L"-Qstrip_reflect" };
             DxcBuffer source{ hlsl.data(), hlsl.size(), DXC_CP_UTF8 };
             IDxcResult* result = nullptr;
@@ -607,6 +625,21 @@ namespace yrsc {
                 }
                 if(!pushToUniform(path, &input, layout.pushId)) { return false; }
             }
+            // Tint 는 보수적 깊이 실행 모드(DepthLess·DepthGreater)를 거절합니다. 표시는 힌트라 지워도 결과 픽셀이 같으므로
+            // OpExecutionMode 명령을 빼고 일반 깊이 쓰기(frag_depth)로 굽습니다(spec-09a RT0 결정 4).
+            {
+                const uint32_t OP_EXECUTION_MODE = 16, MODE_DEPTH_GREATER = 14, MODE_DEPTH_LESS = 15;
+                std::vector<uint32_t> o(input.begin(), input.begin() + 5);
+                for(size_t i = 5; i < input.size();) {
+                    const uint32_t len = input[i] >> 16;
+                    if(len == 0 || i + len > input.size()) { o.insert(o.end(), input.begin() + i, input.end()); break; }
+                    const bool drop = (input[i] & 0xFFFF) == OP_EXECUTION_MODE && len >= 3 &&
+                                      (input[i + 2] == MODE_DEPTH_GREATER || input[i + 2] == MODE_DEPTH_LESS);
+                    if(!drop) { o.insert(o.end(), input.begin() + i, input.begin() + i + len); }
+                    i += len;
+                }
+                input.swap(o);
+            }
             auto ir = tint::spirv::reader::ReadIR(input);
             if(ir != tint::Success) {
                 std::fprintf(stderr, "%s: Tint 가 SPIR-V 를 읽지 못했습니다:\n%s\n", path.c_str(), ir.Failure().reason.c_str());
@@ -685,7 +718,7 @@ namespace yrsc {
 
         if(mask & bit(yr::ShaderTarget::SPIRV)) {
             setAbortContext(path + " → SPIR-V 검증");
-            if(validateSpirv(spirv, path)) {
+            if(validateSpirv(spirv, path, src.rayQuery)) {
                 auto& b = out->blob[static_cast<uint32_t>(yr::ShaderTarget::SPIRV)];
                 b.resize(spirv.size() * 4);
                 std::memcpy(b.data(), spirv.data(), b.size());
@@ -781,10 +814,10 @@ namespace yrsc {
             if(!(mask & bit(t))) { continue; }
 #if defined(YRSC_HAS_D3D)
             std::string hlsl;
-            setAbortContext(path + (d3d12 ? " → HLSL SM 6.0 / DXC" : " → HLSL SM 5.0 / FXC"));
+            setAbortContext(path + (d3d12 ? (src.rayQuery ? " → HLSL SM 6.5 / DXC" : " → HLSL SM 6.0 / DXC") : " → HLSL SM 5.0 / FXC"));
             auto& b = out->blob[static_cast<uint32_t>(t)];
-            if(makeHlsl(path, texture, d3d12 != 0, layout, &hlsl) &&
-               (d3d12 ? compileDxc(path, hlsl, layout->stage, &b) : compileFxc(path, hlsl, layout->stage, &b))) {
+            if(makeHlsl(path, texture, d3d12 != 0, src.rayQuery, layout, &hlsl) &&
+               (d3d12 ? compileDxc(path, hlsl, layout->stage, src.rayQuery, &b) : compileFxc(path, hlsl, layout->stage, &b))) {
                 out->mask |= bit(t);
             }
             else { ok = false; }

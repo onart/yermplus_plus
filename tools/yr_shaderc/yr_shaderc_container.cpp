@@ -57,7 +57,7 @@ namespace yrsc {
     }
 
     std::vector<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash, uint32_t inputAttachmentSet,
-                                        uint32_t inputAttachmentMask) {
+                                        uint32_t inputAttachmentMask, uint32_t flags) {
         yr::ShaderFileHeader h{};
         h.magic = yr::SHADER_FILE_MAGIC;
         h.version = yr::SHADER_FILE_VERSION;
@@ -69,6 +69,7 @@ namespace yrsc {
         for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) { h.sets[s] = layout.sets[s]; }
         h.inputAttachmentSet = inputAttachmentMask ? inputAttachmentSet : 0;
         h.inputAttachmentMask = inputAttachmentMask;
+        h.flags = flags;
 
         std::vector<uint8_t> body;
         size_t base = sizeof(yr::ShaderFileHeader);
@@ -195,7 +196,9 @@ namespace yrsc {
         if(!openContainer(path, &bytes, &h)) { return false; }
         static const char* const STAGES[] = { "vertex", "fragment", "geometry", "tess_control", "tess_evaluation", "compute" };
         static const char* const TYPES[] = { "STATIC_UBO", "DYNAMIC_UBO", "COMBINED_SAMPLER", "INPUT_ATTACHMENT",
-                                             "STATIC_STORAGE", "DYNAMIC_STORAGE", "SAMPLED_TEXTURE", "SAMPLER", "STORAGE_TEXTURE" };
+                                             "STATIC_STORAGE", "DYNAMIC_STORAGE", "SAMPLED_TEXTURE", "SAMPLER", "STORAGE_TEXTURE",
+                                             "ACCELERATION_STRUCTURE" };
+        static_assert(sizeof(TYPES) / sizeof(TYPES[0]) == yr::SHADER_RESOURCE_TYPE_COUNT, "타입 이름");
         static const char* const IMAGE_FORMATS[] = { "none", "rgba8", "r8", "rg8", "rgba16f", "r32f" };
         static const char* const ACCESSES[] = { "read_write", "read_only", "write_only" };
         std::printf("%s\n", path.c_str());
@@ -231,6 +234,7 @@ namespace yrsc {
                         p.samplerSet, p.samplerBinding, p.arraySize);
         }
         if(h.inputAttachmentMask) { std::printf("  input attachments: set %u, mask 0x%x\n", h.inputAttachmentSet, h.inputAttachmentMask); }
+        if(h.flags & yr::SHADER_FLAG_RAY_QUERY) { std::printf("  ray query (SPIR-V 1.4, DXIL SM 6.5)\n"); }
         static const char* const TARGETS[] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl", "essl_fetch" };
         static_assert(sizeof(TARGETS) / sizeof(TARGETS[0]) == yr::SHADER_TARGET_COUNT, "대상 이름");
         for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {

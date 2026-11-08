@@ -2,11 +2,11 @@
 #define YR_SHADERC_TARGETS_H_
 
 // SPIR-V 에서 대상별 블롭을 만들고, 만든 것을 그 자리에서 검사합니다.
-//   SPIRV  spirv-val(Vulkan 1.0)
+//   SPIRV  spirv-val(Vulkan 1.0, #pragma yr_ray_query 셰이더는 Vulkan 1.2)
 //   GLSL   SPIRV-Cross GLSL 460 → glslang 으로 GL 규칙 컴파일
 //   ESSL   SPIRV-Cross GLSL ES 300 → glslang 으로 ES 규칙 컴파일
 //   DXBC   SPIRV-Cross HLSL SM 5.0 → FXC(D3DCompile)
-//   DXIL   SPIRV-Cross HLSL SM 6.0 → DXC, dxil.dll 서명까지 확인
+//   DXIL   SPIRV-Cross HLSL SM 6.0(ray query 셰이더는 6.5) → DXC, dxil.dll 서명까지 확인
 //   WGSL   push 를 uniform 으로 바꾼 SPIR-V → Tint → Tint 의 WGSL 읽기로 다시 검사
 //   ESSL_FETCH  fetch 판 SPIR-V → SPIRV-Cross GLSL ES 300 → 입력 첨부 출력을 inout 으로 고침
 
@@ -41,6 +41,8 @@ namespace yrsc {
         const std::vector<uint32_t>* fetch = nullptr;
         const Layout* fetchLayout = nullptr;
         uint32_t inputAttachmentMask = 0;
+        /// ray query 셰이더(#pragma yr_ray_query): SPIR-V 를 Vulkan 1.2 규칙으로 검증하고 DXIL 을 SM 6.5 로 굽습니다.
+        bool rayQuery = false;
     };
 
     /// mask 의 대상을 전부 만듭니다. 하나라도 실패하면 false.

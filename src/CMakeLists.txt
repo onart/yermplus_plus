@@ -134,6 +134,7 @@ yr_add_shaders(yr_scene_shaders
             scene/lit.vert scene/lit.frag scene/lit_tonemap.frag scene/lit_tonemap_srgb.frag
             scene/lit_cluster.vert scene/lit_cluster.frag scene/lit_cluster_tonemap.frag scene/lit_cluster_tonemap_srgb.frag
             scene/lit_gbuffer.frag scene/lit_gbuffer_tonemap.frag
+            scene/lit_rayquery.vert scene/lit_rayquery.frag
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag
@@ -173,8 +174,11 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
     endif()
     yr_add_shaders(yr_gputest_shaders
         ROOT    ${_gputest_dir}/shaders
+        INCLUDE ${CMAKE_CURRENT_LIST_DIR}/shaders/include ${CMAKE_CURRENT_LIST_DIR}/shaders/scene
         SOURCES pattern.vert pattern.frag subpass_full.vert subpass_hdr.frag subpass_tone.frag subpass_tone_tex.frag subpass_blit.frag
                 ktx2.vert ktx2_2d.frag ktx2_array.frag ktx2_cube.frag
+                viewray_raster.vert viewray_raster.frag viewray_sweep.frag proxybox_color.frag proxybox_sphere.frag
+                rq_object.vert rq_object.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures

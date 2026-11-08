@@ -39,6 +39,8 @@ namespace yrsc {
         /// #pragma yr_backends 가 있었는지와 그 대상(ShaderTarget 비트). 없으면 모든 대상.
         bool hasBackendPragma = false;
         uint32_t pragmaTargetMask = 0;
+        /// #pragma yr_ray_query 가 있었는지(SPIR-V 1.4·DXC SM 6.5, 대상은 SPIR-V·DXIL 만).
+        bool rayQuery = false;
         /// samplerShadow 를 선언한 세트 비트(쓰지 않아도 — 링커 객체에서). WGSL 에서 그 세트의 텍스처·샘플러를 깊이·비교로 적습니다.
         uint32_t comparisonSetMask = 0;
         /// 원본이 YR_INPUT_ATTACHMENTS(set, mask) 를 썼는지와 그 값(전처리 결과에서 읽음).
@@ -59,8 +61,8 @@ namespace yrsc {
     /// 그 세트에서 INPUT_ATTACHMENT 보다 앞 타입(STATIC_UBO·DYNAMIC_UBO·COMBINED_SAMPLER) 중 있는 것의 수가 자리입니다. 배열이 없으면 그대로.
     bool fixInputAttachmentBinding(const std::string& path, std::vector<uint32_t>* spirv);
 
-    /// Vulkan 1.0 규칙으로 SPIR-V 를 검증합니다(spirv-val 과 같음).
-    bool validateSpirv(const std::vector<uint32_t>& spirv, const std::string& what);
+    /// Vulkan 1.0 규칙(rayQuery 면 1.2)으로 SPIR-V 를 검증합니다(spirv-val 과 같음).
+    bool validateSpirv(const std::vector<uint32_t>& spirv, const std::string& what, bool rayQuery);
 
     /// 만들어 낸 GL·ES 용 GLSL 을 glslang 으로 다시 컴파일해 봅니다(Vulkan 아닌 OpenGL 규칙).
     bool validateGlGlsl(const std::string& source, yr::ShaderStage stage, const std::string& what);

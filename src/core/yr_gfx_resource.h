@@ -38,6 +38,7 @@ namespace yr {
     /// (GLES·WebGL 은 gles_common/yr_gfx_gles_lowlevel.h)이고, 쓰는 쪽이 골라 include 합니다. 공개 클래스들의 friend 입니다.
     class GfxLowLevel;
     class RenderPassChain;   // yr_gfx_pass.h
+    class AccelerationStructure;   // 아래 가속 구조 절
 
     // =====================================================================
     // 결과·기능
@@ -149,6 +150,13 @@ namespace yr {
         /// MISMATCH: 입력 첨부가 서브패스와 맞지 않음 — 조각 셰이더의 YR_INPUT_ATTACHMENTS 마스크가 그 서브패스의 inputMask 와 다름(파이프라인),
         /// 또는 세트의 INPUT_ATTACHMENT 자리에 사슬을 주지 않았거나 개수가 그 서브패스의 입력 수와 다름(세트).
         INPUT_ATTACHMENTS,
+        /// UNSUPPORTED: 장치·인스턴스의 API 판이 그 기능에 모자람(RAY_QUERY: Vulkan 1.2 미만, D3D12 셰이더 모델 6.5 미만).
+        API_VERSION,
+        /// UNSUPPORTED: 그 기능의 장치 확장이 없음(RAY_QUERY: Vulkan VK_KHR_acceleration_structure·ray_query·deferred_host_operations).
+        DEVICE_EXTENSION,
+        /// UNSUPPORTED: 판·확장은 있는데 기능 비트가 꺼져 있음(RAY_QUERY: Vulkan accelerationStructure·rayQuery·bufferDeviceAddress·컴퓨트 큐,
+        /// D3D12 RaytracingTier 1.1 미만).
+        DEVICE_FEATURE,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -173,6 +181,10 @@ namespace yr {
         /// 병렬 기록 노드(GfxGraph::setParallel)가 실제로 다른 스레드에서 기록함. 거짓이면 병렬 표시를 무시하고 직렬로 돕니다(결과는 같음).
         /// 기록 스레드가 0 개(GraphicsConfig::recordThreads)여도 거짓입니다.
         PARALLEL_RECORDING,
+        /// ray query(spec-09a RT2): 가속 구조(AccelerationStructure)와 #pragma yr_ray_query 셰이더. Vulkan(1.2 이상 + 확장·기능 비트)·D3D12
+        /// (RaytracingTier 1.1 + SM 6.5)만 참이 될 수 있습니다. 거짓이면 가속 구조·그 셰이더 모듈 생성이 UNSUPPORTED 이고 lastReason 이
+        /// API_VERSION·DEVICE_EXTENSION·DEVICE_FEATURE(Vulkan·D3D12) 또는 NOT_IMPLEMENTED(그 밖의 백엔드)입니다.
+        RAY_QUERY,
     };
 
     // =====================================================================
@@ -510,6 +522,19 @@ namespace yr {
     // 메시
     // =====================================================================
 
+    /// 메시 정점의 위치 형식(MeshCreationOptions::positionFormat). 광선 기법의 가속 구조(spec-09a RT2)가 정점 버퍼에서 위치를 읽는
+    /// 꼴이고, Vulkan·D3D12 가속 구조가 둘 다 받는 것만 둡니다. 래스터 그리기는 이 값을 보지 않습니다(파이프라인의 정점 속성이 정함).
+    enum class MeshPositionFormat : uint8_t {
+        /// float 셋(12B).
+        FLOAT3,
+        /// float 둘(8B, z = 0).
+        FLOAT2,
+        /// 부호 있는 정규화 16비트 넷(8B, w 는 보지 않음).
+        SNORM16X4,
+        /// 부호 있는 정규화 16비트 둘(4B, z = 0).
+        SNORM16X2,
+    };
+
     struct MeshCreationOptions {
         /// 정점 데이터. 고정 메시는 필수, 갱신 가능 메시는 nullptr 이면 비어서 시작합니다.
         const void* vertices = nullptr;
@@ -525,6 +550,10 @@ namespace yr {
         uint32_t indexSize = 2;
         /// true 면 한 번 올리고 바꾸지 않습니다(GPU 전용 메모리). false 면 update 로 바꿀 수 있습니다(CPU 가 쓰는 메모리의 링 사본).
         bool fixed = true;
+        /// 정점 안 위치의 바이트 위치와 형식. 가속 구조를 만들 때(spec-09a RT2) 읽고, 그때 오프셋 + 형식 크기 ≤ vertexStride 를 봅니다.
+        /// 지금 생성은 이 둘을 보지 않습니다(인스턴스 데이터처럼 위치가 없는 메시도 기본값 그대로 만듦). 기본 0·FLOAT3.
+        uint32_t positionOffset = 0;
+        MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
     };
 
     /// 정점 + 인덱스. 인스턴스 데이터도 인덱스 없는 메시로 넘깁니다.
@@ -885,11 +914,78 @@ namespace yr {
         /// 그리기에만 씁니다. 백엔드마다 내용이 다릅니다(Vulkan 입력 첨부, 폴백은 첨부 텍스처, GLES framebuffer fetch 는 자리 없음).
         const RenderPassChain* inputChain = nullptr;
         uint32_t inputSubpass = 0;
+        /// ACCELERATION_STRUCTURE 자리(TOP_LEVEL 가속 구조, 준고급 RAY_QUERY). 세트는 그 TLAS 의 참조를 쥡니다.
+        const AccelerationStructure* const* accelerationStructures = nullptr;
+        uint32_t accelerationStructureCount = 0;
     };
 
     /// 불변 세트. 갱신 API 가 없고, 바꾸려면 새로 만듭니다. 묶은 리소스의 참조를 쥡니다.
     class ShaderResourceSet : public detail::GfxHandle<ShaderResourceSet> {
         YR_GFX_HANDLE_BODY(ShaderResourceSet)
+    };
+
+    // =====================================================================
+    // 가속 구조 (spec-09a RT2, 준고급 GfxFeature::RAY_QUERY)
+    // =====================================================================
+    //
+    // 광선 질의(ray query)가 훑는 구조입니다. 두 층이고 핸들 하나(AccelerationStructure)가 종류 칸으로 가릅니다.
+    //   BLAS  메시 하나의 삼각형(Graphics::createBottomLevel). 위치는 메시의 MeshCreationOptions::positionOffset·positionFormat 에서 읽습니다.
+    //         고정 메시만 됩니다(모양이 바뀌지 않으므로 한 번 빌드하면 다시 빌드하지 않음).
+    //   TLAS  BLAS 인스턴스들(Graphics::createTopLevel). 인스턴스는 CPU 가 update·updateRange 로 바꾸고, 바뀐 뒤의 첫 build 가 통째로 다시
+    //         빌드합니다(바뀌지 않았으면 build 는 아무것도 하지 않음). 셰이더는 세트의 ACCELERATION_STRUCTURE 자리(TLAS)로 읽습니다.
+    // 빌드: 컴퓨트 노드(ComputeGraph)의 기록 콜백에서 ComputePass::build 로 합니다(장치 빌드·직접 인자만, 스크래치는 엔진이 장치 정렬로 잡음).
+    //       노드 하나에서 BLAS 들을 빌드하고 그것을 쓰는 TLAS 를 빌드하려면 그 사이에 ComputePass::memoryBarrier 를 부릅니다(디스패치와 같은
+    //       위험 규칙 — 엔진은 짐작하지 않음). 노드 끝에서 빌드 결과를 뒤 노드의 셰이더 읽기에 넘기므로, 광선 노드는 빌드 노드를 선행으로 겁니다.
+    // 수명: TLAS 는 인스턴스가 가리키는 BLAS 의 참조를 쥡니다. 인스턴스에서 빠진 BLAS 는 그 TLAS 를 쓴 제출이 끝난 뒤에 놓입니다.
+
+    enum class AccelerationStructureKind : uint32_t {
+        BOTTOM_LEVEL,
+        TOP_LEVEL,
+    };
+
+    /// BLAS 하나(메시의 삼각형 범위).
+    struct BottomLevelCreationOptions {
+        /// 인덱스 메시면 인덱스 [first, first + count), 아니면 정점 [first, first + count) 를 삼각형 목록으로 읽습니다. count 0 이면 메시 전체
+        /// (first 부터 끝까지). 삼각형 수가 0 이거나 3 의 배수가 아니면 INVALID_ARGUMENT.
+        uint32_t first = 0;
+        uint32_t count = 0;
+    };
+
+    /// TLAS 하나.
+    struct TopLevelCreationOptions {
+        /// 빌드를 훑기 쪽으로 최적화(PREFER_FAST_TRACE)합니다. 기본은 빌드 쪽(PREFER_FAST_BUILD — 매 프레임 다시 빌드하는 TLAS).
+        bool preferFastTrace = false;
+    };
+
+    /// TLAS 인스턴스 하나(AccelerationStructure::update 가 복사).
+    struct AccelerationInstance {
+        /// 지역 → 월드 3×4, 행 우선(transform[4r + c] = r 행 c 열). SceneInstanceRecord::world 와 같은 꼴입니다.
+        float transform[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+        /// 셰이더가 읽는 사용자 번호(24비트, GLSL rayQueryGetIntersectionInstanceCustomIndexEXT·HLSL InstanceID()). 넘으면 update 가 false.
+        uint32_t customIndex = 0;
+        /// 광선 마스크(8비트). 0 이면 어떤 광선에도 맞지 않습니다.
+        uint8_t mask = 0xFF;
+        /// 이 인스턴스의 BLAS(BOTTOM_LEVEL, 필수). update 가 참조를 쥡니다.
+        const AccelerationStructure* bottomLevel = nullptr;
+    };
+
+    /// 가속 구조. 삼각형은 늘 불투명(FORCE_OPAQUE)이고 앞뒤를 가리지 않습니다(컬링은 광선 깃발로).
+    class AccelerationStructure : public detail::GfxHandle<AccelerationStructure> {
+        YR_GFX_HANDLE_BODY(AccelerationStructure)
+    public:
+        AccelerationStructureKind kind() const;
+        /// TLAS 의 인스턴스를 통째로 바꿉니다(count ≤ capacity). 다음 build 부터 반영합니다. BLAS·용량 초과·빈 BLAS·BLAS 가 아닌 것·옛
+        /// 디바이스의 것·customIndex 가 24비트를 넘음은 false(아무것도 바꾸지 않음).
+        bool update(const AccelerationInstance* instances, uint32_t count);
+        /// TLAS 의 인스턴스 [first, first + count) 를 바꿉니다(지금 개수 안). 규칙은 update 와 같습니다.
+        bool updateRange(const AccelerationInstance* instances, uint32_t first, uint32_t count);
+        /// TLAS 의 용량과 지금 인스턴스 수. BLAS 는 0.
+        uint32_t capacity() const;
+        uint32_t instanceCount() const;
+        /// 가속 구조 결과 버퍼의 바이트 수(측정용, 스크래치·인스턴스 버퍼는 뺌).
+        uint64_t memorySize() const;
+        /// 한 번이라도 빌드했는가(빌드를 기록한 노드를 냈는가).
+        bool isBuilt() const;
     };
 
 // YR_GFX_HANDLE_BODY 는 yr_gfx_pass.h(RenderPass)도 씁니다. 그 헤더 끝에서 지웁니다.

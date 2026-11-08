@@ -116,6 +116,24 @@ namespace yrsc {
             while(std::getline(lines, line)) {
                 size_t p = line.find("#pragma");
                 if(p == std::string::npos) { continue; }
+                // 판 표시(spec-09a Q2): "#pragma yr_ray_query" — 인자 없음. SPIR-V 1.4·DXC *_6_5 로 굽고 대상을 SPIR-V·DXIL 로 좁힙니다.
+                size_t q = line.find("yr_ray_query", p);
+                if(q != std::string::npos) {
+                    bool clean = true;
+                    for(size_t i = q + std::strlen("yr_ray_query"); i < line.size(); ++i) {
+                        clean = clean && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r');
+                    }
+                    if(!clean) {
+                        std::fprintf(stderr, "%s: #pragma yr_ray_query 는 인자를 받지 않습니다.\n", path.c_str());
+                        return false;
+                    }
+                    if(out->rayQuery) {
+                        std::fprintf(stderr, "%s: #pragma yr_ray_query 가 둘 이상입니다.\n", path.c_str());
+                        return false;
+                    }
+                    out->rayQuery = true;
+                    continue;
+                }
                 size_t k = line.find("yr_backends", p);
                 if(k == std::string::npos) { continue; }
                 size_t open = line.find('(', k);
@@ -389,13 +407,14 @@ namespace yrsc {
             return p;
         }
 
+        /// rayQuery 면 Vulkan 1.2·SPIR-V 1.4(#pragma yr_ray_query), 아니면 Vulkan 1.0·SPIR-V 1.0 입니다.
         void setupVulkanShader(glslang::TShader* shader, EShLanguage lang, const char* const* text, const int* len,
-                               const char* const* name, const std::string& preamble) {
+                               const char* const* name, const std::string& preamble, bool rayQuery) {
             shader->setStringsWithLengthsAndNames(text, len, name, 1);
             shader->setPreamble(preamble.c_str());
             shader->setEnvInput(glslang::EShSourceGlsl, lang, glslang::EShClientVulkan, 100);
-            shader->setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
-            shader->setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+            shader->setEnvClient(glslang::EShClientVulkan, rayQuery ? glslang::EShTargetVulkan_1_2 : glslang::EShTargetVulkan_1_0);
+            shader->setEnvTarget(glslang::EShTargetSpv, rayQuery ? glslang::EShTargetSpv_1_4 : glslang::EShTargetSpv_1_0);
             shader->setEntryPoint("main");
         }
     }
@@ -436,7 +455,7 @@ namespace yrsc {
         const std::string scanPreamble = SCAN_PREAMBLE;
         {
             glslang::TShader pre(lang);
-            setupVulkanShader(&pre, lang, &text, &len, &name, scanPreamble);
+            setupVulkanShader(&pre, lang, &text, &len, &name, scanPreamble, false);
             Includer includer(in.includeDirs, out, false);
             std::string preprocessed;
             if(!pre.preprocess(GetDefaultResources(), 450, ENoProfile, false, false, VULKAN_MESSAGES, &preprocessed, includer)) {
@@ -451,7 +470,7 @@ namespace yrsc {
         // 2. 컴파일. 이때 include 를 의존성과 해시에 넣습니다. 입력 첨부는 in.variant 의 꼴로 펼칩니다.
         const std::string preamble = inputPreamble(in.variant, out->inputAttachmentMask);
         glslang::TShader shader(lang);
-        setupVulkanShader(&shader, lang, &text, &len, &name, preamble);
+        setupVulkanShader(&shader, lang, &text, &len, &name, preamble, out->rayQuery);
         Includer includer(in.includeDirs, out, true);
         if(!shader.parse(GetDefaultResources(), 450, false, VULKAN_MESSAGES, includer)) {
             std::fprintf(stderr, "%s", shader.getInfoLog());
@@ -492,6 +511,26 @@ namespace yrsc {
         if(out->spirv.empty()) {
             std::fprintf(stderr, "%s: SPIR-V 생성 실패\n", in.path.c_str());
             return false;
+        }
+        // 판 표시 없이 광선 능력을 쓰면 여기서 멈춥니다(spec-09a RT0 결정 2: SPIRV-Cross 가 셰이더 모델을 검사하지 않고 도구 안의 실패는
+        // abort 라, 그 앞에서 거름). 도구가 판을 알아서 올리지 않습니다.
+        const std::vector<uint32_t>& w = out->spirv;
+        for(size_t i = 5; i < w.size();) {
+            const uint32_t op = w[i] & 0xFFFFu, n = w[i] >> 16;
+            if(n == 0 || i + n > w.size()) { break; }
+            constexpr uint32_t OP_CAPABILITY = 17, CAP_RAY_QUERY_KHR = 4472, CAP_RAY_TRACING_KHR = 4479;
+            if(op == OP_CAPABILITY && n == 2) {
+                if(w[i + 1] == CAP_RAY_TRACING_KHR) {
+                    std::fprintf(stderr, "%s: 레이 파이프라인 단계(GL_EXT_ray_tracing)는 아직 굽지 않습니다(ray query 만).\n", in.path.c_str());
+                    return false;
+                }
+                if(w[i + 1] == CAP_RAY_QUERY_KHR && !out->rayQuery) {
+                    std::fprintf(stderr, "%s: ray query(GL_EXT_ray_query)를 쓰려면 #pragma yr_ray_query 를 적으십시오(SPIR-V 1.4·DXC SM 6.5 로 굽고 "
+                                 "GL·GLES·WebGPU·D3D11 은 굽지 않음).\n", in.path.c_str());
+                    return false;
+                }
+            }
+            i += n;
         }
         return true;
     }
@@ -536,8 +575,8 @@ namespace yrsc {
         return true;
     }
 
-    bool validateSpirv(const std::vector<uint32_t>& spirv, const std::string& what) {
-        spvtools::SpirvTools tools(SPV_ENV_VULKAN_1_0);
+    bool validateSpirv(const std::vector<uint32_t>& spirv, const std::string& what, bool rayQuery) {
+        spvtools::SpirvTools tools(rayQuery ? SPV_ENV_VULKAN_1_2 : SPV_ENV_VULKAN_1_0);
         bool clean = true;
         tools.SetMessageConsumer([&](spv_message_level_t level, const char*, const spv_position_t& pos, const char* msg) {
             if(level <= SPV_MSG_WARNING) {

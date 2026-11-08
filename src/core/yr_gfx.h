@@ -87,6 +87,11 @@ namespace yr {
         /// 준고급(GfxFeature::COMPUTE).
         static ComputePipeline createComputePipeline(const ComputePipelineCreationOptions& opts);
         static ShaderResourceSet createShaderResourceSet(const ShaderResourceSetCreationOptions& opts);
+        /// 준고급(GfxFeature::RAY_QUERY, yr_gfx_resource.h 의 가속 구조 절). 고정 메시의 삼각형 BLAS 를 만듭니다(빌드는 ComputePass::build).
+        /// 위치 형식의 오프셋 + 크기가 정점 간격을 넘거나 범위가 메시 밖이면 INVALID_ARGUMENT, 갱신 가능 메시는 UNSUPPORTED(NOT_IMPLEMENTED).
+        static AccelerationStructure createBottomLevel(const Mesh& mesh, const BottomLevelCreationOptions& opts = {});
+        /// 준고급(GfxFeature::RAY_QUERY). 인스턴스 capacity 개까지의 TLAS 를 만듭니다(인스턴스 0 개로 시작). capacity 0 은 INVALID_ARGUMENT.
+        static AccelerationStructure createTopLevel(uint32_t capacity, const TopLevelCreationOptions& opts = {});
         /// 오프스크린 패스(yr_gfx_pass.h). 타깃 이미지까지 만듭니다.
         static RenderPass createRenderPass(const RenderPassCreationOptions& opts);
         /// 렌더 패스 사슬(yr_gfx_pass.h, spec-06f S7a). 첨부 이미지까지 만듭니다. 구성이 틀리면 INVALID_ARGUMENT, 포맷은 createRenderPass 와 같은 검사

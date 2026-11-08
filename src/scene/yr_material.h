@@ -12,6 +12,7 @@
 //           (보기의 lightClusterViewSet: 보통 판 + 동적 저장 버퍼, yr_scene.h 머리말 "forward+")으로 선언합니다. 빛 클러스터를 켠 보기는
 //           prepare·pipeline 을 clustered = true 로 부르고, 변형이 있는 종류는 그것으로 만든 파이프라인과 클러스터 판 세트 1 을, 없는
 //           종류는 보통 파이프라인과 보통 세트 1 을 씁니다(판정은 이 머티리얼이 듦 — gfx 에 파이프라인 레이아웃 조회가 없음).
+//   광선    종류마다 세트 1 을 광선 판으로 선언했는지 표시합니다(setRayQueryViewSet). 보기가 그 표시로 세트 1 을 고릅니다(spec-09a RT2).
 //   캐시    종류마다 (타깃 배치, 클러스터 변형 → 파이프라인)을 둡니다. 파이프라인은 배치를 굳혀 담으므로 배치가 다르면 따로 만듭니다.
 //           prepare(tick)가 없으면 만들고, pipeline(record)은 찾기만 합니다. 조리법을 다시 주거나 빼면 그 종류의 캐시를 버립니다
 //           (놓은 파이프라인은 그것을 쓴 제출이 끝난 뒤 백엔드가 풂). 캐시는 줄이지 않습니다(배치는 몇 개뿐).
@@ -32,7 +33,7 @@ namespace yr {
     class Material {
     public:
         Material() = default;
-        ~Material() = default;
+        virtual ~Material() = default;
         Material(const Material&) = delete;
         Material& operator=(const Material&) = delete;
 
@@ -50,6 +51,15 @@ namespace yr {
         /// 그 종류의 캐시와 실패 기록을 버립니다. setPass·clearPass 가 이것도 뺍니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
         bool setLightClusterShaders(ScenePass kind, const ShaderModule* vertex, const ShaderModule* fragment, const ShaderModule* srgbFragment);
         bool hasLightClusterShaders(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].clusterFragmentShader; }
+        /// 종류 kind 의 셰이더가 세트 1 을 광선 판(보기의 rayQueryViewSet: 보통 판 + TLAS, yr_scene.h 머리말 "광선")으로 선언하는가(spec-09a Q8).
+        /// 켜진 종류는 보기가 그 씬의 광선 판 세트 1 로 그리고, 씬에 광선 판이 없으면(SceneAccelBuilder 없음·RAY_QUERY 없음) 그리지 않습니다.
+        /// 판정은 이 머티리얼이 듭니다(클러스터 변형과 같은 까닭). setPass·clearPass 가 끕니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
+        bool setRayQueryViewSet(ScenePass kind, bool on);
+        bool usesRayQueryViewSet(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].rayQuery; }
+
+        /// 씬의 인스턴스 저장 버퍼에 넣을 대표 알베도(선형 RGB)·방출(선형 RGB)(spec-09a Q5). 항목이 값을 정하지 않았을 때 씬 갱신이
+        /// 부릅니다(RenderItem3DBase::setRepresentativeColor). 값을 내면 true. 기본은 값이 없어 false(씬은 0 을 씀).
+        virtual bool getRepresentativeColor(vec3* albedo, vec3* emissive) const { (void)albedo; (void)emissive; return false; }
 
         void setSet(const ShaderResourceSet& s) { set = s; }
         const ShaderResourceSet& getSet() const noexcept { return set; }
@@ -79,6 +89,7 @@ namespace yr {
             ShaderModule clusterSrgbFragmentShader;    // 비었으면 sRGB 배치도 clusterFragmentShader
             std::vector<Cached> cache;
             bool present = false;
+            bool rayQuery = false;                     // 세트 1 광선 판(setRayQueryViewSet)
         };
 
         Recipe recipes[SCENE_PASS_MAX];

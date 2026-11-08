@@ -51,7 +51,7 @@
 //           버퍼를 고치느라 그 기록을 기다립니다(결과는 같고 느려짐). 그때는 윗단이 빈 합류 노드 J 를 싱크의 가장 작은 키 선행으로 두고
 //           보기마다 precede(&J, k) 를 겁니다. 모든 씬·보기 갱신이 첫 기록을 던지기 전에 끝나 기다림이 없어집니다(addTarget 의 선행은
 //           그대로 안전망이고, 번호가 0 이 아니면 두 번 돌지 않음). 보기 하나·갈래 하나면 필요 없습니다.
-//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(3104B)를 씁니다. 칸은
+//   세트 1  공급할 노드(addTarget)의 패스마다 (클립 규약, 회전, 크기) 조합을 모으고, (씬, 조합)마다 칸 하나(3248B)를 씁니다. 칸은
 //           SceneViewData(조합의 값) 바로 뒤에 SceneLightBlock(그 씬의 보이는 빛)이 오는 꼴이고, 번호는 씬 번호 × 조합 수 + 조합 번호
 //           입니다(씬이 없어도 씬 0 자리 칸은 있고 빛 수는 0). record 는 viewSlot(pass, 씬 번호) 로 칸만 고릅니다. 화면 패스는 노드가
 //           마지막으로 만든 값이라, 스왑체인을 다시 만든 프레임에는 맞는 조합이 없을 수 있고 그때는 같은 규약·회전의 조합을 씁니다
@@ -130,6 +130,18 @@
 //   파이프라인 보기 갱신(tick)이 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼에 Material::prepare 를 부릅니다
 //           (바로 앞 항목과 같은 머티리얼은 다시 부르지 않음). record 는 찾기만 합니다. 화면 노드는 스왑체인이 아직 없으면(색 NONE)
 //           건너뛰므로 첫 프레임, 그리고 표면을 다시 만들며 포맷이 바뀐 프레임에는 맞는 파이프라인이 없어 그리지 않습니다.
+//   광선    가속 구조(spec-09a RT2, 준고급 GfxFeature::RAY_QUERY). 윗단이 씬마다 SceneAccelBuilder 하나를 두고(setScene, 엔진이 알아서
+//           만들지 않음) 광선을 읽는 패스 노드의 선행으로 겁니다. 씬 갱신 끝(세트 3·인스턴스 저장 버퍼를 올린 뒤)이 빌더의 TLAS 인스턴스를
+//           모읍니다: 구분 STATIC·DYNAMIC·SEMI 순서로 구획마다, 기하 종류 TRIANGLES 이고 메시가 있고 인스턴스 메시가 없고 count 가
+//           0 이 아닌 항목 하나가 인스턴스 하나입니다(변환 = 인스턴스 저장 버퍼 칸의 world, 사용자 번호 = instanceRecordBase(구분) + 번호,
+//           마스크 0xFF). 안 그림·덮어쓰기는 보지 않습니다(광선은 머티리얼 종류와 무관). PROCEDURAL_AABB·인스턴스 메시 항목은 아직
+//           넣지 않고, 갱신 가능 메시(BLAS 가 UNSUPPORTED)도 알리지 않고 뺍니다. BLAS 는 (메시, first, count)마다 하나를 빌더가 만들어 들고, 이번 갱신에 쓰지 않은 것은 놓습니다(TLAS 를 쓴
+//           제출이 끝난 뒤 풀림). 인스턴스가 지난 갱신과 같으면 TLAS 를 고치지 않고(빌드 없음), 용량이 모자라면 두 배로 새로 만듭니다
+//           (핸들이 바뀜). 빌더의 실행(컴퓨트 노드)이 새 BLAS 들 → memoryBarrier → TLAS 를 빌드합니다. RAY_QUERY 가 없는 백엔드에서는
+//           모으지 않고 TLAS 는 빈 핸들입니다.
+//           보기는 세트 1 의 광선 판(rayQueryViewSet: 보통 판 세 자리 + TLAS — 바인딩 3, 씬마다 한 벌)을 그 씬 빌더의 TLAS 로 만들고,
+//           record 는 항목 머티리얼의 그 종류가 광선 판을 쓰면(Material::setRayQueryViewSet) 그 씬의 광선 판으로 그립니다(동적 번호는
+//           보통 판과 같음). 광선 판이 없는 씬(빌더 없음·TLAS 없음·RAY_QUERY 없음)에서는 그 항목을 그리지 않습니다.
 
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
@@ -142,6 +154,7 @@
 #include <cstdint>
 #include <memory>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 namespace yr {
@@ -153,6 +166,7 @@ namespace yr {
     class PresentGraph;
     class Material;
     class LightClusterBuilder;
+    class SceneAccelBuilder;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -195,7 +209,8 @@ namespace yr {
         NONE,
     };
 
-    /// 세트 1 칸의 앞부분(240B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    /// 세트 1 칸의 앞부분(384B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    /// 광선 기법 칸(invViewProj·prevViewProj·pixelToNdc, spec-09a RT1)은 끝에 있어 앞부분만 선언한 셰이더는 그대로 돕니다.
     struct alignas(16) SceneViewData {
         /// 월드 → 뷰(카메라 전역 행렬의 역).
         cmat4 view;
@@ -210,8 +225,18 @@ namespace yr {
         /// 보기의 톤 매핑 값: x = 노출(View3D::setExposure), y = 곡선(ToneMapCurve 의 값을 float 로), z·w = 0.
         /// 셰이더 끝에서 톤 매핑하는 셰이더만 읽습니다.
         vec4 toneMap;
+        /// viewProj 의 역(클립 → 월드). 카메라 전역 행렬 × proj 의 역으로 만듭니다.
+        cmat4 invViewProj;
+        /// 지난 보기 갱신의 같은 조합(크기·규약·회전)의 viewProj. 첫 갱신, 그 조합이 지난 갱신에 없었음, 끊김(View3D::cutHistory)이면
+        /// 이번 값과 같습니다.
+        cmat4 prevViewProj;
+        /// 조각 셰이더의 픽셀 좌표(FragCoord.xy, 회전 뒤 물리 타깃)·저장 깊이 → NDC: x = 2 / 물리 너비, y = ±2 / 물리 높이,
+        /// z = 깊이 배율(1 또는 2), w = 0. ndc.x = px·x − 1, ndc.y = py·y − sign(y), ndc.z = d·z + (1 − z).
+        /// y 는 STANDARD 가 음수(픽셀 y 가 아래로 +, NDC y 위)이고 나머지 규약은 양수입니다. z 는 Z_MINUS1 계열이 2 입니다.
+        /// 뷰포트가 타깃 전체라고 봅니다(아틀라스 칸에 그리는 그림자 보기에서는 맞지 않음). 공용 조각은 view_ray.glsl.
+        vec4 pixelToNdc;
     };
-    static_assert(sizeof(SceneViewData) == 240, "SceneViewData 는 240B");
+    static_assert(sizeof(SceneViewData) == 384, "SceneViewData 는 384B");
 
     /// 빛 종류(SceneLight). 빛이 나아가는 방향은 출처 전역 행렬의 +Z 축입니다(카메라가 보는 쪽과 같음).
     enum class LightType : uint8_t {
@@ -342,6 +367,18 @@ namespace yr {
         ViewSortOrder order = ViewSortOrder::NONE;
     };
 
+    /// 항목의 기하 종류(SceneGeometry::kind, spec-09a RT1). 래스터는 종류와 무관하게 mesh 를 그리고(NONE 만 그리지 않음), 광선 기법은
+    /// 종류로 가속 구조의 기하를 고릅니다(RT2).
+    enum class SceneGeometryKind : uint8_t {
+        /// 삼각형 메시(지금까지의 항목).
+        TRIANGLES,
+        /// 절차적 항목. 광선 기법의 기하는 항목의 지역 AABB 이고(지역 경계가 구인 항목은 상자가 없음), 래스터는 윗단이 준 대리 상자
+        /// 메시를 그 머티리얼로 그립니다(보통 보수적 깊이를 쓰는 조각 셰이더가 표면 깊이를 씀). 엔진이 상자 메시를 만들지 않습니다.
+        PROCEDURAL_AABB,
+        /// 기하 없음. 래스터에서 그리지 않고(record 가 건너뜀) 광선 기법에도 넣지 않습니다. 인스턴스 저장 버퍼에는 칸이 있습니다.
+        NONE,
+    };
+
     /// 항목의 기하 칸(setGeometry). 모든 종류에 같은 것을 그립니다. 핸들은 항목이 쥡니다(소유 참조).
     struct SceneGeometry {
         /// 비어 있으면 널 메시.
@@ -352,7 +389,25 @@ namespace yr {
         uint32_t count = 0;
         uint32_t firstInstance = 0;
         uint32_t instanceCount = 1;
+        /// 기하 종류. 기본 TRIANGLES.
+        SceneGeometryKind kind = SceneGeometryKind::TRIANGLES;
     };
+
+    /// 씬 전체 인스턴스 저장 버퍼의 칸 하나(144B, Scene3DBase::instanceRecords, spec-09a RT1). 셰이더의 저장 버퍼 원소와 std430 으로
+    /// 같은 꼴입니다. 광선 기법(가속 구조 인스턴스의 사용자 번호 = 이 버퍼의 칸 번호)과 프로브 GI 의 맞은 점 셰이딩이 읽습니다.
+    struct alignas(16) SceneInstanceRecord {
+        /// 지역 → 월드 3×4, 행 우선(world[r] = 행렬의 r 행). Vulkan·D3D12 가속 구조 인스턴스 변환과 같은 꼴입니다.
+        vec4 world[3];
+        /// 지난 씬 갱신의 world. STATIC 은 늘 world, DYNAMIC 은 지난 갱신의 값, SEMI 는 다시 쓸 때만 옮깁니다(spec-09a Q9). 새로 등록한
+        /// 항목의 첫 갱신은 world 와 같습니다.
+        vec4 prevWorld[3];
+        /// x = 움직임 구분(SceneMotion 의 값), y = 그 구분 구획 안 번호(세트 3 칸 번호와 같음), z = 기하 종류(SceneGeometryKind 의 값), w = 0.
+        uvec4 ids;
+        /// 대표 알베도(선형 RGB, w = 1)와 방출(선형 RGB, w = 0). RenderItem3DBase::setRepresentativeColor, 없으면 머티리얼의 값.
+        vec4 albedo;
+        vec4 emissive;
+    };
+    static_assert(sizeof(SceneInstanceRecord) == 144, "SceneInstanceRecord 는 144B");
 
     /// 정렬 기준값을 재는 방식(기준점은 월드 경계의 중심).
     enum class ViewSortMode : uint8_t {
@@ -488,6 +543,13 @@ namespace yr {
         /// 반영됩니다. STATIC 은 첫 당김 때의 값으로 남습니다(바꾸려면 빼고 다시 등록).
         void setUserData(const vec4& v) noexcept { userData = v; }
         const vec4& getUserData() const noexcept { return userData; }
+        /// 인스턴스 저장 버퍼 칸의 대표 알베도·방출(선형 RGB)을 정합니다(spec-09a Q5). 정하지 않으면 씬 갱신이 그때의 머티리얼에서
+        /// 얻습니다(Material::getRepresentativeColor — LitMaterial 은 기본색·방출 인자이고 텍스처 평균이 아님, 머티리얼이 없거나 값을
+        /// 내지 않으면 0). 반영 시점은 사용자 값과 같고, SEMI 는 행렬·사용자 값이 바뀌어 다시 쓸 때 읽습니다. 성분이 음수이거나 유한하지
+        /// 않으면 알린 뒤 false(그대로 둠).
+        bool setRepresentativeColor(const vec3& albedo, const vec3& emissive);
+        /// 정한 값을 out 에 주고 true. 정하지 않았으면 false(out 은 그대로).
+        bool getRepresentativeColor(vec3* albedo, vec3* emissive) const;
 
         /// 기하 칸. tick 스레드에서 바꿉니다(핸들 복사). 기본은 널 메시·개수 0.
         void setGeometry(const SceneGeometry& g) { geometry = g; }
@@ -530,6 +592,9 @@ namespace yr {
 
         alignas(16) float localBounds[8];   // AABB: min(0~3)·max(4~7), 구: 중심(0~3)·반지름(4)
         vec4 userData{ 0, 0, 0, 0 };
+        vec4 representativeAlbedo{ 0, 0, 0, 0 };     // setRepresentativeColor(hasRepresentative 일 때)
+        vec4 representativeEmissive{ 0, 0, 0, 0 };
+        bool hasRepresentative = false;
         struct PassOverride {
             Material* material;
             uint8_t kind;
@@ -732,6 +797,7 @@ namespace yr {
         friend class SceneLightBase;
         friend class SceneOccluderBase;
         friend class View3D;
+        friend class SceneAccelBuilder;
     public:
         Scene3DBase(const Scene3DBase&) = delete;
         Scene3DBase& operator=(const Scene3DBase&) = delete;
@@ -761,6 +827,16 @@ namespace yr {
         /// DYNAMIC·SEMI 구획의 칸을 적어도 count 개로 잡아 둡니다(다음 씬 갱신에서 만듦). 늘리기만 하고 줄이지 않습니다.
         /// STATIC 은 등록 수에 꼭 맞춰 다시 만들므로 무시합니다.
         void reserve(SceneMotion motion, uint32_t count);
+
+        /// 씬 전체 인스턴스 저장 버퍼(칸 SceneInstanceRecord, spec-09a RT1). 저장 버퍼가 있는 백엔드(Graphics::supports(STORAGE_BUFFER))
+        /// 에서만 만들고 없으면 빈 핸들입니다. 세트에 묶지 않으므로 읽는 쪽(광선 기법 노드 등)이 묶습니다. 버퍼 하나를 구분마다 구획으로
+        /// 나누고(instanceRecordBase), 구획의 i 번 칸이 세트 3 의 칸 i 와 같은 항목입니다. 씬 갱신이 세트 3 과 같은 차례로 같은 원본에서
+        /// 채웁니다(STATIC 은 등록·해제가 있던 갱신, DYNAMIC 은 매 갱신 전부, SEMI 는 다시 쓴 칸). 구획이 모자라면 두 배로 새로 만들어
+        /// (핸들이 바뀜) 통째로 올리므로 쓸 때마다 다시 읽습니다. 실패는 세트 3 과 같게 다룹니다. 정적 저장 버퍼 하나(칸 크기 = 144B ×
+        /// 전체 칸 수, 칸 수 1)라 셰이더는 STATIC_STORAGE 자리에 readonly 원소 배열로 선언합니다.
+        const StorageBuffer& instanceRecords() const noexcept { return recordBuffer; }
+        /// 구분 motion 구획의 첫 칸 번호(instanceRecords 안). 버퍼를 새로 만들면 바뀝니다.
+        uint32_t instanceRecordBase(SceneMotion motion) const noexcept { return recordBase[static_cast<uint32_t>(motion)]; }
 
         /// 한 구획의 빛(SoA, 읽기 전용). 마지막 씬 갱신 때의 값이고, 그 뒤 등록한 것은 아직 없습니다. 컬링 구는 중심 cx·cy·cz 와
         /// 반지름 r(16바이트 정렬, 4 의 배수까지 읽힘)이고 방향광은 (0, 0, 0)·0 입니다(보기는 종류로 걸러 늘 넣음).
@@ -817,6 +893,9 @@ namespace yr {
             std::vector<uint32_t> registrationSlot;   // items[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, ex, ey, ez, r;
             std::vector<SceneInstanceData> instances;  // 마지막으로 쓴 칸(GPU 로 올린 것의 CPU 사본). SEMI 는 이것과 비교
+            std::vector<SceneInstanceRecord> records;  // 인스턴스 저장 버퍼 칸(instances 와 같은 자리, 저장 버퍼가 없어도 채움)
+            uint32_t recordCapacity = 0;               // 저장 버퍼의 이 구획 칸 수
+            bool recordStale = false;                  // STATIC: 저장 버퍼 구획을 다시 올려야 함
             UniformBuffer buffer;
             ShaderResourceSet set;
             uint32_t capacity = 0;                     // buffer 의 칸 수(DYNAMIC·SEMI)
@@ -836,8 +915,10 @@ namespace yr {
         void removeAt(SceneMotion motion, bool pending, uint32_t i);
         /// 항목 기록이 옮겨졌을 때(dropRegistration) 이 씬 쪽 역참조를 고칩니다.
         void setRegistrationSlot(SceneMotion motion, bool pending, uint32_t i, uint32_t slot);
-        /// 행렬 m 으로 i 번 경계와 칸 사본을 씁니다.
-        void writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m);
+        /// 행렬 m 으로 i 번 경계와 칸 사본(세트 3·인스턴스 저장 버퍼)을 씁니다. fresh 면 저장 버퍼 칸의 지난 행렬도 m 입니다.
+        void writeInstance(Block& b, uint32_t i, const RenderItem3DBase& item, const cmat4& m, bool fresh);
+        /// 인스턴스 저장 버퍼를 만들거나 늘리고 바뀐 칸을 올립니다(upload 끝, 저장 버퍼가 있는 백엔드만).
+        void uploadRecords();
         /// SEMI 의 칸 i 를 올릴 목록에 넣습니다.
         static void markSlot(Block& b, uint32_t i);
         /// 구획마다 버퍼·세트를 만들거나 늘리고 바뀐 칸을 올립니다(씬 갱신 끝).
@@ -889,7 +970,12 @@ namespace yr {
         OccluderPending occluderPending;
         vec4 ambientSky{ 0, 0, 0, 0 };
         vec4 ambientGround{ 0, 0, 0, 0 };
+        StorageBuffer recordBuffer;                    // instanceRecords
+        uint32_t recordBase[SCENE_MOTION_COUNT] = {};
+        std::vector<uint32_t> recordDirty;             // 이번 upload 의 SEMI 칸(정렬, 저장 버퍼용 사본)
+        bool recordAlerted = false;                    // 생성 실패 알림을 한 번만
         std::vector<View3D*> views;   // 이 씬을 보는 보기
+        SceneAccelBuilder* accel = nullptr;   // 이 씬의 가속 구조 빌더(머리말 "광선", setScene)
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1. 보기의 컬링 결과가 아직 맞는지 봄
         SceneBounds boundsType;
     };
@@ -960,6 +1046,9 @@ namespace yr {
         float getExposure() const noexcept { return exposure; }
         void setToneMapCurve(ToneMapCurve c);
         ToneMapCurve getToneMapCurve() const noexcept { return toneMapCurve; }
+        /// 카메라를 끊어 옮겼다고 알립니다(장면 전환·순간 이동). 다음 보기 갱신에서 세트 1 칸의 prevViewProj 가 이번 값과 같아집니다.
+        /// 엔진은 끊김을 추측하지 않습니다(spec-09a Q9). 한 번 쓰이고 지워집니다.
+        void cutHistory() noexcept { historyCut = true; }
 
         /// 받는 쪽이 그림자를 읽을 깊이 아틀라스(ShadowAtlas 노드 패스의 depthTarget, sampledAfter). 세트 1 에 비교 샘플러와 함께
         /// 들어가고(머리말 "세트 1") 다음 보기 갱신부터 씁니다. nullptr 이면 1×1 빈 깊이를 넣고, 그동안 빛 블록에 그림자 칸을 넣지
@@ -1059,6 +1148,9 @@ namespace yr {
         /// 마지막 보기 갱신 때 세트 1 칸 slot(viewSlot 번호)의 클러스터 칸(SceneClusterHeader + words, yr_cluster.h). 클러스터가 없는
         /// 칸·범위 밖은 빈 배열. 다음 보기 갱신까지 유효합니다(올린 것의 CPU 사본).
         const std::vector<uint32_t>& lightClusterSlot(uint32_t slot) const;
+        /// sceneIndex 번째 씬의 세트 1 광선 판(머리말 "광선": 동적 UBO 0 + 아틀라스 1 + 비교 샘플러 2 + TLAS 3, 동적 번호는 viewSlot).
+        /// 그 씬에 빌더·TLAS 가 없거나 RAY_QUERY 가 없거나 만들지 못했으면 빈 핸들. 범위 밖 번호는 디버그에서 알린 뒤 빈 핸들.
+        const ShaderResourceSet& rayQueryViewSet(uint32_t sceneIndex) const;
         /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
         /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
         uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
@@ -1076,6 +1168,10 @@ namespace yr {
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
             SceneLightBlock lights;                          // 이번 보기 갱신에서 고른 빛
             std::vector<SceneLightData> clusterLights;       // forward+: 클러스터 빛 배열(점·스폿, 점수 순)
+            ShaderResourceSet rayQuerySet;                   // 세트 1 광선 판(rayQueryViewSet)
+            const detail::GfxObject* rayQueryTlas = nullptr; // 광선 판에 든 TLAS·세트 1 UBO·아틀라스(바뀌면 다시 만듦)
+            const detail::GfxObject* rayQueryBuffer = nullptr;
+            const detail::GfxObject* rayQueryAtlas = nullptr;
         };
         /// 세트 1 칸 하나((씬, 조합)마다).
         struct Slot {
@@ -1121,6 +1217,9 @@ namespace yr {
         std::vector<Target> targets;
         std::vector<Combo> combos;
         std::vector<SceneViewData> comboViews;   // 조합마다의 값(combos 와 같은 자리, 갱신 중에만)
+        std::vector<Combo> prevCombos;           // 지난 보기 갱신의 조합과 그 viewProj(prevViewProj 를 찾음)
+        std::vector<cmat4> prevViewProjs;
+        bool historyCut = false;                 // cutHistory
         std::vector<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)
@@ -1174,9 +1273,60 @@ namespace yr {
         float clusterNear = 0.1f, clusterFar = 1000.0f;
         uint32_t clusterSceneLimit = 1024, clusterMax = 256;
         bool clusterAlerted = false;        // 클러스터 수 상한·생성 실패 알림을 한 번만
+        bool rayQueryAlerted = false;       // 광선 판 생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
+    };
+
+    /// 씬 하나의 가속 구조 빌더(머리말 "광선", spec-09a RT2). 컴퓨트 노드이고(기록 콜백은 자기), 광선을 읽는 패스 노드의 선행으로
+    /// 윗단이 겁니다. 빌드는 직렬 노드에서만 되므로 setParallel 을 켜지 않습니다. 복사·이동하지 않습니다. tick 스레드 전용.
+    /// 빌더와 씬은 어느 것이 먼저 소멸해도 됩니다(씬이 먼저면 빌더는 씬 없음, TLAS 는 마지막 것 그대로).
+    class SceneAccelBuilder final : public ComputeGraph, ComputeRecorder {
+        friend class Scene3DBase;
+    public:
+        SceneAccelBuilder();
+        /// 씬에서 떼어냅니다.
+        ~SceneAccelBuilder() override;
+        SceneAccelBuilder(const SceneAccelBuilder&) = delete;
+        SceneAccelBuilder& operator=(const SceneAccelBuilder&) = delete;
+
+        /// 모을 씬. 씬을 이 노드의 선행(키 0)에 겁니다. nullptr 이면 떼어냅니다(TLAS·BLAS 는 그대로 둠). 씬에 이미 다른 빌더가 있으면
+        /// 알린 뒤 false(아무것도 안 바꿈). 다음 씬 갱신부터 모읍니다. 그래프 구조를 바꾸므로 그래프 실행 중에 부르지 않습니다.
+        bool setScene(Scene3DBase* scene);
+        Scene3DBase* getScene() const noexcept { return scene; }
+        /// 마지막 씬 갱신이 모은 TLAS(셰이더 세트의 ACCELERATION_STRUCTURE 자리). 없으면 빈 핸들. 용량을 늘리면 핸들이 바뀝니다.
+        const AccelerationStructure& topLevel() const noexcept { return tlas; }
+        /// 들고 있는 BLAS 와 TLAS 결과 버퍼의 바이트 합(측정용, AccelerationStructure::memorySize).
+        uint64_t memorySize() const;
+
+    private:
+        struct BottomKey {
+            const detail::GfxObject* mesh;
+            uint32_t first, count;
+            bool operator==(const BottomKey& o) const noexcept { return mesh == o.mesh && first == o.first && count == o.count; }
+        };
+        struct BottomKeyHash {
+            size_t operator()(const BottomKey& k) const noexcept;
+        };
+        struct Bottom {
+            Mesh mesh;                     // 키의 메시를 쥠(주소가 다른 메시에 다시 쓰이지 않게)
+            AccelerationStructure blas;    // 비었으면 만들지 못함(다시 시도하지 않음)
+            bool used = false;
+        };
+        /// 씬 갱신 끝(Scene3DBase::upload)에서 부름.
+        void gather();
+        void record(ComputePass& pass) override;
+
+        std::unordered_map<BottomKey, Bottom, BottomKeyHash> bottoms;
+        std::vector<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
+        std::vector<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
+        std::vector<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)
+        std::vector<AccelerationInstance> lastInstances;    // TLAS 에 준 것(bottomLevel 은 따라가지 않음)
+        std::vector<const detail::GfxObject*> lastBlas;     // lastInstances 의 BLAS(TLAS 가 쥐고 있어 주소가 다시 쓰이지 않음)
+        AccelerationStructure tlas;
+        Scene3DBase* scene = nullptr;
+        bool alerted = false;                               // 생성 실패 알림을 한 번만
     };
 
     // ================================================================ 2D

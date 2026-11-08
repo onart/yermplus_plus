@@ -1357,6 +1357,11 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::SHADER_STAGE);
             return {};
         }
+        // ray query 셰이더(#pragma yr_ray_query)는 이 백엔드에 없습니다(GfxFeature::RAY_QUERY 의 원인과 같음).
+        if(blob.rayQuery()) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::NOT_IMPLEMENTED);
+            return {};
+        }
         size_t codeSize = 0;
         const char* code = static_cast<const char*>(blob.code(ShaderTarget::WGSL, &codeSize));
         if(!code) {
@@ -2087,8 +2092,8 @@ namespace yr {
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
-        // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급)
-        if(count(ShaderResourceType::COMBINED_SAMPLER)) {
+        // 채울 배열이 아직 없는 타입(결합 샘플러 — 준고급, 가속 구조 — Vulkan·D3D12 만)
+        if(count(ShaderResourceType::COMBINED_SAMPLER) || count(ShaderResourceType::ACCELERATION_STRUCTURE)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_TYPE);
             return {};
         }
@@ -2278,6 +2283,7 @@ namespace yr {
             case GfxFeature::POINT_LIST: return false;
             case GfxFeature::STORAGE_TEXTURE: return true;
             case GfxFeature::PARALLEL_RECORDING: return false;
+            case GfxFeature::RAY_QUERY: return false;   // ray query 없음(yr_gfx_accel_none.cpp)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;

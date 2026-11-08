@@ -10,8 +10,9 @@ namespace yrsc {
     namespace {
 
         const char* const TYPE_NAMES[yr::SHADER_RESOURCE_TYPE_COUNT] = {
-            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러", "저장 텍스처",
+            "정적 UBO", "동적 UBO", "결합 샘플러", "입력 첨부", "정적 저장 버퍼", "동적 저장 버퍼", "텍스처", "샘플러", "저장 텍스처", "가속 구조",
         };
+        static_assert(sizeof(TYPE_NAMES) / sizeof(TYPE_NAMES[0]) == yr::SHADER_RESOURCE_TYPE_COUNT, "타입 이름");
 
         constexpr char DYNAMIC_PREFIX[] = "yr_dyn_";
 
@@ -175,7 +176,7 @@ namespace yrsc {
 
         bool ok = true;
         ok = rejectAll(path, res.atomic_counters, "원자 카운터") && ok;
-        ok = rejectAll(path, res.acceleration_structures, "가속 구조") && ok;
+
         ok = rejectAll(path, res.gl_plain_uniforms, "블록 밖 uniform") && ok;
         ok = rejectAll(path, res.shader_record_buffers, "셰이더 레코드 버퍼") && ok;
 
@@ -251,6 +252,12 @@ namespace yrsc {
             ok = readResource(path, comp, r, yr::ShaderResourceType::INPUT_ATTACHMENT, false, &lr) && ok;
             out->resources.push_back(lr);
         }
+        // 가속 구조(TLAS)는 ray query 셰이더(#pragma yr_ray_query)만 씁니다. 표시는 main 이 봅니다(대상이 SPIR-V·DXIL 로 좁아짐).
+        for(const spirv_cross::Resource& r : res.acceleration_structures) {
+            LayoutResource lr;
+            ok = readResource(path, comp, r, yr::ShaderResourceType::ACCELERATION_STRUCTURE, false, &lr) && ok;
+            out->resources.push_back(lr);
+        }
         if(!ok) { return false; }
 
         if(res.push_constant_buffers.size() > 1) {
@@ -302,6 +309,9 @@ namespace yrsc {
         // 입력 첨부: SPIR-V 는 subpassInput, 그 밖은 텍스처 판에서 만들고 ESSL_FETCH 는 fetch 판입니다. 입력 첨부가 없으면 ESSL_FETCH 가 없습니다.
         if(!usesType(layout, yr::ShaderResourceType::INPUT_ATTACHMENT)) {
             mask &= ~bit(yr::ShaderTarget::ESSL_FETCH);
+        }
+        if(usesType(layout, yr::ShaderResourceType::ACCELERATION_STRUCTURE)) {
+            drop(GLS | bit(yr::ShaderTarget::DXBC) | WGSL, "GLSL·ESSL·DXBC·WGSL 없음: 가속 구조는 Vulkan·D3D12 만");
         }
         if(usesType(layout, yr::ShaderResourceType::COMBINED_SAMPLER)) {
             drop(D3D | WGSL, "DXBC·DXIL·WGSL 없음: 결합 샘플러는 D3D·WebGPU 에 없음");
