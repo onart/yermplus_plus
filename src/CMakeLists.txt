@@ -29,9 +29,13 @@ yr_glob_headers(_scene_headers scene)
 yr_read_sources(_font_sources font)
 yr_glob_headers(_font_headers font)
 
+# UI(spec-08a). 마크업·스타일·아틀라스 구획(XML 부분집합 텍스트)과 성분 트리·배치.
+yr_read_sources(_ui_sources ui)
+yr_glob_headers(_ui_headers ui)
+
 set(YR_CORE_SOURCES ${_core_sources} ${_core_headers} ${_plat_headers} ${_audio_sources} ${_audio_headers}
     ${_math_sources} ${_math_headers} ${_shader_sources} ${_shader_headers} ${_scene_sources} ${_scene_headers}
-    ${_font_sources} ${_font_headers})
+    ${_font_sources} ${_font_headers} ${_ui_sources} ${_ui_headers})
 set(YR_ENTRY_SOURCES ${_plat_sources})
 
 # 엔진 소스 표식. 내부 헤더(yr_*_internal.h)는 이게 없으면 #error 로 멈춥니다.

@@ -40,8 +40,14 @@ namespace yr {
         TEXTURE,
         /// 게임이 정의한 형식. 엔진은 바이트만 넘깁니다.
         BLOB,
+        /// UI 마크업 문서(XML 부분집합 텍스트, ui::Document).
+        UI_DOCUMENT,
+        /// UI 스타일(XML 부분집합 텍스트, ui::StyleSheet).
+        UI_STYLE,
+        /// UI 아틀라스 구획(XML 부분집합 텍스트, ui::Atlas). 텍스처는 TEXTURE 로 따로 둡니다.
+        UI_ATLAS,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 6;
+    constexpr uint32_t ASSET_TYPE_COUNT = 9;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {
