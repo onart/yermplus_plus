@@ -43,6 +43,18 @@
 //   - 돌린 글자: 한글·한자·가나·CJK 기호·전각 꼴·세로 꼴이 아닌 글자(라틴 등)는 90° 시계 방향으로 돌려 가로 전진폭으로 놓습니다
 //     (UAX #50 을 범위 표로 줄인 것). 글리프의 위가 오른쪽을 봅니다. GlyphQuad::rotated 가 참입니다.
 //
+// 넘침(spec-10 H4b, TextLayoutOptions::overflow). "넘친다" = 줄 방향 상자(가로 width·세로 height)보다 긴 줄이 있거나,
+// 쌓는 방향 상자(가로 height·세로 width)보다 줄 묶음이 큼(펜 기준: 줄 높이 ascent − descent 와 줄 간격). 상자 축이 0 이면 그 축은 넘치지 않습니다.
+//   NONE     그대로 둡니다(상자 밖에 그려짐).
+//   CLIP     사각형을 상자 경계에서 잘라 냅니다(uv 도 같은 비율). 넘침과 무관하게 늘 자릅니다(잉크가 펜 상자를 조금 넘는 것도).
+//   ELLIPSIS 넘치면: 쌓는 방향으로 넘치는 줄은 버리고 남은 마지막 줄 끝에, 줄 방향으로 넘치는 줄은 그 줄 끝에 말줄임표(U+2026)를 놓습니다.
+//            말줄임표는 줄 방향 상자 안에 들도록 앞 글자를 덜어 내고(공백 아닌 글자에서 끝남), 다른 글자처럼 대체 사슬로 찾습니다
+//            (어디에도 없으면 첫 글꼴의 .notdef — 굽기에 U+2026 을 넣으십시오). 말줄임을 쓸 수 있는 배치는 그 글꼴도 "쓰인 글꼴"입니다.
+//   SHRINK   맞을 때까지 크기를 줄입니다(줄바꿈을 다시 하며). SDF 는 minSize ~ size 를 이분 탐색(12 회)해 맞는 가장 큰 크기,
+//            비트맵은 쓰인 글꼴 모두에 있는 구운 크기 중 minSize 이상을 큰 것부터 내려갑니다. 최소 크기에서도 넘치면 그 크기로
+//            shrinkFallback(NONE·CLIP·ELLIPSIS)을 씁니다. 쓴 크기는 layoutSize().
+// 줄바꿈을 끄면(wrap = false) '\n' 에서만 줄이 바뀌고, 줄 방향 상자는 정렬과 넘침에만 씁니다(한 줄 라벨의 말줄임 등).
+//
 // 결과는 다음 layout 까지 살아 있습니다. 실패하면 결과를 비웁니다. 한 객체를 여러 스레드가 함께 쓰지 않습니다(글꼴은 읽기만 하므로 함께 써도 됩니다).
 
 #include "yr_font.h"
@@ -59,6 +71,9 @@ namespace yr {
         /// 글자는 위에서 아래, 줄은 오른쪽에서 왼쪽.
         VERTICAL,
     };
+
+    /// 상자를 넘칠 때(위 "넘침").
+    enum class TextOverflow : uint8_t { NONE, CLIP, ELLIPSIS, SHRINK };
 
     enum class TextHorizontalAlign : uint8_t { LEFT, CENTER, RIGHT };
     enum class TextVerticalAlign : uint8_t { TOP, MIDDLE, BOTTOM };
@@ -82,6 +97,13 @@ namespace yr {
         float letterSpacing = 0.0f;
         /// 커닝 표를 쓸지.
         bool kerning = true;
+        /// 줄 방향 상자에서 줄을 바꿀지. 끄면 '\n' 에서만.
+        bool wrap = true;
+        TextOverflow overflow = TextOverflow::NONE;
+        /// SHRINK 만: 가장 작은 크기(0 < minSize <= size).
+        float minSize = 0.0f;
+        /// SHRINK 만: 최소 크기에서도 넘칠 때(NONE·CLIP·ELLIPSIS).
+        TextOverflow shrinkFallback = TextOverflow::ELLIPSIS;
     };
 
     /// 그릴 글리프 사각형 하나. 그릴 것이 없는 글리프(공백 등)는 내지 않습니다.
@@ -96,7 +118,7 @@ namespace yr {
         uint16_t page;
         /// 그 글꼴의 글리프 번호(세로 대체를 거친 것).
         uint32_t glyph;
-        /// 이 글리프를 낸 코드 포인트의 문자열 안 바이트 자리.
+        /// 이 글리프를 낸 코드 포인트의 문자열 안 바이트 자리. 말줄임표는 그 줄의 textEnd(덜어 낸 자리).
         uint32_t textOffset;
         bool rotated;
     };
@@ -109,7 +131,7 @@ namespace yr {
         uint32_t textBegin, textEnd;
         /// 펜의 시작점(정렬 뒤). 가로: 기준선 위의 왼쪽 끝. 세로: 열 가운데 선 위의 위 끝.
         float x, y;
-        /// 줄 방향의 길이(끝 공백 뺌).
+        /// 줄 방향의 길이(끝 공백 뺌, 말줄임이면 말줄임표까지).
         float extent;
     };
 
@@ -119,6 +141,7 @@ namespace yr {
         enum class Result {
             OK,
             /// 글꼴 목록이 비었거나 만들어지지 않은 글꼴, 문자열 nullptr(크기 > 0), 크기·상자·간격이 유한하지 않거나 범위 밖,
+            /// 열거형 값이 엉뚱함(shrinkFallback 에 SHRINK 포함), SHRINK 인데 minSize 가 (0, size] 밖,
             /// 세로인데 첫 글꼴에 세로 표가 없음, 글꼴 수 > 65536.
             INVALID_ARGUMENT,
             /// 쓰인 글꼴에 요청한 굽기가 없음(비트맵이면 그 크기, SDF 면 SDF 굽기).
@@ -138,13 +161,17 @@ namespace yr {
         float contentHeight() const noexcept { return contentHeight_; }
         /// 글꼴 목록의 i 번 글꼴에 쓴 굽기 번호. 쓰지 않았으면 FONT_NO_STRIKE.
         uint32_t strikeOf(uint32_t font) const;
+        /// 실제로 배치한 크기(1 em 의 픽셀 수). SHRINK 가 아니면 size 그대로.
+        float layoutSize() const noexcept { return layoutSize_; }
+        /// 마지막 크기에서 상자를 넘쳤는지(자르기·말줄임을 하기 전 기준).
+        bool overflowed() const noexcept { return overflowed_; }
 
     private:
         /// 코드 포인트 하나를 잰 것(배치 안에서만 씀).
         struct Item {
             uint32_t glyph;
             uint32_t textOffset, textEnd;
-            /// 줄 방향 전진폭(픽셀, 커닝·자간 뺌).
+            /// 줄 방향 전진폭(em 단위 = 크기 1 픽셀일 때, 커닝·자간 뺌). 줄이기가 크기만 바꿔 다시 잴 수 있게.
             float advance;
             uint16_t font;
             /// 줄바꿈 갈래(cpp 의 ItemKind).
@@ -156,6 +183,8 @@ namespace yr {
         std::vector<TextLine> lines_;
         std::vector<uint32_t> strikes_;
         float contentX_ = 0.0f, contentY_ = 0.0f, contentWidth_ = 0.0f, contentHeight_ = 0.0f;
+        float layoutSize_ = 0.0f;
+        bool overflowed_ = false;
     };
 }
 
