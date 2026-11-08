@@ -1,0 +1,356 @@
+#ifndef YR_ASSET_MANAGER_H_
+#define YR_ASSET_MANAGER_H_
+
+// 애셋 관리자(spec-07a K3). 읽기 층(platform/yr_file.h 의 팩) → 로더(형식 하나, AssetLoader<T>) → 관리자(의존 해결, 자명한 공유).
+//
+//   AssetManager assets(2);                       // 작업 스레드 2
+//   assets.addLoader<Blob>();                     // 쓸 형식의 로더를 명시적으로 등록
+//   assets.load<Blob>("ui/layout.xml", [](AssetRef<Blob> b, AssetLoadResult r, uint32_t detail) { ... });
+//   AssetReceipt<Blob> slot;
+//   assets.order<Blob>("ui/strings.bin", &slot);  // 다 되면 프레임 맨 앞에 slot 에 들어감
+//   assets.wait(slot.order());                    // 또는 지금 그 자리에서 기다림
+//
+// 불러오기의 단계(로더 계약은 아래 AssetLoader):
+//   1. 작업 스레드: 팩에서 바이트를 읽고(readAsset(type, path)), 의존이 있는 형식이면 의존 목록만 냄.
+//   2. 작업 스레드: decode(바이트 → 중간 결과). 의존이 있는 형식은 1 이 끝난 뒤 따로 넣어 의존들의 work 와 동시에 돕니다.
+//   3. 관리자 스레드: 의존들이 다 만들어진 뒤 create(중간 결과, 의존 핸들 → T). GPU 생성은 여기서 합니다.
+// 단계가 넘어가는 것(작업 풀의 완료 콜백)과 결과를 넣는 것은 모두 관리자를 가진 스레드에서, 아래 둘 중 한 때에만 일어납니다.
+//   - 프레임 맨 앞(PRIORITY_ASSET 의 Updatee). 관리자가 일이 남은 동안만 스스로 겁니다.
+//   - wait(주문) 또는 기한 대기(AssetDeadline)의 자리. 그 주문의 의존 나무에 든 work 만 끝내고 그 주문만 넣습니다.
+//
+// 공유: 같은 (타입, 경로)는 누군가 핸들을 쥔 동안 같은 객체를 돌려줍니다(약한 기록). 다 놓으면 바로 내려가고 다음 청은 새로 읽습니다.
+//       애셋에서 온 객체는 불변이라 공유해도 됩니다(spec-07 축 6). 경로는 ASCII 소문자로 접어 셉니다.
+// 실패: 빈 핸들 + AssetLoadResult + 세부 값(READ 면 AssetReason, DECODE 면 로더가 정한 값, DEPENDENCY 면 의존의 AssetLoadResult).
+//
+// MT: AssetManagerMT 는 결과가 SharedPtrMT(원자 카운터)라 핸들을 다른 스레드로 넘겨도 됩니다. 관리자 자체는 두 판 모두
+//     만든 스레드(관리자 스레드) 하나에서만 부릅니다. 표는 그 스레드에서만 고치므로(마지막 참조가 놓여도 표를 건드리지 않음) 잠금이 없습니다.
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "yr_pack_format.h"
+#include "yr_shared_ptr.h"
+#include "yr_thread_pool.h"
+
+namespace yr {
+
+    /// 애셋 식별자: (타입, 가상 경로). 경로는 관리자가 ASCII 소문자로 접습니다.
+    struct AssetId {
+        AssetType type;
+        std::string path;
+    };
+
+    /// 불러오기의 결과.
+    enum class AssetLoadResult : uint32_t {
+        /// 성공.
+        OK,
+        /// 바이트를 읽지 못함. 세부 값은 AssetReason.
+        READ,
+        /// 그 타입의 로더가 관리자에 없음.
+        NO_LOADER,
+        /// 로더가 거절함(dependencies·decode·create). 세부 값은 로더가 정함.
+        DECODE,
+        /// 의존 애셋 하나가 실패함. 세부 값은 그 의존의 AssetLoadResult.
+        DEPENDENCY,
+        /// 의존이 돌고 돎. 굽는 도구가 막아야 하는 것이라 디버그 알림도 냅니다.
+        CYCLE,
+        /// 수령 자리의 주문이 취소됨(cancel). 콜백형에는 오지 않습니다.
+        CANCELLED,
+    };
+
+    /// 주문 번호. 0 은 없음입니다.
+    using AssetOrder = uint64_t;
+
+    /// 기한 대기. 주문한 뒤 기한이 지나도록 안 끝났으면, 그 프레임의 priority 시점에 그 자리에서 끝날 때까지 기다립니다.
+    /// 프레임 수는 관리자의 프레임 맨 앞 펌프를 센 것이고, 시간은 Updator::now() 입니다.
+    struct AssetDeadline {
+        enum class Kind : uint32_t { FRAMES, TIME };
+        Kind kind;
+        int64_t frames;
+        std::chrono::nanoseconds time;
+        /// 기다릴 프레임 안 우선도(yr_update_priority.h).
+        int priority;
+
+        static AssetDeadline afterFrames(int64_t n, int priority) { return { Kind::FRAMES, n, {}, priority }; }
+        static AssetDeadline afterTime(std::chrono::nanoseconds t, int priority) { return { Kind::TIME, 0, t, priority }; }
+    };
+
+    template<class T> using AssetRef = SharedPtr<T, true>;
+    template<class T> using AssetRefMT = SharedPtrMT<T, true>;
+
+    namespace detail {
+        template<class T, bool MT> using AssetRefOf = std::conditional_t<MT, SharedPtrMT<T, true>, SharedPtr<T, true>>;
+        template<class T, bool MT> using AssetWeakOf = std::conditional_t<MT, WeakPtrMT<T>, WeakPtr<T>>;
+
+        /// 타입을 지운 강한·약한 참조. 관리자 안에서만 씁니다.
+        struct ErasedWeak {
+            virtual ~ErasedWeak() = default;
+            /// 살아 있으면 새 강한 참조, 아니면 nullptr.
+            virtual struct ErasedRef* lock() const = 0;
+            virtual bool expired() const = 0;
+        };
+        struct ErasedRef {
+            virtual ~ErasedRef() = default;
+            virtual ErasedRef* clone() const = 0;
+            virtual ErasedWeak* weak() const = 0;
+        };
+        template<class T, bool MT> struct RefHolder;
+        template<class T, bool MT> struct WeakHolder final : ErasedWeak {
+            AssetWeakOf<T, MT> w;
+            explicit WeakHolder(const AssetRefOf<T, MT>& r) : w(r) {}
+            ErasedRef* lock() const override;
+            bool expired() const override { return w.expired(); }
+        };
+        template<class T, bool MT> struct RefHolder final : ErasedRef {
+            AssetRefOf<T, MT> r;
+            explicit RefHolder(AssetRefOf<T, MT> v) : r(std::move(v)) {}
+            ErasedRef* clone() const override { return new RefHolder(r); }
+            ErasedWeak* weak() const override { return new WeakHolder<T, MT>(r); }
+        };
+        template<class T, bool MT> ErasedRef* WeakHolder<T, MT>::lock() const {
+            AssetRefOf<T, MT> r = w.lock();
+            return r ? new RefHolder<T, MT>(std::move(r)) : nullptr;
+        }
+
+        /// 지운 중간 결과.
+        struct ErasedStaged {
+            virtual ~ErasedStaged() = default;
+        };
+        template<class S> struct StagedHolder final : ErasedStaged {
+            S s;
+        };
+
+        /// 의존 핸들들. create 가 받습니다. 순서는 dependencies 가 낸 목록의 순서입니다.
+        template<bool MT>
+        class AssetDepsOf {
+        public:
+            AssetDepsOf(const std::vector<AssetId>* ids, const std::vector<ErasedRef*>* refs) : ids(ids), refs(refs) {}
+            size_t size() const { return ids->size(); }
+            const AssetId& id(size_t i) const { return (*ids)[i]; }
+            /// i 번 의존의 핸들. 타입이 다르면(목록의 타입과 U 의 로더 타입이 다름) 빈 핸들.
+            template<class U> AssetRefOf<U, MT> get(size_t i) const;
+        private:
+            const std::vector<AssetId>* ids;
+            const std::vector<ErasedRef*>* refs;
+        };
+
+        /// 타입을 지운 로더(AssetLoader<T> 하나와 관리자 판 하나의 조합).
+        struct ErasedLoader {
+            virtual ~ErasedLoader() = default;
+            bool hasDependencies = false;
+            /// 작업 스레드.
+            virtual bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const = 0;
+            /// 작업 스레드. 실패면 nullptr.
+            virtual ErasedStaged* decode(std::vector<uint8_t>&& bytes, uint32_t* detail) const = 0;
+            /// 관리자 스레드. staged 를 씁니다(지우지는 않음). 실패면 nullptr.
+            virtual ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
+                                      uint32_t* detail) const = 0;
+        };
+
+        /// 수령 자리의 상태. 자리가 힙에 들고 관리자가 가리킵니다(자리를 옮겨도 주소가 그대로).
+        /// status 값은 AssetReceiptOf::Status 의 순서(EMPTY 0, WAITING 1, RECEIVED 2, FAILED 3)입니다.
+        struct ReceiptState {
+            class AssetManagerCore* manager = nullptr;
+            AssetOrder order = 0;
+            uint32_t status = 0;   // AssetReceiptOf::Status
+            AssetLoadResult result = AssetLoadResult::OK;
+            uint32_t detail = 0;
+            ErasedRef* ref = nullptr;
+            ~ReceiptState() { delete ref; }
+        };
+
+        /// 관리자의 타입과 무관한 몸통(yr_asset_manager.cpp).
+        class AssetManagerCore {
+        public:
+            using Deliver = std::function<void(ErasedRef* ref, AssetLoadResult result, uint32_t detail)>;
+
+            explicit AssetManagerCore(uint32_t threads);
+            ~AssetManagerCore();
+            AssetManagerCore(const AssetManagerCore&) = delete;
+            AssetManagerCore& operator=(const AssetManagerCore&) = delete;
+
+            /// 주문을 지금 그 자리에서 끝냅니다(의존까지). 결과를 넣고(콜백을 부르거나 자리를 채움) true. 모르는(이미 넣었거나 취소한)
+            /// 주문이면 false.
+            bool wait(AssetOrder order);
+            /// 주문을 거둡니다. 콜백은 불리지 않고, 수령 자리는 CANCELLED 가 됩니다. 불러오기는 다른 주문이 없으면 결과를 버립니다.
+            void cancel(AssetOrder order);
+            /// 프레임 맨 앞의 일(보통 관리자가 스스로 겁니다). 끝난 단계를 넘기고 다 된 주문을 넣습니다.
+            void pump();
+            /// 들고 있는 기록 수(살아 있는 공유 + 불러오는 중). 시험·진단용.
+            size_t recordCount() const;
+            /// 넣지 않은 주문 수. 시험·진단용.
+            size_t orderCount() const;
+
+        protected:
+            void setLoader(AssetType type, ErasedLoader* loader);
+            AssetOrder request(AssetType type, const char* path, Deliver deliver, ReceiptState* receipt, const AssetDeadline* deadline);
+            void detachReceipt(ReceiptState* receipt);
+
+        private:
+            struct Impl;
+            Impl* impl;
+            template<class T, bool MT> friend class AssetReceiptOf;
+        };
+
+        template<class T, bool MT> class AssetReceiptOf;
+
+        template<bool MT>
+        class AssetManagerOf : public AssetManagerCore {
+        public:
+            /// 작업 스레드 threads 개(0 이면 주문 자리에서 바로 읽고 디코드함, web).
+            explicit AssetManagerOf(uint32_t threads) : AssetManagerCore(threads) {}
+
+            /// T 의 로더(AssetLoader<T>)를 등록합니다. 같은 타입을 다시 등록하면 바꿉니다(그 뒤 주문부터).
+            template<class T> void addLoader();
+            /// 콜백형. 다 되면 프레임 맨 앞(또는 wait)에 callback(핸들, 결과, 세부 값)을 이 스레드에서 부릅니다.
+            template<class T>
+            AssetOrder load(const char* path, std::function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
+                            const AssetDeadline* deadline = nullptr);
+            /// 수령형. 다 되면 receipt 에 넣습니다. receipt 가 다른 주문을 들고 있었으면 그것은 취소합니다.
+            template<class T> AssetOrder order(const char* path, AssetReceiptOf<T, MT>* receipt, const AssetDeadline* deadline = nullptr);
+        };
+
+        /// 수령 자리. 이동만 되고, 소멸하면 주문을 취소합니다.
+        template<class T, bool MT>
+        class AssetReceiptOf {
+        public:
+            enum class Status : uint32_t {
+                /// 주문이 없음.
+                EMPTY,
+                /// 주문했고 아직 안 들어옴.
+                WAITING,
+                /// 들어옴(ref() 가 핸들).
+                RECEIVED,
+                /// 실패하거나 취소됨(result()·detail()).
+                FAILED,
+            };
+            AssetReceiptOf() = default;
+            AssetReceiptOf(AssetReceiptOf&&) noexcept = default;
+            AssetReceiptOf& operator=(AssetReceiptOf&& o) noexcept {
+                if (this != &o) { reset(); state = std::move(o.state); }
+                return *this;
+            }
+            ~AssetReceiptOf() { reset(); }
+
+            Status status() const { return state ? Status(state->status) : Status::EMPTY; }
+            AssetOrder order() const { return state ? state->order : 0; }
+            AssetLoadResult result() const { return state ? state->result : AssetLoadResult::OK; }
+            uint32_t detail() const { return state ? state->detail : 0; }
+            /// 들어온 핸들(복사). 없으면 빈 핸들.
+            AssetRefOf<T, MT> ref() const {
+                if (!state || !state->ref) { return {}; }
+                return static_cast<RefHolder<T, MT>*>(state->ref)->r;
+            }
+            /// 주문을 취소하고 비웁니다.
+            void reset() {
+                if (state && state->manager) { state->manager->detachReceipt(state.get()); }
+                state.reset();
+            }
+        private:
+            friend class AssetManagerOf<MT>;
+            std::unique_ptr<ReceiptState> state;
+        };
+    }
+
+    /// 형식 로더 계약. 형식마다 특수화합니다(엔진 형식은 그 모듈에서, 게임 형식은 게임이 BLOB 위에서).
+    ///
+    ///   template<> struct AssetLoader<T> {
+    ///       static constexpr AssetType TYPE = ...;          // 이 형식의 식별자 타입
+    ///       static constexpr bool HAS_DEPENDENCIES = ...;   // false 면 dependencies 를 부르지 않고 읽기·디코드를 한 work 로
+    ///       using Staged = ...;                             // decode → create 사이의 중간 결과(이동 가능)
+    ///       // 작업 스레드. 머리만 보고 의존 식별자를 냅니다. HAS_DEPENDENCIES 일 때만 불립니다. 실패면 false(+ 세부 값).
+    ///       static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail);
+    ///       // 작업 스레드. 읽기·풀기·디코드. GPU 를 만지지 않습니다.
+    ///       static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail);
+    ///       // 관리자 스레드(tick). 의존이 다 만들어진 뒤. GPU 리소스는 여기서 고정(불변)으로 만듭니다. T 는 기본 생성·이동이 됩니다.
+    ///       template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, T* out, uint32_t* detail);
+    ///   };
+    ///
+    /// 로더는 의존을 따라 읽지 않습니다(목록만 냄). 같은 바이트면 같은 결과여야 합니다(자명한 공유의 전제).
+    template<class T> struct AssetLoader;
+
+    /// BLOB 형식: 바이트 그대로. 게임이 정의한 형식은 이 위에서 읽습니다.
+    struct Blob {
+        std::vector<uint8_t> bytes;
+    };
+
+    template<> struct AssetLoader<Blob> {
+        static constexpr AssetType TYPE = AssetType::BLOB;
+        static constexpr bool HAS_DEPENDENCIES = false;
+        using Staged = std::vector<uint8_t>;
+        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
+        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) { *out = std::move(bytes); return true; }
+        template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Blob* out, uint32_t*) {
+            out->bytes = std::move(staged);
+            return true;
+        }
+    };
+
+    using AssetManager = detail::AssetManagerOf<false>;
+    using AssetManagerMT = detail::AssetManagerOf<true>;
+    template<class T> using AssetReceipt = detail::AssetReceiptOf<T, false>;
+    template<class T> using AssetReceiptMT = detail::AssetReceiptOf<T, true>;
+
+    // ---------------------------------------------------------------- 템플릿 껍데기(타입 씌우기만)
+
+    namespace detail {
+        template<bool MT> template<class U>
+        AssetRefOf<U, MT> AssetDepsOf<MT>::get(size_t i) const {
+            if (i >= refs->size() || (*ids)[i].type != AssetLoader<U>::TYPE || !(*refs)[i]) { return {}; }
+            return static_cast<RefHolder<U, MT>*>((*refs)[i])->r;
+        }
+
+        template<class T, bool MT>
+        struct LoaderOf final : ErasedLoader {
+            using L = AssetLoader<T>;
+            LoaderOf() { hasDependencies = L::HAS_DEPENDENCIES; }
+            bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const override {
+                return L::dependencies(bytes, out, detail);
+            }
+            ErasedStaged* decode(std::vector<uint8_t>&& bytes, uint32_t* detail) const override {
+                auto h = std::make_unique<StagedHolder<typename L::Staged>>();
+                if (!L::decode(std::move(bytes), &h->s, detail)) { return nullptr; }
+                return h.release();
+            }
+            ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
+                              uint32_t* detail) const override {
+                T value;
+                if (!L::template create<MT>(std::move(static_cast<StagedHolder<typename L::Staged>*>(staged)->s),
+                                            AssetDepsOf<MT>(&ids, &refs), &value, detail)) {
+                    return nullptr;
+                }
+                if constexpr (MT) { return new RefHolder<T, MT>(makeSharedMT<T, true>(std::move(value))); }
+                else { return new RefHolder<T, MT>(makeShared<T, true>(std::move(value))); }
+            }
+        };
+
+        template<bool MT> template<class T>
+        void AssetManagerOf<MT>::addLoader() {
+            setLoader(AssetLoader<T>::TYPE, new LoaderOf<T, MT>());
+        }
+
+        template<bool MT> template<class T>
+        AssetOrder AssetManagerOf<MT>::load(const char* path, std::function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
+                                            const AssetDeadline* deadline) {
+            Deliver d = [cb = std::move(callback)](ErasedRef* ref, AssetLoadResult r, uint32_t detail) {
+                if (!cb) { return; }
+                cb(ref ? static_cast<RefHolder<T, MT>*>(ref)->r : AssetRefOf<T, MT>(), r, detail);
+            };
+            return request(AssetLoader<T>::TYPE, path, std::move(d), nullptr, deadline);
+        }
+
+        template<bool MT> template<class T>
+        AssetOrder AssetManagerOf<MT>::order(const char* path, AssetReceiptOf<T, MT>* receipt, const AssetDeadline* deadline) {
+            receipt->reset();
+            receipt->state = std::make_unique<ReceiptState>();
+            return request(AssetLoader<T>::TYPE, path, {}, receipt->state.get(), deadline);
+        }
+    }
+}
+
+#endif // YR_ASSET_MANAGER_H_

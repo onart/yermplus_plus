@@ -109,7 +109,9 @@ namespace yr {
                 return true;
             }
             auto q = std::find_if(queue.begin(), queue.end(), [&](const Job& j) { return j.ticket == ticket; });
-            if (q != queue.end() && (q->strand == 0 || !strandRunning[q->strand])) {
+            // 빈 작업 스레드가 있으면 그쪽이 곧 집으므로 기다립니다. 다 바쁠 때만 이 스레드에서 돌립니다.
+            const bool workersBusy = running.size() >= workers.size();
+            if (q != queue.end() && workersBusy && (q->strand == 0 || !strandRunning[q->strand])) {
                 // 같은 strand 의 앞선 work 가 큐에 남아 있으면 순서를 지키려고 기다립니다(작업 스레드가 먼저 집음).
                 const uint8_t s = q->strand;
                 const bool earlier = s != 0 && std::any_of(queue.begin(), q, [&](const Job& j) { return j.strand == s; });
@@ -131,6 +133,55 @@ namespace yr {
             }
             const bool pending = q != queue.end() || std::find(running.begin(), running.end(), ticket) != running.end();
             if (!pending) { return false; }
+            changed.wait(lock);
+        }
+    }
+
+    ThreadPool::Ticket ThreadPool::finishAny(const std::vector<Ticket>& tickets) {
+        auto listed = [&](Ticket t) { return t != 0 && std::find(tickets.begin(), tickets.end(), t) != tickets.end(); };
+        std::unique_lock<std::mutex> lock(mutex);
+        for (;;) {
+            auto d = std::find_if(done.begin(), done.end(), [&](const Done& x) { return listed(x.ticket); });
+            if (d != done.end()) {
+                Done mine = std::move(*d);
+                done.erase(d);
+                lock.unlock();
+                if (mine.handler) { mine.handler(mine.result); }
+                return mine.ticket;
+            }
+            const bool anyRunning = std::any_of(running.begin(), running.end(), listed);
+            // 빈 작업 스레드가 있으면 그쪽이 곧 집으므로 기다립니다(이 스레드가 긴 work 에 묶이면 다른 표의 콜백을 못 부름).
+            const bool workersBusy = running.size() >= workers.size();
+            bool anyQueued = false;
+            if (!anyRunning && !workersBusy) {
+                anyQueued = std::any_of(queue.begin(), queue.end(), [&](const Job& j) { return listed(j.ticket); });
+            }
+            else if (!anyRunning) {
+                for (auto q = queue.begin(); q != queue.end(); ++q) {
+                    if (!listed(q->ticket)) { continue; }
+                    anyQueued = true;
+                    if (q->strand != 0 && strandRunning[q->strand]) { continue; }
+                    const uint8_t s = q->strand;
+                    if (s != 0 && std::any_of(queue.begin(), q, [&](const Job& j) { return j.strand == s; })) { continue; }
+                    Job job = std::move(*q);
+                    queue.erase(q);
+                    if (job.strand) { strandRunning[job.strand] = true; }
+                    running.push_back(job.ticket);
+                    lock.unlock();
+                    const variant8 r = job.work();
+                    lock.lock();
+                    if (job.strand) { strandRunning[job.strand] = false; }
+                    running.erase(std::find(running.begin(), running.end(), job.ticket));
+                    changed.notify_all();
+                    lock.unlock();
+                    if (job.handler) { job.handler(r); }
+                    return job.ticket;
+                }
+            }
+            else {
+                anyQueued = std::any_of(queue.begin(), queue.end(), [&](const Job& j) { return listed(j.ticket); });
+            }
+            if (!anyRunning && !anyQueued) { return 0; }
             changed.wait(lock);
         }
     }
