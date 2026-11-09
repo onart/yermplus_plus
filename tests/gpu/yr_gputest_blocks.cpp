@@ -32,6 +32,7 @@ namespace yr {
     GpuTestBlock* createMsaaPerfBlock();
     GpuTestBlock* createMsaaResolveBlock();
     GpuTestBlock* createProbeSynthBlock();
+    GpuTestBlock* createProbeGIBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -64,6 +65,7 @@ namespace yr {
         { "msaaperf", "G9a MSAA frame time and target memory per sample count 1/2/4/8 (measurement; --frames 200, YR_MSAAPERF_TRIS, YR_VK_NO_LAZY=1)", createMsaaPerfBlock },
         { "stage", "J2 stage file (built-in parts, yr:plane/yr:box shapes, material assets from an embedded pack) vs the same scene placed by code, forward Lit TONEMAPPED, halves byte-identical", createStageBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },
+        { "probegi", "RT3b surface probe GI with the HW ray query tracer: floor under a lit ceiling with a shadowing blocker and uniform sky vs a CPU hemisphere integral, geometry pool bytes vs the meshes (copyMesh), focus request paths", createProbeGIBlock },
         { nullptr, nullptr, nullptr },
     };
 }

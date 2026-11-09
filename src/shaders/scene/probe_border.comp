@@ -4,11 +4,19 @@
 // 읽는 쪽 아틀라스 전체(안쪽 그대로 + 테두리 1 텍셀)를 씁니다. 테두리는 DDGI 꼴입니다: 변은 맞은편 변 쪽으로 뒤집은 안쪽 텍셀
 // (위 (x, 0) ← (N + 1 − x, 1), 아래 (x, N + 1) ← (N + 1 − x, N), 왼 (0, y) ← (1, N + 1 − y), 오른 (N + 1, y) ← (N, N + 1 − y)),
 // 모서리는 대각 맞은편 안쪽 모서리(팔면체가 접히는 꼴과 같아 테두리 너머 쌍선형이 이어짐). 텍셀 하나에 스레드 하나.
+// 게시(RT3b): 칸의 첫 텍셀 스레드가 그 프로브의 작업 기록(생산자 쪽, ProbeGI::probeRecords)을 읽는 쪽 기록(세트 1 프로브 판)으로 옮깁니다.
+// 세트 0(씀) = 읽는 쪽 기록 + 읽는 쪽 아틀라스, 세트 2(읽음) = 작업 기록 + 안쪽 아틀라스 + 점 샘플러.
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(set = 0, binding = 0) uniform texture2D interior;
-layout(set = 0, binding = 1) uniform sampler interiorSampler;
-layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D atlas;
+struct Record {
+    vec4 positionValid;
+    vec4 normal;
+};
+layout(set = 0, binding = 0, std430) writeonly buffer Published { Record records[]; } published;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D atlas;
+layout(set = 2, binding = 0, std430) readonly buffer Work { Record records[]; } work;
+layout(set = 2, binding = 1) uniform texture2D interior;
+layout(set = 2, binding = 2) uniform sampler interiorSampler;
 layout(push_constant) uniform Push {
     uvec4 grid;   // 열, 행, N, 0
 } push;
@@ -33,4 +41,8 @@ void main() {
     }
     vec4 v = texelFetch(sampler2D(interior, interiorSampler), ivec2(origin + s), 0);
     imageStore(atlas, ivec2(p), v);
+    if (l.x == 0u && l.y == 0u) {
+        uint i = (p.y / cell) * push.grid.x + p.x / cell;
+        published.records[i] = work.records[i];
+    }
 }

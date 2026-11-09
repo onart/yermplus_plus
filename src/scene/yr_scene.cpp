@@ -1605,6 +1605,7 @@ namespace yr {
         prevCombos = combos;
         prevViewProjs.resize(combos.size());
         for (size_t i = 0; i < combos.size(); ++i) { prevViewProjs[i] = comboViews[i].viewProj; }
+        probeCut = historyCut;   // 프로브 노드의 재투영도 끊음(8d)
         historyCut = false;
 
         // 4. 컬링 절두체(규약 무관). 비율은 조합 중 가장 넓은 것, 조합이 없으면 1. 가림의 시점도 같은 카메라·비율의 STANDARD 투영입니다.
@@ -2100,7 +2101,13 @@ namespace yr {
         // 8d. 프로브 판(머리말 "프로브"): 노드의 ProbeParams 를 쓰고(카메라로 클립맵 가운데), 든 핸들이 바뀌면 판을 다시 만듭니다.
         if (probeGI && set && probeGI->isCreated()) {
             const vec4 eye = comboViews.empty() ? vec4(0.0f) : comboViews[0].cameraPosition;
-            probeGI->update(vec3(eye.x, eye.y, eye.z));
+            // 프로브 노드의 컴퓨트가 읽는 세트 1 칸: 노드 빌더의 씬(없으면 씬 0) × 첫 조합(머리말 "프로브")
+            uint32_t probeScene = 0;
+            const SceneAccelBuilder* probeAccel = probeGI->getAccel();
+            for (size_t k = 0; probeAccel && k < links.size(); ++k) {
+                if (links[k].scene == probeAccel->getScene()) { probeScene = static_cast<uint32_t>(k); break; }
+            }
+            probeGI->update(vec3(eye.x, eye.y, eye.z), buffer, probeScene * static_cast<uint32_t>(combos.size()), probeCut);
             const uint32_t levels = probeGI->getOptions().clipmapLevels;
             const Texture* clip[12];
             for (uint32_t i = 0; i < 12; ++i) { clip[i] = &probeGI->clipmap[i < levels * 3 ? i : i % 3]; }
@@ -2242,6 +2249,8 @@ namespace yr {
         for (auto& kv : bottoms) { kv.second.used = false; }
         instances.clear();
         instanceBlas.clear();
+        instanceFirst.clear();
+        instanceMesh.clear();
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
             const Scene3DBase::Block& b = scene->blocks[k];
             const uint32_t base = scene->instanceRecordBase(static_cast<SceneMotion>(k));
@@ -2273,6 +2282,10 @@ namespace yr {
                 a.bottomLevel = &it->second.blas;
                 instances.push_back(a);
                 instanceBlas.push_back(it->second.blas.get());
+                if (geometryAccess == SceneGeometryAccess::POOL) {
+                    instanceFirst.push_back(g.first);
+                    instanceMesh.push_back(&it->second.mesh);
+                }
             }
         }
         // 이번에 쓰지 않은 BLAS 는 놓습니다(지난 TLAS 가 쥔 참조는 그 제출이 끝난 뒤 풀림).
@@ -2280,6 +2293,91 @@ namespace yr {
             if (it->second.used) { ++it; }
             else { it = bottoms.erase(it); }
         }
+
+        // 기하 풀(SceneGeometryAccess::POOL): 인스턴스가 쓰는 메시(처음 나온 차례)가 지난 풀과 다르면 풀을 새로 만들어 통째로 복사하고,
+        // 표(인스턴스 칸 번호 자리)를 다시 짜서 바뀌었으면 올립니다.
+        if (geometryAccess == SceneGeometryAccess::POOL) {
+            std::vector<const detail::GfxObject*> meshes;
+            std::vector<uint32_t> meshOf(instances.size());
+            std::vector<const Mesh*> handles;
+            for (size_t k = 0; k < instances.size(); ++k) {
+                const detail::GfxObject* m = instanceMesh[k]->get();
+                const auto found = std::find(meshes.begin(), meshes.end(), m);
+                meshOf[k] = static_cast<uint32_t>(found - meshes.begin());
+                if (found == meshes.end()) {
+                    meshes.push_back(m);
+                    handles.push_back(instanceMesh[k]);
+                }
+            }
+            bool samePool = meshes.size() == poolMeshes.size() && pool;
+            for (size_t k = 0; samePool && k < meshes.size(); ++k) { samePool = poolMeshes[k].mesh.get() == meshes[k]; }
+            if (!samePool && !meshes.empty()) {
+                std::vector<PoolMesh> next;
+                uint64_t total = 0;
+                for (const Mesh* handle : handles) {
+                    PoolMesh p;
+                    p.mesh = *handle;
+                    p.layout = handle->byteLayout();
+                    p.offset = static_cast<uint32_t>(total);
+                    total = (total + p.layout.size + 15) & ~uint64_t(15);
+                    next.push_back(p);
+                }
+                StorageBuffer madePool;
+                if (total > 0 && total <= UINT32_MAX) {
+                    StorageBufferCreationOptions o;
+                    o.size = static_cast<uint32_t>(total);
+                    madePool = Graphics::createStorageBuffer(o);
+                }
+                if (madePool) {
+                    pool = madePool;
+                    poolMeshes.swap(next);
+                    poolBytes = total;
+                    poolDirty = true;
+                }
+                else if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !poolAlerted) {
+                    YR_DEBUG_ALERT("SceneAccelBuilder: 기하 풀을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()), total);
+                    poolAlerted = true;
+                }
+            }
+            uint32_t need = 0;
+            for (const AccelerationInstance& a : instances) { need = std::max(need, a.customIndex + 1); }
+            std::vector<uint32_t> words(size_t(std::max(need, 1u)) * 8, 0u);
+            const bool poolMatches = poolMeshes.size() == meshes.size();
+            for (size_t k = 0; poolMatches && k < instances.size(); ++k) {
+                const PoolMesh& p = poolMeshes[meshOf[k]];
+                const MeshByteLayout& l = p.layout;
+                uint32_t* e = &words[size_t(instances[k].customIndex) * 8];
+                if (l.vertexStride == 0 || (l.vertexStride & 3u) || (l.positionOffset & 3u)) { continue; }   // 머리말: 4 의 배수만
+                e[0] = p.offset;
+                e[1] = l.vertexStride;
+                e[2] = l.positionOffset;
+                e[3] = static_cast<uint32_t>(l.positionFormat);
+                e[4] = p.offset + l.indexOffset;
+                e[5] = l.indexSize;
+                e[6] = instanceFirst[k];
+                e[7] = 1;
+            }
+            if (words != tableWords || !table) {
+                const uint64_t bytes = words.size() * 4;
+                if (!table || bytes > tableBytes) {
+                    StorageBufferCreationOptions o;
+                    o.size = static_cast<uint32_t>(std::max<uint64_t>(bytes, tableBytes * 2));
+                    o.fixed = false;
+                    StorageBuffer made = Graphics::createStorageBuffer(o);
+                    if (made) {
+                        table = made;
+                        tableBytes = o.size;
+                    }
+                    else if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !poolAlerted) {
+                        YR_DEBUG_ALERT("SceneAccelBuilder: 기하 표를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                        poolAlerted = true;
+                    }
+                }
+                if (table && table.update(words.data(), 0, 0, static_cast<uint32_t>(bytes))) { tableWords.swap(words); }
+            }
+        }
+        instanceFirst.clear();
+        instanceMesh.clear();
         const uint32_t count = static_cast<uint32_t>(instances.size());
         bool same = tlas && count == lastInstances.size();
         for (uint32_t i = 0; same && i < count; ++i) {
@@ -2309,7 +2407,26 @@ namespace yr {
         lastBlas.swap(instanceBlas);
     }
 
+    void SceneAccelBuilder::setGeometryAccess(SceneGeometryAccess access) {
+        if (static_cast<uint32_t>(access) > static_cast<uint32_t>(SceneGeometryAccess::POOL)) {
+            YR_DEBUG_ALERT("SceneAccelBuilder::setGeometryAccess: 열거형 밖", static_cast<uint32_t>(access));
+            return;
+        }
+        geometryAccess = access;
+        if (access == SceneGeometryAccess::NONE) {
+            pool = table = StorageBuffer();
+            poolMeshes.clear();
+            tableWords.clear();
+            poolBytes = tableBytes = 0;
+            poolDirty = false;
+        }
+    }
+
     void SceneAccelBuilder::record(ComputePass& pass) {
+        if (poolDirty && pool) {   // 기하 풀(머리말): 메시마다 버퍼 한 벌을 그 자리로
+            for (const PoolMesh& p : poolMeshes) { pass.copyMesh(p.mesh, pool, p.offset); }
+            poolDirty = false;
+        }
         if (!tlas) { return; }
         for (const AccelerationStructure& b : fresh) { pass.build(b); }
         if (!fresh.empty()) { pass.memoryBarrier(); }   // BLAS 쓰기 → TLAS 빌드의 읽기

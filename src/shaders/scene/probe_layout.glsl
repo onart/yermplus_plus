@@ -20,9 +20,14 @@ layout(set = 1, binding = 0, std140) uniform ProbeParams {
 
 struct YrProbeRecord {
     vec4 positionValid;     // 월드 위치, w < 0 이면 무효
-    vec4 normal;            // 월드 법선(정규화), w = 0
+    vec4 normal;            // 월드 법선(정규화), w = 엔진 상태(0 = 아직 추적하지 않음, 1 = 추적함 — RT3b, 읽는 쪽은 보지 않음)
 };
 
+#ifdef YR_PROBE_COMPUTE
+// 컴퓨트 판(light_layout.glsl 머리 "프로브 컴퓨트 판"): 기록·그림자 아틀라스·표면 아틀라스 없이 부피만 읽습니다(yrProbeVolumeValue).
+layout(set = 1, binding = 2) uniform texture3D probeClipmap[YR_PROBE_LEVEL_MAX * 3];
+layout(set = 1, binding = 3) uniform sampler probeSampler;
+#else
 layout(set = 1, binding = 2, std430) readonly buffer ProbeRecords {
     YrProbeRecord records[];
 } probeRecords;
@@ -32,5 +37,6 @@ layout(set = 1, binding = 4) uniform texture2D probeIrradiance;
 layout(set = 1, binding = 5) uniform texture3D probeClipmap[YR_PROBE_LEVEL_MAX * 3];
 layout(set = 1, binding = 6) uniform samplerShadow shadowSampler;
 layout(set = 1, binding = 7) uniform sampler probeSampler;
+#endif
 
 #endif

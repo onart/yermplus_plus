@@ -1737,6 +1737,21 @@ namespace yr {
         return b && bufferUploaded(b);
     }
 
+    MeshByteLayout Mesh::byteLayout() const {
+        MeshByteLayout l;
+        const BufferObject* b = liveBuffer(get());
+        if(!b) return l;
+        l.vertexStride = b->vertexStride;
+        l.vertexCount = b->vertexCapacity;
+        l.indexOffset = b->indexSize ? static_cast<uint32_t>(b->indexOffset) : 0;
+        l.indexSize = b->indexSize;
+        l.indexCount = b->indexCapacity;
+        l.positionOffset = b->positionOffset;
+        l.positionFormat = b->positionFormat;
+        l.size = static_cast<uint32_t>(alignUp(b->size, 4));
+        return l;
+    }
+
     // ---- 유니폼 버퍼 --------------------------------------------------------------------------
 
     UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions& o) {
@@ -5836,6 +5851,37 @@ namespace yr {
         b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         b.UAV.pResource = nullptr;   // 모든 UAV 접근(가속 구조 빌드 쓰기 → 읽기 포함)
         d->cmd->ResourceBarrier(1, &b);
+    }
+
+    void ComputePass::copyMesh(const Mesh& mesh, const StorageBuffer& dst, uint64_t dstOffset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::copyMesh outside recording"); return; }
+        BufferObject* m = liveBuffer(mesh.get());
+        BufferObject* t = liveBuffer(dst.get());
+        if(!m || !t) return;
+        if(!m->fixed || m->vertexStride == 0) { YR_DEBUG_ALERT("ComputePass::copyMesh: the mesh is not a fixed mesh"); return; }
+        if(!t->fixed || t->dynamic || t->elementStride == 0) { YR_DEBUG_ALERT("ComputePass::copyMesh: the target is not a fixed static storage buffer"); return; }
+        const uint64_t size = alignUp(m->size, 4);
+        if((dstOffset & 3u) != 0 || dstOffset + size > t->size) {
+            YR_DEBUG_ALERT("ComputePass::copyMesh: range", dstOffset, "+", size, "does not fit the target of", t->size, "bytes (or not 4-byte aligned)");
+            return;
+        }
+        d->flushBuilds();
+        // 둘 다 노드 사이 COMMON(고정 메시는 읽기 승격, 저장 버퍼는 이 노드가 옮겼으면 그 상태) → 복사 → COMMON(뒤 읽기는 다시 승격·전이)
+        ID3D12Resource* src = m->copies[0].resource;
+        ID3D12Resource* to = t->copies[0].resource;
+        auto it = std::find_if(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == to; });
+        const D3D12_RESOURCE_STATES now = it == d->states.end() ? D3D12_RESOURCE_STATE_COMMON : it->state;
+        D3D12_RESOURCE_BARRIER barriers[2] = { layoutTransitionBarrier(src, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            layoutTransitionBarrier(to, now, D3D12_RESOURCE_STATE_COPY_DEST) };
+        d->cmd->ResourceBarrier(2, barriers);
+        d->cmd->CopyBufferRegion(to, dstOffset, src, 0, m->size);
+        barriers[0] = layoutTransitionBarrier(src, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        barriers[1] = layoutTransitionBarrier(to, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+        d->cmd->ResourceBarrier(2, barriers);
+        if(it != d->states.end()) it->state = D3D12_RESOURCE_STATE_COMMON;
+        d->markUsed(m->copies[0].graphicsUse);
+        d->markUsed(t->copies[0].graphicsUse);
     }
 
     void ComputePass::build(const AccelerationStructure& structure) {

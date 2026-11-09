@@ -2534,6 +2534,21 @@ namespace yr {
         return b && bufferUploaded(b);
     }
 
+    MeshByteLayout Mesh::byteLayout() const {
+        MeshByteLayout l;
+        const BufferObject* b = liveBuffer(get());
+        if(!b) return l;
+        l.vertexStride = b->vertexStride;
+        l.vertexCount = b->vertexCapacity;
+        l.indexOffset = b->indexSize ? static_cast<uint32_t>(b->indexOffset) : 0;
+        l.indexSize = b->indexSize;
+        l.indexCount = b->indexCapacity;
+        l.positionOffset = b->positionOffset;
+        l.positionFormat = b->positionFormat;
+        l.size = static_cast<uint32_t>(alignUp(b->size, 4));
+        return l;
+    }
+
     // ---- 유니폼 버퍼 --------------------------------------------------------------------------
 
     UniformBuffer Graphics::createUniformBuffer(const UniformBufferCreationOptions& o) {
@@ -7749,6 +7764,34 @@ namespace yr {
             stages |= VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
         }
         vkCmdPipelineBarrier(d->cmd, stages, stages, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
+    void ComputePass::copyMesh(const Mesh& mesh, const StorageBuffer& dst, uint64_t dstOffset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::copyMesh outside recording"); return; }
+        BufferObject* m = liveBuffer(mesh.get());
+        BufferObject* t = liveBuffer(dst.get());
+        if(!m || !t) return;
+        if(!m->fixed || m->vertexStride == 0) { YR_DEBUG_ALERT("ComputePass::copyMesh: the mesh is not a fixed mesh"); return; }
+        if(!t->fixed || t->dynamic || t->elementStride == 0) { YR_DEBUG_ALERT("ComputePass::copyMesh: the target is not a fixed static storage buffer"); return; }
+        const VkDeviceSize size = alignUp(m->size, 4);
+        if((dstOffset & 3u) != 0 || dstOffset + size > t->size) {
+            YR_DEBUG_ALERT("ComputePass::copyMesh: range", dstOffset, "+", size, "does not fit the target of", t->size, "bytes (or not 4-byte aligned)");
+            return;
+        }
+        d->flushBuilds();
+        // 앞선 모든 쓰기(메시 업로드·앞 디스패치) → 복사, 복사 → 뒤의 모든 읽기(디스패치·빌드·뒤 노드)
+        VkMemoryBarrier mb{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+        mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(d->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        VkBufferCopy region{ 0, dstOffset, std::min(size, m->size) };
+        vkCmdCopyBuffer(d->cmd, m->copies[0].buffer, t->copies[0].buffer, 1, &region);
+        mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+        vkCmdPipelineBarrier(d->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        d->markUsed(m->copies[0].graphicsUse);
+        d->markUsed(t->copies[0].graphicsUse);
     }
 
     void ComputePass::build(const AccelerationStructure& structure) {

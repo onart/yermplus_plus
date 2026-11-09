@@ -582,6 +582,22 @@ namespace yr {
         MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
     };
 
+    /// 메시 버퍼 한 벌의 바이트 배치(Mesh::byteLayout). 정점 [0, vertexStride × vertexCount), 그 뒤 4 바이트로 올린 indexOffset 부터 인덱스
+    /// indexSize × indexCount 바이트이고 전체가 size 바이트(4 의 배수)입니다. 개수는 생성 때의 용량입니다. ComputePass::copyMesh 가 이
+    /// 배치 그대로 옮기므로, 광선 기법의 맞은 점 셰이딩(spec-09b RT3b 기하 풀)이 위치(positionOffset·positionFormat)와 인덱스를 읽습니다.
+    struct MeshByteLayout {
+        uint32_t vertexStride = 0;
+        uint32_t vertexCount = 0;
+        /// 인덱스 영역 시작. 인덱스가 없으면 0.
+        uint32_t indexOffset = 0;
+        /// 인덱스 하나의 바이트 수(2·4). 인덱스가 없으면 0.
+        uint32_t indexSize = 0;
+        uint32_t indexCount = 0;
+        uint32_t positionOffset = 0;
+        MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
+        uint32_t size = 0;
+    };
+
     /// 정점 + 인덱스. 인스턴스 데이터도 인덱스 없는 메시로 넘깁니다.
     class Mesh : public detail::GfxHandle<Mesh> {
         YR_GFX_HANDLE_BODY(Mesh)
@@ -599,6 +615,9 @@ namespace yr {
         /// 생성 때 올린 데이터의 전송이 끝났는가(갱신 가능 메시는 늘 true). 끝나기 전에도 묶어 그릴 수 있고,
         /// 그 그리기를 제출하기 직전에 필요하면 CPU 가 기다립니다. 묶음 안에서 만들어 아직 제출하지 않았으면 false.
         bool isUploaded() const;
+        /// 버퍼 바이트 배치(MeshByteLayout, ComputePass::copyMesh 가 옮기는 꼴). 빈 핸들이면 알린 뒤 모두 0. 지금은 RAY_QUERY 백엔드
+        /// (Vulkan·D3D12)만이고 나머지는 알린 뒤 모두 0 입니다(copyMesh 와 함께 후반 RT3e 가 넓힘).
+        MeshByteLayout byteLayout() const;
     };
 
     // =====================================================================

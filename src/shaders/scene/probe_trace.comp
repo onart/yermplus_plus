@@ -1,0 +1,44 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+#pragma yr_backends(vulkan, d3d12)
+// 프로브 GI 의 HW ray query 추적기(ProbeTracer::RAY_QUERY, spec-09b RT3b·Q3 — probe_tracer.glsl 의 계약). 광선 하나에 스레드 하나.
+// 불투명·가장 가까운 맞음(첫 맞음에서 끝내지 않음), 마스크 0xFF. tMax < 0 인 칸은 쓰지 않는 칸이라 빗나감(t = −1)으로 둡니다.
+// 세트 0(씀) = 맞음, 세트 2(읽음) = 광선 + TLAS.
+#include "probe_tracer.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Hits { YrProbeHit hits[]; } hits;
+layout(set = 2, binding = 0, std430) readonly buffer Rays { YrProbeRay rays[]; } rays;
+layout(set = 2, binding = 1) uniform accelerationStructureEXT yr_tlas;
+
+layout(push_constant) uniform Push {
+    uvec4 count;   // 광선 칸 수, 0, 0, 0
+} push;
+
+void main() {
+    uint g = gl_GlobalInvocationID.x;
+    if (g >= push.count.x) { return; }
+    YrProbeRay ray = rays.rays[g];
+    YrProbeHit h;
+    h.t = -1.0;
+    h.instance = YR_PROBE_MISS;
+    h.primitive = 0u;
+    h.reserved = 0u;
+    h.bary = vec2(0.0);
+    h.reserved2 = vec2(0.0);
+    if (ray.tMax >= 0.0) {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsOpaqueEXT, 0xFF, ray.origin, ray.tMin, ray.dir, ray.tMax);
+        while (rayQueryProceedEXT(q)) {}
+        h.t = ray.tMax;
+        if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+            h.t = rayQueryGetIntersectionTEXT(q, true);
+            h.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true));
+            h.primitive = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+            h.bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
+        }
+    }
+    hits.hits[g] = h;
+}

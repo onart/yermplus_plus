@@ -17,6 +17,14 @@ vec2 yrProbeOctahedral(vec3 n) {
     return p;
 }
 
+// 팔면체 [-1, 1]² → 정규화한 방향(yrProbeOctahedral 의 역).
+vec3 yrProbeOctahedralDecode(vec2 p) {
+    vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0); }
+    return normalize(n);
+}
+
+#ifndef YR_PROBE_COMPUTE
 // 표면 프로브 index 의 방향 n irradiance.
 vec3 yrProbeSurfaceValue(uint index, vec3 n) {
     uint cols = probeParams.grid.x;
@@ -26,6 +34,7 @@ vec3 yrProbeSurfaceValue(uint index, vec3 n) {
     vec2 texel = origin + 1.0 + (yrProbeOctahedral(n) * 0.5 + 0.5) * dirs;
     return textureLod(sampler2D(probeIrradiance, probeSampler), texel * probeParams.atlas.xy, 0.0).rgb;
 }
+#endif
 
 // 계단 하나의 부피 값(배열 번호는 상수여야 함 — WGSL).
 vec3 yrProbeLevelValue(vec3 uvw, vec3 n, int level) {
@@ -68,6 +77,7 @@ vec3 yrProbeVolumeValue(vec3 world, vec3 n) {
     return yrProbeLevelValue(world / (c.w * cells), n, level);
 }
 
+#ifndef YR_PROBE_COMPUTE
 // 픽셀 pixel(gl_FragCoord.xy)·월드 점 world·법선 n(정규화)의 irradiance: 표면 프로브 넷 + 모자란 만큼 부피(머리 "섞기").
 vec3 yrProbeIrradiance(vec2 pixel, vec3 world, vec3 n) {
     uvec2 grid = probeParams.grid.xy;
@@ -97,5 +107,7 @@ vec3 yrProbeIrradiance(vec2 pixel, vec3 world, vec3 n) {
     if (threshold <= 0.0) { return yrProbeVolumeValue(world, n); }   // 문턱 0 인데 표면 가중치도 0
     return (sum + (threshold - weight) * yrProbeVolumeValue(world, n)) / threshold;
 }
+
+#endif
 
 #endif

@@ -1,0 +1,137 @@
+#version 450
+#pragma yr_backends(vulkan, d3d12)
+// 프로브 GI 고르기·광선 만들기(spec-09b RT3b·§0 시분할, yr_probe_gi.h 머리말 "실행"). push 의 모드로 두 디스패치입니다.
+//   모드 0 고르기(묶음 하나, 스레드 256): 유효한 프로브를 새로 드러남(상태 0) > 집중 요청 영역 안 > 나머지로 나누고, 기본 슬롯 K 를 이 순서로
+//          채웁니다(새로·요청은 번호 순, 나머지는 커서부터 번호 순으로 돌아가며). 덧 슬롯(상한 − K)은 요청 영역 안 프로브만 더 받습니다.
+//          슬롯 목록은 [새로 …, 요청 …, 나머지 …] 차례이고 커서는 나머지에서 고르지 못한 첫 프로브로 옮깁니다(다음 프레임). 정수 세기와
+//          번호 순 훑기(앞부분 합)만 써서 결과가 백엔드 사이 같습니다.
+//   모드 1 광선(슬롯 × R 스레드): 고른 슬롯의 프로브 점(법선 쪽으로 밀기) → 프레임 방향 표. 쓰지 않는 슬롯은 tMax = −1.
+// 세트 0(씀) = 단어 버퍼 둘(고르기·광선), 세트 1 = 프로브 컴퓨트 판, 세트 2(읽음) = 프레임 + 작업 기록.
+#define YR_PROBE_COMPUTE
+#define YR_PROBE_FRAME_UBO
+#include "light_layout.glsl"
+#include "probe_tracer.glsl"
+
+layout(local_size_x = 256) in;
+
+// 세트마다 저장 버퍼 변수는 하나(배열)라 uint 단어 버퍼 둘: [0] 고르기, [1] 광선(칸마다 8 단어 = YrProbeRay)
+layout(set = 0, binding = 0, std430) buffer Words { uint w[]; } outputs[2];
+#define SELECT_WORD(i) outputs[0].w[i]
+layout(set = 2, binding = 1, std430) readonly buffer WorkRecords { YrProbeRecord records[]; } work;
+
+layout(push_constant) uniform Push {
+    uvec4 mode;   // 모드, 0, 0, 0
+} push;
+
+shared uint scan[3][256];
+shared uint totals[4];   // 세 갈래의 앞 묶음까지 합, 커서 앞 나머지 수
+shared uint newCursor;
+
+uint yrProbeCategory(uint i) {
+    YrProbeRecord r = work.records[i];
+    if (r.positionValid.w < 0.0) { return 3u; }
+    if (r.normal.w < 0.5) { return 0u; }
+    if (yrProbeFocus(r.positionValid.xyz) >= 0) { return 1u; }
+    return 2u;
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint probes = frame.counts.x;
+    uint slots = frame.counts.y;
+    if (push.mode.x == 1u) {
+        uint rayCount = frame.counts.z;
+        uint g = gl_GlobalInvocationID.x;
+        if (g >= slots * rayCount) { return; }
+        uint slot = g / rayCount, r = g % rayCount;
+        YrProbeRay ray;
+        ray.origin = vec3(0.0);
+        ray.tMin = 0.0;
+        ray.dir = vec3(0.0, 0.0, 1.0);
+        ray.tMax = -1.0;
+        if (slot < SELECT_WORD(YR_PROBE_SELECT_COUNT)) {
+            YrProbeRecord rec = work.records[SELECT_WORD(YR_PROBE_SELECT_LIST + slot)];
+            ray.origin = rec.positionValid.xyz + rec.normal.xyz * frame.extra.x;
+            ray.dir = frame.directions[r].xyz;
+            ray.tMax = frame.extra.y;
+        }
+        uint o = g * 8u;
+        outputs[1].w[o] = floatBitsToUint(ray.origin.x);
+        outputs[1].w[o + 1u] = floatBitsToUint(ray.origin.y);
+        outputs[1].w[o + 2u] = floatBitsToUint(ray.origin.z);
+        outputs[1].w[o + 3u] = floatBitsToUint(ray.tMin);
+        outputs[1].w[o + 4u] = floatBitsToUint(ray.dir.x);
+        outputs[1].w[o + 5u] = floatBitsToUint(ray.dir.y);
+        outputs[1].w[o + 6u] = floatBitsToUint(ray.dir.z);
+        outputs[1].w[o + 7u] = floatBitsToUint(ray.tMax);
+        return;
+    }
+
+    // ---- 모드 0: 세기 ----
+    uint cursor = SELECT_WORD(YR_PROBE_SELECT_CURSOR);
+    if (cursor >= probes) { cursor = 0u; }
+    if (lid < 4u) { totals[lid] = 0u; }
+    barrier();
+    uint local[4] = uint[4](0u, 0u, 0u, 0u);
+    for (uint i = lid; i < probes; i += 256u) {
+        uint c = yrProbeCategory(i);
+        if (c < 3u) { local[c] += 1u; }
+        if (c == 2u && i < cursor) { local[3] += 1u; }
+    }
+    atomicAdd(totals[0], local[0]);
+    atomicAdd(totals[1], local[1]);
+    atomicAdd(totals[2], local[2]);
+    atomicAdd(totals[3], local[3]);
+    barrier();
+    uint n0 = totals[0], n1 = totals[1], n2 = totals[2], before = totals[3];
+    uint base = frame.source.w;
+    uint extra = slots - min(base, slots);
+    uint take0 = min(n0, base);
+    uint base1 = min(n1, base - take0);
+    uint take1 = min(n1, base1 + extra);
+    uint take2 = min(n2, base - take0 - base1);
+    barrier();
+    if (lid < 3u) { totals[lid] = 0u; }
+    if (lid == 0u) { newCursor = cursor; }
+    barrier();
+
+    // ---- 번호 순 훑기: 갈래마다 앞부분 합으로 순위 ----
+    for (uint chunk = 0u; chunk < probes; chunk += 256u) {
+        uint i = chunk + lid;
+        uint c = i < probes ? yrProbeCategory(i) : 3u;
+        for (uint k = 0u; k < 3u; ++k) { scan[k][lid] = c == k ? 1u : 0u; }
+        barrier();
+        for (uint offset = 1u; offset < 256u; offset <<= 1u) {
+            uint add[3] = uint[3](0u, 0u, 0u);
+            if (lid >= offset) {
+                for (uint k = 0u; k < 3u; ++k) { add[k] = scan[k][lid - offset]; }
+            }
+            barrier();
+            for (uint k = 0u; k < 3u; ++k) { scan[k][lid] += add[k]; }
+            barrier();
+        }
+        if (c < 3u) {
+            uint rank = totals[c] + scan[c][lid] - 1u;   // 갈래 안 번호 순 순위(0 부터)
+            if (c == 0u) {
+                if (rank < take0) { SELECT_WORD(YR_PROBE_SELECT_LIST + rank) = i; }
+            }
+            else if (c == 1u) {
+                if (rank < take1) { SELECT_WORD(YR_PROBE_SELECT_LIST + take0 + rank) = i; }
+            }
+            else {
+                uint turn = (rank + n2 - before) % n2;   // 커서부터 돌아가는 순위
+                if (turn < take2) { SELECT_WORD(YR_PROBE_SELECT_LIST + take0 + take1 + turn) = i; }
+                else if (turn == take2) { newCursor = i; }
+            }
+        }
+        barrier();
+        if (lid < 3u) { totals[lid] += scan[lid][255]; }
+        barrier();
+    }
+    uint count = take0 + take1 + take2;
+    for (uint s = count + lid; s < slots; s += 256u) { SELECT_WORD(YR_PROBE_SELECT_LIST + s) = YR_PROBE_MISS; }
+    if (lid == 0u) {
+        SELECT_WORD(YR_PROBE_SELECT_COUNT) = count;
+        SELECT_WORD(YR_PROBE_SELECT_CURSOR) = newCursor;
+    }
+}

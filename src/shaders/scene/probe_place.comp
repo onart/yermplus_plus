@@ -1,0 +1,115 @@
+#version 450
+#pragma yr_backends(vulkan, d3d12)
+// 프로브 GI 표면 배치·재투영(spec-09b RT3b·Q5, yr_probe_gi.h 머리말 "실행"). 타일 하나에 묶음 하나(스레드 64).
+//   배치    타일 안 8×8 후보 픽셀(타일 크기를 8 등분한 칸의 가운데) 가운데 깊이가 있는(> 0, 역 Z 먼 면 0) 것 중 타일 가운데에 가장 가까운 것
+//           (같으면 번호가 작은 것)의 표면 점. 위치 = 픽셀·깊이 → 월드(view_ray.glsl 과 같은 식), 법선 = 입력 부호화를 푼 것. 없으면 무효.
+//   재투영  이 점을 지난 viewProj 로 지난 화면에 투영한 타일의 지난 기록(게시된 records)이 유효하고 평면 거리 ≤ 깊이 문턱 × 카메라 거리,
+//           법선 cos ≥ 법선 문턱이면 이어받습니다: 안쪽 irradiance 를 지난 읽는 아틀라스의 그 칸에서 옮기고 상태(추적함)도 잇습니다.
+//           못 맞으면(또는 끊김) 새로 드러난 프로브: 안쪽은 텍셀 방향마다 부피 값(yrProbeVolumeValue), 상태 0(아직 추적 안 함).
+// 세트 0(씀) = 작업 기록 + 안쪽 irradiance, 세트 1 = 프로브 컴퓨트 판, 세트 2(읽음) = 프레임 + 게시된 기록 + 텍스처(깊이·법선·지난 아틀라스) + 점 샘플러.
+#define YR_PROBE_COMPUTE
+#define YR_PROBE_FRAME_UBO
+#include "light_layout.glsl"
+#include "probe_sample.glsl"
+#include "probe_tracer.glsl"
+#include "gbuffer.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer WorkRecords { YrProbeRecord records[]; } work;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D interior;
+layout(set = 2, binding = 1, std430) readonly buffer PublishedRecords { YrProbeRecord records[]; } published;
+layout(set = 2, binding = 2) uniform texture2D sources[3];   // 깊이, 법선, 지난 읽는 아틀라스
+layout(set = 2, binding = 3) uniform sampler pointSampler;
+
+shared float candidateDistance[64];
+shared vec3 chosenWorld;
+shared vec3 chosenNormal;
+shared int chosenPrevious;   // 이어받을 지난 프로브 번호, −1 이면 새로, −2 면 무효
+shared float chosenState;
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint cols = probeParams.grid.x, rows = probeParams.grid.y, tileSize = probeParams.grid.z, n = probeParams.grid.w;
+    uvec2 tile = gl_WorkGroupID.xy;   // 디스패치 = 열 × 행
+    uint index = tile.y * cols + tile.x;
+    uvec2 size = frame.source.xy;
+
+    // 후보: 타일을 8 등분한 칸의 가운데 픽셀
+    vec2 cellSize = vec2(float(tileSize) / 8.0);
+    uvec2 pixel = tile * tileSize + uvec2((vec2(float(lid % 8u), float(lid / 8u)) + 0.5) * cellSize);
+    float depth = 0.0;
+    if (pixel.x < size.x && pixel.y < size.y) {
+        depth = texelFetch(sampler2D(sources[0], pointSampler), ivec2(pixel), 0).r;
+    }
+    vec2 center = (vec2(tile) + 0.5) * float(tileSize);
+    vec2 delta = vec2(pixel) + 0.5 - center;
+    candidateDistance[lid] = depth > 0.0 ? dot(delta, delta) : -1.0;
+    barrier();
+
+    if (lid == 0u) {
+        int best = -1;
+        for (int i = 0; i < 64; ++i) {
+            float d = candidateDistance[i];
+            if (d >= 0.0 && (best < 0 || d < candidateDistance[best])) { best = i; }
+        }
+        chosenPrevious = -2;
+        chosenState = 0.0;
+        chosenWorld = vec3(0.0);
+        chosenNormal = vec3(0.0, 0.0, 1.0);
+        if (best >= 0) {
+            uvec2 p = tile * tileSize + uvec2((vec2(float(uint(best) % 8u), float(uint(best) / 8u)) + 0.5) * cellSize);
+            float z = texelFetch(sampler2D(sources[0], pointSampler), ivec2(p), 0).r;
+            vec4 k = view.pixelToNdc;
+            vec2 fc = vec2(p) + 0.5;
+            vec4 h = view.invViewProj * vec4(fc.x * k.x - 1.0, fc.y * k.y - sign(k.y), z * k.z + (1.0 - k.z), 1.0);
+            vec3 world = h.xyz / h.w;
+            vec4 e = texelFetch(sampler2D(sources[1], pointSampler), ivec2(p), 0);
+            vec3 normal = frame.source.z == 0u ? yrProbeOctahedralDecode(e.xy) : yrGBufferDecodeNormal(e.rgb);
+            chosenWorld = world;
+            chosenNormal = normal;
+            chosenPrevious = -1;
+            if (frame.flags.x == 0u) {   // 끊기지 않았으면 재투영
+                vec4 c = view.prevViewProj * vec4(world, 1.0);
+                if (c.w > 0.0) {
+                    vec2 ndc = c.xy / c.w;
+                    vec2 q = vec2((ndc.x + 1.0) / k.x, (ndc.y + sign(k.y)) / k.y);
+                    ivec2 t = ivec2(floor(q / float(tileSize)));
+                    if (t.x >= 0 && t.y >= 0 && t.x < int(cols) && t.y < int(rows)) {
+                        uint j = uint(t.y) * cols + uint(t.x);
+                        YrProbeRecord r = published.records[j];
+                        float camera = max(distance(world, view.cameraPosition.xyz), 1e-3);
+                        if (r.positionValid.w >= 0.0 && abs(dot(world - r.positionValid.xyz, r.normal.xyz)) <= frame.knobs.y * camera
+                            && dot(normal, r.normal.xyz) >= frame.knobs.z) {
+                            chosenPrevious = int(j);
+                            chosenState = r.normal.w;
+                        }
+                    }
+                }
+            }
+        }
+        YrProbeRecord o;
+        o.positionValid = vec4(chosenWorld, chosenPrevious == -2 ? -1.0 : 0.0);
+        o.normal = vec4(chosenNormal, chosenState);
+        work.records[index] = o;
+    }
+    barrier();
+
+    // 안쪽 텍셀(N×N): 이어받기 / 부피 값 / 무효면 0
+    uint cell = n + 2u;
+    ivec2 origin = ivec2(tile * cell) + 1;
+    int previous = chosenPrevious;
+    ivec2 prevOrigin = ivec2(uint(max(previous, 0)) % cols, uint(max(previous, 0)) / cols) * int(cell) + 1;
+    for (uint t = lid; t < n * n; t += 64u) {
+        ivec2 l = ivec2(t % n, t / n);
+        vec4 v = vec4(0.0);
+        if (previous >= 0) {
+            v = texelFetch(sampler2D(sources[2], pointSampler), prevOrigin + l, 0);
+        }
+        else if (previous == -1) {
+            vec3 d = yrProbeOctahedralDecode((vec2(l) + 0.5) / float(n) * 2.0 - 1.0);
+            v = vec4(yrProbeVolumeValue(chosenWorld, d), 1.0);
+        }
+        imageStore(interior, origin + l, v);
+    }
+}

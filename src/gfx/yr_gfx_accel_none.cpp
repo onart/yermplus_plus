@@ -29,4 +29,8 @@ namespace yr {
     bool AccelerationStructure::isBuilt() const { return false; }
 
     void ComputePass::build(const AccelerationStructure&) { YR_DEBUG_ALERT("ComputePass::build: no ray query on this backend"); }
+
+    // 기하 풀(spec-09b RT3b)의 메시 복사는 지금 ray query 백엔드만입니다(yr_gfx_pass.h ComputePass::copyMesh — 후반 RT3e 가 넓힘).
+    MeshByteLayout Mesh::byteLayout() const { YR_DEBUG_ALERT("Mesh::byteLayout: not implemented on this backend yet"); return {}; }
+    void ComputePass::copyMesh(const Mesh&, const StorageBuffer&, uint64_t) { YR_DEBUG_ALERT("ComputePass::copyMesh: not implemented on this backend yet"); }
 }

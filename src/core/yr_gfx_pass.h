@@ -436,6 +436,11 @@ namespace yr {
         /// 바뀐 뒤 처음일 때만 빌드하고 그 밖에는 아무것도 하지 않습니다. 빌드를 기록한 노드는 끝에서 결과를 뒤 노드의 셰이더 읽기에 넘깁니다.
         /// TLAS 의 인스턴스가 가리키는 BLAS 는 이 노드의 앞쪽 build(뒤에 memoryBarrier)나 앞선 노드에서 빌드되어 있어야 합니다(아니면 알리고 건너뜀).
         void build(const AccelerationStructure& structure);
+        /// 고정 메시 mesh 의 버퍼 한 벌(Mesh::byteLayout 배치, size 바이트)을 저장 버퍼 dst 의 [dstOffset, dstOffset + size) 로 옮깁니다
+        /// (GPU 안 복사, spec-09b RT3b 기하 풀). dst 는 고정·정적(동적 아님) 저장 버퍼이고 dstOffset 은 4 의 배수입니다. 앞선 쓰기(메시 업로드·
+        /// 앞 디스패치)를 복사가 보고, 복사 결과를 뒤 디스패치·빌드·뒤 노드의 셰이더 읽기가 봅니다(memoryBarrier 없이). 갱신 가능 메시·범위 밖은
+        /// 알리고 건너뜁니다. 지금은 RAY_QUERY 백엔드(Vulkan·D3D12)만 하고 나머지는 알리고 건너뜁니다(후반 RT3e 컴퓨트 BVH 가 넓힘).
+        void copyMesh(const Mesh& mesh, const StorageBuffer& dst, uint64_t dstOffset = 0);
 
     private:
         friend class ComputeGraph;

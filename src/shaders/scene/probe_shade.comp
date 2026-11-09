@@ -1,0 +1,152 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+#pragma yr_backends(vulkan, d3d12)
+// 프로브 GI 맞은 점 셰이딩·누적(spec-09b RT3b·Q4, yr_probe_gi.h 머리말 "실행"). 고른 슬롯 하나에 묶음 하나(스레드 64).
+//   1 광선마다 들어오는 radiance L:
+//     빗나감  반구 환경광. L(d) = max(0, (위 + 아래) / 2 + 1.5 × (위 − 아래) / 2 × d.y) — 코사인으로 모으면 Lit 의 반구 환경광
+//             (π × mix(아래, 위, n.y × 0.5 + 0.5) 의 irradiance)과 같은 꼴.
+//     맞음    맞은 점 = 원점 + t × 방향, 법선 = 삼각형 기하 법선(scene_geometry.glsl, 광선 쪽으로 뒤집음 — 양면),
+//             L = 대표 알베도 / π × (직접광 + 지난 클립맵 irradiance) + 대표 방출. 직접광은 빛 블록의 빛마다 yrLightIncoming × N·L,
+//             방향광은 그림자 광선 하나(손잡이로 끔), 점·스폿은 그림자 없음.
+//   2 안쪽 텍셀(N×N)마다 방향 n 의 irradiance E = Σ L × max(0, n·d) × 4π / R(구면 피보나치 고른 꼴)를 지난 값과
+//     새 값 = E + h × (지난 − E) 로 섞습니다. h 는 히스테리시스(그 프로브가 집중 요청 영역 안이고 요청이 정했으면 그 값, 적응을 켰고
+//     max 채널의 |E − 지난| / max(지난, 1e-3) 이 적응 문턱을 넘으면 min(h, 0.5) — 그 텍셀만).
+//   3 작업 기록의 상태를 1(추적함)로.
+// 세트 0(씀) = 작업 기록 + 안쪽 irradiance(읽고 씀), 세트 1 = 프로브 컴퓨트 판, 세트 2(읽음) = 프레임 + 단어 버퍼 여섯(고르기·광선·맞음·
+// 인스턴스 저장 버퍼·기하 풀·표) + TLAS.
+#define YR_PROBE_COMPUTE
+#define YR_PROBE_FRAME_UBO
+#define YR_SCENE_GEOMETRY_POOL_WORD(i) reads[4].w[i]
+#define YR_SCENE_GEOMETRY_TABLE_WORD(i) reads[5].w[i]
+#include "light_layout.glsl"
+#include "probe_sample.glsl"
+#include "probe_tracer.glsl"
+
+// 세트마다 저장 버퍼 변수는 하나(배열)라 uint 단어 버퍼 여섯: [0] 고르기 [1] 광선(8 단어) [2] 맞음(8 단어) [3] 인스턴스(36 단어 =
+// SceneInstanceRecord) [4] 기하 풀 [5] 기하 표
+layout(set = 2, binding = 1, std430) readonly buffer Words { uint w[]; } reads[6];
+layout(set = 2, binding = 2) uniform accelerationStructureEXT yr_tlas;
+
+#include "scene_geometry.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer WorkRecords { YrProbeRecord records[]; } work;
+layout(set = 0, binding = 1, rgba16f) uniform image2D interior;
+YrProbeRay yrLoadRay(uint k) {
+    uint o = k * 8u;
+    YrProbeRay r;
+    r.origin = uintBitsToFloat(uvec3(reads[1].w[o], reads[1].w[o + 1u], reads[1].w[o + 2u]));
+    r.tMin = uintBitsToFloat(reads[1].w[o + 3u]);
+    r.dir = uintBitsToFloat(uvec3(reads[1].w[o + 4u], reads[1].w[o + 5u], reads[1].w[o + 6u]));
+    r.tMax = uintBitsToFloat(reads[1].w[o + 7u]);
+    return r;
+}
+
+YrProbeHit yrLoadHit(uint k) {
+    uint o = k * 8u;
+    YrProbeHit h;
+    h.t = uintBitsToFloat(reads[2].w[o]);
+    h.instance = reads[2].w[o + 1u];
+    h.primitive = reads[2].w[o + 2u];
+    h.reserved = 0u;
+    h.bary = uintBitsToFloat(uvec2(reads[2].w[o + 4u], reads[2].w[o + 5u]));
+    h.reserved2 = vec2(0.0);
+    return h;
+}
+
+YrSceneInstance yrLoadInstance(uint i) {
+    uint o = i * 36u;
+    YrSceneInstance s;
+    for (uint r = 0u; r < 3u; ++r) {
+        s.world[r] = uintBitsToFloat(uvec4(reads[3].w[o + r * 4u], reads[3].w[o + r * 4u + 1u], reads[3].w[o + r * 4u + 2u], reads[3].w[o + r * 4u + 3u]));
+        s.prevWorld[r] = vec4(0.0);
+    }
+    s.ids = uvec4(reads[3].w[o + 24u], reads[3].w[o + 25u], reads[3].w[o + 26u], reads[3].w[o + 27u]);
+    s.albedo = uintBitsToFloat(uvec4(reads[3].w[o + 28u], reads[3].w[o + 29u], reads[3].w[o + 30u], reads[3].w[o + 31u]));
+    s.emissive = uintBitsToFloat(uvec4(reads[3].w[o + 32u], reads[3].w[o + 33u], reads[3].w[o + 34u], reads[3].w[o + 35u]));
+    return s;
+}
+
+const float PI = 3.14159265358979;
+
+shared vec3 rayRadiance[YR_PROBE_RAY_MAX];
+shared vec3 rayDirection[YR_PROBE_RAY_MAX];
+
+vec3 yrProbeHitRadiance(YrProbeRay ray, YrProbeHit hit) {
+    if (hit.instance == YR_PROBE_MISS) {
+        vec3 a = (view.ambientSky.rgb + view.ambientGround.rgb) * 0.5;
+        vec3 b = (view.ambientSky.rgb - view.ambientGround.rgb) * 0.5;
+        return max(a + 1.5 * b * ray.dir.y, vec3(0.0));
+    }
+    YrSceneInstance inst = yrLoadInstance(hit.instance);
+    vec3 pa, pb, pc;
+    vec3 n = -ray.dir;
+    if (yrSceneTriangle(hit.instance, hit.primitive, pa, pb, pc)) {
+        vec3 wa = yrSceneToWorld(inst, pa), wb = yrSceneToWorld(inst, pb), wc = yrSceneToWorld(inst, pc);
+        vec3 c = cross(wb - wa, wc - wa);
+        float len = length(c);
+        if (len > 0.0) { n = c / len; }
+        if (dot(n, ray.dir) > 0.0) { n = -n; }
+    }
+    vec3 x = ray.origin + ray.dir * hit.t;
+    vec3 direct = vec3(0.0);
+    uint lights = yrLightCount();
+    for (uint i = 0u; i < lights; ++i) {
+        YrLight light = view.lights[i];
+        vec3 l;
+        vec3 incoming = yrLightIncoming(light, x, l);
+        float ndl = dot(n, l);
+        if (ndl <= 0.0) { continue; }
+        float visible = 1.0;
+        if (frame.flags.y != 0u && int(light.directionType.w + 0.5) == YR_LIGHT_DIRECTIONAL) {
+            rayQueryEXT q;
+            rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xFF, x + n * frame.extra.x, 0.0, l, frame.extra.y);
+            while (rayQueryProceedEXT(q)) {}
+            visible = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+        }
+        direct += incoming * ndl * visible;
+    }
+    vec3 indirect = yrProbeVolumeValue(x, n);
+    return inst.albedo.rgb / PI * (direct + indirect) + inst.emissive.rgb;
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint slot = gl_WorkGroupID.x;
+    if (slot >= reads[0].w[YR_PROBE_SELECT_COUNT]) { return; }   // 묶음 전체가 같은 값이라 barrier 앞에서 나가도 됨
+    uint probe = reads[0].w[YR_PROBE_SELECT_LIST + slot];
+    uint rayCount = frame.counts.z;
+
+    for (uint r = lid; r < rayCount; r += 64u) {
+        uint k = slot * rayCount + r;
+        YrProbeRay ray = yrLoadRay(k);
+        rayRadiance[r] = yrProbeHitRadiance(ray, yrLoadHit(k));
+        rayDirection[r] = ray.dir;
+    }
+    barrier();
+
+    YrProbeRecord rec = work.records[probe];
+    float h = frame.knobs.x;
+    int focus = yrProbeFocus(rec.positionValid.xyz);
+    if (focus >= 0 && frame.focus[focus * 3 + 2].x >= 0.0) { h = frame.focus[focus * 3 + 2].x; }
+    uint n = probeParams.grid.w, cols = probeParams.grid.x, cell = n + 2u;
+    ivec2 origin = ivec2(uvec2(probe % cols, probe / cols) * cell) + 1;
+    float weight = 4.0 * PI / float(rayCount);
+    for (uint t = lid; t < n * n; t += 64u) {
+        ivec2 l = ivec2(t % n, t / n);
+        vec3 d = yrProbeOctahedralDecode((vec2(l) + 0.5) / float(n) * 2.0 - 1.0);
+        vec3 e = vec3(0.0);
+        for (uint r = 0u; r < rayCount; ++r) { e += rayRadiance[r] * max(dot(d, rayDirection[r]), 0.0); }
+        e *= weight;
+        vec3 previous = imageLoad(interior, origin + l).rgb;
+        float ht = h;
+        if (frame.flags.z != 0u) {
+            vec3 change = abs(e - previous) / max(previous, vec3(1e-3));
+            if (max(change.x, max(change.y, change.z)) > frame.knobs.w) { ht = min(ht, 0.5); }
+        }
+        imageStore(interior, origin + l, vec4(e + ht * (previous - e), 1.0));
+    }
+    if (lid == 0u) { work.records[probe].normal.w = 1.0; }
+}

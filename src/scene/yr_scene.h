@@ -146,7 +146,8 @@
 //           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
 //           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
 //           선형 7, 보기에 한 벌)을 만들고, record 는 머티리얼의 그 종류가 프로브 판을 쓰면(Material::setProbeViewSet) 그 판으로 그립니다
-//           (동적 번호는 보통 판과 같음). 판이 없으면(노드 없음·자원 없음) 그 항목을 그리지 않습니다.
+//           (동적 번호는 보통 판과 같음). 판이 없으면(노드 없음·자원 없음) 그 항목을 그리지 않습니다. 노드의 추적 컴퓨트(RT3b)에는 보기의
+//           세트 1 버퍼와 칸(노드 빌더의 씬 — 없으면 씬 0 — 의 첫 조합)·끊긴 프레임(cutHistory)을 줍니다.
 
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
@@ -1292,12 +1293,26 @@ namespace yr {
         bool clusterAlerted = false;        // 클러스터 수 상한·생성 실패 알림을 한 번만
         bool rayQueryAlerted = false;       // 광선 판 생성 실패 알림을 한 번만
         ProbeGI* probeGI = nullptr;          // setProbeGI
+        bool probeCut = false;               // 이번 보기 갱신이 끊긴 프레임(cutHistory, 프로브 재투영에 줌)
         ShaderResourceSet probeSet;          // 세트 1 프로브 판(probeViewSet)
         const detail::GfxObject* probeHandles[17]{};   // 프로브 판에 든 핸들(바뀌면 다시 만듦)
         bool probeAlerted = false;          // 프로브 판 생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
+    };
+
+    /// 광선 기법의 맞은 점이 삼각형 기하(위치·인덱스)를 읽는 길(SceneAccelBuilder::setGeometryAccess, spec-09b RT3b). 셰이더 쪽은
+    /// scene_geometry.glsl 의 yrSceneTriangle 하나이고, 길이 늘면 그 몸만 갈아 끼웁니다.
+    enum class SceneGeometryAccess : uint8_t {
+        /// 읽지 않음(기하 풀을 만들지 않음, 기본).
+        NONE,
+        /// 기하 풀: 빌더가 BLAS 를 만든 메시의 버퍼 한 벌(MeshByteLayout 배치)을 저장 버퍼 하나(geometryPool, 메시마다 16 바이트 정렬)에
+        /// GPU 로 복사해 두고(ComputePass::copyMesh), 인스턴스 저장 버퍼 칸마다 표 칸(geometryTable, 32B — scene_geometry.glsl
+        /// YrSceneGeometry)을 둡니다. 광선 기법에 쓰는 메시의 메모리가 두 배입니다. 메시 모음이 바뀐 씬 갱신에 풀을 새로 만들어 통째로 다시
+        /// 복사합니다(핸들이 바뀜). 정점 간격·위치 오프셋이 4 의 배수가 아닌 메시는 그 칸을 무효로 둡니다.
+        POOL,
+        // 바인드리스가 들어오면 BINDLESS(메시 버퍼를 그대로 읽음)를 여기에 더합니다(사용자 2026-11-09 — 다시 볼 자리).
     };
 
     /// 씬 하나의 가속 구조 빌더(머리말 "광선", spec-09a RT2). 컴퓨트 노드이고(기록 콜백은 자기), 광선을 읽는 패스 노드의 선행으로
@@ -1318,8 +1333,18 @@ namespace yr {
         Scene3DBase* getScene() const noexcept { return scene; }
         /// 마지막 씬 갱신이 모은 TLAS(셰이더 세트의 ACCELERATION_STRUCTURE 자리). 없으면 빈 핸들. 용량을 늘리면 핸들이 바뀝니다.
         const AccelerationStructure& topLevel() const noexcept { return tlas; }
-        /// 들고 있는 BLAS 와 TLAS 결과 버퍼의 바이트 합(측정용, AccelerationStructure::memorySize).
+        /// 들고 있는 BLAS 와 TLAS 결과 버퍼의 바이트 합(측정용, AccelerationStructure::memorySize). 기하 풀·표는 geometryMemorySize.
         uint64_t memorySize() const;
+
+        /// 맞은 점의 기하 접근(SceneGeometryAccess). 다음 씬 갱신부터 따릅니다(NONE 이면 풀·표를 놓음). 기본 NONE.
+        void setGeometryAccess(SceneGeometryAccess access);
+        SceneGeometryAccess getGeometryAccess() const noexcept { return geometryAccess; }
+        /// 기하 풀(POOL, 읽기 전용 저장 버퍼 — uint 단어 배열)과 표(인스턴스 저장 버퍼 칸 번호 자리, 32B 칸). 없으면 빈 핸들. 핸들이 바뀔 수
+        /// 있어 쓸 때마다 다시 읽습니다. 풀은 빌더 노드의 실행이 채우므로 읽는 노드는 빌더의 뒤입니다.
+        const StorageBuffer& geometryPool() const noexcept { return pool; }
+        const StorageBuffer& geometryTable() const noexcept { return table; }
+        /// 풀·표의 바이트 합(측정용).
+        uint64_t geometryMemorySize() const noexcept { return poolBytes + tableBytes; }
 
     private:
         struct BottomKey {
@@ -1348,6 +1373,21 @@ namespace yr {
         AccelerationStructure tlas;
         Scene3DBase* scene = nullptr;
         bool alerted = false;                               // 생성 실패 알림을 한 번만
+        // ---- 기하 풀(SceneGeometryAccess::POOL, spec-09b RT3b) ----
+        struct PoolMesh {
+            Mesh mesh;
+            MeshByteLayout layout;
+            uint32_t offset;        // 풀 안 바이트 자리
+        };
+        SceneGeometryAccess geometryAccess = SceneGeometryAccess::NONE;
+        std::vector<PoolMesh> poolMeshes;                   // 풀에 든 메시(자리 순)
+        std::vector<uint32_t> tableWords;                   // 표 칸(지난 것 — 같으면 올리지 않음)
+        std::vector<uint32_t> instanceFirst;                // 모으는 중: instances 의 첫 인덱스(같은 자리)
+        std::vector<const Mesh*> instanceMesh;              // 모으는 중: instances 의 메시(bottoms 칸의 것)
+        StorageBuffer pool, table;
+        uint64_t poolBytes = 0, tableBytes = 0;
+        bool poolDirty = false;                             // 다음 실행에서 풀을 통째로 복사
+        bool poolAlerted = false;
     };
 
     // ================================================================ 2D

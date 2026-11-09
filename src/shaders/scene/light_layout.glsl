@@ -32,6 +32,16 @@ struct YrShadow {
 
 // 프로브 판(spec-09b RT3a, YR_PROBE_GI): 세트 1 이 probe_layout.glsl 꼴(정적 UBO 0 · 보기 1 · 기록 2 · 텍스처 3~5 · 샘플러 6·7)이라
 // 보기 UBO 가 바인딩 1 이고 그림자 아틀라스·비교 샘플러는 probe_layout.glsl 이 선언합니다. 클러스터·광선 판과 함께 쓰지 않습니다.
+// 프로브 컴퓨트 판(spec-09b RT3b, YR_PROBE_COMPUTE — ProbeGI 의 컴퓨트 셰이더만): YR_PROBE_GI 와 같되 세트 1 이 ProbeParams 0 · 보기 1 ·
+// 클립맵 2 · 선형 샘플러 3 이고(probe_layout.glsl) 그림자 아틀라스가 없어 yrShadow·yrShadowSlot 을 빼냅니다.
+#ifdef YR_PROBE_COMPUTE
+#ifndef YR_PROBE_GI
+#define YR_PROBE_GI
+#endif
+#ifndef YR_LIGHT_NO_INSTANCE
+#define YR_LIGHT_NO_INSTANCE
+#endif
+#endif
 #ifdef YR_PROBE_GI
 #if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
 #error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
@@ -158,6 +168,7 @@ vec3 yrLightIncoming(YrLight light, vec3 world, out vec3 l) {
     return radiance;
 }
 
+#ifndef YR_PROBE_COMPUTE
 // 그림자 칸 slot 에서 월드 점 world 가 빛을 받는 비율(0~1). 3×3 PCF(하드웨어 선형 비교, 칸 가장자리 1.5 텍셀 안으로 자름).
 // 칸 밖(클립 xy 가 -1~1 밖, 깊이가 0~1 밖, w ≤ 0)이면 1. 비교는 받는 점 깊이 ≥ 저장 깊이(역 Z)면 빛.
 float yrShadowSlot(int slot, vec3 world) {
@@ -200,6 +211,7 @@ float yrShadow(YrLight light, vec3 world, vec3 normal) {
     }
     return 1.0;
 }
+#endif
 
 // 월드 점 world 에서 카메라 쪽 방향(정규화). 직교 카메라는 카메라 +Z 의 반대입니다.
 vec3 yrViewDirection(vec3 world) {
