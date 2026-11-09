@@ -161,9 +161,10 @@ namespace yr {
                 return (g & 1) == 0 && g != seen;
             }
 
-            void workerLoop() {
+            /// seen0 은 띄울 때의 세대입니다. 스레드가 실제로 돌기 전에 낸 첫 일을 "이미 본 것"으로 잡지 않게, 띄우는 쪽이 넘깁니다.
+            void workerLoop(uint64_t seen0) {
                 t_inTensorTask = true;
-                uint64_t seen = generation_.load(std::memory_order_seq_cst) & ~uint64_t(1);
+                uint64_t seen = seen0;
                 for (;;) {
                     // 잠깐 회전하며 새 일을 기다리고, 없으면 잠듦.
                     const auto spinUntil = std::chrono::steady_clock::now() + SPIN_BEFORE_SLEEP;
@@ -195,7 +196,8 @@ namespace yr {
             void startThreads(uint32_t n) {
                 stop_.store(false, std::memory_order_relaxed);
                 threads_.reserve(n);
-                for (uint32_t i = 0; i < n; ++i) { threads_.emplace_back([this] { workerLoop(); }); }
+                const uint64_t g0 = generation_.load(std::memory_order_seq_cst) & ~uint64_t(1);
+                for (uint32_t i = 0; i < n; ++i) { threads_.emplace_back([this, g0] { workerLoop(g0); }); }
             }
 
             /// submit_ 를 쥔 채(또는 소멸 때) 부릅니다.

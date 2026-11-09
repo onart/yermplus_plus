@@ -904,7 +904,7 @@ static void parbench(SimdLevel level) {
         a = ba.base; o = bo.base;
         const double aP = bestOf(9, reps, [&] { tensor::add(TensorMutView(o, { n }), TensorView(a, { n }), TensorView(bb.base, { n })); std::swap(o, a); });
         const double sP = bestOf(9, reps, [&] { const float s = tensor::sum(TensorView(ba.base, { n })); ba.base[0] = s * 0.0f + ba.base[0]; });
-        std::printf("%-8zu %12.2f %12.2f %12.2f %12.2f\n", n, a1 * 1e6, a1 / aP, s1 * 1e6, s1 / sP);
+        std::printf("%-8zu %12.2f %12.2f %12.2f %12.2f   par(us) add %.2f sum %.2f\n", n, a1 * 1e6, a1 / aP, s1 * 1e6, s1 / sP, aP * 1e6, sP * 1e6);
         std::fflush(stdout);
     }
     std::printf("%-8s %12s %12s\n", "matmul", "1T(us)", "x");
@@ -916,7 +916,7 @@ static void parbench(SimdLevel level) {
         tensor::setSingleThreaded(false);
         tensor::setParallelThreshold(TensorWork::MATMUL, 0);
         const double tP = bestOf(7, reps, [&] { tensor::matmul(TensorMutView(bo.base, { m, m }), TensorView(ba.base, { m, m }), TensorView(bb.base, { m, m })); ba.base[0] = bo.base[0] * 0.0f + ba.base[0]; });
-        std::printf("%-8zu %12.2f %12.2f   (M*N*K = %zu)\n", m, t1 * 1e6, t1 / tP, m * m * m);
+        std::printf("%-8zu %12.2f %12.2f   (M*N*K = %zu)   par(us) %.2f\n", m, t1 * 1e6, t1 / tP, m * m * m, tP * 1e6);
         std::fflush(stdout);
     }
 }
