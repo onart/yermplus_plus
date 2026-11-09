@@ -4,13 +4,18 @@
 // deferred_tm 은 TONEMAPPED(서브패스 셋, 사슬 결과 = 첨부 0).
 // 장면: lighting 블록(block_lighting.cpp)과 같은 바닥 + 상자 넷 + 빛·스폿 그림자에, 조각 셰이더를 바꾼 SOLID 상자 하나(빌트인 forward 조각
 // 셰이더를 "윗단 셰이더"로 줌 — G 버퍼에 못 담아 forward 전용 종류로 그려짐)와 반투명 판 하나(BLENDED, 알파 0.5, 상자 앞)를 더합니다.
+// 장면은 장 파일 tests/gpu/stages/deferred.yrstage(spec-12 J3, 팩 yr_gputest_stages)를 놓아 만듭니다(옮기기 전 코드 배치와 이미지 차 0).
 // 환경 변수: YR_LIGHT_CLUSTERS=1 이면 두 보기 다 빛 클러스터를 켬(forward+ 판). YR_SHADOWOFF=1 이면 아틀라스를 주지 않음.
 // 검사: 성분마다 8비트 |차| ≤ 3, 넘는 픽셀 ≤ 0.1%(실루엣 가장자리), 그려진 픽셀이 넉넉히 있음.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
 #include "../../src/math/yr_projection.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 #include "scene/lit_frag_yrsh.h"
@@ -36,36 +41,12 @@ namespace yr {
                 clusters = cl && cl[0] == '1';
                 for (View3D* v : { &deferredView, &forwardView }) {
                     v->addScene(&scene);
-                    v->camera.attachTo(&cam);
-                    v->setPerspective(0.9f, 0.1f, 100.0f);
                     v->setExposure(0.8f);
                 }
                 for (ToneMapper* t : { &chainTone, &forwardTone }) { t->setExposure(0.8f); }
-                cam.setLocalPosition(vec3(0, 2.0f, -1.0f));
-                cam.setLocalRotation(quat::rotation(vec3(1, 0, 0), 0.3f));
                 scene.setAmbient(vec3(0.08f, 0.09f, 0.12f), vec3(0.03f, 0.02f, 0.015f));
-                vec3 d(0.5f, -0.7f, 0.4f); d = d / d.length();
-                dirT.setLocalRotation(fromZ(d));
-                dir.setType(LightType::DIRECTIONAL); dir.setIntensity(1.2f); dir.setColor(vec3(1.0f, 0.95f, 0.85f));
-                dir.source.attachTo(&dirT);
-                pointT[0].setLocalPosition(vec3(-2.6f, 1.2f, 5.2f));
-                pointT[1].setLocalPosition(vec3(1.8f, 1.0f, 9.0f));
-                const vec3 pc[2] = { vec3(1.0f, 0.5f, 0.3f), vec3(0.3f, 0.6f, 1.0f) };
-                for (int i = 0; i < 2; ++i) {
-                    point[i].setType(LightType::POINT); point[i].setRange(6.0f); point[i].setIntensity(5.0f); point[i].setColor(pc[i]);
-                    point[i].source.attachTo(&pointT[i]);
-                }
-                const vec3 sp(-4.0f, 3.5f, 4.0f);
-                vec3 sd = vec3(0.5f, -0.6f, 8.5f) - sp; sd = sd / sd.length();
-                spotT.setLocalPosition(sp);
-                spotT.setLocalRotation(fromZ(sd));
-                spot.setType(LightType::SPOT); spot.setRange(16.0f); spot.setIntensity(45.0f); spot.setSpotAngles(0.35f, 0.55f);
-                spot.setColor(vec3(0.9f, 1.0f, 0.7f));
-                spot.source.attachTo(&spotT);
-                for (SceneLight<>* l : { &dir, &point[0], &point[1], &spot }) { scene.addLight(l); }
                 spotView.addScene(&scene);
                 spotView.setLightsEnabled(false);
-                spotView.camera.attachTo(&spotT);
                 spotProjection = perspective<cmat4>(1.2f, 1.0f, 0.5f, 16.0f, ClipConvention::STANDARD);
                 spotView.setProjectionMatrix(spotProjection);
             }
@@ -78,6 +59,7 @@ namespace yr {
                 chainTone.clearTarget();
                 forwardTone.clearTarget();
                 atlas.clearTarget();
+                stage.unload();
             }
 
             RenderPassCreationOptions passOptions() const override {
@@ -237,14 +219,16 @@ namespace yr {
             uint32_t W = 0, H = 0, half = 0;
             View3D deferredView, forwardView;
             Scene3D<> scene;
-            Transform3D<> cam, dirT, pointT[2], spotT;
-            SceneLight<> dir, point[2], spot;
             LitPipeline lit;
-            LitMaterial mats[7];
             ShaderModule customFs[4];   // 보통·sRGB·forward+ 보통·forward+ sRGB
-            Mesh floorMesh, boxMesh, paneMesh;
-            Transform3D<> floorT, boxT[5], paneT;
-            RenderItem3D<> floorItem, boxItem[5], paneItem;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            std::unique_ptr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* spotT = nullptr;
+            SceneLight<>* spot = nullptr;
             DeferredLighting lighting;
             ToneMapper chainTone, forwardTone;
             RenderPassChain chain;
@@ -261,43 +245,6 @@ namespace yr {
             cmat4 spotProjection;
             Texture atlasTex;
 
-            static quat fromZ(const vec3& d) {
-                const vec3 z(0, 0, 1);
-                const vec3 axis(z.y * d.z - z.z * d.y, z.z * d.x - z.x * d.z, z.x * d.y - z.y * d.x);
-                const float s = axis.length(), c = z.dot(d);
-                if (s < 1e-6f) { return quat(); }
-                return quat::rotation(axis / s, std::atan2(s, c));
-            }
-
-            static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
-                struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
-                for (int f = 0; f < faces; ++f) {
-                    const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
-                    const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
-                    const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
-                    const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
-                    idx.insert(idx.end(), q, q + 6);
-                }
-                MeshCreationOptions mo;
-                mo.vertices = vtx.data(); mo.vertexCount = uint32_t(vtx.size()); mo.vertexStride = sizeof(V);
-                mo.indices = idx.data(); mo.indexCount = uint32_t(idx.size()); mo.indexSize = 2;
-                return Graphics::createMesh(mo);
-            }
-
-            void place(RenderItem3D<>& it, Transform3D<>& t, const Mesh& m, uint32_t count, const vec3& at, const vec3& half_, LitMaterial* material) {
-                t.setLocalPosition(at);
-                it.setLocalAABB(AABB3D(vec4(-half_.x, -half_.y, -half_.z, 0), vec4(half_.x, half_.y, half_.z, 0)));
-                it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(material);
-                SceneGeometry g; g.mesh = m; g.count = count;
-                it.setGeometry(g);
-                it.source.attachTo(&t);
-                scene.add(&it);
-            }
-
             /// 스폿 그림자 칸 하나(아틀라스 전체).
             bool buildShadow() {
                 RenderPassCreationOptions ao;
@@ -313,10 +260,10 @@ namespace yr {
                 bool ok = atlas.setTarget(&atlasNode, 1, &sk, 1) && atlas.addView(&spotView, 10, 0.0f, 0.0f, 1024.0f, 1024.0f);
                 ShadowSlot slot;
                 cmat4 inv;
-                spotT.getGlobalTransform().affineInverse(&inv);
+                spotT->getGlobalTransform().affineInverse(&inv);
                 slot.viewProj = spotProjection * inv;
                 slot.rect = vec4(0.0f, 0.0f, 1.0f, 1.0f);
-                ok = ok && spot.setShadow(&slot, 1, 0.03f, 0.0f);
+                ok = ok && spot->setShadow(&slot, 1, 0.03f, 0.0f);
                 if (!ok) { YR_LOG("[deferred] shadow setup\n"); return false; }
                 const char* off = std::getenv("YR_SHADOWOFF");
                 if (!(off && off[0] == '1')) {
@@ -344,51 +291,45 @@ namespace yr {
                     customFs[i] = Graphics::createShaderModule(sm);
                     if (!customFs[i]) { YR_LOG("[deferred] custom fragment %d (%u)\n", i, unsigned(Graphics::lastResult())); return false; }
                 }
-                struct M { vec4 base; float metal, rough; vec3 emissive; };
-                const M ms[7] = {
-                    { vec4(0.7f, 0.7f, 0.65f, 1), 0.0f, 0.8f, vec3(0, 0, 0) },        // 바닥
-                    { vec4(0.9f, 0.2f, 0.15f, 1), 0.0f, 0.35f, vec3(0, 0, 0) },
-                    { vec4(0.95f, 0.8f, 0.4f, 1), 1.0f, 0.25f, vec3(0, 0, 0) },        // 금속
-                    { vec4(0.2f, 0.5f, 0.9f, 1), 0.3f, 0.6f, vec3(0.6f, 0.3f, 0.1f) }, // 방출
-                    { vec4(0.6f, 0.9f, 0.5f, 1), 0.0f, 0.1f, vec3(0, 0, 0) },          // 매끈
-                    { vec4(0.8f, 0.4f, 0.9f, 1), 0.5f, 0.4f, vec3(0, 0, 0) },          // forward 전용(윗단 셰이더)
-                    { vec4(0.3f, 0.9f, 0.9f, 0.5f), 0.0f, 0.3f, vec3(0, 0, 0) },       // 반투명 판
-                };
-                bool ok = true;
-                for (int i = 0; i < 7; ++i) {
-                    if (i == 5) {
-                        ok = ok && mats[i].create(lit, LitMode::SOLID, &customFs[0], hdr ? nullptr : &customFs[1],
-                                                  storage ? &customFs[2] : nullptr, storage && !hdr ? &customFs[3] : nullptr);
+                // 장(머티리얼은 시험 머티리얼 글, CUSTOM 은 위의 윗단 셰이더)
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[deferred] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
                     }
-                    else { ok = ok && mats[i].create(lit, i == 6 ? LitMode::BLENDED : LitMode::SOLID); }
-                    ok = ok && mats[i].setBaseColor(ms[i].base) && mats[i].setMetallic(ms[i].metal)
-                        && mats[i].setRoughness(ms[i].rough) && mats[i].setEmissive(ms[i].emissive);
+                    attached = true;
                 }
-                {
-                    const vec3 c(0, 0, 0), u(0, 0, 15), v(10, 0, 0), n(0, 1, 0);
-                    floorMesh = makeQuads(&c, &u, &v, &n, 1);
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = std::make_unique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                materialContext.custom[0] = &customFs[0];
+                materialContext.custom[1] = hdr ? nullptr : &customFs[1];
+                materialContext.custom[2] = storage ? &customFs[2] : nullptr;
+                materialContext.custom[3] = storage && !hdr ? &customFs[3] : nullptr;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[deferred] stage loaders\n");
+                    return false;
                 }
-                {
-                    const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1), h(0.6f, 0.6f, 0.6f);
-                    const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
-                    const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
-                    const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
-                    const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
-                    boxMesh = makeQuads(cs, us, vs, ns, 6);
+                if (!stage.loadSync(*assets, "stages/deferred.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[deferred] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
                 }
-                {
-                    const vec3 c(0, 0, 0), u(0, 0.7f, 0), v(0.9f, 0, 0), n(0, 0, -1);   // 카메라(-Z 쪽)를 봄
-                    paneMesh = makeQuads(&c, &u, &v, &n, 1);
-                }
-                if (!ok || !floorMesh || !boxMesh || !paneMesh) { YR_LOG("[deferred] materials or meshes (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                place(floorItem, floorT, floorMesh, 6, vec3(0, -0.6f, 10.0f), vec3(10, 0.01f, 15), &mats[0]);
-                const vec3 at[5] = { vec3(-1.4f, 0.0f, 6.5f), vec3(0.2f, 0.0f, 8.0f), vec3(1.6f, 0.0f, 6.0f), vec3(-0.4f, 0.0f, 10.5f),
-                                     vec3(2.6f, 0.0f, 9.0f) };
-                for (int i = 0; i < 5; ++i) {
-                    boxT[i].setLocalRotation(quat::rotation(vec3(0, 1, 0), 0.4f * float(i + 1)));
-                    place(boxItem[i], boxT[i], boxMesh, 36, at[i], vec3(0.9f, 0.9f, 0.9f), &mats[1 + i]);
-                }
-                place(paneItem, paneT, paneMesh, 6, vec3(-0.6f, 0.2f, 4.6f), vec3(0.9f, 0.7f, 0.01f), &mats[6]);
+                const auto cam = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                const auto st = stage.find(StageKey("spot")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                const auto sl = stage.find(StageKey("spot")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                if (!cam || !st || !sl || !cam->applyTo(deferredView) || !cam->applyTo(forwardView)) { YR_LOG("[deferred] stage camera or spot\n"); return false; }
+                spotT = st->transform;
+                spot = sl->light;
+                spotView.camera.attachTo(spotT);
+                const StageSceneContext::Stats ss = stageContext.stats();
+                if (ss.itemsRegistered != 7 || ss.lightsRegistered != 4) { YR_LOG("[deferred] stage items %u lights %u\n", ss.itemsRegistered, ss.lightsRegistered); return false; }
                 return true;
             }
         };

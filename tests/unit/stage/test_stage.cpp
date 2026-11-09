@@ -926,6 +926,28 @@ static void testRegistry() {
         p.fields = { f };
         CHECK(!r.registerPart(std::move(p)));
     }
+    // 펼치기 훅은 짝(expand·expandBuild), 더 받기도 짝(assetMore·assetJoin)
+    {
+        StageRegistry::Part p = base();
+        p.expand = +[](void*, void*, const Entity&, std::vector<StageExpandNode>*) { return true; };
+        CHECK(!r.registerPart(std::move(p)));
+    }
+    {
+        StageRegistry::Part p = base();
+        p.expandBuild = +[](void*, void*, size_t, const Entity&, const Entity&) { return true; };
+        CHECK(!r.registerPart(std::move(p)));
+    }
+    {
+        StageRegistry::Part p = base();
+        StageFieldDesc f;
+        f.name = "x";
+        f.type = StageFieldType::ASSET;
+        f.assetLoad = &StageAssetOrder<Note>::load;
+        f.set = +[](void*, const void*) { return true; };
+        f.assetMore = +[](const StageAssetHold*, std::vector<StageAssetNeed>*) {};   // assetJoin 없음
+        p.fields = { f };
+        CHECK(!r.registerPart(std::move(p)));
+    }
     {
         StageRegistry::Part p = base();
         StageFieldDesc f;

@@ -232,6 +232,26 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
             "include ${yr_gputest_mesh_f_LIST}"
             "include ${yr_gputest_mesh_q_LIST}"
     )
+    # 장 블록(spec-12 J3): lighting·deferred·shadow 의 장면 배치(장 파일)와 시험 머티리얼 글, mesh_flat·mesh_expand 의 모델 장. android 는 파일 팩이 APK 에 없어 EMBED.
+    yr_add_pack(yr_gputest_stages OUTPUT gputest_stages.yrpack EMBED
+        ROOT ${_gputest_dir}/stages
+        ENTRIES
+            "stages none STAGE stages/lighting.yrstage lighting.yrstage"
+            "stages none STAGE stages/deferred.yrstage deferred.yrstage"
+            "stages none STAGE stages/shadow.yrstage shadow.yrstage"
+            "stages none STAGE stages/mesh_f_flat.yrstage mesh_f_flat.yrstage"
+            "stages none STAGE stages/mesh_f_expand.yrstage mesh_f_expand.yrstage"
+            "stages none STAGE stages/mesh_q_flat.yrstage mesh_q_flat.yrstage"
+            "stages none STAGE stages/mesh_q_expand.yrstage mesh_q_expand.yrstage"
+            "stages none MATERIAL stages/mats/floor mats/floor.txt"
+            "stages none MATERIAL stages/mats/red mats/red.txt"
+            "stages none MATERIAL stages/mats/gold mats/gold.txt"
+            "stages none MATERIAL stages/mats/glow mats/glow.txt"
+            "stages none MATERIAL stages/mats/smooth mats/smooth.txt"
+            "stages none MATERIAL stages/mats/custom mats/custom.txt"
+            "stages none MATERIAL stages/mats/glass mats/glass.txt"
+            "stages none MATERIAL stages/mats/gray mats/gray.txt"
+    )
     foreach(b ${YR_BACKENDS})
         set(app yerm_gputest_${b})
         if(YR_PLATFORM STREQUAL "android")
@@ -258,6 +278,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         yr_target_pack(${app} yr_gputest_ktx2)
         yr_target_pack(${app} yr_gputest_ui)
         yr_target_pack(${app} yr_gputest_mesh)
+        yr_target_pack(${app} yr_gputest_stages)
         if(YR_PLATFORM STREQUAL "web")
             set_target_properties(${app} PROPERTIES SUFFIX ".html")
             file(GLOB_RECURSE _assets CONFIGURE_DEPENDS ${YR_ASSET_DIR}/*)

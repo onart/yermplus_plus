@@ -5,6 +5,7 @@
 
 #include "../../../src/scene/yr_stage_scene.h"
 #include "../../../src/core/yr_mesh_format.h"
+#include "../../../src/core/yr_model_format.h"
 #include "../../../src/core/yr_pack_format.h"
 #include "../../../src/core/yr_update.h"
 #include "../../../src/platform/yr_file.h"
@@ -148,6 +149,105 @@ static std::string cpuMesh() {
     s.append(reinterpret_cast<const char*>(pos), sizeof(pos));
     s.append(reinterpret_cast<const char*>(idx), sizeof(idx));
     return s;
+}
+
+/// 부분 n 개(부분 k 는 인덱스 [3k, 3k + 3), 칸 k)짜리 CPU 전용 .yrmesh.
+static std::string cpuMeshParts(uint32_t n) {
+    MeshFileHeader h{};
+    h.magic = MESH_FILE_MAGIC;
+    h.version = MESH_FILE_VERSION;
+    h.flags = MESH_FILE_CPU_COPY;
+    h.vertexCount = 3;
+    h.positionFormat = uint32_t(MeshPositionFormat::FLOAT3);
+    h.indexCount = 3 * n;
+    h.indexSize = 4;
+    h.partCount = n;
+    h.lodCount = 1;
+    h.materialSlotCount = n;
+    h.bounds = { { -1, -1, 0 }, { 1, 1, 2 }, { 0, 0, 1 }, 1.8f };
+    MeshFileLod lod{ 0.0f, 0 };
+    const float pos[9] = { -1, -1, 0, 1, -1, 1, 0, 1, 2 };
+    std::string s;
+    s.append(reinterpret_cast<const char*>(&h), sizeof(h));
+    s.append(reinterpret_cast<const char*>(&lod), sizeof(lod));
+    for (uint32_t k = 0; k < n; ++k) {
+        MeshFilePart part{ 3 * k, 3, k, 0, h.bounds };
+        part.bounds.aabbMax[0] = 1.0f + float(k);   // 부분마다 다른 경계
+        s.append(reinterpret_cast<const char*>(&part), sizeof(part));
+    }
+    s.append(reinterpret_cast<const char*>(pos), sizeof(pos));
+    for (uint32_t k = 0; k < n; ++k) {
+        const uint32_t idx[3] = { 0, 1, 2 };
+        s.append(reinterpret_cast<const char*>(idx), sizeof(idx));
+    }
+    return s;
+}
+
+/// .yrmodel 짓기(도구 없이).
+struct ModelNodeSpec {
+    const char* name;
+    uint32_t parent;
+    uint32_t mesh;
+    float t[3];
+    float r[4];
+    float s[3];
+};
+static std::string cpuModel(const std::vector<std::pair<std::string, uint32_t>>& meshes, const std::vector<std::string>& slots,
+                            const std::vector<ModelNodeSpec>& nodes) {
+    std::string strings;
+    auto addString = [&](const std::string& x, uint32_t* off, uint32_t* len) {
+        *off = uint32_t(strings.size());
+        *len = uint32_t(x.size());
+        strings += x;
+    };
+    std::vector<ModelFileMesh> fm;
+    uint32_t firstSlot = 0;
+    for (const auto& m : meshes) {
+        ModelFileMesh x{};
+        addString(m.first, &x.pathOffset, &x.pathLength);
+        x.firstSlot = firstSlot;
+        x.slotCount = m.second;
+        firstSlot += m.second;
+        fm.push_back(x);
+    }
+    std::vector<ModelFileSlot> fs;
+    for (const std::string& p : slots) {
+        ModelFileSlot x{};
+        addString(p, &x.pathOffset, &x.pathLength);
+        fs.push_back(x);
+    }
+    std::vector<ModelFileNode> fn;
+    for (const ModelNodeSpec& n : nodes) {
+        ModelFileNode x{};
+        addString(n.name, &x.nameOffset, &x.nameLength);
+        x.parent = n.parent;
+        x.mesh = n.mesh;
+        std::memcpy(x.translation, n.t, sizeof(x.translation));
+        std::memcpy(x.rotation, n.r, sizeof(x.rotation));
+        std::memcpy(x.scale, n.s, sizeof(x.scale));
+        fn.push_back(x);
+    }
+    ModelFileHeader h{ MODEL_FILE_MAGIC, MODEL_FILE_VERSION, uint32_t(fm.size()), uint32_t(fs.size()), uint32_t(fn.size()), uint32_t(strings.size()) };
+    std::string out;
+    out.append(reinterpret_cast<const char*>(&h), sizeof(h));
+    out.append(reinterpret_cast<const char*>(fm.data()), fm.size() * sizeof(ModelFileMesh));
+    out.append(reinterpret_cast<const char*>(fs.data()), fs.size() * sizeof(ModelFileSlot));
+    out.append(reinterpret_cast<const char*>(fn.data()), fn.size() * sizeof(ModelFileNode));
+    out += strings;
+    while (out.size() % 4) { out.push_back('\0'); }
+    return out;
+}
+
+static const float Q_Z90[4] = { 0.0f, 0.0f, 0.70710678f, 0.70710678f };
+
+/// 시험 모델: 뿌리(Z 90°·크기 2) 밑 a(메시 0)·b(메시 1, 부분 둘, 비균등 크기) 밑 a(같은 이름), 이름 없는 뿌리(메시 0).
+static std::string sampleModel(const char* mesh0, const char* mesh1) {
+    return cpuModel({ { mesh0, 1 }, { mesh1, 2 } }, { "mats/red", "mats/blue", "mats/green" },
+                    { { "root", MODEL_FILE_NONE, MODEL_FILE_NONE, { 0, 1, 0 }, { Q_Z90[0], Q_Z90[1], Q_Z90[2], Q_Z90[3] }, { 2, 2, 2 } },
+                      { "a", 0, 0, { 1, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } },
+                      { "b", 0, 1, { 0, 0, 3 }, { 0, 0.6f, 0, 0.8f }, { 1, 3, 1 } },
+                      { "a", 2, 0, { 0, 2, 0 }, { 0, 0, 0, 1 }, { 0.5f, 0.5f, 0.5f } },
+                      { "", MODEL_FILE_NONE, 0, { -4, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } } });
 }
 
 static void reap() {
@@ -560,6 +660,184 @@ static void testAsync(AssetManager& assets, const StageRegistry& reg, StageScene
     CHECK(ctx.stats().items == 0 && ctx.stats().transforms == 0);
 }
 
+/// 손으로 펼친 사슬(block_mesh 의 expand 와 같은 차례: 잇고 → 지역 → 전단 0). host 가 있으면 그 밑.
+static void handChain(const ModelAsset& m, Transform3D<>* host, std::unique_ptr<Transform3D<>[]>* out) {
+    *out = std::make_unique<Transform3D<>[]>(m.nodeCount());
+    for (uint32_t i = 0; i < m.nodeCount(); ++i) {
+        const ModelNode& n = m.node(i);
+        Transform3D<>& t = (*out)[i];
+        Transform3D<>* parent = n.parent != MODEL_FILE_NONE ? &(*out)[n.parent] : host;
+        if (parent) { parent->addChild(&t); }
+        t.setLocalPosition(vec3(n.translation[0], n.translation[1], n.translation[2]));
+        t.setLocalRotation(quat(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]));
+        t.setLocalScale(vec3(n.scale[0], n.scale[1], n.scale[2]));
+        t.setLocalShear(Transform3D<>::Shear());
+    }
+}
+
+static bool sameMatrix(const Transform3D<>& a, const Transform3D<>& b) {
+    const auto x = a.getGlobalTransform(), y = b.getGlobalTransform();
+    return std::memcmp(&x, &y, sizeof(x)) == 0;
+}
+
+static void testModel(AssetManager& assets, const StageRegistry& reg, StageSceneContext& ctx, Scene3D<>& scene) {
+    const StageSceneContext::Stats base = ctx.stats();
+    AssetRef<ModelAsset> model;
+    {
+        AssetReceipt<ModelAsset> rc;
+        assets.order<ModelAsset>("models/m", &rc);
+        assets.wait(rc.order());
+        CHECK(rc.status() == AssetReceipt<ModelAsset>::Status::RECEIVED);
+        model = rc.ref();
+    }
+    if (!model) { return; }
+    // ---- FLAT: 노드 하나, 항목은 부분마다(1 + 2 + 1 + 1), 안쪽 Transform 은 모델 노드마다. 같은 모델 둘은 해석 데이터 하나.
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "flat.yrstage", reg));
+        CHECK(s.failures() == 0 && s.lastReason() == Stage::Reason::NONE && s.nodeCount() == 2 && s.stats().expanded == 0);
+        CHECK(s.stats().assets == 1 + 2 + 3);   // 모델 하나(두 번 써도), 메시 둘, 머티리얼 셋
+        const StageSceneContext::Stats st = ctx.stats();
+        CHECK(st.items == base.items + 10 && st.itemsRegistered == base.itemsRegistered + 10);
+        CHECK(st.transforms == base.transforms + 1 + 5 + 5);   // 노드 Transform 하나 + 안쪽 5 × 2
+        const Entity e = s.find(StageKey("flat"));
+        const auto r = e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        const auto r2 = s.find(StageKey("again")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(r && t && r2 && r->model && r->model.get() == r2->model.get() && r->model->model.get() == model.get());
+        CHECK(r->item == nullptr && r->items.size() == 5 && r->inner.size() == 5 && r->form == StageRenderItem::Form::FLAT);
+        if (r && t && r->items.size() == 5 && r->inner.size() == 5) {
+            std::unique_ptr<Transform3D<>[]> hand;
+            Transform3D<> host;
+            host.setLocalPosition(vec3(5, 0, 0));
+            handChain(*model, &host, &hand);
+            bool same = true;
+            for (uint32_t i = 0; i < 5; ++i) { same = same && sameMatrix(*r->inner[i], hand[i]); }
+            CHECK(same);
+            // 항목: 노드 차례 → 부분 차례, 머티리얼은 모델의 칸, 출처는 그 노드의 안쪽 칸, motion 은 모든 항목
+            const char* tags[5] = { "red", "blue", "green", "red", "red" };
+            const uint32_t nodeOf[5] = { 1, 2, 2, 3, 4 };
+            bool items = true;
+            for (uint32_t i = 0; i < 5; ++i) {
+                const RenderItem3D<>* it = r->items[i];
+                items = items && it->getMaterial() && static_cast<TestMaterial*>(it->getMaterial())->tag == tags[i];
+                items = items && it->getMotion() == SceneMotion::SEMI && it->getGeometry().count == 3;
+                const cmat4 x = it->source.getGlobalTransform(), y = hand[nodeOf[i]].getGlobalTransform();
+                items = items && std::memcmp(&x, &y, sizeof(cmat4)) == 0;
+            }
+            CHECK(items);
+            CHECK(r->items[1]->getGeometry().first == 0 && r->items[2]->getGeometry().first == 3 && r->items[2]->getLocalAABB().max.x == 2.0f);
+        }
+        // write: 모델 경로 + form, 노드는 둘 그대로
+        const std::string w = s.write(reg);
+        CHECK(w.find("\"model\": \"models/m\"") != std::string::npos && w.find("\"form\": \"FLAT\"") != std::string::npos);
+        CHECK(w.find("\"motion\": \"SEMI\"") != std::string::npos);   // 모델 항목의 motion 도 씀
+    }
+    reap();
+    CHECK(ctx.stats().items == base.items && ctx.stats().transforms == base.transforms && ctx.stats().itemsRegistered == base.itemsRegistered);
+    // ---- EXPAND: 모델 노드 다섯이 장 노드로. 열쇠 "host/이름", 겹친 "a" 둘과 빈 이름은 열쇠 없음(실패 3).
+    std::string written;
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "expand.yrstage", reg));
+        CHECK(s.state() == Stage::State::READY && s.failures() == 3 && s.lastReason() == Stage::Reason::EXPAND_KEY);
+        CHECK(s.nodeCount() == 2 + 5 && s.stats().expanded == 5 && s.stats().nodes == 7);
+        const Entity host = s.find(StageKey("host"));
+        const Entity root = s.find(StageKey("host/root"));
+        const Entity b = s.find(StageKey("host/b"));
+        CHECK(!detail::EntityInternal::isEmpty(root) && !detail::EntityInternal::isEmpty(b));
+        CHECK(detail::EntityInternal::isEmpty(s.find(StageKey("host/a"))) && detail::EntityInternal::isEmpty(s.find(StageKey("host/"))));
+        CHECK(s.parent(StageKey("host/root")) == host && s.parent(StageKey("host/b")) == root);
+        const StageSceneContext::Stats st = ctx.stats();
+        CHECK(st.items == base.items + 5 + 1 && st.itemsRegistered == base.itemsRegistered + 5 + 1);   // + look
+        CHECK(st.transforms == base.transforms + 1 + 5);
+        const auto hr = host.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(hr && hr->items.empty() && hr->item == nullptr && hr->form == StageRenderItem::Form::EXPAND);
+        const auto br = b.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        const auto bt = b.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        const auto ht = host.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        CHECK(br && bt && ht && br->items.size() == 2 && br->model.get() == hr->model.get());
+        if (br && br->items.size() == 2) {
+            // 머티리얼은 모델의 칸(메시 1 의 칸 1·2), motion 은 펼친 부품의 값
+            const Material* m0 = br->items[0]->getMaterial();
+            const Material* m1 = br->items[1]->getMaterial();
+            CHECK(m0 && m1 && static_cast<const TestMaterial*>(m0)->tag == "blue" && static_cast<const TestMaterial*>(m1)->tag == "green");
+            CHECK(br->items[0]->getMotion() == SceneMotion::SEMI && br->items[1]->getMotion() == SceneMotion::SEMI);
+        }
+        CHECK(!root.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>());   // 메시 없는 노드는 Transform 만
+        if (bt && ht) {
+            std::unique_ptr<Transform3D<>[]> hand;
+            Transform3D<> h2;
+            h2.setLocalPosition(vec3(0, 0, 7));
+            handChain(*model, &h2, &hand);
+            CHECK(sameMatrix(*bt->transform, hand[2]));
+            if (br && br->items.size() == 2) {
+                const cmat4 x = br->items[1]->source.getGlobalTransform(), y = hand[2].getGlobalTransform();
+                CHECK(std::memcmp(&x, &y, sizeof(cmat4)) == 0);
+            }
+            CHECK(sameMatrix(*root.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>()->transform, hand[0]));
+        }
+        // 시트 참조가 펼친 노드를 가리킴(풀기는 펼친 뒤)
+        const auto lk = s.find(StageKey("look")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(bool(lk));
+        written = s.write(reg);
+        CHECK(written.find("host/") == std::string::npos && written.find("\"root\"") == std::string::npos);
+        CHECK(written.find("\"form\": \"EXPAND\"") != std::string::npos);
+        // detach: 펼친 노드도 떼어 감
+        ScopedEntity taken = s.detach(StageKey("host/b"));
+        CHECK(taken && s.nodeCount() == 6 && detail::EntityInternal::isEmpty(s.find(StageKey("host/b"))));
+    }
+    reap();
+    CHECK(ctx.stats().items == base.items && ctx.stats().transforms == base.transforms && ctx.stats().itemsRegistered == base.itemsRegistered);
+    // 왕복: 쓴 것을 다시 놓으면 같은 노드·같은 쓰기
+    {
+        MemoryPack again;
+        again.add(AssetType::STAGE, "written.yrstage", written);
+        CHECK(again.attach());
+        Stage s;
+        CHECK(s.loadSync(assets, "written.yrstage", reg));
+        CHECK(s.nodeCount() == 7 && s.stats().expanded == 5 && s.failures() == 3);
+        CHECK(s.write(reg) == written);
+    }
+    reap();
+    // ---- 열쇠 없는 노드가 펼친 것은 찾지 못함(품기처럼 '#번호/'), 품은 노드의 경로("host/b")와 겹친 이름은 열쇠 없음
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "expandnokey.yrstage", reg));
+        CHECK(s.nodeCount() == 1 + 5 && s.stats().expanded == 5 && s.failures() == 3);
+        CHECK(detail::EntityInternal::isEmpty(s.find(StageKey("/root"))) && detail::EntityInternal::isEmpty(s.find(StageKey("root"))));
+    }
+    reap();
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "expandembed.yrstage", reg));
+        CHECK(s.nodeCount() == 2 + 5 && s.stats().expanded == 5 && s.failures() == 4 && s.lastReason() == Stage::Reason::EXPAND_KEY);
+        const Entity b = s.find(StageKey("host/b"));
+        CHECK(!detail::EntityInternal::isEmpty(b) && !b.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>());   // 품은 노드 그대로
+        CHECK(!detail::EntityInternal::isEmpty(s.find(StageKey("host/root"))));
+    }
+    reap();
+    // ---- 실패: 모델의 메시 하나를 못 받으면 그 부품만 빔(알림·실패 수·ASSET_FAILED), mesh 와 model 을 함께 주면 칸 오류, 관리자 없이는 NO_LOADER
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "modelfail.yrstage", reg));
+        CHECK(s.state() == Stage::State::READY && s.stats().partsDropped == 2 && s.lastReason() == Stage::Reason::BAD_VALUE);
+        CHECK(s.failures() == 5);   // 빠진 부품 둘 + 둘 다 줌 + 칸 넘침(FLAT 마무리·EXPAND 아이)
+        CHECK(!s.find(StageKey("broken")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>());
+        CHECK(!s.find(StageKey("missing")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>());
+        CHECK(ctx.stats().itemsRegistered == base.itemsRegistered);
+    }
+    reap();
+    {
+        Stage s;
+        StageRecord rec = parseOk(R"({ "stage": 1, "nodes": [ { "key": "m", "parts": [ { "type": "RenderItem", "model": "models/m" } ] } ] })");
+        CHECK(s.place(rec, reg) && s.stats().partsDropped == 1 && s.loadResult() == AssetLoadResult::NO_LOADER);
+    }
+    reap();
+    CHECK(ctx.stats().items == base.items && ctx.stats().transforms == base.transforms);
+    (void)scene;
+}
+
 static void testRegistry(StageSceneContext& ctx) {
     StageRegistry r;
     CHECK(ctx.registerParts<TestMaterial>(r));
@@ -605,6 +883,30 @@ int main() {
         { "type": "RenderItem", "mesh": "yr:quad 1 1", "material": "mats/blue" } ] } ] })");
     pack.add(AssetType::STAGE, "async2.yrstage", R"({ "stage": 1, "nodes": [ { "key": "q", "parts": [
         { "type": "RenderItem", "mesh": "yr:quad 1 1", "material": "mats/green" } ] } ] })");
+    pack.add(AssetType::STAGE, "flat.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "flat", "parts": [ { "type": "Transform", "position": [5, 0, 0] },
+                                    { "type": "RenderItem", "model": "models/m", "motion": "SEMI" } ] },
+        { "key": "again", "parts": [ { "type": "RenderItem", "model": "models/m", "form": "FLAT" } ] } ] })");
+    pack.add(AssetType::STAGE, "expand.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "host", "parts": [ { "type": "RenderItem", "model": "models/m", "form": "EXPAND", "motion": "SEMI" }, { "type": "Transform", "position": [0, 0, 7] } ] },
+        { "key": "look", "parts": [ { "type": "RenderItem", "mesh": "yr:box 1 1 1" } ] } ] })");
+    pack.add(AssetType::STAGE, "expandnokey.yrstage", R"({ "stage": 1, "nodes": [
+        { "parts": [ { "type": "RenderItem", "model": "models/m", "form": "EXPAND" } ] } ] })");
+    pack.add(AssetType::STAGE, "expandembed.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "host", "embed": "inner.yrstage", "parts": [ { "type": "RenderItem", "model": "models/m", "form": "EXPAND" } ] } ] })");
+    pack.add(AssetType::STAGE, "inner.yrstage", R"({ "stage": 1, "nodes": [ { "key": "b" } ] })");
+    pack.add(AssetType::STAGE, "modelfail.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "broken", "parts": [ { "type": "RenderItem", "model": "models/broken" } ] },
+        { "key": "missing", "parts": [ { "type": "RenderItem", "model": "models/none" } ] },
+        { "key": "both", "parts": [ { "type": "RenderItem", "model": "models/m", "mesh": "yr:box 1 1 1" } ] },
+        { "key": "short", "parts": [ { "type": "RenderItem", "model": "models/short" } ] },
+        { "key": "shortx", "parts": [ { "type": "RenderItem", "model": "models/short", "form": "EXPAND" } ] } ] })");
+    pack.add(AssetType::MODEL, "models/m", sampleModel("meshes/tri", "meshes/two"));
+    pack.add(AssetType::MODEL, "models/broken", sampleModel("meshes/tri", "meshes/none"));
+    // 메시의 부분 칸(둘)이 모델이 준 칸 수(하나)를 넘음
+    pack.add(AssetType::MODEL, "models/short", cpuModel({ { "meshes/two", 1 } }, { "mats/red" },
+                                                        { { "n", MODEL_FILE_NONE, 0, { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } } }));
+    pack.add(AssetType::MESH, "meshes/two", cpuMeshParts(2));
     pack.add(AssetType::MESH, "meshes/tri", cpuMesh());
     pack.add(AssetType::MATERIAL, "mats/floor", "floor");
     pack.add(AssetType::MATERIAL, "mats/red", "red");
@@ -627,12 +929,14 @@ int main() {
             assets.addLoader<StageRecord>();
             assets.addLoader<MeshAsset>();
             assets.addLoader<TestMaterial>();
+            assets.addLoader<ModelAsset>();
             testRegistry(ctx);
             testPlaceAndUnload(assets, reg, ctx, scene);
             testAssetFailures(assets, reg, ctx);
             testFieldErrors(reg, ctx);
             testRoundtrip(reg, ctx);
             testAsync(assets, reg, ctx);
+            testModel(assets, reg, ctx, scene);
         }
         reap();
         CHECK(ctx.stats().transforms == 0 && ctx.stats().items == 0);

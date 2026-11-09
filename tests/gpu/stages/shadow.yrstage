@@ -1,0 +1,30 @@
+{ "stage": 1, "nodes": [
+  { "key": "floor", "parts": [
+      { "type": "Transform", "position": [0, -1.5, 29] },
+      { "type": "RenderItem", "mesh": "yr:plane 20 31", "material": "stages/mats/gray", "motion": "STATIC",
+        "boundsMin": [-20, -0.01, -31], "boundsMax": [20, 0.01, 31] } ] },
+  { "key": "box1", "parts": [
+      { "type": "Transform", "position": [0.3, -1, 7] },
+      { "type": "RenderItem", "mesh": "yr:box 0.5 0.5 0.5", "material": "stages/mats/gray", "motion": "STATIC",
+        "boundsMin": [-0.5, -0.5, -0.5], "boundsMax": [0.5, 0.5, 0.5] } ] },
+  { "key": "box2", "parts": [
+      { "type": "Transform", "position": [-1.2, -0.25, 9.5] },
+      { "type": "RenderItem", "mesh": "yr:box 0.4 1.25 0.4", "material": "stages/mats/gray", "motion": "STATIC",
+        "boundsMin": [-0.4, -1.25, -0.4], "boundsMax": [0.4, 1.25, 0.4] } ] },
+  { "key": "wall", "parts": [
+      { "type": "Transform", "position": [-4.5, -1, 18] },
+      { "type": "RenderItem", "mesh": "yr:box 0.3 0.5 12", "material": "stages/mats/gray", "motion": "STATIC",
+        "boundsMin": [-0.3, -0.5, -12], "boundsMax": [0.3, 0.5, 12] } ] },
+  { "key": "sun", "parts": [
+      { "type": "Transform", "rotation": [0.48625201, 0.663070917, -0, 0.5691185] },
+      { "type": "Light", "kind": "DIRECTIONAL", "intensity": 1.1, "color": [1, 0.95, 0.9] } ] },
+  { "key": "spot", "parts": [
+      { "type": "Transform", "position": [-1.5, 3, 13], "rotation": [0.939359486, 0.208746567, -0, 0.272082031] },
+      { "type": "Light", "kind": "SPOT", "range": 15, "intensity": 18, "spotAngles": [0.3, 0.55], "color": [0.5, 0.8, 1] } ] },
+  { "key": "lamp", "parts": [
+      { "type": "Transform", "position": [2.5, 0.5, 12] },
+      { "type": "Light", "kind": "POINT", "range": 8, "intensity": 4, "color": [1, 0.7, 0.5] } ] },
+  { "key": "cam", "parts": [
+      { "type": "Transform", "position": [0, 1.2, 0], "rotation": [0.0998334214, 0, 0, 0.995004177] },
+      { "type": "Camera", "fovY": 0.9, "near": 0.1, "far": 100 } ] }
+] }

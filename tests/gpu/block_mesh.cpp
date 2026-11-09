@@ -10,6 +10,8 @@
 //   꼴     구운 메시의 정점 꼴(MeshAsset::vertexLayout)이 그 판 기술의 정점 꼴(PipelineDescriptor::vertexLayout)과 같음(도구와 런타임 파서가
 //          같은 오프셋을 셈), 항목에 vertexLayout 을 주어 디버그 대조(SceneGeometry::vertexLayout)도 탐
 // 로드 시간(모델·메시·머티리얼·텍스처, 관리자 주문 → 다 받음)을 판마다 적습니다.
+// mesh_flat·mesh_expand(spec-12 J3): 손으로 펼치는 대신 판마다 장 파일(tests/gpu/stages/mesh_<f|q>_<flat|expand>.yrstage, 모델 칸 하나)을
+// 놓아 같은 씬을 만듭니다. 검사는 같고, 이미지는 mesh 와 차 0 이어야 합니다(gputest 결과를 yr_imgcmp 로 mesh 와 대조).
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_gfx.h"
@@ -20,9 +22,11 @@
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_lit_asset.h"
+#include "../../src/scene/yr_stage_scene.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 #include "yr_gputest_mesh_yrpack.h"
+#include "yr_gputest_stages_yrpack.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -52,15 +56,24 @@ namespace yr {
             SceneLight<> sun;
             std::unique_ptr<Transform3D<>[]> nodes;
             std::vector<std::unique_ptr<RenderItem3D<>>> items;
+            // 장 판(mesh_flat·mesh_expand): 장 → 맥락 → 등록표 차례로 사라짐(놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageRegistry registry;
+            std::unique_ptr<StageSceneContext> stageContext;
+            Stage stage;
             std::unique_ptr<PassGraph> node;
         };
 
+        /// 씬을 만드는 길: 손으로 펼침(mesh), 장 FLAT(mesh_flat), 장 EXPAND(mesh_expand).
+        enum class MeshPlacement : uint8_t { HAND, FLAT, EXPAND };
+
         class MeshBlock final : public GpuTestBlock, public PassRecorder {
         public:
+            explicit MeshBlock(MeshPlacement p) : placement(p) {}
             ~MeshBlock() override {
                 if (target) { target->setRecorder(nullptr); }
                 for (Half* h : { &f, &q }) {
                     if (h->node) { h->view.removeTarget(h->node.get()); }
+                    h->stage.unload();
                 }
             }
 
@@ -85,6 +98,14 @@ namespace yr {
                     }
                     attached = true;
                 }
+                static bool stagesAttached = false;
+                if (placement != MeshPlacement::HAND && !stagesAttached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[mesh] attachAssetPack stages (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    stagesAttached = true;
+                }
                 f.prefix = "m/f";
                 q.prefix = "m/q";
                 if (!f.lit.create(LitOutput::TONEMAPPED, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT) ||
@@ -105,6 +126,7 @@ namespace yr {
                 assets.addLoader<Texture>();
                 assets.addLoader<MeshAsset>();
                 assets.addLoader<ModelAsset>();
+                assets.addLoader<StageRecord>();
                 const char* const descPaths[2] = { "scene/lit", "scene/lit_quantized" };
                 Half* const halves[2] = { &f, &q };
                 for (int i = 0; i < 2; ++i) {
@@ -120,7 +142,7 @@ namespace yr {
                 for (Half* h : halves) {
                     // 변환기는 판마다 다른 문맥(파이프라인 + 기술)으로 다시 등록합니다(그 뒤 주문부터 새 문맥).
                     if (!assets.addLoader<LitMaterial>(LitMaterialLoading{ &h->lit, h->descriptor.get() })) { YR_LOG("[mesh] %s: addLoader<LitMaterial>\n", h->prefix); return false; }
-                    if (!load(assets, *h) || !expand(*h) || !makeView(*h)) { return false; }
+                    if (!load(assets, *h) || !(placement == MeshPlacement::HAND ? expand(*h) : place(assets, *h)) || !makeView(*h)) { return false; }
                 }
                 if (!makeBlit(node)) { return false; }
                 node.setRecorder(this);
@@ -225,6 +247,7 @@ namespace yr {
             }
 
         private:
+            MeshPlacement placement;
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0, half = 0;
             Half f, q;
@@ -314,6 +337,30 @@ namespace yr {
                 return true;
             }
 
+            /// 장 파일로 놓기(손 펼침과 같은 노드 순·부분 순으로 항목을 등록). 머티리얼은 판의 LitMaterial 변환기(방금 등록한 문맥).
+            bool place(AssetManager& assets, Half& h) {
+                h.stageContext = std::make_unique<StageSceneContext>(&h.scene);
+                if (!h.stageContext->registerParts<LitMaterial>(h.registry)) { YR_LOG("[mesh] %s registerParts\n", h.prefix); return false; }
+                const bool flat = placement == MeshPlacement::FLAT;
+                const char* path = h.prefix[2] == 'f' ? (flat ? "stages/mesh_f_flat.yrstage" : "stages/mesh_f_expand.yrstage")
+                                                      : (flat ? "stages/mesh_q_flat.yrstage" : "stages/mesh_q_expand.yrstage");
+                if (!h.stage.loadSync(assets, path, h.registry) || h.stage.failures() != 0) {
+                    YR_LOG("[mesh] %s stage state %u failures %u reason %u result %u detail %u\n", path, unsigned(h.stage.state()), h.stage.failures(),
+                           unsigned(h.stage.lastReason()), unsigned(h.stage.loadResult()), h.stage.loadDetail());
+                    return false;
+                }
+                const StageSceneContext::Stats ss = h.stageContext->stats();
+                YR_LOG("[mesh] %s: stage nodes %u (expanded %u), pool items %u registered %u, transforms %u\n", path, unsigned(h.stage.nodeCount()),
+                       h.stage.stats().expanded, ss.items, ss.itemsRegistered, ss.transforms);
+                const uint32_t nodes = h.model->nodeCount();
+                if (h.stage.stats().expanded != (flat ? 0u : nodes) || ss.itemsRegistered == 0 || ss.items != ss.itemsRegistered ||
+                    ss.transforms != nodes) {
+                    YR_LOG("[mesh] %s: unexpected stage shape (model nodes %u)\n", path, nodes);
+                    return false;
+                }
+                return true;
+            }
+
             bool makeView(Half& h) {
                 h.cam.setLocalPosition(vec3(0, 0, CAMERA_Z));
                 h.view.addScene(&h.scene);
@@ -369,5 +416,7 @@ namespace yr {
         };
     }
 
-    GpuTestBlock* createMeshBlock() { return new MeshBlock; }
+    GpuTestBlock* createMeshBlock() { return new MeshBlock(MeshPlacement::HAND); }
+    GpuTestBlock* createMeshFlatBlock() { return new MeshBlock(MeshPlacement::FLAT); }
+    GpuTestBlock* createMeshExpandBlock() { return new MeshBlock(MeshPlacement::EXPAND); }
 }

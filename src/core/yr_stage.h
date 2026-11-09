@@ -107,6 +107,21 @@ namespace yr {
         }
     };
 
+    /// 애셋 칸이 받아진 뒤 더 받아야 할 애셋 하나(모델 → 메시·머티리얼, StageFieldDesc::assetMore).
+    struct StageAssetNeed {
+        size_t type = 0;
+        std::string path;
+        AssetOrder (*load)(AssetManager& assets, const char* path, StageAssetDone done) = nullptr;
+    };
+
+    /// 펼치기 훅이 적는 아이 노드 하나(StageRegistry::Part::expand). 장이 엔티티·노드를 만듭니다.
+    struct StageExpandNode {
+        /// 열쇠 이름. 장 노드 열쇠는 "펼친 노드 경로/name". 비거나 같은 펼치기 안에서 겹치면 열쇠 없이 놓습니다(알림 + 실패 수).
+        std::string name;
+        /// 이 펼치기 목록 안 부모 번호(앞 것), -1 이면 펼친 노드.
+        int32_t parent = -1;
+    };
+
     /// enum 칸의 이름–값 하나.
     struct StageEnumName {
         const char* name;
@@ -139,6 +154,11 @@ namespace yr {
         /// 결과(실패면 비움)와 result·detail 을 넣습니다. 아니면 false. nullptr 이면 모든 경로를 주문합니다.
         bool (*assetLocal)(void* context, const std::string& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
                            uint32_t* detail) = nullptr;
+        /// ASSET: 받은 hold 가 더 받아야 할 것을 out 에 적습니다(있으면). 장이 그것들을 주문하고 끝날 때마다 assetJoin(hold, 번호, 받은 것)
+        /// 으로 넣습니다. 모두 받을 때까지 놓지 않고, 하나라도 못 받으면 이 칸의 애셋이 실패입니다(그 부품만 붙이지 않음).
+        /// 관리자가 없는 길(place)에서는 더 받을 것이 있으면 실패입니다.
+        void (*assetMore)(const StageAssetHold* hold, std::vector<StageAssetNeed>* out) = nullptr;
+        void (*assetJoin)(StageAssetHold* hold, size_t index, const StageAssetHold* more) = nullptr;
     };
 
     namespace detail {
@@ -195,6 +215,13 @@ namespace yr {
             /// 노드의 부품을 다 붙이고 칸을 채운 뒤 부품 순으로 부름(있으면). parent 는 노드의 부모 엔티티(없으면 빈 핸들).
             /// false 면 칸 오류로 셉니다(BAD_VALUE). 빌트인이 Transform 잇기·씬 등록에 씁니다. 참조 풀기·준비 훅보다 먼저입니다.
             bool (*finish)(void* context, void* part, const Entity& e, const Entity& parent) = nullptr;
+            /// 노드를 아이 노드들로 펼칩니다(있으면, 모델 펼치기). 장의 모든 노드를 놓고 마무리 훅을 부른 뒤, 노드 참조 풀기 전에
+            /// 노드 순 → 부품 순으로 부릅니다. 아이를 out 에 적고 돌려준 값이 false 면 칸 오류(BAD_VALUE)이고 아무것도 펼치지 않습니다.
+            /// 장은 아이마다 엔티티·노드를 만들어(열쇠는 StageExpandNode 참고) 차례로 expandBuild(번호, 아이, 아이의 부모 엔티티)를
+            /// 부릅니다(false 면 칸 오류). 펼친 노드는 find·parent·detach 에 들고, write 는 쓰지 않습니다(펼친 부품의 칸만으로 다시 만듦).
+            bool (*expand)(void* context, void* part, const Entity& e, std::vector<StageExpandNode>* out) = nullptr;
+            /// part 는 부를 때마다 다시 찾은 펼친 노드의 부품입니다(앞 부름이 같은 컴포넌트를 아이에 붙여 dense 가 움직일 수 있음).
+            bool (*expandBuild)(void* context, void* part, size_t index, const Entity& child, const Entity& parent) = nullptr;
             /// onReady 가 있으면 그것을 부름. 없으면 nullptr.
             void (*ready)(void* part, const Entity& e) = nullptr;
         };
@@ -276,6 +303,8 @@ namespace yr {
             BUSY,
             /// 애셋 칸의 애셋을 못 얻음(그 부품만 붙이지 않음). 결과는 loadResult·loadDetail(마지막 실패 애셋의 것).
             ASSET_FAILED,
+            /// 펼친 노드의 이름이 비었거나 겹침(그 노드는 열쇠 없이 놓음).
+            EXPAND_KEY,
         };
 
         /// 진단용 수치.
@@ -291,6 +320,8 @@ namespace yr {
             uint32_t assetOrders = 0;
             /// 애셋 실패로 붙이지 않은 부품 수.
             uint32_t partsDropped = 0;
+            /// 펼치기로 만든 노드 수(nodes 에 듦).
+            uint32_t expanded = 0;
         };
 
         Stage() = default;
@@ -349,6 +380,8 @@ namespace yr {
             int32_t embedRoot = -1;
             uint32_t firstPart = 0;
             uint32_t partCount = 0;
+            /// 펼치기로 만든 노드(write 가 쓰지 않음).
+            bool expanded = false;
         };
 
         /// 애셋 칸의 (형식, 경로) 하나. 놓을 때까지 결과를 듭니다.
@@ -360,6 +393,11 @@ namespace yr {
             AssetLoadResult result = AssetLoadResult::OK;
             uint32_t detail = 0;
             bool done = false;
+            /// 이 슬롯을 만든 칸(더 받을 것·넣기에 씀). 더 받는 슬롯이면 그것을 바란 칸.
+            const StageFieldDesc* field = nullptr;
+            /// 더 받는 슬롯이면 바란 슬롯 번호와 그 안 번호(-1 이면 칸의 슬롯).
+            int32_t parent = -1;
+            size_t joinIndex = 0;
         };
         /// 놓은 부품의 애셋 칸 경로(write 용).
         struct AssetPath {

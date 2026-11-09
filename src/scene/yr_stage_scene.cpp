@@ -163,26 +163,34 @@ namespace yr {
         vec3 getScale(const StageTransform& t) { return t.transform->getLocalScale(); }
 
         bool setMotionItem(StageRenderItem& r, const SceneMotion& m) { return uint32_t(m) < SCENE_MOTION_COUNT && r.item->setMotion(m); }
-        SceneMotion getMotionItem(const StageRenderItem& r) { return r.item->getMotion(); }
+        SceneMotion getMotionItem(const StageRenderItem& r) { return r.item ? r.item->getMotion() : r.modelMotion; }
         bool setFirst(StageRenderItem& r, const uint32_t& v) {
             SceneGeometry g = r.item->getGeometry();
             g.first = v;
             r.item->setGeometry(g);
             return true;
         }
-        uint32_t getFirst(const StageRenderItem& r) { return r.item->getGeometry().first; }
+        uint32_t getFirst(const StageRenderItem& r) { return r.item ? r.item->getGeometry().first : 0u; }
         bool setCount(StageRenderItem& r, const uint32_t& v) {
             SceneGeometry g = r.item->getGeometry();
             g.count = v;
             r.item->setGeometry(g);
             return true;
         }
-        uint32_t getCount(const StageRenderItem& r) { return r.item->getGeometry().count; }
+        uint32_t getCount(const StageRenderItem& r) { return r.item ? r.item->getGeometry().count : 0u; }
         // 경계 칸은 놓는 동안 부품에 모았다가 마무리 훅이 한 번에 넣습니다(min·max 를 따로 넣으면 중간이 빈 AABB). 읽기는 항목의 값.
         bool setBoundsMin(StageRenderItem& r, const vec3& v) { r.bounds.min = vec4(v.x, v.y, v.z, 0.0f); return true; }
-        vec3 getBoundsMin(const StageRenderItem& r) { const AABB3D b = r.item->getLocalAABB(); return vec3(b.min.x, b.min.y, b.min.z); }
+        vec3 getBoundsMin(const StageRenderItem& r) {
+            if (!r.item) { return vec3(0, 0, 0); }
+            const AABB3D b = r.item->getLocalAABB();
+            return vec3(b.min.x, b.min.y, b.min.z);
+        }
         bool setBoundsMax(StageRenderItem& r, const vec3& v) { r.bounds.max = vec4(v.x, v.y, v.z, 0.0f); return true; }
-        vec3 getBoundsMax(const StageRenderItem& r) { const AABB3D b = r.item->getLocalAABB(); return vec3(b.max.x, b.max.y, b.max.z); }
+        vec3 getBoundsMax(const StageRenderItem& r) {
+            if (!r.item) { return vec3(0, 0, 0); }
+            const AABB3D b = r.item->getLocalAABB();
+            return vec3(b.max.x, b.max.y, b.max.z);
+        }
 
         bool setLightType(StageLight& l, const LightType& t) { return l.light->setType(t); }
         LightType getLightType(const StageLight& l) { return l.light->getType(); }
@@ -228,6 +236,25 @@ namespace yr {
         SceneMotion getMotionOccluder(const StageOccluder& o) { return o.occluder->getMotion(); }
     }
 
+    // ---------------------------------------------------------------- StageModelHold
+
+    AssetOrder StageModelHold::load(AssetManager& assets, const char* path, StageAssetDone done) {
+        return assets.load<ModelAsset>(path, [done = std::move(done)](AssetRef<ModelAsset> r, AssetLoadResult result, uint32_t detail) {
+            std::unique_ptr<StageAssetHold> hold;
+            if (result == AssetLoadResult::OK && r.get()) {
+                auto h = std::make_unique<StageModelHold>();
+                h->type = typeId<StageModelHold>();
+                h->data = makeShared<detail::StageModelData>();
+                h->data->meshes.resize(r->meshCount());
+                h->data->materialHolds.resize(r->slotCount());
+                h->data->materials.resize(r->slotCount(), nullptr);
+                h->data->model = std::move(r);
+                hold = std::move(h);
+            }
+            done(std::move(hold), result, detail);
+        });
+    }
+
     // ---------------------------------------------------------------- StageSceneContext
 
     StageSceneContext::StageSceneContext(Scene3D<>* scene) : scene_(scene), pools(makeShared<detail::StageScenePools>()) {}
@@ -249,7 +276,7 @@ namespace yr {
         return s;
     }
 
-    bool StageSceneContext::registerCommon(StageRegistry& registry, StageFieldDesc&& material) {
+    bool StageSceneContext::registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model) {
         static const StageEnumName MOTION_NAMES[] = { { "STATIC", int64_t(SceneMotion::STATIC) }, { "DYNAMIC", int64_t(SceneMotion::DYNAMIC) },
                                                       { "SEMI", int64_t(SceneMotion::SEMI) } };
         const std::initializer_list<StageEnumName> motionNames{ MOTION_NAMES[0], MOTION_NAMES[1], MOTION_NAMES[2] };
@@ -375,6 +402,9 @@ namespace yr {
             p.fields.push_back(StageRegistry::property<&setBoundsMax, &getBoundsMax>("boundsMax"));
             p.fields.push_back(StageRegistry::property<&setFirst, &getFirst>("first"));
             p.fields.push_back(StageRegistry::property<&setCount, &getCount>("count"));
+            p.fields.push_back(std::move(model));
+            p.fields.push_back(StageRegistry::enumField<&StageRenderItem::form>(
+                "form", { { "FLAT", int64_t(StageRenderItem::Form::FLAT) }, { "EXPAND", int64_t(StageRenderItem::Form::EXPAND) } }));
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
                 StageRenderItem* r = e.addComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->();
@@ -390,6 +420,70 @@ namespace yr {
             p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
                 StageRenderItem& r = *static_cast<StageRenderItem*>(part);
+                if (r.model) {
+                    // 모델: mesh 칸 항목은 쓰지 않으므로 놓습니다(motion 만 옮김). 둘 다 주면 칸 오류.
+                    if (r.mesh || r.shape) { return false; }
+                    r.modelMotion = r.item->getMotion();
+                    r.item = nullptr;
+                    r.ticket.reset();
+                    if (r.form == StageRenderItem::Form::EXPAND) { return true; }   // 펼치기 훅이 아이 노드에 놓음
+                    const ModelAsset& m = *r.model->model;
+                    const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                    Transform3D<>* host = t ? t->transform : nullptr;
+                    // 부분의 머티리얼 칸이 모델이 준 칸 안인지 먼저 다 봅니다(반쯤 놓지 않음).
+                    for (uint32_t i = 0; i < m.nodeCount(); ++i) {
+                        const ModelNode& n = m.node(i);
+                        if (n.mesh == MODEL_FILE_NONE) { continue; }
+                        const MeshAsset& mesh = *r.model->meshes[n.mesh];
+                        for (uint32_t k = 0; k < mesh.partCount(); ++k) {
+                            if (mesh.part(0, k).materialSlot >= m.mesh(n.mesh).slotCount) { return false; }
+                        }
+                    }
+                    r.inner.reserve(m.nodeCount());
+                    r.innerTickets.reserve(m.nodeCount());
+                    // 안쪽 사슬: 모델 노드마다 풀 칸 하나. 부모가 앞이므로 차례대로 잇고, 지역은 이은 뒤 넣습니다(addChild 가 전역을 보존).
+                    for (uint32_t i = 0; i < m.nodeCount(); ++i) {
+                        const ModelNode& n = m.node(i);
+                        UniqueTicket ticket = ctx.pools->transforms.emplace();
+                        Transform3D<>* tr = ctx.pools->transforms.find(ticket);
+                        r.innerTickets.push_back(std::move(ticket));
+                        r.inner.push_back(tr);
+                        Transform3D<>* parent = n.parent != MODEL_FILE_NONE ? r.inner[n.parent] : host;
+                        if (parent && !parent->addChild(tr)) { return false; }
+                        tr->setLocalPosition(vec3(n.translation[0], n.translation[1], n.translation[2]));
+                        tr->setLocalRotation(quat(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]));
+                        tr->setLocalScale(vec3(n.scale[0], n.scale[1], n.scale[2]));
+                        tr->setLocalShear(Transform3D<>::Shear());   // addChild 가 역산한 전단을 지움(모델 지역은 TRS)
+                        if (n.mesh == MODEL_FILE_NONE) { continue; }
+                        const ModelMesh& mm = m.mesh(n.mesh);
+                        const MeshAsset& mesh = *r.model->meshes[n.mesh];
+                        for (uint32_t k = 0; k < mesh.partCount(); ++k) {
+                            const MeshPart& mp = mesh.part(0, k);
+                            UniqueTicket it = ctx.pools->items.emplace();
+                            detail::StageSlot<RenderItem3D<>>* slot = ctx.pools->items.find(it);
+                            RenderItem3D<>* item = &slot->object;
+                            r.itemTickets.push_back(std::move(it));
+                            r.items.push_back(item);
+                            SceneGeometry g;
+                            g.mesh = mesh.mesh();
+                            g.first = mp.first;
+                            g.count = mp.count;
+                            g.vertexLayout = mesh.vertexLayout();
+                            item->setGeometry(g);
+                            item->setMaterial(r.model->materials[mm.firstSlot + mp.materialSlot]);
+                            if (!item->setLocalAABB(AABB3D(vec4(mp.bounds.aabbMin[0], mp.bounds.aabbMin[1], mp.bounds.aabbMin[2], 0),
+                                                           vec4(mp.bounds.aabbMax[0], mp.bounds.aabbMax[1], mp.bounds.aabbMax[2], 0)))) {
+                                return false;
+                            }
+                            item->setMotion(r.modelMotion);
+                            item->source.attachTo(tr);
+                            if (!ctx.scene_) { continue; }
+                            if (!ctx.scene_->add(item)) { return false; }
+                            slot->registered = true;
+                        }
+                    }
+                    return true;
+                }
                 SceneGeometry g = r.item->getGeometry();
                 AABB3D meshBounds;
                 uint32_t indexCount = 0;
@@ -416,6 +510,79 @@ namespace yr {
                 if (!ctx.scene_) { return true; }
                 if (!ctx.scene_->add(r.item)) { return false; }
                 ctx.pools->items.find(r.ticket)->registered = true;
+                return true;
+            };
+            // EXPAND: 모델 노드마다 아이 노드 하나(이름이 열쇠, 부모는 모델 부모).
+            p.expand = +[](void*, void* part, const Entity&, std::vector<StageExpandNode>* out) -> bool {
+                const StageRenderItem& r = *static_cast<const StageRenderItem*>(part);
+                if (!r.model || r.form != StageRenderItem::Form::EXPAND || r.mesh || r.shape) { return true; }
+                const ModelAsset& m = *r.model->model;
+                out->reserve(m.nodeCount());
+                for (uint32_t i = 0; i < m.nodeCount(); ++i) {
+                    const ModelNode& n = m.node(i);
+                    out->push_back({ n.name, n.parent != MODEL_FILE_NONE ? int32_t(n.parent) : -1 });
+                }
+                return true;
+            };
+            // 아이 하나: StageTransform(지역 = 모델 노드, 부모 노드의 Transform 밑) + 메시 노드면 StageRenderItem(LOD 0 부분마다 항목).
+            p.expandBuild = +[](void* c, void* part, size_t index, const Entity& child, const Entity& parent) -> bool {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                // 아래에서 컴포넌트를 붙이면 part 가 움직일 수 있으므로 필요한 것을 먼저 꺼냅니다.
+                const SharedPtr<detail::StageModelData> data = static_cast<StageRenderItem*>(part)->model;
+                const SceneMotion motion = static_cast<StageRenderItem*>(part)->modelMotion;
+                const ModelAsset& m = *data->model;
+                const ModelNode& n = m.node(uint32_t(index));
+                if (n.mesh != MODEL_FILE_NONE) {
+                    // 부분의 머티리얼 칸이 모델이 준 칸 안인지 먼저 봅니다(이 아이는 Transform 도 붙이지 않음).
+                    const MeshAsset& mesh = *data->meshes[n.mesh];
+                    for (uint32_t k = 0; k < mesh.partCount(); ++k) {
+                        if (mesh.part(0, k).materialSlot >= m.mesh(n.mesh).slotCount) { return false; }
+                    }
+                }
+                StageTransform* t = child.addComponent<StageTransform, NEVER, 0, Reap::MarkCompact>().operator->();
+                t->pools = ctx.pools;
+                t->ticket = ctx.pools->transforms.emplace();
+                t->transform = ctx.pools->transforms.find(t->ticket);
+                Transform3D<>* tr = t->transform;
+                // 아이를 붙인 뒤 부모를 찾습니다(붙이기가 dense 를 옮길 수 있음).
+                const auto pt = parent.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                if (pt && !pt->transform->addChild(tr)) { return false; }
+                tr->setLocalPosition(vec3(n.translation[0], n.translation[1], n.translation[2]));
+                tr->setLocalRotation(quat(n.rotation[0], n.rotation[1], n.rotation[2], n.rotation[3]));
+                tr->setLocalScale(vec3(n.scale[0], n.scale[1], n.scale[2]));
+                tr->setLocalShear(Transform3D<>::Shear());
+                if (n.mesh == MODEL_FILE_NONE) { return true; }
+                StageRenderItem& r = *child.addComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->();
+                r.pools = ctx.pools;
+                r.model = data;
+                r.form = StageRenderItem::Form::EXPAND;
+                r.modelMotion = motion;
+                const ModelMesh& mm = m.mesh(n.mesh);
+                const MeshAsset& mesh = *data->meshes[n.mesh];
+                for (uint32_t k = 0; k < mesh.partCount(); ++k) {
+                    const MeshPart& mp = mesh.part(0, k);
+                    UniqueTicket it = ctx.pools->items.emplace();
+                    detail::StageSlot<RenderItem3D<>>* slot = ctx.pools->items.find(it);
+                    RenderItem3D<>* item = &slot->object;
+                    r.itemTickets.push_back(std::move(it));
+                    r.items.push_back(item);
+                    SceneGeometry g;
+                    g.mesh = mesh.mesh();
+                    g.first = mp.first;
+                    g.count = mp.count;
+                    g.vertexLayout = mesh.vertexLayout();
+                    item->setGeometry(g);
+                    item->setMaterial(data->materials[mm.firstSlot + mp.materialSlot]);
+                    if (!item->setLocalAABB(AABB3D(vec4(mp.bounds.aabbMin[0], mp.bounds.aabbMin[1], mp.bounds.aabbMin[2], 0),
+                                                   vec4(mp.bounds.aabbMax[0], mp.bounds.aabbMax[1], mp.bounds.aabbMax[2], 0)))) {
+                        return false;
+                    }
+                    item->setMotion(motion);
+                    item->source.attachTo(tr);
+                    if (!ctx.scene_) { continue; }
+                    if (!ctx.scene_->add(item)) { return false; }
+                    slot->registered = true;
+                }
                 return true;
             };
             ok = registry.registerPart(std::move(p)) && ok;

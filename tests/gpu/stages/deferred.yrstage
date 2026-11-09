@@ -1,0 +1,45 @@
+{ "stage": 1, "nodes": [
+  { "key": "floor", "parts": [
+      { "type": "Transform", "position": [0, -0.6, 10] },
+      { "type": "RenderItem", "mesh": "yr:plane 10 15", "material": "stages/mats/floor", "motion": "STATIC",
+        "boundsMin": [-10, -0.01, -15], "boundsMax": [10, 0.01, 15] } ] },
+  { "key": "box1", "parts": [
+      { "type": "Transform", "position": [-1.4, 0, 6.5], "rotation": [0, 0.198669329, 0, 0.980066597] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/red", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "box2", "parts": [
+      { "type": "Transform", "position": [0.2, 0, 8], "rotation": [0, 0.389418334, 0, 0.921060979] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/gold", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "box3", "parts": [
+      { "type": "Transform", "position": [1.6, 0, 6], "rotation": [0, 0.564642489, 0, 0.825335622] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/glow", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "box4", "parts": [
+      { "type": "Transform", "position": [-0.4, 0, 10.5], "rotation": [0, 0.717356086, 0, 0.696706712] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/smooth", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "box5", "parts": [
+      { "type": "Transform", "position": [2.6, 0, 9], "rotation": [0, 0.841470957, 0, 0.540302277] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "stages/mats/custom", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "pane", "parts": [
+      { "type": "Transform", "position": [-0.6, 0.2, 4.6] },
+      { "type": "RenderItem", "mesh": "yr:quad 0.9 0.7", "material": "stages/mats/glass", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.7, -0.01], "boundsMax": [0.9, 0.7, 0.01] } ] },
+  { "key": "sun", "parts": [
+      { "type": "Transform", "rotation": [0.437590033, 0.312564313, -0, 0.843100548] },
+      { "type": "Light", "kind": "DIRECTIONAL", "intensity": 1.2, "color": [1, 0.95, 0.85] } ] },
+  { "key": "lamp1", "parts": [
+      { "type": "Transform", "position": [-2.6, 1.2, 5.2] },
+      { "type": "Light", "kind": "POINT", "range": 6, "intensity": 5, "color": [1, 0.5, 0.3] } ] },
+  { "key": "lamp2", "parts": [
+      { "type": "Transform", "position": [1.8, 1, 9] },
+      { "type": "Light", "kind": "POINT", "range": 6, "intensity": 5, "color": [0.3, 0.6, 1] } ] },
+  { "key": "spot", "parts": [
+      { "type": "Transform", "position": [-4, 3.5, 4], "rotation": [0.30328548, 0.332874298, -0, 0.892867684] },
+      { "type": "Light", "kind": "SPOT", "range": 16, "intensity": 45, "spotAngles": [0.35, 0.55], "color": [0.9, 1, 0.7] } ] },
+  { "key": "cam", "parts": [
+      { "type": "Transform", "position": [0, 2, -1], "rotation": [0.149438143, 0, 0, 0.988771081] },
+      { "type": "Camera", "fovY": 0.9, "near": 0.1, "far": 100 } ] }
+] }

@@ -1,0 +1,3 @@
+{ "stage": 1, "nodes": [
+  { "key": "model", "parts": [ { "type": "RenderItem", "model": "m/q", "form": "EXPAND", "motion": "STATIC" } ] }
+] }

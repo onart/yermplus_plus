@@ -1,4 +1,6 @@
 // shadow 블록: S4c 그림자 GPU 확인 장면(S4d 의 기운 판 포함)을 시험 틀로 옮긴 것. 원본은 scratchpad 프로브 probe_shadow_block.cpp(2026-11-06).
+// 바닥·상자 셋·빛 셋·카메라는 장 파일 tests/gpu/stages/shadow.yrstage(spec-12 J3, 팩 yr_gputest_stages)를 놓아 만들고, 기운 판은 꼭짓점에
+// 방향을 구워 넣은 메시라 코드로 같은 씬에 더합니다(옮기기 전 코드 배치와 이미지 차 0).
 // 장면: 카메라 (0, 1.2, 0) 에서 +Z 로 0.2 rad 내려 봄. 바닥(y = -1.5, 법선 +Y) + 상자 셋(가림) + 기운 판. 방향광(CSM 3, 아틀라스 2048 의
 // 1024 칸 셋)·스폿(그림자 칸 하나)·점광(그림자 없음) + 반구 환경광. 머티리얼은 lit SOLID 둘, TONEMAPPED 로 RGBA8_UNORM 타깃(셰이더가 sRGB 인코딩).
 // 검사: 격자 48×27 의 바닥·판 점(카메라 광선이 상자에 먼저 맞으면, 그림자 가장자리 ±0.35 안이면, 상자 실루엣 가까우면 뺌)마다 빛 쪽 광선이
@@ -7,8 +9,14 @@
 // YR_SHADOWOFF=1 이면 아틀라스를 주지 않음(그림자 없는 기준과 비교하는 역시험 — 기준도 그림자 없이 셈).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
+#include "../../src/core/yr_log.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_stage_scene.h"
 #include "../../src/math/yr_projection.h"
+#include "../../src/platform/yr_file.h"
+#include "yr_gputest_stage_material.h"
+#include "yr_gputest_stages_yrpack.h"
+#include <memory>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,30 +47,16 @@ namespace yr {
                 const char* off = std::getenv("YR_SHADOWOFF");
                 shadowOff = off && off[0] == '1';
                 view.addScene(&scene);
-                view.camera.attachTo(&cam);
-                view.setPerspective(fovY, zNear, zFar);
-                cam.setLocalPosition(vec3(0, 1.2f, 0));
-                cam.setLocalRotation(quat::rotation(vec3(1, 0, 0), 0.2f));
                 scene.setAmbient(vec3(0.05f, 0.06f, 0.08f), vec3(0.02f, 0.015f, 0.01f));
+                // 빛은 장 파일(같은 값). 방향은 CPU 기준·캐스케이드가 씁니다.
                 dirDir = vec3(0.75f, -0.55f, -0.35f); dirDir = dirDir / dirDir.length();
-                dirT.setLocalRotation(fromZ(dirDir));
-                dir.setType(LightType::DIRECTIONAL); dir.setIntensity(1.1f); dir.setColor(vec3(1.0f, 0.95f, 0.9f));
-                dir.source.attachTo(&dirT);
                 spotPos = vec3(-1.5f, 3.0f, 13.0f);
                 spotDir = vec3(-0.5f, -1.5f, 5.5f) - spotPos; spotDir = spotDir / spotDir.length();
-                spotT.setLocalPosition(spotPos);
-                spotT.setLocalRotation(fromZ(spotDir));
-                spot.setType(LightType::SPOT); spot.setRange(spotRange); spot.setIntensity(18.0f); spot.setSpotAngles(spotInner, spotOuter);
-                spot.setColor(vec3(0.5f, 0.8f, 1.0f));
-                spot.source.attachTo(&spotT);
-                pointT.setLocalPosition(vec3(2.5f, 0.5f, 12.0f));
-                point.setType(LightType::POINT); point.setRange(8.0f); point.setIntensity(4.0f); point.setColor(vec3(1.0f, 0.7f, 0.5f));
-                point.source.attachTo(&pointT);
-                for (SceneLight<>* l : { &dir, &spot, &point }) { scene.addLight(l); }
             }
             ~ShadowBlock() override {
                 if (target) { view.removeTarget(target); }
                 atlas.clearTarget();
+                stage.unload();
             }
 
             bool setup(PassGraph& node) override {
@@ -85,13 +79,21 @@ namespace yr {
             View3D spotView;
             Transform3D<> cascadeT[3];
             Scene3D<> scene;
-            Transform3D<> cam;
             LitPipeline lit;
-            LitMaterial mat, mat2;
-            Mesh floorMesh, boxMesh[3], panelMesh;
-            Transform3D<> floorT, boxT[3], pointT, spotT, dirT, panelT;
-            RenderItem3D<> floorItem, boxItem[3], panelItem;
-            SceneLight<> point, spot, dir;
+            LitMaterial mat2;
+            Mesh panelMesh;
+            Transform3D<> panelT;
+            RenderItem3D<> panelItem;
+            // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
+            StageTestMaterialContext materialContext;
+            std::unique_ptr<AssetManager> assets;
+            StageRegistry registry;
+            StageSceneContext stageContext{ &scene };
+            Stage stage;
+            Transform3D<>* cam = nullptr;
+            Transform3D<>* spotT = nullptr;
+            SceneLight<>* spot = nullptr;
+            SceneLight<>* dir = nullptr;
             Texture atlasTex;
             Box boxes[3];
             Panel panel;
@@ -101,14 +103,6 @@ namespace yr {
             const float fovY = 0.9f, zNear = 0.1f, zFar = 100.0f;
             const float spotInner = 0.3f, spotOuter = 0.55f, spotRange = 15.0f, normalOffset = 0.03f;
             static constexpr uint32_t ATLAS = 2048, CELL = 1024;
-
-            static quat fromZ(const vec3& d) {
-                const vec3 z(0, 0, 1);
-                const vec3 axis(z.y * d.z - z.z * d.y, z.z * d.x - z.x * d.z, z.x * d.y - z.y * d.x);
-                const float s = axis.length(), c = z.dot(d);
-                if (s < 1e-6f) { return quat(); }
-                return quat::rotation(axis / s, std::atan2(s, c));
-            }
 
             static float encode(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f; }
             static float aces(float x) { x = std::max(x, 0.0f); return std::min(std::max((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f), 1.0f); }
@@ -230,8 +224,8 @@ namespace yr {
                 const uint8_t* pix = static_cast<const uint8_t*>(img.data);
                 int checked = 0, over = 0, maxDiff = 0, wx = -1, wy = -1;
                 const float aspect = float(W) / float(H), t = std::tan(fovY * 0.5f);
-                const cmat4 G = cam.getGlobalTransform();
-                const vec3 eye = cam.getGlobalPosition();
+                const cmat4 G = cam->getGlobalTransform();
+                const vec3 eye = cam->getGlobalPosition();
                 int nPanel = 0;
                 int nLit = 0, nShadow = 0, nSkip = 0, perCascade[3] = { 0, 0, 0 }, inBlend = 0;
                 const vec4 fw4 = G * vec4(0, 0, 1, 0);
@@ -308,21 +302,11 @@ namespace yr {
                 mo.indices = idx.data(); mo.indexCount = uint32_t(idx.size()); mo.indexSize = 2;
                 return Graphics::createMesh(mo);
             }
-            static Mesh makeBox(const vec3& h) {
-                const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
-                // 면마다 u × v = n
-                const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
-                const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
-                const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
-                const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
-                return makeQuads(cs, us, vs, ns, 6);
-            }
-
             void placeItem(RenderItem3D<>& it, Transform3D<>& t, const Mesh& m, uint32_t count, const vec3& at, const vec3& half, LitMaterial* material = nullptr) {
                 t.setLocalPosition(at);
                 it.setLocalAABB(AABB3D(vec4(-half.x, -half.y, -half.z, 0), vec4(half.x, half.y, half.z, 0)));
                 it.setMotion(SceneMotion::STATIC);
-                it.setMaterial(material ? material : &mat);
+                it.setMaterial(material);
                 SceneGeometry g; g.mesh = m; g.count = count;
                 it.setGeometry(g);
                 it.source.attachTo(&t);
@@ -331,18 +315,49 @@ namespace yr {
 
             bool build() {
                 if (!lit.create(LitOutput::TONEMAPPED)) { return false; }
-                bool ok = mat.create(lit, LitMode::SOLID) && mat.setBaseColor(vec4(0.8f, 0.8f, 0.8f, 1)) && mat.setMetallic(0.0f) && mat.setRoughness(0.7f);
-                // 바닥: 중심 (0, -1.5, 29), x ±20, z ±31, 법선 +Y(u = z, v = x)
-                {
-                    const vec3 c(0, 0, 0), u(0, 0, 31), v(20, 0, 0), n(0, 1, 0);
-                    floorMesh = makeQuads(&c, &u, &v, &n, 1);
+                // 장: 바닥(중심 (0, -1.5, 29), x ±20, z ±31, 법선 +Y)·상자 셋·빛 셋·카메라. 머티리얼은 시험 머티리얼 글.
+                static bool attached = false;   // 팩은 떼지 않으므로 한 번
+                if (!attached) {
+                    if (!attachAssetPack(yr_gputest_stages_yrpack, yr_gputest_stages_yrpack_size)) {
+                        YR_LOG("[shadow] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
+                        return false;
+                    }
+                    attached = true;
                 }
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+                const uint32_t threads = 0;
+#else
+                const uint32_t threads = 2;
+#endif
+                assets = std::make_unique<AssetManager>(threads);
+                assets->addLoader<StageRecord>();
+                materialContext.lit = &lit;
+                if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {
+                    YR_LOG("[shadow] stage loaders\n");
+                    return false;
+                }
+                if (!stage.loadSync(*assets, "stages/shadow.yrstage", registry) || stage.failures() != 0) {
+                    YR_LOG("[shadow] stage state %u failures %u reason %u result %u detail %u\n", unsigned(stage.state()), stage.failures(),
+                           unsigned(stage.lastReason()), unsigned(stage.loadResult()), stage.loadDetail());
+                    return false;
+                }
+                {
+                    const auto c = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+                    const auto st = stage.find(StageKey("spot")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                    const auto sl = stage.find(StageKey("spot")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                    const auto dl = stage.find(StageKey("sun")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                    if (!c || !st || !sl || !dl || !c->transform || !c->applyTo(view)) { YR_LOG("[shadow] stage camera or lights\n"); return false; }
+                    cam = c->transform;
+                    spotT = st->transform;
+                    spot = sl->light;
+                    dir = dl->light;
+                    const StageSceneContext::Stats ss = stageContext.stats();
+                    if (ss.itemsRegistered != 4 || ss.lightsRegistered != 3) { YR_LOG("[shadow] stage items %u lights %u\n", ss.itemsRegistered, ss.lightsRegistered); return false; }
+                }
+                bool ok = true;
                 const vec3 bh[3] = { vec3(0.5f, 0.5f, 0.5f), vec3(0.4f, 1.25f, 0.4f), vec3(0.3f, 0.5f, 12.0f) };
                 const vec3 bc[3] = { vec3(0.3f, -1.0f, 7.0f), vec3(-1.2f, -0.25f, 9.5f), vec3(-4.5f, -1.0f, 18.0f) };   // 셋째: 긴 벽(그림자 띠가 캐스케이드 경계를 가로지름)
-                for (int i = 0; i < 3; ++i) {
-                    boxMesh[i] = makeBox(bh[i]);
-                    boxes[i] = { bc[i] - bh[i], bc[i] + bh[i] };
-                }
+                for (int i = 0; i < 3; ++i) { boxes[i] = { bc[i] - bh[i], bc[i] + bh[i] }; }
                 {
                     // 카메라에서 (-0.4, 0.1, 0.9) 쪽 6 거리. 법선은 빛 방향과 그 점에서 카메라 쪽의 반각(vh 작음)
                     const vec3 eye(0, 1.2f, 0);
@@ -358,9 +373,7 @@ namespace yr {
                     std::printf("[shadow] panel %g %g %g n %g %g %g\n", c.x, c.y, c.z, n.x, n.y, n.z);
                 }
                 ok = ok && mat2.create(lit, LitMode::SOLID) && mat2.setBaseColor(vec4(0.7f, 0.75f, 0.8f, 1)) && mat2.setMetallic(0.0f) && mat2.setRoughness(0.5f);
-                ok = ok && floorMesh && boxMesh[0] && boxMesh[1] && boxMesh[2] && panelMesh;
-                placeItem(floorItem, floorT, floorMesh, 6, vec3(0, -1.5f, 29.0f), vec3(20, 0.01f, 31));
-                for (int i = 0; i < 3; ++i) { placeItem(boxItem[i], boxT[i], boxMesh[i], 36, bc[i], bh[i]); }
+                ok = ok && panelMesh;
                 placeItem(panelItem, panelT, panelMesh, 6, panel.c, vec3(1.1f, 1.1f, 1.1f), &mat2);
                 view.addTarget(target, 0, lit.passes(), LitPipeline::PASS_COUNT);
                 // 아틀라스: 깊이만 2048², 셰이더가 읽음
@@ -384,7 +397,7 @@ namespace yr {
                 spotView.addScene(&scene);
                 for (int i = 0; i < 3; ++i) { cascadeView[i].setLightsEnabled(false); }
                 spotView.setLightsEnabled(false);   // S4d: 그림자 보기는 빛 블록을 읽지 않음
-                spotView.camera.attachTo(&spotT);
+                spotView.camera.attachTo(spotT);
                 spotView.setProjectionMatrix(perspective<cmat4>(2.0f * 0.6f, 1.0f, 0.2f, spotRange, ClipConvention::STANDARD));
                 ok = ok && atlas.addView(&spotView, 13, float(CELL), float(CELL), float(CELL), float(CELL));
                 target->setPredecessor(-5, &atlasNode);   // 아틀라스를 그린 뒤 찍을 패스가 읽음
@@ -394,18 +407,18 @@ namespace yr {
                 {
                     ShadowSlot s;
                     cmat4 inv;
-                    spotT.getGlobalTransform().affineInverse(&inv);
+                    spotT->getGlobalTransform().affineInverse(&inv);
                     s.viewProj = perspective<cmat4>(2.0f * 0.6f, 1.0f, 0.2f, spotRange, ClipConvention::STANDARD) * inv;
                     s.rect = vec4(0.5f, 0.5f, 0.5f, 0.5f);
                     s.splitFar = 0.0f;
-                    ok = ok && spot.setShadow(&s, 1, normalOffset, 0.0f);
+                    ok = ok && spot->setShadow(&s, 1, normalOffset, 0.0f);
                 }
                 std::printf("[shadow] ready %d last result %u splits %g %g %g off %d\n", int(ok), unsigned(Graphics::lastResult()), splits[0], splits[1], splits[2], int(shadowOff));
                 return ok;
             }
 
             bool cascades(uint32_t W, uint32_t H) {
-                const cmat4 camera = cam.getGlobalTransform();
+                const cmat4 camera = cam->getGlobalTransform();
                 ShadowSlot slots[3];
                 float near = zNear;
                 for (int i = 0; i < 3; ++i) {
@@ -419,7 +432,7 @@ namespace yr {
                     slots[i].splitFar = splits[i];
                     near = splits[i];
                 }
-                if (!dir.setShadow(slots, 3, normalOffset, 1.0f)) { std::printf("[shadow] dir setShadow failed\n"); return false; }
+                if (!dir->setShadow(slots, 3, normalOffset, 1.0f)) { std::printf("[shadow] dir setShadow failed\n"); return false; }
                 return true;
             }
         };

@@ -18,8 +18,16 @@
 //   Transform   position(vec3)·rotation(quat)·scale(vec3). 노드 부모도 Transform 이 있으면 그 자식으로 잇습니다(칸 값은 지역).
 //               부모에 Transform 이 없으면 뿌리입니다(조상을 더 거슬러 찾지 않음).
 //   RenderItem  mesh(애셋 경로 MeshAsset, 또는 기본 도형 "yr:…")·material(애셋 경로, registerParts 의 형식)·motion(STATIC·DYNAMIC·SEMI)·
-//               boundsMin·boundsMax(vec3, 안 주면 메시 경계)·first·count(인덱스 범위, count 0 이면 메시 전체).
+//               boundsMin·boundsMax(vec3, 안 주면 메시 경계)·first·count(인덱스 범위, count 0 이면 메시 전체)·
+//               model(애셋 경로 ModelAsset)·form(FLAT·EXPAND, 모델일 때).
 //               노드의 Transform 에 출처를 붙이고(없으면 항등) 씬에 등록합니다. 경계가 비면 등록하지 않고 칸 오류로 셉니다.
+//               mesh 와 model 은 하나만(둘 다면 칸 오류, 아무것도 등록하지 않음). 모델이면 material·bounds·first·count 는 쓰지 않고(머티리얼은
+//               모델이 든 칸 → 경로, 인스턴스별 덮어쓰기 없음) motion 은 모델의 모든 항목에 갑니다. 모델의 메시·머티리얼은 모델을 받은 뒤
+//               장이 더 주문해 다 받은 뒤 놓습니다(하나라도 못 받으면 부품을 붙이지 않음). 같은 모델 경로는 장 안에서 해석 데이터 하나.
+//     FLAT    노드 하나에 그대로: 모델 노드마다 안쪽 Transform 풀 칸(inner, 장 노드로 드러나지 않음)을 모델 계층대로 노드의 Transform
+//             밑에 잇고(미리 곱하지 않음 — 손으로 펼친 것과 같은 곱), 메시 노드의 LOD 0 부분마다 항목 하나(items)를 그 칸에 붙입니다.
+//     EXPAND  모델 노드 트리를 장 노드로 펼칩니다(Part::expand): 열쇠 "노드 경로/모델 노드 이름", 아이마다 StageTransform(지역 = 모델 노드
+//             값)과 메시 노드면 StageRenderItem(items, 같은 해석 데이터). 펼친 노드는 write 가 쓰지 않습니다(모델 경로 + form 만).
 //   Light       kind(DIRECTIONAL·POINT·SPOT)·color(vec3)·intensity·range·spotAngles(vec2 안쪽·바깥 반각)·motion. 그림자는 윗단 코드.
 //   Occluder    shape(BOX·QUAD·SPHERE)·center(vec3)·extent(vec3 반 크기, 구는 x 가 반지름)·motion.
 //   Camera      projection(PERSPECTIVE·ORTHOGRAPHIC)·fovY·near·far(0 이면 무한 원근)·height(직교 세로 높이). 노드에 Transform 이
@@ -46,6 +54,8 @@
 
 #include "yr_material.h"
 #include "yr_scene.h"
+#include "../core/yr_mesh_asset.h"
+#include "../core/yr_model_asset.h"
 #include "../core/yr_stage.h"
 #include "../core/yr_ticket_vector.h"
 
@@ -55,6 +65,15 @@ namespace yr {
     class View3D;
 
     namespace detail {
+        /// 모델 칸의 해석 데이터(장 안 같은 경로는 하나). 모델·메시·머티리얼 애셋 참조를 쥐고, 놓인 부품들이 함께 쥡니다.
+        struct StageModelData {
+            AssetRef<ModelAsset> model;
+            /// ModelAsset::mesh 번호 차례.
+            std::vector<AssetRef<MeshAsset>> meshes;
+            /// ModelAsset::slotPath 번호 차례(registerParts 의 형식의 StageAssetRef 와 그 Material 포인터).
+            std::vector<std::unique_ptr<StageAssetHold>> materialHolds;
+            std::vector<Material*> materials;
+        };
         /// 풀 칸: 객체 + 씬에 등록했는지.
         template<class T> struct StageSlot {
             T object;
@@ -109,8 +128,17 @@ namespace yr {
         UniqueTicket ticket;
     };
 
+    /// 모델 칸의 애셋 값(type 은 typeId<StageModelHold>()). 모델을 받으면 메시·머티리얼 칸을 비운 채 만들고 장이 더 받아 채웁니다.
+    struct StageModelHold final : StageAssetHold {
+        SharedPtr<detail::StageModelData> data;
+        /// 모델 칸의 주문(StageFieldDesc::assetLoad 자리).
+        static AssetOrder load(AssetManager& assets, const char* path, StageAssetDone done);
+    };
+
     /// RenderItem 부품. 풀의 RenderItem3D<> 를 가리키고, 메시·머티리얼 애셋 참조를 쥡니다.
     struct StageRenderItem {
+        enum class Form : uint8_t { FLAT, EXPAND };
+
         AssetRef<MeshAsset> mesh;
         /// 기본 도형(맥락 캐시, 맥락 수명).
         const void* shape = nullptr;
@@ -118,9 +146,22 @@ namespace yr {
         std::unique_ptr<StageAssetHold> material;
         /// 놓는 동안 모은 boundsMin·boundsMax(빈 AABB 면 메시 경계를 씀). 놓은 뒤의 경계는 item 의 값입니다.
         AABB3D bounds;
+        /// mesh 칸의 항목(모델이면 놓을 때 놓아 nullptr).
         RenderItem3D<>* item = nullptr;
         SharedPtr<detail::StageScenePools> pools;
         UniqueTicket ticket;
+        /// 모델 칸(있으면). 펼친 아이 노드의 부품도 같은 것을 쥡니다.
+        SharedPtr<detail::StageModelData> model;
+        Form form = Form::FLAT;
+        /// 모델일 때 motion 칸 값(item 을 놓은 뒤 읽기).
+        SceneMotion modelMotion = SceneMotion::STATIC;
+        /// FLAT: 모델 노드 차례의 안쪽 Transform. EXPAND 아이: 비어 있음(노드의 StageTransform 에 붙음).
+        std::vector<Transform3D<>*> inner;
+        /// 모델 항목(노드 차례 → LOD 0 부분 차례).
+        std::vector<RenderItem3D<>*> items;
+        /// 풀 칸 소유자. 항목이 먼저 놓이도록 inner 뒤에 선언합니다.
+        std::vector<UniqueTicket> innerTickets;
+        std::vector<UniqueTicket> itemTickets;
     };
 
     /// Light 부품. 풀의 SceneLight<> 를 가리킵니다.
@@ -166,6 +207,7 @@ namespace yr {
         StageSceneContext& operator=(const StageSceneContext&) = delete;
 
         /// 빌트인 부품 다섯을 registry 에 넣습니다. M 은 머티리얼 애셋 형식(Material 을 이은 것, 관리자에 그 로더가 있어야 함).
+        /// 모델 칸을 쓰면 관리자에 ModelAsset·MeshAsset 로더도 있어야 합니다(모델의 머티리얼 칸도 M 으로 받음).
         /// 이름이 이미 있으면 그 부품만 알리고 넘어가며 false.
         template<class M> bool registerParts(StageRegistry& registry);
 
@@ -196,7 +238,7 @@ namespace yr {
     private:
 
         /// 부품 다섯의 기술(yr_stage_scene.cpp). material 은 registerParts 가 만든 머티리얼 칸.
-        bool registerCommon(StageRegistry& registry, StageFieldDesc&& material);
+        bool registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model);
 
         Scene3D<>* scene_;
         SharedPtr<detail::StageScenePools> pools;
@@ -222,7 +264,37 @@ namespace yr {
             r.material = std::move(h);
             return true;
         };
-        return registerCommon(registry, std::move(d));
+        // 모델 칸: 모델을 받으면 메시(MeshAsset)·머티리얼(M)을 더 받습니다. 넣기는 메시 번호 다음에 칸 번호.
+        StageFieldDesc mo;
+        mo.name = "model";
+        mo.type = StageFieldType::ASSET;
+        mo.assetType = typeId<StageModelHold>();
+        mo.assetLoad = &StageModelHold::load;
+        mo.set = +[](void* part, const void* value) -> bool {
+            const StageAssetHold* hold = *static_cast<const StageAssetHold* const*>(value);
+            if (!hold || hold->type != typeId<StageModelHold>()) { return false; }
+            static_cast<StageRenderItem*>(part)->model = static_cast<const StageModelHold*>(hold)->data;
+            return true;
+        };
+        mo.assetMore = +[](const StageAssetHold* hold, std::vector<StageAssetNeed>* out) {
+            const ModelAsset& m = *static_cast<const StageModelHold*>(hold)->data->model;
+            for (uint32_t i = 0; i < m.meshCount(); ++i) { out->push_back({ typeId<MeshAsset>(), m.mesh(i).path, &StageAssetOrder<MeshAsset>::load }); }
+            for (uint32_t i = 0; i < m.slotCount(); ++i) { out->push_back({ typeId<M>(), m.slotPath(i), &StageAssetOrder<M>::load }); }
+        };
+        mo.assetJoin = +[](StageAssetHold* hold, size_t index, const StageAssetHold* more) {
+            detail::StageModelData& data = *static_cast<StageModelHold*>(hold)->data;
+            if (index < data.meshes.size()) {
+                data.meshes[index] = static_cast<const StageAssetRef<MeshAsset>*>(more)->ref;
+                return;
+            }
+            const size_t slot = index - data.meshes.size();
+            auto h = std::make_unique<StageAssetRef<M>>();
+            h->type = typeId<M>();
+            h->ref = static_cast<const StageAssetRef<M>*>(more)->ref;
+            data.materials[slot] = h->ref.get();
+            data.materialHolds[slot] = std::move(h);
+        };
+        return registerCommon(registry, std::move(d), std::move(mo));
     }
 }
 

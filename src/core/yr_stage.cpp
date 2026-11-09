@@ -11,8 +11,8 @@ namespace yr {
     // ---------------------------------------------------------------- StageRegistry
 
     bool StageRegistry::registerPart(Part&& part) {
-        if (!part.add || !part.get) {
-            YR_DEBUG_ALERT("stage registry: part without add/get", part.name);
+        if (!part.add || !part.get || !part.expand != !part.expandBuild) {
+            YR_DEBUG_ALERT("stage registry: part without add/get or with half an expand pair", part.name);
             return false;
         }
         if (part.name.empty() || byName.count(part.name) != 0) {
@@ -28,7 +28,7 @@ namespace yr {
         for (const StageFieldDesc& f : part.fields) {
             // 주소 칸이거나 접근자 짝이 있어야 하고, 애셋 칸은 주문 함수와 (주소 칸이면) 넣는 함수가 있어야 합니다.
             const bool access = f.address ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
-            if (!access || (f.type == StageFieldType::ASSET && !f.assetLoad)) {
+            if (!access || (f.type == StageFieldType::ASSET && !f.assetLoad) || !f.assetMore != !f.assetJoin) {
                 YR_DEBUG_ALERT("stage registry: field without accessors", part.name, f.name);
                 return false;
             }
@@ -169,12 +169,15 @@ namespace yr {
                         }
                         if (!fd || fd->type != StageFieldType::ASSET) { continue; }
                         bool known = false;
-                        for (const auto& s : assetSlots) { if (s->type == fd->assetType && s->path == f.value.text) { known = true; break; } }
+                        for (const auto& s : assetSlots) {
+                            if (s->parent < 0 && s->type == fd->assetType && s->path == f.value.text) { known = true; break; }
+                        }
                         if (known) { continue; }
                         const size_t index = assetSlots.size();
                         auto slot = std::make_unique<AssetSlot>();
                         slot->type = fd->assetType;
                         slot->path = f.value.text;
+                        slot->field = fd;
                         assetSlots.push_back(std::move(slot));
                         ++stats_.assets;
                         ++assetsLeft;
@@ -218,6 +221,7 @@ namespace yr {
     }
 
     void Stage::assetDone(size_t slot, std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail) {
+        // 슬롯은 unique_ptr 이라 아래에서 슬롯을 더해도 s 는 그대로입니다.
         AssetSlot& s = *assetSlots[slot];
         s.done = true;
         s.order = 0;
@@ -228,6 +232,42 @@ namespace yr {
             YR_DEBUG_ALERT("stage: asset failed", s.path, uint32_t(s.result), detail);
             loadResult_ = s.result;
             loadDetail_ = detail;
+        }
+        if (s.parent >= 0) {
+            // 더 받은 것: 바란 슬롯에 넣거나, 못 받았으면 바란 슬롯을 실패로(이미 실패면 그대로).
+            AssetSlot& p = *assetSlots[size_t(s.parent)];
+            if (p.hold && s.hold) { s.field->assetJoin(p.hold.get(), s.joinIndex, s.hold.get()); }
+            else if (p.hold) {
+                p.hold.reset();
+                p.result = s.result;
+                p.detail = detail;
+            }
+        }
+        else if (s.hold && s.field && s.field->assetMore) {
+            std::vector<StageAssetNeed> needs;
+            s.field->assetMore(s.hold.get(), &needs);
+            for (size_t i = 0; i < needs.size(); ++i) {
+                const size_t index = assetSlots.size();
+                auto more = std::make_unique<AssetSlot>();
+                more->type = needs[i].type;
+                more->path = needs[i].path;
+                more->field = s.field;
+                more->parent = int32_t(slot);
+                more->joinIndex = i;
+                assetSlots.push_back(std::move(more));
+                ++stats_.assets;
+                ++assetsLeft;
+                if (!manager || !needs[i].load) {
+                    assetDone(index, nullptr, AssetLoadResult::NO_LOADER, 0);
+                    continue;
+                }
+                ++stats_.assetOrders;
+                const AssetOrder o = needs[i].load(*manager, needs[i].path.c_str(),
+                    [this, index](std::unique_ptr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
+                        assetDone(index, std::move(h), res, det);
+                    });
+                if (!assetSlots[index]->done) { assetSlots[index]->order = o; }
+            }
         }
         --assetsLeft;
         if (assetsLeft == 0 && state_ == State::LOADING && manager && held.get()) {
@@ -419,7 +459,9 @@ namespace yr {
                 for (const Assign& a : assigns) {
                     if (a.field->type != StageFieldType::ASSET || a.value->kind != StageValue::Kind::STRING || a.value->text.empty()) { continue; }
                     const AssetSlot* slot = nullptr;
-                    for (const auto& s : assetSlots) { if (s->type == a.field->assetType && s->path == a.value->text) { slot = s.get(); break; } }
+                    for (const auto& s : assetSlots) {
+                        if (s->parent < 0 && s->type == a.field->assetType && s->path == a.value->text) { slot = s.get(); break; }
+                    }
                     if (!slot || !slot->hold) { assetMissing = true; break; }
                 }
                 if (assetMissing) {
@@ -472,7 +514,9 @@ namespace yr {
                         if (v.kind != StageValue::Kind::STRING) { ok = false; }
                         else if (!v.text.empty()) {
                             const AssetSlot* slot = nullptr;
-                            for (const auto& s : assetSlots) { if (s->type == fd.assetType && s->path == v.text) { slot = s.get(); break; } }
+                            for (const auto& s : assetSlots) {
+                                if (s->parent < 0 && s->type == fd.assetType && s->path == v.text) { slot = s.get(); break; }
+                            }
                             // 위에서 없는 것을 걸렀으므로 slot·hold 가 있음
                             if (fd.address) { fd.assetAssign(m, slot->hold.get()); }
                             else {
@@ -620,6 +664,71 @@ namespace yr {
             state_ = State::FAILED;
             return false;
         }
+        // ---- 펼치기: 놓은 노드(펼친 것 제외)마다 부품 순으로. 만든 노드는 끝에 붙고 다시 펼치지 않습니다. 참조 풀기 전이라
+        //      시트의 "@펼친/이름" 도 풉니다.
+        {
+            const size_t placedCount = nodes.size();
+            std::vector<StageExpandNode> kids;
+            std::vector<uint32_t> kidNodes;
+            for (size_t ni = 0; ni < placedCount; ++ni) {
+                for (uint32_t pi = 0; pi < nodes[ni].partCount; ++pi) {
+                    const StageRegistry::Part* desc = parts[nodes[ni].firstPart + pi];
+                    if (!desc->expand) { continue; }
+                    const Entity host = *nodes[ni].owner.get();
+                    void* object = desc->get(host);
+                    if (!object) { continue; }
+                    kids.clear();
+                    if (!desc->expand(desc->context, object, host, &kids)) {
+                        YR_DEBUG_ALERT("stage: part expand failed", desc->name, nodes[ni].path);
+                        ++failures_;
+                        reason_ = Reason::BAD_VALUE;
+                        continue;
+                    }
+                    // 열쇠 없는 노드가 펼친 것은 품기처럼 '#번호/' 앞머리(찾지 못함, 참조는 byPath 로만)
+                    const std::string prefix = nodes[ni].path.empty() ? "#" + std::to_string(ni) + "/" : nodes[ni].path + "/";
+                    kidNodes.clear();
+                    for (size_t k = 0; k < kids.size(); ++k) {
+                        const StageExpandNode& c = kids[k];
+                        const uint32_t index = uint32_t(nodes.size());
+                        Node node;
+                        node.owner = ScopedEntity();
+                        node.parent = (c.parent >= 0 && size_t(c.parent) < k) ? int32_t(kidNodes[size_t(c.parent)]) : int32_t(ni);
+                        node.embedRoot = nodes[ni].embedRoot;
+                        node.firstPart = uint32_t(parts.size());
+                        node.expanded = true;
+                        bool keyed = !c.name.empty();
+                        for (size_t j = 0; j < kids.size() && keyed; ++j) { if (j != k && kids[j].name == c.name) { keyed = false; } }
+                        if (keyed) {
+                            node.path = prefix + c.name;
+                            if (!byPath.emplace(node.path, index).second) { keyed = false; }
+                            else if (node.path[0] != '#' && !byKey.emplace(StageKey(node.path).hash, index).second) {
+                                byPath.erase(node.path);
+                                keyed = false;
+                            }
+                        }
+                        if (keyed) { node.key = c.name; }
+                        else {
+                            YR_DEBUG_ALERT("stage: expanded node name empty or taken, placed without key", prefix, c.name);
+                            node.path.clear();
+                            ++failures_;
+                            reason_ = Reason::EXPAND_KEY;
+                        }
+                        const Entity child = *node.owner.get();
+                        const Entity parentEntity = *nodes[size_t(node.parent)].owner.get();
+                        nodes.push_back(std::move(node));
+                        kidNodes.push_back(index);
+                        ++stats_.expanded;
+                        // 앞 부름이 같은 컴포넌트를 아이에 붙였을 수 있어 다시 찾습니다.
+                        void* hostObject = desc->get(host);
+                        if (!hostObject || !desc->expandBuild(desc->context, hostObject, k, child, parentEntity)) {
+                            YR_DEBUG_ALERT("stage: expanded node build failed", desc->name, prefix, c.name);
+                            ++failures_;
+                            reason_ = Reason::BAD_VALUE;
+                        }
+                    }
+                }
+            }
+        }
         stats_.nodes = uint32_t(nodes.size());
 
         // ---- 노드 참조 풀기. 풀 열쇠가 없으면 통째로 건너뜁니다.
@@ -702,7 +811,7 @@ namespace yr {
         std::vector<std::vector<uint32_t>> children(count);
         std::vector<uint32_t> roots;
         for (uint32_t i = 0; i < count; ++i) {
-            if (nodes[i].embedRoot >= 0 || !nodes[i].owner) { continue; }
+            if (nodes[i].embedRoot >= 0 || !nodes[i].owner || nodes[i].expanded) { continue; }
             const int32_t p = nodes[i].parent;
             if (p >= 0 && nodes[size_t(p)].owner) { children[size_t(p)].push_back(i); }
             else { roots.push_back(i); }
@@ -711,7 +820,7 @@ namespace yr {
         std::vector<Json> built(count);
         for (size_t i = count; i-- > 0;) {
             const Node& n = nodes[i];
-            if (n.embedRoot >= 0 || !n.owner) { continue; }
+            if (n.embedRoot >= 0 || !n.owner || n.expanded) { continue; }
             Json j = Json::object();
             if (!n.key.empty()) { j["key"] = n.key; }
             if (!n.embed.empty()) { j["embed"] = n.embed; }
@@ -721,7 +830,8 @@ namespace yr {
             sources.push_back(uint32_t(i));
             if (!n.embed.empty() && !n.path.empty()) {
                 for (uint32_t k = 0; k < count; ++k) {
-                    if (nodes[k].embedRoot == int32_t(i) && nodes[k].owner && !nodes[k].path.empty() && nodes[k].path[0] != '#') {
+                    if (nodes[k].embedRoot == int32_t(i) && nodes[k].owner && !nodes[k].expanded && !nodes[k].path.empty() &&
+                        nodes[k].path[0] != '#') {
                         sources.push_back(k);
                     }
                 }
