@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "yr_const_divisor.h"
+
 namespace yr::simd {
 
     // ------------------------------------------------------------ 채우기
@@ -176,6 +178,13 @@ namespace yr::simd {
     inline void shr4(uint32_t* out, const uint32_t* a, uint32_t n) { for (int i = 0; i < 4; ++i) { out[i] = n >= 32 ? 0u : a[i] >> n; } }
     /// INT_MIN 은 그대로(감싸기).
     inline void abs4(int32_t* out, const int32_t* a) { for (int i = 0; i < 4; ++i) { out[i] = a[i] < 0 ? detail::wrapSub(0, a[i]) : a[i]; } }
+
+    // ------------------------------------------------------------ 미리 셈한 제수(spec-15, ConstDivisor)
+    // 칸마다 ConstDivisor::div·mod. 다 셈한 뒤 쓰므로 제자리도 됩니다.
+    inline void div4(uint32_t* out, const uint32_t* a, const ConstDivisor<uint32_t>& d) { const uint32_t r[4] = { d.div(a[0]), d.div(a[1]), d.div(a[2]), d.div(a[3]) }; for (int i = 0; i < 4; ++i) { out[i] = r[i]; } }
+    inline void mod4(uint32_t* out, const uint32_t* a, const ConstDivisor<uint32_t>& d) { const uint32_t r[4] = { d.mod(a[0]), d.mod(a[1]), d.mod(a[2]), d.mod(a[3]) }; for (int i = 0; i < 4; ++i) { out[i] = r[i]; } }
+    inline void div4(int32_t* out, const int32_t* a, const ConstDivisor<int32_t>& d) { const int32_t r[4] = { d.div(a[0]), d.div(a[1]), d.div(a[2]), d.div(a[3]) }; for (int i = 0; i < 4; ++i) { out[i] = r[i]; } }
+    inline void mod4(int32_t* out, const int32_t* a, const ConstDivisor<int32_t>& d) { const int32_t r[4] = { d.mod(a[0]), d.mod(a[1]), d.mod(a[2]), d.mod(a[3]) }; for (int i = 0; i < 4; ++i) { out[i] = r[i]; } }
 
     // ------------------------------------------------------------ 변환
     /// 0 쪽으로 버림.

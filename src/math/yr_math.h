@@ -476,6 +476,9 @@ namespace yr {
             IntVec4 operator*(T a) const { IntVec4 r; simd::mul4(r.entry, entry, a); return r; }
             IntVec4 operator/(T a) const { IntVec4 r; div4(r.entry, entry, a); return r; }
             IntVec4 operator%(T a) const { IntVec4 r; mod4(r.entry, entry, a); return r; }
+            /// 미리 셈한 제수(spec-15). 결과는 operator/(T)·%(T) 와 같고 0 제수만 다름(몫 0·나머지 그대로).
+            IntVec4 operator/(const ConstDivisor<T>& d) const { IntVec4 r; simd::div4(r.entry, entry, d); return r; }
+            IntVec4 operator%(const ConstDivisor<T>& d) const { IntVec4 r; simd::mod4(r.entry, entry, d); return r; }
             IntVec4 operator&(const IntVec4& v) const { IntVec4 r; simd::and4(r.entry, entry, v.entry); return r; }
             IntVec4 operator|(const IntVec4& v) const { IntVec4 r; simd::or4(r.entry, entry, v.entry); return r; }
             IntVec4 operator^(const IntVec4& v) const { IntVec4 r; simd::xor4(r.entry, entry, v.entry); return r; }
@@ -496,6 +499,8 @@ namespace yr {
             IntVec4& operator*=(T a) { simd::mul4(entry, entry, a); return *this; }
             IntVec4& operator/=(T a) { div4(entry, entry, a); return *this; }
             IntVec4& operator%=(T a) { mod4(entry, entry, a); return *this; }
+            IntVec4& operator/=(const ConstDivisor<T>& d) { simd::div4(entry, entry, d); return *this; }
+            IntVec4& operator%=(const ConstDivisor<T>& d) { simd::mod4(entry, entry, d); return *this; }
             IntVec4& operator&=(const IntVec4& v) { simd::and4(entry, entry, v.entry); return *this; }
             IntVec4& operator|=(const IntVec4& v) { simd::or4(entry, entry, v.entry); return *this; }
             IntVec4& operator^=(const IntVec4& v) { simd::xor4(entry, entry, v.entry); return *this; }

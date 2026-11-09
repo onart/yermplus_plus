@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "yr_const_divisor.h"
+
 namespace yr::simd {
 
     // ------------------------------------------------------------ 채우기
@@ -210,6 +212,118 @@ namespace yr::simd {
     inline void shr4(uint32_t* out, const uint32_t* a, uint32_t n) { vst1q_u32(out, vshlq_u32(vld1q_u32(a), vdupq_n_s32(n >= 32 ? -32 : -int32_t(n)))); }
     /// INT_MIN 은 그대로(abs, 포화하는 qabs 가 아님).
     inline void abs4(int32_t* out, const int32_t* a) { vst1q_s32(out, vabsq_s32(vld1q_s32(a))); }
+
+    // ------------------------------------------------------------ 미리 셈한 제수(spec-15, ConstDivisor)
+    // MAGIC: 아래·위 두 칸씩 |a|·m 을 64비트로 곱해(umull·umull2, m 의 아래·위 32비트를 따로 곱해 더함) s 만큼 밀고 좁힙니다.
+    // checked() 면 한 칸이라도 |a| > limit 일 때 그 벡터만 칸별 스칼라(ConstDivisor::div·mod). 부호는 XOR·빼기로 분기 없이.
+    inline void div4(uint32_t* out, const uint32_t* a, const ConstDivisor<uint32_t>& d) {
+        using P = ConstDivisor<uint32_t>::Path;
+        const uint32x4_t va = vld1q_u32(a);
+        switch (d.path()) {
+        case P::MAGIC: {
+            if (d.checked() && vmaxvq_u32(vcgtq_u32(va, vdupq_n_u32(d.limit()))) != 0) {
+                const uint32_t r[4] = { d.div(a[0]), d.div(a[1]), d.div(a[2]), d.div(a[3]) };
+                vst1q_u32(out, vld1q_u32(r));
+                return;
+            }
+            const uint32_t mlo = uint32_t(d.magic()), mhi = uint32_t(d.magic() >> 32);
+            const int64x2_t sh = vdupq_n_s64(-int64_t(d.shift()));
+            const uint64x2_t pl = vaddq_u64(vmull_u32(vget_low_u32(va), vdup_n_u32(mlo)), vshlq_n_u64(vmull_u32(vget_low_u32(va), vdup_n_u32(mhi)), 32));
+            const uint64x2_t ph = vaddq_u64(vmull_high_u32(va, vdupq_n_u32(mlo)), vshlq_n_u64(vmull_high_u32(va, vdupq_n_u32(mhi)), 32));
+            vst1q_u32(out, vcombine_u32(vmovn_u64(vshlq_u64(pl, sh)), vmovn_u64(vshlq_u64(ph, sh))));
+            return;
+        }
+        case P::POW2: vst1q_u32(out, vshlq_u32(va, vdupq_n_s32(-int32_t(d.shift())))); return;
+        case P::UNIT: vst1q_u32(out, va); return;
+        default: vst1q_u32(out, vdupq_n_u32(0)); return;
+        }
+    }
+    inline void mod4(uint32_t* out, const uint32_t* a, const ConstDivisor<uint32_t>& d) {
+        using P = ConstDivisor<uint32_t>::Path;
+        const uint32x4_t va = vld1q_u32(a);
+        switch (d.path()) {
+        case P::MAGIC: {
+            if (d.checked() && vmaxvq_u32(vcgtq_u32(va, vdupq_n_u32(d.limit()))) != 0) {
+                const uint32_t r[4] = { d.mod(a[0]), d.mod(a[1]), d.mod(a[2]), d.mod(a[3]) };
+                vst1q_u32(out, vld1q_u32(r));
+                return;
+            }
+            const uint32_t mlo = uint32_t(d.magic()), mhi = uint32_t(d.magic() >> 32);
+            const int64x2_t sh = vdupq_n_s64(-int64_t(d.shift()));
+            const uint64x2_t pl = vaddq_u64(vmull_u32(vget_low_u32(va), vdup_n_u32(mlo)), vshlq_n_u64(vmull_u32(vget_low_u32(va), vdup_n_u32(mhi)), 32));
+            const uint64x2_t ph = vaddq_u64(vmull_high_u32(va, vdupq_n_u32(mlo)), vshlq_n_u64(vmull_high_u32(va, vdupq_n_u32(mhi)), 32));
+            const uint32x4_t q = vcombine_u32(vmovn_u64(vshlq_u64(pl, sh)), vmovn_u64(vshlq_u64(ph, sh)));
+            vst1q_u32(out, vmlsq_n_u32(va, q, d.absDivisor()));
+            return;
+        }
+        case P::POW2: vst1q_u32(out, vandq_u32(va, vdupq_n_u32(d.absDivisor() - 1))); return;
+        case P::UNIT: vst1q_u32(out, vdupq_n_u32(0)); return;
+        default: vst1q_u32(out, va); return;
+        }
+    }
+    inline void div4(int32_t* out, const int32_t* a, const ConstDivisor<int32_t>& d) {
+        using P = ConstDivisor<int32_t>::Path;
+        const int32x4_t va = vld1q_s32(a);
+        const int32x4_t ds = vdupq_n_s32(int32_t(d.divisorSign()));
+        switch (d.path()) {
+        case P::MAGIC: {
+            const int32x4_t sa = vshrq_n_s32(va, 31);
+            const uint32x4_t ua = vreinterpretq_u32_s32(vsubq_s32(veorq_s32(va, sa), sa));
+            if (d.checked() && vmaxvq_u32(vcgtq_u32(ua, vdupq_n_u32(d.limit()))) != 0) {
+                const int32_t r[4] = { d.div(a[0]), d.div(a[1]), d.div(a[2]), d.div(a[3]) };
+                vst1q_s32(out, vld1q_s32(r));
+                return;
+            }
+            const uint32_t mlo = uint32_t(d.magic()), mhi = uint32_t(d.magic() >> 32);
+            const int64x2_t sh = vdupq_n_s64(-int64_t(d.shift()));
+            const uint64x2_t pl = vaddq_u64(vmull_u32(vget_low_u32(ua), vdup_n_u32(mlo)), vshlq_n_u64(vmull_u32(vget_low_u32(ua), vdup_n_u32(mhi)), 32));
+            const uint64x2_t ph = vaddq_u64(vmull_high_u32(ua, vdupq_n_u32(mlo)), vshlq_n_u64(vmull_high_u32(ua, vdupq_n_u32(mhi)), 32));
+            const int32x4_t q = vreinterpretq_s32_u32(vcombine_u32(vmovn_u64(vshlq_u64(pl, sh)), vmovn_u64(vshlq_u64(ph, sh))));
+            const int32x4_t qs = veorq_s32(sa, ds);
+            vst1q_s32(out, vsubq_s32(veorq_s32(q, qs), qs));
+            return;
+        }
+        case P::POW2: {
+            const int32x4_t t = vaddq_s32(va, vandq_s32(vshrq_n_s32(va, 31), vdupq_n_s32(int32_t(d.absDivisor() - 1))));
+            const int32x4_t q = vshlq_s32(t, vdupq_n_s32(-int32_t(d.shift())));
+            vst1q_s32(out, vsubq_s32(veorq_s32(q, ds), ds));
+            return;
+        }
+        case P::UNIT: vst1q_s32(out, vsubq_s32(veorq_s32(va, ds), ds)); return;
+        default: vst1q_s32(out, vdupq_n_s32(0)); return;
+        }
+    }
+    inline void mod4(int32_t* out, const int32_t* a, const ConstDivisor<int32_t>& d) {
+        using P = ConstDivisor<int32_t>::Path;
+        const int32x4_t va = vld1q_s32(a);
+        switch (d.path()) {
+        case P::MAGIC: {
+            const int32x4_t sa = vshrq_n_s32(va, 31);
+            const uint32x4_t ua = vreinterpretq_u32_s32(vsubq_s32(veorq_s32(va, sa), sa));
+            if (d.checked() && vmaxvq_u32(vcgtq_u32(ua, vdupq_n_u32(d.limit()))) != 0) {
+                const int32_t r[4] = { d.mod(a[0]), d.mod(a[1]), d.mod(a[2]), d.mod(a[3]) };
+                vst1q_s32(out, vld1q_s32(r));
+                return;
+            }
+            const uint32_t mlo = uint32_t(d.magic()), mhi = uint32_t(d.magic() >> 32);
+            const int64x2_t sh = vdupq_n_s64(-int64_t(d.shift()));
+            const uint64x2_t pl = vaddq_u64(vmull_u32(vget_low_u32(ua), vdup_n_u32(mlo)), vshlq_n_u64(vmull_u32(vget_low_u32(ua), vdup_n_u32(mhi)), 32));
+            const uint64x2_t ph = vaddq_u64(vmull_high_u32(ua, vdupq_n_u32(mlo)), vshlq_n_u64(vmull_high_u32(ua, vdupq_n_u32(mhi)), 32));
+            const uint32x4_t q = vcombine_u32(vmovn_u64(vshlq_u64(pl, sh)), vmovn_u64(vshlq_u64(ph, sh)));
+            const int32x4_t r = vreinterpretq_s32_u32(vmlsq_n_u32(ua, q, d.absDivisor()));
+            vst1q_s32(out, vsubq_s32(veorq_s32(r, sa), sa));
+            return;
+        }
+        case P::POW2: {
+            const int32x4_t mask = vdupq_n_s32(int32_t(d.absDivisor() - 1));
+            const int32x4_t t = vaddq_s32(va, vandq_s32(vshrq_n_s32(va, 31), mask));
+            vst1q_s32(out, vsubq_s32(va, vbicq_s32(t, mask)));
+            return;
+        }
+        case P::UNIT: vst1q_s32(out, vdupq_n_s32(0)); return;
+        default: vst1q_s32(out, va); return;
+        }
+    }
 
     // ------------------------------------------------------------ 변환
     /// 0 쪽으로 버림.

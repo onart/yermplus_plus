@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <emmintrin.h>
 
+#include "yr_const_divisor.h"
+
 namespace yr::simd {
 
     namespace detail {
@@ -259,6 +261,122 @@ namespace yr::simd {
     inline void abs4(int32_t* out, const int32_t* a) {
         const __m128i v = detail::loadi(a), s = _mm_srai_epi32(v, 31);
         detail::storei(out, _mm_sub_epi32(_mm_xor_si128(v, s), s));
+    }
+
+    // ------------------------------------------------------------ 미리 셈한 제수(spec-15, ConstDivisor)
+    // MAGIC: 짝·홀 칸을 64비트 두 칸씩 |a|·m 으로 곱해(m 의 아래·위 32비트를 따로 곱해 더함) s 만큼 밀고 아래 32비트를 모읍니다.
+    // checked() 면 한 칸이라도 |a| > limit 일 때 그 벡터만 칸별 스칼라(ConstDivisor::div·mod). 부호는 XOR·빼기로 분기 없이.
+    inline void div4(uint32_t* out, const uint32_t* a, const ConstDivisor<uint32_t>& d) {
+        using P = ConstDivisor<uint32_t>::Path;
+        const __m128i va = detail::loadi(a);
+        switch (d.path()) {
+        case P::MAGIC: {
+            if (d.checked() && _mm_movemask_epi8(_mm_cmpgt_epi32(detail::flipSign(va), _mm_set1_epi32(int(d.limit() ^ 0x80000000u)))) != 0) {
+                alignas(16) const uint32_t r[4] = { d.div(a[0]), d.div(a[1]), d.div(a[2]), d.div(a[3]) };
+                detail::storei(out, detail::loadi(r));
+                return;
+            }
+            const __m128i mlo = _mm_set1_epi32(int(uint32_t(d.magic()))), mhi = _mm_set1_epi32(int(uint32_t(d.magic() >> 32)));
+            const __m128i cnt = _mm_cvtsi32_si128(int(d.shift()));
+            const __m128i vo = _mm_srli_epi64(va, 32);
+            const __m128i qe = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(va, mlo), _mm_slli_epi64(_mm_mul_epu32(va, mhi), 32)), cnt);
+            const __m128i qo = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(vo, mlo), _mm_slli_epi64(_mm_mul_epu32(vo, mhi), 32)), cnt);
+            detail::storei(out, _mm_unpacklo_epi32(_mm_shuffle_epi32(qe, _MM_SHUFFLE(0, 0, 2, 0)), _mm_shuffle_epi32(qo, _MM_SHUFFLE(0, 0, 2, 0))));
+            return;
+        }
+        case P::POW2: detail::storei(out, _mm_srl_epi32(va, _mm_cvtsi32_si128(int(d.shift())))); return;
+        case P::UNIT: detail::storei(out, va); return;
+        default: detail::storei(out, _mm_setzero_si128()); return;
+        }
+    }
+    inline void mod4(uint32_t* out, const uint32_t* a, const ConstDivisor<uint32_t>& d) {
+        using P = ConstDivisor<uint32_t>::Path;
+        const __m128i va = detail::loadi(a);
+        switch (d.path()) {
+        case P::MAGIC: {
+            if (d.checked() && _mm_movemask_epi8(_mm_cmpgt_epi32(detail::flipSign(va), _mm_set1_epi32(int(d.limit() ^ 0x80000000u)))) != 0) {
+                alignas(16) const uint32_t r[4] = { d.mod(a[0]), d.mod(a[1]), d.mod(a[2]), d.mod(a[3]) };
+                detail::storei(out, detail::loadi(r));
+                return;
+            }
+            const __m128i mlo = _mm_set1_epi32(int(uint32_t(d.magic()))), mhi = _mm_set1_epi32(int(uint32_t(d.magic() >> 32)));
+            const __m128i cnt = _mm_cvtsi32_si128(int(d.shift()));
+            const __m128i vo = _mm_srli_epi64(va, 32);
+            const __m128i qe = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(va, mlo), _mm_slli_epi64(_mm_mul_epu32(va, mhi), 32)), cnt);
+            const __m128i qo = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(vo, mlo), _mm_slli_epi64(_mm_mul_epu32(vo, mhi), 32)), cnt);
+            const __m128i q = _mm_unpacklo_epi32(_mm_shuffle_epi32(qe, _MM_SHUFFLE(0, 0, 2, 0)), _mm_shuffle_epi32(qo, _MM_SHUFFLE(0, 0, 2, 0)));
+            detail::storei(out, _mm_sub_epi32(va, detail::mullo32(q, _mm_set1_epi32(int(d.absDivisor())))));
+            return;
+        }
+        case P::POW2: detail::storei(out, _mm_and_si128(va, _mm_set1_epi32(int(d.absDivisor() - 1)))); return;
+        case P::UNIT: detail::storei(out, _mm_setzero_si128()); return;
+        default: detail::storei(out, va); return;
+        }
+    }
+    inline void div4(int32_t* out, const int32_t* a, const ConstDivisor<int32_t>& d) {
+        using P = ConstDivisor<int32_t>::Path;
+        const __m128i va = detail::loadi(a);
+        const __m128i ds = _mm_set1_epi32(int(d.divisorSign()));
+        switch (d.path()) {
+        case P::MAGIC: {
+            const __m128i sa = _mm_srai_epi32(va, 31);
+            const __m128i ua = _mm_sub_epi32(_mm_xor_si128(va, sa), sa);
+            if (d.checked() && _mm_movemask_epi8(_mm_cmpgt_epi32(detail::flipSign(ua), _mm_set1_epi32(int(d.limit() ^ 0x80000000u)))) != 0) {
+                alignas(16) const int32_t r[4] = { d.div(a[0]), d.div(a[1]), d.div(a[2]), d.div(a[3]) };
+                detail::storei(out, detail::loadi(r));
+                return;
+            }
+            const __m128i mlo = _mm_set1_epi32(int(uint32_t(d.magic()))), mhi = _mm_set1_epi32(int(uint32_t(d.magic() >> 32)));
+            const __m128i cnt = _mm_cvtsi32_si128(int(d.shift()));
+            const __m128i uo = _mm_srli_epi64(ua, 32);
+            const __m128i qe = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(ua, mlo), _mm_slli_epi64(_mm_mul_epu32(ua, mhi), 32)), cnt);
+            const __m128i qo = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(uo, mlo), _mm_slli_epi64(_mm_mul_epu32(uo, mhi), 32)), cnt);
+            const __m128i q = _mm_unpacklo_epi32(_mm_shuffle_epi32(qe, _MM_SHUFFLE(0, 0, 2, 0)), _mm_shuffle_epi32(qo, _MM_SHUFFLE(0, 0, 2, 0)));
+            const __m128i qs = _mm_xor_si128(sa, ds);
+            detail::storei(out, _mm_sub_epi32(_mm_xor_si128(q, qs), qs));
+            return;
+        }
+        case P::POW2: {
+            const __m128i t = _mm_add_epi32(va, _mm_and_si128(_mm_srai_epi32(va, 31), _mm_set1_epi32(int(d.absDivisor() - 1))));
+            const __m128i q = _mm_sra_epi32(t, _mm_cvtsi32_si128(int(d.shift())));
+            detail::storei(out, _mm_sub_epi32(_mm_xor_si128(q, ds), ds));
+            return;
+        }
+        case P::UNIT: detail::storei(out, _mm_sub_epi32(_mm_xor_si128(va, ds), ds)); return;
+        default: detail::storei(out, _mm_setzero_si128()); return;
+        }
+    }
+    inline void mod4(int32_t* out, const int32_t* a, const ConstDivisor<int32_t>& d) {
+        using P = ConstDivisor<int32_t>::Path;
+        const __m128i va = detail::loadi(a);
+        switch (d.path()) {
+        case P::MAGIC: {
+            const __m128i sa = _mm_srai_epi32(va, 31);
+            const __m128i ua = _mm_sub_epi32(_mm_xor_si128(va, sa), sa);
+            if (d.checked() && _mm_movemask_epi8(_mm_cmpgt_epi32(detail::flipSign(ua), _mm_set1_epi32(int(d.limit() ^ 0x80000000u)))) != 0) {
+                alignas(16) const int32_t r[4] = { d.mod(a[0]), d.mod(a[1]), d.mod(a[2]), d.mod(a[3]) };
+                detail::storei(out, detail::loadi(r));
+                return;
+            }
+            const __m128i mlo = _mm_set1_epi32(int(uint32_t(d.magic()))), mhi = _mm_set1_epi32(int(uint32_t(d.magic() >> 32)));
+            const __m128i cnt = _mm_cvtsi32_si128(int(d.shift()));
+            const __m128i uo = _mm_srli_epi64(ua, 32);
+            const __m128i qe = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(ua, mlo), _mm_slli_epi64(_mm_mul_epu32(ua, mhi), 32)), cnt);
+            const __m128i qo = _mm_srl_epi64(_mm_add_epi64(_mm_mul_epu32(uo, mlo), _mm_slli_epi64(_mm_mul_epu32(uo, mhi), 32)), cnt);
+            const __m128i q = _mm_unpacklo_epi32(_mm_shuffle_epi32(qe, _MM_SHUFFLE(0, 0, 2, 0)), _mm_shuffle_epi32(qo, _MM_SHUFFLE(0, 0, 2, 0)));
+            const __m128i r = _mm_sub_epi32(ua, detail::mullo32(q, _mm_set1_epi32(int(d.absDivisor()))));
+            detail::storei(out, _mm_sub_epi32(_mm_xor_si128(r, sa), sa));
+            return;
+        }
+        case P::POW2: {
+            const __m128i mask = _mm_set1_epi32(int(d.absDivisor() - 1));
+            const __m128i t = _mm_add_epi32(va, _mm_and_si128(_mm_srai_epi32(va, 31), mask));
+            detail::storei(out, _mm_sub_epi32(va, _mm_andnot_si128(mask, t)));
+            return;
+        }
+        case P::UNIT: detail::storei(out, _mm_setzero_si128()); return;
+        default: detail::storei(out, va); return;
+        }
     }
 
     // ------------------------------------------------------------ 변환
