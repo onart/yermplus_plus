@@ -15,6 +15,7 @@
 
 #include <immintrin.h>
 
+#include <thread>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -731,6 +732,195 @@ static void testMatmulAlerts() {
     CHECK(bb.base[8] == 2.0f && bb.base[19] == 2.0f);
 }
 
+// ---------------------------------------------------------------- 스레드(A3)
+
+/// 스레드로 나눠 돌린 결과 묶음. 같은 입력이면 단일 스레드와 비트가 같아야 합니다.
+struct ThreadResults {
+    std::vector<float> add, mulS, fmaR, axis[9], mm[3];
+    float sum = 0, max = 0, dot = 0, sumLong = 0;
+};
+
+static void runThreadOps(ThreadResults* r, const float* a, const float* b, const float* c, size_t n) {
+    r->add.assign(n, 0); r->mulS.assign(n, 0); r->fmaR.assign(n, 0);
+    tensor::add(TensorMutView(r->add.data(), { n }), TensorView(a, { n }), TensorView(b, { n }));
+    tensor::mul(TensorMutView(r->mulS.data(), { n }), TensorView(a, { n }), 1.5f);
+    tensor::fma(TensorMutView(r->fmaR.data(), { n }), TensorView(a, { n }), TensorView(b, { n }), TensorView(c, { n }));
+    r->sum = tensor::sum(TensorView(a, { n }));
+    r->max = tensor::max(TensorView(a, { n }));
+    r->dot = tensor::dot(TensorView(a, { n }), TensorView(b, { n }));
+    // 축: 안쪽 > 1(37, 2049, 3), 안쪽 1 줄 적음(3, 100000), 안쪽 1 줄 많음(5000, 60)
+    const size_t s3[3] = { 37, 2049, 3 };
+    for (uint32_t ax = 0; ax < 3; ++ax) {
+        size_t od[3] = { 37, 2049, 3 };
+        od[ax] = 1;
+        r->axis[ax].assign(od[0] * od[1] * od[2], 0);
+        tensor::sumAxis(TensorMutView(r->axis[ax].data(), od, 3), TensorView(a, s3, 3), ax);
+        r->axis[3 + ax].assign(od[0] * od[1] * od[2], 0);
+        tensor::maxAxis(TensorMutView(r->axis[3 + ax].data(), od, 3), TensorView(a, s3, 3), ax);
+    }
+    r->axis[6].assign(3, 0);
+    tensor::meanAxis(TensorMutView(r->axis[6].data(), { 3, 1 }), TensorView(a, { 3, 100000 }), 1);
+    r->axis[7].assign(5000, 0);
+    tensor::minAxis(TensorMutView(r->axis[7].data(), { 5000, 1 }), TensorView(a, { 5000, 60 }), 1);
+    r->axis[8].assign(60, 0);
+    tensor::meanAxis(TensorMutView(r->axis[8].data(), { 1, 60 }), TensorView(a, { 5000, 60 }), 0);
+    // matmul: 열 나눔(70 × 300 × 90), 행 나눔(300 × 40 × 7, transA), 배치 나눔({16, 9, 11} · {16, 11, 13})
+    r->mm[0].assign(70 * 90, 0);
+    tensor::matmul(TensorMutView(r->mm[0].data(), { 70, 90 }), TensorView(a, { 70, 300 }), TensorView(b, { 300, 90 }));
+    r->mm[1].assign(300 * 7, 0);
+    tensor::matmul(TensorMutView(r->mm[1].data(), { 300, 7 }), TensorView(a, { 40, 300 }), TensorView(b, { 40, 7 }), true, false);
+    r->mm[2].assign(16 * 9 * 13, 0);
+    tensor::matmul(TensorMutView(r->mm[2].data(), { 16, 9, 13 }), TensorView(a, { 16, 9, 11 }), TensorView(b, { 16, 11, 13 }));
+    r->sumLong = tensor::sum(TensorView(c, { n }));
+}
+
+static bool sameResults(const ThreadResults& x, const ThreadResults& y) {
+    bool ok = sameBits(x.add.data(), y.add.data(), x.add.size()) && sameBits(x.mulS.data(), y.mulS.data(), x.mulS.size())
+        && sameBits(x.fmaR.data(), y.fmaR.data(), x.fmaR.size()) && sameBits(x.sum, y.sum) && sameBits(x.max, y.max)
+        && sameBits(x.dot, y.dot) && sameBits(x.sumLong, y.sumLong);
+    for (int i = 0; i < 9; ++i) { ok = ok && x.axis[i].size() == y.axis[i].size() && sameBits(x.axis[i].data(), y.axis[i].data(), x.axis[i].size()); }
+    for (int i = 0; i < 3; ++i) { ok = ok && sameBits(x.mm[i].data(), y.mm[i].data(), x.mm[i].size()); }
+    return ok;
+}
+
+/// 흔들기: 아주 작은 일을 연달아 부름. 조각마다 자기 일의 칸에 자기 번호를 씁니다.
+/// 늦게 들어온 작업 스레드가 옛 일의 ctx 로 새 일의 조각을 집으면 새 일 칸이 비어 드러납니다.
+struct StressTask {
+    int32_t id;
+    int32_t* slots;
+    static void run(void* ctx, size_t begin, size_t end) {
+        const StressTask* t = static_cast<const StressTask*>(ctx);
+        for (size_t i = begin; i < end; ++i) { t->slots[i] = t->id; }
+    }
+};
+
+struct NestedTask {
+    const float* a;
+    size_t n;
+    float results[8];
+    static void run(void* ctx, size_t begin, size_t end) {
+        NestedTask* t = static_cast<NestedTask*>(ctx);
+        for (size_t i = begin; i < end; ++i) { t->results[i] = tensor::sum(TensorView(t->a, { t->n })); }   // 중첩: 그 자리에서 단일 스레드
+    }
+};
+
+static void testThreads() {
+    const uint32_t defWorkers = tensor::workerCount();
+    const uint32_t hc = std::thread::hardware_concurrency();
+    CHECK(defWorkers == (hc > 1 ? hc - 1 : 0));
+    const size_t keep[3] = { tensor::parallelThreshold(TensorWork::ELEMENTWISE), tensor::parallelThreshold(TensorWork::REDUCE), tensor::parallelThreshold(TensorWork::MATMUL) };
+    const size_t n = 300007;
+    std::vector<float> a(n), b(n), c(n);
+    for (size_t i = 0; i < n; ++i) { a[i] = rnd(); b[i] = rnd(); c[i] = rnd() * 3.0f; }
+    tensor::setParallelThreshold(TensorWork::ELEMENTWISE, 0);
+    tensor::setParallelThreshold(TensorWork::REDUCE, 0);
+    tensor::setParallelThreshold(TensorWork::MATMUL, 0);
+    CHECK(tensor::parallelThreshold(TensorWork::REDUCE) == 0);
+
+    ThreadResults ref;
+    tensor::setSingleThreaded(true);
+    CHECK(tensor::singleThreaded());
+    CHECK(!detail::tensorShouldParallelize(TensorWork::REDUCE, ~size_t(0)));   // 강제 중에는 나누지 않음
+    tensor::setSingleThreaded(false);
+    CHECK(detail::tensorShouldParallelize(TensorWork::REDUCE, ~size_t(0)) == (defWorkers > 0));
+    tensor::setSingleThreaded(true);
+    runThreadOps(&ref, a.data(), b.data(), c.data(), n);
+    tensor::setSingleThreaded(false);
+    const uint32_t counts[] = { 0, 1, 2, 3, 4, defWorkers };
+    for (uint32_t w : counts) {
+        tensor::setWorkerCount(w);
+        CHECK(tensor::workerCount() == w);
+        for (int rep = 0; rep < 2; ++rep) {
+            ThreadResults r;
+            runThreadOps(&r, a.data(), b.data(), c.data(), n);
+            CHECK(sameResults(ref, r));
+            if (!sameResults(ref, r)) { std::printf("  workers %u differ\n", w); }
+        }
+    }
+    // 흔들기: 작은 일 2 만 번(작업 스레드가 회전 중일 때 손잡기 경쟁 창을 자주 엶)
+    {
+        const int32_t jobs = 20000;
+        const size_t width = 24;
+        std::vector<int32_t> slots(size_t(jobs) * width, -1);
+        for (int32_t j = 0; j < jobs; ++j) {
+            StressTask task{ j, slots.data() + size_t(j) * width };
+            detail::tensorParallelFor(0, width, 1, StressTask::run, &task);
+        }
+        size_t bad = 0;
+        for (int32_t j = 0; j < jobs; ++j) {
+            for (size_t i = 0; i < width; ++i) { bad += slots[size_t(j) * width + i] != j; }
+        }
+        CHECK(bad == 0);
+        if (bad != 0) { std::printf("  stress: %zu slots wrong\n", bad); }
+    }
+    // 중첩: 작업 안에서 다시 부르면 그 자리에서 단일 스레드(교착 없음, 같은 결과)
+    {
+        NestedTask task{ a.data(), n, {} };
+        detail::tensorParallelFor(0, 8, 1, NestedTask::run, &task);
+        bool ok = true;
+        for (float v : task.results) { ok = ok && sameBits(v, ref.sum); }
+        CHECK(ok);
+    }
+    // 두 스레드가 동시에: 하나가 풀을 쓰면 다른 하나는 그 자리에서 단일 스레드
+    {
+        bool okA = true, okB = true;
+        std::thread t1([&] { for (int i = 0; i < 10; ++i) { ThreadResults r; runThreadOps(&r, a.data(), b.data(), c.data(), n); okA = okA && sameResults(ref, r); } });
+        std::thread t2([&] { for (int i = 0; i < 10; ++i) { ThreadResults r; runThreadOps(&r, a.data(), b.data(), c.data(), n); okB = okB && sameResults(ref, r); } });
+        t1.join();
+        t2.join();
+        CHECK(okA && okB);
+    }
+    // 조절 API: 모르는 갈래는 알림
+    EXPECT_ALERTS(1, tensor::setParallelThreshold(TensorWork(7), 5));
+    EXPECT_ALERTS(1, CHECK(tensor::parallelThreshold(TensorWork(7)) == ~size_t(0)));
+    tensor::setWorkerCount(defWorkers);
+    tensor::setParallelThreshold(TensorWork::ELEMENTWISE, keep[0]);
+    tensor::setParallelThreshold(TensorWork::REDUCE, keep[1]);
+    tensor::setParallelThreshold(TensorWork::MATMUL, keep[2]);
+}
+
+template<class F>
+static double bestOf(int batches, int reps, F&& f);
+
+/// 문턱 측정: 단일 스레드와 나눈 판(문턱 0)의 걸린 시간 비.
+static void parbench(SimdLevel level) {
+    g_hw.simd = level;
+    if (const char* w = std::getenv("YR_WORKERS")) { tensor::setWorkerCount(uint32_t(std::atoi(w))); }
+    const size_t maxN = size_t(16) << 20;
+    Buf ba(maxN), bb(maxN), bo(maxN);
+    for (size_t i = 0; i < maxN; ++i) { ba.base[i] = rnd(); bb.base[i] = rnd(); }
+    std::printf("workers %u (+ caller). speedup = single / parallel\n", tensor::workerCount());
+    const size_t sizes[] = { size_t(16) << 10, size_t(64) << 10, size_t(128) << 10, size_t(256) << 10, size_t(512) << 10, size_t(1) << 20, size_t(4) << 20, size_t(16) << 20 };
+    std::printf("%-8s %12s %12s %12s %12s\n", "n", "add 1T(us)", "add x", "sum 1T(us)", "sum x");
+    for (size_t n : sizes) {
+        const int reps = int((size_t(64) << 20) / n > 2000 ? 2000 : (size_t(64) << 20) / n);
+        float* a = ba.base; float* o = bo.base;
+        tensor::setSingleThreaded(true);
+        const double a1 = bestOf(9, reps, [&] { tensor::add(TensorMutView(o, { n }), TensorView(a, { n }), TensorView(bb.base, { n })); std::swap(o, a); });
+        const double s1 = bestOf(9, reps, [&] { const float s = tensor::sum(TensorView(ba.base, { n })); ba.base[0] = s * 0.0f + ba.base[0]; });
+        tensor::setSingleThreaded(false);
+        tensor::setParallelThreshold(TensorWork::ELEMENTWISE, 0);
+        tensor::setParallelThreshold(TensorWork::REDUCE, 0);
+        a = ba.base; o = bo.base;
+        const double aP = bestOf(9, reps, [&] { tensor::add(TensorMutView(o, { n }), TensorView(a, { n }), TensorView(bb.base, { n })); std::swap(o, a); });
+        const double sP = bestOf(9, reps, [&] { const float s = tensor::sum(TensorView(ba.base, { n })); ba.base[0] = s * 0.0f + ba.base[0]; });
+        std::printf("%-8zu %12.2f %12.2f %12.2f %12.2f\n", n, a1 * 1e6, a1 / aP, s1 * 1e6, s1 / sP);
+        std::fflush(stdout);
+    }
+    std::printf("%-8s %12s %12s\n", "matmul", "1T(us)", "x");
+    const size_t ms[] = { 16, 24, 32, 48, 64, 96, 128, 256, 512 };
+    for (size_t m : ms) {
+        const int reps = m <= 64 ? 200 : m <= 128 ? 20 : 3;
+        tensor::setSingleThreaded(true);
+        const double t1 = bestOf(7, reps, [&] { tensor::matmul(TensorMutView(bo.base, { m, m }), TensorView(ba.base, { m, m }), TensorView(bb.base, { m, m })); ba.base[0] = bo.base[0] * 0.0f + ba.base[0]; });
+        tensor::setSingleThreaded(false);
+        tensor::setParallelThreshold(TensorWork::MATMUL, 0);
+        const double tP = bestOf(7, reps, [&] { tensor::matmul(TensorMutView(bo.base, { m, m }), TensorView(ba.base, { m, m }), TensorView(bb.base, { m, m })); ba.base[0] = bo.base[0] * 0.0f + ba.base[0]; });
+        std::printf("%-8zu %12.2f %12.2f   (M*N*K = %zu)\n", m, t1 * 1e6, t1 / tP, m * m * m);
+        std::fflush(stdout);
+    }
+}
+
 // ---------------------------------------------------------------- 측정
 
 static double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -848,6 +1038,18 @@ int main(int argc, char** argv) {
         mmbench(st, native == SimdLevel::AVX2);
         return 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "parbench") == 0) {
+        parbench(native);
+        return 0;
+    }
+    // forcepar: 모든 연산을 풀로 나눔(문턱 0). 같은 기준(단일 스레드 식)과 비트가 같아야 합니다.
+    const bool forcePar = argc > 1 && std::strcmp(argv[1], "forcepar") == 0;
+    if (forcePar) {
+        tensor::setParallelThreshold(TensorWork::ELEMENTWISE, 0);
+        tensor::setParallelThreshold(TensorWork::REDUCE, 0);
+        tensor::setParallelThreshold(TensorWork::MATMUL, 0);
+        std::printf("forcepar: thresholds 0, %u workers\n", tensor::workerCount());
+    }
     const bool benchMode = argc > 1 && std::strcmp(argv[1], "bench") == 0;
     std::vector<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
     if (!benchMode) {
@@ -877,6 +1079,17 @@ int main(int argc, char** argv) {
     g_stageName = "alerts";
     testAlertsAndTensor();
     testMatmulAlerts();
+    g_stageName = "threads";
+    for (const Stage& st : stages) {
+        g_hw.simd = st.level;
+        testThreads();
+    }
+    g_hw.simd = native;
+    if (forcePar) {
+        tensor::setParallelThreshold(TensorWork::ELEMENTWISE, 0);
+        tensor::setParallelThreshold(TensorWork::REDUCE, 0);
+        tensor::setParallelThreshold(TensorWork::MATMUL, 0);
+    }
     std::printf("cross-stage worst ratio to tolerance: fused elementwise %.3f, sum %.3g, dot %.3g (relative to sum|x|), matmul %.3g\n", g_worstEw, g_worstSum, g_worstDot, g_worstMatmul);
     std::printf("%s: %d checks, %d failed, %ld alerts caught\n", g_failed ? "FAILED" : "OK", g_checks, g_failed, long(g_alerts));
     return g_failed ? 1 : 0;

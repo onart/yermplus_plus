@@ -160,6 +160,188 @@ namespace yr {
             }
         };
         thread_local MatmulPackBuffers t_matmulPack;
+
+        /// matmul 하나(검사를 마친 뒤). 원소마다 k 순서가 같으므로 어느 범위로 나눠도 결과가 같습니다.
+        ///   단일 스레드: 배치마다 열 NC → k KC → B 묶기 → 행 [0, M) 계산(computeRows).
+        ///   배치가 작업 스레드보다 많음: 배치를 나눔(배치마다 위 꼴, 묶기 임시는 스레드마다).
+        ///   그 밖: (열 블록, k 블록)마다 B 를 한 번 묶어(묶기도 nr 열 묶음 단위로 나눔) 모든 스레드가 같이 읽고,
+        ///   행을 mr 배수 조각으로 나눠 각자 A 만 묶습니다(BLIS 꼴). 행이 조각을 나누기에 너무 적으면 열을 나누고
+        ///   조각마다 A 를 다시 묶습니다(그때 A 는 작음).
+        struct MatmulTask {
+            /// 지금 계산하는 (배치, 열 블록, k 블록)과 그 B 묶음.
+            struct Step {
+                size_t bi = 0;
+                size_t jc = 0;
+                size_t nc = 0;
+                size_t pc = 0;
+                size_t kc = 0;
+                float* packedB = nullptr;
+            };
+
+            const detail::TensorMatmulKernel* mk;
+            const float* a;
+            const float* b;
+            float* c;
+            size_t batch;
+            size_t M;
+            size_t K;
+            size_t N;
+            bool transA;
+            bool transB;
+            Step step;   // 행·묶기 나눔 때 부른 스레드가 정하고 조각들이 읽음
+
+            static float* threadPackA() {
+                MatmulPackBuffers& pack = t_matmulPack;
+                if (!pack.a) {
+                    pack.a = static_cast<float*>(::operator new(MATMUL_MC * MATMUL_KC * sizeof(float), std::align_val_t(64)));
+                    pack.b = static_cast<float*>(::operator new(MATMUL_KC * MATMUL_NC * sizeof(float), std::align_val_t(64)));
+                }
+                return pack.a;
+            }
+
+            /// B 의 nr 열 묶음 q 의 [qBegin, qEnd) 를 s.packedB 에 묶음(모자란 열은 0).
+            void packB(const Step& s, size_t qBegin, size_t qEnd) const {
+                const size_t NR = mk->nr;
+                const float* B = b + s.bi * K * N;
+                for (size_t q = qBegin; q < qEnd; ++q) {
+                    float* dst = s.packedB + q * NR * s.kc;
+                    const size_t jq = s.jc + q * NR;
+                    const size_t cols = s.nc - q * NR < NR ? s.nc - q * NR : NR;
+                    if (transB) {
+                        for (size_t j = 0; j < NR; ++j) {
+                            const float* src = B + (jq + j) * K + s.pc;
+                            for (size_t k = 0; k < s.kc; ++k) { dst[k * NR + j] = j < cols ? src[k] : 0.0f; }
+                        }
+                    }
+                    else {
+                        for (size_t k = 0; k < s.kc; ++k) {
+                            const float* src = B + (s.pc + k) * N + jq;
+                            for (size_t j = 0; j < NR; ++j) { dst[k * NR + j] = j < cols ? src[j] : 0.0f; }
+                        }
+                    }
+                }
+            }
+
+            /// 행 [i0, i1) 의 이 단계(열 블록·k 블록) 몫: A 를 이 스레드 임시에 묶고 타일마다 마이크로 커널.
+            void computeRows(const Step& s, size_t i0, size_t i1) const {
+                const size_t MR = mk->mr, NR = mk->nr;
+                float* packA = threadPackA();
+                float tile[MATMUL_MAX_TILE];
+                const float* A = a + s.bi * M * K;
+                float* C = c + s.bi * M * N;
+                for (size_t ic = i0; ic < i1; ic += MATMUL_MC) {
+                    const size_t mc = i1 - ic < MATMUL_MC ? i1 - ic : MATMUL_MC;
+                    // A 묶기: mr 행 묶음마다 k 순서로 mr 개(모자란 행은 0).
+                    for (size_t pp = 0; pp * MR < mc; ++pp) {
+                        float* dst = packA + pp * MR * s.kc;
+                        const size_t ip = ic + pp * MR;
+                        const size_t rows = mc - pp * MR < MR ? mc - pp * MR : MR;
+                        if (transA) {
+                            for (size_t k = 0; k < s.kc; ++k) {
+                                const float* src = A + (s.pc + k) * M + ip;
+                                for (size_t r = 0; r < MR; ++r) { dst[k * MR + r] = r < rows ? src[r] : 0.0f; }
+                            }
+                        }
+                        else {
+                            for (size_t r = 0; r < MR; ++r) {
+                                const float* src = A + (ip + r) * K + s.pc;
+                                for (size_t k = 0; k < s.kc; ++k) { dst[k * MR + r] = r < rows ? src[k] : 0.0f; }
+                            }
+                        }
+                    }
+                    for (size_t q = 0; q * NR < s.nc; ++q) {
+                        const size_t cols = s.nc - q * NR < NR ? s.nc - q * NR : NR;
+                        for (size_t pp = 0; pp * MR < mc; ++pp) {
+                            const size_t rows = mc - pp * MR < MR ? mc - pp * MR : MR;
+                            float* cblk = C + (ic + pp * MR) * N + s.jc + q * NR;
+                            const float* ap = packA + pp * MR * s.kc;
+                            const float* bp = s.packedB + q * NR * s.kc;
+                            if (rows == MR && cols == NR) {
+                                mk->micro(ap, bp, s.kc, cblk, N, s.pc > 0);
+                                continue;
+                            }
+                            // 가장자리: 임시 타일에 계산하고 유효한 칸만 옮김.
+                            if (s.pc > 0) {
+                                std::memset(tile, 0, MR * NR * sizeof(float));   // 버리는 칸도 정해진 값으로
+                                for (size_t r = 0; r < rows; ++r) {
+                                    for (size_t j = 0; j < cols; ++j) { tile[r * NR + j] = cblk[r * N + j]; }
+                                }
+                            }
+                            mk->micro(ap, bp, s.kc, tile, NR, s.pc > 0);
+                            for (size_t r = 0; r < rows; ++r) {
+                                for (size_t j = 0; j < cols; ++j) { cblk[r * N + j] = tile[r * NR + j]; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// 배치 bi 의 열 [j0, j1) 를 이 스레드 혼자 계산(B 묶음도 이 스레드 임시).
+            void serial(size_t bi, size_t j0, size_t j1) const {
+                const size_t NR = mk->nr;
+                threadPackA();
+                Step s;
+                s.bi = bi;
+                s.packedB = t_matmulPack.b;
+                for (s.jc = j0; s.jc < j1; s.jc += MATMUL_NC) {
+                    s.nc = j1 - s.jc < MATMUL_NC ? j1 - s.jc : MATMUL_NC;
+                    for (s.pc = 0; s.pc < K; s.pc += MATMUL_KC) {
+                        s.kc = K - s.pc < MATMUL_KC ? K - s.pc : MATMUL_KC;
+                        packB(s, 0, (s.nc + NR - 1) / NR);
+                        computeRows(s, 0, M);
+                    }
+                }
+            }
+
+            static void runBatch(void* ctx, size_t begin, size_t end) {
+                const MatmulTask* t = static_cast<const MatmulTask*>(ctx);
+                for (size_t bi = begin; bi < end; ++bi) { t->serial(bi, 0, t->N); }
+            }
+            static void runCols(void* ctx, size_t begin, size_t end) {
+                const MatmulTask* t = static_cast<const MatmulTask*>(ctx);
+                for (size_t bi = 0; bi < t->batch; ++bi) { t->serial(bi, begin, end); }
+            }
+            static void runPackB(void* ctx, size_t begin, size_t end) {
+                const MatmulTask* t = static_cast<const MatmulTask*>(ctx);
+                t->packB(t->step, begin, end);
+            }
+            static void runRows(void* ctx, size_t begin, size_t end) {
+                const MatmulTask* t = static_cast<const MatmulTask*>(ctx);
+                t->computeRows(t->step, begin, end);
+            }
+
+            void execute() {
+                if (!detail::tensorShouldParallelize(TensorWork::MATMUL, batch * M * N * K)) {
+                    for (size_t bi = 0; bi < batch; ++bi) { serial(bi, 0, N); }
+                    return;
+                }
+                const size_t parts = size_t(tensor::workerCount()) + 1;
+                if (batch >= parts) {
+                    detail::tensorParallelFor(0, batch, 1, runBatch, this);
+                    return;
+                }
+                const size_t MR = mk->mr, NR = mk->nr;
+                if (M < 2 * parts * MR) {
+                    // 행이 적음: 열을 스레드마다 한 조각으로(조각마다 A 를 다시 묶지만 A 가 작음).
+                    const size_t piece = ((N + parts - 1) / parts + NR - 1) / NR * NR;
+                    detail::tensorParallelFor(0, N, piece, runCols, this);
+                    return;
+                }
+                const size_t rowPiece = ((M + parts - 1) / parts + MR - 1) / MR * MR;
+                threadPackA();
+                step.packedB = t_matmulPack.b;   // 부른 스레드의 B 묶음을 모든 스레드가 읽음
+                for (step.bi = 0; step.bi < batch; ++step.bi) {
+                    for (step.jc = 0; step.jc < N; step.jc += MATMUL_NC) {
+                        step.nc = N - step.jc < MATMUL_NC ? N - step.jc : MATMUL_NC;
+                        for (step.pc = 0; step.pc < K; step.pc += MATMUL_KC) {
+                            step.kc = K - step.pc < MATMUL_KC ? K - step.pc : MATMUL_KC;
+                            detail::tensorParallelFor(0, (step.nc + NR - 1) / NR, 1, runPackB, this);
+                            detail::tensorParallelFor(0, M, rowPiece, runRows, this);
+                        }
+                    }
+                }
+            }
+        };
     }
 
     namespace tensor {
@@ -204,89 +386,8 @@ namespace yr {
                 return;
             }
 
-            const detail::TensorMatmulKernel& mk = matmulKernel();
-            const size_t MR = mk.mr, NR = mk.nr;
-            MatmulPackBuffers& pack = t_matmulPack;
-            if (!pack.a) {
-                pack.a = static_cast<float*>(::operator new(MATMUL_MC * MATMUL_KC * sizeof(float), std::align_val_t(64)));
-                pack.b = static_cast<float*>(::operator new(MATMUL_KC * MATMUL_NC * sizeof(float), std::align_val_t(64)));
-            }
-            float tile[MATMUL_MAX_TILE];
-
-            for (size_t bi = 0; bi < batch; ++bi) {
-                const float* A = a.data() + bi * M * K;
-                const float* B = b.data() + bi * K * N;
-                float* C = outData + bi * M * N;
-                for (size_t jc = 0; jc < N; jc += MATMUL_NC) {
-                    const size_t nc = N - jc < MATMUL_NC ? N - jc : MATMUL_NC;
-                    for (size_t pc = 0; pc < K; pc += MATMUL_KC) {
-                        const size_t kc = K - pc < MATMUL_KC ? K - pc : MATMUL_KC;
-                        // B 묶기: nr 열 묶음마다 k 순서로 nr 개(모자란 열은 0).
-                        for (size_t q = 0; q * NR < nc; ++q) {
-                            float* dst = pack.b + q * NR * kc;
-                            const size_t j0 = jc + q * NR;
-                            const size_t cols = nc - q * NR < NR ? nc - q * NR : NR;
-                            if (transB) {
-                                for (size_t j = 0; j < NR; ++j) {
-                                    const float* src = B + (j0 + j) * K + pc;
-                                    for (size_t k = 0; k < kc; ++k) { dst[k * NR + j] = j < cols ? src[k] : 0.0f; }
-                                }
-                            }
-                            else {
-                                for (size_t k = 0; k < kc; ++k) {
-                                    const float* src = B + (pc + k) * N + j0;
-                                    for (size_t j = 0; j < NR; ++j) { dst[k * NR + j] = j < cols ? src[j] : 0.0f; }
-                                }
-                            }
-                        }
-                        for (size_t ic = 0; ic < M; ic += MATMUL_MC) {
-                            const size_t mc = M - ic < MATMUL_MC ? M - ic : MATMUL_MC;
-                            // A 묶기: mr 행 묶음마다 k 순서로 mr 개(모자란 행은 0).
-                            for (size_t p = 0; p * MR < mc; ++p) {
-                                float* dst = pack.a + p * MR * kc;
-                                const size_t i0 = ic + p * MR;
-                                const size_t rows = mc - p * MR < MR ? mc - p * MR : MR;
-                                if (transA) {
-                                    for (size_t k = 0; k < kc; ++k) {
-                                        const float* src = A + (pc + k) * M + i0;
-                                        for (size_t r = 0; r < MR; ++r) { dst[k * MR + r] = r < rows ? src[r] : 0.0f; }
-                                    }
-                                }
-                                else {
-                                    for (size_t r = 0; r < MR; ++r) {
-                                        const float* src = A + (i0 + r) * K + pc;
-                                        for (size_t k = 0; k < kc; ++k) { dst[k * MR + r] = r < rows ? src[k] : 0.0f; }
-                                    }
-                                }
-                            }
-                            for (size_t q = 0; q * NR < nc; ++q) {
-                                const size_t cols = nc - q * NR < NR ? nc - q * NR : NR;
-                                for (size_t p = 0; p * MR < mc; ++p) {
-                                    const size_t rows = mc - p * MR < MR ? mc - p * MR : MR;
-                                    float* cblk = C + (ic + p * MR) * N + jc + q * NR;
-                                    const float* ap = pack.a + p * MR * kc;
-                                    const float* bp = pack.b + q * NR * kc;
-                                    if (rows == MR && cols == NR) {
-                                        mk.micro(ap, bp, kc, cblk, N, pc > 0);
-                                        continue;
-                                    }
-                                    // 가장자리: 임시 타일에 계산하고 유효한 칸만 옮김.
-                                    if (pc > 0) {
-                                        std::memset(tile, 0, MR * NR * sizeof(float));   // 버리는 칸도 정해진 값으로
-                                        for (size_t r = 0; r < rows; ++r) {
-                                            for (size_t j = 0; j < cols; ++j) { tile[r * NR + j] = cblk[r * N + j]; }
-                                        }
-                                    }
-                                    mk.micro(ap, bp, kc, tile, NR, pc > 0);
-                                    for (size_t r = 0; r < rows; ++r) {
-                                        for (size_t j = 0; j < cols; ++j) { cblk[r * N + j] = tile[r * NR + j]; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            MatmulTask task{ &matmulKernel(), a.data(), b.data(), outData, batch, M, K, N, transA, transB };
+            task.execute();
         }
     }
 }

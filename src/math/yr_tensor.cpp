@@ -751,6 +751,195 @@ namespace yr {
                 ok = true;
             }
         };
+
+        // ---------------------------------------------------------------- 나눠 맡기는 작업(yr_tensor_pool.cpp 가 조각마다 부름)
+
+        struct BinaryTask {
+            void (*fn)(float*, const float*, const float*, size_t, size_t);
+            float* o;
+            const float* a;
+            const float* b;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const BinaryTask* t = static_cast<const BinaryTask*>(ctx);
+                t->fn(t->o, t->a, t->b, begin, end);
+            }
+        };
+
+        struct ScalarTask {
+            void (*fn)(float*, const float*, float, size_t, size_t);
+            float* o;
+            const float* a;
+            float s;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const ScalarTask* t = static_cast<const ScalarTask*>(ctx);
+                t->fn(t->o, t->a, t->s, begin, end);
+            }
+        };
+
+        struct TernaryTask {
+            void (*fn)(float*, const float*, const float*, const float*, size_t, size_t);
+            float* o;
+            const float* a;
+            const float* b;
+            const float* c;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const TernaryTask* t = static_cast<const TernaryTask*>(ctx);
+                t->fn(t->o, t->a, t->b, t->c, begin, end);
+            }
+        };
+
+        struct AxpyTask {
+            void (*fn)(float*, float, const float*, const float*, size_t, size_t);
+            float* o;
+            float alpha;
+            const float* x;
+            const float* y;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const AxpyTask* t = static_cast<const AxpyTask*>(ctx);
+                t->fn(t->o, t->alpha, t->x, t->y, begin, end);
+            }
+        };
+
+        struct LerpTask {
+            void (*fn)(float*, const float*, const float*, float, size_t, size_t);
+            float* o;
+            const float* a;
+            const float* b;
+            float t;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const LerpTask* k = static_cast<const LerpTask*>(ctx);
+                k->fn(k->o, k->a, k->b, k->t, begin, end);
+            }
+        };
+
+        /// 덩어리 [begin, end) 마다 부분 결과를 part[덩어리]에(a 는 n 원소).
+        struct ChunkTask {
+            float (*fn)(const float*, size_t, size_t);
+            const float* a;
+            size_t n;
+            float* part;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const ChunkTask* t = static_cast<const ChunkTask*>(ctx);
+                for (size_t c = begin; c < end; ++c) {
+                    const size_t b = c * TENSOR_REDUCE_CHUNK;
+                    const size_t e = t->n - b < TENSOR_REDUCE_CHUNK ? t->n : b + TENSOR_REDUCE_CHUNK;
+                    t->part[c] = t->fn(t->a, b, e);
+                }
+            }
+        };
+
+        struct DotChunkTask {
+            float (*fn)(const float*, const float*, size_t, size_t);
+            const float* a;
+            const float* b;
+            size_t n;
+            float* part;
+            static void run(void* ctx, size_t begin, size_t end) {
+                const DotChunkTask* t = static_cast<const DotChunkTask*>(ctx);
+                for (size_t c = begin; c < end; ++c) {
+                    const size_t s = c * TENSOR_REDUCE_CHUNK;
+                    const size_t e = t->n - s < TENSOR_REDUCE_CHUNK ? t->n : s + TENSOR_REDUCE_CHUNK;
+                    t->part[c] = t->fn(t->a, t->b, s, e);
+                }
+            }
+        };
+
+        /// 축 리덕션 하나(검사를 마친 3단 접기). 단일 스레드든 나누든 원소마다 같은 순서로 계산합니다.
+        ///   안쪽 1: 줄마다 덩어리 부분 결과를 앞에서부터 합침. 줄이 넉넉하면 줄을 나누고, 줄이 적으면 줄마다 덩어리를 나눔.
+        ///   안쪽 > 1: (줄, 안쪽 JB 칸 묶음) 하나가 한 작업. 칸마다 k 순서대로 더하므로 묶음 경계와 무관합니다.
+        struct AxisTask {
+            enum class Op : uint8_t { SUM, MAX, MIN, MEAN };
+            static constexpr size_t JB = 256;
+
+            const detail::TensorKernels* k;
+            Op op;
+            float* o;
+            const float* p;
+            size_t outer;
+            size_t len;
+            size_t inner;
+            const float* rowBase = nullptr;   // 줄 하나의 덩어리를 나눌 때
+            float* part = nullptr;
+
+            float (*chunkFn() const)(const float*, size_t, size_t) {
+                return op == Op::MAX ? k->maxChunk : op == Op::MIN ? k->minChunk : k->sumChunk;
+            }
+
+            /// 덩어리 부분 결과 하나를 앞 결과에 합침(첫 덩어리는 그대로).
+            float fold(float acc, float x, bool first) const {
+                if (first) { return x; }
+                if (op == Op::MAX) { return acc > x ? acc : x; }
+                if (op == Op::MIN) { return acc < x ? acc : x; }
+                return acc + x;
+            }
+
+            float reduceRow(const float* base) const {
+                float (*fn)(const float*, size_t, size_t) = chunkFn();
+                float acc = 0.0f;
+                for (size_t c = 0; c < len; c += TENSOR_REDUCE_CHUNK) {
+                    const size_t e = len - c < TENSOR_REDUCE_CHUNK ? len : c + TENSOR_REDUCE_CHUNK;
+                    acc = fold(acc, fn(base, c, e), c == 0);
+                }
+                return op == Op::MEAN ? acc / float(len) : acc;
+            }
+
+            static void runRows(void* ctx, size_t begin, size_t end) {
+                const AxisTask* t = static_cast<const AxisTask*>(ctx);
+                for (size_t r = begin; r < end; ++r) { t->o[r] = t->reduceRow(t->p + r * t->len); }
+            }
+
+            static void runRowChunks(void* ctx, size_t begin, size_t end) {
+                const AxisTask* t = static_cast<const AxisTask*>(ctx);
+                float (*fn)(const float*, size_t, size_t) = t->chunkFn();
+                for (size_t c = begin; c < end; ++c) {
+                    const size_t b = c * TENSOR_REDUCE_CHUNK;
+                    const size_t e = t->len - b < TENSOR_REDUCE_CHUNK ? t->len : b + TENSOR_REDUCE_CHUNK;
+                    t->part[c] = fn(t->rowBase, b, e);
+                }
+            }
+
+            static void runInner(void* ctx, size_t begin, size_t end) {
+                const AxisTask* t = static_cast<const AxisTask*>(ctx);
+                void (*fn)(float*, const float*, size_t, size_t, size_t, size_t, size_t, bool) =
+                    t->op == Op::MAX ? t->k->maxAxis : t->op == Op::MIN ? t->k->minAxis : t->k->sumAxis;
+                const size_t nj = (t->inner + JB - 1) / JB;
+                for (size_t item = begin; item < end; ++item) {
+                    const size_t r = item / nj;
+                    const size_t j0 = (item % nj) * JB;
+                    const size_t j1 = t->inner - j0 < JB ? t->inner : j0 + JB;
+                    float* row = t->o + r * t->inner;
+                    const float* base = t->p + r * t->len * t->inner;
+                    for (size_t c = 0; c < t->len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = t->len - c < TENSOR_REDUCE_CHUNK ? t->len : c + TENSOR_REDUCE_CHUNK;
+                        fn(row, base, t->inner, j0, j1, c, e, c == 0);
+                    }
+                    if (t->op == Op::MEAN) { t->k->divScalar(row, row, float(t->len), j0, j1); }
+                }
+            }
+
+            void execute() {
+                // out 이 a 와 시작 주소가 같고 축이 1 보다 길면 out 줄이 다른 줄의 아직 안 읽은 a 위에 놓일 수 있어 나누지 않습니다.
+                const bool par = (o != p || len == 1) && detail::tensorShouldParallelize(TensorWork::REDUCE, outer * len * inner);
+                if (inner == 1) {
+                    if (!par) { runRows(this, 0, outer); return; }
+                    if (outer > tensor::workerCount()) { detail::tensorParallelFor(0, outer, 1, runRows, this); return; }
+                    // 줄이 적고 길면 줄마다 덩어리를 나누고, 부분 결과를 같은 순서로 합침.
+                    const size_t chunks = (len + TENSOR_REDUCE_CHUNK - 1) / TENSOR_REDUCE_CHUNK;
+                    part = detail::tensorScratch(chunks);
+                    for (size_t r = 0; r < outer; ++r) {
+                        rowBase = p + r * len;
+                        detail::tensorParallelFor(0, chunks, 1, runRowChunks, this);
+                        float acc = 0.0f;
+                        for (size_t c = 0; c < chunks; ++c) { acc = fold(acc, part[c], c == 0); }
+                        o[r] = op == Op::MEAN ? acc / float(len) : acc;
+                    }
+                    return;
+                }
+                const size_t items = outer * ((inner + JB - 1) / JB);
+                if (!par) { runInner(this, 0, items); return; }
+                detail::tensorParallelFor(0, items, 1, runInner, this);
+            }
+        };
     }
 
     // ==================================================================== 뷰
@@ -931,7 +1120,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().add(out.data(), a.data(), b.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                BinaryTask task{ k.add, out.data(), a.data(), b.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, BinaryTask::run, &task);
+                return;
+            }
+            k.add(out.data(), a.data(), b.data(), 0, n);
         }
 
         void sub(TensorMutView out, TensorView a, TensorView b) {
@@ -941,7 +1136,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().sub(out.data(), a.data(), b.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                BinaryTask task{ k.sub, out.data(), a.data(), b.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, BinaryTask::run, &task);
+                return;
+            }
+            k.sub(out.data(), a.data(), b.data(), 0, n);
         }
 
         void mul(TensorMutView out, TensorView a, TensorView b) {
@@ -951,7 +1152,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().mul(out.data(), a.data(), b.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                BinaryTask task{ k.mul, out.data(), a.data(), b.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, BinaryTask::run, &task);
+                return;
+            }
+            k.mul(out.data(), a.data(), b.data(), 0, n);
         }
 
         void div(TensorMutView out, TensorView a, TensorView b) {
@@ -961,7 +1168,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().div(out.data(), a.data(), b.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                BinaryTask task{ k.div, out.data(), a.data(), b.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, BinaryTask::run, &task);
+                return;
+            }
+            k.div(out.data(), a.data(), b.data(), 0, n);
         }
 
         void minimum(TensorMutView out, TensorView a, TensorView b) {
@@ -971,7 +1184,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().minimum(out.data(), a.data(), b.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                BinaryTask task{ k.minimum, out.data(), a.data(), b.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, BinaryTask::run, &task);
+                return;
+            }
+            k.minimum(out.data(), a.data(), b.data(), 0, n);
         }
 
         void maximum(TensorMutView out, TensorView a, TensorView b) {
@@ -981,7 +1200,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().maximum(out.data(), a.data(), b.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                BinaryTask task{ k.maximum, out.data(), a.data(), b.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, BinaryTask::run, &task);
+                return;
+            }
+            k.maximum(out.data(), a.data(), b.data(), 0, n);
         }
 
         void add(TensorMutView out, TensorView a, float s) {
@@ -991,7 +1216,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().addScalar(out.data(), a.data(), s, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                ScalarTask task{ k.addScalar, out.data(), a.data(), s };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, ScalarTask::run, &task);
+                return;
+            }
+            k.addScalar(out.data(), a.data(), s, 0, n);
         }
 
         void sub(TensorMutView out, TensorView a, float s) {
@@ -1001,7 +1232,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().subScalar(out.data(), a.data(), s, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                ScalarTask task{ k.subScalar, out.data(), a.data(), s };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, ScalarTask::run, &task);
+                return;
+            }
+            k.subScalar(out.data(), a.data(), s, 0, n);
         }
 
         void sub(TensorMutView out, float s, TensorView a) {
@@ -1011,7 +1248,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().scalarSub(out.data(), a.data(), s, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                ScalarTask task{ k.scalarSub, out.data(), a.data(), s };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, ScalarTask::run, &task);
+                return;
+            }
+            k.scalarSub(out.data(), a.data(), s, 0, n);
         }
 
         void mul(TensorMutView out, TensorView a, float s) {
@@ -1021,7 +1264,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().mulScalar(out.data(), a.data(), s, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                ScalarTask task{ k.mulScalar, out.data(), a.data(), s };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, ScalarTask::run, &task);
+                return;
+            }
+            k.mulScalar(out.data(), a.data(), s, 0, n);
         }
 
         void div(TensorMutView out, TensorView a, float s) {
@@ -1031,7 +1280,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().divScalar(out.data(), a.data(), s, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                ScalarTask task{ k.divScalar, out.data(), a.data(), s };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, ScalarTask::run, &task);
+                return;
+            }
+            k.divScalar(out.data(), a.data(), s, 0, n);
         }
 
         void div(TensorMutView out, float s, TensorView a) {
@@ -1041,7 +1296,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().scalarDiv(out.data(), a.data(), s, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                ScalarTask task{ k.scalarDiv, out.data(), a.data(), s };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, ScalarTask::run, &task);
+                return;
+            }
+            k.scalarDiv(out.data(), a.data(), s, 0, n);
         }
 
         void fma(TensorMutView out, TensorView a, TensorView b, TensorView c) {
@@ -1054,7 +1315,13 @@ namespace yr {
                 return;
             }
 #endif
-            kernels().fma(out.data(), a.data(), b.data(), c.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                TernaryTask task{ k.fma, out.data(), a.data(), b.data(), c.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, TernaryTask::run, &task);
+                return;
+            }
+            k.fma(out.data(), a.data(), b.data(), c.data(), 0, n);
         }
 
         void axpy(TensorMutView out, float alpha, TensorView x, TensorView y) {
@@ -1064,7 +1331,13 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(x.data(), n) || o.overlapsPartly(y.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().axpy(out.data(), alpha, x.data(), y.data(), 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                AxpyTask task{ k.axpy, out.data(), alpha, x.data(), y.data() };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, AxpyTask::run, &task);
+                return;
+            }
+            k.axpy(out.data(), alpha, x.data(), y.data(), 0, n);
         }
 
         void lerp(TensorMutView out, TensorView a, TensorView b, float t) {
@@ -1074,15 +1347,29 @@ namespace yr {
 #ifndef NDEBUG
             if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
 #endif
-            kernels().lerp(out.data(), a.data(), b.data(), t, 0, n);
+            const detail::TensorKernels& k = kernels();
+            if (detail::tensorShouldParallelize(TensorWork::ELEMENTWISE, n)) {
+                LerpTask task{ k.lerp, out.data(), a.data(), b.data(), t };
+                detail::tensorParallelFor(0, n, TENSOR_REDUCE_CHUNK, LerpTask::run, &task);
+                return;
+            }
+            k.lerp(out.data(), a.data(), b.data(), t, 0, n);
         }
 
-        // 전체 리덕션: 덩어리마다 부분 결과 → 앞에서부터 차례로 합침(단계와 무관한 식).
+        // 전체 리덕션: 덩어리마다 부분 결과 → 앞에서부터 차례로 합침(단계·스레드 수와 무관한 식).
+        // 나눌 때는 덩어리 부분 결과를 부른 스레드의 임시에 모은 뒤 같은 순서로 합칩니다.
 
         float sum(TensorView a) {
             const detail::TensorKernels& k = kernels();
             const size_t n = a.count();
             float total = 0.0f;
+            if (detail::tensorShouldParallelize(TensorWork::REDUCE, n)) {
+                const size_t chunks = (n + TENSOR_REDUCE_CHUNK - 1) / TENSOR_REDUCE_CHUNK;
+                ChunkTask task{ k.sumChunk, a.data(), n, detail::tensorScratch(chunks) };
+                detail::tensorParallelFor(0, chunks, 1, ChunkTask::run, &task);
+                for (size_t c = 0; c < chunks; ++c) { total += task.part[c]; }
+                return total;
+            }
             for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
                 const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
                 total += k.sumChunk(a.data(), c, e);
@@ -1095,6 +1382,13 @@ namespace yr {
             if (n == 0) { YR_DEBUG_ALERT("tensor: max of empty tensor"); return NaN; }
             const detail::TensorKernels& k = kernels();
             float m = -INF;
+            if (detail::tensorShouldParallelize(TensorWork::REDUCE, n)) {
+                const size_t chunks = (n + TENSOR_REDUCE_CHUNK - 1) / TENSOR_REDUCE_CHUNK;
+                ChunkTask task{ k.maxChunk, a.data(), n, detail::tensorScratch(chunks) };
+                detail::tensorParallelFor(0, chunks, 1, ChunkTask::run, &task);
+                for (size_t c = 0; c < chunks; ++c) { const float x = task.part[c]; m = m > x ? m : x; }
+                return m;
+            }
             for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
                 const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
                 const float x = k.maxChunk(a.data(), c, e);
@@ -1108,6 +1402,13 @@ namespace yr {
             if (n == 0) { YR_DEBUG_ALERT("tensor: min of empty tensor"); return NaN; }
             const detail::TensorKernels& k = kernels();
             float m = INF;
+            if (detail::tensorShouldParallelize(TensorWork::REDUCE, n)) {
+                const size_t chunks = (n + TENSOR_REDUCE_CHUNK - 1) / TENSOR_REDUCE_CHUNK;
+                ChunkTask task{ k.minChunk, a.data(), n, detail::tensorScratch(chunks) };
+                detail::tensorParallelFor(0, chunks, 1, ChunkTask::run, &task);
+                for (size_t c = 0; c < chunks; ++c) { const float x = task.part[c]; m = m < x ? m : x; }
+                return m;
+            }
             for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
                 const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
                 const float x = k.minChunk(a.data(), c, e);
@@ -1121,6 +1422,13 @@ namespace yr {
             const detail::TensorKernels& k = kernels();
             const size_t n = a.count();
             float total = 0.0f;
+            if (detail::tensorShouldParallelize(TensorWork::REDUCE, n)) {
+                const size_t chunks = (n + TENSOR_REDUCE_CHUNK - 1) / TENSOR_REDUCE_CHUNK;
+                DotChunkTask task{ k.dotChunk, a.data(), b.data(), n, detail::tensorScratch(chunks) };
+                detail::tensorParallelFor(0, chunks, 1, DotChunkTask::run, &task);
+                for (size_t c = 0; c < chunks; ++c) { total += task.part[c]; }
+                return total;
+            }
             for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
                 const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
                 total += k.dotChunk(a.data(), b.data(), c, e);
@@ -1128,134 +1436,62 @@ namespace yr {
             return total;
         }
 
-        // 축 리덕션. 안쪽이 1 이면 바깥 줄마다 전체 리덕션과 같은 덩어리 꼴, 아니면 축 커널로 k 덩어리마다 out 줄에 합칩니다.
-        // out 이 a 와 시작 주소가 같아도 됩니다: out 줄 o 는 a 의 이미 다 읽은 앞쪽에만 놓입니다.
+        // 축 리덕션. 계산은 AxisTask(안쪽이 1 이면 줄마다 덩어리 꼴, 아니면 축 커널로 k 덩어리마다 out 줄에 합침).
+        // out 이 a 와 시작 주소가 같아도 됩니다: 단일 스레드 순서에서 out 줄 o 는 a 의 이미 다 읽은 앞쪽에만 놓입니다
+        // (그래서 이 경우 축이 1 보다 길면 나누지 않음, AxisTask::execute).
 
         void sumAxis(TensorMutView out, TensorView a, uint32_t axis) {
             const AxisFold f(out, a, axis);
             if (!f.ok) { return; }
-            const detail::TensorKernels& k = kernels();
             float* o = out.data();
-            const float* p = a.data();
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
                 for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = 0.0f; }
                 return;
             }
-            for (size_t r = 0; r < f.outer; ++r) {
-                const float* base = p + r * f.len * f.inner;
-                if (f.inner == 1) {
-                    float total = 0.0f;
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        total += k.sumChunk(base, c, e);
-                    }
-                    o[r] = total;
-                }
-                else {
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        k.sumAxis(o + r * f.inner, base, f.inner, 0, f.inner, c, e, c == 0);
-                    }
-                }
-            }
+            AxisTask task{ &kernels(), AxisTask::Op::SUM, o, a.data(), f.outer, f.len, f.inner };
+            task.execute();
         }
 
         void maxAxis(TensorMutView out, TensorView a, uint32_t axis) {
             const AxisFold f(out, a, axis);
             if (!f.ok) { return; }
-            const detail::TensorKernels& k = kernels();
             float* o = out.data();
-            const float* p = a.data();
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
                 YR_DEBUG_ALERT("tensor: max over empty axis");
                 for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
                 return;
             }
-            for (size_t r = 0; r < f.outer; ++r) {
-                const float* base = p + r * f.len * f.inner;
-                if (f.inner == 1) {
-                    float m = -INF;
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        const float x = k.maxChunk(base, c, e);
-                        m = m > x ? m : x;
-                    }
-                    o[r] = m;
-                }
-                else {
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        k.maxAxis(o + r * f.inner, base, f.inner, 0, f.inner, c, e, c == 0);
-                    }
-                }
-            }
+            AxisTask task{ &kernels(), AxisTask::Op::MAX, o, a.data(), f.outer, f.len, f.inner };
+            task.execute();
         }
 
         void minAxis(TensorMutView out, TensorView a, uint32_t axis) {
             const AxisFold f(out, a, axis);
             if (!f.ok) { return; }
-            const detail::TensorKernels& k = kernels();
             float* o = out.data();
-            const float* p = a.data();
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
                 YR_DEBUG_ALERT("tensor: min over empty axis");
                 for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
                 return;
             }
-            for (size_t r = 0; r < f.outer; ++r) {
-                const float* base = p + r * f.len * f.inner;
-                if (f.inner == 1) {
-                    float m = INF;
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        const float x = k.minChunk(base, c, e);
-                        m = m < x ? m : x;
-                    }
-                    o[r] = m;
-                }
-                else {
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        k.minAxis(o + r * f.inner, base, f.inner, 0, f.inner, c, e, c == 0);
-                    }
-                }
-            }
+            AxisTask task{ &kernels(), AxisTask::Op::MIN, o, a.data(), f.outer, f.len, f.inner };
+            task.execute();
         }
 
         void meanAxis(TensorMutView out, TensorView a, uint32_t axis) {
             const AxisFold f(out, a, axis);
             if (!f.ok) { return; }
-            const detail::TensorKernels& k = kernels();
             float* o = out.data();
-            const float* p = a.data();
             if (f.outer * f.inner == 0) { return; }
             if (f.len == 0) {
                 for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
                 return;
             }
-            const float len = float(f.len);
-            for (size_t r = 0; r < f.outer; ++r) {
-                const float* base = p + r * f.len * f.inner;
-                if (f.inner == 1) {
-                    float total = 0.0f;
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        total += k.sumChunk(base, c, e);
-                    }
-                    o[r] = total / len;
-                }
-                else {
-                    float* row = o + r * f.inner;
-                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
-                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
-                        k.sumAxis(row, base, f.inner, 0, f.inner, c, e, c == 0);
-                    }
-                    k.divScalar(row, row, len, 0, f.inner);
-                }
-            }
+            AxisTask task{ &kernels(), AxisTask::Op::MEAN, o, a.data(), f.outer, f.len, f.inner };
+            task.execute();
         }
     }
 }

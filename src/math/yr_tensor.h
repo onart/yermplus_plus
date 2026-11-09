@@ -33,6 +33,9 @@ namespace yr {
     /// 리덕션 덩어리 크기(원소). 부분 결과를 이 단위로 만들고 앞에서부터 차례로 합칩니다.
     constexpr size_t TENSOR_REDUCE_CHUNK = 4096;
 
+    /// 병렬 문턱의 연산 갈래(yr_tensor_pool.cpp). 일의 양은 ELEMENTWISE·REDUCE 는 원소 수, MATMUL 은 배치 × M × N × K 입니다.
+    enum class TensorWork : uint8_t { ELEMENTWISE, REDUCE, MATMUL };
+
     class TensorMutView;
 
     /// 읽기 전용 비소유 뷰: float 포인터 + 모양.
@@ -205,6 +208,25 @@ namespace yr {
         /// (같은 단계 안에서는 순진한 3중 루프와 비트가 같고, FMA 단계와 아닌 단계는 끝자리가 다를 수 있음).
         /// 묶기 임시는 스레드마다 처음 부를 때 한 번 할당해 다시 씁니다(스레드당 약 3.1 MiB).
         void matmul(TensorMutView out, TensorView a, TensorView b, bool transA = false, bool transB = false);
+
+        // ---------------------------------------------------------------- 스레드(yr_tensor_pool.cpp)
+        // 텐서 전용 작업 스레드 풀(애셋 IO 풀과 따로). 문턱을 넘는 첫 연산에서 띄우고 프로그램이 끝날 때 멈춰 join 합니다.
+        // 연산은 동기 리턴이고 부른 스레드도 같이 일합니다. 나눠도 결과는 단일 스레드와 비트가 같습니다(원소별은 4096 배수 경계,
+        // 리덕션은 덩어리 부분 결과를 앞에서부터 합침, 축 리덕션·matmul 은 원소 하나를 한 작업이 맡음).
+        // 다음 경우는 그 자리에서 단일 스레드로 돕니다: 단일 스레드 강제, 작업 스레드 0, 일의 양이 문턱 아래,
+        // 텐서 작업 안에서 다시 부름(중첩), 다른 스레드가 풀을 쓰는 중. 웹(pthread 없는 빌드)은 늘 단일 스레드입니다.
+        // 리덕션을 나눌 때는 덩어리 부분 결과를 담을 임시를 부른 스레드마다 한 번 할당해 다시 씁니다.
+
+        /// 작업 스레드 수(부른 스레드 말고). 기본은 논리 코어 수 − 1. 0 이면 늘 단일 스레드입니다.
+        /// 다른 스레드가 연산 중이면 끝날 때까지 기다린 뒤 스레드를 다시 띄웁니다.
+        void setWorkerCount(uint32_t workers);
+        uint32_t workerCount();
+        /// 켜면 문턱과 무관하게 단일 스레드로 돕니다.
+        void setSingleThreaded(bool on);
+        bool singleThreaded();
+        /// 일의 양이 이 값 이상일 때만 나눕니다(TensorWork 의 단위).
+        void setParallelThreshold(TensorWork kind, size_t work);
+        size_t parallelThreshold(TensorWork kind);
     }
 
     namespace detail {
@@ -250,6 +272,16 @@ namespace yr {
 
         /// yr_tensor_matmul_avx2.cpp 의 커널(x86-64 네이티브만). yr_tensor_matmul.cpp 만 씁니다.
         extern const TensorMatmulKernel tensorMatmulAvx2;
+
+        /// 풀이 부르는 작업 하나: ctx 의 [begin, end) 를 계산합니다.
+        using TensorTaskFn = void (*)(void* ctx, size_t begin, size_t end);
+        /// 이 일을 나눌지(단일 스레드 강제·작업 스레드 0·문턱 아래·중첩이면 false). 바쁨은 보지 않습니다.
+        bool tensorShouldParallelize(TensorWork kind, size_t work);
+        /// [begin, end) 를 align 배수 경계(begin 기준)의 조각으로 나눠 fn 을 부르고 다 끝나면 돌아옵니다.
+        /// 풀이 바쁘거나 중첩이면 그 자리에서 fn(ctx, begin, end) 한 번입니다. 어느 쪽이든 결과가 같게 쓰십시오.
+        void tensorParallelFor(size_t begin, size_t end, size_t align, TensorTaskFn fn, void* ctx);
+        /// 부른 스레드의 임시 float 배열(n 개 이상, 모자라면 다시 할당, 줄이지 않음).
+        float* tensorScratch(size_t n);
     }
 }
 
