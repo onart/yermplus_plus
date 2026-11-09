@@ -1,0 +1,727 @@
+// 초기화의 장(spec-12 J1) CPU 단위 시험. tests/unit/stage/build.bat 이 MSVC 로 직접 빌드합니다(엔진 타겟과 따로).
+//   파서·왕복, 노드 참조 세 경우, 프리팹 품기·덮어쓰기·순환, 내리면 엔티티 수 0, 떼어 가기, 준비 훅 순서, 옛 이름 옮김·모르는 칸.
+// 칸 오류는 YR_DEBUG_ALERT 를 내므로 NDEBUG 로 빌드하고(알림이 멈추지 않음), 겹침 판정은 YR_STAGE_REF_CHECK 로 켜고 끈 두 판을 돌립니다.
+// 돌연변이 시험은 YR_MUT 갈래를 src 사본에 넣어 같은 시험으로 돌립니다(build.bat mut).
+
+#include "../../../src/core/yr_stage.h"
+#include "../../../src/core/yr_update.h"
+#include "../../../src/platform/yr_file.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace yr;
+
+static int g_checks = 0;
+static int g_failed = 0;
+/// YR_STOP_FIRST 가 있으면 첫 실패에서 끝냅니다(돌연변이 판정).
+static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
+#define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
+
+// ---------------------------------------------------------------- 시험 부품
+
+enum class Mode : uint8_t { A, B, C };
+
+struct Spin {
+    float speed = 0;
+    vec3 axis;
+    int32_t count = 0;
+    uint32_t mask = 0;
+    bool on = false;
+    std::string label;
+    Mode mode = Mode::A;
+    vec2 v2;
+    vec4 color;
+    quat q;
+};
+
+struct Follow {
+    Entity target{ nullptr };
+    Entity other{ nullptr };
+};
+
+/// 기본 생성자가 노드 참조 칸에 런타임 값을 넣는 부품(겹침 판정 시험).
+static Entity g_runtime{ nullptr };
+struct Preset {
+    Entity target;
+    Preset() : target(g_runtime) {}
+};
+
+static std::vector<std::string> g_hookLog;
+struct HookA {
+    int id = 0;
+    void onReady(const Entity&) { g_hookLog.push_back("A" + std::to_string(id)); }
+};
+struct HookB {
+    int id = 0;
+    void onReady(const Entity& e) {
+        // 훅 안에서 다른 부품을 잡을 수 있는지(Pointer 잡기)
+        auto a = e.getComponent<HookA, NEVER>();
+        g_hookLog.push_back("B" + std::to_string(id) + (a ? "+a" : ""));
+    }
+};
+
+using SpinM = Manager<Spin, NEVER>;
+using FollowM = Manager<Follow, NEVER>;
+using PresetM = Manager<Preset, NEVER>;
+using HookAM = Manager<HookA, NEVER>;
+using HookBM = Manager<HookB, NEVER>;
+
+static void registerAll(StageRegistry* r) {
+    CHECK(r->registerPart<Spin, NEVER>("Spin", {
+        StageRegistry::field<&Spin::speed>("speed", { "spd", "velocity" }),
+        StageRegistry::field<&Spin::axis>("axis"),
+        StageRegistry::field<&Spin::count>("count"),
+        StageRegistry::field<&Spin::mask>("mask"),
+        StageRegistry::field<&Spin::on>("on"),
+        StageRegistry::field<&Spin::label>("label"),
+        StageRegistry::enumField<&Spin::mode>("mode", { { "A", 0 }, { "B", 1 }, { "C", 2 } }),
+        StageRegistry::field<&Spin::v2>("v2"),
+        StageRegistry::field<&Spin::color>("color"),
+        StageRegistry::field<&Spin::q>("q"),
+    }));
+    CHECK(r->registerPart<Follow, NEVER>("Follow", {
+        StageRegistry::field<&Follow::target>("target"),
+        StageRegistry::field<&Follow::other>("other"),
+    }));
+    CHECK(r->registerPart<Preset, NEVER>("Preset", { StageRegistry::field<&Preset::target>("target") }));
+    CHECK(r->registerPart<HookA, NEVER>("HookA", { StageRegistry::field<&HookA::id>("id") }));
+    CHECK(r->registerPart<HookB, NEVER>("HookB", { StageRegistry::field<&HookB::id>("id") }));
+}
+
+/// 수거 패스를 돌립니다(죽은 엔티티의 컴포넌트가 떨어짐).
+static void reap() {
+    for (int i = 0; i < 3; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+}
+
+static size_t liveParts() {
+    return SpinM::stats().live + FollowM::stats().live + PresetM::stats().live + HookAM::stats().live + HookBM::stats().live;
+}
+
+static StageRecord parseOk(const char* text) {
+    StageRecord r;
+    uint32_t line = 0;
+    const StageRecord::Result res = StageRecord::parse(text, std::strlen(text), &r, &line);
+    CHECK(res == StageRecord::Result::OK);
+    if (res != StageRecord::Result::OK) { std::printf("  parse result %u line %u\n", uint32_t(res), line); }
+    return r;
+}
+
+static StageRecord::Result parseResult(const char* text, uint32_t* line = nullptr) {
+    StageRecord r;
+    return StageRecord::parse(text, std::strlen(text), &r, line);
+}
+
+// ---------------------------------------------------------------- 메모리 팩
+
+/// NONE 영역 하나짜리 팩을 짓습니다.
+class MemoryPack {
+public:
+    void add(const char* path, const char* text) { files.push_back({ path, text }); }
+    bool attach() {
+        // 항목은 (타입, 경로) 순. 모두 STAGE 이므로 경로 바이트 순.
+        std::vector<size_t> order(files.size());
+        for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
+        for (size_t i = 0; i < order.size(); ++i) {
+            for (size_t j = i + 1; j < order.size(); ++j) {
+                if (files[order[j]].path < files[order[i]].path) { std::swap(order[i], order[j]); }
+            }
+        }
+        std::string paths = "t";
+        paths.push_back('\0');
+        std::vector<PackEntry> entries;
+        std::string region;
+        for (size_t i : order) {
+            PackEntry e{};
+            e.type = AssetType::STAGE;
+            e.pathOffset = uint32_t(paths.size());
+            e.pathLength = uint32_t(files[i].path.size());
+            paths += files[i].path;
+            paths.push_back('\0');
+            e.region = 0;
+            e.offset = region.size();
+            e.size = files[i].text.size();
+            region += files[i].text;
+            entries.push_back(e);
+        }
+        PackFileHeader h{};
+        h.magic = PACK_FILE_MAGIC;
+        h.version = PACK_FILE_VERSION;
+        h.bundleCount = 1;
+        h.regionCount = 1;
+        h.entryCount = uint32_t(entries.size());
+        h.pathBytes = uint32_t(paths.size());
+        size_t tableEnd = sizeof(h) + sizeof(PackBundle) + sizeof(PackRegion) + entries.size() * sizeof(PackEntry) + paths.size();
+        const size_t regionOffset = (tableEnd + 7) & ~size_t(7);
+        h.fileSize = regionOffset + region.size();
+        PackBundle b{ 0, 1, 0, 1 };
+        PackRegion g{};
+        g.codec = PackCodec::NONE;
+        g.bundle = 0;
+        g.offset = regionOffset;
+        g.storedSize = region.size();
+        g.rawSize = region.size();
+        bytes.assign(size_t(h.fileSize), 0);
+        uint8_t* p = bytes.data();
+        std::memcpy(p, &h, sizeof(h)); p += sizeof(h);
+        std::memcpy(p, &b, sizeof(b)); p += sizeof(b);
+        std::memcpy(p, &g, sizeof(g)); p += sizeof(g);
+        if (!entries.empty()) { std::memcpy(p, entries.data(), entries.size() * sizeof(PackEntry)); }
+        p += entries.size() * sizeof(PackEntry);
+        std::memcpy(p, paths.data(), paths.size());
+        std::memcpy(bytes.data() + regionOffset, region.data(), region.size());
+        return attachAssetPack(bytes.data(), bytes.size());
+    }
+private:
+    struct File { std::string path; std::string text; };
+    std::vector<File> files;
+    std::vector<uint8_t> bytes;   // 프로그램 끝까지 살아 있어야 함(attachAssetPack 은 복사하지 않음)
+};
+
+// ---------------------------------------------------------------- 시험 장 파일
+
+static const char* const ROUNDTRIP = R"(// 주석이 됩니다
+{
+  "stage": 1,
+  "nodes": [
+    { "key": "lamp",
+      "parts": [
+        { "type": "Spin", "speed": 1.5, "axis": [0, 1, 0], "count": -3, "mask": 7, "on": true,
+          "label": "@@at", "mode": "B", "v2": [1, 2], "color": [0.25, 0.5, 0.75, 1], "q": [0, 0, 0.5, 0.5] },
+        { "type": "Follow", "target": "@player", "other": "@" }
+      ],
+      "children": [ { "key": "bulb", "children": [ { "key": "glass" } ] }, { } ] },
+    { "key": "player" },
+    { "key": "door1", "embed": "prefabs/door.yrstage",
+      "override": [ { "node": "hinge", "type": "Spin", "speed": 3 } ] }
+  ]
+}
+)";
+
+static const char* const DOOR = R"({
+  "stage": 1,
+  "nodes": [
+    { "key": "hinge", "parts": [ { "type": "Spin", "speed": 1, "label": "inner" } ] },
+    { "key": "knob", "parts": [ { "type": "Follow", "target": "@hinge" } ] }
+  ]
+})";
+
+// ---------------------------------------------------------------- 시험
+
+static void testKey() {
+    static_assert(StageKey("lamp").hash != 0, "constexpr");
+    static_assert(StageKey(17) == StageKey("17"), "int key");
+    static_assert(StageKey(-5) == StageKey("-5"), "negative int key");
+    static_assert(StageKey(0) == StageKey("0"), "zero key");
+    static_assert(!StageKey(""), "empty key");
+    constexpr StageKey k("door1/hinge");
+    CHECK(k == StageKey(std::string("door1/hinge")));
+    CHECK(StageKey("a") != StageKey("b"));
+    // FNV-1a 64 기준값("a")
+    CHECK(StageKey("a").hash == 0xaf63dc4c8601ec8cull);
+}
+
+static void testParseRoundtrip() {
+    StageRecord r = parseOk(ROUNDTRIP);
+    CHECK(r.version == 1);
+    CHECK(r.nodes.size() == 6);
+    if (r.nodes.size() != 6) { return; }
+    // 전위 순: lamp, bulb, glass, (빈), player, door1
+    CHECK(r.nodes[0].key == "lamp" && r.nodes[0].parent == -1);
+    CHECK(r.nodes[1].key == "bulb" && r.nodes[1].parent == 0);
+    CHECK(r.nodes[2].key == "glass" && r.nodes[2].parent == 1);
+    CHECK(r.nodes[3].key.empty() && r.nodes[3].parent == 0);
+    CHECK(r.nodes[4].key == "player" && r.nodes[4].parent == -1);
+    CHECK(r.nodes[5].embed == "prefabs/door.yrstage" && r.nodes[5].overrides.size() == 1);
+    const StagePartRecord& spin = r.nodes[0].parts[0];
+    CHECK(spin.type == "Spin" && spin.fields.size() == 10);
+    CHECK(spin.fields[0].value.kind == StageValue::Kind::NUMBERS && spin.fields[0].value.numbers[0] == 1.5);
+    CHECK(spin.fields[1].value.count == 3);
+    CHECK(spin.fields[5].value.kind == StageValue::Kind::STRING && spin.fields[5].value.text == "@at");
+    const StagePartRecord& follow = r.nodes[0].parts[1];
+    CHECK(follow.fields[0].value.kind == StageValue::Kind::REF && follow.fields[0].value.text == "player");
+    CHECK(follow.fields[1].value.kind == StageValue::Kind::REF && follow.fields[1].value.text.empty());
+
+    std::vector<AssetId> deps;
+    r.dependencies(&deps);
+    CHECK(deps.size() == 1 && deps[0].type == AssetType::STAGE && deps[0].path == "prefabs/door.yrstage");
+    std::vector<AssetId> deps2;
+    parseOk(R"({ "stage": 1, "nodes": [ { "embed": "a" }, { "embed": "b" }, { "embed": "a" } ] })").dependencies(&deps2);
+    CHECK(deps2.size() == 2 && deps2[0].path == "a" && deps2[1].path == "b");
+
+    // 읽기 → 쓰기 → 읽기 → 쓰기: 두 번째 쓰기가 첫 쓰기와 같음
+    const std::string w1 = r.write();
+    StageRecord r2 = parseOk(w1.c_str());
+    const std::string w2 = r2.write();
+    CHECK(w1 == w2);
+    CHECK(r2.nodes.size() == 6);
+    if (r2.nodes.size() == 6) {
+        CHECK(r2.nodes[2].parent == 1 && r2.nodes[3].parent == 0);
+        CHECK(r2.nodes[0].parts[0].fields[5].value.text == "@at");
+        CHECK(r2.nodes[0].parts[1].fields[0].value.kind == StageValue::Kind::REF && r2.nodes[0].parts[1].fields[0].value.text == "player");
+        CHECK(r2.nodes[0].parts[1].fields[1].value.kind == StageValue::Kind::REF && r2.nodes[0].parts[1].fields[1].value.text.empty());
+        CHECK(r2.nodes[0].parts[0].fields[9].value.numbers[3] == 0.5);
+        CHECK(r2.nodes[5].overrides[0].node == "hinge" && r2.nodes[5].overrides[0].fields[0].value.numbers[0] == 3.0);
+    }
+    // 빌더로 덧붙이기도 같은 기록
+    StageBuilder b(r2);
+    const int32_t extra = b.addNode("extra", 0);
+    b.addPart(extra, "Spin").set("speed", 2.0f).set("label", "x").set("on", true).setRef("target", "lamp");
+    StageRecord r3 = b.build();
+    CHECK(r3.nodes.size() == 7 && r3.nodes[6].parent == 0);
+    StageRecord r4 = parseOk(r3.write().c_str());
+    CHECK(r4.write() == r3.write());
+}
+
+static void testParseErrors() {
+    uint32_t line = 0;
+    CHECK(parseResult("{\n  \"stage\": 1,\n  \"nodes\": [ { \"key\": } ]\n}", &line) == StageRecord::Result::SYNTAX);
+    CHECK(line == 3);
+    CHECK(parseResult("[1]") == StageRecord::Result::NOT_OBJECT);
+    CHECK(parseResult("{\"nodes\": []}") == StageRecord::Result::NO_VERSION);
+    CHECK(parseResult("{\"stage\": 1.5}") == StageRecord::Result::NO_VERSION);
+    CHECK(parseResult("{\"stage\": 0}") == StageRecord::Result::BAD_VERSION);
+    CHECK(parseResult("{\"stage\": 2}") == StageRecord::Result::BAD_VERSION);
+    CHECK(parseResult("{\"stage\": 1, \"extra\": 0}") == StageRecord::Result::UNKNOWN_MEMBER);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"kee\": \"a\"} ]}") == StageRecord::Result::UNKNOWN_MEMBER);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": {}}") == StageRecord::Result::NOT_OBJECT);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ 3 ]}") == StageRecord::Result::BAD_NODE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"key\": \"a/b\"} ]}") == StageRecord::Result::BAD_KEY);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"key\": \"@a\"} ]}") == StageRecord::Result::BAD_KEY);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"key\": 3} ]}") == StageRecord::Result::BAD_KEY);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"key\": \"a\"}, {\"children\": [ {\"key\": \"a\"} ]} ]}") == StageRecord::Result::DUPLICATE_KEY);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"speed\": 1} ]} ]}") == StageRecord::Result::BAD_PART);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"\"} ]} ]}") == StageRecord::Result::BAD_PART);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": null} ]} ]}") == StageRecord::Result::BAD_VALUE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": [1,2,3,4,5]} ]} ]}") == StageRecord::Result::BAD_VALUE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": [1,\"a\"]} ]} ]}") == StageRecord::Result::BAD_VALUE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": [ {\"type\": \"S\", \"x\": {}} ]} ]}") == StageRecord::Result::BAD_VALUE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"override\": [ {\"node\": \"a\", \"type\": \"S\"} ]} ]}") == StageRecord::Result::BAD_OVERRIDE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"embed\": \"x\", \"override\": [ {\"type\": \"S\"} ]} ]}") == StageRecord::Result::BAD_OVERRIDE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"embed\": \"\"} ]}") == StageRecord::Result::BAD_EMBED);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"parts\": 1} ]}") == StageRecord::Result::BAD_NODE);
+    CHECK(parseResult("{\"stage\": 1, \"nodes\": [ {\"children\": 1} ]}") == StageRecord::Result::BAD_NODE);
+    // 실패하면 out 은 빔
+    StageRecord r = parseOk(DOOR);
+    CHECK(StageRecord::parse("{", 1, &r) == StageRecord::Result::SYNTAX && r.nodes.empty());
+    // 판 없는 빈 장
+    CHECK(parseResult("{\"stage\": 1}") == StageRecord::Result::OK);
+}
+
+static void testValuesAndFieldErrors(const StageRegistry& reg) {
+    const char* text = R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [
+            { "type": "Spin", "spd": 2.5, "axis": [1, 2, 3], "count": -7, "mask": 4000000000, "on": true, "label": "hi",
+              "mode": "C", "v2": [5, 6], "color": [0.1, 0.2, 0.3, 0.4], "q": [0, 0, 1, 0] },
+            { "type": "Nope", "x": 1 } ] },
+        { "key": "b", "parts": [
+            { "type": "Spin", "speed": "fast", "count": 1.5, "mask": -1, "axis": [1, 2], "mode": "D", "wat": 1, "velocity": 9 } ] }
+    ] })";
+    Stage s;
+    CHECK(s.place(parseOk(text), reg));
+    CHECK(s.state() == Stage::State::READY);
+    auto a = s.find(StageKey("a")).getComponent<SpinM>();
+    CHECK(a);
+    if (a) {
+        CHECK(a->speed == 2.5f);   // 옛 이름 spd → speed
+        CHECK(a->axis.x == 1 && a->axis.y == 2 && a->axis.z == 3);
+        CHECK(a->count == -7 && a->mask == 4000000000u && a->on && a->label == "hi" && a->mode == Mode::C);
+        CHECK(a->v2.x == 5 && a->v2.y == 6);
+        CHECK(a->color.x == 0.1f && a->color.w == 0.4f);
+        CHECK(a->q.z == 1 && a->q.w == 0);
+    }
+    auto b = s.find(StageKey("b")).getComponent<SpinM>();
+    CHECK(b);
+    if (b) {
+        CHECK(b->speed == 9.0f);   // 옛 이름 velocity, "fast" 는 버려짐
+        CHECK(b->count == 0 && b->mask == 0 && b->axis.x == 0 && b->mode == Mode::A);
+    }
+    // Nope(부품 1) + b: count·mask·axis·mode(값 4) + wat(칸 1) = 6. "fast" 는 같은 칸의 뒤 값(velocity)에 가려 적용되지 않음
+    CHECK(s.failures() == 6);
+    CHECK(s.stats().parts == 2);
+    CHECK(s.stats().resolvePasses == 0);   // 열쇠 없는 장은 풀기를 건너뜀
+}
+
+static void testNodeRefs(const StageRegistry& reg) {
+    ScopedEntity runtimeOwner;
+    g_runtime = *runtimeOwner.get();
+    {
+        // 1) 빈 열쇠는 넘어감: 기본 생성자가 넣은 런타임 값이 그대로, 알림·실패 없음
+        Stage s;
+        CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Preset", "target": "@" } ] } ] })"), reg));
+        auto p = s.find(StageKey("a")).getComponent<PresetM>();
+        CHECK(p && p->target == g_runtime);
+        CHECK(s.failures() == 0);
+        CHECK(s.stats().resolvePasses == 0);   // 2) 풀 열쇠가 없으면 풀기 단계를 건너뜀
+    }
+    {
+        // 정상 풀기 + 못 찾은 열쇠
+        Stage s;
+        CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+            { "key": "a", "parts": [ { "type": "Follow", "target": "@b", "other": "@zzz" } ] }, { "key": "b" } ] })"), reg));
+        auto f = s.find(StageKey("a")).getComponent<FollowM>();
+        CHECK(f && f->target == s.find(StageKey("b")) && f->target.isAlive());
+        CHECK(f && !f->other);
+        CHECK(s.stats().resolvePasses == 1 && s.stats().refsResolved == 1);
+        CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::REF_NOT_FOUND);
+    }
+    {
+        // 3) 런타임 값이 있는 칸에 시트도 열쇠: 판정이 켜졌으면 알림·실패·런타임 값 유지, 꺼졌으면 시트가 이김
+        Stage s;
+        CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+            { "key": "a", "parts": [ { "type": "Preset", "target": "@b" } ] }, { "key": "b" } ] })"), reg));
+        auto p = s.find(StageKey("a")).getComponent<PresetM>();
+#if YR_STAGE_REF_CHECK
+        CHECK(p && p->target == g_runtime);
+        CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::REF_CONFLICT);
+#else
+        CHECK(p && p->target == s.find(StageKey("b")));
+        CHECK(s.failures() == 0);
+#endif
+    }
+    {
+        // 3') 코드 빌더가 넣은 런타임 엔티티 + 파일 열쇠(같은 부품을 덧붙임)
+        StageBuilder b(parseOk(R"({ "stage": 1, "nodes": [
+            { "key": "a", "parts": [ { "type": "Follow", "target": "@b" } ] }, { "key": "b" } ] })"));
+        b.addPart(0, "Follow").set("target", g_runtime);
+        Stage s;
+        CHECK(s.place(b.build(), reg));
+        auto f = s.find(StageKey("a")).getComponent<FollowM>();
+        CHECK(s.stats().parts == 1);   // 같은 부품은 컴포넌트 하나로 모임
+#if YR_STAGE_REF_CHECK
+        CHECK(f && f->target == g_runtime);
+        CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::REF_CONFLICT);
+#else
+        CHECK(f && f->target == s.find(StageKey("b")));
+        CHECK(s.failures() == 0);
+#endif
+    }
+    {
+        // 3'') 순서가 반대(런타임 엔티티 → 시트 열쇠)여도 같은 판정
+        StageBuilder b;
+        const int32_t a = b.addNode("a");
+        b.addNode("b");
+        b.addPart(a, "Follow").set("target", g_runtime);
+        b.addPart(a, "Follow").setRef("target", "b");
+        Stage s;
+        CHECK(s.place(b.build(), reg));
+        auto f = s.find(StageKey("a")).getComponent<FollowM>();
+#if YR_STAGE_REF_CHECK
+        CHECK(f && f->target == g_runtime);
+        CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::REF_CONFLICT);
+#else
+        CHECK(f && f->target == s.find(StageKey("b")));
+        CHECK(s.failures() == 0);
+#endif
+    }
+    g_runtime = Entity(nullptr);
+}
+
+static void testPrefab(AssetManager& assets, const StageRegistry& reg) {
+    Stage s;
+    CHECK(s.loadSync(assets, "level/main.yrstage", reg));
+    CHECK(s.state() == Stage::State::READY);
+    CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::OVERRIDE_TARGET);   // door2 의 "ghost" 덮어쓰기
+    const Entity door1 = s.find(StageKey("door1"));
+    const Entity hinge1 = s.find(StageKey("door1/hinge"));
+    const Entity hinge2 = s.find(StageKey("door2/hinge"));
+    CHECK(door1.isAlive() && hinge1.isAlive() && hinge2.isAlive() && hinge1 != hinge2);
+    CHECK(s.parent(StageKey("door1/hinge")) == door1);   // 품은 노드의 자식
+    CHECK(s.parent(StageKey("door1")) == Entity(nullptr));
+    auto sp1 = hinge1.getComponent<SpinM>();
+    auto sp2 = hinge2.getComponent<SpinM>();
+    CHECK(sp1 && sp1->speed == 3.0f && sp1->label == "inner");   // 덮어쓰기는 그 칸만
+    CHECK(sp2 && sp2->speed == 1.0f);
+    // 안쪽 참조는 안쪽 장 안에서 풂
+    auto k1 = s.find(StageKey("door1/knob")).getComponent<FollowM>();
+    CHECK(k1 && k1->target == hinge1);
+    // 덮어쓰기의 참조는 그것을 적은 바깥 장에서 풂
+    auto k2 = s.find(StageKey("door2/knob")).getComponent<FollowM>();
+    CHECK(k2 && k2->target == s.find(StageKey("player")));
+    // 열쇠 없는 노드가 품은 것은 찾지 못하지만 안쪽 참조는 풀림
+    CHECK(!s.find(StageKey("hinge")) && !s.find(StageKey("knob")));
+    CHECK(s.stats().refsResolved == 4);   // knob 넷(door1·anon·house/inner 는 안쪽, door2 는 바깥 덮어쓰기)
+    CHECK(s.stats().nodes == 1 + 3 * 3 + 4);   // player + 문 셋(품은 노드 + hinge·knob) + house·inner·hinge·knob
+    // 겹겹 품기: house → door → 경로 house/inner/hinge
+    const Entity deep = s.find(StageKey("house/inner/hinge"));
+    CHECK(deep.isAlive());
+    auto dsp = deep.getComponent<SpinM>();
+    CHECK(dsp && dsp->speed == 7.0f);   // 바깥(main) 덮어쓰기가 안쪽(house) 덮어쓰기를 이김
+    auto dk = s.find(StageKey("house/inner/knob")).getComponent<FollowM>();
+    CHECK(dk && dk->target == deep);
+    CHECK(s.parent(StageKey("house/inner/hinge")) == s.find(StageKey("house/inner")));
+
+    {
+        StageBuilder inner;
+        inner.addPart(inner.addNode("hinge"), "Spin").set("speed", 1.0f);
+        AssetRef<StageRecord> innerRef = makeShared<StageRecord, true>(inner.build());
+        StageBuilder outer;
+        const int32_t d = outer.addNode("d");
+        outer.embed(d, "inner", innerRef);
+        outer.addOverride(d, "hinge", "Follow").set("speed", 9.0f);
+        Stage t;
+        CHECK(t.place(outer.build(), reg));
+        auto sp = t.find(StageKey("d/hinge")).getComponent<SpinM>();
+        CHECK(sp && sp->speed == 1.0f);
+        CHECK(t.failures() == 1 && t.lastReason() == Stage::Reason::OVERRIDE_TARGET);
+    }
+    // 같은 장 파일은 애셋 캐시에서 하나(두 번째 장도 같은 기록을 씀)
+    Stage s2;
+    CHECK(s2.loadSync(assets, "level/main.yrstage", reg));
+    CHECK(s2.find(StageKey("door1")) != door1);   // 장마다 따로 엔티티
+    s2.unload();
+    reap();
+    CHECK(door1.isAlive());   // 한 장을 내려도 다른 장은 그대로
+}
+
+static void testCycleAndLoadErrors(AssetManager& assets, const StageRegistry& reg) {
+    Stage s;
+    CHECK(!s.loadSync(assets, "cycle/a.yrstage", reg));
+    // 관리자는 고리를 닫는 쪽(b → a)에 CYCLE 을 매기고, 주문한 a 는 의존 실패(세부 = 의존의 결과 CYCLE)로 받습니다.
+    CHECK(s.state() == Stage::State::FAILED && s.lastReason() == Stage::Reason::LOAD);
+    CHECK(s.loadResult() == AssetLoadResult::CYCLE ||
+          (s.loadResult() == AssetLoadResult::DEPENDENCY && s.loadDetail() == uint32_t(AssetLoadResult::CYCLE)));
+    CHECK(s.nodeCount() == 0);
+    Stage m;
+    CHECK(!m.loadSync(assets, "missing.yrstage", reg));
+    CHECK(m.state() == Stage::State::FAILED && m.loadResult() == AssetLoadResult::READ);
+    Stage bad;
+    CHECK(!bad.loadSync(assets, "bad.yrstage", reg));
+    CHECK(bad.loadResult() == AssetLoadResult::DECODE && (bad.loadDetail() & 0xff) == uint32_t(StageRecord::Result::SYNTAX) &&
+          (bad.loadDetail() >> 8) == 2);
+
+    // 품은 기록을 잇지 않은 기록을 바로 놓으면 로드 오류
+    Stage e;
+    CHECK(!e.place(parseOk(R"({ "stage": 1, "nodes": [ { "key": "a", "parts": [ { "type": "Spin" } ] }, { "embed": "x" } ] })"), reg));
+    CHECK(e.state() == Stage::State::FAILED && e.lastReason() == Stage::Reason::EMBED_MISSING && e.nodeCount() == 0);
+
+    // 품은 것과 겹친 열쇠(파일 안 중복은 해석이 잡고, 경로 중복은 놓기가 잡음): 아무것도 남지 않음
+    reap();
+    const size_t before = liveParts();
+    StageBuilder inner;
+    inner.addPart(inner.addNode("x"), "Spin");
+    AssetRef<StageRecord> innerRef = makeShared<StageRecord, true>(inner.build());
+    StageBuilder outer;
+    const int32_t a = outer.addNode("a");
+    outer.addPart(a, "Spin");
+    outer.embed(a, "inner", innerRef);
+    // 경로 a/x 가 품은 것과 같음: 빌더는 '/' 열쇠를 거절하므로 기록을 직접 고쳐 만듦
+    StageRecord rec = outer.build();
+    StageNodeRecord dup;
+    dup.key = "a/x";
+    rec.nodes.push_back(dup);
+    Stage d;
+    CHECK(!d.place(rec, reg));
+    CHECK(d.state() == Stage::State::FAILED && d.lastReason() == Stage::Reason::DUPLICATE_KEY && d.nodeCount() == 0);
+    reap();
+    CHECK(liveParts() == before);
+
+    // 놓인 장에 다시 놓기는 BUSY
+    Stage ok;
+    CHECK(ok.place(parseOk(DOOR), reg));
+    CHECK(!ok.place(parseOk(DOOR), reg) && ok.lastReason() == Stage::Reason::BUSY);
+    ok.unload();
+    CHECK(ok.state() == Stage::State::UNLOADED);
+    CHECK(ok.place(parseOk(DOOR), reg));   // 내린 뒤에는 다시 놓을 수 있음
+}
+
+static void testUnloadAndDetach(const StageRegistry& reg) {
+    reap();
+    CHECK(liveParts() == 0);
+    Entity a{ nullptr }, b{ nullptr };
+    ScopedEntity kept{ nullptr };
+    {
+        Stage s;
+        CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [
+            { "key": "a", "parts": [ { "type": "Spin" }, { "type": "Follow", "target": "@b" } ],
+              "children": [ { "key": "b", "parts": [ { "type": "Spin" } ] } ] },
+            { "key": "c", "parts": [ { "type": "Spin" } ] } ] })"), reg));
+        CHECK(s.nodeCount() == 3);
+        CHECK(SpinM::stats().live == 3 && FollowM::stats().live == 1);
+        a = s.find(StageKey("a"));
+        b = s.find(StageKey("b"));
+        kept = s.detach(StageKey("c"));
+        CHECK(bool(kept) && kept.get()->isAlive());
+        CHECK(!s.find(StageKey("c")));
+        CHECK(s.nodeCount() == 2);
+        CHECK(!s.detach(StageKey("c")));   // 두 번 떼어 갈 수 없음
+        CHECK(s.parent(StageKey("b")) == a);
+        StageRecord w = parseOk(s.write(reg).c_str());   // 떼어 간 c 는 빠지고 a → b 계층은 남음
+        CHECK(w.nodes.size() == 2 && w.nodes[1].key == "b" && w.nodes[1].parent == 0);
+        CHECK(w.nodes.size() == 2 && w.nodes[0].parts.size() == 2 && w.nodes[0].parts[1].fields[0].value.text == "b");
+    }   // 소멸 = 내림
+    reap();
+    CHECK(!a.isAlive() && !b.isAlive());
+    CHECK(kept.get()->isAlive());          // 떼어 간 노드는 살아남음
+    CHECK(SpinM::stats().live == 1 && FollowM::stats().live == 0);
+    kept.reset();
+    reap();
+    CHECK(liveParts() == 0);
+
+    {
+        Stage p;
+        CHECK(p.place(parseOk(R"({ "stage": 1, "nodes": [ { "key": "p", "children": [ { "key": "q" } ] } ] })"), reg));
+        CHECK(p.parent(StageKey("q")) == p.find(StageKey("p")));
+        ScopedEntity taken = p.detach(StageKey("p"));
+        CHECK(!p.parent(StageKey("q")));   // 부모를 떼어 가면 장 안에서는 뿌리
+    }
+    reap();
+    // unload 도 같음
+    Stage s;
+    CHECK(s.place(parseOk(DOOR), reg));
+    CHECK(liveParts() == 2);   // hinge Spin + knob Follow
+    s.unload();
+    reap();
+    CHECK(liveParts() == 0 && s.nodeCount() == 0 && s.state() == Stage::State::UNLOADED);
+}
+
+static void testHookOrder(AssetManager& assets, const StageRegistry& reg) {
+    g_hookLog.clear();
+    Stage s;
+    CHECK(s.loadSync(assets, "hooks/outer.yrstage", reg));
+    // 노드 순(전위, 품은 노드는 품은 노드 바로 뒤) → 노드 안 부품 순. 훅은 모든 노드·칸·참조가 채워진 뒤
+    const char* const want[] = { "A1", "B2+a", "A10", "B11+a", "A3", "B4" };
+    CHECK(g_hookLog.size() == 6);
+    for (size_t i = 0; i < 6 && i < g_hookLog.size(); ++i) {
+        CHECK(g_hookLog[i] == want[i]);
+        if (g_hookLog[i] != want[i]) { std::printf("  hook %zu = %s\n", i, g_hookLog[i].c_str()); }
+    }
+    CHECK(s.stats().readyCalls == 6);
+}
+
+static void testLiveWrite(AssetManager& assets, const StageRegistry& reg) {
+    Stage s;
+    CHECK(s.loadSync(assets, "level/main.yrstage", reg));
+    // 런타임에 칸을 바꾸고 쓰면 지금 값이 나옴
+    auto lamp = s.find(StageKey("player")).addComponent<SpinM>();
+    (void)lamp;
+    auto h = s.find(StageKey("door1/hinge")).getComponent<SpinM>();
+    if (h) { h->speed = 42.0f; h->mode = Mode::B; h->label = "@odd"; }
+    auto k = s.find(StageKey("door2/knob")).getComponent<FollowM>();
+    if (k) { k->other = s.find(StageKey("door1")); }
+    const std::string text = s.write(reg);
+
+    StageRecord r = parseOk(text.c_str());
+    CHECK(r.nodes.size() >= 1 && r.nodes[0].key == "player" && r.nodes[0].parts.size() == 1);
+    // 다시 쓰면 같은 장 파일 - 품은 장은 관리자가 이어 주므로 팩에 넣지 않고 기록을 이어 붙여 놓음
+    StageRecord door = parseOk(DOOR);
+    AssetRef<StageRecord> doorRef = makeShared<StageRecord, true>(std::move(door));
+    for (size_t i = 0; i < r.nodes.size(); ++i) {
+        if (r.nodes[i].embed == "prefabs/door.yrstage") { r.bindEmbed(i, doorRef); }
+    }
+    // house 는 안쪽에 door 를 또 품으므로 관리자 길로 읽은 기록을 씀
+    Stage probe;
+    CHECK(probe.loadSync(assets, "level/house.yrstage", reg));
+    (void)probe;
+    // house 안쪽 기록은 관리자 캐시에 있음 - 같은 경로로 주문해 받음
+    AssetReceipt<StageRecord> houseSlot;
+    assets.order<StageRecord>("level/house.yrstage", &houseSlot);
+    assets.wait(houseSlot.order());
+    for (size_t i = 0; i < r.nodes.size(); ++i) {
+        if (r.nodes[i].embed == "level/house.yrstage" && houseSlot.ref().get()) { r.bindEmbed(i, houseSlot.ref()); }
+    }
+    Stage t;
+    CHECK(t.place(r, reg));
+    auto h2 = t.find(StageKey("door1/hinge")).getComponent<SpinM>();
+    CHECK(h2 && h2->speed == 42.0f && h2->mode == Mode::B && h2->label == "@odd");
+    auto k2 = t.find(StageKey("door2/knob")).getComponent<FollowM>();
+    CHECK(k2 && k2->other == t.find(StageKey("door1")) && k2->target == t.find(StageKey("player")));
+    CHECK(t.find(StageKey("player")).getComponent<SpinM>());   // 런타임에 붙인 부품도 쓰임
+    auto d2 = t.find(StageKey("house/inner/hinge")).getComponent<SpinM>();
+    CHECK(d2 && d2->speed == 7.0f);
+    // 다시 쓰면 같음(왕복)
+    CHECK(t.write(reg) == text);
+    if (t.write(reg) != text) { std::printf("--- first\n%s--- second\n%s", text.c_str(), t.write(reg).c_str()); }
+}
+
+static void testAsyncLoad(AssetManager& assets, const StageRegistry& reg) {
+    Stage s;
+    const AssetOrder o = s.load(assets, "prefabs/door.yrstage", reg);
+    CHECK(o != 0 || s.state() == Stage::State::READY);
+    for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    CHECK(s.state() == Stage::State::READY);
+    CHECK(s.find(StageKey("hinge")).isAlive());
+    // 로드 중에 내리면 주문 취소, 아무것도 놓이지 않음
+    Stage c;
+    const AssetOrder co = c.load(assets, "hooks/outer.yrstage", reg);
+    CHECK(co != 0 && c.state() == Stage::State::LOADING);
+    c.unload();
+    assets.wait(co);   // 취소된 주문은 그냥 돌아옴. 취소가 빠졌다면 여기서 c 에 놓임
+    for (int i = 0; i < 50; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    CHECK(c.state() == Stage::State::UNLOADED && c.nodeCount() == 0);
+}
+
+static void testRegistry() {
+    StageRegistry r;
+    CHECK(r.registerPart<Spin, NEVER>("Spin", { StageRegistry::field<&Spin::speed>("speed") }));
+    CHECK(!r.registerPart<Spin, NEVER>("Spin2", {}));                 // 같은 타입
+    CHECK(!r.registerPart<Follow, NEVER>("Spin", {}));                // 같은 이름
+    CHECK(!r.registerPart<Follow, NEVER>("F", { StageRegistry::field<&Follow::target>("type") }));   // 예약 이름
+    CHECK(!r.registerPart<Follow, NEVER>("F", { StageRegistry::field<&Follow::target>("t"), StageRegistry::field<&Follow::other>("o", { "t" }) }));
+    CHECK(r.registerPart<Follow, NEVER>("F", { StageRegistry::field<&Follow::target>("t") }));
+    CHECK(r.find("Spin") && r.find<Spin>() == r.find("Spin") && r.find<Follow>()->name == "F");
+    CHECK(r.find<Spin>()->typeId == typeId<Spin>() && typeId<Spin>() != typeId<Follow>());
+    CHECK(!r.find("none") && !r.find<Preset>());
+}
+
+int main() {
+    MemoryPack pack;
+    pack.add("prefabs/door.yrstage", DOOR);
+    pack.add("level/main.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "player" },
+        { "key": "door1", "embed": "prefabs/door.yrstage",
+          "override": [ { "node": "hinge", "type": "Spin", "speed": 3 } ] },
+        { "key": "door2", "embed": "prefabs/door.yrstage",
+          "override": [ { "node": "knob", "type": "Follow", "target": "@player" },
+                        { "node": "ghost", "type": "Spin", "speed": 1 } ] },
+        { "embed": "prefabs/door.yrstage" },
+        { "key": "house", "embed": "level/house.yrstage",
+          "override": [ { "node": "inner/hinge", "type": "Spin", "speed": 7 } ] }
+    ] })");
+    pack.add("level/house.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "inner", "embed": "prefabs/door.yrstage",
+          "override": [ { "node": "hinge", "type": "Spin", "speed": 5 } ] }
+    ] })");
+    pack.add("cycle/a.yrstage", R"({ "stage": 1, "nodes": [ { "key": "x", "embed": "cycle/b.yrstage" } ] })");
+    pack.add("cycle/b.yrstage", R"({ "stage": 1, "nodes": [ { "key": "y", "embed": "cycle/a.yrstage" } ] })");
+    pack.add("bad.yrstage", "{ \"stage\": 1,\n  oops }");
+    pack.add("hooks/inner.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "i", "parts": [ { "type": "HookA", "id": 10 }, { "type": "HookB", "id": 11 } ] } ] })");
+    pack.add("hooks/outer.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [ { "type": "HookA", "id": 1 }, { "type": "HookB", "id": 2 } ],
+          "embed": "hooks/inner.yrstage",
+          "children": [ { "key": "c", "parts": [ { "type": "HookA", "id": 3 } ] } ] },
+        { "key": "d", "parts": [ { "type": "HookB", "id": 4 } ] } ] })");
+    if (!pack.attach()) {
+        std::printf("FAIL: attach pack\n");
+        return 1;
+    }
+
+    StageRegistry reg;
+    registerAll(&reg);
+    {
+        AssetManager assets(2);
+        assets.addLoader<StageRecord>();
+
+        testKey();
+        testParseRoundtrip();
+        testParseErrors();
+        testRegistry();
+        testValuesAndFieldErrors(reg);
+        testNodeRefs(reg);
+        testPrefab(assets, reg);
+        testCycleAndLoadErrors(assets, reg);
+        testUnloadAndDetach(reg);
+        testHookOrder(assets, reg);
+        testLiveWrite(assets, reg);
+        testAsyncLoad(assets, reg);
+    }
+    reap();
+    CHECK(liveParts() == 0);
+
+    std::printf("%s: %d checks, %d failed (YR_STAGE_REF_CHECK=%d)\n", g_failed ? "FAILED" : "OK", g_checks, g_failed, YR_STAGE_REF_CHECK);
+    return g_failed ? 1 : 0;
+}

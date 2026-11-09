@@ -1,0 +1,334 @@
+#ifndef YR_STAGE_H_
+#define YR_STAGE_H_
+
+// 초기화의 장(spec-12 J1) - 세계에 놓기. 내부 기록(yr_stage_record.h 의 StageRecord)을 받아 노드마다 엔티티를 만들고
+// 부품(ECS 컴포넌트)을 붙이며, 장이 내려가면 자기가 만든 엔티티를 죽입니다.
+//
+//   StageRegistry parts;                               // 응용이 들고 로드 때 넘김(전역 아님)
+//   parts.registerPart<Spin, 0, 10>("Spin", {
+//       StageRegistry::field<&Spin::speed>("speed", { "spd" }),   // 옛 이름 spd 도 읽음
+//       StageRegistry::field<&Spin::axis>("axis"),
+//   });
+//   parts.registerPart<Follow, NEVER>("Follow", { StageRegistry::field<&Follow::target>("target") });   // Entity 칸 = 노드 참조
+//
+//   assets.addLoader<StageRecord>();
+//   Stage level;
+//   level.loadSync(assets, "stages/level1.yrstage", parts);     // 시험·툴용 동기 길. load 는 프레임 맨 앞에 놓음
+//   Entity lamp = level.find(StageKey("lamp"));
+//   ScopedEntity keep = level.detach(StageKey("door1"));        // 장이 내려가도 살아남음
+//
+// 놓기는 두 단계입니다(축 8).
+//   ① 노드 순(파일의 전위 순, 품은 노드는 품은 노드 바로 뒤)으로 엔티티를 만들고, 노드 안 부품 순으로 컴포넌트를 붙여 칸 값을 채웁니다.
+//      같은 노드에 같은 부품이 여러 번 적히면(코드 빌더로 덧붙인 것 등) 컴포넌트 하나에 차례로 덮어씁니다.
+//      노드 참조 칸은 모두 놓은 뒤 풉니다. 시트 열쇠가 비면("@") 넘어가고(칸 그대로, 알림 없음), 풀 열쇠가 하나도 없으면 풀기를
+//      통째로 건너뜁니다.
+//   ② 준비 훅 T::onReady(const Entity&) 이 있으면 노드 순 → 부품 순으로 부릅니다. 훅끼리 서로의 결과에 기대지 마십시오
+//      (순서는 파일이 정하고, 같은 장 안의 다른 훅이 이미 돌았는지는 보장하지 않는 것으로 씁니다).
+// update 는 등록 때 정한 Manager(period·priority·reap)가 돌립니다. 장이 따로 돌리지 않습니다.
+//
+// 오류는 둘로 나뉩니다.
+//   로드 오류   열쇠 중복·해시 충돌·품기 순환·품은 기록 없음. 아무것도 남기지 않고 FAILED 가 됩니다(반쯤 놓인 장 없음).
+//   칸 오류     모르는 부품·칸, 값 형식 불일치, 못 찾은 참조, 덮어쓰기 대상 없음, 런타임 값과 시트 열쇠 겹침(YR_STAGE_REF_CHECK).
+//               YR_DEBUG_ALERT 를 내고 그 칸(부품)만 버리고 계속합니다. failures()·lastReason() 으로 셉니다.
+//
+// 스레드: 전부 tick 스레드 전용입니다(ECS 와 같음). 등록표는 장이 놓이는 동안(비동기 load 면 다 놓일 때까지) 살아 있어야 합니다.
+
+#include <cstdint>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+
+#include "yr_stage_record.h"
+#include "yr_tmp.h"
+#include "yr_type_id.h"
+
+/// 노드 참조 칸에 런타임 값(기본 생성자·코드 빌더가 넣은 엔티티)이 있는데 시트도 열쇠를 적었을 때의 판정(축 8).
+/// 켜면 YR_DEBUG_ALERT + 실패 수 + 런타임 값 유지, 끄면 판정 코드가 없고 시트 열쇠로 덮어씁니다. 기본은 Debug 켬·Release 끔.
+#ifndef YR_STAGE_REF_CHECK
+#   ifdef NDEBUG
+#       define YR_STAGE_REF_CHECK 0
+#   else
+#       define YR_STAGE_REF_CHECK 1
+#   endif
+#endif
+
+namespace yr {
+
+    namespace tmp {
+        YR_DECLARE_MEM_SIG_CHECKER(onReady);
+    }
+
+    /// 칸 형식. 멤버 타입에서 정해집니다.
+    enum class StageFieldType : uint8_t {
+        BOOL,       // bool
+        INT32,      // int32_t
+        UINT32,     // uint32_t
+        FLOAT,      // float
+        VEC2,       // vec2
+        VEC3,       // vec3
+        VEC4,       // vec4 (색은 선형 RGBA)
+        QUAT,       // quat (파일 순서 x y z w)
+        STRING,     // std::string
+        ENUM,       // 열거형. 파일에는 이름
+        NODE_REF,   // Entity. 파일에는 "@열쇠"
+    };
+
+    /// enum 칸의 이름–값 하나.
+    struct StageEnumName {
+        const char* name;
+        int64_t value;
+    };
+
+    /// 칸 하나의 기술.
+    struct StageFieldDesc {
+        std::string name;
+        /// 판이 오르며 바뀐 옛 이름. 읽을 때 지금 이름으로 옮깁니다.
+        std::vector<std::string> oldNames;
+        StageFieldType type = StageFieldType::BOOL;
+        /// ENUM 의 밑 타입 크기(1·2·4·8)와 부호.
+        uint8_t enumBytes = 0;
+        bool enumSigned = false;
+        std::vector<StageEnumName> enumNames;
+        /// 부품 객체 → 칸 주소.
+        void* (*address)(void* part) = nullptr;
+    };
+
+    namespace detail {
+        template<class M> struct StageMemberOf;
+        template<class C, class U> struct StageMemberOf<U C::*> {
+            using Class = C;
+            using Type = U;
+        };
+    }
+
+    /// 사용자 부품 등록표.
+    class StageRegistry {
+    public:
+        /// 등록된 부품 하나.
+        struct Part {
+            std::string name;
+            /// typeId<T>().
+            size_t typeId = 0;
+            std::vector<StageFieldDesc> fields;
+            /// 엔티티에 붙이고(있으면 그것) 객체 주소를 돌려줌. 다음 dense 변경 전까지 유효합니다.
+            void* (*add)(const Entity& e) = nullptr;
+            /// 붙어 있으면 객체 주소, 없으면 nullptr.
+            void* (*get)(const Entity& e) = nullptr;
+            /// onReady 가 있으면 그것을 부름. 없으면 nullptr.
+            void (*ready)(void* part, const Entity& e) = nullptr;
+        };
+
+        /// 칸 기술. M 은 멤버 포인터(&T::x)입니다. 멤버 타입이 칸 형식을 정합니다(enum 은 enumField).
+        template<auto M> static StageFieldDesc field(const char* name, std::initializer_list<const char*> oldNames = {});
+        /// enum 칸 기술. names 가 파일에 적히는 이름–값 표입니다.
+        template<auto M> static StageFieldDesc enumField(const char* name, std::initializer_list<StageEnumName> names,
+                                                         std::initializer_list<const char*> oldNames = {});
+
+        /// 부품을 등록합니다. 이름·타입이 이미 있거나 칸 이름(옛 이름 포함)이 겹치거나 "type"·"node" 면 알리고 false.
+        template<class T, uint32_t periodMS = 0, int priority = 0, Reap reap = Reap::MarkCompact>
+        bool registerPart(const char* name, std::initializer_list<StageFieldDesc> fields);
+
+        /// 이름으로 찾습니다. 없으면 nullptr.
+        const Part* find(std::string_view name) const;
+        /// 타입으로 찾습니다. 없으면 nullptr.
+        template<class T> const Part* find() const { return findType(typeId<T>()); }
+        /// 등록 순으로 훑기.
+        size_t partCount() const { return parts.size(); }
+        const Part* partAt(size_t i) const { return i < parts.size() ? parts[i].get() : nullptr; }
+
+    private:
+        bool insert(Part&& part);
+        const Part* findType(size_t id) const;
+
+        std::vector<std::unique_ptr<Part>> parts;
+        std::unordered_map<std::string, size_t> byName;
+    };
+
+    /// 초기화의 장. 노드마다 ScopedEntity 를 들고, 소멸하거나 unload 하면 놓습니다(엔티티가 죽음).
+    /// 장 여럿을 따로 로드·내림합니다. "현재 장" 전역은 없고, 열쇠는 장 안에서만 풉니다(축 4).
+    class Stage {
+    public:
+        enum class State : uint8_t {
+            /// 아무것도 놓지 않음.
+            EMPTY,
+            /// 장 파일을 기다림(load).
+            LOADING,
+            /// 다 놓음(칸 오류가 있어도 READY).
+            READY,
+            /// 장 파일을 못 읽었거나 로드 오류. 아무것도 남지 않음.
+            FAILED,
+            /// unload 함.
+            UNLOADED,
+        };
+
+        enum class Reason : uint32_t {
+            NONE,
+            /// 장 파일 애셋 실패(loadResult·loadDetail).
+            LOAD,
+            /// 품기가 돌고 돎(로드 오류).
+            CYCLE,
+            /// 품은 기록이 이어져 있지 않음(로드 오류). 관리자 없이 해석한 기록을 바로 놓을 때 등.
+            EMBED_MISSING,
+            /// 같은 경로의 열쇠가 둘(로드 오류).
+            DUPLICATE_KEY,
+            /// 다른 경로인데 해시가 같음(로드 오류).
+            KEY_COLLISION,
+            /// 등록되지 않은 부품(그 부품만 버림).
+            UNKNOWN_PART,
+            /// 부품에 없는 칸(그 칸만 버림).
+            UNKNOWN_FIELD,
+            /// 값이 칸 형식과 맞지 않음(그 칸만 버림).
+            BAD_VALUE,
+            /// 참조 열쇠를 장 안에서 못 찾음(칸 그대로).
+            REF_NOT_FOUND,
+            /// 런타임 값이 있는 칸에 시트도 열쇠를 적음(런타임 값 유지).
+            REF_CONFLICT,
+            /// 덮어쓰기 대상(노드·부품)이 없음.
+            OVERRIDE_TARGET,
+            /// 이미 놓였거나 로드 중인데 다시 놓으려 함.
+            BUSY,
+        };
+
+        /// 진단용 수치.
+        struct Stats {
+            uint32_t nodes = 0;
+            uint32_t parts = 0;
+            uint32_t refsResolved = 0;
+            /// 노드 참조 풀기 단계를 돈 횟수(열쇠가 하나도 없으면 0).
+            uint32_t resolvePasses = 0;
+            uint32_t readyCalls = 0;
+        };
+
+        Stage() = default;
+        ~Stage();
+        Stage(const Stage&) = delete;
+        Stage& operator=(const Stage&) = delete;
+
+        /// 장 파일을 읽어 그 자리에서 놓습니다(시험·툴용). 관리자에 StageRecord 로더가 있어야 합니다. READY 면 true.
+        bool loadSync(AssetManager& assets, const char* path, const StageRegistry& registry);
+        /// 장 파일을 주문하고, 다 되면 관리자의 프레임 맨 앞(또는 wait 자리)에서 놓습니다. 주문 번호(이미 바쁘면 0).
+        AssetOrder load(AssetManager& assets, const char* path, const StageRegistry& registry);
+        /// 기록을 바로 놓습니다(코드 빌더 길). READY 면 true.
+        bool place(const StageRecord& record, const StageRegistry& registry);
+        /// 노드를 다 놓습니다(엔티티가 죽음). 로드 중이면 주문을 취소합니다.
+        void unload();
+
+        State state() const { return state_; }
+        /// 마지막 칸 오류·로드 오류의 원인.
+        Reason lastReason() const { return reason_; }
+        /// 칸 오류 수(로드 오류는 세지 않음).
+        uint32_t failures() const { return failures_; }
+        /// 장 파일 애셋의 결과(Reason::LOAD 일 때).
+        AssetLoadResult loadResult() const { return loadResult_; }
+        uint32_t loadDetail() const { return loadDetail_; }
+        const Stats& stats() const { return stats_; }
+
+        /// 열쇠로 노드 엔티티를 찾습니다. 없거나 떼어 갔으면 빈 핸들.
+        Entity find(StageKey key) const;
+        /// 노드의 부모(중첩 children 의 부모, 품은 노드의 뿌리면 품은 노드) 엔티티. 뿌리·없음이면 빈 핸들.
+        Entity parent(StageKey key) const;
+        /// 노드의 ScopedEntity 를 꺼내 넘깁니다. 장은 그 노드를 잊습니다(find·write 에서 빠짐). 없으면 빈 것.
+        ScopedEntity detach(StageKey key);
+        /// 장이 든 노드 수(떼어 간 것 제외).
+        size_t nodeCount() const;
+
+        /// 살아 있는 장을 텍스트로 씁니다(툴 저장). 부품의 지금 칸 값을 등록된 칸으로 읽습니다.
+        /// 품은 노드는 embed 경로 + 열쇠 있는 안쪽 노드의 모든 칸을 override 로 씁니다. 참조는 장 안 노드면 "@경로", 아니면 "@".
+        /// 노드마다 장이 붙인 부품을 먼저, 그 뒤에 런타임에 붙은(등록표에 있는) 부품을 등록 순으로 씁니다.
+        std::string write(const StageRegistry& registry) const;
+
+    private:
+        struct Node {
+            ScopedEntity owner{ nullptr };
+            /// 장 안 전체 경로(품은 노드는 "품은/안쪽"). 열쇠 없는 노드는 빈 것, 열쇠 없는 노드가 품은 것은 '#' 로 시작(찾지 못함).
+            std::string path;
+            /// 파일에 적힌 자기 열쇠.
+            std::string key;
+            /// 품은 장 경로(이 노드가 품었으면).
+            std::string embed;
+            int32_t parent = -1;
+            /// 맨 위 기록의 노드면 -1, 품은 노드면 그것을 품은 맨 위 노드 번호.
+            int32_t embedRoot = -1;
+            uint32_t firstPart = 0;
+            uint32_t partCount = 0;
+        };
+
+        std::vector<Node> nodes;
+        /// 노드마다 붙인 부품(firstPart·partCount 로 나눔).
+        std::vector<const StageRegistry::Part*> parts;
+        std::unordered_map<uint64_t, uint32_t> byKey;
+
+        State state_ = State::EMPTY;
+        Reason reason_ = Reason::NONE;
+        uint32_t failures_ = 0;
+        AssetLoadResult loadResult_ = AssetLoadResult::OK;
+        uint32_t loadDetail_ = 0;
+        Stats stats_;
+
+        AssetManager* manager = nullptr;
+        AssetOrder order = 0;
+        AssetRef<StageRecord> held;
+    };
+
+    // ---------------------------------------------------------------- 템플릿 껍데기
+
+    template<auto M> StageFieldDesc StageRegistry::field(const char* name, std::initializer_list<const char*> oldNames) {
+        using Member = detail::StageMemberOf<decltype(M)>;
+        using C = typename Member::Class;
+        using U = typename Member::Type;
+        static_assert(!std::is_enum_v<U>, "enum 칸은 StageRegistry::enumField 로 등록합니다");
+        StageFieldDesc d;
+        d.name = name;
+        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        if constexpr (std::is_same_v<U, bool>) { d.type = StageFieldType::BOOL; }
+        else if constexpr (std::is_same_v<U, int32_t>) { d.type = StageFieldType::INT32; }
+        else if constexpr (std::is_same_v<U, uint32_t>) { d.type = StageFieldType::UINT32; }
+        else if constexpr (std::is_same_v<U, float>) { d.type = StageFieldType::FLOAT; }
+        else if constexpr (std::is_same_v<U, vec2>) { d.type = StageFieldType::VEC2; }
+        else if constexpr (std::is_same_v<U, vec3>) { d.type = StageFieldType::VEC3; }
+        else if constexpr (std::is_same_v<U, vec4>) { d.type = StageFieldType::VEC4; }
+        else if constexpr (std::is_same_v<U, quat>) { d.type = StageFieldType::QUAT; }
+        else if constexpr (std::is_same_v<U, std::string>) { d.type = StageFieldType::STRING; }
+        else if constexpr (std::is_same_v<U, Entity>) { d.type = StageFieldType::NODE_REF; }
+        else { static_assert(sizeof(U) == 0, "장 칸 형식이 아닌 멤버 타입입니다(bool·int32·uint32·float·vec2~4·quat·string·enum·Entity)"); }
+        d.address = +[](void* part) -> void* { return &(static_cast<C*>(part)->*M); };
+        return d;
+    }
+
+    template<auto M> StageFieldDesc StageRegistry::enumField(const char* name, std::initializer_list<StageEnumName> names,
+                                                             std::initializer_list<const char*> oldNames) {
+        using Member = detail::StageMemberOf<decltype(M)>;
+        using C = typename Member::Class;
+        using U = typename Member::Type;
+        static_assert(std::is_enum_v<U>, "enumField 는 enum 멤버에만 씁니다");
+        StageFieldDesc d;
+        d.name = name;
+        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        d.type = StageFieldType::ENUM;
+        d.enumBytes = uint8_t(sizeof(U));
+        d.enumSigned = std::is_signed_v<std::underlying_type_t<U>>;
+        d.enumNames.assign(names.begin(), names.end());
+        d.address = +[](void* part) -> void* { return &(static_cast<C*>(part)->*M); };
+        return d;
+    }
+
+    template<class T, uint32_t periodMS, int priority, Reap reap>
+    bool StageRegistry::registerPart(const char* name, std::initializer_list<StageFieldDesc> fields) {
+        Part p;
+        p.name = name ? name : "";
+        p.typeId = typeId<T>();
+        p.fields.assign(fields.begin(), fields.end());
+        p.add = +[](const Entity& e) -> void* { return e.addComponent<T, periodMS, priority, reap>().operator->(); };
+        p.get = +[](const Entity& e) -> void* { return e.getComponent<T, periodMS, priority, reap>().operator->(); };
+        if constexpr (tmp::has_onReady_v<T, void(const Entity&)>) {
+            p.ready = +[](void* part, const Entity& e) { static_cast<T*>(part)->onReady(e); };
+        }
+        return insert(std::move(p));
+    }
+}
+
+#endif // YR_STAGE_H_

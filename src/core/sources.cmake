@@ -21,4 +21,6 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_material_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_model_asset.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_pipeline_descriptor.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_stage_record.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_stage.cpp
 )

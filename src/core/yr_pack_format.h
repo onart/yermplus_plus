@@ -54,8 +54,10 @@ namespace yr {
         MODEL,
         /// 파이프라인 기술(.yrpipe 텍스트, 굽지 않음).
         PIPELINE_DESC,
+        /// 초기화의 장(.yrstage, JSON 텍스트, StageRecord). spec-12.
+        STAGE,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 13;
+    constexpr uint32_t ASSET_TYPE_COUNT = 14;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {
