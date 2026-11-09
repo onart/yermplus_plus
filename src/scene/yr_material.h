@@ -64,6 +64,10 @@ namespace yr {
         /// 판정은 이 머티리얼이 듭니다(클러스터 변형과 같은 까닭). setPass·clearPass 가 끕니다. 빈 종류·조리법 없음은 알린 뒤 false(그대로 둠).
         bool setRayQueryViewSet(ScenePass kind, bool on);
         bool usesRayQueryViewSet(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].rayQuery; }
+        /// 종류 kind 의 셰이더가 세트 1 을 프로브 판(보기의 probeViewSet, probe_layout.glsl — spec-09b RT3a)으로 선언하는가. 켜진 종류는 보기가
+        /// 프로브 판으로 그리고, 판이 없으면(View3D::setProbeGI 없음·자원 없음) 그리지 않습니다. 규칙은 setRayQueryViewSet 과 같습니다.
+        bool setProbeViewSet(ScenePass kind, bool on);
+        bool usesProbeViewSet(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].probe; }
 
         /// 씬의 인스턴스 저장 버퍼에 넣을 대표 알베도(선형 RGB)·방출(선형 RGB)(spec-09a Q5). 항목이 값을 정하지 않았을 때 씬 갱신이
         /// 부릅니다(RenderItem3DBase::setRepresentativeColor). 값을 내면 true. 기본은 값이 없어 false(씬은 0 을 씀).
@@ -98,6 +102,7 @@ namespace yr {
             std::vector<Cached> cache;
             bool present = false;
             bool rayQuery = false;                     // 세트 1 광선 판(setRayQueryViewSet)
+            bool probe = false;                        // 세트 1 프로브 판(setProbeViewSet)
         };
 
         Recipe recipes[SCENE_PASS_MAX];

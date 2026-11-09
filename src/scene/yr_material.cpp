@@ -28,6 +28,7 @@ namespace yr {
         r.clusterFragmentShader = ShaderModule();
         r.clusterSrgbFragmentShader = ShaderModule();
         r.rayQuery = false;
+        r.probe = false;
         r.cache.clear();
         r.present = true;
         return true;
@@ -80,6 +81,7 @@ namespace yr {
         r.cache.clear();
         r.present = false;
         r.rayQuery = false;
+        r.probe = false;
     }
 
     bool Material::setRayQueryViewSet(ScenePass kind, bool on) {
@@ -87,6 +89,14 @@ namespace yr {
         Recipe& r = recipes[kind.index()];
         if (!r.present) { YR_DEBUG_ALERT("Material::setRayQueryViewSet: 조리법이 없는 종류", kind.index()); return false; }
         r.rayQuery = on;
+        return true;
+    }
+
+    bool Material::setProbeViewSet(ScenePass kind, bool on) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setProbeViewSet: 빈 종류"); return false; }
+        Recipe& r = recipes[kind.index()];
+        if (!r.present) { YR_DEBUG_ALERT("Material::setProbeViewSet: 조리법이 없는 종류", kind.index()); return false; }
+        r.probe = on;
         return true;
     }
 

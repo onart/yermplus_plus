@@ -44,6 +44,16 @@
 //           그림자 맵 그대로. 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_rayquery.*(세트 1 광선 판,
 //           Material::setRayQueryViewSet)이고, 보기는 그 씬의 SceneAccelBuilder TLAS 로 만든 광선 판 세트 1(View3D::rayQueryViewSet)로
 //           그립니다(없으면 그 종류를 그리지 않음). 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다. forward+ 변형은 없습니다.
+//   간접광  LitPipeline 을 만들 때 고릅니다(LitIndirectMode, spec-09b Q7). AMBIENT 는 씬의 반구 환경광, PROBES 는 프로브 GI(yr_probe_gi.h)의
+//           irradiance 입니다(확산 = 기본색 × E / π — lit_lighting.glsl yrLitAmbient). PROBES 판은 HDR 출력·SHADOW_MAP 만 되고(다른 꼴은
+//           알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_probe.*(세트 1 프로브 판,
+//           Material::setProbeViewSet)이고 forward+ 변형은 없습니다. 보기는 View3D::setProbeGI 로 준 프로브 노드의 판(View3D::probeViewSet)으로
+//           그리고, 판이 없으면 그 종류를 그리지 않습니다. 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ProbeIndirectLighting).
+//   깊이·법선 선행 배치 입력(ProbeGIInput, ProbeNormalEncoding::OCTAHEDRAL)용 종류 depthNormalPrepass()(앞→뒤, passes() 밖)를 등록합니다.
+//           SOLID 머티리얼은 그 종류에 lit.vert + lit_depth_normal.frag(색 타깃 0 에 정점 법선의 팔면체 RG, 깊이 GREATER·씀)를 받습니다.
+//           노드의 패스는 색 0 이 RG16_FLOAT(GLES·WebGL 은 supportsFormat 으로 묻고, 안 되면 윗단이 RGBA16_FLOAT)·깊이 sampledAfter 이고,
+//           주 패스는 그 깊이를 타깃 공유(shareFrom)로 빌려 LOAD 하고 깊이 선행 종류 없이 불투명·반투명만 그립니다(EQUAL 비교가 맞음 —
+//           두 판의 정점 식이 같음).
 //   G 버퍼  deferred(spec-06f) 용으로 LitPipeline 은 종류 둘을 더 등록합니다(passes() 밖): gbuffer()(앞→뒤)·forwardOnly()(앞→뒤).
 //           빌트인 조각 셰이더로 만든 SOLID 머티리얼은 gbuffer 에 G 버퍼 쓰기(lit_gbuffer.frag, 깊이 선행 없이 GREATER·씀)를 받고,
 //           조각 셰이더를 바꾼 SOLID(사용자 조명 모델)는 G 버퍼에 담을 수 없으므로 gbuffer 대신 forwardOnly 에 불투명 조리법(GREATER·씀,
@@ -64,6 +74,13 @@
 //             sceneIndex 번째 씬, 그 보기가 빛 클러스터를 켜고 칸이 있으면 forward+ 판). HDR 판은 빛만 누적에 더하고(블렌드 ONE·ONE),
 //             TONEMAPPED 판은 환경광 × 가림 + 방출까지 더해 톤 매핑해 누적에 씁니다(UNORM 누적이면 sRGB 인코딩). 깊이가 0(먼 면,
 //             그린 것 없음)인 픽셀은 건드리지 않습니다. 셰이더: deferred_lighting.vert·deferred_lighting*.frag(본문 deferred_lighting_main.glsl).
+//   프로브 가산 ProbeIndirectLighting(spec-09b Q7): deferred 에서 환경광 자리를 프로브 irradiance 로 바꾸는 전체 화면 패스. 프로브 노드가 같은 프레임의
+//             G 버퍼를 읽어야 하므로 사슬을 둘로 나눕니다(사용자 2026-11-09): G 버퍼·조명 사슬(누적·기본색·법선·깊이를 sampledAfter·STORE)
+//             → ProbeGI → 이 패스(보통 패스, 같은 크기의 HDR 색 타깃 하나) → 톤 매핑. 이 패스는 사슬 텍스처를 픽셀 그대로 읽어 누적 +
+//             (프로브 확산 − G 버퍼 쓰기가 넣은 반구 환경광) × 기본색 을 새 타깃에 씁니다(HDR 판만). 세트 1 은 보기의 프로브 판
+//             (View3D::probeViewSet — 보기에 setProbeGI)이고 없으면 그리지 않습니다. 셰이더 deferred_probe.frag(정점 deferred_lighting.vert).
+//             조명 셰이더 변형(클러스터 등)과 무관하게 하나이고, 사용자 deferred 조명 셰이더와도 씁니다. 깊이를 보통 텍스처로 읽으므로
+//             WebGPU 는 아직 안 됩니다(세트 생성 실패 — 후반에 손봄).
 //   사슬    LitPipeline::gbufferChainOptions(width, height) 가 위 첨부로 빌트인 deferred 사슬 옵션을 채웁니다(spec-06f S7d). 서브패스:
 //             GBUFFER_SUBPASS(0)   G 버퍼. 보기가 addTarget(노드, 키, &gbuffer(), 1).
 //             LIGHTING_SUBPASS(1)  조명. DeferredLighting::setTarget.
@@ -116,6 +133,14 @@ namespace yr {
         RAY_QUERY,
     };
 
+    /// LitPipeline 의 간접광 꼴(머리말 "간접광", spec-09b Q7).
+    enum class LitIndirectMode : uint8_t {
+        /// 씬의 반구 환경광(Scene3DBase::setAmbient).
+        AMBIENT,
+        /// 프로브 GI(yr_probe_gi.h). HDR 출력·SHADOW_MAP 만.
+        PROBES,
+    };
+
     /// LitPipeline 의 정점 꼴(머리말 "정점", spec-07b Q6-2).
     enum class LitVertexFormat : uint8_t {
         /// float 48 바이트(src/scene/lit.yrpipe).
@@ -159,12 +184,14 @@ namespace yr {
         /// 만들지 않습니다. HDR 출력이 아니면 알린 뒤 false, 셰이더를 만들지 못하면(RAY_QUERY 없는 백엔드 — Graphics::lastReason) false.
         /// 이미 만든 것과 그림자 꼴이 다르면 알린 뒤 false. vertexFormat 은 이 파이프라인의 모든 조리법(depthPrepassOptions 와 머티리얼)의
         /// 정점 꼴입니다(머리말 "정점"). 열거형 밖이거나 이미 만든 것과 다르면 알린 뒤 false.
+        /// indirect 는 간접광 꼴(머리말 "간접광")이고 이미 만든 것과 다르면 알린 뒤 false 입니다.
         bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP,
-                    LitVertexFormat vertexFormat = LitVertexFormat::FLOAT);
+                    LitVertexFormat vertexFormat = LitVertexFormat::FLOAT, LitIndirectMode indirect = LitIndirectMode::AMBIENT);
         bool isCreated() const noexcept { return static_cast<bool>(white); }
         LitOutput getOutput() const noexcept { return output; }
         LitShadowMode getShadowMode() const noexcept { return shadowMode; }
         LitVertexFormat getVertexFormat() const noexcept { return vertexFormat; }
+        LitIndirectMode getIndirectMode() const noexcept { return indirect; }
 
         ScenePass depthPrepass() const noexcept { return kinds[0]; }
         ScenePass opaque() const noexcept { return kinds[1]; }
@@ -177,6 +204,8 @@ namespace yr {
         ScenePass gbuffer() const noexcept { return gbufferKind; }
         /// deferred 에서 G 버퍼에 담지 못하는 불투명(조각 셰이더를 바꾼 SOLID)을 누적 타깃에 그리는 종류(앞→뒤). passes() 에 들지 않습니다.
         ScenePass forwardOnly() const noexcept { return forwardOnlyKind; }
+        /// 깊이·법선 선행 종류(앞→뒤, 머리말 "깊이·법선 선행"). passes() 에 들지 않습니다.
+        ScenePass depthNormalPrepass() const noexcept { return depthNormalKind; }
 
         /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점", getVertexFormat 판),
         /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면
@@ -187,6 +216,9 @@ namespace yr {
         /// 빌트인 그림자 조리법을 채웁니다(Material::setPass(shadow(), *options) 로 빌림): depthPrepassOptions 와 같고 깊이 바이어스
         /// 기본값(상수 -1, 기울기 -1.5, clamp 0)을 더합니다. 규칙은 depthPrepassOptions 와 같습니다.
         bool shadowOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader = nullptr) const;
+        /// 빌트인 깊이·법선 선행 조리법(Material::setPass(depthNormalPrepass(), *options) 로 빌림): depthPrepassOptions 와 같고 조각 셰이더
+        /// lit_depth_normal.frag(정점의 location 1 법선을 읽음), 색 쓰기 마스크 칸 0 만 전부입니다. 규칙은 depthPrepassOptions 와 같습니다.
+        bool depthNormalPrepassOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader = nullptr) const;
 
         /// 빌트인 deferred 사슬의 서브패스 번호(머리말 "사슬").
         static constexpr uint32_t GBUFFER_SUBPASS = 0;
@@ -205,6 +237,7 @@ namespace yr {
         ScenePass shadowKind;
         ScenePass gbufferKind;
         ScenePass forwardOnlyKind;
+        ScenePass depthNormalKind;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         ShaderModule gbufferFragmentShader;     // G 버퍼 쓰기(출력 꼴의 판)
@@ -213,12 +246,15 @@ namespace yr {
         ShaderModule clusterFragmentShader;
         ShaderModule clusterSrgbFragmentShader;
         ShaderModule rayQueryVertexShader;  // RAY_QUERY 판(세트 1 광선 판, SHADOW_MAP 이면 빔) — 조각은 fragmentShader 자리
+        ShaderModule probeVertexShader;     // PROBES 판(세트 1 프로브 판, AMBIENT 면 빔) — 조각은 fragmentShader 자리
+        ShaderModule depthNormalFragmentShader;   // 깊이·법선 선행(lit_depth_normal.frag)
         Texture white;
         Texture flatNormal;
         Sampler sampler;
         LitOutput output = LitOutput::HDR;
         LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP;
         LitVertexFormat vertexFormat = LitVertexFormat::FLOAT;
+        LitIndirectMode indirect = LitIndirectMode::AMBIENT;
     };
 
     /// lit 머티리얼: 값(세트 2 의 정적 UBO)과 텍스처 넷 + 샘플러. 항목에 Material 로 그대로 줍니다(item.setMaterial(&m)).
@@ -299,7 +335,7 @@ namespace yr {
         ShaderModule shadowVertexShader;       // 그림자 조리법의 정점 셰이더(shadowRecipe 가 가리킴)
         PipelineCreationOptions shadowRecipe;  // SOLID 일 때 그림자 종류에 준 조리법(바이어스를 바꾸면 다시 줌)
         ScenePass shadowKind;
-        ScenePass litKinds[6];                 // 깊이 선행·불투명·반투명·그림자·G 버퍼·forward 전용(setDoubleSided 가 돎)
+        ScenePass litKinds[7];                 // 깊이 선행·불투명·반투명·그림자·G 버퍼·forward 전용·깊이 법선 선행(setDoubleSided 가 돎)
         float shadowBias[3] = { 0.0f, 0.0f, 0.0f };
         bool customShadowBias = false;
         bool doubleSided = false;
@@ -452,6 +488,55 @@ namespace yr {
         uint32_t sceneIndex = 0;
         int key = 0;
         LitOutput output = LitOutput::HDR;
+    };
+
+    /// deferred 프로브 가산 패스(머리말 "프로브 가산"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
+    /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다(DeferredLighting 과 같은 꼴).
+    class ProbeIndirectLighting final : ExecGraph, public PassRecorder {
+    public:
+        ProbeIndirectLighting() = default;
+        /// 타깃 노드의 기록 콜백이 이것이면 비웁니다(그래프 연결은 ExecGraph 가 끊음).
+        ~ProbeIndirectLighting() override;
+        ProbeIndirectLighting(const ProbeIndirectLighting&) = delete;
+        ProbeIndirectLighting& operator=(const ProbeIndirectLighting&) = delete;
+
+        /// 셰이더 모듈을 만듭니다. 이미 만들었으면 true. pipeline 은 HDR 출력이어야 합니다(아니면 알린 뒤 false). 프로브 판 블롭이 없는
+        /// 백엔드(GLES·WebGL)는 조용히 false(Graphics::lastResult).
+        bool create(const LitPipeline& pipeline);
+        bool isCreated() const noexcept { return static_cast<bool>(fragmentShader); }
+
+        /// 읽을 사슬 텍스처(머리말 "프로브 가산"): 누적(HDR)·기본색(G 버퍼 첨부 1)·법선(첨부 2)·깊이(D32_FLOAT). 모두 이 패스 타깃과 같은
+        /// 크기여야 합니다(감지하지 않음). 만들기 전이거나 빈 핸들이면 알린 뒤 false, 세트를 만들지 못하면 false.
+        bool setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth);
+
+        /// 카메라·프로브 판을 읽을 보기와 그 씬 번호(세트 1 칸). 보기는 같은 크기의 노드에 addTarget 하고 setProbeGI 한 것이어야 합니다.
+        /// nullptr 이면 그리지 않습니다. 보기가 이것보다 오래 살아야 합니다(감지하지 않음).
+        void setView(const View3D* view, uint32_t sceneIndex = 0);
+
+        /// 그릴 노드(색 타깃 0 = HDR 결과). 노드의 기록 콜백을 이것으로 하고 key 자리 선행에 이것을 겁니다. 있던 타깃은 먼저 풉니다.
+        /// nullptr·다른 기록 콜백은 알린 뒤 false.
+        bool setTarget(PassGraph* node, int key);
+        void clearTarget();
+
+        /// 공급. 노드가 부릅니다.
+        void record(RenderPass& pass) override;
+
+    private:
+        struct Cached {
+            TargetLayout layout;
+            Pipeline pipeline;   // 비었으면 실패 기록
+        };
+        void execute() override;
+
+        std::vector<Cached> cache;
+        ShaderModule vertexShader;
+        ShaderModule fragmentShader;
+        Sampler nearest;
+        ShaderResourceSet sourceSet;   // 세트 0: 사슬 텍스처 넷 + 샘플러
+        PassGraph* node = nullptr;
+        const View3D* view = nullptr;
+        uint32_t sceneIndex = 0;
+        int key = 0;
     };
 }
 

@@ -17,6 +17,9 @@
 #include "scene/lit_gbuffer_tonemap_frag_yrsh.h"
 #include "scene/lit_rayquery_vert_yrsh.h"
 #include "scene/lit_rayquery_frag_yrsh.h"
+#include "scene/lit_probe_vert_yrsh.h"
+#include "scene/lit_probe_frag_yrsh.h"
+#include "scene/lit_depth_normal_frag_yrsh.h"
 #include "scene/deferred_lighting_vert_yrsh.h"
 #include "scene/deferred_lighting_frag_yrsh.h"
 #include "scene/deferred_lighting_tonemap_frag_yrsh.h"
@@ -24,6 +27,7 @@
 #include "scene/deferred_lighting_cluster_frag_yrsh.h"
 #include "scene/deferred_lighting_cluster_tonemap_frag_yrsh.h"
 #include "scene/deferred_lighting_cluster_tonemap_srgb_frag_yrsh.h"
+#include "scene/deferred_probe_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
 #include "scene/tonemap_frag_yrsh.h"
 #include "scene/tonemap_srgb_frag_yrsh.h"
@@ -46,7 +50,7 @@ namespace yr {
         { 3, 24, 4, VertexType::I16, true },
     };
 
-    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_, LitVertexFormat vertexFormat_) {
+    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_, LitVertexFormat vertexFormat_, LitIndirectMode indirect_) {
         if (output_ != LitOutput::HDR && output_ != LitOutput::TONEMAPPED) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
             return false;
@@ -63,30 +67,42 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 정점 꼴", static_cast<uint32_t>(vertexFormat_));
             return false;
         }
+        if (indirect_ != LitIndirectMode::AMBIENT && indirect_ != LitIndirectMode::PROBES) {
+            YR_DEBUG_ALERT("LitPipeline::create: 모르는 간접광 꼴", static_cast<uint32_t>(indirect_));
+            return false;
+        }
+        if (indirect_ == LitIndirectMode::PROBES && (output_ != LitOutput::HDR || shadowMode_ != LitShadowMode::SHADOW_MAP)) {
+            YR_DEBUG_ALERT("LitPipeline::create: PROBES 는 HDR·SHADOW_MAP 만");
+            return false;
+        }
         if (isCreated()) {
             if (output_ != output) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 출력 꼴로 만듦"); return false; }
             if (shadowMode_ != shadowMode) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 그림자 꼴로 만듦"); return false; }
             if (vertexFormat_ != vertexFormat) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 정점 꼴로 만듦"); return false; }
+            if (indirect_ != indirect) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 간접광 꼴로 만듦"); return false; }
             return true;
         }
         const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
+        const bool probes = indirect_ == LitIndirectMode::PROBES;
         if (!kinds[0].isValid()) {
-            const ScenePass k[PASS_COUNT + 3] = {
+            const ScenePass k[PASS_COUNT + 4] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::BACK_TO_FRONT),
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // 그림자
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // G 버퍼
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // forward 전용
+                ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // 깊이·법선 선행
             };
             // 상한을 넘으면 create 가 이미 알림. 일부만 등록된 것은 풀 수 없으니 버림
-            for (uint32_t i = 0; i < PASS_COUNT + 3; ++i) {
+            for (uint32_t i = 0; i < PASS_COUNT + 4; ++i) {
                 if (!k[i].isValid()) { return false; }
             }
             for (uint32_t i = 0; i < PASS_COUNT; ++i) { kinds[i] = k[i]; }
             shadowKind = k[PASS_COUNT];
             gbufferKind = k[PASS_COUNT + 1];
             forwardOnlyKind = k[PASS_COUNT + 2];
+            depthNormalKind = k[PASS_COUNT + 3];
         }
         ShaderModuleCreationOptions so;
         so.data = lit_vert_yrsh;
@@ -99,10 +115,18 @@ namespace yr {
             so.size = lit_rayquery_vert_yrsh_size;
             rqvs = Graphics::createShaderModule(so);
         }
+        // 프로브 판(머리말 "간접광"): 정점·조각 둘 다 세트 1 프로브 판. 컴퓨트·저장 버퍼가 없는 백엔드는 블롭이 없어 모듈 생성이 실패.
+        ShaderModule pvs;
+        if (probes && vs) {
+            so.data = lit_probe_vert_yrsh;
+            so.size = lit_probe_vert_yrsh_size;
+            pvs = Graphics::createShaderModule(so);
+        }
         if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
+        else if (probes) { so.data = lit_probe_frag_yrsh; so.size = lit_probe_frag_yrsh_size; }
         else if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
         else { so.data = lit_tonemap_frag_yrsh; so.size = lit_tonemap_frag_yrsh_size; }
-        ShaderModule fs = vs && (!rq || rqvs) ? Graphics::createShaderModule(so) : ShaderModule();
+        ShaderModule fs = vs && (!rq || rqvs) && (!probes || pvs) ? Graphics::createShaderModule(so) : ShaderModule();
         ShaderModule fsSrgb;
         if (output_ == LitOutput::TONEMAPPED && fs) {
             so.data = lit_tonemap_srgb_frag_yrsh;
@@ -115,10 +139,16 @@ namespace yr {
             else { so.data = lit_gbuffer_tonemap_frag_yrsh; so.size = lit_gbuffer_tonemap_frag_yrsh_size; }
             gfs = Graphics::createShaderModule(so);
         }
+        ShaderModule dnfs;
+        if (gfs) {
+            so.data = lit_depth_normal_frag_yrsh;
+            so.size = lit_depth_normal_frag_yrsh_size;
+            dnfs = Graphics::createShaderModule(so);
+        }
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다.
         ShaderModule cvs, cfs, cfsSrgb;
-        const bool clusters = !rq && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query 판은 forward+ 변형 없음
-        if (clusters && gfs) {
+        const bool clusters = !rq && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브 판은 forward+ 변형 없음
+        if (clusters && dnfs) {
             so.data = lit_cluster_vert_yrsh;
             so.size = lit_cluster_vert_yrsh_size;
             cvs = Graphics::createShaderModule(so);
@@ -131,7 +161,7 @@ namespace yr {
                 cfsSrgb = Graphics::createShaderModule(so);
             }
         }
-        const bool shadersOk = gfs && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
+        const bool shadersOk = dnfs && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
         static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
         static const uint8_t FLAT[4] = { 128, 128, 255, 255 };   // 접선 공간 (0, 0, 1)(glTF 관례, 8비트라 xy 는 0.004)
         TextureCreationOptions to;
@@ -148,13 +178,17 @@ namespace yr {
         if (!smp) {
             // RAY_QUERY 를 지원하지 않는 백엔드에서 ray query 판을 고른 것은 윗단이 supports 로 미리 물을 일이라 조용히(원인은 lastReason)
             const bool unsupportedRq = rq && !rqvs && Graphics::lastResult() == GfxResult::UNSUPPORTED;
-            if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !unsupportedRq) {
+            const bool unsupportedProbes = probes && !pvs;   // 프로브 판 블롭이 없는 백엔드(GLES·WebGL — NO_SHADER_BLOB)
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !unsupportedRq && !unsupportedProbes) {
                 YR_DEBUG_ALERT("LitPipeline::create: 셰이더·텍스처·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
         vertexShader = vs;
         rayQueryVertexShader = rqvs;
+        probeVertexShader = pvs;
+        depthNormalFragmentShader = dnfs;
+        indirect = indirect_;
         shadowMode = shadowMode_;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
@@ -185,6 +219,13 @@ namespace yr {
         options->depthStencil.depthWrite = true;
         // 조각 셰이더가 없으므로 색을 쓰지 않음(패스의 색 타깃 수와 무관하게 모든 칸)
         for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { options->colorWriteMask[i] = 0; }
+        return true;
+    }
+
+    bool LitPipeline::depthNormalPrepassOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader_) const {
+        if (!depthPrepassOptions(options, vertexShader_)) { return false; }   // 알림은 그쪽에서
+        options->fragmentShader = &depthNormalFragmentShader;
+        options->colorWriteMask[0] = COLOR_WRITE_ALL;
         return true;
     }
 
@@ -285,19 +326,26 @@ namespace yr {
 
         // ray query 판(LitShadowMode::RAY_QUERY, 빌트인 조각일 때): 불투명·반투명은 정점도 광선 판이고 세트 1 광선 판으로 그립니다.
         const bool rq = !fragment && pipeline.shadowMode == LitShadowMode::RAY_QUERY;
+        const bool probes = !fragment && pipeline.indirect == LitIndirectMode::PROBES;   // 머리말 "간접광"
         PipelineCreationOptions po;
         pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
         const Culling cull = doubleSided ? Culling::NONE : Culling::BACK;   // setDoubleSided
         po.cullMode = cull;
         if (mode_ == LitMode::SOLID) {
             setPass(pipeline.depthPrepass(), po);
+            PipelineCreationOptions dn;   // 깊이·법선 선행(머리말 "깊이·법선 선행") — 조각 셰이더를 바꾼 머티리얼도 같은 조리법
+            pipeline.depthNormalPrepassOptions(&dn);
+            dn.cullMode = cull;
+            setPass(pipeline.depthNormalPrepass(), dn);
             for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
             po.fragmentShader = &fs;
             po.depthStencil.comparison = CompareOp::EQUAL;
             po.depthStencil.depthWrite = false;
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
+            if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
             setPass(pipeline.opaque(), po);
             if (rq) { setRayQueryViewSet(pipeline.opaque(), true); }
+            if (probes) { setProbeViewSet(pipeline.opaque(), true); }
             po.vertexShader = &pipeline.vertexShader;
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
@@ -341,9 +389,12 @@ namespace yr {
             clearPass(pipeline.shadow());   // 반투명은 그림자를 드리우지 않음
             clearPass(pipeline.gbuffer());
             clearPass(pipeline.forwardOnly());
+            clearPass(pipeline.depthNormalPrepass());
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
+            if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
             setPass(pipeline.transparent(), po);
             if (rq) { setRayQueryViewSet(pipeline.transparent(), true); }
+            if (probes) { setProbeViewSet(pipeline.transparent(), true); }
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
         }
@@ -361,6 +412,7 @@ namespace yr {
         litKinds[3] = pipeline.shadow();
         litKinds[4] = pipeline.gbuffer();
         litKinds[5] = pipeline.forwardOnly();
+        litKinds[6] = pipeline.depthNormalPrepass();
         mode = mode_;
         setSet(s);
         return true;
@@ -935,6 +987,132 @@ namespace yr {
         d.sets[1] = clustered ? &view->lightClusterViewSet() : &view->viewSet();
         d.dynamicIndices = dynamic;
         d.dynamicIndexCount = clustered ? 2 : 1;
+        d.push = params;
+        d.pushSize = sizeof(params);
+        d.count = 3;
+        pass.record(d);
+    }
+}
+
+namespace yr {
+    // ================================================================ ProbeIndirectLighting
+
+    ProbeIndirectLighting::~ProbeIndirectLighting() {
+        if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+    }
+
+    bool ProbeIndirectLighting::create(const LitPipeline& pipeline) {
+        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR) {
+            YR_DEBUG_ALERT("ProbeIndirectLighting::create: 만들지 않았거나 HDR 이 아닌 LitPipeline");
+            return false;
+        }
+        if (isCreated()) { return true; }
+        ShaderModuleCreationOptions so;
+        so.data = deferred_lighting_vert_yrsh;
+        so.size = deferred_lighting_vert_yrsh_size;
+        ShaderModule vs = Graphics::createShaderModule(so);
+        so.data = deferred_probe_frag_yrsh;
+        so.size = deferred_probe_frag_yrsh_size;
+        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        SamplerCreationOptions sa;
+        sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+        Sampler smp = fs ? Graphics::createSampler(sa) : Sampler();
+        if (!smp) { return false; }   // 프로브 판 블롭이 없는 백엔드는 조용히(원인은 lastResult)
+        vertexShader = vs;
+        fragmentShader = fs;
+        nearest = smp;
+        cache.clear();
+        sourceSet = ShaderResourceSet();
+        return true;
+    }
+
+    bool ProbeIndirectLighting::setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth) {
+        if (!isCreated() || !accumulation || !baseColor || !normal || !depth) {
+            YR_DEBUG_ALERT("ProbeIndirectLighting::setSources: 만들기 전이거나 빈 텍스처");
+            return false;
+        }
+        const Texture* t[4] = { &accumulation, &baseColor, &normal, &depth };
+        const Sampler* s[1] = { &nearest };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &fragmentShader;
+        o.set = 0;
+        o.textures = t;
+        o.textureCount = 4;
+        o.samplers = s;
+        o.samplerCount = 1;
+        ShaderResourceSet made = Graphics::createShaderResourceSet(o);
+        if (!made) { return false; }
+        sourceSet = made;
+        return true;
+    }
+
+    void ProbeIndirectLighting::setView(const View3D* view_, uint32_t sceneIndex_) {
+        view = view_;
+        sceneIndex = sceneIndex_;
+    }
+
+    bool ProbeIndirectLighting::setTarget(PassGraph* node_, int key_) {
+        if (!node_) { YR_DEBUG_ALERT("ProbeIndirectLighting::setTarget: nullptr"); return false; }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("ProbeIndirectLighting::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        node = node_;
+        key = key_;
+        return true;
+    }
+
+    void ProbeIndirectLighting::clearTarget() {
+        if (node && hasSuccessor(node)) {
+            if (node->getRecorder() == this) { node->setRecorder(nullptr); }
+            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+        }
+        node = nullptr;
+    }
+
+    void ProbeIndirectLighting::execute() {
+        if (!node || !isCreated()) { return; }
+        const TargetLayout layout = node->getPass().targetLayout();
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { return; }
+        }
+        PipelineCreationOptions po;
+        po.vertexShader = &vertexShader;
+        po.fragmentShader = &fragmentShader;
+        po.cullMode = Culling::NONE;
+        po.depthStencil.depthTest = false;
+        po.depthStencil.depthWrite = false;
+        po.targets = layout;
+        Cached c{ layout, Graphics::createPipeline(po) };
+        if (!c.pipeline) {
+            if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }
+            YR_DEBUG_ALERT("ProbeIndirectLighting: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+        }
+        cache.push_back(std::move(c));
+    }
+
+    void ProbeIndirectLighting::record(RenderPass& pass) {
+        if (!sourceSet || !view || !view->probeViewSet()) { return; }
+        const TargetLayout layout = pass.targetLayout();
+        const Cached* cached = nullptr;
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { cached = &c; break; }
+        }
+        if (!cached || !cached->pipeline) { return; }
+        const uint32_t slot = view->viewSlot(pass, sceneIndex);
+        const ClipConvention c = pass.clipConvention();
+        const float params[4] = {
+            float(pass.rotationQuarters()),
+            (c == ClipConvention::Z_MINUS1 || c == ClipConvention::Z_MINUS1_Y_FLIPPED) ? 1.0f : 0.0f,
+            0.0f,
+            0.0f,
+        };
+        DrawItem d;
+        d.pipeline = &cached->pipeline;
+        d.sets[0] = &sourceSet;
+        d.sets[1] = &view->probeViewSet();
+        d.dynamicIndices = &slot;
+        d.dynamicIndexCount = 1;
         d.push = params;
         d.pushSize = sizeof(params);
         d.count = 3;

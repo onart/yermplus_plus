@@ -1,0 +1,36 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 프로브 GI(yr_probe_gi.h 머리말 "자원")의 표면 irradiance 테두리: 생산자가 쓴 안쪽 아틀라스(칸마다 (N + 2)² 의 안쪽 N×N)를 읽어
+// 읽는 쪽 아틀라스 전체(안쪽 그대로 + 테두리 1 텍셀)를 씁니다. 테두리는 DDGI 꼴입니다: 변은 맞은편 변 쪽으로 뒤집은 안쪽 텍셀
+// (위 (x, 0) ← (N + 1 − x, 1), 아래 (x, N + 1) ← (N + 1 − x, N), 왼 (0, y) ← (1, N + 1 − y), 오른 (N + 1, y) ← (N, N + 1 − y)),
+// 모서리는 대각 맞은편 안쪽 모서리(팔면체가 접히는 꼴과 같아 테두리 너머 쌍선형이 이어짐). 텍셀 하나에 스레드 하나.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D interior;
+layout(set = 0, binding = 1) uniform sampler interiorSampler;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D atlas;
+layout(push_constant) uniform Push {
+    uvec4 grid;   // 열, 행, N, 0
+} push;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    uint n = push.grid.z;
+    uint cell = n + 2u;
+    if (p.x >= push.grid.x * cell || p.y >= push.grid.y * cell) { return; }
+    uvec2 origin = (p / cell) * cell;
+    uvec2 l = p - origin;
+    uvec2 s = l;
+    bool left = l.x == 0u, right = l.x == n + 1u, top = l.y == 0u, bottom = l.y == n + 1u;
+    if ((left || right) && (top || bottom)) {
+        s = uvec2(left ? n : 1u, top ? n : 1u);
+    }
+    else if (top || bottom) {
+        s = uvec2(n + 1u - l.x, top ? 1u : n);
+    }
+    else if (left || right) {
+        s = uvec2(left ? 1u : n, n + 1u - l.y);
+    }
+    vec4 v = texelFetch(sampler2D(interior, interiorSampler), ivec2(origin + s), 0);
+    imageStore(atlas, ivec2(p), v);
+}

@@ -1,6 +1,7 @@
 #include "yr_scene.h"
 #include "yr_cluster.h"
 #include "yr_material.h"
+#include "yr_probe_gi.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -1076,6 +1077,7 @@ namespace yr {
     View3D::View3D() : zFar(std::numeric_limits<float>::infinity()) {}
 
     View3D::~View3D() {
+        if (probeGI) { probeGI->view = nullptr; }
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             std::vector<View3D*>& v = l.scene->views;
@@ -1185,6 +1187,16 @@ namespace yr {
     const std::vector<uint32_t>& View3D::lightClusterSlot(uint32_t slot) const {
         static const std::vector<uint32_t> empty;
         return slot < clusterWords.size() ? clusterWords[slot] : empty;
+    }
+
+    void View3D::setProbeGI(ProbeGI* p) {
+        if (p == probeGI) { return; }
+        if (probeGI) { probeGI->view = nullptr; }
+        if (p && p->view) { p->view->setProbeGI(nullptr); }
+        probeGI = p;
+        if (p) { p->view = this; }
+        probeSet = ShaderResourceSet();
+        for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
     }
 
     const ShaderResourceSet& View3D::rayQueryViewSet(uint32_t sceneIndex) const {
@@ -1452,7 +1464,9 @@ namespace yr {
                     const Material* m = item.passMaterial(kind);
                     const bool rayQueryItem = m && m->usesRayQueryViewSet(kind);
                     if (rayQueryItem && !rayQuerySet) { continue; }   // 이 씬에 광선 판이 없음
-                    const bool variant = !rayQueryItem && clusteredPass && m && m->hasLightClusterShaders(kind);
+                    const bool probeItem = m && m->usesProbeViewSet(kind);
+                    if (probeItem && !probeSet) { continue; }         // 프로브 판이 없음(머리말 "프로브")
+                    const bool variant = !rayQueryItem && !probeItem && clusteredPass && m && m->hasLightClusterShaders(kind);
                     const Pipeline* pipeline = m ? m->pipeline(kind, layout, variant) : nullptr;
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
@@ -1462,7 +1476,7 @@ namespace yr {
                     DrawItem di;
                     di.pipeline = pipeline;
                     if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
-                    di.sets[SCENE_VIEW_SET] = rayQueryItem ? rayQuerySet : variant ? &clusterSet : &set;
+                    di.sets[SCENE_VIEW_SET] = rayQueryItem ? rayQuerySet : probeItem ? &probeSet : variant ? &clusterSet : &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
                     di.dynamicIndices = dynamicIndices;
@@ -2081,6 +2095,65 @@ namespace yr {
                 }
                 l.rayQueryTlas = l.rayQueryBuffer = l.rayQueryAtlas = nullptr;
             }
+        }
+
+        // 8d. 프로브 판(머리말 "프로브"): 노드의 ProbeParams 를 쓰고(카메라로 클립맵 가운데), 든 핸들이 바뀌면 판을 다시 만듭니다.
+        if (probeGI && set && probeGI->isCreated()) {
+            const vec4 eye = comboViews.empty() ? vec4(0.0f) : comboViews[0].cameraPosition;
+            probeGI->update(vec3(eye.x, eye.y, eye.z));
+            const uint32_t levels = probeGI->getOptions().clipmapLevels;
+            const Texture* clip[12];
+            for (uint32_t i = 0; i < 12; ++i) { clip[i] = &probeGI->clipmap[i < levels * 3 ? i : i % 3]; }
+            const detail::GfxObject* now[17] = { probeGI->params.get(), buffer.get(), probeGI->records.get(), atlas.get(), probeGI->atlas.get() };
+            for (uint32_t i = 0; i < 12; ++i) { now[5 + i] = clip[i]->get(); }
+            if (!probeGI->records || !probeGI->atlas) {
+                probeSet = ShaderResourceSet();
+                for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
+            }
+            else if (!probeSet || std::memcmp(now, probeHandles, sizeof(now)) != 0) {
+                ShaderSetLayout layout{};
+                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
+                layout.readonlyStorage = 1u;
+                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 14;   // 아틀라스 · irradiance · 클립맵 12
+                layout.textureSplits = (1u << 1) | (1u << 2);                                    // 변수 셋(yr_shader_format.h "바인딩 모델")
+                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 2;
+                layout.samplerSplits = 1u << 1;
+                const UniformBuffer* statics[1] = { &probeGI->params };
+                const UniformBuffer* dynamics[1] = { &buffer };
+                const StorageBuffer* storages[1] = { &probeGI->records };
+                const Texture* textures[14] = { &atlas, &probeGI->atlas };
+                for (uint32_t i = 0; i < 12; ++i) { textures[2 + i] = clip[i]; }
+                const Sampler* samplers[2] = { &shadowSampler, &probeGI->linearSampler };
+                ShaderResourceSetCreationOptions so;
+                so.layout = &layout;
+                so.uniformBuffers = statics;
+                so.uniformBufferCount = 1;
+                so.dynamicUniformBuffers = dynamics;
+                so.dynamicUniformBufferCount = 1;
+                so.storageBuffers = storages;
+                so.storageBufferCount = 1;
+                so.textures = textures;
+                so.textureCount = 14;
+                so.samplers = samplers;
+                so.samplerCount = 2;
+                probeSet = Graphics::createShaderResourceSet(so);
+                if (probeSet) { std::memcpy(probeHandles, now, sizeof(now)); }
+                else {
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !probeAlerted) {
+                        YR_DEBUG_ALERT("View3D: 세트 1 프로브 판을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                        probeAlerted = true;
+                    }
+                    for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
+                }
+            }
+        }
+        else if (probeSet) {
+            probeSet = ShaderResourceSet();
+            for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
         }
 
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는

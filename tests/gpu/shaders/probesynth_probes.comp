@@ -1,0 +1,54 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// probesynth 블록의 프로브 부분: ProbeGI 의 접근자 자원(yr_probe_gi.h 머리말 "자원")에 손으로 정한 값을 씁니다.
+//   mode 0  기록: CPU 가 준 기록(set 0)을 그대로 ProbeGI 기록(set 1)에 — 스레드 하나에 기록 하나
+//   mode 1  안쪽 irradiance: 프로브 i 칸의 안쪽 텍셀 (a, b)(1..N) 에 (0.1 + 0.15 (i mod 5), 0.1 + 0.8 (a − 1) / (N − 1), 0.1 + 0.8 (b − 1) / (N − 1)) × π
+//           (테두리 텍셀은 0 — ProbeGI 가 붙임)
+//   mode 2  클립맵(계단·채널마다 한 번, set 0 = 원본 기록 + 그 텍스처): 계단 l 채널 c 의 모든 칸 = (a0, 0, 0, −0.05π), a0 = (0.1 + 0.2 l, 0.5, 0.2)[c] × π
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct Record {
+    vec4 positionValid;
+    vec4 normal;
+};
+layout(set = 0, binding = 0, std430) readonly buffer Source { Record source[]; };
+layout(set = 1, binding = 0, std430) writeonly buffer Target { Record target[]; };
+layout(set = 2, binding = 0, rgba16f) writeonly uniform image2D interior;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image3D clip;   // 계단·채널 하나(디스패치마다 세트 0 을 바꿈 — D3D11 UAV 8, WebGPU 는 저장
+                                                                         // 텍스처 배열이 없고 push 가 그룹 3)
+
+layout(push_constant) uniform Push {
+    uvec4 grid;   // 열, 행, N, 모드
+    uvec4 clipmap;   // 칸 수, 계단 수, 이번 계단, 이번 채널
+} push;
+
+const float PI = 3.14159265358979;
+
+
+void main() {
+    uvec3 g = gl_GlobalInvocationID;
+    uint n = push.grid.z;
+    if (push.grid.w == 0u) {
+        uint i = g.y * 16u + g.x;   // 디스패치 x 는 묶음 2 개(폭 16) — gl_NumWorkGroups 는 HLSL 로 못 옮김
+        if (i < push.grid.x * push.grid.y) target[i] = source[i];
+    }
+    else if (push.grid.w == 1u) {
+        uint cell = n + 2u;
+        if (g.x >= push.grid.x * cell || g.y >= push.grid.y * cell) return;
+        uvec2 l = g.xy % cell;
+        uvec2 t = g.xy / cell;
+        uint i = t.y * push.grid.x + t.x;
+        vec4 v = vec4(0.0);
+        if (l.x >= 1u && l.x <= n && l.y >= 1u && l.y <= n) {
+            v = vec4(0.1 + 0.15 * float(i % 5u), 0.1 + 0.8 * float(l.x - 1u) / float(n - 1u), 0.1 + 0.8 * float(l.y - 1u) / float(n - 1u), 1.0) * PI;
+        }
+        imageStore(interior, ivec2(g.xy), v);
+    }
+    else {
+        uint cells = push.clipmap.x;
+        if (g.x >= cells || g.y >= cells || g.z >= cells) return;
+        uint level = push.clipmap.z, channel = push.clipmap.w;
+        float a0 = channel == 0u ? 0.1 + 0.2 * float(level) : channel == 1u ? 0.5 : 0.2;
+        imageStore(clip, ivec3(g), vec4(a0, 0.0, 0.0, -0.05) * PI);
+    }
+}

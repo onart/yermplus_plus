@@ -143,7 +143,7 @@ namespace yr {
         struct GLContext {
             uint32_t generation = 0;
             // ---- 한도 ----
-            GLint maxTextureSize = 0, maxCubeSize = 0, maxArrayLayers = 0, maxFramebufferWidth = 0, maxFramebufferHeight = 0;
+            GLint maxTextureSize = 0, maxCubeSize = 0, maxArrayLayers = 0, max3DSize = 0, maxFramebufferWidth = 0, maxFramebufferHeight = 0;
             GLint maxSamples = 0;   // GL_MAX_SAMPLES(MSAA 타깃 표본 수 상한 — 포맷마다는 GL_SAMPLES 로 따로 봄)
             GLint uboAlignment = 256, maxUboSize = 0, maxUboBindings = 0, maxUnits = 0;
             GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
@@ -327,6 +327,7 @@ namespace yr {
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &ctx->maxTextureSize);
         glGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, &ctx->maxCubeSize);
         glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &ctx->maxArrayLayers);
+        glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &ctx->max3DSize);
         glGetIntegerv(GL_MAX_FRAMEBUFFER_WIDTH, &ctx->maxFramebufferWidth);
         glGetIntegerv(GL_MAX_FRAMEBUFFER_HEIGHT, &ctx->maxFramebufferHeight);
         glGetIntegerv(GL_MAX_SAMPLES, &ctx->maxSamples);
@@ -442,6 +443,7 @@ namespace yr {
                 case TextureFormat::R8_UNORM: return { GL_R8, GL_RED, GL_UNSIGNED_BYTE };
                 case TextureFormat::RG8_UNORM: return { GL_RG8, GL_RG, GL_UNSIGNED_BYTE };
                 case TextureFormat::RGBA16_FLOAT: return { GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT };
+                case TextureFormat::RG16_FLOAT: return { GL_RG16F, GL_RG, GL_HALF_FLOAT };
                 case TextureFormat::R32_FLOAT: return { GL_R32F, GL_RED, GL_FLOAT };
                 case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
                 case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
@@ -804,6 +806,7 @@ namespace yr {
             uint32_t width = 0, height = 0;
             bool sampled = false;
             bool storage = false;
+            bool layered = false;      // TEXTURE_3D(이미지 유닛에 layered 로 묶음, 복사·읽기 원본 아님)
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             GLenum internalFormat = 0;
             bool keptSamples = false;  // 패스의 MSAA 본체(GL_TEXTURE_2D_MULTISAMPLE)를 keepSamples 로 만듦(LOAD·공유 가능, spec-04q G9b)
@@ -908,16 +911,17 @@ namespace yr {
         const bool compressed = isCompressedFormat(o.format);
         const bool cube = o.type == TextureType::CUBE;
         const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
-        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
+        const bool volume = o.type == TextureType::TEXTURE_3D;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array && !volume) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
-            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -927,12 +931,16 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
-        const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : ctx->maxTextureSize);
-        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > uint32_t(ctx->maxArrayLayers))) {
+        if(volume && compressed) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : volume ? ctx->max3DSize : ctx->maxTextureSize);
+        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim) || (array && o.arrayLayers > uint32_t(ctx->maxArrayLayers))) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
-        const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+        const GLenum target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : volume ? GL_TEXTURE_3D : GL_TEXTURE_2D;
         GLint support = GL_NONE;
         glGetInternalformativ(target, format.internal, GL_FRAGMENT_TEXTURE, 1, &support);
         if(support == GL_NONE || !supportsFormat(o.format, FormatUsage::SAMPLED)) {   // 뒤는 ASTC 확장(supportsFormat 주석)
@@ -953,6 +961,7 @@ namespace yr {
         t->height = o.height;
         t->sampled = true;
         t->storage = o.storage;
+        t->layered = volume;
         t->engineFormat = o.format;
         t->internalFormat = format.internal;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
@@ -963,12 +972,20 @@ namespace yr {
         while(glGetError() != GL_NO_ERROR) {}
         glCreateTextures(target, 1, &t->texture);
         if(array) glTextureStorage3D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height), GLsizei(o.arrayLayers));
+        else if(volume) glTextureStorage3D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height), GLsizei(o.depth));
         else glTextureStorage2D(t->texture, GLsizei(o.mipLevels), format.internal, GLsizei(o.width), GLsizei(o.height));
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         const bool layered = cube || array;
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
         if(!src) glClearTexImage(t->texture, 0, format.format, format.type, nullptr);   // 데이터 없는 저장 텍스처는 0 으로 시작
-        for(uint32_t layer = 0; layer < layers && src; ++layer) {
+        if(volume) {   // 밉마다 z 조각을 한 번에(압축 없음)
+            for(uint32_t mip = 0; mip < o.mipLevels && src; ++mip) {
+                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, o.depth >> mip);
+                glTextureSubImage3D(t->texture, GLint(mip), 0, 0, 0, GLsizei(w), GLsizei(h), GLsizei(d), format.format, format.type, src);
+                src += size_t(w) * h * d * blockBytes;
+            }
+        }
+        for(uint32_t layer = 0; layer < layers && src && !volume; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
@@ -1205,8 +1222,9 @@ namespace yr {
             uint8_t unit;
             uint8_t textureSet;
             uint16_t textureIndex;   // 세트의 텍스처 칸
-            uint8_t samplerSet;      // SHADER_NO_REGISTER 면 샘플러 없는 짝. 샘플러 칸은 늘 0(GL 블롭에는 샘플러 배열이 없음)
+            uint8_t samplerSet;      // SHADER_NO_REGISTER 면 샘플러 없는 짝
             bool input = false;      // 입력 첨부(사슬 폴백의 텍스처 판): textureIndex 는 세트의 입력 첨부 칸
+            uint16_t samplerIndex = 0;   // 세트의 샘플러 칸(샘플러 변수가 여럿이면 그 변수의 원소, GL 블롭에는 샘플러 배열이 없음)
         };
 
         struct SetObject;
@@ -1261,6 +1279,10 @@ namespace yr {
                             }
                         }
                         ++binding;
+                        // 텍스처·샘플러 변수가 여럿이면 그만큼 바인딩이 더 있습니다(yr_shader_format.h "바인딩 모델")
+                        const uint32_t splits = type == ShaderResourceType::SAMPLED_TEXTURE ? l.textureSplits
+                            : type == ShaderResourceType::SAMPLER ? l.samplerSplits : 0u;
+                        for(uint32_t e = 1; e < SHADER_SPLIT_ELEMENT_MAX; ++e) binding += (splits >> e) & 1u;
                     }
                 }
                 return true;
@@ -1577,7 +1599,8 @@ namespace yr {
                     p->declared[s] = true;
                 }
                 else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
-                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess) {
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess
+                    || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -1598,19 +1621,39 @@ namespace yr {
                 uint32_t inputBinding = 0;
                 for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT); ++t) inputBinding += ts.count[t] ? 1u : 0u;
                 const bool input = ts.count[static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT)] && pair.textureBinding == inputBinding;
+                // 변수가 여럿인 세트(yr_shader_format.h "바인딩 모델"): 바인딩에서 그 텍스처·샘플러 변수의 첫 원소를 셉니다.
+                uint32_t textureFirst = 0, samplerFirst = 0;
+                {
+                    uint32_t b = 0;
+                    for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE); ++t) b += ts.count[t] ? 1u : 0u;
+                    for(uint32_t e = 1, j = pair.textureBinding > b ? pair.textureBinding - b : 0u; e < SHADER_SPLIT_ELEMENT_MAX && j > 0; ++e) {
+                        if((ts.textureSplits >> e) & 1u) { textureFirst = e; --j; }
+                    }
+                }
+                if(pair.samplerSet != SHADER_NO_REGISTER) {
+                    const ShaderSetLayout& ss = m->sets[pair.samplerSet];
+                    uint32_t b = 0;
+                    for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::SAMPLER); ++t) b += ss.count[t] ? 1u : 0u;
+                    for(uint32_t e = 1; e < SHADER_SPLIT_ELEMENT_MAX; ++e) b += (ss.textureSplits >> e) & 1u;
+                    for(uint32_t e = 1, j = pair.samplerBinding > b ? pair.samplerBinding - b : 0u; e < SHADER_SPLIT_ELEMENT_MAX && j > 0; ++e) {
+                        if((ss.samplerSplits >> e) & 1u) { samplerFirst = e; --j; }
+                    }
+                }
+                const uint32_t first = input ? 0u : textureFirst;
                 const uint32_t base = uint32_t(pair.textureSet) * SHADER_GL_TEXTURE_SET_STRIDE
                     + ts.count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)]
-                    + (input ? ts.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] : 0u);
+                    + (input ? ts.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] : 0u) + first;
                 for(uint32_t k = 0; k < pair.arraySize; ++k) {
-                    UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(k), pair.samplerSet, input };
+                    UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(first + k), pair.samplerSet, input, uint16_t(samplerFirst) };
                     auto it = std::find_if(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; });
                     if(it == p->units.end()) {
                         p->units.push_back(u);
                     }
                     else if(it->samplerSet == SHADER_NO_REGISTER) {
                         it->samplerSet = u.samplerSet;   // 샘플러 없는 짝은 다른 단계의 실제 샘플러를 따름
+                        it->samplerIndex = u.samplerIndex;
                     }
-                    else if(u.samplerSet != SHADER_NO_REGISTER && u.samplerSet != it->samplerSet) {
+                    else if(u.samplerSet != SHADER_NO_REGISTER && (u.samplerSet != it->samplerSet || u.samplerIndex != it->samplerIndex)) {
                         LOGWITH("Pipeline layout mismatch: texture", k, "of set", uint32_t(pair.textureSet),
                             "is paired with samplers of different sets in the vertex and fragment shaders");
                         detail::setGfxResult(GfxResult::MISMATCH, GfxReason::TEXTURE_SAMPLER_PAIR);
@@ -1719,10 +1762,28 @@ namespace yr {
         }
         // 텍스처 유닛: 결합 쌍을 굽기 규칙의 유닛으로(createPipeline 의 단계 하나 몫)
         for(const ShaderCombinedPair& pair : csm->pairs) {
+            // 변수가 여럿인 세트(yr_shader_format.h "바인딩 모델"): 바인딩에서 그 텍스처·샘플러 변수의 첫 원소를 셉니다.
+            uint32_t textureFirst = 0, samplerFirst = 0;
+            {
+                uint32_t b = 0;
+                for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE); ++t) b += csm->sets[pair.textureSet].count[t] ? 1u : 0u;
+                for(uint32_t e = 1, j = pair.textureBinding > b ? pair.textureBinding - b : 0u; e < SHADER_SPLIT_ELEMENT_MAX && j > 0; ++e) {
+                    if((csm->sets[pair.textureSet].textureSplits >> e) & 1u) { textureFirst = e; --j; }
+                }
+            }
+            if(pair.samplerSet != SHADER_NO_REGISTER) {
+                const ShaderSetLayout& ss = csm->sets[pair.samplerSet];
+                uint32_t b = 0;
+                for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::SAMPLER); ++t) b += ss.count[t] ? 1u : 0u;
+                for(uint32_t e = 1; e < SHADER_SPLIT_ELEMENT_MAX; ++e) b += (ss.textureSplits >> e) & 1u;
+                for(uint32_t e = 1, j = pair.samplerBinding > b ? pair.samplerBinding - b : 0u; e < SHADER_SPLIT_ELEMENT_MAX && j > 0; ++e) {
+                    if((ss.samplerSplits >> e) & 1u) { samplerFirst = e; --j; }
+                }
+            }
             const uint32_t base = uint32_t(pair.textureSet) * SHADER_GL_TEXTURE_SET_STRIDE
-                + csm->sets[pair.textureSet].count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)];
+                + csm->sets[pair.textureSet].count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)] + textureFirst;
             for(uint32_t k = 0; k < pair.arraySize; ++k) {
-                const UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(k), pair.samplerSet };
+                const UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(textureFirst + k), pair.samplerSet, false, uint16_t(samplerFirst) };
                 if(std::none_of(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; })) p->units.push_back(u);
             }
         }
@@ -1836,7 +1897,7 @@ namespace yr {
                 for(const Texture& tx : so.storageTextures) {
                     auto t = static_cast<const TextureObject*>(tx.get());
                     if(bc.images[u] != t->serial || bc.imageAccess[u] != access[s]) {
-                        glBindImageTexture(u, t->texture, 0, GL_FALSE, 0, access[s], t->internalFormat);
+                        glBindImageTexture(u, t->texture, 0, t->layered ? GL_TRUE : GL_FALSE, 0, access[s], t->internalFormat);
                         bc.images[u] = t->serial;
                         bc.imageAccess[u] = access[s];
                     }
@@ -2041,6 +2102,7 @@ namespace yr {
             // 다중 표본 텍스처(sampler2DMS)를 읽는 셰이더 resolve(깊이는 늘, 색은 표본 0)
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
+            case GfxFeature::STORAGE_TEXTURE_3D: return true;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -2660,7 +2722,7 @@ namespace yr {
         for(const UnitBinding& u : po->units) {
             const SetObject& ts = *p->wanted[u.textureSet].set;
             auto t = static_cast<const TextureObject*>((u.input ? ts.inputAttachments : ts.textures)[u.textureIndex].get());
-            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : p->wanted[u.samplerSet].set->samplers[0];
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : p->wanted[u.samplerSet].set->samplers[u.samplerIndex];
             auto sm = static_cast<const SamplerObject*>(sampler.get());
             if(bc.textures[u.unit] != t->serial) {
                 glBindTextureUnit(u.unit, t->texture);
@@ -3025,7 +3087,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage) {
+        if(!t->storage || t->layered) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
@@ -3168,7 +3230,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage) {
+        if(!t->storage || t->layered) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -3571,7 +3633,7 @@ namespace yr {
         for(const UnitBinding& u : po->units) {
             const SetObject& ts = *d->wanted[u.textureSet].set;
             auto t = static_cast<const TextureObject*>(ts.textures[u.textureIndex].get());
-            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : d->wanted[u.samplerSet].set->samplers[0];
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : d->wanted[u.samplerSet].set->samplers[u.samplerIndex];
             auto sm = static_cast<const SamplerObject*>(sampler.get());
             if(bc.textures[u.unit] != t->serial) {
                 glBindTextureUnit(u.unit, t->texture);
@@ -3657,6 +3719,7 @@ namespace yr {
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(t->layered) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;

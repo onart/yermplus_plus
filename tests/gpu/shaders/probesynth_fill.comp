@@ -1,0 +1,13 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// probesynth 블록의 gfx 검사: 저장 3D 텍스처(image3D, GfxFeature::STORAGE_TEXTURE_3D)에 칸 (x, y, z) 의 값 (x, y, z, x + y + z) / 8 을
+// 씁니다(반정밀도로 정확). 8 × 8 × 8 칸, 작업 묶음 4 × 4 × 4.
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image3D outVolume;
+
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID.xyz);
+    vec3 f = vec3(p);
+    imageStore(outVolume, p, vec4(f, f.x + f.y + f.z) / 8.0);
+}

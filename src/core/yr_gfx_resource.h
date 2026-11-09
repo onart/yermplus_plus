@@ -129,7 +129,8 @@ namespace yr {
         TEXTURE_SAMPLER_PAIR,
         /// UNSUPPORTED: 장치가 이 포맷을 저장 텍스처로 쓰지 못함(Graphics::supportsFormat(f, STORAGE·STORAGE_READ_WRITE)).
         FORMAT_STORAGE,
-        /// UNSUPPORTED: 저장 텍스처가 2D·밉 1 이 아님(큐브·밉은 아직 없음).
+        /// UNSUPPORTED: 저장 텍스처가 2D·3D 의 밉 1 이 아님(큐브·배열·밉은 아직 없음), 또는 3D 인데 장치가 저장 3D 를 못 함
+        /// (GfxFeature::STORAGE_TEXTURE_3D 거짓, spec-09b RT3a).
         STORAGE_TEXTURE_TYPE,
         /// UNSUPPORTED: 셰이더가 쓰는(writable) 저장 버퍼를 갱신 가능(fixed = false)으로 만듦(아직 없음).
         WRITABLE_UPDATE,
@@ -202,6 +203,9 @@ namespace yr {
         DEPTH_RESOLVE_MODES,
         /// 색 resolve 의 ColorResolve::SAMPLE_ZERO(셰이더 resolve, spec-04q G9b). GLES 3.0·WebGL2 는 거짓(다중 표본 텍스처가 없음).
         COLOR_RESOLVE_SAMPLE_ZERO,
+        /// 3D 저장 텍스처(TextureType::TEXTURE_3D + TextureCreationOptions::storage, 셰이더의 image3D — spec-09b RT3a). STORAGE_TEXTURE 가
+        /// 있는 백엔드(Vulkan·D3D11·D3D12·GL·WebGPU)는 참, GLES 3.0·WebGL2 는 거짓입니다. 3D 샘플링은 모든 백엔드가 됩니다.
+        STORAGE_TEXTURE_3D,
     };
 
     // =====================================================================
@@ -240,6 +244,9 @@ namespace yr {
         /// 4×4 블록 16바이트, RGBA(LDR).
         ASTC_4X4_UNORM,
         ASTC_4X4_SRGB,
+        /// 반정밀도 2성분(spec-09b RT3a — 얇은 법선 타깃·모션 벡터). 샘플링은 모든 백엔드, 색 타깃은 GLES·WebGL 에서 RGBA16_FLOAT 와 같은
+        /// 확장(EXT_color_buffer_half_float·EXT_color_buffer_float)에 달려 supportsFormat(f, COLOR_TARGET) 로 묻습니다. 저장 텍스처는 아님.
+        RG16_FLOAT,
     };
 
     /// 포맷을 어디에 쓰는가. Graphics::supportsFormat 로 묻습니다.
@@ -718,6 +725,11 @@ namespace yr {
         /// 같은 크기·포맷·밉의 2D 층 arrayLayers 장. 셰이더에서는 sampler2DArray(texture2DArray)로 읽습니다.
         /// 층 수 한도는 장치마다 다릅니다(넘으면 UNSUPPORTED, TEXTURE_SIZE. 최소 보장은 256 — WebGPU 기본 한도).
         TEXTURE_2D_ARRAY,
+        /// 3D(너비 × 높이 × depth 칸, spec-09b RT3a). 셰이더에서는 sampler3D(texture3D)로 읽고 하드웨어 삼선형으로 거릅니다. 압축 포맷은
+        /// 안 되고(UNSUPPORTED, FORMAT_SAMPLED) 한 변의 한도는 장치마다입니다(넘으면 UNSUPPORTED, TEXTURE_SIZE — 최소 보장 2048, WebGPU
+        /// 기본 한도). 저장 텍스처(image3D)는 GfxFeature::STORAGE_TEXTURE_3D 일 때만입니다. 복사·읽기의 원본은 아직 안 됩니다
+        /// (UNSUPPORTED, COPY_SOURCE).
+        TEXTURE_3D,
     };
 
     struct TextureCreationOptions {
@@ -730,7 +742,11 @@ namespace yr {
         uint32_t mipLevels = 1;
         /// TEXTURE_2D_ARRAY 의 층 수(1 이상). 다른 타입은 1 이어야 합니다(큐브의 면 6 은 타입이 정함). 아니면 INVALID_ARGUMENT.
         uint32_t arrayLayers = 1;
-        /// 텍셀 데이터. 행 사이 패딩 없이, 면(큐브)·층(배열)마다 밉 0, 1, … 순서로 이어 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
+        /// TEXTURE_3D 의 깊이(z 칸 수, 1 이상). 다른 타입은 1 이어야 합니다(아니면 INVALID_ARGUMENT). 밉 m 의 깊이는 max(1, depth >> m)
+        /// 이고 밉 수 한도는 너비·높이·깊이 중 가장 큰 것으로 셉니다.
+        uint32_t depth = 1;
+        /// 텍셀 데이터. 행 사이 패딩 없이, 면(큐브)·층(배열)마다 밉 0, 1, … 순서로 이어 붙입니다. 3D 는 밉 0, 1, … 마다 z 조각 0, 1, …
+        /// 을 행 우선으로 붙입니다. 필수입니다(storage 면 nullptr 이면 0 으로 시작).
         ///
         /// 압축 포맷(isCompressedFormat)은 블록 단위입니다.
         /// - 밉 0 의 너비·높이는 블록 크기(4)의 배수여야 합니다(아니면 INVALID_ARGUMENT).
@@ -743,7 +759,8 @@ namespace yr {
         /// 세트를 만들 때 샘플러를 생략하면 쓰는 샘플러. 비어 있으면 SamplerCreationOptions{} 의 샘플러입니다.
         Sampler defaultSampler;
         /// 저장 텍스처(준고급 GfxFeature::STORAGE_TEXTURE)로도 씀: 세트의 STORAGE_TEXTURE 자리에 묶어 컴퓨트 셰이더가 씁니다. 다른 노드에서 샘플링해도 됩니다.
-        /// 2D(배열 아님)·밉 1 만 되고(아니면 UNSUPPORTED, STORAGE_TEXTURE_TYPE), 포맷은 supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
+        /// 2D(배열 아님)·3D(GfxFeature::STORAGE_TEXTURE_3D)의 밉 1 만 되고(아니면 UNSUPPORTED, STORAGE_TEXTURE_TYPE), 포맷은
+        /// supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
         bool storage = false;
     };
 

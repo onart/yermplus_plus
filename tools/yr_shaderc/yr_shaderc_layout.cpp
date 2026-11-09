@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <vector>
 
 #include <spirv_cross.hpp>
 
@@ -97,60 +98,94 @@ namespace yrsc {
             return true;
         }
 
-        /// 세트마다 타입당 하나, 바인딩은 쓰는 타입 순서대로 0, 1, 2, … 인지 봅니다.
+        /// 세트마다 타입당 변수 하나(SAMPLED_TEXTURE·SAMPLER 는 여럿 — 바인딩이 이어짐, yr_shader_format.h "바인딩 모델"), 바인딩은 쓰는
+        /// 타입 순서대로, 타입 안에서는 변수 순서대로 0, 1, 2, … 인지 봅니다. 맞으면 세트 레이아웃(원소 수·나눔·저장 정보)을 채우고
+        /// 자원마다 타입 안 첫 원소(elementOffset)를 적습니다. 자원은 (세트, 바인딩) 순서로 줄 세웁니다(WGSL 번호 매김이 이 순서를 씀).
         bool checkTightPack(const std::string& path, Layout* out) {
             bool ok = true;
+            std::stable_sort(out->resources.begin(), out->resources.end(), [](const LayoutResource& a, const LayoutResource& b) {
+                return a.set != b.set ? a.set < b.set : a.binding < b.binding;
+            });
             for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
-                const LayoutResource* byType[yr::SHADER_RESOURCE_TYPE_COUNT] = {};
-                for(const LayoutResource& r : out->resources) {
-                    if(r.set != s) { continue; }
-                    uint32_t t = static_cast<uint32_t>(r.type);
-                    if(byType[t]) {
-                        std::fprintf(stderr, "%s: 세트 %u 에 %s 이 둘입니다('%s', '%s'). 타입당 하나(배열)만 됩니다.\n", path.c_str(), s,
-                                     TYPE_NAMES[t], byType[t]->name.c_str(), r.name.c_str());
-                        ok = false;
-                    }
-                    byType[t] = &r;
+                std::vector<LayoutResource*> byType[yr::SHADER_RESOURCE_TYPE_COUNT];
+                for(LayoutResource& r : out->resources) {
+                    if(r.set == s) { byType[static_cast<uint32_t>(r.type)].push_back(&r); }
                 }
-                if(!ok) { continue; }
-
                 bool setOk = true;
-                uint32_t next = 0;
                 for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
-                    if(!byType[t]) { continue; }
-                    setOk = setOk && byType[t]->binding == next;
-                    ++next;
+                    const bool many = t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE) ||
+                                      t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLER);
+                    if(byType[t].size() > 1 && !many) {
+                        std::fprintf(stderr, "%s: 세트 %u 에 %s 이 둘입니다('%s', '%s'). 이 타입은 세트마다 하나(배열)만 됩니다(여럿은 텍스처·샘플러만).\n",
+                                     path.c_str(), s, TYPE_NAMES[t], byType[t][0]->name.c_str(), byType[t][1]->name.c_str());
+                        setOk = false;
+                    }
                 }
                 if(!setOk) {
+                    ok = false;
+                    continue;
+                }
+
+                bool packed = true;
+                uint32_t next = 0;
+                for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
+                    for(const LayoutResource* r : byType[t]) {
+                        packed = packed && r->binding == next;
+                        ++next;
+                    }
+                }
+                if(!packed) {
                     std::fprintf(stderr, "%s: 세트 %u 의 바인딩 번호가 타이트 팩 규칙과 다릅니다. 이래야 합니다:\n", path.c_str(), s);
                     next = 0;
                     for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
-                        if(!byType[t]) { continue; }
-                        std::fprintf(stderr, "    %-14s '%s'  binding = %u  (지금 %u)\n", TYPE_NAMES[t], byType[t]->name.c_str(), next,
-                                     byType[t]->binding);
-                        ++next;
+                        for(const LayoutResource* r : byType[t]) {
+                            std::fprintf(stderr, "    %-14s '%s'  binding = %u  (지금 %u)\n", TYPE_NAMES[t], r->name.c_str(), next, r->binding);
+                            ++next;
+                        }
                     }
                     ok = false;
                     continue;
                 }
                 for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
-                    if(!byType[t]) { continue; }
-                    out->sets[s].count[t] = static_cast<uint16_t>(byType[t]->arraySize);
-                    out->usedSetMask |= 1u << s;
-                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_UBO)) {
-                        out->sets[s].staticUboSize = static_cast<uint16_t>(byType[t]->blockSize);
+                    if(byType[t].empty()) { continue; }
+                    uint32_t total = 0, splits = 0;
+                    for(size_t i = 0; i < byType[t].size(); ++i) {
+                        LayoutResource* r = byType[t][i];
+                        if(i > 0) {
+                            if(total >= yr::SHADER_SPLIT_ELEMENT_MAX) {
+                                std::fprintf(stderr, "%s: 세트 %u 의 %s 변수 '%s' 가 원소 %u 에서 시작합니다. 변수가 여럿이면 원소 %u 안에서 시작해야 합니다.\n",
+                                             path.c_str(), s, TYPE_NAMES[t], r->name.c_str(), total, yr::SHADER_SPLIT_ELEMENT_MAX);
+                                ok = false;
+                            }
+                            else { splits |= 1u << total; }
+                        }
+                        r->elementOffset = total;
+                        total += r->arraySize;
                     }
-                    if(byType[t]->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_STORAGE)) {
+                    if(total > 0xFFFF) {
+                        std::fprintf(stderr, "%s: 세트 %u 의 %s 원소가 너무 많습니다(%u).\n", path.c_str(), s, TYPE_NAMES[t], total);
+                        ok = false;
+                        continue;
+                    }
+                    const LayoutResource* first = byType[t][0];
+                    out->sets[s].count[t] = static_cast<uint16_t>(total);
+                    out->usedSetMask |= 1u << s;
+                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE)) { out->sets[s].textureSplits = splits; }
+                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLER)) { out->sets[s].samplerSplits = splits; }
+                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_UBO)) {
+                        out->sets[s].staticUboSize = static_cast<uint16_t>(first->blockSize);
+                    }
+                    if(first->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_STORAGE)) {
                         out->sets[s].readonlyStorage |= 1u;
                     }
-                    if(byType[t]->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::DYNAMIC_STORAGE)) {
+                    if(first->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::DYNAMIC_STORAGE)) {
                         out->sets[s].readonlyStorage |= 2u;
                     }
                     if(t == static_cast<uint32_t>(yr::ShaderResourceType::STORAGE_TEXTURE)) {
-                        yr::ShaderStorageAccess access = byType[t]->readonly ? yr::ShaderStorageAccess::READ_ONLY
-                                                       : byType[t]->writeonly ? yr::ShaderStorageAccess::WRITE_ONLY
+                        yr::ShaderStorageAccess access = first->readonly ? yr::ShaderStorageAccess::READ_ONLY
+                                                       : first->writeonly ? yr::ShaderStorageAccess::WRITE_ONLY
                                                        : yr::ShaderStorageAccess::READ_WRITE;
-                        out->sets[s].storageTextureFormat = static_cast<uint8_t>(byType[t]->imageFormat);
+                        out->sets[s].storageTextureFormat = static_cast<uint8_t>(first->imageFormat);
                         out->sets[s].storageTextureAccess = static_cast<uint8_t>(access);
                     }
                 }
@@ -226,11 +261,11 @@ namespace yrsc {
             ok = readResource(path, comp, r, yr::ShaderResourceType::SAMPLER, false, &lr) && ok;
             out->resources.push_back(lr);
         }
-        // 저장 텍스처는 2D(배열 층·다중 표본 아님)만, 포맷 한정자는 엔진 포맷과 맞는 것만 받습니다.
+        // 저장 텍스처는 2D·3D(배열 층·다중 표본 아님)만, 포맷 한정자는 엔진 포맷과 맞는 것만 받습니다.
         for(const spirv_cross::Resource& r : res.storage_images) {
             const spirv_cross::SPIRType& t = comp.get_type(r.type_id);
-            if(t.image.dim != spv::Dim2D || t.image.arrayed || t.image.ms) {
-                std::fprintf(stderr, "%s: '%s' — 저장 텍스처는 image2D 만 됩니다(큐브·배열 층·다중 표본·텍셀 버퍼는 안 됨).\n", path.c_str(),
+            if((t.image.dim != spv::Dim2D && t.image.dim != spv::Dim3D) || t.image.arrayed || t.image.ms) {   // 3D 는 spec-09b RT3a
+                std::fprintf(stderr, "%s: '%s' — 저장 텍스처는 image2D·image3D 만 됩니다(큐브·배열 층·다중 표본·텍셀 버퍼는 안 됨).\n", path.c_str(),
                              r.name.c_str());
                 ok = false;
                 continue;

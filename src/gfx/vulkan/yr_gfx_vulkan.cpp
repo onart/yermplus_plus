@@ -275,22 +275,25 @@ namespace yr {
         static_assert(std::size(DESCRIPTOR_TYPES) == SHADER_RESOURCE_TYPE_COUNT, "ShaderResourceType 를 고치면 이 표도 고칩니다");
 
         /// 세트 하나의 Vulkan 레이아웃. 바인딩 번호는 셰이더 컨테이너의 레이아웃 기술자에서 타이트 팩 규칙으로 다시 계산합니다
-        /// (ShaderResourceType 순서대로 개수가 0 이 아닌 타입에만 0, 1, 2, …). 굽는 도구가 같은 규칙으로 검증했으므로 어긋날 수 없습니다.
-        /// 세트를 만들 때(G2g) 이 객체의 bindings 를 읽습니다.
+        /// (ShaderResourceType 순서대로 개수가 0 이 아닌 타입에만 0, 1, 2, …, 텍스처·샘플러 변수가 여럿이면 변수마다 — yr_shader_format.h
+        /// "바인딩 모델"). 굽는 도구가 같은 규칙으로 검증했으므로 어긋날 수 없습니다. 세트를 만들 때(G2g) 이 객체의 bindings 를 읽습니다.
+        static constexpr uint32_t SET_BINDING_MAX = SHADER_RESOURCE_TYPE_COUNT + 2 * (SHADER_SPLIT_ELEMENT_MAX - 1);
         struct SetLayoutEntry {
             struct Binding {
                 ShaderResourceType resource;
                 uint32_t binding;
                 uint32_t count;              // 디스크립터 배열 크기
                 VkDescriptorType type;
+                uint32_t first;              // 그 타입 목록(세트의 textures 등)에서 이 바인딩의 첫 원소
             };
             uint16_t count[SHADER_RESOURCE_TYPE_COUNT]{};   // 열쇠: 타입별 개수
+            uint32_t textureSplits = 0, samplerSplits = 0;  // 열쇠: 텍스처·샘플러 변수 나눔(바인딩이 갈림)
             uint32_t readonlyStorage = 0;                   // 열쇠: 읽기 전용 저장 버퍼 표시(Vulkan 은 같은 타입이지만 단계 간 일치 검사에 씀)
             uint8_t storageTextureFormat = 0;               // 열쇠: 저장 텍스처 포맷·접근(Vulkan 레이아웃에는 없지만, 포맷이 다른 세트를
             uint8_t storageTextureAccess = 0;               //       다른 표 항목으로 두어 바인딩 때 레이아웃 비교로 거름)
             VkShaderStageFlags stages = 0;                  // 열쇠: ALL_GRAPHICS 또는 COMPUTE
             VkDescriptorSetLayout layout{};
-            Binding bindings[SHADER_RESOURCE_TYPE_COUNT]{};
+            Binding bindings[SET_BINDING_MAX]{};
             uint32_t bindingCount = 0;
         };
 
@@ -313,6 +316,7 @@ namespace yr {
                 for(const auto& e : sets) {
                     if(e->stages == stages && e->readonlyStorage == desc.readonlyStorage
                         && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess
+                        && e->textureSplits == desc.textureSplits && e->samplerSplits == desc.samplerSplits
                         && std::memcmp(e->count, desc.count, sizeof(e->count)) == 0) {
                         *out = e.get();
                         return VK_SUCCESS;
@@ -323,17 +327,28 @@ namespace yr {
                 e->readonlyStorage = desc.readonlyStorage;
                 e->storageTextureFormat = desc.storageTextureFormat;
                 e->storageTextureAccess = desc.storageTextureAccess;
+                e->textureSplits = desc.textureSplits;
+                e->samplerSplits = desc.samplerSplits;
                 e->stages = stages;
-                VkDescriptorSetLayoutBinding vb[SHADER_RESOURCE_TYPE_COUNT]{};
+                VkDescriptorSetLayoutBinding vb[SET_BINDING_MAX]{};
                 for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
                     if(desc.count[t] == 0) continue;
-                    const uint32_t b = e->bindingCount++;
-                    e->bindings[b] = { static_cast<ShaderResourceType>(t), b, desc.count[t], DESCRIPTOR_TYPES[t] };
-                    vb[b].binding = b;
-                    vb[b].descriptorType = DESCRIPTOR_TYPES[t];
-                    vb[b].descriptorCount = desc.count[t];
-                    // 입력 첨부는 조각 단계에서만 보일 수 있습니다(VUID-VkDescriptorSetLayoutBinding-descriptorType-01510)
-                    vb[b].stageFlags = static_cast<ShaderResourceType>(t) == ShaderResourceType::INPUT_ATTACHMENT ? VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT) : stages;
+                    const ShaderResourceType type = static_cast<ShaderResourceType>(t);
+                    const uint32_t splits = type == ShaderResourceType::SAMPLED_TEXTURE ? desc.textureSplits
+                        : type == ShaderResourceType::SAMPLER ? desc.samplerSplits : 0u;
+                    // 변수마다 바인딩 하나: 원소 [first, 다음 나눔 또는 끝)
+                    for(uint32_t first = 0; first < desc.count[t];) {
+                        uint32_t end = first + 1;
+                        while(end < desc.count[t] && !(end < SHADER_SPLIT_ELEMENT_MAX && ((splits >> end) & 1u))) ++end;
+                        const uint32_t b = e->bindingCount++;
+                        e->bindings[b] = { type, b, end - first, DESCRIPTOR_TYPES[t], first };
+                        vb[b].binding = b;
+                        vb[b].descriptorType = DESCRIPTOR_TYPES[t];
+                        vb[b].descriptorCount = end - first;
+                        // 입력 첨부는 조각 단계에서만 보일 수 있습니다(VUID-VkDescriptorSetLayoutBinding-descriptorType-01510)
+                        vb[b].stageFlags = type == ShaderResourceType::INPUT_ATTACHMENT ? VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT) : stages;
+                        first = end;
+                    }
                 }
                 VkDescriptorSetLayoutCreateInfo info{};
                 info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -2760,6 +2775,7 @@ namespace yr {
                 case TextureFormat::R8_UNORM: return VK_FORMAT_R8_UNORM;
                 case TextureFormat::RG8_UNORM: return VK_FORMAT_R8G8_UNORM;
                 case TextureFormat::RGBA16_FLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
+                case TextureFormat::RG16_FLOAT: return VK_FORMAT_R16G16_SFLOAT;
                 case TextureFormat::R32_FLOAT: return VK_FORMAT_R32_SFLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return VK_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return VK_FORMAT_D32_SFLOAT;
@@ -2820,6 +2836,7 @@ namespace yr {
             VkFormat format = VK_FORMAT_UNDEFINED;
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             uint32_t width = 0, height = 0, mipLevels = 1, layers = 1;
+            uint32_t depth = 1;       // TEXTURE_3D 의 z 칸 수(그 밖 1)
             bool storage = false;
             bool target = false;      // 패스 타깃(레이아웃은 아래 layout 이 따라감 — 타깃 공유로 패스 여럿이 같은 이미지를 쓸 수 있음)
             VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // 패스 타깃: 기록 순서대로 따라가는 지금 레이아웃
@@ -2944,27 +2961,32 @@ namespace yr {
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
-        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
+        const bool volume = o.type == TextureType::TEXTURE_3D;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array && !volume) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
-            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         // 깊이 텍스처는 렌더 타깃(G3)에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
-        const uint32_t maxDim = cube ? ctx->limits.maxImageDimensionCube : ctx->limits.maxImageDimension2D;
+        const uint32_t maxDim = cube ? ctx->limits.maxImageDimensionCube : volume ? ctx->limits.maxImageDimension3D : ctx->limits.maxImageDimension2D;
         if(isDepthFormat(o.format)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
-        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > ctx->limits.maxImageArrayLayers)) {
+        if(volume && isCompressedFormat(o.format)) {   // 3D 압축은 장치마다 달라 받지 않음(yr_gfx_resource.h TEXTURE_3D)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim) || (array && o.arrayLayers > ctx->limits.maxImageArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -2974,7 +2996,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || array || o.mipLevels != 1)) {
+        if(o.storage && (cube || array || o.mipLevels != 1 || (volume && !ctx->features.compute))) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -2988,6 +3010,7 @@ namespace yr {
         t->engineFormat = o.format;
         t->width = o.width;
         t->height = o.height;
+        t->depth = volume ? o.depth : 1;
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->storage = o.storage;
@@ -3000,9 +3023,9 @@ namespace yr {
         VkImageCreateInfo ii{};
         ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         ii.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
-        ii.imageType = VK_IMAGE_TYPE_2D;
+        ii.imageType = volume ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
         ii.format = format;
-        ii.extent = { o.width, o.height, 1 };
+        ii.extent = { o.width, o.height, t->depth };
         ii.mipLevels = o.mipLevels;
         ii.arrayLayers = t->layers;
         ii.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -3018,7 +3041,7 @@ namespace yr {
             VkImageViewCreateInfo vi{};
             vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
             vi.image = t->image;
-            vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+            vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : array ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : volume ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
             vi.format = format;
             vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, o.mipLevels, 0, t->layers };
             r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
@@ -3040,13 +3063,13 @@ namespace yr {
         VkDeviceSize stagingSize = 0;
         for(uint32_t layer = 0; layer < t->layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, t->depth >> mip);
                 VkBufferImageCopy c{};
                 c.bufferOffset = alignUp(stagingSize, regionAlign);
                 c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
-                c.imageExtent = { w, h, 1 };
+                c.imageExtent = { w, h, d };
                 regions.push_back(c);
-                const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
+                const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes * d;
                 regionBytes.push_back(bytes);
                 stagingSize = c.bufferOffset + bytes;
             }
@@ -3233,7 +3256,8 @@ namespace yr {
                         declared[s] = true;
                     }
                     else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage
-                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess) {
+                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess
+                    || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
                         return GfxResult::MISMATCH;
                     }
                 }
@@ -4325,7 +4349,7 @@ namespace yr {
                 VkWriteDescriptorSetAccelerationStructureKHR accelWrite{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
                 accelWrite.accelerationStructureCount = static_cast<uint32_t>(accelHandles.size());
                 accelWrite.pAccelerationStructures = accelHandles.data();
-                VkWriteDescriptorSet writes[SHADER_RESOURCE_TYPE_COUNT]{};
+                VkWriteDescriptorSet writes[SET_BINDING_MAX]{};
                 uint32_t writeCount = 0;
                 size_t nb = 0, ni = 0;
                 for(uint32_t i = 0; i < layout->bindingCount; ++i) {
@@ -4358,15 +4382,15 @@ namespace yr {
                         // 저장 텍스처는 늘 GENERAL 이라, 샘플링 자리에 넣어도 그 레이아웃입니다(shaderLayout).
                         const auto& list = bd.resource == ShaderResourceType::SAMPLED_TEXTURE ? textures : storageTextures;
                         w.pImageInfo = &images[ni];
-                        for(const Texture& t : list) {
-                            auto to = static_cast<const TextureObject*>(t.get());
+                        for(uint32_t k = bd.first; k < bd.first + bd.count; ++k) {   // 변수가 여럿이면 그 바인딩의 원소만
+                            auto to = static_cast<const TextureObject*>(list[k].get());
                             images[ni++] = { VK_NULL_HANDLE, to->view, to->shaderLayout };
                         }
                     }
                     else if(bd.resource == ShaderResourceType::SAMPLER) {
                         w.pImageInfo = &images[ni];
-                        for(const Sampler& s : samplers) {
-                            images[ni++] = { static_cast<const SamplerObject*>(s.get())->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
+                        for(uint32_t k = bd.first; k < bd.first + bd.count; ++k) {
+                            images[ni++] = { static_cast<const SamplerObject*>(samplers[k].get())->sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
                         }
                     }
                     else if(bd.resource == ShaderResourceType::INPUT_ATTACHMENT) {
@@ -4640,6 +4664,7 @@ namespace yr {
             // 고정 기능이 없어도 셰이더 resolve 가 있음(표본 수마다의 다중 표본 읽기는 패스를 만들 때 봄 — RESOLVE_MODE)
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
+            case GfxFeature::STORAGE_TEXTURE_3D: return ctx->features.compute;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -6139,7 +6164,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage) {
+        if(!t->storage || t->depth != 1) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
@@ -6295,7 +6320,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage) {
+        if(!t->storage || t->depth != 1) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -7907,6 +7932,7 @@ namespace yr {
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(t->depth != 1) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;

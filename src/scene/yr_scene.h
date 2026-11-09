@@ -142,6 +142,11 @@
 //           보기는 세트 1 의 광선 판(rayQueryViewSet: 보통 판 세 자리 + TLAS — 바인딩 3, 씬마다 한 벌)을 그 씬 빌더의 TLAS 로 만들고,
 //           record 는 항목 머티리얼의 그 종류가 광선 판을 쓰면(Material::setRayQueryViewSet) 그 씬의 광선 판으로 그립니다(동적 번호는
 //           보통 판과 같음). 광선 판이 없는 씬(빌더 없음·TLAS 없음·RAY_QUERY 없음)에서는 그 항목을 그리지 않습니다.
+//   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
+//           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
+//           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
+//           선형 7, 보기에 한 벌)을 만들고, record 는 머티리얼의 그 종류가 프로브 판을 쓰면(Material::setProbeViewSet) 그 판으로 그립니다
+//           (동적 번호는 보통 판과 같음). 판이 없으면(노드 없음·자원 없음) 그 항목을 그리지 않습니다.
 
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
@@ -168,6 +173,7 @@ namespace yr {
     class Material;
     class LightClusterBuilder;
     class SceneAccelBuilder;
+    class ProbeGI;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -1156,6 +1162,12 @@ namespace yr {
         /// sceneIndex 번째 씬의 세트 1 광선 판(머리말 "광선": 동적 UBO 0 + 아틀라스 1 + 비교 샘플러 2 + TLAS 3, 동적 번호는 viewSlot).
         /// 그 씬에 빌더·TLAS 가 없거나 RAY_QUERY 가 없거나 만들지 못했으면 빈 핸들. 범위 밖 번호는 디버그에서 알린 뒤 빈 핸들.
         const ShaderResourceSet& rayQueryViewSet(uint32_t sceneIndex) const;
+        /// 프로브 노드(머리말 "프로브"). nullptr 이면 뗍니다. 다른 보기에 붙은 노드는 그 보기에서 떼어 옵니다. 노드가 먼저 소멸하면
+        /// 스스로 뗍니다. 다음 보기 갱신부터 판을 만듭니다.
+        void setProbeGI(ProbeGI* probe);
+        ProbeGI* getProbeGI() const noexcept { return probeGI; }
+        /// 세트 1 프로브 판(머리말 "프로브"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
+        const ShaderResourceSet& probeViewSet() const noexcept { return probeSet; }
         /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
         /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
         uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
@@ -1279,6 +1291,10 @@ namespace yr {
         uint32_t clusterSceneLimit = 1024, clusterMax = 256;
         bool clusterAlerted = false;        // 클러스터 수 상한·생성 실패 알림을 한 번만
         bool rayQueryAlerted = false;       // 광선 판 생성 실패 알림을 한 번만
+        ProbeGI* probeGI = nullptr;          // setProbeGI
+        ShaderResourceSet probeSet;          // 세트 1 프로브 판(probeViewSet)
+        const detail::GfxObject* probeHandles[17]{};   // 프로브 판에 든 핸들(바뀌면 다시 만듦)
+        bool probeAlerted = false;          // 프로브 판 생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;

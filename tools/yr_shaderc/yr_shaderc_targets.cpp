@@ -1,6 +1,7 @@
 #include "yr_shaderc_targets.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -185,9 +186,14 @@ namespace yrsc {
                     // 입력 첨부(텍스처 판)는 그 세트의 텍스처 칸 뒤 유닛입니다.
                     const yr::ShaderSetLayout& ts = layout.sets[p.textureSet];
                     uint32_t unit = p.textureSet * yr::SHADER_GL_TEXTURE_SET_STRIDE + ts.count[uint32_t(yr::ShaderResourceType::COMBINED_SAMPLER)];
+                    // 텍스처 변수가 여럿이면(yr_shader_format.h "바인딩 모델") 그 변수의 첫 원소만큼 뒤입니다.
                     for(const LayoutResource& r : layout.resources) {
-                        if(r.type == yr::ShaderResourceType::INPUT_ATTACHMENT && r.set == p.textureSet && r.binding == p.textureBinding) {
+                        if(r.set != p.textureSet || r.binding != p.textureBinding) { continue; }
+                        if(r.type == yr::ShaderResourceType::INPUT_ATTACHMENT) {
                             unit += ts.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)];
+                        }
+                        else if(r.type == yr::ShaderResourceType::SAMPLED_TEXTURE) {
+                            unit += r.elementOffset;
                         }
                     }
                     comp.set_decoration(combined[i].combined_id, spv::DecorationBinding, unit);
@@ -271,7 +277,7 @@ namespace yrsc {
                 b.binding = r.binding;
                 spirv_cross::HLSLResourceBinding::Binding reg;
                 reg.register_space = d3d12 ? r.set : 0;
-                reg.register_binding = d3d12 ? set.d3d12Register[t] : set.d3d11Register[t];
+                reg.register_binding = (d3d12 ? set.d3d12Register[t] : set.d3d11Register[t]) + r.elementOffset;   // 변수가 여럿이면 이어서
                 b.cbv = b.srv = b.uav = b.sampler = reg;
                 comp.add_hlsl_resource_binding(b);
             }
@@ -653,17 +659,26 @@ namespace yrsc {
             }
             *out = result->wgsl;
 
-            // samplerShadow 를 선언한 세트: 그 단계에서 쓰지 않아 일반 종류로 적힌 텍스처·샘플러 선언을 깊이·비교로 고칩니다(쓰면 Tint 가
-            // 이미 그렇게 적음). 세트마다 종류가 하나라(WebGPU 백엔드) 그 세트에 일반 샘플러가 있으면 오류입니다.
+            // samplerShadow 를 선언한 세트: 그 단계에서 쓰지 않아 일반 종류로 적힌 깊이·비교 자리의 선언을 깊이·비교로 고칩니다(쓰면 Tint 가
+            // 이미 그렇게 적음). 깊이·비교 자리는 그 세트 텍스처·샘플러의 첫 원소입니다(그림자 아틀라스·비교 샘플러 — 텍스처·샘플러 변수가
+            // 여럿인 세트(yr_shader_format.h "바인딩 모델")의 나머지는 그대로). 첫 원소가 깊이로 읽을 수 없는 텍스처면 오류입니다.
             for(uint32_t set = 0; set < yr::SHADER_SET_COUNT; ++set) {
                 if(!(layout.comparisonSetMask & (1u << set))) { continue; }
+                const yr::ShaderSetLayout& sl = layout.sets[set];
+                uint32_t firstTexture = 0, firstSampler = 0;   // WGSL 바인딩(원소마다 하나, 타입 순서)
+                for(uint32_t t = 0; t < uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE); ++t) { firstTexture += sl.count[t]; }
+                firstSampler = firstTexture + sl.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)];
                 const std::string group = "@group(" + std::to_string(set) + "u)";
                 for(size_t at = out->find(group); at != std::string::npos; at = out->find(group, at + 1)) {
                     const size_t end = out->find(';', at);
                     if(end == std::string::npos) { break; }
                     const size_t colon = out->find(" : ", at);
                     if(colon == std::string::npos || colon > end) { continue; }
+                    const size_t bindingAt = out->find("@binding(", at);
+                    if(bindingAt == std::string::npos || bindingAt > colon) { continue; }
+                    const unsigned long binding = std::strtoul(out->c_str() + bindingAt + 9, nullptr, 10);
                     const std::string type = out->substr(colon + 3, end - colon - 3);
+                    if(binding != firstTexture && binding != firstSampler) { continue; }
                     if(type == "texture_2d<f32>") { out->replace(colon + 3, end - colon - 3, "texture_depth_2d"); }
                     else if(type == "sampler") { out->replace(colon + 3, end - colon - 3, "sampler_comparison"); }
                     else if(type.rfind("texture_depth", 0) != 0 && type != "sampler_comparison" && type.rfind("texture", 0) == 0) {

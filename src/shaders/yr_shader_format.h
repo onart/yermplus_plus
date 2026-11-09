@@ -11,6 +11,10 @@
 //
 // 바인딩 모델(타이트 팩): 세트 안에서 ShaderResourceType 순서대로 훑으며 개수가 0 이 아닌 타입에만
 // 0, 1, 2, … 바인딩을 줍니다. 타입당 바인딩 하나이고 개수는 디스크립터 배열 크기입니다.
+// 예외로 SAMPLED_TEXTURE·SAMPLER 는 세트 안에 변수를 여럿 둘 수 있습니다(spec-09b RT3a — 2D·3D·큐브를 한 세트에). 그 타입의 변수들은
+// 바인딩이 이어지고(바인딩 순서 = 원소 순서), 타입의 원소는 변수들을 바인딩 순서로 이어 붙인 것입니다(개수 = 원소 합, 세트 만들기의
+// 목록도 이 순서). 변수가 새로 시작하는 원소는 ShaderSetLayout::textureSplits·samplerSplits 의 비트이고, 그 타입의 바인딩 수는
+// 비트 수 + 1 이라 뒤 타입의 바인딩 번호가 그만큼 밀립니다. D3D 레지스터·GL 유닛은 원소마다 이어지므로 배열 하나와 같은 꼴입니다.
 // 이 나열 순서가 구운 셰이더와 엔진 사이의 ABI 라, 새 타입은 언제나 맨 뒤에 붙이고
 // SHADER_RESOURCE_TYPE_ORDER 에도 같이 적습니다. 낡은 산출물은 resourceOrderHash 대조로 걸립니다.
 //
@@ -117,7 +121,7 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 5;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d)
+    constexpr uint32_t SHADER_FILE_VERSION = 6;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a)
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
@@ -159,6 +163,9 @@ namespace yr {
         WRITE_ONLY,
     };
 
+    /// SAMPLED_TEXTURE·SAMPLER 의 변수 나눔 비트가 닿는 원소 수. 변수를 여럿 둔 타입은 원소가 이 안이어야 합니다(도구가 거절).
+    constexpr uint32_t SHADER_SPLIT_ELEMENT_MAX = 32;
+
     /// 세트 하나의 레이아웃.
     struct ShaderSetLayout {
         /// 타입별 개수(디스크립터 배열 크기). 0 이면 그 타입 없음.
@@ -176,8 +183,13 @@ namespace yr {
         /// STATIC_UBO 블록 하나의 선언 크기(바이트, SPIR-V 반영의 std140 크기 — 마지막 멤버 끝, 16 으로 올리지 않음). 없으면 0.
         /// 데이터 주도 머티리얼(scene/yr_data_pipeline.h)이 기술의 블록 멤버로 센 크기와 대조합니다(spec-07b Q7-2).
         uint16_t staticUboSize;
+        /// SAMPLED_TEXTURE 의 변수 나눔: 비트 e(1 ≤ e < SHADER_SPLIT_ELEMENT_MAX)가 서면 원소 e 에서 새 변수(바인딩)가 시작합니다(머리 주석
+        /// "바인딩 모델"). 변수가 하나면 0.
+        uint32_t textureSplits;
+        /// SAMPLER 의 변수 나눔(textureSplits 와 같은 꼴).
+        uint32_t samplerSplits;
     };
-    static_assert(sizeof(ShaderSetLayout) == 48, "ShaderSetLayout 크기");
+    static_assert(sizeof(ShaderSetLayout) == 56, "ShaderSetLayout 크기");
 
     /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
     struct ShaderBlobRange {
@@ -242,7 +254,7 @@ namespace yr {
         uint32_t flags;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 48 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 56 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
 }
 
 #endif

@@ -26,7 +26,15 @@ vec3 yrLitLight(YrSurface s, vec3 l, vec3 radiance) {
     return (diffuse + specular) * radiance * nl;
 }
 
-// 환경광.
+// 환경광. 프로브 판(YR_PROBE_GI, spec-09b Q7)은 반구 대신 프로브 irradiance E: 확산 = 기본색 × E / π(프로브가 반구 환경광 L 만 받으면
+// E = πL 이라 반구 판과 같은 값).
+#ifdef YR_PROBE_GI
+#include "probe_sample.glsl"
+vec3 yrLitAmbient(YrSurface s) {
+    return yrProbeIrradiance(gl_FragCoord.xy, s.world, s.normal) * s.baseColor / YR_PI;
+}
+#else
 vec3 yrLitAmbient(YrSurface s) {
     return mix(view.ambientGround.rgb, view.ambientSky.rgb, s.normal.y * 0.5 + 0.5) * s.baseColor;
 }
+#endif

@@ -490,6 +490,7 @@ namespace yr {
                 case TextureFormat::R8_UNORM: return DXGI_FORMAT_R8_UNORM;
                 case TextureFormat::RG8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
                 case TextureFormat::RGBA16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+                case TextureFormat::RG16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT;
                 case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
@@ -999,6 +1000,7 @@ namespace yr {
         /// 저장 텍스처(G5e)는 DEFAULT + UAV 이고, 셰이더가 읽기만 하는 자리에는 SRV 를 묶습니다.
         struct TextureObject : D3D11Object {
             ID3D11Texture2D* texture{};
+            ID3D11Texture3D* volume{};                 // TEXTURE_3D 면 texture 대신 이것(복사·읽기 원본이 아님)
             ID3D11ShaderResourceView* srv{};
             ID3D11UnorderedAccessView* uav{};          // 저장 텍스처만
             uint32_t width = 0, height = 0;
@@ -1011,6 +1013,7 @@ namespace yr {
                 release(uav);
                 release(srv);
                 release(texture);
+                release(volume);
             }
         };
     }
@@ -1110,17 +1113,18 @@ namespace yr {
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
-        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
+        const bool volume = o.type == TextureType::TEXTURE_3D;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array && !volume) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
         if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
-            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1130,13 +1134,20 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
-        const uint32_t maxDim = cube ? D3D11_REQ_TEXTURECUBE_DIMENSION : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
-        if(o.width > maxDim || o.height > maxDim || (array && o.arrayLayers > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)) {
+        if(volume && isCompressedFormat(o.format)) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        const uint32_t maxDim = cube ? D3D11_REQ_TEXTURECUBE_DIMENSION : volume ? D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION
+            : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim)
+            || (array && o.arrayLayers > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
         UINT support = 0;
-        const UINT need = (cube ? D3D11_FORMAT_SUPPORT_TEXTURECUBE : D3D11_FORMAT_SUPPORT_TEXTURE2D) | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+        const UINT need = (cube ? D3D11_FORMAT_SUPPORT_TEXTURECUBE : volume ? D3D11_FORMAT_SUPPORT_TEXTURE3D : D3D11_FORMAT_SUPPORT_TEXTURE2D)
+            | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
         if(format == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFormatSupport(format, &support)) || (support & need) != need) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -1162,18 +1173,52 @@ namespace yr {
         // 데이터 없는 저장 텍스처는 0 으로 시작합니다(저장 텍스처는 비압축이라 밉 0 크기면 됨).
         // 압축 포맷의 행 간격은 블록 한 행입니다.
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
+        const uint32_t depth = volume ? o.depth : 1;
         std::vector<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
         std::vector<uint8_t> zeros;
-        if(!o.data) zeros.assign(size_t(o.width) * o.height * blockBytes, 0);
+        if(!o.data) zeros.assign(size_t(o.width) * o.height * depth * blockBytes, 0);
         const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
         for(uint32_t layer = 0; layer < layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, depth >> mip);
                 const uint32_t rowBytes = (w + blockW - 1) / blockW * blockBytes, rows = (h + blockH - 1) / blockH;
-                init.push_back({ src, rowBytes, rowBytes * rows });
-                src += size_t(rowBytes) * rows;
+                init.push_back({ src, rowBytes, rowBytes * rows });   // 3D 는 z 조각 간격 = 조각 바이트
+                src += size_t(rowBytes) * rows * d;
             }
+        }
+        if(volume) {
+            D3D11_TEXTURE3D_DESC vd3{};
+            vd3.Width = o.width;
+            vd3.Height = o.height;
+            vd3.Depth = depth;
+            vd3.MipLevels = o.mipLevels;
+            vd3.Format = format;
+            vd3.Usage = o.storage ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
+            vd3.BindFlags = D3D11_BIND_SHADER_RESOURCE | (o.storage ? D3D11_BIND_UNORDERED_ACCESS : 0);
+            HRESULT hr = ctx->device->CreateTexture3D(&vd3, init.data(), &t->volume);
+            if(SUCCEEDED(hr)) {
+                D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                vd.Format = format;
+                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
+                vd.Texture3D.MipLevels = o.mipLevels;
+                hr = ctx->device->CreateShaderResourceView(t->volume, &vd, &t->srv);
+            }
+            if(SUCCEEDED(hr) && o.storage) {
+                D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = format;
+                ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+                ud.Texture3D.WSize = depth;
+                hr = ctx->device->CreateUnorderedAccessView(t->volume, &ud, &t->uav);
+            }
+            if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
+                detail::setGfxResult(toResult(hr), hr);
+                return {};
+            }
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            detail::setGfxResult(GfxResult::OK);
+            return Texture(t.release());
         }
         D3D11_TEXTURE2D_DESC td{};
         td.Width = o.width;
@@ -1771,7 +1816,8 @@ namespace yr {
                     p->declared[s] = true;
                 }
                 else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
-                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess) {
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess
+                    || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -2165,6 +2211,7 @@ namespace yr {
             // 깊이는 ResolveSubresource 가 안 되므로 늘 셰이더 resolve, 색 표본 0 도 셰이더(Texture2DMS 읽기, 기능 수준 10.1 이상)
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
+            case GfxFeature::STORAGE_TEXTURE_3D: return true;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -3317,7 +3364,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage) {
+        if(!t->storage || t->volume) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
@@ -3463,7 +3510,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage) {
+        if(!t->storage || t->volume) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -4008,6 +4055,7 @@ namespace yr {
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(t->volume) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;

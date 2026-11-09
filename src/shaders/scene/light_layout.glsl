@@ -30,7 +30,18 @@ struct YrShadow {
     vec4 params;            // 캐스케이드 끝(뷰 공간 깊이), 법선 오프셋, 섞기 폭, 0
 };
 
-YR_DYNAMIC_UBO(1, 0, View) {
+// 프로브 판(spec-09b RT3a, YR_PROBE_GI): 세트 1 이 probe_layout.glsl 꼴(정적 UBO 0 · 보기 1 · 기록 2 · 텍스처 3~5 · 샘플러 6·7)이라
+// 보기 UBO 가 바인딩 1 이고 그림자 아틀라스·비교 샘플러는 probe_layout.glsl 이 선언합니다. 클러스터·광선 판과 함께 쓰지 않습니다.
+#ifdef YR_PROBE_GI
+#if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
+#error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
+#endif
+#define YR_VIEW_BINDING 1
+#else
+#define YR_VIEW_BINDING 0
+#endif
+
+YR_DYNAMIC_UBO(1, YR_VIEW_BINDING, View) {
     mat4 view;
     mat4 proj;
     mat4 viewProj;
@@ -46,7 +57,9 @@ YR_DYNAMIC_UBO(1, 0, View) {
     YrLight lights[YR_LIGHT_MAX];
     YrShadow shadows[YR_SHADOW_MAX];
 } view;
-#ifdef YR_LIGHT_CLUSTERS
+#if defined(YR_PROBE_GI)
+#include "probe_layout.glsl"
+#elif defined(YR_LIGHT_CLUSTERS)
 // 클러스터 칸(SceneClusterHeader + words): 빛 배열(빛마다 YrLight 16 단어)·클러스터 표((목록 안 시작, 개수))·번호 목록.
 readonly YR_DYNAMIC_SSBO(1, 1, Clusters) {
     uvec4 grid;             // 열·행·조각 수, 빛 수

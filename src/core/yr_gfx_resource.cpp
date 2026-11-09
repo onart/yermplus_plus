@@ -63,6 +63,7 @@ namespace yr {
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return 4;
             case TextureFormat::RGBA16_FLOAT: return 8;
+            case TextureFormat::RG16_FLOAT: return 4;
             case TextureFormat::BC4_UNORM: return 8;
             case TextureFormat::BC7_UNORM:
             case TextureFormat::BC7_SRGB: return 16;
@@ -86,6 +87,7 @@ namespace yr {
             case TextureFormat::R8_UNORM:
             case TextureFormat::RG8_UNORM:
             case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return 1;
@@ -112,6 +114,7 @@ namespace yr {
             case TextureFormat::R8_UNORM:
             case TextureFormat::RG8_UNORM:
             case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return 1;
@@ -138,6 +141,7 @@ namespace yr {
             case TextureFormat::R8_UNORM:
             case TextureFormat::RG8_UNORM:
             case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return false;
@@ -164,6 +168,7 @@ namespace yr {
             case TextureFormat::R8_UNORM:
             case TextureFormat::RG8_UNORM:
             case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT: return false;
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return true;
@@ -190,6 +195,7 @@ namespace yr {
             case TextureFormat::R8_UNORM:
             case TextureFormat::RG8_UNORM:
             case TextureFormat::RGBA16_FLOAT:
+            case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
             case TextureFormat::D32_FLOAT: return false;
             case TextureFormat::D24_UNORM_S8_UINT: return true;

@@ -95,11 +95,23 @@ namespace yr {
             OTHER,
             /// 2D 배열(texture_2d_array<f32>). 값은 뒤에 붙여 위 번호(로그)를 지킵니다.
             FLOAT_2D_ARRAY,
+            /// 3D(texture_3d<f32>, spec-09b RT3a).
+            FLOAT_3D,
         };
         enum class SamplerKind : uint8_t {
             NONE,
             FILTERING,
             COMPARISON,
+        };
+
+        /// 세트 하나의 텍스처·샘플러 종류(바인드 그룹 레이아웃 열쇠의 일부). 원소마다입니다: 텍스처·샘플러 변수가 여럿이면(yr_shader_format.h
+        /// "바인딩 모델" — 2D·3D·깊이를 한 세트에) 원소마다 종류가 다를 수 있습니다. 배열 하나의 원소끼리는 같은 종류입니다(WGSL 이 풀어도 같은 타입).
+        struct SetKinds {
+            std::vector<TextureKind> textures;   // SAMPLED_TEXTURE 원소마다
+            std::vector<SamplerKind> samplers;   // SAMPLER 원소마다
+            bool storage3D = false;              // 저장 텍스처가 3D(texture_storage_3d). 세트 안 저장 텍스처는 변수 하나(도구)
+            bool operator==(const SetKinds& o) const { return textures == o.textures && samplers == o.samplers && storage3D == o.storage3D; }
+            bool operator!=(const SetKinds& o) const { return !(*this == o); }
         };
 
         /// 세트 하나의 바인드 그룹 레이아웃. 바인딩 번호는 타이트 팩 순서(ShaderResourceType 순서)대로 원소마다 하나씩 0, 1, 2, …
@@ -111,8 +123,7 @@ namespace yr {
             uint32_t readonlyStorage = 0;                   // 열쇠: 저장 버퍼의 읽기 전용 비트(ShaderSetLayout 과 같음)
             uint8_t storageTextureFormat = 0;               // 열쇠: ShaderImageFormat
             uint8_t storageTextureAccess = 0;               // 열쇠: ShaderStorageAccess
-            TextureKind texture = TextureKind::NONE;        // 열쇠
-            SamplerKind sampler = SamplerKind::NONE;        // 열쇠
+            SetKinds kinds;                                 // 열쇠: 원소마다 텍스처·샘플러 종류, 저장 텍스처 차원
             WGPUBindGroupLayout layout{};
         };
 
@@ -138,10 +149,10 @@ namespace yr {
 
             /// 열쇠 하나의 세트 레이아웃(없으면 만듦). WebGPU 의 생성은 실패해도 오류 객체를 돌려주므로 늘 성공으로 봅니다.
             /// l 에서는 타입별 개수와 저장 리소스 정보만 열쇠로 씁니다(레지스터 칸은 백엔드마다라 보지 않음).
-            const SetLayoutEntry* acquireSet(WGPUDevice device, const ShaderSetLayout& l, TextureKind texture, SamplerKind sampler) {
+            const SetLayoutEntry* acquireSet(WGPUDevice device, const ShaderSetLayout& l, const SetKinds& kinds) {
                 const uint16_t* count = l.count;
                 for(const auto& e : sets) {
-                    if(e->texture == texture && e->sampler == sampler && std::memcmp(e->count, count, sizeof(e->count)) == 0
+                    if(e->kinds == kinds && std::memcmp(e->count, count, sizeof(e->count)) == 0
                         && e->readonlyStorage == l.readonlyStorage && e->storageTextureFormat == l.storageTextureFormat
                         && e->storageTextureAccess == l.storageTextureAccess) return e.get();
                 }
@@ -150,8 +161,8 @@ namespace yr {
                 e->readonlyStorage = l.readonlyStorage;
                 e->storageTextureFormat = l.storageTextureFormat;
                 e->storageTextureAccess = l.storageTextureAccess;
-                e->texture = texture;
-                e->sampler = sampler;
+                e->kinds = kinds;
+                const bool storage3D = kinds.storage3D;
                 const bool writes = (count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
                     || (count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] && !(l.readonlyStorage & 2u))
                     || (count[static_cast<uint32_t>(ShaderResourceType::STORAGE_TEXTURE)]
@@ -179,17 +190,20 @@ namespace yr {
                     else if(type == ShaderResourceType::STORAGE_TEXTURE) {
                         b.storageTexture.access = l.storageTextureAccess < std::size(ACCESS) ? ACCESS[l.storageTextureAccess] : WGPUStorageTextureAccess_ReadWrite;
                         b.storageTexture.format = toWGPUImageFormat(l.storageTextureFormat);
-                        b.storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+                        b.storageTexture.viewDimension = storage3D ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2D;
                     }
                     else if(type == ShaderResourceType::SAMPLED_TEXTURE) {
+                        const TextureKind texture = k < kinds.textures.size() ? kinds.textures[k] : TextureKind::NONE;
                         const bool depth = texture == TextureKind::DEPTH_2D || texture == TextureKind::DEPTH_CUBE;
                         const bool cube = texture == TextureKind::FLOAT_CUBE || texture == TextureKind::DEPTH_CUBE;
                         b.texture.sampleType = depth ? WGPUTextureSampleType_Depth
                             : texture == TextureKind::OTHER ? WGPUTextureSampleType_Uint : WGPUTextureSampleType_Float;
                         b.texture.viewDimension = cube ? WGPUTextureViewDimension_Cube
-                            : texture == TextureKind::FLOAT_2D_ARRAY ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
+                            : texture == TextureKind::FLOAT_2D_ARRAY ? WGPUTextureViewDimension_2DArray
+                            : texture == TextureKind::FLOAT_3D ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2D;
                     }
                     else if(type == ShaderResourceType::SAMPLER) {
+                        const SamplerKind sampler = k < kinds.samplers.size() ? kinds.samplers[k] : SamplerKind::NONE;
                         b.sampler.type = sampler == SamplerKind::COMPARISON ? WGPUSamplerBindingType_Comparison : WGPUSamplerBindingType_Filtering;
                     }
                     else if(type == ShaderResourceType::INPUT_ATTACHMENT) {   // 사슬 폴백의 텍스처 판(textureLoad 만 — 거르지 않는 포맷도 됨)
@@ -467,7 +481,7 @@ namespace yr {
 
             // 디바이스 것: 빈 그룹, push 그룹 레이아웃, 빈 조각 셰이더
             const ShaderSetLayout none{};
-            ctx->emptySet = ctx->layouts.acquireSet(device, none, TextureKind::NONE, SamplerKind::NONE);
+            ctx->emptySet = ctx->layouts.acquireSet(device, none, SetKinds{});
             WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
             gd.layout = ctx->emptySet->layout;
             ctx->emptyGroup = wgpuDeviceCreateBindGroup(device, &gd);
@@ -521,9 +535,16 @@ namespace yr {
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionETC2)) features[featureCount++] = WGPUFeatureName_TextureCompressionETC2;
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionASTC)) features[featureCount++] = WGPUFeatureName_TextureCompressionASTC;
 
+            // 한도도 어댑터 값 그대로 요청합니다(기본 한도는 작음 — 예: 단계당 샘플링 텍스처 16 이라 세트 1 프로브 판 14 + 머티리얼 4 가
+            // 넘침, spec-09b RT3a). 실제 값은 장치가 생긴 뒤 wgpuDeviceGetLimits 로 읽습니다.
+            static WGPULimits adapterLimits = WGPU_LIMITS_INIT;
+            adapterLimits = WGPU_LIMITS_INIT;
+            const bool haveLimits = wgpuAdapterGetLimits(adapter, &adapterLimits) == WGPUStatus_Success;
+
             WGPUDeviceDescriptor desc = WGPU_DEVICE_DESCRIPTOR_INIT;
             desc.requiredFeatureCount = featureCount;
             desc.requiredFeatures = features;
+            if(haveLimits) desc.requiredLimits = &adapterLimits;
             desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
             desc.deviceLostCallbackInfo.callback = onDeviceLost;
             desc.deviceLostCallbackInfo.userdata1 = serial;
@@ -605,6 +626,7 @@ namespace yr {
                 case TextureFormat::R8_UNORM: return WGPUTextureFormat_R8Unorm;
                 case TextureFormat::RG8_UNORM: return WGPUTextureFormat_RG8Unorm;
                 case TextureFormat::RGBA16_FLOAT: return WGPUTextureFormat_RGBA16Float;
+                case TextureFormat::RG16_FLOAT: return WGPUTextureFormat_RG16Float;
                 case TextureFormat::R32_FLOAT: return WGPUTextureFormat_R32Float;
                 case TextureFormat::D24_UNORM_S8_UINT: return WGPUTextureFormat_Depth24PlusStencil8;
                 case TextureFormat::D32_FLOAT: return WGPUTextureFormat_Depth32Float;
@@ -1095,6 +1117,7 @@ namespace yr {
             uint32_t width = 0, height = 0;
             TextureKind kind = TextureKind::FLOAT_2D;   // 세트의 레이아웃 열쇠
             bool storage = false;                       // 저장 텍스처(G5e): 같은 보기를 저장 자리에도 묶음(밉 1)
+            bool volume = false;                        // TEXTURE_3D(저장 자리면 3D 보기, 복사·읽기 원본 아님)
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             bool keptSamples = false;  // 패스의 MSAA 본체를 keepSamples 로 만듦(LOAD·공유 가능, 셰이더로 읽을 수 있음 — spec-04q G9b)
             bool msRead = false;       // 패스의 MSAA 본체에 TextureBinding 용도가 있음(셰이더 resolve 가 읽음)
@@ -1203,16 +1226,17 @@ namespace yr {
         const uint32_t blockW = formatBlockWidth(o.format), blockH = formatBlockHeight(o.format);
         const bool cube = o.type == TextureType::CUBE;
         const bool array = o.type == TextureType::TEXTURE_2D_ARRAY;
-        if(o.type != TextureType::TEXTURE_2D && !cube && !array) {
+        const bool volume = o.type == TextureType::TEXTURE_3D;
+        if(o.type != TextureType::TEXTURE_2D && !cube && !array && !volume) {
             YR_DEBUG_ALERT("unknown TextureType", static_cast<uint32_t>(o.type));
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max(o.width, o.height); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         if(format == WGPUTextureFormat_Undefined || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
-            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1)
+            || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
             || o.width % blockW != 0 || o.height % blockH != 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -1222,7 +1246,12 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
         }
-        if(o.width > ctx->limits.maxTextureDimension2D || o.height > ctx->limits.maxTextureDimension2D
+        if(volume && isCompressedFormat(o.format)) {   // 3D 압축은 받지 않음(yr_gfx_resource.h TEXTURE_3D)
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
+            return {};
+        }
+        const uint32_t maxDim = volume ? ctx->limits.maxTextureDimension3D : ctx->limits.maxTextureDimension2D;
+        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim)
             || (array && o.arrayLayers > ctx->limits.maxTextureArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
@@ -1243,8 +1272,9 @@ namespace yr {
         auto t = std::make_unique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
-        t->kind = cube ? TextureKind::FLOAT_CUBE : array ? TextureKind::FLOAT_2D_ARRAY : TextureKind::FLOAT_2D;
+        t->kind = cube ? TextureKind::FLOAT_CUBE : array ? TextureKind::FLOAT_2D_ARRAY : volume ? TextureKind::FLOAT_3D : TextureKind::FLOAT_2D;
         t->storage = o.storage;
+        t->volume = volume;
         t->engineFormat = o.format;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
@@ -1257,8 +1287,8 @@ namespace yr {
         // 저장 텍스처는 복사·읽기의 원본이 되므로 CopySrc 도(spec-04n)
         td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
             | (o.storage ? WGPUTextureUsage_StorageBinding | WGPUTextureUsage_CopySrc : WGPUTextureUsage_None);
-        td.dimension = WGPUTextureDimension_2D;
-        td.size = WGPUExtent3D{ o.width, o.height, layers };
+        td.dimension = volume ? WGPUTextureDimension_3D : WGPUTextureDimension_2D;
+        td.size = WGPUExtent3D{ o.width, o.height, volume ? o.depth : layers };
         td.format = format;
         td.mipLevelCount = o.mipLevels;
         td.sampleCount = 1;
@@ -1268,7 +1298,20 @@ namespace yr {
             return {};
         }
         const uint8_t* src = static_cast<const uint8_t*>(o.data);   // 데이터 없는 저장 텍스처는 0 으로 시작(WebGPU 텍스처는 0 으로 시작)
-        for(uint32_t layer = 0; layer < layers && src; ++layer) {
+        for(uint32_t mip = 0; volume && src && mip < o.mipLevels; ++mip) {   // 3D: 밉마다 z 조각을 한 번에(압축 없음)
+            const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, o.depth >> mip);
+            WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            dst.texture = t->texture;
+            dst.mipLevel = mip;
+            WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+            layout.bytesPerRow = w * blockBytes;
+            layout.rowsPerImage = h;
+            const WGPUExtent3D extent{ w, h, d };
+            const size_t bytes = size_t(w) * h * d * blockBytes;
+            wgpuQueueWriteTexture(ctx->queue, &dst, src, bytes, &layout, &extent);
+            src += bytes;
+        }
+        for(uint32_t layer = 0; layer < layers && src && !volume; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
                 const uint32_t blocksX = (w + blockW - 1) / blockW, blocksY = (h + blockH - 1) / blockH;
@@ -1286,7 +1329,8 @@ namespace yr {
             }
         }
         WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-        vd.dimension = cube ? WGPUTextureViewDimension_Cube : array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
+        vd.dimension = cube ? WGPUTextureViewDimension_Cube : array ? WGPUTextureViewDimension_2DArray
+            : volume ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2D;
         t->view = wgpuTextureCreateView(t->texture, &vd);
 
         t->generation = ctx->generation;
@@ -1365,8 +1409,7 @@ namespace yr {
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
-            TextureKind textures[SHADER_SET_COUNT]{};
-            SamplerKind samplers[SHADER_SET_COUNT]{};
+            SetKinds kinds[SHADER_SET_COUNT];   // WGSL 선언에서 읽은 세트마다 원소별 종류
             bool blendSource1 = false;   // 조각 셰이더가 @blend_src(1) 을 내는가(SRC1 블렌드 인자에 필요)
             uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
             std::vector<ShaderVertexInput> vertexInputs;
@@ -1409,7 +1452,11 @@ namespace yr {
         }
 
         auto m = std::make_unique<ShaderModuleObject>();
-        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) m->sets[s] = *blob.setLayout(s);
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            m->sets[s] = *blob.setLayout(s);
+            m->kinds[s].textures.assign(m->sets[s].count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)], TextureKind::NONE);
+            m->kinds[s].samplers.assign(m->sets[s].count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)], SamplerKind::NONE);
+        }
 
         // WGSL 선언에서 세트마다 텍스처·샘플러 종류를 읽습니다. Tint 가 한 줄에 "@group(1u) @binding(1u) var albedo : texture_2d<f32>;"
         // 꼴로 씁니다. push(그룹 3 의 var<uniform>)와 UBO 는 텍스처·샘플러가 아니라 건너뜁니다.
@@ -1421,16 +1468,36 @@ namespace yr {
             const size_t colon = line.find(" : ");
             if(group >= SHADER_SET_COUNT || colon == std::string::npos) continue;
             const std::string type = line.substr(colon + 3);
-            if(type.rfind("texture_storage", 0) == 0) continue;   // 저장 텍스처는 레이아웃의 포맷·접근으로(G5e)
+            if(type.rfind("texture_storage", 0) == 0) {   // 저장 텍스처는 레이아웃의 포맷·접근으로(G5e), 차원만 여기서
+                if(type.rfind("texture_storage_3d", 0) == 0) m->kinds[group].storage3D = true;
+                continue;
+            }
+            // 원소 번호: WGSL 바인딩은 세트 안 원소마다 하나(타입 순서) — 그 타입 앞 원소 수를 빼면 타입 안 원소입니다.
+            const size_t bindingAt = line.find("@binding(");
+            const uint32_t wgslBinding = bindingAt == std::string::npos ? 0u : uint32_t(std::strtoul(line.c_str() + bindingAt + 9, nullptr, 10));
+            const uint16_t* counts = m->sets[group].count;
+            uint32_t texturesBefore = 0, samplersBefore = 0;
+            for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE); ++t) texturesBefore += counts[t];
+            samplersBefore = texturesBefore + counts[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)];
+            std::vector<TextureKind>& tk = m->kinds[group].textures;
+            std::vector<SamplerKind>& sk = m->kinds[group].samplers;
+            const uint32_t te = wgslBinding - texturesBefore, se = wgslBinding - samplersBefore;
+            TextureKind* tslot = wgslBinding >= texturesBefore && te < tk.size() ? &tk[te] : nullptr;
+            SamplerKind* sslot = wgslBinding >= samplersBefore && se < sk.size() ? &sk[se] : nullptr;
+            TextureKind tkind = TextureKind::NONE;
+            SamplerKind skind = SamplerKind::NONE;
             if(line.find("yr_input_attachments") != std::string::npos) continue;   // 입력 첨부는 그 타입의 레이아웃 칸으로(사슬 폴백)
-            if(type.rfind("texture_depth_cube", 0) == 0) m->textures[group] = TextureKind::DEPTH_CUBE;
-            else if(type.rfind("texture_depth_2d", 0) == 0) m->textures[group] = TextureKind::DEPTH_2D;
-            else if(type.rfind("texture_cube<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_CUBE;
-            else if(type.rfind("texture_2d<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_2D;
-            else if(type.rfind("texture_2d_array<f32>", 0) == 0) m->textures[group] = TextureKind::FLOAT_2D_ARRAY;
-            else if(type.rfind("texture", 0) == 0) m->textures[group] = TextureKind::OTHER;
-            else if(type.rfind("sampler_comparison", 0) == 0) m->samplers[group] = SamplerKind::COMPARISON;
-            else if(type.rfind("sampler", 0) == 0) m->samplers[group] = SamplerKind::FILTERING;
+            if(type.rfind("texture_depth_cube", 0) == 0) tkind = TextureKind::DEPTH_CUBE;
+            else if(type.rfind("texture_depth_2d", 0) == 0) tkind = TextureKind::DEPTH_2D;
+            else if(type.rfind("texture_cube<f32>", 0) == 0) tkind = TextureKind::FLOAT_CUBE;
+            else if(type.rfind("texture_2d<f32>", 0) == 0) tkind = TextureKind::FLOAT_2D;
+            else if(type.rfind("texture_2d_array<f32>", 0) == 0) tkind = TextureKind::FLOAT_2D_ARRAY;
+            else if(type.rfind("texture_3d<f32>", 0) == 0) tkind = TextureKind::FLOAT_3D;
+            else if(type.rfind("texture", 0) == 0) tkind = TextureKind::OTHER;
+            else if(type.rfind("sampler_comparison", 0) == 0) skind = SamplerKind::COMPARISON;
+            else if(type.rfind("sampler", 0) == 0) skind = SamplerKind::FILTERING;
+            if(tkind != TextureKind::NONE && tslot) *tslot = tkind;
+            if(skind != SamplerKind::NONE && sslot) *sslot = skind;
         }
         m->blendSource1 = text.find("@blend_src(1") != std::string::npos;
 
@@ -1800,8 +1867,7 @@ namespace yr {
         // ---- 레이아웃: 단계마다 같은 세트를 같게 선언했는가(개수·텍스처·샘플러 종류·저장 정보), push 크기는 단계 중 큰 쪽 ----
         bool declared[SHADER_SET_COUNT]{};
         ShaderSetLayout sets[SHADER_SET_COUNT]{};
-        TextureKind textures[SHADER_SET_COUNT]{};
-        SamplerKind samplers[SHADER_SET_COUNT]{};
+        SetKinds kinds[SHADER_SET_COUNT];
         uint32_t pushSize = 0;
         for(const ShaderModuleObject* m : { vsm, fsm }) {
             if(!m) continue;
@@ -1812,13 +1878,13 @@ namespace yr {
                 if(!any) continue;
                 if(!declared[s]) {
                     sets[s] = l;
-                    textures[s] = m->textures[s];
-                    samplers[s] = m->samplers[s];
+                    kinds[s] = m->kinds[s];
                     declared[s] = true;
                 }
-                else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || textures[s] != m->textures[s] || samplers[s] != m->samplers[s]
+                else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || kinds[s] != m->kinds[s]
                     || sets[s].readonlyStorage != l.readonlyStorage || sets[s].storageTextureFormat != l.storageTextureFormat
-                    || sets[s].storageTextureAccess != l.storageTextureAccess) {
+                    || sets[s].storageTextureAccess != l.storageTextureAccess
+                    || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -1844,7 +1910,7 @@ namespace yr {
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) if(declared[s]) setCount = std::max(setCount, s + 1);
         const SetLayoutEntry* setLayouts[SHADER_SET_COUNT]{};
         for(uint32_t s = 0; s < setCount; ++s) {
-            setLayouts[s] = declared[s] ? ctx->layouts.acquireSet(ctx->device, sets[s], textures[s], samplers[s]) : ctx->emptySet;
+            setLayouts[s] = declared[s] ? ctx->layouts.acquireSet(ctx->device, sets[s], kinds[s]) : ctx->emptySet;
         }
         const LayoutCache::PipelineLayoutEntry* layout = ctx->layouts.acquirePipeline(ctx->device, setLayouts, setCount, pushSize, ctx->pushLayout);
 
@@ -1959,7 +2025,7 @@ namespace yr {
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) if(declared[s]) setCount = std::max(setCount, s + 1);
         const SetLayoutEntry* setLayouts[SHADER_SET_COUNT]{};
         for(uint32_t s = 0; s < setCount; ++s) {
-            setLayouts[s] = declared[s] ? ctx->layouts.acquireSet(ctx->device, csm->sets[s], csm->textures[s], csm->samplers[s]) : ctx->emptySet;
+            setLayouts[s] = declared[s] ? ctx->layouts.acquireSet(ctx->device, csm->sets[s], csm->kinds[s]) : ctx->emptySet;
         }
         const LayoutCache::PipelineLayoutEntry* layout = ctx->layouts.acquirePipeline(ctx->device, setLayouts, setCount, csm->pushSize, ctx->pushLayout);
 
@@ -2193,8 +2259,7 @@ namespace yr {
                 if(!b->fixed) s->updatable.push_back(b);
             }
         }
-        TextureKind textureKind = TextureKind::NONE;
-        SamplerKind samplerKind = SamplerKind::NONE;
+        SetKinds kinds;   // 원소마다 묶은 텍스처·샘플러의 종류(레이아웃 열쇠)
         for(uint32_t i = 0; i < o.textureCount; ++i) {
             const auto t = o.textures[i] ? static_cast<const TextureObject*>(o.textures[i]->get()) : nullptr;
             if(!t || !t->isCurrent() || !t->view) {   // 보기가 없으면 sampledAfter 가 아닌 렌더 타깃(그런 핸들은 꺼낼 길이 없음)
@@ -2202,13 +2267,7 @@ namespace yr {
                 return {};
             }
             s->textures.push_back(*o.textures[i]);
-            // 그룹 하나의 텍스처는 종류가 하나입니다(셰이더에서 읽은 종류도 세트마다 하나). 배열 원소끼리 다르면 맞출 수 없음.
-            if(i > 0 && t->kind != textureKind) {
-                LOGWITH("Shader resource set mismatch: textures of one set differ in kind", static_cast<int>(textureKind), static_cast<int>(t->kind));
-                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
-                return {};
-            }
-            textureKind = t->kind;
+            kinds.textures.push_back(t->kind);
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
         }
         for(uint32_t i = 0; i < o.samplerCount; ++i) {
@@ -2220,13 +2279,7 @@ namespace yr {
             s->samplers.push_back(*o.samplers[i]);
         }
         for(size_t i = 0; i < s->samplers.size(); ++i) {
-            const SamplerKind k = static_cast<const SamplerObject*>(s->samplers[i].get())->options.compare ? SamplerKind::COMPARISON : SamplerKind::FILTERING;
-            if(i > 0 && k != samplerKind) {   // 그룹 하나의 샘플러도 종류가 하나(비교·필터를 섞을 수 없음)
-                LOGWITH("Shader resource set mismatch: samplers of one set differ in kind (comparison and filtering)");
-                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
-                return {};
-            }
-            samplerKind = k;
+            kinds.samplers.push_back(static_cast<const SamplerObject*>(s->samplers[i].get())->options.compare ? SamplerKind::COMPARISON : SamplerKind::FILTERING);
         }
         // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -2260,12 +2313,19 @@ namespace yr {
         static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
         const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
         const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
+        bool& storage3D = kinds.storage3D;
         for(uint32_t i = 0; i < o.storageTextureCount; ++i) {
             const auto t = o.storageTextures[i] ? static_cast<const TextureObject*>(o.storageTextures[i]->get()) : nullptr;
             if(!t || !t->isCurrent()) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
+            if(i > 0 && t->volume != storage3D) {   // 그룹 하나의 저장 텍스처는 차원이 하나(레이아웃 열쇠)
+                LOGWITH("Shader resource set mismatch: storage textures of one set mix 2D and 3D");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            storage3D = t->volume;
             if(!t->storage) {
                 LOGWITH("Shader resource set mismatch: storage texture slot", i, "got a texture created with storage = false");
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FLAG);
@@ -2292,12 +2352,22 @@ namespace yr {
 
         // ---- 종류: 셰이더에서 만들면 그 셰이더의 WGSL 선언과 대조합니다(기술자로 만들면 그리기 때 파이프라인과 대조).
         //      깊이를 일반 샘플러(texture_2d<f32>)로 읽으려 하면 WebGPU 에서는 못 하므로 원인과 함께 UNSUPPORTED ----
-        if(shader && (textureKind != shader->textures[o.set] || samplerKind != shader->samplers[o.set])) {
-            const bool depthAsFloat = (textureKind == TextureKind::DEPTH_2D || textureKind == TextureKind::DEPTH_CUBE)
-                && (shader->textures[o.set] == TextureKind::FLOAT_2D || shader->textures[o.set] == TextureKind::FLOAT_CUBE);
-            LOGWITH("Shader resource set mismatch: texture/sampler kind", static_cast<int>(textureKind), static_cast<int>(samplerKind),
-                "differs from the shader's", static_cast<int>(shader->textures[o.set]), static_cast<int>(shader->samplers[o.set]),
-                "(texture 1 2d, 2 cube, 3 depth 2d, 4 depth cube, 6 2d array; sampler 1 filtering, 2 comparison). WebGPU reads depth only with a comparison sampler");
+        if(!o.storageTextureCount && shader) storage3D = shader->kinds[o.set].storage3D;   // 저장 텍스처 없는 세트는 차원을 보지 않음
+        if(shader && kinds != shader->kinds[o.set]) {
+            const SetKinds& want = shader->kinds[o.set];
+            bool depthAsFloat = false;
+            size_t at = 0;   // 처음 다른 원소(로그)
+            for(size_t i = 0; i < kinds.textures.size() && i < want.textures.size(); ++i) {
+                const TextureKind a = kinds.textures[i], b = want.textures[i];
+                if(a != b && at == 0) at = i;
+                depthAsFloat = depthAsFloat || ((a == TextureKind::DEPTH_2D || a == TextureKind::DEPTH_CUBE)
+                    && (b == TextureKind::FLOAT_2D || b == TextureKind::FLOAT_CUBE));
+            }
+            const int haveT = at < kinds.textures.size() ? static_cast<int>(kinds.textures[at]) : -1;
+            const int wantT = at < want.textures.size() ? static_cast<int>(want.textures[at]) : -1;
+            LOGWITH("Shader resource set mismatch: texture/sampler kinds or storage dimension differ from the shader's; first texture", at,
+                "kind", haveT, "vs", wantT, "storage 3D", kinds.storage3D, "vs", want.storage3D,
+                "(texture 1 2d, 2 cube, 3 depth 2d, 4 depth cube, 6 2d array, 7 3d; samplers: filtering or comparison per element). WebGPU reads depth only with a comparison sampler");
             if(depthAsFloat) detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             else detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
@@ -2306,7 +2376,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
         }
-        s->layout = ctx->layouts.acquireSet(ctx->device, desc, textureKind, samplerKind);
+        s->layout = ctx->layouts.acquireSet(ctx->device, desc, kinds);
         s->current();   // 처음 조합의 바인드 그룹을 만들어 둠
 
         s->generation = ctx->generation;
@@ -2336,6 +2406,7 @@ namespace yr {
             // 다중 표본 텍스처(texture_multisampled_2d)를 읽는 셰이더 resolve(깊이는 늘, 색은 표본 0)
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
+            case GfxFeature::STORAGE_TEXTURE_3D: return true;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -3517,7 +3588,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage) {
+        if(!t->storage || t->volume) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
@@ -3663,7 +3734,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage) {
+        if(!t->storage || t->volume) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -4042,6 +4113,7 @@ namespace yr {
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
+        if(t->volume) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
         if(c->source != CopyTargetObject::Source::TEXTURE || c->sourceFormat != t->engineFormat) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;

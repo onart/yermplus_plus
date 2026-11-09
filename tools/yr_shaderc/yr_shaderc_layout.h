@@ -20,6 +20,8 @@ namespace yrsc {
         uint32_t set = 0;
         uint32_t binding = 0;
         uint32_t arraySize = 1;
+        /// 세트 안 같은 타입 원소 가운데 이 변수의 첫 원소(변수가 하나면 0, yr_shader_format.h "바인딩 모델"). checkTightPack 이 채움.
+        uint32_t elementOffset = 0;
         yr::ShaderResourceType type = yr::ShaderResourceType::STATIC_UBO;
         bool readonly = false;
         /// 저장 텍스처만: 원본의 writeonly(NonReadable).
