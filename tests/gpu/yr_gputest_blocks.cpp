@@ -7,6 +7,7 @@ namespace yr {
     GpuTestBlock* createSpriteBlock();
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
+    GpuTestBlock* createStageBlock();
     GpuTestBlock* createFontRealBlock();
     GpuTestBlock* createFontPerfBlock();
     GpuTestBlock* createSubpassBlock();
@@ -56,6 +57,7 @@ namespace yr {
         { "msaa", "G9a MSAA: YR_MSAA_SAMPLES (default 4) pass with in-pass MSAA depth + resolve vs standard sample positions, 1-sample reference, alpha to coverage, support queries and failure paths (YR_MSAA_SCREEN=1: screen pass too)", createMsaaBlock },
         { "msaaresolve", "G9b MSAA resolve: depth NEAREST/SAMPLE_ZERO/FARTHEST vs CPU, color SAMPLE_ZERO, depth prepass -> main pass via shareFrom + LOAD (MSAA and 1-sample) vs one-pass reference, failure paths (YR_MSAA_SAMPLES, default 4)", createMsaaResolveBlock },
         { "msaaperf", "G9a MSAA frame time and target memory per sample count 1/2/4/8 (measurement; --frames 200, YR_MSAAPERF_TRIS, YR_VK_NO_LAZY=1)", createMsaaPerfBlock },
+        { "stage", "J2 stage file (built-in parts, yr:plane/yr:box shapes, material assets from an embedded pack) vs the same scene placed by code, forward Lit TONEMAPPED, halves byte-identical", createStageBlock },
         { nullptr, nullptr, nullptr },
     };
 }

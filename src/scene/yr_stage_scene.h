@@ -1,0 +1,229 @@
+#ifndef YR_STAGE_SCENE_H_
+#define YR_STAGE_SCENE_H_
+
+// 초기화의 장의 빌트인 부품(spec-12 J2, 축 2·3·7): Transform·렌더 항목·빛·가리개·카메라.
+//
+//   Scene3D<> scene;
+//   StageSceneContext ctx(&scene);                       // 놓을 씬은 윗단이 정함(엔진이 고르지 않음). 풀·기본 도형 캐시를 듦
+//   ctx.registerParts<LitMaterial>(parts);               // 빌트인 부품을 등록표에 넣음. 머티리얼 애셋 형식도 윗단이 정함
+//   level.load(assets, "stages/level1.yrstage", parts);  // Stage 그대로
+//   level.find(StageKey("cam")).getComponent<StageCamera>()->applyTo(view);   // 카메라 연결은 윗단
+//
+// 참조 컴포넌트(축 2): 실제 객체(Transform3D<>·RenderItem3D<>·SceneLight<>·SceneOccluder<>)는 맥락의 고정 주소 풀(TicketVector)에
+// 있고, 노드 엔티티에는 그 칸을 가리키는 컴포넌트(period NEVER)만 붙습니다. 컴포넌트가 떨어지거나 수거되면 티켓이 풀 칸을 놓고,
+// 객체 소멸이 씬 등록을 풉니다(RenderItem3D 등의 소멸자). 풀은 조각마다 연속이라 씬의 당김이 흩어지지 않습니다.
+// 객체를 바꾸려면 컴포넌트의 포인터로 직접 부릅니다(getComponent<StageLight>()->light->setColor(…)).
+//
+// 부품(파일의 type)과 칸:
+//   Transform   position(vec3)·rotation(quat)·scale(vec3). 노드 부모도 Transform 이 있으면 그 자식으로 잇습니다(칸 값은 지역).
+//               부모에 Transform 이 없으면 뿌리입니다(조상을 더 거슬러 찾지 않음).
+//   RenderItem  mesh(애셋 경로 MeshAsset, 또는 기본 도형 "yr:…")·material(애셋 경로, registerParts 의 형식)·motion(STATIC·DYNAMIC·SEMI)·
+//               boundsMin·boundsMax(vec3, 안 주면 메시 경계)·first·count(인덱스 범위, count 0 이면 메시 전체).
+//               노드의 Transform 에 출처를 붙이고(없으면 항등) 씬에 등록합니다. 경계가 비면 등록하지 않고 칸 오류로 셉니다.
+//   Light       kind(DIRECTIONAL·POINT·SPOT)·color(vec3)·intensity·range·spotAngles(vec2 안쪽·바깥 반각)·motion. 그림자는 윗단 코드.
+//   Occluder    shape(BOX·QUAD·SPHERE)·center(vec3)·extent(vec3 반 크기, 구는 x 가 반지름)·motion.
+//   Camera      projection(PERSPECTIVE·ORTHOGRAPHIC)·fovY·near·far(0 이면 무한 원근)·height(직교 세로 높이). 노드에 Transform 이
+//               있어야 합니다(없으면 칸 오류). 보기에 거는 것은 윗단이 applyTo 로 합니다.
+// 칸 값은 객체의 setter 를 거칩니다. setter 가 거절하면(음수 색 등) 그 칸만 버리고 칸 오류로 셉니다. write 는 객체의 지금 값을 씁니다.
+//
+// 기본 도형(축 7 (가)): 메시 경로가 "yr:" 로 시작하면 관리자에 주문하지 않고 맥락이 정점을 만들어 올립니다(경로별 캐시, 맥락 수명).
+//   yr:box hx hy hz      상자(면 +X −X +Y −Y +Z −Z, 면마다 사각형 둘)
+//   yr:plane hx hz       XZ 판, 법선 +Y
+//   yr:quad hx hy        XY 판, 법선 −Z
+//   yr:sphere r 경도 위도  UV 구(경도 ≥ 3, 위도 ≥ 2)
+// 정점은 48B(위치·법선·uv·접선 (0, 0, 0, 1)), 인덱스 u16 입니다. 상자·판은 GPU 시험 블록(lighting·deferred·shadow)이 손으로 만드는
+// 배열과 같은 바이트입니다(J3 의 전후 이미지 차 0).
+//
+// 수명: 풀은 맥락과 참조 컴포넌트가 함께 쥡니다(공유). 엔티티는 죽은 뒤 다음 수거 패스에서야 컴포넌트가 떨어지므로, 장을 내리고 바로
+//       맥락을 없애도 됩니다 — 풀은 마지막 컴포넌트가 떨어질 때 풀립니다. 맥락이 사라지면 기본 도형 캐시도 사라지지만, 놓인 항목은 메시
+//       핸들을 따로 쥡니다. 씬은 맥락·항목보다 먼저 사라져도 됩니다(씬이 남은 등록을 지움). 스레드: tick 전용.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "yr_material.h"
+#include "yr_scene.h"
+#include "../core/yr_stage.h"
+#include "../core/yr_ticket_vector.h"
+
+namespace yr {
+
+    class StageSceneContext;
+    class View3D;
+
+    namespace detail {
+        /// 풀 칸: 객체 + 씬에 등록했는지.
+        template<class T> struct StageSlot {
+            T object;
+            bool registered = false;
+        };
+        /// 맥락의 고정 주소 풀. 맥락과 참조 컴포넌트가 함께 쥡니다.
+        struct StageScenePools {
+            TicketVector<Transform3D<>> transforms;
+            TicketVector<StageSlot<RenderItem3D<>>> items;
+            TicketVector<StageSlot<SceneLight<>>> lights;
+            TicketVector<StageSlot<SceneOccluder<>>> occluders;
+        };
+    }
+
+    /// 기본 도형. 예약 경로를 읽고 정점·인덱스를 만듭니다(GPU 없이). 맥락이 이것으로 메시를 올립니다.
+    class BuiltinShape {
+    public:
+        /// 예약 경로 앞머리.
+        static constexpr const char* PREFIX = "yr:";
+        /// 정점 하나(48B).
+        struct Vertex {
+            float px, py, pz;
+            float nx, ny, nz;
+            float u, v;
+            float tx, ty, tz, tw;
+        };
+        enum class Kind : uint8_t { BOX, PLANE, QUAD, SPHERE };
+
+        /// 예약 경로(PREFIX 로 시작)인가.
+        static bool isReserved(const std::string& path);
+        /// 예약 경로를 읽습니다. 도형 이름·수의 개수·범위(크기 > 0, 유한, 구 분할 경도 3~255·위도 2~255)가 맞지 않으면 false.
+        static bool parse(const std::string& path, BuiltinShape* out);
+        /// 정점·인덱스를 만듭니다(덮어씀).
+        void build(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) const;
+        /// 지역 경계.
+        AABB3D bounds() const;
+
+        Kind kind = Kind::BOX;
+        /// 상자 hx hy hz, 판 hx hz, 사각형 hx hy, 구 r.
+        float size[3] = { 0.5f, 0.5f, 0.5f };
+        /// 구의 경도·위도 분할.
+        uint32_t slices = 0;
+        uint32_t stacks = 0;
+    };
+
+    /// Transform 부품. 풀의 Transform3D<> 를 가리킵니다.
+    struct StageTransform {
+        Transform3D<>* transform = nullptr;
+        /// 풀(티켓보다 늦게 소멸).
+        SharedPtr<detail::StageScenePools> pools;
+        /// 풀 칸의 소유자(마지막에 선언 — 먼저 소멸해 객체를 놓음).
+        UniqueTicket ticket;
+    };
+
+    /// RenderItem 부품. 풀의 RenderItem3D<> 를 가리키고, 메시·머티리얼 애셋 참조를 쥡니다.
+    struct StageRenderItem {
+        AssetRef<MeshAsset> mesh;
+        /// 기본 도형(맥락 캐시, 맥락 수명).
+        const void* shape = nullptr;
+        /// 머티리얼 애셋 참조(registerParts 의 형식).
+        std::unique_ptr<StageAssetHold> material;
+        /// 놓는 동안 모은 boundsMin·boundsMax(빈 AABB 면 메시 경계를 씀). 놓은 뒤의 경계는 item 의 값입니다.
+        AABB3D bounds;
+        RenderItem3D<>* item = nullptr;
+        SharedPtr<detail::StageScenePools> pools;
+        UniqueTicket ticket;
+    };
+
+    /// Light 부품. 풀의 SceneLight<> 를 가리킵니다.
+    struct StageLight {
+        SceneLight<>* light = nullptr;
+        SharedPtr<detail::StageScenePools> pools;
+        UniqueTicket ticket;
+    };
+
+    /// Occluder 부품. 풀의 SceneOccluder<> 를 가리킵니다.
+    struct StageOccluder {
+        SceneOccluder<>* occluder = nullptr;
+        SharedPtr<detail::StageScenePools> pools;
+        UniqueTicket ticket;
+    };
+
+    /// Camera 부품. 투영 값과 노드의 Transform(풀 칸, 놓을 때 잡음)을 듭니다. 풀 객체가 따로 없습니다(엔진의 카메라는 View3D 의 말단).
+    struct StageCamera {
+        enum class Projection : uint8_t { PERSPECTIVE, ORTHOGRAPHIC };
+        Projection projection = Projection::PERSPECTIVE;
+        float fovY = 1.04719755f;
+        float zNear = 0.1f;
+        /// 0 이면 무한 원근(원근만).
+        float zFar = 0.0f;
+        float height = 10.0f;
+        /// 노드의 Transform. 노드에서 Transform 을 떼면 가리키는 것이 사라집니다(applyTo 전에 윗단이 확인).
+        Transform3D<>* transform = nullptr;
+
+        /// view.camera 를 노드의 Transform 에 붙이고 투영을 정합니다. Transform 이 없거나 값이 잘못되면(보기가 알림) false.
+        bool applyTo(View3D& view) const;
+    };
+
+    /// 빌트인 부품의 놓기 맥락. 씬 하나와 고정 주소 풀·기본 도형 캐시를 듭니다. 복사·이동하지 않습니다.
+    class StageSceneContext {
+    public:
+        /// Manager 인자(getComponent 에 같은 인자로 씀).
+        static constexpr uint32_t PERIOD = NEVER;
+
+        /// 놓을 씬(nullptr 이면 씬에 등록하지 않고 풀만 씀 — 시험·툴).
+        explicit StageSceneContext(Scene3D<>* scene);
+        ~StageSceneContext();
+        StageSceneContext(const StageSceneContext&) = delete;
+        StageSceneContext& operator=(const StageSceneContext&) = delete;
+
+        /// 빌트인 부품 다섯을 registry 에 넣습니다. M 은 머티리얼 애셋 형식(Material 을 이은 것, 관리자에 그 로더가 있어야 함).
+        /// 이름이 이미 있으면 그 부품만 알리고 넘어가며 false.
+        template<class M> bool registerParts(StageRegistry& registry);
+
+        Scene3D<>* scene() const noexcept { return scene_; }
+
+        /// 진단용 수치(풀에 산 칸, 그중 씬에 등록된 것, 기본 도형 캐시). 내린 장의 칸은 수거 패스 뒤에 빠집니다.
+        struct Stats {
+            uint32_t transforms = 0;
+            uint32_t items = 0;
+            uint32_t lights = 0;
+            uint32_t occluders = 0;
+            uint32_t itemsRegistered = 0;
+            uint32_t lightsRegistered = 0;
+            uint32_t occludersRegistered = 0;
+            uint32_t shapes = 0;
+            /// 메시 생성에 실패한 기본 도형 수(캐시에 실패로 남음).
+            uint32_t shapeFailures = 0;
+        };
+        Stats stats();
+
+        /// 기본 도형 캐시의 하나(맥락 수명). hold 의 type 은 typeId<BuiltinShape>().
+        struct ShapeMesh {
+            Mesh mesh;
+            uint32_t indexCount = 0;
+            AABB3D bounds;
+        };
+
+    private:
+
+        /// 부품 다섯의 기술(yr_stage_scene.cpp). material 은 registerParts 가 만든 머티리얼 칸.
+        bool registerCommon(StageRegistry& registry, StageFieldDesc&& material);
+
+        Scene3D<>* scene_;
+        SharedPtr<detail::StageScenePools> pools;
+        std::unordered_map<std::string, std::unique_ptr<ShapeMesh>> shapes;
+        uint32_t shapeFailures = 0;
+    };
+
+    template<class M> bool StageSceneContext::registerParts(StageRegistry& registry) {
+        static_assert(std::is_base_of_v<Material, M>, "머티리얼 형식은 Material 을 이어야 합니다");
+        StageFieldDesc d;
+        d.name = "material";
+        d.type = StageFieldType::ASSET;
+        d.assetType = typeId<M>();
+        d.assetLoad = &StageAssetOrder<M>::load;
+        d.set = +[](void* part, const void* value) -> bool {
+            const StageAssetHold* hold = *static_cast<const StageAssetHold* const*>(value);
+            if (!hold || hold->type != typeId<M>()) { return false; }
+            StageRenderItem& r = *static_cast<StageRenderItem*>(part);
+            auto h = std::make_unique<StageAssetRef<M>>();
+            h->type = typeId<M>();
+            h->ref = static_cast<const StageAssetRef<M>*>(hold)->ref;
+            r.item->setMaterial(h->ref.get());
+            r.material = std::move(h);
+            return true;
+        };
+        return registerCommon(registry, std::move(d));
+    }
+}
+
+#endif // YR_STAGE_SCENE_H_

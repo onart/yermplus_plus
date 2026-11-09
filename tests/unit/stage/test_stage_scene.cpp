@@ -1,0 +1,645 @@
+// 초기화의 장 빌트인 부품(spec-12 J2) CPU 단위 시험. tests/unit/stage/build.bat 이 test_stage 와 함께 빌드합니다.
+//   풀 칸·씬 등록 수(내리면 0), Transform 부모 잇기, 빌트인 칸 왕복(write → 다시 놓기), 기본 도형 바이트(GPU 블록의 makeQuads 사본과 대조),
+//   메시·머티리얼 애셋 기다림·실패(부품만 빔), setter 거절·마무리 실패, 기본 도형 캐시.
+// GPU 가 없으므로 그래픽스 앞면 함수는 fake_gfx.cpp 의 가짜가 정의합니다(메시는 가짜 핸들, 그 밖은 빈 핸들).
+
+#include "../../../src/scene/yr_stage_scene.h"
+#include "../../../src/core/yr_mesh_format.h"
+#include "../../../src/core/yr_pack_format.h"
+#include "../../../src/core/yr_update.h"
+#include "../../../src/platform/yr_file.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace yr;
+
+namespace yr {
+    extern int g_fakeMeshCreated;
+    extern int g_fakeMeshDisposed;
+    extern bool g_fakeMeshFail;
+}
+
+static int g_checks = 0;
+static int g_failed = 0;
+static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
+#define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
+
+// ---------------------------------------------------------------- 시험 머티리얼(GPU 없이 만들어지는 Material)
+
+struct TestMaterial : Material {
+    std::string tag;
+};
+
+namespace yr {
+    template<> struct AssetLoader<TestMaterial> {
+        static constexpr AssetType TYPE = AssetType::MATERIAL;
+        static constexpr bool HAS_DEPENDENCIES = false;
+        using Staged = std::string;
+        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
+        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+            out->assign(bytes.begin(), bytes.end());
+            *detail = 77;
+            return *out != "bad";
+        }
+        template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, TestMaterial* out, uint32_t*) {
+            out->tag = std::move(staged);
+            return true;
+        }
+    };
+}
+
+// ---------------------------------------------------------------- 메모리 팩(형식 섞임)
+
+class MemoryPack {
+public:
+    void add(AssetType type, const char* path, std::string bytes) { files.push_back({ type, path, std::move(bytes) }); }
+    bool attach() {
+        // 항목은 (타입, 경로) 순.
+        std::vector<size_t> order(files.size());
+        for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
+        auto less = [&](size_t a, size_t b) {
+            return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
+        };
+        for (size_t i = 0; i < order.size(); ++i) {
+            for (size_t j = i + 1; j < order.size(); ++j) {
+                if (less(order[j], order[i])) { std::swap(order[i], order[j]); }
+            }
+        }
+        std::string paths = "t";
+        paths.push_back('\0');
+        std::vector<PackEntry> entries;
+        std::string region;
+        for (size_t i : order) {
+            PackEntry e{};
+            e.type = files[i].type;
+            e.pathOffset = uint32_t(paths.size());
+            e.pathLength = uint32_t(files[i].path.size());
+            paths += files[i].path;
+            paths.push_back('\0');
+            e.region = 0;
+            while (region.size() % 8) { region.push_back('\0'); }
+            e.offset = region.size();
+            e.size = files[i].bytes.size();
+            region += files[i].bytes;
+            entries.push_back(e);
+        }
+        PackFileHeader h{};
+        h.magic = PACK_FILE_MAGIC;
+        h.version = PACK_FILE_VERSION;
+        h.bundleCount = 1;
+        h.regionCount = 1;
+        h.entryCount = uint32_t(entries.size());
+        h.pathBytes = uint32_t(paths.size());
+        size_t tableEnd = sizeof(h) + sizeof(PackBundle) + sizeof(PackRegion) + entries.size() * sizeof(PackEntry) + paths.size();
+        const size_t regionOffset = (tableEnd + 7) & ~size_t(7);
+        h.fileSize = regionOffset + region.size();
+        PackBundle b{ 0, 1, 0, 1 };
+        PackRegion g{};
+        g.codec = PackCodec::NONE;
+        g.bundle = 0;
+        g.offset = regionOffset;
+        g.storedSize = region.size();
+        g.rawSize = region.size();
+        bytes.assign(size_t(h.fileSize), 0);
+        uint8_t* p = bytes.data();
+        std::memcpy(p, &h, sizeof(h)); p += sizeof(h);
+        std::memcpy(p, &b, sizeof(b)); p += sizeof(b);
+        std::memcpy(p, &g, sizeof(g)); p += sizeof(g);
+        if (!entries.empty()) { std::memcpy(p, entries.data(), entries.size() * sizeof(PackEntry)); }
+        p += entries.size() * sizeof(PackEntry);
+        std::memcpy(p, paths.data(), paths.size());
+        std::memcpy(bytes.data() + regionOffset, region.data(), region.size());
+        return attachAssetPack(bytes.data(), bytes.size());
+    }
+private:
+    struct File { AssetType type; std::string path; std::string bytes; };
+    std::vector<File> files;
+    std::vector<uint8_t> bytes;
+};
+
+/// CPU 사본만 있는 삼각형 하나짜리 .yrmesh(경계 [-1, 1]³ 중 z 는 [0, 2]).
+static std::string cpuMesh() {
+    MeshFileHeader h{};
+    h.magic = MESH_FILE_MAGIC;
+    h.version = MESH_FILE_VERSION;
+    h.flags = MESH_FILE_CPU_COPY;
+    h.vertexCount = 3;
+    h.positionFormat = uint32_t(MeshPositionFormat::FLOAT3);
+    h.indexCount = 3;
+    h.indexSize = 4;
+    h.partCount = 1;
+    h.lodCount = 1;
+    h.materialSlotCount = 1;
+    h.bounds = { { -1, -1, 0 }, { 1, 1, 2 }, { 0, 0, 1 }, 1.8f };
+    MeshFileLod lod{ 0.0f, 0 };
+    MeshFilePart part{ 0, 3, 0, 0, h.bounds };
+    const float pos[9] = { -1, -1, 0, 1, -1, 1, 0, 1, 2 };
+    const uint32_t idx[3] = { 0, 1, 2 };
+    std::string s;
+    s.append(reinterpret_cast<const char*>(&h), sizeof(h));
+    s.append(reinterpret_cast<const char*>(&lod), sizeof(lod));
+    s.append(reinterpret_cast<const char*>(&part), sizeof(part));
+    s.append(reinterpret_cast<const char*>(pos), sizeof(pos));
+    s.append(reinterpret_cast<const char*>(idx), sizeof(idx));
+    return s;
+}
+
+static void reap() {
+    for (int i = 0; i < 3; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+}
+
+static StageRecord parseOk(const char* text) {
+    StageRecord r;
+    uint32_t line = 0;
+    const StageRecord::Result res = StageRecord::parse(text, std::strlen(text), &r, &line);
+    CHECK(res == StageRecord::Result::OK);
+    if (res != StageRecord::Result::OK) { std::printf("  parse result %u line %u\n", uint32_t(res), line); }
+    return r;
+}
+
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
+
+// ---------------------------------------------------------------- 기본 도형 바이트
+
+/// tests/gpu/block_lighting.cpp·block_deferred.cpp·block_shadow.cpp 의 makeQuads 사본(블록이 바뀌면 같이 바꿈).
+struct BlockV { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
+static void blockQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces, std::vector<BlockV>* vtx, std::vector<uint16_t>* idx) {
+    for (int f = 0; f < faces; ++f) {
+        const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
+        const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };
+        const uint16_t b = uint16_t(vtx->size());
+        for (int i = 0; i < 4; ++i) { vtx->push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+        const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
+        idx->insert(idx->end(), q, q + 6);
+    }
+}
+/// block_shadow.cpp 의 makeBox(lighting·deferred 의 상자도 같은 식).
+static void blockBox(const vec3& h, std::vector<BlockV>* vtx, std::vector<uint16_t>* idx) {
+    const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+    const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
+    const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
+    const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
+    const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
+    blockQuads(cs, us, vs, ns, 6, vtx, idx);
+}
+
+static bool sameBytes(const char* path, const std::vector<BlockV>& bv, const std::vector<uint16_t>& bi) {
+    BuiltinShape s;
+    if (!BuiltinShape::parse(path, &s)) { std::printf("  parse failed: %s\n", path); return false; }
+    std::vector<BuiltinShape::Vertex> v;
+    std::vector<uint16_t> i;
+    s.build(&v, &i);
+    static_assert(sizeof(BuiltinShape::Vertex) == sizeof(BlockV) && sizeof(BlockV) == 48, "48B vertex");
+    const bool ok = v.size() == bv.size() && i == bi && std::memcmp(v.data(), bv.data(), v.size() * sizeof(BlockV)) == 0;
+    if (!ok) { std::printf("  bytes differ: %s (%zu/%zu vertices)\n", path, v.size(), bv.size()); }
+    return ok;
+}
+
+static void testShapeBytes() {
+    // 상자: lighting·deferred 0.6, shadow 의 셋
+    const vec3 boxes[4] = { vec3(0.6f, 0.6f, 0.6f), vec3(0.5f, 0.5f, 0.5f), vec3(0.4f, 1.25f, 0.4f), vec3(0.3f, 0.5f, 12.0f) };
+    const char* boxPaths[4] = { "yr:box 0.6 0.6 0.6", "yr:box 0.5 0.5 0.5", "yr:box 0.4 1.25 0.4", "yr:box  0.3 0.5   12" };
+    for (int k = 0; k < 4; ++k) {
+        std::vector<BlockV> bv;
+        std::vector<uint16_t> bi;
+        blockBox(boxes[k], &bv, &bi);
+        CHECK(sameBytes(boxPaths[k], bv, bi));
+    }
+    // 바닥: lighting·deferred (10, 15), shadow (20, 31)
+    const float floors[2][2] = { { 10, 15 }, { 20, 31 } };
+    const char* floorPaths[2] = { "yr:plane 10 15", "yr:plane 20 31" };
+    for (int k = 0; k < 2; ++k) {
+        std::vector<BlockV> bv;
+        std::vector<uint16_t> bi;
+        const vec3 c(0, 0, 0), u(0, 0, floors[k][1]), v(floors[k][0], 0, 0), n(0, 1, 0);
+        blockQuads(&c, &u, &v, &n, 1, &bv, &bi);
+        CHECK(sameBytes(floorPaths[k], bv, bi));
+    }
+    // 세운 판: deferred 의 pane (0.9, 0.7)
+    {
+        std::vector<BlockV> bv;
+        std::vector<uint16_t> bi;
+        const vec3 c(0, 0, 0), u(0, 0.7f, 0), v(0.9f, 0, 0), n(0, 0, -1);
+        blockQuads(&c, &u, &v, &n, 1, &bv, &bi);
+        CHECK(sameBytes("yr:quad 0.9 0.7", bv, bi));
+    }
+    // 구: 개수, 단위 법선, 바깥 감김
+    {
+        BuiltinShape s;
+        CHECK(BuiltinShape::parse("yr:sphere 2 8 4", &s) && s.kind == BuiltinShape::Kind::SPHERE && s.slices == 8 && s.stacks == 4);
+        std::vector<BuiltinShape::Vertex> v;
+        std::vector<uint16_t> i;
+        s.build(&v, &i);
+        CHECK(v.size() == 9 * 5 && i.size() == 8 * 4 * 6);
+        bool unit = true, outward = true;
+        int counted = 0;
+        for (const auto& x : v) {
+            unit = unit && near(x.nx * x.nx + x.ny * x.ny + x.nz * x.nz, 1.0f) && near(x.px, 2 * x.nx) && near(x.py, 2 * x.ny) && x.tw == 1;
+        }
+        for (size_t t = 0; t < i.size(); t += 3) {
+            const auto& a = v[i[t]];
+            const auto& b = v[i[t + 1]];
+            const auto& c = v[i[t + 2]];
+            const vec3 e1(b.px - a.px, b.py - a.py, b.pz - a.pz), e2(c.px - a.px, c.py - a.py, c.pz - a.pz);
+            const vec3 n(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x);
+            if (n.x * n.x + n.y * n.y + n.z * n.z < 1e-8f) { continue; }   // 극의 퇴화 삼각형
+            ++counted;
+            const vec3 m((a.px + b.px + c.px) / 3, (a.py + b.py + c.py) / 3, (a.pz + b.pz + c.pz) / 3);
+            outward = outward && (n.x * m.x + n.y * m.y + n.z * m.z) > 0;
+        }
+        CHECK(unit && outward && counted == 8 * 2 * 2 + 8 * 2);   // 가운데 두 줄은 사각형마다 둘, 극 두 줄은 하나(하나는 퇴화)
+        const AABB3D bb = s.bounds();
+        CHECK(bb.min.x == -2 && bb.max.y == 2);
+    }
+    // 경계
+    {
+        BuiltinShape s;
+        CHECK(BuiltinShape::parse("yr:plane 3 4", &s));
+        const AABB3D b = s.bounds();
+        CHECK(b.min.x == -3 && b.max.x == 3 && b.min.y == 0 && b.max.y == 0 && b.min.z == -4 && b.max.z == 4 && !b.isEmpty());
+        CHECK(BuiltinShape::parse("yr:quad 3 4", &s) && s.bounds().max.y == 4 && s.bounds().max.z == 0);
+        CHECK(BuiltinShape::parse("yr:box 1 2 3", &s) && s.bounds().min.z == -3);
+    }
+    // 잘못된 경로
+    BuiltinShape s;
+    CHECK(BuiltinShape::isReserved("yr:x") && !BuiltinShape::isReserved("meshes/a") && !BuiltinShape::isReserved("yr"));
+    CHECK(!BuiltinShape::parse("meshes/box", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 2", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 2 3 4", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 2 x", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 2 3x", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 -2 3", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 0 3", &s));
+    CHECK(!BuiltinShape::parse("yr:box 1 inf 3", &s));
+    CHECK(!BuiltinShape::parse("yr:cube 1 1 1", &s));
+    CHECK(!BuiltinShape::parse("yr:plane 1", &s));
+    CHECK(!BuiltinShape::parse("yr:plane 1+2", &s));   // 수 뒤가 공백이 아님
+    CHECK(!BuiltinShape::parse("yr:sphere 1 2 2", &s));
+    CHECK(!BuiltinShape::parse("yr:sphere 1 3 1", &s));
+    CHECK(!BuiltinShape::parse("yr:sphere 1 3.5 2", &s));
+    CHECK(!BuiltinShape::parse("yr:sphere 1 256 2", &s));
+    CHECK(BuiltinShape::parse("yr:sphere 1 3 2", &s) && BuiltinShape::parse("yr:sphere 1 255 255", &s));
+}
+
+// ---------------------------------------------------------------- 시험 장 파일
+
+static const char* const SCENE = R"({ "stage": 1, "nodes": [
+    { "key": "floor", "parts": [
+        { "type": "Transform", "position": [0, -0.6, 10] },
+        { "type": "RenderItem", "mesh": "yr:plane 10 15", "material": "mats/floor", "motion": "STATIC" } ],
+      "children": [
+        { "key": "box", "parts": [
+            { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "mats/red", "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] },
+            { "type": "Transform", "position": [1, 0.6, 0], "rotation": [0, 0.19866933, 0, 0.98006658] } ] },
+        { "key": "rock", "parts": [
+            { "type": "Transform", "position": [0, 0, 2] },
+            { "type": "RenderItem", "mesh": "meshes/tri", "material": "mats/red", "motion": "SEMI" } ] } ] },
+    { "key": "sun", "parts": [ { "type": "Transform", "rotation": [0.38268343, 0, 0, 0.92387953] },
+        { "type": "Light", "kind": "DIRECTIONAL", "color": [1, 0.95, 0.85], "intensity": 1.2 } ] },
+    { "key": "spot", "parts": [ { "type": "Transform", "position": [-4, 3.5, 4] },
+        { "type": "Light", "kind": "SPOT", "range": 16, "intensity": 45, "spotAngles": [0.35, 0.55], "motion": "STATIC" } ] },
+    { "key": "wall", "parts": [ { "type": "Transform", "position": [0, 0, 3] },
+        { "type": "Occluder", "shape": "SPHERE", "center": [0, 1, 0], "extent": [2, 0, 0] } ] },
+    { "key": "cam", "parts": [ { "type": "Transform", "position": [0, 2, -1] },
+        { "type": "Camera", "fovY": 0.9, "near": 0.1, "far": 100 } ] }
+] })";
+
+
+static const char* const FAILS = R"({ "stage": 1, "nodes": [
+    { "key": "a", "parts": [ { "type": "Transform" },
+        { "type": "RenderItem", "mesh": "yr:box 1 1 1", "material": "mats/bad" } ] },
+    { "key": "b", "parts": [ { "type": "Transform" },
+        { "type": "RenderItem", "mesh": "meshes/none", "material": "mats/red" },
+        { "type": "Light", "intensity": 2 } ] },
+    { "key": "c", "parts": [ { "type": "RenderItem", "mesh": "yr:box 1 1 1", "material": "mats/bad" } ] },
+    { "key": "d", "parts": [ { "type": "RenderItem", "mesh": "yr:box 2 2 2" } ] }
+] })";
+
+// ---------------------------------------------------------------- 시험
+
+static void testPlaceAndUnload(AssetManager& assets, const StageRegistry& reg, StageSceneContext& ctx, Scene3D<>& scene) {
+    const int meshes0 = g_fakeMeshCreated;
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "scene.yrstage", reg));
+        CHECK(s.failures() == 0 && s.lastReason() == Stage::Reason::NONE);
+        CHECK(s.stats().assets == 5 && s.stats().assetOrders == 3);   // 도형 둘은 맥락이, 메시 하나·머티리얼 둘은 관리자가
+        const StageSceneContext::Stats st = ctx.stats();
+        CHECK(st.transforms == 7 && st.items == 3 && st.itemsRegistered == 3 && st.lights == 2 && st.lightsRegistered == 2);
+        CHECK(st.occluders == 1 && st.occludersRegistered == 1 && st.shapes == 2);
+        CHECK(g_fakeMeshCreated == meshes0 + 2);
+
+        // Transform 부모: box·rock 은 floor 의 자식, 지역 값은 파일 그대로
+        const Entity box = s.find(StageKey("box"));
+        const auto bt = box.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        CHECK(bt && near(bt->transform->getLocalPosition().x, 1.0f) && near(bt->transform->getLocalPosition().y, 0.6f));
+        const vec3 g = bt->transform->getGlobalPosition();
+        CHECK(near(g.x, 1.0f) && near(g.y, 0.0f) && near(g.z, 10.0f));
+        const auto rt = s.find(StageKey("rock")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        CHECK(rt && near(rt->transform->getGlobalPosition().z, 12.0f) && near(rt->transform->getGlobalPosition().y, -0.6f));
+
+        // 렌더 항목: 출처·기하·경계·머티리얼·구분
+        const auto bi = box.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(bi && bi->shape && !bi->mesh && bi->item->getGeometry().count == 36 && bi->item->getGeometry().mesh);
+        CHECK(bi->item->getLocalAABB().max.x == 0.9f && bi->item->getMotion() == SceneMotion::DYNAMIC);
+        CHECK(bi->item->getMaterial() && static_cast<TestMaterial*>(bi->item->getMaterial())->tag == "red");
+        CHECK(near(bi->item->source.getGlobalTransform().col(3).x, 1.0f));   // 출처가 노드 Transform 을 당김
+        const auto fi = s.find(StageKey("floor")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(fi && fi->item->getGeometry().count == 6 && fi->item->getMotion() == SceneMotion::STATIC && fi->item->getLocalAABB().max.z == 15.0f);
+        CHECK(static_cast<TestMaterial*>(fi->item->getMaterial())->tag == "floor");
+        const auto ri = s.find(StageKey("rock")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(ri && ri->mesh && !ri->shape && ri->item->getGeometry().count == 3 && !ri->item->getGeometry().mesh);   // CPU 사본만인 메시
+        CHECK(ri->item->getLocalAABB().max.z == 2.0f && ri->item->getMotion() == SceneMotion::SEMI);
+        CHECK(ri->item->getMaterial() == bi->item->getMaterial());   // 같은 경로는 한 애셋
+
+        // 빛·가리개·카메라
+        const auto sun = s.find(StageKey("sun")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        CHECK(sun && sun->light->getType() == LightType::DIRECTIONAL && near(sun->light->getIntensity(), 1.2f) && near(sun->light->getColor().y, 0.95f));
+        const auto spot = s.find(StageKey("spot")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        CHECK(spot && spot->light->getType() == LightType::SPOT && near(spot->light->getOuterAngle(), 0.55f) && spot->light->getMotion() == SceneMotion::STATIC);
+        CHECK(near(spot->light->source.getGlobalTransform().col(3).y, 3.5f));
+        const auto wall = s.find(StageKey("wall")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
+        CHECK(wall && wall->occluder->getShape() == OccluderShape::SPHERE && wall->occluder->getRadius() == 2.0f && wall->occluder->getCenter().y == 1.0f);
+        CHECK(near(wall->occluder->source.getGlobalTransform().col(3).z, 3.0f));
+        // 씬에 실제로 등록됨: 다시 더하면 거절(알림), 빼고 다시 더하면 됨
+        CHECK(!scene.add(bi->item) && !scene.addLight(sun->light) && !scene.addOccluder(wall->occluder));
+        scene.removeLight(sun->light);
+        CHECK(scene.addLight(sun->light));
+        const auto cam = s.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+        CHECK(cam && cam->transform && near(cam->fovY, 0.9f) && cam->zFar == 100.0f);
+        {
+            View3D view;
+            CHECK(cam->applyTo(view));
+            CHECK(near(view.camera.getGlobalTransform().col(3).y, 2.0f));
+            StageCamera ortho;
+            ortho.projection = StageCamera::Projection::ORTHOGRAPHIC;
+            CHECK(!ortho.applyTo(view));   // Transform 없음
+            ortho.transform = cam->transform;
+            CHECK(!ortho.applyTo(view));   // 직교는 far 가 있어야 함
+            ortho.zFar = 50.0f;
+            CHECK(ortho.applyTo(view));
+        }
+
+        // 런타임에 부품을 떼면 풀 칸과 씬 등록이 놓임
+        s.find(StageKey("spot")).removeComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        reap();
+        CHECK(ctx.stats().lights == 1 && ctx.stats().lightsRegistered == 1);
+    }
+    // 장이 내려가면(소멸) 풀 칸·씬 등록이 0
+    reap();
+    const StageSceneContext::Stats st = ctx.stats();
+    CHECK(st.transforms == 0 && st.items == 0 && st.lights == 0 && st.occluders == 0);
+    CHECK(st.itemsRegistered == 0 && st.lightsRegistered == 0 && st.occludersRegistered == 0);
+    CHECK(st.shapes == 2);   // 도형 캐시는 맥락 수명
+
+    // 다시 놓으면 도형은 캐시에서(메시를 다시 만들지 않음)
+    const int meshes1 = g_fakeMeshCreated;
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "scene.yrstage", reg));
+        CHECK(g_fakeMeshCreated == meshes1 && ctx.stats().items == 3);
+        s.unload();
+        CHECK(s.state() == Stage::State::UNLOADED);
+    }
+    reap();
+    CHECK(ctx.stats().items == 0 && ctx.stats().transforms == 0);
+}
+
+static void testAssetFailures(AssetManager& assets, const StageRegistry& reg, StageSceneContext& ctx) {
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "fails.yrstage", reg));   // 애셋 실패에도 READY
+        CHECK(s.state() == Stage::State::READY);
+        // a·c: 머티리얼 실패로 RenderItem 만 빠짐, b: 메시 없음으로 RenderItem 만 빠짐(Light 는 붙음)
+        CHECK(s.stats().partsDropped == 3 && s.failures() == 3 && s.lastReason() == Stage::Reason::ASSET_FAILED);
+        CHECK(s.find(StageKey("a")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>());
+        CHECK(!s.find(StageKey("a")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>());
+        CHECK(!s.find(StageKey("b")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>());
+        CHECK(s.find(StageKey("b")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>());
+        // d: 머티리얼 없이 도형만(그려지지는 않지만 등록됨), Transform 없음 → 출처 항등
+        const auto d = s.find(StageKey("d")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(d && !d->item->getMaterial() && !d->item->source.hasParent());
+        CHECK(ctx.stats().items == 1 && ctx.stats().itemsRegistered == 1 && ctx.stats().lights == 1);
+        // 마지막 실패 애셋의 결과(순서: 모으기 순서로 mats/bad(DECODE) 가 먼저, meshes/none(READ) 가 뒤에 끝나면 READ)
+        CHECK(s.loadResult() == AssetLoadResult::DECODE || s.loadResult() == AssetLoadResult::READ);
+    }
+    reap();
+    CHECK(ctx.stats().items == 0 && ctx.stats().lights == 0 && ctx.stats().transforms == 0);
+
+    // 도형 메시 생성 실패: 그 부품만 빔, 캐시에 남지 않음
+    {
+        g_fakeMeshFail = true;
+        const uint32_t shapes = ctx.stats().shapes;
+        StageRecord r = parseOk(R"({ "stage": 1, "nodes": [ { "key": "x", "parts": [ { "type": "RenderItem", "mesh": "yr:box 3 3 3" } ] },
+                                                         { "key": "y", "parts": [ { "type": "RenderItem", "mesh": "yr:sphere 1 4 3" } ] } ] })");
+        Stage s;
+        CHECK(s.place(r, reg));
+        CHECK(s.stats().partsDropped == 2 && s.lastReason() == Stage::Reason::ASSET_FAILED && s.loadResult() == AssetLoadResult::DECODE && s.loadDetail() == 2);
+        CHECK(ctx.stats().shapes == shapes && ctx.stats().shapeFailures == 2);
+        g_fakeMeshFail = false;
+        // 잘못된 도형 경로
+        Stage t;
+        StageRecord bad = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "RenderItem", "mesh": "yr:box 1" } ] } ] })");
+        CHECK(t.place(bad, reg) && t.stats().partsDropped == 1 && t.loadDetail() == 1);
+        // 관리자 없는 place: 팩 경로는 NO_LOADER
+        Stage u;
+        StageRecord pack = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "RenderItem", "mesh": "meshes/tri" } ] } ] })");
+        CHECK(u.place(pack, reg) && u.stats().partsDropped == 1 && u.loadResult() == AssetLoadResult::NO_LOADER);
+    }
+    reap();
+    CHECK(ctx.stats().items == 0);
+}
+
+static void testFieldErrors(const StageRegistry& reg, StageSceneContext& ctx) {
+    StageRecord r = parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "t", "parts": [ { "type": "Transform", "rotation": [0, 0, 0, 2], "position": [1, 2, 3], "scale": [2, 2, 2] } ] },
+        { "key": "l", "parts": [ { "type": "Light", "color": [-1, 0, 0], "intensity": -1, "range": 0, "spotAngles": [0.6, 0.5], "kind": "POINT" } ] },
+        { "key": "o", "parts": [ { "type": "Occluder", "extent": [0, 1, 1], "center": [1, 1, 1] } ] },
+        { "key": "e", "parts": [ { "type": "RenderItem" } ] },
+        { "key": "c", "parts": [ { "type": "Camera" } ] },
+        { "key": "m", "parts": [ { "type": "Light", "motion": "SLOW" } ] },
+        { "key": "s", "parts": [ { "type": "Occluder", "extent": [2, 3, 1], "shape": "SPHERE" } ] },
+        { "key": "f", "parts": [ { "type": "RenderItem", "mesh": "yr:box 1 1 1", "first": 6 } ] }
+    ] })");
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        // 회전·색·세기·범위·각·반 크기(6) + 경계 없는 항목·Transform 없는 카메라(2, 마무리) + 모르는 enum 이름(1)
+        CHECK(s.failures() == 9);
+        const auto t = s.find(StageKey("t")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        CHECK(t && t->transform->getLocalRotation().w == 1.0f && t->transform->getLocalPosition().z == 3.0f && t->transform->getLocalScale().x == 2.0f);
+        const auto l = s.find(StageKey("l")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        CHECK(l && l->light->getColor().x == 1.0f && l->light->getIntensity() == 1.0f && l->light->getRange() == 10.0f && l->light->getType() == LightType::POINT);
+        const auto o = s.find(StageKey("o")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
+        CHECK(o && o->occluder->getHalfExtent().x == 0.5f && o->occluder->getCenter().x == 1.0f);
+        CHECK(ctx.stats().items == 2 && ctx.stats().itemsRegistered == 1);   // e 는 경계가 없어 등록 안 됨
+        const auto c = s.find(StageKey("c")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+        CHECK(c && !c->transform);
+        const auto sp = s.find(StageKey("s")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
+        CHECK(sp && sp->occluder->getShape() == OccluderShape::SPHERE && sp->occluder->getRadius() == 2.0f);   // 반 크기 x 가 반지름
+        const auto f = s.find(StageKey("f")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(f && f->item->getGeometry().first == 6 && f->item->getGeometry().count == 30);   // count 0 이면 first 뒤 전부
+    }
+    reap();
+    CHECK(ctx.stats().items == 0 && ctx.stats().lights == 0 && ctx.stats().occluders == 0);
+}
+
+static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
+    // 관리자 없이 놓을 수 있는 것(도형·빌트인)으로 write → parse → place → write 가 같은지, 값이 파일 그대로인지
+    const char* text = R"({ "stage": 1, "nodes": [
+        { "key": "root", "parts": [ { "type": "Transform", "position": [1, 2, 3], "scale": [1, 2, 1] } ],
+          "children": [
+            { "key": "item", "parts": [ { "type": "Transform", "position": [0, 1, 0], "rotation": [0, 0.6, 0, 0.8] },
+                { "type": "RenderItem", "mesh": "yr:box 0.5 1 2", "motion": "SEMI", "first": 6, "count": 12 } ] },
+            { "key": "lamp", "parts": [ { "type": "Light", "kind": "SPOT", "color": [0.5, 0.25, 1], "intensity": 3, "range": 7, "spotAngles": [0.25, 0.5], "motion": "STATIC" } ] },
+            { "key": "occ", "parts": [ { "type": "Occluder", "shape": "QUAD", "center": [0, 0, 1], "extent": [2, 3, 0], "motion": "SEMI" } ] },
+            { "key": "eye", "parts": [ { "type": "Transform" }, { "type": "Camera", "projection": "ORTHOGRAPHIC", "height": 6, "near": 0.5, "far": 40 } ] }
+          ] }
+    ] })";
+    StageRecord r = parseOk(text);
+    std::string a, b;
+    {
+        Stage s;
+        CHECK(s.place(r, reg) && s.failures() == 0);
+        a = s.write(reg);
+        const auto it = s.find(StageKey("item")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(it && it->item->getGeometry().first == 6 && it->item->getGeometry().count == 12 && it->item->getLocalAABB().max.z == 2.0f);
+        // 쓰기는 객체의 지금 값: 런타임에 바꾼 색이 들어감
+        s.find(StageKey("lamp")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>()->light->setColor(vec3(0.5f, 0.25f, 0.75f));
+        const std::string changed = s.write(reg);
+        CHECK(changed != a && changed.find("0.75") != std::string::npos);
+    }
+    reap();
+    {
+        StageRecord r2 = parseOk(a.c_str());
+        Stage s;
+        CHECK(s.place(r2, reg) && s.failures() == 0);
+        b = s.write(reg);
+        const auto lamp = s.find(StageKey("lamp")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        CHECK(lamp && lamp->light->getType() == LightType::SPOT && lamp->light->getRange() == 7.0f && lamp->light->getMotion() == SceneMotion::STATIC);
+        const auto occ = s.find(StageKey("occ")).getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>();
+        CHECK(occ && occ->occluder->getShape() == OccluderShape::QUAD && occ->occluder->getHalfExtent().y == 3.0f && occ->occluder->getMotion() == SceneMotion::SEMI);
+        const auto eye = s.find(StageKey("eye")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
+        CHECK(eye && eye->projection == StageCamera::Projection::ORTHOGRAPHIC && eye->height == 6.0f && eye->zFar == 40.0f);
+        const auto it = s.find(StageKey("item")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+        CHECK(it && near(it->transform->getLocalRotation().y, 0.6f) && near(it->transform->getGlobalPosition().y, 4.0f));   // 부모 배율 2
+        CHECK(ctx.stats().itemsRegistered == 1 && ctx.stats().occludersRegistered == 1 && ctx.stats().lightsRegistered == 1);
+    }
+    CHECK(a == b);
+    if (a != b) { std::printf("--- a\n%s--- b\n%s", a.c_str(), b.c_str()); }
+    CHECK(a.find("\"mesh\": \"yr:box 0.5 1 2\"") != std::string::npos && a.find("\"kind\": \"SPOT\"") != std::string::npos);
+    reap();
+}
+
+static void testAsync(AssetManager& assets, const StageRegistry& reg, StageSceneContext& ctx) {
+    // 장 파일이 캐시에 있어도 애셋을 기다리는 동안 LOADING(반쯤 놓인 장 없음)
+    Stage s;
+    const AssetOrder o = s.load(assets, "async.yrstage", reg);
+    CHECK(o != 0);
+    CHECK(s.state() == Stage::State::LOADING && s.nodeCount() == 0 && ctx.stats().items == 0);
+    for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    CHECK(s.state() == Stage::State::READY && ctx.stats().items == 1 && ctx.stats().itemsRegistered == 1);
+    CHECK(s.find(StageKey("q")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>()->item->getMaterial());
+    s.unload();
+    // 애셋을 기다리는 동안 내리면 애셋 주문도 취소, 아무것도 놓이지 않음
+    Stage c;
+    const AssetOrder co = c.load(assets, "async2.yrstage", reg);
+    CHECK(co != 0 && c.state() == Stage::State::LOADING);
+    assets.wait(co);   // 장 파일만 끝냄 → 애셋을 주문하고 기다림
+    CHECK(c.state() == Stage::State::LOADING && c.stats().assetOrders == 1);
+    c.unload();
+    for (int i = 0; i < 100; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    CHECK(c.state() == Stage::State::UNLOADED && c.nodeCount() == 0);
+    reap();
+    CHECK(ctx.stats().items == 0 && ctx.stats().transforms == 0);
+}
+
+static void testRegistry(StageSceneContext& ctx) {
+    StageRegistry r;
+    CHECK(ctx.registerParts<TestMaterial>(r));
+    CHECK(r.find("Transform") && r.find("RenderItem") && r.find("Light") && r.find("Occluder") && r.find("Camera"));
+    CHECK(r.find<StageLight>() == r.find("Light") && r.find("Light")->context == &ctx);
+    CHECK(!ctx.registerParts<TestMaterial>(r));   // 이미 있음
+    StageSceneContext other(nullptr);
+    StageRegistry r2;
+    CHECK(other.registerParts<TestMaterial>(r2));
+    // 씬 없는 맥락: 풀만 쓰고 등록하지 않음
+    {
+        Stage s;
+        StageRecord rec = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "RenderItem", "mesh": "yr:box 1 1 1" }, { "type": "Light" } ] } ] })");
+        CHECK(s.place(rec, r2) && s.failures() == 0);
+        CHECK(other.stats().items == 1 && other.stats().itemsRegistered == 0 && other.stats().lights == 1 && other.stats().lightsRegistered == 0);
+    }
+    reap();
+    CHECK(other.stats().items == 0);
+    // 장을 내리고 수거 전에 맥락을 없애도 됨(풀은 남은 컴포넌트가 쥠 — ASan 판이 해제 뒤 사용을 봄)
+    {
+        const int disposed = g_fakeMeshDisposed;
+        auto early = std::make_unique<StageSceneContext>(nullptr);
+        StageRegistry r3;
+        CHECK(early->registerParts<TestMaterial>(r3));
+        auto s = std::make_unique<Stage>();
+        StageRecord rec = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "RenderItem", "mesh": "yr:box 4 4 4" } ] },
+                                                         { "parts": [ { "type": "Transform" } ] }, { "parts": [ { "type": "Light" } ] },
+                                                         { "parts": [ { "type": "Occluder" } ] } ] })");
+        CHECK(s->place(rec, r3) && s->failures() == 0);
+        s.reset();
+        early.reset();
+        CHECK(g_fakeMeshDisposed == disposed);   // 항목이 아직 메시를 쥠
+        reap();
+        CHECK(g_fakeMeshDisposed == disposed + 1);
+    }
+}
+
+int main() {
+    MemoryPack pack;
+    pack.add(AssetType::STAGE, "scene.yrstage", SCENE);
+    pack.add(AssetType::STAGE, "fails.yrstage", FAILS);
+    pack.add(AssetType::STAGE, "async.yrstage", R"({ "stage": 1, "nodes": [ { "key": "q", "parts": [
+        { "type": "RenderItem", "mesh": "yr:quad 1 1", "material": "mats/blue" } ] } ] })");
+    pack.add(AssetType::STAGE, "async2.yrstage", R"({ "stage": 1, "nodes": [ { "key": "q", "parts": [
+        { "type": "RenderItem", "mesh": "yr:quad 1 1", "material": "mats/green" } ] } ] })");
+    pack.add(AssetType::MESH, "meshes/tri", cpuMesh());
+    pack.add(AssetType::MATERIAL, "mats/floor", "floor");
+    pack.add(AssetType::MATERIAL, "mats/red", "red");
+    pack.add(AssetType::MATERIAL, "mats/blue", "blue");
+    pack.add(AssetType::MATERIAL, "mats/green", "green");
+    pack.add(AssetType::MATERIAL, "mats/bad", "bad");
+    if (!pack.attach()) {
+        std::printf("FAIL: attach pack\n");
+        return 1;
+    }
+
+    testShapeBytes();
+    {
+        Scene3D<> scene;
+        StageSceneContext ctx(&scene);
+        StageRegistry reg;
+        CHECK(ctx.registerParts<TestMaterial>(reg));
+        {
+            AssetManager assets(2);
+            assets.addLoader<StageRecord>();
+            assets.addLoader<MeshAsset>();
+            assets.addLoader<TestMaterial>();
+            testRegistry(ctx);
+            testPlaceAndUnload(assets, reg, ctx, scene);
+            testAssetFailures(assets, reg, ctx);
+            testFieldErrors(reg, ctx);
+            testRoundtrip(reg, ctx);
+            testAsync(assets, reg, ctx);
+        }
+        reap();
+        CHECK(ctx.stats().transforms == 0 && ctx.stats().items == 0);
+    }
+    // 맥락이 사라지면 도형 메시도 놓임
+    CHECK(g_fakeMeshCreated == g_fakeMeshDisposed);
+
+    std::printf("%s: %d checks, %d failed (scene)\n", g_failed ? "FAILED" : "OK", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

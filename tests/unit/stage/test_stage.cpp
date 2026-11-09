@@ -64,7 +64,75 @@ struct HookB {
     }
 };
 
+/// 시험 애셋(BLOB 팩 항목의 글자). "bad" 면 decode 가 거절.
+struct Note {
+    std::string text;
+};
+namespace yr {
+    template<> struct AssetLoader<Note> {
+        static constexpr AssetType TYPE = AssetType::BLOB;
+        static constexpr bool HAS_DEPENDENCIES = false;
+        using Staged = std::string;
+        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
+        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+            out->assign(bytes.begin(), bytes.end());
+            *detail = 5;
+            return *out != "bad";
+        }
+        template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Note* out, uint32_t*) {
+            out->text = std::move(staged);
+            return true;
+        }
+    };
+}
+
+/// 같은 경로를 다른 형식으로 읽는 시험 애셋(TEXTURE 팩 항목).
+struct Memo {
+    std::string text;
+};
+namespace yr {
+    template<> struct AssetLoader<Memo> {
+        static constexpr AssetType TYPE = AssetType::TEXTURE;
+        static constexpr bool HAS_DEPENDENCIES = false;
+        using Staged = std::string;
+        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
+        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
+        template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Memo* out, uint32_t*) {
+            out->text = std::move(staged);
+            return true;
+        }
+    };
+}
+
+/// 애셋 칸 둘(주소 칸)과 접근자 칸(값을 되돌려 셈).
+struct Sign {
+    AssetRef<Note> front;
+    AssetRef<Note> back;
+    AssetRef<Memo> memo;
+    int32_t width = 0;
+};
+/// 손으로 채운 접근자 노드 참조 칸(set 이 거절할 수 있음).
+struct Link {
+    Entity to{ nullptr };
+    bool locked = false;
+};
+struct Gauge {
+    float level = 0;
+    int sets = 0;
+    Mode mode = Mode::A;
+    vec3 tint;
+};
+static bool setLevel(Gauge& g, const float& v) { if (v < 0) { return false; } g.level = v; ++g.sets; return true; }
+static float getLevel(const Gauge& g) { return g.level; }
+static bool setGaugeMode(Gauge& g, const Mode& m) { if (m == Mode::C) { return false; } g.mode = m; return true; }
+static Mode getGaugeMode(const Gauge& g) { return g.mode; }
+static bool setTint(Gauge& g, const vec3& v) { g.tint = v; return true; }
+static vec3 getTint(const Gauge& g) { return g.tint; }
+
 using SpinM = Manager<Spin, NEVER>;
+using SignM = Manager<Sign, NEVER>;
+using GaugeM = Manager<Gauge, NEVER>;
+using LinkM = Manager<Link, NEVER>;
 using FollowM = Manager<Follow, NEVER>;
 using PresetM = Manager<Preset, NEVER>;
 using HookAM = Manager<HookA, NEVER>;
@@ -90,6 +158,40 @@ static void registerAll(StageRegistry* r) {
     CHECK(r->registerPart<Preset, NEVER>("Preset", { StageRegistry::field<&Preset::target>("target") }));
     CHECK(r->registerPart<HookA, NEVER>("HookA", { StageRegistry::field<&HookA::id>("id") }));
     CHECK(r->registerPart<HookB, NEVER>("HookB", { StageRegistry::field<&HookB::id>("id") }));
+    CHECK(r->registerPart<Sign, NEVER>("Sign", {
+        StageRegistry::field<&Sign::front>("front", { "face" }),
+        StageRegistry::field<&Sign::back>("back"),
+        StageRegistry::field<&Sign::memo>("memo"),
+        StageRegistry::field<&Sign::width>("width"),
+    }));
+    {
+        StageRegistry::Part p;
+        p.name = "Link";
+        p.typeId = typeId<Link>();
+        p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<Link, NEVER>().operator->(); };
+        p.get = +[](const Entity& e) -> void* { return e.getComponent<Link, NEVER>().operator->(); };
+        StageFieldDesc to;
+        to.name = "to";
+        to.type = StageFieldType::NODE_REF;
+        to.set = +[](void* part, const void* v) -> bool {
+            Link& l = *static_cast<Link*>(part);
+            if (l.locked) { return false; }
+            l.to = *static_cast<const Entity*>(v);
+            return true;
+        };
+        to.get = +[](const void* part, void* v) { *static_cast<Entity*>(v) = static_cast<const Link*>(part)->to; };
+        StageFieldDesc locked;
+        locked.name = "locked";
+        locked.type = StageFieldType::BOOL;
+        locked.address = +[](void* part) -> void* { return &static_cast<Link*>(part)->locked; };
+        p.fields = { locked, to };
+        CHECK(r->registerPart(std::move(p)));
+    }
+    CHECK(r->registerPart<Gauge, NEVER>("Gauge", {
+        StageRegistry::property<&setLevel, &getLevel>("level"),
+        StageRegistry::enumProperty<&setGaugeMode, &getGaugeMode>("mode", { { "A", 0 }, { "B", 1 }, { "C", 2 } }),
+        StageRegistry::property<&setTint, &getTint>("tint"),
+    }));
 }
 
 /// 수거 패스를 돌립니다(죽은 엔티티의 컴포넌트가 떨어짐).
@@ -98,7 +200,8 @@ static void reap() {
 }
 
 static size_t liveParts() {
-    return SpinM::stats().live + FollowM::stats().live + PresetM::stats().live + HookAM::stats().live + HookBM::stats().live;
+    return SpinM::stats().live + FollowM::stats().live + PresetM::stats().live + HookAM::stats().live + HookBM::stats().live +
+           SignM::stats().live + GaugeM::stats().live + LinkM::stats().live;
 }
 
 static StageRecord parseOk(const char* text) {
@@ -120,14 +223,17 @@ static StageRecord::Result parseResult(const char* text, uint32_t* line = nullpt
 /// NONE 영역 하나짜리 팩을 짓습니다.
 class MemoryPack {
 public:
-    void add(const char* path, const char* text) { files.push_back({ path, text }); }
+    void add(const char* path, const char* text, AssetType type = AssetType::STAGE) { files.push_back({ path, text, type }); }
     bool attach() {
-        // 항목은 (타입, 경로) 순. 모두 STAGE 이므로 경로 바이트 순.
+        // 항목은 (타입, 경로) 순.
         std::vector<size_t> order(files.size());
         for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
+        auto less = [&](size_t a, size_t b) {
+            return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
+        };
         for (size_t i = 0; i < order.size(); ++i) {
             for (size_t j = i + 1; j < order.size(); ++j) {
-                if (files[order[j]].path < files[order[i]].path) { std::swap(order[i], order[j]); }
+                if (less(order[j], order[i])) { std::swap(order[i], order[j]); }
             }
         }
         std::string paths = "t";
@@ -136,7 +242,7 @@ public:
         std::string region;
         for (size_t i : order) {
             PackEntry e{};
-            e.type = AssetType::STAGE;
+            e.type = files[i].type;
             e.pathOffset = uint32_t(paths.size());
             e.pathLength = uint32_t(files[i].path.size());
             paths += files[i].path;
@@ -176,7 +282,7 @@ public:
         return attachAssetPack(bytes.data(), bytes.size());
     }
 private:
-    struct File { std::string path; std::string text; };
+    struct File { std::string path; std::string text; AssetType type; };
     std::vector<File> files;
     std::vector<uint8_t> bytes;   // 프로그램 끝까지 살아 있어야 함(attachAssetPack 은 복사하지 않음)
 };
@@ -654,6 +760,129 @@ static void testAsyncLoad(AssetManager& assets, const StageRegistry& reg) {
     CHECK(c.state() == Stage::State::UNLOADED && c.nodeCount() == 0);
 }
 
+static void testAssetFields(AssetManager& assets, const StageRegistry& reg) {
+    // 다 준비되면 한 번에: 같은 경로는 한 번 주문, 옛 이름도 모음, 품은 장의 애셋도
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "assets/ok.yrstage", reg));
+        CHECK(s.failures() == 0 && s.stats().assets == 6 && s.stats().assetOrders == 6);
+        const auto e = s.find(StageKey("e")).getComponent<Sign, NEVER>();
+        CHECK(e && e->front && e->front->text == "old" && e->memo && e->memo->text == "memo");   // 옛 이름 칸도 모음, 형식이 다르면 따로
+        const auto a = s.find(StageKey("a")).getComponent<Sign, NEVER>();
+        const auto b = s.find(StageKey("b")).getComponent<Sign, NEVER>();
+        CHECK(a && a->front && a->front->text == "hello" && a->back && a->back->text == "world" && a->width == 4);
+        CHECK(b && b->front.get() == a->front.get() && !b->back);   // 같은 경로 = 같은 애셋, 빈 경로 = 칸 그대로
+        const auto inner = s.find(StageKey("p/sign")).getComponent<Sign, NEVER>();
+        CHECK(inner && inner->front && inner->front->text == "inner");
+        // 쓰기는 놓을 때의 경로("@" 로 시작하면 "@@")
+        const std::string w = s.write(reg);
+        CHECK(w.find("\"front\": \"notes/hello\"") != std::string::npos && w.find("\"back\": \"\"") != std::string::npos);
+        CHECK(w.find("\"front\": \"@@at\"") != std::string::npos);
+        StageRecord rr = parseOk(w.c_str());
+        CHECK(rr.write().find("notes/hello") != std::string::npos);
+    }
+    // 실패: 그 부품만 붙이지 않음, 장은 READY, 원인·결과 질의
+    {
+        Stage s;
+        CHECK(s.loadSync(assets, "assets/fail.yrstage", reg));
+        CHECK(s.state() == Stage::State::READY && s.failures() == 2 && s.stats().partsDropped == 2);
+        CHECK(s.lastReason() == Stage::Reason::ASSET_FAILED);
+        CHECK(!s.find(StageKey("bad")).getComponent<Sign, NEVER>() && s.find(StageKey("bad")).getComponent<Spin, NEVER>());
+        CHECK(!s.find(StageKey("missing")).getComponent<Sign, NEVER>());
+        CHECK(s.find(StageKey("fine")).getComponent<Sign, NEVER>());
+        CHECK(s.loadResult() == AssetLoadResult::READ || (s.loadResult() == AssetLoadResult::DECODE && s.loadDetail() == 5));
+    }
+    {
+        // 결과 하나만: decode 실패의 세부 값
+        Stage s;
+        CHECK(s.loadSync(assets, "assets/decode.yrstage", reg));
+        CHECK(s.loadResult() == AssetLoadResult::DECODE && s.loadDetail() == 5 && s.stats().partsDropped == 1);
+        // 형식이 맞지 않는 애셋 칸 값(수)은 칸 오류
+        Stage t;
+        StageRecord r = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "Sign", "front": 3, "width": 2 } ] } ] })");
+        CHECK(t.place(r, reg) && t.failures() == 1 && t.lastReason() == Stage::Reason::BAD_VALUE && t.stats().assets == 0);
+        // 관리자 없는 place: 경로는 NO_LOADER 로 실패
+        Stage u;
+        StageRecord q = parseOk(R"({ "stage": 1, "nodes": [ { "key": "k", "parts": [ { "type": "Sign", "front": "notes/hello" } ] } ] })");
+        CHECK(u.place(q, reg) && u.stats().partsDropped == 1 && u.loadResult() == AssetLoadResult::NO_LOADER && !u.find(StageKey("k")).getComponent<Sign, NEVER>());
+    }
+    // 비동기: 장 파일을 받은 뒤에도 애셋을 기다리는 동안 LOADING, 아무것도 놓이지 않음
+    {
+        Stage s;
+        const AssetOrder o = s.load(assets, "assets/async.yrstage", reg);
+        CHECK(o != 0 && s.state() == Stage::State::LOADING);
+        assets.wait(o);
+        CHECK(s.state() == Stage::State::LOADING && s.nodeCount() == 0 && s.stats().assetOrders == 1);
+        for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+        CHECK(s.state() == Stage::State::READY && s.find(StageKey("z")).getComponent<Sign, NEVER>()->front->text == "late");
+        // 다시 load 는 바쁨
+        CHECK(s.load(assets, "assets/async.yrstage", reg) == 0 && s.lastReason() == Stage::Reason::BUSY);
+    }
+    {
+        // 애셋을 기다리는 동안 내리면 취소
+        Stage c;
+        const AssetOrder o = c.load(assets, "assets/async2.yrstage", reg);
+        assets.wait(o);
+        CHECK(c.state() == Stage::State::LOADING);
+        c.unload();
+        // 바로 다른 장을 올림: 취소되지 않은 옛 주문이 새 슬롯에 들어오면 값이 틀어짐
+        const AssetOrder o2 = c.load(assets, "assets/after.yrstage", reg);
+        assets.wait(o2);
+        for (int i = 0; i < 2000 && c.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+        for (int i = 0; i < 100; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+        const auto w = c.find(StageKey("w")).getComponent<Sign, NEVER>();
+        CHECK(c.state() == Stage::State::READY && w && w->front && w->front->text == "after" && c.failures() == 0);
+        c.unload();
+        // 그 뒤에 같은 장을 다시 올리면 됨
+        CHECK(c.loadSync(assets, "assets/async2.yrstage", reg) && c.find(StageKey("y")).getComponent<Sign, NEVER>());
+    }
+}
+
+static void testProperties(const StageRegistry& reg) {
+    StageRecord r = parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "g", "parts": [ { "type": "Gauge", "level": 2.5, "mode": "B", "tint": [1, 2, 3] } ] },
+        { "key": "h", "parts": [ { "type": "Gauge", "level": -1, "mode": "C" } ] },
+        { "key": "i", "parts": [ { "type": "Gauge", "level": "x", "mode": "Z" } ] } ] })");
+    Stage s;
+    CHECK(s.place(r, reg));
+    const auto g = s.find(StageKey("g")).getComponent<Gauge, NEVER>();
+    CHECK(g && g->level == 2.5f && g->sets == 1 && g->mode == Mode::B && g->tint.z == 3.0f);
+    // setter 가 거절(음수, C) + 형식 불일치(글자, 모르는 이름) = 4
+    CHECK(s.failures() == 4 && s.lastReason() == Stage::Reason::BAD_VALUE);
+    const auto h = s.find(StageKey("h")).getComponent<Gauge, NEVER>();
+    CHECK(h && h->level == 0 && h->mode == Mode::A && h->sets == 0);
+    // 쓰기는 get 으로
+    g->level = 7.0f;
+    g->mode = Mode::C;
+    const std::string w = s.write(reg);
+    CHECK(w.find("\"level\": 7.0") != std::string::npos && w.find("\"mode\": \"C\"") != std::string::npos && w.find("\"tint\": [\n") != std::string::npos);
+}
+
+static void testAccessorRefs(const StageRegistry& reg) {
+    StageRecord r = parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [ { "type": "Link", "to": "@b" } ] },
+        { "key": "b", "parts": [ { "type": "Link", "locked": true, "to": "@a" } ] } ] })");
+    Stage s;
+    CHECK(s.place(r, reg));
+    const auto a = s.find(StageKey("a")).getComponent<Link, NEVER>();
+    const auto b = s.find(StageKey("b")).getComponent<Link, NEVER>();
+    CHECK(a && a->to == s.find(StageKey("b")) && b && detail::EntityInternal::isEmpty(b->to));
+    CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::BAD_VALUE && s.stats().refsResolved == 1);   // set 이 거절
+    const std::string w = s.write(reg);
+    CHECK(w.find("\"to\": \"@b\"") != std::string::npos);
+#if YR_STAGE_REF_CHECK
+    // 겹침 판정은 접근자의 지금 값으로: 런타임 값이 있으면 시트 열쇠는 오류
+    Stage t;
+    StageBuilder bld;
+    const int32_t n0 = bld.addNode("x");
+    bld.addPart(n0, "Link");
+    bld.set("to", s.find(StageKey("a")));
+    bld.setRef("to", "y");
+    bld.addNode("y");
+    CHECK(t.place(bld.build(), reg) && t.failures() == 1 && t.lastReason() == Stage::Reason::REF_CONFLICT);
+#endif
+}
+
 static void testRegistry() {
     StageRegistry r;
     CHECK(r.registerPart<Spin, NEVER>("Spin", { StageRegistry::field<&Spin::speed>("speed") }));
@@ -665,6 +894,60 @@ static void testRegistry() {
     CHECK(r.find("Spin") && r.find<Spin>() == r.find("Spin") && r.find<Follow>()->name == "F");
     CHECK(r.find<Spin>()->typeId == typeId<Spin>() && typeId<Spin>() != typeId<Follow>());
     CHECK(!r.find("none") && !r.find<Preset>());
+    // 다 채운 기술: add·get 이 없거나, 칸에 접근 길이 없거나, 애셋 칸에 주문 함수가 없으면 거절
+    {
+        StageRegistry::Part p;
+        p.name = "NoAdd";
+        p.typeId = typeId<HookA>();
+        CHECK(!r.registerPart(std::move(p)));
+    }
+    auto base = [] {
+        StageRegistry::Part p;
+        p.name = "Raw";
+        p.typeId = typeId<HookA>();
+        p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<HookA, NEVER>().operator->(); };
+        p.get = +[](const Entity& e) -> void* { return e.getComponent<HookA, NEVER>().operator->(); };
+        return p;
+    };
+    {
+        StageRegistry::Part p = base();
+        StageFieldDesc f;
+        f.name = "x";
+        f.type = StageFieldType::INT32;   // 주소도 set 도 없음
+        p.fields = { f };
+        CHECK(!r.registerPart(std::move(p)));
+    }
+    {
+        StageRegistry::Part p = base();
+        StageFieldDesc f;
+        f.name = "x";
+        f.type = StageFieldType::INT32;
+        f.set = +[](void*, const void*) { return true; };   // get 없음
+        p.fields = { f };
+        CHECK(!r.registerPart(std::move(p)));
+    }
+    {
+        StageRegistry::Part p = base();
+        StageFieldDesc f;
+        f.name = "x";
+        f.type = StageFieldType::ASSET;
+        f.address = +[](void* part) -> void* { return part; };   // 넣는 함수·주문 함수 없음
+        p.fields = { f };
+        CHECK(!r.registerPart(std::move(p)));
+    }
+    {
+        StageRegistry::Part p = base();
+        StageFieldDesc f;
+        f.name = "x";
+        f.type = StageFieldType::ASSET;
+        f.set = +[](void*, const void*) { return true; };   // 애셋 접근자는 get 이 없어도 되지만 주문 함수는 있어야 함
+        p.fields = { f };
+        CHECK(!r.registerPart(std::move(p)));
+        StageRegistry::Part q = base();
+        f.assetLoad = &StageAssetOrder<Note>::load;
+        q.fields = { f };
+        CHECK(r.registerPart(std::move(q)));
+    }
 }
 
 int main() {
@@ -695,6 +978,31 @@ int main() {
           "embed": "hooks/inner.yrstage",
           "children": [ { "key": "c", "parts": [ { "type": "HookA", "id": 3 } ] } ] },
         { "key": "d", "parts": [ { "type": "HookB", "id": 4 } ] } ] })");
+    pack.add("notes/hello", "hello", AssetType::BLOB);
+    pack.add("notes/world", "world", AssetType::BLOB);
+    pack.add("notes/inner", "inner", AssetType::BLOB);
+    pack.add("notes/bad", "bad", AssetType::BLOB);
+    pack.add("notes/late", "late", AssetType::BLOB);
+    pack.add("notes/late2", "late2", AssetType::BLOB);
+    pack.add("notes/old", "old", AssetType::BLOB);
+    pack.add("notes/hello", "memo", AssetType::TEXTURE);
+    pack.add("notes/after", "after", AssetType::BLOB);
+    pack.add("assets/after.yrstage", R"({ "stage": 1, "nodes": [ { "key": "w", "parts": [ { "type": "Sign", "front": "notes/after" } ] } ] })");
+    pack.add("@at", "at", AssetType::BLOB);
+    pack.add("assets/ok.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "a", "parts": [ { "type": "Sign", "face": "notes/hello", "back": "notes/world", "width": 4 } ] },
+        { "key": "b", "parts": [ { "type": "Sign", "front": "notes/hello", "back": "" } ] },
+        { "key": "c", "parts": [ { "type": "Sign", "front": "@@at" } ] },
+        { "key": "e", "parts": [ { "type": "Sign", "face": "notes/old", "memo": "notes/hello" } ] },
+        { "key": "p", "embed": "assets/inner.yrstage" } ] })");
+    pack.add("assets/inner.yrstage", R"({ "stage": 1, "nodes": [ { "key": "sign", "parts": [ { "type": "Sign", "front": "notes/inner" } ] } ] })");
+    pack.add("assets/fail.yrstage", R"({ "stage": 1, "nodes": [
+        { "key": "bad", "parts": [ { "type": "Sign", "front": "notes/bad" }, { "type": "Spin", "speed": 1 } ] },
+        { "key": "missing", "parts": [ { "type": "Sign", "front": "notes/hello", "back": "notes/none" } ] },
+        { "key": "fine", "parts": [ { "type": "Sign", "front": "notes/hello" } ] } ] })");
+    pack.add("assets/decode.yrstage", R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "Sign", "front": "notes/bad" } ] } ] })");
+    pack.add("assets/async.yrstage", R"({ "stage": 1, "nodes": [ { "key": "z", "parts": [ { "type": "Sign", "front": "notes/late" } ] } ] })");
+    pack.add("assets/async2.yrstage", R"({ "stage": 1, "nodes": [ { "key": "y", "parts": [ { "type": "Sign", "front": "notes/late2" } ] } ] })");
     if (!pack.attach()) {
         std::printf("FAIL: attach pack\n");
         return 1;
@@ -705,6 +1013,8 @@ int main() {
     {
         AssetManager assets(2);
         assets.addLoader<StageRecord>();
+        assets.addLoader<Note>();
+        assets.addLoader<Memo>();
 
         testKey();
         testParseRoundtrip();
@@ -718,6 +1028,9 @@ int main() {
         testHookOrder(assets, reg);
         testLiveWrite(assets, reg);
         testAsyncLoad(assets, reg);
+        testAssetFields(assets, reg);
+        testProperties(reg);
+        testAccessorRefs(reg);
     }
     reap();
     CHECK(liveParts() == 0);

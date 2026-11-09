@@ -8,5 +8,6 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_occlusion.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_sprite.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_stage_scene.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_unlit.cpp
 )

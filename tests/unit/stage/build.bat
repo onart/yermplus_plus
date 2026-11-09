@@ -8,6 +8,9 @@ rem   build.bat debug     /MTd /D_DEBUG (debug iterators); NDEBUG stays so alert
 rem Engine dependency objs (ECS, asset manager, pack reader, zstd, lz4) are built once into
 rem build\unit\stage\MODE\deps and reused. Stage sources and the test are rebuilt every time.
 rem Set STAGE_SRC to compile the stage sources from another directory (mutation copies).
+rem J2: test_stage_scene (built-in parts) links the scene sources and a fake graphics backend
+rem (fake_gfx.cpp). Scene/math/transform objs are built once into deps_scene. SCENE_SRC is the
+rem directory of yr_stage_scene.cpp (mutation copies), default src\scene.
 
 set "ROOT=%~dp0..\..\.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
@@ -15,6 +18,7 @@ set "MODE=%~1"
 if "%MODE%"=="" set "MODE=release"
 set "OUT=%ROOT%\build\unit\stage\%MODE%"
 if "%STAGE_SRC%"=="" set "STAGE_SRC=%ROOT%\src\core"
+if "%SCENE_SRC%"=="" set "SCENE_SRC=%ROOT%\src\scene"
 
 rem vcvars once: skip when the caller already ran it (mutation runner).
 if defined VCToolsInstallDir goto :have_vc
@@ -54,4 +58,15 @@ for %%C in (1 0) do (
     cl %FLAGS% /MP /DYR_STAGE_REF_CHECK=%%C /Fe:"%OUT%\check%%C\test_stage.exe" /Fo:"%OUT%\check%%C\\" /Fd:"%OUT%\check%%C\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" "%~dp0test_stage.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%OUT%\deps\*.obj" || exit /b 1
     "%OUT%\check%%C\test_stage.exe" || set "FAILED=1"
 )
+
+rem Built-in parts. The scene headers need a backend macro (clip convention); D3D11 is arbitrary.
+set "SFLAGS=%FLAGS% /DYR_USE_D3D11"
+if not exist "%OUT%\deps_scene\done.txt" (
+    if not exist "%OUT%\deps_scene\" mkdir "%OUT%\deps_scene"
+    cl %SFLAGS% /MP /c /Fo:"%OUT%\deps_scene\\" /Fd:"%OUT%\deps_scene\\" "%ROOT%\src\scene\yr_scene.cpp" "%ROOT%\src\scene\yr_material.cpp" "%ROOT%\src\scene\yr_occlusion.cpp" "%ROOT%\src\scene\yr_cluster.cpp" "%ROOT%\src\core\yr_exec_graph.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_mesh_asset.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_projection.cpp" "%ROOT%\src\math\yr_math.cpp" "%~dp0fake_gfx.cpp" || exit /b 1
+    echo done> "%OUT%\deps_scene\done.txt"
+)
+if not exist "%OUT%\scene\" mkdir "%OUT%\scene"
+cl %SFLAGS% /MP /Fe:"%OUT%\scene\test_stage_scene.exe" /Fo:"%OUT%\scene\\" /Fd:"%OUT%\scene\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
+"%OUT%\scene\test_stage_scene.exe" || set "FAILED=1"
 exit /b %FAILED%

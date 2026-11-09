@@ -34,6 +34,7 @@
 // 스레드: 전부 tick 스레드 전용입니다(ECS 와 같음). 등록표는 장이 놓이는 동안(비동기 load 면 다 놓일 때까지) 살아 있어야 합니다.
 
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -75,6 +76,35 @@ namespace yr {
         STRING,     // std::string
         ENUM,       // 열거형. 파일에는 이름
         NODE_REF,   // Entity. 파일에는 "@열쇠"
+        ASSET,      // AssetRef<T>. 파일에는 애셋 경로(빈 글자면 칸 그대로). 장이 놓기 전에 주문해 다 준비된 뒤 놓음(축 3)
+    };
+
+    /// 애셋 칸의 값(타입을 지운 강한 참조). 장이 주문 결과를 놓을 때까지 들고, 칸에 넣을 때 건넵니다.
+    /// type 은 든 것의 typeId(AssetRef<T> 면 typeId<T>(), 등록표 맥락이 만든 기본 도형 등은 그 맥락이 정한 것).
+    struct StageAssetHold {
+        size_t type = 0;
+        virtual ~StageAssetHold() = default;
+    };
+    /// AssetRef<T> 를 든 값.
+    template<class T> struct StageAssetRef final : StageAssetHold {
+        AssetRef<T> ref;
+    };
+    /// 애셋 칸 주문의 끝 알림. 성공이면 hold 가 차 있습니다.
+    using StageAssetDone = std::function<void(std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail)>;
+    /// T 의 애셋 칸 주문(StageFieldDesc::assetLoad 자리). 성공하면 StageAssetRef<T> 를 넘깁니다.
+    template<class T> struct StageAssetOrder {
+        static AssetOrder load(AssetManager& assets, const char* path, StageAssetDone done) {
+            return assets.load<T>(path, [done = std::move(done)](AssetRef<T> r, AssetLoadResult result, uint32_t detail) {
+                std::unique_ptr<StageAssetHold> hold;
+                if (result == AssetLoadResult::OK && r.get()) {
+                    auto h = std::make_unique<StageAssetRef<T>>();
+                    h->type = typeId<T>();
+                    h->ref = std::move(r);
+                    hold = std::move(h);
+                }
+                done(std::move(hold), result, detail);
+            });
+        }
     };
 
     /// enum 칸의 이름–값 하나.
@@ -93,13 +123,55 @@ namespace yr {
         uint8_t enumBytes = 0;
         bool enumSigned = false;
         std::vector<StageEnumName> enumNames;
-        /// 부품 객체 → 칸 주소.
+        /// 부품 객체 → 칸 주소. nullptr 이면 접근자 칸(set·get)입니다.
         void* (*address)(void* part) = nullptr;
+        /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:
+        /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·std::string·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET).
+        /// set 이 false 면 값이 맞지 않는 것으로 셉니다(BAD_VALUE). get 은 쓰기(write)가 읽습니다(ASSET 은 부르지 않음).
+        bool (*set)(void* part, const void* value) = nullptr;
+        void (*get)(const void* part, void* value) = nullptr;
+        /// ASSET: 든 것의 typeId 와 주문 함수(같은 (typeId, 경로)는 장 안에서 한 번만 주문).
+        size_t assetType = 0;
+        AssetOrder (*assetLoad)(AssetManager& assets, const char* path, StageAssetDone done) = nullptr;
+        /// ASSET 이고 주소 칸이면 멤버에 넣는 함수.
+        void (*assetAssign)(void* member, const StageAssetHold* hold) = nullptr;
+        /// ASSET: 관리자에 주문하지 않고 등록표 맥락이 직접 만드는 경로(기본 도형 "yr:…" 등). 그 경로면 true 를 돌려주고 out 에
+        /// 결과(실패면 비움)와 result·detail 을 넣습니다. 아니면 false. nullptr 이면 모든 경로를 주문합니다.
+        bool (*assetLocal)(void* context, const std::string& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
+                           uint32_t* detail) = nullptr;
     };
 
     namespace detail {
         template<class M> struct StageMemberOf;
         template<class C, class U> struct StageMemberOf<U C::*> {
+            using Class = C;
+            using Type = U;
+        };
+
+        /// 멤버 타입 → 칸 형식(enum·AssetRef 밖).
+        template<class U> struct StageFieldTypeOf {
+            static constexpr bool VALID = std::is_same_v<U, bool> || std::is_same_v<U, int32_t> || std::is_same_v<U, uint32_t> ||
+                                          std::is_same_v<U, float> || std::is_same_v<U, vec2> || std::is_same_v<U, vec3> ||
+                                          std::is_same_v<U, vec4> || std::is_same_v<U, quat> || std::is_same_v<U, std::string> ||
+                                          std::is_same_v<U, Entity>;
+            static constexpr StageFieldType VALUE =
+                std::is_same_v<U, bool> ? StageFieldType::BOOL : std::is_same_v<U, int32_t> ? StageFieldType::INT32 :
+                std::is_same_v<U, uint32_t> ? StageFieldType::UINT32 : std::is_same_v<U, float> ? StageFieldType::FLOAT :
+                std::is_same_v<U, vec2> ? StageFieldType::VEC2 : std::is_same_v<U, vec3> ? StageFieldType::VEC3 :
+                std::is_same_v<U, vec4> ? StageFieldType::VEC4 : std::is_same_v<U, quat> ? StageFieldType::QUAT :
+                std::is_same_v<U, std::string> ? StageFieldType::STRING : StageFieldType::NODE_REF;
+        };
+
+        /// AssetRef<T> 인지.
+        template<class U> struct StageAssetRefOf { static constexpr bool VALUE = false; };
+        template<class T> struct StageAssetRefOf<SharedPtr<T, true>> {
+            static constexpr bool VALUE = true;
+            using Type = T;
+        };
+
+        /// 접근자 함수의 꼴 bool(C&, const U&)·U(const C&).
+        template<class F> struct StageSetterOf;
+        template<class C, class U> struct StageSetterOf<bool (*)(C&, const U&)> {
             using Class = C;
             using Type = U;
         };
@@ -114,23 +186,35 @@ namespace yr {
             /// typeId<T>().
             size_t typeId = 0;
             std::vector<StageFieldDesc> fields;
+            /// 등록한 쪽의 맥락(빌트인은 StageSceneContext). add·finish·칸의 assetLocal 에 건넵니다. 사용자 부품은 nullptr.
+            void* context = nullptr;
             /// 엔티티에 붙이고(있으면 그것) 객체 주소를 돌려줌. 다음 dense 변경 전까지 유효합니다.
-            void* (*add)(const Entity& e) = nullptr;
+            void* (*add)(void* context, const Entity& e) = nullptr;
             /// 붙어 있으면 객체 주소, 없으면 nullptr.
             void* (*get)(const Entity& e) = nullptr;
+            /// 노드의 부품을 다 붙이고 칸을 채운 뒤 부품 순으로 부름(있으면). parent 는 노드의 부모 엔티티(없으면 빈 핸들).
+            /// false 면 칸 오류로 셉니다(BAD_VALUE). 빌트인이 Transform 잇기·씬 등록에 씁니다. 참조 풀기·준비 훅보다 먼저입니다.
+            bool (*finish)(void* context, void* part, const Entity& e, const Entity& parent) = nullptr;
             /// onReady 가 있으면 그것을 부름. 없으면 nullptr.
             void (*ready)(void* part, const Entity& e) = nullptr;
         };
 
-        /// 칸 기술. M 은 멤버 포인터(&T::x)입니다. 멤버 타입이 칸 형식을 정합니다(enum 은 enumField).
+        /// 칸 기술. M 은 멤버 포인터(&T::x)입니다. 멤버 타입이 칸 형식을 정합니다(enum 은 enumField, AssetRef<T> 는 애셋 칸).
         template<auto M> static StageFieldDesc field(const char* name, std::initializer_list<const char*> oldNames = {});
         /// enum 칸 기술. names 가 파일에 적히는 이름–값 표입니다.
         template<auto M> static StageFieldDesc enumField(const char* name, std::initializer_list<StageEnumName> names,
                                                          std::initializer_list<const char*> oldNames = {});
+        /// 접근자 칸 기술. Set 은 bool(C&, const U&), Get 은 U(const C&) 인 함수입니다(U 는 field 의 멤버 타입과 같은 것들).
+        template<auto Set, auto Get> static StageFieldDesc property(const char* name, std::initializer_list<const char*> oldNames = {});
+        /// enum 접근자 칸 기술.
+        template<auto Set, auto Get> static StageFieldDesc enumProperty(const char* name, std::initializer_list<StageEnumName> names,
+                                                                         std::initializer_list<const char*> oldNames = {});
 
         /// 부품을 등록합니다. 이름·타입이 이미 있거나 칸 이름(옛 이름 포함)이 겹치거나 "type"·"node" 면 알리고 false.
         template<class T, uint32_t periodMS = 0, int priority = 0, Reap reap = Reap::MarkCompact>
         bool registerPart(const char* name, std::initializer_list<StageFieldDesc> fields);
+        /// 다 채운 기술로 등록합니다(빌트인·맥락이 있는 부품). 검사는 위와 같습니다. add·get 이 있어야 합니다.
+        bool registerPart(Part&& part);
 
         /// 이름으로 찾습니다. 없으면 nullptr.
         const Part* find(std::string_view name) const;
@@ -141,7 +225,6 @@ namespace yr {
         const Part* partAt(size_t i) const { return i < parts.size() ? parts[i].get() : nullptr; }
 
     private:
-        bool insert(Part&& part);
         const Part* findType(size_t id) const;
 
         std::vector<std::unique_ptr<Part>> parts;
@@ -191,6 +274,8 @@ namespace yr {
             OVERRIDE_TARGET,
             /// 이미 놓였거나 로드 중인데 다시 놓으려 함.
             BUSY,
+            /// 애셋 칸의 애셋을 못 얻음(그 부품만 붙이지 않음). 결과는 loadResult·loadDetail(마지막 실패 애셋의 것).
+            ASSET_FAILED,
         };
 
         /// 진단용 수치.
@@ -201,6 +286,11 @@ namespace yr {
             /// 노드 참조 풀기 단계를 돈 횟수(열쇠가 하나도 없으면 0).
             uint32_t resolvePasses = 0;
             uint32_t readyCalls = 0;
+            /// 애셋 칸의 서로 다른 (형식, 경로) 수와 그중 관리자에 주문한 수(나머지는 맥락이 직접 만든 것).
+            uint32_t assets = 0;
+            uint32_t assetOrders = 0;
+            /// 애셋 실패로 붙이지 않은 부품 수.
+            uint32_t partsDropped = 0;
         };
 
         Stage() = default;
@@ -208,13 +298,16 @@ namespace yr {
         Stage(const Stage&) = delete;
         Stage& operator=(const Stage&) = delete;
 
-        /// 장 파일을 읽어 그 자리에서 놓습니다(시험·툴용). 관리자에 StageRecord 로더가 있어야 합니다. READY 면 true.
+        /// 장 파일을 읽어 그 자리에서 놓습니다(시험·툴용). 관리자에 StageRecord 로더가 있어야 합니다. 애셋 칸의 애셋도 그 자리에서
+        /// 기다립니다. READY 면 true.
         bool loadSync(AssetManager& assets, const char* path, const StageRegistry& registry);
-        /// 장 파일을 주문하고, 다 되면 관리자의 프레임 맨 앞(또는 wait 자리)에서 놓습니다. 주문 번호(이미 바쁘면 0).
+        /// 장 파일을 주문하고, 그것과 애셋 칸이 가리키는 애셋이 모두 끝나면 관리자의 프레임 맨 앞(또는 wait 자리)에서 한 번에 놓습니다
+        /// (그때까지 LOADING, 반쯤 놓인 장 없음). 장 파일의 주문 번호(이미 바쁘면 0).
         AssetOrder load(AssetManager& assets, const char* path, const StageRegistry& registry);
-        /// 기록을 바로 놓습니다(코드 빌더 길). READY 면 true.
+        /// 기록을 바로 놓습니다(코드 빌더 길). 애셋 칸은 맥락이 직접 만드는 경로(assetLocal)만 되고, 그 밖의 경로는 관리자가 없어
+        /// 실패(ASSET_FAILED, loadResult NO_LOADER)로 셉니다. READY 면 true.
         bool place(const StageRecord& record, const StageRegistry& registry);
-        /// 노드를 다 놓습니다(엔티티가 죽음). 로드 중이면 주문을 취소합니다.
+        /// 노드를 다 놓습니다(엔티티가 죽음). 로드 중이면 장 파일·애셋 주문을 취소합니다.
         void unload();
 
         State state() const { return state_; }
@@ -239,6 +332,7 @@ namespace yr {
         /// 살아 있는 장을 텍스트로 씁니다(툴 저장). 부품의 지금 칸 값을 등록된 칸으로 읽습니다.
         /// 품은 노드는 embed 경로 + 열쇠 있는 안쪽 노드의 모든 칸을 override 로 씁니다. 참조는 장 안 노드면 "@경로", 아니면 "@".
         /// 노드마다 장이 붙인 부품을 먼저, 그 뒤에 런타임에 붙은(등록표에 있는) 부품을 등록 순으로 씁니다.
+        /// 애셋 칸은 놓을 때의 경로를 씁니다(런타임에 붙은 부품·바꾼 애셋은 알 수 없어 빈 글자).
         std::string write(const StageRegistry& registry) const;
 
     private:
@@ -257,10 +351,39 @@ namespace yr {
             uint32_t partCount = 0;
         };
 
+        /// 애셋 칸의 (형식, 경로) 하나. 놓을 때까지 결과를 듭니다.
+        struct AssetSlot {
+            size_t type = 0;
+            std::string path;
+            AssetOrder order = 0;
+            std::unique_ptr<StageAssetHold> hold;
+            AssetLoadResult result = AssetLoadResult::OK;
+            uint32_t detail = 0;
+            bool done = false;
+        };
+        /// 놓은 부품의 애셋 칸 경로(write 용).
+        struct AssetPath {
+            uint32_t node;
+            const StageRegistry::Part* part;
+            const StageFieldDesc* field;
+            std::string path;
+        };
+
+        /// 기록(품은 것까지)의 애셋 칸 경로를 모아 슬롯을 만들고, 맥락이 만드는 것은 그 자리에서, 나머지는 assets 가 있으면 주문합니다.
+        void gatherAssets(const StageRecord& record, const StageRegistry& registry, AssetManager* assets);
+        /// 슬롯 하나가 끝남. 실패면 알림 한 번. 남은 것이 없으면 놓습니다.
+        void assetDone(size_t slot, std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail);
+        /// 놓기 몸통(애셋 슬롯이 다 끝난 뒤).
+        bool placeRecord(const StageRecord& record, const StageRegistry& registry);
+
         std::vector<Node> nodes;
         /// 노드마다 붙인 부품(firstPart·partCount 로 나눔).
         std::vector<const StageRegistry::Part*> parts;
         std::unordered_map<uint64_t, uint32_t> byKey;
+        std::vector<std::unique_ptr<AssetSlot>> assetSlots;
+        uint32_t assetsLeft = 0;
+        std::vector<AssetPath> assetPaths;
+        const StageRegistry* pendingRegistry = nullptr;
 
         State state_ = State::EMPTY;
         Reason reason_ = Reason::NONE;
@@ -284,18 +407,56 @@ namespace yr {
         StageFieldDesc d;
         d.name = name;
         for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
-        if constexpr (std::is_same_v<U, bool>) { d.type = StageFieldType::BOOL; }
-        else if constexpr (std::is_same_v<U, int32_t>) { d.type = StageFieldType::INT32; }
-        else if constexpr (std::is_same_v<U, uint32_t>) { d.type = StageFieldType::UINT32; }
-        else if constexpr (std::is_same_v<U, float>) { d.type = StageFieldType::FLOAT; }
-        else if constexpr (std::is_same_v<U, vec2>) { d.type = StageFieldType::VEC2; }
-        else if constexpr (std::is_same_v<U, vec3>) { d.type = StageFieldType::VEC3; }
-        else if constexpr (std::is_same_v<U, vec4>) { d.type = StageFieldType::VEC4; }
-        else if constexpr (std::is_same_v<U, quat>) { d.type = StageFieldType::QUAT; }
-        else if constexpr (std::is_same_v<U, std::string>) { d.type = StageFieldType::STRING; }
-        else if constexpr (std::is_same_v<U, Entity>) { d.type = StageFieldType::NODE_REF; }
-        else { static_assert(sizeof(U) == 0, "장 칸 형식이 아닌 멤버 타입입니다(bool·int32·uint32·float·vec2~4·quat·string·enum·Entity)"); }
+        if constexpr (detail::StageAssetRefOf<U>::VALUE) {
+            using T = typename detail::StageAssetRefOf<U>::Type;
+            d.type = StageFieldType::ASSET;
+            d.assetType = typeId<T>();
+            d.assetLoad = &StageAssetOrder<T>::load;
+            d.assetAssign = +[](void* member, const StageAssetHold* hold) {
+                *static_cast<AssetRef<T>*>(member) = static_cast<const StageAssetRef<T>*>(hold)->ref;
+            };
+        }
+        else {
+            static_assert(detail::StageFieldTypeOf<U>::VALID,
+                          "장 칸 형식이 아닌 멤버 타입입니다(bool·int32·uint32·float·vec2~4·quat·string·enum·Entity·AssetRef)");
+            d.type = detail::StageFieldTypeOf<U>::VALUE;
+        }
         d.address = +[](void* part) -> void* { return &(static_cast<C*>(part)->*M); };
+        return d;
+    }
+
+    template<auto Set, auto Get> StageFieldDesc StageRegistry::property(const char* name, std::initializer_list<const char*> oldNames) {
+        using Setter = detail::StageSetterOf<decltype(Set)>;
+        using C = typename Setter::Class;
+        using U = typename Setter::Type;
+        static_assert(std::is_same_v<decltype(Get), U (*)(const C&)>, "Get 은 U(const C&) 이어야 합니다");
+        static_assert(detail::StageFieldTypeOf<U>::VALID && !std::is_same_v<U, Entity>,
+                      "접근자 칸 형식이 아닙니다(bool·int32·uint32·float·vec2~4·quat·string, enum 은 enumProperty)");
+        StageFieldDesc d;
+        d.name = name;
+        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        d.type = detail::StageFieldTypeOf<U>::VALUE;
+        d.set = +[](void* part, const void* value) -> bool { return Set(*static_cast<C*>(part), *static_cast<const U*>(value)); };
+        d.get = +[](const void* part, void* value) { *static_cast<U*>(value) = Get(*static_cast<const C*>(part)); };
+        return d;
+    }
+
+    template<auto Set, auto Get> StageFieldDesc StageRegistry::enumProperty(const char* name, std::initializer_list<StageEnumName> names,
+                                                                             std::initializer_list<const char*> oldNames) {
+        using Setter = detail::StageSetterOf<decltype(Set)>;
+        using C = typename Setter::Class;
+        using U = typename Setter::Type;
+        static_assert(std::is_enum_v<U>, "enumProperty 는 enum 값에만 씁니다");
+        static_assert(std::is_same_v<decltype(Get), U (*)(const C&)>, "Get 은 U(const C&) 이어야 합니다");
+        StageFieldDesc d;
+        d.name = name;
+        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        d.type = StageFieldType::ENUM;
+        d.enumBytes = uint8_t(sizeof(U));
+        d.enumSigned = std::is_signed_v<std::underlying_type_t<U>>;
+        d.enumNames.assign(names.begin(), names.end());
+        d.set = +[](void* part, const void* value) -> bool { return Set(*static_cast<C*>(part), U(*static_cast<const int64_t*>(value))); };
+        d.get = +[](const void* part, void* value) { *static_cast<int64_t*>(value) = int64_t(Get(*static_cast<const C*>(part))); };
         return d;
     }
 
@@ -322,12 +483,12 @@ namespace yr {
         p.name = name ? name : "";
         p.typeId = typeId<T>();
         p.fields.assign(fields.begin(), fields.end());
-        p.add = +[](const Entity& e) -> void* { return e.addComponent<T, periodMS, priority, reap>().operator->(); };
+        p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, periodMS, priority, reap>().operator->(); };
         p.get = +[](const Entity& e) -> void* { return e.getComponent<T, periodMS, priority, reap>().operator->(); };
         if constexpr (tmp::has_onReady_v<T, void(const Entity&)>) {
             p.ready = +[](void* part, const Entity& e) { static_cast<T*>(part)->onReady(e); };
         }
-        return insert(std::move(p));
+        return registerPart(std::move(p));
     }
 }
 

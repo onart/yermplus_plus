@@ -1,0 +1,529 @@
+#include "yr_stage_scene.h"
+
+#include <cmath>
+#include <cstdlib>
+
+#include "../core/yr_gfx.h"
+#include "../core/yr_log.h"
+
+namespace yr {
+
+    // ---------------------------------------------------------------- BuiltinShape
+
+    bool BuiltinShape::isReserved(const std::string& path) {
+        return path.compare(0, 3, PREFIX) == 0;
+    }
+
+    bool BuiltinShape::parse(const std::string& path, BuiltinShape* out) {
+        if (!isReserved(path)) { return false; }
+        // "yr:" 이름 수 수 … (공백 하나 이상으로 나눔)
+        const char* p = path.c_str() + 3;
+        const char* nameEnd = p;
+        while (*nameEnd && *nameEnd != ' ') { ++nameEnd; }
+        const std::string name(p, nameEnd);
+        double v[4] = {};
+        int n = 0;
+        for (const char* q = nameEnd; *q;) {
+            if (*q == ' ') { ++q; continue; }
+            if (n == 4) { return false; }
+            char* end = nullptr;
+            v[n] = std::strtod(q, &end);
+            if (end == q || (*end && *end != ' ')) { return false; }
+            ++n;
+            q = end;
+        }
+        BuiltinShape s;
+        int sizes = 0;
+        if (name == "box" && n == 3) { s.kind = Kind::BOX; sizes = 3; }
+        else if (name == "plane" && n == 2) { s.kind = Kind::PLANE; sizes = 2; }
+        else if (name == "quad" && n == 2) { s.kind = Kind::QUAD; sizes = 2; }
+        else if (name == "sphere" && n == 3) {
+            s.kind = Kind::SPHERE;
+            sizes = 1;
+            if (v[1] != std::floor(v[1]) || v[2] != std::floor(v[2]) || v[1] < 3 || v[1] > 255 || v[2] < 2 || v[2] > 255) { return false; }
+            s.slices = uint32_t(v[1]);
+            s.stacks = uint32_t(v[2]);
+        }
+        else { return false; }
+        for (int i = 0; i < 3; ++i) { s.size[i] = 0.0f; }
+        for (int i = 0; i < sizes; ++i) {
+            const float f = float(v[i]);
+            if (!(f > 0.0f) || !std::isfinite(f)) { return false; }
+            s.size[i] = f;
+        }
+        *out = s;
+        return true;
+    }
+
+    void BuiltinShape::build(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) const {
+        vertices->clear();
+        indices->clear();
+        // 사각형 면들. GPU 시험 블록(lighting·deferred·shadow)의 makeQuads 와 같은 식·같은 연산 순서라야 바이트가 같습니다.
+        auto quads = [&](const vec3* cs, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
+            for (int f = 0; f < faces; ++f) {
+                const vec3 c = cs[f], u = us[f], v = vs[f], n = ns[f];
+                const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
+                const uint16_t b = uint16_t(vertices->size());
+                for (int i = 0; i < 4; ++i) {
+                    vertices->push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 });
+                }
+                const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
+                indices->insert(indices->end(), q, q + 6);
+            }
+        };
+        if (kind == Kind::BOX) {
+            const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1), h(size[0], size[1], size[2]);
+            const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
+            const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
+            const vec3 vs[6] = { Z * h.z, Y * h.y, X * h.x, Z * h.z, Y * h.y, X * h.x };
+            const vec3 cs[6] = { X * h.x, X * -h.x, Y * h.y, Y * -h.y, Z * h.z, Z * -h.z };
+            quads(cs, us, vs, ns, 6);
+        }
+        else if (kind == Kind::PLANE) {
+            const vec3 c(0, 0, 0), u(0, 0, size[1]), v(size[0], 0, 0), n(0, 1, 0);
+            quads(&c, &u, &v, &n, 1);
+        }
+        else if (kind == Kind::QUAD) {
+            const vec3 c(0, 0, 0), u(0, size[1], 0), v(size[0], 0, 0), n(0, 0, -1);
+            quads(&c, &u, &v, &n, 1);
+        }
+        else {
+            // UV 구: 위도 i(0 = +Y 극), 경도 j. 칸 (i, j) 의 사각형은 a(i, j)·b(i, j + 1)·c(i + 1, j + 1)·d(i + 1, j) 이고
+            // (b − a) × (c − a) 가 바깥쪽입니다(경도 증가 × 위도 증가 = 바깥).
+            const float r = size[0];
+            const float pi = 3.14159265358979f;
+            for (uint32_t i = 0; i <= stacks; ++i) {
+                const float theta = pi * float(i) / float(stacks);
+                const float st = std::sin(theta), ct = std::cos(theta);
+                for (uint32_t j = 0; j <= slices; ++j) {
+                    const float phi = 2.0f * pi * float(j) / float(slices);
+                    const float nx = st * std::cos(phi), ny = ct, nz = st * std::sin(phi);
+                    vertices->push_back({ r * nx, r * ny, r * nz, nx, ny, nz, float(j) / float(slices), float(i) / float(stacks), 0, 0, 0, 1 });
+                }
+            }
+            const uint32_t row = slices + 1;
+            for (uint32_t i = 0; i < stacks; ++i) {
+                for (uint32_t j = 0; j < slices; ++j) {
+                    const uint16_t a = uint16_t(i * row + j), b = uint16_t(i * row + j + 1);
+                    const uint16_t c = uint16_t((i + 1) * row + j + 1), d = uint16_t((i + 1) * row + j);
+                    const uint16_t q[6] = { a, b, c, a, c, d };
+                    indices->insert(indices->end(), q, q + 6);
+                }
+            }
+        }
+    }
+
+    AABB3D BuiltinShape::bounds() const {
+        if (kind == Kind::BOX) { return AABB3D(vec4(-size[0], -size[1], -size[2], 0), vec4(size[0], size[1], size[2], 0)); }
+        if (kind == Kind::PLANE) { return AABB3D(vec4(-size[0], 0, -size[1], 0), vec4(size[0], 0, size[1], 0)); }
+        if (kind == Kind::QUAD) { return AABB3D(vec4(-size[0], -size[1], 0, 0), vec4(size[0], size[1], 0, 0)); }
+        return AABB3D(vec4(-size[0], -size[0], -size[0], 0), vec4(size[0], size[0], size[0], 0));
+    }
+
+    // ---------------------------------------------------------------- StageCamera
+
+    bool StageCamera::applyTo(View3D& view) const {
+        if (!transform) { return false; }
+        view.camera.attachTo(transform);
+        if (projection == Projection::PERSPECTIVE) {
+            view.setPerspective(fovY, zNear, zFar > 0.0f ? zFar : INFINITY);
+            return true;
+        }
+        if (!(zFar > zNear)) { return false; }
+        view.setOrthographic(height, zNear, zFar);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- 접근자 칸
+
+    namespace {
+        /// 기본 도형의 애셋 칸 값(맥락 캐시를 가리킴).
+        struct StageShapeHold final : StageAssetHold {
+            const StageSceneContext::ShapeMesh* shape = nullptr;
+        };
+
+        bool setPosition(StageTransform& t, const vec3& v) {
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) { return false; }
+            t.transform->setLocalPosition(v);
+            return true;
+        }
+        vec3 getPosition(const StageTransform& t) { return t.transform->getLocalPosition(); }
+        bool setRotation(StageTransform& t, const quat& q) {
+            const float l = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            if (!std::isfinite(l) || std::fabs(l - 1.0f) > 1e-3f) { return false; }
+            t.transform->setLocalRotation(q);
+            return true;
+        }
+        quat getRotation(const StageTransform& t) { return t.transform->getLocalRotation(); }
+        bool setScale(StageTransform& t, const vec3& v) {
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) { return false; }
+            t.transform->setLocalScale(v);
+            return true;
+        }
+        vec3 getScale(const StageTransform& t) { return t.transform->getLocalScale(); }
+
+        bool setMotionItem(StageRenderItem& r, const SceneMotion& m) { return uint32_t(m) < SCENE_MOTION_COUNT && r.item->setMotion(m); }
+        SceneMotion getMotionItem(const StageRenderItem& r) { return r.item->getMotion(); }
+        bool setFirst(StageRenderItem& r, const uint32_t& v) {
+            SceneGeometry g = r.item->getGeometry();
+            g.first = v;
+            r.item->setGeometry(g);
+            return true;
+        }
+        uint32_t getFirst(const StageRenderItem& r) { return r.item->getGeometry().first; }
+        bool setCount(StageRenderItem& r, const uint32_t& v) {
+            SceneGeometry g = r.item->getGeometry();
+            g.count = v;
+            r.item->setGeometry(g);
+            return true;
+        }
+        uint32_t getCount(const StageRenderItem& r) { return r.item->getGeometry().count; }
+        // 경계 칸은 놓는 동안 부품에 모았다가 마무리 훅이 한 번에 넣습니다(min·max 를 따로 넣으면 중간이 빈 AABB). 읽기는 항목의 값.
+        bool setBoundsMin(StageRenderItem& r, const vec3& v) { r.bounds.min = vec4(v.x, v.y, v.z, 0.0f); return true; }
+        vec3 getBoundsMin(const StageRenderItem& r) { const AABB3D b = r.item->getLocalAABB(); return vec3(b.min.x, b.min.y, b.min.z); }
+        bool setBoundsMax(StageRenderItem& r, const vec3& v) { r.bounds.max = vec4(v.x, v.y, v.z, 0.0f); return true; }
+        vec3 getBoundsMax(const StageRenderItem& r) { const AABB3D b = r.item->getLocalAABB(); return vec3(b.max.x, b.max.y, b.max.z); }
+
+        bool setLightType(StageLight& l, const LightType& t) { return l.light->setType(t); }
+        LightType getLightType(const StageLight& l) { return l.light->getType(); }
+        bool setColor(StageLight& l, const vec3& c) { return l.light->setColor(c); }
+        vec3 getColor(const StageLight& l) { return l.light->getColor(); }
+        bool setIntensity(StageLight& l, const float& v) { return l.light->setIntensity(v); }
+        float getIntensity(const StageLight& l) { return l.light->getIntensity(); }
+        bool setRange(StageLight& l, const float& v) { return l.light->setRange(v); }
+        float getRange(const StageLight& l) { return l.light->getRange(); }
+        bool setSpotAngles(StageLight& l, const vec2& v) { return l.light->setSpotAngles(v.x, v.y); }
+        vec2 getSpotAngles(const StageLight& l) { return vec2(l.light->getInnerAngle(), l.light->getOuterAngle()); }
+        bool setMotionLight(StageLight& l, const SceneMotion& m) { return uint32_t(m) < SCENE_MOTION_COUNT && l.light->setMotion(m); }
+        SceneMotion getMotionLight(const StageLight& l) { return l.light->getMotion(); }
+
+        // 가리개의 모양·중심·반 크기는 setter 하나(setBox·setQuad·setSphere)가 함께 받으므로, 하나를 바꾸면 나머지 지금 값으로 다시 부릅니다.
+        bool setShape(StageOccluder& o, const OccluderShape& s) {
+            const vec4 c = o.occluder->getCenter(), h = o.occluder->getHalfExtent();
+            if (s == OccluderShape::BOX) { return o.occluder->setBox(c, h); }
+            if (s == OccluderShape::QUAD) { return o.occluder->setQuad(c, vec2(h.x, h.y)); }
+            if (s == OccluderShape::SPHERE) { return o.occluder->setSphere(c, h.x); }
+            return false;
+        }
+        OccluderShape getShape(const StageOccluder& o) { return o.occluder->getShape(); }
+        bool setCenter(StageOccluder& o, const vec3& v) {
+            const vec4 c(v.x, v.y, v.z, 0.0f), h = o.occluder->getHalfExtent();
+            const OccluderShape s = o.occluder->getShape();
+            if (s == OccluderShape::BOX) { return o.occluder->setBox(c, h); }
+            if (s == OccluderShape::QUAD) { return o.occluder->setQuad(c, vec2(h.x, h.y)); }
+            if (s == OccluderShape::SPHERE) { return o.occluder->setSphere(c, h.x); }
+            return false;
+        }
+        vec3 getCenter(const StageOccluder& o) { const vec4 c = o.occluder->getCenter(); return vec3(c.x, c.y, c.z); }
+        bool setExtent(StageOccluder& o, const vec3& v) {
+            const vec4 c = o.occluder->getCenter(), h(v.x, v.y, v.z, 0.0f);
+            const OccluderShape s = o.occluder->getShape();
+            if (s == OccluderShape::BOX) { return o.occluder->setBox(c, h); }
+            if (s == OccluderShape::QUAD) { return o.occluder->setQuad(c, vec2(h.x, h.y)); }
+            if (s == OccluderShape::SPHERE) { return o.occluder->setSphere(c, h.x); }
+            return false;
+        }
+        vec3 getExtent(const StageOccluder& o) { const vec4 h = o.occluder->getHalfExtent(); return vec3(h.x, h.y, h.z); }
+        bool setMotionOccluder(StageOccluder& o, const SceneMotion& m) { return uint32_t(m) < SCENE_MOTION_COUNT && o.occluder->setMotion(m); }
+        SceneMotion getMotionOccluder(const StageOccluder& o) { return o.occluder->getMotion(); }
+    }
+
+    // ---------------------------------------------------------------- StageSceneContext
+
+    StageSceneContext::StageSceneContext(Scene3D<>* scene) : scene_(scene), pools(makeShared<detail::StageScenePools>()) {}
+
+    // 풀은 남은 컴포넌트가 쥐고 있으면 그것들이 떨어질 때 풀립니다.
+    StageSceneContext::~StageSceneContext() = default;
+
+    StageSceneContext::Stats StageSceneContext::stats() {
+        Stats s;
+        s.transforms = pools->transforms.size();
+        s.items = pools->items.size();
+        s.lights = pools->lights.size();
+        s.occluders = pools->occluders.size();
+        pools->items.forEach([&](detail::StageSlot<RenderItem3D<>>& x) { s.itemsRegistered += x.registered ? 1u : 0u; });
+        pools->lights.forEach([&](detail::StageSlot<SceneLight<>>& x) { s.lightsRegistered += x.registered ? 1u : 0u; });
+        pools->occluders.forEach([&](detail::StageSlot<SceneOccluder<>>& x) { s.occludersRegistered += x.registered ? 1u : 0u; });
+        s.shapes = uint32_t(shapes.size());
+        s.shapeFailures = shapeFailures;
+        return s;
+    }
+
+    bool StageSceneContext::registerCommon(StageRegistry& registry, StageFieldDesc&& material) {
+        static const StageEnumName MOTION_NAMES[] = { { "STATIC", int64_t(SceneMotion::STATIC) }, { "DYNAMIC", int64_t(SceneMotion::DYNAMIC) },
+                                                      { "SEMI", int64_t(SceneMotion::SEMI) } };
+        const std::initializer_list<StageEnumName> motionNames{ MOTION_NAMES[0], MOTION_NAMES[1], MOTION_NAMES[2] };
+        bool ok = true;
+
+        // ---- Transform
+        {
+            StageRegistry::Part p;
+            p.name = "Transform";
+            p.typeId = typeId<StageTransform>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::property<&setPosition, &getPosition>("position"),
+                StageRegistry::property<&setRotation, &getRotation>("rotation"),
+                StageRegistry::property<&setScale, &getScale>("scale"),
+            };
+            p.add = +[](void* c, const Entity& e) -> void* {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageTransform* t = e.addComponent<StageTransform, NEVER, 0, Reap::MarkCompact>().operator->();
+                if (!t->transform) {
+                    t->pools = ctx.pools;
+                    t->ticket = ctx.pools->transforms.emplace();
+                    t->transform = ctx.pools->transforms.find(t->ticket);
+                }
+                return t;
+            };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            // 부모 노드에 Transform 이 있으면 그 자식으로 잇습니다. addChild 는 전역을 보존하므로(지역을 역산) 지역 칸 값을 다시 넣습니다.
+            p.finish = +[](void*, void* part, const Entity&, const Entity& parent) -> bool {
+                StageTransform& t = *static_cast<StageTransform*>(part);
+                if (detail::EntityInternal::isEmpty(parent)) { return true; }
+                const auto parentPart = parent.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                if (!parentPart) { return true; }
+                Transform3D<>* pt = parentPart->transform;
+                const vec3 position = t.transform->getLocalPosition();
+                const quat rotation = t.transform->getLocalRotation();
+                const vec3 scale = t.transform->getLocalScale();
+                const auto shear = t.transform->getLocalShear();
+                if (!pt->addChild(t.transform)) { return false; }
+                t.transform->setLocalPosition(position);
+                t.transform->setLocalRotation(rotation);
+                t.transform->setLocalScale(scale);
+                t.transform->setLocalShear(shear);
+                return true;
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- RenderItem
+        {
+            StageRegistry::Part p;
+            p.name = "RenderItem";
+            p.typeId = typeId<StageRenderItem>();
+            p.context = this;
+            StageFieldDesc mesh;
+            mesh.name = "mesh";
+            mesh.type = StageFieldType::ASSET;
+            mesh.assetType = typeId<MeshAsset>();
+            mesh.assetLoad = &StageAssetOrder<MeshAsset>::load;
+            mesh.assetLocal = +[](void* c, const std::string& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
+                                  uint32_t* detail) -> bool {
+                if (!BuiltinShape::isReserved(path)) { return false; }
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                auto it = ctx.shapes.find(path);
+                if (it == ctx.shapes.end()) {
+                    BuiltinShape shape;
+                    if (!BuiltinShape::parse(path, &shape)) {
+                        *result = AssetLoadResult::DECODE;
+                        *detail = 1;   // 경로를 못 읽음
+                        return true;
+                    }
+                    std::vector<BuiltinShape::Vertex> vertices;
+                    std::vector<uint16_t> indices;
+                    shape.build(&vertices, &indices);
+                    MeshCreationOptions mo;
+                    mo.vertices = vertices.data();
+                    mo.vertexCount = uint32_t(vertices.size());
+                    mo.vertexStride = sizeof(BuiltinShape::Vertex);
+                    mo.indices = indices.data();
+                    mo.indexCount = uint32_t(indices.size());
+                    mo.indexSize = 2;
+                    auto m = std::make_unique<ShapeMesh>();
+                    m->mesh = Graphics::createMesh(mo);
+                    if (!m->mesh) {
+                        // 실패는 캐시에 남기지 않습니다(디바이스가 생긴 뒤 다시 놓으면 됨).
+                        ++ctx.shapeFailures;
+                        *result = AssetLoadResult::DECODE;
+                        *detail = 2;   // 메시 생성 실패(Graphics::lastResult)
+                        return true;
+                    }
+                    m->indexCount = mo.indexCount;
+                    m->bounds = shape.bounds();
+                    it = ctx.shapes.emplace(path, std::move(m)).first;
+                }
+                auto h = std::make_unique<StageShapeHold>();
+                h->type = typeId<BuiltinShape>();
+                h->shape = it->second.get();
+                *out = std::move(h);
+                *result = AssetLoadResult::OK;
+                *detail = 0;
+                return true;
+            };
+            mesh.set = +[](void* part, const void* value) -> bool {
+                StageRenderItem& r = *static_cast<StageRenderItem*>(part);
+                const StageAssetHold* hold = *static_cast<const StageAssetHold* const*>(value);
+                if (!hold) { return false; }
+                if (hold->type == typeId<MeshAsset>()) {
+                    r.mesh = static_cast<const StageAssetRef<MeshAsset>*>(hold)->ref;
+                    r.shape = nullptr;
+                    return true;
+                }
+                if (hold->type == typeId<BuiltinShape>()) {
+                    r.shape = static_cast<const StageShapeHold*>(hold)->shape;
+                    r.mesh = AssetRef<MeshAsset>();
+                    return true;
+                }
+                return false;
+            };
+            p.fields.push_back(std::move(mesh));
+            p.fields.push_back(std::move(material));
+            p.fields.push_back(StageRegistry::enumProperty<&setMotionItem, &getMotionItem>("motion", motionNames));
+            p.fields.push_back(StageRegistry::property<&setBoundsMin, &getBoundsMin>("boundsMin"));
+            p.fields.push_back(StageRegistry::property<&setBoundsMax, &getBoundsMax>("boundsMax"));
+            p.fields.push_back(StageRegistry::property<&setFirst, &getFirst>("first"));
+            p.fields.push_back(StageRegistry::property<&setCount, &getCount>("count"));
+            p.add = +[](void* c, const Entity& e) -> void* {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageRenderItem* r = e.addComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->();
+                if (!r->item) {
+                    r->pools = ctx.pools;
+                    r->ticket = ctx.pools->items.emplace();
+                    r->item = &ctx.pools->items.find(r->ticket)->object;
+                }
+                return r;
+            };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            // 기하·경계를 메시에서 채우고, 노드의 Transform 에 출처를 붙이고, 씬에 등록합니다.
+            p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageRenderItem& r = *static_cast<StageRenderItem*>(part);
+                SceneGeometry g = r.item->getGeometry();
+                AABB3D meshBounds;
+                uint32_t indexCount = 0;
+                if (r.mesh) {
+                    const MeshAsset& m = *r.mesh;
+                    g.mesh = m.mesh();
+                    g.vertexLayout = m.vertexLayout();
+                    indexCount = m.indexCount();
+                    const MeshBounds& mb = m.bounds();
+                    meshBounds = AABB3D(vec4(mb.aabbMin[0], mb.aabbMin[1], mb.aabbMin[2], 0), vec4(mb.aabbMax[0], mb.aabbMax[1], mb.aabbMax[2], 0));
+                }
+                else if (r.shape) {
+                    const ShapeMesh& m = *static_cast<const ShapeMesh*>(r.shape);
+                    g.mesh = m.mesh;
+                    indexCount = m.indexCount;
+                    meshBounds = m.bounds;
+                }
+                if (g.count == 0 && g.first < indexCount) { g.count = indexCount - g.first; }
+                r.item->setGeometry(g);
+                const AABB3D& b = r.bounds.isEmpty() ? meshBounds : r.bounds;
+                if (b.isEmpty() || !r.item->setLocalAABB(b)) { return false; }   // 경계가 없으면 씬이 받지 않음
+                const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                if (t) { r.item->source.attachTo(t->transform); }
+                if (!ctx.scene_) { return true; }
+                if (!ctx.scene_->add(r.item)) { return false; }
+                ctx.pools->items.find(r.ticket)->registered = true;
+                return true;
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- Light
+        {
+            static const StageEnumName TYPE_NAMES[] = { { "DIRECTIONAL", int64_t(LightType::DIRECTIONAL) }, { "POINT", int64_t(LightType::POINT) },
+                                                        { "SPOT", int64_t(LightType::SPOT) } };
+            StageRegistry::Part p;
+            p.name = "Light";
+            p.typeId = typeId<StageLight>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::enumProperty<&setLightType, &getLightType>("kind", { TYPE_NAMES[0], TYPE_NAMES[1], TYPE_NAMES[2] }),
+                StageRegistry::property<&setColor, &getColor>("color"),
+                StageRegistry::property<&setIntensity, &getIntensity>("intensity"),
+                StageRegistry::property<&setRange, &getRange>("range"),
+                StageRegistry::property<&setSpotAngles, &getSpotAngles>("spotAngles"),
+                StageRegistry::enumProperty<&setMotionLight, &getMotionLight>("motion", motionNames),
+            };
+            p.add = +[](void* c, const Entity& e) -> void* {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageLight* l = e.addComponent<StageLight, NEVER, 0, Reap::MarkCompact>().operator->();
+                if (!l->light) {
+                    l->pools = ctx.pools;
+                    l->ticket = ctx.pools->lights.emplace();
+                    l->light = &ctx.pools->lights.find(l->ticket)->object;
+                }
+                return l;
+            };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageLight, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageLight& l = *static_cast<StageLight*>(part);
+                const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                if (t) { l.light->source.attachTo(t->transform); }
+                if (!ctx.scene_) { return true; }
+                if (!ctx.scene_->addLight(l.light)) { return false; }
+                ctx.pools->lights.find(l.ticket)->registered = true;
+                return true;
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- Occluder
+        {
+            static const StageEnumName SHAPE_NAMES[] = { { "BOX", int64_t(OccluderShape::BOX) }, { "QUAD", int64_t(OccluderShape::QUAD) },
+                                                         { "SPHERE", int64_t(OccluderShape::SPHERE) } };
+            StageRegistry::Part p;
+            p.name = "Occluder";
+            p.typeId = typeId<StageOccluder>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::enumProperty<&setShape, &getShape>("shape", { SHAPE_NAMES[0], SHAPE_NAMES[1], SHAPE_NAMES[2] }),
+                StageRegistry::property<&setCenter, &getCenter>("center"),
+                StageRegistry::property<&setExtent, &getExtent>("extent"),
+                StageRegistry::enumProperty<&setMotionOccluder, &getMotionOccluder>("motion", motionNames),
+            };
+            p.add = +[](void* c, const Entity& e) -> void* {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageOccluder* o = e.addComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>().operator->();
+                if (!o->occluder) {
+                    o->pools = ctx.pools;
+                    o->ticket = ctx.pools->occluders.emplace();
+                    o->occluder = &ctx.pools->occluders.find(o->ticket)->object;
+                }
+                return o;
+            };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageOccluder, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void* c, void* part, const Entity& e, const Entity&) -> bool {
+                StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
+                StageOccluder& o = *static_cast<StageOccluder*>(part);
+                const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                if (t) { o.occluder->source.attachTo(t->transform); }
+                if (!ctx.scene_) { return true; }
+                if (!ctx.scene_->addOccluder(o.occluder)) { return false; }
+                ctx.pools->occluders.find(o.ticket)->registered = true;
+                return true;
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+
+        // ---- Camera(풀 객체 없음, 값은 부품에)
+        {
+            static const StageEnumName PROJECTION_NAMES[] = { { "PERSPECTIVE", int64_t(StageCamera::Projection::PERSPECTIVE) },
+                                                              { "ORTHOGRAPHIC", int64_t(StageCamera::Projection::ORTHOGRAPHIC) } };
+            StageRegistry::Part p;
+            p.name = "Camera";
+            p.typeId = typeId<StageCamera>();
+            p.context = this;
+            p.fields = {
+                StageRegistry::enumField<&StageCamera::projection>("projection", { PROJECTION_NAMES[0], PROJECTION_NAMES[1] }),
+                StageRegistry::field<&StageCamera::fovY>("fovY"),
+                StageRegistry::field<&StageCamera::zNear>("near"),
+                StageRegistry::field<&StageCamera::zFar>("far"),
+                StageRegistry::field<&StageCamera::height>("height"),
+            };
+            p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<StageCamera, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>().operator->(); };
+            p.finish = +[](void*, void* part, const Entity& e, const Entity&) -> bool {
+                StageCamera& cam = *static_cast<StageCamera*>(part);
+                const auto t = e.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                cam.transform = t ? t->transform : nullptr;
+                return cam.transform != nullptr;   // 카메라는 Transform 이 있어야 함
+            };
+            ok = registry.registerPart(std::move(p)) && ok;
+        }
+        return ok;
+    }
+}

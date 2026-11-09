@@ -10,7 +10,11 @@ namespace yr {
 
     // ---------------------------------------------------------------- StageRegistry
 
-    bool StageRegistry::insert(Part&& part) {
+    bool StageRegistry::registerPart(Part&& part) {
+        if (!part.add || !part.get) {
+            YR_DEBUG_ALERT("stage registry: part without add/get", part.name);
+            return false;
+        }
         if (part.name.empty() || byName.count(part.name) != 0) {
             YR_DEBUG_ALERT("stage registry: empty or duplicate part name", part.name);
             return false;
@@ -22,6 +26,12 @@ namespace yr {
         // 칸 이름(옛 이름 포함)은 부품 안에서 유일하고, 파일 꼴이 쓰는 "type"·"node" 는 칸 이름이 될 수 없습니다.
         std::vector<const std::string*> names;
         for (const StageFieldDesc& f : part.fields) {
+            // 주소 칸이거나 접근자 짝이 있어야 하고, 애셋 칸은 주문 함수와 (주소 칸이면) 넣는 함수가 있어야 합니다.
+            const bool access = f.address ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
+            if (!access || (f.type == StageFieldType::ASSET && !f.assetLoad)) {
+                YR_DEBUG_ALERT("stage registry: field without accessors", part.name, f.name);
+                return false;
+            }
             names.push_back(&f.name);
             for (const std::string& o : f.oldNames) { names.push_back(&o); }
         }
@@ -61,6 +71,10 @@ namespace yr {
     bool Stage::loadSync(AssetManager& assets, const char* path, const StageRegistry& registry) {
         const AssetOrder o = load(assets, path, registry);
         if (o != 0 && state_ == State::LOADING) { assets.wait(o); }
+        // 장 파일이 끝나면 애셋 칸을 주문했습니다. 남은 것을 그 자리에서 끝냅니다(마지막 것이 놓기를 부름).
+        for (size_t i = 0; i < assetSlots.size() && state_ == State::LOADING; ++i) {
+            if (!assetSlots[i]->done && assetSlots[i]->order != 0) { assets.wait(assetSlots[i]->order); }
+        }
         return state_ == State::READY;
     }
 
@@ -72,8 +86,8 @@ namespace yr {
         }
         state_ = State::LOADING;
         manager = &assets;
-        const StageRegistry* reg = &registry;
-        const AssetOrder o = assets.load<StageRecord>(path, [this, reg](AssetRef<StageRecord> r, AssetLoadResult result, uint32_t detail) {
+        pendingRegistry = &registry;
+        const AssetOrder o = assets.load<StageRecord>(path, [this](AssetRef<StageRecord> r, AssetLoadResult result, uint32_t detail) {
             order = 0;
             loadResult_ = result;
             loadDetail_ = detail;
@@ -83,21 +97,28 @@ namespace yr {
                 state_ = State::FAILED;
                 return;
             }
-            state_ = State::EMPTY;
-            if (place(*r, *reg)) { held = std::move(r); }
+            // 애셋 칸을 다 받을 때까지 LOADING 으로 기록을 쥡니다. 마지막 애셋(없으면 이 자리)이 놓습니다.
+            held = std::move(r);
+            gatherAssets(*held, *pendingRegistry, manager);
         });
-        // 이미 캐시에 있어 그 자리에서 넣었으면 주문은 끝났습니다.
-        order = state_ == State::LOADING ? o : 0;
+        // 이미 캐시에 있어 그 자리에서 넣었으면 주문은 끝났습니다(애셋을 기다리는 중이어도 기록은 받음).
+        order = state_ == State::LOADING && !held.get() ? o : 0;
         return o;
     }
 
     void Stage::unload() {
-        if (state_ == State::LOADING && manager && order != 0) { manager->cancel(order); }
+        if (state_ == State::LOADING && manager) {
+            if (order != 0) { manager->cancel(order); }
+            for (const auto& s : assetSlots) { if (!s->done && s->order != 0) { manager->cancel(s->order); } }
+        }
         order = 0;
-        // ScopedEntity 를 놓으면 엔티티가 죽고, 다음 수거 패스에서 컴포넌트가 떨어집니다.
+        // ScopedEntity 를 놓으면 엔티티가 죽고, 다음 수거 패스에서 컴포넌트가 떨어집니다(빌트인은 그때 풀 칸·씬 등록을 놓음).
         nodes.clear();
         parts.clear();
         byKey.clear();
+        assetSlots.clear();
+        assetsLeft = 0;
+        assetPaths.clear();
         held = AssetRef<StageRecord>();
         if (state_ != State::EMPTY) { state_ = State::UNLOADED; }
     }
@@ -108,10 +129,124 @@ namespace yr {
             reason_ = Reason::BUSY;
             return false;
         }
+        // 관리자가 없으므로 모으기가 그 자리에서 다 끝납니다(맥락이 만드는 것 아니면 실패).
+        state_ = State::LOADING;
+        pendingRegistry = &registry;
+        manager = nullptr;
+        gatherAssets(record, registry, nullptr);
+        if (state_ == State::LOADING) { return placeRecord(record, registry); }   // 모으기가 이미 놓았을 수는 없음(record 가 held 가 아님)
+        return state_ == State::READY;
+    }
+
+    void Stage::gatherAssets(const StageRecord& record, const StageRegistry& registry, AssetManager* assets) {
+        assetSlots.clear();
+        assetPaths.clear();
+        failures_ = 0;
+        reason_ = Reason::NONE;
+        stats_ = Stats{};
+        // 주문 콜백이 그 자리에서(캐시) 불려도 모으기가 끝나기 전에 놓지 않도록 하나를 더 쥡니다.
+        assetsLeft = 1;
+        std::vector<const StageRecord*> todo{ &record };
+        std::vector<const StageRecord*> seen{ &record };
+        while (!todo.empty()) {
+            const StageRecord* r = todo.back();
+            todo.pop_back();
+            for (size_t i = 0; i < r->nodes.size(); ++i) {
+                const StageNodeRecord& n = r->nodes[i];
+                // 노드의 부품과 덮어쓰기(경로를 미리 주문해도 덮어써 쓰이지 않을 수 있음 — 놓을 때 쓰인 것만 칸에 들어감)
+                for (size_t k = 0; k < n.parts.size() + n.overrides.size(); ++k) {
+                    const std::string& type = k < n.parts.size() ? n.parts[k].type : n.overrides[k - n.parts.size()].type;
+                    const std::vector<StageFieldRecord>& fields = k < n.parts.size() ? n.parts[k].fields : n.overrides[k - n.parts.size()].fields;
+                    const StageRegistry::Part* desc = registry.find(type);
+                    if (!desc) { continue; }
+                    for (const StageFieldRecord& f : fields) {
+                        if (f.value.kind != StageValue::Kind::STRING || f.value.text.empty()) { continue; }
+                        const StageFieldDesc* fd = nullptr;
+                        for (const StageFieldDesc& c : desc->fields) {
+                            if (c.name == f.name) { fd = &c; break; }
+                            for (const std::string& old : c.oldNames) { if (old == f.name) { fd = &c; break; } }
+                            if (fd) { break; }
+                        }
+                        if (!fd || fd->type != StageFieldType::ASSET) { continue; }
+                        bool known = false;
+                        for (const auto& s : assetSlots) { if (s->type == fd->assetType && s->path == f.value.text) { known = true; break; } }
+                        if (known) { continue; }
+                        const size_t index = assetSlots.size();
+                        auto slot = std::make_unique<AssetSlot>();
+                        slot->type = fd->assetType;
+                        slot->path = f.value.text;
+                        assetSlots.push_back(std::move(slot));
+                        ++stats_.assets;
+                        ++assetsLeft;
+                        std::unique_ptr<StageAssetHold> hold;
+                        AssetLoadResult result = AssetLoadResult::OK;
+                        uint32_t detail = 0;
+                        if (fd->assetLocal && fd->assetLocal(desc->context, f.value.text, &hold, &result, &detail)) {
+                            assetDone(index, std::move(hold), result, detail);
+                        }
+                        else if (!assets) {
+                            assetDone(index, nullptr, AssetLoadResult::NO_LOADER, 0);
+                        }
+                        else {
+                            ++stats_.assetOrders;
+                            const AssetOrder o = fd->assetLoad(*assets, f.value.text.c_str(),
+                                [this, index](std::unique_ptr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
+                                    assetDone(index, std::move(h), res, det);
+                                });
+                            // 그 자리에서 끝났으면 주문 번호는 이미 쓸모없음
+                            if (!assetSlots[index]->done) { assetSlots[index]->order = o; }
+                        }
+                    }
+                }
+                const StageRecord* inner = r->embedded(i);
+                if (inner) {
+                    bool dup = false;
+                    for (const StageRecord* s : seen) { if (s == inner) { dup = true; break; } }
+                    if (!dup) {
+                        seen.push_back(inner);
+                        todo.push_back(inner);
+                    }
+                }
+            }
+        }
+        // 더 쥔 하나를 놓습니다. 관리자 길에서 남은 것이 없으면 여기서 놓습니다.
+        --assetsLeft;
+        if (assetsLeft == 0 && assets && held.get() == &record) {
+            AssetRef<StageRecord> keep = held;
+            if (!placeRecord(record, registry)) { held = AssetRef<StageRecord>(); }
+        }
+    }
+
+    void Stage::assetDone(size_t slot, std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail) {
+        AssetSlot& s = *assetSlots[slot];
+        s.done = true;
+        s.order = 0;
+        s.hold = std::move(hold);
+        s.result = s.hold ? AssetLoadResult::OK : (result == AssetLoadResult::OK ? AssetLoadResult::DECODE : result);
+        s.detail = detail;
+        if (!s.hold) {
+            YR_DEBUG_ALERT("stage: asset failed", s.path, uint32_t(s.result), detail);
+            loadResult_ = s.result;
+            loadDetail_ = detail;
+        }
+        --assetsLeft;
+        if (assetsLeft == 0 && state_ == State::LOADING && manager && held.get()) {
+            if (!placeRecord(*held, *pendingRegistry)) { held = AssetRef<StageRecord>(); }
+        }
+    }
+
+    bool Stage::placeRecord(const StageRecord& record, const StageRegistry& registry) {
         nodes.clear();
         parts.clear();
         byKey.clear();
-        stats_ = Stats{};
+        assetPaths.clear();
+        // 모으기의 수치는 남깁니다.
+        {
+            const Stats gathered = stats_;
+            stats_ = Stats{};
+            stats_.assets = gathered.assets;
+            stats_.assetOrders = gathered.assetOrders;
+        }
         failures_ = 0;
         reason_ = Reason::NONE;
 
@@ -279,7 +414,22 @@ namespace yr {
                     }
                 }
 
-                void* object = desc->add(entity);
+                // 애셋 칸의 애셋을 못 얻었으면 이 부품을 붙이지 않습니다(알림은 애셋마다 끝날 때 한 번 냈음).
+                bool assetMissing = false;
+                for (const Assign& a : assigns) {
+                    if (a.field->type != StageFieldType::ASSET || a.value->kind != StageValue::Kind::STRING || a.value->text.empty()) { continue; }
+                    const AssetSlot* slot = nullptr;
+                    for (const auto& s : assetSlots) { if (s->type == a.field->assetType && s->path == a.value->text) { slot = s.get(); break; } }
+                    if (!slot || !slot->hold) { assetMissing = true; break; }
+                }
+                if (assetMissing) {
+                    ++failures_;
+                    ++stats_.partsDropped;
+                    reason_ = Reason::ASSET_FAILED;
+                    continue;
+                }
+
+                void* object = desc->add(desc->context, entity);
                 if (!object) {
                     YR_DEBUG_ALERT("stage: addComponent failed", desc->name);
                     ++failures_;
@@ -294,9 +444,45 @@ namespace yr {
                 for (const Assign& a : assigns) {
                     const StageFieldDesc& fd = *a.field;
                     const StageValue& v = *a.value;
-                    void* m = fd.address(object);
+                    // 주소 칸은 멤버에 바로, 접근자 칸은 값 하나를 만들어 set 에 넘깁니다(아래 끝에서).
+                    alignas(16) float floats[4] = {};
+                    struct Scratch {
+                        bool b = false;
+                        int32_t i = 0;
+                        uint32_t u = 0;
+                        std::string s;
+                        int64_t e = 0;
+                        Entity entity{ nullptr };
+                        const StageAssetHold* hold = nullptr;
+                    } scratch;
+                    void* m = nullptr;
+                    if (fd.address) { m = fd.address(object); }
+                    else if (fd.type == StageFieldType::BOOL) { m = &scratch.b; }
+                    else if (fd.type == StageFieldType::INT32) { m = &scratch.i; }
+                    else if (fd.type == StageFieldType::UINT32) { m = &scratch.u; }
+                    else if (fd.type == StageFieldType::STRING) { m = &scratch.s; }
+                    else if (fd.type == StageFieldType::NODE_REF) { m = &scratch.entity; }
+                    else if (fd.type == StageFieldType::ASSET) { m = &scratch.hold; }
+                    else { m = floats; }   // FLOAT·VEC·QUAT(ENUM 은 아래에서 scratch.e)
                     bool ok = false;
-                    if (fd.type == StageFieldType::BOOL) {
+                    bool apply = !fd.address;   // 접근자 칸이면 끝에서 set
+                    if (fd.type == StageFieldType::ASSET) {
+                        ok = true;
+                        apply = false;
+                        if (v.kind != StageValue::Kind::STRING) { ok = false; }
+                        else if (!v.text.empty()) {
+                            const AssetSlot* slot = nullptr;
+                            for (const auto& s : assetSlots) { if (s->type == fd.assetType && s->path == v.text) { slot = s.get(); break; } }
+                            // 위에서 없는 것을 걸렀으므로 slot·hold 가 있음
+                            if (fd.address) { fd.assetAssign(m, slot->hold.get()); }
+                            else {
+                                scratch.hold = slot->hold.get();
+                                ok = fd.set(object, &scratch.hold);
+                            }
+                            assetPaths.push_back({ nodeIndex, desc, &fd, v.text });
+                        }
+                    }
+                    else if (fd.type == StageFieldType::BOOL) {
                         if (v.kind == StageValue::Kind::BOOL) { *static_cast<bool*>(m) = v.flag; ok = true; }
                     }
                     else if (fd.type == StageFieldType::INT32) {
@@ -333,7 +519,8 @@ namespace yr {
                         if (v.kind == StageValue::Kind::STRING) {
                             for (const StageEnumName& n : fd.enumNames) {
                                 if (v.text != n.name) { continue; }
-                                if (fd.enumBytes == 1) { const uint8_t x = uint8_t(n.value); std::memcpy(m, &x, 1); ok = true; }
+                                if (!fd.address) { scratch.e = n.value; m = &scratch.e; ok = true; }
+                                else if (fd.enumBytes == 1) { const uint8_t x = uint8_t(n.value); std::memcpy(m, &x, 1); ok = true; }
                                 else if (fd.enumBytes == 2) { const uint16_t x = uint16_t(n.value); std::memcpy(m, &x, 2); ok = true; }
                                 else if (fd.enumBytes == 4) { const uint32_t x = uint32_t(n.value); std::memcpy(m, &x, 4); ok = true; }
                                 else if (fd.enumBytes == 8) { const uint64_t x = uint64_t(n.value); std::memcpy(m, &x, 8); ok = true; }
@@ -344,6 +531,7 @@ namespace yr {
                     }
                     else if (fd.type == StageFieldType::NODE_REF) {
                         Entity* em = static_cast<Entity*>(m);
+                        if (!fd.address && fd.get) { fd.get(object, em); }   // 겹침 판정은 지금 값으로
                         if (v.kind == StageValue::Kind::ENTITY) {
                             *em = v.entity;
                             ok = true;
@@ -360,6 +548,7 @@ namespace yr {
                             }
 #endif
                             pending.push_back({ nodeIndex, desc, &fd, *a.scope + v.text });
+                            apply = false;   // 풀기 단계에서 넣음
                         }
                     }
                     else {
@@ -367,6 +556,7 @@ namespace yr {
                         YR_DEBUG_ALERT("stage: unknown field type", uint32_t(fd.type));
                         ok = false;
                     }
+                    if (ok && apply) { ok = fd.set(object, m); }
                     if (!ok) {
                         YR_DEBUG_ALERT("stage: value does not fit field", desc->name, fd.name);
                         ++failures_;
@@ -376,6 +566,23 @@ namespace yr {
             }
 
             // 덮어쓰기 중 부품 이름이 이 노드의 어느 부품과도 맞지 않는 것은 위에서 쓰이지 않아 품기가 끝날 때 알립니다.
+
+            // ---- 마무리 훅(빌트인의 Transform 잇기·씬 등록): 노드의 부품을 다 붙인 뒤 부품 순으로. 부모는 앞에서 이미 놓였습니다.
+            {
+                const Node& placed = nodes[nodeIndex];
+                const Entity parentEntity = placed.parent >= 0 ? *nodes[size_t(placed.parent)].owner.get() : Entity(nullptr);
+                for (uint32_t i = 0; i < placed.partCount; ++i) {
+                    const StageRegistry::Part* desc = parts[placed.firstPart + i];
+                    if (!desc->finish) { continue; }
+                    void* object = desc->get(entity);
+                    if (!object) { continue; }
+                    if (!desc->finish(desc->context, object, entity, parentEntity)) {
+                        YR_DEBUG_ALERT("stage: part finish failed", desc->name, placed.path);
+                        ++failures_;
+                        reason_ = Reason::BAD_VALUE;
+                    }
+                }
+            }
 
             // ---- 품기: 안쪽 기록을 쌓아 다음 바퀴부터 그것을 펼칩니다.
             if (!rn.embed.empty()) {
@@ -407,6 +614,7 @@ namespace yr {
             nodes.clear();
             parts.clear();
             byKey.clear();
+            assetPaths.clear();
             stats_ = Stats{};
             reason_ = loadError;
             state_ = State::FAILED;
@@ -428,7 +636,14 @@ namespace yr {
                 const Entity owner = *nodes[p.node].owner.get();
                 void* object = p.part->get(owner);
                 if (!object) { continue; }
-                *static_cast<Entity*>(p.field->address(object)) = *nodes[it->second].owner.get();
+                const Entity target = *nodes[it->second].owner.get();
+                if (p.field->address) { *static_cast<Entity*>(p.field->address(object)) = target; }
+                else if (!p.field->set(object, &target)) {
+                    YR_DEBUG_ALERT("stage: node ref rejected", p.part->name, p.field->name);
+                    ++failures_;
+                    reason_ = Reason::BAD_VALUE;
+                    continue;
+                }
                 ++stats_.refsResolved;
             }
         }
@@ -535,7 +750,44 @@ namespace yr {
                     if (isOverride) { o["node"] = src.path.substr(n.path.size() + 1); }
                     o["type"] = desc->name;
                     for (const StageFieldDesc& fd : desc->fields) {
-                        const void* m = fd.address(object);
+                        if (fd.type == StageFieldType::ASSET) {
+                            // 놓을 때의 경로(장이 붙인 부품만 앎)
+                            std::string path;
+                            for (const AssetPath& ap : assetPaths) {
+                                if (ap.node == s && ap.part == desc && ap.field == &fd) { path = ap.path; break; }
+                            }
+                            o[fd.name] = (!path.empty() && path[0] == '@') ? "@" + path : path;
+                            continue;
+                        }
+                        // 접근자 칸은 값 하나로 읽습니다(ENUM 은 int64 값).
+                        alignas(16) float floats[4] = {};
+                        struct Scratch {
+                            bool b = false;
+                            int32_t i = 0;
+                            uint32_t u = 0;
+                            std::string s;
+                            int64_t e = 0;
+                            Entity entity{ nullptr };
+                        } scratch;
+                        const void* m = nullptr;
+                        if (fd.address) { m = fd.address(object); }
+                        else if (fd.type == StageFieldType::BOOL) { fd.get(object, &scratch.b); m = &scratch.b; }
+                        else if (fd.type == StageFieldType::INT32) { fd.get(object, &scratch.i); m = &scratch.i; }
+                        else if (fd.type == StageFieldType::UINT32) { fd.get(object, &scratch.u); m = &scratch.u; }
+                        else if (fd.type == StageFieldType::STRING) { fd.get(object, &scratch.s); m = &scratch.s; }
+                        else if (fd.type == StageFieldType::NODE_REF) { fd.get(object, &scratch.entity); m = &scratch.entity; }
+                        else if (fd.type == StageFieldType::ENUM) {
+                            fd.get(object, &scratch.e);
+                            const char* name = nullptr;
+                            for (const StageEnumName& en : fd.enumNames) { if (en.value == scratch.e) { name = en.name; break; } }
+                            if (!name) {
+                                YR_DEBUG_ALERT("stage write: enum value has no name", desc->name, fd.name, scratch.e);
+                                continue;
+                            }
+                            o[fd.name] = name;
+                            continue;
+                        }
+                        else { fd.get(object, floats); m = floats; }
                         if (fd.type == StageFieldType::BOOL) { o[fd.name] = *static_cast<const bool*>(m); }
                         else if (fd.type == StageFieldType::INT32) { o[fd.name] = *static_cast<const int32_t*>(m); }
                         else if (fd.type == StageFieldType::UINT32) { o[fd.name] = *static_cast<const uint32_t*>(m); }
