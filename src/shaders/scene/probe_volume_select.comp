@@ -1,0 +1,245 @@
+#version 450
+#pragma yr_backends(vulkan, d3d12)
+// 프로브 GI 부피 칸 고르기·광선 만들기와 클립맵 쓰기(spec-09b RT3c, yr_probe_gi.h 머리말 "부피"). push 의 모드로 네 디스패치입니다.
+//   모드 0 무효화(계단 push.y 하나, 칸마다 스레드 — 굵은 계단부터 계단마다 디스패치): 고리 주소에서 이번에 새로 든 칸(지난 가운데의 칸과 다름,
+//          또는 모든 칸을 새로)을 상태 0(새로)으로 두고 첫 값을 씁니다. 첫 값 = 그 자리를 덮는 바로 굵은 계단의 칸 값(가장 가까운 칸), 굵은 계단
+//          밖이거나 마지막 계단이면 반구 환경광의 SH(E(n) = π((위 + 아래) / 2 + (위 − 아래) / 2 × n.y)). 남은 칸은 그대로(재표본 없음).
+//   모드 1 고르기(묶음 하나, 스레드 256): 칸을 새로(상태 0) > 집중 요청 영역 안 > 넓힌 절두체 안 > 바깥 띠로 나누고, 기본 슬롯 K 를 새로 → 요청 →
+//          나머지 순으로 채웁니다. 나머지는 안쪽과 바깥 띠가 칸 하나의 빈도 비가 1 : 바깥 띠 빈도가 되도록 나눕니다(바깥 몫 =
+//          나머지 × 바깥 수 × 빈도 / (안 수 + 바깥 수 × 빈도), 정수 — 한쪽이 모자라면 남는 것은 다른 쪽). 새로·요청은 번호 순, 안·바깥은 각자의
+//          커서부터 번호 순으로 돌아가며. 덧 슬롯(상한 − K)은 요청 영역 안 칸만 더 받습니다. 정수 세기·번호 순 훑기만 씁니다(백엔드 사이 같음).
+//   모드 2 광선(슬롯 × Rv 스레드): 고른 칸의 가운데 → 프레임 부피 방향 표. 부피 광선 칸 = 첫 칸 + 슬롯 × Rv + r, 쓰지 않는 슬롯은 tMax = −1.
+//   모드 3 적용(슬롯마다 스레드): staging 의 이번 SH 와 지난 칸 값을 새 = 이번 + h × (지난 − 이번) 으로 섞어 클립맵에 쓰고 상태를 1 로.
+//          h = 부피 히스테리시스(칸 가운데가 집중 요청 영역 안이고 요청이 정했으면 그 값, 적응을 켰고 max 채널의 |a0 − 지난 a0| / max(지난 a0, 1e-3)
+//          이 적응 문턱을 넘으면 min(h, 0.5)).
+// 세트 0(씀) = 단어 버퍼 둘(부피 단어·광선) + 클립맵 저장 3D[12], 세트 2(읽음) = 프레임 + staging. 세트 1 은 묶지 않습니다(클립맵을 씀).
+#define YR_PROBE_FRAME_UBO
+#include "probe_tracer.glsl"
+
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0, std430) buffer Words { uint w[]; } outputs[2];
+layout(set = 0, binding = 1, rgba16f) uniform image3D clip[12];
+layout(set = 2, binding = 1, std430) readonly buffer Staging { uint w[]; } staging;
+#define VOLUME_WORD(i) outputs[0].w[i]
+
+layout(push_constant) uniform Push {
+    uvec4 mode;   // 모드, 계단(모드 0), 0, 0
+} push;
+
+// 배열 번호는 상수로(백엔드 옮김이 동적 번호를 다 받지 않음).
+vec4 yrClipLoad(int i, ivec3 t) {
+    if (i == 0) { return imageLoad(clip[0], t); }
+    if (i == 1) { return imageLoad(clip[1], t); }
+    if (i == 2) { return imageLoad(clip[2], t); }
+    if (i == 3) { return imageLoad(clip[3], t); }
+    if (i == 4) { return imageLoad(clip[4], t); }
+    if (i == 5) { return imageLoad(clip[5], t); }
+    if (i == 6) { return imageLoad(clip[6], t); }
+    if (i == 7) { return imageLoad(clip[7], t); }
+    if (i == 8) { return imageLoad(clip[8], t); }
+    if (i == 9) { return imageLoad(clip[9], t); }
+    if (i == 10) { return imageLoad(clip[10], t); }
+    return imageLoad(clip[11], t);
+}
+
+void yrClipStore(int i, ivec3 t, vec4 v) {
+    if (i == 0) { imageStore(clip[0], t, v); }
+    else if (i == 1) { imageStore(clip[1], t, v); }
+    else if (i == 2) { imageStore(clip[2], t, v); }
+    else if (i == 3) { imageStore(clip[3], t, v); }
+    else if (i == 4) { imageStore(clip[4], t, v); }
+    else if (i == 5) { imageStore(clip[5], t, v); }
+    else if (i == 6) { imageStore(clip[6], t, v); }
+    else if (i == 7) { imageStore(clip[7], t, v); }
+    else if (i == 8) { imageStore(clip[8], t, v); }
+    else if (i == 9) { imageStore(clip[9], t, v); }
+    else if (i == 10) { imageStore(clip[10], t, v); }
+    else { imageStore(clip[11], t, v); }
+}
+
+shared uint scan[4][256];
+shared uint totals[6];   // 네 갈래의 앞 묶음까지 합(훑기) / 세기, 안·바깥 커서 앞 수
+shared uint newCursor[2];
+
+uint yrVolumeCategory(uint id) {
+    if (VOLUME_WORD(YR_PROBE_VOLUME_STATE + id) == 0u) { return 0u; }
+    int level;
+    ivec3 t;
+    yrProbeVolumeSplit(id, level, t);
+    vec3 x = (vec3(yrProbeVolumeCell(t, frame.centerCells[level].xyz, frame.ringBase[level].xyz, int(frame.volume.w))) + 0.5) * frame.levelSize[level];
+    if (yrProbeFocus(x) >= 0) { return 1u; }
+    float radius = frame.levelSize[level] * 0.8660254;
+    for (int p = 0; p < 4; ++p) {
+        if (dot(frame.frustum[p].xyz, x) + frame.frustum[p].w < -radius) { return 3u; }
+    }
+    return 2u;
+}
+
+void yrVolumeInvalidate(uint g) {
+    uint n = frame.volume.w;
+    if (g >= n * n * n) { return; }
+    int level = int(push.mode.y);
+    int ni = int(n);
+    ivec3 t = ivec3(int(g % n), int((g / n) % n), int(g / (n * n)));
+    ivec3 k = yrProbeVolumeCell(t, frame.centerCells[level].xyz, frame.ringBase[level].xyz, ni);
+    ivec3 old = yrProbeVolumeCell(t, frame.previousCells[level].xyz, frame.previousRing[level].xyz, ni);
+    if (frame.volumeSource.w == 0u && all(equal(k, old))) { return; }
+    VOLUME_WORD(YR_PROBE_VOLUME_STATE + uint(level) * n * n * n + g) = 0u;
+    vec3 x = (vec3(k) + 0.5) * frame.levelSize[level];
+    int levels = int(frame.volumeSource.z);
+    if (level + 1 < levels) {
+        ivec3 k2 = ivec3(floor(x / frame.levelSize[level + 1]));
+        ivec3 lo2 = frame.centerCells[level + 1].xyz;
+        if (all(greaterThanEqual(k2, lo2)) && all(lessThan(k2, lo2 + ni))) {
+            ivec3 t2 = (k2 - lo2 + frame.ringBase[level + 1].xyz) % ni;   // k2 − lo2 ∈ [0, n)
+            for (int c = 0; c < 3; ++c) { yrClipStore(level * 3 + c, t, yrClipLoad((level + 1) * 3 + c, t2)); }
+            return;
+        }
+    }
+    vec3 a0 = 3.14159265358979 * (frame.ambientSky.rgb + frame.ambientGround.rgb) * 0.5;
+    vec3 a1y = 3.14159265358979 * (frame.ambientSky.rgb - frame.ambientGround.rgb) * 0.5;
+    for (int c = 0; c < 3; ++c) { yrClipStore(level * 3 + c, t, vec4(a0[c], 0.0, a1y[c], 0.0)); }
+}
+
+void yrVolumeRays(uint g) {
+    uint rayCount = frame.volume.z;
+    uint slots = frame.volume.y;
+    if (g >= slots * rayCount) { return; }
+    uint slot = g / rayCount, r = g % rayCount;
+    vec3 origin = vec3(0.0), dir = vec3(0.0, 0.0, 1.0);
+    float tMax = -1.0;
+    if (slot < VOLUME_WORD(YR_PROBE_VOLUME_COUNT)) {
+        origin = yrProbeVolumeCenter(VOLUME_WORD(YR_PROBE_VOLUME_STATE + frame.volume.x + slot));
+        dir = frame.volumeDirections[r].xyz;
+        tMax = frame.extra.y;
+    }
+    uint o = (frame.volumeRays.x + g) * 8u;
+    outputs[1].w[o] = floatBitsToUint(origin.x);
+    outputs[1].w[o + 1u] = floatBitsToUint(origin.y);
+    outputs[1].w[o + 2u] = floatBitsToUint(origin.z);
+    outputs[1].w[o + 3u] = floatBitsToUint(0.0);
+    outputs[1].w[o + 4u] = floatBitsToUint(dir.x);
+    outputs[1].w[o + 5u] = floatBitsToUint(dir.y);
+    outputs[1].w[o + 6u] = floatBitsToUint(dir.z);
+    outputs[1].w[o + 7u] = floatBitsToUint(tMax);
+}
+
+void yrVolumeApply(uint g) {
+    if (g >= VOLUME_WORD(YR_PROBE_VOLUME_COUNT)) { return; }
+    uint id = VOLUME_WORD(YR_PROBE_VOLUME_STATE + frame.volume.x + g);
+    int level;
+    ivec3 t;
+    yrProbeVolumeSplit(id, level, t);
+    vec4 fresh[3], last[3];
+    float change = 0.0;
+    for (int c = 0; c < 3; ++c) {
+        uint o = g * 12u + uint(c) * 4u;
+        fresh[c] = uintBitsToFloat(uvec4(staging.w[o], staging.w[o + 1u], staging.w[o + 2u], staging.w[o + 3u]));
+        last[c] = yrClipLoad(level * 3 + c, t);
+        change = max(change, abs(fresh[c].x - last[c].x) / max(last[c].x, 1e-3));
+    }
+    float h = frame.volumeKnobs.x;
+    int focus = yrProbeFocus(yrProbeVolumeCenter(id));
+    if (focus >= 0 && frame.focus[focus * 3 + 2].x >= 0.0) { h = frame.focus[focus * 3 + 2].x; }
+    if (frame.flags.z != 0u && change > frame.knobs.w) { h = min(h, 0.5); }
+    for (int c = 0; c < 3; ++c) { yrClipStore(level * 3 + c, t, fresh[c] + h * (last[c] - fresh[c])); }
+    VOLUME_WORD(YR_PROBE_VOLUME_STATE + id) = 1u;
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint g = gl_GlobalInvocationID.x;
+    if (push.mode.x == 0u) { yrVolumeInvalidate(g); return; }
+    if (push.mode.x == 2u) { yrVolumeRays(g); return; }
+    if (push.mode.x == 3u) { yrVolumeApply(g); return; }
+
+    // ---- 모드 1: 세기 ----
+    uint cells = frame.volume.x;
+    uint slots = frame.volume.y;
+    uint cursorIn = VOLUME_WORD(YR_PROBE_VOLUME_CURSOR_IN), cursorOut = VOLUME_WORD(YR_PROBE_VOLUME_CURSOR_OUT);
+    if (cursorIn >= cells) { cursorIn = 0u; }
+    if (cursorOut >= cells) { cursorOut = 0u; }
+    if (lid < 6u) { totals[lid] = 0u; }
+    barrier();
+    uint local[6] = uint[6](0u, 0u, 0u, 0u, 0u, 0u);
+    for (uint i = lid; i < cells; i += 256u) {
+        uint c = yrVolumeCategory(i);
+        local[c] += 1u;
+        if (c == 2u && i < cursorIn) { local[4] += 1u; }
+        if (c == 3u && i < cursorOut) { local[5] += 1u; }
+    }
+    for (uint k = 0u; k < 6u; ++k) { atomicAdd(totals[k], local[k]); }
+    barrier();
+    uint n0 = totals[0], n1 = totals[1], n2 = totals[2], n3 = totals[3], before2 = totals[4], before3 = totals[5];
+    uint base = frame.volumeSource.x;
+    uint extra = slots - min(base, slots);
+    uint take0 = min(n0, base);
+    uint base1 = min(n1, base - take0);
+    uint take1 = min(n1, base1 + extra);
+    uint rest = base - take0 - base1;
+    uint outerWeight = (n3 * frame.volumeSource.y) >> 8u;   // n3 ≤ 2^20, 빈도 ≤ 256
+    uint denominator = n2 + outerWeight;
+    uint share = 0u;
+    if (denominator > 0u) {
+        int shift = max(0, findMSB(denominator) - 10);   // rest ≤ 2^20 × 2^11 이 32 비트 안
+        share = (rest * (outerWeight >> uint(shift))) / max(denominator >> uint(shift), 1u);
+    }
+    uint take3 = min(n3, share);
+    uint take2 = min(n2, rest - take3);
+    take3 = min(n3, rest - take2);
+    barrier();
+    if (lid < 4u) { totals[lid] = 0u; }
+    if (lid == 0u) {
+        newCursor[0] = cursorIn;
+        newCursor[1] = cursorOut;
+    }
+    barrier();
+
+    // ---- 번호 순 훑기: 갈래마다 앞부분 합으로 순위 ----
+    uint list = YR_PROBE_VOLUME_STATE + cells;
+    for (uint chunk = 0u; chunk < cells; chunk += 256u) {
+        uint i = chunk + lid;
+        uint c = i < cells ? yrVolumeCategory(i) : 4u;
+        for (uint k = 0u; k < 4u; ++k) { scan[k][lid] = c == k ? 1u : 0u; }
+        barrier();
+        for (uint offset = 1u; offset < 256u; offset <<= 1u) {
+            uint add[4] = uint[4](0u, 0u, 0u, 0u);
+            if (lid >= offset) {
+                for (uint k = 0u; k < 4u; ++k) { add[k] = scan[k][lid - offset]; }
+            }
+            barrier();
+            for (uint k = 0u; k < 4u; ++k) { scan[k][lid] += add[k]; }
+            barrier();
+        }
+        if (c < 4u) {
+            uint rank = totals[c] + scan[c][lid] - 1u;
+            if (c == 0u) {
+                if (rank < take0) { VOLUME_WORD(list + rank) = i; }
+            }
+            else if (c == 1u) {
+                if (rank < take1) { VOLUME_WORD(list + take0 + rank) = i; }
+            }
+            else if (c == 2u) {
+                uint turn = (rank + n2 - before2) % n2;
+                if (turn < take2) { VOLUME_WORD(list + take0 + take1 + turn) = i; }
+                else if (turn == take2) { newCursor[0] = i; }
+            }
+            else {
+                uint turn = (rank + n3 - before3) % n3;
+                if (turn < take3) { VOLUME_WORD(list + take0 + take1 + take2 + turn) = i; }
+                else if (turn == take3) { newCursor[1] = i; }
+            }
+        }
+        barrier();
+        if (lid < 4u) { totals[lid] += scan[lid][255]; }
+        barrier();
+    }
+    uint count = take0 + take1 + take2 + take3;
+    for (uint s = count + lid; s < slots; s += 256u) { VOLUME_WORD(list + s) = YR_PROBE_MISS; }
+    if (lid == 0u) {
+        VOLUME_WORD(YR_PROBE_VOLUME_COUNT) = count;
+        VOLUME_WORD(YR_PROBE_VOLUME_CURSOR_IN) = newCursor[0];
+        VOLUME_WORD(YR_PROBE_VOLUME_CURSOR_OUT) = newCursor[1];
+    }
+}

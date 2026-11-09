@@ -141,6 +141,7 @@ yr_add_shaders(yr_scene_shaders
             scene/lit_rayquery.vert scene/lit_rayquery.frag
             scene/lit_probe.vert scene/lit_probe.frag scene/lit_depth_normal.frag scene/probe_border.comp scene/deferred_probe.frag
             scene/probe_place.comp scene/probe_select.comp scene/probe_trace.comp scene/probe_shade.comp
+            scene/probe_volume_select.comp scene/probe_volume_shade.comp
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag

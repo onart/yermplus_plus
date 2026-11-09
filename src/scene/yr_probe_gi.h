@@ -3,7 +3,7 @@
 
 // 프로브 GI(spec-09b RT3, spec-09 §7·§8): 보기 둘레 이산 프로브의 irradiance 를 시분할·히스테리시스로 유지하고, 화면은 프로브를 보간해
 // 간접 확산광으로 씁니다(직접광·그림자는 기존 경로). 표면 프로브(화면 타일마다 하나) + 부피 프로브(월드 고정 계단 클립맵)를 섞습니다.
-// RT3a 는 바탕(자원·읽는 계약·배치 입력 계약·테두리), RT3b 는 표면 프로브의 배치·재투영·추적·셰이딩·시분할이고, 부피 클립맵 갱신은 RT3c 입니다.
+// RT3a 는 바탕(자원·읽는 계약·배치 입력 계약·테두리), RT3b 는 표면 프로브의 배치·재투영·추적·셰이딩·시분할, RT3c 는 부피 클립맵 갱신입니다.
 //
 //   노드    ProbeGI 는 컴퓨트 노드입니다(ComputeGraph). 보기 하나(View3D::setProbeGI)의 주 패스 노드 앞에 윗단이 선행으로 겁니다.
 //           그래프: 깊이 선행 노드(깊이 sampledAfter + 얇은 법선 타깃) → ProbeGI → 주 forward 노드(깊이는 타깃 공유 shareFrom + LOAD,
@@ -26,20 +26,39 @@
 //           자원은 크기·옵션이 바뀌면 새로 만들므로(핸들이 바뀜) 쓸 때마다 다시 읽습니다. probeRecords·surfaceIrradiance 는 생산자 쪽이고
 //           이 노드의 실행 끝(게시)이 읽는 쪽(세트 1 프로브 판의 기록·테두리 붙인 아틀라스)으로 옮깁니다. 기록의 normal.w 는 엔진 상태
 //           (0 = 아직 추적하지 않음, 1 = 추적함 — 윗단이 쓸 때는 1)이고 읽는 쪽은 보지 않습니다.
-//   실행    (RT3b) 추적이 켜진 실행(setAccel 의 빌더가 TLAS 를 가짐, RAY_QUERY)은 한 노드 안에서 차례로:
+//   실행    (RT3b·c) 추적이 켜진 실행(setAccel 의 빌더가 TLAS 를 가짐, RAY_QUERY)은 한 노드 안에서 차례로:
+//             무효화  probe_volume_select.comp 모드 0: 클립맵 가운데가 옮긴 계단의 새로 든 칸에 첫 값(머리말 "부피")
 //             배치    probe_place.comp: 타일마다 표면 점 + 지난 viewProj 재투영(깊이·법선 문턱, 못 맞으면 부피 값으로 시작·상태 0, 끊긴 프레임
 //                     — View3D::cutHistory·표면 자원을 새로 만든 프레임 — 은 모두 새로)
 //             고르기  probe_select.comp: 시분할. 기본 슬롯 = 올림(격자 × updateFraction)을 새로 드러남 > 집중 요청 영역 안 > 나머지(번호 순
 //                     돌아가며, 커서는 다음 프레임으로) 순으로 채우고, 덧슬롯(집중 요청의 덧예산)은 요청 영역 안만 받음. 이어서 슬롯마다
 //                     광선 R 개(프로브 점을 법선 쪽으로 민 원점, 방향 = 구면 피보나치 R 점 × 프레임 번호로 씨앗을 정한 무작위 회전 — CPU 가 셈)
-//             추적    ProbeTracer::RAY_QUERY 면 probe_trace.comp, EXTERNAL 이면 윗단 기록 콜백(setTracerRecorder)
+//             부피 고르기  probe_volume_select.comp 모드 1·2: 칸 시분할과 칸마다 광선 Rv 개(머리말 "부피")
+//             추적    ProbeTracer::RAY_QUERY 면 probe_trace.comp, EXTERNAL 이면 윗단 기록 콜백(setTracerRecorder) — 표면·부피 광선을 한 번에
 //             셰이딩  probe_shade.comp: 맞은 점 = 인스턴스 대표 알베도·방출 + 삼각형 기하 법선(빌더의 기하 풀) + 빛 블록(방향광만 그림자
-//                     광선, 손잡이로 끔) + 지난 클립맵, 빗나감 = 반구 환경광 → 텍셀마다 코사인 모음 → 히스테리시스
+//                     광선, 손잡이로 끔) + 지난 클립맵, 빗나감 = 반구 환경광 → 텍셀마다 코사인 모음 → 히스테리시스(맞은 점 셰이딩은
+//                     probe_hit.glsl — 부피와 같이 씀)
+//             부피 셰이딩  probe_volume_shade.comp: 같은 맞은 점 셰이딩 → 칸마다 SH L1 투영 → staging, probe_volume_select.comp 모드 3 이
+//                     히스테리시스로 섞어 클립맵에 씀(같은 디스패치에서 클립맵을 샘플로 읽고 쓰지 않음)
 //             게시    probe_border.comp: 작업 기록 → 읽는 쪽 기록, 안쪽 → 테두리 붙인 읽는 쪽 아틀라스
 //           추적이 꺼진 실행(빌더 없음·TLAS 없음·RAY_QUERY 없음)은 게시만 합니다(RT3a 합성 길 — 윗단이 접근자를 씀). 프레임 번호·손잡이·입력이
 //           같으면 결과가 백엔드 사이 같도록 정수 세기·번호 순 합만 씁니다(원자 합산 없음, spec-09b Q8).
+//   부피    (RT3c) 칸마다 프로브 하나가 칸 가운데((k + 0.5) × 칸 크기)에 있고, 모든 계단의 칸을 한 줄로 시분할합니다.
+//             무효화  가운데는 카메라를 칸 크기의 배수로 내린 점이라 카메라가 칸 하나를 넘어가면 그 계단이 칸 단위로 옮깁니다. 고리 주소에서
+//                     옛 칸 자리에 새로 든 칸만 "새로"(상태 0)가 되고 첫 값은 그 자리를 덮는 바로 굵은 계단의 칸 값(가장 가까운 칸), 굵은 계단
+//                     밖이면 반구 환경광의 SH 입니다. 남은 칸은 값 그대로(재표본 없음). 만든 뒤 첫 부피 실행, 부피를 쉰 뒤(손잡이 0·추적 꺼짐)
+//                     첫 실행은 모든 칸을 새로 시작합니다.
+//             고르기  기본 슬롯 = 올림(모든 칸 × volumeUpdateFraction)을 새로 > 집중 요청 영역 안 > 나머지 순으로 채우고, 나머지는 넓힌 절두체
+//                     (사방 frustumMargin, 옆 평면 넷 — 칸을 감싼 구로 판정) 안과 바깥 띠가 칸 하나의 빈도 비 1 : outerBandRate 가 되도록
+//                     나눕니다(한쪽이 모자라면 남는 몫은 다른 쪽). 새로·요청은 번호 순, 안·바깥은 각자 돌아가며. 덧슬롯(요청의 덧예산 / Rv)은
+//                     요청 영역 안 칸만 받습니다.
+//             광선    칸 가운데에서 구면 피보나치 Rv 점 × 표면과 같은 프레임 회전(CPU 가 셈).
+//             투영    a0 = π × 평균 L, a1 = 2π × 평균 Lω(probe_volume_shade.comp) → 새 = 이번 + h × (지난 − 이번), h = volumeHysteresis
+//                     (집중 요청의 히스테리시스, 적응 히스테리시스는 표면과 같은 규칙 — a0 의 상대 변화).
+//             칸 안에 기하가 있어도 옮기지 않습니다(새는 빛은 그대로 — 프로브 옮기기는 범위 밖).
 //   추적    추적기 계약(probe_tracer.glsl): 광선 묶음(probeRays, YrProbeRay — tMax < 0 은 쓰지 않는 칸) → 맞음(probeHits, YrProbeHit:
-//           거리·인스턴스 저장 버퍼 칸 번호·BLAS 삼각형 번호·무게중심, 빗나감은 instance = 0xFFFFFFFF). EXTERNAL 이면 엔진이 광선을 쓴 뒤
+//           거리·인스턴스 저장 버퍼 칸 번호·BLAS 삼각형 번호·무게중심, 빗나감은 instance = 0xFFFFFFFF). 광선 칸은 표면(슬롯 × R) 뒤에
+//           부피(슬롯 × Rv)가 이어지고 모두 rayCount 칸입니다. EXTERNAL 이면 엔진이 광선을 쓴 뒤
 //           memoryBarrier 를 치고 윗단 콜백을 부르고, 돌아오면 다시 memoryBarrier 를 칩니다(콜백은 자기 파이프라인·세트를 묶음).
 //   장면    setAccel 의 SceneAccelBuilder: TLAS·씬의 인스턴스 저장 버퍼·기하 풀(SceneGeometryAccess::POOL 이어야 함 — 윗단이 정함).
 //           빛·환경광·카메라는 이 노드가 붙은 보기의 세트 1 칸(빌더의 씬, 첫 조합)입니다. 빌더 노드를 이 노드의 선행으로 거는 것은 윗단이고,
@@ -98,8 +117,8 @@ namespace yr {
         CAPSULE,
     };
 
-    /// 집중 갱신 요청(ProbeGI::requestFocus, spec-09b Q6 — 빛이 몰려 켜지는 것 같은 큰 변화를 윗단이 알림). 영역 안(표면 점)의 표면 프로브는
-    /// 기본 슬롯 안에서 새로 드러남 다음으로 앞서고, extraRays 만큼 시분할 밖 덧슬롯을 받습니다(RT3c 가 클립맵 칸으로 넓힘).
+    /// 집중 갱신 요청(ProbeGI::requestFocus, spec-09b Q6 — 빛이 몰려 켜지는 것 같은 큰 변화를 윗단이 알림). 영역 안의 표면 프로브(표면 점)와
+    /// 부피 칸(칸 가운데)은 기본 슬롯 안에서 새로 드러남 다음으로 앞서고, extraRays 만큼 시분할 밖 덧슬롯을 받습니다(표면·부피 각각).
     struct ProbeFocusRequest {
         ProbeFocusShape shape = ProbeFocusShape::SPHERE;
         vec3 a = vec3(0.0f);
@@ -129,7 +148,7 @@ namespace yr {
         ProbeTracer tracer = ProbeTracer::RAY_QUERY;
     };
 
-    /// 프레임마다의 손잡이(머리말 "손잡이", spec-09b Q5·Q6·Q8). 바뀐 값은 다음 보기 갱신부터 씁니다.
+    /// 프레임마다의 손잡이(머리말 "손잡이"·"부피", spec-09b Q5·Q6·Q8). 바뀐 값은 다음 보기 갱신부터 씁니다.
     struct ProbeGIBudget {
         /// 표면 타일 픽셀 크기(1 이상). 바꾸면 표면 자원을 새로 만듭니다.
         uint32_t tileSize = 16;
@@ -154,8 +173,19 @@ namespace yr {
         /// max 채널의 |이번 − 지난| / max(지난, 1e-3)(> 0).
         bool adaptiveHysteresis = false;
         float adaptiveThreshold = 1.0f;
-        /// 집중 요청 덧예산 합의 상한(광선 수, 프레임마다). 덧슬롯 자원도 이것으로 잡습니다.
+        /// 집중 요청 덧예산 합의 상한(광선 수, 프레임마다). 덧슬롯 자원도 이것으로 잡습니다. 표면과 부피 칸이 따로 이만큼씩 받습니다.
         uint32_t focusRayLimit = 16384;
+        /// 부피 클립맵(머리말 "부피", RT3c): 프레임마다 다시 추적하는 칸의 비율(0 이상 1 이하). 기본 슬롯 = 올림(모든 계단의 칸 × 이것).
+        /// 0 이면 부피 갱신을 끕니다(클립맵은 그대로 — 처음은 0, 다시 켜면 모든 칸을 새로 시작).
+        float volumeUpdateFraction = 1.0f / 16.0f;
+        /// 칸당 광선 수(1~256).
+        uint32_t volumeRaysPerCell = 32;
+        /// 칸의 히스테리시스(0 이상 1 미만, 새 값 = 이번 + h × (지난 − 이번)).
+        float volumeHysteresis = 0.9f;
+        /// 절두체 안 판정의 넓힘(≥ 0): 보기의 사방으로 화면의 이 비율만큼(NDC ±(1 + 2 × 이것)).
+        float frustumMargin = 0.1f;
+        /// 바깥 띠(넓힌 절두체 밖 칸)의 갱신 빈도 — 안쪽 칸 하나에 견준 배수(0 이상 1 이하, 1/256 단위로 내림).
+        float outerBandRate = 0.25f;
         /// 광선·그림자 광선 원점을 법선 쪽으로 미는 거리(월드, ≥ 0)와 광선 길이(> 0, 빗나감).
         float rayOffset = 0.01f;
         float rayLength = 1.0e4f;
@@ -208,8 +238,11 @@ namespace yr {
         /// 추적기 계약의 광선·맞음(머리말 "추적", 슬롯 상한 × raysPerProbe 칸). 손잡이·입력이 바뀌면 다시 만듭니다(핸들이 바뀜). 없으면 빈 핸들.
         const StorageBuffer& probeRays() const noexcept { return rays; }
         const StorageBuffer& probeHits() const noexcept { return hits; }
-        /// 이번 실행의 광선 칸 수(슬롯 상한 × raysPerProbe, 마지막 보기 갱신 때). EXTERNAL 콜백의 디스패치 크기.
-        uint32_t rayCount() const noexcept { return tracing ? frameSlots * budget.raysPerProbe : 0; }
+        /// 이번 실행의 광선 칸 수(표면 슬롯 상한 × raysPerProbe + 부피 슬롯 상한 × volumeRaysPerCell, 마지막 보기 갱신 때). EXTERNAL 콜백의
+        /// 디스패치 크기.
+        uint32_t rayCount() const noexcept {
+            return tracing ? frameSlots * budget.raysPerProbe + volumeSlots * budget.volumeRaysPerCell : 0;
+        }
 
         /// 집중 갱신 요청(spec-09b Q6, ProbeFocusRequest). 8 개까지 쌓이고, 넘거나 값이 잘못되면 알린 뒤 false.
         bool requestFocus(const ProbeFocusRequest& request);
@@ -224,8 +257,10 @@ namespace yr {
         bool fitSurface();
         void record(ComputePass& pass) override;
         /// 보기 갱신(View3D, tick)이 부름: 표면 자원을 맞추고 ProbeParams 를 씁니다(카메라 camera 로 클립맵 가운데). 추적 자원·프레임 칸도
-        /// 맞춥니다(viewBuffer = 보기의 세트 1 버퍼, index = 그 칸, cut = 끊긴 프레임).
-        void update(const vec3& camera, const UniformBuffer& viewBuffer, uint32_t index, bool cut);
+        /// 맞춥니다(viewProj = 첫 조합의 viewProj(부피 칸의 절두체 안 판정), ambientSky·ambientGround = 추적 씬의 반구 환경광(새 칸의 첫 값),
+        /// viewBuffer = 보기의 세트 1 버퍼, index = 그 칸, cut = 끊긴 프레임).
+        void update(const vec3& camera, const cmat4& viewProj, const vec4& ambientSky, const vec4& ambientGround, const UniformBuffer& viewBuffer,
+                    uint32_t index, bool cut);
         /// 추적 자원(슬롯·광선·세트)을 맞춥니다. 추적할 수 없으면 false.
         bool fitTrace(const UniformBuffer& viewBuffer);
         /// 게시 세트(테두리 패스)를 맞춥니다.
@@ -248,7 +283,7 @@ namespace yr {
         vec3 centers[4];
         View3D* view = nullptr;
         // ---- RT3b 추적 ----
-        enum Stage : uint32_t { PLACE, SELECT, TRACE, SHADE, STAGE_COUNT };
+        enum Stage : uint32_t { PLACE, SELECT, TRACE, SHADE, VOLUME_SELECT, VOLUME_SHADE, STAGE_COUNT };
         StorageBuffer work;          // 작업 기록(생산자 쪽, probeRecords)
         StorageBuffer selection;     // 고르기 버퍼(probe_tracer.glsl YR_PROBE_SELECT_*)
         StorageBuffer rays, hits;
@@ -257,7 +292,17 @@ namespace yr {
         ComputePipeline pipelines[STAGE_COUNT];
         ShaderResourceSet stageSets[STAGE_COUNT][2];   // 단계마다 세트 0·2
         ShaderResourceSet computeView;                  // 세트 1 프로브 컴퓨트 판
-        const detail::GfxObject* traceHandles[16]{};    // 추적 세트에 든 핸들(바뀌면 다시 만듦)
+        const detail::GfxObject* traceHandles[18]{};    // 추적 세트에 든 핸들(바뀌면 다시 만듦)
+        // ---- RT3c 부피 ----
+        StorageBuffer volumeWords;   // 칸 상태 + 부피 고르기(probe_tracer.glsl YR_PROBE_VOLUME_*)
+        StorageBuffer volumeStaging; // 슬롯마다 이번 SH(12 단어, probe_volume_shade → 적용)
+        uint32_t volumeCapacity = 0; // 부피 슬롯 자원 수(0 = 부피 자원 없음)
+        uint32_t volumeRayFit = 0;   // 광선·맞음 버퍼를 잡을 때의 volumeRaysPerCell
+        uint32_t volumeSlots = 0;    // 이번 실행 부피 슬롯 상한(0 = 부피 갱신 안 함)
+        int32_t centerCells[4][3]{};       // 계단마다 가운데(칸 단위, 마지막 실행 때)
+        int32_t previousCells[4][3]{};     // 그 앞 실행의 가운데(무효화 — 고리 주소에서 새로 든 칸)
+        uint32_t movedLevels = 0;    // 이번 실행에서 무효화할 계단 비트
+        bool volumeFresh = true;     // 다음 부피 실행은 모든 칸을 새로(만듦·부피를 쉼)
         SceneAccelBuilder* accel = nullptr;
         ComputeRecorder* tracerRecorder = nullptr;
         struct Focus {

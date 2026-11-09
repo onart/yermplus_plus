@@ -1,0 +1,63 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+#pragma yr_backends(vulkan, d3d12)
+// 프로브 GI 부피 칸 셰이딩·SH L1 투영(spec-09b RT3c, yr_probe_gi.h 머리말 "부피"). 고른 부피 슬롯 하나에 묶음 하나(스레드 64).
+//   1 광선(부피 광선 칸 = 첫 칸 + 슬롯 × Rv + r)마다 들어오는 radiance L(probe_hit.glsl — 표면과 같은 맞은 점 셰이딩, 지난 클립맵).
+//   2 SH L1 을 irradiance 로 접은 계수(probe_sample.glsl "부피"): L(ω) ≈ l0 + l1·ω(l0 = 평균 L, l1 = 3 × 평균 Lω)이면
+//     E(n) = ∫ L max(0, n·ω) dω = π l0 + (2π / 3) l1·n 이라 a0 = π × 평균 L, a1 = 2π × 평균 Lω(구면 피보나치 고른 꼴의 평균, 번호 순 합).
+//   3 채널마다 (a0, a1) 를 staging 의 슬롯 칸(12 단어: R·G·B 마다 a0, a1.xyz)에 씁니다. 히스테리시스 섞기와 클립맵 쓰기는
+//     probe_volume_select.comp 의 적용 모드입니다(이 디스패치는 클립맵을 샘플로 읽어 같은 텍스처를 쓰지 않음).
+// 세트 0(씀) = staging, 세트 1 = 프로브 컴퓨트 판, 세트 2(읽음) = 프레임 + 단어 버퍼 여섯(부피 단어·광선·맞음·인스턴스 저장 버퍼·기하 풀·표)
+// + TLAS.
+#define YR_PROBE_COMPUTE
+#define YR_PROBE_FRAME_UBO
+#define YR_SCENE_GEOMETRY_POOL_WORD(i) reads[4].w[i]
+#define YR_SCENE_GEOMETRY_TABLE_WORD(i) reads[5].w[i]
+#define YR_PROBE_RAY_WORD(i) reads[1].w[i]
+#define YR_PROBE_HIT_WORD(i) reads[2].w[i]
+#define YR_PROBE_INSTANCE_WORD(i) reads[3].w[i]
+#include "light_layout.glsl"
+#include "probe_sample.glsl"
+#include "probe_tracer.glsl"
+
+// 세트마다 저장 버퍼 변수는 하나(배열)라 uint 단어 버퍼 여섯: [0] 부피 단어 [1] 광선 [2] 맞음 [3] 인스턴스 [4] 기하 풀 [5] 기하 표
+layout(set = 2, binding = 1, std430) readonly buffer Words { uint w[]; } reads[6];
+layout(set = 2, binding = 2) uniform accelerationStructureEXT yr_tlas;
+
+#include "scene_geometry.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Staging { uint w[]; } staging;
+
+#include "probe_hit.glsl"
+
+shared vec3 rayRadiance[YR_PROBE_RAY_MAX];
+shared vec3 rayDirection[YR_PROBE_RAY_MAX];
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint slot = gl_WorkGroupID.x;
+    if (slot >= reads[0].w[YR_PROBE_VOLUME_COUNT]) { return; }   // 묶음 전체가 같은 값
+    uint rayCount = frame.volume.z;
+    uint first = frame.volumeRays.x + slot * rayCount;
+
+    for (uint r = lid; r < rayCount; r += 64u) {
+        YrProbeRay ray = yrLoadRay(first + r);
+        rayRadiance[r] = yrProbeHitRadiance(ray, yrLoadHit(first + r));
+        rayDirection[r] = ray.dir;
+    }
+    barrier();
+
+    if (lid < 12u) {
+        uint channel = lid / 4u, k = lid % 4u;
+        float sum = 0.0;
+        for (uint r = 0u; r < rayCount; ++r) {
+            float l = rayRadiance[r][channel];
+            sum += k == 0u ? l : l * rayDirection[r][k - 1u];
+        }
+        float scale = (k == 0u ? PI : 2.0 * PI) / float(rayCount);
+        staging.w[slot * 12u + lid] = floatBitsToUint(sum * scale);
+    }
+}

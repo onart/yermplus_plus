@@ -1,5 +1,5 @@
-// probegi 블록(spec-09b RT3b~d): 표면 프로브 GI 의 HW ray query 추적. RAY_QUERY 가 없는 백엔드는 건너뜁니다(setAccel 의 거절은 디버그 알림이라
-// 블록에서 부르지 않음).
+// probegi 블록(spec-09b RT3b~d): 프로브 GI 의 HW ray query 추적. RAY_QUERY 가 없는 백엔드는 건너뜁니다(setAccel 의 거절은 디버그 알림이라
+// 블록에서 부르지 않음). 찍는 프레임 10 은 표면(RT3b, 부피 끔), 32 는 부피 클립맵(RT3c) — 둘 다 보려면 --frames 10,32.
 //   장면  "바닥" F = 평면 z = 0(법선 −Z, 카메라 쪽, 알베도 1), "천장" W = 평면 y = 2(법선 −Y, x ∈ [−20, 20], z ∈ [−20, 0], 알베도 1),
 //         가림판 B = 평면 y = −5(x ∈ [−20, 0], z ∈ [−20, 0], 알베도 0). 방향광은 +Y 로 나아가(세기 2) W 의 아랫면을 비추고, B 가 x ≤ 0 쪽 W 에
 //         그림자를 드리웁니다(맞은 점의 그림자 광선). 반구 환경광은 위·아래 같은 c = 0.2. 정사영 카메라((0, 0, −5), +Z, 높이 3)는 F 만 봅니다
@@ -10,6 +10,11 @@
 //   gfx   기하 풀(SceneGeometryAccess::POOL, ComputePass::copyMesh): 3 프레임에 풀을 읽어 메시 셋(추가 차례, 16 바이트 정렬)의 정점·인덱스
 //         바이트와 같은지 봅니다.
 //   요청  5 프레임에 덧예산 요청 하나(결과는 같은 허용 안). 실패 길은 디버그 알림이라 보지 않습니다.
+//   부피  (11 프레임부터) 대표 알베도를 모두 0, W 의 대표 방출을 1 로 바꿔 튕김이 없는 방출 장면으로 두고(맞은 점 radiance = 방출, 빗나감 = c),
+//         부피 갱신을 켭니다(모든 칸·칸당 광선 256·히스테리시스 0.5, 클립맵 칸 16). 섞기 문턱을 아주 크게 해 F 픽셀 = 부피 값 E(−Z) / π 입니다.
+//         31 프레임에 카메라를 +X 로 1.5 옮기고(계단 0·1·2 가 칸 단위로 옮김) 갱신을 칸 하나로 줄여, 32 프레임의 값은 고리 주소로 남은 칸 값입니다.
+//         기준 = CPU 가 칸 가운데마다 구면 층별 표본(80²)으로 a0 = π 평균 L·a1 = 2π 평균 Lω 를 셈 → 읽는 쪽과 같은 계단 고르기·삼선형 →
+//         E = max(0, a0 + a1·n). 같은 점(카메라 밖은 뺌)을 상대 2 % + 0.003 으로 비교합니다(장이 매끈해 표면보다 좁힘).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
@@ -30,6 +35,9 @@ namespace yr {
         constexpr float AMBIENT = 0.2f, LIGHT = 2.0f, PI_F = 3.14159265358979f;
         constexpr float ORTHO_HEIGHT = 3.0f;
         constexpr uint32_t POOL_FRAME = 3, FOCUS_FRAME = 5;
+        constexpr uint32_t SURFACE_FRAME = 10, VOLUME_START = 11, MOVE_FRAME = 31, VOLUME_FRAME = 32;
+        constexpr uint32_t CELLS = 16;
+        constexpr float EMIT = 1.0f, MOVE_X = 1.5f;
 
         struct LitVtx { float pos[3]; float normal[3]; float uv[2]; float tangent[4]; };
 
@@ -55,6 +63,7 @@ namespace yr {
                 H = node.getPass().height();
                 if (W < 64 || H < 64) { YR_LOG("[probegi] size must be at least 64x64\n"); return false; }
                 ProbeGIOptions po;
+                po.clipmapCells = CELLS;
                 if (!probe.create(po)) {
                     skipped = true;
                     YR_LOG("[probegi] ProbeGI::create failed (result %u reason %u) — skipped\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
@@ -74,6 +83,7 @@ namespace yr {
                 ProbeGIBudget b;
                 b.updateFraction = 1.0f;   // 기본 10 프레임 안에 수렴(0.5^9)
                 b.hysteresis = 0.5f;
+                b.volumeUpdateFraction = 0.0f;   // 표면 단계는 부피를 끔(클립맵 0 — 기준이 한 번 튕김)
                 if (!probe.setBudget(b)) { YR_LOG("[probegi] setBudget\n"); return false; }
                 node.setRecorder(this);
                 return true;
@@ -84,6 +94,21 @@ namespace yr {
                 if (frame == POOL_FRAME && accel.geometryPool()) {
                     poolPending = true;
                     Graphics::readback(accel.geometryPool(), 0, 0, onPool, this);
+                }
+                if (frame == VOLUME_START) {   // 방출 장면 + 부피 켬(머리말 "부피")
+                    for (uint32_t k = 0; k < 3; ++k) { items[k].setRepresentativeColor(vec3(0, 0, 0), k == 1 ? vec3(EMIT, EMIT, EMIT) : vec3(0, 0, 0)); }
+                    ProbeGIBudget b = probe.getBudget();
+                    b.volumeUpdateFraction = 1.0f;
+                    b.volumeRaysPerCell = 256;
+                    b.volumeHysteresis = 0.5f;
+                    b.blendThreshold = 1.0e6f;
+                    volumeOk = probe.setBudget(b);
+                }
+                if (frame == MOVE_FRAME) {
+                    cam.setLocalPosition(vec3(MOVE_X, 0, -5.0f));
+                    ProbeGIBudget b = probe.getBudget();
+                    b.volumeUpdateFraction = 1.0e-6f;   // 칸 하나(새로 든 칸이 먼저) — 남은 칸은 고리 주소로 그대로
+                    volumeOk = volumeOk && probe.setBudget(b);
                 }
                 if (frame == FOCUS_FRAME) {
                     ProbeFocusRequest r;
@@ -113,6 +138,12 @@ namespace yr {
 
             bool check(uint32_t frame, const ReadbackResult& r) override {
                 if (skipped) { return true; }
+                if (frame != SURFACE_FRAME && frame != VOLUME_FRAME) {
+                    YR_LOG("[probegi] frame %u: nothing to check (surface %u, volume %u)\n", frame, SURFACE_FRAME, VOLUME_FRAME);
+                    return true;
+                }
+                const bool volume = frame == VOLUME_FRAME;
+                const float camX = volume ? MOVE_X : 0.0f;
                 if (r.result != GfxResult::OK || r.width != W || r.height != H || r.format != TextureFormat::RGBA16_FLOAT) {
                     YR_LOG("[probegi] frame %u: result %u %ux%u format %u\n", frame, unsigned(r.result), r.width, r.height, unsigned(r.format));
                     return false;
@@ -130,21 +161,26 @@ namespace yr {
                 float shadowSum = 0.0f, litSum = 0.0f;
                 for (float wy : ys) {
                     for (float wx : xs) {
-                        if (std::abs(wx) > 0.5f * ORTHO_HEIGHT * aspect - 0.2f) { continue; }
+                        if (std::abs(wx - camX) > 0.5f * ORTHO_HEIGHT * aspect - 0.2f) { continue; }
                         // 월드 → 픽셀(정사영, 카메라 +Z 를 봄, 화면 오른쪽 = +X·위 = +Y)
-                        const float u = 0.5f + wx / (ORTHO_HEIGHT * aspect), v = 0.5f - wy / ORTHO_HEIGHT;
+                        const float u = 0.5f + (wx - camX) / (ORTHO_HEIGHT * aspect), v = 0.5f - wy / ORTHO_HEIGHT;
                         const uint32_t px = uint32_t(u * float(W)), py = uint32_t(v * float(H));
                         float got = 0.0f;
                         for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) { got += value(px + dx, py + dy, 1); }
                         got /= 9.0f;
-                        const float want = expected(wx, wy);
-                        const float tol = 0.01f + 0.08f * want;
+                        const float want = volume ? expectedVolume(wx, wy, camX) : expected(wx, wy);
+                        const float tol = volume ? 0.003f + 0.02f * want : 0.01f + 0.08f * want;   // 부피는 매끈한 장(옮김·주소 잘못을 잡게 좁힘)
                         const bool good = std::abs(got - want) <= tol;
+                        const float mirrored = volume ? expectedVolume(-wx, wy, camX) : expected(-wx, wy);
                         YR_LOG("[probegi] frame %u world (%.1f, %.1f) pixel (%u, %u): got %.4f want %.4f (mirrored x %.4f)%s\n", frame, double(wx), double(wy),
-                               px, py, double(got), double(want), double(expected(-wx, wy)), good ? "" : "  <-- over");
+                               px, py, double(got), double(want), double(mirrored), good ? "" : "  <-- over");
                         ok = ok && good;
                         (wx < 0 ? shadowSum : litSum) += got;
                     }
+                }
+                if (volume) {
+                    YR_LOG("[probegi] frame %u: volume clipmap %s, budget %s\n", frame, ok ? "ok" : "WRONG", volumeOk ? "ok" : "WRONG");
+                    return ok && volumeOk;
                 }
                 const bool contrast = shadowSum < litSum;
                 YR_LOG("[probegi] frame %u: shadow side %.4f < lit side %.4f %s, focus request %s, pool %s\n", frame, double(shadowSum), double(litSum),
@@ -175,6 +211,74 @@ namespace yr {
                     }
                 }
                 return float(sum / (double(M) * M));   // 코사인 가중 표본: E = π × 평균, 출력 = E / π
+            }
+
+            /// 칸 가운데 p 의 부피 계수(머리말 "부피" — 방출 장면): 채널이 같으므로 (a0, a1) 하나.
+            static void cellCoefficients(const double p[3], double out[4]) {
+                constexpr int M = 80;
+                double sum[4] = { 0, 0, 0, 0 };
+                for (int i = 0; i < M; ++i) {
+                    for (int j = 0; j < M; ++j) {
+                        const double z = 1.0 - 2.0 * (i + 0.5) / M, phi = 2.0 * 3.141592653589793 * (j + 0.5) / M;
+                        const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+                        const double d[3] = { r * std::cos(phi), r * std::sin(phi), z };
+                        double best = 1e30, L = AMBIENT;
+                        // F(z = 0, x·y ∈ [−20, 20]) · W(y = 2, x ∈ [−20, 20], z ∈ [−20, 0]) · B(y = −5, x ∈ [−20, 0], z ∈ [−20, 0])
+                        if (d[2] != 0.0) {
+                            const double t = -p[2] / d[2], hx = p[0] + t * d[0], hy = p[1] + t * d[1];
+                            if (t > 0.0 && t < best && std::abs(hx) <= 20.0 && std::abs(hy) <= 20.0) { best = t; L = 0.0; }
+                        }
+                        if (d[1] != 0.0) {
+                            double t = (2.0 - p[1]) / d[1], hx = p[0] + t * d[0], hz = p[2] + t * d[2];
+                            if (t > 0.0 && t < best && std::abs(hx) <= 20.0 && hz >= -20.0 && hz <= 0.0) { best = t; L = EMIT; }
+                            t = (-5.0 - p[1]) / d[1];
+                            hx = p[0] + t * d[0];
+                            hz = p[2] + t * d[2];
+                            if (t > 0.0 && t < best && hx >= -20.0 && hx <= 0.0 && hz >= -20.0 && hz <= 0.0) { best = t; L = 0.0; }
+                        }
+                        sum[0] += L;
+                        for (int k = 0; k < 3; ++k) { sum[k + 1] += L * d[k]; }
+                    }
+                }
+                const double count = double(M) * M;
+                out[0] = 3.141592653589793 * sum[0] / count;
+                for (int k = 0; k < 3; ++k) { out[k + 1] = 2.0 * 3.141592653589793 * sum[k + 1] / count; }
+            }
+
+            /// F 위 점 (x, y, 0) 의 부피 E(−Z) / π(카메라 x = camX): 읽는 쪽(probe_sample.glsl)과 같은 계단 고르기·삼선형.
+            static float expectedVolume(float x, float y, float camX) {
+                const double X[3] = { x, y, 0.0 }, cam[3] = { camX, 0.0, -5.0 };
+                ProbeGIOptions o;
+                double size = o.clipmapFirstCell;
+                int level = int(o.clipmapLevels) - 1;
+                double chosen = size * std::ldexp(1.0, level);
+                for (int l = 0; l < int(o.clipmapLevels); ++l, size *= 2.0) {
+                    double far = 0.0;
+                    for (int k = 0; k < 3; ++k) { far = std::max(far, std::abs(X[k] - std::round(cam[k] / size) * size)); }
+                    if (far <= (CELLS * 0.5 - 1.0) * size) { level = l; chosen = size; break; }
+                }
+                (void)level;
+                double base[3], frac[3];
+                for (int k = 0; k < 3; ++k) {
+                    const double u = X[k] / chosen - 0.5;
+                    base[k] = std::floor(u);
+                    frac[k] = u - base[k];
+                }
+                double a[4] = { 0, 0, 0, 0 };
+                for (int c = 0; c < 8; ++c) {
+                    double w = 1.0, p[3];
+                    for (int k = 0; k < 3; ++k) {
+                        const int bit = (c >> k) & 1;
+                        w *= bit ? frac[k] : 1.0 - frac[k];
+                        p[k] = (base[k] + bit + 0.5) * chosen;
+                    }
+                    if (w == 0.0) { continue; }
+                    double co[4];
+                    cellCoefficients(p, co);
+                    for (int k = 0; k < 4; ++k) { a[k] += w * co[k]; }
+                }
+                const double e = std::max(0.0, a[0] - a[3]);   // n = −Z
+                return float(e / 3.141592653589793);
             }
 
             static void onPool(const ReadbackResult& r, void* user) {
@@ -317,7 +421,7 @@ namespace yr {
 
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0;
-            bool skipped = false, poolPending = false, poolOk = true, focusOk = false;
+            bool skipped = false, poolPending = false, poolOk = true, focusOk = false, volumeOk = false;
             LitVtx vertices[3][4]{};
             uint16_t indices[6]{};
             Scene3D<> scene;

@@ -35,6 +35,14 @@ struct YrProbeHit {
 #define YR_PROBE_SELECT_COUNT 1
 #define YR_PROBE_SELECT_LIST 4
 
+// 부피 단어 버퍼(probe_volume_select.comp 가 씀, RT3c): 0 = 절두체 안 칸의 돌아가며 커서, 1 = 바깥 띠 칸의 커서, 2 = 이번 슬롯 수,
+// 4.. = 칸마다 상태(0 = 새로 — 아직 추적하지 않음, 1 = 추적함), 4 + 모든 칸.. = 슬롯마다 칸 번호. 칸 번호 = 계단 × n³ + (z × n + y) × n + x
+// (텍스처 자리, n = 계단 한 변 칸 수).
+#define YR_PROBE_VOLUME_CURSOR_IN 0
+#define YR_PROBE_VOLUME_CURSOR_OUT 1
+#define YR_PROBE_VOLUME_COUNT 2
+#define YR_PROBE_VOLUME_STATE 4
+
 #ifdef YR_PROBE_FRAME_UBO
 layout(set = 2, binding = 0, std140) uniform ProbeFrame {
     uvec4 counts;       // 프로브 수, 이번 슬롯 상한(기본 + 덧), 프로브당 광선 R, 프레임 번호
@@ -44,7 +52,44 @@ layout(set = 2, binding = 0, std140) uniform ProbeFrame {
     vec4 extra;         // 광선 원점 밀기(월드), 빗나감 거리, 0, 0
     vec4 focus[YR_PROBE_FOCUS_MAX * 3];   // 요청마다 (a, 모양) · (b, 반지름) · (히스테리시스 또는 −1, 0, 0, 0)
     vec4 directions[YR_PROBE_RAY_MAX];    // 이번 프레임 광선 방향(정규화, CPU 가 셈 — 백엔드 사이 같은 값): 구면 피보나치 R 점 × 프레임 회전
+    // ---- 부피(RT3c) ----
+    uvec4 volume;       // 모든 칸 수, 이번 부피 슬롯 상한(기본 + 덧, 0 = 부피 안 함), 칸당 광선 Rv, 계단 한 변 칸 수 n
+    uvec4 volumeSource; // 부피 기본 슬롯 수, 바깥 띠 빈도(1/256 단위), 계단 수, 모든 칸을 새로(1)
+    uvec4 volumeRays;   // 부피 광선의 첫 칸(= 표면 슬롯 상한 × R), 0, 0, 0
+    vec4 volumeKnobs;   // 부피 히스테리시스, 0, 0, 0
+    vec4 frustum[4];    // 넓힌 절두체의 옆 평면 넷(xyz 단위 법선, 안쪽이 양수)
+    ivec4 centerCells[4];     // 계단마다 이번 첫 칸 lo = 가운데 − n/2(칸 단위 xyz)
+    ivec4 ringBase[4];        // 계단마다 lo mod n(0 이상 — CPU 가 셈, GLSL 의 음수 % 는 정해지지 않음)
+    ivec4 previousCells[4];   // 그 앞 실행의 lo
+    ivec4 previousRing[4];    // 그 앞 실행의 lo mod n
+    vec4 levelSize;     // 계단마다 칸 크기
+    vec4 ambientSky;    // 새 칸의 첫 값(반구 환경광, 마지막 계단·굵은 계단 밖)
+    vec4 ambientGround;
+    vec4 volumeDirections[YR_PROBE_RAY_MAX];  // 부피 광선 방향: 구면 피보나치 Rv 점 × 프레임 회전(표면과 같은 회전)
 } frame;
+
+// 텍스처 자리 t(0 ~ n − 1)에 든 월드 칸(칸 단위). 계단은 첫 칸 lo 부터 [lo, lo + n) 칸이고 고리 주소 k mod n(base = lo mod n).
+ivec3 yrProbeVolumeCell(ivec3 t, ivec3 lo, ivec3 base, int n) {
+    return lo + (t - base + n) % n;
+}
+
+// 칸 번호 → 계단·텍스처 자리.
+void yrProbeVolumeSplit(uint id, out int level, out ivec3 t) {
+    uint n = frame.volume.w;
+    uint per = n * n * n;
+    level = int(id / per);
+    uint r = id % per;
+    t = ivec3(int(r % n), int((r / n) % n), int(r / (n * n)));
+}
+
+// 칸 번호 → 칸 가운데 월드 자리.
+vec3 yrProbeVolumeCenter(uint id) {
+    int level;
+    ivec3 t;
+    yrProbeVolumeSplit(id, level, t);
+    ivec3 k = yrProbeVolumeCell(t, frame.centerCells[level].xyz, frame.ringBase[level].xyz, int(frame.volume.w));
+    return (vec3(k) + 0.5) * frame.levelSize[level];
+}
 
 // 월드 점 p 를 덮는 첫 요청 번호, 없으면 −1.
 int yrProbeFocus(vec3 p) {

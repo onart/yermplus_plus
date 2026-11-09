@@ -2107,7 +2107,10 @@ namespace yr {
             for (size_t k = 0; probeAccel && k < links.size(); ++k) {
                 if (links[k].scene == probeAccel->getScene()) { probeScene = static_cast<uint32_t>(k); break; }
             }
-            probeGI->update(vec3(eye.x, eye.y, eye.z), buffer, probeScene * static_cast<uint32_t>(combos.size()), probeCut);
+            const cmat4 probeViewProj = comboViews.empty() ? cmat4() : comboViews[0].viewProj;
+            const vec4 sky = probeScene < links.size() ? links[probeScene].lights.ambientSky : vec4(0.0f);
+            const vec4 ground = probeScene < links.size() ? links[probeScene].lights.ambientGround : vec4(0.0f);
+            probeGI->update(vec3(eye.x, eye.y, eye.z), probeViewProj, sky, ground, buffer, probeScene * static_cast<uint32_t>(combos.size()), probeCut);
             const uint32_t levels = probeGI->getOptions().clipmapLevels;
             const Texture* clip[12];
             for (uint32_t i = 0; i < 12; ++i) { clip[i] = &probeGI->clipmap[i < levels * 3 ? i : i % 3]; }

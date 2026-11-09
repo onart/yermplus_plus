@@ -14,11 +14,11 @@ layout(set = 2, binding = 0, std430) readonly buffer Rays { YrProbeRay rays[]; }
 layout(set = 2, binding = 1) uniform accelerationStructureEXT yr_tlas;
 
 layout(push_constant) uniform Push {
-    uvec4 count;   // 광선 칸 수, 0, 0, 0
+    uvec4 count;   // 광선 칸 수, 한 행의 스레드 수(묶음이 축 한도를 넘으면 y 로 접음 — 행 = 묶음 y), 0, 0
 } push;
 
 void main() {
-    uint g = gl_GlobalInvocationID.x;
+    uint g = gl_WorkGroupID.y * push.count.y + gl_GlobalInvocationID.x;
     if (g >= push.count.x) { return; }
     YrProbeRay ray = rays.rays[g];
     YrProbeHit h;

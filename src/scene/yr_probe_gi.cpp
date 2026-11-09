@@ -7,6 +7,8 @@
 #include "scene/probe_select_comp_yrsh.h"
 #include "scene/probe_trace_comp_yrsh.h"
 #include "scene/probe_shade_comp_yrsh.h"
+#include "scene/probe_volume_select_comp_yrsh.h"
+#include "scene/probe_volume_shade_comp_yrsh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +40,7 @@ namespace yr {
         constexpr uint32_t SELECT_LIST = 4;    // probe_tracer.glsl YR_PROBE_SELECT_LIST
         constexpr uint32_t RAY_BYTES = 32;     // YrProbeRay·YrProbeHit
         constexpr uint32_t GROUP_MAX = 65535;  // 디스패치 축 한도(모든 백엔드의 최소)
+        constexpr uint32_t YR_VOLUME_STATE = 4; // probe_tracer.glsl YR_PROBE_VOLUME_STATE
 
         /// ProbeFrame(probe_tracer.glsl, std140).
         struct alignas(16) ProbeFrameData {
@@ -48,8 +51,22 @@ namespace yr {
             float extra[4];
             float focus[FOCUS_MAX * 3][4];
             float directions[RAY_MAX][4];
+            // ---- 부피(RT3c) ----
+            uint32_t volume[4];
+            uint32_t volumeSource[4];
+            uint32_t volumeRays[4];
+            float volumeKnobs[4];
+            float frustum[4][4];
+            int32_t centerCells[LEVEL_MAX][4];
+            int32_t ringBase[LEVEL_MAX][4];
+            int32_t previousCells[LEVEL_MAX][4];
+            int32_t previousRing[LEVEL_MAX][4];
+            float levelSize[4];
+            float ambientSky[4];
+            float ambientGround[4];
+            float volumeDirections[RAY_MAX][4];
         };
-        static_assert(sizeof(ProbeFrameData) == 80 + FOCUS_MAX * 48 + RAY_MAX * 16, "ProbeFrame");
+        static_assert(sizeof(ProbeFrameData) == 80 + FOCUS_MAX * 48 + RAY_MAX * 16 + 64 + 64 + LEVEL_MAX * 64 + 48 + RAY_MAX * 16, "ProbeFrame");
 
         /// splitmix64(결정적 씨앗 → 64비트).
         uint64_t mixBits(uint64_t x) {
@@ -83,7 +100,7 @@ namespace yr {
         }
         Texture made[12];
         const uint32_t n = o.clipmapCells;
-        const std::vector<uint8_t> zeros(size_t(n) * n * n * 8, 0);   // 0 으로 시작(맞은 점·새 프로브가 읽음 — 갱신은 RT3c)
+        const std::vector<uint8_t> zeros(size_t(n) * n * n * 8, 0);   // 0 으로 시작(첫 부피 실행이 모든 칸에 첫 값을 씀 — 머리말 "부피")
         for (uint32_t i = 0; i < o.clipmapLevels * 3; ++i) {
             TextureCreationOptions t;
             t.type = TextureType::TEXTURE_3D;
@@ -118,14 +135,15 @@ namespace yr {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("ProbeGI::create: 셰이더·버퍼", static_cast<uint32_t>(Graphics::lastResult())); }
             return false;
         }
-        // 추적 실행(머리말 "실행")의 단계 넷: RAY_QUERY 백엔드만(셰이더가 Vulkan·D3D12 에만 구워짐). 없으면 게시만 하는 노드.
+        // 추적 실행(머리말 "실행")의 단계(표면 넷 + 부피 둘): RAY_QUERY 백엔드만(셰이더가 Vulkan·D3D12 에만 구워짐). 없으면 게시만 하는 노드.
         ShaderModule madeStages[STAGE_COUNT];
         ComputePipeline madeStagePipelines[STAGE_COUNT];
         UniformBuffer madeFrame;
         if (Graphics::supports(GfxFeature::RAY_QUERY)) {
             const ShaderModuleCreationOptions stageSources[STAGE_COUNT] = {
                 { probe_place_comp_yrsh, probe_place_comp_yrsh_size }, { probe_select_comp_yrsh, probe_select_comp_yrsh_size },
-                { probe_trace_comp_yrsh, probe_trace_comp_yrsh_size }, { probe_shade_comp_yrsh, probe_shade_comp_yrsh_size } };
+                { probe_trace_comp_yrsh, probe_trace_comp_yrsh_size }, { probe_shade_comp_yrsh, probe_shade_comp_yrsh_size },
+                { probe_volume_select_comp_yrsh, probe_volume_select_comp_yrsh_size }, { probe_volume_shade_comp_yrsh, probe_volume_shade_comp_yrsh_size } };
             for (uint32_t s = 0; s < STAGE_COUNT; ++s) {
                 madeStages[s] = Graphics::createShaderModule(stageSources[s]);
                 if (madeStages[s]) {
@@ -166,6 +184,10 @@ namespace yr {
         borderSets[0] = borderSets[1] = ShaderResourceSet();
         if (directionsChanged) { fittedTile = 0; }   // 아틀라스 칸 크기가 바뀜
         for (vec3& c : centers) { c = vec3(0.0f); }
+        volumeWords = volumeStaging = StorageBuffer();   // 칸 수가 바뀔 수 있음 → fitTrace 가 다시 잡음
+        volumeCapacity = 0;
+        volumeSlots = 0;
+        volumeFresh = true;
         fitSurface();
         return true;
     }
@@ -190,7 +212,10 @@ namespace yr {
             || !(b.updateFraction > 0.0f && b.updateFraction <= 1.0f) || b.raysPerProbe == 0 || b.raysPerProbe > RAY_MAX
             || !(b.hysteresis >= 0.0f && b.hysteresis < 1.0f) || !(b.reprojectDepth > 0.0f) || !std::isfinite(b.reprojectDepth)
             || !(b.reprojectNormal >= -1.0f && b.reprojectNormal <= 1.0f) || !(b.adaptiveThreshold > 0.0f) || !std::isfinite(b.adaptiveThreshold)
-            || !(b.rayOffset >= 0.0f) || !std::isfinite(b.rayOffset) || !(b.rayLength > 0.0f) || !std::isfinite(b.rayLength)) {
+            || !(b.rayOffset >= 0.0f) || !std::isfinite(b.rayOffset) || !(b.rayLength > 0.0f) || !std::isfinite(b.rayLength)
+            || !(b.volumeUpdateFraction >= 0.0f && b.volumeUpdateFraction <= 1.0f) || b.volumeRaysPerCell == 0 || b.volumeRaysPerCell > RAY_MAX
+            || !(b.volumeHysteresis >= 0.0f && b.volumeHysteresis < 1.0f) || !(b.frustumMargin >= 0.0f) || !std::isfinite(b.frustumMargin)
+            || !(b.outerBandRate >= 0.0f && b.outerBandRate <= 1.0f)) {
             YR_DEBUG_ALERT("ProbeGI::setBudget: 손잡이가 범위 밖", b.tileSize, b.raysPerProbe);
             return false;
         }
@@ -331,33 +356,58 @@ namespace yr {
         const uint32_t probes = columns * rows;
         const uint32_t base = std::min(probes, std::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
         const uint32_t capacity = std::min(base + budget.focusRayLimit / budget.raysPerProbe, GROUP_MAX);
-        if (capacity != slotCapacity || budget.raysPerProbe != rayCapacity || !rays) {
+        // 부피 슬롯 상한(머리말 "부피"): 기본(올림(모든 칸 × 비율)) + 덧(요청 합의 상한 / Rv). 비율 0 이면 부피 자원을 두지 않음.
+        const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
+        const uint32_t volumeBase = budget.volumeUpdateFraction > 0.0f
+            ? std::min(cells, std::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
+        const uint32_t volumeCap = volumeBase ? std::min(volumeBase + budget.focusRayLimit / budget.volumeRaysPerCell, GROUP_MAX) : 0u;
+        if (capacity != slotCapacity || budget.raysPerProbe != rayCapacity || volumeCap != volumeCapacity || budget.volumeRaysPerCell != volumeRayFit
+            || !rays) {
             StorageBufferCreationOptions so;
             so.size = (SELECT_LIST + capacity) * 4;
             so.writable = true;
             StorageBuffer madeSelect = Graphics::createStorageBuffer(so);
             StorageBufferCreationOptions ro;
-            ro.size = capacity * budget.raysPerProbe * RAY_BYTES;
+            ro.size = (capacity * budget.raysPerProbe + volumeCap * budget.volumeRaysPerCell) * RAY_BYTES;
             ro.writable = true;
             StorageBuffer madeRays = Graphics::createStorageBuffer(ro);
             StorageBuffer madeHits = Graphics::createStorageBuffer(ro);
-            if (!madeSelect || !madeRays || !madeHits) {
-                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("ProbeGI: 추적 버퍼", static_cast<uint32_t>(Graphics::lastResult()), capacity); }
+            StorageBuffer madeWords, madeStaging;
+            if (volumeCap) {   // 칸 상태는 0(새로)으로 시작 — 값은 남고 고르기만 새로 시작
+                const std::vector<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap, 0u);
+                StorageBufferCreationOptions wo;
+                wo.size = uint32_t(zeros.size() * 4);
+                wo.writable = true;
+                wo.initialData = zeros.data();
+                madeWords = Graphics::createStorageBuffer(wo);
+                StorageBufferCreationOptions to;
+                to.size = volumeCap * 48;
+                to.writable = true;
+                madeStaging = Graphics::createStorageBuffer(to);
+            }
+            if (!madeSelect || !madeRays || !madeHits || (volumeCap && (!madeWords || !madeStaging))) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                    YR_DEBUG_ALERT("ProbeGI: 추적 버퍼", static_cast<uint32_t>(Graphics::lastResult()), capacity, volumeCap);
+                }
                 return false;
             }
             selection = madeSelect;
             rays = madeRays;
             hits = madeHits;
+            volumeWords = madeWords;
+            volumeStaging = madeStaging;
             slotCapacity = capacity;
             rayCapacity = budget.raysPerProbe;
+            volumeCapacity = volumeCap;
+            volumeRayFit = budget.volumeRaysPerCell;
         }
 
         const StorageBuffer& instances = scene->instanceRecords();
         const StorageBuffer& pool = accel->geometryPool();
         const StorageBuffer& table = accel->geometryTable();
-        const detail::GfxObject* now[16] = { viewBuffer.get(), work.get(), records.get(), irradiance.get(), atlas.get(), input.depth.get(),
+        const detail::GfxObject* now[18] = { viewBuffer.get(), work.get(), records.get(), irradiance.get(), atlas.get(), input.depth.get(),
             input.normal.get(), selection.get(), rays.get(), hits.get(), tlas.get(), instances.get(), pool.get(), table.get(), params.get(),
-            clipmap[0].get() };
+            clipmap[0].get(), volumeWords.get(), volumeStaging.get() };
         if (computeView && std::memcmp(now, traceHandles, sizeof(now)) == 0) { return true; }
         for (const detail::GfxObject*& h : traceHandles) { h = nullptr; }
 
@@ -470,8 +520,53 @@ namespace yr {
             r.accelerationStructureCount = 1;
             made[SHADE][1] = Graphics::createShaderResourceSet(r);
         }
+        if (volumeCapacity) {
+            {   // 부피 고르기: 0 = 부피 단어 + 광선 + 클립맵 저장 3D[12], 2 = 프레임 + staging
+                const StorageBuffer* wb[2] = { &volumeWords, &rays };
+                ShaderResourceSetCreationOptions w;
+                w.shader = &shaders[VOLUME_SELECT];
+                w.set = 0;
+                w.storageBuffers = wb;
+                w.storageBufferCount = 2;
+                w.storageTextures = clip;
+                w.storageTextureCount = 12;
+                made[VOLUME_SELECT][0] = Graphics::createShaderResourceSet(w);
+                const StorageBuffer* rb[1] = { &volumeStaging };
+                ShaderResourceSetCreationOptions r;
+                r.shader = &shaders[VOLUME_SELECT];
+                r.set = 2;
+                r.uniformBuffers = frames;
+                r.uniformBufferCount = 1;
+                r.storageBuffers = rb;
+                r.storageBufferCount = 1;
+                made[VOLUME_SELECT][1] = Graphics::createShaderResourceSet(r);
+            }
+            {   // 부피 셰이딩: 0 = staging, 2 = 프레임 + 부피 단어·광선·맞음·인스턴스·풀·표 + TLAS
+                const StorageBuffer* wb[1] = { &volumeStaging };
+                ShaderResourceSetCreationOptions w;
+                w.shader = &shaders[VOLUME_SHADE];
+                w.set = 0;
+                w.storageBuffers = wb;
+                w.storageBufferCount = 1;
+                made[VOLUME_SHADE][0] = Graphics::createShaderResourceSet(w);
+                const StorageBuffer* rb[6] = { &volumeWords, &rays, &hits, &instances, &pool, &table };
+                ShaderResourceSetCreationOptions r;
+                r.shader = &shaders[VOLUME_SHADE];
+                r.set = 2;
+                r.uniformBuffers = frames;
+                r.uniformBufferCount = 1;
+                r.storageBuffers = rb;
+                r.storageBufferCount = 6;
+                r.accelerationStructures = structures;
+                r.accelerationStructureCount = 1;
+                made[VOLUME_SHADE][1] = Graphics::createShaderResourceSet(r);
+            }
+        }
         bool ok = static_cast<bool>(madeView);
-        for (uint32_t s = 0; s < STAGE_COUNT; ++s) { ok = ok && made[s][0] && made[s][1]; }
+        for (uint32_t s = 0; s < STAGE_COUNT; ++s) {
+            if ((s == VOLUME_SELECT || s == VOLUME_SHADE) && !volumeCapacity) { continue; }
+            ok = ok && made[s][0] && made[s][1];
+        }
         if (!ok) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("ProbeGI: 추적 세트", static_cast<uint32_t>(Graphics::lastResult())); }
             return false;
@@ -485,7 +580,8 @@ namespace yr {
         return true;
     }
 
-    void ProbeGI::update(const vec3& camera, const UniformBuffer& viewBuffer, uint32_t index, bool cut) {
+    void ProbeGI::update(const vec3& camera, const cmat4& viewProj, const vec4& ambientSky, const vec4& ambientGround, const UniformBuffer& viewBuffer,
+                         uint32_t index, bool cut) {
         if (!isCreated()) { return; }
         ++frame;
         viewIndex = index;
@@ -504,9 +600,15 @@ namespace yr {
         d.blend[2] = budget.normalPower;
         d.blend[3] = float(options.clipmapLevels);
         float size = options.clipmapFirstCell;
+        int32_t cellsNow[LEVEL_MAX][3]{};
         for (uint32_t l = 0; l < LEVEL_MAX; ++l) {
             if (l < options.clipmapLevels) {   // 가운데 = 카메라를 칸 크기의 배수로(칸 경계가 고리 주소와 맞음)
-                centers[l] = vec3(std::round(camera.x / size) * size, std::round(camera.y / size) * size, std::round(camera.z / size) * size);
+                const float cam[3] = { camera.x, camera.y, camera.z };
+                for (int k = 0; k < 3; ++k) {
+                    const double c = std::round(double(cam[k]) / size);
+                    cellsNow[l][k] = static_cast<int32_t>(std::max(-1.0e9, std::min(1.0e9, c)));
+                }
+                centers[l] = vec3(float(cellsNow[l][0]) * size, float(cellsNow[l][1]) * size, float(cellsNow[l][2]) * size);
             }
             const vec3& c = centers[l < options.clipmapLevels ? l : options.clipmapLevels - 1];
             d.clipmap[l][0] = c.x;
@@ -523,6 +625,21 @@ namespace yr {
         // ---- 추적(머리말 "실행") ----
         focus.erase(std::remove_if(focus.begin(), focus.end(), [](const Focus& f) { return f.left == 0; }), focus.end());
         tracing = fitTrace(viewBuffer);
+        // 부피(머리말 "부피"): 이번 실행이 칸을 고치는가. 쉬는 실행이 있으면 다음 부피 실행은 모든 칸을 새로(가운데가 옮겨도 무효화하지 않았음).
+        const bool volumeOn = tracing && volumeCapacity > 0 && budget.volumeUpdateFraction > 0.0f;
+        movedLevels = 0;
+        for (uint32_t l = 0; l < options.clipmapLevels; ++l) {
+            const bool moved = cellsNow[l][0] != centerCells[l][0] || cellsNow[l][1] != centerCells[l][1] || cellsNow[l][2] != centerCells[l][2];
+            if (volumeOn && (volumeFresh || moved)) { movedLevels |= 1u << l; }
+            for (int k = 0; k < 3; ++k) {
+                previousCells[l][k] = centerCells[l][k];
+                centerCells[l][k] = cellsNow[l][k];
+            }
+        }
+        if (!volumeOn) {
+            volumeFresh = true;
+            volumeSlots = 0;
+        }
         if (!tracing) { return; }
         const uint32_t probes = columns * rows;
         const uint32_t base = std::min(probes, std::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
@@ -530,9 +647,13 @@ namespace yr {
         for (const Focus& f : focus) { extraRays += f.request.extraRays; }
         extraRays = std::min<uint64_t>(extraRays, budget.focusRayLimit);
         frameSlots = std::min(base + static_cast<uint32_t>(extraRays / budget.raysPerProbe), slotCapacity);
-        const uint32_t R = budget.raysPerProbe;
+        const uint32_t R = budget.raysPerProbe, Rv = budget.volumeRaysPerCell;
+        const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
+        const uint32_t volumeBase = volumeOn
+            ? std::min(cells, std::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
+        if (volumeOn) { volumeSlots = std::min(volumeBase + static_cast<uint32_t>(extraRays / Rv), volumeCapacity); }
 
-        static ProbeFrameData f;   // 4.5KB — tick 스레드 전용(머리말 "스레드")
+        static ProbeFrameData f;   // 9KB — tick 스레드 전용(머리말 "스레드")
         std::memset(&f, 0, sizeof(f));
         f.counts[0] = probes;
         f.counts[1] = frameSlots;
@@ -573,18 +694,65 @@ namespace yr {
             { 1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw) },
             { 2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw) },
             { 2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy) } };
-        for (uint32_t r = 0; r < R; ++r) {
-            const double z = 1.0 - (2.0 * r + 1.0) / R;
-            const double s = std::sqrt(std::max(0.0, 1.0 - z * z));
-            const double phi = r * 2.399963229728653;   // 황금각
-            const double p[3] = { std::cos(phi) * s, std::sin(phi) * s, z };
-            double q[3];
-            for (int k = 0; k < 3; ++k) { q[k] = m[k][0] * p[0] + m[k][1] * p[1] + m[k][2] * p[2]; }
-            const double len = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
-            for (int k = 0; k < 3; ++k) { f.directions[r][k] = float(q[k] / len); }
+        // 표면 R 점과 부피 Rv 점(같은 회전)
+        for (uint32_t set = 0; set < 2; ++set) {
+            const uint32_t count = set == 0 ? R : Rv;
+            float (*out)[4] = set == 0 ? f.directions : f.volumeDirections;
+            for (uint32_t r = 0; r < count; ++r) {
+                const double z = 1.0 - (2.0 * r + 1.0) / count;
+                const double s = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double phi = r * 2.399963229728653;   // 황금각
+                const double p[3] = { std::cos(phi) * s, std::sin(phi) * s, z };
+                double q[3];
+                for (int k = 0; k < 3; ++k) { q[k] = m[k][0] * p[0] + m[k][1] * p[1] + m[k][2] * p[2]; }
+                const double len = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+                for (int k = 0; k < 3; ++k) { out[r][k] = float(q[k] / len); }
+            }
+        }
+
+        // ---- 부피 칸(머리말 "부피") ----
+        f.volume[0] = cells;
+        f.volume[1] = volumeSlots;
+        f.volume[2] = Rv;
+        f.volume[3] = n;
+        f.volumeSource[0] = std::min(volumeBase, volumeSlots);
+        f.volumeSource[1] = static_cast<uint32_t>(std::floor(double(budget.outerBandRate) * 256.0));
+        f.volumeSource[2] = options.clipmapLevels;
+        f.volumeSource[3] = volumeFresh ? 1u : 0u;
+        f.volumeRays[0] = frameSlots * R;
+        f.volumeKnobs[0] = budget.volumeHysteresis;
+        // 넓힌 절두체의 옆 평면 넷(Gribb–Hartmann, NDC ±k·w): 행 r0·r1·r3 으로 k·r3 ± r0, k·r3 ± r1. 가깝고 먼 면은 두지 않습니다(원근이면 옆
+        // 평면 넷이 카메라 앞 뿔만 남김, 먼 쪽은 클립맵이 자름).
+        const double k = 1.0 + 2.0 * double(budget.frustumMargin);
+        for (int p = 0; p < 4; ++p) {
+            const int row = p < 2 ? 0 : 1;
+            const double sign = (p & 1) ? -1.0 : 1.0;
+            double plane[4];
+            for (int c = 0; c < 4; ++c) { plane[c] = k * double(viewProj.at(3, c)) + sign * double(viewProj.at(row, c)); }
+            const double len = std::sqrt(plane[0] * plane[0] + plane[1] * plane[1] + plane[2] * plane[2]);
+            for (int c = 0; c < 4; ++c) { f.frustum[p][c] = len > 1e-20 && std::isfinite(len) ? float(plane[c] / len) : (c == 3 ? 1.0f : 0.0f); }
+        }
+        float levelCell = options.clipmapFirstCell;
+        for (uint32_t l = 0; l < LEVEL_MAX; ++l) {
+            if (l < options.clipmapLevels) {
+                for (int c = 0; c < 3; ++c) {   // lo = 가운데 − n/2, 고리 자리 = lo mod n(0 이상)
+                    const int32_t lo = centerCells[l][c] - int32_t(n / 2), previous = previousCells[l][c] - int32_t(n / 2);
+                    f.centerCells[l][c] = lo;
+                    f.ringBase[l][c] = ((lo % int32_t(n)) + int32_t(n)) % int32_t(n);
+                    f.previousCells[l][c] = previous;
+                    f.previousRing[l][c] = ((previous % int32_t(n)) + int32_t(n)) % int32_t(n);
+                }
+            }
+            f.levelSize[l] = levelCell;
+            levelCell *= 2.0f;
+        }
+        for (int c = 0; c < 4; ++c) {
+            f.ambientSky[c] = ambientSky.entry[c];
+            f.ambientGround[c] = ambientGround.entry[c];
         }
         frameBuffer.update(&f);
         resurfaced = false;
+        if (volumeOn) { volumeFresh = false; }
     }
 
     void ProbeGI::record(ComputePass& pass) {
@@ -592,6 +760,20 @@ namespace yr {
         if (tracing) {
             const uint32_t viewDynamic[1] = { viewIndex };
             const uint32_t R = budget.raysPerProbe;
+            // 부피 무효화: 고리 주소에서 새로 든 칸에 첫 값(굵은 계단부터 — 고운 계단이 바로 굵은 계단의 새 값을 읽음)
+            if (movedLevels) {
+                const uint32_t n = options.clipmapCells;
+                pass.bindPipeline(pipelines[VOLUME_SELECT]);
+                pass.bindSet(0, stageSets[VOLUME_SELECT][0]);
+                pass.bindSet(2, stageSets[VOLUME_SELECT][1]);
+                for (uint32_t l = options.clipmapLevels; l-- > 0;) {
+                    if (!(movedLevels & (1u << l))) { continue; }
+                    const uint32_t volumeMode[4] = { 0, l, 0, 0 };
+                    pass.push(volumeMode, sizeof(volumeMode));
+                    pass.dispatch((n * n * n + 255) / 256);
+                    pass.memoryBarrier();
+                }
+            }
             // 배치
             pass.bindPipeline(pipelines[PLACE]);
             pass.bindSet(0, stageSets[PLACE][0]);
@@ -612,14 +794,32 @@ namespace yr {
             pass.push(mode, sizeof(mode));
             pass.dispatch(std::min((frameSlots * R + 255) / 256, GROUP_MAX));
             pass.memoryBarrier();
-            // 추적
+            // 부피 고르기 → 광선(머리말 "부피")
+            const uint32_t Rv = budget.volumeRaysPerCell;
+            if (volumeSlots) {
+                pass.bindPipeline(pipelines[VOLUME_SELECT]);
+                pass.bindSet(0, stageSets[VOLUME_SELECT][0]);
+                pass.bindSet(2, stageSets[VOLUME_SELECT][1]);
+                uint32_t volumeMode[4] = { 1, 0, 0, 0 };
+                pass.push(volumeMode, sizeof(volumeMode));
+                pass.dispatch(1);
+                pass.memoryBarrier();
+                volumeMode[0] = 2;
+                pass.push(volumeMode, sizeof(volumeMode));
+                pass.dispatch(std::min((volumeSlots * Rv + 255) / 256, GROUP_MAX));
+                pass.memoryBarrier();
+            }
+            // 추적(광선 칸 = 표면 + 부피, 묶음이 축 한도를 넘으면 행으로 접음)
             if (options.tracer == ProbeTracer::RAY_QUERY) {
-                const uint32_t count[4] = { frameSlots * R, 0, 0, 0 };
+                const uint32_t total = frameSlots * R + volumeSlots * Rv;
+                const uint32_t groups = std::max((total + 63) / 64, 1u);
+                const uint32_t columnsX = std::min(groups, GROUP_MAX), rowsY = (groups + columnsX - 1) / columnsX;
+                const uint32_t count[4] = { total, columnsX * 64, 0, 0 };
                 pass.bindPipeline(pipelines[TRACE]);
                 pass.bindSet(0, stageSets[TRACE][0]);
                 pass.bindSet(2, stageSets[TRACE][1]);
                 pass.push(count, sizeof(count));
-                pass.dispatch(std::min((count[0] + 63) / 64, GROUP_MAX));
+                pass.dispatch(columnsX, std::min(rowsY, GROUP_MAX));
             }
             else if (tracerRecorder) {
                 tracerRecorder->record(pass);
@@ -631,6 +831,20 @@ namespace yr {
             pass.bindSet(1, computeView, viewDynamic, 1);
             pass.bindSet(2, stageSets[SHADE][1]);
             pass.dispatch(std::max(frameSlots, 1u));
+            if (volumeSlots) {   // 부피 셰이딩(클립맵은 샘플로 읽고 staging 에 씀) → 적용(클립맵 저장)
+                pass.bindPipeline(pipelines[VOLUME_SHADE]);
+                pass.bindSet(0, stageSets[VOLUME_SHADE][0]);
+                pass.bindSet(1, computeView, viewDynamic, 1);
+                pass.bindSet(2, stageSets[VOLUME_SHADE][1]);
+                pass.dispatch(volumeSlots);
+                pass.memoryBarrier();
+                const uint32_t volumeMode[4] = { 3, 0, 0, 0 };
+                pass.bindPipeline(pipelines[VOLUME_SELECT]);
+                pass.bindSet(0, stageSets[VOLUME_SELECT][0]);
+                pass.bindSet(2, stageSets[VOLUME_SELECT][1]);
+                pass.push(volumeMode, sizeof(volumeMode));
+                pass.dispatch((volumeSlots + 255) / 256);
+            }
             pass.memoryBarrier();
         }
         // 게시
