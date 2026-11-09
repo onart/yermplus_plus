@@ -1,0 +1,42 @@
+@echo off
+setlocal
+rem Tensor (spec-13 A1) CPU unit test and baseline measurement. Calls MSVC directly, separate from the engine targets.
+rem   build.bat           check build: /O2, NDEBUG off (alerts break into a handler that counts them), logs off; then run
+rem   build.bat asan      same with /fsanitize=address
+rem   build.bat bench     /O2 /DNDEBUG; runs the bandwidth measurement (test_tensor.exe bench)
+rem   build.bat mut       like check without running; used by the mutation runner with TENSOR_SRC set
+rem yr_tensor_avx2.cpp gets /arch:AVX2 like yr_apply_simd_flags does in the engine build.
+rem Set TENSOR_SRC to compile the tensor sources from another directory (mutation copies).
+
+set "ROOT=%~dp0..\..\.."
+for %%I in ("%ROOT%") do set "ROOT=%%~fI"
+set "MODE=%~1"
+if "%MODE%"=="" set "MODE=check"
+set "OUT=%ROOT%\build\unit\tensor\%MODE%"
+if "%TENSOR_SRC%"=="" set "TENSOR_SRC=%ROOT%\src\math"
+
+rem vcvars once: skip when the caller already ran it (mutation runner).
+if defined VCToolsInstallDir goto :have_vc
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+for /f "usebackq tokens=*" %%i in (`call "%VSWHERE%" -latest -property installationPath`) do set "VS=%%i"
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
+:have_vc
+
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DYR_PLATFORM_WINDOWS /DYR_INTERNAL /D_CRT_SECURE_NO_WARNINGS /I%ROOT%\src\math"
+if "%MODE%"=="check" set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG"
+if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG"
+if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address /DYR_NO_LOG"
+if "%MODE%"=="bench" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
+
+if not exist "%OUT%\" mkdir "%OUT%"
+rem The AVX2 stage file alone gets /arch:AVX2; everything else stays at the x86-64 baseline.
+cl %FLAGS% /arch:AVX2 /c /Fo:"%OUT%\yr_tensor_avx2.obj" /Fd:"%OUT%\\" "%TENSOR_SRC%\yr_tensor_avx2.cpp" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test_tensor.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%OUT%\yr_tensor_avx2.obj" || exit /b 1
+
+if "%MODE%"=="mut" exit /b 0
+if "%MODE%"=="bench" (
+    "%OUT%\test_tensor.exe" bench
+    exit /b %ERRORLEVEL%
+)
+"%OUT%\test_tensor.exe"
+exit /b %ERRORLEVEL%

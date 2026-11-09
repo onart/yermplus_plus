@@ -1,0 +1,1261 @@
+// 텐서(spec-13 A1): 뷰·Tensor·연산 앞면과 스칼라·SSE2·NEON 단계 커널, 단계 고르기.
+// AVX2 단계는 yr_tensor_avx2.cpp 에 있습니다.
+#include "yr_tensor.h"
+#include "../core/yr_app.h"
+#include "../core/yr_log.h"
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <new>
+
+#if defined(YR_SIMD_SSE2)
+#   include <emmintrin.h>
+#elif defined(YR_SIMD_NEON)
+#   include <arm_neon.h>
+#endif
+
+// 스칼라·SSE2 단계는 곱한 뒤 더하는 것이 정의입니다. 컴파일러가 a * b + c 를 FMA 로 합치면(clang 기본 on)
+// 같은 단계 안에서도 꼬리와 몸통이 달라지므로 끕니다. NEON 의 FMA 는 intrinsic·std::fma 로 명시합니다.
+#if defined(__clang__)
+#   pragma clang fp contract(off)
+#endif
+
+namespace yr {
+
+    namespace {
+        constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+        constexpr float INF = std::numeric_limits<float>::infinity();
+
+        // ================================================================ 스칼라 단계(기준)
+
+        void addScalarStage(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] + b[i]; }
+        }
+        void subScalarStage(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] - b[i]; }
+        }
+        void mulScalarStage(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] * b[i]; }
+        }
+        void divScalarStage(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] / b[i]; }
+        }
+        void minimumScalarStage(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] < b[i] ? a[i] : b[i]; }
+        }
+        void maximumScalarStage(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] > b[i] ? a[i] : b[i]; }
+        }
+        void addScalarScalarStage(float* out, const float* a, float s, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] + s; }
+        }
+        void subScalarScalarStage(float* out, const float* a, float s, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] - s; }
+        }
+        void scalarSubScalarStage(float* out, const float* a, float s, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = s - a[i]; }
+        }
+        void mulScalarScalarStage(float* out, const float* a, float s, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] * s; }
+        }
+        void divScalarScalarStage(float* out, const float* a, float s, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] / s; }
+        }
+        void scalarDivScalarStage(float* out, const float* a, float s, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = s / a[i]; }
+        }
+        void fmaScalarStage(float* out, const float* a, const float* b, const float* c, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] * b[i] + c[i]; }
+        }
+        void axpyScalarStage(float* out, float alpha, const float* x, const float* y, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = alpha * x[i] + y[i]; }
+        }
+        void lerpScalarStage(float* out, const float* a, const float* b, float t, size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) { out[i] = a[i] + t * (b[i] - a[i]); }
+        }
+        float sumChunkScalarStage(const float* a, size_t begin, size_t end) {
+            float s = 0.0f;
+            for (size_t i = begin; i < end; ++i) { s += a[i]; }
+            return s;
+        }
+        float maxChunkScalarStage(const float* a, size_t begin, size_t end) {
+            float m = -INF;
+            for (size_t i = begin; i < end; ++i) { m = m > a[i] ? m : a[i]; }
+            return m;
+        }
+        float minChunkScalarStage(const float* a, size_t begin, size_t end) {
+            float m = INF;
+            for (size_t i = begin; i < end; ++i) { m = m < a[i] ? m : a[i]; }
+            return m;
+        }
+        float dotChunkScalarStage(const float* a, const float* b, size_t begin, size_t end) {
+            float s = 0.0f;
+            for (size_t i = begin; i < end; ++i) { s += a[i] * b[i]; }
+            return s;
+        }
+        void sumAxisScalarStage(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            for (size_t j = jBegin; j < jEnd; ++j) {
+                float s = 0.0f;
+                for (size_t k = kBegin; k < kEnd; ++k) { s += a[k * inner + j]; }
+                out[j] = first ? s : out[j] + s;
+            }
+        }
+        void maxAxisScalarStage(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            for (size_t j = jBegin; j < jEnd; ++j) {
+                float m = -INF;
+                for (size_t k = kBegin; k < kEnd; ++k) { const float x = a[k * inner + j]; m = m > x ? m : x; }
+                out[j] = first ? m : (out[j] > m ? out[j] : m);
+            }
+        }
+        void minAxisScalarStage(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            for (size_t j = jBegin; j < jEnd; ++j) {
+                float m = INF;
+                for (size_t k = kBegin; k < kEnd; ++k) { const float x = a[k * inner + j]; m = m < x ? m : x; }
+                out[j] = first ? m : (out[j] < m ? out[j] : m);
+            }
+        }
+
+        const detail::TensorKernels kScalar = {
+            addScalarStage, subScalarStage, mulScalarStage, divScalarStage, minimumScalarStage, maximumScalarStage,
+            addScalarScalarStage, subScalarScalarStage, scalarSubScalarStage, mulScalarScalarStage, divScalarScalarStage, scalarDivScalarStage,
+            fmaScalarStage, axpyScalarStage, lerpScalarStage,
+            sumChunkScalarStage, maxChunkScalarStage, minChunkScalarStage, dotChunkScalarStage,
+            sumAxisScalarStage, maxAxisScalarStage, minAxisScalarStage,
+        };
+
+#if defined(YR_SIMD_SSE2)
+        // ================================================================ SSE2 단계(x86-64 기본·웹 SIMD128)
+        // 몸통은 4 개씩, 꼬리는 스칼라 단계와 같은 식입니다. FMA 가 없는 단계라 곱한 뒤 더합니다.
+        // _mm_min_ps(a, b) 는 a < b ? a : b, _mm_max_ps(a, b) 는 a > b ? a : b 로 스칼라 단계와 같습니다.
+
+        void addSse2(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_add_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] + b[i]; }
+        }
+        void subSse2(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_sub_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] - b[i]; }
+        }
+        void mulSse2(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] * b[i]; }
+        }
+        void divSse2(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_div_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] / b[i]; }
+        }
+        void minimumSse2(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_min_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] < b[i] ? a[i] : b[i]; }
+        }
+        void maximumSse2(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_max_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] > b[i] ? a[i] : b[i]; }
+        }
+        void addScalarSse2(float* out, const float* a, float s, size_t begin, size_t end) {
+            const __m128 vs = _mm_set1_ps(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_add_ps(_mm_loadu_ps(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] + s; }
+        }
+        void subScalarSse2(float* out, const float* a, float s, size_t begin, size_t end) {
+            const __m128 vs = _mm_set1_ps(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_sub_ps(_mm_loadu_ps(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] - s; }
+        }
+        void scalarSubSse2(float* out, const float* a, float s, size_t begin, size_t end) {
+            const __m128 vs = _mm_set1_ps(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_sub_ps(vs, _mm_loadu_ps(a + i))); }
+            for (; i < end; ++i) { out[i] = s - a[i]; }
+        }
+        void mulScalarSse2(float* out, const float* a, float s, size_t begin, size_t end) {
+            const __m128 vs = _mm_set1_ps(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_mul_ps(_mm_loadu_ps(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] * s; }
+        }
+        void divScalarSse2(float* out, const float* a, float s, size_t begin, size_t end) {
+            const __m128 vs = _mm_set1_ps(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_div_ps(_mm_loadu_ps(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] / s; }
+        }
+        void scalarDivSse2(float* out, const float* a, float s, size_t begin, size_t end) {
+            const __m128 vs = _mm_set1_ps(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_div_ps(vs, _mm_loadu_ps(a + i))); }
+            for (; i < end; ++i) { out[i] = s / a[i]; }
+        }
+        void fmaSse2(float* out, const float* a, const float* b, const float* c, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) {
+                _mm_storeu_ps(out + i, _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(b + i)), _mm_loadu_ps(c + i)));
+            }
+            for (; i < end; ++i) { out[i] = a[i] * b[i] + c[i]; }
+        }
+        void axpySse2(float* out, float alpha, const float* x, const float* y, size_t begin, size_t end) {
+            const __m128 va = _mm_set1_ps(alpha);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { _mm_storeu_ps(out + i, _mm_add_ps(_mm_mul_ps(va, _mm_loadu_ps(x + i)), _mm_loadu_ps(y + i))); }
+            for (; i < end; ++i) { out[i] = alpha * x[i] + y[i]; }
+        }
+        void lerpSse2(float* out, const float* a, const float* b, float t, size_t begin, size_t end) {
+            const __m128 vt = _mm_set1_ps(t);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) {
+                const __m128 va = _mm_loadu_ps(a + i);
+                _mm_storeu_ps(out + i, _mm_add_ps(va, _mm_mul_ps(vt, _mm_sub_ps(_mm_loadu_ps(b + i), va))));
+            }
+            for (; i < end; ++i) { out[i] = a[i] + t * (b[i] - a[i]); }
+        }
+
+        // 덩어리 리덕션: 누산기 넷(16 개씩) → 남은 4 개씩은 첫 누산기 → (s0 + s1) + (s2 + s3) → 칸 (0 + 1) + (2 + 3) → 꼬리를 차례로.
+        float sumChunkSse2(const float* a, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const size_t n = end - begin;
+            __m128 s0 = _mm_setzero_ps(), s1 = _mm_setzero_ps(), s2 = _mm_setzero_ps(), s3 = _mm_setzero_ps();
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                s0 = _mm_add_ps(s0, _mm_loadu_ps(p + i));
+                s1 = _mm_add_ps(s1, _mm_loadu_ps(p + i + 4));
+                s2 = _mm_add_ps(s2, _mm_loadu_ps(p + i + 8));
+                s3 = _mm_add_ps(s3, _mm_loadu_ps(p + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { s0 = _mm_add_ps(s0, _mm_loadu_ps(p + i)); }
+            s0 = _mm_add_ps(_mm_add_ps(s0, s1), _mm_add_ps(s2, s3));
+            const __m128 t = _mm_add_ps(s0, _mm_shuffle_ps(s0, s0, _MM_SHUFFLE(2, 3, 0, 1)));   // [0+1, 0+1, 2+3, 2+3]
+            float r = _mm_cvtss_f32(_mm_add_ss(t, _mm_movehl_ps(t, t)));
+            for (; i < n; ++i) { r += p[i]; }
+            return r;
+        }
+        float maxChunkSse2(const float* a, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const size_t n = end - begin;
+            __m128 m0 = _mm_set1_ps(-INF), m1 = m0, m2 = m0, m3 = m0;
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                m0 = _mm_max_ps(m0, _mm_loadu_ps(p + i));
+                m1 = _mm_max_ps(m1, _mm_loadu_ps(p + i + 4));
+                m2 = _mm_max_ps(m2, _mm_loadu_ps(p + i + 8));
+                m3 = _mm_max_ps(m3, _mm_loadu_ps(p + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { m0 = _mm_max_ps(m0, _mm_loadu_ps(p + i)); }
+            m0 = _mm_max_ps(_mm_max_ps(m0, m1), _mm_max_ps(m2, m3));
+            const __m128 t = _mm_max_ps(m0, _mm_shuffle_ps(m0, m0, _MM_SHUFFLE(2, 3, 0, 1)));
+            float r = _mm_cvtss_f32(_mm_max_ss(t, _mm_movehl_ps(t, t)));
+            for (; i < n; ++i) { r = r > p[i] ? r : p[i]; }
+            return r;
+        }
+        float minChunkSse2(const float* a, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const size_t n = end - begin;
+            __m128 m0 = _mm_set1_ps(INF), m1 = m0, m2 = m0, m3 = m0;
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                m0 = _mm_min_ps(m0, _mm_loadu_ps(p + i));
+                m1 = _mm_min_ps(m1, _mm_loadu_ps(p + i + 4));
+                m2 = _mm_min_ps(m2, _mm_loadu_ps(p + i + 8));
+                m3 = _mm_min_ps(m3, _mm_loadu_ps(p + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { m0 = _mm_min_ps(m0, _mm_loadu_ps(p + i)); }
+            m0 = _mm_min_ps(_mm_min_ps(m0, m1), _mm_min_ps(m2, m3));
+            const __m128 t = _mm_min_ps(m0, _mm_shuffle_ps(m0, m0, _MM_SHUFFLE(2, 3, 0, 1)));
+            float r = _mm_cvtss_f32(_mm_min_ss(t, _mm_movehl_ps(t, t)));
+            for (; i < n; ++i) { r = r < p[i] ? r : p[i]; }
+            return r;
+        }
+        float dotChunkSse2(const float* a, const float* b, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const float* q = b + begin;
+            const size_t n = end - begin;
+            __m128 s0 = _mm_setzero_ps(), s1 = _mm_setzero_ps(), s2 = _mm_setzero_ps(), s3 = _mm_setzero_ps();
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                s0 = _mm_add_ps(s0, _mm_mul_ps(_mm_loadu_ps(p + i), _mm_loadu_ps(q + i)));
+                s1 = _mm_add_ps(s1, _mm_mul_ps(_mm_loadu_ps(p + i + 4), _mm_loadu_ps(q + i + 4)));
+                s2 = _mm_add_ps(s2, _mm_mul_ps(_mm_loadu_ps(p + i + 8), _mm_loadu_ps(q + i + 8)));
+                s3 = _mm_add_ps(s3, _mm_mul_ps(_mm_loadu_ps(p + i + 12), _mm_loadu_ps(q + i + 12)));
+            }
+            for (; i + 4 <= n; i += 4) { s0 = _mm_add_ps(s0, _mm_mul_ps(_mm_loadu_ps(p + i), _mm_loadu_ps(q + i))); }
+            s0 = _mm_add_ps(_mm_add_ps(s0, s1), _mm_add_ps(s2, s3));
+            const __m128 t = _mm_add_ps(s0, _mm_shuffle_ps(s0, s0, _MM_SHUFFLE(2, 3, 0, 1)));
+            float r = _mm_cvtss_f32(_mm_add_ss(t, _mm_movehl_ps(t, t)));
+            for (; i < n; ++i) { r += p[i] * q[i]; }
+            return r;
+        }
+
+        // 축 리덕션(안쪽 > 1): 안쪽 16 개 묶음마다 k 를 끝까지 내려가며 누산 → 남은 4 개씩 → 스칼라 꼬리.
+        // 칸마다 k 순서대로 하나씩 더하므로 스칼라 단계와 비트가 같습니다.
+        void sumAxisSse2(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            size_t j = jBegin;
+            for (; j + 16 <= jEnd; j += 16) {
+                __m128 s0 = _mm_setzero_ps(), s1 = _mm_setzero_ps(), s2 = _mm_setzero_ps(), s3 = _mm_setzero_ps();
+                for (size_t k = kBegin; k < kEnd; ++k) {
+                    const float* row = a + k * inner + j;
+                    s0 = _mm_add_ps(s0, _mm_loadu_ps(row));
+                    s1 = _mm_add_ps(s1, _mm_loadu_ps(row + 4));
+                    s2 = _mm_add_ps(s2, _mm_loadu_ps(row + 8));
+                    s3 = _mm_add_ps(s3, _mm_loadu_ps(row + 12));
+                }
+                if (!first) {
+                    s0 = _mm_add_ps(_mm_loadu_ps(out + j), s0);
+                    s1 = _mm_add_ps(_mm_loadu_ps(out + j + 4), s1);
+                    s2 = _mm_add_ps(_mm_loadu_ps(out + j + 8), s2);
+                    s3 = _mm_add_ps(_mm_loadu_ps(out + j + 12), s3);
+                }
+                _mm_storeu_ps(out + j, s0);
+                _mm_storeu_ps(out + j + 4, s1);
+                _mm_storeu_ps(out + j + 8, s2);
+                _mm_storeu_ps(out + j + 12, s3);
+            }
+            for (; j + 4 <= jEnd; j += 4) {
+                __m128 s = _mm_setzero_ps();
+                for (size_t k = kBegin; k < kEnd; ++k) { s = _mm_add_ps(s, _mm_loadu_ps(a + k * inner + j)); }
+                if (!first) { s = _mm_add_ps(_mm_loadu_ps(out + j), s); }
+                _mm_storeu_ps(out + j, s);
+            }
+            for (; j < jEnd; ++j) {
+                float s = 0.0f;
+                for (size_t k = kBegin; k < kEnd; ++k) { s += a[k * inner + j]; }
+                out[j] = first ? s : out[j] + s;
+            }
+        }
+        void maxAxisSse2(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            size_t j = jBegin;
+            for (; j + 16 <= jEnd; j += 16) {
+                __m128 m0 = _mm_set1_ps(-INF), m1 = m0, m2 = m0, m3 = m0;
+                for (size_t k = kBegin; k < kEnd; ++k) {
+                    const float* row = a + k * inner + j;
+                    m0 = _mm_max_ps(m0, _mm_loadu_ps(row));
+                    m1 = _mm_max_ps(m1, _mm_loadu_ps(row + 4));
+                    m2 = _mm_max_ps(m2, _mm_loadu_ps(row + 8));
+                    m3 = _mm_max_ps(m3, _mm_loadu_ps(row + 12));
+                }
+                if (!first) {
+                    m0 = _mm_max_ps(_mm_loadu_ps(out + j), m0);
+                    m1 = _mm_max_ps(_mm_loadu_ps(out + j + 4), m1);
+                    m2 = _mm_max_ps(_mm_loadu_ps(out + j + 8), m2);
+                    m3 = _mm_max_ps(_mm_loadu_ps(out + j + 12), m3);
+                }
+                _mm_storeu_ps(out + j, m0);
+                _mm_storeu_ps(out + j + 4, m1);
+                _mm_storeu_ps(out + j + 8, m2);
+                _mm_storeu_ps(out + j + 12, m3);
+            }
+            for (; j + 4 <= jEnd; j += 4) {
+                __m128 m = _mm_set1_ps(-INF);
+                for (size_t k = kBegin; k < kEnd; ++k) { m = _mm_max_ps(m, _mm_loadu_ps(a + k * inner + j)); }
+                if (!first) { m = _mm_max_ps(_mm_loadu_ps(out + j), m); }
+                _mm_storeu_ps(out + j, m);
+            }
+            for (; j < jEnd; ++j) {
+                float m = -INF;
+                for (size_t k = kBegin; k < kEnd; ++k) { const float x = a[k * inner + j]; m = m > x ? m : x; }
+                out[j] = first ? m : (out[j] > m ? out[j] : m);
+            }
+        }
+        void minAxisSse2(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            size_t j = jBegin;
+            for (; j + 16 <= jEnd; j += 16) {
+                __m128 m0 = _mm_set1_ps(INF), m1 = m0, m2 = m0, m3 = m0;
+                for (size_t k = kBegin; k < kEnd; ++k) {
+                    const float* row = a + k * inner + j;
+                    m0 = _mm_min_ps(m0, _mm_loadu_ps(row));
+                    m1 = _mm_min_ps(m1, _mm_loadu_ps(row + 4));
+                    m2 = _mm_min_ps(m2, _mm_loadu_ps(row + 8));
+                    m3 = _mm_min_ps(m3, _mm_loadu_ps(row + 12));
+                }
+                if (!first) {
+                    m0 = _mm_min_ps(_mm_loadu_ps(out + j), m0);
+                    m1 = _mm_min_ps(_mm_loadu_ps(out + j + 4), m1);
+                    m2 = _mm_min_ps(_mm_loadu_ps(out + j + 8), m2);
+                    m3 = _mm_min_ps(_mm_loadu_ps(out + j + 12), m3);
+                }
+                _mm_storeu_ps(out + j, m0);
+                _mm_storeu_ps(out + j + 4, m1);
+                _mm_storeu_ps(out + j + 8, m2);
+                _mm_storeu_ps(out + j + 12, m3);
+            }
+            for (; j + 4 <= jEnd; j += 4) {
+                __m128 m = _mm_set1_ps(INF);
+                for (size_t k = kBegin; k < kEnd; ++k) { m = _mm_min_ps(m, _mm_loadu_ps(a + k * inner + j)); }
+                if (!first) { m = _mm_min_ps(_mm_loadu_ps(out + j), m); }
+                _mm_storeu_ps(out + j, m);
+            }
+            for (; j < jEnd; ++j) {
+                float m = INF;
+                for (size_t k = kBegin; k < kEnd; ++k) { const float x = a[k * inner + j]; m = m < x ? m : x; }
+                out[j] = first ? m : (out[j] < m ? out[j] : m);
+            }
+        }
+
+        const detail::TensorKernels kSse2 = {
+            addSse2, subSse2, mulSse2, divSse2, minimumSse2, maximumSse2,
+            addScalarSse2, subScalarSse2, scalarSubSse2, mulScalarSse2, divScalarSse2, scalarDivSse2,
+            fmaSse2, axpySse2, lerpSse2,
+            sumChunkSse2, maxChunkSse2, minChunkSse2, dotChunkSse2,
+            sumAxisSse2, maxAxisSse2, minAxisSse2,
+        };
+#endif
+
+#if defined(YR_SIMD_NEON)
+        // ================================================================ NEON 단계(ARM64)
+        // 몸통은 4 개씩, 꼬리는 같은 식의 스칼라입니다. fma·axpy·lerp 는 FMA(꼬리는 std::fma)입니다.
+        // vminq·vmaxq 는 NaN 을 퍼뜨리고 ±0 을 구분해 스칼라 단계와 그 경우만 다릅니다(헤더 주석).
+
+        void addNeon(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vaddq_f32(vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] + b[i]; }
+        }
+        void subNeon(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vsubq_f32(vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] - b[i]; }
+        }
+        void mulNeon(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vmulq_f32(vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] * b[i]; }
+        }
+        void divNeon(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vdivq_f32(vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] / b[i]; }
+        }
+        void minimumNeon(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vminq_f32(vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] < b[i] ? a[i] : b[i]; }
+        }
+        void maximumNeon(float* out, const float* a, const float* b, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vmaxq_f32(vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = a[i] > b[i] ? a[i] : b[i]; }
+        }
+        void addScalarNeon(float* out, const float* a, float s, size_t begin, size_t end) {
+            const float32x4_t vs = vdupq_n_f32(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vaddq_f32(vld1q_f32(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] + s; }
+        }
+        void subScalarNeon(float* out, const float* a, float s, size_t begin, size_t end) {
+            const float32x4_t vs = vdupq_n_f32(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vsubq_f32(vld1q_f32(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] - s; }
+        }
+        void scalarSubNeon(float* out, const float* a, float s, size_t begin, size_t end) {
+            const float32x4_t vs = vdupq_n_f32(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vsubq_f32(vs, vld1q_f32(a + i))); }
+            for (; i < end; ++i) { out[i] = s - a[i]; }
+        }
+        void mulScalarNeon(float* out, const float* a, float s, size_t begin, size_t end) {
+            const float32x4_t vs = vdupq_n_f32(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vmulq_f32(vld1q_f32(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] * s; }
+        }
+        void divScalarNeon(float* out, const float* a, float s, size_t begin, size_t end) {
+            const float32x4_t vs = vdupq_n_f32(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vdivq_f32(vld1q_f32(a + i), vs)); }
+            for (; i < end; ++i) { out[i] = a[i] / s; }
+        }
+        void scalarDivNeon(float* out, const float* a, float s, size_t begin, size_t end) {
+            const float32x4_t vs = vdupq_n_f32(s);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vdivq_f32(vs, vld1q_f32(a + i))); }
+            for (; i < end; ++i) { out[i] = s / a[i]; }
+        }
+        void fmaNeon(float* out, const float* a, const float* b, const float* c, size_t begin, size_t end) {
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vfmaq_f32(vld1q_f32(c + i), vld1q_f32(a + i), vld1q_f32(b + i))); }
+            for (; i < end; ++i) { out[i] = std::fma(a[i], b[i], c[i]); }
+        }
+        void axpyNeon(float* out, float alpha, const float* x, const float* y, size_t begin, size_t end) {
+            const float32x4_t va = vdupq_n_f32(alpha);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) { vst1q_f32(out + i, vfmaq_f32(vld1q_f32(y + i), va, vld1q_f32(x + i))); }
+            for (; i < end; ++i) { out[i] = std::fma(alpha, x[i], y[i]); }
+        }
+        void lerpNeon(float* out, const float* a, const float* b, float t, size_t begin, size_t end) {
+            const float32x4_t vt = vdupq_n_f32(t);
+            size_t i = begin;
+            for (; i + 4 <= end; i += 4) {
+                const float32x4_t va = vld1q_f32(a + i);
+                vst1q_f32(out + i, vfmaq_f32(va, vt, vsubq_f32(vld1q_f32(b + i), va)));
+            }
+            for (; i < end; ++i) { out[i] = std::fma(t, b[i] - a[i], a[i]); }
+        }
+
+        // 덩어리 리덕션: SSE2 와 같은 꼴(누산기 넷 → (s0 + s1) + (s2 + s3) → 칸 (0 + 1) + (2 + 3) → 꼬리).
+        float sumChunkNeon(const float* a, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const size_t n = end - begin;
+            float32x4_t s0 = vdupq_n_f32(0.0f), s1 = s0, s2 = s0, s3 = s0;
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                s0 = vaddq_f32(s0, vld1q_f32(p + i));
+                s1 = vaddq_f32(s1, vld1q_f32(p + i + 4));
+                s2 = vaddq_f32(s2, vld1q_f32(p + i + 8));
+                s3 = vaddq_f32(s3, vld1q_f32(p + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { s0 = vaddq_f32(s0, vld1q_f32(p + i)); }
+            s0 = vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3));
+            const float32x2_t h = vpadd_f32(vget_low_f32(s0), vget_high_f32(s0));   // [0+1, 2+3]
+            float r = vget_lane_f32(h, 0) + vget_lane_f32(h, 1);
+            for (; i < n; ++i) { r += p[i]; }
+            return r;
+        }
+        float maxChunkNeon(const float* a, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const size_t n = end - begin;
+            float32x4_t m0 = vdupq_n_f32(-INF), m1 = m0, m2 = m0, m3 = m0;
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                m0 = vmaxq_f32(m0, vld1q_f32(p + i));
+                m1 = vmaxq_f32(m1, vld1q_f32(p + i + 4));
+                m2 = vmaxq_f32(m2, vld1q_f32(p + i + 8));
+                m3 = vmaxq_f32(m3, vld1q_f32(p + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { m0 = vmaxq_f32(m0, vld1q_f32(p + i)); }
+            m0 = vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3));
+            float r = vmaxvq_f32(m0);
+            for (; i < n; ++i) { r = r > p[i] ? r : p[i]; }
+            return r;
+        }
+        float minChunkNeon(const float* a, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const size_t n = end - begin;
+            float32x4_t m0 = vdupq_n_f32(INF), m1 = m0, m2 = m0, m3 = m0;
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                m0 = vminq_f32(m0, vld1q_f32(p + i));
+                m1 = vminq_f32(m1, vld1q_f32(p + i + 4));
+                m2 = vminq_f32(m2, vld1q_f32(p + i + 8));
+                m3 = vminq_f32(m3, vld1q_f32(p + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { m0 = vminq_f32(m0, vld1q_f32(p + i)); }
+            m0 = vminq_f32(vminq_f32(m0, m1), vminq_f32(m2, m3));
+            float r = vminvq_f32(m0);
+            for (; i < n; ++i) { r = r < p[i] ? r : p[i]; }
+            return r;
+        }
+        float dotChunkNeon(const float* a, const float* b, size_t begin, size_t end) {
+            const float* p = a + begin;
+            const float* q = b + begin;
+            const size_t n = end - begin;
+            float32x4_t s0 = vdupq_n_f32(0.0f), s1 = s0, s2 = s0, s3 = s0;
+            size_t i = 0;
+            for (; i + 16 <= n; i += 16) {
+                s0 = vfmaq_f32(s0, vld1q_f32(p + i), vld1q_f32(q + i));
+                s1 = vfmaq_f32(s1, vld1q_f32(p + i + 4), vld1q_f32(q + i + 4));
+                s2 = vfmaq_f32(s2, vld1q_f32(p + i + 8), vld1q_f32(q + i + 8));
+                s3 = vfmaq_f32(s3, vld1q_f32(p + i + 12), vld1q_f32(q + i + 12));
+            }
+            for (; i + 4 <= n; i += 4) { s0 = vfmaq_f32(s0, vld1q_f32(p + i), vld1q_f32(q + i)); }
+            s0 = vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3));
+            const float32x2_t h = vpadd_f32(vget_low_f32(s0), vget_high_f32(s0));
+            float r = vget_lane_f32(h, 0) + vget_lane_f32(h, 1);
+            for (; i < n; ++i) { r = std::fma(p[i], q[i], r); }
+            return r;
+        }
+
+        void sumAxisNeon(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            size_t j = jBegin;
+            for (; j + 16 <= jEnd; j += 16) {
+                float32x4_t s0 = vdupq_n_f32(0.0f), s1 = s0, s2 = s0, s3 = s0;
+                for (size_t k = kBegin; k < kEnd; ++k) {
+                    const float* row = a + k * inner + j;
+                    s0 = vaddq_f32(s0, vld1q_f32(row));
+                    s1 = vaddq_f32(s1, vld1q_f32(row + 4));
+                    s2 = vaddq_f32(s2, vld1q_f32(row + 8));
+                    s3 = vaddq_f32(s3, vld1q_f32(row + 12));
+                }
+                if (!first) {
+                    s0 = vaddq_f32(vld1q_f32(out + j), s0);
+                    s1 = vaddq_f32(vld1q_f32(out + j + 4), s1);
+                    s2 = vaddq_f32(vld1q_f32(out + j + 8), s2);
+                    s3 = vaddq_f32(vld1q_f32(out + j + 12), s3);
+                }
+                vst1q_f32(out + j, s0);
+                vst1q_f32(out + j + 4, s1);
+                vst1q_f32(out + j + 8, s2);
+                vst1q_f32(out + j + 12, s3);
+            }
+            for (; j + 4 <= jEnd; j += 4) {
+                float32x4_t s = vdupq_n_f32(0.0f);
+                for (size_t k = kBegin; k < kEnd; ++k) { s = vaddq_f32(s, vld1q_f32(a + k * inner + j)); }
+                if (!first) { s = vaddq_f32(vld1q_f32(out + j), s); }
+                vst1q_f32(out + j, s);
+            }
+            for (; j < jEnd; ++j) {
+                float s = 0.0f;
+                for (size_t k = kBegin; k < kEnd; ++k) { s += a[k * inner + j]; }
+                out[j] = first ? s : out[j] + s;
+            }
+        }
+        void maxAxisNeon(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            size_t j = jBegin;
+            for (; j + 16 <= jEnd; j += 16) {
+                float32x4_t m0 = vdupq_n_f32(-INF), m1 = m0, m2 = m0, m3 = m0;
+                for (size_t k = kBegin; k < kEnd; ++k) {
+                    const float* row = a + k * inner + j;
+                    m0 = vmaxq_f32(m0, vld1q_f32(row));
+                    m1 = vmaxq_f32(m1, vld1q_f32(row + 4));
+                    m2 = vmaxq_f32(m2, vld1q_f32(row + 8));
+                    m3 = vmaxq_f32(m3, vld1q_f32(row + 12));
+                }
+                if (!first) {
+                    m0 = vmaxq_f32(vld1q_f32(out + j), m0);
+                    m1 = vmaxq_f32(vld1q_f32(out + j + 4), m1);
+                    m2 = vmaxq_f32(vld1q_f32(out + j + 8), m2);
+                    m3 = vmaxq_f32(vld1q_f32(out + j + 12), m3);
+                }
+                vst1q_f32(out + j, m0);
+                vst1q_f32(out + j + 4, m1);
+                vst1q_f32(out + j + 8, m2);
+                vst1q_f32(out + j + 12, m3);
+            }
+            for (; j + 4 <= jEnd; j += 4) {
+                float32x4_t m = vdupq_n_f32(-INF);
+                for (size_t k = kBegin; k < kEnd; ++k) { m = vmaxq_f32(m, vld1q_f32(a + k * inner + j)); }
+                if (!first) { m = vmaxq_f32(vld1q_f32(out + j), m); }
+                vst1q_f32(out + j, m);
+            }
+            for (; j < jEnd; ++j) {
+                float m = -INF;
+                for (size_t k = kBegin; k < kEnd; ++k) { const float x = a[k * inner + j]; m = m > x ? m : x; }
+                out[j] = first ? m : (out[j] > m ? out[j] : m);
+            }
+        }
+        void minAxisNeon(float* out, const float* a, size_t inner, size_t jBegin, size_t jEnd, size_t kBegin, size_t kEnd, bool first) {
+            size_t j = jBegin;
+            for (; j + 16 <= jEnd; j += 16) {
+                float32x4_t m0 = vdupq_n_f32(INF), m1 = m0, m2 = m0, m3 = m0;
+                for (size_t k = kBegin; k < kEnd; ++k) {
+                    const float* row = a + k * inner + j;
+                    m0 = vminq_f32(m0, vld1q_f32(row));
+                    m1 = vminq_f32(m1, vld1q_f32(row + 4));
+                    m2 = vminq_f32(m2, vld1q_f32(row + 8));
+                    m3 = vminq_f32(m3, vld1q_f32(row + 12));
+                }
+                if (!first) {
+                    m0 = vminq_f32(vld1q_f32(out + j), m0);
+                    m1 = vminq_f32(vld1q_f32(out + j + 4), m1);
+                    m2 = vminq_f32(vld1q_f32(out + j + 8), m2);
+                    m3 = vminq_f32(vld1q_f32(out + j + 12), m3);
+                }
+                vst1q_f32(out + j, m0);
+                vst1q_f32(out + j + 4, m1);
+                vst1q_f32(out + j + 8, m2);
+                vst1q_f32(out + j + 12, m3);
+            }
+            for (; j + 4 <= jEnd; j += 4) {
+                float32x4_t m = vdupq_n_f32(INF);
+                for (size_t k = kBegin; k < kEnd; ++k) { m = vminq_f32(m, vld1q_f32(a + k * inner + j)); }
+                if (!first) { m = vminq_f32(vld1q_f32(out + j), m); }
+                vst1q_f32(out + j, m);
+            }
+            for (; j < jEnd; ++j) {
+                float m = INF;
+                for (size_t k = kBegin; k < kEnd; ++k) { const float x = a[k * inner + j]; m = m < x ? m : x; }
+                out[j] = first ? m : (out[j] < m ? out[j] : m);
+            }
+        }
+
+        const detail::TensorKernels kNeon = {
+            addNeon, subNeon, mulNeon, divNeon, minimumNeon, maximumNeon,
+            addScalarNeon, subScalarNeon, scalarSubNeon, mulScalarNeon, divScalarNeon, scalarDivNeon,
+            fmaNeon, axpyNeon, lerpNeon,
+            sumChunkNeon, maxChunkNeon, minChunkNeon, dotChunkNeon,
+            sumAxisNeon, maxAxisNeon, minAxisNeon,
+        };
+#endif
+
+        /// 이 기기의 단계에 맞는 커널 표. 호출마다 고릅니다(분기 하나).
+        const detail::TensorKernels& kernels() {
+            switch (Context::hardware.simd) {
+#if defined(YR_SIMD_X86_DISPATCH)
+            case SimdLevel::AVX2:
+                return detail::tensorKernelsAvx2;
+#endif
+#if defined(YR_SIMD_SSE2)
+            case SimdLevel::SSE2:
+            case SimdLevel::SSE3:
+            case SimdLevel::SSSE3:
+            case SimdLevel::SSE4_1:
+            case SimdLevel::SSE4_2:
+            case SimdLevel::AVX:
+                return kSse2;
+#endif
+#if defined(YR_SIMD_NEON)
+            case SimdLevel::NEON:
+                return kNeon;
+#endif
+            case SimdLevel::NONE:
+                return kScalar;
+            default:
+                break;
+            }
+            // 이 타겟에서 나올 수 없는 단계. 결과는 맞게 스칼라로 냅니다.
+            YR_DEBUG_ALERT("tensor: SIMD level not built for this target", int(Context::hardware.simd));
+            return kScalar;
+        }
+
+        /// 축 리덕션의 (바깥, 축, 안쪽) 3단 접기와 out 모양 검사.
+        struct AxisFold {
+            size_t outer = 0;
+            size_t len = 0;
+            size_t inner = 0;
+            bool ok = false;
+
+            AxisFold(TensorView out, TensorView a, uint32_t axis) {
+                if (axis >= a.ndim()) {
+                    YR_DEBUG_ALERT("tensor: axis out of range", axis, a.ndim());
+                    return;
+                }
+                if (out.ndim() != a.ndim()) {
+                    YR_DEBUG_ALERT("tensor: axis reduction out rank mismatch", out.ndim(), a.ndim());
+                    return;
+                }
+                outer = 1;
+                inner = 1;
+                for (uint32_t i = 0; i < a.ndim(); ++i) {
+                    const size_t want = i == axis ? 1 : a.dim(i);
+                    if (out.dim(i) != want) {
+                        YR_DEBUG_ALERT("tensor: axis reduction out shape mismatch", i, out.dim(i), want);
+                        return;
+                    }
+                    if (i < axis) { outer *= a.dim(i); }
+                    if (i > axis) { inner *= a.dim(i); }
+                }
+                len = a.dim(axis);
+#ifndef NDEBUG
+                if (out.overlapsPartly(a.data(), a.count())) {
+                    YR_DEBUG_ALERT("tensor: out partly overlaps input");
+                    return;
+                }
+#endif
+                ok = true;
+            }
+        };
+    }
+
+    // ==================================================================== 뷰
+
+    TensorView::TensorView(const float* data, std::initializer_list<size_t> shape) {
+        if (shape.size() > TENSOR_MAX_DIMS) {
+            YR_DEBUG_ALERT("tensor: too many dimensions", shape.size());
+            return;
+        }
+        data_ = data;
+        ndim_ = uint32_t(shape.size());
+        uint32_t i = 0;
+        for (size_t d : shape) { dims_[i++] = d; }
+    }
+
+    TensorView::TensorView(const float* data, const size_t* shape, uint32_t ndim) {
+        if (ndim > TENSOR_MAX_DIMS) {
+            YR_DEBUG_ALERT("tensor: too many dimensions", ndim);
+            return;
+        }
+        data_ = data;
+        ndim_ = ndim;
+        for (uint32_t i = 0; i < ndim; ++i) { dims_[i] = shape[i]; }
+    }
+
+    size_t TensorView::count() const {
+        if (ndim_ == 0) { return 0; }
+        size_t n = 1;
+        for (uint32_t i = 0; i < ndim_; ++i) { n *= dims_[i]; }
+        return n;
+    }
+
+    bool TensorView::sameShape(const TensorView& other) const {
+        if (ndim_ != other.ndim_) { return false; }
+        for (uint32_t i = 0; i < ndim_; ++i) {
+            if (dims_[i] != other.dims_[i]) { return false; }
+        }
+        return true;
+    }
+
+    bool TensorView::overlapsPartly(const float* p, size_t n) const {
+        if (p == data_) { return false; }
+        const size_t mine = count();
+        if (mine == 0 || n == 0) { return false; }
+        // 서로 다른 배열의 포인터 비교는 정수로 합니다.
+        const uintptr_t a0 = uintptr_t(data_), a1 = a0 + mine * sizeof(float);
+        const uintptr_t b0 = uintptr_t(p), b1 = b0 + n * sizeof(float);
+        return a0 < b1 && b0 < a1;
+    }
+
+    TensorMutView::TensorMutView(float* data, std::initializer_list<size_t> shape) : view_(data, shape) {}
+    TensorMutView::TensorMutView(float* data, const size_t* shape, uint32_t ndim) : view_(data, shape, ndim) {}
+
+    // ==================================================================== Tensor
+
+    Tensor::Tensor(std::initializer_list<size_t> shape) { resize(shape); }
+    Tensor::Tensor(const size_t* shape, uint32_t ndim) { resize(shape, ndim); }
+
+    Tensor::Tensor(const Tensor& other) {
+        resize(other.view_.dims_, other.view_.ndim_);
+        if (other.count() > 0) { std::memcpy(data(), other.data(), other.count() * sizeof(float)); }
+    }
+
+    Tensor& Tensor::operator=(const Tensor& other) {
+        if (this == &other) { return *this; }
+        resize(other.view_.dims_, other.view_.ndim_);
+        if (other.count() > 0) { std::memcpy(data(), other.data(), other.count() * sizeof(float)); }
+        return *this;
+    }
+
+    Tensor::Tensor(Tensor&& other) noexcept : view_(other.view_), capacity_(other.capacity_) {
+        other.view_ = TensorView();
+        other.capacity_ = 0;
+    }
+
+    Tensor& Tensor::operator=(Tensor&& other) noexcept {
+        if (this == &other) { return *this; }
+        if (view_.data_) { ::operator delete(const_cast<float*>(view_.data_), std::align_val_t(64)); }
+        view_ = other.view_;
+        capacity_ = other.capacity_;
+        other.view_ = TensorView();
+        other.capacity_ = 0;
+        return *this;
+    }
+
+    Tensor::~Tensor() {
+        if (view_.data_) { ::operator delete(const_cast<float*>(view_.data_), std::align_val_t(64)); }
+    }
+
+    void Tensor::reshape(std::initializer_list<size_t> shape) {
+        const TensorView v(view_.data_, shape);
+        if (v.ndim() != shape.size()) { return; }   // 차원이 너무 많음(뷰가 알림)
+        reshape(v.dims_, v.ndim_);
+    }
+
+    void Tensor::reshape(const size_t* shape, uint32_t ndim) {
+        const TensorView v(view_.data_, shape, ndim);
+        if (v.ndim() != ndim) { return; }
+        if (v.count() != count()) {
+            YR_DEBUG_ALERT("tensor: reshape changes element count", v.count(), count());
+            return;
+        }
+        view_ = v;
+    }
+
+    void Tensor::resize(std::initializer_list<size_t> shape) {
+        const TensorView v(nullptr, shape);
+        if (v.ndim() != shape.size()) { return; }
+        resize(v.dims_, v.ndim_);
+    }
+
+    void Tensor::resize(const size_t* shape, uint32_t ndim) {
+        TensorView v(view_.data_, shape, ndim);
+        if (v.ndim() != ndim) { return; }
+        const size_t n = v.count();
+        if (n > capacity_) {
+            // 64 바이트 단위로 올려 잡습니다(정렬). 올린 몫도 용량에 넣습니다.
+            const size_t bytes = (n * sizeof(float) + 63) & ~size_t(63);
+            if (view_.data_) { ::operator delete(const_cast<float*>(view_.data_), std::align_val_t(64)); }
+            v.data_ = static_cast<float*>(::operator new(bytes, std::align_val_t(64)));
+            capacity_ = bytes / sizeof(float);
+        }
+        view_ = v;
+    }
+
+    Tensor& Tensor::operator+=(TensorView b) { tensor::add(*this, *this, b); return *this; }
+    Tensor& Tensor::operator-=(TensorView b) { tensor::sub(*this, *this, b); return *this; }
+    Tensor& Tensor::operator*=(TensorView b) { tensor::mul(*this, *this, b); return *this; }
+    Tensor& Tensor::operator/=(TensorView b) { tensor::div(*this, *this, b); return *this; }
+    Tensor& Tensor::operator+=(float s) { tensor::add(*this, *this, s); return *this; }
+    Tensor& Tensor::operator-=(float s) { tensor::sub(*this, *this, s); return *this; }
+    Tensor& Tensor::operator*=(float s) { tensor::mul(*this, *this, s); return *this; }
+    Tensor& Tensor::operator/=(float s) { tensor::div(*this, *this, s); return *this; }
+
+    // ==================================================================== 편의 연산자(할당 있음)
+
+    Tensor operator+(TensorView a, TensorView b) {
+        if (!a.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return Tensor(); }
+        Tensor r(a.dims(), a.ndim());
+        tensor::add(r, a, b);
+        return r;
+    }
+    Tensor operator-(TensorView a, TensorView b) {
+        if (!a.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return Tensor(); }
+        Tensor r(a.dims(), a.ndim());
+        tensor::sub(r, a, b);
+        return r;
+    }
+    Tensor operator*(TensorView a, TensorView b) {
+        if (!a.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return Tensor(); }
+        Tensor r(a.dims(), a.ndim());
+        tensor::mul(r, a, b);
+        return r;
+    }
+    Tensor operator/(TensorView a, TensorView b) {
+        if (!a.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return Tensor(); }
+        Tensor r(a.dims(), a.ndim());
+        tensor::div(r, a, b);
+        return r;
+    }
+    Tensor operator+(TensorView a, float s) { Tensor r(a.dims(), a.ndim()); tensor::add(r, a, s); return r; }
+    Tensor operator-(TensorView a, float s) { Tensor r(a.dims(), a.ndim()); tensor::sub(r, a, s); return r; }
+    Tensor operator*(TensorView a, float s) { Tensor r(a.dims(), a.ndim()); tensor::mul(r, a, s); return r; }
+    Tensor operator/(TensorView a, float s) { Tensor r(a.dims(), a.ndim()); tensor::div(r, a, s); return r; }
+    Tensor operator+(float s, TensorView a) { Tensor r(a.dims(), a.ndim()); tensor::add(r, a, s); return r; }
+    Tensor operator-(float s, TensorView a) { Tensor r(a.dims(), a.ndim()); tensor::sub(r, s, a); return r; }
+    Tensor operator*(float s, TensorView a) { Tensor r(a.dims(), a.ndim()); tensor::mul(r, a, s); return r; }
+    Tensor operator/(float s, TensorView a) { Tensor r(a.dims(), a.ndim()); tensor::div(r, s, a); return r; }
+
+    // ==================================================================== 연산
+
+    namespace tensor {
+
+        void add(TensorMutView out, TensorView a, TensorView b) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().add(out.data(), a.data(), b.data(), 0, n);
+        }
+
+        void sub(TensorMutView out, TensorView a, TensorView b) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().sub(out.data(), a.data(), b.data(), 0, n);
+        }
+
+        void mul(TensorMutView out, TensorView a, TensorView b) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().mul(out.data(), a.data(), b.data(), 0, n);
+        }
+
+        void div(TensorMutView out, TensorView a, TensorView b) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().div(out.data(), a.data(), b.data(), 0, n);
+        }
+
+        void minimum(TensorMutView out, TensorView a, TensorView b) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().minimum(out.data(), a.data(), b.data(), 0, n);
+        }
+
+        void maximum(TensorMutView out, TensorView a, TensorView b) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().maximum(out.data(), a.data(), b.data(), 0, n);
+        }
+
+        void add(TensorMutView out, TensorView a, float s) {
+            const TensorView o = out;
+            if (!o.sameShape(a)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().addScalar(out.data(), a.data(), s, 0, n);
+        }
+
+        void sub(TensorMutView out, TensorView a, float s) {
+            const TensorView o = out;
+            if (!o.sameShape(a)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().subScalar(out.data(), a.data(), s, 0, n);
+        }
+
+        void sub(TensorMutView out, float s, TensorView a) {
+            const TensorView o = out;
+            if (!o.sameShape(a)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().scalarSub(out.data(), a.data(), s, 0, n);
+        }
+
+        void mul(TensorMutView out, TensorView a, float s) {
+            const TensorView o = out;
+            if (!o.sameShape(a)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().mulScalar(out.data(), a.data(), s, 0, n);
+        }
+
+        void div(TensorMutView out, TensorView a, float s) {
+            const TensorView o = out;
+            if (!o.sameShape(a)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().divScalar(out.data(), a.data(), s, 0, n);
+        }
+
+        void div(TensorMutView out, float s, TensorView a) {
+            const TensorView o = out;
+            if (!o.sameShape(a)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().scalarDiv(out.data(), a.data(), s, 0, n);
+        }
+
+        void fma(TensorMutView out, TensorView a, TensorView b, TensorView c) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b) || !o.sameShape(c)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n) || o.overlapsPartly(c.data(), n)) {
+                YR_DEBUG_ALERT("tensor: out partly overlaps input");
+                return;
+            }
+#endif
+            kernels().fma(out.data(), a.data(), b.data(), c.data(), 0, n);
+        }
+
+        void axpy(TensorMutView out, float alpha, TensorView x, TensorView y) {
+            const TensorView o = out;
+            if (!o.sameShape(x) || !o.sameShape(y)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(x.data(), n) || o.overlapsPartly(y.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().axpy(out.data(), alpha, x.data(), y.data(), 0, n);
+        }
+
+        void lerp(TensorMutView out, TensorView a, TensorView b, float t) {
+            const TensorView o = out;
+            if (!o.sameShape(a) || !o.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return; }
+            const size_t n = o.count();
+#ifndef NDEBUG
+            if (o.overlapsPartly(a.data(), n) || o.overlapsPartly(b.data(), n)) { YR_DEBUG_ALERT("tensor: out partly overlaps input"); return; }
+#endif
+            kernels().lerp(out.data(), a.data(), b.data(), t, 0, n);
+        }
+
+        // 전체 리덕션: 덩어리마다 부분 결과 → 앞에서부터 차례로 합침(단계와 무관한 식).
+
+        float sum(TensorView a) {
+            const detail::TensorKernels& k = kernels();
+            const size_t n = a.count();
+            float total = 0.0f;
+            for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
+                const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
+                total += k.sumChunk(a.data(), c, e);
+            }
+            return total;
+        }
+
+        float max(TensorView a) {
+            const size_t n = a.count();
+            if (n == 0) { YR_DEBUG_ALERT("tensor: max of empty tensor"); return NaN; }
+            const detail::TensorKernels& k = kernels();
+            float m = -INF;
+            for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
+                const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
+                const float x = k.maxChunk(a.data(), c, e);
+                m = m > x ? m : x;
+            }
+            return m;
+        }
+
+        float min(TensorView a) {
+            const size_t n = a.count();
+            if (n == 0) { YR_DEBUG_ALERT("tensor: min of empty tensor"); return NaN; }
+            const detail::TensorKernels& k = kernels();
+            float m = INF;
+            for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
+                const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
+                const float x = k.minChunk(a.data(), c, e);
+                m = m < x ? m : x;
+            }
+            return m;
+        }
+
+        float dot(TensorView a, TensorView b) {
+            if (!a.sameShape(b)) { YR_DEBUG_ALERT("tensor: shape mismatch"); return 0.0f; }
+            const detail::TensorKernels& k = kernels();
+            const size_t n = a.count();
+            float total = 0.0f;
+            for (size_t c = 0; c < n; c += TENSOR_REDUCE_CHUNK) {
+                const size_t e = n - c < TENSOR_REDUCE_CHUNK ? n : c + TENSOR_REDUCE_CHUNK;
+                total += k.dotChunk(a.data(), b.data(), c, e);
+            }
+            return total;
+        }
+
+        // 축 리덕션. 안쪽이 1 이면 바깥 줄마다 전체 리덕션과 같은 덩어리 꼴, 아니면 축 커널로 k 덩어리마다 out 줄에 합칩니다.
+        // out 이 a 와 시작 주소가 같아도 됩니다: out 줄 o 는 a 의 이미 다 읽은 앞쪽에만 놓입니다.
+
+        void sumAxis(TensorMutView out, TensorView a, uint32_t axis) {
+            const AxisFold f(out, a, axis);
+            if (!f.ok) { return; }
+            const detail::TensorKernels& k = kernels();
+            float* o = out.data();
+            const float* p = a.data();
+            if (f.outer * f.inner == 0) { return; }
+            if (f.len == 0) {
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = 0.0f; }
+                return;
+            }
+            for (size_t r = 0; r < f.outer; ++r) {
+                const float* base = p + r * f.len * f.inner;
+                if (f.inner == 1) {
+                    float total = 0.0f;
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        total += k.sumChunk(base, c, e);
+                    }
+                    o[r] = total;
+                }
+                else {
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        k.sumAxis(o + r * f.inner, base, f.inner, 0, f.inner, c, e, c == 0);
+                    }
+                }
+            }
+        }
+
+        void maxAxis(TensorMutView out, TensorView a, uint32_t axis) {
+            const AxisFold f(out, a, axis);
+            if (!f.ok) { return; }
+            const detail::TensorKernels& k = kernels();
+            float* o = out.data();
+            const float* p = a.data();
+            if (f.outer * f.inner == 0) { return; }
+            if (f.len == 0) {
+                YR_DEBUG_ALERT("tensor: max over empty axis");
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
+                return;
+            }
+            for (size_t r = 0; r < f.outer; ++r) {
+                const float* base = p + r * f.len * f.inner;
+                if (f.inner == 1) {
+                    float m = -INF;
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        const float x = k.maxChunk(base, c, e);
+                        m = m > x ? m : x;
+                    }
+                    o[r] = m;
+                }
+                else {
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        k.maxAxis(o + r * f.inner, base, f.inner, 0, f.inner, c, e, c == 0);
+                    }
+                }
+            }
+        }
+
+        void minAxis(TensorMutView out, TensorView a, uint32_t axis) {
+            const AxisFold f(out, a, axis);
+            if (!f.ok) { return; }
+            const detail::TensorKernels& k = kernels();
+            float* o = out.data();
+            const float* p = a.data();
+            if (f.outer * f.inner == 0) { return; }
+            if (f.len == 0) {
+                YR_DEBUG_ALERT("tensor: min over empty axis");
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
+                return;
+            }
+            for (size_t r = 0; r < f.outer; ++r) {
+                const float* base = p + r * f.len * f.inner;
+                if (f.inner == 1) {
+                    float m = INF;
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        const float x = k.minChunk(base, c, e);
+                        m = m < x ? m : x;
+                    }
+                    o[r] = m;
+                }
+                else {
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        k.minAxis(o + r * f.inner, base, f.inner, 0, f.inner, c, e, c == 0);
+                    }
+                }
+            }
+        }
+
+        void meanAxis(TensorMutView out, TensorView a, uint32_t axis) {
+            const AxisFold f(out, a, axis);
+            if (!f.ok) { return; }
+            const detail::TensorKernels& k = kernels();
+            float* o = out.data();
+            const float* p = a.data();
+            if (f.outer * f.inner == 0) { return; }
+            if (f.len == 0) {
+                for (size_t i = 0; i < f.outer * f.inner; ++i) { o[i] = NaN; }
+                return;
+            }
+            const float len = float(f.len);
+            for (size_t r = 0; r < f.outer; ++r) {
+                const float* base = p + r * f.len * f.inner;
+                if (f.inner == 1) {
+                    float total = 0.0f;
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        total += k.sumChunk(base, c, e);
+                    }
+                    o[r] = total / len;
+                }
+                else {
+                    float* row = o + r * f.inner;
+                    for (size_t c = 0; c < f.len; c += TENSOR_REDUCE_CHUNK) {
+                        const size_t e = f.len - c < TENSOR_REDUCE_CHUNK ? f.len : c + TENSOR_REDUCE_CHUNK;
+                        k.sumAxis(row, base, f.inner, 0, f.inner, c, e, c == 0);
+                    }
+                    k.divScalar(row, row, len, 0, f.inner);
+                }
+            }
+        }
+    }
+}
