@@ -26,6 +26,8 @@ namespace yrsc {
         bool writeonly = false;
         /// 저장 텍스처만: 포맷 한정자.
         yr::ShaderImageFormat imageFormat = yr::ShaderImageFormat::NONE;
+        /// UBO 만: 블록의 선언 크기(바이트).
+        uint32_t blockSize = 0;
         std::string name;
     };
 

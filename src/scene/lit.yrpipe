@@ -8,6 +8,17 @@
 #   texture  = <키> <srgb|linear> <쓰는 채널 r·g·b·a 의 조합>   쓰는 텍스처. 도구는 이 키의 텍스처만 그 색 공간으로 굽습니다.
 #   alpha    = <OPAQUE|MASK|BLEND> ...           받는 glTF 알파 꼴.
 #   doubleSided = yes | no                       양면을 받는가.
+# 데이터 주도 파이프라인(scene/yr_data_pipeline.h, spec-07b K6d)만 읽는 줄 — 빌트인 lit 의 기술에는 없습니다(도구는 건너뜀):
+#   pass     = <종류> vertex=<셰이더> [fragment=<셰이더|none>] [srgb=] [clusterVertex=] [clusterFragment=] [clusterSrgb=]
+#              [depth=off|NEVER|LESS|EQUAL|LTE|GREATER|NE|GTE|ALWAYS] [depthWrite=yes|no] [blend=overwrite|normal|pma|add]
+#              [cull=back|front|none] [front=cw|ccw] [topology=triangles|triangleStrip|lines|lineStrip|points] [bias=<상수>,<기울기>,<한계>]
+#              [colorWrite=<rgba 조합|0>] [sort=front|back|none] [alpha=<OPAQUE,MASK,BLEND>]
+#              기본: fragment 없음, depth=GREATER, depthWrite=yes, blend=overwrite, cull=back, front=cw, triangles, bias 0, rgba, front, 알파 셋 다.
+#   block    = <키|-> <float|vec2|vec3|vec4|int|bool>   세트 2 정적 UBO 의 멤버(차례대로, std140 — vec3 뒤 스칼라는 그 넷째 칸).
+#              키마다 같은 타입의 value 줄이 있어야 합니다. - 는 빈칸(0).
+#   slot     = <텍스처 키> <white|black|normal>         세트 2 텍스처 배열의 칸(차례대로), 표에 없을 때의 대체. 키의 texture 줄이 있어야 함.
+#   samplers = <개수>                                    세트 2 샘플러 배열 크기(모두 파이프라인의 기본 샘플러).
+#   compute  = ...                                       자리만(아직 안 함 — 데이터 주도 파이프라인이 거절).
 
 name = lit
 vertex = POSITION:F32x3 NORMAL:F32x3 TEXCOORD0:F32x2 TANGENT:F32x4

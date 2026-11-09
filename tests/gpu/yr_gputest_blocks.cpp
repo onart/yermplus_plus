@@ -24,6 +24,7 @@ namespace yr {
     GpuTestBlock* createRayQueryBlock();
     GpuTestBlock* createRtShadowBlock();
     GpuTestBlock* createMeshBlock();
+    GpuTestBlock* createDataMeshBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -48,6 +49,7 @@ namespace yr {
         { "rayquery", "RT2 acceleration structures (3 mesh position layouts, moving instance, BLAS swap) + ray query shadow vs a CPU ray tracer (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRayQueryBlock },
         { "rtshadow", "RT2 lit directional shadow: shadow map (left) vs ray query via SceneAccelBuilder (right), HDR forward, moving box (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtShadowBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
+        { "datamesh", "K6d data-driven pipeline: Lit emulated by a descriptor (AssetLoader<DataPipeline> + AssetLoader<DataMaterial>) vs builtin Lit, pixel diff 0, mismatched descriptors rejected with reasons, new kind, converter build times", createDataMeshBlock },
         { nullptr, nullptr, nullptr },
     };
 }

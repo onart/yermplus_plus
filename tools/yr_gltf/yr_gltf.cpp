@@ -237,6 +237,9 @@ namespace yrgl {
                 if(f.size() != 1 || (f[0] != "yes" && f[0] != "no")) return fail("doubleSided 는 yes·no");
                 d->doubleSided = f[0] == "yes";
             }
+            // 데이터 주도 파이프라인의 줄(spec-07b K6d: 패스·세트 2 꼴·컴퓨트 자리)은 런타임(core/yr_pipeline_descriptor)만 읽습니다.
+            // 굽기에 쓰는 것(정점 꼴·키·색 공간)이 아니라 건너뜁니다. 그 밖의 모르는 키는 거절합니다.
+            else if(key == "pass" || key == "block" || key == "slot" || key == "samplers" || key == "compute") {}
             else return fail("모르는 키");
         }
         if(!hasVertex) { std::fprintf(stderr, "yr_gltf: %s: vertex 줄이 없습니다\n", file.c_str()); return false; }

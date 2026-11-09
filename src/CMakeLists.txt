@@ -205,13 +205,20 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         ENTRIES
             "u none TEXTURE u/atlas.tex ui_atlas.ktx2"
     )
-    # mesh 블록(spec-07b K6c): glTF 표본을 F32·양자화 Lit 기술로 두 번 구움(yr_add_gltf) → 목록을 끼운 팩(EMBED) + Lit 기술 파일 둘
+    # mesh 블록(spec-07b K6c): glTF 표본을 F32·양자화 Lit 기술로 두 번 구움(yr_add_gltf) → 목록을 끼운 팩(EMBED) + Lit 기술 파일 둘.
+    # datamesh 블록(K6d)은 같은 팩에 Lit 셰이더 여섯을 SHADER 애셋으로 넣어 데이터 파이프라인이 의존으로 부름(기술 글은 블록의 메모리 팩).
     yr_add_gltf(yr_gputest_mesh_f INPUT ${_gputest_dir}/models/mesh_sample.gltf PATH m/f BUNDLE mesh)
     yr_add_gltf(yr_gputest_mesh_q INPUT ${_gputest_dir}/models/mesh_sample.gltf PATH m/q BUNDLE mesh
         PIPELINES ${CMAKE_CURRENT_LIST_DIR}/scene/lit_quantized.yrpipe)
     yr_add_pack(yr_gputest_mesh OUTPUT gputest_mesh.yrpack EMBED
-        ROOT ${CMAKE_CURRENT_LIST_DIR}/scene DEPENDS yr_gputest_mesh_f yr_gputest_mesh_q
+        ROOT ${CMAKE_CURRENT_LIST_DIR}/scene DEPENDS yr_gputest_mesh_f yr_gputest_mesh_q yr_scene_shaders
         ENTRIES
+            "mesh none SHADER scene/lit.vert ${yr_scene_shaders_INCLUDE_DIR}/scene/lit.vert.yrsh"
+            "mesh none SHADER scene/lit_tonemap.frag ${yr_scene_shaders_INCLUDE_DIR}/scene/lit_tonemap.frag.yrsh"
+            "mesh none SHADER scene/lit_tonemap_srgb.frag ${yr_scene_shaders_INCLUDE_DIR}/scene/lit_tonemap_srgb.frag.yrsh"
+            "mesh none SHADER scene/lit_cluster.vert ${yr_scene_shaders_INCLUDE_DIR}/scene/lit_cluster.vert.yrsh"
+            "mesh none SHADER scene/lit_cluster_tonemap.frag ${yr_scene_shaders_INCLUDE_DIR}/scene/lit_cluster_tonemap.frag.yrsh"
+            "mesh none SHADER scene/lit_cluster_tonemap_srgb.frag ${yr_scene_shaders_INCLUDE_DIR}/scene/lit_cluster_tonemap_srgb.frag.yrsh"
             "mesh none PIPELINE_DESC scene/lit lit.yrpipe"
             "mesh none PIPELINE_DESC scene/lit_quantized lit_quantized.yrpipe"
             "include ${yr_gputest_mesh_f_LIST}"

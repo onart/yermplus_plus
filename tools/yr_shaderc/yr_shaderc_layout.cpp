@@ -137,6 +137,9 @@ namespace yrsc {
                     if(!byType[t]) { continue; }
                     out->sets[s].count[t] = static_cast<uint16_t>(byType[t]->arraySize);
                     out->usedSetMask |= 1u << s;
+                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_UBO)) {
+                        out->sets[s].staticUboSize = static_cast<uint16_t>(byType[t]->blockSize);
+                    }
                     if(byType[t]->readonly && t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_STORAGE)) {
                         out->sets[s].readonlyStorage |= 1u;
                     }
@@ -185,6 +188,11 @@ namespace yrsc {
             auto type = startsWith(blockName, DYNAMIC_PREFIX) ? yr::ShaderResourceType::DYNAMIC_UBO : yr::ShaderResourceType::STATIC_UBO;
             LayoutResource lr;
             ok = readResource(path, comp, r, type, true, &lr) && ok;
+            lr.blockSize = static_cast<uint32_t>(comp.get_declared_struct_size(comp.get_type(r.base_type_id)));
+            if(type == yr::ShaderResourceType::STATIC_UBO && lr.blockSize > 0xFFFF) {
+                std::fprintf(stderr, "%s: 블록 '%s' 가 %u 바이트 — 정적 UBO 는 65535 바이트 이하여야 합니다.\n", path.c_str(), blockName.c_str(), lr.blockSize);
+                ok = false;
+            }
             out->resources.push_back(lr);
         }
         for(const spirv_cross::Resource& r : res.storage_buffers) {

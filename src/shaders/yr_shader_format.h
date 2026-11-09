@@ -117,7 +117,7 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 4;
+    constexpr uint32_t SHADER_FILE_VERSION = 5;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d)
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
@@ -173,7 +173,9 @@ namespace yr {
         uint8_t storageTextureFormat;
         /// STORAGE_TEXTURE 의 접근(ShaderStorageAccess). READ_ONLY 면 D3D 에서 t, 아니면 u 입니다.
         uint8_t storageTextureAccess;
-        uint16_t reserved;
+        /// STATIC_UBO 블록 하나의 선언 크기(바이트, SPIR-V 반영의 std140 크기 — 마지막 멤버 끝, 16 으로 올리지 않음). 없으면 0.
+        /// 데이터 주도 머티리얼(scene/yr_data_pipeline.h)이 기술의 블록 멤버로 센 크기와 대조합니다(spec-07b Q7-2).
+        uint16_t staticUboSize;
     };
     static_assert(sizeof(ShaderSetLayout) == 48, "ShaderSetLayout 크기");
 
