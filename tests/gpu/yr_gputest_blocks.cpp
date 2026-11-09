@@ -33,6 +33,8 @@ namespace yr {
     GpuTestBlock* createMsaaResolveBlock();
     GpuTestBlock* createProbeSynthBlock();
     GpuTestBlock* createProbeGIBlock();
+    GpuTestBlock* createProbeConvBlock();
+    GpuTestBlock* createProbePerfBlock();
 
     const GpuTest::Entry GpuTest::blocks[] = {
         { "pattern", "position-dependent color + sloped depth (D24S8), self-checks partial-rect readbacks", createPatternBlock },
@@ -66,6 +68,8 @@ namespace yr {
         { "stage", "J2 stage file (built-in parts, yr:plane/yr:box shapes, material assets from an embedded pack) vs the same scene placed by code, forward Lit TONEMAPPED, halves byte-identical", createStageBlock },
         { "probesynth", "RT3a probe GI base with synthetic values; gfx part: 3D texture trilinear vs CPU, RG16F, cube, compute-written storage 3D, one set with 2D/3D/cube texture variables + two samplers, failure paths", createProbeSynthBlock },
         { "probegi", "RT3b surface probe GI with the HW ray query tracer: floor under a lit ceiling with a shadowing blocker and uniform sky vs a CPU hemisphere integral, geometry pool bytes vs the meshes (copyMesh), focus request paths", createProbeGIBlock },
+        { "probeconv", "RT3d probe GI convergence: tile-1 reference vs default knobs, volume priority split, camera pan reprojection, light-on frames with/without focus request, clipmap invalidation dump, EXTERNAL tracer (judged at the end, --frames 1752)", createProbeConvBlock },
+        { "probeperf", "RT3d probe GI measurement: ms/frame, rays/frame, memory for read-only / surface / default / custom knobs (YR_PROBEPERF_SCATTER=N boxes, YR_PROBEPERF_KNOBS=tile=8,rays=32,..., --frames 300)", createProbePerfBlock },
         { nullptr, nullptr, nullptr },
     };
 }

@@ -3,9 +3,12 @@
 // 프로브 GI 표면 배치·재투영(spec-09b RT3b·Q5, yr_probe_gi.h 머리말 "실행"). 타일 하나에 묶음 하나(스레드 64).
 //   배치    타일 안 8×8 후보 픽셀(타일 크기를 8 등분한 칸의 가운데) 가운데 깊이가 있는(> 0, 역 Z 먼 면 0) 것 중 타일 가운데에 가장 가까운 것
 //           (같으면 번호가 작은 것)의 표면 점. 위치 = 픽셀·깊이 → 월드(view_ray.glsl 과 같은 식), 법선 = 입력 부호화를 푼 것. 없으면 무효.
-//   재투영  이 점을 지난 viewProj 로 지난 화면에 투영한 타일의 지난 기록(게시된 records)이 유효하고 평면 거리 ≤ 깊이 문턱 × 카메라 거리,
-//           법선 cos ≥ 법선 문턱이면 이어받습니다: 안쪽 irradiance 를 지난 읽는 아틀라스의 그 칸에서 옮기고 상태(추적함)도 잇습니다.
-//           못 맞으면(또는 끊김) 새로 드러난 프로브: 안쪽은 텍셀 방향마다 부피 값(yrProbeVolumeValue), 상태 0(아직 추적 안 함).
+//   재투영  월드 고정(spec-09b RT3d 사용자 결정): 프로브는 월드 점에 머뭅니다. 후보 점을 지난 viewProj 로 지난 화면에 투영한 타일 둘레
+//           3×3 의 지난 기록(게시된 records) 가운데, 그 위치를 이번 viewProj 로 투영한 픽셀이 이 타일 안이고 그 픽셀의 표면(깊이·법선)이
+//           평면 거리 ≤ 깊이 문턱 × 카메라 거리·법선 cos ≥ 법선 문턱으로 맞는 것(가려지지 않음)을 잇습니다 — 위치·법선·상태를 그대로,
+//           안쪽 irradiance 는 지난 읽는 아틀라스의 그 칸에서. 여럿이면 타일 가운데에 가까운 것. 지난 점이 타일을 떠나면 그 타일은 새 점을
+//           둡니다(그래서 값이 화면을 따라 끌려가지 않음 — 배치 자리를 매 프레임 새로 고르고 옆 거리 없이 이어받으면 지연이 쌓였음).
+//           못 맞으면(또는 끊김) 새로 드러난 프로브: 위치 = 후보 점, 안쪽은 텍셀 방향마다 부피 값(yrProbeVolumeValue), 상태 0(아직 추적 안 함).
 // 세트 0(씀) = 작업 기록 + 안쪽 irradiance, 세트 1 = 프로브 컴퓨트 판, 세트 2(읽음) = 프레임 + 게시된 기록 + 텍스처(깊이·법선·지난 아틀라스) + 점 샘플러.
 #define YR_PROBE_COMPUTE
 #define YR_PROBE_FRAME_UBO
@@ -69,20 +72,48 @@ void main() {
             chosenWorld = world;
             chosenNormal = normal;
             chosenPrevious = -1;
-            if (frame.flags.x == 0u) {   // 끊기지 않았으면 재투영
+            if (frame.flags.x == 0u) {   // 끊기지 않았으면 재투영(월드 고정 — 머리말)
                 vec4 c = view.prevViewProj * vec4(world, 1.0);
                 if (c.w > 0.0) {
                     vec2 ndc = c.xy / c.w;
                     vec2 q = vec2((ndc.x + 1.0) / k.x, (ndc.y + sign(k.y)) / k.y);
-                    ivec2 t = ivec2(floor(q / float(tileSize)));
-                    if (t.x >= 0 && t.y >= 0 && t.x < int(cols) && t.y < int(rows)) {
-                        uint j = uint(t.y) * cols + uint(t.x);
-                        YrProbeRecord r = published.records[j];
-                        float camera = max(distance(world, view.cameraPosition.xyz), 1e-3);
-                        if (r.positionValid.w >= 0.0 && abs(dot(world - r.positionValid.xyz, r.normal.xyz)) <= frame.knobs.y * camera
-                            && dot(normal, r.normal.xyz) >= frame.knobs.z) {
-                            chosenPrevious = int(j);
-                            chosenState = r.normal.w;
+                    ivec2 t0 = ivec2(floor(q / float(tileSize)));
+                    ivec2 lo = ivec2(tile * tileSize), hi = min(lo + int(tileSize), ivec2(size));
+                    vec2 mid = (vec2(tile) + 0.5) * float(tileSize);
+                    float bestDistance = 3.0e38;
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            ivec2 t = t0 + ivec2(dx, dy);
+                            if (t.x < 0 || t.y < 0 || t.x >= int(cols) || t.y >= int(rows)) { continue; }
+                            uint j = uint(t.y) * cols + uint(t.x);
+                            YrProbeRecord r = published.records[j];
+                            if (r.positionValid.w < 0.0) { continue; }
+                            vec4 h2 = view.viewProj * vec4(r.positionValid.xyz, 1.0);
+                            if (h2.w <= 0.0) { continue; }
+                            vec2 n2 = h2.xy / h2.w;
+                            vec2 q2 = vec2((n2.x + 1.0) / k.x, (n2.y + sign(k.y)) / k.y);
+                            ivec2 p2 = ivec2(floor(q2));
+                            if (any(lessThan(p2, lo)) || any(greaterThanEqual(p2, hi))) { continue; }   // 이번에 이 타일 안에 보이는 지난 점만
+                            float z2 = texelFetch(sampler2D(sources[0], pointSampler), p2, 0).r;
+                            if (z2 <= 0.0) { continue; }
+                            vec2 f2 = vec2(p2) + 0.5;
+                            vec4 w2 = view.invViewProj * vec4(f2.x * k.x - 1.0, f2.y * k.y - sign(k.y), z2 * k.z + (1.0 - k.z), 1.0);
+                            vec3 surface = w2.xyz / w2.w;
+                            vec4 e2 = texelFetch(sampler2D(sources[1], pointSampler), p2, 0);
+                            vec3 sn = frame.source.z == 0u ? yrProbeOctahedralDecode(e2.xy) : yrGBufferDecodeNormal(e2.rgb);
+                            float camera = max(distance(surface, view.cameraPosition.xyz), 1e-3);
+                            if (abs(dot(surface - r.positionValid.xyz, r.normal.xyz)) > frame.knobs.y * camera || dot(sn, r.normal.xyz) < frame.knobs.z) {
+                                continue;   // 가려졌거나 다른 면
+                            }
+                            vec2 dd = q2 - mid;
+                            float dist = dot(dd, dd);
+                            if (dist < bestDistance) {   // 여럿이면 타일 가운데에 가까운 것(같으면 먼저 본 것 — 정해진 차례)
+                                bestDistance = dist;
+                                chosenWorld = r.positionValid.xyz;
+                                chosenNormal = r.normal.xyz;
+                                chosenPrevious = int(j);
+                                chosenState = r.normal.w;
+                            }
                         }
                     }
                 }

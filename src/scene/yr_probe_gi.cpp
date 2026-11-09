@@ -258,6 +258,24 @@ namespace yr {
         return level < options.clipmapLevels && level < LEVEL_MAX ? centers[level] : vec3(0.0f);
     }
 
+    uint64_t ProbeGI::memorySize() const {
+        if (!isCreated()) { return 0; }
+        const uint64_t n = options.clipmapCells, cells = uint64_t(options.clipmapLevels) * n * n * n;
+        uint64_t bytes = cells * 3 * 8 + sizeof(ProbeParamsData);   // 클립맵(RGBA16F, 계단 × 채널)
+        if (pipelines[SHADE]) { bytes += sizeof(ProbeFrameData); }
+        if (atlas) {
+            const uint64_t cell = options.directions + 2;
+            bytes += uint64_t(columns) * rows * sizeof(ProbeRecordData) * 2;           // 읽는 쪽·작업 기록
+            bytes += uint64_t(columns) * cell * uint64_t(rows) * cell * 8 * 2;         // 안쪽·읽는 쪽 아틀라스
+        }
+        if (rays) {
+            bytes += (uint64_t(SELECT_LIST) + slotCapacity) * 4;
+            bytes += (uint64_t(slotCapacity) * rayCapacity + uint64_t(volumeCapacity) * volumeRayFit) * RAY_BYTES * 2;   // 광선·맞음
+        }
+        if (volumeWords) { bytes += (uint64_t(YR_VOLUME_STATE) + cells + volumeCapacity) * 4 + uint64_t(volumeCapacity) * 48; }
+        return bytes;
+    }
+
     const Texture& ProbeGI::clipmapSH(uint32_t i) const {
         static const Texture empty;
         if (i >= options.clipmapLevels * 3) { YR_DEBUG_ALERT("ProbeGI::clipmapSH: 번호가 범위 밖", i); return empty; }

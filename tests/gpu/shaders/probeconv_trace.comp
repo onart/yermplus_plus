@@ -1,0 +1,67 @@
+#version 450
+#pragma yr_backends(vulkan, d3d12)
+// probeconv 블록의 EXTERNAL 추적기(ProbeTracer::EXTERNAL, probe_tracer.glsl 의 계약): 장면의 사각형 셋을 해석적으로 맞힙니다.
+//   F = 평면 z = 0(x·y ∈ [−20, 20]), W = 평면 y = 2(x ∈ [−20, 20], z ∈ [−20, 0]), B = 평면 y = −5(x ∈ [−20, 0], z ∈ [−20, 0]).
+//   사각형 정점은 (lo, lo)·(hi, lo)·(lo, hi)·(hi, hi)(r·s 매개), 인덱스 {0, 2, 1}·{1, 2, 3} — 삼각형 0 은 r + s ≤ 1.
+//   인스턴스 번호는 블록이 RAY_QUERY 맞음에서 읽어 push 로 줍니다(F, W, B).
+// 세트 0(씀) = 맞음, 세트 1(읽음) = 광선. 광선 하나에 스레드 하나, 2D 접음(probe_trace.comp 와 같음).
+#include "probe_tracer.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Hits { YrProbeHit hits[]; } hits;
+layout(set = 1, binding = 0, std430) readonly buffer Rays { YrProbeRay rays[]; } rays;
+
+layout(push_constant) uniform Push {
+    uvec4 count;      // 광선 칸 수, 한 행의 스레드 수, 0, 0
+    uvec4 instance;   // F, W, B 의 인스턴스 번호
+} push;
+
+// 축 axis 의 평면 = value, 나머지 두 축(ra, sa)의 범위 [lo, hi]. 맞으면 t 를 줄이고 사각형·매개를 적음.
+void yrQuad(YrProbeRay ray, int axis, float value, int ra, int sa, vec2 lo, vec2 hi, uint id, inout float best, inout uint which, inout vec2 rs) {
+    float d = ray.dir[axis];
+    if (d == 0.0) { return; }
+    float t = (value - ray.origin[axis]) / d;
+    if (t < ray.tMin || t > ray.tMax || t >= best) { return; }
+    vec3 p = ray.origin + t * ray.dir;
+    vec2 q = vec2(p[ra], p[sa]);
+    if (any(lessThan(q, lo)) || any(greaterThan(q, hi))) { return; }
+    best = t;
+    which = id;
+    rs = (q - lo) / (hi - lo);
+}
+
+void main() {
+    uint g = gl_WorkGroupID.y * push.count.y + gl_GlobalInvocationID.x;
+    if (g >= push.count.x) { return; }
+    YrProbeRay ray = rays.rays[g];
+    YrProbeHit h;
+    h.t = -1.0;
+    h.instance = YR_PROBE_MISS;
+    h.primitive = 0u;
+    h.reserved = 0u;
+    h.bary = vec2(0.0);
+    h.reserved2 = vec2(0.0);
+    if (ray.tMax >= 0.0) {
+        float best = 3.0e38;
+        uint which = 3u;
+        vec2 rs = vec2(0.0);
+        yrQuad(ray, 2, 0.0, 0, 1, vec2(-20.0), vec2(20.0), 0u, best, which, rs);                         // F (x, y)
+        yrQuad(ray, 1, 2.0, 0, 2, vec2(-20.0, -20.0), vec2(20.0, 0.0), 1u, best, which, rs);             // W (x, z)
+        yrQuad(ray, 1, -5.0, 0, 2, vec2(-20.0, -20.0), vec2(0.0, 0.0), 2u, best, which, rs);             // B (x, z)
+        h.t = ray.tMax;
+        if (which < 3u) {
+            h.t = best;
+            h.instance = push.instance[which];
+            if (rs.x + rs.y <= 1.0) {   // 삼각형 0 = (v0, v2, v1): p = v0 + u (v2 − v0) + v (v1 − v0)
+                h.primitive = 0u;
+                h.bary = vec2(rs.y, rs.x);
+            }
+            else {                      // 삼각형 1 = (v1, v2, v3)
+                h.primitive = 1u;
+                h.bary = vec2(1.0 - rs.x, rs.y - 1.0 + rs.x);
+            }
+        }
+    }
+    hits.hits[g] = h;
+}

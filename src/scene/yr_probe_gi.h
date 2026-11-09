@@ -28,8 +28,9 @@
 //           (0 = 아직 추적하지 않음, 1 = 추적함 — 윗단이 쓸 때는 1)이고 읽는 쪽은 보지 않습니다.
 //   실행    (RT3b·c) 추적이 켜진 실행(setAccel 의 빌더가 TLAS 를 가짐, RAY_QUERY)은 한 노드 안에서 차례로:
 //             무효화  probe_volume_select.comp 모드 0: 클립맵 가운데가 옮긴 계단의 새로 든 칸에 첫 값(머리말 "부피")
-//             배치    probe_place.comp: 타일마다 표면 점 + 지난 viewProj 재투영(깊이·법선 문턱, 못 맞으면 부피 값으로 시작·상태 0, 끊긴 프레임
-//                     — View3D::cutHistory·표면 자원을 새로 만든 프레임 — 은 모두 새로)
+//             배치    probe_place.comp: 월드 고정 — 지난 프로브 점이 이번 화면에서 이 타일 안에 보이고(깊이·법선 문턱) 있으면 그 점·기록을
+//                     그대로 잇고, 없으면 타일의 새 표면 점(부피 값으로 시작·상태 0). 끊긴 프레임(View3D::cutHistory·표면 자원을 새로 만든
+//                     프레임)은 모두 새로
 //             고르기  probe_select.comp: 시분할. 기본 슬롯 = 올림(격자 × updateFraction)을 새로 드러남 > 집중 요청 영역 안 > 나머지(번호 순
 //                     돌아가며, 커서는 다음 프레임으로) 순으로 채우고, 덧슬롯(집중 요청의 덧예산)은 요청 영역 안만 받음. 이어서 슬롯마다
 //                     광선 R 개(프로브 점을 법선 쪽으로 민 원점, 방향 = 구면 피보나치 R 점 × 프레임 번호로 씨앗을 정한 무작위 회전 — CPU 가 셈)
@@ -243,6 +244,10 @@ namespace yr {
         uint32_t rayCount() const noexcept {
             return tracing ? frameSlots * budget.raysPerProbe + volumeSlots * budget.volumeRaysPerCell : 0;
         }
+
+        /// 들고 있는 GPU 자원의 바이트 합(측정용, spec-09b Q8): 클립맵·표면 기록 둘·아틀라스 둘·고르기·광선·맞음·부피 단어·staging·UBO 둘.
+        /// 만들 때 준 크기로 셈한 것이라 장치의 정렬·여분은 들지 않습니다.
+        uint64_t memorySize() const;
 
         /// 집중 갱신 요청(spec-09b Q6, ProbeFocusRequest). 8 개까지 쌓이고, 넘거나 값이 잘못되면 알린 뒤 false.
         bool requestFocus(const ProbeFocusRequest& request);

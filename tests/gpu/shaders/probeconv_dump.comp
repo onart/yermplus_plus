@@ -1,0 +1,38 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+#pragma yr_backends(vulkan, d3d12)
+// probeconv 블록의 클립맵 덤프: ProbeGI::clipmapSH(i)(계단 × 3 + 채널, 저장 3D 는 아직 읽기 원본이 아님)를 텍셀 그대로 저장 버퍼로 옮깁니다.
+// 칸 out[i × n³ + (z × n + y) × n + x] = 텍셀 (x, y, z). 스레드 하나에 텍셀 하나(8 × 8 × 1 묶음, z 는 묶음 z × 텍스처 수).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture3D clip[12];
+layout(set = 1, binding = 0, std430) writeonly buffer Out { vec4 v[]; } outs;
+
+layout(push_constant) uniform Push {
+    uvec4 size;   // n, 텍스처 수, 0, 0
+} push;
+
+vec4 yrFetch(uint i, ivec3 p) {   // 텍스처 배열 번호는 상수 분기로(D3D12·WGSL 의 동적 번호 피함)
+    switch (i) {
+        case 0u: return texelFetch(clip[0], p, 0);
+        case 1u: return texelFetch(clip[1], p, 0);
+        case 2u: return texelFetch(clip[2], p, 0);
+        case 3u: return texelFetch(clip[3], p, 0);
+        case 4u: return texelFetch(clip[4], p, 0);
+        case 5u: return texelFetch(clip[5], p, 0);
+        case 6u: return texelFetch(clip[6], p, 0);
+        case 7u: return texelFetch(clip[7], p, 0);
+        case 8u: return texelFetch(clip[8], p, 0);
+        case 9u: return texelFetch(clip[9], p, 0);
+        case 10u: return texelFetch(clip[10], p, 0);
+        default: return texelFetch(clip[11], p, 0);
+    }
+}
+
+void main() {
+    uint n = push.size.x;
+    uvec3 g = gl_GlobalInvocationID;
+    uint i = g.z / n, z = g.z % n;
+    if (g.x >= n || g.y >= n || i >= push.size.y) { return; }
+    outs.v[i * n * n * n + (z * n + g.y) * n + g.x] = yrFetch(i, ivec3(g.x, g.y, z));
+}
