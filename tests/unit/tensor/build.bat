@@ -1,11 +1,12 @@
 @echo off
 setlocal
-rem Tensor (spec-13 A1) CPU unit test and baseline measurement. Calls MSVC directly, separate from the engine targets.
+rem Tensor (spec-13 A1, A2) CPU unit test and baseline measurement. Calls MSVC directly, separate from the engine targets.
 rem   build.bat           check build: /O2, NDEBUG off (alerts break into a handler that counts them), logs off; then run
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat bench     /O2 /DNDEBUG; runs the bandwidth measurement (test_tensor.exe bench)
+rem   build.bat mmbench   /O2 /DNDEBUG; runs the matmul measurement (test_tensor.exe mmbench)
 rem   build.bat mut       like check without running; used by the mutation runner with TENSOR_SRC set
-rem yr_tensor_avx2.cpp gets /arch:AVX2 like yr_apply_simd_flags does in the engine build.
+rem yr_tensor_avx2.cpp and yr_tensor_matmul_avx2.cpp get /arch:AVX2 like yr_apply_simd_flags does in the engine build.
 rem Set TENSOR_SRC to compile the tensor sources from another directory (mutation copies).
 
 set "ROOT=%~dp0..\..\.."
@@ -27,13 +28,18 @@ if "%MODE%"=="check" set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG"
 if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address /DYR_NO_LOG"
 if "%MODE%"=="bench" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
+if "%MODE%"=="mmbench" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG"
 
-if not exist "%OUT%\" mkdir "%OUT%"
-rem The AVX2 stage file alone gets /arch:AVX2; everything else stays at the x86-64 baseline.
-cl %FLAGS% /arch:AVX2 /c /Fo:"%OUT%\yr_tensor_avx2.obj" /Fd:"%OUT%\\" "%TENSOR_SRC%\yr_tensor_avx2.cpp" || exit /b 1
-cl %FLAGS% /MP /Fe:"%OUT%\test_tensor.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%OUT%\yr_tensor_avx2.obj" || exit /b 1
+if not exist "%OUT%\avx2\" mkdir "%OUT%\avx2"
+rem The AVX2 stage files alone get /arch:AVX2; everything else stays at the x86-64 baseline.
+cl %FLAGS% /arch:AVX2 /MP /c /Fo:"%OUT%\avx2\\" /Fd:"%OUT%\avx2\\" "%TENSOR_SRC%\yr_tensor_avx2.cpp" "%TENSOR_SRC%\yr_tensor_matmul_avx2.cpp" "%~dp0peak_avx2.cpp" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test_tensor.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%OUT%\avx2\*.obj" || exit /b 1
 
 if "%MODE%"=="mut" exit /b 0
+if "%MODE%"=="mmbench" (
+    "%OUT%\test_tensor.exe" mmbench
+    exit /b %ERRORLEVEL%
+)
 if "%MODE%"=="bench" (
     "%OUT%\test_tensor.exe" bench
     exit /b %ERRORLEVEL%

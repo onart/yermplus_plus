@@ -7,5 +7,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_simd_avx2.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tensor.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tensor_avx2.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tensor_matmul.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tensor_matmul_avx2.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_volume.cpp
 )

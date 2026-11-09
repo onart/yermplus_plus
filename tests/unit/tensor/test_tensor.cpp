@@ -13,6 +13,8 @@
 #define NOMINMAX
 #include <Windows.h>
 
+#include <immintrin.h>
+
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -586,6 +588,149 @@ static void testAlertsAndTensor() {
     }
 }
 
+// ---------------------------------------------------------------- 행렬 곱
+
+/// 순진한 3중 루프(원소마다 k 를 0 부터 차례로, 단계의 FMA 여부대로). 원소 (i, k) 는 transA 면 a[k * M + i].
+static void refMatmul(const float* a, const float* b, float* c, size_t M, size_t K, size_t N, bool ta, bool tb, bool fused) {
+    for (size_t i = 0; i < M; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            float s = 0.0f;
+            for (size_t k = 0; k < K; ++k) {
+                const float x = ta ? a[k * M + i] : a[i * K + k];
+                const float y = tb ? b[j * K + k] : b[k * N + j];
+                s = fused ? std::fma(x, y, s) : s + x * y;
+            }
+            c[i * N + j] = s;
+        }
+    }
+}
+
+static void testMatmul(const Stage& st) {
+    struct Case { size_t M, K, N; };
+    static const Case cases[] = {
+        { 1, 1, 1 }, { 2, 3, 4 }, { 5, 7, 9 }, { 4, 8, 8 }, { 6, 16, 16 }, { 8, 8, 8 }, { 7, 17, 33 }, { 12, 32, 48 },
+        { 13, 257, 19 }, { 9, 513, 17 }, { 121, 5, 8 }, { 241, 3, 20 }, { 3, 4, 3075 }, { 2, 2, 6150 }, { 37, 300, 45 },
+        { 1, 64, 1 }, { 64, 1, 64 }, { 0, 3, 4 }, { 3, 4, 0 }, { 3, 0, 4 },
+    };
+    const long alerts0 = g_alerts;
+    for (const Case& cs : cases) {
+        for (int t = 0; t < 4; ++t) {
+            const bool ta = (t & 1) != 0, tb = (t & 2) != 0;
+            const size_t M = cs.M, K = cs.K, N = cs.N;
+            Buf ba(M * K), bb(K * N), bo(M * N), br(M * N);
+            float* a = ba.at(1);
+            float* b = bb.at(2);
+            float* o = bo.at(3);
+            for (size_t i = 0; i < M * K; ++i) { a[i] = rnd(); }
+            for (size_t i = 0; i < K * N; ++i) { b[i] = rnd(); }
+            for (size_t i = 0; i < M * N; ++i) { o[i] = 99.0f; }   // K = 0 이면 0 으로 덮여야 함
+            o[M * N] = 4321.0f;
+            refMatmul(a, b, br.base, M, K, N, ta, tb, st.fused);
+            tensor::matmul(TensorMutView(o, { M, N }), TensorView(a, { ta ? K : M, ta ? M : K }), TensorView(b, { tb ? N : K, tb ? K : N }), ta, tb);
+            const bool ok = sameBits(o, br.base, M * N);
+            CHECK(ok);
+            CHECK(o[M * N] == 4321.0f);
+            if (!ok) { std::printf("  matmul M %zu K %zu N %zu ta %d tb %d\n", M, K, N, int(ta), int(tb)); }
+        }
+    }
+    // 배치 {2, 3, M, K} · {2, 3, K, N}
+    {
+        const size_t M = 7, K = 19, N = 22, B = 6;
+        Buf ba(B * M * K), bb(B * K * N), bo(B * M * N), br(M * N);
+        for (size_t i = 0; i < B * M * K; ++i) { ba.base[i] = rnd(); }
+        for (size_t i = 0; i < B * K * N; ++i) { bb.base[i] = rnd(); }
+        tensor::matmul(TensorMutView(bo.base, { 2, 3, M, N }), TensorView(ba.base, { 2, 3, K, M }), TensorView(bb.base, { 2, 3, K, N }), true, false);
+        bool ok = true;
+        for (size_t bi = 0; bi < B; ++bi) {
+            refMatmul(ba.base + bi * M * K, bb.base + bi * K * N, br.base, M, K, N, true, false, st.fused);
+            ok = ok && sameBits(bo.base + bi * M * N, br.base, M * N);
+        }
+        CHECK(ok);
+    }
+    // 배치 + K = 0: 모든 배치가 0
+    {
+        float o[2 * 3 * 4];
+        for (float& v : o) { v = 5.0f; }
+        float dummy = 0.0f;
+        tensor::matmul(TensorMutView(o, { 2, 3, 4 }), TensorView(&dummy, { 2, 3, 0 }), TensorView(&dummy, { 2, 0, 4 }));
+        bool ok = true;
+        for (float v : o) { ok = ok && v == 0.0f; }
+        CHECK(ok);
+    }
+    // 꼭 맞는 버퍼(끝 너머 읽기는 ASan 판이 잡음): 가장자리 열·행이 배열 끝에 닿는 모양
+    for (int t = 0; t < 4; ++t) {
+        const bool ta = (t & 1) != 0, tb = (t & 2) != 0;
+        const size_t M = 7, K = 5, N = 19;
+        std::vector<float> a(M * K), b(K * N), o(M * N), r(M * N);
+        for (float& v : a) { v = rnd(); }
+        for (float& v : b) { v = rnd(); }
+        refMatmul(a.data(), b.data(), r.data(), M, K, N, ta, tb, st.fused);
+        tensor::matmul(TensorMutView(o.data(), { M, N }), TensorView(a.data(), { ta ? K : M, ta ? M : K }), TensorView(b.data(), { tb ? N : K, tb ? K : N }), ta, tb);
+        CHECK(sameBits(o.data(), r.data(), M * N));
+    }
+    // 결정성: 같은 입력을 다른 자리에서 여러 번
+    {
+        const size_t M = 50, K = 600, N = 70;
+        Buf ba(M * K), bb(K * N), b2(K * N), bo(M * N), bo2(M * N);
+        for (size_t i = 0; i < M * K; ++i) { ba.base[i] = rnd(); }
+        for (size_t i = 0; i < K * N; ++i) { bb.base[i] = rnd(); }
+        std::memcpy(b2.at(5), bb.base, K * N * sizeof(float));
+        tensor::matmul(TensorMutView(bo.base, { M, N }), TensorView(ba.base, { M, K }), TensorView(bb.base, { K, N }));
+        for (int r = 0; r < 3; ++r) {
+            tensor::matmul(TensorMutView(bo2.at(1), { M, N }), TensorView(ba.base, { M, K }), TensorView(b2.at(5), { K, N }));
+            CHECK(sameBits(bo.base, bo2.at(1), M * N));
+        }
+    }
+    CHECK(g_alerts == alerts0);
+}
+
+/// 단계 사이: FMA 단계와 스칼라 단계의 matmul 차가 |차| ≤ K 2^-23 Σ_k |a b| 안인지(합산 순서는 같고 반올림 횟수만 다름).
+static double g_worstMatmul = 0;
+static void testMatmulCrossStage(const Stage& st, const Stage& scalar) {
+    const size_t M = 33, K = 700, N = 41;
+    Buf ba(M * K), bb(K * N), bo(M * N), bs(M * N);
+    for (size_t i = 0; i < M * K; ++i) { ba.base[i] = rnd(); }
+    for (size_t i = 0; i < K * N; ++i) { bb.base[i] = rnd(); }
+    g_hw.simd = st.level;
+    tensor::matmul(TensorMutView(bo.base, { M, N }), TensorView(ba.base, { M, K }), TensorView(bb.base, { K, N }));
+    g_hw.simd = scalar.level;
+    tensor::matmul(TensorMutView(bs.base, { M, N }), TensorView(ba.base, { M, K }), TensorView(bb.base, { K, N }));
+    g_hw.simd = st.level;
+    bool ok = true;
+    for (size_t i = 0; i < M; ++i) {
+        for (size_t j = 0; j < N; ++j) {
+            double absSum = 0;
+            for (size_t k = 0; k < K; ++k) { absSum += std::fabs(double(ba.base[i * K + k]) * bb.base[k * N + j]); }
+            const double bound = double(K) * std::ldexp(1.0, -23) * absSum;
+            const double d = std::fabs(double(bo.base[i * N + j]) - bs.base[i * N + j]);
+            g_worstMatmul = d / bound > g_worstMatmul ? d / bound : g_worstMatmul;
+            ok = ok && d <= bound;
+        }
+    }
+    CHECK(ok);
+}
+
+static void testMatmulAlerts() {
+    Buf ba(64), bb(64), bo(64);
+    for (int i = 0; i < 64; ++i) { ba.base[i] = 1.0f; bb.base[i] = 1.0f; bo.base[i] = -7.0f; }
+    const TensorMutView o34(bo.base, { 3, 4 });
+    EXPECT_ALERTS(1, tensor::matmul(o34, TensorView(ba.base, { 6 }), TensorView(bb.base, { 2, 4 })));                    // 1 차원
+    EXPECT_ALERTS(1, tensor::matmul(o34, TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 1, 2, 4 })));              // 차원 수 다름
+    EXPECT_ALERTS(1, tensor::matmul(TensorMutView(bo.base, { 2, 3, 4 }), TensorView(ba.base, { 2, 3, 2 }), TensorView(bb.base, { 3, 2, 4 })));   // 배치 다름
+    EXPECT_ALERTS(1, tensor::matmul(o34, TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 3, 4 })));                 // K 다름
+    EXPECT_ALERTS(1, tensor::matmul(o34, TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 2, 4 }), true, false));    // transA 면 M = 2
+    EXPECT_ALERTS(1, tensor::matmul(TensorMutView(bo.base, { 4, 3 }), TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 2, 4 })));   // out 모양
+    EXPECT_ALERTS(1, tensor::matmul(TensorMutView(bo.base, { 2, 4 }), TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 2, 4 })));   // out 의 M 만
+    EXPECT_ALERTS(1, tensor::matmul(TensorMutView(bo.base, { 3, 3, 4 }), TensorView(ba.base, { 2, 3, 2 }), TensorView(bb.base, { 2, 2, 4 })));   // out 의 배치만
+    bool untouched = true;
+    for (int i = 0; i < 64; ++i) { untouched = untouched && bo.base[i] == -7.0f; }
+    CHECK(untouched);
+    EXPECT_ALERTS(1, tensor::matmul(TensorMutView(ba.base, { 3, 4 }), TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 2, 4 })));          // out == a
+    EXPECT_ALERTS(1, tensor::matmul(TensorMutView(bb.base + 5, { 3, 4 }), TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 2, 4 })));      // b 와 일부 겹침
+    EXPECT_ALERTS(0, tensor::matmul(TensorMutView(bb.base + 8, { 3, 4 }), TensorView(ba.base, { 3, 2 }), TensorView(bb.base, { 2, 4 })));      // 맞닿기만
+    CHECK(bb.base[8] == 2.0f && bb.base[19] == 2.0f);
+}
+
 // ---------------------------------------------------------------- 측정
 
 static double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -654,9 +799,55 @@ static void bench(const std::vector<Stage>& stages) {
     }
 }
 
+// peak_avx2.cpp(/arch:AVX2): 단일 스레드 FMA 최고치(GFLOPS)와 FMA 한 사슬의 초당 횟수.
+double measureFmaPeakGflops(float* sink);
+double measureFmaChainPerSec(float* sink);
+
+static void mmbench(const std::vector<Stage>& stages, bool hasAvx2) {
+    if (hasAvx2) {
+        float s0 = 0, s1 = 0;
+        const double peak = measureFmaPeakGflops(&s0);
+        const double chain = measureFmaChainPerSec(&s1);
+        g_sink = s0 + s1;
+        // Zen 3 의 FMA 지연은 4 사이클, 256 비트 FMA 파이프 2 개 → 사이클당 32 FLOP.
+        const double ghz = chain * 4 / 1e9;
+        std::printf("measured single-thread AVX2 FMA peak: %.1f GFLOPS (12 independent chains); clock from FMA latency chain: %.2f GHz -> theoretical %.1f GFLOPS\n", peak, ghz, ghz * 32);
+    }
+    const size_t sizes[] = { 128, 256, 512, 1024 };
+    for (size_t n : sizes) {
+        Buf ba(n * n), bb(n * n), bo(n * n);
+        for (size_t i = 0; i < n * n; ++i) { ba.base[i] = rnd(); bb.base[i] = rnd(); }
+        const double flops = 2.0 * double(n) * n * n;
+        // 순진한 3중 루프(i, j, k 의 내적 꼴, 단일 스레드)
+        const int naiveReps = n <= 256 ? 3 : 1;
+        const double tNaive = bestOf(naiveReps, 1, [&] { refMatmul(ba.base, bb.base, bo.base, n, n, n, false, false, false); g_sink = bo.base[n]; });
+        std::printf("%4zu^3 naive        %8.2f GFLOPS (%.3f s)\n", n, flops / tNaive / 1e9, tNaive);
+        for (const Stage& st : stages) {
+            g_hw.simd = st.level;
+            for (int t = 0; t < 4; ++t) {
+                const bool ta = (t & 1) != 0, tb = (t & 2) != 0;
+                if (st.level != SimdLevel::AVX2 && t != 0) { continue; }
+                const int reps = n <= 256 ? 20 : n <= 512 ? 5 : 2;
+                const double tm = bestOf(5, reps, [&] {
+                    tensor::matmul(TensorMutView(bo.base, { n, n }), TensorView(ba.base, { n, n }), TensorView(bb.base, { n, n }), ta, tb);
+                    ba.base[0] = bo.base[0] * 0.0f + ba.base[0];   // 사슬
+                });
+                std::printf("%4zu^3 %-7s %s%s  %8.2f GFLOPS  x%.1f vs naive\n", n, st.name, ta ? "tA" : "  ", tb ? "tB" : "  ", flops / tm / 1e9, tNaive / tm);
+                std::fflush(stdout);
+            }
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     AddVectoredExceptionHandler(1, onBreak);
     const SimdLevel native = detail::detectHardware().simd;
+    if (argc > 1 && std::strcmp(argv[1], "mmbench") == 0) {
+        std::vector<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
+        if (native == SimdLevel::AVX2) { st.push_back({ SimdLevel::AVX2, "avx2", 8, true }); }
+        mmbench(st, native == SimdLevel::AVX2);
+        return 0;
+    }
     const bool benchMode = argc > 1 && std::strcmp(argv[1], "bench") == 0;
     std::vector<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
     if (!benchMode) {
@@ -676,12 +867,17 @@ int main(int argc, char** argv) {
         testElementwise(st);
         testReduce(st);
         testAxis(st);
-        if (st.level != SimdLevel::NONE) { testCrossStage(st, stages[0]); }
+        testMatmul(st);
+        if (st.level != SimdLevel::NONE) {
+            testCrossStage(st, stages[0]);
+            testMatmulCrossStage(st, stages[0]);
+        }
     }
     g_hw.simd = native;
     g_stageName = "alerts";
     testAlertsAndTensor();
-    std::printf("cross-stage worst ratio to tolerance: fused elementwise %.3f, sum %.3g, dot %.3g (relative to sum|x|)\n", g_worstEw, g_worstSum, g_worstDot);
+    testMatmulAlerts();
+    std::printf("cross-stage worst ratio to tolerance: fused elementwise %.3f, sum %.3g, dot %.3g (relative to sum|x|), matmul %.3g\n", g_worstEw, g_worstSum, g_worstDot, g_worstMatmul);
     std::printf("%s: %d checks, %d failed, %ld alerts caught\n", g_failed ? "FAILED" : "OK", g_checks, g_failed, long(g_alerts));
     return g_failed ? 1 : 0;
 }

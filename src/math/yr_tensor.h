@@ -196,6 +196,15 @@ namespace yr {
         void minAxis(TensorMutView out, TensorView a, uint32_t axis);
         /// 합을 축 크기로 나눔(나눗셈).
         void meanAxis(TensorMutView out, TensorView a, uint32_t axis);
+
+        // ---------------------------------------------------------------- 행렬 곱(yr_tensor_matmul.cpp)
+        /// out = a · b. a 는 {…, M, K}(transA 면 {…, K, M}), b 는 {…, K, N}(transB 면 {…, N, K}), out 은 {…, M, N}.
+        /// 세 텐서는 차원 수(2 이상)와 앞 차원(배치)이 같아야 합니다(브로드캐스팅 없음). 모양이 다르면 알리고 out 을 건드리지 않습니다.
+        /// out 은 a·b 와 조금도 겹치면 안 됩니다(디버그에서 알림). K 가 0 이면 out 은 0 입니다.
+        /// 원소마다 k 를 0 부터 차례로 누산합니다: 스칼라·SSE2 단계는 곱한 뒤 더하고, AVX2·NEON 은 FMA 입니다
+        /// (같은 단계 안에서는 순진한 3중 루프와 비트가 같고, FMA 단계와 아닌 단계는 끝자리가 다를 수 있음).
+        /// 묶기 임시는 스레드마다 처음 부를 때 한 번 할당해 다시 씁니다(스레드당 약 3.1 MiB).
+        void matmul(TensorMutView out, TensorView a, TensorView b, bool transA = false, bool transB = false);
     }
 
     namespace detail {
@@ -230,6 +239,17 @@ namespace yr {
 
         /// yr_tensor_avx2.cpp 의 표(x86-64 네이티브만). 디스패치(yr_tensor.cpp)만 씁니다.
         extern const TensorKernels tensorKernelsAvx2;
+
+        /// 단계마다 한 벌인 matmul 마이크로 커널. a 는 mr 행 묶음(k 마다 mr 개), b 는 nr 열 묶음(k 마다 nr 개)이고,
+        /// c[r * ldc + j](r < mr, j < nr)에 k 의 [0, kc) 를 차례로 누산합니다. accumulate 면 c 의 값에 이어서, 아니면 0 부터.
+        struct TensorMatmulKernel {
+            size_t mr;
+            size_t nr;
+            void (*micro)(const float* a, const float* b, size_t kc, float* c, size_t ldc, bool accumulate);
+        };
+
+        /// yr_tensor_matmul_avx2.cpp 의 커널(x86-64 네이티브만). yr_tensor_matmul.cpp 만 씁니다.
+        extern const TensorMatmulKernel tensorMatmulAvx2;
     }
 }
 
