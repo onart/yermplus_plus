@@ -171,6 +171,22 @@ namespace yrsc {
                     out->sets[s].count[t] = static_cast<uint16_t>(total);
                     out->usedSetMask |= 1u << s;
                     if(t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE)) { out->sets[s].textureSplits = splits; }
+                    // 샘플 타입(spec-04r G10c): 세트의 샘플 텍스처·결합 샘플러는 모두 같은 타입이어야 합니다(세트에 한 칸).
+                    if(t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE) ||
+                       t == static_cast<uint32_t>(yr::ShaderResourceType::COMBINED_SAMPLER)) {
+                        const uint32_t other = t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE)
+                                                   ? static_cast<uint32_t>(yr::ShaderResourceType::COMBINED_SAMPLER)
+                                                   : static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE);
+                        const LayoutResource* base = !byType[other].empty() && other < t ? byType[other][0] : first;
+                        for(const LayoutResource* r : byType[t]) {
+                            if(r->sampleType != base->sampleType) {
+                                std::fprintf(stderr, "%s: 세트 %u 의 '%s' 와 '%s' 의 샘플 타입(sampleType: float·int·uint)이 다릅니다. 한 세트의 텍스처는 샘플 타입이 같아야 합니다"
+                                             "(정수 텍스처는 따로 세트에).\n", path.c_str(), s, base->name.c_str(), r->name.c_str());
+                                ok = false;
+                            }
+                        }
+                        out->sets[s].sampleType = static_cast<uint8_t>(base->sampleType);
+                    }
                     if(t == static_cast<uint32_t>(yr::ShaderResourceType::SAMPLER)) { out->sets[s].samplerSplits = splits; }
                     if(t == static_cast<uint32_t>(yr::ShaderResourceType::STATIC_UBO)) {
                         out->sets[s].staticUboSize = static_cast<uint16_t>(first->blockSize);
@@ -252,6 +268,15 @@ namespace yrsc {
                 const bool input = type == yr::ShaderResourceType::SAMPLED_TEXTURE && r.name == "yr_input_attachments";
                 LayoutResource lr;
                 ok = readResource(path, comp, r, input ? yr::ShaderResourceType::INPUT_ATTACHMENT : type, false, &lr) && ok;
+                // 샘플 타입(spec-04r G10c): utexture2D = UINT, itexture2D = INT, 나머지(깊이 포함) FLOAT.
+                const spirv_cross::SPIRType::BaseType sampled = comp.get_type(comp.get_type(r.type_id).image.type).basetype;
+                lr.sampleType = sampled == spirv_cross::SPIRType::UInt ? yr::ShaderBaseType::UINT
+                              : sampled == spirv_cross::SPIRType::Int ? yr::ShaderBaseType::INT : yr::ShaderBaseType::FLOAT;
+                if(lr.sampleType != yr::ShaderBaseType::FLOAT && type == yr::ShaderResourceType::COMBINED_SAMPLER) {
+                    std::fprintf(stderr, "%s: '%s' — 정수 결합 샘플러(usampler·isampler)는 안 됩니다. utexture2D·itexture2D 를 texelFetch 로 읽으십시오.\n",
+                                 path.c_str(), r.name.c_str());
+                    ok = false;
+                }
                 out->resources.push_back(lr);
             }
         };
@@ -281,9 +306,12 @@ namespace yrsc {
             else if(t.image.format == spv::ImageFormatRg8) { lr.imageFormat = yr::ShaderImageFormat::RG8_UNORM; }
             else if(t.image.format == spv::ImageFormatRgba16f) { lr.imageFormat = yr::ShaderImageFormat::RGBA16_FLOAT; }
             else if(t.image.format == spv::ImageFormatR32f) { lr.imageFormat = yr::ShaderImageFormat::R32_FLOAT; }
+            else if(t.image.format == spv::ImageFormatR32ui) { lr.imageFormat = yr::ShaderImageFormat::R32_UINT; }
+            else if(t.image.format == spv::ImageFormatR32i) { lr.imageFormat = yr::ShaderImageFormat::R32_SINT; }
+            else if(t.image.format == spv::ImageFormatRg32ui) { lr.imageFormat = yr::ShaderImageFormat::RG32_UINT; }
             else {
-                std::fprintf(stderr, "%s: '%s' 의 포맷 한정자 — rgba8·r8·rg8·rgba16f·r32f 중 하나를 layout(...) 에 쓰십시오.\n", path.c_str(),
-                             r.name.c_str());
+                std::fprintf(stderr, "%s: '%s' 의 포맷 한정자 — rgba8·r8·rg8·rgba16f·r32f·r32ui·r32i·rg32ui 중 하나를 layout(...) 에 쓰십시오.\n",
+                             path.c_str(), r.name.c_str());
                 ok = false;
             }
             if(lr.readonly && lr.writeonly) {
@@ -291,6 +319,27 @@ namespace yrsc {
                 ok = false;
             }
             out->resources.push_back(lr);
+        }
+        // 정수 텍스처는 texelFetch 로만 읽습니다(spec-04r G10c — 정수는 거를 수 없음). 샘플러와 짝지은 쓰임(texture·textureLod·textureGather·
+        // textureSize(sampler2D(…)) 등)이 있으면 굽지 않습니다. 짝은 SPIRV-Cross 의 결합 쌍으로 보고, 샘플러 없는 쓰임은 가짜 샘플러와 짝입니다.
+        {
+            bool anyInteger = false;
+            for(const LayoutResource& lr : out->resources) {
+                anyInteger = anyInteger || (lr.type == yr::ShaderResourceType::SAMPLED_TEXTURE && lr.sampleType != yr::ShaderBaseType::FLOAT);
+            }
+            if(anyInteger) {
+                spirv_cross::Compiler pairs(spirv);
+                const uint32_t dummy = pairs.build_dummy_sampler_for_combined_images();
+                pairs.build_combined_image_samplers();
+                for(const spirv_cross::CombinedImageSampler& c : pairs.get_combined_image_samplers()) {
+                    if(dummy && uint32_t(c.sampler_id) == dummy) { continue; }
+                    const spirv_cross::SPIRType& it = pairs.get_type_from_variable(c.image_id);
+                    if(pairs.get_type(it.image.type).basetype == spirv_cross::SPIRType::Float) { continue; }
+                    std::fprintf(stderr, "%s: 정수 텍스처 '%s' 를 샘플러 '%s' 와 함께 씁니다. 정수 텍스처는 texelFetch(샘플러 없이)로만 읽습니다.\n",
+                                 path.c_str(), pairs.get_name(c.image_id).c_str(), pairs.get_name(c.sampler_id).c_str());
+                    ok = false;
+                }
+            }
         }
         for(const spirv_cross::Resource& r : res.subpass_inputs) {
             LayoutResource lr;

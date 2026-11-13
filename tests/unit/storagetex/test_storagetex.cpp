@@ -1,5 +1,5 @@
 // 저장 텍스처 넓히기(spec-04r G10a P5)의 셰이더 도구 쪽 단위 시험: build.bat 이 yr_shaderc 로 재료(.comp)를 구운 .yrsh 를 읽어 레이아웃
-// (yr_shader_format.h ShaderFileHeader·ShaderSetLayout)을 맞춥니다 — image2DArray 는 storageArray = 1, image2D·image3D 는 0, 판 7,
+// (yr_shader_format.h ShaderFileHeader·ShaderSetLayout)을 맞춥니다 — image2DArray 는 storageArray = 1, image2D·image3D 는 0, 판 8(G10c),
 // 포맷·접근. 도구가 거절해야 하는 재료(imageCube·imageCubeArray·image2DMSArray)는 build.bat 이 종료 코드로 보고 결과를 인자로 넘깁니다.
 // 백엔드의 세트 검증(밉 범위 밖·타입 안 맞음)은 GPU 블록 storagearray 가 봅니다.
 //   test_storagetex.exe <구운 폴더> <거절 재료 수> <실제로 거절된 수>
@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
     CHECK(load(dir + "/array.yrsh", &a));
     CHECK(load(dir + "/flat.yrsh", &f));
     CHECK(load(dir + "/volume.yrsh", &v));
-    CHECK(a.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 7);
+    CHECK(a.version == yr::SHADER_FILE_VERSION && yr::SHADER_FILE_VERSION == 8);
     CHECK(sizeof(yr::ShaderSetLayout) == 60);
 
     // image2DArray: 세트 0 에 저장 텍스처 하나, 배열 표시, rgba16f 쓰기만
@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
     CHECK(a.sets[0].storageArray == 1);
     CHECK(a.sets[0].storageTextureFormat == static_cast<uint8_t>(yr::ShaderImageFormat::RGBA16_FLOAT));
     CHECK(a.sets[0].storageTextureAccess == static_cast<uint8_t>(yr::ShaderStorageAccess::WRITE_ONLY));
-    CHECK(a.sets[0].reserved[0] == 0 && a.sets[0].reserved[1] == 0 && a.sets[0].reserved[2] == 0);
+    CHECK(a.sets[0].sampleType == 0 && a.sets[0].reserved[0] == 0 && a.sets[0].reserved[1] == 0);
     for (uint32_t s = 1; s < yr::SHADER_SET_COUNT; ++s) { CHECK(a.sets[s].storageArray == 0 && a.sets[s].count[ST] == 0); }
 
     // image2D(세트 1, 읽고 쓰기 r32f): 배열 아님

@@ -187,6 +187,9 @@ namespace yr {
             TextureFormat format = TextureFormat::NONE;
             LoadOp load = LoadOp::CLEAR;
             float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            /// 정수 포맷(R32_UINT·R32_SINT·RG32_UINT, spec-04r G10c)의 지우기 값. 그 포맷이면 clear 대신 이것을 씁니다(R32_SINT 는 비트 그대로,
+            /// 쓰지 않는 성분은 무시). 값은 2^24 를 넘어도 그대로 들어갑니다.
+            uint32_t clearUint[4] = { 0, 0, 0, 0 };
             StoreOp store = StoreOp::STORE;
             /// 끝나면 셰이더가 읽음: 패스가 끝날 때 셰이더 읽기 레이아웃으로 넘겨 두므로, 받는 노드는 colorTarget(i) 를 세트에 넣어 읽기만 하면 됩니다.
             /// 만들 때부터 그 레이아웃이라(내용은 정해지지 않음) 패스 노드가 아직 돌지 않았어도 읽을 수 있습니다.

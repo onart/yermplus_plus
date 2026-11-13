@@ -491,6 +491,9 @@ namespace yr {
                 case TextureFormat::RG8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
                 case TextureFormat::RGBA16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
                 case TextureFormat::RG16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT;
+                case TextureFormat::R32_UINT: return DXGI_FORMAT_R32_UINT;
+                case TextureFormat::R32_SINT: return DXGI_FORMAT_R32_SINT;
+                case TextureFormat::RG32_UINT: return DXGI_FORMAT_R32G32_UINT;
                 case TextureFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
@@ -1155,7 +1158,7 @@ namespace yr {
         }
         UINT support = 0;
         const UINT need = (cube ? D3D11_FORMAT_SUPPORT_TEXTURECUBE : volume ? D3D11_FORMAT_SUPPORT_TEXTURE3D : D3D11_FORMAT_SUPPORT_TEXTURE2D)
-            | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+            | (formatBaseType(o.format) != ShaderBaseType::FLOAT ? D3D11_FORMAT_SUPPORT_SHADER_LOAD : D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);   // 정수는 읽기만(G10c)
         if(format == DXGI_FORMAT_UNKNOWN || FAILED(ctx->device->CheckFormatSupport(format, &support)) || (support & need) != need) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
@@ -1176,7 +1179,21 @@ namespace yr {
         t->storage = o.storage;
         t->arrayType = array;
         t->mipLevels = o.mipLevels;
-        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
+        // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
+        SamplerCreationOptions intSampler{};
+        if(formatBaseType(o.format) != ShaderBaseType::FLOAT) {
+            intSampler.magFilter = intSampler.minFilter = intSampler.mipFilter = Filter::NEAREST;
+            if(o.defaultSampler) {
+                const SamplerCreationOptions& so = static_cast<const SamplerObject*>(o.defaultSampler.get())->options;
+                if(so.magFilter != Filter::NEAREST || so.minFilter != Filter::NEAREST || so.mipFilter != Filter::NEAREST || so.maxAnisotropy > 1 || so.compare) {
+                    LOGWITH("Texture: an integer format texture got a filtering default sampler");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                    return {};
+                }
+            }
+        }
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(intSampler);
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
         // 서브리소스 순서(면마다 밉 0, 1, …)가 원본 데이터 순서와 같습니다(D3D11CalcSubresource = 밉 + 면 × 밉 수).
@@ -1349,10 +1366,13 @@ namespace yr {
         if(f == DXGI_FORMAT_UNKNOWN) return false;
         // 표본 수 1 밖은 타깃 둘만(다중 표본 텍스처를 샘플링·저장하는 길은 없음). 그 수의 품질 수준이 하나 이상이어야 하고(표준 패턴을 씀),
         // 색은 MSAA 렌더 타깃·resolve 능력도 봅니다(깊이는 resolve 하지 않음 — G9a).
+        // 정수 포맷(spec-04r G10c)은 거르기(SHADER_SAMPLE)가 없어 읽기(SHADER_LOAD)를 보고, MSAA 는 없습니다(resolve 가 평균).
+        const bool integer = formatBaseType(format) != ShaderBaseType::FLOAT;
         UINT msNeed = 0;
         if(samples != 1) {
             if(samples != 2 && samples != 4 && samples != 8) return false;
             if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
+            if(integer) return false;
             UINT quality = 0;
             if(FAILED(ctx->device->CheckMultisampleQualityLevels(f, samples, &quality)) || quality == 0) return false;
             if(usage == FormatUsage::COLOR_TARGET) msNeed = D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET | D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE;
@@ -1360,7 +1380,7 @@ namespace yr {
         UINT need = msNeed;
         switch(usage) {
             case FormatUsage::SAMPLED:
-                need = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+                need = D3D11_FORMAT_SUPPORT_TEXTURE2D | (integer ? D3D11_FORMAT_SUPPORT_SHADER_LOAD : D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);
                 // 깊이는 TYPELESS 로 만들고 색 포맷 뷰로 읽으므로 그 뷰 포맷을 봅니다(createRenderPass 와 같은 짝)
                 if(format == TextureFormat::D24_UNORM_S8_UINT) f = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
                 else if(format == TextureFormat::D32_FLOAT) f = DXGI_FORMAT_R32_FLOAT;
@@ -1374,9 +1394,11 @@ namespace yr {
             case FormatUsage::STORAGE_READ_WRITE: {
                 // 셰이더 이미지 포맷(ShaderImageFormat)에 있는 것만. 장치가 되더라도 나머지(BGRA8·D32 등)는 엔진 셰이더로 묶을 수 없어 저수준 몫(G6)
                 if(format != TextureFormat::RGBA8_UNORM && format != TextureFormat::R8_UNORM && format != TextureFormat::RG8_UNORM
-                    && format != TextureFormat::RGBA16_FLOAT && format != TextureFormat::R32_FLOAT) return false;
+                    && format != TextureFormat::RGBA16_FLOAT && format != TextureFormat::R32_FLOAT && format != TextureFormat::R32_UINT
+                    && format != TextureFormat::R32_SINT && format != TextureFormat::RG32_UINT) return false;
                 UINT support = 0;
-                const UINT need1 = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+                const UINT need1 = D3D11_FORMAT_SUPPORT_TEXTURE2D | (integer ? D3D11_FORMAT_SUPPORT_SHADER_LOAD : D3D11_FORMAT_SUPPORT_SHADER_SAMPLE)
+                    | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
                 if(FAILED(ctx->device->CheckFormatSupport(f, &support)) || (support & need1) != need1) return false;
                 D3D11_FEATURE_DATA_FORMAT_SUPPORT2 fs2{ f, 0 };
                 const UINT need2 = usage == FormatUsage::STORAGE_READ_WRITE
@@ -1808,6 +1830,11 @@ namespace yr {
             if(tl.color[i] == TextureFormat::NONE) continue;
             if(firstColor == UINT32_MAX) firstColor = i;
             const AlphaBlend& b = o.alphaBlend[i];
+            if(b != AlphaBlend::overwrite() && formatBaseType(tl.color[i]) != ShaderBaseType::FLOAT) {   // 정수 타깃은 블렌딩 없음(spec-04r G10c)
+                LOGWITH("Pipeline: color target", i, "has an integer format; blending must be off");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::INTEGER_BLEND);
+                return {};
+            }
             for(BlendFactor f : { b.srcColorFactor, b.dstColorFactor, b.srcAlphaFactor, b.dstAlphaFactor }) {
                 dualSource |= f == BlendFactor::SRC1_COLOR || f == BlendFactor::ONE_MINUS_SRC1_COLOR
                     || f == BlendFactor::SRC1_ALPHA || f == BlendFactor::ONE_MINUS_SRC1_ALPHA;
@@ -1871,7 +1898,7 @@ namespace yr {
                     p->declared[s] = true;
                 }
                 else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
-                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess || p->sets[s].storageArray != l.storageArray
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess || p->sets[s].storageArray != l.storageArray || p->sets[s].sampleType != l.sampleType
                     || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
@@ -2154,6 +2181,12 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
+            if(static_cast<uint8_t>(formatBaseType(t->engineFormat)) != desc.sampleType) {   // 샘플 타입(spec-04r G10c)
+                LOGWITH("Shader resource set mismatch: texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's sample type is", uint32_t(desc.sampleType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                return {};
+            }
             s->textures.push_back(*o.textures[i]);
             s->srvs.push_back(t->srv);
             if(defaultSamplers) {
@@ -2199,8 +2232,9 @@ namespace yr {
         }
         // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
         constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
-            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
-        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT, TextureFormat::R32_UINT, TextureFormat::R32_SINT,
+            TextureFormat::RG32_UINT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");
         const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
         const bool readOnly = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY);
         const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
@@ -2317,6 +2351,8 @@ namespace yr {
             ID3D11Texture2D* msaaDepth{};
             ID3D11RenderTargetView* rtvs[TargetLayout::MAX_COLOR_TARGETS]{};
             ID3D11DepthStencilView* dsv{};
+            /// 정수 색 타깃(spec-04r G10c)의 지우기 UAV(RTV 지우기는 float 를 정수로 바꿔 2^24 위가 깨짐). 없으면 nullptr.
+            ID3D11UnorderedAccessView* clearUavs[TargetLayout::MAX_COLOR_TARGETS]{};
             bool bodyKept[TargetLayout::MAX_COLOR_TARGETS + 1]{};   // 본체를 keepSamples 로 만듦(LOAD·공유 가능, 셰이더로 읽을 수 있음)
             /// 셰이더 resolve: 본체 SRV(Texture2DMS), 결과의 RTV·DSV, 종류(ResolveKit::Kind, 아니면 NO_SHADER_RESOLVE)
             static constexpr uint32_t NO_SHADER_RESOLVE = UINT32_MAX;
@@ -2366,6 +2402,7 @@ namespace yr {
             ~RenderPassObject() override { releaseGpu(); }
             void releaseGpu() override {
                 for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                    release(clearUavs[i]);
                     if(i == 0 && borrowedColor) rtvs[0] = nullptr;
                     else release(rtvs[i]);
                     release(msaaColors[i]);
@@ -2566,6 +2603,7 @@ namespace yr {
                     td.SampleDesc.Quality = body ? D3D11_STANDARD_MULTISAMPLE_PATTERN : 0;
                     td.Usage = D3D11_USAGE_DEFAULT;
                     td.BindFlags = (isDepth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) | (sampled ? D3D11_BIND_SHADER_RESOURCE : 0);
+                    if(!isDepth && formatBaseType(format) != ShaderBaseType::FLOAT) td.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;   // 정수 지우기 UAV
                     hr = ctx->device->CreateTexture2D(&td, nullptr, &raw);
                     if(SUCCEEDED(hr) && body) {
                         (isDepth ? p->msaaDepth : p->msaaColors[t]) = raw;
@@ -2576,6 +2614,7 @@ namespace yr {
                         tex->width = o.width;
                         tex->height = o.height;
                         tex->texture = raw;
+                        tex->engineFormat = format;
                         if(sampled) {
                             D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
                             vd.Format = srvFormat;
@@ -2606,6 +2645,9 @@ namespace yr {
                     vd.Format = toDxgiFormat(format);
                     vd.ViewDimension = body ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
                     hr = ctx->device->CreateRenderTargetView(raw, &vd, role == 0 ? &p->rtvs[t] : &p->resultRtvs[t]);
+                    if(SUCCEEDED(hr) && role == 0 && formatBaseType(format) != ShaderBaseType::FLOAT) {   // 정수 지우기 UAV(spec-04r G10c)
+                        hr = ctx->device->CreateUnorderedAccessView(raw, nullptr, &p->clearUavs[t]);
+                    }
                 }
                 // 셰이더 resolve 가 읽는 본체의 SRV(Texture2DMS)
                 if(SUCCEEDED(hr) && body && shaderResolve) {
@@ -2824,7 +2866,7 @@ namespace yr {
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
             if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
-                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray) {
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray || so.layout.sampleType != po->sets[s].sampleType) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -3742,9 +3784,14 @@ namespace yr {
         }
 
         // 2. 타깃을 묶고 CLEAR 인 것을 지움(LOAD 는 할 일 없음, DONT_CARE 는 11.1 이면 DiscardView), 뷰포트·가위는 타깃 전체
+        // 정수 색 타깃의 CLEAR 는 UAV 로 정수 그대로(spec-04r G10c), 묶기 전에
+        for(uint32_t i = 0; i < rp->colorCount; ++i) {
+            if(rp->clearUavs[i] && o.color[i].load == LoadOp::CLEAR) c->ClearUnorderedAccessViewUint(rp->clearUavs[i], o.color[i].clearUint);
+        }
         c->OMSetRenderTargets(rp->colorCount, rp->rtvs, rp->dsv);
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
             if(!rp->rtvs[i]) continue;   // 사슬 서브패스가 쓰지 않는 칸
+            if(rp->clearUavs[i]) continue;   // 위에서 지움
             if(o.color[i].load == LoadOp::CLEAR) c->ClearRenderTargetView(rp->rtvs[i], o.color[i].clear);
             else if(o.color[i].load == LoadOp::DONT_CARE && ctx->context1) ctx->context1->DiscardView(rp->rtvs[i]);
         }
@@ -3912,7 +3959,7 @@ namespace yr {
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
             if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
-                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray) {
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray || so.layout.sampleType != po->sets[s].sampleType) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -4838,6 +4885,11 @@ namespace yr {
             if(c.format == TextureFormat::NONE) continue;
             if(isDepthFormat(c.format) || toDxgiFormat(c.format) == DXGI_FORMAT_UNKNOWN) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(formatBaseType(c.format) != ShaderBaseType::FLOAT) {   // 정수 포맷은 사슬에 아직 없음(spec-04r G10c — 단일 패스만)
+                LOGWITH("Render pass chain: integer color formats are not supported in chains");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
             if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {

@@ -64,6 +64,9 @@ namespace yr {
             case TextureFormat::D32_FLOAT: return 4;
             case TextureFormat::RGBA16_FLOAT: return 8;
             case TextureFormat::RG16_FLOAT: return 4;
+            case TextureFormat::R32_UINT:
+            case TextureFormat::R32_SINT: return 4;
+            case TextureFormat::RG32_UINT: return 8;
             case TextureFormat::BC4_UNORM: return 8;
             case TextureFormat::BC7_UNORM:
             case TextureFormat::BC7_SRGB: return 16;
@@ -89,6 +92,9 @@ namespace yr {
             case TextureFormat::RGBA16_FLOAT:
             case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
+            case TextureFormat::R32_UINT:
+            case TextureFormat::R32_SINT:
+            case TextureFormat::RG32_UINT:
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return 1;
             case TextureFormat::BC4_UNORM:
@@ -116,6 +122,9 @@ namespace yr {
             case TextureFormat::RGBA16_FLOAT:
             case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
+            case TextureFormat::R32_UINT:
+            case TextureFormat::R32_SINT:
+            case TextureFormat::RG32_UINT:
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return 1;
             case TextureFormat::BC4_UNORM:
@@ -143,6 +152,9 @@ namespace yr {
             case TextureFormat::RGBA16_FLOAT:
             case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
+            case TextureFormat::R32_UINT:
+            case TextureFormat::R32_SINT:
+            case TextureFormat::RG32_UINT:
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return false;
             case TextureFormat::BC4_UNORM:
@@ -169,7 +181,10 @@ namespace yr {
             case TextureFormat::RG8_UNORM:
             case TextureFormat::RGBA16_FLOAT:
             case TextureFormat::RG16_FLOAT:
-            case TextureFormat::R32_FLOAT: return false;
+            case TextureFormat::R32_FLOAT:
+            case TextureFormat::R32_UINT:
+            case TextureFormat::R32_SINT:
+            case TextureFormat::RG32_UINT: return false;
             case TextureFormat::D24_UNORM_S8_UINT:
             case TextureFormat::D32_FLOAT: return true;
             case TextureFormat::BC4_UNORM:
@@ -197,6 +212,9 @@ namespace yr {
             case TextureFormat::RGBA16_FLOAT:
             case TextureFormat::RG16_FLOAT:
             case TextureFormat::R32_FLOAT:
+            case TextureFormat::R32_UINT:
+            case TextureFormat::R32_SINT:
+            case TextureFormat::RG32_UINT:
             case TextureFormat::D32_FLOAT: return false;
             case TextureFormat::D24_UNORM_S8_UINT: return true;
             case TextureFormat::BC4_UNORM:
@@ -210,5 +228,14 @@ namespace yr {
         }
         YR_DEBUG_ALERT("unknown TextureFormat", static_cast<uint32_t>(format));
         return false;
+    }
+
+    ShaderBaseType formatBaseType(TextureFormat format) {
+        switch(format) {
+            case TextureFormat::R32_UINT:
+            case TextureFormat::RG32_UINT: return ShaderBaseType::UINT;
+            case TextureFormat::R32_SINT: return ShaderBaseType::INT;
+            default: return ShaderBaseType::FLOAT;
+        }
     }
 }

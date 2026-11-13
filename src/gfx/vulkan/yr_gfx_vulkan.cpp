@@ -292,6 +292,7 @@ namespace yr {
             uint8_t storageTextureFormat = 0;               // 열쇠: 저장 텍스처 포맷·접근(Vulkan 레이아웃에는 없지만, 포맷이 다른 세트를
             uint8_t storageTextureAccess = 0;               //       다른 표 항목으로 두어 바인딩 때 레이아웃 비교로 거름)
             uint8_t storageArray = 0;                       // 열쇠: 저장 텍스처가 image2DArray(spec-04r G10, 같은 까닭)
+            uint8_t sampleType = 0;                         // 열쇠: 샘플 텍스처의 샘플 타입(ShaderBaseType, spec-04r G10c)
             VkShaderStageFlags stages = 0;                  // 열쇠: ALL_GRAPHICS 또는 COMPUTE
             VkDescriptorSetLayout layout{};
             Binding bindings[SET_BINDING_MAX]{};
@@ -316,7 +317,7 @@ namespace yr {
             VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
                 for(const auto& e : sets) {
                     if(e->stages == stages && e->readonlyStorage == desc.readonlyStorage
-                        && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess && e->storageArray == desc.storageArray
+                        && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess && e->storageArray == desc.storageArray && e->sampleType == desc.sampleType
                         && e->textureSplits == desc.textureSplits && e->samplerSplits == desc.samplerSplits
                         && std::memcmp(e->count, desc.count, sizeof(e->count)) == 0) {
                         *out = e.get();
@@ -329,6 +330,7 @@ namespace yr {
                 e->storageTextureFormat = desc.storageTextureFormat;
                 e->storageTextureAccess = desc.storageTextureAccess;
                 e->storageArray = desc.storageArray;
+                e->sampleType = desc.sampleType;
                 e->textureSplits = desc.textureSplits;
                 e->samplerSplits = desc.samplerSplits;
                 e->stages = stages;
@@ -1413,6 +1415,7 @@ namespace yr {
                 wanted.independentBlend = available.independentBlend;
                 wanted.dualSrcBlend = available.dualSrcBlend;
                 wanted.depthBiasClamp = available.depthBiasClamp;
+                wanted.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;   // r8·rg8·rg32ui 저장 이미지(spec-04r G10c)
 
                 // ---- ray query(spec-09a RT2): 판 1.2 이상 + 확장 셋 + 기능 비트(Features2 사슬로 묻고 켬) + 컴퓨트 큐(빌드 명령) ----
                 const uint32_t deviceApi = std::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), 0),
@@ -2793,6 +2796,9 @@ namespace yr {
                 case TextureFormat::RG8_UNORM: return VK_FORMAT_R8G8_UNORM;
                 case TextureFormat::RGBA16_FLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
                 case TextureFormat::RG16_FLOAT: return VK_FORMAT_R16G16_SFLOAT;
+                case TextureFormat::R32_UINT: return VK_FORMAT_R32_UINT;
+                case TextureFormat::R32_SINT: return VK_FORMAT_R32_SINT;
+                case TextureFormat::RG32_UINT: return VK_FORMAT_R32G32_UINT;
                 case TextureFormat::R32_FLOAT: return VK_FORMAT_R32_SFLOAT;
                 case TextureFormat::D24_UNORM_S8_UINT: return VK_FORMAT_D24_UNORM_S8_UINT;
                 case TextureFormat::D32_FLOAT: return VK_FORMAT_D32_SFLOAT;
@@ -3038,7 +3044,21 @@ namespace yr {
         t->storage = o.storage;
         t->arrayType = array;
         t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
+        // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
+        SamplerCreationOptions intSampler{};
+        if(formatBaseType(o.format) != ShaderBaseType::FLOAT) {
+            intSampler.magFilter = intSampler.minFilter = intSampler.mipFilter = Filter::NEAREST;
+            if(o.defaultSampler) {
+                const SamplerCreationOptions& so = static_cast<const SamplerObject*>(o.defaultSampler.get())->options;
+                if(so.magFilter != Filter::NEAREST || so.minFilter != Filter::NEAREST || so.mipFilter != Filter::NEAREST || so.maxAnisotropy > 1 || so.compare) {
+                    LOGWITH("Texture: an integer format texture got a filtering default sampler");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                    return {};
+                }
+            }
+        }
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(intSampler);
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
         t->destroy = destroyTexture;
 
@@ -3205,6 +3225,7 @@ namespace yr {
         if(samples != 1) {
             if(samples != 2 && samples != 4 && samples != 8) return false;
             if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
+            if(formatBaseType(format) != ShaderBaseType::FLOAT) return false;   // 정수 MSAA 는 없음(resolve 가 평균, spec-04r G10c)
             const bool color = usage == FormatUsage::COLOR_TARGET;
             const VkSampleCountFlags limit = color ? ctx->limits.framebufferColorSampleCounts : ctx->limits.framebufferDepthSampleCounts;
             if(!(limit & samples)) return false;
@@ -3224,7 +3245,8 @@ namespace yr {
             case FormatUsage::STORAGE_READ_WRITE:
                 // 셰이더 이미지 포맷(ShaderImageFormat)에 있는 것만. 장치가 되더라도 나머지(BGRA8·D32 등)는 엔진 셰이더로 묶을 수 없어 저수준 몫(G6)
                 if(format != TextureFormat::RGBA8_UNORM && format != TextureFormat::R8_UNORM && format != TextureFormat::RG8_UNORM
-                    && format != TextureFormat::RGBA16_FLOAT && format != TextureFormat::R32_FLOAT) return false;
+                    && format != TextureFormat::RGBA16_FLOAT && format != TextureFormat::R32_FLOAT && format != TextureFormat::R32_UINT
+                    && format != TextureFormat::R32_SINT && format != TextureFormat::RG32_UINT) return false;
                 if(!ctx->features.compute) return false;
                 need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
                 break;
@@ -3286,7 +3308,7 @@ namespace yr {
                         declared[s] = true;
                     }
                     else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage
-                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray
+                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray || sets[s].sampleType != l.sampleType
                     || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
                         return GfxResult::MISMATCH;
                     }
@@ -3663,6 +3685,11 @@ namespace yr {
             if(tl.color[i] == TextureFormat::NONE) continue;
             if(firstColor == UINT32_MAX) firstColor = i;
             const AlphaBlend& b = o.alphaBlend[i];
+            if(b != AlphaBlend::overwrite() && formatBaseType(tl.color[i]) != ShaderBaseType::FLOAT) {   // 정수 타깃은 블렌딩 없음(spec-04r G10c)
+                LOGWITH("Pipeline: color target", i, "has an integer format; blending must be off");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::INTEGER_BLEND);
+                return {};
+            }
             if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
@@ -4581,6 +4608,12 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
+            if(static_cast<uint8_t>(formatBaseType(t->engineFormat)) != desc.sampleType) {   // 샘플 타입(spec-04r G10c)
+                LOGWITH("Shader resource set mismatch: texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's sample type is", uint32_t(desc.sampleType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                return {};
+            }
             s->textures.push_back(*o.textures[i]);
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
         }
@@ -4621,8 +4654,9 @@ namespace yr {
         }
         // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
         constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
-            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
-        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT, TextureFormat::R32_UINT, TextureFormat::R32_SINT,
+            TextureFormat::RG32_UINT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");
         const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
         const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
         for(uint32_t i = 0; i < o.storageTextureCount; ++i) {
@@ -5106,6 +5140,7 @@ namespace yr {
                 const bool discard = body ? !keep : (isDepth ? dt.store : o.color[t].store) == StoreOp::DISCARD;
                 auto tex = std::make_unique<TextureObject>();
                 tex->format = toVkFormat(format);
+                tex->engineFormat = format;
                 tex->width = o.width;
                 tex->height = o.height;
                 tex->target = true;
@@ -6715,7 +6750,10 @@ namespace yr {
             // 패스 시작(지울 값 — 칸은 첨부 번호: 색 첨부 0~c-1, 깊이는 depthAttachmentIndex), 뷰포트·가위는 타깃 전체
             VkClearValue clears[TargetLayout::MAX_COLOR_TARGETS * 2 + 2]{};
             for(uint32_t i = 0; i < rp->colorCount; ++i) {
-                for(int k = 0; k < 4; ++k) clears[i].color.float32[k] = o.color[i].clear[k];
+                if(formatBaseType(o.color[i].format) != ShaderBaseType::FLOAT) {   // 정수 타깃(spec-04r G10c): 비트 그대로
+                    for(int k = 0; k < 4; ++k) clears[i].color.uint32[k] = o.color[i].clearUint[k];
+                }
+                else for(int k = 0; k < 4; ++k) clears[i].color.float32[k] = o.color[i].clear[k];
             }
             if(hasDepth) clears[rp->depthAttachmentIndex].depthStencil = { o.depth.clearDepth, o.depth.clearStencil };
             VkRenderPassBeginInfo rbi{};
@@ -7058,6 +7096,11 @@ namespace yr {
             if(c.format == TextureFormat::NONE) continue;
             if(isDepthFormat(c.format) || toVkFormat(c.format) == VK_FORMAT_UNDEFINED) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(formatBaseType(c.format) != ShaderBaseType::FLOAT) {   // 정수 포맷은 사슬에 아직 없음(spec-04r G10c — 단일 패스만)
+                LOGWITH("Render pass chain: integer color formats are not supported in chains");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
             if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {

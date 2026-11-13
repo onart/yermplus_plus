@@ -1,0 +1,11 @@
+#version 450
+// inttex 재료: 정수 저장 이미지 r32ui(세트 0)·r32i(세트 1)·rg32ui(세트 2, 읽기만).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, r32ui) uniform writeonly uimage2D a;
+layout(set = 1, binding = 0, r32i) uniform iimage2D b;
+layout(set = 2, binding = 0, rg32ui) uniform readonly uimage2D c;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    imageStore(a, p, uvec4(imageLoad(c, p).r));
+    imageStore(b, p, imageLoad(b, p) + ivec4(1));
+}

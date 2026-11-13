@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -199,7 +200,8 @@ namespace yrsc {
                                              "STATIC_STORAGE", "DYNAMIC_STORAGE", "SAMPLED_TEXTURE", "SAMPLER", "STORAGE_TEXTURE",
                                              "ACCELERATION_STRUCTURE" };
         static_assert(sizeof(TYPES) / sizeof(TYPES[0]) == yr::SHADER_RESOURCE_TYPE_COUNT, "타입 이름");
-        static const char* const IMAGE_FORMATS[] = { "none", "rgba8", "r8", "rg8", "rgba16f", "r32f" };
+        static const char* const IMAGE_FORMATS[] = { "none", "rgba8", "r8", "rg8", "rgba16f", "r32f", "r32ui", "r32i", "rg32ui" };
+        static_assert(std::size(IMAGE_FORMATS) == size_t(yr::ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");
         static const char* const ACCESSES[] = { "read_write", "read_only", "write_only" };
         std::printf("%s\n", path.c_str());
         std::printf("  stage %s, push %u bytes, content %08x%08x, %u bytes\n", h.stage < 6 ? STAGES[h.stage] : "?", h.pushConstantSize,
@@ -218,8 +220,11 @@ namespace yrsc {
             if(h.sets[s].count[uint32_t(yr::ShaderResourceType::STORAGE_TEXTURE)]) {
                 uint32_t f = h.sets[s].storageTextureFormat;
                 uint32_t a = h.sets[s].storageTextureAccess;
-                std::printf("  set %u storage texture %s, %s%s\n", s, f < 6 ? IMAGE_FORMATS[f] : "?", a < 3 ? ACCESSES[a] : "?",
+                std::printf("  set %u storage texture %s, %s%s\n", s, f < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[f] : "?", a < 3 ? ACCESSES[a] : "?",
                             h.sets[s].storageArray ? ", array" : "");
+            }
+            if(h.sets[s].sampleType) {
+                std::printf("  set %u sample type %s\n", s, h.sets[s].sampleType == 1 ? "int" : h.sets[s].sampleType == 2 ? "uint" : "?");
             }
         }
         for(uint32_t i = 0; i < h.vertexInputCount; ++i) {

@@ -172,6 +172,11 @@ namespace yr {
         /// INVALID_ARGUMENT: 타깃 공유(ColorTarget·DepthTarget::shareFrom)가 맞지 않음 — 원본이 빈 핸들·화면 패스·사슬 서브패스, 그 타깃 없음,
         /// 크기·표본 수·포맷 다름, keepSamples 없이 만든 MSAA 본체, 원본이 켜지 않은 용도(표본 1 의 sampledAfter·copySource).
         SHARED_TARGET,
+        /// INVALID_ARGUMENT: 정수 포맷(R32_UINT·R32_SINT·RG32_UINT) 색 타깃에 블렌딩을 켬(spec-04r G10c — 정수는 블렌딩이 없음).
+        INTEGER_BLEND,
+        /// MISMATCH(세트): 샘플 텍스처 자리의 셰이더 샘플 타입(ShaderSetLayout::sampleType — texture2D·utexture2D·itexture2D)과 묶은 텍스처
+        /// 포맷의 타입(formatBaseType)이 다름(spec-04r G10c). 정수 텍스처를 샘플러와 짝지어 거르는 셰이더는 도구(yr_shaderc)가 굽지 않습니다.
+        SAMPLE_TYPE,
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.
@@ -251,6 +256,17 @@ namespace yr {
         /// 반정밀도 2성분(spec-09b RT3a — 얇은 법선 타깃·모션 벡터). 샘플링은 모든 백엔드, 색 타깃은 GLES·WebGL 에서 RGBA16_FLOAT 와 같은
         /// 확장(EXT_color_buffer_half_float·EXT_color_buffer_float)에 달려 supportsFormat(f, COLOR_TARGET) 로 묻습니다. 저장 텍스처는 아님.
         RG16_FLOAT,
+        /// 정수 포맷(spec-04r G10c — ID 고르기 타깃 등). 값은 정수 그대로 오가고 필터·블렌딩·MSAA 가 없습니다:
+        /// - 색 타깃: 지우기 값은 ColorTarget::clearUint(R32_SINT 는 비트 그대로), 블렌딩을 켜면 INVALID_ARGUMENT·INTEGER_BLEND, 표본 수 1 만
+        ///   (supportsFormat(f, COLOR_TARGET, 2 이상) 거짓).
+        /// - 샘플링: 셰이더의 utexture2D·itexture2D(ShaderSetLayout::sampleType)를 texelFetch 로만 읽습니다. 샘플 타입이 다른 자리에 묶으면
+        ///   MISMATCH·SAMPLE_TYPE. 텍스처 데이터는 리틀 엔디언 32비트 정수(RG32_UINT 는 R, G 순).
+        /// - 저장 텍스처: uimage2D(r32ui·rg32ui)·iimage2D(r32i). 원자 연산은 아직 없습니다.
+        /// - 복사·읽기: 바이트 그대로(CopyTarget::format 도 그 포맷).
+        /// GLES 3.0·WebGL2 도 색 타깃·샘플링이 됩니다(저장 텍스처는 없음). supportsFormat 으로 포맷·쓰임마다 묻습니다.
+        R32_UINT,
+        R32_SINT,
+        RG32_UINT,
     };
 
     /// 포맷을 어디에 쓰는가. Graphics::supportsFormat 로 묻습니다.
@@ -262,7 +278,8 @@ namespace yr {
         /// 깊이·스텐실 타깃.
         DEPTH_TARGET,
         /// 저장 텍스처로 쓰기만 하거나 읽기만 함(셰이더의 writeonly·readonly).
-        /// 저장 두 가지는 셰이더 이미지 포맷(ShaderImageFormat: RGBA8_UNORM·R8_UNORM·RG8_UNORM·RGBA16_FLOAT·R32_FLOAT)만 참이 될 수 있습니다.
+        /// 저장 두 가지는 셰이더 이미지 포맷(ShaderImageFormat: RGBA8_UNORM·R8_UNORM·RG8_UNORM·RGBA16_FLOAT·R32_FLOAT·R32_UINT·R32_SINT·
+        /// RG32_UINT)만 참이 될 수 있습니다.
         /// 장치가 되더라도 나머지(BGRA8·깊이 등)는 엔진 셰이더로 묶을 수 없어 저수준 접근으로 씁니다.
         STORAGE,
         /// 저장 텍스처로 한 디스패치 안에서 읽고 씀(한정자 없음). 백엔드마다 좁습니다(WebGPU 는 R32_FLOAT 만, D3D 는 R32 밖이 장치 능력에 달림).
@@ -281,6 +298,9 @@ namespace yr {
     bool isDepthFormat(TextureFormat format);
     /// 스텐실이 있는가.
     bool hasStencil(TextureFormat format);
+    /// 셰이더가 읽는 값의 기본 타입(spec-04r G10c): R32_UINT·RG32_UINT 는 UINT, R32_SINT 는 INT, 나머지(깊이·압축 포함)는 FLOAT.
+    /// 세트의 샘플 텍스처 자리(ShaderSetLayout::sampleType)와 대조합니다.
+    ShaderBaseType formatBaseType(TextureFormat format);
 
     // =====================================================================
     // 고정 상태

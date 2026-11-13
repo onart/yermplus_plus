@@ -30,6 +30,7 @@ namespace yr {
     GpuTestBlock* createRtMaskPerfBlock();
     GpuTestBlock* createStorageArrayBlock();
     GpuTestBlock* createStorageCopyBlock();
+    GpuTestBlock* createIntFormatBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -70,6 +71,7 @@ namespace yr {
         { "rtmaskperf", "RTD-c direct shadow cost: ms/frame, rays/frame (mask ray counter) and memory for lights 1/8/32 x YR_RTMASKPERF_MODE=map|inline|mask (full/half/quarter), mask culling checks (rays 0); capture after the frame the log names (Release, --size 1920x1080)", createRtMaskPerfBlock },
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
         { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
+        { "intformat", "G10c integer formats R32_UINT/R32_SINT/RG32_UINT: integer clears and shader writes to color targets, texelFetch of uploaded integer textures (utexture2D/itexture2D), integer storage images (write-only and r32ui read_write), copy/readback with values past 2^24; refusals (integer blend, filtering default sampler, sample type mismatch, chain, MSAA); capture 3", createIntFormatBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },

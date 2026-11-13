@@ -97,6 +97,9 @@ namespace yr {
             FLOAT_2D_ARRAY,
             /// 3D(texture_3d<f32>, spec-09b RT3a).
             FLOAT_3D,
+            /// 정수 2D(texture_2d<u32>·texture_2d<i32>, spec-04r G10c — textureLoad 만). 2D 밖 정수 텍스처는 OTHER 라 어느 셰이더와도 맞지 않습니다.
+            UINT_2D,
+            SINT_2D,
         };
         enum class SamplerKind : uint8_t {
             NONE,
@@ -124,6 +127,7 @@ namespace yr {
             uint8_t storageTextureFormat = 0;               // 열쇠: ShaderImageFormat
             uint8_t storageTextureAccess = 0;               // 열쇠: ShaderStorageAccess
             uint8_t storageArray = 0;                       // 열쇠: 저장 텍스처가 image2DArray(texture_storage_2d_array, spec-04r G10)
+            uint8_t sampleType = 0;                         // 열쇠: 샘플 텍스처의 샘플 타입(ShaderBaseType, spec-04r G10c)
             SetKinds kinds;                                 // 열쇠: 원소마다 텍스처·샘플러 종류, 저장 텍스처 차원
             WGPUBindGroupLayout layout{};
         };
@@ -131,8 +135,9 @@ namespace yr {
         /// 저장 텍스처 포맷 한정자 → WebGPU 포맷. 없으면 Undefined.
         WGPUTextureFormat toWGPUImageFormat(uint8_t format) {
             constexpr WGPUTextureFormat FORMATS[] = { WGPUTextureFormat_Undefined, WGPUTextureFormat_RGBA8Unorm, WGPUTextureFormat_R8Unorm,
-                WGPUTextureFormat_RG8Unorm, WGPUTextureFormat_RGBA16Float, WGPUTextureFormat_R32Float };
-            static_assert(std::size(FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+                WGPUTextureFormat_RG8Unorm, WGPUTextureFormat_RGBA16Float, WGPUTextureFormat_R32Float, WGPUTextureFormat_R32Uint,
+                WGPUTextureFormat_R32Sint, WGPUTextureFormat_RG32Uint };
+            static_assert(std::size(FORMATS) == static_cast<size_t>(ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");
             return format < std::size(FORMATS) ? FORMATS[format] : WGPUTextureFormat_Undefined;
         }
 
@@ -155,7 +160,7 @@ namespace yr {
                 for(const auto& e : sets) {
                     if(e->kinds == kinds && std::memcmp(e->count, count, sizeof(e->count)) == 0
                         && e->readonlyStorage == l.readonlyStorage && e->storageTextureFormat == l.storageTextureFormat
-                        && e->storageTextureAccess == l.storageTextureAccess && e->storageArray == l.storageArray) return e.get();
+                        && e->storageTextureAccess == l.storageTextureAccess && e->storageArray == l.storageArray && e->sampleType == l.sampleType) return e.get();
                 }
                 auto e = std::make_unique<SetLayoutEntry>();
                 std::memcpy(e->count, count, sizeof(e->count));
@@ -163,6 +168,7 @@ namespace yr {
                 e->storageTextureFormat = l.storageTextureFormat;
                 e->storageTextureAccess = l.storageTextureAccess;
                 e->storageArray = l.storageArray;
+                e->sampleType = l.sampleType;
                 e->kinds = kinds;
                 const bool storage3D = kinds.storage3D;
                 const bool writes = (count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
@@ -200,7 +206,8 @@ namespace yr {
                         const bool depth = texture == TextureKind::DEPTH_2D || texture == TextureKind::DEPTH_CUBE;
                         const bool cube = texture == TextureKind::FLOAT_CUBE || texture == TextureKind::DEPTH_CUBE;
                         b.texture.sampleType = depth ? WGPUTextureSampleType_Depth
-                            : texture == TextureKind::OTHER ? WGPUTextureSampleType_Uint : WGPUTextureSampleType_Float;
+                            : texture == TextureKind::OTHER || texture == TextureKind::UINT_2D ? WGPUTextureSampleType_Uint
+                            : texture == TextureKind::SINT_2D ? WGPUTextureSampleType_Sint : WGPUTextureSampleType_Float;
                         b.texture.viewDimension = cube ? WGPUTextureViewDimension_Cube
                             : texture == TextureKind::FLOAT_2D_ARRAY ? WGPUTextureViewDimension_2DArray
                             : texture == TextureKind::FLOAT_3D ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2D;
@@ -631,6 +638,9 @@ namespace yr {
                 case TextureFormat::RGBA16_FLOAT: return WGPUTextureFormat_RGBA16Float;
                 case TextureFormat::RG16_FLOAT: return WGPUTextureFormat_RG16Float;
                 case TextureFormat::R32_FLOAT: return WGPUTextureFormat_R32Float;
+                case TextureFormat::R32_UINT: return WGPUTextureFormat_R32Uint;
+                case TextureFormat::R32_SINT: return WGPUTextureFormat_R32Sint;
+                case TextureFormat::RG32_UINT: return WGPUTextureFormat_RG32Uint;
                 case TextureFormat::D24_UNORM_S8_UINT: return WGPUTextureFormat_Depth24PlusStencil8;
                 case TextureFormat::D32_FLOAT: return WGPUTextureFormat_Depth32Float;
                 // 압축 포맷은 기능(texture-compression-bc·etc2·astc)이 있어야 쓸 수 있습니다(supportsFormat).
@@ -1282,6 +1292,10 @@ namespace yr {
         t->width = o.width;
         t->height = o.height;
         t->kind = cube ? TextureKind::FLOAT_CUBE : array ? TextureKind::FLOAT_2D_ARRAY : volume ? TextureKind::FLOAT_3D : TextureKind::FLOAT_2D;
+        if(formatBaseType(o.format) != ShaderBaseType::FLOAT) {   // 정수(spec-04r G10c): 2D 만 셰이더 종류가 있음
+            t->kind = cube || array || volume ? TextureKind::OTHER
+                : formatBaseType(o.format) == ShaderBaseType::UINT ? TextureKind::UINT_2D : TextureKind::SINT_2D;
+        }
         t->storage = o.storage;
         t->volume = volume;
         t->arrayType = array;
@@ -1289,7 +1303,21 @@ namespace yr {
         t->layers = array ? o.arrayLayers : 1;
         t->depth = volume ? o.depth : 1;
         t->engineFormat = o.format;
-        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
+        // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
+        SamplerCreationOptions intSampler{};
+        if(formatBaseType(o.format) != ShaderBaseType::FLOAT) {
+            intSampler.magFilter = intSampler.minFilter = intSampler.mipFilter = Filter::NEAREST;
+            if(o.defaultSampler) {
+                const SamplerCreationOptions& so = static_cast<const SamplerObject*>(o.defaultSampler.get())->options;
+                if(so.magFilter != Filter::NEAREST || so.minFilter != Filter::NEAREST || so.mipFilter != Filter::NEAREST || so.maxAnisotropy > 1 || so.compare) {
+                    LOGWITH("Texture: an integer format texture got a filtering default sampler");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                    return {};
+                }
+            }
+        }
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(intSampler);
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
         // 큐브는 층 6 장의 2D 텍스처 + 큐브 보기. 원본 데이터 순서(면마다 밉 0, 1, …)대로 WriteTexture(행 정렬 제약 없음 — 사양)
@@ -1392,6 +1420,7 @@ namespace yr {
             if(samples != 4) return false;
             if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
             if(format == TextureFormat::R32_FLOAT) return false;
+            if(formatBaseType(format) != ShaderBaseType::FLOAT) return false;   // 정수 MSAA 는 없음(엔진 규칙, spec-04r G10c)
         }
         switch(usage) {
             case FormatUsage::SAMPLED:
@@ -1406,10 +1435,14 @@ namespace yr {
             case FormatUsage::DEPTH_TARGET: return isDepthFormat(format);
             // 코어의 저장 포맷 중 엔진 포맷은 RGBA8_UNORM·RGBA16_FLOAT·R32_FLOAT(쓰기만·읽기만)이고, 읽고 쓰기는 R32_FLOAT 뿐입니다(사양
             // texture format capabilities). 저장 텍스처도 늘 샘플링할 수 있게 만드므로 SAMPLED 도 봅니다(Vulkan 과 같음).
+            // 정수(spec-04r G10c): r32uint·r32sint·rg32uint 는 코어 저장 포맷이고 읽고 쓰기는 r32uint·r32sint 까지입니다.
             case FormatUsage::STORAGE:
-                return (format == TextureFormat::RGBA8_UNORM || format == TextureFormat::RGBA16_FLOAT || format == TextureFormat::R32_FLOAT)
+                return (format == TextureFormat::RGBA8_UNORM || format == TextureFormat::RGBA16_FLOAT || format == TextureFormat::R32_FLOAT
+                    || format == TextureFormat::R32_UINT || format == TextureFormat::R32_SINT || format == TextureFormat::RG32_UINT)
                     && supportsFormat(format, FormatUsage::SAMPLED);
-            case FormatUsage::STORAGE_READ_WRITE: return format == TextureFormat::R32_FLOAT && supportsFormat(format, FormatUsage::SAMPLED);
+            case FormatUsage::STORAGE_READ_WRITE:
+                return (format == TextureFormat::R32_FLOAT || format == TextureFormat::R32_UINT || format == TextureFormat::R32_SINT)
+                    && supportsFormat(format, FormatUsage::SAMPLED);
         }
         YR_DEBUG_ALERT("unknown FormatUsage", static_cast<uint32_t>(usage));
         return false;
@@ -1511,6 +1544,8 @@ namespace yr {
             else if(type.rfind("texture_2d<f32>", 0) == 0) tkind = TextureKind::FLOAT_2D;
             else if(type.rfind("texture_2d_array<f32>", 0) == 0) tkind = TextureKind::FLOAT_2D_ARRAY;
             else if(type.rfind("texture_3d<f32>", 0) == 0) tkind = TextureKind::FLOAT_3D;
+            else if(type.rfind("texture_2d<u32>", 0) == 0) tkind = TextureKind::UINT_2D;
+            else if(type.rfind("texture_2d<i32>", 0) == 0) tkind = TextureKind::SINT_2D;
             else if(type.rfind("texture", 0) == 0) tkind = TextureKind::OTHER;
             else if(type.rfind("sampler_comparison", 0) == 0) skind = SamplerKind::COMPARISON;
             else if(type.rfind("sampler", 0) == 0) skind = SamplerKind::FILTERING;
@@ -1827,6 +1862,11 @@ namespace yr {
                 continue;
             }
             const AlphaBlend& b = o.alphaBlend[i];
+            if(b != AlphaBlend::overwrite() && formatBaseType(tl.color[i]) != ShaderBaseType::FLOAT) {   // 정수 타깃은 블렌딩 없음(spec-04r G10c)
+                LOGWITH("Pipeline: color target", i, "has an integer format; blending must be off");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::INTEGER_BLEND);
+                return {};
+            }
             if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
@@ -1901,7 +1941,7 @@ namespace yr {
                 }
                 else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || kinds[s] != m->kinds[s]
                     || sets[s].readonlyStorage != l.readonlyStorage || sets[s].storageTextureFormat != l.storageTextureFormat
-                    || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray
+                    || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray || sets[s].sampleType != l.sampleType
                     || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
@@ -2286,6 +2326,12 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
+            if(static_cast<uint8_t>(formatBaseType(t->engineFormat)) != desc.sampleType) {   // 샘플 타입(spec-04r G10c)
+                LOGWITH("Shader resource set mismatch: texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's sample type is", uint32_t(desc.sampleType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                return {};
+            }
             s->textures.push_back(*o.textures[i]);
             kinds.textures.push_back(t->kind);
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
@@ -2329,8 +2375,9 @@ namespace yr {
         }
         // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
         constexpr TextureFormat IMAGE_FORMATS[] = { TextureFormat::NONE, TextureFormat::RGBA8_UNORM, TextureFormat::R8_UNORM,
-            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT };
-        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::R32_FLOAT) + 1, "ShaderImageFormat");
+            TextureFormat::RG8_UNORM, TextureFormat::RGBA16_FLOAT, TextureFormat::R32_FLOAT, TextureFormat::R32_UINT, TextureFormat::R32_SINT,
+            TextureFormat::RG32_UINT };
+        static_assert(std::size(IMAGE_FORMATS) == static_cast<size_t>(ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");
         const TextureFormat imageFormat = desc.storageTextureFormat < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[desc.storageTextureFormat] : TextureFormat::NONE;
         const bool readWrite = desc.storageTextureAccess == static_cast<uint8_t>(ShaderStorageAccess::READ_WRITE);
         bool& storage3D = kinds.storage3D;
@@ -2523,6 +2570,13 @@ namespace yr {
                     ca[i].loadOp = c.load == LoadOp::LOAD ? WGPULoadOp_Load : WGPULoadOp_Clear;
                     ca[i].storeOp = c.store == StoreOp::STORE ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
                     ca[i].clearValue = WGPUColor{ c.clear[0], c.clear[1], c.clear[2], c.clear[3] };
+                    if(formatBaseType(c.format) == ShaderBaseType::UINT) {   // 정수 타깃(spec-04r G10c): double 은 32비트 정수를 그대로 담음
+                        ca[i].clearValue = WGPUColor{ double(c.clearUint[0]), double(c.clearUint[1]), double(c.clearUint[2]), double(c.clearUint[3]) };
+                    }
+                    else if(formatBaseType(c.format) == ShaderBaseType::INT) {
+                        ca[i].clearValue = WGPUColor{ double(int32_t(c.clearUint[0])), double(int32_t(c.clearUint[1])), double(int32_t(c.clearUint[2])),
+                            double(int32_t(c.clearUint[3])) };
+                    }
                     if(msaaViews[i]) {   // MSAA: 본체에 그리고 평균·STORE 면 결과로 resolve. 본체는 남기거나 셰이더 resolve 가 읽으면 저장
                         ca[i].view = msaaViews[i];
                         ca[i].resolveTarget = c.store == StoreOp::STORE && !resolveGroups[i] ? colorViews[i] : nullptr;
@@ -2738,7 +2792,8 @@ namespace yr {
                     auto tex = std::make_unique<TextureObject>();
                     tex->width = o.width;
                     tex->height = o.height;
-                    tex->kind = isDepth ? TextureKind::DEPTH_2D : TextureKind::FLOAT_2D;
+                    tex->kind = isDepth ? TextureKind::DEPTH_2D : formatBaseType(format) == ShaderBaseType::UINT ? TextureKind::UINT_2D : formatBaseType(format) == ShaderBaseType::INT ? TextureKind::SINT_2D : TextureKind::FLOAT_2D;
+                    tex->engineFormat = format;
                     tex->keptSamples = keep;
                     tex->msRead = msRead;
                     // 깊이 copySource 는 변환 그리기(복사·읽기 절)가 textureLoad 로 읽으므로 TextureBinding 도
@@ -3263,7 +3318,7 @@ namespace yr {
                 auto t = std::make_unique<TextureObject>();
                 t->width = width;
                 t->height = height;
-                t->kind = depthTexture ? TextureKind::DEPTH_2D : TextureKind::FLOAT_2D;
+                t->kind = depthTexture ? TextureKind::DEPTH_2D : formatBaseType(format) == ShaderBaseType::UINT ? TextureKind::UINT_2D : formatBaseType(format) == ShaderBaseType::INT ? TextureKind::SINT_2D : TextureKind::FLOAT_2D;
                 t->engineFormat = format;
                 t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
                 if(!t->defaultSampler) return false;
@@ -4776,6 +4831,11 @@ namespace yr {
             if(c.format == TextureFormat::NONE) continue;
             if(isDepthFormat(c.format) || toWGPUFormat(c.format) == WGPUTextureFormat_Undefined) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(formatBaseType(c.format) != ShaderBaseType::FLOAT) {   // 정수 포맷은 사슬에 아직 없음(spec-04r G10c — 단일 패스만)
+                LOGWITH("Render pass chain: integer color formats are not supported in chains");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
             if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {

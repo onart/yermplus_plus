@@ -30,6 +30,8 @@ namespace yrsc {
         yr::ShaderImageFormat imageFormat = yr::ShaderImageFormat::NONE;
         /// 저장 텍스처만: image2DArray(spec-04r G10, ShaderSetLayout::storageArray).
         bool storageArray = false;
+        /// 샘플 텍스처·결합 샘플러만: 읽는 값의 기본 타입(ShaderBaseType, spec-04r G10c, ShaderSetLayout::sampleType).
+        yr::ShaderBaseType sampleType = yr::ShaderBaseType::FLOAT;
         /// UBO 만: 블록의 선언 크기(바이트).
         uint32_t blockSize = 0;
         std::string name;

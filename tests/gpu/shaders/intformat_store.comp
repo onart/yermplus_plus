@@ -1,0 +1,14 @@
+#version 450
+// intformat 블록(spec-04r G10c): 정수 저장 텍스처 셋(32×32)에 (x, y) 식의 값을 씁니다(식은 블록과 같음). 세트마다 저장 텍스처 하나.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, r32ui) uniform writeonly uimage2D imgU;
+layout(set = 1, binding = 0, r32i) uniform writeonly iimage2D imgI;
+layout(set = 2, binding = 0, rg32ui) uniform writeonly uimage2D imgRG;
+
+void main() {
+    uvec2 g = gl_GlobalInvocationID.xy;
+    ivec2 p = ivec2(g);
+    imageStore(imgU, p, uvec4(0xC0000000u + g.x * 0x00010001u + g.y * 0x01000100u));
+    imageStore(imgI, p, ivec4(-2000000000 + int(g.x * 3u + g.y * 70001u)));
+    imageStore(imgRG, p, uvec4(0xFFFF0000u | (g.y << 8) | g.x, 0x7F000000u + g.x * g.y, 0u, 0u));
+}

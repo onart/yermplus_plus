@@ -446,6 +446,9 @@ namespace yr {
                 case TextureFormat::RGBA16_FLOAT: return { GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT };
                 case TextureFormat::RG16_FLOAT: return { GL_RG16F, GL_RG, GL_HALF_FLOAT };
                 case TextureFormat::R32_FLOAT: return { GL_R32F, GL_RED, GL_FLOAT };
+                case TextureFormat::R32_UINT: return { GL_R32UI, GL_RED_INTEGER, GL_UNSIGNED_INT };
+                case TextureFormat::R32_SINT: return { GL_R32I, GL_RED_INTEGER, GL_INT };
+                case TextureFormat::RG32_UINT: return { GL_RG32UI, GL_RG_INTEGER, GL_UNSIGNED_INT };
                 case TextureFormat::D24_UNORM_S8_UINT: return { GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8 };
                 case TextureFormat::D32_FLOAT: return { GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT };
                 // 압축 포맷은 internal 만 씁니다(glCompressedTexSubImage2D). 되는지는 확장으로 정합니다(supportsFormat).
@@ -737,6 +740,7 @@ namespace yr {
             GLenum target = GL_TEXTURE_2D;
             uint32_t width = 0, height = 0;
             bool sampled = false;
+            TextureFormat engineFormat = TextureFormat::NONE;   // 세트의 샘플 타입 대조(spec-04r G10c)
             /// 패스의 MSAA 본체(spec-04q G9a·G9b): 텍스처가 아니라 다중 표본 렌더버퍼(texture 는 0). keptSamples 면 LOAD·공유 가능.
             GLuint renderbuffer = 0;
             bool keptSamples = false;
@@ -885,7 +889,22 @@ namespace yr {
         t->height = o.height;
         t->sampled = true;
         t->target = cube ? GL_TEXTURE_CUBE_MAP : array ? GL_TEXTURE_2D_ARRAY : volume ? GL_TEXTURE_3D : GL_TEXTURE_2D;
-        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
+        // 정수 포맷(spec-04r G10c)은 거를 수 없어 기본 샘플러가 가장 가까운 점이고, 거르는 기본 샘플러를 주면 MISMATCH 입니다
+        // (GL 계열은 거르는 샘플러가 붙으면 정수 텍스처가 불완전해 texelFetch 가 0 을 읽음).
+        SamplerCreationOptions intSampler{};
+        if(formatBaseType(o.format) != ShaderBaseType::FLOAT) {
+            intSampler.magFilter = intSampler.minFilter = intSampler.mipFilter = Filter::NEAREST;
+            if(o.defaultSampler) {
+                const SamplerCreationOptions& so = static_cast<const SamplerObject*>(o.defaultSampler.get())->options;
+                if(so.magFilter != Filter::NEAREST || so.minFilter != Filter::NEAREST || so.mipFilter != Filter::NEAREST || so.maxAnisotropy > 1 || so.compare) {
+                    LOGWITH("Texture: an integer format texture got a filtering default sampler");
+                    detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                    return {};
+                }
+            }
+        }
+        t->engineFormat = o.format;
+        t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(intSampler);
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
         // BGRA 원본은 R·B 를 바꾼 사본을 올립니다(toGLFormat 주석)
@@ -988,6 +1007,7 @@ namespace yr {
             if(samples != 2 && samples != 4 && samples != 8) return false;
             if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
             if(GLint(samples) > ctx->maxSamples || !supportsFormat(format, usage, 1)) return false;
+            if(formatBaseType(format) != ShaderBaseType::FLOAT) return false;   // 정수 MSAA 는 없음(spec-04r G10c)
             // WebGL 2 의 getInternalformatParameter 는 GL_NUM_SAMPLE_COUNTS 를 받지 않아(INVALID_ENUM) GL_SAMPLES 목록만 읽습니다.
             // 목록은 큰 것부터이고 남는 칸은 0 그대로입니다.
             GLint counts[16]{};
@@ -1448,6 +1468,11 @@ namespace yr {
             if(tl.color[i] == TextureFormat::NONE) continue;
             if(firstColor == UINT32_MAX) firstColor = i;
             const AlphaBlend& b = o.alphaBlend[i];
+            if(b != AlphaBlend::overwrite() && formatBaseType(tl.color[i]) != ShaderBaseType::FLOAT) {   // 정수 타깃은 블렌딩 없음(spec-04r G10c)
+                LOGWITH("Pipeline: color target", i, "has an integer format; blending must be off");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::INTEGER_BLEND);
+                return {};
+            }
             if(o.colorWriteMask[i] & ~COLOR_WRITE_ALL) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
@@ -1505,7 +1530,8 @@ namespace yr {
                     p->declared[s] = true;
                 }
                 else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
-                    || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits) {
+                    || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits
+                    || p->sets[s].sampleType != l.sampleType) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -1823,6 +1849,12 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
+            if(static_cast<uint8_t>(formatBaseType(t->engineFormat)) != desc.sampleType) {   // 샘플 타입(spec-04r G10c)
+                LOGWITH("Shader resource set mismatch: texture slot", i, "has format", static_cast<uint32_t>(t->engineFormat),
+                    "but the shader's sample type is", uint32_t(desc.sampleType), "(0 float, 1 int, 2 uint)");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
+                return {};
+            }
             s->textures.push_back(*o.textures[i]);
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
         }
@@ -2100,9 +2132,11 @@ namespace yr {
                     tex->width = o.width;
                     tex->height = o.height;
                     tex->sampled = sampled;
+                    tex->engineFormat = format;
                     tex->keptSamples = body && (isDepth ? dt.keepSamples : o.color[t].keepSamples);
-                    if(sampled) {
-                        tex->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                    if(sampled) {   // 정수 타깃은 가장 가까운 점(spec-04r G10c — 거르는 샘플러면 GL 정수 텍스처가 불완전)
+                        tex->defaultSampler = Graphics::createSampler(formatBaseType(format) != ShaderBaseType::FLOAT
+                            ? SamplerCreationOptions{ Filter::NEAREST, Filter::NEAREST, Filter::NEAREST } : SamplerCreationOptions{});
                         if(!tex->defaultSampler) {   // 결과는 createSampler 가 남김
                             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ctx->drawFbo);
                             return {};
@@ -2410,7 +2444,8 @@ namespace yr {
             const RenderPassObject::WantedSet& w = p->wanted[s];
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
-            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage) {
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.sampleType != po->sets[s].sampleType) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -2587,7 +2622,7 @@ namespace yr {
             GLenum allocate(TextureObject** made) {
                 const bool depth = source == Source::DEPTH;
                 const bool readFloat = sourceFormat == TextureFormat::RGBA16_FLOAT || sourceFormat == TextureFormat::RG16_FLOAT
-                    || sourceFormat == TextureFormat::R32_FLOAT;
+                    || sourceFormat == TextureFormat::R32_FLOAT || formatBaseType(sourceFormat) != ShaderBaseType::FLOAT;   // 정수도 16 바이트(RGBA_INTEGER)
                 while(glGetError() != GL_NO_ERROR) {}
                 if(ctx->activeUnit != 0) {
                     glActiveTexture(GL_TEXTURE0);
@@ -2612,7 +2647,9 @@ namespace yr {
                 t->width = width;
                 t->height = height;
                 t->sampled = true;
-                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                t->engineFormat = depth ? TextureFormat::RGBA8_UNORM : sourceFormat;
+                t->defaultSampler = Graphics::createSampler(formatBaseType(t->engineFormat) != ShaderBaseType::FLOAT
+                    ? SamplerCreationOptions{ Filter::NEAREST, Filter::NEAREST, Filter::NEAREST } : SamplerCreationOptions{});
                 if(!t->defaultSampler) return GL_OUT_OF_MEMORY;
                 glGenTextures(1, &t->texture);
                 glBindTexture(GL_TEXTURE_2D, t->texture);
@@ -2648,10 +2685,15 @@ namespace yr {
             }
 
             /// 색 텍스처 tex 의 (x, y) 부터 w × h 를 버퍼 dst 의 0 부터 읽기 꼴(readFloat 면 RGBA/FLOAT, 아니면 RGBA/UNSIGNED_BYTE)로 받습니다.
-            static void readPixels(GLuint tex, uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool readFloat, GLuint dst) {
+            /// 정수 원본(base 가 UINT·INT, spec-04r G10c)은 RGBA_INTEGER/UNSIGNED_INT·INT(16 바이트)입니다.
+            static void readPixels(GLuint tex, uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool readFloat, GLuint dst,
+                                   ShaderBaseType base = ShaderBaseType::FLOAT) {
                 bindRead(tex);
                 glBindBuffer(GL_PIXEL_PACK_BUFFER, dst);
-                glReadPixels(GLint(x), GLint(y), GLsizei(w), GLsizei(h), GL_RGBA, readFloat ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+                if(base != ShaderBaseType::FLOAT) {
+                    glReadPixels(GLint(x), GLint(y), GLsizei(w), GLsizei(h), GL_RGBA_INTEGER, base == ShaderBaseType::UINT ? GL_UNSIGNED_INT : GL_INT, nullptr);
+                }
+                else glReadPixels(GLint(x), GLint(y), GLsizei(w), GLsizei(h), GL_RGBA, readFloat ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
                 glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
                 unbindRead();
             }
@@ -2762,8 +2804,8 @@ namespace yr {
                 const GLuint src = static_cast<TextureObject*>(rp->colors[i].get())->texture;
                 if(c->kind == CopyTargetKind::BUFFER) {
                     const bool readFloat = c->sourceFormat == TextureFormat::RGBA16_FLOAT || c->sourceFormat == TextureFormat::RG16_FLOAT
-            || c->sourceFormat == TextureFormat::R32_FLOAT;
-                    readPixels(src, x, y, c->width, c->height, readFloat, c->buffer);
+            || c->sourceFormat == TextureFormat::R32_FLOAT || formatBaseType(c->sourceFormat) != ShaderBaseType::FLOAT;
+                    readPixels(src, x, y, c->width, c->height, readFloat, c->buffer, formatBaseType(c->sourceFormat));
                     return true;
                 }
                 bindRead(src);
@@ -3007,7 +3049,7 @@ namespace yr {
         }
         const bool depth = c->source == CopyTargetObject::Source::DEPTH;
         const bool readFloat = c->sourceFormat == TextureFormat::RGBA16_FLOAT || c->sourceFormat == TextureFormat::RG16_FLOAT
-            || c->sourceFormat == TextureFormat::R32_FLOAT;
+            || c->sourceFormat == TextureFormat::R32_FLOAT || formatBaseType(c->sourceFormat) != ShaderBaseType::FLOAT;   // 정수도 16 바이트
         ReadbackResult meta;
         meta.format = depth ? TextureFormat::D32_FLOAT : c->sourceFormat;
         meta.width = c->width;
@@ -3031,7 +3073,8 @@ namespace yr {
             glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
         }
         else {
-            TransferRecording::readPixels(static_cast<TextureObject*>(c->texture.get())->texture, 0, 0, c->width, c->height, readFloat, q.staging.buffer);
+            TransferRecording::readPixels(static_cast<TextureObject*>(c->texture.get())->texture, 0, 0, c->width, c->height, readFloat, q.staging.buffer,
+                depth ? ShaderBaseType::FLOAT : formatBaseType(c->sourceFormat));
         }
         return q.submit(callback, user, meta, meta.format, need);
     }
@@ -3115,8 +3158,15 @@ namespace yr {
                         break;
                     }
                     case TextureFormat::R32_FLOAT:
+                    case TextureFormat::R32_UINT:   // 정수(spec-04r G10c): RGBA_INTEGER 의 R 그대로
+                    case TextureFormat::R32_SINT:
                         out.resize(n * 4);
                         for(size_t i = 0; i < n; ++i) std::memcpy(&out[i * 4], &src[i * 16], 4);
+                        src = out.data();
+                        break;
+                    case TextureFormat::RG32_UINT:
+                        out.resize(n * 8);
+                        for(size_t i = 0; i < n; ++i) std::memcpy(&out[i * 8], &src[i * 16], 8);
                         src = out.data();
                         break;
                     case TextureFormat::RGBA16_FLOAT:
@@ -3219,7 +3269,16 @@ namespace yr {
             }
         }
         for(uint32_t i = 0; i < rp->colorCount; ++i) {
-            if(o.color[i].load == LoadOp::CLEAR) glClearBufferfv(GL_COLOR, GLint(i), o.color[i].clear);
+            if(o.color[i].load == LoadOp::CLEAR) {   // 정수 타깃은 정수 그대로(spec-04r G10c, R32_SINT 는 비트 그대로)
+                const ShaderBaseType bt = formatBaseType(o.color[i].format);
+                if(bt == ShaderBaseType::UINT) glClearBufferuiv(GL_COLOR, GLint(i), o.color[i].clearUint);
+                else if(bt == ShaderBaseType::INT) {
+                    GLint v[4];
+                    std::memcpy(v, o.color[i].clearUint, sizeof(v));
+                    glClearBufferiv(GL_COLOR, GLint(i), v);
+                }
+                else glClearBufferfv(GL_COLOR, GLint(i), o.color[i].clear);
+            }
             else if(o.color[i].load == LoadOp::DONT_CARE) dontCare[dontCareCount++] = GL_COLOR_ATTACHMENT0 + i;
         }
         const bool hasDepthTarget = rp->depth || rp->msaaDepth;   // MSAA 깊이는 텍스처 핸들 없이 그리는 FBO 에만 있음
@@ -3841,6 +3900,11 @@ namespace yr {
             if(c.format == TextureFormat::NONE) continue;
             if(isDepthFormat(c.format) || toGLFormat(c.format).internal == 0) {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
+            if(formatBaseType(c.format) != ShaderBaseType::FLOAT) {   // 정수 포맷은 사슬에 아직 없음(spec-04r G10c — 단일 패스만)
+                LOGWITH("Render pass chain: integer color formats are not supported in chains");
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_COLOR_TARGET);
                 return {};
             }
             if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET)) {

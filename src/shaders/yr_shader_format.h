@@ -121,8 +121,8 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 7;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
-                                                  // 7: storageArray(spec-04r G10)
+    constexpr uint32_t SHADER_FILE_VERSION = 8;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
+                                                  // 7: storageArray(spec-04r G10), 8: sampleType·정수 이미지 포맷(spec-04r G10c)
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
@@ -147,7 +147,7 @@ namespace yr {
     /// 타입 나열 순서의 해시. 구운 파일의 resourceOrderHash 와 다르면 읽지 않습니다.
     constexpr uint32_t SHADER_RESOURCE_ORDER_HASH = shaderFormatHash32(SHADER_RESOURCE_TYPE_ORDER);
 
-    /// 저장 텍스처의 포맷 한정자. 이름은 TextureFormat 과 같은 표기입니다(GLSL rgba8·r8·rg8·rgba16f·r32f). 새 값은 맨 뒤에.
+    /// 저장 텍스처의 포맷 한정자. 이름은 TextureFormat 과 같은 표기입니다(GLSL rgba8·r8·rg8·rgba16f·r32f·r32ui·r32i·rg32ui). 새 값은 맨 뒤에.
     enum class ShaderImageFormat : uint8_t {
         NONE,
         RGBA8_UNORM,
@@ -155,6 +155,10 @@ namespace yr {
         RG8_UNORM,
         RGBA16_FLOAT,
         R32_FLOAT,
+        /// 정수(spec-04r G10c, uimage2D·iimage2D). 원자 연산은 아직 없습니다.
+        R32_UINT,
+        R32_SINT,
+        RG32_UINT,
     };
 
     /// 저장 리소스의 접근. 원본의 readonly(NonWritable)·writeonly(NonReadable) 한정자에서 옵니다.
@@ -191,7 +195,11 @@ namespace yr {
         uint32_t samplerSplits;
         /// STORAGE_TEXTURE 가 2D 배열(image2DArray)이면 1, 아니면 0(spec-04r G10). 세트 안 저장 텍스처는 변수 하나라 하나로 셉니다.
         uint8_t storageArray;
-        uint8_t reserved[3];
+        /// SAMPLED_TEXTURE·COMBINED_SAMPLER 가 읽는 값의 기본 타입(ShaderBaseType — texture2D = FLOAT, utexture2D = UINT, itexture2D = INT,
+        /// spec-04r G10c). 한 세트의 샘플 텍스처는 모두 같은 타입이어야 합니다(도구가 거절). 세트에 묶은 텍스처 포맷의 타입(formatBaseType)이
+        /// 다르면 MISMATCH, SAMPLE_TYPE 입니다. 정수 텍스처는 texelFetch 로만 읽습니다(샘플러와 짝지으면 도구가 거절). 기술자를 직접 쓰면 0 = FLOAT.
+        uint8_t sampleType;
+        uint8_t reserved[2];
     };
     static_assert(sizeof(ShaderSetLayout) == 60, "ShaderSetLayout 크기");
 
