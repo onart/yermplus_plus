@@ -85,6 +85,21 @@ if /i "%BLOCK%"=="lighting" (
 if /i "%BLOCK%"=="gbuffer" (
     if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.04"
 )
+rem S23 vs windows vulkan, measured 2026-11-13: Lit TONEMAPPED sphere edge (max 8), stage/MSAA rounding (max 1),
+rem ray shadow mask HDR f32 (rtmask max 0.0017; rtmaskpath 3~75 edge pixels over 0.01)
+for %%B in (mesh mesh_flat mesh_expand datamesh) do if /i "%BLOCK%"=="%%B" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
+)
+for %%B in (stage msaa msaaresolve) do if /i "%BLOCK%"=="%%B" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
+)
+if /i "%BLOCK%"=="rtmask" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.002"
+)
+if /i "%BLOCK%"=="rtmaskpath" (
+    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.01"
+    if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=100"
+)
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"
 if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=0"
