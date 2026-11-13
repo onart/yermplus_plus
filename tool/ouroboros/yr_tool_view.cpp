@@ -44,6 +44,8 @@ namespace yr::tool {
         for (int k = 0; k < 4; ++k) { o.color[0].clear[k] = CLEAR[k]; }
         o.color[0].sampledAfter = true;
         o.depth.format = TextureFormat::D32_FLOAT;
+        o.depth.store = StoreOp::STORE;
+        o.depth.sampledAfter = true;
         RenderPass pass = Graphics::createRenderPass(o);
         if (!pass) {
             LOGERROR("[tool] viewport pass", width, height, unsigned(Graphics::lastResult()));
@@ -62,7 +64,7 @@ namespace yr::tool {
         return node_.get();
     }
 
-    bool StageView::frame(const Stage& stage) {
+    bool StageView::frame(const Stage& stage, const ToolCamera* tool) {
         const StageCamera* cam = nullptr;
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView v = stage.nodeView(i);
@@ -79,8 +81,25 @@ namespace yr::tool {
                 if (it && !it->getMaterial()) { it->setMaterial(&gray_); }
             }
         }
+        if (tool) {
+            tool->apply(&toolTransform_);
+            if (attached_ != &toolTransform_) {
+                view_.camera.attachTo(&toolTransform_);
+                view_.setPerspective(TOOL_FOV, TOOL_NEAR, INFINITY);
+                attached_ = &toolTransform_;
+            }
+            lens_ = Lens();
+            lens_.global = toolTransform_.getGlobalTransform();
+            return false;
+        }
         if (cam && cam->applyTo(view_)) {
             attached_ = cam->transform;
+            lens_.global = cam->transform->getGlobalTransform();
+            lens_.perspective = cam->projection == StageCamera::Projection::PERSPECTIVE;
+            lens_.fovY = cam->fovY;
+            lens_.zNear = cam->zNear;
+            lens_.zFar = cam->zFar > 0.0f ? cam->zFar : INFINITY;
+            lens_.height = cam->height;
             return true;
         }
         if (attached_ != &fallback_) {
@@ -88,6 +107,8 @@ namespace yr::tool {
             view_.setPerspective(1.04719755f, 0.1f, INFINITY);
             attached_ = &fallback_;
         }
+        lens_ = Lens();
+        lens_.global = fallback_.getGlobalTransform();
         return false;
     }
 }

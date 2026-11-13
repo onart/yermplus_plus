@@ -321,6 +321,33 @@ namespace yr::tool {
         return j.dump(-1, ' ', false, Json::error_handler_t::replace);
     }
 
+    // ---------------------------------------------------------------- GroupCommand
+
+    bool GroupCommand::apply(StageDoc& doc) {
+        for (const std::unique_ptr<Command>& c : commands) {
+            if (!c->apply(doc)) { return false; }
+        }
+        return true;
+    }
+
+    bool GroupCommand::revert(StageDoc& doc) {
+        for (size_t i = commands.size(); i-- > 0;) {
+            if (!commands[i]->revert(doc)) { return false; }
+        }
+        return true;
+    }
+
+    std::string GroupCommand::toJson() const {
+        Json j = Json::object();
+        j["cmd"] = "group";
+        j["what"] = what;
+        j["commands"] = Json::array();
+        for (const std::unique_ptr<Command>& c : commands) {
+            j["commands"].push_back(Json::parse(c->toJson(), nullptr, false));
+        }
+        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+    }
+
     // ---------------------------------------------------------------- History
 
     void History::push(std::unique_ptr<Command> command, bool mergeable) {

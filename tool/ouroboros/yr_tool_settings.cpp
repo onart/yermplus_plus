@@ -121,6 +121,75 @@ namespace yr::tool {
                 if (v.is_object()) { palette = v.dump(); }
                 else { issues->push_back("palette"); }
             }
+            else if (key == "cameras") {
+                // 항목마다 칸 여섯이 다 있어야 하고 값이 맞아야 함. 틀린 항목이 있으면 통째로 버림.
+                std::vector<CameraEntry> list;
+                bool ok = v.is_array();
+                auto numbers = [](const Json& a, size_t n, float* out) {
+                    if (!a.is_array() || a.size() != n) { return false; }
+                    for (size_t i = 0; i < n; ++i) {
+                        if (!a[i].is_number()) { return false; }
+                        out[i] = float(a[i].get<double>());
+                    }
+                    return true;
+                };
+                for (size_t i = 0; ok && i < v.size(); ++i) {
+                    const Json& c = v[i];
+                    float p[3] = {}, r[2] = {}, q[3] = {};
+                    ok = c.is_object() && c.size() == 6 && c.contains("stage") && c["stage"].is_string() && !c["stage"].get_ref<const std::string&>().empty()
+                        && c.contains("position") && numbers(c["position"], 3, p) && c.contains("rotation") && numbers(c["rotation"], 2, r)
+                        && c.contains("pivot") && numbers(c["pivot"], 3, q) && c.contains("distance") && c["distance"].is_number()
+                        && c.contains("flySpeed") && c["flySpeed"].is_number();
+                    if (!ok) { break; }
+                    CameraEntry e;
+                    e.stage = c["stage"].get<std::string>();
+                    e.state.position = vec3(p[0], p[1], p[2]);
+                    e.state.rotation = vec2(r[0] * 0.0174532925f, r[1] * 0.0174532925f);
+                    e.state.pivot = vec3(q[0], q[1], q[2]);
+                    e.state.distance = float(c["distance"].get<double>());
+                    e.state.flySpeed = float(c["flySpeed"].get<double>());
+                    ToolCamera check;
+                    ok = check.setState(e.state);
+                    if (ok && list.size() < MAX_CAMERAS
+                        && std::find_if(list.begin(), list.end(), [&](const CameraEntry& x) { return x.stage == e.stage; }) == list.end()) {
+                        list.push_back(std::move(e));
+                    }
+                }
+                if (ok) { cameras = std::move(list); }
+                else { issues->push_back("cameras"); }
+            }
+            else if (key == "snap") {
+                const char* names[3] = { "move", "rotate", "scale" };
+                float values[3] = {};
+                bool ok = v.is_object() && v.size() == 3;
+                for (int i = 0; ok && i < 3; ++i) {
+                    ok = v.contains(names[i]) && v[names[i]].is_number() && v[names[i]].get<double>() > 0 && v[names[i]].get<double>() <= 1e6;
+                    if (ok) { values[i] = float(v[names[i]].get<double>()); }
+                }
+                if (ok) {
+                    snap.move = values[0];
+                    snap.rotate = values[1];
+                    snap.scale = values[2];
+                }
+                else { issues->push_back("snap"); }
+            }
+            else if (key == "gizmo") {
+                const bool ok = v.is_object() && v.size() == 2 && v.contains("space") && (v["space"] == "world" || v["space"] == "local")
+                    && v.contains("pivot") && (v["pivot"] == "last" || v["pivot"] == "center");
+                if (ok) {
+                    gizmoSpace = v["space"] == "local" ? GizmoSpace::LOCAL : GizmoSpace::WORLD;
+                    gizmoPivot = v["pivot"] == "center" ? GizmoPivot::CENTER : GizmoPivot::LAST;
+                }
+                else { issues->push_back("gizmo"); }
+            }
+            else if (key == "overlay") {
+                const bool ok = v.is_object() && v.size() == 2 && v.contains("grid") && v["grid"].is_boolean() && v.contains("icons") && v["icons"].is_boolean();
+                if (ok) {
+                    showGrid = v["grid"].get<bool>();
+                    showIcons = v["icons"].get<bool>();
+                }
+                else { issues->push_back("overlay"); }
+            }
             else if (key == "layout") {
                 // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
                 auto top = std::make_unique<DockNode>();
@@ -236,6 +305,22 @@ namespace yr::tool {
         j["theme"] = theme == Theme::DARK ? "dark" : "light";
         const Json pal = Json::parse(palette, nullptr, false);
         j["palette"] = pal.is_object() ? pal : Json::object();
+        Json cams = Json::array();
+        for (const CameraEntry& e : cameras) {
+            const ToolCamera::State& c = e.state;
+            Json one = Json::object();
+            one["stage"] = e.stage;
+            one["position"] = { c.position.x, c.position.y, c.position.z };
+            one["rotation"] = { c.rotation.x * 57.2957795f, c.rotation.y * 57.2957795f };
+            one["pivot"] = { c.pivot.x, c.pivot.y, c.pivot.z };
+            one["distance"] = c.distance;
+            one["flySpeed"] = c.flySpeed;
+            cams.push_back(std::move(one));
+        }
+        j["cameras"] = std::move(cams);
+        j["snap"] = Json{ { "move", snap.move }, { "rotate", snap.rotate }, { "scale", snap.scale } };
+        j["gizmo"] = Json{ { "space", gizmoSpace == GizmoSpace::LOCAL ? "local" : "world" }, { "pivot", gizmoPivot == GizmoPivot::CENTER ? "center" : "last" } };
+        j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
         return j.dump(2) + "\n";
     }
 
@@ -267,6 +352,20 @@ namespace yr::tool {
         recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
         recent.insert(recent.begin(), path);
         if (recent.size() > MAX_RECENT) { recent.resize(MAX_RECENT); }
+    }
+
+    void Settings::rememberCamera(const std::string& stage, const ToolCamera::State& state) {
+        if (stage.empty()) { return; }
+        cameras.erase(std::remove_if(cameras.begin(), cameras.end(), [&](const CameraEntry& e) { return e.stage == stage; }), cameras.end());
+        cameras.insert(cameras.begin(), CameraEntry{ stage, state });
+        if (cameras.size() > MAX_CAMERAS) { cameras.resize(MAX_CAMERAS); }
+    }
+
+    const ToolCamera::State* Settings::camera(const std::string& stage) const {
+        for (const CameraEntry& e : cameras) {
+            if (e.stage == stage) { return &e.state; }
+        }
+        return nullptr;
     }
 
     std::string Settings::defaultPath() {

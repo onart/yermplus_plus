@@ -14,7 +14,12 @@
 //     "recent": ["C:/.../MyGame"],          최대 MAX_RECENT, 연 차례(앞이 최근)
 //     "log": { "show": ["info", "warning", "failure"] },
 //     "theme": "light",                     light(기본) | dark
-//     "palette": {}                         테마 팔레트 자리(객체). 지금은 읽어서 그대로 들고 다시 쓸 뿐 적용하지 않습니다.
+//     "palette": {},                        테마 팔레트 자리(객체). 지금은 읽어서 그대로 들고 다시 쓸 뿐 적용하지 않습니다.
+//     "cameras": [ { "stage": "stages/demo.yrstage", "position": [0, 3, 6], "rotation": [180, 26.57],   T3: 장 경로별 툴 카메라(최근
+//                    "pivot": [0, 0, 0], "distance": 6.7, "flySpeed": 5 } ],                               MAX_CAMERAS, 앞이 최근, 회전은 요·피치 도)
+//     "snap": { "move": 0.5, "rotate": 15, "scale": 0.1 },   기즈모 스냅(Ctrl 을 누른 채 — 모두 > 0)
+//     "gizmo": { "space": "world", "pivot": "last" },        world | local, last | center
+//     "overlay": { "grid": true, "icons": true }
 //   }
 //
 // 패널 이름: tree inspector viewport log. 배치의 갈래는 split(split·ratio·first·second) 또는 tabs(tabs·selected)입니다.
@@ -25,6 +30,9 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "yr_tool_camera.h"
+#include "yr_tool_gizmo.h"
 
 namespace yr::tool {
 
@@ -61,6 +69,17 @@ namespace yr::tool {
         Theme theme = Theme::LIGHT;
         /// 팔레트 자리(JSON 객체 글, 기본 "{}"). 적용은 아직 없음.
         std::string palette = "{}";
+        // ---- 뷰포트(T3) ----
+        static constexpr size_t MAX_CAMERAS = 8;
+        struct CameraEntry {
+            std::string stage;
+            ToolCamera::State state;
+        };
+        std::vector<CameraEntry> cameras;
+        GizmoSnap snap;
+        GizmoSpace gizmoSpace = GizmoSpace::WORLD;
+        GizmoPivot gizmoPivot = GizmoPivot::LAST;
+        bool showGrid = true, showIcons = true;
 
         Settings();
         /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래) | 오른쪽 inspector.
@@ -74,6 +93,10 @@ namespace yr::tool {
         bool save(const std::string& path) const;
         /// 앞에 넣고 겹친 것은 빼고 MAX_RECENT 로 자릅니다.
         void addRecent(const std::string& path);
+        /// 장 stage 의 툴 카메라를 앞에 둡니다(겹친 것은 빼고 MAX_CAMERAS 로 자름).
+        void rememberCamera(const std::string& stage, const ToolCamera::State& state);
+        /// 장 stage 의 툴 카메라. 없으면 nullptr.
+        const ToolCamera::State* camera(const std::string& stage) const;
         /// %APPDATA%/yerm/ouroboros.json(UTF-8). APPDATA 가 없으면 빈 글.
         static std::string defaultPath();
     };

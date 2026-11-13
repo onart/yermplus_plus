@@ -22,4 +22,7 @@
   <rule select="check" width="14" height="14" background="#ffffff" mark-color="#1a73e8" padding="3"/>
   <rule select="tree" row-height="20" indent="16" selection-color="#cfe2ff" dim-color="#9aa0a6" drop-color="#1a73e8"/>
   <rule select="log-list" row-height="18" warning-color="#a15c00" failure-color="#c5221f"/>
+  <rule select=".btn.selected" background="#a8c7fa"/>
+  <rule select=".snap" background="#ffffff" padding="0 4" text-valign="center"/>
+  <rule select="viewport" outline-color="#f29900"/>
 </style>

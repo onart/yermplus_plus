@@ -1,9 +1,12 @@
 @echo off
-rem Tool capture test (spec-17 T1, T2): run ouroboros --capture for every layout in
+rem Tool capture test (spec-17 T1, T2, T3): run ouroboros --capture for every layout in
 rem tests\tool\layouts on every tool backend (vulkan, d3d11, d3d12), twice, and
 rem compare the images. The layout "stage" instead runs the sample game tool
 rem (ouroboros_sample_*) on tests\tool\sample_game with stages/demo.yrstage open
-rem and the node "satellite" selected (tree, inspector, viewport drawing the stage).
+rem and the node "satellite" selected (tree, inspector, viewport drawing the stage
+rem with the tool camera, grid, icons, selection outline and gizmo). The layout
+rem "stagepick" opens the same stage and picks a viewport pixel (--pick, ID pass
+rem readback); its log must name the picked node (pillarL).
 rem Does not build; build first:
 rem   cmake --build build\windows-debug --target ouroboros_vulkan ouroboros_d3d11 ouroboros_d3d12
 rem   cmake --build build\windows-debug --target ouroboros_sample_vulkan ouroboros_sample_d3d11 ouroboros_sample_d3d12
@@ -43,6 +46,8 @@ mkdir "%OUT%\run1" "%OUT%\run2"
 set "FAIL=0"
 
 set "STAGE_ARGS=%~dp0sample_game --stage stages/demo.yrstage --select satellite"
+rem stagepick: the tool camera's viewport pixel 507,73 (1280x720) is the cap of pillarL (embedded) -> picks pillarL (T3 P2).
+set "PICK_ARGS=%~dp0sample_game --stage stages/demo.yrstage --pick 507,73"
 for %%L in ("%~dp0layouts\*.json") do (
     set "LAY=%%~nL"
     set "EXE=ouroboros"
@@ -53,6 +58,11 @@ for %%L in ("%~dp0layouts\*.json") do (
         set "EXTRA=%STAGE_ARGS%"
         set "TOL=%YR_TOOL_STAGE_TOL%"
     )
+    if /i "%%~nL"=="stagepick" (
+        set "EXE=ouroboros_sample"
+        set "EXTRA=%PICK_ARGS%"
+        set "TOL=%YR_TOOL_STAGE_TOL%"
+    )
     for %%B in (vulkan d3d11 d3d12) do (
         for %%R in (run1 run2) do (
             "%LOCK%" -- "%BIN%\!EXE!_%%B.exe" !EXTRA! --settings "%%~fL" --size %SIZE% --capture "%OUT%\%%R\!LAY!_%%B" > "%OUT%\%%R\!LAY!_%%B.log" 2>&1
@@ -61,6 +71,13 @@ for %%L in ("%~dp0layouts\*.json") do (
                 set "FAIL=1"
             ) else (
                 echo [toolcapture] ok   !LAY! %%B %%R
+            )
+            if /i "!LAY!"=="stagepick" (
+                findstr /c:"[tool] pick 507 73 -> pillarL" "%OUT%\%%R\!LAY!_%%B.log" >nul
+                if errorlevel 1 (
+                    echo [toolcapture] FAIL !LAY! %%B %%R pick did not select pillarL
+                    set "FAIL=1"
+                )
             )
         )
         "%CMP%" "%OUT%\run1\!LAY!_%%B.yrimg" "%OUT%\run2\!LAY!_%%B.yrimg" --diff "%OUT%\diff_det_!LAY!_%%B.png"

@@ -1,8 +1,13 @@
 #include "yr_tool.h"
+#include "yr_tool_camera.h"
 #include "yr_tool_command.h"
+#include "yr_tool_gizmo.h"
+#include "yr_tool_idpass.h"
 #include "yr_tool_inspector.h"
 #include "yr_tool_log.h"
+#include "yr_tool_overlay.h"
 #include "yr_tool_project.h"
+#include "yr_tool_selection.h"
 #include "yr_tool_settings.h"
 #include "yr_tool_stage.h"
 #include "yr_tool_titlebar.h"
@@ -14,6 +19,7 @@
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_mesh_asset.h"
+#include "../../src/math/yr_projection.h"
 #include "../../src/core/yr_model_asset.h"
 #include "../../src/core/yr_pipeline_descriptor.h"
 #include "../../src/core/yr_texture_asset.h"
@@ -51,6 +57,8 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -70,6 +78,9 @@ namespace yr::tool {
         struct Args {
             std::string project, settings, capture, stage, select;
             uint32_t width = 0, height = 0, frames = 3;
+            /// --pick x,y(뷰포트 픽셀): 장을 연 뒤 그 픽셀을 눌러 고름(T3, T7 의 조작 꼴).
+            bool pick = false;
+            uint32_t pickX = 0, pickY = 0;
             std::string error;
         };
         Args gArgs;
@@ -164,7 +175,40 @@ namespace yr::tool {
             /// 트리 항목 번호 → 노드(범위, 번호). 펼친 노드는 다시 지어도 펼침.
             std::vector<std::pair<uint64_t, uint64_t>> treeNodes;
             std::set<std::pair<uint64_t, uint64_t>> expandedNodes;
-            uint64_t selScope = 0, selId = 0;
+            /// 트리와 뷰포트가 함께 쓰는 선택(T3 P3).
+            Selection selection;
+            // ---- 뷰포트(spec-17 T3): 툴 카메라·기즈모·고르기(ID 패스)·윤곽(가림 패스)·겹그리기 ----
+            ToolCamera camera;
+            /// "Stage camera": 장의 첫 Camera 로 봄(툴 카메라 조작 꺼짐).
+            bool stageCamera = false;
+            /// 카메라를 움직임(버튼을 다 놓으면 설정에 적음).
+            bool cameraDirty = false, frameWanted = false;
+            Gizmo gizmo;
+            /// 지난 프레임의 보기(이벤트가 광선을 셈) — 장이 그려질 때만 유효.
+            GizmoView gizmoView;
+            bool viewValid = false, gizmoShown = false;
+            IdPass pickPass, maskPass;
+            ViewOverlay overlay;
+            enum class ViewDrag : uint8_t { NONE, ORBIT, PAN, DOLLY, FLY, GIZMO };
+            ViewDrag viewDrag = ViewDrag::NONE;
+            int64_t dragPointer = 0;
+            vec2 dragLast{ 0, 0 };
+            /// 기즈모 끌기의 노드(번호·시작 지역 값·부모 전역).
+            struct GizmoNode {
+                uint64_t id;
+                Gizmo::Local start;
+                cmat4 parent;
+            };
+            std::vector<GizmoNode> gizmoNodes;
+            bool gizmoMoved = false;
+            /// 고르기: 요청(픽셀·수식키) → 1 = 이번 프레임에 그림·복사 → 2 = 읽기 기다림.
+            bool pickWanted = false, pickCtrl = false, pickShift = false, pickAlt = false;
+            vec2 pickPixel{ 0, 0 };
+            uint32_t pickPhase = 0;
+            /// 캡처의 --pick 결과가 왔는가.
+            bool pickDone = false;
+            float outlineColor[4] = { 1.0f, 0.6f, 0.0f, 1.0f };
+            std::chrono::steady_clock::time_point lastTick = std::chrono::steady_clock::now();
             /// 다음 tick 에 할 일(이벤트 안에서 트리·인스펙터를 다시 짓지 않게 모음).
             bool treeDirty = false, inspectorDirty = false, expandAll = false, addWanted = false, removeWanted = false;
             std::string stageWanted;
@@ -274,19 +318,26 @@ namespace yr::tool {
                         std::string error;
                         if (!(create ? doc->openNew(path, &error) : doc->open(path, &error))) { LOGERROR("[tool] stage", path, error); }
                         else {
-                            selScope = selId = 0;
+                            selection.clear();
                             expandedNodes.clear();
                             expandAll = true;
                             if (stagePath) { stagePath->setProperty("text", path); }
                             if (!gArgs.select.empty()) {
                                 for (uint32_t i = 0; i < doc->stage().nodeSlots(); ++i) {
                                     const Stage::NodeView v = doc->stage().nodeView(i);
-                                    if (v.path == gArgs.select) {
-                                        selScope = v.scope;
-                                        selId = v.id;
-                                    }
+                                    if (v.path == gArgs.select) { selection.set({ v.scope, v.id }); }
                                 }
                                 gArgs.select.clear();
+                            }
+                            // 툴 카메라: 이 장의 지난 상태(설정), 없으면 기본. 캡처는 늘 기본(설정에 따라 그림이 바뀌지 않게).
+                            const ToolCamera::State* st = capture ? nullptr : settings.camera(path);
+                            if (st) { camera.setState(*st); }
+                            else { camera.reset(); }
+                            viewDrag = ViewDrag::NONE;
+                            gizmo.endDrag();
+                            if (gArgs.pick) {
+                                pickAt(float(gArgs.pickX), float(gArgs.pickY), false, false, false);
+                                gArgs.pick = false;
                             }
                         }
                         treeDirty = inspectorDirty = true;
@@ -302,6 +353,8 @@ namespace yr::tool {
                 }
                 if (doc && doc->isOpen() && (addWanted || removeWanted || moveWanted)) {
                     Stage& s = doc->stage();
+                    const Selection::Node primary = selection.primary();
+                    const uint64_t selScope = primary.first, selId = primary.second;
                     const uint32_t sel = selId ? s.findId(selScope, selId) : Stage::NONE;
                     const bool selEditable = sel != Stage::NONE && s.nodeView(sel).editable();
                     if (addWanted) {
@@ -321,19 +374,35 @@ namespace yr::tool {
                         if (c->apply(*doc)) {
                             doc->history().push(std::move(c));
                             if (parentId) { expandedNodes.insert({ 0, parentId }); }
-                            selScope = 0;
-                            selId = id;
+                            selection.set({ 0, id });
                         }
                     }
                     if (removeWanted) {
-                        if (!selEditable) { LOGWARN("[tool] select a node of this stage to remove (embedded and model nodes are read only)"); }
-                        else {
-                            auto c = InsertCommand::remove(selId);
-                            if (c->apply(*doc)) {
-                                doc->history().push(std::move(c));
-                                selScope = selId = 0;
-                            }
+                        // 고른 것 중 고칠 수 있는 것을 모두(되돌리기 한 칸). 조상이 함께 고른 노드는 그 갈래와 함께 빠지므로 뺌.
+                        std::vector<uint64_t> ids;
+                        std::vector<uint8_t> picked(s.nodeSlots(), 0);
+                        for (const Selection::Node& n : selection.nodes()) {
+                            const uint32_t k = s.findId(n.first, n.second);
+                            if (k != Stage::NONE && s.nodeView(k).editable()) { picked[k] = 1; }
                         }
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            if (!picked[i]) { continue; }
+                            bool under = false;
+                            for (uint32_t p = s.nodeView(i).parent; p != Stage::NONE && !under; p = s.nodeView(p).parent) { under = picked[p] != 0; }
+                            if (!under) { ids.push_back(s.nodeView(i).id); }
+                        }
+                        if (ids.empty()) { LOGWARN("[tool] select a node of this stage to remove (embedded and model nodes are read only)"); }
+                        else if (ids.size() == 1) {
+                            auto c = InsertCommand::remove(ids[0]);
+                            if (c->apply(*doc)) { doc->history().push(std::move(c)); }
+                        }
+                        else {
+                            auto g = std::make_unique<GroupCommand>("remove nodes");
+                            for (uint64_t id : ids) { g->commands.push_back(InsertCommand::remove(id)); }
+                            if (g->apply(*doc)) { doc->history().push(std::move(g)); }
+                            else { g->revert(*doc); }
+                        }
+                        selection.prune(s);
                     }
                     if (moveWanted && moveSource < treeNodes.size()) {
                         // 끈 노드 → (새 부모, 차례). 차례는 옮긴 노드를 뺀 아이 차례(MoveCommand·Stage::move 와 같음).
@@ -399,16 +468,440 @@ namespace yr::tool {
                             treeNodes[item] = { v.scope, v.id };
                             if (!v.editable()) { tree->setItemDim(item, true); }
                             if (expandAll || expandedNodes.count({ v.scope, v.id })) { tree->setExpanded(item, true); }
-                            if (v.id && v.scope == selScope && v.id == selId) { tree->setSelected(item); }
+                            if (v.id && v.scope == selection.primary().first && v.id == selection.primary().second) { tree->setSelected(item); }
                         }
                     }
                     expandAll = false;
                 }
                 if (inspectorDirty) {
                     inspectorDirty = false;
-                    inspector.show(selScope, selId);
+                    inspector.show(selection.primary().first, selection.primary().second);
                 }
-                if (doc && view) { view->frame(doc->stage()); }
+                // ---- 뷰포트(spec-17 T3): 카메라·고르기·기즈모·윤곽·격자·아이콘 ----
+                const auto now = std::chrono::steady_clock::now();
+                const float seconds = std::min(std::chrono::duration<float>(now - lastTick).count(), 0.1f);
+                lastTick = now;
+                const bool stageOpen = doc && doc->isOpen();
+                if (stageOpen && selection.prune(doc->stage())) { treeDirty = inspectorDirty = true; }
+                if (!capture && stageOpen && viewport) {
+                    // 날기(오른쪽을 누른 채): WASD 앞뒤·옆, QE 아래·위
+                    if (viewDrag == ViewDrag::FLY) {
+                        vec3 m(0, 0, 0);
+                        if (w.isKeyDown(Key::W)) { m.z += 1.0f; }
+                        if (w.isKeyDown(Key::S)) { m.z -= 1.0f; }
+                        if (w.isKeyDown(Key::D)) { m.x += 1.0f; }
+                        if (w.isKeyDown(Key::A)) { m.x -= 1.0f; }
+                        if (w.isKeyDown(Key::E)) { m.y += 1.0f; }
+                        if (w.isKeyDown(Key::Q)) { m.y -= 1.0f; }
+                        if (m.length2() > 0.0f) {
+                            camera.fly(m, seconds);
+                            cameraDirty = true;
+                        }
+                    }
+                    // 단축키(포인터가 뷰포트 위, 입력칸 포커스·Ctrl·날기가 아닐 때): W/E/R 꼴, X 월드/로컬, F 맞추기
+                    const vec2 cur = w.cursorPos();
+                    const ui::Rect& vr = viewport->rect();
+                    const bool overView = cur.x >= vr.x && cur.y >= vr.y && cur.x < vr.x + vr.width && cur.y < vr.y + vr.height;
+                    const bool ctrlDown = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL);
+                    const bool typingNow = dynamic_cast<ui::TextField*>(root.focus()) != nullptr;
+                    if (overView && !ctrlDown && !typingNow && viewDrag != ViewDrag::FLY && !gizmo.dragging()) {
+                        if (w.isKeyDownNow(Key::W)) { gizmo.mode = GizmoMode::MOVE; }
+                        if (w.isKeyDownNow(Key::E)) { gizmo.mode = GizmoMode::ROTATE; }
+                        if (w.isKeyDownNow(Key::R)) { gizmo.mode = GizmoMode::SCALE; }
+                        if (w.isKeyDownNow(Key::X)) {
+                            gizmo.space = gizmo.space == GizmoSpace::WORLD ? GizmoSpace::LOCAL : GizmoSpace::WORLD;
+                            settings.gizmoSpace = gizmo.space;
+                            layoutDirty = true;
+                        }
+                        if (w.isKeyDownNow(Key::F) && !stageCamera) { frameWanted = true; }
+                    }
+                    // 카메라 상태는 버튼을 다 놓으면 설정에(장 경로별)
+                    if (cameraDirty && !w.isKeyDown(MouseButton::LEFT) && !w.isKeyDown(MouseButton::RIGHT) && !w.isKeyDown(MouseButton::MIDDLE)) {
+                        settings.rememberCamera(doc->path(), camera.state());
+                        layoutDirty = true;
+                        cameraDirty = false;
+                    }
+                }
+                // 뷰포트 막대: 꼴 단추는 고른 것을 selected 로, 월드/로컬·중심 글
+                {
+                    const char* modeIds[3] = { "gizmo-move", "gizmo-rotate", "gizmo-scale" };
+                    for (int i = 0; i < 3; ++i) {
+                        ui::Element* b = root.find(modeIds[i]);
+                        const bool on = int(gizmo.mode) == i;
+                        if (b && on != b->hasClass("selected")) {
+                            if (on) { b->addClass("selected"); }
+                            else { b->removeClass("selected"); }
+                        }
+                    }
+                    if (auto* b = dynamic_cast<ui::Text*>(root.find("gizmo-space"))) {
+                        const char* t = gizmo.space == GizmoSpace::LOCAL ? "Local" : "World";
+                        if (b->shownText() != t) { b->setText(t); }
+                    }
+                    if (auto* b = dynamic_cast<ui::Text*>(root.find("gizmo-pivot"))) {
+                        const char* t = gizmo.pivot == GizmoPivot::CENTER ? "Pivot: center" : "Pivot: last";
+                        if (b->shownText() != t) { b->setText(t); }
+                    }
+                }
+                if (stageOpen && view) { view->frame(doc->stage(), stageCamera ? nullptr : &camera); }
+                viewValid = false;
+                gizmoShown = false;
+                const RenderPass mainPass = view && view->node() ? view->node()->getPass() : RenderPass();
+                GfxGraph* sink = present ? static_cast<GfxGraph*>(present.get()) : static_cast<GfxGraph*>(uiNode.get());
+                // 고르기 둘째 단계: 지난 프레임에 그리고 복사한 픽셀을 읽음(콜백이 선택을 바꿈)
+                if (pickPhase == 1) {
+                    if (sink) { sink->setPredecessor(2, nullptr); }
+                    Graphics::readback(pickPass.pixelTarget(), &ToolApp::onPick, this);
+                    pickPhase = 2;
+                }
+                ViewOverlay::Frame& of = overlay.frame();
+                of.shapes.clear();
+                of.outline = false;
+                of.grid = false;
+                maskPass.draws().clear();
+                if (stageOpen && view && mainPass && mainPass.width() > 0 && mainPass.height() > 0) {
+                    Stage& s = doc->stage();
+                    const uint32_t pw = mainPass.width(), ph = mainPass.height();
+                    const float aspect = float(pw) / float(ph);
+                    const StageView::Lens& lens = view->lens();
+                    cmat4 viewM;
+                    if (!lens.global.affineInverse(&viewM)) { viewM = cmat4(); }
+                    // 보기와 같은 투영(View3D 와 같은 식) — 패스 규약은 GPU 그리기, STANDARD 는 CPU 셈
+                    auto projection = [&](ClipConvention c) {
+                        if (lens.perspective) {
+                            return std::isinf(lens.zFar) ? perspectiveInfinite<cmat4>(lens.fovY, aspect, lens.zNear, c)
+                                                         : perspective<cmat4>(lens.fovY, aspect, lens.zNear, lens.zFar, c);
+                        }
+                        const float hh = lens.height * 0.5f, hw = hh * aspect;
+                        return orthographic<cmat4>(-hw, hw, -hh, hh, lens.zNear, lens.zFar, c);
+                    };
+                    const cmat4 passVP = projection(mainPass.clipConvention()) * viewM;
+                    GizmoView& gv = gizmoView;
+                    gv.viewProj = projection(ClipConvention::STANDARD) * viewM;
+                    if (!gv.viewProj.inverse(&gv.invViewProj)) { gv.invViewProj = cmat4(); }
+                    gv.eye = vec3(lens.global.entry[12], lens.global.entry[13], lens.global.entry[14]);
+                    gv.forward = vec3(lens.global.entry[8], lens.global.entry[9], lens.global.entry[10]).normal();
+                    gv.right = vec3(lens.global.entry[0], lens.global.entry[1], lens.global.entry[2]).normal();
+                    gv.viewport = vec2(float(pw), float(ph));
+                    gv.perspective = lens.perspective;
+                    gv.fovY = lens.fovY;
+                    gv.orthoHeight = lens.height;
+                    viewValid = std::isfinite(gv.forward.length2()) && std::isfinite(gv.right.length2());
+                    const vec3 camUp = gv.forward.cross(gv.right);
+
+                    // F: 선택(없으면 장 전체)의 월드 경계에 맞춤
+                    if (frameWanted) {
+                        frameWanted = false;
+                        vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+                        bool any = false;
+                        std::vector<uint8_t> in(s.nodeSlots(), 0);
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            const Stage::NodeView v = s.nodeView(i);
+                            if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                            in[i] = selection.empty() || selection.contains({ v.scope, v.id }) || (v.parent != Stage::NONE && in[v.parent]);
+                            if (!in[i]) { continue; }
+                            std::vector<RenderItem3D<>*> items;
+                            if (const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>()) {
+                                if (r->item) { items.push_back(r->item); }
+                                for (RenderItem3D<>* it : r->items) { items.push_back(it); }
+                            }
+                            for (RenderItem3D<>* it : items) {
+                                if (!it) { continue; }
+                                vec3 bmin, bmax;
+                                if (it->getLocalBoundsKind() == SceneBounds::AABB) {
+                                    const AABB3D b = it->getLocalAABB();
+                                    if (b.isEmpty()) { continue; }
+                                    bmin = vec3(b.min);
+                                    bmax = vec3(b.max);
+                                }
+                                else {
+                                    const Sphere sp = it->getLocalSphere();
+                                    bmin = vec3(sp.center) - vec3(sp.radius);
+                                    bmax = vec3(sp.center) + vec3(sp.radius);
+                                }
+                                const cmat4 m = it->source.getGlobalTransform();
+                                for (int c = 0; c < 8; ++c) {
+                                    const vec4 p = m * vec4(c & 1 ? bmax.x : bmin.x, c & 2 ? bmax.y : bmin.y, c & 4 ? bmax.z : bmin.z, 1.0f);
+                                    for (size_t k = 0; k < 3; ++k) {
+                                        lo[k] = std::min(lo[k], p[k]);
+                                        hi[k] = std::max(hi[k], p[k]);
+                                    }
+                                    any = true;
+                                }
+                            }
+                            if (items.empty()) {
+                                if (const auto t = v.entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>()) {
+                                    if (t->transform) {
+                                        const vec3 p = t->transform->getGlobalPosition();
+                                        for (size_t k = 0; k < 3; ++k) {
+                                            lo[k] = std::min(lo[k], p[k]);
+                                            hi[k] = std::max(hi[k], p[k]);
+                                        }
+                                        any = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (any && camera.frame(AABB3D(vec4(lo, 0.0f), vec4(hi, 0.0f)), StageView::TOOL_FOV, aspect)) { cameraDirty = true; }
+                    }
+
+                    // 그릴 것 모으기(고르기·가림): 항목 하나 → ID 그리기 하나(위치만 — F32×3 이 아닌 꼴은 건너뜀)
+                    auto addItem = [&](RenderItem3D<>* it, float value, std::vector<IdPass::Draw>& out) {
+                        if (!it) { return; }
+                        const SceneGeometry& g = it->getGeometry();
+                        if (!g.mesh || g.kind == SceneGeometryKind::NONE) { return; }
+                        IdPass::Draw d;
+                        d.mesh = g.mesh;
+                        d.first = g.first;
+                        d.count = g.count;
+                        if (!g.vertexLayout.empty()) {
+                            const MeshVertexLayout::Entry* e = g.vertexLayout.find(VertexSemantic::POSITION);
+                            if (!e || e->type != uint8_t(VertexType::F32) || e->components != 3) { return; }
+                            d.stride = g.vertexLayout.stride;
+                            d.positionOffset = e->offset;
+                        }
+                        d.mvp = passVP * it->source.getGlobalTransform();
+                        d.value = value;
+                        out.push_back(d);
+                    };
+                    // 노드마다 아이콘(빛·카메라): 화면 크기 일정, 회전은 노드의 전역(크기 뺌)
+                    struct Icon {
+                        uint32_t slot;
+                        OverlayMesh mesh;
+                        cmat4 model;
+                    };
+                    std::vector<Icon> icons;
+                    if (settings.showIcons) {
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            const Stage::NodeView v = s.nodeView(i);
+                            if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                            cmat4 g;
+                            OverlayMesh mesh = OverlayMesh::COUNT;
+                            float spread = 1.0f;
+                            if (const auto c = v.entity.getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>()) {
+                                if (c->transform) {
+                                    g = c->transform->getGlobalTransform();
+                                    mesh = OverlayMesh::FRUSTUM;
+                                }
+                            }
+                            if (const auto l = v.entity.getComponent<StageLight, NEVER, 0, Reap::MarkCompact>()) {
+                                if (l->light) {
+                                    g = l->light->source.getGlobalTransform();
+                                    const LightType type = l->light->getType();
+                                    mesh = type == LightType::DIRECTIONAL ? OverlayMesh::ARROW : type == LightType::SPOT ? OverlayMesh::CONE : OverlayMesh::CIRCLE;
+                                    if (type == LightType::SPOT) { spread = std::min(std::tan(std::min(l->light->getOuterAngle(), 1.4f)), 3.0f); }
+                                }
+                            }
+                            if (mesh == OverlayMesh::COUNT) { continue; }
+                            const vec3 pos(g.entry[12], g.entry[13], g.entry[14]);
+                            // 보고 있는 장 카메라 자신은 그리지 않음
+                            if (pos.distance(gv.eye) < 1e-3f) { continue; }
+                            const float size = 30.0f * gv.worldPerPixel(pos);
+                            vec3 ax = vec3(g.entry[0], g.entry[1], g.entry[2]).normal(), ay = vec3(g.entry[4], g.entry[5], g.entry[6]).normal(),
+                                 az = vec3(g.entry[8], g.entry[9], g.entry[10]).normal();
+                            if (mesh == OverlayMesh::CIRCLE) {
+                                // 점빛: 카메라를 마주보는 원
+                                ax = gv.right;
+                                ay = camUp;
+                                az = gv.forward;
+                            }
+                            const float lx = mesh == OverlayMesh::CONE ? size * spread : size * 0.5f;
+                            cmat4 model;
+                            for (int k = 0; k < 3; ++k) {
+                                model.entry[k] = ax[size_t(k)] * (mesh == OverlayMesh::ARROW ? size * 0.5f : lx);
+                                model.entry[4 + k] = ay[size_t(k)] * (mesh == OverlayMesh::ARROW ? size * 0.5f : lx);
+                                model.entry[8 + k] = az[size_t(k)] * size;
+                                model.entry[12 + k] = pos[size_t(k)];
+                            }
+                            icons.push_back({ i, mesh, model });
+                        }
+                    }
+                    // 고르기 첫 단계: 모든 노드를 칸 번호 + 1 로, 아이콘은 카메라를 마주보는 판으로
+                    if (pickWanted && pickPhase == 0 && pickPass.node() && sink) {
+                        pickWanted = false;
+                        std::vector<IdPass::Draw>& draws = pickPass.draws();
+                        draws.clear();
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            const Stage::NodeView v = s.nodeView(i);
+                            if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                            const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                            if (!r) { continue; }
+                            addItem(r->item, float(i + 1), draws);
+                            for (RenderItem3D<>* it : r->items) { addItem(it, float(i + 1), draws); }
+                        }
+                        for (const Icon& ic : icons) {
+                            const vec3 pos(ic.model.entry[12], ic.model.entry[13], ic.model.entry[14]);
+                            const float size = 16.0f * gv.worldPerPixel(pos);
+                            cmat4 model;
+                            for (int k = 0; k < 3; ++k) {
+                                model.entry[k] = gv.right[size_t(k)] * size;
+                                model.entry[4 + k] = camUp[size_t(k)] * size;
+                                model.entry[8 + k] = gv.forward[size_t(k)];
+                                model.entry[12 + k] = pos[size_t(k)];
+                            }
+                            IdPass::Draw d;
+                            d.mesh = overlay.mesh(OverlayMesh::BILLBOARD);
+                            d.stride = ViewOverlay::STRIDE;
+                            d.mvp = passVP * model;
+                            d.value = float(ic.slot + 1);
+                            draws.push_back(d);
+                        }
+                        pickPass.prepare();
+                        const float px = std::floor(pickPixel.x), py = std::floor(pickPixel.y);
+                        if (px >= 0 && py >= 0 && px < float(pw) && py < float(ph) && pickPass.copyPixel(uint32_t(px), uint32_t(py))) {
+                            sink->setPredecessor(2, pickPass.node());
+                            pickPhase = 1;
+                        }
+                        else {
+                            LOGWARN("[tool] pick outside the viewport", pickPixel.x, pickPixel.y);
+                            pickDone = true;
+                        }
+                    }
+                    // 가림(윤곽): 고른 노드와 그 아래 갈래(읽기만 노드도)
+                    if (!selection.empty()) {
+                        std::vector<uint8_t> in(s.nodeSlots(), 0);
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            const Stage::NodeView v = s.nodeView(i);
+                            if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                            in[i] = (v.id && selection.contains({ v.scope, v.id })) || (v.parent != Stage::NONE && in[v.parent]);
+                            if (!in[i]) { continue; }
+                            const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                            if (!r) { continue; }
+                            addItem(r->item, 1.0f, maskPass.draws());
+                            for (RenderItem3D<>* it : r->items) { addItem(it, 1.0f, maskPass.draws()); }
+                        }
+                        maskPass.prepare();
+                    }
+                    of.outline = !maskPass.draws().empty();
+                    if (overlay.node()) { overlay.node()->setPredecessor(2, of.outline ? maskPass.node() : nullptr); }
+                    for (int k = 0; k < 4; ++k) { of.outlineColor[size_t(k)] = outlineColor[k]; }
+                    // 격자: 칸은 카메라 높이에 따라 10 배씩, 가운데는 큰 칸에 맞춰 카메라 아래
+                    of.viewProj = passVP;
+                    of.eye = gv.eye;
+                    of.grid = settings.showGrid;
+                    {
+                        const float h = std::max(std::fabs(gv.eye.y), 0.05f);
+                        const float cell = std::pow(10.0f, std::floor(std::log10(h)));
+                        of.gridCell = cell;
+                        of.gridFade = cell * 60.0f;
+                        of.gridExtent = cell * 80.0f;
+                        const float big = cell * 10.0f;
+                        of.gridCenter = vec2(std::round(gv.eye.x / big) * big, std::round(gv.eye.z / big) * big);
+                    }
+                    // 아이콘(고른 것은 윤곽 색)
+                    for (const Icon& ic : icons) {
+                        ViewOverlay::Shape sh;
+                        sh.mesh = ic.mesh;
+                        sh.mvp = passVP * ic.model;
+                        sh.width = 1.5f;
+                        const Stage::NodeView v = s.nodeView(ic.slot);
+                        const bool picked = v.id && selection.contains({ v.scope, v.id });
+                        sh.color = picked ? vec4(outlineColor[0], outlineColor[1], outlineColor[2], 1.0f)
+                                 : ic.mesh == OverlayMesh::FRUSTUM ? vec4(0.85f, 0.87f, 0.9f, 0.9f) : vec4(1.0f, 0.86f, 0.35f, 0.9f);
+                        of.shapes.push_back(sh);
+                    }
+                    // 기즈모: 고른 것 중 고칠 수 있고 Transform 이 있는 노드(읽기만 노드에는 뜨지 않음 — P4)
+                    std::vector<Transform3D<>*> targets;
+                    for (const Selection::Node& n : selection.nodes()) {
+                        const uint32_t k = s.findId(n.first, n.second);
+                        if (k == Stage::NONE || !s.nodeView(k).editable()) { continue; }
+                        const auto t = s.nodeView(k).entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                        if (t && t->transform) { targets.push_back(t->transform); }
+                    }
+                    gizmoShown = !targets.empty() && viewValid;
+                    if (gizmoShown && !gizmo.dragging()) {
+                        const cmat4 g = targets.back()->getGlobalTransform();
+                        vec3 origin(g.entry[12], g.entry[13], g.entry[14]);
+                        if (gizmo.pivot == GizmoPivot::CENTER) {
+                            vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
+                            for (Transform3D<>* t : targets) {
+                                const vec3 p = t->getGlobalPosition();
+                                for (size_t k = 0; k < 3; ++k) {
+                                    lo[k] = std::min(lo[k], p[k]);
+                                    hi[k] = std::max(hi[k], p[k]);
+                                }
+                            }
+                            origin = (lo + hi) * 0.5f;
+                        }
+                        quat axes;
+                        if (gizmo.space == GizmoSpace::LOCAL) {
+                            vec3 t, sc;
+                            if (!decompose(g, &t, &axes, &sc)) { axes = quat(); }
+                        }
+                        gizmo.place(origin, axes);
+                    }
+                    if (gizmoShown) {
+                        const float k = gizmo.unit(gv);
+                        const vec3 o = gizmo.origin();
+                        const vec4 axisColors[3] = { vec4(0.92f, 0.28f, 0.24f, 1.0f), vec4(0.42f, 0.80f, 0.30f, 1.0f), vec4(0.27f, 0.52f, 0.96f, 1.0f) };
+                        const vec4 hot(1.0f, 0.86f, 0.10f, 1.0f);
+                        const GizmoHandle axisHandles[3] = { GizmoHandle::X, GizmoHandle::Y, GizmoHandle::Z };
+                        const GizmoHandle lit = gizmo.dragging() ? gizmo.active() : gizmo.hover;
+                        const vec3 a[3] = { gizmo.axis(0), gizmo.axis(1), gizmo.axis(2) };
+                        // 열(x·y·z 축, 자리)로 모델 행렬
+                        auto basis = [](const vec3& p, const vec3& x, const vec3& y, const vec3& z) {
+                            cmat4 m;
+                            for (int c = 0; c < 3; ++c) {
+                                m.entry[c] = x[size_t(c)];
+                                m.entry[4 + c] = y[size_t(c)];
+                                m.entry[8 + c] = z[size_t(c)];
+                                m.entry[12 + c] = p[size_t(c)];
+                            }
+                            return m;
+                        };
+                        auto push = [&](OverlayMesh mesh, const cmat4& model, const vec4& color, const vec4& clip) {
+                            ViewOverlay::Shape sh;
+                            sh.mesh = mesh;
+                            sh.mvp = passVP * model;
+                            sh.color = color;
+                            sh.clip = clip;
+                            of.shapes.push_back(sh);
+                        };
+                        const vec4 noClip(0, 0, 0, 1);
+                        const vec3 toCam = gv.perspective ? (gv.eye - o).normal() : -gv.forward;
+                        if (gizmo.mode == GizmoMode::MOVE) {
+                            const int planes[3][3] = { { 2, 0, 1 }, { 0, 1, 2 }, { 1, 2, 0 } };
+                            const GizmoHandle planeHandles[3] = { GizmoHandle::XY, GizmoHandle::YZ, GizmoHandle::ZX };
+                            for (int i = 0; i < 3; ++i) {
+                                const vec3& u = a[planes[i][1]];
+                                const vec3& v = a[planes[i][2]];
+                                vec4 c = lit == planeHandles[i] ? hot : axisColors[planes[i][0]];
+                                c.w = 0.35f;
+                                push(OverlayMesh::SQUARE, basis(o + (u + v) * (0.25f * k), u * (0.3f * k), v * (0.3f * k), a[planes[i][0]]), c, noClip);
+                            }
+                            for (int i = 0; i < 3; ++i) {
+                                const vec3& u = a[(i + 1) % 3];
+                                const vec3& v = a[(i + 2) % 3];
+                                push(OverlayMesh::ARROW, basis(o, u * k, v * k, a[i] * (1.15f * k)), lit == axisHandles[i] ? hot : axisColors[i], noClip);
+                            }
+                            push(OverlayMesh::CIRCLE, basis(o, gv.right * (0.12f * k), camUp * (0.12f * k), gv.forward), lit == GizmoHandle::CENTER ? hot : vec4(0.95f, 0.95f, 0.95f, 1.0f),
+                                 noClip);
+                        }
+                        else if (gizmo.mode == GizmoMode::ROTATE) {
+                            for (int i = 0; i < 3; ++i) {
+                                const vec3& u = a[(i + 1) % 3];
+                                const vec3& v = a[(i + 2) % 3];
+                                // 뒤쪽 반은 버림: 물체 공간 면 (k·u·t, k·v·t, ·, 0)
+                                const vec4 clip(k * u.dot(toCam), k * v.dot(toCam), 0.0f, 0.0f);
+                                push(OverlayMesh::CIRCLE, basis(o, u * k, v * k, a[i] * k), lit == axisHandles[i] ? hot : axisColors[i], clip);
+                            }
+                            push(OverlayMesh::CIRCLE, basis(o, gv.right * (1.2f * k), camUp * (1.2f * k), gv.forward),
+                                 lit == GizmoHandle::SCREEN ? hot : vec4(0.85f, 0.85f, 0.85f, 1.0f), noClip);
+                            push(OverlayMesh::CIRCLE, basis(o, gv.right * k, camUp * k, gv.forward), vec4(0.6f, 0.6f, 0.6f, 0.5f), noClip);
+                        }
+                        else {
+                            for (int i = 0; i < 3; ++i) {
+                                const vec3& u = a[(i + 1) % 3];
+                                const vec3& v = a[(i + 2) % 3];
+                                const vec4 c = lit == axisHandles[i] ? hot : axisColors[i];
+                                push(OverlayMesh::LINE, basis(o, u, v, a[i] * k), c, noClip);
+                                push(OverlayMesh::BOX, basis(o + a[i] * k, u * (0.07f * k), v * (0.07f * k), a[i] * (0.07f * k)), c, noClip);
+                            }
+                            push(OverlayMesh::BOX, basis(o, a[0] * (0.09f * k), a[1] * (0.09f * k), a[2] * (0.09f * k)),
+                                 lit == GizmoHandle::CENTER ? hot : vec4(0.9f, 0.9f, 0.9f, 1.0f), noClip);
+                        }
+                    }
+                }
+                if (overlay.node() && !of.outline) { overlay.node()->setPredecessor(2, nullptr); }
                 if (titleBar) {
                     const std::string title = doc && doc->isOpen() ? "Ouroboros  -  " + doc->path() + (doc->history().dirty() ? " *" : "") : std::string("Ouroboros");
                     if (title != shownTitle) {
@@ -421,6 +914,13 @@ namespace yr::tool {
                 if (!capture) { return; }
 
                 // ---- 캡처: 화면 밖 패스에 그리고 N 번째 프레임을 읽음 ----
+                // --pick 이 끝나고(읽기·선택) 윤곽·기즈모가 한 번 그려질 때까지 마지막 프레임을 미룸(상한 120 프레임)
+                if (frame + 1 >= gArgs.frames && (pickWanted || pickPhase != 0 || captureHold > 0) && captureWaits < 120) {
+                    ++captureWaits;
+                    if (captureHold > 0 && !pickWanted && pickPhase == 0) { --captureHold; }
+                    uiNode->run(uint64_t(Context::frameSN));
+                    return;
+                }
                 ++frame;
                 if (frame < gArgs.frames) {
                     uiNode->run(uint64_t(Context::frameSN));
@@ -435,6 +935,61 @@ namespace yr::tool {
                 }
                 if (pendingReadback == 0) { close(); }
             }
+
+            /// 고르기 읽기(T3 P2): 픽셀 값 = 칸 번호 + 1(0 = 없음). 바깥 노드로 바꾸고(Alt 면 그대로) 수식키대로 선택을 바꿉니다(P3).
+            static void onPick(const ReadbackResult& r, void* user) {
+                ToolApp* self = static_cast<ToolApp*>(user);
+                self->pickPhase = 0;
+                self->pickDone = true;
+                self->captureHold = 2;
+                if (r.result != GfxResult::OK || !r.data || r.size < sizeof(float)) {
+                    LOGERROR("[tool] pick readback", unsigned(r.result));
+                    return;
+                }
+                float value = 0.0f;
+                std::memcpy(&value, r.data, sizeof(float));
+                self->applyPick(value);
+            }
+
+            /// 고르기 결과를 선택에 넣습니다(T7 의 조작 꼴 — 값은 ID 타깃의 픽셀 값).
+            void applyPick(float value) {
+                if (!doc || !doc->isOpen()) { return; }
+                const Stage& s = doc->stage();
+                const long id = std::lround(value);
+                uint32_t slot = id >= 1 && uint64_t(id) <= s.nodeSlots() ? uint32_t(id - 1) : Stage::NONE;
+                if (slot != Stage::NONE && !pickAlt) { slot = Selection::outer(s, slot); }
+                // 번호 없는 노드(모델 펼치기)는 고를 수 없어 바깥으로
+                if (slot != Stage::NONE && !s.nodeView(slot).id) { slot = Selection::outer(s, slot); }
+                const Selection::Node n = slot != Stage::NONE ? Selection::Node{ s.nodeView(slot).scope, s.nodeView(slot).id } : Selection::Node{ 0, 0 };
+                if (pickCtrl) { selection.toggle(n); }
+                else if (pickShift) { selection.add(n); }
+                else { selection.set(n); }
+                LOGWITH("[tool] pick", int(pickPixel.x), int(pickPixel.y), "->",
+                        slot != Stage::NONE ? (s.nodeView(slot).path.empty() ? std::string("(no key)") : std::string(s.nodeView(slot).path)) : std::string("none"));
+                treeDirty = inspectorDirty = true;
+            }
+
+        public:
+            /// 선택을 칸들로 바꿉니다(T7 의 조작 꼴 — 되돌리기 기록에 남지 않음). 마지막이 primary.
+            void setSelection(const std::vector<Selection::Node>& nodes) {
+                selection.clear();
+                for (const Selection::Node& n : nodes) { selection.add(n); }
+                treeDirty = inspectorDirty = true;
+            }
+
+            /// 뷰포트 픽셀 (x, y) 를 누른 것처럼 고릅니다(T7 의 조작 꼴, --pick). 결과는 1~2 프레임 뒤(onPick).
+            void pickAt(float x, float y, bool ctrl, bool shift, bool alt) {
+                pickWanted = true;
+                pickPixel = vec2(x, y);
+                pickCtrl = ctrl;
+                pickShift = shift;
+                pickAlt = alt;
+            }
+
+        private:
+            uint32_t captureHold = 0, captureWaits = 0;
+            /// 명령줄 --pick 이 있었는가(캡처 검사가 결과를 봄).
+            bool pickExpected = false;
 
             static void onReadback(const ReadbackResult& r, void* user) {
                 ToolApp* self = static_cast<ToolApp*>(user);
@@ -543,6 +1098,10 @@ namespace yr::tool {
                         expect(titleBar->rect().x + 1, titleBar->rect().y + 1, c, "titlebar");
                     }
                 }
+                if (pickExpected && !pickDone) {
+                    LOGERROR("[tool] check --pick gave no result before the capture");
+                    ++failed;
+                }
                 YR_LOG("[tool] capture checks %u, failed %u\n", checked, failed);
                 if (failed || checked < 2) { checkFailed = true; }
             }
@@ -589,6 +1148,13 @@ namespace yr::tool {
                 // ---- 장 편집(T2): 뷰포트 렌더러(S)·Lit 머티리얼 로더(기술은 임베드 팩의 tool/lit)·등록표(빌트인 → 편집 표식 → 게임) ----
                 view = std::make_unique<StageView>();
                 if (!view->create()) { fail("stage view"); return false; }
+                // 뷰포트 툴 그리기(T3): 고르기 R32_FLOAT(엔진에 R32_UINT 가 생기면 바꿈)·윤곽 가림 R8·겹그리기
+                if (!pickPass.create(TextureFormat::R32_FLOAT) || !maskPass.create(TextureFormat::R8_UNORM) || !overlay.create()) {
+                    fail("viewport tools");
+                    return false;
+                }
+                gizmo.space = settings.gizmoSpace;
+                gizmo.pivot = settings.gizmoPivot;
                 {
                     AssetReceipt<PipelineDescriptor> slot;
                     assets->order<PipelineDescriptor>("tool/lit", &slot);
@@ -614,6 +1180,7 @@ namespace yr::tool {
                 if (!buildUi()) { return false; }
                 // 캡처는 설정에 쓰지 않으므로 프로젝트·장을 명령줄대로 열어도 됨(최근 목록은 이번에만)
                 if (!gArgs.project.empty()) { openProject(gArgs.project, false); }
+                pickExpected = gArgs.pick;
                 if (!gArgs.stage.empty()) {
                     if (!hasProject) { fail("--stage needs a project"); return false; }
                     stageWanted = gArgs.stage;
@@ -776,18 +1343,234 @@ namespace yr::tool {
                     for (const LogBuffer::Line& l : history) { logList->append(l.level, l.text); }
                 }
 
-                // ---- 뷰포트: 크기가 바뀌면 장 보기의 패스 노드를 새로(보기가 기록, P8) ----
+                // ---- 뷰포트: 크기가 바뀌면 장 보기·고르기·가림·겹그리기 패스 노드를 새로(보기가 기록, P8) ----
+                // 입력(T3): 왼쪽 = 기즈모 끌기 또는 고르기(Alt = 궤도), 가운데 = 화면 이동, 오른쪽 = 날기(Alt = 거리), 휠 = 거리·날기 속도.
                 viewport->setEventHandler([this](ui::Element&, const ui::Event& ev) {
-                    if (ev.type != ui::EventType::RESIZE || !(ev.size.x >= 1) || !(ev.size.y >= 1)) { return false; }
-                    std::unique_ptr<PassGraph> old;
-                    PassGraph* n = view->resize(uint32_t(ev.size.x), uint32_t(ev.size.y), &old);
-                    if (!n) { return false; }
-                    if (present) { present->setPredecessor(1, n); }
-                    if (uiNode) { uiNode->setPredecessor(1, n); }
-                    viewport->setTexture(n->getPass().colorTarget(0));
-                    if (old) { retired.push_back({ ticks + 4, std::move(old) }); }
+                    if (ev.type == ui::EventType::RESIZE) {
+                        if (!(ev.size.x >= 1) || !(ev.size.y >= 1)) { return false; }
+                        const uint32_t pw = uint32_t(ev.size.x), ph = uint32_t(ev.size.y);
+                        std::unique_ptr<PassGraph> old, oldPick, oldMask, oldOverlay;
+                        PassGraph* n = view->resize(pw, ph, &old);
+                        if (!n) { return false; }
+                        PassGraph* mask = maskPass.resize(pw, ph, &oldMask);
+                        pickPass.resize(pw, ph, &oldPick);
+                        PassGraph* top = overlay.resize(n->getPass(), mask ? mask->getPass() : RenderPass(), &oldOverlay);
+                        if (top) { top->setPredecessor(1, n); }
+                        GfxGraph* last = top ? static_cast<GfxGraph*>(top) : static_cast<GfxGraph*>(n);
+                        if (present) { present->setPredecessor(1, last); }
+                        if (uiNode) { uiNode->setPredecessor(1, last); }
+                        if (pickPhase == 1) { pickPhase = 0; }   // 복사 요청은 옛 노드와 함께 버림
+                        viewport->setTexture(n->getPass().colorTarget(0));
+                        for (std::unique_ptr<PassGraph>* o : { &old, &oldPick, &oldMask, &oldOverlay }) {
+                            if (*o) { retired.push_back({ ticks + 4, std::move(*o) }); }
+                        }
+                        return false;
+                    }
+                    if (!doc || !doc->isOpen() || capture) { return false; }
+                    const ui::Rect& vr = viewport->rect();
+                    if (!(vr.width > 0) || !(vr.height > 0)) { return false; }
+                    const float sx = float(viewport->pixelWidth()) / vr.width, sy = float(viewport->pixelHeight()) / vr.height;
+                    const vec2 pixel((ev.pos.x - vr.x) * sx, (ev.pos.y - vr.y) * sy);
+                    Window& w = Window::getMainWindow();
+                    const bool alt = w.isKeyDown(Key::LEFT_ALT) || w.isKeyDown(Key::RIGHT_ALT);
+                    Ray3D ray;
+                    const bool hasRay = viewValid && gizmoView.ray(vec2(pixel.x + 0.5f, pixel.y + 0.5f), &ray);
+                    if (ev.type == ui::EventType::POINTER_DOWN) {
+                        if (viewDrag != ViewDrag::NONE) { return true; }
+                        if (ev.pointer == -1) {
+                            if (alt && !stageCamera) { viewDrag = ViewDrag::ORBIT; }
+                            else {
+                                const GizmoHandle h = gizmoShown && hasRay ? gizmo.hit(gizmoView, ray) : GizmoHandle::NONE;
+                                if (h != GizmoHandle::NONE && gizmo.beginDrag(h, gizmoView, ray)) {
+                                    // 끌 노드들의 시작 지역 값과 부모 전역(부모 노드에 Transform 이 없으면 맨 위 — 놓기와 같음)
+                                    gizmoNodes.clear();
+                                    gizmoMoved = false;
+                                    const Stage& s = doc->stage();
+                                    for (const Selection::Node& sn : selection.nodes()) {
+                                        const uint32_t k = s.findId(sn.first, sn.second);
+                                        if (k == Stage::NONE || !s.nodeView(k).editable()) { continue; }
+                                        const Stage::NodeView v = s.nodeView(k);
+                                        const auto t = v.entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                                        if (!t || !t->transform) { continue; }
+                                        GizmoNode g;
+                                        g.id = v.id;
+                                        g.start.position = t->transform->getLocalPosition();
+                                        g.start.rotation = t->transform->getLocalRotation();
+                                        g.start.scale = t->transform->getLocalScale();
+                                        if (v.parent != Stage::NONE) {
+                                            const auto pt = s.nodeView(v.parent).entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                                            if (pt && pt->transform) { g.parent = pt->transform->getGlobalTransform(); }
+                                        }
+                                        gizmoNodes.push_back(g);
+                                    }
+                                    viewDrag = ViewDrag::GIZMO;
+                                }
+                                else {
+                                    const bool ctrl = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL);
+                                    const bool shift = w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT);
+                                    pickAt(pixel.x, pixel.y, ctrl, shift, alt);
+                                    return true;
+                                }
+                            }
+                        }
+                        else if (ev.pointer == -3 && !stageCamera) { viewDrag = ViewDrag::PAN; }
+                        else if (ev.pointer == -2 && !stageCamera) { viewDrag = alt ? ViewDrag::DOLLY : ViewDrag::FLY; }
+                        if (viewDrag == ViewDrag::NONE) { return false; }
+                        dragPointer = ev.pointer;
+                        dragLast = ev.pos;
+                        return true;
+                    }
+                    if (ev.type == ui::EventType::POINTER_MOVE) {
+                        if (viewDrag == ViewDrag::NONE) {
+                            const GizmoHandle h = gizmoShown && hasRay ? gizmo.hit(gizmoView, ray) : GizmoHandle::NONE;
+                            gizmo.hover = h;
+                            return false;
+                        }
+                        if (ev.pointer != dragPointer) { return false; }
+                        const float dx = (ev.pos.x - dragLast.x) * sx, dy = (ev.pos.y - dragLast.y) * sy;
+                        dragLast = ev.pos;
+                        if (viewDrag == ViewDrag::ORBIT) { camera.orbit(dx, dy); }
+                        else if (viewDrag == ViewDrag::PAN) { camera.pan(dx, dy, camera.worldPerPixel(StageView::TOOL_FOV, float(viewport->pixelHeight()))); }
+                        else if (viewDrag == ViewDrag::DOLLY) { camera.dolly(-dy * 0.02f); }
+                        else if (viewDrag == ViewDrag::FLY) { camera.look(dx, dy); }
+                        else if (viewDrag == ViewDrag::GIZMO && hasRay) {
+                            // 시작부터의 변화를 노드마다 바로(살아 있는 부품 — 축 3), 놓을 때 한 명령으로
+                            const bool ctrl = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL);
+                            const GizmoDelta d = gizmo.drag(gizmoView, ray, ctrl ? &settings.snap : nullptr);
+                            Stage& s = doc->stage();
+                            for (const GizmoNode& g : gizmoNodes) {
+                                const uint32_t k = s.findId(0, g.id);
+                                if (k == Stage::NONE) { continue; }
+                                const Gizmo::Local l = Gizmo::apply(g.start, g.parent, d);
+                                StageValue p, r, c;
+                                p.kind = r.kind = c.kind = StageValue::Kind::NUMBERS;
+                                p.count = c.count = 3;
+                                r.count = 4;
+                                for (size_t i = 0; i < 3; ++i) {
+                                    p.numbers[i] = double(l.position[i]);
+                                    c.numbers[i] = double(l.scale[i]);
+                                }
+                                for (size_t i = 0; i < 4; ++i) { r.numbers[i] = double(l.rotation.entry[i]); }
+                                s.setField(k, "Transform", "position", p, doc->registry(), doc->assets());
+                                s.setField(k, "Transform", "rotation", r, doc->registry(), doc->assets());
+                                s.setField(k, "Transform", "scale", c, doc->registry(), doc->assets());
+                            }
+                            gizmoMoved = true;
+                        }
+                        if (viewDrag != ViewDrag::GIZMO) { cameraDirty = true; }
+                        return true;
+                    }
+                    if ((ev.type == ui::EventType::POINTER_UP || ev.type == ui::EventType::POINTER_CANCEL) && viewDrag != ViewDrag::NONE && ev.pointer == dragPointer) {
+                        if (viewDrag == ViewDrag::GIZMO) {
+                            // 끌기 한 번 = 명령 하나(바뀐 칸만, 노드 여럿이면 묶음 — T2 P4)
+                            gizmo.endDrag();
+                            Stage& s = doc->stage();
+                            const char* what = gizmo.mode == GizmoMode::MOVE ? "gizmo move" : gizmo.mode == GizmoMode::ROTATE ? "gizmo rotate" : "gizmo scale";
+                            auto group = std::make_unique<GroupCommand>(what);
+                            for (const GizmoNode& g : gizmoNodes) {
+                                const uint32_t k = s.findId(0, g.id);
+                                if (k == Stage::NONE || !gizmoMoved) { continue; }
+                                const char* fields[3] = { "position", "rotation", "scale" };
+                                for (int f = 0; f < 3; ++f) {
+                                    StageValue before, after;
+                                    before.kind = StageValue::Kind::NUMBERS;
+                                    before.count = f == 1 ? 4 : 3;
+                                    for (size_t i = 0; i < 4; ++i) {
+                                        before.numbers[i] = double(f == 0 ? (i < 3 ? g.start.position[i] : 0.0f)
+                                                                 : f == 1 ? g.start.rotation.entry[i] : (i < 3 ? g.start.scale[i] : 0.0f));
+                                    }
+                                    if (!s.getField(k, "Transform", fields[f], &after)) { continue; }
+                                    bool same = after.kind == before.kind && after.count == before.count;
+                                    for (size_t i = 0; same && i < before.count; ++i) { same = std::fabs(after.numbers[i] - before.numbers[i]) <= 1e-7; }
+                                    if (!same) { group->commands.push_back(std::make_unique<SetFieldCommand>(g.id, "Transform", fields[f], before, after)); }
+                                }
+                            }
+                            if (group->commands.size() == 1) { doc->history().push(std::move(group->commands[0])); }
+                            else if (!group->commands.empty()) { doc->history().push(std::move(group)); }
+                            gizmoNodes.clear();
+                            inspectorDirty = true;
+                        }
+                        viewDrag = ViewDrag::NONE;
+                        return true;
+                    }
+                    if (ev.type == ui::EventType::WHEEL && !stageCamera) {
+                        if (viewDrag == ViewDrag::FLY) { camera.changeFlySpeed(ev.delta.y); }
+                        else { camera.dolly(ev.delta.y); }
+                        cameraDirty = true;
+                        return true;
+                    }
                     return false;
                 });
+
+                // ---- 뷰포트 막대(T3): 기즈모 꼴·월드/로컬·중심·스냅 값·보이기·장 카메라 ----
+                {
+                    const char* modeIds[3] = { "gizmo-move", "gizmo-rotate", "gizmo-scale" };
+                    for (int i = 0; i < 3; ++i) {
+                        if (ui::Element* b = root.find(modeIds[i])) {
+                            b->setEventHandler([this, i](ui::Element&, const ui::Event& ev) {
+                                if (ev.type == ui::EventType::CLICK && !gizmo.dragging()) { gizmo.mode = GizmoMode(i); }
+                                return false;
+                            });
+                        }
+                    }
+                    if (ui::Element* b = root.find("gizmo-space")) {
+                        b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CLICK || gizmo.dragging()) { return false; }
+                            gizmo.space = gizmo.space == GizmoSpace::WORLD ? GizmoSpace::LOCAL : GizmoSpace::WORLD;
+                            settings.gizmoSpace = gizmo.space;
+                            if (!capture) { layoutDirty = true; }
+                            return false;
+                        });
+                    }
+                    if (ui::Element* b = root.find("gizmo-pivot")) {
+                        b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CLICK || gizmo.dragging()) { return false; }
+                            gizmo.pivot = gizmo.pivot == GizmoPivot::LAST ? GizmoPivot::CENTER : GizmoPivot::LAST;
+                            settings.gizmoPivot = gizmo.pivot;
+                            if (!capture) { layoutDirty = true; }
+                            return false;
+                        });
+                    }
+                    const char* snapIds[3] = { "snap-move", "snap-rotate", "snap-scale" };
+                    float* snapValues[3] = { &settings.snap.move, &settings.snap.rotate, &settings.snap.scale };
+                    for (int i = 0; i < 3; ++i) {
+                        auto* nf = dynamic_cast<ui::NumberField*>(root.find(snapIds[i]));
+                        if (!nf) { continue; }
+                        nf->setValue(*snapValues[i]);
+                        float* target = snapValues[i];
+                        nf->setEventHandler([this, target](ui::Element& self, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CHANGE) { return false; }
+                            const float v = static_cast<ui::NumberField&>(self).value();
+                            if (v > 0.0f && std::isfinite(v)) {
+                                *target = v;
+                                if (!capture) { layoutDirty = true; }
+                            }
+                            return false;
+                        });
+                    }
+                    const char* checkIds2[3] = { "show-grid", "show-icons", "stage-camera" };
+                    bool* flags[3] = { &settings.showGrid, &settings.showIcons, &stageCamera };
+                    for (int i = 0; i < 3; ++i) {
+                        auto* c = dynamic_cast<ui::Check*>(root.find(checkIds2[i]));
+                        if (!c) { continue; }
+                        c->setChecked(*flags[i]);
+                        bool* flag = flags[i];
+                        const bool saved = i < 2;
+                        c->setEventHandler([this, flag, saved](ui::Element&, const ui::Event& ev) {
+                            if (ev.type != ui::EventType::CHANGE) { return false; }
+                            *flag = ev.value != 0;
+                            if (saved && !capture) { layoutDirty = true; }
+                            if (!saved) { viewDrag = ViewDrag::NONE; }
+                            return false;
+                        });
+                    }
+                    // 윤곽 색(테마의 viewport outline-color)
+                    bool found = false;
+                    float c[4];
+                    if (ui::Values::parseColor(viewport->property("outline-color", &found), c) && found) {
+                        for (int k = 0; k < 4; ++k) { outlineColor[k] = c[k]; }
+                    }
+                }
 
                 // ---- 장 줄: 목록·경로·새 장·저장 ----
                 stageList->setOptions({ "Open stage" });
@@ -835,12 +1618,13 @@ namespace yr::tool {
                 // ---- 노드 트리: 고르기 → 인스펙터, Del·단추 → 빼기, 끌어 놓기 → 옮기기 ----
                 tree->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type == ui::EventType::CHANGE) {
+                        // Ctrl = 토글, Shift = 더하기, 그 밖에는 하나만(P3 — 트리는 primary 만 칠함)
                         const uint32_t item = tree->selected();
-                        if (item < treeNodes.size()) {
-                            selScope = treeNodes[item].first;
-                            selId = treeNodes[item].second;
-                        }
-                        else { selScope = selId = 0; }
+                        const Selection::Node n = item < treeNodes.size() ? Selection::Node(treeNodes[item]) : Selection::Node{ 0, 0 };
+                        Window& w = Window::getMainWindow();
+                        if (w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL)) { selection.toggle(n); }
+                        else if (w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT)) { selection.add(n); }
+                        else { selection.set(n); }
                         inspectorDirty = true;
                         return false;
                     }
@@ -1093,7 +1877,7 @@ namespace yr::tool {
         for (int i = 1; i < argc && a.error.empty(); ++i) {
             const std::string s = argv[i];
             const bool hasValue = i + 1 < argc;
-            if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames" || s == "--stage" || s == "--select") {
+            if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames" || s == "--stage" || s == "--select" || s == "--pick") {
                 if (!hasValue) {
                     a.error = s + " needs a value";
                     break;
@@ -1106,6 +1890,16 @@ namespace yr::tool {
                 else if (s == "--capture") { a.capture = v; }
                 else if (s == "--stage") { a.stage = v; }
                 else if (s == "--select") { a.select = v; }
+                else if (s == "--pick") {
+                    unsigned x = 0, y = 0;
+                    char tail = 0;
+                    if (std::sscanf(v.c_str(), "%u,%u%c", &x, &y, &tail) != 2 || x > 8192 || y > 8192) { a.error = "bad --pick " + v; }
+                    else {
+                        a.pick = true;
+                        a.pickX = x;
+                        a.pickY = y;
+                    }
+                }
                 else if (s == "--size") {
                     unsigned w = 0, h = 0;
                     char tail = 0;

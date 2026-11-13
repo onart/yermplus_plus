@@ -11,6 +11,7 @@
 //   InsertCommand     노드 갈래 넣기(조각 글) 또는 빼기(remove = true). 뺄 때 조각·참조·자리를 적어 되살립니다.
 //   MoveCommand       부모·차례 옮기기(전·후 부모 번호와 차례 — 차례는 옮긴 노드를 뺀 아이 차례).
 //   ReplaceCommand    갈래 하나를 다른 조각으로 바꾸기(부품 더하기·빼기, embed 경로 바꾸기): 전·후 조각.
+//   GroupCommand      명령 여럿 = 되돌리기 한 칸(T3 — 여럿 고른 기즈모 끌기). 하기는 차례대로, 되돌리기는 거꾸로.
 
 #include <cstdint>
 #include <memory>
@@ -107,6 +108,20 @@ namespace yr::tool {
 
         uint64_t node;
         std::string what, before, after;
+    };
+
+    class GroupCommand final : public Command {
+    public:
+        /// what 은 사람이 읽는 꼬리표(gizmo move 등, toJson 에 씀).
+        explicit GroupCommand(std::string what) : what(std::move(what)) {}
+        /// 하나라도 실패하면 거기서 멈추고 false(앞의 것은 한 채 — 장은 칸 오류만, 기록에는 쌓지 않음).
+        bool apply(StageDoc& doc) override;
+        bool revert(StageDoc& doc) override;
+        /// {"cmd":"group","what":…,"commands":[…]}.
+        std::string toJson() const override;
+
+        std::string what;
+        std::vector<std::unique_ptr<Command>> commands;
     };
 
     /// 되돌리기 기록(P4): 사용자 동작 하나 = 한 칸. 새 명령이 오면 다시 하기 목록을 버립니다. 길이 상한 없음(메모리 안).

@@ -29,7 +29,24 @@
     <panel id="p-inspector" tab-title="Inspector" clip="true" padding="8">
       <scroll id="inspector" width="fill" height="fill" gap="4" drag-threshold="100000"/>
     </panel>
-    <panel id="p-viewport" tab-title="Viewport">
+    <panel id="p-viewport" tab-title="Viewport" layout="column">
+      <panel id="viewbar" class="bar" layout="row" width="fill" height="26" padding="2 4" gap="4" align="stretch">
+        <button id="gizmo-move" class="btn" focusable="true">Move</button>
+        <button id="gizmo-rotate" class="btn" focusable="true">Rotate</button>
+        <button id="gizmo-scale" class="btn" focusable="true">Scale</button>
+        <button id="gizmo-space" class="btn" focusable="true">World</button>
+        <button id="gizmo-pivot" class="btn" focusable="true">Pivot: last</button>
+        <text class="label" text-valign="center">Snap</text>
+        <number id="snap-move" class="snap" width="52" min="0.001" precision="2" drag-step="0.01" focusable="true"/>
+        <number id="snap-rotate" class="snap" width="52" min="0.1" precision="1" drag-step="0.5" focusable="true"/>
+        <number id="snap-scale" class="snap" width="52" min="0.001" precision="2" drag-step="0.01" focusable="true"/>
+        <check id="show-grid" focusable="true"/>
+        <text text-valign="center">Grid</text>
+        <check id="show-icons" focusable="true"/>
+        <text text-valign="center">Icons</text>
+        <check id="stage-camera" focusable="true"/>
+        <text text-valign="center">Stage camera</text>
+      </panel>
       <viewport id="viewport" width="fill" height="fill"/>
     </panel>
     <panel id="p-log" tab-title="Log" layout="column" clip="true" padding="4" gap="4">

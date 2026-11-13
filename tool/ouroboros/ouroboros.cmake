@@ -1,4 +1,4 @@
-# 저작도구 우로보로스(spec-17 T1·T2). src/CMakeLists.txt 가 Windows 에서 include 합니다(엔진 소스의 소스 속성 — YR_INTERNAL·SIMD 플래그 —
+# 저작도구 우로보로스(spec-17 T1·T2·T3). src/CMakeLists.txt 가 Windows 에서 include 합니다(엔진 소스의 소스 속성 — YR_INTERNAL·SIMD 플래그 —
 # 은 디렉터리 범위라, 엔진 소스를 다시 컴파일하는 이 목표들은 그 디렉터리에서 만들어야 합니다).
 #
 #   ouroboros_vulkan · ouroboros_d3d11 · ouroboros_d3d12   엔진 소스 + 툴 소스 + 빈 게임 등록(yr_tool_nogame.cpp), YR_TOOL(진입 걸이)
@@ -40,6 +40,13 @@ yr_add_pack(ouroboros_ui OUTPUT ouroboros_ui.yrpack EMBED
         "tool none PIPELINE_DESC tool/lit ${CMAKE_CURRENT_LIST_DIR}/../../src/scene/lit.yrpipe"
 )
 
+# 툴 셰이더(spec-17 T3 — 뷰포트의 ID·선·격자·윤곽). 엔진 src/shaders 에 섞지 않고 여기서 굽습니다. 툴은 Windows 만이라 ESSL 은 굽지 않음.
+yr_add_shaders(ouroboros_shaders NO_ESSL
+    ROOT    ${_ob_dir}/shaders
+    INCLUDE ${_ob_dir}/../../src/shaders/include
+    SOURCES tool_id.vert tool_id.frag tool_line.vert tool_line.frag tool_grid.vert tool_grid.frag tool_outline.vert tool_outline.frag
+)
+
 # 이름이 빈 글자면 게임 없는 툴(ouroboros_<백엔드>).
 function(yr_add_ouroboros name)
     cmake_parse_arguments(ARG "" "" "SOURCES" ${ARGN})
@@ -63,6 +70,7 @@ function(yr_add_ouroboros name)
         yr_target_shaders(${app} yr_scene_shaders)
         yr_target_shaders(${app} yr_sprite_shaders)
         yr_target_shaders(${app} yr_ui_shaders)
+        yr_target_shaders(${app} ouroboros_shaders)
         yr_target_pack(${app} ouroboros_ui)
         if(NOT YERM_USE_CONSOLE)
             set_target_properties(${app} PROPERTIES WIN32_EXECUTABLE ON)
