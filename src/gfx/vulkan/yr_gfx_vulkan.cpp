@@ -910,6 +910,9 @@ namespace yr {
                 bool enabled = false;
                 GfxReason reason = GfxReason::API_VERSION;
                 VkDeviceSize scratchAlignment = 1;          // minAccelerationStructureScratchOffsetAlignment
+                // SNORM16X4 위치의 BLAS 를 float3 사본으로 빌드(R1, 2026-11-13): Adreno 740 은 그 형식에 AS_VERTEX_BUFFER 비트를 알리고 빌드도
+                // 되지만 광선이 안 맞음. Qualcomm 이면 켬, 시험용 YR_VK_SNORM_POSITION_COPY=1 이면 어디서나 켬.
+                bool snormPositionCopy = false;
                 PFN_vkGetBufferDeviceAddress getBufferDeviceAddress = nullptr;
                 PFN_vkCreateAccelerationStructureKHR createAccelerationStructure = nullptr;
                 PFN_vkDestroyAccelerationStructureKHR destroyAccelerationStructure = nullptr;
@@ -1493,6 +1496,20 @@ namespace yr {
                 ctx->rq.enabled = rqReason == GfxReason::NONE;
                 ctx->rq.reason = rqReason;
                 ctx->rq.scratchAlignment = scratchAlignment;
+                {
+                    constexpr uint32_t VENDOR_QUALCOMM = 0x5143;
+#if defined(_MSC_VER)
+                    char* e = nullptr;
+                    size_t len = 0;
+                    const bool forced = _dupenv_s(&e, &len, "YR_VK_SNORM_POSITION_COPY") == 0 && e && e[0] == '1';
+                    std::free(e);
+#else
+                    const char* e = std::getenv("YR_VK_SNORM_POSITION_COPY");
+                    const bool forced = e && e[0] == '1';
+#endif
+                    ctx->rq.snormPositionCopy = ctx->rq.enabled && (props.vendorID == VENDOR_QUALCOMM || forced);
+                    if(ctx->rq.snormPositionCopy) LOGWITH("ray query: SNORM16X4 mesh positions get a float3 copy for acceleration structures");
+                }
                 // 고정 기능 깊이 resolve(spec-04q G9b): 1.2 의 depthStencilResolve 가 표본 0·최소·최대를 다 하면 vkCreateRenderPass2 로.
                 // 하나라도 없으면 셰이더 resolve 입니다(모드마다 길이 갈리지 않게). 시험용 YR_VK_SHADER_RESOLVE=1 이면 늘 셰이더.
                 bool shaderResolveOnly = false;
@@ -2005,6 +2022,7 @@ namespace yr {
             VkDeviceSize indexOffset = 0;   // 인덱스 영역 시작(4 바이트 정렬)
             uint32_t positionOffset = 0;    // 가속 구조가 읽는 위치(MeshCreationOptions, 생성은 보지 않음 — createBottomLevel 이 검사)
             MeshPositionFormat positionFormat = MeshPositionFormat::FLOAT3;
+            BufferCopy accelPositions{};    // rq.snormPositionCopy 일 때 SNORM16X4 고정 메시의 BLAS 전용 float3 위치(빽빽, 12 바이트 간격)
             // 유니폼 버퍼·저장 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
@@ -2017,6 +2035,7 @@ namespace yr {
             auto b = static_cast<BufferObject*>(o);
             if(vma) {
                 for(uint32_t i = 0; i < b->copyCount; ++i) vmaDestroyBuffer(vma, b->copies[i].buffer, b->copies[i].alloc);
+                if(b->accelPositions.buffer) vmaDestroyBuffer(vma, b->accelPositions.buffer, b->accelPositions.alloc);
             }
             delete b;
         }
@@ -2026,6 +2045,8 @@ namespace yr {
             auto b = static_cast<BufferObject*>(o);
             for(uint32_t i = 0; i < b->copyCount; ++i) vmaDestroyBuffer(vma, b->copies[i].buffer, b->copies[i].alloc);
             b->copyCount = 0;
+            if(b->accelPositions.buffer) vmaDestroyBuffer(vma, b->accelPositions.buffer, b->accelPositions.alloc);
+            b->accelPositions = {};
         }
 
         struct StagingObject : VulkanObject {
@@ -2464,6 +2485,25 @@ namespace yr {
         if(o.fixed) {
             UploadRegion regions[2] = { { o.vertices, 0, vertexBytes }, { o.indices, b->indexOffset, VkDeviceSize(b->indexSize) * o.indexCount } };
             r = recordUpload(b.get(), c.buffer, regions, o.indices ? 2 : 1);
+            // R1: SNORM16X4 위치를 float3 로 풀어 BLAS 전용 버퍼에(createBottomLevel 이 이것을 FLOAT3 로 읽음). w 는 버림. 값은 SNORM 정의 max(c / 32767, −1).
+            // 오프셋·간격이 맞지 않으면 만들지 않음(createBottomLevel 이 원래 검사로 거절).
+            if(r == VK_SUCCESS && ctx->rq.snormPositionCopy && o.positionFormat == MeshPositionFormat::SNORM16X4
+                && o.positionOffset + 8 <= o.vertexStride && o.positionOffset % 2 == 0 && o.vertexStride % 2 == 0) {
+                std::vector<float> positions(size_t(o.vertexCount) * 3);
+                const uint8_t* src = static_cast<const uint8_t*>(o.vertices) + o.positionOffset;
+                for(uint32_t v = 0; v < o.vertexCount; ++v) {
+                    int16_t s[3];
+                    std::memcpy(s, src + size_t(v) * o.vertexStride, sizeof(s));
+                    for(int k = 0; k < 3; ++k) { positions[size_t(v) * 3 + k] = std::max(float(s[k]) / 32767.0f, -1.0f); }
+                }
+                const VkDeviceSize bytes = VkDeviceSize(positions.size()) * sizeof(float);
+                r = createVkBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+                    | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, false, &b->accelPositions.buffer, &b->accelPositions.alloc, nullptr);
+                if(r == VK_SUCCESS) {
+                    const UploadRegion region{ positions.data(), 0, bytes };
+                    r = recordUpload(b.get(), b->accelPositions.buffer, &region, 1);
+                }
+            }
             if(r == VK_SUCCESS) r = finishCreationUpload();
             if(r != VK_SUCCESS) {
                 destroyBuffer(b.release(), ctx->vma);   // 기록하지 못했거나 실행되지 않음(번호 0)
@@ -4057,8 +4097,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        const bool positionCopy = m->accelPositions.buffer != VK_NULL_HANDLE;   // R1: float3 사본을 읽음
         VkFormatProperties fp{};
-        vkGetPhysicalDeviceFormatProperties(ctx->gpu, FORMATS[f], &fp);
+        vkGetPhysicalDeviceFormatProperties(ctx->gpu, positionCopy ? VK_FORMAT_R32G32B32_SFLOAT : FORMATS[f], &fp);
         if(!(fp.bufferFeatures & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_FORMAT);
             return {};
@@ -4076,9 +4117,18 @@ namespace yr {
         VkBufferDeviceAddressInfo bai{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
         bai.buffer = m->copies[0].buffer;
         const VkDeviceAddress base = ctx->rq.getBufferDeviceAddress(ctx->device, &bai);
-        a->vertexFormat = FORMATS[f];
-        a->vertexStride = m->vertexStride;
-        a->vertexAddress = base + m->positionOffset + (indexed ? 0 : VkDeviceSize(o.first) * m->vertexStride);
+        if(positionCopy) {
+            VkBufferDeviceAddressInfo pai{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+            pai.buffer = m->accelPositions.buffer;
+            a->vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+            a->vertexStride = 12;
+            a->vertexAddress = ctx->rq.getBufferDeviceAddress(ctx->device, &pai) + (indexed ? 0 : VkDeviceSize(o.first) * 12);
+        }
+        else {
+            a->vertexFormat = FORMATS[f];
+            a->vertexStride = m->vertexStride;
+            a->vertexAddress = base + m->positionOffset + (indexed ? 0 : VkDeviceSize(o.first) * m->vertexStride);
+        }
         a->indexAddress = indexed ? base + m->indexOffset + VkDeviceSize(o.first) * m->indexSize : 0;
         a->indexType = indexed ? (m->indexSize == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32) : VK_INDEX_TYPE_NONE_KHR;
         a->maxVertex = indexed ? m->copies[0].vertexCount - 1 : count - 1;

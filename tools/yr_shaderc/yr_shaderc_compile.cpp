@@ -514,10 +514,33 @@ namespace yrsc {
         }
         // 판 표시 없이 광선 능력을 쓰면 여기서 멈춥니다(spec-09a RT0 결정 2: SPIRV-Cross 가 셰이더 모델을 검사하지 않고 도구 안의 실패는
         // abort 라, 그 앞에서 거름). 도구가 판을 알아서 올리지 않습니다.
+        // 같은 훑기에서 구조체 통째 대입도 거릅니다: SPIR-V 1.4 의 glslang 은 지역 구조체를 저장 버퍼 원소에 대입하면
+        // OpCopyLogical → OpStore 를 내는데, Adreno 740 드라이버가 이 꼴을 컴파일하지 못합니다(2026-11-13 S23, 파이프라인 생성 실패).
+        // 타입 선언이 함수 몸통보다, OpCopyLogical 이 그 값을 쓰는 OpStore 보다 앞에 오므로 한 번 훑으면 됩니다. 읽는 쪽(버퍼 → 지역)은 됨.
         const std::vector<uint32_t>& w = out->spirv;
+        constexpr uint8_t BUFFER_POINTER_TYPE = 1, BUFFER_POINTER = 2, COPY_LOGICAL = 4;
+        std::vector<uint8_t> idKind(w.size() > 3 ? w[3] : 0, 0);   // 헤더 단어 3 = id 상한
+        auto kindOf = [&idKind](uint32_t id) -> uint8_t { return id < idKind.size() ? idKind[id] : 0; };
+        auto mark = [&idKind](uint32_t id, uint8_t k) { if(id < idKind.size()) { idKind[id] |= k; } };
         for(size_t i = 5; i < w.size();) {
             const uint32_t op = w[i] & 0xFFFFu, n = w[i] >> 16;
             if(n == 0 || i + n > w.size()) { break; }
+            constexpr uint32_t OP_TYPE_POINTER = 32, OP_VARIABLE = 59, OP_STORE = 62, OP_ACCESS_CHAIN = 65, OP_IN_BOUNDS_ACCESS_CHAIN = 66,
+                OP_PTR_ACCESS_CHAIN = 67, OP_IN_BOUNDS_PTR_ACCESS_CHAIN = 70, OP_COPY_LOGICAL = 400;
+            constexpr uint32_t SC_STORAGE_BUFFER = 12, SC_PHYSICAL_STORAGE_BUFFER = 5349;
+            if(op == OP_TYPE_POINTER && n == 4 && (w[i + 2] == SC_STORAGE_BUFFER || w[i + 2] == SC_PHYSICAL_STORAGE_BUFFER)) {
+                mark(w[i + 1], BUFFER_POINTER_TYPE);
+            }
+            if((op == OP_VARIABLE || op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN || op == OP_PTR_ACCESS_CHAIN
+                || op == OP_IN_BOUNDS_PTR_ACCESS_CHAIN) && n >= 3 && (kindOf(w[i + 1]) & BUFFER_POINTER_TYPE)) {
+                mark(w[i + 2], BUFFER_POINTER);
+            }
+            if(op == OP_COPY_LOGICAL && n == 4) { mark(w[i + 2], COPY_LOGICAL); }
+            if(op == OP_STORE && n >= 3 && (kindOf(w[i + 1]) & BUFFER_POINTER) && (kindOf(w[i + 2]) & COPY_LOGICAL)) {
+                std::fprintf(stderr, "%s: 구조체를 저장 버퍼 원소에 통째로 대입했습니다(SPIR-V 1.4 OpCopyLogical → OpStore). "
+                             "Adreno 드라이버가 이 꼴을 컴파일하지 못하니 필드별로 쓰십시오.\n", in.path.c_str());
+                return false;
+            }
             constexpr uint32_t OP_CAPABILITY = 17, CAP_RAY_QUERY_KHR = 4472, CAP_RAY_TRACING_KHR = 4479;
             if(op == OP_CAPABILITY && n == 2) {
                 if(w[i + 1] == CAP_RAY_TRACING_KHR) {

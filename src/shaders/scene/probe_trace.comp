@@ -40,5 +40,11 @@ void main() {
             h.bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
         }
     }
-    hits.hits[g] = h;
+    // 필드별로 씁니다: 구조체 통째 대입(SPIR-V 1.4 OpCopyLogical → OpStore)은 Adreno 740 에서 파이프라인 생성이 실패합니다.
+    hits.hits[g].t = h.t;
+    hits.hits[g].instance = h.instance;
+    hits.hits[g].primitive = h.primitive;
+    hits.hits[g].reserved = h.reserved;
+    hits.hits[g].bary = h.bary;
+    hits.hits[g].reserved2 = h.reserved2;
 }
