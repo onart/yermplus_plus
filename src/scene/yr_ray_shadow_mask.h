@@ -7,13 +7,18 @@
 //   노드    RayShadowMask 는 컴퓨트 노드입니다(ComputeGraph). 보기 하나(View3D::setRayShadowMask)의 주 패스 노드 앞에 윗단이 선행으로 겁니다.
 //           그래프: 깊이·법선 선행 노드(깊이 sampledAfter + 얇은 법선 타깃, LitPipeline::depthNormalPrepass) → RayShadowMask → 주 forward 노드
 //           (깊이는 타깃 공유 shareFrom + LOAD). 빌더(SceneAccelBuilder)도 이 노드의 선행입니다(보기는 선행 노드의 선행이라 먼저 돎). 연결은 윗단이 합니다.
+//           deferred(spec-09d RTD-b)는 G 버퍼 패스 → RayShadowMask → 조명 패스(yr_lit.h 머리말 "마스크 판"), 프로브 GI 와 함께면 깊이·법선
+//           선행 하나를 이 노드와 ProbeGI 가 함께 읽습니다(둘 다 주 패스의 선행).
 //   입력    RayShadowMaskInput: 깊이 텍스처(역 Z, 저장 깊이) + 법선 텍스처 + 부호화(ProbeNormalEncoding — 프로브 GI 와 같은 배치 입력 계약,
-//           yr_probe_gi.h 머리말 "입력"). 크기가 같아야 하고 텍셀 좌표는 그 타깃의 텍셀(= 조명 패스 조각 셰이더의 gl_FragCoord.xy)입니다.
+//           yr_probe_gi.h 머리말 "입력" — deferred 는 G 버퍼 깊이 + 첨부 2, GBUFFER). 크기가 같아야 하고 텍셀 좌표는 그 타깃의 텍셀(= 조명 패스 조각 셰이더의 gl_FragCoord.xy)입니다.
 //           조명 패스는 입력과 같은 크기여야 합니다(감지하지 않음).
 //   해상도  RayShadowMaskResolution: FULL(배율 1)·HALF(2)·QUARTER(4). 마스크 크기 = 올림(입력 / 배율). 텍셀 t 의 대표 픽셀 =
 //           t × 배율 + 배율 / 2(입력 안으로 자름)이고 광선은 그 픽셀에서만 쏩니다. FULL 도 같은 컴퓨트 패스로 굽습니다(spec-09d 축 3).
 //   빛      보기의 세트 1 칸(노드 빌더의 씬, 첫 조합 — 프로브 GI 와 같음)의 빛 블록을 빛 번호(블록 번호) 순서로 돕니다. 광선 그림자 표시
 //           (SceneLightBase::setRayShadow)가 없는 빛은 광선을 쏘지 않고 비트 1 입니다. 엔진이 빛 수를 자르지 않습니다(비용은 빛 수에 비례).
+//           보기가 빛 클러스터를 켜고 그 칸에 클러스터가 있으면(View3D::setLightClustersEnabled, spec-09d RTD-b) 클러스터 판
+//           (ray_shadow_mask_cluster.comp)으로 돌아 블록 앞 방향광 D 개 뒤 텍셀 대표 점의 클러스터 목록만 돕니다. 빛 번호 = D + 클러스터 빛 배열
+//           번호(블록 번호와 같은 꼴이고 32 개를 넘으면 둘째 구획부터), 목록에 없는 빛은 그 점에 닿지 않아 비트 1 입니다.
 //   실행    ray_shadow_mask.comp(머리 참고): 대표 픽셀 → 월드 점·법선 → 빛마다 미리 거름 → 광선 하나(TLAS, 인스턴스 마스크
 //           SCENE_RAY_MASK_OPAQUE, 첫 맞음) → 비트. 안내 텍스처에 대표 픽셀의 뷰 깊이·법선을 씁니다. 빌더에 TLAS 가 없거나 입력이 없거나
 //           보기가 이 노드의 씬을 보지 않으면 돌지 않고, 보기는 마스크 판을 만들지 않습니다(그 판의 항목을 그리지 않음).
@@ -101,7 +106,9 @@ namespace yr {
         /// 보기 갱신(View3D, tick)이 부름: 보기의 세트 1 버퍼(viewBuffer)와 칸(index)·빌더의 TLAS·빛 수·광선 그림자 표시 비트(bits, 빛 번호마다)를
         /// 받아 값·표시를 쓰고 세트(세트 1 = 마스크 컴퓨트 판)를 맞춥니다. 이번 실행이 돌면 true(보기는 그때만 마스크 판을 만듦). viewBuffer 가
         /// 빈 핸들이면 돌지 않습니다.
-        bool update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const std::vector<uint32_t>& bits);
+        /// clusterBuffer 가 빈 핸들이 아니면 클러스터 판(머리말 "빛", 보기의 클러스터 저장 버퍼 — 칸은 index)으로 돕니다.
+        bool update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const std::vector<uint32_t>& bits,
+                    const StorageBuffer* clusterBuffer);
         void record(ComputePass& pass) override;
 
         RayShadowMaskInput input;
@@ -110,15 +117,21 @@ namespace yr {
         StorageBuffer words;          // 마스크 단어
         Texture guideTexture;         // 안내
         UniformBuffer params;         // RayShadowMaskParams
+        uint32_t paramsCopy[12]{};    // params 의 CPU 사본(보기의 프로브 마스크 판이 이어 씀)
         StorageBuffer castBits;       // 광선 그림자 표시 비트(갱신 가능)
         uint32_t castWords = 0;       // castBits 의 단어 수
         Sampler pointSampler;
         ShaderModule shader;
         ComputePipeline pipeline;
+        ShaderModule clusterShader;   // 클러스터 판(머리말 "빛")
+        ComputePipeline clusterPipeline;
         ShaderResourceSet sets[3];    // 세트 0(씀)·2(읽음)·1(마스크 컴퓨트 판: 보기 UBO + TLAS)
+        ShaderResourceSet clusterViewSet;   // 세트 1 클러스터 판(보기 UBO + 클러스터 칸 + TLAS)
         const detail::GfxObject* setHandles[8]{};   // 세트에 든 핸들(바뀌면 다시 만듦)
+        const detail::GfxObject* clusterHandles[3]{};
         uint32_t viewIndex = 0;
         bool running = false;         // 이번 실행이 돎(update 가 정함)
+        bool clustered = false;       // 이번 실행이 클러스터 판
         View3D* view = nullptr;
         SceneAccelBuilder* accel = nullptr;
     };

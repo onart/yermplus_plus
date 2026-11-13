@@ -3,20 +3,32 @@
 // 세트 0 = 입력 첨부(1·2·3 + 깊이), 세트 1 = 보기(light_layout.glsl, 세트 3 없음). push.params: x = 화면 회전, y = 1 이면 클립 z 가 -1~1.
 // 매크로(넣기 전에 정함): YR_LIT_TONEMAP(TONEMAPPED 판 — 환경광·방출까지 더해 톤 매핑, 누적 첨부 0 에 그대로 씀),
 //   YR_LIT_ENCODE(UNORM 누적이면 sRGB 인코딩), YR_LIGHT_CLUSTERS(forward+ 판),
-//   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의).
+//   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의),
+//   YR_RAY_MASK(마스크 판, spec-09d RTD-b: 사슬을 나눈 뒤의 보통 패스 — 세트 0 이 G 버퍼 텍스처 넷(기본색·법선·재질·깊이) + 점 샘플러이고
+//   픽셀 그대로 읽음, 세트 1 은 마스크 판(YR_LIGHT_CLUSTERS 면 forward+ 마스크 판), 가시성은 visibility_raymask.glsl 을 빛 번호로).
 //   HDR 판은 빛만 내고 파이프라인이 누적에 더합니다(환경광·방출은 G 버퍼 쓰기가 먼저 씀).
 #define YR_LIGHT_NO_INSTANCE
+#ifdef YR_RAY_MASK
+#define YR_VISIBILITY_CUSTOM
+#endif
 #include "light_layout.glsl"
 #include "lit_types.glsl"
 #include "gbuffer.glsl"
 #include "tonemap.glsl"
 #include "lit_lighting.glsl"
-#ifndef YR_VISIBILITY_CUSTOM
+#ifdef YR_RAY_MASK
+#include "visibility_raymask.glsl"
+#elif !defined(YR_VISIBILITY_CUSTOM)
 #include "visibility_shadowmap.glsl"
 #endif
 
+#ifdef YR_RAY_MASK
+layout(set = 0, binding = 0) uniform texture2D gbufferTextures[4];   // 기본색, 법선·거칠기, 재질, 깊이
+layout(set = 0, binding = 1) uniform sampler gbufferSampler;
+#else
 YR_INPUT_ATTACHMENTS(0, 0xE)
 YR_INPUT_DEPTH(0)
+#endif
 
 layout(push_constant) uniform Push {
     vec4 params;
@@ -44,10 +56,18 @@ mat4 yrInverse(mat4 m) {
 }
 
 void main() {
+#ifdef YR_RAY_MASK
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 base = texelFetch(sampler2D(gbufferTextures[0], gbufferSampler), p, 0);
+    vec4 normalRough = texelFetch(sampler2D(gbufferTextures[1], gbufferSampler), p, 0);
+    vec4 material = texelFetch(sampler2D(gbufferTextures[2], gbufferSampler), p, 0);
+    float depth = texelFetch(sampler2D(gbufferTextures[3], gbufferSampler), p, 0).r;
+#else
     float depth = YR_INPUT_DEPTH_LOAD();
     vec4 base = YR_INPUT_ATTACHMENT_LOAD(1);
     vec4 normalRough = YR_INPUT_ATTACHMENT_LOAD(2);
     vec4 material = YR_INPUT_ATTACHMENT_LOAD(3);
+#endif
     if (depth <= 0.0) {   // 역 Z 의 먼 면(지운 값): 그린 것이 없음
 #ifdef YR_LIT_TONEMAP
         discard;
@@ -71,26 +91,33 @@ void main() {
     s.emissive = yrGBufferDecodeEmissive(material.gba);
 
     vec3 color = vec3(0.0);
+#ifdef YR_RAY_MASK
+    YrRayMaskTaps rayMaskTaps = yrRayMaskTaps(gl_FragCoord.xy, s.world, s.normal);   // 마스크 안내도 G 버퍼 법선(입력 부호화 GBUFFER)
+#define YR_DEFERRED_VISIBILITY(light, number) yrRayMaskVisibility(rayMaskTaps, number)
+#else
+#define YR_DEFERRED_VISIBILITY(light, number) yrVisibility(light, s.world, s.normal)
+#endif
 #ifdef YR_LIGHT_CLUSTERS
     uint directional = yrDirectionalLightCount();
     for (uint i = 0u; i < directional; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrVisibility(view.lights[i], s.world, s.normal);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * YR_DEFERRED_VISIBILITY(view.lights[i], i);
         color += yrLitLight(s, l, radiance);
     }
     uint cluster = yrClusterIndex(s.world);
     uint count = yrClusterLightCount(cluster);
     for (uint j = 0u; j < count; ++j) {
-        YrLight light = yrClusterLight(cluster, j);
+        uint index;   // 빛 배열 번호(빛 번호 = 방향광 수 + 이것 — 마스크 판)
+        YrLight light = yrClusterLight(cluster, j, index);
         vec3 l;
-        vec3 radiance = yrLightIncoming(light, s.world, l) * yrVisibility(light, s.world, s.normal);
+        vec3 radiance = yrLightIncoming(light, s.world, l) * YR_DEFERRED_VISIBILITY(light, directional + index);
         color += yrLitLight(s, l, radiance);
     }
 #else
     uint count = yrLightCount();
     for (uint i = 0u; i < count; ++i) {
         vec3 l;
-        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * yrVisibility(view.lights[i], s.world, s.normal);
+        vec3 radiance = yrLightIncoming(view.lights[i], s.world, l) * YR_DEFERRED_VISIBILITY(view.lights[i], i);
         color += yrLitLight(s, l, radiance);
     }
 #endif

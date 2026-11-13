@@ -1,0 +1,10 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+// 광선 그림자 마스크 패스의 클러스터 판(spec-09d RTD-b, yr_ray_shadow_mask.h 머리말 "빛"): 보기가 빛 클러스터를 켠 칸이면 블록 앞 방향광 뒤
+// 마스크 텍셀 대표 점의 클러스터 목록(forward+ 빛 배열)을 돕니다(빛 번호 = 방향광 수 + 빛 배열 번호). 세트 1 = 보기 UBO 0 + 클러스터 칸 1 +
+// TLAS 2(light_layout.glsl 마스크 컴퓨트 판). 나머지는 블록 판(ray_shadow_mask.comp)과 같습니다.
+#define YR_RAY_MASK_COMPUTE
+#define YR_LIGHT_NO_INSTANCE
+#define YR_LIGHT_CLUSTERS
+#include "ray_shadow_mask_main.glsl"

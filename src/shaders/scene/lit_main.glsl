@@ -3,7 +3,8 @@
 //   YR_LIT_CUSTOM_LIGHTING(조명 조각 lit_lighting.glsl 을 넣지 않음 — 윗단이 yrLitLight·yrLitAmbient 를 정의),
 //   YR_LIGHT_CLUSTERS(forward+ 판: 블록의 방향광 뒤 픽셀의 클러스터 목록을 돎, light_layout.glsl 머리),
 //   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의),
-//   YR_RAY_MASK(세트 1 마스크 판: 빛 번호로 읽는 visibility_raymask.glsl 의 yrRayMaskTaps·yrRayMaskVisibility 를 씀, yrVisibility 는 보지 않음).
+//   YR_RAY_MASK(세트 1 마스크 판: 빛 번호로 읽는 visibility_raymask.glsl 의 yrRayMaskTaps·yrRayMaskVisibility 를 씀, yrVisibility 는 보지 않음.
+//   YR_LIGHT_CLUSTERS 와 함께면 forward+ 마스크 판 — 클러스터 빛의 번호는 방향광 수 + 빛 배열 번호, YR_PROBE_GI 와 함께면 프로브 마스크 판).
 //
 // 조명만 바꾸기(예: 셀 셰이딩). 나머지(입력·출력, LitMaterial 의 값·텍스처·세트 2)는 그대로 씁니다:
 //     #version 450
@@ -45,9 +46,10 @@ void main() {
     uint cluster = yrClusterIndex(s.world);
     uint count = yrClusterLightCount(cluster);
     for (uint j = 0u; j < count; ++j) {
-        YrLight light = yrClusterLight(cluster, j);
+        uint index;   // 빛 배열 번호(빛 번호 = 방향광 수 + 이것 — 마스크 판)
+        YrLight light = yrClusterLight(cluster, j, index);
         vec3 l;
-        vec3 radiance = yrLightIncoming(light, s.world, l) * yrVisibility(light, s.world, s.normal);
+        vec3 radiance = yrLightIncoming(light, s.world, l) * YR_LIT_VISIBILITY(light, directional + index);
         color += yrLitLight(s, l, radiance);
     }
 #else

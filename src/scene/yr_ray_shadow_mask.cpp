@@ -3,6 +3,7 @@
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 #include "scene/ray_shadow_mask_comp_yrsh.h"
+#include "scene/ray_shadow_mask_cluster_comp_yrsh.h"
 
 #include <algorithm>
 #include <cstring>
@@ -37,9 +38,13 @@ namespace yr {
             }
             return false;
         }
+        ShaderModuleCreationOptions co{ ray_shadow_mask_cluster_comp_yrsh, ray_shadow_mask_cluster_comp_yrsh_size };
+        ShaderModule madeClusterShader = Graphics::createShaderModule(co);   // 클러스터 판(머리말 "빛")
         ComputePipelineCreationOptions cp;
         cp.computeShader = &madeShader;
         ComputePipeline madePipeline = Graphics::createComputePipeline(cp);
+        cp.computeShader = &madeClusterShader;
+        ComputePipeline madeClusterPipeline = madeClusterShader ? Graphics::createComputePipeline(cp) : ComputePipeline();
         UniformBufferCreationOptions uo;
         uo.size = sizeof(RayShadowMaskParamsData);
         UniformBuffer madeParams = Graphics::createUniformBuffer(uo);
@@ -50,12 +55,14 @@ namespace yr {
         bo.size = 4 * 64;   // 빛 2048 개분(모자라면 update 가 늘림)
         bo.fixed = false;
         StorageBuffer madeBits = Graphics::createStorageBuffer(bo);
-        if (!madePipeline || !madeParams || !madeSampler || !madeBits) {
+        if (!madePipeline || !madeClusterPipeline || !madeParams || !madeSampler || !madeBits) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("RayShadowMask::create: 파이프라인·버퍼", static_cast<uint32_t>(Graphics::lastResult())); }
             return false;
         }
         shader = madeShader;
         pipeline = madePipeline;
+        clusterShader = madeClusterShader;
+        clusterPipeline = madeClusterPipeline;
         params = madeParams;
         pointSampler = madeSampler;
         castBits = madeBits;
@@ -108,7 +115,7 @@ namespace yr {
         if (!isCreated() || !input.depth || !input.normal) {
             words = StorageBuffer();
             guideTexture = Texture();
-            sets[0] = sets[1] = sets[2] = ShaderResourceSet();
+            sets[0] = sets[1] = sets[2] = clusterViewSet = ShaderResourceSet();
             width = height = layerCapacity = 0;
             return false;
         }
@@ -139,8 +146,10 @@ namespace yr {
         return true;
     }
 
-    bool RayShadowMask::update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const std::vector<uint32_t>& bits) {
+    bool RayShadowMask::update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const std::vector<uint32_t>& bits,
+                               const StorageBuffer* clusterBuffer) {
         running = false;
+        clustered = false;
         const AccelerationStructure& tlas = accel ? accel->topLevel() : AccelerationStructure();
         if (!isCreated() || !viewBuffer || !tlas) { return false; }
         const uint32_t layers = std::max(1u, (lightCount + 31) / 32);
@@ -174,6 +183,8 @@ namespace yr {
         d.source[3] = input.encoding == ProbeNormalEncoding::OCTAHEDRAL ? 0u : 1u;
         d.lights[0] = lightCount;
         if (!params.update(&d)) { return false; }
+        static_assert(sizeof(d) == sizeof(paramsCopy), "paramsCopy 는 RayShadowMaskParams 크기");
+        std::memcpy(paramsCopy, &d, sizeof(d));
 
         const detail::GfxObject* now[8] = { words.get(), guideTexture.get(), params.get(), castBits.get(), input.depth.get(), input.normal.get(),
             viewBuffer.get(), tlas.get() };
@@ -222,6 +233,32 @@ namespace yr {
             sets[2] = made[2];
             std::memcpy(setHandles, now, sizeof(now));
         }
+        // 클러스터 판(머리말 "빛"): 세트 1 = 보기 UBO + 클러스터 칸 + TLAS, 동적 번호 둘 다 index. 세트 0·2 는 블록 판과 같은 배치라 함께 씁니다.
+        if (clusterBuffer && *clusterBuffer) {
+            const detail::GfxObject* nowCluster[3] = { viewBuffer.get(), clusterBuffer->get(), tlas.get() };
+            if (!clusterViewSet || std::memcmp(nowCluster, clusterHandles, sizeof(nowCluster)) != 0) {
+                for (const detail::GfxObject*& hnd : clusterHandles) { hnd = nullptr; }
+                const UniformBuffer* vu[1] = { &viewBuffer };
+                const StorageBuffer* vs[1] = { clusterBuffer };
+                const AccelerationStructure* va[1] = { &tlas };
+                ShaderResourceSetCreationOptions v;
+                v.shader = &clusterShader;
+                v.set = 1;
+                v.dynamicUniformBuffers = vu;
+                v.dynamicUniformBufferCount = 1;
+                v.dynamicStorageBuffers = vs;
+                v.dynamicStorageBufferCount = 1;
+                v.accelerationStructures = va;
+                v.accelerationStructureCount = 1;
+                clusterViewSet = Graphics::createShaderResourceSet(v);
+                if (!clusterViewSet) {
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("RayShadowMask: 클러스터 판 세트", static_cast<uint32_t>(Graphics::lastResult())); }
+                    return false;
+                }
+                std::memcpy(clusterHandles, nowCluster, sizeof(nowCluster));
+            }
+            clustered = true;
+        }
         viewIndex = index;
         running = true;
         return true;
@@ -229,10 +266,11 @@ namespace yr {
 
     void RayShadowMask::record(ComputePass& pass) {
         if (!running) { return; }
-        const uint32_t dynamic[1] = { viewIndex };
-        pass.bindPipeline(pipeline);
+        const uint32_t dynamic[2] = { viewIndex, viewIndex };   // 보기 UBO 칸[, 클러스터 칸]
+        pass.bindPipeline(clustered ? clusterPipeline : pipeline);
         pass.bindSet(0, sets[0]);
-        pass.bindSet(1, sets[2], dynamic, 1);
+        if (clustered) { pass.bindSet(1, clusterViewSet, dynamic, 2); }
+        else { pass.bindSet(1, sets[2], dynamic, 1); }
         pass.bindSet(2, sets[1]);
         pass.dispatch((width + 7) / 8, (height + 7) / 8);
     }

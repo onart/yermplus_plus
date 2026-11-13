@@ -150,6 +150,12 @@
 //           마스크 값 0 + 보통 판 UBO 1 + 마스크 단어 2 + 그림자 아틀라스 3 + 안내 4 + 비교 5 + 점 6, 보기에 한 벌 — light_layout.glsl
 //           YR_RAY_MASK)을 만듭니다. record 는 머티리얼의 그 종류가 마스크 판을 쓰면(Material::setRayShadowMaskViewSet) 그 판으로 그리고
 //           (동적 번호는 보통 판과 같음), 노드 빌더의 씬이 아닌 씬의 항목과 판이 없을 때는 그 항목을 그리지 않습니다.
+//           빛 클러스터를 켠 보기(spec-09d RTD-b)는 노드에 클러스터 칸을 함께 주어(노드 빌더 씬의 첫 조합 칸에 클러스터가 있을 때) 빛 번호가
+//           블록 앞 방향광 수 + 클러스터 빛 배열 번호가 되고(블록 안 빛은 블록 번호와 같음), 표시 비트도 그 번호로 모읍니다. 그때 forward+ 마스크
+//           판(rayShadowMaskClusterViewSet: 정적 UBO 0 + 보통 판 UBO 1 + 단어 2 + 클러스터 칸 3 + 아틀라스 4 + 안내 5 + 비교 6 + 점 7, 동적 번호는
+//           UBO 칸·저장 버퍼 칸 순서이고 둘 다 viewSlot)도 만들고, record 는 마스크 판 항목의 그 종류에 클러스터 변형이 있고 그 조합에 클러스터
+//           칸이 있으면 이 판으로 그립니다(없으면 보통 마스크 판 — 블록 밖 빛은 돌지 않음). 프로브 노드도 있으면 프로브 마스크 판
+//           (probeRayShadowMaskViewSet: light_layout.glsl 표의 "프로브+마스크")을 만들고, 프로브 판과 마스크 판을 함께 쓰는 항목은 이 판으로 그립니다.
 //   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
 //           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
 //           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
@@ -1195,6 +1201,10 @@ namespace yr {
         RayShadowMask* getRayShadowMask() const noexcept { return rayShadowMask; }
         /// 세트 1 마스크 판(머리말 "마스크"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
         const ShaderResourceSet& rayShadowMaskViewSet() const noexcept { return rayMaskSet; }
+        /// 세트 1 forward+ 마스크 판(머리말 "마스크", 동적 번호 둘 다 viewSlot). 마스크 판이나 클러스터 판이 없으면 빈 핸들.
+        const ShaderResourceSet& rayShadowMaskClusterViewSet() const noexcept { return rayMaskClusterSet; }
+        /// 세트 1 프로브 마스크 판(머리말 "마스크"). 마스크 판이나 프로브 판이 없으면 빈 핸들.
+        const ShaderResourceSet& probeRayShadowMaskViewSet() const noexcept { return probeRayMaskSet; }
         /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
         /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
         uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
@@ -1327,6 +1337,11 @@ namespace yr {
         RayShadowMask* rayShadowMask = nullptr;   // setRayShadowMask
         ShaderResourceSet rayMaskSet;        // 세트 1 마스크 판(rayShadowMaskViewSet)
         const detail::GfxObject* rayMaskHandles[6]{};   // 마스크 판에 든 핸들(바뀌면 다시 만듦)
+        ShaderResourceSet rayMaskClusterSet; // 세트 1 forward+ 마스크 판(rayShadowMaskClusterViewSet)
+        const detail::GfxObject* rayMaskClusterHandles[7]{};
+        ShaderResourceSet probeRayMaskSet;   // 세트 1 프로브 마스크 판(probeRayShadowMaskViewSet)
+        UniformBuffer probeMaskParams;       // 프로브 마스크 판의 값(ProbeParams + 마스크 값, 두 노드의 CPU 사본을 이어 씀)
+        const detail::GfxObject* probeRayMaskHandles[20]{};
         uint32_t rayMaskScene = 0;           // 마스크 판이 맡는 씬 번호(노드 빌더의 씬)
         bool rayMaskAlerted = false;        // 마스크 판 생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만

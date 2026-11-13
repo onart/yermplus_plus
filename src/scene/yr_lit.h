@@ -48,11 +48,15 @@
 //           (조명 셰이더는 광선을 쏘지 않음, 빛의 광선 그림자 표시 SceneLightBase::setRayShadow 를 봄). 빌트인 조각 셰이더로 만든 머티리얼의
 //           불투명·반투명 조리법이 lit_raymask.*(세트 1 마스크 판, Material::setRayShadowMaskViewSet)이고, 보기는 View3D::setRayShadowMask
 //           로 준 노드의 판(View3D::rayShadowMaskViewSet)으로 그립니다(없으면 그 종류를 그리지 않음). 그림자 종류를 등록하지 않으므로
-//           (shadow() 가 빈 값) 아틀라스 노드·CSM 이 필요 없습니다(spec-09d 축 5). 깊이 선행·G 버퍼 종류는 보통 판이고 forward+ 변형은 없습니다.
+//           (shadow() 가 빈 값) 아틀라스 노드·CSM 이 필요 없습니다(spec-09d 축 5). 깊이 선행·G 버퍼 종류는 보통 판입니다.
+//           forward+ 변형(spec-09d RTD-b)은 lit_raymask_cluster.*(세트 1 forward+ 마스크 판 View3D::rayShadowMaskClusterViewSet — 클러스터 빛의
+//           빛 번호는 방향광 수 + 빛 배열 번호)이고, 간접광 PROBES 와 함께면 프로브 마스크 판 lit_probe_raymask.*(View3D::probeRayShadowMaskViewSet,
+//           forward+ 변형 없음)입니다. deferred 는 조명 패스 "마스크 판"(아래)입니다.
 //           HDR 출력만, RAY_QUERY 백엔드만(아니면 RAY_QUERY 판과 같이 조용히 false — 고르기는 윗단이 supports(RAY_QUERY)로). 반투명 면은
 //           뒤 불투명 면의 마스크를 읽습니다(알려진 틀림, yr_ray_shadow_mask.h "읽는 계약").
 //   간접광  LitPipeline 을 만들 때 고릅니다(LitIndirectMode, spec-09b Q7). AMBIENT 는 씬의 반구 환경광, PROBES 는 프로브 GI(yr_probe_gi.h)의
-//           irradiance 입니다(확산 = 기본색 × E / π — lit_lighting.glsl yrLitAmbient). PROBES 판은 HDR 출력·SHADOW_MAP 만 되고(다른 꼴은
+//           irradiance 입니다(확산 = 기본색 × E / π — lit_lighting.glsl yrLitAmbient). PROBES 판은 HDR 출력·SHADOW_MAP 또는 RAY_MASK 만 되고
+//           (RAY_MASK 는 위 "그림자"의 프로브 마스크 판, spec-09d RTD-b — 깊이·법선 선행 하나를 마스크와 프로브가 나눠 읽음, 다른 꼴은
 //           알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_probe.*(세트 1 프로브 판,
 //           Material::setProbeViewSet)이고 forward+ 변형은 없습니다. 보기는 View3D::setProbeGI 로 준 프로브 노드의 판(View3D::probeViewSet)으로
 //           그리고, 판이 없으면 그 종류를 그리지 않습니다. 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ProbeIndirectLighting).
@@ -88,6 +92,15 @@
 //             (View3D::probeViewSet — 보기에 setProbeGI)이고 없으면 그리지 않습니다. 셰이더 deferred_probe.frag(정점 deferred_lighting.vert).
 //             조명 셰이더 변형(클러스터 등)과 무관하게 하나이고, 사용자 deferred 조명 셰이더와도 씁니다. 깊이를 보통 텍스처로 읽으므로
 //             WebGPU 는 아직 안 됩니다(세트 생성 실패 — 후반에 손봄).
+//   마스크 판 deferred 의 LitShadowMode::RAY_MASK(spec-09d RTD-b, 사용자 2026-11-13 "사슬 나눔"): 마스크가 G 버퍼의 깊이·법선을 읽어야 하므로
+//             사슬 대신 보통 패스들로 나눕니다:
+//               G 버퍼 패스(gbufferPassOptions — 첨부 넷·깊이 STORE·sampledAfter, 보기가 gbuffer 종류) → RayShadowMask(입력 = 깊이 + 첨부 2,
+//               ProbeNormalEncoding::GBUFFER) → 조명 패스(색 0 = G 버퍼 패스 첨부 0 을 shareFrom 하고 LOAD, 깊이 없음,
+//               DeferredLighting::setTarget(PassGraph*)·setSources(첨부 1·2·3·깊이)) → forward 전용·반투명 패스(색 0·깊이 shareFrom + LOAD,
+//               보기가 {forwardOnly, transparent}) → 톤 매핑(누적 텍스처).
+//             조명 셰이더는 deferred_lighting_raymask.frag(forward+ 판 _cluster)이고 G 버퍼 텍스처를 픽셀 그대로 읽어 빛만 누적에 더합니다
+//             (블렌드 ONE·ONE, HDR 판만). 세트 1 은 보기의 마스크 판(빛 클러스터를 켠 칸이면 forward+ 마스크 판). PROBES 와 함께면 조명
+//             패스 뒤 ProbeIndirectLighting(원본 = G 버퍼 패스 텍스처)을 그대로 씁니다. 노드 순서는 윗단이 선행으로 잇습니다.
 //   사슬    LitPipeline::gbufferChainOptions(width, height) 가 위 첨부로 빌트인 deferred 사슬 옵션을 채웁니다(spec-06f S7d). 서브패스:
 //             GBUFFER_SUBPASS(0)   G 버퍼. 보기가 addTarget(노드, 키, &gbuffer(), 1).
 //             LIGHTING_SUBPASS(1)  조명. DeferredLighting::setTarget.
@@ -239,6 +252,9 @@ namespace yr {
         /// 이 출력 꼴의 빌트인 deferred 사슬 옵션(머리말 "사슬"). 만들기 전이거나 크기가 0 이면 알린 뒤 subpassCount 0 인 옵션
         /// (createRenderPassChain 이 INVALID_ARGUMENT)을 돌려줍니다. HDR 판의 RGBA16_FLOAT 지원은 윗단이 묻습니다(머리말 "출력").
         RenderPassChainCreationOptions gbufferChainOptions(uint32_t width, uint32_t height) const;
+        /// 사슬을 나눈 deferred(머리말 "마스크 판")의 G 버퍼 패스 옵션: 첨부 넷(머리말 "G 버퍼" 포맷) + D32_FLOAT 깊이, 모두 load CLEAR·
+        /// store STORE·sampledAfter. 만들기 전이거나 크기가 0 이면 알린 뒤 크기 0 옵션(createRenderPass 가 INVALID_ARGUMENT)을 돌려줍니다.
+        RenderPassCreationOptions gbufferPassOptions(uint32_t width, uint32_t height) const;
 
     private:
         friend class LitMaterial;
@@ -459,8 +475,11 @@ namespace yr {
 
         /// pipeline(만든 것)의 출력 꼴로 셰이더 모듈을 만듭니다(저장 버퍼가 있는 백엔드는 forward+ 판도). 이미 같은 꼴로 만들었으면
         /// 아무것도 하지 않고 true, 다른 꼴이면 셰이더를 바꿉니다(파이프라인 캐시·입력 세트를 버림). 실패는 LitPipeline::create 와 같게
-        /// 다룹니다(실패면 이전 그대로). 만들지 않은 pipeline 은 알린 뒤 false.
+        /// 다룹니다(실패면 이전 그대로). 만들지 않은 pipeline 은 알린 뒤 false. pipeline 이 RAY_MASK 이면 마스크 판(머리말 "마스크 판")이고
+        /// RAY_QUERY 없는 백엔드에서는 조용히 false 입니다. 타깃을 건 채 마스크 판 여부를 바꾸면 알린 뒤 false.
         bool create(const LitPipeline& pipeline);
+        /// 마스크 판인가(머리말 "마스크 판").
+        bool isRayShadowMask() const noexcept { return maskMode; }
         bool isCreated() const noexcept { return static_cast<bool>(vertexShader); }
 
         /// 빛·카메라를 읽을 보기와 그 씬 번호(빛 블록은 씬마다). 보기는 G 버퍼 서브패스 노드에 addTarget 한 것이어야 세트 1 조합이
@@ -469,8 +488,14 @@ namespace yr {
 
         /// 그릴 사슬의 서브패스 노드. 그 서브패스는 첨부 0 을 쓰고(colorMask 0x1), 1·2·3 을 입력으로 읽고(inputMask 0xE), 깊이를
         /// 입력으로 읽어야 합니다(SubpassDepth::INPUT, 사슬 꼴은 머리말 "조명 패스"). 노드의 기록 콜백을 이것으로 하고 key 자리 선행에
-        /// 이것을 겁니다(ToneMapper::setTarget 과 같은 규칙). 있던 타깃은 먼저 풉니다. nullptr·다른 기록 콜백은 알린 뒤 false.
+        /// 이것을 겁니다(ToneMapper::setTarget 과 같은 규칙). 있던 타깃은 먼저 풉니다. nullptr·다른 기록 콜백·마스크 판은 알린 뒤 false.
         bool setTarget(SubpassGraph* node, int key);
+        /// 마스크 판의 타깃(머리말 "마스크 판"): 색 0 이 누적(G 버퍼 패스 첨부 0 을 shareFrom·LOAD), 깊이 없음. 규칙은 위와 같고 마스크 판이
+        /// 아니면 알린 뒤 false.
+        bool setTarget(PassGraph* node, int key);
+        /// 마스크 판이 읽을 G 버퍼 텍스처(G 버퍼 패스의 첨부 1·2·3 과 깊이, 이 패스 타깃과 같은 크기 — 감지하지 않음). 마스크 판이 아니거나
+        /// 빈 핸들이면 알린 뒤 false, 세트를 만들지 못하면 false(이전 세트 그대로). G 버퍼 패스를 다시 만들면 다시 부릅니다.
+        bool setSources(const Texture& baseColor, const Texture& normal, const Texture& material, const Texture& depth);
         /// setTarget 이 한 것을 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐). 타깃이 없으면 아무것도 하지 않습니다.
         void clearTarget();
 
@@ -494,11 +519,15 @@ namespace yr {
         ShaderModule clusterSrgbFragmentShader;
         ShaderResourceSet inputSet;             // 세트 0: 사슬 입력(첨부 1·2·3 + 깊이)
         RenderPassChain inputChain;             // inputSet 을 만든 사슬(갈아 끼웠는지 봄)
+        ShaderResourceSet sourceSet;            // 마스크 판 세트 0: G 버퍼 텍스처 넷 + 점 샘플러(setSources)
+        Sampler nearest;                        // 마스크 판(점)
         SubpassGraph* node = nullptr;
+        PassGraph* passNode = nullptr;          // 마스크 판 타깃
         const View3D* view = nullptr;
         uint32_t sceneIndex = 0;
         int key = 0;
         LitOutput output = LitOutput::HDR;
+        bool maskMode = false;                  // 마스크 판(머리말 "마스크 판")
     };
 
     /// deferred 프로브 가산 패스(머리말 "프로브 가산"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).

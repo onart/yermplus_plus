@@ -91,7 +91,7 @@ vec3 yrProbeIrradiance(vec2 pixel, vec3 world, vec3 n) {
         ivec2 tile = ivec2(base) + ivec2(k & 1, k >> 1);
         if (tile.x < 0 || tile.y < 0 || tile.x >= int(grid.x) || tile.y >= int(grid.y)) { continue; }
         uint index = uint(tile.y) * grid.x + uint(tile.x);
-        YrProbeRecord r = probeRecords.records[index];
+        YrProbeRecord r = YR_PROBE_RECORD(index);
         if (r.positionValid.w < 0.0) { continue; }
         float wb = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y);
         float plane = abs(dot(world - r.positionValid.xyz, r.normal.xyz));

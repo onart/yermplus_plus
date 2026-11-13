@@ -139,6 +139,8 @@ yr_add_shaders(yr_scene_shaders
             scene/lit_cluster.vert scene/lit_cluster.frag scene/lit_cluster_tonemap.frag scene/lit_cluster_tonemap_srgb.frag
             scene/lit_gbuffer.frag scene/lit_gbuffer_tonemap.frag
             scene/lit_rayquery.vert scene/lit_rayquery.frag scene/lit_raymask.vert scene/lit_raymask.frag scene/ray_shadow_mask.comp
+            scene/lit_raymask_cluster.vert scene/lit_raymask_cluster.frag scene/ray_shadow_mask_cluster.comp scene/lit_probe_raymask.vert scene/lit_probe_raymask.frag
+            scene/deferred_lighting_raymask.frag scene/deferred_lighting_raymask_cluster.frag
             scene/lit_probe.vert scene/lit_probe.frag scene/lit_depth_normal.frag scene/probe_border.comp scene/deferred_probe.frag
             scene/probe_place.comp scene/probe_select.comp scene/probe_trace.comp scene/probe_shade.comp
             scene/probe_volume_select.comp scene/probe_volume_shade.comp
@@ -194,7 +196,7 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
                 ktx2.vert ktx2_2d.frag ktx2_array.frag ktx2_cube.frag
                 viewray_raster.vert viewray_raster.frag viewray_sweep.frag proxybox_color.frag proxybox_sphere.frag
                 rq_object.vert rq_object.frag msaa.vert msaa.frag probesynth_mixed.frag probesynth_fill.comp probesynth_probes.comp probesynth_blit.frag
-                probeconv_trace.comp probeconv_dump.comp probeconv_blit.frag
+                probeconv_trace.comp probeconv_dump.comp probeconv_blit.frag rtmaskpath_blit.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures

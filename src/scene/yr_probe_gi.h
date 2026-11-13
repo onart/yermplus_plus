@@ -170,6 +170,9 @@ namespace yr {
         float reprojectNormal = 0.9f;
         /// 맞은 점의 방향광 그림자 광선(끄면 그림자 없이 셈).
         bool directionalShadow = true;
+        /// 맞은 점의 점·스폿 그림자 광선(spec-09d RTD-b 축 4, 빛의 표시와 무관하게 블록의 점·스폿 모두 — 끄면 그림자 없이 세어 벽 너머 빛이
+        /// GI 로 샘). 그림자 맵 판·마스크 판 공통입니다. 비용 = 맞은 점 × 닿는 점·스폿 수(범위·원뿔 밖은 쏘지 않음).
+        bool localShadow = true;
         /// 큰 차이면 그 텍셀만 히스테리시스를 min(h, 0.5) 로 낮춤(기본 끔 — 엔진은 변화를 스스로 감지해 예산을 바꾸지 않음). 문턱은
         /// max 채널의 |이번 − 지난| / max(지난, 1e-3)(> 0).
         bool adaptiveHysteresis = false;
@@ -280,6 +283,7 @@ namespace yr {
         Texture atlas;           // 테두리를 붙인 읽는 쪽(세트 1 프로브 판)
         Texture clipmap[12];
         UniformBuffer params;
+        uint32_t paramsCopy[32]{};   // params 의 CPU 사본(ProbeParams 128B — 보기의 프로브 마스크 판이 이어 씀, spec-09d RTD-b)
         Sampler pointSampler;    // 테두리 패스의 texelFetch 짝
         Sampler linearSampler;   // 세트 1 프로브 판의 프로브 선형(REPEAT)
         ShaderModule borderShader;

@@ -16,6 +16,13 @@ layout(set = 1, binding = 0, std140) uniform ProbeParams {
     vec4 blend;             // 섞기 문턱(가중치 합), 깊이 문턱(뷰 깊이 대비 평면 거리), 법선 지수, 클립맵 계단 수
     vec4 clipmap[YR_PROBE_LEVEL_MAX];   // 계단마다 가운데(월드 xyz), 칸 크기
     vec4 clipmapInfo;       // 계단 한 변 칸 수, 1/칸 수, 0, 0
+#if defined(YR_RAY_MASK) && !defined(YR_PROBE_COMPUTE)
+    // 프로브 마스크 판(spec-09d RTD-b): 세트마다 정적 UBO 가 하나라 마스크 값(light_layout.glsl RayShadowMaskParams 와 같은 칸)을 뒤에 붙인 것을
+    // 보기가 한 버퍼로 씁니다(rayMaskParams 는 이 블록의 별명).
+    uvec4 mask;
+    uvec4 source;
+    uvec4 lights;
+#endif
 } probeParams;
 
 struct YrProbeRecord {
@@ -28,15 +35,36 @@ struct YrProbeRecord {
 layout(set = 1, binding = 2) uniform texture3D probeClipmap[YR_PROBE_LEVEL_MAX * 3];
 layout(set = 1, binding = 3) uniform sampler probeSampler;
 #else
+#ifdef YR_RAY_MASK
+// 프로브 마스크 판(YR_RAY_MASK 도 정함, spec-09d RTD-b — light_layout.glsl 표): 세트마다 정적 저장 버퍼가 하나(배열)라 기록과 마스크 단어를
+// 같은 꼴(uint 배열) 둘로 읽고(0 = 기록 — 기록 하나는 8 단어, 1 = 마스크 단어), 안내 6 · 점 9 가 끼어 비교·선형이 밀립니다.
+layout(set = 1, binding = 2, std430) readonly buffer YrProbeMaskStorage {
+    uint words[];
+} probeMaskStorage[2];
+YrProbeRecord yrProbeRecord(uint i) {
+    uint o = i * 8u;
+    YrProbeRecord r;
+    r.positionValid = uintBitsToFloat(uvec4(probeMaskStorage[0].words[o], probeMaskStorage[0].words[o + 1u], probeMaskStorage[0].words[o + 2u],
+                                            probeMaskStorage[0].words[o + 3u]));
+    r.normal = uintBitsToFloat(uvec4(probeMaskStorage[0].words[o + 4u], probeMaskStorage[0].words[o + 5u], probeMaskStorage[0].words[o + 6u],
+                                     probeMaskStorage[0].words[o + 7u]));
+    return r;
+}
+#define YR_PROBE_RECORD(i) yrProbeRecord(i)
+#define YR_PROBE_SHIFT(a, b) b
+#else
 layout(set = 1, binding = 2, std430) readonly buffer ProbeRecords {
     YrProbeRecord records[];
 } probeRecords;
+#define YR_PROBE_RECORD(i) probeRecords.records[i]
+#define YR_PROBE_SHIFT(a, b) a
+#endif
 
 layout(set = 1, binding = 3) uniform texture2D shadowAtlas;
 layout(set = 1, binding = 4) uniform texture2D probeIrradiance;
 layout(set = 1, binding = 5) uniform texture3D probeClipmap[YR_PROBE_LEVEL_MAX * 3];
-layout(set = 1, binding = 6) uniform samplerShadow shadowSampler;
-layout(set = 1, binding = 7) uniform sampler probeSampler;
+layout(set = 1, binding = YR_PROBE_SHIFT(6, 7)) uniform samplerShadow shadowSampler;
+layout(set = 1, binding = YR_PROBE_SHIFT(7, 8)) uniform sampler probeSampler;
 #endif
 
 #endif

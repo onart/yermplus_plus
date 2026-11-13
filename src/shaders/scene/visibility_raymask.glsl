@@ -34,7 +34,7 @@ YrRayMaskTaps yrRayMaskTaps(vec2 fragCoord, vec3 world, vec3 normal) {
         uint i = p.y * size.x + p.x;
         t.index = uvec4(i);
         t.weight = vec4(1.0, 0.0, 0.0, 0.0);
-        uint w = rayMaskWords.words[i];
+        uint w = YR_RAY_MASK_WORD(i);
         t.first = uvec4(w);
         return t;
     }
@@ -69,7 +69,7 @@ YrRayMaskTaps yrRayMaskTaps(vec2 fragCoord, vec3 world, vec3 normal) {
         int k = bestFit > 0.0 ? fitTap : bilinearTap;
         t.weight = vec4(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0, k == 3 ? 1.0 : 0.0);
     }
-    for (int k = 0; k < 4; ++k) { t.first[k] = rayMaskWords.words[t.index[k]]; }
+    for (int k = 0; k < 4; ++k) { t.first[k] = YR_RAY_MASK_WORD(t.index[k]); }
     return t;
 }
 
@@ -81,8 +81,8 @@ float yrRayMaskVisibility(YrRayMaskTaps t, uint number) {
     }
     else {
         uint base = layer * rayMaskParams.source.z;
-        w = uvec4(rayMaskWords.words[base + t.index.x], rayMaskWords.words[base + t.index.y], rayMaskWords.words[base + t.index.z],
-                  rayMaskWords.words[base + t.index.w]);
+        w = uvec4(YR_RAY_MASK_WORD(base + t.index.x), YR_RAY_MASK_WORD(base + t.index.y), YR_RAY_MASK_WORD(base + t.index.z),
+                  YR_RAY_MASK_WORD(base + t.index.w));
     }
     return dot(t.weight, vec4((w >> uvec4(bit)) & uvec4(1u)));
 }

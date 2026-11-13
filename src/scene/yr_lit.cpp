@@ -19,6 +19,10 @@
 #include "scene/lit_rayquery_frag_yrsh.h"
 #include "scene/lit_raymask_vert_yrsh.h"
 #include "scene/lit_raymask_frag_yrsh.h"
+#include "scene/lit_raymask_cluster_vert_yrsh.h"
+#include "scene/lit_raymask_cluster_frag_yrsh.h"
+#include "scene/lit_probe_raymask_vert_yrsh.h"
+#include "scene/lit_probe_raymask_frag_yrsh.h"
 #include "scene/lit_probe_vert_yrsh.h"
 #include "scene/lit_probe_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
@@ -30,6 +34,8 @@
 #include "scene/deferred_lighting_cluster_tonemap_frag_yrsh.h"
 #include "scene/deferred_lighting_cluster_tonemap_srgb_frag_yrsh.h"
 #include "scene/deferred_probe_frag_yrsh.h"
+#include "scene/deferred_lighting_raymask_frag_yrsh.h"
+#include "scene/deferred_lighting_raymask_cluster_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
 #include "scene/tonemap_frag_yrsh.h"
 #include "scene/tonemap_srgb_frag_yrsh.h"
@@ -77,8 +83,8 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 간접광 꼴", static_cast<uint32_t>(indirect_));
             return false;
         }
-        if (indirect_ == LitIndirectMode::PROBES && (output_ != LitOutput::HDR || shadowMode_ != LitShadowMode::SHADOW_MAP)) {
-            YR_DEBUG_ALERT("LitPipeline::create: PROBES 는 HDR·SHADOW_MAP 만");
+        if (indirect_ == LitIndirectMode::PROBES && (output_ != LitOutput::HDR || shadowMode_ == LitShadowMode::RAY_QUERY)) {
+            YR_DEBUG_ALERT("LitPipeline::create: PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만");
             return false;
         }
         if (isCreated()) {
@@ -127,24 +133,26 @@ namespace yr {
         }
         // 마스크 판(머리말 "그림자"): 정점·조각 둘 다 세트 1 마스크 판. RT 판 표시라 RAY_QUERY 없는 백엔드는 UNSUPPORTED(원인은 lastReason).
         ShaderModule rmvs;
-        if (mask && vs) {
+        if (mask && !probes && vs) {
             so.data = lit_raymask_vert_yrsh;
             so.size = lit_raymask_vert_yrsh_size;
             rmvs = Graphics::createShaderModule(so);
         }
         // 프로브 판(머리말 "간접광"): 정점·조각 둘 다 세트 1 프로브 판. 컴퓨트·저장 버퍼가 없는 백엔드는 블롭이 없어 모듈 생성이 실패.
+        // 마스크 판과 함께면 프로브 마스크 판(lit_probe_raymask.*, RT 판 표시 — RAY_QUERY 없는 백엔드는 UNSUPPORTED).
         ShaderModule pvs;
         if (probes && vs) {
-            so.data = lit_probe_vert_yrsh;
-            so.size = lit_probe_vert_yrsh_size;
+            if (mask) { so.data = lit_probe_raymask_vert_yrsh; so.size = lit_probe_raymask_vert_yrsh_size; }
+            else { so.data = lit_probe_vert_yrsh; so.size = lit_probe_vert_yrsh_size; }
             pvs = Graphics::createShaderModule(so);
         }
         if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
+        else if (mask && probes) { so.data = lit_probe_raymask_frag_yrsh; so.size = lit_probe_raymask_frag_yrsh_size; }
         else if (mask) { so.data = lit_raymask_frag_yrsh; so.size = lit_raymask_frag_yrsh_size; }
         else if (probes) { so.data = lit_probe_frag_yrsh; so.size = lit_probe_frag_yrsh_size; }
         else if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
         else { so.data = lit_tonemap_frag_yrsh; so.size = lit_tonemap_frag_yrsh_size; }
-        ShaderModule fs = vs && (!rq || rqvs) && (!mask || rmvs) && (!probes || pvs) ? Graphics::createShaderModule(so) : ShaderModule();
+        ShaderModule fs = vs && (!rq || rqvs) && (!mask || probes || rmvs) && (!probes || pvs) ? Graphics::createShaderModule(so) : ShaderModule();
         ShaderModule fsSrgb;
         if (output_ == LitOutput::TONEMAPPED && fs) {
             so.data = lit_tonemap_srgb_frag_yrsh;
@@ -163,14 +171,16 @@ namespace yr {
             so.size = lit_depth_normal_frag_yrsh_size;
             dnfs = Graphics::createShaderModule(so);
         }
-        // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다.
+        // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다. 마스크 판은 forward+ 마스크 판
+        // (lit_raymask_cluster.*, 세트 1 forward+ 마스크 판).
         ShaderModule cvs, cfs, cfsSrgb;
-        const bool clusters = !rq && !mask && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·마스크·프로브 판은 forward+ 변형 없음
+        const bool clusters = !rq && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브 판은 forward+ 변형 없음
         if (clusters && dnfs) {
-            so.data = lit_cluster_vert_yrsh;
-            so.size = lit_cluster_vert_yrsh_size;
+            if (mask) { so.data = lit_raymask_cluster_vert_yrsh; so.size = lit_raymask_cluster_vert_yrsh_size; }
+            else { so.data = lit_cluster_vert_yrsh; so.size = lit_cluster_vert_yrsh_size; }
             cvs = Graphics::createShaderModule(so);
-            if (output_ == LitOutput::HDR) { so.data = lit_cluster_frag_yrsh; so.size = lit_cluster_frag_yrsh_size; }
+            if (mask) { so.data = lit_raymask_cluster_frag_yrsh; so.size = lit_raymask_cluster_frag_yrsh_size; }
+            else if (output_ == LitOutput::HDR) { so.data = lit_cluster_frag_yrsh; so.size = lit_cluster_frag_yrsh_size; }
             else { so.data = lit_cluster_tonemap_frag_yrsh; so.size = lit_cluster_tonemap_frag_yrsh_size; }
             cfs = cvs ? Graphics::createShaderModule(so) : ShaderModule();
             if (output_ == LitOutput::TONEMAPPED && cfs) {
@@ -195,7 +205,7 @@ namespace yr {
         Sampler smp = n ? Graphics::createSampler(sa) : Sampler();
         if (!smp) {
             // RAY_QUERY 를 지원하지 않는 백엔드에서 ray query 판을 고른 것은 윗단이 supports 로 미리 물을 일이라 조용히(원인은 lastReason)
-            const bool unsupportedRq = ((rq && !rqvs) || (mask && !rmvs)) && Graphics::lastResult() == GfxResult::UNSUPPORTED;
+            const bool unsupportedRq = ((rq && !rqvs) || (mask && !probes && !rmvs)) && Graphics::lastResult() == GfxResult::UNSUPPORTED;
             const bool unsupportedProbes = probes && !pvs;   // 프로브 판 블롭이 없는 백엔드(GLES·WebGL — NO_SHADER_BLOB)
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !unsupportedRq && !unsupportedProbes) {
                 YR_DEBUG_ALERT("LitPipeline::create: 셰이더·텍스처·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
@@ -280,6 +290,28 @@ namespace yr {
             o.subpasses[TONEMAP_SUBPASS].inputMask = 0x1u;
             o.subpassCount = 4;
         }
+        return o;
+    }
+
+    RenderPassCreationOptions LitPipeline::gbufferPassOptions(uint32_t width, uint32_t height) const {
+        RenderPassCreationOptions o;
+        if (!isCreated() || width == 0 || height == 0) {
+            YR_DEBUG_ALERT("LitPipeline::gbufferPassOptions: 만들기 전이거나 크기가 0", width, height);
+            return o;
+        }
+        o.width = width;
+        o.height = height;
+        o.color[0].format = output == LitOutput::HDR ? TextureFormat::RGBA16_FLOAT : TextureFormat::RGBA8_SRGB;
+        o.color[1].format = TextureFormat::RGBA8_SRGB;
+        o.color[2].format = TextureFormat::RGBA8_UNORM;
+        o.color[3].format = TextureFormat::RGBA8_UNORM;
+        for (uint32_t a = 0; a < 4; ++a) {
+            o.color[a].store = StoreOp::STORE;
+            o.color[a].sampledAfter = true;
+        }
+        o.depth.format = TextureFormat::D32_FLOAT;
+        o.depth.store = StoreOp::STORE;
+        o.depth.sampledAfter = true;
         return o;
     }
 
@@ -857,19 +889,28 @@ namespace yr {
     DeferredLighting::~DeferredLighting() {
         // 그래프 연결(노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 여기서 비웁니다(노드가 살아 있고 아직 이것이 선행일 때만).
         if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+        if (passNode && hasSuccessor(passNode) && passNode->getRecorder() == this) { passNode->setRecorder(nullptr); }
     }
 
     bool DeferredLighting::create(const LitPipeline& pipeline) {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("DeferredLighting::create: 만들지 않은 LitPipeline"); return false; }
         const LitOutput output_ = pipeline.getOutput();
-        if (isCreated() && output_ == output) { return true; }
+        const bool mask = pipeline.getShadowMode() == LitShadowMode::RAY_MASK;   // 마스크 판(머리말 "조명 패스", HDR 만)
+        if (isCreated() && output_ == output && mask == maskMode) { return true; }
+        if (isCreated() && mask != maskMode && (node || passNode)) {
+            YR_DEBUG_ALERT("DeferredLighting::create: 타깃을 건 채 마스크 판을 바꿈(먼저 clearTarget)");
+            return false;
+        }
         ShaderModuleCreationOptions so;
         so.data = deferred_lighting_vert_yrsh;
         so.size = deferred_lighting_vert_yrsh_size;
         ShaderModule vs = Graphics::createShaderModule(so);
-        if (output_ == LitOutput::HDR) { so.data = deferred_lighting_frag_yrsh; so.size = deferred_lighting_frag_yrsh_size; }
+        if (mask) { so.data = deferred_lighting_raymask_frag_yrsh; so.size = deferred_lighting_raymask_frag_yrsh_size; }
+        else if (output_ == LitOutput::HDR) { so.data = deferred_lighting_frag_yrsh; so.size = deferred_lighting_frag_yrsh_size; }
         else { so.data = deferred_lighting_tonemap_frag_yrsh; so.size = deferred_lighting_tonemap_frag_yrsh_size; }
         ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        // 마스크 판은 RT 판 표시라 RAY_QUERY 없는 백엔드에서 UNSUPPORTED(LitPipeline 이 이미 거름 — 조용히)
+        if (mask && !fs) { return false; }
         ShaderModule fsSrgb;
         if (output_ == LitOutput::TONEMAPPED && fs) {
             so.data = deferred_lighting_tonemap_srgb_frag_yrsh;
@@ -881,7 +922,8 @@ namespace yr {
         ShaderModule cfs, cfsSrgb;
         const bool clusters = Graphics::supports(GfxFeature::STORAGE_BUFFER);
         if (clusters && baseOk) {
-            if (output_ == LitOutput::HDR) { so.data = deferred_lighting_cluster_frag_yrsh; so.size = deferred_lighting_cluster_frag_yrsh_size; }
+            if (mask) { so.data = deferred_lighting_raymask_cluster_frag_yrsh; so.size = deferred_lighting_raymask_cluster_frag_yrsh_size; }
+            else if (output_ == LitOutput::HDR) { so.data = deferred_lighting_cluster_frag_yrsh; so.size = deferred_lighting_cluster_frag_yrsh_size; }
             else { so.data = deferred_lighting_cluster_tonemap_frag_yrsh; so.size = deferred_lighting_cluster_tonemap_frag_yrsh_size; }
             cfs = Graphics::createShaderModule(so);
             if (output_ == LitOutput::TONEMAPPED && cfs) {
@@ -890,12 +932,21 @@ namespace yr {
                 cfsSrgb = Graphics::createShaderModule(so);
             }
         }
-        if (!baseOk || (clusters && !(cfs && (output_ == LitOutput::HDR || cfsSrgb)))) {
+        Sampler smp;
+        if (mask && baseOk) {
+            SamplerCreationOptions sa;
+            sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+            smp = Graphics::createSampler(sa);
+        }
+        if (!baseOk || (clusters && !(cfs && (output_ == LitOutput::HDR || cfsSrgb))) || (mask && !smp)) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("DeferredLighting::create: 셰이더를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
+        maskMode = mask;
+        nearest = smp;
+        sourceSet = ShaderResourceSet();
         vertexShader = vs;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
@@ -915,6 +966,7 @@ namespace yr {
 
     bool DeferredLighting::setTarget(SubpassGraph* node_, int key_) {
         if (!node_) { YR_DEBUG_ALERT("DeferredLighting::setTarget: nullptr"); return false; }
+        if (maskMode) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 마스크 판은 보통 패스(PassGraph)에 그림"); return false; }
         if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
         clearTarget();
         node_->setRecorder(this);
@@ -924,24 +976,64 @@ namespace yr {
         return true;
     }
 
+    bool DeferredLighting::setTarget(PassGraph* node_, int key_) {
+        if (!node_) { YR_DEBUG_ALERT("DeferredLighting::setTarget: nullptr"); return false; }
+        if (!maskMode) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 보통 패스 타깃은 마스크 판만(만들기 전이거나 사슬 판)"); return false; }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        passNode = node_;
+        key = key_;
+        return true;
+    }
+
+    bool DeferredLighting::setSources(const Texture& baseColor, const Texture& normal, const Texture& material, const Texture& depth) {
+        if (!maskMode || !baseColor || !normal || !material || !depth) {
+            YR_DEBUG_ALERT("DeferredLighting::setSources: 마스크 판이 아니거나(만들기 전) 빈 텍스처");
+            return false;
+        }
+        const Texture* t[4] = { &baseColor, &normal, &material, &depth };
+        const Sampler* s[1] = { &nearest };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &fragmentShader;
+        o.set = 0;
+        o.textures = t;
+        o.textureCount = 4;
+        o.samplers = s;
+        o.samplerCount = 1;
+        ShaderResourceSet made = Graphics::createShaderResourceSet(o);
+        if (!made) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("DeferredLighting::setSources: 세트", static_cast<uint32_t>(Graphics::lastResult())); }
+            return false;
+        }
+        sourceSet = made;
+        return true;
+    }
+
     void DeferredLighting::clearTarget() {
         if (node && hasSuccessor(node)) {   // 노드가 살아 있고 이것이 아직 선행일 때만
             if (node->getRecorder() == this) { node->setRecorder(nullptr); }
             if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
         }
+        if (passNode && hasSuccessor(passNode)) {
+            if (passNode->getRecorder() == this) { passNode->setRecorder(nullptr); }
+            if (passNode->getPredecessor(key) == static_cast<ExecGraph*>(this)) { passNode->setPredecessor(key, nullptr); }
+        }
         node = nullptr;
+        passNode = nullptr;
         inputSet = ShaderResourceSet();
         inputChain = RenderPassChain();
     }
 
     void DeferredLighting::execute() {
         // 노드가 먼저 소멸하거나 키를 덮어쓰면 이것은 그 노드의 선행이 아니므로 실행되지 않는다. 그 정리는 clearTarget 몫.
-        if (!node || !isCreated()) { return; }
-        const RenderPassChain& chain = node->getChain();
-        const RenderPass pass = chain.pass(node->getSubpass());
+        if ((!node && !passNode) || !isCreated()) { return; }
+        const RenderPass pass = passNode ? passNode->getPass() : node->getChain().pass(node->getSubpass());
         if (!pass) { return; }
-        // 입력 세트: 사슬을 갈아 끼웠으면 다시(세트 0 은 입력 첨부뿐이라 조각 셰이더 판끼리 레이아웃이 같음)
-        if (inputChain.get() != chain.get()) {
+        // 입력 세트: 사슬을 갈아 끼웠으면 다시(세트 0 은 입력 첨부뿐이라 조각 셰이더 판끼리 레이아웃이 같음). 마스크 판은 setSources 의 세트.
+        const RenderPassChain& chain = passNode ? inputChain : node->getChain();
+        if (!passNode && inputChain.get() != chain.get()) {
             ShaderResourceSetCreationOptions o;
             o.shader = &fragmentShader;
             o.set = 0;
@@ -988,7 +1080,7 @@ namespace yr {
     }
 
     void DeferredLighting::record(RenderPass& pass) {
-        if (!inputSet || !view || !view->viewSet()) { return; }
+        if (maskMode ? (!sourceSet || !view || !view->rayShadowMaskViewSet()) : (!inputSet || !view || !view->viewSet())) { return; }
         const TargetLayout layout = pass.targetLayout();
         const Cached* cached = nullptr;
         for (const Cached& c : cache) {
@@ -996,8 +1088,9 @@ namespace yr {
         }
         if (!cached || !cached->pipeline) { return; }   // 이 배치는 아직 준비 전 또는 실패
         const uint32_t slot = view->viewSlot(pass, sceneIndex);
-        // forward+: 보기가 클러스터 판 세트를 들고 이 칸에 클러스터가 있으면(View3D::record 와 같은 판정)
-        const bool clustered = cached->clusterPipeline && view->lightClusterViewSet() && !view->lightClusterSlot(slot).empty();
+        // forward+: 보기가 클러스터 판 세트를 들고 이 칸에 클러스터가 있으면(View3D::record 와 같은 판정). 마스크 판은 forward+ 마스크 판.
+        const ShaderResourceSet& clusterViewSet = maskMode ? view->rayShadowMaskClusterViewSet() : view->lightClusterViewSet();
+        const bool clustered = cached->clusterPipeline && clusterViewSet && !view->lightClusterSlot(slot).empty();
         const ClipConvention c = pass.clipConvention();
         const float params[4] = {
             float(pass.rotationQuarters()),
@@ -1008,8 +1101,8 @@ namespace yr {
         const uint32_t dynamic[2] = { slot, slot };
         DrawItem d;
         d.pipeline = clustered ? &cached->clusterPipeline : &cached->pipeline;
-        d.sets[0] = &inputSet;
-        d.sets[1] = clustered ? &view->lightClusterViewSet() : &view->viewSet();
+        d.sets[0] = maskMode ? &sourceSet : &inputSet;
+        d.sets[1] = clustered ? &clusterViewSet : maskMode ? &view->rayShadowMaskViewSet() : &view->viewSet();
         d.dynamicIndices = dynamic;
         d.dynamicIndexCount = clustered ? 2 : 1;
         d.push = params;

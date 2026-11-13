@@ -7,7 +7,8 @@
 // 같은 세트를 쓰는 단계는 모두 같은 판이어야 합니다(정점 셰이더 포함). 광선 판: 넣기 전에 YR_RAY_QUERY 를 정하면 세트 1 끝에 TLAS(바인딩 3)가
 // 붙습니다(spec-09a RT2, Vulkan·D3D12 만 — #pragma yr_ray_query). 마스크 판: 넣기 전에 YR_RAY_MASK 를 정하면 세트 1 이 광선 그림자 마스크 판입니다
 // (spec-09d RTD, yr_scene.h 머리말 "마스크": 정적 UBO 마스크 값 0 · 보기 1 · 마스크 단어 2 · 아틀라스 3 · 안내 4 · 비교 5 · 점 6, 읽기는
-// visibility_raymask.glsl). 프로브·클러스터·광선 판과 함께 쓰지 않습니다. 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
+// visibility_raymask.glsl). 광선 판과는 함께 쓰지 않고, 클러스터(forward+ 마스크 판)·프로브(프로브 마스크 판)와는 함께 씁니다(바인딩은
+// 아래 "판별 바인딩" 표, spec-09d RTD-b). 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
 // 픽셀의 클러스터(yrClusterIndex) 목록(yrClusterLightCount·yrClusterLight)을 돕니다(lit_main.glsl).
 #ifndef YR_LIGHT_LAYOUT_GLSL_
 #define YR_LIGHT_LAYOUT_GLSL_
@@ -44,18 +45,66 @@ struct YrShadow {
 #define YR_LIGHT_NO_INSTANCE
 #endif
 #endif
+// 세트 1 판별 바인딩(타입 순서로 촘촘히: 정적 UBO, 동적 UBO, 정적 저장 버퍼, 동적 저장 버퍼, 텍스처, 샘플러, 가속 구조).
+//   보통         보기 0 · 아틀라스 1 · 비교 2
+//   클러스터     보기 0 · 클러스터 1 · 아틀라스 2 · 비교 3
+//   광선         보통 + TLAS 3
+//   프로브       ProbeParams 0 · 보기 1 · 기록 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · 비교 6 · 선형 7(probe_layout.glsl)
+//   마스크       마스크 값 0 · 보기 1 · 단어 2 · 아틀라스 3 · 안내 4 · 비교 5 · 점 6
+//   마스크+클러스터  마스크 값 0 · 보기 1 · 단어 2 · 클러스터 3 · 아틀라스 4 · 안내 5 · 비교 6 · 점 7(spec-09d RTD-b forward+)
+//   프로브+마스크    ProbeParams + 마스크 값 0(한 블록) · 보기 1 · [기록, 단어] 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · 안내 6 · 비교 7 · 선형 8 · 점 9
+//                    (세트마다 정적 UBO·정적 저장 버퍼가 하나 — probe_layout.glsl)
+//   마스크 컴퓨트    보기 0 · TLAS 1 / 클러스터면 보기 0 · 클러스터 1 · TLAS 2(RayShadowMask 의 마스크 패스)
 #ifdef YR_PROBE_GI
-#if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY) || defined(YR_RAY_MASK)
-#error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY or YR_RAY_MASK
-#endif
-#define YR_VIEW_BINDING 1
-#elif defined(YR_RAY_MASK)
 #if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
-#error YR_RAY_MASK with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
+#error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
 #endif
 #define YR_VIEW_BINDING 1
+#ifdef YR_RAY_MASK
+#define YR_RAY_MASK_GUIDE_BINDING 6
+#define YR_RAY_MASK_POINT_BINDING 9
+#endif
+#elif defined(YR_RAY_MASK)
+#ifdef YR_RAY_QUERY
+#error YR_RAY_MASK with YR_RAY_QUERY
+#endif
+#define YR_VIEW_BINDING 1
+#define YR_RAY_MASK_PARAMS_BINDING 0
+#define YR_RAY_MASK_WORDS_BINDING 2
+#ifdef YR_LIGHT_CLUSTERS
+#define YR_CLUSTER_BINDING 3
+#define YR_ATLAS_BINDING 4
+#define YR_RAY_MASK_GUIDE_BINDING 5
+#define YR_SHADOW_SAMPLER_BINDING 6
+#define YR_RAY_MASK_POINT_BINDING 7
+#else
+#define YR_ATLAS_BINDING 3
+#define YR_RAY_MASK_GUIDE_BINDING 4
+#define YR_SHADOW_SAMPLER_BINDING 5
+#define YR_RAY_MASK_POINT_BINDING 6
+#endif
+#elif defined(YR_RAY_MASK_COMPUTE)
+// 마스크 컴퓨트 판(RayShadowMask 의 마스크 패스만, ray_shadow_mask*.comp): 그림자 아틀라스가 없어 yrShadow·yrShadowSlot 을 빼냅니다. 넣는
+// 셰이더는 GL_EXT_ray_query 를 켜고 #pragma yr_ray_query 를 적습니다.
+#ifdef YR_RAY_QUERY
+#error YR_RAY_MASK_COMPUTE with YR_RAY_QUERY
+#endif
+#define YR_VIEW_BINDING 0
+#ifdef YR_LIGHT_CLUSTERS
+#define YR_CLUSTER_BINDING 1
+#define YR_TLAS_BINDING 2
+#else
+#define YR_TLAS_BINDING 1
+#endif
+#elif defined(YR_LIGHT_CLUSTERS)
+#define YR_VIEW_BINDING 0
+#define YR_CLUSTER_BINDING 1
+#define YR_ATLAS_BINDING 2
+#define YR_SHADOW_SAMPLER_BINDING 3
 #else
 #define YR_VIEW_BINDING 0
+#define YR_ATLAS_BINDING 1
+#define YR_SHADOW_SAMPLER_BINDING 2
 #endif
 
 YR_DYNAMIC_UBO(1, YR_VIEW_BINDING, View) {
@@ -74,34 +123,33 @@ YR_DYNAMIC_UBO(1, YR_VIEW_BINDING, View) {
     YrLight lights[YR_LIGHT_MAX];
     YrShadow shadows[YR_SHADOW_MAX];
 } view;
-#if defined(YR_PROBE_GI)
+#ifdef YR_PROBE_GI
 #include "probe_layout.glsl"
-#elif defined(YR_RAY_MASK)
-// 마스크 판(yr_ray_shadow_mask.h 머리말 "읽는 계약"). 값은 RayShadowMask 가 프레임마다 씁니다.
-layout(set = 1, binding = 0, std140) uniform RayShadowMaskParams {
+#endif
+#ifdef YR_RAY_MASK
+// 마스크 판(yr_ray_shadow_mask.h 머리말 "읽는 계약"). 값은 RayShadowMask 가 프레임마다 씁니다. 단어는 YR_RAY_MASK_WORD(i) 로 읽습니다.
+#ifdef YR_PROBE_GI
+#define rayMaskParams probeParams
+#define YR_RAY_MASK_WORD(i) probeMaskStorage[1].words[i]
+#else
+#define YR_RAY_MASK_WORD(i) rayMaskWords.words[i]
+layout(set = 1, binding = YR_RAY_MASK_PARAMS_BINDING, std140) uniform RayShadowMaskParams {
     uvec4 mask;             // 마스크 너비, 높이, 배율(1·2·4), 구획 수(빛 32 개마다 하나)
     uvec4 source;           // 입력 너비, 높이, 구획 하나의 단어 수(마스크 너비 × 높이), 입력 법선 부호화(0 팔면체·1 G 버퍼)
     uvec4 lights;           // 빛 수(빛 번호 범위), 0, 0, 0
 } rayMaskParams;
 // 단어 = words[구획 × 단어 수 + y × 마스크 너비 + x], 빛 번호 b 는 구획 b / 32 의 비트 b % 32(1 = 빛이 닿음).
-layout(set = 1, binding = 2, std430) readonly buffer RayShadowMaskWords {
+layout(set = 1, binding = YR_RAY_MASK_WORDS_BINDING, std430) readonly buffer RayShadowMaskWords {
     uint words[];
 } rayMaskWords;
-layout(set = 1, binding = 3) uniform texture2D shadowAtlas;
-// 안내(마스크 텍셀마다 대표 픽셀): x = 뷰 공간 깊이(> 0, 먼 면 0), yz = 법선 팔면체 [-1, 1]², w = 0.
-layout(set = 1, binding = 4) uniform texture2D rayMaskGuide;
-layout(set = 1, binding = 5) uniform samplerShadow shadowSampler;
-layout(set = 1, binding = 6) uniform sampler rayMaskSampler;
-#elif defined(YR_RAY_MASK_COMPUTE)
-// 마스크 컴퓨트 판(RayShadowMask 의 마스크 패스만, ray_shadow_mask.comp): 보기 0 + TLAS 1. 그림자 아틀라스가 없어 yrShadow·yrShadowSlot 을
-// 빼냅니다. 넣는 셰이더는 GL_EXT_ray_query 를 켜고 #pragma yr_ray_query 를 적습니다.
-#if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
-#error YR_RAY_MASK_COMPUTE with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
 #endif
-layout(set = 1, binding = 1) uniform accelerationStructureEXT yr_tlas;
-#elif defined(YR_LIGHT_CLUSTERS)
+// 안내(마스크 텍셀마다 대표 픽셀): x = 뷰 공간 깊이(> 0, 먼 면 0), yz = 법선 팔면체 [-1, 1]², w = 0.
+layout(set = 1, binding = YR_RAY_MASK_GUIDE_BINDING) uniform texture2D rayMaskGuide;
+layout(set = 1, binding = YR_RAY_MASK_POINT_BINDING) uniform sampler rayMaskSampler;
+#endif
+#ifdef YR_LIGHT_CLUSTERS
 // 클러스터 칸(SceneClusterHeader + words): 빛 배열(빛마다 YrLight 16 단어)·클러스터 표((목록 안 시작, 개수))·번호 목록.
-readonly YR_DYNAMIC_SSBO(1, 1, Clusters) {
+readonly YR_DYNAMIC_SSBO(1, YR_CLUSTER_BINDING, Clusters) {
     uvec4 grid;             // 열·행·조각 수, 빛 수
     vec4 scale;             // 타일 배율 x·y, 조각 식 기울기·치우침
     vec4 rowX;              // 뷰 → 클립(STANDARD, 회전 전)의 x·y·w 행
@@ -110,11 +158,13 @@ readonly YR_DYNAMIC_SSBO(1, 1, Clusters) {
     uvec4 offsets;          // words 안 시작: 빛 배열, 클러스터 표, 번호 목록, 단어 수
     uint words[];
 } clusters;
-layout(set = 1, binding = 2) uniform texture2D shadowAtlas;
-layout(set = 1, binding = 3) uniform samplerShadow shadowSampler;
-#else
-layout(set = 1, binding = 1) uniform texture2D shadowAtlas;
-layout(set = 1, binding = 2) uniform samplerShadow shadowSampler;
+#endif
+#ifdef YR_ATLAS_BINDING
+layout(set = 1, binding = YR_ATLAS_BINDING) uniform texture2D shadowAtlas;
+layout(set = 1, binding = YR_SHADOW_SAMPLER_BINDING) uniform samplerShadow shadowSampler;
+#endif
+#ifdef YR_TLAS_BINDING
+layout(set = 1, binding = YR_TLAS_BINDING) uniform accelerationStructureEXT yr_tlas;
 #endif
 #ifdef YR_RAY_QUERY
 #ifdef YR_LIGHT_CLUSTERS
@@ -160,9 +210,10 @@ uint yrClusterLightCount(uint cluster) {
     return clusters.words[clusters.offsets.y + cluster * 2u + 1u];
 }
 
-// 클러스터 목록의 j 번째 빛(빛 배열 순서 = 보기의 빛 고르기 점수 순서). 그림자 칸 번호는 블록의 것(yrShadow 로 그대로 읽음).
-YrLight yrClusterLight(uint cluster, uint j) {
-    uint i = clusters.words[clusters.offsets.z + clusters.words[clusters.offsets.y + cluster * 2u] + j];
+// 클러스터 목록의 j 번째 빛(빛 배열 순서 = 보기의 빛 고르기 점수 순서)과 그 빛 배열 번호 i. 그림자 칸 번호는 블록의 것(yrShadow 로 그대로
+// 읽음). 빛 번호(마스크 판, spec-09d RTD-b)는 yrDirectionalLightCount() + i 입니다.
+YrLight yrClusterLight(uint cluster, uint j, out uint i) {
+    i = clusters.words[clusters.offsets.z + clusters.words[clusters.offsets.y + cluster * 2u] + j];
     uint o = clusters.offsets.x + i * 16u;
     YrLight l;
     l.positionRange = uintBitsToFloat(uvec4(clusters.words[o], clusters.words[o + 1u], clusters.words[o + 2u], clusters.words[o + 3u]));
@@ -170,6 +221,12 @@ YrLight yrClusterLight(uint cluster, uint j) {
     l.colorIntensity = uintBitsToFloat(uvec4(clusters.words[o + 8u], clusters.words[o + 9u], clusters.words[o + 10u], clusters.words[o + 11u]));
     l.spot = uintBitsToFloat(uvec4(clusters.words[o + 12u], clusters.words[o + 13u], clusters.words[o + 14u], clusters.words[o + 15u]));
     return l;
+}
+
+// 클러스터 목록의 j 번째 빛(번호가 필요 없을 때).
+YrLight yrClusterLight(uint cluster, uint j) {
+    uint i;
+    return yrClusterLight(cluster, j, i);
 }
 #endif
 

@@ -7,11 +7,17 @@
 //             (π × mix(아래, 위, n.y × 0.5 + 0.5) 의 irradiance)과 같은 꼴.
 //     맞음    맞은 점 = 원점 + t × 방향, 법선 = 삼각형 기하 법선(scene_geometry.glsl, 광선 쪽으로 뒤집음 — 양면),
 //             L = 대표 알베도 / π × (직접광 + 지난 클립맵 irradiance) + 대표 방출. 직접광은 빛 블록의 빛마다 yrLightIncoming × N·L,
-//             방향광은 그림자 광선 하나(손잡이로 끔), 점·스폿은 그림자 없음.
+//             빛마다 그림자 광선 하나(방향광은 directionalShadow, 점·스폿은 localShadow 손잡이로 끔 — spec-09d RTD-b 축 4). 원점 = 맞은 점 +
+//             법선 × 밀기, 방향광은 빗나감 거리, 점·스폿은 빛까지 − 여유(YR_PROBE_LIGHT_MARGIN), 범위 밖·원뿔 밖은 앞에서 이미 0 이라 쏘지 않음.
+//             인스턴스 마스크 YR_PROBE_SHADOW_OPAQUE(= SCENE_RAY_MASK_OPAQUE — 반투명은 가리지 않음, 프로브 GI 광선 자체는 0xFF).
 #ifndef YR_PROBE_HIT_GLSL_
 #define YR_PROBE_HIT_GLSL_
 
 const float PI = 3.14159265358979;
+// 점·스폿 그림자 광선 끝을 빛 앞에서 멈추는 여유(월드, ray_shadow_mask_main.glsl 과 같은 값)
+#define YR_PROBE_LIGHT_MARGIN 0.01
+// SCENE_RAY_MASK_OPAQUE(yr_scene.h)
+#define YR_PROBE_SHADOW_OPAQUE 0x01
 
 YrProbeRay yrLoadRay(uint k) {
     uint o = k * 8u;
@@ -75,13 +81,18 @@ vec3 yrProbeHitRadiance(YrProbeRay ray, YrProbeHit hit) {
         vec3 l;
         vec3 incoming = yrLightIncoming(light, x, l);
         float ndl = dot(n, l);
-        if (ndl <= 0.0) { continue; }
+        if (ndl <= 0.0 || max(incoming.r, max(incoming.g, incoming.b)) <= 0.0) { continue; }   // 등짐·범위 밖·원뿔 밖·세기 0
         float visible = 1.0;
-        if (frame.flags.y != 0u && int(light.directionType.w + 0.5) == YR_LIGHT_DIRECTIONAL) {
-            rayQueryEXT q;
-            rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xFF, x + n * frame.extra.x, 0.0, l, frame.extra.y);
-            while (rayQueryProceedEXT(q)) {}
-            visible = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+        bool directional = int(light.directionType.w + 0.5) == YR_LIGHT_DIRECTIONAL;
+        if ((frame.flags.y & (directional ? 1u : 2u)) != 0u) {
+            vec3 origin = x + n * frame.extra.x;
+            float tMax = directional ? frame.extra.y : distance(light.positionRange.xyz, origin) - YR_PROBE_LIGHT_MARGIN;
+            if (tMax > 0.0) {
+                rayQueryEXT q;
+                rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, YR_PROBE_SHADOW_OPAQUE, origin, 0.0, l, tMax);
+                while (rayQueryProceedEXT(q)) {}
+                visible = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+            }
         }
         direct += incoming * ndl * visible;
     }

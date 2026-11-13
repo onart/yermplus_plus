@@ -638,6 +638,8 @@ namespace yr {
         d.clipmapInfo[0] = float(options.clipmapCells);
         d.clipmapInfo[1] = 1.0f / float(options.clipmapCells);
         params.update(&d);
+        static_assert(sizeof(d) == sizeof(paramsCopy), "paramsCopy 는 ProbeParams 크기");
+        std::memcpy(paramsCopy, &d, sizeof(d));
         fitBorder();
 
         // ---- 추적(머리말 "실행") ----
@@ -678,7 +680,7 @@ namespace yr {
         f.counts[2] = R;
         f.counts[3] = static_cast<uint32_t>(frame);
         f.flags[0] = (cut || resurfaced) ? 1u : 0u;
-        f.flags[1] = budget.directionalShadow ? 1u : 0u;
+        f.flags[1] = (budget.directionalShadow ? 1u : 0u) | (budget.localShadow ? 2u : 0u);
         f.flags[2] = budget.adaptiveHysteresis ? 1u : 0u;
         f.flags[3] = static_cast<uint32_t>(focus.size());
         f.source[0] = fittedWidth;

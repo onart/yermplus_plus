@@ -46,7 +46,7 @@ struct YrProbeHit {
 #ifdef YR_PROBE_FRAME_UBO
 layout(set = 2, binding = 0, std140) uniform ProbeFrame {
     uvec4 counts;       // 프로브 수, 이번 슬롯 상한(기본 + 덧), 프로브당 광선 R, 프레임 번호
-    uvec4 flags;        // 끊김, 방향광 그림자, 적응 히스테리시스, 요청 수
+    uvec4 flags;        // 끊김, 그림자 광선(비트 0 방향광·비트 1 점·스폿), 적응 히스테리시스, 요청 수
     uvec4 source;       // 입력 너비, 높이, 부호화(0 팔면체, 1 G 버퍼), 기본 슬롯 수(시분할 예산)
     vec4 knobs;         // 히스테리시스, 재투영 깊이 문턱(평면 거리 / 카메라 거리), 재투영 법선 문턱(cos), 적응 문턱
     vec4 extra;         // 광선 원점 밀기(월드), 빗나감 거리, 0, 0
