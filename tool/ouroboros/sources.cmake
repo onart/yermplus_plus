@@ -8,8 +8,11 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_idpass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_inspector.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_log.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_mcp.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_overlay.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_pipe.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_project.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_request.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_selection.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_settings.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_stage.cpp

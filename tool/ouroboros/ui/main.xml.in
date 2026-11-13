@@ -16,6 +16,8 @@
     <input id="stage-path" width="260" focusable="true"/>
     <button id="stage-new" class="btn" focusable="true">New stage</button>
     <button id="stage-save" class="btn" focusable="true">Save</button>
+    <text id="notice" class="label" width="fill" text-valign="center"/>
+    <text id="external" class="label" width="200" text-valign="center"/>
   </panel>
   <panel id="dock" width="fill" height="fill"/>
   <panel id="holder" visible="false">

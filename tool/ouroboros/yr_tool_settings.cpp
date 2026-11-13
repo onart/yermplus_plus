@@ -190,6 +190,15 @@ namespace yr::tool {
                 }
                 else { issues->push_back("overlay"); }
             }
+            else if (key == "external") {
+                const bool ok = v.is_object() && v.size() == 2 && v.contains("accept") && v["accept"].is_boolean() && v.contains("humanWaitSeconds")
+                    && v["humanWaitSeconds"].is_number() && v["humanWaitSeconds"].get<double>() >= 0.0 && v["humanWaitSeconds"].get<double>() <= 600.0;
+                if (ok) {
+                    externalAccept = v["accept"].get<bool>();
+                    humanWaitSeconds = v["humanWaitSeconds"].get<float>();
+                }
+                else { issues->push_back("external"); }
+            }
             else if (key == "layout") {
                 // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
                 auto top = std::make_unique<DockNode>();
@@ -321,6 +330,7 @@ namespace yr::tool {
         j["snap"] = Json{ { "move", snap.move }, { "rotate", snap.rotate }, { "scale", snap.scale } };
         j["gizmo"] = Json{ { "space", gizmoSpace == GizmoSpace::LOCAL ? "local" : "world" }, { "pivot", gizmoPivot == GizmoPivot::CENTER ? "center" : "last" } };
         j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
+        j["external"] = Json{ { "accept", externalAccept }, { "humanWaitSeconds", humanWaitSeconds } };
         return j.dump(2) + "\n";
     }
 

@@ -175,6 +175,7 @@ namespace yr::tool {
         o.color[0].format = TextureFormat::RGBA8_UNORM;
         o.color[0].load = LoadOp::LOAD;
         o.color[0].sampledAfter = true;
+        o.color[0].copySource = true;   // 뷰포트 캡처(T7) — 원본(장 보기 패스)이 켠 것
         o.color[0].shareFrom = main;
         o.color[0].shareIndex = 0;
         RenderPass pass = Graphics::createRenderPass(o);

@@ -43,6 +43,7 @@ namespace yr::tool {
         o.color[0].format = TextureFormat::RGBA8_UNORM;
         for (int k = 0; k < 4; ++k) { o.color[0].clear[k] = CLEAR[k]; }
         o.color[0].sampledAfter = true;
+        o.color[0].copySource = true;   // 뷰포트 캡처(T7 op.capture — 겹그리기 패스가 빌려 복사)
         o.depth.format = TextureFormat::D32_FLOAT;
         o.depth.store = StoreOp::STORE;
         o.depth.sampledAfter = true;

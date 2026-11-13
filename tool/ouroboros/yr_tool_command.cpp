@@ -324,8 +324,12 @@ namespace yr::tool {
     // ---------------------------------------------------------------- GroupCommand
 
     bool GroupCommand::apply(StageDoc& doc) {
-        for (const std::unique_ptr<Command>& c : commands) {
-            if (!c->apply(doc)) { return false; }
+        for (size_t i = 0; i < commands.size(); ++i) {
+            if (commands[i]->prepare(doc) && commands[i]->apply(doc)) { continue; }
+            // 중간 실패: 앞의 것을 거꾸로 되돌림(묶음은 전부 아니면 없음 — 축 12-2)
+            failedAt = i;
+            for (size_t k = i; k-- > 0;) { commands[k]->revert(doc); }
+            return false;
         }
         return true;
     }
@@ -348,21 +352,407 @@ namespace yr::tool {
         return j.dump(-1, ' ', false, Json::error_handler_t::replace);
     }
 
+    // ---------------------------------------------------------------- prepare(외부 명령의 빠진 전 값, T7)
+
+    bool SetFieldCommand::prepare(StageDoc& doc) {
+        if (hasBefore && !afterByPath) { return true; }
+        const Stage& s = doc.stage();
+        const uint32_t at = s.findId(0, node);
+        if (at == Stage::NONE) {
+            LOGWARN("[tool] setField: node not found", node);
+            return false;
+        }
+        if (afterByPath) {
+            // "@경로" → 대상 (범위, 번호). 빈 경로 = 빈 참조
+            afterScope = afterTarget = 0;
+            if (!afterPath.empty()) {
+                uint32_t t = Stage::NONE;
+                for (uint32_t i = 0; i < s.nodeSlots() && t == Stage::NONE; ++i) {
+                    const Stage::NodeView v = s.nodeView(i);
+                    if (v.path == afterPath && !detail::EntityInternal::isEmpty(v.entity)) { t = i; }
+                }
+                if (t == Stage::NONE || !s.nodeView(t).id) {
+                    LOGWARN("[tool] setField: reference target not found (or has no id)", afterPath);
+                    return false;
+                }
+                afterScope = s.nodeView(t).scope;
+                afterTarget = s.nodeView(t).id;
+            }
+            afterByPath = false;
+        }
+        if (!hasBefore) {
+            StageValue v;
+            if (!s.getField(at, part, field, &v)) {
+                LOGWARN("[tool] setField: no such field", part, field);
+                return false;
+            }
+            if (isReference) {
+                // 지금 대상 엔티티 → (범위, 번호)(장 밖·번호 없는 대상이면 빈 참조로 되돌림)
+                beforeScope = beforeTarget = 0;
+                if (!detail::EntityInternal::isEmpty(v.entity)) {
+                    for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                        const Stage::NodeView o = s.nodeView(i);
+                        if (o.entity == v.entity && o.id) {
+                            beforeScope = o.scope;
+                            beforeTarget = o.id;
+                            break;
+                        }
+                    }
+                }
+            }
+            else { before = v; }
+            hasBefore = true;
+        }
+        return true;
+    }
+
+    bool SetKeyCommand::prepare(StageDoc& doc) {
+        if (hasBefore) { return true; }
+        const uint32_t at = doc.stage().findId(0, node);
+        if (at == Stage::NONE) { return false; }
+        before = std::string(doc.stage().nodeView(at).key);
+        hasBefore = true;
+        return true;
+    }
+
+    bool InsertCommand::prepare(StageDoc& doc) {
+        if (removing) { return true; }
+        // 뿌리 하나인 조각인지 보고, 뿌리 번호가 없으면 node(없으면 새 번호)를 조각에 씀. 뿌리 번호와 node 가 다르면 틀림
+        StageRecord record;
+        if (StageRecord::parse(fragment.data(), fragment.size(), &record) != StageRecord::Result::OK) {
+            LOGWARN("[tool] insert: fragment does not parse");
+            return false;
+        }
+        uint32_t roots = 0;
+        for (const StageNodeRecord& n : record.nodes) { roots += n.parent < 0 ? 1u : 0u; }
+        if (roots != 1) {
+            LOGWARN("[tool] insert: the fragment needs exactly one root node, got", roots);
+            return false;
+        }
+        if (record.nodes[0].id == 0) {
+            record.nodes[0].id = node ? node : doc.freshId();
+            fragment = record.write();
+        }
+        if (node && record.nodes[0].id != node) {
+            LOGWARN("[tool] insert: node differs from the fragment root id", node, record.nodes[0].id);
+            return false;
+        }
+        if (doc.stage().findId(0, record.nodes[0].id) != Stage::NONE) {
+            LOGWARN("[tool] insert: the id is already in the stage", record.nodes[0].id);
+            return false;
+        }
+        node = record.nodes[0].id;
+        return true;
+    }
+
+    bool MoveCommand::prepare(StageDoc& doc) {
+        if (hasFrom) { return true; }
+        const Stage& s = doc.stage();
+        const uint32_t at = s.findId(0, node);
+        if (at == Stage::NONE) { return false; }
+        const Stage::NodeView v = s.nodeView(at);
+        fromParent = v.parent == Stage::NONE ? 0 : s.nodeView(v.parent).id;
+        fromPosition = 0;
+        for (uint32_t i = 0; i < at; ++i) {
+            const Stage::NodeView o = s.nodeView(i);
+            if (o.parent == v.parent && o.editable()) { ++fromPosition; }
+        }
+        hasFrom = true;
+        return true;
+    }
+
+    bool ReplaceCommand::prepare(StageDoc& doc) {
+        if (hasBefore) { return true; }
+        const uint32_t at = doc.stage().findId(0, node);
+        if (at == Stage::NONE) { return false; }
+        before = doc.stage().write(doc.registry(), at);
+        if (before.empty()) { return false; }
+        hasBefore = true;
+        return true;
+    }
+
+    // ---------------------------------------------------------------- fromJson(T7 — toJson 꼴 그대로)
+
+    std::unique_ptr<Command> Command::fromJson(const std::string& line, const StageRegistry& registry, std::string* error) {
+        const Json j = Json::parse(line.begin(), line.end(), nullptr, false, true);
+        if (j.is_discarded()) {
+            *error = "command is not JSON";
+            return nullptr;
+        }
+        return fromJson(j, registry, error);
+    }
+
+    std::unique_ptr<Command> Command::fromJson(const Json& j, const StageRegistry& registry, std::string* error) {
+        if (!j.is_object() || !j.contains("cmd") || !j["cmd"].is_string()) {
+            *error = "command needs \"cmd\"";
+            return nullptr;
+        }
+        const std::string cmd = j["cmd"].get<std::string>();
+        // 노드 번호: 소문자·대문자 16진 1~16 자(빈 글자는 empty 가 참일 때만 0)
+        auto hexId = [&](const char* name, bool required, bool empty, uint64_t* out) {
+            *out = 0;
+            if (!j.contains(name)) {
+                if (required) { *error = cmd + ": missing \"" + name + "\""; }
+                return !required;
+            }
+            if (!j[name].is_string()) {
+                *error = cmd + ": \"" + name + "\" must be a hex string";
+                return false;
+            }
+            const std::string t = j[name].get<std::string>();
+            if (t.empty()) {
+                if (!empty) { *error = cmd + ": \"" + name + "\" is empty"; }
+                return empty;
+            }
+            if (t.size() > 16) {
+                *error = cmd + ": \"" + name + "\" is too long";
+                return false;
+            }
+            uint64_t v = 0;
+            for (char c : t) {
+                const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+                if (d < 0) {
+                    *error = cmd + ": \"" + name + "\" is not hex: " + t;
+                    return false;
+                }
+                v = (v << 4) | uint64_t(d);
+            }
+            if (v == 0 && !empty) {
+                *error = cmd + ": \"" + name + "\" is 0";
+                return false;
+            }
+            *out = v;
+            return true;
+        };
+        auto text = [&](const char* name, bool required, std::string* out) {
+            if (!j.contains(name)) {
+                if (required) { *error = cmd + ": missing \"" + name + "\""; }
+                return !required;
+            }
+            if (!j[name].is_string()) {
+                *error = cmd + ": \"" + name + "\" must be a string";
+                return false;
+            }
+            *out = j[name].get<std::string>();
+            return true;
+        };
+        // 조각: 글자(장 파일 글) 또는 그 JSON 객체
+        auto fragment = [&](const char* name, bool required, std::string* out) {
+            if (j.contains(name) && j[name].is_object()) {
+                *out = j[name].dump(-1, ' ', false, Json::error_handler_t::replace);
+                return true;
+            }
+            return text(name, required, out);
+        };
+        auto position = [&](const char* name, uint32_t* out) {
+            *out = 0xFFFFFFFFu;
+            if (!j.contains(name)) { return true; }
+            if (!j[name].is_number_unsigned() && !(j[name].is_number_integer() && j[name].get<int64_t>() >= 0)) {
+                *error = cmd + ": \"" + name + "\" must be a non-negative integer";
+                return false;
+            }
+            const uint64_t v = j[name].get<uint64_t>();
+            *out = v > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32_t(v);
+            return true;
+        };
+        uint64_t node = 0;
+        if (cmd == "setField") {
+            std::string part, field;
+            if (!hexId("node", true, false, &node) || !text("part", true, &part) || !text("field", true, &field)) { return nullptr; }
+            const StageRegistry::Part* p = registry.find(part);
+            const StageFieldDesc* desc = nullptr;
+            for (size_t i = 0; p && i < p->fields.size() && !desc; ++i) {
+                if (p->fields[i].name == field) { desc = &p->fields[i]; }
+            }
+            if (!desc) {
+                *error = "setField: no field " + part + "." + field;
+                return nullptr;
+            }
+            if (!j.contains("after")) {
+                *error = "setField: missing \"after\"";
+                return nullptr;
+            }
+            if (desc->type == StageFieldType::NODE_REF) {
+                // 참조: "범위/번호" 16진(빈 글자 = 빈 참조) 또는 "@경로"
+                uint64_t ids[2][2] = {};
+                bool byPath = false;
+                std::string path;
+                const char* names[2] = { "before", "after" };
+                for (int k = 0; k < 2; ++k) {
+                    if (!j.contains(names[k])) { continue; }
+                    if (!j[names[k]].is_string()) {
+                        *error = std::string("setField: reference \"") + names[k] + "\" must be a string";
+                        return nullptr;
+                    }
+                    const std::string t = j[names[k]].get<std::string>();
+                    if (k == 1 && !t.empty() && t[0] == '@') {
+                        byPath = true;
+                        path = t.substr(1);
+                        continue;
+                    }
+                    const size_t slash = t.find('/');
+                    const std::string parts[2] = { slash == std::string::npos ? std::string() : t.substr(0, slash),
+                                                   slash == std::string::npos ? t : t.substr(slash + 1) };
+                    for (int q = 0; q < 2; ++q) {
+                        if (parts[q].empty() && (q == 0 || slash == std::string::npos)) { continue; }
+                        if (parts[q].empty() || parts[q].size() > 16) {
+                            *error = "setField: bad reference " + t;
+                            return nullptr;
+                        }
+                        uint64_t v = 0;
+                        for (char c : parts[q]) {
+                            const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+                            if (d < 0) {
+                                *error = "setField: bad reference " + t;
+                                return nullptr;
+                            }
+                            v = (v << 4) | uint64_t(d);
+                        }
+                        ids[k][q] = v;
+                    }
+                }
+                auto c = SetFieldCommand::reference(node, part, field, ids[0][0], ids[0][1], ids[1][0], ids[1][1]);
+                c->hasBefore = j.contains("before");
+                c->afterByPath = byPath;
+                c->afterPath = path;
+                return c;
+            }
+            // 값: 수·수 배열(1~4)·불·글자("@@…" = '@' 로 시작하는 글자, "@…" = REF)·null
+            StageValue values[2];
+            const char* names[2] = { "before", "after" };
+            for (int k = 0; k < 2; ++k) {
+                if (!j.contains(names[k])) { continue; }
+                const Json& v = j[names[k]];
+                StageValue& out = values[k];
+                if (v.is_number()) {
+                    out.kind = StageValue::Kind::NUMBERS;
+                    out.count = 1;
+                    out.numbers[0] = v.get<double>();
+                }
+                else if (v.is_array()) {
+                    if (v.empty() || v.size() > 4) {
+                        *error = std::string("setField: \"") + names[k] + "\" needs 1 to 4 numbers";
+                        return nullptr;
+                    }
+                    out.kind = StageValue::Kind::NUMBERS;
+                    out.count = uint8_t(v.size());
+                    for (size_t i = 0; i < v.size(); ++i) {
+                        if (!v[i].is_number()) {
+                            *error = std::string("setField: \"") + names[k] + "\" needs numbers";
+                            return nullptr;
+                        }
+                        out.numbers[i] = v[i].get<double>();
+                    }
+                }
+                else if (v.is_boolean()) {
+                    out.kind = StageValue::Kind::BOOL;
+                    out.flag = v.get<bool>();
+                }
+                else if (v.is_string()) {
+                    const std::string t = v.get<std::string>();
+                    if (t.size() >= 2 && t[0] == '@' && t[1] == '@') {
+                        out.kind = StageValue::Kind::STRING;
+                        out.text = t.substr(1);
+                    }
+                    else if (!t.empty() && t[0] == '@') {
+                        out.kind = StageValue::Kind::REF;
+                        out.text = t.substr(1);
+                    }
+                    else {
+                        out.kind = StageValue::Kind::STRING;
+                        out.text = t;
+                    }
+                }
+                else if (!v.is_null()) {
+                    *error = std::string("setField: \"") + names[k] + "\" is not a field value";
+                    return nullptr;
+                }
+            }
+            auto c = std::make_unique<SetFieldCommand>(node, part, field, values[0], values[1]);
+            c->hasBefore = j.contains("before");
+            return c;
+        }
+        if (cmd == "setKey") {
+            std::string before, after;
+            if (!hexId("node", true, false, &node) || !text("before", false, &before) || !text("after", true, &after)) { return nullptr; }
+            auto c = std::make_unique<SetKeyCommand>(node, before, after);
+            c->hasBefore = j.contains("before");
+            return c;
+        }
+        if (cmd == "insert") {
+            uint64_t parent = 0;
+            uint32_t pos = 0;
+            std::string frag;
+            if (!hexId("node", false, true, &node) || !hexId("parent", false, true, &parent) || !position("position", &pos) || !fragment("fragment", true, &frag)) {
+                return nullptr;
+            }
+            return InsertCommand::insert(parent, pos, std::move(frag), node);
+        }
+        if (cmd == "remove") {
+            if (!hexId("node", true, false, &node)) { return nullptr; }
+            return InsertCommand::remove(node);
+        }
+        if (cmd == "move") {
+            uint64_t fromParent = 0, toParent = 0;
+            uint32_t fromPos = 0, toPos = 0;
+            if (!hexId("node", true, false, &node) || !hexId("fromParent", false, true, &fromParent) || !position("fromPosition", &fromPos)
+                || !hexId("toParent", false, true, &toParent) || !position("toPosition", &toPos)) {
+                return nullptr;
+            }
+            auto c = std::make_unique<MoveCommand>(node, fromParent, fromPos, toParent, toPos);
+            c->hasFrom = j.contains("fromParent") && j.contains("fromPosition");
+            return c;
+        }
+        if (cmd == "replace") {
+            std::string what = "replace", before, after;
+            if (!hexId("node", true, false, &node) || !text("what", false, &what) || !fragment("before", false, &before) || !fragment("after", true, &after)) {
+                return nullptr;
+            }
+            auto c = std::make_unique<ReplaceCommand>(node, what, before, after);
+            c->hasBefore = j.contains("before");
+            return c;
+        }
+        if (cmd == "group") {
+            std::string what = "group";
+            if (!text("what", false, &what)) { return nullptr; }
+            if (!j.contains("commands") || !j["commands"].is_array()) {
+                *error = "group: \"commands\" must be an array";
+                return nullptr;
+            }
+            auto g = std::make_unique<GroupCommand>(what);
+            for (const Json& c : j["commands"]) {
+                std::unique_ptr<Command> one = fromJson(c, registry, error);
+                if (!one) { return nullptr; }
+                g->commands.push_back(std::move(one));
+            }
+            return g;
+        }
+        *error = "unknown cmd " + cmd;
+        return nullptr;
+    }
+
     // ---------------------------------------------------------------- History
 
-    void History::push(std::unique_ptr<Command> command, bool mergeable) {
+    void History::push(std::unique_ptr<Command> command, bool mergeable, CommandSource source) {
         if (!command) { return; }
-        if (mergeable && open_ && at_ > 0 && at_ == list_.size() && list_[at_ - 1]->merge(*command)) {
+        if (mergeable && open_ && at_ > 0 && at_ == list_.size() && sources_[at_ - 1] == source && list_[at_ - 1]->merge(*command)) {
             if (saved_ == at_) { saved_ = LOST; }   // 저장한 뒤의 명령에 합침: 저장한 것과 다름
             return;
         }
         if (at_ < list_.size()) {
             list_.erase(list_.begin() + ptrdiff_t(at_), list_.end());
+            sources_.resize(at_);
             if (saved_ != LOST && saved_ > at_) { saved_ = LOST; }
+            while (!boundaries_.empty() && boundaries_.back() > at_) { boundaries_.pop_back(); }
         }
         list_.push_back(std::move(command));
+        sources_.push_back(source);
         ++at_;
         open_ = mergeable;
+    }
+
+    void History::markBoundary() {
+        if (boundaries_.empty() || boundaries_.back() != at_) { boundaries_.push_back(at_); }
     }
 
     bool History::undo(StageDoc& doc) {
@@ -383,6 +773,8 @@ namespace yr::tool {
 
     void History::clear() noexcept {
         list_.clear();
+        sources_.clear();
+        boundaries_.clear();
         at_ = 0;
         saved_ = 0;
         open_ = false;

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ouroboros": {
+      "type": "stdio",
+      "command": "../../../build/windows-debug/bin/Debug/ouroboros_sample_vulkan.exe",
+      "args": ["--mcp", "--project", "."]
+    }
+  }
+}

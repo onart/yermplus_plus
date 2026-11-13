@@ -11,7 +11,11 @@
 //   InsertCommand     노드 갈래 넣기(조각 글) 또는 빼기(remove = true). 뺄 때 조각·참조·자리를 적어 되살립니다.
 //   MoveCommand       부모·차례 옮기기(전·후 부모 번호와 차례 — 차례는 옮긴 노드를 뺀 아이 차례).
 //   ReplaceCommand    갈래 하나를 다른 조각으로 바꾸기(부품 더하기·빼기, embed 경로 바꾸기): 전·후 조각.
-//   GroupCommand      명령 여럿 = 되돌리기 한 칸(T3 — 여럿 고른 기즈모 끌기). 하기는 차례대로, 되돌리기는 거꾸로.
+//   GroupCommand      명령 여럿 = 되돌리기 한 칸(T3 — 여럿 고른 기즈모 끌기, T7 — 외부 명령 묶음). 하기는 차례대로, 되돌리기는 거꾸로.
+//
+// 읽기(T7, 축 12-2): fromJson 이 toJson 꼴을 그대로 읽습니다(T6 저널도 같은 꼴). 외부 요청은 "전" 값(before·from)을 빼고 보내도 되고,
+// 그러면 prepare 가 하기 바로 앞에 지금 값으로 채웁니다(넣기의 뿌리 번호가 없으면 새 번호). 노드 참조 칸의 값은 toJson 꼴("범위/번호"
+// 16진, 빈 글자 = 빈 참조) 또는 "@장 안 경로"(prepare 가 번호로 바꿈)입니다. touches 는 명령이 바꾸는 노드 번호(바뀜 범위 — P5)입니다.
 
 #include <cstdint>
 #include <memory>
@@ -19,10 +23,14 @@
 #include <vector>
 
 #include "../../src/core/yr_stage.h"
+#include "../../externals/nlohmann_json/json.hpp"
 
 namespace yr::tool {
 
     class StageDoc;
+
+    /// 되돌리기 기록 한 칸의 출처(축 12-5): 툴을 쓰는 사람, 따로 돈 CLI(--attach), MCP 에이전트.
+    enum class CommandSource : uint8_t { HUMAN, CLI, MCP };
 
     class Command {
     public:
@@ -35,6 +43,14 @@ namespace yr::tool {
         virtual std::string toJson() const = 0;
         /// next 를 이 명령에 합칠 수 있으면 합치고 true(같은 칸의 연이은 값 — 끌기).
         virtual bool merge(const Command&) { return false; }
+        /// 빠진 전 값을 지금 장에서 채웁니다(외부 명령, 하기 바로 앞 — 채운 뒤에는 아무것도 안 함). 못 채우면 false.
+        virtual bool prepare(StageDoc&) { return true; }
+        /// 바꾸는 노드 번호(맨 위 기록의 노드)를 out 에 더합니다.
+        virtual void touches(std::vector<uint64_t>* out) const = 0;
+
+        /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
+        static std::unique_ptr<Command> fromJson(const std::string& line, const StageRegistry& registry, std::string* error);
+        static std::unique_ptr<Command> fromJson(const nlohmann::ordered_json& j, const StageRegistry& registry, std::string* error);
     };
 
     class SetFieldCommand final : public Command {
@@ -48,6 +64,8 @@ namespace yr::tool {
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
         bool merge(const Command& next) override;
+        bool prepare(StageDoc& doc) override;
+        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
 
         uint64_t node;
         std::string part, field;
@@ -55,6 +73,9 @@ namespace yr::tool {
         /// 노드 참조 칸이면 true(beforeTarget·afterTarget 을 씀).
         bool isReference = false;
         uint64_t beforeScope = 0, beforeTarget = 0, afterScope = 0, afterTarget = 0;
+        /// 외부 명령(fromJson): 전 값이 없음(prepare 가 채움), 참조 대상이 장 안 경로(prepare 가 번호로 — afterByPath).
+        bool hasBefore = true, afterByPath = false;
+        std::string afterPath;
     };
 
     class SetKeyCommand final : public Command {
@@ -63,9 +84,12 @@ namespace yr::tool {
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
+        bool prepare(StageDoc& doc) override;
+        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
 
         uint64_t node;
         std::string before, after;
+        bool hasBefore = true;
     };
 
     class InsertCommand final : public Command {
@@ -77,6 +101,9 @@ namespace yr::tool {
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
+        /// 넣기: 조각의 뿌리가 하나인지 보고, 번호가 없으면 새 번호를 매겨 조각에 씁니다(node = 그 번호). 빼기는 그대로.
+        bool prepare(StageDoc& doc) override;
+        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
 
         bool removing = false;
         uint64_t node = 0;
@@ -92,10 +119,13 @@ namespace yr::tool {
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
+        bool prepare(StageDoc& doc) override;
+        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
 
         uint64_t node;
         uint64_t fromParent, toParent;
         uint32_t fromPosition, toPosition;
+        bool hasFrom = true;
     };
 
     class ReplaceCommand final : public Command {
@@ -105,33 +135,51 @@ namespace yr::tool {
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
+        bool prepare(StageDoc& doc) override;
+        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
 
         uint64_t node;
         std::string what, before, after;
+        bool hasBefore = true;
     };
 
     class GroupCommand final : public Command {
     public:
         /// what 은 사람이 읽는 꼬리표(gizmo move 등, toJson 에 씀).
         explicit GroupCommand(std::string what) : what(std::move(what)) {}
-        /// 하나라도 실패하면 거기서 멈추고 false(앞의 것은 한 채 — 장은 칸 오류만, 기록에는 쌓지 않음).
+        /// 명령마다 prepare 뒤 하기. 하나라도 실패하면 앞의 것을 거꾸로 되돌리고 false(failedAt = 실패한 차례 — 기록에는 쌓지 않음).
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         /// {"cmd":"group","what":…,"commands":[…]}.
         std::string toJson() const override;
+        void touches(std::vector<uint64_t>* out) const override {
+            for (const std::unique_ptr<Command>& c : commands) { c->touches(out); }
+        }
 
         std::string what;
         std::vector<std::unique_ptr<Command>> commands;
+        size_t failedAt = 0;
     };
 
     /// 되돌리기 기록(P4): 사용자 동작 하나 = 한 칸. 새 명령이 오면 다시 하기 목록을 버립니다. 길이 상한 없음(메모리 안).
     /// 저장 지점과 지금 자리를 견주어 "저장 뒤 바뀜"을 냅니다(되돌려 저장 지점에 오면 꺼짐).
+    /// 칸마다 출처(사람·CLI·MCP — 축 12-5)를 들고, 바깥에서 다시 읽은 자리(바뀜 신호 — P5)는 경계로 적습니다(경계 앞 명령은 다시 읽은
+    /// 노드에서 실패할 수 있음).
     class History {
     public:
+        static constexpr size_t LOST = ~size_t(0);
         /// 이미 한 명령을 쌓습니다. mergeable 이고 기록이 열려 있으면(앞 명령도 합치기 명령, seal 전) 앞 명령에 합칩니다.
-        void push(std::unique_ptr<Command> command, bool mergeable = false);
+        void push(std::unique_ptr<Command> command, bool mergeable = false, CommandSource source = CommandSource::HUMAN);
         /// 합치기를 닫습니다(끌기 놓기·Enter·포커스 잃기). 다음 push 는 새 칸.
         void seal() noexcept { open_ = false; }
+        /// 사람이 묶는 명령(끌기 합치기)이 열려 있음(외부 명령은 닫힐 때까지 기다림 — 12-6).
+        bool isOpen() const noexcept { return open_; }
+        CommandSource source(size_t i) const { return i < sources_.size() ? sources_[i] : CommandSource::HUMAN; }
+        /// 저장 지점(LOST = 버려짐).
+        size_t savedPosition() const noexcept { return saved_; }
+        /// 지금 자리에 경계를 적습니다(바깥에서 다시 읽음).
+        void markBoundary();
+        const std::vector<size_t>& boundaries() const noexcept { return boundaries_; }
         bool undo(StageDoc& doc);
         bool redo(StageDoc& doc);
         bool canUndo() const noexcept { return at_ > 0; }
@@ -144,8 +192,9 @@ namespace yr::tool {
         void clear() noexcept;
 
     private:
-        static constexpr size_t LOST = ~size_t(0);
         std::vector<std::unique_ptr<Command>> list_;
+        std::vector<CommandSource> sources_;
+        std::vector<size_t> boundaries_;
         size_t at_ = 0;
         /// 저장 지점(다시 하기 목록과 함께 버려졌으면 LOST — 다시 저장할 때까지 바뀜).
         size_t saved_ = 0;

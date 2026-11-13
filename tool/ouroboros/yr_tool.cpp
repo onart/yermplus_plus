@@ -5,8 +5,11 @@
 #include "yr_tool_idpass.h"
 #include "yr_tool_inspector.h"
 #include "yr_tool_log.h"
+#include "yr_tool_mcp.h"
 #include "yr_tool_overlay.h"
+#include "yr_tool_pipe.h"
 #include "yr_tool_project.h"
+#include "yr_tool_request.h"
 #include "yr_tool_selection.h"
 #include "yr_tool_settings.h"
 #include "yr_tool_stage.h"
@@ -49,7 +52,9 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -62,6 +67,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace yr::tool {
@@ -81,6 +87,11 @@ namespace yr::tool {
             /// --pick x,y(뷰포트 픽셀): 장을 연 뒤 그 픽셀을 눌러 고름(T3, T7 의 조작 꼴).
             bool pick = false;
             uint32_t pickX = 0, pickY = 0;
+            /// CLI·MCP(T7): --batch <요청.jsonl | ->, --keep-going, --attach, --mcp.
+            std::string batch;
+            bool keepGoing = false, attach = false, mcp = false;
+            /// --hidden: 보통 툴(파이프를 엶)을 숨긴 창으로(시험용 — --attach·바뀜 신호를 화면 없이 몰 때).
+            bool hidden = false;
             std::string error;
         };
         Args gArgs;
@@ -88,23 +99,40 @@ namespace yr::tool {
         std::unique_ptr<Settings> gSettings;
         std::vector<std::string> gSettingsIssues;
 
-        class ToolApp final : public Updatee, public PassRecorder {
+        /// MCP 를 스스로 처리하는 툴(숨긴 창)의 자기 클라이언트 번호 표식(파이프 클라이언트 번호와 겹치지 않음).
+        constexpr uint64_t LOCAL_CLIENT = 1ull << 62;
+
+        class ToolApp final : public Updatee, public PassRecorder, public RequestHost {
         public:
             ToolApp() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER - 1) {
                 logs.install();
                 settings = std::move(*gSettings);
                 gSettings.reset();
                 capture = !gArgs.capture.empty();
-                width = capture ? (gArgs.width ? gArgs.width : 1280) : (gArgs.width ? gArgs.width : uint32_t(settings.width));
-                height = capture ? (gArgs.height ? gArgs.height : 720) : (gArgs.height ? gArgs.height : uint32_t(settings.height));
+                // 숨긴 창(G8e): 캡처·--batch·스스로 처리하는 --mcp. 입력·설정 쓰기 없이 화면 밖 패스에 그림
+                headless = capture || !gArgs.batch.empty() || gArgs.mcp;
+                width = headless ? (gArgs.width ? gArgs.width : 1280) : (gArgs.width ? gArgs.width : uint32_t(settings.width));
+                height = headless ? (gArgs.height ? gArgs.height : 720) : (gArgs.height ? gArgs.height : uint32_t(settings.height));
                 // 끝낼 때(창을 닫은 다음 tick, Graphics::free 전) 설정을 쓰고 GPU 자원을 놓습니다.
                 Context::callOnTerminate([this] {
-                    if (!capture && built) { saveSettings(); }
+                    if (!headless && built) { saveSettings(); }
                     delete this;
                 });
             }
 
             ~ToolApp() override {
+                // 파이프·MCP 스레드를 먼저(요청이 장을 만지지 않게)
+                pipe.reset();
+                {
+                    std::lock_guard<std::mutex> lock(local.mutex);
+                    local.closing = true;
+                }
+                local.cv.notify_all();
+                if (mcpThread.joinable()) {
+                    if (mcpDone) { mcpThread.join(); }
+                    else { mcpThread.detach(); }   // stdin 을 기다리는 중(프로세스가 끝남)
+                }
+                requests.reset();
                 if (present) { present->setRecorder(nullptr); }
                 present.reset();
                 uiNode.reset();
@@ -117,7 +145,7 @@ namespace yr::tool {
             }
 
             void record(RenderPass& pass) override {
-                if (!capture && (pass.width() != width || pass.height() != height) && pass.width() && pass.height()) {
+                if (!headless && (pass.width() != width || pass.height() != height) && pass.width() && pass.height()) {
                     width = pass.width();
                     height = pass.height();
                 }
@@ -126,7 +154,7 @@ namespace yr::tool {
 
         private:
             // ---- 상태 ----
-            bool capture = false, built = false, closed = false;
+            bool capture = false, headless = false, built = false, closed = false;
             uint32_t width = 0, height = 0, frame = 0;
             Settings settings;
             Project project;
@@ -149,6 +177,38 @@ namespace yr::tool {
             CopyTarget captureTarget;
             uint32_t pendingReadback = 0;
             bool harnessFailed = false, checkFailed = false;
+            // ---- 외부 요청(spec-17 T7): 큐 → 프레임 맨 앞(12-6)·파이프·배치·MCP ----
+            RequestQueue queue;
+            std::unique_ptr<Requests> requests;
+            std::unique_ptr<PipeServer> pipe;
+            /// 파이프 클라이언트 번호 → 출처(상태 표시줄 — 요청의 "from").
+            std::map<uint64_t, CommandSource> clientKinds;
+            std::vector<std::string> batchLines;
+            size_t batchNext = 0;
+            bool batchWaiting = false, batchStopped = false;
+            uint32_t batchFailures = 0;
+            /// 스스로 처리하는 MCP: stdin 스레드가 자기 큐로 요청을 넣고 답을 기다림.
+            std::thread mcpThread;
+            std::atomic<bool> mcpDone{ false };
+            struct LocalCalls {
+                std::mutex mutex;
+                std::condition_variable cv;
+                std::map<uint64_t, std::string> replies;
+                uint64_t next = 1;
+                bool closing = false;
+            } local;
+            /// 요청이 기다리는 비동기 결과(장 열기·고르기·캡처).
+            std::function<void(bool, const std::string&)> stageReply;
+            std::function<void(Selection::Node)> pickReply;
+            std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> captureReply;
+            bool captureWanted = false;
+            uint32_t capturePhase = 0;
+            CopyTarget viewCopy;
+            uint32_t viewCopyWidth = 0, viewCopyHeight = 0;
+            /// 숨긴 창이 화면 밖 패스를 돌릴 남은 프레임(요청이 오면 채움 — 놀 때는 그리지 않음).
+            uint32_t activity = 8;
+            /// 알림 띠(덮지 않은 바깥 바뀜 등)와 상태 표시줄(붙은 클라이언트).
+            std::string noticeText, shownExternal, shownNotice;
             // ---- 성분 ----
             ui::Element* dock = nullptr;
             ui::Element* holder = nullptr;
@@ -237,6 +297,8 @@ namespace yr::tool {
 
             void close() {
                 gExit = harnessFailed ? 1 : checkFailed ? 2 : 0;
+                // CLI·MCP(T7): 0 모두 성공, 1 요청 실패 있음, 2 명령줄·시작 오류
+                if (!gArgs.batch.empty() || gArgs.mcp) { gExit = harnessFailed ? 2 : batchFailures ? 1 : 0; }
                 if (capture) { YR_LOG("[tool] capture backend=%s size=%ux%u exit=%d\n", backendName(), width, height, gExit); }
                 closed = true;
                 Window::getMainWindow().close();
@@ -267,7 +329,7 @@ namespace yr::tool {
 
                 root.setTarget(ui::Rect{ 0, 0, float(width), float(height) });
                 root.update();
-                if (!capture) {
+                if (!headless) {
                     // 창 끌기를 먼저 봄: 끄는 동안(과 시작한 프레임)은 UI 에 입력을 주지 않음
                     if (!windowFrame()) { input.feed(Window::getMainWindow()); }
                     root.update();
@@ -277,9 +339,54 @@ namespace yr::tool {
                     if (ticks >= retired[i].first) { retired.erase(retired.begin() + ptrdiff_t(i)); }
                 }
 
+                // ---- 외부 요청(spec-17 T7): 받은 것을 프레임 맨 앞에서(12-6 — 편집은 이 스레드만) ----
+                if (requests) {
+                    const auto now = std::chrono::steady_clock::now();
+                    std::vector<RequestQueue::Item> items;
+                    queue.drain(&items);
+                    for (RequestQueue::Item& item : items) {
+                        activity = std::max(activity, 8u);
+                        const uint64_t client = item.client;
+                        if (client & LOCAL_CLIENT) {
+                            // 스스로 처리하는 MCP: 답을 기다리는 stdin 스레드에
+                            requests->submit(std::move(item.line), CommandSource::MCP, item.arrived, [this, client](const Reply& r) {
+                                {
+                                    std::lock_guard<std::mutex> lock(local.mutex);
+                                    local.replies[client] = r.toJson();
+                                }
+                                local.cv.notify_all();
+                            });
+                            continue;
+                        }
+                        // 파이프 클라이언트: 출처는 요청의 "from"(상태 표시줄)
+                        const nlohmann::ordered_json j = nlohmann::ordered_json::parse(item.line, nullptr, false);
+                        if (j.is_object() && j.contains("from") && j["from"] == "mcp") { clientKinds[client] = CommandSource::MCP; }
+                        else if (!clientKinds.count(client)) { clientKinds[client] = CommandSource::CLI; }
+                        requests->submit(std::move(item.line), item.source, item.arrived, [this, client](const Reply& r) {
+                            if (pipe) { pipe->send(client, r.toJson()); }
+                        });
+                    }
+                    // --batch: 장(--stage)을 연 뒤 한 줄씩 — 앞 줄의 답이 온 뒤 다음 줄
+                    if (!gArgs.batch.empty() && stageWanted.empty() && !harnessFailed && !batchWaiting && !batchStopped) {
+                        while (batchNext < batchLines.size() && batchLines[batchNext].find_first_not_of(" \t\r") == std::string::npos) { ++batchNext; }
+                        if (batchNext < batchLines.size()) {
+                            batchWaiting = true;
+                            requests->submit(batchLines[batchNext++], CommandSource::CLI, now, [this](const Reply& r) {
+                                ResultOut::write(r.toJson());
+                                batchWaiting = false;
+                                if (!r.ok) {
+                                    ++batchFailures;
+                                    if (!gArgs.keepGoing) { batchStopped = true; }
+                                }
+                            });
+                        }
+                    }
+                    requests->pump(now);
+                }
+
                 // ---- 장 편집(spec-17 T2): 이벤트가 모은 일을 이벤트 밖에서 ----
                 Window& w = Window::getMainWindow();
-                if (!capture) {
+                if (!headless) {
                     // 탐색기에서 놓인 파일 → 그 자리의 애셋 칸
                     std::vector<std::string> dropped;
                     w.takeDroppedFiles(&dropped);
@@ -309,15 +416,28 @@ namespace yr::tool {
                     const std::string path = stageWanted;
                     const bool create = stageCreate;
                     stageWanted.clear();
+                    // 요청이 연 것이면 결과를 돌려줌(T7)
+                    std::function<void(bool, const std::string&)> reply = std::move(stageReply);
+                    stageReply = nullptr;
                     if (doc->isOpen() && doc->history().dirty() && discardArmed != path) {
                         LOGWARN("[tool] the stage has unsaved changes: save, or ask again to discard them and open", path);
                         discardArmed = path;
+                        if (reply) {
+                            discardArmed.clear();   // 외부 요청은 "discard": true 로만 버림
+                            reply(false, "the stage has unsaved changes (save first, or pass \"discard\": true)");
+                        }
                     }
                     else {
                         discardArmed.clear();
                         std::string error;
-                        if (!(create ? doc->openNew(path, &error) : doc->open(path, &error))) { LOGERROR("[tool] stage", path, error); }
+                        if (!(create ? doc->openNew(path, &error) : doc->open(path, &error))) {
+                            LOGERROR("[tool] stage", path, error);
+                            if (reply) { reply(false, "stage " + path + ": " + error); }
+                            else if (headless && !capture) { fail("--stage could not be opened"); }
+                        }
                         else {
+                            noticeText.clear();
+                            if (reply) { reply(true, std::string()); }
                             selection.clear();
                             expandedNodes.clear();
                             expandAll = true;
@@ -330,7 +450,7 @@ namespace yr::tool {
                                 gArgs.select.clear();
                             }
                             // 툴 카메라: 이 장의 지난 상태(설정), 없으면 기본. 캡처는 늘 기본(설정에 따라 그림이 바뀌지 않게).
-                            const ToolCamera::State* st = capture ? nullptr : settings.camera(path);
+                            const ToolCamera::State* st = headless ? nullptr : settings.camera(path);
                             if (st) { camera.setState(*st); }
                             else { camera.reset(); }
                             viewDrag = ViewDrag::NONE;
@@ -399,8 +519,7 @@ namespace yr::tool {
                         else {
                             auto g = std::make_unique<GroupCommand>("remove nodes");
                             for (uint64_t id : ids) { g->commands.push_back(InsertCommand::remove(id)); }
-                            if (g->apply(*doc)) { doc->history().push(std::move(g)); }
-                            else { g->revert(*doc); }
+                            if (g->apply(*doc)) { doc->history().push(std::move(g)); }   // 실패면 묶음이 스스로 되돌림
                         }
                         selection.prune(s);
                     }
@@ -483,7 +602,7 @@ namespace yr::tool {
                 lastTick = now;
                 const bool stageOpen = doc && doc->isOpen();
                 if (stageOpen && selection.prune(doc->stage())) { treeDirty = inspectorDirty = true; }
-                if (!capture && stageOpen && viewport) {
+                if (!headless && stageOpen && viewport) {
                     // 날기(오른쪽을 누른 채): WASD 앞뒤·옆, QE 아래·위
                     if (viewDrag == ViewDrag::FLY) {
                         vec3 m(0, 0, 0);
@@ -754,6 +873,11 @@ namespace yr::tool {
                         else {
                             LOGWARN("[tool] pick outside the viewport", pickPixel.x, pickPixel.y);
                             pickDone = true;
+                            if (pickReply) {
+                                std::function<void(Selection::Node)> reply = std::move(pickReply);
+                                pickReply = nullptr;
+                                reply({ 0, 0 });
+                            }
                         }
                     }
                     // 가림(윤곽): 고른 노드와 그 아래 갈래(읽기만 노드도)
@@ -902,6 +1026,33 @@ namespace yr::tool {
                     }
                 }
                 if (overlay.node() && !of.outline) { overlay.node()->setPredecessor(2, nullptr); }
+                // 뷰포트 캡처(T7 op.capture): 이번 프레임의 겹그리기 뒤 색을 복사하고 다음 tick 에 읽음(고르기와 같은 두 단계)
+                if (capturePhase == 1) {
+                    capturePhase = 2;
+                    Graphics::readback(viewCopy, &ToolApp::onViewCapture, this);
+                }
+                if (captureWanted && capturePhase == 0) {
+                    captureWanted = false;
+                    PassGraph* top = overlay.node();
+                    if (top && stageOpen) {
+                        const RenderPass p = top->getPass();
+                        if (!viewCopy || viewCopyWidth != p.width() || viewCopyHeight != p.height()) {
+                            viewCopy = Graphics::createColorCopyTarget(p, 0, CopyTargetKind::BUFFER);
+                            viewCopyWidth = p.width();
+                            viewCopyHeight = p.height();
+                        }
+                        if (viewCopy) {
+                            top->copyColorAfter(0, viewCopy);
+                            capturePhase = 1;
+                        }
+                    }
+                    if (capturePhase == 0 && captureReply) {
+                        LOGERROR("[tool] viewport capture: no copy target", unsigned(Graphics::lastResult()));
+                        std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> reply = std::move(captureReply);
+                        captureReply = nullptr;
+                        reply(false, 0, 0, {});
+                    }
+                }
                 if (titleBar) {
                     const std::string title = doc && doc->isOpen() ? "Ouroboros  -  " + doc->path() + (doc->history().dirty() ? " *" : "") : std::string("Ouroboros");
                     if (title != shownTitle) {
@@ -909,9 +1060,69 @@ namespace yr::tool {
                         shownTitle = title;
                     }
                 }
+                if (!headless) {
+                    // 상태 표시줄: 붙은 클라이언트(12-5), 알림 띠(덮지 않은 바깥 바뀜 등)
+                    if (pipe) {
+                        const std::vector<uint64_t> alive = pipe->clients();
+                        for (auto it = clientKinds.begin(); it != clientKinds.end();) {
+                            if (std::find(alive.begin(), alive.end(), it->first) == alive.end()) { it = clientKinds.erase(it); }
+                            else { ++it; }
+                        }
+                    }
+                    else { clientKinds.clear(); }
+                    uint32_t cli = 0, mcp = 0;
+                    for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
+                    const std::string ext = cli + mcp ? "External: " + std::to_string(cli) + " CLI, " + std::to_string(mcp) + " MCP" : std::string();
+                    if (ext != shownExternal) {
+                        if (auto* t = dynamic_cast<ui::Text*>(root.find("external"))) { t->setText(ext); }
+                        shownExternal = ext;
+                    }
+                    if (noticeText != shownNotice) {
+                        if (auto* t = dynamic_cast<ui::Text*>(root.find("notice"))) { t->setText(!noticeText.empty() && noticeText[0] == '@' ? "@" + noticeText : noticeText); }
+                        shownNotice = noticeText;
+                    }
+                }
                 root.update();
                 root.buildDrawList(&list);
-                if (!capture) { return; }
+                // ---- CLI·MCP 꼴의 끝(T7): 배치를 다 했거나 MCP 의 stdin 이 닫힘 ----
+                if (!gArgs.batch.empty() && requests
+                    && (harnessFailed || ((batchStopped || batchNext >= batchLines.size()) && !batchWaiting && requests->idle() && stageWanted.empty()))) {
+                    // 저장했으면 열린 툴에 바뀜 신호(P5 — 파이프가 없으면 조용히 넘어감)
+                    if (!requests->saved().empty() && hasProject) {
+                        PipeClient c;
+                        if (c.connect(PipeServer::nameFor(project.folder), 500)) {
+                            for (const auto& changedStage : requests->saved()) {
+                                if (changedStage.second.empty()) { continue; }
+                                nlohmann::ordered_json ids = nlohmann::ordered_json::array();
+                                for (uint64_t id : changedStage.second) {
+                                    char hex[17];
+                                    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(id));
+                                    ids.push_back(hex);
+                                }
+                                const nlohmann::ordered_json n = { { "id", "changed" }, { "op", "notify.changed" }, { "from", "cli" },
+                                                                   { "args", { { "stage", changedStage.first }, { "nodes", std::move(ids) } } } };
+                                std::string reply;
+                                if (c.call(n.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace), &reply)) { LOGWITH("[tool] told the open tool", reply); }
+                            }
+                        }
+                    }
+                    close();
+                    return;
+                }
+                if (gArgs.mcp && headless && mcpDone && requests && requests->idle()) {
+                    close();
+                    return;
+                }
+                if (!headless) { return; }
+                if (!capture) {
+                    // 숨긴 창(--batch·--mcp): 요청이 있을 때만 화면 밖 패스를 돌림(고르기·캡처는 읽기까지)
+                    if (activity > 0 || pickWanted || pickPhase != 0 || captureWanted || capturePhase != 0) {
+                        if (activity > 0) { --activity; }
+                        uiNode->run(uint64_t(Context::frameSN));
+                    }
+                    else { std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+                    return;
+                }
 
                 // ---- 캡처: 화면 밖 패스에 그리고 N 번째 프레임을 읽음 ----
                 // --pick 이 끝나고(읽기·선택) 윤곽·기즈모가 한 번 그려질 때까지 마지막 프레임을 미룸(상한 120 프레임)
@@ -944,6 +1155,11 @@ namespace yr::tool {
                 self->captureHold = 2;
                 if (r.result != GfxResult::OK || !r.data || r.size < sizeof(float)) {
                     LOGERROR("[tool] pick readback", unsigned(r.result));
+                    if (self->pickReply) {
+                        std::function<void(Selection::Node)> reply = std::move(self->pickReply);
+                        self->pickReply = nullptr;
+                        reply({ 0, 0 });
+                    }
                     return;
                 }
                 float value = 0.0f;
@@ -953,7 +1169,12 @@ namespace yr::tool {
 
             /// 고르기 결과를 선택에 넣습니다(T7 의 조작 꼴 — 값은 ID 타깃의 픽셀 값).
             void applyPick(float value) {
-                if (!doc || !doc->isOpen()) { return; }
+                std::function<void(Selection::Node)> reply = std::move(pickReply);
+                pickReply = nullptr;
+                if (!doc || !doc->isOpen()) {
+                    if (reply) { reply({ 0, 0 }); }
+                    return;
+                }
                 const Stage& s = doc->stage();
                 const long id = std::lround(value);
                 uint32_t slot = id >= 1 && uint64_t(id) <= s.nodeSlots() ? uint32_t(id - 1) : Stage::NONE;
@@ -967,6 +1188,36 @@ namespace yr::tool {
                 LOGWITH("[tool] pick", int(pickPixel.x), int(pickPixel.y), "->",
                         slot != Stage::NONE ? (s.nodeView(slot).path.empty() ? std::string("(no key)") : std::string(s.nodeView(slot).path)) : std::string("none"));
                 treeDirty = inspectorDirty = true;
+                if (reply) { reply(n); }
+            }
+
+            /// 뷰포트 캡처 읽기(T7 op.capture): RGBA8 → PNG(알파는 불투명으로 — 겹그리기 섞기가 알파를 남김).
+            static void onViewCapture(const ReadbackResult& r, void* user) {
+                ToolApp* self = static_cast<ToolApp*>(user);
+                self->capturePhase = 0;
+                std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> reply = std::move(self->captureReply);
+                self->captureReply = nullptr;
+                if (!reply) { return; }
+                if (r.result != GfxResult::OK || !r.data || r.format != TextureFormat::RGBA8_UNORM) {
+                    LOGERROR("[tool] viewport capture readback", unsigned(r.result), unsigned(r.format));
+                    reply(false, 0, 0, {});
+                    return;
+                }
+                std::vector<uint8_t> pixels(size_t(r.width) * r.height * 4);
+                for (uint32_t y = 0; y < r.height; ++y) {
+                    std::memcpy(pixels.data() + size_t(y) * r.width * 4, static_cast<const uint8_t*>(r.data) + size_t(y) * r.rowBytes, size_t(r.width) * 4);
+                }
+                for (size_t i = 3; i < pixels.size(); i += 4) { pixels[i] = 255; }
+                std::vector<uint8_t> png;
+                auto sink = [](void* ctx, void* data, int size) {
+                    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+                    v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+                };
+                if (!stbi_write_png_to_func(sink, &png, int(r.width), int(r.height), 4, pixels.data(), int(r.width * 4))) {
+                    reply(false, 0, 0, {});
+                    return;
+                }
+                reply(true, r.width, r.height, std::move(png));
             }
 
         public:
@@ -984,6 +1235,79 @@ namespace yr::tool {
                 pickCtrl = ctrl;
                 pickShift = shift;
                 pickAlt = alt;
+            }
+
+            // ---- RequestHost(spec-17 T7): 요청이 부르는 툴 상태 ----
+            StageDoc* stageDoc() override { return doc.get(); }
+            bool humanEditing() const override { return (doc && doc->history().isOpen()) || viewDrag == ViewDrag::GIZMO; }
+            void openStage(const std::string& path, bool create, bool discard, std::function<void(bool, const std::string&)> done) override {
+                // 장 줄과 같은 길(stageWanted — 이번 tick 에 엶)
+                if (discard) { discardArmed = path; }
+                stageWanted = path;
+                stageCreate = create;
+                stageReply = std::move(done);
+            }
+            Selection& selected() override { return selection; }
+            void changed() override {
+                treeDirty = inspectorDirty = true;
+                activity = std::max(activity, 4u);
+            }
+            bool pick(float x, float y, bool ctrl, bool shift, bool alt, std::function<void(Selection::Node)> done) override {
+                if (!viewport || !doc || !doc->isOpen() || pickReply) { return false; }
+                pickAt(x, y, ctrl, shift, alt);
+                pickReply = std::move(done);
+                activity = std::max(activity, 8u);
+                return true;
+            }
+            bool captureView(std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> done) override {
+                if (!overlay.node() || !doc || !doc->isOpen() || captureReply) { return false; }
+                captureReply = std::move(done);
+                captureWanted = true;
+                activity = std::max(activity, 8u);
+                return true;
+            }
+            ToolCamera* viewCamera() override {
+                if (stageCamera) { return nullptr; }
+                cameraDirty = true;
+                return &camera;
+            }
+            void frameView() override { frameWanted = true; }
+            nlohmann::ordered_json logTail(size_t n) override {
+                nlohmann::ordered_json out = nlohmann::ordered_json::array();
+                const size_t from = history.size() > n ? history.size() - n : 0;
+                for (size_t i = from; i < history.size(); ++i) {
+                    const LogLevel lv = history[i].level;
+                    out.push_back({ { "level", lv == LogLevel::FAILURE ? "failure" : lv == LogLevel::WARNING ? "warning" : "info" }, { "text", history[i].text } });
+                }
+                return out;
+            }
+            nlohmann::ordered_json status() override {
+                uint32_t cli = 0, mcp = 0;
+                for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
+                if (gArgs.mcp && headless) { ++mcp; }
+                return { { "project", hasProject ? nlohmann::ordered_json(project.folder) : nlohmann::ordered_json(nullptr) },
+                         { "projectName", hasProject ? nlohmann::ordered_json(project.name) : nlohmann::ordered_json(nullptr) },
+                         { "backend", backendName() },
+                         { "headless", headless },
+                         { "pipe", pipe ? nlohmann::ordered_json(PipeServer::nameFor(project.folder)) : nlohmann::ordered_json(nullptr) },
+                         { "clients", { { "cli", cli }, { "mcp", mcp } } },
+                         { "notice", noticeText } };
+            }
+            void reloadProject() override {
+                if (!hasProject) { return; }
+                Project p;
+                std::string detail;
+                if (Project::open(project.folder, &p, &detail) != Project::Result::OK) {
+                    LOGERROR("[tool] project: reload failed", project.folder, detail);
+                    return;
+                }
+                project = std::move(p);
+                if (doc) { doc->setAssetsDir(project.assetsPath()); }
+                LOGWITH("[tool] project settings reloaded", project.folder);
+            }
+            void notice(const std::string& text) override {
+                LOGWARN("[tool]", text);
+                noticeText = text;
             }
 
         private:
@@ -1124,7 +1448,7 @@ namespace yr::tool {
                 registry.add("title-bar", [] { return std::unique_ptr<ui::Element>(new TitleBar()); });
 
                 // ---- 그릴 자리 ----
-                if (capture) {
+                if (headless) {
                     RenderPassCreationOptions o;
                     o.width = width;
                     o.height = height;
@@ -1165,6 +1489,9 @@ namespace yr::tool {
                 if (!assets->addLoader<LitMaterial>(LitMaterialLoading{ &view->lit(), litDescriptor.get() })) { fail("LitMaterial loader"); return false; }
                 doc = std::make_unique<StageDoc>();
                 if (!doc->create(&view->scene(), assets.get())) { fail("stage registry"); return false; }
+                // 요청 바닥(T7): 파이프·배치·MCP 가 같은 처리기로
+                requests = std::make_unique<Requests>(*this);
+                requests->humanWaitSeconds = settings.humanWaitSeconds;
                 inspector.onEdited = [this](bool structure) {
                     if (structure) { treeDirty = inspectorDirty = true; }
                 };
@@ -1184,6 +1511,47 @@ namespace yr::tool {
                 if (!gArgs.stage.empty()) {
                     if (!hasProject) { fail("--stage needs a project"); return false; }
                     stageWanted = gArgs.stage;
+                }
+                if ((!gArgs.batch.empty() || gArgs.mcp) && !hasProject) { fail("--batch and --mcp need a project that opens"); return false; }
+                if (!gArgs.batch.empty()) {
+                    // 요청 줄(--batch -: 표준 입력)
+                    std::string line;
+                    if (gArgs.batch == "-") {
+                        while (ResultOut::readLine(&line)) { batchLines.push_back(line); }
+                    }
+                    else {
+                        std::ifstream f(std::filesystem::u8path(gArgs.batch), std::ios::binary);
+                        if (!f) { fail(("cannot read --batch " + gArgs.batch).c_str()); return false; }
+                        while (std::getline(f, line)) {
+                            if (!line.empty() && line.back() == '\r') { line.pop_back(); }
+                            batchLines.push_back(line);
+                        }
+                    }
+                    LOGWITH("[tool] batch", gArgs.batch, "lines", batchLines.size(), gArgs.keepGoing ? "(keep going)" : "");
+                }
+                if (gArgs.mcp) {
+                    // 스스로 처리하는 MCP(툴이 떠 있지 않았음): stdin 스레드가 자기 큐로 넣고 메인 스레드의 답을 기다림
+                    mcpThread = std::thread([this] {
+                        McpBridge bridge([this](const std::string& request, std::string* reply) {
+                            uint64_t ticket = 0;
+                            {
+                                std::lock_guard<std::mutex> lock(local.mutex);
+                                if (local.closing) { return false; }
+                                ticket = LOCAL_CLIENT | local.next++;
+                            }
+                            queue.push(ticket, request, CommandSource::MCP);
+                            std::unique_lock<std::mutex> lock(local.mutex);
+                            local.cv.wait(lock, [&] { return local.closing || local.replies.count(ticket) != 0; });
+                            auto it = local.replies.find(ticket);
+                            if (it == local.replies.end()) { return false; }
+                            *reply = std::move(it->second);
+                            local.replies.erase(it);
+                            return true;
+                        });
+                        bridge.runStdio();
+                        mcpDone = true;
+                    });
+                    LOGWITH("[tool] mcp: serving on stdio (hidden window — no tool was open for this project)");
                 }
                 LOGWITH("[tool] ouroboros", backendName(), "settings", gArgs.settings.empty() ? std::string("(none)") : gArgs.settings);
                 return true;
@@ -1216,6 +1584,8 @@ namespace yr::tool {
                 stageList = dynamic_cast<ui::Dropdown*>(root.find("stages"));
                 stagePath = dynamic_cast<ui::TextField*>(root.find("stage-path"));
                 shownTitle.clear();
+                shownExternal.clear();
+                shownNotice.clear();
                 const char* checkIds[3] = { "log-info", "log-warning", "log-failure" };
                 for (int i = 0; i < 3; ++i) { logChecks[i] = dynamic_cast<ui::Check*>(root.find(checkIds[i])); }
                 if (!dock || !holder || !pathField || !recentList || !themeList || !projectName || !viewport || !logList || !logChecks[0] || !logChecks[1]
@@ -1257,14 +1627,14 @@ namespace yr::tool {
                 dock->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     const bool layoutEvent = ev.type == ui::EventType::DOCK
                         || (ev.type == ui::EventType::CHANGE && (dynamic_cast<ui::Split*>(ev.target) || dynamic_cast<ui::TabGroup*>(ev.target)));
-                    if (layoutEvent && !capture) { layoutDirty = true; }
+                    if (layoutEvent && !headless) { layoutDirty = true; }
                     return false;
                 });
 
                 // ---- 제목 표시줄: 단추(최소화·최대화/되돌리기·닫기). 끌기는 windowFrame ----
                 titleBar->setMaximized(capture ? (settings.maximized || settings.fullscreen) : false);
                 titleBar->setEventHandler([this](ui::Element&, const ui::Event& ev) {
-                    if (ev.type != ui::EventType::CLICK || capture) { return false; }
+                    if (ev.type != ui::EventType::CLICK || headless) { return false; }
                     Window& w = Window::getMainWindow();
                     const TitleBar::Part p = TitleBar::Part(uint8_t(ev.value));
                     if (p == TitleBar::Part::MINIMIZE) { w.minimize(); }
@@ -1329,7 +1699,7 @@ namespace yr::tool {
                         const LogLevel lv[3] = { LogLevel::INFO, LogLevel::WARNING, LogLevel::FAILURE };
                         logList->setShown(lv[i], on);
                         (i == 0 ? settings.showInfo : i == 1 ? settings.showWarning : settings.showFailure) = on;
-                        if (!capture) { layoutDirty = true; }
+                        if (!headless) { layoutDirty = true; }
                         return false;
                     });
                 }
@@ -1366,7 +1736,7 @@ namespace yr::tool {
                         }
                         return false;
                     }
-                    if (!doc || !doc->isOpen() || capture) { return false; }
+                    if (!doc || !doc->isOpen() || headless) { return false; }
                     const ui::Rect& vr = viewport->rect();
                     if (!(vr.width > 0) || !(vr.height > 0)) { return false; }
                     const float sx = float(viewport->pixelWidth()) / vr.width, sy = float(viewport->pixelHeight()) / vr.height;
@@ -1518,7 +1888,7 @@ namespace yr::tool {
                             if (ev.type != ui::EventType::CLICK || gizmo.dragging()) { return false; }
                             gizmo.space = gizmo.space == GizmoSpace::WORLD ? GizmoSpace::LOCAL : GizmoSpace::WORLD;
                             settings.gizmoSpace = gizmo.space;
-                            if (!capture) { layoutDirty = true; }
+                            if (!headless) { layoutDirty = true; }
                             return false;
                         });
                     }
@@ -1527,7 +1897,7 @@ namespace yr::tool {
                             if (ev.type != ui::EventType::CLICK || gizmo.dragging()) { return false; }
                             gizmo.pivot = gizmo.pivot == GizmoPivot::LAST ? GizmoPivot::CENTER : GizmoPivot::LAST;
                             settings.gizmoPivot = gizmo.pivot;
-                            if (!capture) { layoutDirty = true; }
+                            if (!headless) { layoutDirty = true; }
                             return false;
                         });
                     }
@@ -1543,7 +1913,7 @@ namespace yr::tool {
                             const float v = static_cast<ui::NumberField&>(self).value();
                             if (v > 0.0f && std::isfinite(v)) {
                                 *target = v;
-                                if (!capture) { layoutDirty = true; }
+                                if (!headless) { layoutDirty = true; }
                             }
                             return false;
                         });
@@ -1559,7 +1929,7 @@ namespace yr::tool {
                         c->setEventHandler([this, flag, saved](ui::Element&, const ui::Event& ev) {
                             if (ev.type != ui::EventType::CHANGE) { return false; }
                             *flag = ev.value != 0;
-                            if (saved && !capture) { layoutDirty = true; }
+                            if (saved && !headless) { layoutDirty = true; }
                             if (!saved) { viewDrag = ViewDrag::NONE; }
                             return false;
                         });
@@ -1802,7 +2172,15 @@ namespace yr::tool {
                     stageList->setOptions(names);
                     stageList->setSelected(0);
                 }
-                if (!capture) { layoutDirty = true; }
+                // 요청 경로는 이 프로젝트 안만(12-5), 열린 툴은 프로젝트마다 파이프(12-3a — 설정 "외부 연결 받기")
+                if (requests) { requests->paths.setRoot(project.folder); }
+                pipe.reset();
+                clientKinds.clear();
+                if (!headless && settings.externalAccept) {
+                    pipe = std::make_unique<PipeServer>();
+                    if (!pipe->start(PipeServer::nameFor(project.folder), &queue)) { pipe.reset(); }
+                }
+                if (!headless) { layoutDirty = true; }
             }
 
             bool layoutDirty = false;
@@ -1854,7 +2232,7 @@ namespace yr::tool {
         public:
             /// tick 끝에 설정을 씀(배치·거르기·최근 프로젝트가 바뀐 프레임에 한 번, 분할선을 끄는 동안은 놓을 때까지 미룸).
             void flushSettings() {
-                if (!layoutDirty || capture) { return; }
+                if (!layoutDirty || headless) { return; }
                 if (Window::getMainWindow().isKeyDown(MouseButton::LEFT)) { return; }
                 layoutDirty = false;
                 saveSettings();
@@ -1877,7 +2255,12 @@ namespace yr::tool {
         for (int i = 1; i < argc && a.error.empty(); ++i) {
             const std::string s = argv[i];
             const bool hasValue = i + 1 < argc;
-            if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames" || s == "--stage" || s == "--select" || s == "--pick") {
+            if (s == "--keep-going" || s == "--attach" || s == "--mcp" || s == "--hidden") {
+                (s == "--keep-going" ? a.keepGoing : s == "--attach" ? a.attach : s == "--mcp" ? a.mcp : a.hidden) = true;
+                continue;
+            }
+            if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames" || s == "--stage" || s == "--select" || s == "--pick" || s == "--batch"
+                || s == "--project") {
                 if (!hasValue) {
                     a.error = s + " needs a value";
                     break;
@@ -1888,6 +2271,11 @@ namespace yr::tool {
                     settingsGiven = true;
                 }
                 else if (s == "--capture") { a.capture = v; }
+                else if (s == "--batch") { a.batch = v; }
+                else if (s == "--project") {
+                    if (!a.project.empty()) { a.error = "two project paths: " + a.project + ", " + v; }
+                    else { a.project = v; }
+                }
                 else if (s == "--stage") { a.stage = v; }
                 else if (s == "--select") { a.select = v; }
                 else if (s == "--pick") {
@@ -1920,6 +2308,78 @@ namespace yr::tool {
             else if (a.project.empty()) { a.project = s; }
             else { a.error = "two project paths: " + a.project + ", " + s; }
         }
+        // CLI·MCP(T7): 결과는 stdout 한 줄씩, 로그는 stderr(엔진 로그가 stdout 으로 나가므로 돌림)
+        const bool cli = !a.batch.empty() || a.attach || a.mcp;
+        if (cli) { ResultOut::redirect(); }
+        if (a.error.empty()) {
+            if (a.attach && a.batch.empty()) { a.error = "--attach needs --batch <requests.jsonl | ->"; }
+            else if (a.mcp && (!a.batch.empty() || a.attach || !a.capture.empty())) { a.error = "--mcp runs alone (no --batch, --attach, --capture)"; }
+            else if (!a.batch.empty() && !a.capture.empty()) { a.error = "--batch and --capture do not go together (use op.capture)"; }
+            else if (cli && a.project.empty()) { a.error = "--batch, --attach and --mcp need --project <folder>"; }
+        }
+        if (cli && !a.error.empty()) {
+            LOGERROR("[tool]", a.error);
+            std::exit(2);
+        }
+        // 열린 툴에 붙는 꼴(--attach, 툴이 떠 있는 --mcp): 창·GPU 없이 파이프로만 말하고 끝냄
+        if (a.attach || a.mcp) {
+            Project p;
+            std::string detail;
+            const Project::Result pr = Project::open(a.project, &p, &detail);
+            if (pr != Project::Result::OK) {
+                LOGERROR("[tool] project:", a.project, Project::resultName(pr), detail);
+                std::exit(2);
+            }
+            const std::string pipeName = PipeServer::nameFor(p.folder);
+            PipeClient client;
+            const bool connected = client.connect(pipeName, 2000);
+            if (a.attach) {
+                if (!connected) {
+                    LOGERROR("[tool] --attach: no tool is open for", p.folder, "(pipe", pipeName, ") - start the tool, or run --batch without --attach");
+                    std::exit(3);
+                }
+                std::vector<std::string> lines;
+                std::string line;
+                if (a.batch == "-") {
+                    while (ResultOut::readLine(&line)) { lines.push_back(line); }
+                }
+                else {
+                    std::ifstream f(std::filesystem::u8path(a.batch), std::ios::binary);
+                    if (!f) {
+                        LOGERROR("[tool] cannot read --batch", a.batch);
+                        std::exit(2);
+                    }
+                    while (std::getline(f, line)) {
+                        if (!line.empty() && line.back() == '\r') { line.pop_back(); }
+                        lines.push_back(line);
+                    }
+                }
+                uint32_t failures = 0;
+                for (const std::string& l : lines) {
+                    if (l.find_first_not_of(" \t") == std::string::npos) { continue; }
+                    std::string reply;
+                    if (!client.call(l, &reply)) {
+                        LOGERROR("[tool] --attach: the tool went away");
+                        std::exit(2);
+                    }
+                    ResultOut::write(reply);
+                    const nlohmann::ordered_json j = nlohmann::ordered_json::parse(reply, nullptr, false);
+                    if (!j.is_object() || !j.contains("ok") || j["ok"] != true) {
+                        ++failures;
+                        if (!a.keepGoing) { break; }
+                    }
+                }
+                std::exit(failures ? 1 : 0);
+            }
+            if (connected) {
+                LOGWITH("[tool] mcp: bridging stdio to the open tool", pipeName);
+                McpBridge bridge([&client, pipeName](const std::string& request, std::string* reply) {
+                    // 툴이 다시 떴으면 한 번 다시 붙음
+                    return client.call(request, reply) || (client.connect(pipeName, 2000) && client.call(request, reply));
+                });
+                std::exit(bridge.runStdio());
+            }
+        }
         if (!settingsGiven) { a.settings = Settings::defaultPath(); }
         gSettings = std::make_unique<Settings>();
         gSettingsIssues.clear();
@@ -1927,13 +2387,13 @@ namespace yr::tool {
 
         WindowCreationOptions o;
         const bool capture = !a.capture.empty();
-        o.hidden = capture;
-        o.width = int(a.width ? a.width : capture ? 1280u : uint32_t(gSettings->width));
-        o.height = int(a.height ? a.height : capture ? 720u : uint32_t(gSettings->height));
+        o.hidden = capture || cli || a.hidden;
+        o.width = int(a.width ? a.width : capture || cli ? 1280u : uint32_t(gSettings->width));
+        o.height = int(a.height ? a.height : capture || cli ? 720u : uint32_t(gSettings->height));
         std::snprintf(o.titleu8, sizeof(o.titleu8), "%s", "Ouroboros");
         // 자체 제목 표시줄(spec-18 Y): 테두리 없이 만들고 설정의 자리에 둠(어느 모니터에도 걸치지 않으면 첫 tick 에 옮김)
         o.decorated = false;
-        o.positioned = !capture && gSettings->positioned;
+        o.positioned = !capture && !cli && gSettings->positioned;
         o.x = gSettings->x;
         o.y = gSettings->y;
         return o;
