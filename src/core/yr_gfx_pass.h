@@ -492,8 +492,9 @@ namespace yr {
         void copyColor(const RenderPass& pass, uint32_t colorIndex, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
         /// 패스 깊이 타깃(copySource 표시). 받는 쪽은 createDepthCopyTarget 으로 만든 것입니다.
         void copyDepth(const RenderPass& pass, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
-        /// 저장 텍스처.
-        void copy(const Texture& texture, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0);
+        /// 저장 텍스처의 (층 layer, 밉 mip) 하나(spec-04r G10b). 2D 배열은 layer 가 층, 3D 는 layer 가 그 밉의 z 조각, 2D 는 0. 받는 쪽은 그 밉으로
+        /// 만든 것(createCopyTarget(…, mip))이어야 하고, 사각형은 그 밉 안이어야 합니다(아니면 알리고 건너뜀).
+        void copy(const Texture& texture, const CopyTarget& target, uint32_t x = 0, uint32_t y = 0, uint32_t layer = 0, uint32_t mip = 0);
         /// 저장 버퍼의 [offset, offset + target.size()) 바이트(offset 은 4 의 배수).
         void copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset = 0);
 

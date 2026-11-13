@@ -119,8 +119,9 @@ namespace yr {
         static CopyTarget createColorCopyTarget(const RenderPass& pass, uint32_t colorIndex, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0);
         /// 패스 깊이 타깃(copySource 표시 필요). 받는 쪽 포맷은 CopyTarget::format 으로 봅니다(백엔드에 따라 변환된 포맷).
         static CopyTarget createDepthCopyTarget(const RenderPass& pass, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0);
-        /// 저장 텍스처(TextureCreationOptions::storage) 원본.
-        static CopyTarget createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0);
+        /// 저장 텍스처(TextureCreationOptions::storage) 원본의 밉 mip 하나(spec-04r G10b — 2D·2D 배열·3D, 배열은 층 하나·3D 는 z 조각 하나를
+        /// TransferPass::copy 가 고름). width·height 가 0 이면 그 밉의 전체 크기. 밉이 밉 수 이상이거나 사각형이 그 밉보다 크면 INVALID_ARGUMENT.
+        static CopyTarget createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width = 0, uint32_t height = 0, uint32_t mip = 0);
         /// 저장 버퍼 원본. 받는 쪽은 늘 BUFFER 이고, size 는 바이트 수(4 의 배수)입니다. 0 이면 버퍼 전체이고, 정적 버퍼는 칸 크기,
         /// 동적 버퍼는 칸 간격 × 칸 수입니다(간격은 장치의 오프셋 정렬이라 백엔드마다 다를 수 있음).
         static CopyTarget createCopyTarget(const StorageBuffer& buffer, uint64_t size = 0);
@@ -130,6 +131,8 @@ namespace yr {
         /// 직렬 노드의 기록 콜백 안에서 부르면 그 노드의 제출 앞에 실립니다(그 노드가 쓰는 것은 아직 들어 있지 않음).
         static ReadbackTicket readback(const CopyTarget& target, ReadbackCallback callback, void* user = nullptr);
         /// 저장 텍스처의 사각형 [x, x + width) × [y, y + height). width·height 가 0 이면 (x, y) 부터 끝까지.
+        /// 배열·밉이 있으면 층 0·밉 0 이고, 3D 는 원본이 아닙니다(UNSUPPORTED, COPY_SOURCE) — 다른 (층, 밉)·z 조각은 TransferPass::copy 로
+        /// 받는 쪽에 옮긴 뒤 읽습니다(spec-04r G10b).
         static ReadbackTicket readback(const Texture& texture, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
             ReadbackCallback callback, void* user = nullptr);
         /// 저장 버퍼의 [offset, offset + size) 바이트(4 의 배수). size 가 0 이면 끝까지.

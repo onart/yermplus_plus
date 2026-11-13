@@ -810,6 +810,7 @@ namespace yr {
             bool layered = false;      // TEXTURE_3D(이미지 유닛에 layered 로 묶음, 복사·읽기 원본 아님)
             bool arrayType = false;    // TEXTURE_2D_ARRAY(이미지 유닛에 layered 로 묶음, image2DArray 대조 — spec-04r G10)
             uint32_t mipLevels = 1;
+            uint32_t layers = 1, depth = 1;   // 층 수(배열)·z 칸 수(3D) — 복사 원본의 범위(spec-04r G10b)
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             GLenum internalFormat = 0;
             bool keptSamples = false;  // 패스의 MSAA 본체(GL_TEXTURE_2D_MULTISAMPLE)를 keepSamples 로 만듦(LOAD·공유 가능, spec-04q G9b)
@@ -967,6 +968,8 @@ namespace yr {
         t->layered = volume;
         t->arrayType = array;
         t->mipLevels = o.mipLevels;
+        t->layers = array ? o.arrayLayers : 1;
+        t->depth = volume ? o.depth : 1;
         t->engineFormat = o.format;
         t->internalFormat = format.internal;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
@@ -2854,6 +2857,7 @@ namespace yr {
             CopyTargetKind kind = CopyTargetKind::BUFFER;
             TextureFormat format = TextureFormat::NONE;
             uint32_t width = 0, height = 0;
+            uint32_t mip = 0;       // 저장 텍스처 원본의 밉(createCopyTarget, spec-04r G10b)
             uint64_t size = 0;      // BUFFER 의 바이트 수(텍셀 원본은 꽉 찬 w × h × 텍셀 바이트)
             GLuint buffer = 0;      // BUFFER
             Texture texture;        // TEXTURE
@@ -2901,23 +2905,25 @@ namespace yr {
 
         /// 복사 기록. 복사 노드·패스 노드의 일회성 복사·읽기가 함께 씁니다. 검사에 걸리면 알리고 false(기록 안 함).
         struct TransferRecording {
-            /// 텍스처 src(밉 0, 엔진 포맷 format)의 (x, y) 부터 w × h 를 버퍼 dst 의 0 부터 꽉 찬 행으로 받습니다.
-            static void readImage(GLuint src, TextureFormat format, uint32_t x, uint32_t y, uint32_t w, uint32_t h, GLuint dst) {
+            /// 텍스처 src(밉 level, 엔진 포맷 format)의 (x, y, z) 부터 w × h × 1 을 버퍼 dst 의 0 부터 꽉 찬 행으로 받습니다. z 는 배열의 층·3D 의
+            /// z 조각(저장 텍스처 원본만 0 이 아님, spec-04r G10b).
+            static void readImage(GLuint src, TextureFormat format, uint32_t x, uint32_t y, uint32_t w, uint32_t h, GLuint dst, GLint level = 0, GLint z = 0) {
                 const GLFormat f = toGLFormat(format);
                 glBindBuffer(GL_PIXEL_PACK_BUFFER, dst);
-                glGetTextureSubImage(src, 0, GLint(x), GLint(y), 0, GLsizei(w), GLsizei(h), 1, f.format, f.type,
+                glGetTextureSubImage(src, level, GLint(x), GLint(y), z, GLsizei(w), GLsizei(h), 1, f.format, f.type,
                     GLsizei(uint64_t(w) * h * formatBytes(format)), nullptr);
                 glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
             }
 
             /// 받는 쪽으로의 텍셀 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
-            static void copyImageToTarget(GLuint src, uint32_t x, uint32_t y, CopyTargetObject* c) {
+            /// srcTarget·level·z 는 원본의 타깃(GL_TEXTURE_2D·2D_ARRAY·3D)·밉·층/z 조각(저장 텍스처 원본, spec-04r G10b — 그 밖은 기본값).
+            static void copyImageToTarget(GLuint src, uint32_t x, uint32_t y, CopyTargetObject* c, GLenum srcTarget = GL_TEXTURE_2D, GLint level = 0, GLint z = 0) {
                 if(c->kind == CopyTargetKind::BUFFER) {
-                    readImage(src, c->format, x, y, c->width, c->height, c->buffer);
+                    readImage(src, c->format, x, y, c->width, c->height, c->buffer, level, z);
                     return;
                 }
                 auto t = static_cast<TextureObject*>(c->texture.get());
-                glCopyImageSubData(src, GL_TEXTURE_2D, 0, GLint(x), GLint(y), 0, t->texture, GL_TEXTURE_2D, 0, 0, 0, 0,
+                glCopyImageSubData(src, srcTarget, level, GLint(x), GLint(y), z, t->texture, GL_TEXTURE_2D, 0, 0, 0, 0,
                     GLsizei(c->width), GLsizei(c->height), 1);
             }
 
@@ -3100,7 +3106,7 @@ namespace yr {
         return CopyTarget(c.release());
     }
 
-    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height, uint32_t mip) {
         if(!ctx) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -3110,18 +3116,24 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage || t->layered) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage) {   // 저장 텍스처만(3D 는 z 조각 하나씩, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
-        if(width == 0) width = t->width;
-        if(height == 0) height = t->height;
-        if(width > t->width || height > t->height) {
+        if(mip >= t->mipLevels) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        if(width == 0) width = mw;
+        if(height == 0) height = mh;
+        if(width > mw || height > mh) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         auto c = std::make_unique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
+        c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 읽히므로 버퍼
         c->format = t->engineFormat;
         c->width = width;
@@ -3253,7 +3265,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage || t->layered) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage || t->layered) {   // 3D 는 직접 원본이 아님(TransferPass::copy 의 z 조각으로, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -3735,22 +3747,25 @@ namespace yr {
         TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
     }
 
-    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y, uint32_t layer, uint32_t mip) {
         auto d = static_cast<TransferData*>(state);
         if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
         auto t = static_cast<TextureObject*>(texture.get());
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
-        if(t->layered) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
-        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
-            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
-            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t slices = t->layered ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
+        if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;
         }
-        TransferRecording::copyImageToTarget(t->texture, x, y, c);
+        const GLenum srcTarget = t->layered ? GL_TEXTURE_3D : t->arrayType ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+        TransferRecording::copyImageToTarget(t->texture, x, y, c, srcTarget, GLint(mip), GLint(layer));
     }
 
     void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {

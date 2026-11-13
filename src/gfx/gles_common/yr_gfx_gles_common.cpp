@@ -2944,7 +2944,7 @@ namespace yr {
     }
 
     // 저장 텍스처·저장 버퍼가 없는 백엔드입니다(머리 주석).
-    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind, uint32_t, uint32_t) {
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind, uint32_t, uint32_t, uint32_t) {
         detail::setGfxResult(texture ? GfxResult::UNSUPPORTED : GfxResult::INVALID_ARGUMENT, texture ? GfxReason::COPY_SOURCE : GfxReason::NONE);
         return {};
     }
@@ -3342,7 +3342,7 @@ namespace yr {
     }
 
     // 저장 텍스처·저장 버퍼가 없는 백엔드라(복사·읽기 절) 받는 쪽을 만들 수 없어 닿지 않습니다.
-    void TransferPass::copy(const Texture&, const CopyTarget&, uint32_t, uint32_t) {
+    void TransferPass::copy(const Texture&, const CopyTarget&, uint32_t, uint32_t, uint32_t, uint32_t) {
         YR_DEBUG_ALERT("TransferPass::copy: this backend has no storage textures");
     }
 

@@ -29,6 +29,7 @@ namespace yr {
     GpuTestBlock* createRtMaskGiBlock();
     GpuTestBlock* createRtMaskPerfBlock();
     GpuTestBlock* createStorageArrayBlock();
+    GpuTestBlock* createStorageCopyBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -68,6 +69,7 @@ namespace yr {
         { "rtmaskgi", "RTD-b ray shadow mask + probe GI (RAY_MASK + PROBES) and probe hit point/spot shadows (localShadow on/off, wall leak, probe mask vs mask; capture 10,20,30,40,50) (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskGiBlock },
         { "rtmaskperf", "RTD-c direct shadow cost: ms/frame, rays/frame (mask ray counter) and memory for lights 1/8/32 x YR_RTMASKPERF_MODE=map|inline|mask (full/half/quarter), mask culling checks (rays 0); capture after the frame the log names (Release, --size 1920x1080)", createRtMaskPerfBlock },
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
+        { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },

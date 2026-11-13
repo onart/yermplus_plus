@@ -5727,6 +5727,7 @@ namespace yr {
             CopyTargetKind kind = CopyTargetKind::BUFFER;
             TextureFormat format = TextureFormat::NONE;
             uint32_t width = 0, height = 0;
+            uint32_t mip = 0;                 // 저장 텍스처 원본의 밉(createCopyTarget, spec-04r G10b)
             VkDeviceSize size = 0;            // BUFFER 의 바이트 수
             VkImageAspectFlags aspects = 0;   // TEXTURE 의 배리어 면(D24S8 이면 깊이 + 스텐실)
             VkBuffer buffer{};
@@ -5855,9 +5856,11 @@ namespace yr {
             }
 
             /// 이미지의 (x, y) 부터 width × height 를 dstBuffer(꽉 채움) 또는 dstTexture 로 옮깁니다.
-            /// *layout 은 원본의 지금 레이아웃이고, GENERAL(저장 텍스처)이면 넘기지 않습니다.
+            /// *layout 은 원본의 지금 레이아웃이고, GENERAL(저장 텍스처)이면 넘기지 않습니다. 원본의 밉·층·z 조각은 mip·layer·z(저장 텍스처
+            /// 원본만 0 이 아님 — 그 텍스처는 GENERAL 이라 레이아웃 배리어가 없음, spec-04r G10b).
             void copyImage(VkImage image, VkImageAspectFlags barrierAspects, VkImageAspectFlags copyAspect, VkImageLayout* layout,
-                uint32_t x, uint32_t y, uint32_t width, uint32_t height, VkBuffer dstBuffer, TextureObject* dstTexture, VkImageAspectFlags dstAspects) {
+                uint32_t x, uint32_t y, uint32_t width, uint32_t height, VkBuffer dstBuffer, TextureObject* dstTexture, VkImageAspectFlags dstAspects,
+                uint32_t mip = 0, uint32_t layer = 0, uint32_t z = 0) {
                 const VkImageLayout old = *layout;
                 const bool general = old == VK_IMAGE_LAYOUT_GENERAL;
                 const VkImageLayout srcLayout = general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -5883,16 +5886,16 @@ namespace yr {
 
                 if(dstTexture) {
                     VkImageCopy c{};
-                    c.srcSubresource = { copyAspect, 0, 0, 1 };
-                    c.srcOffset = { int32_t(x), int32_t(y), 0 };
+                    c.srcSubresource = { copyAspect, mip, layer, 1 };
+                    c.srcOffset = { int32_t(x), int32_t(y), int32_t(z) };
                     c.dstSubresource = { copyAspect, 0, 0, 1 };
                     c.extent = { width, height, 1 };
                     vkCmdCopyImage(cmd, image, srcLayout, dstTexture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
                 }
                 else {
                     VkBufferImageCopy c{};
-                    c.imageSubresource = { copyAspect, 0, 0, 1 };
-                    c.imageOffset = { int32_t(x), int32_t(y), 0 };
+                    c.imageSubresource = { copyAspect, mip, layer, 1 };
+                    c.imageOffset = { int32_t(x), int32_t(y), int32_t(z) };
                     c.imageExtent = { width, height, 1 };
                     vkCmdCopyImageToBuffer(cmd, image, srcLayout, dstBuffer, 1, &c);
                 }
@@ -5928,9 +5931,9 @@ namespace yr {
 
             /// 받는 쪽으로의 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
             void copyImageToTarget(VkImage image, VkImageAspectFlags barrierAspects, VkImageAspectFlags copyAspect, VkImageLayout* layout,
-                uint32_t x, uint32_t y, CopyTargetObject* c) {
+                uint32_t x, uint32_t y, CopyTargetObject* c, uint32_t mip = 0, uint32_t layer = 0, uint32_t z = 0) {
                 auto t = static_cast<TextureObject*>(c->texture.get());
-                copyImage(image, barrierAspects, copyAspect, layout, x, y, c->width, c->height, c->buffer, t, c->aspects);
+                copyImage(image, barrierAspects, copyAspect, layout, x, y, c->width, c->height, c->buffer, t, c->aspects, mip, layer, z);
                 markUsed(c->graphicsUse);
                 if(t) markUsed(t->graphicsUse);
             }
@@ -6202,7 +6205,7 @@ namespace yr {
         return CopyTarget(c.release());
     }
 
-    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height, uint32_t mip) {
         if(!deviceReady()) return {};
         collectRetired();
         auto t = static_cast<const TextureObject*>(texture.get());
@@ -6210,18 +6213,24 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage || t->depth != 1) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage) {   // 저장 텍스처만(3D 는 z 조각 하나씩, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
-        if(width == 0) width = t->width;
-        if(height == 0) height = t->height;
-        if(width > t->width || height > t->height) {
+        if(mip >= t->mipLevels) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        if(width == 0) width = mw;
+        if(height == 0) height = mh;
+        if(width > mw || height > mh) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         auto c = std::make_unique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
+        c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = t->engineFormat;
         c->width = width;
@@ -6366,7 +6375,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage || t->depth != 1) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage || t->depth != 1) {   // 3D 는 직접 원본이 아님(TransferPass::copy 의 z 조각으로, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -7999,23 +8008,26 @@ namespace yr {
         d->rec.copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
     }
 
-    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y, uint32_t layer, uint32_t mip) {
         auto d = static_cast<TransferData*>(state);
         if(!d->rec.cmd) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
         auto t = static_cast<TextureObject*>(texture.get());
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !isCurrent(t)) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
-        if(t->depth != 1) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
-        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
-            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
-            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t slices = t->depth > 1 ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
+        if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;
         }
         VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;   // 저장 텍스처는 늘 GENERAL
-        d->rec.copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &layout, x, y, c);
+        const bool volume = t->depth > 1;
+        d->rec.copyImageToTarget(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &layout, x, y, c, mip, volume ? 0u : layer, volume ? layer : 0u);
         d->rec.markUsed(t->graphicsUse);
     }
 

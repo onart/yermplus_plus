@@ -750,8 +750,8 @@ namespace yr {
         TEXTURE_2D_ARRAY,
         /// 3D(너비 × 높이 × depth 칸, spec-09b RT3a). 셰이더에서는 sampler3D(texture3D)로 읽고 하드웨어 삼선형으로 거릅니다. 압축 포맷은
         /// 안 되고(UNSUPPORTED, FORMAT_SAMPLED) 한 변의 한도는 장치마다입니다(넘으면 UNSUPPORTED, TEXTURE_SIZE — 최소 보장 2048, WebGPU
-        /// 기본 한도). 저장 텍스처(image3D)는 GfxFeature::STORAGE_TEXTURE_3D 일 때만입니다. 복사·읽기의 원본은 아직 안 됩니다
-        /// (UNSUPPORTED, COPY_SOURCE).
+        /// 기본 한도). 저장 텍스처(image3D)는 GfxFeature::STORAGE_TEXTURE_3D 일 때만입니다. 복사의 원본은 z 조각 하나씩입니다
+        /// (TransferPass::copy 의 layer, spec-04r G10b). Graphics::readback(Texture) 의 직접 원본은 아닙니다(UNSUPPORTED, COPY_SOURCE).
         TEXTURE_3D,
     };
 

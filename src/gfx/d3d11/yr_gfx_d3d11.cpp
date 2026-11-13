@@ -1006,6 +1006,7 @@ namespace yr {
             std::vector<ID3D11UnorderedAccessView*> mipUavs;   // 저장 텍스처 밉 1, 2, …(spec-04r G10)
             std::vector<ID3D11ShaderResourceView*> mipSrvs;    // 저장 텍스처의 밉이 2 이상: 밉마다 SRV(읽기 전용 저장 자리)
             uint32_t width = 0, height = 0, mipLevels = 1;
+            uint32_t layers = 1, depth = 1;                     // 층 수(배열·큐브)·z 칸 수(3D) — 복사 원본의 범위(spec-04r G10b)
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             bool storage = false;
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
@@ -1183,6 +1184,8 @@ namespace yr {
         // 압축 포맷의 행 간격은 블록 한 행입니다.
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         const uint32_t depth = volume ? o.depth : 1;
+        t->layers = layers;
+        t->depth = depth;
         std::vector<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
         std::vector<uint8_t> zeros;
@@ -3101,6 +3104,7 @@ namespace yr {
             CopyTargetKind kind = CopyTargetKind::BUFFER;
             TextureFormat format = TextureFormat::NONE;
             uint32_t width = 0, height = 0;
+            uint32_t mip = 0;                                   // 저장 텍스처 원본의 밉(createCopyTarget, spec-04r G10b)
             uint64_t size = 0;                                  // 버퍼 원본의 바이트 수
             DXGI_FORMAT resourceFormat = DXGI_FORMAT_UNKNOWN;   // 텍셀 받는 쪽 리소스의 포맷(깊이는 TYPELESS)
             ID3D11Buffer* buffer{};                             // BUFFER + 버퍼 원본
@@ -3174,8 +3178,9 @@ namespace yr {
             /// 이미지 src(서브리소스 0, srcWidth × srcHeight)의 (x, y) 부터 w × h 를 dst 의 (0, 0) 으로 옮깁니다. depthTarget 이면 src 가
             /// 깊이 타깃이라 통째로만 옮길 수 있어, 사각형이 전체가 아니면 depthCopyScratch(scratchFormat, TYPELESS)를 거칩니다.
             /// 중간 텍스처를 만들지 못하면 알리고 false.
+            /// 원본 서브리소스·z 조각은 subresource·z(저장 텍스처 원본의 (층, 밉)·3D 조각, spec-04r G10b — 그 밖은 0).
             static bool copyImage(ID3D11Resource* src, uint32_t srcWidth, uint32_t srcHeight, bool depthTarget, DXGI_FORMAT scratchFormat,
-                uint32_t x, uint32_t y, uint32_t w, uint32_t h, ID3D11Resource* dst) {
+                uint32_t x, uint32_t y, uint32_t w, uint32_t h, ID3D11Resource* dst, UINT subresource = 0, uint32_t z = 0) {
                 ID3D11DeviceContext* c = ctx->context;
                 if(depthTarget) {
                     if(x == 0 && y == 0 && w == srcWidth && h == srcHeight) {
@@ -3203,8 +3208,8 @@ namespace yr {
                     c->CopySubresourceRegion(ctx->depthCopyScratch, 0, 0, 0, 0, src, 0, nullptr);
                     src = ctx->depthCopyScratch;
                 }
-                const D3D11_BOX box{ x, y, 0, x + w, y + h, 1 };
-                c->CopySubresourceRegion(dst, 0, 0, 0, 0, src, 0, &box);
+                const D3D11_BOX box{ x, y, z, x + w, y + h, z + 1 };
+                c->CopySubresourceRegion(dst, 0, 0, 0, 0, src, subresource, &box);
                 return true;
             }
 
@@ -3418,7 +3423,7 @@ namespace yr {
         return CopyTarget(c.release());
     }
 
-    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height, uint32_t mip) {
         if(!ctx || !ctx->device) {
             detail::setGfxResult(GfxResult::DEVICE_LOST);
             return {};
@@ -3428,18 +3433,24 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage || t->volume) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage) {   // 저장 텍스처만(3D 는 z 조각 하나씩, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
-        if(width == 0) width = t->width;
-        if(height == 0) height = t->height;
-        if(width > t->width || height > t->height) {
+        if(mip >= t->mipLevels) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        if(width == 0) width = mw;
+        if(height == 0) height = mh;
+        if(width > mw || height > mh) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         auto c = std::make_unique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
+        c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = t->engineFormat;
         c->width = width;
@@ -3574,7 +3585,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage || t->volume) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage || t->volume) {   // 3D 는 직접 원본이 아님(TransferPass::copy 의 z 조각으로, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -4112,22 +4123,27 @@ namespace yr {
         TransferRecording::copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
     }
 
-    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y, uint32_t layer, uint32_t mip) {
         auto d = static_cast<TransferData*>(state);
         if(!d->recording) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
         auto t = static_cast<TextureObject*>(texture.get());
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
-        if(t->volume) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
-        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
-            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
-            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const bool volume = t->volume != nullptr;
+        const uint32_t slices = volume ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
+        if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;
         }
-        TransferRecording::copyImage(t->texture, t->width, t->height, false, DXGI_FORMAT_UNKNOWN, x, y, c->width, c->height, c->imageResource());
+        ID3D11Resource* src = volume ? static_cast<ID3D11Resource*>(t->volume) : static_cast<ID3D11Resource*>(t->texture);
+        TransferRecording::copyImage(src, mw, mh, false, DXGI_FORMAT_UNKNOWN, x, y, c->width, c->height, c->imageResource(),
+            volume ? mip : mip + layer * t->mipLevels, volume ? layer : 0u);   // 서브리소스 = 밉 + 층 × 밉 수(3D 는 밉, z 는 상자)
     }
 
     void TransferPass::copy(const StorageBuffer& buffer, const CopyTarget& target, uint64_t offset) {

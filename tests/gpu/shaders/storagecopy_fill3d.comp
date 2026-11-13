@@ -1,0 +1,14 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// storagecopy 블록(spec-04r G10b): 3D 저장 텍스처(image3D)의 밉 하나(세트에 묶은 밉)에 칸 (x, y, z)·밉 m 의 값 (x / 16, y / 16, z / 16, m / 8)을
+// 씁니다(반정밀도로 정확). push: x = 밉, y = 그 밉의 한 변.
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image3D outVolume;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(p, ivec3(pc.info.y)))) { return; }
+    imageStore(outVolume, p, vec4(vec3(p) / 16.0, float(pc.info.x) / 8.0));
+}

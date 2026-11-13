@@ -6,7 +6,7 @@
 //                                       거짓인 백엔드(GLES·WebGL)는 저장 3D 만들기가 UNSUPPORTED·STORAGE_TEXTURE_TYPE 인지 보고 그 사각형을 건너뜀
 //   한 세트에 2D·3D·큐브 텍스처 변수 셋 + 샘플러 변수 둘(yr_shader_format.h "바인딩 모델") — 위 넷이 모두 이 세트(와 같은 꼴의 둘째 세트)로 그림
 //   실패 길: 2D 에 depth 2 → INVALID_ARGUMENT, 3D 압축 → UNSUPPORTED·FORMAT_SAMPLED(장치가 그 압축을 샘플링하면), 3D 저장 텍스처의
-//   복사 받는 쪽 → UNSUPPORTED·COPY_SOURCE
+//   복사 받는 쪽은 만들어지고(z 조각 원본, spec-04r G10b) 밉 범위 밖은 INVALID_ARGUMENT
 // 프로브 부분(ProbeGI·LitIndirectMode::PROBES·세트 1 프로브 판 — 컴퓨트·저장 3D 가 있는 백엔드): 256×128 HDR 에 정사영 카메라((0, 0, −5), +Z 를
 //   봄)로 평면 넷을 세로 띠(64 px)로 그립니다. 띠 k 는 z = {0, 5, 15, 40}[k] 라 클립맵 계단 k 에 듭니다(첫 칸 0.5, 칸 32). 깊이·법선 선행
 //   (depthNormalPrepass, RG16F + D32 sampledAfter) → 시험 컴퓨트(probesynth_probes.comp: 기록·안쪽 irradiance·클립맵에 정한 값) → ProbeGI(테두리)
@@ -639,10 +639,12 @@ namespace yr {
                     return true;
                 }
                 if (!filled) { YR_LOG("[probesynth] storage 3D texture (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                // 3D 저장 텍스처는 z 조각 하나씩 복사 원본(spec-04r G10b) — 받는 쪽은 만들어지고, 밉 범위 밖은 INVALID_ARGUMENT
                 CopyTarget ct = Graphics::createCopyTarget(filled, CopyTargetKind::BUFFER);
-                const bool good = !ct && Graphics::lastResult() == GfxResult::UNSUPPORTED && Graphics::lastReason() == GfxReason::COPY_SOURCE;
-                YR_LOG("[probesynth] copy target from a 3D texture: %s result %u reason %u\n", ct ? "made" : "empty", unsigned(Graphics::lastResult()),
-                       unsigned(Graphics::lastReason()));
+                CopyTarget far = Graphics::createCopyTarget(filled, CopyTargetKind::BUFFER, 0, 0, 1);
+                const bool good = ct && !far && Graphics::lastResult() == GfxResult::INVALID_ARGUMENT;
+                YR_LOG("[probesynth] copy target from a 3D texture: %s, mip 1 of 1: %s result %u\n", ct ? "made" : "empty", far ? "made" : "empty",
+                       unsigned(Graphics::lastResult()));
                 failuresOk = failuresOk && good;
                 return true;
             }

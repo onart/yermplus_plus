@@ -4737,6 +4737,7 @@ namespace yr {
             CopyTargetKind kind = CopyTargetKind::BUFFER;
             TextureFormat format = TextureFormat::NONE;
             uint32_t width = 0, height = 0;
+            uint32_t mip = 0;                                   // 저장 텍스처 원본의 밉(createCopyTarget, spec-04r G10b)
             uint64_t size = 0;                                  // BUFFER 의 바이트 수(텍셀 원본은 발자국 전체)
             DXGI_FORMAT sourceFormat = DXGI_FORMAT_UNKNOWN;     // 텍셀 원본 리소스의 포맷(발자국·텍스처 포맷 계열)
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};     // BUFFER + 텍셀 원본: 버퍼 안의 배치
@@ -4852,8 +4853,10 @@ namespace yr {
 
             /// 이미지 src(서브리소스 0)의 (x, y) 부터 w × h 를 버퍼(발자국 fp) 또는 받는 텍스처로 옮깁니다. *state 는 원본의 지금 상태이고
             /// 복사 뒤 그대로 되돌립니다. dstBufferCommon 이면 받는 버퍼를 COMMON ↔ COPY_DEST 로 전이합니다(READBACK 힙은 늘 COPY_DEST).
+            /// 원본 서브리소스·z 조각은 subresource·z(저장 텍스처 원본의 (층, 밉)·3D 조각, spec-04r G10b — 그 밖은 0).
             void copyImage(ID3D12Resource* src, D3D12_RESOURCE_STATES state, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                ID3D12Resource* dstBuffer, bool dstBufferCommon, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT* fp, TextureObject* dstTexture) {
+                ID3D12Resource* dstBuffer, bool dstBufferCommon, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT* fp, TextureObject* dstTexture,
+                UINT subresource = 0, uint32_t z = 0) {
                 D3D12_RESOURCE_BARRIER barriers[2]{};
                 UINT n = 0;
                 if(state != D3D12_RESOURCE_STATE_COPY_SOURCE) barriers[n++] = layoutTransitionBarrier(src, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -4864,8 +4867,8 @@ namespace yr {
                 D3D12_TEXTURE_COPY_LOCATION from{};
                 from.pResource = src;
                 from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                from.SubresourceIndex = 0;
-                const D3D12_BOX box{ x, y, 0, x + w, y + h, 1 };
+                from.SubresourceIndex = subresource;
+                const D3D12_BOX box{ x, y, z, x + w, y + h, z + 1 };
                 D3D12_TEXTURE_COPY_LOCATION to{};
                 if(dstTexture) {
                     to.pResource = dstTexture->resource;
@@ -4902,9 +4905,10 @@ namespace yr {
             }
 
             /// 받는 쪽으로의 텍셀 복사 하나. 받는 쪽의 출처·포맷·크기가 맞는지는 부르는 쪽이 봤습니다.
-            void copyImageToTarget(ID3D12Resource* src, D3D12_RESOURCE_STATES state, uint32_t x, uint32_t y, CopyTargetObject* c) {
+            void copyImageToTarget(ID3D12Resource* src, D3D12_RESOURCE_STATES state, uint32_t x, uint32_t y, CopyTargetObject* c,
+                UINT subresource = 0, uint32_t z = 0) {
                 auto t = static_cast<TextureObject*>(c->texture.get());
-                copyImage(src, state, x, y, c->width, c->height, c->buffer, true, &c->footprint, t);
+                copyImage(src, state, x, y, c->width, c->height, c->buffer, true, &c->footprint, t, subresource, z);
                 markUsed(c->graphicsUse);
                 if(t) markUsed(t->graphicsUse);
             }
@@ -5133,7 +5137,7 @@ namespace yr {
         return CopyTarget(adopt(std::move(c)));
     }
 
-    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height) {
+    CopyTarget Graphics::createCopyTarget(const Texture& texture, CopyTargetKind kind, uint32_t width, uint32_t height, uint32_t mip) {
         if(!deviceReady()) return {};
         collectRetired();
         auto t = static_cast<const TextureObject*>(texture.get());
@@ -5141,18 +5145,24 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(!t->storage || t->depth != 1) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage) {   // 저장 텍스처만(3D 는 z 조각 하나씩, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return {};
         }
-        if(width == 0) width = t->width;
-        if(height == 0) height = t->height;
-        if(width > t->width || height > t->height) {
+        if(mip >= t->mipLevels) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        if(width == 0) width = mw;
+        if(height == 0) height = mh;
+        if(width > mw || height > mh) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
         auto c = std::make_unique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
+        c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = t->engineFormat;
         c->width = width;
@@ -5287,7 +5297,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return detail::failReadback(callback, user, GfxResult::INVALID_ARGUMENT);
         }
-        if(!t->storage || t->depth != 1) {   // 3D 는 아직 원본이 아님(yr_gfx_resource.h TEXTURE_3D)
+        if(!t->storage || t->depth != 1) {   // 3D 는 직접 원본이 아님(TransferPass::copy 의 z 조각으로, spec-04r G10b)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::COPY_SOURCE);
             return detail::failReadback(callback, user, GfxResult::UNSUPPORTED);
         }
@@ -6083,22 +6093,26 @@ namespace yr {
         d->rec.copyDepth(static_cast<RenderPassObject*>(pass.get()), liveCopyTarget(target.get()), x, y);
     }
 
-    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y) {
+    void TransferPass::copy(const Texture& texture, const CopyTarget& target, uint32_t x, uint32_t y, uint32_t layer, uint32_t mip) {
         auto d = static_cast<TransferData*>(state);
         if(!d->rec.list) { YR_DEBUG_ALERT("TransferPass::copy outside recording"); return; }
         auto t = static_cast<TextureObject*>(texture.get());
         CopyTargetObject* c = liveCopyTarget(target.get());
         if(!t || !t->isCurrent()) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale Texture handle"); return; }
         if(!t->storage) { YR_DEBUG_ALERT("TransferPass::copy: the texture is not a storage texture"); return; }
-        if(t->depth != 1) { YR_DEBUG_ALERT("TransferPass::copy: 3D textures are not copy sources yet"); return; }
         if(!c) { YR_DEBUG_ALERT("TransferPass::copy: empty or stale CopyTarget handle"); return; }
-        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat) {
-            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format"); return;
+        if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
+            YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        if(x > t->width || c->width > t->width - x || y > t->height || c->height > t->height - y) {
-            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the texture", t->width, t->height); return;
+        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const bool volume = t->depth > 1;
+        const uint32_t slices = volume ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
+        if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
+            YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;
         }
-        d->rec.copyImageToTarget(t->resource, D3D12_RESOURCE_STATE_COMMON, x, y, c);   // 저장 텍스처는 노드 사이 COMMON
+        // 서브리소스 = 밉 + 층 × 밉 수(3D 는 밉, z 는 상자), 저장 텍스처는 노드 사이 COMMON
+        d->rec.copyImageToTarget(t->resource, D3D12_RESOURCE_STATE_COMMON, x, y, c, volume ? mip : mip + layer * t->mipLevels, volume ? layer : 0u);
         d->rec.markUsed(t->graphicsUse);
     }
 
