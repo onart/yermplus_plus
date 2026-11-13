@@ -56,13 +56,28 @@ namespace yr::tool {
                 if (!v.is_number_integer() || v.get<int64_t>() < 1 || v.get<int64_t>() > VERSION) { issues->push_back("version"); }
             }
             else if (key == "window") {
+                // width·height 는 꼭, x·y 는 둘 다 있거나 둘 다 없음, maximized·fullscreen 은 있으면 참거짓. 그 밖의 칸이 있으면 틀림.
                 const auto w = v.is_object() ? v.find("width") : v.end();
                 const auto h = v.is_object() ? v.find("height") : v.end();
-                const bool ok = v.is_object() && v.size() == 2 && w != v.end() && h != v.end() && w->is_number_integer() && h->is_number_integer()
-                    && w->get<int64_t>() >= 200 && w->get<int64_t>() <= 16384 && h->get<int64_t>() >= 150 && h->get<int64_t>() <= 16384;
+                const auto px = v.is_object() ? v.find("x") : v.end();
+                const auto py = v.is_object() ? v.find("y") : v.end();
+                const auto mx = v.is_object() ? v.find("maximized") : v.end();
+                const auto fs = v.is_object() ? v.find("fullscreen") : v.end();
+                const bool hasPos = px != v.end() && py != v.end();
+                const size_t expected = 2 + (hasPos ? 2 : 0) + (mx != v.end() ? 1 : 0) + (fs != v.end() ? 1 : 0);
+                const bool ok = v.is_object() && v.size() == expected && w != v.end() && h != v.end() && w->is_number_integer() && h->is_number_integer()
+                    && w->get<int64_t>() >= 200 && w->get<int64_t>() <= 16384 && h->get<int64_t>() >= 150 && h->get<int64_t>() <= 16384
+                    && (!hasPos || (px->is_number_integer() && py->is_number_integer() && std::abs(px->get<int64_t>()) <= 100000
+                                    && std::abs(py->get<int64_t>()) <= 100000))
+                    && (mx == v.end() || mx->is_boolean()) && (fs == v.end() || fs->is_boolean());
                 if (ok) {
                     width = int(w->get<int64_t>());
                     height = int(h->get<int64_t>());
+                    positioned = hasPos;
+                    x = hasPos ? int(px->get<int64_t>()) : 0;
+                    y = hasPos ? int(py->get<int64_t>()) : 0;
+                    maximized = mx != v.end() && mx->get<bool>();
+                    fullscreen = fs != v.end() && fs->get<bool>();
                 }
                 else { issues->push_back("window"); }
             }
@@ -183,7 +198,11 @@ namespace yr::tool {
     std::string Settings::write() const {
         Json j = Json::object();
         j["version"] = VERSION;
-        j["window"] = Json{ { "width", width }, { "height", height } };
+        j["window"] = Json{ { "width", width }, { "height", height }, { "maximized", maximized }, { "fullscreen", fullscreen } };
+        if (positioned) {
+            j["window"]["x"] = x;
+            j["window"]["y"] = y;
+        }
         // 배치: 갈래마다 자리(Json*)를 먼저 채우고 자식 자리를 쌓음
         Json lay;
         std::vector<std::pair<const DockNode*, Json*>> stack{ { layout.get(), &lay } };

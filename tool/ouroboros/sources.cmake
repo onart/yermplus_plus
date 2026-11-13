@@ -4,4 +4,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_log.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_project.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_settings.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_titlebar.cpp
 )

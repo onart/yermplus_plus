@@ -1,5 +1,6 @@
 <!-- 툴 UI(spec-17 T1). ouroboros.cmake 가 style 자리를 테마마다(tool/style_light·tool/style_dark) 채워 문서 둘(tool/main_light·tool/main_dark)로 굽습니다. -->
 <ui style="@OUROBOROS_STYLE@" font="tool/font tool/font_slash" font-mode="bitmap" font-size="14" layout="column">
+  <title-bar id="titlebar" width="fill" height="30" padding="0 12">Ouroboros</title-bar>
   <panel id="topbar" class="bar" layout="row" width="fill" height="32" padding="4" gap="6" align="stretch">
     <text class="label" text-valign="center">Project</text>
     <input id="path" width="fill" focusable="true"/>

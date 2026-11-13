@@ -1,9 +1,11 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
 #include "yr_hangul_composer.h"
+#include "yr_window_mode.h"
 #include "../../externals/glfw/include/GLFW/glfw3.h"
 #include "../core/yr_log.h"
 #include <cstdint>
+#include <cstdio>
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -45,7 +47,7 @@ namespace yr {
     /// 이벤트 레코드. 종류 1바이트 + 창 + 내용(유니언). 한 벡터에 같은 크기로 들어갑니다.
     /// DROP 만 경로를 소유하므로 이동만 됩니다.
     struct WindowEvent{
-        enum class Type : uint8_t { KEY, TEXT, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE };
+        enum class Type : uint8_t { KEY, TEXT, MOUSE_BUTTON, MOUSE_POS, SCROLL, FOCUS, MINIMIZE, CLOSE, DROP, SIZE, POS, MAXIMIZE };
         Type type;
         WindowValue* window;
         union Payload{
@@ -54,7 +56,8 @@ namespace yr {
             struct { int button, action, modifiers; } mouseButton;
             struct { double x, y; } mousePos;
             struct { double x, y; } scroll;
-            bool on;                        // FOCUS, MINIMIZE
+            bool on;                        // FOCUS, MINIMIZE, MAXIMIZE
+            struct { int x, y; } pos;       // POS. 창 내용 영역 왼쪽 위(화면 픽셀)
             struct { int width, height; } size;   // 프레임버퍼 크기
             std::filesystem::path* path;    // DROP. 소유(문자열 다루기용)
         } payload;
@@ -102,6 +105,12 @@ namespace yr {
         bool active = false;
         bool minimized = false;
         bool closed = false;
+        // ---- 창 꼴(spec-18 Y). 위치·최대화는 레코드로(이벤트 차례대로 — 커서와 맞게), 테두리·전체 화면은 메인 스레드가 바꿀 때 ----
+        int posX = 0, posY = 0;
+        bool positionable = false;   // 위치를 얻고 놓을 수 있는 창 시스템인지(Wayland 는 false). 만들 때 정함
+        bool decorated = true;
+        bool maximized = false;
+        detail::FullscreenRestore fullscreen;
         detail::WindowGfx gfx{};
         detail::InputState input;
         bool handComposition = false;   // 만들 때 정하고 바뀌지 않음
@@ -169,13 +178,14 @@ namespace yr {
             for(;;){
                 runCommands();
                 if(stopping) break;
-                glfwWaitEvents();
+                // 넘기기는 기다리기 전에: 명령(setPosition 등)이 바로 낸 레코드도 다음 이벤트를 기다리지 않고 넘어갑니다.
                 queueLatest();
                 if(!eventsA.empty()){
                     std::lock_guard lock(eventsMtx);
                     eventsB.insert(eventsB.end(), std::make_move_iterator(eventsA.begin()), std::make_move_iterator(eventsA.end()));
                 }
                 eventsA.clear();
+                glfwWaitEvents();
             }
             glfwTerminate();
         }
@@ -251,6 +261,14 @@ namespace yr {
 
     static void windowMinimizedCallback(GLFWwindow* p, int minimized){
         eventsA.emplace_back(WindowEvent::Type::MINIMIZE, valueOf(p)).payload.on = minimized != 0;
+    }
+
+    static void windowPosCallback(GLFWwindow* p, int x, int y){
+        eventsA.emplace_back(WindowEvent::Type::POS, valueOf(p)).payload.pos = { x, y };
+    }
+
+    static void windowMaximizeCallback(GLFWwindow* p, int maximized){
+        eventsA.emplace_back(WindowEvent::Type::MAXIMIZE, valueOf(p)).payload.on = maximized != 0;
     }
 
     static void windowCloseCallback(GLFWwindow* p){
@@ -351,6 +369,13 @@ namespace yr {
                 break;
             case WindowEvent::Type::CLOSE:
                 v->closed = true;
+                break;
+            case WindowEvent::Type::POS:
+                v->posX = e.payload.pos.x;
+                v->posY = e.payload.pos.y;
+                break;
+            case WindowEvent::Type::MAXIMIZE:
+                v->maximized = e.payload.on;
                 break;
             case WindowEvent::Type::KEY:{
                 const int action = e.payload.key.action, glfwKey = e.payload.key.key, mods = e.payload.key.modifiers;
@@ -471,7 +496,16 @@ namespace yr {
         WindowValue* v = new WindowValue;
         v->handle = window;
         v->handComposition = options.handComposition;
+        v->decorated = options.decorated;
         if(options.handComposition) detachImeContext(window);
+        // 위치: 얻기가 창 시스템 오류면(Wayland) 위치를 다루지 않는 창입니다. 보이기 전에 놓아 자리가 튀지 않게 합니다.
+        glfwGetError(nullptr);
+        glfwGetWindowPos(window, &v->posX, &v->posY);
+        v->positionable = glfwGetError(nullptr) == GLFW_NO_ERROR;
+        if(v->positionable && options.positioned){
+            glfwSetWindowPos(window, options.x, options.y);
+            glfwGetWindowPos(window, &v->posX, &v->posY);
+        }
         glfwGetFramebufferSize(window, &v->width, &v->height);   // 첫 크기는 레코드 없이 바로(메인 스레드가 기다리는 중)
         glfwSetWindowUserPointer(window, v);
         glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
@@ -482,6 +516,8 @@ namespace yr {
         glfwSetScrollCallback(window, scrollCallback);
         glfwSetWindowFocusCallback(window, windowFocusCallback);
         glfwSetWindowIconifyCallback(window, windowMinimizedCallback);
+        glfwSetWindowPosCallback(window, windowPosCallback);
+        glfwSetWindowMaximizeCallback(window, windowMaximizeCallback);
         glfwSetWindowCloseCallback(window, windowCloseCallback);
         glfwSetDropCallback(window, dropCallback);
         liveWindows.push_back(v);
@@ -655,6 +691,177 @@ namespace yr {
 
     // 손조합은 후보 창이 없고, OS IME 창의 자리 잡기(IMM32)는 하지 않습니다(spec-08a Q5-1).
     void Window::setTextCaret(vec2, vec2){}
+
+    // ---- 창 꼴(spec-18 Y). GLFW 호출은 이벤트 스레드에서(onGuiThread), 상태 판정도 그쪽의 실제 값으로 합니다 ----
+
+    bool Window::getPosition(int* x, int* y) const {
+        if(!p || !WV->positionable){
+            *x = 0;
+            *y = 0;
+            return false;
+        }
+        *x = WV->posX;
+        *y = WV->posY;
+        return true;
+    }
+
+    bool Window::setPosition(int x, int y){
+        if(!p || !WV->positionable || WV->fullscreen.active()) return false;
+        GLFWwindow* h = WV->handle;
+        return onGuiThread([h, x, y]{
+            if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
+            glfwSetWindowPos(h, x, y);
+            return true;
+        });
+    }
+
+    void Window::getSize(int* width, int* height) const {
+        *width = p ? WV->width : 0;
+        *height = p ? WV->height : 0;
+    }
+
+    bool Window::setSize(int width, int height){
+        if(!p || width <= 0 || height <= 0 || WV->fullscreen.active()) return false;
+        GLFWwindow* h = WV->handle;
+        return onGuiThread([h, width, height]{
+            if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
+            glfwSetWindowSize(h, width, height);
+            return true;
+        });
+    }
+
+    bool Window::setRect(int x, int y, int width, int height){
+        if(!p || !WV->positionable || width <= 0 || height <= 0 || WV->fullscreen.active()) return false;
+        GLFWwindow* h = WV->handle;
+        return onGuiThread([h, x, y, width, height]{
+            if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
+            glfwSetWindowPos(h, x, y);
+            glfwSetWindowSize(h, width, height);
+            return true;
+        });
+    }
+
+    bool Window::setDecorated(bool decorated){
+        if(!p || WV->fullscreen.active()) return false;
+        GLFWwindow* h = WV->handle;
+        const bool ok = onGuiThread([h, decorated]{
+            if(glfwGetWindowAttrib(h, GLFW_MAXIMIZED)) return false;
+            glfwSetWindowAttrib(h, GLFW_DECORATED, decorated ? GLFW_TRUE : GLFW_FALSE);
+            return true;
+        });
+        if(ok) WV->decorated = decorated;
+        return ok;
+    }
+
+    bool Window::isDecorated() const {
+        return p && WV->decorated;
+    }
+
+    bool Window::minimize(){
+        if(!p) return false;
+        GLFWwindow* h = WV->handle;
+        onGuiThread([h]{ glfwIconifyWindow(h); });
+        return true;
+    }
+
+    bool Window::maximize(){
+        if(!p || WV->fullscreen.active()) return false;
+        GLFWwindow* h = WV->handle;
+        onGuiThread([h]{ glfwMaximizeWindow(h); });
+        return true;
+    }
+
+    bool Window::restore(){
+        if(!p) return false;
+        GLFWwindow* h = WV->handle;
+        const bool fullscreen = WV->fullscreen.active();
+        return onGuiThread([h, fullscreen]{
+            const bool iconified = glfwGetWindowAttrib(h, GLFW_ICONIFIED) != 0;
+            if(!iconified && (fullscreen || !glfwGetWindowAttrib(h, GLFW_MAXIMIZED))) return false;
+            glfwRestoreWindow(h);
+            return true;
+        });
+    }
+
+    bool Window::isMaximized() const {
+        return p && WV->maximized;
+    }
+
+    std::vector<MonitorInfo> Window::monitors(){
+        if(WindowValue::GLFWinstances == 0u) return {};
+        return onGuiThread([]{
+            std::vector<MonitorInfo> out;
+            int count = 0;
+            GLFWmonitor** list = glfwGetMonitors(&count);
+            GLFWmonitor* primary = glfwGetPrimaryMonitor();
+            out.resize(size_t(count));
+            for(int i = 0; i < count; ++i){
+                MonitorInfo& m = out[size_t(i)];
+                glfwGetMonitorPos(list[i], &m.x, &m.y);
+                if(const GLFWvidmode* mode = glfwGetVideoMode(list[i])){
+                    m.width = mode->width;
+                    m.height = mode->height;
+                }
+                glfwGetMonitorWorkarea(list[i], &m.workX, &m.workY, &m.workWidth, &m.workHeight);
+                glfwGetMonitorContentScale(list[i], &m.contentScale.x, &m.contentScale.y);
+                m.primary = list[i] == primary;
+                if(const char* name = glfwGetMonitorName(list[i])){
+                    std::snprintf(m.nameu8, sizeof(m.nameu8), "%s", name);
+                }
+            }
+            return out;
+        });
+    }
+
+    int Window::monitorIndex() const {
+        if(!p || !WV->positionable) return -1;
+        const std::vector<MonitorInfo> list = monitors();
+        return pickMonitor(list.data(), list.size(), WV->posX, WV->posY, WV->width, WV->height);
+    }
+
+    bool Window::enterFullscreenWindow(const MonitorInfo& monitor){
+        if(!p || !WV->positionable || monitor.width <= 0 || monitor.height <= 0) return false;
+        GLFWwindow* h = WV->handle;
+        detail::FullscreenRestore* fullscreen = &WV->fullscreen;
+        onGuiThread([h, fullscreen, &monitor]{
+            if(glfwGetWindowAttrib(h, GLFW_ICONIFIED)) glfwRestoreWindow(h);
+            if(!fullscreen->active()){
+                // 처음 들어갈 때만 기억합니다. 최대화면 먼저 되돌려 보통 사각형을 얻습니다(나올 때 그 사각형에 놓고 다시 최대화).
+                detail::FullscreenRestore::Placement now;
+                now.maximized = glfwGetWindowAttrib(h, GLFW_MAXIMIZED) != 0;
+                if(now.maximized) glfwRestoreWindow(h);
+                glfwGetWindowPos(h, &now.x, &now.y);
+                glfwGetWindowSize(h, &now.width, &now.height);
+                now.decorated = glfwGetWindowAttrib(h, GLFW_DECORATED) != 0;
+                fullscreen->enter(now);
+                if(now.decorated) glfwSetWindowAttrib(h, GLFW_DECORATED, GLFW_FALSE);
+            }
+            glfwSetWindowPos(h, monitor.x, monitor.y);
+            glfwSetWindowSize(h, monitor.width, monitor.height);
+        });
+        WV->decorated = false;
+        return true;
+    }
+
+    bool Window::exitFullscreenWindow(){
+        if(!p) return false;
+        detail::FullscreenRestore::Placement back;
+        if(!WV->fullscreen.exit(&back)) return false;
+        GLFWwindow* h = WV->handle;
+        onGuiThread([h, &back]{
+            if(glfwGetWindowAttrib(h, GLFW_ICONIFIED)) glfwRestoreWindow(h);
+            if(back.decorated) glfwSetWindowAttrib(h, GLFW_DECORATED, GLFW_TRUE);
+            glfwSetWindowPos(h, back.x, back.y);
+            glfwSetWindowSize(h, back.width, back.height);
+            if(back.maximized) glfwMaximizeWindow(h);
+        });
+        WV->decorated = back.decorated;
+        return true;
+    }
+
+    bool Window::isFullscreenWindow() const {
+        return p && WV->fullscreen.active();
+    }
 
 #if defined(YR_USE_GL3)
     // 컨텍스트를 current 로 두기·스왑 간격·스왑은 아무 스레드에서나 됩니다(GLFW).

@@ -2,6 +2,7 @@
 #include "yr_tool_log.h"
 #include "yr_tool_project.h"
 #include "yr_tool_settings.h"
+#include "yr_tool_titlebar.h"
 #include "ouroboros_ui_yrpack.h"
 
 #include "../../src/core/yr_app.h"
@@ -52,6 +53,8 @@ namespace yr::tool {
         /// 뷰포트의 지우기 색(T1 은 이것만 그림).
         constexpr float VIEW_CLEAR[4] = { 0.16f, 0.18f, 0.22f, 1.0f };
         constexpr int CHECK_TOLERANCE = 2;
+        /// 가장자리를 끌어 크기를 바꾸는 띠(창 픽셀). 커서 모양은 엔진에 없어 바꾸지 않습니다.
+        constexpr int EDGE_BAND = 6;
 
         struct Args {
             std::string project, settings, capture;
@@ -80,7 +83,6 @@ namespace yr::tool {
             }
 
             ~ToolApp() override {
-                resizeTicket = {};
                 if (present) { present->setRecorder(nullptr); }
                 present.reset();
                 uiNode.reset();
@@ -119,7 +121,6 @@ namespace yr::tool {
             std::unique_ptr<PresentGraph> present;
             std::unique_ptr<PassGraph> uiNode, viewNode;
             CopyTarget captureTarget;
-            UniqueTicket resizeTicket;
             uint32_t pendingReadback = 0;
             bool harnessFailed = false, checkFailed = false;
             // ---- 성분 ----
@@ -132,6 +133,15 @@ namespace yr::tool {
             ui::Viewport* viewport = nullptr;
             LogList* logList = nullptr;
             ui::Check* logChecks[3] = {};
+            TitleBar* titleBar = nullptr;
+            // ---- 창 꼴(spec-18 Y): 테두리 없는 창을 툴이 끌어 옮기고 크기를 바꿈 ----
+            WindowDrag drag;
+            WindowDrag::Rect applied{};
+            /// 최대화된 창의 제목 표시줄을 누름(움직이면 되돌리고 끌기로 — 커서가 잡은 자리를 비율로 둠).
+            bool restoreDragArmed = false;
+            int armX = 0, armY = 0;
+            float armRatio = 0.5f;
+            int armGrabY = 0;
 
             void fail(const char* what) {
                 LOGERROR("[tool] FAIL", what);
@@ -171,7 +181,8 @@ namespace yr::tool {
                 root.setTarget(ui::Rect{ 0, 0, float(width), float(height) });
                 root.update();
                 if (!capture) {
-                    input.feed(Window::getMainWindow());
+                    // 창 끌기를 먼저 봄: 끄는 동안(과 시작한 프레임)은 UI 에 입력을 주지 않음
+                    if (!windowFrame()) { input.feed(Window::getMainWindow()); }
                     root.update();
                 }
                 root.buildDrawList(&list);
@@ -234,7 +245,7 @@ namespace yr::tool {
                 }
             }
 
-            /// 자기 검사: 뷰포트 가운데 = 지우기 색, 분할선마다 손잡이 가운데 = handle-color, 윗줄 왼쪽 위 = 윗줄 바탕색.
+            /// 자기 검사: 뷰포트 가운데 = 지우기 색, 분할선마다 손잡이 가운데 = handle-color, 윗줄·제목 표시줄 왼쪽 위 = 바탕색.
             void checkCapture(const ReadbackResult& r) {
                 const uint8_t* px = static_cast<const uint8_t*>(r.data);
                 uint32_t checked = 0, failed = 0;
@@ -281,6 +292,12 @@ namespace yr::tool {
                     float c[4];
                     if (ui::Values::parseColor(bar->property("background", &found), c) && found) { expect(bar->rect().x + 1, bar->rect().y + 1, c, "topbar"); }
                 }
+                if (titleBar) {
+                    float c[4];
+                    if (ui::Values::parseColor(titleBar->property("background", &found), c) && found) {
+                        expect(titleBar->rect().x + 1, titleBar->rect().y + 1, c, "titlebar");
+                    }
+                }
                 YR_LOG("[tool] capture checks %u, failed %u\n", checked, failed);
                 if (failed || checked < 2) { checkFailed = true; }
             }
@@ -297,6 +314,7 @@ namespace yr::tool {
                 assets->addLoader<ui::StyleSheet>();
                 assets->addLoader<ui::Document>();
                 registry.add("log-list", [] { return std::unique_ptr<ui::Element>(new LogList()); });
+                registry.add("title-bar", [] { return std::unique_ptr<ui::Element>(new TitleBar()); });
 
                 // ---- 그릴 자리 ----
                 if (capture) {
@@ -318,12 +336,7 @@ namespace yr::tool {
                     present->setPassOptions(o);
                     present->setRecorder(this);
                     input.add(&root);
-                    resizeTicket = Window::getMainWindow().addResizeCallback([this](int w, int h) {
-                        if (w >= 200 && h >= 150) {
-                            settings.width = w;
-                            settings.height = h;
-                        }
-                    });
+                    restoreWindow();
                 }
                 if (!buildUi()) { return false; }
                 if (!gArgs.project.empty() && !capture) { openProject(gArgs.project, false); }
@@ -353,10 +366,11 @@ namespace yr::tool {
                 projectName = dynamic_cast<ui::Text*>(root.find("project-name"));
                 viewport = dynamic_cast<ui::Viewport*>(root.find("viewport"));
                 logList = dynamic_cast<LogList*>(root.find("log"));
+                titleBar = dynamic_cast<TitleBar*>(root.find("titlebar"));
                 const char* checkIds[3] = { "log-info", "log-warning", "log-failure" };
                 for (int i = 0; i < 3; ++i) { logChecks[i] = dynamic_cast<ui::Check*>(root.find(checkIds[i])); }
                 if (!dock || !holder || !pathField || !recentList || !themeList || !projectName || !viewport || !logList || !logChecks[0] || !logChecks[1]
-                    || !logChecks[2]) {
+                    || !logChecks[2] || !titleBar) {
                     fail("document elements");
                     return false;
                 }
@@ -396,6 +410,22 @@ namespace yr::tool {
                         || (ev.type == ui::EventType::CHANGE && (dynamic_cast<ui::Split*>(ev.target) || dynamic_cast<ui::TabGroup*>(ev.target)));
                     if (layoutEvent && !capture) { layoutDirty = true; }
                     return false;
+                });
+
+                // ---- 제목 표시줄: 단추(최소화·최대화/되돌리기·닫기). 끌기는 windowFrame ----
+                titleBar->setMaximized(capture ? (settings.maximized || settings.fullscreen) : false);
+                titleBar->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CLICK || capture) { return false; }
+                    Window& w = Window::getMainWindow();
+                    const TitleBar::Part p = TitleBar::Part(uint8_t(ev.value));
+                    if (p == TitleBar::Part::MINIMIZE) { w.minimize(); }
+                    else if (p == TitleBar::Part::MAXIMIZE) {
+                        if (w.isFullscreenWindow()) { w.exitFullscreenWindow(); }
+                        else if (w.isMaximized()) { w.restore(); }
+                        else { w.maximize(); }
+                    }
+                    else if (p == TitleBar::Part::CLOSE) { w.close(); }
+                    return true;
                 });
 
                 // ---- 윗줄 ----
@@ -487,6 +517,116 @@ namespace yr::tool {
                     viewport->setTexture(pass.colorTarget(0));
                     return false;
                 });
+                return true;
+            }
+
+            /// 시작할 때 설정의 창 상태를 되살림: 보통 사각형이 어느 모니터에도 걸치지 않으면 주 모니터 작업 영역 가운데로,
+            /// 그다음 전체 화면 창(보통 사각형이 가장 많이 겹치는 모니터) 또는 최대화.
+            void restoreWindow() {
+                Window& w = Window::getMainWindow();
+                const std::vector<MonitorInfo> monitors = Window::monitors();
+                int px = 0, py = 0, sw = 0, sh = 0;
+                const bool known = w.getPosition(&px, &py);
+                w.getSize(&sw, &sh);
+                int index = Window::pickMonitor(monitors.data(), monitors.size(), px, py, sw, sh);
+                if (known && index < 0 && !monitors.empty()) {
+                    size_t primary = 0;
+                    for (size_t i = 0; i < monitors.size(); ++i) {
+                        if (monitors[i].primary) { primary = i; }
+                    }
+                    const MonitorInfo& m = monitors[primary];
+                    w.setPosition(m.workX + (m.workWidth - sw) / 2, m.workY + (m.workHeight - sh) / 2);
+                    index = int(primary);
+                }
+                if (settings.fullscreen && index >= 0) { w.enterFullscreenWindow(monitors[size_t(index)]); }
+                else if (settings.maximized) { w.maximize(); }
+            }
+
+            /// 매 프레임 창 꼴: 전체 화면 창 단축키(F11), 제목 표시줄·가장자리 끌기, 설정의 창 상태. UI 에 입력을 주지 말아야 하면 true.
+            bool windowFrame() {
+                Window& w = Window::getMainWindow();
+                const bool fullscreen = w.isFullscreenWindow(), maximized = w.isMaximized();
+                titleBar->setMaximized(maximized || fullscreen);
+                // 설정: 보통 사각형은 최소화·최대화·전체 화면 창이 아닐 때만 기록
+                int px = 0, py = 0, sw = 0, sh = 0;
+                const bool known = w.getPosition(&px, &py);
+                w.getSize(&sw, &sh);
+                if (!w.isHidden()) {
+                    if (!fullscreen && !maximized && sw >= 200 && sh >= 150) {
+                        settings.width = sw;
+                        settings.height = sh;
+                        settings.positioned = known;
+                        settings.x = known ? px : 0;
+                        settings.y = known ? py : 0;
+                    }
+                    settings.maximized = maximized;
+                    settings.fullscreen = fullscreen;
+                }
+                if (w.isKeyDownNow(Key::F11)) {
+                    // 들어갈 모니터: 창이 가장 많이 겹치는 것, 없으면 주 모니터, 없으면 첫 것
+                    if (fullscreen) { w.exitFullscreenWindow(); }
+                    else {
+                        const std::vector<MonitorInfo> monitors = Window::monitors();
+                        int m = w.monitorIndex();
+                        for (size_t i = 0; m < 0 && i < monitors.size(); ++i) {
+                            if (monitors[i].primary) { m = int(i); }
+                        }
+                        if (m < 0 && !monitors.empty()) { m = 0; }
+                        if (m >= 0) { w.enterFullscreenWindow(monitors[size_t(m)]); }
+                    }
+                    drag.end();
+                    restoreDragArmed = false;
+                    return false;
+                }
+                const vec2 c = w.cursorPos();
+                const int cx = px + int(std::floor(c.x)), cy = py + int(std::floor(c.y));
+                const bool down = w.isKeyDown(MouseButton::LEFT);
+                if (drag.active()) {
+                    if (!down) {
+                        drag.end();
+                        return true;
+                    }
+                    const WindowDrag::Rect r = drag.update(cx, cy);
+                    if (r.x != applied.x || r.y != applied.y || r.width != applied.width || r.height != applied.height) {
+                        if (drag.mode() == WindowDrag::MOVE) { w.setPosition(r.x, r.y); }
+                        else { w.setRect(r.x, r.y, r.width, r.height); }
+                        applied = r;
+                    }
+                    return true;
+                }
+                if (restoreDragArmed) {
+                    if (!down) {
+                        restoreDragArmed = false;
+                        return false;
+                    }
+                    if (std::abs(cx - armX) < 4 && std::abs(cy - armY) < 4) { return true; }
+                    // 최대화를 되돌리고, 보통 크기의 창을 커서가 잡은 자리(가로 비율·세로 거리)가 그대로 오게 놓은 뒤 끌기
+                    restoreDragArmed = false;
+                    w.restore();
+                    const WindowDrag::Rect r{ cx - int(armRatio * float(settings.width)), cy - armGrabY, settings.width, settings.height };
+                    w.setRect(r.x, r.y, r.width, r.height);
+                    drag.begin(WindowDrag::MOVE, cx, cy, r);
+                    applied = r;
+                    return true;
+                }
+                if (!w.isKeyDownNow(MouseButton::LEFT) || !known || fullscreen) { return false; }
+                const uint8_t edge = maximized ? WindowDrag::NONE : WindowDrag::edgeAt(int(std::floor(c.x)), int(std::floor(c.y)), sw, sh, EDGE_BAND);
+                if (edge != WindowDrag::NONE) {
+                    applied = WindowDrag::Rect{ px, py, sw, sh };
+                    drag.begin(edge, cx, cy, applied);
+                    return true;
+                }
+                if (titleBar->partAt(c) != TitleBar::Part::CAPTION) { return false; }
+                if (maximized) {
+                    restoreDragArmed = true;
+                    armX = cx;
+                    armY = cy;
+                    armRatio = sw > 0 ? c.x / float(sw) : 0.5f;
+                    armGrabY = int(std::floor(c.y));
+                    return true;
+                }
+                applied = WindowDrag::Rect{ px, py, sw, sh };
+                drag.begin(WindowDrag::MOVE, cx, cy, applied);
                 return true;
             }
 
@@ -628,6 +768,11 @@ namespace yr::tool {
         o.width = int(a.width ? a.width : capture ? 1280u : uint32_t(gSettings->width));
         o.height = int(a.height ? a.height : capture ? 720u : uint32_t(gSettings->height));
         std::snprintf(o.titleu8, sizeof(o.titleu8), "%s", "Ouroboros");
+        // 자체 제목 표시줄(spec-18 Y): 테두리 없이 만들고 설정의 자리에 둠(어느 모니터에도 걸치지 않으면 첫 tick 에 옮김)
+        o.decorated = false;
+        o.positioned = !capture && gSettings->positioned;
+        o.x = gSettings->x;
+        o.y = gSettings->y;
         return o;
     }
 

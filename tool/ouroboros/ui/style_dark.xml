@@ -1,5 +1,6 @@
 <style>
   <rule select="ui" background="#1b1c1f" text-color="#d8dadf"/>
+  <rule select="title-bar" background="#202124" text-color="#bdc1c6" glyph-color="#e8eaed" hover-color="#3a3c40" press-color="#4a4d52" close-hover-color="#c42b1c" close-glyph-color="#ffffff"/>
   <rule select=".bar" background="#2b2d31"/>
   <rule select=".label" text-color="#a0a4ab"/>
   <rule select=".dim" text-color="#80848b"/>

@@ -787,6 +787,27 @@ namespace yr {
     // OS IME 의 후보 창 자리는 IME 가 정합니다(GameTextInput 에 커서 사각형을 넘기는 길이 없음).
     void Window::setTextCaret(vec2, vec2){}
 
+    // ---- 창 꼴(spec-18 Y). android 은 창 자리·테두리·모니터가 뜻이 없어 거절합니다(yr_gui.h) ----
+    bool Window::getPosition(int* x, int* y) const { *x = 0; *y = 0; return false; }
+    bool Window::setPosition(int, int){ return false; }
+    void Window::getSize(int* width, int* height) const {
+        *width = isValid() ? (gui.surfaceLost ? 0 : gui.width) : 0;
+        *height = isValid() ? (gui.surfaceLost ? 0 : gui.height) : 0;
+    }
+    bool Window::setSize(int, int){ return false; }
+    bool Window::setRect(int, int, int, int){ return false; }
+    bool Window::setDecorated(bool){ return false; }
+    bool Window::isDecorated() const { return false; }
+    bool Window::minimize(){ return false; }
+    bool Window::maximize(){ return false; }
+    bool Window::restore(){ return false; }
+    bool Window::isMaximized() const { return false; }
+    std::vector<MonitorInfo> Window::monitors(){ return {}; }
+    int Window::monitorIndex() const { return -1; }
+    bool Window::enterFullscreenWindow(const MonitorInfo&){ return false; }
+    bool Window::exitFullscreenWindow(){ return false; }
+    bool Window::isFullscreenWindow() const { return false; }
+
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;
     }

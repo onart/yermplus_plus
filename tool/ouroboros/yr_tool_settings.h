@@ -6,7 +6,8 @@
 //
 //   {
 //     "version": 1,
-//     "window": { "width": 1600, "height": 900 },
+//     "window": { "width": 1600, "height": 900, "x": 100, "y": 80,     x·y 는 둘 다 있거나 둘 다 없음(없으면 OS 자리)
+//                 "maximized": false, "fullscreen": false },          있으면 참거짓(없으면 false)
 //     "layout": { "split": "row", "ratio": 0.22,
 //                 "first": { "tabs": ["tree"], "selected": 0 },
 //                 "second": { "split": "column", "ratio": 0.7, "first": ..., "second": ... } },
@@ -47,7 +48,12 @@ namespace yr::tool {
         /// 패널 이름(배치에 꼭 하나씩).
         static constexpr const char* PANELS[4] = { "tree", "inspector", "viewport", "log" };
 
+        /// 창의 보통(최대화·전체 화면 창 아닌) 사각형. x·y 는 positioned 일 때만 뜻이 있음(없으면 자리는 OS 가 정함).
         int width = 1600, height = 900;
+        bool positioned = false;
+        int x = 0, y = 0;
+        /// 끝낼 때 창이 최대화·전체 화면 창이었는지(전체 화면 창은 보통 사각형이 가장 많이 겹치는 모니터로 되살림).
+        bool maximized = false, fullscreen = false;
         std::unique_ptr<DockNode> layout;
         std::vector<std::string> recent;
         bool showInfo = true, showWarning = true, showFailure = true;

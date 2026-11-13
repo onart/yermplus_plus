@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <vector>
 #include "../core/yr_ticket_vector.h"
 #include "../math/yr_math.h"
 
@@ -103,7 +104,24 @@ namespace yr {
         /// OS IME 를 끄고, 날 키를 엔진이 조합해 composingText·확정 문자로 냅니다. 한/영 바꿈은 한/영 키와 오른쪽 Alt,
         /// 처음은 영문입니다(isHangulMode). false(기본)면 PC 는 OS IME 가 확정한 문자만 받습니다.
         bool handComposition = false;
+        /// true 면 창을 보이기 전에 (x, y) 에 놓습니다(창 내용 영역의 왼쪽 위, 화면 픽셀 — setPosition 과 같은 단위).
+        /// false(기본)면 자리는 OS 가 정합니다. PC 만 뜻이 있고 android·web·Wayland 는 무시합니다.
+        bool positioned = false;
+        int x = 0, y = 0;
         char titleu8[128] = u8"YERM";
+    };
+
+    /// 모니터 하나(Window::monitors). 값은 질의한 순간의 것이고, 모니터가 붙거나 떨어지면 목록이 바뀝니다.
+    /// 좌표는 창 좌표 정책 그대로 화면 픽셀(per-monitor DPI 인식 실제 픽셀)이며 setPosition 과 같은 공간입니다.
+    struct MonitorInfo {
+        /// 모니터 전체 사각형(지금 해상도).
+        int x = 0, y = 0, width = 0, height = 0;
+        /// 작업 영역(작업 표시줄·도킹된 바를 뺀 것).
+        int workX = 0, workY = 0, workWidth = 0, workHeight = 0;
+        /// OS 배율(1 = 96 DPI). 좌표계와 무관한 정보이고 쓸지는 응용이 정합니다.
+        vec2 contentScale = vec2(1.0f, 1.0f);
+        bool primary = false;
+        char nameu8[128] = {};
     };
 
     struct GUIConfig{
@@ -138,6 +156,49 @@ namespace yr {
             bool isHidden() const;
             /// 창이 입력 초점을 가졌는지. 키 입력은 초점이 있는 창으로만 옵니다.
             bool isFocused() const;
+        public:
+            // ---- 창 꼴(spec-18 Y). PC(windows·linux X11)만 뜻이 있습니다 ----
+            // android·web 은 거절합니다: bool 함수는 false, getPosition 은 false(0,0), isDecorated·isMaximized·isFullscreenWindow 는 false,
+            // monitors 는 빈 목록, monitorIndex 는 -1. getSize 는 모든 플랫폼에서 됩니다.
+            // Wayland 는 응용이 창 자리를 정할 수 없어 위치가 드는 것(getPosition·setPosition·setRect·전체 화면 창)이 false 입니다.
+            //
+            // 위치·크기는 창 내용 영역(테두리 뺀 것)의 화면 픽셀입니다. set 은 이벤트 스레드에서 바로 적용되지만 get 은 이벤트로 갱신되는
+            // 사본이라 **다음 pollEvents 뒤에** 새 값이 보입니다. 사본은 이벤트 차례대로 바뀌므로 같은 프레임의 getPosition() + cursorPos() 가
+            // 화면 커서입니다(응용이 창을 끌어 옮길 때). 끄는 동안 커서가 창 밖으로 나가도 버튼을 누르고 있으면 이동·떼기가 옵니다
+            // (Windows 는 GLFW 가 버튼을 누른 동안 마우스를 포획, X11 은 암묵 포획).
+            //
+            // 최대화 중이거나 전체 화면 창이면 setPosition·setSize·setRect·setDecorated 는 false 이고(restore·exitFullscreenWindow 먼저),
+            // 전체 화면 창이면 maximize 도 false 입니다(minimize 는 됨).
+            // minimize·maximize 는 숨긴 창(hidden)을 보이게 합니다(OS).
+            /// 창 내용 영역의 왼쪽 위(화면 픽셀). 알 수 없으면 false 이고 (0, 0).
+            bool getPosition(int* x, int* y) const;
+            bool setPosition(int x, int y);
+            /// 창(프레임버퍼) 크기. 창 좌표 정책상 창 크기와 같은 단위입니다. 최소화면 0 일 수 있습니다.
+            void getSize(int* width, int* height) const;
+            bool setSize(int width, int height);
+            /// 위치와 크기를 이벤트 스레드 한 번에 놓습니다(가장자리를 끌어 크기를 바꿀 때 — 따로 부르면 그 사이가 보일 수 있음).
+            bool setRect(int x, int y, int width, int height);
+            /// 테두리(OS 제목 표시줄·가장자리) 켜고 끄기. 내용 영역의 크기는 그대로 둡니다.
+            bool setDecorated(bool decorated);
+            bool isDecorated() const;
+            bool minimize();
+            bool maximize();
+            /// 최소화·최대화에서 되돌립니다. 전체 화면 창이면 최소화에서 되돌릴 때만 됩니다.
+            bool restore();
+            bool isMaximized() const;
+            /// 연결된 모니터 목록. 창이 하나도 없으면 빈 목록입니다(windows 는 이벤트 스레드를 한 번 오감).
+            static std::vector<MonitorInfo> monitors();
+            /// 창 사각형과 가장 많이 겹치는 모니터의 monitors() 번호. 겹치는 것이 없거나 알 수 없으면 -1.
+            int monitorIndex() const;
+            /// 사각형 (x, y, width, height) 과 가장 많이 겹치는 모니터 번호(같으면 앞 번호, 없으면 -1). monitorIndex 가 쓰는 셈입니다.
+            static int pickMonitor(const MonitorInfo* list, size_t count, int x, int y, int width, int height);
+            /// 테두리 없이 monitor 의 전체 사각형을 채웁니다(전체 화면 창). 어느 모니터인지는 응용이 고릅니다. 처음 들어갈 때
+            /// 지금의 위치·크기·테두리·최대화 상태를 기억하고(최대화·최소화면 먼저 되돌려 보통 사각형을 기억), 들어가 있는 동안 다시 부르면
+            /// 그 모니터로 옮기되 기억은 처음 것을 둡니다. 독점 전체 화면은 엔진이 지원하지 않습니다.
+            bool enterFullscreenWindow(const MonitorInfo& monitor);
+            /// 기억한 위치·크기·테두리·최대화로 돌아갑니다. 전체 화면 창이 아니면 false.
+            bool exitFullscreenWindow();
+            bool isFullscreenWindow() const;
         public:
             // ---- 입력 질의. 이 창에 들어온 입력만 봅니다. 주 창은 getMainWindow() 로 ----
             /// 주어진 키가 지금 눌려 있는지.
