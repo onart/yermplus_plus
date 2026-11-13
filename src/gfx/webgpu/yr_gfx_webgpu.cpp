@@ -123,6 +123,7 @@ namespace yr {
             uint32_t readonlyStorage = 0;                   // 열쇠: 저장 버퍼의 읽기 전용 비트(ShaderSetLayout 과 같음)
             uint8_t storageTextureFormat = 0;               // 열쇠: ShaderImageFormat
             uint8_t storageTextureAccess = 0;               // 열쇠: ShaderStorageAccess
+            uint8_t storageArray = 0;                       // 열쇠: 저장 텍스처가 image2DArray(texture_storage_2d_array, spec-04r G10)
             SetKinds kinds;                                 // 열쇠: 원소마다 텍스처·샘플러 종류, 저장 텍스처 차원
             WGPUBindGroupLayout layout{};
         };
@@ -154,13 +155,14 @@ namespace yr {
                 for(const auto& e : sets) {
                     if(e->kinds == kinds && std::memcmp(e->count, count, sizeof(e->count)) == 0
                         && e->readonlyStorage == l.readonlyStorage && e->storageTextureFormat == l.storageTextureFormat
-                        && e->storageTextureAccess == l.storageTextureAccess) return e.get();
+                        && e->storageTextureAccess == l.storageTextureAccess && e->storageArray == l.storageArray) return e.get();
                 }
                 auto e = std::make_unique<SetLayoutEntry>();
                 std::memcpy(e->count, count, sizeof(e->count));
                 e->readonlyStorage = l.readonlyStorage;
                 e->storageTextureFormat = l.storageTextureFormat;
                 e->storageTextureAccess = l.storageTextureAccess;
+                e->storageArray = l.storageArray;
                 e->kinds = kinds;
                 const bool storage3D = kinds.storage3D;
                 const bool writes = (count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
@@ -190,7 +192,8 @@ namespace yr {
                     else if(type == ShaderResourceType::STORAGE_TEXTURE) {
                         b.storageTexture.access = l.storageTextureAccess < std::size(ACCESS) ? ACCESS[l.storageTextureAccess] : WGPUStorageTextureAccess_ReadWrite;
                         b.storageTexture.format = toWGPUImageFormat(l.storageTextureFormat);
-                        b.storageTexture.viewDimension = storage3D ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2D;
+                        b.storageTexture.viewDimension = storage3D ? WGPUTextureViewDimension_3D
+                            : l.storageArray ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
                     }
                     else if(type == ShaderResourceType::SAMPLED_TEXTURE) {
                         const TextureKind texture = k < kinds.textures.size() ? kinds.textures[k] : TextureKind::NONE;
@@ -1118,6 +1121,9 @@ namespace yr {
             TextureKind kind = TextureKind::FLOAT_2D;   // 세트의 레이아웃 열쇠
             bool storage = false;                       // 저장 텍스처(G5e): 같은 보기를 저장 자리에도 묶음(밉 1)
             bool volume = false;                        // TEXTURE_3D(저장 자리면 3D 보기, 복사·읽기 원본 아님)
+            bool arrayType = false;                     // TEXTURE_2D_ARRAY(저장 자리의 image2DArray 대조, spec-04r G10)
+            uint32_t mipLevels = 1;
+            std::vector<WGPUTextureView> mipViews;      // 저장 텍스처의 밉이 2 이상: 밉마다 보기(밉 하나·층 통째 — 저장 자리)
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             bool keptSamples = false;  // 패스의 MSAA 본체를 keepSamples 로 만듦(LOAD·공유 가능, 셰이더로 읽을 수 있음 — spec-04q G9b)
             bool msRead = false;       // 패스의 MSAA 본체에 TextureBinding 용도가 있음(셰이더 resolve 가 읽음)
@@ -1125,6 +1131,8 @@ namespace yr {
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
+                for(WGPUTextureView v : mipViews) wgpuTextureViewRelease(v);
+                mipViews.clear();
                 if(view) { wgpuTextureViewRelease(view); view = nullptr; }
                 if(texture) {
                     if(!ctx->recording) wgpuTextureDestroy(texture);
@@ -1260,7 +1268,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || array || o.mipLevels != 1)) {
+        if(o.storage && cube) {   // 2D 배열·밉은 spec-04r G10
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -1275,6 +1283,8 @@ namespace yr {
         t->kind = cube ? TextureKind::FLOAT_CUBE : array ? TextureKind::FLOAT_2D_ARRAY : volume ? TextureKind::FLOAT_3D : TextureKind::FLOAT_2D;
         t->storage = o.storage;
         t->volume = volume;
+        t->arrayType = array;
+        t->mipLevels = o.mipLevels;
         t->engineFormat = o.format;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
@@ -1332,6 +1342,11 @@ namespace yr {
         vd.dimension = cube ? WGPUTextureViewDimension_Cube : array ? WGPUTextureViewDimension_2DArray
             : volume ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2D;
         t->view = wgpuTextureCreateView(t->texture, &vd);
+        for(uint32_t m = 0; o.storage && o.mipLevels > 1 && m < o.mipLevels; ++m) {   // 저장 자리는 밉 하나의 보기(spec-04r G10)
+            vd.baseMipLevel = m;
+            vd.mipLevelCount = 1;
+            t->mipViews.push_back(wgpuTextureCreateView(t->texture, &vd));
+        }
 
         t->generation = ctx->generation;
         ctx->live.link(t.get());
@@ -1883,7 +1898,7 @@ namespace yr {
                 }
                 else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || kinds[s] != m->kinds[s]
                     || sets[s].readonlyStorage != l.readonlyStorage || sets[s].storageTextureFormat != l.storageTextureFormat
-                    || sets[s].storageTextureAccess != l.storageTextureAccess
+                    || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray
                     || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
@@ -2100,6 +2115,7 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            std::vector<uint32_t> storageMips;                  // 위와 나란한 밉(storageTextureMips, spec-04r G10)
             std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 textureLoad)
             std::vector<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
             std::vector<Variant> variants;
@@ -2150,10 +2166,11 @@ namespace yr {
                     e.binding = n++;
                     e.sampler = static_cast<const SamplerObject*>(s.get())->sampler;
                 }
-                for(const Texture& t : storageTextures) {
+                for(size_t k = 0; k < storageTextures.size(); ++k) {   // 밉 하나(spec-04r G10)
                     WGPUBindGroupEntry& e = entries[n] = WGPU_BIND_GROUP_ENTRY_INIT;
                     e.binding = n++;
-                    e.textureView = static_cast<const TextureObject*>(t.get())->view;
+                    auto to = static_cast<const TextureObject*>(storageTextures[k].get());
+                    e.textureView = to->mipViews.empty() ? to->view : to->mipViews[storageMips[k]];
                 }
                 WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
                 d.layout = layout->layout;
@@ -2337,11 +2354,24 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
                 return {};
             }
+            if(t->arrayType != (desc.storageArray != 0)) {   // image2DArray ↔ 2D 배열(spec-04r G10)
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, t->arrayType ? "is a 2D array" : "is not a 2D array",
+                    "but the shader declares", desc.storageArray ? "image2DArray" : "a non-array image");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_TYPE);
+                return {};
+            }
+            const uint32_t mip = o.storageTextureMips ? o.storageTextureMips[i] : 0u;
+            if(mip >= t->mipLevels) {
+                LOGWITH("Shader resource set: storage texture slot", i, "mip", mip, "is out of range (mip levels", t->mipLevels, ")");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             if((readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) || !supportsFormat(t->engineFormat, FormatUsage::STORAGE)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
             s->storageTextures.push_back(*o.storageTextures[i]);
+            s->storageMips.push_back(mip);
         }
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);

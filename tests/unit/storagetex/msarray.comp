@@ -1,0 +1,5 @@
+#version 450
+// storagetex 단위 시험 재료: 다중 표본 2D 배열 저장 텍스처(image2DMSArray) — 도구가 거절해야 함.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image2DMSArray outMs;
+void main() { imageStore(outMs, ivec3(gl_GlobalInvocationID.xy, 0), 0, vec4(1.0)); }

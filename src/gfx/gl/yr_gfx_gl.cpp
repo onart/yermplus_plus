@@ -123,6 +123,7 @@ namespace yr {
             uint32_t ssboOffsets[STORAGE_POINTS]{};   // 통째로 묶었으면 UINT32_MAX
             uint64_t images[IMAGE_UNITS]{};
             GLenum imageAccess[IMAGE_UNITS]{};
+            uint32_t imageMips[IMAGE_UNITS]{};   // 묶은 밉(spec-04r G10)
         };
     }
 
@@ -807,6 +808,8 @@ namespace yr {
             bool sampled = false;
             bool storage = false;
             bool layered = false;      // TEXTURE_3D(이미지 유닛에 layered 로 묶음, 복사·읽기 원본 아님)
+            bool arrayType = false;    // TEXTURE_2D_ARRAY(이미지 유닛에 layered 로 묶음, image2DArray 대조 — spec-04r G10)
+            uint32_t mipLevels = 1;
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             GLenum internalFormat = 0;
             bool keptSamples = false;  // 패스의 MSAA 본체(GL_TEXTURE_2D_MULTISAMPLE)를 keepSamples 로 만듦(LOAD·공유 가능, spec-04q G9b)
@@ -947,7 +950,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || array || o.mipLevels != 1)) {
+        if(o.storage && cube) {   // 2D 배열·밉은 spec-04r G10
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -962,6 +965,8 @@ namespace yr {
         t->sampled = true;
         t->storage = o.storage;
         t->layered = volume;
+        t->arrayType = array;
+        t->mipLevels = o.mipLevels;
         t->engineFormat = o.format;
         t->internalFormat = format.internal;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
@@ -977,7 +982,9 @@ namespace yr {
         const uint32_t layers = cube ? 6 : array ? o.arrayLayers : 1;
         const bool layered = cube || array;
         const uint8_t* src = static_cast<const uint8_t*>(o.data);
-        if(!src) glClearTexImage(t->texture, 0, format.format, format.type, nullptr);   // 데이터 없는 저장 텍스처는 0 으로 시작
+        for(uint32_t mip = 0; !src && mip < o.mipLevels; ++mip) {   // 데이터 없는 저장 텍스처는 모든 밉을 0 으로 시작(spec-04r G10)
+            glClearTexImage(t->texture, GLint(mip), format.format, format.type, nullptr);
+        }
         if(volume) {   // 밉마다 z 조각을 한 번에(압축 없음)
             for(uint32_t mip = 0; mip < o.mipLevels && src; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, o.depth >> mip);
@@ -1599,7 +1606,7 @@ namespace yr {
                     p->declared[s] = true;
                 }
                 else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
-                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess || p->sets[s].storageArray != l.storageArray
                     || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
@@ -1868,6 +1875,7 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;             // STORAGE_TEXTURE 자리
+            std::vector<uint32_t> storageMips;                // 위와 나란한 밉(storageTextureMips, spec-04r G10)
             std::vector<Texture> inputAttachments;            // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
             bool writesStorage = false;                       // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
 
@@ -1894,12 +1902,14 @@ namespace yr {
                     }
                 }
                 uint32_t u = unit[s];
-                for(const Texture& tx : so.storageTextures) {
-                    auto t = static_cast<const TextureObject*>(tx.get());
-                    if(bc.images[u] != t->serial || bc.imageAccess[u] != access[s]) {
-                        glBindImageTexture(u, t->texture, 0, t->layered ? GL_TRUE : GL_FALSE, 0, access[s], t->internalFormat);
+                for(size_t k = 0; k < so.storageTextures.size(); ++k) {   // 밉 하나, 배열·3D 는 층 통째(spec-04r G10)
+                    auto t = static_cast<const TextureObject*>(so.storageTextures[k].get());
+                    const uint32_t mip = so.storageMips[k];
+                    if(bc.images[u] != t->serial || bc.imageAccess[u] != access[s] || bc.imageMips[u] != mip) {
+                        glBindImageTexture(u, t->texture, GLint(mip), t->layered || t->arrayType ? GL_TRUE : GL_FALSE, 0, access[s], t->internalFormat);
                         bc.images[u] = t->serial;
                         bc.imageAccess[u] = access[s];
+                        bc.imageMips[u] = mip;
                     }
                     ++u;
                 }
@@ -2060,11 +2070,24 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
                 return {};
             }
+            if(t->arrayType != (desc.storageArray != 0)) {   // image2DArray ↔ 2D 배열(spec-04r G10)
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, t->arrayType ? "is a 2D array" : "is not a 2D array",
+                    "but the shader declares", desc.storageArray ? "image2DArray" : "a non-array image");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_TYPE);
+                return {};
+            }
+            const uint32_t mip = o.storageTextureMips ? o.storageTextureMips[i] : 0u;
+            if(mip >= t->mipLevels) {
+                LOGWITH("Shader resource set: storage texture slot", i, "mip", mip, "is out of range (mip levels", t->mipLevels, ")");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
             s->storageTextures.push_back(*o.storageTextures[i]);
+            s->storageMips.push_back(mip);
         }
         s->writesStorage = s->writesStorage
             || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
@@ -2674,7 +2697,7 @@ namespace yr {
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
             if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
-                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -3596,7 +3619,7 @@ namespace yr {
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
             if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
-                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }

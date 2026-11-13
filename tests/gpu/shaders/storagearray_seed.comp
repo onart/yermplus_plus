@@ -1,0 +1,13 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// storagearray 블록(spec-04r G10a)의 밉 사슬 씨앗: R32F 저장 텍스처 밉 0 에 (x × 7 + y × 13) mod 61 을 씁니다. push: x = 한 변.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, r32f) uniform image2D level;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.info.x || p.y >= pc.info.x) { return; }
+    imageStore(level, p, vec4(float((p.x * 7 + p.y * 13) % 61), 0.0, 0.0, 0.0));
+}

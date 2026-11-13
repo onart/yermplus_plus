@@ -1,0 +1,16 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// storagearray 블록(spec-04r G10a): 2D 배열 저장 텍스처(image2DArray)의 밉 하나(세트에 묶은 밉)의 모든 층에 텍셀 (x, y)·층 l·밉 m 의 값
+// (l / 4, m / 8, x / 64, y / 64)를 씁니다(반정밀도로 정확). push: x = 밉, y = 그 밉의 한 변, z = 층 수.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) writeonly uniform image2DArray outLayers;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.info.y || p.y >= pc.info.y) { return; }
+    for (int l = 0; l < pc.info.z; ++l) {
+        imageStore(outLayers, ivec3(p, l), vec4(float(l) / 4.0, float(pc.info.x) / 8.0, float(p.x) / 64.0, float(p.y) / 64.0));
+    }
+}

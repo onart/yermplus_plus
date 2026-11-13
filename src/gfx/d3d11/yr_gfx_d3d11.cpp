@@ -1002,14 +1002,21 @@ namespace yr {
             ID3D11Texture2D* texture{};
             ID3D11Texture3D* volume{};                 // TEXTURE_3D 면 texture 대신 이것(복사·읽기 원본이 아님)
             ID3D11ShaderResourceView* srv{};
-            ID3D11UnorderedAccessView* uav{};          // 저장 텍스처만
-            uint32_t width = 0, height = 0;
+            ID3D11UnorderedAccessView* uav{};          // 저장 텍스처만(밉 0, 층·z 통째)
+            std::vector<ID3D11UnorderedAccessView*> mipUavs;   // 저장 텍스처 밉 1, 2, …(spec-04r G10)
+            std::vector<ID3D11ShaderResourceView*> mipSrvs;    // 저장 텍스처의 밉이 2 이상: 밉마다 SRV(읽기 전용 저장 자리)
+            uint32_t width = 0, height = 0, mipLevels = 1;
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
             bool storage = false;
+            bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
 
             ~TextureObject() override { releaseGpu(); }
             void releaseGpu() override {
+                for(ID3D11UnorderedAccessView*& v : mipUavs) release(v);
+                for(ID3D11ShaderResourceView*& v : mipSrvs) release(v);
+                mipUavs.clear();
+                mipSrvs.clear();
                 release(uav);
                 release(srv);
                 release(texture);
@@ -1152,7 +1159,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || array || o.mipLevels != 1)) {
+        if(o.storage && cube) {   // 2D 배열·밉은 spec-04r G10
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -1166,6 +1173,8 @@ namespace yr {
         t->height = o.height;
         t->engineFormat = o.format;
         t->storage = o.storage;
+        t->arrayType = array;
+        t->mipLevels = o.mipLevels;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
 
@@ -1177,7 +1186,13 @@ namespace yr {
         std::vector<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
         std::vector<uint8_t> zeros;
-        if(!o.data) zeros.assign(size_t(o.width) * o.height * depth * blockBytes, 0);
+        if(!o.data) {   // 저장 텍스처(비압축): 층 × 밉 전체(spec-04r G10 — 배열·밉)
+            size_t total = 0;
+            for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
+                total += size_t(std::max(1u, o.width >> mip)) * std::max(1u, o.height >> mip) * std::max(1u, depth >> mip) * blockBytes;
+            }
+            zeros.assign(total * layers, 0);
+        }
         const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
         for(uint32_t layer = 0; layer < layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
@@ -1204,12 +1219,25 @@ namespace yr {
                 vd.Texture3D.MipLevels = o.mipLevels;
                 hr = ctx->device->CreateShaderResourceView(t->volume, &vd, &t->srv);
             }
-            if(SUCCEEDED(hr) && o.storage) {
+            for(uint32_t m = 0; SUCCEEDED(hr) && o.storage && m < o.mipLevels; ++m) {   // 밉마다 UAV(z 통째) + 밉 SRV(spec-04r G10)
                 D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
                 ud.Format = format;
                 ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
-                ud.Texture3D.WSize = depth;
-                hr = ctx->device->CreateUnorderedAccessView(t->volume, &ud, &t->uav);
+                ud.Texture3D.MipSlice = m;
+                ud.Texture3D.WSize = std::max(1u, depth >> m);
+                ID3D11UnorderedAccessView* v = nullptr;
+                hr = ctx->device->CreateUnorderedAccessView(t->volume, &ud, &v);
+                if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.push_back(v); }
+                if(SUCCEEDED(hr) && o.mipLevels > 1) {
+                    D3D11_SHADER_RESOURCE_VIEW_DESC md{};
+                    md.Format = format;
+                    md.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
+                    md.Texture3D.MostDetailedMip = m;
+                    md.Texture3D.MipLevels = 1;
+                    ID3D11ShaderResourceView* sv = nullptr;
+                    hr = ctx->device->CreateShaderResourceView(t->volume, &md, &sv);
+                    if(SUCCEEDED(hr)) t->mipSrvs.push_back(sv);
+                }
             }
             if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
                 detail::setGfxResult(toResult(hr), hr);
@@ -1249,11 +1277,35 @@ namespace yr {
             }
             hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
         }
-        if(SUCCEEDED(hr) && o.storage) {
+        for(uint32_t m = 0; SUCCEEDED(hr) && o.storage && m < o.mipLevels; ++m) {   // 밉마다 UAV(층 통째) + 밉 SRV(spec-04r G10)
             D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
             ud.Format = format;
-            ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-            hr = ctx->device->CreateUnorderedAccessView(t->texture, &ud, &t->uav);
+            D3D11_SHADER_RESOURCE_VIEW_DESC md{};
+            md.Format = format;
+            if(array) {
+                ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
+                ud.Texture2DArray.MipSlice = m;
+                ud.Texture2DArray.ArraySize = layers;
+                md.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                md.Texture2DArray.MostDetailedMip = m;
+                md.Texture2DArray.MipLevels = 1;
+                md.Texture2DArray.ArraySize = layers;
+            }
+            else {
+                ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+                ud.Texture2D.MipSlice = m;
+                md.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                md.Texture2D.MostDetailedMip = m;
+                md.Texture2D.MipLevels = 1;
+            }
+            ID3D11UnorderedAccessView* v = nullptr;
+            hr = ctx->device->CreateUnorderedAccessView(t->texture, &ud, &v);
+            if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.push_back(v); }
+            if(SUCCEEDED(hr) && o.mipLevels > 1) {
+                ID3D11ShaderResourceView* sv = nullptr;
+                hr = ctx->device->CreateShaderResourceView(t->texture, &md, &sv);
+                if(SUCCEEDED(hr)) t->mipSrvs.push_back(sv);
+            }
         }
         if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
             detail::setGfxResult(toResult(hr), hr);
@@ -1816,7 +1868,7 @@ namespace yr {
                     p->declared[s] = true;
                 }
                 else if(std::memcmp(p->sets[s].count, l.count, sizeof(l.count)) != 0 || p->sets[s].readonlyStorage != l.readonlyStorage
-                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess
+                    || p->sets[s].storageTextureFormat != l.storageTextureFormat || p->sets[s].storageTextureAccess != l.storageTextureAccess || p->sets[s].storageArray != l.storageArray
                     || p->sets[s].textureSplits != l.textureSplits || p->sets[s].samplerSplits != l.samplerSplits) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
@@ -2166,13 +2218,25 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
                 return {};
             }
+            if(t->arrayType != (desc.storageArray != 0)) {   // image2DArray ↔ 2D 배열(spec-04r G10)
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, t->arrayType ? "is a 2D array" : "is not a 2D array",
+                    "but the shader declares", desc.storageArray ? "image2DArray" : "a non-array image");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_TYPE);
+                return {};
+            }
+            const uint32_t mip = o.storageTextureMips ? o.storageTextureMips[i] : 0u;
+            if(mip >= t->mipLevels) {
+                LOGWITH("Shader resource set: storage texture slot", i, "mip", mip, "is out of range (mip levels", t->mipLevels, ")");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
             s->storageTextures.push_back(*o.storageTextures[i]);
-            if(readOnly) s->storageTextureSrvs.push_back(t->srv);
-            else s->storageTextureUavs.push_back(t->uav);
+            if(readOnly) s->storageTextureSrvs.push_back(t->mipSrvs.empty() ? t->srv : t->mipSrvs[mip]);   // 밉 하나(spec-04r G10)
+            else s->storageTextureUavs.push_back(mip == 0 ? t->uav : t->mipUavs[mip - 1]);
         }
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if(!((inputMask >> a) & 1u)) continue;
@@ -2757,7 +2821,7 @@ namespace yr {
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
             if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
-                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }
@@ -3837,7 +3901,7 @@ namespace yr {
             if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
             const SetObject& so = *w.set;
             if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
-                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess) {
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray) {
                 YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
                 return;
             }

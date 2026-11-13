@@ -1,0 +1,5 @@
+#version 450
+// storagetex 단위 시험 재료: 큐브 배열 저장 텍스처(imageCubeArray, 배열 표시지만 2D 가 아님) — 도구가 거절해야 함.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) writeonly uniform imageCubeArray outCube;
+void main() { imageStore(outCube, ivec3(gl_GlobalInvocationID.xy, 0), vec4(1.0)); }

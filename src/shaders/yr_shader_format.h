@@ -121,7 +121,8 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 6;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a)
+    constexpr uint32_t SHADER_FILE_VERSION = 7;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
+                                                  // 7: storageArray(spec-04r G10)
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
@@ -188,8 +189,11 @@ namespace yr {
         uint32_t textureSplits;
         /// SAMPLER 의 변수 나눔(textureSplits 와 같은 꼴).
         uint32_t samplerSplits;
+        /// STORAGE_TEXTURE 가 2D 배열(image2DArray)이면 1, 아니면 0(spec-04r G10). 세트 안 저장 텍스처는 변수 하나라 하나로 셉니다.
+        uint8_t storageArray;
+        uint8_t reserved[3];
     };
-    static_assert(sizeof(ShaderSetLayout) == 56, "ShaderSetLayout 크기");
+    static_assert(sizeof(ShaderSetLayout) == 60, "ShaderSetLayout 크기");
 
     /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
     struct ShaderBlobRange {
@@ -254,7 +258,7 @@ namespace yr {
         uint32_t flags;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 56 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 60 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
 }
 
 #endif

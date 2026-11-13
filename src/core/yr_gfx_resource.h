@@ -129,8 +129,10 @@ namespace yr {
         TEXTURE_SAMPLER_PAIR,
         /// UNSUPPORTED: 장치가 이 포맷을 저장 텍스처로 쓰지 못함(Graphics::supportsFormat(f, STORAGE·STORAGE_READ_WRITE)).
         FORMAT_STORAGE,
-        /// UNSUPPORTED: 저장 텍스처가 2D·3D 의 밉 1 이 아님(큐브·배열·밉은 아직 없음), 또는 3D 인데 장치가 저장 3D 를 못 함
+        /// UNSUPPORTED: 저장 텍스처가 2D·2D 배열·3D 가 아님(큐브는 없음), 또는 3D 인데 장치가 저장 3D 를 못 함
         /// (GfxFeature::STORAGE_TEXTURE_3D 거짓, spec-09b RT3a).
+        /// MISMATCH(세트): 저장 텍스처 자리의 텍스처 타입이 셰이더 선언과 다름 — image2DArray 자리에 배열이 아닌 텍스처, image2D 자리에
+        /// 배열 텍스처(spec-04r G10, 레이아웃의 ShaderSetLayout::storageArray).
         STORAGE_TEXTURE_TYPE,
         /// UNSUPPORTED: 셰이더가 쓰는(writable) 저장 버퍼를 갱신 가능(fixed = false)으로 만듦(아직 없음).
         WRITABLE_UPDATE,
@@ -190,6 +192,8 @@ namespace yr {
         /// 점 그리기(Topology::POINT_LIST).
         POINT_LIST,
         /// 저장 텍스처(TextureCreationOptions::storage). 포맷마다는 supportsFormat(f, STORAGE·STORAGE_READ_WRITE) 로 묻습니다.
+        /// 2D 배열(image2DArray)·밉 단위 묶기(ShaderResourceSetCreationOptions::storageTextureMips)도 이 기능에 듭니다(spec-04r G10 —
+        /// Vulkan·D3D11·D3D12·GL·WebGPU). GLES 3.0·WebGL2 는 거짓.
         STORAGE_TEXTURE,
         /// 병렬 기록 노드(GfxGraph::setParallel)가 실제로 다른 스레드에서 기록함. 거짓이면 병렬 표시를 무시하고 직렬로 돕니다(결과는 같음).
         /// 기록 스레드가 0 개(GraphicsConfig::recordThreads)여도 거짓입니다.
@@ -778,8 +782,9 @@ namespace yr {
         /// 세트를 만들 때 샘플러를 생략하면 쓰는 샘플러. 비어 있으면 SamplerCreationOptions{} 의 샘플러입니다.
         Sampler defaultSampler;
         /// 저장 텍스처(준고급 GfxFeature::STORAGE_TEXTURE)로도 씀: 세트의 STORAGE_TEXTURE 자리에 묶어 컴퓨트 셰이더가 씁니다. 다른 노드에서 샘플링해도 됩니다.
-        /// 2D(배열 아님)·3D(GfxFeature::STORAGE_TEXTURE_3D)의 밉 1 만 되고(아니면 UNSUPPORTED, STORAGE_TEXTURE_TYPE), 포맷은
-        /// supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
+        /// 2D·2D 배열(셰이더의 image2DArray, spec-04r G10)·3D(GfxFeature::STORAGE_TEXTURE_3D)만 되고(큐브는 UNSUPPORTED, STORAGE_TEXTURE_TYPE),
+        /// 밉은 몇 개든 됩니다. 세트에는 밉 하나를 묶습니다(ShaderResourceSetCreationOptions::storageTextureMips — 배열은 층 통째, 3D 는 z 통째).
+        /// 다른 노드에서 샘플링하면 텍스처 통째(모든 밉·층)입니다. 포맷은 supportsFormat(f, STORAGE) 여야 합니다(FORMAT_STORAGE).
         bool storage = false;
     };
 
@@ -964,9 +969,15 @@ namespace yr {
         /// DYNAMIC_STORAGE 자리(dynamic = true 로 만든 버퍼). 칸은 바인딩 때 고릅니다.
         const StorageBuffer* const* dynamicStorageBuffers = nullptr;
         uint32_t dynamicStorageBufferCount = 0;
-        /// STORAGE_TEXTURE 자리(storage = true 로 만든 텍스처, 포맷은 셰이더의 포맷 한정자와 같아야 함).
+        /// STORAGE_TEXTURE 자리(storage = true 로 만든 텍스처, 포맷은 셰이더의 포맷 한정자와 같아야 함). 타입은 셰이더 선언과 같아야 합니다
+        /// (image2D = 2D, image2DArray = 2D 배열, image3D = 3D — 2D·배열이 다르면 MISMATCH, STORAGE_TEXTURE_TYPE).
         const Texture* const* storageTextures = nullptr;
         uint32_t storageTextureCount = 0;
+        /// storageTextures 와 나란한 밉 번호(spec-04r G10). nullptr 이면 모두 0. 밉 수 이상이면 INVALID_ARGUMENT. 층은 늘 배열 통째입니다
+        /// (셰이더의 image2DArray 가 층을 고름). 같은 텍스처의 서로 다른 밉을 한 세트의 두 자리에 묶을 수 있습니다(밉 사슬 — 앞 밉을
+        /// 저장 자리로 읽고 imageLoad, 뒤 밉에 씀, 한 노드 안 디스패치 사이는 ComputePass::memoryBarrier). 같은 노드 안에서 한 밉을 샘플링
+        /// 자리와 저장 자리로 함께 쓰지 마십시오(D3D12 하위 리소스 상태). 노드 끝에서 엔진은 텍스처 통째(모든 밉)를 읽기 상태로 넘깁니다.
+        const uint32_t* storageTextureMips = nullptr;
         /// INPUT_ATTACHMENT 자리(셰이더의 YR_INPUT_ATTACHMENTS): 사슬 inputChain 의 서브패스 inputSubpass 가 읽는 색 첨부. 배열 칸 j 는 그 서브패스
         /// inputMask 의 j 번째 비트라, 레이아웃의 개수가 그 입력 수와 같아야 합니다(아니면 MISMATCH, INPUT_ATTACHMENTS). 이 세트는 그 서브패스의
         /// 그리기에만 씁니다. 백엔드마다 내용이 다릅니다(Vulkan 입력 첨부, 폴백은 첨부 텍스처, GLES framebuffer fetch 는 자리 없음).

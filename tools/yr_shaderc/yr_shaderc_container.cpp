@@ -218,7 +218,8 @@ namespace yrsc {
             if(h.sets[s].count[uint32_t(yr::ShaderResourceType::STORAGE_TEXTURE)]) {
                 uint32_t f = h.sets[s].storageTextureFormat;
                 uint32_t a = h.sets[s].storageTextureAccess;
-                std::printf("  set %u storage texture %s, %s\n", s, f < 6 ? IMAGE_FORMATS[f] : "?", a < 3 ? ACCESSES[a] : "?");
+                std::printf("  set %u storage texture %s, %s%s\n", s, f < 6 ? IMAGE_FORMATS[f] : "?", a < 3 ? ACCESSES[a] : "?",
+                            h.sets[s].storageArray ? ", array" : "");
             }
         }
         for(uint32_t i = 0; i < h.vertexInputCount; ++i) {

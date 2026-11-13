@@ -1,0 +1,21 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// storagearray 블록(spec-04r G10a)의 밉 사슬(Hi-Z 꼴): 같은 텍스처의 앞 밉(세트 0)을 저장 자리로 읽어(imageLoad) 뒤 밉(세트 1)에 2 × 2 최댓값을
+// 씁니다. 두 자리 모두 읽고 쓰기 r32f(D3D12 상태가 텍스처 통째라 두 자리를 같은 UAV 상태로 — 세트 안 저장 텍스처는 변수 하나, WebGPU 는 저장
+// 배열이 없음). push: x = 뒤 밉의 한 변, y = 앞 밉의 한 변.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, r32f) uniform image2D source;
+layout(set = 1, binding = 0, r32f) uniform image2D destination;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.info.x || p.y >= pc.info.x) { return; }
+    int last = pc.info.y - 1;
+    float a = imageLoad(source, min(p * 2, ivec2(last))).r;
+    float b = imageLoad(source, min(p * 2 + ivec2(1, 0), ivec2(last))).r;
+    float c = imageLoad(source, min(p * 2 + ivec2(0, 1), ivec2(last))).r;
+    float d = imageLoad(source, min(p * 2 + ivec2(1, 1), ivec2(last))).r;
+    imageStore(destination, p, vec4(max(max(a, b), max(c, d)), 0.0, 0.0, 0.0));
+}

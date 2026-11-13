@@ -187,6 +187,7 @@ namespace yrsc {
                                                        : yr::ShaderStorageAccess::READ_WRITE;
                         out->sets[s].storageTextureFormat = static_cast<uint8_t>(first->imageFormat);
                         out->sets[s].storageTextureAccess = static_cast<uint8_t>(access);
+                        out->sets[s].storageArray = first->storageArray ? 1u : 0u;
                     }
                 }
             }
@@ -261,17 +262,18 @@ namespace yrsc {
             ok = readResource(path, comp, r, yr::ShaderResourceType::SAMPLER, false, &lr) && ok;
             out->resources.push_back(lr);
         }
-        // 저장 텍스처는 2D·3D(배열 층·다중 표본 아님)만, 포맷 한정자는 엔진 포맷과 맞는 것만 받습니다.
+        // 저장 텍스처는 2D·2D 배열·3D(다중 표본 아님)만, 포맷 한정자는 엔진 포맷과 맞는 것만 받습니다(3D 는 spec-09b RT3a, 2D 배열은 spec-04r G10).
         for(const spirv_cross::Resource& r : res.storage_images) {
             const spirv_cross::SPIRType& t = comp.get_type(r.type_id);
-            if((t.image.dim != spv::Dim2D && t.image.dim != spv::Dim3D) || t.image.arrayed || t.image.ms) {   // 3D 는 spec-09b RT3a
-                std::fprintf(stderr, "%s: '%s' — 저장 텍스처는 image2D·image3D 만 됩니다(큐브·배열 층·다중 표본·텍셀 버퍼는 안 됨).\n", path.c_str(),
-                             r.name.c_str());
+            if((t.image.dim != spv::Dim2D && t.image.dim != spv::Dim3D) || (t.image.arrayed && t.image.dim != spv::Dim2D) || t.image.ms) {
+                std::fprintf(stderr, "%s: '%s' — 저장 텍스처는 image2D·image2DArray·image3D 만 됩니다(큐브·다중 표본·텍셀 버퍼는 안 됨).\n",
+                             path.c_str(), r.name.c_str());
                 ok = false;
                 continue;
             }
             LayoutResource lr;
             ok = readResource(path, comp, r, yr::ShaderResourceType::STORAGE_TEXTURE, false, &lr) && ok;
+            lr.storageArray = t.image.arrayed;
             lr.readonly = comp.has_decoration(r.id, spv::DecorationNonWritable);
             lr.writeonly = comp.has_decoration(r.id, spv::DecorationNonReadable);
             if(t.image.format == spv::ImageFormatRgba8) { lr.imageFormat = yr::ShaderImageFormat::RGBA8_UNORM; }

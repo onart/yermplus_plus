@@ -291,6 +291,7 @@ namespace yr {
             uint32_t readonlyStorage = 0;                   // 열쇠: 읽기 전용 저장 버퍼 표시(Vulkan 은 같은 타입이지만 단계 간 일치 검사에 씀)
             uint8_t storageTextureFormat = 0;               // 열쇠: 저장 텍스처 포맷·접근(Vulkan 레이아웃에는 없지만, 포맷이 다른 세트를
             uint8_t storageTextureAccess = 0;               //       다른 표 항목으로 두어 바인딩 때 레이아웃 비교로 거름)
+            uint8_t storageArray = 0;                       // 열쇠: 저장 텍스처가 image2DArray(spec-04r G10, 같은 까닭)
             VkShaderStageFlags stages = 0;                  // 열쇠: ALL_GRAPHICS 또는 COMPUTE
             VkDescriptorSetLayout layout{};
             Binding bindings[SET_BINDING_MAX]{};
@@ -315,7 +316,7 @@ namespace yr {
             VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
                 for(const auto& e : sets) {
                     if(e->stages == stages && e->readonlyStorage == desc.readonlyStorage
-                        && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess
+                        && e->storageTextureFormat == desc.storageTextureFormat && e->storageTextureAccess == desc.storageTextureAccess && e->storageArray == desc.storageArray
                         && e->textureSplits == desc.textureSplits && e->samplerSplits == desc.samplerSplits
                         && std::memcmp(e->count, desc.count, sizeof(e->count)) == 0) {
                         *out = e.get();
@@ -327,6 +328,7 @@ namespace yr {
                 e->readonlyStorage = desc.readonlyStorage;
                 e->storageTextureFormat = desc.storageTextureFormat;
                 e->storageTextureAccess = desc.storageTextureAccess;
+                e->storageArray = desc.storageArray;
                 e->textureSplits = desc.textureSplits;
                 e->samplerSplits = desc.samplerSplits;
                 e->stages = stages;
@@ -2860,11 +2862,14 @@ namespace yr {
             bool shared = false;      // 다른 패스가 shareFrom 으로 빌렸음(이 이미지를 쓰는 노드는 직렬로 기록 — 레이아웃 추적이 기록 순서를 따름)
             VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
+            bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
+            std::vector<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
         };
 
         void destroyTexture(VulkanObject* o, VmaAllocator vma) {
             auto t = static_cast<TextureObject*>(o);
             if(vma) {
+                for(VkImageView v : t->mipViews) vkDestroyImageView(ctx->device, v, nullptr);
                 vkDestroyImageView(ctx->device, t->view, nullptr);
                 vmaDestroyImage(vma, t->image, t->alloc);
             }
@@ -2873,6 +2878,8 @@ namespace yr {
 
         void releaseTextureGpu(VulkanObject* o, VmaAllocator vma) {
             auto t = static_cast<TextureObject*>(o);
+            for(VkImageView v : t->mipViews) vkDestroyImageView(ctx->device, v, nullptr);
+            t->mipViews.clear();
             vkDestroyImageView(ctx->device, t->view, nullptr);
             vmaDestroyImage(vma, t->image, t->alloc);
             t->view = VK_NULL_HANDLE;
@@ -3011,7 +3018,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.storage && (cube || array || o.mipLevels != 1 || (volume && !ctx->features.compute))) {
+        if(o.storage && (cube || (volume && !ctx->features.compute))) {   // 2D 배열·밉은 spec-04r G10
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_TEXTURE_TYPE);
             return {};
         }
@@ -3029,6 +3036,7 @@ namespace yr {
         t->mipLevels = o.mipLevels;
         t->layers = cube ? 6 : array ? o.arrayLayers : 1;
         t->storage = o.storage;
+        t->arrayType = array;
         t->shaderLayout = o.storage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         t->defaultSampler = o.defaultSampler ? o.defaultSampler : Graphics::createSampler(SamplerCreationOptions{});
         if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
@@ -3060,6 +3068,13 @@ namespace yr {
             vi.format = format;
             vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, o.mipLevels, 0, t->layers };
             r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            // 저장 자리는 밉 하나의 뷰여야 함(VkDescriptorImageInfo 의 STORAGE_IMAGE): 밉마다 하나, 층은 통째(spec-04r G10)
+            for(uint32_t m = 0; r == VK_SUCCESS && o.storage && o.mipLevels > 1 && m < o.mipLevels; ++m) {
+                vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m, 1, 0, t->layers };
+                VkImageView mv = VK_NULL_HANDLE;
+                r = vkCreateImageView(ctx->device, &vi, nullptr, &mv);
+                if(r == VK_SUCCESS) t->mipViews.push_back(mv);
+            }
         }
         if(r != VK_SUCCESS) {
             destroyTexture(t.release(), ctx->vma);
@@ -3271,7 +3286,7 @@ namespace yr {
                         declared[s] = true;
                     }
                     else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || sets[s].readonlyStorage != l.readonlyStorage
-                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess
+                        || sets[s].storageTextureFormat != l.storageTextureFormat || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray
                     || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
                         return GfxResult::MISMATCH;
                     }
@@ -4307,6 +4322,7 @@ namespace yr {
             std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
             std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
             std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            std::vector<uint32_t> storageMips;                  // 위와 나란한 밉(storageTextureMips, spec-04r G10)
             std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부, 서브패스 안 레이아웃 SHADER_READ_ONLY)
             std::vector<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS)
             std::vector<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
@@ -4397,9 +4413,11 @@ namespace yr {
                         // 저장 텍스처는 늘 GENERAL 이라, 샘플링 자리에 넣어도 그 레이아웃입니다(shaderLayout).
                         const auto& list = bd.resource == ShaderResourceType::SAMPLED_TEXTURE ? textures : storageTextures;
                         w.pImageInfo = &images[ni];
+                        const bool storageSlot = bd.resource == ShaderResourceType::STORAGE_TEXTURE;
                         for(uint32_t k = bd.first; k < bd.first + bd.count; ++k) {   // 변수가 여럿이면 그 바인딩의 원소만
                             auto to = static_cast<const TextureObject*>(list[k].get());
-                            images[ni++] = { VK_NULL_HANDLE, to->view, to->shaderLayout };
+                            const VkImageView view = storageSlot && !to->mipViews.empty() ? to->mipViews[storageMips[k]] : to->view;   // 저장 자리는 밉 하나
+                            images[ni++] = { VK_NULL_HANDLE, view, to->shaderLayout };
                         }
                     }
                     else if(bd.resource == ShaderResourceType::SAMPLER) {
@@ -4624,11 +4642,24 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_FORMAT);
                 return {};
             }
+            if(t->arrayType != (desc.storageArray != 0)) {   // image2DArray ↔ 2D 배열(spec-04r G10)
+                LOGWITH("Shader resource set mismatch: storage texture slot", i, t->arrayType ? "is a 2D array" : "is not a 2D array",
+                    "but the shader declares", desc.storageArray ? "image2DArray" : "a non-array image");
+                detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_TEXTURE_TYPE);
+                return {};
+            }
+            const uint32_t mip = o.storageTextureMips ? o.storageTextureMips[i] : 0u;
+            if(mip >= t->mipLevels) {
+                LOGWITH("Shader resource set: storage texture slot", i, "mip", mip, "is out of range (mip levels", t->mipLevels, ")");
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+                return {};
+            }
             if(readWrite && !supportsFormat(t->engineFormat, FormatUsage::STORAGE_READ_WRITE)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
             s->storageTextures.push_back(*o.storageTextures[i]);
+            s->storageMips.push_back(mip);
         }
         s->writesStorage = s->writesStorage
             || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
