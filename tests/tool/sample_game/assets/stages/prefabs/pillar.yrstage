@@ -1,0 +1,23 @@
+{
+  "stage": 1,
+  "nodes": [
+    {
+      "key": "column",
+      "id": "0000000000000b01",
+      "parts": [
+        { "type": "Transform", "position": [ 0, 1, 0 ] },
+        { "type": "RenderItem", "mesh": "yr:box 0.2 1 0.2" }
+      ],
+      "children": [
+        {
+          "key": "cap",
+          "id": "0000000000000b02",
+          "parts": [
+            { "type": "Transform", "position": [ 0, 1.1, 0 ] },
+            { "type": "RenderItem", "mesh": "yr:sphere 0.3 16 8" }
+          ]
+        }
+      ]
+    }
+  ]
+}

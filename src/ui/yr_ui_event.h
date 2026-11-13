@@ -5,6 +5,7 @@
 // onEvent 에 줍니다. 차례와 전파는 yr_ui_root.h 의 "입력"을 보십시오.
 
 #include <cstdint>
+#include <string_view>
 
 #include "../math/yr_math.h"
 #include "../platform/yr_gui.h"
@@ -48,6 +49,9 @@ namespace yr::ui {
         DOCK,
         /// 뷰포트 칸의 픽셀 크기가 바뀜(size). 그 성분부터 올라갑니다. 루트의 update 끝에 냅니다.
         RESIZE,
+        /// 끌기 짐(Root::beginDrag)을 놓음. 놓은 자리에 맞은 성분부터 올라갑니다(dragSource·payload, pos). 트리 보기는 자기 위에 놓인 것을
+        /// 받아 value = 놓인 항목(없으면 -1)·place 를 채워 다시 냅니다(target 이 트리).
+        DROP,
         // ---- 그 성분에게만(올라가지 않음, 반환값은 보지 않음) ----
         /// 포인터가 이 성분(또는 그 하위)에 들어옴. 바깥 성분부터.
         POINTER_ENTER,
@@ -56,6 +60,9 @@ namespace yr::ui {
         FOCUS,
         BLUR,
     };
+
+    /// DROP 이 놓인 자리(트리 보기가 채움): 항목 앞·안(마지막 아이로)·뒤. 다른 성분은 NONE.
+    enum class DropPlace : uint8_t { NONE, BEFORE, INSIDE, AFTER };
 
     struct Event {
         EventType type = EventType::POINTER_MOVE;
@@ -87,6 +94,10 @@ namespace yr::ui {
         /// 루트가 key 로 본 수식키(Shift·Control, 왼·오른 어느 쪽이든)가 눌려 있는지. 포인터·휠·키 이벤트에 답니다.
         bool shift = false;
         bool control = false;
+        /// DROP: 끌기를 시작한 성분과 짐(이벤트 동안만 유효), 트리 보기가 채우는 놓인 자리.
+        Element* dragSource = nullptr;
+        std::string_view payload;
+        DropPlace place = DropPlace::NONE;
     };
 }
 

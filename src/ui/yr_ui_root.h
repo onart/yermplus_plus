@@ -116,6 +116,17 @@ namespace yr::ui {
         Element* focus() const noexcept { return focus_; }
         /// 누른 포인터의 독점을 e 로 옮깁니다. 옛 성분부터 POINTER_CANCEL(올라감). 그 포인터가 독점 중이 아니면 false. 이벤트 안에서도 됩니다.
         bool capturePointer(int64_t pointer, Element* e);
+        /// 끌기 짐(성분 사이를 건너는 끌어다 놓기): 누른 포인터로 source 가 짐(글자)을 들고 끌기 시작합니다. 독점은 그대로(source 가
+        /// 움직임·뗌을 계속 받음)이고, 뗄 때 POINTER_UP 을 독점한 성분에 준 뒤 그 자리에 맞은 성분부터 DROP 을 올립니다(맞은 것이 없거나
+        /// 막힌 층이면 놓지 않음). 그 포인터가 독점 중이 아니거나 이미 끄는 중이면 false. 이벤트 안에서도 됩니다.
+        bool beginDrag(int64_t pointer, Element* source, std::string_view payload);
+        /// 끄는 중인지와 그 짐·시작한 성분·포인터의 마지막 자리(대상 좌표).
+        bool dragging() const noexcept { return dragSource_ != nullptr; }
+        Element* dragSource() const noexcept { return dragSource_; }
+        std::string_view dragPayload() const noexcept { return dragPayload_; }
+        vec2 dragPos() const noexcept { return dragPos_; }
+        /// 끌기를 놓지 않고 그칩니다(DROP 없음).
+        void cancelDrag() noexcept;
         /// e(이 루트의 성분, 최상위 아님)의 갈래를 층으로 올립니다. 이미 올라 있으면 알리고 그대로.
         void pushLayer(Element* e, bool blockBelow);
         /// e 의 층을 내립니다(맨 위가 아니어도 그 층만). 없으면 아무 일도 없음.
@@ -201,6 +212,11 @@ namespace yr::ui {
         std::vector<Element*> arranged_;
         /// key 로 본 수식키: 1 왼 Shift, 2 오른 Shift, 4 왼 Control, 8 오른 Control.
         uint8_t modifiers_ = 0;
+        /// 끌기 짐(beginDrag). 시작한 성분이 없으면 끄는 중이 아님.
+        Element* dragSource_ = nullptr;
+        int64_t dragPointer_ = 0;
+        std::string dragPayload_;
+        vec2 dragPos_{ 0, 0 };
         const Registry* registry_ = &Registry::builtin();
     };
 }

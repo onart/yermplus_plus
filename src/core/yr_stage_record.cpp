@@ -1,6 +1,7 @@
 #include "yr_stage_record.h"
 
 #include <cmath>
+#include <cstdio>
 #include <unordered_map>
 
 #include "yr_log.h"
@@ -34,7 +35,7 @@ namespace yr {
         };
     }
 
-    StageRecord::StageRecord(const StageRecord& r) : version(r.version), nodes(r.nodes), embeds(r.embeds) {
+    StageRecord::StageRecord(const StageRecord& r) : version(r.version), nodes(r.nodes), embeds(r.embeds), holderNodes(r.holderNodes) {
         holders.reserve(r.holders.size());
         for (const auto& h : r.holders) { holders.emplace_back(h->clone()); }
     }
@@ -117,6 +118,20 @@ namespace yr {
                         if (!v.is_string()) { return Result::BAD_KEY; }
                         node.key = v.get<std::string>();
                         if (node.key.find_first_of("/@") != std::string::npos) { return Result::BAD_KEY; }
+                    }
+                    else if (name == "id") {
+                        // 변하지 않는 노드 번호(툴이 매김): 소문자 16진 글자 1~16 자, 0 이 아님. 런타임은 읽고 버립니다(Stage 는 write 용으로만 듦).
+                        if (!v.is_string()) { return Result::BAD_ID; }
+                        const std::string& t = v.get_ref<const std::string&>();
+                        if (t.empty() || t.size() > 16) { return Result::BAD_ID; }
+                        uint64_t id = 0;
+                        for (char c : t) {
+                            if (c >= '0' && c <= '9') { id = (id << 4) | uint64_t(c - '0'); }
+                            else if (c >= 'a' && c <= 'f') { id = (id << 4) | uint64_t(c - 'a' + 10); }
+                            else { return Result::BAD_ID; }
+                        }
+                        if (id == 0) { return Result::BAD_ID; }
+                        node.id = id;
                     }
                     else if (name == "parts") {
                         if (!v.is_array()) { return Result::BAD_NODE; }
@@ -238,6 +253,11 @@ namespace yr {
             const StageNodeRecord& n = nodes[i];
             Json j = Json::object();
             if (!n.key.empty()) { j["key"] = n.key; }
+            if (n.id != 0) {
+                char hex[17];
+                std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(n.id));
+                j["id"] = hex;
+            }
             if (!n.embed.empty()) { j["embed"] = n.embed; }
             Json parts = Json::array();
             Json overrides = Json::array();
@@ -318,6 +338,7 @@ namespace yr {
         if (embeds.size() < nodes.size()) { embeds.resize(nodes.size(), nullptr); }
         embeds[node] = record.get();
         holders.emplace_back(new detail::RefHolder<StageRecord, false>(record));
+        holderNodes.push_back(uint32_t(node));
     }
 
     void StageRecord::bindEmbed(size_t node, const AssetRefMT<StageRecord>& record) {
@@ -328,6 +349,26 @@ namespace yr {
         if (embeds.size() < nodes.size()) { embeds.resize(nodes.size(), nullptr); }
         embeds[node] = record.get();
         holders.emplace_back(new detail::RefHolder<StageRecord, true>(record));
+        holderNodes.push_back(uint32_t(node));
+    }
+
+    void StageRecord::bindEmbed(size_t node, const StageRecord* record, const detail::ErasedRef& hold) {
+        if (node >= nodes.size() || !record) {
+            YR_DEBUG_ALERT("stage: bindEmbed out of range or empty", node);
+            return;
+        }
+        if (embeds.size() < nodes.size()) { embeds.resize(nodes.size(), nullptr); }
+        embeds[node] = record;
+        holders.emplace_back(hold.clone());
+        holderNodes.push_back(uint32_t(node));
+    }
+
+    std::unique_ptr<detail::ErasedRef> StageRecord::embeddedHold(size_t node) const {
+        // 같은 노드를 여러 번 이었으면 마지막 것(embedded 가 가리키는 것)
+        for (size_t i = holders.size(); i-- > 0;) {
+            if (holderNodes[i] == node) { return std::unique_ptr<detail::ErasedRef>(holders[i]->clone()); }
+        }
+        return nullptr;
     }
 
     // ---------------------------------------------------------------- StageBuilder

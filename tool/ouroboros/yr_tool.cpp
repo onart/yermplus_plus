@@ -1,19 +1,27 @@
 #include "yr_tool.h"
+#include "yr_tool_command.h"
+#include "yr_tool_inspector.h"
 #include "yr_tool_log.h"
 #include "yr_tool_project.h"
 #include "yr_tool_settings.h"
+#include "yr_tool_stage.h"
 #include "yr_tool_titlebar.h"
+#include "yr_tool_view.h"
 #include "ouroboros_ui_yrpack.h"
 
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_asset_manager.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_mesh_asset.h"
+#include "../../src/core/yr_model_asset.h"
+#include "../../src/core/yr_pipeline_descriptor.h"
 #include "../../src/core/yr_texture_asset.h"
 #include "../../src/core/yr_update.h"
 #include "../../src/core/yr_update_priority.h"
 #include "../../src/font/yr_font_asset.h"
 #include "../../src/platform/yr_file.h"
+#include "../../src/scene/yr_lit_asset.h"
 #include "../../src/ui/yr_ui_asset.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_draw_list.h"
@@ -44,20 +52,23 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace yr::tool {
 
     namespace {
-        /// 뷰포트의 지우기 색(T1 은 이것만 그림).
-        constexpr float VIEW_CLEAR[4] = { 0.16f, 0.18f, 0.22f, 1.0f };
+        /// 뷰포트의 지우기 색(장이 없으면 이것만 그림 — StageView::CLEAR 와 같음).
+        constexpr float VIEW_CLEAR[4] = { StageView::CLEAR[0], StageView::CLEAR[1], StageView::CLEAR[2], StageView::CLEAR[3] };
+        /// 트리 끝 자리(Stage::insert·move 의 "넘으면 끝").
+        constexpr uint32_t END = 0xFFFFFFFFu;
         constexpr int CHECK_TOLERANCE = 2;
         /// 가장자리를 끌어 크기를 바꾸는 띠(창 픽셀). 커서 모양은 엔진에 없어 바꾸지 않습니다.
         constexpr int EDGE_BAND = 6;
 
         struct Args {
-            std::string project, settings, capture;
+            std::string project, settings, capture, stage, select;
             uint32_t width = 0, height = 0, frames = 3;
             std::string error;
         };
@@ -86,7 +97,11 @@ namespace yr::tool {
                 if (present) { present->setRecorder(nullptr); }
                 present.reset();
                 uiNode.reset();
-                viewNode.reset();
+                // 장(엔티티·등록표)을 먼저, 그다음 씬·보기
+                inspector.bind(nullptr, nullptr);
+                doc.reset();
+                retired.clear();
+                view.reset();
                 logs.uninstall();
             }
 
@@ -119,7 +134,7 @@ namespace yr::tool {
             ui::Renderer renderer;
             ui::DrawList list;
             std::unique_ptr<PresentGraph> present;
-            std::unique_ptr<PassGraph> uiNode, viewNode;
+            std::unique_ptr<PassGraph> uiNode;
             CopyTarget captureTarget;
             uint32_t pendingReadback = 0;
             bool harnessFailed = false, checkFailed = false;
@@ -134,6 +149,34 @@ namespace yr::tool {
             LogList* logList = nullptr;
             ui::Check* logChecks[3] = {};
             TitleBar* titleBar = nullptr;
+            // ---- 장 편집(spec-17 T2): 뷰포트 렌더러·편집 중 장·인스펙터. GPU 를 쓰므로 setup 에서 만듦 ----
+            std::unique_ptr<StageView> view;
+            std::unique_ptr<StageDoc> doc;
+            Inspector inspector;
+            AssetRef<PipelineDescriptor> litDescriptor;
+            /// 바꾼 뷰포트 노드(몇 tick 뒤에 놓음 — 앞 프레임이 아직 쓸 수 있음).
+            std::vector<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            uint32_t ticks = 0;
+            ui::TreeView* tree = nullptr;
+            ui::Dropdown* stageList = nullptr;
+            ui::TextField* stagePath = nullptr;
+            std::vector<std::string> stageFiles;
+            /// 트리 항목 번호 → 노드(범위, 번호). 펼친 노드는 다시 지어도 펼침.
+            std::vector<std::pair<uint64_t, uint64_t>> treeNodes;
+            std::set<std::pair<uint64_t, uint64_t>> expandedNodes;
+            uint64_t selScope = 0, selId = 0;
+            /// 다음 tick 에 할 일(이벤트 안에서 트리·인스펙터를 다시 짓지 않게 모음).
+            bool treeDirty = false, inspectorDirty = false, expandAll = false, addWanted = false, removeWanted = false;
+            std::string stageWanted;
+            bool stageCreate = false;
+            /// 저장하지 않은 장을 버리고 다른 장을 열려면 같은 요청을 한 번 더(그 경로).
+            std::string discardArmed;
+            /// 트리 끌어 놓기(놓인 항목 -1 = 맨 위 끝, 자리, 끈 항목).
+            bool moveWanted = false;
+            int64_t moveTarget = -1;
+            ui::DropPlace movePlace = ui::DropPlace::NONE;
+            uint32_t moveSource = 0;
+            std::string shownTitle;
             // ---- 창 꼴(spec-18 Y): 테두리 없는 창을 툴이 끌어 옮기고 크기를 바꿈 ----
             WindowDrag drag;
             WindowDrag::Rect applied{};
@@ -185,6 +228,195 @@ namespace yr::tool {
                     if (!windowFrame()) { input.feed(Window::getMainWindow()); }
                     root.update();
                 }
+                ++ticks;
+                for (size_t i = retired.size(); i-- > 0;) {
+                    if (ticks >= retired[i].first) { retired.erase(retired.begin() + ptrdiff_t(i)); }
+                }
+
+                // ---- 장 편집(spec-17 T2): 이벤트가 모은 일을 이벤트 밖에서 ----
+                Window& w = Window::getMainWindow();
+                if (!capture) {
+                    // 탐색기에서 놓인 파일 → 그 자리의 애셋 칸
+                    std::vector<std::string> dropped;
+                    w.takeDroppedFiles(&dropped);
+                    for (const std::string& f : dropped) {
+                        if (!inspector.dropFile(w.cursorPos(), f)) { LOGWARN("[tool] drop a file on an asset field of the inspector:", f); }
+                    }
+                    // 단축키(입력칸에 포커스가 없을 때): Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기, Ctrl+S 저장
+                    const bool ctrl = w.isKeyDown(Key::LEFT_CONTROL) || w.isKeyDown(Key::RIGHT_CONTROL);
+                    const bool shift = w.isKeyDown(Key::LEFT_SHIFT) || w.isKeyDown(Key::RIGHT_SHIFT);
+                    const bool typing = dynamic_cast<ui::TextField*>(root.focus()) != nullptr;
+                    if (ctrl && !typing && doc && doc->isOpen()) {
+                        if (w.isKeyDownNow(Key::Z) && !shift) {
+                            if (doc->history().undo(*doc)) { treeDirty = inspectorDirty = true; }
+                        }
+                        else if (w.isKeyDownNow(Key::Y) || (w.isKeyDownNow(Key::Z) && shift)) {
+                            if (doc->history().redo(*doc)) { treeDirty = inspectorDirty = true; }
+                        }
+                    }
+                    if (ctrl && w.isKeyDownNow(Key::S) && doc && doc->isOpen()) {
+                        std::string error;
+                        if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
+                    }
+                    // 숫자 끌기는 놓을 때까지 한 명령(P4)
+                    if (doc && !w.isKeyDown(MouseButton::LEFT)) { doc->history().seal(); }
+                }
+                if (doc && !stageWanted.empty()) {
+                    const std::string path = stageWanted;
+                    const bool create = stageCreate;
+                    stageWanted.clear();
+                    if (doc->isOpen() && doc->history().dirty() && discardArmed != path) {
+                        LOGWARN("[tool] the stage has unsaved changes: save, or ask again to discard them and open", path);
+                        discardArmed = path;
+                    }
+                    else {
+                        discardArmed.clear();
+                        std::string error;
+                        if (!(create ? doc->openNew(path, &error) : doc->open(path, &error))) { LOGERROR("[tool] stage", path, error); }
+                        else {
+                            selScope = selId = 0;
+                            expandedNodes.clear();
+                            expandAll = true;
+                            if (stagePath) { stagePath->setProperty("text", path); }
+                            if (!gArgs.select.empty()) {
+                                for (uint32_t i = 0; i < doc->stage().nodeSlots(); ++i) {
+                                    const Stage::NodeView v = doc->stage().nodeView(i);
+                                    if (v.path == gArgs.select) {
+                                        selScope = v.scope;
+                                        selId = v.id;
+                                    }
+                                }
+                                gArgs.select.clear();
+                            }
+                        }
+                        treeDirty = inspectorDirty = true;
+                        // 목록(새 장은 저장 뒤에 들어옴)
+                        stageFiles = doc->listFiles(".yrstage");
+                        if (stageList) {
+                            std::vector<std::string> names{ "Open stage" };
+                            for (const std::string& f : stageFiles) { names.push_back(f); }
+                            stageList->setOptions(names);
+                            stageList->setSelected(0);
+                        }
+                    }
+                }
+                if (doc && doc->isOpen() && (addWanted || removeWanted || moveWanted)) {
+                    Stage& s = doc->stage();
+                    const uint32_t sel = selId ? s.findId(selScope, selId) : Stage::NONE;
+                    const bool selEditable = sel != Stage::NONE && s.nodeView(sel).editable();
+                    if (addWanted) {
+                        // 고른 노드(고칠 수 있으면)의 마지막 아이로, 없으면 맨 위 끝. 열쇠는 node1, node2, … 중 빈 것
+                        const uint64_t parentId = selEditable ? selId : 0;
+                        std::string key;
+                        for (int n = 1; key.empty(); ++n) {
+                            const std::string k = "node" + std::to_string(n);
+                            bool used = false;
+                            for (uint32_t i = 0; i < s.nodeSlots() && !used; ++i) { used = s.nodeView(i).path == k; }
+                            if (!used) { key = k; }
+                        }
+                        const uint64_t id = doc->freshId();
+                        char hex[17];
+                        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(id));
+                        auto c = InsertCommand::insert(parentId, END, std::string("{ \"stage\": 1, \"nodes\": [ { \"key\": \"") + key + "\", \"id\": \"" + hex + "\" } ] }\n", id);
+                        if (c->apply(*doc)) {
+                            doc->history().push(std::move(c));
+                            if (parentId) { expandedNodes.insert({ 0, parentId }); }
+                            selScope = 0;
+                            selId = id;
+                        }
+                    }
+                    if (removeWanted) {
+                        if (!selEditable) { LOGWARN("[tool] select a node of this stage to remove (embedded and model nodes are read only)"); }
+                        else {
+                            auto c = InsertCommand::remove(selId);
+                            if (c->apply(*doc)) {
+                                doc->history().push(std::move(c));
+                                selScope = selId = 0;
+                            }
+                        }
+                    }
+                    if (moveWanted && moveSource < treeNodes.size()) {
+                        // 끈 노드 → (새 부모, 차례). 차례는 옮긴 노드를 뺀 아이 차례(MoveCommand·Stage::move 와 같음).
+                        const uint32_t src = s.findId(treeNodes[moveSource].first, treeNodes[moveSource].second);
+                        uint32_t target = Stage::NONE;
+                        if (moveTarget >= 0 && size_t(moveTarget) < treeNodes.size()) {
+                            target = s.findId(treeNodes[size_t(moveTarget)].first, treeNodes[size_t(moveTarget)].second);
+                        }
+                        if (src == Stage::NONE || !s.nodeView(src).editable() || (moveTarget >= 0 && (target == Stage::NONE || !s.nodeView(target).editable()))) {
+                            LOGWARN("[tool] embedded and model nodes cannot be moved or used as a drop place");
+                        }
+                        else if (target != src) {
+                            uint32_t newParent = Stage::NONE, position = END;
+                            if (target != Stage::NONE && movePlace == ui::DropPlace::INSIDE) { newParent = target; }
+                            else if (target != Stage::NONE) {
+                                newParent = s.nodeView(target).parent;
+                                uint32_t k = 0;
+                                for (uint32_t i = 0; i < target; ++i) {
+                                    const Stage::NodeView o = s.nodeView(i);
+                                    if (i != src && o.parent == newParent && o.editable()) { ++k; }
+                                }
+                                position = movePlace == ui::DropPlace::BEFORE ? k : k + 1;
+                            }
+                            const Stage::NodeView sv = s.nodeView(src);
+                            uint32_t fromPosition = 0;
+                            for (uint32_t i = 0; i < src; ++i) {
+                                const Stage::NodeView o = s.nodeView(i);
+                                if (o.parent == sv.parent && o.editable()) { ++fromPosition; }
+                            }
+                            const uint64_t fromParent = sv.parent == Stage::NONE ? 0 : s.nodeView(sv.parent).id;
+                            const uint64_t toParent = newParent == Stage::NONE ? 0 : s.nodeView(newParent).id;
+                            if (newParent != Stage::NONE) { expandedNodes.insert({ 0, toParent }); }
+                            auto c = std::make_unique<MoveCommand>(sv.id, fromParent, fromPosition, toParent, position);
+                            if (c->apply(*doc)) { doc->history().push(std::move(c)); }
+                        }
+                    }
+                    addWanted = removeWanted = moveWanted = false;
+                    treeDirty = inspectorDirty = true;
+                }
+                if (treeDirty && tree) {
+                    treeDirty = false;
+                    // 펼침 상태를 들고 다시 지음(항목 번호는 지은 차례 = treeNodes 번호)
+                    for (size_t i = 0; i < treeNodes.size(); ++i) {
+                        if (tree->expanded(uint32_t(i))) { expandedNodes.insert(treeNodes[i]); }
+                        else { expandedNodes.erase(treeNodes[i]); }
+                    }
+                    tree->clear();
+                    treeNodes.clear();
+                    if (doc && doc->isOpen()) {
+                        Stage& s = doc->stage();
+                        std::vector<uint32_t> itemOf(s.nodeSlots(), ui::TreeView::NONE);
+                        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                            const Stage::NodeView v = s.nodeView(i);
+                            if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                            std::string label = v.key.empty() ? std::string("(no key)") : std::string(v.key);
+                            if (!v.embed.empty()) { label += "  [" + std::string(v.embed) + "]"; }
+                            for (uint32_t k = 0; k < v.partCount; ++k) { label += (k ? ", " : "  - ") + v.part(k)->name; }
+                            if (label[0] == '@') { label = "@" + label; }
+                            const uint32_t item = tree->addItem(v.parent != Stage::NONE ? itemOf[v.parent] : ui::TreeView::NONE, label);
+                            itemOf[i] = item;
+                            if (item == ui::TreeView::NONE) { continue; }
+                            if (treeNodes.size() <= item) { treeNodes.resize(size_t(item) + 1); }
+                            treeNodes[item] = { v.scope, v.id };
+                            if (!v.editable()) { tree->setItemDim(item, true); }
+                            if (expandAll || expandedNodes.count({ v.scope, v.id })) { tree->setExpanded(item, true); }
+                            if (v.id && v.scope == selScope && v.id == selId) { tree->setSelected(item); }
+                        }
+                    }
+                    expandAll = false;
+                }
+                if (inspectorDirty) {
+                    inspectorDirty = false;
+                    inspector.show(selScope, selId);
+                }
+                if (doc && view) { view->frame(doc->stage()); }
+                if (titleBar) {
+                    const std::string title = doc && doc->isOpen() ? "Ouroboros  -  " + doc->path() + (doc->history().dirty() ? " *" : "") : std::string("Ouroboros");
+                    if (title != shownTitle) {
+                        titleBar->setText(title);
+                        shownTitle = title;
+                    }
+                }
+                root.update();
                 root.buildDrawList(&list);
                 if (!capture) { return; }
 
@@ -270,7 +502,20 @@ namespace yr::tool {
                 };
                 if (viewport && viewport->layout().visible && viewport->rect().width > 0) {
                     const ui::Rect& v = viewport->rect();
-                    expect(v.x + v.width * 0.5f, v.y + v.height * 0.5f, VIEW_CLEAR, "viewport");
+                    if (!doc || !doc->isOpen()) { expect(v.x + v.width * 0.5f, v.y + v.height * 0.5f, VIEW_CLEAR, "viewport"); }
+                    else {
+                        // 장: 왼쪽 위 모서리 = 바탕(하늘), 가운데 = 그린 것(바탕이 아님)
+                        expect(v.x + 3, v.y + 3, VIEW_CLEAR, "viewport corner");
+                        const int x = int(v.x + v.width * 0.5f), y = int(v.y + v.height * 0.5f);
+                        const uint8_t* p = px + size_t(y) * r.rowBytes + size_t(x) * 4;
+                        int d = 0;
+                        for (int k = 0; k < 3; ++k) { d += std::abs(int(p[k]) - int(std::lround(VIEW_CLEAR[k] * 255.0f))); }
+                        ++checked;
+                        if (d <= 3 * CHECK_TOLERANCE) {
+                            LOGERROR("[tool] check viewport center shows nothing of the stage at", x, y);
+                            ++failed;
+                        }
+                    }
                 }
                 bool found = false;
                 std::vector<ui::Element*> stack{ dock };
@@ -313,6 +558,9 @@ namespace yr::tool {
                 assets->addLoader<ui::Atlas>();
                 assets->addLoader<ui::StyleSheet>();
                 assets->addLoader<ui::Document>();
+                assets->addLoader<MeshAsset>();
+                assets->addLoader<ModelAsset>();
+                assets->addLoader<PipelineDescriptor>();
                 registry.add("log-list", [] { return std::unique_ptr<ui::Element>(new LogList()); });
                 registry.add("title-bar", [] { return std::unique_ptr<ui::Element>(new TitleBar()); });
 
@@ -338,8 +586,38 @@ namespace yr::tool {
                     input.add(&root);
                     restoreWindow();
                 }
+                // ---- 장 편집(T2): 뷰포트 렌더러(S)·Lit 머티리얼 로더(기술은 임베드 팩의 tool/lit)·등록표(빌트인 → 편집 표식 → 게임) ----
+                view = std::make_unique<StageView>();
+                if (!view->create()) { fail("stage view"); return false; }
+                {
+                    AssetReceipt<PipelineDescriptor> slot;
+                    assets->order<PipelineDescriptor>("tool/lit", &slot);
+                    assets->wait(slot.order());
+                    if (slot.status() != AssetReceipt<PipelineDescriptor>::Status::RECEIVED) { fail("lit pipeline descriptor"); return false; }
+                    litDescriptor = slot.ref();
+                }
+                if (!assets->addLoader<LitMaterial>(LitMaterialLoading{ &view->lit(), litDescriptor.get() })) { fail("LitMaterial loader"); return false; }
+                doc = std::make_unique<StageDoc>();
+                if (!doc->create(&view->scene(), assets.get())) { fail("stage registry"); return false; }
+                inspector.onEdited = [this](bool structure) {
+                    if (structure) { treeDirty = inspectorDirty = true; }
+                };
+                inspector.nodeOfPayload = [this](std::string_view payload, uint64_t* scope, uint64_t* id) {
+                    char* end = nullptr;
+                    const std::string p(payload);
+                    const unsigned long item = std::strtoul(p.c_str(), &end, 10);
+                    if (p.empty() || *end || item >= treeNodes.size()) { return false; }
+                    *scope = treeNodes[item].first;
+                    *id = treeNodes[item].second;
+                    return true;
+                };
                 if (!buildUi()) { return false; }
-                if (!gArgs.project.empty() && !capture) { openProject(gArgs.project, false); }
+                // 캡처는 설정에 쓰지 않으므로 프로젝트·장을 명령줄대로 열어도 됨(최근 목록은 이번에만)
+                if (!gArgs.project.empty()) { openProject(gArgs.project, false); }
+                if (!gArgs.stage.empty()) {
+                    if (!hasProject) { fail("--stage needs a project"); return false; }
+                    stageWanted = gArgs.stage;
+                }
                 LOGWITH("[tool] ouroboros", backendName(), "settings", gArgs.settings.empty() ? std::string("(none)") : gArgs.settings);
                 return true;
             }
@@ -355,9 +633,9 @@ namespace yr::tool {
                     fail("document");
                     return false;
                 }
-                AssetRef<ui::Document> doc = slot.ref();
-                if (root.build(doc, registry) != ui::Root::Result::OK) { fail("build"); return false; }
-                document = doc;   // 옛 문서는 옛 트리를 버린 뒤에 놓음
+                AssetRef<ui::Document> uiDoc = slot.ref();
+                if (root.build(uiDoc, registry) != ui::Root::Result::OK) { fail("build"); return false; }
+                document = uiDoc;   // 옛 문서는 옛 트리를 버린 뒤에 놓음
                 dock = root.find("dock");
                 holder = root.find("holder");
                 pathField = dynamic_cast<ui::TextField*>(root.find("path"));
@@ -367,10 +645,14 @@ namespace yr::tool {
                 viewport = dynamic_cast<ui::Viewport*>(root.find("viewport"));
                 logList = dynamic_cast<LogList*>(root.find("log"));
                 titleBar = dynamic_cast<TitleBar*>(root.find("titlebar"));
+                tree = dynamic_cast<ui::TreeView*>(root.find("tree"));
+                stageList = dynamic_cast<ui::Dropdown*>(root.find("stages"));
+                stagePath = dynamic_cast<ui::TextField*>(root.find("stage-path"));
+                shownTitle.clear();
                 const char* checkIds[3] = { "log-info", "log-warning", "log-failure" };
                 for (int i = 0; i < 3; ++i) { logChecks[i] = dynamic_cast<ui::Check*>(root.find(checkIds[i])); }
                 if (!dock || !holder || !pathField || !recentList || !themeList || !projectName || !viewport || !logList || !logChecks[0] || !logChecks[1]
-                    || !logChecks[2] || !titleBar) {
+                    || !logChecks[2] || !titleBar || !tree || !stageList || !stagePath || !root.find("inspector")) {
                     fail("document elements");
                     return false;
                 }
@@ -494,29 +776,106 @@ namespace yr::tool {
                     for (const LogBuffer::Line& l : history) { logList->append(l.level, l.text); }
                 }
 
-                // ---- 뷰포트: 크기가 바뀌면 화면 밖 패스를 다시 만듦 ----
+                // ---- 뷰포트: 크기가 바뀌면 장 보기의 패스 노드를 새로(보기가 기록, P8) ----
                 viewport->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type != ui::EventType::RESIZE || !(ev.size.x >= 1) || !(ev.size.y >= 1)) { return false; }
-                    RenderPassCreationOptions o;
-                    o.width = uint32_t(ev.size.x);
-                    o.height = uint32_t(ev.size.y);
-                    o.color[0].format = TextureFormat::RGBA8_UNORM;
-                    for (int k = 0; k < 4; ++k) { o.color[0].clear[k] = VIEW_CLEAR[k]; }
-                    o.color[0].sampledAfter = true;
-                    RenderPass pass = Graphics::createRenderPass(o);
-                    if (!pass) {
-                        LOGERROR("[tool] viewport pass", o.width, o.height);
-                        return false;
-                    }
-                    if (!viewNode) {
-                        viewNode = std::make_unique<PassGraph>(pass);
-                        if (present) { present->setPredecessor(1, viewNode.get()); }
-                        if (uiNode) { uiNode->setPredecessor(1, viewNode.get()); }
-                    }
-                    else { viewNode->setPass(pass); }
-                    viewport->setTexture(pass.colorTarget(0));
+                    std::unique_ptr<PassGraph> old;
+                    PassGraph* n = view->resize(uint32_t(ev.size.x), uint32_t(ev.size.y), &old);
+                    if (!n) { return false; }
+                    if (present) { present->setPredecessor(1, n); }
+                    if (uiNode) { uiNode->setPredecessor(1, n); }
+                    viewport->setTexture(n->getPass().colorTarget(0));
+                    if (old) { retired.push_back({ ticks + 4, std::move(old) }); }
                     return false;
                 });
+
+                // ---- 장 줄: 목록·경로·새 장·저장 ----
+                stageList->setOptions({ "Open stage" });
+                stageList->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::CHANGE || ev.value < 1 || size_t(ev.value) > stageFiles.size()) { return false; }
+                    stageWanted = stageFiles[size_t(ev.value) - 1];
+                    stageCreate = false;
+                    return false;
+                });
+                if (doc && doc->isOpen()) { stagePath->setProperty("text", doc->path()); }
+                if (doc && hasProject) {
+                    stageFiles = doc->listFiles(".yrstage");
+                    std::vector<std::string> names{ "Open stage" };
+                    for (const std::string& f : stageFiles) { names.push_back(f); }
+                    stageList->setOptions(names);
+                    stageList->setSelected(0);
+                }
+                stagePath->setEventHandler([this](ui::Element& self, const ui::Event& ev) {
+                    if (ev.type != ui::EventType::SUBMIT) { return false; }
+                    stageWanted = std::string(static_cast<ui::TextField&>(self).text());
+                    stageCreate = false;
+                    return false;
+                });
+                if (ui::Element* b = root.find("stage-new")) {
+                    b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CLICK) { return false; }
+                        if (!hasProject) { LOGWARN("[tool] open a project first"); return false; }
+                        std::string p(stagePath->text());
+                        if (p.empty()) { p = "stages/new.yrstage"; }
+                        if (p.size() < 8 || p.substr(p.size() - 8) != ".yrstage") { p += ".yrstage"; }
+                        stageWanted = p;
+                        stageCreate = true;
+                        return false;
+                    });
+                }
+                if (ui::Element* b = root.find("stage-save")) {
+                    b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CLICK || !doc) { return false; }
+                        std::string error;
+                        if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
+                        return false;
+                    });
+                }
+
+                // ---- 노드 트리: 고르기 → 인스펙터, Del·단추 → 빼기, 끌어 놓기 → 옮기기 ----
+                tree->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                    if (ev.type == ui::EventType::CHANGE) {
+                        const uint32_t item = tree->selected();
+                        if (item < treeNodes.size()) {
+                            selScope = treeNodes[item].first;
+                            selId = treeNodes[item].second;
+                        }
+                        else { selScope = selId = 0; }
+                        inspectorDirty = true;
+                        return false;
+                    }
+                    if (ev.type == ui::EventType::KEY && ev.down && ev.key == Key::DEL && ev.target == tree) {
+                        removeWanted = true;
+                        return true;
+                    }
+                    if (ev.type == ui::EventType::DROP && ev.place != ui::DropPlace::NONE && ev.dragSource == tree) {
+                        char* end = nullptr;
+                        const std::string p(ev.payload);
+                        const unsigned long item = std::strtoul(p.c_str(), &end, 10);
+                        if (!p.empty() && !*end) {
+                            moveWanted = true;
+                            moveSource = uint32_t(item);
+                            moveTarget = ev.value < 0 ? -1 : int64_t(ev.value);
+                            movePlace = ev.place;
+                        }
+                        return true;
+                    }
+                    return false;
+                });
+                if (ui::Element* b = root.find("node-add")) {
+                    b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type == ui::EventType::CLICK && doc && doc->isOpen()) { addWanted = true; }
+                        return false;
+                    });
+                }
+                if (ui::Element* b = root.find("node-remove")) {
+                    b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type == ui::EventType::CLICK && doc && doc->isOpen()) { removeWanted = true; }
+                        return false;
+                    });
+                }
+                inspector.bind(root.find("inspector"), doc.get());
+                treeDirty = inspectorDirty = true;
                 return true;
             }
 
@@ -651,6 +1010,14 @@ namespace yr::tool {
                 const std::string label = project.name + (project.build == Project::Build::DYNAMIC ? "  (dynamic)" : "  (static)");
                 projectName->setText(label.size() && label[0] == '@' ? "@" + label : label);
                 LOGWITH("[tool] project opened", project.name, project.folder, "assets", project.assetsPath());
+                if (doc) {
+                    doc->setAssetsDir(project.assetsPath());
+                    stageFiles = doc->listFiles(".yrstage");
+                    std::vector<std::string> names{ "Open stage" };
+                    for (const std::string& f : stageFiles) { names.push_back(f); }
+                    stageList->setOptions(names);
+                    stageList->setSelected(0);
+                }
                 if (!capture) { layoutDirty = true; }
             }
 
@@ -726,7 +1093,7 @@ namespace yr::tool {
         for (int i = 1; i < argc && a.error.empty(); ++i) {
             const std::string s = argv[i];
             const bool hasValue = i + 1 < argc;
-            if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames") {
+            if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames" || s == "--stage" || s == "--select") {
                 if (!hasValue) {
                     a.error = s + " needs a value";
                     break;
@@ -737,6 +1104,8 @@ namespace yr::tool {
                     settingsGiven = true;
                 }
                 else if (s == "--capture") { a.capture = v; }
+                else if (s == "--stage") { a.stage = v; }
+                else if (s == "--select") { a.select = v; }
                 else if (s == "--size") {
                     unsigned w = 0, h = 0;
                     char tail = 0;

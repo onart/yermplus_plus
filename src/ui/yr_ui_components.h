@@ -377,6 +377,12 @@ namespace yr::ui {
         static constexpr uint32_t NONE = 0xFFFFFFFFu;
         /// parent 의 마지막 자식으로 더하고 번호를 돌려줍니다(NONE 이면 맨 위). parent 가 없는 번호면 NONE.
         uint32_t addItem(uint32_t parent, std::string_view text);
+        /// parent 의 position 번째 아이 자리에 넣습니다(넘으면 끝). 번호를 돌려주고, parent 가 없는 번호면 NONE.
+        uint32_t insertItem(uint32_t parent, uint32_t position, std::string_view text);
+        /// 항목(과 하위)을 parent 의 position 번째 아이 자리로 옮깁니다(position 은 옮긴 것을 뺀 차례, 넘으면 끝). 자기 하위로는 못 옮깁니다.
+        bool moveItem(uint32_t item, uint32_t parent, uint32_t position);
+        /// 흐린 글자로 그림(속성 dim-color, 없으면 글자색 반 투명도). 끌기는 그대로 됩니다(막는 것은 받는 쪽).
+        void setItemDim(uint32_t item, bool dim);
         /// 항목과 그 하위를 뺍니다(번호는 다시 쓰일 수 있음). 고른 것이 그 안이면 고름이 없어집니다(CHANGE 없음).
         void removeItem(uint32_t item);
         void clear();
@@ -401,7 +407,7 @@ namespace yr::ui {
         struct Item {
             std::string text;
             uint32_t parent = NONE, first = NONE, last = NONE, next = NONE, prev = NONE;
-            bool expanded = false, alive = false;
+            bool expanded = false, alive = false, dim = false;
             /// 글 배치(그릴 때 채움, 크기가 바뀌면 다시).
             mutable TextLayout layout;
             mutable float laidSize = -1, laidHeight = -1;
@@ -422,6 +428,16 @@ namespace yr::ui {
         /// 두 번 누름 판정: 마지막으로 누른 행 항목과 시각(초).
         uint32_t lastPressItem_ = NONE;
         double lastPressTime_ = -1;
+        /// 끌기(속성 draggable): 누른 항목·자리, 끄는 중 포인터가 트리 위면 놓일 자리(drop-color 로 그림).
+        uint32_t dimColor_ = 0;
+        bool hasDimColor_ = false, draggable_ = false;
+        uint32_t dropColor_ = 0xFF3399FFu;
+        uint32_t pressItem_ = NONE;
+        int64_t pressPointer_ = 0;
+        vec2 pressPos_{ 0, 0 };
+        bool dragOut_ = false;
+        uint32_t dropItem_ = NONE;
+        DropPlace dropPlace_ = DropPlace::NONE;
     };
 
     class NumberField : public Text {

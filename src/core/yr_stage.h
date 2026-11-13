@@ -45,6 +45,7 @@
 
 #include "yr_stage_record.h"
 #include "yr_tmp.h"
+#include "yr_ui_hint.h"
 #include "yr_type_id.h"
 
 /// 노드 참조 칸에 런타임 값(기본 생성자·코드 빌더가 넣은 엔티티)이 있는데 시트도 열쇠를 적었을 때의 판정(축 8).
@@ -159,6 +160,8 @@ namespace yr {
         /// 관리자가 없는 길(place)에서는 더 받을 것이 있으면 실패입니다.
         void (*assetMore)(const StageAssetHold* hold, std::vector<StageAssetNeed>* out) = nullptr;
         void (*assetJoin)(StageAssetHold* hold, size_t index, const StageAssetHold* more) = nullptr;
+        /// 편집 UI 힌트(yr_ui_hint.h). 꼬리표를 준 field·enumField·property·enumProperty 가 채웁니다.
+        UiHint hint;
     };
 
     namespace detail {
@@ -236,12 +239,27 @@ namespace yr {
         /// enum 접근자 칸 기술.
         template<auto Set, auto Get> static StageFieldDesc enumProperty(const char* name, std::initializer_list<StageEnumName> names,
                                                                          std::initializer_list<const char*> oldNames = {});
+        /// 위 넷에 UI 힌트를 붙인 꼴(field<&Spin::speed, UiSlider>("speed", { 0, 10, 0.1f })). 꼬리표 H 가 멤버 타입에 맞지 않으면
+        /// 컴파일 오류입니다(UiHintFits).
+        template<auto M, class H, class = decltype(H::KIND)> static StageFieldDesc field(const char* name, const H& hint, std::initializer_list<const char*> oldNames = {});
+        template<auto M, class H, class = decltype(H::KIND)> static StageFieldDesc enumField(const char* name, std::initializer_list<StageEnumName> names, const H& hint,
+                                                                  std::initializer_list<const char*> oldNames = {});
+        template<auto Set, auto Get, class H, class = decltype(H::KIND)> static StageFieldDesc property(const char* name, const H& hint,
+                                                                             std::initializer_list<const char*> oldNames = {});
+        template<auto Set, auto Get, class H, class = decltype(H::KIND)> static StageFieldDesc enumProperty(const char* name, std::initializer_list<StageEnumName> names,
+                                                                                 const H& hint, std::initializer_list<const char*> oldNames = {});
 
         /// 부품을 등록합니다. 이름·타입이 이미 있거나 칸 이름(옛 이름 포함)이 겹치거나 "type"·"node" 면 알리고 false.
         template<class T, uint32_t periodMS = 0, int priority = 0, Reap reap = Reap::MarkCompact>
         bool registerPart(const char* name, std::initializer_list<StageFieldDesc> fields);
         /// 다 채운 기술로 등록합니다(빌트인·맥락이 있는 부품). 검사는 위와 같습니다. add·get 이 있어야 합니다.
         bool registerPart(Part&& part);
+
+        /// 편집 표식(spec-17 축 6-3). 툴이 게임 등록 함수를 부르기 전에 켭니다. 켜진 동안 등록하는 템플릿 registerPart<T, …> 는
+        /// 주기를 NEVER 로 붙이고(add·get 이 같이 바뀌어 툴 안에서는 어긋나지 않음 — update 가 돌지 않음) onReady 를 부르지 않습니다.
+        /// 빌트인(Part&& 길)은 그대로입니다. 이미 등록한 부품은 바뀌지 않습니다.
+        void setEditing(bool on) { editing_ = on; }
+        bool editing() const { return editing_; }
 
         /// 이름으로 찾습니다. 없으면 nullptr.
         const Part* find(std::string_view name) const;
@@ -256,12 +274,64 @@ namespace yr {
 
         std::vector<std::unique_ptr<Part>> parts;
         std::unordered_map<std::string, size_t> byName;
+        bool editing_ = false;
+    };
+
+    /// 편집 API(spec-17 T2)의 참조 한 줄: 노드 참조 칸 하나(source 노드의 part.field)가 가리키던 것. 노드는 (scope, id) 로
+    /// 가리키고(Stage::NodeView), 대상이 번호 없는 노드면 entity 를 그대로 듭니다. 다시 놓은 뒤 insert 가 다시 잇습니다.
+    struct StageLink {
+        uint64_t sourceScope = 0;
+        uint64_t sourceId = 0;
+        std::string part;
+        std::string field;
+        uint64_t targetScope = 0;
+        uint64_t targetId = 0;
+        Entity entity{ nullptr };
+    };
+
+    /// 뺀 갈래(Stage::remove). fragment 는 그 갈래 하나를 뿌리로 쓴 온전한 장 파일({"stage":1,"nodes":[…]})이고, links 는 갈래
+    /// 안의 참조 칸과 바깥에서 갈래를 가리키던 참조 칸입니다(되살릴 때 insert 에 넘김).
+    struct StageCut {
+        std::string fragment;
+        std::vector<StageLink> links;
     };
 
     /// 초기화의 장. 노드마다 ScopedEntity 를 들고, 소멸하거나 unload 하면 놓습니다(엔티티가 죽음).
     /// 장 여럿을 따로 로드·내림합니다. "현재 장" 전역은 없고, 열쇠는 장 안에서만 풉니다(축 4).
+    ///
+    /// 편집 API(spec-17 T2, 툴용): 놓인 장을 그 자리에서 고칩니다. 노드는 칸 번호(0 ~ nodeSlots())로 가리키고, 구조를 바꾸면
+    /// 번호가 바뀌므로 명령은 변하지 않는 노드 번호(id, findId)로 들고 부를 때마다 칸 번호를 찾습니다.
+    ///   - 고칠 수 있는 노드는 맨 위 기록의 노드(품은 장의 안쪽·펼친 노드가 아님, 떼어 가지 않음)입니다. 안쪽·펼친 노드는 읽기만.
+    ///   - 부모 바꾸기·부품 더하기/빼기·애셋 칸 바꾸기는 그 갈래를 빼고(remove) 조각으로 다시 놓습니다(insert). 엔티티는 새로 생기고,
+    ///     갈래 안팎의 참조 칸은 StageLink 로 다시 잇습니다. Transform 은 지역 값 그대로입니다(부모를 바꾸면 월드 자리가 바뀜).
+    ///   - 칸 오류·로드 오류는 놓기와 같이 failures()·lastReason() 으로 셉니다(부를 때마다 0 부터).
     class Stage {
     public:
+        static constexpr uint32_t NONE = 0xFFFFFFFFu;
+
+        /// 노드 칸 하나를 읽은 것(nodeView). 문자열 보기는 다음 구조 변경 전까지 유효합니다.
+        struct NodeView {
+            /// 떼어 갔으면 빈 핸들.
+            Entity entity{ nullptr };
+            std::string_view key;
+            /// 장 안 전체 경로(품은 노드는 "품은/안쪽", 열쇠 없는 노드가 품은 것은 '#' 로 시작).
+            std::string_view path;
+            std::string_view embed;
+            /// 변하지 않는 노드 번호(0 = 없음)와 그 범위(맨 위 기록의 노드는 0, 품은 장의 안쪽 노드는 품은 노드 사슬의 번호).
+            uint64_t id = 0;
+            uint64_t scope = 0;
+            /// 부모 칸 번호, 품은 맨 위 노드 칸 번호(맨 위 기록의 노드면 NONE).
+            uint32_t parent = NONE;
+            uint32_t embedRoot = NONE;
+            /// 펼치기로 만든 노드.
+            bool expanded = false;
+            /// 장이 붙인 부품(놓은 순).
+            uint32_t partCount = 0;
+            const StageRegistry::Part* const* parts = nullptr;
+            const StageRegistry::Part* part(uint32_t k) const { return k < partCount ? parts[k] : nullptr; }
+            /// 고칠 수 있는 노드인지(맨 위 기록, 펼치지 않음, 떼어 가지 않음).
+            bool editable() const { return embedRoot == NONE && !expanded && !detail::EntityInternal::isEmpty(entity); }
+        };
         enum class State : uint8_t {
             /// 아무것도 놓지 않음.
             EMPTY,
@@ -305,6 +375,8 @@ namespace yr {
             ASSET_FAILED,
             /// 펼친 노드의 이름이 비었거나 겹침(그 노드는 열쇠 없이 놓음).
             EXPAND_KEY,
+            /// 편집 API 를 맞지 않게 부름(없는·고칠 수 없는 노드, 자기 갈래 밑으로 옮기기, 틀린 열쇠, 없는 부품·칸, 조각 해석 실패 등).
+            EDIT,
         };
 
         /// 진단용 수치.
@@ -364,7 +436,44 @@ namespace yr {
         /// 품은 노드는 embed 경로 + 열쇠 있는 안쪽 노드의 모든 칸을 override 로 씁니다. 참조는 장 안 노드면 "@경로", 아니면 "@".
         /// 노드마다 장이 붙인 부품을 먼저, 그 뒤에 런타임에 붙은(등록표에 있는) 부품을 등록 순으로 씁니다.
         /// 애셋 칸은 놓을 때의 경로를 씁니다(런타임에 붙은 부품·바꾼 애셋은 알 수 없어 빈 글자).
-        std::string write(const StageRegistry& registry) const;
+        /// node 를 주면 그 갈래 하나를 뿌리로 한 조각을 씁니다(편집 API 의 remove·되살리기용, 고칠 수 있는 노드만 — 아니면 빈 글자).
+        /// 번호(id)가 있는 맨 위 기록의 노드는 "id" 도 씁니다.
+        std::string write(const StageRegistry& registry, uint32_t node = NONE) const;
+
+        // ---- 편집 API(spec-17 T2) ----
+        /// 노드 칸 수(떼어 간 것 포함).
+        uint32_t nodeSlots() const { return uint32_t(nodes.size()); }
+        /// 칸 하나를 읽습니다. 범위 밖이면 빈 것.
+        NodeView nodeView(uint32_t node) const;
+        /// (scope, id) 인 노드 칸 번호(떼어 간 것 제외). id 0 이나 없으면 NONE.
+        uint32_t findId(uint64_t scope, uint64_t id) const;
+        /// 노드 번호를 매깁니다(툴이 열 때·새 노드). 장 안 겹침은 부르는 쪽이 봅니다. 범위 밖이면 false.
+        bool setNodeId(uint32_t node, uint64_t id);
+        /// 기록(조각)을 parent(NONE = 맨 위)의 position 번째 아이(맨 위 기록의 아이 차례, 넘으면 끝)로 놓습니다. 품기는 이어져 있어야 합니다.
+        /// 애셋 칸은 assets 가 있으면 그 자리에서 기다려 받습니다. links 가 있으면 놓은 뒤 다시 잇습니다. 비었거나(EMPTY·UNLOADED·FAILED)
+        /// 놓인 장에서 됩니다. 놓은 첫 뿌리의 칸 번호, 로드 오류(열쇠 겹침 등)면 아무것도 남기지 않고 NONE.
+        uint32_t insert(uint32_t parent, uint32_t position, const StageRecord& fragment, const StageRegistry& registry, AssetManager* assets,
+                        const std::vector<StageLink>* links = nullptr);
+        /// 고칠 수 있는 노드의 갈래를 뺍니다(엔티티가 죽음). out 에 조각·참조를 씁니다. bound 를 주면 조각을 해석해 품기까지 이은 기록도
+        /// 씁니다(다시 놓기용). 성공하면 true.
+        bool remove(uint32_t node, const StageRegistry& registry, StageCut* out, StageRecord* bound = nullptr);
+        /// 노드를 parent(NONE = 맨 위)의 position 번째 아이로 옮깁니다(position 은 옮긴 노드를 뺀 아이 차례). 부모가 같으면 차례만 바꾸고
+        /// (엔티티 그대로), 다르면 다시 놓습니다. 옮긴 노드의 새 칸 번호, 실패면 NONE.
+        uint32_t move(uint32_t node, uint32_t parent, uint32_t position, const StageRegistry& registry, AssetManager* assets);
+        /// 노드의 부품(이름) 칸(이름)에 값을 넣습니다(칸 기술의 set·주소 그대로, 형식 맞추기는 놓기와 같음). 노드 참조는 REF(장 안 경로,
+        /// 빈 것 = 빈 참조) 또는 ENTITY. 애셋 칸(STRING 경로)은 그 노드를 다시 놓습니다(고칠 수 있는 노드만 — 칸 번호가 바뀔 수 있어
+        /// 명령은 id 로 다시 찾음). 성공하면 true.
+        bool setField(uint32_t node, std::string_view part, std::string_view field, const StageValue& value, const StageRegistry& registry,
+                      AssetManager* assets);
+        /// 노드의 부품 칸의 지금 값. 수·불·글자(enum 은 이름)·REF(경로, entity 도 채움 — 장 밖이거나 열쇠 없는 대상이면 text 빔)·
+        /// 애셋 칸은 놓을 때의 경로(STRING). 없으면 false.
+        bool getField(uint32_t node, std::string_view part, std::string_view field, StageValue* out) const;
+        /// 노드에 부품을 더하거나(칸은 기본값) 뺍니다. 그 노드를 다시 놓습니다. 다시 놓은 노드의 칸 번호, 실패면 NONE.
+        uint32_t addPart(uint32_t node, std::string_view part, const StageRegistry& registry, AssetManager* assets);
+        uint32_t removePart(uint32_t node, std::string_view part, const StageRegistry& registry, AssetManager* assets);
+        /// 열쇠를 바꿉니다(빈 것 = 열쇠 없앰). '/'·'@' 가 들거나 장 안에서 겹치면 false. 품은 안쪽·펼친 노드의 경로도 따라 바뀝니다.
+        /// 이 노드를 가리키는 참조 칸은 엔티티로 이어져 있어 write 가 새 열쇠로 씁니다.
+        bool setKey(uint32_t node, std::string_view key);
 
     private:
         struct Node {
@@ -382,6 +491,13 @@ namespace yr {
             uint32_t partCount = 0;
             /// 펼치기로 만든 노드(write 가 쓰지 않음).
             bool expanded = false;
+            /// 변하지 않는 노드 번호(기록의 id, 툴이 매김). 놓기·find 는 쓰지 않습니다.
+            uint64_t id = 0;
+            /// 이 노드를 바로 품은 노드 번호(맨 위 기록의 노드면 -1). 안쪽 노드 번호의 범위(scope)를 셉니다.
+            int32_t embedder = -1;
+            /// 품었으면 품은 기록과 그 핸들(다시 놓을 때 조각에 다시 이음).
+            const StageRecord* embedRecord = nullptr;
+            std::unique_ptr<detail::ErasedRef> embedHold;
         };
 
         /// 애셋 칸의 (형식, 경로) 하나. 놓을 때까지 결과를 듭니다.
@@ -411,8 +527,10 @@ namespace yr {
         void gatherAssets(const StageRecord& record, const StageRegistry& registry, AssetManager* assets);
         /// 슬롯 하나가 끝남. 실패면 알림 한 번. 남은 것이 없으면 놓습니다.
         void assetDone(size_t slot, std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail);
-        /// 놓기 몸통(애셋 슬롯이 다 끝난 뒤).
-        bool placeRecord(const StageRecord& record, const StageRegistry& registry);
+        /// 놓기 몸통(애셋 슬롯이 다 끝난 뒤). append 면 있는 노드를 두고 뒤에 덧붙이며(insert) 뿌리의 부모는 attach 입니다.
+        bool placeRecord(const StageRecord& record, const StageRegistry& registry, bool append = false, int32_t attach = -1);
+        /// 노드 칸을 옮깁니다(remap[옛 번호] = 새 번호, NONE 이면 버림 — 엔티티가 죽음). 부모·품은 번호·열쇠 표·애셋 경로를 고칩니다.
+        void shiftNodes(const std::vector<uint32_t>& remap);
 
         std::vector<Node> nodes;
         /// 노드마다 붙인 부품(firstPart·partCount 로 나눔).
@@ -422,6 +540,8 @@ namespace yr {
         uint32_t assetsLeft = 0;
         std::vector<AssetPath> assetPaths;
         const StageRegistry* pendingRegistry = nullptr;
+        /// insert 가 애셋을 모으는 중(모으기가 있는 슬롯·경로를 지우지 않음).
+        bool appending = false;
 
         State state_ = State::EMPTY;
         Reason reason_ = Reason::NONE;
@@ -521,12 +641,53 @@ namespace yr {
         p.name = name ? name : "";
         p.typeId = typeId<T>();
         p.fields.assign(fields.begin(), fields.end());
+        if (editing_) {
+            // 편집 표식: update 를 돌리지 않고 준비 훅을 부르지 않음
+            p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, NEVER, priority, reap>().operator->(); };
+            p.get = +[](const Entity& e) -> void* { return e.getComponent<T, NEVER, priority, reap>().operator->(); };
+            return registerPart(std::move(p));
+        }
         p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, periodMS, priority, reap>().operator->(); };
         p.get = +[](const Entity& e) -> void* { return e.getComponent<T, periodMS, priority, reap>().operator->(); };
         if constexpr (tmp::has_onReady_v<T, void(const Entity&)>) {
             p.ready = +[](void* part, const Entity& e) { static_cast<T*>(part)->onReady(e); };
         }
         return registerPart(std::move(p));
+    }
+
+    template<auto M, class H, class> StageFieldDesc StageRegistry::field(const char* name, const H& hint, std::initializer_list<const char*> oldNames) {
+        using U = typename detail::StageMemberOf<decltype(M)>::Type;
+        static_assert(UiHintFits<H, U>::value, "UI 힌트 꼬리표가 칸 타입과 맞지 않습니다(yr_ui_hint.h 의 UiHintFits)");
+        StageFieldDesc d = field<M>(name, oldNames);
+        d.hint = uiHintOf(hint);
+        return d;
+    }
+
+    template<auto M, class H, class> StageFieldDesc StageRegistry::enumField(const char* name, std::initializer_list<StageEnumName> names, const H& hint,
+                                                                      std::initializer_list<const char*> oldNames) {
+        using U = typename detail::StageMemberOf<decltype(M)>::Type;
+        static_assert(UiHintFits<H, U>::value, "UI 힌트 꼬리표가 칸 타입과 맞지 않습니다(yr_ui_hint.h 의 UiHintFits)");
+        StageFieldDesc d = enumField<M>(name, names, oldNames);
+        d.hint = uiHintOf(hint);
+        return d;
+    }
+
+    template<auto Set, auto Get, class H, class> StageFieldDesc StageRegistry::property(const char* name, const H& hint,
+                                                                                 std::initializer_list<const char*> oldNames) {
+        using U = typename detail::StageSetterOf<decltype(Set)>::Type;
+        static_assert(UiHintFits<H, U>::value, "UI 힌트 꼬리표가 칸 타입과 맞지 않습니다(yr_ui_hint.h 의 UiHintFits)");
+        StageFieldDesc d = property<Set, Get>(name, oldNames);
+        d.hint = uiHintOf(hint);
+        return d;
+    }
+
+    template<auto Set, auto Get, class H, class> StageFieldDesc StageRegistry::enumProperty(const char* name, std::initializer_list<StageEnumName> names,
+                                                                                     const H& hint, std::initializer_list<const char*> oldNames) {
+        using U = typename detail::StageSetterOf<decltype(Set)>::Type;
+        static_assert(UiHintFits<H, U>::value, "UI 힌트 꼬리표가 칸 타입과 맞지 않습니다(yr_ui_hint.h 의 UiHintFits)");
+        StageFieldDesc d = enumProperty<Set, Get>(name, names, oldNames);
+        d.hint = uiHintOf(hint);
+        return d;
     }
 }
 

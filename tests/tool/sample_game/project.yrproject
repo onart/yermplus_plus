@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "Sample",
+  "assets": "assets",
+  "source": "source",
+  "code": "code",
+  "build": "static"
+}

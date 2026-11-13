@@ -1,4 +1,4 @@
-<!-- 툴 UI(spec-17 T1). ouroboros.cmake 가 style 자리를 테마마다(tool/style_light·tool/style_dark) 채워 문서 둘(tool/main_light·tool/main_dark)로 굽습니다. -->
+<!-- 툴 UI(spec-17 T1, T2 에서 장 줄·노드 단추·끌 수 있는 트리). ouroboros.cmake 가 style 자리를 테마마다(tool/style_light·tool/style_dark) 채워 문서 둘(tool/main_light·tool/main_dark)로 굽습니다. -->
 <ui style="@OUROBOROS_STYLE@" font="tool/font tool/font_slash" font-mode="bitmap" font-size="14" layout="column">
   <title-bar id="titlebar" width="fill" height="30" padding="0 12">Ouroboros</title-bar>
   <panel id="topbar" class="bar" layout="row" width="fill" height="32" padding="4" gap="6" align="stretch">
@@ -10,13 +10,24 @@
     <text id="project-name" class="label" width="220" text-valign="center"/>
     <dropdown id="theme" class="btn" width="80" focusable="true"/>
   </panel>
+  <panel id="stagebar" class="bar" layout="row" width="fill" height="30" padding="3 4" gap="6" align="stretch">
+    <text class="label" text-valign="center">Stage</text>
+    <dropdown id="stages" class="btn" width="260" focusable="true"/>
+    <input id="stage-path" width="260" focusable="true"/>
+    <button id="stage-new" class="btn" focusable="true">New stage</button>
+    <button id="stage-save" class="btn" focusable="true">Save</button>
+  </panel>
   <panel id="dock" width="fill" height="fill"/>
   <panel id="holder" visible="false">
-    <panel id="p-tree" tab-title="Nodes" clip="true" padding="4">
-      <tree id="tree" width="fill" height="fill" focusable="true"/>
+    <panel id="p-tree" tab-title="Nodes" clip="true" padding="4" layout="column" gap="4">
+      <panel layout="row" width="fill" height="22" gap="4" align="stretch">
+        <button id="node-add" class="btn" focusable="true">Add node</button>
+        <button id="node-remove" class="btn" focusable="true">Remove</button>
+      </panel>
+      <tree id="tree" width="fill" height="fill" focusable="true" draggable="true"/>
     </panel>
     <panel id="p-inspector" tab-title="Inspector" clip="true" padding="8">
-      <text class="dim">No selection</text>
+      <scroll id="inspector" width="fill" height="fill" gap="4" drag-threshold="100000"/>
     </panel>
     <panel id="p-viewport" tab-title="Viewport">
       <viewport id="viewport" width="fill" height="fill"/>

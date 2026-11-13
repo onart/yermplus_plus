@@ -871,6 +871,7 @@ namespace yr::ui {
         ev.type = EventType::POINTER_MOVE;
         ev.pointer = pointer;
         ev.pos = pos;
+        if (dragSource_ && dragPointer_ == pointer) { dragPos_ = pos; }
         if (st && st->capture) {
             dispatch(st->capture, ev);
             return true;
@@ -899,6 +900,23 @@ namespace yr::ui {
             st->capture = nullptr;
             if (st->hover.empty()) { pointers_.erase(pointers_.begin() + (st - pointers_.data())); }
             dispatch(c, ev);
+            // 끌기 짐: 뗀 자리에 맞은 성분부터 DROP(독점한 성분이 뗌을 먼저 받음). 뗌 처리 중 성분이 버려졌을 수 있어 다시 맞춰 봅니다.
+            if (dragSource_ && dragPointer_ == pointer) {
+                Element* source = dragSource_;
+                const std::string payload = std::move(dragPayload_);
+                dragSource_ = nullptr;
+                dragPayload_.clear();
+                Element* dropAt = hitTest(pos, &blocking);
+                if (dropAt) {
+                    Event d;
+                    d.type = EventType::DROP;
+                    d.pointer = pointer;
+                    d.pos = pos;
+                    d.dragSource = source;
+                    d.payload = payload;
+                    dispatch(dropAt, d);
+                }
+            }
             return true;
         }
         if (h) {
@@ -909,9 +927,24 @@ namespace yr::ui {
         return blocking != nullptr;
     }
 
+    bool Root::beginDrag(int64_t pointer, Element* source, std::string_view payload) {
+        PointerState* st = pointerState(pointer, false);
+        if (!source || dragSource_ || !st || !st->capture) { return false; }
+        dragSource_ = source;
+        dragPointer_ = pointer;
+        dragPayload_.assign(payload.data(), payload.size());
+        return true;
+    }
+
+    void Root::cancelDrag() noexcept {
+        dragSource_ = nullptr;
+        dragPayload_.clear();
+    }
+
     void Root::pointerLeave(int64_t pointer) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::pointerLeave: called inside an event"); return; }
         InputScope scope(this);
+        if (dragSource_ && dragPointer_ == pointer) { cancelDrag(); }
         PointerState* st = pointerState(pointer, false);
         if (!st) { return; }
         st->capture = nullptr;
@@ -1130,6 +1163,7 @@ namespace yr::ui {
             Element* x = stack.back();
             stack.pop_back();
             if (focus_ == x) { focus_ = nullptr; }
+            if (dragSource_ == x) { cancelDrag(); }
             for (PointerState& p : pointers_) {
                 if (p.capture == x) { p.capture = nullptr; }
                 p.hover.erase(std::remove(p.hover.begin(), p.hover.end(), x), p.hover.end());

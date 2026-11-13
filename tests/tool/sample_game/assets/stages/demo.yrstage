@@ -1,0 +1,62 @@
+{
+  "stage": 1,
+  "nodes": [
+    {
+      "key": "ground",
+      "id": "0000000000000a01",
+      "parts": [
+        { "type": "Transform", "position": [ 0, 0, 0 ] },
+        { "type": "RenderItem", "mesh": "yr:plane 4 4" }
+      ]
+    },
+    {
+      "key": "sun",
+      "id": "0000000000000a02",
+      "parts": [
+        { "type": "Transform", "rotation": [ 0.4156, 0.2661, -0.1286, 0.8602 ] },
+        { "type": "Light", "kind": "DIRECTIONAL", "color": [ 1, 0.96, 0.9 ], "intensity": 2.5 }
+      ]
+    },
+    {
+      "key": "spinner",
+      "id": "0000000000000a03",
+      "parts": [
+        { "type": "Transform", "position": [ 0, 0.5, 0 ] },
+        { "type": "RenderItem", "mesh": "yr:box 0.5 0.5 0.5" },
+        { "type": "Spin", "speed": 1.5, "axis": [ 0, 1, 0 ] }
+      ],
+      "children": [
+        {
+          "key": "satellite",
+          "id": "0000000000000a04",
+          "parts": [
+            { "type": "Transform", "position": [ 1.2, 0.4, 0 ] },
+            { "type": "RenderItem", "mesh": "yr:sphere 0.25 16 8" },
+            { "type": "Bob", "height": 0.3, "period": 2, "label": "moon", "tint": [ 0.9, 0.6, 0.2, 1 ] }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "pillarL",
+      "id": "0000000000000a05",
+      "embed": "stages/prefabs/pillar.yrstage",
+      "parts": [ { "type": "Transform", "position": [ -2.5, 0, -1 ] } ]
+    },
+    {
+      "key": "pillarR",
+      "id": "0000000000000a06",
+      "embed": "stages/prefabs/pillar.yrstage",
+      "parts": [ { "type": "Transform", "position": [ 2.5, 0, -1 ] } ]
+    },
+    {
+      "key": "watcher",
+      "id": "0000000000000a07",
+      "parts": [
+        { "type": "Transform", "position": [ -1.5, 0.3, 1.5 ] },
+        { "type": "RenderItem", "mesh": "yr:box 0.3 0.3 0.3" },
+        { "type": "Follow", "target": "@spinner", "distance": 2.5 }
+      ]
+    }
+  ]
+}

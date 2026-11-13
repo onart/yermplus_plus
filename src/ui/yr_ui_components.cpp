@@ -1767,6 +1767,53 @@ namespace yr::ui {
         return id;
     }
 
+    uint32_t TreeView::insertItem(uint32_t parent, uint32_t position, std::string_view text) {
+        const uint32_t id = addItem(parent, text);
+        if (id == NONE) { return NONE; }
+        // 끝에 붙은 것을 position 번째 앞으로(옮기기와 같은 잇기)
+        moveItem(id, parent, position);
+        return id;
+    }
+
+    bool TreeView::moveItem(uint32_t item, uint32_t parent, uint32_t position) {
+        if (item >= items_.size() || !items_[item].alive || (parent != NONE && (parent >= items_.size() || !items_[parent].alive))) { return false; }
+        for (uint32_t a = parent; a != NONE; a = items_[a].parent) {
+            if (a == item) { return false; }
+        }
+        Item& it = items_[item];
+        // 떼기
+        {
+            uint32_t& first = it.parent == NONE ? firstRoot_ : items_[it.parent].first;
+            uint32_t& last = it.parent == NONE ? lastRoot_ : items_[it.parent].last;
+            if (it.prev != NONE) { items_[it.prev].next = it.next; }
+            else { first = it.next; }
+            if (it.next != NONE) { items_[it.next].prev = it.prev; }
+            else { last = it.prev; }
+        }
+        // 잇기: position 번째 아이 앞(없으면 끝)
+        uint32_t& first = parent == NONE ? firstRoot_ : items_[parent].first;
+        uint32_t& last = parent == NONE ? lastRoot_ : items_[parent].last;
+        uint32_t before = first;
+        for (uint32_t k = 0; before != NONE && k < position; ++k) { before = items_[before].next; }
+        it.parent = parent;
+        it.next = before;
+        it.prev = before != NONE ? items_[before].prev : last;
+        if (it.prev != NONE) { items_[it.prev].next = item; }
+        else { first = item; }
+        if (before != NONE) { items_[before].prev = item; }
+        else { last = item; }
+        rowsDirty_ = true;
+        setScroll(scroll_);
+        markDrawDirty();
+        return true;
+    }
+
+    void TreeView::setItemDim(uint32_t item, bool dim) {
+        if (item >= items_.size() || !items_[item].alive || items_[item].dim == dim) { return; }
+        items_[item].dim = dim;
+        markDrawDirty();
+    }
+
     void TreeView::removeItem(uint32_t item) {
         if (item >= items_.size() || !items_[item].alive) { return; }
         Item& it = items_[item];
@@ -1783,6 +1830,8 @@ namespace yr::ui {
             for (uint32_t c = items_[i].first; c != NONE; c = items_[c].next) { stack.push_back(c); }
             if (selected_ == i) { selected_ = NONE; }
             if (lastPressItem_ == i) { lastPressItem_ = NONE; }
+            if (pressItem_ == i) { pressItem_ = NONE; }
+            if (dropItem_ == i) { dropItem_ = NONE; }
             items_[i] = Item();
             free_.push_back(i);
         }
@@ -1795,7 +1844,7 @@ namespace yr::ui {
         items_.clear();
         free_.clear();
         firstRoot_ = lastRoot_ = NONE;
-        selected_ = lastPressItem_ = NONE;
+        selected_ = lastPressItem_ = pressItem_ = dropItem_ = NONE;
         scroll_ = 0;
         rowsDirty_ = true;
         markDrawDirty();
@@ -1877,7 +1926,10 @@ namespace yr::ui {
         indent_ = 16;
         selectionColor_ = 0x80CC6633u;
         hasArrowColor_ = false;
-        for (const char* name : { "row-height", "indent", "selection-color", "arrow-color" }) {
+        hasDimColor_ = false;
+        dropColor_ = 0xFF3399FFu;
+        draggable_ = property("draggable", &found) == "true";
+        for (const char* name : { "row-height", "indent", "selection-color", "arrow-color", "dim-color", "drop-color" }) {
             const std::string_view n = name;
             const std::string_view v = property(n, &found);
             if (!found) { continue; }
@@ -1895,6 +1947,11 @@ namespace yr::ui {
                 uint32_t rgba = 0;
                 for (int k = 0; k < 4; ++k) { rgba |= uint32_t(std::lround(c[k] * 255.0f)) << (8 * k); }
                 if (n == "selection-color") { selectionColor_ = rgba; }
+                else if (n == "dim-color") {
+                    dimColor_ = rgba;
+                    hasDimColor_ = true;
+                }
+                else if (n == "drop-color") { dropColor_ = rgba; }
                 else {
                     arrowColor_ = rgba;
                     hasArrowColor_ = true;
@@ -1949,6 +2006,9 @@ namespace yr::ui {
             }
         }
         const uint32_t arrow = hasArrowColor_ ? arrowColor_ : color_;
+        const uint32_t dim = hasDimColor_ ? dimColor_ : ((color_ & 0x00FFFFFFu) | (((color_ >> 24) / 2) << 24));
+        // 끄는 중 놓일 자리(앞·뒤는 선, 안은 칠한 행)
+        const bool showDrop = dropItem_ != NONE && dropPlace_ != DropPlace::NONE && r->dragging() && r->dragSource() == this;
         for (size_t row = first; row < end; ++row) {
             const Item& it = items_[rows_[row]];
             const float y = y0 + float(row - first) * rowPx;
@@ -1956,6 +2016,19 @@ namespace yr::ui {
                 Quad q;
                 q.rect = Rect{ x0, y, w, rowPx };
                 q.color = selectionColor_;
+                list->add(*this, q);
+            }
+            if (showDrop && rows_[row] == dropItem_) {
+                Quad q;
+                q.color = dropColor_;
+                const float line = std::max(1.0f, std::round(2 * s));
+                const float lx = x0 + float(depths_[row]) * indentPx;
+                if (dropPlace_ == DropPlace::BEFORE) { q.rect = Rect{ lx, y, w - (lx - x0), line }; }
+                else if (dropPlace_ == DropPlace::AFTER) { q.rect = Rect{ lx, y + rowPx - line, w - (lx - x0), line }; }
+                else {
+                    q.rect = Rect{ x0, y, w, rowPx };
+                    q.color = (dropColor_ & 0x00FFFFFFu) | (((dropColor_ >> 24) / 3) << 24);
+                }
                 list->add(*this, q);
             }
             const float ax = x0 + float(depths_[row]) * indentPx;
@@ -1984,7 +2057,7 @@ namespace yr::ui {
                 tx = std::round(tx);
                 ty = std::round(ty);
             }
-            list->addGlyphs(*this, it.layout, fonts_, fontCount_, tx, ty, color_);
+            list->addGlyphs(*this, it.layout, fonts_, fontCount_, tx, ty, it.dim ? dim : color_);
         }
     }
 
@@ -1999,6 +2072,70 @@ namespace yr::ui {
             setScroll(scroll_ - event.delta.y * 3 * rowHeight_);
             return scroll_ != old;
         }
+        // 놓일 자리: 행의 위 1/4 앞, 아래 1/4 뒤, 가운데 안. 행 밖(아래 빈 곳)이면 맨 위 끝(item NONE, AFTER).
+        auto dropAt = [&](vec2 local, uint32_t* item, DropPlace* place) {
+            const Rect& rc = rect();
+            const Edges& pd = layout().padding;
+            const float ly = (local.y - (rc.y + pd.top * s)) / s;
+            *item = NONE;
+            *place = DropPlace::NONE;
+            if (!(s > 0) || local.x < rc.x || local.x >= rc.x + rc.width || local.y < rc.y || local.y >= rc.y + rc.height) { return; }
+            const float viewH = (rc.height - (pd.top + pd.bottom) * s) / s;
+            const size_t row = ly >= 0 && ly < std::floor(viewH / rowHeight_ + 1e-4f) * rowHeight_ ? size_t(scroll_ / rowHeight_ + 0.5f) + size_t(ly / rowHeight_)
+                                                                                                  : rows_.size();
+            if (row >= rows_.size()) {
+                *place = DropPlace::AFTER;
+                return;
+            }
+            const float f = ly / rowHeight_ - std::floor(ly / rowHeight_);
+            *item = rows_[row];
+            *place = f < 0.25f ? DropPlace::BEFORE : f > 0.75f ? DropPlace::AFTER : DropPlace::INSIDE;
+        };
+        if (event.type == EventType::POINTER_MOVE) {
+            if (pressItem_ == NONE || event.pointer != pressPointer_) { return false; }
+            if (!r->dragging()) {
+                const float dx = event.pos.x - pressPos_.x, dy = event.pos.y - pressPos_.y;
+                if (!draggable_ || dragOut_ || dx * dx + dy * dy <= 16 * s * s) { return true; }
+                dragOut_ = true;
+                r->beginDrag(event.pointer, this, std::to_string(pressItem_));
+            }
+            if (r->dragSource() != this) { return true; }
+            uint32_t item = NONE;
+            DropPlace place = DropPlace::NONE;
+            vec2 local;
+            if (toLocal(event.pos, &local)) { dropAt(local, &item, &place); }
+            if (item != dropItem_ || place != dropPlace_) {
+                dropItem_ = item;
+                dropPlace_ = place;
+                markDrawDirty();
+            }
+            return true;
+        }
+        if (event.type == EventType::POINTER_UP || event.type == EventType::POINTER_CANCEL) {
+            if (event.pointer == pressPointer_) {
+                pressItem_ = NONE;
+                dragOut_ = false;
+                if (dropItem_ != NONE || dropPlace_ != DropPlace::NONE) {
+                    dropItem_ = NONE;
+                    dropPlace_ = DropPlace::NONE;
+                    markDrawDirty();
+                }
+            }
+            return false;
+        }
+        if (event.type == EventType::DROP) {
+            // 자기 위에 놓인 것: 놓인 항목·자리를 채워 다시 냄(다시 낸 것은 place 가 차 있어 그대로 올라감)
+            if (event.place != DropPlace::NONE) { return false; }
+            Event ev = event;
+            uint32_t item = NONE;
+            DropPlace place = DropPlace::NONE;
+            dropAt(event.local, &item, &place);
+            if (place == DropPlace::NONE) { place = DropPlace::AFTER; }
+            ev.value = item == NONE ? -1.0f : float(item);
+            ev.place = place;
+            emit(ev);
+            return true;
+        }
         if (event.type == EventType::POINTER_DOWN) {
             if (event.target != this || !(s > 0)) { return false; }
             const Rect& rc = rect();
@@ -2009,6 +2146,10 @@ namespace yr::ui {
             const size_t row = size_t(scroll_ / rowHeight_ + 0.5f) + size_t(ly / rowHeight_);
             if (row >= rows_.size()) { return true; }
             const uint32_t item = rows_[row];
+            pressItem_ = item;
+            pressPointer_ = event.pointer;
+            pressPos_ = event.pos;
+            dragOut_ = false;
             const bool parentRow = items_[item].first != NONE;
             const float ax = float(depths_[row]) * indent_;
             const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

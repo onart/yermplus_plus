@@ -21,7 +21,9 @@
 //       ]
 //     }
 //
-//   노드      key(선택, 장 안 유일, '/'·'@' 없음)·parts·children·embed·override 만 둡니다. 다른 이름은 해석 오류입니다.
+//   노드      key(선택, 장 안 유일, '/'·'@' 없음)·id·parts·children·embed·override 만 둡니다. 다른 이름은 해석 오류입니다.
+//             id 는 툴이 매기는 변하지 않는 노드 번호(선택, 소문자 16진 글자 16 자까지, 0 아님 — JSON 수는 64 비트가 정확하지 않아 글자)
+//             입니다. 열쇠 find 와 별개이고 놓기는 쓰지 않습니다(Stage 는 write 로 다시 쓰려고만 듦). 판 번호는 그대로 1 입니다.
 //             nodes 와 children 의 순서가 노드 순(준비 훅 순서)이고, 기록은 전위 순으로 펼쳐 부모 번호를 듭니다.
 //   부품      "type" 이 부품 이름이고 나머지 이름이 칸입니다. 순서가 노드 안 부품 순입니다.
 //   칸 값     수 → 수 1개, 수 배열(1~4) → 수 목록, true/false → 불, "@열쇠" → 노드 참조("@" 는 빈 참조),
@@ -133,6 +135,8 @@ namespace yr {
     struct StageNodeRecord {
         /// 빈 것 = 열쇠 없음(find 로 못 찾고 덮어쓰기 대상이 못 됨).
         std::string key;
+        /// 변하지 않는 노드 번호("id"). 0 = 없음.
+        uint64_t id = 0;
         /// 같은 기록 안 부모 노드 번호(자기보다 앞). -1 = 뿌리.
         int32_t parent = -1;
         std::vector<StagePartRecord> parts;
@@ -170,6 +174,8 @@ namespace yr {
             UNKNOWN_MEMBER,
             /// embed 가 빈 글자가 아닌 글자가 아님.
             BAD_EMBED,
+            /// id 가 소문자 16진 글자 1~16 자가 아니거나 0.
+            BAD_ID,
         };
 
         StageRecord() = default;
@@ -191,6 +197,10 @@ namespace yr {
         /// 코드 빌더용: 노드 하나에 품은 기록을 직접 잇습니다(핸들을 붙잡음).
         void bindEmbed(size_t node, const AssetRef<StageRecord>& record);
         void bindEmbed(size_t node, const AssetRefMT<StageRecord>& record);
+        /// 타입 지운 핸들로 잇습니다(장이 놓은 노드를 다시 놓을 때 — embeddedHold 로 받은 것). hold 는 복제해 붙잡습니다.
+        void bindEmbed(size_t node, const StageRecord* record, const detail::ErasedRef& hold);
+        /// 노드가 품은 기록의 핸들 사본(타입 지운 꼴). 품지 않았거나 잇지 않았으면 빈 것.
+        std::unique_ptr<detail::ErasedRef> embeddedHold(size_t node) const;
 
         /// 노드가 품은 기록. 품지 않았거나 아직 잇지 않았으면 nullptr.
         const StageRecord* embedded(size_t node) const { return node < embeds.size() ? embeds[node] : nullptr; }
@@ -201,8 +211,9 @@ namespace yr {
     private:
         /// 노드마다 품은 기록(nodes 와 길이가 같거나 빔).
         std::vector<const StageRecord*> embeds;
-        /// 품은 기록의 핸들(타입 지운 꼴, MT 판 둘 다).
+        /// 품은 기록의 핸들(타입 지운 꼴, MT 판 둘 다)과 각 핸들을 이은 노드 번호(holders 와 길이가 같음).
         std::vector<std::unique_ptr<detail::ErasedRef>> holders;
+        std::vector<uint32_t> holderNodes;
     };
 
     /// 코드 빌더: 같은 내부 기록을 만들거나(빈 것에서) 덧붙입니다(파일 기록에서). 절차적 배치용입니다.
@@ -281,6 +292,7 @@ namespace yr {
     template<bool MT> bool StageRecord::bind(const detail::AssetDepsOf<MT>& deps) {
         embeds.assign(nodes.size(), nullptr);
         holders.clear();
+        holderNodes.clear();
         for (size_t n = 0; n < nodes.size(); ++n) {
             if (nodes[n].embed.empty()) { continue; }
             // 의존 식별자는 경로가 같으면 하나이고 관리자가 소문자로 접으므로, 같은 꼴로 접어 찾습니다.
@@ -294,6 +306,7 @@ namespace yr {
                 if (!r.get()) { return false; }
                 embeds[n] = r.get();
                 holders.emplace_back(new detail::RefHolder<StageRecord, MT>(std::move(r)));
+                holderNodes.push_back(uint32_t(n));
                 break;
             }
             if (!embeds[n]) { return false; }

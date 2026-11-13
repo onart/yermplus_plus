@@ -59,6 +59,11 @@ for %%C in (1 0) do (
     "%OUT%\check%%C\test_stage.exe" || set "FAILED=1"
 )
 
+rem T2 (spec-17): stage edit API, node ids, editing marker, UI hints.
+if not exist "%OUT%\edit\" mkdir "%OUT%\edit"
+cl %FLAGS% /MP /Fe:"%OUT%\edit\test_stage_edit.exe" /Fo:"%OUT%\edit\\" /Fd:"%OUT%\edit\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" "%~dp0test_stage_edit.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%OUT%\deps\*.obj" || exit /b 1
+"%OUT%\edit\test_stage_edit.exe" || set "FAILED=1"
+
 rem Built-in parts. The scene headers need a backend macro (clip convention); D3D11 is arbitrary.
 set "SFLAGS=%FLAGS% /DYR_USE_D3D11"
 if not exist "%OUT%\deps_scene\done.txt" (

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace yr::detail {
@@ -119,6 +120,10 @@ namespace yr::detail {
         uint32_t composingCursor = 0;
         /// 손조합 창의 한/영 상태(PC 만 씀).
         bool hangulMode = false;
+
+        // ---- 파일 놓기(PC) ----
+        /// 끌어다 놓인 파일 경로(UTF-8). takeDroppedFiles 가 꺼냅니다.
+        std::vector<std::string> droppedFiles;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };

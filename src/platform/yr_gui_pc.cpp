@@ -439,6 +439,7 @@ namespace yr {
                 break;
             case WindowEvent::Type::DROP:
                 LOGWITH((uint64_t)v->handle, "drop", e.payload.path->u8string());
+                v->input.droppedFiles.push_back(e.payload.path->u8string());
                 break;
         }
     }

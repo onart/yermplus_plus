@@ -220,6 +220,13 @@ namespace yr {
         return s && s->hangulMode;
     }
 
+    void Window::takeDroppedFiles(std::vector<std::string>* out) {
+        detail::InputState* s = detail::inputState(*this);
+        if (!s || !out) { return; }
+        for (std::string& f : s->droppedFiles) { out->push_back(std::move(f)); }
+        s->droppedFiles.clear();
+    }
+
     void Window::requestClipboardText(ClipboardCallback callback) {
         detail::InputState* s = detail::inputState(*this);
         if (!s || !callback) { return; }

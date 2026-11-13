@@ -18,7 +18,8 @@
   <rule select=".tab.hover" text-color="#d8dadf"/>
   <rule select=".tab.selected" background="#2f3136" text-color="#ffffff"/>
   <rule select=".dock-preview" background="#3d7fd950"/>
+  <rule select="slider" height="14" background="#1e1f22" fill-color="#3d7fd9" thumb-color="#bdc1c6" thumb-width="8"/>
   <rule select="check" width="14" height="14" background="#1e1f22" mark-color="#3d7fd9" padding="3"/>
-  <rule select="tree" row-height="20" indent="16" selection-color="#2f5f9f"/>
+  <rule select="tree" row-height="20" indent="16" selection-color="#2f5f9f" dim-color="#80868b" drop-color="#8ab4f8"/>
   <rule select="log-list" row-height="18" warning-color="#ffd060" failure-color="#ff6060"/>
 </style>

@@ -1,0 +1,228 @@
+#include "yr_tool_stage.h"
+
+#include "../../src/core/yr_log.h"
+#include "../../src/platform/yr_file.h"
+#include "../../src/scene/yr_lit_asset.h"
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <utility>
+
+namespace yr::tool {
+
+    namespace fs = std::filesystem;
+
+    StageDoc::StageDoc() : random_(uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ 0x9e3779b97f4a7c15ull) {}
+
+    StageDoc::~StageDoc() {
+        // 장(엔티티)을 먼저 내리고 맥락을 놓음(풀은 컴포넌트와 함께 쥠 — 순서는 헤더의 선언 역순이지만 분명히 둠)
+        stage_.unload();
+    }
+
+    bool StageDoc::create(Scene3D<>* scene, AssetManager* assets) {
+        manager_ = assets;
+        context_ = std::make_unique<StageSceneContext>(scene);
+        // 빌트인은 편집 표식과 상관없이 그대로(Part&& 길), 게임 부품은 표식을 켠 뒤(update·onReady 안 돎)
+        if (!context_->registerParts<LitMaterial>(registry_)) {
+            LOGERROR("[tool] stage: built-in parts");
+            return false;
+        }
+        registry_.setEditing(true);
+        const size_t builtin = registry_.partCount();
+        yr::game::registerParts(registry_);
+        LOGWITH("[tool] stage parts: built-in", builtin, "game", registry_.partCount() - builtin);
+        return true;
+    }
+
+    void StageDoc::setAssetsDir(const std::string& assetsDir) {
+        assets_ = assetsDir;
+        std::error_code ec;
+        const fs::path root = fs::u8path(assetsDir);
+        if (!fs::is_directory(root, ec)) { return; }
+        std::vector<std::string> packs;
+        for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_regular_file(ec) && it->path().extension() == ".yrpack") { packs.push_back(it->path().u8string()); }
+        }
+        std::sort(packs.begin(), packs.end());
+        for (const std::string& p : packs) {
+            if (std::find(attached_.begin(), attached_.end(), p) != attached_.end()) { continue; }
+            if (attachAssetPack(p.c_str())) {
+                attached_.push_back(p);
+                LOGWITH("[tool] pack attached", p);
+            }
+            else { LOGERROR("[tool] pack attach failed", p, "reason", unsigned(lastAssetReason())); }
+        }
+    }
+
+    std::vector<std::string> StageDoc::listFiles(const char* extension) const {
+        std::vector<std::string> out;
+        std::error_code ec;
+        const fs::path root = fs::u8path(assets_);
+        if (assets_.empty() || !fs::is_directory(root, ec)) { return out; }
+        for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) { continue; }
+            const fs::path& p = it->path();
+            if (p.extension() == ".yrpack" || (extension && p.extension().u8string() != extension)) { continue; }
+            out.push_back(p.lexically_relative(root).generic_u8string());
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    bool StageDoc::parseBound(const std::string& text, StageRecord* out, std::string* error) {
+        uint32_t line = 0;
+        const StageRecord::Result r = StageRecord::parse(text.data(), text.size(), out, &line);
+        if (r != StageRecord::Result::OK) {
+            *error = "parse result " + std::to_string(unsigned(r)) + " line " + std::to_string(line);
+            return false;
+        }
+        // 품기: assets 의 낱개 파일(경로마다 한 번 읽고 기록을 나눠 씀). 돌고 도는 품기는 놓을 때 장이 막습니다(CYCLE).
+        std::vector<StageRecord*> todo{ out };
+        while (!todo.empty()) {
+            StageRecord* rec = todo.back();
+            todo.pop_back();
+            for (size_t i = 0; i < rec->nodes.size(); ++i) {
+                const std::string& path = rec->nodes[i].embed;
+                if (path.empty()) { continue; }
+                auto it = embedded_.find(path);
+                if (it == embedded_.end()) {
+                    std::ifstream f(fs::u8path(assets_) / fs::u8path(path), std::ios::binary);
+                    if (!f) {
+                        *error = "embedded stage not found: " + path;
+                        return false;
+                    }
+                    std::stringstream ss;
+                    ss << f.rdbuf();
+                    const std::string inner = ss.str();
+                    StageRecord parsed;
+                    const StageRecord::Result ir = StageRecord::parse(inner.data(), inner.size(), &parsed, &line);
+                    if (ir != StageRecord::Result::OK) {
+                        *error = "embedded stage " + path + ": parse result " + std::to_string(unsigned(ir)) + " line " + std::to_string(line);
+                        return false;
+                    }
+                    it = embedded_.emplace(path, makeShared<StageRecord, true>(std::move(parsed))).first;
+                    todo.push_back(it->second.get());
+                }
+                rec->bindEmbed(i, it->second);
+            }
+        }
+        return true;
+    }
+
+    bool StageDoc::open(const std::string& path, std::string* error) {
+        std::ifstream f(fs::u8path(assets_) / fs::u8path(path), std::ios::binary);
+        if (!f) {
+            *error = "cannot read " + path;
+            return false;
+        }
+        std::stringstream ss;
+        ss << f.rdbuf();
+        embedded_.clear();
+        StageRecord record;
+        if (!parseBound(ss.str(), &record, error)) { return false; }
+        stage_.unload();
+        history_.clear();
+        open_ = false;
+        // 빈 장에 넣기로 놓음(애셋 칸은 관리자에서 그 자리에서 받음)
+        if (stage_.insert(Stage::NONE, 0, record, registry_, manager_) == Stage::NONE && !record.nodes.empty()) {
+            *error = "place failed, reason " + std::to_string(unsigned(stage_.lastReason()));
+            stage_.unload();
+            return false;
+        }
+        if (stage_.failures()) { LOGWARN("[tool] stage", path, "field errors", stage_.failures(), "last reason", unsigned(stage_.lastReason())); }
+        const uint32_t fixed = assignIds();
+        path_ = path;
+        open_ = true;
+        history_.markSaved();
+        LOGWITH("[tool] stage opened", path, "nodes", stage_.nodeCount(), "new ids", fixed);
+        return true;
+    }
+
+    bool StageDoc::openNew(const std::string& path, std::string* error) {
+        std::error_code ec;
+        if (fs::exists(fs::u8path(assets_) / fs::u8path(path), ec)) { return open(path, error); }
+        if (path.empty() || assets_.empty()) {
+            *error = "no path";
+            return false;
+        }
+        embedded_.clear();
+        stage_.unload();
+        history_.clear();
+        StageRecord empty;
+        stage_.insert(Stage::NONE, 0, empty, registry_, manager_);
+        path_ = path;
+        open_ = true;
+        history_.markSaved();
+        LOGWITH("[tool] new stage", path);
+        return true;
+    }
+
+    bool StageDoc::save(std::string* error) {
+        if (!open_) {
+            *error = "no stage";
+            return false;
+        }
+        const std::string text = stage_.write(registry_);
+        const fs::path file = fs::u8path(assets_) / fs::u8path(path_);
+        std::error_code ec;
+        fs::create_directories(file.parent_path(), ec);
+        fs::path tmp = file;
+        tmp += ".tmp";
+        {
+            std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+            if (!o || !o.write(text.data(), std::streamsize(text.size()))) {
+                *error = "cannot write " + tmp.u8string();
+                return false;
+            }
+        }
+        fs::rename(tmp, file, ec);
+        if (ec) {
+            *error = "cannot replace " + file.u8string() + ": " + ec.message();
+            return false;
+        }
+        history_.markSaved();
+        LOGWITH("[tool] stage saved", path_, "bytes", text.size());
+        return true;
+    }
+
+    uint64_t StageDoc::freshId() {
+        for (;;) {
+            const uint64_t id = random_();
+            if (id == 0) { continue; }
+            bool used = false;
+            for (uint32_t i = 0; i < stage_.nodeSlots() && !used; ++i) { used = stage_.nodeView(i).id == id; }
+            if (!used) { return id; }
+        }
+    }
+
+    uint32_t StageDoc::assignIds() {
+        uint32_t fixed = 0;
+        std::set<std::pair<uint64_t, uint64_t>> seen;
+        // 칸 번호 순(품은 노드가 안쪽보다 앞)이라 품은 노드의 번호를 먼저 고친 뒤 안쪽의 범위를 셉니다.
+        for (uint32_t i = 0; i < stage_.nodeSlots(); ++i) {
+            const Stage::NodeView v = stage_.nodeView(i);
+            if (detail::EntityInternal::isEmpty(v.entity) || v.expanded) { continue; }   // 떼어 간 것·모델 펼치기 노드는 번호 없음
+            if (v.id != 0 && seen.insert({ v.scope, v.id }).second) { continue; }
+            if (v.id != 0 && v.embedRoot == Stage::NONE) { LOGWARN("[tool] duplicate node id renumbered:", std::string(v.path), v.id); }
+            uint64_t id = 0;
+            if (v.embedRoot != Stage::NONE && v.id == 0) {
+                // 품은 장의 안쪽 노드(파일에 번호 없음): 품은 노드 안 경로(열쇠 없으면 품은 맨 위 노드에서의 칸 거리)로 정해진 번호 —
+                // 품은 노드를 다시 놓아도(편집 API) 같은 번호가 되어 명령이 다시 찾음. 범위가 품은 노드마다 다름.
+                const size_t slash = v.path.find('/');
+                const std::string local = (slash != std::string_view::npos && v.path[0] != '#') ? std::string(v.path.substr(slash + 1))
+                                                                                             : "#" + std::to_string(i - v.embedRoot);
+                id = StageKey(local).hash;
+                if (id == 0 || !seen.insert({ v.scope, id }).second) { id = freshId(); }
+            }
+            else { id = freshId(); }
+            stage_.setNodeId(i, id);
+            seen.insert({ v.scope, id });
+            if (v.embedRoot == Stage::NONE) { ++fixed; }
+        }
+        return fixed;
+    }
+}
