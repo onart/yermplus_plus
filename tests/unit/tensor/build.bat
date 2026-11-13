@@ -6,6 +6,8 @@ rem   build.bat asan      same with /fsanitize=address
 rem   build.bat bench     /O2 /DNDEBUG; runs the bandwidth measurement (test_tensor.exe bench)
 rem   build.bat mmbench   /O2 /DNDEBUG; runs the matmul measurement (test_tensor.exe mmbench)
 rem   build.bat mut       like check without running; used by the mutation runner with TENSOR_SRC set
+rem   build.bat ndk       Android NDK clang++ aarch64 (scalar + NEON stages, NDEBUG off, no alert tests): build only, run on the
+rem                       device with adb (test_tensor [forcepar|bench|mmbench|parbench])
 rem yr_tensor_avx2.cpp and yr_tensor_matmul_avx2.cpp get /arch:AVX2 like yr_apply_simd_flags does in the engine build.
 rem Set TENSOR_SRC to compile the tensor sources from another directory (mutation copies).
 
@@ -15,6 +17,7 @@ set "MODE=%~1"
 if "%MODE%"=="" set "MODE=check"
 set "OUT=%ROOT%\build\unit\tensor\%MODE%"
 if "%TENSOR_SRC%"=="" set "TENSOR_SRC=%ROOT%\src\math"
+if "%MODE%"=="ndk" goto :ndk
 
 rem vcvars once: skip when the caller already ran it (mutation runner).
 if defined VCToolsInstallDir goto :have_vc
@@ -53,3 +56,10 @@ rem Twice: default thresholds, then every operation forced through the thread po
 "%OUT%\test_tensor.exe" || exit /b 1
 "%OUT%\test_tensor.exe" forcepar
 exit /b %ERRORLEVEL%
+
+:ndk
+if not exist "%OUT%\" mkdir "%OUT%"
+set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -static-libstdc++ -DYR_INTERNAL -DYR_NO_LOG -I"%ROOT%\src\math" -o "%OUT%\test_tensor" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_hardware.cpp" || exit /b 1
+echo ndk build OK: %OUT%\test_tensor
+exit /b 0

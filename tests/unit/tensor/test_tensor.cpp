@@ -10,10 +10,10 @@
 #include "../../../src/math/yr_tensor.h"
 #include "../../../src/core/yr_app.h"
 
-#define NOMINMAX
-#include <Windows.h>
-
-#include <immintrin.h>
+#if defined(_WIN32)
+#   define NOMINMAX
+#   include <Windows.h>
+#endif
 
 #include <thread>
 #include <chrono>
@@ -27,6 +27,11 @@
 
 using namespace yr;
 
+// 기준식의 a * b + c 는 곱한 뒤 더하기입니다 — clang(NDK)은 기본으로 FMA 로 합치므로 엔진(yr_tensor.cpp)처럼 끕니다.
+#if defined(__clang__)
+#   pragma clang fp contract(off)
+#endif
+
 // ---------------------------------------------------------------- 시험 틀
 
 static HardwareInfo g_hw;
@@ -38,6 +43,7 @@ static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 #define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d [%s]: %s\n", __FILE__, __LINE__, g_stageName, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
 
 static volatile long g_alerts = 0;
+#if defined(_WIN32)
 static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
     if (e->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT) {
         ++g_alerts;
@@ -46,6 +52,9 @@ static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
+#endif
+// ARM(NDK clang)의 알림은 __builtin_trap(돌아오지 않음)이라 세고 넘길 수 없습니다 — 알림 시험은 Windows 에서만 돌고(단계와 무관한 앞면 검사),
+// ARM 에서 뜻밖의 알림은 SIGTRAP 으로 죽어 실패로 드러납니다.
 #define EXPECT_ALERTS(n, ...) do { const long before_ = g_alerts; __VA_ARGS__; CHECK(g_alerts - before_ == (n)); } while (0)
 
 static const char* g_stageName = "-";
@@ -870,9 +879,11 @@ static void testThreads() {
         t2.join();
         CHECK(okA && okB);
     }
-    // 조절 API: 모르는 갈래는 알림
+    // 조절 API: 모르는 갈래는 알림(알림 시험이라 Windows 에서만)
+#if defined(_WIN32)
     EXPECT_ALERTS(1, tensor::setParallelThreshold(TensorWork(7), 5));
     EXPECT_ALERTS(1, CHECK(tensor::parallelThreshold(TensorWork(7)) == ~size_t(0)));
+#endif
     tensor::setWorkerCount(defWorkers);
     tensor::setParallelThreshold(TensorWork::ELEMENTWISE, keep[0]);
     tensor::setParallelThreshold(TensorWork::REDUCE, keep[1]);
@@ -989,11 +1000,14 @@ static void bench(const std::vector<Stage>& stages) {
     }
 }
 
+#if !defined(YR_SIMD_NEON)
 // peak_avx2.cpp(/arch:AVX2): 단일 스레드 FMA 최고치(GFLOPS)와 FMA 한 사슬의 초당 횟수.
 double measureFmaPeakGflops(float* sink);
 double measureFmaChainPerSec(float* sink);
+#endif
 
 static void mmbench(const std::vector<Stage>& stages, bool hasAvx2) {
+#if !defined(YR_SIMD_NEON)
     if (hasAvx2) {
         float s0 = 0, s1 = 0;
         const double peak = measureFmaPeakGflops(&s0);
@@ -1003,6 +1017,9 @@ static void mmbench(const std::vector<Stage>& stages, bool hasAvx2) {
         const double ghz = chain * 4 / 1e9;
         std::printf("measured single-thread AVX2 FMA peak: %.1f GFLOPS (12 independent chains); clock from FMA latency chain: %.2f GHz -> theoretical %.1f GFLOPS\n", peak, ghz, ghz * 32);
     }
+#else
+    (void)hasAvx2;
+#endif
     const size_t sizes[] = { 128, 256, 512, 1024 };
     for (size_t n : sizes) {
         Buf ba(n * n), bb(n * n), bo(n * n);
@@ -1030,11 +1047,17 @@ static void mmbench(const std::vector<Stage>& stages, bool hasAvx2) {
 }
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
     AddVectoredExceptionHandler(1, onBreak);
+#endif
     const SimdLevel native = detail::detectHardware().simd;
     if (argc > 1 && std::strcmp(argv[1], "mmbench") == 0) {
+#if defined(YR_SIMD_NEON)
+        std::vector<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::NEON, "neon", 4, true } };
+#else
         std::vector<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
         if (native == SimdLevel::AVX2) { st.push_back({ SimdLevel::AVX2, "avx2", 8, true }); }
+#endif
         mmbench(st, native == SimdLevel::AVX2);
         return 0;
     }
@@ -1051,6 +1074,10 @@ int main(int argc, char** argv) {
         std::printf("forcepar: thresholds 0, %u workers\n", tensor::workerCount());
     }
     const bool benchMode = argc > 1 && std::strcmp(argv[1], "bench") == 0;
+#if defined(YR_SIMD_NEON)
+    // NEON 단계: 4 칸, fma·axpy·lerp·dot·matmul 이 FMA(yr_tensor.cpp·yr_tensor_matmul.cpp 의 NEON 판)
+    std::vector<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::NEON, "neon", 4, true } };
+#else
     std::vector<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
     if (!benchMode) {
         stages.push_back({ SimdLevel::SSE3, "sse3>sse2", 4, false });
@@ -1058,6 +1085,7 @@ int main(int argc, char** argv) {
     }
     if (native == SimdLevel::AVX2) { stages.push_back({ SimdLevel::AVX2, "avx2", 8, true }); }
     else { std::printf("note: this CPU has no AVX2+FMA; avx2 stage not tested\n"); }
+#endif
 
     if (benchMode) {
         bench(stages);
@@ -1076,9 +1104,13 @@ int main(int argc, char** argv) {
         }
     }
     g_hw.simd = native;
+#if defined(_WIN32)
     g_stageName = "alerts";
     testAlertsAndTensor();
     testMatmulAlerts();
+#else
+    std::printf("note: alert tests skipped (trap cannot be counted on this platform)\n");
+#endif
     g_stageName = "threads";
     for (const Stage& st : stages) {
         g_hw.simd = st.level;
