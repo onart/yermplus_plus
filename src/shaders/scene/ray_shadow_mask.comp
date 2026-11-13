@@ -1,0 +1,106 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+// 광선 그림자 마스크 패스(spec-09d RTD-a, yr_ray_shadow_mask.h 머리말 "실행"). 마스크 텍셀 하나에 스레드 하나(8×8 묶음).
+//   대표    텍셀 t 의 대표 픽셀 = t × 배율 + 배율 / 2(입력 안으로 자름). 깊이가 0(먼 면)이면 모든 비트 1·안내 0.
+//   점      위치 = 픽셀·깊이 → 월드(view_ray.glsl 과 같은 식), 법선 = 입력 부호화를 푼 것. 안내에 뷰 깊이·법선 팔면체를 씁니다.
+//   광선    빛 번호 b(빛 블록 번호)마다, 광선 그림자 표시가 있고 미리 거름(아래)을 지나면 광선 하나: 원점 = 점 + 법선 × YR_RAY_MASK_NORMAL_OFFSET,
+//           방향광은 빛 반대쪽으로 YR_RAY_MASK_DIRECTIONAL_LENGTH, 점·스폿은 빛 위치까지 거리 − YR_RAY_MASK_LIGHT_MARGIN. 깃발은 첫 맞음에서
+//           끝냄 + 불투명, 인스턴스 마스크 SCENE_RAY_MASK_OPAQUE(반투명은 가리지 않음 — spec-09d 축 6). 맞으면 그 비트 0.
+//   거름    광선을 쏘지 않고 비트 1: 표시 없음, 세기 × 색 0, N·L ≤ 0, 점·스폿이 범위 밖(d ≥ 범위 — 창 0), 스폿 원뿔 밖(cos ≤ cos 바깥).
+//           조명이 그 빛에서 0 이거나 그림자를 보지 않는 경우라 1 이어도 결과가 같습니다.
+// 세트 0(씀) = 마스크 단어 + 안내, 세트 1 = 마스크 컴퓨트 판(보기 UBO + 그 씬의 TLAS, light_layout.glsl YR_RAY_MASK_COMPUTE), 세트 2(읽음) = 마스크 값 + 광선 그림자 표시 비트 +
+// 입력(깊이·법선) + 점 샘플러.
+#define YR_RAY_MASK_COMPUTE
+#define YR_LIGHT_NO_INSTANCE
+#include "light_layout.glsl"
+#include "gbuffer.glsl"
+
+// 시작점 밀기(월드, RT2 visibility_rayquery.glsl 과 같은 값)
+#define YR_RAY_MASK_NORMAL_OFFSET 0.01
+// 점·스폿 광선 끝을 빛 앞에서 멈추는 여유(월드)
+#define YR_RAY_MASK_LIGHT_MARGIN 0.01
+// 방향광 광선 길이
+#define YR_RAY_MASK_DIRECTIONAL_LENGTH 1.0e4
+// SCENE_RAY_MASK_OPAQUE(yr_scene.h)
+#define YR_RAY_MASK_OPAQUE 0x01
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer MaskWords { uint words[]; } maskOut;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D guideOut;
+layout(set = 2, binding = 0, std140) uniform RayShadowMaskParams {
+    uvec4 mask;             // 마스크 너비, 높이, 배율, 구획 수
+    uvec4 source;           // 입력 너비, 높이, 구획 하나의 단어 수, 입력 법선 부호화(0 팔면체·1 G 버퍼)
+    uvec4 lights;           // 빛 수, 0, 0, 0
+} params;
+layout(set = 2, binding = 1, std430) readonly buffer RayShadowBits { uint bits[]; } casting;   // 빛 번호마다 광선 그림자 표시
+layout(set = 2, binding = 2) uniform texture2D sources[2];   // 깊이, 법선
+layout(set = 2, binding = 3) uniform sampler pointSampler;
+
+void main() {
+    uvec2 t = gl_GlobalInvocationID.xy;
+    uvec2 size = params.mask.xy;
+    if (t.x >= size.x || t.y >= size.y) { return; }
+    uint scale = params.mask.z, layers = params.mask.w, plane = params.source.z;
+    uint texel = t.y * size.x + t.x;
+    uvec2 p = min(t * scale + uvec2(scale / 2u), params.source.xy - 1u);
+    float z = texelFetch(sampler2D(sources[0], pointSampler), ivec2(p), 0).r;
+    if (z <= 0.0) {   // 먼 면(역 Z): 그린 것 없음
+        for (uint l = 0u; l < layers; ++l) { maskOut.words[l * plane + texel] = 0xFFFFFFFFu; }
+        imageStore(guideOut, ivec2(t), vec4(0.0));
+        return;
+    }
+    vec4 k = view.pixelToNdc;
+    vec2 fc = vec2(p) + 0.5;
+    vec4 h = view.invViewProj * vec4(fc.x * k.x - 1.0, fc.y * k.y - sign(k.y), z * k.z + (1.0 - k.z), 1.0);
+    vec3 world = h.xyz / h.w;
+    vec4 e = texelFetch(sampler2D(sources[1], pointSampler), ivec2(p), 0);
+    vec3 n;
+    if (params.source.w == 0u) {   // 팔면체 [-1, 1]²(lit_depth_normal.frag)
+        n = vec3(e.xy, 1.0 - abs(e.x) - abs(e.y));
+        if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0); }
+        n = normalize(n);
+    }
+    else {
+        n = yrGBufferDecodeNormal(e.rgb);
+    }
+    vec2 o = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+    if (n.z < 0.0) { o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0); }
+    imageStore(guideOut, ivec2(t), vec4((view.view * vec4(world, 1.0)).z, o, 0.0));
+
+    vec3 origin = world + n * YR_RAY_MASK_NORMAL_OFFSET;
+    uint count = min(params.lights.x, yrLightCount());
+    for (uint l = 0u; l < layers; ++l) {
+        uint word = 0xFFFFFFFFu;
+        uint first = l * 32u, last = min(first + 32u, count);
+        for (uint b = first; b < last; ++b) {
+            if (((casting.bits[b >> 5u] >> (b & 31u)) & 1u) == 0u) { continue; }
+            YrLight light = view.lights[b];
+            vec3 c = light.colorIntensity.rgb * light.colorIntensity.w;
+            if (max(c.r, max(c.g, c.b)) <= 0.0) { continue; }
+            int type = int(light.directionType.w + 0.5);
+            vec3 dir;
+            float tMax;
+            if (type == YR_LIGHT_DIRECTIONAL) {
+                dir = -light.directionType.xyz;
+                tMax = YR_RAY_MASK_DIRECTIONAL_LENGTH;
+            }
+            else {
+                vec3 toLight = light.positionRange.xyz - world;
+                float d = length(toLight);
+                if (d >= light.positionRange.w || d <= 0.0) { continue; }   // 범위 밖(창 0)
+                dir = toLight / d;
+                if (type == YR_LIGHT_SPOT && dot(-dir, light.directionType.xyz) <= light.spot.y) { continue; }   // 원뿔 밖
+                tMax = distance(light.positionRange.xyz, origin) - YR_RAY_MASK_LIGHT_MARGIN;
+                if (tMax <= 0.0) { continue; }
+            }
+            if (dot(n, dir) <= 0.0) { continue; }   // 빛을 등짐
+            rayQueryEXT q;
+            rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, YR_RAY_MASK_OPAQUE, origin, 0.0, dir, tMax);
+            while (rayQueryProceedEXT(q)) {}
+            if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) { word &= ~(1u << (b - first)); }
+        }
+        maskOut.words[l * plane + texel] = word;
+    }
+}

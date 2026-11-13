@@ -24,6 +24,7 @@ namespace yr {
     GpuTestBlock* createProxyBoxBlock();
     GpuTestBlock* createRayQueryBlock();
     GpuTestBlock* createRtShadowBlock();
+    GpuTestBlock* createRtMaskBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -58,6 +59,7 @@ namespace yr {
         { "proxybox", "RT1 PROCEDURAL_AABB proxy box with conservative depth vs raster box (mutual occlusion, CPU ray-traced reference), NONE not drawn, scene instance storage buffer contents (frames > 6)", createProxyBoxBlock },
         { "rayquery", "RT2 acceleration structures (3 mesh position layouts, moving instance, BLAS swap) + ray query shadow vs a CPU ray tracer (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRayQueryBlock },
         { "rtshadow", "RT2 lit directional shadow: shadow map (left) vs ray query via SceneAccelBuilder (right), HDR forward, moving box (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtShadowBlock },
+        { "rtmask", "RTD-a ray shadow mask: reference (shadow map, or ray query inline with YR_RTMASK_REF=inline) | RAY_MASK (FULL/HALF/QUARTER by frame, capture 6,7,8,9,10), HDR forward (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },

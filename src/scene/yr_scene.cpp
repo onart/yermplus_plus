@@ -2,6 +2,7 @@
 #include "yr_cluster.h"
 #include "yr_material.h"
 #include "yr_probe_gi.h"
+#include "yr_ray_shadow_mask.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -1078,6 +1079,7 @@ namespace yr {
 
     View3D::~View3D() {
         if (probeGI) { probeGI->view = nullptr; }
+        if (rayShadowMask) { rayShadowMask->view = nullptr; }
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             std::vector<View3D*>& v = l.scene->views;
@@ -1197,6 +1199,16 @@ namespace yr {
         if (p) { p->view = this; }
         probeSet = ShaderResourceSet();
         for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
+    }
+
+    void View3D::setRayShadowMask(RayShadowMask* m) {
+        if (m == rayShadowMask) { return; }
+        if (rayShadowMask) { rayShadowMask->view = nullptr; }
+        if (m && m->view) { m->view->setRayShadowMask(nullptr); }
+        rayShadowMask = m;
+        if (m) { m->view = this; }
+        rayMaskSet = ShaderResourceSet();
+        for (const detail::GfxObject*& h : rayMaskHandles) { h = nullptr; }
     }
 
     const ShaderResourceSet& View3D::rayQueryViewSet(uint32_t sceneIndex) const {
@@ -1436,6 +1448,7 @@ namespace yr {
             const Scene3DBase& sc = *l.scene;
             const uint32_t viewIndex = static_cast<uint32_t>(&l - links.data()) * comboCount + combo;   // 세트 1 칸 (씬, 조합)
             const ShaderResourceSet* rayQuerySet = l.rayQuerySet ? &l.rayQuerySet : nullptr;   // 머리말 "광선"
+            const ShaderResourceSet* maskSet = rayMaskSet && static_cast<uint32_t>(&l - links.data()) == rayMaskScene ? &rayMaskSet : nullptr;   // 머리말 "마스크"
             bool gatheredScene = false;
             for (uint32_t p = 0; p < target->passCount; ++p) {
                 const ScenePass kind = target->passes[p];
@@ -1466,7 +1479,9 @@ namespace yr {
                     if (rayQueryItem && !rayQuerySet) { continue; }   // 이 씬에 광선 판이 없음
                     const bool probeItem = m && m->usesProbeViewSet(kind);
                     if (probeItem && !probeSet) { continue; }         // 프로브 판이 없음(머리말 "프로브")
-                    const bool variant = !rayQueryItem && !probeItem && clusteredPass && m && m->hasLightClusterShaders(kind);
+                    const bool maskItem = m && m->usesRayShadowMaskViewSet(kind);
+                    if (maskItem && !maskSet) { continue; }           // 이 씬에 마스크 판이 없음(머리말 "마스크")
+                    const bool variant = !rayQueryItem && !probeItem && !maskItem && clusteredPass && m && m->hasLightClusterShaders(kind);
                     const Pipeline* pipeline = m ? m->pipeline(kind, layout, variant) : nullptr;
                     if (!pipeline) { continue; }
                     const SceneGeometry& d = item.getGeometry();
@@ -1476,7 +1491,7 @@ namespace yr {
                     DrawItem di;
                     di.pipeline = pipeline;
                     if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
-                    di.sets[SCENE_VIEW_SET] = rayQueryItem ? rayQuerySet : probeItem ? &probeSet : variant ? &clusterSet : &set;
+                    di.sets[SCENE_VIEW_SET] = rayQueryItem ? rayQuerySet : probeItem ? &probeSet : maskItem ? maskSet : variant ? &clusterSet : &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
                     di.dynamicIndices = dynamicIndices;
@@ -1710,6 +1725,12 @@ namespace yr {
                 shadowUsed += want;
             }
             lb.counts = uvec4(static_cast<uint32_t>(blockCount), shadowUsed, static_cast<uint32_t>(std::min(directional, blockCount)), 0);
+            // 광선 그림자 표시(머리말 "마스크"): 빛 번호(블록 번호)마다 한 비트.
+            l.rayShadowBits.assign((blockCount + 31) / 32, 0u);
+            for (size_t j = 0; j < blockCount; ++j) {
+                const LightCandidate& c = lightCandidates[j];
+                if (sc.lightBlocks[c.motion].lights[c.index]->rayShadow) { l.rayShadowBits[j >> 5] |= 1u << (j & 31); }
+            }
             if (clustered) {
                 for (size_t j = 0; j < chosen && l.clusterLights.size() < clusterSceneLimit; ++j) {
                     const LightCandidate& c = lightCandidates[j];
@@ -2166,6 +2187,74 @@ namespace yr {
             for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
         }
 
+        // 8e. 마스크 판(머리말 "마스크"): 노드 빌더의 씬(없으면 씬 0)의 첫 조합 칸·빛 수·표시 비트와 세트 1 버퍼를 노드에 주고, 노드가 이번에
+        //     돌면 든 핸들이 바뀔 때 판을 다시 만듭니다(정적 UBO 0 + 보통 판 UBO 1 + 단어 2 + 아틀라스 3 + 안내 4 + 비교 5 + 점 6).
+        bool maskRunning = false;
+        if (rayShadowMask && set && rayShadowMask->isCreated()) {
+            uint32_t maskScene = 0;
+            const SceneAccelBuilder* maskAccel = rayShadowMask->getAccel();
+            for (size_t k = 0; maskAccel && k < links.size(); ++k) {
+                if (links[k].scene == maskAccel->getScene()) { maskScene = static_cast<uint32_t>(k); break; }
+            }
+            if (maskAccel && maskScene < links.size() && links[maskScene].scene == maskAccel->getScene()) {
+                const Link& ml = links[maskScene];   // 빛 블록은 5 단계, 세트 1 버퍼는 8 단계에서 만듦
+                maskRunning = rayShadowMask->update(rayQuery ? buffer : UniformBuffer(), maskScene * static_cast<uint32_t>(combos.size()), ml.lights.counts.x,
+                                                    ml.rayShadowBits);
+            }
+            else {
+                static const std::vector<uint32_t> none;
+                rayShadowMask->update(UniformBuffer(), 0, 0, none);   // 돌지 않음
+            }
+            rayMaskScene = maskScene;
+            if (maskRunning) {
+                const detail::GfxObject* now[6] = { rayShadowMask->params.get(), buffer.get(), rayShadowMask->words.get(), atlas.get(),
+                    rayShadowMask->guideTexture.get(), rayShadowMask->pointSampler.get() };
+                if (!rayMaskSet || std::memcmp(now, rayMaskHandles, sizeof(now)) != 0) {
+                    ShaderSetLayout layout{};
+                    std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
+                    std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
+                    layout.readonlyStorage = 1u;
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 2;   // 아틀라스 · 안내
+                    layout.textureSplits = 1u << 1;                                                  // 변수 둘(yr_shader_format.h "바인딩 모델")
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 2;           // 비교 · 점
+                    layout.samplerSplits = 1u << 1;
+                    const UniformBuffer* statics[1] = { &rayShadowMask->params };
+                    const UniformBuffer* dynamics[1] = { &buffer };
+                    const StorageBuffer* storages[1] = { &rayShadowMask->words };
+                    const Texture* textures[2] = { &atlas, &rayShadowMask->guideTexture };
+                    const Sampler* samplers[2] = { &shadowSampler, &rayShadowMask->pointSampler };
+                    ShaderResourceSetCreationOptions so;
+                    so.layout = &layout;
+                    so.uniformBuffers = statics;
+                    so.uniformBufferCount = 1;
+                    so.dynamicUniformBuffers = dynamics;
+                    so.dynamicUniformBufferCount = 1;
+                    so.storageBuffers = storages;
+                    so.storageBufferCount = 1;
+                    so.textures = textures;
+                    so.textureCount = 2;
+                    so.samplers = samplers;
+                    so.samplerCount = 2;
+                    rayMaskSet = Graphics::createShaderResourceSet(so);
+                    if (rayMaskSet) { std::memcpy(rayMaskHandles, now, sizeof(now)); }
+                    else {
+                        if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !rayMaskAlerted) {
+                            YR_DEBUG_ALERT("View3D: 세트 1 마스크 판을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                            rayMaskAlerted = true;
+                        }
+                        for (const detail::GfxObject*& h : rayMaskHandles) { h = nullptr; }
+                    }
+                }
+            }
+        }
+        if (!maskRunning && rayMaskSet) {
+            rayMaskSet = ShaderResourceSet();
+            for (const detail::GfxObject*& h : rayMaskHandles) { h = nullptr; }
+        }
+
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.
         for (const Target& t : targets) {
@@ -2282,6 +2371,8 @@ namespace yr {
                 AccelerationInstance a;
                 std::memcpy(a.transform, b.records[i].world, sizeof(a.transform));
                 a.customIndex = base + i;
+                const Material* material = b.items[i]->getMaterial();   // 머리말 "광선" — 반투명은 그림자 광선에 가리지 않음
+                a.mask = material && material->isTranslucent() ? SCENE_RAY_MASK_TRANSLUCENT : SCENE_RAY_MASK_OPAQUE;
                 a.bottomLevel = &it->second.blas;
                 instances.push_back(a);
                 instanceBlas.push_back(it->second.blas.get());

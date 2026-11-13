@@ -44,6 +44,13 @@
 //           그림자 맵 그대로. 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_rayquery.*(세트 1 광선 판,
 //           Material::setRayQueryViewSet)이고, 보기는 그 씬의 SceneAccelBuilder TLAS 로 만든 광선 판 세트 1(View3D::rayQueryViewSet)로
 //           그립니다(없으면 그 종류를 그리지 않음). 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다. forward+ 변형은 없습니다.
+//           마스크 판(LitShadowMode::RAY_MASK, spec-09d RTD): 모든 빛의 가시성을 광선 그림자 마스크(yr_ray_shadow_mask.h)에서 읽습니다
+//           (조명 셰이더는 광선을 쏘지 않음, 빛의 광선 그림자 표시 SceneLightBase::setRayShadow 를 봄). 빌트인 조각 셰이더로 만든 머티리얼의
+//           불투명·반투명 조리법이 lit_raymask.*(세트 1 마스크 판, Material::setRayShadowMaskViewSet)이고, 보기는 View3D::setRayShadowMask
+//           로 준 노드의 판(View3D::rayShadowMaskViewSet)으로 그립니다(없으면 그 종류를 그리지 않음). 그림자 종류를 등록하지 않으므로
+//           (shadow() 가 빈 값) 아틀라스 노드·CSM 이 필요 없습니다(spec-09d 축 5). 깊이 선행·G 버퍼 종류는 보통 판이고 forward+ 변형은 없습니다.
+//           HDR 출력만, RAY_QUERY 백엔드만(아니면 RAY_QUERY 판과 같이 조용히 false — 고르기는 윗단이 supports(RAY_QUERY)로). 반투명 면은
+//           뒤 불투명 면의 마스크를 읽습니다(알려진 틀림, yr_ray_shadow_mask.h "읽는 계약").
 //   간접광  LitPipeline 을 만들 때 고릅니다(LitIndirectMode, spec-09b Q7). AMBIENT 는 씬의 반구 환경광, PROBES 는 프로브 GI(yr_probe_gi.h)의
 //           irradiance 입니다(확산 = 기본색 × E / π — lit_lighting.glsl yrLitAmbient). PROBES 판은 HDR 출력·SHADOW_MAP 만 되고(다른 꼴은
 //           알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_probe.*(세트 1 프로브 판,
@@ -131,6 +138,8 @@ namespace yr {
         SHADOW_MAP,
         /// 방향광은 TLAS 에 광선 하나(ray query), 점·스폿은 그림자 맵. HDR 출력만, Graphics::supports(RAY_QUERY) 인 백엔드만.
         RAY_QUERY,
+        /// 모든 빛을 광선 그림자 마스크에서 읽음(머리말 "그림자", spec-09d RTD). 그림자 종류 없음. HDR 출력만, RAY_QUERY 백엔드만.
+        RAY_MASK,
     };
 
     /// LitPipeline 의 간접광 꼴(머리말 "간접광", spec-09b Q7).
@@ -182,6 +191,7 @@ namespace yr {
         /// 등록하지 않음). 디바이스가 없거나 잃었으면(DEVICE_LOST) 조용히, 그 밖에는 디버그에서 알립니다. 출력이 열거형 밖이면 알린 뒤 false.
         /// shadowMode 가 RAY_QUERY 이면 불투명·반투명 조각·정점 셰이더가 ray query 판(lit_rayquery.*, 세트 1 광선 판)이고 forward+ 판을
         /// 만들지 않습니다. HDR 출력이 아니면 알린 뒤 false, 셰이더를 만들지 못하면(RAY_QUERY 없는 백엔드 — Graphics::lastReason) false.
+        /// RAY_MASK 도 같은 규칙이고 셰이더는 마스크 판(lit_raymask.*)이며 그림자 종류를 등록하지 않습니다(shadow() 가 빈 값).
         /// 이미 만든 것과 그림자 꼴이 다르면 알린 뒤 false. vertexFormat 은 이 파이프라인의 모든 조리법(depthPrepassOptions 와 머티리얼)의
         /// 정점 꼴입니다(머리말 "정점"). 열거형 밖이거나 이미 만든 것과 다르면 알린 뒤 false.
         /// indirect 는 간접광 꼴(머리말 "간접광")이고 이미 만든 것과 다르면 알린 뒤 false 입니다.
@@ -198,7 +208,7 @@ namespace yr {
         ScenePass transparent() const noexcept { return kinds[2]; }
         /// 깊이 선행·불투명·반투명 순서의 PASS_COUNT 개(addTarget 에 그대로).
         const ScenePass* passes() const noexcept { return kinds; }
-        /// 그림자 종류(앞→뒤). passes() 에 들지 않고 아틀라스 노드에 따로 줍니다(머리말 "그림자").
+        /// 그림자 종류(앞→뒤). passes() 에 들지 않고 아틀라스 노드에 따로 줍니다(머리말 "그림자"). RAY_MASK 판은 빈 값.
         ScenePass shadow() const noexcept { return shadowKind; }
         /// G 버퍼 쓰기 종류(앞→뒤, 머리말 "G 버퍼"). passes() 에 들지 않습니다.
         ScenePass gbuffer() const noexcept { return gbufferKind; }
@@ -246,6 +256,7 @@ namespace yr {
         ShaderModule clusterFragmentShader;
         ShaderModule clusterSrgbFragmentShader;
         ShaderModule rayQueryVertexShader;  // RAY_QUERY 판(세트 1 광선 판, SHADOW_MAP 이면 빔) — 조각은 fragmentShader 자리
+        ShaderModule rayMaskVertexShader;   // RAY_MASK 판(세트 1 마스크 판, 아니면 빔) — 조각은 fragmentShader 자리
         ShaderModule probeVertexShader;     // PROBES 판(세트 1 프로브 판, AMBIENT 면 빔) — 조각은 fragmentShader 자리
         ShaderModule depthNormalFragmentShader;   // 깊이·법선 선행(lit_depth_normal.frag)
         Texture white;

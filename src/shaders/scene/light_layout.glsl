@@ -5,7 +5,9 @@
 // forward+: 넣기 전에 YR_LIGHT_CLUSTERS 를 정하면 세트 1 이 클러스터 판입니다(yr_scene.h 머리말 "forward+": 동적 UBO 0 + 클러스터 칸
 // 동적 저장 버퍼 1 + 아틀라스 2 + 비교 샘플러 3, 칸 꼴은 yr_cluster.h). 그 판은 저장 버퍼가 있는 백엔드에만 굽습니다(#pragma yr_backends).
 // 같은 세트를 쓰는 단계는 모두 같은 판이어야 합니다(정점 셰이더 포함). 광선 판: 넣기 전에 YR_RAY_QUERY 를 정하면 세트 1 끝에 TLAS(바인딩 3)가
-// 붙습니다(spec-09a RT2, Vulkan·D3D12 만 — #pragma yr_ray_query). 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
+// 붙습니다(spec-09a RT2, Vulkan·D3D12 만 — #pragma yr_ray_query). 마스크 판: 넣기 전에 YR_RAY_MASK 를 정하면 세트 1 이 광선 그림자 마스크 판입니다
+// (spec-09d RTD, yr_scene.h 머리말 "마스크": 정적 UBO 마스크 값 0 · 보기 1 · 마스크 단어 2 · 아틀라스 3 · 안내 4 · 비교 5 · 점 6, 읽기는
+// visibility_raymask.glsl). 프로브·클러스터·광선 판과 함께 쓰지 않습니다. 빛은 블록 앞 방향광(yrDirectionalLightCount)을 돈 뒤
 // 픽셀의 클러스터(yrClusterIndex) 목록(yrClusterLightCount·yrClusterLight)을 돕니다(lit_main.glsl).
 #ifndef YR_LIGHT_LAYOUT_GLSL_
 #define YR_LIGHT_LAYOUT_GLSL_
@@ -43,8 +45,13 @@ struct YrShadow {
 #endif
 #endif
 #ifdef YR_PROBE_GI
+#if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY) || defined(YR_RAY_MASK)
+#error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY or YR_RAY_MASK
+#endif
+#define YR_VIEW_BINDING 1
+#elif defined(YR_RAY_MASK)
 #if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
-#error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
+#error YR_RAY_MASK with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
 #endif
 #define YR_VIEW_BINDING 1
 #else
@@ -69,6 +76,29 @@ YR_DYNAMIC_UBO(1, YR_VIEW_BINDING, View) {
 } view;
 #if defined(YR_PROBE_GI)
 #include "probe_layout.glsl"
+#elif defined(YR_RAY_MASK)
+// 마스크 판(yr_ray_shadow_mask.h 머리말 "읽는 계약"). 값은 RayShadowMask 가 프레임마다 씁니다.
+layout(set = 1, binding = 0, std140) uniform RayShadowMaskParams {
+    uvec4 mask;             // 마스크 너비, 높이, 배율(1·2·4), 구획 수(빛 32 개마다 하나)
+    uvec4 source;           // 입력 너비, 높이, 구획 하나의 단어 수(마스크 너비 × 높이), 입력 법선 부호화(0 팔면체·1 G 버퍼)
+    uvec4 lights;           // 빛 수(빛 번호 범위), 0, 0, 0
+} rayMaskParams;
+// 단어 = words[구획 × 단어 수 + y × 마스크 너비 + x], 빛 번호 b 는 구획 b / 32 의 비트 b % 32(1 = 빛이 닿음).
+layout(set = 1, binding = 2, std430) readonly buffer RayShadowMaskWords {
+    uint words[];
+} rayMaskWords;
+layout(set = 1, binding = 3) uniform texture2D shadowAtlas;
+// 안내(마스크 텍셀마다 대표 픽셀): x = 뷰 공간 깊이(> 0, 먼 면 0), yz = 법선 팔면체 [-1, 1]², w = 0.
+layout(set = 1, binding = 4) uniform texture2D rayMaskGuide;
+layout(set = 1, binding = 5) uniform samplerShadow shadowSampler;
+layout(set = 1, binding = 6) uniform sampler rayMaskSampler;
+#elif defined(YR_RAY_MASK_COMPUTE)
+// 마스크 컴퓨트 판(RayShadowMask 의 마스크 패스만, ray_shadow_mask.comp): 보기 0 + TLAS 1. 그림자 아틀라스가 없어 yrShadow·yrShadowSlot 을
+// 빼냅니다. 넣는 셰이더는 GL_EXT_ray_query 를 켜고 #pragma yr_ray_query 를 적습니다.
+#if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
+#error YR_RAY_MASK_COMPUTE with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
+#endif
+layout(set = 1, binding = 1) uniform accelerationStructureEXT yr_tlas;
 #elif defined(YR_LIGHT_CLUSTERS)
 // 클러스터 칸(SceneClusterHeader + words): 빛 배열(빛마다 YrLight 16 단어)·클러스터 표((목록 안 시작, 개수))·번호 목록.
 readonly YR_DYNAMIC_SSBO(1, 1, Clusters) {
@@ -168,7 +198,7 @@ vec3 yrLightIncoming(YrLight light, vec3 world, out vec3 l) {
     return radiance;
 }
 
-#ifndef YR_PROBE_COMPUTE
+#if !defined(YR_PROBE_COMPUTE) && !defined(YR_RAY_MASK_COMPUTE)
 // 그림자 칸 slot 에서 월드 점 world 가 빛을 받는 비율(0~1). 3×3 PCF(하드웨어 선형 비교, 칸 가장자리 1.5 텍셀 안으로 자름).
 // 칸 밖(클립 xy 가 -1~1 밖, 깊이가 0~1 밖, w ≤ 0)이면 1. 비교는 받는 점 깊이 ≥ 저장 깊이(역 Z)면 빛.
 float yrShadowSlot(int slot, vec3 world) {

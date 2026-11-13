@@ -17,6 +17,8 @@
 #include "scene/lit_gbuffer_tonemap_frag_yrsh.h"
 #include "scene/lit_rayquery_vert_yrsh.h"
 #include "scene/lit_rayquery_frag_yrsh.h"
+#include "scene/lit_raymask_vert_yrsh.h"
+#include "scene/lit_raymask_frag_yrsh.h"
 #include "scene/lit_probe_vert_yrsh.h"
 #include "scene/lit_probe_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
@@ -55,12 +57,16 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
             return false;
         }
-        if (shadowMode_ != LitShadowMode::SHADOW_MAP && shadowMode_ != LitShadowMode::RAY_QUERY) {
+        if (shadowMode_ != LitShadowMode::SHADOW_MAP && shadowMode_ != LitShadowMode::RAY_QUERY && shadowMode_ != LitShadowMode::RAY_MASK) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 그림자 꼴", static_cast<uint32_t>(shadowMode_));
             return false;
         }
         if (shadowMode_ == LitShadowMode::RAY_QUERY && output_ != LitOutput::HDR) {
             YR_DEBUG_ALERT("LitPipeline::create: RAY_QUERY 는 HDR 출력만");
+            return false;
+        }
+        if (shadowMode_ == LitShadowMode::RAY_MASK && output_ != LitOutput::HDR) {
+            YR_DEBUG_ALERT("LitPipeline::create: RAY_MASK 는 HDR 출력만");
             return false;
         }
         if (vertexFormat_ != LitVertexFormat::FLOAT && vertexFormat_ != LitVertexFormat::QUANTIZED) {
@@ -83,26 +89,30 @@ namespace yr {
             return true;
         }
         const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
+        const bool mask = shadowMode_ == LitShadowMode::RAY_MASK;
         const bool probes = indirect_ == LitIndirectMode::PROBES;
         if (!kinds[0].isValid()) {
-            const ScenePass k[PASS_COUNT + 4] = {
+            const ScenePass k[PASS_COUNT + 3] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
                 ScenePass::create(ViewSortOrder::BACK_TO_FRONT),
-                ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // 그림자
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // G 버퍼
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // forward 전용
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),   // 깊이·법선 선행
             };
             // 상한을 넘으면 create 가 이미 알림. 일부만 등록된 것은 풀 수 없으니 버림
-            for (uint32_t i = 0; i < PASS_COUNT + 4; ++i) {
+            for (uint32_t i = 0; i < PASS_COUNT + 3; ++i) {
                 if (!k[i].isValid()) { return false; }
             }
             for (uint32_t i = 0; i < PASS_COUNT; ++i) { kinds[i] = k[i]; }
-            shadowKind = k[PASS_COUNT];
-            gbufferKind = k[PASS_COUNT + 1];
-            forwardOnlyKind = k[PASS_COUNT + 2];
-            depthNormalKind = k[PASS_COUNT + 3];
+            gbufferKind = k[PASS_COUNT];
+            forwardOnlyKind = k[PASS_COUNT + 1];
+            depthNormalKind = k[PASS_COUNT + 2];
+        }
+        // 그림자 종류는 그림자 맵을 쓰는 판만 등록합니다(마스크 판은 아틀라스 깊이 조리법이 없음 — spec-09d 축 5).
+        if (!mask && !shadowKind.isValid()) {
+            shadowKind = ScenePass::create(ViewSortOrder::FRONT_TO_BACK);
+            if (!shadowKind.isValid()) { return false; }
         }
         ShaderModuleCreationOptions so;
         so.data = lit_vert_yrsh;
@@ -115,6 +125,13 @@ namespace yr {
             so.size = lit_rayquery_vert_yrsh_size;
             rqvs = Graphics::createShaderModule(so);
         }
+        // 마스크 판(머리말 "그림자"): 정점·조각 둘 다 세트 1 마스크 판. RT 판 표시라 RAY_QUERY 없는 백엔드는 UNSUPPORTED(원인은 lastReason).
+        ShaderModule rmvs;
+        if (mask && vs) {
+            so.data = lit_raymask_vert_yrsh;
+            so.size = lit_raymask_vert_yrsh_size;
+            rmvs = Graphics::createShaderModule(so);
+        }
         // 프로브 판(머리말 "간접광"): 정점·조각 둘 다 세트 1 프로브 판. 컴퓨트·저장 버퍼가 없는 백엔드는 블롭이 없어 모듈 생성이 실패.
         ShaderModule pvs;
         if (probes && vs) {
@@ -123,10 +140,11 @@ namespace yr {
             pvs = Graphics::createShaderModule(so);
         }
         if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
+        else if (mask) { so.data = lit_raymask_frag_yrsh; so.size = lit_raymask_frag_yrsh_size; }
         else if (probes) { so.data = lit_probe_frag_yrsh; so.size = lit_probe_frag_yrsh_size; }
         else if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
         else { so.data = lit_tonemap_frag_yrsh; so.size = lit_tonemap_frag_yrsh_size; }
-        ShaderModule fs = vs && (!rq || rqvs) && (!probes || pvs) ? Graphics::createShaderModule(so) : ShaderModule();
+        ShaderModule fs = vs && (!rq || rqvs) && (!mask || rmvs) && (!probes || pvs) ? Graphics::createShaderModule(so) : ShaderModule();
         ShaderModule fsSrgb;
         if (output_ == LitOutput::TONEMAPPED && fs) {
             so.data = lit_tonemap_srgb_frag_yrsh;
@@ -147,7 +165,7 @@ namespace yr {
         }
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다.
         ShaderModule cvs, cfs, cfsSrgb;
-        const bool clusters = !rq && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브 판은 forward+ 변형 없음
+        const bool clusters = !rq && !mask && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·마스크·프로브 판은 forward+ 변형 없음
         if (clusters && dnfs) {
             so.data = lit_cluster_vert_yrsh;
             so.size = lit_cluster_vert_yrsh_size;
@@ -177,7 +195,7 @@ namespace yr {
         Sampler smp = n ? Graphics::createSampler(sa) : Sampler();
         if (!smp) {
             // RAY_QUERY 를 지원하지 않는 백엔드에서 ray query 판을 고른 것은 윗단이 supports 로 미리 물을 일이라 조용히(원인은 lastReason)
-            const bool unsupportedRq = rq && !rqvs && Graphics::lastResult() == GfxResult::UNSUPPORTED;
+            const bool unsupportedRq = ((rq && !rqvs) || (mask && !rmvs)) && Graphics::lastResult() == GfxResult::UNSUPPORTED;
             const bool unsupportedProbes = probes && !pvs;   // 프로브 판 블롭이 없는 백엔드(GLES·WebGL — NO_SHADER_BLOB)
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !unsupportedRq && !unsupportedProbes) {
                 YR_DEBUG_ALERT("LitPipeline::create: 셰이더·텍스처·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
@@ -186,6 +204,7 @@ namespace yr {
         }
         vertexShader = vs;
         rayQueryVertexShader = rqvs;
+        rayMaskVertexShader = rmvs;
         probeVertexShader = pvs;
         depthNormalFragmentShader = dnfs;
         indirect = indirect_;
@@ -326,6 +345,7 @@ namespace yr {
 
         // ray query 판(LitShadowMode::RAY_QUERY, 빌트인 조각일 때): 불투명·반투명은 정점도 광선 판이고 세트 1 광선 판으로 그립니다.
         const bool rq = !fragment && pipeline.shadowMode == LitShadowMode::RAY_QUERY;
+        const bool mask = !fragment && pipeline.shadowMode == LitShadowMode::RAY_MASK;   // 마스크 판(머리말 "그림자")
         const bool probes = !fragment && pipeline.indirect == LitIndirectMode::PROBES;   // 머리말 "간접광"
         PipelineCreationOptions po;
         pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
@@ -342,9 +362,11 @@ namespace yr {
             po.depthStencil.comparison = CompareOp::EQUAL;
             po.depthStencil.depthWrite = false;
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
+            if (mask) { po.vertexShader = &pipeline.rayMaskVertexShader; }
             if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
             setPass(pipeline.opaque(), po);
             if (rq) { setRayQueryViewSet(pipeline.opaque(), true); }
+            if (mask) { setRayShadowMaskViewSet(pipeline.opaque(), true); }
             if (probes) { setProbeViewSet(pipeline.opaque(), true); }
             po.vertexShader = &pipeline.vertexShader;
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
@@ -375,7 +397,7 @@ namespace yr {
             shadowVertexShader = pipeline.vertexShader;
             so.vertexShader = &shadowVertexShader;
             so.cullMode = cull;
-            setPass(pipeline.shadow(), so);
+            if (pipeline.shadow().isValid()) { setPass(pipeline.shadow(), so); }   // 마스크 판은 그림자 종류가 없음
             shadowRecipe = so;
         }
         else {
@@ -386,14 +408,16 @@ namespace yr {
             po.alphaBlend[0] = AlphaBlend::normal();
             clearPass(pipeline.depthPrepass());
             clearPass(pipeline.opaque());
-            clearPass(pipeline.shadow());   // 반투명은 그림자를 드리우지 않음
+            if (pipeline.shadow().isValid()) { clearPass(pipeline.shadow()); }   // 반투명은 그림자를 드리우지 않음
             clearPass(pipeline.gbuffer());
             clearPass(pipeline.forwardOnly());
             clearPass(pipeline.depthNormalPrepass());
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
+            if (mask) { po.vertexShader = &pipeline.rayMaskVertexShader; }
             if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
             setPass(pipeline.transparent(), po);
             if (rq) { setRayQueryViewSet(pipeline.transparent(), true); }
+            if (mask) { setRayShadowMaskViewSet(pipeline.transparent(), true); }
             if (probes) { setProbeViewSet(pipeline.transparent(), true); }
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
@@ -414,6 +438,7 @@ namespace yr {
         litKinds[5] = pipeline.forwardOnly();
         litKinds[6] = pipeline.depthNormalPrepass();
         mode = mode_;
+        setTranslucent(mode_ == LitMode::BLENDED);   // TLAS 인스턴스 마스크(spec-09d 축 6)
         setSet(s);
         return true;
     }
@@ -489,7 +514,7 @@ namespace yr {
         shadowBias[1] = slope;
         shadowBias[2] = clamp;
         customShadowBias = true;
-        if (isCreated() && mode == LitMode::SOLID) {
+        if (isCreated() && mode == LitMode::SOLID && shadowKind.isValid()) {
             shadowRecipe.depthStencil.depthBiasConstant = constant;
             shadowRecipe.depthStencil.depthBiasSlope = slope;
             shadowRecipe.depthStencil.depthBiasClamp = clamp;

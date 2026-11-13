@@ -134,7 +134,9 @@
 //           만들지 않음) 광선을 읽는 패스 노드의 선행으로 겁니다. 씬 갱신 끝(세트 3·인스턴스 저장 버퍼를 올린 뒤)이 빌더의 TLAS 인스턴스를
 //           모읍니다: 구분 STATIC·DYNAMIC·SEMI 순서로 구획마다, 기하 종류 TRIANGLES 이고 메시가 있고 인스턴스 메시가 없고 count 가
 //           0 이 아닌 항목 하나가 인스턴스 하나입니다(변환 = 인스턴스 저장 버퍼 칸의 world, 사용자 번호 = instanceRecordBase(구분) + 번호,
-//           마스크 0xFF). 안 그림·덮어쓰기는 보지 않습니다(광선은 머티리얼 종류와 무관). PROCEDURAL_AABB·인스턴스 메시 항목은 아직
+//           마스크 = 항목 기본 머티리얼이 반투명(Material::isTranslucent)이면 SCENE_RAY_MASK_TRANSLUCENT, 아니면 SCENE_RAY_MASK_OPAQUE —
+//           spec-09d 축 6: 그림자 광선은 OPAQUE 만 보아 반투명은 그림자가 없고(그림자 맵 판과 같은 뜻), 프로브 GI 광선은 둘 다 봄).
+//           안 그림·덮어쓰기는 보지 않습니다(광선은 머티리얼 종류와 무관). PROCEDURAL_AABB·인스턴스 메시 항목은 아직
 //           넣지 않고, 갱신 가능 메시(BLAS 가 UNSUPPORTED)도 알리지 않고 뺍니다. BLAS 는 (메시, first, count)마다 하나를 빌더가 만들어 들고, 이번 갱신에 쓰지 않은 것은 놓습니다(TLAS 를 쓴
 //           제출이 끝난 뒤 풀림). 인스턴스가 지난 갱신과 같으면 TLAS 를 고치지 않고(빌드 없음), 용량이 모자라면 두 배로 새로 만듭니다
 //           (핸들이 바뀜). 빌더의 실행(컴퓨트 노드)이 새 BLAS 들 → memoryBarrier → TLAS 를 빌드합니다. RAY_QUERY 가 없는 백엔드에서는
@@ -142,6 +144,12 @@
 //           보기는 세트 1 의 광선 판(rayQueryViewSet: 보통 판 세 자리 + TLAS — 바인딩 3, 씬마다 한 벌)을 그 씬 빌더의 TLAS 로 만들고,
 //           record 는 항목 머티리얼의 그 종류가 광선 판을 쓰면(Material::setRayQueryViewSet) 그 씬의 광선 판으로 그립니다(동적 번호는
 //           보통 판과 같음). 광선 판이 없는 씬(빌더 없음·TLAS 없음·RAY_QUERY 없음)에서는 그 항목을 그리지 않습니다.
+//   마스크  광선 그림자 마스크(spec-09d RTD, yr_ray_shadow_mask.h). 윗단이 보기에 마스크 노드를 줍니다(setRayShadowMask, 보기 하나에 하나,
+//           엔진이 알아서 만들지 않음). 보기 갱신이 노드 빌더의 씬(없으면 씬 0)의 고른 빛에서 광선 그림자 표시(SceneLightBase::setRayShadow)를
+//           빛 번호(빛 블록 번호)마다 비트로 모아 노드에 주고(세트 1 칸은 그 씬의 첫 조합), 세트 1 마스크 판(rayShadowMaskViewSet: 정적 UBO
+//           마스크 값 0 + 보통 판 UBO 1 + 마스크 단어 2 + 그림자 아틀라스 3 + 안내 4 + 비교 5 + 점 6, 보기에 한 벌 — light_layout.glsl
+//           YR_RAY_MASK)을 만듭니다. record 는 머티리얼의 그 종류가 마스크 판을 쓰면(Material::setRayShadowMaskViewSet) 그 판으로 그리고
+//           (동적 번호는 보통 판과 같음), 노드 빌더의 씬이 아닌 씬의 항목과 판이 없을 때는 그 항목을 그리지 않습니다.
 //   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
 //           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
 //           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
@@ -175,6 +183,11 @@ namespace yr {
     class LightClusterBuilder;
     class SceneAccelBuilder;
     class ProbeGI;
+    class RayShadowMask;
+
+    /// TLAS 인스턴스 마스크(머리말 "광선", spec-09d 축 6). 그림자 광선(마스크 패스·ray query 인라인 판)은 OPAQUE 만, 프로브 GI 광선은 0xFF.
+    constexpr uint8_t SCENE_RAY_MASK_OPAQUE = 0x01;
+    constexpr uint8_t SCENE_RAY_MASK_TRANSLUCENT = 0x02;
 
     /// 등록 구분. 위 머리말의 "등록 구분".
     enum class SceneMotion : uint8_t {
@@ -681,6 +694,11 @@ namespace yr {
         bool setShadow(const ShadowSlot* slots, uint32_t count, float normalOffset, float blendWidth);
         /// 그림자를 뺍니다.
         void clearShadow() noexcept { shadowCount = 0; }
+        /// 광선 그림자(spec-09d 축 2, 머리말 "마스크"): 켜면 광선 그림자 마스크(LitShadowMode::RAY_MASK)가 이 빛의 가시성을 광선으로 구합니다
+        /// (종류 무관 — 방향광은 빛 반대쪽, 점·스폿은 빛 위치까지). 끄면 그 판에서 그림자 없음. 그림자 맵 판·ray query 인라인 판은 보지 않고
+        /// 그림자 칸(setShadow)을 봅니다. 보기 갱신이 그때의 값을 읽습니다. 기본 끔.
+        void setRayShadow(bool on) noexcept { rayShadow = on; }
+        bool hasRayShadow() const noexcept { return rayShadow; }
         uint32_t getShadowCount() const noexcept { return shadowCount; }
         const ShadowSlot& getShadowSlot(uint32_t i) const { return shadowSlots[i]; }
 
@@ -718,6 +736,7 @@ namespace yr {
         uint32_t shadowCount = 0;
         float shadowNormalOffset = 0.0f;
         float shadowBlendWidth = 0.0f;
+        bool rayShadow = false;    // setRayShadow
     };
 
     /// 씬에 등록하는 빛 하나. Source 는 머리말의 "출처"(위치와 +Z 방향을 당김). 나머지는 SceneLightBase.
@@ -1169,6 +1188,13 @@ namespace yr {
         ProbeGI* getProbeGI() const noexcept { return probeGI; }
         /// 세트 1 프로브 판(머리말 "프로브"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
         const ShaderResourceSet& probeViewSet() const noexcept { return probeSet; }
+        /// 광선 그림자 마스크 노드(머리말 "마스크"). nullptr 이면 뗍니다. 다른 보기에 붙은 노드는 그 보기에서 떼어 옵니다. 노드가 먼저 소멸하면
+        /// 스스로 뗍니다. 다음 보기 갱신부터 판을 만듭니다. 노드의 실행은 이 보기 갱신 뒤여야 합니다(이 보기가 그린 깊이·법선 선행 노드를
+        /// 노드의 선행으로 걸면 됨 — yr_ray_shadow_mask.h 머리말 "노드").
+        void setRayShadowMask(RayShadowMask* mask);
+        RayShadowMask* getRayShadowMask() const noexcept { return rayShadowMask; }
+        /// 세트 1 마스크 판(머리말 "마스크"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
+        const ShaderResourceSet& rayShadowMaskViewSet() const noexcept { return rayMaskSet; }
         /// record 안에서 pass 와 sceneIndex 번째 씬에 맞는 세트 1 칸 번호(씬 번호 × 조합 수 + 조합 번호). 맞는 조합이 없으면 같은
         /// 규약·회전, 그다음 같은 규약의 첫 조합, 없으면 조합 0. 씬 번호가 범위 밖이면(씬이 없으면 0 만 됨) 디버그에서 알린 뒤 씬 0 자리.
         uint32_t viewSlot(const RenderPass& pass, uint32_t sceneIndex) const;
@@ -1186,6 +1212,7 @@ namespace yr {
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
             SceneLightBlock lights;                          // 이번 보기 갱신에서 고른 빛
             std::vector<SceneLightData> clusterLights;       // forward+: 클러스터 빛 배열(점·스폿, 점수 순)
+            std::vector<uint32_t> rayShadowBits;             // 빛 번호마다 광선 그림자 표시(머리말 "마스크", 32 개씩 단어)
             ShaderResourceSet rayQuerySet;                   // 세트 1 광선 판(rayQueryViewSet)
             const detail::GfxObject* rayQueryTlas = nullptr; // 광선 판에 든 TLAS·세트 1 UBO·아틀라스(바뀌면 다시 만듦)
             const detail::GfxObject* rayQueryBuffer = nullptr;
@@ -1297,6 +1324,11 @@ namespace yr {
         ShaderResourceSet probeSet;          // 세트 1 프로브 판(probeViewSet)
         const detail::GfxObject* probeHandles[17]{};   // 프로브 판에 든 핸들(바뀌면 다시 만듦)
         bool probeAlerted = false;          // 프로브 판 생성 실패 알림을 한 번만
+        RayShadowMask* rayShadowMask = nullptr;   // setRayShadowMask
+        ShaderResourceSet rayMaskSet;        // 세트 1 마스크 판(rayShadowMaskViewSet)
+        const detail::GfxObject* rayMaskHandles[6]{};   // 마스크 판에 든 핸들(바뀌면 다시 만듦)
+        uint32_t rayMaskScene = 0;           // 마스크 판이 맡는 씬 번호(노드 빌더의 씬)
+        bool rayMaskAlerted = false;        // 마스크 판 생성 실패 알림을 한 번만
         bool alerted = false;               // 생성 실패·특이 카메라 알림을 한 번만
         ViewSortMode sortMode = ViewSortMode::DISTANCE;
         ToneMapCurve toneMapCurve = ToneMapCurve::ACES;
