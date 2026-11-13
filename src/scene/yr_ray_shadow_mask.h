@@ -32,6 +32,9 @@
 //           불투명 면 기준. 반투명 받기는 반투명·색 그림자(spec-09d 축 6 나중 몫)와 함께 다룸, 사용자 2026-11-13).
 //   백엔드  RAY_QUERY(Vulkan·D3D12)만. 없으면 create 가 UNSUPPORTED 로 실패합니다(조용히 — Graphics::lastReason, 고르기는 윗단이
 //           supports(RAY_QUERY)로, 엔진 자동 폴백 없음).
+//   세기    setRayCounting(true) 면 세기 판(ray_shadow_mask_count.comp·ray_shadow_mask_cluster_count.comp, 매크로 YR_RAY_MASK_COUNT)으로 돌아
+//           쏜 광선 수(미리 거름을 지난 빛 × 텍셀)를 누적 카운터(rayCounter, uint 하나, 2³² 에서 돎)에 더합니다(spec-09d RTD-c 측정용, 기본 끔 —
+//           끄면 보통 판 그대로). 카운터는 셰이더가 쓰는 버퍼라 CPU 가 지우지 않습니다: 두 번 읽어(Graphics::readback) 차를 냅니다.
 //   스레드  tick 스레드 전용(record 는 기록 콜백).
 
 #include "yr_probe_gi.h"
@@ -96,6 +99,12 @@ namespace yr {
         /// 세트 1 마스크 판의 값(정적 UBO, 프레임마다 다시 씀). View3D 가 묶습니다.
         const UniformBuffer& paramsBuffer() const noexcept { return params; }
 
+        /// 광선 세기(머리말 "세기"). 켤 때 처음이면 세기 판 셰이더·카운터를 만듭니다(실패하면 알린 뒤 false, 그대로 둠). create 전이면 false.
+        bool setRayCounting(bool on);
+        bool isRayCounting() const noexcept { return counting; }
+        /// 누적 광선 카운터(머리말 "세기", uint 하나). 세기를 켠 적이 없으면 빈 핸들.
+        const StorageBuffer& rayCounter() const noexcept { return counter; }
+
         /// 들고 있는 GPU 자원의 바이트 합(측정용): 마스크 단어·안내·값·표시 비트. 만들 때 준 크기로 셉니다.
         uint64_t memorySize() const;
 
@@ -127,11 +136,19 @@ namespace yr {
         ComputePipeline clusterPipeline;
         ShaderResourceSet sets[3];    // 세트 0(씀)·2(읽음)·1(마스크 컴퓨트 판: 보기 UBO + TLAS)
         ShaderResourceSet clusterViewSet;   // 세트 1 클러스터 판(보기 UBO + 클러스터 칸 + TLAS)
+        ShaderModule countShader;     // 세기 판(머리말 "세기")
+        ComputePipeline countPipeline;
+        ShaderModule countClusterShader;
+        ComputePipeline countClusterPipeline;
+        StorageBuffer counter;        // 누적 광선 카운터
+        ShaderResourceSet countSet;   // 세기 판 세트 0(단어 + 카운터 + 안내)
+        const detail::GfxObject* countHandles[3]{};
         const detail::GfxObject* setHandles[8]{};   // 세트에 든 핸들(바뀌면 다시 만듦)
         const detail::GfxObject* clusterHandles[3]{};
         uint32_t viewIndex = 0;
         bool running = false;         // 이번 실행이 돎(update 가 정함)
         bool clustered = false;       // 이번 실행이 클러스터 판
+        bool counting = false;        // 세기 판(setRayCounting)
         View3D* view = nullptr;
         SceneAccelBuilder* accel = nullptr;
     };

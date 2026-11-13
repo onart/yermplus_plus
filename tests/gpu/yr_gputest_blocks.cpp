@@ -27,6 +27,7 @@ namespace yr {
     GpuTestBlock* createRtMaskBlock();
     GpuTestBlock* createRtMaskPathBlock();
     GpuTestBlock* createRtMaskGiBlock();
+    GpuTestBlock* createRtMaskPerfBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -64,6 +65,7 @@ namespace yr {
         { "rtmask", "RTD-a ray shadow mask: reference (shadow map, or ray query inline with YR_RTMASK_REF=inline) | RAY_MASK (FULL/HALF/QUARTER by frame, capture 6,7,8,9,10), HDR forward (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskBlock },
         { "rtmaskpath", "RTD-b ray shadow mask on three paths: forward | forward+ | split deferred (41 lights, second mask layer; capture 6,7,8,9), HDR (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskPathBlock },
         { "rtmaskgi", "RTD-b ray shadow mask + probe GI (RAY_MASK + PROBES) and probe hit point/spot shadows (localShadow on/off, wall leak, probe mask vs mask; capture 10,20,30,40,50) (Vulkan/D3D12; other backends check the UNSUPPORTED path)", createRtMaskGiBlock },
+        { "rtmaskperf", "RTD-c direct shadow cost: ms/frame, rays/frame (mask ray counter) and memory for lights 1/8/32 x YR_RTMASKPERF_MODE=map|inline|mask (full/half/quarter), mask culling checks (rays 0); capture after the frame the log names (Release, --size 1920x1080)", createRtMaskPerfBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },

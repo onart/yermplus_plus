@@ -1,5 +1,6 @@
 // 광선 그림자 마스크 패스 본문(ray_shadow_mask.comp·ray_shadow_mask_cluster.comp, yr_ray_shadow_mask.h 머리말 "실행"). 넣기 전에 판(.comp)이
 // #version·GL_EXT_ray_query·#pragma yr_ray_query 와 YR_RAY_MASK_COMPUTE·YR_LIGHT_NO_INSTANCE(클러스터 판은 YR_LIGHT_CLUSTERS 도)를 정합니다.
+// 세기 판(_count.comp)은 YR_RAY_MASK_COUNT 도 정해 텍셀마다 쏜 광선 수를 누적 카운터에 더합니다(spec-09d RTD-c).
 // 단어는 먼저 모든 구획을 1 로 쓰고 가린 빛의 비트만 지웁니다(텍셀마다 스레드 하나라 읽고 고쳐 써도 됨).
 #ifndef YR_RAY_SHADOW_MASK_MAIN_GLSL_
 #define YR_RAY_SHADOW_MASK_MAIN_GLSL_
@@ -17,7 +18,13 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
+#ifdef YR_RAY_MASK_COUNT
+// 세기 판(_count.comp): 세트 0 저장 버퍼 배열 = [마스크 단어, 광선 카운터(words[0] 누적, 2³² 에서 돎)]
+layout(set = 0, binding = 0, std430) buffer MaskStorage { uint words[]; } maskStorage[2];
+#define maskOut maskStorage[0]
+#else
 layout(set = 0, binding = 0, std430) buffer MaskWords { uint words[]; } maskOut;
+#endif
 layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D guideOut;
 layout(set = 2, binding = 0, std140) uniform RayShadowMaskParams {
     uvec4 mask;             // 마스크 너비, 높이, 배율, 구획 수
@@ -69,6 +76,9 @@ void main() {
 #else
     uint total = min(params.lights.x, yrLightCount());
 #endif
+#ifdef YR_RAY_MASK_COUNT
+    uint rays = 0u;   // 이 텍셀이 쏜 광선(끝에 카운터로)
+#endif
     for (uint k = 0u; k < total; ++k) {
         YrLight light;
         uint b;
@@ -106,6 +116,9 @@ void main() {
             if (tMax <= 0.0) { continue; }
         }
         if (dot(n, dir) <= 0.0) { continue; }   // 빛을 등짐
+#ifdef YR_RAY_MASK_COUNT
+        ++rays;
+#endif
         rayQueryEXT q;
         rayQueryInitializeEXT(q, yr_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, YR_RAY_MASK_OPAQUE, origin, 0.0, dir, tMax);
         while (rayQueryProceedEXT(q)) {}
@@ -114,6 +127,9 @@ void main() {
             maskOut.words[w] &= ~(1u << (b & 31u));
         }
     }
+#ifdef YR_RAY_MASK_COUNT
+    if (rays != 0u) { atomicAdd(maskStorage[1].words[0], rays); }
+#endif
 }
 
 #endif

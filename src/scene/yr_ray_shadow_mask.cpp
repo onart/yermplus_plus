@@ -4,6 +4,8 @@
 #include "../core/yr_log.h"
 #include "scene/ray_shadow_mask_comp_yrsh.h"
 #include "scene/ray_shadow_mask_cluster_comp_yrsh.h"
+#include "scene/ray_shadow_mask_count_comp_yrsh.h"
+#include "scene/ray_shadow_mask_cluster_count_comp_yrsh.h"
 
 #include <algorithm>
 #include <cstring>
@@ -104,9 +106,39 @@ namespace yr {
         return true;
     }
 
+    bool RayShadowMask::setRayCounting(bool on) {
+        if (!isCreated()) { return false; }
+        if (on && !counter) {
+            ShaderModuleCreationOptions mo{ ray_shadow_mask_count_comp_yrsh, ray_shadow_mask_count_comp_yrsh_size };
+            ShaderModule madeShader = Graphics::createShaderModule(mo);
+            ShaderModuleCreationOptions co{ ray_shadow_mask_cluster_count_comp_yrsh, ray_shadow_mask_cluster_count_comp_yrsh_size };
+            ShaderModule madeClusterShader = Graphics::createShaderModule(co);
+            ComputePipelineCreationOptions cp;
+            cp.computeShader = &madeShader;
+            ComputePipeline madePipeline = madeShader ? Graphics::createComputePipeline(cp) : ComputePipeline();
+            cp.computeShader = &madeClusterShader;
+            ComputePipeline madeClusterPipeline = madeClusterShader ? Graphics::createComputePipeline(cp) : ComputePipeline();
+            StorageBufferCreationOptions bo;
+            bo.size = 4;
+            bo.writable = true;
+            StorageBuffer madeCounter = Graphics::createStorageBuffer(bo);
+            if (!madePipeline || !madeClusterPipeline || !madeCounter) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("RayShadowMask::setRayCounting: 세기 판", static_cast<uint32_t>(Graphics::lastResult())); }
+                return false;
+            }
+            countShader = madeShader;
+            countPipeline = madePipeline;
+            countClusterShader = madeClusterShader;
+            countClusterPipeline = madeClusterPipeline;
+            counter = madeCounter;
+        }
+        counting = on;
+        return true;
+    }
+
     uint64_t RayShadowMask::memorySize() const {
         if (!isCreated()) { return 0; }
-        uint64_t bytes = sizeof(RayShadowMaskParamsData) + uint64_t(castWords) * 4;
+        uint64_t bytes = sizeof(RayShadowMaskParamsData) + uint64_t(castWords) * 4 + (counter ? 4u : 0u);
         if (words) { bytes += uint64_t(width) * height * layerCapacity * 4 + uint64_t(width) * height * 8; }
         return bytes;
     }
@@ -233,6 +265,28 @@ namespace yr {
             sets[2] = made[2];
             std::memcpy(setHandles, now, sizeof(now));
         }
+        // 세기 판(머리말 "세기")의 세트 0: 단어 + 카운터(저장 버퍼 배열) + 안내. 세트 1·2 는 보통 판 것을 함께 씁니다.
+        if (counting) {
+            const detail::GfxObject* nowCount[3] = { words.get(), counter.get(), guideTexture.get() };
+            if (!countSet || std::memcmp(nowCount, countHandles, sizeof(nowCount)) != 0) {
+                for (const detail::GfxObject*& hnd : countHandles) { hnd = nullptr; }
+                const StorageBuffer* cb[2] = { &words, &counter };
+                const Texture* ct[1] = { &guideTexture };
+                ShaderResourceSetCreationOptions c;
+                c.shader = &countShader;
+                c.set = 0;
+                c.storageBuffers = cb;
+                c.storageBufferCount = 2;
+                c.storageTextures = ct;
+                c.storageTextureCount = 1;
+                countSet = Graphics::createShaderResourceSet(c);
+                if (!countSet) {
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST) { YR_DEBUG_ALERT("RayShadowMask: 세기 판 세트", static_cast<uint32_t>(Graphics::lastResult())); }
+                    return false;
+                }
+                std::memcpy(countHandles, nowCount, sizeof(nowCount));
+            }
+        }
         // 클러스터 판(머리말 "빛"): 세트 1 = 보기 UBO + 클러스터 칸 + TLAS, 동적 번호 둘 다 index. 세트 0·2 는 블록 판과 같은 배치라 함께 씁니다.
         if (clusterBuffer && *clusterBuffer) {
             const detail::GfxObject* nowCluster[3] = { viewBuffer.get(), clusterBuffer->get(), tlas.get() };
@@ -267,8 +321,14 @@ namespace yr {
     void RayShadowMask::record(ComputePass& pass) {
         if (!running) { return; }
         const uint32_t dynamic[2] = { viewIndex, viewIndex };   // 보기 UBO 칸[, 클러스터 칸]
-        pass.bindPipeline(clustered ? clusterPipeline : pipeline);
-        pass.bindSet(0, sets[0]);
+        if (counting) {   // 세기 판(머리말 "세기")
+            pass.bindPipeline(clustered ? countClusterPipeline : countPipeline);
+            pass.bindSet(0, countSet);
+        }
+        else {
+            pass.bindPipeline(clustered ? clusterPipeline : pipeline);
+            pass.bindSet(0, sets[0]);
+        }
         if (clustered) { pass.bindSet(1, clusterViewSet, dynamic, 2); }
         else { pass.bindSet(1, sets[2], dynamic, 1); }
         pass.bindSet(2, sets[1]);

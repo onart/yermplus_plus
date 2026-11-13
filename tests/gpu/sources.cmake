@@ -13,6 +13,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_rtmask.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_rtmaskpath.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_rtmaskgi.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_rtmaskperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferred.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferredperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_fontperf.cpp

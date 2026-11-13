@@ -1,0 +1,10 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#pragma yr_ray_query
+// 광선 그림자 마스크 패스의 클러스터 판 + 광선 세기(spec-09d RTD-c, yr_ray_shadow_mask.h 머리말 "세기"). 나머지는 클러스터 판
+// (ray_shadow_mask_cluster.comp)과 같습니다.
+#define YR_RAY_MASK_COMPUTE
+#define YR_LIGHT_NO_INSTANCE
+#define YR_LIGHT_CLUSTERS
+#define YR_RAY_MASK_COUNT
+#include "ray_shadow_mask_main.glsl"
