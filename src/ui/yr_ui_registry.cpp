@@ -17,6 +17,11 @@ namespace yr::ui {
             r.add("dropdown", [] { return std::unique_ptr<Element>(new Dropdown()); });
             r.add("option", [] { return std::unique_ptr<Element>(new Option()); });
             r.add("input", [] { return std::unique_ptr<Element>(new TextField()); });
+            r.add("split", [] { return std::unique_ptr<Element>(new Split()); });
+            r.add("tabs", [] { return std::unique_ptr<Element>(new TabGroup()); });
+            r.add("tree", [] { return std::unique_ptr<Element>(new TreeView()); });
+            r.add("number", [] { return std::unique_ptr<Element>(new NumberField()); });
+            r.add("viewport", [] { return std::unique_ptr<Element>(new Viewport()); });
             return r;
         }();
         return table;

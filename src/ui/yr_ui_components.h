@@ -50,11 +50,43 @@
 //           TextField::text 로 읽음). 소프트 키보드·조합 취소·캐럿 자리·클립보드는 ui::Input 이 창에 잇습니다(yr_ui_input.h).
 //   text             처음 글(값 속성 — 처음과 속성 글이 바뀔 때만 따름, "@키" 풂). 사용자 글에는 '@' 풀기를 하지 않습니다.
 //   caret-color      기본 = text-color.   selection-color  기본 "#3366CC80".
+//
+// 툴 바탕 성분(spec-17 T1 — 게임에도 씀):
+// split     자식 둘을 나란히 놓고 그 사이 손잡이를 끌어 비율을 바꿈(ui::Split). 셋째부터의 자식은 크기 0, 하나뿐이면 그것이 내용 상자를 채움.
+//           자식의 width·height 는 보지 않고(여백은 뺌) 칸을 채웁니다. 손잡이는 split 자기 사각형이라 누르면 split 이 받습니다.
+//   direction     row(가로로 나란히, 기본) / column(세로로).
+//   ratio         첫 칸의 비율 0~1(손잡이 뺀 길이에 대해, 기본 0.5. 값 속성 — 처음과 속성 글이 바뀔 때만 따름).
+//   min-size      칸 하나의 가장 작은 길이(UI 단위, 기본 24 — 둘을 다 못 지키면 비율대로).   handle-size  손잡이 두께(기본 4).
+//   handle-color  손잡이 색(없으면 그리지 않음).
+//   끄는 동안 클래스 dragging, 비율이 바뀌면 CHANGE(value = 비율).
+// tabs      자식(쪽)들을 겹쳐 고른 것만 보임(ui::TabGroup). 맨 앞에 머리줄(panel, 클래스 tab-bar, 가로 쌓기)을 스스로 만들고 쪽마다 그 안에
+//           button(클래스 tab, 고른 것은 selected)을 둡니다. 배치는 세로 쌓기(머리줄 → 고른 쪽이 남는 높이를 채움)이고, 쪽의 visible·
+//           width·height 는 성분이 둡니다. 쪽 목록은 build 뒤 첫 update 와 자식이 바뀔 때(addChild·moveTo·버림) 맞춥니다(그래서 마크업으로 만든
+//           것은 첫 update 뒤 한 번 더 놓임).
+//   쪽의 tab-title  탭 글("@키" 는 탭 버튼이 풂).   selected  고른 번호(기본 0, 값 속성).
+//   탭을 누르면 고름 → CHANGE(번호). 탭을 끌면(6 UI 단위 넘게) 같은 루트의 탭 묶음 위에 놓을 자리를 미리 보이고(layer 로 올린 panel,
+//   클래스 dock-preview), 놓으면 옮깁니다: 다른 묶음의 머리줄·몸 가운데 → 그 묶음의 끝 쪽으로, 몸의 가장자리(위·아래·왼·오른 1/4) →
+//   그 묶음 자리에 split(가르는 방향, 비율 0.5)을 두고 그 묶음과 새 tabs(옮긴 쪽 하나)를 나란히. 쪽이 빈 묶음은 버리고, 그 부모가 split 이면
+//   남은 자식을 split 자리로 올려 split 도 버립니다. 옮긴 뒤 받은 묶음부터 DOCK 이 올라갑니다.
+// tree      트리 보기(ui::TreeView). 항목은 코드로(addItem). 보이는 행만 그리고, 글은 text 처럼 font·font-size·font-mode·text-color 를 씁니다
+//           (한 줄, 세로 가운데). 자기 그림이라 스스로 자르지 않으므로 스크롤은 행 단위로 맞추고 상자를 넘는 행은 그리지 않습니다.
+//   row-height  행 높이(기본 20).   indent  깊이마다 들임(기본 16, 펼침 화살표도 이 폭).
+//   selection-color  고른 행 배경(기본 "#3366CC80").   arrow-color  화살표(기본 = text-color).
+//   누름: 화살표 칸이면 펼침/접음, 아니면 고름. 같은 행을 0.4 초 안에 두 번 누르면 펼침/접음. 휠로 스크롤(눈금 하나 = 행 셋).
+//   키(포커스 중): 위·아래 이동, 왼쪽 접음(접혀 있으면 부모로), 오른쪽 펼침(펼쳐 있으면 첫 자식으로), Home·End. 고른 행은 보이게 당김.
+//   고름이 사용자 조작으로 바뀌면 CHANGE(value = 항목 번호, 없으면 -1).
+// number    끌어 바꾸는 숫자 칸(ui::NumberField). text 처럼 값을 글로 보입니다. 가로로 끌면(drag-threshold 넘게) 픽셀 → UI 단위마다
+//           drag-step 씩(Shift ×0.1, Control ×10) 바꾸고 CHANGE, 끌기를 끝내면 SUBMIT. 끌지 않고 떼면 입력 모드: 안에 input 을 만들어 포커스를
+//           주고, Enter 면 확정(값이 바뀌면 CHANGE, 그다음 SUBMIT), 포커스를 잃으면 확정(SUBMIT 없음), Escape 면 취소. 숫자로 못 읽으면 그대로.
+//   min·max(기본 없음)  value(값 속성)  drag-step(기본 0.01)  precision(소수 자릿수, 기본 3)  drag-threshold(기본 3).   끄는 동안 클래스 dragging.
+// viewport  렌더 타깃 텍스처를 내용 상자에 늘여 그림(ui::Viewport, setTexture). 내용 상자의 픽셀 크기가 바뀌면 update 끝에 RESIZE(size).
+//           포인터·키는 다른 성분처럼 올라갑니다.
 
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "../core/yr_gfx.h"
 #include "../font/yr_text_layout.h"
 #include "yr_ui_element.h"
 
@@ -95,11 +127,13 @@ namespace yr::ui {
         TextLayoutOptions options_;
         mutable TextLayout layout_;
 
+        /// font-size(UI 단위). 트리 보기가 행 글자 크기로 씁니다.
+        float fontSize_ = 16;
+
     private:
         std::string_view shown_;
         std::string override_;
         bool hasOverride_ = false;
-        float fontSize_ = 16;
         mutable bool cached_ = false, cachedOk_ = false;
         mutable float cachedWidth_ = 0, cachedHeight_ = 0, cachedSize_ = 0;
     };
@@ -277,6 +311,162 @@ namespace yr::ui {
         // ui::Input 이 창에 잇는 것
         std::string clipboardOut_;
         bool hasClipboardOut_ = false, pasteWanted_ = false;
+    };
+
+    class Split : public Element {
+    public:
+        float ratio() const noexcept { return ratio_; }
+        /// 0~1 로 자릅니다. CHANGE 는 내지 않습니다.
+        void setRatio(float ratio);
+
+    protected:
+        void onPropertiesResolved() override;
+        bool arrangeChildren(const Rect& content) override;
+        void drawContent(DrawList* list) const override;
+        bool onEvent(const Event& event) override;
+
+    private:
+        bool column_ = false;
+        float ratio_ = 0.5f;
+        std::string ratioText_;
+        float minSize_ = 24, handleSize_ = 4;
+        uint32_t handleColor_ = 0;
+        bool hasHandleColor_ = false;
+        /// 마지막 놓기의 내용 상자와 손잡이(UI 단위, 루트 대상 원점 기준).
+        Rect content_, handle_;
+        bool dragging_ = false;
+        int64_t pointer_ = 0;
+        /// 누른 자리와 손잡이 앞 끝의 거리(UI 단위).
+        float grab_ = 0;
+    };
+
+    class TabGroup : public Element {
+    public:
+        uint32_t selected() const noexcept { return selected_; }
+        /// 범위 밖이면 그대로. CHANGE 는 내지 않습니다.
+        void setSelected(uint32_t index);
+        /// 쪽(머리줄·미리보기를 뺀 자식) 수와 i 번째 쪽.
+        size_t pageCount() const;
+        Element* page(size_t i) const;
+
+    protected:
+        void onPropertiesResolved() override;
+        void onChildrenChanged() override;
+        void onArranged() override;
+        bool onEvent(const Event& event) override;
+
+    private:
+        /// 머리줄·쪽의 visible 을 쪽 목록에 맞춤.
+        void sync();
+        Element* bar_ = nullptr;
+        Element* preview_ = nullptr;
+        uint32_t selected_ = 0;
+        std::string selectedText_;
+        /// 고른 쪽(쪽 목록이 바뀌어도 같은 쪽을 고르게).
+        const Element* selectedPage_ = nullptr;
+        bool syncing_ = false;
+        // ---- 탭 끌기 ----
+        bool tracking_ = false, dragging_ = false;
+        int64_t pointer_ = 0;
+        vec2 start_{ 0, 0 };
+        size_t dragPage_ = 0;
+    };
+
+    class TreeView : public Text {
+    public:
+        static constexpr uint32_t NONE = 0xFFFFFFFFu;
+        /// parent 의 마지막 자식으로 더하고 번호를 돌려줍니다(NONE 이면 맨 위). parent 가 없는 번호면 NONE.
+        uint32_t addItem(uint32_t parent, std::string_view text);
+        /// 항목과 그 하위를 뺍니다(번호는 다시 쓰일 수 있음). 고른 것이 그 안이면 고름이 없어집니다(CHANGE 없음).
+        void removeItem(uint32_t item);
+        void clear();
+        void setItemText(uint32_t item, std::string_view text);
+        bool expanded(uint32_t item) const;
+        void setExpanded(uint32_t item, bool expanded);
+        uint32_t selected() const noexcept { return selected_; }
+        /// NONE 이면 고름을 뺌. 없는 번호면 그대로. 고른 행이 보이게 당기지는 않습니다. CHANGE 는 내지 않습니다.
+        void setSelected(uint32_t item);
+        /// 스크롤(UI 단위, 행 높이의 배수).
+        float scroll() const noexcept { return scroll_; }
+        /// 행 높이 배수로 내리고 0 ~ 가장 큰 위치로 자릅니다(마지막 update 의 놓기 기준).
+        void setScroll(float y);
+
+    protected:
+        void onPropertiesResolved() override;
+        void measureContent(float availWidth, float availHeight, float* width, float* height) override;
+        void drawContent(DrawList* list) const override;
+        bool onEvent(const Event& event) override;
+
+    private:
+        struct Item {
+            std::string text;
+            uint32_t parent = NONE, first = NONE, last = NONE, next = NONE, prev = NONE;
+            bool expanded = false, alive = false;
+            /// 글 배치(그릴 때 채움, 크기가 바뀌면 다시).
+            mutable TextLayout layout;
+            mutable float laidSize = -1, laidHeight = -1;
+            mutable bool laidOk = false;
+        };
+        /// 보이는 행 목록을 다시 셈(rowsDirty_ 일 때).
+        void buildRows() const;
+        std::vector<Item> items_;
+        std::vector<uint32_t> free_;
+        uint32_t firstRoot_ = NONE, lastRoot_ = NONE;
+        uint32_t selected_ = NONE;
+        mutable std::vector<uint32_t> rows_;
+        mutable std::vector<uint32_t> depths_;
+        mutable bool rowsDirty_ = true;
+        float rowHeight_ = 20, indent_ = 16, scroll_ = 0;
+        uint32_t selectionColor_ = 0x80CC6633u, arrowColor_ = 0xFFFFFFFFu;
+        bool hasArrowColor_ = false;
+        /// 두 번 누름 판정: 마지막으로 누른 행 항목과 시각(초).
+        uint32_t lastPressItem_ = NONE;
+        double lastPressTime_ = -1;
+    };
+
+    class NumberField : public Text {
+    public:
+        float value() const noexcept { return value_; }
+        /// min·max 로 자릅니다(유한하지 않으면 그대로). CHANGE 는 내지 않습니다.
+        void setValue(float value);
+        bool editing() const noexcept { return field_ != nullptr; }
+
+    protected:
+        void onPropertiesResolved() override;
+        bool onEvent(const Event& event) override;
+
+    private:
+        /// 입력 모드를 끝냄(commit 이면 글을 읽어 값으로).
+        void finishEdit(bool commit, bool submit);
+        float value_ = 0, min_ = 0, max_ = 0, step_ = 0.01f, threshold_ = 3;
+        bool hasMin_ = false, hasMax_ = false;
+        int precision_ = 3;
+        std::string valueText_;
+        /// 지금 값을 precision 자리로 쓴 글.
+        std::string formatted_;
+        bool pressing_ = false, dragging_ = false;
+        int64_t pointer_ = 0;
+        float startX_ = 0, lastX_ = 0;
+        TextField* field_ = nullptr;
+    };
+
+    class Viewport : public Element {
+    public:
+        /// 그릴 텍스처(빈 핸들이면 그리지 않음). 목록이 핸들을 복사해 쥡니다.
+        void setTexture(const Texture& texture);
+        const Texture& texture() const noexcept { return texture_; }
+        /// 마지막 update 의 내용 상자 픽셀 크기.
+        uint32_t pixelWidth() const noexcept { return pixelWidth_; }
+        uint32_t pixelHeight() const noexcept { return pixelHeight_; }
+
+    protected:
+        void onPropertiesResolved() override;
+        void onArranged() override;
+        void drawContent(DrawList* list) const override;
+
+    private:
+        Texture texture_;
+        uint32_t pixelWidth_ = 0, pixelHeight_ = 0;
     };
 }
 

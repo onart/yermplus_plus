@@ -8,12 +8,20 @@
 //   LOGWITH(...)  파일:줄 함수: a b c    스트림(<<)으로 이어붙임
 //   LOGRAW(...)   a b c              위치 없이 값만
 //   YR_LOG(fmt, ...)                 printf 형식이 편할 때
+//   LOGWARN(...)·LOGERROR(...)       LOGWITH 와 같은 꼴, 수준만 WARNING·FAILURE(나머지 매크로는 INFO, YR_DEBUG_ALERT 는 FAILURE)
+//
+// 받는 쪽(spec-17 T1): setLogSink 로 함수 하나를 걸면 플랫폼 출력에 더해 완성된 줄마다(줄바꿈 포함) 수준과 함께 부릅니다.
+//   어느 스레드에서나 불릴 수 있으니 받는 쪽이 잠급니다. 걸기·떼기는 다른 스레드가 로그를 쓰지 않을 때 하십시오(함수와 user 는 따로 읽음).
 //
 // 플랫폼 분기는 logLine() 한 곳에만 있습니다. 매크로마다 분기하던 구조를 접었습니다.
 // 끄려면 YR_NO_LOG 를 정의하십시오 (CMake 의 YERM_LOG=OFF).
 
+#include <atomic>
 #include <cstdarg>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <type_traits>
 #include <utility>
 #include <ostream>
@@ -34,10 +42,17 @@
 
 namespace yr {
 
-    namespace detail {
+    /// 로그 수준(받는 쪽이 거를 때 씀). 플랫폼 출력은 수준을 보지 않습니다.
+    enum class LogLevel : uint8_t { INFO, WARNING, FAILURE };
+    /// 받는 쪽. line 은 완성된 한 줄(줄바꿈 포함, 널 종료), length 는 그 바이트 수. 부르는 동안만 유효합니다.
+    using LogSink = void (*)(LogLevel level, const char* line, size_t length, void* user);
 
-        /// 완성된 한 줄을 플랫폼 출력으로 보냅니다. 여기가 유일한 플랫폼 분기입니다.
-        inline void logLine(const char* line) noexcept {
+    namespace detail {
+        inline std::atomic<LogSink> logSink{ nullptr };
+        inline std::atomic<void*> logSinkUser{ nullptr };
+
+        /// 완성된 한 줄을 플랫폼 출력으로 보내고, 받는 쪽이 있으면 넘깁니다. 여기가 유일한 플랫폼 분기입니다.
+        inline void logLine(const char* line, LogLevel level = LogLevel::INFO) noexcept {
 #if defined(YR_PLATFORM_ANDROID)
             __android_log_write(ANDROID_LOG_DEBUG, "yerm", line);
 #elif defined(YR_PLATFORM_WINDOWS) && defined(YR_NO_CONSOLE)
@@ -46,6 +61,9 @@ namespace yr {
             // 웹(emscripten)도 stdout 이 브라우저 콘솔로 갑니다.
             std::fputs(line, stdout);
 #endif
+            if (const LogSink sink = logSink.load(std::memory_order_acquire)) {
+                sink(level, line, std::strlen(line), logSinkUser.load(std::memory_order_acquire));
+            }
         }
 
         // YR_DECLARE_MEM_SIG_CHECKER(_repr) 는 이름이 has__repr(밑줄 둘, 예약 식별자)가 되므로 직접 씁니다.
@@ -92,6 +110,12 @@ namespace yr {
 
     } // namespace detail
 
+    /// 받는 쪽을 겁니다(하나만, nullptr 이면 뗌). 앞에 걸려 있던 함수를 돌려줍니다.
+    inline LogSink setLogSink(LogSink sink, void* user) noexcept {
+        detail::logSinkUser.store(user, std::memory_order_release);
+        return detail::logSink.exchange(sink, std::memory_order_acq_rel);
+    }
+
     /// 콘솔이 아닌 곳(창 제목, 파일 등)에 남기고 싶을 때.
     template<class... T>
     inline std::string toString(const T&... v) {
@@ -107,11 +131,15 @@ namespace yr {
 #   define LOGWITH(...) ((void)0)
 #   define LOGRAW(...)  ((void)0)
 #   define YR_LOG(...)  ((void)0)
+#   define LOGWARN(...)  ((void)0)
+#   define LOGERROR(...) ((void)0)
 #else
 #   define LOGHERE      ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__).c_str())
 #   define LOGWITH(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str())
 #   define LOGRAW(...)  ::yr::detail::logLine(::yr::toString(__VA_ARGS__).c_str())
 #   define YR_LOG(...)  ::yr::detail::logPrintf(__VA_ARGS__)
+#   define LOGWARN(...)  ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str(), ::yr::LogLevel::WARNING)
+#   define LOGERROR(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str(), ::yr::LogLevel::FAILURE)
 #endif
 
 // YR_DEBUG_ALERT(...): 있을 수 없는 상태를 디버그에서 크게 알립니다. LOGWITH 처럼 남긴 뒤 멈춥니다
@@ -126,7 +154,7 @@ namespace yr {
 #       define YR_DETAIL_DEBUG_BREAK() __builtin_trap()
 #   endif
     // stdout 은 버퍼가 있어 비우지 않고 죽으면 알림이 사라집니다.
-#   define YR_DEBUG_ALERT(...) do { LOGWITH("!!! DEBUG ALERT !!!", __VA_ARGS__); std::fflush(nullptr); YR_DETAIL_DEBUG_BREAK(); } while (0)
+#   define YR_DEBUG_ALERT(...) do { LOGERROR("!!! DEBUG ALERT !!!", __VA_ARGS__); std::fflush(nullptr); YR_DETAIL_DEBUG_BREAK(); } while (0)
 #endif
 
 #endif

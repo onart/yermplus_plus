@@ -44,6 +44,10 @@ namespace yr::ui {
         SUBMIT,
         /// 독점을 빼앗김(Root::capturePointer). 옛 독점 성분부터 올라갑니다(누른 리프의 조상인 버튼이 알게). 이 포인터의 뗌은 오지 않습니다.
         POINTER_CANCEL,
+        /// 탭 끌어 놓기로 배치가 바뀜(tabs, yr_ui_components.h). 놓인 쪽 탭 묶음(남아 있으면, 아니면 그 자리의 부모)부터 올라갑니다.
+        DOCK,
+        /// 뷰포트 칸의 픽셀 크기가 바뀜(size). 그 성분부터 올라갑니다. 루트의 update 끝에 냅니다.
+        RESIZE,
         // ---- 그 성분에게만(올라가지 않음, 반환값은 보지 않음) ----
         /// 포인터가 이 성분(또는 그 하위)에 들어옴. 바깥 성분부터.
         POINTER_ENTER,
@@ -78,6 +82,11 @@ namespace yr::ui {
         Navigation navigation = Navigation::CONFIRM;
         /// CHANGE 의 새 값(체크는 0·1, 드롭다운은 고른 번호, 스크롤은 위치(UI 단위)).
         float value = 0;
+        /// RESIZE 의 새 크기(픽셀).
+        vec2 size{ 0, 0 };
+        /// 루트가 key 로 본 수식키(Shift·Control, 왼·오른 어느 쪽이든)가 눌려 있는지. 포인터·휠·키 이벤트에 답니다.
+        bool shift = false;
+        bool control = false;
     };
 }
 

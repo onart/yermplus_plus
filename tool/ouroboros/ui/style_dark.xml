@@ -1,0 +1,23 @@
+<style>
+  <rule select="ui" background="#1b1c1f" text-color="#d8dadf"/>
+  <rule select=".bar" background="#2b2d31"/>
+  <rule select=".label" text-color="#a0a4ab"/>
+  <rule select=".dim" text-color="#80848b"/>
+  <rule select=".btn" background="#3c3f45" padding="0 10" text-valign="center"/>
+  <rule select=".btn.hover" background="#4a4e55"/>
+  <rule select=".btn.pressed" background="#2f6fbf"/>
+  <rule select="input" background="#1e1f22" padding="0 6" text-valign="center" caret-color="#ffffff"/>
+  <rule select=".dropdown-list" background="#2b2d31"/>
+  <rule select=".dropdown-item" padding="4 8"/>
+  <rule select=".dropdown-item.hover" background="#3c3f45"/>
+  <rule select="split" handle-size="4" handle-color="#111214" min-size="80"/>
+  <rule select="tabs" background="#232428"/>
+  <rule select=".tab-bar" background="#1b1c1f" height="24"/>
+  <rule select=".tab" padding="0 12" height="24" text-valign="center" text-color="#8a8e95" background="#232428"/>
+  <rule select=".tab.hover" text-color="#d8dadf"/>
+  <rule select=".tab.selected" background="#2f3136" text-color="#ffffff"/>
+  <rule select=".dock-preview" background="#3d7fd950"/>
+  <rule select="check" width="14" height="14" background="#1e1f22" mark-color="#3d7fd9" padding="3"/>
+  <rule select="tree" row-height="20" indent="16" selection-color="#2f5f9f"/>
+  <rule select="log-list" row-height="18" warning-color="#ffd060" failure-color="#ff6060"/>
+</style>

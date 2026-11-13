@@ -294,3 +294,8 @@ if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
         endif()
     endforeach()
 endif()
+
+# ------------------------------------------------------------------ 저작도구 우로보로스 (spec-17 T1, Windows 만 — 축 11)
+if(YR_PLATFORM STREQUAL "windows")
+    include(${CMAKE_CURRENT_LIST_DIR}/../tool/ouroboros/ouroboros.cmake)
+endif()

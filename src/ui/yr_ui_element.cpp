@@ -1,6 +1,7 @@
 #include "yr_ui_element.h"
 #include "yr_ui_registry.h"
 #include "yr_ui_root.h"
+#include "../core/yr_log.h"
 
 namespace yr::ui {
 
@@ -136,6 +137,7 @@ namespace yr::ui {
         e->type_ = e->ownedType_;
         children_.push_back(std::move(owned));
         root_->restyle(e);
+        onChildrenChanged();
         return e;
     }
 
@@ -144,6 +146,41 @@ namespace yr::ui {
         root_->remove(child);
         return true;
     }
+
+    bool Element::moveTo(Element* newParent, size_t index) {
+        if (!root_ || !parent_ || layered_ || removing_ || !newParent || newParent->root_ != root_ || newParent->removing_) { return false; }
+        for (const Element* a = newParent; a; a = a->parent_) {
+            if (a == this) { return false; }
+        }
+        Element* old = parent_;
+        std::unique_ptr<Element> owned;
+        for (size_t i = 0; i < old->children_.size(); ++i) {
+            if (old->children_[i].get() == this) {
+                owned = std::move(old->children_[i]);
+                old->children_.erase(old->children_.begin() + ptrdiff_t(i));
+                break;
+            }
+        }
+        if (index > newParent->children_.size()) { index = newParent->children_.size(); }
+        newParent->children_.insert(newParent->children_.begin() + ptrdiff_t(index), std::move(owned));
+        parent_ = newParent;
+        old->markLayoutDirty();
+        root_->restyle(this);   // 물려받는 속성이 새 부모를 따르게(배치는 restyle 이 더럽힘)
+        old->onChildrenChanged();
+        if (newParent != old) { newParent->onChildrenChanged(); }
+        return true;
+    }
+
+    bool Element::arrangeChildren(const Rect&) { return false; }
+
+    void Element::arrangeChild(Element* child, const Rect& box) {
+        if (!root_ || !child || child->parent_ != this) { YR_DEBUG_ALERT("Element::arrangeChild: not a child"); return; }
+        root_->arrange(child, box);
+    }
+
+    void Element::onChildrenChanged() {}
+
+    void Element::onArranged() {}
 
     void Element::drawContent(DrawList*) const {}
 

@@ -1,0 +1,11 @@
+# 툴 UI 글꼴(spec-17 T1). ouroboros.cmake 가 font 자리를 캐시 변수 OUROBOROS_UI_FONT(기본 맑은 고딕 볼드)로 채워 빌드 폴더에 씁니다.
+# 비트맵 14 하나(UI 기본 크기). 라틴·일반 구두점·한글 자모·완성형 음절. 백슬래시(0x5C)만 뺍니다 — 한국어 글꼴은 그 자리에 '₩' 를 그려서,
+# 그 한 글자는 대체 글꼴(ui_slash.fontbake.in)이 맡습니다.
+font = @OUROBOROS_UI_FONT@
+face = 0
+ranges = 0x20-0x5B, 0x5D-0x7E, 0xA0-0xFF, 0x2010-0x2027, 0x2030-0x203A, 0x2190-0x2193, 0x3131-0x318E, 0xAC00-0xD7A3
+bitmap = 14
+padding = 1
+page_size = 2048
+encode = raw
+kerning = on

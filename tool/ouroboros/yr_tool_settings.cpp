@@ -1,0 +1,265 @@
+#include "yr_tool_settings.h"
+#include "../../externals/nlohmann_json/json.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+#include <utility>
+
+namespace yr::tool {
+
+    namespace fs = std::filesystem;
+    using Json = nlohmann::ordered_json;
+
+    Settings::Settings() : layout(defaultLayout()) {}
+
+    std::unique_ptr<DockNode> Settings::defaultLayout() {
+        // tree | ((viewport / log) | inspector)
+        auto top = std::make_unique<DockNode>();
+        top->kind = DockNode::Kind::SPLIT;
+        top->ratio = 0.2f;
+        top->first = std::make_unique<DockNode>();
+        top->first->panels.push_back("tree");
+        top->second = std::make_unique<DockNode>();
+        DockNode* right = top->second.get();
+        right->kind = DockNode::Kind::SPLIT;
+        right->ratio = 0.75f;
+        right->second = std::make_unique<DockNode>();
+        right->second->panels.push_back("inspector");
+        right->first = std::make_unique<DockNode>();
+        DockNode* centre = right->first.get();
+        centre->kind = DockNode::Kind::SPLIT;
+        centre->column = true;
+        centre->ratio = 0.7f;
+        centre->first = std::make_unique<DockNode>();
+        centre->first->panels.push_back("viewport");
+        centre->second = std::make_unique<DockNode>();
+        centre->second->panels.push_back("log");
+        return top;
+    }
+
+    bool Settings::parse(const std::string& text, std::vector<std::string>* issues) {
+        const Json j = Json::parse(text, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) {
+            issues->push_back("json");
+            *this = Settings();
+            return false;
+        }
+        const size_t before = issues->size();
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            const std::string& key = it.key();
+            const Json& v = it.value();
+            if (key == "version") {
+                if (!v.is_number_integer() || v.get<int64_t>() < 1 || v.get<int64_t>() > VERSION) { issues->push_back("version"); }
+            }
+            else if (key == "window") {
+                const auto w = v.is_object() ? v.find("width") : v.end();
+                const auto h = v.is_object() ? v.find("height") : v.end();
+                const bool ok = v.is_object() && v.size() == 2 && w != v.end() && h != v.end() && w->is_number_integer() && h->is_number_integer()
+                    && w->get<int64_t>() >= 200 && w->get<int64_t>() <= 16384 && h->get<int64_t>() >= 150 && h->get<int64_t>() <= 16384;
+                if (ok) {
+                    width = int(w->get<int64_t>());
+                    height = int(h->get<int64_t>());
+                }
+                else { issues->push_back("window"); }
+            }
+            else if (key == "recent") {
+                std::vector<std::string> r;
+                bool ok = v.is_array();
+                for (size_t i = 0; ok && i < v.size(); ++i) {
+                    ok = v[i].is_string() && !v[i].get_ref<const std::string&>().empty();
+                    if (ok && std::find(r.begin(), r.end(), v[i].get_ref<const std::string&>()) == r.end() && r.size() < MAX_RECENT) {
+                        r.push_back(v[i].get<std::string>());
+                    }
+                }
+                if (ok) { recent = std::move(r); }
+                else { issues->push_back("recent"); }
+            }
+            else if (key == "log") {
+                const auto show = v.is_object() ? v.find("show") : v.end();
+                bool ok = v.is_object() && v.size() == 1 && show != v.end() && show->is_array();
+                bool info = false, warning = false, failure = false;
+                for (size_t i = 0; ok && i < show->size(); ++i) {
+                    const Json& s = (*show)[i];
+                    const std::string name = s.is_string() ? s.get<std::string>() : std::string();
+                    if (name == "info") { info = true; }
+                    else if (name == "warning") { warning = true; }
+                    else if (name == "failure") { failure = true; }
+                    else { ok = false; }
+                }
+                if (ok) {
+                    showInfo = info;
+                    showWarning = warning;
+                    showFailure = failure;
+                }
+                else { issues->push_back("log"); }
+            }
+            else if (key == "theme") {
+                if (v == "light") { theme = Theme::LIGHT; }
+                else if (v == "dark") { theme = Theme::DARK; }
+                else { issues->push_back("theme"); }
+            }
+            else if (key == "palette") {
+                if (v.is_object()) { palette = v.dump(); }
+                else { issues->push_back("palette"); }
+            }
+            else if (key == "layout") {
+                // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
+                auto top = std::make_unique<DockNode>();
+                std::vector<std::pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
+                std::vector<std::string> seen;
+                bool ok = true;
+                size_t nodes = 0;
+                while (ok && !stack.empty()) {
+                    const Json& src = *stack.back().first;
+                    DockNode* dst = stack.back().second;
+                    stack.pop_back();
+                    ok = src.is_object() && ++nodes <= 64;
+                    if (!ok) { break; }
+                    if (src.contains("split")) {
+                        const auto sp = src.find("split"), ra = src.find("ratio"), fi = src.find("first"), se = src.find("second");
+                        ok = src.size() == 4 && sp->is_string() && (*sp == "row" || *sp == "column") && ra != src.end() && ra->is_number()
+                            && ra->get<double>() >= 0 && ra->get<double>() <= 1 && fi != src.end() && se != src.end();
+                        if (!ok) { break; }
+                        dst->kind = DockNode::Kind::SPLIT;
+                        dst->column = *sp == "column";
+                        dst->ratio = float(ra->get<double>());
+                        dst->first = std::make_unique<DockNode>();
+                        dst->second = std::make_unique<DockNode>();
+                        stack.push_back({ &*se, dst->second.get() });
+                        stack.push_back({ &*fi, dst->first.get() });
+                    }
+                    else if (src.contains("tabs")) {
+                        const auto ta = src.find("tabs"), sel = src.find("selected");
+                        ok = (src.size() == 1 || (src.size() == 2 && sel != src.end() && sel->is_number_integer())) && ta->is_array() && !ta->empty();
+                        for (size_t i = 0; ok && i < ta->size(); ++i) {
+                            const Json& p = (*ta)[i];
+                            const std::string name = p.is_string() ? p.get<std::string>() : std::string();
+                            ok = std::find(std::begin(PANELS), std::end(PANELS), name) != std::end(PANELS)
+                                && std::find(seen.begin(), seen.end(), name) == seen.end();
+                            if (ok) {
+                                seen.push_back(name);
+                                dst->panels.push_back(name);
+                            }
+                        }
+                        if (!ok) { break; }
+                        dst->kind = DockNode::Kind::TABS;
+                        const int64_t s = sel != src.end() ? sel->get<int64_t>() : 0;
+                        dst->selected = s >= 0 && size_t(s) < dst->panels.size() ? uint32_t(s) : 0;
+                    }
+                    else { ok = false; }
+                }
+                if (ok) {
+                    // 빠진 패널은 첫 tabs(깊이 우선)의 끝에
+                    DockNode* firstTabs = nullptr;
+                    std::vector<DockNode*> walk{ top.get() };
+                    while (!walk.empty() && !firstTabs) {
+                        DockNode* n = walk.back();
+                        walk.pop_back();
+                        if (n->kind == DockNode::Kind::TABS) { firstTabs = n; }
+                        else {
+                            walk.push_back(n->second.get());
+                            walk.push_back(n->first.get());
+                        }
+                    }
+                    for (const char* p : PANELS) {
+                        if (std::find(seen.begin(), seen.end(), p) == seen.end()) { firstTabs->panels.push_back(p); }
+                    }
+                    layout = std::move(top);
+                }
+                else {
+                    layout = defaultLayout();
+                    issues->push_back("layout");
+                }
+            }
+            else { issues->push_back(key); }
+        }
+        return issues->size() == before;
+    }
+
+    std::string Settings::write() const {
+        Json j = Json::object();
+        j["version"] = VERSION;
+        j["window"] = Json{ { "width", width }, { "height", height } };
+        // 배치: 갈래마다 자리(Json*)를 먼저 채우고 자식 자리를 쌓음
+        Json lay;
+        std::vector<std::pair<const DockNode*, Json*>> stack{ { layout.get(), &lay } };
+        while (!stack.empty()) {
+            const DockNode* n = stack.back().first;
+            Json* out = stack.back().second;
+            stack.pop_back();
+            if (!n) { continue; }
+            if (n->kind == DockNode::Kind::SPLIT) {
+                *out = Json::object();
+                (*out)["split"] = n->column ? "column" : "row";
+                (*out)["ratio"] = double(n->ratio);
+                (*out)["first"] = Json::object();
+                (*out)["second"] = Json::object();
+                stack.push_back({ n->second.get(), &(*out)["second"] });
+                stack.push_back({ n->first.get(), &(*out)["first"] });
+            }
+            else {
+                *out = Json::object();
+                (*out)["tabs"] = n->panels;
+                (*out)["selected"] = n->selected;
+            }
+        }
+        j["layout"] = std::move(lay);
+        j["recent"] = recent;
+        Json show = Json::array();
+        if (showInfo) { show.push_back("info"); }
+        if (showWarning) { show.push_back("warning"); }
+        if (showFailure) { show.push_back("failure"); }
+        j["log"] = Json{ { "show", std::move(show) } };
+        j["theme"] = theme == Theme::DARK ? "dark" : "light";
+        const Json pal = Json::parse(palette, nullptr, false);
+        j["palette"] = pal.is_object() ? pal : Json::object();
+        return j.dump(2) + "\n";
+    }
+
+    bool Settings::load(const std::string& path, std::vector<std::string>* issues) {
+        std::error_code ec;
+        const fs::path p = fs::u8path(path);
+        if (!fs::exists(p, ec)) { return true; }
+        std::ifstream in(p, std::ios::binary);
+        if (!in) {
+            issues->push_back("read");
+            return false;
+        }
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return parse(text, issues);
+    }
+
+    bool Settings::save(const std::string& path) const {
+        std::error_code ec;
+        const fs::path p = fs::u8path(path);
+        if (p.has_parent_path()) { fs::create_directories(p.parent_path(), ec); }
+        std::ofstream o(p, std::ios::binary | std::ios::trunc);
+        const std::string text = write();
+        if (!o || !o.write(text.data(), std::streamsize(text.size()))) { return false; }
+        o.close();
+        return bool(o);
+    }
+
+    void Settings::addRecent(const std::string& path) {
+        recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
+        recent.insert(recent.begin(), path);
+        if (recent.size() > MAX_RECENT) { recent.resize(MAX_RECENT); }
+    }
+
+    std::string Settings::defaultPath() {
+#ifdef _WIN32
+        // 툴은 Windows 만(축 11). 사용자 이름이 ASCII 밖이어도 맞게 넓은 문자로 읽습니다.
+        const wchar_t* appdata = _wgetenv(L"APPDATA");
+        if (!appdata || !*appdata) { return std::string(); }
+        return (fs::path(appdata) / "yerm" / "ouroboros.json").u8string();
+#else
+        const char* appdata = std::getenv("APPDATA");
+        if (!appdata || !*appdata) { return std::string(); }
+        return (fs::u8path(appdata) / "yerm" / "ouroboros.json").u8string();
+#endif
+    }
+}

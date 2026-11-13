@@ -57,6 +57,7 @@ namespace yr::ui {
         layers_.clear();
         pointers_.clear();
         pendingRemovals_.clear();
+        arranged_.clear();
         focus_ = nullptr;
         top_.reset();
         registry_ = &registry;
@@ -398,6 +399,14 @@ namespace yr::ui {
         measure(top_.get(), w, h);
         arrange(top_.get(), Rect{ 0, 0, w, h });
         forceArrange_ = false;
+        // 놓인 뒤 알림. 알림 안에서 성분이 버려지면 destroy 가 목록에서 뺍니다.
+        while (!arranged_.empty()) {
+            Element* e = arranged_.front();
+            arranged_.erase(arranged_.begin());
+            e->onArranged();
+        }
+        // 알림 안에서 버린 성분(이벤트 처리 중이라 미뤘던 것)
+        if (dispatching_ == 0 && inputDepth_ == 0) { flushRemovals(); }
     }
 
     void Root::measure(Element* e, float availWidth, float availHeight) {
@@ -508,14 +517,18 @@ namespace yr::ui {
         if (!L.visible) {
             e->rect_.width = 0;
             e->rect_.height = 0;
-            return;
         }
+        // 놓기가 돌았으면 알림(사각형이 같아도 배율·padding 이 바뀌었을 수 있음 — 받는 쪽이 견줌).
+        if (e->arrangeNotify_ && std::find(arranged_.begin(), arranged_.end(), e) == arranged_.end()) { arranged_.push_back(e); }
+        if (!L.visible) { return; }
         // 재었던 크기와 다른 상자(채움·늘이기)면 그 크기로 다시 잽니다(하위의 내용이 상자를 따르게).
         const float mw = box.width + L.margin.left + L.margin.right, mh = box.height + L.margin.top + L.margin.bottom;
         if (e->desiredWidth_ != mw || e->desiredHeight_ != mh) { measure(e, mw, mh); }
 
         const float innerPos[2] = { box.x + L.padding.left, box.y + L.padding.top };
         const float innerSize[2] = { std::max(0.0f, box.width - L.padding.left - L.padding.right), std::max(0.0f, box.height - L.padding.top - L.padding.bottom) };
+        // 성분 종류가 자식을 맡는 경우(split·tabs 등)
+        if (e->arrangeChildren(Rect{ innerPos[0], innerPos[1], innerSize[0], innerSize[1] })) { return; }
         if (L.mode == LayoutMode::ANCHOR) {
             for (const auto& c : e->children_) {
                 const Layout& cl = c->layout_;
@@ -760,6 +773,8 @@ namespace yr::ui {
     bool Root::dispatch(Element* target, Event ev) {
         if (!target) { return false; }
         ev.target = target;
+        ev.shift = (modifiers_ & 3) != 0;
+        ev.control = (modifiers_ & 12) != 0;
         vec2 local;
         if (target->toLocal(ev.pos, &local)) { ev.local = local; }
         ++dispatching_;
@@ -778,6 +793,8 @@ namespace yr::ui {
 
     void Root::send(Element* e, Event ev) {
         ev.target = e;
+        ev.shift = (modifiers_ & 3) != 0;
+        ev.control = (modifiers_ & 12) != 0;
         vec2 local;
         if (e->toLocal(ev.pos, &local)) { ev.local = local; }
         ++dispatching_;
@@ -920,6 +937,9 @@ namespace yr::ui {
     bool Root::key(Key k, bool down, bool repeat) {
         if (dispatching_) { YR_DEBUG_ALERT("Root::key: called inside an event"); return false; }
         InputScope scope(this);
+        // 수식키는 포커스와 상관없이 셉니다(포인터 이벤트의 shift·control).
+        const uint8_t bit = k == Key::LEFT_SHIFT ? 1 : k == Key::RIGHT_SHIFT ? 2 : k == Key::LEFT_CONTROL ? 4 : k == Key::RIGHT_CONTROL ? 8 : 0;
+        if (bit) { modifiers_ = uint8_t(down || repeat ? (modifiers_ | bit) : (modifiers_ & ~bit)); }
         Event ev;
         ev.type = EventType::KEY;
         ev.key = k;
@@ -1116,6 +1136,7 @@ namespace yr::ui {
             }
             layers_.erase(std::remove_if(layers_.begin(), layers_.end(), [x](const Layer& l) { return l.element == x; }), layers_.end());
             pendingRemovals_.erase(std::remove(pendingRemovals_.begin(), pendingRemovals_.end(), x), pendingRemovals_.end());
+            arranged_.erase(std::remove(arranged_.begin(), arranged_.end(), x), arranged_.end());
             if (!x->id_.empty()) {
                 auto it = ids_.find(x->id_);
                 if (it != ids_.end() && it->second == x) { ids_.erase(it); }
@@ -1133,5 +1154,6 @@ namespace yr::ui {
         parent->markLayoutDirty();
         drawDirty_ = true;
         placeDirty_ = true;
+        parent->onChildrenChanged();
     }
 }

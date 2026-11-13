@@ -138,6 +138,11 @@ namespace yr::ui {
         /// 자식(과 그 갈래)을 버립니다. 루트의 포커스·독점·호버·층·id 에서도 뺍니다. 이벤트 처리 중이면 그 입력 함수가 끝날 때 버리고,
         /// 그때까지는 그리지도 맞지도 않습니다. 자식이 아니면 false.
         bool removeChild(Element* child);
+        /// 이 성분(과 그 갈래)을 같은 루트의 newParent 의 자식 index 자리(넘으면 끝)로 옮깁니다. 같은 부모 안이면 뺀 뒤의 번호입니다.
+        /// 갈래를 다시 풀고(물려받는 속성이 바뀜) 옛·새 부모의 배치를 더럽히며, 두 부모에 onChildrenChanged 를 부릅니다. 포커스·독점·호버는
+        /// 그대로입니다. 최상위·층으로 올린 성분·버리기로 한 성분이거나, newParent 가 다른 루트·자기·자기 하위·버리기로 한 성분이면 false.
+        /// 이벤트 안에서도 됩니다(도킹).
+        bool moveTo(Element* newParent, size_t index);
 
         // ---- 속성 ----
         /// 풀린 속성 값. 없으면 found 가 false(빈 값과 가림). 값은 다음 다시 풀기까지 유효합니다.
@@ -206,6 +211,20 @@ namespace yr::ui {
         /// true 면 변환한 사각형의 경계 상자가 이 성분의 클립 밖인 자식 갈래를 통째로 건너뜁니다(자식이 자기 사각형 밖에 그리지 않는다고
         /// 봄 — 스크롤 목록의 "보이는 범위만"). clip 이 아닌 성분에서는 뜻이 없습니다.
         void setCullChildren(bool cull) noexcept;
+        // ---- 성분 종류가 배치를 맡는 자리(spec-17 T1 — split·tabs·viewport) ----
+        /// 자식을 성분이 놓습니다. 루트의 놓기가 이 성분의 내용 상자(content, UI 단위 — 부모 좌표 그대로)를 셈한 뒤 부르고, true 면 루트는
+        /// 자식을 놓지 않습니다(그러면 모든 자식을 arrangeChild 로 놓으십시오 — 안 놓은 자식은 지난 사각형에 남음). 기본은 false.
+        /// 재기(원하는 크기)는 layout 대로 그대로입니다.
+        virtual bool arrangeChildren(const Rect& content);
+        /// arrangeChildren 안에서 자식 하나를 box(UI 단위, 여백 뺀 상자)에 놓습니다.
+        void arrangeChild(Element* child, const Rect& box);
+        /// 자식이 더해지거나(addChild) 버려지거나 moveTo 로 들고 났을 때. 문서로 만드는 build 때는 부르지 않습니다. 기본은 아무것도 안 함.
+        /// 이벤트 안에서 불릴 수 있습니다.
+        virtual void onChildrenChanged();
+        /// 이 성분의 놓기가 돈 뒤(사각형·배율·padding 이 바뀌었을 수 있음 — 견주기는 성분 몫). setArrangeNotify(true) 인 성분만, 루트의 update 끝
+        /// (놓기가 다 끝난 뒤)에 부릅니다. 이벤트를 내도 되고, 그 안에서 버린 성분은 update 가 끝나기 전에 치웁니다.
+        virtual void onArranged();
+        void setArrangeNotify(bool on) noexcept { arrangeNotify_ = on; }
 
     private:
         struct Property {
@@ -250,6 +269,7 @@ namespace yr::ui {
         /// 버리기로 함(이벤트 처리가 끝나면 루트가 버림).
         bool removing_ = false;
         bool cullChildren_ = false;
+        bool arrangeNotify_ = false;
         vec2 childOffset_{ 0, 0 };
         /// 루트의 층 스택에 올라 있음.
         bool layered_ = false;

@@ -1,0 +1,36 @@
+#ifndef YR_TOOL_H_
+#define YR_TOOL_H_
+
+// 저작도구 우로보로스(spec-17, T1 툴 바탕). 목표 ouroboros_<백엔드>(Windows 의 vulkan·d3d11·d3d12)에만 들어갑니다(tool/ouroboros/ouroboros.cmake).
+//
+// 흐름: yr_app.cpp 가 YR_TOOL 일 때 창을 만들기 전에 Tool::windowOptions(argc, argv), boot() 앞에서 Tool::start(argc, argv) 를 부르고,
+//   끝나면 Tool::exitCode() 를 돌려줍니다(GPU 시험 틀과 같은 꼴).
+//
+// 창 하나(축 8): 윗줄(프로젝트 경로 입력칸·[Open]·[New]·최근 프로젝트 드롭다운·프로젝트 이름) + 도킹 자리(분할선·탭 묶음).
+//   패널 넷 — 노드 트리(tree, 빈 것)·인스펙터(빈 것)·뷰포트(화면 밖 패스, 지우기 색만)·로그(yr_log 받는 쪽, 수준별 거르기).
+//   배치·창 크기·최근 프로젝트·로그 거르기는 툴 설정(yr_tool_settings.h)에 두고, 배치가 바뀔 때(DOCK·분할선·탭 고름)와 끝낼 때 씁니다.
+//   프로젝트(yr_tool_project.h)는 명령줄이나 윗줄로 엽니다. OS 파일 대화상자는 쓰지 않습니다(축 9).
+//
+// 명령줄: ouroboros_<b>.exe [프로젝트 경로] [--settings <파일>] [--size WxH] [--capture <out>] [--frames N]
+//   --settings  설정 파일(기본 %APPDATA%/yerm/ouroboros.json).   --size  창 크기(기본 설정의 창 크기).
+//   --capture   숨긴 창(G8e)으로 띄워 UI 를 화면 밖 패스(--size, 기본 1280x720)에 그리고 N 번째 프레임(--frames, 기본 3)을 읽어
+//               <out>.yrimg·<out>.png 로 쓴 뒤 자기 검사(뷰포트 가운데 = 지우기 색, 분할선 손잡이 가운데 = 손잡이 색, 윗줄 = 바탕색)를 하고
+//               끝냅니다. 설정은 읽기만 합니다(쓰지 않음). 로그 패널은 백엔드마다 같은 그림이 되게 엔진 로그 대신 수준마다 견본 한 줄을
+//               보입니다(엔진 로그는 콘솔로만). GPU 시험 잠금은 잡지 않으므로 tools/yr_gpulock 으로 감싸 돌립니다(tests/tool/capture.bat).
+// 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기), 2 캡처 자기 검사 실패.
+
+#include "../../src/platform/yr_gui.h"
+
+namespace yr::tool {
+
+    class Tool {
+    public:
+        /// 창을 만들기 전에 명령줄과 설정 파일(창 크기)을 봅니다. --capture 면 숨긴 창입니다.
+        static WindowCreationOptions windowOptions(int argc, char** argv);
+        /// 툴의 Updatee 를 올립니다(창을 닫으면 스스로 정리). 인자가 틀렸으면 첫 tick 에 알리고 창을 닫습니다.
+        static void start(int argc, char** argv);
+        static int exitCode();
+    };
+}
+
+#endif // YR_TOOL_H_

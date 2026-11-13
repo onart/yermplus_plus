@@ -7,7 +7,8 @@
 //   mine.add("gauge", [] { return std::unique_ptr<ui::Element>(new Gauge()); });   // 사용자 성분을 더함(같은 이름이면 바꿈)
 //   root.build(doc, mine);                            // 루트가 살아 있는 동안 mine 도 살아 있어야 합니다(addChild 가 씀)
 //
-// 기초 성분도 같은 길로 들어 있습니다: panel·text·image·button·check·slider·progress·scroll·dropdown(+ option — 드롭다운의 항목).
+// 기초 성분도 같은 길로 들어 있습니다: panel·text·image·button·check·slider·progress·scroll·dropdown(+ option — 드롭다운의 항목)·input,
+// 툴 바탕 성분(spec-17 T1) split·tabs·tree·number·viewport.
 // 표에 없는 이름은 아무것도 하지 않는 성분(ui::Element)이 됩니다(마크업의 ui 요소도 그렇습니다).
 
 #include <memory>

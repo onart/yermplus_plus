@@ -197,6 +197,10 @@ namespace yr::ui {
         uint32_t dispatching_ = 0;
         uint32_t inputDepth_ = 0;
         std::vector<Element*> pendingRemovals_;
+        /// 이번 놓기에서 사각형이 바뀐 성분 중 setArrangeNotify 를 켠 것(update 끝에 onArranged).
+        std::vector<Element*> arranged_;
+        /// key 로 본 수식키: 1 왼 Shift, 2 오른 Shift, 4 왼 Control, 8 오른 Control.
+        uint8_t modifiers_ = 0;
         const Registry* registry_ = &Registry::builtin();
     };
 }

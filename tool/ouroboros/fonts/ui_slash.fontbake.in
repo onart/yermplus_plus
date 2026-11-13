@@ -1,0 +1,9 @@
+# 툴 UI 글꼴(spec-17 T1)의 대체 사슬 둘째: 백슬래시(0x5C) 한 글자만. 캐시 변수 OUROBOROS_UI_FONT_SLASH(기본 Segoe UI Bold)로 채웁니다.
+font = @OUROBOROS_UI_FONT_SLASH@
+face = 0
+ranges = 0x5C
+bitmap = 14
+padding = 1
+page_size = 64
+encode = raw
+kerning = off

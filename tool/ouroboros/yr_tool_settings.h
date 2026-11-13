@@ -1,0 +1,76 @@
+#ifndef YR_TOOL_SETTINGS_H_
+#define YR_TOOL_SETTINGS_H_
+
+// 툴 설정(spec-17 축 8·9, T1). 장 파일이 아니라 툴 사람마다의 것: 창 크기·패널 배치·최근 프로젝트·로그 거르기·테마.
+// 자리는 %APPDATA%/yerm/ouroboros.json(명령줄 --settings 로 바꿈).
+//
+//   {
+//     "version": 1,
+//     "window": { "width": 1600, "height": 900 },
+//     "layout": { "split": "row", "ratio": 0.22,
+//                 "first": { "tabs": ["tree"], "selected": 0 },
+//                 "second": { "split": "column", "ratio": 0.7, "first": ..., "second": ... } },
+//     "recent": ["C:/.../MyGame"],          최대 MAX_RECENT, 연 차례(앞이 최근)
+//     "log": { "show": ["info", "warning", "failure"] },
+//     "theme": "light",                     light(기본) | dark
+//     "palette": {}                         테마 팔레트 자리(객체). 지금은 읽어서 그대로 들고 다시 쓸 뿐 적용하지 않습니다.
+//   }
+//
+// 패널 이름: tree inspector viewport log. 배치의 갈래는 split(split·ratio·first·second) 또는 tabs(tabs·selected)입니다.
+// 읽기는 칸마다 따로 받아들입니다: 틀린 칸은 그 칸만 기본값으로 두고 이유를 모읍니다(배치는 통째로 — 모르는 패널·겹친 패널·빈 tabs·틀린 ratio
+// 면 기본 배치). 배치에 빠진 패널은 첫 tabs 의 끝에 더합니다. JSON 이 깨졌으면 모두 기본값입니다. 예외는 쓰지 않습니다.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace yr::tool {
+
+    /// 배치의 갈래 하나.
+    struct DockNode {
+        enum class Kind : uint8_t { SPLIT, TABS };
+        Kind kind = Kind::TABS;
+        // ---- SPLIT ----
+        bool column = false;
+        float ratio = 0.5f;
+        std::unique_ptr<DockNode> first, second;
+        // ---- TABS ----
+        std::vector<std::string> panels;
+        uint32_t selected = 0;
+    };
+
+    class Settings {
+    public:
+        static constexpr int VERSION = 1;
+        static constexpr size_t MAX_RECENT = 10;
+        /// 패널 이름(배치에 꼭 하나씩).
+        static constexpr const char* PANELS[4] = { "tree", "inspector", "viewport", "log" };
+
+        int width = 1600, height = 900;
+        std::unique_ptr<DockNode> layout;
+        std::vector<std::string> recent;
+        bool showInfo = true, showWarning = true, showFailure = true;
+        enum class Theme : uint8_t { LIGHT, DARK };
+        Theme theme = Theme::LIGHT;
+        /// 팔레트 자리(JSON 객체 글, 기본 "{}"). 적용은 아직 없음.
+        std::string palette = "{}";
+
+        Settings();
+        /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래) | 오른쪽 inspector.
+        static std::unique_ptr<DockNode> defaultLayout();
+        /// JSON 글을 읽습니다. 틀린 칸은 기본값으로 두고 issues 에 칸 이름을 더합니다. 하나라도 받아들이지 못했으면 false.
+        bool parse(const std::string& text, std::vector<std::string>* issues);
+        std::string write() const;
+        /// 파일에서(없으면 기본값 그대로 true 와 빈 issues). 읽을 수 없거나 parse 가 false 면 false.
+        bool load(const std::string& path, std::vector<std::string>* issues);
+        /// 파일로(폴더가 없으면 만듦).
+        bool save(const std::string& path) const;
+        /// 앞에 넣고 겹친 것은 빼고 MAX_RECENT 로 자릅니다.
+        void addRecent(const std::string& path);
+        /// %APPDATA%/yerm/ouroboros.json(UTF-8). APPDATA 가 없으면 빈 글.
+        static std::string defaultPath();
+    };
+}
+
+#endif // YR_TOOL_SETTINGS_H_

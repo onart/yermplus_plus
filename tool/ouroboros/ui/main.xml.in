@@ -1,0 +1,35 @@
+<!-- 툴 UI(spec-17 T1). ouroboros.cmake 가 style 자리를 테마마다(tool/style_light·tool/style_dark) 채워 문서 둘(tool/main_light·tool/main_dark)로 굽습니다. -->
+<ui style="@OUROBOROS_STYLE@" font="tool/font tool/font_slash" font-mode="bitmap" font-size="14" layout="column">
+  <panel id="topbar" class="bar" layout="row" width="fill" height="32" padding="4" gap="6" align="stretch">
+    <text class="label" text-valign="center">Project</text>
+    <input id="path" width="fill" focusable="true"/>
+    <button id="open" class="btn" focusable="true">Open</button>
+    <button id="create" class="btn" focusable="true">New</button>
+    <dropdown id="recent" class="btn" width="220" focusable="true"/>
+    <text id="project-name" class="label" width="220" text-valign="center"/>
+    <dropdown id="theme" class="btn" width="80" focusable="true"/>
+  </panel>
+  <panel id="dock" width="fill" height="fill"/>
+  <panel id="holder" visible="false">
+    <panel id="p-tree" tab-title="Nodes" clip="true" padding="4">
+      <tree id="tree" width="fill" height="fill" focusable="true"/>
+    </panel>
+    <panel id="p-inspector" tab-title="Inspector" clip="true" padding="8">
+      <text class="dim">No selection</text>
+    </panel>
+    <panel id="p-viewport" tab-title="Viewport">
+      <viewport id="viewport" width="fill" height="fill"/>
+    </panel>
+    <panel id="p-log" tab-title="Log" layout="column" clip="true" padding="4" gap="4">
+      <panel layout="row" gap="6" height="18" width="fill" align="stretch">
+        <check id="log-info" focusable="true"/>
+        <text text-valign="center">Info</text>
+        <check id="log-warning" focusable="true"/>
+        <text text-valign="center">Warning</text>
+        <check id="log-failure" focusable="true"/>
+        <text text-valign="center">Failure</text>
+      </panel>
+      <log-list id="log" width="fill" height="fill"/>
+    </panel>
+  </panel>
+</ui>

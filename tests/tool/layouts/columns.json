@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "layout": { "split": "column", "ratio": 0.6,
+              "first": { "split": "row", "ratio": 0.7,
+                         "first": { "tabs": ["viewport", "tree"], "selected": 0 },
+                         "second": { "tabs": ["inspector"] } },
+              "second": { "tabs": ["log"] } },
+  "log": { "show": ["warning", "failure"] }
+}

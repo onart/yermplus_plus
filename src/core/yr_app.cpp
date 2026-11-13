@@ -8,6 +8,8 @@
 #include "yr_generic_update.h"
 #ifdef YR_GPU_TEST
 #include "../../tests/gpu/yr_gputest.h"   // 시험 앱 타깃 yerm_gputest_<b> 만(src/CMakeLists.txt)
+#elif defined(YR_TOOL)
+#include "../../tool/ouroboros/yr_tool.h"  // 툴 목표 ouroboros_<b> 만(tool/ouroboros/ouroboros.cmake)
 #endif
 
 #include <map>
@@ -43,6 +45,8 @@ namespace yr {
 
 #ifdef YR_GPU_TEST
         const WindowCreationOptions options = GpuTest::windowOptions(argc, argv);   // 시험 앱은 기본 숨김(--show 면 보임, spec-04o)
+#elif defined(YR_TOOL)
+        const WindowCreationOptions options = tool::Tool::windowOptions(argc, argv);  // 툴: 설정의 창 크기, --capture 면 숨김(spec-17)
 #else
         WindowCreationOptions options{};
 #endif
@@ -68,11 +72,15 @@ namespace yr {
         _frameStartTime = std::chrono::steady_clock::now();
 #ifdef YR_GPU_TEST
         GpuTest::start(argc, argv);   // 시험 틀: 블록을 돌리고 끝나면 창을 닫음
+#elif defined(YR_TOOL)
+        tool::Tool::start(argc, argv);
 #endif
         boot();
 
 #ifdef YR_GPU_TEST
         return GpuTest::exitCode();   // 웹은 boot() 가 바로 돌아오므로 뜻이 없음(G8d)
+#elif defined(YR_TOOL)
+        return tool::Tool::exitCode();
 #else
         return 0;
 #endif

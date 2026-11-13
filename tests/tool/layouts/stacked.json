@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "layout": { "tabs": ["tree", "viewport", "log", "inspector"], "selected": 1 }
+}
