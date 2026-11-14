@@ -70,4 +70,5 @@
       <log-list id="game-log" width="fill" height="fill"/>
     </panel>
   </panel>
+  <menu id="menu"/>
 </ui>

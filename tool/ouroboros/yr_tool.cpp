@@ -273,6 +273,10 @@ namespace yr::tool {
             std::vector<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
             uint32_t ticks = 0;
             ui::TreeView* tree = nullptr;
+            /// 트리 바로가기 메뉴(R3)와 그것을 연 노드(빈 곳이면 menuNode false).
+            ui::ContextMenu* menu = nullptr;
+            bool menuNode = false;
+            uint64_t menuId = 0;
             ui::Dropdown* stageList = nullptr;
             ui::TextField* stagePath = nullptr;
             std::vector<std::string> stageFiles;
@@ -1846,6 +1850,7 @@ namespace yr::tool {
                 gameLogList = dynamic_cast<LogList*>(root.find("game-log"));
                 titleBar = dynamic_cast<TitleBar*>(root.find("titlebar"));
                 tree = dynamic_cast<ui::TreeView*>(root.find("tree"));
+                menu = dynamic_cast<ui::ContextMenu*>(root.find("menu"));
                 stageList = dynamic_cast<ui::Dropdown*>(root.find("stages"));
                 stagePath = dynamic_cast<ui::TextField*>(root.find("stage-path"));
                 shownTitle.clear();
@@ -2281,6 +2286,21 @@ namespace yr::tool {
                         removeWanted = true;
                         return true;
                     }
+                    // 오른 단추(R3): 노드면 Add child·Remove·Copy id(읽기만 노드는 앞 둘 끔), 빈 곳이면 Add node
+                    if (ev.type == ui::EventType::CONTEXT && menu && doc && doc->isOpen()) {
+                        const size_t item = ev.value < 0 ? size_t(-1) : size_t(ev.value);
+                        menuNode = item < treeNodes.size();
+                        menuId = menuNode ? treeNodes[item].second : 0;
+                        if (menuNode) {
+                            const uint32_t k = doc->stage().findId(treeNodes[item].first, treeNodes[item].second);
+                            const bool editable = k != Stage::NONE && doc->stage().nodeView(k).editable();
+                            menu->open(ev.pos, { "Add child", "Remove", "Copy id" });
+                            menu->setItemEnabled(0, editable);
+                            menu->setItemEnabled(1, editable);
+                        }
+                        else { menu->open(ev.pos, { "Add node" }); }
+                        return true;
+                    }
                     if (ev.type == ui::EventType::DROP && ev.place != ui::DropPlace::NONE && ev.dragSource == tree) {
                         char* end = nullptr;
                         const std::string p(ev.payload);
@@ -2295,6 +2315,26 @@ namespace yr::tool {
                     }
                     return false;
                 });
+                if (menu) {
+                    menu->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE || !doc || !doc->isOpen()) { return false; }
+                        const int pick = int(ev.value);
+                        if (!menuNode) {
+                            // 빈 곳의 Add node: 맨 위 끝에(고름을 비워 addWanted 가 뿌리로)
+                            selection.clear();
+                            inspectorDirty = true;
+                            addWanted = true;
+                        }
+                        else if (pick == 0) { addWanted = true; }   // 누른 노드가 이미 고른 것(트리가 CONTEXT 앞에 고름)
+                        else if (pick == 1) { removeWanted = true; }
+                        else if (pick == 2) {
+                            char hex[17];
+                            std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(menuId));
+                            Window::getMainWindow().setClipboardText(hex);
+                        }
+                        return true;
+                    });
+                }
                 if (ui::Element* b = root.find("node-add")) {
                     b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                         if (ev.type == ui::EventType::CLICK && doc && doc->isOpen()) { addWanted = true; }

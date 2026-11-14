@@ -7,6 +7,10 @@
 #include "yr_log.h"
 #include "../../externals/nlohmann_json/json.hpp"
 
+// 장 데이터 오류(불러오기·놓기의 값·키·애셋·마무리·펼치기 실패) 알림. 편집 표식(툴, spec-17 축 6-3)이면 편집 중의 틀린 값으로
+// 툴을 멈추지 않게 LOGWARN, 아니면(게임) YR_DEBUG_ALERT. 실패 셈·reason 은 부르는 쪽이 그대로 둡니다. 등록 오류·API 오용은 늘 YR_DEBUG_ALERT.
+#define YR_STAGE_DATA_ALERT(...) do { if (editing_) { LOGWARN(__VA_ARGS__); } else { YR_DEBUG_ALERT(__VA_ARGS__); } } while (0)
+
 namespace yr {
 
     // ---------------------------------------------------------------- StageRegistry
@@ -88,12 +92,13 @@ namespace yr {
         state_ = State::LOADING;
         manager = &assets;
         pendingRegistry = &registry;
+        editing_ = registry.editing();
         const AssetOrder o = assets.load<StageRecord>(path, [this](AssetRef<StageRecord> r, AssetLoadResult result, uint32_t detail) {
             order = 0;
             loadResult_ = result;
             loadDetail_ = detail;
             if (result != AssetLoadResult::OK || !r.get()) {
-                YR_DEBUG_ALERT("stage: stage file load failed", uint32_t(result), detail);
+                YR_STAGE_DATA_ALERT("stage: stage file load failed", uint32_t(result), detail);
                 reason_ = Reason::LOAD;
                 state_ = State::FAILED;
                 return;
@@ -133,6 +138,7 @@ namespace yr {
         // 관리자가 없으므로 모으기가 그 자리에서 다 끝납니다(맥락이 만드는 것 아니면 실패).
         state_ = State::LOADING;
         pendingRegistry = &registry;
+        editing_ = registry.editing();
         manager = nullptr;
         gatherAssets(record, registry, nullptr);
         if (state_ == State::LOADING) { return placeRecord(record, registry); }   // 모으기가 이미 놓았을 수는 없음(record 가 held 가 아님)
@@ -140,6 +146,7 @@ namespace yr {
     }
 
     void Stage::gatherAssets(const StageRecord& record, const StageRegistry& registry, AssetManager* assets) {
+        editing_ = registry.editing();
         // insert(덧붙이기)는 놓인 부품의 슬롯·경로를 두고 같은 (형식, 경로)를 다시 씁니다.
         if (!appending) {
             assetSlots.clear();
@@ -233,7 +240,7 @@ namespace yr {
         s.result = s.hold ? AssetLoadResult::OK : (result == AssetLoadResult::OK ? AssetLoadResult::DECODE : result);
         s.detail = detail;
         if (!s.hold) {
-            YR_DEBUG_ALERT("stage: asset failed", s.path, uint32_t(s.result), detail);
+            YR_STAGE_DATA_ALERT("stage: asset failed", s.path, uint32_t(s.result), detail);
             loadResult_ = s.result;
             loadDetail_ = detail;
         }
@@ -280,6 +287,7 @@ namespace yr {
     }
 
     bool Stage::placeRecord(const StageRecord& record, const StageRegistry& registry, bool append, int32_t attach) {
+        editing_ = registry.editing();
         // 덧붙이기(insert): 있는 노드를 두고 뒤에 놓습니다. 로드 오류면 덧붙인 것만 걷습니다.
         const uint32_t first = append ? uint32_t(nodes.size()) : 0;
         const size_t firstPartSlot = append ? parts.size() : 0;
@@ -350,7 +358,7 @@ namespace yr {
             if (frame.next >= frame.record->nodes.size()) {
                 for (size_t i = frame.overrideBegin; i < overrides.size(); ++i) {
                     if (!overrides[i].used) {
-                        YR_DEBUG_ALERT("stage: override target not found", overrides[i].target, overrides[i].record->type);
+                        YR_STAGE_DATA_ALERT("stage: override target not found", overrides[i].target, overrides[i].record->type);
                         ++failures_;
                         reason_ = Reason::OVERRIDE_TARGET;
                     }
@@ -376,13 +384,13 @@ namespace yr {
             if (!rn.key.empty()) {
                 node.path = frame.prefix + rn.key;
                 if (!byPath.emplace(node.path, nodeIndex).second) {
-                    YR_DEBUG_ALERT("stage: duplicate key", node.path);
+                    YR_STAGE_DATA_ALERT("stage: duplicate key", node.path);
                     loadError = Reason::DUPLICATE_KEY;
                     break;
                 }
                 if (node.path[0] != '#') {
                     if (!byKey.emplace(StageKey(node.path).hash, nodeIndex).second) {
-                        YR_DEBUG_ALERT("stage: key hash collision", node.path);
+                        YR_STAGE_DATA_ALERT("stage: key hash collision", node.path);
                         loadError = Reason::KEY_COLLISION;
                         break;
                     }
@@ -399,7 +407,7 @@ namespace yr {
                 if (seen) { continue; }
                 const StageRegistry::Part* desc = registry.find(rn.parts[k].type);
                 if (!desc) {
-                    YR_DEBUG_ALERT("stage: unknown part", rn.parts[k].type);
+                    YR_STAGE_DATA_ALERT("stage: unknown part", rn.parts[k].type);
                     ++failures_;
                     reason_ = Reason::UNKNOWN_PART;
                     continue;
@@ -437,7 +445,7 @@ namespace yr {
                             if (fd) { break; }
                         }
                         if (!fd) {
-                            YR_DEBUG_ALERT("stage: unknown field", desc->name, f.name);
+                            YR_STAGE_DATA_ALERT("stage: unknown field", desc->name, f.name);
                             ++failures_;
                             reason_ = Reason::UNKNOWN_FIELD;
                             continue;
@@ -454,7 +462,7 @@ namespace yr {
                                                       existing->value->kind == StageValue::Kind::REF && !existing->value->text.empty();
 #if YR_STAGE_REF_CHECK
                         if (runtimeThenSheet || sheetThenRuntime) {
-                            YR_DEBUG_ALERT("stage: node ref has both runtime value and sheet key", desc->name, fd->name);
+                            YR_STAGE_DATA_ALERT("stage: node ref has both runtime value and sheet key", desc->name, fd->name);
                             ++failures_;
                             reason_ = Reason::REF_CONFLICT;
                             if (sheetThenRuntime) { *existing = { fd, &f.value, fieldScope }; }
@@ -602,7 +610,7 @@ namespace yr {
                             if (v.text.empty()) { continue; }   // 빈 열쇠: 넘어감(칸 그대로)
 #if YR_STAGE_REF_CHECK
                             if (!detail::EntityInternal::isEmpty(*em)) {
-                                YR_DEBUG_ALERT("stage: node ref already set at runtime, sheet key ignored", desc->name, fd.name);
+                                YR_STAGE_DATA_ALERT("stage: node ref already set at runtime, sheet key ignored", desc->name, fd.name);
                                 ++failures_;
                                 reason_ = Reason::REF_CONFLICT;
                                 continue;
@@ -619,7 +627,7 @@ namespace yr {
                     }
                     if (ok && apply) { ok = fd.set(object, m); }
                     if (!ok) {
-                        YR_DEBUG_ALERT("stage: value does not fit field", desc->name, fd.name);
+                        YR_STAGE_DATA_ALERT("stage: value does not fit field", desc->name, fd.name);
                         ++failures_;
                         reason_ = Reason::BAD_VALUE;
                     }
@@ -638,7 +646,7 @@ namespace yr {
                     void* object = desc->get(entity);
                     if (!object) { continue; }
                     if (!desc->finish(desc->context, object, entity, parentEntity)) {
-                        YR_DEBUG_ALERT("stage: part finish failed", desc->name, placed.path);
+                        YR_STAGE_DATA_ALERT("stage: part finish failed", desc->name, placed.path);
                         ++failures_;
                         reason_ = Reason::BAD_VALUE;
                     }
@@ -649,14 +657,14 @@ namespace yr {
             if (!rn.embed.empty()) {
                 const StageRecord* inner = frame.record->embedded(recordIndex);
                 if (!inner) {
-                    YR_DEBUG_ALERT("stage: embedded record not bound", rn.embed);
+                    YR_STAGE_DATA_ALERT("stage: embedded record not bound", rn.embed);
                     loadError = Reason::EMBED_MISSING;
                     break;
                 }
                 bool cycle = false;
                 for (const Frame& f : stack) { if (f.record == inner) { cycle = true; break; } }
                 if (cycle) {
-                    YR_DEBUG_ALERT("stage: embed cycle", rn.embed);
+                    YR_STAGE_DATA_ALERT("stage: embed cycle", rn.embed);
                     loadError = Reason::CYCLE;
                     break;
                 }
@@ -713,7 +721,7 @@ namespace yr {
                     if (!object) { continue; }
                     kids.clear();
                     if (!desc->expand(desc->context, object, host, &kids)) {
-                        YR_DEBUG_ALERT("stage: part expand failed", desc->name, nodes[ni].path);
+                        YR_STAGE_DATA_ALERT("stage: part expand failed", desc->name, nodes[ni].path);
                         ++failures_;
                         reason_ = Reason::BAD_VALUE;
                         continue;
@@ -742,7 +750,7 @@ namespace yr {
                         }
                         if (keyed) { node.key = c.name; }
                         else {
-                            YR_DEBUG_ALERT("stage: expanded node name empty or taken, placed without key", prefix, c.name);
+                            YR_STAGE_DATA_ALERT("stage: expanded node name empty or taken, placed without key", prefix, c.name);
                             node.path.clear();
                             ++failures_;
                             reason_ = Reason::EXPAND_KEY;
@@ -755,7 +763,7 @@ namespace yr {
                         // 앞 부름이 같은 컴포넌트를 아이에 붙였을 수 있어 다시 찾습니다.
                         void* hostObject = desc->get(host);
                         if (!hostObject || !desc->expandBuild(desc->context, hostObject, k, child, parentEntity)) {
-                            YR_DEBUG_ALERT("stage: expanded node build failed", desc->name, prefix, c.name);
+                            YR_STAGE_DATA_ALERT("stage: expanded node build failed", desc->name, prefix, c.name);
                             ++failures_;
                             reason_ = Reason::BAD_VALUE;
                         }
@@ -771,7 +779,7 @@ namespace yr {
             for (const PendingRef& p : pending) {
                 const auto it = byPath.find(p.path);
                 if (it == byPath.end()) {
-                    YR_DEBUG_ALERT("stage: node ref key not found", p.path);
+                    YR_STAGE_DATA_ALERT("stage: node ref key not found", p.path);
                     ++failures_;
                     reason_ = Reason::REF_NOT_FOUND;
                     continue;
@@ -782,7 +790,7 @@ namespace yr {
                 const Entity target = *nodes[it->second].owner.get();
                 if (p.field->address) { *static_cast<Entity*>(p.field->address(object)) = target; }
                 else if (!p.field->set(object, &target)) {
-                    YR_DEBUG_ALERT("stage: node ref rejected", p.part->name, p.field->name);
+                    YR_STAGE_DATA_ALERT("stage: node ref rejected", p.part->name, p.field->name);
                     ++failures_;
                     reason_ = Reason::BAD_VALUE;
                     continue;
@@ -1349,9 +1357,9 @@ namespace yr {
             return false;
         }
         const StageFieldDesc& fd = *fdp;
-        if (fd.type == StageFieldType::ASSET) {
-            // 애셋 칸: 그 노드를 새 경로로 다시 놓습니다.
-            if (value.kind != StageValue::Kind::STRING || nodes[node].embedRoot >= 0 || nodes[node].expanded) {
+        if (fd.type == StageFieldType::ASSET || fd.reinsertOnEdit) {
+            // 애셋 칸·다시 놓는 칸(reinsertOnEdit): 그 노드를 새 값으로 다시 놓습니다.
+            if ((fd.type == StageFieldType::ASSET && value.kind != StageValue::Kind::STRING) || nodes[node].embedRoot >= 0 || nodes[node].expanded) {
                 reason_ = Reason::EDIT;
                 return false;
             }

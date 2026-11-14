@@ -21,6 +21,8 @@
 //               boundsMin·boundsMax(vec3, 안 주면 메시 경계)·first·count(인덱스 범위, count 0 이면 메시 전체)·
 //               model(애셋 경로 ModelAsset)·form(FLAT·EXPAND, 모델일 때).
 //               노드의 Transform 에 출처를 붙이고(없으면 항등) 씬에 등록합니다. 경계가 비면 등록하지 않고 칸 오류로 셉니다.
+//               단 registerParts 때 등록표가 편집 표식(툴)이었으면 mesh·model 이 다 빈 RenderItem 은 오류 없이 붙이고 씬에 등록하지 않습니다
+//               (편집 중간 상태 — mesh 를 고르면 다시 놓여 그려짐).
 //               mesh 와 model 은 하나만(둘 다면 칸 오류, 아무것도 등록하지 않음). 모델이면 material·bounds·first·count 는 쓰지 않고(머티리얼은
 //               모델이 든 칸 → 경로, 인스턴스별 덮어쓰기 없음) motion 은 모델의 모든 항목에 갑니다. 모델의 메시·머티리얼은 모델을 받은 뒤
 //               장이 더 주문해 다 받은 뒤 놓습니다(하나라도 못 받으면 부품을 붙이지 않음). 같은 모델 경로는 장 안에서 해석 데이터 하나.
@@ -207,6 +209,7 @@ namespace yr {
         StageSceneContext& operator=(const StageSceneContext&) = delete;
 
         /// 빌트인 부품 다섯을 registry 에 넣습니다. M 은 머티리얼 애셋 형식(Material 을 이은 것, 관리자에 그 로더가 있어야 함).
+        /// 이때 registry 의 편집 표식을 기억합니다(위 RenderItem 의 빈 메시).
         /// 모델 칸을 쓰면 관리자에 ModelAsset·MeshAsset 로더도 있어야 합니다(모델의 머티리얼 칸도 M 으로 받음).
         /// 이름이 이미 있으면 그 부품만 알리고 넘어가며 false.
         template<class M> bool registerParts(StageRegistry& registry);
@@ -241,6 +244,8 @@ namespace yr {
         bool registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model);
 
         Scene3D<>* scene_;
+        /// registerParts 때 등록표가 편집 표식이었는지.
+        bool editing_ = false;
         SharedPtr<detail::StageScenePools> pools;
         std::unordered_map<std::string, std::unique_ptr<ShapeMesh>> shapes;
         uint32_t shapeFailures = 0;

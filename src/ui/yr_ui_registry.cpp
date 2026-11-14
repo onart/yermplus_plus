@@ -21,6 +21,7 @@ namespace yr::ui {
             r.add("tabs", [] { return std::unique_ptr<Element>(new TabGroup()); });
             r.add("tree", [] { return std::unique_ptr<Element>(new TreeView()); });
             r.add("number", [] { return std::unique_ptr<Element>(new NumberField()); });
+            r.add("menu", [] { return std::unique_ptr<Element>(new ContextMenu()); });
             r.add("viewport", [] { return std::unique_ptr<Element>(new Viewport()); });
             return r;
         }();

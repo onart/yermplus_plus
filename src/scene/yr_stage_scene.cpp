@@ -192,15 +192,29 @@ namespace yr {
             return vec3(b.max.x, b.max.y, b.max.z);
         }
 
+        // 빛·가리개 칸: 씬 setter 와 같은 조건을 먼저 봅니다. 틀린 값은 장의 칸 오류(편집 표식이면 LOGWARN, 아니면 장이 알림)로 가고
+        // 씬 setter 의 YR_DEBUG_ALERT 까지 가지 않습니다(툴에서 숫자를 끌다 0 아래로 내려가는 등).
         bool setLightType(StageLight& l, const LightType& t) { return l.light->setType(t); }
         LightType getLightType(const StageLight& l) { return l.light->getType(); }
-        bool setColor(StageLight& l, const vec3& c) { return l.light->setColor(c); }
+        bool setColor(StageLight& l, const vec3& c) {
+            if (!(c.x >= 0.0f && c.y >= 0.0f && c.z >= 0.0f && std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z))) { return false; }
+            return l.light->setColor(c);
+        }
         vec3 getColor(const StageLight& l) { return l.light->getColor(); }
-        bool setIntensity(StageLight& l, const float& v) { return l.light->setIntensity(v); }
+        bool setIntensity(StageLight& l, const float& v) {
+            if (!(v >= 0.0f && std::isfinite(v))) { return false; }
+            return l.light->setIntensity(v);
+        }
         float getIntensity(const StageLight& l) { return l.light->getIntensity(); }
-        bool setRange(StageLight& l, const float& v) { return l.light->setRange(v); }
+        bool setRange(StageLight& l, const float& v) {
+            if (!(v > 0.0f && std::isfinite(v))) { return false; }
+            return l.light->setRange(v);
+        }
         float getRange(const StageLight& l) { return l.light->getRange(); }
-        bool setSpotAngles(StageLight& l, const vec2& v) { return l.light->setSpotAngles(v.x, v.y); }
+        bool setSpotAngles(StageLight& l, const vec2& v) {
+            if (!(v.x >= 0.0f && v.x <= v.y && v.y < 1.57079632f)) { return false; }
+            return l.light->setSpotAngles(v.x, v.y);
+        }
         vec2 getSpotAngles(const StageLight& l) { return vec2(l.light->getInnerAngle(), l.light->getOuterAngle()); }
         bool setMotionLight(StageLight& l, const SceneMotion& m) { return uint32_t(m) < SCENE_MOTION_COUNT && l.light->setMotion(m); }
         SceneMotion getMotionLight(const StageLight& l) { return l.light->getMotion(); }
@@ -208,6 +222,9 @@ namespace yr {
         // 가리개의 모양·중심·반 크기는 setter 하나(setBox·setQuad·setSphere)가 함께 받으므로, 하나를 바꾸면 나머지 지금 값으로 다시 부릅니다.
         bool setShape(StageOccluder& o, const OccluderShape& s) {
             const vec4 c = o.occluder->getCenter(), h = o.occluder->getHalfExtent();
+            if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && h.x > 0.0f && std::isfinite(h.x))) { return false; }
+            if (s != OccluderShape::SPHERE && !(h.y > 0.0f && std::isfinite(h.y))) { return false; }
+            if (s == OccluderShape::BOX && !(h.z > 0.0f && std::isfinite(h.z))) { return false; }
             if (s == OccluderShape::BOX) { return o.occluder->setBox(c, h); }
             if (s == OccluderShape::QUAD) { return o.occluder->setQuad(c, vec2(h.x, h.y)); }
             if (s == OccluderShape::SPHERE) { return o.occluder->setSphere(c, h.x); }
@@ -217,6 +234,9 @@ namespace yr {
         bool setCenter(StageOccluder& o, const vec3& v) {
             const vec4 c(v.x, v.y, v.z, 0.0f), h = o.occluder->getHalfExtent();
             const OccluderShape s = o.occluder->getShape();
+            if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && h.x > 0.0f && std::isfinite(h.x))) { return false; }
+            if (s != OccluderShape::SPHERE && !(h.y > 0.0f && std::isfinite(h.y))) { return false; }
+            if (s == OccluderShape::BOX && !(h.z > 0.0f && std::isfinite(h.z))) { return false; }
             if (s == OccluderShape::BOX) { return o.occluder->setBox(c, h); }
             if (s == OccluderShape::QUAD) { return o.occluder->setQuad(c, vec2(h.x, h.y)); }
             if (s == OccluderShape::SPHERE) { return o.occluder->setSphere(c, h.x); }
@@ -226,6 +246,9 @@ namespace yr {
         bool setExtent(StageOccluder& o, const vec3& v) {
             const vec4 c = o.occluder->getCenter(), h(v.x, v.y, v.z, 0.0f);
             const OccluderShape s = o.occluder->getShape();
+            if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && h.x > 0.0f && std::isfinite(h.x))) { return false; }
+            if (s != OccluderShape::SPHERE && !(h.y > 0.0f && std::isfinite(h.y))) { return false; }
+            if (s == OccluderShape::BOX && !(h.z > 0.0f && std::isfinite(h.z))) { return false; }
             if (s == OccluderShape::BOX) { return o.occluder->setBox(c, h); }
             if (s == OccluderShape::QUAD) { return o.occluder->setQuad(c, vec2(h.x, h.y)); }
             if (s == OccluderShape::SPHERE) { return o.occluder->setSphere(c, h.x); }
@@ -277,6 +300,7 @@ namespace yr {
     }
 
     bool StageSceneContext::registerCommon(StageRegistry& registry, StageFieldDesc&& material, StageFieldDesc&& model) {
+        editing_ = registry.editing();
         static const StageEnumName MOTION_NAMES[] = { { "STATIC", int64_t(SceneMotion::STATIC) }, { "DYNAMIC", int64_t(SceneMotion::DYNAMIC) },
                                                       { "SEMI", int64_t(SceneMotion::SEMI) } };
         const std::initializer_list<StageEnumName> motionNames{ MOTION_NAMES[0], MOTION_NAMES[1], MOTION_NAMES[2] };
@@ -397,11 +421,15 @@ namespace yr {
             };
             p.fields.push_back(std::move(mesh));
             p.fields.push_back(std::move(material));
-            p.fields.push_back(StageRegistry::enumProperty<&setMotionItem, &getMotionItem>("motion", motionNames));
-            p.fields.push_back(StageRegistry::property<&setBoundsMin, &getBoundsMin>("boundsMin"));
-            p.fields.push_back(StageRegistry::property<&setBoundsMax, &getBoundsMax>("boundsMax"));
-            p.fields.push_back(StageRegistry::property<&setFirst, &getFirst>("first"));
-            p.fields.push_back(StageRegistry::property<&setCount, &getCount>("count"));
+            // 놓을 때만 듣는 칸(움직임 구분은 등록된 동안 못 바꿈, 경계·범위는 마무리 훅이 넣음): 편집 setField 가 노드를 다시 놓음(reinsertOnEdit)
+            for (StageFieldDesc d : { StageRegistry::enumProperty<&setMotionItem, &getMotionItem>("motion", motionNames),
+                                      StageRegistry::property<&setBoundsMin, &getBoundsMin>("boundsMin"),
+                                      StageRegistry::property<&setBoundsMax, &getBoundsMax>("boundsMax"),
+                                      StageRegistry::property<&setFirst, &getFirst>("first"),
+                                      StageRegistry::property<&setCount, &getCount>("count") }) {
+                d.reinsertOnEdit = true;
+                p.fields.push_back(std::move(d));
+            }
             p.fields.push_back(std::move(model));
             p.fields.push_back(StageRegistry::enumField<&StageRenderItem::form>(
                 "form", { { "FLAT", int64_t(StageRenderItem::Form::FLAT) }, { "EXPAND", int64_t(StageRenderItem::Form::EXPAND) } }));
@@ -484,6 +512,8 @@ namespace yr {
                     }
                     return true;
                 }
+                // 편집 표식(툴): mesh·model 이 다 빈 것은 편집 중간 상태 — 오류 없이 붙이고 씬에는 등록하지 않음(안 보임)
+                if (ctx.editing_ && !r.mesh && !r.shape) { return true; }
                 SceneGeometry g = r.item->getGeometry();
                 AABB3D meshBounds;
                 uint32_t indexCount = 0;
@@ -602,7 +632,7 @@ namespace yr {
                 StageRegistry::property<&setIntensity, &getIntensity>("intensity"),
                 StageRegistry::property<&setRange, &getRange>("range"),
                 StageRegistry::property<&setSpotAngles, &getSpotAngles>("spotAngles"),
-                StageRegistry::enumProperty<&setMotionLight, &getMotionLight>("motion", motionNames),
+                [&] { StageFieldDesc d = StageRegistry::enumProperty<&setMotionLight, &getMotionLight>("motion", motionNames); d.reinsertOnEdit = true; return d; }(),
             };
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
@@ -640,7 +670,7 @@ namespace yr {
                 StageRegistry::enumProperty<&setShape, &getShape>("shape", { SHAPE_NAMES[0], SHAPE_NAMES[1], SHAPE_NAMES[2] }),
                 StageRegistry::property<&setCenter, &getCenter>("center"),
                 StageRegistry::property<&setExtent, &getExtent>("extent"),
-                StageRegistry::enumProperty<&setMotionOccluder, &getMotionOccluder>("motion", motionNames),
+                [&] { StageFieldDesc d = StageRegistry::enumProperty<&setMotionOccluder, &getMotionOccluder>("motion", motionNames); d.reinsertOnEdit = true; return d; }(),
             };
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);

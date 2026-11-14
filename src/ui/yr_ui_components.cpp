@@ -2236,6 +2236,31 @@ namespace yr::ui {
             emit(ev);
             return true;
         }
+        if (event.type == EventType::POINTER_DOWN && event.pointer == -2) {
+            // 오른 단추: 누른 행을 고르고(바뀌면 CHANGE) CONTEXT(value = 항목, 행 밖이면 -1). 끌기·펼치기는 하지 않음.
+            if (event.target != this || !(s > 0)) { return false; }
+            const Rect& rc = rect();
+            const Edges& pd = layout().padding;
+            const float ly = (event.local.y - (rc.y + pd.top * s)) / s;
+            const float viewH = (rc.height - (pd.top + pd.bottom) * s) / s;
+            const size_t row = (ly >= 0 && ly < std::floor(viewH / rowHeight_ + 1e-4f) * rowHeight_) ? size_t(scroll_ / rowHeight_ + 0.5f) + size_t(ly / rowHeight_)
+                                                                                                     : rows_.size();
+            const uint32_t item = row < rows_.size() ? rows_[row] : NONE;
+            if (item != NONE) { setSelected(item); }
+            if (selected_ != before) {
+                Event ev;
+                ev.type = EventType::CHANGE;
+                ev.value = selected_ == NONE ? -1.0f : float(selected_);
+                emit(ev);
+            }
+            Event ev;
+            ev.type = EventType::CONTEXT;
+            ev.pointer = event.pointer;
+            ev.pos = event.pos;
+            ev.value = item == NONE ? -1.0f : float(item);
+            emit(ev);
+            return true;
+        }
         if (event.type == EventType::POINTER_DOWN) {
             if (event.target != this || !(s > 0)) { return false; }
             const Rect& rc = rect();
@@ -2313,6 +2338,116 @@ namespace yr::ui {
         return true;
     }
 
+    // ---- ContextMenu ----
+
+    void ContextMenu::onPropertiesResolved() {
+        // 닫힌 동안 보이지 않음(마크업의 visible 보다 앞섬). 항목은 세로로.
+        resolvedLayout().mode = LayoutMode::COLUMN;
+        resolvedLayout().align = Align::STRETCH;   // 메뉴 너비 = 가장 긴 항목, 항목은 그 너비로
+        if (!open_) { resolvedLayout().visible = false; }
+        setArrangeNotify(true);
+    }
+
+    void ContextMenu::open(vec2 pos, const std::vector<std::string>& items) {
+        Root* r = root();
+        if (!r || items.empty()) { return; }
+        close();
+        // 항목 단추는 다시 씀(이벤트 안의 버리기는 미뤄져 번호가 어긋나므로 버리지 않음): 모자라면 더하고 남는 것은 숨김
+        std::string label;
+        for (size_t i = 0; i < items.size(); ++i) {
+            Element* it = i < childCount() ? child(i) : addChild("button");
+            if (!it) { return; }
+            if (!it->hasClass("menu-item")) {
+                it->addClass("menu-item");
+                it->setProperty("focusable", "true");
+            }
+            label.assign(items[i].size() && items[i][0] == '@' ? "@" : "");   // 이미 풀린 글
+            label += items[i];
+            it->setProperty("text", label);
+            it->setProperty("enabled", "true");
+            it->setProperty("visible", "true");
+        }
+        for (size_t i = items.size(); i < childCount(); ++i) { child(i)->setProperty("visible", "false"); }
+        open_ = true;
+        at_ = pos;
+        // 놓인 자리 = 부모 내용 상자 왼쪽 위 + margin(층) — 부모 기준으로 옮겨 둠, 대상 밖은 onArranged 가 밂
+        const float s = r->scale();
+        const Element* p = parent();
+        float ox = 0, oy = 0;
+        if (p) {
+            const Edges& pd = p->layout().padding;
+            ox = p->rect().x + pd.left * s;
+            oy = p->rect().y + pd.top * s;
+        }
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%g 0 0 %g", double(s > 0 ? (pos.y - oy) / s : 0), double(s > 0 ? (pos.x - ox) / s : 0));
+        setProperty("margin", buf);
+        setProperty("visible", "true");
+        r->pushLayer(this, true);
+        r->setFocus(child(0));   // Escape(CANCEL)가 메뉴로 오게
+    }
+
+    void ContextMenu::close() {
+        Root* r = root();
+        if (!open_) { return; }
+        open_ = false;
+        if (r && layered()) { r->popLayer(this); }
+        setProperty("visible", "false");
+    }
+
+    void ContextMenu::setItemEnabled(size_t index, bool enabled) {
+        if (!open_ || index >= childCount()) { return; }
+        child(index)->setProperty("enabled", enabled ? "true" : "false");
+    }
+
+    void ContextMenu::onArranged() {
+        Root* r = root();
+        if (!open_ || !r) { return; }
+        // 대상 밖으로 나가면 안쪽으로 밂(오른쪽·아래 끝에 맞추고, 그래도 넘치면 왼쪽·위 끝)
+        const float s = r->scale();
+        const Rect& t = r->target();
+        const Rect& me = rect();
+        float x = me.x, y = me.y;
+        if (x + me.width > t.x + t.width) { x = t.x + t.width - me.width; }
+        if (y + me.height > t.y + t.height) { y = t.y + t.height - me.height; }
+        if (x < t.x) { x = t.x; }
+        if (y < t.y) { y = t.y; }
+        if ((x == me.x && y == me.y) || !(s > 0)) { return; }
+        const Element* p = parent();
+        float ox = 0, oy = 0;
+        if (p) {
+            const Edges& pd = p->layout().padding;
+            ox = p->rect().x + pd.left * s;
+            oy = p->rect().y + pd.top * s;
+        }
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%g 0 0 %g", double((y - oy) / s), double((x - ox) / s));
+        setProperty("margin", buf);
+    }
+
+    bool ContextMenu::onEvent(const Event& event) {
+        if (!open_) { return false; }
+        if (event.type == EventType::CLICK && event.target && event.target->parent() == this) {
+            size_t index = 0;
+            while (child(index) != event.target) { ++index; }
+            close();
+            Event ev;
+            ev.type = EventType::CHANGE;
+            ev.value = float(index);
+            emit(ev);
+            return true;
+        }
+        if (event.type == EventType::OUTSIDE_PRESS && event.target == this) {
+            close();
+            return true;
+        }
+        if (event.type == EventType::NAVIGATE && event.navigation == Navigation::CANCEL) {
+            close();
+            return true;
+        }
+        return false;
+    }
+
     // ---- NumberField ----
 
     void NumberField::onPropertiesResolved() {
@@ -2322,7 +2457,8 @@ namespace yr::ui {
         step_ = 0.01f;
         precision_ = 3;
         threshold_ = 3;
-        for (const char* name : { "min", "max", "drag-step", "precision", "drag-threshold" }) {
+        scientificAbove_ = 1e7f;
+        for (const char* name : { "min", "max", "drag-step", "precision", "drag-threshold", "scientific-above" }) {
             const std::string_view n = name;
             const std::string_view v = property(n, &found);
             if (!found) { continue; }
@@ -2344,6 +2480,10 @@ namespace yr::ui {
             else if (!bad && n == "drag-threshold") {
                 bad = f < 0;
                 if (!bad) { threshold_ = f; }
+            }
+            else if (!bad && n == "scientific-above") {
+                bad = !(f >= 0);
+                if (!bad) { scientificAbove_ = f; }
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
@@ -2373,7 +2513,9 @@ namespace yr::ui {
         if (v == value_ && !formatted_.empty()) { return; }
         value_ = v;
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "%.*f", precision_, double(v));
+        // |값| > scientific-above 는 지수 표기(소수 자릿수 = precision — 빈 AABB 의 ±3.4e38 같은 값이 칸을 넘치지 않게)
+        if (scientificAbove_ == 0 || std::fabs(v) > scientificAbove_) { std::snprintf(buf, sizeof(buf), "%.*e", precision_, double(v)); }
+        else { std::snprintf(buf, sizeof(buf), "%.*f", precision_, double(v)); }
         formatted_ = buf;
         setShownOverride(field_ ? std::string_view() : std::string_view(formatted_));
     }

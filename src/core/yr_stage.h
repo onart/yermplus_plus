@@ -162,6 +162,9 @@ namespace yr {
         void (*assetJoin)(StageAssetHold* hold, size_t index, const StageAssetHold* more) = nullptr;
         /// 편집 UI 힌트(yr_ui_hint.h). 꼬리표를 준 field·enumField·property·enumProperty 가 채웁니다.
         UiHint hint;
+        /// 놓을 때만 듣는 칸(마무리 훅이 쓰거나, 씬에 등록된 동안 바꿀 수 없는 것). 켜면 편집 API setField 가 애셋 칸처럼 그 노드를 빼고
+        /// 새 값으로 다시 놓습니다(품은·펼친 노드는 다시 놓을 수 없어 실패). 불러오기·놓기에는 뜻이 없습니다.
+        bool reinsertOnEdit = false;
     };
 
     namespace detail {
@@ -546,6 +549,8 @@ namespace yr {
         State state_ = State::EMPTY;
         Reason reason_ = Reason::NONE;
         uint32_t failures_ = 0;
+        /// 지금 다루는 등록표가 편집 표식인지(load·place·모으기·놓기에서 기억). 켜져 있으면 데이터 오류 알림이 디버그 중단 없이 LOGWARN.
+        bool editing_ = false;
         AssetLoadResult loadResult_ = AssetLoadResult::OK;
         uint32_t loadDetail_ = 0;
         Stats stats_;

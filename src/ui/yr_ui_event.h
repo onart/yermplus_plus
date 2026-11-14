@@ -52,6 +52,9 @@ namespace yr::ui {
         /// 끌기 짐(Root::beginDrag)을 놓음. 놓은 자리에 맞은 성분부터 올라갑니다(dragSource·payload, pos). 트리 보기는 자기 위에 놓인 것을
         /// 받아 value = 놓인 항목(없으면 -1)·place 를 채워 다시 냅니다(target 이 트리).
         DROP,
+        /// 바로가기 메뉴 요청(오른 단추로 누름). 트리 보기가 냅니다: 누른 행을 고르고(바뀌면 CHANGE 먼저) value = 그 항목 번호(행 밖이면 -1),
+        /// pos = 누른 자리. 메뉴를 띄우는 것은 응용(ContextMenu::open).
+        CONTEXT,
         // ---- 그 성분에게만(올라가지 않음, 반환값은 보지 않음) ----
         /// 포인터가 이 성분(또는 그 하위)에 들어옴. 바깥 성분부터.
         POINTER_ENTER,

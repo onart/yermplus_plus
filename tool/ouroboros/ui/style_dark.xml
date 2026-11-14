@@ -11,6 +11,10 @@
   <rule select=".dropdown-list" background="#2b2d31"/>
   <rule select=".dropdown-item" padding="4 8"/>
   <rule select=".dropdown-item.hover" background="#3c3f45"/>
+  <rule select="menu" background="#2b2d31" padding="2"/>
+  <rule select=".menu-item" padding="4 14" text-valign="center"/>
+  <rule select=".menu-item.hover" background="#3c3f45"/>
+  <rule select=".menu-item.disabled" text-color="#6f737a"/>
   <rule select="split" handle-size="4" handle-color="#111214" min-size="80"/>
   <rule select="tabs" background="#232428"/>
   <rule select=".tab-bar" background="#1b1c1f" height="24"/>

@@ -875,6 +875,87 @@ static void testRegistry(StageSceneContext& ctx) {
     }
 }
 
+// 편집 표식(툴): mesh·model 이 다 빈 RenderItem 은 마무리 실패가 아니고 씬에 등록하지 않음. 다른 데이터 오류는 그대로 셈(알림만 LOGWARN).
+static void testEditingEmptyItem() {
+    Scene3D<> scene;
+    StageSceneContext ctx(&scene);
+    StageRegistry reg;
+    reg.setEditing(true);   // 맥락이 registerParts 때 표식을 기억
+    CHECK(ctx.registerParts<TestMaterial>(reg));
+    StageRecord r = parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "e", "parts": [ { "type": "Transform" }, { "type": "RenderItem" } ] },
+        { "key": "b", "parts": [ { "type": "RenderItem", "boundsMin": [0, 0, 0], "boundsMax": [1, 1, 1] } ] },
+        { "key": "f", "parts": [ { "type": "RenderItem", "mesh": "yr:box 1 1 1" } ] },
+        { "key": "l", "parts": [ { "type": "Light", "intensity": -1 } ] }
+    ] })");
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        CHECK(s.failures() == 1);   // 세기만(빈 RenderItem 둘은 오류 아님)
+        CHECK(ctx.stats().items == 3 && ctx.stats().itemsRegistered == 1);   // f 만 씬에
+        const auto e = s.find(StageKey("e")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(e && e->item && !e->mesh && !e->shape);
+        // 편집 표식이 꺼진 맥락이면 같은 기록에서 빈 RenderItem 이 마무리 실패(게임 — testFieldErrors 의 e)
+    }
+    reap();
+    CHECK(ctx.stats().items == 0);
+}
+
+// 놓을 때만 듣는 칸(reinsertOnEdit): 편집 setField 가 노드를 다시 놓음 — 등록된 항목·빛의 motion, 경계·범위가 바로 반영되고 등록이 유지됨
+static void testReplaceFields() {
+    Scene3D<> scene;
+    StageSceneContext ctx(&scene);
+    StageRegistry reg;
+    reg.setEditing(true);
+    CHECK(ctx.registerParts<TestMaterial>(reg));
+    StageRecord r = parseOk(R"({ "stage": 1, "nodes": [
+        { "key": "f", "parts": [ { "type": "Transform" }, { "type": "RenderItem", "mesh": "yr:box 1 1 1" } ] },
+        { "key": "l", "parts": [ { "type": "Light", "kind": "POINT" } ] }
+    ] })");
+    {
+        Stage s;
+        CHECK(s.place(r, reg));
+        CHECK(ctx.stats().itemsRegistered == 1 && ctx.stats().lightsRegistered == 1);
+        uint32_t f = Stage::NONE, l = Stage::NONE;
+        for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+            if (s.nodeView(i).path == "f") { f = i; }
+            if (s.nodeView(i).path == "l") { l = i; }
+        }
+        StageValue v;
+        v.kind = StageValue::Kind::STRING;
+        v.text = "DYNAMIC";
+        CHECK(s.setField(f, "RenderItem", "motion", v, reg, nullptr));
+        CHECK(s.setField(l, "Light", "motion", v, reg, nullptr));
+        const auto fi = s.find(StageKey("f")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        const auto li = s.find(StageKey("l")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+        CHECK(fi && fi->item->getMotion() == SceneMotion::DYNAMIC && li && li->light->getMotion() == SceneMotion::DYNAMIC);
+        reap();
+        CHECK(ctx.stats().itemsRegistered == 1 && ctx.stats().lightsRegistered == 1);   // 옛 것은 빠지고 새 것이 등록
+        // 경계: 마무리 훅이 넣으므로 다시 놓아야 반영
+        StageValue b;
+        b.kind = StageValue::Kind::NUMBERS;
+        b.count = 3;
+        b.numbers[0] = -2; b.numbers[1] = -3; b.numbers[2] = -4;
+        uint32_t f2 = Stage::NONE;
+        for (uint32_t i = 0; i < s.nodeSlots(); ++i) { if (s.nodeView(i).path == "f") { f2 = i; } }
+        CHECK(s.setField(f2, "RenderItem", "boundsMin", b, reg, nullptr));
+        const auto fb = s.find(StageKey("f")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(fb && fb->item->getLocalAABB().min.x == -2.0f && fb->item->getLocalAABB().min.z == -4.0f);
+        CHECK(fb && fb->item->getMotion() == SceneMotion::DYNAMIC);   // 앞 편집이 남음
+        // 틀린 값(모르는 enum 이름)은 실패하고 앞 값으로 돌아옴
+        StageValue bad;
+        bad.kind = StageValue::Kind::STRING;
+        bad.text = "SLOW";
+        uint32_t f3 = Stage::NONE;
+        for (uint32_t i = 0; i < s.nodeSlots(); ++i) { if (s.nodeView(i).path == "f") { f3 = i; } }
+        CHECK(!s.setField(f3, "RenderItem", "motion", bad, reg, nullptr));
+        const auto fc = s.find(StageKey("f")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+        CHECK(fc && fc->item->getMotion() == SceneMotion::DYNAMIC);
+    }
+    reap();
+    CHECK(ctx.stats().items == 0 && ctx.stats().lights == 0);
+}
+
 int main() {
     MemoryPack pack;
     pack.add(AssetType::STAGE, "scene.yrstage", SCENE);
@@ -919,6 +1000,8 @@ int main() {
     }
 
     testShapeBytes();
+    testEditingEmptyItem();
+    testReplaceFields();
     {
         Scene3D<> scene;
         StageSceneContext ctx(&scene);

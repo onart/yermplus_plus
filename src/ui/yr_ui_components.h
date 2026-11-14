@@ -78,10 +78,15 @@
 //   누름: 화살표 칸이면 펼침/접음, 아니면 고름. 같은 행을 0.4 초 안에 두 번 누르면 펼침/접음. 휠로 스크롤(눈금 하나 = 행 셋).
 //   키(포커스 중): 위·아래 이동, 왼쪽 접음(접혀 있으면 부모로), 오른쪽 펼침(펼쳐 있으면 첫 자식으로), Home·End. 고른 행은 보이게 당김.
 //   고름이 사용자 조작으로 바뀌면 CHANGE(value = 항목 번호, 없으면 -1).
+// menu      바로가기 메뉴(ui::ContextMenu). 마크업에 두면 닫힌 동안 보이지 않고, open(pos, items) 로 대상 좌표 pos 에 항목 목록을 층(아래
+//           막음)으로 띄웁니다(대상 밖으로 나가면 안쪽으로 밂). 성분 자신이 목록 상자(background·padding)이고 항목은 button(클래스 menu-item,
+//           hover 등은 button 그대로). 항목을 누르면 닫고 CHANGE(value = 항목 번호), 밖을 누르거나 Escape 면 닫기만(이벤트 없음).
+//           setItemEnabled 로 끈 항목은 클래스 disabled 이고 누를 수 없습니다.
 // number    끌어 바꾸는 숫자 칸(ui::NumberField). text 처럼 값을 글로 보입니다. 가로로 끌면(drag-threshold 넘게) 픽셀 → UI 단위마다
 //           drag-step 씩(Shift ×0.1, Control ×10) 바꾸고 CHANGE, 끌기를 끝내면 SUBMIT. 끌지 않고 떼면 입력 모드: 안에 input 을 만들어 포커스를
 //           주고, Enter 면 확정(값이 바뀌면 CHANGE, 그다음 SUBMIT), 포커스를 잃으면 확정(SUBMIT 없음), Escape 면 취소. 숫자로 못 읽으면 그대로.
-//   min·max(기본 없음)  value(값 속성)  drag-step(기본 0.01)  precision(소수 자릿수, 기본 3)  drag-threshold(기본 3).   끄는 동안 클래스 dragging.
+//   min·max(기본 없음)  value(값 속성)  drag-step(기본 0.01)  precision(소수 자릿수, 기본 3 — 지수 표기면 가수의 소수 자릿수)
+//   scientific-above(기본 1e7 — |값| 이 이것을 넘으면 지수 표기, 0 이면 늘 지수, 음수는 틀린 값)  drag-threshold(기본 3).   끄는 동안 클래스 dragging.
 // viewport  렌더 타깃 텍스처를 내용 상자에 늘여 그림(ui::Viewport, setTexture). 내용 상자의 픽셀 크기가 바뀌면 update 끝에 RESIZE(size).
 //           포인터·키는 다른 성분처럼 올라갑니다.
 
@@ -388,6 +393,26 @@ namespace yr::ui {
         size_t dragPage_ = 0;
     };
 
+    class ContextMenu : public Element {
+    public:
+        /// 대상 좌표 pos 에 items 를 띄웁니다(열려 있으면 닫고 다시). 항목이 없으면 아무 일 없음.
+        void open(vec2 pos, const std::vector<std::string>& items);
+        void close();
+        bool isOpen() const noexcept { return open_; }
+        /// 열린 메뉴의 항목 하나를 켜고 끕니다(범위 밖이면 아무 일 없음).
+        void setItemEnabled(size_t index, bool enabled);
+
+    protected:
+        void onPropertiesResolved() override;
+        bool onEvent(const Event& event) override;
+        void onArranged() override;
+
+    private:
+        bool open_ = false;
+        /// 띄운 자리(대상 좌표 픽셀). 놓인 뒤 대상 밖이면 안쪽으로 밂.
+        vec2 at_{ 0, 0 };
+    };
+
     class TreeView : public Text {
     public:
         static constexpr uint32_t NONE = 0xFFFFFFFFu;
@@ -473,6 +498,8 @@ namespace yr::ui {
         /// 입력 모드를 끝냄(commit 이면 글을 읽어 값으로).
         void finishEdit(bool commit, bool submit);
         float value_ = 0, min_ = 0, max_ = 0, step_ = 0.01f, threshold_ = 3;
+        /// scientific-above: |값| 이 이것을 넘으면 지수 표기(0 이면 늘).
+        float scientificAbove_ = 1e7f;
         bool hasMin_ = false, hasMax_ = false;
         int precision_ = 3;
         std::string valueText_;
