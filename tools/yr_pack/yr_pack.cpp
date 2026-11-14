@@ -383,6 +383,12 @@ namespace yrpk {
             e.region = it.region;
             e.offset = it.offset;
             e.size = it.data.size();
+            // 내용 해시(FNV-1a 64, 툴의 다시 붙이기가 바뀐 애셋을 고름 — spec-17 T4)
+            e.contentHash = 14695981039346656037ull;
+            for(uint8_t c : it.data) {
+                e.contentHash ^= c;
+                e.contentHash *= 1099511628211ull;
+            }
             chars.insert(chars.end(), it.path.begin(), it.path.end());
             chars.push_back('\0');
             entryTable.push_back(e);
@@ -539,10 +545,11 @@ namespace yrpk {
         for(uint32_t i = 0; i < h.entryCount; ++i) {
             yr::PackEntry e;
             std::memcpy(&e, b.data() + entryOff + i * sizeof(e), sizeof(e));
-            std::printf("  %s %s: 영역 %u, 자리 %llu, %llu 바이트\n",
+            std::printf("  %s %s: 영역 %u, 자리 %llu, %llu 바이트, 해시 %016llx\n",
                         uint32_t(e.type) < yr::ASSET_TYPE_COUNT ? TYPE_NAMES[uint32_t(e.type)] : "?",
                         inChars(e.pathOffset, e.pathLength) ? chars + e.pathOffset : "?", e.region,
-                        static_cast<unsigned long long>(e.offset), static_cast<unsigned long long>(e.size));
+                        static_cast<unsigned long long>(e.offset), static_cast<unsigned long long>(e.size),
+                        static_cast<unsigned long long>(e.contentHash));
         }
         return true;
     }

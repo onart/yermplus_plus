@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -38,7 +39,7 @@ namespace yr {
             std::vector<char> paths;
         };
 
-        /// 붙인 순서 = 찾는 순서. 떼지 않으므로 원소의 주소는 프로그램 끝까지 그대로입니다.
+        /// 붙인 순서 = 찾는 순서. 떼지 않으므로 원소의 주소는 프로그램 끝까지 그대로입니다(다시 붙이기는 그 원소의 표만 잠금 안에서 바꿈).
         std::mutex packGuard;
         std::vector<std::unique_ptr<AttachedPack>> packs;
 
@@ -53,8 +54,9 @@ namespace yr {
             return true;
         }
 
-        /// (type, 접은 경로) 를 붙인 팩들에서 찾습니다. 찾으면 팩과 항목을 돌려줍니다.
-        bool findEntry(AssetType type, const std::string& folded, const AttachedPack** pack, PackEntry* entry) {
+        /// (type, 접은 경로) 를 붙인 팩들에서 찾습니다. 찾으면 항목과 그 영역·출처(파일 경로 또는 메모리)를 잠금 안에서 복사해 돌려줍니다
+        /// (다시 붙이기가 표를 바꿔도 읽는 쪽이 옛 표의 원소를 가리키지 않게).
+        bool findEntry(AssetType type, const std::string& folded, PackEntry* entry, PackRegion* region, std::string* file, const uint8_t** memory) {
             std::lock_guard<std::mutex> lock(packGuard);
             for (const std::unique_ptr<AttachedPack>& p : packs) {
                 const char* paths = p->paths.data();
@@ -67,8 +69,10 @@ namespace yr {
                 });
                 if (it != p->entries.end() && it->type == type && it->pathLength == folded.size()
                     && std::memcmp(paths + it->pathOffset, folded.data(), folded.size()) == 0) {
-                    *pack = p.get();
                     *entry = *it;
+                    *region = p->regions[it->region];
+                    *file = p->file;
+                    *memory = p->memory;
                     return true;
                 }
             }
@@ -94,7 +98,9 @@ namespace yr {
 
     namespace {
         /// 머리와 표를 받아 검사하고 팩을 붙입니다. tables 는 PackFileHeader 바로 뒤부터 경로 글자 표 끝까지입니다.
-        bool attachChecked(std::unique_ptr<AttachedPack> pack, const PackFileHeader& h, uint64_t actualSize, const uint8_t* tables) {
+        /// changed 가 있으면 붙이지 않고 같은 파일 경로로 붙인 팩의 표를 바꿉니다(reattachAssetPack — 바뀐 항목을 changed 에).
+        bool attachChecked(std::unique_ptr<AttachedPack> pack, const PackFileHeader& h, uint64_t actualSize, const uint8_t* tables,
+                           std::vector<PackChange>* changed = nullptr) {
             if (h.fileSize != actualSize) {
                 LOGWITH("Asset pack size mismatch:", h.fileSize, actualSize);
                 detail::setAssetReason(AssetReason::BAD_PACK);
@@ -165,7 +171,36 @@ namespace yr {
                 return false;
             }
             std::lock_guard<std::mutex> lock(packGuard);
-            packs.push_back(std::move(pack));
+            if (!changed) {
+                packs.push_back(std::move(pack));
+                detail::setAssetReason(AssetReason::NONE);
+                return true;
+            }
+            // 다시 붙이기: 같은 경로의 팩 자리에 새 표, 내용 해시로 바뀐 것·빠진 것
+            AttachedPack* old = nullptr;
+            for (const std::unique_ptr<AttachedPack>& p : packs) {
+                if (!p->memory && p->file == pack->file) { old = p.get(); }
+            }
+            if (!old) {
+                detail::setAssetReason(AssetReason::NOT_FOUND);
+                return false;
+            }
+            std::map<std::pair<uint32_t, std::string>, uint64_t> before;
+            for (const PackEntry& e : old->entries) {
+                before[{ uint32_t(e.type), std::string(old->paths.data() + e.pathOffset, e.pathLength) }] = e.contentHash;
+            }
+            changed->clear();
+            for (const PackEntry& e : pack->entries) {
+                const std::pair<uint32_t, std::string> key{ uint32_t(e.type), std::string(paths + e.pathOffset, e.pathLength) };
+                auto it = before.find(key);
+                if (it == before.end() || it->second != e.contentHash) { changed->push_back(PackChange{ e.type, key.second, false }); }
+                if (it != before.end()) { before.erase(it); }
+            }
+            for (const auto& kv : before) { changed->push_back(PackChange{ AssetType(kv.first.first), kv.first.second, true }); }
+            old->bundles = std::move(pack->bundles);
+            old->regions = std::move(pack->regions);
+            old->entries = std::move(pack->entries);
+            old->paths = std::move(pack->paths);
             detail::setAssetReason(AssetReason::NONE);
             return true;
         }
@@ -223,6 +258,46 @@ namespace yr {
         return attachChecked(std::move(pack), h, actual, tables.data());
     }
 
+    bool reattachAssetPack(const char* path, std::vector<PackChange>* changed) {
+        std::vector<PackChange> scratch;
+        void* f = detail::openAssetFile(path);
+        if (!f) {
+            detail::setAssetReason(AssetReason::NOT_FOUND);
+            return false;
+        }
+        const uint64_t actual = uint64_t(detail::assetFileSize(f));
+        PackFileHeader h{};
+        if (actual < sizeof(h) || !readFull(f, &h, sizeof(h))) {
+            detail::closeAssetFile(f);
+            LOGWITH("Asset pack too small:", path);
+            detail::setAssetReason(actual < sizeof(h) ? AssetReason::BAD_PACK : AssetReason::IO);
+            return false;
+        }
+        if (!headerOk(h)) {
+            detail::closeAssetFile(f);
+            detail::setAssetReason(AssetReason::BAD_PACK);
+            return false;
+        }
+        const uint64_t tsize = tablesSize(h);
+        if (tsize > actual - sizeof(h)) {
+            detail::closeAssetFile(f);
+            LOGWITH("Asset pack tables out of range:", path);
+            detail::setAssetReason(AssetReason::BAD_PACK);
+            return false;
+        }
+        std::vector<uint8_t> tables(static_cast<size_t>(tsize));
+        const bool ok = readFull(f, tables.data(), tables.size());
+        detail::closeAssetFile(f);
+        if (!ok) {
+            LOGWITH("Failed to read asset pack tables:", path);
+            detail::setAssetReason(AssetReason::IO);
+            return false;
+        }
+        auto pack = std::make_unique<AttachedPack>();
+        pack->file = path;
+        return attachChecked(std::move(pack), h, actual, tables.data(), changed ? changed : &scratch);
+    }
+
     bool attachAssetPack(const void* data, size_t size) {
         PackFileHeader h{};
         if (!data || size < sizeof(h)) {
@@ -245,14 +320,15 @@ namespace yr {
 
     std::vector<uint8_t> readAsset(AssetType type, const char* path) {
         const std::string folded = foldPath(path);
-        const AttachedPack* pack = nullptr;
         PackEntry e{};
-        if (!findEntry(type, folded, &pack, &e)) {
+        PackRegion g{};
+        std::string file;
+        const uint8_t* memory = nullptr;
+        if (!findEntry(type, folded, &e, &g, &file, &memory)) {
             LOGWITH("Asset not found in packs:", uint32_t(type), folded);
             detail::setAssetReason(AssetReason::NOT_FOUND);
             return {};
         }
-        const PackRegion& g = pack->regions[e.region];
         if (g.storedSize > SIZE_MAX || g.rawSize > SIZE_MAX) {
             LOGWITH("Asset pack region too large:", folded);
             detail::setAssetReason(AssetReason::TOO_LARGE);
@@ -262,15 +338,15 @@ namespace yr {
 
         // 압축 안 함: 애셋 바이트만 바로 꺼냅니다.
         if (g.codec == PackCodec::NONE) {
-            if (pack->memory) {
-                if (e.size) { std::memcpy(out.data(), pack->memory + g.offset + e.offset, out.size()); }
+            if (memory) {
+                if (e.size) { std::memcpy(out.data(), memory + g.offset + e.offset, out.size()); }
             }
             else {
-                void* f = detail::openAssetFile(pack->file.c_str());
+                void* f = detail::openAssetFile(file.c_str());
                 const bool ok = f && detail::seekAssetFile(f, int64_t(g.offset + e.offset)) && readFull(f, out.data(), out.size());
                 if (f) { detail::closeAssetFile(f); }
                 if (!ok) {
-                    LOGWITH("Failed to read asset from pack:", pack->file, folded);
+                    LOGWITH("Failed to read asset from pack:", file, folded);
                     detail::setAssetReason(AssetReason::IO);
                     return {};
                 }
@@ -282,16 +358,16 @@ namespace yr {
         // 압축 영역: 영역을 통째로 꺼내 풉니다. 애셋이 영역 전체면 결과에 바로 풉니다.
         std::vector<uint8_t> stored;
         const uint8_t* src = nullptr;
-        if (pack->memory) {
-            src = pack->memory + g.offset;
+        if (memory) {
+            src = memory + g.offset;
         }
         else {
             stored.resize(static_cast<size_t>(g.storedSize));
-            void* f = detail::openAssetFile(pack->file.c_str());
+            void* f = detail::openAssetFile(file.c_str());
             const bool ok = f && detail::seekAssetFile(f, int64_t(g.offset)) && readFull(f, stored.data(), stored.size());
             if (f) { detail::closeAssetFile(f); }
             if (!ok) {
-                LOGWITH("Failed to read asset pack region:", pack->file, e.region);
+                LOGWITH("Failed to read asset pack region:", file, e.region);
                 detail::setAssetReason(AssetReason::IO);
                 return {};
             }
@@ -347,14 +423,15 @@ namespace yr {
 
     AssetStream AssetStream::open(AssetType type, const char* path) {
         const std::string folded = foldPath(path);
-        const AttachedPack* pack = nullptr;
         PackEntry e{};
-        if (!findEntry(type, folded, &pack, &e)) {
+        PackRegion g{};
+        std::string file;
+        const uint8_t* memory = nullptr;
+        if (!findEntry(type, folded, &e, &g, &file, &memory)) {
             LOGWITH("Asset not found in packs:", uint32_t(type), folded);
             detail::setAssetReason(AssetReason::NOT_FOUND);
             return {};
         }
-        const PackRegion& g = pack->regions[e.region];
         if (g.codec != PackCodec::NONE) {
             LOGWITH("Cannot stream an asset in a compressed pack region:", folded);
             detail::setAssetReason(AssetReason::COMPRESSED_REGION);
@@ -366,15 +443,15 @@ namespace yr {
         }
         auto s = std::make_unique<StreamState>();
         s->size = int64_t(e.size);
-        if (pack->memory) {
-            s->memory = pack->memory + g.offset + e.offset;
+        if (memory) {
+            s->memory = memory + g.offset + e.offset;
         }
         else {
-            s->file = detail::openAssetFile(pack->file.c_str());
+            s->file = detail::openAssetFile(file.c_str());
             s->base = int64_t(g.offset + e.offset);
             if (!s->file || !detail::seekAssetFile(s->file, s->base)) {
                 if (s->file) { detail::closeAssetFile(s->file); }
-                LOGWITH("Failed to open asset pack for streaming:", pack->file);
+                LOGWITH("Failed to open asset pack for streaming:", file);
                 detail::setAssetReason(AssetReason::IO);
                 return {};
             }

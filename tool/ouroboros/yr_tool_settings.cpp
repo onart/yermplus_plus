@@ -190,6 +190,10 @@ namespace yr::tool {
                 }
                 else { issues->push_back("overlay"); }
             }
+            else if (key == "hotReload") {
+                if (v.is_boolean()) { hotReload = v.get<bool>(); }
+                else { issues->push_back("hotReload"); }
+            }
             else if (key == "external") {
                 const bool ok = v.is_object() && v.size() == 2 && v.contains("accept") && v["accept"].is_boolean() && v.contains("humanWaitSeconds")
                     && v["humanWaitSeconds"].is_number() && v["humanWaitSeconds"].get<double>() >= 0.0 && v["humanWaitSeconds"].get<double>() <= 600.0;
@@ -331,6 +335,7 @@ namespace yr::tool {
         j["gizmo"] = Json{ { "space", gizmoSpace == GizmoSpace::LOCAL ? "local" : "world" }, { "pivot", gizmoPivot == GizmoPivot::CENTER ? "center" : "last" } };
         j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
         j["external"] = Json{ { "accept", externalAccept }, { "humanWaitSeconds", humanWaitSeconds } };
+        j["hotReload"] = hotReload;
         return j.dump(2) + "\n";
     }
 

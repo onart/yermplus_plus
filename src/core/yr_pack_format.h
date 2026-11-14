@@ -22,8 +22,8 @@ namespace yr {
 
     /// 'YRPK'(리틀 엔디언으로 읽은 값).
     constexpr uint32_t PACK_FILE_MAGIC = 0x4B505259u;
-    /// 형식이 바뀌면 올립니다. 다르면 다시 굽습니다.
-    constexpr uint32_t PACK_FILE_VERSION = 1;
+    /// 형식이 바뀌면 올립니다. 다르면 다시 굽습니다. 2: PackEntry 에 내용 해시(spec-17 T4).
+    constexpr uint32_t PACK_FILE_VERSION = 2;
 
     /// 식별자의 첫 층(빌트인 리소스 타입). 값이 팩에 그대로 들어가므로 새 타입은 맨 뒤에 붙입니다.
     /// 도구의 목록 파일에서는 열거자 이름 그대로 씁니다(SHADER, FONT …).
@@ -114,8 +114,11 @@ namespace yr {
         /// 영역을 푼 뒤의 자리.
         uint64_t offset;
         uint64_t size;
+        /// 애셋 바이트(푼 뒤)의 FNV-1a 64. 굽는 도구가 적고, 툴의 다시 붙이기(reattachAssetPack)가 바뀐 애셋을 고르는 데만 씁니다
+        /// (런타임 읽기는 보지 않음). 0 이면 모름(메모리에서 만든 팩 등).
+        uint64_t contentHash;
     };
-    static_assert(sizeof(PackEntry) == 32, "PackEntry");
+    static_assert(sizeof(PackEntry) == 40, "PackEntry");
 }
 
 #endif // YR_PACK_FORMAT_H_

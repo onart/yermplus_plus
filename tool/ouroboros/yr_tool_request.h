@@ -22,7 +22,9 @@
 //     op.select {"nodes": [{"id", "scope"?} | {"path"}]}   op.pick {"x", "y", "ctrl"?, "shift"?, "alt"?}
 //     op.capture {"path"? (프로젝트 안 .png), "base64"?: true}   op.camera {"position"?, "rotation"? (도: 요·피치), "pivot"?, "distance"?,
 //     "flySpeed"?} 또는 {"frame": true}
-//   신호(파이프만): notify.changed {"stage", "nodes": [번호…], "settings"?, "assets"?: [경로…]} — 따로 돈 CLI 가 저장한 뒤(P5)
+//     op.reload {"paths"?: [팩 경로…]}(assets 기준 또는 프로젝트 안 절대, 비우면 붙인 팩 모두) — 고쳐 쓰기(spec-17 T4, 감시를 끈 때·MCP 용)
+//   신호(파이프만): notify.changed {"stage", "nodes": [번호…], "settings"?, "assets"?: [팩 경로…]} — 따로 돈 CLI 가 저장한 뒤(P5).
+//                   assets 는 고쳐 쓰기 길로(감시가 이미 잡았으면 다시 붙여도 바뀐 것이 없어 한 번만)
 //
 // 큐(12-6): 받는 쪽(파이프 스레드·배치·MCP)은 submit 으로 넣기만 하고, 메인 스레드가 프레임 맨 앞에서 pump 합니다. 질의는 바로 하고,
 // 그 밖의 것은 온 차례대로 하나씩(비동기 조작 — 고르기·캡처·열기 — 이 끝날 때까지 다음 것은 기다림). 사람이 묶는 명령을 열고
@@ -158,6 +160,9 @@ namespace yr::tool {
         virtual void reloadProject() = 0;
         /// 사람에게 보이는 알림(알림 띠 — 덮지 않은 바뀜 등).
         virtual void notice(const std::string& text) = 0;
+        /// 고쳐 쓰기(spec-17 T4): 팩들(절대 경로, 비우면 붙인 것 모두)을 다시 붙이고 바뀐 애셋을 다시 읽어 맞바꿈. 끝나면 done(결과 JSON
+        /// {"packs", "swapped", "failed", "later"}) — 같은 tick 이나 뒤의 프레임 맨 앞.
+        virtual void reloadAssets(const std::vector<std::string>& packs, std::function<void(nlohmann::ordered_json)> done) = 0;
     };
 
     /// 메인 스레드 처리기.

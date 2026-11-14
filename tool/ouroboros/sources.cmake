@@ -18,4 +18,5 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_stage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_titlebar.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_tool_view.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_tool_watch.cpp
 )

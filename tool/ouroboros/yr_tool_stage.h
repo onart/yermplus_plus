@@ -42,6 +42,8 @@ namespace yr::tool {
         /// 프로젝트의 assets 폴더를 씁니다. 그 아래 *.yrpack 을 붙입니다(같은 경로는 프로그램 동안 한 번 — 팩은 떼지 않음).
         void setAssetsDir(const std::string& assetsDir);
         const std::string& assetsDir() const noexcept { return assets_; }
+        /// 붙인 팩 파일(절대 경로, 붙인 순 — 고쳐 쓰기가 다시 붙임, spec-17 T4).
+        const std::vector<std::string>& packs() const noexcept { return attached_; }
         /// assets 아래 파일(상대 경로, '/' 구분, 이름 순). extension 이 있으면 그 끝만(.yrpack 은 늘 뺌).
         std::vector<std::string> listFiles(const char* extension) const;
 

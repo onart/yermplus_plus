@@ -55,6 +55,49 @@ namespace yr {
         return true;
     }
 
+    bool AssetLoader<LitMaterial>::replace(const Context& context, LitMaterial* live, LitMaterial&& fresh) {
+        // 두 쪽의 지금 상태를 읽어 두고 서로에게 씀(텍스처·샘플러는 핸들 사본)
+        struct State {
+            vec4 base;
+            float metallic, roughness, normalScale;
+            vec3 emissive;
+            bool doubleSided;
+            LitMode mode;
+            Texture textures[LIT_TEXTURE_COUNT];
+            Sampler sampler;
+        };
+        State s[2];
+        LitMaterial* m[2] = { live, &fresh };
+        for (int k = 0; k < 2; ++k) {
+            s[k].base = m[k]->getBaseColor();
+            s[k].metallic = m[k]->getMetallic();
+            s[k].roughness = m[k]->getRoughness();
+            s[k].normalScale = m[k]->getNormalScale();
+            s[k].emissive = m[k]->getEmissive();
+            s[k].doubleSided = m[k]->isDoubleSided();
+            s[k].mode = m[k]->getMode();
+            for (uint32_t t = 0; t < LIT_TEXTURE_COUNT; ++t) { s[k].textures[t] = m[k]->textures[t]; }
+            s[k].sampler = m[k]->sampler;
+        }
+        bool ok = true;
+        for (int k = 0; k < 2; ++k) {
+            LitMaterial* to = m[k];
+            const State& from = s[1 - k];
+            ok = to->setBaseColor(from.base) && ok;
+            ok = to->setMetallic(from.metallic) && ok;
+            ok = to->setRoughness(from.roughness) && ok;
+            ok = to->setNormalScale(from.normalScale) && ok;
+            ok = to->setEmissive(from.emissive) && ok;
+            ok = to->setDoubleSided(from.doubleSided) && ok;
+            if (to->getMode() != from.mode && context.pipeline) { ok = to->create(*context.pipeline, from.mode) && ok; }
+            for (uint32_t t = 0; t < LIT_TEXTURE_COUNT; ++t) {
+                ok = to->setTexture(LitTexture(t), from.textures[t] ? &from.textures[t] : nullptr) && ok;
+            }
+            ok = to->setSampler(from.sampler ? &from.sampler : nullptr) && ok;
+        }
+        return ok;
+    }
+
     bool AssetLoader<LitMaterial>::build(const Context& context, const Staged& staged, const Texture* const* textures, LitMaterial* out, uint32_t* detail) {
         const MaterialAsset& table = staged.table;
         const PipelineDescriptor& desc = *context.descriptor;

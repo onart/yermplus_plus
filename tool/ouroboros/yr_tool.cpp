@@ -15,6 +15,7 @@
 #include "yr_tool_stage.h"
 #include "yr_tool_titlebar.h"
 #include "yr_tool_view.h"
+#include "yr_tool_watch.h"
 #include "ouroboros_ui_yrpack.h"
 
 #include "../../src/core/yr_app.h"
@@ -121,8 +122,9 @@ namespace yr::tool {
             }
 
             ~ToolApp() override {
-                // 파이프·MCP 스레드를 먼저(요청이 장을 만지지 않게)
+                // 파이프·감시·MCP 스레드를 먼저(요청이 장을 만지지 않게)
                 pipe.reset();
+                watcher.stop();
                 {
                     std::lock_guard<std::mutex> lock(local.mutex);
                     local.closing = true;
@@ -209,6 +211,20 @@ namespace yr::tool {
             uint32_t activity = 8;
             /// 알림 띠(덮지 않은 바깥 바뀜 등)와 상태 표시줄(붙은 클라이언트).
             std::string noticeText, shownExternal, shownNotice;
+            // ---- 고쳐 쓰기(spec-17 T4): assets/ 감시 → 팩 다시 붙이기 → 다시 읽기(관리자) → 장 다시 놓기 ----
+            AssetWatcher watcher;
+            /// 감시가 내놓았는데 사람이 끄는 중이라 미룬 묶음.
+            AssetWatcher::Batch watchPending;
+            bool watchWaiting = false;
+            /// 맞바꾼 애셋이 있어 장을 다시 놓을 것(이벤트 밖, 사람 끌기가 끝난 뒤).
+            bool assetsSwapped = false;
+            /// 다시 읽기 전에 메시 전체를 그리던 RenderItem 의 노드 경로(다시 놓을 때 first·count 를 빼 새 메시 전체로 — 장의 글은 그 칸을
+            /// 지금 값으로 적으므로).
+            std::set<std::string> wholeRange;
+            /// 상태 표시줄의 "Reloaded N"(잠깐)과 query.status 의 마지막 결과.
+            std::string reloadShown;
+            std::chrono::steady_clock::time_point reloadShownUntil{};
+            nlohmann::ordered_json lastReload;
             // ---- 성분 ----
             ui::Element* dock = nullptr;
             ui::Element* holder = nullptr;
@@ -382,6 +398,65 @@ namespace yr::tool {
                         }
                     }
                     requests->pump(now);
+                }
+                // ---- 고쳐 쓰기(spec-17 T4): 감시 묶음(사람 끌기 중이면 미룸) → 다시 붙이기·다시 읽기, 맞바꾼 뒤 장 다시 놓기 ----
+                {
+                    AssetWatcher::Batch b;
+                    if (watcher.running() && watcher.drain(&b)) {
+                        for (std::string& p : b.packs) {
+                            if (std::find(watchPending.packs.begin(), watchPending.packs.end(), p) == watchPending.packs.end()) { watchPending.packs.push_back(std::move(p)); }
+                        }
+                        for (const std::string& f : b.later) {
+                            const std::string ext = f.size() > 6 ? f.substr(f.rfind('.')) : std::string();
+                            const char* what = ext == ".yrstage" ? "stage" : ext == ".yrsh" ? "shader" : "pipeline";
+                            LOGWITH("[tool]", f, "changed:", what, "reload comes later");
+                            noticeText = f + " changed: " + what + " reload comes later";
+                        }
+                        watchPending.overflow = watchPending.overflow || b.overflow;
+                        watchWaiting = watchWaiting || !watchPending.packs.empty() || watchPending.overflow;
+                    }
+                    if (watchWaiting && !humanEditing() && doc) {
+                        watchWaiting = false;
+                        const std::vector<std::string> packs = watchPending.overflow ? std::vector<std::string>() : watchPending.packs;
+                        watchPending = AssetWatcher::Batch();
+                        reloadAssets(packs, [](nlohmann::ordered_json) {});
+                    }
+                    if (assetsSwapped && !humanEditing() && doc && doc->isOpen()) {
+                        // 장을 지금 글로 다시 놓음(번호 그대로 — 기록의 명령이 그대로 찾음, 되돌리기에는 경계만)
+                        assetsSwapped = false;
+                        Stage& s = doc->stage();
+                        const std::string text = s.write(doc->registry());
+                        StageRecord record;
+                        std::string error;
+                        if (doc->parseBound(text, &record, &error)) {
+                            // 메시 전체를 그리던 항목은 first·count 를 빼서 새 메시 전체로(장 안 경로 = 열쇠, 품은 장의 안쪽은 "품은/안쪽")
+                            auto dropRange = [](std::vector<StageFieldRecord>& fields) {
+                                fields.erase(std::remove_if(fields.begin(), fields.end(), [](const StageFieldRecord& f) { return f.name == "first" || f.name == "count"; }),
+                                             fields.end());
+                            };
+                            for (StageNodeRecord& n : record.nodes) {
+                                if (!n.key.empty() && wholeRange.count(n.key)) {
+                                    for (StagePartRecord& part : n.parts) {
+                                        if (part.type == "RenderItem") { dropRange(part.fields); }
+                                    }
+                                }
+                                for (StageOverrideRecord& o : n.overrides) {
+                                    if (o.type == "RenderItem" && wholeRange.count(n.key + "/" + o.node)) { dropRange(o.fields); }
+                                }
+                            }
+                            wholeRange.clear();
+                            s.unload();
+                            if (s.insert(Stage::NONE, 0, record, doc->registry(), doc->assets()) == Stage::NONE && !record.nodes.empty()) {
+                                LOGERROR("[tool] reload: placing the stage again failed, reason", unsigned(s.lastReason()));
+                            }
+                            doc->assignIds();
+                            doc->history().markBoundary();
+                            gizmo.endDrag();
+                            treeDirty = inspectorDirty = true;
+                            LOGWITH("[tool] reload: stage placed again, nodes", s.nodeCount(), "field errors", s.failures(), "last reason", unsigned(s.lastReason()));
+                        }
+                        else { LOGERROR("[tool] reload: stage text", error); }
+                    }
                 }
 
                 // ---- 장 편집(spec-17 T2): 이벤트가 모은 일을 이벤트 밖에서 ----
@@ -1072,7 +1147,8 @@ namespace yr::tool {
                     else { clientKinds.clear(); }
                     uint32_t cli = 0, mcp = 0;
                     for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
-                    const std::string ext = cli + mcp ? "External: " + std::to_string(cli) + " CLI, " + std::to_string(mcp) + " MCP" : std::string();
+                    std::string ext = cli + mcp ? "External: " + std::to_string(cli) + " CLI, " + std::to_string(mcp) + " MCP" : std::string();
+                    if (!reloadShown.empty() && std::chrono::steady_clock::now() < reloadShownUntil) { ext = reloadShown + (ext.empty() ? "" : "  ") + ext; }
                     if (ext != shownExternal) {
                         if (auto* t = dynamic_cast<ui::Text*>(root.find("external"))) { t->setText(ext); }
                         shownExternal = ext;
@@ -1290,7 +1366,8 @@ namespace yr::tool {
                          { "headless", headless },
                          { "pipe", pipe ? nlohmann::ordered_json(PipeServer::nameFor(project.folder)) : nlohmann::ordered_json(nullptr) },
                          { "clients", { { "cli", cli }, { "mcp", mcp } } },
-                         { "notice", noticeText } };
+                         { "notice", noticeText },
+                         { "reload", lastReload.is_null() ? nlohmann::ordered_json(nullptr) : lastReload } };
             }
             void reloadProject() override {
                 if (!hasProject) { return; }
@@ -1307,6 +1384,91 @@ namespace yr::tool {
             void notice(const std::string& text) override {
                 LOGWARN("[tool]", text);
                 noticeText = text;
+            }
+            void reloadAssets(const std::vector<std::string>& wanted, std::function<void(nlohmann::ordered_json)> done) override {
+                using Json = nlohmann::ordered_json;
+                Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
+                if (!doc || !assets) {
+                    done(result);
+                    return;
+                }
+                const char* assetReasons[] = { "NONE", "NOT_FOUND", "IO", "BAD_PACK", "DECOMPRESS", "COMPRESSED_REGION", "TOO_LARGE" };
+                const char* loadResults[] = { "OK", "READ", "NO_LOADER", "DECODE", "DEPENDENCY", "CYCLE", "CANCELLED", "TYPE_MISMATCH", "NOT_RELOADABLE" };
+                const char* typeNames[] = { "shader", "font", "string table", "audio", "texture", "blob", "ui document", "ui style", "ui atlas",
+                                            "mesh", "material", "model", "pipeline", "stage" };
+                // 붙인 팩과 같은 파일인지(정규화·대소문자 무시)
+                auto same = [](const std::string& a, const std::string& b) {
+                    std::error_code ec;
+                    std::string x = std::filesystem::weakly_canonical(std::filesystem::u8path(a), ec).u8string();
+                    std::string y = std::filesystem::weakly_canonical(std::filesystem::u8path(b), ec).u8string();
+                    std::transform(x.begin(), x.end(), x.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+                    std::transform(y.begin(), y.end(), y.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+                    return x == y;
+                };
+                std::vector<std::string> list = wanted.empty() ? doc->packs() : wanted;
+                std::vector<AssetId> ids;
+                bool fresh = false;
+                for (const std::string& p : list) {
+                    std::string attached;
+                    for (const std::string& a : doc->packs()) {
+                        if (same(a, p)) { attached = a; }
+                    }
+                    if (attached.empty()) {
+                        fresh = true;   // 새 팩: 붙이기만(살아 있는 것이 없음)
+                        continue;
+                    }
+                    result["packs"].push_back(attached);
+                    std::vector<PackChange> changed;
+                    if (!assets->reattachPack(attached.c_str(), &changed)) {
+                        const uint32_t why = uint32_t(lastAssetReason());
+                        result["failed"].push_back(Json{ { "path", attached }, { "result", "READ" }, { "detail", why < 7 ? assetReasons[why] : "?" } });
+                        notice("Reload failed: " + attached + " READ " + (why < 7 ? assetReasons[why] : "?") + " - kept the old content");
+                        continue;
+                    }
+                    for (const PackChange& c : changed) {
+                        const AssetType t = c.type;
+                        if (t == AssetType::TEXTURE || t == AssetType::MATERIAL || t == AssetType::MESH || t == AssetType::MODEL) { ids.push_back(AssetId{ t, c.path }); }
+                        else if (!c.removed) {
+                            const std::string what = uint32_t(t) < 14 ? typeNames[uint32_t(t)] : "?";
+                            result["later"].push_back(c.path);
+                            LOGWITH("[tool]", c.path, "changed:", what, "reload comes later");
+                        }
+                    }
+                }
+                if (fresh) { doc->setAssetsDir(doc->assetsDir()); }   // 새로 생긴 팩을 붙임
+                if (!result["later"].empty()) { noticeText = result["later"][0].get<std::string>() + " changed: reload comes later"; }
+                if (ids.empty()) {
+                    lastReload = Json{ { "swapped", 0 }, { "failed", result["failed"] }, { "at", Context::frameSN } };
+                    done(result);
+                    return;
+                }
+                // 메시 전체를 그리던 항목(바뀐 메시면 새 메시 전체로 다시 놓음 — 장의 글은 first·count 를 지금 값으로 적음)
+                if (doc->isOpen()) {
+                    const Stage& s = doc->stage();
+                    for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
+                        const auto r = s.nodeView(i).entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                        if (!r || !r->mesh || !r->item || s.nodeView(i).path.empty()) { continue; }
+                        const SceneGeometry& g = r->item->getGeometry();
+                        if (g.first == 0 && g.count == r->mesh->indexCount()) { wholeRange.insert(std::string(s.nodeView(i).path)); }
+                    }
+                }
+                assets->reload(ids, [this, result, done, loadResults](const AssetReloadReport& report) mutable {
+                    for (const AssetId& id : report.swapped) { result["swapped"].push_back(id.path); }
+                    for (const AssetReloadReport::Failure& f : report.failed) {
+                        const uint32_t r = uint32_t(f.result);
+                        result["failed"].push_back(Json{ { "path", f.id.path }, { "result", r < 9 ? loadResults[r] : "?" }, { "detail", f.detail } });
+                        notice("Reload failed: " + f.id.path + " " + (r < 9 ? loadResults[r] : "?") + " " + std::to_string(f.detail) + " - kept the old content");
+                    }
+                    if (!report.swapped.empty()) {
+                        assetsSwapped = true;
+                        reloadShown = "Reloaded " + std::to_string(report.swapped.size());
+                        reloadShownUntil = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                        LOGWITH("[tool] reloaded", report.swapped.size(), "assets, failed", report.failed.size());
+                    }
+                    lastReload = Json{ { "swapped", report.swapped.size() }, { "assets", result["swapped"] }, { "failed", result["failed"] }, { "at", Context::frameSN } };
+                    activity = std::max(activity, 8u);
+                    done(result);
+                });
             }
 
         private:
@@ -1435,6 +1597,7 @@ namespace yr::tool {
                 // ---- 애셋(임베드 팩: 글꼴·테마별 스타일·마크업) ----
                 if (!attachAssetPack(ouroboros_ui_yrpack, ouroboros_ui_yrpack_size)) { fail("attachAssetPack"); return false; }
                 assets = std::make_unique<AssetManager>(1);
+                assets->enableReload();   // 고쳐 쓰기(spec-17 T4 — 툴만): 쓰는 쪽을 셈
                 assets->addLoader<Texture>();
                 assets->addLoader<Font>();
                 assets->addLoader<ui::Atlas>();
@@ -2173,6 +2336,9 @@ namespace yr::tool {
                 }
                 // 요청 경로는 이 프로젝트 안만(12-5), 열린 툴은 프로젝트마다 파이프(12-3a — 설정 "외부 연결 받기")
                 if (requests) { requests->paths.setRoot(project.folder); }
+                // 고쳐 쓰기(spec-17 T4): 숨기지 않은 툴이 그 프로젝트의 assets/ 를 봄(설정 hotReload)
+                watcher.stop();
+                if (!headless && settings.hotReload) { watcher.start(project.assetsPath()); }
                 pipe.reset();
                 clientKinds.clear();
                 if (!headless && settings.externalAccept) {

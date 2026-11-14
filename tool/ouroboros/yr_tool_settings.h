@@ -83,6 +83,8 @@ namespace yr::tool {
         /// 외부 연결(spec-17 T7, 12-5·P7): "external": {"accept": 켬이면 프로젝트마다 파이프를 엶, "humanWaitSeconds": 사람 편집 기다림 상한}.
         bool externalAccept = true;
         float humanWaitSeconds = 5.0f;
+        /// 고쳐 쓰기(spec-17 T4): assets/ 를 보다가 다시 구운 팩을 다시 붙이고 바뀐 애셋을 고쳐 씀. "hotReload": true.
+        bool hotReload = true;
 
         Settings();
         /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래) | 오른쪽 inspector.

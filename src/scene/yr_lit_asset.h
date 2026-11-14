@@ -77,6 +77,9 @@ namespace yr {
         }
         /// create 의 타입과 무관한 몸통(yr_lit_asset.cpp). textures 는 LitTexture 자리마다(nullptr 이면 빈 자리).
         static bool build(const Context& context, const Staged& staged, const Texture* const* textures, LitMaterial* out, uint32_t* detail);
+        /// 고쳐 쓰기(AssetManager::reload, spec-17 T4): LitMaterial 은 옮길 수 없어(항목이 주소로 듦) 값·양면·모드·텍스처·샘플러를 setter 로
+        /// 맞바꿉니다(fresh 에 옛 것이 남음 — 다시 부르면 되돌림). 하나라도 실패하면 false.
+        static bool replace(const Context& context, LitMaterial* live, LitMaterial&& fresh);
     };
 }
 

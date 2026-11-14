@@ -137,6 +137,8 @@
 #include <vector>
 
 namespace yr {
+
+    template<class T> struct AssetLoader;
     class LitMaterial;
 
     /// LitPipeline 의 출력 꼴(머리말 "출력").
@@ -344,6 +346,8 @@ namespace yr {
         bool isDoubleSided() const noexcept { return doubleSided; }
 
     private:
+        /// 고쳐 쓰기(spec-17 T4)의 replace 가 텍스처·샘플러를 읽음(값·텍스처는 setter 로 맞바꿈 — 세트는 그 setter 가 다시 만듦).
+        friend struct AssetLoader<LitMaterial>;
         /// 세트 2 의 UBO 블록(셰이더의 Material 과 같은 꼴, std140).
         struct Values {
             vec4 baseColor{ 1, 1, 1, 1 };

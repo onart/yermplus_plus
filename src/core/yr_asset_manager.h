@@ -25,6 +25,13 @@
 //
 // MT: AssetManagerMT 는 결과가 SharedPtrMT(원자 카운터)라 핸들을 다른 스레드로 넘겨도 됩니다. 관리자 자체는 두 판 모두
 //     만든 스레드(관리자 스레드) 하나에서만 부릅니다. 표는 그 스레드에서만 고치므로(마지막 참조가 놓여도 표를 건드리지 않음) 잠금이 없습니다.
+//
+// 고쳐 쓰기(spec-17 T4 — 툴만, 엔진은 스스로 부르지 않음): enableReload 를 켜면 만들어진 기록이 자기 의존 식별자를 들고(거꾸로 간선을
+// 그때 셈 — 켜지 않은 게임 런타임은 비용 0), reload(식별자들)가 살아 있는 것과 그것을 쓰는 살아 있는 것을 같은 로더 길로 따로 다시
+// 만듭니다. 다 읽고 디코드되면 한 번(관리자 스레드, 펌프 안)에 의존 사슬마다 아래에서 위로 create 하며 옛 Block 안 T 와 내용을
+// 맞바꿉니다(핸들·주소 그대로 — 든 쪽이 그대로 새 내용을 봄, 옛 내용은 새 객체 쪽에 실려 놓이고 GPU 는 지연 해제). 사슬 안 하나라도
+// 실패하면 그 사슬은 그 자리에서 옛 것으로 되돌립니다. 맞바꾸기는 T 의 이동 대입(세 번 옮겨 맞바꿈), 로더가 replace 를 두었으면
+// 그것이고, 둘 다 없거나 STREAMED 면 NOT_RELOADABLE 입니다. reattachPack 은 관리자의 일을 다 끝낸 뒤 팩의 표를 다시 읽습니다.
 
 #include <chrono>
 #include <cstdint>
@@ -40,6 +47,8 @@
 #include "yr_thread_pool.h"
 
 namespace yr {
+
+    struct PackChange;
 
     /// 애셋 식별자: (타입, 가상 경로). 경로는 관리자가 ASCII 소문자로 접습니다.
     struct AssetId {
@@ -65,6 +74,21 @@ namespace yr {
         CANCELLED,
         /// 같은 (타입, 경로)를 지금 다른 T 로 들고 있음(예: 같은 소리를 Sound 와 StreamSound 로). 그것을 다 놓은 뒤에는 됩니다.
         TYPE_MISMATCH,
+        /// 고쳐 쓰기(reload)를 받지 않는 형식(이동 대입도 로더의 replace 도 없음, 또는 STREAMED).
+        NOT_RELOADABLE,
+    };
+
+    /// 고쳐 쓰기의 결과(AssetManager::reload). 살아 있지 않던 식별자는 어디에도 들지 않습니다.
+    struct AssetReloadReport {
+        struct Failure {
+            AssetId id;
+            AssetLoadResult result = AssetLoadResult::OK;
+            uint32_t detail = 0;
+        };
+        /// 내용을 맞바꾼 것(쓰는 쪽으로 퍼진 것 포함, 접은 경로).
+        std::vector<AssetId> swapped;
+        /// 실패해 옛 내용 그대로인 것(그 사슬의 다른 것도 옛 내용 그대로 — swapped 에 없음).
+        std::vector<Failure> failed;
     };
 
     /// 주문 번호. 0 은 없음입니다.
@@ -170,6 +194,10 @@ namespace yr {
             /// 관리자 스레드. staged 를 씁니다(지우지는 않음). 실패면 nullptr.
             virtual ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
                                       uint32_t* detail) const = 0;
+            /// 고쳐 쓰기를 받는가(아래 replace 가 됨).
+            bool reloadable = false;
+            /// 관리자 스레드. live 와 fresh 가 든 T 의 내용을 맞바꿉니다(다시 부르면 되돌림). reloadable 일 때만.
+            virtual bool replace(ErasedRef* live, ErasedRef* fresh) const = 0;
         };
 
         /// 수령 자리의 상태. 자리가 힙에 들고 관리자가 가리킵니다(자리를 옮겨도 주소가 그대로).
@@ -205,6 +233,14 @@ namespace yr {
             size_t recordCount() const;
             /// 넣지 않은 주문 수. 시험·진단용.
             size_t orderCount() const;
+
+            /// 고쳐 쓰기를 켭니다(머리말 "고쳐 쓰기"): 그 뒤에 만들어지는 기록이 의존 식별자를 듭니다. 애셋을 읽기 전에 켭니다.
+            void enableReload();
+            /// 살아 있는 ids(와 그것을 쓰는 살아 있는 것)를 다시 읽어 맞바꿉니다. 다 되면 프레임 맨 앞(펌프)에 done(보고). 살아 있는 것이
+            /// 없으면 다음 펌프에 빈 보고. 돌려주는 번호는 식별용이고 wait·cancel 은 받지 않습니다. enableReload 전에 만든 것은 쓰는 쪽을 모릅니다.
+            AssetOrder reload(const std::vector<AssetId>& ids, std::function<void(const AssetReloadReport&)> done);
+            /// 관리자의 일(읽기·디코드)을 다 끝낸 뒤 reattachAssetPack(path, changed) 를 부릅니다.
+            bool reattachPack(const char* path, std::vector<PackChange>* changed);
 
         protected:
             void setLoader(AssetType type, ErasedLoader* loader);
@@ -312,6 +348,10 @@ namespace yr {
     ///       // 작업 스레드. 실패면 false. 그때 lastAssetReason() 이 NONE 이 아니면 READ(세부 값은 그 이유), 아니면 DECODE.
     ///       static bool open(const AssetId& id, Staged* out, uint32_t* detail);
     ///
+    /// 고쳐 쓰기(관리자의 reload)를 받을 형식이 이동 대입이 안 되면(Material 등) replace 를 둡니다. live 와 fresh 의 내용을 맞바꿔야 하고
+    /// (fresh 에 옛 내용이 남음 — 사슬이 실패하면 다시 불러 되돌림), 문맥이 있으면 맨 앞에 받습니다. 관리자 스레드에서 불립니다.
+    ///       static bool replace(T* live, T&& fresh);
+    ///
     /// 로더는 의존을 따라 읽지 않습니다(목록만 냄). 같은 바이트면 같은 결과여야 합니다(자명한 공유의 전제).
     template<class T> struct AssetLoader;
 
@@ -354,6 +394,16 @@ namespace yr {
         struct NoContext {};
         template<class L, class = void> struct ContextOf { static constexpr bool value = false; using type = NoContext; };
         template<class L> struct ContextOf<L, std::void_t<typename L::Context>> { static constexpr bool value = true; using type = typename L::Context; };
+        /// 로더가 replace 를 두었는가(문맥 있는 꼴 replace(context, T*, T&&) 또는 없는 꼴 replace(T*, T&&)).
+        template<class L, class T, class = void> struct ReplaceOf { static constexpr bool value = false; };
+        template<class L, class T> struct ReplaceOf<L, T, std::void_t<decltype(L::replace(std::declval<T*>(), std::declval<T&&>()))>> {
+            static constexpr bool value = true;
+        };
+        template<class L, class T, class = void> struct ReplaceWithContextOf { static constexpr bool value = false; };
+        template<class L, class T>
+        struct ReplaceWithContextOf<L, T, std::void_t<decltype(L::replace(std::declval<const typename L::Context&>(), std::declval<T*>(), std::declval<T&&>()))>> {
+            static constexpr bool value = true;
+        };
         /// 로더가 checkContext 를 두었는가.
         template<class L, class = void> struct CheckContextOf { static constexpr bool value = false; };
         template<class L> struct CheckContextOf<L, std::void_t<decltype(L::checkContext(std::declval<const typename L::Context&>()))>> {
@@ -367,10 +417,28 @@ namespace yr {
             static constexpr bool STREAMED = StreamedOf<L>::value;
             static constexpr bool HAS_CONTEXT = ContextOf<L>::value;
             static_assert(!(STREAMED && L::HAS_DEPENDENCIES), "a STREAMED loader has no dependencies");
+            static constexpr bool HAS_REPLACE = ReplaceOf<L, T>::value || ReplaceWithContextOf<L, T>::value;
             explicit LoaderOf(const C& c = C()) : context(c) {
                 key = loaderKey<T>();
                 hasDependencies = L::HAS_DEPENDENCIES;
                 streamed = STREAMED;
+                reloadable = !STREAMED && (HAS_REPLACE || (std::is_move_assignable_v<T> && std::is_default_constructible_v<T>));
+            }
+            bool replace(ErasedRef* live, ErasedRef* fresh) const override {
+                T* a = static_cast<RefHolder<T, MT>*>(live)->r.get();
+                T* b = static_cast<RefHolder<T, MT>*>(fresh)->r.get();
+                if constexpr (STREAMED) { (void)a; (void)b; return false; }
+                else if constexpr (ReplaceWithContextOf<L, T>::value) { return L::replace(context, a, std::move(*b)); }
+                else if constexpr (ReplaceOf<L, T>::value) { return L::replace(a, std::move(*b)); }
+                else if constexpr (std::is_move_assignable_v<T> && std::is_default_constructible_v<T>) {
+                    // 세 번 옮겨 맞바꿈(다시 부르면 되돌림)
+                    T held;
+                    held = std::move(*a);
+                    *a = std::move(*b);
+                    *b = std::move(held);
+                    return true;
+                }
+                else { (void)a; (void)b; return false; }
             }
             ErasedStaged* open(const AssetId& id, uint32_t* detail) const override {
                 if constexpr (STREAMED) {

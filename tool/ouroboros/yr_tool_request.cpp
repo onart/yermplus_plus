@@ -93,7 +93,8 @@ namespace yr::tool {
     }
 
     bool Request::waitsForHuman() const {
-        return op == "command.apply" || op == "op.undo" || op == "op.redo" || op == "op.open" || op == "op.new" || op == "op.save" || op == "notify.changed";
+        return op == "command.apply" || op == "op.undo" || op == "op.redo" || op == "op.open" || op == "op.new" || op == "op.save" || op == "notify.changed"
+            || op == "op.reload";
     }
 
     // ---------------------------------------------------------------- ProjectPaths
@@ -699,6 +700,43 @@ namespace yr::tool {
                          { "flySpeed", st.flySpeed },
                          { "framing", a.contains("frame") } });
             }
+            else if (r.op == "op.reload") {
+                if (!doc) {
+                    fail(RequestError::NO_STAGE, "no project is open");
+                    continue;
+                }
+                std::vector<std::string> packs;
+                if (a.contains("paths")) {
+                    if (!a["paths"].is_array()) {
+                        fail(RequestError::BAD_ARGS, "\"paths\" must be an array of pack paths");
+                        continue;
+                    }
+                    bool stop = false;
+                    for (const Json& p : a["paths"]) {
+                        std::string full;
+                        if (!p.is_string()) {
+                            fail(RequestError::BAD_ARGS, "\"paths\" must be an array of pack paths");
+                            stop = true;
+                            break;
+                        }
+                        if (!paths.inside(p.get<std::string>(), doc->assetsDir(), &full)) {
+                            fail(RequestError::OUTSIDE_PROJECT, "path is outside the project: " + p.get<std::string>());
+                            stop = true;
+                            break;
+                        }
+                        packs.push_back(full);
+                    }
+                    if (stop) { continue; }
+                }
+                std::shared_ptr<bool> alive = alive_;
+                const Json id = r.id;
+                busy_ = true;
+                host_.reloadAssets(packs, [this, alive, id, done](Json res) {
+                    if (!*alive) { return; }
+                    busy_ = false;
+                    done(Reply::success(id, std::move(res)));
+                });
+            }
             else if (r.op == "notify.changed") {
                 if (!a.contains("stage") || !a["stage"].is_string()) {
                     fail(RequestError::BAD_ARGS, "\"stage\" is needed");
@@ -716,8 +754,14 @@ namespace yr::tool {
                     continue;
                 }
                 if (a.contains("settings") && a["settings"].is_boolean() && a["settings"].get<bool>()) { host_.reloadProject(); }
-                if (a.contains("assets") && a["assets"].is_array() && !a["assets"].empty()) {
-                    host_.notice("assets changed outside the tool (swapping them in comes with T4): " + a["assets"].dump(-1, ' ', false, Json::error_handler_t::replace));
+                if (a.contains("assets") && a["assets"].is_array() && !a["assets"].empty() && doc) {
+                    // 고쳐 쓰기 길로(프로젝트 안 팩만)
+                    std::vector<std::string> packs;
+                    for (const Json& p : a["assets"]) {
+                        std::string full;
+                        if (p.is_string() && paths.inside(p.get<std::string>(), doc->assetsDir(), &full)) { packs.push_back(full); }
+                    }
+                    if (!packs.empty()) { host_.reloadAssets(packs, [](Json) {}); }
                 }
                 ok(reload(a["stage"].get<std::string>(), ids));
             }

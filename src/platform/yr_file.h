@@ -12,6 +12,7 @@
 //   팩         readAsset(type, path)·AssetStream::open(type, path). 붙여 둔 애셋 팩(.yrpack, core/yr_pack_format.h)을
 //              붙인 순서대로 찾습니다. 식별자는 (타입, 가상 경로)이고 가상 경로는 ASCII 소문자로 접어 찾습니다.
 //              팩을 붙이는 것은 attachAssetPack 으로 명시적으로 합니다(엔진이 알아서 찾아 붙이지 않음). 붙인 팩은 떼지 않습니다.
+//              다시 구운 파일 팩은 reattachAssetPack 으로 표만 새로 읽습니다(툴의 고쳐 쓰기 — spec-17 T4, 엔진은 스스로 부르지 않음).
 //
 // 실패의 이유는 lastAssetReason() 으로 묻습니다(부른 스레드의 마지막 읽기·열기·붙이기). 0 바이트 애셋도 빈 벡터이므로
 // 빈 벡터를 받았을 때 실패인지는 이유로 가립니다.
@@ -21,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "../core/yr_unique.h"
 #include "../core/yr_pack_format.h"
@@ -58,6 +60,21 @@ namespace yr {
     bool attachAssetPack(const char* path);
     /// 메모리의 팩(아말가메이티드: yr_add_pack(... EMBED) 의 배열)을 붙입니다. 복사하지 않으므로 data 는 프로그램 끝까지 살아 있어야 합니다.
     bool attachAssetPack(const void* data, size_t size);
+
+    /// 다시 붙인 팩에서 바뀐 애셋 하나(reattachAssetPack).
+    struct PackChange {
+        AssetType type = AssetType::BLOB;
+        /// 접은(ASCII 소문자) 가상 경로.
+        std::string path;
+        /// 새 표에 없음(빠짐). 아니면 내용 해시가 다르거나 새로 생김.
+        bool removed = false;
+    };
+    /// 이미 붙인 파일 팩(attachAssetPack(path) 과 같은 글자)의 표를 그 파일의 지금 내용으로 바꿉니다. 찾는 순서·자리는 그대로이고,
+    /// 머리·표 검사가 실패하면 옛 표 그대로 false(이유는 lastAssetReason — 붙인 적 없는 경로면 NOT_FOUND). 성공하면 changed 에 내용 해시
+    /// (PackEntry::contentHash)가 다르거나 새로 생긴 항목과 빠진 항목을 적습니다(changed 는 비워서 채움, nullptr 이면 적지 않음).
+    /// 그 팩에서 읽는 중인 일이 없을 때 부릅니다(바꾸기 전에 시작한 읽기는 옛 표로 새 파일을 읽을 수 있음 — AssetManager::reattachPack
+    /// 이 관리자의 일을 다 끝낸 뒤 부름). 표 바꾸기 자체는 다른 스레드의 찾기와 겹쳐도 됩니다(잠금 안에서 바꿈).
+    bool reattachAssetPack(const char* path, std::vector<PackChange>* changed);
 
     /// asset 을 조금씩 읽는 핸들. 이동만 되고 소멸하면 닫힙니다.
     class AssetStream : public Unique<AssetStream, void*> {
