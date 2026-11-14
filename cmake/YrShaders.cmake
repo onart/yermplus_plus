@@ -5,9 +5,10 @@
 #       <이름> 커스텀 타겟과, 산출물 헤더가 들어 있는 폴더 <이름>_INCLUDE_DIR 을 만듭니다.
 #       NO_ESSL: ESSL 3.0 블롭을 굽지 않음(다중 표본 텍스처처럼 ESSL 3.0 에 없는 것을 쓰는 빌트인 — 그 백엔드는 쓰지 않음).
 #       남는 대상이 없으면(android gles3) 아무것도 굽지 않는 빈 타겟입니다.
-#       원본 ROOT/a/b.vert → <빌드>/<이름>/a/b.vert.yrsh(asset 형식) + a/b_vert_yrsh.h(임베드, 배열 b_vert_yrsh)
+#       원본 ROOT/a/b.vert → <빌드>/<이름>/a/b.vert.yrsh(asset 형식) + a/b_vert_yrsh.h(임베드, 배열 b_vert_yrsh 의 extern 선언·크기)
+#       + a/b_vert_yrsh.cpp(배열 바이트). 바이트 .cpp 는 정적 라이브러리 <이름>_embed 로 빌드 폴더마다 한 번만 컴파일합니다(spec-22).
 #   yr_target_shaders(<타겟> <이름>)
-#       타겟이 그 헤더를 #include "a/b_vert_yrsh.h" 로 쓸 수 있게 하고, 굽기를 먼저 하게 합니다.
+#       타겟이 그 헤더를 #include "a/b_vert_yrsh.h" 로 쓸 수 있게 하고, 굽기를 먼저 하게 하고, <이름>_embed 를 링크합니다.
 #
 # 다시 굽는 판단은 CMake 의 DEPFILE(도구가 include 까지 적음)과 도구 실행 파일의 시각만 봅니다.
 
@@ -69,6 +70,7 @@ function(yr_add_shaders name)
     endforeach()
 
     set(outputs "")
+    set(embeds "")
     set(sources "")
     set(symbols "")
     foreach(rel ${A_SOURCES})
@@ -94,20 +96,31 @@ function(yr_add_shaders name)
         endif()
         set(yrsh "${out_dir}/${file}.yrsh")
         set(header "${out_dir}/${symbol}.h")
+        set(embed "${out_dir}/${symbol}.cpp")
         set(dep "${out_dir}/${file}.d")
         add_custom_command(
-            OUTPUT "${yrsh}" "${header}"
-            COMMAND "${YR_SHADER_TOOL}" "${src}" -o "${yrsh}" --header "${header}" --symbol ${symbol}
+            OUTPUT "${yrsh}" "${header}" "${embed}"
+            COMMAND "${YR_SHADER_TOOL}" "${src}" -o "${yrsh}" --header "${header}" --source "${embed}" --symbol ${symbol}
                     --depfile "${dep}" --targets ${targets} ${include_args}
             DEPENDS "${src}" "${YR_SHADER_TOOL}"
             DEPFILE "${dep}"
             COMMENT "셰이더 굽기 ${rel} (${targets})"
             VERBATIM)
-        list(APPEND outputs "${yrsh}" "${header}")
+        list(APPEND outputs "${yrsh}" "${header}" "${embed}")
+        list(APPEND embeds "${embed}")
     endforeach()
 
     add_custom_target(${name} DEPENDS ${outputs} SOURCES ${sources})
     set_target_properties(${name} PROPERTIES FOLDER "shaders")
+    # 배열 바이트(빌드 폴더마다 한 번 컴파일, 쓰는 실행 파일들이 같이 링크). 구울 것이 없으면 빈 INTERFACE 입니다.
+    if(embeds)
+        add_library(${name}_embed STATIC ${embeds})
+        target_link_libraries(${name}_embed PRIVATE yr_common)
+        add_dependencies(${name}_embed ${name})
+        set_target_properties(${name}_embed PROPERTIES FOLDER "shaders")
+    else()
+        add_library(${name}_embed INTERFACE)
+    endif()
     set(${name}_INCLUDE_DIR "${out_root}" PARENT_SCOPE)
     set_property(TARGET ${name} PROPERTY YR_SHADER_INCLUDE_DIR "${out_root}")
 endfunction()
@@ -116,4 +129,5 @@ function(yr_target_shaders target name)
     get_property(dir TARGET ${name} PROPERTY YR_SHADER_INCLUDE_DIR)
     target_include_directories(${target} PRIVATE "${dir}")
     add_dependencies(${target} ${name})
+    target_link_libraries(${target} PRIVATE ${name}_embed)
 endfunction()

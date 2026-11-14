@@ -3,8 +3,6 @@
 // 엔진 DLL 의 이름 표(spec-17 T5). 정적 꼴에서는 비어 있습니다.
 #if defined(YR_ENGINE_DLL)
 
-#include "yr_log.h"
-
 #include <map>
 #include <memory>
 #include <mutex>
@@ -13,12 +11,7 @@
 namespace yr {
 
     namespace detail {
-        // 로그 받는 쪽(정적 꼴은 yr_log.h 의 inline 변수 — 동적 꼴은 모듈마다 갈라지지 않게 여기 한 벌)
-        YR_ENGINE_DATA std::atomic<LogSink> logSink{ nullptr };
-        YR_ENGINE_DATA std::atomic<void*> logSinkUser{ nullptr };
-        // 디버그 알림 창·셈(YR_DEBUG_ALERT — 같은 까닭으로 한 벌)
-        YR_ENGINE_DATA std::atomic<DebugAlertDialog> debugAlertDialog{ nullptr };
-        YR_ENGINE_DATA std::atomic<uint32_t> debugAlertCounter{ 0 };
+        // 로그 받는 쪽·디버그 알림 상태는 yr_log.cpp 에 한 벌(정적·동적 꼴 모두)
 
         namespace {
             /// 첫 쓰임에 만듦(다른 모듈·이 DLL 의 정적 초기화 차례와 무관하게).

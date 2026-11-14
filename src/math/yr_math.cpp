@@ -1,19 +1,17 @@
 #include "yr_math.h"
 #include "../core/yr_log.h"
 
-#include <ostream>
-
 namespace yr {
 
-    void vec2::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ']'; }
-    void vec3::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ']'; }
-    void vec4::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
+    void vec2::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ']'; }
+    void vec3::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ' ' << z << ']'; }
+    void vec4::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
 
     // ================================================================ 정수 벡터
     namespace detail {
-        template<class T> void IntVec2<T>::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ']'; }
-        template<class T> void IntVec3<T>::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ']'; }
-        template<class T> void IntVec4<T>::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
+        template<class T> void IntVec2<T>::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ']'; }
+        template<class T> void IntVec3<T>::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ' ' << z << ']'; }
+        template<class T> void IntVec4<T>::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
         template struct IntVec2<int32_t>;
         template struct IntVec2<uint32_t>;
         template struct IntVec3<int32_t>;
@@ -67,7 +65,7 @@ namespace yr {
     namespace {
         /// 4x4 를 수학 순서(행마다)로 찍습니다. at(r, c) 는 저장 순서를 아는 쪽이 줌.
         template<class M>
-        void reprMat4(std::ostream& os, const M& m) {
+        void reprMat4(OStringStream& os, const M& m) {
             os << '[';
             for (size_t r = 0; r < 4; ++r) {
                 os << (r == 0 ? "[" : " [") << m.at(r, 0) << ' ' << m.at(r, 1) << ' ' << m.at(r, 2) << ' ' << m.at(r, 3) << ']';
@@ -100,20 +98,20 @@ namespace yr {
         }
     }
 
-    void rmat4::_repr(std::ostream& os) const { reprMat4(os, *this); }
-    void cmat4::_repr(std::ostream& os) const { reprMat4(os, *this); }
+    void rmat4::_repr(OStringStream& os) const { reprMat4(os, *this); }
+    void cmat4::_repr(OStringStream& os) const { reprMat4(os, *this); }
 
     // ================================================================ 3x3
     namespace {
         template<class M>
-        void reprMat3(std::ostream& os, const M& m) {
+        void reprMat3(OStringStream& os, const M& m) {
             os << '[';
             for (size_t r = 0; r < 3; ++r) { os << (r == 0 ? "[" : " [") << m.at(r, 0) << ' ' << m.at(r, 1) << ' ' << m.at(r, 2) << ']'; }
             os << ']';
         }
     }
-    void rmat3::_repr(std::ostream& os) const { reprMat3(os, *this); }
-    void cmat3::_repr(std::ostream& os) const { reprMat3(os, *this); }
+    void rmat3::_repr(OStringStream& os) const { reprMat3(os, *this); }
+    void cmat3::_repr(OStringStream& os) const { reprMat3(os, *this); }
 
     namespace detail {
         // 행 우선 저장 기준(m[r*4+c]). 전치해도 성립하므로 열 우선 저장에도 그대로 씀.
@@ -265,7 +263,7 @@ namespace yr {
     cmat3 cmat3::iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s) { return itrhs2D<cmat3>(t, r, shear, s); }
 
     // ================================================================ complex
-    void complex::_repr(std::ostream& os) const { os << '[' << re << ' ' << im << ']'; }
+    void complex::_repr(OStringStream& os) const { os << '[' << re << ' ' << im << ']'; }
 
     complex nlerp(const complex& a, const complex& b, float t) {
         const complex c = a * (1.0f - t) + b * t;
@@ -327,7 +325,7 @@ namespace yr {
         }
     }
 
-    void quat::_repr(std::ostream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
+    void quat::_repr(OStringStream& os) const { os << '[' << x << ' ' << y << ' ' << z << ' ' << w << ']'; }
 
     // atan2 는 크기와 무관해 정규화가 필요 없고, acos 와 달리 각이 0·π 근처에서도 정밀합니다.
     void quat::toAxisAngle(vec3* axis, float* angle) const {

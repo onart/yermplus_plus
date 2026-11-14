@@ -17,8 +17,11 @@ namespace yrsc {
     std::vector<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash, uint32_t inputAttachmentSet,
                                         uint32_t inputAttachmentMask, uint32_t flags);
 
-    /// 임베드 헤더 텍스트. symbol[] 과 symbol_size 를 inline constexpr 로 둡니다.
+    /// 임베드 헤더 텍스트. symbol[] 은 extern 선언만(바이트는 makeEmbedSource 의 .cpp), symbol_size 와 앞 32 바이트 사본 symbol_head[] 는
+    /// inline constexpr 입니다(spec-22 — 넣는 번역 단위마다 바이트를 다시 읽지 않게).
     std::string makeEmbedHeader(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName);
+    /// 임베드 바이트 .cpp 텍스트(symbol[] 의 정의). 빌드 폴더마다 한 번 컴파일됩니다(<묶음>_embed 정적 라이브러리).
+    std::string makeEmbedSource(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName);
 
     /// Makefile 꼴 depfile 텍스트("출력: 입력 ...").
     std::string makeDepfile(const std::string& output, const std::vector<std::string>& dependencies);

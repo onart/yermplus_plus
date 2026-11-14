@@ -43,7 +43,7 @@ if "%MODE%"=="clang" (
 )
 if "%MODE%"=="fail" goto :fail
 
-"%CC%" %FLAGS% %MP% /Fe:"%OUT%\test_sharedptr.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_sharedptr.cpp" "%SHAREDPTR_SRC%\yr_shared_ptr.cpp" || exit /b 1
+"%CC%" %FLAGS% %MP% /Fe:"%OUT%\test_sharedptr.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_sharedptr.cpp" "%SHAREDPTR_SRC%\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
 if "%MODE%"=="mut" exit /b 0
 if "%MODE%"=="bench" (
     "%OUT%\test_sharedptr.exe" bench
@@ -78,7 +78,7 @@ exit /b %BAD%
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
 set "NDKCXX=%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe"
-"%NDKCXX%" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -DYR_NO_LOG -I"%SHAREDPTR_SRC%" -o "%OUT%\test_sharedptr" "%~dp0test_sharedptr.cpp" "%SHAREDPTR_SRC%\yr_shared_ptr.cpp" || exit /b 1
+"%NDKCXX%" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -DYR_NO_LOG -I"%SHAREDPTR_SRC%" -o "%OUT%\test_sharedptr" "%~dp0test_sharedptr.cpp" "%SHAREDPTR_SRC%\yr_shared_ptr.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
 rem Itanium layout of the compile-fail cases too: CASE=0 must compile, 1..6 must fail.
 "%NDKCXX%" --target=aarch64-linux-android28 -std=c++17 -fsyntax-only -DYR_NO_LOG -DCASE=0 -I"%SHAREDPTR_SRC%" "%~dp0compile_fail.cpp" || (echo FAIL: ndk CASE=0 should compile & exit /b 1)
 for /l %%c in (1,1,6) do (

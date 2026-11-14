@@ -102,15 +102,31 @@ namespace yrsc {
     std::string makeEmbedHeader(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
         std::ostringstream os;
         os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
+        os << "// 바이트는 짝인 .cpp(--source)에 있습니다(묶음의 _embed 정적 라이브러리로 한 번만 컴파일).\n";
         os << "#pragma once\n#include <cstddef>\n\n";
-        os << "alignas(8) inline constexpr unsigned char " << symbol << "[] = {";
+        os << "alignas(8) extern const unsigned char " << symbol << "[];\n";
+        os << "inline constexpr std::size_t " << symbol << "_size = " << bytes.size() << ";\n";
+        os << "/// 앞 32 바이트 사본(컴파일 때 머리 검사용 — shaders/test/yr_shader_embed_check.cpp).\n";
+        os << "inline constexpr unsigned char " << symbol << "_head[] = {";
+        static const char HEX[] = "0123456789abcdef";
+        for(size_t i = 0; i < bytes.size() && i < 32; ++i) {
+            if(i % 16 == 0) { os << "\n    "; }
+            os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
+        }
+        os << "\n};\n";
+        return os.str();
+    }
+
+    std::string makeEmbedSource(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+        std::ostringstream os;
+        os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
+        os << "\nalignas(8) extern const unsigned char " << symbol << "[] = {";
         static const char HEX[] = "0123456789abcdef";
         for(size_t i = 0; i < bytes.size(); ++i) {
             if(i % 16 == 0) { os << "\n    "; }
             os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
         }
         os << "\n};\n";
-        os << "inline constexpr std::size_t " << symbol << "_size = sizeof(" << symbol << ");\n";
         return os.str();
     }
 

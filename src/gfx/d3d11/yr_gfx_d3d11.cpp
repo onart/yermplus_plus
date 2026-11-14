@@ -128,8 +128,8 @@ namespace yr {
                 if(vs) return true;
                 const unsigned char* const DATA[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                     msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, msaa_resolve_vert_yrsh };
-                const size_t SIZE[KIND_COUNT + 1] = { sizeof(msaa_resolve_color_frag_yrsh), sizeof(msaa_resolve_depth_nearest_frag_yrsh),
-                    sizeof(msaa_resolve_depth_sample0_frag_yrsh), sizeof(msaa_resolve_depth_farthest_frag_yrsh), sizeof(msaa_resolve_vert_yrsh) };
+                const size_t SIZE[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, msaa_resolve_vert_yrsh_size };
                 HRESULT hr = S_OK;
                 for(uint32_t k = 0; k <= KIND_COUNT && SUCCEEDED(hr); ++k) {
                     ShaderBlob blob;

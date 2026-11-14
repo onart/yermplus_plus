@@ -27,7 +27,7 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DYR_PLATFORM_WINDOWS /D_CRT_SECURE_NO_WARNINGS /DYR_BIGINT_TEST_HOOKS /DYR_NO_LOG /I"%BI_SRC%""
-set "SRCS="%~dp0test_bigint.cpp" "%BI_SRC%\yr_bigint.cpp""
+set "SRCS="%~dp0test_bigint.cpp" "%BI_SRC%\yr_bigint.cpp" "%ROOT%\src\core\yr_log.cpp""
 if "%MODE%"=="check" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
@@ -41,6 +41,6 @@ exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -static-libstdc++ -DNDEBUG -DYR_NO_LOG -DYR_BIGINT_TEST_HOOKS -I"%BI_SRC%" -o "%OUT%\test_bigint" "%~dp0test_bigint.cpp" "%BI_SRC%\yr_bigint.cpp" || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -static-libstdc++ -DNDEBUG -DYR_NO_LOG -DYR_BIGINT_TEST_HOOKS -I"%BI_SRC%" -o "%OUT%\test_bigint" "%~dp0test_bigint.cpp" "%BI_SRC%\yr_bigint.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
 echo ndk build OK: %OUT%\test_bigint
 exit /b 0

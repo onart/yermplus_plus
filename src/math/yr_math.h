@@ -36,7 +36,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
-#include <iosfwd>
 #include <limits>
 #include <type_traits>
 
@@ -47,6 +46,7 @@
 
 namespace yr {
 
+    class OStringStream;   // _repr 의 받는 쪽(yr_log.h)
     struct vec2;
     struct vec3;
     struct vec4;
@@ -130,7 +130,7 @@ namespace yr {
         friend vec2 lerp(const vec2& a, const vec2& b, const vec2& t) { return a * (1.0f - t) + b * t; }
         friend vec2 lerp(const vec2& a, const vec2& b, float t) { return a * (1.0f - t) + b * t; }
 
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     // ================================================================ vec3
@@ -193,7 +193,7 @@ namespace yr {
         friend vec3 lerp(const vec3& a, const vec3& b, const vec3& t) { return a * (1.0f - t) + b * t; }
         friend vec3 lerp(const vec3& a, const vec3& b, float t) { return a * (1.0f - t) + b * t; }
 
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     // ================================================================ vec4
@@ -284,7 +284,7 @@ namespace yr {
         friend vec4 lerp(const vec4& a, const vec4& b, const vec4& t) { return a * (1.0f - t) + b * t; }
         friend vec4 lerp(const vec4& a, const vec4& b, float t) { return a * (1.0f - t) + b * t; }
 
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     static_assert(sizeof(vec2) == 8 && alignof(vec2) == alignof(float), "vec2 는 촘촘한 8바이트");
@@ -385,7 +385,7 @@ namespace yr {
             T length2() const { return dot(*this); }
 
             /// [x y].
-            void _repr(std::ostream& os) const;
+            void _repr(OStringStream& os) const;
         };
 
         // ---------------------------------------------------------------- 3칸
@@ -447,7 +447,7 @@ namespace yr {
             T length2() const { return dot(*this); }
 
             /// [x y z].
-            void _repr(std::ostream& os) const;
+            void _repr(OStringStream& os) const;
         };
 
         // ---------------------------------------------------------------- 4칸(SIMD)
@@ -516,7 +516,7 @@ namespace yr {
             T length2() const { return dot(*this); }
 
             /// [x y z w].
-            void _repr(std::ostream& os) const;
+            void _repr(OStringStream& os) const;
         };
     }
 
@@ -783,7 +783,7 @@ namespace yr {
         static rmat4 iTRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     // ================================================================ cmat4
@@ -871,7 +871,7 @@ namespace yr {
         static cmat4 iTRHS(const vec3& t, const quat& q, const vec3& shear, const vec3& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13 _14] [_21 ...] ...].
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     static_assert(sizeof(rmat4) == 64 && alignof(rmat4) == 16, "rmat4 는 16바이트 정렬 64바이트");
@@ -1005,7 +1005,7 @@ namespace yr {
         static rmat3 iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13] [_21 ...] ...].
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     // ================================================================ cmat3
@@ -1101,7 +1101,7 @@ namespace yr {
         static cmat3 iTRHS2D(const vec2& t, const complex& r, float shear, const vec2& s);
 
         /// 수학 순서로 한 행씩: [[_11 _12 _13] [_21 ...] ...].
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     static_assert(sizeof(rmat3) == 48 && alignof(rmat3) == 16, "rmat3 는 16바이트 정렬 48바이트");
@@ -1242,7 +1242,7 @@ namespace yr {
         void toEuler(float* yaw, float* pitch, float* roll, EulerOrder order = EulerOrder::YXZ) const;
 
         /// [x y z w].
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
 
     private:
         alignas(16) static constexpr float CONJUGATE_SIGN[4] = { -1.0f, -1.0f, -1.0f, 1.0f };
@@ -1314,7 +1314,7 @@ namespace yr {
         static complex rotation(float angle) { return { std::cos(angle), std::sin(angle) }; }
 
         /// [re im].
-        void _repr(std::ostream& os) const;
+        void _repr(OStringStream& os) const;
     };
 
     static_assert(sizeof(complex) == 8, "complex 는 8바이트");

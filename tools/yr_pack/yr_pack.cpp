@@ -1,6 +1,6 @@
 // yr_pack: 애셋 팩 굽는 도구(구운 파일들 → .yrpack). 형식은 src/core/yr_pack_format.h, 읽기는 src/platform/yr_file.h.
 //
-//   yr_pack <목록> -o <out.yrpack> [--root <폴더>] [--header <out.h> --symbol <이름>] [--depfile <out.d>]
+//   yr_pack <목록> -o <out.yrpack> [--root <폴더>] [--header <out.h> --source <out.cpp> --symbol <이름>] [--depfile <out.d>]
 //   yr_pack --info <file.yrpack>
 //
 // 목록 파일은 줄마다 애셋 하나입니다(UTF-8, 첫 글자가 # 인 줄과 빈 줄은 건너뜀). 칸은 공백·탭으로 나눕니다(칸 안에 공백 없음).
@@ -48,6 +48,7 @@ namespace yrpk {
         std::string output;
         std::string root;
         std::string header;
+        std::string source;
         std::string symbol;
         std::string depfile;
     };
@@ -81,7 +82,7 @@ namespace yrpk {
 
     int usage() {
         std::fprintf(stderr,
-                     "yr_pack <목록> -o <out.yrpack> [--root <폴더>] [--header <h> --symbol <이름>] [--depfile <d>]\n"
+                     "yr_pack <목록> -o <out.yrpack> [--root <폴더>] [--header <h> --source <cpp> --symbol <이름>] [--depfile <d>]\n"
                      "yr_pack --info <file.yrpack>\n");
         return 1;
     }
@@ -100,6 +101,7 @@ namespace yrpk {
             if(s == "-o") { if(!next(&a->output)) { return false; } }
             else if(s == "--root") { if(!next(&a->root)) { return false; } }
             else if(s == "--header") { if(!next(&a->header)) { return false; } }
+            else if(s == "--source") { if(!next(&a->source)) { return false; } }
             else if(s == "--symbol") { if(!next(&a->symbol)) { return false; } }
             else if(s == "--depfile") { if(!next(&a->depfile)) { return false; } }
             else if(!s.empty() && s[0] == '-') {
@@ -113,8 +115,8 @@ namespace yrpk {
             else { a->input = s; }
         }
         if(a->input.empty() || a->output.empty()) { return false; }
-        if(a->header.empty() != a->symbol.empty()) {
-            std::fprintf(stderr, "yr_pack: --header 와 --symbol 은 함께 줍니다.\n");
+        if(a->header.empty() != a->symbol.empty() || a->header.empty() != a->source.empty()) {
+            std::fprintf(stderr, "yr_pack: --header·--source·--symbol 은 함께 줍니다.\n");
             return false;
         }
         return true;
@@ -444,15 +446,23 @@ namespace yrpk {
         std::ostringstream os;
         os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
         os << "// yr::attachAssetPack(" << symbol << ", " << symbol << "_size) 로 붙입니다(platform/yr_file.h).\n";
+        os << "// 바이트는 짝인 .cpp(--source)에 있습니다(팩의 _embed 정적 라이브러리로 한 번만 컴파일).\n";
         os << "#pragma once\n#include <cstddef>\n\n";
-        os << "alignas(8) inline constexpr unsigned char " << symbol << "[] = {";
+        os << "alignas(8) extern const unsigned char " << symbol << "[];\n";
+        os << "inline constexpr std::size_t " << symbol << "_size = " << bytes.size() << ";\n";
+        return os.str();
+    }
+
+    std::string makeEmbedSource(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+        std::ostringstream os;
+        os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
+        os << "\nalignas(8) extern const unsigned char " << symbol << "[] = {";
         static const char HEX[] = "0123456789abcdef";
         for(size_t i = 0; i < bytes.size(); ++i) {
             if(i % 16 == 0) { os << "\n    "; }
             os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
         }
         os << "\n};\n";
-        os << "inline constexpr std::size_t " << symbol << "_size = sizeof(" << symbol << ");\n";
         return os.str();
     }
 
@@ -566,6 +576,8 @@ int main(int argc, char** argv) {
     if(ok && !a.header.empty()) {
         const std::string text = yrpk::makeEmbedHeader(bytes, a.symbol, a.input);
         ok = yrpk::writeFileAtomic(a.header, text.data(), text.size());
+        const std::string code = yrpk::makeEmbedSource(bytes, a.symbol, a.input);
+        ok = ok && yrpk::writeFileAtomic(a.source, code.data(), code.size());
     }
     if(ok && !a.depfile.empty()) {
         const std::string text = yrpk::makeDepfile(a.output, deps);
@@ -574,6 +586,7 @@ int main(int argc, char** argv) {
     if(!ok) {
         yrpk::removeFile(a.output);
         yrpk::removeFile(a.header);
+        yrpk::removeFile(a.source);
         yrpk::removeFile(a.depfile);
         return 1;
     }

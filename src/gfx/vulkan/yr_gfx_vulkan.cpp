@@ -750,8 +750,8 @@ namespace yr {
                 // 셰이더 모듈: 구운 컨테이너의 SPIR-V(바이트 정렬 보장이 없어 단어로 옮김)
                 const unsigned char* const DATA[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                     msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, msaa_resolve_vert_yrsh };
-                const size_t SIZE[KIND_COUNT + 1] = { sizeof(msaa_resolve_color_frag_yrsh), sizeof(msaa_resolve_depth_nearest_frag_yrsh),
-                    sizeof(msaa_resolve_depth_sample0_frag_yrsh), sizeof(msaa_resolve_depth_farthest_frag_yrsh), sizeof(msaa_resolve_vert_yrsh) };
+                const size_t SIZE[KIND_COUNT + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, msaa_resolve_vert_yrsh_size };
                 for(uint32_t k : { kind, uint32_t(KIND_COUNT) }) {
                     VkShaderModule& m = k == KIND_COUNT ? vert : frag[k];
                     if(m) continue;

@@ -21,9 +21,9 @@ namespace {
                readU32(p, 4) == yr::SHADER_FILE_VERSION && readU32(p, 8) == yr::SHADER_RESOURCE_ORDER_HASH && readU32(p, 16) == size;
     }
 
-    static_assert(headerMatches(basic_vert_yrsh, basic_vert_yrsh_size), "basic.vert 산출물이 형식과 맞지 않습니다");
-    static_assert(headerMatches(basic_frag_yrsh, basic_frag_yrsh_size), "basic.frag 산출물이 형식과 맞지 않습니다");
-    static_assert(headerMatches(texture_array_frag_yrsh, texture_array_frag_yrsh_size), "texture_array.frag 산출물이 형식과 맞지 않습니다");
-    static_assert(headerMatches(storage_comp_yrsh, storage_comp_yrsh_size), "storage.comp 산출물이 형식과 맞지 않습니다");
-    static_assert(headerMatches(storage_image_comp_yrsh, storage_image_comp_yrsh_size), "storage_image.comp 산출물이 형식과 맞지 않습니다");
+    static_assert(headerMatches(basic_vert_yrsh_head, basic_vert_yrsh_size), "basic.vert 산출물이 형식과 맞지 않습니다");
+    static_assert(headerMatches(basic_frag_yrsh_head, basic_frag_yrsh_size), "basic.frag 산출물이 형식과 맞지 않습니다");
+    static_assert(headerMatches(texture_array_frag_yrsh_head, texture_array_frag_yrsh_size), "texture_array.frag 산출물이 형식과 맞지 않습니다");
+    static_assert(headerMatches(storage_comp_yrsh_head, storage_comp_yrsh_size), "storage.comp 산출물이 형식과 맞지 않습니다");
+    static_assert(headerMatches(storage_image_comp_yrsh_head, storage_image_comp_yrsh_size), "storage_image.comp 산출물이 형식과 맞지 않습니다");
 }

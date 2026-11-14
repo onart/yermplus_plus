@@ -16,8 +16,7 @@ namespace yr::tool {
     void LogBuffer::install() {
         if (installed_) { return; }
         installed_ = true;
-        previousUser_ = detail::logSinkUser.load();
-        previous_ = setLogSink(&LogBuffer::sink, this);
+        previous_ = setLogSink(&LogBuffer::sink, this, &previousUser_);
     }
 
     void LogBuffer::uninstall() {

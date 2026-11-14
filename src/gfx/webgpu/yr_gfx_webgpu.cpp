@@ -2903,8 +2903,8 @@ namespace yr {
                 }
                 const unsigned char* const DATA[WebGPUContext::ResolveKit::KINDS + 1] = { msaa_resolve_color_frag_yrsh, msaa_resolve_depth_nearest_frag_yrsh,
                     msaa_resolve_depth_sample0_frag_yrsh, msaa_resolve_depth_farthest_frag_yrsh, msaa_resolve_vert_yrsh };
-                const size_t SIZE[WebGPUContext::ResolveKit::KINDS + 1] = { sizeof(msaa_resolve_color_frag_yrsh), sizeof(msaa_resolve_depth_nearest_frag_yrsh),
-                    sizeof(msaa_resolve_depth_sample0_frag_yrsh), sizeof(msaa_resolve_depth_farthest_frag_yrsh), sizeof(msaa_resolve_vert_yrsh) };
+                const size_t SIZE[WebGPUContext::ResolveKit::KINDS + 1] = { msaa_resolve_color_frag_yrsh_size, msaa_resolve_depth_nearest_frag_yrsh_size,
+                    msaa_resolve_depth_sample0_frag_yrsh_size, msaa_resolve_depth_farthest_frag_yrsh_size, msaa_resolve_vert_yrsh_size };
                 for(uint32_t k : { kind, WebGPUContext::ResolveKit::KINDS }) {
                     WGPUShaderModule& m = k == WebGPUContext::ResolveKit::KINDS ? kit.vs : kit.fs[k];
                     if(m) continue;

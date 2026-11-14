@@ -25,6 +25,7 @@ namespace {
         std::string input;
         std::string output;
         std::string header;
+        std::string source;
         std::string symbol;
         std::string depfile;
         std::vector<std::string> includeDirs;
@@ -35,7 +36,7 @@ namespace {
 
     int usage() {
         std::fprintf(stderr,
-                     "yr_shaderc <원본> -o <out.yrsh> [--header <h> --symbol <이름>] [--depfile <d>] [-I <폴더>]...\n"
+                     "yr_shaderc <원본> -o <out.yrsh> [--header <h> --source <cpp> --symbol <이름>] [--depfile <d>] [-I <폴더>]...\n"
                      "           [--targets spirv,glsl,essl,dxbc,dxil,wgsl,essl_fetch] [-v]\n"
                      "yr_shaderc --info <file.yrsh>\n"
                      "yr_shaderc --extract <대상> <file.yrsh> <출력>\n");
@@ -75,6 +76,7 @@ namespace {
             };
             if(s == "-o") { if(!next(&a->output)) { return false; } }
             else if(s == "--header") { if(!next(&a->header)) { return false; } }
+            else if(s == "--source") { if(!next(&a->source)) { return false; } }
             else if(s == "--symbol") { if(!next(&a->symbol)) { return false; } }
             else if(s == "--depfile") { if(!next(&a->depfile)) { return false; } }
             else if(s == "-I") {
@@ -99,8 +101,8 @@ namespace {
             }
         }
         if(a->input.empty() || a->output.empty()) { return false; }
-        if(a->header.empty() != a->symbol.empty()) {
-            std::fprintf(stderr, "yr_shaderc: --header 와 --symbol 은 함께 줍니다.\n");
+        if(a->header.empty() != a->symbol.empty() || a->header.empty() != a->source.empty()) {
+            std::fprintf(stderr, "yr_shaderc: --header·--source·--symbol 은 함께 줍니다.\n");
             return false;
         }
         return true;
@@ -201,6 +203,8 @@ namespace {
         if(!a.header.empty()) {
             std::string text = yrsc::makeEmbedHeader(bytes, a.symbol, a.input);
             if(!yrsc::writeFileAtomic(a.header, text.data(), text.size())) { return false; }
+            std::string code = yrsc::makeEmbedSource(bytes, a.symbol, a.input);
+            if(!yrsc::writeFileAtomic(a.source, code.data(), code.size())) { return false; }
         }
         if(!a.depfile.empty()) {
             std::string text = yrsc::makeDepfile(a.output, compiled.dependencies);
@@ -230,7 +234,7 @@ int main(int argc, char** argv) {
     Args a;
     if(!parseArgs(argc, argv, &a)) { return usage(); }
 
-    yrsc::armAbortCleanup({ a.output, a.header, a.depfile });
+    yrsc::armAbortCleanup({ a.output, a.header, a.source, a.depfile });
     yrsc::setAbortContext(a.input);
     yrsc::initializeCompiler();
     bool ok = run(a);
@@ -238,6 +242,7 @@ int main(int argc, char** argv) {
     if(!ok) {
         yrsc::removeFile(a.output);
         yrsc::removeFile(a.header);
+        yrsc::removeFile(a.source);
         yrsc::removeFile(a.depfile);
         return 1;
     }

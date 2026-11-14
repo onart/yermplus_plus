@@ -6,7 +6,8 @@
 #       <이름> 커스텀 타겟을 만들고 <빌드>/<이름>/<OUTPUT> 에 팩을 굽습니다. ENTRIES 의 한 원소가 애셋 하나이고 칸의 뜻은
 #       tools/yr_pack/yr_pack.cpp 머리 주석에 있습니다(칸 안에 공백 없음). <파일> 의 상대 경로는 ROOT(기본: 부른 CMakeLists 의 폴더) 기준.
 #       DEPENDS 는 애셋을 만드는 타겟(yr_add_textures 등)이고 그것을 먼저 하게 합니다(그 뒤 바뀜은 DEPFILE 이 봄).
-#       EMBED 면 아말가메이티드 헤더 <이름>_yrpack.h(배열 <이름>_yrpack, 크기 <이름>_yrpack_size)도 냅니다.
+#       EMBED 면 아말가메이티드 헤더 <이름>_yrpack.h(배열 <이름>_yrpack 의 extern 선언, 크기 <이름>_yrpack_size)와 바이트 <이름>_yrpack.cpp 도 냅니다.
+#       바이트 .cpp 는 정적 라이브러리 <이름>_embed 로 빌드 폴더마다 한 번만 컴파일하고 yr_target_pack 이 링크합니다(spec-22).
 #   yr_target_pack(<타겟> <이름>)
 #       타겟이 팩을 쓰게 합니다. 굽기를 먼저 하게 하고,
 #         PC      빌드 뒤 실행 파일 옆 assets/<OUTPUT> 로 복사 → attachAssetPack("<OUTPUT>")
@@ -67,8 +68,9 @@ function(yr_add_pack name)
     set(outputs "${pack}")
     set(cmd "${YR_PACK_TOOL}" "${list_file}" -o "${pack}" --root "${root}" --depfile "${dep}")
     if(A_EMBED)
-        list(APPEND outputs "${header}")
-        list(APPEND cmd --header "${header}" --symbol ${symbol})
+        set(embed "${out_root}/${symbol}.cpp")
+        list(APPEND outputs "${header}" "${embed}")
+        list(APPEND cmd --header "${header}" --source "${embed}" --symbol ${symbol})
     endif()
     add_custom_command(
         OUTPUT ${outputs}
@@ -81,6 +83,12 @@ function(yr_add_pack name)
     add_custom_target(${name} DEPENDS ${outputs})
     if(A_DEPENDS)
         add_dependencies(${name} ${A_DEPENDS})
+    endif()
+    if(A_EMBED)
+        add_library(${name}_embed STATIC "${embed}")
+        target_link_libraries(${name}_embed PRIVATE yr_common)
+        add_dependencies(${name}_embed ${name})
+        set_target_properties(${name}_embed PROPERTIES FOLDER "packs")
     endif()
     set_target_properties(${name} PROPERTIES FOLDER "packs")
     set_property(TARGET ${name} PROPERTY YR_PACK_FILE "${pack}")
@@ -97,6 +105,7 @@ function(yr_target_pack target name)
     add_dependencies(${target} ${name})
     if(embed)
         target_include_directories(${target} PRIVATE "${dir}")
+        target_link_libraries(${target} PRIVATE ${name}_embed)
     endif()
     if(YR_PLATFORM STREQUAL "web")
         target_link_options(${target} PRIVATE "SHELL:--preload-file ${pack}@/assets/${output}")
