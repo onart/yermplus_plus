@@ -470,6 +470,7 @@ namespace yr {
 
         /// 원본 HDR 텍스처(예: HDR 패스의 colorTarget(0), sampledAfter). nullptr 이면 그리지 않습니다. 세트 0 을 새로 만들고(만들기 전이면
         /// 기억만, create 가 만듦), 실패면 그리지 않고 false(기억은 바뀜). 패스를 다시 만들면(크기 바뀜) 새 텍스처로 다시 부릅니다.
+        /// 바로 앞의 원본과 그 세트를 하나 더 쥐어, 두 텍스처를 번갈아 주면(TemporalAA::output 의 핑퐁) 세트를 새로 만들지 않고 맞바꿉니다.
         bool setSource(const Texture* hdr);
         /// 노출(> 0, 유한). 잘못되면 알린 뒤 그대로 둠. 기본 1.
         void setExposure(float e);
@@ -510,6 +511,8 @@ namespace yr {
         Sampler sampler;
         Texture source;
         ShaderResourceSet set;
+        Texture priorSource;               // 바로 앞 원본과 그 세트(번갈아 주면 맞바꿈)
+        ShaderResourceSet priorSet;
         ShaderResourceSet inputSet;        // 사슬 판 세트 0(입력 첨부 0)
         RenderPassChain inputChain;        // inputSet 을 만든 사슬(갈아 끼웠는지 봄)
         PassGraph* pass = nullptr;

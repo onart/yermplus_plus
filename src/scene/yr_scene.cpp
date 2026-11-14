@@ -1236,11 +1236,31 @@ namespace yr {
         exposure = e;
     }
 
-    void View3D::setJitter(bool on, uint32_t samples) {
-        if (samples < 1 || samples > 64) { YR_DEBUG_ALERT("View3D::setJitter: 표본 수는 1 ~ 64", samples); return; }
+    bool View3D::setJitter(bool on, uint32_t samples) {
+        if (samples < 1 || samples > 64) { YR_DEBUG_ALERT("View3D::setJitter: 표본 수는 1 ~ 64", samples); return false; }
+        if (on && maxTargetSamples() > 1) {   // 조합 거절(spec-09c Q13): 윗단이 지터·MSAA 중 하나를 고름
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEMPORAL_MULTISAMPLE);
+            return false;
+        }
         if (on && !jitterOn) { jitterIndex = 0; }   // 켤 때마다 수열 처음부터
         jitterOn = on;
         jitterCount = samples;
+        return true;
+    }
+
+    uint32_t View3D::maxTargetSamples() const {
+        uint32_t most = 1;
+        for (const Target& t : targets) {
+            if (!hasSuccessor(t.graph)) { continue; }   // 소멸한 노드(다음 갱신이 목록에서 뺌)
+            uint32_t n = 1;
+            if (t.pass || t.subpass) {
+                const RenderPass rp = t.pass ? t.pass->getPass() : t.subpass->getChain().pass(t.subpass->getSubpass());
+                if (rp) { n = rp.targetLayout().samples; }
+            }
+            else { n = t.present->targetLayout().samples; }
+            most = std::max(most, n);
+        }
+        return most;
     }
 
     void View3D::setToneMapCurve(ToneMapCurve c) {
@@ -1295,6 +1315,10 @@ namespace yr {
             if (t.pass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
         if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        if (jitterOn && node->getPass() && node->getPass().targetLayout().samples > 1) {   // 조합 거절(spec-09c Q13)
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEMPORAL_MULTISAMPLE);
+            return false;
+        }
         Target added{ node, nullptr, {}, count, UINT32_MAX, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
@@ -1316,6 +1340,10 @@ namespace yr {
             if (t.present == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
         if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        if (jitterOn && node->targetLayout().samples > 1) {   // 조합 거절(spec-09c Q13)
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEMPORAL_MULTISAMPLE);
+            return false;
+        }
         Target added{ nullptr, node, {}, count, UINT32_MAX, key, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
@@ -1337,6 +1365,13 @@ namespace yr {
             if (t.subpass == node) { YR_DEBUG_ALERT("View3D::addTarget: 이미 있는 노드"); return false; }
         }
         if (setRecorder && count && node->getRecorder() && node->getRecorder() != this) { YR_DEBUG_ALERT("View3D::addTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        if (jitterOn) {   // 조합 거절(spec-09c Q13)
+            const RenderPass rp = node->getChain().pass(node->getSubpass());
+            if (rp && rp.targetLayout().samples > 1) {
+                detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::TEMPORAL_MULTISAMPLE);
+                return false;
+            }
+        }
         Target added{ nullptr, nullptr, {}, count, UINT32_MAX, key, node, node };
         for (uint32_t i = 0; i < count; ++i) {
             if (!passes[i].isValid()) { YR_DEBUG_ALERT("View3D::addTarget: 빈 종류", i); return false; }
@@ -1557,16 +1592,22 @@ namespace yr {
                 c.width = rp.width(); c.height = rp.height();
                 c.clip = rp.clipConvention();
                 c.rotation = static_cast<uint8_t>(rp.rotationQuarters());
+                c.multisample = rp.targetLayout().samples > 1;
             }
             else {
                 c.width = t.present->passWidth(); c.height = t.present->passHeight();
                 c.clip = NATIVE_CLIP_CONVENTION;
                 c.rotation = static_cast<uint8_t>(t.present->passRotationQuarters());
+                c.multisample = t.present->targetLayout().samples > 1;
             }
             if (c.width == 0 || c.height == 0) { continue; }
             for (uint32_t i = 0; i < combos.size(); ++i) {
-                const Combo& d = combos[i];
-                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { t.combo = i; break; }
+                Combo& d = combos[i];
+                if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) {
+                    t.combo = i;
+                    d.multisample = d.multisample || c.multisample;
+                    break;
+                }
             }
             if (t.combo == UINT32_MAX) {
                 t.combo = static_cast<uint32_t>(combos.size());
@@ -1622,7 +1663,13 @@ namespace yr {
             const bool swap = (c.rotation & 1u) != 0;
             const float pw = swap ? h : w, ph = swap ? w : h;
             const float kx = 2.0f / pw, ky = (c.clip == ClipConvention::STANDARD ? -2.0f : 2.0f) / ph;   // 물리 픽셀 → NDC(pixelToNdc.xy)
-            if (jitterOn) {   // 회전 뒤 NDC xy 를 jitter × k 만큼: 클립 x' = x + jx·kx·w(행 0 += jx·kx × 행 3), y 도 같음
+            // MSAA 조합(켠 뒤 타깃을 MSAA 로 갈아 끼움 — spec-09c Q13 조합 거절)은 알리고 지터 0.
+            const vec2 jitterHere = c.multisample ? vec2(0.0f, 0.0f) : jitterNow;
+            if (jitterOn && c.multisample && !jitterMsaaAlerted) {
+                YR_DEBUG_ALERT("View3D: 지터를 켠 채 표본 수 > 1 타깃 — 그 조합은 지터 0(조합 거절, spec-09c Q13)");
+                jitterMsaaAlerted = true;
+            }
+            if (jitterOn && !c.multisample) {   // 회전 뒤 NDC xy 를 jitter × k 만큼: 클립 x' = x + jx·kx·w(행 0 += jx·kx × 행 3), y 도 같음
                 for (int col = 0; col < 4; ++col) {
                     proj.entry[col * 4 + 0] += jitterNow.x * kx * proj.entry[col * 4 + 3];
                     proj.entry[col * 4 + 1] += jitterNow.y * ky * proj.entry[col * 4 + 3];
@@ -1643,14 +1690,14 @@ namespace yr {
             }
             d.invViewProj = g * invProj;
             d.prevViewProj = d.viewProj;
-            d.jitter = vec4(jitterNow.x, jitterNow.y, jitterNow.x, jitterNow.y);   // 지난 값은 prevViewProj 와 같은 규칙
+            d.jitter = vec4(jitterHere.x, jitterHere.y, jitterHere.x, jitterHere.y);   // 지난 값은 prevViewProj 와 같은 규칙
             if (!historyCut) {
                 for (size_t k = 0; k < prevCombos.size(); ++k) {
                     const Combo& p = prevCombos[k];
                     if (p.width == c.width && p.height == c.height && p.clip == c.clip && p.rotation == c.rotation) {
                         d.prevViewProj = prevViewProjs[k];
-                        d.jitter.z = prevJitter.x;
-                        d.jitter.w = prevJitter.y;
+                        d.jitter.z = c.multisample ? 0.0f : prevJitter.x;
+                        d.jitter.w = c.multisample ? 0.0f : prevJitter.y;
                         break;
                     }
                 }

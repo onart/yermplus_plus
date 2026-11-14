@@ -41,6 +41,8 @@ namespace yrsc {
         uint32_t pragmaTargetMask = 0;
         /// #pragma yr_ray_query 가 있었는지(SPIR-V 1.4·DXC SM 6.5, 대상은 SPIR-V·DXIL 만).
         bool rayQuery = false;
+        /// #pragma yr_depth_load(set, binding) 로 적은 자리들(spec-09c RT4b, ShaderSetLayout::depthLoadTextures — applyDepthLoads 가 옮김).
+        std::vector<std::pair<uint32_t, uint32_t>> depthLoads;
         /// samplerShadow 를 선언한 세트 비트(쓰지 않아도 — 링커 객체에서). WGSL 에서 그 세트의 텍스처·샘플러를 깊이·비교로 적습니다.
         uint32_t comparisonSetMask = 0;
         /// 원본이 YR_INPUT_ATTACHMENTS(set, mask) 를 썼는지와 그 값(전처리 결과에서 읽음).

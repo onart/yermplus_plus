@@ -803,6 +803,8 @@ namespace yr {
         sampler = smp;
         cache.clear();   // 조각 셰이더가 바뀜
         set = ShaderResourceSet();
+        priorSource = Texture();
+        priorSet = ShaderResourceSet();
         inputSet = ShaderResourceSet();
         inputChain = RenderPassChain();
         if (source) { rebuildSet(); }
@@ -810,6 +812,14 @@ namespace yr {
     }
 
     bool ToneMapper::setSource(const Texture* hdr) {
+        if (hdr && *hdr && hdr->get() == source.get() && set) { return true; }
+        if (hdr && *hdr && hdr->get() == priorSource.get() && priorSet) {   // 번갈아 주는 원본(핑퐁): 세트를 맞바꿈
+            std::swap(source, priorSource);
+            std::swap(set, priorSet);
+            return true;
+        }
+        priorSource = source;
+        priorSet = set;
         source = hdr ? *hdr : Texture();
         set = ShaderResourceSet();
         if (!source || !isCreated()) { return true; }

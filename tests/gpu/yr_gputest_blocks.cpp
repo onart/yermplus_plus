@@ -33,6 +33,7 @@ namespace yr {
     GpuTestBlock* createIntFormatBlock();
     GpuTestBlock* createLimitsBlock();
     GpuTestBlock* createTemporalBlock();
+    GpuTestBlock* createTaaBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -76,6 +77,7 @@ namespace yr {
         { "intformat", "G10c integer formats R32_UINT/R32_SINT/RG32_UINT: integer clears and shader writes to color targets, texelFetch of uploaded integer textures (utexture2D/itexture2D), integer storage images (write-only and r32ui read_write), copy/readback with values past 2^24; refusals (integer blend, filtering default sampler, sample type mismatch, chain, MSAA); capture 3", createIntFormatBlock },
         { "limits", "spec-19 device limits (Graphics::limits): prints every field, checks spec minimums and that each limit is the refusal edge (uniform/storage binding and total, texture 2D/3D/layers, target width, TLAS instances, sample masks)", createLimitsBlock },
         { "temporal", "RT4a temporal base: depth prepass surface + motion kind (octahedral normal/roughness/metallic, motion in physical pixels) against CPU motion of a moving ortho camera and a moving/rotating DYNAMIC quad (prevModel), zero motion with jitter on a still scene and jitter visible at edges, TemporalHistory valid sequence; capture 9, size >= 256x144", createTemporalBlock },
+        { "taa", "RT4b TAA: depth prepass motion + HDR opaque -> TemporalAA -> ToneMapper (NONE): first/cut/invalidate frames equal current, still scene equal current, integer-pixel pan equal current off the box sweep, jittered still edges near CPU coverage, sharpen against CPU, MSAA combination rejections; capture 40, size 256x144", createTaaBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },

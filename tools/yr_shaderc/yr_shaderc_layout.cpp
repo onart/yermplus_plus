@@ -427,4 +427,29 @@ namespace yrsc {
         }
         return mask;
     }
+
+    bool applyDepthLoads(const std::string& path, const std::vector<std::pair<uint32_t, uint32_t>>& loads, Layout* layout) {
+        for(const auto& load : loads) {
+            const LayoutResource* found = nullptr;
+            for(const LayoutResource& r : layout->resources) {
+                if(r.set == load.first && r.binding == load.second) { found = &r; }
+            }
+            if(!found) {
+                std::fprintf(stderr, "%s: #pragma yr_depth_load(%u, %u) 가 가리키는 자리를 이 단계가 쓰지 않습니다(unused).\n", path.c_str(), load.first, load.second);
+                return false;
+            }
+            if(found->type != yr::ShaderResourceType::SAMPLED_TEXTURE || found->sampleType != yr::ShaderBaseType::FLOAT) {
+                std::fprintf(stderr, "%s: #pragma yr_depth_load(%u, %u) 의 '%s' 는 float 샘플 텍스처(float texture2D)여야 합니다.\n", path.c_str(),
+                             load.first, load.second, found->name.c_str());
+                return false;
+            }
+            if(found->elementOffset + found->arraySize > yr::SHADER_SPLIT_ELEMENT_MAX) {
+                std::fprintf(stderr, "%s: #pragma yr_depth_load(%u, %u) 의 '%s' 원소가 %u 밖입니다.\n", path.c_str(), load.first, load.second,
+                             found->name.c_str(), yr::SHADER_SPLIT_ELEMENT_MAX);
+                return false;
+            }
+            for(uint32_t e = 0; e < found->arraySize; ++e) { layout->sets[load.first].depthLoadTextures |= 1u << (found->elementOffset + e); }
+        }
+        return true;
+    }
 }

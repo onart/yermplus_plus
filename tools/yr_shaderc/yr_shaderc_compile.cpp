@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -132,6 +133,39 @@ namespace yrsc {
                         return false;
                     }
                     out->rayQuery = true;
+                    continue;
+                }
+                // 깊이 읽기 자리(spec-09c RT4b): "#pragma yr_depth_load(set, binding)" — 그 샘플 텍스처를 texelFetch 로만 읽는 깊이로 적습니다.
+                size_t d = line.find("yr_depth_load", p);
+                if(d != std::string::npos) {
+                    const size_t open = line.find('(', d), close = line.find(')', d);
+                    unsigned long v[2] = { 0, 0 };
+                    int got = 0;
+                    bool clean = open != std::string::npos && close != std::string::npos && open < close;
+                    if(clean) {
+                        std::string token;
+                        for(size_t i = open + 1; i <= close && clean; ++i) {
+                            const char ch = line[i];
+                            if(ch == ',' || ch == ')') {
+                                clean = !token.empty() && got < 2 && token.find_first_not_of("0123456789") == std::string::npos;
+                                if(clean) { v[got++] = std::strtoul(token.c_str(), nullptr, 10); }
+                                token.clear();
+                            }
+                            else if(ch != ' ' && ch != '\t') { token += ch; }
+                        }
+                    }
+                    if(!clean || got != 2 || v[0] >= yr::SHADER_SET_COUNT) {
+                        std::fprintf(stderr, "%s: #pragma yr_depth_load 는 yr_depth_load(set, binding) 꼴이어야 합니다(세트 0 ~ %u).\n", path.c_str(),
+                                     yr::SHADER_SET_COUNT - 1);
+                        return false;
+                    }
+                    for(const auto& e : out->depthLoads) {
+                        if(e.first == v[0] && e.second == v[1]) {
+                            std::fprintf(stderr, "%s: #pragma yr_depth_load(%lu, %lu) 가 둘 이상입니다(duplicate).\n", path.c_str(), v[0], v[1]);
+                            return false;
+                        }
+                    }
+                    out->depthLoads.push_back({ uint32_t(v[0]), uint32_t(v[1]) });
                     continue;
                 }
                 size_t k = line.find("yr_backends", p);

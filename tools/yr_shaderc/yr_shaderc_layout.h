@@ -61,6 +61,10 @@ namespace yrsc {
     uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why);
 
     bool usesType(const Layout& layout, yr::ShaderResourceType type);
+
+    /// #pragma yr_depth_load(set, binding) 자리들(CompileOutput::depthLoads)을 세트 레이아웃의 depthLoadTextures 비트로 옮깁니다(spec-09c RT4b).
+    /// 그 자리는 이 단계에서 쓰는 float 샘플 텍스처(texture2D)여야 하고 원소가 SHADER_SPLIT_ELEMENT_MAX 안이어야 합니다. 아니면 알리고 false.
+    bool applyDepthLoads(const std::string& path, const std::vector<std::pair<uint32_t, uint32_t>>& loads, Layout* layout);
 }
 
 #endif

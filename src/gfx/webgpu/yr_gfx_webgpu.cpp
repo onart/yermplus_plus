@@ -128,6 +128,7 @@ namespace yr {
             uint8_t storageTextureAccess = 0;               // 열쇠: ShaderStorageAccess
             uint8_t storageArray = 0;                       // 열쇠: 저장 텍스처가 image2DArray(texture_storage_2d_array, spec-04r G10)
             uint8_t sampleType = 0;                         // 열쇠: 샘플 텍스처의 샘플 타입(ShaderBaseType, spec-04r G10c)
+            uint32_t depthLoadTextures = 0;                 // 열쇠: texelFetch 만 하는 깊이 자리(unfilterable-float, spec-09c RT4b)
             SetKinds kinds;                                 // 열쇠: 원소마다 텍스처·샘플러 종류, 저장 텍스처 차원
             WGPUBindGroupLayout layout{};
         };
@@ -160,7 +161,8 @@ namespace yr {
                 for(const auto& e : sets) {
                     if(e->kinds == kinds && std::memcmp(e->count, count, sizeof(e->count)) == 0
                         && e->readonlyStorage == l.readonlyStorage && e->storageTextureFormat == l.storageTextureFormat
-                        && e->storageTextureAccess == l.storageTextureAccess && e->storageArray == l.storageArray && e->sampleType == l.sampleType) return e.get();
+                        && e->storageTextureAccess == l.storageTextureAccess && e->storageArray == l.storageArray && e->sampleType == l.sampleType
+                        && e->depthLoadTextures == l.depthLoadTextures) return e.get();
                 }
                 auto e = std::make_unique<SetLayoutEntry>();
                 std::memcpy(e->count, count, sizeof(e->count));
@@ -169,6 +171,7 @@ namespace yr {
                 e->storageTextureAccess = l.storageTextureAccess;
                 e->storageArray = l.storageArray;
                 e->sampleType = l.sampleType;
+                e->depthLoadTextures = l.depthLoadTextures;
                 e->kinds = kinds;
                 const bool storage3D = kinds.storage3D;
                 const bool writes = (count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] && !(l.readonlyStorage & 1u))
@@ -205,7 +208,11 @@ namespace yr {
                         const TextureKind texture = k < kinds.textures.size() ? kinds.textures[k] : TextureKind::NONE;
                         const bool depth = texture == TextureKind::DEPTH_2D || texture == TextureKind::DEPTH_CUBE;
                         const bool cube = texture == TextureKind::FLOAT_CUBE || texture == TextureKind::DEPTH_CUBE;
+                        // 깊이 읽기 자리(ShaderSetLayout::depthLoadTextures, spec-09c RT4b): texture_2d<f32> 를 textureLoad 만 하므로
+                        // unfilterable-float — 깊이 포맷 텍스처도 묶임(거르는 샘플러와 짝짓지 않음).
+                        const bool depthLoad = k < 32 && ((l.depthLoadTextures >> k) & 1u) != 0 && texture == TextureKind::FLOAT_2D;
                         b.texture.sampleType = depth ? WGPUTextureSampleType_Depth
+                            : depthLoad ? WGPUTextureSampleType_UnfilterableFloat
                             : texture == TextureKind::OTHER || texture == TextureKind::UINT_2D ? WGPUTextureSampleType_Uint
                             : texture == TextureKind::SINT_2D ? WGPUTextureSampleType_Sint : WGPUTextureSampleType_Float;
                         b.texture.viewDimension = cube ? WGPUTextureViewDimension_Cube
@@ -1971,7 +1978,7 @@ namespace yr {
                 else if(std::memcmp(sets[s].count, l.count, sizeof(l.count)) != 0 || kinds[s] != m->kinds[s]
                     || sets[s].readonlyStorage != l.readonlyStorage || sets[s].storageTextureFormat != l.storageTextureFormat
                     || sets[s].storageTextureAccess != l.storageTextureAccess || sets[s].storageArray != l.storageArray || sets[s].sampleType != l.sampleType
-                    || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits) {
+                    || sets[s].textureSplits != l.textureSplits || sets[s].samplerSplits != l.samplerSplits || sets[s].depthLoadTextures != l.depthLoadTextures) {
                     LOGWITH("Pipeline layout mismatch: a descriptor set is declared differently between the vertex and fragment shaders");
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
@@ -2362,7 +2369,9 @@ namespace yr {
                 return {};
             }
             s->textures.push_back(*o.textures[i]);
-            kinds.textures.push_back(t->kind);
+            // 깊이 읽기 자리(spec-09c RT4b)의 깊이 텍스처는 셰이더 선언(texture_2d<f32>)과 같은 열쇠로 둡니다(레이아웃이 unfilterable-float).
+            const bool depthLoad = i < 32 && ((desc.depthLoadTextures >> i) & 1u) != 0 && t->kind == TextureKind::DEPTH_2D;
+            kinds.textures.push_back(depthLoad ? TextureKind::FLOAT_2D : t->kind);
             if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
         }
         for(uint32_t i = 0; i < o.samplerCount; ++i) {
@@ -2460,7 +2469,8 @@ namespace yr {
         }
 
         // ---- 종류: 셰이더에서 만들면 그 셰이더의 WGSL 선언과 대조합니다(기술자로 만들면 그리기 때 파이프라인과 대조).
-        //      깊이를 일반 샘플러(texture_2d<f32>)로 읽으려 하면 WebGPU 에서는 못 하므로 원인과 함께 UNSUPPORTED ----
+        //      깊이를 일반 샘플러(texture_2d<f32>)로 읽으려 하면 WebGPU 에서는 못 하므로 원인과 함께 UNSUPPORTED(셰이더가
+        //      #pragma yr_depth_load 로 적은 자리는 위에서 받음 — spec-09c RT4b) ----
         if(!o.storageTextureCount && shader) storage3D = shader->kinds[o.set].storage3D;   // 저장 텍스처 없는 세트는 차원을 보지 않음
         if(shader && kinds != shader->kinds[o.set]) {
             const SetKinds& want = shader->kinds[o.set];

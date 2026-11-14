@@ -223,6 +223,9 @@ namespace yrsc {
                 std::printf("  set %u storage texture %s, %s%s\n", s, f < std::size(IMAGE_FORMATS) ? IMAGE_FORMATS[f] : "?", a < 3 ? ACCESSES[a] : "?",
                             h.sets[s].storageArray ? ", array" : "");
             }
+            if(h.sets[s].depthLoadTextures) {
+                std::printf("  set %u depth load textures 0x%x\n", s, h.sets[s].depthLoadTextures);
+            }
             if(h.sets[s].sampleType) {
                 std::printf("  set %u sample type %s\n", s, h.sets[s].sampleType == 1 ? "int" : h.sets[s].sampleType == 2 ? "uint" : "?");
             }

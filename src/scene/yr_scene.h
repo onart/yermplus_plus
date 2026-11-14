@@ -1100,9 +1100,15 @@ namespace yr {
         /// 투영 지터(spec-09c RT4a, Q2): 켜면 보기 갱신마다 Halton(2, 3) 수열의 다음 표본(samples 개를 돌고 처음으로)을 하위 픽셀 오프셋
         /// (−0.5 ~ 0.5 물리 픽셀)으로 proj 에 넣습니다(SceneViewData::jitter). samples 는 1 ~ 64(밖이면 알린 뒤 그대로 둠). 기본 끔. 켜고 끄는
         /// 것은 윗단 몫입니다(TAA 없이 켜면 화면이 흔들림). 켤 때마다 수열은 처음부터입니다.
-        void setJitter(bool on, uint32_t samples = 8);
+        /// 표본 수 > 1(MSAA) 타깃이 있는데 켜면 조합 거절(spec-09c Q13): 조용히 false, INVALID_ARGUMENT·TEMPORAL_MULTISAMPLE(Graphics::lastReason),
+        /// 아무것도 안 바꿈. 켠 뒤 타깃 패스를 MSAA 로 갈아 끼우면 보기 갱신이 한 번 알리고 그 조합만 지터 0 으로 그립니다.
+        bool setJitter(bool on, uint32_t samples = 8);
         bool isJitterOn() const noexcept { return jitterOn; }
         uint32_t jitterSamples() const noexcept { return jitterCount; }
+        /// 지난 보기 갱신이 끊긴 프레임(cutHistory)이었나. 시간 기반 노드(TemporalAA)가 기록을 버릴지 읽습니다.
+        bool isHistoryCut() const noexcept { return probeCut; }
+        /// 등록한 노드(addTarget) 패스의 표본 수 중 가장 큰 것(노드가 없거나 패스가 아직 없으면 1). 시간 기반 노드의 MSAA 조합 거절이 씁니다.
+        uint32_t maxTargetSamples() const;
 
         /// 받는 쪽이 그림자를 읽을 깊이 아틀라스(ShadowAtlas 노드 패스의 depthTarget, sampledAfter). 세트 1 에 비교 샘플러와 함께
         /// 들어가고(머리말 "세트 1") 다음 보기 갱신부터 씁니다. nullptr 이면 1×1 빈 깊이를 넣고, 그동안 빛 블록에 그림자 칸을 넣지
@@ -1156,6 +1162,7 @@ namespace yr {
         /// 노드의 key 자리 선행에 이 보기를 겁니다(setPredecessor 의 규칙대로 그 자리에 있던 것은 대체됨). 엔진이 예약하는 키는
         /// 없습니다. 노드보다 먼저 돌아야 할 다른 선행보다 작은 키를 고르면 됩니다.
         /// nullptr 노드·이미 있음·노드에 다른 기록 콜백이 있음(count > 0)·빈 종류·겹친 종류·count > SCENE_PASS_MAX 는 알린 뒤 false(아무것도 안 바꿈).
+        /// 지터를 켠 채(setJitter) 표본 수 > 1 패스의 노드는 조합 거절(조용히 false, INVALID_ARGUMENT·TEMPORAL_MULTISAMPLE, 아무것도 안 바꿈).
         /// record 는 패스 노드를 패스 핸들로 찾고, 못 찾으면 첫 화면 노드의 종류들을, 그것도 없으면 디버그에서 알린 뒤 그리지 않습니다.
         /// setRecorder 가 false 면 기록 콜백은 건드리지 않고(다른 콜백이 있어도 됨) 종류만 준비합니다. 그 콜백이 이 보기의 record 를
         /// 부릅니다(ShadowAtlas).
@@ -1276,6 +1283,7 @@ namespace yr {
             uint32_t width, height;
             ClipConvention clip;
             uint8_t rotation;
+            bool multisample;   // 이 조합의 타깃 중 표본 수 > 1 이 있음(지터 0, 조합 비교에는 넣지 않음)
         };
 
         /// 보기 갱신.
@@ -1296,6 +1304,7 @@ namespace yr {
         uint32_t jitterCount = 8;
         uint32_t jitterIndex = 0;                // 다음 보기 갱신의 Halton 번호(0 부터, jitterCount 로 돎)
         vec2 prevJitter = vec2(0.0f, 0.0f);      // 지난 보기 갱신의 지터(물리 픽셀)
+        bool jitterMsaaAlerted = false;          // 지터 + MSAA 조합 알림을 한 번만
         std::vector<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)

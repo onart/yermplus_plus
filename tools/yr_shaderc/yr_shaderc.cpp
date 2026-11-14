@@ -127,6 +127,7 @@ namespace {
         yrsc::Layout layout;
         if(!yrsc::reflectLayout(a.input, compiled.spirv, in.stage, &layout)) { return false; }
         layout.comparisonSetMask = compiled.comparisonSetMask;
+        if(!yrsc::applyDepthLoads(a.input, compiled.depthLoads, &layout)) { return false; }
 
         // 입력 첨부를 쓰면 텍스처 판(Vulkan 밖 블롭)과 fetch 판(ESSL_FETCH)을 따로 컴파일합니다. 텍스처 판의 레이아웃은 Vulkan 판과 같아야 합니다.
         yrsc::CompileOutput textured, fetched;
@@ -140,6 +141,7 @@ namespace {
                 return false;
             }
             texturedLayout.comparisonSetMask = textured.comparisonSetMask;
+            if(!yrsc::applyDepthLoads(a.input, textured.depthLoads, &texturedLayout)) { return false; }
             if(std::memcmp(texturedLayout.sets, layout.sets, sizeof(layout.sets)) != 0) {
                 std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판과 Vulkan 판의 레이아웃이 다릅니다(도구 버그).\n", a.input.c_str());
                 return false;

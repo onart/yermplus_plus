@@ -146,7 +146,7 @@ yr_add_shaders(yr_scene_shaders
             scene/probe_volume_select.comp scene/probe_volume_shade.comp
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
-            scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag
+            scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/taa.frag
 )
 # 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼도 이것을 씀).
 yr_add_shaders(yr_sprite_shaders

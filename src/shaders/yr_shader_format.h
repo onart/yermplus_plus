@@ -121,8 +121,9 @@ namespace yr {
     /// 'Y' 'R' 'S' 'H'.
     constexpr uint32_t SHADER_FILE_MAGIC = 0x48535259u;
     /// 형식이 바뀌면 올립니다.
-    constexpr uint32_t SHADER_FILE_VERSION = 8;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
-                                                  // 7: storageArray(spec-04r G10), 8: sampleType·정수 이미지 포맷(spec-04r G10c)
+    constexpr uint32_t SHADER_FILE_VERSION = 9;   // 5: ShaderSetLayout::staticUboSize(spec-07b K6d), 6: textureSplits·samplerSplits(spec-09b RT3a),
+                                                  // 7: storageArray(spec-04r G10), 8: sampleType·정수 이미지 포맷(spec-04r G10c),
+                                                  // 9: depthLoadTextures(spec-09c RT4b)
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
@@ -200,8 +201,13 @@ namespace yr {
         /// 다르면 MISMATCH, SAMPLE_TYPE 입니다. 정수 텍스처는 texelFetch 로만 읽습니다(샘플러와 짝지으면 도구가 거절). 기술자를 직접 쓰면 0 = FLOAT.
         uint8_t sampleType;
         uint8_t reserved[2];
+        /// 깊이를 샘플러로 거르지 않고 texelFetch 로만 읽는 SAMPLED_TEXTURE 원소 비트(원소 e → 비트 e, e < SHADER_SPLIT_ELEMENT_MAX,
+        /// textureSplits 와 같은 꼴 — spec-09c RT4b). 원본의 #pragma yr_depth_load(set, binding) 가 그 변수의 원소들을 세웁니다(도구가
+        /// 추측하지 않음). WebGPU 만 읽습니다: 그 자리는 unfilterable-float 로 묶여 깊이 포맷 텍스처를 받습니다(나머지 백엔드는 깊이를
+        /// 늘 받으므로 보지 않음). 기술자를 직접 쓰면 0.
+        uint32_t depthLoadTextures;
     };
-    static_assert(sizeof(ShaderSetLayout) == 60, "ShaderSetLayout 크기");
+    static_assert(sizeof(ShaderSetLayout) == 64, "ShaderSetLayout 크기");
 
     /// 블롭 하나의 자리. size 가 0 이면 그 대상은 없음(미지원이거나 굽지 않음).
     struct ShaderBlobRange {
@@ -266,7 +272,7 @@ namespace yr {
         uint32_t flags;
         ShaderBlobRange blobs[SHADER_TARGET_COUNT];
     };
-    static_assert(sizeof(ShaderFileHeader) == 32 + 60 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
+    static_assert(sizeof(ShaderFileHeader) == 32 + 64 * 4 + 16 + 8 + 4 + 8 * 7, "ShaderFileHeader 크기");
 }
 
 #endif

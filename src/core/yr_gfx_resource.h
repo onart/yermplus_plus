@@ -179,6 +179,9 @@ namespace yr {
         SAMPLE_TYPE,
         /// UNSUPPORTED: 가속 구조가 장치 한도를 넘음 — TLAS capacity 가 GfxLimits::maxAccelInstances, BLAS 삼각형 수가 maxAccelPrimitives 보다 큼(spec-19).
         ACCEL_SIZE,
+        /// INVALID_ARGUMENT(씬): 시간 기반 계단 없애기(투영 지터 View3D::setJitter·TemporalAA)를 표본 수 > 1(MSAA) 타깃과 함께 켬(spec-09c Q13 —
+        /// 둘 다 계단을 없애는 것이라 윗단이 하나를 고름). 엔진은 어느 쪽도 몰래 끄지 않습니다.
+        TEMPORAL_MULTISAMPLE,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
