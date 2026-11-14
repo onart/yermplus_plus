@@ -44,7 +44,7 @@ yr_add_pack(ouroboros_ui OUTPUT ouroboros_ui.yrpack EMBED
 yr_add_shaders(ouroboros_shaders NO_ESSL
     ROOT    ${_ob_dir}/shaders
     INCLUDE ${_ob_dir}/../../src/shaders/include
-    SOURCES tool_id.vert tool_id.frag tool_line.vert tool_line.frag tool_grid.vert tool_grid.frag tool_outline.vert tool_outline.frag
+    SOURCES tool_id.vert tool_id.frag tool_mask.frag tool_line.vert tool_line.frag tool_grid.vert tool_grid.frag tool_outline.vert tool_outline.frag
 )
 
 # 이름이 빈 글자면 게임 없는 툴(ouroboros_<백엔드>).

@@ -764,7 +764,7 @@ namespace yr::tool {
                     }
 
                     // 그릴 것 모으기(고르기·가림): 항목 하나 → ID 그리기 하나(위치만 — F32×3 이 아닌 꼴은 건너뜀)
-                    auto addItem = [&](RenderItem3D<>* it, float value, std::vector<IdPass::Draw>& out) {
+                    auto addItem = [&](RenderItem3D<>* it, uint32_t value, std::vector<IdPass::Draw>& out) {
                         if (!it) { return; }
                         const SceneGeometry& g = it->getGeometry();
                         if (!g.mesh || g.kind == SceneGeometryKind::NONE) { return; }
@@ -844,8 +844,8 @@ namespace yr::tool {
                             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
                             const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
                             if (!r) { continue; }
-                            addItem(r->item, float(i + 1), draws);
-                            for (RenderItem3D<>* it : r->items) { addItem(it, float(i + 1), draws); }
+                            addItem(r->item, i + 1, draws);
+                            for (RenderItem3D<>* it : r->items) { addItem(it, i + 1, draws); }
                         }
                         for (const Icon& ic : icons) {
                             const vec3 pos(ic.model.entry[12], ic.model.entry[13], ic.model.entry[14]);
@@ -861,7 +861,7 @@ namespace yr::tool {
                             d.mesh = overlay.mesh(OverlayMesh::BILLBOARD);
                             d.stride = ViewOverlay::STRIDE;
                             d.mvp = passVP * model;
-                            d.value = float(ic.slot + 1);
+                            d.value = ic.slot + 1;
                             draws.push_back(d);
                         }
                         pickPass.prepare();
@@ -890,8 +890,8 @@ namespace yr::tool {
                             if (!in[i]) { continue; }
                             const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
                             if (!r) { continue; }
-                            addItem(r->item, 1.0f, maskPass.draws());
-                            for (RenderItem3D<>* it : r->items) { addItem(it, 1.0f, maskPass.draws()); }
+                            addItem(r->item, 1, maskPass.draws());
+                            for (RenderItem3D<>* it : r->items) { addItem(it, 1, maskPass.draws()); }
                         }
                         maskPass.prepare();
                     }
@@ -1153,8 +1153,8 @@ namespace yr::tool {
                 self->pickPhase = 0;
                 self->pickDone = true;
                 self->captureHold = 2;
-                if (r.result != GfxResult::OK || !r.data || r.size < sizeof(float)) {
-                    LOGERROR("[tool] pick readback", unsigned(r.result));
+                if (r.result != GfxResult::OK || !r.data || r.size < sizeof(uint32_t) || r.format != TextureFormat::R32_UINT) {
+                    LOGERROR("[tool] pick readback", unsigned(r.result), unsigned(r.format));
                     if (self->pickReply) {
                         std::function<void(Selection::Node)> reply = std::move(self->pickReply);
                         self->pickReply = nullptr;
@@ -1162,13 +1162,13 @@ namespace yr::tool {
                     }
                     return;
                 }
-                float value = 0.0f;
-                std::memcpy(&value, r.data, sizeof(float));
+                uint32_t value = 0;
+                std::memcpy(&value, r.data, sizeof(value));
                 self->applyPick(value);
             }
 
             /// 고르기 결과를 선택에 넣습니다(T7 의 조작 꼴 — 값은 ID 타깃의 픽셀 값).
-            void applyPick(float value) {
+            void applyPick(uint32_t value) {
                 std::function<void(Selection::Node)> reply = std::move(pickReply);
                 pickReply = nullptr;
                 if (!doc || !doc->isOpen()) {
@@ -1176,8 +1176,7 @@ namespace yr::tool {
                     return;
                 }
                 const Stage& s = doc->stage();
-                const long id = std::lround(value);
-                uint32_t slot = id >= 1 && uint64_t(id) <= s.nodeSlots() ? uint32_t(id - 1) : Stage::NONE;
+                uint32_t slot = value >= 1 && value <= s.nodeSlots() ? value - 1 : Stage::NONE;
                 if (slot != Stage::NONE && !pickAlt) { slot = Selection::outer(s, slot); }
                 // 번호 없는 노드(모델 펼치기)는 고를 수 없어 바깥으로
                 if (slot != Stage::NONE && !s.nodeView(slot).id) { slot = Selection::outer(s, slot); }
@@ -1472,8 +1471,8 @@ namespace yr::tool {
                 // ---- 장 편집(T2): 뷰포트 렌더러(S)·Lit 머티리얼 로더(기술은 임베드 팩의 tool/lit)·등록표(빌트인 → 편집 표식 → 게임) ----
                 view = std::make_unique<StageView>();
                 if (!view->create()) { fail("stage view"); return false; }
-                // 뷰포트 툴 그리기(T3): 고르기 R32_FLOAT(엔진에 R32_UINT 가 생기면 바꿈)·윤곽 가림 R8·겹그리기
-                if (!pickPass.create(TextureFormat::R32_FLOAT) || !maskPass.create(TextureFormat::R8_UNORM) || !overlay.create()) {
+                // 뷰포트 툴 그리기(T3): 고르기 R32_UINT(G10c 정수 포맷)·윤곽 가림 R8·겹그리기
+                if (!pickPass.create(TextureFormat::R32_UINT) || !maskPass.create(TextureFormat::R8_UNORM) || !overlay.create()) {
                     fail("viewport tools");
                     return false;
                 }

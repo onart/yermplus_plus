@@ -4,6 +4,7 @@
 
 #include "tool_id_vert_yrsh.h"
 #include "tool_id_frag_yrsh.h"
+#include "tool_mask_frag_yrsh.h"
 
 namespace yr::tool {
 
@@ -13,8 +14,10 @@ namespace yr::tool {
         so.data = tool_id_vert_yrsh;
         so.size = tool_id_vert_yrsh_size;
         vertex_ = Graphics::createShaderModule(so);
-        so.data = tool_id_frag_yrsh;
-        so.size = tool_id_frag_yrsh_size;
+        // 정수 타깃은 정수 출력(uint), 가림은 실수 출력 — 조각 셰이더가 다름
+        const bool integer = format == TextureFormat::R32_UINT;
+        so.data = integer ? tool_id_frag_yrsh : tool_mask_frag_yrsh;
+        so.size = integer ? tool_id_frag_yrsh_size : tool_mask_frag_yrsh_size;
         fragment_ = vertex_ ? Graphics::createShaderModule(so) : ShaderModule();
         if (!fragment_) {
             LOGERROR("[tool] id pass shaders", unsigned(Graphics::lastResult()));
@@ -24,11 +27,12 @@ namespace yr::tool {
     }
 
     PassGraph* IdPass::resize(uint32_t width, uint32_t height, std::unique_ptr<PassGraph>* old) {
-        const bool pick = format_ == TextureFormat::R32_FLOAT;
+        const bool pick = format_ == TextureFormat::R32_UINT;
         RenderPassCreationOptions o;
         o.width = width;
         o.height = height;
         o.color[0].format = format_;
+        o.color[0].clearUint[0] = 0;   // 정수 타깃의 지우기(0 = 없음 — G10c, clear 는 보지 않음)
         o.color[0].copySource = pick;
         o.color[0].sampledAfter = !pick;
         o.depth.format = TextureFormat::D32_FLOAT;
@@ -92,7 +96,7 @@ namespace yr::tool {
     void IdPass::record(RenderPass& pass) {
         struct Push {
             float mvp[16];
-            float id[4];
+            uint32_t id[4];
         };
         for (const Draw& d : draws_) {
             const Pipeline* p = nullptr;
@@ -104,7 +108,7 @@ namespace yr::tool {
             Push push;
             for (int i = 0; i < 16; ++i) { push.mvp[i] = d.mvp.entry[i]; }
             push.id[0] = d.value;
-            push.id[1] = push.id[2] = push.id[3] = 0.0f;
+            push.id[1] = push.id[2] = push.id[3] = 0;
             pass.push(&push, sizeof(push));
             pass.draw(&d.mesh, d.first, d.count);
         }

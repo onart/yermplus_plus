@@ -1,11 +1,11 @@
 #version 450
-// 툴 ID 패스 조각 셰이더: push.id.x 를 그대로 씁니다(타깃 R32_FLOAT 는 정수 값 그대로 — 2^24 까지 정확, R8_UNORM 은 가림 1).
+// 툴 ID 패스 고르기 조각 셰이더: push.id.x(칸 번호 + 1)를 정수 타깃 R32_UINT 에 그대로 씁니다(G10c — 블렌드 없음).
 layout(push_constant) uniform Push {
     mat4 mvp;
-    vec4 id;
+    uvec4 id;
 } push;
 
-layout(location = 0) out float outId;
+layout(location = 0) out uint outId;
 
 void main() {
     outId = push.id.x;
