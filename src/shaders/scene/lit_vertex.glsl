@@ -14,6 +14,11 @@ layout(location = 0) out vec3 outWorld;
 layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec2 outUV;
 layout(location = 3) out vec4 outTangent;
+#ifdef YR_LIT_MOTION
+// 모션 판(lit_motion.vert, spec-09c RT4a): 이번(지터 든)·지난 클립 위치. 조각 셰이더가 나눠 모션 벡터를 셉니다(lit_motion.glsl).
+layout(location = 4) out vec4 outCurrentClip;
+layout(location = 5) out vec4 outPreviousClip;
+#endif
 
 invariant gl_Position;
 
@@ -24,4 +29,11 @@ void main() {
     outTangent = vec4(mat3(instance.model) * inTangent.xyz, inTangent.w);
     outUV = inUV;
     gl_Position = view.viewProj * world;
+#ifdef YR_LIT_MOTION
+    // 지난 model 은 3×4 행 우선(SceneInstanceData::prevModel), 지난 viewProj 는 지난 지터가 든 것(view.prevViewProj)
+    vec4 local = vec4(inPosition, 1.0);
+    vec3 previous = vec3(dot(instance.prevModel[0], local), dot(instance.prevModel[1], local), dot(instance.prevModel[2], local));
+    outCurrentClip = gl_Position;
+    outPreviousClip = view.prevViewProj * vec4(previous, 1.0);
+#endif
 }

@@ -26,6 +26,11 @@
 #include "scene/lit_probe_vert_yrsh.h"
 #include "scene/lit_probe_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
+#include "scene/lit_motion_vert_yrsh.h"
+#include "scene/lit_depth_surface_frag_yrsh.h"
+#include "scene/lit_depth_motion_frag_yrsh.h"
+#include "scene/lit_depth_surface_motion_frag_yrsh.h"
+#include "scene/lit_gbuffer_motion_frag_yrsh.h"
 #include "scene/deferred_lighting_vert_yrsh.h"
 #include "scene/deferred_lighting_frag_yrsh.h"
 #include "scene/deferred_lighting_tonemap_frag_yrsh.h"
@@ -58,7 +63,8 @@ namespace yr {
         { 3, 24, 4, VertexType::I16, true },
     };
 
-    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_, LitVertexFormat vertexFormat_, LitIndirectMode indirect_) {
+    bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_, LitVertexFormat vertexFormat_, LitIndirectMode indirect_,
+                             BitFlags<LitExtraKind> extra_) {
         if (output_ != LitOutput::HDR && output_ != LitOutput::TONEMAPPED) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
             return false;
@@ -87,7 +93,17 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만");
             return false;
         }
+        if ((extra_ & ~(LitExtraKind::SURFACE_PREPASS | LitExtraKind::NORMAL_MOTION_PREPASS | LitExtraKind::SURFACE_MOTION_PREPASS
+                        | LitExtraKind::GBUFFER_MOTION)).any()) {
+            YR_DEBUG_ALERT("LitPipeline::create: 모르는 덧 종류", extra_.bits());
+            return false;
+        }
+        if (extra_.has(LitExtraKind::GBUFFER_MOTION) && output_ != LitOutput::HDR) {
+            YR_DEBUG_ALERT("LitPipeline::create: GBUFFER_MOTION 은 HDR 출력만");
+            return false;
+        }
         if (isCreated()) {
+            if (extra_ != extra) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 덧 종류로 만듦"); return false; }
             if (output_ != output) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 출력 꼴로 만듦"); return false; }
             if (shadowMode_ != shadowMode) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 그림자 꼴로 만듦"); return false; }
             if (vertexFormat_ != vertexFormat) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 정점 꼴로 만듦"); return false; }
@@ -114,6 +130,15 @@ namespace yr {
             gbufferKind = k[PASS_COUNT];
             forwardOnlyKind = k[PASS_COUNT + 1];
             depthNormalKind = k[PASS_COUNT + 2];
+        }
+        // 덧 종류(LitExtraKind, spec-09c RT4a): 켠 것만 등록(앞→뒤). 다시 부를 때는 이미 있는 것을 씀
+        const struct { LitExtraKind flag; ScenePass* kind; } extras[4] = { { LitExtraKind::SURFACE_PREPASS, &depthSurfaceKind },
+            { LitExtraKind::NORMAL_MOTION_PREPASS, &depthNormalMotionKind }, { LitExtraKind::SURFACE_MOTION_PREPASS, &depthSurfaceMotionKind },
+            { LitExtraKind::GBUFFER_MOTION, &gbufferMotionKind } };
+        for (const auto& e : extras) {
+            if (!extra_.has(e.flag) || e.kind->isValid()) { continue; }
+            *e.kind = ScenePass::create(ViewSortOrder::FRONT_TO_BACK);
+            if (!e.kind->isValid()) { return false; }
         }
         // 그림자 종류는 그림자 맵을 쓰는 판만 등록합니다(마스크 판은 아틀라스 깊이 조리법이 없음 — spec-09d 축 5).
         if (!mask && !shadowKind.isValid()) {
@@ -171,11 +196,41 @@ namespace yr {
             so.size = lit_depth_normal_frag_yrsh_size;
             dnfs = Graphics::createShaderModule(so);
         }
+        // 덧 종류의 셰이더(머리말 "깊이 선행 판"·"G 버퍼", spec-09c RT4a): 켠 종류가 쓰는 것만. 하나라도 못 만들면 전체를 실패로 둡니다.
+        const bool wantSurface = extra_.has(LitExtraKind::SURFACE_PREPASS), wantNormalMotion = extra_.has(LitExtraKind::NORMAL_MOTION_PREPASS);
+        const bool wantSurfaceMotion = extra_.has(LitExtraKind::SURFACE_MOTION_PREPASS), wantGBufferMotion = extra_.has(LitExtraKind::GBUFFER_MOTION);
+        ShaderModule mvs, dsfs, dmfs, dsmfs, gmfs;
+        bool extrasOk = static_cast<bool>(dnfs);
+        if (extrasOk && (wantNormalMotion || wantSurfaceMotion || wantGBufferMotion)) {
+            so.data = lit_motion_vert_yrsh; so.size = lit_motion_vert_yrsh_size;
+            mvs = Graphics::createShaderModule(so);
+            extrasOk = static_cast<bool>(mvs);
+        }
+        if (extrasOk && wantSurface) {
+            so.data = lit_depth_surface_frag_yrsh; so.size = lit_depth_surface_frag_yrsh_size;
+            dsfs = Graphics::createShaderModule(so);
+            extrasOk = static_cast<bool>(dsfs);
+        }
+        if (extrasOk && wantNormalMotion) {
+            so.data = lit_depth_motion_frag_yrsh; so.size = lit_depth_motion_frag_yrsh_size;
+            dmfs = Graphics::createShaderModule(so);
+            extrasOk = static_cast<bool>(dmfs);
+        }
+        if (extrasOk && wantSurfaceMotion) {
+            so.data = lit_depth_surface_motion_frag_yrsh; so.size = lit_depth_surface_motion_frag_yrsh_size;
+            dsmfs = Graphics::createShaderModule(so);
+            extrasOk = static_cast<bool>(dsmfs);
+        }
+        if (extrasOk && wantGBufferMotion) {
+            so.data = lit_gbuffer_motion_frag_yrsh; so.size = lit_gbuffer_motion_frag_yrsh_size;
+            gmfs = Graphics::createShaderModule(so);
+            extrasOk = static_cast<bool>(gmfs);
+        }
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다. 마스크 판은 forward+ 마스크 판
         // (lit_raymask_cluster.*, 세트 1 forward+ 마스크 판).
         ShaderModule cvs, cfs, cfsSrgb;
         const bool clusters = !rq && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브 판은 forward+ 변형 없음
-        if (clusters && dnfs) {
+        if (clusters && extrasOk) {
             if (mask) { so.data = lit_raymask_cluster_vert_yrsh; so.size = lit_raymask_cluster_vert_yrsh_size; }
             else { so.data = lit_cluster_vert_yrsh; so.size = lit_cluster_vert_yrsh_size; }
             cvs = Graphics::createShaderModule(so);
@@ -189,7 +244,7 @@ namespace yr {
                 cfsSrgb = Graphics::createShaderModule(so);
             }
         }
-        const bool shadersOk = dnfs && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
+        const bool shadersOk = extrasOk && (!clusters || (cfs && (output_ == LitOutput::HDR || cfsSrgb)));
         static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
         static const uint8_t FLAT[4] = { 128, 128, 255, 255 };   // 접선 공간 (0, 0, 1)(glTF 관례, 8비트라 xy 는 0.004)
         TextureCreationOptions to;
@@ -217,7 +272,13 @@ namespace yr {
         rayMaskVertexShader = rmvs;
         probeVertexShader = pvs;
         depthNormalFragmentShader = dnfs;
+        motionVertexShader = mvs;
+        depthSurfaceFragmentShader = dsfs;
+        depthMotionFragmentShader = dmfs;
+        depthSurfaceMotionFragmentShader = dsmfs;
+        gbufferMotionFragmentShader = gmfs;
         indirect = indirect_;
+        extra = extra_;
         shadowMode = shadowMode_;
         fragmentShader = fs;
         srgbFragmentShader = fsSrgb;
@@ -315,6 +376,16 @@ namespace yr {
         return o;
     }
 
+    RenderPassCreationOptions LitPipeline::gbufferMotionPassOptions(uint32_t width, uint32_t height) const {
+        if (output != LitOutput::HDR) {
+            YR_DEBUG_ALERT("LitPipeline::gbufferMotionPassOptions: HDR 출력만");
+            return RenderPassCreationOptions{};
+        }
+        RenderPassCreationOptions o = gbufferPassOptions(width, height);   // 알림은 그쪽에서
+        if (o.width) { o.color[3].format = TextureFormat::RGBA16_FLOAT; }
+        return o;
+    }
+
     bool LitPipeline::shadowOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader_) const {
         if (!depthPrepassOptions(options, vertexShader_)) { return false; }   // 알림은 그쪽에서
         options->depthStencil.depthBiasConstant = -1.0f;
@@ -389,6 +460,21 @@ namespace yr {
             pipeline.depthNormalPrepassOptions(&dn);
             dn.cullMode = cull;
             setPass(pipeline.depthNormalPrepass(), dn);
+            // 깊이 선행 판(머리말 "깊이 선행 판", 켠 것만): 표면 판은 조각이 세트 2 를 읽고, 모션 판은 정점이 lit_motion.vert. 색 쓰기는 쓰는 칸만.
+            if (pipeline.depthSurfacePrepass().isValid()) {
+                dn.fragmentShader = &pipeline.depthSurfaceFragmentShader;
+                setPass(pipeline.depthSurfacePrepass(), dn);
+            }
+            dn.vertexShader = &pipeline.motionVertexShader;
+            dn.colorWriteMask[1] = COLOR_WRITE_ALL;
+            if (pipeline.depthNormalMotionPrepass().isValid()) {
+                dn.fragmentShader = &pipeline.depthMotionFragmentShader;
+                setPass(pipeline.depthNormalMotionPrepass(), dn);
+            }
+            if (pipeline.depthSurfaceMotionPrepass().isValid()) {
+                dn.fragmentShader = &pipeline.depthSurfaceMotionFragmentShader;
+                setPass(pipeline.depthSurfaceMotionPrepass(), dn);
+            }
             for (uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) { po.colorWriteMask[i] = COLOR_WRITE_ALL; }
             po.fragmentShader = &fs;
             po.depthStencil.comparison = CompareOp::EQUAL;
@@ -409,6 +495,7 @@ namespace yr {
             po.depthStencil.depthWrite = true;
             if (fragment) {
                 clearPass(pipeline.gbuffer());
+                if (pipeline.gbufferMotion().isValid()) { clearPass(pipeline.gbufferMotion()); }
                 setPass(pipeline.forwardOnly(), po);
                 if (srgb) { setSrgbFragmentShader(pipeline.forwardOnly(), srgb); }
                 if (cfs) { setLightClusterShaders(pipeline.forwardOnly(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
@@ -418,6 +505,12 @@ namespace yr {
                 po.fragmentShader = &pipeline.gbufferFragmentShader;
                 if (pipeline.output == LitOutput::TONEMAPPED) { po.colorWriteMask[0] = 0; }   // 누적은 조명 패스가 씀
                 setPass(pipeline.gbuffer(), po);
+                if (pipeline.gbufferMotion().isValid()) {   // 모션 판(머리말 "G 버퍼"): 정점 lit_motion.vert, 조각 lit_gbuffer_motion.frag
+                    PipelineCreationOptions gm = po;
+                    gm.vertexShader = &pipeline.motionVertexShader;
+                    gm.fragmentShader = &pipeline.gbufferMotionFragmentShader;
+                    setPass(pipeline.gbufferMotion(), gm);
+                }
             }
             PipelineCreationOptions so;
             pipeline.shadowOptions(&so);
@@ -444,6 +537,10 @@ namespace yr {
             clearPass(pipeline.gbuffer());
             clearPass(pipeline.forwardOnly());
             clearPass(pipeline.depthNormalPrepass());
+            for (const ScenePass k : { pipeline.depthSurfacePrepass(), pipeline.depthNormalMotionPrepass(), pipeline.depthSurfaceMotionPrepass() }) {
+                if (k.isValid()) { clearPass(k); }
+            }
+            if (pipeline.gbufferMotion().isValid()) { clearPass(pipeline.gbufferMotion()); }
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
             if (mask) { po.vertexShader = &pipeline.rayMaskVertexShader; }
             if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
@@ -469,6 +566,10 @@ namespace yr {
         litKinds[4] = pipeline.gbuffer();
         litKinds[5] = pipeline.forwardOnly();
         litKinds[6] = pipeline.depthNormalPrepass();
+        litKinds[7] = pipeline.depthSurfacePrepass();
+        litKinds[8] = pipeline.depthNormalMotionPrepass();
+        litKinds[9] = pipeline.depthSurfaceMotionPrepass();
+        litKinds[10] = pipeline.gbufferMotion();
         mode = mode_;
         setTranslucent(mode_ == LitMode::BLENDED);   // TLAS 인스턴스 마스크(spec-09d 축 6)
         setSet(s);

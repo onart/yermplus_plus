@@ -212,7 +212,8 @@ namespace yr {
         SPHERE,
     };
 
-    /// 세트 3 칸 하나(128B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다.
+    /// 세트 3 칸 하나(176B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 지난 model(spec-09c RT4a)은 끝에 있어 앞부분만 선언한
+    /// 셰이더는 그대로 돕니다.
     struct alignas(16) SceneInstanceData {
         /// 지역 → 월드(말단이 당긴 부모의 전역 행렬).
         cmat4 model;
@@ -220,8 +221,12 @@ namespace yr {
         cmat3 normal;
         /// 항목의 사용자 값(RenderItem3D::setUserData).
         vec4 user;
+        /// 지난 씬 갱신의 model 3×4, 행 우선(prevModel[r] = 행렬의 r 행 — 셰이더는 점 (p, 1) 과 행마다 dot). 물체 모션 벡터가 읽습니다
+        /// (spec-09c RT4a). 규칙은 인스턴스 저장 버퍼의 SceneInstanceRecord::prevWorld 와 같습니다(STATIC 은 늘 이번 값, DYNAMIC 은 지난 갱신의
+        /// 값, SEMI 는 다시 쓸 때만 옮김, 새 항목의 첫 갱신은 이번 값).
+        vec4 prevModel[3];
     };
-    static_assert(sizeof(SceneInstanceData) == 128, "SceneInstanceData 는 128B");
+    static_assert(sizeof(SceneInstanceData) == 176, "SceneInstanceData 는 176B");
     /// 빌트인 규약에서 물체 데이터가 들어가는 세트 번호.
     constexpr uint32_t SCENE_INSTANCE_SET = 3;
 
@@ -236,8 +241,9 @@ namespace yr {
         NONE,
     };
 
-    /// 세트 1 칸의 앞부분(384B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
-    /// 광선 기법 칸(invViewProj·prevViewProj·pixelToNdc, spec-09a RT1)은 끝에 있어 앞부분만 선언한 셰이더는 그대로 돕니다.
+    /// 세트 1 칸의 앞부분(400B). 셰이더의 동적 UBO 블록과 std140 으로 같은 꼴입니다. 패스 조합(클립 규약·회전·크기)마다 하나.
+    /// 광선 기법 칸(invViewProj·prevViewProj·pixelToNdc, spec-09a RT1)·지터(spec-09c RT4a)는 끝에 있어 앞부분만 선언한 셰이더는 그대로 돕니다
+    /// (뒤에 빛 블록이 붙으므로 빛까지 선언한 셰이더는 jitter 까지 선언합니다 — light_layout.glsl).
     struct alignas(16) SceneViewData {
         /// 월드 → 뷰(카메라 전역 행렬의 역).
         cmat4 view;
@@ -262,8 +268,13 @@ namespace yr {
         /// y 는 STANDARD 가 음수(픽셀 y 가 아래로 +, NDC y 위)이고 나머지 규약은 양수입니다. z 는 Z_MINUS1 계열이 2 입니다.
         /// 뷰포트가 타깃 전체라고 봅니다(아틀라스 칸에 그리는 그림자 보기에서는 맞지 않음). 공용 조각은 view_ray.glsl.
         vec4 pixelToNdc;
+        /// 투영 지터(spec-09c RT4a, View3D::setJitter): xy = 이번, zw = 지난 보기 갱신의 오프셋, 물리 픽셀 단위(FragCoord 와 같은 좌표 —
+        /// 회전 뒤). proj·viewProj·invViewProj 에 이번 지터가 들고(NDC xy 를 jitter.xy × pixelToNdc.xy 만큼 옮김), prevViewProj 에는 지난
+        /// 지터가 듭니다. 지터를 끄면 0, 지난 값은 prevViewProj 와 같은 규칙(첫 갱신·새 조합·끊김이면 이번 값). 모션 벡터는 이것을 빼고
+        /// 셉니다(lit_motion.glsl).
+        vec4 jitter;
     };
-    static_assert(sizeof(SceneViewData) == 384, "SceneViewData 는 384B");
+    static_assert(sizeof(SceneViewData) == 400, "SceneViewData 는 400B");
 
     /// 빛 종류(SceneLight). 빛이 나아가는 방향은 출처 전역 행렬의 +Z 축입니다(카메라가 보는 쪽과 같음).
     enum class LightType : uint8_t {
@@ -370,7 +381,7 @@ namespace yr {
     };
 
     /// 패스 종류의 상한(ScenePass::create).
-    constexpr uint32_t SCENE_PASS_MAX = 16;
+    constexpr uint32_t SCENE_PASS_MAX = 32;
 
     /// 패스 종류(깊이 선행·불투명·반투명·사용자 정의 등). 빌트인과 사용자 정의가 같은 경로로 등록하고, 종류가 정렬 순서를 정합니다.
     /// 보기의 addTarget 이 노드마다 그릴 종류들을 받습니다. 번호는 전역이고 해제하지 않습니다(프로그램 내내 씀).
@@ -1086,6 +1097,12 @@ namespace yr {
         /// 카메라를 끊어 옮겼다고 알립니다(장면 전환·순간 이동). 다음 보기 갱신에서 세트 1 칸의 prevViewProj 가 이번 값과 같아집니다.
         /// 엔진은 끊김을 추측하지 않습니다(spec-09a Q9). 한 번 쓰이고 지워집니다.
         void cutHistory() noexcept { historyCut = true; }
+        /// 투영 지터(spec-09c RT4a, Q2): 켜면 보기 갱신마다 Halton(2, 3) 수열의 다음 표본(samples 개를 돌고 처음으로)을 하위 픽셀 오프셋
+        /// (−0.5 ~ 0.5 물리 픽셀)으로 proj 에 넣습니다(SceneViewData::jitter). samples 는 1 ~ 64(밖이면 알린 뒤 그대로 둠). 기본 끔. 켜고 끄는
+        /// 것은 윗단 몫입니다(TAA 없이 켜면 화면이 흔들림). 켤 때마다 수열은 처음부터입니다.
+        void setJitter(bool on, uint32_t samples = 8);
+        bool isJitterOn() const noexcept { return jitterOn; }
+        uint32_t jitterSamples() const noexcept { return jitterCount; }
 
         /// 받는 쪽이 그림자를 읽을 깊이 아틀라스(ShadowAtlas 노드 패스의 depthTarget, sampledAfter). 세트 1 에 비교 샘플러와 함께
         /// 들어가고(머리말 "세트 1") 다음 보기 갱신부터 씁니다. nullptr 이면 1×1 빈 깊이를 넣고, 그동안 빛 블록에 그림자 칸을 넣지
@@ -1275,6 +1292,10 @@ namespace yr {
         std::vector<Combo> prevCombos;           // 지난 보기 갱신의 조합과 그 viewProj(prevViewProj 를 찾음)
         std::vector<cmat4> prevViewProjs;
         bool historyCut = false;                 // cutHistory
+        bool jitterOn = false;                   // setJitter
+        uint32_t jitterCount = 8;
+        uint32_t jitterIndex = 0;                // 다음 보기 갱신의 Halton 번호(0 부터, jitterCount 로 돎)
+        vec2 prevJitter = vec2(0.0f, 0.0f);      // 지난 보기 갱신의 지터(물리 픽셀)
         std::vector<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
         std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)

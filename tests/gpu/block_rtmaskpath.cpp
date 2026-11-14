@@ -27,12 +27,15 @@
 #include "rtmaskpath_blit_frag_yrsh.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
 
 namespace yr {
     namespace {
+        // 시험 손잡이 YR_PREPASS=surface(spec-09c RT4a): 깊이 선행을 표면 판(depthSurfacePrepass, RGBA16_FLOAT — 법선 맵 적용 법선)으로.
+        const bool SURFACE_PREPASS = std::getenv("YR_PREPASS") && std::strcmp(std::getenv("YR_PREPASS"), "surface") == 0;
         class RtMaskPathBlock final : public GpuTestBlock, public PassRecorder {
         public:
             static constexpr uint32_t FRONT = 34, BACK = 6, LIGHTS = FRONT + BACK;
@@ -106,7 +109,7 @@ namespace yr {
                 if (W < 96 || H < 64 || W % 3 != 0) { YR_LOG("[rtmaskpath] size must be at least 96x64 with a width divisible by 3\n"); return false; }
                 pw = W / 3;
                 const bool rq = Graphics::supports(GfxFeature::RAY_QUERY);
-                if (!lit.create(LitOutput::HDR, LitShadowMode::RAY_MASK)) {
+                if (!lit.create(LitOutput::HDR, LitShadowMode::RAY_MASK, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) {
                     YR_LOG("[rtmaskpath] LitPipeline::create(RAY_MASK) failed: RAY_QUERY %u result %u reason %u\n", unsigned(rq),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
@@ -128,7 +131,8 @@ namespace yr {
                     RenderPassCreationOptions pre;
                     pre.width = pw;
                     pre.height = H;
-                    pre.color[0].format = TextureFormat::RG16_FLOAT;
+                    pre.color[0].format = SURFACE_PREPASS ? TextureFormat::RGBA16_FLOAT : TextureFormat::RG16_FLOAT;
+                    if (SURFACE_PREPASS) { YR_LOG("[rtmaskpath] prepass: surface (RGBA16_FLOAT, depthSurfacePrepass)\n"); }
                     pre.color[0].sampledAfter = true;
                     pre.depth.format = TextureFormat::D32_FLOAT;
                     pre.depth.store = StoreOp::STORE;
@@ -151,7 +155,7 @@ namespace yr {
                     in.normal = pp.colorTarget(0);
                     views[i].setRayShadowMask(&masks[i]);
                     if (!masks[i].setInput(in) || !masks[i].setAccel(&accel)) { YR_LOG("[rtmaskpath] mask %u setInput / setAccel\n", i); return false; }
-                    const ScenePass preKind = lit.depthNormalPrepass();
+                    const ScenePass preKind = (SURFACE_PREPASS ? lit.depthSurfacePrepass() : lit.depthNormalPrepass());
                     const ScenePass mainKinds[2] = { lit.opaque(), lit.transparent() };
                     if (!views[i].addTarget(preNodes[i].get(), 0, &preKind, 1) || !views[i].addTarget(mainNodes[i].get(), 0, mainKinds, 2)) {
                         YR_LOG("[rtmaskpath] forward %u addTarget\n", i);

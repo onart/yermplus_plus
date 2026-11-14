@@ -24,12 +24,15 @@
 #include "subpass_blit_frag_yrsh.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
 
 namespace yr {
     namespace {
+        // 시험 손잡이 YR_PREPASS=surface(spec-09c RT4a): 깊이 선행을 표면 판(depthSurfacePrepass, RGBA16_FLOAT — 법선 맵 적용 법선)으로.
+        const bool SURFACE_PREPASS = std::getenv("YR_PREPASS") && std::strcmp(std::getenv("YR_PREPASS"), "surface") == 0;
         class RtMaskGiBlock final : public GpuTestBlock, public PassRecorder {
         public:
             RtMaskGiBlock() {
@@ -82,13 +85,13 @@ namespace yr {
                 if (W < 128 || H < 64 || (W & 1u)) { YR_LOG("[rtmaskgi] size must be at least 128x64 with an even width\n"); return false; }
                 pw = W / 2;
                 const bool rq = Graphics::supports(GfxFeature::RAY_QUERY);
-                if (!lit.create(LitOutput::HDR, LitShadowMode::RAY_MASK, LitVertexFormat::FLOAT, LitIndirectMode::PROBES)) {
+                if (!lit.create(LitOutput::HDR, LitShadowMode::RAY_MASK, LitVertexFormat::FLOAT, LitIndirectMode::PROBES, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) {
                     YR_LOG("[rtmaskgi] LitPipeline::create(RAY_MASK, PROBES) failed: RAY_QUERY %u result %u reason %u\n", unsigned(rq),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
                     return !rq && !lit.isCreated();
                 }
-                if (!refLit.create(LitOutput::HDR, LitShadowMode::RAY_MASK)) { YR_LOG("[rtmaskgi] reference LitPipeline (%u)\n", unsigned(Graphics::lastResult())); return false; }
+                if (!refLit.create(LitOutput::HDR, LitShadowMode::RAY_MASK, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) { YR_LOG("[rtmaskgi] reference LitPipeline (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 ProbeGIOptions po;
                 po.clipmapCells = 16;
                 if (!probe.create(po) || !masks[0].create() || !masks[1].create()) {
@@ -111,7 +114,8 @@ namespace yr {
                     RenderPassCreationOptions pre;
                     pre.width = pw;
                     pre.height = H;
-                    pre.color[0].format = TextureFormat::RG16_FLOAT;
+                    pre.color[0].format = SURFACE_PREPASS ? TextureFormat::RGBA16_FLOAT : TextureFormat::RG16_FLOAT;
+                    if (SURFACE_PREPASS) { YR_LOG("[rtmaskgi] prepass: surface (RGBA16_FLOAT, depthSurfacePrepass)\n"); }
                     pre.color[0].sampledAfter = true;
                     pre.depth.format = TextureFormat::D32_FLOAT;
                     pre.depth.store = StoreOp::STORE;
@@ -141,7 +145,7 @@ namespace yr {
                         pin.normal = prePass.colorTarget(0);
                         if (!probe.setInput(pin) || !probe.setAccel(&accel)) { YR_LOG("[rtmaskgi] probe setInput / setAccel\n"); return false; }
                     }
-                    const ScenePass preKind = p.depthNormalPrepass();
+                    const ScenePass preKind = (SURFACE_PREPASS ? p.depthSurfacePrepass() : p.depthNormalPrepass());
                     const ScenePass mainKinds[2] = { p.opaque(), p.transparent() };
                     if (!v.addTarget(preNodes[i].get(), 0, &preKind, 1) || !v.addTarget(mainNodes[i].get(), 0, mainKinds, 2)) {
                         YR_LOG("[rtmaskgi] view %u addTarget\n", i);
@@ -188,7 +192,7 @@ namespace yr {
                 const uint32_t segment = segmentOf(frame);
                 const bool translucent = segment == 2 || segment == 3;
                 wallItem.setMaterial(translucent ? &glassMat : &mats[1]);
-                wallItem.setPassMaterial(refLit.depthNormalPrepass(), translucent ? nullptr : &refMats[1]);
+                wallItem.setPassMaterial((SURFACE_PREPASS ? refLit.depthSurfacePrepass() : refLit.depthNormalPrepass()), translucent ? nullptr : &refMats[1]);
                 wallItem.setPassMaterial(refLit.opaque(), translucent ? nullptr : &refMats[1]);
                 wallItem.setPassMaterial(refLit.transparent(), translucent ? &refGlass : nullptr);
                 lightA.setIntensity(segment == 4 ? 0.0f : 12.0f);
@@ -323,7 +327,7 @@ namespace yr {
                 it.setLocalAABB(box);
                 it.setMotion(SceneMotion::DYNAMIC);   // 대표 알베도를 구간마다 바꿈(STATIC 은 첫 값에 머묾)
                 it.setMaterial(&mats[material]);
-                for (const ScenePass k : { refLit.depthNormalPrepass(), refLit.opaque(), refLit.transparent() }) { it.setPassMaterial(k, &refMats[material]); }
+                for (const ScenePass k : { (SURFACE_PREPASS ? refLit.depthSurfacePrepass() : refLit.depthNormalPrepass()), refLit.opaque(), refLit.transparent() }) { it.setPassMaterial(k, &refMats[material]); }
                 SceneGeometry g; g.mesh = m; g.count = count;
                 it.setGeometry(g);
                 it.source.attachTo(&t);

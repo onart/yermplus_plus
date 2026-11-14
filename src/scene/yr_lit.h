@@ -65,6 +65,17 @@
 //           노드의 패스는 색 0 이 RG16_FLOAT(GLES·WebGL 은 supportsFormat 으로 묻고, 안 되면 윗단이 RGBA16_FLOAT)·깊이 sampledAfter 이고,
 //           주 패스는 그 깊이를 타깃 공유(shareFrom)로 빌려 LOAD 하고 깊이 선행 종류 없이 불투명·반투명만 그립니다(EQUAL 비교가 맞음 —
 //           두 판의 정점 식이 같음).
+//   깊이 선행 판(spec-09c RT4a): 깊이·법선 선행과 같은 자리(선행 노드 하나, 주 패스가 그 깊이를 shareFrom + LOAD)에 타깃 조합만큼 종류가
+//           있습니다(passes() 밖, 앞→뒤): depthSurfacePrepass(색 0 RGBA16_FLOAT = 팔면체 법선 xy·거칠기·금속도 — 법선은 법선 맵을 적용한 것,
+//           세트 2 를 읽음, lit_depth_surface.frag), depthNormalMotionPrepass(색 0 RG16_FLOAT 정점 법선 + 색 1 RG16_FLOAT 모션,
+//           lit_depth_motion.frag), depthSurfaceMotionPrepass(색 0 RGBA16_FLOAT + 색 1 RG16_FLOAT, lit_depth_surface_motion.frag).
+//           색 0 의 xy 는 모두 ProbeNormalEncoding::OCTAHEDRAL 이라 광선 마스크·프로브가 그대로 읽습니다(SSR 은 거칠기·금속도까지).
+//           모션 판의 정점은 lit_motion.vert(lit.vert 와 같은 gl_Position 식 — 주 패스의 EQUAL 이 맞음)입니다. SOLID 머티리얼만 받고
+//           BLENDED 는 없습니다(반투명은 모션을 쓰지 않음, spec-09c Q4).
+//   모션 벡터 색 1(RG16_FLOAT, 표본 1)에 지난 픽셀 − 이번 픽셀(물리 픽셀, FragCoord 좌표)을 씁니다. 이번 위치는 view.viewProj(지터 든)에서
+//           이번 지터를, 지난 위치는 SceneInstanceData::prevModel·view.prevViewProj(지난 지터 든)에서 지난 지터를 빼므로(SceneViewData::jitter)
+//           정지 화면은 0 입니다. 식은 lit_motion.glsl. 지운 값(그린 것 없음)은 패스가 정합니다(보통 0 — 카메라 모션은 깊이에서 셈).
+//           스키닝·정점 애니메이션은 그 정점 셰이더가 지난 위치를 내는 자리(location 5)만 있습니다.
 //   G 버퍼  deferred(spec-06f) 용으로 LitPipeline 은 종류 둘을 더 등록합니다(passes() 밖): gbuffer()(앞→뒤)·forwardOnly()(앞→뒤).
 //           빌트인 조각 셰이더로 만든 SOLID 머티리얼은 gbuffer 에 G 버퍼 쓰기(lit_gbuffer.frag, 깊이 선행 없이 GREATER·씀)를 받고,
 //           조각 셰이더를 바꾼 SOLID(사용자 조명 모델)는 G 버퍼에 담을 수 없으므로 gbuffer 대신 forwardOnly 에 불투명 조리법(GREATER·씀,
@@ -78,6 +89,10 @@
 //             2  RGBA8_UNORM 월드 법선 팔면체 12+12비트(RGB), A 거칠기.
 //             3  RGBA8_UNORM R 금속도 6비트 + 셰이딩 모델 2비트(지금 0), GBA 방출(TONEMAPPED 판, 상한 8 의 sqrt 인코딩 — HDR 판은 0).
 //             깊이는 노드의 것(역 Z). 셰이딩 모델은 자리만 있고 조명 패스는 0 만 압니다.
+//             모션 판 gbufferMotion(spec-09c RT4a, HDR 만): 첨부 3 이 RGBA16_FLOAT 이고 R 은 위와 같은 값(조명 패스가 그대로 읽음),
+//             G·B 는 모션 벡터(머리말 "모션 벡터"), A 는 0 입니다. 패스는 gbufferMotionPassOptions, 정점은 lit_motion.vert, 조각은
+//             lit_gbuffer_motion.frag. 색 타깃 상한(4)이라 첨부를 더하지 않고 HDR 판에서 비어 있던 첨부 3 GBA 를 씁니다(방출을 첨부 3 에 담는
+//             판과는 겹치므로 그때 다시 정함).
 //   조명 패스 DeferredLighting: G 버퍼를 사슬 서브패스의 입력으로 읽어 빛을 더하는 전체 화면 패스(spec-06f S7c). 사슬 꼴:
 //             첨부 0~3 = 위 "G 버퍼", 깊이 하나. 서브패스 G 버퍼(색 0x0F — TONEMAPPED 는 0x0E, 깊이 READ_WRITE, 보기가 gbuffer 종류를
 //             addTarget(SubpassGraph*)) → 조명(색 0x01, 입력 0x0E, 깊이 INPUT, DeferredLighting::setTarget). 셰이더는 G 버퍼를 풀어
@@ -129,6 +144,7 @@
 
 #include "yr_material.h"
 #include "yr_scene.h"
+#include "../core/yr_bitflags.h"
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
 #include "../math/yr_math.h"
@@ -163,6 +179,19 @@ namespace yr {
         AMBIENT,
         /// 프로브 GI(yr_probe_gi.h). HDR 출력·SHADOW_MAP 만.
         PROBES,
+    };
+
+    /// LitPipeline 이 켠 것만 등록하는 덧 종류(spec-09c RT4a, 머리말 "깊이 선행 판"·"G 버퍼"). LitPipeline::create 의 extraKinds 로 고르고,
+    /// 켜지 않은 종류의 접근자는 빈 ScenePass 이며 머티리얼은 그 종류에 조리법을 두지 않습니다(패스 종류 전역 상한 SCENE_PASS_MAX 를 아낌).
+    enum class LitExtraKind : uint32_t {
+        /// depthSurfacePrepass.
+        SURFACE_PREPASS = 1,
+        /// depthNormalMotionPrepass.
+        NORMAL_MOTION_PREPASS = 2,
+        /// depthSurfaceMotionPrepass.
+        SURFACE_MOTION_PREPASS = 4,
+        /// gbufferMotion(HDR 출력만).
+        GBUFFER_MOTION = 8,
     };
 
     /// LitPipeline 의 정점 꼴(머리말 "정점", spec-07b Q6-2).
@@ -210,13 +239,16 @@ namespace yr {
         /// 이미 만든 것과 그림자 꼴이 다르면 알린 뒤 false. vertexFormat 은 이 파이프라인의 모든 조리법(depthPrepassOptions 와 머티리얼)의
         /// 정점 꼴입니다(머리말 "정점"). 열거형 밖이거나 이미 만든 것과 다르면 알린 뒤 false.
         /// indirect 는 간접광 꼴(머리말 "간접광")이고 이미 만든 것과 다르면 알린 뒤 false 입니다.
+        /// extraKinds 는 켠 것만 등록하는 덧 종류(LitExtraKind, 기본 없음)이고 이미 만든 것과 다르거나 TONEMAPPED 에 GBUFFER_MOTION 이면 알린 뒤 false.
         bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP,
-                    LitVertexFormat vertexFormat = LitVertexFormat::FLOAT, LitIndirectMode indirect = LitIndirectMode::AMBIENT);
+                    LitVertexFormat vertexFormat = LitVertexFormat::FLOAT, LitIndirectMode indirect = LitIndirectMode::AMBIENT,
+                    BitFlags<LitExtraKind> extraKinds = {});
         bool isCreated() const noexcept { return static_cast<bool>(white); }
         LitOutput getOutput() const noexcept { return output; }
         LitShadowMode getShadowMode() const noexcept { return shadowMode; }
         LitVertexFormat getVertexFormat() const noexcept { return vertexFormat; }
         LitIndirectMode getIndirectMode() const noexcept { return indirect; }
+        BitFlags<LitExtraKind> getExtraKinds() const noexcept { return extra; }
 
         ScenePass depthPrepass() const noexcept { return kinds[0]; }
         ScenePass opaque() const noexcept { return kinds[1]; }
@@ -231,6 +263,15 @@ namespace yr {
         ScenePass forwardOnly() const noexcept { return forwardOnlyKind; }
         /// 깊이·법선 선행 종류(앞→뒤, 머리말 "깊이·법선 선행"). passes() 에 들지 않습니다.
         ScenePass depthNormalPrepass() const noexcept { return depthNormalKind; }
+        /// 깊이 선행의 표면·모션 판(앞→뒤, 머리말 "깊이 선행 판", spec-09c RT4a). passes() 에 들지 않습니다. 한 선행 노드에 타깃 조합에 맞는
+        /// 하나를 줍니다: 표면 = 색 0 RGBA16_FLOAT(팔면체 법선 xy·거칠기·금속도), 법선 + 모션 = 색 0 RG16_FLOAT 법선·색 1 RG16_FLOAT 모션,
+        /// 표면 + 모션 = 색 0 RGBA16_FLOAT·색 1 RG16_FLOAT. create 의 extraKinds 로 켠 것만 있고 나머지는 빈 값(LitExtraKind).
+        ScenePass depthSurfacePrepass() const noexcept { return depthSurfaceKind; }
+        ScenePass depthNormalMotionPrepass() const noexcept { return depthNormalMotionKind; }
+        ScenePass depthSurfaceMotionPrepass() const noexcept { return depthSurfaceMotionKind; }
+        /// G 버퍼 쓰기 모션 판(앞→뒤, 머리말 "G 버퍼", spec-09c RT4a — HDR 출력·LitExtraKind::GBUFFER_MOTION 만, 아니면 빈 값). gbuffer() 대신 이것을 G 버퍼 노드에
+        /// 주고, 패스는 gbufferMotionPassOptions(첨부 3 RGBA16_FLOAT)로 만듭니다. passes() 에 들지 않습니다.
+        ScenePass gbufferMotion() const noexcept { return gbufferMotionKind; }
 
         /// 빌트인 깊이 선행 조리법을 options 에 채웁니다(Material::setPass(depthPrepass(), *options) 로 빌림): 정점 꼴(머리말 "정점", getVertexFormat 판),
         /// 정점 셰이더, 조각 셰이더 없음, 색 쓰기 마스크 0, 깊이 GREATER·씀. 나머지 칸은 그대로 둡니다. vertexShader 가 nullptr 이면
@@ -257,6 +298,9 @@ namespace yr {
         /// 사슬을 나눈 deferred(머리말 "마스크 판")의 G 버퍼 패스 옵션: 첨부 넷(머리말 "G 버퍼" 포맷) + D32_FLOAT 깊이, 모두 load CLEAR·
         /// store STORE·sampledAfter. 만들기 전이거나 크기가 0 이면 알린 뒤 크기 0 옵션(createRenderPass 가 INVALID_ARGUMENT)을 돌려줍니다.
         RenderPassCreationOptions gbufferPassOptions(uint32_t width, uint32_t height) const;
+        /// gbufferPassOptions 와 같고 첨부 3 이 RGBA16_FLOAT(R 금속도·모델, G·B 모션 벡터 — gbufferMotion 의 패스, spec-09c RT4a). HDR 출력만
+        /// (TONEMAPPED 면 알린 뒤 크기 0 옵션).
+        RenderPassCreationOptions gbufferMotionPassOptions(uint32_t width, uint32_t height) const;
 
     private:
         friend class LitMaterial;
@@ -266,6 +310,10 @@ namespace yr {
         ScenePass gbufferKind;
         ScenePass forwardOnlyKind;
         ScenePass depthNormalKind;
+        ScenePass depthSurfaceKind;           // 깊이 선행 판(spec-09c RT4a)
+        ScenePass depthNormalMotionKind;
+        ScenePass depthSurfaceMotionKind;
+        ScenePass gbufferMotionKind;          // G 버퍼 모션 판(HDR 만)
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         ShaderModule gbufferFragmentShader;     // G 버퍼 쓰기(출력 꼴의 판)
@@ -277,6 +325,11 @@ namespace yr {
         ShaderModule rayMaskVertexShader;   // RAY_MASK 판(세트 1 마스크 판, 아니면 빔) — 조각은 fragmentShader 자리
         ShaderModule probeVertexShader;     // PROBES 판(세트 1 프로브 판, AMBIENT 면 빔) — 조각은 fragmentShader 자리
         ShaderModule depthNormalFragmentShader;   // 깊이·법선 선행(lit_depth_normal.frag)
+        ShaderModule motionVertexShader;          // 모션 판 정점(lit_motion.vert, spec-09c RT4a)
+        ShaderModule depthSurfaceFragmentShader;  // lit_depth_surface.frag
+        ShaderModule depthMotionFragmentShader;   // lit_depth_motion.frag(법선 + 모션)
+        ShaderModule depthSurfaceMotionFragmentShader;   // lit_depth_surface_motion.frag
+        ShaderModule gbufferMotionFragmentShader;        // lit_gbuffer_motion.frag(HDR 만)
         Texture white;
         Texture flatNormal;
         Sampler sampler;
@@ -284,6 +337,7 @@ namespace yr {
         LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP;
         LitVertexFormat vertexFormat = LitVertexFormat::FLOAT;
         LitIndirectMode indirect = LitIndirectMode::AMBIENT;
+        BitFlags<LitExtraKind> extra;
     };
 
     /// lit 머티리얼: 값(세트 2 의 정적 UBO)과 텍스처 넷 + 샘플러. 항목에 Material 로 그대로 줍니다(item.setMaterial(&m)).
@@ -366,7 +420,7 @@ namespace yr {
         ShaderModule shadowVertexShader;       // 그림자 조리법의 정점 셰이더(shadowRecipe 가 가리킴)
         PipelineCreationOptions shadowRecipe;  // SOLID 일 때 그림자 종류에 준 조리법(바이어스를 바꾸면 다시 줌)
         ScenePass shadowKind;
-        ScenePass litKinds[7];                 // 깊이 선행·불투명·반투명·그림자·G 버퍼·forward 전용·깊이 법선 선행(setDoubleSided 가 돎)
+        ScenePass litKinds[11];                // 깊이 선행·불투명·반투명·그림자·G 버퍼·forward 전용·깊이 법선 선행·표면·법선 모션·표면 모션 선행·G 버퍼 모션(setDoubleSided 가 돎)
         float shadowBias[3] = { 0.0f, 0.0f, 0.0f };
         bool customShadowBias = false;
         bool doubleSided = false;

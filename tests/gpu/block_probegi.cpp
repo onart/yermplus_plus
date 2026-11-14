@@ -26,12 +26,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
 
 namespace yr {
     namespace {
+        // 시험 손잡이 YR_PREPASS=surface(spec-09c RT4a): 깊이 선행을 표면 판(depthSurfacePrepass, RGBA16_FLOAT — 법선 맵 적용 법선)으로.
+        const bool SURFACE_PREPASS = std::getenv("YR_PREPASS") && std::strcmp(std::getenv("YR_PREPASS"), "surface") == 0;
         constexpr float AMBIENT = 0.2f, LIGHT = 2.0f, PI_F = 3.14159265358979f;
         constexpr float ORTHO_HEIGHT = 3.0f;
         constexpr uint32_t POOL_FRAME = 3, FOCUS_FRAME = 5;
@@ -75,7 +78,7 @@ namespace yr {
                     YR_LOG("[probegi] no RAY_QUERY — skipped\n");
                     return true;
                 }
-                if (!lit.create(LitOutput::HDR, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT, LitIndirectMode::PROBES)) {
+                if (!lit.create(LitOutput::HDR, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT, LitIndirectMode::PROBES, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) {
                     YR_LOG("[probegi] LitPipeline PROBES (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     return false;
                 }
@@ -362,7 +365,8 @@ namespace yr {
                 RenderPassCreationOptions pre;
                 pre.width = W;
                 pre.height = H;
-                pre.color[0].format = TextureFormat::RG16_FLOAT;
+                pre.color[0].format = SURFACE_PREPASS ? TextureFormat::RGBA16_FLOAT : TextureFormat::RG16_FLOAT;
+                if (SURFACE_PREPASS) { YR_LOG("[probegi] prepass: surface (RGBA16_FLOAT, depthSurfacePrepass)\n"); }
                 pre.color[0].sampledAfter = true;
                 pre.depth.format = TextureFormat::D32_FLOAT;
                 pre.depth.store = StoreOp::STORE;
@@ -386,7 +390,7 @@ namespace yr {
                 in.normal = prePass.colorTarget(0);
                 in.encoding = ProbeNormalEncoding::OCTAHEDRAL;
                 if (!probe.setInput(in) || !probe.setAccel(&accel) || probe.getAccel() != &accel) { YR_LOG("[probegi] setInput / setAccel\n"); return false; }
-                const ScenePass preKind = lit.depthNormalPrepass(), mainKind = lit.opaque();
+                const ScenePass preKind = (SURFACE_PREPASS ? lit.depthSurfacePrepass() : lit.depthNormalPrepass()), mainKind = lit.opaque();
                 if (!view.addTarget(preNode.get(), 0, &preKind, 1) || !view.addTarget(mainNode.get(), 0, &mainKind, 1)) {
                     YR_LOG("[probegi] view addTarget\n");
                     return false;

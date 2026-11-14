@@ -845,6 +845,7 @@ namespace yr {
         for (int row = 0; row < 3; ++row) {
             r.prevWorld[row] = fresh ? vec4(m.entry[row], m.entry[4 + row], m.entry[8 + row], m.entry[12 + row]) : r.world[row];
             r.world[row] = vec4(m.entry[row], m.entry[4 + row], m.entry[8 + row], m.entry[12 + row]);
+            d.prevModel[row] = r.prevWorld[row];   // 세트 3 의 지난 model(spec-09c RT4a)도 같은 규칙
         }
         r.ids = uvec4(static_cast<uint32_t>(item.motion), i, static_cast<uint32_t>(item.geometry.kind), 0u);
         if (item.hasRepresentative) {
@@ -1235,6 +1236,13 @@ namespace yr {
         exposure = e;
     }
 
+    void View3D::setJitter(bool on, uint32_t samples) {
+        if (samples < 1 || samples > 64) { YR_DEBUG_ALERT("View3D::setJitter: 표본 수는 1 ~ 64", samples); return; }
+        if (on && !jitterOn) { jitterIndex = 0; }   // 켤 때마다 수열 처음부터
+        jitterOn = on;
+        jitterCount = samples;
+    }
+
     void View3D::setToneMapCurve(ToneMapCurve c) {
         if (c != ToneMapCurve::ACES && c != ToneMapCurve::REINHARD && c != ToneMapCurve::NONE) {
             YR_DEBUG_ALERT("View3D::setToneMapCurve: 곡선이 열거형 밖", static_cast<uint32_t>(c));
@@ -1570,6 +1578,17 @@ namespace yr {
         //    (Vulkan 화면 패스의 픽셀 대응 (px, py) → (H − py, px) 등과 짝, yr_gfx_vulkan.cpp setViewport 주석).
         float maxAspect = 0.0f;
         comboViews.resize(combos.size());
+        // 투영 지터(spec-09c RT4a): Halton(2, 3) 의 번호 n = 1 .. jitterCount 를 돌며 −0.5 ~ 0.5 물리 픽셀. 모든 조합이 같은 픽셀 오프셋.
+        vec2 jitterNow(0.0f, 0.0f);
+        if (jitterOn) {
+            const uint32_t n = jitterIndex % jitterCount + 1;
+            float hx = 0.0f, fx = 0.5f;
+            for (uint32_t k = n; k > 0; k /= 2) { hx += fx * float(k % 2); fx *= 0.5f; }
+            float hy = 0.0f, fy = 1.0f / 3.0f;
+            for (uint32_t k = n; k > 0; k /= 3) { hy += fy * float(k % 3); fy /= 3.0f; }
+            jitterNow = vec2(hx - 0.5f, hy - 0.5f);
+            jitterIndex = (jitterIndex + 1) % jitterCount;
+        }
         for (size_t i = 0; i < combos.size(); ++i) {
             const Combo& c = combos[i];
             const float w = float(c.width), h = float(c.height), aspect = w / h;
@@ -1600,6 +1619,15 @@ namespace yr {
                 else { r.entry[4] = 1.0f; r.entry[1] = -1.0f; }
                 proj = r * proj;
             }
+            const bool swap = (c.rotation & 1u) != 0;
+            const float pw = swap ? h : w, ph = swap ? w : h;
+            const float kx = 2.0f / pw, ky = (c.clip == ClipConvention::STANDARD ? -2.0f : 2.0f) / ph;   // 물리 픽셀 → NDC(pixelToNdc.xy)
+            if (jitterOn) {   // 회전 뒤 NDC xy 를 jitter × k 만큼: 클립 x' = x + jx·kx·w(행 0 += jx·kx × 행 3), y 도 같음
+                for (int col = 0; col < 4; ++col) {
+                    proj.entry[col * 4 + 0] += jitterNow.x * kx * proj.entry[col * 4 + 3];
+                    proj.entry[col * 4 + 1] += jitterNow.y * ky * proj.entry[col * 4 + 3];
+                }
+            }
             SceneViewData& d = comboViews[i];
             d.view = view;
             d.proj = proj;
@@ -1615,20 +1643,25 @@ namespace yr {
             }
             d.invViewProj = g * invProj;
             d.prevViewProj = d.viewProj;
+            d.jitter = vec4(jitterNow.x, jitterNow.y, jitterNow.x, jitterNow.y);   // 지난 값은 prevViewProj 와 같은 규칙
             if (!historyCut) {
                 for (size_t k = 0; k < prevCombos.size(); ++k) {
                     const Combo& p = prevCombos[k];
-                    if (p.width == c.width && p.height == c.height && p.clip == c.clip && p.rotation == c.rotation) { d.prevViewProj = prevViewProjs[k]; break; }
+                    if (p.width == c.width && p.height == c.height && p.clip == c.clip && p.rotation == c.rotation) {
+                        d.prevViewProj = prevViewProjs[k];
+                        d.jitter.z = prevJitter.x;
+                        d.jitter.w = prevJitter.y;
+                        break;
+                    }
                 }
             }
-            const bool swap = (c.rotation & 1u) != 0;
-            const float pw = swap ? h : w, ph = swap ? w : h;
             const bool zMinus1 = c.clip == ClipConvention::Z_MINUS1 || c.clip == ClipConvention::Z_MINUS1_Y_FLIPPED;
-            d.pixelToNdc = vec4(2.0f / pw, (c.clip == ClipConvention::STANDARD ? -2.0f : 2.0f) / ph, zMinus1 ? 2.0f : 1.0f, 0.0f);
+            d.pixelToNdc = vec4(kx, ky, zMinus1 ? 2.0f : 1.0f, 0.0f);
         }
         prevCombos = combos;
         prevViewProjs.resize(combos.size());
         for (size_t i = 0; i < combos.size(); ++i) { prevViewProjs[i] = comboViews[i].viewProj; }
+        prevJitter = jitterNow;
         probeCut = historyCut;   // 프로브 노드의 재투영도 끊음(8d)
         historyCut = false;
 

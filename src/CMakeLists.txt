@@ -141,7 +141,7 @@ yr_add_shaders(yr_scene_shaders
             scene/lit_rayquery.vert scene/lit_rayquery.frag scene/lit_raymask.vert scene/lit_raymask.frag scene/ray_shadow_mask.comp
             scene/lit_raymask_cluster.vert scene/lit_raymask_cluster.frag scene/ray_shadow_mask_cluster.comp scene/ray_shadow_mask_count.comp scene/ray_shadow_mask_cluster_count.comp scene/lit_probe_raymask.vert scene/lit_probe_raymask.frag
             scene/deferred_lighting_raymask.frag scene/deferred_lighting_raymask_cluster.frag
-            scene/lit_probe.vert scene/lit_probe.frag scene/lit_depth_normal.frag scene/probe_border.comp scene/deferred_probe.frag
+            scene/lit_probe.vert scene/lit_probe.frag scene/lit_depth_normal.frag scene/lit_motion.vert scene/lit_depth_surface.frag scene/lit_depth_motion.frag scene/lit_depth_surface_motion.frag scene/lit_gbuffer_motion.frag scene/probe_border.comp scene/deferred_probe.frag
             scene/probe_place.comp scene/probe_select.comp scene/probe_trace.comp scene/probe_shade.comp
             scene/probe_volume_select.comp scene/probe_volume_shade.comp
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag

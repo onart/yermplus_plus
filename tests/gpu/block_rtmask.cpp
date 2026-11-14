@@ -1,6 +1,6 @@
 // rtmask 블록(spec-09d RTD-a): 광선 그림자 마스크(LitShadowMode::RAY_MASK, RayShadowMask)를 기준 판과 같은 장면으로 그려 찍는 패스의 두 칸
 // (왼쪽 기준 | 오른쪽 마스크)을 비교합니다. 기준은 그림자 맵(SHADOW_MAP, 기본) 또는 ray query 인라인(RAY_QUERY, YR_RTMASK_REF=inline)이고
-// — LitPipeline 셋이면 패스 종류 상한(SCENE_PASS_MAX 16)을 넘어 한 실행에 둘만 — 모두 LitOutput::HDR(RGBA16F) forward 입니다.
+// — 한 실행에 LitPipeline 둘 — 모두 LitOutput::HDR(RGBA16F) forward 입니다.
 // 마스크 칸은 깊이·법선 선행(LitPipeline::depthNormalPrepass) → RayShadowMask → 주 패스(깊이 공유 + LOAD)이고 그림자 아틀라스를 주지 않습니다
 // (spec-09d 축 5 — 마스크 판은 그림자 종류가 없음). 기준 칸은 아틀라스(방향광 캐스케이드 하나 + 스폿 칸 하나).
 // 장면: 바닥 + 불투명 상자 넷 + 반투명 상자 하나(BLENDED — 두 판 모두 그림자 없음, spec-09d 축 6) + 점광 바로 위 불투명 상자 하나(빛을 지나친
@@ -35,6 +35,8 @@
 
 namespace yr {
     namespace {
+        // 시험 손잡이 YR_PREPASS=surface(spec-09c RT4a): 깊이 선행을 표면 판(depthSurfacePrepass, RGBA16_FLOAT — 법선 맵 적용 법선)으로.
+        const bool SURFACE_PREPASS = std::getenv("YR_PREPASS") && std::strcmp(std::getenv("YR_PREPASS"), "surface") == 0;
         class RtMaskBlock final : public GpuTestBlock, public PassRecorder {
         public:
             RtMaskBlock() {
@@ -99,7 +101,7 @@ namespace yr {
                 if (W < 64 || H < 64 || (W & 1u)) { YR_LOG("[rtmask] size must be at least 64x64 with an even width\n"); return false; }
                 pw = W / 2;
                 const bool rq = Graphics::supports(GfxFeature::RAY_QUERY);
-                if (!maskLit.create(LitOutput::HDR, LitShadowMode::RAY_MASK)) {
+                if (!maskLit.create(LitOutput::HDR, LitShadowMode::RAY_MASK, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) {
                     YR_LOG("[rtmask] LitPipeline::create(RAY_MASK) failed: RAY_QUERY %u result %u reason %u\n", unsigned(rq),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     const bool expected = !rq && Graphics::lastResult() == GfxResult::UNSUPPORTED && !maskLit.isCreated();
@@ -129,7 +131,8 @@ namespace yr {
                 RenderPassCreationOptions pre;
                 pre.width = pw;
                 pre.height = H;
-                pre.color[0].format = TextureFormat::RG16_FLOAT;
+                pre.color[0].format = SURFACE_PREPASS ? TextureFormat::RGBA16_FLOAT : TextureFormat::RG16_FLOAT;
+                if (SURFACE_PREPASS) { YR_LOG("[rtmask] prepass: surface (RGBA16_FLOAT, depthSurfacePrepass)\n"); }
                 pre.color[0].sampledAfter = true;
                 pre.depth.format = TextureFormat::D32_FLOAT;
                 pre.depth.store = StoreOp::STORE;
@@ -151,7 +154,7 @@ namespace yr {
                 maskView.setRayShadowMask(&mask);
                 if (!mask.setInput(in) || !mask.setAccel(&accel) || maskView.getRayShadowMask() != &mask) { YR_LOG("[rtmask] mask setInput / setAccel\n"); return false; }
                 if (!refView.addTarget(refNode.get(), 0, refLit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[rtmask] reference addTarget\n"); return false; }
-                const ScenePass preKind = maskLit.depthNormalPrepass();
+                const ScenePass preKind = (SURFACE_PREPASS ? maskLit.depthSurfacePrepass() : maskLit.depthNormalPrepass());
                 const ScenePass mainKinds[2] = { maskLit.opaque(), maskLit.transparent() };
                 if (!maskView.addTarget(preNode.get(), 0, &preKind, 1) || !maskView.addTarget(maskNode.get(), 0, mainKinds, 2)) {
                     YR_LOG("[rtmask] mask addTarget\n");
@@ -334,7 +337,7 @@ namespace yr {
                 it.setLocalAABB(AABB3D(vec4(-half_.x, -half_.y, -half_.z, 0), vec4(half_.x, half_.y, half_.z, 0)));
                 it.setMotion(SceneMotion::STATIC);
                 it.setMaterial(&refMats[material]);
-                for (const ScenePass k : { maskLit.depthNormalPrepass(), maskLit.opaque(), maskLit.transparent() }) { it.setPassMaterial(k, &maskMats[material]); }
+                for (const ScenePass k : { (SURFACE_PREPASS ? maskLit.depthSurfacePrepass() : maskLit.depthNormalPrepass()), maskLit.opaque(), maskLit.transparent() }) { it.setPassMaterial(k, &maskMats[material]); }
                 SceneGeometry g; g.mesh = m; g.count = count;
                 it.setGeometry(g);
                 it.source.attachTo(&t);
@@ -404,7 +407,7 @@ namespace yr {
                     }
                 }
                 // 판 표시: 마스크 판은 불투명·반투명만(깊이·법선 선행은 보통 판), 반투명 표시는 BLENDED 만
-                if (ok && (!maskMats[0].usesRayShadowMaskViewSet(maskLit.opaque()) || maskMats[0].usesRayShadowMaskViewSet(maskLit.depthNormalPrepass())
+                if (ok && (!maskMats[0].usesRayShadowMaskViewSet(maskLit.opaque()) || maskMats[0].usesRayShadowMaskViewSet((SURFACE_PREPASS ? maskLit.depthSurfacePrepass() : maskLit.depthNormalPrepass()))
                            || !maskMats[5].usesRayShadowMaskViewSet(maskLit.transparent()) || refMats[0].usesRayShadowMaskViewSet(refLit.opaque())
                            || !refMats[5].isTranslucent() || refMats[0].isTranslucent())) {
                     YR_LOG("[rtmask] mask view set / translucent flags\n");

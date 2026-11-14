@@ -117,6 +117,7 @@ YR_DYNAMIC_UBO(1, YR_VIEW_BINDING, View) {
     mat4 invViewProj;       // 클립 → 월드(광선 기법 칸, view_ray.glsl)
     mat4 prevViewProj;      // 지난 보기 갱신의 viewProj
     vec4 pixelToNdc;        // 픽셀·저장 깊이 → NDC(yr_scene.h SceneViewData::pixelToNdc)
+    vec4 jitter;            // 이번 xy·지난 zw 투영 지터(물리 픽셀, yr_scene.h SceneViewData::jitter)
     vec4 ambientSky;
     vec4 ambientGround;
     uvec4 counts;           // 빛 수, 그림자 칸 수, 앞의 방향광 수, 0
@@ -181,6 +182,7 @@ YR_DYNAMIC_UBO(3, 0, Instance) {
     mat4 model;
     mat3 normal;
     vec4 user;
+    vec4 prevModel[3];      // 지난 model 3×4 행 우선(yr_scene.h SceneInstanceData::prevModel)
 } instance;
 #endif
 
