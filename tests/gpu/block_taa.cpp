@@ -6,7 +6,8 @@
 //         맞는 기록이 클리핑에 끌리지 않는지도 여기서 봄).
 //   B     프레임 5~10: 카메라 +x 1.5 px(바닥 기록이 텍셀 사이 — Catmull-Rom 이 쌍선형과 다름), 상자 화면 −y 3 px 씩. 프레임 9·10 의 결과가
 //         CPU 로 되풀이한 TAA(해석적 이번 색·깊이·모션, 3×3 최근접 깊이 모션, Catmull-Rom 다섯 탭을 쌍선형으로, 클리핑, 밝기 가중, 반정밀도
-//         기록)와 모든 픽셀에서 같음 — 두 프레임은 기록 핑퐁의 서로 다른 짝이라 톤 매핑 원본 맞바꿈도 봄.
+//         기록)와 모든 픽셀에서 같음 — 두 프레임은 기록 핑퐁의 서로 다른 짝이라 톤 매핑 원본 맞바꿈도 봄. 허용 차 sRGB 0.006, android 빌드만
+//         0.03(S23 Adreno 가 상자 가장자리에서 최대 0.023 — 원인 미확정).
 //   C     프레임 11~30: 멈추고 지터 켬(8 표본, 11 에 invalidate). 프레임 30 의 결과가 CPU 로 되풀이한 TAA(프레임마다 지터 표본 자리의
 //         해석적 덮임으로 이번 색을 짓고 taa.frag 와 같은 클리핑·밝기 가중 섞기, 기록은 반정밀도로 반올림)와 모든 픽셀에서 같고, 상자
 //         기울어진 가장자리에 사이 값(계단 없앰)이 있음.
@@ -549,7 +550,14 @@ namespace yr {
                         if (frame == 9 || frame == 10) {   // B: CPU 로 되풀이한 TAA, HDR 은 해석적 이번 색
                             const std::vector<float>& sb = simB[frame - 9];
                             const float* want = &sb[(size_t(y) * W + x) * 3];
-                            compareEqual(i, want, oc, 6e-3f, x, y);
+#ifdef __ANDROID__
+                            // S23(Adreno) 는 움직이는 상자 가장자리에서 최대 0.023 다름(쌍선형 부분 텍셀 정밀도로 추정, 원인 미확정 —
+                            // 사용자 결정 2026-11-14: android 만 0.03)
+                            constexpr float bTol = 3e-2f;
+#else
+                            constexpr float bTol = 6e-3f;
+#endif
+                            compareEqual(i, want, oc, bTol, x, y);
                             const float* cb = &simBCurrent[frame - 9][(size_t(y) * W + x) * 3];
                             if (!(std::fabs(cb[0] - hc[0]) < 2e-3f && std::fabs(cb[1] - hc[1]) < 2e-3f && std::fabs(cb[2] - hc[2]) < 2e-3f)) {
                                 if (colorBad < 3) { YR_LOG("[taa] frame %u HDR (%u, %u) = %g %g %g, analytic %g %g %g\n", frame, x, y, hc[0], hc[1], hc[2], cb[0], cb[1], cb[2]); }
