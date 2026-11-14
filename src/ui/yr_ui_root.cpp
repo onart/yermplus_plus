@@ -209,6 +209,8 @@ namespace yr::ui {
             uint32_t background = 0, tint = 0xFFFFFFFFu;
             bool hasBackground = false, clip = false, focusable = false, enabled = true;
             HitMode hit = e->parent_ ? HitMode::SELF : HitMode::PASS;   // 최상위는 대상 전체라 기본 통과
+            CursorShape cursor = CursorShape::ARROW;
+            bool hasCursor = false;
             const Atlas* imageAtlas = nullptr;
             const Atlas::Region* imageRegion = nullptr;
             for (const Element::Property& p : e->properties_) {
@@ -293,6 +295,18 @@ namespace yr::ui {
                     else if (p.value == "none") { hit = HitMode::NONE; }
                     else { bad = true; }
                 }
+                else if (p.name == "cursor") {
+                    static constexpr std::string_view NAMES[size_t(CursorShape::COUNT)] = {
+                        "arrow", "text", "pointer", "crosshair", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "not-allowed"
+                    };
+                    size_t k = 0;
+                    while (k < size_t(CursorShape::COUNT) && NAMES[k] != p.value) { ++k; }
+                    if (k < size_t(CursorShape::COUNT)) {
+                        cursor = CursorShape(k);
+                        hasCursor = true;
+                    }
+                    else { bad = true; }
+                }
                 else if (p.name == "focusable") {
                     if (p.value == "true") { focusable = true; }
                     else if (p.value == "false") { focusable = false; }
@@ -319,7 +333,7 @@ namespace yr::ui {
                     if (p.name == "rotation") { rotation = 0; }
                     if (p.name == "scale") { scale = 1; }
                     if (p.name == "opacity") { opacity = 1; }
-                    // background·tint·clip·image·hit·focusable·enabled 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
+                    // background·tint·clip·image·hit·cursor·focusable·enabled 는 틀린 값이면 대입하지 않으므로 기본값 그대로입니다(같은 이름은 하나뿐).
                 }
             }
             // enabled 와 disabled 클래스를 맞춥니다. 클래스가 바뀌면 선택자가 달라지므로 이 성분을 한 번 더 풉니다
@@ -341,6 +355,8 @@ namespace yr::ui {
             e->tint_ = tint;
             e->clip_ = clip;
             e->hit_ = hit;
+            e->cursor_ = cursor;
+            e->hasCursor_ = hasCursor;
             e->focusable_ = focusable;
             e->enabled_ = enabled;
             e->imageAtlas_ = imageAtlas;
@@ -819,6 +835,7 @@ namespace yr::ui {
         // 새 사슬을 먼저 들고(이벤트 안에서 보이는 상태가 새 것이게) 옛 사슬과 견줍니다.
         std::vector<Element*> old;
         old.swap(state->hover);
+        state->pos = pos;
         for (Element* e = hit; e; e = e->parent_) { state->hover.push_back(e); }
         const std::vector<Element*>& now = state->hover;
         Event ev;
@@ -934,6 +951,15 @@ namespace yr::ui {
         dragPointer_ = pointer;
         dragPayload_.assign(payload.data(), payload.size());
         return true;
+    }
+
+    CursorShape Root::wantedCursor() const {
+        for (const PointerState& p : pointers_) {
+            if (p.pointer != -1) { continue; }
+            const Element* e = p.capture ? p.capture : (p.hover.empty() ? nullptr : p.hover.front());
+            return e ? e->cursorAt(p.pos) : CursorShape::ARROW;
+        }
+        return CursorShape::ARROW;
     }
 
     void Root::cancelDrag() noexcept {

@@ -381,6 +381,22 @@ namespace yr::tool {
         std::lock_guard<std::mutex> lock(gOutMutex);
         if (gOut) { return; }
         HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (!out || out == INVALID_HANDLE_VALUE) {
+            // 창 앱(YERM_TOOL_CONSOLE OFF)을 사람이 cmd 에서 바로 친 경우: 표준 출력이 없으니 부모 콘솔에 붙어 결과·로그를 거기에 씀
+            // (cmd 는 창 앱을 기다리지 않으므로 프롬프트가 먼저 돌아옴). 리다이렉트·파이프된 실행은 핸들이 있어 여기 오지 않음.
+            if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+                FILE* f = nullptr;
+                if (_fileno(stdout) < 0) { freopen_s(&f, "CONOUT$", "w", stdout); }
+                if (_fileno(stderr) < 0) { freopen_s(&f, "CONOUT$", "w", stderr); }
+                const HANDLE con = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (con != INVALID_HANDLE_VALUE) {
+                    SetStdHandle(STD_OUTPUT_HANDLE, con);
+                    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+                    if (!err || err == INVALID_HANDLE_VALUE) { SetStdHandle(STD_ERROR_HANDLE, con); }
+                    out = con;
+                }
+            }
+        }
         if (out && out != INVALID_HANDLE_VALUE) { DuplicateHandle(GetCurrentProcess(), out, GetCurrentProcess(), &gOut, 0, FALSE, DUPLICATE_SAME_ACCESS); }
         std::fflush(stdout);
         if (_fileno(stdout) >= 0 && _fileno(stderr) >= 0) { _dup2(_fileno(stderr), _fileno(stdout)); }

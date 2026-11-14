@@ -37,6 +37,10 @@
 //   focusable   true 면 포커스·방향 이동 후보이고, 누르면(이 성분이나 하위를) 포커스를 받습니다. 기본 false.
 //   enabled     false 면 포커스·방향 이동 후보가 아니고 누름으로 포커스를 받지 않으며, 클래스 disabled 가 붙습니다(스타일이 모양을
 //               바꿈). 이벤트는 그대로 오고, 기초 성분(P5)은 끈 동안 반응하지 않습니다. 기본 true.
+//   cursor      이 성분 위의 커서 모양(CSS 이름): arrow(기본)·text·pointer·crosshair·ew-resize·ns-resize·nwse-resize·nesw-resize·move·
+//               not-allowed. 하위가 따로 두지 않으면 하위에도 씁니다(CSS 처럼 물려받음). 성분 종류가 cursorAt 으로 바꿀 수 있습니다
+//               (input = text, number = ew-resize, split = 방향 따라, 탭 끌기 = move/not-allowed). 엔진은 커서를 놓지 않고
+//               Root::wantedCursor 로 알려 주기만 합니다(놓는 것은 응용 — Window::setCursor).
 // 상태 클래스(spec-08a P5): 루트가 포커스 성분에 focused 를, 위 enabled 가 disabled 를 붙입니다. 기초 성분은 hover·pressed·checked·
 //   open 을 스스로 붙입니다. 클래스가 바뀌면 그 성분 갈래를 다시 풉니다.
 // 코드가 만든 성분(addChild): 마크업 속성·글·id 가 없고, 종류·클래스·setProperty 와 스타일로 풉니다.
@@ -183,6 +187,9 @@ namespace yr::ui {
         HitMode hit() const noexcept { return hit_; }
         bool focusable() const noexcept { return focusable_; }
         bool enabled() const noexcept { return enabled_; }
+        /// 대상 좌표 pos 에 포인터가 있을 때(이 성분이 맞은 리프이거나 포인터를 독점함) 원하는 커서 모양. 기본은 자기부터 위로 가장 가까운
+        /// cursor 속성(없으면 ARROW). 성분 종류가 상태에 따라 바꿉니다.
+        virtual CursorShape cursorAt(vec2 pos) const;
         /// 루트의 층 스택에 올라 있는지.
         bool layered() const noexcept { return layered_; }
         /// 대상 좌표 pos 를 이 성분의 놓인 좌표(변환 전 사각형의 좌표)로 옮깁니다. 이번 배치·변환에서 빠진 성분(숨김 등)이거나
@@ -264,6 +271,8 @@ namespace yr::ui {
         bool clip_ = false;
         // ---- 입력 속성·상태 ----
         HitMode hit_ = HitMode::SELF;
+        CursorShape cursor_ = CursorShape::ARROW;
+        bool hasCursor_ = false;   // cursor 속성을 이 성분이 풀었는지(아니면 부모 것을 씀)
         bool focusable_ = false;
         bool enabled_ = true;
         /// 버리기로 함(이벤트 처리가 끝나면 루트가 버림).

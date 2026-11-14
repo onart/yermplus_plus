@@ -12,6 +12,8 @@
 //                 "first": { "tabs": ["tree"], "selected": 0 },
 //                 "second": { "split": "column", "ratio": 0.7, "first": ..., "second": ... } },
 //     "recent": ["C:/.../MyGame"],          최대 MAX_RECENT, 연 차례(앞이 최근)
+//     "lastStages": [ { "project": "C:/.../MyGame", "stage": "stages/a.yrstage" } ],   프로젝트마다 마지막에 연 장(최대 MAX_LAST_STAGES,
+//                                           앞이 최근) — 켤 때 recent 의 첫 프로젝트와 그 장을 다시 엶
 //     "log": { "show": ["info", "warning", "failure"] },
 //     "theme": "light",                     light(기본) | dark
 //     "palette": {},                        테마 팔레트 자리(객체). 지금은 읽어서 그대로 들고 다시 쓸 뿐 적용하지 않습니다.
@@ -64,6 +66,11 @@ namespace yr::tool {
         bool maximized = false, fullscreen = false;
         std::unique_ptr<DockNode> layout;
         std::vector<std::string> recent;
+        static constexpr size_t MAX_LAST_STAGES = 8;
+        struct LastStage {
+            std::string project, stage;
+        };
+        std::vector<LastStage> lastStages;
         bool showInfo = true, showWarning = true, showFailure = true;
         enum class Theme : uint8_t { LIGHT, DARK };
         Theme theme = Theme::LIGHT;
@@ -100,6 +107,10 @@ namespace yr::tool {
         bool save(const std::string& path) const;
         /// 앞에 넣고 겹친 것은 빼고 MAX_RECENT 로 자릅니다.
         void addRecent(const std::string& path);
+        /// 프로젝트 project(폴더)에서 마지막에 연 장. 없으면 빈 글.
+        std::string lastStage(const std::string& project) const;
+        /// project 의 마지막 장을 stage 로 두고 앞으로(겹친 것은 빼고 MAX_LAST_STAGES 로 자름). 둘 중 하나가 비면 아무 일 없음.
+        void setLastStage(const std::string& project, const std::string& stage);
         /// 장 stage 의 툴 카메라를 앞에 둡니다(겹친 것은 빼고 MAX_CAMERAS 로 자름).
         void rememberCamera(const std::string& stage, const ToolCamera::State& state);
         /// 장 stage 의 툴 카메라. 없으면 nullptr.

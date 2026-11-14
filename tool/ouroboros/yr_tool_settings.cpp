@@ -118,6 +118,24 @@ namespace yr::tool {
                 else if (v == "dark") { theme = Theme::DARK; }
                 else { issues->push_back("theme"); }
             }
+            else if (key == "lastStages") {
+                // 항목마다 project·stage(빈 글 아님) 둘만. 틀린 항목이 있으면 통째로 버림. 같은 프로젝트는 앞 것만.
+                std::vector<LastStage> list;
+                bool ok = v.is_array();
+                for (size_t i = 0; ok && i < v.size(); ++i) {
+                    const Json& c = v[i];
+                    ok = c.is_object() && c.size() == 2 && c.contains("project") && c["project"].is_string() && !c["project"].get_ref<const std::string&>().empty()
+                        && c.contains("stage") && c["stage"].is_string() && !c["stage"].get_ref<const std::string&>().empty();
+                    if (!ok) { break; }
+                    LastStage e{ c["project"].get<std::string>(), c["stage"].get<std::string>() };
+                    if (list.size() < MAX_LAST_STAGES
+                        && std::find_if(list.begin(), list.end(), [&](const LastStage& x) { return x.project == e.project; }) == list.end()) {
+                        list.push_back(std::move(e));
+                    }
+                }
+                if (ok) { lastStages = std::move(list); }
+                else { issues->push_back("lastStages"); }
+            }
             else if (key == "palette") {
                 if (v.is_object()) { palette = v.dump(); }
                 else { issues->push_back("palette"); }
@@ -321,6 +339,9 @@ namespace yr::tool {
         }
         j["layout"] = std::move(lay);
         j["recent"] = recent;
+        Json last = Json::array();
+        for (const LastStage& e : lastStages) { last.push_back(Json{ { "project", e.project }, { "stage", e.stage } }); }
+        j["lastStages"] = std::move(last);
         Json show = Json::array();
         if (showInfo) { show.push_back("info"); }
         if (showWarning) { show.push_back("warning"); }
@@ -379,6 +400,20 @@ namespace yr::tool {
         recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
         recent.insert(recent.begin(), path);
         if (recent.size() > MAX_RECENT) { recent.resize(MAX_RECENT); }
+    }
+
+    std::string Settings::lastStage(const std::string& project) const {
+        for (const LastStage& e : lastStages) {
+            if (e.project == project) { return e.stage; }
+        }
+        return std::string();
+    }
+
+    void Settings::setLastStage(const std::string& project, const std::string& stage) {
+        if (project.empty() || stage.empty()) { return; }
+        lastStages.erase(std::remove_if(lastStages.begin(), lastStages.end(), [&](const LastStage& e) { return e.project == project; }), lastStages.end());
+        lastStages.insert(lastStages.begin(), LastStage{ project, stage });
+        if (lastStages.size() > MAX_LAST_STAGES) { lastStages.resize(MAX_LAST_STAGES); }
     }
 
     void Settings::rememberCamera(const std::string& stage, const ToolCamera::State& state) {

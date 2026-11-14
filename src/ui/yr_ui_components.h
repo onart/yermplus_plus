@@ -65,9 +65,12 @@
 //           것은 첫 update 뒤 한 번 더 놓임).
 //   쪽의 tab-title  탭 글("@키" 는 탭 버튼이 풂).   selected  고른 번호(기본 0, 값 속성).
 //   탭을 누르면 고름 → CHANGE(번호). 탭을 끌면(6 UI 단위 넘게) 같은 루트의 탭 묶음 위에 놓을 자리를 미리 보이고(layer 로 올린 panel,
-//   클래스 dock-preview), 놓으면 옮깁니다: 다른 묶음의 머리줄·몸 가운데 → 그 묶음의 끝 쪽으로, 몸의 가장자리(위·아래·왼·오른 1/4) →
+//   클래스 dock-preview, 안에 테두리 띠 넷 — 클래스 dock-preview-edge, 두께 2), 놓으면 옮깁니다: 다른 묶음의 머리줄·몸 가운데 → 그 묶음의 끝 쪽으로, 몸의 가장자리(위·아래·왼·오른 1/4) →
 //   그 묶음 자리에 split(가르는 방향, 비율 0.5)을 두고 그 묶음과 새 tabs(옮긴 쪽 하나)를 나란히. 쪽이 빈 묶음은 버리고, 그 부모가 split 이면
 //   남은 자식을 split 자리로 올려 split 도 버립니다. 옮긴 뒤 받은 묶음부터 DOCK 이 올라갑니다.
+//   끄는 동안 겹 하나(층)에 유령(text, 클래스 dock-ghost — 탭 글, 커서 오른쪽 아래)과 보이는 모든 묶음의 다섯 칸 안내(panel, 클래스 dock-guide —
+//   가운데·네 가장자리 구역 안, 크기는 스타일 width·height, 없으면 22; 커서가 있는 구역의 칸에 active)를 보입니다. 자기 묶음은 가운데를 빼고
+//   쪽이 하나면 다 뺍니다. 커서(cursorAt)는 놓을 자리 위면 move, 아니면 not-allowed.
 // tree      트리 보기(ui::TreeView). 항목은 코드로(addItem). 보이는 행만 그리고, 글은 text 처럼 font·font-size·font-mode·text-color 를 씁니다
 //           (한 줄, 세로 가운데). 자기 그림이라 스스로 자르지 않으므로 스크롤은 행 단위로 맞추고 상자를 넘는 행은 그리지 않습니다.
 //   row-height  행 높이(기본 20).   indent  깊이마다 들임(기본 16, 펼침 화살표도 이 폭).
@@ -278,6 +281,8 @@ namespace yr::ui {
         std::string_view text() const noexcept { return value_; }
         /// 캐럿 사각형(대상 좌표 픽셀, 성분의 변환 전 — 조합 중이면 조합 안 커서 자리). update 뒤에 맞습니다.
         Rect caretRect() const;
+        /// 늘 IBEAM.
+        CursorShape cursorAt(vec2 pos) const override;
 
     protected:
         void onPropertiesResolved() override;
@@ -318,6 +323,8 @@ namespace yr::ui {
         float ratio() const noexcept { return ratio_; }
         /// 0~1 로 자릅니다. CHANGE 는 내지 않습니다.
         void setRatio(float ratio);
+        /// 손잡이(split 이 맞은 리프이거나 끄는 중): row 면 RESIZE_EW, column 이면 RESIZE_NS.
+        CursorShape cursorAt(vec2 pos) const override;
 
     protected:
         void onPropertiesResolved() override;
@@ -354,12 +361,21 @@ namespace yr::ui {
         void onChildrenChanged() override;
         void onArranged() override;
         bool onEvent(const Event& event) override;
+    public:
+        /// 탭을 끄는 동안 MOVE(놓을 자리 위) / NOT_ALLOWED, 아니면 cursor 속성.
+        CursorShape cursorAt(vec2 pos) const override;
 
     private:
         /// 머리줄·쪽의 visible 을 쪽 목록에 맞춤.
         void sync();
         Element* bar_ = nullptr;
         Element* preview_ = nullptr;
+        /// 끄는 동안의 겹(스타일 없는 panel — 층): 유령(text.dock-ghost)과 안내 칸들(panel.dock-guide, 칸이 모자라면 늘림).
+        Element* overlay_ = nullptr;
+        Element* ghost_ = nullptr;
+        std::vector<Element*> guides_;
+        /// 마지막 움직임에 놓을 자리가 있었는지(커서 모양).
+        bool dropOk_ = false;
         uint32_t selected_ = 0;
         std::string selectedText_;
         /// 고른 쪽(쪽 목록이 바뀌어도 같은 쪽을 고르게).
@@ -446,6 +462,8 @@ namespace yr::ui {
         /// min·max 로 자릅니다(유한하지 않으면 그대로). CHANGE 는 내지 않습니다.
         void setValue(float value);
         bool editing() const noexcept { return field_ != nullptr; }
+        /// 끌어 바꾸는 칸이라 RESIZE_EW(입력 모드에서는 안의 input 이 맞음 — IBEAM).
+        CursorShape cursorAt(vec2 pos) const override;
 
     protected:
         void onPropertiesResolved() override;

@@ -313,6 +313,8 @@ namespace yr::tool {
             /// 다음 tick 에 할 일(이벤트 안에서 트리·인스펙터를 다시 짓지 않게 모음).
             bool treeDirty = false, inspectorDirty = false, expandAll = false, addWanted = false, removeWanted = false;
             std::string stageWanted;
+            /// stageWanted 가 켤 때 되살리는 마지막 장인지(못 열면 알림 "Reopen failed").
+            bool stageRestoring = false;
             bool stageCreate = false;
             /// 저장하지 않은 장을 버리고 다른 장을 열려면 같은 요청을 한 번 더(그 경로).
             std::string discardArmed;
@@ -374,6 +376,26 @@ namespace yr::tool {
                     // 창 끌기를 먼저 봄: 끄는 동안(과 시작한 프레임)은 UI 에 입력을 주지 않음
                     if (!windowFrame()) { input.feed(Window::getMainWindow()); }
                     root.update();
+                    // 커서 모양: 가장자리 크기 바꾸기(끄는 중 또는 띠 위) > UI 가 원하는 것(엔진은 알려 주기만 — 놓는 것은 툴)
+                    Window& w = Window::getMainWindow();
+                    uint8_t edge = drag.active() && drag.mode() != WindowDrag::MOVE ? drag.mode() : WindowDrag::NONE;
+                    if (!drag.active() && !restoreDragArmed && !w.isMaximized() && !w.isFullscreenWindow()) {
+                        int ex = 0, ey = 0, ew = 0, eh = 0;
+                        if (w.getPosition(&ex, &ey)) {
+                            w.getSize(&ew, &eh);
+                            const vec2 c = w.cursorPos();
+                            edge = WindowDrag::edgeAt(int(std::floor(c.x)), int(std::floor(c.y)), ew, eh, EDGE_BAND);
+                        }
+                    }
+                    CursorShape shape = root.wantedCursor();
+                    const bool horizontal = (edge & (WindowDrag::LEFT | WindowDrag::RIGHT)) != 0, vertical = (edge & (WindowDrag::TOP | WindowDrag::BOTTOM)) != 0;
+                    if (horizontal && vertical) {
+                        const bool main = ((edge & WindowDrag::LEFT) != 0) == ((edge & WindowDrag::TOP) != 0);   // 왼쪽 위·오른쪽 아래
+                        shape = main ? CursorShape::RESIZE_NWSE : CursorShape::RESIZE_NESW;
+                    }
+                    else if (horizontal) { shape = CursorShape::RESIZE_EW; }
+                    else if (vertical) { shape = CursorShape::RESIZE_NS; }
+                    w.setCursor(shape);
                 }
                 ++ticks;
                 for (size_t i = retired.size(); i-- > 0;) {
@@ -538,13 +560,17 @@ namespace yr::tool {
                     else {
                         discardArmed.clear();
                         std::string error;
+                        const bool restoring = stageRestoring;
+                        stageRestoring = false;
                         if (!(create ? doc->openNew(path, &error) : doc->open(path, &error))) {
                             LOGERROR("[tool] stage", path, error);
+                            if (restoring) { noticeText = "Reopen failed: " + path + " (" + error + ")"; }
                             if (reply) { reply(false, "stage " + path + ": " + error); }
                             else if (headless && !capture) { fail("--stage could not be opened"); }
                         }
                         else {
                             noticeText.clear();
+                            if (hasProject) { settings.setLastStage(project.folder, path); }   // 다음에 켤 때 되살림(Q5)
                             if (reply) { reply(true, std::string()); }
                             selection.clear();
                             expandedNodes.clear();
@@ -1712,6 +1738,16 @@ namespace yr::tool {
                 if (!buildUi()) { return false; }
                 // 캡처는 설정에 쓰지 않으므로 프로젝트·장을 명령줄대로 열어도 됨(최근 목록은 이번에만)
                 if (!gArgs.project.empty()) { openProject(gArgs.project, false); }
+                else if (!headless && !settings.recent.empty()) {
+                    // 다시 켤 때 되살리기(Q5): 명령줄 프로젝트가 없으면 최근 첫 프로젝트와 그 프로젝트의 마지막 장. 못 열면 알림만.
+                    const std::string last = settings.recent.front();
+                    const Project::Result r = openProject(last, false);
+                    if (r != Project::Result::OK) { noticeText = "Reopen failed: " + last + " (" + Project::resultName(r) + ")"; }
+                    else if (gArgs.stage.empty()) {
+                        stageWanted = settings.lastStage(project.folder);
+                        stageRestoring = !stageWanted.empty();
+                    }
+                }
                 pickExpected = gArgs.pick;
                 if (!gArgs.stage.empty()) {
                     if (!hasProject) { fail("--stage needs a project"); return false; }
@@ -2551,17 +2587,26 @@ namespace yr::tool {
                 }
             }
 
-            void openProject(const std::string& path, bool create) {
+            /// 프로젝트를 열거나 만듭니다. 경로가 비면 폴더 고르기 대화상자부터(Q4 — 숨긴 툴은 알리고 그만), 취소면 NOT_FOUND 로 조용히.
+            /// 실패는 로그와 알림 띠.
+            Project::Result openProject(const std::string& typed, bool create) {
+                std::string path = typed;
                 if (path.empty()) {
-                    LOGWARN("[tool] project: no path");
-                    return;
+                    if (headless) {
+                        LOGWARN("[tool] project: no path");
+                        return Project::Result::NOT_FOUND;
+                    }
+                    if (!Project::pickFolder(create ? "New project folder" : "Open project folder", &path)) { return Project::Result::NOT_FOUND; }
                 }
                 Project p;
                 std::string detail;
                 const Project::Result r = create ? Project::create(path, &p, &detail) : Project::open(path, &p, &detail);
                 if (r != Project::Result::OK) {
                     LOGERROR("[tool] project:", create ? "create" : "open", path, "failed", Project::resultName(r), detail);
-                    return;
+                    if (create) { noticeText = "New: could not create " + path + " (" + Project::resultName(r) + ")"; }
+                    else if (r == Project::Result::NOT_FOUND) { noticeText = "Open: no " + std::string(Project::FILE_NAME) + " in " + path + " - New creates one"; }
+                    else { noticeText = "Open failed: " + path + " (" + Project::resultName(r) + ")"; }
+                    return r;
                 }
                 project = std::move(p);
                 hasProject = true;
@@ -2610,6 +2655,7 @@ namespace yr::tool {
                     if (!pipe->start(PipeServer::nameFor(project.folder), &queue)) { pipe.reset(); }
                 }
                 if (!headless) { layoutDirty = true; }
+                return Project::Result::OK;
             }
 
             bool layoutDirty = false;

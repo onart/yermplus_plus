@@ -190,4 +190,11 @@ namespace yr::ui {
     }
 
     void Element::onPropertiesResolved() {}
+
+    CursorShape Element::cursorAt(vec2) const {
+        for (const Element* e = this; e; e = e->parent_) {
+            if (e->hasCursor_) { return e->cursor_; }
+        }
+        return CursorShape::ARROW;
+    }
 }

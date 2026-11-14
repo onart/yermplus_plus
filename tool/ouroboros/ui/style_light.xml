@@ -18,6 +18,10 @@
   <rule select=".tab.hover" text-color="#202124"/>
   <rule select=".tab.selected" background="#fbfbfb" text-color="#202124"/>
   <rule select=".dock-preview" background="#1a73e850"/>
+  <rule select=".dock-preview-edge" background="#1a73e8"/>
+  <rule select=".dock-ghost" background="#1a73e8" text-color="#ffffff" padding="3 10"/>
+  <rule select=".dock-guide" width="22" height="22" background="#1a73e870"/>
+  <rule select=".dock-guide.active" background="#1a73e8"/>
   <rule select="slider" height="14" background="#d9dadc" fill-color="#1a73e8" thumb-color="#5f6368" thumb-width="8"/>
   <rule select="check" width="14" height="14" background="#ffffff" mark-color="#1a73e8" padding="3"/>
   <rule select="tree" row-height="20" indent="16" selection-color="#cfe2ff" dim-color="#9aa0a6" drop-color="#1a73e8"/>

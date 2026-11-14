@@ -6,9 +6,47 @@
 #include <iterator>
 #include <system_error>
 
+#ifndef WIN32_LEAN_AND_MEAN
+#   define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#   define NOMINMAX
+#endif
+#include <windows.h>
+#include <shobjidl.h>
+#if defined(_MSC_VER)
+#   pragma comment(lib, "ole32.lib")
+#   pragma comment(lib, "uuid.lib")
+#endif
+
 namespace yr::tool {
 
     namespace fs = std::filesystem;
+
+    bool Project::pickFolder(const char* title, std::string* folder) {
+        // COM 은 이 스레드에서 처음이면 STA 로 켜고 끝나면 끔. 이미 다른 꼴로 켜져 있으면(RPC_E_CHANGED_MODE) 그대로 씀.
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        bool picked = false;
+        IFileOpenDialog* dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+            DWORD options = 0;
+            dialog->GetOptions(&options);
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            const std::wstring wtitle = fs::u8path(title ? title : "").wstring();
+            dialog->SetTitle(wtitle.c_str());
+            IShellItem* item = nullptr;
+            PWSTR path = nullptr;
+            if (SUCCEEDED(dialog->Show(nullptr)) && SUCCEEDED(dialog->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                *folder = fs::path(path).u8string();
+                picked = true;
+            }
+            if (path) { CoTaskMemFree(path); }
+            if (item) { item->Release(); }
+            dialog->Release();
+        }
+        if (SUCCEEDED(init)) { CoUninitialize(); }
+        return picked;
+    }
 
     const char* Project::resultName(Result r) {
         if (r == Result::OK) { return "OK"; }

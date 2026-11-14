@@ -31,6 +31,7 @@ namespace yr {
         bool clipboardReading = false;               // navigator.clipboard.readText 를 기다리는 중(Module.yrClip 에 결과)
         int compositionVersion = 0;                  // 마지막으로 읽은 Module.yrCompVer(조합 글이 바뀔 때마다 늚)
         float caret[4] = { -1, -1, -1, -1 };         // 마지막으로 옮긴 숨긴 입력칸 자리(setTextCaret)
+        CursorShape cursor = CursorShape::ARROW;     // setCursor 가 놓은 값(캔버스 CSS cursor)
 #if defined(YR_USE_WEBGL)
         EMSCRIPTEN_WEBGL_CONTEXT_HANDLE glContext{}; // 캔버스의 WebGL2 컨텍스트. 창과 함께 만들고 지웁니다
 #endif
@@ -599,6 +600,16 @@ namespace yr {
     bool Window::enterFullscreenWindow(const MonitorInfo&){ return false; }
     bool Window::exitFullscreenWindow(){ return false; }
     bool Window::isFullscreenWindow() const { return false; }
+
+    void Window::setCursor(CursorShape shape){
+        if(!isValid() || shape >= CursorShape::COUNT || gui.cursor == shape) return;
+        gui.cursor = shape;
+        static const char* const CSS[size_t(CursorShape::COUNT)] = {
+            "default", "text", "pointer", "crosshair", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "not-allowed"
+        };
+        EM_ASM({ var c = document.querySelector(UTF8ToString($0)); if (c) c.style.cursor = UTF8ToString($1); }, gui.canvas, CSS[size_t(shape)]);
+    }
+    CursorShape Window::cursor() const { return gui.cursor; }
 
     // ---- 내부 헤더(yr_gui_internal.h) ------------------------------------------
     detail::NativeHandle detail::nativeHandle(const Window& w){

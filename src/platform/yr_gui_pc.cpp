@@ -114,6 +114,7 @@ namespace yr {
         detail::WindowGfx gfx{};
         detail::InputState input;
         bool handComposition = false;   // 만들 때 정하고 바뀌지 않음
+        CursorShape cursor = CursorShape::ARROW;   // 메인 스레드(setCursor 가 놓은 값)
         HandComposition hand;
         // ---- 이벤트 스레드 전용. 최신값만 넘기는 것 ----
         int pendingWidth = 0, pendingHeight = 0;
@@ -132,6 +133,7 @@ namespace yr {
         std::mutex eventsMtx;
         std::vector<WindowValue*> liveWindows;   // 이벤트 스레드가 아는 창(크기 최신값 넘김용)
         std::vector<WindowValue*> openWindows;   // 메인 스레드가 아는 창(클립보드 요청을 창마다 채움)
+        GLFWcursor* cursorCache[size_t(CursorShape::COUNT)] = {};   // 이벤트 스레드만. 새로 glfwInit 할 때 비움(glfwTerminate 가 커서를 부숨)
 
         inline void logGLFWError(const char* desc){
             const char* err{};
@@ -168,6 +170,7 @@ namespace yr {
         }
 
         void guiThreadMain(std::promise<bool>* ready){
+            std::fill(std::begin(cursorCache), std::end(cursorCache), nullptr);
             if(!glfwInit()){
                 LOGHERE;
                 logGLFWError("Failed to initialize GLFW");
@@ -457,6 +460,7 @@ namespace yr {
     }
 
     static void detachImeContext(GLFWwindow* window);   // 파일 끝(Windows 네이티브 헤더 뒤)
+    static GLFWcursor* createCursor(CursorShape shape);  // 파일 끝(Windows 네이티브 헤더 뒤)
 
     /// GLFW 스레드에서 창을 만듭니다. 실패하면 nullptr.
     static WindowValue* createOnGuiThread(const WindowCreationOptions& options){
@@ -531,6 +535,7 @@ namespace yr {
 #if defined(YR_PLATFORM_WINDOWS)
         if(!startGuiThread()) return pWindow(nullptr);
 #else
+        if(WindowValue::GLFWinstances == 0u) std::fill(std::begin(cursorCache), std::end(cursorCache), nullptr);
         if(!glfwInit()){
             LOGHERE;
             logGLFWError("Failed to initialize GLFW");
@@ -758,6 +763,21 @@ namespace yr {
         return p && WV->decorated;
     }
 
+    void Window::setCursor(CursorShape shape){
+        if(!p || shape >= CursorShape::COUNT || WV->cursor == shape) return;
+        WV->cursor = shape;
+        GLFWwindow* h = WV->handle;
+        onGuiThread([h, shape]{
+            GLFWcursor*& c = cursorCache[size_t(shape)];
+            if(!c && shape != CursorShape::ARROW) c = createCursor(shape);
+            glfwSetCursor(h, c);   // nullptr = 기본 화살표
+        });
+    }
+
+    CursorShape Window::cursor() const {
+        return p ? WV->cursor : CursorShape::ARROW;
+    }
+
     bool Window::minimize(){
         if(!p) return false;
         GLFWwindow* h = WV->handle;
@@ -907,6 +927,91 @@ namespace yr {
         if(!ImmAssociateContextEx(glfwGetWin32Window(window), nullptr, 0)) LOGWITH("ImmAssociateContextEx failed");
 #else
         (void)window;
+#endif
+    }
+
+    /// 커서 하나를 만듭니다(이벤트 스레드). GLFW 3.3 표준 커서가 있는 모양은 그것을, 없는 넷(대각·MOVE·NOT_ALLOWED)은 windows 에서
+    /// 시스템 커서(LoadCursor)의 그림을 RGBA 로 옮겨 glfwCreateCursor 로 — linux 는 가까운 표준 커서로 대신합니다. 실패하면 nullptr(화살표).
+    static GLFWcursor* createCursor(CursorShape shape){
+        switch(shape){
+            case CursorShape::IBEAM: return glfwCreateStandardCursor(GLFW_IBEAM_CURSOR);
+            case CursorShape::HAND: return glfwCreateStandardCursor(GLFW_HAND_CURSOR);
+            case CursorShape::CROSSHAIR: return glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
+            case CursorShape::RESIZE_EW: return glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
+            case CursorShape::RESIZE_NS: return glfwCreateStandardCursor(GLFW_VRESIZE_CURSOR);
+            default: break;
+        }
+#if defined(YR_PLATFORM_WINDOWS)
+        LPCWSTR id = nullptr;
+        switch(shape){
+            case CursorShape::RESIZE_NWSE: id = MAKEINTRESOURCEW(32642); break;   // IDC_SIZENWSE (W 판 — UNICODE 정의와 무관하게)
+            case CursorShape::RESIZE_NESW: id = MAKEINTRESOURCEW(32643); break;   // IDC_SIZENESW
+            case CursorShape::MOVE: id = MAKEINTRESOURCEW(32646); break;   // IDC_SIZEALL
+            case CursorShape::NOT_ALLOWED: id = MAKEINTRESOURCEW(32648); break;   // IDC_NO
+            default: return nullptr;
+        }
+        HCURSOR sys = LoadCursorW(nullptr, id);   // 공유 커서(부수지 않음)
+        ICONINFO info{};
+        if(!sys || !GetIconInfo(sys, &info)) return nullptr;
+        BITMAP bm{};
+        GetObjectW(info.hbmColor ? info.hbmColor : info.hbmMask, sizeof(bm), &bm);
+        const int w = bm.bmWidth;
+        const int h = info.hbmColor ? bm.bmHeight : bm.bmHeight / 2;   // 흑백 커서의 마스크는 AND 위 + XOR 아래로 높이 두 배
+        GLFWcursor* made = nullptr;
+        if(w > 0 && h > 0){
+            const size_t n = size_t(w) * size_t(h);
+            HDC dc = GetDC(nullptr);
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            const int maskRows = info.hbmColor ? h : h * 2;
+            std::vector<uint32_t> mask(size_t(w) * size_t(maskRows)), color;
+            bi.bmiHeader.biHeight = -maskRows;   // 위에서 아래로
+            const bool maskOk = GetDIBits(dc, info.hbmMask, 0, UINT(maskRows), mask.data(), &bi, DIB_RGB_COLORS) != 0;
+            bool colorOk = false;
+            if(info.hbmColor){
+                color.resize(n);
+                bi.bmiHeader.biHeight = -h;
+                colorOk = GetDIBits(dc, info.hbmColor, 0, UINT(h), color.data(), &bi, DIB_RGB_COLORS) != 0;
+            }
+            ReleaseDC(nullptr, dc);
+            if(maskOk && (colorOk || !info.hbmColor)){
+                std::vector<unsigned char> rgba(n * 4);
+                bool anyAlpha = false;
+                for(size_t i = 0; colorOk && i < n; ++i) anyAlpha = anyAlpha || (color[i] >> 24) != 0;
+                for(size_t i = 0; i < n; ++i){
+                    const bool andBit = (mask[i] & 0xFFFFFFu) != 0;   // AND 가 흰 자리 = 바탕이 비침
+                    uint32_t bgr;
+                    unsigned a;
+                    if(colorOk){
+                        bgr = color[i] & 0xFFFFFFu;
+                        a = anyAlpha ? (color[i] >> 24) : (andBit ? 0u : 255u);
+                    }
+                    else{
+                        const bool xorBit = (mask[n + i] & 0xFFFFFFu) != 0;
+                        // AND 0·XOR 0 = 검정, AND 0·XOR 1 = 흰, AND 1·XOR 0 = 투명, AND 1·XOR 1 = 뒤집기(검정으로 대신)
+                        bgr = (!andBit && xorBit) ? 0xFFFFFFu : 0u;
+                        a = (andBit && !xorBit) ? 0u : 255u;
+                    }
+                    rgba[i * 4 + 0] = (unsigned char)((bgr >> 16) & 0xFF);
+                    rgba[i * 4 + 1] = (unsigned char)((bgr >> 8) & 0xFF);
+                    rgba[i * 4 + 2] = (unsigned char)(bgr & 0xFF);
+                    rgba[i * 4 + 3] = (unsigned char)a;
+                }
+                GLFWimage image{ w, h, rgba.data() };
+                made = glfwCreateCursor(&image, int(info.xHotspot), int(info.yHotspot));
+            }
+        }
+        if(info.hbmColor) DeleteObject(info.hbmColor);
+        if(info.hbmMask) DeleteObject(info.hbmMask);
+        if(!made) LOGWITH("cursor", int(shape), "not made (arrow instead)");
+        return made;
+#else
+        if(shape == CursorShape::MOVE) return glfwCreateStandardCursor(GLFW_CROSSHAIR_CURSOR);
+        return nullptr;   // 대각·NOT_ALLOWED 는 화살표
 #endif
     }
 

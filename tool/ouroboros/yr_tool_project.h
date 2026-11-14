@@ -71,6 +71,9 @@ namespace yr::tool {
         std::string gameExePath() const;
 
         static const char* resultName(Result r);
+        /// Windows 폴더 고르기 대화상자(IFileOpenDialog, FOS_PICKFOLDERS)를 띄워 고른 폴더(절대 경로, UTF-8)를 folder 에 씁니다. 대화상자가
+        /// 닫힐 때까지 부른 스레드가 멈춥니다(툴의 New·Open 이 경로 칸이 빈 채로 눌렸을 때). 취소·실패면 false(folder 그대로).
+        static bool pickFolder(const char* title, std::string* folder);
     };
 }
 

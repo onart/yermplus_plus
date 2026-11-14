@@ -1110,6 +1110,8 @@ namespace yr::ui {
         emit(ev);
     }
 
+    CursorShape TextField::cursorAt(vec2) const { return CursorShape::IBEAM; }
+
     bool TextField::onEvent(const Event& event) {
         const bool mine = event.target == this;
         switch (event.type) {
@@ -1386,6 +1388,8 @@ namespace yr::ui {
         list->add(*this, q);
     }
 
+    CursorShape Split::cursorAt(vec2) const { return column_ ? CursorShape::RESIZE_NS : CursorShape::RESIZE_EW; }
+
     bool Split::onEvent(const Event& event) {
         if (event.type == EventType::POINTER_CANCEL) {
             if (dragging_ && event.pointer == pointer_ && event.target == this) {
@@ -1459,7 +1463,7 @@ namespace yr::ui {
         size_t n = 0;
         for (size_t i = 0; i < childCount(); ++i) {
             const Element* c = child(i);
-            if (c != bar_ && c != preview_) { ++n; }
+            if (c != bar_ && c != preview_ && c != overlay_) { ++n; }
         }
         return n;
     }
@@ -1467,7 +1471,7 @@ namespace yr::ui {
     Element* TabGroup::page(size_t index) const {
         for (size_t i = 0; i < childCount(); ++i) {
             Element* c = child(i);
-            if (c == bar_ || c == preview_) { continue; }
+            if (c == bar_ || c == preview_ || c == overlay_) { continue; }
             if (index-- == 0) { return c; }
         }
         return nullptr;
@@ -1560,8 +1564,9 @@ namespace yr::ui {
         if (event.type == EventType::POINTER_CANCEL) {
             // 끌기를 시작하며 탭 버튼에게서 빼앗을 때 올라오는 것은 무시(target 이 버튼)
             if (event.pointer == pointer_ && event.target == this) {
-                tracking_ = dragging_ = false;
+                tracking_ = dragging_ = dropOk_ = false;
                 if (preview_ && preview_->layout().visible) { preview_->setProperty("visible", "false"); }
+                if (overlay_ && overlay_->layout().visible) { overlay_->setProperty("visible", "false"); }
             }
             else if (event.pointer == pointer_ && !dragging_) { tracking_ = false; }
             return false;
@@ -1597,21 +1602,57 @@ namespace yr::ui {
                     p->addClass("dock-preview");
                     p->setProperty("hit", "none");
                     p->setProperty("visible", "false");
+                    // 테두리: 얇은 띠 넷(클래스 dock-preview-edge — 색은 스타일, 두께는 2 UI 단위 고정). P 에 border 속성이 없어 아이로 둠.
+                    static const char* const EDGES[4][3] = { { "top", "fill", "2" }, { "bottom", "fill", "2" }, { "left", "2", "fill" }, { "right", "2", "fill" } };
+                    for (const auto& e : EDGES) {
+                        if (Element* edge = p->addChild("panel")) {
+                            edge->addClass("dock-preview-edge");
+                            edge->setProperty("hit", "none");
+                            edge->setProperty("anchor", e[0]);
+                            edge->setProperty("width", e[1]);
+                            edge->setProperty("height", e[2]);
+                        }
+                    }
                     preview_ = p;
                 }
             }
             if (preview_ && !preview_->layered()) { r->pushLayer(preview_, false); }
+            // 유령(끄는 탭 글, 커서를 따라감)과 다섯 칸 안내를 한 겹(overlay_, 스타일 없는 panel)에 담아 미리보기 위로 올림
+            if (!overlay_) {
+                syncing_ = true;
+                Element* o = addChild("panel");
+                syncing_ = false;
+                if (o) {
+                    o->setProperty("hit", "none");
+                    o->setProperty("visible", "false");
+                    Element* g = o->addChild("text");
+                    if (g) {
+                        g->addClass("dock-ghost");
+                        g->setProperty("hit", "none");
+                    }
+                    overlay_ = o;
+                    ghost_ = g;
+                }
+            }
+            if (overlay_) {
+                if (overlay_->layered()) { r->popLayer(overlay_); }   // 미리보기보다 늘 위
+                r->pushLayer(overlay_, false);
+                bool found = false;
+                if (ghost_) { ghost_->setProperty("text", page(dragPage_)->property("tab-title", &found)); }
+            }
         }
 
         // ---- 놓을 자리: 포인터 아래 가장 깊은 탭 묶음과 그 안의 구역 ----
         enum Zone { NO_ZONE, INTO, LEFT, RIGHT, TOP, BOTTOM };
         TabGroup* target = nullptr;
+        std::vector<TabGroup*> groups;   // 보이는 탭 묶음 모두(안내 칸을 둘 곳)
         std::vector<Element*> stack{ r->top() };
         while (!stack.empty()) {
             Element* e = stack.back();
             stack.pop_back();
             if (!e || !e->layout().visible) { continue; }
             if (TabGroup* g = dynamic_cast<TabGroup*>(e)) {
+                groups.push_back(g);
                 vec2 l;
                 const Rect& gr = g->rect();
                 if (g->toLocal(event.pos, &l) && l.x >= gr.x && l.x < gr.x + gr.width && l.y >= gr.y && l.y < gr.y + gr.height) { target = g; }
@@ -1664,14 +1705,68 @@ namespace yr::ui {
                     if (!preview_->layout().visible) { preview_->setProperty("visible", "true"); }
                 }
             }
+            if (overlay_ && s > 0) {
+                // 겹의 아이는 겹(= 이 묶음 내용 상자 왼쪽 위)에서 margin 만큼. 유령은 커서 오른쪽 아래 12·8 UI 단위.
+                const Edges& pd = layout().padding;
+                const float ox = rect().x + pd.left * s, oy = rect().y + pd.top * s;
+                char buf[96];
+                if (ghost_) {
+                    std::snprintf(buf, sizeof(buf), "%g 0 0 %g", double((event.pos.y - oy) / s + 8), double((event.pos.x - ox) / s + 12));
+                    ghost_->setProperty("margin", buf);
+                }
+                // 안내: 묶음마다 다섯 칸(가운데·왼·오른·위·아래), 각 칸은 그 구역 안(가장자리 구역은 몸의 1/8 자리 — 구역 판정 1/4 안).
+                // 자기 묶음은 가운데를 빼고, 쪽이 하나뿐이면 다 뺌. 커서가 있는 묶음·구역의 칸에 active.
+                size_t used = 0;
+                for (TabGroup* g : groups) {
+                    const size_t first = g == this ? (pageCount() < 2 ? 5 : 1) : 0;
+                    const Rect& gr = g->rect();
+                    const Element* tb = g->bar_;
+                    const float bodyY = tb && tb->layout().visible ? tb->rect().y + tb->rect().height : gr.y;
+                    const float bodyH = std::max(1.0f, gr.y + gr.height - bodyY);
+                    const float cx = gr.x + gr.width * 0.5f, cy = bodyY + bodyH * 0.5f;
+                    const vec2 at[5] = { vec2{ cx, cy }, vec2{ gr.x + gr.width * 0.125f, cy }, vec2{ gr.x + gr.width * 0.875f, cy },
+                                         vec2{ cx, bodyY + bodyH * 0.125f }, vec2{ cx, bodyY + bodyH * 0.875f } };
+                    const Zone zones[5] = { INTO, LEFT, RIGHT, TOP, BOTTOM };
+                    for (size_t k = first; k < 5; ++k) {
+                        if (used == guides_.size()) {
+                            Element* q = overlay_->addChild("panel");
+                            if (!q) { break; }
+                            q->addClass("dock-guide");
+                            q->setProperty("hit", "none");
+                            guides_.push_back(q);
+                        }
+                        Element* q = guides_[used++];
+                        const Layout& ql = q->layout();
+                        const float gw = (ql.width.mode == SizeMode::FIXED ? ql.width.value : 22.0f) * s;
+                        const float gh = (ql.height.mode == SizeMode::FIXED ? ql.height.value : 22.0f) * s;
+                        std::snprintf(buf, sizeof(buf), "%g 0 0 %g", double((at[k].y - gh * 0.5f - oy) / s), double((at[k].x - gw * 0.5f - ox) / s));
+                        q->setProperty("margin", buf);
+                        if (!ql.visible) { q->setProperty("visible", "true"); }
+                        const bool on = g == target && zones[k] == zone;
+                        if (on != q->hasClass("active")) {
+                            if (on) { q->addClass("active"); }
+                            else { q->removeClass("active"); }
+                        }
+                    }
+                }
+                for (size_t k = used; k < guides_.size(); ++k) {
+                    if (guides_[k]->layout().visible) { guides_[k]->setProperty("visible", "false"); }
+                }
+                if (!overlay_->layout().visible) { overlay_->setProperty("visible", "true"); }
+            }
+            dropOk_ = zone != NO_ZONE;
             return true;
         }
 
         // ---- 뗌: 옮기기 ----
-        tracking_ = dragging_ = false;
+        tracking_ = dragging_ = dropOk_ = false;
         if (preview_) {
             if (preview_->layout().visible) { preview_->setProperty("visible", "false"); }
             r->popLayer(preview_);
+        }
+        if (overlay_) {
+            if (overlay_->layout().visible) { overlay_->setProperty("visible", "false"); }
+            r->popLayer(overlay_);
         }
         Element* moved = dragPage_ < pageCount() ? page(dragPage_) : nullptr;
         if (!moved || zone == NO_ZONE) { return true; }
@@ -1736,6 +1831,11 @@ namespace yr::ui {
         ev.type = EventType::DOCK;
         receiver->emit(ev);
         return true;
+    }
+
+    CursorShape TabGroup::cursorAt(vec2 pos) const {
+        if (dragging_) { return dropOk_ ? CursorShape::MOVE : CursorShape::NOT_ALLOWED; }
+        return Element::cursorAt(pos);
     }
 
     // ---- TreeView ----
@@ -2306,6 +2406,8 @@ namespace yr::ui {
             emit(ev);
         }
     }
+
+    CursorShape NumberField::cursorAt(vec2) const { return CursorShape::RESIZE_EW; }
 
     bool NumberField::onEvent(const Event& event) {
         Root* r = root();

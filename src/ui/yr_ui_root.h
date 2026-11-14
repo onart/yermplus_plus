@@ -127,6 +127,9 @@ namespace yr::ui {
         vec2 dragPos() const noexcept { return dragPos_; }
         /// 끌기를 놓지 않고 그칩니다(DROP 없음).
         void cancelDrag() noexcept;
+        /// 마우스(포인터 -1)가 원하는 커서 모양: 독점한 성분, 없으면 맞은 리프의 cursorAt(마지막 자리). 이 루트에 마우스가 없으면 ARROW.
+        /// 엔진은 커서를 놓지 않습니다 — 응용이 창 가장자리 등과 합쳐 Window::setCursor 로 놓습니다.
+        CursorShape wantedCursor() const;
         /// e(이 루트의 성분, 최상위 아님)의 갈래를 층으로 올립니다. 이미 올라 있으면 알리고 그대로.
         void pushLayer(Element* e, bool blockBelow);
         /// e 의 층을 내립니다(맨 위가 아니어도 그 층만). 없으면 아무 일도 없음.
@@ -147,6 +150,8 @@ namespace yr::ui {
             std::vector<Element*> hover;
             /// 독점한 성분(없으면 nullptr).
             Element* capture;
+            /// 마지막 자리(대상 좌표 — 누름·움직임·뗌).
+            vec2 pos{ 0, 0 };
         };
         Root(const Root&) = delete;
         Root& operator=(const Root&) = delete;

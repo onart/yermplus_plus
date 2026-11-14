@@ -47,6 +47,16 @@ namespace yr {
         COUNT
     };
 
+    /// 마우스 커서 모양(Window::setCursor). OS 시스템 커서를 씁니다.
+    enum class CursorShape : uint8_t {
+        ARROW, IBEAM, HAND, CROSSHAIR,
+        RESIZE_EW, RESIZE_NS,       // 좌우·상하 화살표(분할선·끌어 바꾸는 숫자 칸·창 가장자리)
+        RESIZE_NWSE, RESIZE_NESW,   // 대각(창 모서리)
+        MOVE,                       // 네 방향(끌어 옮기기)
+        NOT_ALLOWED,                // 놓을 수 없음
+        COUNT
+    };
+
     /// 한 프레임 안에 들어온 키 입력 하나.
     struct KeyInput {
         Key key;
@@ -200,6 +210,13 @@ namespace yr {
             /// 기억한 위치·크기·테두리·최대화로 돌아갑니다. 전체 화면 창이 아니면 false.
             bool exitFullscreenWindow();
             bool isFullscreenWindow() const;
+        public:
+            // ---- 커서 모양. 엔진은 스스로 바꾸지 않습니다(UI 는 원하는 모양을 알려 주기만 — ui::Root::wantedCursor, 놓는 것은 응용) ----
+            /// 이 창 위에 있을 때의 커서 모양. 같은 값이면 아무 일도 하지 않습니다. windows 는 시스템 커서(GLFW 3.3 에 없는 대각·MOVE·
+            /// NOT_ALLOWED 는 Windows 시스템 커서 그림을 GLFW 커서로 옮김), linux 는 GLFW 3.3 표준 커서(없는 넷은 ARROW·CROSSHAIR 로 대신),
+            /// web 은 캔버스의 CSS cursor, android 는 아무 일도 하지 않습니다(값만 기억).
+            void setCursor(CursorShape shape);
+            CursorShape cursor() const;
         public:
             // ---- 입력 질의. 이 창에 들어온 입력만 봅니다. 주 창은 getMainWindow() 로 ----
             /// 주어진 키가 지금 눌려 있는지.

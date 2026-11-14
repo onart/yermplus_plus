@@ -47,6 +47,7 @@ namespace yr {
         EGLSurface eglSurface = EGL_NO_SURFACE;
         bool eglContextLost = false;   // 한 번 잃으면 계속. 복구는 보류(설계 03 §3)
 #endif
+        CursorShape cursor = CursorShape::ARROW;   // setCursor 가 놓은 값(커서 없음 — 기억만)
         Window* instance{};
     }gui{};
 
@@ -807,6 +808,9 @@ namespace yr {
     bool Window::enterFullscreenWindow(const MonitorInfo&){ return false; }
     bool Window::exitFullscreenWindow(){ return false; }
     bool Window::isFullscreenWindow() const { return false; }
+    // android 는 커서가 없어 값만 기억합니다.
+    void Window::setCursor(CursorShape shape){ if(isValid() && shape < CursorShape::COUNT) gui.cursor = shape; }
+    CursorShape Window::cursor() const { return gui.cursor; }
 
     void setAndroidApp(void* app){
         if(!gui.app) gui.app = (android_app*)app;
