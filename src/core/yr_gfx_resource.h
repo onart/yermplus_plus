@@ -177,6 +177,49 @@ namespace yr {
         /// MISMATCH(세트): 샘플 텍스처 자리의 셰이더 샘플 타입(ShaderSetLayout::sampleType — texture2D·utexture2D·itexture2D)과 묶은 텍스처
         /// 포맷의 타입(formatBaseType)이 다름(spec-04r G10c). 정수 텍스처를 샘플러와 짝지어 거르는 셰이더는 도구(yr_shaderc)가 굽지 않습니다.
         SAMPLE_TYPE,
+        /// UNSUPPORTED: 가속 구조가 장치 한도를 넘음 — TLAS capacity 가 GfxLimits::maxAccelInstances, BLAS 삼각형 수가 maxAccelPrimitives 보다 큼(spec-19).
+        ACCEL_SIZE,
+    };
+
+    /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
+    /// 같은 칸을 씁니다(넘으면 그 칸의 GfxReason). 디바이스가 없거나 그 기능이 없는 백엔드는 0 입니다(컴퓨트가 없으면 저장 버퍼·디스패치·
+    /// 작업 묶음 칸, RAY_QUERY 가 없으면 가속 구조 칸). max 는 그 값까지 됨, min 은 그 값의 배수여야 함입니다.
+    struct GfxLimits {
+        /// 저장 버퍼 칸(바인딩 하나 = StorageBufferCreationOptions::size) 최대 바이트(STORAGE_BUFFER_SIZE).
+        uint64_t maxStorageBufferBinding = 0;
+        /// 저장 버퍼 하나 전체(동적이면 칸 간격 × 칸 수) 최대 바이트(STORAGE_BUFFER_SIZE). D3D11·D3D12 는 VRAM 에 따른 리소스 크기 상한입니다.
+        uint64_t maxStorageBufferTotal = 0;
+        /// 유니폼 버퍼 칸 최대 바이트(UNIFORM_BUFFER_SIZE).
+        uint32_t maxUniformBufferBinding = 0;
+        /// 동적 저장·유니폼 버퍼의 칸 간격 정렬(칸 크기를 이 배수로 올려 칸 간격이 됨).
+        uint32_t minStorageBufferOffsetAlignment = 0;
+        uint32_t minUniformBufferOffsetAlignment = 0;
+        /// 텍스처 너비·높이(2D·2D 배열), 3D 한 변, 큐브 한 변, 배열 층 수(TEXTURE_SIZE).
+        uint32_t maxTexture2D = 0;
+        uint32_t maxTexture3D = 0;
+        uint32_t maxTextureCube = 0;
+        uint32_t maxTextureArrayLayers = 0;
+        /// 렌더 타깃(패스) 너비·높이(TARGET_SIZE).
+        uint32_t maxTargetWidth = 0;
+        uint32_t maxTargetHeight = 0;
+        /// 색·깊이 타깃 표본 수 비트 마스크(표본 수 s 가 되면 비트 s — 1·2·4·8 만). 어느 포맷으로도 그 수를 못 하면 비트가 없습니다(MULTISAMPLE).
+        /// 포맷마다는 Graphics::supportsFormat(f, usage, samples) 로 묻습니다.
+        uint32_t colorSampleCounts = 0;
+        uint32_t depthSampleCounts = 0;
+        /// ComputePass::dispatch 의 축마다 그룹 수(넘으면 알리고 건너뜀).
+        uint32_t maxDispatchGroups[3] = {};
+        /// 작업 묶음(셰이더 local_size) 축마다 크기, 곱(호출 수), 공유 메모리(shared) 바이트.
+        uint32_t maxWorkgroupSize[3] = {};
+        uint32_t maxWorkgroupInvocations = 0;
+        uint32_t maxWorkgroupSharedBytes = 0;
+        /// 샘플러 비등방(SamplerCreationOptions::maxAnisotropy 는 이 값으로 줄여 씀). 비등방이 없으면 1.
+        uint32_t maxAnisotropy = 0;
+        /// 정점 속성 수와 정점 간격 바이트(VERTEX_INPUT_LIMIT).
+        uint32_t maxVertexAttributes = 0;
+        uint32_t maxVertexStride = 0;
+        /// TLAS 인스턴스 수(createTlas capacity)와 BLAS 하나의 삼각형 수(GfxFeature::RAY_QUERY).
+        uint32_t maxAccelInstances = 0;
+        uint64_t maxAccelPrimitives = 0;
     };
 
     /// 준고급 기능. Graphics::supports 로 묻습니다. 새 값은 맨 뒤에.

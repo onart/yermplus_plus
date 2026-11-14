@@ -180,6 +180,7 @@ namespace yr {
             std::vector<LUID> excluded;      // 스왑체인을 만들 수 없었던 어댑터
             uint32_t generation = 0;         // 디바이스를 만들 때마다 +1. 옛 디바이스의 스왑체인·리소스를 가려냄
             bool tearing = false;            // DXGI_FEATURE_PRESENT_ALLOW_TEARING. vsync 끔에 씁니다(설계 03 §2.4)
+            GfxLimits gfxLimits{};           // Graphics::limits(spec-19). 생성·기록 검사도 이 칸을 봅니다(createDevice 가 채움)
 #ifndef NDEBUG
             ID3D11InfoQueue* infoQueue{};    // 디버그 레이어가 있을 때만
 #endif
@@ -381,6 +382,40 @@ namespace yr {
                 if(FAILED(hr)) LOGWITH("Failed to create the push constant buffer:", static_cast<long>(hr));
                 ctx->pushDirty = true;
                 ctx->pushTail = PUSH_RING_SIZE;
+                // ---- 장치 한도 표(spec-19 GfxLimits). FL 11.0 이상(createDeviceOn 이 그 아래를 만들지 않음)의 API 상한이라 상수입니다.
+                // 리소스 하나의 크기만 VRAM 에 따른 식: min(max(128 MB, VRAM × 0.25), 2048 MB)(D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_*) ----
+                {
+                    GfxLimits& g = ctx->gfxLimits;
+                    g = GfxLimits{};
+                    const uint64_t vramMb = uint64_t(desc.DedicatedVideoMemory) >> 20;
+                    const uint64_t resourceMb = std::min<uint64_t>(std::max<uint64_t>(D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM,
+                        uint64_t(double(vramMb) * D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_B_TERM)), D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM);
+                    g.maxStorageBufferTotal = resourceMb << 20;
+                    g.maxStorageBufferBinding = std::min<uint64_t>(uint64_t(4) << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP, g.maxStorageBufferTotal);   // 원시 뷰 2^27 원소 × 4
+                    g.maxUniformBufferBinding = D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;   // 상수 4096 개(64 KiB)
+                    g.minStorageBufferOffsetAlignment = D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT;
+                    g.minUniformBufferOffsetAlignment = 256;   // 11.1 상수 버퍼 오프셋(16 상수) 단위
+                    g.maxTexture2D = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+                    g.maxTexture3D = D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION;
+                    g.maxTextureCube = D3D11_REQ_TEXTURECUBE_DIMENSION;
+                    g.maxTextureArrayLayers = D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION;
+                    g.maxTargetHeight = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+                    g.maxTargetWidth = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+                    // 표본 수: 그 수를 RGBA8_UNORM·D32_FLOAT 로 못 하면 장치가 못 하는 것(MULTISAMPLE)으로 봅니다
+                    for(uint32_t samples = 1; samples <= 8; samples *= 2) {
+                        if(Graphics::supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, samples)) g.colorSampleCounts |= samples;
+                        if(Graphics::supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, samples)) g.depthSampleCounts |= samples;
+                    }
+                    g.maxDispatchGroups[0] = g.maxDispatchGroups[1] = g.maxDispatchGroups[2] = D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
+                    g.maxWorkgroupSize[0] = D3D11_CS_THREAD_GROUP_MAX_X;
+                    g.maxWorkgroupSize[1] = D3D11_CS_THREAD_GROUP_MAX_Y;
+                    g.maxWorkgroupSize[2] = D3D11_CS_THREAD_GROUP_MAX_Z;
+                    g.maxWorkgroupInvocations = D3D11_CS_THREAD_GROUP_MAX_THREADS_PER_GROUP;
+                    g.maxWorkgroupSharedBytes = D3D11_CS_TGSM_REGISTER_COUNT * 4;   // 32 KiB
+                    g.maxAnisotropy = D3D11_REQ_MAXANISOTROPY;
+                    g.maxVertexAttributes = D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT;
+                    g.maxVertexStride = D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES;
+                }
                 LOGWITH("D3D11", name, "dedicated MB", desc.DedicatedVideoMemory >> 20, "tearing", ctx->tearing,
                     "feature level", ctx->device->GetFeatureLevel() == D3D_FEATURE_LEVEL_11_1 ? "11_1" : "11_0",
                     "runtime 11.1", ctx->context1 != nullptr, "cb offsetting", ctx->cbOffsetting);
@@ -717,7 +752,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.size > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16) {   // 상수 4096 개(64 KiB)
+        if(o.size > ctx->gfxLimits.maxUniformBufferBinding) {   // 상수 4096 개(64 KiB)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
             return {};
         }
@@ -860,7 +895,7 @@ namespace yr {
             return {};
         }
         // 원시 뷰 하나가 볼 수 있는 4 바이트 원소 수(2^27)
-        if(uint64_t(o.size) / 4 > (uint64_t(1) << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP)) {
+        if(o.size > ctx->gfxLimits.maxStorageBufferBinding) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
             return {};
         }
@@ -874,7 +909,7 @@ namespace yr {
         b->elementStride = o.dynamic ? (o.size + D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT - 1) / D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT * D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT : o.size;
         b->elementCount = o.count;
         const size_t size = size_t(b->elementStride) * o.count;
-        if(size > UINT32_MAX) {
+        if(uint64_t(size) > ctx->gfxLimits.maxStorageBufferTotal) {   // 리소스 하나의 크기(VRAM 에 따른 식, 2 GiB 이하)
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
             return {};
         }
@@ -1075,7 +1110,7 @@ namespace yr {
         const D3D11_FILTER_REDUCTION_TYPE reduction = o.compare ? D3D11_FILTER_REDUCTION_TYPE_COMPARISON : D3D11_FILTER_REDUCTION_TYPE_STANDARD;
         if(o.maxAnisotropy > 1) {
             sd.Filter = static_cast<D3D11_FILTER>(D3D11_ENCODE_ANISOTROPIC_FILTER(reduction));
-            sd.MaxAnisotropy = std::min<UINT>(o.maxAnisotropy, D3D11_REQ_MAXANISOTROPY);
+            sd.MaxAnisotropy = std::min<UINT>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy);
         }
         else {
             sd.Filter = static_cast<D3D11_FILTER>(D3D11_ENCODE_BASIC_FILTER(FILTERS[static_cast<size_t>(o.minFilter)],
@@ -1149,10 +1184,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        const uint32_t maxDim = cube ? D3D11_REQ_TEXTURECUBE_DIMENSION : volume ? D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION
-            : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        const uint32_t maxDim = cube ? ctx->gfxLimits.maxTextureCube : volume ? ctx->gfxLimits.maxTexture3D : ctx->gfxLimits.maxTexture2D;
         if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim)
-            || (array && o.arrayLayers > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)) {
+            || (array && o.arrayLayers > ctx->gfxLimits.maxTextureArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -1640,7 +1674,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(f, FormatUsage::COLOR_TARGET, tl.samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, tl.samples)
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & tl.samples)
                     ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
@@ -1657,7 +1691,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET, tl.samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, tl.samples)
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.depthSampleCounts & tl.samples)
                     ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
@@ -1697,7 +1731,7 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            if(stride > D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES || elementCount + count > MAX_ATTRS) {
+            if(stride > ctx->gfxLimits.maxVertexStride || elementCount + count > ctx->gfxLimits.maxVertexAttributes || elementCount + count > MAX_ATTRS) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
                 return {};
             }
@@ -2294,6 +2328,12 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 기능 수준 11_0 이면 늘 있습니다(CS 5.0). 병렬 기록은 없습니다(즉시형).
+    const GfxLimits& Graphics::limits() {
+        static const GfxLimits NONE{};
+        if(!ctx || !ctx->device) return NONE;
+        return ctx->gfxLimits;
+    }
+
     bool Graphics::supports(GfxFeature feature) {
         if(!ctx || !ctx->device) return false;
         switch(feature) {
@@ -2427,7 +2467,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || o.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
@@ -2484,13 +2524,13 @@ namespace yr {
         if(msaa) {
             for(uint32_t i = 0; i < colorCount; ++i) {
                 if(!supportsFormat(o.color[i].format, FormatUsage::COLOR_TARGET, samples)) {
-                    detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, samples)
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & samples)
                         ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                     return {};
                 }
             }
             if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET, samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, samples)
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.depthSampleCounts & samples)
                     ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
@@ -3943,9 +3983,9 @@ namespace yr {
         auto d = static_cast<ComputeData*>(state);
         if(!d->recording) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
         if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
-        constexpr uint32_t MAX_GROUPS = D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
-        if(x == 0 || y == 0 || z == 0 || x > MAX_GROUPS || y > MAX_GROUPS || z > MAX_GROUPS) {
-            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", MAX_GROUPS);
+        const uint32_t* maxGroups = ctx->gfxLimits.maxDispatchGroups;
+        if(x == 0 || y == 0 || z == 0 || x > maxGroups[0] || y > maxGroups[1] || z > maxGroups[2]) {
+            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", maxGroups[0], maxGroups[1], maxGroups[2]);
             return;
         }
         const ComputePipelineObject* po = d->pipeline;
@@ -4873,7 +4913,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || o.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }

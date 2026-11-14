@@ -298,6 +298,7 @@ namespace yr {
             bool failed = false;       // 어댑터·디바이스 요청 실패
             bool lost = false;         // 디바이스 소실
             WGPULimits limits = WGPU_LIMITS_INIT;
+            GfxLimits gfxLimits{};     // Graphics::limits(spec-19). 생성·기록 검사도 이 칸을 봅니다(디바이스를 받을 때 limits 로 채움)
             bool float32Filterable = false;
             bool compressionBC = false;     // texture-compression-bc(BC4·BC7)
             bool compressionETC2 = false;   // texture-compression-etc2(ETC2·EAC)
@@ -483,6 +484,34 @@ namespace yr {
             ++ctx->generation;
             ctx->limits = WGPU_LIMITS_INIT;
             wgpuDeviceGetLimits(device, &ctx->limits);
+            // ---- 장치 한도 표(spec-19 GfxLimits). 생성·기록 검사가 이 칸을 봅니다 ----
+            {
+                const WGPULimits& l = ctx->limits;
+                GfxLimits& g = ctx->gfxLimits;
+                g = GfxLimits{};
+                g.maxStorageBufferBinding = std::min<uint64_t>(l.maxStorageBufferBindingSize, l.maxBufferSize);
+                g.maxStorageBufferTotal = l.maxBufferSize;
+                g.maxUniformBufferBinding = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(l.maxUniformBufferBindingSize, l.maxBufferSize), UINT32_MAX));
+                g.minStorageBufferOffsetAlignment = l.minStorageBufferOffsetAlignment;
+                g.minUniformBufferOffsetAlignment = l.minUniformBufferOffsetAlignment;
+                g.maxTexture2D = l.maxTextureDimension2D;
+                g.maxTexture3D = l.maxTextureDimension3D;
+                g.maxTextureCube = l.maxTextureDimension2D;   // 큐브는 2D 한도를 씀
+                g.maxTextureArrayLayers = l.maxTextureArrayLayers;
+                g.maxTargetWidth = l.maxTextureDimension2D;
+                g.maxTargetHeight = l.maxTextureDimension2D;
+                g.colorSampleCounts = 1u | 4u;   // WebGPU 는 1·4 만
+                g.depthSampleCounts = 1u | 4u;
+                g.maxDispatchGroups[0] = g.maxDispatchGroups[1] = g.maxDispatchGroups[2] = l.maxComputeWorkgroupsPerDimension;
+                g.maxWorkgroupSize[0] = l.maxComputeWorkgroupSizeX;
+                g.maxWorkgroupSize[1] = l.maxComputeWorkgroupSizeY;
+                g.maxWorkgroupSize[2] = l.maxComputeWorkgroupSizeZ;
+                g.maxWorkgroupInvocations = l.maxComputeInvocationsPerWorkgroup;
+                g.maxWorkgroupSharedBytes = l.maxComputeWorkgroupStorageSize;
+                g.maxAnisotropy = 16;   // 사양의 maxAnisotropy 상한(clamp)
+                g.maxVertexAttributes = l.maxVertexAttributes;
+                g.maxVertexStride = l.maxVertexBufferArrayStride;
+            }
             ctx->float32Filterable = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
             ctx->compressionBC = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionBC);
             ctx->compressionETC2 = wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionETC2);
@@ -882,8 +911,8 @@ namespace yr {
             return {};
         }
         const uint64_t bindSize = alignUp(o.size, 16);
-        const uint64_t stride = o.dynamic ? alignUp(o.size, ctx->limits.minUniformBufferOffsetAlignment) : bindSize;
-        if(bindSize > ctx->limits.maxUniformBufferBindingSize || stride * o.count > ctx->limits.maxBufferSize) {
+        const uint64_t stride = o.dynamic ? alignUp(o.size, ctx->gfxLimits.minUniformBufferOffsetAlignment) : bindSize;
+        if(bindSize > ctx->gfxLimits.maxUniformBufferBinding || stride * o.count > ctx->limits.maxBufferSize) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
             return {};
         }
@@ -1002,8 +1031,8 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
-        const uint64_t stride = o.dynamic ? alignUp(o.size, ctx->limits.minStorageBufferOffsetAlignment) : o.size;
-        if(o.size > ctx->limits.maxStorageBufferBindingSize || stride * o.count > ctx->limits.maxBufferSize) {
+        const uint64_t stride = o.dynamic ? alignUp(o.size, ctx->gfxLimits.minStorageBufferOffsetAlignment) : o.size;
+        if(o.size > ctx->gfxLimits.maxStorageBufferBinding || stride * o.count > ctx->gfxLimits.maxStorageBufferTotal) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
             return {};
         }
@@ -1208,7 +1237,7 @@ namespace yr {
         d.lodMinClamp = std::max(0.0f, o.minLod);
         d.lodMaxClamp = std::max(d.lodMinClamp, o.maxLod);
         d.compare = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : WGPUCompareFunction_Undefined;
-        d.maxAnisotropy = static_cast<uint16_t>(std::min<uint32_t>(o.maxAnisotropy, 16));
+        d.maxAnisotropy = static_cast<uint16_t>(std::min<uint32_t>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy));
 
         auto s = std::make_unique<SamplerObject>();
         s->options = o;
@@ -1269,9 +1298,9 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        const uint32_t maxDim = volume ? ctx->limits.maxTextureDimension3D : ctx->limits.maxTextureDimension2D;
+        const uint32_t maxDim = cube ? ctx->gfxLimits.maxTextureCube : volume ? ctx->gfxLimits.maxTexture3D : ctx->gfxLimits.maxTexture2D;
         if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim)
-            || (array && o.arrayLayers > ctx->limits.maxTextureArrayLayers)) {
+            || (array && o.arrayLayers > ctx->gfxLimits.maxTextureArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -1655,7 +1684,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(tl.samples != 1 && (tl.samples != 4 || chain)) {
+        if(tl.samples != 1 && (!(ctx->gfxLimits.colorSampleCounts & tl.samples) || chain)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
             return {};
         }
@@ -1725,7 +1754,7 @@ namespace yr {
                 return {};
             }
             // 간격은 4 의 배수여야 합니다(사양 arrayStride).
-            if(stride > ctx->limits.maxVertexBufferArrayStride || stride % 4 || attributeCount + count > ctx->limits.maxVertexAttributes) {
+            if(stride > ctx->gfxLimits.maxVertexStride || stride % 4 || attributeCount + count > ctx->gfxLimits.maxVertexAttributes) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
                 return {};
             }
@@ -2468,6 +2497,12 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<WebGPUObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 WebGPU 코어에 있습니다. 병렬 기록은 없습니다(웹은 단일 스레드).
+    const GfxLimits& Graphics::limits() {
+        static const GfxLimits NONE{};
+        if(!ctx || !ctx->device) return NONE;
+        return ctx->gfxLimits;
+    }
+
     bool Graphics::supports(GfxFeature feature) {
         if(!ctx || !ctx->device) return false;
         switch(feature) {
@@ -2645,7 +2680,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > ctx->limits.maxTextureDimension2D || o.height > ctx->limits.maxTextureDimension2D) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
@@ -2692,7 +2727,7 @@ namespace yr {
         }
         const bool msaa = samples > 1;
         if(msaa) {
-            if(samples != 4) {
+            if(!(ctx->gfxLimits.colorSampleCounts & samples)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
                 return {};
             }
@@ -4069,9 +4104,9 @@ namespace yr {
         auto d = static_cast<ComputeData*>(state);
         if(!d->encoder) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
         if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
-        const uint32_t maxGroups = ctx->limits.maxComputeWorkgroupsPerDimension;
-        if(x == 0 || y == 0 || z == 0 || x > maxGroups || y > maxGroups || z > maxGroups) {
-            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", maxGroups);
+        const uint32_t* maxGroups = ctx->gfxLimits.maxDispatchGroups;
+        if(x == 0 || y == 0 || z == 0 || x > maxGroups[0] || y > maxGroups[1] || z > maxGroups[2]) {
+            YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", maxGroups[0], maxGroups[1], maxGroups[2]);
             return;
         }
 
@@ -4819,7 +4854,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > ctx->limits.maxTextureDimension2D || o.height > ctx->limits.maxTextureDimension2D) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }

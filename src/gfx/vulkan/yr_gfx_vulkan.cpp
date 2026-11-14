@@ -884,6 +884,7 @@ namespace yr {
 
             // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
             VkPhysicalDeviceLimits limits{};
+            GfxLimits gfxLimits{};                  // Graphics::limits(spec-19). 생성·기록 검사도 이 칸을 봅니다(createResourceObjects 가 채움)
             VmaAllocator vma{};
             bool lazyMemory = false;                // LAZILY_ALLOCATED 메모리 형이 있음(버리는 첨부를 지연 할당으로)
             bool noLazyTargets = false;             // 측정용 YR_VK_NO_LAZY=1: 버리는 첨부(MSAA 본체 포함)도 지연 할당 없이 보통 메모리로
@@ -910,6 +911,8 @@ namespace yr {
                 bool enabled = false;
                 GfxReason reason = GfxReason::API_VERSION;
                 VkDeviceSize scratchAlignment = 1;          // minAccelerationStructureScratchOffsetAlignment
+                uint64_t maxInstances = 0;                  // maxInstanceCount(GfxLimits::maxAccelInstances)
+                uint64_t maxPrimitives = 0;                 // maxPrimitiveCount(GfxLimits::maxAccelPrimitives)
                 // SNORM16X4 위치의 BLAS 를 float3 사본으로 빌드(R1, 2026-11-13): Adreno 740 은 그 형식에 AS_VERTEX_BUFFER 비트를 알리고 빌드도
                 // 되지만 광선이 안 맞음. Qualcomm 이면 켬, 시험용 YR_VK_SNORM_POSITION_COPY=1 이면 어디서나 켬.
                 bool snormPositionCopy = false;
@@ -1302,6 +1305,57 @@ namespace yr {
             }
             VkPhysicalDeviceMemoryProperties mp;
             vkGetPhysicalDeviceMemoryProperties(ctx->gpu, &mp);
+
+            // ---- 장치 한도 표(spec-19 GfxLimits). 생성·기록 검사가 이 칸을 봅니다 ----
+            {
+                const VkPhysicalDeviceLimits& l = props.limits;
+                GfxLimits& g = ctx->gfxLimits;
+                g = GfxLimits{};
+                if(ctx->features.compute) {
+                    g.maxStorageBufferBinding = l.maxStorageBufferRange;
+                    // 버퍼 하나 전체: 1.1 의 maxMemoryAllocationSize(할당 하나의 상한), 없으면 가장 큰 장치 로컬 힙
+                    uint64_t total = 0;
+                    auto getProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(ctx->instance, "vkGetPhysicalDeviceProperties2"));
+                    if(ctx->deviceApi >= VK_API_VERSION_1_1 && getProperties2) {
+                        VkPhysicalDeviceMaintenance3Properties m3{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES };
+                        VkPhysicalDeviceProperties2 props2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+                        props2.pNext = &m3;
+                        getProperties2(ctx->gpu, &props2);
+                        total = m3.maxMemoryAllocationSize;
+                    }
+                    if(total == 0) {
+                        for(uint32_t h = 0; h < mp.memoryHeapCount; ++h) {
+                            if(mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) total = std::max<uint64_t>(total, mp.memoryHeaps[h].size);
+                        }
+                    }
+                    g.maxStorageBufferTotal = total;
+                    g.maxStorageBufferBinding = std::min<uint64_t>(g.maxStorageBufferBinding, total);   // 바인딩은 버퍼 하나보다 클 수 없음
+                    g.minStorageBufferOffsetAlignment = static_cast<uint32_t>(l.minStorageBufferOffsetAlignment);
+                    for(uint32_t a = 0; a < 3; ++a) {
+                        g.maxDispatchGroups[a] = l.maxComputeWorkGroupCount[a];
+                        g.maxWorkgroupSize[a] = l.maxComputeWorkGroupSize[a];
+                    }
+                    g.maxWorkgroupInvocations = l.maxComputeWorkGroupInvocations;
+                    g.maxWorkgroupSharedBytes = l.maxComputeSharedMemorySize;
+                }
+                g.maxUniformBufferBinding = l.maxUniformBufferRange;
+                g.minUniformBufferOffsetAlignment = static_cast<uint32_t>(l.minUniformBufferOffsetAlignment);
+                g.maxTexture2D = l.maxImageDimension2D;
+                g.maxTexture3D = l.maxImageDimension3D;
+                g.maxTextureCube = l.maxImageDimensionCube;
+                g.maxTextureArrayLayers = l.maxImageArrayLayers;
+                g.maxTargetWidth = l.maxFramebufferWidth;
+                g.maxTargetHeight = l.maxFramebufferHeight;
+                g.colorSampleCounts = l.framebufferColorSampleCounts & 0xFu;   // 비트 s = 표본 s(VK_SAMPLE_COUNT_s_BIT 와 같은 값), 1·2·4·8 만
+                g.depthSampleCounts = l.framebufferDepthSampleCounts & 0xFu;
+                g.maxAnisotropy = ctx->features.anisotropy ? std::max(1u, static_cast<uint32_t>(l.maxSamplerAnisotropy)) : 1u;
+                g.maxVertexAttributes = l.maxVertexInputAttributes;
+                g.maxVertexStride = l.maxVertexInputBindingStride;
+                if(ctx->rq.enabled) {
+                    g.maxAccelInstances = static_cast<uint32_t>(std::min<uint64_t>(ctx->rq.maxInstances, UINT32_MAX));
+                    g.maxAccelPrimitives = ctx->rq.maxPrimitives;
+                }
+            }
             ctx->lazyMemory = false;
             for(uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
                 if(mp.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) ctx->lazyMemory = true;
@@ -1435,6 +1489,7 @@ namespace yr {
                 VkPhysicalDeviceRayQueryFeaturesKHR rqFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
                 GfxReason rqReason = GfxReason::NONE;
                 VkDeviceSize scratchAlignment = 1;
+                uint64_t asMaxInstances = 0, asMaxPrimitives = 0;
                 if(deviceApi < VK_API_VERSION_1_2) rqReason = GfxReason::API_VERSION;
                 else {
                     for(const char* e : RAY_QUERY_EXTENSIONS) if(!hasDeviceExtension(gpu, e)) rqReason = GfxReason::DEVICE_EXTENSION;
@@ -1455,6 +1510,8 @@ namespace yr {
                     props2.pNext = &asProps;
                     getProperties2(gpu, &props2);
                     scratchAlignment = std::max<VkDeviceSize>(1, asProps.minAccelerationStructureScratchOffsetAlignment);
+                    asMaxInstances = asProps.maxInstanceCount;
+                    asMaxPrimitives = asProps.maxPrimitiveCount;
                 }
                 if(rqReason == GfxReason::NONE) {
                     // 켤 것만 남깁니다(물은 값에는 쓰지 않는 기능도 켜져 있음). 나머지 기능은 Features2 의 features 로.
@@ -1496,6 +1553,8 @@ namespace yr {
                 ctx->rq.enabled = rqReason == GfxReason::NONE;
                 ctx->rq.reason = rqReason;
                 ctx->rq.scratchAlignment = scratchAlignment;
+                ctx->rq.maxInstances = asMaxInstances;
+                ctx->rq.maxPrimitives = asMaxPrimitives;
                 {
                     constexpr uint32_t VENDOR_QUALCOMM = 0x5143;
 #if defined(_MSC_VER)
@@ -2603,7 +2662,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.size > ctx->limits.maxUniformBufferRange) {
+        if(o.size > ctx->gfxLimits.maxUniformBufferBinding) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
             return {};
         }
@@ -2612,7 +2671,7 @@ namespace yr {
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
-        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->limits.minUniformBufferOffsetAlignment) : o.size);
+        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->gfxLimits.minUniformBufferOffsetAlignment) : o.size);
         b->elementCount = o.count;
         b->size = VkDeviceSize(b->elementStride) * o.count;
         b->usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
@@ -2718,7 +2777,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::WRITABLE_UPDATE);
             return {};
         }
-        if(o.size > ctx->limits.maxStorageBufferRange) {
+        if(o.size > ctx->gfxLimits.maxStorageBufferBinding) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
             return {};
         }
@@ -2728,9 +2787,13 @@ namespace yr {
         b->dynamic = o.dynamic;
         b->writable = o.writable;
         b->elementSize = o.size;
-        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->limits.minStorageBufferOffsetAlignment) : o.size);
+        b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->gfxLimits.minStorageBufferOffsetAlignment) : o.size);
         b->elementCount = o.count;
         b->size = VkDeviceSize(b->elementStride) * o.count;
+        if(b->size > ctx->gfxLimits.maxStorageBufferTotal) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::STORAGE_BUFFER_SIZE);
+            return {};
+        }
         b->usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
             | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
 
@@ -2985,7 +3048,7 @@ namespace yr {
         // 이방성은 장치 기능이 있을 때만, 상한으로 줄여서. 없으면 끈 채로 만듭니다.
         if(o.maxAnisotropy > 1 && ctx->features.anisotropy) {
             info.anisotropyEnable = VK_TRUE;
-            info.maxAnisotropy = std::min(static_cast<float>(o.maxAnisotropy), ctx->limits.maxSamplerAnisotropy);
+            info.maxAnisotropy = std::min(static_cast<float>(o.maxAnisotropy), static_cast<float>(ctx->gfxLimits.maxAnisotropy));
         }
         info.compareEnable = o.compare ? VK_TRUE : VK_FALSE;
         info.compareOp = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : VK_COMPARE_OP_ALWAYS;
@@ -3045,7 +3108,7 @@ namespace yr {
             return {};
         }
         // 깊이 텍스처는 렌더 타깃(G3)에서 생깁니다. 데이터에서 올리는 길은 두지 않습니다.
-        const uint32_t maxDim = cube ? ctx->limits.maxImageDimensionCube : volume ? ctx->limits.maxImageDimension3D : ctx->limits.maxImageDimension2D;
+        const uint32_t maxDim = cube ? ctx->gfxLimits.maxTextureCube : volume ? ctx->gfxLimits.maxTexture3D : ctx->gfxLimits.maxTexture2D;
         if(isDepthFormat(o.format)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::DEPTH_TEXTURE);
             return {};
@@ -3054,7 +3117,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim) || (array && o.arrayLayers > ctx->limits.maxImageArrayLayers)) {
+        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim) || (array && o.arrayLayers > ctx->gfxLimits.maxTextureArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -3267,7 +3330,7 @@ namespace yr {
             if(usage != FormatUsage::COLOR_TARGET && usage != FormatUsage::DEPTH_TARGET) return false;
             if(formatBaseType(format) != ShaderBaseType::FLOAT) return false;   // 정수 MSAA 는 없음(resolve 가 평균, spec-04r G10c)
             const bool color = usage == FormatUsage::COLOR_TARGET;
-            const VkSampleCountFlags limit = color ? ctx->limits.framebufferColorSampleCounts : ctx->limits.framebufferDepthSampleCounts;
+            const VkSampleCountFlags limit = color ? ctx->gfxLimits.colorSampleCounts : ctx->gfxLimits.depthSampleCounts;
             if(!(limit & samples)) return false;
             VkImageFormatProperties ip{};
             if(vkGetPhysicalDeviceImageFormatProperties(ctx->gpu, vf, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
@@ -3556,7 +3619,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(f, FormatUsage::COLOR_TARGET, tl.samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->limits.framebufferColorSampleCounts & tl.samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & tl.samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
             colorFormats[i] = toVkFormat(f);
@@ -3573,7 +3636,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET, tl.samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->limits.framebufferDepthSampleCounts & tl.samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.depthSampleCounts & tl.samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
             depthFormat = toVkFormat(tl.depthStencil);
@@ -3600,7 +3663,7 @@ namespace yr {
         constexpr uint32_t COMPONENT_BYTES[7] = { 4, 1, 2, 4, 1, 2, 4 };
         static_assert(std::size(VERTEX_FORMATS) == static_cast<size_t>(VertexType::U32) + 1, "VertexType");
 
-        const uint32_t maxAttrs = ctx->limits.maxVertexInputAttributes;
+        const uint32_t maxAttrs = ctx->gfxLimits.maxVertexAttributes;
         std::vector<const VertexAttribute*> byLocation(maxAttrs, nullptr);   // 셰이더 입력 대조용
         VkVertexInputAttributeDescription attrs[64]{};
         VkVertexInputBindingDescription bindings[2]{};
@@ -3614,7 +3677,7 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            if(stride > ctx->limits.maxVertexInputBindingStride || attrCount + count > maxAttrs || attrCount + count > std::size(attrs)) {
+            if(stride > ctx->gfxLimits.maxVertexStride || attrCount + count > maxAttrs || attrCount + count > std::size(attrs)) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
                 return {};
             }
@@ -4111,6 +4174,10 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
+        if(count / 3 > ctx->gfxLimits.maxAccelPrimitives) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::ACCEL_SIZE);
+            return {};
+        }
 
         auto a = std::make_unique<AccelObject>();
         a->kind = AccelerationStructureKind::BOTTOM_LEVEL;
@@ -4195,6 +4262,10 @@ namespace yr {
         collectRetired();
         if(capacity == 0) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(capacity > ctx->gfxLimits.maxAccelInstances) {
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::ACCEL_SIZE);
             return {};
         }
         auto a = std::make_unique<AccelObject>();
@@ -4776,6 +4847,12 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다.
+    const GfxLimits& Graphics::limits() {
+        static const GfxLimits NONE{};
+        if(!ctx || !ctx->device) return NONE;
+        return ctx->gfxLimits;
+    }
+
     bool Graphics::supports(GfxFeature feature) {
         if(!ctx || !ctx->device) return false;
         switch(feature) {
@@ -5005,7 +5082,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > ctx->limits.maxFramebufferWidth || o.height > ctx->limits.maxFramebufferHeight) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
@@ -5061,12 +5138,12 @@ namespace yr {
         if(msaa) {
             for(uint32_t i = 0; i < colorCount; ++i) {
                 if(!supportsFormat(o.color[i].format, FormatUsage::COLOR_TARGET, samples)) {
-                    detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->limits.framebufferColorSampleCounts & samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                     return {};
                 }
             }
             if(hasDepth && !supportsFormat(dt.format, FormatUsage::DEPTH_TARGET, samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->limits.framebufferDepthSampleCounts & samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.depthSampleCounts & samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
         }
@@ -7135,7 +7212,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > ctx->limits.maxFramebufferWidth || o.height > ctx->limits.maxFramebufferHeight) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
@@ -7836,7 +7913,7 @@ namespace yr {
         auto d = static_cast<ComputeData*>(state);
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::dispatch outside recording"); return; }
         if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatch without a pipeline — is this a mistake?"); return; }
-        const uint32_t* maxCount = ctx->limits.maxComputeWorkGroupCount;
+        const uint32_t* maxCount = ctx->gfxLimits.maxDispatchGroups;
         if(x == 0 || y == 0 || z == 0 || x > maxCount[0] || y > maxCount[1] || z > maxCount[2]) {
             YR_DEBUG_ALERT("ComputePass::dispatch group count", x, y, z, "is 0 or exceeds the device limit", maxCount[0], maxCount[1], maxCount[2]);
             return;

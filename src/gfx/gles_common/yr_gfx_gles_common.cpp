@@ -156,6 +156,7 @@ namespace yr {
             GLint maxStageUbos[2]{}, maxStageUnits[2]{};   // 0 정점, 1 조각
             GLint maxVertexAttribs = 0;
             float maxAnisotropy = 1.0f;   // EXT_texture_filter_anisotropic 이 없으면 1
+            GfxLimits gfxLimits{};        // Graphics::limits(spec-19). 생성 검사도 이 칸을 봅니다(init 이 위 값들로 채움). 컴퓨트 칸은 0
             bool anisotropy = false;
             bool colorBufferHalfFloat = false;   // RGBA16F 렌더 타깃(ES 3.2 코어, EXT_color_buffer_half_float, EXT_color_buffer_float)
             bool colorBufferFloat = false;       // R32F 렌더 타깃(ES 3.2 코어, EXT_color_buffer_float)
@@ -360,6 +361,28 @@ namespace yr {
         ctx->bound.samplers.assign(size_t(ctx->maxUnits), 0);
         GLPlatform::queryCaps(&ctx->caps);
         ctx->compressionEtc2 = ctx->caps.etc2Core || etcExt;
+        // ---- 장치 한도 표(spec-19 GfxLimits). 생성 검사가 이 칸을 봅니다. 컴퓨트·저장 버퍼·가속 구조가 없어 그 칸은 0 ----
+        {
+            GfxLimits& g = ctx->gfxLimits;
+            g = GfxLimits{};
+            g.maxUniformBufferBinding = uint32_t(std::max(ctx->maxUboSize, 0));
+            g.minUniformBufferOffsetAlignment = uint32_t(ctx->uboAlignment);
+            g.maxTexture2D = uint32_t(std::max(ctx->maxTextureSize, 0));
+            g.maxTexture3D = uint32_t(std::max(ctx->max3DSize, 0));
+            g.maxTextureCube = uint32_t(std::max(ctx->maxCubeSize, 0));
+            g.maxTextureArrayLayers = uint32_t(std::max(ctx->maxArrayLayers, 0));
+            g.maxTargetWidth = uint32_t(std::max(std::min(ctx->maxTextureSize, ctx->maxViewport[0]), 0));   // 타깃은 텍스처이기도 함
+            g.maxTargetHeight = uint32_t(std::max(std::min(ctx->maxTextureSize, ctx->maxViewport[1]), 0));
+            for(uint32_t samples = 1; samples <= 8; samples *= 2) {   // GL_MAX_SAMPLES 까지(포맷마다는 GL_SAMPLES — supportsFormat)
+                if(GLint(samples) <= std::max(ctx->maxSamples, 1)) {
+                    g.colorSampleCounts |= samples;
+                    g.depthSampleCounts |= samples;
+                }
+            }
+            g.maxAnisotropy = std::max(1u, uint32_t(ctx->maxAnisotropy));
+            g.maxVertexAttributes = uint32_t(std::max(ctx->maxVertexAttribs, 0));
+            g.maxVertexStride = uint32_t(std::max(ctx->caps.maxAttribStride, 0));
+        }
 
         glEnable(GL_SCISSOR_TEST);
         glDisable(GL_DITHER);   // 기본 켜짐(GL 1.0 유산). 다른 백엔드엔 디더가 없어 끔 — Adreno(S23)는 8비트 지우기·쓰기를 픽셀마다 ±1 흩뜨림
@@ -621,7 +644,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.size > uint32_t(ctx->maxUboSize)) {
+        if(o.size > ctx->gfxLimits.maxUniformBufferBinding) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
             return {};
         }
@@ -630,7 +653,7 @@ namespace yr {
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
-        const uint32_t align = uint32_t(ctx->uboAlignment);
+        const uint32_t align = ctx->gfxLimits.minUniformBufferOffsetAlignment;
         const uint32_t padded = (o.size + 15) / 16 * 16;   // std140 블록 크기는 16 의 배수
         b->elementStride = o.dynamic ? (o.size + align - 1) / align * align : padded;
         b->elementCount = o.count;
@@ -807,7 +830,7 @@ namespace yr {
         glSamplerParameterf(g, GL_TEXTURE_MIN_LOD, o.minLod);
         glSamplerParameterf(g, GL_TEXTURE_MAX_LOD, o.maxLod);
         // 이방성은 EXT_texture_filter_anisotropic 이 있을 때만 장치 상한으로 줄여 넣습니다(없으면 이방성 없이 — 필터는 주어진 대로)
-        if(ctx->anisotropy) glSamplerParameterf(g, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(float(o.maxAnisotropy), ctx->maxAnisotropy));
+        if(ctx->anisotropy) glSamplerParameterf(g, GL_TEXTURE_MAX_ANISOTROPY_EXT, float(std::min(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy)));
         if(o.compare) {
             glSamplerParameteri(g, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
             glSamplerParameteri(g, GL_TEXTURE_COMPARE_FUNC, GLint(COMPARE_OPS[static_cast<size_t>(o.compareOp)]));
@@ -874,8 +897,8 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        const uint32_t maxDim = uint32_t(cube ? ctx->maxCubeSize : volume ? ctx->max3DSize : ctx->maxTextureSize);
-        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim) || (array && o.arrayLayers > uint32_t(ctx->maxArrayLayers))) {
+        const uint32_t maxDim = cube ? ctx->gfxLimits.maxTextureCube : volume ? ctx->gfxLimits.maxTexture3D : ctx->gfxLimits.maxTexture2D;
+        if(o.width > maxDim || o.height > maxDim || (volume && o.depth > maxDim) || (array && o.arrayLayers > ctx->gfxLimits.maxTextureArrayLayers)) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TEXTURE_SIZE);
             return {};
         }
@@ -1292,7 +1315,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(f, FormatUsage::COLOR_TARGET, tl.samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, GLint(tl.samples) <= ctx->maxSamples ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & tl.samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
             colorCount = i + 1;
@@ -1307,7 +1330,7 @@ namespace yr {
                 return {};
             }
             if(!supportsFormat(tl.depthStencil, FormatUsage::DEPTH_TARGET, tl.samples)) {
-                detail::setGfxResult(GfxResult::UNSUPPORTED, GLint(tl.samples) <= ctx->maxSamples ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & tl.samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                 return {};
             }
         }
@@ -1332,7 +1355,7 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            if(stride > uint32_t(ctx->caps.maxAttribStride) || attrCount + count > uint32_t(ctx->maxVertexAttribs)) {
+            if(stride > ctx->gfxLimits.maxVertexStride || attrCount + count > ctx->gfxLimits.maxVertexAttributes) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_INPUT_LIMIT);
                 return {};
             }
@@ -1882,6 +1905,12 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
+    const GfxLimits& Graphics::limits() {
+        static const GfxLimits NONE{};
+        if(!ctx) return NONE;
+        return ctx->gfxLimits;
+    }
+
     bool Graphics::supports(GfxFeature feature) {
         // SUBPASS: 사슬을 framebuffer fetch 로 엮을 수 있음(깊이 입력 사슬은 ARM 깊이 fetch 도 있어야 엮임 — RenderPassChain::merged 가 사슬마다)
         // DEPTH_RESOLVE_MODES·COLOR_RESOLVE_SAMPLE_ZERO: 다중 표본 텍스처가 없어 resolve 는 blit 뿐(깊이는 구현이 고른 표본 하나) — 거짓
@@ -1983,8 +2012,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > uint32_t(std::min(ctx->maxTextureSize, ctx->maxViewport[0]))
-            || o.height > uint32_t(std::min(ctx->maxTextureSize, ctx->maxViewport[1]))) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
@@ -2029,7 +2057,7 @@ namespace yr {
             for(uint32_t i = 0; i < colorCount + (hasDepth ? 1 : 0); ++i) {
                 const bool isDepth = i == colorCount;
                 if(!supportsFormat(isDepth ? dt.format : o.color[i].format, isDepth ? FormatUsage::DEPTH_TARGET : FormatUsage::COLOR_TARGET, samples)) {
-                    detail::setGfxResult(GfxResult::UNSUPPORTED, GLint(samples) <= ctx->maxSamples ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, (ctx->gfxLimits.colorSampleCounts & samples) ? GfxReason::FORMAT_MULTISAMPLE : GfxReason::MULTISAMPLE);
                     return {};
                 }
             }
@@ -3887,8 +3915,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(o.width > uint32_t(std::min(ctx->maxTextureSize, ctx->maxViewport[0]))
-            || o.height > uint32_t(std::min(ctx->maxTextureSize, ctx->maxViewport[1]))) {
+        if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }

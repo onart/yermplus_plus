@@ -112,6 +112,8 @@ namespace yr {
         /// samples 는 표본 수 1·2·4·8 이고, 1 밖은 COLOR_TARGET·DEPTH_TARGET 에서만 참이 될 수 있습니다(다중 표본 텍스처를 샘플링·저장하는 길은 없음).
         /// WebGPU 는 4 만, GLES 3.0·WebGL2 는 렌더버퍼 한도(GL_MAX_SAMPLES·포맷마다 GL_SAMPLES)까지입니다. 엔진은 표본 수를 내리지 않습니다.
         static bool supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples = 1);
+        /// 장치 한도(yr_gfx_resource.h 의 GfxLimits, spec-19). 디바이스가 없으면 모두 0 인 표.
+        static const GfxLimits& limits();
 
         // ---- 복사·읽기 (yr_gfx_resource.h 의 복사·읽기 절). tick 스레드 전용 ----------------------------
         /// 복사 받는 쪽을 원본에 맞춰 만듭니다. width·height 가 0 이면 원본 전체 크기입니다. 실패하면 빈 핸들(lastResult·lastReason).
