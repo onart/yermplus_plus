@@ -307,6 +307,7 @@ namespace yr {
         StorageBuffer volumeStaging; // 슬롯마다 이번 SH(12 단어, probe_volume_shade → 적용)
         uint32_t volumeCapacity = 0; // 부피 슬롯 자원 수(0 = 부피 자원 없음)
         uint32_t volumeRayFit = 0;   // 광선·맞음 버퍼를 잡을 때의 volumeRaysPerCell
+        uint32_t volumeCapLimit = ~0u;   // 장치가 광선·맞음 버퍼 크기를 거절해 배운 부피 슬롯 상한(~0 = 없음, fitTrace)
         uint32_t volumeSlots = 0;    // 이번 실행 부피 슬롯 상한(0 = 부피 갱신 안 함)
         int32_t centerCells[4][3]{};       // 계단마다 가운데(칸 단위, 마지막 실행 때)
         int32_t previousCells[4][3]{};     // 그 앞 실행의 가운데(무효화 — 고리 주소에서 새로 든 칸)

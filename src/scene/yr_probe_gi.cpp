@@ -186,6 +186,7 @@ namespace yr {
         for (vec3& c : centers) { c = vec3(0.0f); }
         volumeWords = volumeStaging = StorageBuffer();   // 칸 수가 바뀔 수 있음 → fitTrace 가 다시 잡음
         volumeCapacity = 0;
+        volumeCapLimit = ~0u;   // 칸 수·광선 수가 바뀌면 다시 배움
         volumeSlots = 0;
         volumeFresh = true;
         fitSurface();
@@ -378,18 +379,40 @@ namespace yr {
         const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
         const uint32_t volumeBase = budget.volumeUpdateFraction > 0.0f
             ? std::min(cells, std::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
-        const uint32_t volumeCap = volumeBase ? std::min(volumeBase + budget.focusRayLimit / budget.volumeRaysPerCell, GROUP_MAX) : 0u;
+        // 장치가 광선·맞음 버퍼 크기를 거절해 배운 부피 상한(아래)을 먼저 적용합니다 — 그래야 다음 프레임에 다시 만들지 않습니다.
+        // 표면 슬롯·광선 수가 바뀌면 바이트 계산이 달라지므로 다시 배웁니다.
+        if (capacity != slotCapacity || budget.raysPerProbe != rayCapacity || budget.volumeRaysPerCell != volumeRayFit) { volumeCapLimit = ~0u; }
+        uint32_t volumeCap = volumeBase ? std::min({ volumeBase + budget.focusRayLimit / budget.volumeRaysPerCell, GROUP_MAX, volumeCapLimit }) : 0u;
         if (capacity != slotCapacity || budget.raysPerProbe != rayCapacity || volumeCap != volumeCapacity || budget.volumeRaysPerCell != volumeRayFit
             || !rays) {
             StorageBufferCreationOptions so;
             so.size = (SELECT_LIST + capacity) * 4;
             so.writable = true;
             StorageBuffer madeSelect = Graphics::createStorageBuffer(so);
+            // 광선·맞음은 표면 슬롯 × R + 부피 슬롯 × Rv 칸 하나의 저장 버퍼입니다. 장치의 저장 버퍼 바인딩 한도를 넘어 거절되면
+            // (UNSUPPORTED·STORAGE_BUFFER_SIZE, 예: Adreno 740 의 128 MiB) 부피 슬롯 상한을 반씩 줄여 다시 만들고 그 상한을 기억합니다.
+            // 한 프레임에 갱신하는 부피 칸이 줄 뿐(volumeSlots ≤ volumeCapacity) 결과의 뜻은 같습니다. 표면만으로도 넘으면 실패입니다.
             StorageBufferCreationOptions ro;
-            ro.size = (capacity * budget.raysPerProbe + volumeCap * budget.volumeRaysPerCell) * RAY_BYTES;
             ro.writable = true;
-            StorageBuffer madeRays = Graphics::createStorageBuffer(ro);
-            StorageBuffer madeHits = Graphics::createStorageBuffer(ro);
+            StorageBuffer madeRays, madeHits;
+            GfxResult failed = GfxResult::OK;
+            bool reduced = false;
+            for (;;) {
+                ro.size = (capacity * budget.raysPerProbe + volumeCap * budget.volumeRaysPerCell) * RAY_BYTES;
+                madeRays = Graphics::createStorageBuffer(ro);
+                if (madeRays) { madeHits = Graphics::createStorageBuffer(ro); }
+                if (madeRays && madeHits) { break; }
+                failed = Graphics::lastResult();
+                if (failed != GfxResult::UNSUPPORTED || Graphics::lastReason() != GfxReason::STORAGE_BUFFER_SIZE || volumeCap <= 1) { break; }
+                madeRays = madeHits = StorageBuffer();
+                volumeCap /= 2;
+                volumeCapLimit = volumeCap;
+                reduced = true;
+                failed = GfxResult::OK;
+            }
+            if (madeRays && madeHits && reduced) {
+                YR_LOG("[ProbeGI] storage buffer limit: volume slots capped at %u (rays %u bytes)\n", volumeCap, ro.size);
+            }
             StorageBuffer madeWords, madeStaging;
             if (volumeCap) {   // 칸 상태는 0(새로)으로 시작 — 값은 남고 고르기만 새로 시작
                 const std::vector<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap, 0u);
@@ -404,8 +427,10 @@ namespace yr {
                 madeStaging = Graphics::createStorageBuffer(to);
             }
             if (!madeSelect || !madeRays || !madeHits || (volumeCap && (!madeWords || !madeStaging))) {
-                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                    YR_DEBUG_ALERT("ProbeGI: 추적 버퍼", static_cast<uint32_t>(Graphics::lastResult()), capacity, volumeCap);
+                // 결과는 실패한 생성의 것(광선·맞음이 실패했으면 그 결과 — lastResult 는 뒤의 성공한 생성으로 덮였을 수 있음)
+                const GfxResult why = failed != GfxResult::OK ? failed : Graphics::lastResult();
+                if (why != GfxResult::DEVICE_LOST) {
+                    YR_DEBUG_ALERT("ProbeGI: 추적 버퍼", static_cast<uint32_t>(why), capacity, volumeCap);
                 }
                 return false;
             }
