@@ -81,8 +81,18 @@ if defined YR_VCVARS (
     echo [build] compiler env: %YR_VCVARS%
     call "%YR_VCVARS%" >nul
 )
+rem The presets leave the generator open. When this script configures, it
+rem picks Ninja if it is on PATH (vcvars puts the one shipped with Visual
+rem Studio there): it builds in parallel, unlike the NMake default. Without
+rem Ninja, or when CMAKE_GENERATOR is set, CMake's own choice stands. An
+rem existing build folder keeps the generator it was configured with.
+set "WIN_GEN="
+if not defined CMAKE_GENERATOR (
+    where ninja >nul 2>&1
+    if not errorlevel 1 set "WIN_GEN=-G Ninja"
+)
 if not exist "%YR_ROOT%\build\windows-%CFG%\CMakeCache.txt" (
-    cmake --preset windows-%CFG% || (set "RC=1" & goto :finish)
+    cmake --preset windows-%CFG% %WIN_GEN% || (set "RC=1" & goto :finish)
 )
 cmake --build "%YR_ROOT%\build\windows-%CFG%" --config %CONFIG% --target yerm_%BACKEND% || (set "RC=1" & goto :finish)
 echo [build] OK  %YR_ROOT%\build\windows-%CFG%\bin\%CONFIG%\yerm_%BACKEND%.exe

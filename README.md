@@ -125,6 +125,10 @@ yr_add_backend(metal API METAL DIR gfx/metal LINK yr::metal)
 **프리셋은 제너레이터를 지정하지 않습니다.** CMake가 그 머신의 기본 빌드 도구를 고릅니다 —
 Visual Studio가 있으면 솔루션, 리눅스면 Makefile 식으로. 다른 걸 쓰려면 `CMAKE_GENERATOR`
 환경 변수나 `-G`로 덮어쓰면 됩니다. 리포 쪽에 도구 이름이 박혀 있지 않습니다.
+다만 `scripts/build.bat`·`build.sh`가 빌드 폴더를 처음 구성할 때는, `CMAKE_GENERATOR`가 없고 PATH에
+`ninja`가 있으면 `-G Ninja`를 붙입니다(Visual Studio가 함께 배포하는 것을 vcvars가 PATH에 넣음).
+개발자 명령 프롬프트의 기본값인 NMake Makefiles는 한 파일씩 직렬로 짓기 때문입니다(yerm_vulkan 처음부터 114초 대 Ninja 20초).
+ninja가 없으면 CMake의 선택 그대로 갑니다. 이미 구성한 폴더는 처음 제너레이터를 유지하므로, 바꾸려면 그 폴더를 지우고 다시 구성합니다.
 
 ```bash
 cmake --workflow --preset windows-debug

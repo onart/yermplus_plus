@@ -45,7 +45,11 @@ done
 case "$TARGET" in
 linux-*)
     backend="${TARGET#linux-}"
-    [[ -f "$ROOT/build/linux-$cfg/CMakeCache.txt" ]] || cmake --preset "linux-$cfg"
+    # 프리셋은 제너레이터를 비워 둡니다. 여기서 구성할 때는 ninja 가 있으면 Ninja(병렬)를, 없거나 CMAKE_GENERATOR 가 있으면 CMake 의 선택을 씁니다.
+    # 이미 구성한 폴더는 그 제너레이터 그대로입니다.
+    gen=()
+    [[ -z "${CMAKE_GENERATOR:-}" ]] && command -v ninja >/dev/null 2>&1 && gen=(-G Ninja)
+    [[ -f "$ROOT/build/linux-$cfg/CMakeCache.txt" ]] || cmake --preset "linux-$cfg" "${gen[@]}"
     cmake --build "$ROOT/build/linux-$cfg" --config "$CONFIG" --target "yerm_${backend}"
     echo "[build] OK  $ROOT/build/linux-$cfg/bin/$CONFIG/yerm_${backend}"
     ;;
