@@ -65,6 +65,9 @@ namespace yr {
         uint32_t useCount() const { return *this ? static_cast<const Derived*>(this)->countOwners() : 0; }
         const T& get() const { return value; }
         explicit operator bool() const { return !(value == Derived::NONE); }
+    protected:
+        /// 카운터를 건드리지 않고 값을 꺼내 비웁니다. 소유를 다른 Derived 로 옮길 때(SharedPtr 의 변환 이동 등) Derived 가 씁니다.
+        T takeValue() { return std::exchange(value, Derived::NONE); }
     private:
         Derived& derivedMut() const { return const_cast<Derived&>(static_cast<const Derived&>(*this)); }
         T value;
