@@ -45,7 +45,8 @@ namespace yr {
             return l;
         }
 
-        /// 타입별 셀 풀의 트림 함수. 타입 수가 고정이라 한 번 들어오면 빠지지 않습니다.
+        /// 타입별 셀 풀의 트림 함수. 타입 수가 고정이라 한 번 들어오면 빠지지 않습니다(동적 꼴은 내리는 모듈의 것을
+        /// detail::forgetModuleCode 가 뺌 — 다시 올린 모듈이 자기 것을 다시 등록).
         std::vector<void (*)()>& poolTrims() {
             static std::vector<void (*)()> v;
             return v;
@@ -131,4 +132,17 @@ namespace yr {
         delete reapPass; reapPass = nullptr;
         delete trimPass; trimPass = nullptr;
     }
+
+#if defined(YR_ENGINE_DLL)
+    namespace detail {
+        void forgetModuleCode(const void* begin, size_t bytes) {
+            const uintptr_t lo = reinterpret_cast<uintptr_t>(begin), hi = lo + bytes;
+            auto& v = poolTrims();
+            for (size_t i = v.size(); i-- > 0;) {
+                const uintptr_t f = reinterpret_cast<uintptr_t>(v[i]);
+                if (f >= lo && f < hi) { v.erase(v.begin() + ptrdiff_t(i)); }
+            }
+        }
+    }
+#endif
 }

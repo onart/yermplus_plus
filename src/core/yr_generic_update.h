@@ -1,6 +1,10 @@
 #ifndef YR_GENERIC_UPDATE_H_
 #define YR_GENERIC_UPDATE_H_
 
+#include "yr_engine_dll.h"
+#if defined(YR_ENGINE_DLL)
+#include <typeinfo>
+#endif
 #include "yr_piecewise.h"
 #include "yr_ptrmap.h"
 #include "yr_shared.h"
@@ -68,8 +72,18 @@ namespace yr {
         static_assert(CELLS >= 2, "blockBytes 가 너무 작습니다");
 
         static CellPool& instance() {
+#if defined(YR_ENGINE_DLL)
+            // 동적 꼴(spec-17 T5): 모듈마다 갈라지지 않게 엔진의 이름 표 칸에 한 벌(모듈마다 첫 호출 한 번 찾음)
+            static CellPool* const p = [] {
+                void** slot = detail::sharedSlot(typeid(CellPool).name());
+                if (!*slot) { *slot = new CellPool; }
+                return static_cast<CellPool*>(*slot);
+            }();
+            return *p;
+#else
             static CellPool p;
             return p;
+#endif
         }
 
         Cell* alloc(uint32_t value) {
@@ -639,7 +653,13 @@ namespace yr {
     private:
         // ---- 수명 ----------------------------------------------------------------
 
+#if defined(YR_ENGINE_DLL)
+        // 동적 꼴(spec-17 T5): 모듈마다 갈라지지 않게 엔진의 이름 표 칸(모듈의 정적 초기화 때 한 번 찾음 — 뒤로는 칸을 읽음).
+        // 이름은 Manager* 의 것(클래스 정의 안이라 Manager 자체는 아직 불완전 형식)
+        static inline Manager*& inst = *reinterpret_cast<Manager**>(detail::sharedSlot(typeid(Manager*).name()));
+#else
         static inline Manager* inst = nullptr;
+#endif
 
         static Manager& instance() {
             if (!inst) { inst = new Manager; }

@@ -38,6 +38,7 @@ namespace yr::tool {
         centre->first->panels.push_back("viewport");
         centre->second = std::make_unique<DockNode>();
         centre->second->panels.push_back("log");
+        centre->second->panels.push_back("game");
         return top;
     }
 
@@ -194,6 +195,10 @@ namespace yr::tool {
                 if (v.is_boolean()) { hotReload = v.get<bool>(); }
                 else { issues->push_back("hotReload"); }
             }
+            else if (key == "visualStudio") {
+                if (v.is_string()) { visualStudio = v.get<std::string>(); }
+                else { issues->push_back("visualStudio"); }
+            }
             else if (key == "external") {
                 const bool ok = v.is_object() && v.size() == 2 && v.contains("accept") && v["accept"].is_boolean() && v.contains("humanWaitSeconds")
                     && v["humanWaitSeconds"].is_number() && v["humanWaitSeconds"].get<double>() >= 0.0 && v["humanWaitSeconds"].get<double>() <= 600.0;
@@ -250,20 +255,26 @@ namespace yr::tool {
                     else { ok = false; }
                 }
                 if (ok) {
-                    // 빠진 패널은 첫 tabs(깊이 우선)의 끝에
+                    // 빠진 패널은 첫 tabs(깊이 우선)의 끝에. game(T5 에서 생김)은 log 가 든 tabs 의 끝에
                     DockNode* firstTabs = nullptr;
+                    DockNode* logTabs = nullptr;
                     std::vector<DockNode*> walk{ top.get() };
-                    while (!walk.empty() && !firstTabs) {
+                    while (!walk.empty()) {
                         DockNode* n = walk.back();
                         walk.pop_back();
-                        if (n->kind == DockNode::Kind::TABS) { firstTabs = n; }
+                        if (n->kind == DockNode::Kind::TABS) {
+                            if (!firstTabs) { firstTabs = n; }
+                            if (std::find(n->panels.begin(), n->panels.end(), "log") != n->panels.end()) { logTabs = n; }
+                        }
                         else {
                             walk.push_back(n->second.get());
                             walk.push_back(n->first.get());
                         }
                     }
                     for (const char* p : PANELS) {
-                        if (std::find(seen.begin(), seen.end(), p) == seen.end()) { firstTabs->panels.push_back(p); }
+                        if (std::find(seen.begin(), seen.end(), p) != seen.end()) { continue; }
+                        DockNode* into = std::string(p) == "game" && logTabs ? logTabs : firstTabs;
+                        into->panels.push_back(p);
                     }
                     layout = std::move(top);
                 }
@@ -336,6 +347,7 @@ namespace yr::tool {
         j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
         j["external"] = Json{ { "accept", externalAccept }, { "humanWaitSeconds", humanWaitSeconds } };
         j["hotReload"] = hotReload;
+        j["visualStudio"] = visualStudio;
         return j.dump(2) + "\n";
     }
 

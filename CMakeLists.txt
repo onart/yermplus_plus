@@ -54,6 +54,10 @@ option(YERM_LOG "로그 출력을 켭니다." ON)
 option(YERM_WEB_SIMD "웹에서 wasm SIMD128(SSE2 경로)을 켭니다." ON)
 
 option(YERM_MSVC_STATIC_RUNTIME "MSVC 정적 CRT(/MT, /MTd)를 사용합니다." ON)
+# 동적 꼴(spec-17 T5 — 저작도구가 게임 DLL 을 올림). ON 이면 CRT 가 /MD 로 바뀌고(YERM_MSVC_STATIC_RUNTIME 무시), 엔진은 백엔드마다
+# DLL yerm_engine_<b>, 툴 ouroboros_<b>·호스트 yerm_host_<b>·게임 DLL(yr_add_game_dll)이 그것을 씁니다. GPU 시험 앱·게임마다 툴 exe 는
+# 정적 꼴에서만 만듭니다. Windows PC 개발만 — android·웹은 무시하고 늘 정적. 빌드 폴더는 프리셋 windows-dynamic-* 로 따로 둡니다.
+option(YERM_ENGINE_DLL "Windows: 엔진을 백엔드마다 DLL 로 짓습니다(동적 꼴, 저작도구가 게임 DLL 을 올림)." OFF)
 
 include(YrPlatform)
 include(YrExternals)

@@ -43,7 +43,7 @@ namespace yr::tool {
                     return Result::NEWER_VERSION;
                 }
             }
-            else if (key == "name" || key == "assets" || key == "source" || key == "code") {
+            else if (key == "name" || key == "assets" || key == "source" || key == "code" || key == "gameExe") {
                 if (!v.is_string() || v.get_ref<const std::string&>().empty()) {
                     *detail = key;
                     return Result::BAD_FIELD;
@@ -52,6 +52,7 @@ namespace yr::tool {
                 if (key == "name") { p.name = s; }
                 else if (key == "assets") { p.assets = s; }
                 else if (key == "source") { p.source = s; }
+                else if (key == "gameExe") { p.gameExe = s; }
                 else { p.code = s; }
             }
             else if (key == "build") {
@@ -82,6 +83,7 @@ namespace yr::tool {
         j["source"] = source;
         j["code"] = code;
         j["build"] = build == Build::DYNAMIC ? "dynamic" : "static";
+        if (!gameExe.empty()) { j["gameExe"] = gameExe; }
         return j.dump(2) + "\n";
     }
 
@@ -156,5 +158,8 @@ namespace yr::tool {
 
     std::string Project::assetsPath() const { return (fs::u8path(folder) / fs::u8path(assets)).lexically_normal().u8string(); }
     std::string Project::sourcePath() const { return (fs::u8path(folder) / fs::u8path(source)).lexically_normal().u8string(); }
+    std::string Project::gameExePath() const {
+        return gameExe.empty() ? std::string() : (fs::u8path(folder) / fs::u8path(gameExe)).lexically_normal().u8string();
+    }
     std::string Project::codePath() const { return (fs::u8path(folder) / fs::u8path(code)).lexically_normal().u8string(); }
 }

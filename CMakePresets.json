@@ -25,6 +25,21 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "windows-dynamic-debug",
+      "inherits": "windows-debug",
+      "displayName": "Windows / Dynamic / Debug",
+      "description": "동적 꼴(spec-17 T5): 엔진 DLL yerm_engine_<b>·툴 ouroboros_<b>·호스트 yerm_host_<b>(/MD). GPU 시험 앱·게임마다 툴 exe 는 없음",
+      "binaryDir": "${sourceDir}/build/windows-dynamic-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "YERM_ENGINE_DLL": "ON" }
+    },
+    {
+      "name": "windows-dynamic-release",
+      "inherits": "windows-dynamic-debug",
+      "displayName": "Windows / Dynamic / Release",
+      "binaryDir": "${sourceDir}/build/windows-dynamic-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "YERM_ENGINE_DLL": "ON" }
+    },
+    {
       "name": "linux-debug",
       "inherits": "base",
       "displayName": "Linux / Debug",
@@ -61,6 +76,8 @@
   "buildPresets": [
     { "name": "windows-debug",   "configurePreset": "windows-debug",   "configuration": "Debug" },
     { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
+    { "name": "windows-dynamic-debug",   "configurePreset": "windows-dynamic-debug",   "configuration": "Debug" },
+    { "name": "windows-dynamic-release", "configurePreset": "windows-dynamic-release", "configuration": "Release" },
     { "name": "linux-debug",     "configurePreset": "linux-debug",     "configuration": "Debug" },
     { "name": "linux-release",   "configurePreset": "linux-release",   "configuration": "Release" },
     { "name": "web-debug",       "configurePreset": "web-debug",       "configuration": "Debug" },
@@ -70,6 +87,8 @@
   "workflowPresets": [
     { "name": "windows-debug",   "steps": [ { "type": "configure", "name": "windows-debug" },   { "type": "build", "name": "windows-debug" } ] },
     { "name": "windows-release", "steps": [ { "type": "configure", "name": "windows-release" }, { "type": "build", "name": "windows-release" } ] },
+    { "name": "windows-dynamic-debug",   "steps": [ { "type": "configure", "name": "windows-dynamic-debug" },   { "type": "build", "name": "windows-dynamic-debug" } ] },
+    { "name": "windows-dynamic-release", "steps": [ { "type": "configure", "name": "windows-dynamic-release" }, { "type": "build", "name": "windows-dynamic-release" } ] },
     { "name": "linux-debug",     "steps": [ { "type": "configure", "name": "linux-debug" },     { "type": "build", "name": "linux-debug" } ] },
     { "name": "linux-release",   "steps": [ { "type": "configure", "name": "linux-release" },   { "type": "build", "name": "linux-release" } ] },
     { "name": "web-debug",       "steps": [ { "type": "configure", "name": "web-debug" },       { "type": "build", "name": "web-debug" } ] },

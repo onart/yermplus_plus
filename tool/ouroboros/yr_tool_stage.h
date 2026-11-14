@@ -3,8 +3,9 @@
 
 // 툴이 편집하는 장 하나(spec-17 T2). 놓인 장이 정본이고(축 3), 저장은 Stage::write 입니다.
 //
-// 등록표: 빌트인(StageSceneContext, 머티리얼 형식 LitMaterial — P8)을 먼저 넣고, 편집 표식을 켠 뒤(축 6-3) 게임 등록 함수
-// yr::game::registerParts 를 부릅니다(정적 꼴 — 툴 exe 에 게임 부품 등록이 링크됨. 동적 꼴 T5 도 같은 함수를 내보냄).
+// 등록표: 빌트인(StageSceneContext, 머티리얼 형식 LitMaterial — P8)을 먼저 넣고, 편집 표식을 켠 뒤(축 6-3) 게임 등록 함수를 부릅니다
+// (정적 꼴은 툴 exe 에 링크된 yr::game::registerParts, 동적 꼴 T5 는 올린 게임 DLL 의 것 — yr_tool_game.h. 게임 DLL 을 바꿀 때는
+// resetParts 가 장을 닫고 등록표를 새로 짓습니다).
 // 애셋: 프로젝트 assets/ 아래 *.yrpack 을 모두 붙여 메시·모델·머티리얼·텍스처를 읽고, 편집하는 장과 품은 장은 assets/ 의 .yrstage
 // 낱개 파일을 직접 읽어 잇습니다(사용자 2026-11-13 — 게임에 반영하려면 사용자가 팩을 다시 굽습니다).
 // 노드 번호(P1): 열 때 번호 없는 노드와 겹치는 번호(뒤의 것)에 무작위 64 비트를 매기고, 저장 때 씁니다. 품은 장의 안쪽 노드는 그 파일의
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "yr_tool_command.h"
+#include "yr_tool_game.h"
 #include "../../src/core/yr_stage.h"
 #include "../../src/scene/yr_stage_scene.h"
 
@@ -36,8 +38,12 @@ namespace yr::tool {
         StageDoc& operator=(const StageDoc&) = delete;
 
         /// 등록표를 짓습니다(빌트인 → 편집 표식 → 게임 등록). scene 은 빌트인이 놓일 씬, assets 는 애셋 칸을 받을 관리자입니다
-        /// (둘 다 이 문서보다 오래 삶).
-        bool create(Scene3D<>* scene, AssetManager* assets);
+        /// (둘 다 이 문서보다 오래 삶). parts 는 게임 등록 함수(없으면 nullptr — 빌트인만), editing 이 거짓이면 편집 표식 없이(게임을
+        /// 띄우는 호스트 — 부품의 update·onReady 가 돎).
+        bool create(Scene3D<>* scene, AssetManager* assets, GameParts parts, bool editing = true);
+        /// 장을 닫고(기록 버림 — 기록에 옛 게임 부품의 값이 들어 있음) 등록표를 새로 짓습니다(빌트인 → 표식 → parts). 게임 DLL 을 내리기
+        /// 전에는 nullptr 로(옛 DLL 을 가리키는 등록이 남지 않게), 올린 뒤 새 함수로 부릅니다(spec-17 T5 P4). 실패면 false.
+        bool resetParts(GameParts parts);
 
         /// 프로젝트의 assets 폴더를 씁니다. 그 아래 *.yrpack 을 붙입니다(같은 경로는 프로그램 동안 한 번 — 팩은 떼지 않음).
         void setAssetsDir(const std::string& assetsDir);
@@ -71,6 +77,8 @@ namespace yr::tool {
 
     private:
         std::unique_ptr<StageSceneContext> context_;
+        Scene3D<>* scene_ = nullptr;
+        bool editing_ = true;
         StageRegistry registry_;
         Stage stage_;
         History history_;

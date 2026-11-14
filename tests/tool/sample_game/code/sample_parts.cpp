@@ -1,11 +1,11 @@
-// 견본 게임(spec-17 T2 시험): 사용자 부품 셋. 툴 exe ouroboros_sample_<백엔드>(tool/ouroboros/ouroboros.cmake 의 yr_add_ouroboros)가
-// 이 등록 함수를 링크합니다. 툴 안에서는 편집 표식 때문에 Spin·Bob 의 update 가 돌지 않습니다(놓인 장을 편집만 함).
+// 견본 게임(spec-17 T2 시험): 사용자 부품 셋. 정적 꼴은 툴 exe ouroboros_sample_<백엔드>(tool/ouroboros/ouroboros.cmake 의 yr_add_ouroboros)가
+// 이 등록 함수를 링크하고, 동적 꼴(T5)은 code/CMakeLists.txt 의 yr_add_game_dll 이 게임 DLL 로 짓습니다. 툴 안에서는 편집 표식 때문에 Spin·Bob 의 update 가 돌지 않습니다(놓인 장을 편집만 함).
 //   Spin    노드의 Transform 을 축 둘레로 돌림(speed 슬라이더 0~10, axis 숫자 칸 셋).
 //   Follow  다른 노드를 따라감(target 노드 참조, distance).
 //   Bob     위아래로 흔들림(height·period, 켜기 체크, 꼴 드롭다운, 이름 글, 색).
 
-#include "../../../../src/core/yr_stage.h"
-#include "../../../../src/scene/yr_stage_scene.h"
+#include "core/yr_stage.h"          // 엔진 헤더는 <엔진 리포>/src 기준(yr_add_game_dll·yr_add_ouroboros 가 경로를 붙임)
+#include "scene/yr_stage_scene.h"
 
 #include <cmath>
 #include <string>

@@ -16,6 +16,7 @@
 // 플랫폼 분기는 logLine() 한 곳에만 있습니다. 매크로마다 분기하던 구조를 접었습니다.
 // 끄려면 YR_NO_LOG 를 정의하십시오 (CMake 의 YERM_LOG=OFF).
 
+#include "yr_engine_dll.h"
 #include <atomic>
 #include <cstdarg>
 #include <cstddef>
@@ -48,8 +49,14 @@ namespace yr {
     using LogSink = void (*)(LogLevel level, const char* line, size_t length, void* user);
 
     namespace detail {
+#if defined(YR_ENGINE_DLL)
+        // 동적 꼴(spec-17 T5): 모듈마다 갈라지지 않게 엔진 DLL 에 한 벌(yr_engine_dll.cpp)
+        YR_ENGINE_DATA extern std::atomic<LogSink> logSink;
+        YR_ENGINE_DATA extern std::atomic<void*> logSinkUser;
+#else
         inline std::atomic<LogSink> logSink{ nullptr };
         inline std::atomic<void*> logSinkUser{ nullptr };
+#endif
 
         /// 완성된 한 줄을 플랫폼 출력으로 보내고, 받는 쪽이 있으면 넘깁니다. 여기가 유일한 플랫폼 분기입니다.
         inline void logLine(const char* line, LogLevel level = LogLevel::INFO) noexcept {

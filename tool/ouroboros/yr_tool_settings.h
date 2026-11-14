@@ -54,7 +54,7 @@ namespace yr::tool {
         static constexpr int VERSION = 1;
         static constexpr size_t MAX_RECENT = 10;
         /// 패널 이름(배치에 꼭 하나씩).
-        static constexpr const char* PANELS[4] = { "tree", "inspector", "viewport", "log" };
+        static constexpr const char* PANELS[5] = { "tree", "inspector", "viewport", "log", "game" };
 
         /// 창의 보통(최대화·전체 화면 창 아닌) 사각형. x·y 는 positioned 일 때만 뜻이 있음(없으면 자리는 OS 가 정함).
         int width = 1600, height = 900;
@@ -85,9 +85,11 @@ namespace yr::tool {
         float humanWaitSeconds = 5.0f;
         /// 고쳐 쓰기(spec-17 T4): assets/ 를 보다가 다시 구운 팩을 다시 붙이고 바뀐 애셋을 고쳐 씀. "hotReload": true.
         bool hotReload = true;
+        /// 게임 빌드(spec-17 T5 P5·P7): VS 설치 폴더 덮어쓰기("visualStudio" — 비면 vswhere 로 엔진과 같은 MSVC 판을 찾음).
+        std::string visualStudio;
 
         Settings();
-        /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래) | 오른쪽 inspector.
+        /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래 — log 와 game 탭) | 오른쪽 inspector.
         static std::unique_ptr<DockNode> defaultLayout();
         /// JSON 글을 읽습니다. 틀린 칸은 기본값으로 두고 issues 에 칸 이름을 더합니다. 하나라도 받아들이지 못했으면 false.
         bool parse(const std::string& text, std::vector<std::string>* issues);

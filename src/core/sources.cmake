@@ -2,6 +2,8 @@
 # 헤더는 적지 않습니다 - 빌드에 영향이 없어 CMake가 자동으로 걷습니다.
 set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_app.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_app_main.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_engine_dll.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_update.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_generic_update.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_transform.cpp

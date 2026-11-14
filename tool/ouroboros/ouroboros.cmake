@@ -65,6 +65,8 @@ function(yr_add_ouroboros name)
         target_link_libraries(${app} PRIVATE yr_gfx_${b} ${YR_PLATFORM_LINK} ${_app_link})
         target_compile_definitions(${app} PRIVATE YR_TOOL)
         target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
+        # 게임 소스는 엔진 헤더를 src 기준으로 넣음(#include "core/yr_stage.h" — 동적 꼴의 yr_add_game_dll 과 같은 길)
+        target_include_directories(${app} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         set_target_properties(${app} PROPERTIES FOLDER "tool")
         yr_target_shaders(${app} yr_test_shaders)
         yr_target_shaders(${app} yr_scene_shaders)
@@ -81,6 +83,71 @@ function(yr_add_ouroboros name)
     endforeach()
 endfunction()
 
-yr_add_ouroboros("" SOURCES ${_ob_dir}/yr_tool_nogame.cpp)
-# 견본 게임(spec-17 T2 시험): 사용자 부품 셋(Spin·Follow·Bob)을 등록하는 툴 exe
-yr_add_ouroboros(sample SOURCES ${_ob_dir}/../../tests/tool/sample_game/code/sample_parts.cpp)
+if(YR_ENGINE_DYNAMIC)
+    # 동적 꼴(spec-17 T5): 게임 없는 툴 exe 하나(백엔드마다)가 게임 DLL 을 올리고, 호스트 exe 가 게임을 띄웁니다. 둘 다 엔진 DLL 을 씁니다.
+    # 앱 들머리(yr_app_main.cpp)와 main(yr_entry_pc.cpp)은 exe 마다 들어갑니다(엔진 DLL 에서 뺀 둘).
+    set(_ob_main ${YR_ENTRY_SOURCES})
+    list(FILTER _ob_main INCLUDE REGEX "/yr_entry_pc\\.cpp$")
+    list(APPEND _ob_main ${CMAKE_CURRENT_SOURCE_DIR}/core/yr_app_main.cpp)
+    yr_read_sources(_host_sources ../tool/ouroboros/host)
+    file(GLOB _host_headers CONFIGURE_DEPENDS ${_ob_dir}/host/*.h)
+    source_group(TREE ${_ob_dir} PREFIX ouroboros FILES ${_host_sources} ${_host_headers} ${_ob_dir}/yr_tool_game.cpp)
+    if(MSVC)
+        set_property(SOURCE ${_host_sources} ${_ob_dir}/yr_tool_game.cpp APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+    endif()
+    foreach(b vulkan d3d11 d3d12)
+        if(NOT TARGET yr_gfx_${b})
+            continue()
+        endif()
+        set(app ouroboros_${b})
+        add_executable(${app} ${_ob_main} ${_ob_sources} ${_ob_headers})
+        target_link_libraries(${app} PRIVATE yerm_engine_${b})
+        target_compile_definitions(${app} PRIVATE YR_TOOL)
+        target_include_directories(${app} SYSTEM PRIVATE ${YR_EXTERNALS_DIR}/stb)
+        set_target_properties(${app} PROPERTIES FOLDER "tool")
+        yr_target_shaders(${app} yr_scene_shaders)
+        yr_target_shaders(${app} ouroboros_shaders)
+        yr_target_pack(${app} ouroboros_ui)
+        set(host yerm_host_${b})
+        add_executable(${host} ${_ob_main} ${_host_sources} ${_host_headers})
+        target_link_libraries(${host} PRIVATE yerm_engine_${b})
+        target_compile_definitions(${host} PRIVATE YR_HOST)
+        set_target_properties(${host} PROPERTIES FOLDER "tool")
+        yr_target_pack(${host} ouroboros_ui)   # tool/lit 기술(장의 LitMaterial)
+        if(NOT YERM_USE_CONSOLE)
+            set_target_properties(${app} ${host} PROPERTIES WIN32_EXECUTABLE ON)
+            if(MSVC)
+                target_link_options(${app} PRIVATE /ENTRY:mainCRTStartup)
+                target_link_options(${host} PRIVATE /ENTRY:mainCRTStartup)
+            endif()
+        endif()
+    endforeach()
+    # 게임 쪽 CMake(프로젝트 code/ 의 CMakeLists.txt)가 include 하는 파일. 엔진 DLL 의 가져오기 라이브러리·정의·헤더 경로를 담아 툴 exe
+    # 옆에 둡니다(툴이 빌드 때 -DYERM_ENGINE_DIR=<자기 폴더> 를 넘김 — spec-17 T5 P5). yr_add_game_dll 은 cmake/YrGameDll.cmake.
+    set(_ge_targets "")
+    foreach(b ${YR_BACKENDS})
+        string(APPEND _ge_targets
+            "if(NOT TARGET yerm::engine_${b})\n"
+            "    add_library(yerm::engine_${b} SHARED IMPORTED)\n"
+            "    set_target_properties(yerm::engine_${b} PROPERTIES\n"
+            "        IMPORTED_LOCATION \"$<TARGET_FILE:yerm_engine_${b}>\"\n"
+            "        IMPORTED_IMPLIB \"$<TARGET_LINKER_FILE:yerm_engine_${b}>\"\n"
+            "        INTERFACE_COMPILE_DEFINITIONS \"$<TARGET_PROPERTY:yerm_engine_${b},INTERFACE_COMPILE_DEFINITIONS>\"\n"
+            "        INTERFACE_COMPILE_OPTIONS \"$<TARGET_PROPERTY:yerm_engine_${b},INTERFACE_COMPILE_OPTIONS>\"\n"
+            "        INTERFACE_INCLUDE_DIRECTORIES \"$<TARGET_PROPERTY:yerm_engine_${b},INTERFACE_INCLUDE_DIRECTORIES>\")\n"
+            "endif()\n")
+    endforeach()
+    file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/yerm_engine.cmake CONTENT
+"# 엔진 DLL(동적 꼴, spec-17 T5)을 쓰는 게임 쪽 CMake 가 include 합니다. 엔진 빌드가 지은 파일입니다 - 손으로 고치지 마십시오.
+#   include(\"\${YERM_ENGINE_DIR}/yerm_engine.cmake\")
+#   yr_add_game_dll(<이름> SOURCES <게임 소스...>)   -> <이름>_<백엔드>.dll (백엔드마다, YERM_BACKENDS 로 줄일 수 있음)
+set(YERM_ROOT \"${CMAKE_SOURCE_DIR}\")
+set(YERM_ENGINE_CONFIG \"$<CONFIG>\")
+set(YERM_ENGINE_BACKENDS \"${YR_BACKENDS}\")
+${_ge_targets}include(\"${CMAKE_SOURCE_DIR}/cmake/YrGameDll.cmake\")
+")
+else()
+    yr_add_ouroboros("" SOURCES ${_ob_dir}/yr_tool_nogame.cpp)
+    # 견본 게임(spec-17 T2 시험): 사용자 부품 셋(Spin·Follow·Bob)을 등록하는 툴 exe
+    yr_add_ouroboros(sample SOURCES ${_ob_dir}/../../tests/tool/sample_game/code/sample_parts.cpp)
+endif()

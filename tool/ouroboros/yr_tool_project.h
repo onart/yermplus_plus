@@ -9,7 +9,8 @@
 //     "assets": "assets",     구운 애셋(배포, 장은 assets/stages/). 폴더 기준 상대 경로 또는 절대 경로
 //     "source": "source",     원본(배포 안 함)
 //     "code": "code",         게임 코드·CMake
-//     "build": "static"       static(엔진 + 게임 exe 하나, 게임마다 툴 exe) | dynamic(엔진 DLL + 게임 DLL, PC 개발만 — T5)
+//     "build": "static",      static(엔진 + 게임 exe 하나, 게임마다 툴 exe) | dynamic(엔진 DLL + 게임 DLL, PC 개발만 — T5)
+//     "gameExe": "bin/game.exe"   (선택) 정적 꼴에서 툴 막대 "Run" 이 띄울 게임 exe(사용자가 빌드한 것, spec-17 T5 P6). 비면 쓰지 않음
 //   }
 //
 // 빠진 칸은 기본 꼴(name 은 폴더 이름)이고, 모르는 칸·틀린 형식·빈 경로·모르는 build 값·JSON 이 깨진 파일은 열기 실패입니다(이유를 돌려줌).
@@ -48,6 +49,8 @@ namespace yr::tool {
         std::string name;
         std::string assets = "assets", source = "source", code = "code";
         Build build = Build::STATIC;
+        /// 정적 꼴의 게임 exe(빈 글이면 없음 — 저장할 때도 씀 칸을 넣지 않음).
+        std::string gameExe;
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
         static Result open(const std::string& path, Project* out, std::string* detail);
@@ -64,6 +67,8 @@ namespace yr::tool {
         std::string assetsPath() const;
         std::string sourcePath() const;
         std::string codePath() const;
+        /// gameExe 를 푼 절대 경로(비었으면 빈 글).
+        std::string gameExePath() const;
 
         static const char* resultName(Result r);
     };

@@ -45,6 +45,7 @@
 #include "yr_pack_format.h"
 #include "yr_shared_ptr.h"
 #include "yr_thread_pool.h"
+#include "yr_type_id.h"
 
 namespace yr {
 
@@ -120,7 +121,12 @@ namespace yr {
 
         /// T 마다 다른 주소(로더·기록·핸들이 어느 T 의 것인지 가림). 한 타입에 로더가 여럿일 수 있어 타입만으로는 못 가립니다.
         template<class T> struct LoaderKey { static constexpr char id = 0; };
+#if defined(YR_ENGINE_DLL)
+        // 동적 꼴(spec-17 T5): 모듈마다 갈라지지 않게 엔진의 이름 표에서(typeId 와 같은 값 — 모듈마다 첫 호출 한 번)
+        template<class T> inline const void* loaderKey() { return reinterpret_cast<const void*>(typeId<T>()); }
+#else
         template<class T> constexpr const void* loaderKey() { return &LoaderKey<T>::id; }
+#endif
 
         /// 타입을 지운 강한·약한 참조. 관리자 안에서만 씁니다.
         struct ErasedWeak {

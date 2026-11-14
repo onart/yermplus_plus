@@ -9,11 +9,22 @@
 
 #include <cstddef>
 
+#include "yr_engine_dll.h"
+#if defined(YR_ENGINE_DLL)
+#include <typeinfo>
+#endif
+
 namespace yr {
 
     template<class T> inline size_t typeId() {
+#if defined(YR_ENGINE_DLL)
+        // 동적 꼴(spec-17 T5): 모듈마다 첫 호출 한 번 엔진의 이름 표에서(뒤로는 읽기 하나)
+        static const size_t id = detail::sharedTypeId(typeid(T).name());
+        return id;
+#else
         static T* p{};
         return reinterpret_cast<size_t>(&p);
+#endif
     }
 }
 

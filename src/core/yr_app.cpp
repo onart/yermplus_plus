@@ -6,11 +6,6 @@
 #include "../audio/yr_audio.h"
 #include "yr_update.h"
 #include "yr_generic_update.h"
-#ifdef YR_GPU_TEST
-#include "../../tests/gpu/yr_gputest.h"   // 시험 앱 타깃 yerm_gputest_<b> 만(src/CMakeLists.txt)
-#elif defined(YR_TOOL)
-#include "../../tool/ouroboros/yr_tool.h"  // 툴 목표 ouroboros_<b> 만(tool/ouroboros/ouroboros.cmake)
-#endif
 
 #include <map>
 #include <memory>
@@ -38,28 +33,18 @@ namespace yr {
         return std::chrono::steady_clock::now() - startTime;
     }
 
-    int Context::appMain(int argc, char** argv) {
-        (void)argc; (void)argv;
-        GUIConfig cfg{};
-        Window::configure(cfg);
-
-#ifdef YR_GPU_TEST
-        const WindowCreationOptions options = GpuTest::windowOptions(argc, argv);   // 시험 앱은 기본 숨김(--show 면 보임, spec-04o)
-#elif defined(YR_TOOL)
-        const WindowCreationOptions options = tool::Tool::windowOptions(argc, argv);  // 툴: 설정의 창 크기, --capture 면 숨김(spec-17)
-#else
-        WindowCreationOptions options{};
-#endif
+    // 앱 들머리의 엔진 쪽 몸통(창·그래픽스·소리). appMain(앱마다 걸이 — yr_app_main.cpp, spec-17 T5 에서 나눔)이 부릅니다.
+    bool Context::startApp(const WindowCreationOptions& options) {
         // 실패 분기에서는 holder 가 창을 정리합니다. 다 성공하면 소유를 넘깁니다.
         auto holder = std::make_unique<MainWindowHolder>(options);
         if(!holder->p->isValid()) {
-            return 1;
+            return false;
         }
         GraphicsConfig graphicsConfig{};
         detail::setGfxTickThread();   // 이 스레드가 tick(병렬 기록 콜백의 금지 함수 검사가 씀)
         if(!Graphics::init(graphicsConfig)) {   // 실패하면 아무것도 남기지 않습니다
             LOGWITH("Failed to initialize graphics device:", backendName());
-            return 1;
+            return false;
         }
         mainWindowHolder = holder.release();
 
@@ -70,20 +55,7 @@ namespace yr {
 
         // init codes
         _frameStartTime = std::chrono::steady_clock::now();
-#ifdef YR_GPU_TEST
-        GpuTest::start(argc, argv);   // 시험 틀: 블록을 돌리고 끝나면 창을 닫음
-#elif defined(YR_TOOL)
-        tool::Tool::start(argc, argv);
-#endif
-        boot();
-
-#ifdef YR_GPU_TEST
-        return GpuTest::exitCode();   // 웹은 boot() 가 바로 돌아오므로 뜻이 없음(G8d)
-#elif defined(YR_TOOL)
-        return tool::Tool::exitCode();
-#else
-        return 0;
-#endif
+        return true;
     }
 
     bool Context::tick(){

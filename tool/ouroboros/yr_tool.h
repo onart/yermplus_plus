@@ -35,6 +35,11 @@
 //   --attach              --batch 의 요청을 그 프로젝트의 열린 툴에 파이프로(창·GPU 없이). 툴이 없으면 종료 코드 3.
 //   --mcp                 MCP stdio 서버(yr_tool_mcp.h). 툴이 떠 있으면 파이프 다리, 없으면 스스로 숨긴 창으로 처리(stdin 이 닫히면 끝).
 //   --hidden              보통 툴을 숨긴 창으로(파이프를 엶 — 시험용).
+// 게임 코드(T5, 축 6 — yr_tool_game.h): 장 줄의 [Build](F7)·[Run](F5)·[Stop](Shift+F5), 로그 패널 옆 Game 탭(게임 프로세스 출력).
+//   동적 꼴 툴(ouroboros_<b>, YERM_ENGINE_DLL)은 "dynamic" 프로젝트를 열면 지어 둔 게임 DLL(<프로젝트>/build/game_<b>_<형태>/
+//   yerm_game_<b>.txt 가 가리킴)을 올리고, Build 는 code/ 를 VS 로 지은 뒤 내리기 → 올리기(장 닫기 → 두 tick → 내리기 → 올리기 → 장 다시
+//   열기, 저장 안 한 변경이 있으면 한 번 물음). Run 은 장을 저장하고 yerm_host_<b>(동적) 또는 프로젝트 "gameExe"(정적)를 띄움.
+//   정적 꼴 툴은 링크된 게임 등록을 쓰고 Build 는 알림만. 상태는 query.status 의 "game"(CLI·MCP 에 빌드·올리기·실행 op 는 없음, 12-5).
 // 열린 툴은 설정 "external"."accept" 가 켜져 있으면 프로젝트마다 파이프(yr_tool_pipe.h)를 열고, 받은 요청은 프레임 맨 앞에서 처리합니다.
 // 상태 표시줄(장 줄 오른쪽)에 붙은 클라이언트 수, 그 왼쪽에 알림 띠(덮지 않은 바깥 바뀜 등).
 

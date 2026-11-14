@@ -1,6 +1,7 @@
 #include "yr_tool.h"
 #include "yr_tool_camera.h"
 #include "yr_tool_command.h"
+#include "yr_tool_game.h"
 #include "yr_tool_gizmo.h"
 #include "yr_tool_idpass.h"
 #include "yr_tool_inspector.h"
@@ -135,6 +136,12 @@ namespace yr::tool {
                     else { mcpThread.detach(); }   // stdin 을 기다리는 중(프로세스가 끝남)
                 }
                 requests.reset();
+                // 게임 빌드·게임 프로세스(작업 개체째). 올린 게임 DLL 은 내리지 않음(Manager 마무리가 이 뒤 — yr_tool_game.h)
+                gameBuild.stop();
+                if (gameRunning) {
+                    gameRun.stop();
+                    GameModule::removeTemp(gameRun.pid());
+                }
                 if (present) { present->setRecorder(nullptr); }
                 present.reset();
                 uiNode.reset();
@@ -225,6 +232,24 @@ namespace yr::tool {
             std::string reloadShown;
             std::chrono::steady_clock::time_point reloadShownUntil{};
             nlohmann::ordered_json lastReload;
+            // ---- 게임 코드(spec-17 T5): 빌드(동적 꼴, P5)·게임 DLL 바꾸기(P4)·게임 띄우기(P6) ----
+            GameModule game;
+            GameBuild gameBuild;
+            ChildProcess gameRun;
+            bool building = false, gameRunning = false, buildWanted = false, runWanted = false, stopWanted = false;
+            /// 저장 안 한 변경이 있어 한 번 물은 빌드(다시 누르면 저장하고 빌드 — 빌드가 끝난 DLL 을 미뤘으면 gameBuiltDll 로 바로 바꿈).
+            bool buildArmed = false;
+            std::string gameBuiltDll;
+            /// 게임 DLL 바꾸기: 장을 닫은 뒤 수거를 기다리는 남은 tick, 올릴 DLL(빈 글이면 내리기만), 다시 열 장.
+            bool gameSwapping = false;
+            uint32_t gameSwapWait = 0;
+            std::string gameSwapDll, gameSwapStage;
+            /// query.status 의 "game"."build"(마지막 빌드: result·detail·at).
+            nlohmann::ordered_json lastBuild;
+            std::vector<std::string> gameLines;
+            /// Game 탭에 넣은 줄(UI 를 다시 만들 때 되살림).
+            std::deque<std::string> gameHistory;
+            LogList* gameLogList = nullptr;
             // ---- 성분 ----
             ui::Element* dock = nullptr;
             ui::Element* holder = nullptr;
@@ -459,6 +484,9 @@ namespace yr::tool {
                     }
                 }
 
+                // ---- 게임 코드(spec-17 T5): 빌드·게임 DLL 바꾸기·게임 프로세스 ----
+                gameTick();
+
                 // ---- 장 편집(spec-17 T2): 이벤트가 모은 일을 이벤트 밖에서 ----
                 Window& w = Window::getMainWindow();
                 if (!headless) {
@@ -484,10 +512,15 @@ namespace yr::tool {
                         std::string error;
                         if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
                     }
+                    // 게임(spec-17 T5): F7 빌드, F5 실행, Shift+F5 멈추기
+                    if (!typing) {
+                        if (w.isKeyDownNow(Key::F7)) { buildWanted = true; }
+                        if (w.isKeyDownNow(Key::F5)) { (shift ? stopWanted : runWanted) = true; }
+                    }
                     // 숫자 끌기는 놓을 때까지 한 명령(P4)
                     if (doc && !w.isKeyDown(MouseButton::LEFT)) { doc->history().seal(); }
                 }
-                if (doc && !stageWanted.empty()) {
+                if (doc && !stageWanted.empty() && !gameSwapping) {
                     const std::string path = stageWanted;
                     const bool create = stageCreate;
                     stageWanted.clear();
@@ -1367,7 +1400,11 @@ namespace yr::tool {
                          { "pipe", pipe ? nlohmann::ordered_json(PipeServer::nameFor(project.folder)) : nlohmann::ordered_json(nullptr) },
                          { "clients", { { "cli", cli }, { "mcp", mcp } } },
                          { "notice", noticeText },
-                         { "reload", lastReload.is_null() ? nlohmann::ordered_json(nullptr) : lastReload } };
+                         { "reload", lastReload.is_null() ? nlohmann::ordered_json(nullptr) : lastReload },
+                         { "game", { { "loaded", game.loaded() },
+                                     { "dll", game.loaded() ? nlohmann::ordered_json(game.dll()) : nlohmann::ordered_json(nullptr) },
+                                     { "abi", game.abi() ? nlohmann::ordered_json(game.abi()) : nlohmann::ordered_json(nullptr) },
+                                     { "build", lastBuild.is_null() ? nlohmann::ordered_json(nullptr) : lastBuild } } } };
             }
             void reloadProject() override {
                 if (!hasProject) { return; }
@@ -1650,7 +1687,13 @@ namespace yr::tool {
                 }
                 if (!assets->addLoader<LitMaterial>(LitMaterialLoading{ &view->lit(), litDescriptor.get() })) { fail("LitMaterial loader"); return false; }
                 doc = std::make_unique<StageDoc>();
-                if (!doc->create(&view->scene(), assets.get())) { fail("stage registry"); return false; }
+#if defined(YR_ENGINE_DLL)
+                GameModule::sweepTemp();   // 끝난 툴·호스트가 남긴 게임 DLL 사본
+                const GameParts gameParts = nullptr;   // 동적 꼴: 프로젝트를 열고 게임 DLL 을 올린 뒤(gameSwap)
+#else
+                const GameParts gameParts = &yr::game::registerParts;   // 정적 꼴: 툴 exe 에 링크된 등록
+#endif
+                if (!doc->create(&view->scene(), assets.get(), gameParts)) { fail("stage registry"); return false; }
                 // 요청 바닥(T7): 파이프·배치·MCP 가 같은 처리기로
                 requests = std::make_unique<Requests>(*this);
                 requests->humanWaitSeconds = settings.humanWaitSeconds;
@@ -1741,6 +1784,7 @@ namespace yr::tool {
                 projectName = dynamic_cast<ui::Text*>(root.find("project-name"));
                 viewport = dynamic_cast<ui::Viewport*>(root.find("viewport"));
                 logList = dynamic_cast<LogList*>(root.find("log"));
+                gameLogList = dynamic_cast<LogList*>(root.find("game-log"));
                 titleBar = dynamic_cast<TitleBar*>(root.find("titlebar"));
                 tree = dynamic_cast<ui::TreeView*>(root.find("tree"));
                 stageList = dynamic_cast<ui::Dropdown*>(root.find("stages"));
@@ -1873,6 +1917,9 @@ namespace yr::tool {
                 }
                 else {
                     for (const LogBuffer::Line& l : history) { logList->append(l.level, l.text); }
+                    if (gameLogList) {
+                        for (const std::string& l : gameHistory) { gameLogList->append(LogLevel::INFO, l); }
+                    }
                 }
 
                 // ---- 뷰포트: 크기가 바뀌면 장 보기·고르기·가림·겹그리기 패스 노드를 새로(보기가 기록, P8) ----
@@ -2146,6 +2193,16 @@ namespace yr::tool {
                         return false;
                     });
                 }
+                // 게임(spec-17 T5): Build(F7)·Run(F5)·Stop(Shift+F5) — 일은 gameTick 에서
+                for (const char* id : { "game-build", "game-run", "game-stop" }) {
+                    ui::Element* b = root.find(id);
+                    if (!b) { continue; }
+                    bool* wanted = id[5] == 'b' ? &buildWanted : id[5] == 'r' ? &runWanted : &stopWanted;
+                    b->setEventHandler([wanted](ui::Element&, const ui::Event& ev) {
+                        if (ev.type == ui::EventType::CLICK) { *wanted = true; }
+                        return false;
+                    });
+                }
 
                 // ---- 노드 트리: 고르기 → 인스펙터, Del·단추 → 빼기, 끌어 놓기 → 옮기기 ----
                 tree->setEventHandler([this](ui::Element&, const ui::Event& ev) {
@@ -2305,6 +2362,195 @@ namespace yr::tool {
                 return true;
             }
 
+            /// 게임 빌드 폴더(동적 꼴): <프로젝트>/build/game_<백엔드>_<형태>.
+            std::string gameBuildFolder() const {
+#ifdef NDEBUG
+                const char* config = "release";
+#else
+                const char* config = "debug";
+#endif
+                return (std::filesystem::u8path(project.folder) / "build" / (std::string("game_") + backendName() + "_" + config)).u8string();
+            }
+
+            /// 게임 DLL 바꾸기를 시작합니다(P4): 장을 닫고 등록표를 빌트인만으로 — 옛 DLL 이 만든 엔티티·Manager 는 다음 수거 패스에서
+            /// 떨어지므로 두 tick 뒤(gameTick)에 내리고 dll 을 올려(빈 글이면 내리기만) 등록표를 다시 짓고 장을 다시 엽니다.
+            void gameSwap(const std::string& dll) {
+                gameSwapDll = dll;
+                gameSwapStage = doc->isOpen() ? doc->path() : std::string();
+                inspector.show(0, 0);   // 옛 부품 칸을 비움(장을 다시 연 뒤 inspectorDirty 가 다시 지음)
+                gizmo.endDrag();
+                viewDrag = ViewDrag::NONE;
+                doc->resetParts(nullptr);
+                treeDirty = inspectorDirty = true;
+                gameSwapping = true;
+                gameSwapWait = game.loaded() ? 2 : 0;
+            }
+
+            /// 매 tick(spec-17 T5): 빌드 출력·결과, 게임 DLL 바꾸기, 게임 프로세스 출력, Build·Run·Stop 요청.
+            void gameTick() {
+                auto toGame = [this](std::string line) {
+                    if (gameLogList) { gameLogList->append(LogLevel::INFO, line); }
+                    gameHistory.push_back(std::move(line));
+                    if (gameHistory.size() > LogList::MAX_LINES) { gameHistory.pop_front(); }
+                };
+                // ---- 빌드(P5): 출력은 로그 패널로 줄마다, 끝나면 내리기 → 올리기 ----
+                gameLines.clear();
+                const GameBuild::Result br = gameBuild.poll(&gameLines);
+                for (const std::string& l : gameLines) { LOGWITH("[build]", l); }
+                if (building && br != GameBuild::Result::RUNNING) {
+                    building = false;
+                    const char* name = br == GameBuild::Result::OK ? "ok" : br == GameBuild::Result::NO_VS ? "no_vs" : br == GameBuild::Result::VS_VERSION ? "vs_version" : "failed";
+                    lastBuild = nlohmann::ordered_json{ { "result", name }, { "detail", gameBuild.detail() }, { "at", Context::frameSN } };
+                    if (br == GameBuild::Result::OK) {
+                        LOGWITH("[tool] build ok", gameBuild.detail());
+                        if (doc->isOpen() && doc->history().dirty()) {
+                            gameBuiltDll = gameBuild.detail();
+                            buildArmed = true;
+                            noticeText = "Unsaved changes: Build (F7) again saves the stage and reloads";
+                        }
+                        else {
+                            noticeText.clear();
+                            gameSwap(gameBuild.detail());
+                        }
+                    }
+                    else if (br == GameBuild::Result::FAILED) {
+                        LOGERROR("[tool] build failed:", gameBuild.detail());
+                        noticeText = "Build failed (see log)";
+                    }
+                    else {
+                        LOGERROR("[tool] build: Visual Studio with MSVC", GameBuild::engineMsvc(), "not found:", gameBuild.detail());
+                        noticeText = "Visual Studio not found (set visualStudio in the tool settings)";
+                    }
+                }
+                // ---- 게임 DLL 바꾸기(P4): 수거를 기다린 뒤 내리기 → 올리기 → 등록(편집 표식) → 장 다시 열기 ----
+                if (gameSwapping) {
+                    if (gameSwapWait > 0) { --gameSwapWait; }
+                    else {
+                        gameSwapping = false;
+                        game.unload();
+                        if (!gameSwapDll.empty()) {
+                            std::string reason;
+                            if (game.load(gameSwapDll, &reason)) { LOGWITH("[tool] game dll loaded", gameSwapDll, "engine version", game.abi()); }
+                            else {
+                                LOGERROR("[tool] game dll", gameSwapDll, reason);
+                                noticeText = "Game DLL not loaded: " + reason;
+                            }
+                        }
+                        if (!doc->resetParts(game.parts())) { LOGERROR("[tool] stage registry after the game dll swap"); }
+                        if (!gameSwapStage.empty()) {
+                            std::string error;
+                            if (!doc->open(gameSwapStage, &error)) { LOGERROR("[tool] stage", gameSwapStage, error); }
+                        }
+                        treeDirty = inspectorDirty = true;
+                    }
+                }
+                // ---- 게임 프로세스(P6): 출력은 Game 탭, 끝나면 그 프로세스의 게임 DLL 사본 폴더를 지움 ----
+                gameLines.clear();
+                gameRun.drain(&gameLines);
+                for (std::string& l : gameLines) { toGame(std::move(l)); }
+                int code = 0;
+                if (gameRunning && gameRun.finished(&code)) {
+                    gameRunning = false;
+                    gameLines.clear();
+                    gameRun.drain(&gameLines);
+                    for (std::string& l : gameLines) { toGame(std::move(l)); }
+                    toGame("[tool] game exited with " + std::to_string(code));
+                    GameModule::removeTemp(gameRun.pid());
+                }
+                // ---- 요청 ----
+                if (buildWanted) {
+                    buildWanted = false;
+#if defined(YR_ENGINE_DLL)
+                    const bool dirty = doc->isOpen() && doc->history().dirty();
+                    if (!hasProject) { LOGWARN("[tool] open a project first"); }
+                    else if (project.build != Project::Build::DYNAMIC) {
+                        noticeText = "Game DLL not loaded: the project builds static (open it with its ouroboros_<game> tool)";
+                    }
+                    else if (building || gameSwapping) { LOGWARN("[tool] a build is already running"); }
+                    else if (dirty && !buildArmed) {
+                        buildArmed = true;
+                        noticeText = "Unsaved changes: Build (F7) again saves the stage and builds";
+                    }
+                    else {
+                        std::string error;
+                        if (dirty && !doc->save(&error)) { LOGERROR("[tool] save", error); }
+                        else if (buildArmed && !gameBuiltDll.empty()) {
+                            // 빌드는 끝났고 저장을 기다리던 DLL
+                            buildArmed = false;
+                            noticeText.clear();
+                            gameSwap(gameBuiltDll);
+                            gameBuiltDll.clear();
+                        }
+                        else {
+                            buildArmed = false;
+                            gameBuiltDll.clear();
+                            GameBuild::Plan plan;
+                            plan.code = project.codePath();
+                            plan.build = gameBuildFolder();
+                            plan.engineDir = GameBuild::exeFolder();
+                            plan.backend = backendName();
+#ifdef NDEBUG
+                            plan.config = "Release";
+#else
+                            plan.config = "Debug";
+#endif
+                            plan.visualStudio = settings.visualStudio;
+                            if (gameBuild.start(plan)) {
+                                building = true;
+                                noticeText.clear();
+                                lastBuild = nlohmann::ordered_json{ { "result", "running" }, { "detail", "" }, { "at", Context::frameSN } };
+                                LOGWITH("[tool] build", plan.code, "->", plan.build);
+                            }
+                        }
+                    }
+#else
+                    noticeText = "Game DLL not loaded: this tool is static (build the tool with YERM_ENGINE_DLL)";
+#endif
+                }
+                if (runWanted) {
+                    runWanted = false;
+                    std::string exe, error;
+                    bool dynamicGame = false;
+#if defined(YR_ENGINE_DLL)
+                    dynamicGame = hasProject && project.build == Project::Build::DYNAMIC;
+                    if (dynamicGame) { exe = (std::filesystem::u8path(GameBuild::exeFolder()) / (std::string("yerm_host_") + backendName() + ".exe")).u8string(); }
+#endif
+                    if (!dynamicGame && hasProject) { exe = project.gameExePath(); }
+                    if (!hasProject) { LOGWARN("[tool] open a project first"); }
+                    else if (gameRunning) { LOGWARN("[tool] the game is running (Stop: Shift+F5)"); }
+                    else if (!doc->isOpen()) { noticeText = "Run: open a stage first"; }
+                    else if (exe.empty()) { noticeText = "Run: set gameExe in the project file"; }
+                    else if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
+                    else {
+                        // 인자: 프로젝트·지금 장(동적 꼴은 올린 게임 DLL 도 — 호스트가 자기 사본으로 올림)
+                        std::string command = "\"" + exe + "\" \"" + project.folder + "\" --stage \"" + doc->path() + "\"";
+                        if (dynamicGame && game.loaded()) { command += " --game \"" + game.dll() + "\""; }
+                        std::string reason;
+                        if (gameRun.start(command, project.folder, &reason)) {
+                            gameRunning = true;
+                            noticeText.clear();
+                            toGame("[tool] run " + command);
+                        }
+                        else {
+                            LOGERROR("[tool] run", command, reason);
+                            toGame("[tool] run failed: " + reason);
+                        }
+                    }
+                }
+                if (stopWanted) {
+                    stopWanted = false;
+                    if (gameRunning) {
+                        gameRun.stop();
+                        gameRunning = false;
+                        gameLines.clear();
+                        gameRun.drain(&gameLines);
+                        for (std::string& l : gameLines) { toGame(std::move(l)); }
+                        toGame("[tool] game stopped");
+                        GameModule::removeTemp(gameRun.pid());
+                    }
+                }
+            }
+
             void openProject(const std::string& path, bool create) {
                 if (path.empty()) {
                     LOGWARN("[tool] project: no path");
@@ -2336,6 +2582,24 @@ namespace yr::tool {
                 }
                 // 요청 경로는 이 프로젝트 안만(12-5), 열린 툴은 프로젝트마다 파이프(12-3a — 설정 "외부 연결 받기")
                 if (requests) { requests->paths.setRoot(project.folder); }
+                // 게임 코드(spec-17 T5 P7): 동적 꼴 툴 + dynamic 프로젝트면 지어 둔 게임 DLL 을 올림(없으면 알림 — 빌드는 사람이 누를 때만)
+#if defined(YR_ENGINE_DLL)
+                {
+                    std::string dll;
+                    if (project.build != Project::Build::DYNAMIC) {
+                        noticeText = "Game DLL not loaded: the project builds static (open it with its ouroboros_<game> tool)";
+                    }
+                    else {
+                        std::ifstream f(std::filesystem::u8path(gameBuildFolder()) / ("yerm_game_" + std::string(backendName()) + ".txt"));
+                        std::getline(f, dll);
+                        while (!dll.empty() && (dll.back() == '\r' || dll.back() == ' ')) { dll.pop_back(); }
+                        if (dll.empty()) { noticeText = "Game DLL not loaded: not built yet (Build F7)"; }
+                    }
+                    if (!dll.empty() || game.loaded()) { gameSwap(dll); }
+                }
+#else
+                if (project.build == Project::Build::DYNAMIC) { noticeText = "Game DLL not loaded: this tool is static (build the tool with YERM_ENGINE_DLL)"; }
+#endif
                 // 고쳐 쓰기(spec-17 T4): 숨기지 않은 툴이 그 프로젝트의 assets/ 를 봄(설정 hotReload)
                 watcher.stop();
                 if (!headless && settings.hotReload) { watcher.start(project.assetsPath()); }

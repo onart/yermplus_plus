@@ -169,19 +169,25 @@ yr_add_shaders(yr_gfx_shaders NO_ESSL
             gfx/msaa_resolve_depth_nearest.frag gfx/msaa_resolve_depth_farthest.frag gfx/msaa_resolve_depth_sample0.frag
 )
 foreach(b ${YR_BACKENDS})
+    if(YR_ENGINE_DYNAMIC)
+        set(app yerm_engine_${b})   # 동적 꼴(spec-17 T5): 엔진 DLL
+    else()
+        set(app yerm_${b})
+    endif()
     yr_target_shaders(yr_gfx_${b} yr_gfx_shaders)
-    yr_target_shaders(yerm_${b} yr_test_shaders)
-    yr_target_shaders(yerm_${b} yr_scene_shaders)
-    yr_target_shaders(yerm_${b} yr_sprite_shaders)
-    yr_target_shaders(yerm_${b} yr_ui_shaders)
+    yr_target_shaders(${app} yr_test_shaders)
+    yr_target_shaders(${app} yr_scene_shaders)
+    yr_target_shaders(${app} yr_sprite_shaders)
+    yr_target_shaders(${app} yr_ui_shaders)
 endforeach()
 
 # ------------------------------------------------------------------ GPU 시험 틀 (spec-04n G8c·G8d)
 # 백엔드마다 시험 앱 yerm_gputest_<b>: 엔진 소스 + tests/gpu(틀·블록). YR_GPU_TEST 는 yr_app.cpp·yr_entry_mobile.cpp 의 진입 걸이만 켭니다.
 # 엔진 소스를 다시 컴파일하므로(진입 걸이만 다름) scripts/build.bat 의 yerm_<b> 빌드에는 들어가지 않습니다.
 # PC·웹은 늘 만들고, android 는 gradle 속성 -Pyrgputest 가 넘기는 YERM_GPU_TEST_APP 일 때만 만듭니다(gradle 은 모든 타깃을 빌드하므로).
+# 동적 꼴(YERM_ENGINE_DLL, spec-17 T5)에서는 만들지 않습니다(엔진을 정적으로 품는 앱이라).
 option(YERM_GPU_TEST_APP "android: GPU 시험 앱 yerm_gputest_<b> 를 만듭니다(gradle -Pyrgputest)." OFF)
-if(NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP)
+if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_DYNAMIC)
     yr_read_sources(_gputest_sources ../tests/gpu)
     yr_glob_headers(_gputest_headers ../tests/gpu)
     get_filename_component(_gputest_dir ${CMAKE_CURRENT_SOURCE_DIR}/../tests/gpu ABSOLUTE)

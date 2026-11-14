@@ -25,6 +25,13 @@ else()
     message(STATUS "[yerm] config    : ${CMAKE_BUILD_TYPE}")
 endif()
 
+# 동적 꼴(YERM_ENGINE_DLL, spec-17 T5)은 Windows 만. 그 밖의 플랫폼은 선택을 무시하고 늘 정적입니다.
+set(YR_ENGINE_DYNAMIC OFF)
+if(YERM_ENGINE_DLL AND YR_PLATFORM STREQUAL "windows")
+    set(YR_ENGINE_DYNAMIC ON)
+    message(STATUS "[yerm] engine    : dll (yerm_engine_<backend>)")
+endif()
+
 if(MSVC)
     # CMP0091 NEW 전제. 이 변수는 디렉터리 범위를 타고 내려가므로, externals 를
     # add_subdirectory 하기 전에 설정해야 glfw 같은 하위 프로젝트까지 함께 적용됩니다.
@@ -32,12 +39,12 @@ if(MSVC)
     # glfw 3.3 은 자체적으로 CMAKE_C_FLAGS 의 "/MD" 를 "/MT" 로 치환하는데,
     # CMP0091 NEW 에서는 CMake 가 애초에 플래그에 /MD 를 넣지 않으므로 그 치환이
     # 아무 일도 하지 않습니다. 그래서 이 변수로 직접 지정해야 합니다.
-    if(YERM_MSVC_STATIC_RUNTIME)
+    if(YERM_MSVC_STATIC_RUNTIME AND NOT YR_ENGINE_DYNAMIC)
         set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
         set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE) # glfw 자체 옵션도 맞춰 둠
         message(STATUS "[yerm] msvc crt  : static (/MT, /MTd)")
     else()
-        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>")
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
         set(USE_MSVC_RUNTIME_LIBRARY_DLL ON CACHE BOOL "" FORCE)
         message(STATUS "[yerm] msvc crt  : dynamic (/MD, /MDd)")
     endif()
@@ -46,6 +53,10 @@ endif()
 add_library(yr_common INTERFACE)
 target_compile_features(yr_common INTERFACE cxx_std_17)
 target_compile_definitions(yr_common INTERFACE YR_PLATFORM_${YR_PLATFORM_UPPER})
+if(YR_ENGINE_DYNAMIC)
+    # 동적 꼴 전체(엔진 DLL·툴·호스트·게임 DLL). 엔진 DLL 을 짓는 쪽은 YR_ENGINE_BUILD 를 더 받습니다(src/core/yr_engine_dll.h).
+    target_compile_definitions(yr_common INTERFACE YR_ENGINE_DLL)
+endif()
 
 if(MSVC)
     target_compile_options(yr_common INTERFACE /utf-8 /W3 /permissive-)
