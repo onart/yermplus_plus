@@ -20,6 +20,7 @@
     <button id="game-run" class="btn" focusable="true">Run</button>
     <button id="game-stop" class="btn" focusable="true">Stop</button>
     <text id="notice" class="label" width="fill" text-valign="center"/>
+    <text id="perf" class="label" width="fit" text-valign="center"/>
     <text id="external" class="label" width="200" text-valign="center"/>
   </panel>
   <panel id="dock" width="fill" height="fill"/>

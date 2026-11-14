@@ -1,6 +1,7 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
+#include "../../core/yr_frame_stats.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -6484,7 +6485,10 @@ namespace yr {
 
         Slot& s = p->slots[p->slot];
         if(s.fenceValue > ctx->gq.submitted) submitPending();   // 화면 노드는 바로 내므로 보통은 없음
-        waitFence(s.fenceValue);   // 이 슬롯의 지난 제출이 끝나야 할당자를 다시 씀
+        {
+            detail::FrameWait wait(detail::FrameWait::FENCE);   // 프레임 통계의 펜스 대기(yr_frame_stats.h)
+            waitFence(s.fenceValue);   // 이 슬롯의 지난 제출이 끝나야 할당자를 다시 씀
+        }
         s.allocator->Reset();
         p->list->Reset(s.allocator, nullptr);
         // 화면 노드는 늘 직렬(병렬 표시를 보지 않음 — 스왑체인 상태가 tick 것). 번호를 예약하고 기록 중 업로드는 이 번호를 씀
@@ -6527,7 +6531,11 @@ namespace yr {
         const bool vsync = detail::windowGfx(w)->vsync;
         const UINT interval = vsync ? 1 : 0;
         const UINT presentFlags = (!vsync && ctx->tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-        const HRESULT hr = SUCCEEDED(closed) ? p->swapchain->Present(interval, presentFlags) : closed;
+        HRESULT hr = closed;
+        if(SUCCEEDED(closed)) {
+            detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
+            hr = p->swapchain->Present(interval, presentFlags);
+        }
         ctx->gq.signalTo(serial);
         ctx->gq.onSubmitted();
         collectRetired();

@@ -1,6 +1,7 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
+#include "../../core/yr_frame_stats.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -8629,11 +8630,19 @@ namespace yr {
         Slot& sl = p->slots[p->slot];
         if(!sl.acquired) { status = SurfaceStatus::LOST; return; }   // 앞선 제출 실패에서 다시 만들지 못함
         if(sl.serial > ctx->gq.submitted) submitPending();   // 화면 노드는 바로 내므로 보통은 없음
-        if(!ctx->gq.waitFor(ctx->device, sl.serial)) { failed(VK_ERROR_DEVICE_LOST); return; }
+        bool waited;
+        {
+            detail::FrameWait wait(detail::FrameWait::FENCE);   // 프레임 통계의 펜스 대기(yr_frame_stats.h)
+            waited = ctx->gq.waitFor(ctx->device, sl.serial);
+        }
+        if(!waited) { failed(VK_ERROR_DEVICE_LOST); return; }
         VkResult r = VK_SUCCESS;
 
         uint32_t index = 0;
-        r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
+        {
+            detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
+            r = vkAcquireNextImageKHR(ctx->device, p->swapchain, UINT64_MAX, sl.acquired, VK_NULL_HANDLE, &index);
+        }
         if(r == VK_ERROR_OUT_OF_DATE_KHR) {   // 세마포어는 신호되지 않음
             r = rebuildSwapchain(*p, width, height);
             if(r != VK_SUCCESS) { failed(r); return; }
@@ -8777,7 +8786,10 @@ namespace yr {
         present.swapchainCount = 1;
         present.pSwapchains = &p->swapchain;
         present.pImageIndices = &index;
-        r = vkQueuePresentKHR(ctx->graphicsQueue, &present);
+        {
+            detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
+            r = vkQueuePresentKHR(ctx->graphicsQueue, &present);
+        }
         p->slot = (p->slot + 1) % SLOTS;
 
         switch(r) {

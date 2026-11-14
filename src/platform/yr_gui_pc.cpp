@@ -4,6 +4,7 @@
 #include "yr_window_mode.h"
 #include "../../externals/glfw/include/GLFW/glfw3.h"
 #include "../core/yr_log.h"
+#include "../core/yr_frame_stats.h"
 #include <cstdint>
 #include <cstdio>
 #include <atomic>
@@ -897,6 +898,7 @@ namespace yr {
 
     bool Window::glPresent(){
         if(!p) return true;
+        detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
         glfwSwapBuffers(WV->handle);
         return true;
     }

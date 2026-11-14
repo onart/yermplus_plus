@@ -2,6 +2,7 @@
 #include "yr_gui_internal.h"
 #include "yr_text_mirror.h"
 #include "../core/yr_log.h"
+#include "../core/yr_frame_stats.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 #include <jni.h>
 #include <memory>
@@ -669,7 +670,12 @@ namespace yr {
     bool Window::glPresent(){
         if(!isValid() || gui.eglContextLost) return !gui.eglContextLost;
         if(gui.eglSurface == EGL_NO_SURFACE) return true;
-        if(eglSwapBuffers(gui.eglDisplay, gui.eglSurface)) return true;
+        bool swapped;
+        {
+            detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
+            swapped = eglSwapBuffers(gui.eglDisplay, gui.eglSurface) != EGL_FALSE;
+        }
+        if(swapped) return true;
         const EGLint e = eglGetError();
         if(e == EGL_CONTEXT_LOST){
             LOGWITH("EGL context lost");

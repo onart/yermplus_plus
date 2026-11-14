@@ -1,6 +1,7 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
+#include "../../core/yr_frame_stats.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
 
@@ -4633,7 +4634,11 @@ namespace yr {
         const bool vsync = detail::windowGfx(w)->vsync;
         const UINT interval = vsync ? 1 : 0;
         const UINT presentFlags = (!vsync && ctx->tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-        const HRESULT hr = p->swapchain->Present(interval, presentFlags);
+        HRESULT hr;
+        {
+            detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
+            hr = p->swapchain->Present(interval, presentFlags);
+        }
         if(isDeviceLost(hr)) {
             LOGWITH("D3D11 device lost:", static_cast<long>(ctx->device->GetDeviceRemovedReason()));
             status = SurfaceStatus::DEVICE_LOST;

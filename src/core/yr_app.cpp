@@ -21,6 +21,8 @@ namespace yr {
     static std::chrono::steady_clock::time_point _frameStartTime = std::chrono::steady_clock::now();
     static std::multimap<uint64_t, std::function<void()>> finalizers;
     static std::chrono::nanoseconds _frameDeltaTime;
+    static std::chrono::steady_clock::time_point _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
+    static detail::FrameWindow _frameWindow;
     static const HardwareInfo _hardware = detail::detectHardware();
 
     const std::chrono::steady_clock::time_point Context::startTime = std::chrono::steady_clock::now();
@@ -28,6 +30,10 @@ namespace yr {
     const std::chrono::steady_clock::time_point& Context::frameStartTime = _frameStartTime;
     const std::chrono::nanoseconds& Context::frameDeltaTime = _frameDeltaTime;
     const HardwareInfo& Context::hardware = _hardware;
+
+    FrameStats Context::frameStats(){
+        return _frameWindow.stats();
+    }
 
     std::chrono::steady_clock::duration Context::timeSinceExec(){
         return std::chrono::steady_clock::now() - startTime;
@@ -55,6 +61,9 @@ namespace yr {
 
         // init codes
         _frameStartTime = std::chrono::steady_clock::now();
+        _tickEndTime = _frameStartTime;
+        detail::FrameWait::take();   // 시작 전의 대기는 버림
+        detail::FrameWait::takeFence();
         return true;
     }
 
@@ -64,6 +73,10 @@ namespace yr {
         _frameStartTime = tp;
         _frameDeltaTime = std::chrono::duration_cast<std::chrono::nanoseconds>(dt);
         ++_frame;
+        // 지난 프레임(지난 tick 시작 → 지금): 대기 = 그 tick 안의 대기 + tick 사이
+        _frameWindow.push(std::chrono::duration_cast<std::chrono::nanoseconds>(tp - startTime), _frameDeltaTime,
+                          detail::FrameWait::take() + std::chrono::duration_cast<std::chrono::nanoseconds>(tp - _tickEndTime),
+                          detail::FrameWait::takeFence());
 
         if(mainWindowHolder->p->pollEvents()){
             // common finalize here
@@ -82,6 +95,7 @@ namespace yr {
 
         Audio::collect();
         Updator::update(_frameDeltaTime);
+        _tickEndTime = std::chrono::steady_clock::now();
 
         return false;
     }

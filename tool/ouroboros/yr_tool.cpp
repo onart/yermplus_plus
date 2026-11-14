@@ -218,6 +218,9 @@ namespace yr::tool {
             uint32_t activity = 8;
             /// 알림 띠(덮지 않은 바깥 바뀜 등)와 상태 표시줄(붙은 클라이언트).
             std::string noticeText, shownExternal, shownNotice;
+            /// 상태 표시줄의 프레임 통계(Context::frameStats — 0.5 초마다 고쳐 씀, 펜스 대기는 잰 백엔드만).
+            std::string shownPerf;
+            std::chrono::steady_clock::time_point perfNext{};
             // ---- 고쳐 쓰기(spec-17 T4): assets/ 감시 → 팩 다시 붙이기 → 다시 읽기(관리자) → 장 다시 놓기 ----
             AssetWatcher watcher;
             /// 감시가 내놓았는데 사람이 끄는 중이라 미룬 묶음.
@@ -1212,6 +1215,26 @@ namespace yr::tool {
                         if (auto* t = dynamic_cast<ui::Text*>(root.find("external"))) { t->setText(ext); }
                         shownExternal = ext;
                     }
+                    // 프레임 통계: 0.5 초마다, 값이 생기기 전엔 고정 글(캡처·배치는 headless 라 상태 표시줄을 고치지 않음 — 그림이 백엔드마다 같음)
+                    const auto perfNow = std::chrono::steady_clock::now();
+                    if (shownPerf.empty() || perfNow >= perfNext) {
+                        perfNext = perfNow + std::chrono::milliseconds(500);
+                        std::string perf = "-- fps · -- ms";
+                        const FrameStats fs = Context::frameStats();
+                        if (fs.fps > 0) {
+                            char b[64];
+                            std::snprintf(b, sizeof(b), "%.1f fps · %.1f ms", static_cast<double>(fs.fps), static_cast<double>(fs.frameTime.count()) / 1e6);
+                            perf = b;
+                            if (fs.fenceWaitTime.count() >= 0) {   // 펜스를 기다리는 백엔드만(Vulkan·D3D12)
+                                std::snprintf(b, sizeof(b), " · fence %.1f ms", static_cast<double>(fs.fenceWaitTime.count()) / 1e6);
+                                perf += b;
+                            }
+                        }
+                        if (perf != shownPerf) {
+                            if (auto* t = dynamic_cast<ui::Text*>(root.find("perf"))) { t->setText(perf); }
+                            shownPerf = perf;
+                        }
+                    }
                     if (noticeText != shownNotice) {
                         if (auto* t = dynamic_cast<ui::Text*>(root.find("notice"))) { t->setText(!noticeText.empty() && noticeText[0] == '@' ? "@" + noticeText : noticeText); }
                         shownNotice = noticeText;
@@ -1827,6 +1850,7 @@ namespace yr::tool {
                 stagePath = dynamic_cast<ui::TextField*>(root.find("stage-path"));
                 shownTitle.clear();
                 shownExternal.clear();
+                shownPerf.clear();
                 shownNotice.clear();
                 const char* checkIds[3] = { "log-info", "log-warning", "log-failure" };
                 for (int i = 0; i < 3; ++i) { logChecks[i] = dynamic_cast<ui::Check*>(root.find(checkIds[i])); }

@@ -34,6 +34,7 @@ namespace yr {
     GpuTestBlock* createLimitsBlock();
     GpuTestBlock* createTemporalBlock();
     GpuTestBlock* createTaaBlock();
+    GpuTestBlock* createFrameStatsBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
     GpuTestBlock* createMeshExpandBlock();
@@ -78,6 +79,7 @@ namespace yr {
         { "limits", "spec-19 device limits (Graphics::limits): prints every field, checks spec minimums and that each limit is the refusal edge (uniform/storage binding and total, texture 2D/3D/layers, target width, TLAS instances, sample masks)", createLimitsBlock },
         { "temporal", "RT4a temporal base: depth prepass surface + motion kind (octahedral normal/roughness/metallic, motion in physical pixels) against CPU motion of a moving ortho camera and a moving/rotating DYNAMIC quad (prevModel), zero motion with jitter on a still scene and jitter visible at edges, TemporalHistory valid sequence; capture 9, size >= 256x144", createTemporalBlock },
         { "taa", "RT4b TAA: depth prepass motion + HDR opaque -> TemporalAA -> ToneMapper (NONE): first/cut/invalidate frames equal current, still scene equal current, integer-pixel pan equal current off the box sweep, jittered still edges near CPU coverage, sharpen against CPU, MSAA combination rejections; capture 40, size 256x144", createTaaBlock },
+        { "framestats", "frame stats (Context::frameStats): screen node on the main window, 1.5 s vsync on then 1.5 s vsync off; values non-zero, frame + wait = 1/fps, wait measured with vsync on, vsync off faster or less wait (run with --show; capture not checked)", createFrameStatsBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },
         { "mesh_expand", "J3 mesh scene placed from a stage file (form EXPAND: model nodes become stage nodes); image must equal mesh", createMeshExpandBlock },

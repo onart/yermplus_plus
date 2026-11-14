@@ -1,6 +1,7 @@
 #include "yr_update.h"
 #include "yr_log.h"
 #include "yr_system.h"
+#include "yr_frame_stats.h"
 
 #include <vector>
 #include <algorithm>
@@ -166,6 +167,7 @@ namespace yr {
                 const auto next = std::chrono::steady_clock::now() + (heap.front()->due - logicalNow);
                 if(next < until) until = next;
             }
+            detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)
             sleepUntil(until);   // Windows 는 고해상도 타이머(기본 잠은 15.6ms 격자)
         }
 #endif

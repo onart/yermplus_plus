@@ -6,6 +6,7 @@
 #include <chrono>
 #include <functional>
 #include "yr_hardware.h"
+#include "yr_frame_stats.h"
 
 namespace yr {
     struct WindowCreationOptions;
@@ -22,6 +23,8 @@ namespace yr {
         YR_ENGINE_DATA static const int64_t& frameSN;
         /// 기기 정보(yr_hardware.h). 프로그램이 올라올 때 한 번 판정합니다. 다른 번역 단위의 정적 초기화에서는 읽지 마십시오.
         YR_ENGINE_DATA static const HardwareInfo& hardware;
+        /// 최근 1 초 평균 FPS·프레임 시간(대기 뺌)·대기·최대 프레임 시간·펜스 대기(yr_frame_stats.h). 지난 tick 까지의 값입니다.
+        static FrameStats frameStats();
     public:
         static void callOnTerminate(std::function<void()> callback, uint64_t priority = 0);
     private:
