@@ -570,7 +570,7 @@ namespace yr::tool {
                         }
                         else {
                             noticeText.clear();
-                            if (hasProject) { settings.setLastStage(project.folder, path); }   // 다음에 켤 때 되살림(Q5)
+                            if (hasProject && !create) { settings.setLastStage(project.folder, path); }   // 다음에 켤 때 되살림(Q5). 새 장은 저장된 뒤 saveSettings 가 기록
                             if (reply) { reply(true, std::string()); }
                             selection.clear();
                             expandedNodes.clear();
@@ -2699,6 +2699,13 @@ namespace yr::tool {
                         else { ok = false; }
                     }
                     if (ok) { settings.layout = std::move(top); }
+                }
+                // 마지막 장(Q5): 열려 있는 장이 파일로 있을 때만(새로 만들고 저장하지 않은 장은 다음에 열 수 없으므로 앞 기록을 둠)
+                if (hasProject && doc && doc->isOpen()) {
+                    std::error_code ec;
+                    if (std::filesystem::is_regular_file(std::filesystem::u8path(project.assetsPath()) / std::filesystem::u8path(doc->path()), ec)) {
+                        settings.setLastStage(project.folder, doc->path());
+                    }
                 }
                 if (gArgs.settings.empty()) { return; }
                 if (!settings.save(gArgs.settings)) { LOGERROR("[tool] settings: cannot write", gArgs.settings); }

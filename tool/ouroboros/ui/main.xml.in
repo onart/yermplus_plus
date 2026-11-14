@@ -6,13 +6,13 @@
     <input id="path" width="fill" focusable="true"/>
     <button id="open" class="btn" focusable="true">Open</button>
     <button id="create" class="btn" focusable="true">New</button>
-    <dropdown id="recent" class="btn" width="220" focusable="true"/>
-    <text id="project-name" class="label" width="220" text-valign="center"/>
+    <dropdown id="recent" class="btn" width="220" wrap="false" overflow="ellipsis" focusable="true"/>
+    <text id="project-name" class="label" width="220" wrap="false" overflow="ellipsis" text-valign="center"/>
     <dropdown id="theme" class="btn" width="80" focusable="true"/>
   </panel>
   <panel id="stagebar" class="bar" layout="row" width="fill" height="30" padding="3 4" gap="6" align="stretch">
     <text class="label" text-valign="center">Stage</text>
-    <dropdown id="stages" class="btn" width="260" focusable="true"/>
+    <dropdown id="stages" class="btn" width="260" wrap="false" overflow="ellipsis" focusable="true"/>
     <input id="stage-path" width="260" focusable="true"/>
     <button id="stage-new" class="btn" focusable="true">New stage</button>
     <button id="stage-save" class="btn" focusable="true">Save</button>

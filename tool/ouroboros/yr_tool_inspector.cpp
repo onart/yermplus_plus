@@ -44,7 +44,7 @@ namespace yr::tool {
             auto* t = dynamic_cast<ui::Text*>(panel_->addChild("text"));
             if (t) {
                 t->setText(doc_->isOpen() ? "No selection" : "No stage");
-                t->setProperty("text-color", "#80868b");
+                t->addClass("dim");   // 테마 색(스타일)
             }
             return;
         }
@@ -63,7 +63,7 @@ namespace yr::tool {
                 l->setText(shown(label));
                 l->setProperty("width", "96");
                 l->setProperty("text-valign", "center");
-                l->setProperty("text-color", "#5f6368");
+                l->addClass("label");
             }
             return r;
         };
@@ -149,7 +149,7 @@ namespace yr::tool {
                 head->setProperty("height", "24");
                 head->setProperty("gap", "6");
                 head->setProperty("align", "stretch");
-                head->setProperty("background", "#e4e4e6");
+                head->addClass("bar");
                 head->setProperty("padding", "0 6");
                 auto* t = dynamic_cast<ui::Text*>(head->addChild("text"));
                 if (t) {
@@ -164,7 +164,7 @@ namespace yr::tool {
                         b->setProperty("focusable", "true");
                         b->setProperty("padding", "0 8");
                         b->setProperty("text-valign", "center");
-                        b->setProperty("background", "#d9dadc");
+                        b->addClass("btn");
                         const std::string name = part->name;
                         b->setEventHandler([this, node, name](ui::Element&, const ui::Event& ev) {
                             if (ev.type != ui::EventType::CLICK) { return false; }
