@@ -40,6 +40,8 @@ if not defined YR_TOOL_ALLOW set "YR_TOOL_ALLOW=0"
 rem The stage layout draws a lit 3D scene: backends may round lighting by 1 (8-bit).
 if not defined YR_TOOL_STAGE_TOL set "YR_TOOL_STAGE_TOL=1"
 set "VK_LOADER_LAYERS_DISABLE=~implicit~"
+rem Debug alerts: log and go on (no dialog box).
+set "YR_TEST=1"
 set "OUT=%ROOT%\build\toolcapture\%SIZE%"
 if exist "%OUT%" rmdir /s /q "%OUT%"
 mkdir "%OUT%\run1" "%OUT%\run2"

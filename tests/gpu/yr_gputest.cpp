@@ -3,6 +3,7 @@
 #include "yr_gputest_lock.h"
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_gfx.h"
+#include "../../src/core/yr_log.h"
 #include "../../src/core/yr_update.h"
 #include "../../src/core/yr_update_priority.h"
 #include "../../src/platform/yr_gui.h"
@@ -139,8 +140,8 @@ namespace yr {
                 const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(finishTime - startTime).count();
                 char summary[320] = {};
                 if(!args.list && args.error.empty()) {
-                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld%s%s",
-                        args.block.c_str(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms),
+                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u%s%s",
+                        args.block.c_str(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms), debugAlertCount(),
                         gLockNote.empty() ? "" : " ", gLockNote.c_str());
                     std::printf("%s\n", summary);
                 }

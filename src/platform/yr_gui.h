@@ -303,6 +303,13 @@ namespace yr {
             void* p{};
     };
 
+#if defined(YR_PLATFORM_WINDOWS)
+    /// YR_DEBUG_ALERT 의 Windows 오류창(setDebugAlertDialog 에 거는 것 — 앱 들머리가 시험이 아닐 때 겁니다). 파일:줄·함수·알림 글과
+    /// "중단"/"계속" 단추, "다시 보지 않기" 체크(이 실행에서 같은 파일:줄은 다시 띄우지 않음 — 로그는 계속). 여러 스레드의 창은 차례로 하나씩.
+    /// "중단"이면 true(호출 자리에서 트랩).
+    bool showDebugAlertDialog(const char* file, int line, const char* func, const char* text);
+#endif
+
     class pWindow{
         friend class Window;
         public:

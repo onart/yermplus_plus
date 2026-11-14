@@ -1,13 +1,13 @@
 @echo off
 setlocal enabledelayedexpansion
 rem SharedPtr polymorphic layouts (spec-20 R) CPU unit test and micro bench. Calls MSVC directly, separate from the engine targets.
-rem   build.bat           check build: /O2, NDEBUG off (alerts break into a handler that counts them), logs off; then run
+rem   build.bat           check build: /O2, NDEBUG off (alerts log and go on; the test counts them), logs off; then run
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat clang     clang-cl from the VS install (check build), then run
 rem   build.bat fail      compile_fail.cpp: CASE=0 must compile, CASE=1..6 must each fail to compile
 rem   build.bat bench     /O2 /DNDEBUG; runs the micro bench (test_sharedptr.exe bench)
 rem   build.bat benchold  like bench with SP_OLD against the headers in SHAREDPTR_SRC (a copy of the pre-R headers): inline layout only
-rem   build.bat ndk       Android NDK clang++ aarch64 check build (no alert tests): build only, run on the device with adb
+rem   build.bat ndk       Android NDK clang++ aarch64 check build (alerts counted too): build only, run on the device with adb
 rem   build.bat mut       like check without running; used by the mutation runner with SHAREDPTR_SRC and MUT_OUT set
 rem Set SHAREDPTR_SRC to take yr_shared_ptr.h / .cpp, yr_shared.h, yr_unique.h, yr_log.h from another directory.
 

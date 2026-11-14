@@ -1,5 +1,8 @@
 #include "yr_app.h"
+#include "yr_log.h"
 #include "../platform/yr_gui.h"
+#include <cstdlib>
+#include <cstring>
 #ifdef YR_GPU_TEST
 #include "../../tests/gpu/yr_gputest.h"   // 시험 앱 타깃 yerm_gputest_<b> 만(src/CMakeLists.txt)
 #elif defined(YR_TOOL)
@@ -25,6 +28,25 @@ namespace yr {
         const WindowCreationOptions options = tool::Host::windowOptions(argc, argv);  // 게임 호스트(spec-17 T5)
 #else
         WindowCreationOptions options{};
+#endif
+#if defined(YR_PLATFORM_WINDOWS) && !defined(NDEBUG) && !defined(YR_GPU_TEST)
+        // 디버그 알림 창(YR_DEBUG_ALERT): Windows 일반 실행만 겁니다. 시험(gputest 앱, 환경 변수 YR_TEST=1, 툴의 --capture·--batch·--mcp)은
+        // 걸지 않아 로그만 남기고 계속합니다(디버거가 붙어 있으면 어디서나 그 자리에서 중단).
+        {
+#   if defined(_MSC_VER)
+#       pragma warning(push)
+#       pragma warning(disable: 4996)   // getenv: 읽기만
+#   endif
+            const char* test = std::getenv("YR_TEST");
+#   if defined(_MSC_VER)
+#       pragma warning(pop)
+#   endif
+            bool dialog = !(test && std::strcmp(test, "1") == 0);
+#   if defined(YR_TOOL)
+            dialog = dialog && tool::Tool::interactive();
+#   endif
+            if (dialog) { setDebugAlertDialog(showDebugAlertDialog); }
+        }
 #endif
         if (!startApp(options)) { return 1; }
 #ifdef YR_GPU_TEST

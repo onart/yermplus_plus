@@ -9,6 +9,7 @@
 //   LOGRAW(...)   a b c              위치 없이 값만
 //   YR_LOG(fmt, ...)                 printf 형식이 편할 때
 //   LOGWARN(...)·LOGERROR(...)       LOGWITH 와 같은 꼴, 수준만 WARNING·FAILURE(나머지 매크로는 INFO, YR_DEBUG_ALERT 는 FAILURE)
+//   YR_DEBUG_ALERT(...)              있을 수 없는 상태 알림(디버그만, 아래 매크로 자리의 설명)
 //
 // 받는 쪽(spec-17 T1): setLogSink 로 함수 하나를 걸면 플랫폼 출력에 더해 완성된 줄마다(줄바꿈 포함) 수준과 함께 부릅니다.
 //   어느 스레드에서나 불릴 수 있으니 받는 쪽이 잠급니다. 걸기·떼기는 다른 스레드가 로그를 쓰지 않을 때 하십시오(함수와 user 는 따로 읽음).
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <type_traits>
 #include <utility>
@@ -41,12 +43,20 @@
 #   include <Windows.h>
 #endif
 
+#if defined(_WIN32)
+// 디버거 판정(YR_DEBUG_ALERT)만을 위해 Windows.h 없이 선언합니다(kernel32, Windows.h 의 선언과 같은 꼴).
+extern "C" __declspec(dllimport) int __stdcall IsDebuggerPresent(void);
+#endif
+
 namespace yr {
 
     /// 로그 수준(받는 쪽이 거를 때 씀). 플랫폼 출력은 수준을 보지 않습니다.
     enum class LogLevel : uint8_t { INFO, WARNING, FAILURE };
     /// 받는 쪽. line 은 완성된 한 줄(줄바꿈 포함, 널 종료), length 는 그 바이트 수. 부르는 동안만 유효합니다.
     using LogSink = void (*)(LogLevel level, const char* line, size_t length, void* user);
+    /// 디버그 알림 창(YR_DEBUG_ALERT, 디버거가 없을 때). text 는 알림 글(줄바꿈으로 끝남, 로그를 끈 빌드는 빈 글).
+    /// true 를 돌려주면 호출 자리에서 중단(트랩)합니다. 어느 스레드에서나 불리니 창 쪽이 잠급니다.
+    using DebugAlertDialog = bool (*)(const char* file, int line, const char* func, const char* text);
 
     namespace detail {
 #if defined(YR_ENGINE_DLL)
@@ -56,6 +66,15 @@ namespace yr {
 #else
         inline std::atomic<LogSink> logSink{ nullptr };
         inline std::atomic<void*> logSinkUser{ nullptr };
+#endif
+#if defined(YR_ENGINE_DLL)
+        YR_ENGINE_DATA extern std::atomic<DebugAlertDialog> debugAlertDialog;
+        YR_ENGINE_DATA extern std::atomic<uint32_t> debugAlertCounter;
+#else
+        /// 걸린 알림 창(기본 없음 = 로그만 남기고 계속). 앱 들머리가 시험이 아닐 때 겁니다(yr_app_main.cpp).
+        inline std::atomic<DebugAlertDialog> debugAlertDialog{ nullptr };
+        /// 지금까지 난 알림 수(시험이 셈).
+        inline std::atomic<uint32_t> debugAlertCounter{ 0 };
 #endif
 
         /// 완성된 한 줄을 플랫폼 출력으로 보내고, 받는 쪽이 있으면 넘깁니다. 여기가 유일한 플랫폼 분기입니다.
@@ -71,6 +90,41 @@ namespace yr {
             if (const LogSink sink = logSink.load(std::memory_order_acquire)) {
                 sink(level, line, std::strlen(line), logSinkUser.load(std::memory_order_acquire));
             }
+        }
+
+        /// 디버거가 붙어 있는가. Windows 는 IsDebuggerPresent, Linux PC 는 /proc/self/status 의 TracerPid. android·웹은 늘 아님(로그만 남기고 계속).
+        inline bool debuggerPresent() noexcept {
+#if defined(_WIN32)
+            return IsDebuggerPresent() != 0;
+#elif defined(__linux__) && !defined(__ANDROID__)
+            std::FILE* f = std::fopen("/proc/self/status", "r");
+            if (!f) { return false; }
+            bool traced = false;
+            char buf[256];
+            while (std::fgets(buf, sizeof(buf), f)) {
+                if (std::strncmp(buf, "TracerPid:", 10) == 0) { traced = std::strtol(buf + 10, nullptr, 10) != 0; break; }
+            }
+            std::fclose(f);
+            return traced;
+#else
+            return false;
+#endif
+        }
+
+        /// YR_DEBUG_ALERT 의 몸통: 로그(FAILURE)·비우기·셈 뒤, 디버거가 있으면 true(중단), 없으면 걸린 창에 묻고(중단이면 true), 창이 없으면 false(계속).
+        inline bool debugAlert(const char* file, int line, const char* func, const char* text) noexcept {
+#ifndef YR_NO_LOG
+            {
+                std::ostringstream os;
+                os << file << ':' << line << ' ' << func << ": !!! DEBUG ALERT !!!" << (text[0] == '\n' ? "" : " ") << text;
+                logLine(os.str().c_str(), LogLevel::FAILURE);
+            }
+#endif
+            std::fflush(nullptr);   // stdout 은 버퍼가 있어 비우지 않고 죽으면 알림이 사라집니다
+            debugAlertCounter.fetch_add(1, std::memory_order_relaxed);
+            if (debuggerPresent()) { return true; }
+            if (const DebugAlertDialog dialog = debugAlertDialog.load(std::memory_order_acquire)) { return dialog(file, line, func, text); }
+            return false;
         }
 
         // YR_DECLARE_MEM_SIG_CHECKER(_repr) 는 이름이 has__repr(밑줄 둘, 예약 식별자)가 되므로 직접 씁니다.
@@ -123,6 +177,14 @@ namespace yr {
         return detail::logSink.exchange(sink, std::memory_order_acq_rel);
     }
 
+    /// 디버그 알림 창을 겁니다(nullptr 이면 뗌 — 로그만 남기고 계속). 앞에 걸려 있던 함수를 돌려줍니다. 앱 들머리가 고릅니다(엔진은 스스로 걸지 않음).
+    inline DebugAlertDialog setDebugAlertDialog(DebugAlertDialog dialog) noexcept {
+        return detail::debugAlertDialog.exchange(dialog, std::memory_order_acq_rel);
+    }
+
+    /// 지금까지 난 YR_DEBUG_ALERT 수(릴리스는 늘 0). 시험이 알림을 세는 데 씁니다.
+    inline uint32_t debugAlertCount() noexcept { return detail::debugAlertCounter.load(std::memory_order_relaxed); }
+
     /// 콘솔이 아닌 곳(창 제목, 파일 등)에 남기고 싶을 때.
     template<class... T>
     inline std::string toString(const T&... v) {
@@ -149,9 +211,11 @@ namespace yr {
 #   define LOGERROR(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str(), ::yr::LogLevel::FAILURE)
 #endif
 
-// YR_DEBUG_ALERT(...): 있을 수 없는 상태를 디버그에서 크게 알립니다. LOGWITH 처럼 남긴 뒤 멈춥니다
-// (디버거가 붙어 있으면 그 자리에서 서고, 아니면 프로그램이 죽습니다). 릴리스(NDEBUG)에서는 아무것도 하지 않으므로
-// 호출부는 그 뒤에 예외성 리턴(무해한 값)을 따로 둡니다. 이 프로그램은 예외를 쓰지 않습니다.
+// YR_DEBUG_ALERT(...): 있을 수 없는 상태를 디버그에서 크게 알립니다. LOGERROR 처럼 남기고(로그를 꺼도 셈·창은 그대로) 셉니다(debugAlertCount).
+//   디버거가 붙어 있으면  그 자리에서 중단(시험 실행도)
+//   아니면              걸린 창(setDebugAlertDialog — Windows 일반 실행은 오류창: 중단/계속·다시 보지 않기)에 묻고, 창이 없으면 계속
+//                       (시험 — gputest·YR_TEST=1·툴 --capture/--batch/--mcp, unit 시험, Linux PC, android·웹은 로그만 남기고 계속)
+// 계속해도 되게 호출부는 그 뒤에 예외성 리턴(무해한 값)을 둡니다. 릴리스(NDEBUG)에서는 아무것도 하지 않습니다. 이 프로그램은 예외를 쓰지 않습니다.
 #ifdef NDEBUG
 #   define YR_DEBUG_ALERT(...) ((void)0)
 #else
@@ -160,8 +224,12 @@ namespace yr {
 #   else
 #       define YR_DETAIL_DEBUG_BREAK() __builtin_trap()
 #   endif
-    // stdout 은 버퍼가 있어 비우지 않고 죽으면 알림이 사라집니다.
-#   define YR_DEBUG_ALERT(...) do { LOGERROR("!!! DEBUG ALERT !!!", __VA_ARGS__); std::fflush(nullptr); YR_DETAIL_DEBUG_BREAK(); } while (0)
+#   ifdef YR_NO_LOG
+#       define YR_DETAIL_ALERT_TEXT(...) ""
+#   else
+#       define YR_DETAIL_ALERT_TEXT(...) ::yr::toString(__VA_ARGS__).c_str()
+#   endif
+#   define YR_DEBUG_ALERT(...) do { if (::yr::detail::debugAlert(__FILE__, __LINE__, __func__, YR_DETAIL_ALERT_TEXT(__VA_ARGS__))) { YR_DETAIL_DEBUG_BREAK(); } } while (0)
 #endif
 
 #endif

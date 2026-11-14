@@ -53,6 +53,8 @@ namespace yr::tool {
         static WindowCreationOptions windowOptions(int argc, char** argv);
         /// 툴의 Updatee 를 올립니다(창을 닫으면 스스로 정리). 인자가 틀렸으면 첫 tick 에 알리고 창을 닫습니다.
         static void start(int argc, char** argv);
+        /// 사람이 다루는 실행인가(--capture·--batch·--mcp 가 아님). windowOptions 뒤에 씁니다 — 아니면 디버그 알림 창을 걸지 않음(yr_app_main.cpp).
+        static bool interactive();
         static int exitCode();
     };
 }

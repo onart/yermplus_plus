@@ -16,6 +16,9 @@ namespace yr {
         // 로그 받는 쪽(정적 꼴은 yr_log.h 의 inline 변수 — 동적 꼴은 모듈마다 갈라지지 않게 여기 한 벌)
         YR_ENGINE_DATA std::atomic<LogSink> logSink{ nullptr };
         YR_ENGINE_DATA std::atomic<void*> logSinkUser{ nullptr };
+        // 디버그 알림 창·셈(YR_DEBUG_ALERT — 같은 까닭으로 한 벌)
+        YR_ENGINE_DATA std::atomic<DebugAlertDialog> debugAlertDialog{ nullptr };
+        YR_ENGINE_DATA std::atomic<uint32_t> debugAlertCounter{ 0 };
 
         namespace {
             /// 첫 쓰임에 만듦(다른 모듈·이 DLL 의 정적 초기화 차례와 무관하게).

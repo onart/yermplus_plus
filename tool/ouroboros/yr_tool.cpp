@@ -2889,5 +2889,10 @@ namespace yr::tool {
         Context::callOnTerminate([flush] { delete flush; }, 0);
     }
 
-    int Tool::exitCode() { return gExit; }
+    bool Tool::interactive() { return gArgs.capture.empty() && gArgs.batch.empty() && !gArgs.mcp; }
+
+    int Tool::exitCode() {
+        LOGWITH("[tool] debug alerts", debugAlertCount());
+        return gExit;
+    }
 }

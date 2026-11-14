@@ -1,7 +1,7 @@
 // SharedPtr 다형(spec-20 R) CPU 단위 시험과 마이크로 벤치. tests/unit/sharedptr/build.bat 이 MSVC(또는 NDK clang)로 직접 빌드합니다.
 //   check: 세 배치(인라인 블록·머리 헤더·포인터 든 블록)의 크기, 복사·이동·놓기, 약한 참조·lock, 업·다운캐스트(단일 사슬·다중 상속·가상 상속),
 //          실제 타입 소멸자(기반 소멸자가 가상이 아니어도), 과정렬(alignas 64), MT 경합(스레드 여럿 복사/놓기·lock 과 마지막 놓기).
-//          판 2 에서 주소가 어긋나는 캐스트는 알림(YR_DEBUG_ALERT) + 빈 핸들 — 알림은 Windows 에서 벡터 예외 처리기가 세고 넘깁니다.
+//          판 2 에서 주소가 어긋나는 캐스트는 알림(YR_DEBUG_ALERT) + 빈 핸들 — 알림은 debugAlertCount 로 셉니다(창이 없으면 로그만 남기고 계속).
 //   bench: 복사+놓기·get·lock 을 판마다(Release). SP_OLD 로 빌드하면 main 의 옛 헤더로 인라인 판만 잽니다(견줄 기준).
 // 컴파일 실패여야 하는 것(배치가 다른 캐스트 등)은 compile_fail.cpp 가 따로 봅니다.
 // 돌연변이 시험은 YR_MUT 갈래를 넣은 헤더 사본으로 같은 시험을 돌립니다(build.bat mut).
@@ -31,19 +31,9 @@ static int g_failed = 0;
 static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 #define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
 
-static volatile long g_alerts = 0;
-#if defined(_WIN32)
-static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
-    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT) {
-        ++g_alerts;
-        e->ContextRecord->Rip += 1;   // int3 한 바이트를 건너뜀
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-// ARM(NDK clang)의 알림은 __builtin_trap(돌아오지 않음)이라 세고 넘길 수 없습니다 — 알림 시험은 Windows 에서만 돕니다.
-#define EXPECT_ALERTS(n, ...) do { const long before_ = g_alerts; __VA_ARGS__; CHECK(g_alerts - before_ == (n)); } while (0)
+// 알림 수(YR_DEBUG_ALERT 는 창이 걸려 있지 않으면 로그만 남기고 계속하므로 엔진의 셈을 봄 — 디버그 빌드 어디서나)
+[[maybe_unused]] static long alerts() { return long(yr::debugAlertCount()); }
+#define EXPECT_ALERTS(n, ...) do { const long before_ = alerts(); __VA_ARGS__; CHECK(alerts() - before_ == (n)); } while (0)
 
 // 살아 있는 시험 객체 수(모든 타입 합). 각 시험 끝에 0 이어야 합니다.
 static std::atomic<int> g_live{ 0 };
@@ -285,7 +275,7 @@ static void testHeader() {
         CHECK(a && ab.useCount() == 2);
         SharedPtr<MAB> back = sharedDowncast<MAB>(a);
         CHECK(back.get() == ab.get() && ab.useCount() == 3);
-#if defined(_WIN32) && !defined(NDEBUG)
+#if !defined(NDEBUG)
         SharedPtr<MB> b;
         EXPECT_ALERTS(1, b = ab);
         CHECK(!b && ab.useCount() == 3);
@@ -294,7 +284,7 @@ static void testHeader() {
 #endif
     }
     // 가상 상속: 가상 기반은 주소가 다름 → 알림 + 빈 핸들.
-#if defined(_WIN32) && !defined(NDEBUG)
+#if !defined(NDEBUG)
     {
         SharedPtr<VH> h = makeShared<VH>();
         SharedPtr<VHRoot> r;
@@ -490,9 +480,6 @@ static void bench() {
 }
 
 int main(int argc, char** argv) {
-#if defined(_WIN32)
-    AddVectoredExceptionHandler(1, onBreak);
-#endif
     if (argc > 1 && std::strcmp(argv[1], "bench") == 0) {
         bench();
         return 0;
@@ -504,6 +491,6 @@ int main(int argc, char** argv) {
 #endif
     testMT();
     CHECK(g_live.load() == 0);
-    std::printf("sharedptr: %d checks, %d failed, %ld alerts\n", g_checks, g_failed, static_cast<long>(g_alerts));
+    std::printf("sharedptr: %d checks, %d failed, %ld alerts\n", g_checks, g_failed, static_cast<long>(alerts()));
     return g_failed ? 1 : 0;
 }

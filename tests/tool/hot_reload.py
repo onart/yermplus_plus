@@ -100,6 +100,7 @@ def differ(a, b, tol):
 def run_backend(exe, pack_tool, baked, backend):
     env = dict(os.environ)
     env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+    env["YR_TEST"] = "1"   # debug alerts: log and go on (no dialog)
     work = tempfile.mkdtemp(prefix="t4hot_")
     project = os.path.join(work, "sample_game")
     shutil.copytree(os.path.join(ROOT, "tests", "tool", "sample_game"), project)

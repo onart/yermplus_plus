@@ -1,12 +1,12 @@
 @echo off
 setlocal
 rem Tensor (spec-13 A1, A2) CPU unit test and baseline measurement. Calls MSVC directly, separate from the engine targets.
-rem   build.bat           check build: /O2, NDEBUG off (alerts break into a handler that counts them), logs off; then run
+rem   build.bat           check build: /O2, NDEBUG off (alerts log and go on; the test counts them), logs off; then run
 rem   build.bat asan      same with /fsanitize=address
 rem   build.bat bench     /O2 /DNDEBUG; runs the bandwidth measurement (test_tensor.exe bench)
 rem   build.bat mmbench   /O2 /DNDEBUG; runs the matmul measurement (test_tensor.exe mmbench)
 rem   build.bat mut       like check without running; used by the mutation runner with TENSOR_SRC set
-rem   build.bat ndk       Android NDK clang++ aarch64 (scalar + NEON stages, NDEBUG off, no alert tests): build only, run on the
+rem   build.bat ndk       Android NDK clang++ aarch64 (scalar + NEON stages, NDEBUG off, alerts counted too): build only, run on the
 rem                       device with adb (test_tensor [forcepar|bench|mmbench|parbench])
 rem yr_tensor_avx2.cpp and yr_tensor_matmul_avx2.cpp get /arch:AVX2 like yr_apply_simd_flags does in the engine build.
 rem Set TENSOR_SRC to compile the tensor sources from another directory (mutation copies).

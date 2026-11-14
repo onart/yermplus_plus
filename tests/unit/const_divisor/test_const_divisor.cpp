@@ -2,7 +2,7 @@
 //   test_const_divisor           빠른 시험: 극값·경계·64비트 무작위·4칸 대조, 32비트는 줄인 표본(돌연변이도 이것)
 //   test_const_divisor full      u32·i32 제수 몇 개로 피제수 2^32 전수(스칼라 div·mod·divmod 와 4칸), 스레드 병렬
 //   test_const_divisor bench     ns/연산: 하드웨어 / · 컴파일 타임 상수 / · ConstDivisor, 처리량 꼴과 종속 사슬 꼴, div4 지금 판 대비
-// 알림(YR_DEBUG_ALERT)은 디버그 빌드(NDEBUG 없음)에서 __debugbreak 이므로, 벡터 예외 처리기가 세고 다음 명령으로 넘깁니다.
+// 알림(YR_DEBUG_ALERT)은 디버그 빌드(NDEBUG 없음)에서 창이 없으면 로그만 남기고 계속하므로 debugAlertCount 로 셉니다.
 // YR_SIMD_SCALAR_TEST 를 정의하면 4칸을 intrinsic 없는 판(yr_simd_ops_scalar.h)으로 시험합니다.
 
 #if defined(YR_SIMD_SCALAR_TEST)
@@ -48,17 +48,9 @@ static std::atomic<long> g_failed{ 0 };
 static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 #define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
 
-[[maybe_unused]] static volatile long g_alerts = 0;
-#if defined(_WIN32)
-static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
-    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT) {
-        ++g_alerts;
-        e->ContextRecord->Rip += 1;   // int3 한 바이트를 건너뜀
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
+#include "../../../src/core/yr_log.h"   // debugAlertCount
+// 알림 수(YR_DEBUG_ALERT 는 창이 걸려 있지 않으면 로그만 남기고 계속하므로 엔진의 셈을 봄 — 디버그 빌드 어디서나)
+[[maybe_unused]] static long alerts() { return long(yr::debugAlertCount()); }
 
 // ---------------------------------------------------------------- 기준: C++ / · % 에 두 예외(0 제수, 최소 / −1)
 template<class T> static T refDiv(T n, T d) {
@@ -150,9 +142,9 @@ static void testBuild() {
     CHECK(ConstDivisor<int64_t>(-7).checked() && ConstDivisor<int64_t>(-7).limit() >= 0x80000000ull);
     std::printf("  limit: u64 d=7 %llu, u64 d=1e9+7 %llu, i64 d=-7 %llu\n", (unsigned long long)ConstDivisor<uint64_t>(7).limit(), (unsigned long long)ConstDivisor<uint64_t>(1000000007).limit(), (unsigned long long)ConstDivisor<int64_t>(-7).limit());
 #ifndef NDEBUG
-    { const long b = g_alerts; const ConstDivisor<uint32_t> z(0); CHECK(g_alerts - b == 1 && z.path() == P32::ZERO); }
-    { const long b = g_alerts; const ConstDivisor<int64_t> z(0); CHECK(g_alerts - b == 1 && z.path() == ConstDivisor<int64_t>::Path::ZERO); }
-    { const long b = g_alerts; const ConstDivisor<uint32_t> z(0); (void)z.div(5); (void)z.mod(5); (void)z.divmod(5); CHECK(g_alerts - b == 1); }   // 나눌 때는 알림 없음
+    { const long b = alerts(); const ConstDivisor<uint32_t> z(0); CHECK(alerts() - b == 1 && z.path() == P32::ZERO); }
+    { const long b = alerts(); const ConstDivisor<int64_t> z(0); CHECK(alerts() - b == 1 && z.path() == ConstDivisor<int64_t>::Path::ZERO); }
+    { const long b = alerts(); const ConstDivisor<uint32_t> z(0); (void)z.div(5); (void)z.mod(5); (void)z.divmod(5); CHECK(alerts() - b == 1); }   // 나눌 때는 알림 없음
 #endif
     // i32: 모든 |d| 가 늘 빠른 경로(checked == false)인지 — 3..2^20 전부와 큰 무작위.
     long i32Checked = 0, u32Checked = 0, u32Total = 0;
@@ -194,7 +186,7 @@ template<class T> static std::vector<T> divisorList() {
 
 template<class T> static void testType(int randomCount) {
 #ifndef NDEBUG
-    const long before = g_alerts;
+    const long before = alerts();
 #endif
     long zeroCount = 0;
     for (T d : divisorList<T>()) { edgeAndRandom(d, randomCount); zeroCount += d == 0 ? 1 : 0; }
@@ -206,7 +198,7 @@ template<class T> static void testType(int randomCount) {
         edgeAndRandom(d, randomCount / 4);
     }
 #ifndef NDEBUG
-    CHECK(g_alerts - before == zeroCount);
+    CHECK(alerts() - before == zeroCount);
 #endif
 }
 
@@ -230,7 +222,7 @@ template<class T> static bool lanes(const ConstDivisor<T>& cd, const T* a) {
 
 template<class T> static void testSimd() {
 #ifndef NDEBUG
-    const long before = g_alerts;
+    const long before = alerts();
 #endif
     long zeroCount = 0;
     for (T d : divisorList<T>()) {
@@ -266,7 +258,7 @@ template<class T> static void testSimd() {
 #endif
     }
 #ifndef NDEBUG
-    CHECK(g_alerts - before == zeroCount);
+    CHECK(alerts() - before == zeroCount);
 #endif
 }
 
@@ -436,9 +428,6 @@ static void bench() {
 }
 
 int main(int argc, char** argv) {
-#if defined(_WIN32)
-    AddVectoredExceptionHandler(1, onBreak);
-#endif
     const char* mode = argc > 1 ? argv[1] : "";
     if (std::strcmp(mode, "bench") == 0) { bench(); return 0; }
     const bool full = std::strcmp(mode, "full") == 0;

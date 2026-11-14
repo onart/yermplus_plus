@@ -3,7 +3,7 @@
 //          리덕션은 단계의 누산 꼴(누산기 넷 × 칸 수, 덩어리 4096)을 그대로 흉내 낸 기준과 비트 대조, 축 리덕션 모든 축,
 //          꼬리 길이 0 ~ 40, 비정렬 뷰, 제자리, 결정성, 단계 사이 차(허용 차 안인지), 모양 불일치·겹침·빈 텐서 알림.
 //   bench: 원소별·리덕션 GB/s 를 같은 크기 memcpy 대비로, 단계별, 크기 4K ~ 64M 원소.
-// 알림(YR_DEBUG_ALERT)은 디버그 빌드에서 __debugbreak 이므로, 벡터 예외 처리기가 세고 다음 명령으로 넘깁니다.
+// 알림(YR_DEBUG_ALERT)은 디버그 빌드에서 창이 없으면 로그만 남기고 계속하므로 debugAlertCount 로 셉니다.
 // Context::hardware 는 이 파일이 정의합니다(yr_app.cpp 를 링크하지 않음). 단계를 바꿔 가며 같은 연산을 부릅니다.
 // 돌연변이 시험은 YR_MUT 갈래를 src 사본에 넣어 같은 시험으로 돌립니다(build.bat mut).
 
@@ -42,20 +42,11 @@ static int g_failed = 0;
 static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 #define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d [%s]: %s\n", __FILE__, __LINE__, g_stageName, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
 
-static volatile long g_alerts = 0;
-#if defined(_WIN32)
-static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
-    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT) {
-        ++g_alerts;
-        e->ContextRecord->Rip += 1;   // int3 한 바이트를 건너뜀
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-// ARM(NDK clang)의 알림은 __builtin_trap(돌아오지 않음)이라 세고 넘길 수 없습니다 — 알림 시험은 Windows 에서만 돌고(단계와 무관한 앞면 검사),
-// ARM 에서 뜻밖의 알림은 SIGTRAP 으로 죽어 실패로 드러납니다.
-#define EXPECT_ALERTS(n, ...) do { const long before_ = g_alerts; __VA_ARGS__; CHECK(g_alerts - before_ == (n)); } while (0)
+#include "../../../src/core/yr_log.h"   // debugAlertCount
+// 알림 수(YR_DEBUG_ALERT 는 창이 걸려 있지 않으면 로그만 남기고 계속하므로 엔진의 셈을 봄 — 디버그 빌드 어디서나)
+[[maybe_unused]] static long alerts() { return long(yr::debugAlertCount()); }
+// 알림 시험은 디버그 빌드에서만 돕니다(단계와 무관한 앞면 검사).
+#define EXPECT_ALERTS(n, ...) do { const long before_ = alerts(); __VA_ARGS__; CHECK(alerts() - before_ == (n)); } while (0)
 
 static const char* g_stageName = "-";
 
@@ -190,7 +181,7 @@ static void testElementwise(const Stage& st) {
     for (size_t n = 0; n <= 40; ++n) { lens.push_back(n); }
     for (size_t n : extra) { lens.push_back(n); }
     static const size_t offs[] = { 0, 1, 2, 3, 5, 7 };
-    const long alerts0 = g_alerts;
+    const long alerts0 = alerts();
     for (int opi = 0; opi < int(Ew::COUNT); ++opi) {
         const Ew op = Ew(opi);
         for (size_t n : lens) {
@@ -233,7 +224,7 @@ static void testElementwise(const Stage& st) {
             CHECK(ok);
         }
     }
-    CHECK(g_alerts == alerts0);
+    CHECK(alerts() == alerts0);
 }
 
 // ---------------------------------------------------------------- 전체 리덕션
@@ -243,7 +234,7 @@ static void testReduce(const Stage& st) {
     for (size_t n = 0; n <= 40; ++n) { lens.push_back(n); }
     static const size_t extra[] = { 63, 64, 65, 127, 128, 129, 1000, 4095, 4096, 4097, 8191, 8192, 8193, 12287, 12288, 12289, 100003 };
     for (size_t n : extra) { lens.push_back(n); }
-    const long alerts0 = g_alerts;
+    const long alerts0 = alerts();
     for (size_t n : lens) {
         Buf ba(n), bb(n), bc(n);
         float* a = ba.at(0);
@@ -283,7 +274,7 @@ static void testReduce(const Stage& st) {
             CHECK(sameBits(tensor::sum(TensorView(a, { 3, 64, 64 })), s));
         }
     }
-    CHECK(g_alerts == alerts0);
+    CHECK(alerts() == alerts0);
 }
 
 // ---------------------------------------------------------------- 축 리덕션
@@ -342,7 +333,7 @@ static void testAxis(const Stage& st) {
         { 2, 8193 }, { 4, 33, 17 }, { 3, 2, 70 }, { 1, 1, 1, 1 }, { 5, 4097, 1, 9 },
     };
     for (size_t n = 1; n <= 40; ++n) { shapes.push_back({ 2, 7, n }); }
-    const long alerts0 = g_alerts;
+    const long alerts0 = alerts();
     for (const auto& sh : shapes) {
         const uint32_t nd = uint32_t(sh.size());
         size_t count = 1;
@@ -375,7 +366,7 @@ static void testAxis(const Stage& st) {
             }
         }
     }
-    CHECK(g_alerts == alerts0);
+    CHECK(alerts() == alerts0);
 }
 
 // ---------------------------------------------------------------- 단계 사이 차
@@ -622,7 +613,7 @@ static void testMatmul(const Stage& st) {
         { 13, 257, 19 }, { 9, 513, 17 }, { 121, 5, 8 }, { 241, 3, 20 }, { 3, 4, 3075 }, { 2, 2, 6150 }, { 37, 300, 45 },
         { 1, 64, 1 }, { 64, 1, 64 }, { 0, 3, 4 }, { 3, 4, 0 }, { 3, 0, 4 },
     };
-    const long alerts0 = g_alerts;
+    const long alerts0 = alerts();
     for (const Case& cs : cases) {
         for (int t = 0; t < 4; ++t) {
             const bool ta = (t & 1) != 0, tb = (t & 2) != 0;
@@ -691,7 +682,7 @@ static void testMatmul(const Stage& st) {
             CHECK(sameBits(bo.base, bo2.at(1), M * N));
         }
     }
-    CHECK(g_alerts == alerts0);
+    CHECK(alerts() == alerts0);
 }
 
 /// 단계 사이: FMA 단계와 스칼라 단계의 matmul 차가 |차| ≤ K 2^-23 Σ_k |a b| 안인지(합산 순서는 같고 반올림 횟수만 다름).
@@ -879,8 +870,8 @@ static void testThreads() {
         t2.join();
         CHECK(okA && okB);
     }
-    // 조절 API: 모르는 갈래는 알림(알림 시험이라 Windows 에서만)
-#if defined(_WIN32)
+    // 조절 API: 모르는 갈래는 알림(알림 시험이라 디버그 빌드만)
+#if !defined(NDEBUG)
     EXPECT_ALERTS(1, tensor::setParallelThreshold(TensorWork(7), 5));
     EXPECT_ALERTS(1, CHECK(tensor::parallelThreshold(TensorWork(7)) == ~size_t(0)));
 #endif
@@ -1047,9 +1038,6 @@ static void mmbench(const std::vector<Stage>& stages, bool hasAvx2) {
 }
 
 int main(int argc, char** argv) {
-#if defined(_WIN32)
-    AddVectoredExceptionHandler(1, onBreak);
-#endif
     const SimdLevel native = detail::detectHardware().simd;
     if (argc > 1 && std::strcmp(argv[1], "mmbench") == 0) {
 #if defined(YR_SIMD_NEON)
@@ -1104,12 +1092,12 @@ int main(int argc, char** argv) {
         }
     }
     g_hw.simd = native;
-#if defined(_WIN32)
+#if !defined(NDEBUG)
     g_stageName = "alerts";
     testAlertsAndTensor();
     testMatmulAlerts();
 #else
-    std::printf("note: alert tests skipped (trap cannot be counted on this platform)\n");
+    std::printf("note: alert tests skipped (NDEBUG build has no alerts)\n");
 #endif
     g_stageName = "threads";
     for (const Stage& st : stages) {
@@ -1123,6 +1111,6 @@ int main(int argc, char** argv) {
         tensor::setParallelThreshold(TensorWork::MATMUL, 0);
     }
     std::printf("cross-stage worst ratio to tolerance: fused elementwise %.3f, sum %.3g, dot %.3g (relative to sum|x|), matmul %.3g\n", g_worstEw, g_worstSum, g_worstDot, g_worstMatmul);
-    std::printf("%s: %d checks, %d failed, %ld alerts caught\n", g_failed ? "FAILED" : "OK", g_checks, g_failed, long(g_alerts));
+    std::printf("%s: %d checks, %d failed, %ld alerts caught\n", g_failed ? "FAILED" : "OK", g_checks, g_failed, long(alerts()));
     return g_failed ? 1 : 0;
 }

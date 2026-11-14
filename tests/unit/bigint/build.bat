@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem BigInt (spec-16 G) CPU unit test and measurement. Calls MSVC directly, separate from the engine targets.
-rem   build.bat           check build: /O2, NDEBUG off (alerts break into a handler that counts them), logs off; then run
+rem   build.bat           check build: /O2, NDEBUG off (alerts log and go on; the test counts them), logs off; then run
 rem   build.bat asan      same as check with /fsanitize=address
 rem   build.bat bench     /O2 /DNDEBUG; the measurement (test_bigint.exe bench)
 rem   build.bat mut       like check without running; used by the mutation runner with BI_SRC set

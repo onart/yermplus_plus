@@ -2,7 +2,7 @@
 //   test_bigint          시험: 경계·고정 대조표(파이썬 int)·무작위 항등식·Karatsuba = 학교식·오류 상태·할당 없음(돌연변이도 이것)
 //   test_bigint bench    ns/연산: 곱(학교식·Karatsuba 문턱별)·divmod·10진 쓰기/읽기, 자리 수별
 // YR_BIGINT_TEST_HOOKS 로 빌드합니다(할당 실패 주입·문턱 바꾸기·Knuth 보정 횟수).
-// 알림(YR_DEBUG_ALERT)은 디버그 빌드(NDEBUG 없음)에서 __debugbreak 이므로, 벡터 예외 처리기가 세고 다음 명령으로 넘깁니다.
+// 알림(YR_DEBUG_ALERT)은 디버그 빌드(NDEBUG 없음)에서 창이 없으면 로그만 남기고 계속하므로 debugAlertCount 로 셉니다.
 
 #include "yr_bigint.h"
 
@@ -30,24 +30,16 @@ static long g_failed = 0;
 static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 #define CHECK(...) do { ++g_checks; if (!(__VA_ARGS__)) { ++g_failed; std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); std::fflush(stdout); if (g_stopFirst) { std::_Exit(1); } } } while (0)
 
-static volatile long g_alerts = 0;
-#if defined(_WIN32)
-static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
-    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_BREAKPOINT) {
-        ++g_alerts;
-        e->ContextRecord->Rip += 1;   // int3 한 바이트를 건너뜀
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-// 알림 수는 Windows 디버그 빌드에서만 셀 수 있습니다(그 밖은 알림이 없거나 프로그램이 죽음).
-#if defined(_WIN32) && !defined(NDEBUG)
+#include "../../../src/core/yr_log.h"   // debugAlertCount
+// 알림 수(YR_DEBUG_ALERT 는 창이 걸려 있지 않으면 로그만 남기고 계속하므로 엔진의 셈을 봄 — 디버그 빌드 어디서나)
+[[maybe_unused]] static long alerts() { return long(yr::debugAlertCount()); }
+// 알림 수는 디버그 빌드에서만 셀 수 있습니다(릴리스는 알림이 없음).
+#if !defined(NDEBUG)
 #   define ALERTS_COUNTED 1
 #else
 #   define ALERTS_COUNTED 0
 #endif
-#define CHECK_ALERTS(before, n) do { if (ALERTS_COUNTED) { CHECK(g_alerts - (before) == (n)); } } while (0)
+#define CHECK_ALERTS(before, n) do { if (ALERTS_COUNTED) { CHECK(alerts() - (before) == (n)); } } while (0)
 
 static uint64_t g_rng = 0x9E3779B97F4A7C15ull;
 static uint64_t rnd() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17; return g_rng; }
@@ -288,7 +280,7 @@ static void testErrors() {
         const uint64_t allocs = hook::bigintAllocCount - c0;
         CHECK(!good.isError() && allocs > 0);
         for (uint64_t k = 1; k <= allocs; ++k) {
-            const long al = g_alerts;
+            const long al = alerts();
             hook::bigintAllocFailAt = hook::bigintAllocCount + k;
             const BigInt e = op.run(big, big2);
             hook::bigintAllocFailAt = 0;
@@ -300,7 +292,7 @@ static void testErrors() {
     }
     // toDecimal 할당 실패 → "nan"·알림 한 번
     {
-        const long al = g_alerts;
+        const long al = alerts();
         hook::bigintAllocFailAt = hook::bigintAllocCount + 1;
         const std::string s = big.toDecimal();
         hook::bigintAllocFailAt = 0;
@@ -311,7 +303,7 @@ static void testErrors() {
     hook::bigintAllocFailAt = hook::bigintAllocCount + 1;
     const BigInt e(big);
     hook::bigintAllocFailAt = 0;
-    const long al = g_alerts;
+    const long al = alerts();
     checkErrorValue(e);
     checkErrorValue(e + one);
     checkErrorValue(one - e);
@@ -344,19 +336,19 @@ static void testErrors() {
     CHECK(!m.isError() && m == big);
     // 0 으로 나누기 → 오류·알림 한 번(몫·나머지 둘 다 오류지만 알림은 하나)
     {
-        const long a0 = g_alerts;
+        const long a0 = alerts();
         const yr::BigIntDivMod qr = divmod(big, BigInt());
         CHECK_ALERTS(a0, 1);
         checkErrorValue(qr.quot);
         checkErrorValue(qr.rem);
-        const long a1 = g_alerts;
+        const long a1 = alerts();
         checkErrorValue(one / BigInt());
         checkErrorValue(one % BigInt());
         CHECK_ALERTS(a1, 2);
     }
     // 잘못된 10진 문자열
     for (const char* s : { "", "-", "+1", " 1", "1 ", "12a", "--1", "1-", "0x10", "1.5", "-a" }) {
-        const long a0 = g_alerts;
+        const long a0 = alerts();
         const BigInt x = BigInt::fromDecimal(s);
         CHECK_ALERTS(a0, 1);
         checkErrorValue(x);
@@ -453,9 +445,6 @@ static void bench() {
 }
 
 int main(int argc, char** argv) {
-#if defined(_WIN32)
-    AddVectoredExceptionHandler(1, onBreak);
-#endif
     const char* mode = argc > 1 ? argv[1] : "";
     if (std::strcmp(mode, "bench") == 0) { bench(); return 0; }
     const int count = std::getenv("YR_BIGINT_COUNT") ? std::atoi(std::getenv("YR_BIGINT_COUNT")) : 300;
@@ -467,7 +456,7 @@ int main(int argc, char** argv) {
     testErrors();
     testNoAlloc();
     testIdentities(count);
-    std::printf("%s: %ld checks, %ld failed, alerts %ld (%s), %.1fs\n", g_failed ? "FAIL" : "OK", g_checks, g_failed, long(g_alerts),
+    std::printf("%s: %ld checks, %ld failed, alerts %ld (%s), %.1fs\n", g_failed ? "FAIL" : "OK", g_checks, g_failed, long(alerts()),
         ALERTS_COUNTED ? "셈" : "안 셈", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return g_failed ? 1 : 0;
 }

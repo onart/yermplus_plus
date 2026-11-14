@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem ConstDivisor (spec-15 B) CPU unit test and measurement. Calls MSVC directly, separate from the engine targets.
-rem   build.bat           check build: /O2, NDEBUG off (alerts break into a handler that counts them), logs off; then run (SSE2 4-lane)
+rem   build.bat           check build: /O2, NDEBUG off (alerts log and go on; the test counts them), logs off; then run (SSE2 4-lane)
 rem   build.bat scalar    same, with the intrinsic-free 4-lane version (yr_simd_ops_scalar.h)
 rem   build.bat asan      same as check with /fsanitize=address
 rem   build.bat full      /O2 /DNDEBUG; the 2^32 exhaustive sweep (test_const_divisor.exe full), threads in parallel

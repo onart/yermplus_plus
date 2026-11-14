@@ -130,6 +130,7 @@ def cmp_images(cmp, a, b, top_bar_bottom):
 def run_backend(static_exe, dyn_dir, backend, config, lock_cmp, vs):
     env = dict(os.environ)
     env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"
+    env["YR_TEST"] = "1"   # debug alerts: log and go on (no dialog)
     tool = os.path.join(dyn_dir, "ouroboros_%s.exe" % backend)
     host = os.path.join(dyn_dir, "yerm_host_%s.exe" % backend)
     work = tempfile.mkdtemp(prefix="t5dyn_")
