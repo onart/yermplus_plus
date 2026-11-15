@@ -34,14 +34,12 @@ for c in python3 python; do
 done
 [[ -n "$PY" ]] || { echo "[gputest_web] python 이 필요합니다."; exit 1; }
 
-dtol=0; dallow=0
-[[ "$BLOCK" == shadow ]] && { dtol=2; dallow=1; }
-[[ "$BLOCK" == glyph ]] && { dtol=8; }   # SDF 경계의 fwidth 차(gputest.sh)
-[[ "$BLOCK" == ui ]] && { dtol=8; }      # glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
-[[ "$BLOCK" == ssao ]] && { dtol=0.005; }   # GTAO 삼각함수·sqrt 의 드라이버 차가 R8 반올림 경계를 넘어 한 단계(RGBA16F 찍기라 1/255 ≈ 0.0044, 사용자 2026-11-15)
-TOL="${YR_GPUTEST_TOL:-$dtol}"
-DTOL="${YR_GPUTEST_DEPTH_TOL:-0.000001}"
-ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"
+# 블록 기본값은 tests/suite.tsv(spec-23 TR), 깊이 0 은 여기서 0.000001(WebGL 깊이 한 단계).
+source "$ROOT/scripts/_suite_tol.sh"; suite_tol "$BLOCK"
+[[ "$SUITE_DTOL" == 0 ]] && SUITE_DTOL=0.000001
+TOL="${YR_GPUTEST_TOL:-$SUITE_TOL}"
+DTOL="${YR_GPUTEST_DEPTH_TOL:-$SUITE_DTOL}"
+ALLOW="${YR_GPUTEST_ALLOW:-$SUITE_ALLOW}"
 PORT="${YR_GPUTEST_PORT:-8792}"
 OPEN=(--open); [[ -n "${YR_GPUTEST_NO_OPEN:-}" ]] && OPEN=()
 

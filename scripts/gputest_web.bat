@@ -17,12 +17,9 @@ rem each web image matches it.
 rem Tolerances for that check (environment): YR_GPUTEST_TOL (color, default 0),
 rem YR_GPUTEST_DEPTH_TOL (depth, default 0.000001 - WebGL stores depth as
 rem z_ndc = 2d - 1, which moves D24 values by one step), YR_GPUTEST_ALLOW
-rem (pixels over the tolerance, default 0). Block defaults: shadow TOL 2,
-rem ALLOW 1 (webgpu on Windows runs on D3D12 and draws the same black pixel);
-rem glyph TOL 8 (fwidth moves SDF edge pixels; on Windows both web backends
-rem match d3d11/d3d12, not vulkan); ui TOL 8 (same SDF edge); lighting TOL 0.002, lighting_tm, deferred,
-rem deferred_tm TOL 1
-rem (shader compilers round the lighting math differently).
+rem (pixels over the tolerance, default 0). Block defaults come from
+rem tests\suite.tsv (tol, depth_tol, allow of the gpu row named <block>, the
+rem note says why; _suite_tol.bat). A depth_tol of 0 becomes 0.000001 here.
 rem Exit code: 0 all good, 1 something failed.
 rem The whole run holds the GPU test lock (spec-04p G8f) through
 rem build\tools\yr_gpulock (built when missing). Set YR_GPUTEST_LOCK_ARGS to
@@ -54,28 +51,10 @@ if not defined CFG (
     echo [gputest_web] config must be Debug or Release: %CONFIG%
     set "RC=1" & goto :finish
 )
-if /i "%BLOCK%"=="shadow" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=2"
-    if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=1"
-)
-if /i "%BLOCK%"=="glyph" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
-)
-if /i "%BLOCK%"=="ui" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
-)
-if /i "%BLOCK%"=="lighting" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.002"
-)
-if /i "%BLOCK%"=="lighting_tm" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
-)
-if /i "%BLOCK%"=="deferred" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
-)
-if /i "%BLOCK%"=="deferred_tm" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
-)
+set "DTOL_SET="
+if defined YR_GPUTEST_DEPTH_TOL set "DTOL_SET=1"
+call "%~dp0_suite_tol.bat" %BLOCK%
+if not defined DTOL_SET if "%YR_GPUTEST_DEPTH_TOL%"=="0" set "YR_GPUTEST_DEPTH_TOL=0.000001"
 if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0"
 if not defined YR_GPUTEST_DEPTH_TOL set "YR_GPUTEST_DEPTH_TOL=0.000001"
 if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=0"

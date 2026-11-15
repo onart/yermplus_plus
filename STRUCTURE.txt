@@ -741,8 +741,8 @@ node GPU_TEST_STAGE
 
 node GPUTEST_SCRIPTS
   what  GPU 시험 실행 스크립트(win·android·web·서버)
-  needs GPU_TEST_FRAME IMGCMP GPULOCK BUILD_SCRIPTS
-  file  scripts/gputest.bat scripts/gputest.sh scripts/gputest_android.bat scripts/gputest_android.sh scripts/gputest_web.bat scripts/gputest_web.sh scripts/gputest_server.py scripts/gputest_web_headless.py
+  needs GPU_TEST_FRAME IMGCMP GPULOCK BUILD_SCRIPTS TESTREC
+  file  scripts/gputest.bat scripts/gputest.sh scripts/gputest_android.bat scripts/gputest_android.sh scripts/gputest_web.bat scripts/gputest_web.sh scripts/gputest_server.py scripts/gputest_web_headless.py scripts/_suite_tol.bat scripts/_suite_tol.sh
 
 node TESTREC
   what  시험 기록 실행기·묶음 정의·이 구조 파일(spec-23)
