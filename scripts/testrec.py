@@ -2,9 +2,9 @@
 """시험 결과를 커밋에 묶는 실행기(spec-23 TR). 묶음 정의는 tests/suite.tsv, 기록은 tests/results/.
 
     python scripts/testrec.py run [이름...] [--kind gpu|unit] [--select] [--all] [--no-cov] [--backends vulkan,d3d11,...]
-    python scripts/testrec.py select [--kind gpu|unit] [-v]
+    python scripts/testrec.py select [--kind gpu|unit] [--platform web] [-v]
     python scripts/testrec.py status [--kind gpu|unit]
-    python scripts/testrec.py run --platform web [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
+    python scripts/testrec.py run --platform web [--select] [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
                                                    → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
     python scripts/testrec.py run --audit          감사: 구조가 믿던 시험까지 돌려 놓침(믿었는데 바뀜)과 넣을 needs 제안을 보고
     python scripts/testrec.py why <시험> [--bisect] [--keep]   원인 좁히기: 마지막 통과 기록 대비 그 시험의 needs 사슬에서 바뀐 노드(가까운 것부터),
@@ -864,7 +864,11 @@ def cmd_select(a):
     tests = pick(load_suite(), a)
     snap = Snapshot()
     try:
-        v = select(tests, snap) if a.coverage_only else select_both(tests, snap)
+        if a.platform == 'web':
+            tests = [t for t in tests if t.kind == 'gpu']
+            v = select_structure(tests, snap, StructureIndex(SourceMaps()), 'web')
+        else:
+            v = select(tests, snap) if a.coverage_only else select_both(tests, snap)
     finally:
         snap.close()
     n = 0
@@ -1388,12 +1392,14 @@ class StructureIndex:
         return sorted(out)
 
 
-def select_structure(tests, snap, idx):
+def select_structure(tests, snap, idx, platform=PLATFORM):
     """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
     out = {}
     cache = {}
+    pbk = WEB_BACKENDS if platform == 'web' else BACKENDS
+    pdirs = {b: b for b in WEB_BACKENDS} if platform == 'web' else BACKEND_DIRS
     for t in tests:
-        rec = read_tsv(t.record_path())
+        rec = read_tsv(t.record_path(platform))
         if rec is None:
             out[t.key] = (True, '기록 없음', None)
             continue
@@ -1425,7 +1431,8 @@ def select_structure(tests, snap, idx):
         roots = list(attached)
         if t.kind == 'gpu':
             # gpu 시험은 백엔드마다 그 백엔드의 핵심 위에서 돎(백엔드가 앞면 API 를 구현하는 방향이라 needs 로는 안 이어짐)
-            roots += (['GPU_TEST_FRAME'] if 'GPU_TEST_FRAME' in idx.nodes else []) + [k for k, n in idx.nodes.items() if n.backend]
+            # 그 플랫폼 시험 앱에 들어가는 백엔드 노드만(STRUCTURE.txt 의 backend 규칙)
+            roots += (['GPU_TEST_FRAME'] if 'GPU_TEST_FRAME' in idx.nodes else []) + [k for k, n in idx.nodes.items() if n.backend in pbk]
         for k in roots:
             clo |= idx.closure(k)
         hit = sorted(k for k in tnodes if '#' not in k and k in clo)
@@ -1434,9 +1441,12 @@ def select_structure(tests, snap, idx):
             continue
         bks = set()
         for k in hit:
-            fb = [b for b in BACKEND_DIRS if all(f.startswith('src/gfx/%s/' % BACKEND_DIRS[b]) for f in tnodes[k + '#files'])] if k + '#files' in tnodes else []
+            fb = [b for b in pdirs if all(f.startswith('src/gfx/%s/' % pdirs[b]) for f in tnodes[k + '#files'])] if k + '#files' in tnodes else []
             bks.add(idx.nodes[k].backend or (fb[0] if len(fb) == 1 else None))
-        backends = None if None in bks else sorted(b for b in bks if b in BACKENDS)
+        backends = None if None in bks else sorted(b for b in bks if b in pbk)
+        if backends == []:
+            out[t.key] = (False, '', None)   # 바뀐 것이 다른 플랫폼 백엔드의 코드뿐(이 플랫폼 시험 앱에 안 들어감)
+            continue
         out[t.key] = (True, '노드 %s ← %s' % (hit[0], tnodes[hit[0]]) + (' 외 %d' % (len(hit) - 1) if len(hit) > 1 else ''), backends)
     # 바탕(B) 전이
     by_name = {(t.kind, t.name): t for t in tests}
@@ -1483,7 +1493,7 @@ def test_roots(idx, t):
     """시험이 기대는 뿌리 노드(붙은 노드 + gpu 는 GPU_TEST_FRAME·백엔드 핵심)."""
     roots = list(idx.test_nodes(t.key))
     if t.kind == 'gpu':
-        roots += (['GPU_TEST_FRAME'] if 'GPU_TEST_FRAME' in idx.nodes else []) + [k for k, n in idx.nodes.items() if n.backend]
+        roots += (['GPU_TEST_FRAME'] if 'GPU_TEST_FRAME' in idx.nodes else []) + [k for k, n in idx.nodes.items() if n.backend in BACKENDS]
     return roots
 
 
@@ -1715,7 +1725,7 @@ def configure_web(tools):
         raise RuntimeError('웹 구성 실패(build/testrec/logs/configure_web.log)')
 
 
-def run_web(test, tools, snap, dev, build_times):
+def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
     """웹 한 시험: win vulkan 으로 기준 그림을 한 번 찍고(사용자 2026-11-15), webgl·webgpu 를 두 번씩 헤드리스 Edge 로 돌려 비교."""
     out = os.path.join(ROOT, 'build', 'testrec', 'web', test.name)
     if os.path.isdir(out):
@@ -1729,7 +1739,7 @@ def run_web(test, tools, snap, dev, build_times):
     runs = {}
     bin_dir = os.path.join(WEB_DIR, 'bin', CONFIG)
     yr_args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
-    for b in WEB_BACKENDS:
+    for b in backends:
         info = {}
         for r in ('run1', 'run2'):
             d = os.path.join(out, b, r)
@@ -1748,8 +1758,8 @@ def run_web(test, tools, snap, dev, build_times):
     prev = read_tsv(test.record_path('web'))
     prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
     refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
-    rows = []
-    for b in WEB_BACKENDS:
+    rows = [r for (b, _), r in prev_rows.items() if b not in backends]   # 이번에 돌리지 않은 백엔드 줄은 그대로
+    for b in backends:
         i1, i2 = runs[b]['run1'], runs[b]['run2']
         for img in sorted(set(i1['hash']) | set(i2['hash'])) or ['-']:
             ok = i1['rc'] == 0 and i2['rc'] == 0 and img != '-'
@@ -1787,6 +1797,7 @@ def run_web(test, tools, snap, dev, build_times):
                          'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
                          'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base, 'tree': snap.tree[:12],
                          'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()})
+    rows.sort(key=lambda r: (WEB_BACKENDS.index(r['backend']) if r['backend'] in WEB_BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': 'web', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
             'tol': test.tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': test.allow, 'suite': test.line_hash, 'tree': snap.tree,
             'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'browser': 'msedge --headless=new',
@@ -1801,6 +1812,12 @@ def run_web(test, tools, snap, dev, build_times):
 def cmd_web(a, snap):
     """--platform web: gpu 시험을 웹으로. 구조 select 는 아직 win 기록만 봄 — 웹은 이름을 주거나 전부."""
     tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
+    v = {}
+    if a.select:
+        v = select_structure(tests, snap, StructureIndex(SourceMaps()), 'web')   # 커버리지 A 는 win 계측 빌드 것이라 웹은 구조만
+        tests = [t for t in tests if v[t.key][0]]
+        for t in tests:
+            log('select(web): %s — %s%s' % (t.key, v[t.key][1], (' [백엔드 %s]' % ','.join(v[t.key][2])) if v[t.key][2] else ''))
     if not tests:
         log('돌릴 웹 시험 없음')
         return 0
@@ -1816,7 +1833,7 @@ def cmd_web(a, snap):
     fails = []
     for t in tests:
         s0 = time.time()
-        ok = run_web(t, tools, snap, dev, build_times)
+        ok = run_web(t, tools, snap, dev, build_times, v[t.key][2] if t.key in v and v[t.key][2] else WEB_BACKENDS)
         log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key + '.web', time.time() - s0))
         if not ok:
             fails.append(t.key)
@@ -1870,6 +1887,7 @@ def main():
     s = sub.add_parser('select')
     s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
+    s.add_argument('--platform', choices=['win', 'web'], default='win')
     s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
     sg = sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     sg.add_argument('--staged', action='store_true', help='커밋에 올라간 파일만(pre-commit 훅)')
