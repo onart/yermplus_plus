@@ -18,7 +18,7 @@
 // TextureCreationOptions 의 기본(SamplerCreationOptions{}, LINEAR)입니다. 비트맵을 정수 픽셀로 그리면 필터와 무관합니다.
 
 #include "yr_font_format.h"
-#include "../core/yr_gfx.h"
+#include "../core/yr_gfx_resource.h"
 
 #include <cstddef>
 #include <cstdint>

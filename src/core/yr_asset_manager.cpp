@@ -1,5 +1,6 @@
 #include "yr_asset_manager.h"
 #include "yr_log.h"
+#include "yr_thread_pool.h"
 #include "yr_update.h"
 #include "yr_update_priority.h"
 #include "../platform/yr_file.h"

@@ -1,5 +1,6 @@
 #include "yr_ui_renderer.h"
 #include "yr_ui_draw_list.h"
+#include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
 
 #include "ui/ui_vert_yrsh.h"

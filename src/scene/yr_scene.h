@@ -166,7 +166,7 @@
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
-#include "../core/yr_mesh_asset.h"
+#include "../core/yr_vertex_layout.h"
 #include "../core/yr_transform.h"
 #include "../math/yr_projection.h"
 #include "../math/yr_volume.h"

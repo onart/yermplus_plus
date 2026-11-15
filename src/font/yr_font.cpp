@@ -1,5 +1,6 @@
 #include "yr_font.h"
 
+#include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 // basisu 헤더는 원본 그대로 둡니다. 주석의 비 UTF-8 바이트(C4828)와 외부 코드의 경고를 이 include 에서만 끕니다.
 #if defined(_MSC_VER) && !defined(__clang__)

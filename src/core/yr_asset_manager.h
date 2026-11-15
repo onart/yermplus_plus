@@ -44,7 +44,6 @@
 
 #include "yr_pack_format.h"
 #include "yr_shared_ptr.h"
-#include "yr_thread_pool.h"
 #include "yr_type_id.h"
 
 namespace yr {

@@ -4,7 +4,6 @@
 #include "yr_exec_graph.h"
 #include "yr_gfx_resource.h"
 #include "../math/yr_projection.h"
-#include "../platform/yr_gui.h"
 
 #include <cstddef>
 #include <map>
@@ -48,6 +47,7 @@ namespace yr {
     }
 
     class Context;
+    class Window;                     // platform/yr_gui.h
     class PassRecorder;               // yr_gfx_pass.h
     class RenderPass;                 // yr_gfx_pass.h
     struct RenderPassCreationOptions; // yr_gfx_pass.h

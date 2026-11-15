@@ -94,7 +94,7 @@
 #include <string_view>
 #include <vector>
 
-#include "../core/yr_gfx.h"
+#include "../core/yr_gfx_resource.h"
 #include "../font/yr_text_layout.h"
 #include "yr_ui_element.h"
 

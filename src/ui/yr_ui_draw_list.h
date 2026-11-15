@@ -24,7 +24,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "../core/yr_gfx.h"
+#include "../core/yr_gfx_resource.h"
 #include "yr_ui_element.h"
 
 namespace yr {

@@ -19,7 +19,11 @@
 #include <cstdint>
 #include <vector>
 
-#include "../core/yr_gfx_pass.h"
+#include "../core/yr_gfx_resource.h"
+
+namespace yr {
+    class RenderPass;   // core/yr_gfx_pass.h
+}
 
 namespace yr::ui {
 

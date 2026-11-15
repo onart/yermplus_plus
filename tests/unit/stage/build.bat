@@ -68,7 +68,7 @@ rem Built-in parts. The scene headers need a backend macro (clip convention); D3
 set "SFLAGS=%FLAGS% /DYR_USE_D3D11"
 if not exist "%OUT%\deps_scene\done.txt" (
     if not exist "%OUT%\deps_scene\" mkdir "%OUT%\deps_scene"
-    cl %SFLAGS% /MP /c /Fo:"%OUT%\deps_scene\\" /Fd:"%OUT%\deps_scene\\" "%ROOT%\src\scene\yr_scene.cpp" "%ROOT%\src\scene\yr_material.cpp" "%ROOT%\src\scene\yr_occlusion.cpp" "%ROOT%\src\scene\yr_cluster.cpp" "%ROOT%\src\core\yr_exec_graph.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_mesh_asset.cpp" "%ROOT%\src\core\yr_model_asset.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_projection.cpp" "%ROOT%\src\math\yr_math.cpp" "%~dp0fake_gfx.cpp" || exit /b 1
+    cl %SFLAGS% /MP /c /Fo:"%OUT%\deps_scene\\" /Fd:"%OUT%\deps_scene\\" "%ROOT%\src\scene\yr_scene.cpp" "%ROOT%\src\scene\yr_material.cpp" "%ROOT%\src\scene\yr_occlusion.cpp" "%ROOT%\src\scene\yr_cluster.cpp" "%ROOT%\src\core\yr_exec_graph.cpp" "%ROOT%\src\core\yr_transform.cpp" "%ROOT%\src\core\yr_ticket_vector.cpp" "%ROOT%\src\core\yr_mesh_asset.cpp" "%ROOT%\src\core\yr_vertex_layout.cpp" "%ROOT%\src\core\yr_model_asset.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_projection.cpp" "%ROOT%\src\math\yr_math.cpp" "%~dp0fake_gfx.cpp" || exit /b 1
     echo done> "%OUT%\deps_scene\done.txt"
 )
 if not exist "%OUT%\scene\" mkdir "%OUT%\scene"
