@@ -1,0 +1,16 @@
+# testrec=1	test=gpu/rtmask	platform=android	config=Debug
+# size=960x360	frames=6,7,8,9,10	tol=0.002	depth_tol=1e-06
+# allow=0	suite=c613d0309f67	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	rtmask_vulkan_f10	pass	0,0	8630,8459	0	same	db3ea5c5efbbbaca	noref:vulkan:within	0.00170898438	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	rtmask_vulkan_f6	pass	0,0	8630,8459	0	same	9dc7fc4c8ec7797f	noref:vulkan:within	0.00170898438	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	rtmask_vulkan_f7	pass	0,0	8630,8459	0	same	ae7f8355b8056f2c	noref:vulkan:within	0.00170898438	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	rtmask_vulkan_f8	pass	0,0	8630,8459	0	same	d37fbe22dc697856	noref:vulkan:within	0.00170898438	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	rtmask_vulkan_f9	pass	0,0	8630,8459	0	same	b4bfc6fa9ab7ef11	noref:vulkan:within	0.00170898438	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	rtmask_opengles3_f10	pass	0,0	5947,6079	0	same	b3eab4d52369e6ba	noref:vulkan:DIFF	1	247826	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	rtmask_opengles3_f6	pass	0,0	5947,6079	0	same	b3eab4d52369e6ba	noref:vulkan:DIFF	1	247826	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	rtmask_opengles3_f7	pass	0,0	5947,6079	0	same	b3eab4d52369e6ba	noref:vulkan:DIFF	1	247826	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	rtmask_opengles3_f8	pass	0,0	5947,6079	0	same	b3eab4d52369e6ba	noref:vulkan:DIFF	1	247826	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	rtmask_opengles3_f9	pass	0,0	5947,6079	0	same	b3eab4d52369e6ba	noref:vulkan:DIFF	1	247826	new	da88435023ea	89133fe7ff1a+	2026-11-15

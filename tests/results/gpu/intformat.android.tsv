@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/intformat	platform=android	config=Debug
+# size=640x360	frames=3	tol=0	depth_tol=1e-06
+# allow=0	suite=0fa7ad7330c9	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:38	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	intformat_vulkan_f3	pass	0,0	720,807	0	same	165014ae1fe25e55	vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	intformat_opengles3_f3	pass	0,0	632,635	0	same	165014ae1fe25e55	vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15

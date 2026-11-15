@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/glyph	platform=android	config=Debug
+# size=640x360	frames=10	tol=8	depth_tol=1e-06
+# allow=0	suite=e02e83061d97	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	glyph_vulkan_f10	pass	0,0	845,834	0	same	c32338dcc41e1a6b	vulkan:within	8	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	glyph_opengles3_f10	pass	0,0	638,650	0	same	c32338dcc41e1a6b	vulkan:within	8	0	new	da88435023ea	89133fe7ff1a+	2026-11-15

@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/shadow	platform=android	config=Debug
+# size=640x360	frames=10	tol=2	depth_tol=1e-06
+# allow=1	suite=28a9614846f5	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	shadow_vulkan_f10	pass	0,0	1182,1191	0	same	a771a6167b155a53	vulkan:within	1	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	shadow_vulkan_f10_depth	pass	0,0	1182,1191	0	same	2c5cad132b660a42	vulkan:within	1.1920929e-07	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	shadow_opengles3_f10	pass	0,0	891,866	0	same	5984a691d1fe8f98	vulkan:within	1	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	shadow_opengles3_f10_depth	pass	0,0	891,866	0	same	8504c6d198f0ec32	vulkan:within	1.78813934e-07	0	new	da88435023ea	89133fe7ff1a+	2026-11-15

@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/probegi	platform=android	config=Debug
+# size=640x360	frames=10,32	tol=0	depth_tol=1e-06
+# allow=0	suite=2ff6d5899e73	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:38	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	probegi_vulkan_f10	pass	0,0	10353,9762	0	same	4b5e5db87f79a307	noref:vulkan:DIFF	0.00048828125	120904	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	probegi_vulkan_f32	pass	0,0	10353,9762	0	same	546dd7896e71f359	noref:vulkan:DIFF	0.00048828125	80844	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	probegi_opengles3_f10	pass	0,0	1633,1622	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	probegi_opengles3_f32	pass	0,0	1633,1622	0	same	4b004edd6638a4e8	noref:vulkan:DIFF	1	230400	new	da88435023ea	89133fe7ff1a+	2026-11-15

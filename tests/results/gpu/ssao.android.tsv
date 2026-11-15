@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/ssao	platform=android	config=Debug
+# size=256x144	frames=1,5,6,7	tol=0.005	depth_tol=1e-06
+# allow=0	suite=d2f571af4bb2	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:38	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	ssao_vulkan_f1	pass	0,0	1739,1770	0	same	84be8ef242c89e02	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	ssao_vulkan_f5	pass	0,0	1739,1770	0	same	7e505f5ca15fbc04	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	ssao_vulkan_f6	pass	0,0	1739,1770	0	same	fc5f6b1d91359c22	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	ssao_vulkan_f7	pass	0,0	1739,1770	0	same	bf9c13b4d756d572	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	ssao_opengles3_f1	pass	0,0	1669,1658	0	same	b74c72842a470ba2	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	ssao_opengles3_f5	pass	0,0	1669,1658	0	same	f0263a50e40f5781	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	ssao_opengles3_f6	pass	0,0	1669,1658	0	same	7e3583264ec99573	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	ssao_opengles3_f7	pass	0,0	1669,1658	0	same	deb15f6932717093	vulkan:within	0.00439453125	0	new	da88435023ea	89133fe7ff1a+	2026-11-15

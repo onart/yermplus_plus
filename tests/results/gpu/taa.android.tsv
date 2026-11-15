@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/taa	platform=android	config=Debug
+# size=256x144	frames=40	tol=0.0005	depth_tol=1e-06
+# allow=0	suite=c6c698be64c4	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:38	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	taa_vulkan_f40	FAIL	0,0	6864,6938	0	same	0b6d4b4a925ee773	vulkan:DIFF	0.0029296875	271	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	taa_opengles3_f40	FAIL	0,0	6335,6327	0	same	0b6d4b4a925ee773	vulkan:DIFF	0.0029296875	271	new	da88435023ea	89133fe7ff1a+	2026-11-15

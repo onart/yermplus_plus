@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/gbuffer_tm	platform=android	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=1e-06
+# allow=0	suite=1761eddd675e	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	gbuffer_tm_vulkan_f10	pass	0,0	871,835	0	same	aeb9bc5492695964	vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	gbuffer_tm_vulkan_f10_depth	pass	0,0	871,835	0	same	5a670a29a55d7d24	vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	gbuffer_tm_opengles3_f10	pass	0,0	710,725	0	same	aeb9bc5492695964	vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+gles3	gbuffer_tm_opengles3_f10_depth	pass	0,0	710,725	0	same	5a670a29a55d7d24	vulkan:same	0	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
