@@ -60,7 +60,7 @@ namespace yr {
     }
 
     void GfxGraph::dropGfxKey(int key){
-        auto it = gfxPreds.find(key);
+        auto it = gfxPreds.locate(key);
         if(it == gfxPreds.end()) return;
         unlinkSync(*it->second.pred, *this, it->second.sync);
         it->second.pred->eraseGfxSuccessor(this, it->second.sync);
@@ -70,12 +70,12 @@ namespace yr {
     void GfxGraph::setPredecessor(int key, GfxGraph* pred){
         YR_GFX_TICK_ONLY();
         if(!pred){ setPredecessor(key, nullptr); return; }
-        auto it = gfxPreds.find(key);
+        auto it = gfxPreds.locate(key);
         if(it != gfxPreds.end() && it->second.pred == pred) return;   // 그대로
         dropGfxKey(key);
         ExecGraph::setPredecessor(key, static_cast<ExecGraph*>(pred));
         void* sync = linkSync(*pred, *this);
-        gfxPreds.emplace(key, GfxEdge{ pred, sync });
+        gfxPreds.tryEmplace(key, GfxEdge{ pred, sync });
         pred->gfxSuccs.pushBack(GfxOut{ this, sync });
     }
 

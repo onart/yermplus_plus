@@ -33,9 +33,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <deque>
 #include <memory>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_deque.h"
 
 namespace yr {
     namespace {
@@ -244,7 +244,7 @@ namespace yr {
 
             /// 읽기 하나(요청마다 칸 하나 — deque 라 칸 주소가 그대로이고 콜백의 user 로 씀).
             void request(Kind kind, const CopyTarget& copy, const StorageBuffer* buffer = nullptr, uint64_t size = 0, uint32_t volumeStart = 0) {
-                slots.push_back(Pending{ this, kind, current, volumeStart, {} });
+                slots.pushBack(Pending{ this, kind, current, volumeStart, {} });
                 Pending& p = slots.back();
                 for (uint32_t l = 0; l < 4; ++l) { p.centers[l] = probe.clipmapCenter(l); }
                 ++pending;
@@ -584,7 +584,7 @@ namespace yr {
             uint32_t W = 0, H = 0, current = 0;
             bool skipped = false, stepsOk = true, readOk = true, calibOk = true, externalOk = true;
             uint32_t pending = 0;
-            std::deque<Pending> slots;
+            Deque<Pending, DequeLayout::CHUNKED> slots;
             // 결과
             Array<double> refSum, extSum;
             uint32_t refCount = 0, extCount = 0;

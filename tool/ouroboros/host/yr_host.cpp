@@ -27,6 +27,7 @@
 #include <memory>
 #include <utility>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_pair.h"
 #include "../../../src/core/yr_string.h"
 
 namespace yr::tool {
@@ -168,7 +169,7 @@ namespace yr::tool {
             std::unique_ptr<StageView> view;
             std::unique_ptr<StageDoc> doc;
             std::unique_ptr<PresentGraph> present;
-            Array<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            Array<Pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
             ui::Renderer renderer;
             ui::DrawList list;
             /// 그리기 목록 항목의 주인(변환·투명도 없음).

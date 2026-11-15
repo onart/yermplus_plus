@@ -17,7 +17,7 @@ namespace yr::ui {
 
     void Element::addClass(StringView name) {
         if (name.empty() || hasClass(name)) { return; }
-        ownedClasses_.emplace_back(name);
+        ownedClasses_.emplaceBack(name);
         classes_.pushBack(ownedClasses_.back());
         if (root_) { root_->restyle(this); }
     }
@@ -51,7 +51,7 @@ namespace yr::ui {
                 break;
             }
         }
-        if (!set) { sets_.emplace_back(String(name), String(value)); }
+        if (!set) { sets_.pushBack(Pair<String, String>{ String(name), String(value) }); }
         if (root_) { root_->restyle(this); }
     }
 

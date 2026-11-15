@@ -14,8 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 #include "../core/yr_string.h"
-#include <unordered_map>
 #include "../core/yr_array.h"
+#include "../core/yr_hash_map.h"
 
 #include "yr_ui_binding.h"
 
@@ -73,7 +73,7 @@ namespace yr::ui {
     private:
         String texturePath_;
         Array<Region> regions_;
-        std::unordered_map<String, uint32_t, StringHash> names_;
+        HashMap<String, uint32_t> names_;
         const Texture* texture_ = nullptr;
         AssetBinding binding_;
     };

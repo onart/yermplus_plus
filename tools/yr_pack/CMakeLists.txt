@@ -67,6 +67,7 @@ add_executable(yr_pack
     ${YRPK_ENGINE_CORE}/yr_pack_format.h
     ${YRPK_ENGINE_CORE}/yr_array.cpp
     ${YRPK_ENGINE_CORE}/yr_log.cpp
+    ${YRPK_ENGINE_CORE}/yr_map.cpp
     ${YRPK_ENGINE_CORE}/yr_string.cpp
 )
 target_include_directories(yr_pack PRIVATE ${YRPK_ENGINE_CORE})

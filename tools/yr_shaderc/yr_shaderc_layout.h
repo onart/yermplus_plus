@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "yr_array.h"
+#include "yr_pair.h"
 #include "yr_shader_format.h"
 #include "yr_string.h"
 
@@ -65,7 +66,7 @@ namespace yrsc {
 
     /// #pragma yr_depth_load(set, binding) 자리들(CompileOutput::depthLoads)을 세트 레이아웃의 depthLoadTextures 비트로 옮깁니다(spec-09c RT4b).
     /// 그 자리는 이 단계에서 쓰는 float 샘플 텍스처(texture2D)여야 하고 원소가 SHADER_SPLIT_ELEMENT_MAX 안이어야 합니다. 아니면 알리고 false.
-    bool applyDepthLoads(const yr::String& path, const yr::Array<std::pair<uint32_t, uint32_t>>& loads, Layout* layout);
+    bool applyDepthLoads(const yr::String& path, const yr::Array<yr::Pair<uint32_t, uint32_t>>& loads, Layout* layout);
 }
 
 #endif

@@ -5,9 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <set>
-#include <utility>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_map.h"
 
 namespace {
     int g_checks = 0, g_failed = 0;
@@ -29,14 +28,14 @@ int main() {
     // 자리: (단어, 비트)가 빛·텍셀마다 하나뿐이고 버퍼 안(구획 × 평면)
     {
         const uint32_t plane = 7 * 5, lights = 97;
-        std::set<std::pair<uint32_t, uint32_t>> seen;
+        yr::Set<yr::Pair<uint32_t, uint32_t>> seen;
         bool inside = true, oneBit = true;
         for (uint32_t b = 0; b < lights; ++b) {
             for (uint32_t t = 0; t < plane; ++t) {
                 const uint32_t w = RayMaskModel::word(b, plane, t), m = RayMaskModel::bit(b);
                 inside = inside && w < RayMaskModel::layers(lights) * plane;
                 oneBit = oneBit && m != 0 && (m & (m - 1)) == 0;
-                seen.insert({ w, m });
+                seen.insert(yr::Pair<uint32_t, uint32_t>{ w, m });
             }
         }
         CHECK(inside);

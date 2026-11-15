@@ -175,8 +175,8 @@
 #include <cstdint>
 #include <memory>
 #include <type_traits>
-#include <unordered_map>
 #include "../core/yr_array.h"
+#include "../core/yr_hash_map.h"
 
 namespace yr {
 
@@ -1441,7 +1441,8 @@ namespace yr {
         void gather();
         void record(ComputePass& pass) override;
 
-        std::unordered_map<BottomKey, Bottom, BottomKeyHash> bottoms;
+        /// 칸은 힙에(다시 배치돼도 instances 가 가리키는 blas·mesh 자리가 그대로).
+        HashMap<BottomKey, std::unique_ptr<Bottom>, BottomKeyHash> bottoms;
         Array<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
         Array<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
         Array<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)

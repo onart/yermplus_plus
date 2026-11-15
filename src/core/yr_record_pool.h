@@ -7,10 +7,10 @@
 
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <thread>
 #include "yr_array.h"
+#include "yr_deque.h"
 
 namespace yr {
 
@@ -39,7 +39,7 @@ namespace yr {
         void workerMain();
 
         Array<std::thread> workers;
-        std::deque<Task> tasks;
+        Deque<Task> tasks;
         mutable std::mutex mutex;
         std::condition_variable hasTask;   // 일이 들어옴 또는 멈춤
         std::condition_variable allDone;   // 남은 일이 0 이 됨

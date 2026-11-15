@@ -15,6 +15,7 @@
 #include "../core/yr_string.h"
 #include <utility>
 #include "../core/yr_array.h"
+#include "../core/yr_pair.h"
 
 namespace yr::ui {
 
@@ -35,7 +36,7 @@ namespace yr::ui {
         bool has(StringView type) const;
 
     private:
-        DeepCopyArray<std::pair<DeepCopyString, Factory>> entries_;
+        DeepCopyArray<Pair<DeepCopyString, Factory>> entries_;
     };
 }
 

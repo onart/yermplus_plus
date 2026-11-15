@@ -35,7 +35,7 @@ namespace yr::ui {
             else { entries_.erase(entries_.begin() + ptrdiff_t(i)); }
             return;
         }
-        if (factory) { entries_.emplaceBack(String(type), factory); }
+        if (factory) { entries_.pushBack(Pair<DeepCopyString, Factory>{ DeepCopyString(String(type)), factory }); }
     }
 
     bool Registry::has(StringView type) const {

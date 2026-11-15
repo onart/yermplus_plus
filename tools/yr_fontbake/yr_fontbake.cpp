@@ -34,6 +34,7 @@
 #include <transcoder/basisu_transcoder.h>
 
 #include "yr_array.h"
+#include "yr_map.h"
 #include "yr_font_format.h"
 #include "yr_string.h"
 
@@ -46,8 +47,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <map>
-#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -70,7 +69,7 @@ namespace yrfb {
     struct Settings {
         fs::path font;
         uint32_t face = 0;
-        yr::Array<std::pair<uint32_t, uint32_t>> ranges;
+        yr::Array<yr::Pair<uint32_t, uint32_t>> ranges;
         yr::Array<StrikeSpec> strikes;
         uint32_t sdfSpread = 6;
         uint32_t padding = 1;
@@ -201,7 +200,7 @@ namespace yrfb {
         }
         std::string text(bytes.begin(), bytes.end());
         if(text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) { text = text.substr(3); }
-        std::set<yr::String> seen;
+        yr::Set<yr::String> seen;
         std::istringstream in(text);
         std::string line;
         int lineNo = 0;
@@ -223,7 +222,7 @@ namespace yrfb {
             const yr::String key = trim(t.substr(0, eq));
             const yr::String val = trim(t.substr(eq + 1));
             const bool repeatable = key == "ranges" || key == "chars" || key == "bitmap" || key == "sdf";
-            if(!repeatable && !seen.insert(key.clone()).second) { return fail("같은 키가 두 번 나옵니다."); }
+            if(!repeatable && !seen.insert(key.clone())) { return fail("같은 키가 두 번 나옵니다."); }
             if(key == "font") {
                 if(val.empty()) { return fail("경로가 비었습니다."); }
                 st->font = fs::u8path(val.cStr());
@@ -355,13 +354,13 @@ namespace yrfb {
 
     // GSUB 의 `vert` 기능이 가리키는 조회(단일 치환, 확장 조회 안의 단일 치환 포함)를 조회 번호 순서로 글리프에 차례로 겁니다.
     // 다른 꼴의 조회는 건너뜁니다(세로 대체는 단일 치환뿐이라는 결정, spec-10 Q4). 표가 깨졌으면 false.
-    bool readVert(const yr::Array<uint8_t>& file, uint32_t faceOffset, const std::set<uint32_t>& glyphs, std::map<uint32_t, uint32_t>* out) {
+    bool readVert(const yr::Array<uint8_t>& file, uint32_t faceOffset, const yr::Set<uint32_t>& glyphs, yr::Map<uint32_t, uint32_t>* out) {
         size_t gsub, len;
         if(!findTable(file, faceOffset, "GSUB", &gsub, &len)) { return true; }
         Bytes t{ file.data() + gsub, len };
         if(t.u16(0) != 1) { return true; }
         const size_t featureList = t.u16(6), lookupList = t.u16(8);
-        std::set<uint32_t> lookups;
+        yr::Set<uint32_t> lookups;
         const uint16_t featureCount = t.u16(featureList);
         for(uint32_t i = 0; i < featureCount; ++i) {
             const size_t rec = featureList + 2 + size_t(i) * 6;
@@ -408,7 +407,7 @@ namespace yrfb {
 
     struct Vertical {
         int ascent = 0, descent = 0, lineGap = 0;
-        yr::Array<std::pair<uint16_t, int16_t>> metrics;   // 글꼴 글리프 번호마다 (전진폭, 위 여백)
+        yr::Array<yr::Pair<uint16_t, int16_t>> metrics;   // 글꼴 글리프 번호마다 (전진폭, 위 여백)
     };
 
     // vhea·vmtx. 둘 중 하나라도 없거나 깨졌으면 false.
@@ -553,8 +552,9 @@ namespace yrfb {
         }
 
         // 글리프 모으기: .notdef + 코드 포인트의 글리프 + (세로) 그 대체 글리프.
-        std::set<uint32_t> fontGlyphs{ 0 };
-        yr::Array<std::pair<uint32_t, uint32_t>> cpFont;   // (코드 포인트, 글꼴 글리프)
+        yr::Set<uint32_t> fontGlyphs;
+        fontGlyphs.insert(0u);
+        yr::Array<yr::Pair<uint32_t, uint32_t>> cpFont;   // (코드 포인트, 글꼴 글리프)
         yr::Array<uint32_t> missing;
         for(uint32_t cp : codepoints) {
             const int g = stbtt_FindGlyphIndex(&info, int(cp));
@@ -567,13 +567,13 @@ namespace yrfb {
             return false;
         }
         Vertical vert;
-        std::map<uint32_t, uint32_t> vertSubs;
+        yr::Map<uint32_t, uint32_t> vertSubs;
         if(st.vertical) {
             if(!readVertical(file, uint32_t(faceOffset), uint32_t(info.numGlyphs), &vert)) {
                 std::fprintf(stderr, "%s: vertical = on 인데 vhea·vmtx 가 없거나 깨졌습니다.\n", st.font.u8string().c_str());
                 return false;
             }
-            const std::set<uint32_t> base = fontGlyphs;
+            const yr::Set<uint32_t> base = fontGlyphs.clone();
             if(!readVert(file, uint32_t(faceOffset), base, &vertSubs)) {
                 std::fprintf(stderr, "%s: GSUB 가 깨졌습니다.\n", st.font.u8string().c_str());
                 return false;
@@ -593,7 +593,7 @@ namespace yrfb {
             std::fprintf(stderr, "%s: 글리프가 65536 개를 넘습니다(%zu).\n", args.input.cStr(), glyphs.size());
             return false;
         }
-        std::map<uint32_t, uint32_t> compact;
+        yr::Map<uint32_t, uint32_t> compact;
         for(uint32_t i = 0; i < glyphs.size(); ++i) { compact[glyphs[i]] = i; }
         const uint32_t glyphCount = uint32_t(glyphs.size());
 
@@ -658,7 +658,7 @@ namespace yrfb {
             Bytes t{ file.data() + gpos, gposLen };
             if(t.u16(0) == 1) {
                 const size_t featureList = t.u16(6), lookupList = t.u16(8);
-                std::set<uint32_t> lookups;
+                yr::Set<uint32_t> lookups;
                 const uint16_t count = t.u16(featureList);
                 for(uint32_t i = 0; i < count && t.ok; ++i) {
                     const size_t rec = featureList + 2 + size_t(i) * 6;

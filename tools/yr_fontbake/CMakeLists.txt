@@ -109,6 +109,7 @@ add_executable(yr_fontbake
     ${YRFB_ENGINE_FONT}/yr_font_format.h
     ${YRFB_ENGINE_CORE}/yr_array.cpp
     ${YRFB_ENGINE_CORE}/yr_log.cpp
+    ${YRFB_ENGINE_CORE}/yr_map.cpp
     ${YRFB_ENGINE_CORE}/yr_string.cpp
 )
 target_include_directories(yr_fontbake PRIVATE ${YRFB_ENGINE_FONT} ${YRFB_ENGINE_CORE})

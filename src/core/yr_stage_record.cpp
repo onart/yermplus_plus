@@ -3,9 +3,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <unordered_map>
 
 #include "yr_log.h"
+#include "yr_hash_map.h"
 #include "yr_json.h"
 
 namespace yr {
@@ -153,10 +153,10 @@ namespace yr {
         }
 
         // 열쇠는 장 안에서 유일합니다. 해시가 같으면(충돌 포함) 오류입니다.
-        std::unordered_map<uint64_t, uint32_t> keys;
+        HashMap<uint64_t, uint32_t> keys;
         for (uint32_t i = 0; i < r.nodes.size(); ++i) {
             if (r.nodes[i].key.empty()) { continue; }
-            if (!keys.emplace(StageKey(r.nodes[i].key).hash, i).second) { return Result::DUPLICATE_KEY; }
+            if (!keys.tryEmplace(StageKey(r.nodes[i].key).hash, i).second) { return Result::DUPLICATE_KEY; }
         }
 
         for (const FieldWork& w : fieldWork) {

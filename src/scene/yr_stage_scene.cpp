@@ -364,8 +364,8 @@ namespace yr {
                                   uint32_t* detail) -> bool {
                 if (!BuiltinShape::isReserved(path)) { return false; }
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
-                auto it = ctx.shapes.find(path);
-                if (it == ctx.shapes.end()) {
+                std::unique_ptr<ShapeMesh>* it = ctx.shapes.find(path);
+                if (!it) {
                     BuiltinShape shape;
                     if (!BuiltinShape::parse(path, &shape)) {
                         *result = AssetLoadResult::DECODE;
@@ -393,11 +393,11 @@ namespace yr {
                     }
                     m->indexCount = mo.indexCount;
                     m->bounds = shape.bounds();
-                    it = ctx.shapes.emplace(path.clone(), std::move(m)).first;
+                    it = ctx.shapes.tryEmplace(path.clone(), std::move(m)).first;
                 }
                 auto h = std::make_unique<StageShapeHold>();
                 h->type = typeId<BuiltinShape>();
-                h->shape = it->second.get();
+                h->shape = it->get();
                 *out = std::move(h);
                 *result = AssetLoadResult::OK;
                 *detail = 0;

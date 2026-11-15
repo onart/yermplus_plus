@@ -20,7 +20,7 @@ namespace yr {
     void RecordPool::push(void (*fn)(void*), void* user) {
         {
             std::lock_guard<std::mutex> lock(mutex);
-            tasks.push_back({ fn, user });
+            tasks.pushBack({ fn, user });
             ++outstanding;
         }
         hasTask.notify_one();
@@ -31,7 +31,7 @@ namespace yr {
         while(outstanding) {
             if(!tasks.empty()) {   // 남은 일을 이 스레드도 집음
                 const Task t = tasks.front();
-                tasks.pop_front();
+                tasks.popFront();
                 lock.unlock();
                 t.fn(t.user);
                 lock.lock();
@@ -53,7 +53,7 @@ namespace yr {
             hasTask.wait(lock, [this] { return stopping || !tasks.empty(); });
             if(tasks.empty()) return;   // 멈춤이고 남은 일 없음
             const Task t = tasks.front();
-            tasks.pop_front();
+            tasks.popFront();
             lock.unlock();
             t.fn(t.user);
             lock.lock();

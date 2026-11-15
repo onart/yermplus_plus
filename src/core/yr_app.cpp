@@ -6,8 +6,8 @@
 #include "../audio/yr_audio.h"
 #include "yr_update.h"
 #include "yr_generic_update.h"
+#include "yr_map.h"
 
-#include <map>
 #include <memory>
 
 namespace yr {
@@ -19,7 +19,7 @@ namespace yr {
     static MainWindowHolder* mainWindowHolder{};
     static int64_t _frame = 1;
     static std::chrono::steady_clock::time_point _frameStartTime = std::chrono::steady_clock::now();
-    static std::multimap<uint64_t, std::function<void()>> finalizers;
+    static MultiMap<uint64_t, std::function<void()>> finalizers;
     static std::chrono::nanoseconds _frameDeltaTime;
     static std::chrono::steady_clock::time_point _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
     static detail::FrameWindow _frameWindow;
@@ -101,7 +101,7 @@ namespace yr {
     }
 
     void Context::callOnTerminate(std::function<void()> cb, uint64_t priority){
-        finalizers.insert({priority, cb});
+        finalizers.insert(priority, cb);
     }
 }
 

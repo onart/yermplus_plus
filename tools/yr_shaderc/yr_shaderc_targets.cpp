@@ -464,7 +464,7 @@ namespace yrsc {
                 yr::Array<uint32_t> vars;    // 원소 변수 id
                 yr::String name;
             };
-            yr::Array<std::pair<uint32_t, uint32_t>> bindingOf;   // (변수, WGSL 번호)
+            yr::Array<yr::Pair<uint32_t, uint32_t>> bindingOf;   // (변수, WGSL 번호)
             yr::Array<Split> splits;
             for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
                 uint32_t next = 0;
@@ -487,7 +487,7 @@ namespace yrsc {
             if(splits.empty()) { return true; }
 
             // 2. 명령 훑기: 상수·포인터 타입·배열 타입·변수의 포인터 타입.
-            yr::Array<std::pair<size_t, uint32_t>> instr;   // (시작, 길이)
+            yr::Array<yr::Pair<size_t, uint32_t>> instr;   // (시작, 길이)
             for(size_t i = 5; i < w.size();) {
                 const uint32_t len = w[i] >> 16;
                 if(len == 0 || i + len > w.size()) {
@@ -543,7 +543,7 @@ namespace yrsc {
             };
 
             // 3. 다시 쓰기.
-            yr::Array<std::pair<uint32_t, uint32_t>> chainTo;   // (꺼낸 포인터 id, 원소 변수 id)
+            yr::Array<yr::Pair<uint32_t, uint32_t>> chainTo;   // (꺼낸 포인터 id, 원소 변수 id)
             yr::Array<uint32_t> o(w.data(), 5);
             for(const auto& in : instr) {
                 const uint32_t* p = &w[in.first];

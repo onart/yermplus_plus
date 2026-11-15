@@ -18,11 +18,11 @@
 
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <mutex>
 #include <thread>
 #include "yr_array.h"
+#include "yr_deque.h"
 
 namespace yr {
 
@@ -111,7 +111,7 @@ namespace yr {
         void workerMain();
 
         Array<std::thread> workers;
-        std::deque<Job> queue;            // 기다리는 work(넣은 순서)
+        Deque<Job> queue;            // 기다리는 work(넣은 순서)
         Array<Done> done;           // 끝났고 콜백이 남은 것(끝난 순서)
         Array<Ticket> running;      // 도는 work 의 표
         bool strandRunning[256] = {};     // 그 strand 의 work 가 도는 중

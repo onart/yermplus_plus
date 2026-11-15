@@ -39,9 +39,13 @@ namespace yr {
         // 전부 함수 안 정적으로 둡니다. Manager 는 실행 중에만 생기지만, 전역 초기화 순서에
         // 기대는 자리를 만들지 않으려는 것입니다.
 
-        /// 살아 있는 Manager 들. 등록 순서대로입니다.
-        std::list<ManagedManager*>& managers() {
-            static std::list<ManagedManager*> l;
+        /// 살아 있는 Manager 들의 머리·꼬리. 등록 순서대로 각 Manager 의 prevManaged·nextManaged 로 잇습니다.
+        struct ManagerList {
+            ManagedManager* head = nullptr;
+            ManagedManager* tail = nullptr;
+        };
+        ManagerList& managers() {
+            static ManagerList l;
             return l;
         }
 
@@ -77,12 +81,18 @@ namespace yr {
     ManagedManager::ManagedManager() {
         ManagerManager::ensurePasses();
         auto& l = managers();
-        l.push_back(this);
-        managed = std::prev(l.end());
+        prevManaged = l.tail;
+        if (l.tail) { l.tail->nextManaged = this; }
+        else { l.head = this; }
+        l.tail = this;
     }
 
     ManagedManager::~ManagedManager() {
-        managers().erase(managed);
+        auto& l = managers();
+        if (prevManaged) { prevManaged->nextManaged = nextManaged; }
+        else { l.head = nextManaged; }
+        if (nextManaged) { nextManaged->prevManaged = prevManaged; }
+        else { l.tail = prevManaged; }
     }
 
     void ManagedManager::registerPoolTrim(void (*trim)()) {
@@ -106,17 +116,17 @@ namespace yr {
             // 부르는 Manager 가 끝에서 스스로 사라질 수 있으므로 다음 것을 먼저 잡습니다.
             // 다른 Manager 는 사라지지 않습니다(자멸은 자기 tickAll / reap 끝에서만).
             // 도중에 새로 생긴 Manager 는 뒤에 붙고, 죽은 엔티티에는 붙지 않으므로 이 묶음과 무관합니다.
-            for (auto it = l.begin(); it != l.end();) {
-                ManagedManager* m = *it;
-                ++it;
+            for (ManagedManager* m = l.head; m;) {
+                ManagedManager* next = m->nextManaged;
                 m->reap(batch);
+                m = next;
             }
             batch.clear();
         }
     }
 
     void ManagerManager::trimAll() {
-        for (ManagedManager* m : managers()) { m->trim(); }   // trim 은 사라지지 않습니다
+        for (ManagedManager* m = managers().head; m; m = m->nextManaged) { m->trim(); }   // trim 은 사라지지 않습니다
         for (auto f : poolTrims()) { f(); }
         detail::EntityPool::instance().trim();
         detail::deaths.shrink();
@@ -125,7 +135,7 @@ namespace yr {
 
     void ManagerManager::finalize() {
         auto& l = managers();
-        while (!l.empty()) { l.front()->finalize(); }   // 각자 목록에서 빠집니다
+        while (l.head) { l.head->finalize(); }   // 각자 목록에서 빠집니다
         detail::deaths.clear();
         detail::deaths.shrink();
         reapBatch().shrink();

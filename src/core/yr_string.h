@@ -186,8 +186,8 @@ namespace yr {
         };
     };
 
-    /// std::unordered_map 등의 해시 함수 객체(FNV-1a 64, cpp). std::hash 특수화는 두지 않습니다(헤더에 <functional> 을 넣지 않으려고).
-    /// 예: std::unordered_map<String, X, StringHash>. String·StringView·const char* 모두 StringView 로 받습니다.
+    /// HashMap 등의 해시 함수 객체(FNV-1a 64, cpp — Hash<String>·Hash<StringView> 가 이것). std::hash 특수화는 두지 않습니다(헤더에 <functional> 을 넣지 않으려고).
+    /// 예: HashMap<String, X>(yr_hash_map.h). String·StringView·const char* 모두 StringView 로 받습니다.
     struct StringHash {
         size_t operator()(StringView v) const noexcept;
     };

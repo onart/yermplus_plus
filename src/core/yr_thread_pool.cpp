@@ -44,7 +44,7 @@ namespace yr {
         {
             std::lock_guard<std::mutex> lock(mutex);
             t = nextTicket++;
-            queue.push_back({ t, std::move(work), std::move(handler), strand });
+            queue.pushBack({ t, std::move(work), std::move(handler), strand });
         }
         changed.notify_all();
         return t;
@@ -73,9 +73,10 @@ namespace yr {
             }
             if (!waiting) { break; }
             // 큐에서 지금 돌릴 수 있는 것(strand 가 빈 것)을 이 스레드도 집어 돌림
-            auto it = std::find_if(queue.begin(), queue.end(), [&](const Job& j) {
-                return j.ticket <= last && (j.strand == 0 || !strandRunning[j.strand]);
-            });
+            auto it = queue.begin();
+            for (; it != queue.end(); ++it) {
+                if (it->ticket <= last && (it->strand == 0 || !strandRunning[it->strand])) { break; }
+            }
             if (it == queue.end()) {
                 changed.wait(lock);
                 continue;
@@ -108,13 +109,17 @@ namespace yr {
                 if (mine.handler) { mine.handler(mine.result); }
                 return true;
             }
-            auto q = std::find_if(queue.begin(), queue.end(), [&](const Job& j) { return j.ticket == ticket; });
+            auto q = queue.begin();
+            for (; q != queue.end(); ++q) {
+                if (q->ticket == ticket) { break; }
+            }
             // 빈 작업 스레드가 있으면 그쪽이 곧 집으므로 기다립니다. 다 바쁠 때만 이 스레드에서 돌립니다.
             const bool workersBusy = running.size() >= workers.size();
             if (q != queue.end() && workersBusy && (q->strand == 0 || !strandRunning[q->strand])) {
                 // 같은 strand 의 앞선 work 가 큐에 남아 있으면 순서를 지키려고 기다립니다(작업 스레드가 먼저 집음).
                 const uint8_t s = q->strand;
-                const bool earlier = s != 0 && std::any_of(queue.begin(), q, [&](const Job& j) { return j.strand == s; });
+                bool earlier = false;
+                for (auto e = queue.begin(); s != 0 && !earlier && e != q; ++e) { earlier = e->strand == s; }
                 if (!earlier) {
                     Job job = std::move(*q);
                     queue.erase(q);
@@ -154,7 +159,7 @@ namespace yr {
             const bool workersBusy = running.size() >= workers.size();
             bool anyQueued = false;
             if (!anyRunning && !workersBusy) {
-                anyQueued = std::any_of(queue.begin(), queue.end(), [&](const Job& j) { return listed(j.ticket); });
+                for (const Job& j : queue) { if (listed(j.ticket)) { anyQueued = true; break; } }
             }
             else if (!anyRunning) {
                 for (auto q = queue.begin(); q != queue.end(); ++q) {
@@ -162,7 +167,9 @@ namespace yr {
                     anyQueued = true;
                     if (q->strand != 0 && strandRunning[q->strand]) { continue; }
                     const uint8_t s = q->strand;
-                    if (s != 0 && std::any_of(queue.begin(), q, [&](const Job& j) { return j.strand == s; })) { continue; }
+                    bool earlier = false;
+                    for (auto e = queue.begin(); s != 0 && !earlier && e != q; ++e) { earlier = e->strand == s; }
+                    if (earlier) { continue; }
                     Job job = std::move(*q);
                     queue.erase(q);
                     if (job.strand) { strandRunning[job.strand] = true; }
@@ -179,7 +186,7 @@ namespace yr {
                 }
             }
             else {
-                anyQueued = std::any_of(queue.begin(), queue.end(), [&](const Job& j) { return listed(j.ticket); });
+                for (const Job& j : queue) { if (listed(j.ticket)) { anyQueued = true; break; } }
             }
             if (!anyRunning && !anyQueued) { return 0; }
             changed.wait(lock);
@@ -204,7 +211,10 @@ namespace yr {
         for (;;) {
             if (stopping) { return; }
             // 넣은 순서대로 보며 strand 가 빈 첫 work. 같은 strand 의 앞선 것이 먼저 걸리므로 strand 안의 순서가 지켜집니다.
-            auto it = std::find_if(queue.begin(), queue.end(), [&](const Job& j) { return j.strand == 0 || !strandRunning[j.strand]; });
+            auto it = queue.begin();
+            for (; it != queue.end(); ++it) {
+                if (it->strand == 0 || !strandRunning[it->strand]) { break; }
+            }
             if (it == queue.end()) {
                 changed.wait(lock);
                 continue;

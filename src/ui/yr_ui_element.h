@@ -48,11 +48,12 @@
 //   재기는 더럽지 않고 쓸 수 있는 크기가 같으면 지난 값을 씁니다.
 
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
+#include "../core/yr_deque.h"
+#include "../core/yr_pair.h"
 
 #include "../math/yr_math.h"
 #include "yr_ui_atlas.h"
@@ -251,8 +252,8 @@ namespace yr::ui {
         String ownedType_;
         Array<StringView> classes_;
         /// addClass·setProperty 로 넣은 글(주소가 바뀌지 않게 deque).
-        std::deque<String> ownedClasses_;
-        std::deque<std::pair<String, String>> sets_;
+        Deque<String, DequeLayout::CHUNKED> ownedClasses_;
+        Deque<Pair<String, String>, DequeLayout::CHUNKED> sets_;
         Array<Property> properties_;
         Layout layout_;
         float rotation_ = 0, scale_ = 1, opacity_ = 1;

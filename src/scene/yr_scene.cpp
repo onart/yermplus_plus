@@ -2545,7 +2545,7 @@ namespace yr {
     uint64_t SceneAccelBuilder::memorySize() const {
         uint64_t n = tlas ? tlas.memorySize() : 0;
         for (const auto& kv : bottoms) {
-            if (kv.second.blas) { n += kv.second.blas.memorySize(); }
+            if (kv.second->blas) { n += kv.second->blas.memorySize(); }
         }
         return n;
     }
@@ -2558,7 +2558,7 @@ namespace yr {
 
     void SceneAccelBuilder::gather() {
         if (!Graphics::supports(GfxFeature::RAY_QUERY)) { return; }
-        for (auto& kv : bottoms) { kv.second.used = false; }
+        for (auto& kv : bottoms) { kv.second->used = false; }
         instances.clear();
         instanceBlas.clear();
         instanceFirst.clear();
@@ -2570,9 +2570,10 @@ namespace yr {
                 const SceneGeometry& g = b.items[i]->getGeometry();
                 if (g.kind != SceneGeometryKind::TRIANGLES || !g.mesh || g.instances || g.count == 0) { continue; }
                 const BottomKey key{ g.mesh.get(), g.first, g.count };
-                auto it = bottoms.find(key);
-                if (it == bottoms.end()) {
-                    Bottom e;
+                std::unique_ptr<Bottom>* found = bottoms.find(key);
+                if (!found) {
+                    auto owned = std::make_unique<Bottom>();
+                    Bottom& e = *owned;
                     e.mesh = g.mesh;
                     BottomLevelCreationOptions bo;
                     bo.first = g.first;
@@ -2584,27 +2585,28 @@ namespace yr {
                         YR_DEBUG_ALERT("SceneAccelBuilder: BLAS 를 만들지 못함(그 메시는 넣지 않음)", static_cast<uint32_t>(Graphics::lastResult()));
                         alerted = true;
                     }
-                    it = bottoms.emplace(key, std::move(e)).first;
+                    found = bottoms.tryEmplace(key, std::move(owned)).first;
                 }
-                it->second.used = true;
-                if (!it->second.blas) { continue; }
+                Bottom& bottom = **found;
+                bottom.used = true;
+                if (!bottom.blas) { continue; }
                 AccelerationInstance a;
                 std::memcpy(a.transform, b.records[i].world, sizeof(a.transform));
                 a.customIndex = base + i;
                 const Material* material = b.items[i]->getMaterial();   // 머리말 "광선" — 반투명은 그림자 광선에 가리지 않음
                 a.mask = material && material->isTranslucent() ? SCENE_RAY_MASK_TRANSLUCENT : SCENE_RAY_MASK_OPAQUE;
-                a.bottomLevel = &it->second.blas;
+                a.bottomLevel = &bottom.blas;
                 instances.pushBack(a);
-                instanceBlas.pushBack(it->second.blas.get());
+                instanceBlas.pushBack(bottom.blas.get());
                 if (geometryAccess == SceneGeometryAccess::POOL) {
                     instanceFirst.pushBack(g.first);
-                    instanceMesh.pushBack(&it->second.mesh);
+                    instanceMesh.pushBack(&bottom.mesh);
                 }
             }
         }
         // 이번에 쓰지 않은 BLAS 는 놓습니다(지난 TLAS 가 쥔 참조는 그 제출이 끝난 뒤 풀림).
         for (auto it = bottoms.begin(); it != bottoms.end();) {
-            if (it->second.used) { ++it; }
+            if (it->second->used) { ++it; }
             else { it = bottoms.erase(it); }
         }
 

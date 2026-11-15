@@ -41,7 +41,7 @@ namespace yr {
 
     void ExecGraph::setPredecessor(int key, ExecGraph* pred){
         checkNotRunning("setPredecessor");
-        auto it = preds.find(key);
+        auto it = preds.locate(key);
         if(it != preds.end()){
             if(it->second == pred) return;
             it->second->unlinkSuccessor(this);
@@ -50,13 +50,13 @@ namespace yr {
         }
         else{
             if(!pred) return;
-            preds.emplace(key, pred);
+            preds.tryEmplace(key, pred);
         }
         if(pred) pred->succs.pushBack(this);
     }
 
     ExecGraph* ExecGraph::getPredecessor(int key) const{
-        auto it = preds.find(key);
+        auto it = preds.locate(key);
         return it != preds.end() ? it->second : nullptr;
     }
 

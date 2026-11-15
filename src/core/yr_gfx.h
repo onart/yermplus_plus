@@ -6,7 +6,6 @@
 #include "../math/yr_projection.h"
 
 #include <cstddef>
-#include <map>
 #include <memory>
 #include "yr_array.h"
 
@@ -242,7 +241,7 @@ namespace yr {
         static void* linkSync(GfxGraph& pred, GfxGraph& succ);           // 연결 하나의 동기화 객체
         static void unlinkSync(GfxGraph& pred, GfxGraph& succ, void* sync);
 
-        std::map<int, GfxEdge> gfxPreds;   // ExecGraph 의 선행 중 GfxGraph 인 것만, 같은 key
+        Map<int, GfxEdge> gfxPreds;   // ExecGraph 의 선행 중 GfxGraph 인 것만, 같은 key
         Array<GfxOut> gfxSuccs;      // 연결 하나당 한 칸
     };
 

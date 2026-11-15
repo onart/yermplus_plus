@@ -35,11 +35,10 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
-#include <set>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_map.h"
 #include "../../src/core/yr_string.h"
 
 #include "yr_tool_command.h"
@@ -183,9 +182,9 @@ namespace yr::tool {
         bool idle() const { return waiting_.empty() && !busy_; }
 
         /// 저장한 장마다 그 저장까지 명령이 바꾼 노드(바뀜 신호의 범위 — P5). 장을 열면 그 장의 아직 저장 안 한 모음은 버립니다.
-        const std::map<String, std::set<uint64_t>>& saved() const noexcept { return saved_; }
+        const Map<String, Set<uint64_t>>& saved() const noexcept { return saved_; }
         /// 지금 장에서 명령·되돌리기·다시 하기가 바꾼(아직 저장 안 한) 노드.
-        const std::set<uint64_t>& pending() const noexcept { return pending_; }
+        const Set<uint64_t>& pending() const noexcept { return pending_; }
 
         /// 바뀜 신호(파이프로 온 notify.changed 와 같음): 열린 장이 stage 이면 nodes 를 파일에서 다시 읽습니다. 저장 안 한 사람 변경과
         /// 겹치는 갈래는 덮지 않고 알림. 기록에 경계. 결과는 {"reloaded": […], "kept": […]}.
@@ -204,8 +203,8 @@ namespace yr::tool {
         RequestHost& host_;
         Array<Waiting> waiting_;
         bool busy_ = false;
-        std::set<uint64_t> pending_;
-        std::map<String, std::set<uint64_t>> saved_;
+        Set<uint64_t> pending_;
+        Map<String, Set<uint64_t>> saved_;
         /// 비동기 조작이 끝났는지(지운 처리기의 콜백이 부르지 않게 — 처리기보다 오래 살 수 있음).
         std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 

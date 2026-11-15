@@ -99,7 +99,7 @@ namespace yr::ui {
             e->text_ = t.str(n.text);
             bool found = false;
             e->id_ = t.attributeValue(i, "id", &found);
-            if (!e->id_.empty()) { ids_.emplace(e->id_, e); }   // 겹치면 앞 것(문서가 읽을 때 알림)
+            if (!e->id_.empty()) { ids_.tryEmplace(e->id_, e); }   // 겹치면 앞 것(문서가 읽을 때 알림)
             const StringView cls = t.attributeValue(i, "class", &found);
             size_t pos = 0;
             for (StringView w = Values::nextWord(cls, &pos); !w.empty(); w = Values::nextWord(cls, &pos)) {
@@ -122,7 +122,7 @@ namespace yr::ui {
     void Root::restyle(Element* start) {
         const XmlTree& t = document_->tree();
         Array<Element*> stack{ start };
-        Array<std::pair<uint64_t, uint32_t>> matches;            // (우선순위 열쇠, styleRefs_ 번호)
+        Array<Pair<uint64_t, uint32_t>> matches;            // (우선순위 열쇠, styleRefs_ 번호)
         Array<const Array<uint32_t>*> lists;
         Array<Element::Property> pending;                         // 낮은 우선순위부터
         Element* redone = nullptr;                                      // disabled 클래스를 맞추려 다시 푼 성분
@@ -134,15 +134,15 @@ namespace yr::ui {
             matches.clear();
             lists.clear();
             if (!e->id_.empty()) {
-                auto it = byId_.find(e->id_);
+                auto it = byId_.locate(e->id_);
                 if (it != byId_.end()) { lists.pushBack(&it->second); }
             }
             for (StringView c : e->classes_) {
-                auto it = byClass_.find(c);
+                auto it = byClass_.locate(c);
                 if (it != byClass_.end()) { lists.pushBack(&it->second); }
             }
             {
-                auto it = byType_.find(e->type_);
+                auto it = byType_.locate(e->type_);
                 if (it != byType_.end()) { lists.pushBack(&it->second); }
             }
             for (const Array<uint32_t>* list : lists) {
@@ -156,7 +156,7 @@ namespace yr::ui {
                     }
                     if (!ok) { continue; }
                     // 한 규칙의 선택자 여럿이 함께 맞으면(클래스 둘로 두 번 찾는 등) 같은 규칙이 두 번 들어가도 결과는 같습니다.
-                    matches.emplaceBack((uint64_t(sel.specificity) << 32) | ref.order, ri);
+                    matches.pushBack(Pair<uint64_t, uint32_t>{ (uint64_t(sel.specificity) << 32) | ref.order, ri });
                 }
             }
             std::sort(matches.begin(), matches.end());
@@ -397,7 +397,7 @@ namespace yr::ui {
     }
 
     Element* Root::find(StringView id) const {
-        auto it = ids_.find(id);
+        auto it = ids_.locate(id);
         return it == ids_.end() ? nullptr : it->second;
     }
 
@@ -1198,7 +1198,7 @@ namespace yr::ui {
             pendingRemovals_.erase(std::remove(pendingRemovals_.begin(), pendingRemovals_.end(), x), pendingRemovals_.end());
             arranged_.erase(std::remove(arranged_.begin(), arranged_.end(), x), arranged_.end());
             if (!x->id_.empty()) {
-                auto it = ids_.find(x->id_);
+                auto it = ids_.locate(x->id_);
                 if (it != ids_.end() && it->second == x) { ids_.erase(it); }
             }
             for (auto& c : x->children_) { stack.pushBack(c.get()); }

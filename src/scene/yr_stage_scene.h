@@ -49,9 +49,9 @@
 //       핸들을 따로 쥡니다. 씬은 맥락·항목보다 먼저 사라져도 됩니다(씬이 남은 등록을 지움). 스레드: tick 전용.
 
 #include <cstdint>
-#include <unordered_map>
 #include <memory>
 #include "../core/yr_array.h"
+#include "../core/yr_hash_map.h"
 #include "../core/yr_string.h"
 
 #include "yr_material.h"
@@ -247,7 +247,7 @@ namespace yr {
         /// registerParts 때 등록표가 편집 표식이었는지.
         bool editing_ = false;
         SharedPtr<detail::StageScenePools> pools;
-        std::unordered_map<String, std::unique_ptr<ShapeMesh>, StringHash> shapes;
+        HashMap<String, std::unique_ptr<ShapeMesh>> shapes;
         uint32_t shapeFailures = 0;
     };
 

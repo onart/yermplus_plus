@@ -16,7 +16,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <list>
 #include <mutex>
 #include <new>
 #include <type_traits>
@@ -503,7 +502,9 @@ namespace yr {
         /// 남는 메모리를 내립니다. 사라지지 않습니다.
         virtual void trim() = 0;
 
-        std::list<ManagedManager*>::iterator managed;
+        /// 살아 있는 Manager 목록(등록 순서, 머리·꼬리는 cpp)의 앞·뒤 이웃.
+        ManagedManager* prevManaged = nullptr;
+        ManagedManager* nextManaged = nullptr;
     };
 
     /// 수거·트림·종료를 Manager 들에 전파합니다.

@@ -38,8 +38,8 @@
 #include <initializer_list>
 #include <memory>
 #include <type_traits>
-#include <unordered_map>
 #include "yr_array.h"
+#include "yr_hash_map.h"
 #include "yr_string.h"
 
 #include "yr_stage_record.h"
@@ -275,7 +275,7 @@ namespace yr {
         const Part* findType(size_t id) const;
 
         Array<std::unique_ptr<Part>> parts;
-        std::unordered_map<String, size_t, StringHash> byName;
+        HashMap<String, size_t> byName;
         bool editing_ = false;
     };
 
@@ -537,7 +537,7 @@ namespace yr {
         Array<Node> nodes;
         /// 노드마다 붙인 부품(firstPart·partCount 로 나눔).
         Array<const StageRegistry::Part*> parts;
-        std::unordered_map<uint64_t, uint32_t> byKey;
+        HashMap<uint64_t, uint32_t> byKey;
         Array<std::unique_ptr<AssetSlot>> assetSlots;
         uint32_t assetsLeft = 0;
         Array<AssetPath> assetPaths;

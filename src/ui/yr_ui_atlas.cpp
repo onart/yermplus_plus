@@ -10,8 +10,8 @@ namespace yr::ui {
     }
 
     const Atlas::Region* Atlas::region(StringView name) const {
-        auto it = names_.find(String(name));
-        return it == names_.end() ? nullptr : &regions_[it->second];
+        const uint32_t* it = names_.find(name);
+        return it ? &regions_[*it] : nullptr;
     }
 
     Atlas::Result Atlas::attachTexture() {
@@ -67,7 +67,7 @@ namespace yr::ui {
                 ok = g.width > 0 && g.height > 0 && g.sliceLeft + g.sliceRight <= g.width && g.sliceTop + g.sliceBottom <= g.height;
             }
             if (!ok) { result = Result::BAD_REGION; break; }
-            if (!a.names_.emplace(String(name), uint32_t(a.regions_.size())).second) { result = Result::DUPLICATE_REGION; break; }
+            if (!a.names_.tryEmplace(String(name), uint32_t(a.regions_.size())).second) { result = Result::DUPLICATE_REGION; break; }
             a.regions_.pushBack(g);
         }
         if (result != Result::OK) {

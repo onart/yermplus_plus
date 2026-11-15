@@ -48,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include "../../core/yr_array.h"
+#include "../../core/yr_pair.h"
 #include "../../core/yr_string.h"
 
 namespace yr {
@@ -227,7 +228,7 @@ namespace yr {
                 D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
                 D3D12_GPU_DESCRIPTOR_HANDLE gpu{};   // 셰이더에 보이는 힙만
                 uint32_t size = 0;
-                Array<std::pair<uint32_t, uint32_t>> free;   // (시작, 칸 수), 시작 순
+                Array<Pair<uint32_t, uint32_t>> free;   // (시작, 칸 수), 시작 순
             };
             struct Range {
                 Block* block = nullptr;   // nullptr 이면 빈 묶음(칸 0 개이거나 이미 돌려줌)
@@ -297,7 +298,7 @@ namespace yr {
                     return;
                 }
                 auto& v = r->block->free;
-                auto it = std::lower_bound(v.begin(), v.end(), std::make_pair(r->start, 0u));
+                auto it = std::lower_bound(v.begin(), v.end(), Pair<uint32_t, uint32_t>{ r->start, 0u });
                 it = v.insert(it, { r->start, r->count });
                 if(it + 1 != v.end() && it->first + it->second == (it + 1)->first) {
                     it->second += (it + 1)->second;

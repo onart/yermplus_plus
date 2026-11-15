@@ -10,6 +10,8 @@
 #include <system_error>
 #include <utility>
 
+#include "../../src/core/yr_pair.h"
+
 namespace yr::tool {
 
     namespace fs = std::filesystem;
@@ -229,7 +231,7 @@ namespace yr::tool {
             else if (key == "layout") {
                 // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
                 auto top = std::make_unique<DockNode>();
-                Array<std::pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
+                Array<Pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
                 Array<String> seen;
                 bool ok = true;
                 size_t nodes = 0;
@@ -320,7 +322,7 @@ namespace yr::tool {
         }
         // 배치: 갈래마다 자리(Json*)를 먼저 채우고 자식 자리를 쌓음
         Json lay;
-        Array<std::pair<const DockNode*, Json*>> stack{ { layout.get(), &lay } };
+        Array<Pair<const DockNode*, Json*>> stack{ { layout.get(), &lay } };
         while (!stack.empty()) {
             const DockNode* n = stack.back().first;
             Json* out = stack.back().second;

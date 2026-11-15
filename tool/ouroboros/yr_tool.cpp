@@ -61,16 +61,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <limits>
 #include <memory>
-#include <set>
 #include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_deque.h"
+#include "../../src/core/yr_map.h"
+#include "../../src/core/yr_pair.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr::tool {
@@ -172,7 +173,7 @@ namespace yr::tool {
             LogBuffer logs;
             Array<LogBuffer::Line> drained;
             /// 패널에 넣은 로그 줄(테마를 바꿔 UI 를 다시 만들 때 되살림).
-            std::deque<LogBuffer::Line> history;
+            Deque<LogBuffer::Line> history;
             /// 테마가 바뀌어 다음 tick 에 UI 를 다시 만듦.
             bool rebuildWanted = false;
             std::unique_ptr<AssetManager> assets;
@@ -192,7 +193,7 @@ namespace yr::tool {
             std::unique_ptr<Requests> requests;
             std::unique_ptr<PipeServer> pipe;
             /// 파이프 클라이언트 번호 → 출처(상태 표시줄 — 요청의 "from").
-            std::map<uint64_t, CommandSource> clientKinds;
+            Map<uint64_t, CommandSource> clientKinds;
             Array<String> batchLines;
             size_t batchNext = 0;
             bool batchWaiting = false, batchStopped = false;
@@ -203,7 +204,7 @@ namespace yr::tool {
             struct LocalCalls {
                 std::mutex mutex;
                 std::condition_variable cv;
-                std::map<uint64_t, String> replies;
+                Map<uint64_t, String> replies;
                 uint64_t next = 1;
                 bool closing = false;
             } local;
@@ -231,7 +232,7 @@ namespace yr::tool {
             bool assetsSwapped = false;
             /// 다시 읽기 전에 메시 전체를 그리던 RenderItem 의 노드 경로(다시 놓을 때 first·count 를 빼 새 메시 전체로 — 장의 글은 그 칸을
             /// 지금 값으로 적으므로).
-            std::set<String> wholeRange;
+            Set<String> wholeRange;
             /// 상태 표시줄의 "Reloaded N"(잠깐)과 query.status 의 마지막 결과.
             String reloadShown;
             std::chrono::steady_clock::time_point reloadShownUntil{};
@@ -252,7 +253,7 @@ namespace yr::tool {
             Json lastBuild;
             Array<String> gameLines;
             /// Game 탭에 넣은 줄(UI 를 다시 만들 때 되살림).
-            std::deque<String> gameHistory;
+            Deque<String> gameHistory;
             LogList* gameLogList = nullptr;
             // ---- 성분 ----
             ui::Element* dock = nullptr;
@@ -271,7 +272,7 @@ namespace yr::tool {
             Inspector inspector;
             AssetRef<PipelineDescriptor> litDescriptor;
             /// 바꾼 뷰포트 노드(몇 tick 뒤에 놓음 — 앞 프레임이 아직 쓸 수 있음).
-            Array<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            Array<Pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
             uint32_t ticks = 0;
             ui::TreeView* tree = nullptr;
             /// 트리 바로가기 메뉴(R3)와 그것을 연 노드(빈 곳이면 menuNode false).
@@ -282,8 +283,8 @@ namespace yr::tool {
             ui::TextField* stagePath = nullptr;
             Array<String> stageFiles;
             /// 트리 항목 번호 → 노드(범위, 번호). 펼친 노드는 다시 지어도 펼침.
-            Array<std::pair<uint64_t, uint64_t>> treeNodes;
-            std::set<std::pair<uint64_t, uint64_t>> expandedNodes;
+            Array<Selection::Node> treeNodes;
+            Set<Selection::Node> expandedNodes;
             /// 트리와 뷰포트가 함께 쓰는 선택(T3 P3).
             Selection selection;
             // ---- 뷰포트(spec-17 T3): 툴 카메라·기즈모·고르기(ID 패스)·윤곽(가림 패스)·겹그리기 ----
@@ -373,8 +374,8 @@ namespace yr::tool {
                 if (!capture) {
                     for (LogBuffer::Line& l : drained) {
                         logList->append(l.level, l.text);
-                        history.push_back(std::move(l));
-                        if (history.size() > LogList::MAX_LINES) { history.pop_front(); }
+                        history.pushBack(std::move(l));
+                        if (history.size() > LogList::MAX_LINES) { history.popFront(); }
                     }
                 }
 
@@ -432,7 +433,7 @@ namespace yr::tool {
                         // 파이프 클라이언트: 출처는 요청의 "from"(상태 표시줄)
                         const Json j = Json::parse(item.line.data(), item.line.size());
                         if (j.isObject() && j.contains("from") && j["from"] == "mcp") { clientKinds[client] = CommandSource::MCP; }
-                        else if (!clientKinds.count(client)) { clientKinds[client] = CommandSource::CLI; }
+                        else if (!clientKinds.contains(client)) { clientKinds[client] = CommandSource::CLI; }
                         requests->submit(std::move(item.line), item.source, item.arrived, [this, client](const Reply& r) {
                             if (pipe) { pipe->send(client, r.toJson()); }
                         });
@@ -491,13 +492,13 @@ namespace yr::tool {
                                              fields.end());
                             };
                             for (StageNodeRecord& n : record.nodes) {
-                                if (!n.key.empty() && wholeRange.count(n.key)) {
+                                if (!n.key.empty() && wholeRange.contains(n.key)) {
                                     for (StagePartRecord& part : n.parts) {
                                         if (part.type == "RenderItem") { dropRange(part.fields); }
                                     }
                                 }
                                 for (StageOverrideRecord& o : n.overrides) {
-                                    if (o.type == "RenderItem" && wholeRange.count(n.key + "/" + o.node)) { dropRange(o.fields); }
+                                    if (o.type == "RenderItem" && wholeRange.contains(n.key + "/" + o.node)) { dropRange(o.fields); }
                                 }
                             }
                             wholeRange.clear();
@@ -636,7 +637,7 @@ namespace yr::tool {
                         auto c = InsertCommand::insert(parentId, END, String("{ \"stage\": 1, \"nodes\": [ { \"key\": \"") + key + "\", \"id\": \"" + hex + "\" } ] }\n", id);
                         if (c->apply(*doc)) {
                             doc->history().push(std::move(c));
-                            if (parentId) { expandedNodes.insert({ 0, parentId }); }
+                            if (parentId) { expandedNodes.insert(Selection::Node{ 0, parentId }); }
                             selection.set({ 0, id });
                         }
                     }
@@ -696,7 +697,7 @@ namespace yr::tool {
                             }
                             const uint64_t fromParent = sv.parent == Stage::NONE ? 0 : s.nodeView(sv.parent).id;
                             const uint64_t toParent = newParent == Stage::NONE ? 0 : s.nodeView(newParent).id;
-                            if (newParent != Stage::NONE) { expandedNodes.insert({ 0, toParent }); }
+                            if (newParent != Stage::NONE) { expandedNodes.insert(Selection::Node{ 0, toParent }); }
                             auto c = std::make_unique<MoveCommand>(sv.id, fromParent, fromPosition, toParent, position);
                             if (c->apply(*doc)) { doc->history().push(std::move(c)); }
                         }
@@ -729,7 +730,7 @@ namespace yr::tool {
                             if (treeNodes.size() <= item) { treeNodes.resize(size_t(item) + 1); }
                             treeNodes[item] = { v.scope, v.id };
                             if (!v.editable()) { tree->setItemDim(item, true); }
-                            if (expandAll || expandedNodes.count({ v.scope, v.id })) { tree->setExpanded(item, true); }
+                            if (expandAll || expandedNodes.contains(Selection::Node{ v.scope, v.id })) { tree->setExpanded(item, true); }
                             if (v.id && v.scope == selection.primary().first && v.id == selection.primary().second) { tree->setSelected(item); }
                         }
                     }
@@ -1811,8 +1812,8 @@ namespace yr::tool {
                             }
                             queue.push(ticket, request.clone(), CommandSource::MCP);
                             std::unique_lock<std::mutex> lock(local.mutex);
-                            local.cv.wait(lock, [&] { return local.closing || local.replies.count(ticket) != 0; });
-                            auto it = local.replies.find(ticket);
+                            local.cv.wait(lock, [&] { return local.closing || local.replies.contains(ticket); });
+                            auto it = local.replies.locate(ticket);
                             if (it == local.replies.end()) { return false; }
                             *reply = std::move(it->second);
                             local.replies.erase(it);
@@ -1868,7 +1869,7 @@ namespace yr::tool {
                 }
 
                 // ---- 도킹 자리: 설정의 배치대로 split·tabs 를 만들고 패널을 옮겨 넣음 ----
-                Array<std::pair<const DockNode*, ui::Element*>> stack{ { settings.layout.get(), dock } };
+                Array<Pair<const DockNode*, ui::Element*>> stack{ { settings.layout.get(), dock } };
                 while (!stack.empty()) {
                     const DockNode* n = stack.back().first;
                     ui::Element* parent = stack.back().second;
@@ -2492,8 +2493,8 @@ namespace yr::tool {
             void gameTick() {
                 auto toGame = [this](String line) {
                     if (gameLogList) { gameLogList->append(LogLevel::INFO, line); }
-                    gameHistory.push_back(std::move(line));
-                    if (gameHistory.size() > LogList::MAX_LINES) { gameHistory.pop_front(); }
+                    gameHistory.pushBack(std::move(line));
+                    if (gameHistory.size() > LogList::MAX_LINES) { gameHistory.popFront(); }
                 };
                 // ---- 빌드(P5): 출력은 로그 패널로 줄마다, 끝나면 내리기 → 올리기 ----
                 gameLines.clear();
@@ -2734,7 +2735,7 @@ namespace yr::tool {
                 // 배치를 UI 에서 읽어 둠(split·tabs 의 나무 그대로)
                 if (dock->childCount() > 0) {
                     auto top = std::make_unique<DockNode>();
-                    Array<std::pair<ui::Element*, DockNode*>> stack{ { dock->child(0), top.get() } };
+                    Array<Pair<ui::Element*, DockNode*>> stack{ { dock->child(0), top.get() } };
                     bool ok = true;
                     while (ok && !stack.empty()) {
                         ui::Element* e = stack.back().first;

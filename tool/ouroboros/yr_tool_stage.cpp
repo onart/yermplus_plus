@@ -8,7 +8,6 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
-#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -102,8 +101,8 @@ namespace yr::tool {
             for (size_t i = 0; i < rec->nodes.size(); ++i) {
                 const String& path = rec->nodes[i].embed;
                 if (path.empty()) { continue; }
-                auto it = embedded_.find(path);
-                if (it == embedded_.end()) {
+                AssetRef<StageRecord>* it = embedded_.find(path);
+                if (!it) {
                     std::ifstream f(fs::u8path(assets_.cStr()) / fs::u8path(path.cStr()), std::ios::binary);
                     if (!f) {
                         *error = "embedded stage not found: " + path;
@@ -118,10 +117,10 @@ namespace yr::tool {
                         *error = "embedded stage " + path + ": parse result " + String::number(unsigned(ir)) + " line " + String::number(line);
                         return false;
                     }
-                    it = embedded_.emplace(path.clone(), makeShared<StageRecord, true>(std::move(parsed))).first;
-                    todo.pushBack(it->second.get());
+                    it = embedded_.tryEmplace(path.clone(), makeShared<StageRecord, true>(std::move(parsed))).first;
+                    todo.pushBack(it->get());
                 }
-                rec->bindEmbed(i, it->second);
+                rec->bindEmbed(i, *it);
             }
         }
         return true;
@@ -216,12 +215,12 @@ namespace yr::tool {
 
     uint32_t StageDoc::assignIds() {
         uint32_t fixed = 0;
-        std::set<std::pair<uint64_t, uint64_t>> seen;
+        Set<Pair<uint64_t, uint64_t>> seen;
         // 칸 번호 순(품은 노드가 안쪽보다 앞)이라 품은 노드의 번호를 먼저 고친 뒤 안쪽의 범위를 셉니다.
         for (uint32_t i = 0; i < stage_.nodeSlots(); ++i) {
             const Stage::NodeView v = stage_.nodeView(i);
             if (detail::EntityInternal::isEmpty(v.entity) || v.expanded) { continue; }   // 떼어 간 것·모델 펼치기 노드는 번호 없음
-            if (v.id != 0 && seen.insert({ v.scope, v.id }).second) { continue; }
+            if (v.id != 0 && seen.insert(Pair<uint64_t, uint64_t>{ v.scope, v.id })) { continue; }
             if (v.id != 0 && v.embedRoot == Stage::NONE) { LOGWARN("[tool] duplicate node id renumbered:", String(v.path), v.id); }
             uint64_t id = 0;
             if (v.embedRoot != Stage::NONE && v.id == 0) {
@@ -231,11 +230,11 @@ namespace yr::tool {
                 const String local = (slash != StringView::NPOS && v.path[0] != '#') ? String(v.path.substr(slash + 1))
                                                                                              : "#" + String::number(i - v.embedRoot);
                 id = StageKey(local).hash;
-                if (id == 0 || !seen.insert({ v.scope, id }).second) { id = freshId(); }
+                if (id == 0 || !seen.insert(Pair<uint64_t, uint64_t>{ v.scope, id })) { id = freshId(); }
             }
             else { id = freshId(); }
             stage_.setNodeId(i, id);
-            seen.insert({ v.scope, id });
+            seen.insert(Pair<uint64_t, uint64_t>{ v.scope, id });
             if (v.embedRoot == Stage::NONE) { ++fixed; }
         }
         return fixed;

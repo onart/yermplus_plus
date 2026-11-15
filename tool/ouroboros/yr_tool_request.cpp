@@ -13,6 +13,8 @@
 #include <string>
 #include <utility>
 
+#include "../../src/core/yr_hash_map.h"
+
 namespace yr::tool {
 
     namespace {
@@ -438,12 +440,14 @@ namespace yr::tool {
                 }
                 Array<uint64_t> touched;
                 group->touches(&touched);
-                pending_.insert(touched.begin(), touched.end());
+                for (uint64_t t : touched) { pending_.insert(t); }
                 const size_t n = group->commands.size();
                 if (n == 1) { doc->history().push(std::move(group->commands[0]), false, r.source); }
                 else { doc->history().push(std::move(group), false, r.source); }
                 Json ids = Json::array();
-                for (uint64_t t : std::set<uint64_t>(touched.begin(), touched.end())) { ids.pushBack(hex(t).cStr()); }
+                Set<uint64_t> unique;   // 차례대로·한 번씩
+                for (uint64_t t : touched) { unique.insert(t); }
+                for (uint64_t t : unique) { ids.pushBack(hex(t).cStr()); }
                 host_.changed();
                 ok(Json{ { "applied", n }, { "nodes", std::move(ids) }, { "position", doc->history().position() } });
             }
@@ -473,7 +477,7 @@ namespace yr::tool {
                     host_.changed();
                     continue;
                 }
-                pending_.insert(touched.begin(), touched.end());
+                for (uint64_t t : touched) { pending_.insert(t); }
                 host_.changed();
                 ok(Json{ { undo ? "undone" : "redone", c }, { "source", sourceName(from) }, { "position", h.position() } });
             }
@@ -487,9 +491,9 @@ namespace yr::tool {
                     fail(RequestError::IO_ERROR, "save: " + error);
                     continue;
                 }
-                auto savedAt = saved_.find(doc->path());
-                if (savedAt == saved_.end()) { savedAt = saved_.emplace(doc->path().clone(), std::set<uint64_t>()).first; }
-                savedAt->second.insert(pending_.begin(), pending_.end());
+                Set<uint64_t>* savedAt = saved_.find(doc->path());
+                if (!savedAt) { savedAt = saved_.tryEmplace(doc->path().clone()).first; }
+                for (uint64_t t : pending_) { savedAt->insert(t); }
                 pending_.clear();
                 ok(Json{ { "path", doc->path().cStr() } });
             }
@@ -812,7 +816,7 @@ namespace yr::tool {
         const StageRegistry& reg = doc->registry();
         History& h = doc->history();
         // 저장 안 한 변경이 바꾼 노드(저장 지점과 지금 자리 사이, 저장 지점을 잃었으면 기록 전부)
-        std::set<uint64_t> dirty;
+        Set<uint64_t> dirty;
         {
             size_t from = 0, to = h.size();
             if (h.savedPosition() != History::LOST) {
@@ -821,9 +825,10 @@ namespace yr::tool {
             }
             Array<uint64_t> t;
             for (size_t k = from; k < to; ++k) { h.at(k)->touches(&t); }
-            dirty.insert(t.begin(), t.end());
+            for (uint64_t x : t) { dirty.insert(x); }
         }
-        const std::set<uint64_t> wanted(ids.begin(), ids.end());
+        Set<uint64_t> wanted;
+        for (uint64_t id : ids) { wanted.insert(id); }
         const size_t count = record.nodes.size();
         // 파일 갈래 끝(전위 순이라 이어져 있음)
         auto subtreeEnd = [&](size_t i) {
@@ -846,17 +851,17 @@ namespace yr::tool {
         };
         auto overlaps = [&](const Array<uint64_t>& v) {
             for (uint64_t x : v) {
-                if (dirty.count(x)) { return true; }
+                if (dirty.contains(x)) { return true; }
             }
             return false;
         };
-        std::map<uint64_t, size_t> inFile;
+        HashMap<uint64_t, size_t> inFile;
         for (size_t i = 0; i < count; ++i) {
             if (record.nodes[i].id) { inFile[record.nodes[i].id] = i; }
         }
         // 파일에 없는 것: 뺌
         for (uint64_t id : wanted) {
-            if (inFile.count(id)) { continue; }
+            if (inFile.contains(id)) { continue; }
             const uint32_t slot = s.findId(0, id);
             if (slot == Stage::NONE) { continue; }
             Array<uint64_t> live;
@@ -872,9 +877,9 @@ namespace yr::tool {
         // 파일에 있는 것: 전위 순, 조상이 함께 바뀌었으면 그 갈래가 덮음
         for (size_t i = 0; i < count; ++i) {
             const uint64_t id = record.nodes[i].id;
-            if (!id || !wanted.count(id)) { continue; }
+            if (!id || !wanted.contains(id)) { continue; }
             bool covered = false;
-            for (int32_t p = record.nodes[i].parent; p >= 0 && !covered; p = record.nodes[size_t(p)].parent) { covered = wanted.count(record.nodes[size_t(p)].id) != 0; }
+            for (int32_t p = record.nodes[i].parent; p >= 0 && !covered; p = record.nodes[size_t(p)].parent) { covered = wanted.contains(record.nodes[size_t(p)].id); }
             if (covered) { continue; }
             const size_t end = subtreeEnd(i);
             Array<uint64_t> touched;

@@ -89,14 +89,14 @@ namespace yr::tool {
         Entry e;
         e.level = level;
         e.text.assign(text.data(), n);
-        lines_.push_back(std::move(e));
+        lines_.pushBack(std::move(e));
         const uint64_t seq = firstSeq_ + lines_.size() - 1;
-        if (show_[uint8_t(level) < 3 ? uint8_t(level) : 0]) { shownSeq_.push_back(seq); }
+        if (show_[uint8_t(level) < 3 ? uint8_t(level) : 0]) { shownSeq_.pushBack(seq); }
         while (lines_.size() > MAX_LINES) {
-            lines_.pop_front();
+            lines_.popFront();
             ++firstSeq_;
             if (!shownSeq_.empty() && shownSeq_.front() < firstSeq_) {
-                shownSeq_.pop_front();
+                shownSeq_.popFront();
                 if (top_ > 0) { --top_; }   // 같은 줄을 보게
             }
         }
@@ -120,7 +120,7 @@ namespace yr::tool {
         show_[k] = on;
         shownSeq_.clear();
         for (size_t i = 0; i < lines_.size(); ++i) {
-            if (show_[uint8_t(lines_[i].level) < 3 ? uint8_t(lines_[i].level) : 0]) { shownSeq_.push_back(firstSeq_ + i); }
+            if (show_[uint8_t(lines_[i].level) < 3 ? uint8_t(lines_[i].level) : 0]) { shownSeq_.pushBack(firstSeq_ + i); }
         }
         top_ = std::min(top_, shownSeq_.size());
         markDrawDirty();

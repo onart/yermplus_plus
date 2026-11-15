@@ -11,8 +11,8 @@
 #   include <Windows.h>
 #   include <CommCtrl.h>
 #   include <mutex>
-#   include <set>
 #   include <string>
+#   include "../core/yr_map.h"
 #   include "../core/yr_string.h"
 
 namespace yr {
@@ -21,10 +21,10 @@ namespace yr {
         static thread_local bool inDialog = false;
         if(inDialog) return false;
         static std::mutex mutex;   // 여러 스레드의 창이 겹치지 않게 차례로
-        static std::set<String>* muted = new std::set<String>;   // 다시 보지 않기(파일:줄). 끝까지 둠(정적 소멸 뒤의 알림도 받게)
+        static Set<String>* muted = new Set<String>;   // 다시 보지 않기(파일:줄). 끝까지 둠(정적 소멸 뒤의 알림도 받게)
         const String key = String(file) + ':' + String::number(line);
         std::lock_guard<std::mutex> lock(mutex);
-        if(muted->count(key)) return false;   // 기다리는 사이 다른 스레드가 같은 자리를 껐을 수도 있어 잠근 뒤 봄
+        if(muted->contains(key)) return false;   // 기다리는 사이 다른 스레드가 같은 자리를 껐을 수도 있어 잠근 뒤 봄
         inDialog = true;
 
         const String body = key + "\n" + func + "\n\n" + text;

@@ -45,8 +45,8 @@
 #include <cstdint>
 #include <memory>
 #include "../core/yr_string.h"
-#include <unordered_map>
 #include "../core/yr_array.h"
+#include "../core/yr_hash_map.h"
 
 #include "../core/yr_asset_manager.h"
 #include "yr_ui_element.h"
@@ -189,10 +189,10 @@ namespace yr::ui {
         std::unique_ptr<detail::ErasedRef> owner_;
         const Document* document_ = nullptr;
         std::unique_ptr<Element> top_;
-        std::unordered_map<StringView, Element*, StringHash> ids_;
+        HashMap<StringView, Element*> ids_;
         /// 스타일 규칙의 색인(선택자의 id > 첫 클래스 > 종류 중 하나를 열쇠로).
         Array<StyleRef> styleRefs_;
-        std::unordered_map<StringView, Array<uint32_t>, StringHash> byId_, byClass_, byType_;
+        HashMap<StringView, Array<uint32_t>> byId_, byClass_, byType_;
         Rect target_;
         float userScale_ = 1;
         int32_t layer_ = 0;

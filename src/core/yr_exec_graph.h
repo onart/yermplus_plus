@@ -2,8 +2,8 @@
 #define YR_EXEC_GRAPH_H_
 
 #include <cstdint>
-#include <map>
 #include "yr_array.h"
+#include "yr_map.h"
 
 namespace yr {
 
@@ -73,7 +73,7 @@ namespace yr {
     private:
         void unlinkSuccessor(ExecGraph* succ);   // 이 노드의 후속 목록에서 succ 하나를 뺌
 
-        std::map<int, ExecGraph*> preds;
+        Map<int, ExecGraph*> preds;
         Array<ExecGraph*> succs;   // 연결 하나당 한 칸. 같은 후속이 여러 키로 걸면 여러 칸
         uint64_t stamp = 0;   // 마지막으로 실행한 0 이 아닌 frame. 0 은 기록하지 않으므로 겹치지 않음
         bool frozen = false;

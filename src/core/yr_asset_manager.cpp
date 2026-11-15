@@ -7,8 +7,9 @@
 #include "../platform/yr_file_internal.h"
 
 #include <algorithm>
-#include <map>
 #include <memory>
+
+#include "yr_map.h"
 
 // 관리자 몸통. 상태(표·주문)는 관리자 스레드에서만 고칩니다. 작업 스레드의 work 는 붙잡은 값(로더·타입·경로·바이트)만 만지고
 // 결과를 힙의 StageResult 로 넘기며, 단계 넘기기는 작업 풀의 완료 콜백(관리자 스레드, pump·wait 안)에서 합니다.
@@ -71,7 +72,7 @@ namespace yr::detail {
             Array<Record*> depRecs;    // 아직 안 끝난 의존(끝나면 nullptr)
             Array<ErasedRef*> depRefs; // 끝난 의존의 핸들
             uint32_t pendingDeps = 0;
-            Array<std::pair<Record*, size_t>> dependents;   // 이 기록을 기다리는 (기록, 의존 번호)
+            Array<Pair<Record*, size_t>> dependents;   // 이 기록을 기다리는 (기록, 의존 번호)
             Array<Order*> orders;
             ErasedWeak* weak = nullptr;
             /// 만들 때 쓴 의존 식별자(고쳐 쓰기를 켰을 때만 — 쓰는 쪽을 셈).
@@ -143,16 +144,16 @@ namespace yr::detail {
 
         AssetManagerCore* core;
         ThreadPool pool;
-        Array<std::pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
+        Array<Pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
         Array<ErasedLoader*> retiredLoaders;   // 바꾼 로더(불러오는 중인 기록이 아직 가리킬 수 있음)
-        std::map<std::pair<uint32_t, String>, std::unique_ptr<Record>> records;
+        Map<Pair<uint32_t, String>, std::unique_ptr<Record>> records;
         Array<std::unique_ptr<Record>> graveyard;
-        std::map<AssetOrder, std::unique_ptr<Order>> orders;
+        Map<AssetOrder, std::unique_ptr<Order>> orders;
         Array<AssetOrder> deliverable;         // 결과가 정해진 주문(정해진 순서)
         AssetOrder nextOrder = 1;
         int64_t frame = 0;
         Pump* pumpTask = nullptr;
-        std::map<int, Watcher*> watchers;
+        Map<int, Watcher*> watchers;
         bool shutting = false;
         /// 고쳐 쓰기를 켬(기록이 sources 를 듦).
         bool trackDeps = false;
@@ -211,7 +212,7 @@ namespace yr::detail {
 
         /// 주문 하나를 넣습니다(콜백을 부르거나 자리를 채움). 표에서 빼고 부릅니다(콜백 안에서 관리자를 다시 불러도 됨).
         void deliver(AssetOrder id) {
-            auto it = orders.find(id);
+            auto it = orders.locate(id);
             if (it == orders.end()) { return; }
             std::unique_ptr<Order> o = std::move(it->second);
             orders.erase(it);
@@ -238,7 +239,7 @@ namespace yr::detail {
             rec->terminated = true;
             delete rec->staged;
             rec->staged = nullptr;
-            auto it = records.find({ uint32_t(rec->type), rec->path.clone() });
+            auto it = records.locate(Pair<uint32_t, String>{ uint32_t(rec->type), rec->path.clone() });
             if (it != records.end() && it->second.get() == rec) {
                 graveyard.pushBack(std::move(it->second));
                 records.erase(it);
@@ -252,7 +253,7 @@ namespace yr::detail {
                 if (!d) { continue; }
                 rec->depRecs[i] = nullptr;
                 auto& v = d->dependents;
-                v.erase(std::remove(v.begin(), v.end(), std::make_pair(rec, i)), v.end());
+                v.erase(std::remove(v.begin(), v.end(), Pair<Record*, size_t>{ rec, i }), v.end());
                 abandonIfUnused(d);
             }
             for (ErasedRef*& r : rec->depRefs) {
@@ -273,7 +274,7 @@ namespace yr::detail {
             Array<Order*> os;
             os.swap(rec->orders);
             for (Order* o : os) { complete(o, nullptr, r, detail); }
-            Array<std::pair<Record*, size_t>> ds;
+            Array<Pair<Record*, size_t>> ds;
             ds.swap(rec->dependents);
             terminate(rec);   // 먼저 표에서 빼서, 아래 연쇄가 이 기록을 다시 만나도 멈추게
             for (auto& [d, i] : ds) {
@@ -295,7 +296,7 @@ namespace yr::detail {
             Array<Order*> os;
             os.swap(rec->orders);
             for (Order* o : os) { complete(o, ref->clone(), AssetLoadResult::OK, 0); }
-            Array<std::pair<Record*, size_t>> ds;
+            Array<Pair<Record*, size_t>> ds;
             ds.swap(rec->dependents);
             for (auto& [d, i] : ds) {
                 d->depRecs[i] = nullptr;
@@ -375,8 +376,8 @@ namespace yr::detail {
         /// 그 식별자를 지금 다른 T 로 들고 있으면 nullptr.
         Record* findOrStart(AssetType type, ErasedLoader* loader, StringView folded, ErasedRef** alive) {
             *alive = nullptr;
-            std::pair<uint32_t, String> key{ uint32_t(type), String(folded) };
-            auto it = records.find(key);
+            Pair<uint32_t, String> key{ uint32_t(type), String(folded) };
+            auto it = records.locate(key);
             if (it != records.end()) {
                 Record* rec = it->second.get();
                 if (!rec->ready) { return rec->loader->key == loader->key ? rec : nullptr; }
@@ -395,7 +396,7 @@ namespace yr::detail {
             rec->type = type;
             rec->path = folded;
             rec->loader = loader;
-            records.emplace(std::move(key), std::move(owned));
+            records.tryEmplace(std::move(key), std::move(owned));
             start(rec);
             return rec;
         }
@@ -506,7 +507,7 @@ namespace yr::detail {
 
         bool wait(AssetOrder id) {
             for (;;) {
-                auto it = orders.find(id);
+                auto it = orders.locate(id);
                 if (it == orders.end()) { return false; }
                 Order* o = it->second.get();
                 if (o->complete) {
@@ -695,7 +696,7 @@ namespace yr::detail {
                         badResult = AssetLoadResult::CYCLE;
                     }
                 }
-                Array<std::pair<Shadow*, ErasedRef*>> swapped;
+                Array<Pair<Shadow*, ErasedRef*>> swapped;
                 for (Shadow* s : order) {
                     if (bad) { break; }
                     Array<ErasedRef*> refs(s->depIds.size(), nullptr);
@@ -827,7 +828,7 @@ namespace yr::detail {
             receipt->order = o->id;
             receipt->status = STATUS_WAITING;
         }
-        impl->orders.emplace(o->id, std::move(owned));
+        impl->orders.tryEmplace(o->id, std::move(owned));
         ErasedLoader* loader = impl->loaderOf(key);
         if (!loader) {
             impl->complete(o, nullptr, AssetLoadResult::NO_LOADER, 0);
@@ -842,8 +843,8 @@ namespace yr::detail {
                 rec->orders.pushBack(o);
             }
         }
-        if (deadline && !impl->watchers.count(deadline->priority)) {
-            impl->watchers.emplace(deadline->priority, new Impl::Watcher(impl, deadline->priority));
+        if (deadline && !impl->watchers.contains(deadline->priority)) {
+            impl->watchers.tryEmplace(deadline->priority, new Impl::Watcher(impl, deadline->priority));
         }
         impl->ensurePump();
         return o->id;
@@ -854,7 +855,7 @@ namespace yr::detail {
     }
 
     void AssetManagerCore::cancel(AssetOrder order) {
-        auto it = impl->orders.find(order);
+        auto it = impl->orders.locate(order);
         if (it == impl->orders.end()) { return; }
         std::unique_ptr<Impl::Order> o = std::move(it->second);
         impl->orders.erase(it);
@@ -920,7 +921,7 @@ namespace yr::detail {
         };
         for (const AssetId& id : ids) {
             if (uint32_t(id.type) >= ASSET_TYPE_COUNT) { continue; }
-            auto it = impl->records.find({ uint32_t(id.type), Impl::fold(id.path) });
+            auto it = impl->records.locate(Pair<uint32_t, String>{ uint32_t(id.type), Impl::fold(id.path) });
             if (it != impl->records.end()) { addLive(it->second.get()); }
         }
         // 쓰는 쪽(거꾸로 간선 — 켰을 때만): 더 붙지 않을 때까지. 바뀐 것 자체가 살아 있지 않아도(쓰는 쪽이 내용만 옮겨 들고 핸들은

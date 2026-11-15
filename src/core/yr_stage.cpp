@@ -20,7 +20,7 @@ namespace yr {
             YR_DEBUG_ALERT("stage registry: part without add/get or with half an expand pair", part.name);
             return false;
         }
-        if (part.name.empty() || byName.count(part.name) != 0) {
+        if (part.name.empty() || byName.contains(part.name)) {
             YR_DEBUG_ALERT("stage registry: empty or duplicate part name", part.name);
             return false;
         }
@@ -52,13 +52,13 @@ namespace yr {
                 }
             }
         }
-        byName.emplace(part.name.clone(), parts.size());
+        byName.tryEmplace(part.name.clone(), parts.size());
         parts.pushBack(std::make_unique<Part>(std::move(part)));
         return true;
     }
 
     const StageRegistry::Part* StageRegistry::find(StringView name) const {
-        const auto it = byName.find(String(name));
+        const auto it = byName.locate(name);
         return it == byName.end() ? nullptr : parts[it->second].get();
     }
 
@@ -345,10 +345,10 @@ namespace yr {
             String path;
         };
         Array<PendingRef> pending;
-        std::unordered_map<String, uint32_t, StringHash> byPath;
+        HashMap<String, uint32_t> byPath;
         // 덧붙이기: 있는 노드의 경로로 열쇠 겹침을 보고 참조를 풉니다('#' 경로는 그 놓기 안에서만 뜻이 있어 넣지 않음).
         for (uint32_t i = 0; i < first; ++i) {
-            if (!nodes[i].path.empty() && nodes[i].path[0] != '#' && nodes[i].owner) { byPath.emplace(nodes[i].path.clone(), i); }
+            if (!nodes[i].path.empty() && nodes[i].path[0] != '#' && nodes[i].owner) { byPath.tryEmplace(nodes[i].path.clone(), i); }
         }
 
         Reason loadError = Reason::NONE;
@@ -383,13 +383,13 @@ namespace yr {
             node.firstPart = uint32_t(parts.size());
             if (!rn.key.empty()) {
                 node.path = frame.prefix + rn.key;
-                if (!byPath.emplace(node.path.clone(), nodeIndex).second) {
+                if (!byPath.tryEmplace(node.path.clone(), nodeIndex).second) {
                     YR_STAGE_DATA_ALERT("stage: duplicate key", node.path);
                     loadError = Reason::DUPLICATE_KEY;
                     break;
                 }
                 if (node.path[0] != '#') {
-                    if (!byKey.emplace(StageKey(node.path).hash, nodeIndex).second) {
+                    if (!byKey.tryEmplace(StageKey(node.path).hash, nodeIndex).second) {
                         YR_STAGE_DATA_ALERT("stage: key hash collision", node.path);
                         loadError = Reason::KEY_COLLISION;
                         break;
@@ -742,8 +742,8 @@ namespace yr {
                         for (size_t j = 0; j < kids.size() && keyed; ++j) { if (j != k && kids[j].name == c.name) { keyed = false; } }
                         if (keyed) {
                             node.path = prefix + c.name;
-                            if (!byPath.emplace(node.path.clone(), index).second) { keyed = false; }
-                            else if (node.path[0] != '#' && !byKey.emplace(StageKey(node.path).hash, index).second) {
+                            if (!byPath.tryEmplace(node.path.clone(), index).second) { keyed = false; }
+                            else if (node.path[0] != '#' && !byKey.tryEmplace(StageKey(node.path).hash, index).second) {
                                 byPath.erase(node.path);
                                 keyed = false;
                             }
@@ -777,7 +777,7 @@ namespace yr {
         if (!pending.empty()) {
             ++stats_.resolvePasses;
             for (const PendingRef& p : pending) {
-                const auto it = byPath.find(p.path);
+                const auto it = byPath.locate(p.path);
                 if (it == byPath.end()) {
                     YR_STAGE_DATA_ALERT("stage: node ref key not found", p.path);
                     ++failures_;
@@ -818,13 +818,13 @@ namespace yr {
     }
 
     Entity Stage::find(StageKey key) const {
-        const auto it = byKey.find(key.hash);
+        const auto it = byKey.locate(key.hash);
         if (it == byKey.end() || !nodes[it->second].owner) { return Entity(nullptr); }
         return *nodes[it->second].owner.get();
     }
 
     Entity Stage::parent(StageKey key) const {
-        const auto it = byKey.find(key.hash);
+        const auto it = byKey.locate(key.hash);
         if (it == byKey.end() || !nodes[it->second].owner) { return Entity(nullptr); }
         const int32_t p = nodes[it->second].parent;
         if (p < 0 || !nodes[size_t(p)].owner) { return Entity(nullptr); }
@@ -832,7 +832,7 @@ namespace yr {
     }
 
     ScopedEntity Stage::detach(StageKey key) {
-        const auto it = byKey.find(key.hash);
+        const auto it = byKey.locate(key.hash);
         if (it == byKey.end()) { return ScopedEntity(nullptr); }
         ScopedEntity out = std::move(nodes[it->second].owner);
         nodes[it->second].owner = ScopedEntity(nullptr);
@@ -1084,7 +1084,7 @@ namespace yr {
         nodes = std::move(next);
         byKey.clear();
         for (uint32_t i = 0; i < nodes.size(); ++i) {
-            if (nodes[i].owner && !nodes[i].path.empty() && nodes[i].path[0] != '#') { byKey.emplace(StageKey(nodes[i].path).hash, i); }
+            if (nodes[i].owner && !nodes[i].path.empty() && nodes[i].path[0] != '#') { byKey.tryEmplace(StageKey(nodes[i].path).hash, i); }
         }
         for (size_t i = assetPaths.size(); i-- > 0;) {
             const uint32_t r = remap[assetPaths[i].node];
@@ -1653,7 +1653,7 @@ namespace yr {
         bool ok = node < count && nodes[node].embedRoot < 0 && !nodes[node].expanded && nodes[node].owner &&
                   key.findFirstOf("/@") == StringView::NPOS;
         if (ok && !key.empty()) {
-            const auto it = byKey.find(StageKey(key).hash);
+            const auto it = byKey.locate(StageKey(key).hash);
             if (it != byKey.end() && it->second != node) { ok = false; }
             for (size_t i = 0; ok && i < count; ++i) { if (i != node && nodes[i].path == key) { ok = false; } }
         }
@@ -1665,7 +1665,7 @@ namespace yr {
         if (!n.path.empty()) { byKey.erase(StageKey(n.path).hash); }
         n.key = String(key);
         n.path = String(key);
-        if (!n.path.empty()) { byKey.emplace(StageKey(n.path).hash, node); }
+        if (!n.path.empty()) { byKey.tryEmplace(StageKey(n.path).hash, node); }
         // 품은 안쪽·펼친 노드의 경로: 첫 마디가 이 노드의 경로(열쇠 없으면 '#번호')
         const String prefix = key.empty() ? "#" + String::number(node) : String(key);
         for (size_t i = size_t(node) + 1; i < count; ++i) {
@@ -1679,7 +1679,7 @@ namespace yr {
             if (!family || slash == String::NPOS) { continue; }
             if (c.path[0] != '#') { byKey.erase(StageKey(c.path).hash); }
             c.path = prefix + c.path.substr(slash);
-            if (prefix[0] != '#' && c.owner) { byKey.emplace(StageKey(c.path).hash, uint32_t(i)); }
+            if (prefix[0] != '#' && c.owner) { byKey.tryEmplace(StageKey(c.path).hash, uint32_t(i)); }
         }
         return true;
     }

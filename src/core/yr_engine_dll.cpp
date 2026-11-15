@@ -3,10 +3,10 @@
 // 엔진 DLL 의 이름 표(spec-17 T5). 정적 꼴에서는 비어 있습니다.
 #if defined(YR_ENGINE_DLL)
 
-#include <map>
 #include <memory>
 #include <mutex>
 
+#include "yr_map.h"
 #include "yr_string.h"
 
 namespace yr {
@@ -18,8 +18,8 @@ namespace yr {
             /// 첫 쓰임에 만듦(다른 모듈·이 DLL 의 정적 초기화 차례와 무관하게).
             struct Table {
                 std::mutex mutex;
-                std::map<String, std::unique_ptr<char>> ids;
-                std::map<String, std::unique_ptr<void*>> slots;
+                Map<String, std::unique_ptr<char>> ids;
+                Map<String, std::unique_ptr<void*>> slots;
             };
             Table& table() {
                 static Table* t = new Table;   // 끝까지 둠(내리는 모듈의 정적 소멸이 찾을 수 있게)
@@ -30,7 +30,7 @@ namespace yr {
         size_t sharedTypeId(const char* name) {
             Table& t = table();
             std::lock_guard<std::mutex> lock(t.mutex);
-            std::unique_ptr<char>& v = t.ids[name ? name : ""];
+            std::unique_ptr<char>& v = t.ids[StringView(name ? name : "")];
             if (!v) { v = std::make_unique<char>(0); }
             return reinterpret_cast<size_t>(v.get());
         }
@@ -38,7 +38,7 @@ namespace yr {
         void** sharedSlot(const char* name) {
             Table& t = table();
             std::lock_guard<std::mutex> lock(t.mutex);
-            std::unique_ptr<void*>& v = t.slots[name ? name : ""];
+            std::unique_ptr<void*>& v = t.slots[StringView(name ? name : "")];
             if (!v) { v = std::make_unique<void*>(nullptr); }
             return v.get();
         }

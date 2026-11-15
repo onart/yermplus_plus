@@ -6,9 +6,9 @@
 
 #include <algorithm>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <mutex>
+#include "../core/yr_map.h"
 #include "../core/yr_string.h"
 
 // 전 플랫폼 공통: AssetStream(낱개 파일·팩 안 창·메모리 창), 애셋 팩 붙이기·찾기·풀기.
@@ -185,14 +185,14 @@ namespace yr {
                 detail::setAssetReason(AssetReason::NOT_FOUND);
                 return false;
             }
-            std::map<std::pair<uint32_t, String>, uint64_t> before;
+            Map<Pair<uint32_t, String>, uint64_t> before;
             for (const PackEntry& e : old->entries) {
-                before[{ uint32_t(e.type), String(old->paths.data() + e.pathOffset, e.pathLength) }] = e.contentHash;
+                before[Pair<uint32_t, String>{ uint32_t(e.type), String(old->paths.data() + e.pathOffset, e.pathLength) }] = e.contentHash;
             }
             changed->clear();
             for (const PackEntry& e : pack->entries) {
-                const std::pair<uint32_t, String> key{ uint32_t(e.type), String(paths + e.pathOffset, e.pathLength) };
-                auto it = before.find(key);
+                const Pair<uint32_t, String> key{ uint32_t(e.type), String(paths + e.pathOffset, e.pathLength) };
+                auto it = before.locate(key);
                 if (it == before.end() || it->second != e.contentHash) { changed->pushBack(PackChange{ e.type, key.second.clone(), false }); }
                 if (it != before.end()) { before.erase(it); }
             }

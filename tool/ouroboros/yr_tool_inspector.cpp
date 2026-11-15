@@ -132,7 +132,7 @@ namespace yr::tool {
         // ---- 부품마다 칸
         const StageRegistry& reg = doc_->registry();
         Array<String> keyed;   // 노드 참조 드롭다운: 장 안 열쇠 있는 노드 경로
-        DeepCopyArray<std::pair<uint64_t, uint64_t>> keyedIds;
+        DeepCopyArray<Pair<uint64_t, uint64_t>> keyedIds;
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView o = stage.nodeView(i);
             if (detail::EntityInternal::isEmpty(o.entity) || o.path.empty() || o.path[0] == '#' || o.id == 0) { continue; }

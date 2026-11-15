@@ -13,9 +13,9 @@
 #include "../../src/ui/yr_ui_components.h"
 
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_deque.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr::tool {
@@ -79,11 +79,11 @@ namespace yr::tool {
             mutable float laidSize = -1, laidHeight = -1;
             mutable bool laidOk = false;
         };
-        std::deque<Entry> lines_;
+        Deque<Entry, DequeLayout::CHUNKED> lines_;
         /// lines_[0] 의 차례 번호(버린 줄 수).
         uint64_t firstSeq_ = 0;
         /// 보이는 줄의 차례 번호.
-        std::deque<uint64_t> shownSeq_;
+        Deque<uint64_t> shownSeq_;
         bool show_[3] = { true, true, true };
         float rowHeight_ = 18;
         uint32_t colors_[3] = { 0xFFFFFFFFu, 0xFF60D0FFu, 0xFF6060FFu };

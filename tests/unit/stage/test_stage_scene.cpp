@@ -192,7 +192,7 @@ struct ModelNodeSpec {
     float r[4];
     float s[3];
 };
-static String cpuModel(const Array<std::pair<DeepCopyString, uint32_t>>& meshes, const Array<DeepCopyString>& slots,
+static String cpuModel(const Array<Pair<DeepCopyString, uint32_t>>& meshes, const Array<DeepCopyString>& slots,
                             const Array<ModelNodeSpec>& nodes) {
     String strings;
     auto addString = [&](StringView x, uint32_t* off, uint32_t* len) {

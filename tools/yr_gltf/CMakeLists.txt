@@ -66,6 +66,7 @@ add_executable(yr_gltf
     ${YRGL_ROOT}/src/core/yr_model_format.h
     ${YRGL_ROOT}/src/core/yr_array.cpp
     ${YRGL_ROOT}/src/core/yr_log.cpp
+    ${YRGL_ROOT}/src/core/yr_map.cpp
     ${YRGL_ROOT}/src/core/yr_string.cpp
 )
 target_include_directories(yr_gltf PRIVATE ${YRGL_ROOT}/src/core)

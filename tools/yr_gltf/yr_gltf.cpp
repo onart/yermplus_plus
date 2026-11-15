@@ -40,6 +40,7 @@
 #include <mikktspace/mikktspace.h>
 
 #include "yr_array.h"
+#include "yr_map.h"
 #include "yr_material_format.h"
 #include "yr_mesh_format.h"
 #include "yr_model_format.h"
@@ -52,8 +53,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <map>
-#include <set>
 #include <sstream>
 #include <string>
 
@@ -153,9 +152,9 @@ namespace yrgl {
     struct Descriptor {
         yr::String file, name;
         yr::Array<VertexElement> vertex;
-        std::set<yr::String> values;
-        std::map<yr::String, bool> textures;   // 키 → sRGB
-        std::set<yr::String> alpha;
+        yr::Set<yr::String> values;
+        yr::Map<yr::String, bool> textures;   // 키 → sRGB
+        yr::Set<yr::String> alpha;
         bool doubleSided = false;
     };
 
@@ -220,13 +219,13 @@ namespace yrgl {
                 else if(t == "vec4") { want = 4; }
                 else return fail("모르는 값 타입");
                 if(f.size() != 2 + want) return fail("기본값 개수가 타입과 다릅니다");
-                if(!d->values.insert(f[0].clone()).second) return fail("같은 키가 둘");
+                if(!d->values.insert(f[0].clone())) return fail("같은 키가 둘");
             }
             else if(key == "texture") {
                 if(f.size() != 3) return fail("texture 는 <키> <srgb|linear> <채널>");
                 if(f[1] != "srgb" && f[1] != "linear") return fail("색 공간은 srgb·linear");
                 if(f[2].findFirstNotOf("rgba") != yr::String::NPOS) return fail("채널은 r·g·b·a 의 조합");
-                if(!d->textures.emplace(f[0].clone(), f[1] == "srgb").second) return fail("같은 텍스처 키가 둘");
+                if(!d->textures.tryEmplace(f[0].clone(), f[1] == "srgb").second) return fail("같은 텍스처 키가 둘");
             }
             else if(key == "alpha") {
                 for(const yr::String& m : f) {
@@ -549,13 +548,13 @@ namespace yrgl {
                 return false;
             }
         }
-        std::map<yr::String, bool> textureKeys;
-        std::set<yr::String> valueKeys, alphaModes;
+        yr::Map<yr::String, bool> textureKeys;
+        yr::Set<yr::String> valueKeys, alphaModes;
         bool doubleSided = false;
         for(const Descriptor& d : descs) {
             for(const auto& t : d.textures) {
-                const auto r = textureKeys.emplace(t.first.clone(), t.second);
-                if(!r.second && r.first->second != t.second) { std::fprintf(stderr, "yr_gltf: 텍스처 %s 의 색 공간이 기술끼리 다릅니다\n", t.first.cStr()); return false; }
+                const auto r = textureKeys.tryEmplace(t.first.clone(), t.second);
+                if(!r.second && *r.first != t.second) { std::fprintf(stderr, "yr_gltf: 텍스처 %s 의 색 공간이 기술끼리 다릅니다\n", t.first.cStr()); return false; }
             }
             for(const yr::String& v : d.values) { valueKeys.insert(v.clone()); }
             for(const yr::String& m : d.alpha) { alphaModes.insert(m.clone()); }
@@ -626,7 +625,7 @@ namespace yrgl {
         walker.js = data->json; walker.tok = tokens.data(); walker.data = data; walker.warnings = &warnings;
         const int materialsTok = walker.find(0, "materials");
         yr::Array<yr::String> materialPaths(data->materials_count);
-        std::map<std::pair<int, bool>, yr::String> texturePaths;   // (이미지, sRGB) → 가상 경로
+        yr::Map<yr::Pair<int, bool>, yr::String> texturePaths;   // (이미지, sRGB) → 가상 경로
         bool needDefaultMaterial = false;
         for(size_t mi = 0; mi < data->meshes_count; ++mi) {
             for(size_t pi = 0; pi < data->meshes[mi].primitives_count; ++pi) { if(!data->meshes[mi].primitives[pi].material) { needDefaultMaterial = true; } }
@@ -653,14 +652,14 @@ namespace yrgl {
             }
             for(const Property& p : props) {
                 if(p.type == uint32_t(MaterialValueType::TEXTURE)) {
-                    const auto t = textureKeys.find(p.key);
-                    if(t != textureKeys.end() && p.tex.image >= 0) { texturePaths.emplace(std::make_pair(p.tex.image, t->second), yr::String()); }
+                    const auto t = textureKeys.locate(p.key);
+                    if(t != textureKeys.end() && p.tex.image >= 0) { texturePaths.tryEmplace(yr::Pair<int, bool>{ p.tex.image, t->second }); }
                     else if(t == textureKeys.end()) { warnings.pushBack("머티리얼 " + name + ": 기술이 쓰지 않는 텍스처라 굽지 않음: " + p.key); }
                     else { warnings.pushBack("머티리얼 " + name + ": 이미지가 없는 텍스처: " + p.key); }
                 }
-                else if(p.key == "alphaMode" && !alphaModes.count(p.s)) { warnings.pushBack("머티리얼 " + name + ": 기술이 받지 않는 알파 꼴 " + p.s); }
+                else if(p.key == "alphaMode" && !alphaModes.contains(p.s)) { warnings.pushBack("머티리얼 " + name + ": 기술이 받지 않는 알파 꼴 " + p.s); }
                 else if(p.key == "doubleSided" && p.i && !doubleSided) { warnings.pushBack("머티리얼 " + name + ": 기술이 양면을 받지 않음"); }
-                else if(p.type != uint32_t(MaterialValueType::STRING) && !valueKeys.count(p.key)) { warnings.pushBack("머티리얼 " + name + ": 기술이 쓰지 않는 값(표에는 담음): " + p.key); }
+                else if(p.type != uint32_t(MaterialValueType::STRING) && !valueKeys.contains(p.key)) { warnings.pushBack("머티리얼 " + name + ": 기술이 쓰지 않는 값(표에는 담음): " + p.key); }
             }
         }
 
@@ -732,9 +731,9 @@ namespace yrgl {
                 else if(p.type == uint32_t(MaterialValueType::STRING)) { strings.add(p.s, &fp.value[0], &fp.value[1]); }
                 else if(p.type == uint32_t(MaterialValueType::TEXTURE)) {
                     MaterialFileTexture t{};
-                    const auto key = textureKeys.find(p.key);
+                    const auto key = textureKeys.locate(p.key);
                     if(key != textureKeys.end() && p.tex.image >= 0) {
-                        const yr::String& vp = texturePaths.at(std::make_pair(p.tex.image, key->second));
+                        const yr::String& vp = *texturePaths.find(yr::Pair<int, bool>{ p.tex.image, key->second });
                         strings.add(vp, &t.pathOffset, &t.pathLength);
                         t.flags |= MATERIAL_TEXTURE_BAKED | (key->second ? MATERIAL_TEXTURE_SRGB : 0u);
                     }

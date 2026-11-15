@@ -427,7 +427,7 @@ namespace yrsc {
         return mask;
     }
 
-    bool applyDepthLoads(const yr::String& path, const yr::Array<std::pair<uint32_t, uint32_t>>& loads, Layout* layout) {
+    bool applyDepthLoads(const yr::String& path, const yr::Array<yr::Pair<uint32_t, uint32_t>>& loads, Layout* layout) {
         for(const auto& load : loads) {
             const LayoutResource* found = nullptr;
             for(const LayoutResource& r : layout->resources) {

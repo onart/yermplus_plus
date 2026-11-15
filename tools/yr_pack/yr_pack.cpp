@@ -23,6 +23,7 @@
 // 순환 의존 검사는 아직 없습니다(지금 형식들은 의존 목록이 없음). 로더 계약(K3)이 의존 목록을 정할 때 여기에 붙입니다.
 
 #include "yr_array.h"
+#include "yr_map.h"
 #include "yr_pack_format.h"
 #include "yr_string.h"
 
@@ -35,7 +36,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -157,8 +157,8 @@ namespace yrpk {
         yr::Array<Item> items;
         yr::Array<Bundle> bundles;
         yr::Array<Region> regions;
-        std::map<yr::String, uint32_t> bundleIndex;
-        std::map<std::pair<uint32_t, yr::String>, yr::String> seen;   // (타입, 경로) → 목록:줄
+        yr::Map<yr::String, uint32_t> bundleIndex;
+        yr::Map<yr::Pair<uint32_t, yr::String>, yr::String> seen;   // (타입, 경로) → 목록:줄
         std::string line;
         bool ok = true;
         auto fail = [&](const char* what, yr::StringView detail) {
@@ -241,13 +241,12 @@ namespace yrpk {
                 std::fprintf(stderr, "%s:%zu: 경고: 가상 경로에 ASCII 밖 글자가 있습니다. 대소문자는 ASCII 만 접습니다: %s\n",
                              lists.back().name.cStr(), lineNo, vp.cStr());
             }
-            auto key = std::make_pair(type, vp.clone());
-            auto dup = seen.find(key);
-            if(dup != seen.end()) {
-                fail("같은 (타입, 가상 경로)가 이미 있습니다", vp + " (" + dup->second + ")");
+            yr::Pair<uint32_t, yr::String> key{ type, vp.clone() };
+            if(const yr::String* dup = seen.find(key)) {
+                fail("같은 (타입, 가상 경로)가 이미 있습니다", vp + " (" + *dup + ")");
                 continue;
             }
-            seen.emplace(std::move(key), lists.back().name + ":" + yr::String::number(lineNo));
+            seen.tryEmplace(std::move(key), lists.back().name + ":" + yr::String::number(lineNo));
 
             // 파일
             fs::path file = fs::u8path(f[4].cStr());
@@ -261,12 +260,12 @@ namespace yrpk {
             if(!readFile(file, &it.data)) { fail("파일을 읽을 수 없습니다", it.file); continue; }
 
             // 묶음·영역
-            auto bi = bundleIndex.find(f[0]);
-            if(bi == bundleIndex.end()) {
-                bi = bundleIndex.emplace(f[0].clone(), uint32_t(bundles.size())).first;
+            uint32_t* bi = bundleIndex.find(f[0]);
+            if(!bi) {
+                bi = bundleIndex.tryEmplace(f[0].clone(), uint32_t(bundles.size())).first;
                 bundles.pushBack({ f[0].clone(), {} });
             }
-            Bundle& b = bundles[bi->second];
+            Bundle& b = bundles[*bi];
             uint32_t ri = ~0u;
             for(uint32_t r : b.regions) {
                 if(uint32_t(regions[r].codec) == codec && regions[r].level == level) { ri = r; }
@@ -274,7 +273,7 @@ namespace yrpk {
             if(ri == ~0u) {
                 ri = uint32_t(regions.size());
                 Region g;
-                g.bundle = bi->second;
+                g.bundle = *bi;
                 g.codec = yr::PackCodec(codec);
                 g.level = level;
                 regions.pushBack(std::move(g));

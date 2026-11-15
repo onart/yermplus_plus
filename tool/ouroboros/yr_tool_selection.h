@@ -9,8 +9,8 @@
 //           Alt+누르기는 바꾸지 않고 안쪽 노드를 그대로(읽기만, T2 P5).
 
 #include <cstdint>
-#include <utility>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_pair.h"
 
 #include "../../src/core/yr_stage.h"
 
@@ -18,7 +18,7 @@ namespace yr::tool {
 
     class Selection {
     public:
-        using Node = std::pair<uint64_t, uint64_t>;
+        using Node = Pair<uint64_t, uint64_t>;
 
         void clear() noexcept { nodes_.clear(); }
         /// 번호 0 은 빈 노드(set 은 비움, toggle·add 는 무시).

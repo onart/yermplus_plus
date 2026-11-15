@@ -12,10 +12,10 @@
 // 번호를 쓰고, 없으면 이번에만 매깁니다(저장하지 않음).
 
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <random>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_map.h"
 #include "../../src/core/yr_string.h"
 
 #include "yr_tool_command.h"
@@ -88,7 +88,7 @@ namespace yr::tool {
         bool open_ = false;
         std::mt19937_64 random_;
         /// 품은 장 기록(경로 → 기록). 장을 열 때 비움(파일이 바뀌었을 수 있음).
-        std::map<String, AssetRef<StageRecord>> embedded_;
+        Map<String, AssetRef<StageRecord>> embedded_;
         /// 붙인 팩 경로(같은 것은 다시 붙이지 않음).
         Array<String> attached_;
     };
