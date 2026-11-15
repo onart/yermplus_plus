@@ -871,6 +871,191 @@ def cmd_run(a):
         snap.close()
 
 
+# ------------------------------------------------------------------ 프로그램 의존 구조(STRUCTURE.txt, spec-23 §2-4)
+STRUCTURE = os.path.join(ROOT, 'STRUCTURE.txt')
+# 시험 자신의 파일(노드가 아니라 그 시험 것, STRUCTURE.txt 머리 규칙)
+TEST_OWN = ['tests/gpu/block_*.cpp', 'tests/gpu/shaders/*', 'tests/gpu/models/*', 'tests/gpu/stages/**', 'tests/gpu/textures/*',
+            'tests/unit/**', 'tests/tool/**']
+NOT_CODE = ['tests/results/**']
+
+
+def glob_re(pat):
+    """'**' 는 '/' 를 넘고 '*' 는 넘지 않는 glob → 정규식."""
+    out, i = '', 0
+    while i < len(pat):
+        if pat.startswith('**', i):
+            out += '.*'
+            i += 2
+        elif pat[i] == '*':
+            out += '[^/]*'
+            i += 1
+        elif pat[i] == '?':
+            out += '[^/]'
+            i += 1
+        else:
+            out += re.escape(pat[i])
+            i += 1
+    return re.compile(out + '$')
+
+
+class Node:
+    def __init__(self, name, line):
+        self.name, self.line = name, line
+        self.what, self.backend = '', None
+        self.needs, self.files, self.syms, self.tests = [], [], [], []   # syms: (경로 glob, [심볼])
+
+
+def load_structure():
+    nodes, cur = {}, None
+    for no, raw in enumerate(open(STRUCTURE, encoding='utf-8'), 1):
+        line = raw.rstrip('\r\n')
+        body = line.split(' #', 1)[0] if not line.lstrip().startswith('#') else ''
+        if not body.strip():
+            continue
+        if not body.startswith(' '):
+            kw, _, rest = body.partition(' ')
+            if kw != 'node' or not rest.strip():
+                raise RuntimeError('STRUCTURE.txt:%d: node 줄이어야 함: %s' % (no, line))
+            cur = Node(rest.strip(), no)
+            if cur.name in nodes:
+                raise RuntimeError('STRUCTURE.txt:%d: 노드 %s 가 두 번' % (no, cur.name))
+            nodes[cur.name] = cur
+            continue
+        if cur is None:
+            raise RuntimeError('STRUCTURE.txt:%d: node 밖의 줄' % no)
+        parts = body.split()
+        kw, vals = parts[0], parts[1:]
+        if kw == 'what':
+            cur.what = ' '.join(vals)
+        elif kw == 'backend':
+            cur.backend = vals[0]
+        elif kw == 'needs':
+            cur.needs += vals
+        elif kw == 'file':
+            cur.files += vals
+        elif kw == 'sym':
+            cur.syms.append((vals[0], vals[1:]))
+        elif kw == 'test':
+            cur.tests += vals
+        else:
+            raise RuntimeError('STRUCTURE.txt:%d: 모르는 칸 %s' % (no, kw))
+    return nodes
+
+
+def file_owners(nodes, files):
+    """파일 → 통째 주인 노드들, 섞인 파일 → 심볼 주인 노드들."""
+    whole, partial = {}, {}
+    for n in nodes.values():
+        for pat in n.files:
+            rx = glob_re(pat)
+            for f in files:
+                if rx.match(f):
+                    whole.setdefault(f, []).append(n.name)
+        for pat, syms in n.syms:
+            rx = glob_re(pat)
+            for f in files:
+                if rx.match(f):
+                    (whole if syms == ['*'] else partial).setdefault(f, []).append(n.name)
+    return whole, partial
+
+
+def closure(nodes, start):
+    seen, todo = set(), [start]
+    while todo:
+        x = todo.pop()
+        if x in seen or x not in nodes:
+            continue
+        seen.add(x)
+        todo += nodes[x].needs + (['BUILD'] if x != 'BUILD' else [])
+    return seen
+
+
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s+[<"]([^>"]+)[>"]', re.M)
+
+
+def include_targets(f, fileset):
+    """파일의 #include 를 저장소 파일로 풂(같은 폴더, src/, externals/ 기준)."""
+    try:
+        text = open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read()
+    except OSError:
+        return []
+    out = []
+    for m in INCLUDE_RE.finditer(text):
+        inc = m.group(1)
+        for base in (os.path.dirname(f), 'src', 'externals', 'externals/glfw/include'):
+            c = os.path.normpath(os.path.join(base, inc)).replace('\\', '/')
+            if c in fileset:
+                out.append(c)
+                break
+    return out
+
+
+def cmd_structure(a):
+    nodes = load_structure()
+    files = [f for f in git('ls-files', '-co', '--exclude-standard').splitlines() if not match_any(f, NOT_CODE)]
+    fileset = set(files)
+    own_rx = [glob_re(p) for p in TEST_OWN]
+    whole, partial = file_owners(nodes, files)
+    problems = 0
+
+    def report(title, items, limit=40):
+        nonlocal problems
+        if not items:
+            return
+        problems += len(items)
+        log('== %s: %d' % (title, len(items)))
+        for x in items[:limit]:
+            log('   ' + x)
+        if len(items) > limit:
+            log('   … %d 더' % (len(items) - limit))
+
+    # 1. 정의 안 된 노드 이름(needs)
+    report('needs 에 정의 안 된 노드', sorted({'%s → %s' % (n.name, d) for n in nodes.values() for d in n.needs if d not in nodes}))
+    # 2. 노드 없는 파일 / 통째 주인이 둘 이상
+    fake = [n for n in nodes.values() if n.name == 'FAKE_GFX']
+    def test_own(f):
+        return any(r.match(f) for r in own_rx) and not (fake and f in whole and 'FAKE_GFX' in whole[f])
+    report('노드 없는 파일', sorted(f for f in files if f not in whole and f not in partial and not test_own(f)))
+    for f in whole:
+        whole[f] = sorted(set(whole[f]))
+    multi = {f: o for f, o in whole.items() if len(o) > 1}
+    # 셰이더는 판 조합(예: deferred_lighting_raymask_cluster = DEFERRED+RAY_SHADOW_MASK+LIGHT_CLUSTERS)이라 주인이 여럿일 수 있음(바뀌면 그 노드들 모두)
+    report('통째 주인이 둘 이상(셰이더 뺌)', sorted('%s ← %s' % (f, ','.join(o)) for f, o in multi.items() if not f.endswith(SHADER_EXT)))
+    log('== 주인이 여럿인 셰이더(판 조합, 정보): %d' % sum(1 for f in multi if f.endswith(SHADER_EXT)))
+    report('glob 이 아무것도 못 잡음', sorted('%s: %s' % (n.name, p) for n in nodes.values() for p in n.files + [s[0] for s in n.syms]
+                                             if not any(glob_re(p).match(f) for f in files)))
+    # 3. 이어짐: 꼭대기(ENTRY 등, 아무도 기대지 않는 노드)에서 닿지 않는 노드
+    needed = {d for n in nodes.values() for d in n.needs}
+    roots = sorted(n for n in nodes if n not in needed)
+    reach = set()
+    for r in roots:
+        reach |= closure(nodes, r)
+    report('어디서도 닿지 않는 노드', sorted(set(nodes) - reach))
+    log('== 꼭대기(아무도 기대지 않는 노드): %s' % ' '.join(roots))
+    # 4. 시험: 구조에 붙지 않은 suite 시험 / suite 에 없는 구조 시험 / 시험 없는 노드(빈틈, 정보)
+    suite = {t.key for t in load_suite()}
+    attached = {t for n in nodes.values() for t in n.tests}
+    report('노드에 안 붙은 suite 시험', sorted(suite - attached))
+    report('suite 에 없는 구조 시험', sorted(attached - suite))
+    externals = {n.name for n in nodes.values() if all(p.startswith('externals/') for p in n.files + [s[0] for s in n.syms])}
+    gaps = sorted(n.name for n in nodes.values() if not n.tests and n.name not in externals)
+    log('== 시험이 직접 붙지 않은 노드(정보, 외부 뺌): %d — %s' % (len(gaps), ' '.join(gaps)))
+    # 5. 어긋남: 통째 주인 X 의 파일이 통째 주인 Y 의 파일을 include 하는데 X 가 (사슬로) Y 에 기대지 않음
+    mism = set()
+    for f in files:
+        if f not in whole or not f.endswith(CODE_EXT) or f.startswith('externals/'):
+            continue
+        for x in whole[f]:
+            cx = closure(nodes, x)
+            for t in include_targets(f, fileset):
+                for y in whole.get(t, []):
+                    if y != x and y not in cx:
+                        mism.add('%s → %s  (%s includes %s)' % (x, y, f, t))
+    report('어긋남: include 가 needs 사슬에 없음', sorted(mism), limit=60)
+    log('노드 %d, 파일 %d(통째 %d, 섞임 %d), 문제 %d' % (len(nodes), len(files), len(whole), len(partial), problems))
+    return 1 if problems else 0
+
+
 def cmd_status(a):
     tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
     snap = Snapshot()
@@ -908,11 +1093,12 @@ def main():
     s = sub.add_parser('select')
     s.add_argument('--kind', choices=['gpu', 'unit'])
     s.add_argument('-v', '--verbose', action='store_true')
+    sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     st = sub.add_parser('status')
     st.add_argument('--kind', choices=['gpu', 'unit'])
     a = ap.parse_args()
     try:
-        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status}[a.cmd](a)
+        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'structure': cmd_structure}[a.cmd](a)
     except RuntimeError as e:
         log('[testrec] %s' % e)
         return 2
