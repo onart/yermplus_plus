@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/mesh_expand	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=e4f15142c843	tree=023ae7d212b212225540b0f38285c44ea530b0cd	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T11:09:03
+# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	mesh_expand_vulkan_f10	pass	0,0	273,273	0	same	27b543f6cfc99d17	ref	-	-	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
+d3d11	mesh_expand_d3d11_f10	pass	0,0	244,246	0	same	27b543f6cfc99d17	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
+d3d12	mesh_expand_d3d12_f10	pass	0,0	274,279	0	same	27b543f6cfc99d17	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
+gl3	mesh_expand_opengl3_f10	pass	0,0	267,263	0	same	27b543f6cfc99d17	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15

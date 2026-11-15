@@ -1,0 +1,9 @@
+# testrec_cov=1	test=unit/debugalert	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# files=6
+path	kind	blob	hit	funcs
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	ee9de2470f71983d953174b3ea2e0bfec2c0f4a3	-	-
+src/core/yr_log.h	whole	6710e6422d47812e1c3b2f0e501d78f86b1ef8cf	-	-
+src/platform/yr_debug_alert_pc.cpp	whole	d0d6030ffd88da4a158ea973a1babe312ab479dc	-	-
+tests/unit/debugalert/build.bat	whole	fa50510b2b58d788c5f063517be12bf2a74e3055	-	-
+tests/unit/debugalert/test_debugalert.cpp	whole	aea2da654899608f8cdbe1f095f42a65e425fad2	-	-

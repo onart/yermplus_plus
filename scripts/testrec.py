@@ -1,0 +1,922 @@
+#!/usr/bin/env python3
+"""시험 결과를 커밋에 묶는 실행기(spec-23 TR). 묶음 정의는 tests/suite.tsv, 기록은 tests/results/.
+
+    python scripts/testrec.py run [이름...] [--kind gpu|unit] [--select] [--all] [--no-cov] [--backends vulkan,d3d11,...]
+    python scripts/testrec.py select [--kind gpu|unit] [-v]
+    python scripts/testrec.py status [--kind gpu|unit]
+
+원칙(spec-23 §1-2): 시험은 프로그램 구조를 압니다. 시험마다 "덮는 위치"(A)를 커버리지·컴파일 의존으로 뽑아 blob 해시와 함께 적고,
+다음에는 그 위치가 바뀐 시험만 다시 돌립니다(의도로 상정한 구조를 믿는 예측). 예측이 틀렸을 때의 최댓값은 전부 다시 돌리기입니다.
+
+기록(시험마다 파일, 다시 돌릴 때 덮어씀 — 지난 값은 git 히스토리):
+  tests/results/gpu/<블록>.win.tsv     백엔드 × 찍은 그림마다 한 줄: 통과·종료 코드·시간·alerts·결정성·그림 해시·vulkan 대비(최대 차·넘은 수)·
+                                       지난 기록 대비(same/changed/worse/new)·돌린 트리·커밋·날짜
+  tests/results/unit/<이름>.win.tsv    한 줄: 통과·종료 코드·시간(빌드+실행)
+  tests/results/cov/gpu/<블록>.<백엔드>.tsv   A: 파일 · blob · 실행된 함수 줄 범위 · 알려진 함수 줄 범위(code), 또는 blob 만(whole)
+  tests/results/cov/unit/<이름>.tsv            A: 컴파일 의존(cl /sourceDependencies)과 시험 폴더·paths 의 blob
+머리 줄(# 로 시작)에 기기·드라이버·빌드 시간·suite 줄 해시를 적습니다.
+
+다시 돌릴지(select)는 시험마다:
+  - 기록이 없거나 통과하지 않았거나 suite 줄이 바뀌었으면 돌림.
+  - A 의 whole 항목: 지금 blob 이 다르면 돌림. code 항목: 다르면 옛 blob 과 git diff -U0 해서, 바뀐 조각이 실행된 함수와 겹치거나
+    어느 함수에도 들지 않으면(구조체·상수·전역 등) 돌림. 실행되지 않은 함수 안만 바뀌었으면 믿음. 옛 blob 이 없으면 돌림.
+  - A 에 없는 바뀐 파일(기록의 커밋 대비): 코드(.cpp·.h …)는 실행도 포함도 안 된 것이라 믿음, 셰이더는 그 시험에 닿지 않은 것이라 믿음,
+    상관없는 자리(문서·review·android·tool·tests/tool·scripts …)는 믿음, 그 밖(데이터·모르는 파일)은 돌림.
+  - bases(B): 바탕이 돌게 되면 이 시험도 돎(전이).
+결과 수치는 MSVC Debug 빌드(build/testrec-msvc)에서, A 는 LLVM 계측 빌드(build/testrec-cov)에서 같은 블록을 한 번 더 돌려 얻습니다.
+
+환경 변수:
+  YR_LLVM       LLVM 폴더(bin/clang-cl.exe·lld-link.exe·llvm-profdata.exe·llvm-cov.exe, lib/clang/<v>/lib/windows/clang_rt.profile-x86_64.lib).
+                기본 build/llvm(공식 llvm/llvm-project 릴리스의 최소 묶음을 풀어 둔 곳, 저장소에는 넣지 않음).
+  YR_KTX_TOOL   KTX2 도구(tools/ktx 는 KTX-Software 를 내려받아 짓기 때문에 다른 빌드의 것을 쓸 때).
+  YR_GPUTEST_LOCK_ARGS  시험 앱에 넘길 잠금 인자(--lock-timeout N 등).
+android·web 결과는 같은 시험의 <이름>.android.tsv·.web.tsv 로 따로 붙습니다(이 실행기는 아직 win 만 돌림, status 가 「남은 것」으로 보임).
+종료 코드: run 은 모두 통과 0·실패가 있음 1, select 는 다시 돌릴 것이 없음 0·있음 3, 오류 2.
+"""
+import argparse
+import datetime
+import fnmatch
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SUITE = os.path.join(ROOT, 'tests', 'suite.tsv')
+RESULTS = os.path.join(ROOT, 'tests', 'results')
+BACKENDS = ['vulkan', 'd3d11', 'd3d12', 'gl3']
+BACKEND_FILE = {'vulkan': 'vulkan', 'd3d11': 'd3d11', 'd3d12': 'd3d12', 'gl3': 'opengl3'}   # 그림 파일 이름에 쓰는 backendName()
+PLATFORM = 'win'
+CONFIG = 'Debug'
+MSVC_DIR = os.path.join(ROOT, 'build', 'testrec-msvc')
+COV_DIR = os.path.join(ROOT, 'build', 'testrec-cov')
+HOST_TOOLS = ['yr_shaderc', 'yr_fontbake', 'yr_pack', 'yr_gltf', 'yr_imgcmp']
+TOOL_VARS = {'yr_shaderc': 'YR_SHADER_TOOL', 'yr_fontbake': 'YR_FONT_TOOL', 'yr_pack': 'YR_PACK_TOOL', 'yr_gltf': 'YR_GLTF_TOOL'}
+
+CODE_EXT = ('.cpp', '.cc', '.c', '.h', '.hpp', '.inl')
+SHADER_EXT = ('.vert', '.frag', '.comp', '.glsl', '.geom', '.tesc', '.tese', '.rgen', '.rchit', '.rmiss')
+SHADER_ROOTS = ['src/shaders', 'tests/gpu/shaders']
+SHADER_INCLUDES = ['src/shaders/include', 'src/shaders/gfx']
+# gpu 시험 모두가 기대는 것(커버리지가 보지 못함): 이 파일·폴더가 바뀌면 전부 돎.
+GPU_GLOBAL_FILES = ['CMakeLists.txt', 'CMakePresets.json', 'src/**/CMakeLists.txt', 'src/**/*.cmake', 'tests/**/*.cmake']
+GPU_GLOBAL_DIRS = ['cmake', 'externals', 'tools']
+# 결과에 닿지 않는 자리(gpu·unit 공통).
+IGNORE = ['*.md', 'LICENSE', 'review/*', '.claude/*', '.gitignore', '.gitattributes', 'android/*', 'tool/*', 'tests/tool/*',
+          'tests/results/*', 'scripts/*', 'assets/*']
+GPU_IGNORE = IGNORE + ['tests/unit/*']
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+# ------------------------------------------------------------------ git
+def git(*args, env=None, inp=None, check=True):
+    p = subprocess.run(['git', '-C', ROOT] + list(args), input=inp, capture_output=True, text=True, encoding='utf-8', env=env)
+    if check and p.returncode != 0:
+        raise RuntimeError('git %s: %s' % (' '.join(args), p.stderr.strip()))
+    return p.stdout
+
+
+_case = None
+
+
+def git_case(rel):
+    """대소문자를 무시한 경로를 git 이 아는 꼴로(MSVC 의존 정보는 소문자)."""
+    global _case
+    if _case is None:
+        _case = {}
+        for f in git('ls-files', '-co', '--exclude-standard').splitlines():
+            _case[f.lower()] = f
+    return _case.get(rel.lower(), rel)
+
+
+def blobs(paths, write=False):
+    """지금 작업본 파일들의 blob 해시. write 면 객체도 써 둠(나중에 diff 할 옛 내용)."""
+    paths = [p for p in paths if os.path.isfile(os.path.join(ROOT, p))]
+    if not paths:
+        return {}
+    args = ['hash-object'] + (['-w'] if write else []) + ['--stdin-paths']
+    out = git(*args, inp='\n'.join(paths) + '\n').split()
+    return dict(zip(paths, out))
+
+
+class Snapshot:
+    """지금 작업본(추적 + 추적 안 된 파일, tests/results 뺌)을 임시 색인에 올린 트리. 출처 칸과 폴더 해시에 씀."""
+
+    def __init__(self):
+        fd, self.index = tempfile.mkstemp(prefix='testrec_index_')
+        os.close(fd)
+        os.remove(self.index)
+        env = dict(os.environ, GIT_INDEX_FILE=self.index)
+        self.env = env
+        git('read-tree', 'HEAD', env=env)
+        git('add', '-A', '--', '.', ':(exclude)tests/results', env=env)
+        self.tree = git('write-tree', env=env).strip()
+        self.commit = git('rev-parse', 'HEAD').strip()
+        # 기록 파일을 뺀 작업본이 HEAD 와 다른가(커밋 칸에 + 를 붙임)
+        self.dirty = git('status', '--porcelain', '--', '.', ':(exclude)tests/results').strip() != ''
+
+    def dir_hash(self, prefix):
+        p = subprocess.run(['git', '-C', ROOT, 'write-tree', '--prefix=%s/' % prefix], env=self.env, capture_output=True, text=True)
+        return p.stdout.strip() if p.returncode == 0 else 'missing'
+
+    def close(self):
+        if os.path.exists(self.index):
+            os.remove(self.index)
+
+
+def changed_since(commit):
+    """기록의 커밋 대비 바뀐 파일(작업본 포함)과 추적 안 된 새 파일."""
+    out = set(git('diff', '--name-only', commit, check=False).splitlines())
+    out |= set(git('ls-files', '--others', '--exclude-standard').splitlines())
+    return {f for f in out if not f.startswith('tests/results/')}
+
+
+def hunks(old_blob, path):
+    """옛 blob 대비 지금 파일의 바뀐 조각(옛 쪽 줄 범위). 옛 blob 이 없으면 None."""
+    if subprocess.run(['git', '-C', ROOT, 'cat-file', '-e', old_blob]).returncode != 0:
+        return None
+    new_blob = blobs([path], write=True).get(path)
+    if new_blob is None:
+        return None
+    out = git('diff', '-U0', '--no-color', old_blob, new_blob)
+    res = []
+    for m in re.finditer(r'^@@ -(\d+)(?:,(\d+))? \+', out, re.M):
+        a = int(m.group(1))
+        n = 1 if m.group(2) is None else int(m.group(2))
+        res.append((a, a + n - 1) if n > 0 else (a, a + 1))   # 넣기만 한 조각은 그 앞뒤 줄
+    return res
+
+
+def overlaps(r, ranges):
+    return any(r[0] <= b and a <= r[1] for a, b in ranges)
+
+
+def inside(r, ranges):
+    return any(a <= r[0] and r[1] <= b for a, b in ranges)
+
+
+def parse_ranges(s):
+    if s in ('', '-'):
+        return []
+    return [tuple(int(x) for x in t.split('-')) for t in s.split(',')]
+
+
+def fmt_ranges(rs):
+    rs = sorted(set(rs))
+    merged = []
+    for a, b in rs:
+        if merged and a <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return ','.join('%d-%d' % (a, b) for a, b in merged) or '-'
+
+
+def match_any(path, pats):
+    return any(fnmatch.fnmatchcase(path, p) for p in pats)
+
+
+def expand(patterns):
+    """glob 목록(파일 또는 폴더) → 저장소 파일들."""
+    files = []
+    for pat in patterns:
+        full = os.path.join(ROOT, pat)
+        if os.path.isdir(full):
+            files += [os.path.relpath(f, ROOT).replace('\\', '/') for f in glob.glob(os.path.join(full, '**', '*'), recursive=True)
+                      if os.path.isfile(f)]
+        else:
+            files += [os.path.relpath(f, ROOT).replace('\\', '/') for f in glob.glob(full, recursive=True) if os.path.isfile(f)]
+    return sorted(set(files))
+
+
+# ------------------------------------------------------------------ suite
+class Test:
+    def __init__(self, cols, line):
+        (self.kind, self.name, self.size, self.frames, self.tol, self.dtol, self.allow, bases, paths, flags, self.note) = cols
+        self.size = '640x360' if self.size == '-' else self.size
+        self.frames = '10' if self.frames == '-' else self.frames
+        self.bases = [] if bases == '-' else bases.split(',')
+        self.paths = [] if paths == '-' else paths.split(',')
+        self.flags = set() if flags == '-' else set(flags.split(','))
+        self.line_hash = hashlib.sha256(line.encode('utf-8')).hexdigest()[:12]
+
+    @property
+    def key(self):
+        return '%s/%s' % (self.kind, self.name)
+
+    def base_names(self):
+        return [b.lstrip('=') for b in self.bases]
+
+    def record_path(self, platform=PLATFORM):
+        return os.path.join(RESULTS, self.kind, '%s.%s.tsv' % (self.name, platform))
+
+    def cov_paths(self):
+        if self.kind == 'gpu':
+            return [os.path.join(RESULTS, 'cov', 'gpu', '%s.%s.tsv' % (self.name, b)) for b in BACKENDS]
+        return [os.path.join(RESULTS, 'cov', 'unit', '%s.tsv' % self.name)]
+
+
+def load_suite():
+    tests = []
+    for line in open(SUITE, encoding='utf-8'):
+        line = line.rstrip('\r\n')
+        if not line or line.startswith('#'):
+            continue
+        cols = line.split('\t')
+        if len(cols) != 11:
+            raise RuntimeError('suite.tsv: 칸이 11 개가 아님: %s' % line)
+        tests.append(Test(cols, line))
+    return tests
+
+
+# ------------------------------------------------------------------ 기록 읽고 쓰기
+def read_tsv(path):
+    """(머리 dict, 칸 이름, 줄 dict 목록). 없으면 None."""
+    if not os.path.isfile(path):
+        return None
+    head, cols, rows = {}, None, []
+    for line in open(path, encoding='utf-8'):
+        line = line.rstrip('\r\n')
+        if line.startswith('#'):
+            for kv in line[1:].strip().split('\t'):
+                if '=' in kv:
+                    k, v = kv.split('=', 1)
+                    head[k.strip()] = v
+        elif cols is None:
+            cols = line.split('\t')
+        elif line:
+            rows.append(dict(zip(cols, line.split('\t'))))
+    return head, cols, rows
+
+
+def write_tsv(path, head, cols, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        items = list(head.items())
+        for i in range(0, len(items), 4):
+            f.write('# ' + '\t'.join('%s=%s' % kv for kv in items[i:i + 4]) + '\n')
+        f.write('\t'.join(cols) + '\n')
+        for r in rows:
+            f.write('\t'.join(str(r.get(c, '-')) for c in cols) + '\n')
+
+
+# ------------------------------------------------------------------ 빌드
+_vcenv = None
+
+
+def vcenv():
+    global _vcenv
+    if _vcenv is None:
+        vswhere = os.path.join(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'), 'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
+        vs = subprocess.run([vswhere, '-latest', '-property', 'installationPath'], capture_output=True, text=True).stdout.strip()
+        bat = os.path.join(vs, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
+        out = subprocess.run('"%s" >nul 2>&1 && set' % bat, shell=True, capture_output=True, text=True, encoding='mbcs').stdout
+        _vcenv = dict(os.environ)
+        for line in out.splitlines():
+            if '=' in line:
+                k, v = line.split('=', 1)
+                _vcenv[k] = v
+        _vcenv['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'   # 이 PC 의 암묵 레이어(OBS·Steam 등)가 검증 오류를 냄
+    return _vcenv
+
+
+def sh(cmd, log_path=None, env=None, cwd=None):
+    t0 = time.time()
+    with open(log_path, 'w', encoding='utf-8', errors='replace') if log_path else open(os.devnull, 'w') as lf:
+        p = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env or vcenv(), cwd=cwd)
+    return p.returncode, time.time() - t0
+
+
+def logdir():
+    d = os.path.join(ROOT, 'build', 'testrec', 'logs')
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def ensure_tools():
+    """호스트 도구를 시험하는 트리에서 짓습니다(셰이더·팩을 굽는 도구도 시험 대상). ktx 는 YR_KTX_TOOL 이 있으면 그것."""
+    paths = {}
+    for t in HOST_TOOLS:
+        bd = os.path.join(ROOT, 'build', 'tools', t)
+        if not os.path.isfile(os.path.join(bd, 'CMakeCache.txt')):
+            rc, _ = sh(['cmake', '-S', os.path.join(ROOT, 'tools', t), '-B', bd, '-G', 'Ninja'], os.path.join(logdir(), 'tool_%s_cfg.log' % t))
+            if rc:
+                raise RuntimeError('도구 구성 실패: %s' % t)
+        rc, _ = sh(['cmake', '--build', bd, '--config', 'Release'], os.path.join(logdir(), 'tool_%s.log' % t))
+        if rc:
+            raise RuntimeError('도구 빌드 실패: %s (build/testrec/logs/tool_%s.log)' % (t, t))
+        paths[t] = os.path.join(bd, 'bin', t + '.exe').replace('\\', '/')
+    ktx = os.environ.get('YR_KTX_TOOL') or os.path.join(ROOT, 'build', 'tools', 'ktx', 'bin', 'ktx.exe')
+    paths['ktx'] = ktx.replace('\\', '/')
+    return paths
+
+
+def tool_defs(tools):
+    d = ['-D%s=%s' % (TOOL_VARS[t], tools[t]) for t in TOOL_VARS]
+    return d + ['-DYR_KTX_TOOL=%s' % tools['ktx']]
+
+
+def llvm_dir():
+    return os.environ.get('YR_LLVM') or os.path.join(ROOT, 'build', 'llvm')
+
+
+def configure(cov, tools):
+    bd = COV_DIR if cov else MSVC_DIR
+    if os.path.isfile(os.path.join(bd, 'CMakeCache.txt')):
+        return bd
+    args = ['cmake', '-S', ROOT, '-B', bd, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=' + CONFIG] + tool_defs(tools)
+    if cov:
+        L = llvm_dir()
+        prof = glob.glob(os.path.join(L, 'lib', 'clang', '*', 'lib', 'windows', 'clang_rt.profile-x86_64.lib'))
+        if not prof or not os.path.isfile(os.path.join(L, 'bin', 'clang-cl.exe')):
+            raise RuntimeError('LLVM 이 없습니다: %s (YR_LLVM)' % L)
+        f = '-fprofile-instr-generate -fcoverage-mapping'
+        args += ['-DCMAKE_C_COMPILER=' + os.path.join(L, 'bin', 'clang-cl.exe'), '-DCMAKE_CXX_COMPILER=' + os.path.join(L, 'bin', 'clang-cl.exe'),
+                 '-DCMAKE_LINKER=' + os.path.join(L, 'bin', 'lld-link.exe'), '-DCMAKE_C_FLAGS=' + f, '-DCMAKE_CXX_FLAGS=' + f,
+                 '-DCMAKE_EXE_LINKER_FLAGS=' + prof[0].replace('\\', '/')]
+    rc, _ = sh(args, os.path.join(logdir(), 'configure_%s.log' % ('cov' if cov else 'msvc')))
+    if rc:
+        raise RuntimeError('구성 실패: %s' % bd)
+    return bd
+
+
+def build_target(bd, target):
+    rc, sec = sh(['cmake', '--build', bd, '--target', target], os.path.join(logdir(), 'build_%s_%s.log' % (os.path.basename(bd), target)))
+    if rc:
+        raise RuntimeError('빌드 실패: %s %s (build/testrec/logs)' % (os.path.basename(bd), target))
+    return sec
+
+
+def exe_path(bd, backend):
+    return os.path.join(bd, 'bin', CONFIG, 'yerm_gputest_%s.exe' % backend)
+
+
+def device():
+    p = subprocess.run(['powershell', '-NoProfile', '-Command',
+                        'Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name + "|" + $_.DriverVersion }'],
+                       capture_output=True, text=True)
+    lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+    pick = [l for l in lines if 'Microsoft' not in l] or lines or ['unknown|unknown']
+    name, _, drv = pick[0].partition('|')
+    return name, drv
+
+
+# ------------------------------------------------------------------ 구조 자료(A)
+class SourceMaps:
+    """셰이더 → 그것을 쓰는 코드 파일, 컴파일 의존(소스 → 헤더). A 의 whole 항목을 만들 때 씀."""
+
+    def __init__(self):
+        self.files = git('ls-files', '-co', '--exclude-standard').splitlines()
+        self.shader_files = [f for f in self.files if f.endswith(SHADER_EXT) and any(f.startswith(r + '/') for r in SHADER_ROOTS)]
+        inc = {}
+        for f in self.shader_files:
+            d = os.path.dirname(f)
+            deps = []
+            for m in re.finditer(r'^\s*#\s*include\s+"([^"]+)"', open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read(), re.M):
+                for base in [d] + SHADER_INCLUDES:
+                    cand = os.path.normpath(os.path.join(base, m.group(1))).replace('\\', '/')
+                    if cand in inc or os.path.isfile(os.path.join(ROOT, cand)):
+                        deps.append(cand)
+                        break
+            inc[f] = deps
+        self.shader_inc = inc
+        self._yrsh = {}
+        self._deps = None
+
+    def shaders_of(self, code_file):
+        """코드 파일이 #include 하는 <a/b>_<ext>_yrsh.h 의 원본 셰이더와 그 include 들."""
+        if code_file not in self._yrsh:
+            found = set()
+            try:
+                text = open(os.path.join(ROOT, code_file), encoding='utf-8', errors='replace').read()
+            except OSError:
+                text = ''
+            for m in re.finditer(r'"([\w/]+)_(\w+)_yrsh\.h"', text):
+                rel = '%s.%s' % (m.group(1), m.group(2))
+                for r in SHADER_ROOTS:
+                    cand = '%s/%s' % (r, rel)
+                    if cand in self.shader_inc:
+                        stack = [cand]
+                        while stack:
+                            s = stack.pop()
+                            if s not in found:
+                                found.add(s)
+                                stack += self.shader_inc.get(s, [])
+            self._yrsh[code_file] = found
+        return self._yrsh[code_file]
+
+    def header_deps(self):
+        """MSVC 빌드의 ninja 의존 정보: 소스(저장소 경로) → 헤더 집합."""
+        if self._deps is None:
+            self._deps = {}
+            env = vcenv()
+            comp = subprocess.run(['ninja', '-C', MSVC_DIR, '-t', 'compdb'], capture_output=True, text=True, env=env, encoding='utf-8', errors='replace').stdout
+            obj2src = {}
+            for e in json.loads(comp or '[]'):
+                src = os.path.normcase(os.path.abspath(os.path.join(e['directory'], e['file'])))
+                obj2src[os.path.normcase(os.path.abspath(os.path.join(e['directory'], e['output'])))] = src
+            out = subprocess.run(['ninja', '-C', MSVC_DIR, '-t', 'deps'], capture_output=True, text=True, env=env, encoding='utf-8', errors='replace').stdout
+            cur = None
+            for line in out.splitlines():
+                if line and not line.startswith(' '):
+                    obj = os.path.normcase(os.path.abspath(os.path.join(MSVC_DIR, line.split(':')[0])))
+                    src = obj2src.get(obj)
+                    cur = self._deps.setdefault(rel_repo(src), set()) if src and rel_repo(src) else None
+                elif cur is not None and line.strip():
+                    h = rel_repo(os.path.abspath(os.path.join(MSVC_DIR, line.strip())))
+                    if h:
+                        cur.add(h)
+        return self._deps
+
+
+def rel_repo(p):
+    """저장소 안 경로면 git 꼴 상대 경로, 아니면(externals·build·밖) None."""
+    if not p:
+        return None
+    p = os.path.normcase(os.path.abspath(p))
+    root = os.path.normcase(ROOT)
+    if not p.startswith(root + os.sep):
+        return None
+    rel = os.path.relpath(p, root).replace('\\', '/')
+    if rel.startswith(('externals/', 'build/', '.claude/')):
+        return None
+    return git_case(rel)
+
+
+DATA_TEXT_EXT = ('.yrstage', '.txt', '.gltf', '.json', '.yrpipe')
+
+
+def data_refs(files, maps):
+    """코드 파일들이 이름으로 부르는 시험 자료(tests/gpu 의 models·stages·textures)와, 그 자료(장 파일 등)가 다시 부르는 것.
+    이름은 파일 이름, tests/gpu 기준 경로, 확장자 뺀 경로(장의 "stages/mats/floor" → stages/mats/floor.txt) 중 하나."""
+    data = [f for f in maps.files if f.startswith(('tests/gpu/models/', 'tests/gpu/stages/', 'tests/gpu/textures/'))]
+    names = {}
+    for d in data:
+        rel = d[len('tests/gpu/'):]
+        names[d] = [os.path.basename(d), rel, os.path.splitext(rel)[0] + '"']
+    found = set()
+    todo = list(files)
+    seen = set()
+    while todo:
+        cf = todo.pop()
+        if cf in seen:
+            continue
+        seen.add(cf)
+        try:
+            text = open(os.path.join(ROOT, cf), encoding='utf-8', errors='replace').read()
+        except OSError:
+            continue
+        for d in data:
+            if d not in found and any(n in text for n in names[d]):
+                found.add(d)
+                if d.endswith(DATA_TEXT_EXT):
+                    todo.append(d)
+    return found
+
+
+def coverage_entries(test, backend, exe, maps, snap):
+    """계측 앱으로 블록을 한 번 돌려 A 를 만듭니다. (항목 목록, 실행/전체 함수 수, 종료 코드)."""
+    L = llvm_dir()
+    work = os.path.join(ROOT, 'build', 'testrec', 'cov', '%s_%s' % (test.name, backend))
+    if os.path.isdir(work):
+        shutil.rmtree(work)
+    os.makedirs(os.path.join(work, 'out'))
+    env = dict(vcenv(), LLVM_PROFILE_FILE=os.path.join(work, 'run.profraw'))
+    cmd = [exe, '--block', test.name, '--size', test.size, '--frames', test.frames, '--out', os.path.join(work, 'out')] + \
+        os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+    rc, _ = sh(cmd, os.path.join(work, 'run.log'), env=env)
+    prof = os.path.join(work, 'run.profdata')
+    if subprocess.run([os.path.join(L, 'bin', 'llvm-profdata.exe'), 'merge', '-sparse', os.path.join(work, 'run.profraw'), '-o', prof]).returncode:
+        raise RuntimeError('llvm-profdata 실패: %s %s' % (test.name, backend))
+    js = os.path.join(work, 'export.json')
+    with open(js, 'w', encoding='utf-8') as f:
+        if subprocess.run([os.path.join(L, 'bin', 'llvm-cov.exe'), 'export', '-format=text', '-skip-expansions', '-instr-profile=' + prof, exe],
+                          stdout=f).returncode:
+            raise RuntimeError('llvm-cov 실패: %s %s' % (test.name, backend))
+    data = json.load(open(js, encoding='utf-8'))
+    hit, funcs = {}, {}
+    nall = nhit = 0
+    for d in data['data']:
+        for fn in d['functions']:
+            nall += 1
+            ex = fn['count'] > 0
+            nhit += ex
+            span = {}
+            for r in fn['regions']:
+                a, b = span.get(r[5], (r[0], r[2]))
+                span[r[5]] = (min(a, r[0]), max(b, r[2]))
+            for fid, ab in span.items():
+                rel = rel_repo(fn['filenames'][fid])
+                if not rel:
+                    continue
+                funcs.setdefault(rel, []).append(ab)
+                if ex:
+                    hit.setdefault(rel, []).append(ab)
+    shutil.rmtree(work, ignore_errors=True)   # profraw·json 은 크므로(수십 MB) 남기지 않음
+    code = set(hit)
+    deps = maps.header_deps()
+    headers = set()
+    for f in code:
+        headers |= deps.get(f, set())
+    whole = (headers - code)
+    for f in code | headers:
+        whole |= maps.shaders_of(f)
+    whole |= data_refs(code | headers, maps)
+    whole |= set(expand(test.paths))
+    whole |= set(expand(GPU_GLOBAL_FILES))
+    allf = sorted(code | whole)
+    bl = blobs(allf, write=True)
+    rows = []
+    for f in allf:
+        if f not in bl:
+            continue
+        if f in code:
+            rows.append({'path': f, 'kind': 'code', 'blob': bl[f], 'hit': fmt_ranges(hit[f]), 'funcs': fmt_ranges(funcs.get(f, hit[f]))})
+        else:
+            rows.append({'path': f, 'kind': 'whole', 'blob': bl[f], 'hit': '-', 'funcs': '-'})
+    for d in GPU_GLOBAL_DIRS:
+        rows.append({'path': d + '/', 'kind': 'dir', 'blob': snap.dir_hash(d), 'hit': '-', 'funcs': '-'})
+    return rows, '%d/%d' % (nhit, nall), rc
+
+
+COV_COLS = ['path', 'kind', 'blob', 'hit', 'funcs']
+
+
+# ------------------------------------------------------------------ select
+def judge_entries(rows, snap):
+    """A 항목 대비 지금: (바뀜 여부, 까닭)."""
+    files = [r['path'] for r in rows if r['kind'] != 'dir']
+    now = blobs(files)
+    for r in rows:
+        p = r['path']
+        if r['kind'] == 'dir':
+            if snap.dir_hash(p.rstrip('/')) != r['blob']:
+                return True, '%s 바뀜(전부)' % p
+            continue
+        cur = now.get(p)
+        if cur == r['blob']:
+            continue
+        if cur is None:
+            return True, '%s 없어짐' % p
+        if r['kind'] == 'whole':
+            return True, '%s 바뀜' % p
+        hs = hunks(r['blob'], p)
+        if hs is None:
+            return True, '%s 옛 blob 없음' % p
+        hit, fn = parse_ranges(r['hit']), parse_ranges(r['funcs'])
+        for h in hs:
+            if overlaps(h, hit):
+                return True, '%s:%d-%d 실행된 함수' % (p, h[0], h[1])
+            if not inside(h, fn):
+                return True, '%s:%d-%d 함수 밖' % (p, h[0], h[1])
+    return False, ''
+
+
+def judge_unknown(test, rows_list, commit):
+    """A 에 없는 바뀐 파일."""
+    known = set()
+    for rows in rows_list:
+        known |= {r['path'] for r in rows}
+    ign = GPU_IGNORE if test.kind == 'gpu' else IGNORE
+    try:
+        changed = changed_since(commit)
+    except RuntimeError:
+        return True, '기록 커밋 %s 을 모름' % commit[:10]
+    for f in sorted(changed):
+        if f in known or match_any(f, ign):
+            continue
+        if test.kind == 'unit':
+            if f.startswith('tests/unit/%s/' % test.name):
+                return True, '%s 새 파일' % f
+            continue
+        if f.endswith(CODE_EXT) or f.endswith(SHADER_EXT):
+            continue
+        if any(f.startswith(d + '/') for d in GPU_GLOBAL_DIRS):
+            continue   # dir 항목이 봄
+        if f.startswith('tests/gpu/') or f.startswith('src/'):
+            return True, '%s 모르는 자료' % f
+    return False, ''
+
+
+def select(tests, snap, verbose=False):
+    """{key: (돌림 여부, 까닭)}"""
+    verdict = {}
+    for t in tests:
+        rec = read_tsv(t.record_path())
+        if rec is None:
+            verdict[t.key] = (True, '기록 없음')
+            continue
+        head, _, rows = rec
+        if head.get('suite') != t.line_hash:
+            verdict[t.key] = (True, 'suite 줄 바뀜')
+            continue
+        if any(r.get('result') != 'pass' for r in rows):
+            verdict[t.key] = (True, '지난 기록이 통과 아님')
+            continue
+        covs = [read_tsv(p) for p in t.cov_paths()]
+        if any(c is None for c in covs):
+            verdict[t.key] = (True, 'A 없음')
+            continue
+        res = (False, '')
+        for c in covs:
+            res = judge_entries(c[2], snap)
+            if res[0]:
+                if t.kind == 'gpu':
+                    res = (True, '%s: %s' % (c[0].get('backend', '?'), res[1]))
+                break
+        if not res[0]:
+            res = judge_unknown(t, [c[2] for c in covs], head.get('commit', 'HEAD'))
+        verdict[t.key] = res
+    # 바탕(B) 전이
+    by_name = {(t.kind, t.name): t for t in tests}
+    changed = True
+    while changed:
+        changed = False
+        for t in tests:
+            if verdict[t.key][0]:
+                continue
+            for b in t.base_names():
+                bt = by_name.get((t.kind, b))
+                if bt and verdict[bt.key][0]:
+                    verdict[t.key] = (True, '바탕 %s 이 돎' % b)
+                    changed = True
+                    break
+    return verdict
+
+
+# ------------------------------------------------------------------ run
+SUMMARY = re.compile(r'\[gputest\] block=\S+ backend=\S+ size=\S+ frames=\d+ images=(\d+) exit=(-?\d+) time_ms=(\d+) alerts=(\d+)')
+CMP = re.compile(r'^(same|within|allowed|DIFF|MISMATCH)\b', re.M)
+CMP_NUM = re.compile(r'differ (\d+), over [^:]+: (\d+) \(allow -?\d+\), max ([0-9.eE+-]+|nan|inf|-?nan\S*|-?inf)')
+
+
+def sha(path):
+    """그림 해시: yrimg 머리(96 바이트) 중 크기·성분 수·형(앞 24 바이트)과 픽셀만. 꼬리표(블록·백엔드 이름)·엔진 포맷은 뺌 —
+    그래야 백엔드·블록이 달라도 픽셀이 같으면 해시가 같음(mesh_flat = mesh)."""
+    b = open(path, 'rb').read()
+    return hashlib.sha256(b[:24] + b[96:]).hexdigest()[:16]
+
+
+def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
+    out = os.path.join(ROOT, 'build', 'testrec', 'gpu', test.name)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+    runs = {}
+    for b in backends:
+        info = {}
+        for r in ('run1', 'run2'):
+            d = os.path.join(out, r)
+            os.makedirs(d, exist_ok=True)
+            cmd = [exe_path(MSVC_DIR, b), '--block', test.name, '--size', test.size, '--frames', test.frames, '--out', d] + lock
+            lp = os.path.join(d, b + '.log')
+            rc, _ = sh(cmd, lp)
+            text = open(lp, encoding='utf-8', errors='replace').read()
+            m = SUMMARY.search(text)
+            imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.name, BACKEND_FILE[b]))))
+            info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
+                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+        runs[b] = info
+    prev = read_tsv(test.record_path())
+    prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
+    base_hash = {}
+    for bname in test.bases:
+        if bname.startswith('='):
+            br = read_tsv(os.path.join(RESULTS, test.kind, '%s.%s.tsv' % (bname[1:], PLATFORM)))
+            for r in (br[2] if br else []):
+                base_hash[(r['backend'], r['image'].replace(bname[1:] + '_', '', 1))] = (bname[1:], r['hash'])
+    cmp_exe = tools['yr_imgcmp']
+    rows = []
+    ref_dir = os.path.join(out, 'run1')
+    for b in backends:
+        i1, i2 = runs[b]['run1'], runs[b]['run2']
+        names = sorted(set(i1['hash']) | set(i2['hash'])) or ['-']
+        for img in names:
+            ok = i1['rc'] == 0 and i2['rc'] == 0 and img != '-'
+            det = 'same' if img != '-' and i1['hash'].get(img) == i2['hash'].get(img) else 'DIFF'
+            ok = ok and det == 'same'
+            vs, mx, over = '-', '-', '-'
+            if b == 'vulkan' or img == '-':
+                vs = 'ref' if img != '-' else '-'
+            else:
+                refimg = img.replace('_%s_' % BACKEND_FILE[b], '_vulkan_', 1)
+                tol = test.dtol if img.endswith('_depth') else test.tol
+                pa, pb = os.path.join(ref_dir, refimg + '.yrimg'), os.path.join(ref_dir, img + '.yrimg')
+                if os.path.isfile(pa) and os.path.isfile(pb):
+                    p = subprocess.run([cmp_exe, pa, pb, '--tol', tol, '--allow', test.allow, '--show', '0'], capture_output=True, text=True)
+                    m = CMP.search(p.stdout)
+                    vs = m.group(1) if m else 'error'
+                    n = CMP_NUM.search(p.stdout)
+                    if n:
+                        mx, over = n.group(3), n.group(2)
+                    refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
+                    if 'noref' in test.flags or (refset and b not in refset[0]):
+                        vs = 'noref:' + vs   # 백엔드마다 그림이 다른 것이 정상(블록 자기 검사가 판정), 수치만 적음
+                    else:
+                        ok = ok and p.returncode == 0
+                else:
+                    vs = 'missing'
+                    ok = False
+            h = i1['hash'].get(img, '-')
+            key = img.replace(test.name + '_', '', 1)
+            eq = base_hash.get((b, key))
+            if eq is not None and eq[1] != h:
+                ok = False
+                vs = vs + ',!=' + eq[0]
+            old = prev_rows.get((b, img))
+            if old is None:
+                base = 'new'
+            elif old.get('hash') == h:
+                base = 'same'
+            else:
+                base = 'changed'
+                try:
+                    if over != '-' and old.get('over', '-') != '-' and (int(over) > int(old['over']) or float(mx) > float(old['max'])):
+                        base = 'worse'
+                except ValueError:
+                    pass
+            rows.append({'backend': b, 'image': img, 'result': 'pass' if ok else 'FAIL', 'exit': '%d,%d' % (i1['rc'], i2['rc']),
+                         'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
+                         'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base})
+    # 이번에 돌리지 않은 백엔드 줄은 그대로 둠
+    for (b, img), r in prev_rows.items():
+        if b not in backends:
+            rows.append(r)
+    for r in rows:
+        r.setdefault('tree', snap.tree[:12])
+        r.setdefault('commit', snap.commit[:12] + ('+' if snap.dirty else ''))
+        r.setdefault('date', datetime.date.today().isoformat())
+    rows.sort(key=lambda r: (BACKENDS.index(r['backend']) if r['backend'] in BACKENDS else 9, r['image']))
+    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'config': CONFIG, 'size': test.size, 'frames': test.frames,
+            'tol': test.tol, 'depth_tol': test.dtol, 'allow': test.allow, 'suite': test.line_hash, 'tree': snap.tree,
+            'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'date': datetime.datetime.now().isoformat(timespec='seconds'),
+            'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
+    cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
+    write_tsv(test.record_path(), head, cols, rows)
+    if cov:
+        for b in backends:
+            entries, nf, rc = coverage_entries(test, b, exe_path(COV_DIR, b), maps, snap)
+            ch = {'testrec_cov': '1', 'test': test.key, 'backend': b, 'tree': snap.tree, 'commit': snap.commit, 'functions': nf, 'exit': rc}
+            write_tsv(os.path.join(RESULTS, 'cov', 'gpu', '%s.%s.tsv' % (test.name, b)), ch, COV_COLS, entries)
+    shutil.rmtree(out, ignore_errors=True)
+    return all(r['result'] == 'pass' for r in rows)
+
+
+def run_unit(test, tools, snap, dev):
+    deps_dir = os.path.join(ROOT, 'build', 'testrec', 'unitdeps', test.name)
+    if os.path.isdir(deps_dir):
+        shutil.rmtree(deps_dir)
+    os.makedirs(deps_dir)
+    env = dict(vcenv(), CL='/sourceDependencies "%s"' % deps_dir, YR_SHADERC=tools['yr_shaderc'].replace('/', '\\'))
+    lp = os.path.join(logdir(), 'unit_%s.log' % test.name)
+    rc, sec = sh(['cmd', '/c', os.path.join(ROOT, 'tests', 'unit', test.name, 'build.bat')], lp, env=env,
+                 cwd=os.path.join(ROOT, 'tests', 'unit', test.name))
+    files = set()
+    for jf in glob.glob(os.path.join(deps_dir, '**', '*.json'), recursive=True):
+        try:
+            d = json.load(open(jf, encoding='utf-8'))['Data']
+        except (ValueError, KeyError):
+            continue
+        for p in [d.get('Source')] + d.get('Includes', []):
+            r = rel_repo(p)
+            if r:
+                files.add(r)
+    shutil.rmtree(deps_dir, ignore_errors=True)
+    files |= set(expand(['tests/unit/%s' % test.name] + test.paths))
+    bl = blobs(sorted(files), write=True)
+    entries = [{'path': f, 'kind': 'whole', 'blob': bl[f], 'hit': '-', 'funcs': '-'} for f in sorted(bl)]
+    ch = {'testrec_cov': '1', 'test': test.key, 'tree': snap.tree, 'commit': snap.commit, 'files': len(entries)}
+    write_tsv(os.path.join(RESULTS, 'cov', 'unit', '%s.tsv' % test.name), ch, COV_COLS, entries)
+    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'suite': test.line_hash, 'tree': snap.tree, 'commit': snap.commit,
+            'dirty': int(snap.dirty), 'device': dev[0], 'date': datetime.datetime.now().isoformat(timespec='seconds')}
+    row = {'result': 'pass' if rc == 0 else 'FAIL', 'exit': rc, 'time_ms': int(sec * 1000), 'tree': snap.tree[:12],
+           'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()}
+    write_tsv(test.record_path(), head, ['result', 'exit', 'time_ms', 'tree', 'commit', 'date'], [row])
+    return rc == 0
+
+
+# ------------------------------------------------------------------ 명령
+def pick(tests, a):
+    out = [t for t in tests if (not a.kind or t.kind == a.kind)]
+    if getattr(a, 'names', None):
+        out = [t for t in out if t.name in a.names]
+    elif not getattr(a, 'all', False):
+        out = [t for t in out if not (t.flags & {'perf', 'manual'})]
+    return out
+
+
+def cmd_select(a):
+    tests = pick(load_suite(), a)
+    snap = Snapshot()
+    try:
+        v = select(tests, snap)
+    finally:
+        snap.close()
+    n = 0
+    for t in tests:
+        run, why = v[t.key]
+        n += run
+        if run or a.verbose:
+            log('%-5s %-22s %s' % ('RUN' if run else 'trust', t.key, why or 'A 안 바뀜'))
+    log('다시 돌림 %d / %d' % (n, len(tests)))
+    return 3 if n else 0
+
+
+def cmd_run(a):
+    tests = pick(load_suite(), a)
+    snap = Snapshot()
+    try:
+        if a.select:
+            v = select(tests, snap)
+            tests = [t for t in tests if v[t.key][0]]
+            for t in tests:
+                log('select: %s — %s' % (t.key, v[t.key][1]))
+        if not tests:
+            log('돌릴 시험 없음')
+            return 0
+        backends = a.backends.split(',') if a.backends else BACKENDS
+        t0 = time.time()
+        tools = ensure_tools()
+        dev = device()
+        maps = SourceMaps()
+        build_times = {}
+        if any(t.kind == 'gpu' for t in tests):
+            configure(False, tools)
+            for b in backends:
+                build_times['msvc_' + b] = build_target(MSVC_DIR, 'yerm_gputest_' + b)
+                log('build msvc %s %.0fs' % (b, build_times['msvc_' + b]))
+            if not a.no_cov:
+                configure(True, tools)
+                for b in backends:
+                    build_times['cov_' + b] = build_target(COV_DIR, 'yerm_gputest_' + b)
+                    log('build cov %s %.0fs' % (b, build_times['cov_' + b]))
+        fails = []
+        for t in tests:
+            s0 = time.time()
+            ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, backends) if t.kind == 'gpu' else run_unit(t, tools, snap, dev)
+            log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key, time.time() - s0))
+            if not ok:
+                fails.append(t.key)
+        log('끝: %d 시험, 실패 %d %s, %.0f 초' % (len(tests), len(fails), ' '.join(fails), time.time() - t0))
+        return 1 if fails else 0
+    finally:
+        snap.close()
+
+
+def cmd_status(a):
+    tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
+    snap = Snapshot()
+    try:
+        v = select(tests, snap)
+    finally:
+        snap.close()
+    for t in tests:
+        rec = read_tsv(t.record_path())
+        other = [p for p in ('android', 'web') if os.path.isfile(t.record_path(p))]
+        if rec is None:
+            state = '기록 없음'
+        else:
+            res = 'pass' if all(r.get('result') == 'pass' for r in rec[2]) else 'FAIL'
+            chg = sorted({r['baseline'] for r in rec[2] if r.get('baseline') not in (None, 'same', '-')})
+            state = '%s %s %s%s' % (res, rec[0].get('date', '?')[:10], rec[0].get('commit', '?')[:10], (' ' + ','.join(chg)) if chg else '')
+        run = v[t.key]
+        flags = ','.join(sorted(t.flags))
+        log('%-22s %-40s %-6s %-14s %s' % (t.key, state, 'RUN' if run[0] else 'trust', '남은 것:' + ','.join(sorted({'android', 'web'} - set(other))) if t.kind == 'gpu' else '', flags))
+    return 0
+
+
+def main():
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')   # 한국어 출력이 콘솔 코드 페이지에 깨지지 않게
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    r = sub.add_parser('run')
+    r.add_argument('names', nargs='*')
+    r.add_argument('--kind', choices=['gpu', 'unit'])
+    r.add_argument('--select', action='store_true', help='select 가 고른 것만')
+    r.add_argument('--all', action='store_true', help='perf·manual 도')
+    r.add_argument('--no-cov', action='store_true', help='A 를 새로 뽑지 않음(select 가 믿을 근거가 낡음)')
+    r.add_argument('--backends')
+    s = sub.add_parser('select')
+    s.add_argument('--kind', choices=['gpu', 'unit'])
+    s.add_argument('-v', '--verbose', action='store_true')
+    st = sub.add_parser('status')
+    st.add_argument('--kind', choices=['gpu', 'unit'])
+    a = ap.parse_args()
+    try:
+        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status}[a.cmd](a)
+    except RuntimeError as e:
+        log('[testrec] %s' % e)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

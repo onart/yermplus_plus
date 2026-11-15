@@ -1,0 +1,22 @@
+# testrec=1	test=gpu/rtmaskpath	platform=win	config=Debug
+# size=960x360	frames=6,7,8,9	tol=0.001	depth_tol=0
+# allow=0	suite=0db357235e7a	tree=cf6dcdcd3f5b2d22fba6195ae7c7768fcca35dec	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T11:22:53
+# build_s=msvc_vulkan:2,msvc_d3d11:2,msvc_d3d12:2,msvc_gl3:2,cov_vulkan:4,cov_d3d11:3,cov_d3d12:3,cov_gl3:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	rtmaskpath_vulkan_f6	pass	0,0	967,915	0	same	531a41c285d278ae	ref	-	-	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+vulkan	rtmaskpath_vulkan_f7	pass	0,0	967,915	0	same	6df4ac02b5567455	ref	-	-	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+vulkan	rtmaskpath_vulkan_f8	pass	0,0	967,915	0	same	398ea16d7048ff45	ref	-	-	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+vulkan	rtmaskpath_vulkan_f9	pass	0,0	967,915	0	same	4a44d5b48e2f38c0	ref	-	-	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d11	rtmaskpath_d3d11_f6	pass	0,0	566,564	0	same	b3eab4d52369e6ba	noref:DIFF	1	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d11	rtmaskpath_d3d11_f7	pass	0,0	566,564	0	same	b3eab4d52369e6ba	noref:DIFF	8.0234375	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d11	rtmaskpath_d3d11_f8	pass	0,0	566,564	0	same	b3eab4d52369e6ba	noref:DIFF	8.0234375	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d11	rtmaskpath_d3d11_f9	pass	0,0	566,564	0	same	b3eab4d52369e6ba	noref:DIFF	8.0234375	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d12	rtmaskpath_d3d12_f6	pass	0,0	1161,1156	0	same	c3b3640af2a34777	within	0.000244140625	0	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d12	rtmaskpath_d3d12_f7	pass	0,0	1161,1156	0	same	e13b7e2e16cb76d2	within	0.0009765625	0	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d12	rtmaskpath_d3d12_f8	pass	0,0	1161,1156	0	same	750d0084b6d6a8c2	within	0.0009765625	0	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+d3d12	rtmaskpath_d3d12_f9	pass	0,0	1161,1156	0	same	f870f15fc301d271	within	0.0009765625	0	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+gl3	rtmaskpath_opengl3_f6	pass	0,0	600,650	0	same	b3eab4d52369e6ba	noref:DIFF	1	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+gl3	rtmaskpath_opengl3_f7	pass	0,0	600,650	0	same	b3eab4d52369e6ba	noref:DIFF	8.0234375	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+gl3	rtmaskpath_opengl3_f8	pass	0,0	600,650	0	same	b3eab4d52369e6ba	noref:DIFF	8.0234375	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15
+gl3	rtmaskpath_opengl3_f9	pass	0,0	600,650	0	same	b3eab4d52369e6ba	noref:DIFF	8.0234375	250296	same	cf6dcdcd3f5b	d48e9de8cce8+	2026-11-15

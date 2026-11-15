@@ -1,0 +1,7 @@
+# testrec_cov=1	test=unit/framestats	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# files=4
+path	kind	blob	hit	funcs
+src/core/yr_frame_stats.cpp	whole	248c32ac6629d386a7f993143301496ad052b5fd	-	-
+src/core/yr_frame_stats.h	whole	ea5e6fbbe6ee1923f0e6edf0c522d3fa7752891f	-	-
+tests/unit/framestats/build.bat	whole	05bc8c680986b9f2197be0b74827a1f9d38bb152	-	-
+tests/unit/framestats/test_framestats.cpp	whole	1331545959a28ba4b9617a585c43d335aec12e93	-	-

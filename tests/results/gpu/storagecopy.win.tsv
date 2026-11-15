@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/storagecopy	platform=win	config=Debug
+# size=640x360	frames=3	tol=0	depth_tol=0
+# allow=0	suite=846c8c1e88ec	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T11:01:05
+# build_s=msvc_vulkan:4,msvc_d3d11:20,msvc_d3d12:21,msvc_gl3:42,cov_vulkan:18,cov_d3d11:41,cov_d3d12:35,cov_gl3:42
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	storagecopy_vulkan_f3	pass	0,0	75,77	0	same	db4433db92e45762	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d11	storagecopy_d3d11_f3	pass	0,0	74,85	0	same	2d746fd159b570b1	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d12	storagecopy_d3d12_f3	pass	0,0	98,100	0	same	6ba565e53513e8a9	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+gl3	storagecopy_opengl3_f3	pass	0,0	71,67	0	same	6f7f5b2f71f0fd82	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15

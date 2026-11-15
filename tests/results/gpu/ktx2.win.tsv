@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/ktx2	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=f6ec90ea9324	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T10:55:42
+# build_s=msvc_vulkan:4,msvc_d3d11:20,msvc_d3d12:21,msvc_gl3:42,cov_vulkan:18,cov_d3d11:41,cov_d3d12:35,cov_gl3:42
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	ktx2_vulkan_f10	pass	0,0	284,267	0	same	099555ed3c34c23d	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d11	ktx2_d3d11_f10	pass	0,0	232,266	0	same	2cdf9929825f8376	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d12	ktx2_d3d12_f10	pass	0,0	290,283	0	same	1d8dac05967a9621	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+gl3	ktx2_opengl3_f10	pass	0,0	256,233	0	same	f324ca3f83ed95a9	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15

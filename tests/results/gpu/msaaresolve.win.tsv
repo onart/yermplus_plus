@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/msaaresolve	platform=win	config=Debug
+# size=640x360	frames=10	tol=0	depth_tol=0
+# allow=0	suite=f2c94b8578cb	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T11:03:29
+# build_s=msvc_vulkan:4,msvc_d3d11:20,msvc_d3d12:21,msvc_gl3:42,cov_vulkan:18,cov_d3d11:41,cov_d3d12:35,cov_gl3:42
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	msaaresolve_vulkan_f10	pass	0,0	282,277	0	same	a2097bf6f2764ca6	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+vulkan	msaaresolve_vulkan_f10_depth	pass	0,0	282,277	0	same	a781458aa6f7a8c4	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d11	msaaresolve_d3d11_f10	pass	0,0	257,250	0	same	d56bdb4b85ed322d	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d11	msaaresolve_d3d11_f10_depth	pass	0,0	257,250	0	same	68c88c83c89c2063	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d12	msaaresolve_d3d12_f10	pass	0,0	318,316	0	same	4232064eb59a5fc0	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+d3d12	msaaresolve_d3d12_f10_depth	pass	0,0	318,316	0	same	aa52362f696389bc	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+gl3	msaaresolve_opengl3_f10	pass	0,0	291,291	0	same	c1aceae7a39f8c33	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+gl3	msaaresolve_opengl3_f10_depth	pass	0,0	291,291	0	same	447526a423263865	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15

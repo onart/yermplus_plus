@@ -1,0 +1,15 @@
+# testrec_cov=1	test=unit/const_divisor	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# files=12
+path	kind	blob	hit	funcs
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
+src/core/yr_log.cpp	whole	ee9de2470f71983d953174b3ea2e0bfec2c0f4a3	-	-
+src/core/yr_log.h	whole	6710e6422d47812e1c3b2f0e501d78f86b1ef8cf	-	-
+src/math/yr_const_divisor.cpp	whole	c547f365c892f66a5dc70d54abe5fe4858605b3f	-	-
+src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
+src/math/yr_math.cpp	whole	6eb8d17cb387db59e6ef1c45777b95fa26225961	-	-
+src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
+src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
+src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
+tests/unit/const_divisor/build.bat	whole	f2981c32f9a09e6f447eb239350b5644791fca25	-	-
+tests/unit/const_divisor/test_const_divisor.cpp	whole	954d6fc9a5b358ede15d61ce7e70168ea053b49d	-	-

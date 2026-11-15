@@ -1,0 +1,11 @@
+# testrec_cov=1	test=unit/bigint	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# files=8
+path	kind	blob	hit	funcs
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	ee9de2470f71983d953174b3ea2e0bfec2c0f4a3	-	-
+src/core/yr_log.h	whole	6710e6422d47812e1c3b2f0e501d78f86b1ef8cf	-	-
+src/math/yr_bigint.cpp	whole	bc7ca684dbe9456520c08829f9809b03c7a3eab5	-	-
+src/math/yr_bigint.h	whole	14e735953149935b1183232ff8abb4bb2de5066b	-	-
+tests/unit/bigint/bigint_table.inc	whole	6f395c0464919acd2791a0a48f916caeaf2e13c7	-	-
+tests/unit/bigint/build.bat	whole	a10d201a3d35e7ab2b06a67c154482841c865bbb	-	-
+tests/unit/bigint/test_bigint.cpp	whole	22f7faa64c5acc5d6c8b0aea493f0633af595602	-	-

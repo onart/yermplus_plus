@@ -1,0 +1,6 @@
+# testrec_cov=1	test=unit/raymask	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# files=3
+path	kind	blob	hit	funcs
+tests/unit/raymask/build.bat	whole	5bc0c53c693cf7edfcbc5c6e820adf91fc266e31	-	-
+tests/unit/raymask/test_raymask.cpp	whole	c186d83b72da18a12aeee6c8d40b5568abfd3e05	-	-
+tests/unit/raymask/yr_raymask_model.h	whole	ff018090e28c5d81513e46b0820e9ffc9d9b3a8c	-	-

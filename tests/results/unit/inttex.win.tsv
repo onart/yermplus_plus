@@ -1,0 +1,5 @@
+# testrec=1	test=unit/inttex	platform=win	suite=e9e94d50e143
+# tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T11:04:59
+result	exit	time_ms	tree	commit	date
+pass	0	1391	4d7f9dd3696a	d48e9de8cce8+	2026-11-15

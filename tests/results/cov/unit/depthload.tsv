@@ -1,0 +1,23 @@
+# testrec_cov=1	test=unit/depthload	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# files=20
+path	kind	blob	hit	funcs
+src/shaders/yr_shader_format.h	whole	aa559d10891efbce5fbfd2a2c7d847821d5f0d45	-	-
+tests/unit/depthload/build.bat	whole	4db33008a1297f3970323b93688d26619e01acc0	-	-
+tests/unit/depthload/dup.frag	whole	d32024c4db48d3bde4bebc83629c2f4e885dc7a5	-	-
+tests/unit/depthload/form.frag	whole	e29d691196d4c8810b8ed94151478643f9973fa1	-	-
+tests/unit/depthload/good.frag	whole	a41dcac69458e5b7a3496578ba403a3edd96630c	-	-
+tests/unit/depthload/integer.frag	whole	ed89d3bdcf38c451df66fafbe2cc6b852ae538ff	-	-
+tests/unit/depthload/sampler.frag	whole	34f31c97c9e395a55c87fa8c999a8aad4736b1f2	-	-
+tests/unit/depthload/test_depthload.cpp	whole	0867268954bd4d85cbfe8f5d6cd094e90ea3f068	-	-
+tests/unit/depthload/unused.frag	whole	be6ec8260464bda1325e7ba75587f69961eba6c3	-	-
+tools/yr_shaderc/CMakeLists.txt	whole	8540534fde14a787345e2b59f0e5f9985eda3814	-	-
+tools/yr_shaderc/shim/absl/strings/charconv.h	whole	a133fe5a8cb447e26da789ff78a45110fea9ad0a	-	-
+tools/yr_shaderc/yr_shaderc.cpp	whole	666a56e04b4a36cdac1bdae46a939c76d24a5c70	-	-
+tools/yr_shaderc/yr_shaderc_compile.cpp	whole	1ee58966ea93b0368a7d649355e0972bb7e10c3f	-	-
+tools/yr_shaderc/yr_shaderc_compile.h	whole	996ba5d6572d70af828983fd89e989cc520c485a	-	-
+tools/yr_shaderc/yr_shaderc_container.cpp	whole	096756dc51ca506bbfa1a2c919dfdc6d911052be	-	-
+tools/yr_shaderc/yr_shaderc_container.h	whole	742d66bd0418916cd34cb570741e0071362319bf	-	-
+tools/yr_shaderc/yr_shaderc_layout.cpp	whole	de4dfeed3d3f34efc124c48cebea437f4b4615e0	-	-
+tools/yr_shaderc/yr_shaderc_layout.h	whole	cb909492f9658e3d6ec45a28203de764012aeada	-	-
+tools/yr_shaderc/yr_shaderc_targets.cpp	whole	8259bb3af9204195c2ac40775277c905c8796138	-	-
+tools/yr_shaderc/yr_shaderc_targets.h	whole	c1b6b5a1f5bb6eeb068f079d13e70349144e80b4	-	-
