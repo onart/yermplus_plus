@@ -1,64 +1,64 @@
-# testrec_trust=1	platform=win	tree=288c7352c91d445b998a80bbcb86148ac0687799	commit=a98076eeba765c0fb44ed949dba06c1e22082a81
-# dirty=0	date=2026-11-15T17:03:15
+# testrec_trust=1	platform=win	tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1	commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a
+# dirty=0	date=2026-11-15T17:21:28
 test	state	ran_tree	ran_commit	ran_date	reason
-gpu/pattern	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/shadow	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/sprite	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/glyph	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/pattern	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/shadow	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/sprite	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/glyph	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/fontreal	excluded	-	-	-	기본 제외(manual)
-gpu/ktx2	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/ktx2	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/fontperf	excluded	-	-	-	기본 제외(perf)
-gpu/subpass	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/gbuffer	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/gbuffer_tm	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/lighting	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/lighting_tm	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/deferred	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/deferred_tm	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/subpass	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/gbuffer	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/gbuffer_tm	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/lighting	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/lighting_tm	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/deferred	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/deferred_tm	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/deferredperf	excluded	-	-	-	기본 제외(perf)
-gpu/ui	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/ui	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/uiperf	excluded	-	-	-	기본 제외(perf)
-gpu/viewray	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/proxybox	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/rayquery	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/rtshadow	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/rtmask	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/rtmaskpath	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/rtmaskgi	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/viewray	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/proxybox	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/rayquery	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/rtshadow	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/rtmask	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/rtmaskpath	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/rtmaskgi	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/rtmaskperf	excluded	-	-	-	기본 제외(perf)
-gpu/storagearray	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/storagecopy	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/intformat	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/limits	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/temporal	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/taa	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/storagearray	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/storagecopy	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/intformat	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/limits	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/temporal	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/taa	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/framestats	excluded	-	-	-	기본 제외(manual)
-gpu/mesh	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/mesh_flat	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/mesh_expand	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/datamesh	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/msaa	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/msaaresolve	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/mesh	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/mesh_flat	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/mesh_expand	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/datamesh	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/msaa	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/msaaresolve	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/msaaperf	excluded	-	-	-	기본 제외(perf)
-gpu/stage	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/probesynth	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/probegi	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/probeconv	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/stage	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/probesynth	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/probegi	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/probeconv	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 gpu/probeperf	excluded	-	-	-	기본 제외(perf)
-unit/bigint	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/bitflags	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/const_divisor	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/debugalert	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/depthload	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/framestats	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/inttex	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/raymask	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/sharedptr	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/stage	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/storagetex	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-unit/tensor	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-gpu/lighting_cluster	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-tool/capture	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-tool/hot_reload	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
-tool/cli_mcp	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/bigint	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/bitflags	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/const_divisor	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/debugalert	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/depthload	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/framestats	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/inttex	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/raymask	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/sharedptr	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/stage	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/storagetex	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/tensor	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/lighting_cluster	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+tool/capture	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+tool/hot_reload	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+tool/cli_mcp	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
 tool/dynamic	excluded	-	-	-	기본 제외(manual)

@@ -1,5 +1,5 @@
-# testrec_cov=1	test=gpu/proxybox	backend=gl3	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50
-# commit=6cc612e8f4e65481a9388210d618a2703a5e045f	functions=2100/21262	exit=0
+# testrec_cov=1	test=gpu/proxybox	backend=gl3	tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1
+# commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a	functions=2100/21262	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	fa8af87e5a9f9446c2b845f7a6b60976d5186859	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-
