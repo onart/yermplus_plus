@@ -73,9 +73,9 @@ node BIT_SCAN
   file  src/core/yr_system.h src/core/yr_system.cpp
 
 node CONTAINERS
-  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·Piecewise·PtrMap·TicketVector
-  needs OWNERSHIP BIT_SCAN
-  file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_string.h src/core/yr_string.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
+  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·HashMap·HashSet·Map·Set·MultiMap·Deque·Pair(SD-3d)·Piecewise·PtrMap·TicketVector
+  needs OWNERSHIP BIT_SCAN META
+  file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_string.h src/core/yr_string.cpp src/core/yr_pair.h src/core/yr_hash_map.h src/core/yr_hash_map.cpp src/core/yr_map.h src/core/yr_map.cpp src/core/yr_deque.h src/core/yr_deque.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
 
 node HARDWARE
   what  CPU 기능 질의(SIMD 판 고르기)

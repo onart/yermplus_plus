@@ -7,7 +7,7 @@
 //                          max(4, 16 바이트분), 그 뒤 ×2. 원소 40억 개가 한도(넘으면 YR_DEBUG_ALERT 뒤 중단).
 //   Array<T, Grow::FIXED>  용량이 늘지 않는 배열. 용량은 reserve(n) 한 번(또는 Array(n))으로 정하고 다시 할당하지 않아 원소 포인터가
 //                          끝까지 그대로입니다. 넘치면(용량보다 많이 넣기·더 큰 reserve) YR_DEBUG_ALERT 뒤 넣지 않고 false(insert 는 nullptr).
-//   InlineArray<T, N>      객체 안에 T N 개 칸(힙 없음). 넘침은 FIXED 와 같습니다.
+//   InlineArray<T, N, O>   객체 안에 T N 개 칸(힙 없음). 넘침은 FIXED 와 같습니다.
 //   DeepCopyArray<T>       = Array<T, Grow::DYNAMIC, Own::DEEP_COPY>: 복사 생성·대입이 깊은 복사(복사돼야 하는 기록 구조체의 멤버용).
 //
 // 소유는 기본이 unique 입니다: 이동만 되고, 복사는 clone() 으로 드러내 합니다(숨은 깊은 복사를 막음). Own::DEEP_COPY 만 암시 복사됩니다.
@@ -16,12 +16,14 @@
 // 자기 원소를 넣는 pushBack(a[0]) 처럼 자랄 때 사라질 값도 안전합니다(먼저 복사해 둠).
 //
 // std 와 오가기(호환 층): std::vector → Array 는 Array(v.data(), v.size()), Array → std::vector 는 std::vector<T>(a.begin(), a.end()).
-// 이 헤더는 <new>·<type_traits>·<utility> 를 넣지 않습니다(TU 마다 다시 읽지 않게) — 자리 지정 생성은 꼬리표가 붙은 자체 new,
-// 이동은 static_cast<T&&>, 종류 판정은 컴파일러 내장(__is_trivially_copyable·__is_trivial)입니다.
+// 이 헤더는 <new>·<utility> 를 넣지 않습니다(TU 마다 다시 읽지 않게) — 자리 지정 생성은 꼬리표가 붙은 자체 new,
+// 이동은 static_cast<T&&>, 종류 판정은 컴파일러 내장(__is_trivially_copyable·__is_trivial)입니다. clone() 판별은 yr_tmp.h(<type_traits> — spec-24 유형 1).
 
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+
+#include "yr_tmp.h"
 
 namespace yr::detail {
     /// 자리 지정 생성용 꼬리표(표준 <new> 의 operator new(size_t, void*) 를 넣지 않으려고 따로 둠).
@@ -39,11 +41,6 @@ namespace yr::detail {
     void arrayMove(void* dst, const void* src, size_t bytes);
     void arrayZero(void* dst, size_t bytes);
 
-    /// T 에 clone() 이 있는가(<type_traits> 없이). clone() 이 있으면 Array 의 깊은 복사가 원소마다 그것을 씁니다(unique 원소).
-    template<class T> T&& arrayDeclval() noexcept;
-    template<class T, class = void> struct ArrayHasClone { static constexpr bool VALUE = false; };
-    template<class T> struct ArrayHasClone<T, decltype((void)arrayDeclval<const T&>().clone())> { static constexpr bool VALUE = true; };
-
     template<bool BOUNDED> struct ArrayResult { using Type = void; };
     template<> struct ArrayResult<true> { using Type = bool; };
     template<bool BOUNDED, class T> struct ArrayEmplaceResult { using Type = T&; };
@@ -57,8 +54,6 @@ namespace yr {
 
     /// Array 의 자람: DYNAMIC 은 늘어남, FIXED 는 reserve 한 번으로 정한 용량에서 멈춤.
     enum class Grow : uint8_t { DYNAMIC, FIXED };
-    /// 소유: UNIQUE 는 이동만(복사는 clone()), DEEP_COPY 는 복사 생성·대입이 깊은 복사.
-    enum class Own : uint8_t { UNIQUE, DEEP_COPY };
 
     namespace detail {
         /// 원소 연산(늘어나는 배열·용량 고정 배열·인라인 배열이 같이 씀). Self 는 store()·count()·room()·ensure(needed, exact) 를 둡니다.
@@ -264,7 +259,7 @@ namespace yr {
             }
             /// 빈 배열(용량은 이미 있음)에 src 의 n 개를 깊은 복사로 채웁니다(원소에 clone() 이 있으면 그것, 없으면 복사 생성).
             void cloneFrom(const T* src, size_t n) {
-                if constexpr (ArrayHasClone<T>::VALUE) {
+                if constexpr (tmp::has_clone_v<T, T()>) {
                     if (n > self().room() && !self().ensure(n, true)) { return; }
                     T* d = self().store();
                     for (size_t i = 0; i < n; ++i) { new (ArrayPlace{}, d + i) T(src[i].clone()); }
@@ -409,44 +404,24 @@ namespace yr {
         uint32_t capacity_ = 0;
     };
 
-    /// 깊은 복사 판: unique 판에 복사 생성·대입(원소 복사)을 더합니다.
+    /// 깊은 복사 판: unique 판에 복사 생성·대입(원소마다 cloneOf)을 더합니다(detail::DeepCopy, yr_tmp.h).
     template<class T, Grow G>
-    class Array<T, G, Own::DEEP_COPY> : public Array<T, G, Own::UNIQUE> {
-        using Base = Array<T, G, Own::UNIQUE>;
+    class Array<T, G, Own::DEEP_COPY> : public detail::DeepCopy<Array<T, G, Own::UNIQUE>> {
+        using Base = detail::DeepCopy<Array<T, G, Own::UNIQUE>>;
     public:
         using Base::Base;
-        Array() noexcept = default;
-        Array(const Array& o) : Base() {
-            this->reserve(G == Grow::FIXED ? o.capacity() : o.size());
-            this->cloneFrom(o.data(), o.size());
-        }
-        Array(Array&& o) noexcept : Base(static_cast<Base&&>(o)) {}
-        /// unique 판에서 옮겨 옴(그 반대는 clone()·이동으로).
-        Array(Base&& o) noexcept : Base(static_cast<Base&&>(o)) {}
-        Array& operator=(const Array& o) {
-            if (this != &o) {
-                this->clear();
-                this->cloneFrom(o.data(), o.size());
-            }
-            return *this;
-        }
-        Array& operator=(Array&& o) noexcept {
-            Base::operator=(static_cast<Base&&>(o));
-            return *this;
-        }
-        Array& operator=(std::initializer_list<T> init) {
-            this->assign(init.begin(), init.size());
-            return *this;
-        }
-        Array clone() const { return *this; }
+        using Base::operator=;
     };
 
     template<class T>
     using DeepCopyArray = Array<T, Grow::DYNAMIC, Own::DEEP_COPY>;
 
+    template<class T, uint32_t N, Own O = Own::UNIQUE>
+    class InlineArray;
+
     template<class T, uint32_t N>
-    class InlineArray : public detail::ArrayOps<InlineArray<T, N>, T, true> {
-        using Ops = detail::ArrayOps<InlineArray<T, N>, T, true>;
+    class InlineArray<T, N, Own::UNIQUE> : public detail::ArrayOps<InlineArray<T, N, Own::UNIQUE>, T, true> {
+        using Ops = detail::ArrayOps<InlineArray<T, N, Own::UNIQUE>, T, true>;
         friend Ops;
         static_assert(N > 0, "InlineArray 칸 수는 1 이상");
     public:
@@ -498,6 +473,15 @@ namespace yr {
         uint32_t size_ = 0;
     };
 
+
+    /// 깊은 복사 판(detail::DeepCopy, yr_tmp.h).
+    template<class T, uint32_t N>
+    class InlineArray<T, N, Own::DEEP_COPY> : public detail::DeepCopy<InlineArray<T, N, Own::UNIQUE>> {
+        using Base = detail::DeepCopy<InlineArray<T, N, Own::UNIQUE>>;
+    public:
+        using Base::Base;
+        using Base::operator=;
+    };
 }
 
 #endif
