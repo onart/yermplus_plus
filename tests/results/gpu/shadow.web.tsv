@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/shadow	platform=web	config=Debug
 # size=640x360	frames=10	tol=2	depth_tol=1e-06
-# allow=1	suite=28a9614846f5	tree=380ffb084ece5a3d11e2150253e5b8966638d341	commit=dec57362b2593767c3f8ad775c6ee41e4219e1c2
-# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	browser=msedge --headless=new
-# date=2026-11-15T17:37:35	build_s=msvc_vulkan:0,web_webgl:0,web_webgpu:0
+# allow=1	suite=28a9614846f5	tree=ae8a90ccd3a6cce30b937d8f8c6bef86fcfe78c9	commit=7cdf40b8268a358ac31d71ded7ad22f10e77e21e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	browser=msedge --headless=new
+# date=2026-11-15T20:17:53	build_s=msvc_vulkan:2,web_webgl:4,web_webgpu:3
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	shadow_webgl_f10	pass	0,0	652,417	0	same	fa1479529eae4178	vulkan:within	1	0	new	380ffb084ece	dec57362b259	2026-11-15
-webgl	shadow_webgl_f10_depth	pass	0,0	652,417	0	same	e2b87c7f01b3d35a	vulkan:within	1.1920929e-07	0	new	380ffb084ece	dec57362b259	2026-11-15
-webgpu	shadow_webgpu_f10	pass	0,0	1644,1560	0	same	e0bd26b6bf9fa23b	vulkan:allowed	149	1	new	380ffb084ece	dec57362b259	2026-11-15
-webgpu	shadow_webgpu_f10_depth	pass	0,0	1644,1560	0	same	6960689ec7df2b27	vulkan:within	3.16649675e-08	0	new	380ffb084ece	dec57362b259	2026-11-15
+webgl	shadow_webgl_f10	pass	0,0	643,411	0	same	fa1479529eae4178	vulkan:within	1	0	same	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgl	shadow_webgl_f10_depth	pass	0,0	643,411	0	same	e2b87c7f01b3d35a	vulkan:within	1.1920929e-07	0	same	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgpu	shadow_webgpu_f10	pass	0,0	1628,1546	0	same	e0bd26b6bf9fa23b	vulkan:allowed	149	1	same	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgpu	shadow_webgpu_f10_depth	pass	0,0	1628,1546	0	same	6960689ec7df2b27	vulkan:within	3.16649675e-08	0	same	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15

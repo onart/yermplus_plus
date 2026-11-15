@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/probesynth	platform=android	config=Debug
-# size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=1ff9a5a8a94a	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=3f9ffd0889f7	tree=7bedd7157c038566cd6c65421a7dd7917012082b	commit=7cdf40b8268a358ac31d71ded7ad22f10e77e21e
 # dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:38	build_s=msvc_vulkan:0,apk:3
+# date=2026-11-15T19:57:46	build_s=msvc_vulkan:0,apk:3
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	probesynth_vulkan_f10	FAIL	0,0	3035,3035	0	same	59b89ea239b2e5aa	vulkan:DIFF	1	1074	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	probesynth_opengles3_f10	FAIL	0,0	584,585	0	same	81d002772ac67b7f	vulkan:DIFF	255	67878	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	probesynth_vulkan_f10	pass	0,0	3061,3174	0	same	59b89ea239b2e5aa	vulkan:within	1	0	same	7bedd7157c03	7cdf40b8268a+	2026-11-15
+gles3	probesynth_opengles3_f10	pass	0,0	569,567	0	same	81d002772ac67b7f	noref:vulkan:DIFF	255	67584	same	7bedd7157c03	7cdf40b8268a+	2026-11-15

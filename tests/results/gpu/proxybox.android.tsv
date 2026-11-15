@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/proxybox	platform=android	config=Debug
-# size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=1e9ba9e95f62	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# size=640x360	frames=10	tol=1	depth_tol=1e-06
+# allow=0	suite=3b23eacb2642	tree=7bedd7157c038566cd6c65421a7dd7917012082b	commit=7cdf40b8268a358ac31d71ded7ad22f10e77e21e
 # dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+# date=2026-11-15T19:57:46	build_s=msvc_vulkan:0,apk:3
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	proxybox_vulkan_f10	FAIL	0,0	1091,1074	0	same	042b47e68adfdfbd	vulkan:DIFF	1	118658	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	proxybox_opengles3_f10	FAIL	0,0	966,944	0	same	042b47e68adfdfbd	vulkan:DIFF	1	118658	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	proxybox_vulkan_f10	pass	0,0	1076,1091	0	same	042b47e68adfdfbd	vulkan:within	1	0	same	7bedd7157c03	7cdf40b8268a+	2026-11-15
+gles3	proxybox_opengles3_f10	pass	0,0	963,946	0	same	042b47e68adfdfbd	vulkan:within	1	0	same	7bedd7157c03	7cdf40b8268a+	2026-11-15

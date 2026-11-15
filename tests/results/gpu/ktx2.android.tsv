@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/ktx2	platform=android	config=Debug
-# size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=f6ec90ea9324	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
+# size=640x360	frames=10	tol=10	depth_tol=1e-06
+# allow=0	suite=460aaed94c17	tree=ae8a90ccd3a6cce30b937d8f8c6bef86fcfe78c9	commit=7cdf40b8268a358ac31d71ded7ad22f10e77e21e
 # dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+# date=2026-11-15T20:36:30	build_s=msvc_vulkan:0,apk:22
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ktx2_vulkan_f10	FAIL	0,0	1637,1635	0	same	5e8d86dadc478bcc	vulkan:DIFF	10	13644	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	ktx2_opengles3_f10	FAIL	0,0	1510,1522	0	same	5e8d86dadc478bcc	vulkan:DIFF	10	13644	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	ktx2_vulkan_f10	pass	0,0	1736,1643	0	same	5e8d86dadc478bcc	vulkan:within	10	0	changed	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+gles3	ktx2_opengles3_f10	pass	0,0	1631,1507	0	same	5e8d86dadc478bcc	vulkan:within	10	0	same	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15

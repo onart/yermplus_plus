@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/ssao	platform=web	config=Debug
+# size=256x144	frames=1,5,6,7	tol=0.005	depth_tol=1e-06
+# allow=0	suite=d2f571af4bb2	tree=ae8a90ccd3a6cce30b937d8f8c6bef86fcfe78c9	commit=7cdf40b8268a358ac31d71ded7ad22f10e77e21e
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	browser=msedge --headless=new
+# date=2026-11-15T20:30:25	build_s=msvc_vulkan:2,web_webgl:4,web_webgpu:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	ssao_webgl_f1	pass	0,0	898,702	0	same	865243e37a81b908	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgl	ssao_webgl_f5	pass	0,0	898,702	0	same	27673b28e545860d	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgl	ssao_webgl_f6	pass	0,0	898,702	0	same	a4d82ac6ace9b0cb	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgl	ssao_webgl_f7	pass	0,0	898,702	0	same	8115ee3f57970cf0	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgpu	ssao_webgpu_f1	pass	0,0	1844,1600	0	same	74524e903f7184ae	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgpu	ssao_webgpu_f5	pass	0,0	1844,1600	0	same	f036c6a8de1e7d80	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgpu	ssao_webgpu_f6	pass	0,0	1844,1600	0	same	546ed3d7f649243a	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15
+webgpu	ssao_webgpu_f7	pass	0,0	1844,1600	0	same	51b47b4da932cd44	vulkan:within	0.00439453125	0	new	ae8a90ccd3a6	7cdf40b8268a+	2026-11-15

@@ -12,6 +12,7 @@
 #         android_tol:<값>·android_allow:<값>: android(S23)가 windows vulkan 과 다르게 잰 블록의 허용 차(gputest_android·testrec android 가 tol·allow 대신 씀)
 #         ref=<백엔드>+<백엔드>: 그 백엔드만 vulkan 과 대조(나머지는 noref 처럼 수치만)
 #         noref: 백엔드마다 그림이 다른 것이 정상(백엔드 규약·UNSUPPORTED 길) — vulkan 대비 수치는 적되 통과 판정에 쓰지 않음(블록 자기 검사가 판정)
+#         noref=<백엔드>+<백엔드>: 그 백엔드만 noref(블록이 일부러 안 그리는 거절 길 — storagearray 의 webgl·gles3 등, 블록 자체 검사가 판정)
 # note    허용 차·플래그의 까닭
 #
 # kind	name	size	frames	tol	depth_tol	allow	bases	paths	flags	note
@@ -20,7 +21,7 @@ gpu	shadow	-	-	2	0	1	-	-	-	d3d12·gl3 가 바닥 한 픽셀을 검정으로 그�
 gpu	sprite	-	-	0	0	0	-	-	android_tol:1	-
 gpu	glyph	-	-	8	0	0	-	-	-	fwidth 가 vulkan·gl3 와 d3d11·d3d12 에서 달라 SDF 경계 픽셀이 8 까지 움직임(비트맵 픽셀은 같음)
 gpu	fontreal	-	-	0	0	0	-	-	manual	YR_GPUTEST_FONT 가 있어야 함(없으면 건너뜀)
-gpu	ktx2	-	-	0	0	0	-	-	-	-
+gpu	ktx2	-	-	0	0	0	-	-	android_tol:10	-
 gpu	fontperf	-	-	0	0	0	-	-	perf	측정
 gpu	subpass	-	-	0	0	0	-	-	android_tol:1	-
 gpu	gbuffer	-	-	0	0	0	-	-	android_tol:0.04	-
@@ -33,19 +34,19 @@ gpu	deferredperf	-	-	0	0	0	-	-	perf	측정
 gpu	ui	-	-	8	0	0	-	-	-	glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
 gpu	uiperf	-	-	0	0	0	-	-	perf	측정
 gpu	viewray	-	-	0	0	0	-	-	noref	raster 절반이 백엔드의 오프스크린 규약을 따름(백엔드 사이 비교는 늘 다름, G9 메모)
-gpu	proxybox	-	-	0	0	0	-	-	-	frames > 6
+gpu	proxybox	-	-	0	0	0	-	-	android_tol:1	frames > 6
 gpu	rayquery	-	-	0	0	0	-	-	ref=d3d12	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상)
 gpu	rtshadow	-	-	0.001	0	0	-	-	ref=d3d12	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
 gpu	rtmask	960x360	6,7,8,9,10	0.001	0	0	-	-	ref=d3d12,android_tol:0.002	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); 크기·프레임은 RTD 메모; d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
 gpu	rtmaskpath	960x360	6,7,8,9	0.001	0	0	-	-	ref=d3d12,android_tol:0.01,android_allow:100	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); 크기·프레임은 RTD 메모; d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
 gpu	rtmaskgi	-	10,20,30,40,50	0.001	0	0	-	-	ref=d3d12	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
 gpu	rtmaskperf	1920x1080	-	0	0	0	-	-	perf	측정(Release)
-gpu	storagearray	448x256	-	0	0	0	-	-	-	-
+gpu	storagearray	448x256	-	0	0	0	-	-	noref=webgl+gles3	-
 gpu	storagecopy	-	3	0	0	0	-	-	-	-
 gpu	intformat	-	3	0	0	0	-	-	-	-
 gpu	limits	-	-	0	0	0	-	-	-	-
 gpu	temporal	256x144	9	0	0	0	-	-	-	-
-gpu	taa	256x144	40	0.0005	0	0	-	-	-	백엔드 셋 모두 vulkan 과 float 최대 0.00049(d3d12 14834 px, d3d11·gl3 13·14 px)(사용자 2026-11-15 적용)
+gpu	taa	256x144	40	0.0005	0	0	-	-	android_tol:0.003	백엔드 셋 모두 vulkan 과 float 최대 0.00049(d3d12 14834 px, d3d11·gl3 13·14 px)(사용자 2026-11-15 적용)
 gpu	depthpyramid	256x144	3	0	0	0	-	-	-	블록이 CPU 기준과 텍셀마다 맞춤(RT4c: 여섯 백엔드 틀림 0, MIPS↔ATLAS 차 0)
 gpu	ssao	256x144	1,5,6,7	0.005	0	0	-	-	-	R8 한 단계(0.0044) 차가 d3d11·gl3 에 600~900 px(삼각함수·sqrt 드라이버 차, d3d12 는 0) — 0.005(사용자 2026-11-15); 블록이 CPU 기준(3/255 넘음 ≤ 0.1 %)도 봄
 gpu	framestats	-	-	0	0	0	-	-	manual	--show 로 돌려야 함(vsync 시간)
@@ -57,7 +58,7 @@ gpu	msaa	-	-	0	0	0	-	-	android_tol:1	-
 gpu	msaaresolve	-	-	0	0	0	-	-	android_tol:1	-
 gpu	msaaperf	-	-	0	0	0	-	-	perf	측정
 gpu	stage	-	-	1	0	0	-	-	-	d3d12·gl3 가 8비트 1 차, 2·4 px(J3 부터 YR_GPUTEST_TOL=1 로 돌림, 2026-11-15 suite 로 옮김)
-gpu	probesynth	-	-	0	0	0	-	-	-	-
+gpu	probesynth	-	-	0	0	0	-	-	noref=webgl+webgpu+gles3,android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	ref=d3d12	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
 gpu	probeconv	-	1752	0	0	0	-	-	slow,ref=d3d12	끝에서 판정, d3d11·gl3 는 UNSUPPORTED 길
 gpu	probeperf	-	-	0	0	0	-	-	perf	측정

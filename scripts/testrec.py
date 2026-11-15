@@ -221,6 +221,10 @@ class Test:
         self.env = [e for f in self.flags if f.startswith('env=') for e in f[4:].split('+')]
         self.line_hash = hashlib.sha256(line.encode('utf-8')).hexdigest()[:12]
 
+    def noref(self, backend):
+        """vulkan 그림과 대조하지 않는 백엔드: noref(전부) 또는 noref=<백엔드>+<백엔드>(그 백엔드만 — 블록이 일부러 안 그리는 거절 길 등)."""
+        return 'noref' in self.flags or any(f.startswith('noref=') and backend in f[6:].split('+') for f in self.flags)
+
     @property
     def key(self):
         return '%s/%s' % (self.kind, self.name)
@@ -742,7 +746,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
                     if n:
                         mx, over = n.group(3), n.group(2)
                     refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
-                    if 'noref' in test.flags or (refset and b not in refset[0]):
+                    if test.noref(b) or (refset and b not in refset[0]):
                         vs = 'noref:' + vs   # 백엔드마다 그림이 다른 것이 정상(블록 자기 검사가 판정), 수치만 적음
                     else:
                         ok = ok and p.returncode == 0
@@ -1781,7 +1785,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
                     n = CMP_NUM.search(p.stdout)
                     if n:
                         mx, over = n.group(3), n.group(2)
-                    if 'noref' in test.flags or refset:
+                    if test.noref(b) or refset:
                         vs = 'noref:' + vs   # 백엔드마다 그림이 다른 것이 정상인 시험(win 과 같은 규칙)
                     else:
                         ok = ok and p.returncode == 0
@@ -1988,7 +1992,7 @@ def run_android(test, tools, snap, dev, build_times, runs):
                     n = CMP_NUM.search(p.stdout)
                     if n:
                         mx, over = n.group(3), n.group(2)
-                    if 'noref' in test.flags or refset:
+                    if test.noref(b) or refset:
                         vs = 'noref:' + vs
                     else:
                         ok = ok and p.returncode == 0
