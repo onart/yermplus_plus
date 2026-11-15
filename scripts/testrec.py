@@ -51,6 +51,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SUITE = os.path.join(ROOT, 'tests', 'suite.tsv')
 RESULTS = os.path.join(ROOT, 'tests', 'results')
 BACKENDS = ['vulkan', 'd3d11', 'd3d12', 'gl3']
+BACKEND_DIRS = {'vulkan': 'vulkan', 'd3d11': 'd3d11', 'd3d12': 'd3d12', 'gl3': 'gl'}   # src/gfx/<폴더>
 BACKEND_FILE = {'vulkan': 'vulkan', 'd3d11': 'd3d11', 'd3d12': 'd3d12', 'gl3': 'opengl3'}   # 그림 파일 이름에 쓰는 backendName()
 PLATFORM = 'win'
 CONFIG = 'Debug'
@@ -817,15 +818,16 @@ def cmd_select(a):
     tests = pick(load_suite(), a)
     snap = Snapshot()
     try:
-        v = select(tests, snap)
+        v = select(tests, snap) if a.coverage_only else select_both(tests, snap)
     finally:
         snap.close()
     n = 0
     for t in tests:
-        run, why = v[t.key]
+        run, why = v[t.key][0], v[t.key][1]
+        bk = v[t.key][2] if len(v[t.key]) > 2 else None
         n += run
-        if run or a.verbose:
-            log('%-5s %-22s %s' % ('RUN' if run else 'trust', t.key, why or 'A 안 바뀜'))
+        if run or a.verbose or why.startswith('감사 참고'):
+            log('%-5s %-22s %s%s' % ('RUN' if run else 'trust', t.key, why or '닿는 노드 안 바뀜', (' [백엔드 %s]' % ','.join(bk)) if bk else ''))
     log('다시 돌림 %d / %d' % (n, len(tests)))
     return 3 if n else 0
 
@@ -835,7 +837,7 @@ def cmd_run(a):
     snap = Snapshot()
     try:
         if a.select:
-            v = select(tests, snap)
+            v = select_both(tests, snap)
             tests = [t for t in tests if v[t.key][0]]
             for t in tests:
                 log('select: %s — %s' % (t.key, v[t.key][1]))
@@ -861,7 +863,10 @@ def cmd_run(a):
         fails = []
         for t in tests:
             s0 = time.time()
-            ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, backends) if t.kind == 'gpu' else run_unit(t, tools, snap, dev)
+            tb = backends
+            if a.select and len(v[t.key]) > 2 and v[t.key][2]:
+                tb = [b for b in backends if b in v[t.key][2]]   # 백엔드 노드만 바뀜 → 그 칸만(나머지 줄은 기록 그대로)
+            ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, tb) if t.kind == 'gpu' else run_unit(t, tools, snap, dev)
             log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key, time.time() - s0))
             if not ok:
                 fails.append(t.key)
@@ -1056,11 +1061,289 @@ def cmd_structure(a):
     return 1 if problems else 0
 
 
+DEF_RE = re.compile(r'(?:^|[\s*&])((?:~?[A-Za-z_]\w*(?:<[^<>()]*>)?::)*~?[A-Za-z_]\w*|operator\s*\S+)\s*\([^;{}]*\)[^;{}]*$', re.S)
+SCOPE_RE = re.compile(r'\b(class|struct|union|namespace|enum(?:\s+class)?)\s+([A-Za-z_]\w*)?[^;{}()]*$', re.S)
+
+
+def sym_ranges(text):
+    """C++ 원문 → [(시작 줄, 끝 줄, 이름)]. 중괄호를 세어 함수 정의·클래스 범위를 찾습니다(문자열·주석 건너뜀).
+    이름은 감싼 class/struct 이름을 붙인 꼴(Class::method), namespace 이름은 붙이지 않음."""
+    out, stack = [], []   # stack: (kind, name, 시작 줄)
+    i, n, line, head_start, head = 0, len(text), 1, 1, []
+    while i < n:
+        c = text[i]
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            line += text.count('\n', i, j)
+            i = j
+            continue
+        if c in '"\'':
+            if c == '"' and i > 0 and text[i - 1] == 'R':   # 원시 문자열 R"x(...)x"
+                k = text.find('(', i)
+                delim = ')' + text[i + 1:k] + '"'
+                j = text.find(delim, k)
+                j = n if j < 0 else j + len(delim)
+            else:
+                j = i + 1
+                while j < n and text[j] != c:
+                    j += 2 if text[j] == '\\' else 1
+                j += 1
+            line += text.count('\n', i, j)
+            i = j
+            continue
+        if c == '#' and (i == 0 or text[i - 1] == '\n' or text[:i].rstrip(' \t').endswith('\n')):
+            j = text.find('\n', i)   # 전처리 줄(이어지는 \ 줄까지)
+            while j > 0 and text[j - 1] == '\\':
+                j = text.find('\n', j + 1)
+            j = n if j < 0 else j
+            line += text.count('\n', i, j)
+            i = j
+            head = []
+            continue
+        if c == '\n':
+            line += 1
+        if c in ';':
+            head, head_start = [], line
+        elif c == '{':
+            h = ''.join(head)
+            m = SCOPE_RE.search(h)
+            d = DEF_RE.search(h)
+            cls = [s[1] for s in stack if s[0] in ('class', 'struct', 'union') and s[1]]
+            if m and not (d and d.end() > m.end()):
+                stack.append((m.group(1).split()[0], m.group(2) or '', head_start))
+            elif d and not re.search(r'\b(if|for|while|switch|catch|return)\s*\($', h[:d.start(1) + len(d.group(1)) + 1].rstrip()):
+                name = re.sub(r'<[^<>]*>', '', d.group(1)).replace(' ', '')
+                if '::' not in name and cls:
+                    name = '::'.join(cls) + '::' + name
+                stack.append(('func', name, head_start))
+            else:
+                stack.append(('block', '', line))
+            head, head_start = [], line
+        elif c == '}':
+            if stack:
+                kind, name, start = stack.pop()
+                if kind in ('func', 'class', 'struct', 'union') and name:
+                    out.append((start, line, name))
+            head, head_start = [], line
+        else:
+            if not head and not c.isspace():
+                head_start = line
+            head.append(c)
+        i += 1
+    return out
+
+
+def sym_match(name, pats):
+    """심볼 이름이 sym 꼴 중 하나에 맞는가. 'Class' 는 그 클래스와 안쪽(Class::*)까지."""
+    for p in pats:
+        if fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(name, p + '::*') or fnmatch.fnmatchcase(name.split('::')[-1], p):
+            return True
+    return False
+
+
+class StructureIndex:
+    """구조 + 파일 주인 + 시험 자신의 파일 + 어긋난 include(안전 쪽으로 의존에 보탬)."""
+
+    def __init__(self, maps):
+        self.nodes = load_structure()
+        self.files = [f for f in git('ls-files', '-co', '--exclude-standard').splitlines() if not match_any(f, NOT_CODE)]
+        self.fileset = set(self.files)
+        self.whole, self.partial = file_owners(self.nodes, self.files)
+        for d in (self.whole, self.partial):
+            for f in d:
+                d[f] = sorted(set(d[f]))
+        self.own_rx = [glob_re(p) for p in TEST_OWN]
+        # 시험 자신의 파일 → 시험
+        self.test_files = {}
+        blocks = open(os.path.join(ROOT, 'tests', 'gpu', 'yr_gputest_blocks.cpp'), encoding='utf-8').read()
+        fn2test = {}
+        for m in re.finditer(r'\{\s*"(\w+)",\s*"(?:[^"\\]|\\.)*",\s*(\w+)\s*\}', blocks):
+            fn2test.setdefault(m.group(2), []).append('gpu/' + m.group(1))
+        for f in self.files:
+            if f.startswith('tests/gpu/block_') and f.endswith('.cpp'):
+                text = open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read()
+                ts = sorted({t for fn, tl in fn2test.items() if re.search(r'GpuTestBlock\*\s*' + fn + r'\s*\(', text) for t in tl})
+                for x in [f] + sorted(maps.shaders_of(f)) + sorted(data_refs({f}, maps)):
+                    self.test_files.setdefault(x, set()).update(ts)
+            m = re.match(r'tests/unit/([^/]+)/', f)
+            if m and 'FAKE_GFX' not in self.whole.get(f, []):
+                self.test_files.setdefault(f, set()).add('unit/' + m.group(1))
+        # 노드별 needs + 규칙: BUILD, 굽는 도구, 어긋난 include
+        self.deps = {k: set(n.needs) | ({'BUILD'} if k != 'BUILD' else set()) for k, n in self.nodes.items()}
+        for k, n in self.nodes.items():
+            if any(p.endswith(SHADER_EXT) or p.endswith('*') and 'shaders' in p for p in n.files):
+                self.deps[k].add('SHADERC')
+        self.extra = set()
+        for f in self.files:
+            if f not in self.whole or not f.endswith(CODE_EXT) or f.startswith('externals/'):
+                continue
+            for t in include_targets(f, self.fileset):
+                for x in self.whole[f]:
+                    for y in self.whole.get(t, []):
+                        if y != x:
+                            self.deps[x].add(y)   # 의도에 없던 include 도 의존으로(안전 쪽, 사용자 2026-11-15)
+        self._clo = {}
+
+    def closure(self, start):
+        if start not in self._clo:
+            seen, todo = set(), [start]
+            while todo:
+                x = todo.pop()
+                if x in seen:
+                    continue
+                seen.add(x)
+                todo += [d for d in self.deps.get(x, ()) if d in self.nodes]
+            self._clo[start] = seen
+        return self._clo[start]
+
+    def test_nodes(self, key):
+        return [k for k, n in self.nodes.items() if key in n.tests]
+
+    def touched(self, commit):
+        """기록 커밋 대비 바뀐 파일 → (바뀐 노드 {노드: 까닭}, 직접 바뀐 시험 {시험: 까닭}, 모르는 파일 목록)."""
+        nodes, tests, unknown = {}, {}, []
+        try:
+            changed = changed_since(commit)
+        except RuntimeError:
+            return None, None, ['기록 커밋 %s 을 모름' % commit[:10]]
+        for f in sorted(changed):
+            if f in self.test_files and f not in self.whole:
+                for t in self.test_files[f]:
+                    tests.setdefault(t, f)
+                if f.startswith('tests/'):
+                    continue
+            if f in self.partial or f in self.whole:
+                for k in (self.partial_owner(f, commit) if f in self.partial else self.whole[f]):
+                    nodes.setdefault(k, f)
+                    nodes.setdefault(k + '#files', []).append(f)   # 백엔드 칸 좁히기용(이 노드를 건드린 파일들)
+                continue
+            if any(r.match(f) for r in self.own_rx):
+                continue   # 시험 것인데 어느 시험도 부르지 않는 파일
+            if match_any(f, IGNORE) and not f.startswith('scripts/testrec'):
+                continue
+            unknown.append(f)
+        return nodes, tests, unknown
+
+    def partial_owner(self, f, commit):
+        """섞인 파일의 바뀐 조각 → 그 조각을 감싼 심볼의 노드(없으면 파일의 나머지 주인, 그것도 없으면 심볼 주인 모두)."""
+        rest = self.whole.get(f, [])
+        owners = [(k, pats) for k in self.partial[f] for pat, pats in self.nodes[k].syms if glob_re(pat).match(f)]
+        old = subprocess.run(['git', '-C', ROOT, 'show', '%s:%s' % (commit, f)], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if old.returncode != 0:
+            return sorted(set(rest + [k for k, _ in owners]))
+        ranges = sym_ranges(old.stdout)
+        out = set()
+        diff = git('diff', '-U0', '--no-color', commit, '--', f, check=False)
+        for m in re.finditer(r'^@@ -(\d+)(?:,(\d+))? \+', diff, re.M):
+            a = int(m.group(1))
+            b = a + max(int(m.group(2) or 1), 1) - 1
+            inner = [r for r in ranges if r[0] <= a and b <= r[1]]
+            hit = set()
+            for s, e, name in sorted(inner, key=lambda r: r[1] - r[0]):
+                hit = {k for k, pats in owners if sym_match(name, pats)}
+                if hit:
+                    break
+            out |= hit or set(rest) or {k for k, _ in owners}
+        return sorted(out)
+
+
+def select_structure(tests, snap, idx):
+    """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
+    out = {}
+    cache = {}
+    for t in tests:
+        rec = read_tsv(t.record_path())
+        if rec is None:
+            out[t.key] = (True, '기록 없음', None)
+            continue
+        head, _, rows = rec
+        if head.get('suite') != t.line_hash:
+            out[t.key] = (True, 'suite 줄 바뀜', None)
+            continue
+        if any(r.get('result') != 'pass' for r in rows):
+            out[t.key] = (True, '지난 기록이 통과 아님', None)
+            continue
+        commit = head.get('commit', 'HEAD')
+        if commit not in cache:
+            cache[commit] = idx.touched(commit)
+        tnodes, ttests, unknown = cache[commit]
+        if tnodes is None:
+            out[t.key] = (True, unknown[0], None)
+            continue
+        if t.key in ttests:
+            out[t.key] = (True, '시험 자신의 파일 %s' % ttests[t.key], None)
+            continue
+        if unknown:
+            out[t.key] = (True, '노드 없는 파일 %s(전부)' % unknown[0], None)
+            continue
+        attached = idx.test_nodes(t.key)
+        if not attached:
+            out[t.key] = (True, '구조에 안 붙은 시험', None)
+            continue
+        clo = set()
+        roots = list(attached)
+        if t.kind == 'gpu':
+            # gpu 시험은 백엔드마다 그 백엔드의 핵심 위에서 돎(백엔드가 앞면 API 를 구현하는 방향이라 needs 로는 안 이어짐)
+            roots += (['GPU_TEST_FRAME'] if 'GPU_TEST_FRAME' in idx.nodes else []) + [k for k, n in idx.nodes.items() if n.backend]
+        for k in roots:
+            clo |= idx.closure(k)
+        hit = sorted(k for k in tnodes if '#' not in k and k in clo)
+        if not hit:
+            out[t.key] = (False, '', None)
+            continue
+        bks = set()
+        for k in hit:
+            fb = [b for b in BACKEND_DIRS if all(f.startswith('src/gfx/%s/' % BACKEND_DIRS[b]) for f in tnodes[k + '#files'])] if k + '#files' in tnodes else []
+            bks.add(idx.nodes[k].backend or (fb[0] if len(fb) == 1 else None))
+        backends = None if None in bks else sorted(b for b in bks if b in BACKENDS)
+        out[t.key] = (True, '노드 %s ← %s' % (hit[0], tnodes[hit[0]]) + (' 외 %d' % (len(hit) - 1) if len(hit) > 1 else ''), backends)
+    # 바탕(B) 전이
+    by_name = {(t.kind, t.name): t for t in tests}
+    changed = True
+    while changed:
+        changed = False
+        for t in tests:
+            if out[t.key][0]:
+                continue
+            for b in t.base_names():
+                bt = by_name.get((t.kind, b))
+                if bt and out[bt.key][0]:
+                    out[t.key] = (True, '바탕 %s 이 돎' % b, None)
+                    changed = True
+                    break
+    return out
+
+
+def select_both(tests, snap):
+    """정본은 구조, 커버리지는 감사(사용자 2026-11-15): 구조가 믿는데 커버리지가 닿는다고 하면 돌리고 '감사' 로 적음."""
+    idx = StructureIndex(SourceMaps())
+    st = select_structure(tests, snap, idx)
+    cv = select(tests, snap)
+    out = {}
+    for t in tests:
+        s, c = st[t.key], cv[t.key]
+        if not s[0] and c[0]:
+            m = re.search(r'(\S+?)(?::\d+-\d+)? (?:바뀜|실행된 함수|함수 밖|없어짐|옛 blob 없음)', c[1])
+            if m and m.group(1).endswith(SHADER_EXT):
+                # 셰이더: A 의 셰이더 항목은 '실행 중 쓴 것'이 아니라 '판을 고르는 코드가 include 하는 모든 판'이라 넓음 → 구조를 믿고 보고만(사용자 2026-11-15)
+                out[t.key] = (False, '감사 참고(셰이더, 구조를 믿음): %s' % c[1], None)
+            else:
+                out[t.key] = (True, '감사: 구조는 믿음, 커버리지는 닿음 — %s' % c[1], None)
+        else:
+            out[t.key] = s
+    return out
+
+
 def cmd_status(a):
     tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
     snap = Snapshot()
     try:
-        v = select(tests, snap)
+        v = select_both(tests, snap)
     finally:
         snap.close()
     for t in tests:
@@ -1093,6 +1376,7 @@ def main():
     s = sub.add_parser('select')
     s.add_argument('--kind', choices=['gpu', 'unit'])
     s.add_argument('-v', '--verbose', action='store_true')
+    s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
     sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     st = sub.add_parser('status')
     st.add_argument('--kind', choices=['gpu', 'unit'])

@@ -15,7 +15,8 @@
 #
 # 상태: 묶음 1~6 모두 승인(사용자 2026-11-15) — 정본.
 #   structure 첫 검사 뒤 고침(2026-11-15): 시험 셰이더 → SHADER_FORMAT, sources.cmake 는 BUILD 만, stb·vulkan 겹침 풂, 측정 블록 넷 붙임,
-#     AUDIO → ADPCM·OGG·stb_vorbis, ui registry.cpp → UI_COMPONENTS, 툴을 TOOL_BASE(바탕)·TOOL(엮는 뿌리)로 가름, TOOL_HOST needs 보탬.
+#     AUDIO → ADPCM·OGG·stb_vorbis, ui registry.cpp → UI_COMPONENTS, 툴을 TOOL_BASE(바탕)·TOOL(엮는 뿌리)로 가름, TOOL_HOST needs 보탬,
+#     장 머티리얼 도우미를 GPU_TEST_STAGE 로 떼어 틀(GPU_TEST_FRAME)이 장·메시 애셋과 끊김(select 시범에서 메시 애셋 한 줄에 gpu 36 이 다 골라져서).
 #   알려진 어긋남(고칠 자리, 사용자 2026-11-15 "어긋남으로 두고 select 는 따름"): 핵심이 기능을 include —
 #     SCENE → LIGHT_CLUSTERS·PROBE_GI·RAY_SHADOW_MASK(View3D::execute), GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING, RAY_SHADOW_MASK → PROBE_GI.
 #     의도는 기능이 핵심에 기대는 것. 고칠 때까지 select 는 어긋난 include 도 의존으로 봄(안전 쪽).
@@ -200,8 +201,8 @@ node SHADER_FORMAT
 
 node GFX
   what  그래픽스 앞면: Graphics·자원(Mesh·버퍼·텍스처·샘플러·셰이더·파이프라인·세트)·패스(RenderPass·PassGraph)·PresentGraph 선언, 정점 배치
-  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT
-  file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp src/core/yr_mesh_format.h
+  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT
+  file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   test  gpu/pattern
 
 node GFX_VULKAN
@@ -479,6 +480,18 @@ node STAGE_SCENE
 # ================================================================== 묶음 4: 애셋·장
 # 애셋 시스템(장부 K)과 초기화의 장(장부 J). 형식 헤더(*_format.h)는 굽는 도구(tools/yr_pack·yr_gltf)와 런타임이 같이 씀.
 
+node MESH_FORMAT
+  what  메시 형식(정점 꼴·양자화 표시 — 런타임과 yr_gltf 가 같이 씀)
+  file  src/core/yr_mesh_format.h
+
+node MODEL_FORMAT
+  what  모델 형식
+  file  src/core/yr_model_format.h
+
+node MATERIAL_FORMAT
+  what  머티리얼 형식
+  file  src/core/yr_material_format.h
+
 node PACK_FORMAT
   what  팩 형식(목차·압축 종류)
   file  src/core/yr_pack_format.h
@@ -508,14 +521,14 @@ node MESH_ASSET
 
 node MODEL_ASSET
   what  모델 애셋(노드 TRS·부품, K6)
-  needs ASSET_MANAGER
-  file  src/core/yr_model_asset.h src/core/yr_model_asset.cpp src/core/yr_model_format.h
+  needs ASSET_MANAGER MODEL_FORMAT
+  file  src/core/yr_model_asset.h src/core/yr_model_asset.cpp
   test  gpu/mesh
 
 node MATERIAL_ASSET
   what  머티리얼 애셋·형식
-  needs ASSET_MANAGER
-  file  src/core/yr_material_asset.h src/core/yr_material_asset.cpp src/core/yr_material_format.h
+  needs ASSET_MANAGER MATERIAL_FORMAT
+  file  src/core/yr_material_asset.h src/core/yr_material_asset.cpp
 
 node PIPELINE_DESC
   what  파이프라인 기술 파일(K6d 데이터 주도)
@@ -625,9 +638,13 @@ node UI_RENDERER
 # 규칙(도구가 따름):
 #   - 시험 자신의 파일은 노드가 아니라 그 시험 것입니다: tests/gpu/block_<이름>.cpp(등록 표가 가리키는 파일)와 그 블록이 부르는 셰이더·자료,
 #     tests/unit/<이름>/, tests/tool/ 의 그 시험 스크립트·자료. 바뀌면 그 시험만 돕니다.
-#   - 구운 결과에 기대는 것은 굽는 도구에 기댑니다: 셰이더 파일을 가진 노드 → SHADERC, 팩 항목 → PACK_TOOL, 글꼴 → FONTBAKE,
-#     모델 → GLTF_TOOL, KTX2 텍스처 → KTX_TOOL. (노드마다 needs 에 적지 않고 도구가 확장자로 이음)
+#   - 셰이더 파일을 가진 노드는 SHADERC 에 기댑니다(도구가 확장자로 이음). 팩·글꼴·모델·KTX2 굽는 도구(PACK_TOOL·FONTBAKE·GLTF_TOOL·KTX_TOOL)는
+#     구운 결과를 실제로 읽는 시험을 그 도구 노드에 test 로 붙입니다(처음엔 'GPU 시험 틀 전체가 기댐'이었으나 select 시범에서 너무 넓어 고침).
 #   - 모든 노드는 BUILD 에 기댑니다(CMake·sources.cmake 가 무엇을 짓고 굽는지 정함).
+#   - gpu 시험은 백엔드마다 그 백엔드 핵심 위에서 돕니다: 사슬에 모든 backend 노드가 들어가고, 바뀐 것이 backend 노드이거나
+#     src/gfx/<백엔드>/ 안의 파일뿐이면 그 백엔드 칸만 다시 돌립니다.
+#   - 감사(커버리지 A)가 구조보다 넓게 닿으면: 코드는 돌리고 '감사' 로 적음, 셰이더는 구조를 믿고 '감사 참고' 로만 적음(사용자 2026-11-15 —
+#     A 의 셰이더 항목은 실행 중 쓴 것이 아니라 판을 고르는 코드가 include 하는 모든 판이라 넓음).
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
@@ -658,17 +675,17 @@ node PACK_TOOL
   what  애셋 팩 굽기(yr_pack)
   needs PACK_FORMAT LZ4 ZSTD
   file  tools/yr_pack/**
-  test  # 직접 시험 없음 — gpu/stage·gpu/ktx2·gpu/mesh 가 구운 팩을 읽음
+  test  gpu/stage gpu/ktx2 gpu/mesh gpu/mesh_flat gpu/mesh_expand gpu/datamesh gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm   # 구운 팩을 읽는 블록
 
 node FONTBAKE
   what  글꼴 굽기(yr_fontbake: 비트맵·SDF·basis 페이지)
   needs FONT_FORMAT BASISU STB
   file  tools/yr_fontbake/** tool/ouroboros/fonts/*
-  test  # 직접 시험 없음 — gpu/glyph·gpu/ui 가 구운 글꼴을 읽음
+  test  gpu/glyph gpu/ui gpu/uiperf gpu/fontperf tool/capture   # 구운 글꼴을 읽는 시험
 
 node GLTF_TOOL
   what  glTF 가져오기(yr_gltf: 메시 양자화·접선·모델·머티리얼)
-  needs MESH_ASSET MODEL_ASSET MATERIAL_ASSET CGLTF MESHOPTIMIZER MIKKTSPACE KTX_TOOL
+  needs MESH_FORMAT MODEL_FORMAT MATERIAL_FORMAT CGLTF MESHOPTIMIZER MIKKTSPACE KTX_TOOL
   file  tools/yr_gltf/**
   test  gpu/mesh
 
@@ -688,9 +705,15 @@ node GPULOCK
 
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
-  what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표·장 머티리얼 도우미)
-  needs APP GFX COPY WINDOW STAGE_SCENE LIT_ASSET STB
-  file  tests/gpu/yr_gputest.h tests/gpu/yr_gputest.cpp tests/gpu/yr_gputest_blocks.cpp tests/gpu/yr_gputest_image.h tests/gpu/yr_gputest_lock.h tests/gpu/yr_gputest_lock.cpp tests/gpu/yr_gputest_stb.cpp tests/gpu/yr_gputest_stage_material.h
+  what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표) — 모든 gpu 시험이 거침
+  needs APP GFX COPY WINDOW UPDATE STB
+  file  tests/gpu/yr_gputest.h tests/gpu/yr_gputest.cpp tests/gpu/yr_gputest_blocks.cpp tests/gpu/yr_gputest_image.h tests/gpu/yr_gputest_lock.h tests/gpu/yr_gputest_lock.cpp tests/gpu/yr_gputest_stb.cpp
+
+node GPU_TEST_STAGE
+  what  장 블록 도우미(yr_gputest_stage_material.h: 시험 머티리얼을 장에서 부름) — shadow·lighting·deferred 블록만 씀
+  needs GPU_TEST_FRAME STAGE_SCENE LIT_ASSET
+  file  tests/gpu/yr_gputest_stage_material.h
+  test  gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm
 
 node GPUTEST_SCRIPTS
   what  GPU 시험 실행 스크립트(win·android·web·서버)
