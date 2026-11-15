@@ -1,0 +1,17 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// 깊이 피라미드(DepthPyramid, yr_depth_pyramid.h, spec-09c RT4c) MIPS 꼴의 수준 0: 원본 깊이(역 Z, 표본 1)를 밉 텍스처의 밉 0 에 그대로 옮깁니다.
+// 세트 0 = 원본 + 점 샘플러(texelFetch 만 — WebGPU 는 unfilterable-float), 세트 1 = 밉 0(r32f 저장). push.info: xy = 원본 크기.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D sourceDepth;
+#pragma yr_depth_load(0, 0)
+layout(set = 0, binding = 1) uniform sampler pointSampler;
+layout(set = 1, binding = 0, r32f) uniform image2D destination;
+layout(push_constant) uniform Push { ivec4 info; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.info.x || p.y >= pc.info.y) { return; }
+    imageStore(destination, p, vec4(texelFetch(sampler2D(sourceDepth, pointSampler), p, 0).r, 0.0, 0.0, 0.0));
+}

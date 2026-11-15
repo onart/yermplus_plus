@@ -20,6 +20,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_limits.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_temporal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_taa.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_depthpyramid.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_framestats.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferred.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferredperf.cpp
