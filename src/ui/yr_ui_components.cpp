@@ -7,7 +7,7 @@
 #include "../font/yr_string_table.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -193,7 +193,7 @@ namespace yr::ui {
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
         float x = rc.x + pd.left * s, y = rc.y + pd.top * s;
-        const float w = std::max(0.0f, rc.width - (pd.left + pd.right) * s), h = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float w = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), h = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
         if (!layoutText(w, h)) { return; }
         if (!sdf_) {
             x = std::round(x);
@@ -339,8 +339,8 @@ namespace yr::ui {
             const float s = root()->scale();
             const Rect& rc = rect();
             const Edges& pd = layout().padding;
-            const Rect box{ rc.x + pd.left * s, rc.y + pd.top * s, std::max(0.0f, rc.width - (pd.left + pd.right) * s),
-                            std::max(0.0f, rc.height - (pd.top + pd.bottom) * s) };
+            const Rect box{ rc.x + pd.left * s, rc.y + pd.top * s, yr::max(0.0f, rc.width - (pd.left + pd.right) * s),
+                            yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s) };
             if (hasMarkColor_) {
                 Quad q;
                 q.rect = box;
@@ -426,7 +426,7 @@ namespace yr::ui {
         if (!(max_ > min_)) { v = min_; }
         else {
             if (step_ > 0) { v = min_ + std::round((v - min_) / step_) * step_; }
-            v = std::min(std::max(v, min_), max_);
+            v = yr::min(yr::max(v, min_), max_);
         }
         if (!std::isfinite(v)) { v = min_; }
         if (v == value_) { return; }
@@ -441,9 +441,9 @@ namespace yr::ui {
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
         const float bx = rc.x + pd.left * s, by = rc.y + pd.top * s;
-        const float bw = std::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float bw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
         const float thumbW = thumbWidth_ < 0 ? bh : thumbWidth_ * s;
-        const float travel = std::max(0.0f, bw - thumbW);
+        const float travel = yr::max(0.0f, bw - thumbW);
         const float t = max_ > min_ ? (value_ - min_) / (max_ - min_) : 0.0f;
         const float tx = bx + t * travel;
         const Rect fill{ bx, by, tx + thumbW * 0.5f - bx, bh };
@@ -507,10 +507,10 @@ namespace yr::ui {
                 const Rect& rc = rect();
                 const Edges& pd = layout().padding;
                 const float bx = rc.x + pd.left * s;
-                const float bw = std::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+                const float bw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
                 const float thumbW = thumbWidth_ < 0 ? bh : thumbWidth_ * s;
                 const float travel = bw - thumbW;
-                const float t = travel > 0 ? std::min(std::max((l.x - bx - thumbW * 0.5f) / travel, 0.0f), 1.0f) : 0.0f;
+                const float t = travel > 0 ? yr::min(yr::max((l.x - bx - thumbW * 0.5f) / travel, 0.0f), 1.0f) : 0.0f;
                 setValue(min_ + t * (max_ - min_));
             }
         }
@@ -576,7 +576,7 @@ namespace yr::ui {
     }
 
     void Progress::setValue(float value) {
-        float v = max_ > min_ ? std::min(std::max(value, min_), max_) : min_;
+        float v = max_ > min_ ? yr::min(yr::max(value, min_), max_) : min_;
         if (!std::isfinite(v)) { v = min_; }
         if (v == value_) { return; }
         value_ = v;
@@ -589,7 +589,7 @@ namespace yr::ui {
         const float s = r->scale();
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
-        const float bw = std::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float bw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
         const float t = max_ > min_ ? (value_ - min_) / (max_ - min_) : 0.0f;
         const Rect fill{ rc.x + pd.left * s, rc.y + pd.top * s, bw * t, bh };
         if (hasFillColor_) {
@@ -641,13 +641,13 @@ namespace yr::ui {
         for (size_t i = 0; i < childCount(); ++i) {
             const Element* c = child(i);
             if (!c->layout().visible || c->layered()) { continue; }
-            bottom = std::max(bottom, c->rect().y + c->rect().height + c->layout().margin.bottom * s);
+            bottom = yr::max(bottom, c->rect().y + c->rect().height + c->layout().margin.bottom * s);
         }
-        return s > 0 ? std::max(0.0f, (bottom - top - view) / s) : 0.0f;
+        return s > 0 ? yr::max(0.0f, (bottom - top - view) / s) : 0.0f;
     }
 
     void ScrollList::setScroll(float y) {
-        const float v = std::isfinite(y) ? std::min(std::max(y, 0.0f), maxScroll()) : 0.0f;
+        const float v = std::isfinite(y) ? yr::min(yr::max(y, 0.0f), maxScroll()) : 0.0f;
         if (v == scroll_) { return; }
         scroll_ = v;
         setChildOffset(vec2{ 0, -scroll_ });
@@ -871,7 +871,7 @@ namespace yr::ui {
     // ---- TextField ----
 
     bool TextField::replaceSelection(const char32_t* chars, size_t count) {
-        const uint32_t a = std::min(caret_, anchor_), b = std::max(caret_, anchor_);
+        const uint32_t a = yr::min(caret_, anchor_), b = yr::max(caret_, anchor_);
         if (a == b && count == 0) { return false; }
         chars_.erase(chars_.begin() + a, chars_.begin() + b);
         chars_.insert(chars_.begin() + a, chars, chars + count);
@@ -977,17 +977,17 @@ namespace yr::ui {
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
         const float x0 = rc.x + pd.left * s, y0 = rc.y + pd.top * s;
-        const float w = std::max(0.0f, rc.width - (pd.left + pd.right) * s), h = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float w = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), h = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
         if (!layoutText(0, 0)) { return false; }
         // 세로 자리: text-valign 대로(배치는 내용 높이로 했으므로 여기서 상자에 맞춤)
         const float f = options_.verticalAlign == TextVerticalAlign::TOP ? 0.0f : options_.verticalAlign == TextVerticalAlign::MIDDLE ? 0.5f : 1.0f;
         *y = y0 + (h - layout_.contentHeight()) * f;
         // 밀기: 캐럿(조합 중이면 조합 안 커서)이 상자 안에 오게, 끝 뒤가 비면 당김
-        const float caret = caretX(caret_ + std::min(compCursor_, uint32_t(comp_.size())));
+        const float caret = caretX(caret_ + yr::min(compCursor_, uint32_t(comp_.size())));
         const float end = caretX(uint32_t(chars_.size() + comp_.size()));
         if (caret - scroll_ > w) { scroll_ = caret - w; }
         if (caret - scroll_ < 0) { scroll_ = caret; }
-        scroll_ = std::max(0.0f, std::min(scroll_, std::max(0.0f, end - w)));
+        scroll_ = yr::max(0.0f, yr::min(scroll_, yr::max(0.0f, end - w)));
         if (!sdf_) { scroll_ = std::round(scroll_); }
         *x = x0;
         *width = w;
@@ -997,15 +997,15 @@ namespace yr::ui {
     float TextField::caretX(uint32_t i) const {
         const Array<TextCaret>& c = layout_.carets();
         if (c.empty()) { return 0.0f; }
-        return c[std::min(size_t(i), c.size() - 1)].x;   // 한 줄·제어 문자 없음 → 경계 i 가 i 번째
+        return c[yr::min(size_t(i), c.size() - 1)].x;   // 한 줄·제어 문자 없음 → 경계 i 가 i 번째
     }
 
     Rect TextField::caretRect() const {
         float x = 0, y = 0, w = 0;
         const Root* r = root();
         if (!place(&x, &y, &w)) { return Rect{ rect().x, rect().y, 1, rect().height }; }
-        const float cx = caretX(caret_ + std::min(compCursor_, uint32_t(comp_.size())));
-        return Rect{ x + cx - scroll_, y + layout_.contentY(), std::max(1.0f, std::round(r->scale())), layout_.contentHeight() };
+        const float cx = caretX(caret_ + yr::min(compCursor_, uint32_t(comp_.size())));
+        return Rect{ x + cx - scroll_, y + layout_.contentY(), yr::max(1.0f, std::round(r->scale())), layout_.contentHeight() };
     }
 
     void TextField::drawContent(DrawList* list) const {
@@ -1015,13 +1015,13 @@ namespace yr::ui {
         const float s = r->scale();
         const float ox = x0 - scroll_;
         const float lineTop = y0 + layout_.contentY(), lineH = layout_.contentHeight();
-        const float thin = std::max(1.0f, std::round(s));
+        const float thin = yr::max(1.0f, std::round(s));
         const uint32_t m = uint32_t(comp_.size());
         // 선택(글 뒤). 조합은 캐럿 자리에 끼므로 캐럿 뒤 경계는 조합 길이만큼 밀림.
         if (caret_ != anchor_) {
-            const uint32_t a = std::min(caret_, anchor_), b = std::max(caret_, anchor_);
+            const uint32_t a = yr::min(caret_, anchor_), b = yr::max(caret_, anchor_);
             const uint32_t pa = a + (a > caret_ ? m : 0u), pb = b + (b > caret_ ? m : 0u);
-            const float l = std::max(x0, ox + caretX(pa)), rr = std::min(x0 + w, ox + caretX(pb));
+            const float l = yr::max(x0, ox + caretX(pa)), rr = yr::min(x0 + w, ox + caretX(pb));
             if (rr > l) {
                 Quad q;
                 q.rect = Rect{ l, lineTop, rr - l, lineH };
@@ -1041,13 +1041,13 @@ namespace yr::ui {
             q.kind = strike.mode == FontStrikeMode::BITMAP ? ItemKind::BITMAP_GLYPH : ItemKind::SDF_GLYPH;
             float gx = ox + g.x, gw = g.width, u0 = g.u0, u1 = g.u1;
             if (gx < x0 && gw > 0) {
-                const float cut = std::min(gw, x0 - gx);
+                const float cut = yr::min(gw, x0 - gx);
                 u0 += (u1 - u0) * (cut / gw);
                 gw -= cut;
                 gx = x0;
             }
             if (gx + gw > x0 + w && gw > 0) {
-                const float cut = std::min(gw, gx + gw - (x0 + w));
+                const float cut = yr::min(gw, gx + gw - (x0 + w));
                 u1 -= (u1 - u0) * (cut / gw);
                 gw -= cut;
             }
@@ -1056,14 +1056,14 @@ namespace yr::ui {
             q.u0 = u0; q.v0 = g.v0; q.u1 = u1; q.v1 = g.v1;
             q.sdfEdge = strike.sdfOnEdge;
             q.rotated = false;
-            q.insetU = 0.5f / float(std::max(1u, font.pageWidth(g.page)));
-            q.insetV = 0.5f / float(std::max(1u, font.pageHeight(g.page)));
+            q.insetU = 0.5f / float(yr::max(1u, font.pageWidth(g.page)));
+            q.insetV = 0.5f / float(yr::max(1u, font.pageHeight(g.page)));
             q.texture = &font.page(g.page);
             list->add(*this, q);
         }
         // 조합 밑줄(기준선 아래 한 줄)
         if (m) {
-            const float l = std::max(x0, ox + caretX(caret_)), rr = std::min(x0 + w, ox + caretX(caret_ + m));
+            const float l = yr::max(x0, ox + caretX(caret_)), rr = yr::min(x0 + w, ox + caretX(caret_ + m));
             if (rr > l) {
                 Quad u;
                 const float base = y0 + layout_.carets()[0].y;
@@ -1074,10 +1074,10 @@ namespace yr::ui {
         }
         // 캐럿(포커스 중, 상자 안일 때 — 끝에 닿으면 상자 안쪽으로 붙임)
         if (r->focus() == this) {
-            const float cx = ox + caretX(caret_ + std::min(compCursor_, m));
+            const float cx = ox + caretX(caret_ + yr::min(compCursor_, m));
             if (cx >= x0 - 0.5f && cx <= x0 + w + 0.5f) {
                 Quad c;
-                c.rect = Rect{ std::max(x0, std::min(cx, x0 + w - thin)), lineTop, thin, lineH };
+                c.rect = Rect{ yr::max(x0, yr::min(cx, x0 + w - thin)), lineTop, thin, lineH };
                 c.color = hasCaretColor_ ? caretColor_ : color_;
                 list->add(*this, c);
             }
@@ -1173,7 +1173,7 @@ namespace yr::ui {
                 }
                 if (!mine || !event.down || !enabled()) { return false; }
                 const uint32_t n = uint32_t(chars_.size());
-                const uint32_t lo = std::min(caret_, anchor_), hi = std::max(caret_, anchor_);
+                const uint32_t lo = yr::min(caret_, anchor_), hi = yr::max(caret_, anchor_);
                 bool moved = false, edited = false;
                 if (k == Key::LEFT || k == Key::RIGHT || k == Key::HOME || k == Key::END) {
                     uint32_t c = caret_;
@@ -1324,7 +1324,7 @@ namespace yr::ui {
     }
 
     void Split::setRatio(float ratio) {
-        const float r = std::isfinite(ratio) ? std::min(std::max(ratio, 0.0f), 1.0f) : 0.5f;
+        const float r = std::isfinite(ratio) ? yr::min(yr::max(ratio, 0.0f), 1.0f) : 0.5f;
         if (r == ratio_) { return; }
         ratio_ = r;
         markLayoutDirty();
@@ -1344,9 +1344,9 @@ namespace yr::ui {
         float lo[2] = { pos[m], pos[m] }, len[2] = { size[m], 0 };
         handle_ = Rect{ content.x, content.y, 0, 0 };
         if (n == 2) {
-            const float avail = std::max(0.0f, size[m] - handleSize_);
+            const float avail = yr::max(0.0f, size[m] - handleSize_);
             float first = ratio_ * avail;
-            if (avail >= 2 * minSize_) { first = std::min(std::max(first, minSize_), avail - minSize_); }
+            if (avail >= 2 * minSize_) { first = yr::min(yr::max(first, minSize_), avail - minSize_); }
             len[0] = first;
             lo[1] = pos[m] + first + handleSize_;
             len[1] = avail - first;
@@ -1368,9 +1368,9 @@ namespace yr::ui {
             const float mlo[2] = { mg.left, mg.top }, mhi[2] = { mg.right, mg.bottom };
             float b[4];
             b[m] = lo[k] + mlo[m];
-            b[2 + m] = std::max(0.0f, len[k] - mlo[m] - mhi[m]);
+            b[2 + m] = yr::max(0.0f, len[k] - mlo[m] - mhi[m]);
             b[x] = pos[x] + mlo[x];
-            b[2 + x] = std::max(0.0f, size[x] - mlo[x] - mhi[x]);
+            b[2 + x] = yr::max(0.0f, size[x] - mlo[x] - mhi[x]);
             arrangeChild(c, Rect{ b[0], b[1], b[2], b[3] });
         }
         return true;
@@ -1426,11 +1426,11 @@ namespace yr::ui {
         }
         if (event.type != EventType::POINTER_MOVE) { return false; }
         const float start = m == 0 ? content_.x : content_.y;
-        const float avail = std::max(0.0f, (m == 0 ? content_.width : content_.height) - handleSize_);
+        const float avail = yr::max(0.0f, (m == 0 ? content_.width : content_.height) - handleSize_);
         if (!(avail > 0)) { return true; }
         float first = u[m] - grab_ - start;
-        if (avail >= 2 * minSize_) { first = std::min(std::max(first, minSize_), avail - minSize_); }
-        else { first = std::min(std::max(first, 0.0f), avail); }
+        if (avail >= 2 * minSize_) { first = yr::min(yr::max(first, minSize_), avail - minSize_); }
+        else { first = yr::min(yr::max(first, 0.0f), avail); }
         const float old = ratio_;
         setRatio(first / avail);
         if (ratio_ != old) {
@@ -1669,9 +1669,9 @@ namespace yr::ui {
             const Element* tb = target->bar_;
             const bool inBar = tb && tb->layout().visible && l.y < tb->rect().y + tb->rect().height;
             const float bodyY = tb && tb->layout().visible ? tb->rect().y + tb->rect().height : gr.y;
-            const float bodyH = std::max(1.0f, gr.y + gr.height - bodyY);
-            const float rx = (l.x - gr.x) / std::max(1.0f, gr.width), ry = (l.y - bodyY) / bodyH;
-            const float edge = std::min(std::min(rx, 1 - rx), std::min(ry, 1 - ry));
+            const float bodyH = yr::max(1.0f, gr.y + gr.height - bodyY);
+            const float rx = (l.x - gr.x) / yr::max(1.0f, gr.width), ry = (l.y - bodyY) / bodyH;
+            const float edge = yr::min(yr::min(rx, 1 - rx), yr::min(ry, 1 - ry));
             if (inBar || !(edge < 0.25f)) { zone = INTO; }
             else if (edge == rx) { zone = LEFT; }
             else if (edge == 1 - rx) { zone = RIGHT; }
@@ -1723,7 +1723,7 @@ namespace yr::ui {
                     const Rect& gr = g->rect();
                     const Element* tb = g->bar_;
                     const float bodyY = tb && tb->layout().visible ? tb->rect().y + tb->rect().height : gr.y;
-                    const float bodyH = std::max(1.0f, gr.y + gr.height - bodyY);
+                    const float bodyH = yr::max(1.0f, gr.y + gr.height - bodyY);
                     const float cx = gr.x + gr.width * 0.5f, cy = bodyY + bodyH * 0.5f;
                     const vec2 at[5] = { vec2{ cx, cy }, vec2{ gr.x + gr.width * 0.125f, cy }, vec2{ gr.x + gr.width * 0.875f, cy },
                                          vec2{ cx, bodyY + bodyH * 0.125f }, vec2{ cx, bodyY + bodyH * 0.875f } };
@@ -2005,9 +2005,9 @@ namespace yr::ui {
             const float s = r->scale();
             const Edges& pd = layout().padding;
             const float view = s > 0 ? (rect().height - (pd.top + pd.bottom) * s) / s : 0.0f;
-            const float shown = std::floor(std::max(0.0f, view) / rowHeight_ + 1e-4f);
-            const float most = std::max(0.0f, float(rows_.size()) - shown);
-            v = std::min(std::max(std::floor(y / rowHeight_ + 1e-4f), 0.0f), most) * rowHeight_;
+            const float shown = std::floor(yr::max(0.0f, view) / rowHeight_ + 1e-4f);
+            const float most = yr::max(0.0f, float(rows_.size()) - shown);
+            v = yr::min(yr::max(std::floor(y / rowHeight_ + 1e-4f), 0.0f), most) * rowHeight_;
         }
         if (v == scroll_) { return; }
         scroll_ = v;
@@ -2078,12 +2078,12 @@ namespace yr::ui {
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
         const float x0 = rc.x + pd.left * s, y0 = rc.y + pd.top * s;
-        const float w = std::max(0.0f, rc.width - (pd.left + pd.right) * s), h = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float w = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), h = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
         const float rowPx = rowHeight_ * s, indentPx = indent_ * s;
         if (!(rowPx > 0)) { return; }
         const size_t first = size_t(scroll_ / rowHeight_ + 0.5f);
         const size_t shown = size_t(std::floor(h / rowPx + 1e-4f));
-        const size_t end = std::min(rows_.size(), first + shown);
+        const size_t end = yr::min(rows_.size(), first + shown);
         // 글자 크기: Text 와 같은 셈(비트맵이면 첫 글꼴의 가장 가까운 굽기)
         TextLayoutOptions o = options_;
         o.fonts = fonts_;
@@ -2122,7 +2122,7 @@ namespace yr::ui {
             if (showDrop && rows_[row] == dropItem_) {
                 Quad q;
                 q.color = dropColor_;
-                const float line = std::max(1.0f, std::round(2 * s));
+                const float line = yr::max(1.0f, std::round(2 * s));
                 const float lx = x0 + float(depths_[row]) * indentPx;
                 if (dropPlace_ == DropPlace::BEFORE) { q.rect = Rect{ lx, y, w - (lx - x0), line }; }
                 else if (dropPlace_ == DropPlace::AFTER) { q.rect = Rect{ lx, y + rowPx - line, w - (lx - x0), line }; }
@@ -2135,7 +2135,7 @@ namespace yr::ui {
             const float ax = x0 + float(depths_[row]) * indentPx;
             if (it.first != NONE) {
                 // 화살표: 조각 넷으로 세모(접힘 ▶, 펼침 ▼)
-                const float a = std::min(indentPx, rowPx) * 0.4f, q4 = a * 0.25f;
+                const float a = yr::min(indentPx, rowPx) * 0.4f, q4 = a * 0.25f;
                 const float cx = ax + indentPx * 0.5f, cy = y + rowPx * 0.5f;
                 for (int k = 0; k < 4; ++k) {
                     Quad q;
@@ -2303,7 +2303,7 @@ namespace yr::ui {
             }
             const bool has = at < rows_.size();
             if (k == Key::UP) { setSelected(rows_[has && at > 0 ? at - 1 : 0]); }
-            else if (k == Key::DOWN) { setSelected(rows_[has ? std::min(at + 1, rows_.size() - 1) : 0]); }
+            else if (k == Key::DOWN) { setSelected(rows_[has ? yr::min(at + 1, rows_.size() - 1) : 0]); }
             else if (k == Key::HOME) { setSelected(rows_[0]); }
             else if (k == Key::END) { setSelected(rows_.back()); }
             else if (!has) { setSelected(rows_[0]); }
@@ -2323,7 +2323,7 @@ namespace yr::ui {
                 if (rows_[i] != selected_) { continue; }
                 const Edges& pd = layout().padding;
                 const float view = (rect().height - (pd.top + pd.bottom) * s) / s;
-                const float fit = std::max(1.0f, std::floor(view / rowHeight_ + 1e-4f));
+                const float fit = yr::max(1.0f, std::floor(view / rowHeight_ + 1e-4f));
                 const float top = float(i) * rowHeight_;
                 if (top < scroll_) { setScroll(top); }
                 else if (top + rowHeight_ > scroll_ + fit * rowHeight_) { setScroll(top - (fit - 1) * rowHeight_); }
@@ -2651,8 +2651,8 @@ namespace yr::ui {
         const float s = r->scale();
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
-        const float w = std::max(0.0f, std::round(rc.width - (pd.left + pd.right) * s));
-        const float h = std::max(0.0f, std::round(rc.height - (pd.top + pd.bottom) * s));
+        const float w = yr::max(0.0f, std::round(rc.width - (pd.left + pd.right) * s));
+        const float h = yr::max(0.0f, std::round(rc.height - (pd.top + pd.bottom) * s));
         if (uint32_t(w) == pixelWidth_ && uint32_t(h) == pixelHeight_) { return; }
         pixelWidth_ = uint32_t(w);
         pixelHeight_ = uint32_t(h);

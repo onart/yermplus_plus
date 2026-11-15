@@ -2,7 +2,7 @@
 
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 
 namespace yr {
 
@@ -106,14 +106,14 @@ namespace yr {
         for(uint32_t i = 0; i < order.size(); ++i) { order[i] = i; }
         const String& blob = t.blob_;
         const Array<Entry>& entries = t.entries_;
-        std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+        yr::stableSort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
             return StringView(blob.data() + entries[a].keyOffset, entries[a].keyLength) < StringView(blob.data() + entries[b].keyOffset, entries[b].keyLength);
         });
         for(size_t i = 1; i < order.size(); ++i) {
             const Entry& a = entries[order[i - 1]];
             const Entry& b = entries[order[i]];
             if(StringView(blob.data() + a.keyOffset, a.keyLength) == StringView(blob.data() + b.keyOffset, b.keyLength)) {
-                if(errorLine) { *errorLine = entryLines[std::max(order[i - 1], order[i])]; }   // 뒤에 나온 줄
+                if(errorLine) { *errorLine = entryLines[yr::max(order[i - 1], order[i])]; }   // 뒤에 나온 줄
                 return Result::DUPLICATE_KEY;
             }
         }
@@ -126,7 +126,7 @@ namespace yr {
     }
 
     bool StringTable::find(StringView key, StringView* text) const {
-        auto it = std::lower_bound(entries_.begin(), entries_.end(), key, [this](const Entry& e, StringView k) {
+        auto it = yr::lowerBound(entries_.begin(), entries_.end(), key, [this](const Entry& e, StringView k) {
             return StringView(blob_.data() + e.keyOffset, e.keyLength) < k;
         });
         if(it == entries_.end() || StringView(blob_.data() + it->keyOffset, it->keyLength) != key) { return false; }

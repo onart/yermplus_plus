@@ -8,13 +8,13 @@
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <new>
 #include <type_traits>
 #include "../core/yr_unique_ptr.h"
+#include "../core/yr_algorithm.h"
 
 namespace yr {
 
@@ -157,7 +157,11 @@ namespace yr {
             }
             else { radixSort(fresh); }
             sorted.resize(old.size() + fresh.size());
-            std::merge(old.begin(), old.end(), fresh.begin(), fresh.end(), sorted.begin(), [this](const Entry& a, const Entry& b) { return less(a, b); });
+            // 두 정렬 줄 병합(같으면 old 먼저 — std::merge 와 같음)
+            size_t a = 0, b = 0, o = 0;
+            while (a < old.size() && b < fresh.size()) { sorted[o++] = less(fresh[b], old[a]) ? fresh[b++] : old[a++]; }
+            while (a < old.size()) { sorted[o++] = old[a++]; }
+            while (b < fresh.size()) { sorted[o++] = fresh[b++]; }
         }
     }
 
@@ -714,7 +718,7 @@ namespace yr {
                 const double pp = std::sqrt(p2 / 6.0);
                 const double b00 = (g00 - q) / pp, b11 = (g11 - q) / pp, b22 = (g22 - q) / pp, b01 = g01 / pp, b02 = g02 / pp, b12 = g12 / pp;
                 const double detB = b00 * (b11 * b22 - b12 * b12) - b01 * (b01 * b22 - b12 * b02) + b02 * (b01 * b12 - b11 * b02);
-                const double phi = std::acos(std::clamp(detB * 0.5, -1.0, 1.0)) / 3.0;
+                const double phi = std::acos(yr::clamp(detB * 0.5, -1.0, 1.0)) / 3.0;
                 lmax = q + 2.0 * pp * std::cos(phi);
                 lmin = q + 2.0 * pp * std::cos(phi + 2.0943951023931957);
             }
@@ -891,13 +895,13 @@ namespace yr {
         if (records) {
             const Block& semi = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
             recordDirty.assign(semi.dirtySlots.data(), semi.dirtySlots.size());
-            std::sort(recordDirty.begin(), recordDirty.end());
+            yr::sort(recordDirty.begin(), recordDirty.end());
         }
 
         // 세트 3 레이아웃: 동적 UBO 하나. 세트 호환은 타입별 개수로 판정하므로(레지스터는 파이프라인 쪽) 셰이더 없이 기술자로 만듭니다.
         ShaderSetLayout layout{};
-        std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-        std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+        yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+        yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
         layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
 
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
@@ -923,8 +927,8 @@ namespace yr {
                 buffer = Graphics::createUniformBuffer(o);
                 created = true;
             }
-            else if (std::max(n, b.reserved) > b.capacity) {
-                const uint32_t cap = std::max(std::max(n, b.reserved), b.capacity * 2);
+            else if (yr::max(n, b.reserved) > b.capacity) {
+                const uint32_t cap = yr::max(yr::max(n, b.reserved), b.capacity * 2);
                 UniformBufferCreationOptions o;
                 o.size = sizeof(SceneInstanceData);
                 o.count = cap;
@@ -974,7 +978,7 @@ namespace yr {
             }
             else {
                 // 바뀐 칸을 번호순으로 놓고 이어진 구간마다 한 번 올립니다. 빠진 뒤 남은 번호(n 이상)는 맨 뒤로 모입니다.
-                std::sort(b.dirtySlots.begin(), b.dirtySlots.end());
+                yr::sort(b.dirtySlots.begin(), b.dirtySlots.end());
                 const size_t k = b.dirtySlots.size();
                 for (size_t j = 0; j < k && b.dirtySlots[j] < n;) {
                     const uint32_t first = b.dirtySlots[j];
@@ -996,7 +1000,7 @@ namespace yr {
         bool grow = !recordBuffer;
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
             const Block& b = blocks[k];
-            need[k] = std::max(static_cast<uint32_t>(b.items.size()), k == 0 ? 0u : b.reserved);
+            need[k] = yr::max(static_cast<uint32_t>(b.items.size()), k == 0 ? 0u : b.reserved);
             if (need[k] > b.recordCapacity) { grow = true; }
         }
         uint32_t total = 0;
@@ -1011,7 +1015,7 @@ namespace yr {
             uint32_t cap[SCENE_MOTION_COUNT];
             uint32_t sum = 0;
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
-                cap[k] = need[k] > blocks[k].recordCapacity ? std::max(need[k], blocks[k].recordCapacity * 2) : blocks[k].recordCapacity;
+                cap[k] = need[k] > blocks[k].recordCapacity ? yr::max(need[k], blocks[k].recordCapacity * 2) : blocks[k].recordCapacity;
                 sum += cap[k];
             }
             StorageBufferCreationOptions o;
@@ -1087,7 +1091,7 @@ namespace yr {
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             Array<View3D*>& v = l.scene->views;
-            v.erase(std::find(v.begin(), v.end(), this));
+            v.erase(yr::find(v.begin(), v.end(), this));
         }
         for (const Target& t : targets) {
             if (!hasSuccessor(t.graph)) { continue; }   // 노드가 먼저 소멸함(또는 윗단이 키를 덮어씀): 건드리지 않음
@@ -1269,7 +1273,7 @@ namespace yr {
                 if (rp) { n = rp.targetLayout().samples; }
             }
             else { n = t.present->targetLayout().samples; }
-            most = std::max(most, n);
+            most = yr::max(most, n);
         }
         return most;
     }
@@ -1301,7 +1305,7 @@ namespace yr {
         for (const Link& l : links) {
             if (l.scene != scene) { continue; }
             Array<View3D*>& v = scene->views;
-            v.erase(std::find(v.begin(), v.end(), this));
+            v.erase(yr::find(v.begin(), v.end(), this));
             dropScene(scene);
             return;
         }
@@ -1453,7 +1457,7 @@ namespace yr {
     }
 
     uint32_t View3D::viewSlot(const RenderPass& pass, uint32_t sceneIndex) const {
-        if (sceneIndex >= std::max<size_t>(links.size(), 1)) {
+        if (sceneIndex >= yr::max<size_t>(links.size(), 1)) {
             YR_DEBUG_ALERT("View3D::viewSlot: 씬 번호가 범위 밖", sceneIndex);
             sceneIndex = 0;
         }
@@ -1573,7 +1577,7 @@ namespace yr {
 
     void View3D::execute() {
         // 먼저 소멸한 노드(또는 윗단이 키를 덮어써 이 보기를 당기지 않는 노드)는 목록에서 뺍니다.
-        targets.erase(std::remove_if(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
+        targets.erase(yr::removeIf(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
         for (Link& l : links) {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
             l.sorted[0].invalidate();
@@ -1644,7 +1648,7 @@ namespace yr {
         for (size_t i = 0; i < combos.size(); ++i) {
             const Combo& c = combos[i];
             const float w = float(c.width), h = float(c.height), aspect = w / h;
-            maxAspect = std::max(maxAspect, aspect);
+            maxAspect = yr::max(maxAspect, aspect);
             cmat4 proj;
             if (matrixMode) {
                 // STANDARD 행렬을 조합의 규약으로: y 뒤집기는 y 행의 부호, 깊이 -1~1 은 z' = 2z - w(저장 깊이가 STANDARD 의 z 와 같음).
@@ -1774,8 +1778,8 @@ namespace yr {
                     const SceneLightData& d = lv.data[i];
                     if (d.directionType.w == float(static_cast<uint32_t>(LightType::DIRECTIONAL))) { continue; }   // 아래에서 늘 넣음
                     const float dx = lv.cx[i] - eye.x, dy = lv.cy[i] - eye.y, dz = lv.cz[i] - eye.z;
-                    const float gap = std::max(std::sqrt(dx * dx + dy * dy + dz * dz) - lv.r[i], 0.01f);
-                    const float strength = d.colorIntensity.w * std::max(d.colorIntensity.x, std::max(d.colorIntensity.y, d.colorIntensity.z));
+                    const float gap = yr::max(std::sqrt(dx * dx + dy * dy + dz * dz) - lv.r[i], 0.01f);
+                    const float strength = d.colorIntensity.w * yr::max(d.colorIntensity.x, yr::max(d.colorIntensity.y, d.colorIntensity.z));
                     lightCandidates.pushBack({ strength / (gap * gap), static_cast<uint8_t>(k), i });
                 }
                 for (uint32_t i = 0; i < lv.count; ++i) {
@@ -1790,12 +1794,12 @@ namespace yr {
                 if (a.motion != b.motion) { return a.motion < b.motion; }
                 return a.index < b.index;
             };
-            const size_t blockCount = std::min<size_t>(lightCandidates.size(), SCENE_LIGHT_MAX);
-            const size_t chosen = clustered ? std::max(blockCount, std::min<size_t>(lightCandidates.size(), directional + clusterSceneLimit)) : blockCount;
+            const size_t blockCount = yr::min<size_t>(lightCandidates.size(), SCENE_LIGHT_MAX);
+            const size_t chosen = clustered ? yr::max(blockCount, yr::min<size_t>(lightCandidates.size(), directional + clusterSceneLimit)) : blockCount;
             if (lightCandidates.size() > chosen) {
-                std::nth_element(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), lightCandidates.end(), before);
+                yr::nthElement(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), lightCandidates.end(), before);
             }
-            std::sort(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), before);
+            yr::sort(lightCandidates.begin(), lightCandidates.begin() + std::ptrdiff_t(chosen), before);
             SceneLightBlock& lb = l.lights;
             lb.ambientSky = sc.ambientSky;
             lb.ambientGround = sc.ambientGround;
@@ -1811,7 +1815,7 @@ namespace yr {
                 const SceneLightBase& light = *sc.lightBlocks[c.motion].lights[c.index];
                 const uint32_t type = static_cast<uint32_t>(d.directionType.w + 0.5f);
                 const uint32_t want = type == static_cast<uint32_t>(LightType::DIRECTIONAL) ? light.shadowCount
-                    : type == static_cast<uint32_t>(LightType::SPOT) ? std::min(light.shadowCount, 1u) : 0u;
+                    : type == static_cast<uint32_t>(LightType::SPOT) ? yr::min(light.shadowCount, 1u) : 0u;
                 if (want == 0 || shadowUsed + want > SCENE_SHADOW_MAX) { continue; }
                 for (uint32_t k = 0; k < want; ++k) {
                     const ShadowSlot& from = light.shadowSlots[k];
@@ -1824,7 +1828,7 @@ namespace yr {
                 d.spot.w = float(want);
                 shadowUsed += want;
             }
-            lb.counts = uvec4(static_cast<uint32_t>(blockCount), shadowUsed, static_cast<uint32_t>(std::min(directional, blockCount)), 0);
+            lb.counts = uvec4(static_cast<uint32_t>(blockCount), shadowUsed, static_cast<uint32_t>(yr::min(directional, blockCount)), 0);
             // 광선 그림자 표시(머리말 "마스크"): 빛 번호(블록 번호)마다 한 비트.
             l.rayShadowBits.assign((blockCount + 31) / 32, 0u);
             for (size_t j = 0; j < blockCount; ++j) {
@@ -1845,7 +1849,7 @@ namespace yr {
                     }
                     l.clusterLights.pushBack(from);   // 블록 밖 빛은 씬 값 그대로(그림자 칸 -1·0)
                 }
-                l.rayShadowBits.resize(std::max(l.rayShadowBits.size(), (front + l.clusterLights.size() + 31) / 32), 0u);
+                l.rayShadowBits.resize(yr::max(l.rayShadowBits.size(), (front + l.clusterLights.size() + 31) / 32), 0u);
             }
         }
 
@@ -1878,12 +1882,12 @@ namespace yr {
                             const float size = occlusionPerspective ? radius * occlusionScale / centerDistance : radius * occlusionScale;
                             if (!inside && size < occlusionMinSize) { continue; }
                         }
-                        const float dx = std::max(std::fabs(px) - ov.ex[i], 0.0f), dy = std::max(std::fabs(py) - ov.ey[i], 0.0f);
-                        const float dz = std::max(std::fabs(pz) - ov.ez[i], 0.0f);
+                        const float dx = yr::max(std::fabs(px) - ov.ex[i], 0.0f), dy = yr::max(std::fabs(py) - ov.ey[i], 0.0f);
+                        const float dz = yr::max(std::fabs(pz) - ov.ez[i], 0.0f);
                         occluderCandidates.pushBack({ std::sqrt(dx * dx + dy * dy + dz * dz), static_cast<uint8_t>(k), i });
                     }
                 }
-                std::sort(occluderCandidates.begin(), occluderCandidates.end(), [](const OccluderCandidate& a, const OccluderCandidate& b) {
+                yr::sort(occluderCandidates.begin(), occluderCandidates.end(), [](const OccluderCandidate& a, const OccluderCandidate& b) {
                     if (a.distance != b.distance) { return a.distance < b.distance; }
                     if (a.motion != b.motion) { return a.motion < b.motion; }
                     return a.index < b.index;
@@ -2002,7 +2006,7 @@ namespace yr {
                 }
                 old = g;
             }
-            const size_t sceneCount = std::max<size_t>(links.size(), 1);
+            const size_t sceneCount = yr::max<size_t>(links.size(), 1);
             clusterWords.resize(sceneCount * combos.size());
             for (size_t sIndex = 0; sIndex < sceneCount; ++sIndex) {
                 const Array<SceneLightData>* lights = sIndex < links.size() ? &links[sIndex].clusterLights : nullptr;
@@ -2021,7 +2025,7 @@ namespace yr {
 
         // 8. 세트 1 칸((씬, 조합)마다, 씬이 없어도 씬 0 자리)과 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
         //    고르지 않은 빛 칸은 지난 값이 남아도 됩니다(셰이더는 counts.x 까지만 읽음).
-        const size_t sceneSlots = std::max<size_t>(links.size(), 1);
+        const size_t sceneSlots = yr::max<size_t>(links.size(), 1);
         slots.resize(sceneSlots * combos.size());
         for (size_t s = 0; s < sceneSlots; ++s) {
             for (size_t c = 0; c < combos.size(); ++c) {
@@ -2051,7 +2055,7 @@ namespace yr {
         const Texture atlas = shadowAtlas ? shadowAtlas : (emptyAtlasPass ? emptyAtlasPass.depthTarget() : Texture());
         if (n > capacity || (buffer && atlas.get() != setAtlas)) {
             const bool grow = n > capacity;
-            const uint32_t cap = grow ? std::max(n, capacity * 2) : capacity;
+            const uint32_t cap = grow ? yr::max(n, capacity * 2) : capacity;
             UniformBuffer nb = buffer;
             if (grow) {
                 UniformBufferCreationOptions o;
@@ -2064,8 +2068,8 @@ namespace yr {
             ShaderResourceSet ns;
             if (nb && atlas && shadowSampler) {
                 ShaderSetLayout layout{};
-                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 1;
@@ -2107,11 +2111,11 @@ namespace yr {
         //     (UBO 0 + 저장 버퍼 1 + 아틀라스 2 + 샘플러 3). UBO·아틀라스·저장 버퍼가 바뀌면 세트만 새로 만듭니다.
         if (clusterFrame && set) {
             uint32_t words = 1;
-            for (const Array<uint32_t>& w : clusterWords) { words = std::max(words, static_cast<uint32_t>(w.size())); }
+            for (const Array<uint32_t>& w : clusterWords) { words = yr::max(words, static_cast<uint32_t>(w.size())); }
             const uint32_t bytes = words * 4;
             const bool grow = n > clusterCapacity || bytes > clusterStride;
-            const uint32_t cap = n > clusterCapacity ? std::max(n, clusterCapacity * 2) : clusterCapacity;
-            const uint32_t stride = bytes > clusterStride ? std::max(bytes, clusterStride * 2) : clusterStride;
+            const uint32_t cap = n > clusterCapacity ? yr::max(n, clusterCapacity * 2) : clusterCapacity;
+            const uint32_t stride = bytes > clusterStride ? yr::max(bytes, clusterStride * 2) : clusterStride;
             StorageBuffer sb = clusterBuffer;
             if (grow) {
                 StorageBufferCreationOptions o;
@@ -2124,8 +2128,8 @@ namespace yr {
             ShaderResourceSet ns = clusterSet;
             if (sb && (grow || buffer.get() != clusterSetBuffer || atlas.get() != clusterSetAtlas)) {
                 ShaderSetLayout layout{};
-                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_STORAGE)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 1;
@@ -2192,8 +2196,8 @@ namespace yr {
             }
             if (l.rayQuerySet && tlas->get() == l.rayQueryTlas && buffer.get() == l.rayQueryBuffer && atlas.get() == l.rayQueryAtlas) { continue; }
             ShaderSetLayout layout{};
-            std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-            std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+            yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+            yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
             layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
             layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 1;
             layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 1;
@@ -2251,8 +2255,8 @@ namespace yr {
             }
             else if (!probeSet || std::memcmp(now, probeHandles, sizeof(now)) != 0) {
                 ShaderSetLayout layout{};
-                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
@@ -2324,8 +2328,8 @@ namespace yr {
                     rayShadowMask->guideTexture.get(), rayShadowMask->pointSampler.get() };
                 if (!rayMaskSet || std::memcmp(now, rayMaskHandles, sizeof(now)) != 0) {
                     ShaderSetLayout layout{};
-                    std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                    std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                    yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                    yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                     layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
                     layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                     layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
@@ -2374,8 +2378,8 @@ namespace yr {
                 rayShadowMask->guideTexture.get(), rayShadowMask->pointSampler.get() };
             if (!rayMaskClusterSet || std::memcmp(now, rayMaskClusterHandles, sizeof(now)) != 0) {
                 ShaderSetLayout layout{};
-                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
@@ -2441,8 +2445,8 @@ namespace yr {
             for (uint32_t i = 0; i < 12; ++i) { now[8 + i] = clip[i]->get(); }
             if (probeMaskParams && (!probeRayMaskSet || std::memcmp(now, probeRayMaskHandles, sizeof(now)) != 0)) {
                 ShaderSetLayout layout{};
-                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                 layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 2;      // 배열 하나(기록, 단어)
@@ -2632,7 +2636,7 @@ namespace yr {
             Array<const Mesh*> handles;
             for (size_t k = 0; k < instances.size(); ++k) {
                 const detail::GfxObject* m = instanceMesh[k]->get();
-                const auto found = std::find(meshes.begin(), meshes.end(), m);
+                const auto found = yr::find(meshes.begin(), meshes.end(), m);
                 meshOf[k] = static_cast<uint32_t>(found - meshes.begin());
                 if (found == meshes.end()) {
                     meshes.pushBack(m);
@@ -2670,8 +2674,8 @@ namespace yr {
                 }
             }
             uint32_t need = 0;
-            for (const AccelerationInstance& a : instances) { need = std::max(need, a.customIndex + 1); }
-            Array<uint32_t> words(size_t(std::max(need, 1u)) * 8, 0u);
+            for (const AccelerationInstance& a : instances) { need = yr::max(need, a.customIndex + 1); }
+            Array<uint32_t> words(size_t(yr::max(need, 1u)) * 8, 0u);
             const bool poolMatches = poolMeshes.size() == meshes.size();
             for (size_t k = 0; poolMatches && k < instances.size(); ++k) {
                 const PoolMesh& p = poolMeshes[meshOf[k]];
@@ -2691,7 +2695,7 @@ namespace yr {
                 const uint64_t bytes = words.size() * 4;
                 if (!table || bytes > tableBytes) {
                     StorageBufferCreationOptions o;
-                    o.size = static_cast<uint32_t>(std::max<uint64_t>(bytes, tableBytes * 2));
+                    o.size = static_cast<uint32_t>(yr::max<uint64_t>(bytes, tableBytes * 2));
                     o.fixed = false;
                     StorageBuffer made = Graphics::createStorageBuffer(o);
                     if (made) {
@@ -2718,7 +2722,7 @@ namespace yr {
         }
         if (same) { return; }
         if (!tlas || count > tlas.capacity()) {
-            const uint32_t cap = std::max(count, tlas ? tlas.capacity() * 2 : 16u);
+            const uint32_t cap = yr::max(count, tlas ? tlas.capacity() * 2 : 16u);
             AccelerationStructure t = Graphics::createTopLevel(cap);
             if (!t) {   // 지난 TLAS 그대로, 다음 씬 갱신에서 다시
                 if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !alerted) {
@@ -2831,7 +2835,7 @@ namespace yr {
     void ShadowAtlas::execute() {
         // 노드가 먼저 소멸했으면 보기를 만지지 않고 비웁니다. 보기가 먼저 소멸했거나(그 키 자리가 비거나 바뀜) 윗단이 키를 덮어쓴 칸은 뺍니다.
         if (!node || !hasSuccessor(node)) { entries.clear(); node = nullptr; return; }
-        entries.erase(std::remove_if(entries.begin(), entries.end(),
+        entries.erase(yr::removeIf(entries.begin(), entries.end(),
                                      [this](const Entry& e) { return node->getPredecessor(e.key) != static_cast<ExecGraph*>(e.view); }),
                       entries.end());
     }
@@ -3284,8 +3288,8 @@ namespace yr {
     void Scene2DBase::upload() {
         // 세트 3 레이아웃: 동적 UBO 하나. 세트 호환은 타입별 개수로 판정하므로(레지스터는 파이프라인 쪽) 셰이더 없이 기술자로 만듭니다.
         ShaderSetLayout layout{};
-        std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-        std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+        yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+        yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
         layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
 
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
@@ -3311,8 +3315,8 @@ namespace yr {
                 buffer = Graphics::createUniformBuffer(o);
                 created = true;
             }
-            else if (std::max(n, b.reserved) > b.capacity) {
-                const uint32_t cap = std::max(std::max(n, b.reserved), b.capacity * 2);
+            else if (yr::max(n, b.reserved) > b.capacity) {
+                const uint32_t cap = yr::max(yr::max(n, b.reserved), b.capacity * 2);
                 UniformBufferCreationOptions o;
                 o.size = sizeof(SceneInstanceData2D);
                 o.count = cap;
@@ -3362,7 +3366,7 @@ namespace yr {
             }
             else {
                 // 바뀐 칸을 번호순으로 놓고 이어진 구간마다 한 번 올립니다. 빠진 뒤 남은 번호(n 이상)는 맨 뒤로 모입니다.
-                std::sort(b.dirtySlots.begin(), b.dirtySlots.end());
+                yr::sort(b.dirtySlots.begin(), b.dirtySlots.end());
                 const size_t k = b.dirtySlots.size();
                 for (size_t j = 0; j < k && b.dirtySlots[j] < n;) {
                     const uint32_t first = b.dirtySlots[j];
@@ -3384,7 +3388,7 @@ namespace yr {
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             Array<View2D*>& v = l.scene->views;
-            v.erase(std::find(v.begin(), v.end(), this));
+            v.erase(yr::find(v.begin(), v.end(), this));
         }
         for (const Target& t : targets) {
             if (!hasSuccessor(t.graph)) { continue; }   // 노드가 먼저 소멸함(또는 윗단이 키를 덮어씀): 건드리지 않음
@@ -3433,7 +3437,7 @@ namespace yr {
         for (const Link& l : links) {
             if (l.scene != scene) { continue; }
             Array<View2D*>& v = scene->views;
-            v.erase(std::find(v.begin(), v.end(), this));
+            v.erase(yr::find(v.begin(), v.end(), this));
             dropScene(scene);
             return;
         }
@@ -3635,7 +3639,7 @@ namespace yr {
 
     void View2D::execute() {
         // 먼저 소멸한 노드(또는 윗단이 키를 덮어써 이 보기를 당기지 않는 노드)는 목록에서 뺍니다.
-        targets.erase(std::remove_if(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
+        targets.erase(yr::removeIf(targets.begin(), targets.end(), [this](const Target& t) { return !hasSuccessor(t.graph); }), targets.end());
         for (Link& l : links) {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
             l.sorted[0].invalidate();
@@ -3681,8 +3685,8 @@ namespace yr {
         for (size_t i = 0; i < combos.size(); ++i) {
             const Combo& c = combos[i];
             const float w = float(c.width), h = float(c.height);
-            maxWidth = std::max(maxWidth, w);
-            maxHeight = std::max(maxHeight, h);
+            maxWidth = yr::max(maxWidth, w);
+            maxHeight = yr::max(maxHeight, h);
             const cmat4 p = projectionPixels<cmat4>(w, h, c.clip);
             cmat3 proj(p._11, p._12, p._14,
                        p._21, p._22, p._24,
@@ -3706,7 +3710,7 @@ namespace yr {
         // 4. 세트 1 버퍼. 모자라면 두 배로 새로 만들고, 칸은 매 갱신 모두 올립니다.
         const uint32_t n = static_cast<uint32_t>(slots.size());
         if (n > capacity) {
-            const uint32_t cap = std::max(n, capacity * 2);
+            const uint32_t cap = yr::max(n, capacity * 2);
             UniformBufferCreationOptions o;
             o.size = sizeof(SceneViewData2D);
             o.count = cap;
@@ -3716,8 +3720,8 @@ namespace yr {
             ShaderResourceSet ns;
             if (nb) {
                 ShaderSetLayout layout{};
-                std::fill(std::begin(layout.d3d11Register), std::end(layout.d3d11Register), SHADER_NO_REGISTER);
-                std::fill(std::begin(layout.d3d12Register), std::end(layout.d3d12Register), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
                 layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
                 const UniformBuffer* buffers[1] = { &nb };
                 ShaderResourceSetCreationOptions so;

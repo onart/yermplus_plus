@@ -1,6 +1,6 @@
 #include "yr_material_asset.h"
 
-#include <algorithm>
+#include "yr_algorithm.h"
 #include <cstring>
 
 namespace yr {
@@ -93,7 +93,7 @@ namespace yr {
     }
 
     const MaterialProperty* MaterialAsset::find(const char* key) const noexcept {
-        auto it = std::lower_bound(properties_.begin(), properties_.end(), key,
+        auto it = yr::lowerBound(properties_.begin(), properties_.end(), key,
                                    [](const MaterialProperty& p, const char* k) { return p.key.compare(k) < 0; });
         if (it == properties_.end() || it->key.compare(key) != 0) { return nullptr; }
         return &*it;

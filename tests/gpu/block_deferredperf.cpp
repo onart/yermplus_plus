@@ -17,7 +17,7 @@
 #include "../../src/scene/yr_lit.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include "../../src/core/yr_unique_ptr.h"
@@ -32,7 +32,7 @@ namespace yr {
 
         double median(Array<double> v) {
             if (v.empty()) { return 0; }
-            std::sort(v.begin(), v.end());
+            yr::sort(v.begin(), v.end());
             return v[v.size() / 2];
         }
 

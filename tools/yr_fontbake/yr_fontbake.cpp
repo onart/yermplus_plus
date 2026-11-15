@@ -34,12 +34,12 @@
 #include <transcoder/basisu_transcoder.h>
 
 #include "yr_array.h"
+#include "yr_algorithm.h"
 #include "yr_map.h"
 #include "yr_font_format.h"
 #include "yr_string.h"
 #include "yr_time.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -257,7 +257,7 @@ namespace yrfb {
             }
             else if(key == "bitmap" || key == "sdf") {
                 yr::String v = val.clone();
-                std::replace(v.begin(), v.end(), ',', ' ');
+                for(char& c : v) { if(c == ',') { c = ' '; } }
                 std::istringstream items(std::string(v.data(), v.size()));
                 std::string item;
                 bool any = false;
@@ -293,8 +293,8 @@ namespace yrfb {
         for(const auto& r : st->ranges) {
             for(uint64_t cp = r.first; cp <= r.second; ++cp) { codepoints->pushBack(uint32_t(cp)); }
         }
-        std::sort(codepoints->begin(), codepoints->end());
-        codepoints->erase(std::unique(codepoints->begin(), codepoints->end()), codepoints->end());
+        yr::sort(codepoints->begin(), codepoints->end());
+        codepoints->erase(yr::unique(codepoints->begin(), codepoints->end()), codepoints->end());
         return true;
     }
 
@@ -433,7 +433,7 @@ namespace yrfb {
 
     // 0 ~ count−1 을 여러 스레드로. 결과는 일의 번호 자리에만 쓰므로 스레드 수와 무관합니다.
     template<class F> void parallelFor(uint32_t count, F&& f) {
-        const uint32_t threads = std::max(1u, std::min(count, std::thread::hardware_concurrency()));
+        const uint32_t threads = yr::max(1u, yr::min(count, std::thread::hardware_concurrency()));
         std::atomic<uint32_t> next{ 0 };
         yr::Array<std::thread> pool;
         for(uint32_t t = 0; t < threads; ++t) {
@@ -469,7 +469,7 @@ namespace yrfb {
                 yr::Array<uint8_t> cur = r8.clone();
                 uint32_t cw = w, ch = h;
                 while(cw > 1 || ch > 1) {
-                    const uint32_t nw = std::max(1u, cw / 2), nh = std::max(1u, ch / 2);
+                    const uint32_t nw = yr::max(1u, cw / 2), nh = yr::max(1u, ch / 2);
                     yr::Array<uint8_t> nxt(size_t(nw) * nh);
                     for(uint32_t y = 0; y < nh; ++y) {
                         for(uint32_t x = 0; x < nw; ++x) {
@@ -641,7 +641,7 @@ namespace yrfb {
         for(const auto& c : cpFont) { cpTable.pushBack({ c.first, compact[c.second] }); }
         yr::Array<yr::FontSubstitution> subTable;
         for(const auto& s : vertSubs) { subTable.pushBack({ compact[s.first], compact[s.second] }); }
-        std::sort(subTable.begin(), subTable.end(), [](const yr::FontSubstitution& a, const yr::FontSubstitution& b) { return a.from < b.from; });
+        yr::sort(subTable.begin(), subTable.end(), [](const yr::FontSubstitution& a, const yr::FontSubstitution& b) { return a.from < b.from; });
 
         // 커닝: 구운 글리프의 모든 쌍. 어느 표를 쓸지는 셰이핑 엔진의 규칙을 따릅니다.
         //   GPOS 에 `kern` 기능이 있으면: 그 기능의 조회 중 짝 조정(type 2, 확장 조회 type 9 안의 것 포함)을 직접 읽습니다.
@@ -849,11 +849,11 @@ namespace yrfb {
                 uint32_t usedW = 0, usedH = 0;
                 for(const stbrp_rect& r : todo) {
                     if(!r.was_packed) { rest.pushBack(r); continue; }
-                    usedW = std::max(usedW, uint32_t(r.x + r.w));
-                    usedH = std::max(usedH, uint32_t(r.y + r.h));
+                    usedW = yr::max(usedW, uint32_t(r.x + r.w));
+                    usedH = yr::max(usedH, uint32_t(r.y + r.h));
                 }
                 if(rest.size() == todo.size()) { return false; }   // 빈 페이지에 하나도 못 들어감(위에서 막았으므로 없음)
-                const uint32_t pw = std::max(4u, (usedW + 3) / 4 * 4), ph = std::max(4u, (usedH + 3) / 4 * 4);
+                const uint32_t pw = yr::max(4u, (usedW + 3) / 4 * 4), ph = yr::max(4u, (usedH + 3) / 4 * 4);
                 if(pages.size() >= yr::FONT_NO_PAGE) {
                     std::fprintf(stderr, "%s: 페이지가 너무 많습니다.\n", args.input.cStr());
                     return false;
@@ -871,7 +871,7 @@ namespace yrfb {
                 pages.pushBack(std::move(bp));
                 todo.swap(rest);
                 // stbrp 는 입력 순서를 섞어 돌려주므로, 다음 페이지의 입력 순서가 굽기마다 같도록 번호로 다시 줄 세웁니다.
-                std::sort(todo.begin(), todo.end(), [](const stbrp_rect& a, const stbrp_rect& b) { return a.id < b.id; });
+                yr::sort(todo.begin(), todo.end(), [](const stbrp_rect& a, const stbrp_rect& b) { return a.id < b.id; });
             }
             s.pageCount = uint32_t(pages.size()) - s.firstPage;
             if(s.pageCount == 0) {

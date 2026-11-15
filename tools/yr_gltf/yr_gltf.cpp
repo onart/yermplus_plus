@@ -40,13 +40,13 @@
 #include <mikktspace/mikktspace.h>
 
 #include "yr_array.h"
+#include "yr_algorithm.h"
 #include "yr_map.h"
 #include "yr_material_format.h"
 #include "yr_mesh_format.h"
 #include "yr_model_format.h"
 #include "yr_string.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -243,7 +243,7 @@ namespace yrgl {
             else return fail("모르는 키");
         }
         if(!hasVertex) { std::fprintf(stderr, "yr_gltf: %s: vertex 줄이 없습니다\n", file.cStr()); return false; }
-        if(std::none_of(d->vertex.begin(), d->vertex.end(), [](const VertexElement& v) { return v.semantic == 0; })) {
+        if(yr::findIf(d->vertex.begin(), d->vertex.end(), [](const VertexElement& v) { return v.semantic == 0; }) == d->vertex.end()) {
             std::fprintf(stderr, "yr_gltf: %s: vertex 에 POSITION 이 없습니다\n", file.cStr());
             return false;
         }
@@ -270,13 +270,13 @@ namespace yrgl {
         bool any = false;
         void add(const float* p) {
             if(!any) { for(int k = 0; k < 3; ++k) { mn[k] = mx[k] = p[k]; } any = true; return; }
-            for(int k = 0; k < 3; ++k) { mn[k] = std::min(mn[k], p[k]); mx[k] = std::max(mx[k], p[k]); }
+            for(int k = 0; k < 3; ++k) { mn[k] = yr::min(mn[k], p[k]); mx[k] = yr::max(mx[k], p[k]); }
         }
         /// add 를 다 한 뒤 같은 점들로 반지름을 셉니다.
         void radius(const float* p, float* r2) const {
             float d2 = 0;
             for(int k = 0; k < 3; ++k) { const float c = (mn[k] + mx[k]) * 0.5f; d2 += (p[k] - c) * (p[k] - c); }
-            *r2 = std::max(*r2, d2);
+            *r2 = yr::max(*r2, d2);
         }
         MeshBounds finish(float r2) const {
             MeshBounds b{};
@@ -646,7 +646,7 @@ namespace yrgl {
             const yr::String name = outName(i, data->materials[i].name);
             materialPaths[i] = args.path + "/materials/" + name;
             yr::Array<Property>& props = materialProps[i];
-            std::sort(props.begin(), props.end(), [](const Property& a, const Property& b) { return a.key < b.key; });
+            yr::sort(props.begin(), props.end(), [](const Property& a, const Property& b) { return a.key < b.key; });
             for(size_t j = 1; j < props.size(); ++j) {
                 if(props[j].key == props[j - 1].key) { std::fprintf(stderr, "yr_gltf: 머티리얼 %s 에 같은 키가 둘: %s\n", name.cStr(), props[j].key.cStr()); return false; }
             }
@@ -863,7 +863,7 @@ namespace yrgl {
                     if(cgltf_accessor_unpack_floats(acc[a], f.data(), f.size()) != f.size()) { std::fprintf(stderr, "yr_gltf: 메시 %s: 접근자 풀기 실패\n", mesh.name.cStr()); return false; }
                     for(size_t i = 0; i < count; ++i) {
                         float* dst = a == 0 ? pv[i].pos : a == 1 ? pv[i].nrm : a == 2 ? pv[i].tan : a == 3 ? pv[i].uv0 : a == 4 ? pv[i].uv1 : a == 5 ? pv[i].col : a == 6 ? pv[i].jnt : pv[i].wgt;
-                        for(size_t c = 0; c < std::min(n, comps[a]); ++c) { dst[c] = f[i * n + c]; }
+                        for(size_t c = 0; c < yr::min(n, comps[a]); ++c) { dst[c] = f[i * n + c]; }
                     }
                 }
                 // 인덱스(없으면 차례), strip·fan 은 목록으로
@@ -971,7 +971,7 @@ namespace yrgl {
                 vtx.insert(vtx.end(), pv.begin(), pv.end());
                 PartInfo part{ uint32_t(idx.size()), uint32_t(pi.size()), 0 };
                 for(uint32_t i : pi) { idx.pushBack(base + i); }
-                const auto found = std::find(slotMaterials.begin(), slotMaterials.end(), prim.material);
+                const auto found = yr::find(slotMaterials.begin(), slotMaterials.end(), prim.material);
                 part.slot = uint32_t(found - slotMaterials.begin());
                 if(found == slotMaterials.end()) { slotMaterials.pushBack(prim.material); }
                 parts.pushBack(part);
@@ -1002,7 +1002,7 @@ namespace yrgl {
                     size_t n = meshopt_simplify(dst.data(), idx.data() + src.first, src.count, vtx[0].pos, vtx.size(), sizeof(Vtx), target, relError, 0, &err);
                     dst.resize(n);
                     if(args.optimize && n > 0) { meshopt_optimizeVertexCache(dst.data(), dst.data(), n, vtx.size()); }
-                    levelError = std::max(levelError, err * simplifyScale);
+                    levelError = yr::max(levelError, err * simplifyScale);
                     lodParts.pushBack(PartInfo{ uint32_t(idx.size()), uint32_t(n), src.slot });
                     idx.insert(idx.end(), dst.begin(), dst.end());
                 }

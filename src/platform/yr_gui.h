@@ -14,7 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
+#include "../core/yr_function.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #include "../core/yr_ticket_vector.h"
@@ -84,14 +84,14 @@ namespace yr {
     };
 
     /// 키 콜백. 등록한 키가 눌리거나(down = true) 떼일 때 불립니다. 길게 눌러 생기는 반복은 오지 않습니다.
-    using KeyCallback = std::function<void(Key key, bool down)>;
+    using KeyCallback = Function<void(Key key, bool down)>;
     /// 창(프레임버퍼) 크기 콜백. 최소화 등으로 0 이 될 수 있습니다.
-    using ResizeCallback = std::function<void(int width, int height)>;
+    using ResizeCallback = Function<void(int width, int height)>;
     /// 문자 콜백. 확정된 문자 하나(유니코드 코드 포인트)마다 불립니다. 제어 문자(U+0000~001F, U+007F~009F)와
     /// 서로게이트는 오지 않습니다(엔터·백스페이스·탭은 키 입력으로 봅니다). IME 조합 중인 글자도 오지 않습니다.
-    using TextCallback = std::function<void(char32_t codepoint)>;
+    using TextCallback = Function<void(char32_t codepoint)>;
     /// 클립보드 읽기 콜백. 글이 없거나 읽지 못했으면 빈 문자열입니다. 문자열은 콜백 동안만 유효합니다.
-    using ClipboardCallback = std::function<void(const char* textu8, size_t length)>;
+    using ClipboardCallback = Function<void(const char* textu8, size_t length)>;
 
     /// 연속된 원소를 range-for 로 읽기 위한 얇은 범위.
     template<class T>

@@ -33,7 +33,7 @@
 // 경로(12-5): 요청의 파일 경로는 프로젝트 폴더 안만(ProjectPaths::inside — 정규화·심볼릭 링크·정션을 푼 뒤 견줌).
 
 #include <cstdint>
-#include <functional>
+#include "../../src/core/yr_function.h"
 #include "../../src/core/yr_shared_ptr.h"
 #include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_array.h"
@@ -139,14 +139,14 @@ namespace yr::tool {
         virtual bool humanEditing() const = 0;
         /// 장을 엽니다(create = 새 장, discard = 저장 안 한 변경 버림). 경로는 assets 기준이고 이미 프로젝트 안으로 확인됨.
         /// 끝나면 done(성공, 오류 글) — 같은 tick 이나 다음 tick.
-        virtual void openStage(const String& path, bool create, bool discard, std::function<void(bool, const String&)> done) = 0;
+        virtual void openStage(const String& path, bool create, bool discard, Function<void(bool, const String&)> done) = 0;
         virtual Selection& selected() = 0;
         /// 장·선택이 바뀜(트리·인스펙터 다시).
         virtual void changed() = 0;
         /// 뷰포트 픽셀을 누른 것처럼 고름. done(고른 노드 (범위, 번호) — 없으면 (0, 0)). 뷰포트가 없으면 false.
-        virtual bool pick(float x, float y, bool ctrl, bool shift, bool alt, std::function<void(Selection::Node)> done) = 0;
+        virtual bool pick(float x, float y, bool ctrl, bool shift, bool alt, Function<void(Selection::Node)> done) = 0;
         /// 뷰포트 그림(겹그리기까지)을 PNG 로. done(성공, 너비, 높이, PNG 바이트). 뷰포트가 없으면 false.
-        virtual bool captureView(std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> done) = 0;
+        virtual bool captureView(Function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> done) = 0;
         /// 툴 카메라(장 카메라로 보는 중이면 nullptr).
         virtual ToolCamera* viewCamera() = 0;
         /// 선택(없으면 장 전체)에 카메라를 맞춤(다음 프레임).
@@ -161,13 +161,13 @@ namespace yr::tool {
         virtual void notice(const String& text) = 0;
         /// 고쳐 쓰기(spec-17 T4): 팩들(절대 경로, 비우면 붙인 것 모두)을 다시 붙이고 바뀐 애셋을 다시 읽어 맞바꿈. 끝나면 done(결과 JSON
         /// {"packs", "swapped", "failed", "later"}) — 같은 tick 이나 뒤의 프레임 맨 앞.
-        virtual void reloadAssets(const Array<String>& packs, std::function<void(Json)> done) = 0;
+        virtual void reloadAssets(const Array<String>& packs, Function<void(Json)> done) = 0;
     };
 
     /// 메인 스레드 처리기.
     class Requests {
     public:
-        using Done = std::function<void(const Reply&)>;
+        using Done = Function<void(const Reply&)>;
         explicit Requests(RequestHost& host) : host_(host) {}
 
         /// 사람 편집 기다림 상한(툴 설정 external.humanWaitSeconds — P7).

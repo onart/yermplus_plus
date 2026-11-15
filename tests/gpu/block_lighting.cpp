@@ -19,7 +19,7 @@
 #include "yr_gputest_stages_yrpack.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -181,14 +181,14 @@ namespace yr {
                         bool any = false;
                         for (int c = 0; c < 3; ++c) {
                             const float a = value(x, y, c), b = value(x + half, y, c);
-                            const float tol = hdr ? 0.02f + 0.03f * std::max(std::abs(a), std::abs(b)) : 3.0f;
-                            pixelWorst = std::max(pixelWorst, std::abs(a - b) / tol);
-                            worstAbs = std::max(worstAbs, std::abs(a - b));
+                            const float tol = hdr ? 0.02f + 0.03f * yr::max(std::abs(a), std::abs(b)) : 3.0f;
+                            pixelWorst = yr::max(pixelWorst, std::abs(a - b) / tol);
+                            worstAbs = yr::max(worstAbs, std::abs(a - b));
                             any = any || b > (hdr ? 0.02f : 8.0f);
                         }
                         lit += any ? 1u : 0u;
                         if (pixelWorst > 1.0f && over++ == 0) { firstX = x; firstY = y; }
-                        worst = std::max(worst, pixelWorst);
+                        worst = yr::max(worst, pixelWorst);
                     }
                 }
                 const uint32_t total = half * H, allow = total / 1000;

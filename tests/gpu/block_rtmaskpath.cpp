@@ -25,7 +25,7 @@
 #include "../../src/math/yr_projection.h"
 #include "subpass_full_vert_yrsh.h"
 #include "rtmaskpath_blit_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -287,8 +287,8 @@ namespace yr {
                         float sa = 0.0f, sb = 0.0f;
                         for (int c = 0; c < 3; ++c) {
                             const float va = a[i * 3 + c], vb = b[i * 3 + c];
-                            bad = bad || std::abs(va - vb) > 0.02f + 0.03f * std::max(std::abs(va), std::abs(vb));
-                            d.worst = std::max(d.worst, std::abs(va - vb));
+                            bad = bad || std::abs(va - vb) > 0.02f + 0.03f * yr::max(std::abs(va), std::abs(vb));
+                            d.worst = yr::max(d.worst, std::abs(va - vb));
                             any = any || vb > 0.02f;
                             sa += va;
                             sb += vb;

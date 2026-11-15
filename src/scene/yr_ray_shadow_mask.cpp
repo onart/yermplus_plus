@@ -7,7 +7,7 @@
 #include "scene/ray_shadow_mask_count_comp_yrsh.h"
 #include "scene/ray_shadow_mask_cluster_count_comp_yrsh.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cstring>
 
 namespace yr {
@@ -83,7 +83,7 @@ namespace yr {
             return false;
         }
         input = in;
-        fit(std::max(layerCapacity, 1u));
+        fit(yr::max(layerCapacity, 1u));
         return true;
     }
 
@@ -93,7 +93,7 @@ namespace yr {
             return false;
         }
         resolution = r;
-        fit(std::max(layerCapacity, 1u));
+        fit(yr::max(layerCapacity, 1u));
         return true;
     }
 
@@ -184,10 +184,10 @@ namespace yr {
         clustered = false;
         const AccelerationStructure& tlas = accel ? accel->topLevel() : AccelerationStructure();
         if (!isCreated() || !viewBuffer || !tlas) { return false; }
-        const uint32_t layers = std::max(1u, (lightCount + 31) / 32);
+        const uint32_t layers = yr::max(1u, (lightCount + 31) / 32);
         if (!fit(layers)) { return false; }
         // 표시 비트: 모자라면 늘리고(두 배), 이번 빛 수만큼 씁니다(나머지는 셰이더가 읽지 않음).
-        const uint32_t need = std::max(1u, static_cast<uint32_t>(bits.size()));
+        const uint32_t need = yr::max(1u, static_cast<uint32_t>(bits.size()));
         if (need > castWords) {
             uint32_t n = castWords;
             while (n < need) { n *= 2; }

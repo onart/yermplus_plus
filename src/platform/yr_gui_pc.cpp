@@ -11,11 +11,11 @@
 #include <thread>
 #include <mutex>
 #include <future>
-#include <functional>
+#include "../core/yr_function.h"
 #include "../core/yr_array.h"
 #include "../core/yr_string.h"
 #include <string>
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <iterator>
 #include <filesystem>
 
@@ -159,11 +159,11 @@ namespace yr {
         std::thread guiThread;
         std::thread::id guiThreadId;
         std::mutex commandsMtx;
-        Array<std::function<void()>> commands;
+        Array<Function<void()>> commands;
         bool stopping = false;   // 이벤트 스레드만 읽고 씀(명령 안에서 세움)
 
         void runCommands(){
-            Array<std::function<void()>> todo;
+            Array<Function<void()>> todo;
             {
                 std::lock_guard lock(commandsMtx);
                 todo.swap(commands);
@@ -172,7 +172,7 @@ namespace yr {
         }
 
         void guiThreadMain(std::promise<bool>* ready){
-            std::fill(std::begin(cursorCache), std::end(cursorCache), nullptr);
+            yr::fill(cursorCache, cursorCache + sizeof(cursorCache) / sizeof(cursorCache[0]), nullptr);
             if(!glfwInit()){
                 LOGHERE;
                 logGLFWError("Failed to initialize GLFW");
@@ -539,7 +539,7 @@ namespace yr {
 #if defined(YR_PLATFORM_WINDOWS)
         if(!startGuiThread()) return pWindow(nullptr);
 #else
-        if(WindowValue::GLFWinstances == 0u) std::fill(std::begin(cursorCache), std::end(cursorCache), nullptr);
+        if(WindowValue::GLFWinstances == 0u) yr::fill(cursorCache, cursorCache + sizeof(cursorCache) / sizeof(cursorCache[0]), nullptr);
         if(!glfwInit()){
             LOGHERE;
             logGLFWError("Failed to initialize GLFW");
@@ -594,17 +594,17 @@ namespace yr {
         // GLFW 쪽: 창을 부수고, 아직 넘기지 않은 이 창의 레코드와 최신값을 버립니다.
         onGuiThread([v]{
             glfwDestroyWindow(v->handle);
-            liveWindows.erase(std::remove(liveWindows.begin(), liveWindows.end(), v), liveWindows.end());
-            eventsA.erase(std::remove_if(eventsA.begin(), eventsA.end(), [v](const WindowEvent& e){ return e.window == v; }), eventsA.end());
+            liveWindows.erase(yr::removeIf(liveWindows.begin(), liveWindows.end(), [&](const auto& e_) { return e_ == v; }), liveWindows.end());
+            eventsA.erase(yr::removeIf(eventsA.begin(), eventsA.end(), [v](const WindowEvent& e){ return e.window == v; }), eventsA.end());
         });
         // 메인 쪽: 넘어온 레코드에서도 이 창을 지웁니다.
         auto isV = [v](const WindowEvent& e){ return e.window == v; };
         {
             std::lock_guard lock(eventsMtx);
-            eventsB.erase(std::remove_if(eventsB.begin(), eventsB.end(), isV), eventsB.end());
+            eventsB.erase(yr::removeIf(eventsB.begin(), eventsB.end(), isV), eventsB.end());
         }
-        eventsC.erase(std::remove_if(eventsC.begin(), eventsC.end(), isV), eventsC.end());
-        openWindows.erase(std::remove(openWindows.begin(), openWindows.end(), v), openWindows.end());
+        eventsC.erase(yr::removeIf(eventsC.begin(), eventsC.end(), isV), eventsC.end());
+        openWindows.erase(yr::removeIf(openWindows.begin(), openWindows.end(), [&](const auto& e_) { return e_ == v; }), openWindows.end());
         delete v;
         p = nullptr;
         if(--WindowValue::GLFWinstances == 0u){

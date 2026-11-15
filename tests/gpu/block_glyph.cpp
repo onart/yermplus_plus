@@ -21,7 +21,7 @@
 #include "../../src/core/yr_log.h"
 #include "../../src/platform/yr_file.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -47,7 +47,7 @@ namespace yr {
             h.glyphCount = uint32_t(f.glyphs.size()); h.strikeCount = uint32_t(f.strikes.size()); h.pageCount = 1;
             Array<FontCodepoint> cps;
             for (uint32_t g = 1; g < f.codepoints.size(); ++g) { if (f.codepoints[g]) { cps.pushBack({ f.codepoints[g], g }); } }
-            std::sort(cps.begin(), cps.end(), [](const FontCodepoint& a, const FontCodepoint& b) { return a.codepoint < b.codepoint; });
+            yr::sort(cps.begin(), cps.end(), [](const FontCodepoint& a, const FontCodepoint& b) { return a.codepoint < b.codepoint; });
             h.codepointCount = uint32_t(cps.size());
             Array<uint8_t> o(sizeof(h));
             auto put = [&](const void* p, size_t n) { o.insert(o.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
@@ -142,8 +142,8 @@ namespace yr {
                     uint32_t n = 0;
                     for (const GlyphQuad& q : L.quads()) {
                         if (q.font != f || q.page != 0) { continue; }
-                        want.min.x = std::min(want.min.x, q.x); want.min.y = std::min(want.min.y, q.y);
-                        want.max.x = std::max(want.max.x, q.x + q.width); want.max.y = std::max(want.max.y, q.y + q.height);
+                        want.min.x = yr::min(want.min.x, q.x); want.min.y = yr::min(want.min.y, q.y);
+                        want.max.x = yr::max(want.max.x, q.x + q.width); want.max.y = yr::max(want.max.y, q.y + q.height);
                         ++n;
                     }
                     const AABB2D& got = p.run->bounds();
@@ -190,8 +190,8 @@ namespace yr {
                                 float u, v;
                                 if (!q.rotated) { u = q.u0 + (q.u1 - q.u0) * fx; v = q.v0 + (q.v1 - q.v0) * fy; }
                                 else { u = q.u0 + (q.u1 - q.u0) * fy; v = q.v1 + (q.v0 - q.v1) * fx; }
-                                const uint32_t tx = std::min(uint32_t(u * b.hf->pageWidth), b.hf->pageWidth - 1);
-                                const uint32_t ty = std::min(uint32_t(v * b.hf->pageHeight), b.hf->pageHeight - 1);
+                                const uint32_t tx = yr::min(uint32_t(u * b.hf->pageWidth), b.hf->pageWidth - 1);
+                                const uint32_t ty = yr::min(uint32_t(v * b.hf->pageHeight), b.hf->pageHeight - 1);
                                 const float a = src[3] * b.hf->page[size_t(ty) * b.hf->pageWidth + tx] / 255.0f;
                                 float* r = &ref[(size_t(Y) * W + X) * 4];
                                 for (int k = 0; k < 3; ++k) { r[k] = src[k] * a + r[k] * (1 - a); }
@@ -214,8 +214,8 @@ namespace yr {
                         const float cx = q.x + s.at.x + q.width * 0.5f, cy = q.y + s.at.y + q.height * 0.5f, R = 16.0f * scale;
                         const int x0 = int(std::floor(q.x + s.at.x)) - 1, y0 = int(std::floor(q.y + s.at.y)) - 1;
                         const int x1 = int(std::ceil(q.x + s.at.x + q.width)) + 1, y1 = int(std::ceil(q.y + s.at.y + q.height)) + 1;
-                        for (int Y = std::max(y0, 0); Y < std::min(y1, int(H)); ++Y) {
-                            for (int X = std::max(x0, 0); X < std::min(x1, int(W)); ++X) {
+                        for (int Y = yr::max(y0, 0); Y < yr::min(y1, int(H)); ++Y) {
+                            for (int X = yr::max(x0, 0); X < yr::min(x1, int(W)); ++X) {
                                 const float dx = X + 0.5f - cx, dy = Y + 0.5f - cy, d = std::sqrt(dx * dx + dy * dy);
                                 const float sd = R - d;
                                 const size_t i = size_t(Y) * W + X;
@@ -225,7 +225,7 @@ namespace yr {
                                 }
                                 else if (sd > -1.5f) {
                                     const float nx = d > 0 ? std::abs(dx / d) : 1.0f, ny = d > 0 ? std::abs(dy / d) : 0.0f;
-                                    want[i] = std::clamp(sd / (nx + ny) + 0.5f, 0.0f, 1.0f);
+                                    want[i] = yr::clamp(sd / (nx + ny) + 0.5f, 0.0f, 1.0f);
                                     kind[i] = 3; ++sdfEdge;
                                 }
                             }
@@ -243,7 +243,7 @@ namespace yr {
                             // 덮임 = (G − 배경 G) / (글자 G − 배경 G), 글자 G 192·배경 64.
                             const float cov = (float(q[1]) - 64.0f) / (192.0f - 64.0f);
                             const float e = std::abs(cov - want[i]);
-                            edgeMax = std::max(edgeMax, e);
+                            edgeMax = yr::max(edgeMax, e);
                             if (e > 0.25f) {
                                 if (edgeOver < 5) { std::printf("[glyph] sdf edge (%u,%u) coverage %.3f want %.3f\n", X, Y, cov, want[i]); }
                                 ++edgeOver;
@@ -251,7 +251,7 @@ namespace yr {
                             continue;
                         }
                         int diff = 0;
-                        for (int k = 0; k < 4; ++k) { diff = std::max(diff, std::abs(int(q[k]) - int(std::lround(std::clamp(ref[i * 4 + k], 0.0f, 1.0f) * 255.0f)))); }
+                        for (int k = 0; k < 4; ++k) { diff = yr::max(diff, std::abs(int(q[k]) - int(std::lround(yr::clamp(ref[i * 4 + k], 0.0f, 1.0f) * 255.0f)))); }
                         ++checked;
                         if (diff > TOLERANCE) {
                             if (over < 5) { std::printf("[glyph] (%u,%u) kind %u got %u %u %u %u\n", X, Y, unsigned(kind[i]), q[0], q[1], q[2], q[3]); }
@@ -317,7 +317,7 @@ namespace yr {
                 for (uint32_t y = 0; y < 64; ++y) {
                     for (uint32_t x = 0; x < 64; ++x) {
                         const float dx = x + 0.5f - 20.0f, dy = y + 0.5f - 20.0f;
-                        const float v = std::clamp(0.5f + (16.0f - std::sqrt(dx * dx + dy * dy)) / 8.0f, 0.0f, 1.0f);
+                        const float v = yr::clamp(0.5f + (16.0f - std::sqrt(dx * dx + dy * dy)) / 8.0f, 0.0f, 1.0f);
                         b.page[y * 64 + x] = x < 40 && y < 40 ? uint8_t(std::lround(v * 255.0f)) : 0;
                     }
                 }

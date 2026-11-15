@@ -4,7 +4,7 @@
 #include "../font/yr_text_layout.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 
@@ -47,8 +47,8 @@ namespace yr::ui {
             // 컬링: 화면 경계 상자가 클립의 경계 상자와 겹치지 않으면 넣지 않음.
             const float xs[4] = { o.x, o.x + ax, o.x + bx, o.x + ax + bx };
             const float ys[4] = { o.y, o.y + ay, o.y + by, o.y + ay + by };
-            const float x0 = std::min(std::min(xs[0], xs[1]), std::min(xs[2], xs[3])), x1 = std::max(std::max(xs[0], xs[1]), std::max(xs[2], xs[3]));
-            const float y0 = std::min(std::min(ys[0], ys[1]), std::min(ys[2], ys[3])), y1 = std::max(std::max(ys[0], ys[1]), std::max(ys[2], ys[3]));
+            const float x0 = yr::min(yr::min(xs[0], xs[1]), yr::min(xs[2], xs[3])), x1 = yr::max(yr::max(xs[0], xs[1]), yr::max(xs[2], xs[3]));
+            const float y0 = yr::min(yr::min(ys[0], ys[1]), yr::min(ys[2], ys[3])), y1 = yr::max(yr::max(ys[0], ys[1]), yr::max(ys[2], ys[3]));
             const Rect& c = e.cull_;
             if (x1 <= c.x || x0 >= c.x + c.width || y1 <= c.y || y0 >= c.y + c.height) { return; }
             const Affine& m = e.clipMap_;
@@ -70,7 +70,7 @@ namespace yr::ui {
         const float f[20] = { o.x, o.y, ax, ay, bx, by, clip[0], clip[1], clip[2], clip[3], clip[4], clip[5],
                               q.u0, q.v0, q.u1, q.v1, kind, q.sdfEdge, q.insetU, q.insetV };
         const float alpha = std::round(float(q.color >> 24) * e.drawOpacity_);
-        const uint8_t rgba[4] = { uint8_t(q.color), uint8_t(q.color >> 8), uint8_t(q.color >> 16), uint8_t(std::clamp(alpha, 0.0f, 255.0f)) };
+        const uint8_t rgba[4] = { uint8_t(q.color), uint8_t(q.color >> 8), uint8_t(q.color >> 16), uint8_t(yr::clamp(alpha, 0.0f, 255.0f)) };
         const size_t at = instances_.size();
         instances_.resize(at + INSTANCE_STRIDE);
         std::memcpy(instances_.data() + at, f, sizeof(f));
@@ -136,8 +136,8 @@ namespace yr::ui {
             q.u0 = g.u0; q.v0 = g.v0; q.u1 = g.u1; q.v1 = g.v1;
             q.sdfEdge = strike.sdfOnEdge;
             q.rotated = g.rotated;
-            q.insetU = 0.5f / float(std::max(1u, font.pageWidth(g.page)));
-            q.insetV = 0.5f / float(std::max(1u, font.pageHeight(g.page)));
+            q.insetU = 0.5f / float(yr::max(1u, font.pageWidth(g.page)));
+            q.insetV = 0.5f / float(yr::max(1u, font.pageHeight(g.page)));
             q.texture = &font.page(g.page);
             add(e, q);
         }

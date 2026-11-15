@@ -1,6 +1,6 @@
 #include "yr_tool_selection.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 
 namespace yr::tool {
 
@@ -11,7 +11,7 @@ namespace yr::tool {
 
     void Selection::toggle(const Node& n) {
         if (!n.second) { return; }
-        const auto it = std::find(nodes_.begin(), nodes_.end(), n);
+        const auto it = yr::find(nodes_.begin(), nodes_.end(), n);
         if (it != nodes_.end()) { nodes_.erase(it); }
         else { nodes_.pushBack(n); }
     }
@@ -23,14 +23,14 @@ namespace yr::tool {
     }
 
     void Selection::remove(const Node& n) {
-        nodes_.erase(std::remove(nodes_.begin(), nodes_.end(), n), nodes_.end());
+        nodes_.erase(yr::removeIf(nodes_.begin(), nodes_.end(), [&](const auto& e_) { return e_ == n; }), nodes_.end());
     }
 
-    bool Selection::contains(const Node& n) const { return std::find(nodes_.begin(), nodes_.end(), n) != nodes_.end(); }
+    bool Selection::contains(const Node& n) const { return yr::find(nodes_.begin(), nodes_.end(), n) != nodes_.end(); }
 
     size_t Selection::prune(const Stage& stage) {
         const size_t before = nodes_.size();
-        nodes_.erase(std::remove_if(nodes_.begin(), nodes_.end(), [&](const Node& n) { return stage.findId(n.first, n.second) == Stage::NONE; }),
+        nodes_.erase(yr::removeIf(nodes_.begin(), nodes_.end(), [&](const Node& n) { return stage.findId(n.first, n.second) == Stage::NONE; }),
                      nodes_.end());
         return before - nodes_.size();
     }

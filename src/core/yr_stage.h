@@ -34,7 +34,7 @@
 // 스레드: 전부 tick 스레드 전용입니다(ECS 와 같음). 등록표는 장이 놓이는 동안(비동기 load 면 다 놓일 때까지) 살아 있어야 합니다.
 
 #include <cstdint>
-#include <functional>
+#include "yr_function.h"
 #include <initializer_list>
 #include "yr_unique_ptr.h"
 #include <type_traits>
@@ -90,7 +90,7 @@ namespace yr {
         AssetRef<T> ref;
     };
     /// 애셋 칸 주문의 끝 알림. 성공이면 hold 가 차 있습니다.
-    using StageAssetDone = std::function<void(UniquePtr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail)>;
+    using StageAssetDone = Function<void(UniquePtr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail)>;
     /// T 의 애셋 칸 주문(StageFieldDesc::assetLoad 자리). 성공하면 StageAssetRef<T> 를 넘깁니다.
     template<class T> struct StageAssetOrder {
         static AssetOrder load(AssetManager& assets, const char* path, StageAssetDone done) {

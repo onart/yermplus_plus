@@ -6,7 +6,7 @@
 #define STB_VORBIS_HEADER_ONLY
 #include <stb/stb_vorbis.c>
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cstring>
 #include "../core/yr_string.h"
 #include "../core/yr_unique_ptr.h"
@@ -25,7 +25,7 @@ namespace yr::detail {
         /// 파일 끝 쪽의 마지막 ogg 페이지에서 granule 위치(= 전체 샘플 수)를 읽습니다. 못 찾으면 0.
         uint64_t lastGranule(AssetStream& file) {
             const int64_t size = file.size();
-            const int64_t tail = std::min<int64_t>(size, 64 * 1024);
+            const int64_t tail = yr::min<int64_t>(size, 64 * 1024);
             Array<uint8_t> buf(static_cast<size_t>(tail));
             if (tail < 27 || !file.seek(size - tail) || file.read(buf.data(), buf.size()) != buf.size()) { return 0; }
             for (size_t i = buf.size() - 27 + 1; i-- > 0;) {

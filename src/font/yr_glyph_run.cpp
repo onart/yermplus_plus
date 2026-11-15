@@ -1,7 +1,7 @@
 #include "yr_glyph_run.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 
@@ -155,10 +155,10 @@ namespace yr {
             const uint32_t c = colors ? colors[i] : color;
             const uint8_t bytes[8] = { uint8_t(c), uint8_t(c >> 8), uint8_t(c >> 16), uint8_t(c >> 24), uint8_t(q.rotated ? 255 : 0), 0, 0, 0 };
             std::memcpy(p + 32, bytes, sizeof(bytes));
-            b.min.x = std::min(b.min.x, std::min(q.x, q.x + q.width));
-            b.min.y = std::min(b.min.y, std::min(q.y, q.y + q.height));
-            b.max.x = std::max(b.max.x, std::max(q.x, q.x + q.width));
-            b.max.y = std::max(b.max.y, std::max(q.y, q.y + q.height));
+            b.min.x = yr::min(b.min.x, yr::min(q.x, q.x + q.width));
+            b.min.y = yr::min(b.min.y, yr::min(q.y, q.y + q.height));
+            b.max.x = yr::max(b.max.x, yr::max(q.x, q.x + q.width));
+            b.max.y = yr::max(b.max.y, yr::max(q.y, q.y + q.height));
             ++n;
         }
 
@@ -166,7 +166,7 @@ namespace yr {
         Mesh m = instances;
         uint32_t cap = instanceCapacity;
         if (count > cap || !m) {   // 빈 줄도 메시는 있어야 함(인스턴스 메시 없이 인스턴스 0 이면 그리기가 알림)
-            cap = std::max(std::max(count, 1u), cap > UINT32_MAX / 2 ? UINT32_MAX : cap * 2);
+            cap = yr::max(yr::max(count, 1u), cap > UINT32_MAX / 2 ? UINT32_MAX : cap * 2);
             if (uint64_t(cap) * INSTANCE_STRIDE > UINT32_MAX) { cap = count; }
             MeshCreationOptions mo;
             mo.vertexCount = cap;

@@ -20,7 +20,7 @@
 #   pragma GCC diagnostic pop
 #endif
 
-#include <algorithm>
+#include "yr_algorithm.h"
 #include <cstring>
 #include <iterator>
 #include <utility>
@@ -114,7 +114,7 @@ namespace yr {
 
         /// 밉 m 의 바이트 수(엔진 규칙: 블록 단위, 4 보다 작은 밉도 블록 하나).
         uint64_t imageBytes(TextureFormat f, uint32_t width, uint32_t height, uint32_t mip) {
-            const uint32_t w = std::max(1u, width >> mip), h = std::max(1u, height >> mip);
+            const uint32_t w = yr::max(1u, width >> mip), h = yr::max(1u, height >> mip);
             const uint32_t bw = formatBlockWidth(f), bh = formatBlockHeight(f);
             return uint64_t((w + bw - 1) / bw) * ((h + bh - 1) / bh) * formatBytes(f);
         }
@@ -138,7 +138,7 @@ namespace yr {
         const uint32_t layerCount = rd32(d + 32), faceCount = rd32(d + 36), levelCount = rd32(d + 40), scheme = rd32(d + 44);
         const uint32_t dfdOffset = rd32(d + 48), dfdLength = rd32(d + 52);
         const uint64_t sgdOffset = rd64(d + 64), sgdLength = rd64(d + 72);
-        const uint32_t levels = std::max(1u, levelCount);
+        const uint32_t levels = yr::max(1u, levelCount);
         if(width == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION || layerCount > MAX_LAYERS || levels > MAX_LEVELS
             || (faceCount != 1 && faceCount != 6)) {
             return Result::CORRUPT;
@@ -146,7 +146,7 @@ namespace yr {
         if(height == 0 || depth != 0) { return Result::UNSUPPORTED; }   // 1D·3D
         if(faceCount == 6 && (layerCount != 0 || width != height)) { return faceCount == 6 && layerCount != 0 ? Result::UNSUPPORTED : Result::CORRUPT; }
         uint32_t maxMips = 1;
-        for(uint32_t m = std::max(width, height); m > 1; m >>= 1) { ++maxMips; }
+        for(uint32_t m = yr::max(width, height); m > 1; m >>= 1) { ++maxMips; }
         if(levels > maxMips) { return Result::CORRUPT; }
         if(!inside(HEADER_BYTES, uint64_t(levels) * 24, size)) { return Result::TRUNCATED; }
 
@@ -167,7 +167,7 @@ namespace yr {
         f.height_ = height;
         f.faces_ = faceCount;
         f.fileLayers_ = layerCount;
-        f.layers_ = std::max(1u, layerCount);
+        f.layers_ = yr::max(1u, layerCount);
         f.levels_ = levels;
         f.type_ = faceCount == 6 ? TextureType::CUBE : layerCount != 0 ? TextureType::TEXTURE_2D_ARRAY : TextureType::TEXTURE_2D;
         f.srgb_ = transfer == TRANSFER_SRGB;
@@ -312,7 +312,7 @@ namespace yr {
         for(uint32_t i = 0; i < images; ++i) {
             const uint32_t layer = i / faces_, face = i % faces_;
             for(uint32_t m = 0; m < levels_; ++m) {
-                const uint32_t w = std::max(1u, width_ >> m), h = std::max(1u, height_ >> m);
+                const uint32_t w = yr::max(1u, width_ >> m), h = yr::max(1u, height_ >> m);
                 const uint32_t bx = (w + 3) / 4, by = (h + 3) / 4;
                 const uint64_t n = imageBytes(target, width_, height_, m);
                 const uint32_t capacity = rgba32 ? w * h : bx * by;   // 블록 또는 픽셀 수

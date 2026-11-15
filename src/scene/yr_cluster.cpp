@@ -2,7 +2,7 @@
 
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -73,11 +73,11 @@ namespace yr {
         const float a = float(nz) / std::log(zFar / zNear), b = -std::log(zNear) * a;
         float fx = std::floor((ndcX * 0.5f + 0.5f) * sx);
         float fy = std::floor((ndcY * 0.5f + 0.5f) * sy);
-        float fz = std::floor(std::log(std::max(v.z, FLT_MIN)) * a + b);
+        float fz = std::floor(std::log(yr::max(v.z, FLT_MIN)) * a + b);
         // NaN 은 0 으로(비교가 거짓).
-        fx = fx >= 0.0f ? std::min(fx, float(nx - 1)) : 0.0f;
-        fy = fy >= 0.0f ? std::min(fy, float(ny - 1)) : 0.0f;
-        fz = fz >= 0.0f ? std::min(fz, float(nz - 1)) : 0.0f;
+        fx = fx >= 0.0f ? yr::min(fx, float(nx - 1)) : 0.0f;
+        fy = fy >= 0.0f ? yr::min(fy, float(ny - 1)) : 0.0f;
+        fz = fz >= 0.0f ? yr::min(fz, float(nz - 1)) : 0.0f;
         return (uint32_t(fz) * ny + uint32_t(fy)) * nx + uint32_t(fx);
     }
 
@@ -163,13 +163,13 @@ namespace yr {
                     if (!ok) { continue; }
                     double lo[3] = { corner[0][0], corner[0][1], corner[0][2] }, hi[3] = { lo[0], lo[1], lo[2] };
                     for (int q = 1; q < 8; ++q) {
-                        for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], corner[q][d]); hi[d] = std::max(hi[d], corner[q][d]); }
+                        for (int d = 0; d < 3; ++d) { lo[d] = yr::min(lo[d], corner[q][d]); hi[d] = yr::max(hi[d], corner[q][d]); }
                     }
                     const double m[3] = { (lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5 };
                     double r2 = 0.0;
                     for (int q = 0; q < 8; ++q) {
                         const double dx = corner[q][0] - m[0], dy = corner[q][1] - m[1], dz = corner[q][2] - m[2];
-                        r2 = std::max(r2, dx * dx + dy * dy + dz * dz);
+                        r2 = yr::max(r2, dx * dx + dy * dy + dz * dz);
                     }
                     bounds[(size_t(k) * ny + j) * nx + i] = vec4(float(m[0]), float(m[1]), float(m[2]), float(std::sqrt(r2) * (1.0 + 1e-5)) + 1e-6f);
                 }
@@ -214,7 +214,7 @@ namespace yr {
             float cx = apex.x, cy = apex.y, cz = apex.z, r = range;
             const float cosOuter = d.spot.y;
             const bool cone = type == 2 && cosOuter > 0.0f;
-            const float sinOuter = std::sqrt(std::max(0.0f, 1.0f - cosOuter * cosOuter));
+            const float sinOuter = std::sqrt(yr::max(0.0f, 1.0f - cosOuter * cosOuter));
             if (type == 2) {
                 float t;
                 if (cosOuter >= 0.70710678f) { t = range / (2.0f * cosOuter); r = t; }
@@ -226,14 +226,14 @@ namespace yr {
             // 조각 범위: 구의 깊이 끝을 식으로 고르고 하나씩 넓힌 뒤 판마다 확인합니다.
             const float a = h.scale.z, b = h.scale.w;
             const auto sliceOf = [&](float z) {
-                const float f = std::floor(std::log(std::max(z, FLT_MIN)) * a + b);
-                return f >= 0.0f ? uint32_t(std::min(f, float(nz - 1))) : 0u;
+                const float f = std::floor(std::log(yr::max(z, FLT_MIN)) * a + b);
+                return f >= 0.0f ? uint32_t(yr::min(f, float(nz - 1))) : 0u;
             };
             const uint32_t k0 = sliceOf(cz - r) > 0 ? sliceOf(cz - r) - 1 : 0;
-            const uint32_t k1 = std::min(sliceOf(cz + r) + 1, nz - 1);
+            const uint32_t k1 = yr::min(sliceOf(cz + r) + 1, nz - 1);
             for (uint32_t k = k0; k <= k1; ++k) {
                 // 판으로 자른 구: 중심 깊이가 판 밖이면 가까운 판 면 위의 원을 담는 구(반지름 √(r² − 거리²)).
-                const float zc = std::min(std::max(cz, sliceLo[k]), sliceHi[k]);
+                const float zc = yr::min(yr::max(cz, sliceLo[k]), sliceHi[k]);
                 const float gap = zc - cz;
                 const float r2 = r * r - gap * gap;
                 if (r2 < 0.0f) { continue; }
@@ -276,7 +276,7 @@ namespace yr {
                                 const float vx = s.x - apex.x, vy = s.y - apex.y, vz = s.z - apex.z;
                                 const float lenSq = vx * vx + vy * vy + vz * vz;
                                 const float along = vx * axis.x + vy * axis.y + vz * axis.z;
-                                const float closest = cosOuter * std::sqrt(std::max(lenSq - along * along, 0.0f)) - along * sinOuter;
+                                const float closest = cosOuter * std::sqrt(yr::max(lenSq - along * along, 0.0f)) - along * sinOuter;
                                 const float sr = s.w + DISTANCE_MARGIN * (std::sqrt(lenSq) + s.w + range);
                                 if (closest > sr || along > sr + range || along < -sr) { continue; }
                             }

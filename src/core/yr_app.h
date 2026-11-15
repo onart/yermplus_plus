@@ -3,7 +3,7 @@
 
 #include "yr_engine_dll.h"
 #include <cstdint>
-#include <functional>
+#include "yr_function.h"
 #include "yr_hardware.h"
 #include "yr_frame_stats.h"
 #include "yr_time.h"
@@ -26,7 +26,7 @@ namespace yr {
         /// 최근 1 초 평균 FPS·프레임 시간(대기 뺌)·대기·최대 프레임 시간·펜스 대기(yr_frame_stats.h). 지난 tick 까지의 값입니다.
         static FrameStats frameStats();
     public:
-        static void callOnTerminate(std::function<void()> callback, uint64_t priority = 0);
+        static void callOnTerminate(Function<void()> callback, uint64_t priority = 0);
     private:
         static bool tick();
         static void boot();

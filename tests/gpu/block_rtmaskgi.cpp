@@ -22,7 +22,7 @@
 #include "../../src/scene/yr_ray_shadow_mask.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -253,7 +253,7 @@ namespace yr {
                     for (size_t i = 0; i < n; ++i) {
                         for (int c = 0; c < 3; ++c) {
                             const float va = a[i * 3 + c], vb = b[i * 3 + c];
-                            if (std::abs(va - vb) > 0.01f + 0.03f * std::max(va, vb)) { ++count; break; }
+                            if (std::abs(va - vb) > 0.01f + 0.03f * yr::max(va, vb)) { ++count; break; }
                         }
                     }
                     return count;
@@ -303,7 +303,7 @@ namespace yr {
             double means[5] = { -1, -1, -1, -1, -1 };   // 구간마다(왼쪽 칸)
             Array<float> segment2;                // 반투명·켬 구간의 왼쪽 칸
 
-            static uint32_t segmentOf(uint32_t frame) { return frame == 0 ? 0 : std::min((frame - 1) / 10, 4u); }
+            static uint32_t segmentOf(uint32_t frame) { return frame == 0 ? 0 : yr::min((frame - 1) / 10, 4u); }
 
             static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };

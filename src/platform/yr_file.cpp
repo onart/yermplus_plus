@@ -4,7 +4,7 @@
 #include <zstd/zstd.h>
 #include <lz4/lz4.h>
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cstring>
 #include "../core/yr_unique_ptr.h"
 #include <mutex>
@@ -60,9 +60,9 @@ namespace yr {
             std::lock_guard<std::mutex> lock(packGuard);
             for (const UniquePtr<AttachedPack>& p : packs) {
                 const char* paths = p->paths.data();
-                auto it = std::lower_bound(p->entries.begin(), p->entries.end(), 0, [&](const PackEntry& e, int) {
+                auto it = yr::lowerBound(p->entries.begin(), p->entries.end(), 0, [&](const PackEntry& e, int) {
                     if (e.type != type) { return e.type < type; }
-                    const size_t common = std::min<size_t>(e.pathLength, folded.size());
+                    const size_t common = yr::min<size_t>(e.pathLength, folded.size());
                     const int c = std::memcmp(paths + e.pathOffset, folded.data(), common);
                     if (c != 0) { return c < 0; }
                     return e.pathLength < folded.size();
@@ -161,7 +161,7 @@ namespace yr {
                     if (p.type > e.type) { bad = "entry order"; }
                     continue;
                 }
-                const size_t common = std::min(p.pathLength, e.pathLength);
+                const size_t common = yr::min(p.pathLength, e.pathLength);
                 const int c = std::memcmp(paths + p.pathOffset, paths + e.pathOffset, common);
                 if (c > 0 || (c == 0 && p.pathLength >= e.pathLength)) { bad = "entry order"; }
             }

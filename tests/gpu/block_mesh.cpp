@@ -27,7 +27,7 @@
 #include "subpass_blit_frag_yrsh.h"
 #include "yr_gputest_mesh_yrpack.h"
 #include "yr_gputest_stages_yrpack.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -208,14 +208,14 @@ namespace yr {
                         if (px < 1 || py < 1 || px + 1 >= half || py + 1 >= H) { YR_LOG("[mesh] probe %s off screen\n", p.what); ok = false; continue; }
                         int c[3];
                         sample(x0, px, py, c);
-                        const int mx = std::max(c[0], std::max(c[1], c[2])), mn = std::min(c[0], std::min(c[1], c[2]));
+                        const int mx = yr::max(c[0], yr::max(c[1], c[2])), mn = yr::min(c[0], yr::min(c[1], c[2]));
                         bool good = false;
                         switch (p.want) {
                         case RED: good = c[0] > 120 && c[0] > c[1] + 60 && c[0] > c[2] + 60; break;
                         case GREEN: good = c[1] > 120 && c[1] > c[0] + 60 && c[1] > c[2] + 60; break;
                         case BLUE: good = c[2] > 120 && c[2] > c[0] + 60 && c[2] > c[1] + 40; break;
                         case WHITE: good = mn > 100 && mx - mn < 50; break;
-                        case MAGENTA: good = c[0] > 120 && c[2] > 120 && c[1] + 60 < std::min(c[0], c[2]); break;
+                        case MAGENTA: good = c[0] > 120 && c[2] > 120 && c[1] + 60 < yr::min(c[0], c[2]); break;
                         case CLEARED: good = std::abs(c[0] - CLEAR[0]) <= 2 && std::abs(c[1] - CLEAR[1]) <= 2 && std::abs(c[2] - CLEAR[2]) <= 2; break;
                         case DRAWN: good = std::abs(c[0] - CLEAR[0]) + std::abs(c[1] - CLEAR[1]) + std::abs(c[2] - CLEAR[2]) > 30; break;
                         }
@@ -232,8 +232,8 @@ namespace yr {
                         const uint8_t* a = img + (size_t(y) * W + x) * 4;
                         const uint8_t* b = a + size_t(half) * 4;
                         int d = 0;
-                        for (int k = 0; k < 3; ++k) { d = std::max(d, std::abs(int(a[k]) - int(b[k]))); sum += std::abs(int(a[k]) - int(b[k])); }
-                        worst = std::max(worst, d);
+                        for (int k = 0; k < 3; ++k) { d = yr::max(d, std::abs(int(a[k]) - int(b[k]))); sum += std::abs(int(a[k]) - int(b[k])); }
+                        worst = yr::max(worst, d);
                         over += d > 2 ? 1u : 0u;
                     }
                 }

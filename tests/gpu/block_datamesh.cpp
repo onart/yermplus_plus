@@ -24,7 +24,7 @@
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 #include "yr_gputest_mesh_yrpack.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
@@ -226,8 +226,8 @@ namespace yr {
                         const uint8_t* a = img + (size_t(y) * W + x) * 4;
                         const uint8_t* b = a + size_t(half) * 4;
                         int d = 0;
-                        for (int k = 0; k < 4; ++k) { d = std::max(d, std::abs(int(a[k]) - int(b[k]))); }
-                        worst = std::max(worst, d);
+                        for (int k = 0; k < 4; ++k) { d = yr::max(d, std::abs(int(a[k]) - int(b[k]))); }
+                        worst = yr::max(worst, d);
                         differ += d ? 1u : 0u;
                         drawn += (b[0] != CLEAR[0] || b[1] != CLEAR[1] || b[2] != CLEAR[2]) ? 1u : 0u;
                     }

@@ -8,7 +8,7 @@
 #define STB_VORBIS_HEADER_ONLY
 #include <stb/stb_vorbis.c>
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <atomic>
 #include <cstring>
 #include "../core/yr_unique_ptr.h"
@@ -99,7 +99,7 @@ namespace yr {
             bool restarted = false;   // 다시 열었는데 바로 또 끝나면(빈 파일) 끝냄
             while (space > 0) {
                 const uint64_t slot = w % r.capacity;
-                const uint64_t part = std::min(space, r.capacity - slot);   // 끝에서 감기 전까지
+                const uint64_t part = yr::min(space, r.capacity - slot);   // 끝에서 감기 전까지
                 const uint64_t n = r.source.read(r.frames.data() + slot * CHANNELS, part);
                 w += n;
                 space -= n;
@@ -165,8 +165,8 @@ namespace yr {
 
         /// 비율을 32.32 고정소수로. 호출부가 speed > 0 을 확인합니다.
         uint64_t toStep(float speed) {
-            const double s = std::min(double(speed), MAX_SPEED);
-            return std::max<uint64_t>(1, uint64_t(s * double(SPEED_ONE) + 0.5));
+            const double s = yr::min(double(speed), MAX_SPEED);
+            return yr::max<uint64_t>(1, uint64_t(s * double(SPEED_ONE) + 0.5));
         }
 
         /// 링 버퍼에서 최대 cap 프레임을 읽고 읽은 수를 돌려줍니다. 원본이 끝났고 다 읽었으면 *ended 를 세웁니다.
@@ -174,9 +174,9 @@ namespace yr {
             const bool eof = r.eof.load(std::memory_order_acquire);   // written 보다 먼저: eof 를 봤으면 마지막 written 도 보임
             const uint64_t w = r.written.load(std::memory_order_acquire);
             const uint64_t rp = r.readPos.load(std::memory_order_relaxed);
-            const ma_uint32 n = static_cast<ma_uint32>(std::min<uint64_t>(w - rp, cap));
+            const ma_uint32 n = static_cast<ma_uint32>(yr::min<uint64_t>(w - rp, cap));
             const uint64_t slot = rp % r.capacity;
-            const uint64_t first = std::min<uint64_t>(n, r.capacity - slot);
+            const uint64_t first = yr::min<uint64_t>(n, r.capacity - slot);
             std::memcpy(out, r.frames.data() + slot * CHANNELS, size_t(first) * CHANNELS * sizeof(float));
             std::memcpy(out + first * CHANNELS, r.frames.data(), size_t(n - first) * CHANNELS * sizeof(float));
             r.readPos.store(rp + n, std::memory_order_release);
@@ -190,7 +190,7 @@ namespace yr {
             const bool eof = r.eof.load(std::memory_order_acquire);
             const uint64_t w = r.written.load(std::memory_order_acquire);
             const uint64_t rp = r.readPos.load(std::memory_order_relaxed);
-            const uint64_t n = std::min<uint64_t>(w - rp, cap);
+            const uint64_t n = yr::min<uint64_t>(w - rp, cap);
             r.readPos.store(rp + n, std::memory_order_release);
             *ended = eof && rp + n == w;
             if (withDebt && n < cap && !*ended) { r.debt.fetch_add(cap - n, std::memory_order_release); }
@@ -209,7 +209,7 @@ namespace yr {
                     if (offset != 0) { detail::adpcmSeek(block, s->adpcmChannels, offset, v->adpcm); }
                     v->adpcmResync = false;
                 }
-                const uint32_t k = uint32_t(std::min<uint64_t>(n, detail::ADPCM_BLOCK_FRAMES - offset));
+                const uint32_t k = uint32_t(yr::min<uint64_t>(n, detail::ADPCM_BLOCK_FRAMES - offset));
                 detail::adpcmDecodeStereo(block, s->adpcmChannels, offset, k, v->adpcm, out);
                 out += size_t(k) * CHANNELS;
                 v->cursor += k;
@@ -244,7 +244,7 @@ namespace yr {
                     v->cursor = 0;   // ADPCM 은 0 에서 머리글을 다시 읽음
                     v->adpcmResync = false;
                 }
-                const uint64_t k = std::min(n - got, s->frameCount - v->cursor);
+                const uint64_t k = yr::min(n - got, s->frameCount - v->cursor);
                 if (s->storage == SoundStorage::ADPCM) {
                     readAdpcm(v, out + got * CHANNELS, k);
                 }
@@ -337,7 +337,7 @@ namespace yr {
                 if (v->fed < v->pos) { return 0; }
             }
             // 보간하다 넘어왔으면 pos ~ fed-1 은 hist 에 있음(최대 3)
-            const uint64_t have = std::min(v->fed - v->pos, cap);
+            const uint64_t have = yr::min(v->fed - v->pos, cap);
             std::memcpy(out, v->hist + (HISTORY - (v->fed - v->pos)) * CHANNELS, size_t(have) * CHANNELS * sizeof(float));
             const uint64_t got = readSource(v, out + have * CHANNELS, cap - have);
             pushHistory(v, out + have * CHANNELS, got);
@@ -368,17 +368,17 @@ namespace yr {
                 const uint64_t e = v->fed + 1 - v->pos;   // 0 ~ 4
                 std::memcpy(buf, v->hist + (HISTORY - e) * CHANNELS, size_t(e) * CHANNELS * sizeof(float));
                 // 이번에 만들 수: 마지막 위치가 버퍼(pos-1 ~ pos+RESAMPLE_FRAMES+2) 안에 들게
-                uint64_t m = std::min(cap - written, ((RESAMPLE_FRAMES + 1) * SPEED_ONE - 1 - v->frac) / step + 1);
+                uint64_t m = yr::min(cap - written, ((RESAMPLE_FRAMES + 1) * SPEED_ONE - 1 - v->frac) / step + 1);
                 const uint64_t lastIdx = (v->frac + (m - 1) * step) >> 32;
                 const uint64_t need = lastIdx + HISTORY - e;
                 const uint64_t got = readSource(v, buf + e * CHANNELS, need);
                 pushHistory(v, buf + e * CHANNELS, got);
                 if (got < need) {   // 링이 모자람: 탭이 다 있는 데까지만
                     const uint64_t avail = e + got;
-                    m = avail < HISTORY ? 0 : std::min(m, ((avail - HISTORY + 1) * SPEED_ONE - 1 - v->frac) / step + 1);
+                    m = avail < HISTORY ? 0 : yr::min(m, ((avail - HISTORY + 1) * SPEED_ONE - 1 - v->frac) / step + 1);
                 }
                 if (v->endPos <= v->pos + lastIdx) {   // 이번에 끝을 알았음: 끝 앞의 위치까지만
-                    m = v->endPos <= v->pos ? 0 : std::min(m, ((v->endPos - v->pos) * SPEED_ONE - 1 - v->frac) / step + 1);
+                    m = v->endPos <= v->pos ? 0 : yr::min(m, ((v->endPos - v->pos) * SPEED_ONE - 1 - v->frac) / step + 1);
                 }
                 run(buf, out + written * CHANNELS, m, v->frac, step);
                 advance(v, m, step);
@@ -479,7 +479,7 @@ namespace yr {
 
         void removeBusy(VoiceNode* v) {
             auto& busy = state->busy;
-            auto it = std::find(busy.begin(), busy.end(), v);
+            auto it = yr::find(busy.begin(), busy.end(), v);
             if (it != busy.end()) {
                 *it = busy.back();
                 busy.popBack();
@@ -689,7 +689,7 @@ namespace yr {
         auto owner = makeUnique<AudioState>();
         AudioState* s = owner.get();
         s->sampleRate = config.sampleRate;
-        s->streamFrames = std::max<uint64_t>(1024, uint64_t(double(config.sampleRate) * config.streamBufferSeconds));
+        s->streamFrames = yr::max<uint64_t>(1024, uint64_t(double(config.sampleRate) * config.streamBufferSeconds));
 
         ma_node_graph_config graphConfig = ma_node_graph_config_init(CHANNELS);
         if (ma_node_graph_init(&graphConfig, nullptr, &s->graph) != MA_SUCCESS) {

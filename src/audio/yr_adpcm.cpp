@@ -1,6 +1,6 @@
 #include "yr_adpcm.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -23,8 +23,8 @@ namespace yr::detail {
         /// 차이값은 곱셈꼴((2m+1)·step/8). 고전 시프트 덧셈꼴보다 반올림이 덜하고 ffmpeg 의 IMA WAV 디코더와 같습니다.
         inline void step(State& s, int nibble) {
             const int delta = ((2 * (nibble & 7) + 1) * STEP_TABLE[s.index]) >> 3;
-            s.predictor = std::clamp(s.predictor + ((nibble & 8) ? -delta : delta), -32768, 32767);
-            s.index = std::clamp(s.index + INDEX_TABLE[nibble], 0, 88);
+            s.predictor = yr::clamp(s.predictor + ((nibble & 8) ? -delta : delta), -32768, 32767);
+            s.index = yr::clamp(s.index + INDEX_TABLE[nibble], 0, 88);
         }
 
         int encodeSample(State& s, int sample) {
@@ -43,7 +43,7 @@ namespace yr::detail {
 
         /// 디코더(1/32768)와 같은 배율. +1.0 은 32767 로 자릅니다.
         int toS16(float f) {
-            return std::clamp(static_cast<int>(std::lrint(f * 32768.0f)), -32768, 32767);
+            return yr::clamp(static_cast<int>(std::lrint(f * 32768.0f)), -32768, 32767);
         }
 
         /// 첫 블록의 상태를 첫 샘플과 첫 차이에 맞춰 둡니다. 0 에서 시작하면 스텝이 커질 때까지 앞부분이 뭉개집니다.
@@ -92,11 +92,11 @@ namespace yr::detail {
         initialStates(states, pcm, frames, channels);
         double err = 0.0, sig = 0.0;
         for (uint64_t first = 0; first < frames; first += ADPCM_BLOCK_FRAMES) {
-            const uint64_t end = std::min<uint64_t>(first + ADPCM_BLOCK_FRAMES, frames);
+            const uint64_t end = yr::min<uint64_t>(first + ADPCM_BLOCK_FRAMES, frames);
             for (uint32_t c = 0; c < channels; ++c) {
                 State& s = states[c];
                 for (uint64_t f = first; f < end; ++f) {
-                    const float x = std::clamp(pcm[f * channels + c], -1.0f, 1.0f);
+                    const float x = yr::clamp(pcm[f * channels + c], -1.0f, 1.0f);
                     encodeSample(s, toS16(x));
                     const double d = double(s.predictor) * SCALE - x;
                     err += d * d;
@@ -118,7 +118,7 @@ namespace yr::detail {
             State s = states[c];
             if (from == 0) {
                 s.predictor = static_cast<int16_t>(uint16_t(p[0]) | uint16_t(p[1]) << 8);
-                s.index = std::min<int>(p[2], 88);
+                s.index = yr::min<int>(p[2], 88);
             }
             const uint8_t* nibbles = p + 4;
             float* o = out;
@@ -143,7 +143,7 @@ namespace yr::detail {
             const uint8_t* p = block + size_t(c) * (4 + ADPCM_BLOCK_FRAMES / 2);
             State s;
             s.predictor = static_cast<int16_t>(uint16_t(p[0]) | uint16_t(p[1]) << 8);
-            s.index = std::min<int>(p[2], 88);
+            s.index = yr::min<int>(p[2], 88);
             const uint8_t* nibbles = p + 4;
             for (uint32_t i = 0; i < to; ++i) {
                 const uint8_t byte = nibbles[i >> 1];

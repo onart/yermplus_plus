@@ -36,7 +36,6 @@
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
 
-#include <algorithm>
 #include <cmath>
 #include <atomic>
 #include <climits>
@@ -48,6 +47,7 @@
 #include "../../core/yr_unique_ptr.h"
 #include <mutex>
 #include "../../core/yr_array.h"
+#include "../../core/yr_algorithm.h"
 #include "../../core/yr_pair.h"
 #include "../../core/yr_string.h"
 
@@ -114,7 +114,7 @@ namespace yr {
             }
 
             /// 막지 않고 끝난 것을 거둡니다. 디바이스가 소실되면 완료 값이 UINT64_MAX 라 제출한 것 전부가 끝난 것이 됩니다.
-            void poll() { markCompleted(std::min(fence->GetCompletedValue(), submitted)); }
+            void poll() { markCompleted(yr::min(fence->GetCompletedValue(), submitted)); }
 
             /// serial 이 끝났는가. 모르면 한 번 거둔 뒤 다시 봅니다.
             bool isDone(uint64_t serial) {
@@ -285,7 +285,7 @@ namespace yr {
                         }
                     }
                     if(pass == 1 || shaderVisible) break;
-                    const HRESULT hr = addBlock(device, std::max(blockSize, count));
+                    const HRESULT hr = addBlock(device, yr::max(blockSize, count));
                     if(FAILED(hr)) return hr;
                 }
                 return E_OUTOFMEMORY;
@@ -298,7 +298,7 @@ namespace yr {
                     return;
                 }
                 auto& v = r->block->free;
-                auto it = std::lower_bound(v.begin(), v.end(), Pair<uint32_t, uint32_t>{ r->start, 0u });
+                auto it = yr::lowerBound(v.begin(), v.end(), Pair<uint32_t, uint32_t>{ r->start, 0u });
                 it = v.insert(it, { r->start, r->count });
                 if(it + 1 != v.end() && it->first + it->second == (it + 1)->first) {
                     it->second += (it + 1)->second;
@@ -440,7 +440,7 @@ namespace yr {
             /// 없으면 만듭니다. 실패하면 *out 을 건드리지 않습니다.
             HRESULT acquire(ID3D12Device* device, const ShaderSetLayout* sets, const bool* declared, uint32_t pushSize, const RootSignatureEntry** out) {
                 for(const auto& e : entries) {
-                    if(e->pushSize == pushSize && std::equal(declared, declared + SHADER_SET_COUNT, e->declared)
+                    if(e->pushSize == pushSize && yr::equal(declared, declared + SHADER_SET_COUNT, e->declared)
                         && std::memcmp(e->sets, sets, sizeof(e->sets)) == 0) {
                         *out = e.get();
                         return S_OK;
@@ -448,7 +448,7 @@ namespace yr {
                 }
                 auto e = makeUnique<RootSignatureEntry>();
                 std::memcpy(e->sets, sets, sizeof(e->sets));
-                std::copy(declared, declared + SHADER_SET_COUNT, e->declared);
+                for(uint32_t k = 0; k < SHADER_SET_COUNT; ++k) e->declared[k] = declared[k];
                 e->pushSize = pushSize;
 
                 D3D12_DESCRIPTOR_RANGE ranges[SHADER_SET_COUNT][7]{};   // [세트][CBV, 텍스처 SRV, 저장 버퍼, 저장 텍스처, 입력 첨부 SRV, 가속 구조 SRV, 샘플러]
@@ -733,7 +733,7 @@ namespace yr {
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 그래픽스 큐의 제출 칸에 매답니다.
             /// 업로드 번호도 그래픽스 큐 번호라(COPY 큐 뒤 그래픽스 큐가 기다림) 그래픽스 큐 하나만 봅니다.
             void releaseWhenDone(D3D12Object* o) {
-                if(gq.attachRelease(o, std::max(o->graphicsUse, o->uploadSerial))) return;
+                if(gq.attachRelease(o, yr::max(o->graphicsUse, o->uploadSerial))) return;
                 delete o;
             }
 
@@ -1020,10 +1020,10 @@ namespace yr {
                     GfxLimits& g = ctx->gfxLimits;
                     g = GfxLimits{};
                     const uint64_t vramMb = uint64_t(desc.DedicatedVideoMemory) >> 20;
-                    const uint64_t resourceMb = std::min<uint64_t>(std::max<uint64_t>(D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM,
+                    const uint64_t resourceMb = yr::min<uint64_t>(yr::max<uint64_t>(D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM,
                         uint64_t(double(vramMb) * D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_B_TERM)), D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM);
                     g.maxStorageBufferTotal = resourceMb << 20;
-                    g.maxStorageBufferBinding = std::min<uint64_t>(uint64_t(4) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP, g.maxStorageBufferTotal);   // 원시 뷰 2^27 원소 × 4
+                    g.maxStorageBufferBinding = yr::min<uint64_t>(uint64_t(4) << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP, g.maxStorageBufferTotal);   // 원시 뷰 2^27 원소 × 4
                     g.maxUniformBufferBinding = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;   // 상수 4096 개(64 KiB)
                     g.minStorageBufferOffsetAlignment = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
                     g.minUniformBufferOffsetAlignment = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
@@ -1528,7 +1528,7 @@ namespace yr {
         /// 실패하면 아무것도 기록하지 않습니다. dst 와 스테이징은 제출 때 번호가 찍힙니다.
         HRESULT recordUpload(BufferObject* dst, ID3D12Resource* target, const UploadRegion* regions, size_t count) {
             uint64_t total = 0;
-            for(size_t i = 0; i < count; ++i) total = std::max(total, regions[i].offset + regions[i].size);
+            for(size_t i = 0; i < count; ++i) total = yr::max(total, regions[i].offset + regions[i].size);
             if(total == 0) return S_OK;
 
             auto staging = makeUnique<StagingObject>();
@@ -2116,7 +2116,7 @@ namespace yr {
         const D3D12_FILTER_REDUCTION_TYPE reduction = o.compare ? D3D12_FILTER_REDUCTION_TYPE_COMPARISON : D3D12_FILTER_REDUCTION_TYPE_STANDARD;
         if(o.maxAnisotropy > 1) {
             sd.Filter = static_cast<D3D12_FILTER>(D3D12_ENCODE_ANISOTROPIC_FILTER(reduction));
-            sd.MaxAnisotropy = std::min<UINT>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy);
+            sd.MaxAnisotropy = yr::min<UINT>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy);
         }
         else {
             sd.Filter = static_cast<D3D12_FILTER>(D3D12_ENCODE_BASIC_FILTER(FILTERS[static_cast<size_t>(o.minFilter)],
@@ -2147,7 +2147,7 @@ namespace yr {
         auto s = static_cast<D3D12Object*>(get());
         if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
-            v.erase(std::find(v.begin(), v.end(), s));
+            v.erase(yr::find(v.begin(), v.end(), s));
         }
         s->dispose();
     }
@@ -2168,7 +2168,7 @@ namespace yr {
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
         if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
@@ -2289,7 +2289,7 @@ namespace yr {
             if(volume) {
                 ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
                 ud.Texture3D.MipSlice = m;
-                ud.Texture3D.WSize = std::max(1u, t->depth >> m);
+                ud.Texture3D.WSize = yr::max(1u, t->depth >> m);
             }
             else if(array) {
                 ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
@@ -2485,7 +2485,7 @@ namespace yr {
                         return GfxResult::MISMATCH;
                     }
                 }
-                pushSize = std::max(pushSize, m.pushSize);
+                pushSize = yr::max(pushSize, m.pushSize);
                 return GfxResult::OK;
             }
 
@@ -4278,7 +4278,7 @@ namespace yr {
                 if(valid()) {
                     if(!ctx->pendingNodes.empty()) submitPending();   // 이 노드의 기록이 아직 쌓여 있을 수 있음
                     uint64_t last = 0;
-                    for(const Slot& s : slots) last = std::max(last, s.fenceValue);
+                    for(const Slot& s : slots) last = yr::max(last, s.fenceValue);
                     waitFence(last);   // 할당자를 놓기 전에
                 }
                 release(list);
@@ -4569,8 +4569,8 @@ namespace yr {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->list) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
         // 화면 밖(음수 쪽)은 잘라 냄(Vulkan 과 같은 결과)
-        const D3D12_RECT sc{ std::max<LONG>(0, x), std::max<LONG>(0, y),
-            std::max<LONG>(0, LONG(int64_t(x) + width)), std::max<LONG>(0, LONG(int64_t(y) + height)) };
+        const D3D12_RECT sc{ yr::max<LONG>(0, x), yr::max<LONG>(0, y),
+            yr::max<LONG>(0, LONG(int64_t(x) + width)), yr::max<LONG>(0, LONG(int64_t(y) + height)) };
         p->list->RSSetScissorRects(1, &sc);
     }
 
@@ -5104,7 +5104,7 @@ namespace yr {
                 else {
                     D3D12_RESOURCE_DESC rd{};
                     rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-                    rd.Width = alignUp(std::max<uint64_t>(need, 4), 4096);
+                    rd.Width = alignUp(yr::max<uint64_t>(need, 4), 4096);
                     rd.Height = 1;
                     rd.DepthOrArraySize = 1;
                     rd.MipLevels = 1;
@@ -5282,7 +5282,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         if(width == 0) width = mw;
         if(height == 0) height = mh;
         if(width > mw || height > mh) {
@@ -5559,7 +5559,7 @@ namespace yr {
             jobs.swap(ctx->activeJobs);   // 아래에서 패스를 놓다가 다시 불려도 할 일이 없게
             for(PassData* d : jobs) {
                 // 번호는 도는 순서로 커지지만, 그사이 tick 의 직렬 노드가 더 큰 번호를 바로 찍었을 수 있어 큰 쪽을 남깁니다.
-                for(uint64_t* g : d->used) *g = std::max(*g, d->serial);
+                for(uint64_t* g : d->used) *g = yr::max(*g, d->serial);
                 d->used.clear();
                 d->parallelJob = false;
                 if(auto rp = static_cast<RenderPassObject*>(d->passRef.get())) {
@@ -5758,7 +5758,7 @@ namespace yr {
                 uint64_t total = 0;
                 for(size_t i = 0; i < n; ++i) {
                     offsets[i] = alignUp(total, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
-                    total = offsets[i] + std::max<uint64_t>(builds[i]->buildScratch, 1);
+                    total = offsets[i] + yr::max<uint64_t>(builds[i]->buildScratch, 1);
                 }
                 auto scratch = makeUnique<StagingObject>();
                 D3D12_RESOURCE_DESC rd{};
@@ -5939,7 +5939,7 @@ namespace yr {
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             if(!r->declared[s]) continue;
             for(const SetObject::StorageUse& u : d->wanted[s].set->storageUses) {
-                auto it = std::find_if(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == u.resource; });
+                auto it = yr::findIf(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == u.resource; });
                 const D3D12_RESOURCE_STATES now = it == d->states.end() ? D3D12_RESOURCE_STATE_COMMON : it->state;
                 if(now == u.state) continue;
                 barriers.pushBack(layoutTransitionBarrier(u.resource, now, u.state));
@@ -6050,7 +6050,7 @@ namespace yr {
         // 둘 다 노드 사이 COMMON(고정 메시는 읽기 승격, 저장 버퍼는 이 노드가 옮겼으면 그 상태) → 복사 → COMMON(뒤 읽기는 다시 승격·전이)
         ID3D12Resource* src = m->copies[0].resource;
         ID3D12Resource* to = t->copies[0].resource;
-        auto it = std::find_if(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == to; });
+        auto it = yr::findIf(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == to; });
         const D3D12_RESOURCE_STATES now = it == d->states.end() ? D3D12_RESOURCE_STATE_COMMON : it->state;
         D3D12_RESOURCE_BARRIER barriers[2] = { layoutTransitionBarrier(src, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
             layoutTransitionBarrier(to, now, D3D12_RESOURCE_STATE_COPY_DEST) };
@@ -6233,9 +6233,9 @@ namespace yr {
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         const bool volume = t->depth > 1;
-        const uint32_t slices = volume ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        const uint32_t slices = volume ? yr::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
         if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
         if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
             YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;

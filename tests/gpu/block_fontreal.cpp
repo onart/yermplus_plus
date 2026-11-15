@@ -16,7 +16,7 @@
 #include "../../src/core/yr_log.h"
 #include "../../src/font/yr_glyph_run.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -76,7 +76,7 @@ namespace yr {
                 if (const char* cmp = std::getenv("YR_GPUTEST_FONT_CMP")) {
                     String s(cmp);
                     for (size_t b = 0; b <= s.size() && paths.size() < 3;) {
-                        const size_t e = std::min(s.find(';', b), s.size());
+                        const size_t e = yr::min(s.find(';', b), s.size());
                         if (e > b) { paths.pushBack(s.substr(b, e - b)); }
                         b = e + 1;
                     }
@@ -113,7 +113,7 @@ namespace yr {
                         if (lay->layout(TEXT, std::strlen(TEXT), o) != TextLayout::Result::OK) { YR_LOG("[fontreal] layout band %zu line %s\n", b, LINE_SPECS[l].name); return false; }
                         const vec2 at(8.0f, float(int(b) * BAND + LINE_SPECS[l].y));
                         Array<uint16_t> pages;
-                        for (const GlyphQuad& q : lay->quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
+                        for (const GlyphQuad& q : lay->quads()) { if (yr::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
                         for (uint16_t p : pages) {
                             auto part = makeUnique<Part>();
                             if (!part->mat.create(pipe, fonts[b], p) || !part->run.update(*lay, 0, p)) { YR_LOG("[fontreal] page %u\n", unsigned(p)); return false; }
@@ -146,8 +146,8 @@ namespace yr {
                 Box boxes[LINES];
                 for (int l = 0; l < LINES; ++l) {
                     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-                    for (const GlyphQuad& q : layouts[l]->quads()) { x0 = std::min(x0, q.x); y0 = std::min(y0, q.y); x1 = std::max(x1, q.x + q.width); y1 = std::max(y1, q.y + q.height); }
-                    boxes[l] = { int(std::floor(x0 + 8)) - 2, int(std::floor(y0 + LINE_SPECS[l].y)) - 2, std::min(int(std::ceil(x1 + 8)) + 2, W), int(std::ceil(y1 + LINE_SPECS[l].y)) + 2 };
+                    for (const GlyphQuad& q : layouts[l]->quads()) { x0 = yr::min(x0, q.x); y0 = yr::min(y0, q.y); x1 = yr::max(x1, q.x + q.width); y1 = yr::max(y1, q.y + q.height); }
+                    boxes[l] = { int(std::floor(x0 + 8)) - 2, int(std::floor(y0 + LINE_SPECS[l].y)) - 2, yr::min(int(std::ceil(x1 + 8)) + 2, W), int(std::ceil(y1 + LINE_SPECS[l].y)) + 2 };
                     if (boxes[l].y1 > BAND) { YR_LOG("[fontreal] line %s spills out of the band (%d > %d)\n", LINE_SPECS[l].name, boxes[l].y1, BAND); ok = false; }
                 }
                 if (int(fonts.size()) * BAND > H) { YR_LOG("[fontreal] image height %d < %d bands\n", H, int(fonts.size())); return false; }
@@ -164,8 +164,8 @@ namespace yr {
                             for (int x = 0; x < w; ++x) {
                                 const int X = ox + x, Y = oy + y;
                                 if (X < 0 || Y < 0 || X >= W || Y >= BAND) { continue; }
-                                const uint32_t tx = std::min(uint32_t((q.u0 + (q.u1 - q.u0) * (x + 0.5f) / w) * pg.width), pg.width - 1);
-                                const uint32_t ty = std::min(uint32_t((q.v0 + (q.v1 - q.v0) * (y + 0.5f) / h) * pg.height), pg.height - 1);
+                                const uint32_t tx = yr::min(uint32_t((q.u0 + (q.u1 - q.u0) * (x + 0.5f) / w) * pg.width), pg.width - 1);
+                                const uint32_t ty = yr::min(uint32_t((q.v0 + (q.v1 - q.v0) * (y + 0.5f) / h) * pg.height), pg.height - 1);
                                 const float a = pg.data[size_t(ty) * pg.width + tx] / 255.0f;
                                 float& r = ref[size_t(Y) * W + X];
                                 r = a + r * (1 - a);
@@ -176,9 +176,9 @@ namespace yr {
                     int over = 0, maxDiff = 0, n = 0;
                     const Box& bx = boxes[l];
                     for (int Y = bx.y0; Y < bx.y1; ++Y) {
-                        for (int X = std::max(bx.x0, 0); X < bx.x1; ++X) {
+                        for (int X = yr::max(bx.x0, 0); X < bx.x1; ++X) {
                             const int d = std::abs(R(X, Y) - int(std::lround(ref[size_t(Y) * W + X] * 255.0f)));
-                            maxDiff = std::max(maxDiff, d);
+                            maxDiff = yr::max(maxDiff, d);
                             if (d > 1) { if (over < 3) { YR_LOG("[fontreal] %s (%d,%d) got %d want %ld\n", LINE_SPECS[l].name, X, Y, R(X, Y), std::lround(ref[size_t(Y) * W + X] * 255.0f)); } ++over; }
                             n += in[size_t(Y) * W + X];
                         }
@@ -193,7 +193,7 @@ namespace yr {
                         const Box& bx = boxes[l];
                         int lit = 0, mid = 0, full = 0;
                         for (int Y = bx.y0; Y < bx.y1; ++Y) {
-                            for (int X = std::max(bx.x0, 0); X < bx.x1; ++X) {
+                            for (int X = yr::max(bx.x0, 0); X < bx.x1; ++X) {
                                 const int v = R(X, Y + int(b) * BAND);
                                 if (v == 0) { continue; }
                                 ++lit; mid += v >= 64 && v <= 191; full += v >= 230;
@@ -210,11 +210,11 @@ namespace yr {
                         int maxDiff = 0, n = 0, o16 = 0, o32 = 0, o64 = 0;
                         double sum = 0;
                         for (int Y = bx.y0; Y < bx.y1; ++Y) {
-                            for (int X = std::max(bx.x0, 0); X < bx.x1; ++X) {
+                            for (int X = yr::max(bx.x0, 0); X < bx.x1; ++X) {
                                 const int a = R(X, Y), c = R(X, Y + int(b) * BAND);
                                 if (a == 0 && c == 0) { continue; }
                                 const int d = std::abs(a - c);
-                                ++n; sum += d; maxDiff = std::max(maxDiff, d);
+                                ++n; sum += d; maxDiff = yr::max(maxDiff, d);
                                 o16 += d > 16; o32 += d > 32; o64 += d > 64;
                             }
                         }

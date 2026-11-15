@@ -19,7 +19,7 @@
 #include "../../src/math/yr_projection.h"
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -191,9 +191,9 @@ namespace yr {
                         float sa = 0.0f, sb = 0.0f;
                         for (int c = 0; c < 3; ++c) {
                             const float a = value(x, y, c), b = value(x + half, y, c);
-                            const float tol = 0.02f + 0.03f * std::max(std::abs(a), std::abs(b));
+                            const float tol = 0.02f + 0.03f * yr::max(std::abs(a), std::abs(b));
                             bad = bad || std::abs(a - b) > tol;
-                            worstAbs = std::max(worstAbs, std::abs(a - b));
+                            worstAbs = yr::max(worstAbs, std::abs(a - b));
                             any = any || b > 0.02f;
                             sa += a;
                             sb += b;

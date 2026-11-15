@@ -24,7 +24,7 @@
 #include "scene/lit_cluster_frag_yrsh.h"
 #include "scene/lit_cluster_tonemap_frag_yrsh.h"
 #include "scene/lit_cluster_tonemap_srgb_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -197,12 +197,12 @@ namespace yr {
                         int pixelWorst = 0;
                         bool any = false;
                         for (int c = 0; c < 3; ++c) {
-                            pixelWorst = std::max(pixelWorst, std::abs(int(a[c]) - int(b[c])));
+                            pixelWorst = yr::max(pixelWorst, std::abs(int(a[c]) - int(b[c])));
                             any = any || b[c] > 8;
                         }
                         lit_ += any ? 1u : 0u;
                         if (pixelWorst > 3 && over++ == 0) { firstX = x; firstY = y; }
-                        worst = std::max(worst, pixelWorst);
+                        worst = yr::max(worst, pixelWorst);
                     }
                 }
                 const uint32_t total = half * H, allow = total / 1000;

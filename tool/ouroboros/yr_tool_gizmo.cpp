@@ -2,7 +2,7 @@
 
 #include "../../src/math/yr_projection.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <limits>
 
@@ -11,7 +11,7 @@ namespace yr::tool {
     float GizmoView::worldPerPixel(const vec3& p) const {
         const float h = viewport.y > 0.0f ? viewport.y : 1.0f;
         if (!perspective) { return orthoHeight / h; }
-        const float depth = std::max((p - eye).dot(forward), 1e-4f);
+        const float depth = yr::max((p - eye).dot(forward), 1e-4f);
         return depth * 2.0f * std::tan(fovY * 0.5f) / h;
     }
 
@@ -44,18 +44,18 @@ namespace yr::tool {
             const vec3 d2 = b - a, w = ro - a;
             const float e = d2.dot(d2), f = d2.dot(w), c = rd.dot(w), bb = rd.dot(d2);
             float s = 0.0f, u = 0.0f;
-            if (e <= 1e-12f) { s = std::max(-c, 0.0f); }
+            if (e <= 1e-12f) { s = yr::max(-c, 0.0f); }
             else {
                 const float denom = e - bb * bb;
-                s = denom > 1e-9f ? std::max((bb * f - c * e) / denom, 0.0f) : 0.0f;
+                s = denom > 1e-9f ? yr::max((bb * f - c * e) / denom, 0.0f) : 0.0f;
                 u = (bb * s + f) / e;
                 if (u < 0.0f) {
                     u = 0.0f;
-                    s = std::max(-c, 0.0f);
+                    s = yr::max(-c, 0.0f);
                 }
                 else if (u > 1.0f) {
                     u = 1.0f;
-                    s = std::max(bb - c, 0.0f);
+                    s = yr::max(bb - c, 0.0f);
                 }
             }
             *t = s;
@@ -67,7 +67,7 @@ namespace yr::tool {
             if (cc > 0.0f && b > 0.0f) { return false; }
             const float disc = b * b - cc;
             if (disc < 0.0f) { return false; }
-            *t = std::max(-b - std::sqrt(disc), 0.0f);
+            *t = yr::max(-b - std::sqrt(disc), 0.0f);
             return true;
         };
         auto plane = [&](const vec3& p0, const vec3& n, float* t, vec3* p) -> bool {

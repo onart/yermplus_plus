@@ -31,7 +31,7 @@
 
 #include "../../src/core/yr_unique_ptr.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -211,7 +211,7 @@ namespace yr {
                             probeExpected(x, y, e);
                             const uint8_t* got = img + (size_t(PY + y) * W + ox + x) * 4;
                             for (int c = 0; c < 3; ++c) {
-                                const int want = int(std::lround(255.0f * std::min(std::max(e[c], 0.0f), 1.0f)));
+                                const int want = int(std::lround(255.0f * yr::min(yr::max(e[c], 0.0f), 1.0f)));
                                 const int d = std::abs(int(got[c]) - want);
                                 if (d > 2) { ++over; }
                                 if (d > worst) { worst = d; wx = x; wy = y; }
@@ -518,8 +518,8 @@ namespace yr {
                     for (int a = 0; a < 3; ++a) {
                         const float fl = std::floor(c[a]);
                         f[a] = c[a] - fl;
-                        i0[a] = std::clamp(int(fl), 0, int(VOL) - 1);
-                        i1[a] = std::clamp(int(fl) + 1, 0, int(VOL) - 1);
+                        i0[a] = yr::clamp(int(fl), 0, int(VOL) - 1);
+                        i1[a] = yr::clamp(int(fl) + 1, 0, int(VOL) - 1);
                     }
                     for (int ch = 0; ch < 4; ++ch) {
                         float sum = 0;
@@ -532,7 +532,7 @@ namespace yr {
                     }
                 }
                 else if (p.kind == 1) {
-                    const uint32_t x = std::min(uint32_t(u * FLAT), FLAT - 1), y = std::min(uint32_t(v * FLAT), FLAT - 1);
+                    const uint32_t x = yr::min(uint32_t(u * FLAT), FLAT - 1), y = yr::min(uint32_t(v * FLAT), FLAT - 1);
                     out[0] = int(std::lround(255.0 * x / FLAT));
                     out[1] = int(std::lround(255.0 * y / FLAT));
                     out[2] = 0;
@@ -540,15 +540,15 @@ namespace yr {
                 }
                 else if (p.kind == 2) {
                     const uint32_t face = uint32_t(p.select + 0.5f);
-                    const uint32_t x = std::min(uint32_t(u * CUBE_SIZE), CUBE_SIZE - 1), y = std::min(uint32_t(v * CUBE_SIZE), CUBE_SIZE - 1);
+                    const uint32_t x = yr::min(uint32_t(u * CUBE_SIZE), CUBE_SIZE - 1), y = yr::min(uint32_t(v * CUBE_SIZE), CUBE_SIZE - 1);
                     const uint8_t* t = cubeData.data() + ((size_t(face) * CUBE_SIZE + y) * CUBE_SIZE + x) * 4;
                     for (int c = 0; c < 4; ++c) { out[c] = t[c]; }
                 }
                 else {
-                    const uint32_t x = std::min(uint32_t(u * FILL), FILL - 1), y = std::min(uint32_t(v * FILL), FILL - 1);
+                    const uint32_t x = yr::min(uint32_t(u * FILL), FILL - 1), y = yr::min(uint32_t(v * FILL), FILL - 1);
                     const uint32_t z = uint32_t(p.select + 0.5f);
                     const float val[4] = { float(x) / 8, float(y) / 8, float(z) / 8, float(x + y + z) / 8 };
-                    for (int c = 0; c < 4; ++c) { out[c] = int(std::lround(255.0 * std::min(val[c], 1.0f))); }
+                    for (int c = 0; c < 4; ++c) { out[c] = int(std::lround(255.0 * yr::min(val[c], 1.0f))); }
                 }
             }
 

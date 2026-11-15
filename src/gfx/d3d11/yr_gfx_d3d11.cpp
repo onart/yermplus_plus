@@ -21,7 +21,6 @@
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -31,6 +30,7 @@
 #include "../../core/yr_unique_ptr.h"
 #include <thread>
 #include "../../core/yr_array.h"
+#include "../../core/yr_algorithm.h"
 #include "../../core/yr_string.h"
 
 namespace yr {
@@ -392,10 +392,10 @@ namespace yr {
                     GfxLimits& g = ctx->gfxLimits;
                     g = GfxLimits{};
                     const uint64_t vramMb = uint64_t(desc.DedicatedVideoMemory) >> 20;
-                    const uint64_t resourceMb = std::min<uint64_t>(std::max<uint64_t>(D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM,
+                    const uint64_t resourceMb = yr::min<uint64_t>(yr::max<uint64_t>(D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM,
                         uint64_t(double(vramMb) * D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_B_TERM)), D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM);
                     g.maxStorageBufferTotal = resourceMb << 20;
-                    g.maxStorageBufferBinding = std::min<uint64_t>(uint64_t(4) << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP, g.maxStorageBufferTotal);   // 원시 뷰 2^27 원소 × 4
+                    g.maxStorageBufferBinding = yr::min<uint64_t>(uint64_t(4) << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP, g.maxStorageBufferTotal);   // 원시 뷰 2^27 원소 × 4
                     g.maxUniformBufferBinding = D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;   // 상수 4096 개(64 KiB)
                     g.minStorageBufferOffsetAlignment = D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT;
                     g.minUniformBufferOffsetAlignment = 256;   // 11.1 상수 버퍼 오프셋(16 상수) 단위
@@ -771,7 +771,7 @@ namespace yr {
         UINT byteWidth = (o.size + 15) / 16 * 16;   // 상수 버퍼 크기는 16 의 배수
         if(o.dynamic && ctx->cbOffsetting) {   // 11.1 링: 앞쪽 칸 전부 + 뒤쪽 max(칸 전부, RING_TAIL_MIN). 첫 그리기가 DISCARD 로 채움
             const size_t base = size_t(b->elementStride) * o.count;
-            const size_t size = base + std::max(base, size_t(RING_TAIL_MIN));
+            const size_t size = base + yr::max(base, size_t(RING_TAIL_MIN));
             if(size > UINT32_MAX) {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
                 return {};
@@ -859,7 +859,7 @@ namespace yr {
         }
         if(b->dynamic) {   // update 와 같이, 바꾼 칸이 든 자리를 버려 다음 그리기에 다시 올림
             if(b->loadedIndex >= first && b->loadedIndex - first < count) b->loadedIndex = UINT32_MAX;
-            if(!b->ringOffsets.empty()) std::fill(b->ringOffsets.begin() + first, b->ringOffsets.begin() + first + count, UINT32_MAX);
+            if(!b->ringOffsets.empty()) yr::fill(b->ringOffsets.begin() + first, b->ringOffsets.begin() + first + count, UINT32_MAX);
             return true;
         }
         // 정적은 칸 하나(update 와 같음)
@@ -1114,7 +1114,7 @@ namespace yr {
         const D3D11_FILTER_REDUCTION_TYPE reduction = o.compare ? D3D11_FILTER_REDUCTION_TYPE_COMPARISON : D3D11_FILTER_REDUCTION_TYPE_STANDARD;
         if(o.maxAnisotropy > 1) {
             sd.Filter = static_cast<D3D11_FILTER>(D3D11_ENCODE_ANISOTROPIC_FILTER(reduction));
-            sd.MaxAnisotropy = std::min<UINT>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy);
+            sd.MaxAnisotropy = yr::min<UINT>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy);
         }
         else {
             sd.Filter = static_cast<D3D11_FILTER>(D3D11_ENCODE_BASIC_FILTER(FILTERS[static_cast<size_t>(o.minFilter)],
@@ -1146,7 +1146,7 @@ namespace yr {
         auto s = static_cast<D3D11Object*>(get());
         if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
-            v.erase(std::find(v.begin(), v.end(), s));
+            v.erase(yr::find(v.begin(), v.end(), s));
         }
         s->dispose();
     }
@@ -1170,7 +1170,7 @@ namespace yr {
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         // D3D 에 없는 압축 포맷(ETC2·EAC·ASTC)은 열거형 안이라 인자 오류가 아니라 아래에서 UNSUPPORTED 입니다.
         if((format == DXGI_FORMAT_UNKNOWN && !isCompressedFormat(o.format)) || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
@@ -1247,14 +1247,14 @@ namespace yr {
         if(!o.data) {   // 저장 텍스처(비압축): 층 × 밉 전체(spec-04r G10 — 배열·밉)
             size_t total = 0;
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                total += size_t(std::max(1u, o.width >> mip)) * std::max(1u, o.height >> mip) * std::max(1u, depth >> mip) * blockBytes;
+                total += size_t(yr::max(1u, o.width >> mip)) * yr::max(1u, o.height >> mip) * yr::max(1u, depth >> mip) * blockBytes;
             }
             zeros.assign(total * layers, 0);
         }
         const uint8_t* src = o.data ? static_cast<const uint8_t*>(o.data) : zeros.data();
         for(uint32_t layer = 0; layer < layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, depth >> mip);
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, depth >> mip);
                 const uint32_t rowBytes = (w + blockW - 1) / blockW * blockBytes, rows = (h + blockH - 1) / blockH;
                 init.pushBack({ src, rowBytes, rowBytes * rows });   // 3D 는 z 조각 간격 = 조각 바이트
                 src += size_t(rowBytes) * rows * d;
@@ -1282,7 +1282,7 @@ namespace yr {
                 ud.Format = format;
                 ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
                 ud.Texture3D.MipSlice = m;
-                ud.Texture3D.WSize = std::max(1u, depth >> m);
+                ud.Texture3D.WSize = yr::max(1u, depth >> m);
                 ID3D11UnorderedAccessView* v = nullptr;
                 hr = ctx->device->CreateUnorderedAccessView(t->volume, &ud, &v);
                 if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.pushBack(v); }
@@ -1925,7 +1925,7 @@ namespace yr {
         for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
             const ShaderModuleObject* m = st == 0 ? vsm : fsm;
             for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
-                std::fill(std::begin(p->registers[st][s]), std::end(p->registers[st][s]), SHADER_NO_REGISTER);
+                yr::fill(p->registers[st][s], p->registers[st][s] + sizeof(p->registers[st][s]) / sizeof(p->registers[st][s][0]), SHADER_NO_REGISTER);
                 if(!m) continue;
                 const ShaderSetLayout& l = m->sets[s];
                 bool any = false;
@@ -1942,9 +1942,9 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STAGE_SET_LAYOUT);
                     return {};
                 }
-                std::copy(std::begin(l.d3d11Register), std::end(l.d3d11Register), p->registers[st][s]);
+                for(size_t k = 0; k < sizeof(l.d3d11Register) / sizeof(l.d3d11Register[0]); ++k) p->registers[st][s][k] = l.d3d11Register[k];
             }
-            if(m) p->pushSize = std::max(p->pushSize, m->pushSize);
+            if(m) p->pushSize = yr::max(p->pushSize, m->pushSize);
         }
         if(p->pushSize > SHADER_PUSH_CONSTANT_MAX) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
@@ -2781,7 +2781,7 @@ namespace yr {
         const int64_t right = left + width, bottom = top + height;
         if(left < 0) left = 0;
         if(top < 0) top = 0;
-        const D3D11_RECT sc{ LONG(left), LONG(top), LONG(std::max(left, right)), LONG(std::max(top, bottom)) };
+        const D3D11_RECT sc{ LONG(left), LONG(top), LONG(yr::max(left, right)), LONG(yr::max(top, bottom)) };
         ctx->context->RSSetScissorRects(1, &sc);
     }
 
@@ -3028,7 +3028,7 @@ namespace yr {
                         if(st == 0) c->VSSetShaderResources(tex, n, so.srvs.data());
                         else c->PSSetShaderResources(tex, n, so.srvs.data());
                         std::memcpy(bc.srvs[st] + tex, so.srvs.data(), n * sizeof(ID3D11ShaderResourceView*));
-                        bc.srvEnd[st] = std::max(bc.srvEnd[st], uint32_t(tex) + n);
+                        bc.srvEnd[st] = yr::max(bc.srvEnd[st], uint32_t(tex) + n);
                     }
                 }
                 const uint8_t smp = reg[static_cast<uint32_t>(ShaderResourceType::SAMPLER)];
@@ -3059,7 +3059,7 @@ namespace yr {
                         if(st == 0) c->VSSetShaderResources(v.reg, v.n, v.views);
                         else c->PSSetShaderResources(v.reg, v.n, v.views);
                         std::memcpy(bc.srvs[st] + v.reg, v.views, v.n * sizeof(ID3D11ShaderResourceView*));
-                        bc.srvEnd[st] = std::max(bc.srvEnd[st], uint32_t(v.reg) + v.n);
+                        bc.srvEnd[st] = yr::max(bc.srvEnd[st], uint32_t(v.reg) + v.n);
                     }
                 }
             }
@@ -3377,7 +3377,7 @@ namespace yr {
                 }
                 else {
                     D3D11_BUFFER_DESC bd{};
-                    bd.ByteWidth = static_cast<UINT>(std::max<uint64_t>(bytes, 4));
+                    bd.ByteWidth = static_cast<UINT>(yr::max<uint64_t>(bytes, 4));
                     bd.Usage = D3D11_USAGE_STAGING;
                     bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
                     ID3D11Buffer* b{};
@@ -3527,7 +3527,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         if(width == 0) width = mw;
         if(height == 0) height = mh;
         if(width > mw || height > mh) {
@@ -3823,7 +3823,7 @@ namespace yr {
         if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
         if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
         for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
-            std::fill(std::begin(bc.srvs[st]), std::end(bc.srvs[st]), nullptr);
+            yr::fill(bc.srvs[st], bc.srvs[st] + sizeof(bc.srvs[st]) / sizeof(bc.srvs[st][0]), nullptr);
             bc.srvEnd[st] = 0;
         }
 
@@ -4105,7 +4105,7 @@ namespace yr {
             for(const auto& v : srvLists) {
                 if(v.reg == SHADER_NO_REGISTER || v.n == 0) continue;
                 c->CSSetShaderResources(v.reg, v.n, v.views);
-                d->srvEnd = std::max(d->srvEnd, uint32_t(v.reg) + v.n);
+                d->srvEnd = yr::max(d->srvEnd, uint32_t(v.reg) + v.n);
             }
             // UAV(u): 쓰는 저장 버퍼·저장 텍스처
             const struct { uint8_t reg; UINT n; ID3D11UnorderedAccessView* const* views; } uavLists[] = {
@@ -4170,7 +4170,7 @@ namespace yr {
         if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
         if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
         for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
-            std::fill(std::begin(bc.srvs[st]), std::end(bc.srvs[st]), nullptr);
+            yr::fill(bc.srvs[st], bc.srvs[st] + sizeof(bc.srvs[st]) / sizeof(bc.srvs[st][0]), nullptr);
             bc.srvEnd[st] = 0;
         }
 
@@ -4225,9 +4225,9 @@ namespace yr {
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         const bool volume = t->volume != nullptr;
-        const uint32_t slices = volume ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        const uint32_t slices = volume ? yr::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
         if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
         if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
             YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;
@@ -4598,7 +4598,7 @@ namespace yr {
         if(bc.srvEnd[0]) c->VSSetShaderResources(0, bc.srvEnd[0], NULL_SRVS);
         if(bc.srvEnd[1]) c->PSSetShaderResources(0, bc.srvEnd[1], NULL_SRVS);
         for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
-            std::fill(std::begin(bc.srvs[st]), std::end(bc.srvs[st]), nullptr);
+            yr::fill(bc.srvs[st], bc.srvs[st] + sizeof(bc.srvs[st]) / sizeof(bc.srvs[st][0]), nullptr);
             bc.srvEnd[st] = 0;
         }
         c->OMSetRenderTargets(1, rp->rtvs, rp->dsv);

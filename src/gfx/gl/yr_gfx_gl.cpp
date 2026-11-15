@@ -14,13 +14,13 @@
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 #include "../../core/yr_unique_ptr.h"
 #include "../../core/yr_string.h"
+#include "../../core/yr_algorithm.h"
 #include "../../core/yr_array.h"
 
 // glad 는 GL 4.0 + 확장으로 만들어져 있어 4.4 코어에만 있는 상수가 빠져 있습니다.
@@ -362,8 +362,8 @@ namespace yr {
         glGetIntegerv(GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS, &ctx->maxStageUnits2);
         for(GLuint i = 0; i < 3; ++i) glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, i, &ctx->maxWorkGroups[i]);
         if(ctx->ssboAlignment <= 0) ctx->ssboAlignment = 256;
-        ctx->maxSsboBindings = std::min<GLint>(ctx->maxSsboBindings, BindCache::STORAGE_POINTS);
-        ctx->maxImageUnits = std::min<GLint>(ctx->maxImageUnits, BindCache::IMAGE_UNITS);
+        ctx->maxSsboBindings = yr::min<GLint>(ctx->maxSsboBindings, BindCache::STORAGE_POINTS);
+        ctx->maxImageUnits = yr::min<GLint>(ctx->maxImageUnits, BindCache::IMAGE_UNITS);
         if(ctx->uboAlignment <= 0) ctx->uboAlignment = 256;
         if(ctx->maxAnisotropy < 1.0f) ctx->maxAnisotropy = 1.0f;
         // ---- 장치 한도 표(spec-19 GfxLimits). 생성·기록 검사가 이 칸을 봅니다 ----
@@ -372,19 +372,19 @@ namespace yr {
             g = GfxLimits{};
             GLint64 ssboBlock = 0;
             glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &ssboBlock);   // 2^31 을 넘을 수 있어 64 비트로
-            g.maxStorageBufferBinding = uint64_t(std::max<GLint64>(ssboBlock, 0));
+            g.maxStorageBufferBinding = uint64_t(yr::max<GLint64>(ssboBlock, 0));
             g.maxStorageBufferTotal = UINT32_MAX;   // 엔진의 버퍼 크기 상한(GL 에는 질의가 없음)
-            g.maxUniformBufferBinding = uint32_t(std::max(ctx->maxUboSize, 0));
+            g.maxUniformBufferBinding = uint32_t(yr::max(ctx->maxUboSize, 0));
             g.minStorageBufferOffsetAlignment = uint32_t(ctx->ssboAlignment);
             g.minUniformBufferOffsetAlignment = uint32_t(ctx->uboAlignment);
-            g.maxTexture2D = uint32_t(std::max(ctx->maxTextureSize, 0));
-            g.maxTexture3D = uint32_t(std::max(ctx->max3DSize, 0));
-            g.maxTextureCube = uint32_t(std::max(ctx->maxCubeSize, 0));
-            g.maxTextureArrayLayers = uint32_t(std::max(ctx->maxArrayLayers, 0));
-            g.maxTargetWidth = uint32_t(std::max(std::min(ctx->maxTextureSize, ctx->maxFramebufferWidth), 0));   // 타깃은 텍스처이기도 함
-            g.maxTargetHeight = uint32_t(std::max(std::min(ctx->maxTextureSize, ctx->maxFramebufferHeight), 0));
+            g.maxTexture2D = uint32_t(yr::max(ctx->maxTextureSize, 0));
+            g.maxTexture3D = uint32_t(yr::max(ctx->max3DSize, 0));
+            g.maxTextureCube = uint32_t(yr::max(ctx->maxCubeSize, 0));
+            g.maxTextureArrayLayers = uint32_t(yr::max(ctx->maxArrayLayers, 0));
+            g.maxTargetWidth = uint32_t(yr::max(yr::min(ctx->maxTextureSize, ctx->maxFramebufferWidth), 0));   // 타깃은 텍스처이기도 함
+            g.maxTargetHeight = uint32_t(yr::max(yr::min(ctx->maxTextureSize, ctx->maxFramebufferHeight), 0));
             for(uint32_t samples = 1; samples <= 8; samples *= 2) {   // GL_MAX_SAMPLES 까지(포맷마다는 GL_SAMPLES — supportsFormat)
-                if(GLint(samples) <= std::max(ctx->maxSamples, 1)) {
+                if(GLint(samples) <= yr::max(ctx->maxSamples, 1)) {
                     g.colorSampleCounts |= samples;
                     g.depthSampleCounts |= samples;
                 }
@@ -394,14 +394,14 @@ namespace yr {
             glGetIntegerv(GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &invocations);
             glGetIntegerv(GL_MAX_COMPUTE_SHARED_MEMORY_SIZE, &shared);
             for(uint32_t a = 0; a < 3; ++a) {
-                g.maxDispatchGroups[a] = uint32_t(std::max(ctx->maxWorkGroups[a], 0));
-                g.maxWorkgroupSize[a] = uint32_t(std::max(workSize[a], 0));
+                g.maxDispatchGroups[a] = uint32_t(yr::max(ctx->maxWorkGroups[a], 0));
+                g.maxWorkgroupSize[a] = uint32_t(yr::max(workSize[a], 0));
             }
-            g.maxWorkgroupInvocations = uint32_t(std::max(invocations, 0));
-            g.maxWorkgroupSharedBytes = uint32_t(std::max(shared, 0));
-            g.maxAnisotropy = std::max(1u, uint32_t(ctx->maxAnisotropy));
-            g.maxVertexAttributes = uint32_t(std::max(ctx->maxVertexAttribs, 0));
-            g.maxVertexStride = uint32_t(std::max(ctx->maxAttribStride, 0));
+            g.maxWorkgroupInvocations = uint32_t(yr::max(invocations, 0));
+            g.maxWorkgroupSharedBytes = uint32_t(yr::max(shared, 0));
+            g.maxAnisotropy = yr::max(1u, uint32_t(ctx->maxAnisotropy));
+            g.maxVertexAttributes = uint32_t(yr::max(ctx->maxVertexAttribs, 0));
+            g.maxVertexStride = uint32_t(yr::max(ctx->maxAttribStride, 0));
         }
         // 구운 규칙의 지점·유닛이 들어가는가(4.6 최소 보장 84·80 이면 늘 들어감)
         if(ctx->maxUboBindings < GLint(BindCache::UBO_POINTS) || ctx->maxUnits < GLint(BindCache::UNITS)) {
@@ -651,7 +651,7 @@ namespace yr {
         const uint32_t padded = (o.size + 15) / 16 * 16;   // std140 블록 크기는 16 의 배수
         b->elementStride = o.dynamic ? (o.size + align - 1) / align * align : padded;
         b->elementCount = o.count;
-        b->bindSize = std::min(padded, b->elementStride);
+        b->bindSize = yr::min(padded, b->elementStride);
         const size_t size = size_t(b->elementStride) * o.count;
         if(size > UINT32_MAX) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UNIFORM_BUFFER_SIZE);
@@ -919,7 +919,7 @@ namespace yr {
         glSamplerParameterf(g, GL_TEXTURE_MIN_LOD, o.minLod);
         glSamplerParameterf(g, GL_TEXTURE_MAX_LOD, o.maxLod);
         // 이방성은 장치 상한으로 줄입니다(4.6 코어). 필터는 주어진 대로 둡니다(Vulkan 과 같음).
-        glSamplerParameterf(g, GL_TEXTURE_MAX_ANISOTROPY, float(std::min(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy)));
+        glSamplerParameterf(g, GL_TEXTURE_MAX_ANISOTROPY, float(yr::min(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy)));
         if(o.compare) {
             glSamplerParameteri(g, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
             glSamplerParameteri(g, GL_TEXTURE_COMPARE_FUNC, GLint(COMPARE_OPS[static_cast<size_t>(o.compareOp)]));
@@ -940,7 +940,7 @@ namespace yr {
         auto s = static_cast<GLObject*>(get());
         if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
-            v.erase(std::find(v.begin(), v.end(), s));
+            v.erase(yr::find(v.begin(), v.end(), s));
         }
         s->dispose();
     }
@@ -965,7 +965,7 @@ namespace yr {
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         if(format.internal == 0 || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
@@ -1047,14 +1047,14 @@ namespace yr {
         }
         if(volume) {   // 밉마다 z 조각을 한 번에(압축 없음)
             for(uint32_t mip = 0; mip < o.mipLevels && src; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, o.depth >> mip);
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, o.depth >> mip);
                 glTextureSubImage3D(t->texture, GLint(mip), 0, 0, 0, GLsizei(w), GLsizei(h), GLsizei(d), format.format, format.type, src);
                 src += size_t(w) * h * d * blockBytes;
             }
         }
         for(uint32_t layer = 0; layer < layers && src && !volume; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes;
                 if(compressed) {   // 크기는 텍셀 그대로, 데이터는 블록 단위(4 보다 작은 밉도 블록 하나)
                     if(layered) glCompressedTextureSubImage3D(t->texture, GLint(mip), 0, 0, GLint(layer), GLsizei(w), GLsizei(h), 1,
@@ -1116,9 +1116,9 @@ namespace yr {
             GLint n = 0;
             glGetInternalformativ(GL_TEXTURE_2D_MULTISAMPLE, f.internal, GL_NUM_SAMPLE_COUNTS, 1, &n);
             GLint counts[16]{};
-            glGetInternalformativ(GL_TEXTURE_2D_MULTISAMPLE, f.internal, GL_SAMPLES, std::min<GLint>(n, 16), counts);
+            glGetInternalformativ(GL_TEXTURE_2D_MULTISAMPLE, f.internal, GL_SAMPLES, yr::min<GLint>(n, 16), counts);
             bool found = false;
-            for(GLint i = 0; i < std::min<GLint>(n, 16); ++i) found = found || counts[i] == GLint(samples);
+            for(GLint i = 0; i < yr::min<GLint>(n, 16); ++i) found = found || counts[i] == GLint(samples);
             if(!found) return false;
         }
         GLint v = 0;
@@ -1247,7 +1247,7 @@ namespace yr {
         if(ok != GL_TRUE) {   // 도구가 glslang 으로 검사했으므로 드라이버 차이·버그입니다
             GLint logLength = 0;
             glGetShaderiv(m->shader, GL_INFO_LOG_LENGTH, &logLength);
-            String log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(yr::max(logLength, 1)), '\0');
             glGetShaderInfoLog(m->shader, GLsizei(log.size()), nullptr, log.data());
             LOGWITH("GL shader compile failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
@@ -1680,7 +1680,7 @@ namespace yr {
                     return {};
                 }
             }
-            p->pushSize = std::max(p->pushSize, m->pushSize);
+            p->pushSize = yr::max(p->pushSize, m->pushSize);
         }
         if(p->pushSize > SHADER_PUSH_CONSTANT_MAX) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
@@ -1719,7 +1719,7 @@ namespace yr {
                     + (input ? ts.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] : 0u) + first;
                 for(uint32_t k = 0; k < pair.arraySize; ++k) {
                     UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(first + k), pair.samplerSet, input, uint16_t(samplerFirst) };
-                    auto it = std::find_if(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; });
+                    auto it = yr::findIf(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; });
                     if(it == p->units.end()) {
                         p->units.pushBack(u);
                     }
@@ -1750,7 +1750,7 @@ namespace yr {
         if(linked != GL_TRUE) {
             GLint logLength = 0;
             glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
-            String log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(yr::max(logLength, 1)), '\0');
             glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, log.data());
             LOGWITH("GL program link failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
@@ -1858,7 +1858,7 @@ namespace yr {
                 + csm->sets[pair.textureSet].count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)] + textureFirst;
             for(uint32_t k = 0; k < pair.arraySize; ++k) {
                 const UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(textureFirst + k), pair.samplerSet, false, uint16_t(samplerFirst) };
-                if(std::none_of(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; })) p->units.pushBack(u);
+                if(yr::findIf(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; }) == p->units.end()) p->units.pushBack(u);
             }
         }
         while(glGetError() != GL_NO_ERROR) {}
@@ -1871,7 +1871,7 @@ namespace yr {
         if(linked != GL_TRUE) {
             GLint logLength = 0;
             glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
-            String log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(yr::max(logLength, 1)), '\0');
             glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, log.data());
             LOGWITH("GL compute program link failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
@@ -2608,7 +2608,7 @@ namespace yr {
         const int64_t right = left + width, bottom = top + height;
         if(left < 0) left = 0;
         if(top < 0) top = 0;
-        glScissor(GLint(left), GLint(top), GLsizei(std::max<int64_t>(0, right - left)), GLsizei(std::max<int64_t>(0, bottom - top)));
+        glScissor(GLint(left), GLint(top), GLsizei(yr::max<int64_t>(0, right - left)), GLsizei(yr::max<int64_t>(0, bottom - top)));
     }
 
     void RenderPass::bindPipeline(const Pipeline& pipeline) {
@@ -3058,7 +3058,7 @@ namespace yr {
                     pool.erase(pool.begin() + static_cast<ptrdiff_t>(best));
                     return GL_NO_ERROR;
                 }
-                staging.capacity = std::max<uint64_t>(need, 4);
+                staging.capacity = yr::max<uint64_t>(need, 4);
                 glCreateBuffers(1, &staging.buffer);
                 glNamedBufferStorage(staging.buffer, GLsizeiptr(staging.capacity), nullptr, GL_MAP_READ_BIT | GL_CLIENT_STORAGE_BIT);
                 const GLenum err = glGetError();
@@ -3203,7 +3203,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         if(width == 0) width = mw;
         if(height == 0) height = mh;
         if(width > mw || height > mh) {
@@ -3846,8 +3846,8 @@ namespace yr {
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
-        const uint32_t slices = t->layered ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
+        const uint32_t slices = t->layered ? yr::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
         if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
         if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
             YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;

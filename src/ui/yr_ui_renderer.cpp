@@ -6,7 +6,7 @@
 #include "ui/ui_vert_yrsh.h"
 #include "ui/ui_frag_yrsh.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 
 namespace yr::ui {
 
@@ -52,7 +52,7 @@ namespace yr::ui {
         // 1. 목록이 바뀌었으면 인스턴스 메시에 통째로 올림(용량이 모자라면 두 배로 새로).
         if (list.uploadedVersion_ != list.version_) {
             if (count > list.meshCapacity_ || !list.mesh_) {
-                const uint32_t cap = std::max(count, list.meshCapacity_ > UINT32_MAX / 2 ? UINT32_MAX : list.meshCapacity_ * 2);
+                const uint32_t cap = yr::max(count, list.meshCapacity_ > UINT32_MAX / 2 ? UINT32_MAX : list.meshCapacity_ * 2);
                 MeshCreationOptions mo;
                 mo.vertexCount = uint64_t(cap) * DrawList::INSTANCE_STRIDE > UINT32_MAX ? count : cap;
                 mo.vertexStride = DrawList::INSTANCE_STRIDE;
@@ -181,7 +181,7 @@ namespace yr::ui {
 
         // 5. 오래 쓰지 않은 텍스처 세트를 놓음(텍스처를 붙잡아 두지 않게).
         if (sets_.size() > 16) {
-            sets_.erase(std::remove_if(sets_.begin(), sets_.end(), [this](const SetSlot& s) { return s.lastUse + 1024 < records_; }), sets_.end());
+            sets_.erase(yr::removeIf(sets_.begin(), sets_.end(), [this](const SetSlot& s) { return s.lastUse + 1024 < records_; }), sets_.end());
         }
     }
 }

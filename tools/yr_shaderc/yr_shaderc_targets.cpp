@@ -418,7 +418,7 @@ namespace yrsc {
                 (4u << 16) | OP_DECORATE, pushId, DECORATION_DESCRIPTOR_SET, yr::SHADER_WGSL_PUSH_GROUP,
                 (4u << 16) | OP_DECORATE, pushId, DECORATION_BINDING, 0,
             };
-            w.insert(w.begin() + static_cast<std::ptrdiff_t>(insertAt), std::begin(decorations), std::end(decorations));
+            w.insert(w.begin() + static_cast<std::ptrdiff_t>(insertAt), decorations, decorations + sizeof(decorations) / sizeof(decorations[0]));
             return true;
         }
 

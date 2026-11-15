@@ -4,7 +4,7 @@
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_lit_asset.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -60,9 +60,9 @@ namespace yr::tool {
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (it->is_regular_file(ec) && it->path().extension() == ".yrpack") { packs.pushBack(String(it->path().u8string().c_str())); }
         }
-        std::sort(packs.begin(), packs.end());
+        yr::sort(packs.begin(), packs.end());
         for (const String& p : packs) {
-            if (std::find(attached_.begin(), attached_.end(), p) != attached_.end()) { continue; }
+            if (yr::find(attached_.begin(), attached_.end(), p) != attached_.end()) { continue; }
             if (attachAssetPack(p.cStr())) {
                 attached_.pushBack(p.clone());
                 LOGWITH("[tool] pack attached", p);
@@ -82,7 +82,7 @@ namespace yr::tool {
             if (p.extension() == ".yrpack" || (extension && p.extension().u8string() != extension)) { continue; }
             out.pushBack(String(p.lexically_relative(root).generic_u8string().c_str()));
         }
-        std::sort(out.begin(), out.end());
+        yr::sort(out.begin(), out.end());
         return out;
     }
 

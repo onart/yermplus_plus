@@ -9,7 +9,7 @@
 //
 // 실패의 세부 값: 낮은 8 비트가 StringTable::Result, 그 위 24 비트가 오류 줄(errorLine, detail >> 8).
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cstdint>
 #include <utility>
 #include "../core/yr_array.h"
@@ -27,7 +27,7 @@ namespace yr {
         static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             uint32_t line = 0;
             const StringTable::Result r = StringTable::create(bytes.data(), bytes.size(), out, &line);
-            *detail = uint32_t(r) | (std::min<uint32_t>(line, 0xffffffu) << 8);
+            *detail = uint32_t(r) | (yr::min<uint32_t>(line, 0xffffffu) << 8);
             return r == StringTable::Result::OK;
         }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, StringTable* out, uint32_t*) {

@@ -48,7 +48,7 @@
 //   재기는 더럽지 않고 쓸 수 있는 크기가 같으면 지난 값을 씁니다.
 
 #include <cstdint>
-#include <functional>
+#include "../core/yr_function.h"
 #include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
@@ -180,7 +180,7 @@ namespace yr::ui {
 
         // ---- 입력 ----
         /// 이벤트 핸들러. 받는 성분과 이벤트를 받고, true 면 부모로 올리지 않습니다(올라가는 이벤트만). onEvent 보다 먼저 불립니다.
-        using EventHandler = std::function<bool(Element& self, const Event& event)>;
+        using EventHandler = Function<bool(Element& self, const Event& event)>;
         /// 핸들러를 겁니다(빈 값이면 뗌). 이벤트 안에서 바꿔도 됩니다(그 이벤트에는 옛 것이 끝까지 불림).
         void setEventHandler(EventHandler handler);
         /// 풀린 hit·focusable·enabled 속성.

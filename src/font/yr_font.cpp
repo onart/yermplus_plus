@@ -18,7 +18,7 @@
 #   pragma GCC diagnostic pop
 #endif
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -38,7 +38,7 @@ namespace yr {
             const uint32_t bw = formatBlockWidth(f), bh = formatBlockHeight(f);
             uint64_t total = 0;
             for(uint32_t m = 0; m < mipLevels; ++m) {
-                const uint32_t w = std::max(1u, width >> m), h = std::max(1u, height >> m);
+                const uint32_t w = yr::max(1u, width >> m), h = yr::max(1u, height >> m);
                 total += uint64_t((w + bw - 1) / bw) * ((h + bh - 1) / bh) * formatBytes(f);
             }
             return total;
@@ -111,7 +111,7 @@ namespace yr {
                 const TextureFormat tf = static_cast<TextureFormat>(p.format);
                 if(p.format > static_cast<uint32_t>(TextureFormat::ASTC_4X4_SRGB) || tf == TextureFormat::NONE || isDepthFormat(tf)) { return Result::CORRUPT; }
                 uint32_t maxMips = 1;
-                for(uint32_t d = std::max(p.width, p.height); d > 1; d >>= 1) ++maxMips;
+                for(uint32_t d = yr::max(p.width, p.height); d > 1; d >>= 1) ++maxMips;
                 if(p.mipLevels == 0 || p.mipLevels > maxMips || textureBytes(tf, p.width, p.height, p.mipLevels) != p.size) { return Result::CORRUPT; }
             }
             else {
@@ -149,7 +149,7 @@ namespace yr {
         }
 
         // ---- 변환 대상(BASIS 페이지가 있을 때만) ----
-        const auto firstBasis = std::find_if(pages.begin(), pages.end(), [](const FontPage& p) { return p.encoding == FontPageEncoding::BASIS; });
+        const auto firstBasis = yr::findIf(pages.begin(), pages.end(), [](const FontPage& p) { return p.encoding == FontPageEncoding::BASIS; });
         const bool anyBasis = firstBasis != pages.end();
         if(anyBasis) { initBasis(); }
         // 기본 표: UASTC 파일은 ASTC 를 맨 앞으로(UASTC → ASTC 4×4 는 거의 무손실, S23 실측에서 BC4·EAC 평균 오차의 0.4 배, spec-10 H6).
@@ -210,13 +210,13 @@ namespace yr {
                 if((bf != basist::basis_tex_format::cETC1S && bf != basist::basis_tex_format::cUASTC_LDR_4x4)
                     || info.m_orig_width != p.width || info.m_orig_height != p.height || info.m_total_levels == 0) { return Result::CORRUPT; }
                 uint32_t maxMips = 1;
-                for(uint32_t d = std::max(p.width, p.height); d > 1; d >>= 1) ++maxMips;
+                for(uint32_t d = yr::max(p.width, p.height); d > 1; d >>= 1) ++maxMips;
                 if(info.m_total_levels > maxMips || p.mipLevels != info.m_total_levels) { return Result::CORRUPT; }
                 if(!t.start_transcoding(src, p.size)) { return Result::CORRUPT; }
                 pixels.clear();
                 for(uint32_t m = 0; m < info.m_total_levels; ++m) {
                     basist::basisu_image_level_info li;
-                    const uint32_t w = std::max(1u, p.width >> m), hh = std::max(1u, p.height >> m);
+                    const uint32_t w = yr::max(1u, p.width >> m), hh = yr::max(1u, p.height >> m);
                     if(!t.get_image_level_info(src, p.size, li, 0, m) || li.m_orig_width != w || li.m_orig_height != hh) { return Result::CORRUPT; }
                     if(target == TextureFormat::R8_UNORM) {
                         level.resize(size_t(w) * hh * 4);
@@ -247,7 +247,7 @@ namespace yr {
     }
 
     uint32_t Font::glyphIndex(uint32_t codepoint) const {
-        auto it = std::lower_bound(codepoints_.begin(), codepoints_.end(), codepoint,
+        auto it = yr::lowerBound(codepoints_.begin(), codepoints_.end(), codepoint,
             [](const FontCodepoint& c, uint32_t v) { return c.codepoint < v; });
         return it != codepoints_.end() && it->codepoint == codepoint ? it->glyph : FONT_NO_GLYPH;
     }
@@ -264,12 +264,12 @@ namespace yr {
     int32_t Font::kerning(uint32_t first, uint32_t second) const {
         if(first > 0xFFFFu || second > 0xFFFFu) { return 0; }
         const uint32_t pair = (first << 16) | second;
-        auto it = std::lower_bound(kernings_.begin(), kernings_.end(), pair, [](const FontKerning& k, uint32_t v) { return k.pair < v; });
+        auto it = yr::lowerBound(kernings_.begin(), kernings_.end(), pair, [](const FontKerning& k, uint32_t v) { return k.pair < v; });
         return it != kernings_.end() && it->pair == pair ? it->value : 0;
     }
 
     uint32_t Font::verticalSubstitute(uint32_t g) const {
-        auto it = std::lower_bound(verticalSubstitutions_.begin(), verticalSubstitutions_.end(), g,
+        auto it = yr::lowerBound(verticalSubstitutions_.begin(), verticalSubstitutions_.end(), g,
             [](const FontSubstitution& s, uint32_t v) { return s.from < v; });
         return it != verticalSubstitutions_.end() && it->from == g ? it->to : g;
     }

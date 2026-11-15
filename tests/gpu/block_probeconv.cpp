@@ -30,7 +30,7 @@
 #include "subpass_full_vert_yrsh.h"
 #include "probeconv_blit_frag_yrsh.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
@@ -284,7 +284,7 @@ namespace yr {
                 if (refImage.empty() || frame < DEF_START || frame >= EXT_START) { return; }
                 if (frame >= PAN_START && frame <= PAN_END) {
                     const int s = int(frame - PAN_START + 1);
-                    panError.pushBack(std::min(shiftedError(g, s), shiftedError(g, s - 1)));
+                    panError.pushBack(yr::min(shiftedError(g, s), shiftedError(g, s - 1)));
                     if (frame == PAN_END) {   // 값이 화면에 끌려가면 오차가 가장 작은 민 자리가 s 보다 작음(지연)
                         int bestShift = 0;
                         for (int k = 0; k <= s; ++k) { if (shiftedError(g, k) < shiftedError(g, bestShift)) { bestShift = k; } }
@@ -299,7 +299,7 @@ namespace yr {
             float shiftedError(const Array<float>& g, int s) const {
                 double diff = 0.0, sum = 0.0;
                 for (uint32_t y = 0; y < IH; ++y) {
-                    for (int x = std::max(0, -s); x < int(IW) && x + s < int(IW); ++x) {
+                    for (int x = yr::max(0, -s); x < int(IW) && x + s < int(IW); ++x) {
                         const float ref = refImage[size_t(y) * IW + size_t(x + s)];
                         diff += std::abs(g[size_t(y) * IW + x] - ref);
                         sum += ref;
@@ -351,7 +351,7 @@ namespace yr {
             /// 같은 프레임의 광선·맞음이 다 오면 F·W·B 의 인스턴스 번호를 읽음(머리말 "보정").
             void calibrate() {
                 if (calibRays.empty() || calibHits.empty()) { return; }
-                const size_t total = std::min(calibRays.size(), calibHits.size()) / 8;
+                const size_t total = yr::min(calibRays.size(), calibHits.size()) / 8;
                 for (size_t i = 0; i < total; ++i) {
                     const uint32_t inst = calibHits[i * 8 + 1];
                     if (inst == 0xFFFFFFFFu) { continue; }
@@ -403,8 +403,8 @@ namespace yr {
                     tracedHits = hits;
                     if (!traceSets[0] || !traceSets[1]) { YR_LOG("[probeconv] tracer sets (result %u)\n", unsigned(Graphics::lastResult())); externalOk = false; return; }
                 }
-                const uint32_t total = probe.rayCount(), groups = std::max((total + 63) / 64, 1u);
-                const uint32_t columnsX = std::min(groups, 65535u), rowsY = (groups + columnsX - 1) / columnsX;
+                const uint32_t total = probe.rayCount(), groups = yr::max((total + 63) / 64, 1u);
+                const uint32_t columnsX = yr::min(groups, 65535u), rowsY = (groups + columnsX - 1) / columnsX;
                 const uint32_t push[8] = { total, columnsX * 64, 0, 0, instanceIds[0], instanceIds[1], instanceIds[2], 0 };
                 pass.bindPipeline(tracePipe);
                 pass.bindSet(0, traceSets[0]);
@@ -465,8 +465,8 @@ namespace yr {
                     mats[k].setDoubleSided(true);
                     float lo[3], hi[3];
                     for (int a = 0; a < 3; ++a) {
-                        lo[a] = std::min(quads[k][0][a], quads[k][3][a]) - 0.01f;
-                        hi[a] = std::max(quads[k][0][a], quads[k][3][a]) + 0.01f;
+                        lo[a] = yr::min(quads[k][0][a], quads[k][3][a]) - 0.01f;
+                        hi[a] = yr::max(quads[k][0][a], quads[k][3][a]) + 0.01f;
                     }
                     items[k].setLocalAABB(AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0)));
                     items[k].setMaterial(&mats[k]);
@@ -672,7 +672,7 @@ namespace yr {
             // 팬
             float panMax = 0.0f, panLate = 0.0f;
             for (size_t i = 0; i < panError.size(); ++i) {
-                panMax = std::max(panMax, panError[i]);
+                panMax = yr::max(panMax, panError[i]);
                 if (i + 16 >= panError.size()) { panLate += panError[i] / 16.0f; }
             }
             const float panAllow = 1.5f * steady + 0.02f;

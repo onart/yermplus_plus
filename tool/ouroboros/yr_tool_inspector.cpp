@@ -11,6 +11,7 @@
 #include <filesystem>
 #include "../../src/core/yr_shared_ptr.h"
 #include "../../src/core/yr_unique_ptr.h"
+#include "../../src/core/yr_algorithm.h"
 
 namespace yr::tool {
 
@@ -261,7 +262,7 @@ namespace yr::tool {
                         char hex[16];
                         uint32_t px[4];
                         for (int c = 0; c < 4; ++c) {
-                            const float v = std::min(std::max(shownValues[c], 0.0f), 1.0f);
+                            const float v = yr::min(yr::max(shownValues[c], 0.0f), 1.0f);
                             const float srgb = c == 3 ? v : (v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
                             px[c] = uint32_t(std::lround(srgb * 255.0f));
                         }
@@ -299,7 +300,7 @@ namespace yr::tool {
                                 char hex[16];
                                 uint32_t px[4];
                                 for (int c = 0; c < 4; ++c) {
-                                    const float x = std::min(std::max(v[c], 0.0f), 1.0f);
+                                    const float x = yr::min(yr::max(v[c], 0.0f), 1.0f);
                                     const float srgb = c == 3 ? x : (x <= 0.0031308f ? x * 12.92f : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f);
                                     px[c] = uint32_t(std::lround(srgb * 255.0f));
                                 }

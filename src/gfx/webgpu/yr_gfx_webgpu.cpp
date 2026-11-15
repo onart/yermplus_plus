@@ -14,7 +14,6 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -22,6 +21,7 @@
 #include <iterator>
 #include "../../core/yr_unique_ptr.h"
 #include "../../core/yr_string.h"
+#include "../../core/yr_algorithm.h"
 #include "../../core/yr_array.h"
 
 namespace yr {
@@ -240,10 +240,10 @@ namespace yr {
             const PipelineLayoutEntry* acquirePipeline(WGPUDevice device, const SetLayoutEntry* const* setLayouts, uint32_t setCount, uint32_t pushSize,
                                                        WGPUBindGroupLayout pushLayout) {
                 for(const auto& e : pipelines) {
-                    if(e->setCount == setCount && e->pushSize == pushSize && std::equal(setLayouts, setLayouts + setCount, e->sets)) return e.get();
+                    if(e->setCount == setCount && e->pushSize == pushSize && yr::equal(setLayouts, setLayouts + setCount, e->sets)) return e.get();
                 }
                 auto e = makeUnique<PipelineLayoutEntry>();
-                std::copy(setLayouts, setLayouts + setCount, e->sets);
+                for(uint32_t k = 0; k < setCount; ++k) e->sets[k] = setLayouts[k];
                 e->setCount = setCount;
                 e->pushSize = pushSize;
                 WGPUBindGroupLayout groups[SHADER_SET_COUNT]{};
@@ -496,9 +496,9 @@ namespace yr {
                 const WGPULimits& l = ctx->limits;
                 GfxLimits& g = ctx->gfxLimits;
                 g = GfxLimits{};
-                g.maxStorageBufferBinding = std::min<uint64_t>(l.maxStorageBufferBindingSize, l.maxBufferSize);
+                g.maxStorageBufferBinding = yr::min<uint64_t>(l.maxStorageBufferBindingSize, l.maxBufferSize);
                 g.maxStorageBufferTotal = l.maxBufferSize;
-                g.maxUniformBufferBinding = static_cast<uint32_t>(std::min<uint64_t>(std::min<uint64_t>(l.maxUniformBufferBindingSize, l.maxBufferSize), UINT32_MAX));
+                g.maxUniformBufferBinding = static_cast<uint32_t>(yr::min<uint64_t>(yr::min<uint64_t>(l.maxUniformBufferBindingSize, l.maxBufferSize), UINT32_MAX));
                 g.minStorageBufferOffsetAlignment = l.minStorageBufferOffsetAlignment;
                 g.minUniformBufferOffsetAlignment = l.minUniformBufferOffsetAlignment;
                 g.maxTexture2D = l.maxTextureDimension2D;
@@ -885,11 +885,11 @@ namespace yr {
         }
         else {   // UniformBuffer::update 와 같이 바뀐 범위를 감싸는 4 바이트 경계로 그림자에서 올림
             if(vertexCount) {
-                const size_t begin = vertexAt / 4 * 4, end = std::min<size_t>(alignUp(vertexAt + vertexBytes, 4), b->shadow.size());
+                const size_t begin = vertexAt / 4 * 4, end = yr::min<size_t>(alignUp(vertexAt + vertexBytes, 4), b->shadow.size());
                 b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
             }
             if(indexCount) {
-                const size_t begin = indexAt / 4 * 4, end = std::min<size_t>(alignUp(indexAt + indexBytes, 4), b->shadow.size());
+                const size_t begin = indexAt / 4 * 4, end = yr::min<size_t>(alignUp(indexAt + indexBytes, 4), b->shadow.size());
                 b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
             }
         }
@@ -977,7 +977,7 @@ namespace yr {
             b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());   // 다른 사본은 낡았을 수 있어 통째로
         }
         else {   // WriteBuffer 는 오프셋·크기가 4 의 배수라 바뀐 범위를 감싸는 4 바이트 경계로 그림자에서 올림
-            const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size, 4), b->shadow.size());
+            const size_t begin = at / 4 * 4, end = yr::min<size_t>(alignUp(at + size, 4), b->shadow.size());
             b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
         }
         b->current = ci;
@@ -1005,7 +1005,7 @@ namespace yr {
             b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());   // 다른 사본은 낡았을 수 있어 통째로
         }
         else {   // update 와 같이 바뀐 칸들을 감싸는 4 바이트 경계로(칸 사이 틈은 그림자 그대로)
-            const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size_t(b->elementStride) * (count - 1) + b->elementSize, 4), b->shadow.size());
+            const size_t begin = at / 4 * 4, end = yr::min<size_t>(alignUp(at + size_t(b->elementStride) * (count - 1) + b->elementSize, 4), b->shadow.size());
             b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
         }
         b->current = ci;
@@ -1099,7 +1099,7 @@ namespace yr {
             b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());   // 다른 사본은 낡았을 수 있어 통째로
         }
         else {   // UniformBuffer::update 와 같이 바뀐 범위를 감싸는 4 바이트 경계로
-            const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size, 4), b->shadow.size());
+            const size_t begin = at / 4 * 4, end = yr::min<size_t>(alignUp(at + size, 4), b->shadow.size());
             b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
         }
         b->current = ci;
@@ -1127,7 +1127,7 @@ namespace yr {
             b->writeCopy(c, 0, b->shadow.data(), b->shadow.size());   // 다른 사본은 낡았을 수 있어 통째로
         }
         else {   // UniformBuffer::updateRange 와 같음
-            const size_t begin = at / 4 * 4, end = std::min<size_t>(alignUp(at + size_t(b->elementStride) * (count - 1) + b->elementSize, 4), b->shadow.size());
+            const size_t begin = at / 4 * 4, end = yr::min<size_t>(alignUp(at + size_t(b->elementStride) * (count - 1) + b->elementSize, 4), b->shadow.size());
             b->writeCopy(c, begin, b->shadow.data() + begin, end - begin);
         }
         b->current = ci;
@@ -1241,10 +1241,10 @@ namespace yr {
         d.magFilter = anisotropic ? WGPUFilterMode_Linear : FILTERS[static_cast<size_t>(o.magFilter)];
         d.minFilter = anisotropic ? WGPUFilterMode_Linear : FILTERS[static_cast<size_t>(o.minFilter)];
         d.mipmapFilter = anisotropic ? WGPUMipmapFilterMode_Linear : MIP_FILTERS[static_cast<size_t>(o.mipFilter)];
-        d.lodMinClamp = std::max(0.0f, o.minLod);
-        d.lodMaxClamp = std::max(d.lodMinClamp, o.maxLod);
+        d.lodMinClamp = yr::max(0.0f, o.minLod);
+        d.lodMaxClamp = yr::max(d.lodMinClamp, o.maxLod);
         d.compare = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : WGPUCompareFunction_Undefined;
-        d.maxAnisotropy = static_cast<uint16_t>(std::min<uint32_t>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy));
+        d.maxAnisotropy = static_cast<uint16_t>(yr::min<uint32_t>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy));
 
         auto s = makeUnique<SamplerObject>();
         s->options = o;
@@ -1264,7 +1264,7 @@ namespace yr {
         auto s = static_cast<WebGPUObject*>(get());
         if(s->isCurrent()) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
-            v.erase(std::find(v.begin(), v.end(), s));
+            v.erase(yr::find(v.begin(), v.end(), s));
         }
         s->dispose();
     }
@@ -1288,7 +1288,7 @@ namespace yr {
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         if(format == WGPUTextureFormat_Undefined || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
@@ -1376,7 +1376,7 @@ namespace yr {
         }
         const uint8_t* src = static_cast<const uint8_t*>(o.data);   // 데이터 없는 저장 텍스처는 0 으로 시작(WebGPU 텍스처는 0 으로 시작)
         for(uint32_t mip = 0; volume && src && mip < o.mipLevels; ++mip) {   // 3D: 밉마다 z 조각을 한 번에(압축 없음)
-            const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, o.depth >> mip);
+            const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, o.depth >> mip);
             WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
             dst.texture = t->texture;
             dst.mipLevel = mip;
@@ -1390,7 +1390,7 @@ namespace yr {
         }
         for(uint32_t layer = 0; layer < layers && src && !volume; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip);
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip);
                 const uint32_t blocksX = (w + blockW - 1) / blockW, blocksY = (h + blockH - 1) / blockH;
                 WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
                 dst.texture = t->texture;
@@ -1784,7 +1784,7 @@ namespace yr {
                 }
                 // 형식이 없거나, 오프셋이 min(4, 형식 크기)의 배수가 아님(사양 vertex attribute offset)
                 const WGPUVertexFormat vf = VERTEX_FORMATS[type][a.components - 1][a.normalized ? 1 : 0];
-                if(vf == U || a.offset % std::min(4u, a.components * COMPONENT_BYTES[type])) {
+                if(vf == U || a.offset % yr::min(4u, a.components * COMPONENT_BYTES[type])) {
                     detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::VERTEX_FORMAT);
                     return {};
                 }
@@ -1984,7 +1984,7 @@ namespace yr {
                     return {};
                 }
             }
-            pushSize = std::max(pushSize, m->pushSize);
+            pushSize = yr::max(pushSize, m->pushSize);
         }
         // push 는 그룹 3 의 uniform 이라(G1) push 를 쓰는 파이프라인은 세트 3 을 쓸 수 없습니다(한 단계가 push, 다른 단계가 세트 3 인 경우).
         // 동적 오프셋 버퍼 수는 동적 UBO + push, 동적 저장 버퍼이고 기본 한도(8·4) 안이지만 장치 값과 대조합니다.
@@ -2001,7 +2001,7 @@ namespace yr {
             return {};
         }
         uint32_t setCount = pushSize ? SHADER_SET_COUNT : 0;
-        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) if(declared[s]) setCount = std::max(setCount, s + 1);
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) if(declared[s]) setCount = yr::max(setCount, s + 1);
         const SetLayoutEntry* setLayouts[SHADER_SET_COUNT]{};
         for(uint32_t s = 0; s < setCount; ++s) {
             setLayouts[s] = declared[s] ? ctx->layouts.acquireSet(ctx->device, sets[s], kinds[s]) : ctx->emptySet;
@@ -2116,7 +2116,7 @@ namespace yr {
             return {};
         }
         uint32_t setCount = csm->pushSize ? SHADER_SET_COUNT : 0;
-        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) if(declared[s]) setCount = std::max(setCount, s + 1);
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) if(declared[s]) setCount = yr::max(setCount, s + 1);
         const SetLayoutEntry* setLayouts[SHADER_SET_COUNT]{};
         for(uint32_t s = 0; s < setCount; ++s) {
             setLayouts[s] = declared[s] ? ctx->layouts.acquireSet(ctx->device, csm->sets[s], csm->kinds[s]) : ctx->emptySet;
@@ -3024,8 +3024,8 @@ namespace yr {
         if(!p || !p->encoder) { YR_DEBUG_ALERT("RenderPass::setScissor outside recording"); return; }
         // WebGPU 는 가위가 타깃 안에 있어야 하므로 화면 밖 부분을 잘라 냄(Vulkan 과 같은 결과)
         const int64_t w = p->options.width, h = p->options.height;
-        const int64_t left = std::clamp<int64_t>(x, 0, w), top = std::clamp<int64_t>(y, 0, h);
-        const int64_t right = std::clamp<int64_t>(int64_t(x) + width, left, w), bottom = std::clamp<int64_t>(int64_t(y) + height, top, h);
+        const int64_t left = yr::clamp<int64_t>(x, 0, w), top = yr::clamp<int64_t>(y, 0, h);
+        const int64_t right = yr::clamp<int64_t>(int64_t(x) + width, left, w), bottom = yr::clamp<int64_t>(int64_t(y) + height, top, h);
         wgpuRenderPassEncoderSetScissorRect(p->encoder, uint32_t(left), uint32_t(top), uint32_t(right - left), uint32_t(bottom - top));
     }
 
@@ -3573,7 +3573,7 @@ namespace yr {
 
             /// need 바이트가 드는 MapRead 버퍼를 고르고(없으면 만듦) 인코더를 엽니다. 실패하면 false.
             bool open(uint64_t need) {
-                need = alignUp(std::max<uint64_t>(need, 4), 4);
+                need = alignUp(yr::max<uint64_t>(need, 4), 4);
                 Array<WebGPUContext::ReadbackStaging>& pool = ctx->freeStaging;
                 size_t best = pool.size();
                 for(size_t i = 0; i < pool.size(); ++i) {
@@ -3615,7 +3615,7 @@ namespace yr {
                 cb.callback = onReadbackMapped;
                 cb.userdata1 = reinterpret_cast<void*>(uintptr_t(p.ticket));
                 cb.userdata2 = reinterpret_cast<void*>(requestSerial);
-                wgpuBufferMapAsync(staging.buffer, WGPUMapMode_Read, 0, size_t(alignUp(std::max<uint64_t>(bytes, 4), 4)), cb);
+                wgpuBufferMapAsync(staging.buffer, WGPUMapMode_Read, 0, size_t(alignUp(yr::max<uint64_t>(bytes, 4), 4)), cb);
                 detail::setGfxResult(GfxResult::OK);
                 return { p.ticket };
             }
@@ -3734,7 +3734,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         if(width == 0) width = mw;
         if(height == 0) height = mh;
         if(width > mw || height > mh) {
@@ -4261,8 +4261,8 @@ namespace yr {
         if(c->source != CopyTargetObject::Source::TEXTURE || c->sourceFormat != t->engineFormat || c->mip != mip) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
-        const uint32_t slices = t->volume ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
+        const uint32_t slices = t->volume ? yr::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
         if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
         if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
             YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;

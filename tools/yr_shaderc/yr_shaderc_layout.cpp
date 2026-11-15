@@ -1,6 +1,6 @@
 #include "yr_shaderc_layout.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cstdio>
 
 #include <spirv_cross.hpp>
@@ -92,7 +92,7 @@ namespace yrsc {
                     }
                 }
             }
-            std::sort(out->vertexInputs.begin(), out->vertexInputs.end(),
+            yr::sort(out->vertexInputs.begin(), out->vertexInputs.end(),
                       [](const yr::ShaderVertexInput& a, const yr::ShaderVertexInput& b) { return a.location < b.location; });
             return true;
         }
@@ -102,7 +102,7 @@ namespace yrsc {
         /// 자원마다 타입 안 첫 원소(elementOffset)를 적습니다. 자원은 (세트, 바인딩) 순서로 줄 세웁니다(WGSL 번호 매김이 이 순서를 씀).
         bool checkTightPack(const yr::String& path, Layout* out) {
             bool ok = true;
-            std::stable_sort(out->resources.begin(), out->resources.end(), [](const LayoutResource& a, const LayoutResource& b) {
+            yr::stableSort(out->resources.begin(), out->resources.end(), [](const LayoutResource& a, const LayoutResource& b) {
                 return a.set != b.set ? a.set < b.set : a.binding < b.binding;
             });
             for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
@@ -221,8 +221,8 @@ namespace yrsc {
         *out = Layout{};
         out->stage = stage;
         for(yr::ShaderSetLayout& s : out->sets) {
-            std::fill(std::begin(s.d3d11Register), std::end(s.d3d11Register), yr::SHADER_NO_REGISTER);
-            std::fill(std::begin(s.d3d12Register), std::end(s.d3d12Register), yr::SHADER_NO_REGISTER);
+            yr::fill(s.d3d11Register, s.d3d11Register + sizeof(s.d3d11Register) / sizeof(s.d3d11Register[0]), yr::SHADER_NO_REGISTER);
+            yr::fill(s.d3d12Register, s.d3d12Register + sizeof(s.d3d12Register) / sizeof(s.d3d12Register[0]), yr::SHADER_NO_REGISTER);
         }
 
         spirv_cross::Compiler comp(spirv.data(), spirv.size());

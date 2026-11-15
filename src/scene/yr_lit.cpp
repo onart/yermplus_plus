@@ -2,7 +2,7 @@
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 
 #include "scene/lit_vert_yrsh.h"
@@ -709,7 +709,7 @@ namespace yr {
         // 조각을 감싸는 구: 축 위 중심 zc 에서 가까운·먼 모서리까지 거리가 같게(먼 쪽을 넘으면 먼 면 중심), k = tan²(fovY/2)(1 + aspect²).
         const float t = std::tan(fovY * 0.5f), k = t * t * (1.0f + aspect * aspect);
         const float n = splitNear, f = splitFar;
-        const float zc = std::min((n + f) * (1.0f + k) * 0.5f, f);
+        const float zc = yr::min((n + f) * (1.0f + k) * 0.5f, f);
         // 스냅이 중심을 축마다 반 텍셀(r / resolution)까지 옮기므로 반지름에 여유(× (1 + 2/resolution))를 둡니다:
         // r(1 − 1/res) ≥ 감싸는 반지름 이면 옮긴 뒤에도 덮고, res ≥ 2 에서 이 여유로 성립합니다. r 은 카메라 자세와 무관해(조각·시야·비율만)
         // 카메라가 움직여도 크기가 그대로입니다.

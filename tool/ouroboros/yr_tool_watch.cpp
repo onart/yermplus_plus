@@ -11,8 +11,8 @@
 #endif
 #include <windows.h>
 
-#include <algorithm>
 #include <filesystem>
+#include "../../src/core/yr_algorithm.h"
 
 namespace yr::tool {
 
@@ -91,16 +91,16 @@ namespace yr::tool {
                     if (action == FILE_ACTION_ADDED || action == FILE_ACTION_MODIFIED || action == FILE_ACTION_RENAMED_NEW_NAME) {
                         const std::filesystem::path rel(std::wstring(info->FileName, info->FileNameLength / sizeof(WCHAR)));
                         std::wstring ext = rel.extension().wstring();
-                        std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return wchar_t(c >= L'A' && c <= L'Z' ? c - L'A' + L'a' : c); });
+                        for (wchar_t& c : ext) { if (c >= L'A' && c <= L'Z') { c = wchar_t(c - L'A' + L'a'); } }
                         if (ext == L".yrpack") {
                             String full((base / rel).u8string().c_str());
-                            if (std::find(pending.packs.begin(), pending.packs.end(), full) == pending.packs.end()) { pending.packs.pushBack(std::move(full)); }
+                            if (yr::find(pending.packs.begin(), pending.packs.end(), full) == pending.packs.end()) { pending.packs.pushBack(std::move(full)); }
                             last = TimePoint::now();   // 볼 것만 조용한 창을 늘림(다른 파일은 묶음을 만들지 않음)
                             any = true;
                         }
                         else if (ext == L".yrstage" || ext == L".yrsh" || ext == L".yrpipe") {
                             String r(rel.generic_u8string().c_str());
-                            if (std::find(pending.later.begin(), pending.later.end(), r) == pending.later.end()) { pending.later.pushBack(std::move(r)); }
+                            if (yr::find(pending.later.begin(), pending.later.end(), r) == pending.later.end()) { pending.later.pushBack(std::move(r)); }
                             last = TimePoint::now();
                             any = true;
                         }
@@ -141,10 +141,10 @@ namespace yr::tool {
         // 여러 묶음이 쌓였으면 하나로
         for (Batch& b : ready_) {
             for (String& s : b.packs) {
-                if (std::find(out->packs.begin(), out->packs.end(), s) == out->packs.end()) { out->packs.pushBack(std::move(s)); }
+                if (yr::find(out->packs.begin(), out->packs.end(), s) == out->packs.end()) { out->packs.pushBack(std::move(s)); }
             }
             for (String& s : b.later) {
-                if (std::find(out->later.begin(), out->later.end(), s) == out->later.end()) { out->later.pushBack(std::move(s)); }
+                if (yr::find(out->later.begin(), out->later.end(), s) == out->later.end()) { out->later.pushBack(std::move(s)); }
             }
             out->overflow = out->overflow || b.overflow;
         }

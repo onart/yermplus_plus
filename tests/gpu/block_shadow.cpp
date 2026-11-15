@@ -17,7 +17,7 @@
 #include "yr_gputest_stage_material.h"
 #include "yr_gputest_stages_yrpack.h"
 #include "../../src/core/yr_unique_ptr.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -105,7 +105,7 @@ namespace yr {
             static constexpr uint32_t ATLAS = 2048, CELL = 1024;
 
             static float encode(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f; }
-            static float aces(float x) { x = std::max(x, 0.0f); return std::min(std::max((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f), 1.0f); }
+            static float aces(float x) { x = yr::max(x, 0.0f); return yr::min(yr::max((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f), 1.0f); }
 
             /// 선분 o + t·d (0 < t < tMax) 가 상자에 맞는지.
             bool hitsBox(const vec3& o, const vec3& d, float tMax, float* tHit = nullptr) const {
@@ -119,7 +119,7 @@ namespace yr {
                         if (std::abs(dd[a]) < 1e-9f) { ok = oo[a] >= lo[a] && oo[a] <= hi[a]; continue; }
                         float ta = (lo[a] - oo[a]) / dd[a], tb = (hi[a] - oo[a]) / dd[a];
                         if (ta > tb) { std::swap(ta, tb); }
-                        t0 = std::max(t0, ta); t1 = std::min(t1, tb);
+                        t0 = yr::max(t0, ta); t1 = yr::min(t1, tb);
                         ok = t0 <= t1;
                     }
                     if (ok) { any = true; best = t0; }
@@ -173,7 +173,7 @@ namespace yr {
             vec3 shade(const vec3& p, const vec3& eye, const bool vis[2], const vec3& n, const vec3& base, float roughness) const {
                 const float metallic = 0.0f;
                 vec3 v = eye - p; v = v / v.length();
-                const float nv = std::max(n.dot(v), 1e-4f);
+                const float nv = yr::max(n.dot(v), 1e-4f);
                 const float a = roughness * roughness, a2 = a * a, k = (roughness + 1) * (roughness + 1) / 8.0f;
                 const vec3 f0 = vec3(0.04f, 0.04f, 0.04f) * (1 - metallic) + base * metallic;
                 vec3 color(0, 0, 0);
@@ -189,20 +189,20 @@ namespace yr {
                     else {
                         const vec3 to = vec3(L.positionRange.x, L.positionRange.y, L.positionRange.z) - p;
                         const float d2 = to.dot(to), d = std::sqrt(d2);
-                        l = to / std::max(d, 1e-6f);
+                        l = to / yr::max(d, 1e-6f);
                         const float q = d / L.positionRange.w;
-                        const float win = std::min(std::max(1 - q * q * q * q, 0.0f), 1.0f);
-                        radiance = radiance * (win * win / std::max(d2, 1e-4f));
+                        const float win = yr::min(yr::max(1 - q * q * q * q, 0.0f), 1.0f);
+                        radiance = radiance * (win * win / yr::max(d2, 1e-4f));
                         if (type == 2) {
                             const float cd = (l * -1.0f).dot(ldir);
-                            const float s = std::min(std::max((cd - L.spot.y) / std::max(L.spot.x - L.spot.y, 1e-4f), 0.0f), 1.0f);
+                            const float s = yr::min(yr::max((cd - L.spot.y) / yr::max(L.spot.x - L.spot.y, 1e-4f), 0.0f), 1.0f);
                             radiance = radiance * (s * s);
                         }
                     }
                     const float nl = n.dot(l);
                     if (nl <= 0) { continue; }
                     vec3 h = l + v; h = h / h.length();
-                    const float nh = std::max(n.dot(h), 0.0f), vh = std::max(v.dot(h), 0.0f);
+                    const float nh = yr::max(n.dot(h), 0.0f), vh = yr::max(v.dot(h), 0.0f);
                     const float dd = nh * nh * (a2 - 1) + 1;
                     const float D = a2 / (3.14159265358979f * dd * dd);
                     const float G = (nv / (nv * (1 - k) + k)) * (nl / (nl * (1 - k) + k));
@@ -274,7 +274,7 @@ namespace yr {
                                                      : shade(p, eye, vis, panel.n, vec3(0.7f, 0.75f, 0.8f), 0.5f);
                         const int r = int(encode(aces(c.x)) * 255.0f + 0.5f), g = int(encode(aces(c.y)) * 255.0f + 0.5f), b = int(encode(aces(c.z)) * 255.0f + 0.5f);
                         const uint8_t* q = pix + (size_t(py) * W + px) * 4;
-                        const int diff = std::max(std::abs(int(q[0]) - r), std::max(std::abs(int(q[1]) - g), std::abs(int(q[2]) - b)));
+                        const int diff = yr::max(std::abs(int(q[0]) - r), yr::max(std::abs(int(q[1]) - g), std::abs(int(q[2]) - b)));
                         ++checked;
                         if (diff > TOLERANCE) { ++over; }
                         if (diff > maxDiff) { maxDiff = diff; wx = px; wy = py; }

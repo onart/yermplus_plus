@@ -13,7 +13,7 @@
 #include "../../src/math/yr_projection.h"
 #include "scene/lit_frag_yrsh.h"
 #include "scene/lit_tonemap_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -191,25 +191,25 @@ namespace yr {
                             const float e = EMISSIVE * decodeSrgb(eb / 255.0f);
                             const float want = amb * base + e, got = halfAt(x, y, c);
                             // 하드웨어 sRGB 텍스처 풀기가 바이트로 ±0.2 쯤 어긋남(Vulkan 실측) → 풀기 0.6 바이트 + half·계산 4e-3
-                            const float decodeTol = 0.5f * (amb * (decodeSrgb(std::min(bb + 0.6f, 255.0f) / 255.0f) - decodeSrgb(std::max(bb - 0.6f, 0.0f) / 255.0f))
-                                + EMISSIVE * (decodeSrgb(std::min(eb + 0.6f, 255.0f) / 255.0f) - decodeSrgb(std::max(eb - 0.6f, 0.0f) / 255.0f)));
+                            const float decodeTol = 0.5f * (amb * (decodeSrgb(yr::min(bb + 0.6f, 255.0f) / 255.0f) - decodeSrgb(yr::max(bb - 0.6f, 0.0f) / 255.0f))
+                                + EMISSIVE * (decodeSrgb(yr::min(eb + 0.6f, 255.0f) / 255.0f) - decodeSrgb(yr::max(eb - 0.6f, 0.0f) / 255.0f)));
                             const float err = std::abs(got - want) / (4e-3f + 4e-3f * std::abs(want) + decodeTol);
-                            worst = std::max(worst, err);
+                            worst = yr::max(worst, err);
                         }
-                        worstRel = std::max(worstRel, worst);
+                        worstRel = yr::max(worstRel, worst);
                         if (worst > 1.0f || halfAt(x, y, 3) != 1.0f) { std::snprintf(why, sizeof(why), "accumulation off by %.3g of tolerance, a %g", worst, halfAt(x, y, 3)); }
                     }
                     else if (a == 1) {
                         int d = 0;
-                        for (int c = 0; c < 3; ++c) { d = std::max(d, std::abs(int(p[c]) - int(baseBytes[t * 4 + c]))); }
-                        worstByte = std::max(worstByte, d);
+                        for (int c = 0; c < 3; ++c) { d = yr::max(d, std::abs(int(p[c]) - int(baseBytes[t * 4 + c]))); }
+                        worstByte = yr::max(worstByte, d);
                         if (d > 1 || p[3] != 255) { std::snprintf(why, sizeof(why), "base %u %u %u %u vs %u %u %u", p[0], p[1], p[2], p[3], baseBytes[t * 4], baseBytes[t * 4 + 1], baseBytes[t * 4 + 2]); }
                     }
                     else if (a == 2) {
                         const vec3 n = decodeNormal(p);
-                        const float ang = std::acos(std::min(1.0f, std::max(-1.0f, n.dot(normals[t]))));
-                        worstAngle = std::max(worstAngle, ang);
-                        const int rough = int(std::lround(std::min(std::max(mrBytes[t * 4 + 1] / 255.0f, 0.045f), 1.0f) * 255.0f));
+                        const float ang = std::acos(yr::min(1.0f, yr::max(-1.0f, n.dot(normals[t]))));
+                        worstAngle = yr::max(worstAngle, ang);
+                        const int rough = int(std::lround(yr::min(yr::max(mrBytes[t * 4 + 1] / 255.0f, 0.045f), 1.0f) * 255.0f));
                         if (ang > 0.0025f || std::abs(int(p[3]) - rough) > 1) {
                             std::snprintf(why, sizeof(why), "normal error %.5f rad (%g %g %g), roughness %u vs %d", ang, normals[t].x, normals[t].y, normals[t].z, p[3], rough);
                         }
@@ -222,13 +222,13 @@ namespace yr {
                             int want = 0;
                             if (output == LitOutput::TONEMAPPED) {
                                 const float e = EMISSIVE * decodeSrgb(emissiveBytes[t * 4 + c] / 255.0f);
-                                want = int(std::lround(std::sqrt(std::min(e / 8.0f, 1.0f)) * 255.0f));
+                                want = int(std::lround(std::sqrt(yr::min(e / 8.0f, 1.0f)) * 255.0f));
                             }
                             const int dc = std::abs(int(p[1 + c]) - want);
-                            d = std::max(d, dc);
+                            d = yr::max(d, dc);
                             ok = ok && dc <= 1;
                         }
-                        worstByte = std::max(worstByte, d);
+                        worstByte = yr::max(worstByte, d);
                         if (!ok) { std::snprintf(why, sizeof(why), "material %u %u %u %u (metal %d)", p[0], p[1], p[2], p[3], metal); }
                     }
                     if (why[0]) {
@@ -286,7 +286,7 @@ namespace yr {
                 const vec3 axes[6] = { vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0), vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1) };
                 for (uint32_t t = 0; t < TILES; ++t) {
                     if (t < 6) { normals[t] = axes[t]; continue; }
-                    const float k = float(t - 6) + 0.5f, z = 1.0f - 2.0f * k / float(TILES - 6), r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+                    const float k = float(t - 6) + 0.5f, z = 1.0f - 2.0f * k / float(TILES - 6), r = std::sqrt(yr::max(0.0f, 1.0f - z * z));
                     const float phi = k * 2.39996323f;
                     normals[t] = vec3(r * std::cos(phi), r * std::sin(phi), z);
                 }

@@ -4,7 +4,7 @@
 #include "yr_frame_stats.h"
 
 #include "yr_array.h"
-#include <algorithm>
+#include "yr_algorithm.h"
 #ifndef NDEBUG
 #   include <atomic>
 #endif
@@ -92,7 +92,7 @@ namespace yr {
         // 불변입니다. 프레임의 끝을 기준으로 잡으면 프레임 경계가 위상에 새어 들어옵니다.
         internal->due = logicalNow + internal->period;
         heap.pushBack(internal);
-        std::push_heap(heap.begin(), heap.end(), Later{});
+        yr::pushHeap(heap.begin(), heap.end(), Later{});
     }
 
     Updatee::~Updatee(){
@@ -112,7 +112,7 @@ namespace yr {
         // 1) 주기 작업 — 마감 시각 순. 프레임 경계는 상한으로만 등장하므로,
         //    경과 시간을 어떻게 쪼개든 같은 호출 수열이 나옵니다.
         while(!heap.empty() && heap.front()->due < frameEnd){
-            std::pop_heap(heap.begin(), heap.end(), Later{});
+            yr::popHeap(heap.begin(), heap.end(), Later{});
             UpdateSlot* s = heap.back();
             heap.popBack();
 
@@ -123,7 +123,7 @@ namespace yr {
 
             // update() 가 새 Updatee 를 등록하거나 자기를 파괴할 수 있으므로 먼저 되돌립니다.
             heap.pushBack(s);
-            std::push_heap(heap.begin(), heap.end(), Later{});
+            yr::pushHeap(heap.begin(), heap.end(), Later{});
 
             logicalNow = at;                       // 이 호출의 논리 시각
             s->owner->update(s->period);           // 고정 스텝: 항상 period
@@ -132,7 +132,7 @@ namespace yr {
         // 2) 프레임 작업 — 주기 작업이 전부 끝난 뒤, 우선순위 순으로 정확히 1회, 실측 dt.
         logicalNow = frameEnd;
         if(perFrameDirty){
-            std::sort(perFrame.begin(), perFrame.end(), [](const UpdateSlot* a, const UpdateSlot* b){
+            yr::sort(perFrame.begin(), perFrame.end(), [](const UpdateSlot* a, const UpdateSlot* b){
                 return a->priority != b->priority ? a->priority < b->priority : a->seq < b->seq;
             });
             perFrameDirty = false;
@@ -158,7 +158,7 @@ namespace yr {
         if(noPresent){
             noPresent = false;
             while(!heap.empty() && !heap.front()->owner){
-                std::pop_heap(heap.begin(), heap.end(), Later{});
+                yr::popHeap(heap.begin(), heap.end(), Later{});
                 delete heap.back();
                 heap.popBack();
             }

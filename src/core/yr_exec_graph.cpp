@@ -1,7 +1,7 @@
 #include "yr_exec_graph.h"
 #include "yr_log.h"
 
-#include <algorithm>
+#include "yr_algorithm.h"
 
 namespace yr {
 
@@ -32,7 +32,7 @@ namespace yr {
     }
 
     void ExecGraph::unlinkSuccessor(ExecGraph* succ){
-        auto it = std::find(succs.begin(), succs.end(), succ);
+        auto it = yr::find(succs.begin(), succs.end(), succ);
         if(it != succs.end()){
             *it = succs.back();
             succs.popBack();
@@ -61,7 +61,7 @@ namespace yr {
     }
 
     bool ExecGraph::hasSuccessor(const ExecGraph* node) const noexcept{
-        return std::find(succs.begin(), succs.end(), node) != succs.end();
+        return yr::find(succs.begin(), succs.end(), node) != succs.end();
     }
 
     void ExecGraph::run(uint64_t frame){

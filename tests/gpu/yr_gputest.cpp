@@ -10,13 +10,13 @@
 
 #include <stb_image_write.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
 #include "../../src/core/yr_string.h"
 
 #ifdef __EMSCRIPTEN__
@@ -228,12 +228,12 @@ namespace yr {
                     u8.resize(f32.size());
                     float lo = INFINITY, hi = -INFINITY;
                     if(h.channels == 1) {
-                        for(float v : f32) { if(std::isfinite(v)) { lo = std::min(lo, v); hi = std::max(hi, v); } }
+                        for(float v : f32) { if(std::isfinite(v)) { lo = yr::min(lo, v); hi = yr::max(hi, v); } }
                     }
                     for(size_t i = 0; i < f32.size(); ++i) {
                         float v = f32[i];
                         if(h.channels == 1) { v = hi > lo ? (v - lo) / (hi - lo) : 0.0f; }
-                        v = std::isfinite(v) ? std::min(std::max(v, 0.0f), 1.0f) : 0.0f;
+                        v = std::isfinite(v) ? yr::min(yr::max(v, 0.0f), 1.0f) : 0.0f;
                         u8[i] = uint8_t(std::lround(v * 255.0f));
                     }
                 }
@@ -349,7 +349,8 @@ namespace yr {
                 const uint32_t last = args.frames.back();
                 if(frame <= last) {
                     block->update(frame);
-                    const bool capture = std::binary_search(args.frames.begin(), args.frames.end(), frame);
+                    const auto at = yr::lowerBound(args.frames.begin(), args.frames.end(), frame);
+                    const bool capture = at != args.frames.end() && *at == frame;
                     if(capture) {
                         node->copyColorAfter(0, colorTarget);
                         if(depthTarget) { node->copyDepthAfter(depthTarget); }
@@ -429,8 +430,8 @@ namespace yr {
                         if(*p == ',') { ++p; }
                         else if(*p) { a.error = String("bad --frames ") + v; }
                     }
-                    std::sort(a.frames.begin(), a.frames.end());
-                    a.frames.erase(std::unique(a.frames.begin(), a.frames.end()), a.frames.end());
+                    yr::sort(a.frames.begin(), a.frames.end());
+                    a.frames.erase(yr::unique(a.frames.begin(), a.frames.end()), a.frames.end());
                     if(a.frames.empty() && a.error.empty()) { a.error = "empty --frames"; }
                 }
                 else { a.error = "unknown argument: " + s; }

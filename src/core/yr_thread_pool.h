@@ -18,7 +18,7 @@
 
 #include <condition_variable>
 #include <cstdint>
-#include <functional>
+#include "yr_function.h"
 #include <mutex>
 #include <thread>
 #include "yr_array.h"
@@ -75,7 +75,7 @@ namespace yr {
 
         /// work 를 넣습니다. 끝나면 handler(work 의 리턴값)가 플러시(또는 finish) 때 불립니다. handler 는 비워도 됩니다.
         /// work 가 비었으면 아무것도 하지 않고 0 을 돌려줍니다.
-        Ticket post(std::function<variant8()> work, std::function<void(variant8)> handler = {}, uint8_t strand = 0);
+        Ticket post(Function<variant8()> work, Function<void(variant8)> handler = {}, uint8_t strand = 0);
         /// 지금까지 끝난 work 의 콜백을 끝난 순서대로 부릅니다. 기다리지 않습니다.
         void flush();
         /// 부른 때까지 넣은 work 가 다 끝날 때까지 기다린 뒤(그동안 큐의 work 를 이 스레드도 집어 돌림) flush 합니다.
@@ -99,13 +99,13 @@ namespace yr {
     private:
         struct Job {
             Ticket ticket;
-            std::function<variant8()> work;
-            std::function<void(variant8)> handler;
+            Function<variant8()> work;
+            Function<void(variant8)> handler;
             uint8_t strand;
         };
         struct Done {
             Ticket ticket;
-            std::function<void(variant8)> handler;
+            Function<void(variant8)> handler;
             variant8 result;
         };
         void workerMain();

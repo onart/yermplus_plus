@@ -49,7 +49,7 @@
 #include "gfx/msaa_resolve_depth_sample0_frag_yrsh.h"
 #include "gfx/msaa_resolve_depth_farthest_frag_yrsh.h"
 
-#include <algorithm>
+#include "../../core/yr_algorithm.h"
 #include <cmath>
 #include <atomic>
 #include <cstdint>
@@ -371,7 +371,7 @@ namespace yr {
                 VkShaderStageFlags stages, const PipelineLayoutEntry** out) {
                 for(const auto& e : pipelines) {
                     if(e->setCount == setCount && e->pushSize == pushSize && e->stages == stages
-                        && std::equal(setLayouts, setLayouts + setCount, e->sets)) {
+                        && yr::equal(setLayouts, setLayouts + setCount, e->sets)) {
                         *out = e.get();
                         return VK_SUCCESS;
                     }
@@ -472,12 +472,12 @@ namespace yr {
                     const detail::ChainLayout::Subpass& s = l.subpasses[k];
                     for(uint32_t a = 0; a < MAX_COLOR; ++a) {
                         if(!(((s.colorMask | s.inputMask) >> a) & 1u)) continue;
-                        first[a] = std::min(first[a], k);
-                        last[a] = std::max(last[a], k);
+                        first[a] = yr::min(first[a], k);
+                        last[a] = yr::max(last[a], k);
                     }
                     if(s.depth != SubpassDepth::NONE) {
-                        first[MAX_COLOR] = std::min(first[MAX_COLOR], k);
-                        last[MAX_COLOR] = std::max(last[MAX_COLOR], k);
+                        first[MAX_COLOR] = yr::min(first[MAX_COLOR], k);
+                        last[MAX_COLOR] = yr::max(last[MAX_COLOR], k);
                     }
                 }
                 uint32_t depCount = 0;
@@ -651,7 +651,7 @@ namespace yr {
                 VkDescriptorPoolSize sizes[SHADER_RESOURCE_TYPE_COUNT]{};
                 uint32_t sizeCount = 0;
                 for(uint32_t t = 0; t < SHADER_RESOURCE_TYPE_COUNT; ++t) {
-                    b->count[t] = std::max<uint32_t>(PER_SET[t] * SETS_PER_BLOCK, t == ACCEL ? layout.count[t] * 16u : layout.count[t]);
+                    b->count[t] = yr::max<uint32_t>(PER_SET[t] * SETS_PER_BLOCK, t == ACCEL ? layout.count[t] * 16u : layout.count[t]);
                     if(b->count[t] == 0) continue;
                     sizes[sizeCount++] = { DESCRIPTOR_TYPES[t], b->count[t] };
                 }
@@ -986,7 +986,7 @@ namespace yr {
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 아직 남은 큐의 제출 칸에
             /// 매답니다. 해제 목록을 훑지 않습니다 — 칸이 끝나면 그 칸에 매달린 것만 놓입니다(spec-04b §6.1).
             void releaseWhenDone(VulkanObject* o) {
-                if(gq.attachRelease(o, std::max(o->graphicsUse, o->uploadSerial))) return;
+                if(gq.attachRelease(o, yr::max(o->graphicsUse, o->uploadSerial))) return;
                 o->destroy(o, vma);
             }
 
@@ -1170,7 +1170,7 @@ namespace yr {
             uint32_t loaderApi = VK_API_VERSION_1_0;
             auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
             if(enumerateVersion && enumerateVersion(&loaderApi) != VK_SUCCESS) loaderApi = VK_API_VERSION_1_0;
-            ctx->instanceApi = std::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(loaderApi), VK_API_VERSION_MINOR(loaderApi), 0), VULKAN_API_CAP);
+            ctx->instanceApi = yr::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(loaderApi), VK_API_VERSION_MINOR(loaderApi), 0), VULKAN_API_CAP);
             app.apiVersion = ctx->instanceApi;
 
             Array<const char*> ext = instanceExtensions();
@@ -1326,11 +1326,11 @@ namespace yr {
                     }
                     if(total == 0) {
                         for(uint32_t h = 0; h < mp.memoryHeapCount; ++h) {
-                            if(mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) total = std::max<uint64_t>(total, mp.memoryHeaps[h].size);
+                            if(mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) total = yr::max<uint64_t>(total, mp.memoryHeaps[h].size);
                         }
                     }
                     g.maxStorageBufferTotal = total;
-                    g.maxStorageBufferBinding = std::min<uint64_t>(g.maxStorageBufferBinding, total);   // 바인딩은 버퍼 하나보다 클 수 없음
+                    g.maxStorageBufferBinding = yr::min<uint64_t>(g.maxStorageBufferBinding, total);   // 바인딩은 버퍼 하나보다 클 수 없음
                     g.minStorageBufferOffsetAlignment = static_cast<uint32_t>(l.minStorageBufferOffsetAlignment);
                     for(uint32_t a = 0; a < 3; ++a) {
                         g.maxDispatchGroups[a] = l.maxComputeWorkGroupCount[a];
@@ -1349,11 +1349,11 @@ namespace yr {
                 g.maxTargetHeight = l.maxFramebufferHeight;
                 g.colorSampleCounts = l.framebufferColorSampleCounts & 0xFu;   // 비트 s = 표본 s(VK_SAMPLE_COUNT_s_BIT 와 같은 값), 1·2·4·8 만
                 g.depthSampleCounts = l.framebufferDepthSampleCounts & 0xFu;
-                g.maxAnisotropy = ctx->features.anisotropy ? std::max(1u, static_cast<uint32_t>(l.maxSamplerAnisotropy)) : 1u;
+                g.maxAnisotropy = ctx->features.anisotropy ? yr::max(1u, static_cast<uint32_t>(l.maxSamplerAnisotropy)) : 1u;
                 g.maxVertexAttributes = l.maxVertexInputAttributes;
                 g.maxVertexStride = l.maxVertexInputBindingStride;
                 if(ctx->rq.enabled) {
-                    g.maxAccelInstances = static_cast<uint32_t>(std::min<uint64_t>(ctx->rq.maxInstances, UINT32_MAX));
+                    g.maxAccelInstances = static_cast<uint32_t>(yr::min<uint64_t>(ctx->rq.maxInstances, UINT32_MAX));
                     g.maxAccelPrimitives = ctx->rq.maxPrimitives;
                 }
             }
@@ -1476,7 +1476,7 @@ namespace yr {
                 wanted.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;   // r8·rg8·rg32ui 저장 이미지(spec-04r G10c)
 
                 // ---- ray query(spec-09a RT2): 판 1.2 이상 + 확장 셋 + 기능 비트(Features2 사슬로 묻고 켬) + 컴퓨트 큐(빌드 명령) ----
-                const uint32_t deviceApi = std::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), 0),
+                const uint32_t deviceApi = yr::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), 0),
                     ctx->instanceApi);
                 uint32_t familyCount = 0;
                 vkGetPhysicalDeviceQueueFamilyProperties(gpu, &familyCount, nullptr);
@@ -1510,7 +1510,7 @@ namespace yr {
                     VkPhysicalDeviceProperties2 props2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
                     props2.pNext = &asProps;
                     getProperties2(gpu, &props2);
-                    scratchAlignment = std::max<VkDeviceSize>(1, asProps.minAccelerationStructureScratchOffsetAlignment);
+                    scratchAlignment = yr::max<VkDeviceSize>(1, asProps.minAccelerationStructureScratchOffsetAlignment);
                     asMaxInstances = asProps.maxInstanceCount;
                     asMaxPrimitives = asProps.maxPrimitiveCount;
                 }
@@ -2191,7 +2191,7 @@ namespace yr {
         /// 실패하면 아무것도 기록하지 않습니다. dst 와 스테이징은 제출 때 번호가 찍힙니다.
         VkResult recordUpload(BufferObject* dst, VkBuffer buffer, const UploadRegion* regions, size_t count) {
             VkDeviceSize total = 0;
-            for(size_t i = 0; i < count; ++i) total = std::max(total, regions[i].offset + regions[i].size);
+            for(size_t i = 0; i < count; ++i) total = yr::max(total, regions[i].offset + regions[i].size);
             if(total == 0) return VK_SUCCESS;
 
             auto staging = makeUnique<StagingObject>();
@@ -2554,7 +2554,7 @@ namespace yr {
                 for(uint32_t v = 0; v < o.vertexCount; ++v) {
                     int16_t s[3];
                     std::memcpy(s, src + size_t(v) * o.vertexStride, sizeof(s));
-                    for(int k = 0; k < 3; ++k) { positions[size_t(v) * 3 + k] = std::max(float(s[k]) / 32767.0f, -1.0f); }
+                    for(int k = 0; k < 3; ++k) { positions[size_t(v) * 3 + k] = yr::max(float(s[k]) / 32767.0f, -1.0f); }
                 }
                 const VkDeviceSize bytes = VkDeviceSize(positions.size()) * sizeof(float);
                 r = createVkBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
@@ -3049,7 +3049,7 @@ namespace yr {
         // 이방성은 장치 기능이 있을 때만, 상한으로 줄여서. 없으면 끈 채로 만듭니다.
         if(o.maxAnisotropy > 1 && ctx->features.anisotropy) {
             info.anisotropyEnable = VK_TRUE;
-            info.maxAnisotropy = std::min(static_cast<float>(o.maxAnisotropy), static_cast<float>(ctx->gfxLimits.maxAnisotropy));
+            info.maxAnisotropy = yr::min(static_cast<float>(o.maxAnisotropy), static_cast<float>(ctx->gfxLimits.maxAnisotropy));
         }
         info.compareEnable = o.compare ? VK_TRUE : VK_FALSE;
         info.compareOp = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : VK_COMPARE_OP_ALWAYS;
@@ -3078,7 +3078,7 @@ namespace yr {
         auto s = static_cast<VulkanObject*>(get());
         if(isCurrent(s)) {   // 합치기 표에서 빼야 같은 옵션으로 다시 만들 때 놓이는 중인 것을 돌려주지 않음
             auto& v = ctx->samplers;
-            v.erase(std::find(v.begin(), v.end(), s));
+            v.erase(yr::find(v.begin(), v.end(), s));
         }
         disposeObject(s);
     }
@@ -3100,7 +3100,7 @@ namespace yr {
             return {};
         }
         uint32_t maxMips = 1;
-        for(uint32_t d = std::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
+        for(uint32_t d = yr::max({ o.width, o.height, volume ? o.depth : 1u }); d > 1; d >>= 1) ++maxMips;
         if(format == VK_FORMAT_UNDEFINED || o.width == 0 || o.height == 0 || (!o.data && !o.storage)
             || o.mipLevels == 0 || o.mipLevels > maxMips || (cube && o.width != o.height)
             || (array ? o.arrayLayers == 0 : o.arrayLayers != 1) || (volume ? o.depth == 0 : o.depth != 1)
@@ -3209,7 +3209,7 @@ namespace yr {
         // 스테이징 배치: 원본은 면마다 밉 0, 1, … 를 틈 없이 이어 붙였고, 스테이징은 칸마다 시작을 4 와 블록 크기의
         // 배수로 맞춥니다(전송 전용 큐의 bufferOffset 은 4 의 배수, 압축 포맷은 블록 바이트의 배수 — vkCmdCopyBufferToImage 의 VUID).
         // 압축 포맷의 imageExtent 는 텍셀 크기 그대로입니다(블록 배수가 아니어도 밉의 끝까지면 됨). 데이터는 블록 행 단위로 붙어 있습니다.
-        const VkDeviceSize regionAlign = std::max<VkDeviceSize>(4, blockBytes);
+        const VkDeviceSize regionAlign = yr::max<VkDeviceSize>(4, blockBytes);
         Array<VkBufferImageCopy> regions;
         Array<size_t> regionBytes;
         regions.reserve(size_t(t->layers) * o.mipLevels);
@@ -3217,7 +3217,7 @@ namespace yr {
         VkDeviceSize stagingSize = 0;
         for(uint32_t layer = 0; layer < t->layers; ++layer) {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
-                const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, t->depth >> mip);
+                const uint32_t w = yr::max(1u, o.width >> mip), h = yr::max(1u, o.height >> mip), d = yr::max(1u, t->depth >> mip);
                 VkBufferImageCopy c{};
                 c.bufferOffset = alignUp(stagingSize, regionAlign);
                 c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
@@ -3417,7 +3417,7 @@ namespace yr {
                         return GfxResult::MISMATCH;
                     }
                 }
-                pushSize = std::max(pushSize, m.pushSize);
+                pushSize = yr::max(pushSize, m.pushSize);
                 return GfxResult::OK;
             }
 
@@ -5061,7 +5061,7 @@ namespace yr {
                 if(valid()) {
                     if(!ctx->pendingNodes.empty()) submitPending();   // 이 노드의 기록이 아직 쌓여 있을 수 있음
                     uint64_t last = 0;
-                    for(Slot& sl : slots) last = std::max(last, sl.serial);
+                    for(Slot& sl : slots) last = yr::max(last, sl.serial);
                     ctx->gq.waitFor(ctx->device, last);
                     vkDestroyCommandPool(ctx->device, pool, nullptr);   // 명령 버퍼도 함께
                 }
@@ -5653,8 +5653,8 @@ namespace yr {
             default: break;
         }
         // Vulkan 은 가위 오프셋이 음수면 안 되므로 잘라 냄(논리 사각형이 화면 밖으로 나간 부분)
-        if(sc.offset.x < 0) { sc.extent.width = uint32_t(std::max<int64_t>(0, int64_t(sc.extent.width) + sc.offset.x)); sc.offset.x = 0; }
-        if(sc.offset.y < 0) { sc.extent.height = uint32_t(std::max<int64_t>(0, int64_t(sc.extent.height) + sc.offset.y)); sc.offset.y = 0; }
+        if(sc.offset.x < 0) { sc.extent.width = uint32_t(yr::max<int64_t>(0, int64_t(sc.extent.width) + sc.offset.x)); sc.offset.x = 0; }
+        if(sc.offset.y < 0) { sc.extent.height = uint32_t(yr::max<int64_t>(0, int64_t(sc.extent.height) + sc.offset.y)); sc.offset.y = 0; }
         vkCmdSetScissor(p->cmd, 0, 1, &sc);
     }
 
@@ -5781,7 +5781,7 @@ namespace yr {
             // 묶인 것이 그 자리까지 호환인 레이아웃(같은 객체이거나, push 크기·단계와 0~s 세트 레이아웃이 같음)으로 묶였는가
             bool compatible = b.layout == l;
             if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
-                compatible = std::equal(l->sets, l->sets + s + 1, b.layout->sets);
+                compatible = yr::equal(l->sets, l->sets + s + 1, b.layout->sets);
             }
             if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
                 || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
@@ -6160,7 +6160,7 @@ namespace yr {
                 else {
                     VkBufferCreateInfo bi{};
                     bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-                    bi.size = alignUp(std::max<VkDeviceSize>(need, 4), 4096);
+                    bi.size = alignUp(yr::max<VkDeviceSize>(need, 4), 4096);
                     bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
                     bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
                     VmaAllocationCreateInfo ai{};
@@ -6384,7 +6384,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
         if(width == 0) width = mw;
         if(height == 0) height = mh;
         if(width > mw || height > mh) {
@@ -6658,7 +6658,7 @@ namespace yr {
             jobs.swap(ctx->activeJobs);   // 아래에서 패스를 놓다가 다시 불려도 할 일이 없게
             for(PassData* d : jobs) {
                 // 번호는 도는 순서로 커지지만, 그사이 tick 의 직렬 노드가 더 큰 번호를 바로 찍었을 수 있어 큰 쪽을 남깁니다.
-                for(uint64_t* g : d->used) *g = std::max(*g, d->serial);
+                for(uint64_t* g : d->used) *g = yr::max(*g, d->serial);
                 d->used.clear();
                 d->parallelJob = false;
                 if(auto rp = static_cast<RenderPassObject*>(d->passRef.get())) {
@@ -7188,7 +7188,7 @@ namespace yr {
 
             // 5. 번호 찍기: 서브패스 기록이 쓴 것, 첨부, 서브패스 패스, 사슬, 보조 명령 버퍼를 기록한 노드 슬롯
             for(uint32_t k = 0; k < MAX_SUB; ++k) {
-                for(uint64_t* g : used[k]) *g = std::max(*g, serial);
+                for(uint64_t* g : used[k]) *g = yr::max(*g, serial);
                 if(recordedSlot[k]) *recordedSlot[k] = serial;
             }
             for(const Texture& t : colors) {
@@ -7390,8 +7390,8 @@ namespace yr {
                 for(uint32_t a = 0; a <= MAX_COLOR; ++a) {
                     const bool refd = a == MAX_COLOR ? s.depth != SubpassDepth::NONE : (((s.colorMask | s.inputMask) >> a) & 1u) != 0;
                     if(!refd) continue;
-                    first[a] = std::min(first[a], k);
-                    last[a] = std::max(last[a], k);
+                    first[a] = yr::min(first[a], k);
+                    last[a] = yr::max(last[a], k);
                 }
             }
             for(uint32_t k = 0; r == VK_SUCCESS && k < layout.subpassCount; ++k) {
@@ -7734,7 +7734,7 @@ namespace yr {
                 VkDeviceSize total = 0;
                 for(size_t i = 0; i < n; ++i) {
                     offsets[i] = alignUp(total, align);
-                    total = offsets[i] + std::max<VkDeviceSize>(builds[i]->buildScratch, 1);
+                    total = offsets[i] + yr::max<VkDeviceSize>(builds[i]->buildScratch, 1);
                 }
                 auto scratch = makeUnique<StagingObject>();
                 VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
@@ -7937,7 +7937,7 @@ namespace yr {
             RenderPassObject::BoundSet& b = d->bound[s];
             bool compatible = b.layout == l;
             if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
-                compatible = std::equal(l->sets, l->sets + s + 1, b.layout->sets);
+                compatible = yr::equal(l->sets, l->sets + s + 1, b.layout->sets);
             }
             if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
                 || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
@@ -7996,7 +7996,7 @@ namespace yr {
         mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier(d->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
-        VkBufferCopy region{ 0, dstOffset, std::min(size, m->size) };
+        VkBufferCopy region{ 0, dstOffset, yr::min(size, m->size) };
         vkCmdCopyBuffer(d->cmd, m->copies[0].buffer, t->copies[0].buffer, 1, &region);
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
@@ -8190,8 +8190,8 @@ namespace yr {
         if(c->source != CopyTargetObject::Source::TEXTURE || c->format != t->engineFormat || c->mip != mip) {
             YR_DEBUG_ALERT("TransferPass::copy: the CopyTarget was not made for a storage texture of this format and mip", mip); return;
         }
-        const uint32_t mw = std::max(1u, t->width >> mip), mh = std::max(1u, t->height >> mip);
-        const uint32_t slices = t->depth > 1 ? std::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
+        const uint32_t mw = yr::max(1u, t->width >> mip), mh = yr::max(1u, t->height >> mip);
+        const uint32_t slices = t->depth > 1 ? yr::max(1u, t->depth >> mip) : t->layers;   // 3D 는 z 조각, 그 밖은 층(spec-04r G10b)
         if(mip >= t->mipLevels || layer >= slices) { YR_DEBUG_ALERT("TransferPass::copy: layer", layer, "mip", mip, "out of range"); return; }
         if(x > mw || c->width > mw - x || y > mh || c->height > mh - y) {
             YR_DEBUG_ALERT("TransferPass::copy: rectangle", x, y, c->width, c->height, "exceeds the mip", mw, mh); return;

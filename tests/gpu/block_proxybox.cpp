@@ -15,7 +15,7 @@
 #include "viewray_raster_vert_yrsh.h"
 #include "proxybox_color_frag_yrsh.h"
 #include "proxybox_sphere_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_array.h"
@@ -100,7 +100,7 @@ namespace yr {
                                 if (std::abs(ld[a]) < 1e-9f) { hit = std::abs(lo[a]) <= BOX_HALF; continue; }
                                 float ta = (-BOX_HALF - lo[a]) / ld[a], tb = (BOX_HALF - lo[a]) / ld[a];
                                 if (ta > tb) { std::swap(ta, tb); }
-                                t0 = std::max(t0, ta); t1 = std::min(t1, tb);
+                                t0 = yr::max(t0, ta); t1 = yr::min(t1, tb);
                                 hit = t0 <= t1;
                             }
                             if (hit) { tBox = t0; }
@@ -296,13 +296,13 @@ namespace yr {
                     float worst = 0.0f;
                     for (int row = 0; row < 3; ++row) {
                         for (int col = 0; col < 4; ++col) {
-                            worst = std::max(worst, std::abs(r.world[row].entry[col] - mw.entry[col * 4 + row]));
-                            worst = std::max(worst, std::abs(r.prevWorld[row].entry[col] - mp.entry[col * 4 + row]));
+                            worst = yr::max(worst, std::abs(r.world[row].entry[col] - mw.entry[col * 4 + row]));
+                            worst = yr::max(worst, std::abs(r.prevWorld[row].entry[col] - mp.entry[col * 4 + row]));
                         }
                     }
                     for (int c = 0; c < 4; ++c) {
-                        worst = std::max(worst, std::abs(r.albedo.entry[c] - e[i].albedo.entry[c]));
-                        worst = std::max(worst, std::abs(r.emissive.entry[c] - e[i].emissive.entry[c]));
+                        worst = yr::max(worst, std::abs(r.albedo.entry[c] - e[i].albedo.entry[c]));
+                        worst = yr::max(worst, std::abs(r.emissive.entry[c] - e[i].emissive.entry[c]));
                     }
                     const bool idsOk = r.ids.x == e[i].motion && r.ids.y == e[i].index && r.ids.z == e[i].kind && r.ids.w == 0;
                     if (!idsOk || worst > 1e-5f) {

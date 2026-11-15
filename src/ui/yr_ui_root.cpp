@@ -5,7 +5,7 @@
 #include "yr_ui_values.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <limits>
 #include "../core/yr_unique_ptr.h"
@@ -160,7 +160,7 @@ namespace yr::ui {
                     matches.pushBack(Pair<uint64_t, uint32_t>{ (uint64_t(sel.specificity) << 32) | ref.order, ri });
                 }
             }
-            std::sort(matches.begin(), matches.end());
+            yr::sort(matches.begin(), matches.end());
 
             // ---- 낮은 우선순위부터 모은 뒤, 뒤(높은 쪽)부터 이름마다 처음 것만 남깁니다 ----
             pending.clear();
@@ -340,7 +340,7 @@ namespace yr::ui {
             // enabled 와 disabled 클래스를 맞춥니다. 클래스가 바뀌면 선택자가 달라지므로 이 성분을 한 번 더 풉니다
             // (스타일이 그 클래스로 enabled 를 다시 뒤집으면 두 번째에서 멈춤 — 클래스와 값이 어긋난 채로 둠).
             if (enabled == e->hasClass("disabled") && redone != e) {
-                if (enabled) { e->classes_.erase(std::find(e->classes_.begin(), e->classes_.end(), StringView("disabled"))); }
+                if (enabled) { e->classes_.erase(yr::find(e->classes_.begin(), e->classes_.end(), StringView("disabled"))); }
                 else { e->classes_.pushBack("disabled"); }
                 redone = e;
                 stack.pushBack(e);
@@ -392,7 +392,7 @@ namespace yr::ui {
 
     float Root::scale() const noexcept {
         if (document_ && document_->referenceWidth() > 0) {
-            return std::min(target_.width / document_->referenceWidth(), target_.height / document_->referenceHeight());
+            return yr::min(target_.width / document_->referenceWidth(), target_.height / document_->referenceHeight());
         }
         return userScale_;
     }
@@ -446,10 +446,10 @@ namespace yr::ui {
         // 때문에 커지지 않게) 실제로 채우는 것은 놓기입니다. 하위가 쓸 수 있는 내용 상자는 고정이면 그 값, 아니면 받은 크기에서 셉니다.
         float size[2] = { 0, 0 }, inner[2] = { 0, 0 };
         for (int k = 0; k < 2; ++k) {
-            const float boxAvail = std::max(0.0f, avail[k] - marginLo[k] - marginHi[k]);
+            const float boxAvail = yr::max(0.0f, avail[k] - marginLo[k] - marginHi[k]);
             const bool fixed = spec[k].mode == SizeMode::FIXED;
             if (fixed) { size[k] = spec[k].value; }
-            inner[k] = std::max(0.0f, (fixed ? size[k] : boxAvail) - padLo[k] - padHi[k]);
+            inner[k] = yr::max(0.0f, (fixed ? size[k] : boxAvail) - padLo[k] - padHi[k]);
         }
 
         float content[2] = { 0, 0 };
@@ -457,8 +457,8 @@ namespace yr::ui {
             for (const auto& c : e->children_) {
                 measure(c.get(), inner[0], inner[1]);
                 if (c->layered_) { continue; }   // 층은 부모 크기에 들지 않음
-                content[0] = std::max(content[0], c->desiredWidth_);
-                content[1] = std::max(content[1], c->desiredHeight_);
+                content[0] = yr::max(content[0], c->desiredWidth_);
+                content[1] = yr::max(content[1], c->desiredHeight_);
             }
         }
         else if (L.mode == LayoutMode::ROW || L.mode == LayoutMode::COLUMN) {
@@ -483,10 +483,10 @@ namespace yr::ui {
                 measure(c.get(), a[0], a[1]);
                 const float d[2] = { c->desiredWidth_, c->desiredHeight_ };
                 sum += d[m];
-                cross = std::max(cross, d[x]);
+                cross = yr::max(cross, d[x]);
             }
             const float gaps = visible > 1 ? L.gap * float(visible - 1) : 0.0f;
-            const float remaining = std::max(0.0f, inner[m] - sum - gaps);
+            const float remaining = yr::max(0.0f, inner[m] - sum - gaps);
             for (const auto& c : e->children_) {
                 if (!c->layout_.visible || c->layered_) { continue; }
                 const SizeSpec cs = m == 0 ? c->layout_.width : c->layout_.height;
@@ -498,7 +498,7 @@ namespace yr::ui {
                 measure(c.get(), a[0], a[1]);
                 const float d[2] = { c->desiredWidth_, c->desiredHeight_ };
                 sum += d[m] - marginMain;   // 여백은 앞에서 더함
-                cross = std::max(cross, d[x]);
+                cross = yr::max(cross, d[x]);
             }
             content[m] = sum + gaps;
             content[x] = cross;
@@ -508,8 +508,8 @@ namespace yr::ui {
         }
         float cw = 0, ch = 0;
         e->measureContent(inner[0], inner[1], &cw, &ch);
-        content[0] = std::max(content[0], cw);
-        content[1] = std::max(content[1], ch);
+        content[0] = yr::max(content[0], cw);
+        content[1] = yr::max(content[1], ch);
         for (int k = 0; k < 2; ++k) {
             if (spec[k].mode != SizeMode::FIXED) { size[k] = content[k] + padLo[k] + padHi[k]; }
         }
@@ -536,14 +536,14 @@ namespace yr::ui {
             e->rect_.height = 0;
         }
         // 놓기가 돌았으면 알림(사각형이 같아도 배율·padding 이 바뀌었을 수 있음 — 받는 쪽이 견줌).
-        if (e->arrangeNotify_ && std::find(arranged_.begin(), arranged_.end(), e) == arranged_.end()) { arranged_.pushBack(e); }
+        if (e->arrangeNotify_ && yr::find(arranged_.begin(), arranged_.end(), e) == arranged_.end()) { arranged_.pushBack(e); }
         if (!L.visible) { return; }
         // 재었던 크기와 다른 상자(채움·늘이기)면 그 크기로 다시 잽니다(하위의 내용이 상자를 따르게).
         const float mw = box.width + L.margin.left + L.margin.right, mh = box.height + L.margin.top + L.margin.bottom;
         if (e->desiredWidth_ != mw || e->desiredHeight_ != mh) { measure(e, mw, mh); }
 
         const float innerPos[2] = { box.x + L.padding.left, box.y + L.padding.top };
-        const float innerSize[2] = { std::max(0.0f, box.width - L.padding.left - L.padding.right), std::max(0.0f, box.height - L.padding.top - L.padding.bottom) };
+        const float innerSize[2] = { yr::max(0.0f, box.width - L.padding.left - L.padding.right), yr::max(0.0f, box.height - L.padding.top - L.padding.bottom) };
         // 성분 종류가 자식을 맡는 경우(split·tabs 등)
         if (e->arrangeChildren(Rect{ innerPos[0], innerPos[1], innerSize[0], innerSize[1] })) { return; }
         if (L.mode == LayoutMode::ANCHOR) {
@@ -564,7 +564,7 @@ namespace yr::ui {
                     else if (spec[k].mode == SizeMode::FILL) { size[k] = innerSize[k] - lo[k] - hi[k]; }
                     else if (spec[k].mode == SizeMode::FIT) { size[k] = desired[k] - lo[k] - hi[k]; }
                     else { YR_DEBUG_ALERT("ui: unexpected size mode", int(spec[k].mode)); size[k] = 0; }
-                    size[k] = std::max(0.0f, size[k]);
+                    size[k] = yr::max(0.0f, size[k]);
                     if (place[k] == 0) { pos[k] = innerPos[k] + lo[k]; }
                     else if (place[k] == 1) { pos[k] = innerPos[k] + lo[k] + (innerSize[k] - lo[k] - hi[k] - size[k]) * 0.5f; }
                     else if (place[k] == 2) { pos[k] = innerPos[k] + innerSize[k] - hi[k] - size[k]; }
@@ -597,7 +597,7 @@ namespace yr::ui {
             }
         }
         const float gaps = visible > 1 ? L.gap * float(visible - 1) : 0.0f;
-        const float remaining = std::max(0.0f, innerSize[m] - sum - gaps);
+        const float remaining = yr::max(0.0f, innerSize[m] - sum - gaps);
         float cursor = innerPos[m];
         for (const auto& c : e->children_) {
             const Layout& cl = c->layout_;
@@ -608,8 +608,8 @@ namespace yr::ui {
             if (c->layered_) {
                 // 층: 쌓기 차례에 들지 않고 내용 상자 왼쪽 위에 원하는 크기로
                 arrange(c.get(), Rect{ innerPos[0] + cl.margin.left, innerPos[1] + cl.margin.top,
-                                       std::max(0.0f, c->desiredWidth_ - cl.margin.left - cl.margin.right),
-                                       std::max(0.0f, c->desiredHeight_ - cl.margin.top - cl.margin.bottom) });
+                                       yr::max(0.0f, c->desiredWidth_ - cl.margin.left - cl.margin.right),
+                                       yr::max(0.0f, c->desiredHeight_ - cl.margin.top - cl.margin.bottom) });
                 continue;
             }
             const SizeSpec spec[2] = { cl.width, cl.height };
@@ -620,12 +620,12 @@ namespace yr::ui {
             else if (spec[m].mode == SizeMode::FIXED) { size[m] = spec[m].value; }
             else if (spec[m].mode == SizeMode::FIT) { size[m] = desired[m] - lo[m] - hi[m]; }
             else { YR_DEBUG_ALERT("ui: unexpected size mode", int(spec[m].mode)); size[m] = 0; }
-            size[m] = std::max(0.0f, size[m]);
+            size[m] = yr::max(0.0f, size[m]);
             if (spec[x].mode == SizeMode::FIXED) { size[x] = spec[x].value; }
             else if (spec[x].mode == SizeMode::FILL || (spec[x].mode == SizeMode::FIT && L.align == Align::STRETCH)) { size[x] = innerSize[x] - lo[x] - hi[x]; }
             else if (spec[x].mode == SizeMode::FIT) { size[x] = desired[x] - lo[x] - hi[x]; }
             else { YR_DEBUG_ALERT("ui: unexpected size mode", int(spec[x].mode)); size[x] = 0; }
-            size[x] = std::max(0.0f, size[x]);
+            size[x] = yr::max(0.0f, size[x]);
             if (L.align == Align::CENTER) { pos[x] = innerPos[x] + lo[x] + (innerSize[x] - lo[x] - hi[x] - size[x]) * 0.5f; }
             else if (L.align == Align::END) { pos[x] = innerPos[x] + innerSize[x] - hi[x] - size[x]; }
             else if (L.align == Align::START || L.align == Align::STRETCH) { pos[x] = innerPos[x] + lo[x]; }
@@ -672,8 +672,8 @@ namespace yr::ui {
         const Affine world = parent * local;
         if (cullSelf) {
             const vec2 w[4] = { world.apply(r.x, r.y), world.apply(r.x + r.width, r.y), world.apply(r.x, r.y + r.height), world.apply(r.x + r.width, r.y + r.height) };
-            const float sx0 = std::min(std::min(w[0].x, w[1].x), std::min(w[2].x, w[3].x)), sx1 = std::max(std::max(w[0].x, w[1].x), std::max(w[2].x, w[3].x));
-            const float sy0 = std::min(std::min(w[0].y, w[1].y), std::min(w[2].y, w[3].y)), sy1 = std::max(std::max(w[0].y, w[1].y), std::max(w[2].y, w[3].y));
+            const float sx0 = yr::min(yr::min(w[0].x, w[1].x), yr::min(w[2].x, w[3].x)), sx1 = yr::max(yr::max(w[0].x, w[1].x), yr::max(w[2].x, w[3].x));
+            const float sy0 = yr::min(yr::min(w[0].y, w[1].y), yr::min(w[2].y, w[3].y)), sy1 = yr::max(yr::max(w[0].y, w[1].y), yr::max(w[2].y, w[3].y));
             if (!(sx1 > cull.x) || !(sx0 < cull.x + cull.width) || !(sy1 > cull.y) || !(sy0 < cull.y + cull.height)) { return; }
         }
         e->world_ = world;
@@ -697,21 +697,21 @@ namespace yr::ui {
                 Affine inv;
                 if (!e->clipMap_.inverse(&inv)) { return; }
                 const vec2 c[4] = { inv.apply(0, 0), inv.apply(1, 0), inv.apply(0, 1), inv.apply(1, 1) };
-                bx0 = std::max(bx0, std::min(std::min(c[0].x, c[1].x), std::min(c[2].x, c[3].x)));
-                bx1 = std::min(bx1, std::max(std::max(c[0].x, c[1].x), std::max(c[2].x, c[3].x)));
-                by0 = std::max(by0, std::min(std::min(c[0].y, c[1].y), std::min(c[2].y, c[3].y)));
-                by1 = std::min(by1, std::max(std::max(c[0].y, c[1].y), std::max(c[2].y, c[3].y)));
+                bx0 = yr::max(bx0, yr::min(yr::min(c[0].x, c[1].x), yr::min(c[2].x, c[3].x)));
+                bx1 = yr::min(bx1, yr::max(yr::max(c[0].x, c[1].x), yr::max(c[2].x, c[3].x)));
+                by0 = yr::max(by0, yr::min(yr::min(c[0].y, c[1].y), yr::min(c[2].y, c[3].y)));
+                by1 = yr::min(by1, yr::max(yr::max(c[0].y, c[1].y), yr::max(c[2].y, c[3].y)));
             }
             if (!(bx1 > bx0) || !(by1 > by0)) { return; }
             // 내용 상자의 대상 좌표 경계 상자. 바깥 클립 밖이면 하위를 통째로 건너뜀.
             const vec2 w[4] = { world.apply(bx0, by0), world.apply(bx1, by0), world.apply(bx0, by1), world.apply(bx1, by1) };
-            float sx0 = std::min(std::min(w[0].x, w[1].x), std::min(w[2].x, w[3].x)), sx1 = std::max(std::max(w[0].x, w[1].x), std::max(w[2].x, w[3].x));
-            float sy0 = std::min(std::min(w[0].y, w[1].y), std::min(w[2].y, w[3].y)), sy1 = std::max(std::max(w[0].y, w[1].y), std::max(w[2].y, w[3].y));
+            float sx0 = yr::min(yr::min(w[0].x, w[1].x), yr::min(w[2].x, w[3].x)), sx1 = yr::max(yr::max(w[0].x, w[1].x), yr::max(w[2].x, w[3].x));
+            float sy0 = yr::min(yr::min(w[0].y, w[1].y), yr::min(w[2].y, w[3].y)), sy1 = yr::max(yr::max(w[0].y, w[1].y), yr::max(w[2].y, w[3].y));
             if (clipped) {
-                sx0 = std::max(sx0, cull.x);
-                sy0 = std::max(sy0, cull.y);
-                sx1 = std::min(sx1, cull.x + cull.width);
-                sy1 = std::min(sy1, cull.y + cull.height);
+                sx0 = yr::max(sx0, cull.x);
+                sy0 = yr::max(sy0, cull.y);
+                sx1 = yr::min(sx1, cull.x + cull.width);
+                sy1 = yr::min(sy1, cull.y + cull.height);
                 if (!(sx1 > sx0) || !(sy1 > sy0)) { return; }
             }
             childCull = Rect{ sx0, sy0, sx1 - sx0, sy1 - sy0 };
@@ -844,11 +844,11 @@ namespace yr::ui {
         ev.pos = pos;
         ev.type = EventType::POINTER_LEAVE;
         for (Element* e : old) {
-            if (std::find(now.begin(), now.end(), e) == now.end()) { send(e, ev); }
+            if (yr::find(now.begin(), now.end(), e) == now.end()) { send(e, ev); }
         }
         ev.type = EventType::POINTER_ENTER;
         for (size_t i = now.size(); i-- > 0;) {
-            if (std::find(old.begin(), old.end(), now[i]) == old.end()) { send(now[i], ev); }
+            if (yr::find(old.begin(), old.end(), now[i]) == old.end()) { send(now[i], ev); }
         }
     }
 
@@ -1193,18 +1193,18 @@ namespace yr::ui {
             if (dragSource_ == x) { cancelDrag(); }
             for (PointerState& p : pointers_) {
                 if (p.capture == x) { p.capture = nullptr; }
-                p.hover.erase(std::remove(p.hover.begin(), p.hover.end(), x), p.hover.end());
+                p.hover.erase(yr::removeIf(p.hover.begin(), p.hover.end(), [&](const auto& e_) { return e_ == x; }), p.hover.end());
             }
-            layers_.erase(std::remove_if(layers_.begin(), layers_.end(), [x](const Layer& l) { return l.element == x; }), layers_.end());
-            pendingRemovals_.erase(std::remove(pendingRemovals_.begin(), pendingRemovals_.end(), x), pendingRemovals_.end());
-            arranged_.erase(std::remove(arranged_.begin(), arranged_.end(), x), arranged_.end());
+            layers_.erase(yr::removeIf(layers_.begin(), layers_.end(), [x](const Layer& l) { return l.element == x; }), layers_.end());
+            pendingRemovals_.erase(yr::removeIf(pendingRemovals_.begin(), pendingRemovals_.end(), [&](const auto& e_) { return e_ == x; }), pendingRemovals_.end());
+            arranged_.erase(yr::removeIf(arranged_.begin(), arranged_.end(), [&](const auto& e_) { return e_ == x; }), arranged_.end());
             if (!x->id_.empty()) {
                 auto it = ids_.locate(x->id_);
                 if (it != ids_.end() && it->second == x) { ids_.erase(it); }
             }
             for (auto& c : x->children_) { stack.pushBack(c.get()); }
         }
-        pointers_.erase(std::remove_if(pointers_.begin(), pointers_.end(), [](const PointerState& p) { return p.hover.empty() && !p.capture; }), pointers_.end());
+        pointers_.erase(yr::removeIf(pointers_.begin(), pointers_.end(), [](const PointerState& p) { return p.hover.empty() && !p.capture; }), pointers_.end());
         Element* parent = e->parent_;
         for (size_t i = 0; i < parent->children_.size(); ++i) {
             if (parent->children_[i].get() == e) {

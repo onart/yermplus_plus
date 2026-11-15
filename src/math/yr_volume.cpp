@@ -1,7 +1,7 @@
 #include "yr_volume.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 
 // 판정 식은 "겹치면 참" 쪽 비교(<=)로 씁니다. 그래서 반올림 오차는 있어도 맞닿은 경우가 참이고(닫힌 집합),
@@ -48,7 +48,7 @@ namespace yr {
         template<class V>
         auto normInf(const V& v) {
             auto m = std::fabs(v[0]);
-            for (int i = 1; i < Dim<V>::N; ++i) { m = std::max(m, std::fabs(v[i])); }
+            for (int i = 1; i < Dim<V>::N; ++i) { m = yr::max(m, std::fabs(v[i])); }
             return m;
         }
         template<class V>
@@ -137,7 +137,7 @@ namespace yr {
             for (int i = 0; i < N; ++i) {
                 auto row = dotV(c[i], c[i]);
                 for (int j = 0; j < N; ++j) { if (j != i) { row += std::fabs(dotV(c[i], c[j])); } }
-                best = std::max(best, row);
+                best = yr::max(best, row);
             }
             return std::sqrt(best);
         }
@@ -155,7 +155,7 @@ namespace yr {
             const E dd = dotV(d, d);
             const E t = dd > 0 ? clampE(dotV(p - o, d) / dd, lo, hi) : clampE(E(0), lo, hi);
             const V q = dd > 0 ? o + d * t : o;
-            *scale = std::max(normInf(p), std::max(normInf(q), normInf(o)));
+            *scale = yr::max(normInf(p), yr::max(normInf(q), normInf(o)));
             const V r = p - q;
             return dotV(r, r);
         }
@@ -200,7 +200,7 @@ namespace yr {
             }
             const V q1 = a > 0 ? p1 + d1 * s : p1;
             const V q2 = e > 0 ? p2 + d2 * t : p2;
-            *scale = std::max(std::max(normInf(q1), normInf(q2)), std::max(normInf(p1), normInf(p2)));
+            *scale = yr::max(yr::max(normInf(q1), normInf(q2)), yr::max(normInf(p1), normInf(p2)));
             const V w = q1 - q2;
             return dotV(w, w);
         }
@@ -210,7 +210,7 @@ namespace yr {
 
         /// 캡슐 판정의 문턱: 합 반지름이 허용 오차보다 작으면 허용 오차(선분·점으로 퇴화한 경우).
         template<class E>
-        bool withinRadius(E d2, E radius, E scale) { const E r = std::max(radius, tolerance(scale)); return d2 <= r * r; }
+        bool withinRadius(E d2, E radius, E scale) { const E r = yr::max(radius, tolerance(scale)); return d2 <= r * r; }
 
         // ------------------------------------------------------------ 차원 공통 판정
         template<class S>
@@ -296,7 +296,7 @@ namespace yr {
                 const V inv = V(E(1)) / d;
                 const V t1 = (mn - o) * inv, t2 = (mx - o) * inv;
                 const V tn = minV(t1, t2), tf = maxV(t1, t2);
-                for (int i = 0; i < N; ++i) { lo = std::max(lo, tn[size_t(i)]); hi = std::min(hi, tf[size_t(i)]); }
+                for (int i = 0; i < N; ++i) { lo = yr::max(lo, tn[size_t(i)]); hi = yr::min(hi, tf[size_t(i)]); }
                 return lo <= hi;
             }
             for (int i = 0; i < N; ++i) {
@@ -306,8 +306,8 @@ namespace yr {
                 }
                 else {
                     const E t1 = (mn[k] - o[k]) / d[k], t2 = (mx[k] - o[k]) / d[k];
-                    lo = std::max(lo, std::min(t1, t2));
-                    hi = std::min(hi, std::max(t1, t2));
+                    lo = yr::max(lo, yr::min(t1, t2));
+                    hi = yr::min(hi, yr::max(t1, t2));
                 }
             }
             return lo <= hi;
@@ -436,8 +436,8 @@ namespace yr {
             S s(p[i1] + half, std::sqrt(dotV(half, half)));
             for (size_t i = 0; i < n; ++i) { expandRound(&s, p[i]); }
             E far2 = E(0);
-            for (size_t i = 0; i < n; ++i) { const V d = p[i] - s.center; far2 = std::max(far2, dotV(d, d)); }
-            E r = std::max(s.radius, std::sqrt(far2));
+            for (size_t i = 0; i < n; ++i) { const V d = p[i] - s.center; far2 = yr::max(far2, dotV(d, d)); }
+            E r = yr::max(s.radius, std::sqrt(far2));
             while (r * r < far2) { r += r * std::numeric_limits<E>::epsilon(); }   // 반올림으로 r² < 최대 거리² 가 되지 않게
             s.radius = r;
             return s;
@@ -492,7 +492,7 @@ namespace yr {
         E pointTriangleDistance2(const V& p, const V& a, const V& b, const V& c, E* scale) {
             E h2;
             if (triangleFootInside(p, a, b, c, &h2)) {
-                *scale = std::max(normInf(p), std::max(normInf(a), std::max(normInf(b), normInf(c))));
+                *scale = yr::max(normInf(p), yr::max(normInf(a), yr::max(normInf(b), normInf(c))));
                 return h2;
             }
             const V ab = b - a, bc = c - b, ca = a - c;
@@ -500,8 +500,8 @@ namespace yr {
             const E d0 = pointLinearDistance2(p, a, ab, E(0), E(1), &s0);
             const E d1 = pointLinearDistance2(p, b, bc, E(0), E(1), &s1);
             const E d2 = pointLinearDistance2(p, c, ca, E(0), E(1), &s2);
-            *scale = std::max(s0, std::max(s1, s2));
-            return std::min(d0, std::min(d1, d2));
+            *scale = yr::max(s0, yr::max(s1, s2));
+            return yr::min(d0, yr::min(d1, d2));
         }
 
         /// 광선이 세 변 중 하나에 허용 오차 안으로 닿는가(평행·퇴화한 삼각형용).
@@ -669,7 +669,7 @@ namespace yr {
             if (!validRay(r)) { return false; }
             YR_VOLUME_EXPECT_FINITE(finiteAll(p.normal, p.d));
             const Elem dist = dotV(p.normal, r.origin) - p.d;
-            if (std::fabs(dist) <= tolerance(std::max(normInf(r.origin), std::fabs(p.d)))) { return true; }
+            if (std::fabs(dist) <= tolerance(yr::max(normInf(r.origin), std::fabs(p.d)))) { return true; }
             const Elem nd = dotV(p.normal, r.direction);
             return (dist > 0 && nd < 0) || (dist < 0 && nd > 0);
         }
@@ -727,7 +727,7 @@ namespace yr {
         template<class V>
         bool Volume3D<V>::contains(const Plane& s, const V& p) {
             YR_VOLUME_EXPECT_FINITE(finiteAll(s.normal, s.d, p));
-            return std::fabs(dotV(s.normal, p) - s.d) <= tolerance(std::max(normInf(p), std::fabs(s.d)));
+            return std::fabs(dotV(s.normal, p) - s.d) <= tolerance(yr::max(normInf(p), std::fabs(s.d)));
         }
         template<class V>
         bool Volume3D<V>::contains(const Frustum& s, const V& p) {
@@ -1009,7 +1009,7 @@ namespace yr {
                 if (p == 0) { simd::add4(m, dist, 0.0f); }
                 else { simd::min4(m, m, dist); }
             }
-            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            const uint32_t lanes = yr::min<uint32_t>(4, n - i);
             int mask = simd::lessEqualMask4(zero, m) & ((1 << lanes) - 1);
 #ifndef NDEBUG
             for (uint32_t k = 0; k < lanes; ++k) {
@@ -1069,7 +1069,7 @@ namespace yr {
                 if (p == 0) { simd::add4(m, dist, 0.0f); }
                 else { simd::min4(m, m, dist); }
             }
-            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            const uint32_t lanes = yr::min<uint32_t>(4, n - i);
             int mask = simd::lessEqualMask4(zero, m) & ((1 << lanes) - 1);
 #ifndef NDEBUG
             for (uint32_t k = 0; k < lanes; ++k) {
@@ -1132,7 +1132,7 @@ namespace yr {
             simd::add4(d2, d2, t);
             simd::mul4(t, r + i, r + i);
             simd::sub4(t, t, d2);
-            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            const uint32_t lanes = yr::min<uint32_t>(4, n - i);
             int mask = simd::lessEqualMask4(zero, t) & ((1 << lanes) - 1);
 #ifndef NDEBUG
             for (uint32_t k = 0; k < lanes; ++k) {
@@ -1221,7 +1221,7 @@ namespace yr {
             simd::add4(rhs, ra1, ey + i);
             simd::sub4(rhs, rhs, lhs);
             simd::min4(m, m, rhs);
-            const uint32_t lanes = std::min<uint32_t>(4, n - i);
+            const uint32_t lanes = yr::min<uint32_t>(4, n - i);
             int mask = simd::lessEqualMask4(zero, m) & ((1 << lanes) - 1);
 #ifndef NDEBUG
             for (uint32_t k = 0; k < lanes; ++k) {

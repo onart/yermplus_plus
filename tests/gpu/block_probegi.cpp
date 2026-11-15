@@ -24,7 +24,7 @@
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -222,7 +222,7 @@ namespace yr {
                 for (int i = 0; i < M; ++i) {
                     for (int j = 0; j < M; ++j) {
                         const double z = 1.0 - 2.0 * (i + 0.5) / M, phi = 2.0 * 3.141592653589793 * (j + 0.5) / M;
-                        const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+                        const double r = std::sqrt(yr::max(0.0, 1.0 - z * z));
                         const double d[3] = { r * std::cos(phi), r * std::sin(phi), z };
                         double best = 1e30, L = AMBIENT;
                         // F(z = 0, x·y ∈ [−20, 20]) · W(y = 2, x ∈ [−20, 20], z ∈ [−20, 0]) · B(y = −5, x ∈ [−20, 0], z ∈ [−20, 0])
@@ -256,7 +256,7 @@ namespace yr {
                 double chosen = size * std::ldexp(1.0, level);
                 for (int l = 0; l < int(o.clipmapLevels); ++l, size *= 2.0) {
                     double far = 0.0;
-                    for (int k = 0; k < 3; ++k) { far = std::max(far, std::abs(X[k] - std::round(cam[k] / size) * size)); }
+                    for (int k = 0; k < 3; ++k) { far = yr::max(far, std::abs(X[k] - std::round(cam[k] / size) * size)); }
                     if (far <= (CELLS * 0.5 - 1.0) * size) { level = l; chosen = size; break; }
                 }
                 (void)level;
@@ -279,7 +279,7 @@ namespace yr {
                     cellCoefficients(p, co);
                     for (int k = 0; k < 4; ++k) { a[k] += w * co[k]; }
                 }
-                const double e = std::max(0.0, a[0] - a[3]);   // n = −Z
+                const double e = yr::max(0.0, a[0] - a[3]);   // n = −Z
                 return float(e / 3.141592653589793);
             }
 
@@ -334,8 +334,8 @@ namespace yr {
                     mats[k].setDoubleSided(true);
                     float lo[3], hi[3];
                     for (int a = 0; a < 3; ++a) {
-                        lo[a] = std::min(quads[k][0][a], quads[k][3][a]) - 0.01f;
-                        hi[a] = std::max(quads[k][0][a], quads[k][3][a]) + 0.01f;
+                        lo[a] = yr::min(quads[k][0][a], quads[k][3][a]) - 0.01f;
+                        hi[a] = yr::max(quads[k][0][a], quads[k][3][a]) + 0.01f;
                     }
                     items[k].setLocalAABB(AABB3D(vec4(lo[0], lo[1], lo[2], 0), vec4(hi[0], hi[1], hi[2], 0)));
                     items[k].setMaterial(&mats[k]);

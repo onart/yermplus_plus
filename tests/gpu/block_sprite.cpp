@@ -10,7 +10,7 @@
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_sprite.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdio>
 #include "../../src/core/yr_array.h"
@@ -115,8 +115,8 @@ namespace yr {
                                 const float dx = lx - s.position.x, dy = ly - s.position.y;
                                 const float rx = ca * dx + sa * dy, ry = -sa * dx + ca * dy;
                                 const float cx = rx / s.size.x + s.pivot.x, cy = ry / s.size.y + s.pivot.y;
-                                const float ex = std::min(std::abs(cx), std::abs(cx - 1.0f)) * std::abs(s.size.x);
-                                const float ey = std::min(std::abs(cy), std::abs(cy - 1.0f)) * std::abs(s.size.y);
+                                const float ex = yr::min(std::abs(cx), std::abs(cx - 1.0f)) * std::abs(s.size.x);
+                                const float ey = yr::min(std::abs(cy), std::abs(cy - 1.0f)) * std::abs(s.size.y);
                                 const bool inside = cx >= 0 && cx < 1 && cy >= 0 && cy < 1;
                                 if ((ex < 0.02f && cy > -0.01f && cy < 1.01f) || (ey < 0.02f && cx > -0.01f && cx < 1.01f)) { skip = true; }
                                 if (!inside) { continue; }
@@ -125,8 +125,8 @@ namespace yr {
                                 if (L.textured) {
                                     const float u = (s.uv.x + (s.uv.z - s.uv.x) * cx) * TEX, v = (s.uv.y + (s.uv.w - s.uv.y) * cy) * TEX;
                                     const float fu = u - std::floor(u), fv = v - std::floor(v);
-                                    if (std::min(fu, 1 - fu) < 0.02f || std::min(fv, 1 - fv) < 0.02f) { skip = true; }
-                                    const uint32_t tx = std::min(uint32_t(u), TEX - 1), ty = std::min(uint32_t(v), TEX - 1);
+                                    if (yr::min(fu, 1 - fu) < 0.02f || yr::min(fv, 1 - fv) < 0.02f) { skip = true; }
+                                    const uint32_t tx = yr::min(uint32_t(u), TEX - 1), ty = yr::min(uint32_t(v), TEX - 1);
                                     for (int k = 0; k < 4; ++k) { t[k] = texels[(ty * TEX + tx) * 4 + k] / 255.0f; }
                                 }
                                 const vec4& m = L.mat->getColor();
@@ -144,7 +144,7 @@ namespace yr {
                         if (any) { ++covered; }
                         const uint8_t* q = pix + (size_t(py) * W + px) * 4;
                         int diff = 0;
-                        for (int k = 0; k < 4; ++k) { diff = std::max(diff, std::abs(int(q[k]) - int(std::lround(std::clamp(c[k], 0.0f, 1.0f) * 255.0f)))); }
+                        for (int k = 0; k < 4; ++k) { diff = yr::max(diff, std::abs(int(q[k]) - int(std::lround(yr::clamp(c[k], 0.0f, 1.0f) * 255.0f)))); }
                         ++checked;
                         if (diff > TOLERANCE) {
                             if (over < 5) { std::printf("[sprite] (%u,%u) got %u %u %u %u\n", px, py, q[0], q[1], q[2], q[3]); }

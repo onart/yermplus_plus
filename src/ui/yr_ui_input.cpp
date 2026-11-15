@@ -2,18 +2,18 @@
 #include "yr_ui_components.h"
 #include "yr_ui_root.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 
 namespace yr::ui {
 
     void Input::add(Root* root) {
-        if (!root || std::find(roots_.begin(), roots_.end(), root) != roots_.end()) { return; }
+        if (!root || yr::find(roots_.begin(), roots_.end(), root) != roots_.end()) { return; }
         roots_.pushBack(root);
     }
 
     void Input::remove(Root* root) {
-        roots_.erase(std::remove(roots_.begin(), roots_.end(), root), roots_.end());
-        owners_.erase(std::remove_if(owners_.begin(), owners_.end(), [root](const Owner& o) { return o.root == root; }), owners_.end());
+        roots_.erase(yr::removeIf(roots_.begin(), roots_.end(), [&](const auto& e_) { return e_ == root; }), roots_.end());
+        owners_.erase(yr::removeIf(owners_.begin(), owners_.end(), [root](const Owner& o) { return o.root == root; }), owners_.end());
     }
 
     void Input::feed(Window& window) {
@@ -21,7 +21,7 @@ namespace yr::ui {
         Array<Root*> order;
         order.reserve(roots_.size());
         for (size_t i = roots_.size(); i-- > 0;) { order.pushBack(roots_[i]); }
-        std::stable_sort(order.begin(), order.end(), [](const Root* a, const Root* b) { return a->layer() > b->layer(); });
+        yr::stableSort(order.begin(), order.end(), [](const Root* a, const Root* b) { return a->layer() > b->layer(); });
 
         // ---- 포인터 동작을 들어온 꼴대로 모읍니다 ----
         enum class Act : uint8_t { DOWN, MOVE, UP, LEAVE };
@@ -85,7 +85,7 @@ namespace yr::ui {
 
         // ---- 포인터 동작을 루트들에 ----
         for (const Action& a : acts) {
-            auto own = std::find_if(owners_.begin(), owners_.end(), [&a](const Owner& o) { return o.pointer == a.pointer; });
+            auto own = yr::findIf(owners_.begin(), owners_.end(), [&a](const Owner& o) { return o.pointer == a.pointer; });
             if (a.act == Act::LEAVE) {
                 for (Root* r : order) { r->pointerLeave(a.pointer); }
                 if (own != owners_.end()) { owners_.erase(own); }
@@ -178,7 +178,7 @@ namespace yr::ui {
         // 조합 중 글이 바뀌었으면 줌(취소한 뒤면 빈 글로).
         const ConstRange<char32_t> comp = window.composingText();
         const uint32_t compCursor = window.composingCursor();
-        if (compCursor != composingCursor_ || comp.size() != composing_.size() || !std::equal(comp.begin(), comp.end(), composing_.begin())) {
+        if (compCursor != composingCursor_ || comp.size() != composing_.size() || !yr::equal(comp.begin(), comp.end(), composing_.begin())) {
             composing_.assign(comp.begin(), comp.size());
             composingCursor_ = compCursor;
             for (Root* r : order) {
@@ -188,7 +188,7 @@ namespace yr::ui {
         // 붙이기 결과(앞 pollEvents 에서 옴) — 같은 입력칸이 아직 그 루트의 포커스일 때만
         if (paste_ && paste_->ready) {
             const SharedPtrMT<Paste> p = std::move(paste_);
-            if (std::find(roots_.begin(), roots_.end(), p->root) != roots_.end() && p->root->focus() == p->field) {
+            if (yr::find(roots_.begin(), roots_.end(), p->root) != roots_.end() && p->root->focus() == p->field) {
                 static_cast<TextField*>(p->root->focus())->pasteText(p->text);
             }
         }

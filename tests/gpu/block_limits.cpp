@@ -11,7 +11,7 @@
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cstdint>
 #include "../../src/core/yr_array.h"
 
@@ -105,7 +105,7 @@ namespace yr {
             void bufferEdges(const GfxLimits& l) {
                 {
                     UniformBufferCreationOptions o;
-                    o.size = std::min(l.maxUniformBufferBinding, UNIFORM_TRY_MAX) & ~15u;
+                    o.size = yr::min(l.maxUniformBufferBinding, UNIFORM_TRY_MAX) & ~15u;
                     expect(bool(Graphics::createUniformBuffer(o)), "uniform buffer at the limit (or 1 MiB)");
                     if (uint64_t(l.maxUniformBufferBinding) + 16 <= UINT32_MAX) {
                         o.size = l.maxUniformBufferBinding + 16;
@@ -115,7 +115,7 @@ namespace yr {
                 if (!Graphics::supports(GfxFeature::STORAGE_BUFFER)) { return; }
                 StorageBufferCreationOptions o;
                 o.fixed = false;   // 처음 내용 없이(갱신 가능, 셰이더는 읽기만)
-                o.size = uint32_t(std::min<uint64_t>(std::min(l.maxStorageBufferBinding, STORAGE_TRY_MAX), UINT32_MAX) & ~uint64_t(3));
+                o.size = uint32_t(yr::min<uint64_t>(yr::min(l.maxStorageBufferBinding, STORAGE_TRY_MAX), UINT32_MAX) & ~uint64_t(3));
                 expect(bool(Graphics::createStorageBuffer(o)), "storage buffer at the binding limit (or 64 MiB)");
                 if ((l.maxStorageBufferBinding & ~uint64_t(3)) + 4 <= UINT32_MAX) {
                     o.size = uint32_t((l.maxStorageBufferBinding & ~uint64_t(3)) + 4);   // 크기는 4 의 배수여야 함
@@ -126,7 +126,7 @@ namespace yr {
                 d.fixed = false;
                 d.dynamic = true;
                 d.size = 256;
-                const uint64_t stride = std::max<uint64_t>(256, l.minStorageBufferOffsetAlignment);
+                const uint64_t stride = yr::max<uint64_t>(256, l.minStorageBufferOffsetAlignment);
                 const uint64_t count = l.maxStorageBufferTotal / stride + 1;
                 if (count <= UINT32_MAX) {
                     d.count = uint32_t(count);
@@ -135,7 +135,7 @@ namespace yr {
             }
 
             void textureEdges(const GfxLimits& l) {
-                Array<uint8_t> data(size_t(std::max({ l.maxTexture2D, l.maxTexture3D, l.maxTextureArrayLayers }) + 1) * 4, 0x80);
+                Array<uint8_t> data(size_t(yr::max({ l.maxTexture2D, l.maxTexture3D, l.maxTextureArrayLayers }) + 1) * 4, 0x80);
                 TextureCreationOptions o;
                 o.data = data.data();
                 o.width = l.maxTexture2D;

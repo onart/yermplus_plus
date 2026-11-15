@@ -11,7 +11,7 @@
 // 글은 Enter·포커스 잃기에 한 번).
 
 #include <cstdint>
-#include <functional>
+#include "../../src/core/yr_function.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -28,9 +28,9 @@ namespace yr::tool {
     class Inspector {
     public:
         /// 편집한 뒤(명령을 쌓은 뒤) 부름. structure 면 트리(열쇠·부품·차례)와 인스펙터를 다시 지어야 함.
-        std::function<void(bool structure)> onEdited;
+        Function<void(bool structure)> onEdited;
         /// 트리 끌기 짐(트리 항목 번호 글자) → 노드 (범위, 번호). 트리에서 온 것이 아니면 false.
-        std::function<bool(StringView payload, uint64_t* scope, uint64_t* id)> nodeOfPayload;
+        Function<bool(StringView payload, uint64_t* scope, uint64_t* id)> nodeOfPayload;
 
         /// panel 은 인스펙터 패널(아이를 지우고 다시 지음). 둘 다 인스펙터보다 오래 삶.
         void bind(ui::Element* panel, StageDoc* doc);

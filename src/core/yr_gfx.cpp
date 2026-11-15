@@ -6,7 +6,7 @@
 #include "yr_update_priority.h"
 #include "yr_log.h"
 
-#include <algorithm>
+#include "yr_algorithm.h"
 #include "yr_unique_ptr.h"
 
 namespace yr {
@@ -109,7 +109,7 @@ namespace yr {
             static void remove(PresentGraph* sink){
                 if(!inst) return;
                 auto& v = inst->sinks;
-                auto it = std::find(v.begin(), v.end(), sink);
+                auto it = yr::find(v.begin(), v.end(), sink);
                 if(it == v.end()) return;
                 if(inst->running){ *it = nullptr; return; }   // 순회 중이면 칸만 비우고 끝에서 정리
                 v.erase(it);
@@ -137,7 +137,7 @@ namespace yr {
                 detail::flushGraphicsFrame();   // 싱크가 조인하지 않은 병렬 노드(표시하지 못한 프레임 등)를 냄
                 if(!presented) Updator::notifyNoPresent();
                 running = false;
-                sinks.erase(std::remove(sinks.begin(), sinks.end(), nullptr), sinks.end());
+                sinks.erase(yr::removeIf(sinks.begin(), sinks.end(), [&](const auto& e_) { return e_ == nullptr; }), sinks.end());
                 if(sinks.empty()){ inst = nullptr; delete this; }   // 자기 update 안의 파괴는 안전(설계 01)
             }
 
@@ -194,7 +194,7 @@ namespace yr {
     }
 
     void detail::retireReadbackTicket(uint64_t id){
-        auto it = std::find(waitingTickets.begin(), waitingTickets.end(), id);
+        auto it = yr::find(waitingTickets.begin(), waitingTickets.end(), id);
         if(it == waitingTickets.end()){ YR_DEBUG_ALERT("retiring an unknown readback ticket:", id); return; }
         *it = waitingTickets.back();
         waitingTickets.popBack();
@@ -222,7 +222,7 @@ namespace yr {
     bool Graphics::isReadbackDone(ReadbackTicket ticket){
         if(ticket.id == 0) return true;
         if(ticket.id > lastTicket){ YR_DEBUG_ALERT("unknown readback ticket:", ticket.id); return true; }
-        return std::find(waitingTickets.begin(), waitingTickets.end(), ticket.id) == waitingTickets.end();
+        return yr::find(waitingTickets.begin(), waitingTickets.end(), ticket.id) == waitingTickets.end();
     }
 
     // =====================================================================

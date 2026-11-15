@@ -1,6 +1,6 @@
 #include "yr_tool_camera.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 
 namespace yr::tool {
@@ -19,21 +19,21 @@ namespace yr::tool {
             ok = false;
         }
         if (n.rotation.y > PITCH_LIMIT || n.rotation.y < -PITCH_LIMIT) {
-            n.rotation.y = std::clamp(n.rotation.y, -PITCH_LIMIT, PITCH_LIMIT);
+            n.rotation.y = yr::clamp(n.rotation.y, -PITCH_LIMIT, PITCH_LIMIT);
             ok = false;
         }
         if (!std::isfinite(n.distance) || n.distance < MIN_DISTANCE || n.distance > MAX_DISTANCE) {
-            n.distance = std::isfinite(n.distance) ? std::clamp(n.distance, MIN_DISTANCE, MAX_DISTANCE) : d.distance;
+            n.distance = std::isfinite(n.distance) ? yr::clamp(n.distance, MIN_DISTANCE, MAX_DISTANCE) : d.distance;
             ok = false;
         }
         if (!std::isfinite(n.flySpeed) || n.flySpeed < MIN_FLY_SPEED || n.flySpeed > MAX_FLY_SPEED) {
-            n.flySpeed = std::isfinite(n.flySpeed) ? std::clamp(n.flySpeed, MIN_FLY_SPEED, MAX_FLY_SPEED) : d.flySpeed;
+            n.flySpeed = std::isfinite(n.flySpeed) ? yr::clamp(n.flySpeed, MIN_FLY_SPEED, MAX_FLY_SPEED) : d.flySpeed;
             ok = false;
         }
         state_ = n;
         // 위치는 늘 중심·거리·회전에서(받은 위치는 그것과 맞는지만 봄)
         state_.position = state_.pivot - forward() * state_.distance;
-        if (!finite3(s.position) || s.position.distance(state_.position) > 1e-3f * std::max(1.0f, state_.distance)) { ok = false; }
+        if (!finite3(s.position) || s.position.distance(state_.position) > 1e-3f * yr::max(1.0f, state_.distance)) { ok = false; }
         return ok;
     }
 
@@ -45,7 +45,7 @@ namespace yr::tool {
     void ToolCamera::orbit(float dx, float dy) {
         if (!std::isfinite(dx) || !std::isfinite(dy)) { return; }
         state_.rotation.x = std::remainder(state_.rotation.x + dx * ORBIT_PER_PIXEL, 6.28318531f);
-        state_.rotation.y = std::clamp(state_.rotation.y + dy * ORBIT_PER_PIXEL, -PITCH_LIMIT, PITCH_LIMIT);
+        state_.rotation.y = yr::clamp(state_.rotation.y + dy * ORBIT_PER_PIXEL, -PITCH_LIMIT, PITCH_LIMIT);
         state_.position = state_.pivot - forward() * state_.distance;
     }
 
@@ -59,14 +59,14 @@ namespace yr::tool {
 
     void ToolCamera::dolly(float steps) {
         if (!std::isfinite(steps)) { return; }
-        state_.distance = std::clamp(state_.distance * std::pow(0.85f, steps), MIN_DISTANCE, MAX_DISTANCE);
+        state_.distance = yr::clamp(state_.distance * std::pow(0.85f, steps), MIN_DISTANCE, MAX_DISTANCE);
         state_.position = state_.pivot - forward() * state_.distance;
     }
 
     void ToolCamera::look(float dx, float dy) {
         if (!std::isfinite(dx) || !std::isfinite(dy)) { return; }
         state_.rotation.x = std::remainder(state_.rotation.x + dx * ORBIT_PER_PIXEL, 6.28318531f);
-        state_.rotation.y = std::clamp(state_.rotation.y + dy * ORBIT_PER_PIXEL, -PITCH_LIMIT, PITCH_LIMIT);
+        state_.rotation.y = yr::clamp(state_.rotation.y + dy * ORBIT_PER_PIXEL, -PITCH_LIMIT, PITCH_LIMIT);
         state_.pivot = state_.position + forward() * state_.distance;
     }
 
@@ -81,7 +81,7 @@ namespace yr::tool {
 
     void ToolCamera::changeFlySpeed(float steps) {
         if (!std::isfinite(steps)) { return; }
-        state_.flySpeed = std::clamp(state_.flySpeed * std::pow(1.2f, steps), MIN_FLY_SPEED, MAX_FLY_SPEED);
+        state_.flySpeed = yr::clamp(state_.flySpeed * std::pow(1.2f, steps), MIN_FLY_SPEED, MAX_FLY_SPEED);
     }
 
     bool ToolCamera::frame(const AABB3D& box, float fovY, float aspect) {
@@ -89,11 +89,11 @@ namespace yr::tool {
         const vec3 lo(box.min), hi(box.max);
         if (!std::isfinite((hi - lo).length2()) || !std::isfinite(lo.length2())) { return false; }
         const vec3 center = (lo + hi) * 0.5f;
-        const float radius = std::max((hi - lo).length() * 0.5f, 0.05f);
+        const float radius = yr::max((hi - lo).length() * 0.5f, 0.05f);
         // 세로·가로 시야 중 좁은 쪽에 구가 들게
-        const float half = std::min(fovY * 0.5f, std::atan(std::tan(fovY * 0.5f) * aspect));
+        const float half = yr::min(fovY * 0.5f, std::atan(std::tan(fovY * 0.5f) * aspect));
         state_.pivot = center;
-        state_.distance = std::clamp(radius / std::sin(half) * 1.05f, MIN_DISTANCE, MAX_DISTANCE);
+        state_.distance = yr::clamp(radius / std::sin(half) * 1.05f, MIN_DISTANCE, MAX_DISTANCE);
         state_.position = state_.pivot - forward() * state_.distance;
         return true;
     }

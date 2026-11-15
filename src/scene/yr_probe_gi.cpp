@@ -10,7 +10,7 @@
 #include "scene/probe_volume_select_comp_yrsh.h"
 #include "scene/probe_volume_shade_comp_yrsh.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../core/yr_array.h"
@@ -372,18 +372,18 @@ namespace yr {
 
         // 슬롯 상한: 기본 + 덧(요청 합의 상한 / R). 상한이 바뀌면 고르기·광선·맞음을 새로 만듭니다.
         const uint32_t probes = columns * rows;
-        const uint32_t base = std::min(probes, std::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
-        const uint32_t capacity = std::min(base + budget.focusRayLimit / budget.raysPerProbe, GROUP_MAX);
+        const uint32_t base = yr::min(probes, yr::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
+        const uint32_t capacity = yr::min(base + budget.focusRayLimit / budget.raysPerProbe, GROUP_MAX);
         // 부피 슬롯 상한(머리말 "부피"): 기본(올림(모든 칸 × 비율)) + 덧(요청 합의 상한 / Rv). 비율 0 이면 부피 자원을 두지 않음.
         const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
         const uint32_t volumeBase = budget.volumeUpdateFraction > 0.0f
-            ? std::min(cells, std::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
-        uint32_t volumeCap = volumeBase ? std::min(volumeBase + budget.focusRayLimit / budget.volumeRaysPerCell, GROUP_MAX) : 0u;
+            ? yr::min(cells, yr::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
+        uint32_t volumeCap = volumeBase ? yr::min(volumeBase + budget.focusRayLimit / budget.volumeRaysPerCell, GROUP_MAX) : 0u;
         // 광선·맞음은 표면 슬롯 × R + 부피 슬롯 × Rv 칸이 든 저장 버퍼 하나입니다. 장치의 저장 버퍼 한도(GfxLimits — 바인딩 하나·버퍼 전체,
         // 예: Adreno 740 의 128 MiB)에 들도록 부피 슬롯 상한을 줄입니다. 한 프레임에 갱신하는 부피 칸이 줄 뿐(volumeSlots ≤ volumeCapacity)
         // 결과의 뜻은 같습니다. 표면만으로 넘으면 실패입니다.
         const GfxLimits& limits = Graphics::limits();
-        const uint64_t rayLimit = std::min<uint64_t>(std::min(limits.maxStorageBufferBinding, limits.maxStorageBufferTotal), UINT32_MAX) / RAY_BYTES;
+        const uint64_t rayLimit = yr::min<uint64_t>(yr::min(limits.maxStorageBufferBinding, limits.maxStorageBufferTotal), UINT32_MAX) / RAY_BYTES;
         const uint64_t surfaceRays = uint64_t(capacity) * budget.raysPerProbe;
         if (surfaceRays > rayLimit) {
             YR_DEBUG_ALERT("ProbeGI: 표면 광선만으로 저장 버퍼 한도를 넘음", capacity, budget.raysPerProbe, limits.maxStorageBufferBinding);
@@ -645,7 +645,7 @@ namespace yr {
                 const float cam[3] = { camera.x, camera.y, camera.z };
                 for (int k = 0; k < 3; ++k) {
                     const double c = std::round(double(cam[k]) / size);
-                    cellsNow[l][k] = static_cast<int32_t>(std::max(-1.0e9, std::min(1.0e9, c)));
+                    cellsNow[l][k] = static_cast<int32_t>(yr::max(-1.0e9, yr::min(1.0e9, c)));
                 }
                 centers[l] = vec3(float(cellsNow[l][0]) * size, float(cellsNow[l][1]) * size, float(cellsNow[l][2]) * size);
             }
@@ -664,7 +664,7 @@ namespace yr {
         fitBorder();
 
         // ---- 추적(머리말 "실행") ----
-        focus.erase(std::remove_if(focus.begin(), focus.end(), [](const Focus& f) { return f.left == 0; }), focus.end());
+        focus.erase(yr::removeIf(focus.begin(), focus.end(), [](const Focus& f) { return f.left == 0; }), focus.end());
         tracing = fitTrace(viewBuffer);
         // 부피(머리말 "부피"): 이번 실행이 칸을 고치는가. 쉬는 실행이 있으면 다음 부피 실행은 모든 칸을 새로(가운데가 옮겨도 무효화하지 않았음).
         const bool volumeOn = tracing && volumeCapacity > 0 && budget.volumeUpdateFraction > 0.0f;
@@ -683,16 +683,16 @@ namespace yr {
         }
         if (!tracing) { return; }
         const uint32_t probes = columns * rows;
-        const uint32_t base = std::min(probes, std::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
+        const uint32_t base = yr::min(probes, yr::max(1u, static_cast<uint32_t>(std::ceil(double(probes) * budget.updateFraction))));
         uint64_t extraRays = 0;
         for (const Focus& f : focus) { extraRays += f.request.extraRays; }
-        extraRays = std::min<uint64_t>(extraRays, budget.focusRayLimit);
-        frameSlots = std::min(base + static_cast<uint32_t>(extraRays / budget.raysPerProbe), slotCapacity);
+        extraRays = yr::min<uint64_t>(extraRays, budget.focusRayLimit);
+        frameSlots = yr::min(base + static_cast<uint32_t>(extraRays / budget.raysPerProbe), slotCapacity);
         const uint32_t R = budget.raysPerProbe, Rv = budget.volumeRaysPerCell;
         const uint32_t n = options.clipmapCells, cells = options.clipmapLevels * n * n * n;
         const uint32_t volumeBase = volumeOn
-            ? std::min(cells, std::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
-        if (volumeOn) { volumeSlots = std::min(volumeBase + static_cast<uint32_t>(extraRays / Rv), volumeCapacity); }
+            ? yr::min(cells, yr::max(1u, static_cast<uint32_t>(std::ceil(double(cells) * budget.volumeUpdateFraction)))) : 0u;
+        if (volumeOn) { volumeSlots = yr::min(volumeBase + static_cast<uint32_t>(extraRays / Rv), volumeCapacity); }
 
         static ProbeFrameData f;   // 9KB — tick 스레드 전용(머리말 "스레드")
         std::memset(&f, 0, sizeof(f));
@@ -707,7 +707,7 @@ namespace yr {
         f.source[0] = fittedWidth;
         f.source[1] = fittedHeight;
         f.source[2] = input.encoding == ProbeNormalEncoding::GBUFFER ? 1u : 0u;
-        f.source[3] = std::min(base, frameSlots);
+        f.source[3] = yr::min(base, frameSlots);
         f.knobs[0] = budget.hysteresis;
         f.knobs[1] = budget.reprojectDepth;
         f.knobs[2] = budget.reprojectNormal;
@@ -741,7 +741,7 @@ namespace yr {
             float (*out)[4] = set == 0 ? f.directions : f.volumeDirections;
             for (uint32_t r = 0; r < count; ++r) {
                 const double z = 1.0 - (2.0 * r + 1.0) / count;
-                const double s = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double s = std::sqrt(yr::max(0.0, 1.0 - z * z));
                 const double phi = r * 2.399963229728653;   // 황금각
                 const double p[3] = { std::cos(phi) * s, std::sin(phi) * s, z };
                 double q[3];
@@ -756,7 +756,7 @@ namespace yr {
         f.volume[1] = volumeSlots;
         f.volume[2] = Rv;
         f.volume[3] = n;
-        f.volumeSource[0] = std::min(volumeBase, volumeSlots);
+        f.volumeSource[0] = yr::min(volumeBase, volumeSlots);
         f.volumeSource[1] = static_cast<uint32_t>(std::floor(double(budget.outerBandRate) * 256.0));
         f.volumeSource[2] = options.clipmapLevels;
         f.volumeSource[3] = volumeFresh ? 1u : 0u;
@@ -820,7 +820,7 @@ namespace yr {
             pass.bindSet(0, stageSets[PLACE][0]);
             pass.bindSet(1, computeView, viewDynamic, 1);
             pass.bindSet(2, stageSets[PLACE][1]);
-            pass.dispatch(std::min(columns, GROUP_MAX), std::min(rows, GROUP_MAX));
+            pass.dispatch(yr::min(columns, GROUP_MAX), yr::min(rows, GROUP_MAX));
             pass.memoryBarrier();
             // 고르기 → 광선
             uint32_t mode[4] = { 0, 0, 0, 0 };
@@ -833,7 +833,7 @@ namespace yr {
             pass.memoryBarrier();
             mode[0] = 1;
             pass.push(mode, sizeof(mode));
-            pass.dispatch(std::min((frameSlots * R + 255) / 256, GROUP_MAX));
+            pass.dispatch(yr::min((frameSlots * R + 255) / 256, GROUP_MAX));
             pass.memoryBarrier();
             // 부피 고르기 → 광선(머리말 "부피")
             const uint32_t Rv = budget.volumeRaysPerCell;
@@ -847,20 +847,20 @@ namespace yr {
                 pass.memoryBarrier();
                 volumeMode[0] = 2;
                 pass.push(volumeMode, sizeof(volumeMode));
-                pass.dispatch(std::min((volumeSlots * Rv + 255) / 256, GROUP_MAX));
+                pass.dispatch(yr::min((volumeSlots * Rv + 255) / 256, GROUP_MAX));
                 pass.memoryBarrier();
             }
             // 추적(광선 칸 = 표면 + 부피, 묶음이 축 한도를 넘으면 행으로 접음)
             if (options.tracer == ProbeTracer::RAY_QUERY) {
                 const uint32_t total = frameSlots * R + volumeSlots * Rv;
-                const uint32_t groups = std::max((total + 63) / 64, 1u);
-                const uint32_t columnsX = std::min(groups, GROUP_MAX), rowsY = (groups + columnsX - 1) / columnsX;
+                const uint32_t groups = yr::max((total + 63) / 64, 1u);
+                const uint32_t columnsX = yr::min(groups, GROUP_MAX), rowsY = (groups + columnsX - 1) / columnsX;
                 const uint32_t count[4] = { total, columnsX * 64, 0, 0 };
                 pass.bindPipeline(pipelines[TRACE]);
                 pass.bindSet(0, stageSets[TRACE][0]);
                 pass.bindSet(2, stageSets[TRACE][1]);
                 pass.push(count, sizeof(count));
-                pass.dispatch(columnsX, std::min(rowsY, GROUP_MAX));
+                pass.dispatch(columnsX, yr::min(rowsY, GROUP_MAX));
             }
             else if (tracerRecorder) {
                 tracerRecorder->record(pass);
@@ -871,7 +871,7 @@ namespace yr {
             pass.bindSet(0, stageSets[SHADE][0]);
             pass.bindSet(1, computeView, viewDynamic, 1);
             pass.bindSet(2, stageSets[SHADE][1]);
-            pass.dispatch(std::max(frameSlots, 1u));
+            pass.dispatch(yr::max(frameSlots, 1u));
             if (volumeSlots) {   // 부피 셰이딩(클립맵은 샘플로 읽고 staging 에 씀) → 적용(클립맵 저장)
                 pass.bindPipeline(pipelines[VOLUME_SHADE]);
                 pass.bindSet(0, stageSets[VOLUME_SHADE][0]);

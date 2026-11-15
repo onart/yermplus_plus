@@ -16,7 +16,7 @@
 #include "storagearray_reduce_comp_yrsh.h"
 #include "storagearray_show_frag_yrsh.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_array.h"
@@ -87,8 +87,8 @@ namespace yr {
                 pass.bindPipeline(reducePipe);
                 for (uint32_t k = 1; k < CHAIN_MIPS; ++k) {
                     pass.memoryBarrier();   // 앞 디스패치가 쓴 밉 k − 1 을 읽음(엔진이 짐작해 치지 않음)
-                    const uint32_t side = std::max(1u, SIDE >> k);
-                    const int32_t push[4] = { int32_t(side), int32_t(std::max(1u, SIDE >> (k - 1))), 0, 0 };
+                    const uint32_t side = yr::max(1u, SIDE >> k);
+                    const int32_t push[4] = { int32_t(side), int32_t(yr::max(1u, SIDE >> (k - 1))), 0, 0 };
                     pass.bindSet(0, sourceSets[k]);
                     pass.bindSet(1, destinationSets[k]);
                     pass.push(push, sizeof(push));
@@ -124,13 +124,13 @@ namespace yr {
                 levels[0].resize(SIDE * SIDE);
                 for (uint32_t y = 0; y < SIDE; ++y) for (uint32_t x = 0; x < SIDE; ++x) { levels[0][y * SIDE + x] = float((x * 7 + y * 13) % 61); }
                 for (uint32_t k = 1; k < CHAIN_MIPS; ++k) {
-                    const uint32_t s = std::max(1u, SIDE >> k), ps = std::max(1u, SIDE >> (k - 1));
+                    const uint32_t s = yr::max(1u, SIDE >> k), ps = yr::max(1u, SIDE >> (k - 1));
                     levels[k].resize(s * s);
                     for (uint32_t y = 0; y < s; ++y) for (uint32_t x = 0; x < s; ++x) {
                         float v = -1.0f;
                         for (uint32_t dy = 0; dy < 2; ++dy) for (uint32_t dx = 0; dx < 2; ++dx) {
-                            const uint32_t sx = std::min(x * 2 + dx, ps - 1), sy = std::min(y * 2 + dy, ps - 1);
-                            v = std::max(v, levels[k - 1][sy * ps + sx]);
+                            const uint32_t sx = yr::min(x * 2 + dx, ps - 1), sy = yr::min(y * 2 + dy, ps - 1);
+                            v = yr::max(v, levels[k - 1][sy * ps + sx]);
                         }
                         levels[k][y * s + x] = v;
                     }
@@ -151,8 +151,8 @@ namespace yr {
                             }
                         }
                         else {
-                            const uint32_t s = std::max(1u, SIDE >> m);
-                            const uint32_t qx = std::min((px % 64) >> m, s - 1), qy = std::min((py - 192) >> m, s - 1);
+                            const uint32_t s = yr::max(1u, SIDE >> m);
+                            const uint32_t qx = yr::min((px % 64) >> m, s - 1), qy = yr::min((py - 192) >> m, s - 1);
                             const float want = levels[m][qy * s + qx];
                             if (value(px, py, 0) != want && chainBad++ < 4) {
                                 YR_LOG("[storagearray] chain mip %u texel (%u, %u): got %g want %g\n", m, qx, qy, value(px, py, 0), want);

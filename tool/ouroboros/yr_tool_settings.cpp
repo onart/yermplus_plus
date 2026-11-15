@@ -1,7 +1,7 @@
 #include "yr_tool_settings.h"
 #include "../../src/core/yr_json.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -90,7 +90,7 @@ namespace yr::tool {
                 bool ok = v.isArray();
                 for (size_t i = 0; ok && i < v.size(); ++i) {
                     ok = v.at(i).isString() && v.at(i).asString()[0] != '\0';
-                    if (ok && std::find(r.begin(), r.end(), v.at(i).asString()) == r.end() && r.size() < MAX_RECENT) {
+                    if (ok && yr::find(r.begin(), r.end(), v.at(i).asString()) == r.end() && r.size() < MAX_RECENT) {
                         r.pushBack(v.at(i).asString());
                     }
                 }
@@ -132,7 +132,7 @@ namespace yr::tool {
                     if (!ok) { break; }
                     LastStage e{ c["project"].asString(), c["stage"].asString() };
                     if (list.size() < MAX_LAST_STAGES
-                        && std::find_if(list.begin(), list.end(), [&](const LastStage& x) { return x.project == e.project; }) == list.end()) {
+                        && yr::findIf(list.begin(), list.end(), [&](const LastStage& x) { return x.project == e.project; }) == list.end()) {
                         list.pushBack(std::move(e));
                     }
                 }
@@ -173,7 +173,7 @@ namespace yr::tool {
                     ToolCamera check;
                     ok = check.setState(e.state);
                     if (ok && list.size() < MAX_CAMERAS
-                        && std::find_if(list.begin(), list.end(), [&](const CameraEntry& x) { return x.stage == e.stage; }) == list.end()) {
+                        && yr::findIf(list.begin(), list.end(), [&](const CameraEntry& x) { return x.stage == e.stage; }) == list.end()) {
                         list.pushBack(std::move(e));
                     }
                 }
@@ -265,8 +265,8 @@ namespace yr::tool {
                         for (size_t i = 0; ok && i < ta->size(); ++i) {
                             const Json& p = ta->at(i);
                             const String name = p.isString() ? p.asString() : String();
-                            ok = std::find(std::begin(PANELS), std::end(PANELS), name) != std::end(PANELS)
-                                && std::find(seen.begin(), seen.end(), name) == seen.end();
+                            ok = yr::find(PANELS, PANELS + sizeof(PANELS) / sizeof(PANELS[0]), name) != PANELS + sizeof(PANELS) / sizeof(PANELS[0])
+                                && yr::find(seen.begin(), seen.end(), name) == seen.end();
                             if (ok) {
                                 seen.pushBack(name.clone());
                                 dst->panels.pushBack(name.clone());
@@ -289,7 +289,7 @@ namespace yr::tool {
                         walk.popBack();
                         if (n->kind == DockNode::Kind::TABS) {
                             if (!firstTabs) { firstTabs = n; }
-                            if (std::find(n->panels.begin(), n->panels.end(), "log") != n->panels.end()) { logTabs = n; }
+                            if (yr::find(n->panels.begin(), n->panels.end(), "log") != n->panels.end()) { logTabs = n; }
                         }
                         else {
                             walk.pushBack(n->second.get());
@@ -297,7 +297,7 @@ namespace yr::tool {
                         }
                     }
                     for (const char* p : PANELS) {
-                        if (std::find(seen.begin(), seen.end(), p) != seen.end()) { continue; }
+                        if (yr::find(seen.begin(), seen.end(), p) != seen.end()) { continue; }
                         DockNode* into = String(p) == "game" && logTabs ? logTabs : firstTabs;
                         into->panels.pushBack(p);
                     }
@@ -408,7 +408,7 @@ namespace yr::tool {
     }
 
     void Settings::addRecent(const String& path) {
-        recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
+        recent.erase(yr::removeIf(recent.begin(), recent.end(), [&](const auto& e_) { return e_ == path; }), recent.end());
         recent.insert(recent.begin(), path.clone());
         if (recent.size() > MAX_RECENT) { recent.resize(MAX_RECENT); }
     }
@@ -422,14 +422,14 @@ namespace yr::tool {
 
     void Settings::setLastStage(const String& project, const String& stage) {
         if (project.empty() || stage.empty()) { return; }
-        lastStages.erase(std::remove_if(lastStages.begin(), lastStages.end(), [&](const LastStage& e) { return e.project == project; }), lastStages.end());
+        lastStages.erase(yr::removeIf(lastStages.begin(), lastStages.end(), [&](const LastStage& e) { return e.project == project; }), lastStages.end());
         lastStages.insert(lastStages.begin(), LastStage{ project.clone(), stage.clone() });
         if (lastStages.size() > MAX_LAST_STAGES) { lastStages.resize(MAX_LAST_STAGES); }
     }
 
     void Settings::rememberCamera(const String& stage, const ToolCamera::State& state) {
         if (stage.empty()) { return; }
-        cameras.erase(std::remove_if(cameras.begin(), cameras.end(), [&](const CameraEntry& e) { return e.stage == stage; }), cameras.end());
+        cameras.erase(yr::removeIf(cameras.begin(), cameras.end(), [&](const CameraEntry& e) { return e.stage == stage; }), cameras.end());
         cameras.insert(cameras.begin(), CameraEntry{ stage.clone(), state });
         if (cameras.size() > MAX_CAMERAS) { cameras.resize(MAX_CAMERAS); }
     }

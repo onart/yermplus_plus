@@ -20,6 +20,7 @@
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
 
 namespace yr {
     namespace {
@@ -258,8 +259,8 @@ namespace yr {
                     for (uint32_t x = 0; x < self->W; ++x) {
                         const float mx = half(p + size_t(y) * r.rowBytes + size_t(x) * 4), my = half(p + size_t(y) * r.rowBytes + size_t(x) * 4 + 2);
                         if (q->index == 3) {
-                            const float e = std::max(std::fabs(mx), std::fabs(my));
-                            self->worstStill = std::max(self->worstStill, e);
+                            const float e = yr::max(std::fabs(mx), std::fabs(my));
+                            self->worstStill = yr::max(self->worstStill, e);
                             if (!(e <= 1e-3f)) {
                                 if (self->stillBad < 3) { YR_LOG("[temporal] still motion (%u, %u): %g %g\n", x, y, mx, my); }
                                 ++self->stillBad;
@@ -271,8 +272,8 @@ namespace yr {
                         self->motionA[(size_t(y) * self->W + x) * 2 + 1] = my;
                         float ex, ey;
                         self->expectedMotion(x, y, &ex, &ey);
-                        const float e = std::max(std::fabs(mx - ex), std::fabs(my - ey));
-                        self->worstMotion = std::max(self->worstMotion, e);
+                        const float e = yr::max(std::fabs(mx - ex), std::fabs(my - ey));
+                        self->worstMotion = yr::max(self->worstMotion, e);
                         if (!(e <= 0.03f)) {
                             if (self->motionBad < 3) { YR_LOG("[temporal] motion (%u, %u): %g %g want %g %g\n", x, y, mx, my, ex, ey); }
                             ++self->motionBad;

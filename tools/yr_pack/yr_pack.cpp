@@ -31,7 +31,7 @@
 #include <lz4/lz4.h>
 #include <lz4/lz4hc.h>
 
-#include <algorithm>
+#include "yr_algorithm.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -355,11 +355,11 @@ namespace yrpk {
         // 경로 글자 표: 묶음 이름, 그다음 항목 경로(정렬 순).
         yr::Array<size_t> order(items.size());
         for(size_t i = 0; i < order.size(); ++i) { order[i] = i; }
-        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        yr::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             if(items[a].type != items[b].type) { return items[a].type < items[b].type; }
             const yr::String& x = items[a].path;
             const yr::String& y = items[b].path;
-            const int c = std::memcmp(x.data(), y.data(), std::min(x.size(), y.size()));
+            const int c = std::memcmp(x.data(), y.data(), yr::min(x.size(), y.size()));
             if(c != 0) { return c < 0; }
             return x.size() < y.size();
         });

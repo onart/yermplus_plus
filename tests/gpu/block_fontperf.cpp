@@ -16,12 +16,12 @@
 #include "../../src/core/yr_log.h"
 #include "../../src/font/yr_glyph_run.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr {
@@ -49,10 +49,14 @@ namespace yr {
 
         double median(Array<double> v) {
             if (v.empty()) { return 0; }
-            std::sort(v.begin(), v.end());
+            yr::sort(v.begin(), v.end());
             return v[v.size() / 2];
         }
-        double minimum(const Array<double>& v) { return v.empty() ? 0 : *std::min_element(v.begin(), v.end()); }
+        double minimum(const Array<double>& v) {
+            double m = v.empty() ? 0 : v[0];
+            for (double x : v) { m = yr::min(m, x); }
+            return m;
+        }
 
         class FontPerfBlock final : public GpuTestBlock {
         public:
@@ -69,7 +73,7 @@ namespace yr {
                     FILE* fp = std::fopen(path, "rb");
                     if (!fp) { YR_LOG("[fontperf] cannot read %s\n", path); return false; }
                     std::fseek(fp, 0, SEEK_END);
-                    bytes.resize(size_t(std::max(std::ftell(fp), 0L)));
+                    bytes.resize(size_t(yr::max(std::ftell(fp), 0L)));
                     std::fseek(fp, 0, SEEK_SET);
                     const bool rd = !bytes.empty() && std::fread(bytes.data(), 1, bytes.size(), fp) == bytes.size();
                     std::fclose(fp);
@@ -92,9 +96,9 @@ namespace yr {
                 Array<uint16_t> pages;
                 for (int t = 0; t < 2; ++t) {
                     if (!relayout(t)) { return false; }
-                    for (const GlyphQuad& q : layout.quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
+                    for (const GlyphQuad& q : layout.quads()) { if (yr::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
                 }
-                std::sort(pages.begin(), pages.end());
+                yr::sort(pages.begin(), pages.end());
                 // 빈 항목은 경계가 없어 씬에 넣지 못하므로 글 A 로 넣고, 1 프레임에 비웁니다.
                 if (!relayout(0)) { return false; }
                 for (uint16_t p : pages) {

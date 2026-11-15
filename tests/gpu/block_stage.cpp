@@ -19,6 +19,7 @@
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr {
@@ -190,7 +191,7 @@ namespace yr {
                         bool same = true;
                         for (int c = 0; c < 4; ++c) {
                             const int d = std::abs(int(a[c]) - int(b[c]));
-                            worst = std::max(worst, d);
+                            worst = yr::max(worst, d);
                             same = same && d == 0;
                         }
                         if (!same && diff++ == 0) { firstX = x; firstY = y; }

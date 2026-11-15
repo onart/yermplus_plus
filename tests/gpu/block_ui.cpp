@@ -29,7 +29,7 @@
 #include "../../src/ui/yr_ui_renderer.h"
 #include "../../src/ui/yr_ui_root.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -87,7 +87,7 @@ namespace yr {
             h.glyphCount = uint32_t(f.glyphs.size()); h.strikeCount = uint32_t(f.strikes.size()); h.pageCount = 1;
             Array<FontCodepoint> cps;
             for (uint32_t g = 1; g < f.codepoints.size(); ++g) { if (f.codepoints[g]) { cps.pushBack({ f.codepoints[g], g }); } }
-            std::sort(cps.begin(), cps.end(), [](const FontCodepoint& a, const FontCodepoint& b) { return a.codepoint < b.codepoint; });
+            yr::sort(cps.begin(), cps.end(), [](const FontCodepoint& a, const FontCodepoint& b) { return a.codepoint < b.codepoint; });
             h.codepointCount = uint32_t(cps.size());
             Array<uint8_t> o(sizeof(h));
             auto put = [&](const void* p, size_t n) { o.insert(o.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
@@ -412,7 +412,7 @@ namespace yr {
                 for (uint32_t y = 0; y < 64; ++y) {
                     for (uint32_t x = 0; x < 64; ++x) {
                         const float dx = x + 0.5f - 20.0f, dy = y + 0.5f - 20.0f;
-                        const float v = std::clamp(0.5f + (16.0f - std::sqrt(dx * dx + dy * dy)) / 8.0f, 0.0f, 1.0f);
+                        const float v = yr::clamp(0.5f + (16.0f - std::sqrt(dx * dx + dy * dy)) / 8.0f, 0.0f, 1.0f);
                         b.page[y * 64 + x] = x < 40 && y < 40 ? uint8_t(std::lround(v * 255.0f)) : 0;
                     }
                 }

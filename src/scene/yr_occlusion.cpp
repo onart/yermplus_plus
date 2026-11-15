@@ -2,7 +2,7 @@
 #include "../math/yr_simd_ops.h"
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -227,7 +227,7 @@ namespace yr {
         }
         // 부분 피벗 가우스–조르당(double).
         double scale = 0.0;
-        for (int r = 0; r < 4; ++r) { for (int c = 0; c < 4; ++c) { scale = std::max(scale, std::fabs(a[r][c])); } }
+        for (int r = 0; r < 4; ++r) { for (int c = 0; c < 4; ++c) { scale = yr::max(scale, std::fabs(a[r][c])); } }
         for (int c = 0; c < 4; ++c) {
             int p = c;
             for (int r = c + 1; r < 4; ++r) { if (std::fabs(a[r][c]) > std::fabs(a[p][c])) { p = r; } }
@@ -296,13 +296,13 @@ namespace yr {
             for (int r = 0; r < 4; ++r) { clip[r] = double(m[r]) * p[0] + double(m[4 + r]) * p[1] + double(m[8 + r]) * p[2] + double(m[12 + r]); }
             if (!(clip[3] > 0.0)) { front = false; break; }
             const double px = (clip[0] / clip[3] + 1.0) * 0.5 * double(w), py = (1.0 - clip[1] / clip[3]) * 0.5 * double(h);
-            minX = std::min(minX, px); maxX = std::max(maxX, px); minY = std::min(minY, py); maxY = std::max(maxY, py);
+            minX = yr::min(minX, px); maxX = yr::max(maxX, px); minY = yr::min(minY, py); maxY = yr::max(maxY, py);
         }
         if (front) {
-            x0 = uint32_t(std::clamp(std::floor(minX) - 1.0, 0.0, double(w)));
-            x1 = uint32_t(std::clamp(std::ceil(maxX) + 1.0, 0.0, double(w)));
-            y0 = uint32_t(std::clamp(std::floor(minY) - 1.0, 0.0, double(h)));
-            y1 = uint32_t(std::clamp(std::ceil(maxY) + 1.0, 0.0, double(h)));
+            x0 = uint32_t(yr::clamp(std::floor(minX) - 1.0, 0.0, double(w)));
+            x1 = uint32_t(yr::clamp(std::ceil(maxX) + 1.0, 0.0, double(w)));
+            y0 = uint32_t(yr::clamp(std::floor(minY) - 1.0, 0.0, double(h)));
+            y1 = uint32_t(yr::clamp(std::ceil(maxY) + 1.0, 0.0, double(h)));
         }
         return conv.draw(depth, stride, w, x0, x1, y0, y1);
     }
@@ -352,13 +352,13 @@ namespace yr {
             for (int r = 0; r < 4; ++r) { clip[r] = double(m[r]) * p[0] + double(m[4 + r]) * p[1] + double(m[8 + r]) * p[2] + double(m[12 + r]); }
             if (!(clip[3] > 0.0)) { front = false; break; }
             const double px = (clip[0] / clip[3] + 1.0) * 0.5 * double(w), py = (1.0 - clip[1] / clip[3]) * 0.5 * double(h);
-            minX = std::min(minX, px); maxX = std::max(maxX, px); minY = std::min(minY, py); maxY = std::max(maxY, py);
+            minX = yr::min(minX, px); maxX = yr::max(maxX, px); minY = yr::min(minY, py); maxY = yr::max(maxY, py);
         }
         if (front) {
-            x0 = uint32_t(std::clamp(std::floor(minX) - 1.0, 0.0, double(w)));
-            x1 = uint32_t(std::clamp(std::ceil(maxX) + 1.0, 0.0, double(w)));
-            y0 = uint32_t(std::clamp(std::floor(minY) - 1.0, 0.0, double(h)));
-            y1 = uint32_t(std::clamp(std::ceil(maxY) + 1.0, 0.0, double(h)));
+            x0 = uint32_t(yr::clamp(std::floor(minX) - 1.0, 0.0, double(w)));
+            x1 = uint32_t(yr::clamp(std::ceil(maxX) + 1.0, 0.0, double(w)));
+            y0 = uint32_t(yr::clamp(std::floor(minY) - 1.0, 0.0, double(h)));
+            y1 = uint32_t(yr::clamp(std::ceil(maxY) + 1.0, 0.0, double(h)));
         }
         return conv.draw(depth, stride, w, x0, x1, y0, y1);
     }
@@ -382,7 +382,7 @@ namespace yr {
         const double n23 = n2[0] * n3[0] + n2[1] * n3[1] + n2[2] * n3[2];
         if (!(b > r * std::sqrt(n33) * (1.0 + 1e-9))) { return 0; }   // 카메라 면에 걸침(w ≤ 0 인 점이 있음)
         const double qa = b * b - r2 * n33, qb = a * b - r2 * n23, qc = a * a - r2 * n22;
-        const double disc = std::max(qb * qb - qa * qc, 0.0), s = std::sqrt(disc);
+        const double disc = yr::max(qb * qb - qa * qc, 0.0), s = std::sqrt(disc);
         const double kmax = (qb + s) / qa, kmin = (qb - s) / qa;
         if (!(kmax < 1.0) || !(kmin > 0.0)) { return 0; }   // near 면 앞으로 들어오거나 far 너머로 나감
         const float depthValue = float(kmin * (1.0 - 1e-6));
@@ -425,10 +425,10 @@ namespace yr {
         const double kxx = A11 / -qmin, kxy = A12 / -qmin, kyy = A22 / -qmin, detK = kxx * kyy - kxy * kxy;
         if (!(detK > 0.0) || !std::isfinite(detK)) { return 0; }
         const double hx = std::sqrt(kyy / detK), hy = std::sqrt(kxx / detK);
-        const uint32_t x0 = uint32_t(std::clamp(std::floor(cx - hx) - 1.0, 0.0, double(w)));
-        const uint32_t x1 = uint32_t(std::clamp(std::ceil(cx + hx) + 1.0, 0.0, double(w)));
-        const uint32_t y0 = uint32_t(std::clamp(std::floor(cy - hy) - 1.0, 0.0, double(h)));
-        const uint32_t y1 = uint32_t(std::clamp(std::ceil(cy + hy) + 1.0, 0.0, double(h)));
+        const uint32_t x0 = uint32_t(yr::clamp(std::floor(cx - hx) - 1.0, 0.0, double(w)));
+        const uint32_t x1 = uint32_t(yr::clamp(std::ceil(cx + hx) + 1.0, 0.0, double(w)));
+        const uint32_t y0 = uint32_t(yr::clamp(std::floor(cy - hy) - 1.0, 0.0, double(h)));
+        const uint32_t y1 = uint32_t(yr::clamp(std::ceil(cy + hy) + 1.0, 0.0, double(h)));
         if (x0 >= x1 || y0 >= y1) { return 0; }
 
         // 픽셀은 네 귀퉁이가 다 안일 때 덮임(타원 안은 볼록). 귀퉁이 행 둘을 번갈아 씁니다. 원점은 (ia, y0).
@@ -436,7 +436,7 @@ namespace yr {
         const uint32_t groups = (x1 - ia + 3) / 4;
         const float fx = float(cx - double(ia)), fy = float(cy - double(y0));
         const float fxx = float(kxx), fxy2 = float(2.0 * kxy), fyy = float(kyy);
-        const double tr = kxx + kyy, lmax = 0.5 * (tr + std::sqrt(std::max(tr * tr - 4.0 * detK, 0.0)));
+        const double tr = kxx + kyy, lmax = 0.5 * (tr + std::sqrt(yr::max(tr * tr - 4.0 * detK, 0.0)));
         const double posErr = 2.0 * double(EPS) * (double(x1 - ia) + double(y1 - y0) + 2.0);
         alignas(16) float thr[4];
         simd::set4(thr, float(1.0 - 64.0 * double(EPS) - 4.0 * std::sqrt(lmax) * posErr));
@@ -528,14 +528,14 @@ namespace yr {
         const float ab[3] = { std::fabs(center.x) + extent.x, std::fabs(center.y) + extent.y, std::fabs(center.z) + extent.z };
         float A[4];
         for (int r = 0; r < 4; ++r) { A[r] = std::fabs(m[r]) * ab[0] + std::fabs(m[4 + r]) * ab[1] + std::fabs(m[8 + r]) * ab[2] + std::fabs(m[12 + r]); }
-        const float wmin = std::min(std::min(wm[0], wm[1]), std::min(wm[2], wm[3]));
+        const float wmin = yr::min(yr::min(wm[0], wm[1]), yr::min(wm[2], wm[3]));
         const float errW = 16.0f * EPS * A[3];
         if (!(wmin > errW)) { return true; }   // 카메라 면에 걸침
         float lv[3], hv[3], mg[3];
         for (int r = 0; r < 3; ++r) {
-            lv[r] = std::min(std::min(lo[r][0], lo[r][1]), std::min(lo[r][2], lo[r][3]));
-            hv[r] = std::max(std::max(hi[r][0], hi[r][1]), std::max(hi[r][2], hi[r][3]));
-            const float big = std::max(std::fabs(lv[r]), std::fabs(hv[r]));
+            lv[r] = yr::min(yr::min(lo[r][0], lo[r][1]), yr::min(lo[r][2], lo[r][3]));
+            hv[r] = yr::max(yr::max(hi[r][0], hi[r][1]), yr::max(hi[r][2], hi[r][3]));
+            const float big = yr::max(std::fabs(lv[r]), std::fabs(hv[r]));
             mg[r] = (16.0f * EPS * A[r] + big * errW) / (wmin - errW) + 4.0f * EPS * big;
         }
         const float nearest = hv[2] + mg[2];
@@ -544,10 +544,10 @@ namespace yr {
         const float xmin = (lv[0] - mg[0] + 1.0f) * 0.5f * fw, xmax = (hv[0] + mg[0] + 1.0f) * 0.5f * fw;
         const float ymin = (1.0f - (hv[1] + mg[1])) * 0.5f * fh, ymax = (1.0f - (lv[1] - mg[1])) * 0.5f * fh;
         if (!(xmax >= 0.0f) || !(ymax >= 0.0f) || !(xmin <= fw) || !(ymin <= fh)) { return true; }   // 버퍼 밖(절두체 판정에 맡김)
-        const uint32_t x0 = uint32_t(std::max(std::floor(xmin - 4.0f * EPS * fw), 0.0f));
-        const uint32_t x1 = uint32_t(std::min(std::floor(xmax + 4.0f * EPS * fw) + 1.0f, fw));
-        const uint32_t y0 = uint32_t(std::max(std::floor(ymin - 4.0f * EPS * fh), 0.0f));
-        const uint32_t y1 = uint32_t(std::min(std::floor(ymax + 4.0f * EPS * fh) + 1.0f, fh));
+        const uint32_t x0 = uint32_t(yr::max(std::floor(xmin - 4.0f * EPS * fw), 0.0f));
+        const uint32_t x1 = uint32_t(yr::min(std::floor(xmax + 4.0f * EPS * fw) + 1.0f, fw));
+        const uint32_t y0 = uint32_t(yr::max(std::floor(ymin - 4.0f * EPS * fh), 0.0f));
+        const uint32_t y1 = uint32_t(yr::min(std::floor(ymax + 4.0f * EPS * fh) + 1.0f, fh));
         if (x0 >= x1 || y0 >= y1) { return true; }
         alignas(16) float nv[4];
         simd::set4(nv, nearest);

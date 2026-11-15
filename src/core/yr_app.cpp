@@ -19,7 +19,7 @@ namespace yr {
     static MainWindowHolder* mainWindowHolder{};
     static int64_t _frame = 1;
     static TimePoint _frameStartTime = TimePoint::now();
-    static MultiMap<uint64_t, std::function<void()>> finalizers;
+    static MultiMap<uint64_t, Function<void()>> finalizers;
     static Duration _frameDeltaTime;
     static TimePoint _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
     static detail::FrameWindow _frameWindow;
@@ -99,13 +99,14 @@ namespace yr {
         return false;
     }
 
-    void Context::callOnTerminate(std::function<void()> cb, uint64_t priority){
+    void Context::callOnTerminate(Function<void()> cb, uint64_t priority){
         finalizers.insert(priority, cb);
     }
 }
 
 #ifdef YR_PLATFORM_WEB
 #include <emscripten.h>
+#include "yr_function.h"
     void yr::Context::boot(){
         emscripten_set_main_loop([]{ if(tick()) emscripten_cancel_main_loop(); }, 0, false );
     }

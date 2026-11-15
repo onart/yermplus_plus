@@ -1,7 +1,8 @@
 #include "yr_thread_pool.h"
 #include "yr_log.h"
 
-#include <algorithm>
+#include "yr_function.h"
+#include "yr_algorithm.h"
 
 namespace yr {
 
@@ -26,7 +27,7 @@ namespace yr {
         for (std::thread& t : workers) { t.join(); }
     }
 
-    ThreadPool::Ticket ThreadPool::post(std::function<variant8()> work, std::function<void(variant8)> handler, uint8_t strand) {
+    ThreadPool::Ticket ThreadPool::post(Function<variant8()> work, Function<void(variant8)> handler, uint8_t strand) {
         if (!work) { return 0; }
         if (workers.empty()) {
             // 그 자리에서 돌리고 콜백은 플러시 때
@@ -89,7 +90,7 @@ namespace yr {
             const variant8 r = job.work();
             lock.lock();
             if (job.strand) { strandRunning[job.strand] = false; }
-            running.erase(std::find(running.begin(), running.end(), job.ticket));
+            running.erase(yr::find(running.begin(), running.end(), job.ticket));
             done.pushBack({ job.ticket, std::move(job.handler), r });
             changed.notify_all();
         }
@@ -101,7 +102,7 @@ namespace yr {
         if (ticket == 0) { return false; }
         std::unique_lock<std::mutex> lock(mutex);
         for (;;) {
-            auto d = std::find_if(done.begin(), done.end(), [&](const Done& x) { return x.ticket == ticket; });
+            auto d = yr::findIf(done.begin(), done.end(), [&](const Done& x) { return x.ticket == ticket; });
             if (d != done.end()) {
                 Done mine = std::move(*d);
                 done.erase(d);
@@ -129,24 +130,24 @@ namespace yr {
                     const variant8 r = job.work();
                     lock.lock();
                     if (job.strand) { strandRunning[job.strand] = false; }
-                    running.erase(std::find(running.begin(), running.end(), job.ticket));
+                    running.erase(yr::find(running.begin(), running.end(), job.ticket));
                     changed.notify_all();
                     lock.unlock();
                     if (job.handler) { job.handler(r); }
                     return true;
                 }
             }
-            const bool pending = q != queue.end() || std::find(running.begin(), running.end(), ticket) != running.end();
+            const bool pending = q != queue.end() || yr::find(running.begin(), running.end(), ticket) != running.end();
             if (!pending) { return false; }
             changed.wait(lock);
         }
     }
 
     ThreadPool::Ticket ThreadPool::finishAny(const Array<Ticket>& tickets) {
-        auto listed = [&](Ticket t) { return t != 0 && std::find(tickets.begin(), tickets.end(), t) != tickets.end(); };
+        auto listed = [&](Ticket t) { return t != 0 && yr::find(tickets.begin(), tickets.end(), t) != tickets.end(); };
         std::unique_lock<std::mutex> lock(mutex);
         for (;;) {
-            auto d = std::find_if(done.begin(), done.end(), [&](const Done& x) { return listed(x.ticket); });
+            auto d = yr::findIf(done.begin(), done.end(), [&](const Done& x) { return listed(x.ticket); });
             if (d != done.end()) {
                 Done mine = std::move(*d);
                 done.erase(d);
@@ -154,7 +155,8 @@ namespace yr {
                 if (mine.handler) { mine.handler(mine.result); }
                 return mine.ticket;
             }
-            const bool anyRunning = std::any_of(running.begin(), running.end(), listed);
+            bool anyRunning = false;
+            for (Ticket t : running) { if (listed(t)) { anyRunning = true; break; } }
             // 빈 작업 스레드가 있으면 그쪽이 곧 집으므로 기다립니다(이 스레드가 긴 work 에 묶이면 다른 표의 콜백을 못 부름).
             const bool workersBusy = running.size() >= workers.size();
             bool anyQueued = false;
@@ -178,7 +180,7 @@ namespace yr {
                     const variant8 r = job.work();
                     lock.lock();
                     if (job.strand) { strandRunning[job.strand] = false; }
-                    running.erase(std::find(running.begin(), running.end(), job.ticket));
+                    running.erase(yr::find(running.begin(), running.end(), job.ticket));
                     changed.notify_all();
                     lock.unlock();
                     if (job.handler) { job.handler(r); }
@@ -227,7 +229,7 @@ namespace yr {
             const variant8 r = job.work();
             lock.lock();
             if (job.strand) { strandRunning[job.strand] = false; }
-            running.erase(std::find(running.begin(), running.end(), job.ticket));
+            running.erase(yr::find(running.begin(), running.end(), job.ticket));
             done.pushBack({ job.ticket, std::move(job.handler), r });
             changed.notify_all();
         }

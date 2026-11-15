@@ -9,7 +9,7 @@
 #include "sprite/glyph_bitmap_frag_yrsh.h"
 #include "sprite/glyph_sdf_frag_yrsh.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 
@@ -201,8 +201,8 @@ namespace yr {
                 const float dx = (float(c & 1u) - s.pivot.x) * s.size.x, dy = (float(c >> 1) - s.pivot.y) * s.size.y;
                 const float x = s.position.x + values[6] * dx - values[7] * dy;
                 const float y = s.position.y + values[7] * dx + values[6] * dy;
-                b.min.x = std::min(b.min.x, x); b.min.y = std::min(b.min.y, y);
-                b.max.x = std::max(b.max.x, x); b.max.y = std::max(b.max.y, y);
+                b.min.x = yr::min(b.min.x, x); b.min.y = yr::min(b.min.y, y);
+                b.max.x = yr::max(b.max.x, x); b.max.y = yr::max(b.max.y, y);
             }
         }
 
@@ -210,7 +210,7 @@ namespace yr {
         Mesh m = instances;
         uint32_t cap = instanceCapacity;
         if (count > cap || !m) {   // 빈 묶음도 메시는 있어야 함(인스턴스 메시 없이 인스턴스 0 이면 그리기가 알림)
-            cap = std::max(std::max(count, 1u), cap > UINT32_MAX / 2 ? UINT32_MAX : cap * 2);
+            cap = yr::max(yr::max(count, 1u), cap > UINT32_MAX / 2 ? UINT32_MAX : cap * 2);
             if (uint64_t(cap) * INSTANCE_STRIDE > UINT32_MAX) { cap = count; }
             MeshCreationOptions mo;
             mo.vertexCount = cap;

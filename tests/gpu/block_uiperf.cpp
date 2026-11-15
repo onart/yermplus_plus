@@ -20,12 +20,12 @@
 #include "../../src/ui/yr_ui_renderer.h"
 #include "../../src/ui/yr_ui_root.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr {
@@ -35,10 +35,14 @@ namespace yr {
 
         double median(Array<double> v) {
             if (v.empty()) { return 0; }
-            std::sort(v.begin(), v.end());
+            yr::sort(v.begin(), v.end());
             return v[v.size() / 2];
         }
-        double minimum(const Array<double>& v) { return v.empty() ? 0 : *std::min_element(v.begin(), v.end()); }
+        double minimum(const Array<double>& v) {
+            double m = v.empty() ? 0 : v[0];
+            for (double x : v) { m = yr::min(m, x); }
+            return m;
+        }
 
         class UiPerfBlock final : public GpuTestBlock, public PassRecorder {
         public:
@@ -54,9 +58,9 @@ namespace yr {
                 if (!renderer.create()) { YR_LOG("[uiperf] renderer\n"); return false; }
                 const char* countText = std::getenv("YR_UIPERF_COUNT");
                 const long requested = countText ? std::strtol(countText, nullptr, 10) : 10000;
-                count = uint32_t(std::clamp(requested, 1L, 200000L));
+                count = uint32_t(yr::clamp(requested, 1L, 200000L));
                 // 줄 R × 칸 C: 칸이 줄의 약 2 배(가로 화면).
-                cols = std::max(1u, uint32_t(std::lround(std::sqrt(double(count) * 2.0))));
+                cols = yr::max(1u, uint32_t(std::lround(std::sqrt(double(count) * 2.0))));
                 rows = (count + cols - 1) / cols;
                 if (!loadDocument()) { return false; }
                 if (root.build(document) != ui::Root::Result::OK) { YR_LOG("[uiperf] build\n"); return false; }
@@ -123,7 +127,7 @@ namespace yr {
                 }
                 // 문서: 줄마다 clip, 잎마다 배경(색이 다름), 7 번째 잎마다 그림.
                 String doc = "<ui>\n<box width=\"fill\" height=\"fill\" layout=\"column\">\n";
-                const float cellW = std::max(1.0f, std::floor(width / float(cols))), cellH = std::max(1.0f, std::floor(height / float(rows)));
+                const float cellW = yr::max(1.0f, std::floor(width / float(cols))), cellH = yr::max(1.0f, std::floor(height / float(rows)));
                 char buf[256];
                 uint32_t leaf = 0;
                 for (uint32_t r = 0; r < rows; ++r) {

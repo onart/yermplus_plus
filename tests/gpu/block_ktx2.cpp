@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
 
 namespace yr {
     namespace {
@@ -130,7 +131,7 @@ namespace yr {
                 bool ok = true;
                 for(const Place& p : PLACES) {
                     const Reference& ref = refs[textureIndex(p.path)];
-                    const uint32_t tw = std::max(1u, ref.width >> p.mip), th = std::max(1u, ref.height >> p.mip);
+                    const uint32_t tw = yr::max(1u, ref.width >> p.mip), th = yr::max(1u, ref.height >> p.mip);
                     const uint8_t* src = ref.rgba.data() + ref.imageOffset(p.select, p.mip);
                     int worst = 0;
                     double sum = 0;
@@ -139,7 +140,7 @@ namespace yr {
                         for(uint32_t x = 0; x < p.w; ++x) {
                             covered[size_t(p.y + y) * W + p.x + x] = 1;
                             const uint8_t* got = img + (size_t(p.y + y) * W + p.x + x) * 4;
-                            const uint8_t* want = src + (size_t(std::min(y, th - 1)) * tw + std::min(x, tw - 1)) * 4;
+                            const uint8_t* want = src + (size_t(yr::min(y, th - 1)) * tw + yr::min(x, tw - 1)) * 4;
                             for(int c = 0; c < 4; ++c) {
                                 const int w = p.srgb && c < 3 ? srgbToLinear8(want[c]) : want[c];
                                 const int d = std::abs(int(got[c]) - w);
@@ -171,7 +172,7 @@ namespace yr {
                 size_t imageOffset(uint32_t image, uint32_t mip) const {
                     size_t per = 0, at = 0;
                     for(uint32_t m = 0; m < mips; ++m) {
-                        const size_t n = size_t(std::max(1u, width >> m)) * std::max(1u, height >> m) * 4;
+                        const size_t n = size_t(yr::max(1u, width >> m)) * yr::max(1u, height >> m) * 4;
                         per += n;
                         if(m < mip) { at += n; }
                     }

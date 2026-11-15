@@ -14,7 +14,7 @@
 #include "../../src/math/yr_projection.h"
 #include "rq_object_vert_yrsh.h"
 #include "rq_object_frag_yrsh.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_array.h"
@@ -132,7 +132,7 @@ namespace yr {
                         if (gotId != id) { ++idBad; continue; }
                         if (id == 0) { continue; }
                         ++compared;
-                        const float ndl = std::max(n.dot(TO_LIGHT), 0.0f);
+                        const float ndl = yr::max(n.dot(TO_LIGHT), 0.0f);
                         bool vis = true;
                         if (ndl > 0.0f) {
                             const vec3 o = EYE + d * best + n * PUSH_OUT;
@@ -209,7 +209,7 @@ namespace yr {
                     const float sa = da > 0.0f ? -1.0f : 1.0f;   // 들어가는 면의 바깥 법선
                     if (ta > tb) { std::swap(ta, tb); }
                     if (ta > t0) { t0 = ta; axis = a; sign = sa; }
-                    t1 = std::min(t1, tb);
+                    t1 = yr::min(t1, tb);
                     if (t0 > t1) { return INFINITY; }
                 }
                 if (axis < 0 || t0 <= 0.0f) { return INFINITY; }

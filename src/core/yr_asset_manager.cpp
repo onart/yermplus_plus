@@ -6,11 +6,12 @@
 #include "../platform/yr_file.h"
 #include "../platform/yr_file_internal.h"
 
-#include <algorithm>
+#include "yr_algorithm.h"
 #include "yr_shared_ptr.h"
 
 #include "yr_map.h"
 #include "yr_unique_ptr.h"
+#include "yr_function.h"
 
 // 관리자 몸통. 상태(표·주문)는 관리자 스레드에서만 고칩니다. 작업 스레드의 work 는 붙잡은 값(로더·타입·경로·바이트)만 만지고
 // 결과를 힙의 StageResult 로 넘기며, 단계 넘기기는 작업 풀의 완료 콜백(관리자 스레드, pump·wait 안)에서 합니다.
@@ -140,7 +141,7 @@ namespace yr::detail {
             Array<UniquePtr<Shadow>> shadows;
             size_t remaining = 0;   // 아직 안 끝난 그림자
             bool finalized = false;
-            std::function<void(const AssetReloadReport&)> done;
+            Function<void(const AssetReloadReport&)> done;
         };
 
         AssetManagerCore* core;
@@ -254,7 +255,7 @@ namespace yr::detail {
                 if (!d) { continue; }
                 rec->depRecs[i] = nullptr;
                 auto& v = d->dependents;
-                v.erase(std::remove(v.begin(), v.end(), Pair<Record*, size_t>{ rec, i }), v.end());
+                v.erase(yr::removeIf(v.begin(), v.end(), [&](const auto& e_) { return e_ == Pair<Record*, size_t>{ rec, i }; }), v.end());
                 abandonIfUnused(d);
             }
             for (ErasedRef*& r : rec->depRefs) {
@@ -328,7 +329,7 @@ namespace yr::detail {
         /// from 의 아직 안 끝난 의존을 따라가 target 에 닿는가.
         static bool reaches(Record* from, Record* target, Array<Record*>* seen) {
             if (from == target) { return true; }
-            if (std::find(seen->begin(), seen->end(), from) != seen->end()) { return false; }
+            if (yr::find(seen->begin(), seen->end(), from) != seen->end()) { return false; }
             seen->pushBack(from);
             for (Record* d : from->depRecs) {
                 if (d && reaches(d, target, seen)) { return true; }
@@ -488,7 +489,7 @@ namespace yr::detail {
 
         /// 무덤에서 work 가 끝난 것과, 다 놓여 내려간 READY 기록을 치웁니다.
         void sweep() {
-            graveyard.erase(std::remove_if(graveyard.begin(), graveyard.end(),
+            graveyard.erase(yr::removeIf(graveyard.begin(), graveyard.end(),
                                            [](const UniquePtr<Record>& r) { return r->ticket == 0; }),
                             graveyard.end());
             for (auto it = records.begin(); it != records.end();) {
@@ -500,7 +501,7 @@ namespace yr::detail {
 
         /// 주문의 의존 나무에서 남은 work 를 모두 모읍니다.
         static void pendingTickets(Record* rec, Array<Record*>* seen, Array<ThreadPool::Ticket>* out) {
-            if (!rec || std::find(seen->begin(), seen->end(), rec) != seen->end()) { return; }
+            if (!rec || yr::find(seen->begin(), seen->end(), rec) != seen->end()) { return; }
             seen->pushBack(rec);
             if (rec->ticket) { out->pushBack(rec->ticket); }
             for (Record* d : rec->depRecs) { pendingTickets(d, seen, out); }
@@ -512,7 +513,7 @@ namespace yr::detail {
                 if (it == orders.end()) { return false; }
                 Order* o = it->second.get();
                 if (o->complete) {
-                    deliverable.erase(std::remove(deliverable.begin(), deliverable.end(), id), deliverable.end());
+                    deliverable.erase(yr::removeIf(deliverable.begin(), deliverable.end(), [&](const auto& e_) { return e_ == id; }), deliverable.end());
                     deliver(id);
                     sweep();
                     return true;
@@ -873,11 +874,11 @@ namespace yr::detail {
         }
         if (o->complete) {
             auto& d = impl->deliverable;
-            d.erase(std::remove(d.begin(), d.end(), order), d.end());
+            d.erase(yr::removeIf(d.begin(), d.end(), [&](const auto& e_) { return e_ == order; }), d.end());
         }
         else if (Impl::Record* rec = o->rec) {
             auto& v = rec->orders;
-            v.erase(std::remove(v.begin(), v.end(), o.get()), v.end());
+            v.erase(yr::removeIf(v.begin(), v.end(), [&](const auto& e_) { return e_ == o.get(); }), v.end());
             impl->abandonIfUnused(rec);
         }
         impl->sweep();
@@ -903,7 +904,7 @@ namespace yr::detail {
 
     void AssetManagerCore::enableReload() { impl->trackDeps = true; }
 
-    AssetOrder AssetManagerCore::reload(const Array<AssetId>& ids, std::function<void(const AssetReloadReport&)> done) {
+    AssetOrder AssetManagerCore::reload(const Array<AssetId>& ids, Function<void(const AssetReloadReport&)> done) {
         auto job = makeSharedMT<Impl::Job>();
         job->id = impl->nextOrder++;
         job->done = std::move(done);

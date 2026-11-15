@@ -72,6 +72,14 @@ node TIME
   what  시간 길이·시각(Duration·TimePoint, std::chrono 대신, SD 유형 2)
   file  src/core/yr_time.h src/core/yr_time.cpp
 
+node ALGORITHM
+  what  알고리즘(min·max·clamp·sort·stableSort·find·lowerBound·removeIf 등, <algorithm> 대신, SD 유형 8)
+  file  src/core/yr_algorithm.h
+
+node FUNCTION
+  what  호출 가능한 것(Function<Sig>, std::function 대신, SD 유형 4)
+  file  src/core/yr_function.h
+
 node MUTEX
   what  잠금(Mutex·LockGuard, std::mutex·lock_guard 대신, SD 유형 2)
   file  src/core/yr_mutex.h src/core/yr_mutex.cpp
@@ -114,7 +122,7 @@ node SIMD
 
 node MATH
   what  벡터·행렬·사원수, 볼륨(경계·교차), 투영, 보간 식
-  needs SIMD LOG
+  needs SIMD LOG ALGORITHM
   file  src/math/yr_math.h src/math/yr_math.cpp src/math/yr_volume.h src/math/yr_volume.cpp src/math/yr_projection.h src/math/yr_projection.cpp src/core/yr_interpolation.h
 
 node BIGINT
@@ -131,17 +139,17 @@ node TENSOR
 
 node THREAD_POOL
   what  작업 풀(애셋 읽기 등)
-  needs LOG CONTAINERS
+  needs LOG CONTAINERS FUNCTION ALGORITHM
   file  src/core/yr_thread_pool.h src/core/yr_thread_pool.cpp
 
 node EXEC_GRAPH
   what  실행 그래프(당기기 모델 노드)
-  needs LOG CONTAINERS
+  needs LOG CONTAINERS ALGORITHM
   file  src/core/yr_exec_graph.h src/core/yr_exec_graph.cpp
 
 node UPDATE
   what  업데이트 스케줄러(Updatee·우선순위)
-  needs LOG BIT_SCAN FRAME_STATS CONTAINERS
+  needs LOG BIT_SCAN FRAME_STATS CONTAINERS ALGORITHM
   file  src/core/yr_update.h src/core/yr_update.cpp src/core/yr_update_priority.h
 
 node GENERIC_UPDATE
@@ -156,7 +164,7 @@ node TRANSFORM
 
 node FILE
   what  파일 읽기 층(std·팩 붙이기·팩 안 읽기·LZ4/zstd 풀기)
-  needs OWNERSHIP LOG PACK_FORMAT LZ4 ZSTD CONTAINERS
+  needs OWNERSHIP LOG PACK_FORMAT LZ4 ZSTD CONTAINERS ALGORITHM
   file  src/platform/yr_file.h src/platform/yr_file.cpp src/platform/yr_file_internal.h src/platform/yr_file_std.cpp
 
 node FILE_ANDROID
@@ -171,30 +179,30 @@ node TEXT_INPUT
 
 node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책
-  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW
+  needs CONTAINERS MATH LOG FRAME_STATS TEXT_INPUT GLFW FUNCTION ALGORITHM
   file  src/platform/yr_gui.h src/platform/yr_gui_internal.h src/platform/yr_gui_pc.cpp src/platform/yr_gui_mobile.cpp src/platform/yr_gui_web.cpp src/platform/yr_input.cpp src/platform/yr_window_mode.h src/platform/yr_window_mode.cpp
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio)
-  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS
+  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS ALGORITHM
   file  src/audio/yr_audio.h src/audio/yr_audio.cpp
   test  # 없음(빈틈) — 오디오는 손 청취만 했음
 
 node AUDIO_ADPCM
   what  ADPCM 풀기
-  needs CONTAINERS
+  needs CONTAINERS ALGORITHM
   file  src/audio/yr_adpcm.h src/audio/yr_adpcm.cpp
   test  # 없음(빈틈)
 
 node AUDIO_OGG
   what  Ogg Vorbis 흘려 읽기(stb_vorbis)
-  needs LOG FILE PACK_FORMAT STB_VORBIS MINIAUDIO CONTAINERS
+  needs LOG FILE PACK_FORMAT STB_VORBIS MINIAUDIO CONTAINERS ALGORITHM
   file  src/audio/yr_ogg_stream.h src/audio/yr_ogg_stream.cpp
   test  # 없음(빈틈)
 
 node APP
   what  엔진 수명(부팅·틀 돌리기·종료)
-  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE
+  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION
   file  src/core/yr_app.cpp
   sym   src/core/yr_app.h App
 
@@ -216,37 +224,37 @@ node SHADER_FORMAT
 
 node GFX
   what  그래픽스 앞면: Graphics·자원(Mesh·버퍼·텍스처·샘플러·셰이더·파이프라인·세트)·패스(RenderPass·PassGraph)·PresentGraph 선언, 정점 배치
-  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT
+  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM
   file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   test  gpu/pattern
 
 node GFX_VULKAN
   what  Vulkan 백엔드 핵심(장치·큐·업로드·자원·패스·세트)
   backend vulkan
-  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS
+  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM
   file  src/gfx/vulkan/yr_gfx_vulkan.h src/gfx/vulkan/yr_gfx_vulkan.cpp
 
 node GFX_D3D12
   what  D3D12 백엔드 핵심
   backend d3d12
-  needs GFX D3D12MA FRAME_STATS
+  needs GFX D3D12MA FRAME_STATS ALGORITHM
   file  src/gfx/d3d12/yr_gfx_d3d12.h src/gfx/d3d12/yr_gfx_d3d12.cpp
 
 node GFX_D3D11
   what  D3D11 백엔드 핵심
   backend d3d11
-  needs GFX FRAME_STATS
+  needs GFX FRAME_STATS ALGORITHM
   file  src/gfx/d3d11/yr_gfx_d3d11.h src/gfx/d3d11/yr_gfx_d3d11.cpp
 
 node GFX_GL
   what  OpenGL 3.3 백엔드
   backend gl3
-  needs GFX GLAD GLFW
+  needs GFX GLAD GLFW ALGORITHM
   file  src/gfx/gl/yr_gfx_gl.h src/gfx/gl/yr_gfx_gl.cpp
 
 node GFX_GLES_COMMON
   what  GLES3·WebGL2 공용 구현
-  needs GFX
+  needs GFX ALGORITHM
   file  src/gfx/gles_common/yr_gfx_gles_common.h src/gfx/gles_common/yr_gfx_gles_common.cpp src/gfx/gles_common/yr_gfx_gles_lowlevel.h
 
 node GFX_GLES
@@ -264,7 +272,7 @@ node GFX_WEBGL
 node GFX_WEBGPU
   what  WebGPU 백엔드
   backend webgpu
-  needs GFX
+  needs GFX ALGORITHM
   file  src/gfx/webgpu/yr_gfx_webgpu.h src/gfx/webgpu/yr_gfx_webgpu.cpp
 
 node GFX_NONE
@@ -356,7 +364,7 @@ node LIMITS
 
 node SCENE
   what  렌더 씬 핵심: Scene3D·View3D(등록·정렬·기록·실행)·RenderItem·SceneLight·ScenePass·Material 바탕, 씬 기하 셰이더
-  needs GFX TRANSFORM MATH EXEC_GRAPH LOG OCCLUSION
+  needs GFX TRANSFORM MATH EXEC_GRAPH LOG OCCLUSION ALGORITHM
   file  src/scene/yr_scene.h src/scene/yr_scene.cpp src/scene/yr_material.h src/scene/yr_material.cpp src/shaders/scene/scene_geometry.glsl
   test  gpu/proxybox
 
@@ -369,7 +377,7 @@ node SCENE_2D
 
 node SPRITE
   what  2D 스프라이트 파이프라인(장부 H5)
-  needs SCENE_2D
+  needs SCENE_2D ALGORITHM
   file  src/scene/yr_sprite.h src/scene/yr_sprite.cpp src/shaders/sprite/sprite.vert src/shaders/sprite/sprite.frag src/shaders/sprite/glyph*   # 글리프 셰이더: SpritePipeline::create 가 같이 엮음(묶음 5 물음)
   test  gpu/sprite
 
@@ -403,7 +411,7 @@ node SHADOW_MAP
 
 node LIGHT_CLUSTERS
   what  forward+(LightClusterBuilder·클러스터 판)
-  needs SCENE LIT COMPUTE
+  needs SCENE LIT COMPUTE ALGORITHM
   file  src/scene/yr_cluster.h src/scene/yr_cluster.cpp src/shaders/scene/*cluster*
   sym   src/scene/yr_scene.cpp View3D::setLightCluster* View3D::lightClusterSlot
   test  gpu/lighting_cluster   # suite.tsv 에 env 칸과 함께 더할 줄(lighting + YR_LIGHT_CLUSTERS=1)
@@ -418,7 +426,7 @@ node DEFERRED
 
 node OCCLUSION
   what  CPU 가림(OcclusionBuffer·SceneOccluder, S5)
-  needs MATH SIMD LOG
+  needs MATH SIMD LOG ALGORITHM
   file  src/scene/yr_occlusion.h src/scene/yr_occlusion.cpp
   sym   src/scene/yr_scene.cpp SceneOccluderBase::* Scene3DBase::*Occluder* View3D::setOcclusion*
   test  # 없음(빈틈) — S5 는 시험 블록·단위 시험이 남지 않음
@@ -443,14 +451,14 @@ node RAY_SHADOW
 
 node RAY_SHADOW_MASK
   what  광선 그림자 마스크(RayShadowMask, RTD)
-  needs LIT SCENE_ACCEL COMPUTE STORAGE_TEXTURE LIGHT_CLUSTERS VIEW_RAY
+  needs LIT SCENE_ACCEL COMPUTE STORAGE_TEXTURE LIGHT_CLUSTERS VIEW_RAY ALGORITHM
   file  src/scene/yr_ray_shadow_mask.h src/scene/yr_ray_shadow_mask.cpp src/shaders/scene/ray_shadow_mask* src/shaders/scene/*raymask* src/shaders/scene/visibility_raymask.glsl
   sym   src/scene/yr_scene.cpp View3D::setRayShadowMask
   test  gpu/rtmask gpu/rtmaskpath unit/raymask gpu/rtmaskperf
 
 node PROBE_GI
   what  프로브 GI(ProbeGI·ProbeIndirectLighting, RT3) — 추적은 SCENE_ACCEL, 합성은 COMPUTE
-  needs LIT DEFERRED COMPUTE STORAGE_TEXTURE SCENE_ACCEL VIEW_RAY
+  needs LIT DEFERRED COMPUTE STORAGE_TEXTURE SCENE_ACCEL VIEW_RAY ALGORITHM
   file  src/scene/yr_probe_gi.h src/scene/yr_probe_gi.cpp src/shaders/scene/probe_* src/shaders/scene/lit_probe* src/shaders/scene/deferred_probe*
   sym   src/scene/yr_lit.h ProbeIndirectLighting
   sym   src/scene/yr_lit.cpp ProbeIndirectLighting::*
@@ -526,13 +534,13 @@ node PACK_FORMAT
 
 node ASSET_MANAGER
   what  애셋 관리자(AssetId·로더 등록·SharedPtr+Weak·마감·다시 읽기, K1~K3)
-  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS
+  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS FUNCTION ALGORITHM
   file  src/core/yr_asset_manager.h src/core/yr_asset_manager.cpp
   test  # 직접 시험 없음 — gpu/ktx2·gpu/mesh·gpu/stage 가 거쳐 감
 
 node TEXTURE_ASSET
   what  텍스처 애셋·KTX2(UASTC·ETC1S·원시, basis 풀기)
-  needs ASSET_MANAGER GFX BASISU ZSTD
+  needs ASSET_MANAGER GFX BASISU ZSTD ALGORITHM
   file  src/core/yr_texture_asset.h src/core/yr_ktx2.h src/core/yr_ktx2.cpp
   test  gpu/ktx2
 
@@ -555,7 +563,7 @@ node MODEL_ASSET
 
 node MATERIAL_ASSET
   what  머티리얼 애셋·형식
-  needs ASSET_MANAGER MATERIAL_FORMAT CONTAINERS
+  needs ASSET_MANAGER MATERIAL_FORMAT CONTAINERS ALGORITHM
   file  src/core/yr_material_asset.h src/core/yr_material_asset.cpp
 
 node PIPELINE_DESC
@@ -588,7 +596,7 @@ node STAGE_RECORD
 
 node STAGE
   what  초기화의 장(Stage·StageRegistry·부품 등록·프리팹·모델 펼치기·편집)
-  needs STAGE_RECORD META UI_HINT LOG JSON
+  needs STAGE_RECORD META UI_HINT LOG JSON FUNCTION
   file  src/core/yr_stage.h src/core/yr_stage.cpp
   test  unit/stage gpu/stage
 
@@ -601,7 +609,7 @@ node FONT_FORMAT
 
 node FONT
   what  글꼴(비트맵·SDF 페이지, basis 페이지 풀기, 대체 글꼴)
-  needs FONT_FORMAT GFX BASISU LOG
+  needs FONT_FORMAT GFX BASISU LOG ALGORITHM
   file  src/font/yr_font.h src/font/yr_font.cpp
 
 node FONT_ASSET
@@ -611,18 +619,18 @@ node FONT_ASSET
 
 node TEXT_LAYOUT
   what  글자 배치(줄바꿈·정렬·세로쓰기)
-  needs FONT LOG
+  needs FONT LOG ALGORITHM
   file  src/font/yr_text_layout.h src/font/yr_text_layout.cpp
 
 node GLYPH
   what  글리프 그리기(GlyphRun·GlyphMaterial, H5) — 글리프 파이프라인·셰이더는 SpritePipeline::create 가 스프라이트 판과 한꺼번에 만들어 SPRITE 것
-  needs TEXT_LAYOUT SPRITE
+  needs TEXT_LAYOUT SPRITE ALGORITHM
   file  src/font/yr_glyph_run.h src/font/yr_glyph_run.cpp
   test  gpu/glyph gpu/fontreal gpu/fontperf
 
 node STRING_TABLE
   what  문자열 표(지역화)와 그 애셋
-  needs ASSET_MANAGER LOG CONTAINERS
+  needs ASSET_MANAGER LOG CONTAINERS ALGORITHM
   file  src/font/yr_string_table.h src/font/yr_string_table.cpp src/font/yr_string_table_asset.h
   test  # 없음(빈틈) — gpu/ui 가 거쳐 감
 
@@ -638,12 +646,12 @@ node UI_DOCUMENT
 
 node UI_CORE
   what  UI 루트·요소·사건·등록표·그리기 목록(측정·배치)
-  needs UI_DOCUMENT MATH WINDOW TEXT_LAYOUT LOG
+  needs UI_DOCUMENT MATH WINDOW TEXT_LAYOUT LOG FUNCTION ALGORITHM
   file  src/ui/yr_ui_root.h src/ui/yr_ui_root.cpp src/ui/yr_ui_element.h src/ui/yr_ui_element.cpp src/ui/yr_ui_event.h src/ui/yr_ui_registry.h src/ui/yr_ui_draw_list.h src/ui/yr_ui_draw_list.cpp
 
 node UI_COMPONENTS
   what  기본 성분(Panel·Text·Image·Button·Check·Slider·Progress·ScrollList·Dropdown·Option)
-  needs UI_CORE FONT STRING_TABLE
+  needs UI_CORE FONT STRING_TABLE ALGORITHM
   file  src/ui/yr_ui_components.h src/ui/yr_ui_components.cpp src/ui/yr_ui_registry.cpp   # registry.cpp 는 성분 등록표
   test  gpu/ui gpu/uiperf
 
@@ -656,7 +664,7 @@ node UI_TOOL_COMPONENTS
 
 node UI_TEXT_INPUT
   what  입력칸(TextField)과 창 입력 잇기(소프트 키보드·조합·캐럿·클립보드, P6)
-  needs UI_COMPONENTS TEXT_INPUT WINDOW
+  needs UI_COMPONENTS TEXT_INPUT WINDOW ALGORITHM
   file  src/ui/yr_ui_input.h src/ui/yr_ui_input.cpp
   sym   src/ui/yr_ui_components.h TextField Input
   sym   src/ui/yr_ui_components.cpp TextField::*
@@ -664,7 +672,7 @@ node UI_TEXT_INPUT
 
 node UI_RENDERER
   what  UI 그리기(9-slice·클립·글리프, ui 셰이더)
-  needs UI_CORE GFX GLYPH
+  needs UI_CORE GFX GLYPH ALGORITHM
   file  src/ui/yr_ui_renderer.h src/ui/yr_ui_renderer.cpp src/shaders/ui/*
   test  gpu/ui gpu/uiperf
 
@@ -701,7 +709,7 @@ node DOCS
 # ---------------------------------------------------------------- 호스트 도구(tools/)
 node SHADERC
   what  셰이더 도구(GLSL → SPIR-V·GLSL·ESSL·DXBC·DXIL·WGSL 블롭, 배치 굽기)
-  needs SHADER_FORMAT GLSLANG SPIRV_TOOLS SPIRV_CROSS SPIRV_HEADERS TINT
+  needs SHADER_FORMAT GLSLANG SPIRV_TOOLS SPIRV_CROSS SPIRV_HEADERS TINT ALGORITHM
   file  tools/yr_shaderc/**
   test  unit/depthload unit/inttex unit/storagetex
 
@@ -740,7 +748,7 @@ node GPULOCK
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
   what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표) — 모든 gpu 시험이 거침
-  needs APP GFX COPY WINDOW UPDATE STB
+  needs APP GFX COPY WINDOW UPDATE STB ALGORITHM
   file  tests/gpu/yr_gputest.h tests/gpu/yr_gputest.cpp tests/gpu/yr_gputest_blocks.cpp tests/gpu/yr_gputest_image.h tests/gpu/yr_gputest_lock.h tests/gpu/yr_gputest_lock.cpp tests/gpu/yr_gputest_stb.cpp
 
 node GPU_TEST_STAGE
@@ -769,31 +777,31 @@ node FAKE_GFX
 # ---------------------------------------------------------------- 저작도구(tool/ouroboros)
 node TOOL_BASE
   what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더)
-  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE MUTEX
+  needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE MUTEX ALGORITHM
   file  tool/ouroboros/yr_tool_view.* tool/ouroboros/yr_tool_camera.* tool/ouroboros/yr_tool_overlay.* tool/ouroboros/yr_tool_titlebar.* tool/ouroboros/yr_tool_log.* tool/ouroboros/ui/* tool/ouroboros/shaders/*
 
 node TOOL
   what  저작도구 엮기(yr_tool: 창·설정·하위 모듈을 엮는 뿌리)
-  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT TOOL_AUTOMATION UI_TEXT_INPUT FONT_ASSET LIT_ASSET PIPELINE_DESC TEXTURE_ASSET GPU_TEST_FRAME
+  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT TOOL_AUTOMATION UI_TEXT_INPUT FONT_ASSET LIT_ASSET PIPELINE_DESC TEXTURE_ASSET GPU_TEST_FRAME FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool.h tool/ouroboros/yr_tool.cpp tool/ouroboros/yr_tool_settings.*
   test  tool/capture
   # GPU_TEST_FRAME: 캡처가 tests/gpu/yr_gputest_image.h 를 씀
 
 node TOOL_EDIT
   what  편집(명령·되돌리기·인스펙터·선택·기즈모·ID 패스 고르기·장 편집, T2·T3)
-  needs TOOL_BASE TOOL_PROJECT STAGE STAGE_SCENE LIT_ASSET
+  needs TOOL_BASE TOOL_PROJECT STAGE STAGE_SCENE LIT_ASSET FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool_command.* tool/ouroboros/yr_tool_inspector.* tool/ouroboros/yr_tool_selection.* tool/ouroboros/yr_tool_gizmo.* tool/ouroboros/yr_tool_idpass.* tool/ouroboros/yr_tool_stage.*
   test  tool/capture
 
 node TOOL_PROJECT
   what  프로젝트·게임 DLL(열기·지켜보기·다시 읽기·동적 꼴, T4·T5)
-  needs TOOL_BASE ENGINE_DLL ASSET_MANAGER MUTEX
+  needs TOOL_BASE ENGINE_DLL ASSET_MANAGER MUTEX ALGORITHM
   file  tool/ouroboros/yr_tool_project.* tool/ouroboros/yr_tool_watch.* tool/ouroboros/yr_tool_game.* tool/ouroboros/yr_tool_nogame.cpp tool/ouroboros/yr_game_entry.cpp
   test  tool/hot_reload tool/dynamic
 
 node TOOL_AUTOMATION
   what  자동화(요청·파이프·MCP·CLI, T7)
-  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT MUTEX
+  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT MUTEX FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool_request.* tool/ouroboros/yr_tool_pipe.* tool/ouroboros/yr_tool_mcp.*
   test  tool/cli_mcp
 

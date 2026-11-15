@@ -34,7 +34,7 @@
 // 그것이고, 둘 다 없거나 STREAMED 면 NOT_RELOADABLE 입니다. reattachPack 은 관리자의 일을 다 끝낸 뒤 팩의 표를 다시 읽습니다.
 
 #include <cstdint>
-#include <functional>
+#include "yr_function.h"
 #include "yr_unique_ptr.h"
 #include <type_traits>
 #include <utility>
@@ -220,7 +220,7 @@ namespace yr {
         /// 관리자의 타입과 무관한 몸통(yr_asset_manager.cpp).
         class AssetManagerCore {
         public:
-            using Deliver = std::function<void(ErasedRef* ref, AssetLoadResult result, uint32_t detail)>;
+            using Deliver = Function<void(ErasedRef* ref, AssetLoadResult result, uint32_t detail)>;
 
             explicit AssetManagerCore(uint32_t threads);
             ~AssetManagerCore();
@@ -243,7 +243,7 @@ namespace yr {
             void enableReload();
             /// 살아 있는 ids(와 그것을 쓰는 살아 있는 것)를 다시 읽어 맞바꿉니다. 다 되면 프레임 맨 앞(펌프)에 done(보고). 살아 있는 것이
             /// 없으면 다음 펌프에 빈 보고. 돌려주는 번호는 식별용이고 wait·cancel 은 받지 않습니다. enableReload 전에 만든 것은 쓰는 쪽을 모릅니다.
-            AssetOrder reload(const Array<AssetId>& ids, std::function<void(const AssetReloadReport&)> done);
+            AssetOrder reload(const Array<AssetId>& ids, Function<void(const AssetReloadReport&)> done);
             /// 관리자의 일(읽기·디코드)을 다 끝낸 뒤 reattachAssetPack(path, changed) 를 부릅니다.
             bool reattachPack(const char* path, Array<PackChange>* changed);
 
@@ -277,7 +277,7 @@ namespace yr {
             template<class T> bool addLoader(const typename AssetLoader<T>::Context& context);
             /// 콜백형. 다 되면 프레임 맨 앞(또는 wait)에 callback(핸들, 결과, 세부 값)을 이 스레드에서 부릅니다.
             template<class T>
-            AssetOrder load(const char* path, std::function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
+            AssetOrder load(const char* path, Function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
                             const AssetDeadline* deadline = nullptr);
             /// 수령형. 다 되면 receipt 에 넣습니다. receipt 가 다른 주문을 들고 있었으면 그것은 취소합니다.
             template<class T> AssetOrder order(const char* path, AssetReceiptOf<T, MT>* receipt, const AssetDeadline* deadline = nullptr);
@@ -507,7 +507,7 @@ namespace yr {
         }
 
         template<bool MT> template<class T>
-        AssetOrder AssetManagerOf<MT>::load(const char* path, std::function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
+        AssetOrder AssetManagerOf<MT>::load(const char* path, Function<void(AssetRefOf<T, MT>, AssetLoadResult, uint32_t)> callback,
                                             const AssetDeadline* deadline) {
             Deliver d = [cb = std::move(callback)](ErasedRef* ref, AssetLoadResult r, uint32_t detail) {
                 if (!cb) { return; }

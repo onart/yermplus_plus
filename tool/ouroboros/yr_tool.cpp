@@ -53,7 +53,6 @@
 #pragma warning(pop)
 #endif
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -69,6 +68,8 @@
 #include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_algorithm.h"
+#include "../../src/core/yr_function.h"
 #include "../../src/core/yr_deque.h"
 #include "../../src/core/yr_map.h"
 #include "../../src/core/yr_pair.h"
@@ -209,9 +210,9 @@ namespace yr::tool {
                 bool closing = false;
             } local;
             /// 요청이 기다리는 비동기 결과(장 열기·고르기·캡처).
-            std::function<void(bool, const String&)> stageReply;
-            std::function<void(Selection::Node)> pickReply;
-            std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> captureReply;
+            Function<void(bool, const String&)> stageReply;
+            Function<void(Selection::Node)> pickReply;
+            Function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> captureReply;
             bool captureWanted = false;
             uint32_t capturePhase = 0;
             CopyTarget viewCopy;
@@ -417,7 +418,7 @@ namespace yr::tool {
                     Array<RequestQueue::Item> items;
                     queue.drain(&items);
                     for (RequestQueue::Item& item : items) {
-                        activity = std::max(activity, 8u);
+                        activity = yr::max(activity, 8u);
                         const uint64_t client = item.client;
                         if (client & LOCAL_CLIENT) {
                             // 스스로 처리하는 MCP: 답을 기다리는 stdin 스레드에
@@ -461,7 +462,7 @@ namespace yr::tool {
                     AssetWatcher::Batch b;
                     if (watcher.running() && watcher.drain(&b)) {
                         for (String& p : b.packs) {
-                            if (std::find(watchPending.packs.begin(), watchPending.packs.end(), p) == watchPending.packs.end()) { watchPending.packs.pushBack(std::move(p)); }
+                            if (yr::find(watchPending.packs.begin(), watchPending.packs.end(), p) == watchPending.packs.end()) { watchPending.packs.pushBack(std::move(p)); }
                         }
                         for (const String& f : b.later) {
                             const String ext = f.size() > 6 ? f.substr(f.rfind('.')) : String();
@@ -488,7 +489,7 @@ namespace yr::tool {
                         if (doc->parseBound(text, &record, &error)) {
                             // 메시 전체를 그리던 항목은 first·count 를 빼서 새 메시 전체로(장 안 경로 = 열쇠, 품은 장의 안쪽은 "품은/안쪽")
                             auto dropRange = [](Array<StageFieldRecord>& fields) {
-                                fields.erase(std::remove_if(fields.begin(), fields.end(), [](const StageFieldRecord& f) { return f.name == "first" || f.name == "count"; }),
+                                fields.erase(yr::removeIf(fields.begin(), fields.end(), [](const StageFieldRecord& f) { return f.name == "first" || f.name == "count"; }),
                                              fields.end());
                             };
                             for (StageNodeRecord& n : record.nodes) {
@@ -557,7 +558,7 @@ namespace yr::tool {
                     const bool create = stageCreate;
                     stageWanted.clear();
                     // 요청이 연 것이면 결과를 돌려줌(T7)
-                    std::function<void(bool, const String&)> reply = std::move(stageReply);
+                    Function<void(bool, const String&)> reply = std::move(stageReply);
                     stageReply = nullptr;
                     if (doc->isOpen() && doc->history().dirty() && discardArmed != path) {
                         LOGWARN("[tool] the stage has unsaved changes: save, or ask again to discard them and open", path);
@@ -742,7 +743,7 @@ namespace yr::tool {
                 }
                 // ---- 뷰포트(spec-17 T3): 카메라·고르기·기즈모·윤곽·격자·아이콘 ----
                 const auto now = TimePoint::now();
-                const float seconds = std::min(float((now - lastTick).seconds()), 0.1f);
+                const float seconds = yr::min(float((now - lastTick).seconds()), 0.1f);
                 lastTick = now;
                 const bool stageOpen = doc && doc->isOpen();
                 if (stageOpen && selection.prune(doc->stage())) { treeDirty = inspectorDirty = true; }
@@ -885,8 +886,8 @@ namespace yr::tool {
                                 for (int c = 0; c < 8; ++c) {
                                     const vec4 p = m * vec4(c & 1 ? bmax.x : bmin.x, c & 2 ? bmax.y : bmin.y, c & 4 ? bmax.z : bmin.z, 1.0f);
                                     for (size_t k = 0; k < 3; ++k) {
-                                        lo[k] = std::min(lo[k], p[k]);
-                                        hi[k] = std::max(hi[k], p[k]);
+                                        lo[k] = yr::min(lo[k], p[k]);
+                                        hi[k] = yr::max(hi[k], p[k]);
                                     }
                                     any = true;
                                 }
@@ -896,8 +897,8 @@ namespace yr::tool {
                                     if (t->transform) {
                                         const vec3 p = t->transform->getGlobalPosition();
                                         for (size_t k = 0; k < 3; ++k) {
-                                            lo[k] = std::min(lo[k], p[k]);
-                                            hi[k] = std::max(hi[k], p[k]);
+                                            lo[k] = yr::min(lo[k], p[k]);
+                                            hi[k] = yr::max(hi[k], p[k]);
                                         }
                                         any = true;
                                     }
@@ -951,7 +952,7 @@ namespace yr::tool {
                                     g = l->light->source.getGlobalTransform();
                                     const LightType type = l->light->getType();
                                     mesh = type == LightType::DIRECTIONAL ? OverlayMesh::ARROW : type == LightType::SPOT ? OverlayMesh::CONE : OverlayMesh::CIRCLE;
-                                    if (type == LightType::SPOT) { spread = std::min(std::tan(std::min(l->light->getOuterAngle(), 1.4f)), 3.0f); }
+                                    if (type == LightType::SPOT) { spread = yr::min(std::tan(yr::min(l->light->getOuterAngle(), 1.4f)), 3.0f); }
                                 }
                             }
                             if (mesh == OverlayMesh::COUNT) { continue; }
@@ -1018,7 +1019,7 @@ namespace yr::tool {
                             LOGWARN("[tool] pick outside the viewport", pickPixel.x, pickPixel.y);
                             pickDone = true;
                             if (pickReply) {
-                                std::function<void(Selection::Node)> reply = std::move(pickReply);
+                                Function<void(Selection::Node)> reply = std::move(pickReply);
                                 pickReply = nullptr;
                                 reply({ 0, 0 });
                             }
@@ -1047,7 +1048,7 @@ namespace yr::tool {
                     of.eye = gv.eye;
                     of.grid = settings.showGrid;
                     {
-                        const float h = std::max(std::fabs(gv.eye.y), 0.05f);
+                        const float h = yr::max(std::fabs(gv.eye.y), 0.05f);
                         const float cell = std::pow(10.0f, std::floor(std::log10(h)));
                         of.gridCell = cell;
                         of.gridFade = cell * 60.0f;
@@ -1084,8 +1085,8 @@ namespace yr::tool {
                             for (Transform3D<>* t : targets) {
                                 const vec3 p = t->getGlobalPosition();
                                 for (size_t k = 0; k < 3; ++k) {
-                                    lo[k] = std::min(lo[k], p[k]);
-                                    hi[k] = std::max(hi[k], p[k]);
+                                    lo[k] = yr::min(lo[k], p[k]);
+                                    hi[k] = yr::max(hi[k], p[k]);
                                 }
                             }
                             origin = (lo + hi) * 0.5f;
@@ -1192,7 +1193,7 @@ namespace yr::tool {
                     }
                     if (capturePhase == 0 && captureReply) {
                         LOGERROR("[tool] viewport capture: no copy target", unsigned(Graphics::lastResult()));
-                        std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> reply = std::move(captureReply);
+                        Function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> reply = std::move(captureReply);
                         captureReply = nullptr;
                         reply(false, 0, 0, {});
                     }
@@ -1209,7 +1210,7 @@ namespace yr::tool {
                     if (pipe) {
                         const Array<uint64_t> alive = pipe->clients();
                         for (auto it = clientKinds.begin(); it != clientKinds.end();) {
-                            if (std::find(alive.begin(), alive.end(), it->first) == alive.end()) { it = clientKinds.erase(it); }
+                            if (yr::find(alive.begin(), alive.end(), it->first) == alive.end()) { it = clientKinds.erase(it); }
                             else { ++it; }
                         }
                     }
@@ -1321,7 +1322,7 @@ namespace yr::tool {
                 if (r.result != GfxResult::OK || !r.data || r.size < sizeof(uint32_t) || r.format != TextureFormat::R32_UINT) {
                     LOGERROR("[tool] pick readback", unsigned(r.result), unsigned(r.format));
                     if (self->pickReply) {
-                        std::function<void(Selection::Node)> reply = std::move(self->pickReply);
+                        Function<void(Selection::Node)> reply = std::move(self->pickReply);
                         self->pickReply = nullptr;
                         reply({ 0, 0 });
                     }
@@ -1334,7 +1335,7 @@ namespace yr::tool {
 
             /// 고르기 결과를 선택에 넣습니다(T7 의 조작 꼴 — 값은 ID 타깃의 픽셀 값).
             void applyPick(uint32_t value) {
-                std::function<void(Selection::Node)> reply = std::move(pickReply);
+                Function<void(Selection::Node)> reply = std::move(pickReply);
                 pickReply = nullptr;
                 if (!doc || !doc->isOpen()) {
                     if (reply) { reply({ 0, 0 }); }
@@ -1359,7 +1360,7 @@ namespace yr::tool {
             static void onViewCapture(const ReadbackResult& r, void* user) {
                 ToolApp* self = static_cast<ToolApp*>(user);
                 self->capturePhase = 0;
-                std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> reply = std::move(self->captureReply);
+                Function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> reply = std::move(self->captureReply);
                 self->captureReply = nullptr;
                 if (!reply) { return; }
                 if (r.result != GfxResult::OK || !r.data || r.format != TextureFormat::RGBA8_UNORM) {
@@ -1404,7 +1405,7 @@ namespace yr::tool {
             // ---- RequestHost(spec-17 T7): 요청이 부르는 툴 상태 ----
             StageDoc* stageDoc() override { return doc.get(); }
             bool humanEditing() const override { return (doc && doc->history().isOpen()) || viewDrag == ViewDrag::GIZMO; }
-            void openStage(const String& path, bool create, bool discard, std::function<void(bool, const String&)> done) override {
+            void openStage(const String& path, bool create, bool discard, Function<void(bool, const String&)> done) override {
                 // 장 줄과 같은 길(stageWanted — 이번 tick 에 엶)
                 if (discard) { discardArmed = path.clone(); }
                 stageWanted = path.clone();
@@ -1414,20 +1415,20 @@ namespace yr::tool {
             Selection& selected() override { return selection; }
             void changed() override {
                 treeDirty = inspectorDirty = true;
-                activity = std::max(activity, 4u);
+                activity = yr::max(activity, 4u);
             }
-            bool pick(float x, float y, bool ctrl, bool shift, bool alt, std::function<void(Selection::Node)> done) override {
+            bool pick(float x, float y, bool ctrl, bool shift, bool alt, Function<void(Selection::Node)> done) override {
                 if (!viewport || !doc || !doc->isOpen() || pickReply) { return false; }
                 pickAt(x, y, ctrl, shift, alt);
                 pickReply = std::move(done);
-                activity = std::max(activity, 8u);
+                activity = yr::max(activity, 8u);
                 return true;
             }
-            bool captureView(std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> done) override {
+            bool captureView(Function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> done) override {
                 if (!overlay.node() || !doc || !doc->isOpen() || captureReply) { return false; }
                 captureReply = std::move(done);
                 captureWanted = true;
-                activity = std::max(activity, 8u);
+                activity = yr::max(activity, 8u);
                 return true;
             }
             ToolCamera* viewCamera() override {
@@ -1478,7 +1479,7 @@ namespace yr::tool {
                 LOGWARN("[tool]", text);
                 noticeText = text.clone();
             }
-            void reloadAssets(const Array<String>& wanted, std::function<void(Json)> done) override {
+            void reloadAssets(const Array<String>& wanted, Function<void(Json)> done) override {
                 Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
                 if (!doc || !assets) {
                     done(result);
@@ -1493,8 +1494,8 @@ namespace yr::tool {
                     std::error_code ec;
                     String x(std::filesystem::weakly_canonical(std::filesystem::u8path(a.cStr()), ec).u8string().c_str());
                     String y(std::filesystem::weakly_canonical(std::filesystem::u8path(b.cStr()), ec).u8string().c_str());
-                    std::transform(x.begin(), x.end(), x.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
-                    std::transform(y.begin(), y.end(), y.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+                    for (char& c : x) { if (c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); } }
+                    for (char& c : y) { if (c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); } }
                     return x == y;
                 };
                 Array<String> list = wanted.empty() ? doc->packs().clone() : wanted.clone();
@@ -1558,7 +1559,7 @@ namespace yr::tool {
                         LOGWITH("[tool] reloaded", report.swapped.size(), "assets, failed", report.failed.size());
                     }
                     lastReload = Json{ { "swapped", report.swapped.size() }, { "assets", result["swapped"] }, { "failed", result["failed"] }, { "at", Context::frameSN } };
-                    activity = std::max(activity, 8u);
+                    activity = yr::max(activity, 8u);
                     done(result);
                 });
             }

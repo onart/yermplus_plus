@@ -4,7 +4,7 @@
 #include "../../src/ui/yr_ui_root.h"
 #include "../../src/ui/yr_ui_values.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 
 namespace yr::tool {
@@ -122,7 +122,7 @@ namespace yr::tool {
         for (size_t i = 0; i < lines_.size(); ++i) {
             if (show_[uint8_t(lines_[i].level) < 3 ? uint8_t(lines_[i].level) : 0]) { shownSeq_.pushBack(firstSeq_ + i); }
         }
-        top_ = std::min(top_, shownSeq_.size());
+        top_ = yr::min(top_, shownSeq_.size());
         markDrawDirty();
     }
 
@@ -136,9 +136,9 @@ namespace yr::tool {
         const float s = r ? r->scale() : 1.0f;
         const ui::Edges& pd = layout().padding;
         const float view = s > 0 ? (rect().height - (pd.top + pd.bottom) * s) / s : 0.0f;
-        const size_t fit = size_t(std::floor(std::max(0.0f, view) / rowHeight_ + 1e-4f));
+        const size_t fit = size_t(std::floor(yr::max(0.0f, view) / rowHeight_ + 1e-4f));
         const size_t most = shownSeq_.size() > fit ? shownSeq_.size() - fit : 0;
-        top_ = std::min(row, most);
+        top_ = yr::min(row, most);
         follow_ = top_ == most;
         markDrawDirty();
     }
@@ -155,13 +155,13 @@ namespace yr::tool {
         const ui::Rect& rc = rect();
         const ui::Edges& pd = layout().padding;
         const float x0 = rc.x + pd.left * s, y0 = rc.y + pd.top * s;
-        const float h = std::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float h = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
         const float rowPx = rowHeight_ * s;
         if (!(rowPx > 0)) { return; }
         const size_t fit = size_t(std::floor(h / rowPx + 1e-4f));
         const size_t most = shownSeq_.size() > fit ? shownSeq_.size() - fit : 0;
-        const size_t first = follow_ ? most : std::min(top_, most);
-        const size_t end = std::min(shownSeq_.size(), first + fit);
+        const size_t first = follow_ ? most : yr::min(top_, most);
+        const size_t end = yr::min(shownSeq_.size(), first + fit);
         // 글자 크기: Text 와 같은 셈(비트맵이면 첫 글꼴의 가장 가까운 굽기)
         TextLayoutOptions o = options_;
         o.fonts = fonts_;
@@ -209,11 +209,11 @@ namespace yr::tool {
         const float s = r ? r->scale() : 1.0f;
         const ui::Edges& pd = layout().padding;
         const float view = s > 0 ? (rect().height - (pd.top + pd.bottom) * s) / s : 0.0f;
-        const size_t fit = size_t(std::floor(std::max(0.0f, view) / rowHeight_ + 1e-4f));
+        const size_t fit = size_t(std::floor(yr::max(0.0f, view) / rowHeight_ + 1e-4f));
         const size_t most = shownSeq_.size() > fit ? shownSeq_.size() - fit : 0;
-        const size_t now = follow_ ? most : std::min(top_, most);
+        const size_t now = follow_ ? most : yr::min(top_, most);
         const long long step = (long long)std::lround(-event.delta.y * 3.0f);
-        const long long next = std::max(0LL, (long long)now + step);
+        const long long next = yr::max(0LL, (long long)now + step);
         const size_t before = top_;
         const bool wasFollowing = follow_;
         setTopRow(size_t(next));

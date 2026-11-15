@@ -13,7 +13,7 @@
 // 바꿉니다(ok 아니면 isError). 캡처는 PNG 이미지 내용입니다.
 
 #include <cstdint>
-#include <functional>
+#include "../../src/core/yr_function.h"
 #include "../../src/core/yr_string.h"
 
 namespace yr::tool {
@@ -21,7 +21,7 @@ namespace yr::tool {
     class McpBridge {
     public:
         /// 요청 봉투 한 줄 → 답 한 줄. 못 보내면 false.
-        using Call = std::function<bool(const String& request, String* reply)>;
+        using Call = Function<bool(const String& request, String* reply)>;
         explicit McpBridge(Call call) : call_(std::move(call)) {}
 
         /// JSON-RPC 메시지 한 줄 → 답 한 줄(알림·답이 없으면 빈 글자).

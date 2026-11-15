@@ -21,7 +21,7 @@
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_temporal.h"
 #include "../../src/math/yr_projection.h"
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
@@ -213,7 +213,7 @@ namespace yr {
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
                 for (uint32_t y = 0; y < r.height; ++y) {
                     for (uint32_t x = 0; x < r.width; ++x) {
-                        const float m = std::max(std::fabs(half(p + size_t(y) * r.rowBytes + size_t(x) * 4)), std::fabs(half(p + size_t(y) * r.rowBytes + size_t(x) * 4 + 2)));
+                        const float m = yr::max(std::fabs(half(p + size_t(y) * r.rowBytes + size_t(x) * 4)), std::fabs(half(p + size_t(y) * r.rowBytes + size_t(x) * 4 + 2)));
                         if (m > self->motionMax) { self->motionMax = m; self->motionX = x; self->motionY = y; }
                     }
                 }
@@ -305,7 +305,7 @@ namespace yr {
                 return s ? -v : v;
             }
             static float encode(float c) {
-                c = std::min(std::max(c, 0.0f), 1.0f);
+                c = yr::min(yr::max(c, 0.0f), 1.0f);
                 return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
             }
             static float decode(float e) { return e <= 0.04045f ? e / 12.92f : std::pow((e + 0.055f) / 1.055f, 2.4f); }
@@ -332,8 +332,8 @@ namespace yr {
             }
 
             const float* at(const Array<float>& v, int x, int y) const {
-                x = std::min(std::max(x, 0), int(W) - 1);
-                y = std::min(std::max(y, 0), int(H) - 1);
+                x = yr::min(yr::max(x, 0), int(W) - 1);
+                y = yr::min(yr::max(y, 0), int(H) - 1);
                 return &v[(size_t(y) * W + size_t(x)) * 3];
             }
 
@@ -402,18 +402,18 @@ namespace yr {
                             float hy[3] = { 0.25f * hh[0] + 0.5f * hh[1] + 0.25f * hh[2], 0.5f * hh[0] - 0.5f * hh[2], -0.25f * hh[0] + 0.5f * hh[1] - 0.25f * hh[2] };
                             float centerBox[3], extent[3], v[3], mx = 0.0f;
                             for (int c = 0; c < 3; ++c) {
-                                const float mean = m1[c] / 9.0f, sigma = std::sqrt(std::max(m2[c] / 9.0f - mean * mean, 0.0f));
-                                const float lo = std::min(mean - sigma, cy[c]), hi = std::max(mean + sigma, cy[c]);
+                                const float mean = m1[c] / 9.0f, sigma = std::sqrt(yr::max(m2[c] / 9.0f - mean * mean, 0.0f));
+                                const float lo = yr::min(mean - sigma, cy[c]), hi = yr::max(mean + sigma, cy[c]);
                                 centerBox[c] = 0.5f * (hi + lo);
                                 extent[c] = 0.5f * (hi - lo) + 1e-5f;
                                 v[c] = hy[c] - centerBox[c];
-                                mx = std::max(mx, std::fabs(v[c] / extent[c]));
+                                mx = yr::max(mx, std::fabs(v[c] / extent[c]));
                             }
                             if (mx > 1.0f) { for (int c = 0; c < 3; ++c) { hy[c] = centerBox[c] + v[c] / mx; } }
-                            const float hist[3] = { std::max(hy[0] + hy[1] - hy[2], 0.0f), std::max(hy[0] + hy[2], 0.0f), std::max(hy[0] - hy[1] - hy[2], 0.0f) };
-                            const float wc = 0.1f / (1.0f + cy[0]), wh = 0.9f / (1.0f + std::max(hy[0], 0.0f));
+                            const float hist[3] = { yr::max(hy[0] + hy[1] - hy[2], 0.0f), yr::max(hy[0] + hy[2], 0.0f), yr::max(hy[0] - hy[1] - hy[2], 0.0f) };
+                            const float wc = 0.1f / (1.0f + cy[0]), wh = 0.9f / (1.0f + yr::max(hy[0], 0.0f));
                             float* o = &next[(size_t(y) * W + x) * 3];
-                            for (int c = 0; c < 3; ++c) { o[c] = toHalf((cc[c] * wc + hist[c] * wh) / std::max(wc + wh, 1e-6f)); }
+                            for (int c = 0; c < 3; ++c) { o[c] = toHalf((cc[c] * wc + hist[c] * wh) / yr::max(wc + wh, 1e-6f)); }
                         }
                     }
                     out.swap(next);
@@ -453,7 +453,7 @@ namespace yr {
                             bool nearBox = box[size_t(y) * W + x] != 0;
                             for (int dy = -1; dy <= 1; ++dy) {
                                 for (int dx = -1; dx <= 1; ++dx) {
-                                    const int qx = std::min(std::max(int(x) + dx, 0), int(W) - 1), qy = std::min(std::max(int(y) + dy, 0), int(H) - 1);
+                                    const int qx = yr::min(yr::max(int(x) + dx, 0), int(W) - 1), qy = yr::min(yr::max(int(y) + dy, 0), int(H) - 1);
                                     const float* q = at(cur, qx, qy);
                                     const float yy[3] = { 0.25f * q[0] + 0.5f * q[1] + 0.25f * q[2], 0.5f * q[0] - 0.5f * q[2], -0.25f * q[0] + 0.5f * q[1] - 0.25f * q[2] };
                                     for (int k = 0; k < 3; ++k) { m1[k] += yy[k]; m2[k] += yy[k] * yy[k]; }
@@ -491,22 +491,22 @@ namespace yr {
                                 }
                                 wsum += wt[t];
                             }
-                            for (int k = 0; k < 3; ++k) { hist[k] = std::max(hist[k] / wsum, 0.0f); }
+                            for (int k = 0; k < 3; ++k) { hist[k] = yr::max(hist[k] / wsum, 0.0f); }
                             const float cy[3] = { 0.25f * cc[0] + 0.5f * cc[1] + 0.25f * cc[2], 0.5f * cc[0] - 0.5f * cc[2], -0.25f * cc[0] + 0.5f * cc[1] - 0.25f * cc[2] };
                             float hy[3] = { 0.25f * hist[0] + 0.5f * hist[1] + 0.25f * hist[2], 0.5f * hist[0] - 0.5f * hist[2], -0.25f * hist[0] + 0.5f * hist[1] - 0.25f * hist[2] };
                             float centerBox[3], extent[3], v[3], mx = 0.0f;
                             for (int k = 0; k < 3; ++k) {
-                                const float mean = m1[k] / 9.0f, sigma = std::sqrt(std::max(m2[k] / 9.0f - mean * mean, 0.0f));
-                                const float lo = std::min(mean - sigma, cy[k]), hi = std::max(mean + sigma, cy[k]);
+                                const float mean = m1[k] / 9.0f, sigma = std::sqrt(yr::max(m2[k] / 9.0f - mean * mean, 0.0f));
+                                const float lo = yr::min(mean - sigma, cy[k]), hi = yr::max(mean + sigma, cy[k]);
                                 centerBox[k] = 0.5f * (hi + lo);
                                 extent[k] = 0.5f * (hi - lo) + 1e-5f;
                                 v[k] = hy[k] - centerBox[k];
-                                mx = std::max(mx, std::fabs(v[k] / extent[k]));
+                                mx = yr::max(mx, std::fabs(v[k] / extent[k]));
                             }
                             if (mx > 1.0f) { for (int k = 0; k < 3; ++k) { hy[k] = centerBox[k] + v[k] / mx; } }
-                            const float hc[3] = { std::max(hy[0] + hy[1] - hy[2], 0.0f), std::max(hy[0] + hy[2], 0.0f), std::max(hy[0] - hy[1] - hy[2], 0.0f) };
-                            const float wc = 0.1f / (1.0f + cy[0]), wh = 0.9f / (1.0f + std::max(hy[0], 0.0f));
-                            for (int k = 0; k < 3; ++k) { o[k] = toHalf((cc[k] * wc + hc[k] * wh) / std::max(wc + wh, 1e-6f)); }
+                            const float hc[3] = { yr::max(hy[0] + hy[1] - hy[2], 0.0f), yr::max(hy[0] + hy[2], 0.0f), yr::max(hy[0] - hy[1] - hy[2], 0.0f) };
+                            const float wc = 0.1f / (1.0f + cy[0]), wh = 0.9f / (1.0f + yr::max(hy[0], 0.0f));
+                            for (int k = 0; k < 3; ++k) { o[k] = toHalf((cc[k] * wc + hc[k] * wh) / yr::max(wc + wh, 1e-6f)); }
                         }
                     }
                     out.swap(next);
@@ -533,14 +533,14 @@ namespace yr {
                                 ++edgePixels;
                                 const float* r = &sim[(size_t(y) * W + x) * 3];
                                 float e = 0.0f;
-                                for (int c = 0; c < 3; ++c) { e = std::max(e, std::fabs(decode(oc[c]) - r[c])); }
+                                for (int c = 0; c < 3; ++c) { e = yr::max(e, std::fabs(decode(oc[c]) - r[c])); }
                                 edgeErrSum += e;
-                                edgeErrMax = std::max(edgeErrMax, e);
+                                edgeErrMax = yr::max(edgeErrMax, e);
                                 bool between = false;
                                 const vec3& floorColor = EMISSIVE[simFloor[size_t(y) * W + x]];
                                 for (int c = 0; c < 3; ++c) {
                                     const float lin = decode(oc[c]);
-                                    const float lo = std::min(EMISSIVE[2][c], floorColor[c]), hi = std::max(EMISSIVE[2][c], floorColor[c]);
+                                    const float lo = yr::min(EMISSIVE[2][c], floorColor[c]), hi = yr::max(EMISSIVE[2][c], floorColor[c]);
                                     between = between || (lin > lo + 0.02f && lin < hi - 0.02f);
                                 }
                                 if (between) { ++aaPixels; }
@@ -570,7 +570,7 @@ namespace yr {
                             float want[3];
                             for (int c = 0; c < 3; ++c) {
                                 const float cross = (at(h, int(x) - 1, int(y))[c] + at(h, int(x) + 1, int(y))[c] + at(h, int(x), int(y) - 1)[c] + at(h, int(x), int(y) + 1)[c]) * 0.25f;
-                                want[c] = std::max(hc[c] + (hc[c] - cross), 0.0f);
+                                want[c] = yr::max(hc[c] + (hc[c] - cross), 0.0f);
                             }
                             compareEqual(i, want, oc, 4e-3f, x, y);
                             continue;
@@ -592,8 +592,8 @@ namespace yr {
             /// 결과(sRGB 인코딩 톤 매핑) = encode(want).
             void compareEqual(uint32_t i, const float* want, const float* out, float tol, uint32_t x = 0, uint32_t y = 0) {
                 float e = 0.0f;
-                for (int c = 0; c < 3; ++c) { e = std::max(e, std::fabs(encode(want[c]) - out[c])); }
-                worstEqual = std::max(worstEqual, e);
+                for (int c = 0; c < 3; ++c) { e = yr::max(e, std::fabs(encode(want[c]) - out[c])); }
+                worstEqual = yr::max(worstEqual, e);
                 if (!(e <= tol)) {
                     if (bad[i] < 3) { YR_LOG("[taa] frame %u (%u, %u): out %g %g %g, want encode(%g %g %g)\n", CHECK_FRAMES[i], x, y, out[0], out[1], out[2], want[0], want[1], want[2]); }
                     ++bad[i];

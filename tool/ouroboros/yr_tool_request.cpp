@@ -3,7 +3,6 @@
 
 #include "../../src/core/yr_log.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cwctype>
@@ -15,6 +14,7 @@
 
 #include "../../src/core/yr_hash_map.h"
 #include "../../src/core/yr_unique_ptr.h"
+#include "../../src/core/yr_algorithm.h"
 
 namespace yr::tool {
 
@@ -300,7 +300,7 @@ namespace yr::tool {
                         fail(RequestError::BAD_ARGS, "\"lines\" must be a positive integer");
                         continue;
                     }
-                    n = size_t(std::min<uint64_t>(a["lines"].asUint64(), 5000));
+                    n = size_t(yr::min<uint64_t>(a["lines"].asUint64(), 5000));
                 }
                 ok(Json{ { "lines", host_.logTail(n) } });
             }
@@ -789,8 +789,10 @@ namespace yr::tool {
         Json out = Json{ { "reloaded", Json::array() }, { "kept", Json::array() } };
         StageDoc* doc = host_.stageDoc();
         auto norm = [](String p) {
-            std::replace(p.begin(), p.end(), '\\', '/');
-            std::transform(p.begin(), p.end(), p.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
+            for (char& c : p) {
+                if (c == '\\') { c = '/'; }
+                else if (c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); }
+            }
             return p;
         };
         if (!doc || !doc->isOpen() || norm(stage.clone()) != norm(doc->path().clone()) || ids.empty()) {
@@ -821,8 +823,8 @@ namespace yr::tool {
         {
             size_t from = 0, to = h.size();
             if (h.savedPosition() != History::LOST) {
-                from = std::min(h.savedPosition(), h.position());
-                to = std::max(h.savedPosition(), h.position());
+                from = yr::min(h.savedPosition(), h.position());
+                to = yr::max(h.savedPosition(), h.position());
             }
             Array<uint64_t> t;
             for (size_t k = from; k < to; ++k) { h.at(k)->touches(&t); }

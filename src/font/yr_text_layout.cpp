@@ -2,7 +2,7 @@
 
 #include "../core/yr_log.h"
 
-#include <algorithm>
+#include "../core/yr_algorithm.h"
 #include <cmath>
 #include <iterator>
 
@@ -317,7 +317,7 @@ namespace yr {
 
             // 맞는지: 줄 방향은 가장 긴 줄, 쌓는 방향은 줄 묶음(상자 축이 0 이면 그 축은 늘 맞음).
             float longest = 0.0f;
-            for(const Span& sp : spans) { longest = std::max(longest, sp.extent); }
+            for(const Span& sp : spans) { longest = yr::max(longest, sp.extent); }
             const float blockSize = (float(spans.size() - 1) * pitchEm + ascentEm + descentEm) * sz;
             fits = (limit <= 0.0f || longest <= limit) && (blockLimit <= 0.0f || blockSize <= blockLimit);
 
@@ -340,8 +340,8 @@ namespace yr {
                         }
                         if(everywhere) { candidates.pushBack(st.emPixels); }
                     }
-                    std::sort(candidates.begin(), candidates.end(), [](float a, float b) { return a > b; });
-                    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+                    yr::sort(candidates.begin(), candidates.end(), [](float a, float b) { return a > b; });
+                    candidates.erase(yr::unique(candidates.begin(), candidates.end()), candidates.end());
                 }
                 if(nextCandidate < candidates.size()) {
                     sz = candidates[nextCandidate++];
@@ -433,7 +433,7 @@ namespace yr {
         // ---- 3. 줄 자리·정렬(첫 글꼴의 지표) ----
         const float lineAscent = ascentEm * sz, lineDescent = descentEm * sz, pitch = pitchEm * sz;
         float longest = 0.0f;
-        for(const Span& sp : spans) { longest = std::max(longest, sp.extent); }
+        for(const Span& sp : spans) { longest = yr::max(longest, sp.extent); }
         const float blockSize = float(spans.size() - 1) * pitch + lineAscent + lineDescent;
         const float boxInline = limit > 0.0f ? limit : longest;
         const float boxBlock = blockLimit > 0.0f ? blockLimit : blockSize;
@@ -445,7 +445,7 @@ namespace yr {
             : (o.verticalAlign == TextVerticalAlign::TOP ? 0.0f : o.verticalAlign == TextVerticalAlign::MIDDLE ? 0.5f : 1.0f);
         const float blockStart = (boxBlock - blockSize) * blockFactor;   // 묶음의 물리 앞 끝(가로: 위, 세로: 왼쪽)
         float inlineMin = boxInline;
-        for(const Span& sp : spans) { inlineMin = std::min(inlineMin, (boxInline - sp.extent) * inlineFactor); }
+        for(const Span& sp : spans) { inlineMin = yr::min(inlineMin, (boxInline - sp.extent) * inlineFactor); }
         if(vertical) {
             contentX_ = blockStart;
             contentWidth_ = blockSize;

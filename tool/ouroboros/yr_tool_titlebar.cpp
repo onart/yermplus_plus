@@ -5,7 +5,7 @@
 #include "../../src/ui/yr_ui_root.h"
 #include "../../src/ui/yr_ui_values.h"
 
-#include <algorithm>
+#include "../../src/core/yr_algorithm.h"
 #include <cmath>
 #include "../../src/core/yr_string.h"
 
@@ -76,7 +76,7 @@ namespace yr::tool {
         const float s = r->scale();
         const ui::Rect& rc = rect();
         const float bw = std::round(buttonWidth_ * s);
-        const float t = std::max(1.0f, std::round(s));    // 선 굵기
+        const float t = yr::max(1.0f, std::round(s));    // 선 굵기
         const float g = std::round(10.0f * s);            // 기호 상자
         const Part parts[3] = { Part::CLOSE, Part::MAXIMIZE, Part::MINIMIZE };
         for (int i = 0; i < 3; ++i) {
@@ -205,15 +205,15 @@ namespace yr::tool {
             return r;
         }
         if (mode_ & LEFT) {
-            r.width = std::max(minWidth, start_.width - dx);
+            r.width = yr::max(minWidth, start_.width - dx);
             r.x = start_.x + start_.width - r.width;
         }
-        else if (mode_ & RIGHT) { r.width = std::max(minWidth, start_.width + dx); }
+        else if (mode_ & RIGHT) { r.width = yr::max(minWidth, start_.width + dx); }
         if (mode_ & TOP) {
-            r.height = std::max(minHeight, start_.height - dy);
+            r.height = yr::max(minHeight, start_.height - dy);
             r.y = start_.y + start_.height - r.height;
         }
-        else if (mode_ & BOTTOM) { r.height = std::max(minHeight, start_.height + dy); }
+        else if (mode_ & BOTTOM) { r.height = yr::max(minHeight, start_.height + dy); }
         return r;
     }
 }
