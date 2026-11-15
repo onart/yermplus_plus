@@ -377,7 +377,8 @@ namespace yr {
                 ReadbackCallback callback = nullptr;
                 void* user = nullptr;
                 WGPUBuffer staging{};                      // MapRead | CopyDst. 끝나면 놓음
-                uint64_t stagingSize = 0;
+                uint64_t stagingSize = 0;                  // 버퍼 용량(풀에 돌려줄 때). 풀에서 고른 버퍼는 요청보다 클 수 있음
+                uint64_t mapSize = 0;                      // mapAsync 로 맵한 바이트 — getMappedRange 는 이 범위만(넘으면 실패)
                 bool mapped = false;                       // mapAsync 가 성공으로 끝남
                 bool lost = false;                         // 맵 실패·디바이스를 놓음 → DEVICE_LOST 로 콜백
                 uint32_t rowPitch = 0;                     // 중간 버퍼의 행 간격(256 정렬). 0 이면 꽉 찬 바이트(버퍼 원본)
@@ -3609,13 +3610,14 @@ namespace yr {
                 p.stagingSize = staging.capacity;
                 p.rowPitch = rowPitch;
                 p.meta = meta;
+                p.mapSize = alignUp(yr::max<uint64_t>(bytes, 4), 4);
                 ctx->readbacks.pushBack(p);
                 WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
                 cb.mode = WGPUCallbackMode_AllowSpontaneous;
                 cb.callback = onReadbackMapped;
                 cb.userdata1 = reinterpret_cast<void*>(uintptr_t(p.ticket));
                 cb.userdata2 = reinterpret_cast<void*>(requestSerial);
-                wgpuBufferMapAsync(staging.buffer, WGPUMapMode_Read, 0, size_t(alignUp(yr::max<uint64_t>(bytes, 4), 4)), cb);
+                wgpuBufferMapAsync(staging.buffer, WGPUMapMode_Read, 0, size_t(p.mapSize), cb);
                 detail::setGfxResult(GfxResult::OK);
                 return { p.ticket };
             }
@@ -3951,7 +3953,7 @@ namespace yr {
         Array<uint8_t> packed;
         for(WebGPUContext::PendingReadback& p : done) {
             ReadbackResult res = p.meta;
-            const uint8_t* src = p.mapped && p.staging ? static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(p.staging, 0, size_t(p.stagingSize))) : nullptr;
+            const uint8_t* src = p.mapped && p.staging ? static_cast<const uint8_t*>(wgpuBufferGetConstMappedRange(p.staging, 0, size_t(p.mapSize))) : nullptr;
             if(!src) {
                 res = ReadbackResult{};
                 res.result = GfxResult::DEVICE_LOST;
