@@ -471,7 +471,7 @@ namespace yr::tool {
                     }
                     if (watchWaiting && !humanEditing() && doc) {
                         watchWaiting = false;
-                        const Array<std::string> packs = watchPending.overflow ? Array<std::string>() : watchPending.packs;
+                        const Array<std::string> packs = watchPending.overflow ? Array<std::string>() : std::move(watchPending.packs);
                         watchPending = AssetWatcher::Batch();
                         reloadAssets(packs, [](Json) {});
                     }
@@ -1494,7 +1494,7 @@ namespace yr::tool {
                     std::transform(y.begin(), y.end(), y.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
                     return x == y;
                 };
-                Array<std::string> list = wanted.empty() ? doc->packs() : wanted;
+                Array<std::string> list = wanted.empty() ? doc->packs().clone() : wanted.clone();
                 Array<AssetId> ids;
                 bool fresh = false;
                 for (const std::string& p : list) {

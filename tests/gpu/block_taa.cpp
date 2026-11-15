@@ -384,7 +384,7 @@ namespace yr {
                         const vec3& c = (simMask[p] >> bit) & 1u ? EMISSIVE[2] : EMISSIVE[simFloor[p]];
                         cur[p * 3] = c.x; cur[p * 3 + 1] = c.y; cur[p * 3 + 2] = c.z;
                     }
-                    if (f == 11) { out = cur; for (float& v : out) { v = toHalf(v); } continue; }
+                    if (f == 11) { out = cur.clone(); for (float& v : out) { v = toHalf(v); } continue; }
                     Array<float> next(n * 3);
                     for (uint32_t y = 0; y < H; ++y) {
                         for (uint32_t x = 0; x < W; ++x) {
@@ -418,7 +418,7 @@ namespace yr {
                     }
                     out.swap(next);
                 }
-                sim = out;
+                sim = std::move(out);
             }
 
             Array<float> simB[2], simBCurrent[2];   // B: CPU 로 되풀이한 프레임 9·10 TAA 와 그 이번 색(선형)
@@ -443,8 +443,8 @@ namespace yr {
                             cur[q * 3] = col.x; cur[q * 3 + 1] = col.y; cur[q * 3 + 2] = col.z;
                         }
                     }
-                    if (f >= 9) { simBCurrent[f - 9] = cur; }
-                    if (f == 4) { out = cur; for (float& v : out) { v = toHalf(v); } continue; }
+                    if (f >= 9) { simBCurrent[f - 9] = cur.clone(); }
+                    if (f == 4) { out = cur.clone(); for (float& v : out) { v = toHalf(v); } continue; }
                     Array<float> next(n * 3);
                     for (uint32_t y = 0; y < H; ++y) {
                         for (uint32_t x = 0; x < W; ++x) {
@@ -510,7 +510,7 @@ namespace yr {
                         }
                     }
                     out.swap(next);
-                    if (f >= 9) { simB[f - 9] = out; }
+                    if (f >= 9) { simB[f - 9] = out.clone(); }
                 }
             }
 

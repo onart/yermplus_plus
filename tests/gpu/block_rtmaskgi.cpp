@@ -260,7 +260,7 @@ namespace yr {
                 };
                 if (segment == 0) { return mean <= 0.002; }
                 if (segment == 1) { return mean >= 0.01 && (means[0] < 0.0 || mean >= 10.0 * means[0]); }
-                if (segment == 2) { segment2 = left; return true; }
+                if (segment == 2) { segment2 = std::move(left); return true; }
                 if (segment == 3) {
                     bool ok = means[1] < 0.0 || mean > means[1] * 1.05;
                     if (!segment2.empty()) {

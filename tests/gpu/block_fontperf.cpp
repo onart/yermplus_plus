@@ -163,9 +163,9 @@ namespace yr {
                 YR_LOG("[fontperf] glyphs %zu, lines %zu\n", layout.quads().size(), layout.lines().size());
                 YR_LOG("[fontperf] throughput ms/frame: empty %.3f  static %.3f  relayout+update %.3f\n", perFrame[0], perFrame[1], perFrame[2]);
                 YR_LOG("[fontperf] tick interval median/min ms: empty %.3f/%.3f  static %.3f/%.3f  relayout+update %.3f/%.3f\n",
-                    median(frameEmpty), minimum(frameEmpty), median(frameStatic), minimum(frameStatic), median(frameUpdate), minimum(frameUpdate));
+                    median(frameEmpty.clone()), minimum(frameEmpty), median(frameStatic.clone()), minimum(frameStatic), median(frameUpdate.clone()), minimum(frameUpdate));
                 YR_LOG("[fontperf] layout median/min ms %.3f/%.3f, GlyphRun update (all pages + apply) %.3f/%.3f, samples %zu\n",
-                    median(layoutMs), minimum(layoutMs), median(updateMs), minimum(updateMs), layoutMs.size());
+                    median(layoutMs.clone()), minimum(layoutMs), median(updateMs.clone()), minimum(updateMs), layoutMs.size());
                 return !failed && done == 3 && layout.quads().size() >= GLYPHS;
             }
 

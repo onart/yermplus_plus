@@ -328,7 +328,7 @@ static void runAxis(Ax op, TensorMutView out, TensorView a, uint32_t axis) {
 }
 
 static void testAxis(const Stage& st) {
-    Array<Array<size_t>> shapes = {
+    Array<DeepCopyArray<size_t>> shapes = {
         { 7 }, { 3, 5 }, { 4, 1, 6 }, { 2, 3, 4, 5 }, { 3, 4100 }, { 2, 4100, 3 }, { 1, 9000, 2 }, { 2, 5, 37 },
         { 2, 8193 }, { 4, 33, 17 }, { 3, 2, 70 }, { 1, 1, 1, 1 }, { 5, 4097, 1, 9 },
     };

@@ -239,9 +239,9 @@ namespace yr {
                             for (int c = 0; c < 4; ++c) { v[(size_t(y) * self->W + x) * 4 + c] = half(p + size_t(y) * r.rowBytes + size_t(x) * 8 + c * 2); }
                         }
                     }
-                    if (q->index == 2) { self->surface6 = v; }
+                    if (q->index == 2) { self->surface6 = std::move(v); }
                     else if (self->stage == 0) {
-                        self->surfaceA = v;
+                        self->surfaceA = std::move(v);
                         self->checkSurface();
                         self->stage = 1;
                         if (!self->motionA.empty() && !self->gbufferA.empty()) { self->checkGBuffer(); }

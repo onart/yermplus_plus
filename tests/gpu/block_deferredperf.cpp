@@ -290,7 +290,7 @@ namespace yr {
                 auto add = [this](int r, bool deferred, bool clusters, uint32_t n) {
                     Config c;
                     c.rig = r; c.deferred = deferred; c.clusters = clusters; c.lights = n;
-                    configs.pushBack(c);
+                    configs.pushBack(std::move(c));
                 };
                 for (int r = 0; r < 2; ++r) {
                     add(r, false, false, 32);
@@ -354,7 +354,7 @@ namespace yr {
                 for (const Config& c : configs) {
                     const char* path = c.deferred ? (c.clusters ? "deferred+cl" : "deferred") : (c.clusters ? "forward+" : "forward");
                     YR_LOG("[deferredperf] %-10s  %-11s  %6u  %8.3f  %8.3f%s\n", c.rig == 0 ? "HDR" : "TONEMAPPED", path, c.lights, c.msPerFrame,
-                        median(c.ticks), c.ok ? "" : "  (clusters refused)");
+                        median(c.ticks.clone()), c.ok ? "" : "  (clusters refused)");
                 }
                 return !failed && done == configs.size();
             }

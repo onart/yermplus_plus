@@ -110,7 +110,7 @@ namespace {
     bool run(const Args& a) {
         yrsc::CompileInput in;
         in.path = a.input;
-        in.includeDirs = a.includeDirs;
+        in.includeDirs = a.includeDirs.clone();
         if(!yrsc::stageFromPath(a.input, &in.stage)) {
             std::fprintf(stderr, "%s: 확장자로 단계를 알 수 없습니다(.vert .frag .geom .tesc .tese .comp).\n", a.input.c_str());
             return false;

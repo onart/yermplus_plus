@@ -463,10 +463,10 @@ namespace yrfb {
             out->page.format = TEXTURE_FORMAT_R8_UNORM;
             out->page.width = w;
             out->page.height = h;
-            out->data = r8;
+            out->data = r8.clone();
             uint32_t levels = 1;
             if(st.mips) {   // 2×2 상자 거르기(가장자리는 있는 텍셀만)
-                yr::Array<uint8_t> cur = r8;
+                yr::Array<uint8_t> cur = r8.clone();
                 uint32_t cw = w, ch = h;
                 while(cw > 1 || ch > 1) {
                     const uint32_t nw = std::max(1u, cw / 2), nh = std::max(1u, ch / 2);

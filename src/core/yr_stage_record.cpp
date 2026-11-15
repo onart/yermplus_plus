@@ -10,7 +10,7 @@
 
 namespace yr {
 
-    StageRecord::StageRecord(const StageRecord& r) : version(r.version), nodes(r.nodes), embeds(r.embeds), holderNodes(r.holderNodes) {
+    StageRecord::StageRecord(const StageRecord& r) : version(r.version), nodes(r.nodes.clone()), embeds(r.embeds.clone()), holderNodes(r.holderNodes.clone()) {
         holders.reserve(r.holders.size());
         for (const auto& h : r.holders) { holders.emplaceBack(h->clone()); }
     }

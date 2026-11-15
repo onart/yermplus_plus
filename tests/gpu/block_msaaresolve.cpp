@@ -298,10 +298,10 @@ namespace yr {
                 bool ok = ownOk && done == int(owns.size());
                 // B(이어받은 깊이) 색 == 한 패스 기준 R
                 const Own* ref = find(OwnKind::REF_COLOR);
-                ok = compareColor(framed, ref ? ref->color : Array<uint8_t>{}, "main pass (shared depth LOAD) vs one-pass reference") && ok;
+                ok = compareColor(framed, ref ? ref->color.clone() : Array<uint8_t>{}, "main pass (shared depth LOAD) vs one-pass reference") && ok;
                 const Own* s1 = find(OwnKind::SHARED1);
                 const Own* r1 = find(OwnKind::REF1);
-                ok = compareColor(s1 ? s1->color : Array<uint8_t>{}, r1 ? r1->color : Array<uint8_t>{}, "1-sample shared vs reference") && ok;
+                ok = compareColor(s1 ? s1->color.clone() : Array<uint8_t>{}, r1 ? r1->color.clone() : Array<uint8_t>{}, "1-sample shared vs reference") && ok;
                 // GL 계열: 모드 순서 NEAREST ≥ SAMPLE_ZERO ≥ FARTHEST
                 const Own* dn = find(OwnKind::DEPTH_NEAREST);
                 const Own* dz = find(OwnKind::DEPTH_ZERO);

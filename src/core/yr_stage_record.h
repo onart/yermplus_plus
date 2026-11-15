@@ -122,14 +122,14 @@ namespace yr {
 
     struct StagePartRecord {
         std::string type;
-        Array<StageFieldRecord> fields;
+        DeepCopyArray<StageFieldRecord> fields;
     };
 
     /// 품은 장의 칸 덮어쓰기. node 는 품은 장 안의 열쇠(더 깊이 품었으면 "a/b" 경로)입니다.
     struct StageOverrideRecord {
         std::string node;
         std::string type;
-        Array<StageFieldRecord> fields;
+        DeepCopyArray<StageFieldRecord> fields;
     };
 
     struct StageNodeRecord {
@@ -139,10 +139,10 @@ namespace yr {
         uint64_t id = 0;
         /// 같은 기록 안 부모 노드 번호(자기보다 앞). -1 = 뿌리.
         int32_t parent = -1;
-        Array<StagePartRecord> parts;
+        DeepCopyArray<StagePartRecord> parts;
         /// 품은 장 경로. 빈 것 = 품지 않음.
         std::string embed;
-        Array<StageOverrideRecord> overrides;
+        DeepCopyArray<StageOverrideRecord> overrides;
     };
 
     /// 장 파일의 해석 결과. 노드는 전위 순(부모가 자식보다 앞)입니다.

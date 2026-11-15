@@ -1705,7 +1705,7 @@ namespace yr {
             const bool zMinus1 = c.clip == ClipConvention::Z_MINUS1 || c.clip == ClipConvention::Z_MINUS1_Y_FLIPPED;
             d.pixelToNdc = vec4(kx, ky, zMinus1 ? 2.0f : 1.0f, 0.0f);
         }
-        prevCombos = combos;
+        prevCombos = combos.clone();
         prevViewProjs.resize(combos.size());
         for (size_t i = 0; i < combos.size(); ++i) { prevViewProjs[i] = comboViews[i].viewProj; }
         prevJitter = jitterNow;

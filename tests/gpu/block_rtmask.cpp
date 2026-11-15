@@ -265,7 +265,7 @@ namespace yr {
                 const uint32_t sameLimit = inlineRef ? total / 400 : total / 125;   // 프레임 6·10 의 기준과 차(머리말)
                 if (frame == 6) { return vsRef.over <= sameLimit; }
                 if (frame == 7) {
-                    full = maskPanel;
+                    full = std::move(maskPanel);
                     return vsRef.brighter <= total * 45 / 10000 && vsRef.darker >= total / 500 && vsRef.darker <= total * 4 / 100;
                 }
                 if (frame == 10 && vsRef.over > sameLimit) { return false; }

@@ -27,7 +27,7 @@ namespace yrsc {
     struct CompileInput {
         std::string path;
         yr::ShaderStage stage = yr::ShaderStage::VERTEX;
-        yr::Array<std::string> includeDirs;
+        yr::DeepCopyArray<std::string> includeDirs;
         InputVariant variant = InputVariant::VULKAN;
     };
 

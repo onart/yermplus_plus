@@ -37,6 +37,11 @@ namespace yr::detail {
     }
 
     void arrayFree(void* data) { std::free(data); }
+    void arrayOverflow(size_t needed, size_t capacity) {
+        YR_DEBUG_ALERT("[array] fixed capacity exceeded", needed, capacity);
+        (void)needed;
+        (void)capacity;
+    }
     void arrayCopy(void* dst, const void* src, size_t bytes) { std::memcpy(dst, src, bytes); }
     void arrayMove(void* dst, const void* src, size_t bytes) { std::memmove(dst, src, bytes); }
     void arrayZero(void* dst, size_t bytes) { std::memset(dst, 0, bytes); }

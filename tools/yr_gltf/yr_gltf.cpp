@@ -807,14 +807,14 @@ namespace yrgl {
                 }
                 for(size_t c = n->children_count; c-- > 0;) { stack.pushBack(n->children[c]); }
             }
-            outMeshes.pushBack(m);
+            outMeshes.pushBack(std::move(m));
         }
         else {
             for(size_t i = 0; i < data->meshes_count; ++i) {
                 OutMesh m;
                 m.name = outName(i, data->meshes[i].name);
                 for(size_t p = 0; p < data->meshes[i].primitives_count; ++p) { Instance inst; inst.prim = &data->meshes[i].primitives[p]; m.instances.pushBack(inst); }
-                outMeshes.pushBack(m);
+                outMeshes.pushBack(std::move(m));
             }
         }
 
@@ -872,7 +872,7 @@ namespace yrgl {
                 src.resize(ic);
                 for(size_t i = 0; i < ic; ++i) { src[i] = prim.indices ? uint32_t(cgltf_accessor_read_index(prim.indices, i)) : uint32_t(i); }
                 yr::Array<uint32_t> pi;
-                if(prim.type == cgltf_primitive_type_triangles) { pi = src; pi.resize(pi.size() / 3 * 3); }
+                if(prim.type == cgltf_primitive_type_triangles) { pi = std::move(src); pi.resize(pi.size() / 3 * 3); }
                 else if(prim.type == cgltf_primitive_type_triangle_strip) {
                     for(size_t i = 0; i + 2 < src.size(); ++i) {
                         if(i % 2 == 0) { pi.pushBack(src[i]); pi.pushBack(src[i + 1]); pi.pushBack(src[i + 2]); }
@@ -988,7 +988,7 @@ namespace yrgl {
                     meshopt_optimizeOverdraw(idx.data() + p.first, tmp.data(), p.count, vtx[0].pos, vtx.size(), sizeof(Vtx), 1.05f);
                 }
             }
-            yr::Array<PartInfo> lodParts(parts);          // 단계 × 부분
+            yr::Array<PartInfo> lodParts(parts.clone());          // 단계 × 부분
             yr::Array<float> lodErrors(1, 0.0f);
             const float simplifyScale = meshopt_simplifyScale(vtx[0].pos, vtx.size(), sizeof(Vtx));
             for(uint32_t l = 1; l < args.lods; ++l) {
@@ -1018,7 +1018,7 @@ namespace yrgl {
             }
 
             // ---- 정점 꼴
-            yr::Array<VertexElement> layout = profile;
+            yr::Array<VertexElement> layout = profile.clone();
             yr::Array<uint32_t> offsets(layout.size());
             uint32_t stride = 0;
             if(!args.cpuOnly) {

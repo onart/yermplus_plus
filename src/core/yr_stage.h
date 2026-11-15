@@ -133,12 +133,12 @@ namespace yr {
     struct StageFieldDesc {
         std::string name;
         /// 판이 오르며 바뀐 옛 이름. 읽을 때 지금 이름으로 옮깁니다.
-        Array<std::string> oldNames;
+        DeepCopyArray<std::string> oldNames;
         StageFieldType type = StageFieldType::BOOL;
         /// ENUM 의 밑 타입 크기(1·2·4·8)와 부호.
         uint8_t enumBytes = 0;
         bool enumSigned = false;
-        Array<StageEnumName> enumNames;
+        DeepCopyArray<StageEnumName> enumNames;
         /// 부품 객체 → 칸 주소. nullptr 이면 접근자 칸(set·get)입니다.
         void* (*address)(void* part) = nullptr;
         /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:

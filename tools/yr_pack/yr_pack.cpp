@@ -276,7 +276,7 @@ namespace yrpk {
                 g.bundle = bi->second;
                 g.codec = yr::PackCodec(codec);
                 g.level = level;
-                regions.pushBack(g);
+                regions.pushBack(std::move(g));
                 b.regions.pushBack(ri);
             }
             it.region = ri;
@@ -311,7 +311,7 @@ namespace yrpk {
                 g.raw.insert(g.raw.end(), items[i].data.begin(), items[i].data.end());
             }
             if(g.codec == yr::PackCodec::NONE) {
-                g.stored = g.raw;
+                g.stored = g.raw.clone();
             }
             else if(g.codec == yr::PackCodec::LZ4) {
                 if(g.raw.size() > size_t(LZ4_MAX_INPUT_SIZE)) {

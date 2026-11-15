@@ -457,7 +457,7 @@ namespace yr {
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
                     Array<uint8_t> bytes = readAsset(AssetType::MATERIAL, m.slotPath(i).c_str());
                     uint32_t detail = 0;
-                    Array<uint8_t> copy = bytes;
+                    Array<uint8_t> copy = bytes.clone();
                     if (!AssetLoader<LitMaterial>::decode(lctx, std::move(copy), &ls[i], &detail) || !AssetLoader<DataMaterial>::decode(dctx, std::move(bytes), &ds[i], &detail)) {
                         YR_LOG("[datamesh] decode %s: detail %u\n", m.slotPath(i).c_str(), detail);
                         return false;

@@ -3525,7 +3525,7 @@ namespace yr {
                     ctx->device->CreateShaderResourceView(nullptr, &sd, ctx->cbvSrvGpu.cpu(v.range, i++));
                 }
                 auto next = std::make_unique<VariantList>();
-                if(head) next->items = head->items;
+                if(head) next->items = head->items.clone();
                 next->items.pushBack(v);
                 next->older.reset(head);
                 variants.store(next.release(), std::memory_order_release);
@@ -5835,7 +5835,7 @@ namespace yr {
                             holder->graphicsUse = serial;
                             ctx->releaseWhenDone(holder.release());
                         }
-                        a->builtRefs = a->refs;
+                        a->builtRefs = a->refs.clone();
                         a->dirty = false;
                     }
                     cmd->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);

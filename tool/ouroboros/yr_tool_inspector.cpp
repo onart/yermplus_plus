@@ -132,7 +132,7 @@ namespace yr::tool {
         // ---- 부품마다 칸
         const StageRegistry& reg = doc_->registry();
         Array<std::string> keyed;   // 노드 참조 드롭다운: 장 안 열쇠 있는 노드 경로
-        Array<std::pair<uint64_t, uint64_t>> keyedIds;
+        DeepCopyArray<std::pair<uint64_t, uint64_t>> keyedIds;
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView o = stage.nodeView(i);
             if (detail::EntityInternal::isEmpty(o.entity) || o.path.empty() || o.path[0] == '#' || o.id == 0) { continue; }
@@ -343,7 +343,7 @@ namespace yr::tool {
                     d->setProperty("width", "fill");
                     d->setProperty("focusable", "true");
                     if (!editable) { d->setProperty("enabled", "false"); continue; }
-                    const Array<StageEnumName> table = fd.enumNames;
+                    const DeepCopyArray<StageEnumName> table = fd.enumNames;
                     d->setEventHandler([this, node, partName, fieldName, table](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CHANGE || size_t(ev.value) >= table.size()) { return false; }
                         Stage& s = doc_->stage();
@@ -408,7 +408,7 @@ namespace yr::tool {
                     ui::Element* f = input(r, value.text);
                     assetFields_.pushBack({ f, partName, fieldName });
                     auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
-                    Array<std::string> files;
+                    DeepCopyArray<std::string> files;
                     if (d) {
                         files = doc_->listFiles(nullptr);
                         Array<std::string> names{ "Pick" };
@@ -453,7 +453,7 @@ namespace yr::tool {
             auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
             if (!d) { return; }
             Array<std::string> names{ "Add part" };
-            Array<std::string> parts;
+            DeepCopyArray<std::string> parts;
             for (size_t i = 0; i < reg.partCount(); ++i) {
                 const StageRegistry::Part* p = reg.partAt(i);
                 if (p->get(view.entity)) { continue; }

@@ -476,7 +476,7 @@ namespace yrsc {
                             sp.count = r.arraySize;
                             sp.firstBinding = next;
                             sp.name = r.name;
-                            splits.pushBack(sp);
+                            splits.pushBack(std::move(sp));
                         }
                         next += r.arraySize;
                     }
@@ -623,7 +623,7 @@ namespace yrsc {
         }
 
         bool makeWgsl(const std::string& path, const yr::Array<uint32_t>& spirv, const Layout& layout, std::string* out) {
-            yr::Array<uint32_t> input = spirv;
+            yr::Array<uint32_t> input = spirv.clone();
             if(!splitArraysForWgsl(path, &input, layout)) { return false; }
             if(layout.pushId) {
                 if(layout.usedSetMask & (1u << yr::SHADER_WGSL_PUSH_GROUP)) {
@@ -763,7 +763,7 @@ namespace yrsc {
             std::fprintf(stderr, "%s: GLSL 과 ESSL 의 결합 쌍 표가 다릅니다(도구 버그).\n", path.c_str());
             ok = false;
         }
-        out->combinedPairs = havePairs[0] ? pairs[0] : pairs[1];
+        out->combinedPairs = (havePairs[0] ? pairs[0] : pairs[1]).clone();
 
         // ESSL_FETCH: fetch 판에서 만든 ESSL 의 입력 첨부 출력 변수를 inout 으로 고치고 확장을 켭니다. 결합 쌍 표는 ESSL 의 것을 같이 씁니다
         // (입력 첨부의 쌍만 이 판에 없음).

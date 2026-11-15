@@ -778,7 +778,7 @@ namespace yr::ui {
 
     void Dropdown::setOptions(const Array<std::string>& options) {
         close();
-        options_ = options;
+        options_ = options.clone();
         codeOptions_ = true;
         if (selected_ >= options_.size()) { selected_ = 0; }
         setShownOverride(options_.empty() ? std::string_view() : std::string_view(options_[selected_]));

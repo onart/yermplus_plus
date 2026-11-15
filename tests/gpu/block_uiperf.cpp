@@ -106,8 +106,8 @@ namespace yr {
                 const char* names[3] = { "static (reuse)", "relayout, batched", "relayout, per item" };
                 for (int p = 0; p < 3; ++p) {
                     YR_LOG("[uiperf] %-18s update %.3f/%.3f  build %.3f/%.3f  record %.3f/%.3f ms (median/min)  items %u runs %u draws %u  tick %.3f/%.3f ms\n",
-                        names[p], median(updateMs[p]), minimum(updateMs[p]), median(buildMs[p]), minimum(buildMs[p]), median(recordMs[p]), minimum(recordMs[p]),
-                        items[p], runs[p], draws[p], median(ticks[p]), minimum(ticks[p]));
+                        names[p], median(updateMs[p].clone()), minimum(updateMs[p]), median(buildMs[p].clone()), minimum(buildMs[p]), median(recordMs[p].clone()), minimum(recordMs[p]),
+                        items[p], runs[p], draws[p], median(ticks[p].clone()), minimum(ticks[p]));
                 }
                 return true;
             }

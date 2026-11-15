@@ -314,7 +314,7 @@ namespace yr {
                 bool ok = deferredVsPlus.over <= total / 200 && plusVsForward.darker <= total / 2000;
                 if (frame == 6) { ok = ok && plusVsForward.over <= total / 2000; }
                 if (frame == 7) {
-                    for (uint32_t k = 0; k < 3; ++k) { full[k] = panel[k]; }
+                    for (uint32_t k = 0; k < 3; ++k) { full[k] = std::move(panel[k]); }
                     return ok;
                 }
                 if (full[0].empty()) { YR_LOG("[rtmaskpath] frame %u: no frame 7 reference (capture 7 too) — not judged\n", frame); return ok; }

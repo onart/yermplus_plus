@@ -284,7 +284,7 @@ namespace yr::detail {
         }
 
         void becomeReady(Record* rec, ErasedRef* ref) {
-            if (trackDeps) { rec->sources = rec->depIds; }
+            if (trackDeps) { rec->sources = std::move(rec->depIds); }
             rec->ready = true;
             rec->decoded = false;
             rec->depIds.clear();
@@ -730,7 +730,7 @@ namespace yr::detail {
                     continue;
                 }
                 for (auto& [s, old] : swapped) {
-                    if (trackDeps) { s->live->sources = s->depIds; }
+                    if (trackDeps) { s->live->sources = std::move(s->depIds); }
                     report.swapped.pushBack(s->id);
                     delete old;   // 옛 내용(GPU 는 지연 해제)
                 }

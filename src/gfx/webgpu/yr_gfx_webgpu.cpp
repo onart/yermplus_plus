@@ -110,8 +110,8 @@ namespace yr {
         /// 세트 하나의 텍스처·샘플러 종류(바인드 그룹 레이아웃 열쇠의 일부). 원소마다입니다: 텍스처·샘플러 변수가 여럿이면(yr_shader_format.h
         /// "바인딩 모델" — 2D·3D·깊이를 한 세트에) 원소마다 종류가 다를 수 있습니다. 배열 하나의 원소끼리는 같은 종류입니다(WGSL 이 풀어도 같은 타입).
         struct SetKinds {
-            Array<TextureKind> textures;   // SAMPLED_TEXTURE 원소마다
-            Array<SamplerKind> samplers;   // SAMPLER 원소마다
+            DeepCopyArray<TextureKind> textures;   // SAMPLED_TEXTURE 원소마다
+            DeepCopyArray<SamplerKind> samplers;   // SAMPLER 원소마다
             bool storage3D = false;              // 저장 텍스처가 3D(texture_storage_3d). 세트 안 저장 텍스처는 변수 하나(도구)
             bool operator==(const SetKinds& o) const { return textures == o.textures && samplers == o.samplers && storage3D == o.storage3D; }
             bool operator!=(const SetKinds& o) const { return !(*this == o); }

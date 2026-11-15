@@ -36,7 +36,7 @@ namespace yr::ui {
         bool has(std::string_view type) const;
 
     private:
-        Array<std::pair<std::string, Factory>> entries_;
+        DeepCopyArray<std::pair<std::string, Factory>> entries_;
     };
 }
 
