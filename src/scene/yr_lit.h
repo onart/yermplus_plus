@@ -60,6 +60,14 @@
 //           알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_probe.*(세트 1 프로브 판,
 //           Material::setProbeViewSet)이고 forward+ 변형은 없습니다. 보기는 View3D::setProbeGI 로 준 프로브 노드의 판(View3D::probeViewSet)으로
 //           그리고, 판이 없으면 그 종류를 그리지 않습니다. 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ProbeIndirectLighting).
+//   화면 공간 LitPipeline 을 만들 때 고릅니다(BitFlags<LitScreenSpace>, spec-09c RT4d). AMBIENT_OCCLUSION 은 SSAO(yr_ambient_occlusion.h)의 가림을
+//           간접광(yrLitAmbient — 반구 환경광 또는 프로브 irradiance)에만 곱합니다(직접광·방출에는 곱하지 않음). HDR 출력·SHADOW_MAP 만 되고(TONEMAPPED·
+//           RAY_QUERY·RAY_MASK 는 판이 없어 알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_screen.*(AMBIENT)
+//           또는 lit_probe_screen.*(PROBES)이고(세트 1 AO 판, Material::setAmbientOcclusionViewSet) forward+ 변형은 없습니다(빛 클러스터를 켠 보기도
+//           블록 경로 — 프로브 판과 같음). 보기는 View3D::setAmbientOcclusion 으로 준 노드의 출력으로 만든 판(View3D::ambientOcclusionViewSet,
+//           PROBES 와 함께면 probeAmbientOcclusionViewSet)으로 그리고 판이 없으면 그 종류를 그리지 않습니다. 가림은 gl_FragCoord 픽셀 그대로 읽으므로
+//           주 패스와 노드 입력이 같은 크기여야 합니다(감지하지 않음). 반투명 면은 뒤 불투명 면의 가림을 읽습니다(알려진 틀림, 마스크 판과 같음).
+//           깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ScreenSpaceComposite).
 //   깊이·법선 선행 배치 입력(ProbeGIInput, ProbeNormalEncoding::OCTAHEDRAL)용 종류 depthNormalPrepass()(앞→뒤, passes() 밖)를 등록합니다.
 //           SOLID 머티리얼은 그 종류에 lit.vert + lit_depth_normal.frag(색 타깃 0 에 정점 법선의 팔면체 RG, 깊이 GREATER·씀)를 받습니다.
 //           노드의 패스는 색 0 이 RG16_FLOAT(GLES·WebGL 은 supportsFormat 으로 묻고, 안 되면 윗단이 RGBA16_FLOAT)·깊이 sampledAfter 이고,
@@ -107,6 +115,13 @@
 //             (View3D::probeViewSet — 보기에 setProbeGI)이고 없으면 그리지 않습니다. 셰이더 deferred_probe.frag(정점 deferred_lighting.vert).
 //             조명 셰이더 변형(클러스터 등)과 무관하게 하나이고, 사용자 deferred 조명 셰이더와도 씁니다. 깊이를 보통 텍스처로 읽으므로
 //             WebGPU 는 아직 안 됩니다(세트 생성 실패 — 후반에 손봄).
+//   화면 공간 합성 ScreenSpaceComposite(spec-09c RT4d): deferred 에서 화면 공간 효과(지금 SSAO)를 누적에 합치는 전체 화면 패스. 사슬을 프로브 가산과
+//             같이 나눕니다: G 버퍼·조명 사슬(누적·기본색·법선·깊이 — SSAO 입력이면 모션도 — sampledAfter·STORE) → AmbientOcclusion → 이 패스(보통
+//             패스, 같은 크기의 HDR 색 타깃 하나) → 톤 매핑. 사슬 텍스처와 가림을 픽셀 그대로 읽어 AMBIENT 판은 누적 − (1 − 가림) × 반구 환경광 ×
+//             기본색, PROBES 판은 누적 + (가림 × 프로브 확산 − 반구 환경광) × 기본색 을 새 타깃에 씁니다(PROBES 판은 ProbeIndirectLighting 자리를
+//             대신함 — 둘을 함께 두지 않음). HDR 판만. 세트 1 은 AMBIENT 면 보기의 보통 판, PROBES 면 프로브 판(없으면 그리지 않음).
+//             셰이더 deferred_screen.frag·deferred_screen_probe.frag(본문 deferred_screen_main.glsl, 정점 deferred_lighting.vert). 깊이를 보통
+//             텍스처로 읽는 것은 프로브 가산과 같습니다.
 //   마스크 판 deferred 의 LitShadowMode::RAY_MASK(spec-09d RTD-b, 사용자 2026-11-13 "사슬 나눔"): 마스크가 G 버퍼의 깊이·법선을 읽어야 하므로
 //             사슬 대신 보통 패스들로 나눕니다:
 //               G 버퍼 패스(gbufferPassOptions — 첨부 넷·깊이 STORE·sampledAfter, 보기가 gbuffer 종류) → RayShadowMask(입력 = 깊이 + 첨부 2,
@@ -181,6 +196,13 @@ namespace yr {
         PROBES,
     };
 
+    /// LitPipeline 의 화면 공간 효과(머리말 "화면 공간", spec-09c RT4d). LitPipeline::create 의 screenSpace 로 고릅니다.
+    enum class LitScreenSpace : uint32_t {
+        /// SSAO 가림을 간접광에 곱함(세트 1 AO 판). HDR 출력·SHADOW_MAP 만.
+        AMBIENT_OCCLUSION = 1,
+        // 뒤에 SSR·접촉 그림자(RT4e~)
+    };
+
     /// LitPipeline 이 켠 것만 등록하는 덧 종류(spec-09c RT4a, 머리말 "깊이 선행 판"·"G 버퍼"). LitPipeline::create 의 extraKinds 로 고르고,
     /// 켜지 않은 종류의 접근자는 빈 ScenePass 이며 머티리얼은 그 종류에 조리법을 두지 않습니다(패스 종류 전역 상한 SCENE_PASS_MAX 를 아낌).
     enum class LitExtraKind : uint32_t {
@@ -240,15 +262,17 @@ namespace yr {
         /// 정점 꼴입니다(머리말 "정점"). 열거형 밖이거나 이미 만든 것과 다르면 알린 뒤 false.
         /// indirect 는 간접광 꼴(머리말 "간접광")이고 이미 만든 것과 다르면 알린 뒤 false 입니다.
         /// extraKinds 는 켠 것만 등록하는 덧 종류(LitExtraKind, 기본 없음)이고 이미 만든 것과 다르거나 TONEMAPPED 에 GBUFFER_MOTION 이면 알린 뒤 false.
+        /// screenSpace 는 화면 공간 효과(머리말 "화면 공간", 기본 없음)이고 이미 만든 것과 다르거나 HDR·SHADOW_MAP 밖이면 알린 뒤 false.
         bool create(LitOutput output = LitOutput::HDR, LitShadowMode shadowMode = LitShadowMode::SHADOW_MAP,
                     LitVertexFormat vertexFormat = LitVertexFormat::FLOAT, LitIndirectMode indirect = LitIndirectMode::AMBIENT,
-                    BitFlags<LitExtraKind> extraKinds = {});
+                    BitFlags<LitExtraKind> extraKinds = {}, BitFlags<LitScreenSpace> screenSpace = {});
         bool isCreated() const noexcept { return static_cast<bool>(white); }
         LitOutput getOutput() const noexcept { return output; }
         LitShadowMode getShadowMode() const noexcept { return shadowMode; }
         LitVertexFormat getVertexFormat() const noexcept { return vertexFormat; }
         LitIndirectMode getIndirectMode() const noexcept { return indirect; }
         BitFlags<LitExtraKind> getExtraKinds() const noexcept { return extra; }
+        BitFlags<LitScreenSpace> getScreenSpace() const noexcept { return screen; }
 
         ScenePass depthPrepass() const noexcept { return kinds[0]; }
         ScenePass opaque() const noexcept { return kinds[1]; }
@@ -324,6 +348,7 @@ namespace yr {
         ShaderModule rayQueryVertexShader;  // RAY_QUERY 판(세트 1 광선 판, SHADOW_MAP 이면 빔) — 조각은 fragmentShader 자리
         ShaderModule rayMaskVertexShader;   // RAY_MASK 판(세트 1 마스크 판, 아니면 빔) — 조각은 fragmentShader 자리
         ShaderModule probeVertexShader;     // PROBES 판(세트 1 프로브 판, AMBIENT 면 빔) — 조각은 fragmentShader 자리
+        ShaderModule screenVertexShader;    // AO 판(세트 1 AO 판·프로브+AO 판, 화면 공간 없으면 빔) — 조각은 fragmentShader 자리
         ShaderModule depthNormalFragmentShader;   // 깊이·법선 선행(lit_depth_normal.frag)
         ShaderModule motionVertexShader;          // 모션 판 정점(lit_motion.vert, spec-09c RT4a)
         ShaderModule depthSurfaceFragmentShader;  // lit_depth_surface.frag
@@ -338,6 +363,7 @@ namespace yr {
         LitVertexFormat vertexFormat = LitVertexFormat::FLOAT;
         LitIndirectMode indirect = LitIndirectMode::AMBIENT;
         BitFlags<LitExtraKind> extra;
+        BitFlags<LitScreenSpace> screen;
     };
 
     /// lit 머티리얼: 값(세트 2 의 정적 UBO)과 텍스처 넷 + 샘플러. 항목에 Material 로 그대로 줍니다(item.setMaterial(&m)).
@@ -638,6 +664,60 @@ namespace yr {
         const View3D* view = nullptr;
         uint32_t sceneIndex = 0;
         int key = 0;
+    };
+
+    /// deferred 화면 공간 합성 패스(머리말 "화면 공간 합성", spec-09c RT4d). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).
+    /// 실행 그래프 노드이고 ExecGraph 를 비공개로 잇습니다(ProbeIndirectLighting 과 같은 꼴).
+    class ScreenSpaceComposite final : ExecGraph, public PassRecorder {
+    public:
+        ScreenSpaceComposite() = default;
+        /// 타깃 노드의 기록 콜백이 이것이면 비웁니다(그래프 연결은 ExecGraph 가 끊음).
+        ~ScreenSpaceComposite() override;
+        ScreenSpaceComposite(const ScreenSpaceComposite&) = delete;
+        ScreenSpaceComposite& operator=(const ScreenSpaceComposite&) = delete;
+
+        /// pipeline 의 간접광 꼴로 셰이더 모듈을 만듭니다(AMBIENT 판·PROBES 판). 이미 같은 꼴로 만들었으면 true, 다른 꼴이면 셰이더를 바꿉니다
+        /// (파이프라인 캐시·세트를 버림). pipeline 은 HDR 출력이고 AMBIENT_OCCLUSION 을 켠 것이어야 합니다(아니면 알린 뒤 false). PROBES 판 블롭이
+        /// 없는 백엔드(GLES·WebGL)는 조용히 false(Graphics::lastResult). 실패면 이전 그대로.
+        bool create(const LitPipeline& pipeline);
+        bool isCreated() const noexcept { return static_cast<bool>(fragmentShader); }
+        /// PROBES 판인가(세트 1 이 프로브 판).
+        bool isProbes() const noexcept { return probes; }
+
+        /// 읽을 텍스처: 사슬의 누적(HDR)·기본색(G 버퍼 첨부 1)·법선(첨부 2)·깊이(D32_FLOAT)와 가림(AmbientOcclusion::output()). 모두 이 패스
+        /// 타깃과 같은 크기여야 합니다(감지하지 않음). 만들기 전이거나 빈 핸들이면 알린 뒤 false, 세트를 만들지 못하면 false(이전 세트 그대로).
+        /// 노드가 입력 크기를 바꾸면(output() 핸들이 바뀜) 다시 부릅니다.
+        bool setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth, const Texture& occlusion);
+
+        /// 카메라·환경광(PROBES 면 프로브 판)을 읽을 보기와 그 씬 번호(세트 1 칸). 보기는 같은 크기의 노드에 addTarget 한 것이어야 하고 PROBES
+        /// 판이면 setProbeGI 한 것이어야 합니다. nullptr 이면 그리지 않습니다. 보기가 이것보다 오래 살아야 합니다(감지하지 않음).
+        void setView(const View3D* view, uint32_t sceneIndex = 0);
+
+        /// 그릴 노드(색 타깃 0 = HDR 결과). 노드의 기록 콜백을 이것으로 하고 key 자리 선행에 이것을 겁니다. 있던 타깃은 먼저 풉니다.
+        /// nullptr·다른 기록 콜백은 알린 뒤 false.
+        bool setTarget(PassGraph* node, int key);
+        void clearTarget();
+
+        /// 공급. 노드가 부릅니다.
+        void record(RenderPass& pass) override;
+
+    private:
+        struct Cached {
+            TargetLayout layout;
+            Pipeline pipeline;   // 비었으면 실패 기록
+        };
+        void execute() override;
+
+        Array<Cached> cache;
+        ShaderModule vertexShader;
+        ShaderModule fragmentShader;
+        Sampler nearest;
+        ShaderResourceSet sourceSet;   // 세트 0: 텍스처 다섯 + 샘플러
+        PassGraph* node = nullptr;
+        const View3D* view = nullptr;
+        uint32_t sceneIndex = 0;
+        int key = 0;
+        bool probes = false;
     };
 }
 

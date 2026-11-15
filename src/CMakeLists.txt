@@ -142,6 +142,7 @@ yr_add_shaders(yr_scene_shaders
             scene/lit_raymask_cluster.vert scene/lit_raymask_cluster.frag scene/ray_shadow_mask_cluster.comp scene/ray_shadow_mask_count.comp scene/ray_shadow_mask_cluster_count.comp scene/lit_probe_raymask.vert scene/lit_probe_raymask.frag
             scene/deferred_lighting_raymask.frag scene/deferred_lighting_raymask_cluster.frag
             scene/lit_probe.vert scene/lit_probe.frag scene/lit_depth_normal.frag scene/lit_motion.vert scene/lit_depth_surface.frag scene/lit_depth_motion.frag scene/lit_depth_surface_motion.frag scene/lit_gbuffer_motion.frag scene/probe_border.comp scene/deferred_probe.frag
+            scene/lit_screen.vert scene/lit_screen.frag scene/lit_probe_screen.vert scene/lit_probe_screen.frag scene/deferred_screen.frag scene/deferred_screen_probe.frag
             scene/probe_place.comp scene/probe_select.comp scene/probe_trace.comp scene/probe_shade.comp
             scene/probe_volume_select.comp scene/probe_volume_shade.comp
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
@@ -206,7 +207,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
                 rq_object.vert rq_object.frag msaa.vert msaa.frag probesynth_mixed.frag probesynth_fill.comp probesynth_probes.comp probesynth_blit.frag storagearray_fill.comp storagearray_seed.comp storagearray_reduce.comp storagearray_show.frag storagecopy_fill3d.comp intformat_write.frag intformat_fetch.frag intformat_float.frag intformat_store.comp intformat_rw.comp
                 probeconv_trace.comp probeconv_dump.comp probeconv_blit.frag rtmaskpath_blit.frag
                 depthpyramid_fill.frag depthpyramid_show.frag depthpyramid_show_atlas.frag
-                ssao_show.frag
+                ssao_show.frag ssaolit_blit.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures

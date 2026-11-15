@@ -55,6 +55,12 @@ struct YrShadow {
 //   프로브+마스크    ProbeParams + 마스크 값 0(한 블록) · 보기 1 · [기록, 단어] 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · 안내 6 · 비교 7 · 선형 8 · 점 9
 //                    (세트마다 정적 UBO·정적 저장 버퍼가 하나 — probe_layout.glsl)
 //   마스크 컴퓨트    보기 0 · TLAS 1 / 클러스터면 보기 0 · 클러스터 1 · TLAS 2(RayShadowMask 의 마스크 패스)
+//   AO           보기 0 · 아틀라스 1 · 가림 2 · 비교 3 · 점 4(YR_SCREEN_AO, spec-09c RT4d — View3D::ambientOcclusionViewSet)
+//   프로브+AO    ProbeParams 0 · 보기 1 · 기록 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · 가림 6 · 비교 7 · 선형 8 · 점 9
+//                (View3D::probeAmbientOcclusionViewSet). AO 판은 클러스터·광선·마스크 판과 함께 쓰지 않습니다.
+#if defined(YR_SCREEN_AO) && (defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY) || defined(YR_RAY_MASK) || defined(YR_PROBE_COMPUTE))
+#error YR_SCREEN_AO with YR_LIGHT_CLUSTERS, YR_RAY_QUERY, YR_RAY_MASK or YR_PROBE_COMPUTE
+#endif
 #ifdef YR_PROBE_GI
 #if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
 #error YR_PROBE_GI with YR_LIGHT_CLUSTERS or YR_RAY_QUERY
@@ -63,6 +69,10 @@ struct YrShadow {
 #ifdef YR_RAY_MASK
 #define YR_RAY_MASK_GUIDE_BINDING 6
 #define YR_RAY_MASK_POINT_BINDING 9
+#endif
+#ifdef YR_SCREEN_AO
+#define YR_SCREEN_AO_BINDING 6
+#define YR_SCREEN_AO_SAMPLER_BINDING 9
 #endif
 #elif defined(YR_RAY_MASK)
 #ifdef YR_RAY_QUERY
@@ -101,6 +111,12 @@ struct YrShadow {
 #define YR_CLUSTER_BINDING 1
 #define YR_ATLAS_BINDING 2
 #define YR_SHADOW_SAMPLER_BINDING 3
+#elif defined(YR_SCREEN_AO)
+#define YR_VIEW_BINDING 0
+#define YR_ATLAS_BINDING 1
+#define YR_SCREEN_AO_BINDING 2
+#define YR_SHADOW_SAMPLER_BINDING 3
+#define YR_SCREEN_AO_SAMPLER_BINDING 4
 #else
 #define YR_VIEW_BINDING 0
 #define YR_ATLAS_BINDING 1
@@ -163,6 +179,15 @@ readonly YR_DYNAMIC_SSBO(1, YR_CLUSTER_BINDING, Clusters) {
 #ifdef YR_ATLAS_BINDING
 layout(set = 1, binding = YR_ATLAS_BINDING) uniform texture2D shadowAtlas;
 layout(set = 1, binding = YR_SHADOW_SAMPLER_BINDING) uniform samplerShadow shadowSampler;
+#endif
+#ifdef YR_SCREEN_AO
+// AO 판(yr_ambient_occlusion.h 머리말 "읽는 계약"): AmbientOcclusion::output()(전체 해상도 R8, 0 = 다 가림·1 = 열림)을 점 샘플러로
+// 픽셀 그대로 읽습니다. 좌표는 gl_FragCoord 행(텍스처 메모리 행 — 백엔드마다 같음, RT4d-a 함정). 간접광(yrLitAmbient)에만 곱합니다.
+layout(set = 1, binding = YR_SCREEN_AO_BINDING) uniform texture2D screenAmbientOcclusion;
+layout(set = 1, binding = YR_SCREEN_AO_SAMPLER_BINDING) uniform sampler screenAmbientOcclusionSampler;
+float yrScreenAmbientOcclusion(vec2 fragCoord) {
+    return texelFetch(sampler2D(screenAmbientOcclusion, screenAmbientOcclusionSampler), ivec2(fragCoord), 0).r;
+}
 #endif
 #ifdef YR_TLAS_BINDING
 layout(set = 1, binding = YR_TLAS_BINDING) uniform accelerationStructureEXT yr_tlas;

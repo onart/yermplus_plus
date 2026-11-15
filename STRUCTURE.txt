@@ -489,11 +489,13 @@ node DEPTH_PYRAMID
   test  gpu/depthpyramid
 
 node AMBIENT_OCCLUSION
-  what  SSAO(AmbientOcclusion, RT4d) — GTAO 반 해상도 → 깊이 가중 흐림 → 시간 누적 → 깊이 인식 업샘플
-  needs SCENE TEMPORAL PROBE_GI DEFERRED VIEW_RAY TONEMAP LOG   # PROBE_GI: ProbeNormalEncoding, DEFERRED: gbuffer.glsl 법선 풀기, TONEMAP: tonemap.vert
-  file  src/scene/yr_ambient_occlusion.h src/scene/yr_ambient_occlusion.cpp src/shaders/scene/ao_*
+  what  SSAO(AmbientOcclusion, RT4d) — GTAO 반 해상도 → 깊이 가중 흐림 → 시간 누적 → 깊이 인식 업샘플, 읽는 쪽(Lit AO 판·ScreenSpaceComposite, RT4d-b)
+  needs SCENE LIT TEMPORAL PROBE_GI DEFERRED VIEW_RAY TONEMAP LOG   # PROBE_GI: ProbeNormalEncoding·프로브+AO 판, DEFERRED: gbuffer.glsl·deferred_lighting.vert, TONEMAP: tonemap.vert
+  file  src/scene/yr_ambient_occlusion.h src/scene/yr_ambient_occlusion.cpp src/shaders/scene/ao_* src/shaders/scene/lit_screen.* src/shaders/scene/lit_probe_screen.* src/shaders/scene/deferred_screen*
+  sym   src/scene/yr_lit.h ScreenSpaceComposite
+  sym   src/scene/yr_lit.cpp ScreenSpaceComposite::*
   sym   src/scene/yr_scene.cpp View3D::setAmbientOcclusion
-  test  gpu/ssao
+  test  gpu/ssao gpu/ssaolit gpu/ssaolit_deferred gpu/ssaolit_probe gpu/ssaolit_deferred_probe
 
 node LIT_ASSET
   what  AssetLoader<LitMaterial>·빌트인 Lit 기술 파일(lit.yrpipe)

@@ -25,6 +25,10 @@
 #include "scene/lit_probe_raymask_frag_yrsh.h"
 #include "scene/lit_probe_vert_yrsh.h"
 #include "scene/lit_probe_frag_yrsh.h"
+#include "scene/lit_screen_vert_yrsh.h"
+#include "scene/lit_screen_frag_yrsh.h"
+#include "scene/lit_probe_screen_vert_yrsh.h"
+#include "scene/lit_probe_screen_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
 #include "scene/lit_motion_vert_yrsh.h"
 #include "scene/lit_depth_surface_frag_yrsh.h"
@@ -39,6 +43,8 @@
 #include "scene/deferred_lighting_cluster_tonemap_frag_yrsh.h"
 #include "scene/deferred_lighting_cluster_tonemap_srgb_frag_yrsh.h"
 #include "scene/deferred_probe_frag_yrsh.h"
+#include "scene/deferred_screen_frag_yrsh.h"
+#include "scene/deferred_screen_probe_frag_yrsh.h"
 #include "scene/deferred_lighting_raymask_frag_yrsh.h"
 #include "scene/deferred_lighting_raymask_cluster_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
@@ -64,7 +70,7 @@ namespace yr {
     };
 
     bool LitPipeline::create(LitOutput output_, LitShadowMode shadowMode_, LitVertexFormat vertexFormat_, LitIndirectMode indirect_,
-                             BitFlags<LitExtraKind> extra_) {
+                             BitFlags<LitExtraKind> extra_, BitFlags<LitScreenSpace> screen_) {
         if (output_ != LitOutput::HDR && output_ != LitOutput::TONEMAPPED) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 출력 꼴", static_cast<uint32_t>(output_));
             return false;
@@ -102,8 +108,18 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: GBUFFER_MOTION 은 HDR 출력만");
             return false;
         }
+        if ((screen_ & ~BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION)).any()) {
+            YR_DEBUG_ALERT("LitPipeline::create: 모르는 화면 공간 효과", screen_.bits());
+            return false;
+        }
+        // 화면 공간 판(머리말 "화면 공간", spec-09c RT4d): TONEMAPPED·RAY_QUERY·RAY_MASK 는 판이 없음
+        if (screen_.any() && (output_ != LitOutput::HDR || shadowMode_ != LitShadowMode::SHADOW_MAP)) {
+            YR_DEBUG_ALERT("LitPipeline::create: 화면 공간 효과는 HDR·SHADOW_MAP 만");
+            return false;
+        }
         if (isCreated()) {
             if (extra_ != extra) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 덧 종류로 만듦"); return false; }
+            if (screen_ != screen) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 화면 공간 효과로 만듦"); return false; }
             if (output_ != output) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 출력 꼴로 만듦"); return false; }
             if (shadowMode_ != shadowMode) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 그림자 꼴로 만듦"); return false; }
             if (vertexFormat_ != vertexFormat) { YR_DEBUG_ALERT("LitPipeline::create: 이미 다른 정점 꼴로 만듦"); return false; }
@@ -113,6 +129,7 @@ namespace yr {
         const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
         const bool mask = shadowMode_ == LitShadowMode::RAY_MASK;
         const bool probes = indirect_ == LitIndirectMode::PROBES;
+        const bool ao = screen_.has(LitScreenSpace::AMBIENT_OCCLUSION);
         if (!kinds[0].isValid()) {
             const ScenePass k[PASS_COUNT + 3] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
@@ -166,18 +183,27 @@ namespace yr {
         // 프로브 판(머리말 "간접광"): 정점·조각 둘 다 세트 1 프로브 판. 컴퓨트·저장 버퍼가 없는 백엔드는 블롭이 없어 모듈 생성이 실패.
         // 마스크 판과 함께면 프로브 마스크 판(lit_probe_raymask.*, RT 판 표시 — RAY_QUERY 없는 백엔드는 UNSUPPORTED).
         ShaderModule pvs;
-        if (probes && vs) {
+        if (probes && !ao && vs) {
             if (mask) { so.data = lit_probe_raymask_vert_yrsh; so.size = lit_probe_raymask_vert_yrsh_size; }
             else { so.data = lit_probe_vert_yrsh; so.size = lit_probe_vert_yrsh_size; }
             pvs = Graphics::createShaderModule(so);
         }
-        if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
+        // AO 판(머리말 "화면 공간"): 정점·조각 둘 다 세트 1 AO 판(PROBES 면 프로브+AO 판 — 블롭이 없는 백엔드는 프로브 판과 같이 실패).
+        ShaderModule svs;
+        if (ao && vs) {
+            if (probes) { so.data = lit_probe_screen_vert_yrsh; so.size = lit_probe_screen_vert_yrsh_size; }
+            else { so.data = lit_screen_vert_yrsh; so.size = lit_screen_vert_yrsh_size; }
+            svs = Graphics::createShaderModule(so);
+        }
+        if (ao && probes) { so.data = lit_probe_screen_frag_yrsh; so.size = lit_probe_screen_frag_yrsh_size; }
+        else if (ao) { so.data = lit_screen_frag_yrsh; so.size = lit_screen_frag_yrsh_size; }
+        else if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
         else if (mask && probes) { so.data = lit_probe_raymask_frag_yrsh; so.size = lit_probe_raymask_frag_yrsh_size; }
         else if (mask) { so.data = lit_raymask_frag_yrsh; so.size = lit_raymask_frag_yrsh_size; }
         else if (probes) { so.data = lit_probe_frag_yrsh; so.size = lit_probe_frag_yrsh_size; }
         else if (output_ == LitOutput::HDR) { so.data = lit_frag_yrsh; so.size = lit_frag_yrsh_size; }
         else { so.data = lit_tonemap_frag_yrsh; so.size = lit_tonemap_frag_yrsh_size; }
-        ShaderModule fs = vs && (!rq || rqvs) && (!mask || probes || rmvs) && (!probes || pvs) ? Graphics::createShaderModule(so) : ShaderModule();
+        ShaderModule fs = vs && (!rq || rqvs) && (!mask || probes || rmvs) && (!probes || ao || pvs) && (!ao || svs) ? Graphics::createShaderModule(so) : ShaderModule();
         ShaderModule fsSrgb;
         if (output_ == LitOutput::TONEMAPPED && fs) {
             so.data = lit_tonemap_srgb_frag_yrsh;
@@ -229,7 +255,7 @@ namespace yr {
         // forward+ 판(머리말 "forward+"): 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다. 마스크 판은 forward+ 마스크 판
         // (lit_raymask_cluster.*, 세트 1 forward+ 마스크 판).
         ShaderModule cvs, cfs, cfsSrgb;
-        const bool clusters = !rq && !probes && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브 판은 forward+ 변형 없음
+        const bool clusters = !rq && !probes && !ao && Graphics::supports(GfxFeature::STORAGE_BUFFER);   // ray query·프로브·AO 판은 forward+ 변형 없음
         if (clusters && extrasOk) {
             if (mask) { so.data = lit_raymask_cluster_vert_yrsh; so.size = lit_raymask_cluster_vert_yrsh_size; }
             else { so.data = lit_cluster_vert_yrsh; so.size = lit_cluster_vert_yrsh_size; }
@@ -261,7 +287,7 @@ namespace yr {
         if (!smp) {
             // RAY_QUERY 를 지원하지 않는 백엔드에서 ray query 판을 고른 것은 윗단이 supports 로 미리 물을 일이라 조용히(원인은 lastReason)
             const bool unsupportedRq = ((rq && !rqvs) || (mask && !probes && !rmvs)) && Graphics::lastResult() == GfxResult::UNSUPPORTED;
-            const bool unsupportedProbes = probes && !pvs;   // 프로브 판 블롭이 없는 백엔드(GLES·WebGL — NO_SHADER_BLOB)
+            const bool unsupportedProbes = probes && (ao ? !svs : !pvs);   // 프로브 판 블롭이 없는 백엔드(GLES·WebGL — NO_SHADER_BLOB)
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !unsupportedRq && !unsupportedProbes) {
                 YR_DEBUG_ALERT("LitPipeline::create: 셰이더·텍스처·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
@@ -271,6 +297,8 @@ namespace yr {
         rayQueryVertexShader = rqvs;
         rayMaskVertexShader = rmvs;
         probeVertexShader = pvs;
+        screenVertexShader = svs;
+        screen = screen_;
         depthNormalFragmentShader = dnfs;
         motionVertexShader = mvs;
         depthSurfaceFragmentShader = dsfs;
@@ -449,6 +477,7 @@ namespace yr {
         // ray query 판(LitShadowMode::RAY_QUERY, 빌트인 조각일 때): 불투명·반투명은 정점도 광선 판이고 세트 1 광선 판으로 그립니다.
         const bool rq = !fragment && pipeline.shadowMode == LitShadowMode::RAY_QUERY;
         const bool mask = !fragment && pipeline.shadowMode == LitShadowMode::RAY_MASK;   // 마스크 판(머리말 "그림자")
+        const bool ao = !fragment && pipeline.screen.has(LitScreenSpace::AMBIENT_OCCLUSION);   // 머리말 "화면 공간"(프로브+AO 판도 이것)
         const bool probes = !fragment && pipeline.indirect == LitIndirectMode::PROBES;   // 머리말 "간접광"
         PipelineCreationOptions po;
         pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
@@ -482,10 +511,12 @@ namespace yr {
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
             if (mask) { po.vertexShader = &pipeline.rayMaskVertexShader; }
             if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
+            if (ao) { po.vertexShader = &pipeline.screenVertexShader; }
             setPass(pipeline.opaque(), po);
             if (rq) { setRayQueryViewSet(pipeline.opaque(), true); }
             if (mask) { setRayShadowMaskViewSet(pipeline.opaque(), true); }
             if (probes) { setProbeViewSet(pipeline.opaque(), true); }
+            if (ao) { setAmbientOcclusionViewSet(pipeline.opaque(), true); }
             po.vertexShader = &pipeline.vertexShader;
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
@@ -544,10 +575,12 @@ namespace yr {
             if (rq) { po.vertexShader = &pipeline.rayQueryVertexShader; }
             if (mask) { po.vertexShader = &pipeline.rayMaskVertexShader; }
             if (probes) { po.vertexShader = &pipeline.probeVertexShader; }
+            if (ao) { po.vertexShader = &pipeline.screenVertexShader; }
             setPass(pipeline.transparent(), po);
             if (rq) { setRayQueryViewSet(pipeline.transparent(), true); }
             if (mask) { setRayShadowMaskViewSet(pipeline.transparent(), true); }
             if (probes) { setProbeViewSet(pipeline.transparent(), true); }
+            if (ao) { setAmbientOcclusionViewSet(pipeline.transparent(), true); }
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
         }
@@ -1340,6 +1373,141 @@ namespace yr {
         d.pipeline = &cached->pipeline;
         d.sets[0] = &sourceSet;
         d.sets[1] = &view->probeViewSet();
+        d.dynamicIndices = &slot;
+        d.dynamicIndexCount = 1;
+        d.push = params;
+        d.pushSize = sizeof(params);
+        d.count = 3;
+        pass.record(d);
+    }
+
+    // ================================================================ ScreenSpaceComposite
+
+    ScreenSpaceComposite::~ScreenSpaceComposite() {
+        if (node && hasSuccessor(node) && node->getRecorder() == this) { node->setRecorder(nullptr); }
+    }
+
+    bool ScreenSpaceComposite::create(const LitPipeline& pipeline) {
+        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR || !pipeline.getScreenSpace().has(LitScreenSpace::AMBIENT_OCCLUSION)) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::create: 만들지 않았거나 HDR·AMBIENT_OCCLUSION 이 아닌 LitPipeline");
+            return false;
+        }
+        const bool probes_ = pipeline.getIndirectMode() == LitIndirectMode::PROBES;
+        if (isCreated() && probes_ == probes) { return true; }
+        ShaderModuleCreationOptions so;
+        so.data = deferred_lighting_vert_yrsh;
+        so.size = deferred_lighting_vert_yrsh_size;
+        ShaderModule vs = Graphics::createShaderModule(so);
+        if (probes_) { so.data = deferred_screen_probe_frag_yrsh; so.size = deferred_screen_probe_frag_yrsh_size; }
+        else { so.data = deferred_screen_frag_yrsh; so.size = deferred_screen_frag_yrsh_size; }
+        ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
+        SamplerCreationOptions sa;
+        sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+        Sampler smp = fs ? Graphics::createSampler(sa) : Sampler();
+        if (!smp) {
+            // 프로브 판 블롭이 없는 백엔드는 조용히(원인은 lastResult)
+            if (!probes_ && Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("ScreenSpaceComposite::create: 셰이더·샘플러를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        vertexShader = vs;
+        fragmentShader = fs;
+        nearest = smp;
+        probes = probes_;
+        cache.clear();
+        sourceSet = ShaderResourceSet();
+        return true;
+    }
+
+    bool ScreenSpaceComposite::setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth,
+                                          const Texture& occlusion) {
+        if (!isCreated() || !accumulation || !baseColor || !normal || !depth || !occlusion) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::setSources: 만들기 전이거나 빈 텍스처");
+            return false;
+        }
+        const Texture* t[5] = { &accumulation, &baseColor, &normal, &depth, &occlusion };
+        const Sampler* s[1] = { &nearest };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &fragmentShader;
+        o.set = 0;
+        o.textures = t;
+        o.textureCount = 5;
+        o.samplers = s;
+        o.samplerCount = 1;
+        ShaderResourceSet made = Graphics::createShaderResourceSet(o);
+        if (!made) { return false; }
+        sourceSet = made;
+        return true;
+    }
+
+    void ScreenSpaceComposite::setView(const View3D* view_, uint32_t sceneIndex_) {
+        view = view_;
+        sceneIndex = sceneIndex_;
+    }
+
+    bool ScreenSpaceComposite::setTarget(PassGraph* node_, int key_) {
+        if (!node_) { YR_DEBUG_ALERT("ScreenSpaceComposite::setTarget: nullptr"); return false; }
+        if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("ScreenSpaceComposite::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
+        clearTarget();
+        node_->setRecorder(this);
+        node_->setPredecessor(key_, static_cast<ExecGraph*>(this));
+        node = node_;
+        key = key_;
+        return true;
+    }
+
+    void ScreenSpaceComposite::clearTarget() {
+        if (node && hasSuccessor(node)) {
+            if (node->getRecorder() == this) { node->setRecorder(nullptr); }
+            if (node->getPredecessor(key) == static_cast<ExecGraph*>(this)) { node->setPredecessor(key, nullptr); }
+        }
+        node = nullptr;
+    }
+
+    void ScreenSpaceComposite::execute() {
+        if (!node || !isCreated()) { return; }
+        const TargetLayout layout = node->getPass().targetLayout();
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { return; }
+        }
+        PipelineCreationOptions po;
+        po.vertexShader = &vertexShader;
+        po.fragmentShader = &fragmentShader;
+        po.cullMode = Culling::NONE;
+        po.depthStencil.depthTest = false;
+        po.depthStencil.depthWrite = false;
+        po.targets = layout;
+        Cached c{ layout, Graphics::createPipeline(po) };
+        if (!c.pipeline) {
+            if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }
+            YR_DEBUG_ALERT("ScreenSpaceComposite: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+        }
+        cache.pushBack(std::move(c));
+    }
+
+    void ScreenSpaceComposite::record(RenderPass& pass) {
+        if (!sourceSet || !view) { return; }
+        const ShaderResourceSet& viewSet = probes ? view->probeViewSet() : view->viewSet();
+        if (!viewSet) { return; }
+        const TargetLayout layout = pass.targetLayout();
+        const Cached* cached = nullptr;
+        for (const Cached& c : cache) {
+            if (c.layout == layout) { cached = &c; break; }
+        }
+        if (!cached || !cached->pipeline) { return; }
+        const uint32_t slot = view->viewSlot(pass, sceneIndex);
+        const ClipConvention c = pass.clipConvention();
+        const float params[4] = {
+            float(pass.rotationQuarters()),
+            (c == ClipConvention::Z_MINUS1 || c == ClipConvention::Z_MINUS1_Y_FLIPPED) ? 1.0f : 0.0f,
+            0.0f,
+            0.0f,
+        };
+        DrawItem d;
+        d.pipeline = &cached->pipeline;
+        d.sets[0] = &sourceSet;
+        d.sets[1] = &viewSet;
         d.dynamicIndices = &slot;
         d.dynamicIndexCount = 1;
         d.push = params;

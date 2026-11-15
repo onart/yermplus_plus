@@ -49,6 +49,10 @@ gpu	temporal	256x144	9	0	0	0	-	-	-	-
 gpu	taa	256x144	40	0.0005	0	0	-	-	android_tol:0.003	백엔드 셋 모두 vulkan 과 float 최대 0.00049(d3d12 14834 px, d3d11·gl3 13·14 px)(사용자 2026-11-15 적용)
 gpu	depthpyramid	256x144	3	0	0	0	-	-	-	블록이 CPU 기준과 텍셀마다 맞춤(RT4c: 여섯 백엔드 틀림 0, MIPS↔ATLAS 차 0)
 gpu	ssao	256x144	1,5,6,7	0.005	0	0	-	-	-	R8 한 단계(0.0044) 차가 d3d11·gl3 에 600~900 px(삼각함수·sqrt 드라이버 차, d3d12 는 0) — 0.005(사용자 2026-11-15); 블록이 CPU 기준(3/255 넘음 ≤ 0.1 %)도 봄
+gpu	ssaolit	256x144	8	0.0025	0	0	-	-	-	forward AO 판(RT4d-b): 블록이 같은 프레임의 켬·끔으로 가림 × 간접광을 봄; d3d11·gl3 가 최대 0.00244(R8 가림 한 단계 × 간접광, ssao 와 같은 차) — 0.0025(사용자 2026-11-15)
+gpu	ssaolit_deferred	256x144	8	0.0025	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred	deferred ScreenSpaceComposite(반구), webgpu 는 건너뜀(깊이를 보통 텍스처로 못 읽음); 허용 차는 ssaolit 과 같음
+gpu	ssaolit_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=forward_probe,ref=d3d12	forward 프로브+AO 판, d3d11·gl3 는 건너뜀(RAY_QUERY 없음 — 그림이 다른 것이 정상); d3d12 가 최대 0.000244(half float 한 칸, 5 px) — 0.0005(사용자 2026-11-15)
+gpu	ssaolit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred_probe,ref=d3d12	deferred 프로브 합성(ProbeIndirectLighting 자리), d3d11·gl3 는 건너뜀; d3d12 가 최대 0.000244(10 px) — 0.0005(사용자 2026-11-15)
 gpu	framestats	-	-	0	0	0	-	-	manual	--show 로 돌려야 함(vsync 시간)
 gpu	mesh	-	-	0	0	0	-	-	android_tol:8	-
 gpu	mesh_flat	-	-	0	0	0	=mesh	-	android_tol:8	그림이 mesh 와 같아야 함

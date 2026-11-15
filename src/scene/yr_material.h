@@ -13,7 +13,7 @@
 //           prepare·pipeline 을 clustered = true 로 부르고, 변형이 있는 종류는 그것으로 만든 파이프라인과 클러스터 판 세트 1 을, 없는
 //           종류는 보통 파이프라인과 보통 세트 1 을 씁니다(판정은 이 머티리얼이 듦 — gfx 에 파이프라인 레이아웃 조회가 없음).
 //   광선    종류마다 세트 1 을 광선 판으로 선언했는지 표시합니다(setRayQueryViewSet). 보기가 그 표시로 세트 1 을 고릅니다(spec-09a RT2).
-//           마스크 판(setRayShadowMaskViewSet, spec-09d RTD)·프로브 판(setProbeViewSet)도 같은 꼴입니다. 반투명 표시(setTranslucent)는 종류와
+//           마스크 판(setRayShadowMaskViewSet, spec-09d RTD)·프로브 판(setProbeViewSet)·AO 판(setAmbientOcclusionViewSet, spec-09c RT4d)도 같은 꼴입니다. 반투명 표시(setTranslucent)는 종류와
 //           무관하게 머티리얼 하나에 하나이고 가속 구조 빌더가 읽습니다(yr_scene.h 머리말 "광선").
 //   캐시    종류마다 (타깃 배치, 클러스터 변형 → 파이프라인)을 둡니다. 파이프라인은 배치를 굳혀 담으므로 배치가 다르면 따로 만듭니다.
 //           prepare(tick)가 없으면 만들고, pipeline(record)은 찾기만 합니다. 조리법을 다시 주거나 빼면 그 종류의 캐시를 버립니다
@@ -75,6 +75,11 @@ namespace yr {
         /// 않습니다. 규칙은 setRayQueryViewSet 과 같습니다.
         bool setRayShadowMaskViewSet(ScenePass kind, bool on);
         bool usesRayShadowMaskViewSet(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].rayMask; }
+        /// 종류 kind 의 셰이더가 세트 1 을 AO 판(보기의 ambientOcclusionViewSet — 프로브 판과 함께면 probeAmbientOcclusionViewSet, light_layout.glsl
+        /// YR_SCREEN_AO — spec-09c RT4d)으로 선언하는가. 켜진 종류는 보기가 AO 판으로 그리고, 판이 없으면(View3D::setAmbientOcclusion 없음·노드가
+        /// 돌지 않음) 그리지 않습니다. 규칙은 setRayQueryViewSet 과 같습니다.
+        bool setAmbientOcclusionViewSet(ScenePass kind, bool on);
+        bool usesAmbientOcclusionViewSet(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].ambientOcclusion; }
         /// 반투명(spec-09d 축 6): 이 머티리얼을 기본으로 둔 항목은 TLAS 인스턴스 마스크가 SCENE_RAY_MASK_TRANSLUCENT 라 그림자 광선에 가리지
         /// 않습니다(그림자 맵 판이 반투명을 아틀라스에 그리지 않는 것과 같은 뜻). 다음 씬 갱신부터. 기본 끔(LitMaterial 은 BLENDED 가 켬).
         void setTranslucent(bool on) noexcept { translucent = on; }
@@ -115,6 +120,7 @@ namespace yr {
             bool rayQuery = false;                     // 세트 1 광선 판(setRayQueryViewSet)
             bool probe = false;                        // 세트 1 프로브 판(setProbeViewSet)
             bool rayMask = false;                      // 세트 1 마스크 판(setRayShadowMaskViewSet)
+            bool ambientOcclusion = false;             // 세트 1 AO 판(setAmbientOcclusionViewSet)
         };
 
         Recipe recipes[SCENE_PASS_MAX];

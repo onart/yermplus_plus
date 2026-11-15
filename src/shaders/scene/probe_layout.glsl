@@ -57,7 +57,11 @@ layout(set = 1, binding = 2, std430) readonly buffer ProbeRecords {
     YrProbeRecord records[];
 } probeRecords;
 #define YR_PROBE_RECORD(i) probeRecords.records[i]
+#ifdef YR_SCREEN_AO
+#define YR_PROBE_SHIFT(a, b) b   // 프로브+AO 판(light_layout.glsl 표): 가림 텍스처 6 이 끼어 비교·선형이 밀림
+#else
 #define YR_PROBE_SHIFT(a, b) a
+#endif
 #endif
 
 layout(set = 1, binding = 3) uniform texture2D shadowAtlas;

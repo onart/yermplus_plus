@@ -4,7 +4,8 @@
 //   YR_LIGHT_CLUSTERS(forward+ 판: 블록의 방향광 뒤 픽셀의 클러스터 목록을 돎, light_layout.glsl 머리),
 //   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의),
 //   YR_RAY_MASK(세트 1 마스크 판: 빛 번호로 읽는 visibility_raymask.glsl 의 yrRayMaskTaps·yrRayMaskVisibility 를 씀, yrVisibility 는 보지 않음.
-//   YR_LIGHT_CLUSTERS 와 함께면 forward+ 마스크 판 — 클러스터 빛의 번호는 방향광 수 + 빛 배열 번호, YR_PROBE_GI 와 함께면 프로브 마스크 판).
+//   YR_LIGHT_CLUSTERS 와 함께면 forward+ 마스크 판 — 클러스터 빛의 번호는 방향광 수 + 빛 배열 번호, YR_PROBE_GI 와 함께면 프로브 마스크 판),
+//   YR_SCREEN_AO(세트 1 AO 판: 간접광 yrLitAmbient 에 픽셀의 화면 공간 가림을 곱함 — 직접광·방출에는 곱하지 않음, spec-09c RT4d).
 //
 // 조명만 바꾸기(예: 셀 셰이딩). 나머지(입력·출력, LitMaterial 의 값·텍스처·세트 2)는 그대로 씁니다:
 //     #version 450
@@ -60,7 +61,11 @@ void main() {
         color += yrLitLight(s, l, radiance);
     }
 #endif
+#ifdef YR_SCREEN_AO
+    color += yrLitAmbient(s) * yrScreenAmbientOcclusion(gl_FragCoord.xy);
+#else
     color += yrLitAmbient(s);
+#endif
     color += s.emissive;
 
 #ifdef YR_LIT_TONEMAP
