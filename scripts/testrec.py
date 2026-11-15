@@ -1929,9 +1929,13 @@ def android_tol(test):
     return tol, allow
 
 
-def run_android(test, tools, snap, dev, build_times, backends=ANDROID_BACKENDS):
-    """android 한 시험: win vulkan 으로 기준 그림을 한 번 찍고, vulkan·gles3 앱을 두 번씩 돌려 비교(웹과 같은 꼴)."""
-    out = os.path.join(ROOT, 'build', 'testrec', 'android', test.name)
+def android_out(test):
+    return os.path.join(ROOT, 'build', 'testrec', 'android', test.name)
+
+
+def android_ref(test):
+    """기준 그림: 같은 블록을 win vulkan 으로 한 번."""
+    out = android_out(test)
     if os.path.isdir(out):
         shutil.rmtree(out)
     ref = os.path.join(out, 'ref')
@@ -1939,21 +1943,28 @@ def run_android(test, tools, snap, dev, build_times, backends=ANDROID_BACKENDS):
     envargs = [x for e in test.env for x in ('--env', e)]
     sh([exe_path(MSVC_DIR, 'vulkan'), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', ref] + envargs,
        os.path.join(ref, 'vulkan.log'))
+
+
+def android_collect(test, b):
+    """설치된 앱(b)으로 두 번 돌려 그림 해시를 모음. 두 APK 가 같은 패키지라 백엔드마다 한 번 설치하고 시험을 다 돌림."""
+    envargs = [x for e in test.env for x in ('--env', e)]
     args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
-    runs = {}
-    for b in backends:
-        info = {}
-        for r in ('run1', 'run2'):
-            d = os.path.join(out, b, r)
-            if _apk_installed.get(b) != dev[2]:
-                adb('install', '-r', apk_path(b), check=True, timeout=300)
-                _apk_installed[b] = dev[2]
-            rc, summary = android_once(b, args, d)
-            m = SUMMARY.search(summary)
-            imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, ANDROID_FILE[b]))))
-            info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
-                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
-        runs[b] = info
+    info = {}
+    for r in ('run1', 'run2'):
+        d = os.path.join(android_out(test), b, r)
+        rc, summary = android_once(b, args, d)
+        m = SUMMARY.search(summary)
+        imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, ANDROID_FILE[b]))))
+        info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
+                   'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+    return info
+
+
+def run_android(test, tools, snap, dev, build_times, runs):
+    """android 한 시험의 기록: win vulkan 기준 그림과 vulkan·gles3 두 번씩(runs = {백엔드: android_collect})을 비교(웹과 같은 꼴)."""
+    out = android_out(test)
+    ref = os.path.join(out, 'ref')
+    backends = [b for b in ANDROID_BACKENDS if b in runs]
     prev = read_tsv(test.record_path('android'))
     prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
     refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
@@ -2009,9 +2020,6 @@ def run_android(test, tools, snap, dev, build_times, backends=ANDROID_BACKENDS):
     return all(r['result'] == 'pass' for r in rows)
 
 
-_apk_installed = {}
-
-
 def cmd_android(a, snap):
     """--platform android: gpu 시험을 USB 기기의 vulkan·gles3 앱으로. 전체를 GPU 시험 잠금 안에서(설치 포함, gputest_android 와 같음)."""
     tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
@@ -2034,15 +2042,26 @@ def cmd_android(a, snap):
         return p.returncode
     model, gpu = android_device()
     pc = device()
-    dev = (model, gpu, model, pc[0])   # (기기, GPU, 설치 표식, 기준 그림을 찍은 PC GPU)
+    dev = (model, gpu, '-', pc[0])   # (기기, GPU, -, 기준 그림을 찍은 PC GPU)
     configure(False, tools)
     build_times = {'msvc_vulkan': build_target(MSVC_DIR, 'yerm_gputest_vulkan'), 'apk': build_apks()}
     log('build apk %.0fs' % build_times['apk'])
+    for t in tests:
+        android_ref(t)
+    runs = {t.key: {} for t in tests}
+    for b in ANDROID_BACKENDS:
+        mine = [t for t in tests if b in ((v[t.key][2] if t.key in v and v[t.key][2] else None) or ANDROID_BACKENDS)]
+        if not mine:
+            continue
+        adb('install', '-r', apk_path(b), check=True, timeout=300)
+        for t in mine:
+            s0 = time.time()
+            runs[t.key][b] = android_collect(t, b)
+            log('ran   %-22s %s %.0fs' % (t.key + '.android', b, time.time() - s0))
     fails = []
     for t in tests:
-        s0 = time.time()
-        ok = run_android(t, tools, snap, dev, build_times, v[t.key][2] if t.key in v and v[t.key][2] else ANDROID_BACKENDS)
-        log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key + '.android', time.time() - s0))
+        ok = run_android(t, tools, snap, dev, build_times, runs[t.key])
+        log('%-5s %s' % ('ok' if ok else 'FAIL', t.key + '.android'))
         if not ok:
             fails.append(t.key)
     log('끝(android %s): %d 시험, 실패 %d %s, %.0f 초' % (model, len(tests), len(fails), ' '.join(fails), time.time() - t0))
