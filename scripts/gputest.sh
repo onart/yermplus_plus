@@ -32,6 +32,7 @@ dtol=0; dallow=0
 # glyph: fwidth 가 백엔드마다 달라(vulkan·gl3 와 d3d11·d3d12) SDF 경계 픽셀이 8 까지 움직임(비트맵 픽셀은 같음).
 [[ "$BLOCK" == glyph ]] && { dtol=8; }
 [[ "$BLOCK" == ui ]] && { dtol=8; }      # glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
+[[ "$BLOCK" == ssao ]] && { dtol=0.005; }   # GTAO 삼각함수·sqrt 의 드라이버 차가 R8 반올림 경계를 넘어 한 단계(RGBA16F 찍기라 1/255 ≈ 0.0044, 사용자 2026-11-15)
 TOL="${YR_GPUTEST_TOL:-$dtol}"
 DTOL="${YR_GPUTEST_DEPTH_TOL:-0}"
 ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"

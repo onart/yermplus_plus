@@ -3,6 +3,7 @@
 #include "yr_material.h"
 #include "yr_probe_gi.h"
 #include "yr_ray_shadow_mask.h"
+#include "yr_ambient_occlusion.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -1081,6 +1082,7 @@ namespace yr {
     View3D::~View3D() {
         if (probeGI) { probeGI->view = nullptr; }
         if (rayShadowMask) { rayShadowMask->view = nullptr; }
+        if (ambientOcclusion) { ambientOcclusion->view = nullptr; }
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             Array<View3D*>& v = l.scene->views;
@@ -1202,6 +1204,14 @@ namespace yr {
         for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
         probeRayMaskSet = ShaderResourceSet();
         for (const detail::GfxObject*& h : probeRayMaskHandles) { h = nullptr; }
+    }
+
+    void View3D::setAmbientOcclusion(AmbientOcclusion* a) {
+        if (a == ambientOcclusion) { return; }
+        if (ambientOcclusion) { ambientOcclusion->view = nullptr; }
+        if (a && a->view) { a->view->setAmbientOcclusion(nullptr); }
+        ambientOcclusion = a;
+        if (a) { a->view = this; }
     }
 
     void View3D::setRayShadowMask(RayShadowMask* m) {
@@ -2474,6 +2484,9 @@ namespace yr {
             probeRayMaskSet = ShaderResourceSet();
             for (const detail::GfxObject*& h : probeRayMaskHandles) { h = nullptr; }
         }
+
+        // 8h. SSAO(머리말 "SSAO"): 노드에 세트 1 버퍼·첫 씬의 첫 조합 칸·끊김을 줍니다(노드는 그 프레임에만 돎).
+        if (ambientOcclusion) { ambientOcclusion->update(set ? buffer : UniformBuffer(), 0, probeCut); }
 
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는
         //    스왑체인이 아직 없으면(색 NONE) 건너뜁니다. 바로 앞 항목과 같은 머티리얼은 다시 부르지 않습니다.

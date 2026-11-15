@@ -156,6 +156,8 @@
 //           UBO 칸·저장 버퍼 칸 순서이고 둘 다 viewSlot)도 만들고, record 는 마스크 판 항목의 그 종류에 클러스터 변형이 있고 그 조합에 클러스터
 //           칸이 있으면 이 판으로 그립니다(없으면 보통 마스크 판 — 블록 밖 빛은 돌지 않음). 프로브 노드도 있으면 프로브 마스크 판
 //           (probeRayShadowMaskViewSet: light_layout.glsl 표의 "프로브+마스크")을 만들고, 프로브 판과 마스크 판을 함께 쓰는 항목은 이 판으로 그립니다.
+//   SSAO    화면 공간 가림(spec-09c RT4d, yr_ambient_occlusion.h). 윗단이 보기에 노드를 줍니다(setAmbientOcclusion, 보기 하나에 하나). 보기 갱신이
+//           세트 1 버퍼와 칸(첫 씬의 첫 조합 — 노드 입력을 그린 패스의 조합)·끊긴 프레임(cutHistory)을 노드에 줍니다.
 //   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
 //           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
 //           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
@@ -190,6 +192,7 @@ namespace yr {
     class SceneAccelBuilder;
     class ProbeGI;
     class RayShadowMask;
+    class AmbientOcclusion;
 
     /// TLAS 인스턴스 마스크(머리말 "광선", spec-09d 축 6). 그림자 광선(마스크 패스·ray query 인라인 판)은 OPAQUE 만, 프로브 GI 광선은 0xFF.
     constexpr uint8_t SCENE_RAY_MASK_OPAQUE = 0x01;
@@ -1223,6 +1226,10 @@ namespace yr {
         /// 노드의 선행으로 걸면 됨 — yr_ray_shadow_mask.h 머리말 "노드").
         void setRayShadowMask(RayShadowMask* mask);
         RayShadowMask* getRayShadowMask() const noexcept { return rayShadowMask; }
+        /// SSAO 노드(머리말 "SSAO", yr_ambient_occlusion.h). nullptr 이면 뗍니다. 다른 보기에 붙은 노드는 그 보기에서 떼어 옵니다. 노드가 먼저
+        /// 소멸하면 스스로 뗍니다. 다음 보기 갱신부터 노드에 세트 1 버퍼를 줍니다.
+        void setAmbientOcclusion(AmbientOcclusion* ao);
+        AmbientOcclusion* getAmbientOcclusion() const noexcept { return ambientOcclusion; }
         /// 세트 1 마스크 판(머리말 "마스크"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
         const ShaderResourceSet& rayShadowMaskViewSet() const noexcept { return rayMaskSet; }
         /// 세트 1 forward+ 마스크 판(머리말 "마스크", 동적 번호 둘 다 viewSlot). 마스크 판이나 클러스터 판이 없으면 빈 핸들.
@@ -1365,6 +1372,7 @@ namespace yr {
         const detail::GfxObject* probeHandles[17]{};   // 프로브 판에 든 핸들(바뀌면 다시 만듦)
         bool probeAlerted = false;          // 프로브 판 생성 실패 알림을 한 번만
         RayShadowMask* rayShadowMask = nullptr;   // setRayShadowMask
+        AmbientOcclusion* ambientOcclusion = nullptr;   // setAmbientOcclusion
         ShaderResourceSet rayMaskSet;        // 세트 1 마스크 판(rayShadowMaskViewSet)
         const detail::GfxObject* rayMaskHandles[6]{};   // 마스크 판에 든 핸들(바뀌면 다시 만듦)
         ShaderResourceSet rayMaskClusterSet; // 세트 1 forward+ 마스크 판(rayShadowMaskClusterViewSet)
