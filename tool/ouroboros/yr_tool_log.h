@@ -13,7 +13,7 @@
 #include "../../src/ui/yr_ui_components.h"
 
 #include <cstdint>
-#include <mutex>
+#include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_deque.h"
 #include "../../src/core/yr_string.h"
@@ -39,7 +39,7 @@ namespace yr::tool {
 
     private:
         static void sink(LogLevel level, const char* line, size_t length, void* user);
-        std::mutex mutex_;
+        Mutex mutex_;
         Array<Line> pending_;
         LogSink previous_ = nullptr;
         void* previousUser_ = nullptr;

@@ -2,6 +2,7 @@
 #define YR_GENERIC_UPDATE_H_
 
 #include "yr_engine_dll.h"
+#include "yr_mutex.h"
 #if defined(YR_ENGINE_DLL)
 #include <typeinfo>
 #endif
@@ -15,7 +16,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -85,7 +85,7 @@ namespace yr {
         }
 
         Cell* alloc(uint32_t value) {
-            std::lock_guard<Mutex> _(mtx);
+            LockGuard<Mutex> _(mtx);
             const size_t n = blocks.size();
             while (lowHint < n && headerAt(lowHint)->freeCount == 0) { ++lowHint; }
             if (lowHint >= n) { addBlock(); lowHint = blocks.size() - 1; }
@@ -105,7 +105,7 @@ namespace yr {
         }
 
         void free(Cell* c) {
-            std::lock_guard<Mutex> _(mtx);
+            LockGuard<Mutex> _(mtx);
             Header* h = headerOf(c);
             const uint32_t i = static_cast<uint32_t>(c - cellsOf(h));
             c->value = h->freeHead;
@@ -123,7 +123,7 @@ namespace yr {
         /// 절반은 **블록 단위로 올림**합니다. 내림이면 잉여가 블록 하나일 때 0 이 되어 마지막
         /// 블록이 영영 남습니다. 올림이면 쓰지 않는 풀은 창마다 반씩 줄어 결국 전부 내려갑니다.
         void trim() {
-            std::lock_guard<Mutex> _(mtx);
+            LockGuard<Mutex> _(mtx);
             const size_t cap = blocks.size() * CELLS;
             if (cap > peak) {
                 size_t give = ((cap - peak) / CELLS + 1) / 2;
@@ -152,7 +152,7 @@ namespace yr {
 
     private:
         struct NullMutex { void lock() noexcept {} void unlock() noexcept {} };
-        using Mutex = std::conditional_t<atomic == Atomic::Yes, std::mutex, NullMutex>;
+        using Mutex = std::conditional_t<atomic == Atomic::Yes, yr::Mutex, NullMutex>;
 
         CellPool() = default;
 

@@ -188,7 +188,7 @@ namespace yr::tool {
         read_ = readEnd;
         eof_ = false;
         {
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             lines_.clear();
             partial_.clear();
         }
@@ -197,7 +197,7 @@ namespace yr::tool {
             for (;;) {
                 DWORD got = 0;
                 if (!ReadFile(static_cast<HANDLE>(read_), buffer, sizeof(buffer), &got, nullptr) || got == 0) { break; }
-                std::lock_guard<std::mutex> lock(mutex_);
+                LockGuard<Mutex> lock(mutex_);
                 for (DWORD i = 0; i < got; ++i) {
                     const char c = buffer[i];
                     if (c == '\n') {
@@ -208,7 +208,7 @@ namespace yr::tool {
                     else { partial_.pushBack(c); }
                 }
             }
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             if (!partial_.empty()) {
                 if (partial_.back() == '\r') { partial_.popBack(); }
                 lines_.pushBack(std::move(partial_));
@@ -220,7 +220,7 @@ namespace yr::tool {
     }
 
     void ChildProcess::drain(Array<String>* out) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         for (String& l : lines_) { out->pushBack(std::move(l)); }
         lines_.clear();
     }
@@ -283,7 +283,7 @@ namespace yr::tool {
         if (thread_.joinable()) { thread_.join(); }
         stopping_ = false;
         {
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             lines_.clear();
             pendingDetail_.clear();
         }
@@ -295,7 +295,7 @@ namespace yr::tool {
 
     GameBuild::Result GameBuild::poll(Array<String>* out) {
         const Result r = result_;
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         for (String& l : lines_) { out->pushBack(std::move(l)); }
         lines_.clear();
         if (r != Result::RUNNING) {
@@ -312,12 +312,12 @@ namespace yr::tool {
 
     void GameBuild::run(Plan plan) {
         auto say = [this](String line) {
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             lines_.pushBack(std::move(line));
         };
         auto finish = [this](Result r, String detail) {
             {
-                std::lock_guard<std::mutex> lock(mutex_);
+                LockGuard<Mutex> lock(mutex_);
                 pendingDetail_ = std::move(detail);
             }
             result_ = r;

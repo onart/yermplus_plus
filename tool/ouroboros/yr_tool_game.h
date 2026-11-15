@@ -17,8 +17,8 @@
 
 #include <atomic>
 #include <cstdint>
-#include <mutex>
 #include <thread>
+#include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -95,7 +95,7 @@ namespace yr::tool {
         uint32_t pid_ = 0;
         std::thread reader_;
         std::atomic<bool> eof_{ false };
-        std::mutex mutex_;
+        Mutex mutex_;
         Array<String> lines_;
         String partial_;
     };
@@ -153,7 +153,7 @@ namespace yr::tool {
         std::thread thread_;
         std::atomic<bool> stopping_{ false };
         std::atomic<Result> result_{ Result::NONE };
-        std::mutex mutex_;
+        Mutex mutex_;
         Array<String> lines_;
         String detail_, pendingDetail_;
         ChildProcess child_;

@@ -35,7 +35,7 @@
 #include <cstdint>
 #include <functional>
 #include "../../src/core/yr_shared_ptr.h"
-#include <mutex>
+#include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_map.h"
 #include "../../src/core/yr_string.h"
@@ -126,7 +126,7 @@ namespace yr::tool {
         bool empty() const;
 
     private:
-        mutable std::mutex mutex_;
+        mutable Mutex mutex_;
         Array<Item> items_;
     };
 

@@ -9,8 +9,8 @@
 
 #include <atomic>
 #include <cstdint>
-#include <mutex>
 #include <thread>
+#include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -44,7 +44,7 @@ namespace yr::tool {
         void* dir_ = nullptr;
         void* stopEvent_ = nullptr;
         std::thread thread_;
-        std::mutex mutex_;
+        Mutex mutex_;
         Array<Batch> ready_;
     };
 }

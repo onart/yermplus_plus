@@ -63,7 +63,7 @@ namespace yr::tool {
                 const DWORD got = WaitForMultipleObjects(2, waits, FALSE, timeout);
                 if (got == WAIT_OBJECT_0 + 1) { break; }
                 if (got == WAIT_TIMEOUT) {
-                    std::lock_guard<std::mutex> lock(mutex_);
+                    LockGuard<Mutex> lock(mutex_);
                     ready_.pushBack(std::move(pending));
                     pending = Batch();
                     any = false;
@@ -130,12 +130,12 @@ namespace yr::tool {
         CloseHandle(HANDLE(dir_));
         stopEvent_ = nullptr;
         dir_ = nullptr;
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         ready_.clear();
     }
 
     bool AssetWatcher::drain(Batch* out) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         if (ready_.empty()) { return false; }
         *out = Batch();
         // 여러 묶음이 쌓였으면 하나로

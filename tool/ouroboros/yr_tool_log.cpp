@@ -32,7 +32,7 @@ namespace yr::tool {
         size_t n = length;
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) { --n; }
         {
-            std::lock_guard<std::mutex> lock(self->mutex_);
+            LockGuard<Mutex> lock(self->mutex_);
             self->pending_.pushBack(Line{ level, String(line, n) });
         }
         if (self->previous_) { self->previous_(level, line, length, self->previousUser_); }
@@ -41,7 +41,7 @@ namespace yr::tool {
     void LogBuffer::drain(Array<Line>* out) {
         Array<Line> got;
         {
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             got.swap(pending_);
         }
         for (Line& l : got) { out->pushBack(std::move(l)); }

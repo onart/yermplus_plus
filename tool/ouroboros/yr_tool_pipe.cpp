@@ -14,6 +14,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 
 namespace yr::tool {
 
@@ -153,7 +154,7 @@ namespace yr::tool {
                 c->pipe = instance;
                 c->outEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
                 {
-                    std::lock_guard<std::mutex> lock(mutex_);
+                    LockGuard<Mutex> lock(mutex_);
                     c->id = nextId_++;
                     // 끝난 클라이언트를 거둠
                     for (size_t i = clients_.size(); i-- > 0;) {
@@ -254,7 +255,7 @@ namespace yr::tool {
         thread_.join();
         Array<SharedPtrMT<Client>> all;
         {
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             all.swap(clients_);
         }
         for (const SharedPtrMT<Client>& c : all) {
@@ -270,7 +271,7 @@ namespace yr::tool {
     }
 
     void PipeServer::send(uint64_t client, String line) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         for (const SharedPtrMT<Client>& c : clients_) {
             if (c->id != client || !c->alive) { continue; }
             {
@@ -284,7 +285,7 @@ namespace yr::tool {
 
     Array<uint64_t> PipeServer::clients() const {
         Array<uint64_t> out;
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         for (const SharedPtrMT<Client>& c : clients_) {
             if (c->alive) { out.pushBack(c->id); }
         }

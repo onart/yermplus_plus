@@ -132,21 +132,21 @@ namespace yr::tool {
     // ---------------------------------------------------------------- RequestQueue
 
     void RequestQueue::push(uint64_t client, String line, CommandSource source) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         items_.pushBack(Item{ client, std::move(line), source, TimePoint::now() });
     }
 
     void RequestQueue::drain(Array<Item>* out) {
         Array<Item> got;
         {
-            std::lock_guard<std::mutex> lock(mutex_);
+            LockGuard<Mutex> lock(mutex_);
             got.swap(items_);
         }
         for (Item& i : got) { out->pushBack(std::move(i)); }
     }
 
     bool RequestQueue::empty() const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        LockGuard<Mutex> lock(mutex_);
         return items_.empty();
     }
 

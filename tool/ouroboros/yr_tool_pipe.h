@@ -16,8 +16,8 @@
 #include <atomic>
 #include <cstdint>
 #include "../../src/core/yr_shared_ptr.h"
-#include <mutex>
 #include <thread>
+#include "../../src/core/yr_mutex.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -61,7 +61,7 @@ namespace yr::tool {
         void* stopEvent_ = nullptr;
         void* security_ = nullptr;
         std::thread thread_;
-        mutable std::mutex mutex_;
+        mutable Mutex mutex_;
         Array<SharedPtrMT<Client>> clients_;
         uint64_t nextId_ = 1;
     };
