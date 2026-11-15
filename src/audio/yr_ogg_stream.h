@@ -6,7 +6,7 @@
 // 스레드는 가리지 않습니다. 한 객체는 한 스레드에서만 다룹니다.
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_pack_format.h"
 
 namespace yr::detail {
@@ -43,7 +43,7 @@ namespace yr::detail {
         bool ended() const;
     private:
         struct Impl;
-        std::unique_ptr<Impl> impl;
+        UniquePtr<Impl> impl;
     };
 }
 

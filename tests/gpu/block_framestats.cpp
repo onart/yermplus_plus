@@ -11,7 +11,7 @@
 
 #include <chrono>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -25,7 +25,7 @@ namespace yr {
 
             bool setup(PassGraph& target) override {
                 (void)target;
-                screen = std::make_unique<PresentGraph>(Window::getMainWindow());
+                screen = makeUnique<PresentGraph>(Window::getMainWindow());
                 RenderPassCreationOptions so;
                 so.color[0].clear[0] = 0.1f;
                 so.color[0].clear[3] = 1.0f;
@@ -78,7 +78,7 @@ namespace yr {
             }
 
         private:
-            std::unique_ptr<PresentGraph> screen;
+            UniquePtr<PresentGraph> screen;
             std::chrono::steady_clock::time_point phaseStart{};
             FrameStats stats[2]{};
             int phase = 0;

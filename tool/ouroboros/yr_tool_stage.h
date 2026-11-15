@@ -12,7 +12,7 @@
 // 번호를 쓰고, 없으면 이번에만 매깁니다(저장하지 않음).
 
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include <random>
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_map.h"
@@ -76,7 +76,7 @@ namespace yr::tool {
         uint32_t assignIds();
 
     private:
-        std::unique_ptr<StageSceneContext> context_;
+        UniquePtr<StageSceneContext> context_;
         Scene3D<>* scene_ = nullptr;
         bool editing_ = true;
         StageRegistry registry_;

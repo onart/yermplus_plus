@@ -28,7 +28,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -381,8 +381,8 @@ namespace yr {
                 mo.depth.shareFrom = prePass;
                 RenderPass mainPass = prePass ? Graphics::createRenderPass(mo) : RenderPass();
                 if (!mainPass) { YR_LOG("[probegi] passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                preNode = std::make_unique<PassGraph>(prePass);
-                mainNode = std::make_unique<PassGraph>(mainPass);
+                preNode = makeUnique<PassGraph>(prePass);
+                mainNode = makeUnique<PassGraph>(mainPass);
                 view.setProbeGI(&probe);
                 ProbeGIInput in;
                 in.depth = prePass.depthTarget();
@@ -437,7 +437,7 @@ namespace yr {
             LitMaterial mats[3];
             ProbeGI probe;
             SceneAccelBuilder accel;
-            std::unique_ptr<PassGraph> preNode, mainNode;
+            UniquePtr<PassGraph> preNode, mainNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;

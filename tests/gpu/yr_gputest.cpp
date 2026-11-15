@@ -16,7 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -93,10 +93,10 @@ namespace yr {
             Args args;
             std::chrono::steady_clock::time_point startTime;
             const GpuTest::Entry* entry = nullptr;
-            std::unique_ptr<GpuTestBlock> block;
-            std::unique_ptr<PassGraph> node;
+            UniquePtr<GpuTestBlock> block;
+            UniquePtr<PassGraph> node;
             CopyTarget colorTarget, depthTarget;
-            Array<std::unique_ptr<Request>> requests;
+            Array<UniquePtr<Request>> requests;
             uint32_t frame = 0;          // 0 = 아직 setup 전
             uint32_t pending = 0;        // 콜백을 기다리는 읽기 수
             uint32_t written = 0;        // 쓴 이미지 수
@@ -290,7 +290,7 @@ namespace yr {
             }
 
             void request(const CopyTarget& t, uint32_t f, bool depth) {
-                requests.pushBack(std::unique_ptr<Request>(new Request{ this, f, depth }));
+                requests.pushBack(UniquePtr<Request>(new Request{ this, f, depth }));
                 ++pending;
                 Graphics::readback(t, onReadback, requests.back().get());
             }

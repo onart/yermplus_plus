@@ -29,7 +29,7 @@
 #include "probesynth_probes_comp_yrsh.h"
 #include "probesynth_blit_frag_yrsh.h"
 
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 #include <algorithm>
 #include <cmath>
@@ -304,8 +304,8 @@ namespace yr {
                 mo.depth.shareFrom = prePass;
                 RenderPass mainPass = Graphics::createRenderPass(mo);
                 if (!mainPass) { YR_LOG("[probesynth] main pass (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                preNode = std::make_unique<PassGraph>(prePass);
-                mainNode = std::make_unique<PassGraph>(mainPass);
+                preNode = makeUnique<PassGraph>(prePass);
+                mainNode = makeUnique<PassGraph>(mainPass);
 
                 // 씬: 띠 넷(평면, 법선 −Z), 정사영 카메라
                 mat.create(lit, LitMode::SOLID);
@@ -448,8 +448,8 @@ namespace yr {
                 co.subpasses[1].depth = SubpassDepth::INPUT;
                 chain = Graphics::createRenderPassChain(co);
                 if (!chain) { YR_LOG("[probesynth] deferred chain (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                gbufferNode = std::make_unique<SubpassGraph>(chain, 0);
-                lightingNode = std::make_unique<SubpassGraph>(chain, 1);
+                gbufferNode = makeUnique<SubpassGraph>(chain, 0);
+                lightingNode = makeUnique<SubpassGraph>(chain, 1);
                 const ScenePass gk = lit.gbuffer();
                 if (!view.addTarget(gbufferNode.get(), 0, &gk, 1) || !deferredLight.create(lit)) { YR_LOG("[probesynth] deferred G buffer\n"); return false; }
                 deferredLight.setView(&view, 0);
@@ -466,7 +466,7 @@ namespace yr {
                     YR_LOG("[probesynth] ProbeIndirectLighting (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     return false;
                 }
-                addNode = std::make_unique<PassGraph>(addPass);
+                addNode = makeUnique<PassGraph>(addPass);
                 indirect.setView(&view, 0);
                 if (!indirect.setTarget(addNode.get(), 0)) { return false; }
                 addNode->setPredecessor(1, &probe);
@@ -746,7 +746,7 @@ namespace yr {
             LitPipeline lit;
             LitMaterial mat;
             ProbeGI probe;
-            std::unique_ptr<PassGraph> preNode, mainNode;
+            UniquePtr<PassGraph> preNode, mainNode;
             ComputeGraph probesFillNode;
             ProbeFill probeFill;
             StorageBuffer sourceRecords;
@@ -757,8 +757,8 @@ namespace yr {
             Mesh blitQuad;
             // deferred 길
             RenderPassChain chain;
-            std::unique_ptr<SubpassGraph> gbufferNode, lightingNode;
-            std::unique_ptr<PassGraph> addNode;
+            UniquePtr<SubpassGraph> gbufferNode, lightingNode;
+            UniquePtr<PassGraph> addNode;
             DeferredLighting deferredLight;
             ProbeIndirectLighting indirect;
             ShaderResourceSet deferredBlitSet;

@@ -36,7 +36,7 @@
 #include "../core/yr_gfx_resource.h"
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 
 namespace yr {
     class View3D;
@@ -104,7 +104,7 @@ namespace yr {
         struct StageNode final : PassRecorder {
             AmbientOcclusion* owner = nullptr;
             uint32_t stage = 0;
-            std::unique_ptr<PassGraph> node;
+            UniquePtr<PassGraph> node;
             void record(RenderPass& pass) override;
         };
         /// 보기 갱신(View3D, tick)이 부름: 세트 1 버퍼·칸·끊김. 빈 버퍼면 이번 프레임은 돌지 않습니다.

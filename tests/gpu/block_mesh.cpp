@@ -32,7 +32,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -54,13 +54,13 @@ namespace yr {
             Scene3D<> scene;
             Transform3D<> cam, sunT;
             SceneLight<> sun;
-            std::unique_ptr<Transform3D<>[]> nodes;
-            Array<std::unique_ptr<RenderItem3D<>>> items;
+            UniquePtr<Transform3D<>[]> nodes;
+            Array<UniquePtr<RenderItem3D<>>> items;
             // 장 판(mesh_flat·mesh_expand): 장 → 맥락 → 등록표 차례로 사라짐(놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
             StageRegistry registry;
-            std::unique_ptr<StageSceneContext> stageContext;
+            UniquePtr<StageSceneContext> stageContext;
             Stage stage;
-            std::unique_ptr<PassGraph> node;
+            UniquePtr<PassGraph> node;
         };
 
         /// 씬을 만드는 길: 손으로 펼침(mesh), 장 FLAT(mesh_flat), 장 EXPAND(mesh_expand).
@@ -305,7 +305,7 @@ namespace yr {
             /// 노드 트리 → Transform 계층 + 항목(메시 부분마다 하나, 단계 0).
             bool expand(Half& h) {
                 const ModelAsset& m = *h.model;
-                h.nodes = std::make_unique<Transform3D<>[]>(m.nodeCount());
+                h.nodes = makeUnique<Transform3D<>[]>(m.nodeCount());
                 for (uint32_t i = 0; i < m.nodeCount(); ++i) {
                     const ModelNode& n = m.node(i);
                     Transform3D<>& t = h.nodes[i];
@@ -318,7 +318,7 @@ namespace yr {
                     const MeshAsset& mesh = *h.meshes[n.mesh];
                     for (uint32_t p = 0; p < mesh.partCount(); ++p) {
                         const MeshPart& part = mesh.part(0, p);
-                        auto item = std::make_unique<RenderItem3D<>>();
+                        auto item = makeUnique<RenderItem3D<>>();
                         SceneGeometry g;
                         g.mesh = mesh.mesh();
                         g.first = part.first;
@@ -339,7 +339,7 @@ namespace yr {
 
             /// 장 파일로 놓기(손 펼침과 같은 노드 순·부분 순으로 항목을 등록). 머티리얼은 판의 LitMaterial 변환기(방금 등록한 문맥).
             bool place(AssetManager& assets, Half& h) {
-                h.stageContext = std::make_unique<StageSceneContext>(&h.scene);
+                h.stageContext = makeUnique<StageSceneContext>(&h.scene);
                 if (!h.stageContext->registerParts<LitMaterial>(h.registry)) { YR_LOG("[mesh] %s registerParts\n", h.prefix); return false; }
                 const bool flat = placement == MeshPlacement::FLAT;
                 const char* path = h.prefix[2] == 'f' ? (flat ? "stages/mesh_f_flat.yrstage" : "stages/mesh_f_expand.yrstage")
@@ -386,7 +386,7 @@ namespace yr {
                 o.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass rp = Graphics::createRenderPass(o);
                 if (!rp) { YR_LOG("[mesh] half pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                h.node = std::make_unique<PassGraph>(rp);
+                h.node = makeUnique<PassGraph>(rp);
                 if (!h.view.addTarget(h.node.get(), 0, h.lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[mesh] %s addTarget\n", h.prefix); return false; }
                 return true;
             }

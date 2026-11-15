@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
-#include <memory>
+#include "../../core/yr_unique_ptr.h"
 #include "../../core/yr_string.h"
 #include "../../core/yr_array.h"
 
@@ -324,7 +324,7 @@ namespace yr {
         }
 
         // 아래가 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다(실패하면 ctx 만 비우고 owner 가 정리).
-        auto owner = std::make_unique<GLContext>();
+        auto owner = makeUnique<GLContext>();
         ctx = owner.get();
         ctx->generation = ++lastGeneration;
 
@@ -551,7 +551,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->vertexStride = o.vertexStride;
         b->vertexCapacity = o.vertexCount;
@@ -643,7 +643,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
@@ -745,7 +745,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->storage = true;
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
@@ -906,7 +906,7 @@ namespace yr {
             return {};
         }
 
-        auto s = std::make_unique<SamplerObject>();
+        auto s = makeUnique<SamplerObject>();
         s->options = o;
         while(glGetError() != GL_NO_ERROR) {}
         glCreateSamplers(1, &s->sampler);
@@ -1003,7 +1003,7 @@ namespace yr {
             return {};
         }
 
-        auto t = std::make_unique<TextureObject>();
+        auto t = makeUnique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
         t->sampled = true;
@@ -1212,7 +1212,7 @@ namespace yr {
             return {};
         }
 
-        auto m = std::make_unique<ShaderModuleObject>();
+        auto m = makeUnique<ShaderModuleObject>();
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) m->sets[s] = *blob.setLayout(s);
         m->pushSize = blob.pushConstantSize();
         uint32_t pairCount = 0;
@@ -1600,7 +1600,7 @@ namespace yr {
             }
         }
 
-        auto p = std::make_unique<PipelineObject>();
+        auto p = makeUnique<PipelineObject>();
         FixedState& fs = p->state;
         // 감김은 그대로 넣습니다(yr_gfx_resource.h 머리 주석. UPPER_LEFT 가 앞면 판정을 같이 뒤집음 — 위 디바이스 주석)
         fs.cull = o.cullMode != Culling::NONE;
@@ -1828,7 +1828,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
             return {};
         }
-        auto p = std::make_unique<ComputePipelineObject>();
+        auto p = makeUnique<ComputePipelineObject>();
         p->pushSize = csm->pushSize;
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             p->sets[s] = csm->sets[s];
@@ -1922,7 +1922,7 @@ namespace yr {
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
             RenderPass passes[MAX_SUB];
-            std::unique_ptr<ChainPassGraph> nodes[MAX_SUB];
+            UniquePtr<ChainPassGraph> nodes[MAX_SUB];
             uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
 
             /// 서브패스 k 를 기록 콜백 r 로 돕니다(r 이 nullptr 이면 지우기·저장만).
@@ -2050,7 +2050,7 @@ namespace yr {
             return {};
         }
 
-        auto s = std::make_unique<SetObject>();
+        auto s = makeUnique<SetObject>();
         s->layout = desc;
         // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -2413,7 +2413,7 @@ namespace yr {
             }
         }
 
-        auto p = std::make_unique<RenderPassObject>();
+        auto p = makeUnique<RenderPassObject>();
         p->options = o;
         for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
         p->options.depth.shareFrom = RenderPass{};
@@ -2443,7 +2443,7 @@ namespace yr {
                 Texture& slot = isDepth ? (body ? p->msaaDepth : p->depth) : (body ? p->msaaColors[t] : p->colors[t]);
                 if(role == 0 && borrowed[t]) slot = borrowed[t];
                 else {
-                    auto tex = std::make_unique<TextureObject>();
+                    auto tex = makeUnique<TextureObject>();
                     tex->width = o.width;
                     tex->height = o.height;
                     tex->internalFormat = toGLFormat(format).internal;
@@ -2956,7 +2956,7 @@ namespace yr {
                     glNamedBufferStorage(buffer, GLsizeiptr(size), nullptr, 0);
                     return glGetError();
                 }
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->width = width;
                 t->height = height;
                 t->sampled = true;
@@ -3122,7 +3122,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::COLOR;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 읽히므로 버퍼
         c->format = format;
@@ -3166,7 +3166,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::DEPTH;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이도 직접 읽힘
         c->format = format;
@@ -3210,7 +3210,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
         c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 읽히므로 버퍼
@@ -3241,7 +3241,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::BUFFER;
         c->kind = CopyTargetKind::BUFFER;
         c->size = size ? size : total;
@@ -3959,7 +3959,7 @@ namespace yr {
             p->screenOptionsVersion = passOptionsVersion;
 
             // 구성: 크기는 창, 색 타깃 0 은 RGBA8_UNORM, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
-            auto sp = std::make_unique<RenderPassObject>();
+            auto sp = makeUnique<RenderPassObject>();
             sp->screen = true;
             RenderPassCreationOptions& o = sp->options;
             o = *passOptions;
@@ -4038,7 +4038,7 @@ namespace yr {
                 const TextureFormat format = isDepth ? dt.format : SCREEN_FORMAT;
                 const bool sampled = isDepth && dt.sampledAfter;
                 if(msaa) {
-                    auto body = std::make_unique<TextureObject>();
+                    auto body = makeUnique<TextureObject>();
                     body->width = width;
                     body->height = height;
                     body->internalFormat = toGLFormat(format).internal;
@@ -4050,7 +4050,7 @@ namespace yr {
                     (isDepth ? sp->msaaDepth : sp->msaaColors[0]) = Texture(body.release());
                     if(isDepth) continue;
                 }
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->width = width;
                 t->height = height;
                 t->sampled = sampled;
@@ -4485,7 +4485,7 @@ namespace yr {
             return {};
         }
 
-        auto c = std::make_unique<ChainObject>();
+        auto c = makeUnique<ChainObject>();
         c->options = o;
         c->layout = layout;
         c->layoutId = detail::ChainLayout::intern(layout);
@@ -4497,7 +4497,7 @@ namespace yr {
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
-            auto t = std::make_unique<TextureObject>();
+            auto t = makeUnique<TextureObject>();
             t->width = o.width;
             t->height = o.height;
             t->sampled = sampledAfter;
@@ -4523,7 +4523,7 @@ namespace yr {
                 if(j < k) { earlier |= uses; depthEarlier = depthEarlier || depthUse; }
                 if(j > k) { later |= uses; depthLater = depthLater || depthUse; }
             }
-            auto p = std::make_unique<RenderPassObject>();
+            auto p = makeUnique<RenderPassObject>();
             p->options.width = o.width;
             p->options.height = o.height;
             glCreateFramebuffers(1, &p->fbo);
@@ -4575,7 +4575,7 @@ namespace yr {
             p->generation = ctx->generation;
             ctx->live.link(p.get());
             c->passes[k] = RenderPass(p.release());
-            c->nodes[k] = std::make_unique<ChainPassGraph>(c->passes[k]);
+            c->nodes[k] = makeUnique<ChainPassGraph>(c->passes[k]);
         }
         const GLenum err = glGetError();
         if(err != GL_NO_ERROR) {   // 만든 것은 c 와 핸들들이 놓음

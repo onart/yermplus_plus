@@ -16,7 +16,7 @@
 #include "../../src/platform/yr_file.h"
 #include "yr_gputest_stage_material.h"
 #include "yr_gputest_stages_yrpack.h"
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -86,7 +86,7 @@ namespace yr {
             RenderItem3D<> panelItem;
             // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
             StageTestMaterialContext materialContext;
-            std::unique_ptr<AssetManager> assets;
+            UniquePtr<AssetManager> assets;
             StageRegistry registry;
             StageSceneContext stageContext{ &scene };
             Stage stage;
@@ -329,7 +329,7 @@ namespace yr {
 #else
                 const uint32_t threads = 2;
 #endif
-                assets = std::make_unique<AssetManager>(threads);
+                assets = makeUnique<AssetManager>(threads);
                 assets->addLoader<StageRecord>();
                 materialContext.lit = &lit;
                 if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {

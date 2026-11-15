@@ -21,7 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -99,7 +99,7 @@ namespace yr {
                 // 빈 항목은 경계가 없어 씬에 넣지 못하므로 글 A 로 넣고, 1 프레임에 비웁니다.
                 if (!relayout(0)) { return false; }
                 for (uint16_t p : pages) {
-                    auto part = std::make_unique<Part>();
+                    auto part = makeUnique<Part>();
                     part->page = p;
                     if (!part->mat.create(pipe, font, p) || !part->run.update(layout, 0, p)) { YR_LOG("[fontperf] page %u\n", unsigned(p)); return false; }
                     part->run.apply(&part->item);
@@ -185,7 +185,7 @@ namespace yr {
             TextLayoutOptions options;
             String texts[2];
             TextLayout layout;
-            Array<std::unique_ptr<Part>> parts;
+            Array<UniquePtr<Part>> parts;
             Transform2D<> camT;
             Scene2D<> scene;
             View2D view;

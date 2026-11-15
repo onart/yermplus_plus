@@ -24,7 +24,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -97,8 +97,8 @@ namespace yr {
                 RenderPass mp = Graphics::createRenderPass(fo);
                 RenderPass rp = mp ? Graphics::createRenderPass(fo) : RenderPass();
                 if (!rp) { YR_LOG("[rtshadow] half passes (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                mapNode = std::make_unique<PassGraph>(mp);
-                rayNode = std::make_unique<PassGraph>(rp);
+                mapNode = makeUnique<PassGraph>(mp);
+                rayNode = makeUnique<PassGraph>(rp);
                 mapNode->setPredecessor(-5, &atlasNode);
                 rayNode->setPredecessor(-5, &atlasNode);   // 점광·스폿 칸은 ray query 판도 그림자 맵(여기서는 방향광 칸만 있음)
                 if (!buildScatter()) { return false; }
@@ -229,7 +229,7 @@ namespace yr {
             Mesh floorMesh, boxMesh;
             Transform3D<> floorT, boxT[4];
             RenderItem3D<> floorItem, boxItem[4];
-            std::unique_ptr<PassGraph> mapNode, rayNode;
+            UniquePtr<PassGraph> mapNode, rayNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;
@@ -239,8 +239,8 @@ namespace yr {
             // 측정(머리말)
             uint32_t scatterCount = 0;
             bool scatterDynamic = false, scatterUnique = false, noAccel = false;
-            std::unique_ptr<Transform3D<>[]> scatterT;
-            std::unique_ptr<RenderItem3D<>[]> scatterItems;
+            UniquePtr<Transform3D<>[]> scatterT;
+            UniquePtr<RenderItem3D<>[]> scatterItems;
             Array<Mesh> scatterMeshes;
             std::chrono::steady_clock::time_point lastTick;
             double firstFrames[2] = { 0, 0 }, sumMs = 0;
@@ -253,8 +253,8 @@ namespace yr {
                 scatterUnique = env("YR_RTSHADOW_UNIQUE")[0] == '1';
                 noAccel = env("YR_RTSHADOW_NOACCEL")[0] == '1';
                 if (!scatterCount) { return true; }
-                scatterT = std::make_unique<Transform3D<>[]>(scatterCount);
-                scatterItems = std::make_unique<RenderItem3D<>[]>(scatterCount);
+                scatterT = makeUnique<Transform3D<>[]>(scatterCount);
+                scatterItems = makeUnique<RenderItem3D<>[]>(scatterCount);
                 {
                     UploadBatch batch;
                     const uint32_t meshes = scatterUnique ? scatterCount : 1;

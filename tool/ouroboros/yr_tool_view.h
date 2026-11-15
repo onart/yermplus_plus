@@ -10,7 +10,7 @@
 // 패스는 RGBA8(뷰포트 성분이 그림으로 씀 — 겹그리기가 빌려 이어 그림) + 깊이 D32(저장·sampledAfter — 겹그리기가 읽음), LitPipeline TONEMAPPED.
 
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_stage.h"
@@ -37,7 +37,7 @@ namespace yr::tool {
 
         /// 뷰포트 픽셀 크기로 패스 노드를 새로 만듭니다(보기가 그 노드에 기록). 옛 노드는 이 부름 뒤에 놓으십시오(old 로 넘김 —
         /// 선행으로 건 쪽이 새 노드로 바꾼 다음). 실패면 nullptr.
-        PassGraph* resize(uint32_t width, uint32_t height, std::unique_ptr<PassGraph>* old);
+        PassGraph* resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old);
         PassGraph* node() const noexcept { return node_.get(); }
 
         /// 지금 보기 카메라(frame 이 고른 것).
@@ -68,7 +68,7 @@ namespace yr::tool {
         /// 툴 카메라의 말단.
         Transform3D<> toolTransform_;
         Lens lens_;
-        std::unique_ptr<PassGraph> node_;
+        UniquePtr<PassGraph> node_;
         /// 지금 보기 카메라가 붙은 장 카메라의 Transform(없으면 기본).
         const void* attached_ = nullptr;
     };

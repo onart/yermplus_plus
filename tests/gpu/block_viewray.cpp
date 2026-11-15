@@ -20,7 +20,7 @@
 #include "viewray_sweep_frag_yrsh.h"
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -56,7 +56,7 @@ namespace yr {
                 so.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass sp = Graphics::createRenderPass(so);
                 if (!sp) { YR_LOG("[viewray] scene pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                sceneNode = std::make_unique<PassGraph>(sp);
+                sceneNode = makeUnique<PassGraph>(sp);
                 YR_LOG("[viewray] offscreen clip convention %u\n", unsigned(sp.clipConvention()));
                 if (!view.addTarget(sceneNode.get(), 0, &kind, 1)) { YR_LOG("[viewray] addTarget\n"); return false; }
 
@@ -67,7 +67,7 @@ namespace yr {
                 wo.color[0].sampledAfter = true;
                 RenderPass wp = Graphics::createRenderPass(wo);
                 if (!wp) { YR_LOG("[viewray] sweep pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                sweepNode = std::make_unique<PassGraph>(wp);
+                sweepNode = makeUnique<PassGraph>(wp);
                 sweepNode->setRecorder(&sweepRecorder);
                 PipelineCreationOptions sweepOpts;
                 sweepOpts.vertexShader = &fullVs;
@@ -186,7 +186,7 @@ namespace yr {
             Material material;
             ShaderModule vs, fs, fullVs, sweepFs, blitFs;
             Mesh floorMesh, boxMesh;
-            std::unique_ptr<PassGraph> sceneNode, sweepNode;
+            UniquePtr<PassGraph> sceneNode, sweepNode;
             SweepRecorder sweepRecorder;
             UniformBuffer sweepBuffer;
             Pipeline blit;

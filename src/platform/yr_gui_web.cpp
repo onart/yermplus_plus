@@ -5,7 +5,7 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <cstring>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
@@ -27,7 +27,7 @@ namespace yr {
         bool closed = false;
         GUIConfig config{};
         detail::WindowGfx gfx{};
-        std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
+        UniquePtr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
         bool clipboardReading = false;               // navigator.clipboard.readText 를 기다리는 중(Module.yrClip 에 결과)
         int compositionVersion = 0;                  // 마지막으로 읽은 Module.yrCompVer(조합 글이 바뀔 때마다 늚)
         float caret[4] = { -1, -1, -1, -1 };         // 마지막으로 옮긴 숨긴 입력칸 자리(setTextCaret)
@@ -432,7 +432,7 @@ namespace yr {
         if(gui.instance) return pWindow(nullptr);
 
         gui.canvas = YR_CANVAS;
-        gui.input = std::make_unique<detail::InputState>();
+        gui.input = makeUnique<detail::InputState>();
 
         // resizable / decorated / hidden 은 웹에서 의미가 없습니다(캔버스는 늘 보임).
         EM_ASM({ document.title = UTF8ToString($0); }, options.titleu8);

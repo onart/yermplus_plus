@@ -5,6 +5,7 @@
 #include "tool_id_vert_yrsh.h"
 #include "tool_id_frag_yrsh.h"
 #include "tool_mask_frag_yrsh.h"
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -26,7 +27,7 @@ namespace yr::tool {
         return true;
     }
 
-    PassGraph* IdPass::resize(uint32_t width, uint32_t height, std::unique_ptr<PassGraph>* old) {
+    PassGraph* IdPass::resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old) {
         const bool pick = format_ == TextureFormat::R32_UINT;
         RenderPassCreationOptions o;
         o.width = width;
@@ -54,7 +55,7 @@ namespace yr::tool {
         // 배치(포맷·표본 수)는 크기와 무관해 파이프라인은 그대로 씀
         layout_ = pass.targetLayout();
         *old = std::move(node_);
-        node_ = std::make_unique<PassGraph>(pass, this);
+        node_ = makeUnique<PassGraph>(pass, this);
         pixel_ = pixel;
         width_ = width;
         height_ = height;

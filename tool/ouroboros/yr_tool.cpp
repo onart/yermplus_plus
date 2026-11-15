@@ -65,7 +65,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <limits>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
@@ -100,7 +100,7 @@ namespace yr::tool {
         };
         Args gArgs;
         int gExit = 0;
-        std::unique_ptr<Settings> gSettings;
+        UniquePtr<Settings> gSettings;
         Array<String> gSettingsIssues;
 
         /// MCP 를 스스로 처리하는 툴(숨긴 창)의 자기 클라이언트 번호 표식(파이프 클라이언트 번호와 겹치지 않음).
@@ -176,22 +176,22 @@ namespace yr::tool {
             Deque<LogBuffer::Line> history;
             /// 테마가 바뀌어 다음 tick 에 UI 를 다시 만듦.
             bool rebuildWanted = false;
-            std::unique_ptr<AssetManager> assets;
+            UniquePtr<AssetManager> assets;
             AssetRef<ui::Document> document;
             ui::Registry registry = ui::Registry::builtin();
             ui::Root root;
             ui::Input input;
             ui::Renderer renderer;
             ui::DrawList list;
-            std::unique_ptr<PresentGraph> present;
-            std::unique_ptr<PassGraph> uiNode;
+            UniquePtr<PresentGraph> present;
+            UniquePtr<PassGraph> uiNode;
             CopyTarget captureTarget;
             uint32_t pendingReadback = 0;
             bool harnessFailed = false, checkFailed = false;
             // ---- 외부 요청(spec-17 T7): 큐 → 프레임 맨 앞(12-6)·파이프·배치·MCP ----
             RequestQueue queue;
-            std::unique_ptr<Requests> requests;
-            std::unique_ptr<PipeServer> pipe;
+            UniquePtr<Requests> requests;
+            UniquePtr<PipeServer> pipe;
             /// 파이프 클라이언트 번호 → 출처(상태 표시줄 — 요청의 "from").
             Map<uint64_t, CommandSource> clientKinds;
             Array<String> batchLines;
@@ -267,12 +267,12 @@ namespace yr::tool {
             ui::Check* logChecks[3] = {};
             TitleBar* titleBar = nullptr;
             // ---- 장 편집(spec-17 T2): 뷰포트 렌더러·편집 중 장·인스펙터. GPU 를 쓰므로 setup 에서 만듦 ----
-            std::unique_ptr<StageView> view;
-            std::unique_ptr<StageDoc> doc;
+            UniquePtr<StageView> view;
+            UniquePtr<StageDoc> doc;
             Inspector inspector;
             AssetRef<PipelineDescriptor> litDescriptor;
             /// 바꾼 뷰포트 노드(몇 tick 뒤에 놓음 — 앞 프레임이 아직 쓸 수 있음).
-            Array<Pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            Array<Pair<uint32_t, UniquePtr<PassGraph>>> retired;
             uint32_t ticks = 0;
             ui::TreeView* tree = nullptr;
             /// 트리 바로가기 메뉴(R3)와 그것을 연 노드(빈 곳이면 menuNode false).
@@ -661,7 +661,7 @@ namespace yr::tool {
                             if (c->apply(*doc)) { doc->history().push(std::move(c)); }
                         }
                         else {
-                            auto g = std::make_unique<GroupCommand>("remove nodes");
+                            auto g = makeUnique<GroupCommand>("remove nodes");
                             for (uint64_t id : ids) { g->commands.pushBack(InsertCommand::remove(id)); }
                             if (g->apply(*doc)) { doc->history().push(std::move(g)); }   // 실패면 묶음이 스스로 되돌림
                         }
@@ -698,7 +698,7 @@ namespace yr::tool {
                             const uint64_t fromParent = sv.parent == Stage::NONE ? 0 : s.nodeView(sv.parent).id;
                             const uint64_t toParent = newParent == Stage::NONE ? 0 : s.nodeView(newParent).id;
                             if (newParent != Stage::NONE) { expandedNodes.insert(Selection::Node{ 0, toParent }); }
-                            auto c = std::make_unique<MoveCommand>(sv.id, fromParent, fromPosition, toParent, position);
+                            auto c = makeUnique<MoveCommand>(sv.id, fromParent, fromPosition, toParent, position);
                             if (c->apply(*doc)) { doc->history().push(std::move(c)); }
                         }
                     }
@@ -1688,7 +1688,7 @@ namespace yr::tool {
                 if (!renderer.create()) { fail("ui renderer"); return false; }
                 // ---- 애셋(임베드 팩: 글꼴·테마별 스타일·마크업) ----
                 if (!attachAssetPack(ouroboros_ui_yrpack, ouroboros_ui_yrpack_size)) { fail("attachAssetPack"); return false; }
-                assets = std::make_unique<AssetManager>(1);
+                assets = makeUnique<AssetManager>(1);
                 assets->enableReload();   // 고쳐 쓰기(spec-17 T4 — 툴만): 쓰는 쪽을 셈
                 assets->addLoader<Texture>();
                 assets->addLoader<Font>();
@@ -1698,8 +1698,8 @@ namespace yr::tool {
                 assets->addLoader<MeshAsset>();
                 assets->addLoader<ModelAsset>();
                 assets->addLoader<PipelineDescriptor>();
-                registry.add("log-list", [] { return std::unique_ptr<ui::Element>(new LogList()); });
-                registry.add("title-bar", [] { return std::unique_ptr<ui::Element>(new TitleBar()); });
+                registry.add("log-list", [] { return UniquePtr<ui::Element>(new LogList()); });
+                registry.add("title-bar", [] { return UniquePtr<ui::Element>(new TitleBar()); });
 
                 // ---- 그릴 자리 ----
                 if (headless) {
@@ -1710,12 +1710,12 @@ namespace yr::tool {
                     o.color[0].copySource = true;
                     RenderPass pass = Graphics::createRenderPass(o);
                     if (!pass) { fail("capture pass"); return false; }
-                    uiNode = std::make_unique<PassGraph>(pass, this);
+                    uiNode = makeUnique<PassGraph>(pass, this);
                     captureTarget = Graphics::createColorCopyTarget(pass, 0, CopyTargetKind::BUFFER);
                     if (!captureTarget) { fail("capture copy target"); return false; }
                 }
                 else {
-                    present = std::make_unique<PresentGraph>(Window::getMainWindow());
+                    present = makeUnique<PresentGraph>(Window::getMainWindow());
                     RenderPassCreationOptions o;
                     o.color[0].clear[3] = 1.0f;
                     present->setPassOptions(o);
@@ -1724,7 +1724,7 @@ namespace yr::tool {
                     restoreWindow();
                 }
                 // ---- 장 편집(T2): 뷰포트 렌더러(S)·Lit 머티리얼 로더(기술은 임베드 팩의 tool/lit)·등록표(빌트인 → 편집 표식 → 게임) ----
-                view = std::make_unique<StageView>();
+                view = makeUnique<StageView>();
                 if (!view->create()) { fail("stage view"); return false; }
                 // 뷰포트 툴 그리기(T3): 고르기 R32_UINT(G10c 정수 포맷)·윤곽 가림 R8·겹그리기
                 if (!pickPass.create(TextureFormat::R32_UINT) || !maskPass.create(TextureFormat::R8_UNORM) || !overlay.create()) {
@@ -1741,7 +1741,7 @@ namespace yr::tool {
                     litDescriptor = slot.ref();
                 }
                 if (!assets->addLoader<LitMaterial>(LitMaterialLoading{ &view->lit(), litDescriptor.get() })) { fail("LitMaterial loader"); return false; }
-                doc = std::make_unique<StageDoc>();
+                doc = makeUnique<StageDoc>();
 #if defined(YR_ENGINE_DLL)
                 GameModule::sweepTemp();   // 끝난 툴·호스트가 남긴 게임 DLL 사본
                 const GameParts gameParts = nullptr;   // 동적 꼴: 프로젝트를 열고 게임 DLL 을 올린 뒤(gameSwap)
@@ -1750,7 +1750,7 @@ namespace yr::tool {
 #endif
                 if (!doc->create(&view->scene(), assets.get(), gameParts)) { fail("stage registry"); return false; }
                 // 요청 바닥(T7): 파이프·배치·MCP 가 같은 처리기로
-                requests = std::make_unique<Requests>(*this);
+                requests = makeUnique<Requests>(*this);
                 requests->humanWaitSeconds = settings.humanWaitSeconds;
                 inspector.onEdited = [this](bool structure) {
                     if (structure) { treeDirty = inspectorDirty = true; }
@@ -1996,7 +1996,7 @@ namespace yr::tool {
                     if (ev.type == ui::EventType::RESIZE) {
                         if (!(ev.size.x >= 1) || !(ev.size.y >= 1)) { return false; }
                         const uint32_t pw = uint32_t(ev.size.x), ph = uint32_t(ev.size.y);
-                        std::unique_ptr<PassGraph> old, oldPick, oldMask, oldOverlay;
+                        UniquePtr<PassGraph> old, oldPick, oldMask, oldOverlay;
                         PassGraph* n = view->resize(pw, ph, &old);
                         if (!n) { return false; }
                         PassGraph* mask = maskPass.resize(pw, ph, &oldMask);
@@ -2008,7 +2008,7 @@ namespace yr::tool {
                         if (uiNode) { uiNode->setPredecessor(1, last); }
                         if (pickPhase == 1) { pickPhase = 0; }   // 복사 요청은 옛 노드와 함께 버림
                         viewport->setTexture(n->getPass().colorTarget(0));
-                        for (std::unique_ptr<PassGraph>* o : { &old, &oldPick, &oldMask, &oldOverlay }) {
+                        for (UniquePtr<PassGraph>* o : { &old, &oldPick, &oldMask, &oldOverlay }) {
                             if (*o) { retired.pushBack({ ticks + 4, std::move(*o) }); }
                         }
                         return false;
@@ -2113,7 +2113,7 @@ namespace yr::tool {
                             gizmo.endDrag();
                             Stage& s = doc->stage();
                             const char* what = gizmo.mode == GizmoMode::MOVE ? "gizmo move" : gizmo.mode == GizmoMode::ROTATE ? "gizmo rotate" : "gizmo scale";
-                            auto group = std::make_unique<GroupCommand>(what);
+                            auto group = makeUnique<GroupCommand>(what);
                             for (const GizmoNode& g : gizmoNodes) {
                                 const uint32_t k = s.findId(0, g.id);
                                 if (k == Stage::NONE || !gizmoMoved) { continue; }
@@ -2129,7 +2129,7 @@ namespace yr::tool {
                                     if (!s.getField(k, "Transform", fields[f], &after)) { continue; }
                                     bool same = after.kind == before.kind && after.count == before.count;
                                     for (size_t i = 0; same && i < before.count; ++i) { same = std::fabs(after.numbers[i] - before.numbers[i]) <= 1e-7; }
-                                    if (!same) { group->commands.pushBack(std::make_unique<SetFieldCommand>(g.id, "Transform", fields[f], before, after)); }
+                                    if (!same) { group->commands.pushBack(makeUnique<SetFieldCommand>(g.id, "Transform", fields[f], before, after)); }
                                 }
                             }
                             if (group->commands.size() == 1) { doc->history().push(std::move(group->commands[0])); }
@@ -2722,7 +2722,7 @@ namespace yr::tool {
                 pipe.reset();
                 clientKinds.clear();
                 if (!headless && settings.externalAccept) {
-                    pipe = std::make_unique<PipeServer>();
+                    pipe = makeUnique<PipeServer>();
                     if (!pipe->start(PipeServer::nameFor(project.folder), &queue)) { pipe.reset(); }
                 }
                 if (!headless) { layoutDirty = true; }
@@ -2734,7 +2734,7 @@ namespace yr::tool {
             void saveSettings() {
                 // 배치를 UI 에서 읽어 둠(split·tabs 의 나무 그대로)
                 if (dock->childCount() > 0) {
-                    auto top = std::make_unique<DockNode>();
+                    auto top = makeUnique<DockNode>();
                     Array<Pair<ui::Element*, DockNode*>> stack{ { dock->child(0), top.get() } };
                     bool ok = true;
                     while (ok && !stack.empty()) {
@@ -2753,8 +2753,8 @@ namespace yr::tool {
                             n->kind = DockNode::Kind::SPLIT;
                             n->column = s->property("direction", &found) == "column";
                             n->ratio = s->ratio();
-                            n->first = std::make_unique<DockNode>();
-                            n->second = std::make_unique<DockNode>();
+                            n->first = makeUnique<DockNode>();
+                            n->second = makeUnique<DockNode>();
                             stack.pushBack({ panes[1], n->second.get() });
                             stack.pushBack({ panes[0], n->first.get() });
                         }
@@ -2935,7 +2935,7 @@ namespace yr::tool {
             }
         }
         if (!settingsGiven) { a.settings = Settings::defaultPath(); }
-        gSettings = std::make_unique<Settings>();
+        gSettings = makeUnique<Settings>();
         gSettingsIssues.clear();
         if (!a.settings.empty()) { gSettings->load(a.settings, &gSettingsIssues); }   // 틀린 칸은 기본값(이유는 start 뒤 로그로)
 
@@ -2954,7 +2954,7 @@ namespace yr::tool {
     }
 
     void Tool::start(int, char**) {
-        if (!gSettings) { gSettings = std::make_unique<Settings>(); }
+        if (!gSettings) { gSettings = makeUnique<Settings>(); }
         ToolApp* app = new ToolApp();   // 끝낼 때 스스로 지움
         // 설정 쓰기는 렌더 뒤에(배치가 이번 프레임의 입력을 다 받은 뒤). ToolApp 이 먼저 지워지므로 끝낼 때 함께 지웁니다.
         SettingsFlush* flush = new SettingsFlush(app);

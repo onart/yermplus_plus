@@ -1,5 +1,6 @@
 #include "yr_gfx_pass.h"
 #include "yr_log.h"
+#include "yr_unique_ptr.h"
 
 namespace yr {
 
@@ -49,8 +50,8 @@ namespace yr {
     namespace detail {
         namespace {
             /// 사슬 배치 표. 번호 = 칸 + 1. 지우지 않으므로(배치 종류는 적음) 가리키는 포인터가 계속 유효합니다.
-            Array<std::unique_ptr<ChainLayout>>& chainLayouts() {
-                static Array<std::unique_ptr<ChainLayout>> table;
+            Array<UniquePtr<ChainLayout>>& chainLayouts() {
+                static Array<UniquePtr<ChainLayout>> table;
                 return table;
             }
         }
@@ -96,16 +97,16 @@ namespace yr {
 
         uint32_t ChainLayout::intern(const ChainLayout& layout) {
             YR_GFX_TICK_ONLY(0u);
-            Array<std::unique_ptr<ChainLayout>>& table = chainLayouts();
+            Array<UniquePtr<ChainLayout>>& table = chainLayouts();
             for(size_t i = 0; i < table.size(); ++i) {
                 if(*table[i] == layout) { return static_cast<uint32_t>(i + 1); }
             }
-            table.pushBack(std::make_unique<ChainLayout>(layout));
+            table.pushBack(makeUnique<ChainLayout>(layout));
             return static_cast<uint32_t>(table.size());
         }
 
         const ChainLayout* ChainLayout::find(uint32_t id) {
-            Array<std::unique_ptr<ChainLayout>>& table = chainLayouts();
+            Array<UniquePtr<ChainLayout>>& table = chainLayouts();
             if(id == 0 || id > table.size()) { return nullptr; }
             return table[id - 1].get();
         }

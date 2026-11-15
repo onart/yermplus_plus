@@ -20,7 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
-#include <memory>
+#include "../../core/yr_unique_ptr.h"
 #include "../../core/yr_string.h"
 #include "../../core/yr_array.h"
 
@@ -151,8 +151,8 @@ namespace yr {
                 uint32_t pushSize = 0;
                 WGPUPipelineLayout layout{};
             };
-            Array<std::unique_ptr<SetLayoutEntry>> sets;
-            Array<std::unique_ptr<PipelineLayoutEntry>> pipelines;
+            Array<UniquePtr<SetLayoutEntry>> sets;
+            Array<UniquePtr<PipelineLayoutEntry>> pipelines;
 
             /// 열쇠 하나의 세트 레이아웃(없으면 만듦). WebGPU 의 생성은 실패해도 오류 객체를 돌려주므로 늘 성공으로 봅니다.
             /// l 에서는 타입별 개수와 저장 리소스 정보만 열쇠로 씁니다(레지스터 칸은 백엔드마다라 보지 않음).
@@ -164,7 +164,7 @@ namespace yr {
                         && e->storageTextureAccess == l.storageTextureAccess && e->storageArray == l.storageArray && e->sampleType == l.sampleType
                         && e->depthLoadTextures == l.depthLoadTextures) return e.get();
                 }
-                auto e = std::make_unique<SetLayoutEntry>();
+                auto e = makeUnique<SetLayoutEntry>();
                 std::memcpy(e->count, count, sizeof(e->count));
                 e->readonlyStorage = l.readonlyStorage;
                 e->storageTextureFormat = l.storageTextureFormat;
@@ -242,7 +242,7 @@ namespace yr {
                 for(const auto& e : pipelines) {
                     if(e->setCount == setCount && e->pushSize == pushSize && std::equal(setLayouts, setLayouts + setCount, e->sets)) return e.get();
                 }
-                auto e = std::make_unique<PipelineLayoutEntry>();
+                auto e = makeUnique<PipelineLayoutEntry>();
                 std::copy(setLayouts, setLayouts + setCount, e->sets);
                 e->setCount = setCount;
                 e->pushSize = pushSize;
@@ -610,7 +610,7 @@ namespace yr {
             LOGWITH("WebGPU is not available in this browser");
             return false;
         }
-        auto owner = std::make_unique<WebGPUContext>();
+        auto owner = makeUnique<WebGPUContext>();
         owner->instance = wgpuCreateInstance(nullptr);
         if(!owner->instance) {
             LOGWITH("Failed to create WebGPU instance");
@@ -799,7 +799,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->vertexStride = o.vertexStride;
         b->vertexCapacity = o.vertexCount;
@@ -924,7 +924,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
@@ -1044,7 +1044,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->storage = true;
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
@@ -1246,7 +1246,7 @@ namespace yr {
         d.compare = o.compare ? COMPARE_OPS[static_cast<size_t>(o.compareOp)] : WGPUCompareFunction_Undefined;
         d.maxAnisotropy = static_cast<uint16_t>(std::min<uint32_t>(o.maxAnisotropy, ctx->gfxLimits.maxAnisotropy));
 
-        auto s = std::make_unique<SamplerObject>();
+        auto s = makeUnique<SamplerObject>();
         s->options = o;
         s->sampler = wgpuDeviceCreateSampler(ctx->device, &d);
         if(!s->sampler) {
@@ -1324,7 +1324,7 @@ namespace yr {
             return {};
         }
 
-        auto t = std::make_unique<TextureObject>();
+        auto t = makeUnique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
         t->kind = cube ? TextureKind::FLOAT_CUBE : array ? TextureKind::FLOAT_2D_ARRAY : volume ? TextureKind::FLOAT_3D : TextureKind::FLOAT_2D;
@@ -1538,7 +1538,7 @@ namespace yr {
             return {};
         }
 
-        auto m = std::make_unique<ShaderModuleObject>();
+        auto m = makeUnique<ShaderModuleObject>();
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             m->sets[s] = *blob.setLayout(s);
             m->kinds[s].textures.assign(m->sets[s].count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)], TextureKind::NONE);
@@ -2050,7 +2050,7 @@ namespace yr {
         pd.multisample.alphaToCoverageEnabled = o.alphaToCoverage && tl.samples > 1;   // 표본 1 에서는 무시(spec-04q Q5)
         pd.fragment = (fsm || colorCount) ? &fs : nullptr;
 
-        auto p = std::make_unique<PipelineObject>();
+        auto p = makeUnique<PipelineObject>();
         p->pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &pd);
         if(!p->pipeline) {
             detail::setGfxResult(GfxResult::BACKEND_ERROR);
@@ -2126,7 +2126,7 @@ namespace yr {
         WGPUComputePipelineDescriptor pd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
         pd.layout = layout->layout;
         pd.compute.module = csm->module;
-        auto p = std::make_unique<ComputePipelineObject>();
+        auto p = makeUnique<ComputePipelineObject>();
         p->pipeline = wgpuDeviceCreateComputePipeline(ctx->device, &pd);
         if(!p->pipeline) {
             detail::setGfxResult(GfxResult::BACKEND_ERROR);
@@ -2167,7 +2167,7 @@ namespace yr {
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
             RenderPass passes[MAX_SUB];
-            std::unique_ptr<ChainPassGraph> nodes[MAX_SUB];
+            UniquePtr<ChainPassGraph> nodes[MAX_SUB];
             uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
 
             /// 서브패스 k 를 기록 콜백 r 로 돕니다(r 이 nullptr 이면 지우기·저장만).
@@ -2334,7 +2334,7 @@ namespace yr {
             return {};
         }
 
-        auto s = std::make_unique<SetObject>();
+        auto s = makeUnique<SetObject>();
         // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
         for(uint32_t pass = 0; pass < 2; ++pass) {
             const bool dynamicSlot = pass == 1;
@@ -2806,7 +2806,7 @@ namespace yr {
             }
         }
 
-        auto p = std::make_unique<RenderPassObject>();
+        auto p = makeUnique<RenderPassObject>();
         p->options = o;
         for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
         p->options.depth.shareFrom = RenderPass{};
@@ -2834,7 +2834,7 @@ namespace yr {
                     const bool copySource = !body && (isDepth ? dt.copySource : o.color[t].copySource);
                     const bool keep = body && (isDepth ? dt.keepSamples : o.color[t].keepSamples);
                     const bool msRead = body && (shaderResolve || keep);
-                    auto tex = std::make_unique<TextureObject>();
+                    auto tex = makeUnique<TextureObject>();
                     tex->width = o.width;
                     tex->height = o.height;
                     tex->kind = isDepth ? TextureKind::DEPTH_2D : formatBaseType(format) == ShaderBaseType::UINT ? TextureKind::UINT_2D : formatBaseType(format) == ShaderBaseType::INT ? TextureKind::SINT_2D : TextureKind::FLOAT_2D;
@@ -3360,7 +3360,7 @@ namespace yr {
                     return true;
                 }
                 const bool depthTexture = source == Source::DEPTH && !convert;   // D32F 통째
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->width = width;
                 t->height = height;
                 t->kind = depthTexture ? TextureKind::DEPTH_2D : formatBaseType(format) == ShaderBaseType::UINT ? TextureKind::UINT_2D : formatBaseType(format) == ShaderBaseType::INT ? TextureKind::SINT_2D : TextureKind::FLOAT_2D;
@@ -3649,7 +3649,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::COLOR;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = c->sourceFormat = format;
@@ -3696,7 +3696,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::DEPTH;
         c->kind = kind == CopyTargetKind::AUTO ? (convert && sampleable ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER) : kind;
         c->convert = convert;
@@ -3741,7 +3741,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
         c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
@@ -3770,7 +3770,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::BUFFER;
         c->kind = CopyTargetKind::BUFFER;
         c->size = size ? size : b->size;
@@ -4388,7 +4388,7 @@ namespace yr {
         WGPUSurfaceDescriptor desc = WGPU_SURFACE_DESCRIPTOR_INIT;
         desc.nextInChain = &source.chain;
 
-        auto p = std::make_unique<PresentData>();
+        auto p = makeUnique<PresentData>();
         p->surface = wgpuInstanceCreateSurface(ctx->instance, &desc);
         if(!p->surface) {
             LOGWITH("Failed to create WebGPU surface");
@@ -4452,7 +4452,7 @@ namespace yr {
             p->screenOptionsVersion = passOptionsVersion;
 
             // 구성: 크기는 표면, 색 타깃 0 은 표면, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
-            auto sp = std::make_unique<RenderPassObject>();
+            auto sp = makeUnique<RenderPassObject>();
             RenderPassCreationOptions& o = sp->options;
             o = *passOptions;
             o.width = p->width;
@@ -4522,7 +4522,7 @@ namespace yr {
                 td.format = p->format;
                 td.mipLevelCount = 1;
                 td.sampleCount = samples;
-                auto body = std::make_unique<TextureObject>();
+                auto body = makeUnique<TextureObject>();
                 body->width = p->width;
                 body->height = p->height;
                 body->texture = wgpuDeviceCreateTexture(ctx->device, &td);
@@ -4540,7 +4540,7 @@ namespace yr {
 
             // 깊이 타깃 이미지: 텍스처 객체로(sampledAfter 면 깊이만의 셰이더용 보기 + 기본 샘플러), 크기는 표면과 같음
             if(dt.format != TextureFormat::NONE) {
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->width = p->width;
                 t->height = p->height;
                 t->kind = TextureKind::DEPTH_2D;
@@ -4915,7 +4915,7 @@ namespace yr {
             return {};
         }
 
-        auto c = std::make_unique<ChainObject>();
+        auto c = makeUnique<ChainObject>();
         c->options = o;
         c->layout = layout;
         c->layoutId = detail::ChainLayout::intern(layout);
@@ -4927,7 +4927,7 @@ namespace yr {
             if(format == TextureFormat::NONE) continue;
             const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
             const bool sampled = sampledAfter || ((inputs >> a) & 1u);
-            auto t = std::make_unique<TextureObject>();
+            auto t = makeUnique<TextureObject>();
             t->width = o.width;
             t->height = o.height;
             t->kind = isDepth ? TextureKind::DEPTH_2D : TextureKind::FLOAT_2D;
@@ -4969,7 +4969,7 @@ namespace yr {
                 if(j < k) { earlier |= uses; depthEarlier = depthEarlier || depthUse; }
                 if(j > k) { later |= uses; depthLater = depthLater || depthUse; }
             }
-            auto p = std::make_unique<RenderPassObject>();
+            auto p = makeUnique<RenderPassObject>();
             p->options.width = o.width;
             p->options.height = o.height;
             for(uint32_t a = 0; a < MAX_COLOR; ++a) {
@@ -4994,7 +4994,7 @@ namespace yr {
             p->generation = ctx->generation;
             ctx->live.link(p.get());
             c->passes[k] = RenderPass(p.release());
-            c->nodes[k] = std::make_unique<ChainPassGraph>(c->passes[k]);
+            c->nodes[k] = makeUnique<ChainPassGraph>(c->passes[k]);
         }
         c->generation = ctx->generation;
         ctx->live.link(c.get());

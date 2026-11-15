@@ -14,7 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../../src/core/yr_unique_ptr.h"
 #include "../../../src/core/yr_array.h"
 #include "../../../src/core/yr_string.h"
 
@@ -661,8 +661,8 @@ static void testAsync(AssetManager& assets, const StageRegistry& reg, StageScene
 }
 
 /// 손으로 펼친 사슬(block_mesh 의 expand 와 같은 차례: 잇고 → 지역 → 전단 0). host 가 있으면 그 밑.
-static void handChain(const ModelAsset& m, Transform3D<>* host, std::unique_ptr<Transform3D<>[]>* out) {
-    *out = std::make_unique<Transform3D<>[]>(m.nodeCount());
+static void handChain(const ModelAsset& m, Transform3D<>* host, UniquePtr<Transform3D<>[]>* out) {
+    *out = makeUnique<Transform3D<>[]>(m.nodeCount());
     for (uint32_t i = 0; i < m.nodeCount(); ++i) {
         const ModelNode& n = m.node(i);
         Transform3D<>& t = (*out)[i];
@@ -707,7 +707,7 @@ static void testModel(AssetManager& assets, const StageRegistry& reg, StageScene
         CHECK(r && t && r2 && r->model && r->model.get() == r2->model.get() && r->model->model.get() == model.get());
         CHECK(r->item == nullptr && r->items.size() == 5 && r->inner.size() == 5 && r->form == StageRenderItem::Form::FLAT);
         if (r && t && r->items.size() == 5 && r->inner.size() == 5) {
-            std::unique_ptr<Transform3D<>[]> hand;
+            UniquePtr<Transform3D<>[]> hand;
             Transform3D<> host;
             host.setLocalPosition(vec3(5, 0, 0));
             handChain(*model, &host, &hand);
@@ -766,7 +766,7 @@ static void testModel(AssetManager& assets, const StageRegistry& reg, StageScene
         }
         CHECK(!root.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>());   // 메시 없는 노드는 Transform 만
         if (bt && ht) {
-            std::unique_ptr<Transform3D<>[]> hand;
+            UniquePtr<Transform3D<>[]> hand;
             Transform3D<> h2;
             h2.setLocalPosition(vec3(0, 0, 7));
             handChain(*model, &h2, &hand);
@@ -859,10 +859,10 @@ static void testRegistry(StageSceneContext& ctx) {
     // 장을 내리고 수거 전에 맥락을 없애도 됨(풀은 남은 컴포넌트가 쥠 — ASan 판이 해제 뒤 사용을 봄)
     {
         const int disposed = g_fakeMeshDisposed;
-        auto early = std::make_unique<StageSceneContext>(nullptr);
+        auto early = makeUnique<StageSceneContext>(nullptr);
         StageRegistry r3;
         CHECK(early->registerParts<TestMaterial>(r3));
-        auto s = std::make_unique<Stage>();
+        auto s = makeUnique<Stage>();
         StageRecord rec = parseOk(R"({ "stage": 1, "nodes": [ { "parts": [ { "type": "RenderItem", "mesh": "yr:box 4 4 4" } ] },
                                                          { "parts": [ { "type": "Transform" } ] }, { "parts": [ { "type": "Light" } ] },
                                                          { "parts": [ { "type": "Occluder" } ] } ] })");

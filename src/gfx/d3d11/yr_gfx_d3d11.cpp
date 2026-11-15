@@ -28,7 +28,7 @@
 #include <filesystem>
 #include <string>
 #include <iterator>
-#include <memory>
+#include "../../core/yr_unique_ptr.h"
 #include <thread>
 #include "../../core/yr_array.h"
 #include "../../core/yr_string.h"
@@ -441,7 +441,7 @@ namespace yr {
         if(ctx) return true;
         // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
         // 실패하면 ctx 만 비우고 돌아가고(owner 가 정리), 다 성공하면 owner 가 소유를 놓습니다.
-        auto owner = std::make_unique<D3D11Context>();
+        auto owner = makeUnique<D3D11Context>();
         ctx = owner.get();
 
         if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&ctx->factory)))) {
@@ -644,7 +644,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->vertexStride = o.vertexStride;
         b->vertexCapacity = o.vertexCount;
@@ -761,7 +761,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
@@ -904,7 +904,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->storage = true;
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
@@ -1128,7 +1128,7 @@ namespace yr {
         sd.MinLOD = o.minLod;
         sd.MaxLOD = o.maxLod;   // 경계 색 자르기는 두지 않으므로 BorderColor 는 쓰이지 않음
 
-        auto s = std::make_unique<SamplerObject>();
+        auto s = makeUnique<SamplerObject>();
         s->options = o;
         const HRESULT hr = ctx->device->CreateSamplerState(&sd, &s->state);
         if(FAILED(hr)) {
@@ -1210,7 +1210,7 @@ namespace yr {
             return {};
         }
 
-        auto t = std::make_unique<TextureObject>();
+        auto t = makeUnique<TextureObject>();
         t->width = o.width;
         t->height = o.height;
         t->engineFormat = o.format;
@@ -1503,7 +1503,7 @@ namespace yr {
             return {};
         }
         // 레지스터는 굽는 도구가 단계 한도 안에서 매겼습니다. 그리기 때 그대로 배열 칸으로 쓰므로 범위를 한 번 봅니다.
-        auto m = std::make_unique<ShaderModuleObject>();
+        auto m = makeUnique<ShaderModuleObject>();
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             m->sets[s] = *blob.setLayout(s);
             const ShaderSetLayout& l = m->sets[s];
@@ -1921,7 +1921,7 @@ namespace yr {
 
         // ---- 레이아웃: 단계마다 같은 세트를 같게 선언했는가, push 크기는 단계 중 큰 쪽. 레지스터는 단계마다 셰이더의 것 ----
         // 레지스터 한도는 굽는 도구가 단계마다 이미 지켰습니다(D3D11 단계당 b 14·t 128·s 16).
-        auto p = std::make_unique<PipelineObject>();
+        auto p = makeUnique<PipelineObject>();
         for(uint32_t st = 0; st < BindCache::STAGES; ++st) {
             const ShaderModuleObject* m = st == 0 ? vsm : fsm;
             for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
@@ -2041,7 +2041,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
             return {};
         }
-        auto p = std::make_unique<ComputePipelineObject>();
+        auto p = makeUnique<ComputePipelineObject>();
         const HRESULT hr = csm->shader->QueryInterface(IID_PPV_ARGS(&p->cs));
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
@@ -2089,7 +2089,7 @@ namespace yr {
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
             RenderPass passes[MAX_SUB];
-            std::unique_ptr<ChainPassGraph> nodes[MAX_SUB];
+            UniquePtr<ChainPassGraph> nodes[MAX_SUB];
             uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
 
             /// 서브패스 k 를 기록 콜백 r 로 돕니다(r 이 nullptr 이면 지우기·저장만).
@@ -2191,7 +2191,7 @@ namespace yr {
             return {};
         }
 
-        auto s = std::make_unique<SetObject>();
+        auto s = makeUnique<SetObject>();
         s->layout = desc;
         // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -2593,7 +2593,7 @@ namespace yr {
             }
         }
 
-        auto p = std::make_unique<RenderPassObject>();
+        auto p = makeUnique<RenderPassObject>();
         p->options = o;
         for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
         p->options.depth.shareFrom = RenderPass{};
@@ -2654,7 +2654,7 @@ namespace yr {
                         p->bodyKept[t] = keep;
                     }
                     else if(SUCCEEDED(hr)) {
-                        auto tex = std::make_unique<TextureObject>();
+                        auto tex = makeUnique<TextureObject>();
                         tex->width = o.width;
                         tex->height = o.height;
                         tex->texture = raw;
@@ -3224,7 +3224,7 @@ namespace yr {
                 td.Usage = D3D11_USAGE_DEFAULT;
                 td.BindFlags = kind == CopyTargetKind::TEXTURE ? D3D11_BIND_SHADER_RESOURCE : 0;
                 if(kind == CopyTargetKind::BUFFER) return ctx->device->CreateTexture2D(&td, nullptr, &image);
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->width = width;
                 t->height = height;
                 t->engineFormat = format;
@@ -3446,7 +3446,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::COLOR;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = format;
@@ -3490,7 +3490,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::DEPTH;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이도 복사로 됨(중간 텍스처를 거쳐도)
         c->format = format;
@@ -3534,7 +3534,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
         c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
@@ -3565,7 +3565,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::BUFFER;
         c->kind = CopyTargetKind::BUFFER;
         c->size = size ? size : total;
@@ -4449,7 +4449,7 @@ namespace yr {
             p->screenOptionsVersion = passOptionsVersion;
 
             // 구성: 크기는 스왑체인, 색 타깃 0 은 스왑체인, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
-            auto sp = std::make_unique<RenderPassObject>();
+            auto sp = makeUnique<RenderPassObject>();
             RenderPassCreationOptions& o = sp->options;
             o = *passOptions;
             o.width = p->width;
@@ -4526,7 +4526,7 @@ namespace yr {
                     if(dt.format == TextureFormat::D24_UNORM_S8_UINT) { texFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
                     else if(dt.format == TextureFormat::D32_FLOAT) { texFormat = DXGI_FORMAT_R32_TYPELESS; srvFormat = DXGI_FORMAT_R32_FLOAT; }
                 }
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->width = p->width;
                 t->height = p->height;
                 D3D11_TEXTURE2D_DESC td{};
@@ -4972,7 +4972,7 @@ namespace yr {
             return {};
         }
 
-        auto c = std::make_unique<ChainObject>();
+        auto c = makeUnique<ChainObject>();
         c->options = o;
         c->layout = layout;
         c->layoutId = detail::ChainLayout::intern(layout);
@@ -4990,7 +4990,7 @@ namespace yr {
                 if(format == TextureFormat::D24_UNORM_S8_UINT) { texFormat = DXGI_FORMAT_R24G8_TYPELESS; srvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; }
                 else if(format == TextureFormat::D32_FLOAT) { texFormat = DXGI_FORMAT_R32_TYPELESS; srvFormat = DXGI_FORMAT_R32_FLOAT; }
             }
-            auto t = std::make_unique<TextureObject>();
+            auto t = makeUnique<TextureObject>();
             t->width = o.width;
             t->height = o.height;
             D3D11_TEXTURE2D_DESC td{};
@@ -5031,7 +5031,7 @@ namespace yr {
                 if(j < k) { earlier |= uses; depthEarlier = depthEarlier || depthUse; }
                 if(j > k) { later |= uses; depthLater = depthLater || depthUse; }
             }
-            auto p = std::make_unique<RenderPassObject>();
+            auto p = makeUnique<RenderPassObject>();
             p->options.width = o.width;
             p->options.height = o.height;
             for(uint32_t a = 0; a < MAX_COLOR && SUCCEEDED(hr); ++a) {
@@ -5061,7 +5061,7 @@ namespace yr {
             p->generation = ctx->generation;
             ctx->live.link(p.get());
             c->passes[k] = RenderPass(p.release());
-            c->nodes[k] = std::make_unique<ChainPassGraph>(c->passes[k]);
+            c->nodes[k] = makeUnique<ChainPassGraph>(c->passes[k]);
         }
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);

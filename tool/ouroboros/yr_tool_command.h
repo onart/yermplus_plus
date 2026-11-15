@@ -18,7 +18,7 @@
 // 16진, 빈 글자 = 빈 참조) 또는 "@장 안 경로"(prepare 가 번호로 바꿈)입니다. touches 는 명령이 바꾸는 노드 번호(바뀜 범위 — P5)입니다.
 
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -52,8 +52,8 @@ namespace yr::tool {
         virtual void touches(Array<uint64_t>* out) const = 0;
 
         /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
-        static std::unique_ptr<Command> fromJson(const String& line, const StageRegistry& registry, String* error);
-        static std::unique_ptr<Command> fromJson(const Json& j, const StageRegistry& registry, String* error);
+        static UniquePtr<Command> fromJson(const String& line, const StageRegistry& registry, String* error);
+        static UniquePtr<Command> fromJson(const Json& j, const StageRegistry& registry, String* error);
     };
 
     class SetFieldCommand final : public Command {
@@ -61,7 +61,7 @@ namespace yr::tool {
         /// before·after 는 칸 형식의 값(Stage::getField 꼴). 노드 참조 칸이면 값 대신 대상 번호(0 = 빈 참조)를 씁니다.
         SetFieldCommand(uint64_t node, String part, String field, StageValue before, StageValue after);
         /// 노드 참조 칸: 전·후 대상의 (범위, 번호)(번호 0 = 빈 참조). 품은 장의 열쇠 있는 안쪽 노드도 가리킬 수 있습니다.
-        static std::unique_ptr<SetFieldCommand> reference(uint64_t node, String part, String field, uint64_t beforeScope, uint64_t before,
+        static UniquePtr<SetFieldCommand> reference(uint64_t node, String part, String field, uint64_t beforeScope, uint64_t before,
                                                           uint64_t afterScope, uint64_t after);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
@@ -98,9 +98,9 @@ namespace yr::tool {
     class InsertCommand final : public Command {
     public:
         /// 넣기: parent(0 = 맨 위)의 position 번째 아이로 fragment(뿌리 하나, 그 뿌리의 번호가 node).
-        static std::unique_ptr<InsertCommand> insert(uint64_t parent, uint32_t position, String fragment, uint64_t node);
+        static UniquePtr<InsertCommand> insert(uint64_t parent, uint32_t position, String fragment, uint64_t node);
         /// 빼기: node 의 갈래.
-        static std::unique_ptr<InsertCommand> remove(uint64_t node);
+        static UniquePtr<InsertCommand> remove(uint64_t node);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         String toJson() const override;
@@ -156,11 +156,11 @@ namespace yr::tool {
         /// {"cmd":"group","what":…,"commands":[…]}.
         String toJson() const override;
         void touches(Array<uint64_t>* out) const override {
-            for (const std::unique_ptr<Command>& c : commands) { c->touches(out); }
+            for (const UniquePtr<Command>& c : commands) { c->touches(out); }
         }
 
         String what;
-        Array<std::unique_ptr<Command>> commands;
+        Array<UniquePtr<Command>> commands;
         size_t failedAt = 0;
     };
 
@@ -172,7 +172,7 @@ namespace yr::tool {
     public:
         static constexpr size_t LOST = ~size_t(0);
         /// 이미 한 명령을 쌓습니다. mergeable 이고 기록이 열려 있으면(앞 명령도 합치기 명령, seal 전) 앞 명령에 합칩니다.
-        void push(std::unique_ptr<Command> command, bool mergeable = false, CommandSource source = CommandSource::HUMAN);
+        void push(UniquePtr<Command> command, bool mergeable = false, CommandSource source = CommandSource::HUMAN);
         /// 합치기를 닫습니다(끌기 놓기·Enter·포커스 잃기). 다음 push 는 새 칸.
         void seal() noexcept { open_ = false; }
         /// 사람이 묶는 명령(끌기 합치기)이 열려 있음(외부 명령은 닫힐 때까지 기다림 — 12-6).
@@ -195,7 +195,7 @@ namespace yr::tool {
         void clear() noexcept;
 
     private:
-        Array<std::unique_ptr<Command>> list_;
+        Array<UniquePtr<Command>> list_;
         Array<CommandSource> sources_;
         Array<size_t> boundaries_;
         size_t at_ = 0;

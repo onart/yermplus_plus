@@ -24,7 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -102,9 +102,9 @@ namespace yr {
                 fo.depth.shareFrom = pp;
                 RenderPass hp = pp ? Graphics::createRenderPass(fo) : RenderPass();
                 if (!hp) { YR_LOG("[taa] passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                preNode = std::make_unique<PassGraph>(pp);
-                hdrNode = std::make_unique<PassGraph>(hp);
-                taaNode = std::make_unique<PassGraph>(RenderPass());
+                preNode = makeUnique<PassGraph>(pp);
+                hdrNode = makeUnique<PassGraph>(hp);
+                taaNode = makeUnique<PassGraph>(RenderPass());
                 const ScenePass preKind = lit.depthNormalMotionPrepass();
                 const ScenePass mainKind = lit.opaque();
                 if (!view.addTarget(preNode.get(), 0, &preKind, 1) || !view.addTarget(hdrNode.get(), 0, &mainKind, 1)) { YR_LOG("[taa] addTarget\n"); return false; }
@@ -189,7 +189,7 @@ namespace yr {
             LitMaterial mats[3];   // 체커 둘·상자
             Mesh checker[2], boxMesh;
             RenderItem3D<> floorItems[2], boxItem;
-            std::unique_ptr<PassGraph> preNode, hdrNode, taaNode, msaaNode;
+            UniquePtr<PassGraph> preNode, hdrNode, taaNode, msaaNode;
             TemporalAA taa;
             ToneMapper tone;
             View3D rejectView;
@@ -241,7 +241,7 @@ namespace yr {
                 mo.sampleCount = 4;
                 RenderPass mp = Graphics::createRenderPass(mo);
                 if (!mp) { YR_LOG("[taa] MSAA pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                msaaNode = std::make_unique<PassGraph>(mp);
+                msaaNode = makeUnique<PassGraph>(mp);
                 bool ok = rejectView.addTarget(msaaNode.get(), 0, nullptr, 0);   // 지터 끔: 받음(세트 1 조합만)
                 const bool viewRejected = !taa.setView(&rejectView) && Graphics::lastReason() == GfxReason::TEMPORAL_MULTISAMPLE;
                 const bool jitterRejected = !rejectView.setJitter(true, 8) && Graphics::lastReason() == GfxReason::TEMPORAL_MULTISAMPLE && !rejectView.isJitterOn();

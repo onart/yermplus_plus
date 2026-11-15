@@ -8,7 +8,7 @@
 #include "yr_generic_update.h"
 #include "yr_map.h"
 
-#include <memory>
+#include "yr_unique_ptr.h"
 
 namespace yr {
     struct MainWindowHolder{
@@ -42,7 +42,7 @@ namespace yr {
     // 앱 들머리의 엔진 쪽 몸통(창·그래픽스·소리). appMain(앱마다 걸이 — yr_app_main.cpp, spec-17 T5 에서 나눔)이 부릅니다.
     bool Context::startApp(const WindowCreationOptions& options) {
         // 실패 분기에서는 holder 가 창을 정리합니다. 다 성공하면 소유를 넘깁니다.
-        auto holder = std::make_unique<MainWindowHolder>(options);
+        auto holder = makeUnique<MainWindowHolder>(options);
         if(!holder->p->isValid()) {
             return false;
         }

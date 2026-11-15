@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -172,7 +173,7 @@ namespace yr::tool {
         return true;
     }
 
-    PassGraph* ViewOverlay::resize(const RenderPass& main, const RenderPass& mask, std::unique_ptr<PassGraph>* old) {
+    PassGraph* ViewOverlay::resize(const RenderPass& main, const RenderPass& mask, UniquePtr<PassGraph>* old) {
         RenderPassCreationOptions o;
         o.width = main.width();
         o.height = main.height();
@@ -253,7 +254,7 @@ namespace yr::tool {
         }
         if (!gridSet_) { LOGERROR("[tool] grid set", unsigned(Graphics::lastResult())); }
         *old = std::move(node_);
-        node_ = std::make_unique<PassGraph>(pass, this);
+        node_ = makeUnique<PassGraph>(pass, this);
         return node_.get();
     }
 

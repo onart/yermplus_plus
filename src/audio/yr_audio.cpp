@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
@@ -157,7 +157,7 @@ namespace yr {
             std::atomic<bool> virtualOn{ false };
             // 메인 스레드 전용
             SharedPtr<detail::SoundData> hold;
-            std::unique_ptr<StreamRing> streamOwner;
+            UniquePtr<StreamRing> streamOwner;
             bool initialized = false;
             bool owned = false;      // Voice 핸들이 쥐고 있음. 끝나도 핸들이 놓을 때까지 다시 쓰지 않음
             bool finished = false;   // 그래프에서 떼고 음원을 놓음(owned 일 때만 이 상태로 머묾)
@@ -421,8 +421,8 @@ namespace yr {
             bool deviceInitialized = false;
             uint32_t sampleRate = 0;
             uint64_t streamFrames = 0;                        // 스트리밍 링 버퍼 프레임 수
-            Array<std::unique_ptr<Submix>> submixes;   // 노드 주소가 움직이면 안 되므로 각각 할당
-            Array<std::unique_ptr<VoiceNode>> voices;
+            Array<UniquePtr<Submix>> submixes;   // 노드 주소가 움직이면 안 되므로 각각 할당
+            Array<UniquePtr<VoiceNode>> voices;
             Array<VoiceNode*> busy;                     // 그래프에 붙어 있는 음성
             Array<VoiceNode*> idle;                     // 다시 쓸 음성(초기화됐고 떨어져 있음)
 
@@ -455,7 +455,7 @@ namespace yr {
                 state->idle.popBack();
                 return v;
             }
-            auto v = std::make_unique<VoiceNode>();
+            auto v = makeUnique<VoiceNode>();
             ma_node_config cfg = ma_node_config_init();
             cfg.vtable = &voiceVtable;
             cfg.pOutputChannels = &CHANNELS;
@@ -686,7 +686,7 @@ namespace yr {
     // ---------------------------------------------------------------- Audio
     bool Audio::init(const AudioConfig& config) {
         if (state) { return true; }
-        auto owner = std::make_unique<AudioState>();
+        auto owner = makeUnique<AudioState>();
         AudioState* s = owner.get();
         s->sampleRate = config.sampleRate;
         s->streamFrames = std::max<uint64_t>(1024, uint64_t(double(config.sampleRate) * config.streamBufferSeconds));
@@ -700,7 +700,7 @@ namespace yr {
 
         ma_node* endpoint = ma_node_graph_get_endpoint(&s->graph);
         for (uint32_t i = 0; i < config.submixCount; ++i) {
-            auto m = std::make_unique<Submix>();
+            auto m = makeUnique<Submix>();
             ma_node_config cfg = ma_node_config_init();
             cfg.vtable = &submixVtable;
             cfg.pInputChannels = &CHANNELS;
@@ -762,9 +762,9 @@ namespace yr {
         else if (options.submix < state->submixes.size()) { target = &state->submixes[options.submix]->base; }
         else { return {}; }
         // 스트리밍은 파일을 열고 링 버퍼를 한 번 가득 채운 뒤 붙입니다.
-        std::unique_ptr<StreamRing> ring;
+        UniquePtr<StreamRing> ring;
         if (sound.data->storage == SoundStorage::STREAM) {
-            ring = std::make_unique<StreamRing>();
+            ring = makeUnique<StreamRing>();
             const AssetType packType = sound.data->packType;
             if (!ring->source.open(sound.data->path.cStr(), state->sampleRate, sound.data->packed ? &packType : nullptr)) { return {}; }
             ring->length = sound.data->frameCount;

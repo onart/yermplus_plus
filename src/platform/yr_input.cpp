@@ -1,5 +1,6 @@
 #include "yr_gui.h"
 #include "yr_gui_internal.h"
+#include "../core/yr_unique_ptr.h"
 
 // 입력 상태의 플랫폼 공통 부분. 플랫폼 구현은 이벤트를 공통 키 코드로 바꿔 아래 input* 함수에 넘기고,
 // 응용단 질의(Window::isKeyDown 등)는 전부 여기서 답합니다.
@@ -246,7 +247,7 @@ namespace yr {
         const size_t i = static_cast<size_t>(key);
         if (!s || i >= static_cast<size_t>(Key::COUNT) || !callback) { return {}; }
         auto& cbs = s->keyCallbacks[i];
-        if (!cbs) { cbs = std::make_unique<TicketVector<KeyCallback, 4>>(); }
+        if (!cbs) { cbs = makeUnique<TicketVector<KeyCallback, 4>>(); }
         return cbs->emplace(std::move(callback));
     }
 

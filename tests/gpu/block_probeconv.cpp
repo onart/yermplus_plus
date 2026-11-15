@@ -33,7 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_deque.h"
 
@@ -514,8 +514,8 @@ namespace yr {
                 if (!mainPass) { YR_LOG("[probeconv] passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 image = Graphics::createColorCopyTarget(mainPass, 0, CopyTargetKind::BUFFER);
                 if (!image) { YR_LOG("[probeconv] copy target (result %u)\n", unsigned(Graphics::lastResult())); return false; }
-                preNode = std::make_unique<PassGraph>(prePass);
-                mainNode = std::make_unique<PassGraph>(mainPass);
+                preNode = makeUnique<PassGraph>(prePass);
+                mainNode = makeUnique<PassGraph>(mainPass);
                 view.setProbeGI(&probe);
                 ProbeGIInput in;
                 in.depth = prePass.depthTarget();
@@ -610,7 +610,7 @@ namespace yr {
             LitMaterial mats[3];
             ProbeGI probe;
             SceneAccelBuilder accel;
-            std::unique_ptr<PassGraph> preNode, mainNode;
+            UniquePtr<PassGraph> preNode, mainNode;
             ComputeGraph dumpNode;
             Tracer tracer;
             Dumper dumper;

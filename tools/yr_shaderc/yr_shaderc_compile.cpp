@@ -6,7 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include <sstream>
 #include <vector>
 
@@ -84,7 +84,7 @@ namespace yrsc {
             IncludeResult* tryOpen(const fs::path& path) {
                 std::error_code ec;
                 if(!fs::is_regular_file(path, ec)) { return nullptr; }
-                auto text = std::make_unique<yr::String>();
+                auto text = yr::makeUnique<yr::String>();
                 if(!readText(path, text.get())) { return nullptr; }
                 yr::String name = normalPath(path);
                 if(record_) {

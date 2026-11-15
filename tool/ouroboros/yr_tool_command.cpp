@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <utility>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -14,9 +15,9 @@ namespace yr::tool {
     SetFieldCommand::SetFieldCommand(uint64_t n, String p, String f, StageValue b, StageValue a)
         : node(n), part(std::move(p)), field(std::move(f)), before(std::move(b)), after(std::move(a)) {}
 
-    std::unique_ptr<SetFieldCommand> SetFieldCommand::reference(uint64_t n, String p, String f, uint64_t bs, uint64_t b, uint64_t as,
+    UniquePtr<SetFieldCommand> SetFieldCommand::reference(uint64_t n, String p, String f, uint64_t bs, uint64_t b, uint64_t as,
                                                                 uint64_t a) {
-        auto c = std::make_unique<SetFieldCommand>(n, std::move(p), std::move(f), StageValue{}, StageValue{});
+        auto c = makeUnique<SetFieldCommand>(n, std::move(p), std::move(f), StageValue{}, StageValue{});
         c->isReference = true;
         c->beforeScope = bs;
         c->beforeTarget = b;
@@ -149,8 +150,8 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- InsertCommand
 
-    std::unique_ptr<InsertCommand> InsertCommand::insert(uint64_t parent, uint32_t position, String fragment, uint64_t node) {
-        auto c = std::make_unique<InsertCommand>();
+    UniquePtr<InsertCommand> InsertCommand::insert(uint64_t parent, uint32_t position, String fragment, uint64_t node) {
+        auto c = makeUnique<InsertCommand>();
         c->parent = parent;
         c->position = position;
         c->fragment = std::move(fragment);
@@ -158,8 +159,8 @@ namespace yr::tool {
         return c;
     }
 
-    std::unique_ptr<InsertCommand> InsertCommand::remove(uint64_t node) {
-        auto c = std::make_unique<InsertCommand>();
+    UniquePtr<InsertCommand> InsertCommand::remove(uint64_t node) {
+        auto c = makeUnique<InsertCommand>();
         c->removing = true;
         c->node = node;
         return c;
@@ -342,7 +343,7 @@ namespace yr::tool {
         j["cmd"] = "group";
         j["what"] = what.cStr();
         j["commands"] = Json::array();
-        for (const std::unique_ptr<Command>& c : commands) {
+        for (const UniquePtr<Command>& c : commands) {
             const String one = c->toJson();
             j["commands"].pushBack(Json::parse(one.data(), one.size()));
         }
@@ -470,7 +471,7 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- fromJson(T7 — toJson 꼴 그대로)
 
-    std::unique_ptr<Command> Command::fromJson(const String& line, const StageRegistry& registry, String* error) {
+    UniquePtr<Command> Command::fromJson(const String& line, const StageRegistry& registry, String* error) {
         const Json j = Json::parse(line.data(), line.size(), true);
         if (j.isDiscarded()) {
             *error = "command is not JSON";
@@ -479,7 +480,7 @@ namespace yr::tool {
         return fromJson(j, registry, error);
     }
 
-    std::unique_ptr<Command> Command::fromJson(const Json& j, const StageRegistry& registry, String* error) {
+    UniquePtr<Command> Command::fromJson(const Json& j, const StageRegistry& registry, String* error) {
         if (!j.isObject() || !j.contains("cmd") || !j["cmd"].isString()) {
             *error = "command needs \"cmd\"";
             return nullptr;
@@ -665,14 +666,14 @@ namespace yr::tool {
                     return nullptr;
                 }
             }
-            auto c = std::make_unique<SetFieldCommand>(node, std::move(part), std::move(field), values[0], values[1]);
+            auto c = makeUnique<SetFieldCommand>(node, std::move(part), std::move(field), values[0], values[1]);
             c->hasBefore = j.contains("before");
             return c;
         }
         if (cmd == "setKey") {
             String before, after;
             if (!hexId("node", true, false, &node) || !text("before", false, &before) || !text("after", true, &after)) { return nullptr; }
-            auto c = std::make_unique<SetKeyCommand>(node, std::move(before), std::move(after));
+            auto c = makeUnique<SetKeyCommand>(node, std::move(before), std::move(after));
             c->hasBefore = j.contains("before");
             return c;
         }
@@ -696,7 +697,7 @@ namespace yr::tool {
                 || !hexId("toParent", false, true, &toParent) || !position("toPosition", &toPos)) {
                 return nullptr;
             }
-            auto c = std::make_unique<MoveCommand>(node, fromParent, fromPos, toParent, toPos);
+            auto c = makeUnique<MoveCommand>(node, fromParent, fromPos, toParent, toPos);
             c->hasFrom = j.contains("fromParent") && j.contains("fromPosition");
             return c;
         }
@@ -705,7 +706,7 @@ namespace yr::tool {
             if (!hexId("node", true, false, &node) || !text("what", false, &what) || !fragment("before", false, &before) || !fragment("after", true, &after)) {
                 return nullptr;
             }
-            auto c = std::make_unique<ReplaceCommand>(node, std::move(what), std::move(before), std::move(after));
+            auto c = makeUnique<ReplaceCommand>(node, std::move(what), std::move(before), std::move(after));
             c->hasBefore = j.contains("before");
             return c;
         }
@@ -716,10 +717,10 @@ namespace yr::tool {
                 *error = "group: \"commands\" must be an array";
                 return nullptr;
             }
-            auto g = std::make_unique<GroupCommand>(std::move(what));
+            auto g = makeUnique<GroupCommand>(std::move(what));
             const Json& list = j["commands"];
             for (size_t i = 0; i < list.size(); ++i) {
-                std::unique_ptr<Command> one = fromJson(list.at(i), registry, error);
+                UniquePtr<Command> one = fromJson(list.at(i), registry, error);
                 if (!one) { return nullptr; }
                 g->commands.pushBack(std::move(one));
             }
@@ -731,7 +732,7 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- History
 
-    void History::push(std::unique_ptr<Command> command, bool mergeable, CommandSource source) {
+    void History::push(UniquePtr<Command> command, bool mergeable, CommandSource source) {
         if (!command) { return; }
         if (mergeable && open_ && at_ > 0 && at_ == list_.size() && sources_[at_ - 1] == source && list_[at_ - 1]->merge(*command)) {
             if (saved_ == at_) { saved_ = LOST; }   // 저장한 뒤의 명령에 합침: 저장한 것과 다름

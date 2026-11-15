@@ -24,7 +24,7 @@
 
 #include <cstdio>
 #include <cstring>
-#include <memory>
+#include "../../../src/core/yr_unique_ptr.h"
 #include <utility>
 #include "../../../src/core/yr_array.h"
 #include "../../../src/core/yr_pair.h"
@@ -77,7 +77,7 @@ namespace yr::tool {
                 const uint32_t pw = present->passWidth() ? present->passWidth() : gArgs.width;
                 const uint32_t ph = present->passHeight() ? present->passHeight() : gArgs.height;
                 if (pw && ph && (pw != viewWidth || ph != viewHeight)) {
-                    std::unique_ptr<PassGraph> old;
+                    UniquePtr<PassGraph> old;
                     PassGraph* n = view->resize(pw, ph, &old);
                     if (n) {
                         viewWidth = pw;
@@ -114,12 +114,12 @@ namespace yr::tool {
                 if (!renderer.create()) { LOGERROR("[host] ui renderer"); return false; }
                 // tool/lit 기술(툴의 임베드 팩)과 장이 쓰는 애셋 로더
                 if (!attachAssetPack(ouroboros_ui_yrpack, ouroboros_ui_yrpack_size)) { LOGERROR("[host] attachAssetPack"); return false; }
-                assets = std::make_unique<AssetManager>(1);
+                assets = makeUnique<AssetManager>(1);
                 assets->addLoader<Texture>();
                 assets->addLoader<MeshAsset>();
                 assets->addLoader<ModelAsset>();
                 assets->addLoader<PipelineDescriptor>();
-                view = std::make_unique<StageView>();
+                view = makeUnique<StageView>();
                 if (!view->create()) { LOGERROR("[host] stage view"); return false; }
                 {
                     AssetReceipt<PipelineDescriptor> slot;
@@ -138,7 +138,7 @@ namespace yr::tool {
                     LOGWITH("[host] game dll loaded", gArgs.game, "engine version", game.abi());
                 }
                 // 편집 표식 없이(게임이 돎)
-                doc = std::make_unique<StageDoc>();
+                doc = makeUnique<StageDoc>();
                 if (!doc->create(&view->scene(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }
                 doc->setAssetsDir(project.assetsPath());
                 String error;
@@ -147,7 +147,7 @@ namespace yr::tool {
                     return false;
                 }
                 LOGWITH("[host] stage", gArgs.stage, "nodes", doc->stage().nodeCount(), "parts", doc->registry().partCount());
-                present = std::make_unique<PresentGraph>(Window::getMainWindow());
+                present = makeUnique<PresentGraph>(Window::getMainWindow());
                 RenderPassCreationOptions o;
                 o.color[0].clear[3] = 1.0f;
                 present->setPassOptions(o);
@@ -164,12 +164,12 @@ namespace yr::tool {
             uint32_t ticks = 0, frame = 0, viewWidth = 0, viewHeight = 0;
             Project project;
             GameModule game;
-            std::unique_ptr<AssetManager> assets;
+            UniquePtr<AssetManager> assets;
             AssetRef<PipelineDescriptor> litDescriptor;
-            std::unique_ptr<StageView> view;
-            std::unique_ptr<StageDoc> doc;
-            std::unique_ptr<PresentGraph> present;
-            Array<Pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            UniquePtr<StageView> view;
+            UniquePtr<StageDoc> doc;
+            UniquePtr<PresentGraph> present;
+            Array<Pair<uint32_t, UniquePtr<PassGraph>>> retired;
             ui::Renderer renderer;
             ui::DrawList list;
             /// 그리기 목록 항목의 주인(변환·투명도 없음).

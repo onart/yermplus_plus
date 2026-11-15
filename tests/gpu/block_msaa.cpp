@@ -24,7 +24,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -181,7 +181,7 @@ namespace yr {
                 if(!refPass) { YR_LOG("[msaa] 1-sample pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 ref.pipeline = pipelineFor(refPass.targetLayout(), false, true);
                 if(!ref.pipeline || !sceneMeshes(refPass, &ref)) return false;
-                refNode = std::make_unique<PassGraph>(refPass, &ref);
+                refNode = makeUnique<PassGraph>(refPass, &ref);
                 refCopy = Graphics::createColorCopyTarget(refPass, 0, CopyTargetKind::BUFFER);
 
                 // ---- 알파 투 커버리지: 표본 N 과 표본 1(무시돼야 함). 깊이 없음 ----
@@ -202,7 +202,7 @@ namespace yr {
                     a2c[k].meshes[1] = quad(conv, half, 0.0f, float(W), float(H), 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);
                     a2c[k].meshCount = 2;
                     if(!a2c[k].meshes[0] || !a2c[k].meshes[1]) { YR_LOG("[msaa] alpha-to-coverage meshes\n"); return false; }
-                    a2cNode[k] = std::make_unique<PassGraph>(a2cPass[k], &a2c[k]);
+                    a2cNode[k] = makeUnique<PassGraph>(a2cPass[k], &a2c[k]);
                     a2cCopy[k] = Graphics::createColorCopyTarget(a2cPass[k], 0, CopyTargetKind::BUFFER);
                 }
                 if(!refCopy || !a2cCopy[0] || !a2cCopy[1]) { YR_LOG("[msaa] copy targets\n"); return false; }
@@ -212,7 +212,7 @@ namespace yr {
 
                 // ---- 화면 패스(YR_MSAA_SCREEN=1) ----
                 if(screenMode) {
-                    screen = std::make_unique<PresentGraph>(Window::getMainWindow());
+                    screen = makeUnique<PresentGraph>(Window::getMainWindow());
                     RenderPassCreationOptions so;
                     so.sampleCount = samples;
                     so.color[0].clear[3] = 1.0f;
@@ -272,9 +272,9 @@ namespace yr {
             ShaderModule vs, fs;
             MeshRecorder main, ref, a2c[2];
             RenderPass refPass, a2cPass[2];
-            std::unique_ptr<PassGraph> refNode, a2cNode[2];
+            UniquePtr<PassGraph> refNode, a2cNode[2];
             CopyTarget refCopy, a2cCopy[2];
-            std::unique_ptr<PresentGraph> screen;
+            UniquePtr<PresentGraph> screen;
             ScreenRecorder screenRec;
             uint32_t screenReady = 0;
             Own own[3];

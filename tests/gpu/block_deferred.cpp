@@ -29,7 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -88,7 +88,7 @@ namespace yr {
                 YR_LOG("[deferred] chain merged %u, subpasses %u, clusters %u (storage %u)\n", unsigned(chain.merged()), co.subpassCount,
                             unsigned(clusters), unsigned(Graphics::supports(GfxFeature::STORAGE_BUFFER)));
                 for (uint32_t k = 0; k < co.subpassCount; ++k) {
-                    subNodes[k] = std::make_unique<SubpassGraph>(chain, k);
+                    subNodes[k] = makeUnique<SubpassGraph>(chain, k);
                     if (k > 0) { subNodes[k]->setPredecessor(1, subNodes[k - 1].get()); }   // 서브패스 순서(키 0 은 보기·패스 기록자)
                 }
                 lastSub = subNodes[co.subpassCount - 1].get();
@@ -117,7 +117,7 @@ namespace yr {
                 fo.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass fp = Graphics::createRenderPass(fo);
                 if (!fp) { YR_LOG("[deferred] forward pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                forwardNode = std::make_unique<PassGraph>(fp);
+                forwardNode = makeUnique<PassGraph>(fp);
                 forwardNode->setPredecessor(-5, &atlasNode);
                 if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[deferred] forward addTarget\n"); return false; }
                 GfxGraph* forwardLast = forwardNode.get();
@@ -130,7 +130,7 @@ namespace yr {
                     lo.color[0].sampledAfter = true;
                     RenderPass lp = Graphics::createRenderPass(lo);
                     if (!lp) { YR_LOG("[deferred] forward LDR pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                    ldrNode = std::make_unique<PassGraph>(lp);
+                    ldrNode = makeUnique<PassGraph>(lp);
                     forwardHdr = fp.colorTarget(0);
                     if (!forwardTone.create() || !forwardTone.setSource(&forwardHdr) || !forwardTone.setTarget(ldrNode.get(), 0)) {
                         YR_LOG("[deferred] forward ToneMapper\n");
@@ -222,7 +222,7 @@ namespace yr {
             ShaderModule customFs[4];   // 보통·sRGB·forward+ 보통·forward+ sRGB
             // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
             StageTestMaterialContext materialContext;
-            std::unique_ptr<AssetManager> assets;
+            UniquePtr<AssetManager> assets;
             StageRegistry registry;
             StageSceneContext stageContext{ &scene };
             Stage stage;
@@ -231,9 +231,9 @@ namespace yr {
             DeferredLighting lighting;
             ToneMapper chainTone, forwardTone;
             RenderPassChain chain;
-            std::unique_ptr<SubpassGraph> subNodes[4];
+            UniquePtr<SubpassGraph> subNodes[4];
             SubpassGraph* lastSub = nullptr;
-            std::unique_ptr<PassGraph> forwardNode, ldrNode;
+            UniquePtr<PassGraph> forwardNode, ldrNode;
             Texture forwardHdr;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
@@ -304,7 +304,7 @@ namespace yr {
 #else
                 const uint32_t threads = 2;
 #endif
-                assets = std::make_unique<AssetManager>(threads);
+                assets = makeUnique<AssetManager>(threads);
                 assets->addLoader<StageRecord>();
                 materialContext.lit = &lit;
                 materialContext.custom[0] = &customFs[0];

@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include <utility>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -37,7 +38,7 @@ namespace yr::tool {
         open_ = false;
         // 등록표·빌트인 맥락을 새로(장의 엔티티는 다음 수거 패스에서 떨어짐 — 맥락을 먼저 놓아도 됨, 소멸자와 같은 차례)
         registry_ = StageRegistry();
-        context_ = std::make_unique<StageSceneContext>(scene_);
+        context_ = makeUnique<StageSceneContext>(scene_);
         // 편집 표식을 먼저: 빌트인 등록(Part&& 길)은 표식과 상관없이 그대로이고 맥락이 표식을 기억함(편집 중 빈 메시 RenderItem),
         // 게임 부품은 표식이 켜진 채 등록(update·onReady 안 돎)
         registry_.setEditing(editing_);

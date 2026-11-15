@@ -2,6 +2,7 @@
 #include "yr_ui_registry.h"
 #include "yr_ui_root.h"
 #include "../core/yr_log.h"
+#include "../core/yr_unique_ptr.h"
 
 namespace yr::ui {
 
@@ -128,7 +129,7 @@ namespace yr::ui {
     Element* Element::addChild(StringView type, const Registry* registry) {
         if (!root_) { return nullptr; }
         const Registry& reg = registry ? *registry : *root_->registry_;
-        std::unique_ptr<Element> owned = reg.create(type);
+        UniquePtr<Element> owned = reg.create(type);
         Element* e = owned.get();
         e->root_ = root_;
         e->parent_ = this;
@@ -153,7 +154,7 @@ namespace yr::ui {
             if (a == this) { return false; }
         }
         Element* old = parent_;
-        std::unique_ptr<Element> owned;
+        UniquePtr<Element> owned;
         for (size_t i = 0; i < old->children_.size(); ++i) {
             if (old->children_[i].get() == this) {
                 owned = std::move(old->children_[i]);

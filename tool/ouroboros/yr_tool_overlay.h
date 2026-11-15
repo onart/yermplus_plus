@@ -11,7 +11,7 @@
 //           위치·다른 끝·옆)이고, 선은 세모로 펴서 정점 셰이더가 화면에서 두께(픽셀)만큼 벌립니다(선 래스터 규칙이 백엔드마다 달라 쓰지 않음).
 
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 #include "../../src/core/yr_gfx.h"
@@ -78,7 +78,7 @@ namespace yr::tool {
         bool create();
         /// 주 패스(색 0 RGBA8 sampledAfter, 깊이 D32 sampledAfter)와 윤곽 가림 패스(빈 핸들이면 윤곽 없음)에 맞춰 새 패스 노드를 만듭니다
         /// (옛 노드는 old 로). 노드의 선행은 툴이 겁니다. 실패면 nullptr.
-        PassGraph* resize(const RenderPass& main, const RenderPass& mask, std::unique_ptr<PassGraph>* old);
+        PassGraph* resize(const RenderPass& main, const RenderPass& mask, UniquePtr<PassGraph>* old);
         PassGraph* node() const noexcept { return node_.get(); }
         Frame& frame() noexcept { return frame_; }
         /// 모양 메시의 정점 간격(위치 xyz·다른 끝 xyz·옆 — 위치 자리 0).
@@ -97,7 +97,7 @@ namespace yr::tool {
         Mesh grid_;
         Pipeline faces_, gridPipeline_, outlinePipeline_;
         ShaderResourceSet gridSet_, outlineSet_;
-        std::unique_ptr<PassGraph> node_;
+        UniquePtr<PassGraph> node_;
         Frame frame_;
     };
 }

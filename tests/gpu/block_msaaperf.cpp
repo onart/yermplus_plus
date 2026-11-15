@@ -16,7 +16,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -60,7 +60,7 @@ namespace yr {
                         YR_LOG("[msaaperf] %u samples: not supported, skipped\n", n);
                         continue;
                     }
-                    auto c = std::make_unique<Config>();
+                    auto c = makeUnique<Config>();
                     c->samples = n;
                     RenderPassCreationOptions o;
                     o.width = W; o.height = H;
@@ -85,7 +85,7 @@ namespace yr {
                     c->rec.mesh = sceneMesh(c->pass.clipConvention(), tris);
                     c->tiny = Graphics::createColorCopyTarget(c->pass, 0, CopyTargetKind::BUFFER, 1, 1);
                     if(!c->rec.pipeline || !c->rec.mesh || !c->tiny) { YR_LOG("[msaaperf] %u-sample pipeline/mesh/copy\n", n); return false; }
-                    c->node = std::make_unique<PassGraph>(c->pass, &c->rec);
+                    c->node = makeUnique<PassGraph>(c->pass, &c->rec);
                     // 결과(단일 표본 RGBA8) + 본체(n 표본 RGBA8) + 깊이(n 표본 D32F). 표본 1 은 색 + 깊이
                     const uint64_t px = uint64_t(W) * H;
                     c->bytes = (n == 1 ? px * 8 : px * 4 + px * 4 * n + px * 4 * n) + (depthResult && n > 1 ? px * 4 : 0);
@@ -128,7 +128,7 @@ namespace yr {
                 uint32_t samples = 1;
                 RenderPass pass;
                 SceneRecorder rec;
-                std::unique_ptr<PassGraph> node;
+                UniquePtr<PassGraph> node;
                 CopyTarget tiny;
                 uint64_t bytes = 0;
                 std::chrono::steady_clock::time_point start;
@@ -139,7 +139,7 @@ namespace yr {
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0;
             ShaderModule vs, fs;
-            Array<std::unique_ptr<Config>> configs;
+            Array<UniquePtr<Config>> configs;
             Array<Own> own;
             uint32_t pending = 0, done = 0;
             bool failed = false;

@@ -187,7 +187,7 @@ namespace yr::ui {
         }
         // 붙이기 결과(앞 pollEvents 에서 옴) — 같은 입력칸이 아직 그 루트의 포커스일 때만
         if (paste_ && paste_->ready) {
-            const std::shared_ptr<Paste> p = std::move(paste_);
+            const SharedPtrMT<Paste> p = std::move(paste_);
             if (std::find(roots_.begin(), roots_.end(), p->root) != roots_.end() && p->root->focus() == p->field) {
                 static_cast<TextField*>(p->root->focus())->pasteText(p->text);
             }
@@ -201,10 +201,10 @@ namespace yr::ui {
             if (field->pasteWanted_) {
                 field->pasteWanted_ = false;
                 if (!paste_) {
-                    paste_ = std::make_shared<Paste>();
+                    paste_ = makeSharedMT<Paste>();
                     paste_->root = fieldRoot;
                     paste_->field = field;
-                    std::shared_ptr<Paste> box = paste_;
+                    SharedPtrMT<Paste> box = paste_;
                     window.requestClipboardText([box](const char* textu8, size_t length) {
                         box->text.assign(textu8, length);
                         box->ready = true;

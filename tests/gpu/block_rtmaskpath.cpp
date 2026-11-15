@@ -29,7 +29,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -148,8 +148,8 @@ namespace yr {
                     mo.depth.shareFrom = pp;
                     RenderPass mp = pp ? Graphics::createRenderPass(mo) : RenderPass();
                     if (!mp) { YR_LOG("[rtmaskpath] forward passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                    preNodes[i] = std::make_unique<PassGraph>(pp);
-                    mainNodes[i] = std::make_unique<PassGraph>(mp);
+                    preNodes[i] = makeUnique<PassGraph>(pp);
+                    mainNodes[i] = makeUnique<PassGraph>(mp);
                     RayShadowMaskInput in;
                     in.depth = pp.depthTarget();
                     in.normal = pp.colorTarget(0);
@@ -183,9 +183,9 @@ namespace yr {
                 fo.depth.shareFrom = gp;
                 RenderPass fp = lp ? Graphics::createRenderPass(fo) : RenderPass();
                 if (!fp) { YR_LOG("[rtmaskpath] deferred passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                gNode = std::make_unique<PassGraph>(gp);
-                lightNode = std::make_unique<PassGraph>(lp);
-                fwdNode = std::make_unique<PassGraph>(fp);
+                gNode = makeUnique<PassGraph>(gp);
+                lightNode = makeUnique<PassGraph>(lp);
+                fwdNode = makeUnique<PassGraph>(fp);
                 RayShadowMaskInput gin;
                 gin.depth = gp.depthTarget();
                 gin.normal = gp.colorTarget(2);
@@ -351,7 +351,7 @@ namespace yr {
             Mesh floorMesh, boxMesh;
             Transform3D<> floorT, boxT[7];
             RenderItem3D<> floorItem, boxItem[7];
-            std::unique_ptr<PassGraph> preNodes[2], mainNodes[2], gNode, lightNode, fwdNode;
+            UniquePtr<PassGraph> preNodes[2], mainNodes[2], gNode, lightNode, fwdNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;

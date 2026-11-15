@@ -14,6 +14,7 @@
 #include <limits>
 #include <new>
 #include <type_traits>
+#include "../core/yr_unique_ptr.h"
 
 namespace yr {
 
@@ -239,7 +240,7 @@ namespace yr {
             return true;
         }
         if (!m) { return true; }
-        std::unique_ptr<PassOverride[]> grown(new PassOverride[overrideCount + 1u]);
+        UniquePtr<PassOverride[]> grown(new PassOverride[overrideCount + 1u]);
         for (uint32_t i = 0; i < overrideCount; ++i) { grown[i] = overrides[i]; }
         grown[overrideCount] = { m, static_cast<uint8_t>(kind.index()) };
         overrides = std::move(grown);
@@ -2583,9 +2584,9 @@ namespace yr {
                 const SceneGeometry& g = b.items[i]->getGeometry();
                 if (g.kind != SceneGeometryKind::TRIANGLES || !g.mesh || g.instances || g.count == 0) { continue; }
                 const BottomKey key{ g.mesh.get(), g.first, g.count };
-                std::unique_ptr<Bottom>* found = bottoms.find(key);
+                UniquePtr<Bottom>* found = bottoms.find(key);
                 if (!found) {
-                    auto owned = std::make_unique<Bottom>();
+                    auto owned = makeUnique<Bottom>();
                     Bottom& e = *owned;
                     e.mesh = g.mesh;
                     BottomLevelCreationOptions bo;
@@ -3097,7 +3098,7 @@ namespace yr {
             return true;
         }
         if (!m) { return true; }
-        std::unique_ptr<PassOverride[]> grown(new PassOverride[overrideCount + 1u]);
+        UniquePtr<PassOverride[]> grown(new PassOverride[overrideCount + 1u]);
         for (uint32_t i = 0; i < overrideCount; ++i) { grown[i] = overrides[i]; }
         grown[overrideCount] = { m, static_cast<uint8_t>(kind.index()) };
         overrides = std::move(grown);

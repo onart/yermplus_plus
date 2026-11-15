@@ -24,7 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -95,8 +95,8 @@ namespace yr {
                 if (!chain) { YR_LOG("[lighting] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 YR_LOG("[lighting] chain merged %u, clusters %u (storage %u)\n", unsigned(chain.merged()), unsigned(clusters),
                             unsigned(Graphics::supports(GfxFeature::STORAGE_BUFFER)));
-                gbufferNode = std::make_unique<SubpassGraph>(chain, 0);
-                lightingNode = std::make_unique<SubpassGraph>(chain, 1);
+                gbufferNode = makeUnique<SubpassGraph>(chain, 0);
+                lightingNode = makeUnique<SubpassGraph>(chain, 1);
                 const ScenePass gk = lit.gbuffer();
                 if (!deferredView.addTarget(gbufferNode.get(), 0, &gk, 1)) { YR_LOG("[lighting] addTarget(SubpassGraph)\n"); return false; }
                 if (!lighting.create(lit)) { YR_LOG("[lighting] DeferredLighting::create\n"); return false; }
@@ -114,7 +114,7 @@ namespace yr {
                 fo.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass fp = Graphics::createRenderPass(fo);
                 if (!fp) { YR_LOG("[lighting] forward pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                forwardNode = std::make_unique<PassGraph>(fp);
+                forwardNode = makeUnique<PassGraph>(fp);
                 forwardNode->setPredecessor(-5, &atlasNode);
                 if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[lighting] forward addTarget\n"); return false; }
                 if (clusters) {
@@ -207,7 +207,7 @@ namespace yr {
             LitPipeline lit;
             // 장(소멸 차례: 장 → 맥락 → 등록표 → 관리자 — 놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
             StageTestMaterialContext materialContext;
-            std::unique_ptr<AssetManager> assets;
+            UniquePtr<AssetManager> assets;
             StageRegistry registry;
             StageSceneContext stageContext{ &scene };
             Stage stage;
@@ -215,8 +215,8 @@ namespace yr {
             SceneLight<>* spot = nullptr;
             DeferredLighting lighting;
             RenderPassChain chain;
-            std::unique_ptr<SubpassGraph> gbufferNode, lightingNode;
-            std::unique_ptr<PassGraph> forwardNode;
+            UniquePtr<SubpassGraph> gbufferNode, lightingNode;
+            UniquePtr<PassGraph> forwardNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;
@@ -270,7 +270,7 @@ namespace yr {
 #else
                 const uint32_t threads = 2;
 #endif
-                assets = std::make_unique<AssetManager>(threads);
+                assets = makeUnique<AssetManager>(threads);
                 assets->addLoader<StageRecord>();
                 materialContext.lit = &lit;
                 if (!assets->addLoader<StageTestMaterial>(&materialContext) || !stageContext.registerParts<StageTestMaterial>(registry)) {

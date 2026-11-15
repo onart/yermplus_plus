@@ -6,7 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include <mutex>
 #include "../core/yr_map.h"
 #include "../core/yr_string.h"
@@ -41,7 +41,7 @@ namespace yr {
 
         /// 붙인 순서 = 찾는 순서. 떼지 않으므로 원소의 주소는 프로그램 끝까지 그대로입니다(다시 붙이기는 그 원소의 표만 잠금 안에서 바꿈).
         std::mutex packGuard;
-        Array<std::unique_ptr<AttachedPack>> packs;
+        Array<UniquePtr<AttachedPack>> packs;
 
         /// n 바이트를 다 채울 때까지 읽습니다(android 는 한 번에 덜 줄 수 있음).
         bool readFull(void* file, void* dst, size_t n) {
@@ -58,7 +58,7 @@ namespace yr {
         /// (다시 붙이기가 표를 바꿔도 읽는 쪽이 옛 표의 원소를 가리키지 않게).
         bool findEntry(AssetType type, const String& folded, PackEntry* entry, PackRegion* region, String* file, const uint8_t** memory) {
             std::lock_guard<std::mutex> lock(packGuard);
-            for (const std::unique_ptr<AttachedPack>& p : packs) {
+            for (const UniquePtr<AttachedPack>& p : packs) {
                 const char* paths = p->paths.data();
                 auto it = std::lower_bound(p->entries.begin(), p->entries.end(), 0, [&](const PackEntry& e, int) {
                     if (e.type != type) { return e.type < type; }
@@ -99,7 +99,7 @@ namespace yr {
     namespace {
         /// 머리와 표를 받아 검사하고 팩을 붙입니다. tables 는 PackFileHeader 바로 뒤부터 경로 글자 표 끝까지입니다.
         /// changed 가 있으면 붙이지 않고 같은 파일 경로로 붙인 팩의 표를 바꿉니다(reattachAssetPack — 바뀐 항목을 changed 에).
-        bool attachChecked(std::unique_ptr<AttachedPack> pack, const PackFileHeader& h, uint64_t actualSize, const uint8_t* tables,
+        bool attachChecked(UniquePtr<AttachedPack> pack, const PackFileHeader& h, uint64_t actualSize, const uint8_t* tables,
                            Array<PackChange>* changed = nullptr) {
             if (h.fileSize != actualSize) {
                 LOGWITH("Asset pack size mismatch:", h.fileSize, actualSize);
@@ -178,7 +178,7 @@ namespace yr {
             }
             // 다시 붙이기: 같은 경로의 팩 자리에 새 표, 내용 해시로 바뀐 것·빠진 것
             AttachedPack* old = nullptr;
-            for (const std::unique_ptr<AttachedPack>& p : packs) {
+            for (const UniquePtr<AttachedPack>& p : packs) {
                 if (!p->memory && p->file == pack->file) { old = p.get(); }
             }
             if (!old) {
@@ -253,7 +253,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::IO);
             return false;
         }
-        auto pack = std::make_unique<AttachedPack>();
+        auto pack = makeUnique<AttachedPack>();
         pack->file = path;
         return attachChecked(std::move(pack), h, actual, tables.data());
     }
@@ -293,7 +293,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::IO);
             return false;
         }
-        auto pack = std::make_unique<AttachedPack>();
+        auto pack = makeUnique<AttachedPack>();
         pack->file = path;
         return attachChecked(std::move(pack), h, actual, tables.data(), changed ? changed : &scratch);
     }
@@ -310,7 +310,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::BAD_PACK);
             return false;
         }
-        auto pack = std::make_unique<AttachedPack>();
+        auto pack = makeUnique<AttachedPack>();
         pack->memory = static_cast<const uint8_t*>(data);
         const uint8_t* tables = pack->memory + sizeof(h);
         return attachChecked(std::move(pack), h, size, tables);
@@ -414,7 +414,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::NOT_FOUND);
             return {};
         }
-        auto s = std::make_unique<StreamState>();
+        auto s = makeUnique<StreamState>();
         s->file = f;
         s->size = detail::assetFileSize(f);
         detail::setAssetReason(AssetReason::NONE);
@@ -441,7 +441,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::TOO_LARGE);
             return {};
         }
-        auto s = std::make_unique<StreamState>();
+        auto s = makeUnique<StreamState>();
         s->size = int64_t(e.size);
         if (memory) {
             s->memory = memory + g.offset + e.offset;

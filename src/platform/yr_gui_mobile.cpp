@@ -5,7 +5,7 @@
 #include "../core/yr_frame_stats.h"
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 #include <jni.h>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #if defined(YR_USE_GLES3)
@@ -34,7 +34,7 @@ namespace yr {
         uint32_t surfaceGeneration = 0; // 표면이 붙을 때마다 +1 (yr_gui_internal.h 참고)
         GUIConfig config{};
         detail::WindowGfx gfx{};
-        std::unique_ptr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
+        UniquePtr<detail::InputState> input;   // 창과 함께 만들고 지움(TicketVector 가 이동 불가라 gui 초기화를 위해 포인터로)
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
         detail::TextMirror textMirror;   // 소프트 키보드 버퍼의 거울(확정 글의 차이 → 문자·지우기, R4)
         bool editorAction = false;       // IME 동작(완료 등)이 옴 — 이번 글을 낸 뒤 Enter 로(R3)
@@ -475,7 +475,7 @@ namespace yr {
         
         if(gui.instance) return pWindow(nullptr);
         // hidden 은 android 에서 의미가 없습니다(창은 액티비티의 표면이라 늘 보임).
-        gui.input = std::make_unique<detail::InputState>();
+        gui.input = makeUnique<detail::InputState>();
 #if defined(YR_USE_GLES3)
         if(!createEGL()){
             destroyEGL();

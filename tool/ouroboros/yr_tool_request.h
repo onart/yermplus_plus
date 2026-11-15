@@ -35,7 +35,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <memory>
+#include "../../src/core/yr_shared_ptr.h"
 #include <mutex>
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_map.h"
@@ -206,7 +206,7 @@ namespace yr::tool {
         Set<uint64_t> pending_;
         Map<String, Set<uint64_t>> saved_;
         /// 비동기 조작이 끝났는지(지운 처리기의 콜백이 부르지 않게 — 처리기보다 오래 살 수 있음).
-        std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+        SharedPtrMT<bool> alive_ = makeSharedMT<bool>(true);
 
     public:
         ~Requests() { *alive_ = false; }

@@ -17,7 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -123,7 +123,7 @@ namespace yr {
                 stageView.addScene(&stageScene);
 
                 // 절반마다 forward(깊이 선행 → 불투명), 누적은 RGBA8_UNORM(셰이더가 톤 매핑·sRGB 인코딩)
-                std::unique_ptr<PassGraph>* nodes[2] = { &codeNode, &stageNode };
+                UniquePtr<PassGraph>* nodes[2] = { &codeNode, &stageNode };
                 View3D* views[2] = { &codeView, &stageView };
                 Texture results[2];
                 for (int i = 0; i < 2; ++i) {
@@ -135,7 +135,7 @@ namespace yr {
                     fo.depth.format = TextureFormat::D32_FLOAT;
                     RenderPass fp = Graphics::createRenderPass(fo);
                     if (!fp) { YR_LOG("[stage] pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                    *nodes[i] = std::make_unique<PassGraph>(fp);
+                    *nodes[i] = makeUnique<PassGraph>(fp);
                     if (!views[i]->addTarget(nodes[i]->get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[stage] addTarget\n"); return false; }
                     results[i] = fp.colorTarget(0);
                 }
@@ -300,7 +300,7 @@ namespace yr {
 #else
                 const uint32_t threads = 2;
 #endif
-                assets = std::make_unique<AssetManager>(threads);
+                assets = makeUnique<AssetManager>(threads);
                 assets->addLoader<StageRecord>();
                 if (!assets->addLoader<StageBlockMaterial>(&lit)) { YR_LOG("[stage] addLoader<StageBlockMaterial>\n"); return false; }
                 if (!context.registerParts<StageBlockMaterial>(registry)) { YR_LOG("[stage] registerParts\n"); return false; }
@@ -380,13 +380,13 @@ namespace yr {
             // 오른쪽(장). 소멸 순서: stage(엔티티) → 수거 → context(풀) → stageScene
             Scene3D<> stageScene;
             View3D stageView;
-            std::unique_ptr<AssetManager> assets;
+            UniquePtr<AssetManager> assets;
             StageRegistry registry;
             StageSceneContext context{ &stageScene };
             Stage stage;
             StageSceneContext::Stats stats;
             bool stageOk = false;
-            std::unique_ptr<PassGraph> codeNode, stageNode;
+            UniquePtr<PassGraph> codeNode, stageNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;

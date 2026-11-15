@@ -1,28 +1,29 @@
 #include "yr_ui_registry.h"
 #include "yr_ui_components.h"
+#include "../core/yr_unique_ptr.h"
 
 namespace yr::ui {
 
     const Registry& Registry::builtin() {
         static const Registry table = [] {
             Registry r;
-            r.add("panel", [] { return std::unique_ptr<Element>(new Panel()); });
-            r.add("text", [] { return std::unique_ptr<Element>(new Text()); });
-            r.add("image", [] { return std::unique_ptr<Element>(new Image()); });
-            r.add("button", [] { return std::unique_ptr<Element>(new Button()); });
-            r.add("check", [] { return std::unique_ptr<Element>(new Check()); });
-            r.add("slider", [] { return std::unique_ptr<Element>(new Slider()); });
-            r.add("progress", [] { return std::unique_ptr<Element>(new Progress()); });
-            r.add("scroll", [] { return std::unique_ptr<Element>(new ScrollList()); });
-            r.add("dropdown", [] { return std::unique_ptr<Element>(new Dropdown()); });
-            r.add("option", [] { return std::unique_ptr<Element>(new Option()); });
-            r.add("input", [] { return std::unique_ptr<Element>(new TextField()); });
-            r.add("split", [] { return std::unique_ptr<Element>(new Split()); });
-            r.add("tabs", [] { return std::unique_ptr<Element>(new TabGroup()); });
-            r.add("tree", [] { return std::unique_ptr<Element>(new TreeView()); });
-            r.add("number", [] { return std::unique_ptr<Element>(new NumberField()); });
-            r.add("menu", [] { return std::unique_ptr<Element>(new ContextMenu()); });
-            r.add("viewport", [] { return std::unique_ptr<Element>(new Viewport()); });
+            r.add("panel", [] { return UniquePtr<Element>(new Panel()); });
+            r.add("text", [] { return UniquePtr<Element>(new Text()); });
+            r.add("image", [] { return UniquePtr<Element>(new Image()); });
+            r.add("button", [] { return UniquePtr<Element>(new Button()); });
+            r.add("check", [] { return UniquePtr<Element>(new Check()); });
+            r.add("slider", [] { return UniquePtr<Element>(new Slider()); });
+            r.add("progress", [] { return UniquePtr<Element>(new Progress()); });
+            r.add("scroll", [] { return UniquePtr<Element>(new ScrollList()); });
+            r.add("dropdown", [] { return UniquePtr<Element>(new Dropdown()); });
+            r.add("option", [] { return UniquePtr<Element>(new Option()); });
+            r.add("input", [] { return UniquePtr<Element>(new TextField()); });
+            r.add("split", [] { return UniquePtr<Element>(new Split()); });
+            r.add("tabs", [] { return UniquePtr<Element>(new TabGroup()); });
+            r.add("tree", [] { return UniquePtr<Element>(new TreeView()); });
+            r.add("number", [] { return UniquePtr<Element>(new NumberField()); });
+            r.add("menu", [] { return UniquePtr<Element>(new ContextMenu()); });
+            r.add("viewport", [] { return UniquePtr<Element>(new Viewport()); });
             return r;
         }();
         return table;
@@ -45,10 +46,10 @@ namespace yr::ui {
         return false;
     }
 
-    std::unique_ptr<Element> Registry::create(StringView type) const {
+    UniquePtr<Element> Registry::create(StringView type) const {
         for (const auto& e : entries_) {
             if (e.first == type) { return e.second(); }
         }
-        return std::make_unique<Element>();
+        return makeUnique<Element>();
     }
 }

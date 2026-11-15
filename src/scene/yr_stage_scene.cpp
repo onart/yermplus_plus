@@ -5,6 +5,7 @@
 
 #include "../core/yr_gfx.h"
 #include "../core/yr_log.h"
+#include "../core/yr_unique_ptr.h"
 
 namespace yr {
 
@@ -263,9 +264,9 @@ namespace yr {
 
     AssetOrder StageModelHold::load(AssetManager& assets, const char* path, StageAssetDone done) {
         return assets.load<ModelAsset>(path, [done = std::move(done)](AssetRef<ModelAsset> r, AssetLoadResult result, uint32_t detail) {
-            std::unique_ptr<StageAssetHold> hold;
+            UniquePtr<StageAssetHold> hold;
             if (result == AssetLoadResult::OK && r.get()) {
-                auto h = std::make_unique<StageModelHold>();
+                auto h = makeUnique<StageModelHold>();
                 h->type = typeId<StageModelHold>();
                 h->data = makeShared<detail::StageModelData>();
                 h->data->meshes.resize(r->meshCount());
@@ -360,11 +361,11 @@ namespace yr {
             mesh.type = StageFieldType::ASSET;
             mesh.assetType = typeId<MeshAsset>();
             mesh.assetLoad = &StageAssetOrder<MeshAsset>::load;
-            mesh.assetLocal = +[](void* c, const String& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
+            mesh.assetLocal = +[](void* c, const String& path, UniquePtr<StageAssetHold>* out, AssetLoadResult* result,
                                   uint32_t* detail) -> bool {
                 if (!BuiltinShape::isReserved(path)) { return false; }
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
-                std::unique_ptr<ShapeMesh>* it = ctx.shapes.find(path);
+                UniquePtr<ShapeMesh>* it = ctx.shapes.find(path);
                 if (!it) {
                     BuiltinShape shape;
                     if (!BuiltinShape::parse(path, &shape)) {
@@ -382,7 +383,7 @@ namespace yr {
                     mo.indices = indices.data();
                     mo.indexCount = uint32_t(indices.size());
                     mo.indexSize = 2;
-                    auto m = std::make_unique<ShapeMesh>();
+                    auto m = makeUnique<ShapeMesh>();
                     m->mesh = Graphics::createMesh(mo);
                     if (!m->mesh) {
                         // 실패는 캐시에 남기지 않습니다(디바이스가 생긴 뒤 다시 놓으면 됨).
@@ -395,7 +396,7 @@ namespace yr {
                     m->bounds = shape.bounds();
                     it = ctx.shapes.tryEmplace(path.clone(), std::move(m)).first;
                 }
-                auto h = std::make_unique<StageShapeHold>();
+                auto h = makeUnique<StageShapeHold>();
                 h->type = typeId<BuiltinShape>();
                 h->shape = it->get();
                 *out = std::move(h);

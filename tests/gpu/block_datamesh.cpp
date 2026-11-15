@@ -28,7 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -93,9 +93,9 @@ namespace yr {
             Scene3D<> scene;
             Transform3D<> cam, sunT;
             SceneLight<> sun;
-            std::unique_ptr<Transform3D<>[]> nodes;
-            Array<std::unique_ptr<RenderItem3D<>>> items;
-            std::unique_ptr<PassGraph> node;
+            UniquePtr<Transform3D<>[]> nodes;
+            Array<UniquePtr<RenderItem3D<>>> items;
+            UniquePtr<PassGraph> node;
         };
 
         class DataMeshBlock final : public GpuTestBlock, public PassRecorder {
@@ -383,7 +383,7 @@ namespace yr {
             /// 노드 트리 → Transform 계층 + 항목(메시 부분마다 하나, 단계 0).
             bool expand(Half& h) {
                 const ModelAsset& m = *h.model;
-                h.nodes = std::make_unique<Transform3D<>[]>(m.nodeCount());
+                h.nodes = makeUnique<Transform3D<>[]>(m.nodeCount());
                 for (uint32_t i = 0; i < m.nodeCount(); ++i) {
                     const ModelNode& n = m.node(i);
                     Transform3D<>& t = h.nodes[i];
@@ -396,7 +396,7 @@ namespace yr {
                     const MeshAsset& mesh = *h.meshes[n.mesh];
                     for (uint32_t p = 0; p < mesh.partCount(); ++p) {
                         const MeshPart& part = mesh.part(0, p);
-                        auto item = std::make_unique<RenderItem3D<>>();
+                        auto item = makeUnique<RenderItem3D<>>();
                         SceneGeometry g;
                         g.mesh = mesh.mesh();
                         g.first = part.first;
@@ -441,7 +441,7 @@ namespace yr {
                 o.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass rp = Graphics::createRenderPass(o);
                 if (!rp) { YR_LOG("[datamesh] half pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                h.node = std::make_unique<PassGraph>(rp);
+                h.node = makeUnique<PassGraph>(rp);
                 // 오른쪽도 빌트인 종류(기술의 pass 줄이 가리킴)라 같은 목록
                 if (!h.view.addTarget(h.node.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[datamesh] %s addTarget\n", h.name); return false; }
                 return true;
@@ -468,7 +468,7 @@ namespace yr {
                 auto t0 = std::chrono::steady_clock::now();
                 for (uint32_t k = 0; k < ROUNDS; ++k) {
                     for (uint32_t i = 0; i < m.slotCount(); ++i) {
-                        auto out = std::make_unique<LitMaterial>();
+                        auto out = makeUnique<LitMaterial>();
                         uint32_t detail = 0;
                         ok = AssetLoader<LitMaterial>::build(lctx, ls[i], noTextures, out.get(), &detail) && ok;
                     }
@@ -476,7 +476,7 @@ namespace yr {
                 auto t1 = std::chrono::steady_clock::now();
                 for (uint32_t k = 0; k < ROUNDS; ++k) {
                     for (uint32_t i = 0; i < m.slotCount(); ++i) {
-                        auto out = std::make_unique<DataMaterial>();
+                        auto out = makeUnique<DataMaterial>();
                         uint32_t detail = 0;
                         ok = AssetLoader<DataMaterial>::build(dctx, ds[i], noTextures, out.get(), &detail) && ok;
                     }

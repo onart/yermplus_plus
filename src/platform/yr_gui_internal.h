@@ -15,7 +15,7 @@
 #include "yr_gui.h"
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
@@ -102,7 +102,7 @@ namespace yr::detail {
 
         // ---- 콜백 ----
         /// 키별 콜백 목록. 처음 등록할 때 만듭니다(대부분의 키는 등록이 없음).
-        std::unique_ptr<TicketVector<KeyCallback, 4>> keyCallbacks[static_cast<size_t>(Key::COUNT)];
+        UniquePtr<TicketVector<KeyCallback, 4>> keyCallbacks[static_cast<size_t>(Key::COUNT)];
         TicketVector<ResizeCallback, 4> resizeCallbacks;
         int lastWidth = 0, lastHeight = 0;   // 크기 콜백에 마지막으로 알린 값
         bool sizeKnown = false;

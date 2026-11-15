@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "../core/yr_unique_ptr.h"
 
 namespace yr::ui {
 
@@ -91,7 +92,7 @@ namespace yr::ui {
         Array<Element*> byNode(t.nodeCount(), nullptr);
         for (uint32_t i = 0; i < t.nodeCount(); ++i) {
             const XmlTree::Node& n = t.node(i);
-            std::unique_ptr<Element> owned = registry.create(t.str(n.name));
+            UniquePtr<Element> owned = registry.create(t.str(n.name));
             Element* e = owned.get();
             e->root_ = this;
             e->node_ = i;

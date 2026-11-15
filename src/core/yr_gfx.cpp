@@ -7,6 +7,7 @@
 #include "yr_log.h"
 
 #include <algorithm>
+#include "yr_unique_ptr.h"
 
 namespace yr {
 
@@ -228,7 +229,7 @@ namespace yr {
     // PresentGraph
     // =====================================================================
 
-    PresentGraph::PresentGraph(Window& w) : passOptions(std::make_unique<RenderPassCreationOptions>()), window(&w) {
+    PresentGraph::PresentGraph(Window& w) : passOptions(makeUnique<RenderPassCreationOptions>()), window(&w) {
         passOptions->color[0].clear[3] = 1.0f;   // 기본: 불투명 검정으로 지움·저장, 깊이 없음
         createSwapchain();
         FrameTrigger::add(this);

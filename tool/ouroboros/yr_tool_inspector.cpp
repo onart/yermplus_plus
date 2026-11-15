@@ -9,7 +9,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
-#include <memory>
+#include "../../src/core/yr_shared_ptr.h"
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -86,7 +87,7 @@ namespace yr::tool {
                     if (ev.type != ui::EventType::SUBMIT && ev.type != ui::EventType::BLUR) { return false; }
                     const String now(static_cast<ui::TextField&>(self).text());
                     if (now == old) { return false; }
-                    auto c = std::make_unique<SetKeyCommand>(node, old.clone(), now.clone());
+                    auto c = makeUnique<SetKeyCommand>(node, old.clone(), now.clone());
                     if (c->apply(*doc_)) {
                         doc_->history().push(std::move(c));
                         if (onEdited) { onEdited(true); }
@@ -120,7 +121,7 @@ namespace yr::tool {
                         if (j.isDiscarded() || !j["nodes"].isArray() || j["nodes"].empty()) { return false; }
                         j["nodes"].at(0)["embed"] = now.cStr();
                         j["nodes"].at(0).erase("override");
-                        auto c = std::make_unique<ReplaceCommand>(node, "embed " + now, before.clone(), j.dump(2) + "\n");
+                        auto c = makeUnique<ReplaceCommand>(node, "embed " + now, before.clone(), j.dump(2) + "\n");
                         if (c->apply(*doc_)) { doc_->history().push(std::move(c)); }
                         if (onEdited) { onEdited(true); }
                         return false;
@@ -178,7 +179,7 @@ namespace yr::tool {
                                 LOGWARN("[tool] remove part failed", name);
                                 return true;
                             }
-                            doc_->history().push(std::make_unique<ReplaceCommand>(node, "removePart " + name, before.clone(), s.write(doc_->registry(), now)));
+                            doc_->history().push(makeUnique<ReplaceCommand>(node, "removePart " + name, before.clone(), s.write(doc_->registry(), now)));
                             if (onEdited) { onEdited(true); }
                             return true;
                         });
@@ -203,7 +204,7 @@ namespace yr::tool {
                         s.getField(s.findId(0, node), partName, fieldName, &before);
                         after.kind = StageValue::Kind::BOOL;
                         after.flag = ev.value != 0;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
+                        auto cmd = makeUnique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(false); }
                         return false;
@@ -229,7 +230,7 @@ namespace yr::tool {
                     const bool slider = n == 1 && fd.hint.kind == UiHintKind::SLIDER;
                     const bool color = fd.type == StageFieldType::VEC4 && fd.hint.kind == UiHintKind::COLOR;
                     // 칸 여럿의 성분(바뀌면 모두 읽어 값 하나로)
-                    auto cells = std::make_shared<Array<ui::Element*>>();
+                    auto cells = makeShared<Array<ui::Element*>>();
                     ui::Element* swatch = nullptr;
                     for (uint8_t c = 0; c < n; ++c) {
                         ui::Element* e = r->addChild(slider ? "slider" : "number");
@@ -292,7 +293,7 @@ namespace yr::tool {
                                 for (size_t c = 0; c < cells->size(); ++c) { after.numbers[c] = double(v[c]); }
                             }
                             if (type == StageFieldType::UINT32 && after.numbers[0] < 0) { after.numbers[0] = 0; }
-                            auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
+                            auto cmd = makeUnique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                             if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd), true); }   // 끌기는 앞 명령에 합침
                             if (swatch) {
                                 char hex[16];
@@ -323,7 +324,7 @@ namespace yr::tool {
                         if (before.kind == StageValue::Kind::STRING && before.text == now) { return false; }
                         after.kind = StageValue::Kind::STRING;
                         after.text = now;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
+                        auto cmd = makeUnique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(false); }
                         return false;
@@ -351,7 +352,7 @@ namespace yr::tool {
                         s.getField(s.findId(0, node), partName, fieldName, &before);
                         after.kind = StageValue::Kind::STRING;
                         after.text = table[size_t(ev.value)].name;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
+                        auto cmd = makeUnique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(false); }
                         return false;
@@ -430,7 +431,7 @@ namespace yr::tool {
                         if (before.kind == StageValue::Kind::STRING && before.text == path) { return; }
                         after.kind = StageValue::Kind::STRING;
                         after.text = path.clone();
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
+                        auto cmd = makeUnique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(true); }   // 애셋 칸은 노드를 다시 놓음
                     };
@@ -480,7 +481,7 @@ namespace yr::tool {
                     LOGWARN("[tool] add part failed", name, "reason", unsigned(s.lastReason()));
                     return false;
                 }
-                doc_->history().push(std::make_unique<ReplaceCommand>(node, "addPart " + name, before.clone(), s.write(doc_->registry(), now)));
+                doc_->history().push(makeUnique<ReplaceCommand>(node, "addPart " + name, before.clone(), s.write(doc_->registry(), now)));
                 if (onEdited) { onEdited(true); }
                 return false;
             });
@@ -508,7 +509,7 @@ namespace yr::tool {
             s.getField(s.findId(0, id_), a.part, a.field, &before);
             after.kind = StageValue::Kind::STRING;
             after.text = std::move(relText);
-            auto cmd = std::make_unique<SetFieldCommand>(id_, a.part.clone(), a.field.clone(), before, after);
+            auto cmd = makeUnique<SetFieldCommand>(id_, a.part.clone(), a.field.clone(), before, after);
             if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
             if (onEdited) { onEdited(true); }
             return true;

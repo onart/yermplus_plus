@@ -19,7 +19,7 @@
 
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -212,7 +212,7 @@ namespace yr {
             Sampler pointSampler;
             ShaderResourceSet showSet;
             FillRecorder fillRecorder;
-            std::unique_ptr<PassGraph> depthNode;
+            UniquePtr<PassGraph> depthNode;
             DepthPyramid pyramid;
         };
     }

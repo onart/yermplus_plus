@@ -35,7 +35,7 @@
 // 해석 실패의 세부 값(애셋 DECODE): 낮은 8 비트가 Result, 그 위가 줄 번호(1 부터, JSON 문법 오류만 앎. 모르면 0)입니다.
 
 #include <cstdint>
-#include <memory>
+#include "yr_unique_ptr.h"
 #include "yr_array.h"
 #include "yr_string.h"
 
@@ -199,7 +199,7 @@ namespace yr {
         /// 타입 지운 핸들로 잇습니다(장이 놓은 노드를 다시 놓을 때 — embeddedHold 로 받은 것). hold 는 복제해 붙잡습니다.
         void bindEmbed(size_t node, const StageRecord* record, const detail::ErasedRef& hold);
         /// 노드가 품은 기록의 핸들 사본(타입 지운 꼴). 품지 않았거나 잇지 않았으면 빈 것.
-        std::unique_ptr<detail::ErasedRef> embeddedHold(size_t node) const;
+        UniquePtr<detail::ErasedRef> embeddedHold(size_t node) const;
 
         /// 노드가 품은 기록. 품지 않았거나 아직 잇지 않았으면 nullptr.
         const StageRecord* embedded(size_t node) const { return node < embeds.size() ? embeds[node] : nullptr; }
@@ -211,7 +211,7 @@ namespace yr {
         /// 노드마다 품은 기록(nodes 와 길이가 같거나 빔).
         Array<const StageRecord*> embeds;
         /// 품은 기록의 핸들(타입 지운 꼴, MT 판 둘 다)과 각 핸들을 이은 노드 번호(holders 와 길이가 같음).
-        Array<std::unique_ptr<detail::ErasedRef>> holders;
+        Array<UniquePtr<detail::ErasedRef>> holders;
         Array<uint32_t> holderNodes;
     };
 

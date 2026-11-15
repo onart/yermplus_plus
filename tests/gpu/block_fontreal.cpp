@@ -21,7 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -109,13 +109,13 @@ namespace yr {
                     for (int l = 0; l < LINES; ++l) {
                         TextLayoutOptions o;
                         o.fonts = chain; o.fontCount = 1; o.mode = LINE_SPECS[l].mode; o.size = LINE_SPECS[l].size; o.wrap = false;
-                        auto lay = std::make_unique<TextLayout>();
+                        auto lay = makeUnique<TextLayout>();
                         if (lay->layout(TEXT, std::strlen(TEXT), o) != TextLayout::Result::OK) { YR_LOG("[fontreal] layout band %zu line %s\n", b, LINE_SPECS[l].name); return false; }
                         const vec2 at(8.0f, float(int(b) * BAND + LINE_SPECS[l].y));
                         Array<uint16_t> pages;
                         for (const GlyphQuad& q : lay->quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
                         for (uint16_t p : pages) {
-                            auto part = std::make_unique<Part>();
+                            auto part = makeUnique<Part>();
                             if (!part->mat.create(pipe, fonts[b], p) || !part->run.update(*lay, 0, p)) { YR_LOG("[fontreal] page %u\n", unsigned(p)); return false; }
                             part->t.setLocalPosition(at);
                             part->run.apply(&part->item);
@@ -239,8 +239,8 @@ namespace yr {
             Array<Font> fonts;
             Array<uint8_t> rawFile;
             Array<RawPage> rawPages;
-            Array<std::unique_ptr<TextLayout>> layouts;   // 띠 순, 띠 안 줄 순
-            Array<std::unique_ptr<Part>> parts;
+            Array<UniquePtr<TextLayout>> layouts;   // 띠 순, 띠 안 줄 순
+            Array<UniquePtr<Part>> parts;
             Transform2D<> camT;
             Scene2D<> scene;
             View2D view;

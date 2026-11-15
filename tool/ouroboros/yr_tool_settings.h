@@ -29,7 +29,7 @@
 // 면 기본 배치). 배치에 빠진 패널은 첫 tabs 의 끝에 더합니다. JSON 이 깨졌으면 모두 기본값입니다. 예외는 쓰지 않습니다.
 
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
@@ -45,7 +45,7 @@ namespace yr::tool {
         // ---- SPLIT ----
         bool column = false;
         float ratio = 0.5f;
-        std::unique_ptr<DockNode> first, second;
+        UniquePtr<DockNode> first, second;
         // ---- TABS ----
         Array<String> panels;
         uint32_t selected = 0;
@@ -64,7 +64,7 @@ namespace yr::tool {
         int x = 0, y = 0;
         /// 끝낼 때 창이 최대화·전체 화면 창이었는지(전체 화면 창은 보통 사각형이 가장 많이 겹치는 모니터로 되살림).
         bool maximized = false, fullscreen = false;
-        std::unique_ptr<DockNode> layout;
+        UniquePtr<DockNode> layout;
         Array<String> recent;
         static constexpr size_t MAX_LAST_STAGES = 8;
         struct LastStage {
@@ -97,7 +97,7 @@ namespace yr::tool {
 
         Settings();
         /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래 — log 와 game 탭) | 오른쪽 inspector.
-        static std::unique_ptr<DockNode> defaultLayout();
+        static UniquePtr<DockNode> defaultLayout();
         /// JSON 글을 읽습니다. 틀린 칸은 기본값으로 두고 issues 에 칸 이름을 더합니다. 하나라도 받아들이지 못했으면 false.
         bool parse(StringView text, Array<String>* issues);
         String write() const;

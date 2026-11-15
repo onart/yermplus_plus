@@ -33,7 +33,7 @@ namespace yr::tool {
         String gInBuffer;
     }
 
-    struct PipeServer::Client {
+    struct PipeServerClient {
         uint64_t id = 0;
         HANDLE pipe = INVALID_HANDLE_VALUE;
         HANDLE outEvent = nullptr;
@@ -149,7 +149,7 @@ namespace yr::tool {
                     continue;
                 }
                 // 붙은 클라이언트: 자기 스레드(읽기 → 큐, 답 쓰기)
-                auto c = std::make_shared<Client>();
+                auto c = makeSharedMT<Client>();
                 c->pipe = instance;
                 c->outEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
                 {
@@ -252,12 +252,12 @@ namespace yr::tool {
         if (!thread_.joinable()) { return; }
         SetEvent(HANDLE(stopEvent_));
         thread_.join();
-        Array<std::shared_ptr<Client>> all;
+        Array<SharedPtrMT<Client>> all;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             all.swap(clients_);
         }
-        for (const std::shared_ptr<Client>& c : all) {
+        for (const SharedPtrMT<Client>& c : all) {
             if (c->thread.joinable()) { c->thread.join(); }
             CloseHandle(c->outEvent);
         }
@@ -271,7 +271,7 @@ namespace yr::tool {
 
     void PipeServer::send(uint64_t client, String line) {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (const std::shared_ptr<Client>& c : clients_) {
+        for (const SharedPtrMT<Client>& c : clients_) {
             if (c->id != client || !c->alive) { continue; }
             {
                 std::lock_guard<std::mutex> l(c->outMutex);
@@ -285,7 +285,7 @@ namespace yr::tool {
     Array<uint64_t> PipeServer::clients() const {
         Array<uint64_t> out;
         std::lock_guard<std::mutex> lock(mutex_);
-        for (const std::shared_ptr<Client>& c : clients_) {
+        for (const SharedPtrMT<Client>& c : clients_) {
             if (c->alive) { out.pushBack(c->id); }
         }
         return out;

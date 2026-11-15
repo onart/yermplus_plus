@@ -5,7 +5,7 @@
 // 애셋 관리자의 create 가 bind 로 채웁니다(정의는 yr_ui_asset.h — 의존 타입이 모두 완전해야 해서). 채운 뒤에는 읽기만 합니다.
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
@@ -34,7 +34,7 @@ namespace yr::ui {
             const void* object;
         };
         Array<Entry> entries_;
-        Array<std::unique_ptr<detail::ErasedRef>> owners_;
+        Array<UniquePtr<detail::ErasedRef>> owners_;
         AssetBinding(const AssetBinding&) = delete;
         AssetBinding& operator=(const AssetBinding&) = delete;
         void add(AssetType type, StringView path, const void* object, detail::ErasedRef* owner);

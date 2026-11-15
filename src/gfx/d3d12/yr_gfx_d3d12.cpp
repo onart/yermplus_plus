@@ -45,7 +45,7 @@
 #include <filesystem>
 #include <string>
 #include <iterator>
-#include <memory>
+#include "../../core/yr_unique_ptr.h"
 #include <mutex>
 #include "../../core/yr_array.h"
 #include "../../core/yr_pair.h"
@@ -239,10 +239,10 @@ namespace yr {
             bool shaderVisible = false;
             uint32_t blockSize = 0;
             uint32_t stride = 0;
-            Array<std::unique_ptr<Block>> blocks;
+            Array<UniquePtr<Block>> blocks;
 
             HRESULT addBlock(ID3D12Device* device, uint32_t size) {
-                auto b = std::make_unique<Block>();
+                auto b = makeUnique<Block>();
                 D3D12_DESCRIPTOR_HEAP_DESC hd{};
                 hd.Type = type;
                 hd.NumDescriptors = size;
@@ -420,7 +420,7 @@ namespace yr {
         /// 루트 서명 표. 같은 열쇠는 하나만 만들고 디바이스 수명 동안 둡니다(Vulkan LayoutCache 와 같은 자리, 종류가 적어 참조를 세지 않음).
         /// 가시성은 단계 전부(ALL)라, 개수가 같은 세트는 어느 파이프라인에나 맞습니다.
         struct RootSignatureTable {
-            Array<std::unique_ptr<RootSignatureEntry>> entries;
+            Array<UniquePtr<RootSignatureEntry>> entries;
 
             /// 루트 서명 DWORD 수(테이블 1, 루트 CBV·SRV·UAV 2, 루트 상수는 4 바이트마다 1). 한도는 D3D12 의 64 입니다.
             static uint32_t cost(const ShaderSetLayout* sets, const bool* declared, uint32_t pushSize) {
@@ -446,7 +446,7 @@ namespace yr {
                         return S_OK;
                     }
                 }
-                auto e = std::make_unique<RootSignatureEntry>();
+                auto e = makeUnique<RootSignatureEntry>();
                 std::memcpy(e->sets, sets, sizeof(e->sets));
                 std::copy(declared, declared + SHADER_SET_COUNT, e->declared);
                 e->pushSize = pushSize;
@@ -699,7 +699,7 @@ namespace yr {
                 const HRESULT* closed;   // 기록 몸통이 남긴 Close 결과. 실패면 실행하지 않고 번호만 끝냄
             };
             Array<PendingNode> pendingNodes;
-            std::unique_ptr<RecordPool> pool;      // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
+            UniquePtr<RecordPool> pool;      // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
             Array<PassData*> activeJobs;     // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
             std::mutex variantMutex;               // 세트 변형 생성·해제(cbvSrvGpu)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
             std::mutex samplerMutex;               // 샘플러 링 떼기(같음). 거두기·기다리기는 tick 만(큐 상태를 바꿈 — 사용자 2026-10-25)
@@ -1073,7 +1073,7 @@ namespace yr {
         if(ctx) return true;
         // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
         // 실패하면 ctx 만 비우고 돌아가고(owner 가 정리), 다 성공하면 owner 가 소유를 놓습니다.
-        auto owner = std::make_unique<D3D12Context>();
+        auto owner = makeUnique<D3D12Context>();
         ctx = owner.get();
 
         UINT factoryFlags = 0;
@@ -1110,7 +1110,7 @@ namespace yr {
             return false;
         }
         // 병렬 기록: 명령 목록·할당자가 노드마다라(한 노드는 한 번에 한 스레드만 기록) 스레드별로 나눌 필요가 없습니다(Vulkan 과 같음).
-        if(config.recordThreads) ctx->pool = std::make_unique<RecordPool>(config.recordThreads);
+        if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
         return true;
     }
@@ -1514,7 +1514,7 @@ namespace yr {
         }
 
         /// 스테이징 객체를 업로드에 매답니다: 대상과 스테이징에 제출 때 번호를 찍고, 스테이징은 그 번호가 끝나면 놓입니다.
-        void stampUpload(D3D12Object* dst, std::unique_ptr<StagingObject> staging) {
+        void stampUpload(D3D12Object* dst, UniquePtr<StagingObject> staging) {
             UploadRecorder& u = ctx->upload;
             staging->generation = ctx->generation;
             for(D3D12Object* o : { dst, static_cast<D3D12Object*>(staging.get()) }) {
@@ -1531,7 +1531,7 @@ namespace yr {
             for(size_t i = 0; i < count; ++i) total = std::max(total, regions[i].offset + regions[i].size);
             if(total == 0) return S_OK;
 
-            auto staging = std::make_unique<StagingObject>();
+            auto staging = makeUnique<StagingObject>();
             uint8_t* mapped = nullptr;
             HRESULT hr = createD3D12Buffer(total, true, &staging->alloc, &mapped);
             if(FAILED(hr)) return hr;
@@ -1649,7 +1649,7 @@ namespace yr {
 
         /// 만든 객체를 핸들에 넘길 준비.
         template<class T>
-        T* adopt(std::unique_ptr<T> o) {
+        T* adopt(UniquePtr<T> o) {
             o->generation = ctx->generation;
             ctx->live.link(o.get());
             detail::setGfxResult(GfxResult::OK);
@@ -1685,7 +1685,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->vertexStride = o.vertexStride;
         b->vertexCapacity = o.vertexCount;
@@ -1814,7 +1814,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
@@ -1924,7 +1924,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->writable = o.writable;
@@ -2130,7 +2130,7 @@ namespace yr {
         sd.MinLOD = o.minLod;
         sd.MaxLOD = o.maxLod;   // 경계 색 자르기는 두지 않으므로 BorderColor 는 쓰이지 않음
 
-        auto s = std::make_unique<SamplerObject>();
+        auto s = makeUnique<SamplerObject>();
         s->options = o;
         const HRESULT hr = ctx->samplerCpu.allocate(ctx->device, 1, &s->descriptor);
         if(FAILED(hr)) {
@@ -2210,7 +2210,7 @@ namespace yr {
             return {};
         }
 
-        auto t = std::make_unique<TextureObject>();
+        auto t = makeUnique<TextureObject>();
         t->format = format;
         t->engineFormat = o.format;
         t->storage = o.storage;
@@ -2319,7 +2319,7 @@ namespace yr {
         Array<UINT64> rowSizes(subresources);
         UINT64 stagingSize = 0;
         ctx->device->GetCopyableFootprints(&rd, 0, subresources, 0, footprints.data(), rows.data(), rowSizes.data(), &stagingSize);
-        auto staging = std::make_unique<StagingObject>();
+        auto staging = makeUnique<StagingObject>();
         uint8_t* mapped = nullptr;
         hr = createD3D12Buffer(stagingSize, true, &staging->alloc, &mapped);
         if(SUCCEEDED(hr)) hr = openUploadList();
@@ -2555,7 +2555,7 @@ namespace yr {
             return {};
         }
         // 루트 서명의 범위가 이 레지스터를 그대로 씁니다. 개수가 있는데 레지스터가 없으면 컨테이너가 손상된 것입니다.
-        auto m = std::make_unique<ShaderModuleObject>();
+        auto m = makeUnique<ShaderModuleObject>();
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
             m->sets[s] = *blob.setLayout(s);
             const ShaderSetLayout& l = m->sets[s];
@@ -2992,7 +2992,7 @@ namespace yr {
         pd.SampleDesc.Quality = tl.samples > 1 ? D3D12_STANDARD_MULTISAMPLE_PATTERN : 0;   // 타깃과 같은 표준 패턴(Vulkan 표준 표본 위치와 같음)
         pd.RasterizerState.MultisampleEnable = tl.samples > 1 ? TRUE : FALSE;   // 삼각형은 타깃 표본 수를 따르고, 이 칸은 선 그리기에만 듦
 
-        auto p = std::make_unique<PipelineObject>();
+        auto p = makeUnique<PipelineObject>();
         hr = ctx->device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&p->pso));
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
@@ -3051,7 +3051,7 @@ namespace yr {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
         pd.pRootSignature = root->rootSignature;
         pd.CS = { cs->bytecode.data(), cs->bytecode.size() };
-        auto p = std::make_unique<ComputePipelineObject>();
+        auto p = makeUnique<ComputePipelineObject>();
         hr = ctx->device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&p->pso));
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);
@@ -3157,7 +3157,7 @@ namespace yr {
             return {};
         }
 
-        auto a = std::make_unique<AccelObject>();
+        auto a = makeUnique<AccelObject>();
         a->kind = AccelerationStructureKind::BOTTOM_LEVEL;
         const D3D12_GPU_VIRTUAL_ADDRESS base = m->copies[0].resource->GetGPUVirtualAddress();
         D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC& t = a->triangles;
@@ -3221,7 +3221,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::ACCEL_SIZE);
             return {};
         }
-        auto a = std::make_unique<AccelObject>();
+        auto a = makeUnique<AccelObject>();
         a->kind = AccelerationStructureKind::TOP_LEVEL;
         a->capacity = capacity;
         a->fastTrace = o.preferFastTrace;
@@ -3377,7 +3377,7 @@ namespace yr {
             Texture colors[TargetLayout::MAX_COLOR_TARGETS];
             Texture depth;
             RenderPass passes[MAX_SUB];
-            std::unique_ptr<ChainPassGraph> nodes[MAX_SUB];
+            UniquePtr<ChainPassGraph> nodes[MAX_SUB];
             uint32_t next = 0;   // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
 
             /// 서브패스 k 를 기록 콜백 r 로 돕니다(r 이 nullptr 이면 지우기·저장만).
@@ -3422,7 +3422,7 @@ namespace yr {
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
                 Array<Variant> items;
-                std::unique_ptr<VariantList> older;
+                UniquePtr<VariantList> older;
             };
             Array<const BufferObject*> updatable;         // 갱신 가능 정적 UBO·저장 버퍼(변형 열쇠의 순서)
             std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
@@ -3528,7 +3528,7 @@ namespace yr {
                     sd.RaytracingAccelerationStructure.Location = a->address;
                     ctx->device->CreateShaderResourceView(nullptr, &sd, ctx->cbvSrvGpu.cpu(v.range, i++));
                 }
-                auto next = std::make_unique<VariantList>();
+                auto next = makeUnique<VariantList>();
                 if(head) next->items = head->items.clone();
                 next->items.pushBack(v);
                 next->older.reset(head);
@@ -3610,7 +3610,7 @@ namespace yr {
             return {};
         }
 
-        auto s = std::make_unique<SetObject>();
+        auto s = makeUnique<SetObject>();
         s->layout = desc;
         // 가속 구조: 지금 디바이스의 TLAS
         for(uint32_t i = 0; i < o.accelerationStructureCount; ++i) {
@@ -4001,7 +4001,7 @@ namespace yr {
                 ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
                 ad.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;   // 렌더 타깃은 전용 할당이 유리한 장치가 많음(Vulkan 과 같은 선택)
 
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->format = viewFormat;
                 t->width = width;
                 t->height = height;
@@ -4418,7 +4418,7 @@ namespace yr {
             }
         }
 
-        auto p = std::make_unique<RenderPassObject>();
+        auto p = makeUnique<RenderPassObject>();
         p->options = o;
         for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
         p->options.depth.shareFrom = RenderPass{};
@@ -4920,7 +4920,7 @@ namespace yr {
                 rd.Flags = depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE;
                 D3D12MA::ALLOCATION_DESC ad{};
                 ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->format = toDxgiFormat(format);
                 t->engineFormat = format;
                 t->width = width;
@@ -5209,7 +5209,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::COLOR;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = format;
@@ -5249,7 +5249,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::DEPTH;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이 면도 버퍼로 직접 복사됨
         c->format = format;
@@ -5289,7 +5289,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
         c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
@@ -5315,7 +5315,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::BUFFER;
         c->kind = CopyTargetKind::BUFFER;
         c->size = size ? size : b->size;
@@ -5760,7 +5760,7 @@ namespace yr {
                     offsets[i] = alignUp(total, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
                     total = offsets[i] + std::max<uint64_t>(builds[i]->buildScratch, 1);
                 }
-                auto scratch = std::make_unique<StagingObject>();
+                auto scratch = makeUnique<StagingObject>();
                 D3D12_RESOURCE_DESC rd{};
                 rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
                 rd.Width = total;
@@ -5833,7 +5833,7 @@ namespace yr {
                         desc.Inputs.InstanceDescs = c.resource->GetGPUVirtualAddress();
                         // 지난 구조가 가리키던 BLAS 는 이 빌드 노드가 끝난 뒤에 놓습니다(그 구조를 훑던 그리기는 모두 앞 번호).
                         if(!a->builtRefs.empty()) {
-                            auto holder = std::make_unique<AccelRefsObject>();
+                            auto holder = makeUnique<AccelRefsObject>();
                             holder->refs.swap(a->builtRefs);
                             holder->generation = ctx->generation;
                             holder->graphicsUse = serial;
@@ -6396,7 +6396,7 @@ namespace yr {
             p->screenOptionsVersion = passOptionsVersion;
 
             // 구성: 크기는 백버퍼 크기, 색 타깃 0 은 스왑체인, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
-            auto sp = std::make_unique<RenderPassObject>();
+            auto sp = makeUnique<RenderPassObject>();
             RenderPassCreationOptions& o = sp->options;
             o = *passOptions;
             o.width = p->width;
@@ -7032,7 +7032,7 @@ namespace yr {
             rest[a] = restRead ? SHADER_READ : drawState;
         }
 
-        auto c = std::make_unique<ChainObject>();
+        auto c = makeUnique<ChainObject>();
         c->options = o;
         c->layout = layout;
         c->layoutId = detail::ChainLayout::intern(layout);
@@ -7069,7 +7069,7 @@ namespace yr {
             D3D12MA::ALLOCATION_DESC ad{};
             ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
             ad.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;
-            auto t = std::make_unique<TextureObject>();
+            auto t = makeUnique<TextureObject>();
             t->format = viewFormat;
             t->width = o.width;
             t->height = o.height;
@@ -7105,7 +7105,7 @@ namespace yr {
                 if(j < k) { earlier |= uses; depthEarlier = depthEarlier || depthUse; }
                 if(j > k) { later |= uses; depthLater = depthLater || depthUse; }
             }
-            auto p = std::make_unique<RenderPassObject>();
+            auto p = makeUnique<RenderPassObject>();
             p->options.width = o.width;
             p->options.height = o.height;
             p->options.depth = dt;
@@ -7155,7 +7155,7 @@ namespace yr {
                 }
             }
             c->passes[k] = RenderPass(adopt(std::move(p)));
-            c->nodes[k] = std::make_unique<ChainPassGraph>(c->passes[k]);
+            c->nodes[k] = makeUnique<ChainPassGraph>(c->passes[k]);
         }
         if(FAILED(hr)) {
             detail::setGfxResult(toResult(hr), hr);

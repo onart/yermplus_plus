@@ -19,7 +19,7 @@
 
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -115,7 +115,7 @@ namespace yr {
                 po.depth.copySource = true;
                 RenderPass prepass = Graphics::createRenderPass(po);
                 if (!prepass) { YR_LOG("[ssao] prepass (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                prepassNode = std::make_unique<PassGraph>(prepass);
+                prepassNode = makeUnique<PassGraph>(prepass);
                 const ScenePass kind = lit.depthNormalMotionPrepass();
                 if (!view.addTarget(prepassNode.get(), 0, &kind, 1)) { YR_LOG("[ssao] addTarget\n"); return false; }
                 normalCopy = Graphics::createColorCopyTarget(prepass, 0, CopyTargetKind::BUFFER);
@@ -285,7 +285,7 @@ namespace yr {
             LitMaterial material;
             Mesh meshes[QUADS];
             RenderItem3D<> items[QUADS];
-            std::unique_ptr<PassGraph> prepassNode;
+            UniquePtr<PassGraph> prepassNode;
             CopyTarget normalCopy, depthCopy;
             AmbientOcclusion ao;
             ShaderModule vert, showFrag;

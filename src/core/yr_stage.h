@@ -36,7 +36,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
-#include <memory>
+#include "yr_unique_ptr.h"
 #include <type_traits>
 #include "yr_array.h"
 #include "yr_hash_map.h"
@@ -90,14 +90,14 @@ namespace yr {
         AssetRef<T> ref;
     };
     /// 애셋 칸 주문의 끝 알림. 성공이면 hold 가 차 있습니다.
-    using StageAssetDone = std::function<void(std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail)>;
+    using StageAssetDone = std::function<void(UniquePtr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail)>;
     /// T 의 애셋 칸 주문(StageFieldDesc::assetLoad 자리). 성공하면 StageAssetRef<T> 를 넘깁니다.
     template<class T> struct StageAssetOrder {
         static AssetOrder load(AssetManager& assets, const char* path, StageAssetDone done) {
             return assets.load<T>(path, [done = std::move(done)](AssetRef<T> r, AssetLoadResult result, uint32_t detail) {
-                std::unique_ptr<StageAssetHold> hold;
+                UniquePtr<StageAssetHold> hold;
                 if (result == AssetLoadResult::OK && r.get()) {
-                    auto h = std::make_unique<StageAssetRef<T>>();
+                    auto h = makeUnique<StageAssetRef<T>>();
                     h->type = typeId<T>();
                     h->ref = std::move(r);
                     hold = std::move(h);
@@ -152,7 +152,7 @@ namespace yr {
         void (*assetAssign)(void* member, const StageAssetHold* hold) = nullptr;
         /// ASSET: 관리자에 주문하지 않고 등록표 맥락이 직접 만드는 경로(기본 도형 "yr:…" 등). 그 경로면 true 를 돌려주고 out 에
         /// 결과(실패면 비움)와 result·detail 을 넣습니다. 아니면 false. nullptr 이면 모든 경로를 주문합니다.
-        bool (*assetLocal)(void* context, const String& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
+        bool (*assetLocal)(void* context, const String& path, UniquePtr<StageAssetHold>* out, AssetLoadResult* result,
                            uint32_t* detail) = nullptr;
         /// ASSET: 받은 hold 가 더 받아야 할 것을 out 에 적습니다(있으면). 장이 그것들을 주문하고 끝날 때마다 assetJoin(hold, 번호, 받은 것)
         /// 으로 넣습니다. 모두 받을 때까지 놓지 않고, 하나라도 못 받으면 이 칸의 애셋이 실패입니다(그 부품만 붙이지 않음).
@@ -274,7 +274,7 @@ namespace yr {
     private:
         const Part* findType(size_t id) const;
 
-        Array<std::unique_ptr<Part>> parts;
+        Array<UniquePtr<Part>> parts;
         HashMap<String, size_t> byName;
         bool editing_ = false;
     };
@@ -499,7 +499,7 @@ namespace yr {
             int32_t embedder = -1;
             /// 품었으면 품은 기록과 그 핸들(다시 놓을 때 조각에 다시 이음).
             const StageRecord* embedRecord = nullptr;
-            std::unique_ptr<detail::ErasedRef> embedHold;
+            UniquePtr<detail::ErasedRef> embedHold;
         };
 
         /// 애셋 칸의 (형식, 경로) 하나. 놓을 때까지 결과를 듭니다.
@@ -507,7 +507,7 @@ namespace yr {
             size_t type = 0;
             String path;
             AssetOrder order = 0;
-            std::unique_ptr<StageAssetHold> hold;
+            UniquePtr<StageAssetHold> hold;
             AssetLoadResult result = AssetLoadResult::OK;
             uint32_t detail = 0;
             bool done = false;
@@ -528,7 +528,7 @@ namespace yr {
         /// 기록(품은 것까지)의 애셋 칸 경로를 모아 슬롯을 만들고, 맥락이 만드는 것은 그 자리에서, 나머지는 assets 가 있으면 주문합니다.
         void gatherAssets(const StageRecord& record, const StageRegistry& registry, AssetManager* assets);
         /// 슬롯 하나가 끝남. 실패면 알림 한 번. 남은 것이 없으면 놓습니다.
-        void assetDone(size_t slot, std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail);
+        void assetDone(size_t slot, UniquePtr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail);
         /// 놓기 몸통(애셋 슬롯이 다 끝난 뒤). append 면 있는 노드를 두고 뒤에 덧붙이며(insert) 뿌리의 부모는 attach 입니다.
         bool placeRecord(const StageRecord& record, const StageRegistry& registry, bool append = false, int32_t attach = -1);
         /// 노드 칸을 옮깁니다(remap[옛 번호] = 새 번호, NONE 이면 버림 — 엔티티가 죽음). 부모·품은 번호·열쇠 표·애셋 경로를 고칩니다.
@@ -538,7 +538,7 @@ namespace yr {
         /// 노드마다 붙인 부품(firstPart·partCount 로 나눔).
         Array<const StageRegistry::Part*> parts;
         HashMap<uint64_t, uint32_t> byKey;
-        Array<std::unique_ptr<AssetSlot>> assetSlots;
+        Array<UniquePtr<AssetSlot>> assetSlots;
         uint32_t assetsLeft = 0;
         Array<AssetPath> assetPaths;
         const StageRegistry* pendingRegistry = nullptr;

@@ -4,6 +4,7 @@
 #include "../../src/scene/yr_stage_scene.h"
 
 #include <cmath>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -36,7 +37,7 @@ namespace yr::tool {
         return true;
     }
 
-    PassGraph* StageView::resize(uint32_t width, uint32_t height, std::unique_ptr<PassGraph>* old) {
+    PassGraph* StageView::resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old) {
         RenderPassCreationOptions o;
         o.width = width;
         o.height = height;
@@ -54,7 +55,7 @@ namespace yr::tool {
         }
         // 보기는 패스 핸들로 노드를 찾으므로 노드째 바꿈
         if (node_) { view_.removeTarget(node_.get()); }
-        std::unique_ptr<PassGraph> fresh = std::make_unique<PassGraph>(pass);
+        UniquePtr<PassGraph> fresh = makeUnique<PassGraph>(pass);
         if (!view_.addTarget(fresh.get(), 0, lit_.passes(), LitPipeline::PASS_COUNT)) {
             LOGERROR("[tool] viewport addTarget");
             if (node_) { view_.addTarget(node_.get(), 0, lit_.passes(), LitPipeline::PASS_COUNT); }

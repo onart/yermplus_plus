@@ -30,7 +30,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -142,9 +142,9 @@ namespace yr {
                 fo.depth.shareFrom = pp;
                 RenderPass kp = pp ? Graphics::createRenderPass(fo) : RenderPass();
                 if (!kp) { YR_LOG("[rtmask] panel passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                refNode = std::make_unique<PassGraph>(rp);
-                preNode = std::make_unique<PassGraph>(pp);
-                maskNode = std::make_unique<PassGraph>(kp);
+                refNode = makeUnique<PassGraph>(rp);
+                preNode = makeUnique<PassGraph>(pp);
+                maskNode = makeUnique<PassGraph>(kp);
                 refNode->setPredecessor(-5, &atlasNode);   // 인라인 판의 스폿도 그림자 맵
                 if (!accel.setScene(&scene)) { YR_LOG("[rtmask] SceneAccelBuilder::setScene\n"); return false; }
                 refNode->setPredecessor(-6, &accel);
@@ -297,7 +297,7 @@ namespace yr {
             Mesh floorMesh, boxMesh;
             Transform3D<> floorT, boxT[6];
             RenderItem3D<> floorItem, boxItem[6];
-            std::unique_ptr<PassGraph> refNode, preNode, maskNode;
+            UniquePtr<PassGraph> refNode, preNode, maskNode;
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;

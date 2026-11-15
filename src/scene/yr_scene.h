@@ -175,7 +175,7 @@
 #include "yr_occlusion.h"
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include <type_traits>
 #include "../core/yr_array.h"
 #include "../core/yr_hash_map.h"
@@ -644,7 +644,7 @@ namespace yr {
             Material* material;
             uint8_t kind;
         };
-        std::unique_ptr<PassOverride[]> overrides;   // 종류가 겹치지 않음(많아야 SCENE_PASS_MAX)
+        UniquePtr<PassOverride[]> overrides;   // 종류가 겹치지 않음(많아야 SCENE_PASS_MAX)
         Material* material = nullptr;
         SceneGeometry geometry;
         uint16_t hiddenPasses = 0;                   // 종류 번호 비트
@@ -1450,7 +1450,7 @@ namespace yr {
         void record(ComputePass& pass) override;
 
         /// 칸은 힙에(다시 배치돼도 instances 가 가리키는 blas·mesh 자리가 그대로).
-        HashMap<BottomKey, std::unique_ptr<Bottom>, BottomKeyHash> bottoms;
+        HashMap<BottomKey, UniquePtr<Bottom>, BottomKeyHash> bottoms;
         Array<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
         Array<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
         Array<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)
@@ -1606,7 +1606,7 @@ namespace yr {
             Material* material;
             uint8_t kind;
         };
-        std::unique_ptr<PassOverride[]> overrides;   // 종류가 겹치지 않음(많아야 SCENE_PASS_MAX)
+        UniquePtr<PassOverride[]> overrides;   // 종류가 겹치지 않음(많아야 SCENE_PASS_MAX)
         Material* material = nullptr;
         SceneGeometry geometry;
         uint16_t hiddenPasses = 0;                   // 종류 번호 비트

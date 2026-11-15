@@ -33,7 +33,7 @@
 #include "../core/yr_array.h"
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 
 namespace yr {
     /// 피라미드 꼴(머리말 "꼴").
@@ -86,7 +86,7 @@ namespace yr {
         struct LevelNode final : PassRecorder {
             DepthPyramid* owner = nullptr;
             uint32_t level = 0;                  // 줄이기 수준(1 ~ n − 1), 모음이면 0
-            std::unique_ptr<PassGraph> node;
+            UniquePtr<PassGraph> node;
             void record(RenderPass& pass) override;
         };
 
@@ -114,7 +114,7 @@ namespace yr {
         // ATLAS
         ShaderModule vertexShader, reduceFragment, atlasFragment;
         Pipeline reducePipe, atlasPipe;
-        std::unique_ptr<LevelNode[]> levelNodes;         // 수준 1 ~ n − 1(levelNodes[k − 1], 기록 콜백이 주소를 들므로 배열을 옮기지 않음)
+        UniquePtr<LevelNode[]> levelNodes;         // 수준 1 ~ n − 1(levelNodes[k − 1], 기록 콜백이 주소를 들므로 배열을 옮기지 않음)
         LevelNode atlasNode;                             // 모음(아틀라스 패스)
         Array<ShaderResourceSet> readSets;         // readSets[k] = 수준 k 를 읽는 세트(0 = 원본)
         bool running = false;

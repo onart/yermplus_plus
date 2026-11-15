@@ -3,7 +3,7 @@
 
 #include <filesystem>
 #include <fstream>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include <string>
 
 // PC 와 web 공통. 둘 다 표준 파일 입출력으로 읽고, assets 의 뿌리만 다릅니다.
@@ -87,7 +87,7 @@ namespace yr {
 
     namespace detail {
         void* openAssetFile(const char* path) {
-            auto s = std::make_unique<StdFile>();
+            auto s = makeUnique<StdFile>();
             s->file.open(assetPath(path), std::ios::binary | std::ios::ate);
             if (!s->file) {
                 LOGWITH("Failed to open asset:", path);

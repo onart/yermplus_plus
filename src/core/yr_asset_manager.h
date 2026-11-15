@@ -36,7 +36,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <memory>
+#include "yr_unique_ptr.h"
 #include <type_traits>
 #include <utility>
 #include "yr_array.h"
@@ -321,7 +321,7 @@ namespace yr {
             }
         private:
             friend class AssetManagerOf<MT>;
-            std::unique_ptr<ReceiptState> state;
+            UniquePtr<ReceiptState> state;
         };
     }
 
@@ -447,7 +447,7 @@ namespace yr {
             }
             ErasedStaged* open(const AssetId& id, uint32_t* detail) const override {
                 if constexpr (STREAMED) {
-                    auto h = std::make_unique<StagedHolder<typename L::Staged>>();
+                    auto h = makeUnique<StagedHolder<typename L::Staged>>();
                     bool ok;
                     if constexpr (HAS_CONTEXT) { ok = L::open(context, id, &h->s, detail); }
                     else { ok = L::open(id, &h->s, detail); }
@@ -467,7 +467,7 @@ namespace yr {
             ErasedStaged* decode(Array<uint8_t>&& bytes, uint32_t* detail) const override {
                 if constexpr (STREAMED) { (void)bytes; (void)detail; return nullptr; }
                 else {
-                    auto h = std::make_unique<StagedHolder<typename L::Staged>>();
+                    auto h = makeUnique<StagedHolder<typename L::Staged>>();
                     bool ok;
                     if constexpr (HAS_CONTEXT) { ok = L::decode(context, std::move(bytes), &h->s, detail); }
                     else { ok = L::decode(std::move(bytes), &h->s, detail); }
@@ -519,7 +519,7 @@ namespace yr {
         template<bool MT> template<class T>
         AssetOrder AssetManagerOf<MT>::order(const char* path, AssetReceiptOf<T, MT>* receipt, const AssetDeadline* deadline) {
             receipt->reset();
-            receipt->state = std::make_unique<ReceiptState>();
+            receipt->state = makeUnique<ReceiptState>();
             return request(AssetLoader<T>::TYPE, loaderKey<T>(), path, {}, receipt->state.get(), deadline);
         }
     }

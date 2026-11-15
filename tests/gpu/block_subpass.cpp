@@ -13,7 +13,7 @@
 #include "subpass_blit_frag_yrsh.h"
 
 #include <cstdio>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
@@ -79,8 +79,8 @@ namespace yr {
                 inputs.inputSubpass = 1;
                 chainTone.set = Graphics::createShaderResourceSet(inputs);
                 if(!chainTone.set) { YR_LOG("[subpass] input set (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                sub0 = std::make_unique<SubpassGraph>(chain, 0, &chainHdr);
-                sub1 = std::make_unique<SubpassGraph>(chain, 1, &chainTone);
+                sub0 = makeUnique<SubpassGraph>(chain, 0, &chainHdr);
+                sub1 = makeUnique<SubpassGraph>(chain, 1, &chainTone);
                 sub1->setPredecessor(0, sub0.get());
 
                 // ---- 보통 경로: HDR 패스 → 톤 매핑 패스(텍스처 읽기) ----
@@ -108,8 +108,8 @@ namespace yr {
                 ts.textureCount = 1;
                 plainTone.set = Graphics::createShaderResourceSet(ts);
                 if(!plainTone.set) { YR_LOG("[subpass] plain tone set (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                plain0 = std::make_unique<PassGraph>(hdrPass, &plainHdr);
-                plain1 = std::make_unique<PassGraph>(ldrPass, &plainTone);
+                plain0 = makeUnique<PassGraph>(hdrPass, &plainHdr);
+                plain1 = makeUnique<PassGraph>(ldrPass, &plainTone);
                 plain1->setPredecessor(0, plain0.get());
 
                 // ---- 찍는 패스: 왼쪽 = 사슬 LDR, 오른쪽 = 보통 LDR ----
@@ -181,8 +181,8 @@ namespace yr {
             RenderPassChain chain;
             RenderPass hdrPass, ldrPass;
             FullscreenRecorder chainHdr, chainTone, plainHdr, plainTone, blitter;
-            std::unique_ptr<SubpassGraph> sub0, sub1;
-            std::unique_ptr<PassGraph> plain0, plain1;
+            UniquePtr<SubpassGraph> sub0, sub1;
+            UniquePtr<PassGraph> plain0, plain1;
         };
     }
 

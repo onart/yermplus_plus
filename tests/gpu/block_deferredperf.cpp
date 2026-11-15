@@ -21,7 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -145,7 +145,7 @@ namespace yr {
                 chain = Graphics::createRenderPassChain(co);
                 if (!chain) { YR_LOG("[deferredperf] %s chain (%u, reason %u)\n", tag, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 for (uint32_t k = 0; k < co.subpassCount; ++k) {
-                    sub[k] = std::make_unique<SubpassGraph>(chain, k);
+                    sub[k] = makeUnique<SubpassGraph>(chain, k);
                     if (k > 0) { sub[k]->setPredecessor(1, sub[k - 1].get()); }
                 }
                 deferredLast = sub[co.subpassCount - 1].get();
@@ -174,7 +174,7 @@ namespace yr {
                 fo.depth.format = TextureFormat::D32_FLOAT;
                 RenderPass fp = Graphics::createRenderPass(fo);
                 if (!fp) { YR_LOG("[deferredperf] %s forward pass (%u)\n", tag, unsigned(Graphics::lastResult())); return false; }
-                forwardNode = std::make_unique<PassGraph>(fp);
+                forwardNode = makeUnique<PassGraph>(fp);
                 if (!forwardView.addTarget(forwardNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) { YR_LOG("[deferredperf] forward addTarget\n"); return false; }
                 forwardLast = forwardNode.get();
                 forwardResult = fp.colorTarget(0);
@@ -186,7 +186,7 @@ namespace yr {
                     lo.color[0].sampledAfter = true;
                     RenderPass lp = Graphics::createRenderPass(lo);
                     if (!lp) { YR_LOG("[deferredperf] forward LDR pass (%u)\n", unsigned(Graphics::lastResult())); return false; }
-                    ldrNode = std::make_unique<PassGraph>(lp);
+                    ldrNode = makeUnique<PassGraph>(lp);
                     forwardHdr = fp.colorTarget(0);
                     if (!forwardTone.create() || !forwardTone.setSource(&forwardHdr) || !forwardTone.setTarget(ldrNode.get(), 0)) {
                         YR_LOG("[deferredperf] forward ToneMapper\n");
@@ -214,15 +214,15 @@ namespace yr {
             Scene3D<> scene;
             Transform3D<> cam, dirT;
             SceneLight<> dir;
-            std::unique_ptr<Transform3D<>[]> pointT;
-            std::unique_ptr<SceneLight<>[]> points;
+            UniquePtr<Transform3D<>[]> pointT;
+            UniquePtr<SceneLight<>[]> points;
             Transform3D<> floorT, boxT[GRID * GRID];
             RenderItem3D<> floorItem, boxItem[GRID * GRID];
             RenderPassChain chain;
-            std::unique_ptr<SubpassGraph> sub[4];
+            UniquePtr<SubpassGraph> sub[4];
             DeferredLighting lighting;
             ToneMapper chainTone, forwardTone;
-            std::unique_ptr<PassGraph> forwardNode, ldrNode;
+            UniquePtr<PassGraph> forwardNode, ldrNode;
             Texture forwardHdr;
 
             void place(RenderItem3D<>& it, Transform3D<>& t, const Mesh& m, uint32_t count, const vec3& at, const vec3& e, LitMaterial* material) {
@@ -270,7 +270,7 @@ namespace yr {
                 blit = blitVs && blitFs ? Graphics::createPipeline(bp) : Pipeline();
                 if (!blit) { YR_LOG("[deferredperf] blit pipeline (%u)\n", unsigned(Graphics::lastResult())); return false; }
                 for (int r = 0; r < 2; ++r) {
-                    rigs[r] = std::make_unique<Rig>(r == 0 ? LitOutput::HDR : LitOutput::TONEMAPPED);
+                    rigs[r] = makeUnique<Rig>(r == 0 ? LitOutput::HDR : LitOutput::TONEMAPPED);
                     if (!rigs[r]->build(W, H, storage)) { return false; }
                     for (int p = 0; p < 2; ++p) {
                         const Texture res = p == 0 ? rigs[r]->deferredResult : rigs[r]->forwardResult;
@@ -374,7 +374,7 @@ namespace yr {
 
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0;
-            std::unique_ptr<Rig> rigs[2];
+            UniquePtr<Rig> rigs[2];
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSets[2][2];   // [rig][0 deferred, 1 forward]

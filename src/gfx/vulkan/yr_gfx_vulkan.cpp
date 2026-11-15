@@ -55,7 +55,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../core/yr_unique_ptr.h"
 #include <mutex>
 #include "../../core/yr_array.h"
 
@@ -311,8 +311,8 @@ namespace yr {
                 VkShaderStageFlags stages = 0;
                 VkPipelineLayout layout{};
             };
-            Array<std::unique_ptr<SetLayoutEntry>> sets;
-            Array<std::unique_ptr<PipelineLayoutEntry>> pipelines;
+            Array<UniquePtr<SetLayoutEntry>> sets;
+            Array<UniquePtr<PipelineLayoutEntry>> pipelines;
 
             /// 기술자 하나의 세트 레이아웃(없으면 만듦). 실패하면 *out 을 건드리지 않습니다.
             VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
@@ -325,7 +325,7 @@ namespace yr {
                         return VK_SUCCESS;
                     }
                 }
-                auto e = std::make_unique<SetLayoutEntry>();
+                auto e = makeUnique<SetLayoutEntry>();
                 std::memcpy(e->count, desc.count, sizeof(e->count));
                 e->readonlyStorage = desc.readonlyStorage;
                 e->storageTextureFormat = desc.storageTextureFormat;
@@ -376,7 +376,7 @@ namespace yr {
                         return VK_SUCCESS;
                     }
                 }
-                auto e = std::make_unique<PipelineLayoutEntry>();
+                auto e = makeUnique<PipelineLayoutEntry>();
                 VkDescriptorSetLayout vl[SHADER_SET_COUNT]{};
                 for(uint32_t i = 0; i < setCount; ++i) {
                     e->sets[i] = setLayouts[i];
@@ -628,7 +628,7 @@ namespace yr {
                 uint32_t sets = 0;                                // 남은 세트 수
                 uint32_t count[SHADER_RESOURCE_TYPE_COUNT]{};     // 남은 타입별 디스크립터 수
             };
-            Array<std::unique_ptr<Block>> blocks;
+            Array<UniquePtr<Block>> blocks;
 
             /// layout 의 세트 하나. 실패하면 *set·*block 을 건드리지 않습니다.
             VkResult allocate(VkDevice device, const SetLayoutEntry& layout, VkDescriptorSet* set, Block** block) {
@@ -646,7 +646,7 @@ namespace yr {
                 // 세트가 처음 올 때 세트 16 개분을 둡니다(세트 1 광선 판 — 씬·조합마다 하나라 적음).
                 constexpr uint32_t PER_SET[SHADER_RESOURCE_TYPE_COUNT] = { 2, 1, 0, 0, 1, 1, 4, 2, 1, 0 };
                 constexpr uint32_t ACCEL = static_cast<uint32_t>(ShaderResourceType::ACCELERATION_STRUCTURE);
-                auto b = std::make_unique<Block>();
+                auto b = makeUnique<Block>();
                 b->sets = SETS_PER_BLOCK;
                 VkDescriptorPoolSize sizes[SHADER_RESOURCE_TYPE_COUNT]{};
                 uint32_t sizeCount = 0;
@@ -955,7 +955,7 @@ namespace yr {
                 VkSemaphore signal = VK_NULL_HANDLE;         // 화면 노드: 이미지별 rendered 세마포어
             };
             Array<PendingNode> pendingNodes;
-            std::unique_ptr<RecordPool> pool;           // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
+            UniquePtr<RecordPool> pool;           // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
             Array<PassData*> activeJobs;          // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
             std::mutex variantMutex;                    // 세트 변형 생성·해제(디스크립터 풀)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
             /// 서브패스를 일부만 기록하고 아직 엮어 내지 않은 사슬(spec-06f S7a). 한 번에 하나이고, 다른 노드가 돌거나 프레임이 끝나면
@@ -1657,14 +1657,14 @@ namespace yr {
         if(ctx) return true;
         // 아래 도우미들이 전역 ctx 를 보므로 먼저 걸어 두되, 소유는 owner 가 합니다.
         // 실패하면 ctx 만 비우고 돌아가고(owner 가 정리), 다 성공하면 owner 가 소유를 놓습니다.
-        auto owner = std::make_unique<VulkanContext>();
+        auto owner = makeUnique<VulkanContext>();
         ctx = owner.get();
         if(!createInstance() || !createDevice()) {
             ctx = nullptr;
             return false;
         }
         // 병렬 기록: 노드마다 명령 풀이 따로라(한 노드는 한 번에 한 스레드만 기록) 풀을 스레드별로 나눌 필요가 없습니다.
-        if(config.recordThreads) ctx->pool = std::make_unique<RecordPool>(config.recordThreads);
+        if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
         return true;
     }
@@ -2194,7 +2194,7 @@ namespace yr {
             for(size_t i = 0; i < count; ++i) total = std::max(total, regions[i].offset + regions[i].size);
             if(total == 0) return VK_SUCCESS;
 
-            auto staging = std::make_unique<StagingObject>();
+            auto staging = makeUnique<StagingObject>();
             uint8_t* mapped = nullptr;
             VkResult r = createVkBuffer(total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, &staging->buffer, &staging->alloc, &mapped);
             if(r != VK_SUCCESS) return r;
@@ -2476,7 +2476,7 @@ namespace yr {
         }
 
         /// 만든 객체를 핸들에 넘길 준비. 실패한 객체는 이 함수를 거치지 않고 destroyBuffer 로 지웁니다.
-        BufferObject* adopt(std::unique_ptr<BufferObject> b) {
+        BufferObject* adopt(UniquePtr<BufferObject> b) {
             b->destroy = destroyBuffer;
             b->releaseGpu = releaseBufferGpu;
             b->generation = ctx->generation;
@@ -2514,7 +2514,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->vertexStride = o.vertexStride;
         b->vertexCapacity = o.vertexCount;
@@ -2668,7 +2668,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->elementSize = o.size;
@@ -2783,7 +2783,7 @@ namespace yr {
             return {};
         }
 
-        auto b = std::make_unique<BufferObject>();
+        auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->writable = o.writable;
@@ -3057,7 +3057,7 @@ namespace yr {
         info.maxLod = o.maxLod;
         info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;   // 경계 색 자르기는 두지 않으므로 쓰이지 않음
 
-        auto s = std::make_unique<SamplerObject>();
+        auto s = makeUnique<SamplerObject>();
         s->options = o;
         const VkResult r = vkCreateSampler(ctx->device, &info, nullptr, &s->sampler);
         if(r != VK_SUCCESS) {
@@ -3137,7 +3137,7 @@ namespace yr {
             return {};
         }
 
-        auto t = std::make_unique<TextureObject>();
+        auto t = makeUnique<TextureObject>();
         t->format = format;
         t->engineFormat = o.format;
         t->width = o.width;
@@ -3228,7 +3228,7 @@ namespace yr {
                 stagingSize = c.bufferOffset + bytes;
             }
         }
-        auto staging = std::make_unique<StagingObject>();
+        auto staging = makeUnique<StagingObject>();
         uint8_t* mapped = nullptr;
         r = createVkBuffer(stagingSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, &staging->buffer, &staging->alloc, &mapped);
         if(r == VK_SUCCESS) {
@@ -3498,7 +3498,7 @@ namespace yr {
         // 바이트가 4 바이트 정렬이라는 보장이 없으므로(임베드 배열·asset 버퍼) 단어 배열로 옮겨 넘깁니다.
         Array<uint32_t> words(codeSize / 4);
         std::memcpy(words.data(), code, codeSize);
-        auto m = std::make_unique<ShaderModuleObject>();
+        auto m = makeUnique<ShaderModuleObject>();
         VkShaderModuleCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         info.codeSize = codeSize;
@@ -3956,7 +3956,7 @@ namespace yr {
         info.renderPass = renderPass;
         info.subpass = ctx->chainUnmerged ? 0 : tl.subpass;   // 엮지 않는 판은 서브패스마다 한 서브패스짜리 패스
 
-        auto p = std::make_unique<PipelineObject>();
+        auto p = makeUnique<PipelineObject>();
         r = vkCreateGraphicsPipelines(ctx->device, ctx->pipelineCache, 1, &info, nullptr, &p->pipeline);
         if(r != VK_SUCCESS) {
             failVk(r);
@@ -4034,7 +4034,7 @@ namespace yr {
         info.stage.pName = "main";
         info.layout = layout->layout;
 
-        auto p = std::make_unique<ComputePipelineObject>();
+        auto p = makeUnique<ComputePipelineObject>();
         r = vkCreateComputePipelines(ctx->device, ctx->pipelineCache, 1, &info, nullptr, &p->pipeline);
         if(r != VK_SUCCESS) {
             failVk(r);
@@ -4180,7 +4180,7 @@ namespace yr {
             return {};
         }
 
-        auto a = std::make_unique<AccelObject>();
+        auto a = makeUnique<AccelObject>();
         a->kind = AccelerationStructureKind::BOTTOM_LEVEL;
         VkBufferDeviceAddressInfo bai{ VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
         bai.buffer = m->copies[0].buffer;
@@ -4269,7 +4269,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::ACCEL_SIZE);
             return {};
         }
-        auto a = std::make_unique<AccelObject>();
+        auto a = makeUnique<AccelObject>();
         a->kind = AccelerationStructureKind::TOP_LEVEL;
         a->capacity = capacity;
         a->fastTrace = o.preferFastTrace;
@@ -4480,7 +4480,7 @@ namespace yr {
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
                 Array<Variant> items;
-                std::unique_ptr<VariantList> older;
+                UniquePtr<VariantList> older;
             };
             bool writesStorage = false;                         // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
             Array<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
@@ -4592,7 +4592,7 @@ namespace yr {
                     }
                 }
                 vkUpdateDescriptorSets(ctx->device, writeCount, writes, 0, nullptr);
-                auto next = std::make_unique<VariantList>();
+                auto next = makeUnique<VariantList>();
                 if(head) next->items = head->items.clone();
                 next->items.pushBack(v);
                 next->older.reset(head);
@@ -4693,7 +4693,7 @@ namespace yr {
             return {};
         }
 
-        auto s = std::make_unique<SetObject>();
+        auto s = makeUnique<SetObject>();
         // 가속 구조: 지금 디바이스의 TLAS
         for(uint32_t i = 0; i < o.accelerationStructureCount; ++i) {
             const auto a = o.accelerationStructures[i] ? static_cast<AccelObject*>(o.accelerationStructures[i]->get()) : nullptr;
@@ -5231,7 +5231,7 @@ namespace yr {
             }
         }
 
-        auto p = std::make_unique<RenderPassObject>();
+        auto p = makeUnique<RenderPassObject>();
         p->options = o;
         for(RenderPassCreationOptions::ColorTarget& c : p->options.color) c.shareFrom = RenderPass{};   // 원본은 만들 때만 읽음
         p->options.depth.shareFrom = RenderPass{};
@@ -5266,7 +5266,7 @@ namespace yr {
                 const bool msRead = body && ((isDepth ? shaderDepth : shaderColor[t])
                     || (keep && ((isDepth ? ctx->limits.sampledImageDepthSampleCounts : ctx->limits.sampledImageColorSampleCounts) & samples)));
                 const bool discard = body ? !keep : (isDepth ? dt.store : o.color[t].store) == StoreOp::DISCARD;
-                auto tex = std::make_unique<TextureObject>();
+                auto tex = makeUnique<TextureObject>();
                 tex->format = toVkFormat(format);
                 tex->engineFormat = format;
                 tex->width = o.width;
@@ -5906,7 +5906,7 @@ namespace yr {
                 const bool depth = isDepthFormat(format);
                 aspects = depth ? (hasStencil(format) ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT))
                     : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT);
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->format = toVkFormat(format);
                 t->engineFormat = format;
                 t->width = width;
@@ -6299,7 +6299,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::COLOR;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
         c->format = format;
@@ -6345,7 +6345,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_SAMPLED);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::DEPTH;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 깊이 면도 버퍼로 직접 복사됨
         c->format = format;
@@ -6391,7 +6391,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::TEXTURE;
         c->mip = mip;
         c->kind = kind == CopyTargetKind::TEXTURE ? CopyTargetKind::TEXTURE : CopyTargetKind::BUFFER;   // AUTO: 직접 복사가 되므로 버퍼
@@ -6423,7 +6423,7 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        auto c = std::make_unique<CopyTargetObject>();
+        auto c = makeUnique<CopyTargetObject>();
         c->source = CopyTargetObject::Source::BUFFER;
         c->kind = CopyTargetKind::BUFFER;
         c->size = size ? size : b->size;
@@ -7263,7 +7263,7 @@ namespace yr {
             return {};
         }
 
-        auto c = std::make_unique<ChainObject>();
+        auto c = makeUnique<ChainObject>();
         c->options = o;
         c->layout = layout;
         c->layoutId = detail::ChainLayout::intern(layout);
@@ -7282,7 +7282,7 @@ namespace yr {
             const LoadOp load = isDepth ? dt.load : o.color[a].load;
             const StoreOp store = isDepth ? dt.store : o.color[a].store;
             const bool input = ((inputs >> a) & 1u) != 0;   // 깊이(a = MAX_COLOR_TARGETS)는 CHAIN_INPUT_DEPTH_BIT 와 같은 자리
-            auto t = std::make_unique<TextureObject>();
+            auto t = makeUnique<TextureObject>();
             t->format = toVkFormat(format);
             t->width = o.width;
             t->height = o.height;
@@ -7490,7 +7490,7 @@ namespace yr {
         }
         // ---- 서브패스마다 원시 함수 상태(RenderPassObject). 자기 VkRenderPass 없이 사슬 첨부를 칸 = 첨부 번호로 듦 ----
         for(uint32_t k = 0; r == VK_SUCCESS && k < layout.subpassCount; ++k) {
-            auto p = std::make_unique<RenderPassObject>();
+            auto p = makeUnique<RenderPassObject>();
             p->options.width = o.width;
             p->options.height = o.height;
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
@@ -7736,7 +7736,7 @@ namespace yr {
                     offsets[i] = alignUp(total, align);
                     total = offsets[i] + std::max<VkDeviceSize>(builds[i]->buildScratch, 1);
                 }
-                auto scratch = std::make_unique<StagingObject>();
+                auto scratch = makeUnique<StagingObject>();
                 VkBufferCreateInfo bi{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
                 bi.size = total;
                 bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -7832,7 +7832,7 @@ namespace yr {
                         ranges[m].primitiveCount = static_cast<uint32_t>(a->shadow.size());
                         // 지난 구조가 가리키던 BLAS 는 이 빌드 노드가 끝난 뒤에 놓습니다(그 구조를 훑던 그리기는 모두 앞 번호).
                         if(!a->builtRefs.empty()) {
-                            auto holder = std::make_unique<AccelRefsObject>();
+                            auto holder = makeUnique<AccelRefsObject>();
                             holder->refs.swap(a->builtRefs);
                             holder->destroy = destroyAccelRefs;
                             holder->generation = ctx->generation;
@@ -8390,7 +8390,7 @@ namespace yr {
             p->screenOptionsVersion = passOptionsVersion;
 
             // 구성: 크기는 논리 크기(회전 전), 색 타깃 0 은 스왑체인, 1~3 은 없음. 잘못된 깊이 타깃은 알리고 깊이 없이 그림
-            auto sp = std::make_unique<RenderPassObject>();
+            auto sp = makeUnique<RenderPassObject>();
             RenderPassCreationOptions& o = sp->options;
             o = *passOptions;
             o.width = p->builtWidth;
@@ -8476,7 +8476,7 @@ namespace yr {
             for(uint32_t k = 0; k < 2 && r == VK_SUCCESS; ++k) {
                 const bool isBody = k == 1;
                 if(isBody ? !msaa : !hasDepth) continue;
-                auto t = std::make_unique<TextureObject>();
+                auto t = makeUnique<TextureObject>();
                 t->format = isBody ? p->format : toVkFormat(dt.format);
                 t->width = p->extent.width;
                 t->height = p->extent.height;

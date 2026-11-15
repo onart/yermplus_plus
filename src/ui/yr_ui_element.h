@@ -49,7 +49,7 @@
 
 #include <cstdint>
 #include <functional>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #include "../core/yr_deque.h"
@@ -243,7 +243,7 @@ namespace yr::ui {
 
         Root* root_ = nullptr;
         Element* parent_ = nullptr;
-        Array<std::unique_ptr<Element>> children_;
+        Array<UniquePtr<Element>> children_;
         /// 문서의 노드 번호. 코드가 만든 성분은 NO_NODE.
         static constexpr uint32_t NO_NODE = 0xFFFFFFFFu;
         uint32_t node_ = 0;

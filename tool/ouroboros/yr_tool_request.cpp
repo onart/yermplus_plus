@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "../../src/core/yr_hash_map.h"
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -417,11 +418,11 @@ namespace yr::tool {
                     fail(RequestError::BAD_ARGS, "\"commands\" must be a non-empty array of command JSON");
                     continue;
                 }
-                auto group = std::make_unique<GroupCommand>(String("external ") + sourceName(r.source));
+                auto group = makeUnique<GroupCommand>(String("external ") + sourceName(r.source));
                 String error;
                 bool bad = false;
                 for (size_t k = 0; k < a["commands"].size() && !bad; ++k) {
-                    std::unique_ptr<Command> c = Command::fromJson(a["commands"].at(k), doc->registry(), &error);
+                    UniquePtr<Command> c = Command::fromJson(a["commands"].at(k), doc->registry(), &error);
                     if (!c) {
                         fail(RequestError::BAD_ARGS, "command " + String::number(k) + ": " + error);
                         bad = true;
@@ -516,7 +517,7 @@ namespace yr::tool {
                 if (create && (path.size() < 8 || path.substr(path.size() - 8) != ".yrstage")) { path += ".yrstage"; }
                 const bool discard = a.contains("discard") && a["discard"].isBool() && a["discard"].asBool();
                 busy_ = true;
-                std::shared_ptr<bool> alive = alive_;
+                SharedPtrMT<bool> alive = alive_;
                 const Json id = r.id;
                 host_.openStage(path, create, discard, [this, alive, id, done, path](bool success, const String& error) {
                     if (!*alive) { return; }
@@ -571,7 +572,7 @@ namespace yr::tool {
                     continue;
                 }
                 auto flag = [&](const char* name) { return a.contains(name) && a[name].isBool() && a[name].asBool(); };
-                std::shared_ptr<bool> alive = alive_;
+                SharedPtrMT<bool> alive = alive_;
                 const Json id = r.id;
                 busy_ = true;
                 const bool started = host_.pick(a["x"].asFloat(), a["y"].asFloat(), flag("ctrl"), flag("shift"), flag("alt"),
@@ -609,7 +610,7 @@ namespace yr::tool {
                     fail(RequestError::BAD_ARGS, "give \"path\" (a .png in the project) and/or \"base64\": true");
                     continue;
                 }
-                std::shared_ptr<bool> alive = alive_;
+                SharedPtrMT<bool> alive = alive_;
                 const Json id = r.id;
                 busy_ = true;
                 const bool started = host_.captureView([this, alive, id, done, full, base64](bool success, uint32_t width, uint32_t height, Array<uint8_t> png) {
@@ -742,7 +743,7 @@ namespace yr::tool {
                     }
                     if (stop) { continue; }
                 }
-                std::shared_ptr<bool> alive = alive_;
+                SharedPtrMT<bool> alive = alive_;
                 const Json id = r.id;
                 busy_ = true;
                 host_.reloadAssets(packs, [this, alive, id, done](Json res) {
@@ -906,7 +907,7 @@ namespace yr::tool {
             }
             for (size_t k = i; k < end; ++k) {
                 if (const StageRecord* e = record.embedded(k)) {
-                    const std::unique_ptr<detail::ErasedRef> hold = record.embeddedHold(k);
+                    const UniquePtr<detail::ErasedRef> hold = record.embeddedHold(k);
                     if (hold) { sub.bindEmbed(k - i, e, *hold); }
                 }
             }

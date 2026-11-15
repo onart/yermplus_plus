@@ -43,7 +43,7 @@
 //     setFocus·pushLayer 등)은 됩니다.
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #include "../core/yr_hash_map.h"
@@ -186,9 +186,9 @@ namespace yr::ui {
         /// 미룬 버리기를 합니다.
         void flushRemovals();
 
-        std::unique_ptr<detail::ErasedRef> owner_;
+        UniquePtr<detail::ErasedRef> owner_;
         const Document* document_ = nullptr;
-        std::unique_ptr<Element> top_;
+        UniquePtr<Element> top_;
         HashMap<StringView, Element*> ids_;
         /// 스타일 규칙의 색인(선택자의 id > 첫 클래스 > 종류 중 하나를 열쇠로).
         Array<StyleRef> styleRefs_;

@@ -7,9 +7,10 @@
 #include "../platform/yr_file_internal.h"
 
 #include <algorithm>
-#include <memory>
+#include "yr_shared_ptr.h"
 
 #include "yr_map.h"
+#include "yr_unique_ptr.h"
 
 // 관리자 몸통. 상태(표·주문)는 관리자 스레드에서만 고칩니다. 작업 스레드의 work 는 붙잡은 값(로더·타입·경로·바이트)만 만지고
 // 결과를 힙의 StageResult 로 넘기며, 단계 넘기기는 작업 풀의 완료 콜백(관리자 스레드, pump·wait 안)에서 합니다.
@@ -136,7 +137,7 @@ namespace yr::detail {
         };
         struct Job {
             AssetOrder id = 0;
-            Array<std::unique_ptr<Shadow>> shadows;
+            Array<UniquePtr<Shadow>> shadows;
             size_t remaining = 0;   // 아직 안 끝난 그림자
             bool finalized = false;
             std::function<void(const AssetReloadReport&)> done;
@@ -146,9 +147,9 @@ namespace yr::detail {
         ThreadPool pool;
         Array<Pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
         Array<ErasedLoader*> retiredLoaders;   // 바꾼 로더(불러오는 중인 기록이 아직 가리킬 수 있음)
-        Map<Pair<uint32_t, String>, std::unique_ptr<Record>> records;
-        Array<std::unique_ptr<Record>> graveyard;
-        Map<AssetOrder, std::unique_ptr<Order>> orders;
+        Map<Pair<uint32_t, String>, UniquePtr<Record>> records;
+        Array<UniquePtr<Record>> graveyard;
+        Map<AssetOrder, UniquePtr<Order>> orders;
         Array<AssetOrder> deliverable;         // 결과가 정해진 주문(정해진 순서)
         AssetOrder nextOrder = 1;
         int64_t frame = 0;
@@ -157,7 +158,7 @@ namespace yr::detail {
         bool shutting = false;
         /// 고쳐 쓰기를 켬(기록이 sources 를 듦).
         bool trackDeps = false;
-        Array<std::shared_ptr<Job>> jobs;
+        Array<SharedPtrMT<Job>> jobs;
 
         Impl(AssetManagerCore* core, uint32_t threads) : core(core), pool(threads) {}
 
@@ -214,7 +215,7 @@ namespace yr::detail {
         void deliver(AssetOrder id) {
             auto it = orders.locate(id);
             if (it == orders.end()) { return; }
-            std::unique_ptr<Order> o = std::move(it->second);
+            UniquePtr<Order> o = std::move(it->second);
             orders.erase(it);
             if (o->receipt) {
                 ReceiptState* s = o->receipt;
@@ -391,7 +392,7 @@ namespace yr::detail {
                 }
                 records.erase(it);   // 다 놓여 내려간 것. 새로 읽습니다.
             }
-            auto owned = std::make_unique<Record>();
+            auto owned = makeUnique<Record>();
             Record* rec = owned.get();
             rec->type = type;
             rec->path = folded;
@@ -402,7 +403,7 @@ namespace yr::detail {
         }
 
         void onStage1(Record* rec, StageResult* res) {
-            std::unique_ptr<StageResult> hold(res);
+            UniquePtr<StageResult> hold(res);
             rec->ticket = 0;
             if (shutting || rec->terminated) {
                 delete res->staged;
@@ -424,7 +425,7 @@ namespace yr::detail {
             auto* bytes = new Array<uint8_t>(std::move(res->bytes));
             rec->ticket = pool.post([loader, bytes]() -> variant8 {
                 auto* r = new StageResult;
-                std::unique_ptr<Array<uint8_t>> b(bytes);
+                UniquePtr<Array<uint8_t>> b(bytes);
                 r->staged = loader->decode(std::move(*b), &r->detail);
                 if (!r->staged) { r->result = AssetLoadResult::DECODE; }
                 return variant8(static_cast<void*>(r));
@@ -469,7 +470,7 @@ namespace yr::detail {
         }
 
         void onStage2(Record* rec, StageResult* res) {
-            std::unique_ptr<StageResult> hold(res);
+            UniquePtr<StageResult> hold(res);
             rec->ticket = 0;
             if (shutting || rec->terminated) {
                 delete res->staged;
@@ -488,7 +489,7 @@ namespace yr::detail {
         /// 무덤에서 work 가 끝난 것과, 다 놓여 내려간 READY 기록을 치웁니다.
         void sweep() {
             graveyard.erase(std::remove_if(graveyard.begin(), graveyard.end(),
-                                           [](const std::unique_ptr<Record>& r) { return r->ticket == 0; }),
+                                           [](const UniquePtr<Record>& r) { return r->ticket == 0; }),
                             graveyard.end());
             for (auto it = records.begin(); it != records.end();) {
                 Record* r = it->second.get();
@@ -547,7 +548,7 @@ namespace yr::detail {
         }
 
         /// 그림자의 첫 work(읽기 + 의존 목록, 의존이 없으면 디코드까지)를 넣습니다.
-        void startShadow(const std::shared_ptr<Job>& job, Shadow* s) {
+        void startShadow(const SharedPtrMT<Job>& job, Shadow* s) {
             ErasedLoader* loader = s->loader;
             const AssetType type = s->id.type;
             const DeepCopyString path(s->id.path);
@@ -570,8 +571,8 @@ namespace yr::detail {
             }, [this, job, s](variant8 v) { onShadow1(job, s, static_cast<StageResult*>(v.vp)); });
         }
 
-        void onShadow1(const std::shared_ptr<Job>& job, Shadow* s, StageResult* res) {
-            std::unique_ptr<StageResult> hold(res);
+        void onShadow1(const SharedPtrMT<Job>& job, Shadow* s, StageResult* res) {
+            UniquePtr<StageResult> hold(res);
             s->ticket = 0;
             if (shutting || job->finalized || s->failed) {
                 delete res->staged;
@@ -592,12 +593,12 @@ namespace yr::detail {
             auto* bytes = new Array<uint8_t>(std::move(res->bytes));
             s->ticket = pool.post([loader, bytes]() -> variant8 {
                 auto* r = new StageResult;
-                std::unique_ptr<Array<uint8_t>> b(bytes);
+                UniquePtr<Array<uint8_t>> b(bytes);
                 r->staged = loader->decode(std::move(*b), &r->detail);
                 if (!r->staged) { r->result = AssetLoadResult::DECODE; }
                 return variant8(static_cast<void*>(r));
             }, [this, job, s](variant8 v) {
-                std::unique_ptr<StageResult> r(static_cast<StageResult*>(v.vp));
+                UniquePtr<StageResult> r(static_cast<StageResult*>(v.vp));
                 s->ticket = 0;
                 if (shutting || job->finalized || s->failed) {
                     delete r->staged;
@@ -649,9 +650,12 @@ namespace yr::detail {
         }
 
         /// 그림자가 다 끝난 일감: 사슬마다 아래에서 위로 create·맞바꿈, 실패한 사슬은 되돌림. 펌프에서 부릅니다.
-        void finalize(const std::shared_ptr<Job>& job) {
+        void finalize(const SharedPtrMT<Job>& job) {
             job->finalized = true;
-            jobs.erase(std::remove(jobs.begin(), jobs.end(), job), jobs.end());
+            const Job* done = job.get();
+            for (size_t i = jobs.size(); i-- > 0;) {
+                if (jobs[i].get() == done) { jobs.erase(jobs.begin() + ptrdiff_t(i)); }
+            }
             AssetReloadReport report;
             const size_t n = job->shadows.size();
             // 사슬: 그림자 사이 의존으로 묶음
@@ -812,7 +816,7 @@ namespace yr::detail {
 
     AssetOrder AssetManagerCore::request(AssetType type, const void* key, const char* path, Deliver deliver, ReceiptState* receipt,
                                          const AssetDeadline* deadline) {
-        auto owned = std::make_unique<Impl::Order>();
+        auto owned = makeUnique<Impl::Order>();
         Impl::Order* o = owned.get();
         o->id = impl->nextOrder++;
         o->deliver = std::move(deliver);
@@ -857,7 +861,7 @@ namespace yr::detail {
     void AssetManagerCore::cancel(AssetOrder order) {
         auto it = impl->orders.locate(order);
         if (it == impl->orders.end()) { return; }
-        std::unique_ptr<Impl::Order> o = std::move(it->second);
+        UniquePtr<Impl::Order> o = std::move(it->second);
         impl->orders.erase(it);
         if (ReceiptState* s = o->receipt) {
             s->manager = nullptr;
@@ -889,29 +893,29 @@ namespace yr::detail {
         ids.swap(impl->deliverable);
         for (AssetOrder id : ids) { impl->deliver(id); }
         // 그림자가 다 끝난 고쳐 쓰기를 이 자리(프레임 맨 앞)에서 한꺼번에
-        Array<std::shared_ptr<Impl::Job>> ready;
-        for (const std::shared_ptr<Impl::Job>& j : impl->jobs) {
+        Array<SharedPtrMT<Impl::Job>> ready;
+        for (const SharedPtrMT<Impl::Job>& j : impl->jobs) {
             if (j->remaining == 0) { ready.pushBack(j); }
         }
-        for (const std::shared_ptr<Impl::Job>& j : ready) { impl->finalize(j); }
+        for (const SharedPtrMT<Impl::Job>& j : ready) { impl->finalize(j); }
         impl->sweep();
     }
 
     void AssetManagerCore::enableReload() { impl->trackDeps = true; }
 
     AssetOrder AssetManagerCore::reload(const Array<AssetId>& ids, std::function<void(const AssetReloadReport&)> done) {
-        auto job = std::make_shared<Impl::Job>();
+        auto job = makeSharedMT<Impl::Job>();
         job->id = impl->nextOrder++;
         job->done = std::move(done);
         // 살아 있는 것을 그림자로(같은 것은 한 번)
         auto addLive = [&](Impl::Record* rec) {
-            for (const std::unique_ptr<Impl::Shadow>& s : job->shadows) {
+            for (const UniquePtr<Impl::Shadow>& s : job->shadows) {
                 if (s->live == rec) { return false; }
             }
             if (!rec->ready || !rec->weak) { return false; }
             ErasedRef* ref = rec->weak->lock();
             if (!ref) { return false; }
-            auto s = std::make_unique<Impl::Shadow>();
+            auto s = makeUnique<Impl::Shadow>();
             s->id = AssetId{ rec->type, rec->path.clone() };
             s->live = rec;
             s->liveRef = ref;
@@ -939,7 +943,7 @@ namespace yr::detail {
                     bool uses = false;
                     for (const AssetId& src : rec->sources) {
                         for (const AssetId& c : changed) { uses = uses || (c.type == src.type && c.path == src.path); }
-                        for (const std::unique_ptr<Impl::Shadow>& s : job->shadows) { uses = uses || (s->id.type == src.type && s->id.path == src.path); }
+                        for (const UniquePtr<Impl::Shadow>& s : job->shadows) { uses = uses || (s->id.type == src.type && s->id.path == src.path); }
                     }
                     if (uses && addLive(rec)) { grew = true; }
                 }
@@ -947,7 +951,7 @@ namespace yr::detail {
         }
         job->remaining = job->shadows.size();
         impl->jobs.pushBack(job);
-        for (const std::unique_ptr<Impl::Shadow>& s : job->shadows) {
+        for (const UniquePtr<Impl::Shadow>& s : job->shadows) {
             if (!s->loader->reloadable) { impl->settleFail(*job, s.get(), AssetLoadResult::NOT_RELOADABLE, 0); }
             else { impl->startShadow(job, s.get()); }
         }

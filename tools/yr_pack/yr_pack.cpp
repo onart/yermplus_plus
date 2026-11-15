@@ -36,7 +36,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <memory>
+#include "yr_unique_ptr.h"
 #include <sstream>
 #include <string>
 
@@ -146,13 +146,13 @@ namespace yrpk {
 
         // 읽는 목록들(include 로 들어간 것이 위). 끼운 목록의 파일은 그 목록의 폴더 기준입니다.
         struct ListFile {
-            std::unique_ptr<std::ifstream> in;
+            yr::UniquePtr<std::ifstream> in;
             yr::String name;
             fs::path root;
             size_t lineNo = 0;
         };
         yr::Array<ListFile> lists;
-        lists.pushBack(ListFile{ std::make_unique<std::ifstream>(std::move(lf)), args.input.clone(), root, 0 });
+        lists.pushBack(ListFile{ yr::makeUnique<std::ifstream>(std::move(lf)), args.input.clone(), root, 0 });
 
         yr::Array<Item> items;
         yr::Array<Bundle> bundles;
@@ -180,7 +180,7 @@ namespace yrpk {
                 if(lists.size() >= 8) { fail("include 가 너무 깊습니다(8 단 상한, 돌고 도는지 보십시오)", f[1]); continue; }
                 fs::path inc = fs::u8path(f[1].cStr());
                 if(inc.is_relative()) { inc = listRoot / inc; }
-                auto in = std::make_unique<std::ifstream>(inc, std::ios::binary);
+                auto in = yr::makeUnique<std::ifstream>(inc, std::ios::binary);
                 deps->pushBack(fs::absolute(inc).generic_u8string().c_str());
                 if(!*in) { fail("끼울 목록을 열 수 없습니다", inc.generic_u8string().c_str()); continue; }
                 lists.pushBack(ListFile{ std::move(in), inc.generic_u8string().c_str(), fs::absolute(inc).parent_path(), 0 });

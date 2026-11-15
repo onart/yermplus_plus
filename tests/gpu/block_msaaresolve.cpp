@@ -23,7 +23,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -105,7 +105,7 @@ namespace yr {
                 pre.pipeline = pipelineFor(prepass.targetLayout(), CompareOp::GREATER, true);
                 main.pipeline = pipelineFor(mainPass.targetLayout(), CompareOp::GTE, false);
                 if(!pre.pipeline || !main.pipeline || !scene(prepass, &pre, false) || !scene(mainPass, &main, false)) return false;
-                prepassNode = std::make_unique<PassGraph>(prepass, &pre);
+                prepassNode = makeUnique<PassGraph>(prepass, &pre);
                 target.setRecorder(&main);
                 target.setPredecessor(0, prepassNode.get());
 
@@ -154,7 +154,7 @@ namespace yr {
                     if(!prepass1) { YR_LOG("[msaaresolve] 1-sample prepass (%u)\n", unsigned(Graphics::lastResult())); return false; }
                     pre1.pipeline = pipelineFor(prepass1.targetLayout(), CompareOp::GREATER, true);
                     if(!pre1.pipeline || !scene(prepass1, &pre1, false)) return false;
-                    prepass1Node = std::make_unique<PassGraph>(prepass1, &pre1);
+                    prepass1Node = makeUnique<PassGraph>(prepass1, &pre1);
                     RenderPassCreationOptions b1 = passOptions();
                     b1.sampleCount = 1;
                     b1.width = W; b1.height = H;
@@ -232,8 +232,8 @@ namespace yr {
                 if(!fails) return false;
                 // 자기 읽기 노드는 B 앞에(순서만)
                 uint32_t slot = 1;
-                for(const std::unique_ptr<Own>& w : owns) if(w->kind != OwnKind::SHARED1) target.setPredecessor(slot++, w->node.get());
-                for(const std::unique_ptr<Own>& w : owns) if(w->kind == OwnKind::SHARED1) target.setPredecessor(slot++, w->node.get());
+                for(const UniquePtr<Own>& w : owns) if(w->kind != OwnKind::SHARED1) target.setPredecessor(slot++, w->node.get());
+                for(const UniquePtr<Own>& w : owns) if(w->kind == OwnKind::SHARED1) target.setPredecessor(slot++, w->node.get());
                 return true;
             }
 
@@ -243,14 +243,14 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 if(frame == 1) {
-                    for(const std::unique_ptr<Own>& w : owns) {
+                    for(const UniquePtr<Own>& w : owns) {
                         if(w->depth) w->node->copyDepthAfter(w->copy);
                         else w->node->copyColorAfter(0, w->copy);
                     }
                 }
                 else if(frame == 2) {
                     pending = int(owns.size());
-                    for(const std::unique_ptr<Own>& w : owns) Graphics::readback(w->copy, onOwn, w.get());
+                    for(const UniquePtr<Own>& w : owns) Graphics::readback(w->copy, onOwn, w.get());
                 }
             }
 
@@ -324,7 +324,7 @@ namespace yr {
                 bool depth = false;
                 RenderPass pass;
                 MeshRecorder rec;
-                std::unique_ptr<PassGraph> node;
+                UniquePtr<PassGraph> node;
                 CopyTarget copy;
                 Array<uint8_t> color;
                 Array<float> depthValues;
@@ -338,8 +338,8 @@ namespace yr {
             ShaderModule vs, fs;
             RenderPass prepass, prepass1;
             MeshRecorder main, pre, pre1;
-            std::unique_ptr<PassGraph> prepassNode, prepass1Node;
-            Array<std::unique_ptr<Own>> owns;
+            UniquePtr<PassGraph> prepassNode, prepass1Node;
+            Array<UniquePtr<Own>> owns;
             Array<uint8_t> framed;
             int pending = 0, done = 0;
             bool ownOk = true;
@@ -358,12 +358,12 @@ namespace yr {
             }
 
             const Own* find(OwnKind k) const {
-                for(const std::unique_ptr<Own>& w : owns) if(w->kind == k) return w.get();
+                for(const UniquePtr<Own>& w : owns) if(w->kind == k) return w.get();
                 return nullptr;
             }
 
             bool ownPass(const RenderPassCreationOptions& o, CompareOp compare, bool depthWrite, bool depth, OwnKind kind, const char* what) {
-                auto w = std::make_unique<Own>();
+                auto w = makeUnique<Own>();
                 w->self = this;
                 w->kind = kind;
                 w->depth = depth;
@@ -371,7 +371,7 @@ namespace yr {
                 if(!w->pass) { YR_LOG("[msaaresolve] %s pass (%u, reason %u)\n", what, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 w->rec.pipeline = pipelineFor(w->pass.targetLayout(), compare, depthWrite);
                 if(!w->rec.pipeline || !scene(w->pass, &w->rec, kind >= OwnKind::DEPTH_NEAREST && kind <= OwnKind::DEPTH_FARTHEST)) return false;
-                w->node = std::make_unique<PassGraph>(w->pass, &w->rec);
+                w->node = makeUnique<PassGraph>(w->pass, &w->rec);
                 w->copy = depth ? Graphics::createDepthCopyTarget(w->pass, CopyTargetKind::BUFFER) : Graphics::createColorCopyTarget(w->pass, 0, CopyTargetKind::BUFFER);
                 if(!w->copy) { YR_LOG("[msaaresolve] %s copy target (%u)\n", what, unsigned(Graphics::lastResult())); return false; }
                 owns.pushBack(std::move(w));

@@ -94,10 +94,12 @@ namespace yr {
         template<> struct AnchorSlot<true, true> { std::atomic<AnchorMT*> anchor{ nullptr }; };
 
         enum class SharedLayout : uint8_t { INLINE, HEADER, OUTER };
-        // U 가 완전해야 합니다(is_polymorphic). 함수 몸 안에서만 봅니다.
-        template<class U> constexpr SharedLayout sharedLayoutOf =
-            SharedPtrBlockLayout<U>::value ? SharedLayout::OUTER
-            : (std::is_polymorphic_v<U> || SharedPtrCastable<U>::value) ? SharedLayout::HEADER : SharedLayout::INLINE;
+        // 포인터 든 블록 판(SharedPtrBlockLayout 특수화)이면 U 를 보지 않음(불완전해도 됨). 아니면 U 가 완전해야 합니다(is_polymorphic) — 함수 몸 안에서만 봅니다.
+        template<class U, bool OUTER = SharedPtrBlockLayout<U>::value> struct SharedLayoutOf {
+            static constexpr SharedLayout value = (std::is_polymorphic_v<U> || SharedPtrCastable<U>::value) ? SharedLayout::HEADER : SharedLayout::INLINE;
+        };
+        template<class U> struct SharedLayoutOf<U, true> { static constexpr SharedLayout value = SharedLayout::OUTER; };
+        template<class U> constexpr SharedLayout sharedLayoutOf = SharedLayoutOf<U>::value;
 
         // 머리 헤더 판: 완전 객체 바로 앞에 하나. destroy 는 실제 타입으로 값을 지우고 할당을 돌려줍니다(makeShared 가 채움).
         template<bool MT, bool WEAK> struct SharedHeader : AnchorSlot<MT, WEAK> {

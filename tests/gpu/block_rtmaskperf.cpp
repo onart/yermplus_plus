@@ -35,7 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -383,8 +383,8 @@ namespace yr {
                 floorItem.setGeometry(g);
                 floorItem.source.attachTo(&floorT);
                 scene.add(&floorItem);
-                boxT = std::make_unique<Transform3D<>[]>(scatter);
-                boxes = std::make_unique<RenderItem3D<>[]>(scatter);
+                boxT = makeUnique<Transform3D<>[]>(scatter);
+                boxes = makeUnique<RenderItem3D<>[]>(scatter);
                 uint32_t seed = 12345u;
                 auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f; };
                 for (uint32_t i = 0; i < scatter; ++i) {
@@ -460,9 +460,9 @@ namespace yr {
                 if (!mainPass) { YR_LOG("[rtmaskperf] main pass (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 tiny = Graphics::createColorCopyTarget(mainPass, 0, CopyTargetKind::BUFFER, 1, 1);
                 if (!tiny) { YR_LOG("[rtmaskperf] copy target\n"); return false; }
-                mainNode = std::make_unique<PassGraph>(mainPass);
+                mainNode = makeUnique<PassGraph>(mainPass);
                 if (mode == Mode::MASK) {
-                    preNode = std::make_unique<PassGraph>(prePass);
+                    preNode = makeUnique<PassGraph>(prePass);
                     RayShadowMaskInput in;
                     in.depth = prePass.depthTarget();
                     in.normal = prePass.colorTarget(0);
@@ -554,8 +554,8 @@ namespace yr {
             Scene3D<> scene;
             View3D view, cascadeView, spotView[SPOTS];
             Transform3D<> cam, floorT, dirT, cascadeT, spotT[SPOTS];
-            std::unique_ptr<Transform3D<>[]> boxT;
-            std::unique_ptr<RenderItem3D<>[]> boxes;
+            UniquePtr<Transform3D<>[]> boxT;
+            UniquePtr<RenderItem3D<>[]> boxes;
             RenderItem3D<> floorItem;
             SceneLight<> dir, spot[SPOTS];
             vec3 dirDir;
@@ -567,7 +567,7 @@ namespace yr {
             PassGraph atlasNode{ RenderPass{} };
             ShadowAtlas atlas;
             Texture atlasTex;
-            std::unique_ptr<PassGraph> preNode, mainNode;
+            UniquePtr<PassGraph> preNode, mainNode;
             CopyTarget tiny;
         };
     }

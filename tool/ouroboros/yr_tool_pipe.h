@@ -15,13 +15,23 @@
 
 #include <atomic>
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_shared_ptr.h"
 #include <mutex>
 #include <thread>
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_string.h"
 
 #include "yr_tool_request.h"
+
+namespace yr::tool {
+    /// 파이프 서버의 클라이언트 하나(정의는 cpp).
+    struct PipeServerClient;
+}
+
+namespace yr {
+    /// 불완전 타입이라 포인터 든 블록 판으로(SharedPtr 가 정의를 몰라도 됨).
+    template<> struct SharedPtrBlockLayout<tool::PipeServerClient> : std::true_type {};
+}
 
 namespace yr::tool {
 
@@ -45,14 +55,14 @@ namespace yr::tool {
         Array<uint64_t> clients() const;
 
     private:
-        struct Client;
+        using Client = PipeServerClient;
         String name_;
         RequestQueue* queue_ = nullptr;
         void* stopEvent_ = nullptr;
         void* security_ = nullptr;
         std::thread thread_;
         mutable std::mutex mutex_;
-        Array<std::shared_ptr<Client>> clients_;
+        Array<SharedPtrMT<Client>> clients_;
         uint64_t nextId_ = 1;
     };
 

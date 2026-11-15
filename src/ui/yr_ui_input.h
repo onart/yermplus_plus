@@ -25,7 +25,7 @@
 //     를 부릅니다. 입력칸의 복사는 setClipboardText, 붙이기는 requestClipboardText 로 받아 그 뒤 feed 에서 같은 입력칸이 아직 포커스면 넣습니다.
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_shared_ptr.h"
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
@@ -71,7 +71,7 @@ namespace yr::ui {
             Root* root = nullptr;
             const Element* field = nullptr;
         };
-        std::shared_ptr<Paste> paste_;
+        SharedPtrMT<Paste> paste_;
     };
 }
 

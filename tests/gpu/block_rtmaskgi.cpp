@@ -26,7 +26,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -131,8 +131,8 @@ namespace yr {
                     mo.depth.shareFrom = prePass;
                     RenderPass mainPass = prePass ? Graphics::createRenderPass(mo) : RenderPass();
                     if (!mainPass) { YR_LOG("[rtmaskgi] passes (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                    preNodes[i] = std::make_unique<PassGraph>(prePass);
-                    mainNodes[i] = std::make_unique<PassGraph>(mainPass);
+                    preNodes[i] = makeUnique<PassGraph>(prePass);
+                    mainNodes[i] = makeUnique<PassGraph>(mainPass);
                     v.setRayShadowMask(&masks[i]);
                     RayShadowMaskInput min;
                     min.depth = prePass.depthTarget();
@@ -296,7 +296,7 @@ namespace yr {
             LitMaterial mats[3], glassMat, refMats[3], refGlass;   // 바닥, 벽, 천장 · 반투명 벽(프로브 마스크 판 / 마스크 판)
             Mesh meshes[3], boxMesh;
             RenderItem3D<> floorItem, wallItem, ceilingItem, boxItem;
-            std::unique_ptr<PassGraph> preNodes[2], mainNodes[2];
+            UniquePtr<PassGraph> preNodes[2], mainNodes[2];
             ShaderModule blitVs, blitFs;
             Pipeline blit;
             ShaderResourceSet blitSet;

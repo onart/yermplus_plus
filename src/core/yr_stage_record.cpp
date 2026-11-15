@@ -7,6 +7,7 @@
 #include "yr_log.h"
 #include "yr_hash_map.h"
 #include "yr_json.h"
+#include "yr_unique_ptr.h"
 
 namespace yr {
 
@@ -342,10 +343,10 @@ namespace yr {
         holderNodes.pushBack(uint32_t(node));
     }
 
-    std::unique_ptr<detail::ErasedRef> StageRecord::embeddedHold(size_t node) const {
+    UniquePtr<detail::ErasedRef> StageRecord::embeddedHold(size_t node) const {
         // 같은 노드를 여러 번 이었으면 마지막 것(embedded 가 가리키는 것)
         for (size_t i = holders.size(); i-- > 0;) {
-            if (holderNodes[i] == node) { return std::unique_ptr<detail::ErasedRef>(holders[i]->clone()); }
+            if (holderNodes[i] == node) { return UniquePtr<detail::ErasedRef>(holders[i]->clone()); }
         }
         return nullptr;
     }

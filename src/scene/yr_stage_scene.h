@@ -49,7 +49,7 @@
 //       핸들을 따로 쥡니다. 씬은 맥락·항목보다 먼저 사라져도 됩니다(씬이 남은 등록을 지움). 스레드: tick 전용.
 
 #include <cstdint>
-#include <memory>
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_array.h"
 #include "../core/yr_hash_map.h"
 #include "../core/yr_string.h"
@@ -73,7 +73,7 @@ namespace yr {
             /// ModelAsset::mesh 번호 차례.
             Array<AssetRef<MeshAsset>> meshes;
             /// ModelAsset::slotPath 번호 차례(registerParts 의 형식의 StageAssetRef 와 그 Material 포인터).
-            Array<std::unique_ptr<StageAssetHold>> materialHolds;
+            Array<UniquePtr<StageAssetHold>> materialHolds;
             Array<Material*> materials;
         };
         /// 풀 칸: 객체 + 씬에 등록했는지.
@@ -145,7 +145,7 @@ namespace yr {
         /// 기본 도형(맥락 캐시, 맥락 수명).
         const void* shape = nullptr;
         /// 머티리얼 애셋 참조(registerParts 의 형식).
-        std::unique_ptr<StageAssetHold> material;
+        UniquePtr<StageAssetHold> material;
         /// 놓는 동안 모은 boundsMin·boundsMax(빈 AABB 면 메시 경계를 씀). 놓은 뒤의 경계는 item 의 값입니다.
         AABB3D bounds;
         /// mesh 칸의 항목(모델이면 놓을 때 놓아 nullptr).
@@ -247,7 +247,7 @@ namespace yr {
         /// registerParts 때 등록표가 편집 표식이었는지.
         bool editing_ = false;
         SharedPtr<detail::StageScenePools> pools;
-        HashMap<String, std::unique_ptr<ShapeMesh>> shapes;
+        HashMap<String, UniquePtr<ShapeMesh>> shapes;
         uint32_t shapeFailures = 0;
     };
 
@@ -262,7 +262,7 @@ namespace yr {
             const StageAssetHold* hold = *static_cast<const StageAssetHold* const*>(value);
             if (!hold || hold->type != typeId<M>()) { return false; }
             StageRenderItem& r = *static_cast<StageRenderItem*>(part);
-            auto h = std::make_unique<StageAssetRef<M>>();
+            auto h = makeUnique<StageAssetRef<M>>();
             h->type = typeId<M>();
             h->ref = static_cast<const StageAssetRef<M>*>(hold)->ref;
             r.item->setMaterial(h->ref.get());
@@ -293,7 +293,7 @@ namespace yr {
                 return;
             }
             const size_t slot = index - data.meshes.size();
-            auto h = std::make_unique<StageAssetRef<M>>();
+            auto h = makeUnique<StageAssetRef<M>>();
             h->type = typeId<M>();
             h->ref = static_cast<const StageAssetRef<M>*>(more)->ref;
             data.materials[slot] = h->ref.get();

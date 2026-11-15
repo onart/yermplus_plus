@@ -10,7 +10,7 @@
 // GTE(같은 깊이면 뒤에 그린 것 — 펼친 아이가 부모 모델을 이김), 컬링 없음. 스키닝·인스턴스는 정적 자세(첫 인스턴스)입니다.
 
 #include <cstdint>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 #include "../../src/core/yr_gfx.h"
@@ -36,7 +36,7 @@ namespace yr::tool {
         /// format 은 R32_UINT(고르기 — tool_id.frag) 또는 R8_UNORM(윤곽 — tool_mask.frag). 셰이더를 만듭니다.
         bool create(TextureFormat format);
         /// 크기를 바꿉니다(새 패스 노드 — 옛 노드는 old 로, 앞 프레임이 쓸 수 있어 툴이 몇 tick 뒤에 놓음). 실패면 nullptr.
-        PassGraph* resize(uint32_t width, uint32_t height, std::unique_ptr<PassGraph>* old);
+        PassGraph* resize(uint32_t width, uint32_t height, UniquePtr<PassGraph>* old);
         PassGraph* node() const noexcept { return node_.get(); }
         /// 이번에 그릴 것(툴이 비우고 채움).
         Array<Draw>& draws() noexcept { return draws_; }
@@ -57,7 +57,7 @@ namespace yr::tool {
         TextureFormat format_ = TextureFormat::NONE;
         ShaderModule vertex_, fragment_;
         TargetLayout layout_;
-        std::unique_ptr<PassGraph> node_;
+        UniquePtr<PassGraph> node_;
         CopyTarget pixel_;
         Array<Cached> pipelines_;
         Array<Draw> draws_;

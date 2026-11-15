@@ -6,6 +6,7 @@
 
 #include "yr_log.h"
 #include "yr_json.h"
+#include "yr_unique_ptr.h"
 
 // 장 데이터 오류(불러오기·놓기의 값·키·애셋·마무리·펼치기 실패) 알림. 편집 표식(툴, spec-17 축 6-3)이면 편집 중의 틀린 값으로
 // 툴을 멈추지 않게 LOGWARN, 아니면(게임) YR_DEBUG_ALERT. 실패 셈·reason 은 부르는 쪽이 그대로 둡니다. 등록 오류·API 오용은 늘 YR_DEBUG_ALERT.
@@ -53,7 +54,7 @@ namespace yr {
             }
         }
         byName.tryEmplace(part.name.clone(), parts.size());
-        parts.pushBack(std::make_unique<Part>(std::move(part)));
+        parts.pushBack(makeUnique<Part>(std::move(part)));
         return true;
     }
 
@@ -185,14 +186,14 @@ namespace yr {
                         }
                         if (known) { continue; }
                         const size_t index = assetSlots.size();
-                        auto slot = std::make_unique<AssetSlot>();
+                        auto slot = makeUnique<AssetSlot>();
                         slot->type = fd->assetType;
                         slot->path = f.value.text.clone();
                         slot->field = fd;
                         assetSlots.pushBack(std::move(slot));
                         ++stats_.assets;
                         ++assetsLeft;
-                        std::unique_ptr<StageAssetHold> hold;
+                        UniquePtr<StageAssetHold> hold;
                         AssetLoadResult result = AssetLoadResult::OK;
                         uint32_t detail = 0;
                         if (fd->assetLocal && fd->assetLocal(desc->context, f.value.text, &hold, &result, &detail)) {
@@ -204,7 +205,7 @@ namespace yr {
                         else {
                             ++stats_.assetOrders;
                             const AssetOrder o = fd->assetLoad(*assets, f.value.text.cStr(),
-                                [this, index](std::unique_ptr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
+                                [this, index](UniquePtr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
                                     assetDone(index, std::move(h), res, det);
                                 });
                             // 그 자리에서 끝났으면 주문 번호는 이미 쓸모없음
@@ -231,7 +232,7 @@ namespace yr {
         }
     }
 
-    void Stage::assetDone(size_t slot, std::unique_ptr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail) {
+    void Stage::assetDone(size_t slot, UniquePtr<StageAssetHold> hold, AssetLoadResult result, uint32_t detail) {
         // 슬롯은 unique_ptr 이라 아래에서 슬롯을 더해도 s 는 그대로입니다.
         AssetSlot& s = *assetSlots[slot];
         s.done = true;
@@ -259,7 +260,7 @@ namespace yr {
             s.field->assetMore(s.hold.get(), &needs);
             for (size_t i = 0; i < needs.size(); ++i) {
                 const size_t index = assetSlots.size();
-                auto more = std::make_unique<AssetSlot>();
+                auto more = makeUnique<AssetSlot>();
                 more->type = needs[i].type;
                 more->path = needs[i].path.clone();
                 more->field = s.field;
@@ -274,7 +275,7 @@ namespace yr {
                 }
                 ++stats_.assetOrders;
                 const AssetOrder o = needs[i].load(*manager, needs[i].path.cStr(),
-                    [this, index](std::unique_ptr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
+                    [this, index](UniquePtr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
                         assetDone(index, std::move(h), res, det);
                     });
                 if (!assetSlots[index]->done) { assetSlots[index]->order = o; }

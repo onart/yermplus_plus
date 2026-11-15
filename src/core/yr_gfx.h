@@ -6,7 +6,7 @@
 #include "../math/yr_projection.h"
 
 #include <cstddef>
-#include <memory>
+#include "yr_unique_ptr.h"
 #include "yr_array.h"
 
 namespace yr {
@@ -296,7 +296,7 @@ namespace yr {
 
         SurfaceStatus status = SurfaceStatus::LOST;   // execute 가 매 프레임 기록
         PassRecorder* recorder = nullptr;
-        std::unique_ptr<RenderPassCreationOptions> passOptions;   // 화면 패스 구성(yr_gfx.cpp 에서 완전한 타입)
+        UniquePtr<RenderPassCreationOptions> passOptions;   // 화면 패스 구성(yr_gfx.cpp 에서 완전한 타입)
         uint32_t passOptionsVersion = 0;                          // setPassOptions 마다 +1. 백엔드가 바뀐 것을 알아챔
 
     private:

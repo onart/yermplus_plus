@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "../../src/core/yr_pair.h"
+#include "../../src/core/yr_unique_ptr.h"
 
 namespace yr::tool {
 
@@ -18,27 +19,27 @@ namespace yr::tool {
 
     Settings::Settings() : layout(defaultLayout()) {}
 
-    std::unique_ptr<DockNode> Settings::defaultLayout() {
+    UniquePtr<DockNode> Settings::defaultLayout() {
         // tree | ((viewport / log) | inspector)
-        auto top = std::make_unique<DockNode>();
+        auto top = makeUnique<DockNode>();
         top->kind = DockNode::Kind::SPLIT;
         top->ratio = 0.2f;
-        top->first = std::make_unique<DockNode>();
+        top->first = makeUnique<DockNode>();
         top->first->panels.pushBack("tree");
-        top->second = std::make_unique<DockNode>();
+        top->second = makeUnique<DockNode>();
         DockNode* right = top->second.get();
         right->kind = DockNode::Kind::SPLIT;
         right->ratio = 0.75f;
-        right->second = std::make_unique<DockNode>();
+        right->second = makeUnique<DockNode>();
         right->second->panels.pushBack("inspector");
-        right->first = std::make_unique<DockNode>();
+        right->first = makeUnique<DockNode>();
         DockNode* centre = right->first.get();
         centre->kind = DockNode::Kind::SPLIT;
         centre->column = true;
         centre->ratio = 0.7f;
-        centre->first = std::make_unique<DockNode>();
+        centre->first = makeUnique<DockNode>();
         centre->first->panels.pushBack("viewport");
-        centre->second = std::make_unique<DockNode>();
+        centre->second = makeUnique<DockNode>();
         centre->second->panels.pushBack("log");
         centre->second->panels.pushBack("game");
         return top;
@@ -230,7 +231,7 @@ namespace yr::tool {
             }
             else if (key == "layout") {
                 // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
-                auto top = std::make_unique<DockNode>();
+                auto top = makeUnique<DockNode>();
                 Array<Pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
                 Array<String> seen;
                 bool ok = true;
@@ -252,8 +253,8 @@ namespace yr::tool {
                         dst->kind = DockNode::Kind::SPLIT;
                         dst->column = *sp == "column";
                         dst->ratio = float(ra->asDouble());
-                        dst->first = std::make_unique<DockNode>();
-                        dst->second = std::make_unique<DockNode>();
+                        dst->first = makeUnique<DockNode>();
+                        dst->second = makeUnique<DockNode>();
                         stack.pushBack({ se, dst->second.get() });
                         stack.pushBack({ fi, dst->first.get() });
                     }

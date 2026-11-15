@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include "../core/yr_string.h"
+#include "../core/yr_unique_ptr.h"
 #include "../core/yr_array.h"
 
 namespace yr::detail {
@@ -194,7 +195,7 @@ namespace yr::detail {
 
     bool OggStream::open(const char* assetPath, uint32_t outRate, const AssetType* packType) {
         impl.reset();
-        auto p = std::make_unique<Impl>();
+        auto p = makeUnique<Impl>();
         p->path = assetPath;
         p->outRate = outRate;
         p->packed = packType != nullptr;

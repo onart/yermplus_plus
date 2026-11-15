@@ -18,7 +18,7 @@
 #include "../../src/math/yr_projection.h"
 #include <cmath>
 #include <cstring>
-#include <memory>
+#include "../../src/core/yr_unique_ptr.h"
 #include "../../src/core/yr_array.h"
 
 namespace yr {
@@ -85,7 +85,7 @@ namespace yr {
                 go.color[3].copySource = true;
                 RenderPass gp = Graphics::createRenderPass(go);
                 if (!gp || !boxMat.hasPass(lit.gbufferMotion())) { YR_LOG("[temporal] G buffer motion pass (result %u)\n", unsigned(Graphics::lastResult())); return false; }
-                gNode = std::make_unique<PassGraph>(gp);
+                gNode = makeUnique<PassGraph>(gp);
                 target->setPredecessor(-1, gNode.get());
                 gCopy = Graphics::createColorCopyTarget(gp, 3, CopyTargetKind::BUFFER);
                 const ScenePass gk = lit.gbufferMotion();
@@ -151,7 +151,7 @@ namespace yr {
             uint32_t pending = 0, reads = 0, motionBad = 0, surfaceBad = 0, stillBad = 0, edgeDiff = 0, boxPixels = 0, floorPixels = 0, stage = 0;
             float worstMotion = 0.0f, worstStill = 0.0f;
             bool historyOk = false, gRead = false, plainOk = false;
-            std::unique_ptr<PassGraph> gNode;
+            UniquePtr<PassGraph> gNode;
             CopyTarget gCopy;
             Array<float> motionA;   // A 의 선행 모션(G 버퍼 대조)
             Array<float> gbufferA;
