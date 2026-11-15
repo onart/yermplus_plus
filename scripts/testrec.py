@@ -55,9 +55,9 @@ BACKEND_DIRS = {'vulkan': 'vulkan', 'd3d11': 'd3d11', 'd3d12': 'd3d12', 'gl3': '
 BACKEND_FILE = {'vulkan': 'vulkan', 'd3d11': 'd3d11', 'd3d12': 'd3d12', 'gl3': 'opengl3'}   # 그림 파일 이름에 쓰는 backendName()
 PLATFORM = 'win'
 CONFIG = 'Debug'
-MSVC_DIR = os.path.join(ROOT, 'build', 'testrec-msvc')
+MSVC_DIR = os.path.join(ROOT, 'build', 'windows-debug')   # 프리셋·gputest.bat·툴 시험 스크립트와 같은 자리
 COV_DIR = os.path.join(ROOT, 'build', 'testrec-cov')
-HOST_TOOLS = ['yr_shaderc', 'yr_fontbake', 'yr_pack', 'yr_gltf', 'yr_imgcmp']
+HOST_TOOLS = ['yr_shaderc', 'yr_fontbake', 'yr_pack', 'yr_gltf', 'yr_imgcmp', 'yr_gpulock']   # yr_gpulock: 툴 시험 스크립트가 잠금에 씀
 TOOL_VARS = {'yr_shaderc': 'YR_SHADER_TOOL', 'yr_fontbake': 'YR_FONT_TOOL', 'yr_pack': 'YR_PACK_TOOL', 'yr_gltf': 'YR_GLTF_TOOL'}
 
 CODE_EXT = ('.cpp', '.cc', '.c', '.h', '.hpp', '.inl')
@@ -207,6 +207,9 @@ class Test:
         self.bases = [] if bases == '-' else bases.split(',')
         self.paths = [] if paths == '-' else paths.split(',')
         self.flags = set() if flags == '-' else set(flags.split(','))
+        # block=<블록>: 다른 이름의 판(같은 블록을 env 로 다르게), env=<K>=<V>[+<K>=<V>]: 블록 앞에 둘 환경 변수(--env)
+        self.block = next((f[6:] for f in self.flags if f.startswith('block=')), self.name)
+        self.env = [e for f in self.flags if f.startswith('env=') for e in f[4:].split('+')]
         self.line_hash = hashlib.sha256(line.encode('utf-8')).hexdigest()[:12]
 
     @property
@@ -220,6 +223,8 @@ class Test:
         return os.path.join(RESULTS, self.kind, '%s.%s.tsv' % (self.name, platform))
 
     def cov_paths(self):
+        if self.kind == 'tool':
+            return []
         if self.kind == 'gpu':
             return [os.path.join(RESULTS, 'cov', 'gpu', '%s.%s.tsv' % (self.name, b)) for b in BACKENDS]
         return [os.path.join(RESULTS, 'cov', 'unit', '%s.tsv' % self.name)]
@@ -491,7 +496,8 @@ def coverage_entries(test, backend, exe, maps, snap):
         shutil.rmtree(work)
     os.makedirs(os.path.join(work, 'out'))
     env = dict(vcenv(), LLVM_PROFILE_FILE=os.path.join(work, 'run.profraw'))
-    cmd = [exe, '--block', test.name, '--size', test.size, '--frames', test.frames, '--out', os.path.join(work, 'out')] + \
+    cmd = [exe, '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', os.path.join(work, 'out')] + \
+        [x for e in test.env for x in ('--env', e)] + \
         os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
     rc, _ = sh(cmd, os.path.join(work, 'run.log'), env=env)
     prof = os.path.join(work, 'run.profdata')
@@ -622,6 +628,9 @@ def select(tests, snap, verbose=False):
         if any(r.get('result') != 'pass' for r in rows):
             verdict[t.key] = (True, '지난 기록이 통과 아님')
             continue
+        if t.kind == 'tool':
+            verdict[t.key] = (False, '')   # 툴 시험은 계측 빌드가 없어 A 가 없음 — 구조만으로 판정
+            continue
         covs = [read_tsv(p) for p in t.cov_paths()]
         if any(c is None for c in covs):
             verdict[t.key] = (True, 'A 없음')
@@ -677,12 +686,13 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
         for r in ('run1', 'run2'):
             d = os.path.join(out, r)
             os.makedirs(d, exist_ok=True)
-            cmd = [exe_path(MSVC_DIR, b), '--block', test.name, '--size', test.size, '--frames', test.frames, '--out', d] + lock
+            cmd = [exe_path(MSVC_DIR, b), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', d] + lock + \
+                [x for e in test.env for x in ('--env', e)]
             lp = os.path.join(d, b + '.log')
             rc, _ = sh(cmd, lp)
             text = open(lp, encoding='utf-8', errors='replace').read()
             m = SUMMARY.search(text)
-            imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.name, BACKEND_FILE[b]))))
+            imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, BACKEND_FILE[b]))))
             info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
                        'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
         runs[b] = info
@@ -727,7 +737,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
                     vs = 'missing'
                     ok = False
             h = i1['hash'].get(img, '-')
-            key = img.replace(test.name + '_', '', 1)
+            key = img.replace(test.block + '_', '', 1)
             eq = base_hash.get((b, key))
             if eq is not None and eq[1] != h:
                 ok = False
@@ -805,6 +815,31 @@ def run_unit(test, tools, snap, dev):
 
 
 # ------------------------------------------------------------------ 명령
+# 툴 시험(tests/tool): 돌리는 명령과 먼저 지을 대상. 스크립트는 build/windows-debug 의 실행 파일을 씀.
+TOOL_BACKENDS = ['vulkan', 'd3d11', 'd3d12']
+TOOL_TESTS = {
+    'capture': (['cmd', '/c', os.path.join(ROOT, 'tests', 'tool', 'capture.bat')], ['ouroboros_%s', 'ouroboros_sample_%s'], TOOL_BACKENDS),
+    'hot_reload': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'hot_reload.py'), '--all'], ['ouroboros_%s'], TOOL_BACKENDS),
+    'cli_mcp': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'cli_mcp.py')], ['ouroboros_sample_%s'], ['vulkan']),
+    'dynamic': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'dynamic.py')], ['ouroboros_sample_%s'], ['vulkan']),
+}
+
+
+def run_tool(test, snap, dev):
+    cmd, targets, bks = TOOL_TESTS[test.name]
+    for tg in targets:
+        for b in bks:
+            build_target(MSVC_DIR, tg % b)
+    lp = os.path.join(logdir(), 'tool_%s.log' % test.name)
+    rc, sec = sh(cmd, lp, cwd=ROOT)
+    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'suite': test.line_hash, 'tree': snap.tree, 'commit': snap.commit,
+            'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'date': datetime.datetime.now().isoformat(timespec='seconds')}
+    row = {'result': 'pass' if rc == 0 else 'FAIL', 'exit': rc, 'time_ms': int(sec * 1000), 'tree': snap.tree[:12],
+           'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()}
+    write_tsv(test.record_path(), head, ['result', 'exit', 'time_ms', 'tree', 'commit', 'date'], [row])
+    return rc == 0
+
+
 def pick(tests, a):
     out = [t for t in tests if (not a.kind or t.kind == a.kind)]
     if getattr(a, 'names', None):
@@ -866,7 +901,12 @@ def cmd_run(a):
             tb = backends
             if a.select and len(v[t.key]) > 2 and v[t.key][2]:
                 tb = [b for b in backends if b in v[t.key][2]]   # 백엔드 노드만 바뀜 → 그 칸만(나머지 줄은 기록 그대로)
-            ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, tb) if t.kind == 'gpu' else run_unit(t, tools, snap, dev)
+            if t.kind == 'gpu':
+                ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, tb)
+            elif t.kind == 'tool':
+                ok = run_tool(t, snap, dev)
+            else:
+                ok = run_unit(t, tools, snap, dev)
             log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key, time.time() - s0))
             if not ok:
                 fails.append(t.key)
@@ -1164,7 +1204,22 @@ class StructureIndex:
         fn2test = {}
         for m in re.finditer(r'\{\s*"(\w+)",\s*"(?:[^"\\]|\\.)*",\s*(\w+)\s*\}', blocks):
             fn2test.setdefault(m.group(2), []).append('gpu/' + m.group(1))
+        alias = {}
+        for t in load_suite():
+            if t.kind == 'gpu' and t.block != t.name:
+                alias.setdefault('gpu/' + t.block, []).append(t.key)
+        for fn in fn2test:
+            fn2test[fn] = fn2test[fn] + [x for k in fn2test[fn] for x in alias.get(k, [])]
         for f in self.files:
+            if f.startswith('tests/tool/'):
+                rest = f[len('tests/tool/'):]
+                stem = os.path.splitext(rest)[0]
+                if '/' not in rest and stem in TOOL_TESTS:
+                    self.test_files.setdefault(f, set()).add('tool/' + stem)
+                elif rest.startswith('layouts/'):
+                    self.test_files.setdefault(f, set()).add('tool/capture')
+                else:   # sample_game 등 공용 자료
+                    self.test_files.setdefault(f, set()).update('tool/' + k for k in TOOL_TESTS)
             if f.startswith('tests/gpu/block_') and f.endswith('.cpp'):
                 text = open(os.path.join(ROOT, f), encoding='utf-8', errors='replace').read()
                 ts = sorted({t for fn, tl in fn2test.items() if re.search(r'GpuTestBlock\*\s*' + fn + r'\s*\(', text) for t in tl})
@@ -1327,6 +1382,9 @@ def select_both(tests, snap):
     out = {}
     for t in tests:
         s, c = st[t.key], cv[t.key]
+        if t.kind == 'tool':
+            out[t.key] = s
+            continue
         if not s[0] and c[0]:
             m = re.search(r'(\S+?)(?::\d+-\d+)? (?:바뀜|실행된 함수|함수 밖|없어짐|옛 blob 없음)', c[1])
             if m and m.group(1).endswith(SHADER_EXT):
@@ -1368,18 +1426,18 @@ def main():
     sub = ap.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run')
     r.add_argument('names', nargs='*')
-    r.add_argument('--kind', choices=['gpu', 'unit'])
+    r.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     r.add_argument('--select', action='store_true', help='select 가 고른 것만')
     r.add_argument('--all', action='store_true', help='perf·manual 도')
     r.add_argument('--no-cov', action='store_true', help='A 를 새로 뽑지 않음(select 가 믿을 근거가 낡음)')
     r.add_argument('--backends')
     s = sub.add_parser('select')
-    s.add_argument('--kind', choices=['gpu', 'unit'])
+    s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
     s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
     sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     st = sub.add_parser('status')
-    st.add_argument('--kind', choices=['gpu', 'unit'])
+    st.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     a = ap.parse_args()
     try:
         return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'structure': cmd_structure}[a.cmd](a)

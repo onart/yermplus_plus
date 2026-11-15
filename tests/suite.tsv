@@ -1,6 +1,6 @@
 # 시험 묶음 정의(spec-23 TR). scripts/testrec.py 가 읽습니다. 탭으로 나눕니다. '#' 줄과 빈 줄은 건너뜁니다.
 #
-# kind    gpu(tests/gpu 블록, yerm_gputest_<backend>) · unit(tests/unit/<name>/build.bat)
+# kind    gpu(tests/gpu 블록, yerm_gputest_<backend>) · unit(tests/unit/<name>/build.bat) · tool(tests/tool, 툴 시험 스크립트)
 # name    블록 이름(--list) 또는 단위 시험 폴더
 # size    gpu: --size WxH(-: 기본 640x360)
 # frames  gpu: --frames 찍을 프레임 목록(-: 기본 10)
@@ -8,7 +8,7 @@
 # bases   바탕 시험(B, spec-23 §1-2) 쉼표 목록. '=이름' 은 그림 해시가 그 시험의 기록과 바이트로 같아야 함(백엔드·찍은 프레임마다).
 #         바탕이 다시 돌게 되면 이 시험도 다시 돕니다.
 # paths   A 의 의도(커버리지가 보지 못하는 것): 이 시험이 기대는 파일·폴더(glob, 쉼표). 그 blob 이 바뀌면 다시 돕니다.
-# flags   perf: 측정 블록(기본에서 뺌) · manual: 환경·창이 있어야 함(기본에서 뺌) · slow: 오래 걸림
+# flags   block=<블록>: 같은 블록의 다른 판 · env=<K>=<V>[+<K>=<V>]: 블록에 넘길 환경 변수(--env) · perf: 측정 블록(기본에서 뺌) · manual: 환경·창이 있어야 함(기본에서 뺌) · slow: 오래 걸림
 #         ref=<백엔드>+<백엔드>: 그 백엔드만 vulkan 과 대조(나머지는 noref 처럼 수치만)
 #         noref: 백엔드마다 그림이 다른 것이 정상(백엔드 규약·UNSUPPORTED 길) — vulkan 대비 수치는 적되 통과 판정에 쓰지 않음(블록 자기 검사가 판정)
 # note    허용 차·플래그의 까닭
@@ -70,3 +70,8 @@ unit	sharedptr	-	-	-	-	-	-	-	-	-
 unit	stage	-	-	-	-	-	-	-	-	-
 unit	storagetex	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함
 unit	tensor	-	-	-	-	-	-	-	-	-
+gpu	lighting_cluster	-	-	0.002	0	0	-	-	block=lighting,env=YR_LIGHT_CLUSTERS=1	forward+ 판(lighting 블록 + YR_LIGHT_CLUSTERS=1), 허용 차는 lighting 과 같음
+tool	capture	-	-	-	-	-	-	-	-	툴 캡처(T1~T3): 레이아웃 × 툴 백엔드 셋 두 번·vulkan 대조, stage·stagepick
+tool	hot_reload	-	-	-	-	-	-	-	-	툴 다시 읽기(T4), 백엔드 셋
+tool	cli_mcp	-	-	-	-	-	-	-	-	툴 CLI·파이프·MCP(T7), vulkan
+tool	dynamic	-	-	-	-	-	-	-	manual	툴 동적 꼴(T5) — windows-dynamic-debug 빌드와 VS 게임 빌드가 있어야 함

@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/lighting_cluster	platform=win	config=Debug
+# size=640x360	frames=10	tol=0.002	depth_tol=0
+# allow=0	suite=55bcd7b94c5b	tree=3b7c16f77a897db535bdce18219bdaf856619275	commit=455d60da8a5bb3fbe0c3d11cdd2a17255bbd5977
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T14:31:04
+# build_s=msvc_vulkan:36,msvc_d3d11:24,msvc_d3d12:23,msvc_gl3:22,cov_vulkan:9,cov_d3d11:3,cov_d3d12:3,cov_gl3:3
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	lighting_vulkan_f10	pass	0,0	469,197	0	same	e046f4c456f8e3d1	ref	-	-	new	3b7c16f77a89	455d60da8a5b+	2026-11-15
+d3d11	lighting_d3d11_f10	pass	0,0	186,152	0	same	ce8b2c88c6ca4d92	within	0.00048828125	0	new	3b7c16f77a89	455d60da8a5b+	2026-11-15
+d3d12	lighting_d3d12_f10	pass	0,0	374,189	0	same	74385b4e40d04037	within	0.00048828125	0	new	3b7c16f77a89	455d60da8a5b+	2026-11-15
+gl3	lighting_opengl3_f10	pass	0,0	377,169	0	same	0cd1715d9a5b5c6a	within	0.00048828125	0	new	3b7c16f77a89	455d60da8a5b+	2026-11-15
