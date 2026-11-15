@@ -16,7 +16,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_asset_manager.h"
 #include "yr_gfx_resource.h"
@@ -73,7 +73,7 @@ namespace yr {
         MeshAsset& operator=(const MeshAsset&) = delete;
 
         /// 바이트를 맡아 검사하고 표·CPU 사본을 꺼냅니다. 아무 스레드에서나 됩니다. 실패하면 out 은 건드리지 않습니다.
-        static Result open(std::vector<uint8_t>&& bytes, MeshAsset* out);
+        static Result open(Array<uint8_t>&& bytes, MeshAsset* out);
         /// GPU 판을 올립니다(고정 메시). tick 스레드. GPU 판이 없으면 아무것도 하지 않고 OK. 올리면 GPU 판 바이트를 버립니다.
         /// 실패하면 GRAPHICS 이고 바이트는 그대로 둡니다.
         Result createMesh();
@@ -118,15 +118,15 @@ namespace yr {
 
     private:
         /// 올리기 전의 파일 바이트(GPU 판 자리는 gpuOffset_). 올리면 비웁니다.
-        std::vector<uint8_t> bytes_;
+        Array<uint8_t> bytes_;
         size_t gpuOffset_ = 0;
         Mesh mesh_;
-        std::vector<MeshVertexAttribute> attributes_;
+        Array<MeshVertexAttribute> attributes_;
         MeshVertexLayout layout_;
-        std::vector<MeshLod> lods_;
-        std::vector<MeshPart> parts_;
-        std::vector<float> cpuPositions_;
-        std::vector<uint32_t> cpuIndices_;
+        Array<MeshLod> lods_;
+        Array<MeshPart> parts_;
+        Array<float> cpuPositions_;
+        Array<uint32_t> cpuIndices_;
         MeshBounds bounds_{};
         uint32_t vertexCount_ = 0, vertexStride_ = 0, indexCount_ = 0, indexSize_ = 4;
         uint32_t positionOffset_ = 0, partCount_ = 0, materialSlotCount_ = 0;
@@ -139,8 +139,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::MESH;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = MeshAsset;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             const MeshAsset::Result r = MeshAsset::open(std::move(bytes), out);
             *detail = uint32_t(r);
             return r == MeshAsset::Result::OK;

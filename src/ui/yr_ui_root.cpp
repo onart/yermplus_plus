@@ -78,17 +78,17 @@ namespace yr::ui {
                 for (uint32_t s = rule.firstSelector; s < rule.firstSelector + rule.selectorCount; ++s) {
                     const StyleSheet::Selector& sel = sheet->selectors()[s];
                     const uint32_t index = uint32_t(styleRefs_.size());
-                    styleRefs_.push_back(StyleRef{ sheet, r, s, order });
-                    if (sel.id.size) { byId_[st.str(sel.id)].push_back(index); }
-                    else if (sel.classCount) { byClass_[st.str(sheet->classes()[sel.firstClass])].push_back(index); }
-                    else { byType_[st.str(sel.type)].push_back(index); }
+                    styleRefs_.pushBack(StyleRef{ sheet, r, s, order });
+                    if (sel.id.size) { byId_[st.str(sel.id)].pushBack(index); }
+                    else if (sel.classCount) { byClass_[st.str(sheet->classes()[sel.firstClass])].pushBack(index); }
+                    else { byType_[st.str(sel.type)].pushBack(index); }
                 }
             }
         }
 
         // ---- 트리. 노드 번호가 문서 순서라 부모가 늘 먼저 만들어집니다 ----
         const XmlTree& t = doc->tree();
-        std::vector<Element*> byNode(t.nodeCount(), nullptr);
+        Array<Element*> byNode(t.nodeCount(), nullptr);
         for (uint32_t i = 0; i < t.nodeCount(); ++i) {
             const XmlTree::Node& n = t.node(i);
             std::unique_ptr<Element> owned = registry.create(t.str(n.name));
@@ -103,13 +103,13 @@ namespace yr::ui {
             const std::string_view cls = t.attributeValue(i, "class", &found);
             size_t pos = 0;
             for (std::string_view w = Values::nextWord(cls, &pos); !w.empty(); w = Values::nextWord(cls, &pos)) {
-                if (!e->hasClass(w)) { e->classes_.push_back(w); }
+                if (!e->hasClass(w)) { e->classes_.pushBack(w); }
             }
             byNode[i] = e;
             if (n.parent == XmlTree::NONE) { top_ = std::move(owned); }
             else {
                 e->parent_ = byNode[n.parent];
-                e->parent_->children_.push_back(std::move(owned));
+                e->parent_->children_.pushBack(std::move(owned));
             }
         }
         restyle(top_.get());
@@ -121,31 +121,31 @@ namespace yr::ui {
 
     void Root::restyle(Element* start) {
         const XmlTree& t = document_->tree();
-        std::vector<Element*> stack{ start };
-        std::vector<std::pair<uint64_t, uint32_t>> matches;            // (우선순위 열쇠, styleRefs_ 번호)
-        std::vector<const std::vector<uint32_t>*> lists;
-        std::vector<Element::Property> pending;                         // 낮은 우선순위부터
+        Array<Element*> stack{ start };
+        Array<std::pair<uint64_t, uint32_t>> matches;            // (우선순위 열쇠, styleRefs_ 번호)
+        Array<const Array<uint32_t>*> lists;
+        Array<Element::Property> pending;                         // 낮은 우선순위부터
         Element* redone = nullptr;                                      // disabled 클래스를 맞추려 다시 푼 성분
         while (!stack.empty()) {
             Element* e = stack.back();
-            stack.pop_back();
+            stack.popBack();
 
             // ---- 맞는 선택자. 성분의 id·클래스·종류로 색인을 보고, 복합 선택자 전체를 확인합니다 ----
             matches.clear();
             lists.clear();
             if (!e->id_.empty()) {
                 auto it = byId_.find(e->id_);
-                if (it != byId_.end()) { lists.push_back(&it->second); }
+                if (it != byId_.end()) { lists.pushBack(&it->second); }
             }
             for (std::string_view c : e->classes_) {
                 auto it = byClass_.find(c);
-                if (it != byClass_.end()) { lists.push_back(&it->second); }
+                if (it != byClass_.end()) { lists.pushBack(&it->second); }
             }
             {
                 auto it = byType_.find(e->type_);
-                if (it != byType_.end()) { lists.push_back(&it->second); }
+                if (it != byType_.end()) { lists.pushBack(&it->second); }
             }
-            for (const std::vector<uint32_t>* list : lists) {
+            for (const Array<uint32_t>* list : lists) {
                 for (uint32_t ri : *list) {
                     const StyleRef& ref = styleRefs_[ri];
                     const XmlTree& st = ref.sheet->tree();
@@ -156,7 +156,7 @@ namespace yr::ui {
                     }
                     if (!ok) { continue; }
                     // 한 규칙의 선택자 여럿이 함께 맞으면(클래스 둘로 두 번 찾는 등) 같은 규칙이 두 번 들어가도 결과는 같습니다.
-                    matches.emplace_back((uint64_t(sel.specificity) << 32) | ref.order, ri);
+                    matches.emplaceBack((uint64_t(sel.specificity) << 32) | ref.order, ri);
                 }
             }
             std::sort(matches.begin(), matches.end());
@@ -170,7 +170,7 @@ namespace yr::ui {
                 for (uint32_t a = rn.firstAttribute; a < rn.firstAttribute + rn.attributeCount; ++a) {
                     const std::string_view name = st.str(st.attribute(a).name);
                     if (name == "select") { continue; }
-                    pending.push_back(Element::Property{ name, st.str(st.attribute(a).value) });
+                    pending.pushBack(Element::Property{ name, st.str(st.attribute(a).value) });
                 }
             }
             if (e->node_ != Element::NO_NODE) {
@@ -180,15 +180,15 @@ namespace yr::ui {
                     if (name == "id" || name == "class") { continue; }
                     // 최상위 요소의 문서 값(Document 가 읽음)
                     if (e->node_ == 0 && (name == "reference" || name == "style" || name == "strings")) { continue; }
-                    pending.push_back(Element::Property{ name, t.str(t.attribute(a).value) });
+                    pending.pushBack(Element::Property{ name, t.str(t.attribute(a).value) });
                 }
             }
-            for (const auto& kv : e->sets_) { pending.push_back(Element::Property{ kv.first, kv.second }); }
+            for (const auto& kv : e->sets_) { pending.pushBack(Element::Property{ kv.first, kv.second }); }
             e->properties_.clear();
             for (size_t i = pending.size(); i-- > 0;) {
                 bool seen = false;
                 for (const Element::Property& p : e->properties_) { seen = seen || p.name == pending[i].name; }
-                if (!seen) { e->properties_.push_back(pending[i]); }
+                if (!seen) { e->properties_.pushBack(pending[i]); }
             }
             // 물려받기(축 3: 글자 값만). 부모는 먼저 풀렸습니다.
             if (e->parent_) {
@@ -198,7 +198,7 @@ namespace yr::ui {
                     e->property(name, &mine);
                     if (mine) { continue; }
                     const std::string_view v = e->parent_->property(name, &theirs);
-                    if (theirs) { e->properties_.push_back(Element::Property{ name, v }); }
+                    if (theirs) { e->properties_.pushBack(Element::Property{ name, v }); }
                 }
             }
 
@@ -340,9 +340,9 @@ namespace yr::ui {
             // (스타일이 그 클래스로 enabled 를 다시 뒤집으면 두 번째에서 멈춤 — 클래스와 값이 어긋난 채로 둠).
             if (enabled == e->hasClass("disabled") && redone != e) {
                 if (enabled) { e->classes_.erase(std::find(e->classes_.begin(), e->classes_.end(), std::string_view("disabled"))); }
-                else { e->classes_.push_back("disabled"); }
+                else { e->classes_.pushBack("disabled"); }
                 redone = e;
-                stack.push_back(e);
+                stack.pushBack(e);
                 continue;
             }
             e->layout_ = L;
@@ -364,7 +364,7 @@ namespace yr::ui {
             e->measureDirty_ = true;
             e->arrangeDirty_ = true;
             e->onPropertiesResolved();
-            for (size_t i = e->children_.size(); i-- > 0;) { stack.push_back(e->children_[i].get()); }
+            for (size_t i = e->children_.size(); i-- > 0;) { stack.pushBack(e->children_[i].get()); }
         }
         start->markLayoutDirty();
     }
@@ -535,7 +535,7 @@ namespace yr::ui {
             e->rect_.height = 0;
         }
         // 놓기가 돌았으면 알림(사각형이 같아도 배율·padding 이 바뀌었을 수 있음 — 받는 쪽이 견줌).
-        if (e->arrangeNotify_ && std::find(arranged_.begin(), arranged_.end(), e) == arranged_.end()) { arranged_.push_back(e); }
+        if (e->arrangeNotify_ && std::find(arranged_.begin(), arranged_.end(), e) == arranged_.end()) { arranged_.pushBack(e); }
         if (!L.visible) { return; }
         // 재었던 크기와 다른 상자(채움·늘이기)면 그 크기로 다시 잽니다(하위의 내용이 상자를 따르게).
         const float mw = box.width + L.margin.left + L.margin.right, mh = box.height + L.margin.top + L.margin.bottom;
@@ -827,17 +827,17 @@ namespace yr::ui {
             if (p.pointer == pointer) { return &p; }
         }
         if (!create) { return nullptr; }
-        pointers_.push_back(PointerState{ pointer, {}, nullptr });
+        pointers_.pushBack(PointerState{ pointer, {}, nullptr });
         return &pointers_.back();
     }
 
     void Root::hover(PointerState* state, Element* hit, vec2 pos) {
         // 새 사슬을 먼저 들고(이벤트 안에서 보이는 상태가 새 것이게) 옛 사슬과 견줍니다.
-        std::vector<Element*> old;
+        Array<Element*> old;
         old.swap(state->hover);
         state->pos = pos;
-        for (Element* e = hit; e; e = e->parent_) { state->hover.push_back(e); }
-        const std::vector<Element*>& now = state->hover;
+        for (Element* e = hit; e; e = e->parent_) { state->hover.pushBack(e); }
+        const Array<Element*>& now = state->hover;
         Event ev;
         ev.pointer = state->pointer;
         ev.pos = pos;
@@ -1049,21 +1049,21 @@ namespace yr::ui {
 
         // 받을 수 있는 층: 위 층부터, 막는 층(숨지 않은 것)에서 멈춤. 막지 않으면 바닥 트리까지.
         placeIfDirty();
-        std::vector<Element*> regions;
+        Array<Element*> regions;
         bool blocked = false;
         for (size_t i = layers_.size(); i-- > 0 && !blocked;) {
-            regions.push_back(layers_[i].element);
+            regions.pushBack(layers_[i].element);
             blocked = layers_[i].blockBelow && layers_[i].element->drawSerial_ == drawSerial_;
         }
-        if (!blocked && top_) { regions.push_back(top_.get()); }
+        if (!blocked && top_) { regions.pushBack(top_.get()); }
         // 후보: 층마다 트리 순서(앞 순회, 층으로 올린 갈래는 그 층에서). 클립 안에 가운데가 있는 focusable 성분.
-        std::vector<Element*> candidates, stack;
+        Array<Element*> candidates, stack;
         bool focusActive = false;
         for (Element* region : regions) {
-            stack.push_back(region);
+            stack.pushBack(region);
             while (!stack.empty()) {
                 Element* e = stack.back();
-                stack.pop_back();
+                stack.popBack();
                 if (e->drawSerial_ != drawSerial_) { continue; }
                 if (e == focus_) { focusActive = true; }
                 const Rect& r = e->rect_;
@@ -1073,9 +1073,9 @@ namespace yr::ui {
                     const vec2 c = e->clipMap_.apply(cx, cy);
                     inside = c.x >= 0 && c.x < 1 && c.y >= 0 && c.y < 1;
                 }
-                if (e->focusable_ && e->enabled_ && inside) { candidates.push_back(e); }
+                if (e->focusable_ && e->enabled_ && inside) { candidates.pushBack(e); }
                 for (size_t i = e->children_.size(); i-- > 0;) {
-                    if (!e->children_[i]->layered_) { stack.push_back(e->children_[i].get()); }
+                    if (!e->children_[i]->layered_) { stack.pushBack(e->children_[i].get()); }
                 }
             }
         }
@@ -1128,7 +1128,7 @@ namespace yr::ui {
         if (!e || e->root_ != this || e == top_.get()) { YR_DEBUG_ALERT("Root::pushLayer: not a non-top element of this root"); return; }
         if (e->layered_) { YR_DEBUG_ALERT("Root::pushLayer: already a layer"); return; }
         e->layered_ = true;
-        layers_.push_back(Layer{ e, blockBelow });
+        layers_.pushBack(Layer{ e, blockBelow });
         e->parent_->markLayoutDirty();   // 부모 크기에서 빠짐
         drawDirty_ = true;
         placeDirty_ = true;
@@ -1165,7 +1165,7 @@ namespace yr::ui {
         if (dispatching_ || inputDepth_) {
             if (!e->removing_) {
                 e->removing_ = true;
-                pendingRemovals_.push_back(e);
+                pendingRemovals_.pushBack(e);
                 drawDirty_ = true;
                 placeDirty_ = true;
             }
@@ -1177,17 +1177,17 @@ namespace yr::ui {
     void Root::flushRemovals() {
         while (!pendingRemovals_.empty()) {
             Element* e = pendingRemovals_.back();
-            pendingRemovals_.pop_back();
+            pendingRemovals_.popBack();
             destroy(e);   // 하위의 미룬 것도 목록에서 뺌
         }
     }
 
     void Root::destroy(Element* e) {
         // 갈래의 성분을 루트 상태에서 모두 뺍니다.
-        std::vector<Element*> stack{ e };
+        Array<Element*> stack{ e };
         while (!stack.empty()) {
             Element* x = stack.back();
-            stack.pop_back();
+            stack.popBack();
             if (focus_ == x) { focus_ = nullptr; }
             if (dragSource_ == x) { cancelDrag(); }
             for (PointerState& p : pointers_) {
@@ -1201,7 +1201,7 @@ namespace yr::ui {
                 auto it = ids_.find(x->id_);
                 if (it != ids_.end() && it->second == x) { ids_.erase(it); }
             }
-            for (auto& c : x->children_) { stack.push_back(c.get()); }
+            for (auto& c : x->children_) { stack.pushBack(c.get()); }
         }
         pointers_.erase(std::remove_if(pointers_.begin(), pointers_.end(), [](const PointerState& p) { return p.hover.empty() && !p.capture; }), pointers_.end());
         Element* parent = e->parent_;

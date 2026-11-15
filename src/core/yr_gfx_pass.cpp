@@ -18,13 +18,13 @@ namespace yr {
         YR_GFX_TICK_ONLY();
         if(colorIndex >= TargetLayout::MAX_COLOR_TARGETS) { YR_DEBUG_ALERT("PassGraph::copyColorAfter color index out of range:", colorIndex); return; }
         if(!target) { YR_DEBUG_ALERT("PassGraph::copyColorAfter with an empty CopyTarget"); return; }
-        copyRequests.push_back({ colorIndex, target, x, y });
+        copyRequests.pushBack({ colorIndex, target, x, y });
     }
 
     void PassGraph::copyDepthAfter(const CopyTarget& target, uint32_t x, uint32_t y) {
         YR_GFX_TICK_ONLY();
         if(!target) { YR_DEBUG_ALERT("PassGraph::copyDepthAfter with an empty CopyTarget"); return; }
-        copyRequests.push_back({ detail::PassCopyRequest::DEPTH, target, x, y });
+        copyRequests.pushBack({ detail::PassCopyRequest::DEPTH, target, x, y });
     }
 
     ComputeGraph::ComputeGraph(ComputeRecorder* r) : recorder(r) {}
@@ -49,8 +49,8 @@ namespace yr {
     namespace detail {
         namespace {
             /// 사슬 배치 표. 번호 = 칸 + 1. 지우지 않으므로(배치 종류는 적음) 가리키는 포인터가 계속 유효합니다.
-            std::vector<std::unique_ptr<ChainLayout>>& chainLayouts() {
-                static std::vector<std::unique_ptr<ChainLayout>> table;
+            Array<std::unique_ptr<ChainLayout>>& chainLayouts() {
+                static Array<std::unique_ptr<ChainLayout>> table;
                 return table;
             }
         }
@@ -96,16 +96,16 @@ namespace yr {
 
         uint32_t ChainLayout::intern(const ChainLayout& layout) {
             YR_GFX_TICK_ONLY(0u);
-            std::vector<std::unique_ptr<ChainLayout>>& table = chainLayouts();
+            Array<std::unique_ptr<ChainLayout>>& table = chainLayouts();
             for(size_t i = 0; i < table.size(); ++i) {
                 if(*table[i] == layout) { return static_cast<uint32_t>(i + 1); }
             }
-            table.push_back(std::make_unique<ChainLayout>(layout));
+            table.pushBack(std::make_unique<ChainLayout>(layout));
             return static_cast<uint32_t>(table.size());
         }
 
         const ChainLayout* ChainLayout::find(uint32_t id) {
-            std::vector<std::unique_ptr<ChainLayout>>& table = chainLayouts();
+            Array<std::unique_ptr<ChainLayout>>& table = chainLayouts();
             if(id == 0 || id > table.size()) { return nullptr; }
             return table[id - 1].get();
         }

@@ -39,7 +39,7 @@ namespace yr {
         // 선행 포인터까지 대조합니다(sync 만 보면 다른 선행의 연결을 지움).
         while(!gfxSuccs.empty()){
             const GfxOut o = gfxSuccs.back();
-            gfxSuccs.pop_back();
+            gfxSuccs.popBack();
             unlinkSync(*this, *o.succ, o.sync);
             for(auto it = o.succ->gfxPreds.begin(); it != o.succ->gfxPreds.end(); ++it){
                 if(it->second.pred == this && it->second.sync == o.sync){ o.succ->gfxPreds.erase(it); break; }
@@ -53,7 +53,7 @@ namespace yr {
         for(auto it = gfxSuccs.begin(); it != gfxSuccs.end(); ++it){
             if(it->succ == succ && it->sync == sync){
                 *it = gfxSuccs.back();
-                gfxSuccs.pop_back();
+                gfxSuccs.popBack();
                 return;
             }
         }
@@ -76,7 +76,7 @@ namespace yr {
         ExecGraph::setPredecessor(key, static_cast<ExecGraph*>(pred));
         void* sync = linkSync(*pred, *this);
         gfxPreds.emplace(key, GfxEdge{ pred, sync });
-        pred->gfxSuccs.push_back(GfxOut{ this, sync });
+        pred->gfxSuccs.pushBack(GfxOut{ this, sync });
     }
 
     void GfxGraph::setPredecessor(int key, ExecGraph* pred){
@@ -103,7 +103,7 @@ namespace yr {
         public:
             static void add(PresentGraph* sink){
                 if(!inst) inst = new FrameTrigger;
-                inst->sinks.push_back(sink);
+                inst->sinks.pushBack(sink);
             }
             static void remove(PresentGraph* sink){
                 if(!inst) return;
@@ -141,7 +141,7 @@ namespace yr {
             }
 
             inline static FrameTrigger* inst = nullptr;
-            std::vector<PresentGraph*> sinks;
+            Array<PresentGraph*> sinks;
             bool running = false;
         };
     }
@@ -163,8 +163,8 @@ namespace yr {
         };
 
         uint64_t lastTicket = 0;
-        std::vector<uint64_t> waitingTickets;
-        std::vector<FailedReadback> failedReadbacks;
+        Array<uint64_t> waitingTickets;
+        Array<FailedReadback> failedReadbacks;
 
         class ReadbackPump final : public Updatee {
         public:
@@ -187,7 +187,7 @@ namespace yr {
 
     uint64_t detail::issueReadbackTicket(){
         const uint64_t id = ++lastTicket;
-        waitingTickets.push_back(id);
+        waitingTickets.pushBack(id);
         ReadbackPump::ensure();
         return id;
     }
@@ -196,19 +196,19 @@ namespace yr {
         auto it = std::find(waitingTickets.begin(), waitingTickets.end(), id);
         if(it == waitingTickets.end()){ YR_DEBUG_ALERT("retiring an unknown readback ticket:", id); return; }
         *it = waitingTickets.back();
-        waitingTickets.pop_back();
+        waitingTickets.popBack();
     }
 
     ReadbackTicket detail::failReadback(ReadbackCallback callback, void* user, GfxResult result){
         if(!callback) return {};
         const uint64_t id = issueReadbackTicket();
-        failedReadbacks.push_back({ id, callback, user, result });
+        failedReadbacks.pushBack({ id, callback, user, result });
         return { id };
     }
 
     void detail::flushReadbackFailures(){
         // 콜백 안에서 새 실패가 쌓일 수 있어 바꿔 들고 돕니다(새 것은 다음 펌프).
-        std::vector<FailedReadback> v;
+        Array<FailedReadback> v;
         v.swap(failedReadbacks);
         for(const FailedReadback& f : v){
             ReadbackResult r;

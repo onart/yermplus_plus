@@ -36,7 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -100,7 +100,7 @@ namespace yr {
                         k.lights = c;
                         k.resolution = res[r];
                         k.cull = Cull::NONE;
-                        configs.push_back(k);
+                        configs.pushBack(k);
                     }
                 }
                 if (mode == Mode::MASK) {
@@ -110,7 +110,7 @@ namespace yr {
                         k.lights = 32;
                         k.resolution = RayShadowMaskResolution::FULL;
                         k.cull = cull;
-                        configs.push_back(k);
+                        configs.pushBack(k);
                     }
                 }
                 const LitShadowMode shadowMode = mode == Mode::MAP ? LitShadowMode::SHADOW_MAP : mode == Mode::INLINE ? LitShadowMode::RAY_QUERY : LitShadowMode::RAY_MASK;
@@ -221,7 +221,7 @@ namespace yr {
                         self->failed = true;
                         return;
                     }
-                    std::vector<uint32_t>& to = o->slot == 2 ? self->depthWords : self->normalWords;
+                    Array<uint32_t>& to = o->slot == 2 ? self->depthWords : self->normalWords;
                     to.resize(texels);
                     std::memcpy(to.data(), r.data, texels * 4);
                     if (!self->depthWords.empty() && !self->normalWords.empty()) { self->runModel(c); }
@@ -242,7 +242,7 @@ namespace yr {
                 const cmat4 inv = cam.getGlobalTransform() * invProj;
                 const bool zMinus1 = clip == ClipConvention::Z_MINUS1 || clip == ClipConvention::Z_MINUS1_Y_FLIPPED;
                 const float kx = 2.0f / float(W), ky = (clip == ClipConvention::STANDARD ? -2.0f : 2.0f) / float(H), kz = zMinus1 ? 2.0f : 1.0f;
-                std::vector<RayMaskModelLight> ls(1 + SPOTS);
+                Array<RayMaskModelLight> ls(1 + SPOTS);
                 ls[0].type = RayMaskModel::DIRECTIONAL;
                 ls[0].direction[0] = dirDir.x; ls[0].direction[1] = dirDir.y; ls[0].direction[2] = dirDir.z;
                 ls[0].color[0] = 1.0f; ls[0].color[1] = 0.95f; ls[0].color[2] = 0.85f;
@@ -330,8 +330,8 @@ namespace yr {
             }
 
             static Mesh makeBox(float h) {
-                std::vector<Vtx> vtx;
-                std::vector<uint16_t> idx;
+                Array<Vtx> vtx;
+                Array<uint16_t> idx;
                 for (int f = 0; f < 6; ++f) {
                     const int a = f / 2;
                     const float sgn = (f & 1) ? -1.0f : 1.0f;
@@ -348,7 +348,7 @@ namespace yr {
                         q.pz = n[2] * h + su[i] * u[2] + sv[i] * v[2];
                         q.nx = n[0]; q.ny = n[1]; q.nz = n[2];
                         q.tw = 1;
-                        vtx.push_back(q);
+                        vtx.pushBack(q);
                     }
                     const uint16_t qi[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), qi, qi + 6);
@@ -542,15 +542,15 @@ namespace yr {
             const float spotRange = 30.0f, spotOuter = 1.3f, spotIntensity = 8.0f, dirIntensity = 2.0f;
             ClipConvention prePassClip = ClipConvention::STANDARD;
             vec3 spotDir;
-            std::vector<uint32_t> depthWords, normalWords;   // model 구성 리드백
+            Array<uint32_t> depthWords, normalWords;   // model 구성 리드백
             CopyTarget depthCopy, normalCopy;
             PassGraph* target = nullptr;
             Mode mode = Mode::MASK;
             uint32_t W = 0, H = 0, scatter = 0, pending = 0;
             bool skipped = false, failed = false;
             bool spotIn[SPOTS]{};
-            std::vector<Config> configs;
-            std::vector<Own> own;
+            Array<Config> configs;
+            Array<Own> own;
             Scene3D<> scene;
             View3D view, cascadeView, spotView[SPOTS];
             Transform3D<> cam, floorT, dirT, cascadeT, spotT[SPOTS];

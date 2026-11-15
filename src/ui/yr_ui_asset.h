@@ -13,7 +13,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
 #include "../core/yr_gfx_resource.h"
@@ -72,7 +72,7 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::UI_STYLE;
         static constexpr bool HAS_DEPENDENCIES = true;
         using Staged = ui::StyleSheet;
-        static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
             ui::StyleSheet s;
             uint32_t line = 0;
             const ui::StyleSheet::Result r = ui::StyleSheet::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &s, &line);
@@ -81,7 +81,7 @@ namespace yr {
             s.dependencies(out);
             return true;
         }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             uint32_t line = 0;
             const ui::StyleSheet::Result r = ui::StyleSheet::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
             *detail = uint32_t(r) | (line << 8);
@@ -98,7 +98,7 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::UI_ATLAS;
         static constexpr bool HAS_DEPENDENCIES = true;
         using Staged = ui::Atlas;
-        static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
             ui::Atlas a;
             uint32_t line = 0;
             const ui::Atlas::Result r = ui::Atlas::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &a, &line);
@@ -107,7 +107,7 @@ namespace yr {
             a.dependencies(out);
             return true;
         }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             uint32_t line = 0;
             const ui::Atlas::Result r = ui::Atlas::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
             *detail = uint32_t(r) | (line << 8);
@@ -127,7 +127,7 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::UI_DOCUMENT;
         static constexpr bool HAS_DEPENDENCIES = true;
         using Staged = ui::Document;
-        static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
             ui::Document d;
             uint32_t line = 0;
             const ui::Document::Result r = ui::Document::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &d, &line);
@@ -136,7 +136,7 @@ namespace yr {
             d.dependencies(out);
             return true;
         }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             uint32_t line = 0;
             const ui::Document::Result r = ui::Document::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
             *detail = uint32_t(r) | (line << 8);

@@ -137,7 +137,7 @@ namespace yr {
     }
 
     bool GlyphRun::update(const TextLayout& layout, uint16_t font, uint16_t page, const uint32_t* colors, uint32_t color) {
-        const std::vector<GlyphQuad>& quads = layout.quads();
+        const Array<GlyphQuad>& quads = layout.quads();
         if (quads.size() > UINT32_MAX / INSTANCE_STRIDE) { YR_DEBUG_ALERT("GlyphRun::update: 너무 많음", uint64_t(quads.size())); return false; }
 
         // 1. 고른 사각형을 인스턴스 꼴로 옮기고 경계를 셉니다(배치 결과는 유한함).

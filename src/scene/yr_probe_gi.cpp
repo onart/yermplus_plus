@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -100,7 +100,7 @@ namespace yr {
         }
         Texture made[12];
         const uint32_t n = o.clipmapCells;
-        const std::vector<uint8_t> zeros(size_t(n) * n * n * 8, 0);   // 0 으로 시작(첫 부피 실행이 모든 칸에 첫 값을 씀 — 머리말 "부피")
+        const Array<uint8_t> zeros(size_t(n) * n * n * 8, 0);   // 0 으로 시작(첫 부피 실행이 모든 칸에 첫 값을 씀 — 머리말 "부피")
         for (uint32_t i = 0; i < o.clipmapLevels * 3; ++i) {
             TextureCreationOptions t;
             t.type = TextureType::TEXTURE_3D;
@@ -250,7 +250,7 @@ namespace yr {
             YR_DEBUG_ALERT("ProbeGI::requestFocus: 요청이 8 개를 넘음");
             return false;
         }
-        focus.push_back({ r, r.frames });
+        focus.pushBack({ r, r.frames });
         return true;
     }
 
@@ -294,7 +294,7 @@ namespace yr {
         if (fittedTile == budget.tileSize && fittedWidth == w && fittedHeight == h && atlas) { return true; }
         const uint32_t cols = (w + budget.tileSize - 1) / budget.tileSize, rws = (h + budget.tileSize - 1) / budget.tileSize;
         const uint32_t cell = options.directions + 2;
-        std::vector<ProbeRecordData> init(size_t(cols) * rws);
+        Array<ProbeRecordData> init(size_t(cols) * rws);
         for (ProbeRecordData& r : init) {
             std::memset(&r, 0, sizeof(r));
             r.positionValid[3] = -1.0f;   // 무효로 시작
@@ -411,7 +411,7 @@ namespace yr {
             }
             StorageBuffer madeWords, madeStaging;
             if (volumeCap) {   // 칸 상태는 0(새로)으로 시작 — 값은 남고 고르기만 새로 시작
-                const std::vector<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap, 0u);
+                const Array<uint32_t> zeros(size_t(YR_VOLUME_STATE) + cells + volumeCap, 0u);
                 StorageBufferCreationOptions wo;
                 wo.size = uint32_t(zeros.size() * 4);
                 wo.writable = true;

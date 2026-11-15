@@ -12,7 +12,7 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::detail {
 
@@ -21,7 +21,7 @@ namespace yr::detail {
             /// IME 상태 하나. units·size 는 버퍼 전체(UTF-16), composeStart·composeEnd 는 조합 구역(단위 번호, 없으면 음수나
             /// 빈 구역). 지울 코드 포인트 수를 *erase 에, 새 확정 문자를 text 뒤에 붙입니다(짝 없는 서로게이트는 그대로 —
             /// 받는 쪽이 거름). 범위가 맞지 않는 구역은 없는 것으로 봅니다.
-            void update(const char16_t* units, int32_t size, int32_t composeStart, int32_t composeEnd, uint32_t* erase, std::vector<char32_t>* text) {
+            void update(const char16_t* units, int32_t size, int32_t composeStart, int32_t composeEnd, uint32_t* erase, Array<char32_t>* text) {
                 *erase = 0;
                 if (size < 0) { size = 0; }
                 int32_t cs = composeStart, ce = composeEnd;
@@ -41,11 +41,11 @@ namespace yr::detail {
                 for (size_t i = same; i < committed_.size(); ++i) {
                     const char16_t u = committed_[i];
                     if (isHigh(u) && i + 1 < committed_.size() && isLow(committed_[i + 1])) {
-                        text->push_back(char32_t(0x10000 + ((u - 0xD800) << 10) + (committed_[i + 1] - 0xDC00)));
+                        text->pushBack(char32_t(0x10000 + ((u - 0xD800) << 10) + (committed_[i + 1] - 0xDC00)));
                         ++i;
                     }
                     else {
-                        text->push_back(char32_t(u));
+                        text->pushBack(char32_t(u));
                     }
                 }
                 sent_.swap(committed_);

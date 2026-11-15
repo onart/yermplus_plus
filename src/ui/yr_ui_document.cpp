@@ -26,7 +26,7 @@ namespace yr::ui {
             d.referenceHeight_ = wh[1];
         }
         // 겹친 id 는 알리기만 합니다(루트가 앞 것을 씀). 문서는 작아 차례로 봅니다.
-        std::vector<std::string_view> ids;
+        Array<std::string_view> ids;
         for (uint32_t i = 1; i < t.nodeCount(); ++i) {
             const std::string_view id = t.attributeValue(i, "id", &found);
             if (!found) { continue; }
@@ -36,13 +36,13 @@ namespace yr::ui {
                     break;
                 }
             }
-            ids.push_back(id);
+            ids.pushBack(id);
         }
         *out = std::move(d);
         return Result::OK;
     }
 
-    void Document::dependencies(std::vector<AssetId>* out) const {
+    void Document::dependencies(Array<AssetId>* out) const {
         const XmlTree& t = tree_;
         bool found = false;
         const std::string_view style = t.attributeValue(0, "style", &found);
@@ -50,10 +50,10 @@ namespace yr::ui {
         for (std::string_view w = Values::nextWord(style, &pos); !w.empty(); w = Values::nextWord(style, &pos)) {
             bool seen = false;
             for (const AssetId& id : *out) { seen = seen || (id.type == AssetType::UI_STYLE && id.path == w); }
-            if (!seen) { out->push_back(AssetId{ AssetType::UI_STYLE, std::string(w) }); }
+            if (!seen) { out->pushBack(AssetId{ AssetType::UI_STYLE, std::string(w) }); }
         }
         const std::string_view strings = t.attributeValue(0, "strings", &found);
-        if (found && !strings.empty()) { out->push_back(AssetId{ AssetType::STRING_TABLE, std::string(strings) }); }
+        if (found && !strings.empty()) { out->pushBack(AssetId{ AssetType::STRING_TABLE, std::string(strings) }); }
         for (uint32_t i = 0; i < t.nodeCount(); ++i) {
             const XmlTree::Node& n = t.node(i);
             for (uint32_t a = n.firstAttribute; a < n.firstAttribute + n.attributeCount; ++a) {
@@ -71,7 +71,7 @@ namespace yr::ui {
         for (std::string_view w = Values::nextWord(style, &pos); !w.empty(); w = Values::nextWord(style, &pos)) {
             const StyleSheet* s = static_cast<const StyleSheet*>(binding_.find(AssetType::UI_STYLE, w));
             if (!s) { return Result::DEPENDENCY; }
-            styles_.push_back(s);
+            styles_.pushBack(s);
         }
         const std::string_view strings = tree_.attributeValue(0, "strings", &found);
         if (found && !strings.empty()) {

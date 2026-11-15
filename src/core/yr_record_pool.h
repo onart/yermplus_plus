@@ -10,7 +10,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
-#include <vector>
+#include "yr_array.h"
 
 namespace yr {
 
@@ -38,7 +38,7 @@ namespace yr {
         };
         void workerMain();
 
-        std::vector<std::thread> workers;
+        Array<std::thread> workers;
         std::deque<Task> tasks;
         mutable std::mutex mutex;
         std::condition_variable hasTask;   // 일이 들어옴 또는 멈춤

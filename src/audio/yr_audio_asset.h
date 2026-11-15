@@ -13,7 +13,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
 #include "yr_audio.h"
@@ -33,8 +33,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::AUDIO;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = Sound;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) {
             *out = Sound::decode(bytes.data(), bytes.size(), SoundStorage::PCM);
             return static_cast<bool>(*out);
         }
@@ -48,8 +48,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::AUDIO;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = Sound;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) {
             *out = Sound::decode(bytes.data(), bytes.size(), SoundStorage::ADPCM);
             return static_cast<bool>(*out);
         }

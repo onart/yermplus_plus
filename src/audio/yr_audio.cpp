@@ -13,7 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -22,8 +22,8 @@ namespace yr {
         struct SoundData {
             SoundStorage storage = SoundStorage::PCM;
             uint64_t frameCount = 0;
-            std::vector<float> pcm;       // PCM: 스테레오 f32 인터리브
-            std::vector<uint8_t> adpcm;   // ADPCM: yr_adpcm.h 의 블록들
+            Array<float> pcm;       // PCM: 스테레오 f32 인터리브
+            Array<uint8_t> adpcm;   // ADPCM: yr_adpcm.h 의 블록들
             uint32_t adpcmChannels = 0;   // ADPCM: 1 또는 2
             std::string path;             // STREAM: 재생마다 여는 asset
             bool packed = false;          // STREAM: path 가 붙인 팩의 (packType, path) 인가(아니면 낱개 파일)
@@ -58,7 +58,7 @@ namespace yr {
         struct StreamRing {
             detail::OggStream source;      // 채우는 쪽 전용
             uint64_t length = 0;           // 그래프 레이트 길이(반복할 때 감는 기준), 모르면 0
-            std::vector<float> frames;     // capacity × 스테레오
+            Array<float> frames;     // capacity × 스테레오
             uint64_t capacity = 0;
             std::atomic<uint64_t> written{ 0 };
             std::atomic<uint64_t> readPos{ 0 };
@@ -421,10 +421,10 @@ namespace yr {
             bool deviceInitialized = false;
             uint32_t sampleRate = 0;
             uint64_t streamFrames = 0;                        // 스트리밍 링 버퍼 프레임 수
-            std::vector<std::unique_ptr<Submix>> submixes;   // 노드 주소가 움직이면 안 되므로 각각 할당
-            std::vector<std::unique_ptr<VoiceNode>> voices;
-            std::vector<VoiceNode*> busy;                     // 그래프에 붙어 있는 음성
-            std::vector<VoiceNode*> idle;                     // 다시 쓸 음성(초기화됐고 떨어져 있음)
+            Array<std::unique_ptr<Submix>> submixes;   // 노드 주소가 움직이면 안 되므로 각각 할당
+            Array<std::unique_ptr<VoiceNode>> voices;
+            Array<VoiceNode*> busy;                     // 그래프에 붙어 있는 음성
+            Array<VoiceNode*> idle;                     // 다시 쓸 음성(초기화됐고 떨어져 있음)
 
             ~AudioState() {
                 // 장치부터 멈춰 오디오 스레드가 그래프를 더 읽지 않게 한 뒤 노드를 내립니다.
@@ -452,7 +452,7 @@ namespace yr {
         VoiceNode* acquireVoice() {
             if (!state->idle.empty()) {
                 VoiceNode* v = state->idle.back();
-                state->idle.pop_back();
+                state->idle.popBack();
                 return v;
             }
             auto v = std::make_unique<VoiceNode>();
@@ -465,7 +465,7 @@ namespace yr {
                 return nullptr;
             }
             v->initialized = true;
-            state->voices.push_back(std::move(v));
+            state->voices.pushBack(std::move(v));
             return state->voices.back().get();
         }
 
@@ -482,7 +482,7 @@ namespace yr {
             auto it = std::find(busy.begin(), busy.end(), v);
             if (it != busy.end()) {
                 *it = busy.back();
-                busy.pop_back();
+                busy.popBack();
             }
         }
     }
@@ -509,7 +509,7 @@ namespace yr {
             s.data = std::move(data);
             return s;
         }
-        std::vector<uint8_t> file = readAsset(assetPath);
+        Array<uint8_t> file = readAsset(assetPath);
         if (file.empty()) { return {}; }
         Sound s = decode(file.data(), file.size(), storage);
         if (!s) { LOGWITH("Failed to load sound:", assetPath); }
@@ -532,7 +532,7 @@ namespace yr {
             s.data = std::move(data);
             return s;
         }
-        std::vector<uint8_t> file = readAsset(type, path);
+        Array<uint8_t> file = readAsset(type, path);
         if (file.empty()) { return {}; }
         Sound s = decode(file.data(), file.size(), storage);
         if (!s) { LOGWITH("Failed to load sound:", uint32_t(type), path); }
@@ -553,7 +553,7 @@ namespace yr {
         }
         const stb_vorbis_info info = stb_vorbis_get_info(vorbis);
         const uint64_t srcFrames = stb_vorbis_stream_length_in_samples(vorbis);
-        std::vector<float> src(size_t(srcFrames) * info.channels);
+        Array<float> src(size_t(srcFrames) * info.channels);
         uint64_t got = 0;
         while (got < srcFrames) {
             const int n = stb_vorbis_get_samples_float_interleaved(vorbis, info.channels,
@@ -575,7 +575,7 @@ namespace yr {
             LOGWITH("Sound::decode: failed to convert sound");
             return {};
         }
-        std::vector<float> pcm(size_t(dstFrames) * channels);
+        Array<float> pcm(size_t(dstFrames) * channels);
         const ma_uint64 frames = ma_convert_frames(pcm.data(), dstFrames, ma_format_f32, channels, state->sampleRate,
             src.data(), got, ma_format_f32, ma_uint32(info.channels), ma_uint32(info.sample_rate));
 
@@ -617,7 +617,7 @@ namespace yr {
         }
         v->owned = false;
         v->finished = false;
-        state->idle.push_back(v);
+        state->idle.pushBack(v);
     }
 
     void Voice::stop() {
@@ -709,7 +709,7 @@ namespace yr {
                 LOGWITH("Failed to create submix node", i);
                 return false;
             }
-            s->submixes.push_back(std::move(m));
+            s->submixes.pushBack(std::move(m));
             ma_node_attach_output_bus(&s->submixes.back()->base, 0, endpoint, 0);
         }
 
@@ -741,9 +741,9 @@ namespace yr {
             if (!v->done.load(std::memory_order_acquire)) { ++i; continue; }
             retire(v);
             if (v->owned) { v->finished = true; }   // 핸들이 놓을 때까지 남겨 둠
-            else { state->idle.push_back(v); }
+            else { state->idle.pushBack(v); }
             busy[i] = busy.back();
-            busy.pop_back();
+            busy.popBack();
         }
         for (VoiceNode* v : busy) {
             if (v->stream) { fillStream(*v->stream); }
@@ -801,10 +801,10 @@ namespace yr {
             LOGWITH("Failed to attach voice to submix", options.submix);
             retire(v);
             v->owned = false;
-            state->idle.push_back(v);
+            state->idle.pushBack(v);
             return {};
         }
-        state->busy.push_back(v);
+        state->busy.pushBack(v);
         return options.fireAndForget ? Voice() : Voice(v);
     }
 

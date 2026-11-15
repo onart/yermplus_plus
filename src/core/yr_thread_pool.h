@@ -22,7 +22,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
-#include <vector>
+#include "yr_array.h"
 
 namespace yr {
 
@@ -90,7 +90,7 @@ namespace yr {
         /// 목록 중 도는 것이 없고 작업 스레드가 다 바쁘면 큐의 목록 항목(strand 가 빈 것)을 이 스레드에서 돌립니다.
         /// 도는 것이 있거나 빈 작업 스레드가 있으면 기다립니다(이 스레드가 긴 work 에 묶이면 다른 표의 콜백을 못 부르므로).
         /// 목록에 아는 표가 하나도 없으면 0.
-        Ticket finishAny(const std::vector<Ticket>& tickets);
+        Ticket finishAny(const Array<Ticket>& tickets);
         /// 큐에서 기다리는 work 를 모두 버립니다(콜백도 불리지 않음). 도는 work 는 끝까지 돌고 콜백도 남습니다.
         void cancelAll();
         /// 큐에서 기다리거나 도는 work 가 있는가(콜백만 남은 것은 셈하지 않음).
@@ -110,10 +110,10 @@ namespace yr {
         };
         void workerMain();
 
-        std::vector<std::thread> workers;
+        Array<std::thread> workers;
         std::deque<Job> queue;            // 기다리는 work(넣은 순서)
-        std::vector<Done> done;           // 끝났고 콜백이 남은 것(끝난 순서)
-        std::vector<Ticket> running;      // 도는 work 의 표
+        Array<Done> done;           // 끝났고 콜백이 남은 것(끝난 순서)
+        Array<Ticket> running;      // 도는 work 의 표
         bool strandRunning[256] = {};     // 그 strand 의 work 가 도는 중
         Ticket nextTicket = 1;
         mutable std::mutex mutex;

@@ -34,7 +34,7 @@ namespace yr { enum class Swizzle : uint8_t { X = 0, Y = 1, Z = 2, W = 3 }; }
 #include <limits>
 #include <thread>
 #include <type_traits>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 #if defined(_WIN32)
 #   define NOMINMAX
@@ -86,9 +86,9 @@ template<class T> static void edgeAndRandom(T d, int randomCount) {
     const ConstDivisor<T> cd(d);
     const T lo = std::numeric_limits<T>::min(), hi = std::numeric_limits<T>::max();
     auto wrap = [](T a, int64_t b) { return T(U(a) + U(b)); };   // 감싸기 더하기(부호 있는 넘침 UB 를 피함)
-    std::vector<T> ns = { T(0), T(1), T(2), T(3), lo, hi, T(lo + 1), T(hi - 1), T(hi / 2), T(hi / 2 + 1), d, wrap(d, 1), wrap(d, -1) };
+    yr::Array<T> ns = { T(0), T(1), T(2), T(3), lo, hi, T(lo + 1), T(hi - 1), T(hi / 2), T(hi / 2 + 1), d, wrap(d, 1), wrap(d, -1) };
     if constexpr (std::is_signed_v<T>) {
-        for (T v : { T(-1), T(-2), T(-3), T(lo / 2), T(lo / 2 - 1), wrap(T(U(0) - U(d)), 0), wrap(T(U(0) - U(d)), 1), wrap(T(U(0) - U(d)), -1) }) { ns.push_back(v); }
+        for (T v : { T(-1), T(-2), T(-3), T(lo / 2), T(lo / 2 - 1), wrap(T(U(0) - U(d)), 0), wrap(T(U(0) - U(d)), 1), wrap(T(U(0) - U(d)), -1) }) { ns.pushBack(v); }
     }
     // |d|·k 앞뒤(k 는 작은 수와 최대 근처).
     const U ad = cd.absDivisor();
@@ -101,8 +101,8 @@ template<class T> static void edgeAndRandom(T d, int randomCount) {
             for (U off : { U(0), U(1), U(-1) }) {
                 const U v = U(base + off);
                 if (v > maxMag) { continue; }
-                ns.push_back(T(v));
-                if constexpr (std::is_signed_v<T>) { ns.push_back(T(U(0) - v)); }
+                ns.pushBack(T(v));
+                if constexpr (std::is_signed_v<T>) { ns.pushBack(T(U(0) - v)); }
             }
         }
     }
@@ -110,14 +110,14 @@ template<class T> static void edgeAndRandom(T d, int randomCount) {
     if (cd.path() == ConstDivisor<T>::Path::MAGIC) {
         for (U off : { U(0), U(1), U(2), U(-1), U(-2) }) {
             const U v = U(cd.limit() + off);
-            ns.push_back(T(v));
-            if constexpr (std::is_signed_v<T>) { ns.push_back(T(U(0) - v)); }
+            ns.pushBack(T(v));
+            if constexpr (std::is_signed_v<T>) { ns.pushBack(T(U(0) - v)); }
         }
     }
     for (int i = 0; i < randomCount; ++i) {
         const uint64_t r = rnd();
-        ns.push_back(T(r >> (r & 63)));   // 여러 크기
-        ns.push_back(T(r));
+        ns.pushBack(T(r >> (r & 63)));   // 여러 크기
+        ns.pushBack(T(r));
     }
     for (T n : ns) { CHECK(one(cd, n)); }
 }
@@ -167,20 +167,20 @@ static void testBuild() {
 }
 
 // ---------------------------------------------------------------- 극값·경계·무작위(타입 넷)
-template<class T> static std::vector<T> divisorList() {
-    std::vector<T> ds = { T(0), T(1), T(2), T(3), T(5), T(6), T(7), T(10), T(11), T(13), T(25), T(100), T(641), T(1000), T(1000003),
+template<class T> static yr::Array<T> divisorList() {
+    yr::Array<T> ds = { T(0), T(1), T(2), T(3), T(5), T(6), T(7), T(10), T(11), T(13), T(25), T(100), T(641), T(1000), T(1000003),
         T(65535), T(65536), T(65537), std::numeric_limits<T>::max(), T(std::numeric_limits<T>::max() - 1), T(std::numeric_limits<T>::max() / 2),
         T(std::numeric_limits<T>::max() / 3), T(std::numeric_limits<T>::max() / 7) };
-    for (unsigned k = 1; k < sizeof(T) * 8 - (std::is_signed_v<T> ? 1 : 0); k += 5) { ds.push_back(T(T(1) << k)); ds.push_back(T((T(1) << k) + 1)); ds.push_back(T((T(1) << k) - 1)); }
-    if constexpr (sizeof(T) == 8) { for (uint64_t v : { 0xFFFFFFFFull, 0x100000001ull, 0xFFFFFFFBull, 1000000007ull * 3, 0x7FFFFFFFFFFFFFE7ull }) { ds.push_back(T(v)); } }
-    else { ds.push_back(T(0x80000001u)); ds.push_back(T(0xFFFFFFFBu)); ds.push_back(T(1000000007u)); }
+    for (unsigned k = 1; k < sizeof(T) * 8 - (std::is_signed_v<T> ? 1 : 0); k += 5) { ds.pushBack(T(T(1) << k)); ds.pushBack(T((T(1) << k) + 1)); ds.pushBack(T((T(1) << k) - 1)); }
+    if constexpr (sizeof(T) == 8) { for (uint64_t v : { 0xFFFFFFFFull, 0x100000001ull, 0xFFFFFFFBull, 1000000007ull * 3, 0x7FFFFFFFFFFFFFE7ull }) { ds.pushBack(T(v)); } }
+    else { ds.pushBack(T(0x80000001u)); ds.pushBack(T(0xFFFFFFFBu)); ds.pushBack(T(1000000007u)); }
     if constexpr (std::is_signed_v<T>) {
         const size_t n = ds.size();
-        for (size_t i = 0; i < n; ++i) { if (ds[i] > 0) { ds.push_back(T(-ds[i])); } }
-        ds.push_back(std::numeric_limits<T>::min());
-        ds.push_back(T(std::numeric_limits<T>::min() + 1));
+        for (size_t i = 0; i < n; ++i) { if (ds[i] > 0) { ds.pushBack(T(-ds[i])); } }
+        ds.pushBack(std::numeric_limits<T>::min());
+        ds.pushBack(T(std::numeric_limits<T>::min() + 1));
     }
-    else { ds.push_back(T(T(1) << (sizeof(T) * 8 - 1))); ds.push_back(T((T(1) << (sizeof(T) * 8 - 1)) + 1)); }
+    else { ds.pushBack(T(T(1) << (sizeof(T) * 8 - 1))); ds.pushBack(T((T(1) << (sizeof(T) * 8 - 1)) + 1)); }
     return ds;
 }
 
@@ -266,10 +266,10 @@ template<class T> static void testSimd() {
 template<class T> static long sweep(T d, uint64_t step, unsigned threads) {
     const ConstDivisor<T> cd(d);
     std::atomic<long> bad{ 0 };
-    std::vector<std::thread> ts;
+    yr::Array<std::thread> ts;
     const uint64_t total = uint64_t(1) << 32;
     for (unsigned t = 0; t < threads; ++t) {
-        ts.emplace_back([&, t] {
+        ts.emplaceBack([&, t] {
             const uint64_t begin = total / threads * t, end = t + 1 == threads ? total : total / threads * (t + 1);
             long localBad = 0;
             alignas(16) T in[4], q[4], r[4];
@@ -300,7 +300,7 @@ template<class T> static long sweep(T d, uint64_t step, unsigned threads) {
     return bad;
 }
 
-template<class T> static std::vector<T> sweepDivisors() {
+template<class T> static yr::Array<T> sweepDivisors() {
     if constexpr (std::is_signed_v<T>) { return { T(0), T(1), T(-1), T(2), T(-2), T(3), T(-3), T(7), T(-7), T(10), T(641), T(-1000003), T(1 << 16), T(INT32_MIN), T(INT32_MAX), T(INT32_MIN + 1), T(0x40000001), T(-0x2AAAAAAB) }; }
     else { return { T(0), T(1), T(2), T(3), T(7), T(10), T(641), T(1000003), T(1u << 16), T(0x80000000u), T(0x80000001u), T(0xFFFFFFFFu), T(0xFFFFFFFEu), T(0x55555555u), T(19), T(0x3FFFFFFFu) }; }
 }
@@ -312,9 +312,9 @@ static void testSweep(bool full) {
     // 표본은 홀수 보폭이라 낮은 비트가 고루 돕니다(돌연변이 때 빠르게).
     const uint64_t step = full ? 1 : 65521;
     // u32: L 이 2^32 를 밑도는 제수(checked)를 표에 몇 개 더 보탬.
-    std::vector<uint32_t> ud = sweepDivisors<uint32_t>();
+    yr::Array<uint32_t> ud = sweepDivisors<uint32_t>();
     int extra = 0;
-    for (uint32_t d = 11; d < 100000 && extra < 3; d += 2) { if (ConstDivisor<uint32_t>(d).checked()) { ud.push_back(d); ++extra; } }
+    for (uint32_t d = 11; d < 100000 && extra < 3; d += 2) { if (ConstDivisor<uint32_t>(d).checked()) { ud.pushBack(d); ++extra; } }
     for (uint32_t d : ud) {
         const auto t0 = std::chrono::steady_clock::now();
         const long bad = sweep<uint32_t>(d, step, th);

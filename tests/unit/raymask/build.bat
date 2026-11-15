@@ -29,7 +29,7 @@ for /f "usebackq tokens=*" %%i in (`call "%VSWHERE%" -latest -property installat
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
-set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /I"%RAYMASK_SRC%""
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /I"%RAYMASK_SRC%" /I"%~dp0.""
 set "CC=cl"
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT"
@@ -38,13 +38,13 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_raymask.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%RAYMASK_SRC%\test_raymask.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_raymask.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%RAYMASK_SRC%\test_raymask.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
 if "%MODE%"=="mut" exit /b 0
 "%OUT%\test_raymask.exe"
 exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -I"%RAYMASK_SRC%" -c "%RAYMASK_SRC%\test_raymask.cpp" -o "%OUT%\test_raymask.o" || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -I"%RAYMASK_SRC%" -I"%~dp0." -c "%RAYMASK_SRC%\test_raymask.cpp" -o "%OUT%\test_raymask.o" || exit /b 1
 echo ndk compile OK
 exit /b 0

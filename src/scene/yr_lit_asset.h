@@ -23,7 +23,7 @@
 // 실패의 세부 값: 표 읽기 실패는 MaterialAsset::Result(1~4), 그 밖은 LitMaterialLoadResult.
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "yr_lit.h"
 #include "../core/yr_asset_manager.h"
@@ -62,8 +62,8 @@ namespace yr {
         using Staged = LitMaterialStaged;
 
         static bool checkContext(const Context& context);
-        static bool dependencies(const Context& context, const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail);
-        static bool decode(const Context& context, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail);
+        static bool dependencies(const Context& context, const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail);
+        static bool decode(const Context& context, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail);
         template<bool MT> static bool create(const Context& context, Staged&& staged, const detail::AssetDepsOf<MT>& deps, LitMaterial* out,
                                              uint32_t* detail) {
             const Texture* textures[LIT_TEXTURE_COUNT] = {};

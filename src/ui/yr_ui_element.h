@@ -53,7 +53,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../math/yr_math.h"
 #include "yr_ui_atlas.h"
@@ -127,7 +127,7 @@ namespace yr::ui {
         std::string_view id() const noexcept { return id_; }
         /// 요소의 글(앞뒤 공백을 깎은 것). @키 풀기는 글자 성분 몫(P5)입니다.
         std::string_view text() const noexcept { return text_; }
-        const std::vector<std::string_view>& classes() const noexcept { return classes_; }
+        const Array<std::string_view>& classes() const noexcept { return classes_; }
         bool hasClass(std::string_view name) const;
         /// 클래스를 더하거나 빼면 이 성분과 하위의 속성을 다시 풀고 배치를 더럽힙니다.
         void addClass(std::string_view name);
@@ -243,18 +243,18 @@ namespace yr::ui {
 
         Root* root_ = nullptr;
         Element* parent_ = nullptr;
-        std::vector<std::unique_ptr<Element>> children_;
+        Array<std::unique_ptr<Element>> children_;
         /// 문서의 노드 번호. 코드가 만든 성분은 NO_NODE.
         static constexpr uint32_t NO_NODE = 0xFFFFFFFFu;
         uint32_t node_ = 0;
         std::string_view type_, id_, text_;
         /// 코드가 만든 성분의 종류 글(type_ 이 가리킴).
         std::string ownedType_;
-        std::vector<std::string_view> classes_;
+        Array<std::string_view> classes_;
         /// addClass·setProperty 로 넣은 글(주소가 바뀌지 않게 deque).
         std::deque<std::string> ownedClasses_;
         std::deque<std::pair<std::string, std::string>> sets_;
-        std::vector<Property> properties_;
+        Array<Property> properties_;
         Layout layout_;
         float rotation_ = 0, scale_ = 1, opacity_ = 1;
         vec2 offset_{ 0, 0 };

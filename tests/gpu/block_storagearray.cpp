@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -120,7 +120,7 @@ namespace yr {
                     return sg ? -v : v;
                 };
                 // CPU 밉 사슬
-                std::vector<std::vector<float>> levels(CHAIN_MIPS);
+                Array<Array<float>> levels(CHAIN_MIPS);
                 levels[0].resize(SIDE * SIDE);
                 for (uint32_t y = 0; y < SIDE; ++y) for (uint32_t x = 0; x < SIDE; ++x) { levels[0][y * SIDE + x] = float((x * 7 + y * 13) % 61); }
                 for (uint32_t k = 1; k < CHAIN_MIPS; ++k) {

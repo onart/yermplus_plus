@@ -13,7 +13,7 @@ namespace yr {
         }
 #endif
         workers.reserve(threads);
-        for (uint32_t i = 0; i < threads; ++i) { workers.emplace_back([this] { workerMain(); }); }
+        for (uint32_t i = 0; i < threads; ++i) { workers.emplaceBack([this] { workerMain(); }); }
     }
 
     ThreadPool::~ThreadPool() {
@@ -37,7 +37,7 @@ namespace yr {
             }
             const variant8 r = work();
             std::lock_guard<std::mutex> lock(mutex);
-            done.push_back({ t, std::move(handler), r });
+            done.pushBack({ t, std::move(handler), r });
             return t;
         }
         Ticket t;
@@ -51,7 +51,7 @@ namespace yr {
     }
 
     void ThreadPool::flush() {
-        std::vector<Done> now;
+        Array<Done> now;
         {
             std::lock_guard<std::mutex> lock(mutex);
             now.swap(done);
@@ -83,13 +83,13 @@ namespace yr {
             Job job = std::move(*it);
             queue.erase(it);
             if (job.strand) { strandRunning[job.strand] = true; }
-            running.push_back(job.ticket);
+            running.pushBack(job.ticket);
             lock.unlock();
             const variant8 r = job.work();
             lock.lock();
             if (job.strand) { strandRunning[job.strand] = false; }
             running.erase(std::find(running.begin(), running.end(), job.ticket));
-            done.push_back({ job.ticket, std::move(job.handler), r });
+            done.pushBack({ job.ticket, std::move(job.handler), r });
             changed.notify_all();
         }
         lock.unlock();
@@ -119,7 +119,7 @@ namespace yr {
                     Job job = std::move(*q);
                     queue.erase(q);
                     if (job.strand) { strandRunning[job.strand] = true; }
-                    running.push_back(job.ticket);
+                    running.pushBack(job.ticket);
                     lock.unlock();
                     const variant8 r = job.work();
                     lock.lock();
@@ -137,7 +137,7 @@ namespace yr {
         }
     }
 
-    ThreadPool::Ticket ThreadPool::finishAny(const std::vector<Ticket>& tickets) {
+    ThreadPool::Ticket ThreadPool::finishAny(const Array<Ticket>& tickets) {
         auto listed = [&](Ticket t) { return t != 0 && std::find(tickets.begin(), tickets.end(), t) != tickets.end(); };
         std::unique_lock<std::mutex> lock(mutex);
         for (;;) {
@@ -166,7 +166,7 @@ namespace yr {
                     Job job = std::move(*q);
                     queue.erase(q);
                     if (job.strand) { strandRunning[job.strand] = true; }
-                    running.push_back(job.ticket);
+                    running.pushBack(job.ticket);
                     lock.unlock();
                     const variant8 r = job.work();
                     lock.lock();
@@ -212,13 +212,13 @@ namespace yr {
             Job job = std::move(*it);
             queue.erase(it);
             if (job.strand) { strandRunning[job.strand] = true; }
-            running.push_back(job.ticket);
+            running.pushBack(job.ticket);
             lock.unlock();
             const variant8 r = job.work();
             lock.lock();
             if (job.strand) { strandRunning[job.strand] = false; }
             running.erase(std::find(running.begin(), running.end(), job.ticket));
-            done.push_back({ job.ticket, std::move(job.handler), r });
+            done.pushBack({ job.ticket, std::move(job.handler), r });
             changed.notify_all();
         }
     }

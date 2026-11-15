@@ -46,6 +46,8 @@ set(YRSC_EXT ${CMAKE_CURRENT_LIST_DIR}/../../externals)
 get_filename_component(YRSC_EXT ${YRSC_EXT} ABSOLUTE)
 set(YRSC_ENGINE_SHADERS ${CMAKE_CURRENT_LIST_DIR}/../../src/shaders)
 get_filename_component(YRSC_ENGINE_SHADERS ${YRSC_ENGINE_SHADERS} ABSOLUTE)
+set(YRSC_ENGINE_CORE ${CMAKE_CURRENT_LIST_DIR}/../../src/core)
+get_filename_component(YRSC_ENGINE_CORE ${YRSC_ENGINE_CORE} ABSOLUTE)
 
 # ---------------------------------------------------------------- SPIRV-Headers / SPIRV-Tools
 set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
@@ -157,8 +159,10 @@ add_executable(yr_shaderc
     yr_shaderc_container.cpp
     yr_shaderc_container.h
     ${YRSC_ENGINE_SHADERS}/yr_shader_format.h
+    ${YRSC_ENGINE_CORE}/yr_array.cpp
+    ${YRSC_ENGINE_CORE}/yr_log.cpp
 )
-target_include_directories(yr_shaderc PRIVATE ${YRSC_ENGINE_SHADERS})
+target_include_directories(yr_shaderc PRIVATE ${YRSC_ENGINE_SHADERS} ${YRSC_ENGINE_CORE})
 target_include_directories(yr_shaderc SYSTEM PRIVATE
     ${YRSC_EXT}/spirv-cross
     ${YRSC_EXT}/tint

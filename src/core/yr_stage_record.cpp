@@ -12,7 +12,7 @@ namespace yr {
 
     StageRecord::StageRecord(const StageRecord& r) : version(r.version), nodes(r.nodes), embeds(r.embeds), holderNodes(r.holderNodes) {
         holders.reserve(r.holders.size());
-        for (const auto& h : r.holders) { holders.emplace_back(h->clone()); }
+        for (const auto& h : r.holders) { holders.emplaceBack(h->clone()); }
     }
 
     StageRecord& StageRecord::operator=(const StageRecord& r) {
@@ -58,7 +58,7 @@ namespace yr {
             uint32_t index;
             bool isOverride;
         };
-        std::vector<FieldWork> fieldWork;
+        Array<FieldWork> fieldWork;
 
         const Json* nodesIt = doc.find("nodes");
         if (nodesIt) {
@@ -69,12 +69,12 @@ namespace yr {
                 size_t next;
                 int32_t parent;
             };
-            std::vector<Frame> stack;
-            stack.push_back({ nodesIt, 0, -1 });
+            Array<Frame> stack;
+            stack.pushBack({ nodesIt, 0, -1 });
             while (!stack.empty()) {
                 Frame& frame = stack.back();
                 if (frame.next >= frame.array->size()) {
-                    stack.pop_back();
+                    stack.popBack();
                     continue;
                 }
                 const Json& n = frame.array->at(frame.next++);
@@ -114,8 +114,8 @@ namespace yr {
                             if (!p.isObject()) { return Result::BAD_PART; }
                             const Json* t = p.find("type");
                             if (!t || !t->isString() || t->asString()[0] == '\0') { return Result::BAD_PART; }
-                            node.parts.push_back({ t->asString(), {} });
-                            fieldWork.push_back({ &p, nodeIndex, uint32_t(node.parts.size() - 1), false });
+                            node.parts.pushBack({ t->asString(), {} });
+                            fieldWork.pushBack({ &p, nodeIndex, uint32_t(node.parts.size() - 1), false });
                         }
                     }
                     else if (name == "children") {
@@ -138,8 +138,8 @@ namespace yr {
                                 !t || !t->isString() || t->asString()[0] == '\0') {
                                 return Result::BAD_OVERRIDE;
                             }
-                            node.overrides.push_back({ target->asString(), t->asString(), {} });
-                            fieldWork.push_back({ &o, nodeIndex, uint32_t(node.overrides.size() - 1), true });
+                            node.overrides.pushBack({ target->asString(), t->asString(), {} });
+                            fieldWork.pushBack({ &o, nodeIndex, uint32_t(node.overrides.size() - 1), true });
                         }
                     }
                     else {
@@ -147,8 +147,8 @@ namespace yr {
                     }
                 }
                 if (!node.overrides.empty() && node.embed.empty()) { return Result::BAD_OVERRIDE; }
-                r.nodes.push_back(std::move(node));
-                if (children && !children->empty()) { stack.push_back({ children, 0, int32_t(nodeIndex) }); }
+                r.nodes.pushBack(std::move(node));
+                if (children && !children->empty()) { stack.pushBack({ children, 0, int32_t(nodeIndex) }); }
             }
         }
 
@@ -160,7 +160,7 @@ namespace yr {
         }
 
         for (const FieldWork& w : fieldWork) {
-            std::vector<StageFieldRecord>& dst = w.isOverride ? r.nodes[w.node].overrides[w.index].fields : r.nodes[w.node].parts[w.index].fields;
+            Array<StageFieldRecord>& dst = w.isOverride ? r.nodes[w.node].overrides[w.index].fields : r.nodes[w.node].parts[w.index].fields;
             for (size_t m = 0; m < w.object->size(); ++m) {
                 const std::string& name = w.object->keyAt(m);
                 if (name == "type" || (w.isOverride && name == "node")) { continue; }
@@ -207,7 +207,7 @@ namespace yr {
                 else {
                     return Result::BAD_VALUE;
                 }
-                dst.push_back(std::move(f));
+                dst.pushBack(std::move(f));
             }
         }
 
@@ -217,16 +217,16 @@ namespace yr {
 
     std::string StageRecord::write() const {
         const size_t count = nodes.size();
-        std::vector<std::vector<uint32_t>> children(count);
-        std::vector<uint32_t> roots;
+        Array<Array<uint32_t>> children(count);
+        Array<uint32_t> roots;
         for (uint32_t i = 0; i < count; ++i) {
             const int32_t p = nodes[i].parent;
-            if (p >= 0 && uint32_t(p) < i) { children[size_t(p)].push_back(i); }
-            else { roots.push_back(i); }
+            if (p >= 0 && uint32_t(p) < i) { children[size_t(p)].pushBack(i); }
+            else { roots.pushBack(i); }
         }
 
         // 뒤에서부터 지으면 자식(번호가 더 큼)이 먼저 지어져 있어 되부름 없이 겹칩니다.
-        std::vector<Json> built(count);
+        Array<Json> built(count);
         for (size_t i = count; i-- > 0;) {
             const StageNodeRecord& n = nodes[i];
             Json j = Json::object();
@@ -241,7 +241,7 @@ namespace yr {
             Json overrides = Json::array();
             for (size_t k = 0; k < n.parts.size() + n.overrides.size(); ++k) {
                 const bool isOverride = k >= n.parts.size();
-                const std::vector<StageFieldRecord>& fields = isOverride ? n.overrides[k - n.parts.size()].fields : n.parts[k].fields;
+                const Array<StageFieldRecord>& fields = isOverride ? n.overrides[k - n.parts.size()].fields : n.parts[k].fields;
                 Json o = Json::object();
                 if (isOverride) {
                     o["node"] = n.overrides[k - n.parts.size()].node.c_str();
@@ -300,12 +300,12 @@ namespace yr {
         return doc.dump(2) + "\n";
     }
 
-    void StageRecord::dependencies(std::vector<AssetId>* out) const {
+    void StageRecord::dependencies(Array<AssetId>* out) const {
         for (const StageNodeRecord& n : nodes) {
             if (n.embed.empty()) { continue; }
             bool seen = false;
             for (const AssetId& id : *out) { if (id.type == AssetType::STAGE && id.path == n.embed) { seen = true; break; } }
-            if (!seen) { out->push_back({ AssetType::STAGE, n.embed }); }
+            if (!seen) { out->pushBack({ AssetType::STAGE, n.embed }); }
         }
     }
 
@@ -316,8 +316,8 @@ namespace yr {
         }
         if (embeds.size() < nodes.size()) { embeds.resize(nodes.size(), nullptr); }
         embeds[node] = record.get();
-        holders.emplace_back(new detail::RefHolder<StageRecord, false>(record));
-        holderNodes.push_back(uint32_t(node));
+        holders.emplaceBack(new detail::RefHolder<StageRecord, false>(record));
+        holderNodes.pushBack(uint32_t(node));
     }
 
     void StageRecord::bindEmbed(size_t node, const AssetRefMT<StageRecord>& record) {
@@ -327,8 +327,8 @@ namespace yr {
         }
         if (embeds.size() < nodes.size()) { embeds.resize(nodes.size(), nullptr); }
         embeds[node] = record.get();
-        holders.emplace_back(new detail::RefHolder<StageRecord, true>(record));
-        holderNodes.push_back(uint32_t(node));
+        holders.emplaceBack(new detail::RefHolder<StageRecord, true>(record));
+        holderNodes.pushBack(uint32_t(node));
     }
 
     void StageRecord::bindEmbed(size_t node, const StageRecord* record, const detail::ErasedRef& hold) {
@@ -338,8 +338,8 @@ namespace yr {
         }
         if (embeds.size() < nodes.size()) { embeds.resize(nodes.size(), nullptr); }
         embeds[node] = record;
-        holders.emplace_back(hold.clone());
-        holderNodes.push_back(uint32_t(node));
+        holders.emplaceBack(hold.clone());
+        holderNodes.pushBack(uint32_t(node));
     }
 
     std::unique_ptr<detail::ErasedRef> StageRecord::embeddedHold(size_t node) const {
@@ -364,7 +364,7 @@ namespace yr {
         StageNodeRecord n;
         n.key = std::string(key);
         n.parent = parent;
-        record.nodes.push_back(std::move(n));
+        record.nodes.pushBack(std::move(n));
         target = nullptr;   // nodes 가 다시 잡혀 앞서 가리킨 칸 목록이 무효
         return int32_t(record.nodes.size() - 1);
     }
@@ -375,8 +375,8 @@ namespace yr {
             target = nullptr;
             return *this;
         }
-        std::vector<StagePartRecord>& parts = record.nodes[size_t(node)].parts;
-        parts.push_back({ std::string(type), {} });
+        Array<StagePartRecord>& parts = record.nodes[size_t(node)].parts;
+        parts.pushBack({ std::string(type), {} });
         target = &parts.back().fields;
         return *this;
     }
@@ -397,8 +397,8 @@ namespace yr {
             target = nullptr;
             return *this;
         }
-        std::vector<StageOverrideRecord>& overrides = record.nodes[size_t(node)].overrides;
-        overrides.push_back({ std::string(innerNode), std::string(type), {} });
+        Array<StageOverrideRecord>& overrides = record.nodes[size_t(node)].overrides;
+        overrides.pushBack({ std::string(innerNode), std::string(type), {} });
         target = &overrides.back().fields;
         return *this;
     }
@@ -409,7 +409,7 @@ namespace yr {
         f.name = std::string(field);
         f.value.kind = StageValue::Kind::BOOL;
         f.value.flag = v;
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -420,7 +420,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 1;
         f.value.numbers[0] = double(v);
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -431,7 +431,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 1;
         f.value.numbers[0] = double(v);
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -442,7 +442,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 1;
         f.value.numbers[0] = double(v);
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -453,7 +453,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 2;
         for (int k = 0; k < 2; ++k) { f.value.numbers[k] = double(v.entry[k]); }
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -464,7 +464,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 3;
         for (int k = 0; k < 3; ++k) { f.value.numbers[k] = double(v.entry[k]); }
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -475,7 +475,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 4;
         for (int k = 0; k < 4; ++k) { f.value.numbers[k] = double(v.entry[k]); }
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -486,7 +486,7 @@ namespace yr {
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 4;
         for (int k = 0; k < 4; ++k) { f.value.numbers[k] = double(v.entry[k]); }
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -500,7 +500,7 @@ namespace yr {
         f.name = std::string(field);
         f.value.kind = StageValue::Kind::STRING;
         f.value.text = std::string(v);
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -510,7 +510,7 @@ namespace yr {
         f.name = std::string(field);
         f.value.kind = StageValue::Kind::ENTITY;
         f.value.entity = v;
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 
@@ -520,7 +520,7 @@ namespace yr {
         f.name = std::string(field);
         f.value.kind = StageValue::Kind::REF;
         f.value.text = std::string(key);
-        target->push_back(std::move(f));
+        target->pushBack(std::move(f));
         return *this;
     }
 

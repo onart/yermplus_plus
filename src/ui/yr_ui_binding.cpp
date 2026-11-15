@@ -5,8 +5,8 @@ namespace yr::ui {
     AssetBinding::~AssetBinding() = default;
 
     void AssetBinding::add(AssetType type, const std::string& path, const void* object, detail::ErasedRef* owner) {
-        entries_.push_back(Entry{ type, path, object });
-        owners_.emplace_back(owner);
+        entries_.pushBack(Entry{ type, path, object });
+        owners_.emplaceBack(owner);
     }
 
     const void* AssetBinding::find(AssetType type, std::string_view path) const {

@@ -7,7 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 // Web (emscripten) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
 // 링크 단계가 아니라 여기서 바로 걸립니다.
@@ -52,7 +52,7 @@ namespace yr {
         int64_t id = 0;         // 터치 identifier, TEXT 는 코드 포인트
         vec2 v;
     };
-    static std::vector<WebInput> pendingInput;
+    static Array<WebInput> pendingInput;
 
     void Window::configure(const GUIConfig& cfg){
         if(gui.instance){
@@ -199,7 +199,7 @@ namespace yr {
                 c = (c << 6) | (s[i] & 0x3F);
             }
             if(ok && s[n] == 0){
-                pendingInput.emplace_back(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
+                pendingInput.emplaceBack(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
             }
         }
         // IME 가 처리 중인 키(keyCode 229 — 조합 중 백스페이스·Enter 등)는 키로 내지 않습니다. 조합을 고치는 것이라 입력칸의 확정 글을
@@ -209,11 +209,11 @@ namespace yr {
         for(;;){
             const int c = EM_ASM_INT({ var q = Module.yrText; return q && q.length ? q.shift() : -1; });
             if(c < 0) break;
-            pendingInput.emplace_back(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
+            pendingInput.emplaceBack(WebInput{ WebInput::Type::TEXT }).id = int64_t(c);
         }
         const Key k = mapCode(e->code);
         if(k != Key::COUNT){
-            WebInput& in = pendingInput.emplace_back(WebInput{ WebInput::Type::KEY });
+            WebInput& in = pendingInput.emplaceBack(WebInput{ WebInput::Type::KEY });
             in.code = uint16_t(k);
             in.down = type == EMSCRIPTEN_EVENT_KEYDOWN;
             in.repeat = e->repeat != 0 && in.down;
@@ -228,10 +228,10 @@ namespace yr {
         if(type == EMSCRIPTEN_EVENT_MOUSEDOWN){
             // 움직임 없이 누르는 경우도 있어 누른 자리를 커서로도 넣습니다. 떼기는 창 전체에서 받으므로
             // 좌표가 캔버스 기준이 아니라 넣지 않습니다.
-            pendingInput.emplace_back(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX), float(e->targetY) };
+            pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX), float(e->targetY) };
         }
         if(e->button < 5){
-            WebInput& in = pendingInput.emplace_back(WebInput{ WebInput::Type::BUTTON });
+            WebInput& in = pendingInput.emplaceBack(WebInput{ WebInput::Type::BUTTON });
             in.code = uint16_t(MAP[e->button]);
             in.down = type == EMSCRIPTEN_EVENT_MOUSEDOWN;
         }
@@ -240,7 +240,7 @@ namespace yr {
 
     static EM_BOOL onMousePos(int, const EmscriptenMouseEvent* e, void*){
         // 캔버스 CSS 픽셀 = drawing buffer 픽셀(창 좌표 정책)
-        pendingInput.emplace_back(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX), float(e->targetY) };
+        pendingInput.emplaceBack(WebInput{ WebInput::Type::CURSOR }).v = vec2{ float(e->targetX), float(e->targetY) };
         return EM_TRUE;
     }
 
@@ -250,7 +250,7 @@ namespace yr {
         double scale = 1.0;
         if(e->deltaMode == DOM_DELTA_PIXEL) scale = 1.0 / 100.0;
         else if(e->deltaMode == DOM_DELTA_LINE) scale = 1.0 / 3.0;
-        pendingInput.emplace_back(WebInput{ WebInput::Type::SCROLL }).v = vec2{ float(e->deltaX * scale), float(-e->deltaY * scale) };
+        pendingInput.emplaceBack(WebInput{ WebInput::Type::SCROLL }).v = vec2{ float(e->deltaX * scale), float(-e->deltaY * scale) };
         return EM_TRUE;
     }
 
@@ -261,7 +261,7 @@ namespace yr {
         for(int i = 0; i < e->numTouches; ++i){
             const EmscriptenTouchPoint& t = e->touches[i];
             if(!t.isChanged) continue;
-            WebInput& in = pendingInput.emplace_back(WebInput{ WebInput::Type::TOUCH });
+            WebInput& in = pendingInput.emplaceBack(WebInput{ WebInput::Type::TOUCH });
             in.touch = action;
             in.id = t.identifier;
             in.v = vec2{ float(t.targetX), float(t.targetY) };
@@ -275,7 +275,7 @@ namespace yr {
         const bool focused = type == EMSCRIPTEN_EVENT_FOCUS;
         windowFocusCallback(focused);
         // 포커스를 잃으면 브라우저는 눌려 있던 키의 keyup 을 보내지 않습니다.
-        if(!focused) pendingInput.emplace_back(WebInput{ WebInput::Type::RELEASE_ALL });
+        if(!focused) pendingInput.emplaceBack(WebInput{ WebInput::Type::RELEASE_ALL });
         return EM_TRUE;
     }
 
@@ -495,7 +495,7 @@ namespace yr {
         if(compositionVersion != gui.compositionVersion){
             gui.compositionVersion = compositionVersion;
             const int n = EM_ASM_INT({ return Module.yrComp ? Module.yrComp.length : 0; });
-            std::vector<char32_t> comp(size_t(n > 0 ? n : 0));
+            Array<char32_t> comp(size_t(n > 0 ? n : 0));
             if(n > 0) EM_ASM({ for (var i = 0; i < $1; i++) HEAPU32[($0 >> 2) + i] = Module.yrComp[i]; }, comp.data(), n);
             detail::inputComposition(*gui.input, comp.data(), comp.size(), uint32_t(comp.size()));
         }
@@ -595,7 +595,7 @@ namespace yr {
     bool Window::maximize(){ return false; }
     bool Window::restore(){ return false; }
     bool Window::isMaximized() const { return false; }
-    std::vector<MonitorInfo> Window::monitors(){ return {}; }
+    Array<MonitorInfo> Window::monitors(){ return {}; }
     int Window::monitorIndex() const { return -1; }
     bool Window::enterFullscreenWindow(const MonitorInfo&){ return false; }
     bool Window::exitFullscreenWindow(){ return false; }

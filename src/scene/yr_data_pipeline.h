@@ -34,7 +34,7 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "yr_material.h"
 #include "../core/yr_asset_manager.h"
@@ -110,10 +110,10 @@ namespace yr {
             ShaderModule clusterVertex, clusterFragment, clusterSrgbFragment;
         };
         PipelineDescriptor desc;
-        std::vector<ScenePass> kinds_;
-        std::vector<Modules> modules;
+        Array<ScenePass> kinds_;
+        Array<Modules> modules;
         /// 기술의 vertex 줄(location = 칸 차례).
-        std::vector<VertexAttribute> attributes;
+        Array<VertexAttribute> attributes;
         /// 세트 2 를 만들 때 줄 셰이더(세트 2 를 선언한 첫 셰이더, 없으면 빈 핸들).
         ShaderModule setShader;
         /// PipelineDescriptor::Fallback 차례(쓰지 않는 것은 빈 핸들).
@@ -126,7 +126,7 @@ namespace yr {
     struct DataPipelineStaged {
         PipelineDescriptor desc;
         /// 의존 차례의 셰이더 경로(겹침 없음).
-        std::vector<std::string> shaders;
+        Array<std::string> shaders;
     };
 
     template<> struct AssetLoader<DataPipeline> {
@@ -136,12 +136,12 @@ namespace yr {
         using Staged = DataPipelineStaged;
 
         static bool checkContext(const Context& context);
-        static bool dependencies(const Context& context, const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail);
-        static bool decode(const Context& context, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail);
+        static bool dependencies(const Context& context, const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail);
+        static bool decode(const Context& context, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail);
         template<bool MT> static bool create(const Context& context, Staged&& staged, const detail::AssetDepsOf<MT>& deps, DataPipeline* out,
                                              uint32_t* detail) {
-            std::vector<detail::AssetRefOf<ShaderAsset, MT>> held(staged.shaders.size());
-            std::vector<const ShaderAsset*> shaders(staged.shaders.size());
+            Array<detail::AssetRefOf<ShaderAsset, MT>> held(staged.shaders.size());
+            Array<const ShaderAsset*> shaders(staged.shaders.size());
             for (size_t i = 0; i < staged.shaders.size(); ++i) {
                 held[i] = deps.template get<ShaderAsset>(i);
                 shaders[i] = held[i].get();   // 다른 T 로 만든 의존이면 비어 SHADER_STAGE
@@ -162,7 +162,7 @@ namespace yr {
         const DataPipeline* owner = nullptr;
         UniformBuffer block;
         /// slot 차례(대체 텍스처 포함). 세트가 가리키는 동안 쥠.
-        std::vector<Texture> textures;
+        Array<Texture> textures;
     };
 
     /// AssetLoader<DataMaterial> 의 문맥. 파이프라인은 만든 것이어야 하고, 등록한 동안 살아 있어야 합니다.
@@ -181,7 +181,7 @@ namespace yr {
     struct DataMaterialStaged {
         MaterialAsset table;
         /// slot 차례마다 의존 번호(없으면 ~0u).
-        std::vector<uint32_t> textureDeps;
+        Array<uint32_t> textureDeps;
     };
 
     template<> struct AssetLoader<DataMaterial> {
@@ -191,12 +191,12 @@ namespace yr {
         using Staged = DataMaterialStaged;
 
         static bool checkContext(const Context& context);
-        static bool dependencies(const Context& context, const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail);
-        static bool decode(const Context& context, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail);
+        static bool dependencies(const Context& context, const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail);
+        static bool decode(const Context& context, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail);
         template<bool MT> static bool create(const Context& context, Staged&& staged, const detail::AssetDepsOf<MT>& deps, DataMaterial* out,
                                              uint32_t* detail) {
-            std::vector<detail::AssetRefOf<Texture, MT>> held(staged.textureDeps.size());
-            std::vector<const Texture*> textures(staged.textureDeps.size(), nullptr);
+            Array<detail::AssetRefOf<Texture, MT>> held(staged.textureDeps.size());
+            Array<const Texture*> textures(staged.textureDeps.size(), nullptr);
             for (size_t s = 0; s < staged.textureDeps.size(); ++s) {
                 if (staged.textureDeps[s] == ~0u) { continue; }
                 held[s] = deps.template get<Texture>(staged.textureDeps[s]);

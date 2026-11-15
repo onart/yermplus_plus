@@ -5,8 +5,9 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
+#include <utility>
 
+#include "yr_array.h"
 #include "yr_shader_format.h"
 
 namespace yrsc {
@@ -45,8 +46,8 @@ namespace yrsc {
         /// push 블록 변수 id(없으면 0)와 그 블록 타입 id.
         uint32_t pushId = 0;
         uint32_t pushBlockTypeId = 0;
-        std::vector<LayoutResource> resources;
-        std::vector<yr::ShaderVertexInput> vertexInputs;
+        yr::Array<LayoutResource> resources;
+        yr::Array<yr::ShaderVertexInput> vertexInputs;
         /// 쓰는 세트 비트.
         uint32_t usedSetMask = 0;
         /// samplerShadow 를 선언한 세트 비트(CompileOutput::comparisonSetMask, main 이 옮김).
@@ -55,16 +56,16 @@ namespace yrsc {
 
     /// 반영 + 검증. 규칙을 어기면 무엇이 몇이어야 하는지 표준 오류로 알리고 false.
     /// checkPack 이 거짓이면 타이트 팩 검사를 건너뜁니다(입력 첨부의 fetch 판: 입력 첨부 자리가 빠져 뒤 바인딩이 비어 있음).
-    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack = true);
+    bool reflectLayout(const std::string& path, const yr::Array<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack = true);
 
     /// 쓰는 기능으로 갈 수 있는 대상(ShaderTarget 비트). why 에는 빠진 대상마다 이유를 적습니다.
-    uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why);
+    uint32_t supportedTargets(const Layout& layout, yr::Array<std::string>* why);
 
     bool usesType(const Layout& layout, yr::ShaderResourceType type);
 
     /// #pragma yr_depth_load(set, binding) 자리들(CompileOutput::depthLoads)을 세트 레이아웃의 depthLoadTextures 비트로 옮깁니다(spec-09c RT4b).
     /// 그 자리는 이 단계에서 쓰는 float 샘플 텍스처(texture2D)여야 하고 원소가 SHADER_SPLIT_ELEMENT_MAX 안이어야 합니다. 아니면 알리고 false.
-    bool applyDepthLoads(const std::string& path, const std::vector<std::pair<uint32_t, uint32_t>>& loads, Layout* layout);
+    bool applyDepthLoads(const std::string& path, const yr::Array<std::pair<uint32_t, uint32_t>>& loads, Layout* layout);
 }
 
 #endif

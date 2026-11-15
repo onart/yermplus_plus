@@ -6,20 +6,20 @@ namespace yr::tool {
 
     void Selection::set(const Node& n) {
         nodes_.clear();
-        if (n.second) { nodes_.push_back(n); }
+        if (n.second) { nodes_.pushBack(n); }
     }
 
     void Selection::toggle(const Node& n) {
         if (!n.second) { return; }
         const auto it = std::find(nodes_.begin(), nodes_.end(), n);
         if (it != nodes_.end()) { nodes_.erase(it); }
-        else { nodes_.push_back(n); }
+        else { nodes_.pushBack(n); }
     }
 
     void Selection::add(const Node& n) {
         if (!n.second) { return; }
         remove(n);
-        nodes_.push_back(n);
+        nodes_.pushBack(n);
     }
 
     void Selection::remove(const Node& n) {

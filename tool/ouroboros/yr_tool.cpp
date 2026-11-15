@@ -70,7 +70,7 @@
 #include <set>
 #include <string>
 #include <thread>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr::tool {
 
@@ -99,7 +99,7 @@ namespace yr::tool {
         Args gArgs;
         int gExit = 0;
         std::unique_ptr<Settings> gSettings;
-        std::vector<std::string> gSettingsIssues;
+        Array<std::string> gSettingsIssues;
 
         /// MCP 를 스스로 처리하는 툴(숨긴 창)의 자기 클라이언트 번호 표식(파이프 클라이언트 번호와 겹치지 않음).
         constexpr uint64_t LOCAL_CLIENT = 1ull << 62;
@@ -169,7 +169,7 @@ namespace yr::tool {
             Project project;
             bool hasProject = false;
             LogBuffer logs;
-            std::vector<LogBuffer::Line> drained;
+            Array<LogBuffer::Line> drained;
             /// 패널에 넣은 로그 줄(테마를 바꿔 UI 를 다시 만들 때 되살림).
             std::deque<LogBuffer::Line> history;
             /// 테마가 바뀌어 다음 tick 에 UI 를 다시 만듦.
@@ -192,7 +192,7 @@ namespace yr::tool {
             std::unique_ptr<PipeServer> pipe;
             /// 파이프 클라이언트 번호 → 출처(상태 표시줄 — 요청의 "from").
             std::map<uint64_t, CommandSource> clientKinds;
-            std::vector<std::string> batchLines;
+            Array<std::string> batchLines;
             size_t batchNext = 0;
             bool batchWaiting = false, batchStopped = false;
             uint32_t batchFailures = 0;
@@ -209,7 +209,7 @@ namespace yr::tool {
             /// 요청이 기다리는 비동기 결과(장 열기·고르기·캡처).
             std::function<void(bool, const std::string&)> stageReply;
             std::function<void(Selection::Node)> pickReply;
-            std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> captureReply;
+            std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> captureReply;
             bool captureWanted = false;
             uint32_t capturePhase = 0;
             CopyTarget viewCopy;
@@ -249,7 +249,7 @@ namespace yr::tool {
             std::string gameSwapDll, gameSwapStage;
             /// query.status 의 "game"."build"(마지막 빌드: result·detail·at).
             Json lastBuild;
-            std::vector<std::string> gameLines;
+            Array<std::string> gameLines;
             /// Game 탭에 넣은 줄(UI 를 다시 만들 때 되살림).
             std::deque<std::string> gameHistory;
             LogList* gameLogList = nullptr;
@@ -270,7 +270,7 @@ namespace yr::tool {
             Inspector inspector;
             AssetRef<PipelineDescriptor> litDescriptor;
             /// 바꾼 뷰포트 노드(몇 tick 뒤에 놓음 — 앞 프레임이 아직 쓸 수 있음).
-            std::vector<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            Array<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
             uint32_t ticks = 0;
             ui::TreeView* tree = nullptr;
             /// 트리 바로가기 메뉴(R3)와 그것을 연 노드(빈 곳이면 menuNode false).
@@ -279,9 +279,9 @@ namespace yr::tool {
             uint64_t menuId = 0;
             ui::Dropdown* stageList = nullptr;
             ui::TextField* stagePath = nullptr;
-            std::vector<std::string> stageFiles;
+            Array<std::string> stageFiles;
             /// 트리 항목 번호 → 노드(범위, 번호). 펼친 노드는 다시 지어도 펼침.
-            std::vector<std::pair<uint64_t, uint64_t>> treeNodes;
+            Array<std::pair<uint64_t, uint64_t>> treeNodes;
             std::set<std::pair<uint64_t, uint64_t>> expandedNodes;
             /// 트리와 뷰포트가 함께 쓰는 선택(T3 P3).
             Selection selection;
@@ -307,7 +307,7 @@ namespace yr::tool {
                 Gizmo::Local start;
                 cmat4 parent;
             };
-            std::vector<GizmoNode> gizmoNodes;
+            Array<GizmoNode> gizmoNodes;
             bool gizmoMoved = false;
             /// 고르기: 요청(픽셀·수식키) → 1 = 이번 프레임에 그림·복사 → 2 = 읽기 기다림.
             bool pickWanted = false, pickCtrl = false, pickShift = false, pickAlt = false;
@@ -412,7 +412,7 @@ namespace yr::tool {
                 // ---- 외부 요청(spec-17 T7): 받은 것을 프레임 맨 앞에서(12-6 — 편집은 이 스레드만) ----
                 if (requests) {
                     const auto now = std::chrono::steady_clock::now();
-                    std::vector<RequestQueue::Item> items;
+                    Array<RequestQueue::Item> items;
                     queue.drain(&items);
                     for (RequestQueue::Item& item : items) {
                         activity = std::max(activity, 8u);
@@ -458,7 +458,7 @@ namespace yr::tool {
                     AssetWatcher::Batch b;
                     if (watcher.running() && watcher.drain(&b)) {
                         for (std::string& p : b.packs) {
-                            if (std::find(watchPending.packs.begin(), watchPending.packs.end(), p) == watchPending.packs.end()) { watchPending.packs.push_back(std::move(p)); }
+                            if (std::find(watchPending.packs.begin(), watchPending.packs.end(), p) == watchPending.packs.end()) { watchPending.packs.pushBack(std::move(p)); }
                         }
                         for (const std::string& f : b.later) {
                             const std::string ext = f.size() > 6 ? f.substr(f.rfind('.')) : std::string();
@@ -471,7 +471,7 @@ namespace yr::tool {
                     }
                     if (watchWaiting && !humanEditing() && doc) {
                         watchWaiting = false;
-                        const std::vector<std::string> packs = watchPending.overflow ? std::vector<std::string>() : watchPending.packs;
+                        const Array<std::string> packs = watchPending.overflow ? Array<std::string>() : watchPending.packs;
                         watchPending = AssetWatcher::Batch();
                         reloadAssets(packs, [](Json) {});
                     }
@@ -484,7 +484,7 @@ namespace yr::tool {
                         std::string error;
                         if (doc->parseBound(text, &record, &error)) {
                             // 메시 전체를 그리던 항목은 first·count 를 빼서 새 메시 전체로(장 안 경로 = 열쇠, 품은 장의 안쪽은 "품은/안쪽")
-                            auto dropRange = [](std::vector<StageFieldRecord>& fields) {
+                            auto dropRange = [](Array<StageFieldRecord>& fields) {
                                 fields.erase(std::remove_if(fields.begin(), fields.end(), [](const StageFieldRecord& f) { return f.name == "first" || f.name == "count"; }),
                                              fields.end());
                             };
@@ -520,7 +520,7 @@ namespace yr::tool {
                 Window& w = Window::getMainWindow();
                 if (!headless) {
                     // 탐색기에서 놓인 파일 → 그 자리의 애셋 칸
-                    std::vector<std::string> dropped;
+                    Array<std::string> dropped;
                     w.takeDroppedFiles(&dropped);
                     for (const std::string& f : dropped) {
                         if (!inspector.dropFile(w.cursorPos(), f)) { LOGWARN("[tool] drop a file on an asset field of the inspector:", f); }
@@ -605,8 +605,8 @@ namespace yr::tool {
                         // 목록(새 장은 저장 뒤에 들어옴)
                         stageFiles = doc->listFiles(".yrstage");
                         if (stageList) {
-                            std::vector<std::string> names{ "Open stage" };
-                            for (const std::string& f : stageFiles) { names.push_back(f); }
+                            Array<std::string> names{ "Open stage" };
+                            for (const std::string& f : stageFiles) { names.pushBack(f); }
                             stageList->setOptions(names);
                             stageList->setSelected(0);
                         }
@@ -640,8 +640,8 @@ namespace yr::tool {
                     }
                     if (removeWanted) {
                         // 고른 것 중 고칠 수 있는 것을 모두(되돌리기 한 칸). 조상이 함께 고른 노드는 그 갈래와 함께 빠지므로 뺌.
-                        std::vector<uint64_t> ids;
-                        std::vector<uint8_t> picked(s.nodeSlots(), 0);
+                        Array<uint64_t> ids;
+                        Array<uint8_t> picked(s.nodeSlots(), 0);
                         for (const Selection::Node& n : selection.nodes()) {
                             const uint32_t k = s.findId(n.first, n.second);
                             if (k != Stage::NONE && s.nodeView(k).editable()) { picked[k] = 1; }
@@ -650,7 +650,7 @@ namespace yr::tool {
                             if (!picked[i]) { continue; }
                             bool under = false;
                             for (uint32_t p = s.nodeView(i).parent; p != Stage::NONE && !under; p = s.nodeView(p).parent) { under = picked[p] != 0; }
-                            if (!under) { ids.push_back(s.nodeView(i).id); }
+                            if (!under) { ids.pushBack(s.nodeView(i).id); }
                         }
                         if (ids.empty()) { LOGWARN("[tool] select a node of this stage to remove (embedded and model nodes are read only)"); }
                         else if (ids.size() == 1) {
@@ -659,7 +659,7 @@ namespace yr::tool {
                         }
                         else {
                             auto g = std::make_unique<GroupCommand>("remove nodes");
-                            for (uint64_t id : ids) { g->commands.push_back(InsertCommand::remove(id)); }
+                            for (uint64_t id : ids) { g->commands.pushBack(InsertCommand::remove(id)); }
                             if (g->apply(*doc)) { doc->history().push(std::move(g)); }   // 실패면 묶음이 스스로 되돌림
                         }
                         selection.prune(s);
@@ -713,7 +713,7 @@ namespace yr::tool {
                     treeNodes.clear();
                     if (doc && doc->isOpen()) {
                         Stage& s = doc->stage();
-                        std::vector<uint32_t> itemOf(s.nodeSlots(), ui::TreeView::NONE);
+                        Array<uint32_t> itemOf(s.nodeSlots(), ui::TreeView::NONE);
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
                             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
@@ -853,16 +853,16 @@ namespace yr::tool {
                         frameWanted = false;
                         vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
                         bool any = false;
-                        std::vector<uint8_t> in(s.nodeSlots(), 0);
+                        Array<uint8_t> in(s.nodeSlots(), 0);
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
                             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
                             in[i] = selection.empty() || selection.contains({ v.scope, v.id }) || (v.parent != Stage::NONE && in[v.parent]);
                             if (!in[i]) { continue; }
-                            std::vector<RenderItem3D<>*> items;
+                            Array<RenderItem3D<>*> items;
                             if (const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>()) {
-                                if (r->item) { items.push_back(r->item); }
-                                for (RenderItem3D<>* it : r->items) { items.push_back(it); }
+                                if (r->item) { items.pushBack(r->item); }
+                                for (RenderItem3D<>* it : r->items) { items.pushBack(it); }
                             }
                             for (RenderItem3D<>* it : items) {
                                 if (!it) { continue; }
@@ -905,7 +905,7 @@ namespace yr::tool {
                     }
 
                     // 그릴 것 모으기(고르기·가림): 항목 하나 → ID 그리기 하나(위치만 — F32×3 이 아닌 꼴은 건너뜀)
-                    auto addItem = [&](RenderItem3D<>* it, uint32_t value, std::vector<IdPass::Draw>& out) {
+                    auto addItem = [&](RenderItem3D<>* it, uint32_t value, Array<IdPass::Draw>& out) {
                         if (!it) { return; }
                         const SceneGeometry& g = it->getGeometry();
                         if (!g.mesh || g.kind == SceneGeometryKind::NONE) { return; }
@@ -921,7 +921,7 @@ namespace yr::tool {
                         }
                         d.mvp = passVP * it->source.getGlobalTransform();
                         d.value = value;
-                        out.push_back(d);
+                        out.pushBack(d);
                     };
                     // 노드마다 아이콘(빛·카메라): 화면 크기 일정, 회전은 노드의 전역(크기 뺌)
                     struct Icon {
@@ -929,7 +929,7 @@ namespace yr::tool {
                         OverlayMesh mesh;
                         cmat4 model;
                     };
-                    std::vector<Icon> icons;
+                    Array<Icon> icons;
                     if (settings.showIcons) {
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
@@ -972,13 +972,13 @@ namespace yr::tool {
                                 model.entry[8 + k] = az[size_t(k)] * size;
                                 model.entry[12 + k] = pos[size_t(k)];
                             }
-                            icons.push_back({ i, mesh, model });
+                            icons.pushBack({ i, mesh, model });
                         }
                     }
                     // 고르기 첫 단계: 모든 노드를 칸 번호 + 1 로, 아이콘은 카메라를 마주보는 판으로
                     if (pickWanted && pickPhase == 0 && pickPass.node() && sink) {
                         pickWanted = false;
-                        std::vector<IdPass::Draw>& draws = pickPass.draws();
+                        Array<IdPass::Draw>& draws = pickPass.draws();
                         draws.clear();
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
@@ -1003,7 +1003,7 @@ namespace yr::tool {
                             d.stride = ViewOverlay::STRIDE;
                             d.mvp = passVP * model;
                             d.value = ic.slot + 1;
-                            draws.push_back(d);
+                            draws.pushBack(d);
                         }
                         pickPass.prepare();
                         const float px = std::floor(pickPixel.x), py = std::floor(pickPixel.y);
@@ -1023,7 +1023,7 @@ namespace yr::tool {
                     }
                     // 가림(윤곽): 고른 노드와 그 아래 갈래(읽기만 노드도)
                     if (!selection.empty()) {
-                        std::vector<uint8_t> in(s.nodeSlots(), 0);
+                        Array<uint8_t> in(s.nodeSlots(), 0);
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
                             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
@@ -1062,15 +1062,15 @@ namespace yr::tool {
                         const bool picked = v.id && selection.contains({ v.scope, v.id });
                         sh.color = picked ? vec4(outlineColor[0], outlineColor[1], outlineColor[2], 1.0f)
                                  : ic.mesh == OverlayMesh::FRUSTUM ? vec4(0.85f, 0.87f, 0.9f, 0.9f) : vec4(1.0f, 0.86f, 0.35f, 0.9f);
-                        of.shapes.push_back(sh);
+                        of.shapes.pushBack(sh);
                     }
                     // 기즈모: 고른 것 중 고칠 수 있고 Transform 이 있는 노드(읽기만 노드에는 뜨지 않음 — P4)
-                    std::vector<Transform3D<>*> targets;
+                    Array<Transform3D<>*> targets;
                     for (const Selection::Node& n : selection.nodes()) {
                         const uint32_t k = s.findId(n.first, n.second);
                         if (k == Stage::NONE || !s.nodeView(k).editable()) { continue; }
                         const auto t = s.nodeView(k).entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
-                        if (t && t->transform) { targets.push_back(t->transform); }
+                        if (t && t->transform) { targets.pushBack(t->transform); }
                     }
                     gizmoShown = !targets.empty() && viewValid;
                     if (gizmoShown && !gizmo.dragging()) {
@@ -1119,7 +1119,7 @@ namespace yr::tool {
                             sh.mvp = passVP * model;
                             sh.color = color;
                             sh.clip = clip;
-                            of.shapes.push_back(sh);
+                            of.shapes.pushBack(sh);
                         };
                         const vec4 noClip(0, 0, 0, 1);
                         const vec3 toCam = gv.perspective ? (gv.eye - o).normal() : -gv.forward;
@@ -1189,7 +1189,7 @@ namespace yr::tool {
                     }
                     if (capturePhase == 0 && captureReply) {
                         LOGERROR("[tool] viewport capture: no copy target", unsigned(Graphics::lastResult()));
-                        std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> reply = std::move(captureReply);
+                        std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> reply = std::move(captureReply);
                         captureReply = nullptr;
                         reply(false, 0, 0, {});
                     }
@@ -1204,7 +1204,7 @@ namespace yr::tool {
                 if (!headless) {
                     // 상태 표시줄: 붙은 클라이언트(12-5), 알림 띠(덮지 않은 바깥 바뀜 등)
                     if (pipe) {
-                        const std::vector<uint64_t> alive = pipe->clients();
+                        const Array<uint64_t> alive = pipe->clients();
                         for (auto it = clientKinds.begin(); it != clientKinds.end();) {
                             if (std::find(alive.begin(), alive.end(), it->first) == alive.end()) { it = clientKinds.erase(it); }
                             else { ++it; }
@@ -1356,7 +1356,7 @@ namespace yr::tool {
             static void onViewCapture(const ReadbackResult& r, void* user) {
                 ToolApp* self = static_cast<ToolApp*>(user);
                 self->capturePhase = 0;
-                std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> reply = std::move(self->captureReply);
+                std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> reply = std::move(self->captureReply);
                 self->captureReply = nullptr;
                 if (!reply) { return; }
                 if (r.result != GfxResult::OK || !r.data || r.format != TextureFormat::RGBA8_UNORM) {
@@ -1364,14 +1364,14 @@ namespace yr::tool {
                     reply(false, 0, 0, {});
                     return;
                 }
-                std::vector<uint8_t> pixels(size_t(r.width) * r.height * 4);
+                Array<uint8_t> pixels(size_t(r.width) * r.height * 4);
                 for (uint32_t y = 0; y < r.height; ++y) {
                     std::memcpy(pixels.data() + size_t(y) * r.width * 4, static_cast<const uint8_t*>(r.data) + size_t(y) * r.rowBytes, size_t(r.width) * 4);
                 }
                 for (size_t i = 3; i < pixels.size(); i += 4) { pixels[i] = 255; }
-                std::vector<uint8_t> png;
+                Array<uint8_t> png;
                 auto sink = [](void* ctx, void* data, int size) {
-                    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+                    auto* v = static_cast<Array<uint8_t>*>(ctx);
                     v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
                 };
                 if (!stbi_write_png_to_func(sink, &png, int(r.width), int(r.height), 4, pixels.data(), int(r.width * 4))) {
@@ -1383,7 +1383,7 @@ namespace yr::tool {
 
         public:
             /// 선택을 칸들로 바꿉니다(T7 의 조작 꼴 — 되돌리기 기록에 남지 않음). 마지막이 primary.
-            void setSelection(const std::vector<Selection::Node>& nodes) {
+            void setSelection(const Array<Selection::Node>& nodes) {
                 selection.clear();
                 for (const Selection::Node& n : nodes) { selection.add(n); }
                 treeDirty = inspectorDirty = true;
@@ -1420,7 +1420,7 @@ namespace yr::tool {
                 activity = std::max(activity, 8u);
                 return true;
             }
-            bool captureView(std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> done) override {
+            bool captureView(std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> done) override {
                 if (!overlay.node() || !doc || !doc->isOpen() || captureReply) { return false; }
                 captureReply = std::move(done);
                 captureWanted = true;
@@ -1475,7 +1475,7 @@ namespace yr::tool {
                 LOGWARN("[tool]", text);
                 noticeText = text;
             }
-            void reloadAssets(const std::vector<std::string>& wanted, std::function<void(Json)> done) override {
+            void reloadAssets(const Array<std::string>& wanted, std::function<void(Json)> done) override {
                 Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
                 if (!doc || !assets) {
                     done(result);
@@ -1494,8 +1494,8 @@ namespace yr::tool {
                     std::transform(y.begin(), y.end(), y.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
                     return x == y;
                 };
-                std::vector<std::string> list = wanted.empty() ? doc->packs() : wanted;
-                std::vector<AssetId> ids;
+                Array<std::string> list = wanted.empty() ? doc->packs() : wanted;
+                Array<AssetId> ids;
                 bool fresh = false;
                 for (const std::string& p : list) {
                     std::string attached;
@@ -1507,7 +1507,7 @@ namespace yr::tool {
                         continue;
                     }
                     result["packs"].pushBack(attached.c_str());
-                    std::vector<PackChange> changed;
+                    Array<PackChange> changed;
                     if (!assets->reattachPack(attached.c_str(), &changed)) {
                         const uint32_t why = uint32_t(lastAssetReason());
                         result["failed"].pushBack(Json{ { "path", attached.c_str() }, { "result", "READ" }, { "detail", why < 7 ? assetReasons[why] : "?" } });
@@ -1516,7 +1516,7 @@ namespace yr::tool {
                     }
                     for (const PackChange& c : changed) {
                         const AssetType t = c.type;
-                        if (t == AssetType::TEXTURE || t == AssetType::MATERIAL || t == AssetType::MESH || t == AssetType::MODEL) { ids.push_back(AssetId{ t, c.path }); }
+                        if (t == AssetType::TEXTURE || t == AssetType::MATERIAL || t == AssetType::MESH || t == AssetType::MODEL) { ids.pushBack(AssetId{ t, c.path }); }
                         else if (!c.removed) {
                             const std::string what = uint32_t(t) < 14 ? typeNames[uint32_t(t)] : "?";
                             result["later"].pushBack(c.path.c_str());
@@ -1583,21 +1583,21 @@ namespace yr::tool {
                 h.channels = 4;
                 h.engineFormat = uint32_t(r.format);
                 std::snprintf(h.label, sizeof(h.label), "ouroboros %s", backendName());
-                std::vector<uint8_t> pixels(size_t(r.width) * r.height * 4);
+                Array<uint8_t> pixels(size_t(r.width) * r.height * 4);
                 for (uint32_t y = 0; y < r.height; ++y) {
                     std::memcpy(pixels.data() + size_t(y) * r.width * 4, static_cast<const uint8_t*>(r.data) + size_t(y) * r.rowBytes, size_t(r.width) * 4);
                 }
-                std::vector<uint8_t> file(sizeof(h));
+                Array<uint8_t> file(sizeof(h));
                 std::memcpy(file.data(), &h, sizeof(h));
                 file.insert(file.end(), pixels.begin(), pixels.end());
-                std::vector<uint8_t> png;
+                Array<uint8_t> png;
                 auto sink = [](void* ctx, void* data, int size) {
-                    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+                    auto* v = static_cast<Array<uint8_t>*>(ctx);
                     v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
                 };
                 const bool encoded = stbi_write_png_to_func(sink, &png, int(r.width), int(r.height), 4, pixels.data(), int(r.width * 4)) != 0;
                 const std::string paths[2] = { gArgs.capture + ".yrimg", gArgs.capture + ".png" };
-                const std::vector<uint8_t>* bytes[2] = { &file, &png };
+                const Array<uint8_t>* bytes[2] = { &file, &png };
                 for (int i = 0; i < 2; ++i) {
                     std::ofstream o(std::filesystem::u8path(paths[i]), std::ios::binary | std::ios::trunc);
                     if (!o || !o.write(reinterpret_cast<const char*>(bytes[i]->data()), std::streamsize(bytes[i]->size())) || (i == 1 && !encoded)) {
@@ -1647,11 +1647,11 @@ namespace yr::tool {
                     }
                 }
                 bool found = false;
-                std::vector<ui::Element*> stack{ dock };
+                Array<ui::Element*> stack{ dock };
                 while (!stack.empty()) {
                     ui::Element* e = stack.back();
-                    stack.pop_back();
-                    for (size_t i = 0; i < e->childCount(); ++i) { stack.push_back(e->child(i)); }
+                    stack.popBack();
+                    for (size_t i = 0; i < e->childCount(); ++i) { stack.pushBack(e->child(i)); }
                     auto* s = dynamic_cast<ui::Split*>(e);
                     if (!s || !s->layout().visible || s->childCount() < 2) { continue; }
                     float c[4];
@@ -1784,14 +1784,14 @@ namespace yr::tool {
                     // 요청 줄(--batch -: 표준 입력)
                     std::string line;
                     if (gArgs.batch == "-") {
-                        while (ResultOut::readLine(&line)) { batchLines.push_back(line); }
+                        while (ResultOut::readLine(&line)) { batchLines.pushBack(line); }
                     }
                     else {
                         std::ifstream f(std::filesystem::u8path(gArgs.batch), std::ios::binary);
                         if (!f) { fail(("cannot read --batch " + gArgs.batch).c_str()); return false; }
                         while (std::getline(f, line)) {
                             if (!line.empty() && line.back() == '\r') { line.pop_back(); }
-                            batchLines.push_back(line);
+                            batchLines.pushBack(line);
                         }
                     }
                     LOGWITH("[tool] batch", gArgs.batch, "lines", batchLines.size(), gArgs.keepGoing ? "(keep going)" : "");
@@ -1865,11 +1865,11 @@ namespace yr::tool {
                 }
 
                 // ---- 도킹 자리: 설정의 배치대로 split·tabs 를 만들고 패널을 옮겨 넣음 ----
-                std::vector<std::pair<const DockNode*, ui::Element*>> stack{ { settings.layout.get(), dock } };
+                Array<std::pair<const DockNode*, ui::Element*>> stack{ { settings.layout.get(), dock } };
                 while (!stack.empty()) {
                     const DockNode* n = stack.back().first;
                     ui::Element* parent = stack.back().second;
-                    stack.pop_back();
+                    stack.popBack();
                     if (n->kind == DockNode::Kind::SPLIT) {
                         ui::Element* s = parent->addChild("split");
                         char buf[32];
@@ -1878,8 +1878,8 @@ namespace yr::tool {
                         s->setProperty("ratio", buf);
                         s->setProperty("width", "fill");
                         s->setProperty("height", "fill");
-                        stack.push_back({ n->second.get(), s });
-                        stack.push_back({ n->first.get(), s });
+                        stack.pushBack({ n->second.get(), s });
+                        stack.pushBack({ n->first.get(), s });
                     }
                     else {
                         auto* t = dynamic_cast<ui::TabGroup*>(parent->addChild("tabs"));
@@ -2005,7 +2005,7 @@ namespace yr::tool {
                         if (pickPhase == 1) { pickPhase = 0; }   // 복사 요청은 옛 노드와 함께 버림
                         viewport->setTexture(n->getPass().colorTarget(0));
                         for (std::unique_ptr<PassGraph>* o : { &old, &oldPick, &oldMask, &oldOverlay }) {
-                            if (*o) { retired.push_back({ ticks + 4, std::move(*o) }); }
+                            if (*o) { retired.pushBack({ ticks + 4, std::move(*o) }); }
                         }
                         return false;
                     }
@@ -2044,7 +2044,7 @@ namespace yr::tool {
                                             const auto pt = s.nodeView(v.parent).entity.getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
                                             if (pt && pt->transform) { g.parent = pt->transform->getGlobalTransform(); }
                                         }
-                                        gizmoNodes.push_back(g);
+                                        gizmoNodes.pushBack(g);
                                     }
                                     viewDrag = ViewDrag::GIZMO;
                                 }
@@ -2125,7 +2125,7 @@ namespace yr::tool {
                                     if (!s.getField(k, "Transform", fields[f], &after)) { continue; }
                                     bool same = after.kind == before.kind && after.count == before.count;
                                     for (size_t i = 0; same && i < before.count; ++i) { same = std::fabs(after.numbers[i] - before.numbers[i]) <= 1e-7; }
-                                    if (!same) { group->commands.push_back(std::make_unique<SetFieldCommand>(g.id, "Transform", fields[f], before, after)); }
+                                    if (!same) { group->commands.pushBack(std::make_unique<SetFieldCommand>(g.id, "Transform", fields[f], before, after)); }
                                 }
                             }
                             if (group->commands.size() == 1) { doc->history().push(std::move(group->commands[0])); }
@@ -2226,8 +2226,8 @@ namespace yr::tool {
                 if (doc && doc->isOpen()) { stagePath->setProperty("text", doc->path()); }
                 if (doc && hasProject) {
                     stageFiles = doc->listFiles(".yrstage");
-                    std::vector<std::string> names{ "Open stage" };
-                    for (const std::string& f : stageFiles) { names.push_back(f); }
+                    Array<std::string> names{ "Open stage" };
+                    for (const std::string& f : stageFiles) { names.pushBack(f); }
                     stageList->setOptions(names);
                     stageList->setSelected(0);
                 }
@@ -2355,7 +2355,7 @@ namespace yr::tool {
             /// 그다음 전체 화면 창(보통 사각형이 가장 많이 겹치는 모니터) 또는 최대화.
             void restoreWindow() {
                 Window& w = Window::getMainWindow();
-                const std::vector<MonitorInfo> monitors = Window::monitors();
+                const Array<MonitorInfo> monitors = Window::monitors();
                 int px = 0, py = 0, sw = 0, sh = 0;
                 const bool known = w.getPosition(&px, &py);
                 w.getSize(&sw, &sh);
@@ -2397,7 +2397,7 @@ namespace yr::tool {
                     // 들어갈 모니터: 창이 가장 많이 겹치는 것, 없으면 주 모니터, 없으면 첫 것
                     if (fullscreen) { w.exitFullscreenWindow(); }
                     else {
-                        const std::vector<MonitorInfo> monitors = Window::monitors();
+                        const Array<MonitorInfo> monitors = Window::monitors();
                         int m = w.monitorIndex();
                         for (size_t i = 0; m < 0 && i < monitors.size(); ++i) {
                             if (monitors[i].primary) { m = int(i); }
@@ -2683,8 +2683,8 @@ namespace yr::tool {
                 if (doc) {
                     doc->setAssetsDir(project.assetsPath());
                     stageFiles = doc->listFiles(".yrstage");
-                    std::vector<std::string> names{ "Open stage" };
-                    for (const std::string& f : stageFiles) { names.push_back(f); }
+                    Array<std::string> names{ "Open stage" };
+                    for (const std::string& f : stageFiles) { names.pushBack(f); }
                     stageList->setOptions(names);
                     stageList->setSelected(0);
                 }
@@ -2727,12 +2727,12 @@ namespace yr::tool {
                 // 배치를 UI 에서 읽어 둠(split·tabs 의 나무 그대로)
                 if (dock->childCount() > 0) {
                     auto top = std::make_unique<DockNode>();
-                    std::vector<std::pair<ui::Element*, DockNode*>> stack{ { dock->child(0), top.get() } };
+                    Array<std::pair<ui::Element*, DockNode*>> stack{ { dock->child(0), top.get() } };
                     bool ok = true;
                     while (ok && !stack.empty()) {
                         ui::Element* e = stack.back().first;
                         DockNode* n = stack.back().second;
-                        stack.pop_back();
+                        stack.popBack();
                         bool found = false;
                         if (auto* s = dynamic_cast<ui::Split*>(e)) {
                             ui::Element* panes[2] = {};
@@ -2747,14 +2747,14 @@ namespace yr::tool {
                             n->ratio = s->ratio();
                             n->first = std::make_unique<DockNode>();
                             n->second = std::make_unique<DockNode>();
-                            stack.push_back({ panes[1], n->second.get() });
-                            stack.push_back({ panes[0], n->first.get() });
+                            stack.pushBack({ panes[1], n->second.get() });
+                            stack.pushBack({ panes[0], n->first.get() });
                         }
                         else if (auto* t = dynamic_cast<ui::TabGroup*>(e)) {
                             n->kind = DockNode::Kind::TABS;
                             for (size_t i = 0; i < t->pageCount(); ++i) {
                                 const std::string_view id = t->page(i)->id();
-                                if (id.size() > 2 && id.substr(0, 2) == "p-") { n->panels.emplace_back(id.substr(2)); }
+                                if (id.size() > 2 && id.substr(0, 2) == "p-") { n->panels.emplaceBack(id.substr(2)); }
                             }
                             n->selected = t->selected();
                             ok = !n->panels.empty();
@@ -2883,10 +2883,10 @@ namespace yr::tool {
                     LOGERROR("[tool] --attach: no tool is open for", p.folder, "(pipe", pipeName, ") - start the tool, or run --batch without --attach");
                     std::exit(3);
                 }
-                std::vector<std::string> lines;
+                Array<std::string> lines;
                 std::string line;
                 if (a.batch == "-") {
-                    while (ResultOut::readLine(&line)) { lines.push_back(line); }
+                    while (ResultOut::readLine(&line)) { lines.pushBack(line); }
                 }
                 else {
                     std::ifstream f(std::filesystem::u8path(a.batch), std::ios::binary);
@@ -2896,7 +2896,7 @@ namespace yr::tool {
                     }
                     while (std::getline(f, line)) {
                         if (!line.empty() && line.back() == '\r') { line.pop_back(); }
-                        lines.push_back(line);
+                        lines.pushBack(line);
                     }
                 }
                 uint32_t failures = 0;

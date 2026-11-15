@@ -23,7 +23,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -126,7 +126,7 @@ namespace yr {
                     return false;
                 }
                 const uint8_t* img = static_cast<const uint8_t*>(r.data);
-                std::vector<uint8_t> covered(size_t(W) * H, 0);
+                Array<uint8_t> covered(size_t(W) * H, 0);
                 bool ok = true;
                 for(const Place& p : PLACES) {
                     const Reference& ref = refs[textureIndex(p.path)];
@@ -166,7 +166,7 @@ namespace yr {
             struct Vtx { float clip[4]; float uv[2]; };
             /// CPU 기대값: RGBA8, 엔진 순서(층·면마다 밉 0, 1, …).
             struct Reference {
-                std::vector<uint8_t> rgba;
+                Array<uint8_t> rgba;
                 uint32_t width = 0, height = 0, mips = 1;
                 size_t imageOffset(uint32_t image, uint32_t mip) const {
                     size_t per = 0, at = 0;

@@ -121,7 +121,7 @@ namespace yr::tool {
         std::error_code ec;
         const fs::path root = tempFolder().parent_path();
         if (!fs::is_directory(root, ec)) { return; }
-        std::vector<fs::path> dead;
+        Array<fs::path> dead;
         for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             const std::wstring name = it->path().filename().wstring();
             if (name.empty() || name.find_first_not_of(L"0123456789") != std::wstring::npos || name.size() > 10) { continue; }
@@ -129,7 +129,7 @@ namespace yr::tool {
             HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
             const bool alive = h && WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
             if (h) { CloseHandle(h); }
-            if (!alive) { dead.push_back(it->path()); }
+            if (!alive) { dead.pushBack(it->path()); }
         }
         for (const fs::path& p : dead) { fs::remove_all(p, ec); }
         fs::remove(root, ec);
@@ -201,7 +201,7 @@ namespace yr::tool {
                     const char c = buffer[i];
                     if (c == '\n') {
                         if (!partial_.empty() && partial_.back() == '\r') { partial_.pop_back(); }
-                        lines_.push_back(std::move(partial_));
+                        lines_.pushBack(std::move(partial_));
                         partial_.clear();
                     }
                     else { partial_.push_back(c); }
@@ -210,7 +210,7 @@ namespace yr::tool {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!partial_.empty()) {
                 if (partial_.back() == '\r') { partial_.pop_back(); }
-                lines_.push_back(std::move(partial_));
+                lines_.pushBack(std::move(partial_));
                 partial_.clear();
             }
             eof_ = true;
@@ -218,9 +218,9 @@ namespace yr::tool {
         return true;
     }
 
-    void ChildProcess::drain(std::vector<std::string>* out) {
+    void ChildProcess::drain(Array<std::string>* out) {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (std::string& l : lines_) { out->push_back(std::move(l)); }
+        for (std::string& l : lines_) { out->pushBack(std::move(l)); }
         lines_.clear();
     }
 
@@ -292,10 +292,10 @@ namespace yr::tool {
         return true;
     }
 
-    GameBuild::Result GameBuild::poll(std::vector<std::string>* out) {
+    GameBuild::Result GameBuild::poll(Array<std::string>* out) {
         const Result r = result_;
         std::lock_guard<std::mutex> lock(mutex_);
-        for (std::string& l : lines_) { out->push_back(std::move(l)); }
+        for (std::string& l : lines_) { out->pushBack(std::move(l)); }
         lines_.clear();
         if (r != Result::RUNNING) {
             if (thread_.joinable()) { thread_.join(); }
@@ -312,7 +312,7 @@ namespace yr::tool {
     void GameBuild::run(Plan plan) {
         auto say = [this](std::string line) {
             std::lock_guard<std::mutex> lock(mutex_);
-            lines_.push_back(std::move(line));
+            lines_.pushBack(std::move(line));
         };
         auto finish = [this](Result r, std::string detail) {
             {
@@ -322,14 +322,14 @@ namespace yr::tool {
             result_ = r;
         };
         // 자식 하나를 끝까지 돌리며 줄을 넘김. 멈추면 false.
-        auto runChild = [this, &say](const std::string& command, const std::string& dir, std::vector<std::string>* keep, int* code) {
+        auto runChild = [this, &say](const std::string& command, const std::string& dir, Array<std::string>* keep, int* code) {
             std::string reason;
             if (!child_.start(command, dir, &reason)) {
                 say("[build] " + reason);
                 *code = -1;
                 return true;
             }
-            std::vector<std::string> got;
+            Array<std::string> got;
             for (;;) {
                 if (stopping_) {
                     child_.stop();
@@ -339,7 +339,7 @@ namespace yr::tool {
                 got.clear();
                 child_.drain(&got);
                 for (std::string& l : got) {
-                    if (keep) { keep->push_back(l); }
+                    if (keep) { keep->pushBack(l); }
                     else { say(std::move(l)); }
                 }
                 if (done) { return true; }
@@ -370,7 +370,7 @@ namespace yr::tool {
             const DWORD n = GetEnvironmentVariableW(L"ProgramFiles(x86)", pf, MAX_PATH);
             const fs::path vswhere = fs::path(n && n < MAX_PATH ? std::wstring(pf, n) : std::wstring(L"C:\\Program Files (x86)")) / L"Microsoft Visual Studio" / L"Installer" / L"vswhere.exe";
             if (!fs::is_regular_file(vswhere, ec)) { finish(Result::NO_VS, "no vswhere"); return; }
-            std::vector<std::string> installs;
+            Array<std::string> installs;
             int code = 0;
             if (!runChild("\"" + vswhere.u8string() + "\" -all -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath -utf8",
                           std::string(), &installs, &code)) {

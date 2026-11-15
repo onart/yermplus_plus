@@ -27,19 +27,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
         constexpr uint32_t PHASE = 40;
         constexpr uint32_t WARM = 5;
 
-        double median(std::vector<double> v) {
+        double median(Array<double> v) {
             if (v.empty()) { return 0; }
             std::sort(v.begin(), v.end());
             return v[v.size() / 2];
         }
-        double minimum(const std::vector<double>& v) { return v.empty() ? 0 : *std::min_element(v.begin(), v.end()); }
+        double minimum(const Array<double>& v) { return v.empty() ? 0 : *std::min_element(v.begin(), v.end()); }
 
         class UiPerfBlock final : public GpuTestBlock, public PassRecorder {
         public:
@@ -71,7 +71,7 @@ namespace yr {
                 const auto now = std::chrono::steady_clock::now();
                 const uint32_t phase = (frame - 1) / PHASE;   // 0 그대로, 1 다시 놓기(묶음), 2 다시 놓기(묶음 끔), 3 끝
                 const bool counted = phase < 3 && (frame - 1) % PHASE >= WARM;
-                if (counted && frame > 1) { ticks[phase].push_back(std::chrono::duration<double, std::milli>(now - last).count()); }
+                if (counted && frame > 1) { ticks[phase].pushBack(std::chrono::duration<double, std::milli>(now - last).count()); }
                 last = now;
                 if (phase >= 3) { return; }
                 renderer.setBatching(phase != 2);
@@ -84,8 +84,8 @@ namespace yr {
                 const auto t2 = std::chrono::steady_clock::now();
                 recording = counted;
                 if (counted) {
-                    updateMs[phase].push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
-                    buildMs[phase].push_back(std::chrono::duration<double, std::milli>(t2 - t1).count());
+                    updateMs[phase].pushBack(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    buildMs[phase].pushBack(std::chrono::duration<double, std::milli>(t2 - t1).count());
                     items[phase] = list.itemCount();
                     runs[phase] = list.runCount();
                 }
@@ -97,7 +97,7 @@ namespace yr {
                 renderer.record(pass, list);
                 const auto t1 = std::chrono::steady_clock::now();
                 if (recording && currentPhase < 3) {
-                    recordMs[currentPhase].push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    recordMs[currentPhase].pushBack(std::chrono::duration<double, std::milli>(t1 - t0).count());
                     draws[currentPhase] = renderer.lastDrawCount();
                 }
             }
@@ -144,9 +144,9 @@ namespace yr {
                     "  <region name=\"icon\" rect=\"32 0 16 16\"/>\n"
                     "</atlas>\n";
                 // 묶음 "up"(성분 수마다 다른 문서라 경로에 수를 넣음), 압축 안 함 영역 하나. 팩은 떼지 않으므로 프로그램 끝까지 둡니다.
-                static std::vector<std::vector<uint8_t>> packs;
-                packs.emplace_back();
-                std::vector<uint8_t>& pack = packs.back();
+                static Array<Array<uint8_t>> packs;
+                packs.emplaceBack();
+                Array<uint8_t>& pack = packs.back();
                 std::snprintf(buf, sizeof(buf), "up/doc%u", count);
                 const std::string docPath = buf;
                 const char* paths[2] = { docPath.c_str(), "up/atlas" };
@@ -211,7 +211,7 @@ namespace yr {
             uint32_t currentPhase = 0;
             bool recording = false;
             std::chrono::steady_clock::time_point last;
-            std::vector<double> updateMs[3], buildMs[3], recordMs[3], ticks[3];
+            Array<double> updateMs[3], buildMs[3], recordMs[3], ticks[3];
             uint32_t items[3] = {}, runs[3] = {}, draws[3] = {};
         };
     }

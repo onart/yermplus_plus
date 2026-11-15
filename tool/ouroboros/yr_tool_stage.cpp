@@ -56,23 +56,23 @@ namespace yr::tool {
         std::error_code ec;
         const fs::path root = fs::u8path(assetsDir);
         if (!fs::is_directory(root, ec)) { return; }
-        std::vector<std::string> packs;
+        Array<std::string> packs;
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_regular_file(ec) && it->path().extension() == ".yrpack") { packs.push_back(it->path().u8string()); }
+            if (it->is_regular_file(ec) && it->path().extension() == ".yrpack") { packs.pushBack(it->path().u8string()); }
         }
         std::sort(packs.begin(), packs.end());
         for (const std::string& p : packs) {
             if (std::find(attached_.begin(), attached_.end(), p) != attached_.end()) { continue; }
             if (attachAssetPack(p.c_str())) {
-                attached_.push_back(p);
+                attached_.pushBack(p);
                 LOGWITH("[tool] pack attached", p);
             }
             else { LOGERROR("[tool] pack attach failed", p, "reason", unsigned(lastAssetReason())); }
         }
     }
 
-    std::vector<std::string> StageDoc::listFiles(const char* extension) const {
-        std::vector<std::string> out;
+    Array<std::string> StageDoc::listFiles(const char* extension) const {
+        Array<std::string> out;
         std::error_code ec;
         const fs::path root = fs::u8path(assets_);
         if (assets_.empty() || !fs::is_directory(root, ec)) { return out; }
@@ -80,7 +80,7 @@ namespace yr::tool {
             if (!it->is_regular_file(ec)) { continue; }
             const fs::path& p = it->path();
             if (p.extension() == ".yrpack" || (extension && p.extension().u8string() != extension)) { continue; }
-            out.push_back(p.lexically_relative(root).generic_u8string());
+            out.pushBack(p.lexically_relative(root).generic_u8string());
         }
         std::sort(out.begin(), out.end());
         return out;
@@ -94,10 +94,10 @@ namespace yr::tool {
             return false;
         }
         // 품기: assets 의 낱개 파일(경로마다 한 번 읽고 기록을 나눠 씀). 돌고 도는 품기는 놓을 때 장이 막습니다(CYCLE).
-        std::vector<StageRecord*> todo{ out };
+        Array<StageRecord*> todo{ out };
         while (!todo.empty()) {
             StageRecord* rec = todo.back();
-            todo.pop_back();
+            todo.popBack();
             for (size_t i = 0; i < rec->nodes.size(); ++i) {
                 const std::string& path = rec->nodes[i].embed;
                 if (path.empty()) { continue; }
@@ -118,7 +118,7 @@ namespace yr::tool {
                         return false;
                     }
                     it = embedded_.emplace(path, makeShared<StageRecord, true>(std::move(parsed))).first;
-                    todo.push_back(it->second.get());
+                    todo.pushBack(it->second.get());
                 }
                 rec->bindEmbed(i, it->second);
             }

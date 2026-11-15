@@ -16,7 +16,7 @@ namespace yr {
 
         PipelineDescriptor d;
         bool hasName = false, hasVertex = false, hasDoubleSided = false, hasSamplers = false;
-        std::vector<uint32_t> blockLines, slotLines;   // 끝 검사(MISSING)의 줄 번호
+        Array<uint32_t> blockLines, slotLines;   // 끝 검사(MISSING)의 줄 번호
         uint32_t stride = 0;
         uint32_t lineNo = 0;
         size_t at = 0;
@@ -42,12 +42,12 @@ namespace yr {
             while (ke > b && (text[ke - 1] == ' ' || text[ke - 1] == '\t')) { --ke; }
             const std::string key(text + b, ke - b);
             // 값 칸들(공백·탭으로 나눔)
-            std::vector<std::string> f;
+            Array<std::string> f;
             for (size_t i = eq + 1; i < end;) {
                 while (i < end && (text[i] == ' ' || text[i] == '\t')) { ++i; }
                 size_t j = i;
                 while (j < end && text[j] != ' ' && text[j] != '\t') { ++j; }
-                if (j > i) { f.emplace_back(text + i, j - i); }
+                if (j > i) { f.emplaceBack(text + i, j - i); }
                 i = j;
             }
 
@@ -124,7 +124,7 @@ namespace yr {
                 for (const Value& o : d.values_) {
                     if (o.key == v.key) { return fail(Result::DUPLICATE); }
                 }
-                d.values_.push_back(std::move(v));
+                d.values_.pushBack(std::move(v));
             }
             else if (key == "texture") {
                 if (f.size() != 3) { return fail(Result::SYNTAX); }
@@ -142,7 +142,7 @@ namespace yr {
                 for (const TextureUse& o : d.textures_) {
                     if (o.key == u.key) { return fail(Result::DUPLICATE); }
                 }
-                d.textures_.push_back(std::move(u));
+                d.textures_.pushBack(std::move(u));
             }
             else if (key == "alpha") {
                 if (f.empty()) { return fail(Result::SYNTAX); }
@@ -284,7 +284,7 @@ namespace yr {
                 if (ps.vertex.empty()) { return fail(Result::MISSING); }
                 if (!ps.srgbFragment.empty() && ps.fragment.empty()) { return fail(Result::BAD_VALUE); }
                 if ((!ps.clusterVertex.empty() || !ps.clusterSrgbFragment.empty()) && ps.clusterFragment.empty()) { return fail(Result::BAD_VALUE); }
-                d.passes_.push_back(std::move(ps));
+                d.passes_.pushBack(std::move(ps));
             }
             else if (key == "block") {
                 if (f.size() != 2) { return fail(Result::SYNTAX); }
@@ -306,8 +306,8 @@ namespace yr {
                 m.offset = (d.blockSize_ + align - 1) / align * align;   // std140: 스칼라 4, vec2 8, vec3·vec4 16
                 if (m.offset + bytes > 0xFFFF) { return fail(Result::BAD_VALUE); }
                 d.blockSize_ = m.offset + bytes;
-                d.block_.push_back(std::move(m));
-                blockLines.push_back(lineNo);
+                d.block_.pushBack(std::move(m));
+                blockLines.pushBack(lineNo);
             }
             else if (key == "slot") {
                 if (f.size() != 2) { return fail(Result::SYNTAX); }
@@ -320,8 +320,8 @@ namespace yr {
                 for (const Slot& o : d.slots_) {
                     if (o.key == sl.key) { return fail(Result::DUPLICATE); }
                 }
-                d.slots_.push_back(std::move(sl));
-                slotLines.push_back(lineNo);
+                d.slots_.pushBack(std::move(sl));
+                slotLines.pushBack(lineNo);
             }
             else if (key == "samplers") {
                 if (hasSamplers) { return fail(Result::DUPLICATE); }

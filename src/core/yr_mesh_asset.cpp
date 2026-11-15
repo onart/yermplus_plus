@@ -13,7 +13,7 @@ namespace yr {
         uint32_t(MeshPositionFormat::SNORM16X4) == 2 && uint32_t(MeshPositionFormat::SNORM16X2) == 3,
         "MeshFileHeader::positionFormat holds MeshPositionFormat values");
 
-    MeshAsset::Result MeshAsset::open(std::vector<uint8_t>&& bytes, MeshAsset* out) {
+    MeshAsset::Result MeshAsset::open(Array<uint8_t>&& bytes, MeshAsset* out) {
         const uint8_t* const data = bytes.data();
         const size_t size = bytes.size();
 
@@ -179,7 +179,7 @@ namespace yr {
         Mesh created = Graphics::createMesh(o);
         if (!created) { return Result::GRAPHICS; }
         mesh_ = std::move(created);
-        std::vector<uint8_t>().swap(bytes_);
+        Array<uint8_t>().swap(bytes_);
         gpuOffset_ = 0;
         return Result::OK;
     }

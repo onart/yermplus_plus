@@ -20,7 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 using namespace yr;
 
@@ -294,9 +294,9 @@ static void testHeader() {
 #endif
     // 과정렬
     {
-        std::vector<SharedPtr<PolyBase>> v;
+        Array<SharedPtr<PolyBase>> v;
         for (int i = 0; i < 16; ++i) {
-            v.push_back(makeShared<AlignedPoly>());
+            v.pushBack(makeShared<AlignedPoly>());
             CHECK(reinterpret_cast<uintptr_t>(v.back().get()) % 64 == 0 && v.back()->id() == 64);
         }
         SharedPtr<AlignedPoly> back = sharedDowncast<AlignedPoly>(v[3]);
@@ -358,9 +358,9 @@ static void testOuter() {
     }
     // 과정렬
     {
-        std::vector<SharedPtr<OA>> v;
+        Array<SharedPtr<OA>> v;
         for (int i = 0; i < 16; ++i) {
-            v.push_back(makeShared<AlignedOuter>());
+            v.pushBack(makeShared<AlignedOuter>());
             CHECK(reinterpret_cast<uintptr_t>(v.back().get()) % 64 == 0 && v.back()->a == 50);
         }
     }
@@ -387,9 +387,9 @@ static void mtStress(Make make, int rounds) {
         W weak(owner);
         std::atomic<int> started{ 0 };
         std::atomic<int> locked{ 0 };
-        std::vector<std::thread> ts;
+        Array<std::thread> ts;
         for (int t = 0; t < threads; ++t) {
-            ts.emplace_back([&, t] {
+            ts.emplaceBack([&, t] {
                 P mine = owner;   // 시작 전 몫
                 ++started;
                 while (started.load() < threads) {}
@@ -442,9 +442,9 @@ static void benchOne(const char* name, Make make, Read read) {
     }
     auto t1 = clock::now();
     const int M = 4096;
-    std::vector<P> arr;
+    Array<P> arr;
     arr.reserve(M);
-    for (int i = 0; i < M; ++i) { arr.push_back(make()); }
+    for (int i = 0; i < M; ++i) { arr.pushBack(make()); }
     const int R = 5000;
     auto t2 = clock::now();
     uintptr_t s = 0;

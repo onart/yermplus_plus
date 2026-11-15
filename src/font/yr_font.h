@@ -22,7 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -127,16 +127,16 @@ namespace yr {
         int32_t unitsPerEm_ = 0, ascent_ = 0, descent_ = 0, lineGap_ = 0;
         int32_t verticalAscent_ = 0, verticalDescent_ = 0, verticalLineGap_ = 0;
         bool vertical_ = false;
-        std::vector<FontStrike> strikes_;
-        std::vector<FontGlyph> glyphs_;
-        std::vector<FontGlyphRect> rects_;
-        std::vector<FontCodepoint> codepoints_;
-        std::vector<FontKerning> kernings_;
-        std::vector<FontSubstitution> verticalSubstitutions_;
-        std::vector<Texture> pages_;
-        std::vector<TextureFormat> pageFormats_;
-        std::vector<uint32_t> pageWidths_;
-        std::vector<uint32_t> pageHeights_;
+        Array<FontStrike> strikes_;
+        Array<FontGlyph> glyphs_;
+        Array<FontGlyphRect> rects_;
+        Array<FontCodepoint> codepoints_;
+        Array<FontKerning> kernings_;
+        Array<FontSubstitution> verticalSubstitutions_;
+        Array<Texture> pages_;
+        Array<TextureFormat> pageFormats_;
+        Array<uint32_t> pageWidths_;
+        Array<uint32_t> pageHeights_;
     };
 }
 

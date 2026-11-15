@@ -271,7 +271,7 @@ namespace yr {
         void execute() override;
 
         /// copyColorAfter·copyDepthAfter 로 쌓인 요청. execute 가 소비하고 비웁니다.
-        std::vector<detail::PassCopyRequest> copyRequests;
+        Array<detail::PassCopyRequest> copyRequests;
 
     private:
         RenderPass pass;

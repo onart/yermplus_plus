@@ -23,7 +23,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 using namespace yr;
 
@@ -177,9 +177,9 @@ static void runEw(Ew op, TensorMutView out, TensorView a, TensorView b, TensorVi
 
 static void testElementwise(const Stage& st) {
     static const size_t extra[] = { 63, 64, 65, 1000, 4097 };
-    std::vector<size_t> lens;
-    for (size_t n = 0; n <= 40; ++n) { lens.push_back(n); }
-    for (size_t n : extra) { lens.push_back(n); }
+    Array<size_t> lens;
+    for (size_t n = 0; n <= 40; ++n) { lens.pushBack(n); }
+    for (size_t n : extra) { lens.pushBack(n); }
     static const size_t offs[] = { 0, 1, 2, 3, 5, 7 };
     const long alerts0 = alerts();
     for (int opi = 0; opi < int(Ew::COUNT); ++opi) {
@@ -204,7 +204,7 @@ static void testElementwise(const Stage& st) {
                 if (!ok) { std::printf("  op %s n %zu off %zu\n", EW_NAMES[opi], n, off); }
                 // 제자리: out == a, out == b
                 if (n > 0 && off == 1) {
-                    std::vector<float> keepA(a, a + n), keepB(b, b + n);
+                    Array<float> keepA(a, n), keepB(b, n);
                     runEw(op, TensorMutView(a, { n }), TensorView(a, { n }), TensorView(b, { n }), TensorView(c, { n }), s);
                     CHECK(sameBits(a, ref, n));
                     std::memcpy(a, keepA.data(), n * sizeof(float));
@@ -230,10 +230,10 @@ static void testElementwise(const Stage& st) {
 // ---------------------------------------------------------------- 전체 리덕션
 
 static void testReduce(const Stage& st) {
-    std::vector<size_t> lens;
-    for (size_t n = 0; n <= 40; ++n) { lens.push_back(n); }
+    Array<size_t> lens;
+    for (size_t n = 0; n <= 40; ++n) { lens.pushBack(n); }
     static const size_t extra[] = { 63, 64, 65, 127, 128, 129, 1000, 4095, 4096, 4097, 8191, 8192, 8193, 12287, 12288, 12289, 100003 };
-    for (size_t n : extra) { lens.push_back(n); }
+    for (size_t n : extra) { lens.pushBack(n); }
     const long alerts0 = alerts();
     for (size_t n : lens) {
         Buf ba(n), bb(n), bc(n);
@@ -328,11 +328,11 @@ static void runAxis(Ax op, TensorMutView out, TensorView a, uint32_t axis) {
 }
 
 static void testAxis(const Stage& st) {
-    std::vector<std::vector<size_t>> shapes = {
+    Array<Array<size_t>> shapes = {
         { 7 }, { 3, 5 }, { 4, 1, 6 }, { 2, 3, 4, 5 }, { 3, 4100 }, { 2, 4100, 3 }, { 1, 9000, 2 }, { 2, 5, 37 },
         { 2, 8193 }, { 4, 33, 17 }, { 3, 2, 70 }, { 1, 1, 1, 1 }, { 5, 4097, 1, 9 },
     };
-    for (size_t n = 1; n <= 40; ++n) { shapes.push_back({ 2, 7, n }); }
+    for (size_t n = 1; n <= 40; ++n) { shapes.pushBack({ 2, 7, n }); }
     const long alerts0 = alerts();
     for (const auto& sh : shapes) {
         const uint32_t nd = uint32_t(sh.size());
@@ -360,7 +360,7 @@ static void testAxis(const Stage& st) {
                     std::printf(" axis %u\n", axis);
                 }
                 // 제자리(out 이 a 와 같은 시작 주소): 사본으로 해 보고 같은지
-                std::vector<float> copy(a, a + count);
+                Array<float> copy(a, count);
                 runAxis(op, TensorMutView(copy.data(), od, nd), TensorView(copy.data(), sh.data(), nd), axis);
                 CHECK(sameBits(copy.data(), br.base, ocount));
             }
@@ -582,8 +582,8 @@ static void testAlertsAndTensor() {
         CHECK(bad.count() == 0 && bad.data() == nullptr);
         EXPECT_ALERTS(1, c += wrong);
         CHECK(c.data()[0] == cp[0]);
-        // 뷰를 섞어도 됨(std::vector 를 감싸기)
-        std::vector<float> v(18, 1.0f);
+        // 뷰를 섞어도 됨(Array 를 감싸기)
+        Array<float> v(18, 1.0f);
         Tensor s = a + TensorView(v.data(), { 2, 9 });
         CHECK(s.data()[5] == a.data()[5] + 1.0f);
     }
@@ -662,7 +662,7 @@ static void testMatmul(const Stage& st) {
     for (int t = 0; t < 4; ++t) {
         const bool ta = (t & 1) != 0, tb = (t & 2) != 0;
         const size_t M = 7, K = 5, N = 19;
-        std::vector<float> a(M * K), b(K * N), o(M * N), r(M * N);
+        Array<float> a(M * K), b(K * N), o(M * N), r(M * N);
         for (float& v : a) { v = rnd(); }
         for (float& v : b) { v = rnd(); }
         refMatmul(a.data(), b.data(), r.data(), M, K, N, ta, tb, st.fused);
@@ -736,7 +736,7 @@ static void testMatmulAlerts() {
 
 /// 스레드로 나눠 돌린 결과 묶음. 같은 입력이면 단일 스레드와 비트가 같아야 합니다.
 struct ThreadResults {
-    std::vector<float> add, mulS, fmaR, axis[9], mm[3];
+    Array<float> add, mulS, fmaR, axis[9], mm[3];
     float sum = 0, max = 0, dot = 0, sumLong = 0;
 };
 
@@ -810,7 +810,7 @@ static void testThreads() {
     CHECK(defWorkers == (hc > 1 ? hc - 1 : 0));
     const size_t keep[3] = { tensor::parallelThreshold(TensorWork::ELEMENTWISE), tensor::parallelThreshold(TensorWork::REDUCE), tensor::parallelThreshold(TensorWork::MATMUL) };
     const size_t n = 300007;
-    std::vector<float> a(n), b(n), c(n);
+    Array<float> a(n), b(n), c(n);
     for (size_t i = 0; i < n; ++i) { a[i] = rnd(); b[i] = rnd(); c[i] = rnd() * 3.0f; }
     tensor::setParallelThreshold(TensorWork::ELEMENTWISE, 0);
     tensor::setParallelThreshold(TensorWork::REDUCE, 0);
@@ -841,7 +841,7 @@ static void testThreads() {
     {
         const int32_t jobs = 20000;
         const size_t width = 24;
-        std::vector<int32_t> slots(size_t(jobs) * width, -1);
+        Array<int32_t> slots(size_t(jobs) * width, -1);
         for (int32_t j = 0; j < jobs; ++j) {
             StressTask task{ j, slots.data() + size_t(j) * width };
             detail::tensorParallelFor(0, width, 1, StressTask::run, &task);
@@ -942,7 +942,7 @@ static double bestOf(int batches, int reps, F&& f) {
     return best;
 }
 
-static void bench(const std::vector<Stage>& stages) {
+static void bench(const Array<Stage>& stages) {
     const size_t sizes[] = { size_t(4) << 10, size_t(64) << 10, size_t(1) << 20, size_t(16) << 20, size_t(64) << 20 };
     const size_t maxN = sizes[4];
     Buf ba(maxN), bb(maxN), bc(maxN), bo(maxN);
@@ -997,7 +997,7 @@ double measureFmaPeakGflops(float* sink);
 double measureFmaChainPerSec(float* sink);
 #endif
 
-static void mmbench(const std::vector<Stage>& stages, bool hasAvx2) {
+static void mmbench(const Array<Stage>& stages, bool hasAvx2) {
 #if !defined(YR_SIMD_NEON)
     if (hasAvx2) {
         float s0 = 0, s1 = 0;
@@ -1041,10 +1041,10 @@ int main(int argc, char** argv) {
     const SimdLevel native = detail::detectHardware().simd;
     if (argc > 1 && std::strcmp(argv[1], "mmbench") == 0) {
 #if defined(YR_SIMD_NEON)
-        std::vector<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::NEON, "neon", 4, true } };
+        Array<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::NEON, "neon", 4, true } };
 #else
-        std::vector<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
-        if (native == SimdLevel::AVX2) { st.push_back({ SimdLevel::AVX2, "avx2", 8, true }); }
+        Array<Stage> st = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
+        if (native == SimdLevel::AVX2) { st.pushBack({ SimdLevel::AVX2, "avx2", 8, true }); }
 #endif
         mmbench(st, native == SimdLevel::AVX2);
         return 0;
@@ -1064,14 +1064,14 @@ int main(int argc, char** argv) {
     const bool benchMode = argc > 1 && std::strcmp(argv[1], "bench") == 0;
 #if defined(YR_SIMD_NEON)
     // NEON 단계: 4 칸, fma·axpy·lerp·dot·matmul 이 FMA(yr_tensor.cpp·yr_tensor_matmul.cpp 의 NEON 판)
-    std::vector<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::NEON, "neon", 4, true } };
+    Array<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::NEON, "neon", 4, true } };
 #else
-    std::vector<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
+    Array<Stage> stages = { { SimdLevel::NONE, "scalar", 1, false }, { SimdLevel::SSE2, "sse2", 4, false } };
     if (!benchMode) {
-        stages.push_back({ SimdLevel::SSE3, "sse3>sse2", 4, false });
-        stages.push_back({ SimdLevel::AVX, "avx>sse2", 4, false });
+        stages.pushBack({ SimdLevel::SSE3, "sse3>sse2", 4, false });
+        stages.pushBack({ SimdLevel::AVX, "avx>sse2", 4, false });
     }
-    if (native == SimdLevel::AVX2) { stages.push_back({ SimdLevel::AVX2, "avx2", 8, true }); }
+    if (native == SimdLevel::AVX2) { stages.pushBack({ SimdLevel::AVX2, "avx2", 8, true }); }
     else { std::printf("note: this CPU has no AVX2+FMA; avx2 stage not tested\n"); }
 #endif
 

@@ -104,7 +104,7 @@ namespace yr::ui {
             uint32_t lastChild;
             std::string text;
         };
-        std::vector<Open> open;
+        Array<Open> open;
         bool rootDone = false;
 
         if (end - p >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) { p += 3; }
@@ -166,7 +166,7 @@ namespace yr::ui {
                 while (e > b && C::isSpace(t[e - 1])) { --e; }
                 n.text = Str{ uint32_t(pool_.size()), uint32_t(e - b) };
                 pool_.append(t, b, e - b);
-                open.pop_back();
+                open.popBack();
                 if (open.empty()) { rootDone = true; }
                 p = q + 1;
                 continue;
@@ -192,7 +192,7 @@ namespace yr::ui {
                     else { nodes_[open.back().lastChild].nextSibling = index; }
                     open.back().lastChild = index;
                 }
-                nodes_.push_back(n);
+                nodes_.pushBack(n);
             }
             // 속성들
             bool selfClosed = false;
@@ -242,7 +242,7 @@ namespace yr::ui {
                 result = CharData::decode(&q, end, quote, &pool_, &line);
                 if (result != Result::OK) { break; }
                 attr.value = Str{ uint32_t(valueBegin), uint32_t(pool_.size() - valueBegin) };
-                attributes_.push_back(attr);
+                attributes_.pushBack(attr);
                 ++n.attributeCount;
                 ++q;   // 닫는 따옴표
             }
@@ -253,7 +253,7 @@ namespace yr::ui {
                 if (open.empty()) { rootDone = true; }
             }
             else {
-                open.push_back(Open{ index, NONE, std::string() });
+                open.pushBack(Open{ index, NONE, std::string() });
             }
         }
         if (result == Result::OK && !open.empty()) { result = Result::UNCLOSED; }

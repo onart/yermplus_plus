@@ -5,7 +5,7 @@
 #ifdef YR_GPU_TEST
 #include <sys/stat.h>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 #endif
 
 namespace yr
@@ -53,25 +53,25 @@ extern "C" void android_main(android_app* app) {
     yr::setAndroidApp(app);
 #ifdef YR_GPU_TEST
     // 인자는 yr_args 를 공백으로 자른 것. --out 이 없으면 앱 외부 파일 폴더의 gputest/(adb pull 로 가져감)를 줍니다.
-    std::vector<std::string> words{ "yerm_gputest" };
+    yr::Array<std::string> words{ "yerm_gputest" };
     const std::string s = intentArgs(app);
     bool hasOut = false;
     for(size_t i = 0; i < s.size();) {
         while(i < s.size() && s[i] == ' ') { ++i; }
         size_t j = i;
         while(j < s.size() && s[j] != ' ') { ++j; }
-        if(j > i) { words.push_back(s.substr(i, j - i)); hasOut = hasOut || words.back() == "--out"; }
+        if(j > i) { words.pushBack(s.substr(i, j - i)); hasOut = hasOut || words.back() == "--out"; }
         i = j;
     }
     if(!hasOut && app->activity->externalDataPath) {
         const std::string dir = std::string(app->activity->externalDataPath) + "/gputest";
         mkdir(app->activity->externalDataPath, 0770);
         mkdir(dir.c_str(), 0770);
-        words.push_back("--out");
-        words.push_back(dir);
+        words.pushBack("--out");
+        words.pushBack(dir);
     }
-    std::vector<char*> argv;
-    for(std::string& w : words) { argv.push_back(&w[0]); }
+    yr::Array<char*> argv;
+    for(std::string& w : words) { argv.pushBack(&w[0]); }
     yr::Context::appMain(int(argv.size()), argv.data());
 #else
     yr::Context::appMain(0, nullptr);

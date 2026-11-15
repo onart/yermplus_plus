@@ -33,6 +33,7 @@
 #include <encoder/basisu_comp.h>
 #include <transcoder/basisu_transcoder.h>
 
+#include "yr_array.h"
 #include "yr_font_format.h"
 
 #include <algorithm>
@@ -49,7 +50,6 @@
 #include <sstream>
 #include <string>
 #include <thread>
-#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -69,8 +69,8 @@ namespace yrfb {
     struct Settings {
         fs::path font;
         uint32_t face = 0;
-        std::vector<std::pair<uint32_t, uint32_t>> ranges;
-        std::vector<StrikeSpec> strikes;
+        yr::Array<std::pair<uint32_t, uint32_t>> ranges;
+        yr::Array<StrikeSpec> strikes;
         uint32_t sdfSpread = 6;
         uint32_t padding = 1;
         uint32_t pageSize = 1024;
@@ -130,11 +130,13 @@ namespace yrfb {
         return true;
     }
 
-    bool readFile(const fs::path& p, std::vector<uint8_t>* out) {
-        std::ifstream f(p, std::ios::binary);
+    bool readFile(const fs::path& p, yr::Array<uint8_t>* out) {
+        std::ifstream f(p, std::ios::binary | std::ios::ate);
         if(!f) { return false; }
-        out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-        return !f.bad();
+        const std::streamoff size = f.tellg();
+        out->resize(size_t(size));
+        f.seekg(0);
+        return size == 0 || static_cast<bool>(f.read(reinterpret_cast<char*>(out->data()), size));
     }
 
     // ---------------------------------------------------------------- 설정 읽기
@@ -167,7 +169,7 @@ namespace yrfb {
     }
 
     // UTF-8 → 코드 포인트. 잘못된 바이트 열이면 false.
-    bool decodeUtf8(const std::string& s, std::vector<uint32_t>* out) {
+    bool decodeUtf8(const std::string& s, yr::Array<uint32_t>* out) {
         for(size_t i = 0; i < s.size();) {
             const uint8_t c = uint8_t(s[i]);
             uint32_t cp, n;
@@ -184,14 +186,14 @@ namespace yrfb {
             }
             static const uint32_t MIN[4] = { 0, 0x80, 0x800, 0x10000 };
             if(cp < MIN[n] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { return false; }
-            out->push_back(cp);
+            out->pushBack(cp);
             i += n + 1;
         }
         return true;
     }
 
-    bool parseSettings(const std::string& path, Settings* st, std::vector<uint32_t>* codepoints) {
-        std::vector<uint8_t> bytes;
+    bool parseSettings(const std::string& path, Settings* st, yr::Array<uint32_t>* codepoints) {
+        yr::Array<uint8_t> bytes;
         if(!readFile(path, &bytes)) {
             std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
             return false;
@@ -242,16 +244,16 @@ namespace yrfb {
                     }
                     else if(!parseUint(item.substr(0, dash), &a) || !parseUint(item.substr(dash + 1), &b)) { return fail("범위를 읽을 수 없습니다."); }
                     if(a > b || b > 0x10FFFF) { return fail("범위가 거꾸로이거나 0x10FFFF 를 넘습니다."); }
-                    st->ranges.push_back({ a, b });
+                    st->ranges.pushBack({ a, b });
                     any = true;
                 }
                 if(!any) { return fail("범위가 비었습니다."); }
             }
             else if(key == "chars") {
                 // 값은 = 뒤 그대로(앞뒤 공백만 뺌). 공백·탭은 건너뜁니다.
-                std::vector<uint32_t> cps;
+                yr::Array<uint32_t> cps;
                 if(!decodeUtf8(val, &cps)) { return fail("UTF-8 이 아닙니다."); }
-                for(uint32_t cp : cps) { if(cp != ' ' && cp != '\t') { codepoints->push_back(cp); } }
+                for(uint32_t cp : cps) { if(cp != ' ' && cp != '\t') { codepoints->pushBack(cp); } }
             }
             else if(key == "bitmap" || key == "sdf") {
                 std::string v = val;
@@ -262,7 +264,7 @@ namespace yrfb {
                 while(items >> item) {
                     uint32_t size;
                     if(!parseUint(item, &size) || size == 0 || size > 4096) { return fail("크기는 1~4096 의 정수입니다."); }
-                    st->strikes.push_back({ key == "bitmap" ? yr::FontStrikeMode::BITMAP : yr::FontStrikeMode::SDF, size });
+                    st->strikes.pushBack({ key == "bitmap" ? yr::FontStrikeMode::BITMAP : yr::FontStrikeMode::SDF, size });
                     any = true;
                 }
                 if(!any) { return fail("크기가 비었습니다."); }
@@ -289,7 +291,7 @@ namespace yrfb {
         if(st->ranges.empty() && codepoints->empty()) { std::fprintf(stderr, "%s: ranges·chars 가 없습니다.\n", path.c_str()); return false; }
         if(st->strikes.empty()) { std::fprintf(stderr, "%s: bitmap·sdf 굽기가 없습니다.\n", path.c_str()); return false; }
         for(const auto& r : st->ranges) {
-            for(uint64_t cp = r.first; cp <= r.second; ++cp) { codepoints->push_back(uint32_t(cp)); }
+            for(uint64_t cp = r.first; cp <= r.second; ++cp) { codepoints->pushBack(uint32_t(cp)); }
         }
         std::sort(codepoints->begin(), codepoints->end());
         codepoints->erase(std::unique(codepoints->begin(), codepoints->end()), codepoints->end());
@@ -308,7 +310,7 @@ namespace yrfb {
     };
 
     // 글꼴 면 안의 표 자리(파일 처음 기준)와 길이. 없으면 false.
-    bool findTable(const std::vector<uint8_t>& file, uint32_t faceOffset, const char* tag, size_t* offset, size_t* length) {
+    bool findTable(const yr::Array<uint8_t>& file, uint32_t faceOffset, const char* tag, size_t* offset, size_t* length) {
         Bytes b{ file.data(), file.size() };
         const uint16_t count = b.u16(faceOffset + 4);
         for(uint32_t i = 0; i < count; ++i) {
@@ -352,7 +354,7 @@ namespace yrfb {
 
     // GSUB 의 `vert` 기능이 가리키는 조회(단일 치환, 확장 조회 안의 단일 치환 포함)를 조회 번호 순서로 글리프에 차례로 겁니다.
     // 다른 꼴의 조회는 건너뜁니다(세로 대체는 단일 치환뿐이라는 결정, spec-10 Q4). 표가 깨졌으면 false.
-    bool readVert(const std::vector<uint8_t>& file, uint32_t faceOffset, const std::set<uint32_t>& glyphs, std::map<uint32_t, uint32_t>* out) {
+    bool readVert(const yr::Array<uint8_t>& file, uint32_t faceOffset, const std::set<uint32_t>& glyphs, std::map<uint32_t, uint32_t>* out) {
         size_t gsub, len;
         if(!findTable(file, faceOffset, "GSUB", &gsub, &len)) { return true; }
         Bytes t{ file.data() + gsub, len };
@@ -405,11 +407,11 @@ namespace yrfb {
 
     struct Vertical {
         int ascent = 0, descent = 0, lineGap = 0;
-        std::vector<std::pair<uint16_t, int16_t>> metrics;   // 글꼴 글리프 번호마다 (전진폭, 위 여백)
+        yr::Array<std::pair<uint16_t, int16_t>> metrics;   // 글꼴 글리프 번호마다 (전진폭, 위 여백)
     };
 
     // vhea·vmtx. 둘 중 하나라도 없거나 깨졌으면 false.
-    bool readVertical(const std::vector<uint8_t>& file, uint32_t faceOffset, uint32_t numGlyphs, Vertical* v) {
+    bool readVertical(const yr::Array<uint8_t>& file, uint32_t faceOffset, uint32_t numGlyphs, Vertical* v) {
         size_t vhea, vheaLen, vmtx, vmtxLen;
         if(!findTable(file, faceOffset, "vhea", &vhea, &vheaLen) || !findTable(file, faceOffset, "vmtx", &vmtx, &vmtxLen)) { return false; }
         Bytes h{ file.data() + vhea, vheaLen };
@@ -433,9 +435,9 @@ namespace yrfb {
     template<class F> void parallelFor(uint32_t count, F&& f) {
         const uint32_t threads = std::max(1u, std::min(count, std::thread::hardware_concurrency()));
         std::atomic<uint32_t> next{ 0 };
-        std::vector<std::thread> pool;
+        yr::Array<std::thread> pool;
         for(uint32_t t = 0; t < threads; ++t) {
-            pool.emplace_back([&] {
+            pool.emplaceBack([&] {
                 for(uint32_t i = next++; i < count; i = next++) { f(i); }
             });
         }
@@ -445,17 +447,17 @@ namespace yrfb {
     struct GlyphImage {
         int width = 0, height = 0;   // 여백 포함
         int offsetX = 0, offsetY = 0;
-        std::vector<uint8_t> pixels;  // width × height, 비었으면 그릴 것 없음
+        yr::Array<uint8_t> pixels;  // width × height, 비었으면 그릴 것 없음
     };
 
     struct BakedPage {
         yr::FontPage page{};
-        std::vector<uint8_t> data;
+        yr::Array<uint8_t> data;
     };
 
     bool fitsI16(int v) { return v >= -32768 && v <= 32767; }
 
-    bool encodePage(const Settings& st, const std::vector<uint8_t>& r8, uint32_t w, uint32_t h, BakedPage* out) {
+    bool encodePage(const Settings& st, const yr::Array<uint8_t>& r8, uint32_t w, uint32_t h, BakedPage* out) {
         if(st.encode == Encode::RAW) {
             out->page.encoding = yr::FontPageEncoding::RAW;
             out->page.format = TEXTURE_FORMAT_R8_UNORM;
@@ -464,11 +466,11 @@ namespace yrfb {
             out->data = r8;
             uint32_t levels = 1;
             if(st.mips) {   // 2×2 상자 거르기(가장자리는 있는 텍셀만)
-                std::vector<uint8_t> cur = r8;
+                yr::Array<uint8_t> cur = r8;
                 uint32_t cw = w, ch = h;
                 while(cw > 1 || ch > 1) {
                     const uint32_t nw = std::max(1u, cw / 2), nh = std::max(1u, ch / 2);
-                    std::vector<uint8_t> nxt(size_t(nw) * nh);
+                    yr::Array<uint8_t> nxt(size_t(nw) * nh);
                     for(uint32_t y = 0; y < nh; ++y) {
                         for(uint32_t x = 0; x < nw; ++x) {
                             uint32_t sum = 0, n = 0;
@@ -491,7 +493,7 @@ namespace yrfb {
             out->page.mipLevels = levels;
             return true;
         }
-        std::vector<uint8_t> rgba(size_t(w) * h * 4);
+        yr::Array<uint8_t> rgba(size_t(w) * h * 4);
         for(size_t i = 0; i < r8.size(); ++i) {
             rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = r8[i];
             rgba[i * 4 + 3] = 255;
@@ -504,7 +506,7 @@ namespace yrfb {
             std::fprintf(stderr, "yr_fontbake: basisu 인코딩에 실패했습니다(%ux%u).\n", w, h);
             return false;
         }
-        out->data.assign(static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + size);
+        out->data.assign(static_cast<const uint8_t*>(p), size);
         basisu::basis_free_data(p);
         basist::basisu_transcoder t;
         basist::basisu_image_info info;
@@ -520,19 +522,19 @@ namespace yrfb {
         return true;
     }
 
-    template<class T> void put(std::vector<uint8_t>& o, const std::vector<T>& v) {
+    template<class T> void put(yr::Array<uint8_t>& o, const yr::Array<T>& v) {
         const uint8_t* p = reinterpret_cast<const uint8_t*>(v.data());
         o.insert(o.end(), p, p + v.size() * sizeof(T));
     }
 
-    bool bake(const Args& args, std::vector<uint8_t>* fileOut, std::vector<std::string>* deps) {
+    bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<std::string>* deps) {
         const auto t0 = std::chrono::steady_clock::now();
         Settings st;
-        std::vector<uint32_t> codepoints;
+        yr::Array<uint32_t> codepoints;
         if(!parseSettings(args.input, &st, &codepoints)) { return false; }
-        deps->push_back(fs::absolute(fs::u8path(args.input)).generic_u8string());
-        deps->push_back(fs::absolute(st.font).generic_u8string());
-        std::vector<uint8_t> file;
+        deps->pushBack(fs::absolute(fs::u8path(args.input)).generic_u8string());
+        deps->pushBack(fs::absolute(st.font).generic_u8string());
+        yr::Array<uint8_t> file;
         if(!readFile(st.font, &file) || file.empty()) {
             std::fprintf(stderr, "%s: 글꼴을 읽을 수 없습니다.\n", st.font.u8string().c_str());
             return false;
@@ -551,12 +553,12 @@ namespace yrfb {
 
         // 글리프 모으기: .notdef + 코드 포인트의 글리프 + (세로) 그 대체 글리프.
         std::set<uint32_t> fontGlyphs{ 0 };
-        std::vector<std::pair<uint32_t, uint32_t>> cpFont;   // (코드 포인트, 글꼴 글리프)
-        std::vector<uint32_t> missing;
+        yr::Array<std::pair<uint32_t, uint32_t>> cpFont;   // (코드 포인트, 글꼴 글리프)
+        yr::Array<uint32_t> missing;
         for(uint32_t cp : codepoints) {
             const int g = stbtt_FindGlyphIndex(&info, int(cp));
-            if(g <= 0) { missing.push_back(cp); continue; }
-            cpFont.push_back({ cp, uint32_t(g) });
+            if(g <= 0) { missing.pushBack(cp); continue; }
+            cpFont.pushBack({ cp, uint32_t(g) });
             fontGlyphs.insert(uint32_t(g));
         }
         if(cpFont.empty()) {
@@ -583,7 +585,9 @@ namespace yrfb {
                 fontGlyphs.insert(s.second);
             }
         }
-        const std::vector<uint32_t> glyphs(fontGlyphs.begin(), fontGlyphs.end());   // 구운 번호 → 글꼴 번호
+        yr::Array<uint32_t> glyphs;   // 구운 번호 → 글꼴 번호
+        glyphs.reserve(fontGlyphs.size());
+        for(const uint32_t fg : fontGlyphs) { glyphs.pushBack(fg); }
         if(glyphs.size() > 0x10000) {
             std::fprintf(stderr, "%s: 글리프가 65536 개를 넘습니다(%zu).\n", args.input.c_str(), glyphs.size());
             return false;
@@ -617,7 +621,7 @@ namespace yrfb {
             h.verticalDescent = vert.descent;
             h.verticalLineGap = vert.lineGap;
         }
-        std::vector<yr::FontGlyph> glyphTable(glyphCount);
+        yr::Array<yr::FontGlyph> glyphTable(glyphCount);
         for(uint32_t i = 0; i < glyphCount; ++i) {
             int adv, lsb;
             stbtt_GetGlyphHMetrics(&info, int(glyphs[i]), &adv, &lsb);
@@ -632,10 +636,10 @@ namespace yrfb {
             }
             glyphTable[i] = { int16_t(adv), int16_t(lsb), int16_t(vadv), int16_t(tsb) };
         }
-        std::vector<yr::FontCodepoint> cpTable;
-        for(const auto& c : cpFont) { cpTable.push_back({ c.first, compact[c.second] }); }
-        std::vector<yr::FontSubstitution> subTable;
-        for(const auto& s : vertSubs) { subTable.push_back({ compact[s.first], compact[s.second] }); }
+        yr::Array<yr::FontCodepoint> cpTable;
+        for(const auto& c : cpFont) { cpTable.pushBack({ c.first, compact[c.second] }); }
+        yr::Array<yr::FontSubstitution> subTable;
+        for(const auto& s : vertSubs) { subTable.pushBack({ compact[s.first], compact[s.second] }); }
         std::sort(subTable.begin(), subTable.end(), [](const yr::FontSubstitution& a, const yr::FontSubstitution& b) { return a.from < b.from; });
 
         // 커닝: 구운 글리프의 모든 쌍. 어느 표를 쓸지는 셰이핑 엔진의 규칙을 따릅니다.
@@ -645,9 +649,9 @@ namespace yrfb {
         //   없으면: kern 표(stbtt 의 kern 읽기 = 첫 부표, 가로, format 0).
         // stbtt_GetGlyphKernAdvance 를 쓰지 않는 까닭: GPOS 표가 있기만 하면 kern 표를 보지 않고(맑은 고딕 0쌍), GPOS 는 확장 조회를
         // 읽지 않아 CJK 글꼴(유 고딕 등)의 커닝을 놓칩니다.
-        std::vector<yr::FontKerning> kernTable;
+        yr::Array<yr::FontKerning> kernTable;
         size_t gpos = 0, gposLen = 0;
-        std::vector<std::vector<size_t>> pairLookups;   // 조회마다 짝 조정 부표 자리(GPOS 기준)
+        yr::Array<yr::Array<size_t>> pairLookups;   // 조회마다 짝 조정 부표 자리(GPOS 기준)
         bool gposKern = false;
         if(findTable(file, uint32_t(faceOffset), "GPOS", &gpos, &gposLen)) {
             Bytes t{ file.data() + gpos, gposLen };
@@ -670,7 +674,7 @@ namespace yrfb {
                     const size_t lookup = lookupList + t.u16(lookupList + 2 + size_t(li) * 2);
                     const uint16_t type = t.u16(lookup);
                     const uint16_t subCount = t.u16(lookup + 4);
-                    std::vector<size_t> subs;
+                    yr::Array<size_t> subs;
                     for(uint32_t s = 0; s < subCount; ++s) {
                         size_t sub = lookup + t.u16(lookup + 6 + size_t(s) * 2);
                         uint16_t subType = type;
@@ -679,9 +683,9 @@ namespace yrfb {
                             subType = t.u16(sub + 2);
                             sub = sub + t.u32(sub + 4);
                         }
-                        if(subType == 2 && (t.u16(sub) == 1 || t.u16(sub) == 2)) { subs.push_back(sub); }
+                        if(subType == 2 && (t.u16(sub) == 1 || t.u16(sub) == 2)) { subs.pushBack(sub); }
                     }
-                    if(!subs.empty()) { pairLookups.push_back(std::move(subs)); }
+                    if(!subs.empty()) { pairLookups.pushBack(std::move(subs)); }
                 }
             }
             if(!t.ok) {
@@ -690,13 +694,13 @@ namespace yrfb {
             }
         }
         if(st.kerning && (gposKern || info.kern)) {
-            std::vector<std::vector<yr::FontKerning>> rows(glyphCount);
+            yr::Array<yr::Array<yr::FontKerning>> rows(glyphCount);
             std::atomic<bool> broken{ false };
             parallelFor(glyphCount, [&](uint32_t a) {
                 if(!gposKern) {
                     for(uint32_t b = 0; b < glyphCount; ++b) {
                         const int v = stbtt__GetGlyphKernInfoAdvance(&info, int(glyphs[a]), int(glyphs[b]));
-                        if(v) { rows[a].push_back({ (a << 16) | b, v }); }
+                        if(v) { rows[a].pushBack({ (a << 16) | b, v }); }
                     }
                     return;
                 }
@@ -723,11 +727,11 @@ namespace yrfb {
                 };
                 // 이 첫 글리프를 덮는 (조회, 부표, 커버리지 번호)만 미리 골라 둡니다.
                 struct Hit { uint32_t lookup; size_t sub; int coverage; };
-                std::vector<Hit> hits;
+                yr::Array<Hit> hits;
                 for(uint32_t l = 0; l < pairLookups.size(); ++l) {
                     for(size_t sub : pairLookups[l]) {
                         const int ci = coverageIndex(t, sub + t.u16(sub + 2), ga);
-                        if(ci >= 0) { hits.push_back({ l, sub, ci }); }
+                        if(ci >= 0) { hits.pushBack({ l, sub, ci }); }
                     }
                 }
                 if(hits.empty()) { return; }
@@ -767,7 +771,7 @@ namespace yrfb {
                         doneLookup = h.lookup;
                     }
                     if(!t.ok) { broken = true; return; }
-                    if(value) { rows[a].push_back({ (a << 16) | b, value }); }
+                    if(value) { rows[a].pushBack({ (a << 16) | b, value }); }
                 }
             });
             if(broken) {
@@ -778,15 +782,15 @@ namespace yrfb {
         }
 
         // 굽기마다 래스터 → 채우기 → 페이지
-        std::vector<yr::FontStrike> strikeTable;
-        std::vector<yr::FontGlyphRect> rectTable;
-        std::vector<BakedPage> pages;
+        yr::Array<yr::FontStrike> strikeTable;
+        yr::Array<yr::FontGlyphRect> rectTable;
+        yr::Array<BakedPage> pages;
         for(const StrikeSpec& spec : st.strikes) {
             const float scale = stbtt_ScaleForMappingEmToPixels(&info, float(spec.size));
             const bool sdf = spec.mode == yr::FontStrikeMode::SDF;
             const int pad = int(sdf ? st.sdfSpread : st.padding);
             const float pixelDistScale = 127.0f / float(st.sdfSpread);
-            std::vector<GlyphImage> images(glyphCount);
+            yr::Array<GlyphImage> images(glyphCount);
             parallelFor(glyphCount, [&](uint32_t i) {
                 const int g = int(glyphs[i]);
                 GlyphImage& im = images[i];
@@ -796,7 +800,7 @@ namespace yrfb {
                     unsigned char* p = stbtt_GetGlyphSDF(&info, scale, g, pad, 128, pixelDistScale, &w, &hh, &xo, &yo);
                     if(!p) { return; }
                     im.width = w; im.height = hh; im.offsetX = xo; im.offsetY = yo;
-                    im.pixels.assign(p, p + size_t(w) * hh);
+                    im.pixels.assign(p, size_t(w) * hh);
                     stbtt_FreeSDF(p, nullptr);
                     return;
                 }
@@ -804,7 +808,7 @@ namespace yrfb {
                 stbtt_GetGlyphBitmapBox(&info, g, scale, scale, &x0, &y0, &x1, &y1);
                 const int w = x1 - x0, hh = y1 - y0;
                 if(w <= 0 || hh <= 0) { return; }
-                std::vector<uint8_t> inner(size_t(w) * hh);
+                yr::Array<uint8_t> inner(size_t(w) * hh);
                 stbtt_MakeGlyphBitmap(&info, inner.data(), w, hh, w, scale, scale, g);
                 im.width = w + 2 * pad; im.height = hh + 2 * pad; im.offsetX = x0 - pad; im.offsetY = y0 - pad;
                 im.pixels.assign(size_t(im.width) * im.height, 0);
@@ -818,9 +822,9 @@ namespace yrfb {
             s.sdfPixelScale = sdf ? pixelDistScale / 255.0f : 0.0f;
             s.padding = uint32_t(pad);
             s.firstPage = uint32_t(pages.size());
-            std::vector<yr::FontGlyphRect> rects(glyphCount, yr::FontGlyphRect{ yr::FONT_NO_PAGE, 0, 0, 0, 0, 0, 0, 0 });
+            yr::Array<yr::FontGlyphRect> rects(glyphCount, yr::FontGlyphRect{ yr::FONT_NO_PAGE, 0, 0, 0, 0, 0, 0, 0 });
 
-            std::vector<stbrp_rect> todo;
+            yr::Array<stbrp_rect> todo;
             for(uint32_t i = 0; i < glyphCount; ++i) {
                 const GlyphImage& im = images[i];
                 if(im.pixels.empty()) { continue; }
@@ -833,17 +837,17 @@ namespace yrfb {
                 r.id = int(i);
                 r.w = im.width;
                 r.h = im.height;
-                todo.push_back(r);
+                todo.pushBack(r);
             }
-            std::vector<stbrp_node> nodes(st.pageSize);
+            yr::Array<stbrp_node> nodes(st.pageSize);
             while(!todo.empty()) {
                 stbrp_context ctx;
                 stbrp_init_target(&ctx, int(st.pageSize), int(st.pageSize), nodes.data(), int(nodes.size()));
                 stbrp_pack_rects(&ctx, todo.data(), int(todo.size()));
-                std::vector<stbrp_rect> rest;
+                yr::Array<stbrp_rect> rest;
                 uint32_t usedW = 0, usedH = 0;
                 for(const stbrp_rect& r : todo) {
-                    if(!r.was_packed) { rest.push_back(r); continue; }
+                    if(!r.was_packed) { rest.pushBack(r); continue; }
                     usedW = std::max(usedW, uint32_t(r.x + r.w));
                     usedH = std::max(usedH, uint32_t(r.y + r.h));
                 }
@@ -854,7 +858,7 @@ namespace yrfb {
                     return false;
                 }
                 const uint16_t pageIndex = uint16_t(pages.size());
-                std::vector<uint8_t> r8(size_t(pw) * ph, 0);
+                yr::Array<uint8_t> r8(size_t(pw) * ph, 0);
                 for(const stbrp_rect& r : todo) {
                     if(!r.was_packed) { continue; }
                     const GlyphImage& im = images[size_t(r.id)];
@@ -863,7 +867,7 @@ namespace yrfb {
                 }
                 BakedPage bp;
                 if(!encodePage(st, r8, pw, ph, &bp)) { return false; }
-                pages.push_back(std::move(bp));
+                pages.pushBack(std::move(bp));
                 todo.swap(rest);
                 // stbrp 는 입력 순서를 섞어 돌려주므로, 다음 페이지의 입력 순서가 굽기마다 같도록 번호로 다시 줄 세웁니다.
                 std::sort(todo.begin(), todo.end(), [](const stbrp_rect& a, const stbrp_rect& b) { return a.id < b.id; });
@@ -873,7 +877,7 @@ namespace yrfb {
                 std::fprintf(stderr, "%s: %s %u 굽기에 그릴 글리프가 없습니다.\n", args.input.c_str(), sdf ? "sdf" : "bitmap", spec.size);
                 return false;
             }
-            strikeTable.push_back(s);
+            strikeTable.pushBack(s);
             rectTable.insert(rectTable.end(), rects.begin(), rects.end());
         }
 
@@ -884,13 +888,13 @@ namespace yrfb {
         h.kerningCount = uint32_t(kernTable.size());
         h.verticalSubstitutionCount = uint32_t(subTable.size());
         h.pageCount = uint32_t(pages.size());
-        std::vector<uint8_t>& o = *fileOut;
+        yr::Array<uint8_t>& o = *fileOut;
         o.assign(sizeof(h), 0);
         put(o, strikeTable); put(o, glyphTable); put(o, rectTable); put(o, cpTable); put(o, kernTable); put(o, subTable);
         const size_t pageTable = o.size();
         o.resize(o.size() + pages.size() * sizeof(yr::FontPage));
         for(BakedPage& p : pages) {
-            while(o.size() % 4) { o.push_back(0); }
+            while(o.size() % 4) { o.pushBack(0); }
             if(o.size() + p.data.size() > 0xFFFFFFFFull) { return false; }
             p.page.offset = uint32_t(o.size());
             p.page.size = uint32_t(p.data.size());
@@ -914,7 +918,7 @@ namespace yrfb {
 
     // ---------------------------------------------------------------- 산출물
 
-    std::string makeEmbedHeader(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    std::string makeEmbedHeader(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
         std::ostringstream os;
         os << "// yr_fontbake 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
         os << "#pragma once\n#include <cstddef>\n\n";
@@ -929,7 +933,7 @@ namespace yrfb {
         return os.str();
     }
 
-    std::string makeDepfile(const std::string& output, const std::vector<std::string>& dependencies) {
+    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
         auto escape = [](const std::string& s) {
             std::string r;
             for(char c : s) {
@@ -981,7 +985,7 @@ namespace yrfb {
     }
 
     bool printInfo(const std::string& path) {
-        std::vector<uint8_t> b;
+        yr::Array<uint8_t> b;
         if(!readFile(path, &b) || b.size() < sizeof(yr::FontFileHeader)) {
             std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
             return false;
@@ -1026,8 +1030,8 @@ int main(int argc, char** argv) {
     yrfb::Args a;
     if(!yrfb::parseArgs(argc, argv, &a)) { return yrfb::usage(); }
     basisu::basisu_encoder_init();
-    std::vector<uint8_t> bytes;
-    std::vector<std::string> deps;
+    yr::Array<uint8_t> bytes;
+    yr::Array<std::string> deps;
     bool ok = yrfb::bake(a, &bytes, &deps);
     ok = ok && yrfb::writeFileAtomic(a.output, bytes.data(), bytes.size());
     if(ok && !a.header.empty()) {

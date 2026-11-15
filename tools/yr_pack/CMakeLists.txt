@@ -65,6 +65,8 @@ endforeach()
 add_executable(yr_pack
     yr_pack.cpp
     ${YRPK_ENGINE_CORE}/yr_pack_format.h
+    ${YRPK_ENGINE_CORE}/yr_array.cpp
+    ${YRPK_ENGINE_CORE}/yr_log.cpp
 )
 target_include_directories(yr_pack PRIVATE ${YRPK_ENGINE_CORE})
 target_link_libraries(yr_pack PRIVATE yrpk_zstd yrpk_lz4)

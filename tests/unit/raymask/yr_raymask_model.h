@@ -12,7 +12,7 @@
 
 #include <cmath>
 #include <cstdint>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 namespace yr {
     /// 빛 하나(엔진 SceneLightData 의 필요한 칸 — yr_scene.cpp writeLight). type 은 LightType(0 방향광·1 점·2 스폿).
@@ -41,7 +41,7 @@ namespace yr {
         /// 빛 번호 b 의 비트.
         static uint32_t bit(uint32_t light) { return 1u << (light & 31u); }
         /// 표시 비트 묶기(Link::rayShadowBits, 블록 판): 빛 번호 순서의 빛 n 개 → 단어 (n + 31) / 32 개.
-        static void pack(const RayMaskModelLight* lights, uint32_t n, std::vector<uint32_t>& out) {
+        static void pack(const RayMaskModelLight* lights, uint32_t n, Array<uint32_t>& out) {
             out.assign((n + 31u) / 32u, 0u);
             for (uint32_t j = 0; j < n; ++j) {
                 if (lights[j].flagged) { out[j >> 5] |= 1u << (j & 31u); }

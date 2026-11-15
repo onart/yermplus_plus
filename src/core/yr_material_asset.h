@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <string>
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_asset_manager.h"
 #include "yr_material_format.h"
@@ -90,8 +90,8 @@ namespace yr {
         const MaterialTexture& texture(uint32_t i) const noexcept { return textures_[i]; }
 
     private:
-        std::vector<MaterialProperty> properties_;
-        std::vector<MaterialTexture> textures_;
+        Array<MaterialProperty> properties_;
+        Array<MaterialTexture> textures_;
     };
 
     /// 실패의 세부 값은 MaterialAsset::Result.
@@ -99,8 +99,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::MATERIAL;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = MaterialAsset;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             const MaterialAsset::Result r = MaterialAsset::open(bytes.data(), bytes.size(), out);
             *detail = uint32_t(r);
             return r == MaterialAsset::Result::OK;

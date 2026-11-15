@@ -23,7 +23,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -48,12 +48,12 @@ namespace yr {
             return s;
         }
 
-        double median(std::vector<double> v) {
+        double median(Array<double> v) {
             if (v.empty()) { return 0; }
             std::sort(v.begin(), v.end());
             return v[v.size() / 2];
         }
-        double minimum(const std::vector<double>& v) { return v.empty() ? 0 : *std::min_element(v.begin(), v.end()); }
+        double minimum(const Array<double>& v) { return v.empty() ? 0 : *std::min_element(v.begin(), v.end()); }
 
         class FontPerfBlock final : public GpuTestBlock {
         public:
@@ -64,7 +64,7 @@ namespace yr {
             bool setup(PassGraph& node) override {
                 target = &node;
                 if (!pipe.create()) { YR_LOG("[fontperf] pipeline\n"); return false; }
-                std::vector<uint8_t> bytes;
+                Array<uint8_t> bytes;
                 const char* path = std::getenv("YR_GPUTEST_FONT");
                 if (path && path[0]) {
                     FILE* fp = std::fopen(path, "rb");
@@ -90,10 +90,10 @@ namespace yr {
                 const uint32_t nodeWidth = node.getPass().width();
                 options.width = float(nodeWidth > 16 ? nodeWidth - 16 : nodeWidth);
                 // 두 글이 쓰는 페이지마다 항목 하나(그 뒤 페이지 집합은 바뀌지 않음).
-                std::vector<uint16_t> pages;
+                Array<uint16_t> pages;
                 for (int t = 0; t < 2; ++t) {
                     if (!relayout(t)) { return false; }
-                    for (const GlyphQuad& q : layout.quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.push_back(q.page); } }
+                    for (const GlyphQuad& q : layout.quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
                 }
                 std::sort(pages.begin(), pages.end());
                 // 빈 항목은 경계가 없어 씬에 넣지 못하므로 글 A 로 넣고, 1 프레임에 비웁니다.
@@ -107,7 +107,7 @@ namespace yr {
                     part->t.setLocalPosition(vec2(8.0f, 8.0f));
                     part->item.source.attachTo(&part->t);
                     if (!scene.add(&part->item)) { YR_LOG("[fontperf] scene add\n"); return false; }
-                    parts.push_back(std::move(part));
+                    parts.pushBack(std::move(part));
                 }
                 tiny = Graphics::createColorCopyTarget(node.getPass(), 0, CopyTargetKind::BUFFER, 1, 1);
                 if (!tiny) { YR_LOG("[fontperf] copy target\n"); return false; }
@@ -122,9 +122,9 @@ namespace yr {
                 if (frame > 1) {
                     const double interval = std::chrono::duration<double, std::milli>(now - last).count();
                     const uint32_t f = frame - 1;   // 간격은 앞 프레임의 몫
-                    if (f > WARM && f <= 40) { frameEmpty.push_back(interval); }
-                    else if (f > 40 + WARM && f <= 80) { frameStatic.push_back(interval); }
-                    else if (f > 80 + WARM && f <= 120) { frameUpdate.push_back(interval); }
+                    if (f > WARM && f <= 40) { frameEmpty.pushBack(interval); }
+                    else if (f > 40 + WARM && f <= 80) { frameStatic.pushBack(interval); }
+                    else if (f > 80 + WARM && f <= 120) { frameUpdate.pushBack(interval); }
                 }
                 last = now;
                 for (int k = 0; k < 3; ++k) {
@@ -148,8 +148,8 @@ namespace yr {
                     const auto t2 = std::chrono::steady_clock::now();
                     if (!ok2) { failed = true; }
                     if (frame > 80 + WARM) {
-                        layoutMs.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
-                        updateMs.push_back(std::chrono::duration<double, std::milli>(t2 - t1).count());
+                        layoutMs.pushBack(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                        updateMs.pushBack(std::chrono::duration<double, std::milli>(t2 - t1).count());
                     }
                 }
             }
@@ -185,12 +185,12 @@ namespace yr {
             TextLayoutOptions options;
             std::string texts[2];
             TextLayout layout;
-            std::vector<std::unique_ptr<Part>> parts;
+            Array<std::unique_ptr<Part>> parts;
             Transform2D<> camT;
             Scene2D<> scene;
             View2D view;
             std::chrono::steady_clock::time_point last;
-            std::vector<double> frameEmpty, frameStatic, frameUpdate, layoutMs, updateMs;
+            Array<double> frameEmpty, frameStatic, frameUpdate, layoutMs, updateMs;
             struct Own { FontPerfBlock* self; int phase; };
             std::chrono::steady_clock::time_point phaseStart[3];
             double perFrame[3] = {};
@@ -223,17 +223,17 @@ namespace yr {
             }
 
             /// ASCII + 한글 음절 전부, 비트맵 16, 페이지 하나.
-            static std::vector<uint8_t> makeFont() {
+            static Array<uint8_t> makeFont() {
                 constexpr uint32_t PAGE = 256;
-                std::vector<uint32_t> cps;
-                for (uint32_t c = 0x20; c < 0x7F; ++c) { cps.push_back(c); }
-                for (uint32_t c = 0xAC00; c <= 0xD7A3; ++c) { cps.push_back(c); }
+                Array<uint32_t> cps;
+                for (uint32_t c = 0x20; c < 0x7F; ++c) { cps.pushBack(c); }
+                for (uint32_t c = 0xAC00; c <= 0xD7A3; ++c) { cps.pushBack(c); }
                 const uint32_t glyphCount = uint32_t(cps.size()) + 1;
                 FontFileHeader h{};
                 h.magic = FONT_FILE_MAGIC; h.version = FONT_FILE_VERSION;
                 h.unitsPerEm = 1000; h.ascent = 880; h.descent = -120;
                 h.glyphCount = glyphCount; h.strikeCount = 1; h.codepointCount = uint32_t(cps.size()); h.pageCount = 1;
-                std::vector<uint8_t> o(sizeof(h));
+                Array<uint8_t> o(sizeof(h));
                 auto put = [&](const void* p, size_t n) { o.insert(o.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
                 const FontStrike strike{ FontStrikeMode::BITMAP, 16.0f, 0, 0, 1, 0, 1, 0 };
                 put(&strike, sizeof(strike));
@@ -253,7 +253,7 @@ namespace yr {
                 const FontPage p{ FontPageEncoding::RAW, uint32_t(TextureFormat::R8_UNORM), PAGE, PAGE, 1, dataOffset, PAGE * PAGE };
                 put(&p, sizeof(p));
                 o.resize(dataOffset, 0);
-                for (uint32_t y = 0; y < PAGE; ++y) { for (uint32_t x = 0; x < PAGE; ++x) { o.push_back(uint8_t((x * 37 + y * 91 + x * y) & 255)); } }
+                for (uint32_t y = 0; y < PAGE; ++y) { for (uint32_t x = 0; x < PAGE; ++x) { o.pushBack(uint8_t((x * 37 + y * 91 + x * y) & 255)); } }
                 h.fileSize = uint32_t(o.size());
                 std::memcpy(o.data(), &h, sizeof(h));
                 return o;

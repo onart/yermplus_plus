@@ -721,7 +721,7 @@ namespace yr::tool {
             for (size_t i = 0; i < list.size(); ++i) {
                 std::unique_ptr<Command> one = fromJson(list.at(i), registry, error);
                 if (!one) { return nullptr; }
-                g->commands.push_back(std::move(one));
+                g->commands.pushBack(std::move(one));
             }
             return g;
         }
@@ -741,16 +741,16 @@ namespace yr::tool {
             list_.erase(list_.begin() + ptrdiff_t(at_), list_.end());
             sources_.resize(at_);
             if (saved_ != LOST && saved_ > at_) { saved_ = LOST; }
-            while (!boundaries_.empty() && boundaries_.back() > at_) { boundaries_.pop_back(); }
+            while (!boundaries_.empty() && boundaries_.back() > at_) { boundaries_.popBack(); }
         }
-        list_.push_back(std::move(command));
-        sources_.push_back(source);
+        list_.pushBack(std::move(command));
+        sources_.pushBack(source);
         ++at_;
         open_ = mergeable;
     }
 
     void History::markBoundary() {
-        if (boundaries_.empty() || boundaries_.back() != at_) { boundaries_.push_back(at_); }
+        if (boundaries_.empty() || boundaries_.back() != at_) { boundaries_.pushBack(at_); }
     }
 
     bool History::undo(StageDoc& doc) {

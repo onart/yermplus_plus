@@ -169,7 +169,7 @@ namespace yr {
             if(cp == '\n') {
                 it.kind = ITEM_NEWLINE;
                 it.glyph = FONT_NO_GLYPH;
-                items_.push_back(it);
+                items_.pushBack(it);
                 continue;
             }
             if(cp < 0x20u && cp != '\t') { continue; }   // '\r' 와 그 밖의 C0 제어 문자는 버림
@@ -221,13 +221,13 @@ namespace yr {
             }
             it.glyph = g;
             it.font = uint16_t(fi);
-            items_.push_back(it);
+            items_.pushBack(it);
         }
         Item ellipsis{};
         const bool hasEllipsis = fallback == TextOverflow::ELLIPSIS;
         if(hasEllipsis) {
             ellipsis = items_.back();
-            items_.pop_back();
+            items_.popBack();
         }
 
         // ---- 2. 줄 나누기(탐욕) + 줄이기 ----
@@ -252,8 +252,8 @@ namespace yr {
             bool ellipsis;         // 끝에 말줄임표를 놓음
             float ellipsisPen;     // 말줄임표의 펜(줄 안)
         };
-        std::vector<Span> spans;
-        std::vector<float> candidates;          // 비트맵 줄이기: 쓰인 글꼴 모두에 있는 더 작은 구운 크기(큰 것부터)
+        Array<Span> spans;
+        Array<float> candidates;          // 비트맵 줄이기: 쓰인 글꼴 모두에 있는 더 작은 구운 크기(큰 것부터)
         size_t nextCandidate = 0;
         constexpr int SHRINK_STEPS = 12;        // SDF 줄이기 이분 탐색 횟수((size − minSize) / 4096 까지)
         constexpr int SHRINK_FINAL = 1000;
@@ -273,7 +273,7 @@ namespace yr {
             while(i < count) {
                 const Item& it = items_[i];
                 if(it.kind == ITEM_NEWLINE) {
-                    spans.push_back({ lineBegin, i, extent, false, 0.0f });
+                    spans.pushBack({ lineBegin, i, extent, false, 0.0f });
                     lineBegin = i + 1;
                     i = lineBegin;
                     pen = extent = 0.0f;
@@ -297,11 +297,11 @@ namespace yr {
                 const float end = start + it.advance * sz;
                 if(o.wrap && it.kind != ITEM_SPACE && limit > 0.0f && end > limit && i > lineBegin) {
                     if(breakAt > lineBegin) {
-                        spans.push_back({ lineBegin, breakAt, breakExtent, false, 0.0f });
+                        spans.pushBack({ lineBegin, breakAt, breakExtent, false, 0.0f });
                         lineBegin = breakAt;
                     }
                     else {
-                        spans.push_back({ lineBegin, i, extent, false, 0.0f });   // 줄보다 긴 한 단어: 넘는 글자 앞에서
+                        spans.pushBack({ lineBegin, i, extent, false, 0.0f });   // 줄보다 긴 한 단어: 넘는 글자 앞에서
                         lineBegin = i;
                     }
                     i = lineBegin;
@@ -313,7 +313,7 @@ namespace yr {
                 if(it.kind != ITEM_SPACE) { extent = end; }
                 ++i;
             }
-            spans.push_back({ lineBegin, count, extent, false, 0.0f });
+            spans.pushBack({ lineBegin, count, extent, false, 0.0f });
 
             // 맞는지: 줄 방향은 가장 긴 줄, 쌓는 방향은 줄 묶음(상자 축이 0 이면 그 축은 늘 맞음).
             float longest = 0.0f;
@@ -338,7 +338,7 @@ namespace yr {
                         for(uint32_t m = 0; m < o.fontCount; ++m) {
                             if(strikes_[m] != FONT_NO_STRIKE && o.fonts[m]->findStrike(FontStrikeMode::BITMAP, st.emPixels) == FONT_NO_STRIKE) { everywhere = false; }
                         }
-                        if(everywhere) { candidates.push_back(st.emPixels); }
+                        if(everywhere) { candidates.pushBack(st.emPixels); }
                     }
                     std::sort(candidates.begin(), candidates.end(), [](float a, float b) { return a > b; });
                     candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
@@ -494,7 +494,7 @@ namespace yr {
                     }
                 }
                 if(o.collectCarets && !isEllipsis) {
-                    carets_.push_back(vertical ? TextCaret{ it.textOffset, line.x, line.y + pen } : TextCaret{ it.textOffset, line.x + pen, line.y });
+                    carets_.pushBack(vertical ? TextCaret{ it.textOffset, line.x, line.y + pen } : TextCaret{ it.textOffset, line.x + pen, line.y });
                 }
                 const Font& f = *o.fonts[it.font];
                 const uint32_t strike = strikes_[it.font];
@@ -552,7 +552,7 @@ namespace yr {
                 gq.page = r.page;
                 gq.glyph = it.glyph;
                 gq.textOffset = isEllipsis ? line.textEnd : it.textOffset;
-                quads_.push_back(gq);
+                quads_.pushBack(gq);
             }
             line.quadCount = uint32_t(quads_.size()) - line.firstQuad;
             if(o.collectCarets) {
@@ -562,9 +562,9 @@ namespace yr {
                     const TextCaret& lastCaret = carets_.back();
                     pe = (vertical ? lastCaret.y - line.y : lastCaret.x - line.x) + items_[sp.end - 1].advance * sz;
                 }
-                carets_.push_back(vertical ? TextCaret{ line.textEnd, line.x, line.y + pe } : TextCaret{ line.textEnd, line.x + pe, line.y });
+                carets_.pushBack(vertical ? TextCaret{ line.textEnd, line.x, line.y + pe } : TextCaret{ line.textEnd, line.x + pe, line.y });
             }
-            lines_.push_back(line);
+            lines_.pushBack(line);
         }
 
         // ---- 5. 자르기: 상자 밖을 잘라 냄(uv 도 같은 비율로). 상자 축이 0 이면 그 축은 자르지 않음 ----

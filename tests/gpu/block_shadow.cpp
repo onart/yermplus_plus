@@ -22,7 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -287,13 +287,13 @@ namespace yr {
             }
             static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
+                Array<V> vtx;
+                Array<uint16_t> idx;
                 for (int f = 0; f < faces; ++f) {
                     const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
                     const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
                     const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+                    for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
                     const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), q, q + 6);
                 }

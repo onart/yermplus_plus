@@ -1,7 +1,7 @@
 #include "yr_generic_update.h"
 
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 
 namespace yr {
 
@@ -47,8 +47,8 @@ namespace yr {
 
         /// 타입별 셀 풀의 트림 함수. 타입 수가 고정이라 한 번 들어오면 빠지지 않습니다(동적 꼴은 내리는 모듈의 것을
         /// detail::forgetModuleCode 가 뺌 — 다시 올린 모듈이 자기 것을 다시 등록).
-        std::vector<void (*)()>& poolTrims() {
-            static std::vector<void (*)()> v;
+        Array<void (*)()>& poolTrims() {
+            static Array<void (*)()> v;
             return v;
         }
 
@@ -86,7 +86,7 @@ namespace yr {
     }
 
     void ManagedManager::registerPoolTrim(void (*trim)()) {
-        poolTrims().push_back(trim);
+        poolTrims().pushBack(trim);
     }
 
     void ManagerManager::ensurePasses() {

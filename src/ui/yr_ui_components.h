@@ -92,7 +92,7 @@
 
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_gfx_resource.h"
 #include "../font/yr_text_layout.h"
@@ -253,8 +253,8 @@ namespace yr::ui {
         /// 범위 밖이면 그대로.
         void setSelected(uint32_t index);
         /// 항목을 코드로 둡니다(마크업의 option 대신). 펼쳐 있으면 닫습니다.
-        void setOptions(const std::vector<std::string>& options);
-        const std::vector<std::string>& options() const noexcept { return options_; }
+        void setOptions(const Array<std::string>& options);
+        const Array<std::string>& options() const noexcept { return options_; }
         bool isOpen() const noexcept { return list_ != nullptr; }
         void open();
         void close();
@@ -265,7 +265,7 @@ namespace yr::ui {
         void click() override;
 
     private:
-        std::vector<std::string> options_;
+        Array<std::string> options_;
         bool codeOptions_ = false;
         uint32_t selected_ = 0;
         std::string selectedText_;
@@ -306,12 +306,12 @@ namespace yr::ui {
         /// 붙이기(ui::Input 이 클립보드 글을 받아 부름).
         void pasteText(std::string_view textu8);
 
-        std::vector<char32_t> chars_;     // 확정 글
+        Array<char32_t> chars_;     // 확정 글
         std::string value_;               // chars_ 의 UTF-8
         std::string valueText_;           // 마지막으로 따른 text 속성 글
         bool followed_ = false;           // text 속성을 한 번이라도 따랐는지
         uint32_t caret_ = 0, anchor_ = 0; // 코드 포인트 번호(선택 = 둘 사이)
-        std::vector<char32_t> comp_;      // 조합 중 글(캐럿 자리에 보임)
+        Array<char32_t> comp_;      // 조합 중 글(캐럿 자리에 보임)
         uint32_t compCursor_ = 0;
         bool shift_ = false, ctrl_ = false, pressing_ = false;
         int64_t pointer_ = 0;
@@ -378,7 +378,7 @@ namespace yr::ui {
         /// 끄는 동안의 겹(스타일 없는 panel — 층): 유령(text.dock-ghost)과 안내 칸들(panel.dock-guide, 칸이 모자라면 늘림).
         Element* overlay_ = nullptr;
         Element* ghost_ = nullptr;
-        std::vector<Element*> guides_;
+        Array<Element*> guides_;
         /// 마지막 움직임에 놓을 자리가 있었는지(커서 모양).
         bool dropOk_ = false;
         uint32_t selected_ = 0;
@@ -396,7 +396,7 @@ namespace yr::ui {
     class ContextMenu : public Element {
     public:
         /// 대상 좌표 pos 에 items 를 띄웁니다(열려 있으면 닫고 다시). 항목이 없으면 아무 일 없음.
-        void open(vec2 pos, const std::vector<std::string>& items);
+        void open(vec2 pos, const Array<std::string>& items);
         void close();
         bool isOpen() const noexcept { return open_; }
         /// 열린 메뉴의 항목 하나를 켜고 끕니다(범위 밖이면 아무 일 없음).
@@ -456,12 +456,12 @@ namespace yr::ui {
         };
         /// 보이는 행 목록을 다시 셈(rowsDirty_ 일 때).
         void buildRows() const;
-        std::vector<Item> items_;
-        std::vector<uint32_t> free_;
+        Array<Item> items_;
+        Array<uint32_t> free_;
         uint32_t firstRoot_ = NONE, lastRoot_ = NONE;
         uint32_t selected_ = NONE;
-        mutable std::vector<uint32_t> rows_;
-        mutable std::vector<uint32_t> depths_;
+        mutable Array<uint32_t> rows_;
+        mutable Array<uint32_t> depths_;
         mutable bool rowsDirty_ = true;
         float rowHeight_ = 20, indent_ = 16, scroll_ = 0;
         uint32_t selectionColor_ = 0x80CC6633u, arrowColor_ = 0xFFFFFFFFu;

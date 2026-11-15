@@ -17,7 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::detail {
 
@@ -95,7 +95,7 @@ namespace yr::detail {
         vec2 cursor;
         vec2 scroll;
         int32_t scrollFrame = 0;
-        std::vector<KeyInput> frameKeys;
+        Array<KeyInput> frameKeys;
         int32_t frameKeysFrame = 0;
         Touch touches[Touch::MAX_TOUCHES];
         int64_t nativeTouchId[Touch::MAX_TOUCHES]{};   // 칸별 플랫폼 포인터 번호(쓰는 동안만 의미)
@@ -108,22 +108,22 @@ namespace yr::detail {
         bool sizeKnown = false;
 
         // ---- 문자·클립보드 ----
-        std::vector<char32_t> frameText;
+        Array<char32_t> frameText;
         int32_t frameTextFrame = 0;
         TicketVector<TextCallback, 4> textCallbacks;
         /// requestClipboardText 가 쌓은 것. 플랫폼 구현이 pollEvents 안에서 글을 얻어 deliverClipboard 로 넘깁니다.
-        std::vector<ClipboardCallback> clipboardRequests;
+        Array<ClipboardCallback> clipboardRequests;
 
         // ---- 조합(P6) ----
         /// 지금 조합 중인 글(프레임과 무관하게 이어짐 — 플랫폼이 inputComposition 으로 바꿈).
-        std::vector<char32_t> composing;
+        Array<char32_t> composing;
         uint32_t composingCursor = 0;
         /// 손조합 창의 한/영 상태(PC 만 씀).
         bool hangulMode = false;
 
         // ---- 파일 놓기(PC) ----
         /// 끌어다 놓인 파일 경로(UTF-8). takeDroppedFiles 가 꺼냅니다.
-        std::vector<std::string> droppedFiles;
+        Array<std::string> droppedFiles;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };

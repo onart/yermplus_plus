@@ -41,7 +41,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_stage_record.h"
 #include "yr_tmp.h"
@@ -133,12 +133,12 @@ namespace yr {
     struct StageFieldDesc {
         std::string name;
         /// 판이 오르며 바뀐 옛 이름. 읽을 때 지금 이름으로 옮깁니다.
-        std::vector<std::string> oldNames;
+        Array<std::string> oldNames;
         StageFieldType type = StageFieldType::BOOL;
         /// ENUM 의 밑 타입 크기(1·2·4·8)와 부호.
         uint8_t enumBytes = 0;
         bool enumSigned = false;
-        std::vector<StageEnumName> enumNames;
+        Array<StageEnumName> enumNames;
         /// 부품 객체 → 칸 주소. nullptr 이면 접근자 칸(set·get)입니다.
         void* (*address)(void* part) = nullptr;
         /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:
@@ -158,7 +158,7 @@ namespace yr {
         /// ASSET: 받은 hold 가 더 받아야 할 것을 out 에 적습니다(있으면). 장이 그것들을 주문하고 끝날 때마다 assetJoin(hold, 번호, 받은 것)
         /// 으로 넣습니다. 모두 받을 때까지 놓지 않고, 하나라도 못 받으면 이 칸의 애셋이 실패입니다(그 부품만 붙이지 않음).
         /// 관리자가 없는 길(place)에서는 더 받을 것이 있으면 실패입니다.
-        void (*assetMore)(const StageAssetHold* hold, std::vector<StageAssetNeed>* out) = nullptr;
+        void (*assetMore)(const StageAssetHold* hold, Array<StageAssetNeed>* out) = nullptr;
         void (*assetJoin)(StageAssetHold* hold, size_t index, const StageAssetHold* more) = nullptr;
         /// 편집 UI 힌트(yr_ui_hint.h). 꼬리표를 준 field·enumField·property·enumProperty 가 채웁니다.
         UiHint hint;
@@ -211,7 +211,7 @@ namespace yr {
             std::string name;
             /// typeId<T>().
             size_t typeId = 0;
-            std::vector<StageFieldDesc> fields;
+            Array<StageFieldDesc> fields;
             /// 등록한 쪽의 맥락(빌트인은 StageSceneContext). add·finish·칸의 assetLocal 에 건넵니다. 사용자 부품은 nullptr.
             void* context = nullptr;
             /// 엔티티에 붙이고(있으면 그것) 객체 주소를 돌려줌. 다음 dense 변경 전까지 유효합니다.
@@ -225,7 +225,7 @@ namespace yr {
             /// 노드 순 → 부품 순으로 부릅니다. 아이를 out 에 적고 돌려준 값이 false 면 칸 오류(BAD_VALUE)이고 아무것도 펼치지 않습니다.
             /// 장은 아이마다 엔티티·노드를 만들어(열쇠는 StageExpandNode 참고) 차례로 expandBuild(번호, 아이, 아이의 부모 엔티티)를
             /// 부릅니다(false 면 칸 오류). 펼친 노드는 find·parent·detach 에 들고, write 는 쓰지 않습니다(펼친 부품의 칸만으로 다시 만듦).
-            bool (*expand)(void* context, void* part, const Entity& e, std::vector<StageExpandNode>* out) = nullptr;
+            bool (*expand)(void* context, void* part, const Entity& e, Array<StageExpandNode>* out) = nullptr;
             /// part 는 부를 때마다 다시 찾은 펼친 노드의 부품입니다(앞 부름이 같은 컴포넌트를 아이에 붙여 dense 가 움직일 수 있음).
             bool (*expandBuild)(void* context, void* part, size_t index, const Entity& child, const Entity& parent) = nullptr;
             /// onReady 가 있으면 그것을 부름. 없으면 nullptr.
@@ -275,7 +275,7 @@ namespace yr {
     private:
         const Part* findType(size_t id) const;
 
-        std::vector<std::unique_ptr<Part>> parts;
+        Array<std::unique_ptr<Part>> parts;
         std::unordered_map<std::string, size_t> byName;
         bool editing_ = false;
     };
@@ -296,7 +296,7 @@ namespace yr {
     /// 안의 참조 칸과 바깥에서 갈래를 가리키던 참조 칸입니다(되살릴 때 insert 에 넘김).
     struct StageCut {
         std::string fragment;
-        std::vector<StageLink> links;
+        Array<StageLink> links;
     };
 
     /// 초기화의 장. 노드마다 ScopedEntity 를 들고, 소멸하거나 unload 하면 놓습니다(엔티티가 죽음).
@@ -456,7 +456,7 @@ namespace yr {
         /// 애셋 칸은 assets 가 있으면 그 자리에서 기다려 받습니다. links 가 있으면 놓은 뒤 다시 잇습니다. 비었거나(EMPTY·UNLOADED·FAILED)
         /// 놓인 장에서 됩니다. 놓은 첫 뿌리의 칸 번호, 로드 오류(열쇠 겹침 등)면 아무것도 남기지 않고 NONE.
         uint32_t insert(uint32_t parent, uint32_t position, const StageRecord& fragment, const StageRegistry& registry, AssetManager* assets,
-                        const std::vector<StageLink>* links = nullptr);
+                        const Array<StageLink>* links = nullptr);
         /// 고칠 수 있는 노드의 갈래를 뺍니다(엔티티가 죽음). out 에 조각·참조를 씁니다. bound 를 주면 조각을 해석해 품기까지 이은 기록도
         /// 씁니다(다시 놓기용). 성공하면 true.
         bool remove(uint32_t node, const StageRegistry& registry, StageCut* out, StageRecord* bound = nullptr);
@@ -533,15 +533,15 @@ namespace yr {
         /// 놓기 몸통(애셋 슬롯이 다 끝난 뒤). append 면 있는 노드를 두고 뒤에 덧붙이며(insert) 뿌리의 부모는 attach 입니다.
         bool placeRecord(const StageRecord& record, const StageRegistry& registry, bool append = false, int32_t attach = -1);
         /// 노드 칸을 옮깁니다(remap[옛 번호] = 새 번호, NONE 이면 버림 — 엔티티가 죽음). 부모·품은 번호·열쇠 표·애셋 경로를 고칩니다.
-        void shiftNodes(const std::vector<uint32_t>& remap);
+        void shiftNodes(const Array<uint32_t>& remap);
 
-        std::vector<Node> nodes;
+        Array<Node> nodes;
         /// 노드마다 붙인 부품(firstPart·partCount 로 나눔).
-        std::vector<const StageRegistry::Part*> parts;
+        Array<const StageRegistry::Part*> parts;
         std::unordered_map<uint64_t, uint32_t> byKey;
-        std::vector<std::unique_ptr<AssetSlot>> assetSlots;
+        Array<std::unique_ptr<AssetSlot>> assetSlots;
         uint32_t assetsLeft = 0;
-        std::vector<AssetPath> assetPaths;
+        Array<AssetPath> assetPaths;
         const StageRegistry* pendingRegistry = nullptr;
         /// insert 가 애셋을 모으는 중(모으기가 있는 슬롯·경로를 지우지 않음).
         bool appending = false;
@@ -569,7 +569,7 @@ namespace yr {
         static_assert(!std::is_enum_v<U>, "enum 칸은 StageRegistry::enumField 로 등록합니다");
         StageFieldDesc d;
         d.name = name;
-        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        for (const char* o : oldNames) { d.oldNames.emplaceBack(o); }
         if constexpr (detail::StageAssetRefOf<U>::VALUE) {
             using T = typename detail::StageAssetRefOf<U>::Type;
             d.type = StageFieldType::ASSET;
@@ -597,7 +597,7 @@ namespace yr {
                       "접근자 칸 형식이 아닙니다(bool·int32·uint32·float·vec2~4·quat·string, enum 은 enumProperty)");
         StageFieldDesc d;
         d.name = name;
-        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        for (const char* o : oldNames) { d.oldNames.emplaceBack(o); }
         d.type = detail::StageFieldTypeOf<U>::VALUE;
         d.set = +[](void* part, const void* value) -> bool { return Set(*static_cast<C*>(part), *static_cast<const U*>(value)); };
         d.get = +[](const void* part, void* value) { *static_cast<U*>(value) = Get(*static_cast<const C*>(part)); };
@@ -613,11 +613,11 @@ namespace yr {
         static_assert(std::is_same_v<decltype(Get), U (*)(const C&)>, "Get 은 U(const C&) 이어야 합니다");
         StageFieldDesc d;
         d.name = name;
-        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        for (const char* o : oldNames) { d.oldNames.emplaceBack(o); }
         d.type = StageFieldType::ENUM;
         d.enumBytes = uint8_t(sizeof(U));
         d.enumSigned = std::is_signed_v<std::underlying_type_t<U>>;
-        d.enumNames.assign(names.begin(), names.end());
+        d.enumNames.assign(names.begin(), names.size());
         d.set = +[](void* part, const void* value) -> bool { return Set(*static_cast<C*>(part), U(*static_cast<const int64_t*>(value))); };
         d.get = +[](const void* part, void* value) { *static_cast<int64_t*>(value) = int64_t(Get(*static_cast<const C*>(part))); };
         return d;
@@ -631,11 +631,11 @@ namespace yr {
         static_assert(std::is_enum_v<U>, "enumField 는 enum 멤버에만 씁니다");
         StageFieldDesc d;
         d.name = name;
-        for (const char* o : oldNames) { d.oldNames.emplace_back(o); }
+        for (const char* o : oldNames) { d.oldNames.emplaceBack(o); }
         d.type = StageFieldType::ENUM;
         d.enumBytes = uint8_t(sizeof(U));
         d.enumSigned = std::is_signed_v<std::underlying_type_t<U>>;
-        d.enumNames.assign(names.begin(), names.end());
+        d.enumNames.assign(names.begin(), names.size());
         d.address = +[](void* part) -> void* { return &(static_cast<C*>(part)->*M); };
         return d;
     }
@@ -645,7 +645,7 @@ namespace yr {
         Part p;
         p.name = name ? name : "";
         p.typeId = typeId<T>();
-        p.fields.assign(fields.begin(), fields.end());
+        p.fields.assign(fields.begin(), fields.size());
         if (editing_) {
             // 편집 표식: update 를 돌리지 않고 준비 훅을 부르지 않음
             p.add = +[](void*, const Entity& e) -> void* { return e.addComponent<T, NEVER, priority, reap>().operator->(); };

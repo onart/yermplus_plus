@@ -25,7 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -195,7 +195,7 @@ namespace yr {
             View3D rejectView;
             CopyTarget hdrCopies[CHECKS], outCopies[CHECKS];
             Reader readers[CHECKS * 2];
-            std::vector<float> hdrData[CHECKS], outData[CHECKS];
+            Array<float> hdrData[CHECKS], outData[CHECKS];
             float checkCam[CHECKS]{};
             float camX = 0.0f, boxY = 0.0f;
             bool used[41]{};
@@ -268,18 +268,18 @@ namespace yr {
             /// 체커 칸 중 (x + y) 홀짝이 parity 인 것들(z = 6).
             static Mesh checkerMesh(int parity) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
+                Array<V> vtx;
+                Array<uint16_t> idx;
                 for (int y = CHECKER_Y0; y < CHECKER_Y1; ++y) {
                     for (int x = CHECKER_X0; x < CHECKER_X1; ++x) {
                         if (((x + y) & 1) != parity) { continue; }
                         const uint16_t b = uint16_t(vtx.size());
                         const float x0 = float(x), x1 = float(x + 1), y0 = float(y), y1 = float(y + 1);
-                        vtx.push_back({ x0, y0, 6, 0, 0, -1, 0, 0, 0, 0, 0, 1 });
-                        vtx.push_back({ x0, y1, 6, 0, 0, -1, 0, 1, 0, 0, 0, 1 });
-                        vtx.push_back({ x1, y1, 6, 0, 0, -1, 1, 1, 0, 0, 0, 1 });
-                        vtx.push_back({ x1, y0, 6, 0, 0, -1, 1, 0, 0, 0, 0, 1 });
-                        for (uint16_t k : { 0, 1, 2, 0, 2, 3 }) { idx.push_back(uint16_t(b + k)); }
+                        vtx.pushBack({ x0, y0, 6, 0, 0, -1, 0, 0, 0, 0, 0, 1 });
+                        vtx.pushBack({ x0, y1, 6, 0, 0, -1, 0, 1, 0, 0, 0, 1 });
+                        vtx.pushBack({ x1, y1, 6, 0, 0, -1, 1, 1, 0, 0, 0, 1 });
+                        vtx.pushBack({ x1, y0, 6, 0, 0, -1, 1, 0, 0, 0, 0, 1 });
+                        for (uint16_t k : { 0, 1, 2, 0, 2, 3 }) { idx.pushBack(uint16_t(b + k)); }
                     }
                 }
                 MeshCreationOptions mo;
@@ -320,7 +320,7 @@ namespace yr {
                     self->bad[q->check] += 1000;
                     return;
                 }
-                std::vector<float> v(size_t(self->W) * self->H * 3);
+                Array<float> v(size_t(self->W) * self->H * 3);
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
                 for (uint32_t y = 0; y < self->H; ++y) {
                     for (uint32_t x = 0; x < self->W; ++x) {
@@ -331,7 +331,7 @@ namespace yr {
                 if (!self->hdrData[q->check].empty() && !self->outData[q->check].empty()) { self->evaluate(q->check); }
             }
 
-            const float* at(const std::vector<float>& v, int x, int y) const {
+            const float* at(const Array<float>& v, int x, int y) const {
                 x = std::min(std::max(x, 0), int(W) - 1);
                 y = std::min(std::max(y, 0), int(H) - 1);
                 return &v[(size_t(y) * W + size_t(x)) * 3];
@@ -345,9 +345,9 @@ namespace yr {
                 return std::fabs(lx) <= BOX_HALF && std::fabs(ly) <= BOX_HALF;
             }
 
-            std::vector<float> sim;          // C: CPU 로 되풀이한 프레임 30 TAA(선형)
-            std::vector<uint8_t> simMask;    // 픽셀마다 8 지터 표본의 상자 덮임 비트
-            std::vector<uint8_t> simFloor;   // 픽셀의 바닥 체커 색 번호
+            Array<float> sim;          // C: CPU 로 되풀이한 프레임 30 TAA(선형)
+            Array<uint8_t> simMask;    // 픽셀마다 8 지터 표본의 상자 덮임 비트
+            Array<uint8_t> simFloor;   // 픽셀의 바닥 체커 색 번호
 
             static float toHalf(float v) {   // RGBA16_FLOAT 저장 반올림(가까운 짝수, 정규 범위만)
                 if (v == 0.0f || !std::isfinite(v)) { return v; }
@@ -377,7 +377,7 @@ namespace yr {
                         }
                     }
                 }
-                std::vector<float> cur(n * 3), out(n * 3);
+                Array<float> cur(n * 3), out(n * 3);
                 for (uint32_t f = 11; f <= 30; ++f) {
                     const uint32_t bit = (f - 11) % 8;
                     for (size_t p = 0; p < n; ++p) {
@@ -385,7 +385,7 @@ namespace yr {
                         cur[p * 3] = c.x; cur[p * 3 + 1] = c.y; cur[p * 3 + 2] = c.z;
                     }
                     if (f == 11) { out = cur; for (float& v : out) { v = toHalf(v); } continue; }
-                    std::vector<float> next(n * 3);
+                    Array<float> next(n * 3);
                     for (uint32_t y = 0; y < H; ++y) {
                         for (uint32_t x = 0; x < W; ++x) {
                             const float* cc = at(cur, int(x), int(y));
@@ -421,14 +421,14 @@ namespace yr {
                 sim = out;
             }
 
-            std::vector<float> simB[2], simBCurrent[2];   // B: CPU 로 되풀이한 프레임 9·10 TAA 와 그 이번 색(선형)
+            Array<float> simB[2], simBCurrent[2];   // B: CPU 로 되풀이한 프레임 9·10 TAA 와 그 이번 색(선형)
 
             /// 프레임 4(정지 — 결과 = 이번 색) 다음 5 ~ 10 을 taa.frag 와 같은 식으로 되풀이. 이번 색·깊이는 픽셀 가운데의 해석적 덮임(상자가
             /// 가까움), 모션은 상자 (0, +3)·바닥 (+1.5, 0) 물리 픽셀(지난 − 이번). 기록은 Catmull-Rom 다섯 탭을 쌍선형(가장자리 고정)으로 읽음.
             void simulateB() {
                 const size_t n = size_t(W) * H;
-                std::vector<float> cur(n * 3), out(n * 3);
-                std::vector<uint8_t> box(n);
+                Array<float> cur(n * 3), out(n * 3);
+                Array<uint8_t> box(n);
                 const float c = std::cos(BOX_TURN), sn = std::sin(BOX_TURN);
                 for (uint32_t f = 4; f <= 10; ++f) {
                     const float camF = 1.5f / PX * float(f - 4), boxF = 4.0f + 3.0f / PX * float(f - 4);
@@ -445,7 +445,7 @@ namespace yr {
                     }
                     if (f >= 9) { simBCurrent[f - 9] = cur; }
                     if (f == 4) { out = cur; for (float& v : out) { v = toHalf(v); } continue; }
-                    std::vector<float> next(n * 3);
+                    Array<float> next(n * 3);
                     for (uint32_t y = 0; y < H; ++y) {
                         for (uint32_t x = 0; x < W; ++x) {
                             const float* cc = at(cur, int(x), int(y));
@@ -515,8 +515,8 @@ namespace yr {
             }
 
             void evaluate(uint32_t i) {
-                const std::vector<float>& h = hdrData[i];
-                const std::vector<float>& o = outData[i];
+                const Array<float>& h = hdrData[i];
+                const Array<float>& o = outData[i];
                 const uint32_t frame = CHECK_FRAMES[i];
                 // 상자가 쓸고 가는 열(B): 상자 중심 x = 화면 가운데(128 px) ± 반대각선 + 여유
                 if (frame == 30) { simulate(checkCam[i]); }
@@ -548,7 +548,7 @@ namespace yr {
                             continue;
                         }
                         if (frame == 9 || frame == 10) {   // B: CPU 로 되풀이한 TAA, HDR 은 해석적 이번 색
-                            const std::vector<float>& sb = simB[frame - 9];
+                            const Array<float>& sb = simB[frame - 9];
                             const float* want = &sb[(size_t(y) * W + x) * 3];
 #ifdef __ANDROID__
                             // S23(Adreno) 는 움직이는 상자 가장자리에서 최대 0.023 다름(쌍선형 부분 텍셀 정밀도로 추정, 원인 미확정 —

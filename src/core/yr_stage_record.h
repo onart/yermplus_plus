@@ -38,7 +38,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "yr_array.h"
 
 #include "../math/yr_math.h"
 #include "yr_asset_manager.h"
@@ -122,14 +122,14 @@ namespace yr {
 
     struct StagePartRecord {
         std::string type;
-        std::vector<StageFieldRecord> fields;
+        Array<StageFieldRecord> fields;
     };
 
     /// 품은 장의 칸 덮어쓰기. node 는 품은 장 안의 열쇠(더 깊이 품었으면 "a/b" 경로)입니다.
     struct StageOverrideRecord {
         std::string node;
         std::string type;
-        std::vector<StageFieldRecord> fields;
+        Array<StageFieldRecord> fields;
     };
 
     struct StageNodeRecord {
@@ -139,10 +139,10 @@ namespace yr {
         uint64_t id = 0;
         /// 같은 기록 안 부모 노드 번호(자기보다 앞). -1 = 뿌리.
         int32_t parent = -1;
-        std::vector<StagePartRecord> parts;
+        Array<StagePartRecord> parts;
         /// 품은 장 경로. 빈 것 = 품지 않음.
         std::string embed;
-        std::vector<StageOverrideRecord> overrides;
+        Array<StageOverrideRecord> overrides;
     };
 
     /// 장 파일의 해석 결과. 노드는 전위 순(부모가 자식보다 앞)입니다.
@@ -191,7 +191,7 @@ namespace yr {
         std::string write() const;
 
         /// 품은 장들의 식별자(경로가 같으면 하나).
-        void dependencies(std::vector<AssetId>* out) const;
+        void dependencies(Array<AssetId>* out) const;
         /// 애셋 관리자의 create 자리에서 의존 핸들을 붙잡고 노드마다 품은 기록을 잇습니다. 하나라도 없으면 false.
         template<bool MT> bool bind(const detail::AssetDepsOf<MT>& deps);
         /// 코드 빌더용: 노드 하나에 품은 기록을 직접 잇습니다(핸들을 붙잡음).
@@ -206,14 +206,14 @@ namespace yr {
         const StageRecord* embedded(size_t node) const { return node < embeds.size() ? embeds[node] : nullptr; }
 
         uint32_t version = STAGE_FILE_VERSION;
-        std::vector<StageNodeRecord> nodes;
+        Array<StageNodeRecord> nodes;
 
     private:
         /// 노드마다 품은 기록(nodes 와 길이가 같거나 빔).
-        std::vector<const StageRecord*> embeds;
+        Array<const StageRecord*> embeds;
         /// 품은 기록의 핸들(타입 지운 꼴, MT 판 둘 다)과 각 핸들을 이은 노드 번호(holders 와 길이가 같음).
-        std::vector<std::unique_ptr<detail::ErasedRef>> holders;
-        std::vector<uint32_t> holderNodes;
+        Array<std::unique_ptr<detail::ErasedRef>> holders;
+        Array<uint32_t> holderNodes;
     };
 
     /// 코드 빌더: 같은 내부 기록을 만들거나(빈 것에서) 덧붙입니다(파일 기록에서). 절차적 배치용입니다.
@@ -260,14 +260,14 @@ namespace yr {
     private:
         StageRecord record;
         /// 다음 set 이 들어갈 칸 목록. addPart·addOverride 전이면 nullptr.
-        std::vector<StageFieldRecord>* target = nullptr;
+        Array<StageFieldRecord>* target = nullptr;
     };
 
     template<> struct AssetLoader<StageRecord> {
         static constexpr AssetType TYPE = AssetType::STAGE;
         static constexpr bool HAS_DEPENDENCIES = true;
         using Staged = StageRecord;
-        static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
             StageRecord r;
             uint32_t line = 0;
             const StageRecord::Result result = StageRecord::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &r, &line);
@@ -276,7 +276,7 @@ namespace yr {
             r.dependencies(out);
             return true;
         }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             uint32_t line = 0;
             const StageRecord::Result result = StageRecord::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
             *detail = uint32_t(result) | (line << 8);
@@ -305,8 +305,8 @@ namespace yr {
                 auto r = deps.template get<StageRecord>(i);
                 if (!r.get()) { return false; }
                 embeds[n] = r.get();
-                holders.emplace_back(new detail::RefHolder<StageRecord, MT>(std::move(r)));
-                holderNodes.push_back(uint32_t(n));
+                holders.emplaceBack(new detail::RefHolder<StageRecord, MT>(std::move(r)));
+                holderNodes.pushBack(uint32_t(n));
                 break;
             }
             if (!embeds[n]) { return false; }

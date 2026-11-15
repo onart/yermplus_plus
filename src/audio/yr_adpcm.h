@@ -11,7 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::detail {
 
@@ -28,7 +28,7 @@ namespace yr::detail {
     }
 
     /// 인터리브 float PCM(frames × channels, [-1, 1]) 을 블록들로 압축합니다.
-    std::vector<uint8_t> adpcmEncode(const float* pcm, uint64_t frames, uint32_t channels);
+    Array<uint8_t> adpcmEncode(const float* pcm, uint64_t frames, uint32_t channels);
 
     /// PCM → ADPCM 손실. 원본은 [-1, 1] 로 자른 값 기준이고, 채운 꼬리는 세지 않습니다.
     struct AdpcmLoss {

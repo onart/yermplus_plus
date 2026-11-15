@@ -21,30 +21,30 @@ namespace yr::tool {
         top->kind = DockNode::Kind::SPLIT;
         top->ratio = 0.2f;
         top->first = std::make_unique<DockNode>();
-        top->first->panels.push_back("tree");
+        top->first->panels.pushBack("tree");
         top->second = std::make_unique<DockNode>();
         DockNode* right = top->second.get();
         right->kind = DockNode::Kind::SPLIT;
         right->ratio = 0.75f;
         right->second = std::make_unique<DockNode>();
-        right->second->panels.push_back("inspector");
+        right->second->panels.pushBack("inspector");
         right->first = std::make_unique<DockNode>();
         DockNode* centre = right->first.get();
         centre->kind = DockNode::Kind::SPLIT;
         centre->column = true;
         centre->ratio = 0.7f;
         centre->first = std::make_unique<DockNode>();
-        centre->first->panels.push_back("viewport");
+        centre->first->panels.pushBack("viewport");
         centre->second = std::make_unique<DockNode>();
-        centre->second->panels.push_back("log");
-        centre->second->panels.push_back("game");
+        centre->second->panels.pushBack("log");
+        centre->second->panels.pushBack("game");
         return top;
     }
 
-    bool Settings::parse(const std::string& text, std::vector<std::string>* issues) {
+    bool Settings::parse(const std::string& text, Array<std::string>* issues) {
         const Json j = Json::parse(text.data(), text.size());
         if (j.isDiscarded() || !j.isObject()) {
-            issues->push_back("json");
+            issues->pushBack("json");
             *this = Settings();
             return false;
         }
@@ -53,7 +53,7 @@ namespace yr::tool {
             const std::string& key = j.keyAt(ki);
             const Json& v = j.at(ki);
             if (key == "version") {
-                if (!v.isInteger() || v.asInt64() < 1 || v.asInt64() > VERSION) { issues->push_back("version"); }
+                if (!v.isInteger() || v.asInt64() < 1 || v.asInt64() > VERSION) { issues->pushBack("version"); }
             }
             else if (key == "window") {
                 // width·height 는 꼭, x·y 는 둘 다 있거나 둘 다 없음, maximized·fullscreen 은 있으면 참거짓. 그 밖의 칸이 있으면 틀림.
@@ -79,19 +79,19 @@ namespace yr::tool {
                     maximized = mx && mx->asBool();
                     fullscreen = fs && fs->asBool();
                 }
-                else { issues->push_back("window"); }
+                else { issues->pushBack("window"); }
             }
             else if (key == "recent") {
-                std::vector<std::string> r;
+                Array<std::string> r;
                 bool ok = v.isArray();
                 for (size_t i = 0; ok && i < v.size(); ++i) {
                     ok = v.at(i).isString() && v.at(i).asString()[0] != '\0';
                     if (ok && std::find(r.begin(), r.end(), v.at(i).asString()) == r.end() && r.size() < MAX_RECENT) {
-                        r.push_back(v.at(i).asString());
+                        r.pushBack(v.at(i).asString());
                     }
                 }
                 if (ok) { recent = std::move(r); }
-                else { issues->push_back("recent"); }
+                else { issues->pushBack("recent"); }
             }
             else if (key == "log") {
                 const Json* show = v.find("show");
@@ -110,16 +110,16 @@ namespace yr::tool {
                     showWarning = warning;
                     showFailure = failure;
                 }
-                else { issues->push_back("log"); }
+                else { issues->pushBack("log"); }
             }
             else if (key == "theme") {
                 if (v == "light") { theme = Theme::LIGHT; }
                 else if (v == "dark") { theme = Theme::DARK; }
-                else { issues->push_back("theme"); }
+                else { issues->pushBack("theme"); }
             }
             else if (key == "lastStages") {
                 // 항목마다 project·stage(빈 글 아님) 둘만. 틀린 항목이 있으면 통째로 버림. 같은 프로젝트는 앞 것만.
-                std::vector<LastStage> list;
+                Array<LastStage> list;
                 bool ok = v.isArray();
                 for (size_t i = 0; ok && i < v.size(); ++i) {
                     const Json& c = v.at(i);
@@ -129,19 +129,19 @@ namespace yr::tool {
                     LastStage e{ c["project"].asString(), c["stage"].asString() };
                     if (list.size() < MAX_LAST_STAGES
                         && std::find_if(list.begin(), list.end(), [&](const LastStage& x) { return x.project == e.project; }) == list.end()) {
-                        list.push_back(std::move(e));
+                        list.pushBack(std::move(e));
                     }
                 }
                 if (ok) { lastStages = std::move(list); }
-                else { issues->push_back("lastStages"); }
+                else { issues->pushBack("lastStages"); }
             }
             else if (key == "palette") {
                 if (v.isObject()) { palette = v.dump(); }
-                else { issues->push_back("palette"); }
+                else { issues->pushBack("palette"); }
             }
             else if (key == "cameras") {
                 // 항목마다 칸 여섯이 다 있어야 하고 값이 맞아야 함. 틀린 항목이 있으면 통째로 버림.
-                std::vector<CameraEntry> list;
+                Array<CameraEntry> list;
                 bool ok = v.isArray();
                 auto numbers = [](const Json& a, size_t n, float* out) {
                     if (!a.isArray() || a.size() != n) { return false; }
@@ -170,11 +170,11 @@ namespace yr::tool {
                     ok = check.setState(e.state);
                     if (ok && list.size() < MAX_CAMERAS
                         && std::find_if(list.begin(), list.end(), [&](const CameraEntry& x) { return x.stage == e.stage; }) == list.end()) {
-                        list.push_back(std::move(e));
+                        list.pushBack(std::move(e));
                     }
                 }
                 if (ok) { cameras = std::move(list); }
-                else { issues->push_back("cameras"); }
+                else { issues->pushBack("cameras"); }
             }
             else if (key == "snap") {
                 const char* names[3] = { "move", "rotate", "scale" };
@@ -189,7 +189,7 @@ namespace yr::tool {
                     snap.rotate = values[1];
                     snap.scale = values[2];
                 }
-                else { issues->push_back("snap"); }
+                else { issues->pushBack("snap"); }
             }
             else if (key == "gizmo") {
                 const bool ok = v.isObject() && v.size() == 2 && v.contains("space") && (v["space"] == "world" || v["space"] == "local")
@@ -198,7 +198,7 @@ namespace yr::tool {
                     gizmoSpace = v["space"] == "local" ? GizmoSpace::LOCAL : GizmoSpace::WORLD;
                     gizmoPivot = v["pivot"] == "center" ? GizmoPivot::CENTER : GizmoPivot::LAST;
                 }
-                else { issues->push_back("gizmo"); }
+                else { issues->pushBack("gizmo"); }
             }
             else if (key == "overlay") {
                 const bool ok = v.isObject() && v.size() == 2 && v.contains("grid") && v["grid"].isBool() && v.contains("icons") && v["icons"].isBool();
@@ -206,15 +206,15 @@ namespace yr::tool {
                     showGrid = v["grid"].asBool();
                     showIcons = v["icons"].asBool();
                 }
-                else { issues->push_back("overlay"); }
+                else { issues->pushBack("overlay"); }
             }
             else if (key == "hotReload") {
                 if (v.isBool()) { hotReload = v.asBool(); }
-                else { issues->push_back("hotReload"); }
+                else { issues->pushBack("hotReload"); }
             }
             else if (key == "visualStudio") {
                 if (v.isString()) { visualStudio = v.asString(); }
-                else { issues->push_back("visualStudio"); }
+                else { issues->pushBack("visualStudio"); }
             }
             else if (key == "external") {
                 const bool ok = v.isObject() && v.size() == 2 && v.contains("accept") && v["accept"].isBool() && v.contains("humanWaitSeconds")
@@ -223,19 +223,19 @@ namespace yr::tool {
                     externalAccept = v["accept"].asBool();
                     humanWaitSeconds = v["humanWaitSeconds"].asFloat();
                 }
-                else { issues->push_back("external"); }
+                else { issues->pushBack("external"); }
             }
             else if (key == "layout") {
                 // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
                 auto top = std::make_unique<DockNode>();
-                std::vector<std::pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
-                std::vector<std::string> seen;
+                Array<std::pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
+                Array<std::string> seen;
                 bool ok = true;
                 size_t nodes = 0;
                 while (ok && !stack.empty()) {
                     const Json& src = *stack.back().first;
                     DockNode* dst = stack.back().second;
-                    stack.pop_back();
+                    stack.popBack();
                     ok = src.isObject() && ++nodes <= 64;
                     if (!ok) { break; }
                     if (src.contains("split")) {
@@ -251,8 +251,8 @@ namespace yr::tool {
                         dst->ratio = float(ra->asDouble());
                         dst->first = std::make_unique<DockNode>();
                         dst->second = std::make_unique<DockNode>();
-                        stack.push_back({ se, dst->second.get() });
-                        stack.push_back({ fi, dst->first.get() });
+                        stack.pushBack({ se, dst->second.get() });
+                        stack.pushBack({ fi, dst->first.get() });
                     }
                     else if (src.contains("tabs")) {
                         const Json* ta = src.find("tabs");
@@ -264,8 +264,8 @@ namespace yr::tool {
                             ok = std::find(std::begin(PANELS), std::end(PANELS), name) != std::end(PANELS)
                                 && std::find(seen.begin(), seen.end(), name) == seen.end();
                             if (ok) {
-                                seen.push_back(name);
-                                dst->panels.push_back(name);
+                                seen.pushBack(name);
+                                dst->panels.pushBack(name);
                             }
                         }
                         if (!ok) { break; }
@@ -279,32 +279,32 @@ namespace yr::tool {
                     // 빠진 패널은 첫 tabs(깊이 우선)의 끝에. game(T5 에서 생김)은 log 가 든 tabs 의 끝에
                     DockNode* firstTabs = nullptr;
                     DockNode* logTabs = nullptr;
-                    std::vector<DockNode*> walk{ top.get() };
+                    Array<DockNode*> walk{ top.get() };
                     while (!walk.empty()) {
                         DockNode* n = walk.back();
-                        walk.pop_back();
+                        walk.popBack();
                         if (n->kind == DockNode::Kind::TABS) {
                             if (!firstTabs) { firstTabs = n; }
                             if (std::find(n->panels.begin(), n->panels.end(), "log") != n->panels.end()) { logTabs = n; }
                         }
                         else {
-                            walk.push_back(n->second.get());
-                            walk.push_back(n->first.get());
+                            walk.pushBack(n->second.get());
+                            walk.pushBack(n->first.get());
                         }
                     }
                     for (const char* p : PANELS) {
                         if (std::find(seen.begin(), seen.end(), p) != seen.end()) { continue; }
                         DockNode* into = std::string(p) == "game" && logTabs ? logTabs : firstTabs;
-                        into->panels.push_back(p);
+                        into->panels.pushBack(p);
                     }
                     layout = std::move(top);
                 }
                 else {
                     layout = defaultLayout();
-                    issues->push_back("layout");
+                    issues->pushBack("layout");
                 }
             }
-            else { issues->push_back(key); }
+            else { issues->pushBack(key); }
         }
         return issues->size() == before;
     }
@@ -319,11 +319,11 @@ namespace yr::tool {
         }
         // 배치: 갈래마다 자리(Json*)를 먼저 채우고 자식 자리를 쌓음
         Json lay;
-        std::vector<std::pair<const DockNode*, Json*>> stack{ { layout.get(), &lay } };
+        Array<std::pair<const DockNode*, Json*>> stack{ { layout.get(), &lay } };
         while (!stack.empty()) {
             const DockNode* n = stack.back().first;
             Json* out = stack.back().second;
-            stack.pop_back();
+            stack.popBack();
             if (!n) { continue; }
             if (n->kind == DockNode::Kind::SPLIT) {
                 *out = Json::object();
@@ -331,8 +331,8 @@ namespace yr::tool {
                 (*out)["ratio"] = double(n->ratio);
                 (*out)["first"] = Json::object();
                 (*out)["second"] = Json::object();
-                stack.push_back({ n->second.get(), &(*out)["second"] });
-                stack.push_back({ n->first.get(), &(*out)["first"] });
+                stack.pushBack({ n->second.get(), &(*out)["second"] });
+                stack.pushBack({ n->first.get(), &(*out)["first"] });
             }
             else {
                 *out = Json::object();
@@ -379,13 +379,13 @@ namespace yr::tool {
         return j.dump(2) + "\n";
     }
 
-    bool Settings::load(const std::string& path, std::vector<std::string>* issues) {
+    bool Settings::load(const std::string& path, Array<std::string>* issues) {
         std::error_code ec;
         const fs::path p = fs::u8path(path);
         if (!fs::exists(p, ec)) { return true; }
         std::ifstream in(p, std::ios::binary);
         if (!in) {
-            issues->push_back("read");
+            issues->pushBack("read");
             return false;
         }
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

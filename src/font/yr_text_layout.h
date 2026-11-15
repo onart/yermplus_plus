@@ -61,7 +61,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -162,11 +162,11 @@ namespace yr {
         /// 배치합니다. 실패하면 알리고 결과를 비웁니다.
         Result layout(const char* text, size_t size, const TextLayoutOptions& options);
 
-        const std::vector<GlyphQuad>& quads() const noexcept { return quads_; }
+        const Array<GlyphQuad>& quads() const noexcept { return quads_; }
         /// 줄은 늘 하나 이상입니다(빈 문자열도 빈 줄 하나).
-        const std::vector<TextLine>& lines() const noexcept { return lines_; }
+        const Array<TextLine>& lines() const noexcept { return lines_; }
         /// collectCarets 일 때만 찹니다(줄 차례, 줄 안은 글자 차례).
-        const std::vector<TextCaret>& carets() const noexcept { return carets_; }
+        const Array<TextCaret>& carets() const noexcept { return carets_; }
         /// 내용의 자리와 크기(정렬 뒤, 펜 기준: 가로 = 줄 길이 × (ascent − descent 부터 마지막 줄까지), 세로는 축을 바꿔).
         float contentX() const noexcept { return contentX_; }
         float contentY() const noexcept { return contentY_; }
@@ -191,11 +191,11 @@ namespace yr {
             uint8_t kind;
             bool rotated;
         };
-        std::vector<Item> items_;
-        std::vector<GlyphQuad> quads_;
-        std::vector<TextLine> lines_;
-        std::vector<TextCaret> carets_;
-        std::vector<uint32_t> strikes_;
+        Array<Item> items_;
+        Array<GlyphQuad> quads_;
+        Array<TextLine> lines_;
+        Array<TextCaret> carets_;
+        Array<uint32_t> strikes_;
         float contentX_ = 0.0f, contentY_ = 0.0f, contentWidth_ = 0.0f, contentHeight_ = 0.0f;
         float layoutSize_ = 0.0f;
         bool overflowed_ = false;

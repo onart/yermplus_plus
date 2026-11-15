@@ -34,7 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -73,23 +73,23 @@ namespace yr {
 
         struct HandFont {
             FontFileHeader h{};
-            std::vector<FontGlyph> glyphs;
-            std::vector<uint32_t> codepoints;   // 글리프마다(0 이면 없음)
-            std::vector<FontStrike> strikes;
-            std::vector<FontGlyphRect> rects;   // 굽기 순, 굽기 안 글리프 순
+            Array<FontGlyph> glyphs;
+            Array<uint32_t> codepoints;   // 글리프마다(0 이면 없음)
+            Array<FontStrike> strikes;
+            Array<FontGlyphRect> rects;   // 굽기 순, 굽기 안 글리프 순
             uint32_t pageWidth = 64, pageHeight = 64;
-            std::vector<uint8_t> page;          // 페이지 하나(RAW R8, 밉 1)
+            Array<uint8_t> page;          // 페이지 하나(RAW R8, 밉 1)
         };
 
-        std::vector<uint8_t> writeFont(const HandFont& f) {
+        Array<uint8_t> writeFont(const HandFont& f) {
             FontFileHeader h = f.h;
             h.magic = FONT_FILE_MAGIC; h.version = FONT_FILE_VERSION;
             h.glyphCount = uint32_t(f.glyphs.size()); h.strikeCount = uint32_t(f.strikes.size()); h.pageCount = 1;
-            std::vector<FontCodepoint> cps;
-            for (uint32_t g = 1; g < f.codepoints.size(); ++g) { if (f.codepoints[g]) { cps.push_back({ f.codepoints[g], g }); } }
+            Array<FontCodepoint> cps;
+            for (uint32_t g = 1; g < f.codepoints.size(); ++g) { if (f.codepoints[g]) { cps.pushBack({ f.codepoints[g], g }); } }
             std::sort(cps.begin(), cps.end(), [](const FontCodepoint& a, const FontCodepoint& b) { return a.codepoint < b.codepoint; });
             h.codepointCount = uint32_t(cps.size());
-            std::vector<uint8_t> o(sizeof(h));
+            Array<uint8_t> o(sizeof(h));
             auto put = [&](const void* p, size_t n) { o.insert(o.end(), static_cast<const uint8_t*>(p), static_cast<const uint8_t*>(p) + n); };
             put(f.strikes.data(), f.strikes.size() * sizeof(FontStrike));
             put(f.glyphs.data(), f.glyphs.size() * sizeof(FontGlyph));
@@ -259,7 +259,7 @@ namespace yr {
                 expect(430, 330, 0x20, 0x20, 0x20, "textbox");
                 // 비트맵 글자: 사각형 안 픽셀마다 텍셀의 덮임으로 흰색을 배경에 블렌드(겹치는 픽셀은 건너뜀).
                 const ui::Rect& lr = label->rect();
-                const std::vector<GlyphQuad>& quads = layBitmap.quads();
+                const Array<GlyphQuad>& quads = layBitmap.quads();
                 for (size_t i = 0; i < quads.size(); ++i) {
                     const GlyphQuad& q = quads[i];
                     const int qx = int(lr.x + 8 + q.x), qy = int(lr.y + 8 + q.y);
@@ -331,9 +331,9 @@ namespace yr {
                         return false;
                     }
                     // 글 애셋 셋: 묶음 "ut", 압축 안 함 영역 하나.
-                    static std::vector<uint8_t> pack;
+                    static Array<uint8_t> pack;
                     // 입력칸 글꼴(P6): 손 글꼴 F1 의 .yrfont 바이트
-                    static std::vector<uint8_t> fontBytes;
+                    static Array<uint8_t> fontBytes;
                     fontBytes = writeFont(handF1);
                     const char* paths[4] = { "ut/f1", "ut/menu", "ut/style", "ut/atlas" };   // 형식 번호 순(FONT 가 앞)
                     const AssetType types[4] = { AssetType::FONT, AssetType::UI_DOCUMENT, AssetType::UI_STYLE, AssetType::UI_ATLAS };
@@ -419,7 +419,7 @@ namespace yr {
                 const HandFont* hs[2] = { &handF1, &handF2 };
                 Font* fs[2] = { &fontF1, &fontF2 };
                 for (int i = 0; i < 2; ++i) {
-                    const std::vector<uint8_t> bytes = writeFont(*hs[i]);
+                    const Array<uint8_t> bytes = writeFont(*hs[i]);
                     FontCreationOptions fo;
                     fo.data = bytes.data(); fo.size = bytes.size();
                     const Font::Result r = Font::create(fo, fs[i]);

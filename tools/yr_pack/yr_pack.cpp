@@ -22,6 +22,7 @@
 // 실패하면 산출물(.yrpack·헤더·depfile)을 지우고 1 로 끝납니다. 다시 굽는 판단은 빌드 시스템(CMake DEPFILE)만 합니다.
 // 순환 의존 검사는 아직 없습니다(지금 형식들은 의존 목록이 없음). 로더 계약(K3)이 의존 목록을 정할 때 여기에 붙입니다.
 
+#include "yr_array.h"
 #include "yr_pack_format.h"
 
 #include <zstd/zstd.h>
@@ -37,7 +38,6 @@
 #include <memory>
 #include <sstream>
 #include <string>
-#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -58,7 +58,7 @@ namespace yrpk {
         yr::AssetType type{};
         std::string path;   // 접은 것
         std::string file;   // 찾은 실제 경로
-        std::vector<uint8_t> data;
+        yr::Array<uint8_t> data;
         uint32_t region = 0;
         uint64_t offset = 0;
     };
@@ -67,14 +67,14 @@ namespace yrpk {
         uint32_t bundle = 0;
         yr::PackCodec codec{};
         int level = 0;
-        std::vector<size_t> items;
-        std::vector<uint8_t> raw;
-        std::vector<uint8_t> stored;
+        yr::Array<size_t> items;
+        yr::Array<uint8_t> raw;
+        yr::Array<uint8_t> stored;
     };
 
     struct Bundle {
         std::string name;
-        std::vector<uint32_t> regions;
+        yr::Array<uint32_t> regions;
     };
 
     const char* const TYPE_NAMES[yr::ASSET_TYPE_COUNT] = { "SHADER", "FONT", "STRING_TABLE", "AUDIO", "TEXTURE", "BLOB", "UI_DOCUMENT", "UI_STYLE", "UI_ATLAS", "MESH", "MATERIAL", "MODEL", "PIPELINE_DESC", "STAGE" };
@@ -122,7 +122,7 @@ namespace yrpk {
         return true;
     }
 
-    bool readFile(const fs::path& p, std::vector<uint8_t>* out) {
+    bool readFile(const fs::path& p, yr::Array<uint8_t>* out) {
         std::ifstream f(p, std::ios::binary | std::ios::ate);
         if(!f) { return false; }
         const std::streamoff size = f.tellg();
@@ -133,14 +133,14 @@ namespace yrpk {
 
     // ---------------------------------------------------------------- 굽기
 
-    bool bake(const Args& args, std::vector<uint8_t>* fileOut, std::vector<std::string>* deps) {
+    bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<std::string>* deps) {
         const fs::path listPath = fs::u8path(args.input);
         std::ifstream lf(listPath, std::ios::binary);
         if(!lf) {
             std::fprintf(stderr, "%s: 목록을 열 수 없습니다.\n", args.input.c_str());
             return false;
         }
-        deps->push_back(fs::absolute(listPath).generic_u8string());
+        deps->pushBack(fs::absolute(listPath).generic_u8string());
         const fs::path root = args.root.empty() ? fs::absolute(listPath).parent_path() : fs::u8path(args.root);
 
         // 읽는 목록들(include 로 들어간 것이 위). 끼운 목록의 파일은 그 목록의 폴더 기준입니다.
@@ -150,12 +150,12 @@ namespace yrpk {
             fs::path root;
             size_t lineNo = 0;
         };
-        std::vector<ListFile> lists;
-        lists.push_back(ListFile{ std::make_unique<std::ifstream>(std::move(lf)), args.input, root, 0 });
+        yr::Array<ListFile> lists;
+        lists.pushBack(ListFile{ std::make_unique<std::ifstream>(std::move(lf)), args.input, root, 0 });
 
-        std::vector<Item> items;
-        std::vector<Bundle> bundles;
-        std::vector<Region> regions;
+        yr::Array<Item> items;
+        yr::Array<Bundle> bundles;
+        yr::Array<Region> regions;
         std::map<std::string, uint32_t> bundleIndex;
         std::map<std::pair<uint32_t, std::string>, std::string> seen;   // (타입, 경로) → 목록:줄
         std::string line;
@@ -165,14 +165,14 @@ namespace yrpk {
             ok = false;
         };
         while(!lists.empty()) {
-            if(!std::getline(*lists.back().in, line)) { lists.pop_back(); continue; }
+            if(!std::getline(*lists.back().in, line)) { lists.popBack(); continue; }
             const size_t lineNo = ++lists.back().lineNo;
             const fs::path listRoot = lists.back().root;
             if(!line.empty() && line.back() == '\r') { line.pop_back(); }
             if(lineNo == 1 && line.size() >= 3 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) { line.erase(0, 3); }
             std::istringstream ls(line);
-            std::vector<std::string> f;
-            for(std::string t; ls >> t;) { f.push_back(t); }
+            yr::Array<std::string> f;
+            for(std::string t; ls >> t;) { f.pushBack(t); }
             if(f.empty() || f[0][0] == '#') { continue; }
             if(f[0] == "include") {
                 if(f.size() != 2) { fail("include 는 칸이 2 개(include <목록>)여야 합니다", line); continue; }
@@ -180,9 +180,9 @@ namespace yrpk {
                 fs::path inc = fs::u8path(f[1]);
                 if(inc.is_relative()) { inc = listRoot / inc; }
                 auto in = std::make_unique<std::ifstream>(inc, std::ios::binary);
-                deps->push_back(fs::absolute(inc).generic_u8string());
+                deps->pushBack(fs::absolute(inc).generic_u8string());
                 if(!*in) { fail("끼울 목록을 열 수 없습니다", inc.generic_u8string()); continue; }
-                lists.push_back(ListFile{ std::move(in), inc.generic_u8string(), fs::absolute(inc).parent_path(), 0 });
+                lists.pushBack(ListFile{ std::move(in), inc.generic_u8string(), fs::absolute(inc).parent_path(), 0 });
                 continue;
             }
             if(f.size() != 5 && f.size() != 6) { fail("칸이 5 개(또는 끝에 stream)여야 합니다", line); continue; }
@@ -256,14 +256,14 @@ namespace yrpk {
             it.type = yr::AssetType(type);
             it.path = vp;
             it.file = file.generic_u8string();
-            deps->push_back(fs::absolute(file).generic_u8string());
+            deps->pushBack(fs::absolute(file).generic_u8string());
             if(!readFile(file, &it.data)) { fail("파일을 읽을 수 없습니다", it.file); continue; }
 
             // 묶음·영역
             auto bi = bundleIndex.find(f[0]);
             if(bi == bundleIndex.end()) {
                 bi = bundleIndex.emplace(f[0], uint32_t(bundles.size())).first;
-                bundles.push_back({ f[0], {} });
+                bundles.pushBack({ f[0], {} });
             }
             Bundle& b = bundles[bi->second];
             uint32_t ri = ~0u;
@@ -276,12 +276,12 @@ namespace yrpk {
                 g.bundle = bi->second;
                 g.codec = yr::PackCodec(codec);
                 g.level = level;
-                regions.push_back(g);
-                b.regions.push_back(ri);
+                regions.pushBack(g);
+                b.regions.pushBack(ri);
             }
             it.region = ri;
-            regions[ri].items.push_back(items.size());
-            items.push_back(std::move(it));
+            regions[ri].items.pushBack(items.size());
+            items.pushBack(std::move(it));
         }
         if(!ok) { return false; }
         if(items.empty()) {
@@ -290,12 +290,12 @@ namespace yrpk {
         }
 
         // 영역 번호를 묶음 순서로 다시 매깁니다(묶음 b 의 영역이 이어지게).
-        std::vector<uint32_t> remap(regions.size());
-        std::vector<Region> ordered;
+        yr::Array<uint32_t> remap(regions.size());
+        yr::Array<Region> ordered;
         for(uint32_t b = 0; b < bundles.size(); ++b) {
             for(uint32_t& r : bundles[b].regions) {
                 remap[r] = uint32_t(ordered.size());
-                ordered.push_back(std::move(regions[r]));
+                ordered.pushBack(std::move(regions[r]));
                 r = remap[r];
             }
         }
@@ -306,7 +306,7 @@ namespace yrpk {
         for(uint32_t r = 0; r < regions.size(); ++r) {
             Region& g = regions[r];
             for(size_t i : g.items) {
-                while(g.raw.size() % 8) { g.raw.push_back(0); }
+                while(g.raw.size() % 8) { g.raw.pushBack(0); }
                 items[i].offset = g.raw.size();
                 g.raw.insert(g.raw.end(), items[i].data.begin(), items[i].data.end());
             }
@@ -327,7 +327,7 @@ namespace yrpk {
                     return false;
                 }
                 g.stored.resize(size_t(n));
-                std::vector<uint8_t> check(g.raw.size());
+                yr::Array<uint8_t> check(g.raw.size());
                 const int back = LZ4_decompress_safe(reinterpret_cast<const char*>(g.stored.data()), reinterpret_cast<char*>(check.data()),
                                                      int(g.stored.size()), int(check.size()));
                 if(back != int(g.raw.size()) || check != g.raw) {
@@ -343,7 +343,7 @@ namespace yrpk {
                     return false;
                 }
                 g.stored.resize(n);
-                std::vector<uint8_t> check(g.raw.size());
+                yr::Array<uint8_t> check(g.raw.size());
                 const size_t back = ZSTD_decompress(check.data(), check.size(), g.stored.data(), g.stored.size());
                 if(ZSTD_isError(back) || back != g.raw.size() || check != g.raw) {
                     std::fprintf(stderr, "zstd 대조 실패(묶음 %s)\n", bundles[g.bundle].name.c_str());
@@ -353,7 +353,7 @@ namespace yrpk {
         }
 
         // 경로 글자 표: 묶음 이름, 그다음 항목 경로(정렬 순).
-        std::vector<size_t> order(items.size());
+        yr::Array<size_t> order(items.size());
         for(size_t i = 0; i < order.size(); ++i) { order[i] = i; }
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             if(items[a].type != items[b].type) { return items[a].type < items[b].type; }
@@ -363,19 +363,19 @@ namespace yrpk {
             if(c != 0) { return c < 0; }
             return x.size() < y.size();
         });
-        std::vector<char> chars;
-        std::vector<yr::PackBundle> bundleTable;
+        yr::Array<char> chars;
+        yr::Array<yr::PackBundle> bundleTable;
         for(uint32_t b = 0; b < bundles.size(); ++b) {
             yr::PackBundle d{};
             d.nameOffset = uint32_t(chars.size());
             d.nameLength = uint32_t(bundles[b].name.size());
             d.firstRegion = bundles[b].regions.front();
             d.regionCount = uint32_t(bundles[b].regions.size());
-            chars.insert(chars.end(), bundles[b].name.begin(), bundles[b].name.end());
-            chars.push_back('\0');
-            bundleTable.push_back(d);
+            chars.insert(chars.end(), bundles[b].name.data(), bundles[b].name.data() + bundles[b].name.size());
+            chars.pushBack('\0');
+            bundleTable.pushBack(d);
         }
-        std::vector<yr::PackEntry> entryTable;
+        yr::Array<yr::PackEntry> entryTable;
         for(size_t i : order) {
             const Item& it = items[i];
             yr::PackEntry e{};
@@ -391,9 +391,9 @@ namespace yrpk {
                 e.contentHash ^= c;
                 e.contentHash *= 1099511628211ull;
             }
-            chars.insert(chars.end(), it.path.begin(), it.path.end());
-            chars.push_back('\0');
-            entryTable.push_back(e);
+            chars.insert(chars.end(), it.path.data(), it.path.data() + it.path.size());
+            chars.pushBack('\0');
+            entryTable.pushBack(e);
         }
         if(chars.size() > 0xFFFFFFFFull) {
             std::fprintf(stderr, "경로 글자 표가 너무 큽니다.\n");
@@ -408,7 +408,7 @@ namespace yrpk {
         h.regionCount = uint32_t(regions.size());
         h.entryCount = uint32_t(entryTable.size());
         h.pathBytes = uint32_t(chars.size());
-        std::vector<uint8_t>& o = *fileOut;
+        yr::Array<uint8_t>& o = *fileOut;
         o.assign(sizeof(h), 0);
         auto put = [&](const void* p, size_t n) {
             const uint8_t* b = static_cast<const uint8_t*>(p);
@@ -421,7 +421,7 @@ namespace yrpk {
         put(chars.data(), chars.size());
         uint64_t rawTotal = 0;
         for(uint32_t r = 0; r < regions.size(); ++r) {
-            while(o.size() % 8) { o.push_back(0); }
+            while(o.size() % 8) { o.pushBack(0); }
             yr::PackRegion g{};
             g.codec = regions[r].codec;
             g.bundle = regions[r].bundle;
@@ -442,7 +442,7 @@ namespace yrpk {
 
     // ---------------------------------------------------------------- 산출물
 
-    std::string makeEmbedHeader(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    std::string makeEmbedHeader(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
         std::ostringstream os;
         os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
         os << "// yr::attachAssetPack(" << symbol << ", " << symbol << "_size) 로 붙입니다(platform/yr_file.h).\n";
@@ -453,7 +453,7 @@ namespace yrpk {
         return os.str();
     }
 
-    std::string makeEmbedSource(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    std::string makeEmbedSource(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
         std::ostringstream os;
         os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
         os << "\nalignas(8) extern const unsigned char " << symbol << "[] = {";
@@ -466,7 +466,7 @@ namespace yrpk {
         return os.str();
     }
 
-    std::string makeDepfile(const std::string& output, const std::vector<std::string>& dependencies) {
+    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
         auto escape = [](const std::string& s) {
             std::string r;
             for(char c : s) {
@@ -518,7 +518,7 @@ namespace yrpk {
     }
 
     bool printInfo(const std::string& path) {
-        std::vector<uint8_t> b;
+        yr::Array<uint8_t> b;
         if(!readFile(fs::u8path(path), &b) || b.size() < sizeof(yr::PackFileHeader)) {
             std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
             return false;
@@ -569,8 +569,8 @@ int main(int argc, char** argv) {
     if(argc == 3 && std::strcmp(argv[1], "--info") == 0) { return yrpk::printInfo(argv[2]) ? 0 : 1; }
     yrpk::Args a;
     if(!yrpk::parseArgs(argc, argv, &a)) { return yrpk::usage(); }
-    std::vector<uint8_t> bytes;
-    std::vector<std::string> deps;
+    yr::Array<uint8_t> bytes;
+    yr::Array<std::string> deps;
     bool ok = yrpk::bake(a, &bytes, &deps);
     ok = ok && yrpk::writeFileAtomic(a.output, bytes.data(), bytes.size());
     if(ok && !a.header.empty()) {

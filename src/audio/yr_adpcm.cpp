@@ -56,9 +56,9 @@ namespace yr::detail {
         }
     }
 
-    std::vector<uint8_t> adpcmEncode(const float* pcm, uint64_t frames, uint32_t channels) {
+    Array<uint8_t> adpcmEncode(const float* pcm, uint64_t frames, uint32_t channels) {
         const uint64_t blocks = (frames + ADPCM_BLOCK_FRAMES - 1) / ADPCM_BLOCK_FRAMES;
-        std::vector<uint8_t> out(size_t(blocks) * adpcmBlockBytes(channels), 0);
+        Array<uint8_t> out(size_t(blocks) * adpcmBlockBytes(channels), 0);
         State states[2];
         initialStates(states, pcm, frames, channels);
         uint8_t* p = out.data();

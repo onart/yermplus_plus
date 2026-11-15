@@ -25,7 +25,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -72,7 +72,7 @@ namespace yr {
         };
         /// 키·값을 이어 둔 덩어리. entries_ 는 키 오름차순.
         std::string blob_;
-        std::vector<Entry> entries_;
+        Array<Entry> entries_;
         bool created_ = false;
     };
 }

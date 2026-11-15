@@ -33,15 +33,15 @@ namespace yr {
             /// 파일 팩이면 assets/ 아래 경로, 메모리 팩이면 비어 있음.
             std::string file;
             const uint8_t* memory = nullptr;
-            std::vector<PackBundle> bundles;
-            std::vector<PackRegion> regions;
-            std::vector<PackEntry> entries;
-            std::vector<char> paths;
+            Array<PackBundle> bundles;
+            Array<PackRegion> regions;
+            Array<PackEntry> entries;
+            Array<char> paths;
         };
 
         /// 붙인 순서 = 찾는 순서. 떼지 않으므로 원소의 주소는 프로그램 끝까지 그대로입니다(다시 붙이기는 그 원소의 표만 잠금 안에서 바꿈).
         std::mutex packGuard;
-        std::vector<std::unique_ptr<AttachedPack>> packs;
+        Array<std::unique_ptr<AttachedPack>> packs;
 
         /// n 바이트를 다 채울 때까지 읽습니다(android 는 한 번에 덜 줄 수 있음).
         bool readFull(void* file, void* dst, size_t n) {
@@ -100,7 +100,7 @@ namespace yr {
         /// 머리와 표를 받아 검사하고 팩을 붙입니다. tables 는 PackFileHeader 바로 뒤부터 경로 글자 표 끝까지입니다.
         /// changed 가 있으면 붙이지 않고 같은 파일 경로로 붙인 팩의 표를 바꿉니다(reattachAssetPack — 바뀐 항목을 changed 에).
         bool attachChecked(std::unique_ptr<AttachedPack> pack, const PackFileHeader& h, uint64_t actualSize, const uint8_t* tables,
-                           std::vector<PackChange>* changed = nullptr) {
+                           Array<PackChange>* changed = nullptr) {
             if (h.fileSize != actualSize) {
                 LOGWITH("Asset pack size mismatch:", h.fileSize, actualSize);
                 detail::setAssetReason(AssetReason::BAD_PACK);
@@ -172,7 +172,7 @@ namespace yr {
             }
             std::lock_guard<std::mutex> lock(packGuard);
             if (!changed) {
-                packs.push_back(std::move(pack));
+                packs.pushBack(std::move(pack));
                 detail::setAssetReason(AssetReason::NONE);
                 return true;
             }
@@ -193,10 +193,10 @@ namespace yr {
             for (const PackEntry& e : pack->entries) {
                 const std::pair<uint32_t, std::string> key{ uint32_t(e.type), std::string(paths + e.pathOffset, e.pathLength) };
                 auto it = before.find(key);
-                if (it == before.end() || it->second != e.contentHash) { changed->push_back(PackChange{ e.type, key.second, false }); }
+                if (it == before.end() || it->second != e.contentHash) { changed->pushBack(PackChange{ e.type, key.second, false }); }
                 if (it != before.end()) { before.erase(it); }
             }
-            for (const auto& kv : before) { changed->push_back(PackChange{ AssetType(kv.first.first), kv.first.second, true }); }
+            for (const auto& kv : before) { changed->pushBack(PackChange{ AssetType(kv.first.first), kv.first.second, true }); }
             old->bundles = std::move(pack->bundles);
             old->regions = std::move(pack->regions);
             old->entries = std::move(pack->entries);
@@ -245,7 +245,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::BAD_PACK);
             return false;
         }
-        std::vector<uint8_t> tables(static_cast<size_t>(tsize));
+        Array<uint8_t> tables(static_cast<size_t>(tsize));
         const bool ok = readFull(f, tables.data(), tables.size());
         detail::closeAssetFile(f);
         if (!ok) {
@@ -258,8 +258,8 @@ namespace yr {
         return attachChecked(std::move(pack), h, actual, tables.data());
     }
 
-    bool reattachAssetPack(const char* path, std::vector<PackChange>* changed) {
-        std::vector<PackChange> scratch;
+    bool reattachAssetPack(const char* path, Array<PackChange>* changed) {
+        Array<PackChange> scratch;
         void* f = detail::openAssetFile(path);
         if (!f) {
             detail::setAssetReason(AssetReason::NOT_FOUND);
@@ -285,7 +285,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::BAD_PACK);
             return false;
         }
-        std::vector<uint8_t> tables(static_cast<size_t>(tsize));
+        Array<uint8_t> tables(static_cast<size_t>(tsize));
         const bool ok = readFull(f, tables.data(), tables.size());
         detail::closeAssetFile(f);
         if (!ok) {
@@ -318,7 +318,7 @@ namespace yr {
 
     // ---------------------------------------------------------------- 팩에서 읽기
 
-    std::vector<uint8_t> readAsset(AssetType type, const char* path) {
+    Array<uint8_t> readAsset(AssetType type, const char* path) {
         const std::string folded = foldPath(path);
         PackEntry e{};
         PackRegion g{};
@@ -334,7 +334,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::TOO_LARGE);
             return {};
         }
-        std::vector<uint8_t> out(static_cast<size_t>(e.size));
+        Array<uint8_t> out(static_cast<size_t>(e.size));
 
         // 압축 안 함: 애셋 바이트만 바로 꺼냅니다.
         if (g.codec == PackCodec::NONE) {
@@ -356,7 +356,7 @@ namespace yr {
         }
 
         // 압축 영역: 영역을 통째로 꺼내 풉니다. 애셋이 영역 전체면 결과에 바로 풉니다.
-        std::vector<uint8_t> stored;
+        Array<uint8_t> stored;
         const uint8_t* src = nullptr;
         if (memory) {
             src = memory + g.offset;
@@ -374,7 +374,7 @@ namespace yr {
             src = stored.data();
         }
         const bool whole = e.size == g.rawSize;   // 범위 검사를 거쳤으므로 offset 은 0
-        std::vector<uint8_t> raw;
+        Array<uint8_t> raw;
         if (!whole) { raw.resize(static_cast<size_t>(g.rawSize)); }
         uint8_t* dst = whole ? out.data() : raw.data();
         const size_t rawSize = static_cast<size_t>(g.rawSize);

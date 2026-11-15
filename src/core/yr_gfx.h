@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
-#include <vector>
+#include "yr_array.h"
 
 namespace yr {
     /// 빌드된 백엔드의 클립 공간 규약. 투영·역투영·절두체 함수에 넘깁니다(yr_projection.h).
@@ -243,7 +243,7 @@ namespace yr {
         static void unlinkSync(GfxGraph& pred, GfxGraph& succ, void* sync);
 
         std::map<int, GfxEdge> gfxPreds;   // ExecGraph 의 선행 중 GfxGraph 인 것만, 같은 key
-        std::vector<GfxOut> gfxSuccs;      // 연결 하나당 한 칸
+        Array<GfxOut> gfxSuccs;      // 연결 하나당 한 칸
     };
 
     /// 창에 표시하는 싱크 노드. 구 FinalScene 자리입니다.

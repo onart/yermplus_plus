@@ -23,7 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 #include "../core/yr_unique.h"
 #include "../core/yr_pack_format.h"
 
@@ -51,9 +51,9 @@ namespace yr {
     AssetReason lastAssetReason();
 
     /// asset 하나를 통째로 읽습니다(낱개 파일). 실패하면 빈 벡터.
-    std::vector<uint8_t> readAsset(const char* path);
+    Array<uint8_t> readAsset(const char* path);
     /// 붙인 팩에서 (type, path) 를 찾아 통째로 읽습니다. 압축 영역이면 영역을 풀어 꺼냅니다. 실패하면 빈 벡터.
-    std::vector<uint8_t> readAsset(AssetType type, const char* path);
+    Array<uint8_t> readAsset(AssetType type, const char* path);
 
     /// assets/ 아래 팩 파일(path 는 낱개 파일 경로)을 붙입니다. 머리와 표를 읽어 검사하고, 영역은 읽을 때마다 파일에서 꺼냅니다.
     /// 먼저 붙인 팩이 먼저 찾아집니다. 실패하면 false(붙이지 않음).
@@ -74,7 +74,7 @@ namespace yr {
     /// (PackEntry::contentHash)가 다르거나 새로 생긴 항목과 빠진 항목을 적습니다(changed 는 비워서 채움, nullptr 이면 적지 않음).
     /// 그 팩에서 읽는 중인 일이 없을 때 부릅니다(바꾸기 전에 시작한 읽기는 옛 표로 새 파일을 읽을 수 있음 — AssetManager::reattachPack
     /// 이 관리자의 일을 다 끝낸 뒤 부름). 표 바꾸기 자체는 다른 스레드의 찾기와 겹쳐도 됩니다(잠금 안에서 바꿈).
-    bool reattachAssetPack(const char* path, std::vector<PackChange>* changed);
+    bool reattachAssetPack(const char* path, Array<PackChange>* changed);
 
     /// asset 을 조금씩 읽는 핸들. 이동만 되고 소멸하면 닫힙니다.
     class AssetStream : public Unique<AssetStream, void*> {

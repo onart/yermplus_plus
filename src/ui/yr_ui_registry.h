@@ -15,7 +15,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::ui {
 
@@ -36,7 +36,7 @@ namespace yr::ui {
         bool has(std::string_view type) const;
 
     private:
-        std::vector<std::pair<std::string, Factory>> entries_;
+        Array<std::pair<std::string, Factory>> entries_;
     };
 }
 

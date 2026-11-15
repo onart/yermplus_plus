@@ -10,7 +10,7 @@
 #include <mutex>
 #include <new>
 #include <thread>
-#include <vector>
+#include "../core/yr_array.h"
 
 #if defined(_M_X64) || defined(__x86_64__) || defined(__i386__) || defined(_M_IX86)
 #   include <immintrin.h>
@@ -197,7 +197,7 @@ namespace yr {
                 stop_.store(false, std::memory_order_relaxed);
                 threads_.reserve(n);
                 const uint64_t g0 = generation_.load(std::memory_order_seq_cst) & ~uint64_t(1);
-                for (uint32_t i = 0; i < n; ++i) { threads_.emplace_back([this, g0] { workerLoop(g0); }); }
+                for (uint32_t i = 0; i < n; ++i) { threads_.emplaceBack([this, g0] { workerLoop(g0); }); }
             }
 
             /// submit_ 를 쥔 채(또는 소멸 때) 부릅니다.
@@ -215,7 +215,7 @@ namespace yr {
             std::mutex submit_;   // 한 번에 일 하나
             std::mutex m_;        // 잠들기·깨우기만
             std::condition_variable wake_;
-            std::vector<std::thread> threads_;
+            Array<std::thread> threads_;
             Job job_;   // 세대가 홀수이고 active_ 가 0 일 때만 씀
             std::atomic<uint64_t> generation_{ 0 };
             std::atomic<uint32_t> active_{ 0 };

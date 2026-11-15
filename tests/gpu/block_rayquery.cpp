@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -230,15 +230,16 @@ namespace yr {
                 const Face faces[6] = { { vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1) }, { vec3(-1, 0, 0), vec3(0, 0, 1), vec3(0, 1, 0) },
                                         { vec3(0, 1, 0), vec3(0, 0, 1), vec3(1, 0, 0) }, { vec3(0, -1, 0), vec3(1, 0, 0), vec3(0, 0, 1) },
                                         { vec3(0, 0, 1), vec3(1, 0, 0), vec3(0, 1, 0) }, { vec3(0, 0, -1), vec3(0, 1, 0), vec3(1, 0, 0) } };
-                std::vector<uint16_t> idx;
-                std::vector<float> box;              // 법선 f3, 위치 f3, 1 (28B)
-                std::vector<uint8_t> pillar;         // 위치 snorm16×4, 법선 f3 (20B)
+                Array<uint16_t> idx;
+                Array<float> box;              // 법선 f3, 위치 f3, 1 (28B)
+                Array<uint8_t> pillar;         // 위치 snorm16×4, 법선 f3 (20B)
                 for (int f = 0; f < 6; ++f) {
                     const uint16_t b = uint16_t(f * 4);
                     for (int k = 0; k < 4; ++k) {
                         const float su = (k == 1 || k == 2) ? 1.0f : -1.0f, sv = (k >= 2) ? 1.0f : -1.0f;
                         const vec3 pos = faces[f].n + faces[f].u * su + faces[f].v * sv;
-                        box.insert(box.end(), { faces[f].n.x, faces[f].n.y, faces[f].n.z, pos.x, pos.y, pos.z, 1.0f });
+                        const float bv[7] = { faces[f].n.x, faces[f].n.y, faces[f].n.z, pos.x, pos.y, pos.z, 1.0f };
+                        box.insert(box.end(), bv, bv + 7);
                         const int16_t s[4] = { int16_t(pos.x * 32767.0f), int16_t(pos.y * 32767.0f), int16_t(pos.z * 32767.0f), 32767 };
                         const uint8_t* sb = reinterpret_cast<const uint8_t*>(s);
                         const uint8_t* nb = reinterpret_cast<const uint8_t*>(&faces[f].n.x);

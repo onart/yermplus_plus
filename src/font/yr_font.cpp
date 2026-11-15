@@ -28,7 +28,7 @@ namespace yr {
     namespace {
         /// 바이트에서 표 하나를 복사합니다(입력 정렬을 요구하지 않음). 자리는 부르는 쪽이 검사했습니다.
         template<class T>
-        void copyTable(const uint8_t* bytes, uint64_t offset, uint32_t count, std::vector<T>* out) {
+        void copyTable(const uint8_t* bytes, uint64_t offset, uint32_t count, Array<T>* out) {
             out->resize(count);
             if(count) { std::memcpy(out->data(), bytes + offset, size_t(count) * sizeof(T)); }
         }
@@ -97,7 +97,7 @@ namespace yr {
         copyTable(bytes, codepointOffset, h.codepointCount, &f.codepoints_);
         copyTable(bytes, kerningOffset, h.kerningCount, &f.kernings_);
         copyTable(bytes, substitutionOffset, h.verticalSubstitutionCount, &f.verticalSubstitutions_);
-        std::vector<FontPage> pages;
+        Array<FontPage> pages;
         copyTable(bytes, pageOffset, h.pageCount, &pages);
 
         // ---- 값 검사 ----
@@ -188,7 +188,7 @@ namespace yr {
         f.pageFormats_.reserve(pages.size());
         f.pageWidths_.reserve(pages.size());
         f.pageHeights_.reserve(pages.size());
-        std::vector<uint8_t> pixels, level;
+        Array<uint8_t> pixels, level;
         for(const FontPage& p : pages) {
             const uint8_t* src = bytes + p.offset;
             TextureCreationOptions to;
@@ -221,7 +221,7 @@ namespace yr {
                     if(target == TextureFormat::R8_UNORM) {
                         level.resize(size_t(w) * hh * 4);
                         if(!t.transcode_image_level(src, p.size, 0, m, level.data(), w * hh, basisFormat)) { return Result::TRANSCODE_FAILED; }
-                        for(size_t i = 0; i < size_t(w) * hh; ++i) { pixels.push_back(level[i * 4]); }   // R 성분
+                        for(size_t i = 0; i < size_t(w) * hh; ++i) { pixels.pushBack(level[i * 4]); }   // R 성분
                     }
                     else {
                         const uint32_t blocks = ((w + 3) / 4) * ((hh + 3) / 4);
@@ -237,10 +237,10 @@ namespace yr {
             }
             Texture tex = Graphics::createTexture(to);
             if(!tex) { return Result::GRAPHICS; }   // 결과·원인은 Graphics 에 남음
-            f.pages_.push_back(std::move(tex));
-            f.pageFormats_.push_back(to.format);
-            f.pageWidths_.push_back(p.width);
-            f.pageHeights_.push_back(p.height);
+            f.pages_.pushBack(std::move(tex));
+            f.pageFormats_.pushBack(to.format);
+            f.pageWidths_.pushBack(p.width);
+            f.pageHeights_.pushBack(p.height);
         }
         *out = std::move(f);
         return Result::OK;

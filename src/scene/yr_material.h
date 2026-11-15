@@ -29,7 +29,7 @@
 #include "../core/yr_gfx_resource.h"
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
     class Material {
@@ -102,15 +102,15 @@ namespace yr {
         };
         struct Recipe {
             PipelineCreationOptions opts;   // 속성 배열·셰이더 포인터는 아래 사본을 가리킴
-            std::vector<VertexAttribute> vertexAttributes;
-            std::vector<VertexAttribute> instanceAttributes;
+            Array<VertexAttribute> vertexAttributes;
+            Array<VertexAttribute> instanceAttributes;
             ShaderModule vertexShader;
             ShaderModule fragmentShader;
             ShaderModule srgbFragmentShader;   // 비었으면 sRGB 배치도 fragmentShader
             ShaderModule clusterVertexShader;          // 클러스터 변형(비었으면 vertexShader)
             ShaderModule clusterFragmentShader;        // 비었으면 변형 없음
             ShaderModule clusterSrgbFragmentShader;    // 비었으면 sRGB 배치도 clusterFragmentShader
-            std::vector<Cached> cache;
+            Array<Cached> cache;
             bool present = false;
             bool rayQuery = false;                     // 세트 1 광선 판(setRayQueryViewSet)
             bool probe = false;                        // 세트 1 프로브 판(setProbeViewSet)

@@ -27,7 +27,7 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 namespace yr::tool {
 
@@ -83,7 +83,7 @@ namespace yr::tool {
                         viewHeight = ph;
                         present->setPredecessor(1, n);
                         viewTexture = n->getPass().colorTarget(0);
-                        if (old) { retired.push_back({ ticks + 4, std::move(old) }); }
+                        if (old) { retired.pushBack({ ticks + 4, std::move(old) }); }
                     }
                 }
                 view->frame(doc->stage(), nullptr);
@@ -168,7 +168,7 @@ namespace yr::tool {
             std::unique_ptr<StageView> view;
             std::unique_ptr<StageDoc> doc;
             std::unique_ptr<PresentGraph> present;
-            std::vector<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
+            Array<std::pair<uint32_t, std::unique_ptr<PassGraph>>> retired;
             ui::Renderer renderer;
             ui::DrawList list;
             /// 그리기 목록 항목의 주인(변환·투명도 없음).

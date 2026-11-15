@@ -32,7 +32,7 @@ namespace yr::tool {
         // 첫 읽기는 여기서 걸어 둠(돌아온 뒤의 바뀜을 놓치지 않게 — 스레드가 뜨기 전이라도)
         auto* ov = new OVERLAPPED{};
         ov->hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        auto* buf = new std::vector<DWORD>(64 * 1024 / sizeof(DWORD));   // DWORD 정렬
+        auto* buf = new Array<DWORD>(64 * 1024 / sizeof(DWORD));   // DWORD 정렬
         const DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
         const bool first = ReadDirectoryChangesW(dir, buf->data(), DWORD(buf->size() * sizeof(DWORD)), TRUE, filter, nullptr, ov, nullptr) != FALSE;
         if (!first) { LOGERROR("[tool] watch: ReadDirectoryChangesW failed", GetLastError()); }
@@ -63,7 +63,7 @@ namespace yr::tool {
                 if (got == WAIT_OBJECT_0 + 1) { break; }
                 if (got == WAIT_TIMEOUT) {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    ready_.push_back(std::move(pending));
+                    ready_.pushBack(std::move(pending));
                     pending = Batch();
                     any = false;
                     continue;
@@ -93,13 +93,13 @@ namespace yr::tool {
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return wchar_t(c >= L'A' && c <= L'Z' ? c - L'A' + L'a' : c); });
                         if (ext == L".yrpack") {
                             const std::string full = (base / rel).u8string();
-                            if (std::find(pending.packs.begin(), pending.packs.end(), full) == pending.packs.end()) { pending.packs.push_back(full); }
+                            if (std::find(pending.packs.begin(), pending.packs.end(), full) == pending.packs.end()) { pending.packs.pushBack(full); }
                             last = std::chrono::steady_clock::now();   // 볼 것만 조용한 창을 늘림(다른 파일은 묶음을 만들지 않음)
                             any = true;
                         }
                         else if (ext == L".yrstage" || ext == L".yrsh" || ext == L".yrpipe") {
                             const std::string r = rel.generic_u8string();
-                            if (std::find(pending.later.begin(), pending.later.end(), r) == pending.later.end()) { pending.later.push_back(r); }
+                            if (std::find(pending.later.begin(), pending.later.end(), r) == pending.later.end()) { pending.later.pushBack(r); }
                             last = std::chrono::steady_clock::now();
                             any = true;
                         }
@@ -140,10 +140,10 @@ namespace yr::tool {
         // 여러 묶음이 쌓였으면 하나로
         for (Batch& b : ready_) {
             for (std::string& s : b.packs) {
-                if (std::find(out->packs.begin(), out->packs.end(), s) == out->packs.end()) { out->packs.push_back(std::move(s)); }
+                if (std::find(out->packs.begin(), out->packs.end(), s) == out->packs.end()) { out->packs.pushBack(std::move(s)); }
             }
             for (std::string& s : b.later) {
-                if (std::find(out->later.begin(), out->later.end(), s) == out->later.end()) { out->later.push_back(std::move(s)); }
+                if (std::find(out->later.begin(), out->later.end(), s) == out->later.end()) { out->later.pushBack(std::move(s)); }
             }
             out->overflow = out->overflow || b.overflow;
         }

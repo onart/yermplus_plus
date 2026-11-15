@@ -17,7 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -241,17 +241,17 @@ namespace yr {
                 return fails == 0;
             }
 
-            static Mesh quads(const std::vector<uint32_t>& tiles, const vec3* normals, const vec2* uvs) {
+            static Mesh quads(const Array<uint32_t>& tiles, const vec3* normals, const vec2* uvs) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
+                Array<V> vtx;
+                Array<uint16_t> idx;
                 for (uint32_t t : tiles) {
                     const float cx = float(t % COLS) + 0.5f, cy = float(t / COLS) + 0.5f;
                     // u = +Y, v = +X → (b − a) × (c − a) = -Z(카메라 쪽)
                     const float corner[4][2] = { { cx - 0.4f, cy - 0.4f }, { cx - 0.4f, cy + 0.4f }, { cx + 0.4f, cy + 0.4f }, { cx + 0.4f, cy - 0.4f } };
                     const uint16_t b = uint16_t(vtx.size());
                     for (int i = 0; i < 4; ++i) {
-                        vtx.push_back({ corner[i][0], corner[i][1], 5.0f, normals[t].x, normals[t].y, normals[t].z, uvs[t].x, uvs[t].y, 0, 0, 0, 1 });
+                        vtx.pushBack({ corner[i][0], corner[i][1], 5.0f, normals[t].x, normals[t].y, normals[t].z, uvs[t].x, uvs[t].y, 0, 0, 0, 1 });
                     }
                     const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), q, q + 6);
@@ -333,9 +333,9 @@ namespace yr {
                     && !customMat.hasPass(lit.gbuffer()) && customMat.hasPass(lit.forwardOnly()) && customMat.hasPass(lit.opaque());
                 if (!kinds) { YR_LOG("[gbuffer] kind assignment wrong\n"); return false; }
 
-                std::vector<uint32_t> tiles;
+                Array<uint32_t> tiles;
                 for (uint32_t t = 0; t < TILES; ++t) {
-                    if (t != BLENDED_TILE && t != CUSTOM_TILE) { tiles.push_back(t); }
+                    if (t != BLENDED_TILE && t != CUSTOM_TILE) { tiles.pushBack(t); }
                 }
                 tilesMesh = quads(tiles, normals, uvs);
                 blendedMesh = quads({ BLENDED_TILE }, normals, uvs);

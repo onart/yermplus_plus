@@ -129,16 +129,16 @@ namespace yr::tool {
 
     void RequestQueue::push(uint64_t client, std::string line, CommandSource source) {
         std::lock_guard<std::mutex> lock(mutex_);
-        items_.push_back(Item{ client, std::move(line), source, std::chrono::steady_clock::now() });
+        items_.pushBack(Item{ client, std::move(line), source, std::chrono::steady_clock::now() });
     }
 
-    void RequestQueue::drain(std::vector<Item>* out) {
-        std::vector<Item> got;
+    void RequestQueue::drain(Array<Item>* out) {
+        Array<Item> got;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             got.swap(items_);
         }
-        for (Item& i : got) { out->push_back(std::move(i)); }
+        for (Item& i : got) { out->pushBack(std::move(i)); }
     }
 
     bool RequestQueue::empty() const {
@@ -157,7 +157,7 @@ namespace yr::tool {
         w.parsed = Request::parse(line, source, &w.request, &w.parseError);
         w.arrived = arrived;
         w.done = std::move(done);
-        waiting_.push_back(std::move(w));
+        waiting_.pushBack(std::move(w));
     }
 
     void Requests::pump(std::chrono::steady_clock::time_point now) {
@@ -328,7 +328,7 @@ namespace yr::tool {
                 if (r.op == "query.tree") {
                     // 부모는 이 배열의 차례(-1 = 맨 위)
                     Json nodes = Json::array();
-                    std::vector<int64_t> index(s.nodeSlots(), -1);
+                    Array<int64_t> index(s.nodeSlots(), -1);
                     for (uint32_t k = 0; k < s.nodeSlots(); ++k) {
                         const Stage::NodeView v = s.nodeView(k);
                         if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
@@ -423,7 +423,7 @@ namespace yr::tool {
                         fail(RequestError::BAD_ARGS, "command " + std::to_string(k) + ": " + error);
                         bad = true;
                     }
-                    else { group->commands.push_back(std::move(c)); }
+                    else { group->commands.pushBack(std::move(c)); }
                 }
                 if (bad) { continue; }
                 if (!group->apply(*doc)) {
@@ -435,7 +435,7 @@ namespace yr::tool {
                     host_.changed();
                     continue;
                 }
-                std::vector<uint64_t> touched;
+                Array<uint64_t> touched;
                 group->touches(&touched);
                 pending_.insert(touched.begin(), touched.end());
                 const size_t n = group->commands.size();
@@ -465,7 +465,7 @@ namespace yr::tool {
                 const std::string line = h.at(k)->toJson();
                 const Json c = Json::parse(line.data(), line.size());
                 const CommandSource from = h.source(k);
-                std::vector<uint64_t> touched;
+                Array<uint64_t> touched;
                 h.at(k)->touches(&touched);
                 if (!(undo ? h.undo(*doc) : h.redo(*doc))) {
                     fail(RequestError::COMMAND_FAILED, std::string(undo ? "undo" : "redo") + " failed (see query.log)");
@@ -532,7 +532,7 @@ namespace yr::tool {
                     continue;
                 }
                 const Stage& s = doc->stage();
-                std::vector<Selection::Node> picked;
+                Array<Selection::Node> picked;
                 bool missing = false;
                 for (size_t q = 0; q < a["nodes"].size(); ++q) {
                     const Json& n = a["nodes"].at(q);
@@ -542,7 +542,7 @@ namespace yr::tool {
                         missing = true;
                         break;
                     }
-                    picked.push_back({ s.nodeView(k).scope, s.nodeView(k).id });
+                    picked.pushBack({ s.nodeView(k).scope, s.nodeView(k).id });
                 }
                 if (missing) { continue; }
                 Selection& sel = host_.selected();
@@ -604,7 +604,7 @@ namespace yr::tool {
                 std::shared_ptr<bool> alive = alive_;
                 const Json id = r.id;
                 busy_ = true;
-                const bool started = host_.captureView([this, alive, id, done, full, base64](bool success, uint32_t width, uint32_t height, std::vector<uint8_t> png) {
+                const bool started = host_.captureView([this, alive, id, done, full, base64](bool success, uint32_t width, uint32_t height, Array<uint8_t> png) {
                     if (!*alive) { return; }
                     busy_ = false;
                     if (!success) {
@@ -710,7 +710,7 @@ namespace yr::tool {
                     fail(RequestError::NO_STAGE, "no project is open");
                     continue;
                 }
-                std::vector<std::string> packs;
+                Array<std::string> packs;
                 if (a.contains("paths")) {
                     if (!a["paths"].isArray()) {
                         fail(RequestError::BAD_ARGS, "\"paths\" must be an array of pack paths");
@@ -730,7 +730,7 @@ namespace yr::tool {
                             stop = true;
                             break;
                         }
-                        packs.push_back(full);
+                        packs.pushBack(full);
                     }
                     if (stop) { continue; }
                 }
@@ -748,12 +748,12 @@ namespace yr::tool {
                     fail(RequestError::BAD_ARGS, "\"stage\" is needed");
                     continue;
                 }
-                std::vector<uint64_t> ids;
+                Array<uint64_t> ids;
                 bool bad = !a.contains("nodes") || !a["nodes"].isArray();
                 for (size_t k = 0; !bad && k < a["nodes"].size(); ++k) {
                     uint64_t v = 0;
                     if (!parseHex(a["nodes"].at(k), &v) || !v) { bad = true; }
-                    else { ids.push_back(v); }
+                    else { ids.pushBack(v); }
                 }
                 if (bad) {
                     fail(RequestError::BAD_ARGS, "\"nodes\" must be an array of node ids (hex)");
@@ -762,11 +762,11 @@ namespace yr::tool {
                 if (a.contains("settings") && a["settings"].isBool() && a["settings"].asBool()) { host_.reloadProject(); }
                 if (a.contains("assets") && a["assets"].isArray() && !a["assets"].empty() && doc) {
                     // 고쳐 쓰기 길로(프로젝트 안 팩만)
-                    std::vector<std::string> packs;
+                    Array<std::string> packs;
                     for (size_t q = 0; q < a["assets"].size(); ++q) {
                         const Json& p = a["assets"].at(q);
                         std::string full;
-                        if (p.isString() && paths.inside(p.asString(), doc->assetsDir(), &full)) { packs.push_back(full); }
+                        if (p.isString() && paths.inside(p.asString(), doc->assetsDir(), &full)) { packs.pushBack(full); }
                     }
                     if (!packs.empty()) { host_.reloadAssets(packs, [](Json) {}); }
                 }
@@ -776,7 +776,7 @@ namespace yr::tool {
         }
     }
 
-    Json Requests::reload(const std::string& stage, const std::vector<uint64_t>& ids) {
+    Json Requests::reload(const std::string& stage, const Array<uint64_t>& ids) {
         Json out = Json{ { "reloaded", Json::array() }, { "kept", Json::array() } };
         StageDoc* doc = host_.stageDoc();
         auto norm = [](std::string p) {
@@ -814,7 +814,7 @@ namespace yr::tool {
                 from = std::min(h.savedPosition(), h.position());
                 to = std::max(h.savedPosition(), h.position());
             }
-            std::vector<uint64_t> t;
+            Array<uint64_t> t;
             for (size_t k = from; k < to; ++k) { h.at(k)->touches(&t); }
             dirty.insert(t.begin(), t.end());
         }
@@ -832,14 +832,14 @@ namespace yr::tool {
             return j;
         };
         // 살아 있는 갈래의 번호들
-        auto liveIds = [&](uint32_t slot, std::vector<uint64_t>* o) {
+        auto liveIds = [&](uint32_t slot, Array<uint64_t>* o) {
             for (uint32_t k = 0; k < s.nodeSlots(); ++k) {
                 bool in = k == slot;
                 for (uint32_t p = s.nodeView(k).parent; !in && p != Stage::NONE; p = s.nodeView(p).parent) { in = p == slot; }
-                if (in && s.nodeView(k).id && s.nodeView(k).scope == 0) { o->push_back(s.nodeView(k).id); }
+                if (in && s.nodeView(k).id && s.nodeView(k).scope == 0) { o->pushBack(s.nodeView(k).id); }
             }
         };
-        auto overlaps = [&](const std::vector<uint64_t>& v) {
+        auto overlaps = [&](const Array<uint64_t>& v) {
             for (uint64_t x : v) {
                 if (dirty.count(x)) { return true; }
             }
@@ -854,7 +854,7 @@ namespace yr::tool {
             if (inFile.count(id)) { continue; }
             const uint32_t slot = s.findId(0, id);
             if (slot == Stage::NONE) { continue; }
-            std::vector<uint64_t> live;
+            Array<uint64_t> live;
             liveIds(slot, &live);
             if (overlaps(live)) {
                 out["kept"].pushBack(hex(id).c_str());
@@ -872,9 +872,9 @@ namespace yr::tool {
             for (int32_t p = record.nodes[i].parent; p >= 0 && !covered; p = record.nodes[size_t(p)].parent) { covered = wanted.count(record.nodes[size_t(p)].id) != 0; }
             if (covered) { continue; }
             const size_t end = subtreeEnd(i);
-            std::vector<uint64_t> touched;
+            Array<uint64_t> touched;
             for (size_t k = i; k < end; ++k) {
-                if (record.nodes[k].id) { touched.push_back(record.nodes[k].id); }
+                if (record.nodes[k].id) { touched.pushBack(record.nodes[k].id); }
             }
             const uint32_t live = s.findId(0, id);
             if (live != Stage::NONE) { liveIds(live, &touched); }
@@ -892,7 +892,7 @@ namespace yr::tool {
             for (size_t k = i; k < end; ++k) {
                 StageNodeRecord n = record.nodes[k];
                 n.parent = k == i ? -1 : n.parent - int32_t(i);
-                sub.nodes.push_back(std::move(n));
+                sub.nodes.pushBack(std::move(n));
             }
             for (size_t k = i; k < end; ++k) {
                 if (const StageRecord* e = record.embedded(k)) {

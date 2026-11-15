@@ -31,7 +31,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "yr_tool_camera.h"
 #include "yr_tool_gizmo.h"
@@ -47,7 +47,7 @@ namespace yr::tool {
         float ratio = 0.5f;
         std::unique_ptr<DockNode> first, second;
         // ---- TABS ----
-        std::vector<std::string> panels;
+        Array<std::string> panels;
         uint32_t selected = 0;
     };
 
@@ -65,12 +65,12 @@ namespace yr::tool {
         /// 끝낼 때 창이 최대화·전체 화면 창이었는지(전체 화면 창은 보통 사각형이 가장 많이 겹치는 모니터로 되살림).
         bool maximized = false, fullscreen = false;
         std::unique_ptr<DockNode> layout;
-        std::vector<std::string> recent;
+        Array<std::string> recent;
         static constexpr size_t MAX_LAST_STAGES = 8;
         struct LastStage {
             std::string project, stage;
         };
-        std::vector<LastStage> lastStages;
+        Array<LastStage> lastStages;
         bool showInfo = true, showWarning = true, showFailure = true;
         enum class Theme : uint8_t { LIGHT, DARK };
         Theme theme = Theme::LIGHT;
@@ -82,7 +82,7 @@ namespace yr::tool {
             std::string stage;
             ToolCamera::State state;
         };
-        std::vector<CameraEntry> cameras;
+        Array<CameraEntry> cameras;
         GizmoSnap snap;
         GizmoSpace gizmoSpace = GizmoSpace::WORLD;
         GizmoPivot gizmoPivot = GizmoPivot::LAST;
@@ -99,10 +99,10 @@ namespace yr::tool {
         /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래 — log 와 game 탭) | 오른쪽 inspector.
         static std::unique_ptr<DockNode> defaultLayout();
         /// JSON 글을 읽습니다. 틀린 칸은 기본값으로 두고 issues 에 칸 이름을 더합니다. 하나라도 받아들이지 못했으면 false.
-        bool parse(const std::string& text, std::vector<std::string>* issues);
+        bool parse(const std::string& text, Array<std::string>* issues);
         std::string write() const;
         /// 파일에서(없으면 기본값 그대로 true 와 빈 issues). 읽을 수 없거나 parse 가 false 면 false.
-        bool load(const std::string& path, std::vector<std::string>* issues);
+        bool load(const std::string& path, Array<std::string>* issues);
         /// 파일로(폴더가 없으면 만듦).
         bool save(const std::string& path) const;
         /// 앞에 넣고 겹친 것은 빼고 MAX_RECENT 로 자릅니다.

@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <set>
 #include <utility>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 namespace {
     int g_checks = 0, g_failed = 0;
@@ -48,9 +48,9 @@ int main() {
 
     // 묶기: 표시 비트가 빛 번호의 자리에, 단어 수는 (n + 31) / 32
     {
-        std::vector<RayMaskModelLight> ls(70);
+        yr::Array<RayMaskModelLight> ls(70);
         for (uint32_t j = 0; j < 70; ++j) { ls[j].flagged = (j % 3 == 0) || j == 69; }
-        std::vector<uint32_t> words;
+        yr::Array<uint32_t> words;
         RayMaskModel::pack(ls.data(), 70, words);
         CHECK(words.size() == 3);
         bool match = words.size() == 3;

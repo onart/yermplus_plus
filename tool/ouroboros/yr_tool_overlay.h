@@ -12,7 +12,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_gfx_pass.h"
@@ -67,7 +67,7 @@ namespace yr::tool {
             vec4 outlineColor{ 1.0f, 0.62f, 0.12f, 1.0f };
             /// 윤곽 두께(픽셀)·가려진 부분 알파 배.
             float outlineWidth = 2.0f, outlineHidden = 0.3f;
-            std::vector<Shape> shapes;
+            Array<Shape> shapes;
         };
 
         ViewOverlay() = default;

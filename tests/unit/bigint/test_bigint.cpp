@@ -13,7 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 #if defined(_WIN32)
 #   define NOMINMAX
@@ -47,7 +47,7 @@ static uint64_t rnd() { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rn
 static const BigInt& two32() { static const BigInt v(uint64_t(1) << 32); return v; }
 
 /// 위 자리부터 limbs[n-1..0] 로 값을 만듦(공개 연산만: x·2^32 + 자리).
-static BigInt fromLimbs(const std::vector<uint32_t>& l, bool neg) {
+static BigInt fromLimbs(const yr::Array<uint32_t>& l, bool neg) {
     BigInt x;
     for (size_t i = l.size(); i-- > 0;) {
         x *= two32();
@@ -58,7 +58,7 @@ static BigInt fromLimbs(const std::vector<uint32_t>& l, bool neg) {
 
 /// 자리 n 개짜리 무작위(맨 위 자리 0 아님). 가끔 자리 전부 0xFFFFFFFF·0 섞기.
 static BigInt randomBig(uint32_t n, bool neg) {
-    std::vector<uint32_t> l(n);
+    yr::Array<uint32_t> l(n);
     const uint64_t style = rnd() % 8;
     for (uint32_t i = 0; i < n; ++i) {
         const uint64_t r = rnd();

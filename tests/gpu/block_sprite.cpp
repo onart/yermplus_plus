@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -57,16 +57,16 @@ namespace yr {
                 if (!ok) { std::printf("[sprite] materials\n"); return false; }
 
                 // D
-                spritesD.push_back(make(vec2(6, 6), vec2(80, 80), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
+                spritesD.pushBack(make(vec2(6, 6), vec2(80, 80), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
                 // A
-                spritesA.push_back(make(vec2(10, 10), vec2(64, 64), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
-                spritesA.push_back(make(vec2(200, 10), vec2(32, 32), vec2(0, 0), 1.5707963f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
-                spritesA.push_back(make(vec2(260, 40), vec2(48, 32), vec2(0.5f, 0.5f), 0.0f, vec4(0.25f, 0.25f, 0.75f, 0.75f), 0x804080C0u));   // 알파 128: SOLID 는 섞지 않고 그대로 씀
-                spritesA.push_back(make(vec2(340, 10), vec2(-32, 32), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
+                spritesA.pushBack(make(vec2(10, 10), vec2(64, 64), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
+                spritesA.pushBack(make(vec2(200, 10), vec2(32, 32), vec2(0, 0), 1.5707963f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
+                spritesA.pushBack(make(vec2(260, 40), vec2(48, 32), vec2(0.5f, 0.5f), 0.0f, vec4(0.25f, 0.25f, 0.75f, 0.75f), 0x804080C0u));   // 알파 128: SOLID 는 섞지 않고 그대로 씀
+                spritesA.pushBack(make(vec2(340, 10), vec2(-32, 32), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
                 // B
-                spritesB.push_back(make(vec2(40, 40), vec2(64, 64), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0x80FFFFFFu));
+                spritesB.pushBack(make(vec2(40, 40), vec2(64, 64), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0x80FFFFFFu));
                 // C
-                spritesC.push_back(make(vec2(0, 0), vec2(100, 50), vec2(0.5f, 0.5f), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
+                spritesC.pushBack(make(vec2(0, 0), vec2(100, 50), vec2(0.5f, 0.5f), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
                 cT.setLocalPosition(vec2(420.25f, 60.75f));
                 cT.setLocalRotation(complex(std::cos(0.5235988f), std::sin(0.5235988f)));
 
@@ -95,7 +95,7 @@ namespace yr {
                 if (img.format != TextureFormat::RGBA8_UNORM) { std::printf("[sprite] unexpected format %u\n", unsigned(img.format)); return false; }
                 const uint32_t W = img.width, H = img.height;
                 const uint8_t* pix = static_cast<const uint8_t*>(img.data);
-                struct Layer { const std::vector<Sprite>* sprites; const SpriteMaterial* mat; bool textured; const Transform2D<>* t; };
+                struct Layer { const Array<Sprite>* sprites; const SpriteMaterial* mat; bool textured; const Transform2D<>* t; };
                 const Layer layers[4] = { { &spritesD, &matRed, false, nullptr }, { &spritesA, &matSolid, true, nullptr },
                                           { &spritesB, &matBlend, true, nullptr }, { &spritesC, &matWhite, false, &cT } };
                 int checked = 0, skipped = 0, over = 0, maxDiff = 0, wx = -1, wy = -1, covered = 0;
@@ -164,7 +164,7 @@ namespace yr {
             Texture tex;
             Sampler nearest;
             uint8_t texels[TEX * TEX * 4];
-            std::vector<Sprite> spritesD, spritesA, spritesB, spritesC;
+            Array<Sprite> spritesD, spritesA, spritesB, spritesC;
             SpriteBatch batchD, batchA, batchB, batchC, batchE;
             Transform2D<> cT, camT;
             RenderItem2D<> itemD, itemA, itemB, itemC, itemE;
@@ -173,7 +173,7 @@ namespace yr {
 
             /// 용량(3 → 2 같음 → 4 = max(4, 6) 이라 6 → 0 비움·용량 그대로 → 15 = max(15, 12) → reserve 20)과 지역 경계.
             static bool checkCapacity() {
-                std::vector<Sprite> s(15, make(vec2(10, 20), vec2(4, 6), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
+                Array<Sprite> s(15, make(vec2(10, 20), vec2(4, 6), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu));
                 s[1] = make(vec2(30, 0), vec2(-5, 5), vec2(0, 0), 0.0f, vec4(0, 0, 1, 1), 0xFFFFFFFFu);
                 s[2] = make(vec2(0, 50), vec2(2, 4), vec2(0.5f, 0.5f), 1.5707963f, vec4(0, 0, 1, 1), 0xFFFFFFFFu);   // 돌려 (−2..2, 49..51)
                 SpriteBatch b;

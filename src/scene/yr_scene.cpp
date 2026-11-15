@@ -60,7 +60,7 @@ namespace yr {
             valid = false;
         }
 
-        void ViewSortCache::radixSort(std::vector<Entry>& v) {
+        void ViewSortCache::radixSort(Array<Entry>& v) {
             const size_t n = v.size();
             if (n < 2) { return; }
             tmp.resize(n);
@@ -89,7 +89,7 @@ namespace yr {
             }
         }
 
-        void ViewSortCache::sort(const std::vector<Entry>& entries, ViewSortOrder order) {
+        void ViewSortCache::sort(const Array<Entry>& entries, ViewSortOrder order) {
             if (order != direction) {   // 다른 순서의 지난 결과는 이어 쓰지 않음
                 sorted.clear();
                 direction = order;
@@ -98,19 +98,19 @@ namespace yr {
             const uint32_t n = static_cast<uint32_t>(entries.size());
             // 1. 이번 항목의 자리 표시.
             for (uint32_t j = 0; j < n; ++j) {
-                std::vector<uint32_t>& m = mark[entries[j].motion];
+                Array<uint32_t>& m = mark[entries[j].motion];
                 if (m.size() <= entries[j].index) { m.resize(size_t(entries[j].index) + 1, 0); }
                 m[entries[j].index] = j + 1;
             }
             // 2. 지난 순서에서 이어지는 것(같은 자리에 같은 항목). 가져간 자리는 표시를 지웁니다.
             old.clear();
             for (const Entry& e : sorted) {
-                std::vector<uint32_t>& m = mark[e.motion];
+                Array<uint32_t>& m = mark[e.motion];
                 if (e.index >= m.size() || m[e.index] == 0) { continue; }
                 const Entry& now = entries[m[e.index] - 1];
                 if (now.item != e.item) { continue; }
                 m[e.index] = 0;
-                old.push_back(now);
+                old.pushBack(now);
                 if (old.back().key == 0.0f) { old.back().key = 0.0f; }   // -0 → +0
             }
             // 3. 나머지(새로 보이거나 자리가 바뀜)는 모은 순서대로. 남은 표시를 모두 지웁니다.
@@ -119,7 +119,7 @@ namespace yr {
                 uint32_t& m = mark[entries[j].motion][entries[j].index];
                 if (m == 0) { continue; }
                 m = 0;
-                fresh.push_back(entries[j]);
+                fresh.pushBack(entries[j]);
                 if (fresh.back().key == 0.0f) { fresh.back().key = 0.0f; }
             }
             // 4. 이어진 것은 삽입 정렬. 옮김이 한도를 넘으면 전부 기수 정렬.
@@ -136,7 +136,7 @@ namespace yr {
                 old[j] = x;
             }
             if (moves > budget) {
-                sorted.assign(entries.begin(), entries.end());
+                sorted.assign(entries.data(), entries.size());
                 for (Entry& e : sorted) { if (e.key == 0.0f) { e.key = 0.0f; } }
                 radixSort(sorted);
                 return;
@@ -509,8 +509,8 @@ namespace yr {
         if (light->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene3D::addLight: 한 빛의 등록 수 한도"); return false; }
         const uint32_t index = static_cast<uint32_t>(lightPending.lights.size());
         const uint32_t slot = light->registrationCount;
-        lightPending.lights.push_back(light);
-        lightPending.registrationSlot.push_back(slot);
+        lightPending.lights.pushBack(light);
+        lightPending.registrationSlot.pushBack(slot);
         light->pushRegistration({ this, index, true });
         return true;
     }
@@ -536,8 +536,8 @@ namespace yr {
                 lightPending.registrationSlot[i] = lightPending.registrationSlot[last];
                 lightPending.lights[i]->registrations[lightPending.registrationSlot[i]].index = i;
             }
-            lightPending.lights.pop_back();
-            lightPending.registrationSlot.pop_back();
+            lightPending.lights.popBack();
+            lightPending.registrationSlot.popBack();
             return;
         }
         // 빛 블록은 보기 갱신 때의 사본이라 revision 은 그대로 둡니다(항목 컬링 결과를 무효로 하지 않음).
@@ -551,11 +551,11 @@ namespace yr {
             b.models[i] = b.models[last];
             b.params[i] = b.params[last];
         }
-        b.lights.pop_back();
-        b.registrationSlot.pop_back();
-        b.data.pop_back();
-        b.models.pop_back();
-        b.params.pop_back();
+        b.lights.popBack();
+        b.registrationSlot.popBack();
+        b.data.popBack();
+        b.models.popBack();
+        b.params.popBack();
         b.cx.swapRemove(i); b.cy.swapRemove(i); b.cz.swapRemove(i);
         b.r.swapRemove(i);
     }
@@ -617,8 +617,8 @@ namespace yr {
         if (occluder->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene3D::addOccluder: 한 가리개의 등록 수 한도"); return false; }
         const uint32_t index = static_cast<uint32_t>(occluderPending.occluders.size());
         const uint32_t slot = occluder->registrationCount;
-        occluderPending.occluders.push_back(occluder);
-        occluderPending.registrationSlot.push_back(slot);
+        occluderPending.occluders.pushBack(occluder);
+        occluderPending.registrationSlot.pushBack(slot);
         occluder->pushRegistration({ this, index, true });
         return true;
     }
@@ -644,8 +644,8 @@ namespace yr {
                 occluderPending.registrationSlot[i] = occluderPending.registrationSlot[last];
                 occluderPending.occluders[i]->registrations[occluderPending.registrationSlot[i]].index = i;
             }
-            occluderPending.occluders.pop_back();
-            occluderPending.registrationSlot.pop_back();
+            occluderPending.occluders.popBack();
+            occluderPending.registrationSlot.popBack();
             return;
         }
         // 가리개는 보기 갱신 안에서만 읽으므로 revision 은 그대로 둡니다(항목 컬링 결과를 무효로 하지 않음).
@@ -659,11 +659,11 @@ namespace yr {
             b.models[i] = b.models[last];
             b.params[i] = b.params[last];
         }
-        b.occluders.pop_back();
-        b.registrationSlot.pop_back();
-        b.data.pop_back();
-        b.models.pop_back();
-        b.params.pop_back();
+        b.occluders.popBack();
+        b.registrationSlot.popBack();
+        b.data.popBack();
+        b.models.popBack();
+        b.params.popBack();
         b.cx.swapRemove(i); b.cy.swapRemove(i); b.cz.swapRemove(i);
         b.ex.swapRemove(i); b.ey.swapRemove(i); b.ez.swapRemove(i);
     }
@@ -760,8 +760,8 @@ namespace yr {
         if (item->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene3D::add: 한 항목의 등록 수 한도"); return false; }
         const uint32_t index = static_cast<uint32_t>(pending.items.size());
         const uint32_t slot = item->registrationCount;
-        pending.items.push_back(item);
-        pending.registrationSlot.push_back(slot);
+        pending.items.pushBack(item);
+        pending.registrationSlot.pushBack(slot);
         item->pushRegistration({ this, index, true });
         return true;
     }
@@ -787,8 +787,8 @@ namespace yr {
                 pending.registrationSlot[i] = pending.registrationSlot[last];
                 pending.items[i]->registrations[pending.registrationSlot[i]].index = i;
             }
-            pending.items.pop_back();
-            pending.registrationSlot.pop_back();
+            pending.items.popBack();
+            pending.registrationSlot.popBack();
             return;
         }
         ++revision;
@@ -803,10 +803,10 @@ namespace yr {
             b.records[i].ids.y = i;
             if (motion == SceneMotion::SEMI) { markSlot(b, i); }   // 옮겨진 칸을 다시 올림
         }
-        b.items.pop_back();
-        b.registrationSlot.pop_back();
-        b.instances.pop_back();
-        b.records.pop_back();
+        b.items.popBack();
+        b.registrationSlot.popBack();
+        b.instances.popBack();
+        b.records.popBack();
         if (motion == SceneMotion::STATIC) { b.stale = true; b.recordStale = true; }
         if (boundsType == SceneBounds::AABB) {
             b.cx.swapRemove(i); b.cy.swapRemove(i); b.cz.swapRemove(i);
@@ -827,7 +827,7 @@ namespace yr {
         if (b.slotDirty.size() <= i) { b.slotDirty.resize(size_t(i) + 1, 0); }
         if (b.slotDirty[i]) { return; }
         b.slotDirty[i] = 1;
-        b.dirtySlots.push_back(i);
+        b.dirtySlots.pushBack(i);
     }
 
     void Scene3DBase::reserve(SceneMotion motion, uint32_t count) {
@@ -888,7 +888,7 @@ namespace yr {
         const bool records = Graphics::supports(GfxFeature::STORAGE_BUFFER);
         if (records) {
             const Block& semi = blocks[static_cast<uint32_t>(SceneMotion::SEMI)];
-            recordDirty.assign(semi.dirtySlots.begin(), semi.dirtySlots.end());
+            recordDirty.assign(semi.dirtySlots.data(), semi.dirtySlots.size());
             std::sort(recordDirty.begin(), recordDirty.end());
         }
 
@@ -1083,7 +1083,7 @@ namespace yr {
         if (rayShadowMask) { rayShadowMask->view = nullptr; }
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
-            std::vector<View3D*>& v = l.scene->views;
+            Array<View3D*>& v = l.scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
         }
         for (const Target& t : targets) {
@@ -1187,8 +1187,8 @@ namespace yr {
         return true;
     }
 
-    const std::vector<uint32_t>& View3D::lightClusterSlot(uint32_t slot) const {
-        static const std::vector<uint32_t> empty;
+    const Array<uint32_t>& View3D::lightClusterSlot(uint32_t slot) const {
+        static const Array<uint32_t> empty;
         return slot < clusterWords.size() ? clusterWords[slot] : empty;
     }
 
@@ -1276,12 +1276,12 @@ namespace yr {
         for (const Link& l : links) {
             if (l.scene == scene) { YR_DEBUG_ALERT("View3D::addScene: 이미 있는 씬"); return false; }
         }
-        links.emplace_back();
+        links.emplaceBack();
         Link& l = links.back();
         l.scene = scene;
         l.revision = scene->revision;
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
-        scene->views.push_back(this);
+        scene->views.pushBack(this);
         setPredecessor(int(links.size() - 1), static_cast<ExecGraph*>(scene));
         return true;
     }
@@ -1289,7 +1289,7 @@ namespace yr {
     void View3D::removeScene(Scene3DBase* scene) {
         for (const Link& l : links) {
             if (l.scene != scene) { continue; }
-            std::vector<View3D*>& v = scene->views;
+            Array<View3D*>& v = scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
             dropScene(scene);
             return;
@@ -1329,7 +1329,7 @@ namespace yr {
         }
         if (setRecorder && count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
-        targets.push_back(added);
+        targets.pushBack(added);
         return true;
     }
 
@@ -1354,7 +1354,7 @@ namespace yr {
         }
         if (setRecorder && count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
-        targets.push_back(added);
+        targets.pushBack(added);
         return true;
     }
 
@@ -1382,7 +1382,7 @@ namespace yr {
         }
         if (setRecorder && count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
-        targets.push_back(added);
+        targets.pushBack(added);
         return true;
     }
 
@@ -1490,7 +1490,7 @@ namespace yr {
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
         using Entry = detail::ViewSortCache::Entry;
-        static thread_local std::vector<Entry> gatheredHere;
+        static thread_local Array<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene3DBase& sc = *l.scene;
             const uint32_t viewIndex = static_cast<uint32_t>(&l - links.data()) * comboCount + combo;   // 세트 1 칸 (씬, 조합)
@@ -1504,7 +1504,7 @@ namespace yr {
                 const ScenePass kind = target->passes[p];
                 const ViewSortOrder order = kind.sortOrder();
                 const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
-                const std::vector<Entry>* list;
+                const Array<Entry>* list;
                 if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
                     if (l.revision != sc.revision) { YR_DEBUG_ALERT("View3D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
                     list = &l.sorted[sortSlot].result();
@@ -1514,7 +1514,7 @@ namespace yr {
                         gatheredHere.clear();
                         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                             const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
-                            for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
+                            for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.pushBack({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
                         }
                         gatheredScene = true;
                     }
@@ -1611,7 +1611,7 @@ namespace yr {
             }
             if (t.combo == UINT32_MAX) {
                 t.combo = static_cast<uint32_t>(combos.size());
-                combos.push_back(c);
+                combos.pushBack(c);
             }
         }
 
@@ -1765,11 +1765,11 @@ namespace yr {
                     const float dx = lv.cx[i] - eye.x, dy = lv.cy[i] - eye.y, dz = lv.cz[i] - eye.z;
                     const float gap = std::max(std::sqrt(dx * dx + dy * dy + dz * dz) - lv.r[i], 0.01f);
                     const float strength = d.colorIntensity.w * std::max(d.colorIntensity.x, std::max(d.colorIntensity.y, d.colorIntensity.z));
-                    lightCandidates.push_back({ strength / (gap * gap), static_cast<uint8_t>(k), i });
+                    lightCandidates.pushBack({ strength / (gap * gap), static_cast<uint8_t>(k), i });
                 }
                 for (uint32_t i = 0; i < lv.count; ++i) {
                     if (lv.data[i].directionType.w == float(static_cast<uint32_t>(LightType::DIRECTIONAL))) {
-                        lightCandidates.push_back({ std::numeric_limits<float>::infinity(), static_cast<uint8_t>(k), i });
+                        lightCandidates.pushBack({ std::numeric_limits<float>::infinity(), static_cast<uint8_t>(k), i });
                         ++directional;
                     }
                 }
@@ -1832,7 +1832,7 @@ namespace yr {
                         if (l.rayShadowBits.size() <= (number >> 5)) { l.rayShadowBits.resize((number >> 5) + 1, 0u); }
                         l.rayShadowBits[number >> 5] |= 1u << (number & 31);
                     }
-                    l.clusterLights.push_back(from);   // 블록 밖 빛은 씬 값 그대로(그림자 칸 -1·0)
+                    l.clusterLights.pushBack(from);   // 블록 밖 빛은 씬 값 그대로(그림자 칸 -1·0)
                 }
                 l.rayShadowBits.resize(std::max(l.rayShadowBits.size(), (front + l.clusterLights.size() + 31) / 32), 0u);
             }
@@ -1869,7 +1869,7 @@ namespace yr {
                         }
                         const float dx = std::max(std::fabs(px) - ov.ex[i], 0.0f), dy = std::max(std::fabs(py) - ov.ey[i], 0.0f);
                         const float dz = std::max(std::fabs(pz) - ov.ez[i], 0.0f);
-                        occluderCandidates.push_back({ std::sqrt(dx * dx + dy * dy + dz * dz), static_cast<uint8_t>(k), i });
+                        occluderCandidates.pushBack({ std::sqrt(dx * dx + dy * dy + dz * dz), static_cast<uint8_t>(k), i });
                     }
                 }
                 std::sort(occluderCandidates.begin(), occluderCandidates.end(), [](const OccluderCandidate& a, const OccluderCandidate& b) {
@@ -1894,8 +1894,8 @@ namespace yr {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                 const Scene3DBase::BoundsView b = sc.bounds(static_cast<SceneMotion>(k));
                 if (b.count == 0) { continue; }
-                std::vector<uint32_t>& idx = l.indices[k];
-                std::vector<float>& key = l.keys[k];
+                Array<uint32_t>& idx = l.indices[k];
+                Array<float>& key = l.keys[k];
                 if (idx.size() < b.count) { idx.resize(b.count); key.resize(b.count); }
                 uint32_t m = sc.boundsKind() == SceneBounds::AABB
                     ? cullAABBs(frustum, b.cx, b.cy, b.cz, b.ex, b.ey, b.ez, b.count, idx.data())
@@ -1940,7 +1940,7 @@ namespace yr {
                     for (uint32_t j = 0; j < l.count[k]; ++j) {
                         const uint32_t i = l.indices[k][j];
                         const RenderItem3DBase& item = *b.items[i];
-                        gathered.push_back({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
+                        gathered.pushBack({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
                     }
                 }
             }
@@ -1994,9 +1994,9 @@ namespace yr {
             const size_t sceneCount = std::max<size_t>(links.size(), 1);
             clusterWords.resize(sceneCount * combos.size());
             for (size_t sIndex = 0; sIndex < sceneCount; ++sIndex) {
-                const std::vector<SceneLightData>* lights = sIndex < links.size() ? &links[sIndex].clusterLights : nullptr;
+                const Array<SceneLightData>* lights = sIndex < links.size() ? &links[sIndex].clusterLights : nullptr;
                 for (size_t c = 0; c < combos.size(); ++c) {
-                    std::vector<uint32_t>& w = clusterWords[sIndex * combos.size() + c];
+                    Array<uint32_t>& w = clusterWords[sIndex * combos.size() + c];
                     if (!clusterGrids[c].ok) { w.clear(); continue; }
                     const uint32_t count = lights ? static_cast<uint32_t>(lights->size()) : 0;
                     clusterBuilders[c].build(view, count ? lights->data() : nullptr, count, clusterMax, &w);
@@ -2096,7 +2096,7 @@ namespace yr {
         //     (UBO 0 + 저장 버퍼 1 + 아틀라스 2 + 샘플러 3). UBO·아틀라스·저장 버퍼가 바뀌면 세트만 새로 만듭니다.
         if (clusterFrame && set) {
             uint32_t words = 1;
-            for (const std::vector<uint32_t>& w : clusterWords) { words = std::max(words, static_cast<uint32_t>(w.size())); }
+            for (const Array<uint32_t>& w : clusterWords) { words = std::max(words, static_cast<uint32_t>(w.size())); }
             const uint32_t bytes = words * 4;
             const bool grow = n > clusterCapacity || bytes > clusterStride;
             const uint32_t cap = n > clusterCapacity ? std::max(n, clusterCapacity * 2) : clusterCapacity;
@@ -2146,7 +2146,7 @@ namespace yr {
                 const uint32_t strideWords = clusterStride / 4;
                 clusterStaging.resize(size_t(n) * strideWords);
                 for (uint32_t i = 0; i < n; ++i) {
-                    const std::vector<uint32_t>& w = clusterWords[i];
+                    const Array<uint32_t>& w = clusterWords[i];
                     if (!w.empty()) { std::memcpy(clusterStaging.data() + size_t(i) * strideWords, w.data(), w.size() * 4); }
                 }
                 clusterBuffer.updateRange(clusterStaging.data(), 0, n);
@@ -2304,7 +2304,7 @@ namespace yr {
                                                     maskClustered ? &clusterBuffer : nullptr);
             }
             else {
-                static const std::vector<uint32_t> none;
+                static const Array<uint32_t> none;
                 rayShadowMask->update(UniformBuffer(), 0, 0, none, nullptr);   // 돌지 않음
             }
             rayMaskScene = maskScene;
@@ -2578,7 +2578,7 @@ namespace yr {
                     bo.first = g.first;
                     bo.count = g.count;
                     e.blas = Graphics::createBottomLevel(g.mesh, bo);
-                    if (e.blas) { fresh.push_back(e.blas); }
+                    if (e.blas) { fresh.pushBack(e.blas); }
                     // 갱신 가능 메시(UNSUPPORTED)는 머리말 "광선"대로 조용히 뺌
                     else if (Graphics::lastResult() != GfxResult::DEVICE_LOST && Graphics::lastResult() != GfxResult::UNSUPPORTED && !alerted) {
                         YR_DEBUG_ALERT("SceneAccelBuilder: BLAS 를 만들지 못함(그 메시는 넣지 않음)", static_cast<uint32_t>(Graphics::lastResult()));
@@ -2594,11 +2594,11 @@ namespace yr {
                 const Material* material = b.items[i]->getMaterial();   // 머리말 "광선" — 반투명은 그림자 광선에 가리지 않음
                 a.mask = material && material->isTranslucent() ? SCENE_RAY_MASK_TRANSLUCENT : SCENE_RAY_MASK_OPAQUE;
                 a.bottomLevel = &it->second.blas;
-                instances.push_back(a);
-                instanceBlas.push_back(it->second.blas.get());
+                instances.pushBack(a);
+                instanceBlas.pushBack(it->second.blas.get());
                 if (geometryAccess == SceneGeometryAccess::POOL) {
-                    instanceFirst.push_back(g.first);
-                    instanceMesh.push_back(&it->second.mesh);
+                    instanceFirst.pushBack(g.first);
+                    instanceMesh.pushBack(&it->second.mesh);
                 }
             }
         }
@@ -2611,22 +2611,22 @@ namespace yr {
         // 기하 풀(SceneGeometryAccess::POOL): 인스턴스가 쓰는 메시(처음 나온 차례)가 지난 풀과 다르면 풀을 새로 만들어 통째로 복사하고,
         // 표(인스턴스 칸 번호 자리)를 다시 짜서 바뀌었으면 올립니다.
         if (geometryAccess == SceneGeometryAccess::POOL) {
-            std::vector<const detail::GfxObject*> meshes;
-            std::vector<uint32_t> meshOf(instances.size());
-            std::vector<const Mesh*> handles;
+            Array<const detail::GfxObject*> meshes;
+            Array<uint32_t> meshOf(instances.size());
+            Array<const Mesh*> handles;
             for (size_t k = 0; k < instances.size(); ++k) {
                 const detail::GfxObject* m = instanceMesh[k]->get();
                 const auto found = std::find(meshes.begin(), meshes.end(), m);
                 meshOf[k] = static_cast<uint32_t>(found - meshes.begin());
                 if (found == meshes.end()) {
-                    meshes.push_back(m);
-                    handles.push_back(instanceMesh[k]);
+                    meshes.pushBack(m);
+                    handles.pushBack(instanceMesh[k]);
                 }
             }
             bool samePool = meshes.size() == poolMeshes.size() && pool;
             for (size_t k = 0; samePool && k < meshes.size(); ++k) { samePool = poolMeshes[k].mesh.get() == meshes[k]; }
             if (!samePool && !meshes.empty()) {
-                std::vector<PoolMesh> next;
+                Array<PoolMesh> next;
                 uint64_t total = 0;
                 for (const Mesh* handle : handles) {
                     PoolMesh p;
@@ -2634,7 +2634,7 @@ namespace yr {
                     p.layout = handle->byteLayout();
                     p.offset = static_cast<uint32_t>(total);
                     total = (total + p.layout.size + 15) & ~uint64_t(15);
-                    next.push_back(p);
+                    next.pushBack(p);
                 }
                 StorageBuffer madePool;
                 if (total > 0 && total <= UINT32_MAX) {
@@ -2655,7 +2655,7 @@ namespace yr {
             }
             uint32_t need = 0;
             for (const AccelerationInstance& a : instances) { need = std::max(need, a.customIndex + 1); }
-            std::vector<uint32_t> words(size_t(std::max(need, 1u)) * 8, 0u);
+            Array<uint32_t> words(size_t(std::max(need, 1u)) * 8, 0u);
             const bool poolMatches = poolMeshes.size() == meshes.size();
             for (size_t k = 0; poolMatches && k < instances.size(); ++k) {
                 const PoolMesh& p = poolMeshes[meshOf[k]];
@@ -2797,7 +2797,7 @@ namespace yr {
             if (e.view == view) { YR_DEBUG_ALERT("ShadowAtlas::addView: 이미 있는 보기"); return false; }
         }
         if (!view->addTarget(node, key_, passes, passCount, false)) { return false; }   // 실패는 addTarget 이 알림
-        entries.push_back({ view, key_, x, y, width, height });
+        entries.pushBack({ view, key_, x, y, width, height });
         return true;
     }
 
@@ -2841,8 +2841,8 @@ namespace yr {
             Block& b = blocks[static_cast<uint32_t>(item->motion)];
             const uint32_t i = static_cast<uint32_t>(b.items.size());
             const cmat4 m = static_cast<RenderItem3D<Source>*>(item)->source.getGlobalTransform();
-            b.items.push_back(item);
-            b.registrationSlot.push_back(slot);
+            b.items.pushBack(item);
+            b.registrationSlot.pushBack(slot);
             if (boundsType == SceneBounds::AABB) {
                 b.cx.push(0); b.cy.push(0); b.cz.push(0);
                 b.ex.push(0); b.ey.push(0); b.ez.push(0);
@@ -2851,8 +2851,8 @@ namespace yr {
                 b.cx.push(0); b.cy.push(0); b.cz.push(0);
                 b.r.push(0);
             }
-            b.instances.emplace_back();
-            b.records.emplace_back();
+            b.instances.emplaceBack();
+            b.records.emplaceBack();
             writeInstance(b, i, *item, m, true);
             if (item->motion == SceneMotion::STATIC) { b.stale = true; b.recordStale = true; }
             else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }
@@ -2913,12 +2913,12 @@ namespace yr {
             LightBlock& b = lightBlocks[static_cast<uint32_t>(light->motion)];
             const uint32_t i = static_cast<uint32_t>(b.lights.size());
             const cmat4 m = static_cast<SceneLight<Source>*>(light)->source.getGlobalTransform();
-            b.lights.push_back(light);
-            b.registrationSlot.push_back(slot);
+            b.lights.pushBack(light);
+            b.registrationSlot.pushBack(slot);
             b.cx.push(0); b.cy.push(0); b.cz.push(0); b.r.push(0);
-            b.data.emplace_back();
-            b.models.emplace_back();
-            b.params.emplace_back();
+            b.data.emplaceBack();
+            b.models.emplaceBack();
+            b.params.emplaceBack();
             writeLight(b, i, *light, m);
             reg.index = i;
             reg.pending = false;
@@ -2964,13 +2964,13 @@ namespace yr {
             OccluderBlock& b = occluderBlocks[static_cast<uint32_t>(occluder->motion)];
             const uint32_t i = static_cast<uint32_t>(b.occluders.size());
             const cmat4 m = static_cast<SceneOccluder<Source>*>(occluder)->source.getGlobalTransform();
-            b.occluders.push_back(occluder);
-            b.registrationSlot.push_back(slot);
+            b.occluders.pushBack(occluder);
+            b.registrationSlot.pushBack(slot);
             b.cx.push(0); b.cy.push(0); b.cz.push(0);
             b.ex.push(0); b.ey.push(0); b.ez.push(0);
-            b.data.emplace_back();
-            b.models.emplace_back();
-            b.params.emplace_back();
+            b.data.emplaceBack();
+            b.models.emplaceBack();
+            b.params.emplaceBack();
             writeOccluder(b, i, *occluder, m);
             reg.index = i;
             reg.pending = false;
@@ -3166,8 +3166,8 @@ namespace yr {
         if (item->registrationCount == UINT16_MAX) { YR_DEBUG_ALERT("Scene2D::add: 한 항목의 등록 수 한도"); return false; }
         const uint32_t index = static_cast<uint32_t>(pending.items.size());
         const uint32_t slot = item->registrationCount;
-        pending.items.push_back(item);
-        pending.registrationSlot.push_back(slot);
+        pending.items.pushBack(item);
+        pending.registrationSlot.pushBack(slot);
         item->pushRegistration({ this, index, true });
         return true;
     }
@@ -3193,8 +3193,8 @@ namespace yr {
                 pending.registrationSlot[i] = pending.registrationSlot[last];
                 pending.items[i]->registrations[pending.registrationSlot[i]].index = i;
             }
-            pending.items.pop_back();
-            pending.registrationSlot.pop_back();
+            pending.items.popBack();
+            pending.registrationSlot.popBack();
             return;
         }
         ++revision;
@@ -3207,9 +3207,9 @@ namespace yr {
             b.instances[i] = b.instances[last];
             if (motion == SceneMotion::SEMI) { markSlot(b, i); }   // 옮겨진 칸을 다시 올림
         }
-        b.items.pop_back();
-        b.registrationSlot.pop_back();
-        b.instances.pop_back();
+        b.items.popBack();
+        b.registrationSlot.popBack();
+        b.instances.popBack();
         if (motion == SceneMotion::STATIC) { b.stale = true; }
         if (boundsType == SceneBounds2D::AABB) {
             b.cx.swapRemove(i); b.cy.swapRemove(i);
@@ -3230,7 +3230,7 @@ namespace yr {
         if (b.slotDirty.size() <= i) { b.slotDirty.resize(size_t(i) + 1, 0); }
         if (b.slotDirty[i]) { return; }
         b.slotDirty[i] = 1;
-        b.dirtySlots.push_back(i);
+        b.dirtySlots.pushBack(i);
     }
 
     void Scene2DBase::reserve(SceneMotion motion, uint32_t count) {
@@ -3367,7 +3367,7 @@ namespace yr {
     View2D::~View2D() {
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
-            std::vector<View2D*>& v = l.scene->views;
+            Array<View2D*>& v = l.scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
         }
         for (const Target& t : targets) {
@@ -3403,12 +3403,12 @@ namespace yr {
         for (const Link& l : links) {
             if (l.scene == scene) { YR_DEBUG_ALERT("View2D::addScene: 이미 있는 씬"); return false; }
         }
-        links.emplace_back();
+        links.emplaceBack();
         Link& l = links.back();
         l.scene = scene;
         l.revision = scene->revision;
         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) { l.count[k] = 0; }
-        scene->views.push_back(this);
+        scene->views.pushBack(this);
         setPredecessor(int(links.size() - 1), static_cast<ExecGraph*>(scene));
         return true;
     }
@@ -3416,7 +3416,7 @@ namespace yr {
     void View2D::removeScene(Scene2DBase* scene) {
         for (const Link& l : links) {
             if (l.scene != scene) { continue; }
-            std::vector<View2D*>& v = scene->views;
+            Array<View2D*>& v = scene->views;
             v.erase(std::find(v.begin(), v.end(), this));
             dropScene(scene);
             return;
@@ -3452,7 +3452,7 @@ namespace yr {
         }
         if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
-        targets.push_back(added);
+        targets.pushBack(added);
         return true;
     }
 
@@ -3473,7 +3473,7 @@ namespace yr {
         }
         if (count) { node->setRecorder(this); }   // 0 이면 그리지 않으므로 윗단 콜백(세트 1 을 읽는 것 등)을 그대로 둠
         node->setPredecessor(key, static_cast<ExecGraph*>(this));
-        targets.push_back(added);
+        targets.pushBack(added);
         return true;
     }
 
@@ -3563,7 +3563,7 @@ namespace yr {
         // 씬마다(쌓기) 노드의 종류 순서대로, 보기 갱신 때 정렬해 둔 순서를 훑습니다. NONE(또는 이번 프레임에 정렬하지 않은 순서)은
         // 모은 순서이고(씬마다 한 번 모음), 그 배열은 스레드마다 하나라 동시에 불려도 서로 건드리지 않습니다.
         using Entry = detail::ViewSortCache::Entry;
-        static thread_local std::vector<Entry> gatheredHere;
+        static thread_local Array<Entry> gatheredHere;
         for (const Link& l : links) {
             const Scene2DBase& sc = *l.scene;
             bool gatheredScene = false;
@@ -3571,7 +3571,7 @@ namespace yr {
                 const ScenePass kind = target->passes[p];
                 const ViewSortOrder order = kind.sortOrder();
                 const uint32_t sortSlot = order == ViewSortOrder::FRONT_TO_BACK ? 0 : order == ViewSortOrder::BACK_TO_FRONT ? 1 : 2;
-                const std::vector<Entry>* list;
+                const Array<Entry>* list;
                 if (sortSlot < 2 && l.sorted[sortSlot].isValid()) {
                     if (l.revision != sc.revision) { YR_DEBUG_ALERT("View2D::record: 컬링 뒤 씬이 바뀜(해제·갱신)"); continue; }
                     list = &l.sorted[sortSlot].result();
@@ -3581,7 +3581,7 @@ namespace yr {
                         gatheredHere.clear();
                         for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                             const VisibleList v = visible(static_cast<uint32_t>(&l - links.data()), static_cast<SceneMotion>(k));
-                            for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.push_back({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
+                            for (uint32_t j = 0; j < v.count; ++j) { gatheredHere.pushBack({ 0.0f, 0, static_cast<uint8_t>(k), v.indices[j], nullptr }); }
                         }
                         gatheredScene = true;
                     }
@@ -3656,7 +3656,7 @@ namespace yr {
             for (const Combo& d : combos) {
                 if (d.width == c.width && d.height == c.height && d.clip == c.clip && d.rotation == c.rotation) { seen = true; break; }
             }
-            if (!seen) { combos.push_back(c); }
+            if (!seen) { combos.pushBack(c); }
         }
 
         // 3. 세트 1 칸. 픽셀 투영의 x·y 행만 씁니다. 화면 회전은 View3D 와 같게 클립 (x, y) 에 곱합니다.
@@ -3740,8 +3740,8 @@ namespace yr {
             for (uint32_t k = 0; k < SCENE_MOTION_COUNT; ++k) {
                 const Scene2DBase::BoundsView b = sc.bounds(static_cast<SceneMotion>(k));
                 if (b.count == 0) { continue; }
-                std::vector<uint32_t>& idx = l.indices[k];
-                std::vector<float>& key = l.keys[k];
+                Array<uint32_t>& idx = l.indices[k];
+                Array<float>& key = l.keys[k];
                 if (idx.size() < b.count) { idx.resize(b.count); key.resize(b.count); }
                 const uint32_t m = sc.boundsKind() == SceneBounds2D::AABB
                     ? cullAABBs2D(rect, b.cx, b.cy, b.ex, b.ey, b.count, idx.data())
@@ -3779,7 +3779,7 @@ namespace yr {
                     for (uint32_t j = 0; j < l.count[k]; ++j) {
                         const uint32_t i = l.indices[k][j];
                         const RenderItem2DBase& item = *b.items[i];
-                        gathered.push_back({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
+                        gathered.pushBack({ l.keys[k][j] + item.getSortBias(), item.getSortPriority(), static_cast<uint8_t>(k), i, &item });
                     }
                 }
             }
@@ -3844,8 +3844,8 @@ namespace yr {
             Block& b = blocks[static_cast<uint32_t>(item->motion)];
             const uint32_t i = static_cast<uint32_t>(b.items.size());
             const cmat3 m = static_cast<RenderItem2D<Source>*>(item)->source.getGlobalTransform();
-            b.items.push_back(item);
-            b.registrationSlot.push_back(slot);
+            b.items.pushBack(item);
+            b.registrationSlot.pushBack(slot);
             if (boundsType == SceneBounds2D::AABB) {
                 b.cx.push(0); b.cy.push(0);
                 b.ex.push(0); b.ey.push(0);
@@ -3854,7 +3854,7 @@ namespace yr {
                 b.cx.push(0); b.cy.push(0);
                 b.r.push(0);
             }
-            b.instances.emplace_back();
+            b.instances.emplaceBack();
             writeInstance(b, i, *item, m);
             if (item->motion == SceneMotion::STATIC) { b.stale = true; }
             else if (item->motion == SceneMotion::SEMI) { markSlot(b, i); }

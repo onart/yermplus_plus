@@ -25,7 +25,7 @@
 #include "../scene/yr_sprite.h"
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -100,7 +100,7 @@ namespace yr {
 
     private:
         Mesh instances;
-        std::vector<uint8_t> staging;
+        Array<uint8_t> staging;
         AABB2D localBounds;
         uint32_t instanceCount = 0;
         uint32_t instanceCapacity = 0;

@@ -22,7 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -31,7 +31,7 @@ namespace yr {
         constexpr uint32_t MAX_LIGHTS = 4096;
         constexpr int GRID = 10;   // 상자 GRID × GRID
 
-        double median(std::vector<double> v) {
+        double median(Array<double> v) {
             if (v.empty()) { return 0; }
             std::sort(v.begin(), v.end());
             return v[v.size() / 2];
@@ -47,13 +47,13 @@ namespace yr {
 
         Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
             struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-            std::vector<V> vtx;
-            std::vector<uint16_t> idx;
+            Array<V> vtx;
+            Array<uint16_t> idx;
             for (int f = 0; f < faces; ++f) {
                 const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
                 const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };
                 const uint16_t b = uint16_t(vtx.size());
-                for (int i = 0; i < 4; ++i) { vtx.push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+                for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
                 const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                 idx.insert(idx.end(), q, q + 6);
             }
@@ -290,7 +290,7 @@ namespace yr {
                 auto add = [this](int r, bool deferred, bool clusters, uint32_t n) {
                     Config c;
                     c.rig = r; c.deferred = deferred; c.clusters = clusters; c.lights = n;
-                    configs.push_back(c);
+                    configs.pushBack(c);
                 };
                 for (int r = 0; r < 2; ++r) {
                     add(r, false, false, 32);
@@ -328,7 +328,7 @@ namespace yr {
                 if (frame > 1) {
                     const uint32_t f = frame - 1;   // 간격은 앞 프레임의 몫
                     const uint32_t p = (f - 1) / PHASE;
-                    if (p < n && (f - 1) % PHASE >= WARM) { configs[p].ticks.push_back(std::chrono::duration<double, std::milli>(now - last).count()); }
+                    if (p < n && (f - 1) % PHASE >= WARM) { configs[p].ticks.pushBack(std::chrono::duration<double, std::milli>(now - last).count()); }
                 }
                 last = now;
                 if (frame == 0) { return; }
@@ -367,7 +367,7 @@ namespace yr {
                 uint32_t lights = 0;   // 방향광 1 + 점광 lights − 1
                 bool ok = true;
                 std::chrono::steady_clock::time_point start;
-                std::vector<double> ticks;
+                Array<double> ticks;
                 double msPerFrame = 0;
             };
             struct Own { DeferredPerfBlock* self; uint32_t phase; };
@@ -379,8 +379,8 @@ namespace yr {
             Pipeline blit;
             ShaderResourceSet blitSets[2][2];   // [rig][0 deferred, 1 forward]
             ShaderResourceSet* current = nullptr;
-            std::vector<Config> configs;
-            std::vector<Own> own;
+            Array<Config> configs;
+            Array<Own> own;
             CopyTarget tiny;
             std::chrono::steady_clock::time_point last;
             uint32_t pending = 0, done = 0;

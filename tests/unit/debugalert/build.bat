@@ -28,7 +28,7 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS /DYR_PLATFORM_WINDOWS /Od /MTd /Zi /I"%ROOT%\src\core""
-cl %FLAGS% /MP /Fe:"%OUT%\test_debugalert.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_debugalert.cpp" "%ROOT%\src\platform\yr_debug_alert_pc.cpp" "%ROOT%\src\core\yr_log.cpp" user32.lib || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\test_debugalert.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_debugalert.cpp" "%ROOT%\src\platform\yr_debug_alert_pc.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" user32.lib || exit /b 1
 if "%MODE%"=="dialog" (
     "%OUT%\test_debugalert.exe" dialog
     exit /b !ERRORLEVEL!

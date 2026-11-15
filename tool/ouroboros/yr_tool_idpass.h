@@ -11,7 +11,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_gfx_pass.h"
@@ -39,7 +39,7 @@ namespace yr::tool {
         PassGraph* resize(uint32_t width, uint32_t height, std::unique_ptr<PassGraph>* old);
         PassGraph* node() const noexcept { return node_.get(); }
         /// 이번에 그릴 것(툴이 비우고 채움).
-        std::vector<Draw>& draws() noexcept { return draws_; }
+        Array<Draw>& draws() noexcept { return draws_; }
         /// 그릴 것의 파이프라인을 만듭니다(tick — record 는 찾기만). 못 만든 것은 그리지 않습니다.
         void prepare();
         /// 다음 실행 끝에 픽셀 (x, y) 를 1×1 복사 받는 쪽(pixelTarget)으로 복사합니다(고르기 판, copySource). 범위 밖이면 false.
@@ -59,8 +59,8 @@ namespace yr::tool {
         TargetLayout layout_;
         std::unique_ptr<PassGraph> node_;
         CopyTarget pixel_;
-        std::vector<Cached> pipelines_;
-        std::vector<Draw> draws_;
+        Array<Cached> pipelines_;
+        Array<Draw> draws_;
         uint32_t width_ = 0, height_ = 0;
     };
 }

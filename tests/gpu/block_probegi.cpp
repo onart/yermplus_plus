@@ -29,7 +29,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <vector>
 
 namespace yr {
     namespace {

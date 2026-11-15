@@ -27,7 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -230,7 +230,7 @@ namespace yr {
                     return s ? -v : v;
                 };
                 const size_t n = size_t(pw) * H;
-                std::vector<float> left(n * 3), right(n * 3);
+                Array<float> left(n * 3), right(n * 3);
                 double sum = 0.0;
                 for (uint32_t y = 0; y < H; ++y) {
                     for (uint32_t x = 0; x < pw; ++x) {
@@ -248,7 +248,7 @@ namespace yr {
                 YR_LOG("[rtmaskgi] frame %u (segment %u: light %s, %s wall, localShadow %s): left mean %.5g\n", frame, segment, segment == 4 ? "B" : "A",
                        segment == 2 || segment == 3 ? "translucent" : "opaque", segment == 1 || segment == 3 ? "off" : "on", mean);
                 if (frame % 10 != 0) { return true; }
-                auto over = [&](const std::vector<float>& a, const std::vector<float>& b) {
+                auto over = [&](const Array<float>& a, const Array<float>& b) {
                     uint32_t count = 0;
                     for (size_t i = 0; i < n; ++i) {
                         for (int c = 0; c < 3; ++c) {
@@ -301,19 +301,19 @@ namespace yr {
             Pipeline blit;
             ShaderResourceSet blitSet;
             double means[5] = { -1, -1, -1, -1, -1 };   // 구간마다(왼쪽 칸)
-            std::vector<float> segment2;                // 반투명·켬 구간의 왼쪽 칸
+            Array<float> segment2;                // 반투명·켬 구간의 왼쪽 칸
 
             static uint32_t segmentOf(uint32_t frame) { return frame == 0 ? 0 : std::min((frame - 1) / 10, 4u); }
 
             static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
+                Array<V> vtx;
+                Array<uint16_t> idx;
                 for (int f = 0; f < faces; ++f) {
                     const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
                     const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
                     const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+                    for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
                     const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), q, q + 6);
                 }

@@ -17,7 +17,7 @@
 // 스레드: tick 스레드(직렬 기록 콜백) 전용.
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_gfx_resource.h"
 
@@ -62,8 +62,8 @@ namespace yr::ui {
         };
         ShaderModule vertex_, fragment_;
         Texture white_;
-        std::vector<PipelineSlot> pipelines_;
-        std::vector<SetSlot> sets_;
+        Array<PipelineSlot> pipelines_;
+        Array<SetSlot> sets_;
         uint64_t records_ = 0;
         uint32_t lastDraws_ = 0;
         bool batching_ = true;

@@ -35,7 +35,7 @@
 #include <cstring>
 #include <deque>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -85,7 +85,7 @@ namespace yr {
             struct Dump {
                 uint32_t frame;
                 vec3 centers[4];
-                std::vector<float> v;   // 12 × n³ × 4
+                Array<float> v;   // 12 × n³ × 4
             };
 
         public:
@@ -273,7 +273,7 @@ namespace yr {
             void takeImage(uint32_t frame, const ReadbackResult& r) {
                 if (r.width != IW || r.height != IH || r.format != TextureFormat::RGBA16_FLOAT) { readOk = false; return; }
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
-                std::vector<float> g(size_t(IW) * IH);
+                Array<float> g(size_t(IW) * IH);
                 for (size_t i = 0; i < g.size(); ++i) {
                     uint16_t h; std::memcpy(&h, p + i * 8 + 2, 2);
                     g[i] = halfToFloat(h);
@@ -284,7 +284,7 @@ namespace yr {
                 if (refImage.empty() || frame < DEF_START || frame >= EXT_START) { return; }
                 if (frame >= PAN_START && frame <= PAN_END) {
                     const int s = int(frame - PAN_START + 1);
-                    panError.push_back(std::min(shiftedError(g, s), shiftedError(g, s - 1)));
+                    panError.pushBack(std::min(shiftedError(g, s), shiftedError(g, s - 1)));
                     if (frame == PAN_END) {   // 값이 화면에 끌려가면 오차가 가장 작은 민 자리가 s 보다 작음(지연)
                         int bestShift = 0;
                         for (int k = 0; k <= s; ++k) { if (shiftedError(g, k) < shiftedError(g, bestShift)) { bestShift = k; } }
@@ -292,11 +292,11 @@ namespace yr {
                     }
                     return;
                 }
-                errors.push_back({ frame, shiftedError(g, 0) });
+                errors.pushBack({ frame, shiftedError(g, 0) });
             }
 
             /// 그림 g(카메라를 안쪽 s 픽셀 +X 로 민 것)와 기준의 겹친 곳 오차 Σ|g − 기준| / Σ 기준.
-            float shiftedError(const std::vector<float>& g, int s) const {
+            float shiftedError(const Array<float>& g, int s) const {
                 double diff = 0.0, sum = 0.0;
                 for (uint32_t y = 0; y < IH; ++y) {
                     for (int x = std::max(0, -s); x < int(IW) && x + s < int(IW); ++x) {
@@ -343,7 +343,7 @@ namespace yr {
                 }
                 ++prioFrames;
                 if (p.frame == PRIO_START) {
-                    calibRays.assign(f, f + r.size / 4);
+                    calibRays.assign(f, r.size / 4);
                     calibrate();
                 }
             }
@@ -372,7 +372,7 @@ namespace yr {
             void takeHits(const Pending& p, const ReadbackResult& r) {
                 (void)p;
                 const uint32_t* h = static_cast<const uint32_t*>(r.data);
-                calibHits.assign(h, h + r.size / 4);
+                calibHits.assign(h, r.size / 4);
                 calibrate();
             }
 
@@ -382,7 +382,7 @@ namespace yr {
                 for (uint32_t l = 0; l < 4; ++l) { d.centers[l] = p.centers[l]; }
                 d.v.resize(r.size / 4);
                 std::memcpy(d.v.data(), r.data, r.size);
-                dumps.push_back(std::move(d));
+                dumps.pushBack(std::move(d));
             }
 
             void recordTracer(ComputePass& pass) {
@@ -586,19 +586,19 @@ namespace yr {
             uint32_t pending = 0;
             std::deque<Pending> slots;
             // 결과
-            std::vector<double> refSum, extSum;
+            Array<double> refSum, extSum;
             uint32_t refCount = 0, extCount = 0;
-            std::vector<float> refImage;
+            Array<float> refImage;
             struct FrameError { uint32_t frame; float error; };
-            std::vector<FrameError> errors;
-            std::vector<float> panError;
+            Array<FrameError> errors;
+            Array<float> panError;
             uint64_t prioIn = 0, prioOut = 0, prioUnknown = 0;
             uint32_t prioFrames = 0;
-            std::vector<float> calibRays;
-            std::vector<uint32_t> calibHits;
+            Array<float> calibRays;
+            Array<uint32_t> calibHits;
             uint32_t instanceIds[3] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
             uint32_t externalRuns = 0;
-            std::vector<Dump> dumps;
+            Array<Dump> dumps;
             // 장면·노드
             Scene3D<> scene;
             View3D view;

@@ -15,7 +15,7 @@
 // 조합 중 글자는 음절(U+AC00~)이나, 초성·중성만 있으면 호환 자모(U+3131~)입니다.
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::detail {
 
@@ -23,7 +23,7 @@ namespace yr::detail {
         public:
             /// 두벌식 키 하나. letter 는 'a'~'z'(자판의 글쇠, 대소문자 무관 — 된소리·ㅒ·ㅖ 는 shift). 자모 글쇠가 아니면
             /// false 이고 아무것도 바꾸지 않습니다(부르는 쪽이 flush 하고 그 키를 그대로 씀). 확정된 글자는 committed 뒤에 붙습니다.
-            bool key(char letter, bool shift, std::vector<char32_t>* committed) {
+            bool key(char letter, bool shift, Array<char32_t>* committed) {
                 if (letter >= 'A' && letter <= 'Z') { letter = char(letter - 'A' + 'a'); }
                 if (letter < 'a' || letter > 'z') { return false; }
                 static const int8_t PLAIN[26] = {
@@ -45,7 +45,7 @@ namespace yr::detail {
                 if (!apply(j)) {
                     // 이 음절에 못 붙음: 확정하고 남은 것(새 음절)으로 다시
                     if (j < V || t_ < 0) {
-                        committed->push_back(composing());
+                        committed->pushBack(composing());
                         n_ = 0;
                         l_ = v_ = t_ = -1;
                         apply(j);
@@ -55,7 +55,7 @@ namespace yr::detail {
                         int8_t first = 0, moved = 0;
                         split(t_, &first, &moved);
                         t_ = first;
-                        committed->push_back(composing());
+                        committed->pushBack(composing());
                         n_ = 0;
                         l_ = v_ = t_ = -1;
                         apply(moved);
@@ -78,9 +78,9 @@ namespace yr::detail {
             }
 
             /// 조합 중 글자를 확정으로 내고 비웁니다(자모 아닌 키·커서 이동·한/영 바꿈 등). 없으면 아무것도 안 붙임.
-            void flush(std::vector<char32_t>* committed) {
+            void flush(Array<char32_t>* committed) {
                 if (n_ == 0) { return; }
-                committed->push_back(composing());
+                committed->pushBack(composing());
                 reset();
             }
 

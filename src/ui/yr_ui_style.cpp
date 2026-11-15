@@ -4,7 +4,7 @@
 
 namespace yr::ui {
 
-    void StyleSheet::collectAssetPaths(std::string_view name, std::string_view value, std::vector<AssetId>* out) {
+    void StyleSheet::collectAssetPaths(std::string_view name, std::string_view value, Array<AssetId>* out) {
         AssetType type;
         if (name == "font") { type = AssetType::FONT; }
         else if (name == "image") {
@@ -24,13 +24,13 @@ namespace yr::ui {
                 const std::string_view path = value.substr(i, j - i);
                 bool seen = false;
                 for (const AssetId& id : *out) { seen = seen || (id.type == type && id.path == path); }
-                if (!seen) { out->push_back(AssetId{ type, std::string(path) }); }
+                if (!seen) { out->pushBack(AssetId{ type, std::string(path) }); }
             }
             i = j;
         }
     }
 
-    void StyleSheet::dependencies(std::vector<AssetId>* out) const {
+    void StyleSheet::dependencies(Array<AssetId>* out) const {
         for (const Rule& r : rules_) {
             const XmlTree::Node& n = tree_.node(r.node);
             for (uint32_t a = n.firstAttribute; a < n.firstAttribute + n.attributeCount; ++a) {
@@ -91,7 +91,7 @@ namespace yr::ui {
                         ++types;
                     }
                     else if (kind == '.') {
-                        s.classes_.push_back(name);
+                        s.classes_.pushBack(name);
                         ++sel.classCount;
                     }
                     else if (kind == '#') {
@@ -105,7 +105,7 @@ namespace yr::ui {
                 if (result != Result::OK) { break; }
                 if (!any) { result = Result::BAD_SELECTOR; break; }   // 빈 선택자(", ," 나 빈 값)
                 sel.specificity = (ids << 20) | (sel.classCount << 10) | types;
-                s.selectors_.push_back(sel);
+                s.selectors_.pushBack(sel);
                 ++rule.selectorCount;
                 while (i < v.size() && (v[i] == ' ' || v[i] == '\t' || v[i] == '\r' || v[i] == '\n')) { ++i; }
                 if (i >= v.size()) { break; }
@@ -113,7 +113,7 @@ namespace yr::ui {
                 ++i;
             }
             if (result != Result::OK) { break; }
-            s.rules_.push_back(rule);
+            s.rules_.pushBack(rule);
         }
         if (result != Result::OK) {
             if (line) { *line = failLine; }

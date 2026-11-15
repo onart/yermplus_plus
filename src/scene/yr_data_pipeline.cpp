@@ -12,7 +12,7 @@ namespace yr {
 
     ScenePass DataPipeline::findKind(const char* name) const noexcept {
         if (!name) { return ScenePass(); }
-        const std::vector<PipelineDescriptor::Pass>& ps = desc.passes();
+        const Array<PipelineDescriptor::Pass>& ps = desc.passes();
         for (size_t i = 0; i < ps.size() && i < kinds_.size(); ++i) {
             if (ps[i].kind == name) { return kinds_[i]; }
         }
@@ -30,7 +30,7 @@ namespace yr {
         return true;
     }
 
-    bool AssetLoader<DataPipeline>::dependencies(const Context&, const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+    bool AssetLoader<DataPipeline>::dependencies(const Context&, const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
         PipelineDescriptor d;
         uint32_t line = 0;
         const PipelineDescriptor::Result r = PipelineDescriptor::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &d, &line);
@@ -38,7 +38,7 @@ namespace yr {
         if (d.computeCount()) { *detail = uint32_t(DataPipelineResult::COMPUTE); return false; }
         if (d.passes().empty()) { *detail = uint32_t(DataPipelineResult::NO_PASS); return false; }
         // 셰이더 경로(겹침 없이, 패스 차례 · vertex, fragment, srgb, clusterVertex, clusterFragment, clusterSrgb 차례) — decode 와 같은 차례
-        std::vector<const std::string*> seen;
+        Array<const std::string*> seen;
         for (const PipelineDescriptor::Pass& p : d.passes()) {
             const std::string* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
             for (const std::string* s : paths) {
@@ -46,14 +46,14 @@ namespace yr {
                 bool dup = false;
                 for (const std::string* o : seen) { dup = dup || *o == *s; }
                 if (dup) { continue; }
-                seen.push_back(s);
-                out->push_back(AssetId{ AssetType::SHADER, *s });
+                seen.pushBack(s);
+                out->pushBack(AssetId{ AssetType::SHADER, *s });
             }
         }
         return true;
     }
 
-    bool AssetLoader<DataPipeline>::decode(const Context&, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+    bool AssetLoader<DataPipeline>::decode(const Context&, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
         uint32_t line = 0;
         const PipelineDescriptor::Result r = PipelineDescriptor::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &out->desc, &line);
         if (r != PipelineDescriptor::Result::OK) { *detail = (line << 8) | uint32_t(r); return false; }
@@ -64,7 +64,7 @@ namespace yr {
                 if (s->empty()) { continue; }
                 bool dup = false;
                 for (const std::string& o : out->shaders) { dup = dup || o == *s; }
-                if (!dup) { out->shaders.push_back(*s); }
+                if (!dup) { out->shaders.pushBack(*s); }
             }
         }
         return true;
@@ -72,7 +72,7 @@ namespace yr {
 
     bool AssetLoader<DataPipeline>::build(const Context& context, Staged&& staged, const ShaderAsset* const* shaders, DataPipeline* out, uint32_t* detail) {
         const PipelineDescriptor& d = staged.desc;
-        const std::vector<PipelineDescriptor::Pass>& passes = d.passes();
+        const Array<PipelineDescriptor::Pass>& passes = d.passes();
         const uint32_t n = uint32_t(staged.shaders.size());
         // 경로 → 의존 번호(없으면 n)
         auto index = [&](const std::string& path) -> uint32_t {
@@ -87,7 +87,7 @@ namespace yr {
         };
 
         // 1. 단계: 패스마다 칸 여섯(vertex·fragment·srgb·clusterVertex·clusterFragment·clusterSrgb)의 의존 번호와 단계
-        std::vector<uint32_t> slots(passes.size() * 6, n);
+        Array<uint32_t> slots(passes.size() * 6, n);
         static const ShaderStage STAGES[6] = { ShaderStage::VERTEX, ShaderStage::FRAGMENT, ShaderStage::FRAGMENT,
                                                ShaderStage::VERTEX, ShaderStage::FRAGMENT, ShaderStage::FRAGMENT };
         for (uint32_t i = 0; i < passes.size(); ++i) {
@@ -129,8 +129,8 @@ namespace yr {
 
         // 3. GPU: 경로마다 모듈 하나(forward+ 판은 저장 버퍼가 있는 백엔드만 — 머리말 "패스")
         const bool clusters = Graphics::supports(GfxFeature::STORAGE_BUFFER);
-        std::vector<ShaderModule> made(n);
-        std::vector<uint8_t> wanted(n, 0);
+        Array<ShaderModule> made(n);
+        Array<uint8_t> wanted(n, 0);
         for (uint32_t i = 0; i < passes.size(); ++i) {
             for (uint32_t c = 0; c < 6; ++c) {
                 const uint32_t j = slots[i * 6 + c];
@@ -169,7 +169,7 @@ namespace yr {
         }
 
         // 4. 종류(마지막: 등록은 풀 수 없음)
-        std::vector<ScenePass> kinds(passes.size());
+        Array<ScenePass> kinds(passes.size());
         for (uint32_t i = 0; i < passes.size(); ++i) {
             for (uint32_t b = 0; b < context.builtinCount; ++b) {
                 if (passes[i].kind == context.builtins[b].name) { kinds[i] = context.builtins[b].kind; break; }
@@ -193,7 +193,7 @@ namespace yr {
         out->attributes.clear();
         for (uint32_t k = 0; k < layout.count; ++k) {
             const MeshVertexLayout::Entry& e = layout.entries[k];
-            out->attributes.push_back(VertexAttribute{ k, e.offset, e.components, VertexType(e.type), e.normalized != 0 });
+            out->attributes.pushBack(VertexAttribute{ k, e.offset, e.components, VertexType(e.type), e.normalized != 0 });
         }
         out->setShader = setAsset != n ? made[setAsset] : ShaderModule();
         for (uint32_t k = 0; k < 3; ++k) { out->fallbacks[k] = fallbacks[k]; }
@@ -210,23 +210,23 @@ namespace yr {
         return true;
     }
 
-    bool AssetLoader<DataMaterial>::dependencies(const Context& context, const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+    bool AssetLoader<DataMaterial>::dependencies(const Context& context, const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
         MaterialAsset table;
         const MaterialAsset::Result r = MaterialAsset::open(bytes.data(), bytes.size(), &table);
         if (r != MaterialAsset::Result::OK) { *detail = uint32_t(r); return false; }
         for (const PipelineDescriptor::Slot& s : context.pipeline->descriptor().slots()) {
             const MaterialTexture* t = table.findTexture(s.key.c_str());
             if (!t || !t->baked) { continue; }
-            out->push_back(AssetId{ AssetType::TEXTURE, t->path });
+            out->pushBack(AssetId{ AssetType::TEXTURE, t->path });
         }
         return true;
     }
 
-    bool AssetLoader<DataMaterial>::decode(const Context& context, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+    bool AssetLoader<DataMaterial>::decode(const Context& context, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
         const MaterialAsset::Result r = MaterialAsset::open(bytes.data(), bytes.size(), &out->table);
         if (r != MaterialAsset::Result::OK) { *detail = uint32_t(r); return false; }
         // dependencies 와 같은 차례로 의존 번호를 셉니다.
-        const std::vector<PipelineDescriptor::Slot>& slots = context.pipeline->descriptor().slots();
+        const Array<PipelineDescriptor::Slot>& slots = context.pipeline->descriptor().slots();
         out->textureDeps.assign(slots.size(), ~0u);
         uint32_t next = 0;
         for (size_t s = 0; s < slots.size(); ++s) {
@@ -243,7 +243,7 @@ namespace yr {
         const MaterialAsset& table = staged.table;
 
         // 블록: 표 → 기술의 기본값(타입이 다른 표 값은 없는 것으로 봄), std140 오프셋 그대로
-        std::vector<uint8_t> bytes((d.blockSize() + 15u) / 16u * 16u, 0);
+        Array<uint8_t> bytes((d.blockSize() + 15u) / 16u * 16u, 0);
         for (const PipelineDescriptor::BlockMember& m : d.block()) {
             if (m.key.empty()) { continue; }   // 빈칸은 0
             const MaterialProperty* pr = table.find(m.key.c_str());
@@ -293,14 +293,14 @@ namespace yr {
             ub = Graphics::createUniformBuffer(uo);
             if (!ub) { *detail = uint32_t(DataMaterialLoadResult::GRAPHICS); return false; }
         }
-        const std::vector<PipelineDescriptor::Slot>& slots = d.slots();
-        std::vector<Texture> held(slots.size());
-        std::vector<const Texture*> ts(slots.size());
+        const Array<PipelineDescriptor::Slot>& slots = d.slots();
+        Array<Texture> held(slots.size());
+        Array<const Texture*> ts(slots.size());
         for (size_t s = 0; s < slots.size(); ++s) {
             held[s] = textures[s] ? *textures[s] : p.fallbacks[slots[s].fallback];
             ts[s] = &held[s];
         }
-        std::vector<const Sampler*> ss(d.samplerCount(), &p.sampler);
+        Array<const Sampler*> ss(d.samplerCount(), &p.sampler);
         ShaderResourceSet set;
         if (p.setShader) {
             const UniformBuffer* ubs[1] = { &ub };
@@ -318,7 +318,7 @@ namespace yr {
         }
 
         // 패스마다 조리법(알파 꼴이 든 패스만)
-        const std::vector<PipelineDescriptor::Pass>& passes = d.passes();
+        const Array<PipelineDescriptor::Pass>& passes = d.passes();
         for (size_t i = 0; i < passes.size(); ++i) {
             const PipelineDescriptor::Pass& ps = passes[i];
             if (!(ps.alphaModes & alpha)) { continue; }

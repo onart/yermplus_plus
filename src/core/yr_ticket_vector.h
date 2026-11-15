@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <new>
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 #include "yr_piecewise.h"
 #include "yr_system.h"
 #include "yr_unique.h"
@@ -48,8 +48,8 @@ namespace yr {
         size_t wordCount() const { return bits.size(); }
         uint64_t word(size_t i) const { return bits[i]; }
     private:
-        std::vector<uint64_t> bits;
-        std::vector<uint32_t> freeIndices;
+        Array<uint64_t> bits;
+        Array<uint32_t> freeIndices;
         uint32_t slots = 0;
         uint32_t live = 0;
         DestroyFn destroyFn;

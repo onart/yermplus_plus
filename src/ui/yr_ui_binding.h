@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
 
@@ -34,8 +34,8 @@ namespace yr::ui {
             std::string path;
             const void* object;
         };
-        std::vector<Entry> entries_;
-        std::vector<std::unique_ptr<detail::ErasedRef>> owners_;
+        Array<Entry> entries_;
+        Array<std::unique_ptr<detail::ErasedRef>> owners_;
         AssetBinding(const AssetBinding&) = delete;
         AssetBinding& operator=(const AssetBinding&) = delete;
         void add(AssetType type, const std::string& path, const void* object, detail::ErasedRef* owner);

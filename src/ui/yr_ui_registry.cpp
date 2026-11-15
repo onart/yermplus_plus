@@ -35,7 +35,7 @@ namespace yr::ui {
             else { entries_.erase(entries_.begin() + ptrdiff_t(i)); }
             return;
         }
-        if (factory) { entries_.emplace_back(std::string(type), factory); }
+        if (factory) { entries_.emplaceBack(std::string(type), factory); }
     }
 
     bool Registry::has(std::string_view type) const {

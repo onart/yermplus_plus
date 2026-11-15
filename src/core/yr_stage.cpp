@@ -29,7 +29,7 @@ namespace yr {
             return false;
         }
         // 칸 이름(옛 이름 포함)은 부품 안에서 유일하고, 파일 꼴이 쓰는 "type"·"node" 는 칸 이름이 될 수 없습니다.
-        std::vector<const std::string*> names;
+        Array<const std::string*> names;
         for (const StageFieldDesc& f : part.fields) {
             // 주소 칸이거나 접근자 짝이 있어야 하고, 애셋 칸은 주문 함수와 (주소 칸이면) 넣는 함수가 있어야 합니다.
             const bool access = f.address ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
@@ -37,8 +37,8 @@ namespace yr {
                 YR_DEBUG_ALERT("stage registry: field without accessors", part.name, f.name);
                 return false;
             }
-            names.push_back(&f.name);
-            for (const std::string& o : f.oldNames) { names.push_back(&o); }
+            names.pushBack(&f.name);
+            for (const std::string& o : f.oldNames) { names.pushBack(&o); }
         }
         for (size_t i = 0; i < names.size(); ++i) {
             if (names[i]->empty() || *names[i] == "type" || *names[i] == "node") {
@@ -53,7 +53,7 @@ namespace yr {
             }
         }
         byName.emplace(part.name, parts.size());
-        parts.push_back(std::make_unique<Part>(std::move(part)));
+        parts.pushBack(std::make_unique<Part>(std::move(part)));
         return true;
     }
 
@@ -157,17 +157,17 @@ namespace yr {
         }
         // 주문 콜백이 그 자리에서(캐시) 불려도 모으기가 끝나기 전에 놓지 않도록 하나를 더 쥡니다.
         assetsLeft = 1;
-        std::vector<const StageRecord*> todo{ &record };
-        std::vector<const StageRecord*> seen{ &record };
+        Array<const StageRecord*> todo{ &record };
+        Array<const StageRecord*> seen{ &record };
         while (!todo.empty()) {
             const StageRecord* r = todo.back();
-            todo.pop_back();
+            todo.popBack();
             for (size_t i = 0; i < r->nodes.size(); ++i) {
                 const StageNodeRecord& n = r->nodes[i];
                 // 노드의 부품과 덮어쓰기(경로를 미리 주문해도 덮어써 쓰이지 않을 수 있음 — 놓을 때 쓰인 것만 칸에 들어감)
                 for (size_t k = 0; k < n.parts.size() + n.overrides.size(); ++k) {
                     const std::string& type = k < n.parts.size() ? n.parts[k].type : n.overrides[k - n.parts.size()].type;
-                    const std::vector<StageFieldRecord>& fields = k < n.parts.size() ? n.parts[k].fields : n.overrides[k - n.parts.size()].fields;
+                    const Array<StageFieldRecord>& fields = k < n.parts.size() ? n.parts[k].fields : n.overrides[k - n.parts.size()].fields;
                     const StageRegistry::Part* desc = registry.find(type);
                     if (!desc) { continue; }
                     for (const StageFieldRecord& f : fields) {
@@ -189,7 +189,7 @@ namespace yr {
                         slot->type = fd->assetType;
                         slot->path = f.value.text;
                         slot->field = fd;
-                        assetSlots.push_back(std::move(slot));
+                        assetSlots.pushBack(std::move(slot));
                         ++stats_.assets;
                         ++assetsLeft;
                         std::unique_ptr<StageAssetHold> hold;
@@ -217,8 +217,8 @@ namespace yr {
                     bool dup = false;
                     for (const StageRecord* s : seen) { if (s == inner) { dup = true; break; } }
                     if (!dup) {
-                        seen.push_back(inner);
-                        todo.push_back(inner);
+                        seen.pushBack(inner);
+                        todo.pushBack(inner);
                     }
                 }
             }
@@ -255,7 +255,7 @@ namespace yr {
             }
         }
         else if (s.hold && s.field && s.field->assetMore) {
-            std::vector<StageAssetNeed> needs;
+            Array<StageAssetNeed> needs;
             s.field->assetMore(s.hold.get(), &needs);
             for (size_t i = 0; i < needs.size(); ++i) {
                 const size_t index = assetSlots.size();
@@ -265,7 +265,7 @@ namespace yr {
                 more->field = s.field;
                 more->parent = int32_t(slot);
                 more->joinIndex = i;
-                assetSlots.push_back(std::move(more));
+                assetSlots.pushBack(std::move(more));
                 ++stats_.assets;
                 ++assetsLeft;
                 if (!manager || !needs[i].load) {
@@ -315,7 +315,7 @@ namespace yr {
             std::string scope;
             bool used;
         };
-        std::vector<ActiveOverride> overrides;
+        Array<ActiveOverride> overrides;
 
         // 기록 하나를 펼치는 자리. 품기를 만나면 쌓아 그 안을 먼저 다 펼칩니다(되부름 없이).
         struct Frame {
@@ -330,12 +330,12 @@ namespace yr {
             /// 이 기록 노드들을 바로 품은 노드 번호(맨 위 기록이면 -1 — 덧붙이기의 뿌리 부모 attach 와 다름).
             int32_t embedder;
             /// 기록 노드 번호 → 장 노드 번호.
-            std::vector<uint32_t> map;
+            Array<uint32_t> map;
             /// 이 품기가 쌓은 덮어쓰기의 시작.
             size_t overrideBegin;
         };
-        std::vector<Frame> stack;
-        stack.push_back({ &record, 0, std::string(), attach, -1, -1, std::vector<uint32_t>(record.nodes.size()), 0 });
+        Array<Frame> stack;
+        stack.pushBack({ &record, 0, std::string(), attach, -1, -1, Array<uint32_t>(record.nodes.size()), 0 });
 
         // 노드 참조: ① 에서 모으고 다 놓은 뒤 풉니다.
         struct PendingRef {
@@ -344,7 +344,7 @@ namespace yr {
             const StageFieldDesc* field;
             std::string path;
         };
-        std::vector<PendingRef> pending;
+        Array<PendingRef> pending;
         std::unordered_map<std::string, uint32_t> byPath;
         // 덧붙이기: 있는 노드의 경로로 열쇠 겹침을 보고 참조를 풉니다('#' 경로는 그 놓기 안에서만 뜻이 있어 넣지 않음).
         for (uint32_t i = 0; i < first; ++i) {
@@ -364,7 +364,7 @@ namespace yr {
                     }
                 }
                 overrides.resize(frame.overrideBegin);
-                stack.pop_back();
+                stack.popBack();
                 continue;
             }
             const uint32_t recordIndex = frame.next++;
@@ -398,7 +398,7 @@ namespace yr {
             }
             const Entity entity = *node.owner.get();
             const std::string scope = frame.prefix;
-            nodes.push_back(std::move(node));
+            nodes.pushBack(std::move(node));
 
             // ---- 부품: 같은 이름은 처음 나온 자리에서 컴포넌트 하나로 모읍니다.
             for (size_t k = 0; k < rn.parts.size(); ++k) {
@@ -419,11 +419,11 @@ namespace yr {
                     const StageValue* value;
                     const std::string* scope;
                 };
-                std::vector<Assign> assigns;
+                Array<Assign> assigns;
                 // 기록의 칸들(같은 부품이 여러 번이면 차례로), 그다음 덮어쓰기를 안쪽 것부터 바깥 것까지(바깥이 이김).
                 const size_t ownCount = rn.parts.size();
                 for (size_t s = k; s < ownCount + overrides.size(); ++s) {
-                    const std::vector<StageFieldRecord>* fields = nullptr;
+                    const Array<StageFieldRecord>* fields = nullptr;
                     const std::string* fieldScope = nullptr;
                     if (s < ownCount) {
                         if (rn.parts[s].type != rn.parts[k].type) { continue; }
@@ -453,7 +453,7 @@ namespace yr {
                         Assign* existing = nullptr;
                         for (Assign& a : assigns) { if (a.field == fd) { existing = &a; break; } }
                         if (!existing) {
-                            assigns.push_back({ fd, &f.value, fieldScope });
+                            assigns.pushBack({ fd, &f.value, fieldScope });
                             continue;
                         }
                         const bool runtimeThenSheet = existing->value->kind == StageValue::Kind::ENTITY &&
@@ -503,7 +503,7 @@ namespace yr {
                     reason_ = Reason::UNKNOWN_PART;
                     continue;
                 }
-                parts.push_back(desc);
+                parts.pushBack(desc);
                 ++nodes[nodeIndex].partCount;
                 ++stats_.parts;
 
@@ -548,7 +548,7 @@ namespace yr {
                                 scratch.hold = slot->hold.get();
                                 ok = fd.set(object, &scratch.hold);
                             }
-                            assetPaths.push_back({ nodeIndex, desc, &fd, v.text });
+                            assetPaths.pushBack({ nodeIndex, desc, &fd, v.text });
                         }
                     }
                     else if (fd.type == StageFieldType::BOOL) {
@@ -616,7 +616,7 @@ namespace yr {
                                 continue;
                             }
 #endif
-                            pending.push_back({ nodeIndex, desc, &fd, *a.scope + v.text });
+                            pending.pushBack({ nodeIndex, desc, &fd, *a.scope + v.text });
                             apply = false;   // 풀기 단계에서 넣음
                         }
                     }
@@ -675,10 +675,10 @@ namespace yr {
                 const std::string innerPrefix = nodes[nodeIndex].path.empty() ? "#" + std::to_string(nodeIndex) + "/"
                                                                               : nodes[nodeIndex].path + "/";
                 const size_t begin = overrides.size();
-                for (const StageOverrideRecord& o : rn.overrides) { overrides.push_back({ &o, innerPrefix + o.node, scope, false }); }
+                for (const StageOverrideRecord& o : rn.overrides) { overrides.pushBack({ &o, innerPrefix + o.node, scope, false }); }
                 const int32_t root = frame.root >= 0 ? frame.root : int32_t(nodeIndex);
                 // 이 push_back 뒤로 frame 은 무효입니다.
-                stack.push_back({ inner, 0, innerPrefix, int32_t(nodeIndex), root, int32_t(nodeIndex), std::vector<uint32_t>(inner->nodes.size()), begin });
+                stack.pushBack({ inner, 0, innerPrefix, int32_t(nodeIndex), root, int32_t(nodeIndex), Array<uint32_t>(inner->nodes.size()), begin });
             }
         }
 
@@ -710,8 +710,8 @@ namespace yr {
         //      시트의 "@펼친/이름" 도 풉니다.
         {
             const size_t placedCount = nodes.size();
-            std::vector<StageExpandNode> kids;
-            std::vector<uint32_t> kidNodes;
+            Array<StageExpandNode> kids;
+            Array<uint32_t> kidNodes;
             for (size_t ni = first; ni < placedCount; ++ni) {
                 for (uint32_t pi = 0; pi < nodes[ni].partCount; ++pi) {
                     const StageRegistry::Part* desc = parts[nodes[ni].firstPart + pi];
@@ -757,8 +757,8 @@ namespace yr {
                         }
                         const Entity child = *node.owner.get();
                         const Entity parentEntity = *nodes[size_t(node.parent)].owner.get();
-                        nodes.push_back(std::move(node));
-                        kidNodes.push_back(index);
+                        nodes.pushBack(std::move(node));
+                        kidNodes.pushBack(index);
                         ++stats_.expanded;
                         // 앞 부름이 같은 컴포넌트를 아이에 붙였을 수 있어 다시 찾습니다.
                         void* hostObject = desc->get(host);
@@ -850,7 +850,7 @@ namespace yr {
         const size_t count = nodes.size();
         if (node != NONE && (node >= count || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner)) { return std::string(); }
         // 조각: 그 갈래만(부모가 자식보다 앞이라 한 번 훑기로 셈). 떼어 간 노드의 아이는 조각에서 빠집니다.
-        std::vector<char> inSub(node != NONE ? count : 0, 0);
+        Array<char> inSub(node != NONE ? count : 0, 0);
         if (node != NONE) {
             inSub[node] = 1;
             for (size_t i = size_t(node) + 1; i < count; ++i) {
@@ -859,18 +859,18 @@ namespace yr {
         }
 
         // 맨 위 기록의 노드만 나무로 씁니다. 떼어 간 노드는 빠지고, 그 자식은 뿌리로 올라갑니다.
-        std::vector<std::vector<uint32_t>> children(count);
-        std::vector<uint32_t> roots;
+        Array<Array<uint32_t>> children(count);
+        Array<uint32_t> roots;
         for (uint32_t i = 0; i < count; ++i) {
             if (nodes[i].embedRoot >= 0 || !nodes[i].owner || nodes[i].expanded) { continue; }
             if (node != NONE && !inSub[i]) { continue; }
             const int32_t p = nodes[i].parent;
-            if (p >= 0 && nodes[size_t(p)].owner) { children[size_t(p)].push_back(i); }
-            else if (node == NONE) { roots.push_back(i); }
+            if (p >= 0 && nodes[size_t(p)].owner) { children[size_t(p)].pushBack(i); }
+            else if (node == NONE) { roots.pushBack(i); }
         }
         if (node != NONE) { roots.assign(1, node); }
 
-        std::vector<Json> built(count);
+        Array<Json> built(count);
         for (size_t i = count; i-- > 0;) {
             const Node& n = nodes[i];
             if (n.embedRoot >= 0 || !n.owner || n.expanded) { continue; }
@@ -885,13 +885,13 @@ namespace yr {
             if (!n.embed.empty()) { j["embed"] = n.embed.c_str(); }
 
             // 이 노드의 부품(override 아님)과, 품었으면 그 안 열쇠 있는 노드들의 부품(override)을 한 고리에서 씁니다.
-            std::vector<uint32_t> sources;
-            sources.push_back(uint32_t(i));
+            Array<uint32_t> sources;
+            sources.pushBack(uint32_t(i));
             if (!n.embed.empty() && !n.path.empty()) {
                 for (uint32_t k = 0; k < count; ++k) {
                     if (nodes[k].embedRoot == int32_t(i) && nodes[k].owner && !nodes[k].expanded && !nodes[k].path.empty() &&
                         nodes[k].path[0] != '#') {
-                        sources.push_back(k);
+                        sources.pushBack(k);
                     }
                 }
             }
@@ -1036,8 +1036,8 @@ namespace yr {
         v.embed = n.embed;
         v.id = n.id;
         // 범위: 바로 품은 노드부터 거슬러 올라간 사슬의 번호를 바깥 것부터 섞음(맨 위에서 품은 노드 하나면 그 번호 그대로)
-        std::vector<int32_t> chain;
-        for (int32_t e = n.embedder; e >= 0; e = nodes[size_t(e)].embedder) { chain.push_back(e); }
+        Array<int32_t> chain;
+        for (int32_t e = n.embedder; e >= 0; e = nodes[size_t(e)].embedder) { chain.pushBack(e); }
         uint64_t scope = 0;
         for (size_t k = chain.size(); k-- > 0;) {
             const uint64_t id = nodes[size_t(chain[k])].id;
@@ -1067,10 +1067,10 @@ namespace yr {
         return true;
     }
 
-    void Stage::shiftNodes(const std::vector<uint32_t>& remap) {
+    void Stage::shiftNodes(const Array<uint32_t>& remap) {
         size_t count = 0;
         for (uint32_t r : remap) { if (r != NONE) { ++count; } }
-        std::vector<Node> next(count);
+        Array<Node> next(count);
         for (size_t i = 0; i < nodes.size(); ++i) {
             if (remap[i] != NONE) { next[remap[i]] = std::move(nodes[i]); }
         }
@@ -1094,7 +1094,7 @@ namespace yr {
     }
 
     uint32_t Stage::insert(uint32_t parent, uint32_t position, const StageRecord& fragment, const StageRegistry& registry, AssetManager* assets,
-                           const std::vector<StageLink>* links) {
+                           const Array<StageLink>* links) {
         failures_ = 0;
         reason_ = Reason::NONE;
         if (state_ == State::LOADING ||
@@ -1132,7 +1132,7 @@ namespace yr {
             ++seen;
         }
         if (at == oldCount && p >= 0) {
-            std::vector<char> inParent(oldCount, 0);
+            Array<char> inParent(oldCount, 0);
             inParent[size_t(p)] = 1;
             uint32_t last = uint32_t(p);
             for (uint32_t i = uint32_t(p) + 1; i < oldCount; ++i) {
@@ -1144,7 +1144,7 @@ namespace yr {
             at = last + 1;
         }
         if (at != oldCount) {
-            std::vector<uint32_t> remap(nodes.size());
+            Array<uint32_t> remap(nodes.size());
             for (uint32_t i = 0; i < nodes.size(); ++i) {
                 remap[i] = i < at ? i : i < oldCount ? i + added : at + (i - oldCount);
             }
@@ -1185,7 +1185,7 @@ namespace yr {
             return false;
         }
         const size_t count = nodes.size();
-        std::vector<char> inSub(count, 0);
+        Array<char> inSub(count, 0);
         inSub[node] = 1;
         for (size_t i = size_t(node) + 1; i < count; ++i) {
             if (nodes[i].parent >= 0 && inSub[size_t(nodes[i].parent)]) { inSub[i] = 1; }
@@ -1225,7 +1225,7 @@ namespace yr {
                     }
                     else if (t != NONE && inSub[t]) { continue; }   // 갈래 안 번호 없는 대상은 되살린 뒤 찾을 수 없음
                     else { l.entity = target; }
-                    cut.links.push_back(std::move(l));
+                    cut.links.pushBack(std::move(l));
                 }
             }
         }
@@ -1239,14 +1239,14 @@ namespace yr {
                 return false;
             }
             // 조각의 전위 순 = write 의 차례(맨 위 기록의 산 아이, 칸 번호 순). 품은 노드를 같은 기록에 다시 잇습니다.
-            std::vector<uint32_t> preorder;
-            std::vector<uint32_t> stack{ node };
+            Array<uint32_t> preorder;
+            Array<uint32_t> stack{ node };
             while (!stack.empty()) {
                 const uint32_t at = stack.back();
-                stack.pop_back();
-                preorder.push_back(at);
+                stack.popBack();
+                preorder.pushBack(at);
                 for (size_t j = count; j-- > size_t(at) + 1;) {
-                    if (nodes[j].parent == int32_t(at) && nodes[j].embedRoot < 0 && !nodes[j].expanded && nodes[j].owner) { stack.push_back(uint32_t(j)); }
+                    if (nodes[j].parent == int32_t(at) && nodes[j].embedRoot < 0 && !nodes[j].expanded && nodes[j].owner) { stack.pushBack(uint32_t(j)); }
                 }
             }
             if (preorder.size() != bound->nodes.size()) {
@@ -1259,7 +1259,7 @@ namespace yr {
                 if (n.embedRecord && n.embedHold) { bound->bindEmbed(k, n.embedRecord, *n.embedHold); }
             }
         }
-        std::vector<uint32_t> remap(count);
+        Array<uint32_t> remap(count);
         uint32_t next = 0;
         for (size_t i = 0; i < count; ++i) { remap[i] = inSub[i] ? NONE : next++; }
         shiftNodes(remap);
@@ -1277,7 +1277,7 @@ namespace yr {
             reason_ = Reason::EDIT;
             return NONE;
         }
-        std::vector<char> inSub(count, 0);
+        Array<char> inSub(count, 0);
         inSub[node] = 1;
         for (size_t i = size_t(node) + 1; i < count; ++i) {
             if (nodes[i].parent >= 0 && inSub[size_t(nodes[i].parent)]) { inSub[i] = 1; }
@@ -1290,8 +1290,8 @@ namespace yr {
         const int32_t p = parent == NONE ? -1 : int32_t(parent);
         if (nodes[node].parent == p) {
             // 차례만: 갈래를 뺀 차례에서 자리를 찾아 갈래를 통째로 끼웁니다(엔티티 그대로).
-            std::vector<uint32_t> rest, sub;
-            for (uint32_t i = 0; i < count; ++i) { (inSub[i] ? sub : rest).push_back(i); }
+            Array<uint32_t> rest, sub;
+            for (uint32_t i = 0; i < count; ++i) { (inSub[i] ? sub : rest).pushBack(i); }
             size_t at = rest.size();
             uint32_t seen = 0;
             for (size_t k = 0; k < rest.size(); ++k) {
@@ -1301,7 +1301,7 @@ namespace yr {
                 ++seen;
             }
             if (at == rest.size() && p >= 0) {
-                std::vector<char> inParent(count, 0);
+                Array<char> inParent(count, 0);
                 size_t last = 0;
                 for (size_t k = 0; k < rest.size(); ++k) {
                     const uint32_t i = rest[k];
@@ -1312,7 +1312,7 @@ namespace yr {
                 }
                 at = last + 1;
             }
-            std::vector<uint32_t> remap(count);
+            Array<uint32_t> remap(count);
             uint32_t next = 0;
             for (size_t k = 0; k < at; ++k) { remap[rest[k]] = next++; }
             for (uint32_t i : sub) { remap[i] = next++; }
@@ -1383,7 +1383,7 @@ namespace yr {
                     }
                 }
                 if (!had) {
-                    pr.fields.push_back({ fd.name, value });
+                    pr.fields.pushBack({ fd.name, value });
                     had = true;
                 }
             }
@@ -1604,11 +1604,11 @@ namespace yr {
         StageCut cut;
         StageRecord record;
         if (!remove(node, registry, &cut, &record)) { return NONE; }
-        record.nodes[0].parts.push_back({ desc->name, {} });
+        record.nodes[0].parts.pushBack({ desc->name, {} });
         const uint32_t placed = insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
         if (placed == NONE) {
             const Reason why = reason_;
-            record.nodes[0].parts.pop_back();
+            record.nodes[0].parts.popBack();
             insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
             reason_ = why;
         }
@@ -1633,14 +1633,14 @@ namespace yr {
         StageCut cut;
         StageRecord record;
         if (!remove(node, registry, &cut, &record)) { return NONE; }
-        std::vector<StagePartRecord> kept;
-        std::vector<StagePartRecord> dropped;
-        for (StagePartRecord& pr : record.nodes[0].parts) { (pr.type == desc->name ? dropped : kept).push_back(std::move(pr)); }
+        Array<StagePartRecord> kept;
+        Array<StagePartRecord> dropped;
+        for (StagePartRecord& pr : record.nodes[0].parts) { (pr.type == desc->name ? dropped : kept).pushBack(std::move(pr)); }
         record.nodes[0].parts = std::move(kept);
         const uint32_t placed = insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
         if (placed == NONE) {
             const Reason why = reason_;
-            for (StagePartRecord& pr : dropped) { record.nodes[0].parts.push_back(std::move(pr)); }
+            for (StagePartRecord& pr : dropped) { record.nodes[0].parts.pushBack(std::move(pr)); }
             insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
             reason_ = why;
         }

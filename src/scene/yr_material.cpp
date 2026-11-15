@@ -13,8 +13,8 @@ namespace yr {
             return false;
         }
         Recipe& r = recipes[kind.index()];
-        r.vertexAttributes.assign(opts.vertexAttributes, opts.vertexAttributes + opts.vertexAttributeCount);
-        r.instanceAttributes.assign(opts.instanceAttributes, opts.instanceAttributes + opts.instanceAttributeCount);
+        r.vertexAttributes.assign(opts.vertexAttributes, opts.vertexAttributeCount);
+        r.instanceAttributes.assign(opts.instanceAttributes, opts.instanceAttributeCount);
         r.vertexShader = *opts.vertexShader;
         r.fragmentShader = opts.fragmentShader ? *opts.fragmentShader : ShaderModule();
         r.opts = opts;
@@ -135,7 +135,7 @@ namespace yr {
             if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return false; }
             YR_DEBUG_ALERT("Material::prepare: 파이프라인을 만들지 못함", kind.index(), static_cast<uint32_t>(Graphics::lastResult()));
         }
-        r.cache.push_back({ layout, variant, std::move(p) });
+        r.cache.pushBack({ layout, variant, std::move(p) });
         return static_cast<bool>(r.cache.back().pipeline);
     }
 

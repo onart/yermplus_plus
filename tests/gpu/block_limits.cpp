@@ -13,7 +13,7 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -135,7 +135,7 @@ namespace yr {
             }
 
             void textureEdges(const GfxLimits& l) {
-                std::vector<uint8_t> data(size_t(std::max({ l.maxTexture2D, l.maxTexture3D, l.maxTextureArrayLayers }) + 1) * 4, 0x80);
+                Array<uint8_t> data(size_t(std::max({ l.maxTexture2D, l.maxTexture3D, l.maxTextureArrayLayers }) + 1) * 4, 0x80);
                 TextureCreationOptions o;
                 o.data = data.data();
                 o.width = l.maxTexture2D;

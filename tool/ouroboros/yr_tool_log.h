@@ -17,7 +17,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr::tool {
 
@@ -36,12 +36,12 @@ namespace yr::tool {
         /// 떼고 앞의 것을 되돌립니다. 소멸자도 부릅니다.
         void uninstall();
         /// 쌓인 줄을 out 끝에 옮깁니다(줄바꿈은 뗌).
-        void drain(std::vector<Line>* out);
+        void drain(Array<Line>* out);
 
     private:
         static void sink(LogLevel level, const char* line, size_t length, void* user);
         std::mutex mutex_;
-        std::vector<Line> pending_;
+        Array<Line> pending_;
         LogSink previous_ = nullptr;
         void* previousUser_ = nullptr;
         bool installed_ = false;

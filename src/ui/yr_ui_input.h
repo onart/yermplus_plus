@@ -27,7 +27,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../platform/yr_gui.h"
 
@@ -50,16 +50,16 @@ namespace yr::ui {
             int64_t pointer;
             Root* root;
         };
-        std::vector<Root*> roots_;
+        Array<Root*> roots_;
         /// 누름을 먹은 루트(뗄 때까지).
-        std::vector<Owner> owners_;
+        Array<Owner> owners_;
         vec2 cursor_{ 0, 0 };
         bool hasCursor_ = false;
         /// 터치 칸마다 누름을 준 터치 번호(-1 이면 없음)와 마지막 자리.
         int64_t touchIds_[Touch::MAX_TOUCHES] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
         vec2 touchPos_[Touch::MAX_TOUCHES] = {};
         /// 마지막으로 준 조합 중 글.
-        std::vector<char32_t> composing_;
+        Array<char32_t> composing_;
         uint32_t composingCursor_ = 0;
         /// 글을 받던 입력칸과 그 루트(같은지 견주기만 — 입력칸은 루트의 포커스로만 닿음).
         const Element* field_ = nullptr;

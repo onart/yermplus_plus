@@ -23,7 +23,7 @@
 #include <cstdint>
 #include <string>
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_asset_manager.h"
 #include "yr_gfx_resource.h"
@@ -129,19 +129,19 @@ namespace yr {
 
         const std::string& name() const noexcept { return name_; }
         const MeshVertexLayout& vertexLayout() const noexcept { return layout_; }
-        const std::vector<Value>& values() const noexcept { return values_; }
-        const std::vector<TextureUse>& textures() const noexcept { return textures_; }
+        const Array<Value>& values() const noexcept { return values_; }
+        const Array<TextureUse>& textures() const noexcept { return textures_; }
         /// 그 키의 값 줄·텍스처 줄. 없으면 nullptr.
         const Value* findValue(const char* key) const noexcept;
         const TextureUse* findTexture(const char* key) const noexcept;
         /// Alpha 의 합.
         uint8_t alphaModes() const noexcept { return alpha_; }
         bool doubleSided() const noexcept { return doubleSided_; }
-        const std::vector<Pass>& passes() const noexcept { return passes_; }
-        const std::vector<BlockMember>& block() const noexcept { return block_; }
+        const Array<Pass>& passes() const noexcept { return passes_; }
+        const Array<BlockMember>& block() const noexcept { return block_; }
         /// 블록의 std140 크기(마지막 멤버 끝, 16 으로 올리지 않음 — 셰이더 블롭의 ShaderSetLayout::staticUboSize 와 같은 셈). 블록 없으면 0.
         uint32_t blockSize() const noexcept { return blockSize_; }
-        const std::vector<Slot>& slots() const noexcept { return slots_; }
+        const Array<Slot>& slots() const noexcept { return slots_; }
         uint32_t samplerCount() const noexcept { return samplers_; }
         /// compute 줄 수(자리만).
         uint32_t computeCount() const noexcept { return compute_; }
@@ -149,14 +149,14 @@ namespace yr {
     private:
         std::string name_;
         MeshVertexLayout layout_;
-        std::vector<Value> values_;
-        std::vector<TextureUse> textures_;
+        Array<Value> values_;
+        Array<TextureUse> textures_;
         uint8_t alpha_ = 0;
         bool doubleSided_ = false;
-        std::vector<Pass> passes_;
-        std::vector<BlockMember> block_;
+        Array<Pass> passes_;
+        Array<BlockMember> block_;
         uint32_t blockSize_ = 0;
-        std::vector<Slot> slots_;
+        Array<Slot> slots_;
         uint32_t samplers_ = 0;
         uint32_t compute_ = 0;
     };
@@ -166,8 +166,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::PIPELINE_DESC;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = PipelineDescriptor;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             uint32_t line = 0;
             const PipelineDescriptor::Result r = PipelineDescriptor::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
             *detail = (line << 8) | uint32_t(r);

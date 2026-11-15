@@ -55,7 +55,7 @@ namespace yr {
         return true;
     }
 
-    void BuiltinShape::build(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) const {
+    void BuiltinShape::build(Array<Vertex>* vertices, Array<uint16_t>* indices) const {
         vertices->clear();
         indices->clear();
         // 사각형 면들. GPU 시험 블록(lighting·deferred·shadow)의 makeQuads 와 같은 식·같은 연산 순서라야 바이트가 같습니다.
@@ -65,7 +65,7 @@ namespace yr {
                 const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
                 const uint16_t b = uint16_t(vertices->size());
                 for (int i = 0; i < 4; ++i) {
-                    vertices->push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 });
+                    vertices->pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 });
                 }
                 const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                 indices->insert(indices->end(), q, q + 6);
@@ -98,7 +98,7 @@ namespace yr {
                 for (uint32_t j = 0; j <= slices; ++j) {
                     const float phi = 2.0f * pi * float(j) / float(slices);
                     const float nx = st * std::cos(phi), ny = ct, nz = st * std::sin(phi);
-                    vertices->push_back({ r * nx, r * ny, r * nz, nx, ny, nz, float(j) / float(slices), float(i) / float(stacks), 0, 0, 0, 1 });
+                    vertices->pushBack({ r * nx, r * ny, r * nz, nx, ny, nz, float(j) / float(slices), float(i) / float(stacks), 0, 0, 0, 1 });
                 }
             }
             const uint32_t row = slices + 1;
@@ -372,8 +372,8 @@ namespace yr {
                         *detail = 1;   // 경로를 못 읽음
                         return true;
                     }
-                    std::vector<BuiltinShape::Vertex> vertices;
-                    std::vector<uint16_t> indices;
+                    Array<BuiltinShape::Vertex> vertices;
+                    Array<uint16_t> indices;
                     shape.build(&vertices, &indices);
                     MeshCreationOptions mo;
                     mo.vertices = vertices.data();
@@ -419,8 +419,8 @@ namespace yr {
                 }
                 return false;
             };
-            p.fields.push_back(std::move(mesh));
-            p.fields.push_back(std::move(material));
+            p.fields.pushBack(std::move(mesh));
+            p.fields.pushBack(std::move(material));
             // 놓을 때만 듣는 칸(움직임 구분은 등록된 동안 못 바꿈, 경계·범위는 마무리 훅이 넣음): 편집 setField 가 노드를 다시 놓음(reinsertOnEdit)
             for (StageFieldDesc d : { StageRegistry::enumProperty<&setMotionItem, &getMotionItem>("motion", motionNames),
                                       StageRegistry::property<&setBoundsMin, &getBoundsMin>("boundsMin"),
@@ -428,10 +428,10 @@ namespace yr {
                                       StageRegistry::property<&setFirst, &getFirst>("first"),
                                       StageRegistry::property<&setCount, &getCount>("count") }) {
                 d.reinsertOnEdit = true;
-                p.fields.push_back(std::move(d));
+                p.fields.pushBack(std::move(d));
             }
-            p.fields.push_back(std::move(model));
-            p.fields.push_back(StageRegistry::enumField<&StageRenderItem::form>(
+            p.fields.pushBack(std::move(model));
+            p.fields.pushBack(StageRegistry::enumField<&StageRenderItem::form>(
                 "form", { { "FLAT", int64_t(StageRenderItem::Form::FLAT) }, { "EXPAND", int64_t(StageRenderItem::Form::EXPAND) } }));
             p.add = +[](void* c, const Entity& e) -> void* {
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
@@ -474,8 +474,8 @@ namespace yr {
                         const ModelNode& n = m.node(i);
                         UniqueTicket ticket = ctx.pools->transforms.emplace();
                         Transform3D<>* tr = ctx.pools->transforms.find(ticket);
-                        r.innerTickets.push_back(std::move(ticket));
-                        r.inner.push_back(tr);
+                        r.innerTickets.pushBack(std::move(ticket));
+                        r.inner.pushBack(tr);
                         Transform3D<>* parent = n.parent != MODEL_FILE_NONE ? r.inner[n.parent] : host;
                         if (parent && !parent->addChild(tr)) { return false; }
                         tr->setLocalPosition(vec3(n.translation[0], n.translation[1], n.translation[2]));
@@ -490,8 +490,8 @@ namespace yr {
                             UniqueTicket it = ctx.pools->items.emplace();
                             detail::StageSlot<RenderItem3D<>>* slot = ctx.pools->items.find(it);
                             RenderItem3D<>* item = &slot->object;
-                            r.itemTickets.push_back(std::move(it));
-                            r.items.push_back(item);
+                            r.itemTickets.pushBack(std::move(it));
+                            r.items.pushBack(item);
                             SceneGeometry g;
                             g.mesh = mesh.mesh();
                             g.first = mp.first;
@@ -543,14 +543,14 @@ namespace yr {
                 return true;
             };
             // EXPAND: 모델 노드마다 아이 노드 하나(이름이 열쇠, 부모는 모델 부모).
-            p.expand = +[](void*, void* part, const Entity&, std::vector<StageExpandNode>* out) -> bool {
+            p.expand = +[](void*, void* part, const Entity&, Array<StageExpandNode>* out) -> bool {
                 const StageRenderItem& r = *static_cast<const StageRenderItem*>(part);
                 if (!r.model || r.form != StageRenderItem::Form::EXPAND || r.mesh || r.shape) { return true; }
                 const ModelAsset& m = *r.model->model;
                 out->reserve(m.nodeCount());
                 for (uint32_t i = 0; i < m.nodeCount(); ++i) {
                     const ModelNode& n = m.node(i);
-                    out->push_back({ n.name, n.parent != MODEL_FILE_NONE ? int32_t(n.parent) : -1 });
+                    out->pushBack({ n.name, n.parent != MODEL_FILE_NONE ? int32_t(n.parent) : -1 });
                 }
                 return true;
             };
@@ -594,8 +594,8 @@ namespace yr {
                     UniqueTicket it = ctx.pools->items.emplace();
                     detail::StageSlot<RenderItem3D<>>* slot = ctx.pools->items.find(it);
                     RenderItem3D<>* item = &slot->object;
-                    r.itemTickets.push_back(std::move(it));
-                    r.items.push_back(item);
+                    r.itemTickets.pushBack(std::move(it));
+                    r.items.pushBack(item);
                     SceneGeometry g;
                     g.mesh = mesh.mesh();
                     g.first = mp.first;

@@ -12,7 +12,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
 #include "yr_font.h"
@@ -23,9 +23,9 @@ namespace yr {
     template<> struct AssetLoader<Font> {
         static constexpr AssetType TYPE = AssetType::FONT;
         static constexpr bool HAS_DEPENDENCIES = false;
-        using Staged = std::vector<uint8_t>;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) {
+        using Staged = Array<uint8_t>;
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) {
             *out = std::move(bytes);
             return true;
         }

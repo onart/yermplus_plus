@@ -150,7 +150,7 @@
 #include "../math/yr_math.h"
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -501,7 +501,7 @@ namespace yr {
         void execute() override;
         bool rebuildSet();
 
-        std::vector<Cached> cache;
+        Array<Cached> cache;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;       // UNORM 타깃(셰이더가 sRGB 인코딩)
         ShaderModule srgbFragmentShader;   // *_SRGB 타깃
@@ -572,7 +572,7 @@ namespace yr {
         /// 타깃 배치의 파이프라인·입력 세트 준비(사슬을 갈아 끼웠으면 입력 세트를 다시 만듦).
         void execute() override;
 
-        std::vector<Cached> cache;
+        Array<Cached> cache;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;            // HDR 판, TONEMAPPED 의 UNORM 누적 판
         ShaderModule srgbFragmentShader;        // TONEMAPPED 의 *_SRGB 누적 판(HDR 이면 빔)
@@ -629,7 +629,7 @@ namespace yr {
         };
         void execute() override;
 
-        std::vector<Cached> cache;
+        Array<Cached> cache;
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         Sampler nearest;

@@ -178,7 +178,7 @@ namespace yr {
         return true;
     }
 
-    bool RayShadowMask::update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const std::vector<uint32_t>& bits,
+    bool RayShadowMask::update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const Array<uint32_t>& bits,
                                const StorageBuffer* clusterBuffer) {
         running = false;
         clustered = false;

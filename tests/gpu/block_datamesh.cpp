@@ -30,7 +30,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -86,15 +86,15 @@ namespace yr {
             const char* name = nullptr;
             double loadMs = 0;
             AssetRef<ModelAsset> model;
-            std::vector<AssetRef<MeshAsset>> meshes;
-            std::vector<AssetRef<LitMaterial>> lit;       // 왼쪽
-            std::vector<AssetRef<DataMaterial>> data;     // 오른쪽
+            Array<AssetRef<MeshAsset>> meshes;
+            Array<AssetRef<LitMaterial>> lit;       // 왼쪽
+            Array<AssetRef<DataMaterial>> data;     // 오른쪽
             View3D view;
             Scene3D<> scene;
             Transform3D<> cam, sunT;
             SceneLight<> sun;
             std::unique_ptr<Transform3D<>[]> nodes;
-            std::vector<std::unique_ptr<RenderItem3D<>>> items;
+            Array<std::unique_ptr<RenderItem3D<>>> items;
             std::unique_ptr<PassGraph> node;
         };
 
@@ -121,7 +121,7 @@ namespace yr {
                 if (W < 256 || H < 128 || (W & 1u)) { YR_LOG("[datamesh] size must be at least 256x128 with an even width\n"); return false; }
                 half = W / 2;
                 static bool attached = false;   // 팩은 떼지 않으므로 한 번만(mesh 블록과 같은 팩이면 이미 붙어 있음 — 다시 붙여도 됨)
-                static std::vector<uint8_t> memoryPack;
+                static Array<uint8_t> memoryPack;
                 if (!attached) {
                     if (!attachAssetPack(yr_gputest_mesh_yrpack, yr_gputest_mesh_yrpack_size)) {
                         YR_LOG("[datamesh] attachAssetPack (reason %u)\n", unsigned(lastAssetReason()));
@@ -256,7 +256,7 @@ namespace yr {
             ShaderResourceSet blitSet;
 
             /// 기술 글들(PIPELINE_DESC)의 메모리 팩. 묶음 "dt", 항목은 경로 차례.
-            static bool makeMemoryPack(std::vector<uint8_t>* pack) {
+            static bool makeMemoryPack(Array<uint8_t>* pack) {
                 static std::string texts[8];
                 const std::string head(HEAD), passes(PASSES);
                 const char* paths[8] = { "dt/bad_samplers", "dt/bad_size", "dt/bad_slots", "dt/blendall", "dt/compute", "dt/lit", "dt/newkind", "dt/stage" };
@@ -344,9 +344,9 @@ namespace yr {
                 h.model = ms.ref();
                 const ModelAsset& m = *h.model;
                 const bool isData = &h == &r;
-                std::vector<AssetReceipt<MeshAsset>> meshSlots(m.meshCount());
-                std::vector<AssetReceipt<LitMaterial>> litSlots(isData ? 0 : m.slotCount());
-                std::vector<AssetReceipt<DataMaterial>> dataSlots(isData ? m.slotCount() : 0);
+                Array<AssetReceipt<MeshAsset>> meshSlots(m.meshCount());
+                Array<AssetReceipt<LitMaterial>> litSlots(isData ? 0 : m.slotCount());
+                Array<AssetReceipt<DataMaterial>> dataSlots(isData ? m.slotCount() : 0);
                 for (uint32_t i = 0; i < m.meshCount(); ++i) { assets.order<MeshAsset>(m.mesh(i).path.c_str(), &meshSlots[i]); }
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
                     if (isData) { assets.order<DataMaterial>(m.slotPath(i).c_str(), &dataSlots[i]); }
@@ -355,7 +355,7 @@ namespace yr {
                 for (uint32_t i = 0; i < m.meshCount(); ++i) {
                     assets.wait(meshSlots[i].order());
                     if (meshSlots[i].status() != AssetReceipt<MeshAsset>::Status::RECEIVED) { YR_LOG("[datamesh] %s: mesh detail %u\n", h.name, meshSlots[i].detail()); return false; }
-                    h.meshes.push_back(meshSlots[i].ref());
+                    h.meshes.pushBack(meshSlots[i].ref());
                 }
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
                     if (isData) {
@@ -365,7 +365,7 @@ namespace yr {
                                    unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                             return false;
                         }
-                        h.data.push_back(dataSlots[i].ref());
+                        h.data.pushBack(dataSlots[i].ref());
                     }
                     else {
                         assets.wait(litSlots[i].order());
@@ -373,7 +373,7 @@ namespace yr {
                             YR_LOG("[datamesh] %s: result %u detail %u\n", m.slotPath(i).c_str(), unsigned(litSlots[i].result()), litSlots[i].detail());
                             return false;
                         }
-                        h.lit.push_back(litSlots[i].ref());
+                        h.lit.pushBack(litSlots[i].ref());
                     }
                 }
                 h.loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -410,7 +410,7 @@ namespace yr {
                         item->setMotion(SceneMotion::STATIC);
                         item->source.attachTo(&t);
                         h.scene.add(item.get());
-                        h.items.push_back(std::move(item));
+                        h.items.pushBack(std::move(item));
                     }
                 }
                 return true;
@@ -450,14 +450,14 @@ namespace yr {
             /// 같은 속성 표들로 두 변환기의 build 를 ROUNDS 번씩(텍스처는 대체·흰색 — 둘 다 같음). 머티리얼 하나당 평균.
             bool timeConverters() {
                 const ModelAsset& m = *l.model;
-                std::vector<LitMaterialStaged> ls(m.slotCount());
-                std::vector<DataMaterialStaged> ds(m.slotCount());
+                Array<LitMaterialStaged> ls(m.slotCount());
+                Array<DataMaterialStaged> ds(m.slotCount());
                 const LitMaterialLoading lctx{ &lit, litDesc.get() };
                 const DataMaterialLoading dctx{ pipeline.get() };
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
-                    std::vector<uint8_t> bytes = readAsset(AssetType::MATERIAL, m.slotPath(i).c_str());
+                    Array<uint8_t> bytes = readAsset(AssetType::MATERIAL, m.slotPath(i).c_str());
                     uint32_t detail = 0;
-                    std::vector<uint8_t> copy = bytes;
+                    Array<uint8_t> copy = bytes;
                     if (!AssetLoader<LitMaterial>::decode(lctx, std::move(copy), &ls[i], &detail) || !AssetLoader<DataMaterial>::decode(dctx, std::move(bytes), &ds[i], &detail)) {
                         YR_LOG("[datamesh] decode %s: detail %u\n", m.slotPath(i).c_str(), detail);
                         return false;
@@ -490,7 +490,7 @@ namespace yr {
             }
 
             /// 알파 꼴로 패스 고르기와 패스 상태가 조리법에 그대로 들어감(머리말 "조리법").
-            bool recipes(const std::vector<DataMaterialStaged>& ds) {
+            bool recipes(const Array<DataMaterialStaged>& ds) {
                 bool ok = true;
                 for (size_t i = 0; i < r.data.size(); ++i) {
                     const DataMaterial& m = *r.data[i];

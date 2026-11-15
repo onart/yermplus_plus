@@ -7,7 +7,7 @@
 #include <jni.h>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 #if defined(YR_USE_GLES3)
 #   include <EGL/egl.h>
 #   include <EGL/eglext.h>
@@ -38,7 +38,7 @@ namespace yr {
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
         detail::TextMirror textMirror;   // 소프트 키보드 버퍼의 거울(확정 글의 차이 → 문자·지우기, R4)
         bool editorAction = false;       // IME 동작(완료 등)이 옴 — 이번 글을 낸 뒤 Enter 로(R3)
-        std::vector<char16_t> imeUnits;  // 마지막으로 읽은 IME 버퍼 전체(cancelComposition 이 조합을 확정 글로 바꿔 되돌려 씀)
+        Array<char16_t> imeUnits;  // 마지막으로 읽은 IME 버퍼 전체(cancelComposition 이 조합을 확정 글로 바꿔 되돌려 씀)
 #if defined(YR_USE_GLES3)
         // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
         // 표면은 ANativeWindow 가 붙어 있는 동안만(INIT_WINDOW 에서 만들고 TERM_WINDOW 에서 버림).
@@ -314,7 +314,7 @@ namespace yr {
     /// 소프트 키보드(IME)의 텍스트 입력 상태에서 얻은 것. 콜백 안에서는 라이브러리 상태를 잡고 있으므로 거기서 바로 상태를 바꾸거나
     /// 응용단 콜백을 부르지 않고 여기 모았다가 콜백이 끝난 뒤 처리합니다.
     struct TextStateWork {
-        std::vector<char16_t> units;       // 버퍼 전체(UTF-16 단위)
+        Array<char16_t> units;       // 버퍼 전체(UTF-16 단위)
         int32_t composeStart = -1, composeEnd = -1;   // 조합 구역(단위 번호, 없으면 -1)
         int32_t selectionEnd = -1;                    // 커서(선택 끝, 단위 번호)
     };
@@ -326,7 +326,7 @@ namespace yr {
         TextStateWork& w = *static_cast<TextStateWork*>(context);
         const unsigned char* s = reinterpret_cast<const unsigned char*>(st->text_UTF8);
         const int32_t n = s ? st->text_length : 0;
-        std::vector<char16_t>& units = w.units;
+        Array<char16_t>& units = w.units;
         for(int32_t i = 0; i < n;){
             const unsigned c = s[i];
             const int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
@@ -340,11 +340,11 @@ namespace yr {
             if(!ok){ ++i; continue; }
             if(u >= 0x10000){
                 // 표준 UTF-8 의 4 바이트(수정 UTF-8 에는 없지만 받아 둠)
-                units.push_back(char16_t(0xD800 + ((u - 0x10000) >> 10)));
-                units.push_back(char16_t(0xDC00 + ((u - 0x10000) & 0x3FF)));
+                units.pushBack(char16_t(0xD800 + ((u - 0x10000) >> 10)));
+                units.pushBack(char16_t(0xDC00 + ((u - 0x10000) & 0x3FF)));
             }
             else{
-                units.push_back(char16_t(u));
+                units.pushBack(char16_t(u));
             }
             i += len;
         }
@@ -544,7 +544,7 @@ namespace yr {
             TextStateWork w;
             GameActivity_getTextInputState(gui.app->activity, textStateCallback, &w);
             uint32_t erase = 0;
-            std::vector<char32_t> text;
+            Array<char32_t> text;
             gui.textMirror.update(w.units.data(), int32_t(w.units.size()), w.composeStart, w.composeEnd, &erase, &text);
             for(uint32_t i = 0; i < erase; ++i){
                 detail::inputKey(*gui.input, Key::BACKSPACE, true);
@@ -552,7 +552,7 @@ namespace yr {
             }
             for(char32_t c : text) detail::inputText(*gui.input, c);
             // 조합 중 글 = 조합 구역(TextMirror 와 같은 거름 — 맞지 않는 구역은 조합 없음). 커서는 구역 안의 선택 끝(코드 포인트).
-            std::vector<char32_t> comp;
+            Array<char32_t> comp;
             uint32_t cursor = 0;
             const int32_t size = int32_t(w.units.size()), cs = w.composeStart, ce = w.composeEnd;
             if(cs >= 0 && ce > cs && ce <= size){
@@ -561,10 +561,10 @@ namespace yr {
                     const char16_t u = w.units[size_t(i)];
                     if(i == caret) cursor = uint32_t(comp.size());
                     if(u >= 0xD800 && u <= 0xDBFF && i + 1 < ce && w.units[size_t(i) + 1] >= 0xDC00 && w.units[size_t(i) + 1] <= 0xDFFF){
-                        comp.push_back(char32_t(0x10000 + ((u - 0xD800) << 10) + (w.units[size_t(i) + 1] - 0xDC00)));
+                        comp.pushBack(char32_t(0x10000 + ((u - 0xD800) << 10) + (w.units[size_t(i) + 1] - 0xDC00)));
                         ++i;
                     }
-                    else comp.push_back(char32_t(u));
+                    else comp.pushBack(char32_t(u));
                 }
                 if(caret >= ce) cursor = uint32_t(comp.size());
             }
@@ -690,7 +690,7 @@ namespace yr {
     void Window::setClipboardText(const char* textu8){
         if(!isValid() || !textu8) return;
         // UTF-8 → UTF-16(NewStringUTF 는 수정 UTF-8 을 받으므로 4 바이트 글자를 위해 직접 바꿈). 깨진 바이트는 U+FFFD 로
-        std::vector<jchar> u;
+        Array<jchar> u;
         const unsigned char* s = reinterpret_cast<const unsigned char*>(textu8);
         for(size_t i = 0; s[i];){
             const unsigned c = s[i];
@@ -701,17 +701,17 @@ namespace yr {
                 ok = (s[i + k] & 0xC0) == 0x80;   // 끝의 0 도 여기서 걸림
                 v = (v << 6) | (s[i + k] & 0x3F);
             }
-            if(!ok){ u.push_back(0xFFFD); ++i; continue; }
+            if(!ok){ u.pushBack(0xFFFD); ++i; continue; }
             i += size_t(len);
             if(v >= 0x10000 && v <= 0x10FFFF){
-                u.push_back(jchar(0xD800 + ((v - 0x10000) >> 10)));
-                u.push_back(jchar(0xDC00 + ((v - 0x10000) & 0x3FF)));
+                u.pushBack(jchar(0xD800 + ((v - 0x10000) >> 10)));
+                u.pushBack(jchar(0xDC00 + ((v - 0x10000) & 0x3FF)));
             }
             else if(v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)){
-                u.push_back(0xFFFD);
+                u.pushBack(0xFFFD);
             }
             else{
-                u.push_back(jchar(v));
+                u.pushBack(jchar(v));
             }
         }
         JniScope j;
@@ -766,7 +766,7 @@ namespace yr {
         if(!isValid()) return;
         if(gui.input->composing.empty()) return;
         detail::inputComposition(*gui.input, nullptr, 0, 0);
-        const std::vector<char16_t>& u = gui.imeUnits;
+        const Array<char16_t>& u = gui.imeUnits;
         std::string text;   // 수정 UTF-8(단위마다 — 서로게이트도 3 바이트씩)
         for(char16_t c : u){
             if(c < 0x80 && c != 0) text.push_back(char(c));
@@ -787,7 +787,7 @@ namespace yr {
         ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };
         GameActivity_setTextInputState(gui.app->activity, &ns);
         uint32_t erase = 0;
-        std::vector<char32_t> ignored;
+        Array<char32_t> ignored;
         gui.textMirror.update(u.data(), int32_t(u.size()), -1, -1, &erase, &ignored);
     }
 
@@ -809,7 +809,7 @@ namespace yr {
     bool Window::maximize(){ return false; }
     bool Window::restore(){ return false; }
     bool Window::isMaximized() const { return false; }
-    std::vector<MonitorInfo> Window::monitors(){ return {}; }
+    Array<MonitorInfo> Window::monitors(){ return {}; }
     int Window::monitorIndex() const { return -1; }
     bool Window::enterFullscreenWindow(const MonitorInfo&){ return false; }
     bool Window::exitFullscreenWindow(){ return false; }

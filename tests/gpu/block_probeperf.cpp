@@ -24,7 +24,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -67,16 +67,16 @@ namespace yr {
                 const char* sc = std::getenv("YR_PROBEPERF_SCATTER");
                 scatter = sc && sc[0] ? uint32_t(std::strtoul(sc, nullptr, 10)) : 10000u;
                 ProbeGIOptions base;
-                configs.push_back({ "read", false, ProbeGIBudget{}, base });
+                configs.pushBack({ "read", false, ProbeGIBudget{}, base });
                 ProbeGIBudget surface;
                 surface.volumeUpdateFraction = 0.0f;
-                configs.push_back({ "surface", true, surface, base });
-                configs.push_back({ "default", true, ProbeGIBudget{}, base });
+                configs.pushBack({ "surface", true, surface, base });
+                configs.pushBack({ "default", true, ProbeGIBudget{}, base });
                 const char* knobs = std::getenv("YR_PROBEPERF_KNOBS");
                 if (knobs && knobs[0]) {
                     Config c{ "custom", true, ProbeGIBudget{}, base };
                     if (!parseKnobs(knobs, c)) { YR_LOG("[probeperf] bad YR_PROBEPERF_KNOBS \"%s\" (tile·fraction·rays·hysteresis·vfraction·vrays·cells)\n", knobs); return false; }
-                    configs.push_back(c);
+                    configs.pushBack(c);
                 }
                 if (!probe.create(base)) { YR_LOG("[probeperf] ProbeGI::create (result %u)\n", unsigned(Graphics::lastResult())); return false; }
                 accel.setGeometryAccess(SceneGeometryAccess::POOL);
@@ -174,8 +174,8 @@ namespace yr {
             }
 
             static Mesh makeBox(float h) {
-                std::vector<Vtx> vtx;
-                std::vector<uint16_t> idx;
+                Array<Vtx> vtx;
+                Array<uint16_t> idx;
                 for (int f = 0; f < 6; ++f) {
                     const int a = f / 2;
                     const float sgn = (f & 1) ? -1.0f : 1.0f;
@@ -192,7 +192,7 @@ namespace yr {
                         q.pz = n[2] * h + su[i] * u[2] + sv[i] * v[2];
                         q.nx = n[0]; q.ny = n[1]; q.nz = n[2];
                         q.tw = 1;
-                        vtx.push_back(q);
+                        vtx.pushBack(q);
                     }
                     const uint16_t qi[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), qi, qi + 6);
@@ -306,8 +306,8 @@ namespace yr {
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0, scatter = 0, pending = 0;
             bool skipped = false, failed = false;
-            std::vector<Config> configs;
-            std::vector<Own> own;
+            Array<Config> configs;
+            Array<Own> own;
             Scene3D<> scene;
             View3D view;
             Transform3D<> cam, floorT, lightT;

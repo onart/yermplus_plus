@@ -10,7 +10,7 @@
 #include "tool_outline_frag_yrsh.h"
 
 #include <cmath>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr::tool {
 
@@ -50,15 +50,15 @@ namespace yr::tool {
         }
 
         // ---- 고정 모양(위치만, 간격 12) ----
-        std::vector<float> v;
+        Array<float> v;
         auto put = [&v](float x, float y, float z) {
-            v.push_back(x);
-            v.push_back(y);
-            v.push_back(z);
+            v.pushBack(x);
+            v.pushBack(y);
+            v.pushBack(z);
         };
         // 정점 꼴(간격 28): 위치, 다른 끝, 옆(±1). 선 모양은 마디(점 둘)마다 세모 둘로 펴서 정점 셰이더가 화면에서 두께만큼 벌리고
         // (선 래스터 규칙이 백엔드마다 달라 세모로 그림), 면 모양은 다른 끝 = 자기·옆 0 이라 그대로입니다.
-        std::vector<float> out;
+        Array<float> out;
         auto make = [&](OverlayMesh m) -> bool {
             out.clear();
             const size_t n = v.size() / 3;
@@ -71,12 +71,16 @@ namespace yr::tool {
                         { a, b, -1 }, { a, b, 1 }, { b, a, -1 }, { a, b, -1 }, { b, a, -1 }, { b, a, 1 },
                     };
                     for (const auto& q : c) {
-                        out.insert(out.end(), { q.p[0], q.p[1], q.p[2], q.o[0], q.o[1], q.o[2], q.side });
+                        const float row[7] = { q.p[0], q.p[1], q.p[2], q.o[0], q.o[1], q.o[2], q.side };
+                        out.insert(out.end(), row, row + 7);
                     }
                 }
             }
             else {
-                for (size_t i = 0; i < n; ++i) { out.insert(out.end(), { v[i * 3], v[i * 3 + 1], v[i * 3 + 2], v[i * 3], v[i * 3 + 1], v[i * 3 + 2], 0.0f }); }
+                for (size_t i = 0; i < n; ++i) {
+                    const float row[7] = { v[i * 3], v[i * 3 + 1], v[i * 3 + 2], v[i * 3], v[i * 3 + 1], v[i * 3 + 2], 0.0f };
+                    out.insert(out.end(), row, row + 7);
+                }
             }
             MeshCreationOptions mo;
             mo.vertices = out.data();

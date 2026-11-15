@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 #include "../core/yr_ticket_vector.h"
 #include "../math/yr_math.h"
 
@@ -198,7 +198,7 @@ namespace yr {
             bool restore();
             bool isMaximized() const;
             /// 연결된 모니터 목록. 창이 하나도 없으면 빈 목록입니다(windows 는 이벤트 스레드를 한 번 오감).
-            static std::vector<MonitorInfo> monitors();
+            static Array<MonitorInfo> monitors();
             /// 창 사각형과 가장 많이 겹치는 모니터의 monitors() 번호. 겹치는 것이 없거나 알 수 없으면 -1.
             int monitorIndex() const;
             /// 사각형 (x, y, width, height) 과 가장 많이 겹치는 모니터 번호(같으면 앞 번호, 없으면 -1). monitorIndex 가 쓰는 셈입니다.
@@ -256,7 +256,7 @@ namespace yr {
             /// 창에 끌어다 놓인 파일 경로(UTF-8)를 들어온 순서대로 out 뒤에 붙이고 비웁니다(지난번 꺼낸 뒤 쌓인 것 — 프레임과 무관).
             /// 놓은 자리는 그때의 cursorPos 입니다(PC 는 놓기 직전에 커서가 그 자리로 옮겨짐). 파일 놓기는 PC(GLFW)만 오고,
             /// android·web 은 늘 비어 있습니다.
-            void takeDroppedFiles(std::vector<std::string>* out);
+            void takeDroppedFiles(Array<std::string>* out);
         public:
             // ---- 클립보드·소프트 키보드 ----
             /// 클립보드에 UTF-8 글을 씁니다. web 은 브라우저에 맡기고 결과를 알 수 없습니다(사용자 조작 직후가 아니면

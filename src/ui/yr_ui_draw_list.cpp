@@ -80,7 +80,7 @@ namespace yr::ui {
         const uint32_t index = uint32_t(at / INSTANCE_STRIDE);
         detail::GfxObject* const t = q.texture ? q.texture->get() : nullptr;
         if (!runs_.empty() && runs_.back().texture.get() == t) { ++runs_.back().count; }
-        else { runs_.push_back(Run{ q.texture ? *q.texture : Texture(), index, 1 }); }
+        else { runs_.pushBack(Run{ q.texture ? *q.texture : Texture(), index, 1 }); }
         version_ = ++nextVersion;
     }
 

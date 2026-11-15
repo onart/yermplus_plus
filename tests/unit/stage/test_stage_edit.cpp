@@ -11,7 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 using namespace yr;
 
@@ -46,8 +46,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::BLOB;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = std::string;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Note* out, uint32_t*) {
             out->text = std::move(staged);
             return true;
@@ -121,9 +121,9 @@ static uint32_t slotOf(const Stage& s, const char* path) {
 
 class MemoryPack {
 public:
-    void add(const char* path, const char* text, AssetType type = AssetType::STAGE) { files.push_back({ path, text, type }); }
+    void add(const char* path, const char* text, AssetType type = AssetType::STAGE) { files.pushBack({ path, text, type }); }
     bool attach() {
-        std::vector<size_t> order(files.size());
+        Array<size_t> order(files.size());
         for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
         auto less = [&](size_t a, size_t b) {
             return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
@@ -135,7 +135,7 @@ public:
         }
         std::string paths = "t";
         paths.push_back('\0');
-        std::vector<PackEntry> entries;
+        Array<PackEntry> entries;
         std::string region;
         for (size_t i : order) {
             PackEntry e{};
@@ -148,7 +148,7 @@ public:
             e.offset = region.size();
             e.size = files[i].text.size();
             region += files[i].text;
-            entries.push_back(e);
+            entries.pushBack(e);
         }
         PackFileHeader h{};
         h.magic = PACK_FILE_MAGIC;
@@ -180,8 +180,8 @@ public:
     }
 private:
     struct File { std::string path; std::string text; AssetType type; };
-    std::vector<File> files;
-    std::vector<uint8_t> bytes;
+    Array<File> files;
+    Array<uint8_t> bytes;
 };
 
 // ---------------------------------------------------------------- 시험 장

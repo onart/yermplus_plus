@@ -16,7 +16,7 @@ namespace yr {
         StringTable t;
         t.created_ = true;
         uint32_t lineNumber = 0;
-        std::vector<uint32_t> entryLines;   // 항목마다 줄 번호(겹친 키를 알릴 때)
+        Array<uint32_t> entryLines;   // 항목마다 줄 번호(겹친 키를 알릴 때)
         while(at < size) {
             // 줄 하나 [at, lineEnd), 끝의 '\r' 은 뺌.
             ++lineNumber;
@@ -96,16 +96,16 @@ namespace yr {
                 k += len - 1;
             }
             e.valueLength = uint32_t(t.blob_.size()) - e.valueOffset;
-            t.entries_.push_back(e);
-            entryLines.push_back(lineNumber);
+            t.entries_.pushBack(e);
+            entryLines.pushBack(lineNumber);
             at = next;
         }
 
         // 키 오름차순, 같은 키는 거절.
-        std::vector<uint32_t> order(t.entries_.size());
+        Array<uint32_t> order(t.entries_.size());
         for(uint32_t i = 0; i < order.size(); ++i) { order[i] = i; }
         const std::string& blob = t.blob_;
-        const std::vector<Entry>& entries = t.entries_;
+        const Array<Entry>& entries = t.entries_;
         std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
             return std::string_view(blob.data() + entries[a].keyOffset, entries[a].keyLength) < std::string_view(blob.data() + entries[b].keyOffset, entries[b].keyLength);
         });
@@ -117,9 +117,9 @@ namespace yr {
                 return Result::DUPLICATE_KEY;
             }
         }
-        std::vector<Entry> sorted;
+        Array<Entry> sorted;
         sorted.reserve(order.size());
-        for(uint32_t i : order) { sorted.push_back(entries[i]); }
+        for(uint32_t i : order) { sorted.pushBack(entries[i]); }
         t.entries_ = std::move(sorted);
         *out = std::move(t);
         return Result::OK;

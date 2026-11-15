@@ -13,7 +13,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_asset_manager.h"
 #include "yr_ktx2.h"
@@ -24,8 +24,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::TEXTURE;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = Ktx2File;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             const Ktx2File::Result r = Ktx2File::open(std::move(bytes), out);
             *detail = uint32_t(r);
             return r == Ktx2File::Result::OK;

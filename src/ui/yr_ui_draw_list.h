@@ -22,7 +22,7 @@
 // 스레드: tick 스레드 전용. 복사하지 않습니다(옮기기는 됨).
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_gfx_resource.h"
 #include "yr_ui_element.h"
@@ -93,15 +93,15 @@ namespace yr::ui {
         /// 항목 수(인스턴스 수)와 줄(같은 텍스처가 이어진 것) 수.
         uint32_t itemCount() const noexcept { return uint32_t(instances_.size() / INSTANCE_STRIDE); }
         uint32_t runCount() const noexcept { return uint32_t(runs_.size()); }
-        const std::vector<Run>& runs() const noexcept { return runs_; }
+        const Array<Run>& runs() const noexcept { return runs_; }
         /// 인스턴스 바이트(항목마다 INSTANCE_STRIDE, 꼴은 셰이더 ui/ui.vert 의 입력과 yr_ui_draw_list.cpp 의 add).
         const uint8_t* instanceData() const noexcept { return instances_.data(); }
         /// 판 번호. 목록이 바뀔 때마다 새 값이고, 모든 목록에 걸쳐 겹치지 않습니다.
         uint64_t version() const noexcept { return version_; }
 
     private:
-        std::vector<uint8_t> instances_;
-        std::vector<Run> runs_;
+        Array<uint8_t> instances_;
+        Array<Run> runs_;
         uint64_t version_;
         // ---- GPU 사본(렌더러가 씀) ----
         mutable Mesh mesh_;

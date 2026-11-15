@@ -27,7 +27,7 @@ namespace yr {
         return true;
     }
 
-    bool AssetLoader<LitMaterial>::dependencies(const Context& context, const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) {
+    bool AssetLoader<LitMaterial>::dependencies(const Context& context, const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
         MaterialAsset table;
         const MaterialAsset::Result r = MaterialAsset::open(bytes.data(), bytes.size(), &table);
         if (r != MaterialAsset::Result::OK) { *detail = uint32_t(r); return false; }
@@ -35,12 +35,12 @@ namespace yr {
             if (!context.descriptor->findTexture(LIT_TEXTURE_KEYS[s])) { continue; }   // 기술에 없는 키는 부르지 않음
             const MaterialTexture* t = table.findTexture(LIT_TEXTURE_KEYS[s]);
             if (!t || !t->baked) { continue; }
-            out->push_back(AssetId{ AssetType::TEXTURE, t->path });
+            out->pushBack(AssetId{ AssetType::TEXTURE, t->path });
         }
         return true;
     }
 
-    bool AssetLoader<LitMaterial>::decode(const Context& context, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+    bool AssetLoader<LitMaterial>::decode(const Context& context, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
         const MaterialAsset::Result r = MaterialAsset::open(bytes.data(), bytes.size(), &out->table);
         if (r != MaterialAsset::Result::OK) { *detail = uint32_t(r); return false; }
         // dependencies 와 같은 차례로 의존 번호를 셉니다.

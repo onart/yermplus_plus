@@ -18,7 +18,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -66,7 +66,7 @@ namespace yr {
             struct Args {
                 std::string block;
                 uint32_t width = 640, height = 360;
-                std::vector<uint32_t> frames{ 10 };
+                Array<uint32_t> frames{ 10 };
                 std::string out = ".";
                 bool list = false;
                 std::string error;   // 비어 있지 않으면 인자 오류
@@ -96,7 +96,7 @@ namespace yr {
             std::unique_ptr<GpuTestBlock> block;
             std::unique_ptr<PassGraph> node;
             CopyTarget colorTarget, depthTarget;
-            std::vector<std::unique_ptr<Request>> requests;
+            Array<std::unique_ptr<Request>> requests;
             uint32_t frame = 0;          // 0 = 아직 setup 전
             uint32_t pending = 0;        // 콜백을 기다리는 읽기 수
             uint32_t written = 0;        // 쓴 이미지 수
@@ -178,20 +178,20 @@ namespace yr {
                 h.height = r.height;
                 h.engineFormat = uint32_t(r.format);
                 const size_t texels = size_t(r.width) * r.height;
-                std::vector<uint8_t> u8;
-                std::vector<float> f32;
+                Array<uint8_t> u8;
+                Array<float> f32;
                 const uint8_t* src = static_cast<const uint8_t*>(r.data);
                 switch(r.format) {
                     case TextureFormat::RGBA8_UNORM:
                     case TextureFormat::RGBA8_SRGB:
-                        h.channels = 4; u8.assign(src, src + texels * 4); break;
+                        h.channels = 4; u8.assign(src, texels * 4); break;
                     case TextureFormat::BGRA8_UNORM:
                     case TextureFormat::BGRA8_SRGB:
-                        h.channels = 4; u8.assign(src, src + texels * 4);
+                        h.channels = 4; u8.assign(src, texels * 4);
                         for(size_t i = 0; i < texels; ++i) { std::swap(u8[i * 4], u8[i * 4 + 2]); }
                         break;
-                    case TextureFormat::R8_UNORM: h.channels = 1; u8.assign(src, src + texels); break;
-                    case TextureFormat::RG8_UNORM: h.channels = 2; u8.assign(src, src + texels * 2); break;
+                    case TextureFormat::R8_UNORM: h.channels = 1; u8.assign(src, texels); break;
+                    case TextureFormat::RG8_UNORM: h.channels = 2; u8.assign(src, texels * 2); break;
                     case TextureFormat::R32_FLOAT:
                     case TextureFormat::D32_FLOAT:
                         h.channels = 1; h.type = GpuTestImageHeader::TYPE_FLOAT32; f32.resize(texels); std::memcpy(f32.data(), src, texels * 4); break;
@@ -215,7 +215,7 @@ namespace yr {
                 const std::string base = args.block + "_" + backendName() + "_f" + std::to_string(f) + (depth ? "_depth" : "");
                 std::snprintf(h.label, sizeof(h.label), "%s %s f%u %s", args.block.c_str(), backendName(), f, depth ? "depth" : "color");
 
-                std::vector<uint8_t> file(sizeof(h));
+                Array<uint8_t> file(sizeof(h));
                 std::memcpy(file.data(), &h, sizeof(h));
                 if(h.type == GpuTestImageHeader::TYPE_UNORM8) { file.insert(file.end(), u8.begin(), u8.end()); }
                 else {
@@ -238,9 +238,9 @@ namespace yr {
                         u8[i] = uint8_t(std::lround(v * 255.0f));
                     }
                 }
-                std::vector<uint8_t> png;
+                Array<uint8_t> png;
                 auto sink = [](void* ctx, void* data, int size) {
-                    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+                    auto* v = static_cast<Array<uint8_t>*>(ctx);
                     v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
                 };
                 if(!stbi_write_png_to_func(sink, &png, int(h.width), int(h.height), int(h.channels), u8.data(), int(h.width * h.channels))) {
@@ -253,7 +253,7 @@ namespace yr {
             }
 
             /// 결과 파일 하나. PC·android 는 --out 디렉터리에 쓰고, 웹은 시험 서버로 보냅니다(비동기, finish 가 다 갈 때까지 기다림).
-            bool emitFile(const std::string& name, const std::vector<uint8_t>& bytes) {
+            bool emitFile(const std::string& name, const Array<uint8_t>& bytes) {
 #ifdef __EMSCRIPTEN__
                 yr_gputest_post(name.c_str(), bytes.data(), int(bytes.size()));
                 return true;
@@ -290,7 +290,7 @@ namespace yr {
             }
 
             void request(const CopyTarget& t, uint32_t f, bool depth) {
-                requests.push_back(std::unique_ptr<Request>(new Request{ this, f, depth }));
+                requests.pushBack(std::unique_ptr<Request>(new Request{ this, f, depth }));
                 ++pending;
                 Graphics::readback(t, onReadback, requests.back().get());
             }
@@ -425,7 +425,7 @@ namespace yr {
                         char* end = nullptr;
                         const unsigned long n = std::strtoul(p, &end, 10);
                         if(end == p || n == 0 || n > 100000) { a.error = std::string("bad --frames ") + v; break; }
-                        a.frames.push_back(uint32_t(n));
+                        a.frames.pushBack(uint32_t(n));
                         p = end;
                         if(*p == ',') { ++p; }
                         else if(*p) { a.error = std::string("bad --frames ") + v; }
@@ -516,7 +516,7 @@ namespace yr {
         gExit = 1;
 #ifdef __EMSCRIPTEN__
         // 웹: 명령줄이 없으므로 URL 쿼리 yr_args 를 공백으로 잘라 씁니다.
-        std::vector<std::string> words{ "yerm_gputest" };
+        Array<std::string> words{ "yerm_gputest" };
         if(char* q = yr_gputest_query_args()) {
             const std::string s = q;
             std::free(q);
@@ -525,12 +525,12 @@ namespace yr {
                 while(i < s.size() && s[i] == ' ') { ++i; }
                 size_t j = i;
                 while(j < s.size() && s[j] != ' ') { ++j; }
-                if(j > i) { words.push_back(s.substr(i, j - i)); }
+                if(j > i) { words.pushBack(s.substr(i, j - i)); }
                 i = j;
             }
         }
-        std::vector<char*> av;
-        for(std::string& w : words) { av.push_back(&w[0]); }
+        Array<char*> av;
+        for(std::string& w : words) { av.pushBack(&w[0]); }
         argc = int(av.size());
         argv = av.data();
 #endif

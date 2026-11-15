@@ -12,7 +12,6 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <vector>
 
 #include "yr_shaderc_compile.h"
 #include "yr_shaderc_container.h"
@@ -28,7 +27,7 @@ namespace {
         std::string source;
         std::string symbol;
         std::string depfile;
-        std::vector<std::string> includeDirs;
+        yr::Array<std::string> includeDirs;
         bool hasTargets = false;
         uint32_t targetMask = 0;
         bool verbose = false;
@@ -82,7 +81,7 @@ namespace {
             else if(s == "-I") {
                 std::string d;
                 if(!next(&d)) { return false; }
-                a->includeDirs.push_back(d);
+                a->includeDirs.pushBack(d);
             }
             else if(s == "--targets") {
                 std::string list;
@@ -157,12 +156,12 @@ namespace {
             }
         }
 
-        std::vector<std::string> why;
+        yr::Array<std::string> why;
         uint32_t mask = requested & yrsc::supportedTargets(layout, &why);
         if(compiled.hasBackendPragma) {
             for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
                 if((mask & (1u << t)) && !(compiled.pragmaTargetMask & (1u << t))) {
-                    why.push_back(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_backends 로 뺌");
+                    why.pushBack(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_backends 로 뺌");
                 }
             }
             mask &= compiled.pragmaTargetMask;
@@ -172,7 +171,7 @@ namespace {
             const uint32_t keep = (1u << static_cast<uint32_t>(yr::ShaderTarget::SPIRV)) | (1u << static_cast<uint32_t>(yr::ShaderTarget::DXIL));
             for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
                 if((mask & (1u << t)) && !(keep & (1u << t))) {
-                    why.push_back(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_ray_query(SPIR-V·DXIL 만)");
+                    why.pushBack(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_ray_query(SPIR-V·DXIL 만)");
                 }
             }
             mask &= keep;
@@ -196,7 +195,7 @@ namespace {
         sources.rayQuery = compiled.rayQuery;
         yrsc::TargetBlobs blobs;
         if(!yrsc::buildTargets(a.input, sources, mask, &blobs)) { return false; }
-        std::vector<uint8_t> bytes = yrsc::buildContainer(*sources.textureLayout, blobs, compiled.contentHash, compiled.inputAttachmentSet,
+        yr::Array<uint8_t> bytes = yrsc::buildContainer(*sources.textureLayout, blobs, compiled.contentHash, compiled.inputAttachmentSet,
                                                           compiled.inputAttachmentMask, compiled.rayQuery ? yr::SHADER_FLAG_RAY_QUERY : 0u);
 
         if(!yrsc::writeFileAtomic(a.output, bytes.data(), bytes.size())) { return false; }

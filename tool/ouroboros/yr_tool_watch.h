@@ -13,7 +13,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr::tool {
 
@@ -22,8 +22,8 @@ namespace yr::tool {
         static constexpr uint32_t QUIET_MS = 100;
 
         struct Batch {
-            std::vector<std::string> packs;
-            std::vector<std::string> later;
+            Array<std::string> packs;
+            Array<std::string> later;
             bool overflow = false;
         };
 
@@ -46,7 +46,7 @@ namespace yr::tool {
         void* stopEvent_ = nullptr;
         std::thread thread_;
         std::mutex mutex_;
-        std::vector<Batch> ready_;
+        Array<Batch> ready_;
     };
 }
 

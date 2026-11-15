@@ -129,7 +129,7 @@ namespace yr {
         return l.source == 0 ? bytes_.data() + l.offset : unpacked_[l.source - 1].data();
     }
 
-    Ktx2File::Result Ktx2File::open(std::vector<uint8_t>&& bytes, Ktx2File* out) {
+    Ktx2File::Result Ktx2File::open(Array<uint8_t>&& bytes, Ktx2File* out) {
         const uint8_t* d = bytes.data();
         const uint64_t size = bytes.size();
         if(size < 12 || std::memcmp(d, KTX2_ID, 12) != 0) { return size < 12 ? Result::TRUNCATED : Result::BAD_MAGIC; }
@@ -206,10 +206,10 @@ namespace yr {
             if(f.content_ != Content::ETC1S && raw != expect) { return Result::CORRUPT; }
             Level& l = f.levelTable_[m];
             if(scheme == SS_ZSTD) {
-                std::vector<uint8_t> u(static_cast<size_t>(raw));
+                Array<uint8_t> u(static_cast<size_t>(raw));
                 const size_t got = ZSTD_decompress(u.data(), u.size(), d + offset, static_cast<size_t>(length));
                 if(ZSTD_isError(got) || got != u.size()) { return Result::DECOMPRESS; }
-                f.unpacked_.push_back(std::move(u));
+                f.unpacked_.pushBack(std::move(u));
                 l.source = uint32_t(f.unpacked_.size());
                 l.size = raw;
             }
@@ -267,7 +267,7 @@ namespace yr {
         return Result::NO_FORMAT;
     }
 
-    Ktx2File::Result Ktx2File::transcode(TextureFormat target, std::vector<uint8_t>* out) const {
+    Ktx2File::Result Ktx2File::transcode(TextureFormat target, Array<uint8_t>* out) const {
         if(!isOpen()) { return Result::NO_FORMAT; }
         const uint32_t images = layers_ * faces_;
         if(content_ == Content::RAW) {
@@ -307,7 +307,7 @@ namespace yr {
 
         uint64_t total = 0;
         for(uint32_t m = 0; m < levels_; ++m) { total += imageBytes(target, width_, height_, m) * images; }
-        std::vector<uint8_t> pixels(static_cast<size_t>(total));
+        Array<uint8_t> pixels(static_cast<size_t>(total));
         size_t at = 0;
         for(uint32_t i = 0; i < images; ++i) {
             const uint32_t layer = i / faces_, face = i % faces_;
@@ -342,7 +342,7 @@ namespace yr {
         TextureFormat f = TextureFormat::NONE;
         Result r = chooseFormat(formats, count, &f);
         if(r != Result::OK) { return r; }
-        std::vector<uint8_t> data;
+        Array<uint8_t> data;
         r = transcode(f, &data);
         if(r != Result::OK) { return r; }
         TextureCreationOptions o;

@@ -52,7 +52,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "yr_material.h"
 #include "yr_scene.h"
@@ -71,10 +71,10 @@ namespace yr {
         struct StageModelData {
             AssetRef<ModelAsset> model;
             /// ModelAsset::mesh 번호 차례.
-            std::vector<AssetRef<MeshAsset>> meshes;
+            Array<AssetRef<MeshAsset>> meshes;
             /// ModelAsset::slotPath 번호 차례(registerParts 의 형식의 StageAssetRef 와 그 Material 포인터).
-            std::vector<std::unique_ptr<StageAssetHold>> materialHolds;
-            std::vector<Material*> materials;
+            Array<std::unique_ptr<StageAssetHold>> materialHolds;
+            Array<Material*> materials;
         };
         /// 풀 칸: 객체 + 씬에 등록했는지.
         template<class T> struct StageSlot {
@@ -109,7 +109,7 @@ namespace yr {
         /// 예약 경로를 읽습니다. 도형 이름·수의 개수·범위(크기 > 0, 유한, 구 분할 경도 3~255·위도 2~255)가 맞지 않으면 false.
         static bool parse(const std::string& path, BuiltinShape* out);
         /// 정점·인덱스를 만듭니다(덮어씀).
-        void build(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) const;
+        void build(Array<Vertex>* vertices, Array<uint16_t>* indices) const;
         /// 지역 경계.
         AABB3D bounds() const;
 
@@ -158,12 +158,12 @@ namespace yr {
         /// 모델일 때 motion 칸 값(item 을 놓은 뒤 읽기).
         SceneMotion modelMotion = SceneMotion::STATIC;
         /// FLAT: 모델 노드 차례의 안쪽 Transform. EXPAND 아이: 비어 있음(노드의 StageTransform 에 붙음).
-        std::vector<Transform3D<>*> inner;
+        Array<Transform3D<>*> inner;
         /// 모델 항목(노드 차례 → LOD 0 부분 차례).
-        std::vector<RenderItem3D<>*> items;
+        Array<RenderItem3D<>*> items;
         /// 풀 칸 소유자. 항목이 먼저 놓이도록 inner 뒤에 선언합니다.
-        std::vector<UniqueTicket> innerTickets;
-        std::vector<UniqueTicket> itemTickets;
+        Array<UniqueTicket> innerTickets;
+        Array<UniqueTicket> itemTickets;
     };
 
     /// Light 부품. 풀의 SceneLight<> 를 가리킵니다.
@@ -281,10 +281,10 @@ namespace yr {
             static_cast<StageRenderItem*>(part)->model = static_cast<const StageModelHold*>(hold)->data;
             return true;
         };
-        mo.assetMore = +[](const StageAssetHold* hold, std::vector<StageAssetNeed>* out) {
+        mo.assetMore = +[](const StageAssetHold* hold, Array<StageAssetNeed>* out) {
             const ModelAsset& m = *static_cast<const StageModelHold*>(hold)->data->model;
-            for (uint32_t i = 0; i < m.meshCount(); ++i) { out->push_back({ typeId<MeshAsset>(), m.mesh(i).path, &StageAssetOrder<MeshAsset>::load }); }
-            for (uint32_t i = 0; i < m.slotCount(); ++i) { out->push_back({ typeId<M>(), m.slotPath(i), &StageAssetOrder<M>::load }); }
+            for (uint32_t i = 0; i < m.meshCount(); ++i) { out->pushBack({ typeId<MeshAsset>(), m.mesh(i).path, &StageAssetOrder<MeshAsset>::load }); }
+            for (uint32_t i = 0; i < m.slotCount(); ++i) { out->pushBack({ typeId<M>(), m.slotPath(i), &StageAssetOrder<M>::load }); }
         };
         mo.assetJoin = +[](StageAssetHold* hold, size_t index, const StageAssetHold* more) {
             detail::StageModelData& data = *static_cast<StageModelHold*>(hold)->data;

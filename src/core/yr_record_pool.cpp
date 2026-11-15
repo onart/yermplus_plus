@@ -4,7 +4,7 @@ namespace yr {
 
     RecordPool::RecordPool(uint32_t threads) {
         workers.reserve(threads);
-        for(uint32_t i = 0; i < threads; ++i) workers.emplace_back([this] { workerMain(); });
+        for(uint32_t i = 0; i < threads; ++i) workers.emplaceBack([this] { workerMain(); });
     }
 
     RecordPool::~RecordPool() {

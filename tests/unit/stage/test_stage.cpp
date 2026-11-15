@@ -11,7 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 using namespace yr;
 
@@ -50,17 +50,17 @@ struct Preset {
     Preset() : target(g_runtime) {}
 };
 
-static std::vector<std::string> g_hookLog;
+static Array<std::string> g_hookLog;
 struct HookA {
     int id = 0;
-    void onReady(const Entity&) { g_hookLog.push_back("A" + std::to_string(id)); }
+    void onReady(const Entity&) { g_hookLog.pushBack("A" + std::to_string(id)); }
 };
 struct HookB {
     int id = 0;
     void onReady(const Entity& e) {
         // 훅 안에서 다른 부품을 잡을 수 있는지(Pointer 잡기)
         auto a = e.getComponent<HookA, NEVER>();
-        g_hookLog.push_back("B" + std::to_string(id) + (a ? "+a" : ""));
+        g_hookLog.pushBack("B" + std::to_string(id) + (a ? "+a" : ""));
     }
 };
 
@@ -73,8 +73,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::BLOB;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = std::string;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             out->assign(bytes.begin(), bytes.end());
             *detail = 5;
             return *out != "bad";
@@ -95,8 +95,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::TEXTURE;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = std::string;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Memo* out, uint32_t*) {
             out->text = std::move(staged);
             return true;
@@ -223,10 +223,10 @@ static StageRecord::Result parseResult(const char* text, uint32_t* line = nullpt
 /// NONE 영역 하나짜리 팩을 짓습니다.
 class MemoryPack {
 public:
-    void add(const char* path, const char* text, AssetType type = AssetType::STAGE) { files.push_back({ path, text, type }); }
+    void add(const char* path, const char* text, AssetType type = AssetType::STAGE) { files.pushBack({ path, text, type }); }
     bool attach() {
         // 항목은 (타입, 경로) 순.
-        std::vector<size_t> order(files.size());
+        Array<size_t> order(files.size());
         for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
         auto less = [&](size_t a, size_t b) {
             return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
@@ -238,7 +238,7 @@ public:
         }
         std::string paths = "t";
         paths.push_back('\0');
-        std::vector<PackEntry> entries;
+        Array<PackEntry> entries;
         std::string region;
         for (size_t i : order) {
             PackEntry e{};
@@ -251,7 +251,7 @@ public:
             e.offset = region.size();
             e.size = files[i].text.size();
             region += files[i].text;
-            entries.push_back(e);
+            entries.pushBack(e);
         }
         PackFileHeader h{};
         h.magic = PACK_FILE_MAGIC;
@@ -283,8 +283,8 @@ public:
     }
 private:
     struct File { std::string path; std::string text; AssetType type; };
-    std::vector<File> files;
-    std::vector<uint8_t> bytes;   // 프로그램 끝까지 살아 있어야 함(attachAssetPack 은 복사하지 않음)
+    Array<File> files;
+    Array<uint8_t> bytes;   // 프로그램 끝까지 살아 있어야 함(attachAssetPack 은 복사하지 않음)
 };
 
 // ---------------------------------------------------------------- 시험 장 파일
@@ -351,10 +351,10 @@ static void testParseRoundtrip() {
     CHECK(follow.fields[0].value.kind == StageValue::Kind::REF && follow.fields[0].value.text == "player");
     CHECK(follow.fields[1].value.kind == StageValue::Kind::REF && follow.fields[1].value.text.empty());
 
-    std::vector<AssetId> deps;
+    Array<AssetId> deps;
     r.dependencies(&deps);
     CHECK(deps.size() == 1 && deps[0].type == AssetType::STAGE && deps[0].path == "prefabs/door.yrstage");
-    std::vector<AssetId> deps2;
+    Array<AssetId> deps2;
     parseOk(R"({ "stage": 1, "nodes": [ { "embed": "a" }, { "embed": "b" }, { "embed": "a" } ] })").dependencies(&deps2);
     CHECK(deps2.size() == 2 && deps2[0].path == "a" && deps2[1].path == "b");
 
@@ -618,7 +618,7 @@ static void testCycleAndLoadErrors(AssetManager& assets, const StageRegistry& re
     StageRecord rec = outer.build();
     StageNodeRecord dup;
     dup.key = "a/x";
-    rec.nodes.push_back(dup);
+    rec.nodes.pushBack(dup);
     Stage d;
     CHECK(!d.place(rec, reg));
     CHECK(d.state() == Stage::State::FAILED && d.lastReason() == Stage::Reason::DUPLICATE_KEY && d.nodeCount() == 0);
@@ -929,7 +929,7 @@ static void testRegistry() {
     // 펼치기 훅은 짝(expand·expandBuild), 더 받기도 짝(assetMore·assetJoin)
     {
         StageRegistry::Part p = base();
-        p.expand = +[](void*, void*, const Entity&, std::vector<StageExpandNode>*) { return true; };
+        p.expand = +[](void*, void*, const Entity&, Array<StageExpandNode>*) { return true; };
         CHECK(!r.registerPart(std::move(p)));
     }
     {
@@ -944,7 +944,7 @@ static void testRegistry() {
         f.type = StageFieldType::ASSET;
         f.assetLoad = &StageAssetOrder<Note>::load;
         f.set = +[](void*, const void*) { return true; };
-        f.assetMore = +[](const StageAssetHold*, std::vector<StageAssetNeed>*) {};   // assetJoin 없음
+        f.assetMore = +[](const StageAssetHold*, Array<StageAssetNeed>*) {};   // assetJoin 없음
         p.fields = { f };
         CHECK(!r.registerPart(std::move(p)));
     }

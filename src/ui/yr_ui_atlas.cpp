@@ -5,8 +5,8 @@
 
 namespace yr::ui {
 
-    void Atlas::dependencies(std::vector<AssetId>* out) const {
-        out->push_back(AssetId{ AssetType::TEXTURE, texturePath_ });
+    void Atlas::dependencies(Array<AssetId>* out) const {
+        out->pushBack(AssetId{ AssetType::TEXTURE, texturePath_ });
     }
 
     const Atlas::Region* Atlas::region(std::string_view name) const {
@@ -68,7 +68,7 @@ namespace yr::ui {
             }
             if (!ok) { result = Result::BAD_REGION; break; }
             if (!a.names_.emplace(std::string(name), uint32_t(a.regions_.size())).second) { result = Result::DUPLICATE_REGION; break; }
-            a.regions_.push_back(g);
+            a.regions_.pushBack(g);
         }
         if (result != Result::OK) {
             if (line) { *line = failLine; }

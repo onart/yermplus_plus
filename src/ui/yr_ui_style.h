@@ -19,7 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "yr_ui_binding.h"
 #include "yr_ui_xml.h"
@@ -64,23 +64,23 @@ namespace yr::ui {
         static Result parse(const char* text, size_t size, StyleSheet* out, uint32_t* line);
 
         /// 이 스타일이 가리키는 의존 애셋(중복 없이, 처음 나온 순서). 애셋 로더의 dependencies 입니다.
-        void dependencies(std::vector<AssetId>* out) const;
+        void dependencies(Array<AssetId>* out) const;
         /// 속성 하나가 가리키는 애셋 경로를 out 에 더합니다(이미 있으면 더하지 않음). 문서도 이것을 씁니다.
-        static void collectAssetPaths(std::string_view name, std::string_view value, std::vector<AssetId>* out);
+        static void collectAssetPaths(std::string_view name, std::string_view value, Array<AssetId>* out);
 
         const XmlTree& tree() const noexcept { return tree_; }
-        const std::vector<Rule>& rules() const noexcept { return rules_; }
-        const std::vector<Selector>& selectors() const noexcept { return selectors_; }
-        const std::vector<XmlTree::Str>& classes() const noexcept { return classes_; }
+        const Array<Rule>& rules() const noexcept { return rules_; }
+        const Array<Selector>& selectors() const noexcept { return selectors_; }
+        const Array<XmlTree::Str>& classes() const noexcept { return classes_; }
         /// 묶인 의존(애셋 관리자가 만든 경우). 직접 parse 만 한 것은 비어 있습니다.
         const AssetBinding& binding() const noexcept { return binding_; }
         AssetBinding& binding() noexcept { return binding_; }
 
     private:
         XmlTree tree_;
-        std::vector<Rule> rules_;
-        std::vector<Selector> selectors_;
-        std::vector<XmlTree::Str> classes_;
+        Array<Rule> rules_;
+        Array<Selector> selectors_;
+        Array<XmlTree::Str> classes_;
         AssetBinding binding_;
     };
 }

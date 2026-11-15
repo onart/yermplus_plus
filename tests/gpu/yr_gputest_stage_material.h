@@ -14,7 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
 
@@ -38,9 +38,9 @@ namespace yr {
         using Context = const StageTestMaterialContext*;
         using Staged = StageTestMaterialValues;
         static bool checkContext(const Context& context) { return context && context->lit && context->lit->isCreated(); }
-        static bool dependencies(const Context&, const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
+        static bool dependencies(const Context&, const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
         /// detail: 1 수가 모자람, 2 모르는 낱말.
-        static bool decode(const Context&, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool decode(const Context&, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             const std::string text(bytes.begin(), bytes.end());
             const char* p = text.c_str();
             for (int i = 0; i < 9; ++i) {

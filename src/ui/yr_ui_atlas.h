@@ -16,7 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "yr_ui_binding.h"
 
@@ -59,7 +59,7 @@ namespace yr::ui {
         static Result parse(const char* text, size_t size, Atlas* out, uint32_t* line);
 
         /// 의존(텍스처 하나).
-        void dependencies(std::vector<AssetId>* out) const;
+        void dependencies(Array<AssetId>* out) const;
         /// 의존을 묶은 뒤(binding 이 찼을 때) 텍스처를 찾고 uv 를 셉니다. 실패하면 TEXTURE.
         Result attachTexture();
 
@@ -68,12 +68,12 @@ namespace yr::ui {
         const Texture* texture() const noexcept { return texture_; }
         /// 이름으로 구획. 없으면 nullptr.
         const Region* region(std::string_view name) const;
-        const std::vector<Region>& regions() const noexcept { return regions_; }
+        const Array<Region>& regions() const noexcept { return regions_; }
         AssetBinding& binding() noexcept { return binding_; }
 
     private:
         std::string texturePath_;
-        std::vector<Region> regions_;
+        Array<Region> regions_;
         std::unordered_map<std::string, uint32_t> names_;
         const Texture* texture_ = nullptr;
         AssetBinding binding_;

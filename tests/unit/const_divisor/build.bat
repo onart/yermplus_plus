@@ -28,12 +28,12 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /DYR_PLATFORM_WINDOWS /D_CRT_SECURE_NO_WARNINGS /I"%CD_SRC%""
-set "SRCS="%~dp0test_const_divisor.cpp" "%CD_SRC%\yr_const_divisor.cpp" "%CD_SRC%\yr_math.cpp" "%ROOT%\src\core\yr_log.cpp""
+set "SRCS="%~dp0test_const_divisor.cpp" "%CD_SRC%\yr_const_divisor.cpp" "%CD_SRC%\yr_math.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp""
 if "%MODE%"=="check" set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG"
 if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG"
 if "%MODE%"=="scalar" (
     set "FLAGS=%FLAGS% /O2 /MT /DYR_NO_LOG /DYR_SIMD_SCALAR_TEST"
-    set "SRCS="%~dp0test_const_divisor.cpp" "%CD_SRC%\yr_const_divisor.cpp" "%ROOT%\src\core\yr_log.cpp""
+    set "SRCS="%~dp0test_const_divisor.cpp" "%CD_SRC%\yr_const_divisor.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp""
 )
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address /DYR_NO_LOG"
 if "%MODE%"=="full" set "FLAGS=%FLAGS% /O2 /MT /DNDEBUG /DYR_NO_LOG"
@@ -48,6 +48,6 @@ exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -static-libstdc++ -DNDEBUG -DYR_NO_LOG -I"%CD_SRC%" -o "%OUT%\test_const_divisor" "%~dp0test_const_divisor.cpp" "%CD_SRC%\yr_const_divisor.cpp" "%CD_SRC%\yr_math.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -static-libstdc++ -DNDEBUG -DYR_NO_LOG -I"%CD_SRC%" -o "%OUT%\test_const_divisor" "%~dp0test_const_divisor.cpp" "%CD_SRC%\yr_const_divisor.cpp" "%CD_SRC%\yr_math.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_array.cpp" || exit /b 1
 echo ndk build OK: %OUT%\test_const_divisor
 exit /b 0

@@ -29,7 +29,7 @@
 #include <iterator>
 #include <memory>
 #include <thread>
-#include <vector>
+#include "../../core/yr_array.h"
 
 namespace yr {
     const char* backendName() noexcept { return "d3d11"; }
@@ -178,7 +178,7 @@ namespace yr {
             /// 기능 수준이 아니라 이 비트로 고릅니다(새 드라이버면 11_0 기능 수준에서도 참).
             bool cbOffsetting = false;
             LUID adapter{};                  // 지금 디바이스의 어댑터
-            std::vector<LUID> excluded;      // 스왑체인을 만들 수 없었던 어댑터
+            Array<LUID> excluded;      // 스왑체인을 만들 수 없었던 어댑터
             uint32_t generation = 0;         // 디바이스를 만들 때마다 +1. 옛 디바이스의 스왑체인·리소스를 가려냄
             bool tearing = false;            // DXGI_FEATURE_PRESENT_ALLOW_TEARING. vsync 끔에 씁니다(설계 03 §2.4)
             GfxLimits gfxLimits{};           // Graphics::limits(spec-19). 생성·기록 검사도 이 칸을 봅니다(createDevice 가 채움)
@@ -187,7 +187,7 @@ namespace yr {
 #endif
             // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
             LiveList live;
-            std::vector<D3D11Object*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
+            Array<D3D11Object*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
             /// push 상수의 상수 버퍼(b0). 단계마다 같은 것을 묶고, 바뀌었으면 그리기 직전에 그림자를 올립니다.
             /// 11.0 은 128 바이트를 Map(WRITE_DISCARD), 11.1 은 PUSH_RING_SIZE 링의 끝에 NO_OVERWRITE 로 이어 쓰고 그 오프셋으로 묶음.
             ID3D11Buffer* pushBuffer{};
@@ -217,8 +217,8 @@ namespace yr {
                 bool depth24 = false;                      // D24 정수(32비트 칸의 아래 24비트) → float32 로 풀어 줌
                 ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
             };
-            std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 STAGING 리소스(링, 넷까지)
-            std::vector<PendingReadback> readbacks;        // 요청 순서
+            Array<ReadbackStaging> freeStaging;      // 다시 쓸 STAGING 리소스(링, 넷까지)
+            Array<PendingReadback> readbacks;        // 요청 순서
             /// 깊이 타깃의 부분 사각형 복사용 중간 텍스처(깊이 바인드 없는 TYPELESS, 타깃과 같은 크기). D3D11 은 깊이 타깃에서
             /// 통째로만 복사하므로 여기로 통째 옮긴 뒤 사각형을 옮깁니다(사용자 2026-11-07). 크기·포맷이 다르면 새로 만듦.
             ID3D11Texture2D* depthCopyScratch{};
@@ -357,7 +357,7 @@ namespace yr {
                 const std::string name = std::filesystem::path(desc.Description).u8string();
                 if(FAILED(hr)) {
                     LOGWITH("D3D11CreateDevice failed on", name, static_cast<long>(hr));
-                    ctx->excluded.push_back(desc.AdapterLuid);
+                    ctx->excluded.pushBack(desc.AdapterLuid);
                     continue;
                 }
                 ctx->adapter = desc.AdapterLuid;
@@ -426,7 +426,7 @@ namespace yr {
 
         /// 지금 어댑터를 후보에서 빼고 다음 어댑터로 디바이스를 다시 만듭니다.
         bool switchAdapter() {
-            ctx->excluded.push_back(ctx->adapter);
+            ctx->excluded.pushBack(ctx->adapter);
             if(ctx->context) ctx->context->ClearState();
             drainDebugMessages();
             ctx->releaseDevice();
@@ -567,11 +567,11 @@ namespace yr {
             // 유니폼 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
-            std::vector<uint8_t> shadow;   // 갱신 가능 버퍼(메시 포함)·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
+            Array<uint8_t> shadow;   // 갱신 가능 버퍼(메시 포함)·동적 UBO 의 내용(WRITE_DISCARD 는 버퍼 전체를 새로 주므로 통째로 다시 씀)
             uint32_t loadedIndex = UINT32_MAX;   // 동적 UBO: 단일 CB 에 지금 든 칸. 그 칸을 update 하면 UINT32_MAX(다음 그리기에 다시 올림)
             uint64_t drawSerial = 0;             // 동적 UBO(11.0): 마지막으로 칸을 정한 그리기와 그 칸
             uint32_t drawIndex = 0;
-            std::vector<uint32_t> ringOffsets;   // 동적 UBO(11.1): 칸마다 지금 내용이 든 바이트 위치. UINT32_MAX 면 없음(update 뒤·첫 DISCARD 전)
+            Array<uint32_t> ringOffsets;   // 동적 UBO(11.1): 칸마다 지금 내용이 든 바이트 위치. UINT32_MAX 면 없음(update 뒤·첫 DISCARD 전)
             uint32_t ringTail = 0;               // 동적 UBO(11.1): 이어 쓸 자리(처음은 ringSize 로 두어 DISCARD 부터)
             uint32_t ringSize = 0;               // 동적 UBO(11.1): 버퍼 크기
             // 저장 버퍼
@@ -579,8 +579,8 @@ namespace yr {
             bool writable = false;
             ID3D11ShaderResourceView* srv{};      // 정적: 버퍼 전체
             ID3D11UnorderedAccessView* uav{};     // 정적·쓰는 버퍼: 버퍼 전체
-            std::vector<ID3D11ShaderResourceView*> elementSrvs;   // 동적: 칸마다(처음 쓸 때 만듦)
-            std::vector<ID3D11UnorderedAccessView*> elementUavs;  // 동적·쓰는 버퍼: 칸마다(처음 쓸 때 만듦)
+            Array<ID3D11ShaderResourceView*> elementSrvs;   // 동적: 칸마다(처음 쓸 때 만듦)
+            Array<ID3D11UnorderedAccessView*> elementUavs;  // 동적·쓰는 버퍼: 칸마다(처음 쓸 때 만듦)
 
             /// 동적 저장 버퍼 칸 index 의 뷰(없으면 만듦). 쓰면 UAV, 아니면 SRV 를 *srvOut·*uavOut 중 하나에. 실패하면 false.
             bool elementView(uint32_t index, bool write, ID3D11ShaderResourceView** srvOut, ID3D11UnorderedAccessView** uavOut) {
@@ -654,7 +654,7 @@ namespace yr {
         b->indexCount = o.indices ? o.indexCount : 0;
 
         // 처음 내용(고정이면 필수). 정점과 인덱스를 한 덩어리로 모읍니다.
-        std::vector<uint8_t> bytes;
+        Array<uint8_t> bytes;
         if(o.vertices) {
             bytes.assign(size, 0);
             std::memcpy(bytes.data(), o.vertices, vertexBytes);
@@ -789,7 +789,7 @@ namespace yr {
             }
         }
         // 버퍼의 처음 내용: 정적이면 그 칸(16 의 배수로 채움). 동적은 그리기 때 옮기므로 없음.
-        std::vector<uint8_t> init;
+        Array<uint8_t> init;
         if(!o.dynamic) {
             init.assign(byteWidth, 0);
             if(o.initialData) std::memcpy(init.data(), o.initialData, o.size);
@@ -920,7 +920,7 @@ namespace yr {
         }
 
         // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride. 없으면 0. 갱신 가능이면 그림자가 처음 내용
-        std::vector<uint8_t> init(size, 0);
+        Array<uint8_t> init(size, 0);
         if(o.initialData) {
             for(uint32_t i = 0; i < o.count; ++i) {
                 std::memcpy(init.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
@@ -1042,8 +1042,8 @@ namespace yr {
             ID3D11Texture3D* volume{};                 // TEXTURE_3D 면 texture 대신 이것(복사·읽기 원본이 아님)
             ID3D11ShaderResourceView* srv{};
             ID3D11UnorderedAccessView* uav{};          // 저장 텍스처만(밉 0, 층·z 통째)
-            std::vector<ID3D11UnorderedAccessView*> mipUavs;   // 저장 텍스처 밉 1, 2, …(spec-04r G10)
-            std::vector<ID3D11ShaderResourceView*> mipSrvs;    // 저장 텍스처의 밉이 2 이상: 밉마다 SRV(읽기 전용 저장 자리)
+            Array<ID3D11UnorderedAccessView*> mipUavs;   // 저장 텍스처 밉 1, 2, …(spec-04r G10)
+            Array<ID3D11ShaderResourceView*> mipSrvs;    // 저장 텍스처의 밉이 2 이상: 밉마다 SRV(읽기 전용 저장 자리)
             uint32_t width = 0, height = 0, mipLevels = 1;
             uint32_t layers = 1, depth = 1;                     // 층 수(배열·큐브)·z 칸 수(3D) — 복사 원본의 범위(spec-04r G10b)
             TextureFormat engineFormat = TextureFormat::NONE;   // 저장 텍스처 자리의 포맷 한정자와 대조
@@ -1134,7 +1134,7 @@ namespace yr {
         }
         s->generation = ctx->generation;
         ctx->live.link(s.get());
-        ctx->samplers.push_back(s.get());
+        ctx->samplers.pushBack(s.get());
         detail::setGfxResult(GfxResult::OK);
         return Sampler(s.release());
     }
@@ -1238,9 +1238,9 @@ namespace yr {
         const uint32_t depth = volume ? o.depth : 1;
         t->layers = layers;
         t->depth = depth;
-        std::vector<D3D11_SUBRESOURCE_DATA> init;
+        Array<D3D11_SUBRESOURCE_DATA> init;
         init.reserve(size_t(layers) * o.mipLevels);
-        std::vector<uint8_t> zeros;
+        Array<uint8_t> zeros;
         if(!o.data) {   // 저장 텍스처(비압축): 층 × 밉 전체(spec-04r G10 — 배열·밉)
             size_t total = 0;
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
@@ -1253,7 +1253,7 @@ namespace yr {
             for(uint32_t mip = 0; mip < o.mipLevels; ++mip) {
                 const uint32_t w = std::max(1u, o.width >> mip), h = std::max(1u, o.height >> mip), d = std::max(1u, depth >> mip);
                 const uint32_t rowBytes = (w + blockW - 1) / blockW * blockBytes, rows = (h + blockH - 1) / blockH;
-                init.push_back({ src, rowBytes, rowBytes * rows });   // 3D 는 z 조각 간격 = 조각 바이트
+                init.pushBack({ src, rowBytes, rowBytes * rows });   // 3D 는 z 조각 간격 = 조각 바이트
                 src += size_t(rowBytes) * rows * d;
             }
         }
@@ -1282,7 +1282,7 @@ namespace yr {
                 ud.Texture3D.WSize = std::max(1u, depth >> m);
                 ID3D11UnorderedAccessView* v = nullptr;
                 hr = ctx->device->CreateUnorderedAccessView(t->volume, &ud, &v);
-                if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.push_back(v); }
+                if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.pushBack(v); }
                 if(SUCCEEDED(hr) && o.mipLevels > 1) {
                     D3D11_SHADER_RESOURCE_VIEW_DESC md{};
                     md.Format = format;
@@ -1291,7 +1291,7 @@ namespace yr {
                     md.Texture3D.MipLevels = 1;
                     ID3D11ShaderResourceView* sv = nullptr;
                     hr = ctx->device->CreateShaderResourceView(t->volume, &md, &sv);
-                    if(SUCCEEDED(hr)) t->mipSrvs.push_back(sv);
+                    if(SUCCEEDED(hr)) t->mipSrvs.pushBack(sv);
                 }
             }
             if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
@@ -1355,11 +1355,11 @@ namespace yr {
             }
             ID3D11UnorderedAccessView* v = nullptr;
             hr = ctx->device->CreateUnorderedAccessView(t->texture, &ud, &v);
-            if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.push_back(v); }
+            if(SUCCEEDED(hr)) { if(m == 0) t->uav = v; else t->mipUavs.pushBack(v); }
             if(SUCCEEDED(hr) && o.mipLevels > 1) {
                 ID3D11ShaderResourceView* sv = nullptr;
                 hr = ctx->device->CreateShaderResourceView(t->texture, &md, &sv);
-                if(SUCCEEDED(hr)) t->mipSrvs.push_back(sv);
+                if(SUCCEEDED(hr)) t->mipSrvs.pushBack(sv);
             }
         }
         if(FAILED(hr)) {   // 만든 것은 t 의 소멸자가 놓음
@@ -1461,8 +1461,8 @@ namespace yr {
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
-            std::vector<ShaderVertexInput> vertexInputs;
-            std::vector<uint8_t> bytecode;   // 정점 셰이더만: 파이프라인에서 입력 레이아웃을 만들 때 씀
+            Array<ShaderVertexInput> vertexInputs;
+            Array<uint8_t> bytecode;   // 정점 셰이더만: 파이프라인에서 입력 레이아웃을 만들 때 씀
             uint32_t inputAttachmentMask = 0;  // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
 
             ~ShaderModuleObject() override { releaseGpu(); }
@@ -1531,7 +1531,7 @@ namespace yr {
             hr = ctx->device->CreateVertexShader(code, codeSize, nullptr, &vs);
             m->shader = vs;
             const uint8_t* bytes = static_cast<const uint8_t*>(code);
-            m->bytecode.assign(bytes, bytes + codeSize);
+            m->bytecode.assign(bytes, codeSize);
         }
         else if(stage == ShaderStage::FRAGMENT) {
             ID3D11PixelShader* ps{};
@@ -1552,7 +1552,7 @@ namespace yr {
         m->inputAttachmentMask = blob.inputAttachmentMask();
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
-        m->vertexInputs.assign(inputs, inputs + inputCount);
+        m->vertexInputs.assign(inputs, inputCount);
 
         m->generation = ctx->generation;
         ctx->live.link(m.get());
@@ -2100,23 +2100,23 @@ namespace yr {
         /// 저장 리소스(G5e)는 셰이더가 읽기만 하는 자리면 SRV(t), 쓰면 UAV(u)를 모읍니다. 동적 저장 버퍼는 칸마다 뷰가 달라 묶을 때 고릅니다.
         struct SetObject : D3D11Object {
             ShaderSetLayout layout{};                         // 타입별 개수·읽기 전용 표시(파이프라인과 대조)
-            std::vector<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
-            std::vector<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
-            std::vector<Texture> textures;                    // SAMPLED_TEXTURE 자리
-            std::vector<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
-            std::vector<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
-            std::vector<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
-            std::vector<Texture> storageTextures;             // STORAGE_TEXTURE 자리
-            std::vector<Texture> inputAttachments;            // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
-            std::vector<ID3D11Buffer*> cbs;
-            std::vector<ID3D11Buffer*> dynamicCbs;
-            std::vector<ID3D11ShaderResourceView*> srvs;
-            std::vector<ID3D11SamplerState*> samplerStates;
-            std::vector<ID3D11ShaderResourceView*> storageSrvs;          // STATIC_STORAGE(읽기만 하는 자리)
-            std::vector<ID3D11UnorderedAccessView*> storageUavs;         // STATIC_STORAGE(쓰는 자리)
-            std::vector<ID3D11ShaderResourceView*> storageTextureSrvs;   // STORAGE_TEXTURE(읽기만 하는 자리)
-            std::vector<ID3D11UnorderedAccessView*> storageTextureUavs;  // STORAGE_TEXTURE(쓰는 자리)
-            std::vector<ID3D11ShaderResourceView*> inputSrvs;            // INPUT_ATTACHMENT
+            Array<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
+            Array<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
+            Array<Texture> textures;                    // SAMPLED_TEXTURE 자리
+            Array<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            Array<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
+            Array<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
+            Array<Texture> storageTextures;             // STORAGE_TEXTURE 자리
+            Array<Texture> inputAttachments;            // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
+            Array<ID3D11Buffer*> cbs;
+            Array<ID3D11Buffer*> dynamicCbs;
+            Array<ID3D11ShaderResourceView*> srvs;
+            Array<ID3D11SamplerState*> samplerStates;
+            Array<ID3D11ShaderResourceView*> storageSrvs;          // STATIC_STORAGE(읽기만 하는 자리)
+            Array<ID3D11UnorderedAccessView*> storageUavs;         // STATIC_STORAGE(쓰는 자리)
+            Array<ID3D11ShaderResourceView*> storageTextureSrvs;   // STORAGE_TEXTURE(읽기만 하는 자리)
+            Array<ID3D11UnorderedAccessView*> storageTextureUavs;  // STORAGE_TEXTURE(쓰는 자리)
+            Array<ID3D11ShaderResourceView*> inputSrvs;            // INPUT_ATTACHMENT
 
             void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
         };
@@ -2206,8 +2206,8 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::UBO_DYNAMIC_FLAG);
                     return {};
                 }
-                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
-                (dynamicSlot ? s->dynamicCbs : s->cbs).push_back(b->buffer);
+                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).pushBack(*list[i]);
+                (dynamicSlot ? s->dynamicCbs : s->cbs).pushBack(b->buffer);
             }
         }
         for(uint32_t i = 0; i < o.textureCount; ++i) {
@@ -2222,11 +2222,11 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
                 return {};
             }
-            s->textures.push_back(*o.textures[i]);
-            s->srvs.push_back(t->srv);
+            s->textures.pushBack(*o.textures[i]);
+            s->srvs.pushBack(t->srv);
             if(defaultSamplers) {
-                s->samplers.push_back(t->defaultSampler);
-                s->samplerStates.push_back(static_cast<const SamplerObject*>(t->defaultSampler.get())->state);
+                s->samplers.pushBack(t->defaultSampler);
+                s->samplerStates.pushBack(static_cast<const SamplerObject*>(t->defaultSampler.get())->state);
             }
         }
         for(uint32_t i = 0; i < o.samplerCount; ++i) {
@@ -2235,8 +2235,8 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            s->samplers.push_back(*o.samplers[i]);
-            s->samplerStates.push_back(sm->state);
+            s->samplers.pushBack(*o.samplers[i]);
+            s->samplerStates.pushBack(sm->state);
         }
         // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -2260,9 +2260,9 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
                     return {};
                 }
-                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
-                if(!dynamicSlot && slotWrites) s->storageUavs.push_back(b->uav);
-                else if(!dynamicSlot) s->storageSrvs.push_back(b->srv);
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).pushBack(*list[i]);
+                if(!dynamicSlot && slotWrites) s->storageUavs.pushBack(b->uav);
+                else if(!dynamicSlot) s->storageSrvs.pushBack(b->srv);
             }
         }
         // 저장 텍스처: storage 로 만든 것이고 포맷이 셰이더의 포맷 한정자와 같아야 함(ShaderImageFormat 순서의 엔진 포맷)
@@ -2306,18 +2306,18 @@ namespace yr {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
-            s->storageTextures.push_back(*o.storageTextures[i]);
-            if(readOnly) s->storageTextureSrvs.push_back(t->mipSrvs.empty() ? t->srv : t->mipSrvs[mip]);   // 밉 하나(spec-04r G10)
-            else s->storageTextureUavs.push_back(mip == 0 ? t->uav : t->mipUavs[mip - 1]);
+            s->storageTextures.pushBack(*o.storageTextures[i]);
+            if(readOnly) s->storageTextureSrvs.pushBack(t->mipSrvs.empty() ? t->srv : t->mipSrvs[mip]);   // 밉 하나(spec-04r G10)
+            else s->storageTextureUavs.pushBack(mip == 0 ? t->uav : t->mipUavs[mip - 1]);
         }
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             if(!((inputMask >> a) & 1u)) continue;
-            s->inputAttachments.push_back(chain->colors[a]);
-            s->inputSrvs.push_back(static_cast<const TextureObject*>(chain->colors[a].get())->srv);
+            s->inputAttachments.pushBack(chain->colors[a]);
+            s->inputSrvs.pushBack(static_cast<const TextureObject*>(chain->colors[a].get())->srv);
         }
         if(inputMask & detail::CHAIN_INPUT_DEPTH_BIT) {   // 깊이 입력: 배열의 마지막 칸(사슬이 깊이를 TYPELESS + SRV 로 만듦)
-            s->inputAttachments.push_back(chain->depth);
-            s->inputSrvs.push_back(static_cast<const TextureObject*>(chain->depth.get())->srv);
+            s->inputAttachments.pushBack(chain->depth);
+            s->inputSrvs.pushBack(static_cast<const TextureObject*>(chain->depth.get())->srv);
         }
 
         s->generation = ctx->generation;
@@ -2914,7 +2914,7 @@ namespace yr {
             // 이 패스의 타깃을 읽는 세트(피드백 루프)는 알리고 건너뜀. 런타임이 조용히 SRV 를 null 로 바꾸기 전에 봅니다(세트가 바뀔 때만)
             if(p->checked[s] != w.set) {
                 // 사슬 서브패스의 패스는 모든 첨부를 들지만 묶는 것(RTV·DSV)은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
-                for(const std::vector<Texture>* list : { &so.textures, &so.inputAttachments }) {
+                for(const Array<Texture>* list : { &so.textures, &so.inputAttachments }) {
                     for(const Texture& t : *list) {
                         bool own = p->dsv && t.get() == p->depth.get();
                         for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = p->rtvs[i] && t.get() == p->colors[i].get();
@@ -3337,7 +3337,7 @@ namespace yr {
 
             /// STAGING 리소스를 고르거나(텍스처는 포맷·크기가 같은 것, 버퍼는 bytes 이상 중 가장 작은 것) 만듭니다.
             HRESULT open(bool texture, DXGI_FORMAT format, uint32_t w, uint32_t h, uint64_t bytes) {
-                std::vector<D3D11Context::ReadbackStaging>& pool = ctx->freeStaging;
+                Array<D3D11Context::ReadbackStaging>& pool = ctx->freeStaging;
                 size_t best = pool.size();
                 for(size_t i = 0; i < pool.size(); ++i) {
                     const D3D11Context::ReadbackStaging& s = pool[i];
@@ -3387,7 +3387,7 @@ namespace yr {
 
             /// 옮기기를 기록하지 못했을 때. 중간 리소스를 돌려놓고 실패 콜백을 예약합니다.
             ReadbackTicket cancel(ReadbackCallback callback, void* user, HRESULT hr) {
-                ctx->freeStaging.push_back(staging);
+                ctx->freeStaging.pushBack(staging);
                 detail::setGfxResult(toResult(hr), hr);
                 return detail::failReadback(callback, user, toResult(hr));
             }
@@ -3408,7 +3408,7 @@ namespace yr {
                 p.staging = staging;
                 p.depth24 = depth24;
                 p.meta = meta;
-                ctx->readbacks.push_back(p);
+                ctx->readbacks.pushBack(p);
                 drainDebugMessages();
                 detail::setGfxResult(GfxResult::OK);
                 return { p.ticket };
@@ -3733,8 +3733,8 @@ namespace yr {
         if(!ctx) return;
         // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
         // 쿼리가 실패(장치 제거)를 돌려주면 그 읽기는 DEVICE_LOST 입니다.
-        std::vector<D3D11Context::PendingReadback> done;
-        std::vector<D3D11Context::PendingReadback>& v = ctx->readbacks;
+        Array<D3D11Context::PendingReadback> done;
+        Array<D3D11Context::PendingReadback>& v = ctx->readbacks;
         for(size_t i = 0; i < v.size();) {
             bool finished = v[i].lost;
             if(!finished && ctx->device) {
@@ -3743,12 +3743,12 @@ namespace yr {
                 finished = hr != S_FALSE;
             }
             if(finished) {
-                done.push_back(v[i]);
+                done.pushBack(v[i]);
                 v.erase(v.begin() + static_cast<ptrdiff_t>(i));
             }
             else ++i;
         }
-        std::vector<uint8_t> packed;
+        Array<uint8_t> packed;
         for(D3D11Context::PendingReadback& p : done) {
             ReadbackResult res = p.meta;
             D3D11_MAPPED_SUBRESOURCE m{};
@@ -3791,7 +3791,7 @@ namespace yr {
             if(mapped && ctx && ctx->device) ctx->context->Unmap(p.staging.resource, 0);
             release(p.query);
             if(p.staging.resource) {
-                if(ctx && ctx->device && ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);   // 링: 넷까지
+                if(ctx && ctx->device && ctx->freeStaging.size() < 4) ctx->freeStaging.pushBack(p.staging);   // 링: 넷까지
                 else release(p.staging.resource);
             }
         }
@@ -3893,7 +3893,7 @@ namespace yr {
 
         // 5. 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록. 이 실행이 소비합니다
         if(!copyRequests.empty()) {
-            std::vector<detail::PassCopyRequest> copies;
+            Array<detail::PassCopyRequest> copies;
             copies.swap(copyRequests);
             for(const detail::PassCopyRequest& q : copies) {
                 CopyTargetObject* t = liveCopyTarget(q.target.get());

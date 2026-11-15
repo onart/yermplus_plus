@@ -19,7 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -147,14 +147,14 @@ namespace yr {
             Reader readers[4];
             cmat4 boxNow, boxPrev, boxThen;
             float camX = 0.0f, camNow = 0.0f, camPrev = 0.0f, camThen = 0.0f;
-            std::vector<float> surface6, surfaceA;   // 표면 텍셀(가르기·지터 비교)
+            Array<float> surface6, surfaceA;   // 표면 텍셀(가르기·지터 비교)
             uint32_t pending = 0, reads = 0, motionBad = 0, surfaceBad = 0, stillBad = 0, edgeDiff = 0, boxPixels = 0, floorPixels = 0, stage = 0;
             float worstMotion = 0.0f, worstStill = 0.0f;
             bool historyOk = false, gRead = false, plainOk = false;
             std::unique_ptr<PassGraph> gNode;
             CopyTarget gCopy;
-            std::vector<float> motionA;   // A 의 선행 모션(G 버퍼 대조)
-            std::vector<float> gbufferA;
+            Array<float> motionA;   // A 의 선행 모션(G 버퍼 대조)
+            Array<float> gbufferA;
             uint32_t gBad = 0;
 
             void pose(uint32_t frame) {
@@ -233,7 +233,7 @@ namespace yr {
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
                 const size_t n = size_t(self->W) * self->H;
                 if (surface) {
-                    std::vector<float> v(n * 4);
+                    Array<float> v(n * 4);
                     for (uint32_t y = 0; y < self->H; ++y) {
                         for (uint32_t x = 0; x < self->W; ++x) {
                             for (int c = 0; c < 4; ++c) { v[(size_t(y) * self->W + x) * 4 + c] = half(p + size_t(y) * r.rowBytes + size_t(x) * 8 + c * 2); }

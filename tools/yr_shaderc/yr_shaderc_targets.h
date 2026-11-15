@@ -12,8 +12,8 @@
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
+#include "yr_array.h"
 #include "yr_shader_format.h"
 #include "yr_shaderc_layout.h"
 
@@ -22,9 +22,9 @@ namespace yrsc {
     struct TargetBlobs {
         /// 만든 대상(ShaderTarget 비트).
         uint32_t mask = 0;
-        std::vector<uint8_t> blob[yr::SHADER_TARGET_COUNT];
+        yr::Array<uint8_t> blob[yr::SHADER_TARGET_COUNT];
         /// GLSL·ESSL 의 결합 쌍. 두 대상이 같은 표를 씁니다(같은 SPIR-V 에 같은 순서로 만들어서).
-        std::vector<yr::ShaderCombinedPair> combinedPairs;
+        yr::Array<yr::ShaderCombinedPair> combinedPairs;
     };
 
     /// 이 호스트에서 만들 수 있는 대상(D3D 는 Windows 만).
@@ -33,12 +33,12 @@ namespace yrsc {
     /// 입력 첨부의 판마다 SPIR-V 와 그 반영(yr_shaderc_compile.h 의 InputVariant). 입력 첨부가 없으면 vulkan·texture 가 같은 것이고 fetch 는 없습니다.
     struct TargetSources {
         /// SPIRV 블롭.
-        const std::vector<uint32_t>* vulkan = nullptr;
+        const yr::Array<uint32_t>* vulkan = nullptr;
         /// GLSL·ESSL·DXBC·DXIL·WGSL 블롭. D3D 레지스터 표는 textureLayout 에 채우고, 컨테이너도 이 레이아웃을 씁니다.
-        const std::vector<uint32_t>* texture = nullptr;
+        const yr::Array<uint32_t>* texture = nullptr;
         Layout* textureLayout = nullptr;
         /// ESSL_FETCH 블롭(입력 첨부가 있을 때만).
-        const std::vector<uint32_t>* fetch = nullptr;
+        const yr::Array<uint32_t>* fetch = nullptr;
         const Layout* fetchLayout = nullptr;
         uint32_t inputAttachmentMask = 0;
         /// ray query 셰이더(#pragma yr_ray_query): SPIR-V 를 Vulkan 1.2 규칙으로 검증하고 DXIL 을 SM 6.5 로 굽습니다.

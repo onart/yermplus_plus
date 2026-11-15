@@ -16,7 +16,7 @@
 #include <memory>
 #include <random>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "yr_tool_command.h"
 #include "yr_tool_game.h"
@@ -49,9 +49,9 @@ namespace yr::tool {
         void setAssetsDir(const std::string& assetsDir);
         const std::string& assetsDir() const noexcept { return assets_; }
         /// 붙인 팩 파일(절대 경로, 붙인 순 — 고쳐 쓰기가 다시 붙임, spec-17 T4).
-        const std::vector<std::string>& packs() const noexcept { return attached_; }
+        const Array<std::string>& packs() const noexcept { return attached_; }
         /// assets 아래 파일(상대 경로, '/' 구분, 이름 순). extension 이 있으면 그 끝만(.yrpack 은 늘 뺌).
-        std::vector<std::string> listFiles(const char* extension) const;
+        Array<std::string> listFiles(const char* extension) const;
 
         /// assets 아래 장 파일을 엽니다(있던 장과 기록은 버림). 실패면 error 에 까닭.
         bool open(const std::string& path, std::string* error);
@@ -90,7 +90,7 @@ namespace yr::tool {
         /// 품은 장 기록(경로 → 기록). 장을 열 때 비움(파일이 바뀌었을 수 있음).
         std::map<std::string, AssetRef<StageRecord>> embedded_;
         /// 붙인 팩 경로(같은 것은 다시 붙이지 않음).
-        std::vector<std::string> attached_;
+        Array<std::string> attached_;
     };
 }
 

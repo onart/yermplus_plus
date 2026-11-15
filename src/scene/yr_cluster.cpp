@@ -177,7 +177,7 @@ namespace yr {
         }
     }
 
-    uint32_t LightClusterBuilder::build(const cmat4& view, const SceneLightData* lights, uint32_t count, uint32_t clusterMax, std::vector<uint32_t>* out) {
+    uint32_t LightClusterBuilder::build(const cmat4& view, const SceneLightData* lights, uint32_t count, uint32_t clusterMax, Array<uint32_t>* out) {
         SceneClusterHeader h{};
         if (!isReady() || clusterMax == 0) {
             YR_DEBUG_ALERT("LightClusterBuilder::build: 준비 전이거나 클러스터 상한이 0", isReady(), clusterMax);
@@ -250,7 +250,7 @@ namespace yr {
                         const Plane& p = columnHi[i + 1];
                         if (p.x * cx + p.y * cy + p.z * zc + p.w > rr) { continue; }
                     }
-                    passColumns.push_back(i);
+                    passColumns.pushBack(i);
                 }
                 if (passColumns.empty()) { continue; }
                 passRows.clear();
@@ -263,7 +263,7 @@ namespace yr {
                         const Plane& p = rowHi[j + 1];
                         if (p.x * cx + p.y * cy + p.z * zc + p.w > rr) { continue; }
                     }
-                    passRows.push_back(j);
+                    passRows.pushBack(j);
                 }
                 for (uint32_t j : passRows) {
                     for (uint32_t i : passColumns) {
@@ -282,8 +282,8 @@ namespace yr {
                             }
                         }
                         ++counts[c];
-                        pairs.push_back(c);
-                        pairs.push_back(li);
+                        pairs.pushBack(c);
+                        pairs.pushBack(li);
                     }
                 }
             }

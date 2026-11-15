@@ -14,7 +14,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "../../src/math/yr_math.h"
 
@@ -53,7 +53,7 @@ namespace yr::tool {
         ui::Element* panel_ = nullptr;
         StageDoc* doc_ = nullptr;
         uint64_t scope_ = 0, id_ = 0;
-        std::vector<AssetField> assetFields_;
+        Array<AssetField> assetFields_;
     };
 }
 

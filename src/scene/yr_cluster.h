@@ -36,7 +36,7 @@
 #include "yr_scene.h"
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -82,7 +82,7 @@ namespace yr {
         /// 칸을 만듭니다(머리말 "칸"). view 는 월드 → 뷰, lights[0..count) 는 우선순위 순(월드 값), clusterMax 는 클러스터마다 상한(≥ 1).
         /// *out 을 머리 + words 로 바꾸고 단어 수를 돌려줍니다. 준비 전이거나 clusterMax 가 0 이면 YR_DEBUG_ALERT 후 빛 0·빈 표의 칸
         /// (머리 + 빈 words, 준비 전이면 격자 수 0).
-        uint32_t build(const cmat4& view, const SceneLightData* lights, uint32_t count, uint32_t clusterMax, std::vector<uint32_t>* out);
+        uint32_t build(const cmat4& view, const SceneLightData* lights, uint32_t count, uint32_t clusterMax, Array<uint32_t>* out);
 
     private:
         /// 격자·투영이 바뀌면 경계 평면·조각 경계·클러스터를 감싸는 구를 다시 셉니다.
@@ -90,15 +90,15 @@ namespace yr {
 
         /// 경계 평면(정규화, 앞쪽이 +). 열 경계 b(1 .. 열 수−1)는 lo(열 b 의 왼쪽, ndc 를 여유만큼 왼쪽으로)·hi(열 b−1 의 오른쪽).
         struct Plane { float x, y, z, w; };
-        std::vector<Plane> columnLo, columnHi, rowLo, rowHi;
+        Array<Plane> columnLo, columnHi, rowLo, rowHi;
         /// 조각 k 의 깊이 판 [sliceLo[k], sliceHi[k]](여유 포함, 첫·끝은 무한).
-        std::vector<float> sliceLo, sliceHi;
+        Array<float> sliceLo, sliceHi;
         /// 클러스터를 감싸는 구(뷰 공간, w = 반지름, 무한이면 +inf).
-        std::vector<vec4> bounds;
+        Array<vec4> bounds;
         /// build 의 작업 배열.
-        std::vector<uint32_t> counts;
-        std::vector<uint32_t> pairs;            // (클러스터, 빛) 쌍을 받은 순서로
-        std::vector<uint32_t> passColumns, passRows;
+        Array<uint32_t> counts;
+        Array<uint32_t> pairs;            // (클러스터, 빛) 쌍을 받은 순서로
+        Array<uint32_t> passColumns, passRows;
         cmat4 projection;
         uint32_t nx = 0, ny = 0, nz = 0;
         float sx = 1.0f, sy = 1.0f, zNear = 1.0f, zFar = 2.0f;

@@ -75,7 +75,7 @@
 #include "../math/yr_math.h"
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
     class View3D;
@@ -318,7 +318,7 @@ namespace yr {
             ProbeFocusRequest request;
             uint32_t left;
         };
-        std::vector<Focus> focus;
+        Array<Focus> focus;
         uint64_t frame = 0;
         uint32_t viewIndex = 0;
         uint32_t slotCapacity = 0, rayCapacity = 0;   // 고르기·광선·맞음 버퍼의 슬롯 수와 그때의 R

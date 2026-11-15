@@ -19,7 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -37,8 +37,8 @@ namespace yr {
         using Context = const LitPipeline*;
         using Staged = StageBlockMaterialValues;
         static bool checkContext(const Context& context) { return context && context->isCreated(); }
-        static bool dependencies(const Context&, const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(const Context&, std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Context&, const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(const Context&, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             const std::string text(bytes.begin(), bytes.end());
             const char* p = text.c_str();
             for (int i = 0; i < 9; ++i) {
@@ -206,13 +206,13 @@ namespace yr {
         private:
             static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
+                Array<V> vtx;
+                Array<uint16_t> idx;
                 for (int f = 0; f < faces; ++f) {
                     const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
                     const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };
                     const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+                    for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
                     const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), q, q + 6);
                 }
@@ -288,7 +288,7 @@ namespace yr {
 
             /// 오른쪽: 장 파일(메모리 팩).
             bool buildStage() {
-                static std::vector<uint8_t> pack;   // 팩은 떼지 않으므로 프로그램 끝까지
+                static Array<uint8_t> pack;   // 팩은 떼지 않으므로 프로그램 끝까지
                 static bool attached = false;
                 if (!attached) {
                     makePack(&pack);
@@ -322,16 +322,16 @@ namespace yr {
                 return true;
             }
 
-            static void makePack(std::vector<uint8_t>* pack) {
+            static void makePack(Array<uint8_t>* pack) {
                 // 항목은 (타입, 경로) 순: MATERIAL(경로 순) → STAGE
                 struct File { AssetType type; const char* path; std::string bytes; };
-                std::vector<File> files;
+                Array<File> files;
                 for (const Mat& m : MATS) {
                     char text[256];
                     std::snprintf(text, sizeof(text), "%.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g", m.v[0], m.v[1], m.v[2], m.v[3], m.v[4], m.v[5], m.v[6], m.v[7], m.v[8]);
-                    files.push_back({ AssetType::MATERIAL, m.path, text });
+                    files.pushBack({ AssetType::MATERIAL, m.path, text });
                 }
-                files.push_back({ AssetType::STAGE, "stage/scene.yrstage", STAGE_TEXT });
+                files.pushBack({ AssetType::STAGE, "stage/scene.yrstage", STAGE_TEXT });
                 for (size_t i = 0; i < files.size(); ++i) {
                     for (size_t j = i + 1; j < files.size(); ++j) {
                         const bool less = files[j].type != files[i].type ? uint32_t(files[j].type) < uint32_t(files[i].type)
@@ -340,8 +340,8 @@ namespace yr {
                     }
                 }
                 std::string chars("st", 3);   // 묶음 이름 "st" + NUL
-                std::vector<uint32_t> pathAt;
-                for (const File& f : files) { pathAt.push_back(uint32_t(chars.size())); chars.append(f.path); chars.push_back('\0'); }
+                Array<uint32_t> pathAt;
+                for (const File& f : files) { pathAt.pushBack(uint32_t(chars.size())); chars.append(f.path); chars.push_back('\0'); }
                 const uint32_t n = uint32_t(files.size());
                 const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + n * sizeof(PackEntry) + chars.size();
                 const size_t dataAt = (tables + 7) & ~size_t(7);

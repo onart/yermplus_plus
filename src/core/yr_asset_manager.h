@@ -40,7 +40,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_pack_format.h"
 #include "yr_shared_ptr.h"
@@ -86,9 +86,9 @@ namespace yr {
             uint32_t detail = 0;
         };
         /// 내용을 맞바꾼 것(쓰는 쪽으로 퍼진 것 포함, 접은 경로).
-        std::vector<AssetId> swapped;
+        Array<AssetId> swapped;
         /// 실패해 옛 내용 그대로인 것(그 사슬의 다른 것도 옛 내용 그대로 — swapped 에 없음).
-        std::vector<Failure> failed;
+        Array<Failure> failed;
     };
 
     /// 주문 번호. 0 은 없음입니다.
@@ -172,14 +172,14 @@ namespace yr {
         template<bool MT>
         class AssetDepsOf {
         public:
-            AssetDepsOf(const std::vector<AssetId>* ids, const std::vector<ErasedRef*>* refs) : ids(ids), refs(refs) {}
+            AssetDepsOf(const Array<AssetId>* ids, const Array<ErasedRef*>* refs) : ids(ids), refs(refs) {}
             size_t size() const { return ids->size(); }
             const AssetId& id(size_t i) const { return (*ids)[i]; }
             /// i 번 의존의 핸들. 타입이 다르면(그 의존을 U 가 아닌 T 로 만들었음) 빈 핸들.
             template<class U> AssetRefOf<U, MT> get(size_t i) const;
         private:
-            const std::vector<AssetId>* ids;
-            const std::vector<ErasedRef*>* refs;
+            const Array<AssetId>* ids;
+            const Array<ErasedRef*>* refs;
         };
 
         /// 타입을 지운 로더(AssetLoader<T> 하나와 관리자 판 하나의 조합).
@@ -193,11 +193,11 @@ namespace yr {
             /// 작업 스레드. streamed 일 때만. 실패면 nullptr.
             virtual ErasedStaged* open(const AssetId& id, uint32_t* detail) const = 0;
             /// 작업 스레드.
-            virtual bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const = 0;
+            virtual bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) const = 0;
             /// 작업 스레드. 실패면 nullptr.
-            virtual ErasedStaged* decode(std::vector<uint8_t>&& bytes, uint32_t* detail) const = 0;
+            virtual ErasedStaged* decode(Array<uint8_t>&& bytes, uint32_t* detail) const = 0;
             /// 관리자 스레드. staged 를 씁니다(지우지는 않음). 실패면 nullptr.
-            virtual ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
+            virtual ErasedRef* create(ErasedStaged* staged, const Array<AssetId>& ids, const Array<ErasedRef*>& refs,
                                       uint32_t* detail) const = 0;
             /// 고쳐 쓰기를 받는가(아래 replace 가 됨).
             bool reloadable = false;
@@ -243,9 +243,9 @@ namespace yr {
             void enableReload();
             /// 살아 있는 ids(와 그것을 쓰는 살아 있는 것)를 다시 읽어 맞바꿉니다. 다 되면 프레임 맨 앞(펌프)에 done(보고). 살아 있는 것이
             /// 없으면 다음 펌프에 빈 보고. 돌려주는 번호는 식별용이고 wait·cancel 은 받지 않습니다. enableReload 전에 만든 것은 쓰는 쪽을 모릅니다.
-            AssetOrder reload(const std::vector<AssetId>& ids, std::function<void(const AssetReloadReport&)> done);
+            AssetOrder reload(const Array<AssetId>& ids, std::function<void(const AssetReloadReport&)> done);
             /// 관리자의 일(읽기·디코드)을 다 끝낸 뒤 reattachAssetPack(path, changed) 를 부릅니다.
-            bool reattachPack(const char* path, std::vector<PackChange>* changed);
+            bool reattachPack(const char* path, Array<PackChange>* changed);
 
         protected:
             void setLoader(AssetType type, ErasedLoader* loader);
@@ -332,9 +332,9 @@ namespace yr {
     ///       static constexpr bool HAS_DEPENDENCIES = ...;   // false 면 dependencies 를 부르지 않고 읽기·디코드를 한 work 로
     ///       using Staged = ...;                             // decode → create 사이의 중간 결과(이동 가능)
     ///       // 작업 스레드. 머리만 보고 의존 식별자를 냅니다. HAS_DEPENDENCIES 일 때만 불립니다. 실패면 false(+ 세부 값).
-    ///       static bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail);
+    ///       static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail);
     ///       // 작업 스레드. 읽기·풀기·디코드. GPU 를 만지지 않습니다.
-    ///       static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail);
+    ///       static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail);
     ///       // 관리자 스레드(tick). 의존이 다 만들어진 뒤. GPU 리소스는 여기서 고정(불변)으로 만듭니다. T 는 기본 생성이 되어야 합니다
     ///       // (관리자가 힙에 기본 생성한 것을 out 으로 주고 그 자리에 둡니다 — 이동·복사가 없어도 됨). 실패하면 그 객체는 버립니다.
     ///       template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, T* out, uint32_t* detail);
@@ -362,15 +362,15 @@ namespace yr {
 
     /// BLOB 형식: 바이트 그대로. 게임이 정의한 형식은 이 위에서 읽습니다.
     struct Blob {
-        std::vector<uint8_t> bytes;
+        Array<uint8_t> bytes;
     };
 
     template<> struct AssetLoader<Blob> {
         static constexpr AssetType TYPE = AssetType::BLOB;
         static constexpr bool HAS_DEPENDENCIES = false;
-        using Staged = std::vector<uint8_t>;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t*) { *out = std::move(bytes); return true; }
+        using Staged = Array<uint8_t>;
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { *out = std::move(bytes); return true; }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Blob* out, uint32_t*) {
             out->bytes = std::move(staged);
             return true;
@@ -459,12 +459,12 @@ namespace yr {
                     return nullptr;
                 }
             }
-            bool dependencies(const std::vector<uint8_t>& bytes, std::vector<AssetId>* out, uint32_t* detail) const override {
+            bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) const override {
                 if constexpr (STREAMED) { (void)bytes; (void)out; (void)detail; return true; }
                 else if constexpr (HAS_CONTEXT) { return L::dependencies(context, bytes, out, detail); }
                 else { return L::dependencies(bytes, out, detail); }
             }
-            ErasedStaged* decode(std::vector<uint8_t>&& bytes, uint32_t* detail) const override {
+            ErasedStaged* decode(Array<uint8_t>&& bytes, uint32_t* detail) const override {
                 if constexpr (STREAMED) { (void)bytes; (void)detail; return nullptr; }
                 else {
                     auto h = std::make_unique<StagedHolder<typename L::Staged>>();
@@ -475,7 +475,7 @@ namespace yr {
                     return h.release();
                 }
             }
-            ErasedRef* create(ErasedStaged* staged, const std::vector<AssetId>& ids, const std::vector<ErasedRef*>& refs,
+            ErasedRef* create(ErasedStaged* staged, const Array<AssetId>& ids, const Array<ErasedRef*>& refs,
                               uint32_t* detail) const override {
                 // 힙에 기본 생성한 것을 그 자리에서 채웁니다(이동할 수 없는 T — Material 등 — 도 됨).
                 AssetRefOf<T, MT> ref;

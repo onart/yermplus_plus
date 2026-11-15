@@ -8,6 +8,7 @@
 #include <fstream>
 #include <memory>
 #include <sstream>
+#include <vector>
 
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
@@ -55,7 +56,7 @@ namespace yrsc {
         /// include 를 원본 폴더 → -I 폴더 순으로 찾습니다. record 가 켜져 있으면 의존성과 해시에 넣습니다.
         class Includer : public glslang::TShader::Includer {
         public:
-            Includer(const std::vector<std::string>& dirs, CompileOutput* out, bool record)
+            Includer(const yr::Array<std::string>& dirs, CompileOutput* out, bool record)
                 : dirs_(dirs), out_(out), record_(record) {}
 
             IncludeResult* includeLocal(const char* headerName, const char* includerName, size_t) override {
@@ -89,13 +90,13 @@ namespace yrsc {
                     hashBytes(&out_->contentHash, *text);
                     bool known = false;
                     for(const std::string& d : out_->dependencies) { known = known || d == name; }
-                    if(!known) { out_->dependencies.push_back(name); }
+                    if(!known) { out_->dependencies.pushBack(name); }
                 }
                 std::string* raw = text.release();
                 return new IncludeResult(name, raw->data(), raw->size(), raw);
             }
 
-            const std::vector<std::string>& dirs_;
+            const yr::Array<std::string>& dirs_;
             CompileOutput* out_;
             bool record_;
         };
@@ -165,7 +166,7 @@ namespace yrsc {
                             return false;
                         }
                     }
-                    out->depthLoads.push_back({ uint32_t(v[0]), uint32_t(v[1]) });
+                    out->depthLoads.pushBack({ uint32_t(v[0]), uint32_t(v[1]) });
                     continue;
                 }
                 size_t k = line.find("yr_backends", p);
@@ -477,7 +478,7 @@ namespace yrsc {
             return false;
         }
         std::string rootName = normalPath(in.path);
-        out->dependencies.push_back(rootName);
+        out->dependencies.pushBack(rootName);
         hashBytes(&out->contentHash, source);
 
         EShLanguage lang = toGlslang(in.stage);
@@ -539,7 +540,9 @@ namespace yrsc {
         options.disableOptimizer = true;
         options.validate = false;
         spv::SpvBuildLogger logger;
-        glslang::GlslangToSpv(*program.getIntermediate(lang), out->spirv, &logger, &options);
+        std::vector<unsigned int> spirv;
+        glslang::GlslangToSpv(*program.getIntermediate(lang), spirv, &logger, &options);
+        out->spirv.assign(spirv.data(), spirv.size());
         std::string messages = logger.getAllMessages();
         if(!messages.empty()) { std::fprintf(stderr, "%s: %s", in.path.c_str(), messages.c_str()); }
         if(out->spirv.empty()) {
@@ -551,9 +554,9 @@ namespace yrsc {
         // 같은 훑기에서 구조체 통째 대입도 거릅니다: SPIR-V 1.4 의 glslang 은 지역 구조체를 저장 버퍼 원소에 대입하면
         // OpCopyLogical → OpStore 를 내는데, Adreno 740 드라이버가 이 꼴을 컴파일하지 못합니다(2026-11-13 S23, 파이프라인 생성 실패).
         // 타입 선언이 함수 몸통보다, OpCopyLogical 이 그 값을 쓰는 OpStore 보다 앞에 오므로 한 번 훑으면 됩니다. 읽는 쪽(버퍼 → 지역)은 됨.
-        const std::vector<uint32_t>& w = out->spirv;
+        const yr::Array<uint32_t>& w = out->spirv;
         constexpr uint8_t BUFFER_POINTER_TYPE = 1, BUFFER_POINTER = 2, COPY_LOGICAL = 4;
-        std::vector<uint8_t> idKind(w.size() > 3 ? w[3] : 0, 0);   // 헤더 단어 3 = id 상한
+        yr::Array<uint8_t> idKind(w.size() > 3 ? w[3] : 0, 0);   // 헤더 단어 3 = id 상한
         auto kindOf = [&idKind](uint32_t id) -> uint8_t { return id < idKind.size() ? idKind[id] : 0; };
         auto mark = [&idKind](uint32_t id, uint8_t k) { if(id < idKind.size()) { idKind[id] |= k; } };
         for(size_t i = 5; i < w.size();) {
@@ -592,8 +595,8 @@ namespace yrsc {
         return true;
     }
 
-    bool fixInputAttachmentBinding(const std::string& path, std::vector<uint32_t>* spirv) {
-        std::vector<uint32_t>& w = *spirv;
+    bool fixInputAttachmentBinding(const std::string& path, yr::Array<uint32_t>* spirv) {
+        yr::Array<uint32_t>& w = *spirv;
         // 이름으로 배열 변수를 찾습니다(OpName, 이름은 NUL 로 끝나는 단어열).
         uint32_t target = 0;
         for(size_t i = 5; i < w.size();) {
@@ -604,7 +607,7 @@ namespace yrsc {
         }
         if(!target) { return true; }
         // 같은 세트의 정적 UBO·동적 UBO(블록 이름 접두사 yr_dyn_)·결합 샘플러가 있는지를 반영으로 봅니다.
-        spirv_cross::Compiler comp(w);
+        spirv_cross::Compiler comp(w.data(), w.size());
         const uint32_t set = comp.get_decoration(target, spv::DecorationDescriptorSet);
         spirv_cross::ShaderResources res = comp.get_shader_resources();
         bool hasStatic = false, hasDynamic = false, hasCombined = false;
@@ -632,7 +635,7 @@ namespace yrsc {
         return true;
     }
 
-    bool validateSpirv(const std::vector<uint32_t>& spirv, const std::string& what, bool rayQuery) {
+    bool validateSpirv(const yr::Array<uint32_t>& spirv, const std::string& what, bool rayQuery) {
         spvtools::SpirvTools tools(rayQuery ? SPV_ENV_VULKAN_1_2 : SPV_ENV_VULKAN_1_0);
         bool clean = true;
         tools.SetMessageConsumer([&](spv_message_level_t level, const char*, const spv_position_t& pos, const char* msg) {
@@ -641,7 +644,7 @@ namespace yrsc {
                 clean = false;
             }
         });
-        bool ok = tools.Validate(spirv);
+        bool ok = tools.Validate(spirv.data(), spirv.size());
         return ok && clean;
     }
 

@@ -10,7 +10,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "../../src/core/yr_stage.h"
 
@@ -30,7 +30,7 @@ namespace yr::tool {
         bool empty() const noexcept { return nodes_.empty(); }
         size_t size() const noexcept { return nodes_.size(); }
         /// 고른 차례(마지막이 primary).
-        const std::vector<Node>& nodes() const noexcept { return nodes_; }
+        const Array<Node>& nodes() const noexcept { return nodes_; }
         /// 마지막에 고른 것(없으면 (0, 0)).
         Node primary() const noexcept { return nodes_.empty() ? Node{ 0, 0 } : nodes_.back(); }
         /// 장에 없는 노드를 뺍니다(구조를 바꾼 명령·되돌리기 뒤). 뺀 수.
@@ -40,7 +40,7 @@ namespace yr::tool {
         static uint32_t outer(const Stage& stage, uint32_t node);
 
     private:
-        std::vector<Node> nodes_;
+        Array<Node> nodes_;
     };
 }
 

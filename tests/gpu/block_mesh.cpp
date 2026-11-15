@@ -34,7 +34,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -48,14 +48,14 @@ namespace yr {
             LitPipeline lit;
             AssetRef<PipelineDescriptor> descriptor;
             AssetRef<ModelAsset> model;
-            std::vector<AssetRef<MeshAsset>> meshes;
-            std::vector<AssetRef<LitMaterial>> materials;   // 칸 차례
+            Array<AssetRef<MeshAsset>> meshes;
+            Array<AssetRef<LitMaterial>> materials;   // 칸 차례
             View3D view;
             Scene3D<> scene;
             Transform3D<> cam, sunT;
             SceneLight<> sun;
             std::unique_ptr<Transform3D<>[]> nodes;
-            std::vector<std::unique_ptr<RenderItem3D<>>> items;
+            Array<std::unique_ptr<RenderItem3D<>>> items;
             // 장 판(mesh_flat·mesh_expand): 장 → 맥락 → 등록표 차례로 사라짐(놓인 부품은 수거 때 풀 칸·애셋 참조를 놓음)
             StageRegistry registry;
             std::unique_ptr<StageSceneContext> stageContext;
@@ -267,8 +267,8 @@ namespace yr {
                 }
                 h.model = ms.ref();
                 const ModelAsset& m = *h.model;
-                std::vector<AssetReceipt<MeshAsset>> meshSlots(m.meshCount());
-                std::vector<AssetReceipt<LitMaterial>> matSlots(m.slotCount());
+                Array<AssetReceipt<MeshAsset>> meshSlots(m.meshCount());
+                Array<AssetReceipt<LitMaterial>> matSlots(m.slotCount());
                 for (uint32_t i = 0; i < m.meshCount(); ++i) { assets.order<MeshAsset>(m.mesh(i).path.c_str(), &meshSlots[i]); }
                 for (uint32_t i = 0; i < m.slotCount(); ++i) { assets.order<LitMaterial>(m.slotPath(i).c_str(), &matSlots[i]); }
                 for (uint32_t i = 0; i < m.meshCount(); ++i) {
@@ -277,7 +277,7 @@ namespace yr {
                         YR_LOG("[mesh] %s: result %u detail %u\n", m.mesh(i).path.c_str(), unsigned(meshSlots[i].result()), meshSlots[i].detail());
                         return false;
                     }
-                    h.meshes.push_back(meshSlots[i].ref());
+                    h.meshes.pushBack(meshSlots[i].ref());
                 }
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
                     assets.wait(matSlots[i].order());
@@ -286,7 +286,7 @@ namespace yr {
                                unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                         return false;
                     }
-                    h.materials.push_back(matSlots[i].ref());
+                    h.materials.pushBack(matSlots[i].ref());
                 }
                 h.loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 // 도구가 구운 꼴 = 런타임 파서가 센 기술의 꼴
@@ -331,7 +331,7 @@ namespace yr {
                         item->setMotion(SceneMotion::STATIC);
                         item->source.attachTo(&t);
                         h.scene.add(item.get());
-                        h.items.push_back(std::move(item));
+                        h.items.pushBack(std::move(item));
                     }
                 }
                 return true;

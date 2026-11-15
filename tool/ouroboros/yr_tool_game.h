@@ -21,7 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     class StageRegistry;
@@ -77,7 +77,7 @@ namespace yr::tool {
         /// 실패면 reason 과 false. 이미 돌고 있으면 false.
         bool start(const std::string& commandLine, const std::string& workDir, std::string* reason);
         /// 새로 온 줄(끝의 CR·LF 뺌)을 out 뒤에 붙입니다.
-        void drain(std::vector<std::string>* out);
+        void drain(Array<std::string>* out);
         /// 띄웠고 아직 끝나지 않았으면 true.
         bool running() const;
         /// 끝났고 출력도 다 읽었으면 true 와 종료 코드(한 번 true 를 돌려준 뒤에는 빈 상태로 돌아감).
@@ -97,7 +97,7 @@ namespace yr::tool {
         std::thread reader_;
         std::atomic<bool> eof_{ false };
         std::mutex mutex_;
-        std::vector<std::string> lines_;
+        Array<std::string> lines_;
         std::string partial_;
     };
 
@@ -137,7 +137,7 @@ namespace yr::tool {
         /// 빌드를 시작합니다(돌고 있으면 false).
         bool start(const Plan& plan);
         /// 새 출력 줄을 out 에 붙이고 지금 결과를 돌려줍니다(끝났으면 OK·NO_VS·VS_VERSION·FAILED — 다음 start 까지 그대로).
-        Result poll(std::vector<std::string>* out);
+        Result poll(Array<std::string>* out);
         /// NO_VS·VS_VERSION·FAILED 의 세부(찾은 판·까닭), OK 면 지은 DLL 경로.
         const std::string& detail() const noexcept { return detail_; }
         /// 돌고 있으면 끝내고(작업 개체째) 스레드를 기다립니다.
@@ -155,7 +155,7 @@ namespace yr::tool {
         std::atomic<bool> stopping_{ false };
         std::atomic<Result> result_{ Result::NONE };
         std::mutex mutex_;
-        std::vector<std::string> lines_;
+        Array<std::string> lines_;
         std::string detail_, pendingDetail_;
         ChildProcess child_;
     };

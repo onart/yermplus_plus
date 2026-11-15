@@ -57,7 +57,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <vector>
+#include "../../core/yr_array.h"
 
 static_assert(VK_HEADER_VERSION >= 204, "externals/vulkan 헤더가 예상보다 오래되었습니다.");
 
@@ -102,9 +102,9 @@ namespace yr {
                 uint64_t serial;
                 VkFence fence;
                 bool ownedFence;       // 이 큐가 만든 펜스면 끝난 뒤 리셋해 다시 씀. 노드의 슬롯 펜스는 노드가 관리
-                std::vector<VkCommandBuffer> cmds;    // 이 큐의 풀에서 빌린 명령 버퍼(업로드·획득). 끝나면 돌려받음
-                std::vector<VkSemaphore> semaphores;  // 이 제출이 기다린 세마포어(TQ → GQ). 끝나면 다시 씀
-                std::vector<VulkanObject*> release;   // 이 제출이 끝나면 놓을 것
+                Array<VkCommandBuffer> cmds;    // 이 큐의 풀에서 빌린 명령 버퍼(업로드·획득). 끝나면 돌려받음
+                Array<VkSemaphore> semaphores;  // 이 제출이 기다린 세마포어(TQ → GQ). 끝나면 다시 씀
+                Array<VulkanObject*> release;   // 이 제출이 끝나면 놓을 것
             };
             VkQueue queue{};
             uint32_t family = 0;
@@ -113,12 +113,12 @@ namespace yr {
             uint64_t reserved = 0;     // 마지막으로 예약한 번호(그래픽스 큐만, ≥ submitted). 노드는 execute 때 예약하고 묶음으로 낼 때
                                        // submitted 가 따라옴. 예약했지만 내기 전인 번호는 submitted 보다 커서 아래 판정이 "제출 전"으로 다룸
             uint64_t completed = 0;    // 이 번호까지 끝남(단조 증가)
-            std::vector<Pending> pending;   // 제출 순서(= 번호 순서)
-            std::vector<VkFence> freeFences;
-            std::vector<VkCommandBuffer> freeCmds;
-            std::vector<VkSemaphore> freeSemaphores;  // 이 큐가 기다렸다가 끝난 세마포어
-            std::vector<VulkanObject*> nextRelease;   // 아직 제출하지 않은 번호를 기다리는 것(기록 중인 그리기, 열린 묶음)
-            std::vector<VulkanObject*> finished;      // 칸이 끝나 나온 것. VulkanContext::releaseFinished 가 다시 판정
+            Array<Pending> pending;   // 제출 순서(= 번호 순서)
+            Array<VkFence> freeFences;
+            Array<VkCommandBuffer> freeCmds;
+            Array<VkSemaphore> freeSemaphores;  // 이 큐가 기다렸다가 끝난 세마포어
+            Array<VulkanObject*> nextRelease;   // 아직 제출하지 않은 번호를 기다리는 것(기록 중인 그리기, 열린 묶음)
+            Array<VulkanObject*> finished;      // 칸이 끝나 나온 것. VulkanContext::releaseFinished 가 다시 판정
 
             /// 앞에서 count 개를 끝난 것으로 거둡니다. 이 큐의 펜스는 리셋해 돌려받고, 매달린 것은 finished 로 옮깁니다.
             void retireFront(VkDevice device, size_t count) {
@@ -127,7 +127,7 @@ namespace yr {
                     Pending& p = pending[i];
                     if(p.ownedFence) {
                         vkResetFences(device, 1, &p.fence);
-                        freeFences.push_back(p.fence);
+                        freeFences.pushBack(p.fence);
                     }
                     freeCmds.insert(freeCmds.end(), p.cmds.begin(), p.cmds.end());
                     freeSemaphores.insert(freeSemaphores.end(), p.semaphores.begin(), p.semaphores.end());
@@ -181,12 +181,12 @@ namespace yr {
             bool attachRelease(VulkanObject* o, uint64_t serial) {
                 if(serial <= completed) return false;
                 if(serial > submitted) {
-                    nextRelease.push_back(o);
+                    nextRelease.pushBack(o);
                     return true;
                 }
                 for(Pending& p : pending) {
                     if(p.serial >= serial) {
-                        p.release.push_back(o);
+                        p.release.pushBack(o);
                         return true;
                     }
                 }
@@ -232,10 +232,10 @@ namespace yr {
         /// 업로드 명령 버퍼와 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
         struct UploadRecorder {
             VkCommandBuffer cmd{};                       // 열려 있는 명령 버퍼. 없으면 VK_NULL_HANDLE
-            std::vector<VkBufferMemoryBarrier> releases; // TQ 일 때 끝에 칠 해제 배리어
-            std::vector<VkBufferMemoryBarrier> acquireBuffers;   // TQ 일 때 그래픽스 큐에서 칠 짝 획득 배리어
-            std::vector<VkImageMemoryBarrier> acquireImages;
-            std::vector<VulkanObject*> stamps;           // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
+            Array<VkBufferMemoryBarrier> releases; // TQ 일 때 끝에 칠 해제 배리어
+            Array<VkBufferMemoryBarrier> acquireBuffers;   // TQ 일 때 그래픽스 큐에서 칠 짝 획득 배리어
+            Array<VkImageMemoryBarrier> acquireImages;
+            Array<VulkanObject*> stamps;           // 제출할 때 uploadSerial 을 찍을 것(스테이징 포함)
             uint32_t depth = 0;                          // beginUploadBatch 중첩 깊이
         };
 
@@ -311,8 +311,8 @@ namespace yr {
                 VkShaderStageFlags stages = 0;
                 VkPipelineLayout layout{};
             };
-            std::vector<std::unique_ptr<SetLayoutEntry>> sets;
-            std::vector<std::unique_ptr<PipelineLayoutEntry>> pipelines;
+            Array<std::unique_ptr<SetLayoutEntry>> sets;
+            Array<std::unique_ptr<PipelineLayoutEntry>> pipelines;
 
             /// 기술자 하나의 세트 레이아웃(없으면 만듦). 실패하면 *out 을 건드리지 않습니다.
             VkResult acquireSet(VkDevice device, const ShaderSetLayout& desc, VkShaderStageFlags stages, const SetLayoutEntry** out) {
@@ -362,7 +362,7 @@ namespace yr {
                 const VkResult r = vkCreateDescriptorSetLayout(device, &info, nullptr, &e->layout);
                 if(r != VK_SUCCESS) return r;
                 *out = e.get();
-                sets.push_back(std::move(e));
+                sets.pushBack(std::move(e));
                 return VK_SUCCESS;
             }
 
@@ -395,7 +395,7 @@ namespace yr {
                 const VkResult r = vkCreatePipelineLayout(device, &info, nullptr, &e->layout);
                 if(r != VK_SUCCESS) return r;
                 *out = e.get();
-                pipelines.push_back(std::move(e));
+                pipelines.pushBack(std::move(e));
                 return VK_SUCCESS;
             }
 
@@ -545,7 +545,7 @@ namespace yr {
                 TargetLayout key;
                 VkRenderPass pass{};
             };
-            std::vector<Entry> entries;
+            Array<Entry> entries;
 
             /// 포맷은 검사가 끝난 것이어야 합니다(색은 앞에서부터, 깊이는 깊이 포맷). 실패하면 *out 을 건드리지 않습니다.
             VkResult acquire(VkDevice device, const TargetLayout& key, const VkFormat* colorFormats, uint32_t colorCount, VkFormat depthFormat, VkRenderPass* out) {
@@ -585,7 +585,7 @@ namespace yr {
                 VkRenderPass pass{};
                 const VkResult r = vkCreateRenderPass(device, &info, nullptr, &pass);
                 if(r != VK_SUCCESS) return r;
-                entries.push_back({ key, pass });
+                entries.pushBack({ key, pass });
                 *out = pass;
                 return VK_SUCCESS;
             }
@@ -607,7 +607,7 @@ namespace yr {
                 VkRenderPass pass{};
                 const VkResult r = vkCreateRenderPass(device, &d.info, nullptr, &pass);
                 if(r != VK_SUCCESS) return r;
-                entries.push_back({ key, pass });
+                entries.pushBack({ key, pass });
                 *out = pass;
                 return VK_SUCCESS;
             }
@@ -628,7 +628,7 @@ namespace yr {
                 uint32_t sets = 0;                                // 남은 세트 수
                 uint32_t count[SHADER_RESOURCE_TYPE_COUNT]{};     // 남은 타입별 디스크립터 수
             };
-            std::vector<std::unique_ptr<Block>> blocks;
+            Array<std::unique_ptr<Block>> blocks;
 
             /// layout 의 세트 하나. 실패하면 *set·*block 을 건드리지 않습니다.
             VkResult allocate(VkDevice device, const SetLayoutEntry& layout, VkDescriptorSet* set, Block** block) {
@@ -669,7 +669,7 @@ namespace yr {
                     return r;
                 }
                 *block = b.get();
-                blocks.push_back(std::move(b));
+                blocks.pushBack(std::move(b));
                 return VK_SUCCESS;
             }
 
@@ -720,7 +720,7 @@ namespace yr {
             VkPipelineLayout layout{};
             VkShaderModule vert{};
             VkShaderModule frag[KIND_COUNT]{};
-            std::vector<Entry> entries;
+            Array<Entry> entries;
 
             /// (포맷, 종류)의 렌더 패스·파이프라인. 없으면 만들고, 실패하면 nullptr(*r 에 결과).
             const Entry* get(VkDevice dev, VkFormat format, uint32_t kind, VkResult* r) {
@@ -759,7 +759,7 @@ namespace yr {
                     size_t size = 0;
                     const void* code = ShaderBlob::open(DATA[k], SIZE[k], &blob) == ShaderBlob::Result::OK ? blob.code(ShaderTarget::SPIRV, &size) : nullptr;
                     if(!code || size % 4) { *r = VK_ERROR_INITIALIZATION_FAILED; return nullptr; }
-                    std::vector<uint32_t> words(size / 4);
+                    Array<uint32_t> words(size / 4);
                     std::memcpy(words.data(), code, size);
                     VkShaderModuleCreateInfo mi{};
                     mi.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
@@ -856,7 +856,7 @@ namespace yr {
                     vkDestroyRenderPass(dev, e.pass, nullptr);
                     return nullptr;
                 }
-                entries.push_back(e);
+                entries.pushBack(e);
                 return &entries.back();
             }
 
@@ -880,7 +880,7 @@ namespace yr {
             VkDevice device{};
             uint32_t graphicsFamily = 0;            // present 도 이 계열로 합니다
             VkQueue graphicsQueue{};
-            std::vector<VkPhysicalDevice> excluded; // 디바이스를 만들 수 없었거나 메인 창에 present 할 수 없었던 GPU
+            Array<VkPhysicalDevice> excluded; // 디바이스를 만들 수 없었거나 메인 창에 present 할 수 없었던 GPU
             uint32_t generation = 0;                // 디바이스를 만들 때마다 +1
 
             // ---- 리소스 (디바이스와 함께 만들고 함께 놓음) ----
@@ -895,7 +895,7 @@ namespace yr {
             bool hasTransferQueue = false;
             UploadRecorder upload;
             LiveList live;                          // 핸들이 살아 있는 리소스
-            std::vector<VulkanObject*> samplers;    // 살아 있는 샘플러(SamplerObject). 같은 옵션이면 다시 씀
+            Array<VulkanObject*> samplers;    // 살아 있는 샘플러(SamplerObject). 같은 옵션이면 다시 씀
             struct {                                // 디바이스를 만들 때 켠 선택 기능
                 bool anisotropy = false;            // samplerAnisotropy
                 bool geometryShader = false;
@@ -942,21 +942,21 @@ namespace yr {
             };
             bool recording = false;
             uint64_t recordingSerial = 0;   // recording 인 직렬 노드의 예약 번호
-            std::vector<RideBatch> rides;
+            Array<RideBatch> rides;
 
             /// 기록을 마쳤지만(또는 작업 스레드가 기록 중이지만) 아직 내지 않은 노드. 도는 순서(= 예약 번호 순)대로 쌓이고,
             /// submitPending 이 앞의 기록을 기다린 뒤 한 번의 vkQueueSubmit 으로 냅니다(묶음에 큐 펜스 하나, 끝 번호).
             struct PendingNode {
                 VkCommandBuffer cmd;
                 uint64_t serial;
-                std::vector<RideBatch> rides;   // 직렬 노드의 기록 중 업로드(이 노드 앞에 냄)
+                Array<RideBatch> rides;   // 직렬 노드의 기록 중 업로드(이 노드 앞에 냄)
                 VkSemaphore wait = VK_NULL_HANDLE;           // 화면 노드: acquire 세마포어
                 VkPipelineStageFlags waitStage = 0;
                 VkSemaphore signal = VK_NULL_HANDLE;         // 화면 노드: 이미지별 rendered 세마포어
             };
-            std::vector<PendingNode> pendingNodes;
+            Array<PendingNode> pendingNodes;
             std::unique_ptr<RecordPool> pool;           // GraphicsConfig::recordThreads > 0 이면(supports(PARALLEL_RECORDING))
-            std::vector<PassData*> activeJobs;          // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
+            Array<PassData*> activeJobs;          // 풀에 던졌고 아직 거두지 않은(사용 번호를 찍지 않은) 병렬 노드
             std::mutex variantMutex;                    // 세트 변형 생성·해제(디스크립터 풀)를 작업 스레드와 tick 이 함께 씀(pool 이 있을 때만 잠금)
             /// 서브패스를 일부만 기록하고 아직 엮어 내지 않은 사슬(spec-06f S7a). 한 번에 하나이고, 다른 노드가 돌거나 프레임이 끝나면
             /// 알리고 남은 서브패스를 빈 채로 닫아 냅니다. 닫을 때까지 참조를 쥡니다.
@@ -980,8 +980,8 @@ namespace yr {
                 bool depth24 = false;          // D24 정수(32비트 칸의 아래 24비트) → float32 로 풀어 줌
                 ReadbackResult meta;           // data 를 뺀 결과(크기·포맷)
             };
-            std::vector<ReadbackStaging> freeStaging;   // 다시 쓸 중간 버퍼(링). 크기가 맞는 것을 골라 씀
-            std::vector<PendingReadback> readbacks;     // 요청 순서
+            Array<ReadbackStaging> freeStaging;   // 다시 쓸 중간 버퍼(링). 크기가 맞는 것을 골라 씀
+            Array<PendingReadback> readbacks;     // 요청 순서
 
             /// 마지막 참조가 놓인 것(스테이징 포함). GPU 사용이 다 끝났으면 바로 놓고, 아니면 아직 남은 큐의 제출 칸에
             /// 매답니다. 해제 목록을 훑지 않습니다 — 칸이 끝나면 그 칸에 매달린 것만 놓입니다(spec-04b §6.1).
@@ -994,7 +994,7 @@ namespace yr {
             void releaseFinished() {
                 for(QueueTimeline* q : { &gq, &tq }) {
                     while(!q->finished.empty()) {
-                        std::vector<VulkanObject*> v;
+                        Array<VulkanObject*> v;
                         v.swap(q->finished);
                         for(VulkanObject* o : v) releaseWhenDone(o);
                     }
@@ -1027,7 +1027,7 @@ namespace yr {
                     releaseFinished();
                     for(QueueTimeline* q : { &gq, &tq }) {
                         while(!q->nextRelease.empty()) {   // 지우는 중에 딸린 것(텍스처의 기본 샘플러)이 놓일 수 있음
-                            std::vector<VulkanObject*> v;
+                            Array<VulkanObject*> v;
                             v.swap(q->nextRelease);
                             for(VulkanObject* o : v) o->destroy(o, vma);
                         }
@@ -1087,7 +1087,7 @@ namespace yr {
         bool hasLayer(const char* name) {
             uint32_t n = 0;
             vkEnumerateInstanceLayerProperties(&n, nullptr);
-            std::vector<VkLayerProperties> v(n);
+            Array<VkLayerProperties> v(n);
             vkEnumerateInstanceLayerProperties(&n, v.data());
             for(auto& l : v) if(std::strcmp(l.layerName, name) == 0) return true;
             return false;
@@ -1096,7 +1096,7 @@ namespace yr {
         bool hasInstanceExtension(const char* name) {
             uint32_t n = 0;
             vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
-            std::vector<VkExtensionProperties> v(n);
+            Array<VkExtensionProperties> v(n);
             vkEnumerateInstanceExtensionProperties(nullptr, &n, v.data());
             for(auto& e : v) if(std::strcmp(e.extensionName, name) == 0) return true;
             return false;
@@ -1105,23 +1105,23 @@ namespace yr {
         bool hasDeviceExtension(VkPhysicalDevice gpu, const char* name) {
             uint32_t n = 0;
             vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, nullptr);
-            std::vector<VkExtensionProperties> v(n);
+            Array<VkExtensionProperties> v(n);
             vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, v.data());
             for(auto& e : v) if(std::strcmp(e.extensionName, name) == 0) return true;
             return false;
         }
 
         // ---- 플랫폼 분기 1: 인스턴스 확장 ------------------------------------------------
-        std::vector<const char*> instanceExtensions() {
-            std::vector<const char*> ext;
+        Array<const char*> instanceExtensions() {
+            Array<const char*> ext;
 #if defined(YR_PLATFORM_WINDOWS) || defined(YR_PLATFORM_LINUX)
             uint32_t n = 0;
             const char** names = glfwGetRequiredInstanceExtensions(&n);
             if(!names) LOGWITH("glfwGetRequiredInstanceExtensions returned nothing. Is Vulkan available?");
-            for(uint32_t i = 0; i < n; ++i) ext.push_back(names[i]);
+            for(uint32_t i = 0; i < n; ++i) ext.pushBack(names[i]);
 #elif defined(YR_PLATFORM_ANDROID)
-            ext.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-            ext.push_back(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
+            ext.pushBack(VK_KHR_SURFACE_EXTENSION_NAME);
+            ext.pushBack(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME);
 #else
 #   error "Vulkan 백엔드가 지원하지 않는 플랫폼입니다."
 #endif
@@ -1173,14 +1173,14 @@ namespace yr {
             ctx->instanceApi = std::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(loaderApi), VK_API_VERSION_MINOR(loaderApi), 0), VULKAN_API_CAP);
             app.apiVersion = ctx->instanceApi;
 
-            std::vector<const char*> ext = instanceExtensions();
-            std::vector<const char*> layers;
+            Array<const char*> ext = instanceExtensions();
+            Array<const char*> layers;
 #ifndef NDEBUG
             // 검증 레이어(Vulkan SDK)가 없는 PC 에서는 없이 갑니다.
             const bool debug = hasLayer(VALIDATION_LAYER) && hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             if(debug) {
-                layers.push_back(VALIDATION_LAYER);
-                ext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                layers.pushBack(VALIDATION_LAYER);
+                ext.pushBack(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
             else {
                 LOGWITH("Vulkan validation layer unavailable, continuing without it");
@@ -1243,7 +1243,7 @@ namespace yr {
         bool findGraphicsFamily(VkPhysicalDevice gpu, uint32_t* family) {
             uint32_t n = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
-            std::vector<VkQueueFamilyProperties> v(n);
+            Array<VkQueueFamilyProperties> v(n);
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, v.data());
             for(uint32_t i = 0; i < n; ++i) {
                 if(v[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { *family = i; return true; }
@@ -1255,7 +1255,7 @@ namespace yr {
         bool findTransferFamily(VkPhysicalDevice gpu, uint32_t* family) {
             uint32_t n = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
-            std::vector<VkQueueFamilyProperties> v(n);
+            Array<VkQueueFamilyProperties> v(n);
             vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, v.data());
             for(uint32_t i = 0; i < n; ++i) {
                 const VkQueueFlags f = v[i].queueFlags;
@@ -1416,7 +1416,7 @@ namespace yr {
         VkPhysicalDevice pickGpu(uint32_t* family) {
             uint32_t n = 0;
             vkEnumeratePhysicalDevices(ctx->instance, &n, nullptr);
-            std::vector<VkPhysicalDevice> gpus(n);
+            Array<VkPhysicalDevice> gpus(n);
             vkEnumeratePhysicalDevices(ctx->instance, &n, gpus.data());
             VkPhysicalDevice best{};
             uint64_t bestScore = 0;
@@ -1480,10 +1480,10 @@ namespace yr {
                     ctx->instanceApi);
                 uint32_t familyCount = 0;
                 vkGetPhysicalDeviceQueueFamilyProperties(gpu, &familyCount, nullptr);
-                std::vector<VkQueueFamilyProperties> families(familyCount);
+                Array<VkQueueFamilyProperties> families(familyCount);
                 vkGetPhysicalDeviceQueueFamilyProperties(gpu, &familyCount, families.data());
                 const bool computeFamily = (families[family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
-                std::vector<const char*> extensions(std::begin(DEVICE_EXTENSIONS), std::end(DEVICE_EXTENSIONS));
+                Array<const char*> extensions(DEVICE_EXTENSIONS, std::size(DEVICE_EXTENSIONS));
                 VkPhysicalDeviceFeatures2 features2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
                 VkPhysicalDeviceVulkan12Features vk12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
                 VkPhysicalDeviceAccelerationStructureFeaturesKHR asFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
@@ -1529,7 +1529,7 @@ namespace yr {
                     vk12.pNext = &asFeatures;
                     asFeatures.pNext = &rqFeatures;
                     features2.features = wanted;
-                    for(const char* e : RAY_QUERY_EXTENSIONS) extensions.push_back(e);
+                    for(const char* e : RAY_QUERY_EXTENSIONS) extensions.pushBack(e);
                 }
 
                 VkDeviceCreateInfo info{};
@@ -1545,7 +1545,7 @@ namespace yr {
                 if(r != VK_SUCCESS) {
                     LOGWITH("vkCreateDevice failed on", props.deviceName, static_cast<int>(r));
                     ctx->device = VK_NULL_HANDLE;
-                    ctx->excluded.push_back(gpu);
+                    ctx->excluded.pushBack(gpu);
                     continue;
                 }
                 ctx->gpu = gpu;
@@ -1614,7 +1614,7 @@ namespace yr {
                 if(rr != VK_SUCCESS) {
                     LOGWITH("Failed to prepare Vulkan resource objects on", props.deviceName, static_cast<int>(rr));
                     ctx->destroyDevice();
-                    ctx->excluded.push_back(gpu);
+                    ctx->excluded.pushBack(gpu);
                     continue;
                 }
                 if(hasTransfer) {
@@ -1632,7 +1632,7 @@ namespace yr {
 
         /// 지금 GPU 를 후보에서 빼고 다음 GPU 로 디바이스를 다시 만듭니다.
         bool switchDevice() {
-            ctx->excluded.push_back(ctx->gpu);
+            ctx->excluded.pushBack(ctx->gpu);
             ctx->destroyDevice();
             return createDevice();
         }
@@ -1715,12 +1715,12 @@ namespace yr {
             uint32_t slot = 0;
 
             VkSwapchainKHR swapchain{};
-            std::vector<VkImage> images;
-            std::vector<VkSemaphore> rendered;   // 이미지마다 하나. 제출이 신호, present 가 대기.
+            Array<VkImage> images;
+            Array<VkSemaphore> rendered;   // 이미지마다 하나. 제출이 신호, present 가 대기.
                                                  // 그 이미지가 다시 acquire 되면 다시 씀(설계 03 §2.3)
-            std::vector<VkImageLayout> imageLayouts;   // 이미지마다 지금 레이아웃(처음 UNDEFINED, 표시한 뒤 PRESENT_SRC)
-            std::vector<VkImageView> views;            // 이미지마다 첨부용 뷰와 화면 패스의 프레임버퍼. 스왑체인과 함께 놓음
-            std::vector<VkFramebuffer> framebuffers;
+            Array<VkImageLayout> imageLayouts;   // 이미지마다 지금 레이아웃(처음 UNDEFINED, 표시한 뒤 PRESENT_SRC)
+            Array<VkImageView> views;            // 이미지마다 첨부용 뷰와 화면 패스의 프레임버퍼. 스왑체인과 함께 놓음
+            Array<VkFramebuffer> framebuffers;
             uint32_t swapchainSerial = 0;              // 스왑체인을 만들 때마다 +1. 화면 패스가 따라 다시 만듦
             uint32_t builtWidth = 0, builtHeight = 0;   // 스왑체인을 만들 때의 프레임버퍼 크기
             VkExtent2D extent{};                        // 스왑체인 이미지 크기. 90/270 도 회전이면 화면과 가로세로가 바뀜
@@ -1873,7 +1873,7 @@ namespace yr {
             if(vsync) return VK_PRESENT_MODE_FIFO_KHR;
             uint32_t n = 0;
             vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->gpu, surface, &n, nullptr);
-            std::vector<VkPresentModeKHR> v(n);
+            Array<VkPresentModeKHR> v(n);
             vkGetPhysicalDeviceSurfacePresentModesKHR(ctx->gpu, surface, &n, v.data());
             for(VkPresentModeKHR want : { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR }) {
                 for(VkPresentModeKHR m : v) if(m == want) return m;
@@ -1884,7 +1884,7 @@ namespace yr {
         VkSurfaceFormatKHR chooseFormat(VkSurfaceKHR surface) {
             uint32_t n = 0;
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx->gpu, surface, &n, nullptr);
-            std::vector<VkSurfaceFormatKHR> v(n);
+            Array<VkSurfaceFormatKHR> v(n);
             vkGetPhysicalDeviceSurfaceFormatsKHR(ctx->gpu, surface, &n, v.data());
             if(v.empty() || (v.size() == 1 && v[0].format == VK_FORMAT_UNDEFINED)) {
                 return { VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
@@ -2087,7 +2087,7 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음
-            std::vector<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
+            Array<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
         };
 
         /// vma 가 없으면(디바이스가 이미 사라짐) CPU 쪽만 지웁니다.
@@ -2164,7 +2164,7 @@ namespace yr {
             VkCommandBuffer cmd{};
             if(!q.freeCmds.empty()) {
                 cmd = q.freeCmds.back();
-                q.freeCmds.pop_back();
+                q.freeCmds.popBack();
             }
             else {
                 VkCommandBufferAllocateInfo ai{};
@@ -2180,7 +2180,7 @@ namespace yr {
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             const VkResult r = vkBeginCommandBuffer(cmd, &bi);   // 풀이 RESET 비트라 다시 쓸 때 암묵 리셋
             if(r != VK_SUCCESS) {
-                q.freeCmds.push_back(cmd);
+                q.freeCmds.pushBack(cmd);
                 return r;
             }
             u.cmd = cmd;
@@ -2204,7 +2204,7 @@ namespace yr {
                 return r;
             }
 
-            std::vector<VkBufferCopy> copies(count);
+            Array<VkBufferCopy> copies(count);
             for(size_t i = 0; i < count; ++i) {
                 std::memcpy(mapped + regions[i].offset, regions[i].data, static_cast<size_t>(regions[i].size));
                 copies[i] = { regions[i].offset, regions[i].offset, regions[i].size };
@@ -2223,18 +2223,18 @@ namespace yr {
                 b.buffer = buffer;
                 b.offset = 0;
                 b.size = VK_WHOLE_SIZE;
-                u.releases.push_back(b);
+                u.releases.pushBack(b);
                 b.srcAccessMask = 0;   // 획득 쪽에서는 무시됨
                 b.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT
                     | VK_ACCESS_SHADER_WRITE_BIT;   // 쓰는 저장 버퍼(컴퓨트가 덮어씀)
-                u.acquireBuffers.push_back(b);
+                u.acquireBuffers.pushBack(b);
             }
 
             staging->destroy = destroyStaging;
             staging->generation = ctx->generation;
             for(VulkanObject* o : { static_cast<VulkanObject*>(dst), static_cast<VulkanObject*>(staging.get()) }) {
                 o->uploadSerial = UNSUBMITTED;
-                u.stamps.push_back(o);
+                u.stamps.pushBack(o);
             }
             ctx->releaseWhenDone(staging.release());   // 제출 전이라 업로드 큐의 nextRelease 로. 제출해 끝나면 해제
             return VK_SUCCESS;
@@ -2275,7 +2275,7 @@ namespace yr {
                 VkFence fence{};
                 if(!t.freeFences.empty()) {
                     fence = t.freeFences.back();
-                    t.freeFences.pop_back();
+                    t.freeFences.popBack();
                 }
                 else {
                     VkFenceCreateInfo fi{};
@@ -2285,7 +2285,7 @@ namespace yr {
                 if(r == VK_SUCCESS) {
                     if(!g.freeSemaphores.empty()) {
                         wait = g.freeSemaphores.back();
-                        g.freeSemaphores.pop_back();
+                        g.freeSemaphores.popBack();
                     }
                     else {
                         VkSemaphoreCreateInfo si{};
@@ -2303,20 +2303,20 @@ namespace yr {
                     r = vkQueueSubmit(t.queue, 1, &si, fence);
                 }
                 if(r == VK_SUCCESS) {
-                    t.pending.push_back({ ++t.submitted, fence, true, { u.cmd }, {}, {} });
+                    t.pending.pushBack({ ++t.submitted, fence, true, { u.cmd }, {}, {} });
                 }
                 else {
-                    if(fence) t.freeFences.push_back(fence);
-                    if(wait) g.freeSemaphores.push_back(wait);
+                    if(fence) t.freeFences.pushBack(fence);
+                    if(wait) g.freeSemaphores.pushBack(wait);
                     wait = VK_NULL_HANDLE;
-                    t.freeCmds.push_back(u.cmd);
+                    t.freeCmds.pushBack(u.cmd);
                 }
 
                 // 짝 획득: 세마포어 대기(모든 단계) 뒤 TQ 의 해제와 같은 배리어를 그래픽스 큐 쪽에서
                 if(r == VK_SUCCESS) {
                     if(!g.freeCmds.empty()) {
                         graphicsCmd = g.freeCmds.back();
-                        g.freeCmds.pop_back();
+                        g.freeCmds.popBack();
                     }
                     else {
                         VkCommandBufferAllocateInfo ai{};
@@ -2340,7 +2340,7 @@ namespace yr {
                             static_cast<uint32_t>(u.acquireImages.size()), u.acquireImages.data());
                         r = vkEndCommandBuffer(graphicsCmd);
                     }
-                    if(r != VK_SUCCESS) g.freeCmds.push_back(graphicsCmd);
+                    if(r != VK_SUCCESS) g.freeCmds.pushBack(graphicsCmd);
                 }
                 // TQ 는 이미 제출됐는데 획득을 못 내면 세마포어가 신호된 채 남으므로 버리지 않고 기다려 정리합니다.
                 if(r != VK_SUCCESS && wait) {
@@ -2352,14 +2352,14 @@ namespace yr {
 
             uint64_t serial = 0;
             if(r == VK_SUCCESS && ctx->recording) {
-                ctx->rides.push_back({ graphicsCmd, wait });   // 기록 중인 직렬 노드의 제출에 실음
+                ctx->rides.pushBack({ graphicsCmd, wait });   // 기록 중인 직렬 노드의 제출에 실음
                 serial = ctx->recordingSerial;
             }
             else if(r == VK_SUCCESS) {
                 VkFence fence{};
                 if(!g.freeFences.empty()) {
                     fence = g.freeFences.back();
-                    g.freeFences.pop_back();
+                    g.freeFences.popBack();
                 }
                 else {
                     VkFenceCreateInfo fi{};
@@ -2380,13 +2380,13 @@ namespace yr {
                 if(r == VK_SUCCESS) {
                     serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음
                     g.submitted = serial;
-                    g.pending.push_back({ serial, fence, true, { graphicsCmd }, {}, {} });
-                    if(wait) g.pending.back().semaphores.push_back(wait);
+                    g.pending.pushBack({ serial, fence, true, { graphicsCmd }, {}, {} });
+                    if(wait) g.pending.back().semaphores.pushBack(wait);
                     g.onSubmitted();
                 }
                 else {
-                    if(fence) g.freeFences.push_back(fence);
-                    g.freeCmds.push_back(graphicsCmd);
+                    if(fence) g.freeFences.pushBack(fence);
+                    g.freeCmds.pushBack(graphicsCmd);
                     if(wait) {   // TQ 는 신호하므로 다 끝난 뒤 버림
                         vkQueueWaitIdle(ctx->tq.queue);
                         vkDestroySemaphore(ctx->device, wait, nullptr);
@@ -2394,7 +2394,7 @@ namespace yr {
                 }
             }
             else if(!ctx->hasTransferQueue) {
-                g.freeCmds.push_back(u.cmd);   // 닫기에 실패한 그래픽스 큐 업로드
+                g.freeCmds.pushBack(u.cmd);   // 닫기에 실패한 그래픽스 큐 업로드
             }
             for(VulkanObject* o : u.stamps) o->uploadSerial = serial;
             u.stamps.clear();
@@ -2549,7 +2549,7 @@ namespace yr {
             // 오프셋·간격이 맞지 않으면 만들지 않음(createBottomLevel 이 원래 검사로 거절).
             if(r == VK_SUCCESS && ctx->rq.snormPositionCopy && o.positionFormat == MeshPositionFormat::SNORM16X4
                 && o.positionOffset + 8 <= o.vertexStride && o.positionOffset % 2 == 0 && o.vertexStride % 2 == 0) {
-                std::vector<float> positions(size_t(o.vertexCount) * 3);
+                Array<float> positions(size_t(o.vertexCount) * 3);
                 const uint8_t* src = static_cast<const uint8_t*>(o.vertices) + o.positionOffset;
                 for(uint32_t v = 0; v < o.vertexCount; ++v) {
                     int16_t s[3];
@@ -2678,11 +2678,11 @@ namespace yr {
         b->usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
 
         // initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride.
-        std::vector<UploadRegion> regions;
+        Array<UploadRegion> regions;
         if(o.initialData) {
             regions.reserve(o.count);
             for(uint32_t i = 0; i < o.count; ++i) {
-                regions.push_back({ static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, VkDeviceSize(b->elementStride) * i, o.size });
+                regions.pushBack({ static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, VkDeviceSize(b->elementStride) * i, o.size });
             }
         }
 
@@ -2799,14 +2799,14 @@ namespace yr {
             | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
 
         // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트. 없으면 0(고정이면 0 을 올림).
-        std::vector<uint8_t> zeros;
+        Array<uint8_t> zeros;
         if(!o.initialData && o.fixed) zeros.assign(size_t(o.size) * o.count, 0);
         const uint8_t* init = o.initialData ? static_cast<const uint8_t*>(o.initialData) : zeros.empty() ? nullptr : zeros.data();
-        std::vector<UploadRegion> regions;
+        Array<UploadRegion> regions;
         if(init) {
             regions.reserve(o.count);
             for(uint32_t i = 0; i < o.count; ++i) {
-                regions.push_back({ init + size_t(o.size) * i, VkDeviceSize(b->elementStride) * i, o.size });
+                regions.pushBack({ init + size_t(o.size) * i, VkDeviceSize(b->elementStride) * i, o.size });
             }
         }
 
@@ -2973,7 +2973,7 @@ namespace yr {
             VkImageLayout shaderLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;   // 세트에 쓸 레이아웃(저장 텍스처는 GENERAL)
             Sampler defaultSampler;   // 세트에서 샘플러를 생략하면 씀. 텍스처가 참조를 쥠
             bool arrayType = false;   // TEXTURE_2D_ARRAY 로 만듦(저장 자리의 image2DArray 대조, spec-04r G10)
-            std::vector<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
+            Array<VkImageView> mipViews;   // 저장 텍스처의 밉마다 뷰(밉 하나·층 통째, 밉이 2 이상일 때만 — 1 이면 view)
         };
 
         void destroyTexture(VulkanObject* o, VmaAllocator vma) {
@@ -3068,7 +3068,7 @@ namespace yr {
         s->releaseGpu = releaseSamplerGpu;
         s->generation = ctx->generation;
         ctx->live.link(s.get());
-        ctx->samplers.push_back(s.get());
+        ctx->samplers.pushBack(s.get());
         detail::setGfxResult(GfxResult::OK);
         return Sampler(s.release());
     }
@@ -3197,7 +3197,7 @@ namespace yr {
                 vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, m, 1, 0, t->layers };
                 VkImageView mv = VK_NULL_HANDLE;
                 r = vkCreateImageView(ctx->device, &vi, nullptr, &mv);
-                if(r == VK_SUCCESS) t->mipViews.push_back(mv);
+                if(r == VK_SUCCESS) t->mipViews.pushBack(mv);
             }
         }
         if(r != VK_SUCCESS) {
@@ -3210,8 +3210,8 @@ namespace yr {
         // 배수로 맞춥니다(전송 전용 큐의 bufferOffset 은 4 의 배수, 압축 포맷은 블록 바이트의 배수 — vkCmdCopyBufferToImage 의 VUID).
         // 압축 포맷의 imageExtent 는 텍셀 크기 그대로입니다(블록 배수가 아니어도 밉의 끝까지면 됨). 데이터는 블록 행 단위로 붙어 있습니다.
         const VkDeviceSize regionAlign = std::max<VkDeviceSize>(4, blockBytes);
-        std::vector<VkBufferImageCopy> regions;
-        std::vector<size_t> regionBytes;
+        Array<VkBufferImageCopy> regions;
+        Array<size_t> regionBytes;
         regions.reserve(size_t(t->layers) * o.mipLevels);
         regionBytes.reserve(size_t(t->layers) * o.mipLevels);
         VkDeviceSize stagingSize = 0;
@@ -3222,9 +3222,9 @@ namespace yr {
                 c.bufferOffset = alignUp(stagingSize, regionAlign);
                 c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1 };
                 c.imageExtent = { w, h, d };
-                regions.push_back(c);
+                regions.pushBack(c);
                 const size_t bytes = size_t((w + blockW - 1) / blockW) * ((h + blockH - 1) / blockH) * blockBytes * d;
-                regionBytes.push_back(bytes);
+                regionBytes.pushBack(bytes);
                 stagingSize = c.bufferOffset + bytes;
             }
         }
@@ -3265,7 +3265,7 @@ namespace yr {
                 t->shaderLayout, VK_ACCESS_TRANSFER_WRITE_BIT, 0, o.mipLevels, t->layers,
                 ctx->tq.family, ctx->gq.family);
             vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &release);
-            u.acquireImages.push_back(layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            u.acquireImages.pushBack(layoutTransitionBarrier(t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 t->shaderLayout, 0, shaderAccess, o.mipLevels, t->layers, ctx->tq.family, ctx->gq.family));
         }
         else {
@@ -3280,7 +3280,7 @@ namespace yr {
         staging->generation = ctx->generation;
         for(VulkanObject* v : { static_cast<VulkanObject*>(t.get()), static_cast<VulkanObject*>(staging.get()) }) {
             v->uploadSerial = UNSUBMITTED;
-            u.stamps.push_back(v);
+            u.stamps.pushBack(v);
         }
         ctx->releaseWhenDone(staging.release());   // 제출 전이라 업로드 큐의 nextRelease 로. 제출해 끝나면 해제
 
@@ -3375,7 +3375,7 @@ namespace yr {
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
-            std::vector<ShaderVertexInput> vertexInputs;
+            Array<ShaderVertexInput> vertexInputs;
             uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
         };
 
@@ -3496,7 +3496,7 @@ namespace yr {
         }
 
         // 바이트가 4 바이트 정렬이라는 보장이 없으므로(임베드 배열·asset 버퍼) 단어 배열로 옮겨 넘깁니다.
-        std::vector<uint32_t> words(codeSize / 4);
+        Array<uint32_t> words(codeSize / 4);
         std::memcpy(words.data(), code, codeSize);
         auto m = std::make_unique<ShaderModuleObject>();
         VkShaderModuleCreateInfo info{};
@@ -3513,7 +3513,7 @@ namespace yr {
         for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) m->sets[s] = *blob.setLayout(s);
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
-        m->vertexInputs.assign(inputs, inputs + inputCount);
+        m->vertexInputs.assign(inputs, inputCount);
         m->inputAttachmentMask = blob.inputAttachmentMask();
 
         m->destroy = destroyShaderModule;
@@ -3665,7 +3665,7 @@ namespace yr {
         static_assert(std::size(VERTEX_FORMATS) == static_cast<size_t>(VertexType::U32) + 1, "VertexType");
 
         const uint32_t maxAttrs = ctx->gfxLimits.maxVertexAttributes;
-        std::vector<const VertexAttribute*> byLocation(maxAttrs, nullptr);   // 셰이더 입력 대조용
+        Array<const VertexAttribute*> byLocation(maxAttrs, nullptr);   // 셰이더 입력 대조용
         VkVertexInputAttributeDescription attrs[64]{};
         VkVertexInputBindingDescription bindings[2]{};
         uint32_t attrCount = 0, bindingCount = 0;
@@ -4090,9 +4090,9 @@ namespace yr {
             uint32_t capacity = 0;
             bool fastTrace = false;
             bool dirty = false;                 // 그림자가 지난 빌드 뒤에 바뀜
-            std::vector<VkAccelerationStructureInstanceKHR> shadow;   // 지금 인스턴스(개수 = shadow.size())
-            std::vector<AccelerationStructure> refs;                  // shadow[i] 의 BLAS
-            std::vector<AccelerationStructure> builtRefs;             // 지금 GPU 구조가 가리키는 BLAS
+            Array<VkAccelerationStructureInstanceKHR> shadow;   // 지금 인스턴스(개수 = shadow.size())
+            Array<AccelerationStructure> refs;                  // shadow[i] 의 BLAS
+            Array<AccelerationStructure> builtRefs;             // 지금 GPU 구조가 가리키는 BLAS
             BufferCopy copies[Graphics::MAX_RING_COPIES]{};           // 인스턴스 버퍼 링 사본(CPU 가 쓰는 메모리, 용량 × 64B)
             uint32_t copyCount = 0;
         };
@@ -4119,7 +4119,7 @@ namespace yr {
 
         /// 다시 빌드한 TLAS 가 더는 가리키지 않는 BLAS 참조 묶음. 그 빌드 노드의 번호가 끝나면 놓입니다.
         struct AccelRefsObject : VulkanObject {
-            std::vector<AccelerationStructure> refs;
+            Array<AccelerationStructure> refs;
         };
 
         void destroyAccelRefs(VulkanObject* o, VmaAllocator) { delete static_cast<AccelRefsObject*>(o); }
@@ -4451,7 +4451,7 @@ namespace yr {
             uint32_t next = 0;                         // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
             VkCommandBuffer recorded[MAX_SUB]{};       // 서브패스마다 기록한 보조 명령 버퍼(없으면 빈 서브패스)
             uint64_t* recordedSlot[MAX_SUB]{};         // 그 버퍼를 기록한 노드 슬롯의 번호 칸(닫을 때 제출 번호를 찍음)
-            std::vector<uint64_t*> used[MAX_SUB];      // 서브패스 기록이 쓴 리소스의 graphicsUse(닫을 때 제출 번호로 찍음)
+            Array<uint64_t*> used[MAX_SUB];      // 서브패스 기록이 쓴 리소스의 graphicsUse(닫을 때 제출 번호로 찍음)
 
             /// 기록한 서브패스를 렌더 패스 하나로 엮어 제출 목록에 넣습니다(남은 서브패스는 빈 채로). 열려 있지 않으면 아무것도 안 함.
             void close();
@@ -4464,26 +4464,26 @@ namespace yr {
                 DescriptorPools::Block* block;
             };
             const SetLayoutEntry* layout = nullptr;
-            std::vector<UniformBuffer> uniformBuffers;          // STATIC_UBO 자리
-            std::vector<UniformBuffer> dynamicUniformBuffers;   // DYNAMIC_UBO 자리
-            std::vector<Texture> textures;                      // SAMPLED_TEXTURE 자리
-            std::vector<Sampler> samplers;                      // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
-            std::vector<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
-            std::vector<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
-            std::vector<Texture> storageTextures;               // STORAGE_TEXTURE 자리
-            std::vector<uint32_t> storageMips;                  // 위와 나란한 밉(storageTextureMips, spec-04r G10)
-            std::vector<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부, 서브패스 안 레이아웃 SHADER_READ_ONLY)
-            std::vector<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS)
-            std::vector<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
+            Array<UniformBuffer> uniformBuffers;          // STATIC_UBO 자리
+            Array<UniformBuffer> dynamicUniformBuffers;   // DYNAMIC_UBO 자리
+            Array<Texture> textures;                      // SAMPLED_TEXTURE 자리
+            Array<Sampler> samplers;                      // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            Array<StorageBuffer> storageBuffers;          // STATIC_STORAGE 자리
+            Array<StorageBuffer> dynamicStorageBuffers;   // DYNAMIC_STORAGE 자리
+            Array<Texture> storageTextures;               // STORAGE_TEXTURE 자리
+            Array<uint32_t> storageMips;                  // 위와 나란한 밉(storageTextureMips, spec-04r G10)
+            Array<Texture> inputAttachments;              // INPUT_ATTACHMENT 자리(사슬 첨부, 서브패스 안 레이아웃 SHADER_READ_ONLY)
+            Array<AccelerationStructure> accels;          // ACCELERATION_STRUCTURE 자리(TLAS)
+            Array<AccelObject*> accelObjects;             // 위와 같은 것(묶을 때 번호를 찍음)
             bool inputDepth = false;                            // inputAttachments 의 마지막이 깊이 첨부(레이아웃 DEPTH_STENCIL_READ_ONLY)
             /// 변형 목록 한 판. 늘 때마다 새 판을 만들어 내보내고(쓰기 시 복사), 지난 판은 읽던 스레드가 아직 볼 수 있으므로
             /// 새 판에 매달아 세트가 놓일 때 함께 지웁니다(판 수 = 변형 수 ≤ 3^(갱신 가능 버퍼 수)).
             struct VariantList {
-                std::vector<Variant> items;
+                Array<Variant> items;
                 std::unique_ptr<VariantList> older;
             };
             bool writesStorage = false;                         // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
-            std::vector<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
+            Array<const BufferObject*> updatable;         // 갱신 가능 버퍼(변형 열쇠의 순서)
             std::atomic<VariantList*> variants{ nullptr };      // 지금 판(소유). 읽기는 잠그지 않음
 
             ~SetObject() { delete variants.load(std::memory_order_relaxed); }
@@ -4521,11 +4521,11 @@ namespace yr {
                 if(r != VK_SUCCESS) return r;
 
                 // 바인딩마다 쓸 정보. 포인터가 움직이지 않게 개수만큼 먼저 잡습니다.
-                std::vector<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size()
+                Array<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size()
                     + storageBuffers.size() + dynamicStorageBuffers.size());
-                std::vector<VkDescriptorImageInfo> images(textures.size() + samplers.size() + storageTextures.size() + inputAttachments.size());
-                std::vector<VkAccelerationStructureKHR> accelHandles;
-                for(const AccelObject* a : accelObjects) accelHandles.push_back(a->handle);
+                Array<VkDescriptorImageInfo> images(textures.size() + samplers.size() + storageTextures.size() + inputAttachments.size());
+                Array<VkAccelerationStructureKHR> accelHandles;
+                for(const AccelObject* a : accelObjects) accelHandles.pushBack(a->handle);
                 VkWriteDescriptorSetAccelerationStructureKHR accelWrite{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
                 accelWrite.accelerationStructureCount = static_cast<uint32_t>(accelHandles.size());
                 accelWrite.pAccelerationStructures = accelHandles.data();
@@ -4594,7 +4594,7 @@ namespace yr {
                 vkUpdateDescriptorSets(ctx->device, writeCount, writes, 0, nullptr);
                 auto next = std::make_unique<VariantList>();
                 if(head) next->items = head->items;
-                next->items.push_back(v);
+                next->items.pushBack(v);
                 next->older.reset(head);
                 variants.store(next.release(), std::memory_order_release);
                 *out = v.set;
@@ -4701,8 +4701,8 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            s->accels.push_back(*o.accelerationStructures[i]);
-            s->accelObjects.push_back(a);
+            s->accels.pushBack(*o.accelerationStructures[i]);
+            s->accelObjects.pushBack(a);
         }
         // ---- 리소스: 비어 있지 않고 지금 디바이스의 것. 정적 자리는 dynamic = false, 동적 자리는 dynamic = true 버퍼 ----
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -4720,8 +4720,8 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::UBO_DYNAMIC_FLAG);
                     return {};
                 }
-                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
-                if(!b->fixed) s->updatable.push_back(b);
+                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).pushBack(*list[i]);
+                if(!b->fixed) s->updatable.pushBack(b);
             }
         }
         for(uint32_t i = 0; i < o.textureCount; ++i) {
@@ -4736,8 +4736,8 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
                 return {};
             }
-            s->textures.push_back(*o.textures[i]);
-            if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
+            s->textures.pushBack(*o.textures[i]);
+            if(defaultSamplers) s->samplers.pushBack(t->defaultSampler);
         }
         for(uint32_t i = 0; i < o.samplerCount; ++i) {
             const auto sm = o.samplers[i] ? static_cast<const SamplerObject*>(o.samplers[i]->get()) : nullptr;
@@ -4745,7 +4745,7 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            s->samplers.push_back(*o.samplers[i]);
+            s->samplers.pushBack(*o.samplers[i]);
         }
         // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -4769,8 +4769,8 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
                     return {};
                 }
-                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
-                if(!b->fixed) s->updatable.push_back(b);
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).pushBack(*list[i]);
+                if(!b->fixed) s->updatable.pushBack(b);
                 s->writesStorage = s->writesStorage || slotWrites;
             }
         }
@@ -4814,16 +4814,16 @@ namespace yr {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
-            s->storageTextures.push_back(*o.storageTextures[i]);
-            s->storageMips.push_back(mip);
+            s->storageTextures.pushBack(*o.storageTextures[i]);
+            s->storageMips.pushBack(mip);
         }
         s->writesStorage = s->writesStorage
             || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
-            if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+            if((inputMask >> a) & 1u) s->inputAttachments.pushBack(chain->colors[a]);
         }
         s->inputDepth = (inputMask & detail::CHAIN_INPUT_DEPTH_BIT) != 0;
-        if(s->inputDepth) s->inputAttachments.push_back(chain->depth);
+        if(s->inputDepth) s->inputAttachments.pushBack(chain->depth);
         if(s->updatable.size() > 32) {   // 변형 열쇠 64비트 = 버퍼마다 2비트
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::UPDATABLE_BUFFER_COUNT);
             return {};
@@ -4974,12 +4974,12 @@ namespace yr {
             VkBuffer boundVertex{}, boundInstance{}, boundIndex{};   // 같은 버퍼(사본)면 다시 묶지 않음
             /// 병렬 노드가 작업 스레드에서 기록하는 중이면 그 노드의 "쓴 것 목록"(아니면 nullptr). 여러 스레드가 같은 리소스를 쓸 수 있어
             /// 번호를 바로 찍지 않고 모았다가 tick 이 거둘 때 찍습니다(waitRecording). 이 패스의 타깃은 이 노드만 쓰므로 바로 찍습니다.
-            std::vector<uint64_t*>* used = nullptr;
+            Array<uint64_t*>* used = nullptr;
             bool parallelBusy = false;                 // 병렬 노드가 이 패스를 기록 중(거두기 전). 같은 패스를 든 둘째 병렬 노드는 직렬로
 
             /// 리소스의 graphicsUse 에 이 기록의 번호를 찍습니다(병렬이면 목록에 모음).
             void markUsed(uint64_t& graphicsUse) {
-                if(used) used->push_back(&graphicsUse);
+                if(used) used->pushBack(&graphicsUse);
                 else graphicsUse = serial;
             }
 
@@ -5051,8 +5051,8 @@ namespace yr {
             uint64_t serial = 0;            // 그 예약 번호
             RenderPass passRef;             // 패스 노드: 기록 동안 패스를 살려 둠(tick 이 복사해 넘기고, 거둘 때 놓음)
             PassRecorder* recorder = nullptr;
-            std::vector<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
-            std::vector<detail::PassCopyRequest> copies;   // 패스 노드: 이번 기록 끝의 일회성 복사(tick 이 옮겨 넣고, 거둘 때 놓음)
+            Array<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
+            Array<detail::PassCopyRequest> copies;   // 패스 노드: 이번 기록 끝의 일회성 복사(tick 이 옮겨 넣고, 거둘 때 놓음)
             bool parallelJob = false;       // 풀에 던졌고 아직 거두지 않음
 
             bool valid() const { return ctx && ctx->device && pool && deviceGeneration == ctx->generation; }
@@ -5550,7 +5550,7 @@ namespace yr {
                     0, 0, nullptr, 0, nullptr, count, inits);
                 for(uint32_t i = 0; i < count; ++i) {
                     targets[i]->uploadSerial = UNSUBMITTED;
-                    u.stamps.push_back(targets[i]);
+                    u.stamps.pushBack(targets[i]);
                 }
                 r = finishCreationUpload();
             }
@@ -5949,11 +5949,11 @@ namespace yr {
                     0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
                 init.subresourceRange.aspectMask = aspects;
                 UploadRecorder& u = ctx->upload;
-                if(ctx->hasTransferQueue) u.acquireImages.push_back(init);   // 아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음
+                if(ctx->hasTransferQueue) u.acquireImages.pushBack(init);   // 아무 큐도 쓴 적 없는 이미지라 계열 이전은 없음
                 else vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
                     | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &init);
                 t->uploadSerial = UNSUBMITTED;
-                u.stamps.push_back(t.get());
+                u.stamps.pushBack(t.get());
                 r = finishCreationUpload();
                 if(r != VK_SUCCESS) {   // 실행되지 않음(번호 0)
                     destroyTexture(t.release(), ctx->vma);
@@ -5998,10 +5998,10 @@ namespace yr {
         struct TransferRecording {
             VkCommandBuffer cmd{};
             uint64_t serial = 0;
-            std::vector<uint64_t*>* used = nullptr;   // 병렬 패스 노드의 기록이면 모았다가 waitRecording 이 찍음(RenderPassObject::markUsed 와 같음)
+            Array<uint64_t*>* used = nullptr;   // 병렬 패스 노드의 기록이면 모았다가 waitRecording 이 찍음(RenderPassObject::markUsed 와 같음)
 
             void markUsed(uint64_t& graphicsUse) {
-                if(used) used->push_back(&graphicsUse);
+                if(used) used->pushBack(&graphicsUse);
                 else graphicsUse = serial;
             }
 
@@ -6148,7 +6148,7 @@ namespace yr {
 
             /// need 바이트가 드는 중간 버퍼를 고르고(없으면 만듦) 그래픽스 큐 명령 버퍼를 엽니다. 실패하면 아무것도 남기지 않습니다.
             VkResult open(VkDeviceSize need) {
-                std::vector<VulkanContext::ReadbackStaging>& pool = ctx->freeStaging;
+                Array<VulkanContext::ReadbackStaging>& pool = ctx->freeStaging;
                 size_t best = pool.size();
                 for(size_t i = 0; i < pool.size(); ++i) {
                     if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
@@ -6176,7 +6176,7 @@ namespace yr {
                 VkResult r = VK_SUCCESS;
                 if(!g.freeCmds.empty()) {
                     cmd = g.freeCmds.back();
-                    g.freeCmds.pop_back();
+                    g.freeCmds.popBack();
                 }
                 else {
                     VkCommandBufferAllocateInfo ai{};
@@ -6191,11 +6191,11 @@ namespace yr {
                     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
                     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
                     r = vkBeginCommandBuffer(cmd, &bi);
-                    if(r != VK_SUCCESS) g.freeCmds.push_back(cmd);
+                    if(r != VK_SUCCESS) g.freeCmds.pushBack(cmd);
                 }
                 if(r != VK_SUCCESS) {
                     cmd = VK_NULL_HANDLE;
-                    ctx->freeStaging.push_back(staging);
+                    ctx->freeStaging.pushBack(staging);
                     return r;
                 }
                 // 번호는 낼 때 정해지므로, 원본에 찍을 번호는 기록 중인 직렬 노드면 그 번호, 아니면 다음에 낼 번호(쌓인 노드를 먼저 냄)
@@ -6217,7 +6217,7 @@ namespace yr {
                 QueueTimeline& g = ctx->gq;
                 uint64_t serial = 0;
                 if(r == VK_SUCCESS && ctx->recording) {
-                    ctx->rides.push_back({ cmd, VK_NULL_HANDLE });   // 기록 중인 직렬 노드의 제출 앞에 실음
+                    ctx->rides.pushBack({ cmd, VK_NULL_HANDLE });   // 기록 중인 직렬 노드의 제출 앞에 실음
                     serial = ctx->recordingSerial;
                 }
                 else if(r == VK_SUCCESS) {
@@ -6225,7 +6225,7 @@ namespace yr {
                     VkFence fence{};
                     if(r == VK_SUCCESS && !g.freeFences.empty()) {
                         fence = g.freeFences.back();
-                        g.freeFences.pop_back();
+                        g.freeFences.popBack();
                     }
                     else if(r == VK_SUCCESS) {
                         VkFenceCreateInfo fi{};
@@ -6242,20 +6242,20 @@ namespace yr {
                     if(r == VK_SUCCESS) {
                         serial = ++g.reserved;   // 쌓인 노드를 다 냈으므로 reserved == submitted 였음(open 이 찍은 번호와 같음)
                         g.submitted = serial;
-                        g.pending.push_back({ serial, fence, true, { cmd }, {}, {} });
+                        g.pending.pushBack({ serial, fence, true, { cmd }, {}, {} });
                         g.onSubmitted();
                     }
                     else {
-                        if(fence) g.freeFences.push_back(fence);
-                        g.freeCmds.push_back(cmd);
+                        if(fence) g.freeFences.pushBack(fence);
+                        g.freeCmds.pushBack(cmd);
                     }
                 }
                 else {
-                    g.freeCmds.push_back(cmd);
+                    g.freeCmds.pushBack(cmd);
                 }
                 cmd = VK_NULL_HANDLE;
                 if(r != VK_SUCCESS) {
-                    ctx->freeStaging.push_back(staging);
+                    ctx->freeStaging.pushBack(staging);
                     failVk(r);
                     return detail::failReadback(callback, user, toResult(r));
                 }
@@ -6267,7 +6267,7 @@ namespace yr {
                 p.staging = staging;
                 p.depth24 = depth24;
                 p.meta = meta;
-                ctx->readbacks.push_back(p);
+                ctx->readbacks.pushBack(p);
                 detail::setGfxResult(GfxResult::OK);
                 return { p.ticket };
             }
@@ -6605,16 +6605,16 @@ namespace yr {
         if(!ctx) return;
         if(ctx->device) collectRetired();
         // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
-        std::vector<VulkanContext::PendingReadback> done;
-        std::vector<VulkanContext::PendingReadback>& v = ctx->readbacks;
+        Array<VulkanContext::PendingReadback> done;
+        Array<VulkanContext::PendingReadback>& v = ctx->readbacks;
         for(size_t i = 0; i < v.size();) {
             if(v[i].lost || (ctx->device && ctx->gq.isDone(ctx->device, v[i].serial))) {
-                done.push_back(v[i]);
+                done.pushBack(v[i]);
                 v.erase(v.begin() + static_cast<ptrdiff_t>(i));
             }
             else ++i;
         }
-        std::vector<float> unpacked;
+        Array<float> unpacked;
         for(VulkanContext::PendingReadback& p : done) {
             ReadbackResult res = p.meta;
             if(p.lost) {
@@ -6639,7 +6639,7 @@ namespace yr {
             p.callback(res, p.user);
             if(p.staging.buffer && ctx && ctx->device) {
                 // 링: 넷까지 두고 나머지는 놓음
-                if(ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);
+                if(ctx->freeStaging.size() < 4) ctx->freeStaging.pushBack(p.staging);
                 else vmaDestroyBuffer(ctx->vma, p.staging.buffer, p.staging.alloc);
             }
         }
@@ -6654,7 +6654,7 @@ namespace yr {
         void waitRecording() {
             if(ctx->activeJobs.empty()) return;
             ctx->pool->wait();   // tick 도 남은 기록을 집어 함
-            std::vector<PassData*> jobs;
+            Array<PassData*> jobs;
             jobs.swap(ctx->activeJobs);   // 아래에서 패스를 놓다가 다시 불려도 할 일이 없게
             for(PassData* d : jobs) {
                 // 번호는 도는 순서로 커지지만, 그사이 tick 의 직렬 노드가 더 큰 번호를 바로 찍었을 수 있어 큰 쪽을 남깁니다.
@@ -6671,7 +6671,7 @@ namespace yr {
         }
 
         VkResult submitPending() {
-            std::vector<VulkanContext::PendingNode>& nodes = ctx->pendingNodes;
+            Array<VulkanContext::PendingNode>& nodes = ctx->pendingNodes;
             if(nodes.empty()) return VK_SUCCESS;
             waitRecording();
             QueueTimeline& g = ctx->gq;
@@ -6679,7 +6679,7 @@ namespace yr {
             // 노드마다 기록 중 업로드(rides)를 앞 배치로, 노드를 그다음 배치로. 펜스는 묶음에 하나(끝 번호).
             size_t count = 0;
             for(const VulkanContext::PendingNode& n : nodes) count += n.rides.size() + 1;
-            std::vector<VkSubmitInfo> infos(count);
+            Array<VkSubmitInfo> infos(count);
             const VkPipelineStageFlags rideWaitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             size_t k = 0;
             for(const VulkanContext::PendingNode& n : nodes) {
@@ -6706,7 +6706,7 @@ namespace yr {
             VkFence fence{};
             if(!g.freeFences.empty()) {
                 fence = g.freeFences.back();
-                g.freeFences.pop_back();
+                g.freeFences.popBack();
             }
             else {
                 VkFenceCreateInfo fi{};
@@ -6716,11 +6716,11 @@ namespace yr {
             if(r == VK_SUCCESS) r = vkQueueSubmit(g.queue, static_cast<uint32_t>(infos.size()), infos.data(), fence);
             const uint64_t last = nodes.back().serial;
             if(r == VK_SUCCESS) {
-                g.pending.push_back({ last, fence, true, {}, {}, {} });
+                g.pending.pushBack({ last, fence, true, {}, {}, {} });
                 for(const VulkanContext::PendingNode& n : nodes) {
                     for(const VulkanContext::RideBatch& rb : n.rides) {
-                        g.pending.back().cmds.push_back(rb.cmd);
-                        if(rb.wait) g.pending.back().semaphores.push_back(rb.wait);
+                        g.pending.back().cmds.pushBack(rb.cmd);
+                        if(rb.wait) g.pending.back().semaphores.pushBack(rb.wait);
                     }
                 }
                 g.submitted = last;
@@ -6732,11 +6732,11 @@ namespace yr {
                 vkDeviceWaitIdle(ctx->device);   // TQ 가 신호하는 세마포어까지 끝나게
                 for(const VulkanContext::PendingNode& n : nodes) {
                     for(const VulkanContext::RideBatch& rb : n.rides) {
-                        g.freeCmds.push_back(rb.cmd);
+                        g.freeCmds.pushBack(rb.cmd);
                         if(rb.wait) vkDestroySemaphore(ctx->device, rb.wait, nullptr);
                     }
                 }
-                if(fence) g.freeFences.push_back(fence);   // 신호되지 않은 채라 그대로 다시 씀
+                if(fence) g.freeFences.pushBack(fence);   // 신호되지 않은 채라 그대로 다시 씀
                 g.submitted = last;
                 g.markAllCompleted(ctx->device);
             }
@@ -6994,8 +6994,8 @@ namespace yr {
             d->parallelJob = true;
             rp->used = &d->used;
             rp->parallelBusy = true;
-            ctx->activeJobs.push_back(d);
-            ctx->pendingNodes.push_back({ d->cmd, serial, {} });
+            ctx->activeJobs.pushBack(d);
+            ctx->pendingNodes.pushBack({ d->cmd, serial, {} });
             ctx->pool->push(body, d);
             return;
         }
@@ -7009,7 +7009,7 @@ namespace yr {
         d->cmd = VK_NULL_HANDLE;
         d->passRef = RenderPass{};
         d->copies.clear();
-        ctx->pendingNodes.push_back({ sl.cmd, serial, std::move(ctx->rides) });
+        ctx->pendingNodes.pushBack({ sl.cmd, serial, std::move(ctx->rides) });
         ctx->rides.clear();
         submitPending();
     }
@@ -7198,7 +7198,7 @@ namespace yr {
             for(uint32_t k = 0; k < layout.subpassCount; ++k) static_cast<RenderPassObject*>(passes[k].get())->graphicsUse = serial;
             graphicsUse = serial;
             clear();
-            ctx->pendingNodes.push_back({ cmd, serial, {} });
+            ctx->pendingNodes.pushBack({ cmd, serial, {} });
             submitPending();
         }
     }
@@ -7483,7 +7483,7 @@ namespace yr {
                     0, 0, nullptr, 0, nullptr, n, inits);
                 for(uint32_t i = 0; i < n; ++i) {
                     targets[i]->uploadSerial = UNSUBMITTED;
-                    u.stamps.push_back(targets[i]);
+                    u.stamps.pushBack(targets[i]);
                 }
                 r = finishCreationUpload();
             }
@@ -7671,7 +7671,7 @@ namespace yr {
             // 작업 스레드로. 닫기(waitRecording)가 거둡니다
             d->parallelJob = true;
             rp->parallelBusy = true;
-            ctx->activeJobs.push_back(d);
+            ctx->activeJobs.pushBack(d);
             ctx->pool->push(body, d);
         }
         else {
@@ -7706,13 +7706,13 @@ namespace yr {
             RenderPassObject::BoundSet bound[SHADER_SET_COUNT];
             bool wrote = false;                        // 쓰는 저장 자리가 든 세트로 디스패치함 → 노드 끝에서 넘김
             // ---- 가속 구조 빌드(spec-09a RT2, 직렬 노드만) ----
-            std::vector<AccelObject*> builds;          // 모은 빌드(memoryBarrier·dispatch·기록 끝에서 명령 하나로)
+            Array<AccelObject*> builds;          // 모은 빌드(memoryBarrier·dispatch·기록 끝에서 명령 하나로)
             bool buildBarrier = false;                 // 이 기록의 첫 빌드 앞 전역 배리어를 쳤음
             bool built = false;                        // 빌드를 기록함 → 노드 끝에서 넘김
 
             /// 리소스의 graphicsUse 에 이 기록의 번호를 찍습니다(병렬이면 목록에 모아 waitRecording 이 찍음 — RenderPassObject::markUsed 와 같음).
             void markUsed(uint64_t& graphicsUse) {
-                if(parallelJob) used.push_back(&graphicsUse);
+                if(parallelJob) used.pushBack(&graphicsUse);
                 else graphicsUse = serial;
             }
 
@@ -7730,7 +7730,7 @@ namespace yr {
                 const size_t n = builds.size();
                 // 스크래치: 묶음 하나, 칸마다 장치 정렬
                 const VkDeviceSize align = ctx->rq.scratchAlignment;
-                std::vector<VkDeviceSize> offsets(n);
+                Array<VkDeviceSize> offsets(n);
                 VkDeviceSize total = 0;
                 for(size_t i = 0; i < n; ++i) {
                     offsets[i] = alignUp(total, align);
@@ -7753,10 +7753,10 @@ namespace yr {
                 bai.buffer = scratch->buffer;
                 const VkDeviceAddress scratchAddress = ctx->rq.getBufferDeviceAddress(ctx->device, &bai);
 
-                std::vector<VkAccelerationStructureGeometryKHR> geometries(n);
-                std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(n);
-                std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges(n);
-                std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangePointers(n);
+                Array<VkAccelerationStructureGeometryKHR> geometries(n);
+                Array<VkAccelerationStructureBuildGeometryInfoKHR> infos(n);
+                Array<VkAccelerationStructureBuildRangeInfoKHR> ranges(n);
+                Array<const VkAccelerationStructureBuildRangeInfoKHR*> rangePointers(n);
                 size_t m = 0;
                 for(size_t i = 0; i < n; ++i) {
                     AccelObject* a = builds[i];
@@ -8028,7 +8028,7 @@ namespace yr {
         }
         a->built = true;
         a->builtBatch = ctx->rq.batch;
-        d->builds.push_back(a);
+        d->builds.pushBack(a);
     }
 
     void ComputeGraph::execute() {
@@ -8139,8 +8139,8 @@ namespace yr {
         };
 
         if(parallel) {
-            ctx->activeJobs.push_back(d);
-            ctx->pendingNodes.push_back({ sl.cmd, serial, {} });
+            ctx->activeJobs.pushBack(d);
+            ctx->pendingNodes.pushBack({ sl.cmd, serial, {} });
             ctx->pool->push(body, d);
             return;
         }
@@ -8148,7 +8148,7 @@ namespace yr {
         ctx->recordingSerial = serial;
         body(d);
         ctx->recording = false;
-        ctx->pendingNodes.push_back({ sl.cmd, serial, std::move(ctx->rides) });
+        ctx->pendingNodes.pushBack({ sl.cmd, serial, std::move(ctx->rides) });
         ctx->rides.clear();
         submitPending();
     }
@@ -8286,7 +8286,7 @@ namespace yr {
         d->rec.cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
         vkEndCommandBuffer(sl.cmd);
         ctx->recording = false;
-        ctx->pendingNodes.push_back({ sl.cmd, serial, std::move(ctx->rides) });
+        ctx->pendingNodes.pushBack({ sl.cmd, serial, std::move(ctx->rides) });
         ctx->rides.clear();
         submitPending();
     }
@@ -8763,7 +8763,7 @@ namespace yr {
         node.wait = sl.acquired;
         node.waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         node.signal = p->rendered[index];
-        ctx->pendingNodes.push_back(std::move(node));
+        ctx->pendingNodes.pushBack(std::move(node));
         r = submitPending();
         if(r != VK_SUCCESS) {
             // 실행되지 않음(submitPending 이 번호를 정리함). acquire 세마포어는 신호된 채라 새로 만들고, 스왑체인은 다음 프레임에 다시 만듦.

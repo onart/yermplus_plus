@@ -46,7 +46,7 @@
 #include <memory>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
 #include "yr_ui_element.h"
@@ -147,7 +147,7 @@ namespace yr::ui {
         struct PointerState {
             int64_t pointer;
             /// 호버 사슬(맞은 리프 → 위로 최상위까지).
-            std::vector<Element*> hover;
+            Array<Element*> hover;
             /// 독점한 성분(없으면 nullptr).
             Element* capture;
             /// 마지막 자리(대상 좌표 — 누름·움직임·뗌).
@@ -191,8 +191,8 @@ namespace yr::ui {
         std::unique_ptr<Element> top_;
         std::unordered_map<std::string_view, Element*> ids_;
         /// 스타일 규칙의 색인(선택자의 id > 첫 클래스 > 종류 중 하나를 열쇠로).
-        std::vector<StyleRef> styleRefs_;
-        std::unordered_map<std::string_view, std::vector<uint32_t>> byId_, byClass_, byType_;
+        Array<StyleRef> styleRefs_;
+        std::unordered_map<std::string_view, Array<uint32_t>> byId_, byClass_, byType_;
         Rect target_;
         float userScale_ = 1;
         int32_t layer_ = 0;
@@ -206,15 +206,15 @@ namespace yr::ui {
         /// 변환(그리기·적중 상태)을 다시 셀 것.
         bool placeDirty_ = true;
         // ---- 입력 ----
-        std::vector<Layer> layers_;
-        std::vector<PointerState> pointers_;
+        Array<Layer> layers_;
+        Array<PointerState> pointers_;
         Element* focus_ = nullptr;
         /// 이벤트 처리 깊이와 공개 입력 함수 깊이(InputScope).
         uint32_t dispatching_ = 0;
         uint32_t inputDepth_ = 0;
-        std::vector<Element*> pendingRemovals_;
+        Array<Element*> pendingRemovals_;
         /// 이번 놓기에서 사각형이 바뀐 성분 중 setArrangeNotify 를 켠 것(update 끝에 onArranged).
-        std::vector<Element*> arranged_;
+        Array<Element*> arranged_;
         /// key 로 본 수식키: 1 왼 Shift, 2 오른 Shift, 4 왼 Control, 8 오른 Control.
         uint8_t modifiers_ = 0;
         /// 끌기 짐(beginDrag). 시작한 성분이 없으면 끄는 중이 아님.

@@ -965,7 +965,7 @@ namespace yr {
             if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }   // 다음 실행에서 다시
             YR_DEBUG_ALERT("ToneMapper: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
         }
-        cache.push_back({ layout, std::move(p) });
+        cache.pushBack({ layout, std::move(p) });
     }
 
     void ToneMapper::record(RenderPass& pass_) {
@@ -1187,7 +1187,7 @@ namespace yr {
                 YR_DEBUG_ALERT("DeferredLighting: forward+ 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
         }
-        cache.push_back(std::move(c));
+        cache.pushBack(std::move(c));
     }
 
     void DeferredLighting::record(RenderPass& pass) {
@@ -1317,7 +1317,7 @@ namespace yr {
             if (Graphics::lastResult() == GfxResult::DEVICE_LOST) { return; }
             YR_DEBUG_ALERT("ProbeIndirectLighting: 파이프라인을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
         }
-        cache.push_back(std::move(c));
+        cache.pushBack(std::move(c));
     }
 
     void ProbeIndirectLighting::record(RenderPass& pass) {

@@ -61,7 +61,7 @@ namespace yr {
         };
     }
 
-    std::vector<uint8_t> readAsset(const char* path) {
+    Array<uint8_t> readAsset(const char* path) {
         std::ifstream f(assetPath(path), std::ios::binary | std::ios::ate);
         if (!f) {
             LOGWITH("Failed to open asset:", path);
@@ -74,7 +74,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::TOO_LARGE);
             return {};
         }
-        std::vector<uint8_t> data(static_cast<size_t>(size));
+        Array<uint8_t> data(static_cast<size_t>(size));
         f.seekg(0);
         if (size > 0 && !f.read(reinterpret_cast<char*>(data.data()), size)) {
             LOGWITH("Failed to read asset:", path);

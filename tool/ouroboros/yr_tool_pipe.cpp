@@ -22,8 +22,8 @@ namespace yr::tool {
 
         /// 파이프 보안(지금 사용자만 — 12-5). 수명은 PipeServer 와 같음.
         struct Security {
-            std::vector<uint8_t> user;
-            std::vector<uint8_t> acl;
+            Array<uint8_t> user;
+            Array<uint8_t> acl;
             SECURITY_DESCRIPTOR sd{};
             SECURITY_ATTRIBUTES sa{};
         };
@@ -38,7 +38,7 @@ namespace yr::tool {
         HANDLE pipe = INVALID_HANDLE_VALUE;
         HANDLE outEvent = nullptr;
         std::mutex outMutex;
-        std::vector<std::string> outbox;
+        Array<std::string> outbox;
         std::atomic<bool> alive{ true };
         std::thread thread;
     };
@@ -73,7 +73,7 @@ namespace yr::tool {
             return w;
         };
         auto currentUser = [] {
-            std::vector<uint8_t> buf;
+            Array<uint8_t> buf;
             HANDLE token = nullptr;
             if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) { return buf; }
             DWORD len = 0;
@@ -163,14 +163,14 @@ namespace yr::tool {
                             clients_.erase(clients_.begin() + ptrdiff_t(i));
                         }
                     }
-                    clients_.push_back(c);
+                    clients_.pushBack(c);
                 }
                 Client* cp = c.get();
                 c->thread = std::thread([this, cp, stop] {
                     OVERLAPPED rov{}, wov{};
                     rov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
                     wov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-                    std::vector<char> buf(1 << 16);
+                    Array<char> buf(1 << 16);
                     std::string message;
                     bool reading = false, open = true;
                     while (open) {
@@ -197,7 +197,7 @@ namespace yr::tool {
                             else { open = false; }
                         }
                         else if (w == WAIT_OBJECT_0 + 1) {
-                            std::vector<std::string> out;
+                            Array<std::string> out;
                             {
                                 std::lock_guard<std::mutex> lock(cp->outMutex);
                                 out.swap(cp->outbox);
@@ -252,7 +252,7 @@ namespace yr::tool {
         if (!thread_.joinable()) { return; }
         SetEvent(HANDLE(stopEvent_));
         thread_.join();
-        std::vector<std::shared_ptr<Client>> all;
+        Array<std::shared_ptr<Client>> all;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             all.swap(clients_);
@@ -275,18 +275,18 @@ namespace yr::tool {
             if (c->id != client || !c->alive) { continue; }
             {
                 std::lock_guard<std::mutex> l(c->outMutex);
-                c->outbox.push_back(std::move(line));
+                c->outbox.pushBack(std::move(line));
             }
             SetEvent(c->outEvent);
             return;
         }
     }
 
-    std::vector<uint64_t> PipeServer::clients() const {
-        std::vector<uint64_t> out;
+    Array<uint64_t> PipeServer::clients() const {
+        Array<uint64_t> out;
         std::lock_guard<std::mutex> lock(mutex_);
         for (const std::shared_ptr<Client>& c : clients_) {
-            if (c->alive) { out.push_back(c->id); }
+            if (c->alive) { out.pushBack(c->id); }
         }
         return out;
     }
@@ -305,7 +305,7 @@ namespace yr::tool {
             return w;
         };
         auto currentUser = [] {
-            std::vector<uint8_t> buf;
+            Array<uint8_t> buf;
             HANDLE token = nullptr;
             if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) { return buf; }
             DWORD len = 0;
@@ -328,7 +328,7 @@ namespace yr::tool {
         // 서버가 같은 사용자인지(다른 사용자가 먼저 만든 이름에 붙지 않게)
         PSID owner = nullptr;
         PSECURITY_DESCRIPTOR sd = nullptr;
-        const std::vector<uint8_t> user = currentUser();
+        const Array<uint8_t> user = currentUser();
         const bool same = GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS && owner
                           && !user.empty() && EqualSid(owner, reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid);
         if (sd) { LocalFree(sd); }
@@ -354,7 +354,7 @@ namespace yr::tool {
             close();
             return false;
         }
-        std::vector<char> buf(1 << 16);
+        Array<char> buf(1 << 16);
         for (;;) {
             n = 0;
             const BOOL r = ReadFile(HANDLE(pipe_), buf.data(), DWORD(buf.size()), &n, nullptr);

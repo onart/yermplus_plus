@@ -21,7 +21,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../core/yr_array.h"
 
 // glad 는 GL 4.0 + 확장으로 만들어져 있어 4.4 코어에만 있는 상수가 빠져 있습니다.
 #ifndef GL_MAX_VERTEX_ATTRIB_STRIDE
@@ -159,7 +159,7 @@ namespace yr {
             uint32_t debugMessages = 0;      // KHR_debug 로 받은 메시지 수(실측용)
             // ---- 리소스 ----
             LiveList live;
-            std::vector<GLObject*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
+            Array<GLObject*> samplers;   // 같은 옵션이면 다시 씀(놓일 때 빼냄)
             /// push 상수의 UBO(SHADER_GL_PUSH_BINDING). 바뀌었으면 그리기 직전에 그림자를 통째로 올립니다.
             GLuint pushBuffer = 0;
             uint8_t pushShadow[SHADER_PUSH_CONSTANT_MAX]{};
@@ -190,8 +190,8 @@ namespace yr {
                 bool depth24 = false;                      // D24 정수(32비트 칸의 위 24비트, GL_UNSIGNED_INT_24_8) → float32 로 풀어 줌
                 ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
             };
-            std::vector<ReadbackStaging> freeStaging;      // 다시 쓸 읽기용 버퍼(링, 넷까지)
-            std::vector<PendingReadback> readbacks;        // 요청 순서
+            Array<ReadbackStaging> freeStaging;      // 다시 쓸 읽기용 버퍼(링, 넷까지)
+            Array<PendingReadback> readbacks;        // 요청 순서
             /// 서브패스 일부만 돈 렌더 패스 사슬(yr_gfx_pass.h 사슬 절). 다른 노드·프레임 끝이 남은 서브패스를 빈 채로 돌려 닫습니다.
             ChainObject* openChain = nullptr;
             RenderPassChain openChainRef;   // 열려 있는 동안 사슬을 살려 둠
@@ -564,7 +564,7 @@ namespace yr {
         b->indexCount = o.indices ? o.indexCount : 0;
 
         // 처음 내용(고정이면 필수). 정점과 인덱스를 한 덩어리로 모읍니다.
-        std::vector<uint8_t> bytes;
+        Array<uint8_t> bytes;
         if(o.vertices) {
             bytes.assign(size, 0);
             std::memcpy(bytes.data(), o.vertices, vertexBytes);
@@ -658,7 +658,7 @@ namespace yr {
             return {};
         }
         // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride. 없으면 0
-        std::vector<uint8_t> init(size, 0);
+        Array<uint8_t> init(size, 0);
         if(o.initialData) {
             for(uint32_t i = 0; i < o.count; ++i) {
                 std::memcpy(init.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
@@ -761,7 +761,7 @@ namespace yr {
             return {};
         }
         // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트, 버퍼는 칸마다 stride. 없으면 0
-        std::vector<uint8_t> init(size, 0);
+        Array<uint8_t> init(size, 0);
         if(o.initialData) {
             for(uint32_t i = 0; i < o.count; ++i) {
                 std::memcpy(init.data() + size_t(b->elementStride) * i, static_cast<const uint8_t*>(o.initialData) + size_t(o.size) * i, o.size);
@@ -931,7 +931,7 @@ namespace yr {
         }
         s->generation = ctx->generation;
         ctx->live.link(s.get());
-        ctx->samplers.push_back(s.get());
+        ctx->samplers.pushBack(s.get());
         detail::setGfxResult(GfxResult::OK);
         return Sampler(s.release());
     }
@@ -1168,8 +1168,8 @@ namespace yr {
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
-            std::vector<ShaderVertexInput> vertexInputs;
-            std::vector<ShaderCombinedPair> pairs;   // 결합 쌍 표(파이프라인이 유닛마다 텍스처·샘플러를 정할 때 씀)
+            Array<ShaderVertexInput> vertexInputs;
+            Array<ShaderCombinedPair> pairs;   // 결합 쌍 표(파이프라인이 유닛마다 텍스처·샘플러를 정할 때 씀)
             uint32_t inputAttachmentMask = 0;        // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
 
             ~ShaderModuleObject() override { releaseGpu(); }
@@ -1217,7 +1217,7 @@ namespace yr {
         m->pushSize = blob.pushConstantSize();
         uint32_t pairCount = 0;
         const ShaderCombinedPair* pairs = blob.combinedPairs(&pairCount);
-        m->pairs.assign(pairs, pairs + pairCount);
+        m->pairs.assign(pairs, pairCount);
         // 단계 한도: UBO 블록 수(push 포함), 텍스처 유닛 수, 저장 블록 수, 이미지 수. 정점·조각·컴퓨트만 봅니다(나머지 단계는 파이프라인
         // 인터페이스가 아직 없음).
         if(stage == ShaderStage::VERTEX || stage == ShaderStage::FRAGMENT || stage == ShaderStage::COMPUTE) {
@@ -1257,7 +1257,7 @@ namespace yr {
         m->inputAttachmentMask = blob.inputAttachmentMask();
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
-        m->vertexInputs.assign(inputs, inputs + inputCount);
+        m->vertexInputs.assign(inputs, inputCount);
 
         m->generation = ctx->generation;
         ctx->live.link(m.get());
@@ -1372,7 +1372,7 @@ namespace yr {
             uint32_t pushSize = 0;                   // 단계 중 큰 쪽
             bool declared[SHADER_SET_COUNT]{};       // 어느 단계든 선언한 세트(빈 레이아웃이 아닌 것)
             ShaderSetLayout sets[SHADER_SET_COUNT]{};   // 단계를 합친 레이아웃(세트와 대조)
-            std::vector<UnitBinding> units;
+            Array<UnitBinding> units;
             StorageBindings storage;                 // 읽기만 하는 저장 리소스(그래픽스 단계의 쓰기는 거름)
             // ---- VAO 에 지금 묶인 버퍼(serial). 같으면 다시 묶지 않음 ----
             uint64_t boundVertex = 0, boundInstance = 0, boundIndex = 0;
@@ -1721,7 +1721,7 @@ namespace yr {
                     UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(first + k), pair.samplerSet, input, uint16_t(samplerFirst) };
                     auto it = std::find_if(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; });
                     if(it == p->units.end()) {
-                        p->units.push_back(u);
+                        p->units.pushBack(u);
                     }
                     else if(it->samplerSet == SHADER_NO_REGISTER) {
                         it->samplerSet = u.samplerSet;   // 샘플러 없는 짝은 다른 단계의 실제 샘플러를 따름
@@ -1803,7 +1803,7 @@ namespace yr {
             uint32_t pushSize = 0;
             bool declared[SHADER_SET_COUNT]{};
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
-            std::vector<UnitBinding> units;   // 결합 쌍마다(그래픽스 파이프라인과 같은 꼴)
+            Array<UnitBinding> units;   // 결합 쌍마다(그래픽스 파이프라인과 같은 꼴)
             StorageBindings storage;
 
             ~ComputePipelineObject() override { releaseGpu(); }
@@ -1858,7 +1858,7 @@ namespace yr {
                 + csm->sets[pair.textureSet].count[static_cast<uint32_t>(ShaderResourceType::COMBINED_SAMPLER)] + textureFirst;
             for(uint32_t k = 0; k < pair.arraySize; ++k) {
                 const UnitBinding u{ uint8_t(base + k), pair.textureSet, uint16_t(textureFirst + k), pair.samplerSet, false, uint16_t(samplerFirst) };
-                if(std::none_of(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; })) p->units.push_back(u);
+                if(std::none_of(p->units.begin(), p->units.end(), [&](const UnitBinding& e) { return e.unit == u.unit; })) p->units.pushBack(u);
             }
         }
         while(glGetError() != GL_NO_ERROR) {}
@@ -1935,15 +1935,15 @@ namespace yr {
         /// 불변 세트. 묶은 리소스의 참조를 쥐고, 그리기 때 넘길 GL 이름·serial 을 같은 순서로 모아 둡니다.
         struct SetObject : GLObject {
             ShaderSetLayout layout{};                         // 타입별 개수·읽기 전용 표시(파이프라인과 대조)
-            std::vector<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
-            std::vector<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
-            std::vector<Texture> textures;                    // SAMPLED_TEXTURE 자리
-            std::vector<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
-            std::vector<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
-            std::vector<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
-            std::vector<Texture> storageTextures;             // STORAGE_TEXTURE 자리
-            std::vector<uint32_t> storageMips;                // 위와 나란한 밉(storageTextureMips, spec-04r G10)
-            std::vector<Texture> inputAttachments;            // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
+            Array<UniformBuffer> uniformBuffers;        // STATIC_UBO 자리
+            Array<UniformBuffer> dynamicUniformBuffers; // DYNAMIC_UBO 자리
+            Array<Texture> textures;                    // SAMPLED_TEXTURE 자리
+            Array<Sampler> samplers;                    // SAMPLER 자리(생략했으면 텍스처마다 기본 샘플러)
+            Array<StorageBuffer> storageBuffers;        // STATIC_STORAGE 자리
+            Array<StorageBuffer> dynamicStorageBuffers; // DYNAMIC_STORAGE 자리
+            Array<Texture> storageTextures;             // STORAGE_TEXTURE 자리
+            Array<uint32_t> storageMips;                // 위와 나란한 밉(storageTextureMips, spec-04r G10)
+            Array<Texture> inputAttachments;            // INPUT_ATTACHMENT 자리(사슬 첨부 — 폴백은 같은 픽셀 텍스처 읽기)
             bool writesStorage = false;                       // 셰이더가 쓰는 저장 자리가 있음(컴퓨트 노드가 끝에서 넘김)
 
             void releaseGpu() override {}   // 쥔 것은 각 리소스의 핸들(각자 놓임)
@@ -1956,7 +1956,7 @@ namespace yr {
                 const SetObject& so = *sets[s];
                 const size_t nu = so.dynamicUniformBuffers.size();
                 for(uint32_t pass = 0; pass < 2; ++pass) {
-                    const std::vector<StorageBuffer>& list = pass ? so.dynamicStorageBuffers : so.storageBuffers;
+                    const Array<StorageBuffer>& list = pass ? so.dynamicStorageBuffers : so.storageBuffers;
                     uint32_t p = point[s][pass];
                     for(size_t i = 0; i < list.size(); ++i, ++p) {
                         auto b = static_cast<const BufferObject*>(list[i].get());
@@ -2068,7 +2068,7 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::UBO_DYNAMIC_FLAG);
                     return {};
                 }
-                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).push_back(*list[i]);
+                (dynamicSlot ? s->dynamicUniformBuffers : s->uniformBuffers).pushBack(*list[i]);
             }
         }
         for(uint32_t i = 0; i < o.textureCount; ++i) {
@@ -2083,8 +2083,8 @@ namespace yr {
                 detail::setGfxResult(GfxResult::MISMATCH, GfxReason::SAMPLE_TYPE);
                 return {};
             }
-            s->textures.push_back(*o.textures[i]);
-            if(defaultSamplers) s->samplers.push_back(t->defaultSampler);
+            s->textures.pushBack(*o.textures[i]);
+            if(defaultSamplers) s->samplers.pushBack(t->defaultSampler);
         }
         for(uint32_t i = 0; i < o.samplerCount; ++i) {
             const auto sm = o.samplers[i] ? static_cast<const SamplerObject*>(o.samplers[i]->get()) : nullptr;
@@ -2092,7 +2092,7 @@ namespace yr {
                 detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
                 return {};
             }
-            s->samplers.push_back(*o.samplers[i]);
+            s->samplers.pushBack(*o.samplers[i]);
         }
         // 저장 버퍼: 정적·동적 자리는 dynamic 표시와, 셰이더가 쓰는(readonly 가 아닌) 자리는 writable 버퍼와 맞아야 함
         for(uint32_t pass = 0; pass < 2; ++pass) {
@@ -2116,7 +2116,7 @@ namespace yr {
                     detail::setGfxResult(GfxResult::MISMATCH, GfxReason::STORAGE_WRITABLE_FLAG);
                     return {};
                 }
-                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).push_back(*list[i]);
+                (dynamicSlot ? s->dynamicStorageBuffers : s->storageBuffers).pushBack(*list[i]);
                 s->writesStorage = s->writesStorage || slotWrites;
             }
         }
@@ -2160,16 +2160,16 @@ namespace yr {
                 detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_STORAGE);
                 return {};
             }
-            s->storageTextures.push_back(*o.storageTextures[i]);
-            s->storageMips.push_back(mip);
+            s->storageTextures.pushBack(*o.storageTextures[i]);
+            s->storageMips.pushBack(mip);
         }
         s->writesStorage = s->writesStorage
             || (o.storageTextureCount && desc.storageTextureAccess != static_cast<uint8_t>(ShaderStorageAccess::READ_ONLY));
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
-            if((inputMask >> a) & 1u) s->inputAttachments.push_back(chain->colors[a]);
+            if((inputMask >> a) & 1u) s->inputAttachments.pushBack(chain->colors[a]);
         }
         if(inputMask & detail::CHAIN_INPUT_DEPTH_BIT) {   // 깊이 입력: 배열의 마지막 칸(텍스처로 읽음)
-            s->inputAttachments.push_back(chain->depth);
+            s->inputAttachments.pushBack(chain->depth);
         }
 
         s->generation = ctx->generation;
@@ -2785,7 +2785,7 @@ namespace yr {
             // 이 패스의 타깃을 읽는 세트(피드백 루프 — GL 에서 정의되지 않은 동작)는 알리고 건너뜀(세트가 바뀔 때만 봄)
             if(p->checked[s] != w.set) {
                 // 사슬 서브패스의 패스는 모든 첨부를 들지만 FBO 에 붙은 것은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
-                for(const std::vector<Texture>* list : { &so.textures, &so.inputAttachments }) {
+                for(const Array<Texture>* list : { &so.textures, &so.inputAttachments }) {
                     for(const Texture& t : *list) {
                         bool own = p->depth && (!p->chain || p->chainDepth) && t.get() == p->depth.get();
                         for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = (!p->chain || ((p->chainWrites >> i) & 1u)) && t.get() == p->colors[i].get();
@@ -3048,7 +3048,7 @@ namespace yr {
             /// need 바이트가 드는 읽기용 버퍼를 고릅니다(없으면 만듦). 실패하면 GL 오류.
             GLenum open(uint64_t need) {
                 while(glGetError() != GL_NO_ERROR) {}   // submit 이 옮기기의 오류만 보게
-                std::vector<GLContext::ReadbackStaging>& pool = ctx->freeStaging;
+                Array<GLContext::ReadbackStaging>& pool = ctx->freeStaging;
                 size_t best = pool.size();
                 for(size_t i = 0; i < pool.size(); ++i) {
                     if(pool[i].capacity >= need && (best == pool.size() || pool[i].capacity < pool[best].capacity)) best = i;
@@ -3074,7 +3074,7 @@ namespace yr {
                 const GLenum err = glGetError();
                 GLsync fence = err == GL_NO_ERROR ? glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0) : nullptr;
                 if(!fence) {
-                    ctx->freeStaging.push_back(staging);
+                    ctx->freeStaging.pushBack(staging);
                     const GfxResult r = err == GL_OUT_OF_MEMORY ? GfxResult::OUT_OF_DEVICE_MEMORY : GfxResult::BACKEND_ERROR;
                     detail::setGfxResult(r, int64_t(err));
                     return detail::failReadback(callback, user, r);
@@ -3088,7 +3088,7 @@ namespace yr {
                 p.staging = staging;
                 p.depth24 = depth24;
                 p.meta = meta;
-                ctx->readbacks.push_back(p);
+                ctx->readbacks.pushBack(p);
                 detail::setGfxResult(GfxResult::OK);
                 return { p.ticket };
             }
@@ -3407,8 +3407,8 @@ namespace yr {
     void detail::pollReadbacks() {
         if(!ctx) return;
         // 끝난 것(또는 잃은 것)을 요청 순서대로 떼어 낸 뒤 부릅니다. 콜백 안에서 새 읽기를 요청해도 됩니다(다음 펌프에서).
-        std::vector<GLContext::PendingReadback> done;
-        std::vector<GLContext::PendingReadback>& v = ctx->readbacks;
+        Array<GLContext::PendingReadback> done;
+        Array<GLContext::PendingReadback>& v = ctx->readbacks;
         for(size_t i = 0; i < v.size();) {
             bool finished = v[i].lost;
             if(!finished) {
@@ -3417,12 +3417,12 @@ namespace yr {
                 finished = s != GL_TIMEOUT_EXPIRED;
             }
             if(finished) {
-                done.push_back(v[i]);
+                done.pushBack(v[i]);
                 v.erase(v.begin() + static_cast<ptrdiff_t>(i));
             }
             else ++i;
         }
-        std::vector<uint8_t> packed;
+        Array<uint8_t> packed;
         for(GLContext::PendingReadback& p : done) {
             ReadbackResult res = p.meta;
             bool mapped = false;
@@ -3457,7 +3457,7 @@ namespace yr {
             if(mapped && ctx) glUnmapNamedBuffer(p.staging.buffer);
             if(p.fence && ctx) glDeleteSync(p.fence);
             if(p.staging.buffer && ctx) {
-                if(ctx->freeStaging.size() < 4) ctx->freeStaging.push_back(p.staging);   // 링: 넷까지
+                if(ctx->freeStaging.size() < 4) ctx->freeStaging.pushBack(p.staging);   // 링: 넷까지
                 else glDeleteBuffers(1, &p.staging.buffer);
             }
         }
@@ -3617,7 +3617,7 @@ namespace yr {
 
         // 6. 일회성 복사(copyColorAfter·copyDepthAfter): 복사 노드와 같은 기록. 이 실행이 소비합니다
         if(!copyRequests.empty()) {
-            std::vector<detail::PassCopyRequest> copies;
+            Array<detail::PassCopyRequest> copies;
             copies.swap(copyRequests);
             for(const detail::PassCopyRequest& q : copies) {
                 CopyTargetObject* t = liveCopyTarget(q.target.get());

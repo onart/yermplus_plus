@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <vector>
 
 #include <spirv_cross.hpp>
 
@@ -89,7 +88,7 @@ namespace yrsc {
                         v.location = static_cast<uint8_t>(location++);
                         v.components = static_cast<uint8_t>(t.vecsize);
                         v.baseType = base;
-                        out->vertexInputs.push_back(v);
+                        out->vertexInputs.pushBack(v);
                     }
                 }
             }
@@ -107,9 +106,9 @@ namespace yrsc {
                 return a.set != b.set ? a.set < b.set : a.binding < b.binding;
             });
             for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
-                std::vector<LayoutResource*> byType[yr::SHADER_RESOURCE_TYPE_COUNT];
+                yr::Array<LayoutResource*> byType[yr::SHADER_RESOURCE_TYPE_COUNT];
                 for(LayoutResource& r : out->resources) {
-                    if(r.set == s) { byType[static_cast<uint32_t>(r.type)].push_back(&r); }
+                    if(r.set == s) { byType[static_cast<uint32_t>(r.type)].pushBack(&r); }
                 }
                 bool setOk = true;
                 for(uint32_t t = 0; t < yr::SHADER_RESOURCE_TYPE_COUNT; ++t) {
@@ -218,7 +217,7 @@ namespace yrsc {
         return false;
     }
 
-    bool reflectLayout(const std::string& path, const std::vector<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack) {
+    bool reflectLayout(const std::string& path, const yr::Array<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack) {
         *out = Layout{};
         out->stage = stage;
         for(yr::ShaderSetLayout& s : out->sets) {
@@ -226,7 +225,7 @@ namespace yrsc {
             std::fill(std::begin(s.d3d12Register), std::end(s.d3d12Register), yr::SHADER_NO_REGISTER);
         }
 
-        spirv_cross::Compiler comp(spirv);
+        spirv_cross::Compiler comp(spirv.data(), spirv.size());
         spirv_cross::ShaderResources res = comp.get_shader_resources();
 
         bool ok = true;
@@ -245,7 +244,7 @@ namespace yrsc {
                 std::fprintf(stderr, "%s: 블록 '%s' 가 %u 바이트 — 정적 UBO 는 65535 바이트 이하여야 합니다.\n", path.c_str(), blockName.c_str(), lr.blockSize);
                 ok = false;
             }
-            out->resources.push_back(lr);
+            out->resources.pushBack(lr);
         }
         for(const spirv_cross::Resource& r : res.storage_buffers) {
             std::string blockName = comp.get_name(r.base_type_id);
@@ -254,7 +253,7 @@ namespace yrsc {
             LayoutResource lr;
             ok = readResource(path, comp, r, type, true, &lr) && ok;
             lr.readonly = comp.get_buffer_block_flags(r.id).get(spv::DecorationNonWritable);
-            out->resources.push_back(lr);
+            out->resources.pushBack(lr);
         }
         auto readImages = [&](const spirv_cross::SmallVector<spirv_cross::Resource>& list, yr::ShaderResourceType type) {
             for(const spirv_cross::Resource& r : list) {
@@ -277,7 +276,7 @@ namespace yrsc {
                                  path.c_str(), r.name.c_str());
                     ok = false;
                 }
-                out->resources.push_back(lr);
+                out->resources.pushBack(lr);
             }
         };
         readImages(res.sampled_images, yr::ShaderResourceType::COMBINED_SAMPLER);
@@ -285,7 +284,7 @@ namespace yrsc {
         for(const spirv_cross::Resource& r : res.separate_samplers) {
             LayoutResource lr;
             ok = readResource(path, comp, r, yr::ShaderResourceType::SAMPLER, false, &lr) && ok;
-            out->resources.push_back(lr);
+            out->resources.pushBack(lr);
         }
         // 저장 텍스처는 2D·2D 배열·3D(다중 표본 아님)만, 포맷 한정자는 엔진 포맷과 맞는 것만 받습니다(3D 는 spec-09b RT3a, 2D 배열은 spec-04r G10).
         for(const spirv_cross::Resource& r : res.storage_images) {
@@ -318,7 +317,7 @@ namespace yrsc {
                 std::fprintf(stderr, "%s: '%s' 가 readonly 이면서 writeonly 입니다.\n", path.c_str(), r.name.c_str());
                 ok = false;
             }
-            out->resources.push_back(lr);
+            out->resources.pushBack(lr);
         }
         // 정수 텍스처는 texelFetch 로만 읽습니다(spec-04r G10c — 정수는 거를 수 없음). 샘플러와 짝지은 쓰임(texture·textureLod·textureGather·
         // textureSize(sampler2D(…)) 등)이 있으면 굽지 않습니다. 짝은 SPIRV-Cross 의 결합 쌍으로 보고, 샘플러 없는 쓰임은 가짜 샘플러와 짝입니다.
@@ -328,7 +327,7 @@ namespace yrsc {
                 anyInteger = anyInteger || (lr.type == yr::ShaderResourceType::SAMPLED_TEXTURE && lr.sampleType != yr::ShaderBaseType::FLOAT);
             }
             if(anyInteger) {
-                spirv_cross::Compiler pairs(spirv);
+                spirv_cross::Compiler pairs(spirv.data(), spirv.size());
                 const uint32_t dummy = pairs.build_dummy_sampler_for_combined_images();
                 pairs.build_combined_image_samplers();
                 for(const spirv_cross::CombinedImageSampler& c : pairs.get_combined_image_samplers()) {
@@ -344,13 +343,13 @@ namespace yrsc {
         for(const spirv_cross::Resource& r : res.subpass_inputs) {
             LayoutResource lr;
             ok = readResource(path, comp, r, yr::ShaderResourceType::INPUT_ATTACHMENT, false, &lr) && ok;
-            out->resources.push_back(lr);
+            out->resources.pushBack(lr);
         }
         // 가속 구조(TLAS)는 ray query 셰이더(#pragma yr_ray_query)만 씁니다. 표시는 main 이 봅니다(대상이 SPIR-V·DXIL 로 좁아짐).
         for(const spirv_cross::Resource& r : res.acceleration_structures) {
             LayoutResource lr;
             ok = readResource(path, comp, r, yr::ShaderResourceType::ACCELERATION_STRUCTURE, false, &lr) && ok;
-            out->resources.push_back(lr);
+            out->resources.pushBack(lr);
         }
         if(!ok) { return false; }
 
@@ -374,10 +373,10 @@ namespace yrsc {
         return !checkPack || checkTightPack(path, out);
     }
 
-    uint32_t supportedTargets(const Layout& layout, std::vector<std::string>* why) {
+    uint32_t supportedTargets(const Layout& layout, yr::Array<std::string>* why) {
         uint32_t mask = (1u << yr::SHADER_TARGET_COUNT) - 1;
         auto drop = [&](uint32_t bits, const char* reason) {
-            if(mask & bits) { why->push_back(reason); }
+            if(mask & bits) { why->pushBack(reason); }
             mask &= ~bits;
         };
         const uint32_t D3D = bit(yr::ShaderTarget::DXBC) | bit(yr::ShaderTarget::DXIL);
@@ -428,7 +427,7 @@ namespace yrsc {
         return mask;
     }
 
-    bool applyDepthLoads(const std::string& path, const std::vector<std::pair<uint32_t, uint32_t>>& loads, Layout* layout) {
+    bool applyDepthLoads(const std::string& path, const yr::Array<std::pair<uint32_t, uint32_t>>& loads, Layout* layout) {
         for(const auto& load : loads) {
             const LayoutResource* found = nullptr;
             for(const LayoutResource& r : layout->resources) {

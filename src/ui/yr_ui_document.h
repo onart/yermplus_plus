@@ -22,7 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "yr_ui_binding.h"
 #include "yr_ui_xml.h"
@@ -55,7 +55,7 @@ namespace yr::ui {
         static Result parse(const char* text, size_t size, Document* out, uint32_t* line);
 
         /// 의존 애셋(스타일 순서대로 먼저, 그다음 문자열 표, 그다음 요소들의 글꼴·아틀라스. 중복 없음).
-        void dependencies(std::vector<AssetId>* out) const;
+        void dependencies(Array<AssetId>* out) const;
         /// 의존을 묶은 뒤(binding 이 찼을 때) 스타일·문자열 표를 찾습니다.
         Result attachDependencies();
 
@@ -64,7 +64,7 @@ namespace yr::ui {
         float referenceWidth() const noexcept { return referenceWidth_; }
         float referenceHeight() const noexcept { return referenceHeight_; }
         /// 묶인 스타일(문서에 적은 순서). 묶기 전에는 비어 있습니다.
-        const std::vector<const StyleSheet*>& styles() const noexcept { return styles_; }
+        const Array<const StyleSheet*>& styles() const noexcept { return styles_; }
         /// 묶인 문자열 표. 없거나 묶기 전에는 nullptr.
         const StringTable* strings() const noexcept { return strings_; }
         /// 경로로 글꼴·아틀라스. 문서의 의존을 먼저, 그다음 스타일들의 의존을 봅니다. 없으면 nullptr.
@@ -76,7 +76,7 @@ namespace yr::ui {
         XmlTree tree_;
         float referenceWidth_ = 0;
         float referenceHeight_ = 0;
-        std::vector<const StyleSheet*> styles_;
+        Array<const StyleSheet*> styles_;
         const StringTable* strings_ = nullptr;
         AssetBinding binding_;
     };

@@ -16,7 +16,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 using namespace yr;
 
@@ -42,8 +42,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::MATERIAL;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = std::string;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             out->assign(bytes.begin(), bytes.end());
             *detail = 77;
             return *out != "bad";
@@ -59,10 +59,10 @@ namespace yr {
 
 class MemoryPack {
 public:
-    void add(AssetType type, const char* path, std::string bytes) { files.push_back({ type, path, std::move(bytes) }); }
+    void add(AssetType type, const char* path, std::string bytes) { files.pushBack({ type, path, std::move(bytes) }); }
     bool attach() {
         // 항목은 (타입, 경로) 순.
-        std::vector<size_t> order(files.size());
+        Array<size_t> order(files.size());
         for (size_t i = 0; i < order.size(); ++i) { order[i] = i; }
         auto less = [&](size_t a, size_t b) {
             return files[a].type != files[b].type ? uint32_t(files[a].type) < uint32_t(files[b].type) : files[a].path < files[b].path;
@@ -74,7 +74,7 @@ public:
         }
         std::string paths = "t";
         paths.push_back('\0');
-        std::vector<PackEntry> entries;
+        Array<PackEntry> entries;
         std::string region;
         for (size_t i : order) {
             PackEntry e{};
@@ -88,7 +88,7 @@ public:
             e.offset = region.size();
             e.size = files[i].bytes.size();
             region += files[i].bytes;
-            entries.push_back(e);
+            entries.pushBack(e);
         }
         PackFileHeader h{};
         h.magic = PACK_FILE_MAGIC;
@@ -120,8 +120,8 @@ public:
     }
 private:
     struct File { AssetType type; std::string path; std::string bytes; };
-    std::vector<File> files;
-    std::vector<uint8_t> bytes;
+    Array<File> files;
+    Array<uint8_t> bytes;
 };
 
 /// CPU 사본만 있는 삼각형 하나짜리 .yrmesh(경계 [-1, 1]³ 중 z 는 [0, 2]).
@@ -192,15 +192,15 @@ struct ModelNodeSpec {
     float r[4];
     float s[3];
 };
-static std::string cpuModel(const std::vector<std::pair<std::string, uint32_t>>& meshes, const std::vector<std::string>& slots,
-                            const std::vector<ModelNodeSpec>& nodes) {
+static std::string cpuModel(const Array<std::pair<std::string, uint32_t>>& meshes, const Array<std::string>& slots,
+                            const Array<ModelNodeSpec>& nodes) {
     std::string strings;
     auto addString = [&](const std::string& x, uint32_t* off, uint32_t* len) {
         *off = uint32_t(strings.size());
         *len = uint32_t(x.size());
         strings += x;
     };
-    std::vector<ModelFileMesh> fm;
+    Array<ModelFileMesh> fm;
     uint32_t firstSlot = 0;
     for (const auto& m : meshes) {
         ModelFileMesh x{};
@@ -208,15 +208,15 @@ static std::string cpuModel(const std::vector<std::pair<std::string, uint32_t>>&
         x.firstSlot = firstSlot;
         x.slotCount = m.second;
         firstSlot += m.second;
-        fm.push_back(x);
+        fm.pushBack(x);
     }
-    std::vector<ModelFileSlot> fs;
+    Array<ModelFileSlot> fs;
     for (const std::string& p : slots) {
         ModelFileSlot x{};
         addString(p, &x.pathOffset, &x.pathLength);
-        fs.push_back(x);
+        fs.pushBack(x);
     }
-    std::vector<ModelFileNode> fn;
+    Array<ModelFileNode> fn;
     for (const ModelNodeSpec& n : nodes) {
         ModelFileNode x{};
         addString(n.name, &x.nameOffset, &x.nameLength);
@@ -225,7 +225,7 @@ static std::string cpuModel(const std::vector<std::pair<std::string, uint32_t>>&
         std::memcpy(x.translation, n.t, sizeof(x.translation));
         std::memcpy(x.rotation, n.r, sizeof(x.rotation));
         std::memcpy(x.scale, n.s, sizeof(x.scale));
-        fn.push_back(x);
+        fn.pushBack(x);
     }
     ModelFileHeader h{ MODEL_FILE_MAGIC, MODEL_FILE_VERSION, uint32_t(fm.size()), uint32_t(fs.size()), uint32_t(fn.size()), uint32_t(strings.size()) };
     std::string out;
@@ -269,18 +269,18 @@ static bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
 
 /// tests/gpu/block_lighting.cpp·block_deferred.cpp·block_shadow.cpp 의 makeQuads 사본(블록이 바뀌면 같이 바꿈).
 struct BlockV { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-static void blockQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces, std::vector<BlockV>* vtx, std::vector<uint16_t>* idx) {
+static void blockQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces, Array<BlockV>* vtx, Array<uint16_t>* idx) {
     for (int f = 0; f < faces; ++f) {
         const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
         const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };
         const uint16_t b = uint16_t(vtx->size());
-        for (int i = 0; i < 4; ++i) { vtx->push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+        for (int i = 0; i < 4; ++i) { vtx->pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
         const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
         idx->insert(idx->end(), q, q + 6);
     }
 }
 /// block_shadow.cpp 의 makeBox(lighting·deferred 의 상자도 같은 식).
-static void blockBox(const vec3& h, std::vector<BlockV>* vtx, std::vector<uint16_t>* idx) {
+static void blockBox(const vec3& h, Array<BlockV>* vtx, Array<uint16_t>* idx) {
     const vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
     const vec3 ns[6] = { X, X * -1.0f, Y, Y * -1.0f, Z, Z * -1.0f };
     const vec3 us[6] = { Y * h.y, Z * h.z, Z * h.z, X * h.x, X * h.x, Y * h.y };
@@ -289,11 +289,11 @@ static void blockBox(const vec3& h, std::vector<BlockV>* vtx, std::vector<uint16
     blockQuads(cs, us, vs, ns, 6, vtx, idx);
 }
 
-static bool sameBytes(const char* path, const std::vector<BlockV>& bv, const std::vector<uint16_t>& bi) {
+static bool sameBytes(const char* path, const Array<BlockV>& bv, const Array<uint16_t>& bi) {
     BuiltinShape s;
     if (!BuiltinShape::parse(path, &s)) { std::printf("  parse failed: %s\n", path); return false; }
-    std::vector<BuiltinShape::Vertex> v;
-    std::vector<uint16_t> i;
+    Array<BuiltinShape::Vertex> v;
+    Array<uint16_t> i;
     s.build(&v, &i);
     static_assert(sizeof(BuiltinShape::Vertex) == sizeof(BlockV) && sizeof(BlockV) == 48, "48B vertex");
     const bool ok = v.size() == bv.size() && i == bi && std::memcmp(v.data(), bv.data(), v.size() * sizeof(BlockV)) == 0;
@@ -306,8 +306,8 @@ static void testShapeBytes() {
     const vec3 boxes[4] = { vec3(0.6f, 0.6f, 0.6f), vec3(0.5f, 0.5f, 0.5f), vec3(0.4f, 1.25f, 0.4f), vec3(0.3f, 0.5f, 12.0f) };
     const char* boxPaths[4] = { "yr:box 0.6 0.6 0.6", "yr:box 0.5 0.5 0.5", "yr:box 0.4 1.25 0.4", "yr:box  0.3 0.5   12" };
     for (int k = 0; k < 4; ++k) {
-        std::vector<BlockV> bv;
-        std::vector<uint16_t> bi;
+        Array<BlockV> bv;
+        Array<uint16_t> bi;
         blockBox(boxes[k], &bv, &bi);
         CHECK(sameBytes(boxPaths[k], bv, bi));
     }
@@ -315,16 +315,16 @@ static void testShapeBytes() {
     const float floors[2][2] = { { 10, 15 }, { 20, 31 } };
     const char* floorPaths[2] = { "yr:plane 10 15", "yr:plane 20 31" };
     for (int k = 0; k < 2; ++k) {
-        std::vector<BlockV> bv;
-        std::vector<uint16_t> bi;
+        Array<BlockV> bv;
+        Array<uint16_t> bi;
         const vec3 c(0, 0, 0), u(0, 0, floors[k][1]), v(floors[k][0], 0, 0), n(0, 1, 0);
         blockQuads(&c, &u, &v, &n, 1, &bv, &bi);
         CHECK(sameBytes(floorPaths[k], bv, bi));
     }
     // 세운 판: deferred 의 pane (0.9, 0.7)
     {
-        std::vector<BlockV> bv;
-        std::vector<uint16_t> bi;
+        Array<BlockV> bv;
+        Array<uint16_t> bi;
         const vec3 c(0, 0, 0), u(0, 0.7f, 0), v(0.9f, 0, 0), n(0, 0, -1);
         blockQuads(&c, &u, &v, &n, 1, &bv, &bi);
         CHECK(sameBytes("yr:quad 0.9 0.7", bv, bi));
@@ -333,8 +333,8 @@ static void testShapeBytes() {
     {
         BuiltinShape s;
         CHECK(BuiltinShape::parse("yr:sphere 2 8 4", &s) && s.kind == BuiltinShape::Kind::SPHERE && s.slices == 8 && s.stacks == 4);
-        std::vector<BuiltinShape::Vertex> v;
-        std::vector<uint16_t> i;
+        Array<BuiltinShape::Vertex> v;
+        Array<uint16_t> i;
         s.build(&v, &i);
         CHECK(v.size() == 9 * 5 && i.size() == 8 * 4 * 6);
         bool unit = true, outward = true;

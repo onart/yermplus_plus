@@ -12,7 +12,7 @@
 #include <mutex>
 #include <future>
 #include <functional>
-#include <vector>
+#include "../core/yr_array.h"
 #include <string>
 #include <algorithm>
 #include <iterator>
@@ -89,7 +89,7 @@ namespace yr {
     /// 손조합 창의 조합기(spec-08a P6). 메인 스레드(dispatch·cancelComposition)에서만 씁니다.
     struct HandComposition{
         detail::HangulComposer composer;
-        std::vector<char32_t> committed;   // 조합기가 낸 확정(publish 가 비움)
+        Array<char32_t> committed;   // 조합기가 낸 확정(publish 가 비움)
         /// 확정을 문자로 내고 조합 중 음절을 입력 상태에 맞춥니다.
         void publish(detail::InputState& s){
             for(char32_t c : committed) detail::inputText(s, c);
@@ -128,12 +128,12 @@ namespace yr {
     static WindowValue* mainWindowH = nullptr;
 
     namespace {
-        std::vector<WindowEvent> eventsA;   // 이벤트 스레드만
-        std::vector<WindowEvent> eventsB;   // 공유. eventsMtx
-        std::vector<WindowEvent> eventsC;   // 메인 스레드만
+        Array<WindowEvent> eventsA;   // 이벤트 스레드만
+        Array<WindowEvent> eventsB;   // 공유. eventsMtx
+        Array<WindowEvent> eventsC;   // 메인 스레드만
         std::mutex eventsMtx;
-        std::vector<WindowValue*> liveWindows;   // 이벤트 스레드가 아는 창(크기 최신값 넘김용)
-        std::vector<WindowValue*> openWindows;   // 메인 스레드가 아는 창(클립보드 요청을 창마다 채움)
+        Array<WindowValue*> liveWindows;   // 이벤트 스레드가 아는 창(크기 최신값 넘김용)
+        Array<WindowValue*> openWindows;   // 메인 스레드가 아는 창(클립보드 요청을 창마다 채움)
         GLFWcursor* cursorCache[size_t(CursorShape::COUNT)] = {};   // 이벤트 스레드만. 새로 glfwInit 할 때 비움(glfwTerminate 가 커서를 부숨)
 
         inline void logGLFWError(const char* desc){
@@ -147,7 +147,7 @@ namespace yr {
         void queueLatest(){
             for(WindowValue* v : liveWindows){
                 if(!v->sizeDirty) continue;
-                WindowEvent& e = eventsA.emplace_back(WindowEvent::Type::SIZE, v);
+                WindowEvent& e = eventsA.emplaceBack(WindowEvent::Type::SIZE, v);
                 e.payload.size = { v->pendingWidth, v->pendingHeight };
                 v->sizeDirty = false;
             }
@@ -158,11 +158,11 @@ namespace yr {
         std::thread guiThread;
         std::thread::id guiThreadId;
         std::mutex commandsMtx;
-        std::vector<std::function<void()>> commands;
+        Array<std::function<void()>> commands;
         bool stopping = false;   // 이벤트 스레드만 읽고 씀(명령 안에서 세움)
 
         void runCommands(){
-            std::vector<std::function<void()>> todo;
+            Array<std::function<void()>> todo;
             {
                 std::lock_guard lock(commandsMtx);
                 todo.swap(commands);
@@ -186,7 +186,7 @@ namespace yr {
                 queueLatest();
                 if(!eventsA.empty()){
                     std::lock_guard lock(eventsMtx);
-                    eventsB.insert(eventsB.end(), std::make_move_iterator(eventsA.begin()), std::make_move_iterator(eventsA.end()));
+                    for(WindowEvent& e : eventsA) eventsB.pushBack(std::move(e));
                 }
                 eventsA.clear();
                 glfwWaitEvents();
@@ -213,7 +213,7 @@ namespace yr {
             auto result = task.get_future();
             {
                 std::lock_guard lock(commandsMtx);
-                commands.emplace_back([&task]{ task(); });
+                commands.emplaceBack([&task]{ task(); });
             }
             glfwPostEmptyEvent();
             return result.get();
@@ -240,48 +240,48 @@ namespace yr {
     }
 
     static void keyCallback(GLFWwindow* p, int key, int scancode, int action, int modifiers){
-        eventsA.emplace_back(WindowEvent::Type::KEY, valueOf(p)).payload.key = { key, scancode, action, modifiers };
+        eventsA.emplaceBack(WindowEvent::Type::KEY, valueOf(p)).payload.key = { key, scancode, action, modifiers };
     }
 
     static void charCallback(GLFWwindow* p, unsigned int codepoint){
-        eventsA.emplace_back(WindowEvent::Type::TEXT, valueOf(p)).payload.codepoint = codepoint;
+        eventsA.emplaceBack(WindowEvent::Type::TEXT, valueOf(p)).payload.codepoint = codepoint;
     }
 
     static void mouseButtonCallback(GLFWwindow* p, int button, int action, int modifiers){
-        eventsA.emplace_back(WindowEvent::Type::MOUSE_BUTTON, valueOf(p)).payload.mouseButton = { button, action, modifiers };
+        eventsA.emplaceBack(WindowEvent::Type::MOUSE_BUTTON, valueOf(p)).payload.mouseButton = { button, action, modifiers };
     }
 
     static void mousePosCallback(GLFWwindow* p, double x, double y){
-        eventsA.emplace_back(WindowEvent::Type::MOUSE_POS, valueOf(p)).payload.mousePos = { x, y };
+        eventsA.emplaceBack(WindowEvent::Type::MOUSE_POS, valueOf(p)).payload.mousePos = { x, y };
     }
 
     static void scrollCallback(GLFWwindow* p, double x, double y){
-        eventsA.emplace_back(WindowEvent::Type::SCROLL, valueOf(p)).payload.scroll = { x, y };
+        eventsA.emplaceBack(WindowEvent::Type::SCROLL, valueOf(p)).payload.scroll = { x, y };
     }
 
     static void windowFocusCallback(GLFWwindow* p, int focused){
-        eventsA.emplace_back(WindowEvent::Type::FOCUS, valueOf(p)).payload.on = focused != 0;
+        eventsA.emplaceBack(WindowEvent::Type::FOCUS, valueOf(p)).payload.on = focused != 0;
     }
 
     static void windowMinimizedCallback(GLFWwindow* p, int minimized){
-        eventsA.emplace_back(WindowEvent::Type::MINIMIZE, valueOf(p)).payload.on = minimized != 0;
+        eventsA.emplaceBack(WindowEvent::Type::MINIMIZE, valueOf(p)).payload.on = minimized != 0;
     }
 
     static void windowPosCallback(GLFWwindow* p, int x, int y){
-        eventsA.emplace_back(WindowEvent::Type::POS, valueOf(p)).payload.pos = { x, y };
+        eventsA.emplaceBack(WindowEvent::Type::POS, valueOf(p)).payload.pos = { x, y };
     }
 
     static void windowMaximizeCallback(GLFWwindow* p, int maximized){
-        eventsA.emplace_back(WindowEvent::Type::MAXIMIZE, valueOf(p)).payload.on = maximized != 0;
+        eventsA.emplaceBack(WindowEvent::Type::MAXIMIZE, valueOf(p)).payload.on = maximized != 0;
     }
 
     static void windowCloseCallback(GLFWwindow* p){
-        eventsA.emplace_back(WindowEvent::Type::CLOSE, valueOf(p));
+        eventsA.emplaceBack(WindowEvent::Type::CLOSE, valueOf(p));
     }
 
     static void dropCallback(GLFWwindow* p, int count, const char** paths){
         for(int i = 0; i < count; ++i){
-            eventsA.emplace_back(WindowEvent::Type::DROP, valueOf(p)).payload.path = new std::filesystem::path(std::filesystem::u8path(paths[i]));
+            eventsA.emplaceBack(WindowEvent::Type::DROP, valueOf(p)).payload.path = new std::filesystem::path(std::filesystem::u8path(paths[i]));
         }
     }
 
@@ -443,7 +443,7 @@ namespace yr {
                 break;
             case WindowEvent::Type::DROP:
                 LOGWITH((uint64_t)v->handle, "drop", e.payload.path->u8string());
-                v->input.droppedFiles.push_back(e.payload.path->u8string());
+                v->input.droppedFiles.pushBack(e.payload.path->u8string());
                 break;
         }
     }
@@ -526,7 +526,7 @@ namespace yr {
         glfwSetWindowMaximizeCallback(window, windowMaximizeCallback);
         glfwSetWindowCloseCallback(window, windowCloseCallback);
         glfwSetDropCallback(window, dropCallback);
-        liveWindows.push_back(v);
+        liveWindows.pushBack(v);
         if(!options.hidden) glfwShowWindow(window);   // 숨긴 창은 보이지 않고 포커스도 받지 않습니다(active false 로 시작)
         v->active = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;   // 이후 변화는 FOCUS 레코드로
         return v;
@@ -564,7 +564,7 @@ namespace yr {
             return pWindow(nullptr);
         }
         WindowValue::GLFWinstances++;
-        openWindows.push_back(v);
+        openWindows.pushBack(v);
         detail::notifyResize(v->input, v->width, v->height);   // 첫 크기는 기록만
         if(!mainWindowH) mainWindowH = v;
         return pWindow(v);
@@ -647,7 +647,7 @@ namespace yr {
 #else
         glfwPollEvents();
         queueLatest();
-        eventsC.insert(eventsC.end(), std::make_move_iterator(eventsA.begin()), std::make_move_iterator(eventsA.end()));
+        for(WindowEvent& e : eventsA) eventsC.pushBack(std::move(e));
         eventsA.clear();
 #endif
         detail::beginInputFrame();
@@ -809,10 +809,10 @@ namespace yr {
         return p && WV->maximized;
     }
 
-    std::vector<MonitorInfo> Window::monitors(){
+    Array<MonitorInfo> Window::monitors(){
         if(WindowValue::GLFWinstances == 0u) return {};
         return onGuiThread([]{
-            std::vector<MonitorInfo> out;
+            Array<MonitorInfo> out;
             int count = 0;
             GLFWmonitor** list = glfwGetMonitors(&count);
             GLFWmonitor* primary = glfwGetPrimaryMonitor();
@@ -837,7 +837,7 @@ namespace yr {
 
     int Window::monitorIndex() const {
         if(!p || !WV->positionable) return -1;
-        const std::vector<MonitorInfo> list = monitors();
+        const Array<MonitorInfo> list = monitors();
         return pickMonitor(list.data(), list.size(), WV->posX, WV->posY, WV->width, WV->height);
     }
 
@@ -970,7 +970,7 @@ namespace yr {
             bi.bmiHeader.biBitCount = 32;
             bi.bmiHeader.biCompression = BI_RGB;
             const int maskRows = info.hbmColor ? h : h * 2;
-            std::vector<uint32_t> mask(size_t(w) * size_t(maskRows)), color;
+            Array<uint32_t> mask(size_t(w) * size_t(maskRows)), color;
             bi.bmiHeader.biHeight = -maskRows;   // 위에서 아래로
             const bool maskOk = GetDIBits(dc, info.hbmMask, 0, UINT(maskRows), mask.data(), &bi, DIB_RGB_COLORS) != 0;
             bool colorOk = false;
@@ -981,7 +981,7 @@ namespace yr {
             }
             ReleaseDC(nullptr, dc);
             if(maskOk && (colorOk || !info.hbmColor)){
-                std::vector<unsigned char> rgba(n * 4);
+                Array<unsigned char> rgba(n * 4);
                 bool anyAlpha = false;
                 for(size_t i = 0; colorOk && i < n; ++i) anyAlpha = anyAlpha || (color[i] >> 24) != 0;
                 for(size_t i = 0; i < n; ++i){

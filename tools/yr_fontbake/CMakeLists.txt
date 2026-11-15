@@ -43,6 +43,8 @@ set(YRFB_EXT ${CMAKE_CURRENT_LIST_DIR}/../../externals)
 get_filename_component(YRFB_EXT ${YRFB_EXT} ABSOLUTE)
 set(YRFB_ENGINE_FONT ${CMAKE_CURRENT_LIST_DIR}/../../src/font)
 get_filename_component(YRFB_ENGINE_FONT ${YRFB_ENGINE_FONT} ABSOLUTE)
+set(YRFB_ENGINE_CORE ${CMAKE_CURRENT_LIST_DIR}/../../src/core)
+get_filename_component(YRFB_ENGINE_CORE ${YRFB_ENGINE_CORE} ABSOLUTE)
 
 find_package(Threads REQUIRED)
 
@@ -105,8 +107,10 @@ target_link_libraries(yrfb_basisu_encoder PUBLIC Threads::Threads)
 add_executable(yr_fontbake
     yr_fontbake.cpp
     ${YRFB_ENGINE_FONT}/yr_font_format.h
+    ${YRFB_ENGINE_CORE}/yr_array.cpp
+    ${YRFB_ENGINE_CORE}/yr_log.cpp
 )
-target_include_directories(yr_fontbake PRIVATE ${YRFB_ENGINE_FONT})
+target_include_directories(yr_fontbake PRIVATE ${YRFB_ENGINE_FONT} ${YRFB_ENGINE_CORE})
 target_include_directories(yr_fontbake SYSTEM PRIVATE ${YRFB_EXT}/stb)
 target_link_libraries(yr_fontbake PRIVATE yrfb_basisu_encoder Threads::Threads)
 # 외부 헤더의 경고는 끄고(/external:W0) 도구 코드만 /W4 로 봅니다.

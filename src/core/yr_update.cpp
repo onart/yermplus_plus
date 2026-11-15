@@ -3,7 +3,7 @@
 #include "yr_system.h"
 #include "yr_frame_stats.h"
 
-#include <vector>
+#include "yr_array.h"
 #include <algorithm>
 #ifndef NDEBUG
 #   include <atomic>
@@ -30,8 +30,8 @@ namespace yr {
         ns logicalNow{};        // 지금 실행 중인 호출의 논리 시각. 호출 밖에서는 마지막 프레임의 끝.
         uint32_t nextSeq = 0;
 
-        std::vector<UpdateSlot*> heap;      // 최소 힙. (due, priority, seq) 오름차순
-        std::vector<UpdateSlot*> perFrame;  // 주기 0. (priority, seq) 정렬 유지
+        Array<UpdateSlot*> heap;      // 최소 힙. (due, priority, seq) 오름차순
+        Array<UpdateSlot*> perFrame;  // 주기 0. (priority, seq) 정렬 유지
         bool perFrameDirty = false;
         bool noPresent = false;             // 이번 update 에 notifyNoPresent 가 불렸음
 
@@ -84,14 +84,14 @@ namespace yr {
         internal->seq = nextSeq++;
 
         if(internal->period == ns::zero()){
-            perFrame.push_back(internal);
+            perFrame.pushBack(internal);
             perFrameDirty = true;
             return;
         }
         // 첫 due 는 "등록 시점의 논리 시각 + period". 그 시각이 분할 불변이므로 첫 due 도
         // 불변입니다. 프레임의 끝을 기준으로 잡으면 프레임 경계가 위상에 새어 들어옵니다.
         internal->due = logicalNow + internal->period;
-        heap.push_back(internal);
+        heap.pushBack(internal);
         std::push_heap(heap.begin(), heap.end(), Later{});
     }
 
@@ -114,7 +114,7 @@ namespace yr {
         while(!heap.empty() && heap.front()->due < frameEnd){
             std::pop_heap(heap.begin(), heap.end(), Later{});
             UpdateSlot* s = heap.back();
-            heap.pop_back();
+            heap.popBack();
 
             if(!s->owner){ delete s; continue; }   // 묘비 회수
 
@@ -122,7 +122,7 @@ namespace yr {
             s->due += s->period;                   // at + period. = now + period 로 쓰면 위상이 드리프트합니다
 
             // update() 가 새 Updatee 를 등록하거나 자기를 파괴할 수 있으므로 먼저 되돌립니다.
-            heap.push_back(s);
+            heap.pushBack(s);
             std::push_heap(heap.begin(), heap.end(), Later{});
 
             logicalNow = at;                       // 이 호출의 논리 시각
@@ -160,7 +160,7 @@ namespace yr {
             while(!heap.empty() && !heap.front()->owner){
                 std::pop_heap(heap.begin(), heap.end(), Later{});
                 delete heap.back();
-                heap.pop_back();
+                heap.popBack();
             }
             auto until = wallStart + IDLE_INTERVAL;
             if(!heap.empty()){
@@ -183,8 +183,8 @@ namespace yr {
             if(s->owner){ LOGWITH("Updatee", (void*)s->owner, "should have been destroyed"); }
             delete s;
         }
-        std::vector<UpdateSlot*>{}.swap(heap);
-        std::vector<UpdateSlot*>{}.swap(perFrame);
+        Array<UpdateSlot*>{}.swap(heap);
+        Array<UpdateSlot*>{}.swap(perFrame);
         perFrameDirty = false;
         noPresent = false;
         logicalNow = ns::zero();

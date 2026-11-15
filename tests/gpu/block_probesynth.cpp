@@ -35,7 +35,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -176,7 +176,7 @@ namespace yr {
                     return false;
                 }
                 const uint8_t* img = static_cast<const uint8_t*>(r.data);
-                std::vector<uint8_t> covered(size_t(W) * H, 0);
+                Array<uint8_t> covered(size_t(W) * H, 0);
                 bool ok = true;
                 for (const Place& p : PLACES) {
                     if (p.kind == 3 && !storage3D) { continue; }
@@ -351,7 +351,7 @@ namespace yr {
 
                 // 시험 컴퓨트: 기록 원본(CPU) → ProbeGI 기록, 안쪽 irradiance, 클립맵
                 const uint32_t cols = PW / TILE, rows = PH / TILE;
-                std::vector<Record> recs(size_t(cols) * rows);
+                Array<Record> recs(size_t(cols) * rows);
                 for (uint32_t ty = 0; ty < rows; ++ty) for (uint32_t tx = 0; tx < cols; ++tx) {
                     Record& r = recs[size_t(ty) * cols + tx];
                     const uint32_t band = tileBand(tx);
@@ -564,7 +564,7 @@ namespace yr {
                 YR_LOG("[probesynth] 2D with depth 2: %s result %u\n", t ? "made" : "empty", unsigned(Graphics::lastResult()));
                 failuresOk = failuresOk && bad2d;
                 if (Graphics::supportsFormat(TextureFormat::BC7_UNORM, FormatUsage::SAMPLED)) {
-                    std::vector<uint8_t> blocks(16 * 2, 0);
+                    Array<uint8_t> blocks(16 * 2, 0);
                     TextureCreationOptions c;
                     c.type = TextureType::TEXTURE_3D;
                     c.format = TextureFormat::BC7_UNORM;
@@ -585,7 +585,7 @@ namespace yr {
             }
 
             bool makeTextures() {
-                std::vector<uint8_t> vol(size_t(VOL) * VOL * VOL * 4);
+                Array<uint8_t> vol(size_t(VOL) * VOL * VOL * 4);
                 for (uint32_t z = 0; z < VOL; ++z) for (uint32_t y = 0; y < VOL; ++y) for (uint32_t x = 0; x < VOL; ++x) {
                     for (int c = 0; c < 4; ++c) { vol[((size_t(z) * VOL + y) * VOL + x) * 4 + c] = volumeValue(x, y, z, c); }
                 }
@@ -597,7 +597,7 @@ namespace yr {
                 volume = Graphics::createTexture(vo);
                 if (!volume) { YR_LOG("[probesynth] 3D texture (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
 
-                std::vector<uint16_t> flat(size_t(FLAT) * FLAT * 2);
+                Array<uint16_t> flat(size_t(FLAT) * FLAT * 2);
                 for (uint32_t y = 0; y < FLAT; ++y) for (uint32_t x = 0; x < FLAT; ++x) {
                     flat[(size_t(y) * FLAT + x) * 2] = toHalf(float(x) / FLAT);
                     flat[(size_t(y) * FLAT + x) * 2 + 1] = toHalf(float(y) / FLAT);
@@ -727,7 +727,7 @@ namespace yr {
             uint32_t W = 0, H = 0;
             bool storage3D = false;
             bool failuresOk = true;
-            std::vector<uint8_t> cubeData;
+            Array<uint8_t> cubeData;
             Texture volume, flat2d, cube, filled;
             ShaderModule vert, frag, fillShader;
             Sampler linear, nearest;

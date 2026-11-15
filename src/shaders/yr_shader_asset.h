@@ -12,7 +12,7 @@
 
 #include <cstdint>
 #include <utility>
-#include <vector>
+#include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
 #include "yr_shader_blob.h"
@@ -21,7 +21,7 @@ namespace yr {
 
     /// 구운 셰이더 하나: 바이트와 그 위의 보기. 옮길 수만 있습니다(벡터를 옮겨도 버퍼가 그대로라 보기가 유효).
     struct ShaderAsset {
-        std::vector<uint8_t> bytes;
+        Array<uint8_t> bytes;
         ShaderBlob blob;
 
         ShaderAsset() = default;
@@ -36,8 +36,8 @@ namespace yr {
         static constexpr AssetType TYPE = AssetType::SHADER;
         static constexpr bool HAS_DEPENDENCIES = false;
         using Staged = ShaderAsset;
-        static bool dependencies(const std::vector<uint8_t>&, std::vector<AssetId>*, uint32_t*) { return true; }
-        static bool decode(std::vector<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+        static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
             out->bytes = std::move(bytes);
             const ShaderBlob::Result r = ShaderBlob::open(out->bytes.data(), out->bytes.size(), &out->blob);
             *detail = uint32_t(r);

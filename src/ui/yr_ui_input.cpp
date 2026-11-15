@@ -8,7 +8,7 @@ namespace yr::ui {
 
     void Input::add(Root* root) {
         if (!root || std::find(roots_.begin(), roots_.end(), root) != roots_.end()) { return; }
-        roots_.push_back(root);
+        roots_.pushBack(root);
     }
 
     void Input::remove(Root* root) {
@@ -18,7 +18,9 @@ namespace yr::ui {
 
     void Input::feed(Window& window) {
         // 높은 층부터, 같은 층이면 나중에 add 한 것부터.
-        std::vector<Root*> order(roots_.rbegin(), roots_.rend());
+        Array<Root*> order;
+        order.reserve(roots_.size());
+        for (size_t i = roots_.size(); i-- > 0;) { order.pushBack(roots_[i]); }
         std::stable_sort(order.begin(), order.end(), [](const Root* a, const Root* b) { return a->layer() > b->layer(); });
 
         // ---- 포인터 동작을 들어온 꼴대로 모읍니다 ----
@@ -28,25 +30,25 @@ namespace yr::ui {
             int64_t pointer;
             vec2 pos;
         };
-        std::vector<Action> acts;
+        Array<Action> acts;
         const vec2 cursor = window.cursorPos();
         const bool moved = !hasCursor_ || cursor.x != cursor_.x || cursor.y != cursor_.y;
         cursor_ = cursor;
         hasCursor_ = true;
-        if (moved) { acts.push_back(Action{ Act::MOVE, -1, cursor }); }
+        if (moved) { acts.pushBack(Action{ Act::MOVE, -1, cursor }); }
         static const MouseButton BUTTONS[3] = { MouseButton::LEFT, MouseButton::RIGHT, MouseButton::MIDDLE };
         for (int b = 0; b < 3; ++b) {
             const int64_t id = -1 - b;
             const bool down = window.isKeyDown(BUTTONS[b]), downNow = window.isKeyDownNow(BUTTONS[b]), upNow = window.isKeyUpNow(BUTTONS[b]);
-            if (b > 0 && moved && down && !downNow) { acts.push_back(Action{ Act::MOVE, id, cursor }); }
+            if (b > 0 && moved && down && !downNow) { acts.pushBack(Action{ Act::MOVE, id, cursor }); }
             if (downNow && upNow) {
                 // 같은 프레임에 둘 다: 지금 눌려 있으면 뗌 → 누름, 아니면 누름 → 뗌.
-                acts.push_back(Action{ down ? Act::UP : Act::DOWN, id, cursor });
-                acts.push_back(Action{ down ? Act::DOWN : Act::UP, id, cursor });
+                acts.pushBack(Action{ down ? Act::UP : Act::DOWN, id, cursor });
+                acts.pushBack(Action{ down ? Act::DOWN : Act::UP, id, cursor });
             }
-            else if (downNow) { acts.push_back(Action{ Act::DOWN, id, cursor }); }
-            else if (upNow) { acts.push_back(Action{ Act::UP, id, cursor }); }
-            if (b > 0 && upNow && !down) { acts.push_back(Action{ Act::LEAVE, id, cursor }); }
+            else if (downNow) { acts.pushBack(Action{ Act::DOWN, id, cursor }); }
+            else if (upNow) { acts.pushBack(Action{ Act::UP, id, cursor }); }
+            if (b > 0 && upNow && !down) { acts.pushBack(Action{ Act::LEAVE, id, cursor }); }
         }
         const ConstRange<Touch> touches = window.touches();
         for (size_t i = 0; i < touches.size() && i < size_t(Touch::MAX_TOUCHES); ++i) {
@@ -55,12 +57,12 @@ namespace yr::ui {
                 if (touchIds_[i] != t.id) {
                     // 새 터치(이 칸의 옛 터치는 뗌을 못 본 채 끝남)
                     if (touchIds_[i] >= 0) {
-                        acts.push_back(Action{ Act::UP, touchIds_[i], touchPos_[i] });
-                        acts.push_back(Action{ Act::LEAVE, touchIds_[i], touchPos_[i] });
+                        acts.pushBack(Action{ Act::UP, touchIds_[i], touchPos_[i] });
+                        acts.pushBack(Action{ Act::LEAVE, touchIds_[i], touchPos_[i] });
                     }
-                    acts.push_back(Action{ Act::DOWN, t.id, t.pos });
+                    acts.pushBack(Action{ Act::DOWN, t.id, t.pos });
                 }
-                else if (t.pos.x != touchPos_[i].x || t.pos.y != touchPos_[i].y) { acts.push_back(Action{ Act::MOVE, t.id, t.pos }); }
+                else if (t.pos.x != touchPos_[i].x || t.pos.y != touchPos_[i].y) { acts.pushBack(Action{ Act::MOVE, t.id, t.pos }); }
                 touchIds_[i] = t.id;
                 touchPos_[i] = t.pos;
             }
@@ -68,14 +70,14 @@ namespace yr::ui {
                 // 끝남. 누름을 준 터치가 뗌을 못 보고 끝났으면(또는 다른 터치로 바뀌었으면) 마지막 자리에서 뗌.
                 const bool upSeen = t.isUpNow() && touchIds_[i] == t.id;
                 if (touchIds_[i] >= 0 && !upSeen) {
-                    acts.push_back(Action{ Act::UP, touchIds_[i], touchPos_[i] });
-                    acts.push_back(Action{ Act::LEAVE, touchIds_[i], touchPos_[i] });
+                    acts.pushBack(Action{ Act::UP, touchIds_[i], touchPos_[i] });
+                    acts.pushBack(Action{ Act::LEAVE, touchIds_[i], touchPos_[i] });
                 }
                 if (t.isUpNow()) {
                     // 이번 프레임에 눌렀다 뗀 터치는 누름부터.
-                    if (!upSeen) { acts.push_back(Action{ Act::DOWN, t.id, t.pos }); }
-                    acts.push_back(Action{ Act::UP, t.id, t.pos });
-                    acts.push_back(Action{ Act::LEAVE, t.id, t.pos });
+                    if (!upSeen) { acts.pushBack(Action{ Act::DOWN, t.id, t.pos }); }
+                    acts.pushBack(Action{ Act::UP, t.id, t.pos });
+                    acts.pushBack(Action{ Act::LEAVE, t.id, t.pos });
                 }
                 touchIds_[i] = -1;
             }
@@ -107,7 +109,7 @@ namespace yr::ui {
                 }
                 if (a.act == Act::DOWN) {
                     eaten = r->pointerDown(a.pointer, a.pos);
-                    if (eaten) { owners_.push_back(Owner{ a.pointer, r }); }
+                    if (eaten) { owners_.pushBack(Owner{ a.pointer, r }); }
                 }
                 else if (a.act == Act::MOVE) { eaten = r->pointerMove(a.pointer, a.pos); }
                 else { eaten = r->pointerUp(a.pointer, a.pos); }
@@ -177,7 +179,7 @@ namespace yr::ui {
         const ConstRange<char32_t> comp = window.composingText();
         const uint32_t compCursor = window.composingCursor();
         if (compCursor != composingCursor_ || comp.size() != composing_.size() || !std::equal(comp.begin(), comp.end(), composing_.begin())) {
-            composing_.assign(comp.begin(), comp.end());
+            composing_.assign(comp.begin(), comp.size());
             composingCursor_ = compCursor;
             for (Root* r : order) {
                 if (r->compose(composing_.data(), uint32_t(composing_.size()), composingCursor_)) { break; }

@@ -37,8 +37,8 @@ namespace yr::detail {
         struct StageResult {
             AssetLoadResult result = AssetLoadResult::OK;
             uint32_t detail = 0;
-            std::vector<uint8_t> bytes;
-            std::vector<AssetId> deps;
+            Array<uint8_t> bytes;
+            Array<AssetId> deps;
             ErasedStaged* staged = nullptr;
         };
 
@@ -67,15 +67,15 @@ namespace yr::detail {
             ThreadPool::Ticket ticket = 0;   // 남은 work
             ErasedStaged* staged = nullptr;
             bool decoded = false;
-            std::vector<AssetId> depIds;
-            std::vector<Record*> depRecs;    // 아직 안 끝난 의존(끝나면 nullptr)
-            std::vector<ErasedRef*> depRefs; // 끝난 의존의 핸들
+            Array<AssetId> depIds;
+            Array<Record*> depRecs;    // 아직 안 끝난 의존(끝나면 nullptr)
+            Array<ErasedRef*> depRefs; // 끝난 의존의 핸들
             uint32_t pendingDeps = 0;
-            std::vector<std::pair<Record*, size_t>> dependents;   // 이 기록을 기다리는 (기록, 의존 번호)
-            std::vector<Order*> orders;
+            Array<std::pair<Record*, size_t>> dependents;   // 이 기록을 기다리는 (기록, 의존 번호)
+            Array<Order*> orders;
             ErasedWeak* weak = nullptr;
             /// 만들 때 쓴 의존 식별자(고쳐 쓰기를 켰을 때만 — 쓰는 쪽을 셈).
-            std::vector<AssetId> sources;
+            Array<AssetId> sources;
             ~Record() {
                 delete staged;
                 for (ErasedRef* r : depRefs) { delete r; }
@@ -123,9 +123,9 @@ namespace yr::detail {
             bool decoded = false, settled = false, failed = false;
             AssetLoadResult result = AssetLoadResult::OK;
             uint32_t detail = 0;
-            std::vector<AssetId> depIds;
-            std::vector<int> depShadow;         // 그 의존이 이 일감의 그림자면 그 번호, 아니면 -1
-            std::vector<ErasedRef*> depRefs;    // 일감 밖 의존의 핸들(주문으로 받음)
+            Array<AssetId> depIds;
+            Array<int> depShadow;         // 그 의존이 이 일감의 그림자면 그 번호, 아니면 -1
+            Array<ErasedRef*> depRefs;    // 일감 밖 의존의 핸들(주문으로 받음)
             uint32_t pending = 0;               // 아직 안 받은 일감 밖 의존
             ~Shadow() {
                 delete staged;
@@ -135,7 +135,7 @@ namespace yr::detail {
         };
         struct Job {
             AssetOrder id = 0;
-            std::vector<std::unique_ptr<Shadow>> shadows;
+            Array<std::unique_ptr<Shadow>> shadows;
             size_t remaining = 0;   // 아직 안 끝난 그림자
             bool finalized = false;
             std::function<void(const AssetReloadReport&)> done;
@@ -143,12 +143,12 @@ namespace yr::detail {
 
         AssetManagerCore* core;
         ThreadPool pool;
-        std::vector<std::pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
-        std::vector<ErasedLoader*> retiredLoaders;   // 바꾼 로더(불러오는 중인 기록이 아직 가리킬 수 있음)
+        Array<std::pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
+        Array<ErasedLoader*> retiredLoaders;   // 바꾼 로더(불러오는 중인 기록이 아직 가리킬 수 있음)
         std::map<std::pair<uint32_t, std::string>, std::unique_ptr<Record>> records;
-        std::vector<std::unique_ptr<Record>> graveyard;
+        Array<std::unique_ptr<Record>> graveyard;
         std::map<AssetOrder, std::unique_ptr<Order>> orders;
-        std::vector<AssetOrder> deliverable;         // 결과가 정해진 주문(정해진 순서)
+        Array<AssetOrder> deliverable;         // 결과가 정해진 주문(정해진 순서)
         AssetOrder nextOrder = 1;
         int64_t frame = 0;
         Pump* pumpTask = nullptr;
@@ -156,7 +156,7 @@ namespace yr::detail {
         bool shutting = false;
         /// 고쳐 쓰기를 켬(기록이 sources 를 듦).
         bool trackDeps = false;
-        std::vector<std::shared_ptr<Job>> jobs;
+        Array<std::shared_ptr<Job>> jobs;
 
         Impl(AssetManagerCore* core, uint32_t threads) : core(core), pool(threads) {}
 
@@ -206,7 +206,7 @@ namespace yr::detail {
             o->ref = ref;
             o->result = r;
             o->detail = detail;
-            deliverable.push_back(o->id);
+            deliverable.pushBack(o->id);
         }
 
         /// 주문 하나를 넣습니다(콜백을 부르거나 자리를 채움). 표에서 빼고 부릅니다(콜백 안에서 관리자를 다시 불러도 됨).
@@ -240,7 +240,7 @@ namespace yr::detail {
             rec->staged = nullptr;
             auto it = records.find({ uint32_t(rec->type), rec->path });
             if (it != records.end() && it->second.get() == rec) {
-                graveyard.push_back(std::move(it->second));
+                graveyard.pushBack(std::move(it->second));
                 records.erase(it);
             }
         }
@@ -270,10 +270,10 @@ namespace yr::detail {
 
         void failRecord(Record* rec, AssetLoadResult r, uint32_t detail) {
             if (rec->terminated) { return; }
-            std::vector<Order*> os;
+            Array<Order*> os;
             os.swap(rec->orders);
             for (Order* o : os) { complete(o, nullptr, r, detail); }
-            std::vector<std::pair<Record*, size_t>> ds;
+            Array<std::pair<Record*, size_t>> ds;
             ds.swap(rec->dependents);
             terminate(rec);   // 먼저 표에서 빼서, 아래 연쇄가 이 기록을 다시 만나도 멈추게
             for (auto& [d, i] : ds) {
@@ -292,10 +292,10 @@ namespace yr::detail {
             rec->depRefs.clear();
             delete rec->weak;
             rec->weak = ref->weak();
-            std::vector<Order*> os;
+            Array<Order*> os;
             os.swap(rec->orders);
             for (Order* o : os) { complete(o, ref->clone(), AssetLoadResult::OK, 0); }
-            std::vector<std::pair<Record*, size_t>> ds;
+            Array<std::pair<Record*, size_t>> ds;
             ds.swap(rec->dependents);
             for (auto& [d, i] : ds) {
                 d->depRecs[i] = nullptr;
@@ -324,10 +324,10 @@ namespace yr::detail {
         }
 
         /// from 의 아직 안 끝난 의존을 따라가 target 에 닿는가.
-        static bool reaches(Record* from, Record* target, std::vector<Record*>* seen) {
+        static bool reaches(Record* from, Record* target, Array<Record*>* seen) {
             if (from == target) { return true; }
             if (std::find(seen->begin(), seen->end(), from) != seen->end()) { return false; }
-            seen->push_back(from);
+            seen->pushBack(from);
             for (Record* d : from->depRecs) {
                 if (d && reaches(d, target, seen)) { return true; }
             }
@@ -420,10 +420,10 @@ namespace yr::detail {
             }
             // 디코드를 먼저 넣고(의존의 work 와 동시에 돌게) 의존을 청합니다.
             ErasedLoader* loader = rec->loader;
-            auto* bytes = new std::vector<uint8_t>(std::move(res->bytes));
+            auto* bytes = new Array<uint8_t>(std::move(res->bytes));
             rec->ticket = pool.post([loader, bytes]() -> variant8 {
                 auto* r = new StageResult;
-                std::unique_ptr<std::vector<uint8_t>> b(bytes);
+                std::unique_ptr<Array<uint8_t>> b(bytes);
                 r->staged = loader->decode(std::move(*b), &r->detail);
                 if (!r->staged) { r->result = AssetLoadResult::DECODE; }
                 return variant8(static_cast<void*>(r));
@@ -454,14 +454,14 @@ namespace yr::detail {
                     rec->depRefs[i] = alive;
                     continue;
                 }
-                std::vector<Record*> seen;
+                Array<Record*> seen;
                 if (reaches(d, rec, &seen)) {
                     YR_DEBUG_ALERT("asset dependency cycle:", uint32_t(rec->type), rec->path, "->", uint32_t(id.type), id.path);
                     failRecord(rec, AssetLoadResult::CYCLE, 0);
                     abandonIfUnused(d);
                     break;
                 }
-                d->dependents.push_back({ rec, i });
+                d->dependents.pushBack({ rec, i });
                 rec->depRecs[i] = d;
                 ++rec->pendingDeps;
             }
@@ -497,10 +497,10 @@ namespace yr::detail {
         }
 
         /// 주문의 의존 나무에서 남은 work 를 모두 모읍니다.
-        static void pendingTickets(Record* rec, std::vector<Record*>* seen, std::vector<ThreadPool::Ticket>* out) {
+        static void pendingTickets(Record* rec, Array<Record*>* seen, Array<ThreadPool::Ticket>* out) {
             if (!rec || std::find(seen->begin(), seen->end(), rec) != seen->end()) { return; }
-            seen->push_back(rec);
-            if (rec->ticket) { out->push_back(rec->ticket); }
+            seen->pushBack(rec);
+            if (rec->ticket) { out->pushBack(rec->ticket); }
             for (Record* d : rec->depRecs) { pendingTickets(d, seen, out); }
         }
 
@@ -516,8 +516,8 @@ namespace yr::detail {
                     return true;
                 }
                 // 나무의 work 중 먼저 끝나는 것부터 넘깁니다(하나에 묶여 있으면 다른 가지의 다음 단계를 못 넣음).
-                std::vector<Record*> seen;
-                std::vector<ThreadPool::Ticket> tickets;
+                Array<Record*> seen;
+                Array<ThreadPool::Ticket> tickets;
                 pendingTickets(o->rec, &seen, &tickets);
                 if (tickets.empty() || pool.finishAny(tickets) == 0) {
                     YR_DEBUG_ALERT("asset order has no pending work:", id);
@@ -588,10 +588,10 @@ namespace yr::detail {
                 return;
             }
             ErasedLoader* loader = s->loader;
-            auto* bytes = new std::vector<uint8_t>(std::move(res->bytes));
+            auto* bytes = new Array<uint8_t>(std::move(res->bytes));
             s->ticket = pool.post([loader, bytes]() -> variant8 {
                 auto* r = new StageResult;
-                std::unique_ptr<std::vector<uint8_t>> b(bytes);
+                std::unique_ptr<Array<uint8_t>> b(bytes);
                 r->staged = loader->decode(std::move(*b), &r->detail);
                 if (!r->staged) { r->result = AssetLoadResult::DECODE; }
                 return variant8(static_cast<void*>(r));
@@ -654,7 +654,7 @@ namespace yr::detail {
             AssetReloadReport report;
             const size_t n = job->shadows.size();
             // 사슬: 그림자 사이 의존으로 묶음
-            std::vector<size_t> root(n);
+            Array<size_t> root(n);
             for (size_t i = 0; i < n; ++i) { root[i] = i; }
             auto find = [&](size_t i) {
                 while (root[i] != i) { i = root[i] = root[root[i]]; }
@@ -665,15 +665,15 @@ namespace yr::detail {
                     if (k >= 0) { root[find(i)] = find(size_t(k)); }
                 }
             }
-            std::vector<uint8_t> chainFailed(n, 0);
+            Array<uint8_t> chainFailed(n, 0);
             for (size_t i = 0; i < n; ++i) {
                 if (job->shadows[i]->failed) { chainFailed[find(i)] = 1; }
             }
             for (size_t c = 0; c < n; ++c) {
                 if (find(c) != c || chainFailed[c]) { continue; }
                 // 아래에서 위로(의존 그림자를 먼저)
-                std::vector<Shadow*> order;
-                std::vector<uint8_t> placed(n, 0);
+                Array<Shadow*> order;
+                Array<uint8_t> placed(n, 0);
                 for (bool grew = true; grew;) {
                     grew = false;
                     for (size_t i = 0; i < n; ++i) {
@@ -682,7 +682,7 @@ namespace yr::detail {
                         for (int k : job->shadows[i]->depShadow) { ready = ready && (k < 0 || placed[size_t(k)]); }
                         if (!ready) { continue; }
                         placed[i] = 1;
-                        order.push_back(job->shadows[i].get());
+                        order.pushBack(job->shadows[i].get());
                         grew = true;
                     }
                 }
@@ -695,10 +695,10 @@ namespace yr::detail {
                         badResult = AssetLoadResult::CYCLE;
                     }
                 }
-                std::vector<std::pair<Shadow*, ErasedRef*>> swapped;
+                Array<std::pair<Shadow*, ErasedRef*>> swapped;
                 for (Shadow* s : order) {
                     if (bad) { break; }
-                    std::vector<ErasedRef*> refs(s->depIds.size(), nullptr);
+                    Array<ErasedRef*> refs(s->depIds.size(), nullptr);
                     for (size_t i = 0; i < refs.size(); ++i) {
                         refs[i] = s->depShadow[i] >= 0 ? job->shadows[size_t(s->depShadow[i])]->liveRef : s->depRefs[i];
                     }
@@ -718,7 +718,7 @@ namespace yr::detail {
                         badResult = AssetLoadResult::NOT_RELOADABLE;
                         break;
                     }
-                    swapped.push_back({ s, fresh });
+                    swapped.pushBack({ s, fresh });
                 }
                 if (bad) {
                     // 그 자리에서 되돌림(위의 것부터 다시 맞바꿈)
@@ -726,25 +726,25 @@ namespace yr::detail {
                         swapped[k].first->loader->replace(swapped[k].first->liveRef, swapped[k].second);
                         delete swapped[k].second;
                     }
-                    report.failed.push_back({ bad->id, badResult, badDetail });
+                    report.failed.pushBack({ bad->id, badResult, badDetail });
                     continue;
                 }
                 for (auto& [s, old] : swapped) {
                     if (trackDeps) { s->live->sources = s->depIds; }
-                    report.swapped.push_back(s->id);
+                    report.swapped.pushBack(s->id);
                     delete old;   // 옛 내용(GPU 는 지연 해제)
                 }
             }
             for (size_t i = 0; i < n; ++i) {
                 const Shadow* s = job->shadows[i].get();
-                if (s->failed) { report.failed.push_back({ s->id, s->result, s->detail }); }
+                if (s->failed) { report.failed.pushBack({ s->id, s->result, s->detail }); }
             }
             if (job->done) { job->done(report); }
         }
 
         /// 그 우선도의 기한 주문 중 기한이 지났는데 안 끝난 것을 기다립니다. 그 우선도의 기한 주문이 남았으면 true.
         bool checkDeadlines(int priority) {
-            std::vector<AssetOrder> due;
+            Array<AssetOrder> due;
             bool any = false;
             const std::chrono::nanoseconds now = Updator::now();
             for (const auto& kv : orders) {
@@ -754,7 +754,7 @@ namespace yr::detail {
                 if (o->complete) { continue; }
                 const bool expired = o->deadline.kind == AssetDeadline::Kind::FRAMES ? frame - o->frameAt >= o->deadline.frames
                                                                                     : now - o->timeAt >= o->deadline.time;
-                if (expired) { due.push_back(o->id); }
+                if (expired) { due.pushBack(o->id); }
             }
             for (AssetOrder id : due) { wait(id); }
             for (const auto& kv : orders) {
@@ -801,12 +801,12 @@ namespace yr::detail {
         }
         for (auto& [t, l] : impl->loaders) {
             if (l->key == loader->key) {
-                impl->retiredLoaders.push_back(l);
+                impl->retiredLoaders.pushBack(l);
                 l = loader;
                 return;
             }
         }
-        impl->loaders.push_back({ type, loader });
+        impl->loaders.pushBack({ type, loader });
     }
 
     AssetOrder AssetManagerCore::request(AssetType type, const void* key, const char* path, Deliver deliver, ReceiptState* receipt,
@@ -839,7 +839,7 @@ namespace yr::detail {
             else if (alive) { impl->complete(o, alive, AssetLoadResult::OK, 0); }
             else {
                 o->rec = rec;
-                rec->orders.push_back(o);
+                rec->orders.pushBack(o);
             }
         }
         if (deadline && !impl->watchers.count(deadline->priority)) {
@@ -884,13 +884,13 @@ namespace yr::detail {
 
     void AssetManagerCore::pump() {
         impl->pool.flush();
-        std::vector<AssetOrder> ids;
+        Array<AssetOrder> ids;
         ids.swap(impl->deliverable);
         for (AssetOrder id : ids) { impl->deliver(id); }
         // 그림자가 다 끝난 고쳐 쓰기를 이 자리(프레임 맨 앞)에서 한꺼번에
-        std::vector<std::shared_ptr<Impl::Job>> ready;
+        Array<std::shared_ptr<Impl::Job>> ready;
         for (const std::shared_ptr<Impl::Job>& j : impl->jobs) {
-            if (j->remaining == 0) { ready.push_back(j); }
+            if (j->remaining == 0) { ready.pushBack(j); }
         }
         for (const std::shared_ptr<Impl::Job>& j : ready) { impl->finalize(j); }
         impl->sweep();
@@ -898,7 +898,7 @@ namespace yr::detail {
 
     void AssetManagerCore::enableReload() { impl->trackDeps = true; }
 
-    AssetOrder AssetManagerCore::reload(const std::vector<AssetId>& ids, std::function<void(const AssetReloadReport&)> done) {
+    AssetOrder AssetManagerCore::reload(const Array<AssetId>& ids, std::function<void(const AssetReloadReport&)> done) {
         auto job = std::make_shared<Impl::Job>();
         job->id = impl->nextOrder++;
         job->done = std::move(done);
@@ -915,7 +915,7 @@ namespace yr::detail {
             s->live = rec;
             s->liveRef = ref;
             s->loader = rec->loader;
-            job->shadows.push_back(std::move(s));
+            job->shadows.pushBack(std::move(s));
             return true;
         };
         for (const AssetId& id : ids) {
@@ -926,9 +926,9 @@ namespace yr::detail {
         // 쓰는 쪽(거꾸로 간선 — 켰을 때만): 더 붙지 않을 때까지. 바뀐 것 자체가 살아 있지 않아도(쓰는 쪽이 내용만 옮겨 들고 핸들은
         // 놓은 텍스처 등) 그것을 의존으로 만든 살아 있는 것은 다시 만듭니다(그 의존은 보통 주문으로 새로 읽힘).
         if (impl->trackDeps) {
-            std::vector<AssetId> changed;
+            Array<AssetId> changed;
             for (const AssetId& id : ids) {
-                if (uint32_t(id.type) < ASSET_TYPE_COUNT) { changed.push_back(AssetId{ id.type, Impl::fold(id.path) }); }
+                if (uint32_t(id.type) < ASSET_TYPE_COUNT) { changed.pushBack(AssetId{ id.type, Impl::fold(id.path) }); }
             }
             for (bool grew = true; grew;) {
                 grew = false;
@@ -945,7 +945,7 @@ namespace yr::detail {
             }
         }
         job->remaining = job->shadows.size();
-        impl->jobs.push_back(job);
+        impl->jobs.pushBack(job);
         for (const std::unique_ptr<Impl::Shadow>& s : job->shadows) {
             if (!s->loader->reloadable) { impl->settleFail(*job, s.get(), AssetLoadResult::NOT_RELOADABLE, 0); }
             else { impl->startShadow(job, s.get()); }
@@ -954,7 +954,7 @@ namespace yr::detail {
         return job->id;
     }
 
-    bool AssetManagerCore::reattachPack(const char* path, std::vector<PackChange>* changed) {
+    bool AssetManagerCore::reattachPack(const char* path, Array<PackChange>* changed) {
         // 읽는 중인 work 가 없게(완료 콜백이 다음 work 를 넣으면 그것까지)
         do { impl->pool.flushAll(); } while (impl->pool.busy());
         return reattachAssetPack(path, changed);

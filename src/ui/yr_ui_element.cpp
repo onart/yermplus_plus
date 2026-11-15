@@ -18,7 +18,7 @@ namespace yr::ui {
     void Element::addClass(std::string_view name) {
         if (name.empty() || hasClass(name)) { return; }
         ownedClasses_.emplace_back(name);
-        classes_.push_back(ownedClasses_.back());
+        classes_.pushBack(ownedClasses_.back());
         if (root_) { root_->restyle(this); }
     }
 
@@ -135,7 +135,7 @@ namespace yr::ui {
         e->node_ = NO_NODE;
         e->ownedType_.assign(type.data(), type.size());
         e->type_ = e->ownedType_;
-        children_.push_back(std::move(owned));
+        children_.pushBack(std::move(owned));
         root_->restyle(e);
         onChildrenChanged();
         return e;

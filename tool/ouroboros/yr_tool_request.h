@@ -40,7 +40,7 @@
 #include <mutex>
 #include <set>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "yr_tool_command.h"
 #include "yr_tool_camera.h"
@@ -123,12 +123,12 @@ namespace yr::tool {
             std::chrono::steady_clock::time_point arrived;
         };
         void push(uint64_t client, std::string line, CommandSource source);
-        void drain(std::vector<Item>* out);
+        void drain(Array<Item>* out);
         bool empty() const;
 
     private:
         mutable std::mutex mutex_;
-        std::vector<Item> items_;
+        Array<Item> items_;
     };
 
     /// 툴 화면 쪽(ToolApp, 시험은 가짜): 요청이 부르는 툴 상태.
@@ -147,7 +147,7 @@ namespace yr::tool {
         /// 뷰포트 픽셀을 누른 것처럼 고름. done(고른 노드 (범위, 번호) — 없으면 (0, 0)). 뷰포트가 없으면 false.
         virtual bool pick(float x, float y, bool ctrl, bool shift, bool alt, std::function<void(Selection::Node)> done) = 0;
         /// 뷰포트 그림(겹그리기까지)을 PNG 로. done(성공, 너비, 높이, PNG 바이트). 뷰포트가 없으면 false.
-        virtual bool captureView(std::function<void(bool, uint32_t, uint32_t, std::vector<uint8_t>)> done) = 0;
+        virtual bool captureView(std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> done) = 0;
         /// 툴 카메라(장 카메라로 보는 중이면 nullptr).
         virtual ToolCamera* viewCamera() = 0;
         /// 선택(없으면 장 전체)에 카메라를 맞춤(다음 프레임).
@@ -162,7 +162,7 @@ namespace yr::tool {
         virtual void notice(const std::string& text) = 0;
         /// 고쳐 쓰기(spec-17 T4): 팩들(절대 경로, 비우면 붙인 것 모두)을 다시 붙이고 바뀐 애셋을 다시 읽어 맞바꿈. 끝나면 done(결과 JSON
         /// {"packs", "swapped", "failed", "later"}) — 같은 tick 이나 뒤의 프레임 맨 앞.
-        virtual void reloadAssets(const std::vector<std::string>& packs, std::function<void(Json)> done) = 0;
+        virtual void reloadAssets(const Array<std::string>& packs, std::function<void(Json)> done) = 0;
     };
 
     /// 메인 스레드 처리기.
@@ -189,7 +189,7 @@ namespace yr::tool {
 
         /// 바뀜 신호(파이프로 온 notify.changed 와 같음): 열린 장이 stage 이면 nodes 를 파일에서 다시 읽습니다. 저장 안 한 사람 변경과
         /// 겹치는 갈래는 덮지 않고 알림. 기록에 경계. 결과는 {"reloaded": […], "kept": […]}.
-        Json reload(const std::string& stage, const std::vector<uint64_t>& nodes);
+        Json reload(const std::string& stage, const Array<uint64_t>& nodes);
 
         static const char* sourceName(CommandSource s);
 
@@ -202,7 +202,7 @@ namespace yr::tool {
             Done done;
         };
         RequestHost& host_;
-        std::vector<Waiting> waiting_;
+        Array<Waiting> waiting_;
         bool busy_ = false;
         std::set<uint64_t> pending_;
         std::map<std::string, std::set<uint64_t>> saved_;

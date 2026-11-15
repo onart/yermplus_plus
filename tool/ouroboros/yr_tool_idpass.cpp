@@ -83,7 +83,7 @@ namespace yr::tool {
             po.targets = layout_;
             Cached c{ d.stride, d.positionOffset, d.topology, Graphics::createPipeline(po) };
             if (!c.pipeline) { LOGERROR("[tool] id pipeline stride", d.stride, "offset", d.positionOffset, unsigned(Graphics::lastResult())); }
-            pipelines_.push_back(c);
+            pipelines_.pushBack(c);
         }
     }
 

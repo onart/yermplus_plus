@@ -28,7 +28,7 @@ namespace yr {
         }
     }
 
-    std::vector<uint8_t> readAsset(const char* path) {
+    Array<uint8_t> readAsset(const char* path) {
         AAsset* a = openAsset(path, AASSET_MODE_BUFFER);
         if (!a) {
             detail::setAssetReason(AssetReason::NOT_FOUND);
@@ -41,7 +41,7 @@ namespace yr {
             detail::setAssetReason(AssetReason::TOO_LARGE);
             return {};
         }
-        std::vector<uint8_t> data(static_cast<size_t>(length));
+        Array<uint8_t> data(static_cast<size_t>(length));
         size_t done = 0;
         while (done < data.size()) {
             const int n = AAsset_read(a, data.data() + done, data.size() - done);

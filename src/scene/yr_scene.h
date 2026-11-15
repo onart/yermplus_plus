@@ -176,7 +176,7 @@
 #include <memory>
 #include <type_traits>
 #include <unordered_map>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
 
@@ -531,9 +531,9 @@ namespace yr {
                 const void* item;       // 같은 항목인지 보는 데만 씀
             };
             /// entries: 이번 보이는 항목, 모은 순서(구분 오름차순, 그 안에서 번호 오름차순). order 는 FRONT_TO_BACK 또는 BACK_TO_FRONT.
-            void sort(const std::vector<Entry>& entries, ViewSortOrder order);
+            void sort(const Array<Entry>& entries, ViewSortOrder order);
             /// 정렬 결과(sort 를 부른 뒤 다음 sort·clear 까지).
-            const std::vector<Entry>& result() const noexcept { return sorted; }
+            const Array<Entry>& result() const noexcept { return sorted; }
             /// 이번 프레임에 이 순서가 정렬되었는지.
             bool isValid() const noexcept { return valid; }
             /// 결과를 이번 프레임에는 무효로 둡니다(지난 순서는 다음 sort 를 위해 남김).
@@ -544,11 +544,11 @@ namespace yr {
         private:
             bool less(const Entry& a, const Entry& b) const;
             /// v 를 (우선순위, 키) 로 안정 기수 정렬합니다.
-            void radixSort(std::vector<Entry>& v);
+            void radixSort(Array<Entry>& v);
 
-            std::vector<Entry> sorted, old, fresh, tmp;
-            std::vector<uint64_t> keys, tmpKeys;
-            std::vector<uint32_t> mark[SCENE_MOTION_COUNT];   // (구분, 번호) → entries 안 자리 + 1, 쓰고 나면 0
+            Array<Entry> sorted, old, fresh, tmp;
+            Array<uint64_t> keys, tmpKeys;
+            Array<uint32_t> mark[SCENE_MOTION_COUNT];   // (구분, 번호) → entries 안 자리 + 1, 쓰고 나면 0
             ViewSortOrder direction = ViewSortOrder::FRONT_TO_BACK;
             bool valid = false;
         };
@@ -937,11 +937,11 @@ namespace yr {
 
         /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
-            std::vector<RenderItem3DBase*> items;
-            std::vector<uint32_t> registrationSlot;   // items[i]->registrations 안 번호
+            Array<RenderItem3DBase*> items;
+            Array<uint32_t> registrationSlot;   // items[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, ex, ey, ez, r;
-            std::vector<SceneInstanceData> instances;  // 마지막으로 쓴 칸(GPU 로 올린 것의 CPU 사본). SEMI 는 이것과 비교
-            std::vector<SceneInstanceRecord> records;  // 인스턴스 저장 버퍼 칸(instances 와 같은 자리, 저장 버퍼가 없어도 채움)
+            Array<SceneInstanceData> instances;  // 마지막으로 쓴 칸(GPU 로 올린 것의 CPU 사본). SEMI 는 이것과 비교
+            Array<SceneInstanceRecord> records;  // 인스턴스 저장 버퍼 칸(instances 와 같은 자리, 저장 버퍼가 없어도 채움)
             uint32_t recordCapacity = 0;               // 저장 버퍼의 이 구획 칸 수
             bool recordStale = false;                  // STATIC: 저장 버퍼 구획을 다시 올려야 함
             UniformBuffer buffer;
@@ -950,13 +950,13 @@ namespace yr {
             uint32_t reserved = 0;
             bool stale = false;                        // STATIC: 다시 만들어야 함
             bool alerted = false;                      // 생성 실패 알림을 한 번만
-            std::vector<uint32_t> dirtySlots;          // SEMI: 올릴 칸(중복 없음)
-            std::vector<uint8_t> slotDirty;
+            Array<uint32_t> dirtySlots;          // SEMI: 올릴 칸(중복 없음)
+            Array<uint8_t> slotDirty;
         };
         /// 아직 첫 당김 전인 등록.
         struct Pending {
-            std::vector<RenderItem3DBase*> items;
-            std::vector<uint32_t> registrationSlot;
+            Array<RenderItem3DBase*> items;
+            Array<uint32_t> registrationSlot;
         };
 
         /// 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 항목의 기록 번호를 고칩니다.
@@ -974,16 +974,16 @@ namespace yr {
 
         /// 구분 하나의 빛 구획. 번호 i 의 빛·역참조·구·월드 값·당긴 행렬·값 사본이 같은 자리에 있습니다.
         struct LightBlock {
-            std::vector<SceneLightBase*> lights;
-            std::vector<uint32_t> registrationSlot;    // lights[i]->registrations 안 번호
+            Array<SceneLightBase*> lights;
+            Array<uint32_t> registrationSlot;    // lights[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, r;
-            std::vector<SceneLightData> data;
-            std::vector<cmat4> models;                 // 마지막으로 당긴 행렬(SEMI 비교·TransformRef STATIC 검사)
-            std::vector<SceneLightBase::Params> params; // 마지막으로 쓴 값(SEMI 비교)
+            Array<SceneLightData> data;
+            Array<cmat4> models;                 // 마지막으로 당긴 행렬(SEMI 비교·TransformRef STATIC 검사)
+            Array<SceneLightBase::Params> params; // 마지막으로 쓴 값(SEMI 비교)
         };
         struct LightPending {
-            std::vector<SceneLightBase*> lights;
-            std::vector<uint32_t> registrationSlot;
+            Array<SceneLightBase*> lights;
+            Array<uint32_t> registrationSlot;
         };
         /// 빛 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 빛의 기록 번호를 고칩니다.
         void removeLightAt(SceneMotion motion, bool pending, uint32_t i);
@@ -993,16 +993,16 @@ namespace yr {
 
         /// 구분 하나의 가리개 구획. 번호 i 의 가리개·역참조·감싸는 상자·월드 모양·당긴 행렬·값 사본이 같은 자리에 있습니다.
         struct OccluderBlock {
-            std::vector<SceneOccluderBase*> occluders;
-            std::vector<uint32_t> registrationSlot;    // occluders[i]->registrations 안 번호
+            Array<SceneOccluderBase*> occluders;
+            Array<uint32_t> registrationSlot;    // occluders[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, cz, ex, ey, ez;
-            std::vector<SceneOccluderData> data;
-            std::vector<cmat4> models;                 // 마지막으로 당긴 행렬(SEMI 비교·TransformRef STATIC 검사)
-            std::vector<SceneOccluderBase::Params> params; // 마지막으로 쓴 값(SEMI 비교)
+            Array<SceneOccluderData> data;
+            Array<cmat4> models;                 // 마지막으로 당긴 행렬(SEMI 비교·TransformRef STATIC 검사)
+            Array<SceneOccluderBase::Params> params; // 마지막으로 쓴 값(SEMI 비교)
         };
         struct OccluderPending {
-            std::vector<SceneOccluderBase*> occluders;
-            std::vector<uint32_t> registrationSlot;
+            Array<SceneOccluderBase*> occluders;
+            Array<uint32_t> registrationSlot;
         };
         /// 가리개 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 가리개의 기록 번호를 고칩니다.
         void removeOccluderAt(SceneMotion motion, bool pending, uint32_t i);
@@ -1020,9 +1020,9 @@ namespace yr {
         vec4 ambientGround{ 0, 0, 0, 0 };
         StorageBuffer recordBuffer;                    // instanceRecords
         uint32_t recordBase[SCENE_MOTION_COUNT] = {};
-        std::vector<uint32_t> recordDirty;             // 이번 upload 의 SEMI 칸(정렬, 저장 버퍼용 사본)
+        Array<uint32_t> recordDirty;             // 이번 upload 의 SEMI 칸(정렬, 저장 버퍼용 사본)
         bool recordAlerted = false;                    // 생성 실패 알림을 한 번만
-        std::vector<View3D*> views;   // 이 씬을 보는 보기
+        Array<View3D*> views;   // 이 씬을 보는 보기
         SceneAccelBuilder* accel = nullptr;   // 이 씬의 가속 구조 빌더(머리말 "광선", setScene)
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1. 보기의 컬링 결과가 아직 맞는지 봄
         SceneBounds boundsType;
@@ -1208,7 +1208,7 @@ namespace yr {
         const ShaderResourceSet& lightClusterViewSet() const noexcept { return clusterSet; }
         /// 마지막 보기 갱신 때 세트 1 칸 slot(viewSlot 번호)의 클러스터 칸(SceneClusterHeader + words, yr_cluster.h). 클러스터가 없는
         /// 칸·범위 밖은 빈 배열. 다음 보기 갱신까지 유효합니다(올린 것의 CPU 사본).
-        const std::vector<uint32_t>& lightClusterSlot(uint32_t slot) const;
+        const Array<uint32_t>& lightClusterSlot(uint32_t slot) const;
         /// sceneIndex 번째 씬의 세트 1 광선 판(머리말 "광선": 동적 UBO 0 + 아틀라스 1 + 비교 샘플러 2 + TLAS 3, 동적 번호는 viewSlot).
         /// 그 씬에 빌더·TLAS 가 없거나 RAY_QUERY 가 없거나 만들지 못했으면 빈 핸들. 범위 밖 번호는 디버그에서 알린 뒤 빈 핸들.
         const ShaderResourceSet& rayQueryViewSet(uint32_t sceneIndex) const;
@@ -1240,13 +1240,13 @@ namespace yr {
         struct Link {
             Scene3DBase* scene;
             uint32_t revision;                               // 컬링했을 때 씬의 revision
-            std::vector<uint32_t> indices[SCENE_MOTION_COUNT];
-            std::vector<float> keys[SCENE_MOTION_COUNT];
+            Array<uint32_t> indices[SCENE_MOTION_COUNT];
+            Array<float> keys[SCENE_MOTION_COUNT];
             uint32_t count[SCENE_MOTION_COUNT];
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
             SceneLightBlock lights;                          // 이번 보기 갱신에서 고른 빛
-            std::vector<SceneLightData> clusterLights;       // forward+: 클러스터 빛 배열(점·스폿, 점수 순)
-            std::vector<uint32_t> rayShadowBits;             // 빛 번호마다 광선 그림자 표시(머리말 "마스크", 32 개씩 단어)
+            Array<SceneLightData> clusterLights;       // forward+: 클러스터 빛 배열(점·스폿, 점수 순)
+            Array<uint32_t> rayShadowBits;             // 빛 번호마다 광선 그림자 표시(머리말 "마스크", 32 개씩 단어)
             ShaderResourceSet rayQuerySet;                   // 세트 1 광선 판(rayQueryViewSet)
             const detail::GfxObject* rayQueryTlas = nullptr; // 광선 판에 든 TLAS·세트 1 UBO·아틀라스(바뀌면 다시 만듦)
             const detail::GfxObject* rayQueryBuffer = nullptr;
@@ -1293,24 +1293,24 @@ namespace yr {
         /// pass 에 맞는 조합 번호(viewSlot 의 조합 고르기).
         uint32_t comboSlot(const RenderPass& pass) const;
 
-        std::vector<Link> links;
-        std::vector<Target> targets;
-        std::vector<Combo> combos;
-        std::vector<SceneViewData> comboViews;   // 조합마다의 값(combos 와 같은 자리, 갱신 중에만)
-        std::vector<Combo> prevCombos;           // 지난 보기 갱신의 조합과 그 viewProj(prevViewProj 를 찾음)
-        std::vector<cmat4> prevViewProjs;
+        Array<Link> links;
+        Array<Target> targets;
+        Array<Combo> combos;
+        Array<SceneViewData> comboViews;   // 조합마다의 값(combos 와 같은 자리, 갱신 중에만)
+        Array<Combo> prevCombos;           // 지난 보기 갱신의 조합과 그 viewProj(prevViewProj 를 찾음)
+        Array<cmat4> prevViewProjs;
         bool historyCut = false;                 // cutHistory
         bool jitterOn = false;                   // setJitter
         uint32_t jitterCount = 8;
         uint32_t jitterIndex = 0;                // 다음 보기 갱신의 Halton 번호(0 부터, jitterCount 로 돎)
         vec2 prevJitter = vec2(0.0f, 0.0f);      // 지난 보기 갱신의 지터(물리 픽셀)
         bool jitterMsaaAlerted = false;          // 지터 + MSAA 조합 알림을 한 번만
-        std::vector<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
-        std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
-        std::vector<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)
-        std::vector<uint32_t> lightIndices;                   // 빛 컬링 출력(갱신 중에만)
-        std::vector<OccluderCandidate> occluderCandidates;    // 가림의 가리개(갱신 중에만)
-        std::vector<uint32_t> occluderIndices;                // 가리개 컬링 출력(갱신 중에만)
+        Array<Slot> slots;                 // 칸 사본(씬 번호 × 조합 수 + 조합 번호)
+        Array<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
+        Array<LightCandidate> lightCandidates;          // 빛 고르기(갱신 중에만)
+        Array<uint32_t> lightIndices;                   // 빛 컬링 출력(갱신 중에만)
+        Array<OccluderCandidate> occluderCandidates;    // 가림의 가리개(갱신 중에만)
+        Array<uint32_t> occluderIndices;                // 가리개 컬링 출력(갱신 중에만)
         OcclusionBuffer occlusion;                            // 가림 버퍼(씬마다 지움)
         UniformBuffer buffer;
         ShaderResourceSet set;
@@ -1321,10 +1321,10 @@ namespace yr {
             cmat4 projection;
             bool ok;                                         // 빌더 준비됨(클러스터 수 상한 안)
         };
-        std::vector<LightClusterBuilder> clusterBuilders;
-        std::vector<ClusterGrid> clusterGrids;
-        std::vector<std::vector<uint32_t>> clusterWords;
-        std::vector<uint32_t> clusterStaging;                // 올릴 칸(칸 크기 간격)
+        Array<LightClusterBuilder> clusterBuilders;
+        Array<ClusterGrid> clusterGrids;
+        Array<Array<uint32_t>> clusterWords;
+        Array<uint32_t> clusterStaging;                // 올릴 칸(칸 크기 간격)
         StorageBuffer clusterBuffer;
         ShaderResourceSet clusterSet;
         uint32_t clusterCapacity = 0, clusterStride = 0;     // 칸 수, 칸 바이트
@@ -1442,11 +1442,11 @@ namespace yr {
         void record(ComputePass& pass) override;
 
         std::unordered_map<BottomKey, Bottom, BottomKeyHash> bottoms;
-        std::vector<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
-        std::vector<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
-        std::vector<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)
-        std::vector<AccelerationInstance> lastInstances;    // TLAS 에 준 것(bottomLevel 은 따라가지 않음)
-        std::vector<const detail::GfxObject*> lastBlas;     // lastInstances 의 BLAS(TLAS 가 쥐고 있어 주소가 다시 쓰이지 않음)
+        Array<AccelerationStructure> fresh;           // 다음 실행에서 빌드할 새 BLAS
+        Array<AccelerationInstance> instances;        // 모으는 중(갱신 중에만)
+        Array<const detail::GfxObject*> instanceBlas; // instances 의 BLAS(같은 자리)
+        Array<AccelerationInstance> lastInstances;    // TLAS 에 준 것(bottomLevel 은 따라가지 않음)
+        Array<const detail::GfxObject*> lastBlas;     // lastInstances 의 BLAS(TLAS 가 쥐고 있어 주소가 다시 쓰이지 않음)
         AccelerationStructure tlas;
         Scene3DBase* scene = nullptr;
         bool alerted = false;                               // 생성 실패 알림을 한 번만
@@ -1457,10 +1457,10 @@ namespace yr {
             uint32_t offset;        // 풀 안 바이트 자리
         };
         SceneGeometryAccess geometryAccess = SceneGeometryAccess::NONE;
-        std::vector<PoolMesh> poolMeshes;                   // 풀에 든 메시(자리 순)
-        std::vector<uint32_t> tableWords;                   // 표 칸(지난 것 — 같으면 올리지 않음)
-        std::vector<uint32_t> instanceFirst;                // 모으는 중: instances 의 첫 인덱스(같은 자리)
-        std::vector<const Mesh*> instanceMesh;              // 모으는 중: instances 의 메시(bottoms 칸의 것)
+        Array<PoolMesh> poolMeshes;                   // 풀에 든 메시(자리 순)
+        Array<uint32_t> tableWords;                   // 표 칸(지난 것 — 같으면 올리지 않음)
+        Array<uint32_t> instanceFirst;                // 모으는 중: instances 의 첫 인덱스(같은 자리)
+        Array<const Mesh*> instanceMesh;              // 모으는 중: instances 의 메시(bottoms 칸의 것)
         StorageBuffer pool, table;
         uint64_t poolBytes = 0, tableBytes = 0;
         bool poolDirty = false;                             // 다음 실행에서 풀을 통째로 복사
@@ -1662,23 +1662,23 @@ namespace yr {
 
         /// 구분 하나의 구획. 번호 i 의 항목·역참조·경계·칸이 같은 자리에 있습니다.
         struct Block {
-            std::vector<RenderItem2DBase*> items;
-            std::vector<uint32_t> registrationSlot;    // items[i]->registrations 안 번호
+            Array<RenderItem2DBase*> items;
+            Array<uint32_t> registrationSlot;    // items[i]->registrations 안 번호
             detail::AlignedFloatArray cx, cy, ex, ey, r;
-            std::vector<SceneInstanceData2D> instances; // 마지막으로 쓴 칸(CPU 사본). SEMI 는 이것과 비교
+            Array<SceneInstanceData2D> instances; // 마지막으로 쓴 칸(CPU 사본). SEMI 는 이것과 비교
             UniformBuffer buffer;
             ShaderResourceSet set;
             uint32_t capacity = 0;                      // buffer 의 칸 수(DYNAMIC·SEMI)
             uint32_t reserved = 0;
             bool stale = false;                         // STATIC: 다시 만들어야 함
             bool alerted = false;                       // 생성 실패 알림을 한 번만
-            std::vector<uint32_t> dirtySlots;           // SEMI: 올릴 칸(중복 없음)
-            std::vector<uint8_t> slotDirty;
+            Array<uint32_t> dirtySlots;           // SEMI: 올릴 칸(중복 없음)
+            Array<uint8_t> slotDirty;
         };
         /// 아직 첫 당김 전인 등록.
         struct Pending {
-            std::vector<RenderItem2DBase*> items;
-            std::vector<uint32_t> registrationSlot;
+            Array<RenderItem2DBase*> items;
+            Array<uint32_t> registrationSlot;
         };
 
         /// 구획(또는 대기 목록)의 i 번을 맨 끝 것으로 메웁니다. 옮겨진 항목의 기록 번호를 고칩니다.
@@ -1694,7 +1694,7 @@ namespace yr {
 
         Block blocks[SCENE_MOTION_COUNT];
         Pending pending;
-        std::vector<View2D*> views;   // 이 씬을 보는 보기
+        Array<View2D*> views;   // 이 씬을 보는 보기
         uint32_t revision = 0;        // 구획을 바꿀 때마다(해제·씬 갱신) +1
         SceneBounds2D boundsType;
     };
@@ -1755,7 +1755,7 @@ namespace yr {
         /// 먼저 소멸한 보기(노드의 key 자리에 더는 없음)를 목록에서 뺍니다.
         void execute() override;
 
-        std::vector<Entry> entries;
+        Array<Entry> entries;
         ScenePass passes[SCENE_PASS_MAX];
         uint32_t passCount = 0;
         PassGraph* node = nullptr;
@@ -1824,8 +1824,8 @@ namespace yr {
         struct Link {
             Scene2DBase* scene;
             uint32_t revision;                               // 컬링했을 때 씬의 revision
-            std::vector<uint32_t> indices[SCENE_MOTION_COUNT];
-            std::vector<float> keys[SCENE_MOTION_COUNT];
+            Array<uint32_t> indices[SCENE_MOTION_COUNT];
+            Array<float> keys[SCENE_MOTION_COUNT];
             uint32_t count[SCENE_MOTION_COUNT];
             detail::ViewSortCache sorted[2];                 // FRONT_TO_BACK, BACK_TO_FRONT
         };
@@ -1848,11 +1848,11 @@ namespace yr {
         /// 씬이 소멸할 때(Scene2DBase 소멸자) 그 씬을 목록과 선행에서만 뺍니다(뒤 씬들의 키를 당김).
         void dropScene(Scene2DBase* scene);
 
-        std::vector<Link> links;
-        std::vector<Target> targets;
-        std::vector<Combo> combos;
-        std::vector<SceneViewData2D> slots;   // 칸 사본(combos 와 같은 자리)
-        std::vector<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
+        Array<Link> links;
+        Array<Target> targets;
+        Array<Combo> combos;
+        Array<SceneViewData2D> slots;   // 칸 사본(combos 와 같은 자리)
+        Array<detail::ViewSortCache::Entry> gathered;   // 정렬에 넘길 이번 보이는 항목(갱신 중에만)
         UniformBuffer buffer;
         ShaderResourceSet set;
         const ShaderResourceSet* frameSet = nullptr;

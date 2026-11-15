@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::ui {
 
@@ -79,8 +79,8 @@ namespace yr::ui {
         std::string_view attributeValue(uint32_t i, std::string_view name, bool* found) const;
 
     private:
-        std::vector<Node> nodes_;
-        std::vector<Attribute> attributes_;
+        Array<Node> nodes_;
+        Array<Attribute> attributes_;
         std::string pool_;
     };
 }

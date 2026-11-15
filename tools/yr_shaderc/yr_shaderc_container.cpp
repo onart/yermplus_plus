@@ -20,25 +20,27 @@ namespace yrsc {
                    t == static_cast<uint32_t>(yr::ShaderTarget::WGSL) || t == static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH);
         }
 
-        void padTo4(std::vector<uint8_t>* v) {
-            while(v->size() % 4) { v->push_back(0); }
+        void padTo4(yr::Array<uint8_t>* v) {
+            while(v->size() % 4) { v->pushBack(0); }
         }
 
         template<class T>
-        void append(std::vector<uint8_t>* v, const T* data, size_t count) {
+        void append(yr::Array<uint8_t>* v, const T* data, size_t count) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(data);
             v->insert(v->end(), p, p + sizeof(T) * count);
         }
 
-        bool readAll(const std::string& path, std::vector<uint8_t>* out) {
-            std::ifstream f(path, std::ios::binary);
+        bool readAll(const std::string& path, yr::Array<uint8_t>* out) {
+            std::ifstream f(path, std::ios::binary | std::ios::ate);
             if(!f) { return false; }
-            out->assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-            return true;
+            const std::streamoff size = f.tellg();
+            out->resize(size_t(size));
+            f.seekg(0);
+            return size == 0 || static_cast<bool>(f.read(reinterpret_cast<char*>(out->data()), size));
         }
 
         /// --info·--extract 용 최소 검사. 엔진 쪽 검사는 src/shaders/yr_shader_blob.cpp 입니다.
-        bool openContainer(const std::string& path, std::vector<uint8_t>* bytes, yr::ShaderFileHeader* header) {
+        bool openContainer(const std::string& path, yr::Array<uint8_t>* bytes, yr::ShaderFileHeader* header) {
             if(!readAll(path, bytes)) {
                 std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
                 return false;
@@ -57,7 +59,7 @@ namespace yrsc {
         }
     }
 
-    std::vector<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash, uint32_t inputAttachmentSet,
+    yr::Array<uint8_t> buildContainer(const Layout& layout, const TargetBlobs& blobs, uint64_t contentHash, uint32_t inputAttachmentSet,
                                         uint32_t inputAttachmentMask, uint32_t flags) {
         yr::ShaderFileHeader h{};
         h.magic = yr::SHADER_FILE_MAGIC;
@@ -72,7 +74,7 @@ namespace yrsc {
         h.inputAttachmentMask = inputAttachmentMask;
         h.flags = flags;
 
-        std::vector<uint8_t> body;
+        yr::Array<uint8_t> body;
         size_t base = sizeof(yr::ShaderFileHeader);
         h.vertexInputCount = static_cast<uint32_t>(layout.vertexInputs.size());
         h.vertexInputOffset = static_cast<uint32_t>(base + body.size());
@@ -84,22 +86,22 @@ namespace yrsc {
 
         for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
             if(!(blobs.mask & (1u << t))) { continue; }
-            const std::vector<uint8_t>& b = blobs.blob[t];
+            const yr::Array<uint8_t>& b = blobs.blob[t];
             h.blobs[t].offset = static_cast<uint32_t>(base + body.size());
             h.blobs[t].size = static_cast<uint32_t>(b.size());
             body.insert(body.end(), b.begin(), b.end());
-            if(isTextTarget(t)) { body.push_back(0); }
+            if(isTextTarget(t)) { body.pushBack(0); }
             padTo4(&body);
         }
         h.fileSize = static_cast<uint32_t>(base + body.size());
 
-        std::vector<uint8_t> out;
+        yr::Array<uint8_t> out;
         append(&out, &h, 1);
         out.insert(out.end(), body.begin(), body.end());
         return out;
     }
 
-    std::string makeEmbedHeader(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    std::string makeEmbedHeader(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
         std::ostringstream os;
         os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
         os << "// 바이트는 짝인 .cpp(--source)에 있습니다(묶음의 _embed 정적 라이브러리로 한 번만 컴파일).\n";
@@ -117,7 +119,7 @@ namespace yrsc {
         return os.str();
     }
 
-    std::string makeEmbedSource(const std::vector<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    std::string makeEmbedSource(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
         std::ostringstream os;
         os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
         os << "\nalignas(8) extern const unsigned char " << symbol << "[] = {";
@@ -130,7 +132,7 @@ namespace yrsc {
         return os.str();
     }
 
-    std::string makeDepfile(const std::string& output, const std::vector<std::string>& dependencies) {
+    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
         auto escape = [](const std::string& s) {
             std::string r;
             for(char c : s) {
@@ -182,7 +184,7 @@ namespace yrsc {
     }
 
     namespace {
-        std::vector<std::string> g_abortOutputs;
+        yr::Array<std::string> g_abortOutputs;
         std::string g_abortContext;
 
         extern "C" void onAbort(int) {
@@ -197,10 +199,10 @@ namespace yrsc {
         }
     }
 
-    void armAbortCleanup(const std::vector<std::string>& outputs) {
+    void armAbortCleanup(const yr::Array<std::string>& outputs) {
         g_abortOutputs.clear();
         for(const std::string& p : outputs) {
-            if(!p.empty()) { g_abortOutputs.push_back(p); }
+            if(!p.empty()) { g_abortOutputs.pushBack(p); }
         }
         std::signal(SIGABRT, onAbort);
     }
@@ -208,7 +210,7 @@ namespace yrsc {
     void setAbortContext(const std::string& context) { g_abortContext = context; }
 
     bool printContainer(const std::string& path) {
-        std::vector<uint8_t> bytes;
+        yr::Array<uint8_t> bytes;
         yr::ShaderFileHeader h;
         if(!openContainer(path, &bytes, &h)) { return false; }
         static const char* const STAGES[] = { "vertex", "fragment", "geometry", "tess_control", "tess_evaluation", "compute" };
@@ -270,7 +272,7 @@ namespace yrsc {
     }
 
     bool extractBlob(const std::string& path, yr::ShaderTarget target, const std::string& outPath) {
-        std::vector<uint8_t> bytes;
+        yr::Array<uint8_t> bytes;
         yr::ShaderFileHeader h;
         if(!openContainer(path, &bytes, &h)) { return false; }
         const yr::ShaderBlobRange& r = h.blobs[static_cast<uint32_t>(target)];

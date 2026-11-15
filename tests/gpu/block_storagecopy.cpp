@@ -16,7 +16,7 @@
 
 #include <cmath>
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -50,7 +50,7 @@ namespace yr {
                     const CopyTarget c = Graphics::createCopyTarget(Texture(), CopyTargetKind::BUFFER, 0, 0, 1);
                     TextureCreationOptions plain;
                     plain.width = plain.height = 4;
-                    std::vector<uint8_t> px(64, 255);
+                    Array<uint8_t> px(64, 255);
                     plain.data = px.data();
                     const Texture t = Graphics::createTexture(plain);
                     const CopyTarget c2 = t ? Graphics::createCopyTarget(t, CopyTargetKind::BUFFER, 0, 0, 1) : CopyTarget();
@@ -224,13 +224,13 @@ namespace yr {
 
             bool makeCopies() {
                 for (uint32_t l = 0; l < LAYERS; ++l) {
-                    for (uint32_t m = 0; m < MIPS; ++m) { copies.push_back({ false, l, m, 0, 0, SIDE >> m, SIDE >> m, CopyTargetKind::BUFFER, CopyTarget() }); }
+                    for (uint32_t m = 0; m < MIPS; ++m) { copies.pushBack({ false, l, m, 0, 0, SIDE >> m, SIDE >> m, CopyTargetKind::BUFFER, CopyTarget() }); }
                 }
-                copies.push_back({ false, 2, 1, 8, 4, 16, 8, CopyTargetKind::BUFFER, CopyTarget() });
-                copies.push_back({ false, 1, 2, 0, 0, SIDE >> 2, SIDE >> 2, CopyTargetKind::TEXTURE, CopyTarget() });
+                copies.pushBack({ false, 2, 1, 8, 4, 16, 8, CopyTargetKind::BUFFER, CopyTarget() });
+                copies.pushBack({ false, 1, 2, 0, 0, SIDE >> 2, SIDE >> 2, CopyTargetKind::TEXTURE, CopyTarget() });
                 if (volume3D) {
                     const uint32_t zm[5][2] = { { 0, 0 }, { 5, 0 }, { 15, 0 }, { 0, 1 }, { 7, 1 } };
-                    for (const auto& q : zm) { copies.push_back({ true, q[0], q[1], 0, 0, VSIDE >> q[1], VSIDE >> q[1], CopyTargetKind::BUFFER, CopyTarget() }); }
+                    for (const auto& q : zm) { copies.pushBack({ true, q[0], q[1], 0, 0, VSIDE >> q[1], VSIDE >> q[1], CopyTargetKind::BUFFER, CopyTarget() }); }
                 }
                 for (Copy& c : copies) {
                     c.target = Graphics::createCopyTarget(c.volume ? volume : layers, c.kind, c.w, c.h, c.mip);
@@ -246,7 +246,7 @@ namespace yr {
                 const bool bigOk = !tooBig && Graphics::lastResult() == GfxResult::INVALID_ARGUMENT;
                 TextureCreationOptions plain;
                 plain.width = plain.height = 4;
-                std::vector<uint8_t> px(64, 255);
+                Array<uint8_t> px(64, 255);
                 plain.data = px.data();
                 const Texture t = Graphics::createTexture(plain);
                 const CopyTarget notStorage = t ? Graphics::createCopyTarget(t, CopyTargetKind::BUFFER) : CopyTarget();
@@ -263,8 +263,8 @@ namespace yr {
             ShaderModule fillShader, fill3dShader;
             ComputePipeline fillPipe, fill3dPipe;
             ShaderResourceSet fillSets[MIPS], fill3dSets[VMIPS];
-            std::vector<Copy> copies;
-            std::vector<Own> own;
+            Array<Copy> copies;
+            Array<Own> own;
             ComputeGraph computeNode;
             TransferGraph transferNode;
         };

@@ -25,7 +25,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -261,7 +261,7 @@ namespace yr {
                     return false;
                 }
                 const uint8_t* p = static_cast<const uint8_t*>(r.data);
-                framed.assign(p, p + size_t(W) * H * 4);
+                framed.assign(p, size_t(W) * H * 4);
                 return true;
             }
 
@@ -298,10 +298,10 @@ namespace yr {
                 bool ok = ownOk && done == int(owns.size());
                 // B(이어받은 깊이) 색 == 한 패스 기준 R
                 const Own* ref = find(OwnKind::REF_COLOR);
-                ok = compareColor(framed, ref ? ref->color : std::vector<uint8_t>{}, "main pass (shared depth LOAD) vs one-pass reference") && ok;
+                ok = compareColor(framed, ref ? ref->color : Array<uint8_t>{}, "main pass (shared depth LOAD) vs one-pass reference") && ok;
                 const Own* s1 = find(OwnKind::SHARED1);
                 const Own* r1 = find(OwnKind::REF1);
-                ok = compareColor(s1 ? s1->color : std::vector<uint8_t>{}, r1 ? r1->color : std::vector<uint8_t>{}, "1-sample shared vs reference") && ok;
+                ok = compareColor(s1 ? s1->color : Array<uint8_t>{}, r1 ? r1->color : Array<uint8_t>{}, "1-sample shared vs reference") && ok;
                 // GL 계열: 모드 순서 NEAREST ≥ SAMPLE_ZERO ≥ FARTHEST
                 const Own* dn = find(OwnKind::DEPTH_NEAREST);
                 const Own* dz = find(OwnKind::DEPTH_ZERO);
@@ -327,8 +327,8 @@ namespace yr {
                 MeshRecorder rec;
                 std::unique_ptr<PassGraph> node;
                 CopyTarget copy;
-                std::vector<uint8_t> color;
-                std::vector<float> depthValues;
+                Array<uint8_t> color;
+                Array<float> depthValues;
             };
 
             uint32_t samples = 4;
@@ -340,8 +340,8 @@ namespace yr {
             RenderPass prepass, prepass1;
             MeshRecorder main, pre, pre1;
             std::unique_ptr<PassGraph> prepassNode, prepass1Node;
-            std::vector<std::unique_ptr<Own>> owns;
-            std::vector<uint8_t> framed;
+            Array<std::unique_ptr<Own>> owns;
+            Array<uint8_t> framed;
             int pending = 0, done = 0;
             bool ownOk = true;
 
@@ -375,7 +375,7 @@ namespace yr {
                 w->node = std::make_unique<PassGraph>(w->pass, &w->rec);
                 w->copy = depth ? Graphics::createDepthCopyTarget(w->pass, CopyTargetKind::BUFFER) : Graphics::createColorCopyTarget(w->pass, 0, CopyTargetKind::BUFFER);
                 if(!w->copy) { YR_LOG("[msaaresolve] %s copy target (%u)\n", what, unsigned(Graphics::lastResult())); return false; }
-                owns.push_back(std::move(w));
+                owns.pushBack(std::move(w));
                 return true;
             }
 
@@ -469,14 +469,14 @@ namespace yr {
                 return double(SLOPE_DEPTH[0]) * (1.0 - w1 - w2) + double(SLOPE_DEPTH[1]) * w1 + double(SLOPE_DEPTH[2]) * w2;
             }
 
-            bool checkDepthMode(const ReadbackResult& r, OwnKind kind, std::vector<float>* keep) const {
+            bool checkDepthMode(const ReadbackResult& r, OwnKind kind, Array<float>* keep) const {
                 const char* what = kind == OwnKind::DEPTH_NEAREST ? "depth NEAREST" : kind == OwnKind::DEPTH_ZERO ? "depth SAMPLE_ZERO" : "depth FARTHEST";
                 if(r.result != GfxResult::OK || r.width != W || r.height != H || r.format != TextureFormat::D32_FLOAT) {
                     YR_LOG("[msaaresolve] %s: result %u %ux%u format %u\n", what, unsigned(r.result), r.width, r.height, unsigned(r.format));
                     return false;
                 }
                 const float* d = static_cast<const float*>(r.data);
-                keep->assign(d, d + size_t(W) * H);
+                keep->assign(d, size_t(W) * H);
                 const float (*pos)[2] = samples == 2 ? POS2 : samples == 4 ? POS4 : POS8;
                 float t[3][2];
                 triangle(t);
@@ -558,7 +558,7 @@ namespace yr {
                 return bad == 0;
             }
 
-            bool compareColor(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, const char* what) const {
+            bool compareColor(const Array<uint8_t>& a, const Array<uint8_t>& b, const char* what) const {
                 if(a.empty() || a.size() != b.size()) { YR_LOG("[msaaresolve] %s: missing image (%zu vs %zu bytes)\n", what, a.size(), b.size()); return false; }
                 uint32_t diff = 0, gray = 0;
                 for(size_t i = 0; i < a.size(); i += 4) {
@@ -580,7 +580,7 @@ namespace yr {
                     case OwnKind::SHARED1:
                     case OwnKind::REF1:
                         if(r.result != GfxResult::OK || r.format != TextureFormat::RGBA8_UNORM || r.width != s->W || r.height != s->H) ok = false;
-                        else w->color.assign(static_cast<const uint8_t*>(r.data), static_cast<const uint8_t*>(r.data) + size_t(s->W) * s->H * 4);
+                        else w->color.assign(static_cast<const uint8_t*>(r.data), size_t(s->W) * s->H * 4);
                         break;
                     case OwnKind::DEPTH_NEAREST:
                     case OwnKind::DEPTH_ZERO:

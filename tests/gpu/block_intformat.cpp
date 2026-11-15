@@ -21,7 +21,7 @@
 #include "intformat_rw_comp_yrsh.h"
 
 #include <cstring>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -360,7 +360,7 @@ namespace yr {
                 const bool nearestOk = static_cast<bool>(nearest);
 
                 // 샘플 타입: utexture2D 자리에 float 텍스처, texture2D 자리에 정수 텍스처(올린 것·패스 타깃)
-                std::vector<uint8_t> rgba(DATA * DATA * 4, 7);
+                Array<uint8_t> rgba(DATA * DATA * 4, 7);
                 TextureCreationOptions f;
                 f.width = f.height = DATA;
                 f.data = rgba.data();

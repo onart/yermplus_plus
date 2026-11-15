@@ -706,18 +706,18 @@ namespace yr::ui {
             const int dir = event.navigation == Navigation::DOWN ? 1 : -1;
             Element* found = nullptr;
             Element* foundRow = nullptr;
-            std::vector<Element*> stack;
+            Array<Element*> stack;
             for (ptrdiff_t j = ptrdiff_t(index) + dir; !found && j >= 0 && j < ptrdiff_t(childCount()); j += dir) {
                 stack.assign(1, child(size_t(j)));
                 while (!found && !stack.empty()) {
                     Element* e = stack.back();
-                    stack.pop_back();
+                    stack.popBack();
                     if (!e->layout().visible || e->layered()) { continue; }
                     if (e->focusable() && e->enabled()) {
                         found = e;
                         foundRow = child(size_t(j));
                     }
-                    for (size_t k = e->childCount(); k-- > 0;) { stack.push_back(e->child(k)); }
+                    for (size_t k = e->childCount(); k-- > 0;) { stack.pushBack(e->child(k)); }
                 }
             }
             if (!found) { return false; }
@@ -753,7 +753,7 @@ namespace yr::ui {
                 if (c->type() != "option") { continue; }
                 // 요소 글만 봄(자식의 속성은 아직 풀리지 않았을 수 있음 — 부모가 먼저 풀림)
                 const std::string_view t = resolveText(c->text());
-                options_.emplace_back(t.data(), t.size());
+                options_.emplaceBack(t.data(), t.size());
             }
         }
         bool found = false;
@@ -776,7 +776,7 @@ namespace yr::ui {
         setShownOverride(options_[selected_]);
     }
 
-    void Dropdown::setOptions(const std::vector<std::string>& options) {
+    void Dropdown::setOptions(const Array<std::string>& options) {
         close();
         options_ = options;
         codeOptions_ = true;
@@ -936,7 +936,7 @@ namespace yr::ui {
                 }
                 i += size_t(len);
                 if (!ok || u < 0x20 || (u >= 0x7F && u <= 0x9F) || (u >= 0xD800 && u <= 0xDFFF) || u > 0x10FFFF) { continue; }
-                chars_.push_back(u);
+                chars_.pushBack(u);
             }
             caret_ = anchor_ = uint32_t(chars_.size());
             scroll_ = 0;
@@ -994,7 +994,7 @@ namespace yr::ui {
     }
 
     float TextField::caretX(uint32_t i) const {
-        const std::vector<TextCaret>& c = layout_.carets();
+        const Array<TextCaret>& c = layout_.carets();
         if (c.empty()) { return 0.0f; }
         return c[std::min(size_t(i), c.size() - 1)].x;   // 한 줄·제어 문자 없음 → 경계 i 가 i 번째
     }
@@ -1084,7 +1084,7 @@ namespace yr::ui {
     }
 
     void TextField::pasteText(std::string_view s) {
-        std::vector<char32_t> in;
+        Array<char32_t> in;
         for (size_t i = 0; i < s.size();) {
             const unsigned char c = static_cast<unsigned char>(s[i]);
             const int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
@@ -1101,7 +1101,7 @@ namespace yr::ui {
                 if (u == '\t' || u == '\n') { u = ' '; }   // 한 줄: 줄바꿈·탭은 공백, 그 밖의 제어 문자(\r 등)는 버림
                 else { continue; }
             }
-            in.push_back(u);
+            in.pushBack(u);
         }
         if (!enabled() || !comp_.empty() || !replaceSelection(in.data(), in.size())) { return; }
         rebuild();
@@ -1123,7 +1123,7 @@ namespace yr::ui {
                 shift_ = ctrl_ = false;
                 if (!comp_.empty()) {
                     // 보이던 조합을 확정으로(플랫폼의 조합은 ui::Input 이 cancelComposition 으로 버림)
-                    std::vector<char32_t> c;
+                    Array<char32_t> c;
                     c.swap(comp_);
                     compCursor_ = 0;
                     replaceSelection(c.data(), c.size());
@@ -1150,7 +1150,7 @@ namespace yr::ui {
                 if (!mine || !enabled()) { return false; }
                 bool changed = false;
                 if (event.length && caret_ != anchor_) { changed = replaceSelection(nullptr, 0); }   // 조합이 선택을 바꿈
-                comp_.assign(event.text, event.text + event.length);
+                comp_.assign(event.text, size_t(event.length));
                 compCursor_ = event.cursor;
                 rebuild();
                 if (changed) {
@@ -1645,19 +1645,19 @@ namespace yr::ui {
         // ---- 놓을 자리: 포인터 아래 가장 깊은 탭 묶음과 그 안의 구역 ----
         enum Zone { NO_ZONE, INTO, LEFT, RIGHT, TOP, BOTTOM };
         TabGroup* target = nullptr;
-        std::vector<TabGroup*> groups;   // 보이는 탭 묶음 모두(안내 칸을 둘 곳)
-        std::vector<Element*> stack{ r->top() };
+        Array<TabGroup*> groups;   // 보이는 탭 묶음 모두(안내 칸을 둘 곳)
+        Array<Element*> stack{ r->top() };
         while (!stack.empty()) {
             Element* e = stack.back();
-            stack.pop_back();
+            stack.popBack();
             if (!e || !e->layout().visible) { continue; }
             if (TabGroup* g = dynamic_cast<TabGroup*>(e)) {
-                groups.push_back(g);
+                groups.pushBack(g);
                 vec2 l;
                 const Rect& gr = g->rect();
                 if (g->toLocal(event.pos, &l) && l.x >= gr.x && l.x < gr.x + gr.width && l.y >= gr.y && l.y < gr.y + gr.height) { target = g; }
             }
-            for (size_t i = e->childCount(); i-- > 0;) { stack.push_back(e->child(i)); }
+            for (size_t i = e->childCount(); i-- > 0;) { stack.pushBack(e->child(i)); }
         }
         Zone zone = NO_ZONE;
         Rect show{ 0, 0, 0, 0 };   // 미리 보일 사각형(픽셀)
@@ -1733,7 +1733,7 @@ namespace yr::ui {
                             if (!q) { break; }
                             q->addClass("dock-guide");
                             q->setProperty("hit", "none");
-                            guides_.push_back(q);
+                            guides_.pushBack(q);
                         }
                         Element* q = guides_[used++];
                         const Layout& ql = q->layout();
@@ -1845,12 +1845,12 @@ namespace yr::ui {
         uint32_t id;
         if (!free_.empty()) {
             id = free_.back();
-            free_.pop_back();
+            free_.popBack();
             items_[id] = Item();
         }
         else {
             id = uint32_t(items_.size());
-            items_.emplace_back();
+            items_.emplaceBack();
         }
         Item& it = items_[id];
         it.alive = true;
@@ -1923,17 +1923,17 @@ namespace yr::ui {
         else { first = it.next; }
         if (it.next != NONE) { items_[it.next].prev = it.prev; }
         else { last = it.prev; }
-        std::vector<uint32_t> stack{ item };
+        Array<uint32_t> stack{ item };
         while (!stack.empty()) {
             const uint32_t i = stack.back();
-            stack.pop_back();
-            for (uint32_t c = items_[i].first; c != NONE; c = items_[c].next) { stack.push_back(c); }
+            stack.popBack();
+            for (uint32_t c = items_[i].first; c != NONE; c = items_[c].next) { stack.pushBack(c); }
             if (selected_ == i) { selected_ = NONE; }
             if (lastPressItem_ == i) { lastPressItem_ = NONE; }
             if (pressItem_ == i) { pressItem_ = NONE; }
             if (dropItem_ == i) { dropItem_ = NONE; }
             items_[i] = Item();
-            free_.push_back(i);
+            free_.pushBack(i);
         }
         rowsDirty_ = true;
         setScroll(scroll_);
@@ -1981,8 +1981,8 @@ namespace yr::ui {
         depths_.clear();
         uint32_t it = firstRoot_, depth = 0;
         while (it != NONE) {
-            rows_.push_back(it);
-            depths_.push_back(depth);
+            rows_.pushBack(it);
+            depths_.pushBack(depth);
             if (items_[it].expanded && items_[it].first != NONE) {
                 it = items_[it].first;
                 ++depth;
@@ -2348,7 +2348,7 @@ namespace yr::ui {
         setArrangeNotify(true);
     }
 
-    void ContextMenu::open(vec2 pos, const std::vector<std::string>& items) {
+    void ContextMenu::open(vec2 pos, const Array<std::string>& items) {
         Root* r = root();
         if (!r || items.empty()) { return; }
         close();

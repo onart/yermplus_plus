@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr::detail {
 
@@ -25,7 +25,7 @@ namespace yr::detail {
         uint64_t lastGranule(AssetStream& file) {
             const int64_t size = file.size();
             const int64_t tail = std::min<int64_t>(size, 64 * 1024);
-            std::vector<uint8_t> buf(static_cast<size_t>(tail));
+            Array<uint8_t> buf(static_cast<size_t>(tail));
             if (tail < 27 || !file.seek(size - tail) || file.read(buf.data(), buf.size()) != buf.size()) { return 0; }
             for (size_t i = buf.size() - 27 + 1; i-- > 0;) {
                 if (std::memcmp(buf.data() + i, "OggS", 4) != 0 || buf[i + 4] != 0) { continue; }
@@ -45,9 +45,9 @@ namespace yr::detail {
         uint32_t srcRate = 0;
         AssetStream file;
         stb_vorbis* vorbis = nullptr;
-        std::vector<uint8_t> in;         // 아직 vorbis 에 넘기지 않은 파일 바이트 [inBegin, inEnd)
+        Array<uint8_t> in;         // 아직 vorbis 에 넘기지 않은 파일 바이트 [inBegin, inEnd)
         size_t inBegin = 0, inEnd = 0;
-        std::vector<float> decoded;      // 원본 채널 인터리브, 변환기에 아직 안 넘긴 [decodedOffset, decodedFrames)
+        Array<float> decoded;      // 원본 채널 인터리브, 변환기에 아직 안 넘긴 [decodedOffset, decodedFrames)
         uint64_t decodedOffset = 0, decodedFrames = 0;
         // 원본 샘플 위치. chunkStart 는 decoded[0] 의 위치, srcNext 는 다음에 풀릴 샘플의 위치.
         // 페이지 단위로 넘긴 직후에는 모르다가(positionKnown = false) stb 가 알려 주면 다시 맞춥니다.

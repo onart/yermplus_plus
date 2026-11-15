@@ -7,6 +7,7 @@
 // --diff 는 차 이미지: 같음 검정, 허용 차 안 회색(차가 클수록 밝음), 넘음 빨강.
 // 출력 한 줄: "same|within|allowed|DIFF WxH c<성분> u8|f32: differ <n>, over <tol>: <m> (allow <a>), max <d> at (x,y) a=… b=…" 와 넘은 자리들.
 // 종료 코드: 0 넘은 픽셀 수가 allow 이하, 1 넘음, 2 파일·형식 오류(크기·성분 수·형이 다름 포함).
+#include "yr_array.h"
 #include "yr_gputest_image.h"
 
 #if defined(_MSC_VER)
@@ -23,12 +24,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <vector>
 
 namespace {
     struct Image {
         yr::GpuTestImageHeader h;
-        std::vector<uint8_t> bytes;
+        yr::Array<uint8_t> bytes;
 
         size_t componentBytes() const { return h.type == yr::GpuTestImageHeader::TYPE_FLOAT32 ? 4 : 1; }
         double at(size_t texel, uint32_t c) const {
@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
     }
     const uint32_t W = a.h.width, H = a.h.height;
     const size_t n = size_t(W) * H;
-    std::vector<double> diff(n, 0.0);
+    yr::Array<double> diff(n, 0.0);
     size_t differ = 0, over = 0, worst = 0;
     double maxDiff = 0;
     for(size_t t = 0; t < n; ++t) {
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
     }
 
     if(diffPath) {
-        std::vector<uint8_t> rgb(n * 3, 0);
+        yr::Array<uint8_t> rgb(n * 3, 0);
         for(size_t t = 0; t < n; ++t) {
             const double d = diff[t];
             if(d > tol) { rgb[t * 3] = 255; }

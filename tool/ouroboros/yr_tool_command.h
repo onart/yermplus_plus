@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "../../src/core/yr_stage.h"
 
@@ -49,7 +49,7 @@ namespace yr::tool {
         /// 빠진 전 값을 지금 장에서 채웁니다(외부 명령, 하기 바로 앞 — 채운 뒤에는 아무것도 안 함). 못 채우면 false.
         virtual bool prepare(StageDoc&) { return true; }
         /// 바꾸는 노드 번호(맨 위 기록의 노드)를 out 에 더합니다.
-        virtual void touches(std::vector<uint64_t>* out) const = 0;
+        virtual void touches(Array<uint64_t>* out) const = 0;
 
         /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
         static std::unique_ptr<Command> fromJson(const std::string& line, const StageRegistry& registry, std::string* error);
@@ -68,7 +68,7 @@ namespace yr::tool {
         std::string toJson() const override;
         bool merge(const Command& next) override;
         bool prepare(StageDoc& doc) override;
-        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
+        void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
         std::string part, field;
@@ -88,7 +88,7 @@ namespace yr::tool {
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
         bool prepare(StageDoc& doc) override;
-        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
+        void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
         std::string before, after;
@@ -106,14 +106,14 @@ namespace yr::tool {
         std::string toJson() const override;
         /// 넣기: 조각의 뿌리가 하나인지 보고, 번호가 없으면 새 번호를 매겨 조각에 씁니다(node = 그 번호). 빼기는 그대로.
         bool prepare(StageDoc& doc) override;
-        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
+        void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         bool removing = false;
         uint64_t node = 0;
         uint64_t parent = 0;
         uint32_t position = 0;
         std::string fragment;
-        std::vector<StageLink> links;
+        Array<StageLink> links;
     };
 
     class MoveCommand final : public Command {
@@ -123,7 +123,7 @@ namespace yr::tool {
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
         bool prepare(StageDoc& doc) override;
-        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
+        void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
         uint64_t fromParent, toParent;
@@ -139,7 +139,7 @@ namespace yr::tool {
         bool revert(StageDoc& doc) override;
         std::string toJson() const override;
         bool prepare(StageDoc& doc) override;
-        void touches(std::vector<uint64_t>* out) const override { out->push_back(node); }
+        void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
         std::string what, before, after;
@@ -155,12 +155,12 @@ namespace yr::tool {
         bool revert(StageDoc& doc) override;
         /// {"cmd":"group","what":…,"commands":[…]}.
         std::string toJson() const override;
-        void touches(std::vector<uint64_t>* out) const override {
+        void touches(Array<uint64_t>* out) const override {
             for (const std::unique_ptr<Command>& c : commands) { c->touches(out); }
         }
 
         std::string what;
-        std::vector<std::unique_ptr<Command>> commands;
+        Array<std::unique_ptr<Command>> commands;
         size_t failedAt = 0;
     };
 
@@ -182,7 +182,7 @@ namespace yr::tool {
         size_t savedPosition() const noexcept { return saved_; }
         /// 지금 자리에 경계를 적습니다(바깥에서 다시 읽음).
         void markBoundary();
-        const std::vector<size_t>& boundaries() const noexcept { return boundaries_; }
+        const Array<size_t>& boundaries() const noexcept { return boundaries_; }
         bool undo(StageDoc& doc);
         bool redo(StageDoc& doc);
         bool canUndo() const noexcept { return at_ > 0; }
@@ -195,9 +195,9 @@ namespace yr::tool {
         void clear() noexcept;
 
     private:
-        std::vector<std::unique_ptr<Command>> list_;
-        std::vector<CommandSource> sources_;
-        std::vector<size_t> boundaries_;
+        Array<std::unique_ptr<Command>> list_;
+        Array<CommandSource> sources_;
+        Array<size_t> boundaries_;
         size_t at_ = 0;
         /// 저장 지점(다시 하기 목록과 함께 버려졌으면 LOST — 다시 저장할 때까지 바뀜).
         size_t saved_ = 0;

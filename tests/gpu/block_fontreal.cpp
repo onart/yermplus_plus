@@ -23,7 +23,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -38,7 +38,7 @@ namespace yr {
             { FontStrikeMode::SDF, 16.0f, 50, "sdf16" }, { FontStrikeMode::SDF, 48.0f, 80, "sdf48" },
         };
 
-        bool readFile(const char* path, std::vector<uint8_t>* out) {
+        bool readFile(const char* path, Array<uint8_t>* out) {
             FILE* fp = std::fopen(path, "rb");
             if (!fp) { return false; }
             std::fseek(fp, 0, SEEK_END);
@@ -72,12 +72,12 @@ namespace yr {
                 target = &node;
                 if (!pipe.create()) { YR_LOG("[fontreal] pipeline\n"); return false; }
 
-                std::vector<std::string> paths{ rawPath };
+                Array<std::string> paths{ rawPath };
                 if (const char* cmp = std::getenv("YR_GPUTEST_FONT_CMP")) {
                     std::string s(cmp);
                     for (size_t b = 0; b <= s.size() && paths.size() < 3;) {
                         const size_t e = std::min(s.find(';', b), s.size());
-                        if (e > b) { paths.push_back(s.substr(b, e - b)); }
+                        if (e > b) { paths.pushBack(s.substr(b, e - b)); }
                         b = e + 1;
                     }
                 }
@@ -92,7 +92,7 @@ namespace yr {
 
                 fonts.resize(paths.size());
                 for (size_t i = 0; i < paths.size(); ++i) {
-                    std::vector<uint8_t> bytes;
+                    Array<uint8_t> bytes;
                     if (!readFile(paths[i].c_str(), &bytes)) { YR_LOG("[fontreal] cannot read %s\n", paths[i].c_str()); return false; }
                     FontCreationOptions fo;
                     fo.data = bytes.data(); fo.size = bytes.size();
@@ -112,8 +112,8 @@ namespace yr {
                         auto lay = std::make_unique<TextLayout>();
                         if (lay->layout(TEXT, std::strlen(TEXT), o) != TextLayout::Result::OK) { YR_LOG("[fontreal] layout band %zu line %s\n", b, LINE_SPECS[l].name); return false; }
                         const vec2 at(8.0f, float(int(b) * BAND + LINE_SPECS[l].y));
-                        std::vector<uint16_t> pages;
-                        for (const GlyphQuad& q : lay->quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.push_back(q.page); } }
+                        Array<uint16_t> pages;
+                        for (const GlyphQuad& q : lay->quads()) { if (std::find(pages.begin(), pages.end(), q.page) == pages.end()) { pages.pushBack(q.page); } }
                         for (uint16_t p : pages) {
                             auto part = std::make_unique<Part>();
                             if (!part->mat.create(pipe, fonts[b], p) || !part->run.update(*lay, 0, p)) { YR_LOG("[fontreal] page %u\n", unsigned(p)); return false; }
@@ -122,9 +122,9 @@ namespace yr {
                             part->item.setMaterial(&part->mat);
                             part->item.source.attachTo(&part->t);
                             if (!scene.add(&part->item)) { YR_LOG("[fontreal] scene add\n"); return false; }
-                            parts.push_back(std::move(part));
+                            parts.pushBack(std::move(part));
                         }
-                        layouts.push_back(std::move(lay));
+                        layouts.pushBack(std::move(lay));
                     }
                 }
                 view.camera.attachTo(&camT);
@@ -154,8 +154,8 @@ namespace yr {
 
                 // 기준 띠 비트맵 줄: CPU 기준(흰색을 검정 위에, 덮임 합성 a + r(1 − a) 은 순서와 무관).
                 for (int l = 0; l < 2; ++l) {
-                    std::vector<float> ref(size_t(W) * BAND, 0.0f);
-                    std::vector<uint8_t> in(size_t(W) * BAND, 0);
+                    Array<float> ref(size_t(W) * BAND, 0.0f);
+                    Array<uint8_t> in(size_t(W) * BAND, 0);
                     for (const GlyphQuad& q : layouts[l]->quads()) {
                         const RawPage& pg = rawPages[q.page];
                         const int ox = int(std::floor(q.x + 8 + 0.5f)), oy = int(std::floor(q.y + LINE_SPECS[l].y + 0.5f));
@@ -236,11 +236,11 @@ namespace yr {
 
             PassGraph* target = nullptr;
             SpritePipeline pipe;
-            std::vector<Font> fonts;
-            std::vector<uint8_t> rawFile;
-            std::vector<RawPage> rawPages;
-            std::vector<std::unique_ptr<TextLayout>> layouts;   // 띠 순, 띠 안 줄 순
-            std::vector<std::unique_ptr<Part>> parts;
+            Array<Font> fonts;
+            Array<uint8_t> rawFile;
+            Array<RawPage> rawPages;
+            Array<std::unique_ptr<TextLayout>> layouts;   // 띠 순, 띠 안 줄 순
+            Array<std::unique_ptr<Part>> parts;
             Transform2D<> camT;
             Scene2D<> scene;
             View2D view;

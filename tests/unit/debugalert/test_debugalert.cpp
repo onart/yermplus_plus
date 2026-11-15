@@ -22,7 +22,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
+#include "../../../src/core/yr_array.h"
 
 #if defined(_WIN32)
 namespace yr { bool showDebugAlertDialog(const char* file, int line, const char* func, const char* text); }   // yr_gui.h 의 선언과 같음
@@ -35,11 +35,11 @@ static int g_failed = 0;
 // ---------------------------------------------------------------- 로그 받는 쪽: FAILURE 줄을 모음
 
 static std::mutex g_logMutex;
-static std::vector<std::string> g_failures;
+static yr::Array<std::string> g_failures;
 static void sink(yr::LogLevel level, const char* line, size_t length, void*) {
     if (level != yr::LogLevel::FAILURE) { return; }
     std::lock_guard<std::mutex> lock(g_logMutex);
-    g_failures.emplace_back(line, length);
+    g_failures.emplaceBack(line, length);
 }
 static size_t failureCount() { std::lock_guard<std::mutex> lock(g_logMutex); return g_failures.size(); }
 static std::string lastFailure() { std::lock_guard<std::mutex> lock(g_logMutex); return g_failures.empty() ? std::string() : g_failures.back(); }
@@ -123,8 +123,8 @@ static void testThreads() {
     const uint32_t c0 = yr::debugAlertCount();
     const size_t f0 = failureCount();
     constexpr int T = 8, N = 500;
-    std::vector<std::thread> ts;
-    for (int t = 0; t < T; ++t) { ts.emplace_back([t] { for (int i = 0; i < N; ++i) { YR_DEBUG_ALERT("thread", t, i); } }); }
+    yr::Array<std::thread> ts;
+    for (int t = 0; t < T; ++t) { ts.emplaceBack([t] { for (int i = 0; i < N; ++i) { YR_DEBUG_ALERT("thread", t, i); } }); }
     for (std::thread& t : ts) { t.join(); }
     CHECK(yr::debugAlertCount() == c0 + T * N);
     CHECK(failureCount() == f0 + T * N);
@@ -151,7 +151,7 @@ struct Watch {
     int mode = 0;                        // 0: 계속, 1: 다시 보지 않기 + 계속, 2: 중단
 };
 
-struct Found { std::vector<HWND> list; };
+struct Found { yr::Array<HWND> list; };
 static BOOL CALLBACK collect(HWND h, LPARAM p) {
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
@@ -159,12 +159,12 @@ static BOOL CALLBACK collect(HWND h, LPARAM p) {
     wchar_t cls[64] = {}, title[64] = {};
     GetClassNameW(h, cls, 64);
     GetWindowTextW(h, title, 64);
-    if (std::wcscmp(cls, L"#32770") == 0 && std::wcscmp(title, L"YR_DEBUG_ALERT") == 0) { reinterpret_cast<Found*>(p)->list.push_back(h); }
+    if (std::wcscmp(cls, L"#32770") == 0 && std::wcscmp(title, L"YR_DEBUG_ALERT") == 0) { reinterpret_cast<Found*>(p)->list.pushBack(h); }
     return TRUE;
 }
 
 static void watcher(Watch* w) {
-    std::vector<HWND> handled;
+    yr::Array<HWND> handled;
     while (!w->stop.load()) {
         Found f;
         EnumWindows(collect, reinterpret_cast<LPARAM>(&f));
@@ -173,7 +173,7 @@ static void watcher(Watch* w) {
             bool done = false;
             for (HWND d : handled) { done = done || d == h; }
             if (done) { continue; }
-            handled.push_back(h);
+            handled.pushBack(h);
             ++w->seen;
             std::this_thread::sleep_for(std::chrono::milliseconds(150));   // 다른 스레드가 창을 겹쳐 띄울 틈
             Found again;
@@ -192,9 +192,9 @@ static void watcher(Watch* w) {
 }
 
 static void fireSite(int threads, std::atomic<int>* go) {   // 이 함수 안의 한 자리(파일:줄 하나)에서 여러 스레드가 동시에
-    std::vector<std::thread> ts;
+    yr::Array<std::thread> ts;
     for (int t = 0; t < threads; ++t) {
-        ts.emplace_back([go, t] {
+        ts.emplaceBack([go, t] {
             while (go->load() == 0) { std::this_thread::yield(); }
             YR_DEBUG_ALERT("site A from thread", t);
         });
@@ -236,9 +236,9 @@ static void testRealDialog() {
         w.mode = 0;
         std::thread wt(watcher, &w);
         std::atomic<int> go{ 0 };
-        std::vector<std::thread> ts;
+        yr::Array<std::thread> ts;
         for (int t = 0; t < 3; ++t) {
-            ts.emplace_back([&go, t] { while (go.load() == 0) { std::this_thread::yield(); } YR_DEBUG_ALERT("site B from thread", t); });
+            ts.emplaceBack([&go, t] { while (go.load() == 0) { std::this_thread::yield(); } YR_DEBUG_ALERT("site B from thread", t); });
         }
         go = 1;
         for (std::thread& t : ts) { t.join(); }

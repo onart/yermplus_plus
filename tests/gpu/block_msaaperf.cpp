@@ -17,7 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -89,7 +89,7 @@ namespace yr {
                     // 결과(단일 표본 RGBA8) + 본체(n 표본 RGBA8) + 깊이(n 표본 D32F). 표본 1 은 색 + 깊이
                     const uint64_t px = uint64_t(W) * H;
                     c->bytes = (n == 1 ? px * 8 : px * 4 + px * 4 * n + px * 4 * n) + (depthResult && n > 1 ? px * 4 : 0);
-                    configs.push_back(std::move(c));
+                    configs.pushBack(std::move(c));
                 }
                 own.resize(configs.size());
                 YR_LOG("[msaaperf] %ux%u, %u triangles, configs %zu (capture after frame %zu)\n", W, H, tris, configs.size(), configs.size() * PHASE);
@@ -139,15 +139,15 @@ namespace yr {
             PassGraph* target = nullptr;
             uint32_t W = 0, H = 0;
             ShaderModule vs, fs;
-            std::vector<std::unique_ptr<Config>> configs;
-            std::vector<Own> own;
+            Array<std::unique_ptr<Config>> configs;
+            Array<Own> own;
             uint32_t pending = 0, done = 0;
             bool failed = false;
 
             Mesh sceneMesh(ClipConvention conv, uint32_t tris) const {
                 const bool flipY = conv == ClipConvention::Y_FLIPPED || conv == ClipConvention::Z_MINUS1_Y_FLIPPED;
                 const bool zm1 = conv == ClipConvention::Z_MINUS1 || conv == ClipConvention::Z_MINUS1_Y_FLIPPED;
-                std::vector<Vtx> v;
+                Array<Vtx> v;
                 v.reserve(size_t(tris) * 3 + 6);
                 uint32_t s = 12345u;
                 auto rnd = [&s]() { s = s * 1664525u + 1013904223u; return float(s >> 8) / float(1u << 24); };
@@ -155,12 +155,12 @@ namespace yr {
                     const float cx = rnd() * 2.0f - 1.0f, cy = rnd() * 2.0f - 1.0f, d = 0.3f + 0.6f * rnd(), g = i & 1 ? 1.0f : 0.6f;
                     for(int k = 0; k < 3; ++k) {
                         const float x = cx + (rnd() - 0.5f) * 0.12f, y = cy + (rnd() - 0.5f) * 0.12f;
-                        v.push_back({ { x, flipY ? -y : y, zm1 ? 2.0f * d - 1.0f : d, 1.0f }, { g, g, g, 1.0f } });
+                        v.pushBack({ { x, flipY ? -y : y, zm1 ? 2.0f * d - 1.0f : d, 1.0f }, { g, g, g, 1.0f } });
                     }
                 }
                 const float back = zm1 ? 2.0f * 0.1f - 1.0f : 0.1f;
                 const float q[6][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { -1, 1 }, { 1, -1 }, { 1, 1 } };
-                for(const auto& c : q) v.push_back({ { c[0], c[1], back, 1.0f }, { 0.25f, 0.25f, 0.25f, 1.0f } });
+                for(const auto& c : q) v.pushBack({ { c[0], c[1], back, 1.0f }, { 0.25f, 0.25f, 0.25f, 1.0f } });
                 MeshCreationOptions mo;
                 mo.vertices = v.data(); mo.vertexCount = uint32_t(v.size()); mo.vertexStride = sizeof(Vtx);
                 return Graphics::createMesh(mo);

@@ -64,7 +64,7 @@ namespace yr {
             s.frameKeysFrame = inputFrame;
         }
         const uint32_t textIndex = s.frameTextFrame == inputFrame ? uint32_t(s.frameText.size()) : 0u;
-        s.frameKeys.push_back(KeyInput{ key, down, textIndex, false });
+        s.frameKeys.pushBack(KeyInput{ key, down, textIndex, false });
         if (auto& cbs = s.keyCallbacks[i]) {
             cbs->forEach([key, down](KeyCallback& f) { f(key, down); });
         }
@@ -77,11 +77,11 @@ namespace yr {
             s.frameKeysFrame = inputFrame;
         }
         const uint32_t textIndex = s.frameTextFrame == inputFrame ? uint32_t(s.frameText.size()) : 0u;
-        s.frameKeys.push_back(KeyInput{ key, true, textIndex, true });
+        s.frameKeys.pushBack(KeyInput{ key, true, textIndex, true });
     }
 
     void detail::inputComposition(InputState& s, const char32_t* text, size_t size, uint32_t cursor) {
-        s.composing.assign(text, text + size);
+        s.composing.assign(text, size);
         s.composingCursor = cursor < size ? cursor : uint32_t(size);
     }
 
@@ -153,12 +153,12 @@ namespace yr {
             s.frameText.clear();
             s.frameTextFrame = inputFrame;
         }
-        s.frameText.push_back(c);
+        s.frameText.pushBack(c);
         s.textCallbacks.forEach([c](TextCallback& f) { f(c); });
     }
 
     void detail::deliverClipboard(InputState& s, const char* textu8, size_t length) {
-        std::vector<ClipboardCallback> todo;
+        Array<ClipboardCallback> todo;
         todo.swap(s.clipboardRequests);
         for (ClipboardCallback& f : todo) { f(textu8, length); }
     }
@@ -220,17 +220,17 @@ namespace yr {
         return s && s->hangulMode;
     }
 
-    void Window::takeDroppedFiles(std::vector<std::string>* out) {
+    void Window::takeDroppedFiles(Array<std::string>* out) {
         detail::InputState* s = detail::inputState(*this);
         if (!s || !out) { return; }
-        for (std::string& f : s->droppedFiles) { out->push_back(std::move(f)); }
+        for (std::string& f : s->droppedFiles) { out->pushBack(std::move(f)); }
         s->droppedFiles.clear();
     }
 
     void Window::requestClipboardText(ClipboardCallback callback) {
         detail::InputState* s = detail::inputState(*this);
         if (!s || !callback) { return; }
-        s->clipboardRequests.push_back(std::move(callback));
+        s->clipboardRequests.pushBack(std::move(callback));
     }
 
     // ---- 콜백 등록 ----------------------------------------------------------------------------

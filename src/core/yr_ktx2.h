@@ -21,7 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
+#include "yr_array.h"
 
 #include "yr_gfx_resource.h"
 
@@ -62,7 +62,7 @@ namespace yr {
         Ktx2File& operator=(const Ktx2File&) = delete;
 
         /// 바이트를 맡아 검사하고 zstd 레벨을 풉니다. 아무 스레드에서나 됩니다. 실패하면 out 은 건드리지 않습니다.
-        static Result open(std::vector<uint8_t>&& bytes, Ktx2File* out);
+        static Result open(Array<uint8_t>&& bytes, Ktx2File* out);
 
         bool isOpen() const noexcept { return width_ != 0; }
         Content content() const noexcept { return content_; }
@@ -83,7 +83,7 @@ namespace yr {
         Result chooseFormat(const TextureFormat* formats, uint32_t count, TextureFormat* out) const;
         /// target 으로 바꾼 텍셀을 엔진 순서(층·면마다 밉 0, 1, …)로 냅니다. 아무 스레드에서나 됩니다.
         /// RAW 는 target 이 rawFormat 이어야 하고, ETC1S·UASTC 는 ASTC 4×4·BC7·ETC2 RGBA·RGBA8(UNORM·SRGB)만 됩니다(아니면 NO_FORMAT).
-        Result transcode(TextureFormat target, std::vector<uint8_t>* out) const;
+        Result transcode(TextureFormat target, Array<uint8_t>* out) const;
         /// chooseFormat + transcode + Graphics::createTexture. tick 스레드. 실패하면 out 은 건드리지 않습니다.
         Result createTexture(Texture* out, const TextureFormat* formats = nullptr, uint32_t count = 0) const;
 
@@ -96,9 +96,9 @@ namespace yr {
         };
         const uint8_t* levelData(const Level& l) const;
 
-        std::vector<uint8_t> bytes_;
-        std::vector<std::vector<uint8_t>> unpacked_;
-        std::vector<Level> levelTable_;
+        Array<uint8_t> bytes_;
+        Array<Array<uint8_t>> unpacked_;
+        Array<Level> levelTable_;
         Content content_ = Content::RAW;
         TextureType type_ = TextureType::TEXTURE_2D;
         TextureFormat rawFormat_ = TextureFormat::NONE;

@@ -31,7 +31,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 namespace yr {
     namespace {
@@ -224,7 +224,7 @@ namespace yr {
                     const float v = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? INFINITY : std::ldexp(float(m | 1024u), int(e) - 25);
                     return s ? -v : v;
                 };
-                std::vector<float> refPanel(size_t(pw) * H * 3), maskPanel(size_t(pw) * H * 3);
+                Array<float> refPanel(size_t(pw) * H * 3), maskPanel(size_t(pw) * H * 3);
                 for (uint32_t y = 0; y < H; ++y) {
                     for (uint32_t x = 0; x < pw; ++x) {
                         for (int c = 0; c < 3; ++c) {
@@ -235,7 +235,7 @@ namespace yr {
                 }
                 struct Diff { uint32_t over, darker, brighter, lit; float worst; };
                 // a 를 기준으로 b 의 차: 성분마다 |차| ≤ 0.02 + 0.03 × 값 을 넘으면 넘음(합이 작으면 어두움)
-                auto compare = [&](const std::vector<float>& a, const std::vector<float>& b) {
+                auto compare = [&](const Array<float>& a, const Array<float>& b) {
                     Diff d{ 0, 0, 0, 0, 0.0f };
                     for (size_t i = 0; i < size_t(pw) * H; ++i) {
                         bool bad = false, any = false;
@@ -304,7 +304,7 @@ namespace yr {
             PassGraph atlasNode{ RenderPass{} };
             ShadowAtlas atlas;
             Texture atlasTex;
-            std::vector<float> full;   // 프레임 7 의 마스크 칸
+            Array<float> full;   // 프레임 7 의 마스크 칸
 
             static quat fromZ(const vec3& d) {
                 const vec3 z(0, 0, 1);
@@ -316,13 +316,13 @@ namespace yr {
 
             static Mesh makeQuads(const vec3* centers, const vec3* us, const vec3* vs, const vec3* ns, int faces) {
                 struct V { float px, py, pz, nx, ny, nz, u, v, tx, ty, tz, tw; };
-                std::vector<V> vtx;
-                std::vector<uint16_t> idx;
+                Array<V> vtx;
+                Array<uint16_t> idx;
                 for (int f = 0; f < faces; ++f) {
                     const vec3 c = centers[f], u = us[f], v = vs[f], n = ns[f];
                     const vec3 corner[4] = { c - u - v, c + u - v, c + u + v, c - u + v };   // (b − a) × (c − a) 가 바깥 법선
                     const uint16_t b = uint16_t(vtx.size());
-                    for (int i = 0; i < 4; ++i) { vtx.push_back({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
+                    for (int i = 0; i < 4; ++i) { vtx.pushBack({ corner[i].x, corner[i].y, corner[i].z, n.x, n.y, n.z, float(i == 1 || i == 2), float(i >= 2), 0, 0, 0, 1 }); }
                     const uint16_t q[6] = { b, uint16_t(b + 1), uint16_t(b + 2), b, uint16_t(b + 2), uint16_t(b + 3) };
                     idx.insert(idx.end(), q, q + 6);
                 }

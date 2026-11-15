@@ -19,7 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
+#include "../../src/core/yr_array.h"
 
 #include "yr_tool_request.h"
 
@@ -42,7 +42,7 @@ namespace yr::tool {
         /// 답 한 줄을 클라이언트에 보냅니다(끊겼으면 버림).
         void send(uint64_t client, std::string line);
         /// 붙어 있는 클라이언트 번호.
-        std::vector<uint64_t> clients() const;
+        Array<uint64_t> clients() const;
 
     private:
         struct Client;
@@ -52,7 +52,7 @@ namespace yr::tool {
         void* security_ = nullptr;
         std::thread thread_;
         mutable std::mutex mutex_;
-        std::vector<std::shared_ptr<Client>> clients_;
+        Array<std::shared_ptr<Client>> clients_;
         uint64_t nextId_ = 1;
     };
 

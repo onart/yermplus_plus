@@ -35,7 +35,7 @@ namespace yr {
         auto it = std::find(succs.begin(), succs.end(), succ);
         if(it != succs.end()){
             *it = succs.back();
-            succs.pop_back();
+            succs.popBack();
         }
     }
 
@@ -52,7 +52,7 @@ namespace yr {
             if(!pred) return;
             preds.emplace(key, pred);
         }
-        if(pred) pred->succs.push_back(this);
+        if(pred) pred->succs.pushBack(this);
     }
 
     ExecGraph* ExecGraph::getPredecessor(int key) const{

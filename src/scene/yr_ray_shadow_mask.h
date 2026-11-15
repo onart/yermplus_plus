@@ -42,7 +42,7 @@
 #include "../core/yr_gfx_resource.h"
 
 #include <cstdint>
-#include <vector>
+#include "../core/yr_array.h"
 
 namespace yr {
     class View3D;
@@ -116,7 +116,7 @@ namespace yr {
         /// 받아 값·표시를 쓰고 세트(세트 1 = 마스크 컴퓨트 판)를 맞춥니다. 이번 실행이 돌면 true(보기는 그때만 마스크 판을 만듦). viewBuffer 가
         /// 빈 핸들이면 돌지 않습니다.
         /// clusterBuffer 가 빈 핸들이 아니면 클러스터 판(머리말 "빛", 보기의 클러스터 저장 버퍼 — 칸은 index)으로 돕니다.
-        bool update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const std::vector<uint32_t>& bits,
+        bool update(const UniformBuffer& viewBuffer, uint32_t index, uint32_t lightCount, const Array<uint32_t>& bits,
                     const StorageBuffer* clusterBuffer);
         void record(ComputePass& pass) override;
 
