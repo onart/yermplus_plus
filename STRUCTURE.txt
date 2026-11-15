@@ -20,6 +20,7 @@
 #   알려진 어긋남(고칠 자리, 사용자 2026-11-15 "어긋남으로 두고 select 는 따름"): 핵심이 기능을 include —
 #     SCENE → LIGHT_CLUSTERS·PROBE_GI·RAY_SHADOW_MASK(View3D::execute), GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING, RAY_SHADOW_MASK → PROBE_GI.
 #     의도는 기능이 핵심에 기대는 것. 고칠 때까지 select 는 어긋난 include 도 의존으로 봄(안전 쪽).
+#   main 리베이스 뒤(2026-11-15, STL 디톡스 SD-J·SD-3): yr_array → CONTAINERS(Array 를 쓰는 노드 16 에 needs 보탬), yr_json → 새 JSON 노드(STAGE·STAGE_RECORD 는 JSON 에).
 #   묶음 1 바탕 — 승인(사용자 2026-11-15). 정한 것(2026-11-15): math 는 APP 이 아니라 CONTEXT(yr_app.h 의 Context)에 기댐,
 #                 진입(yr_app_main·yr_entry_*)은 ENTRY 로 떼어 APP 이 시험 틀·툴과 끊김, android 파일 읽기는 FILE_ANDROID 로 떼어 FILE 이 WINDOW 와 끊김
 #   묶음 2 그래픽스 — 승인(사용자 2026-11-15). 섞인 함수(저장 텍스처·정수 포맷·표본 수 갈래)는 백엔드 핵심 노드 것으로 둠
@@ -70,9 +71,9 @@ node BIT_SCAN
   file  src/core/yr_system.h src/core/yr_system.cpp
 
 node CONTAINERS
-  what  STL 대신 쓰는 그릇: Piecewise·PtrMap·TicketVector
+  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·Piecewise·PtrMap·TicketVector
   needs OWNERSHIP BIT_SCAN
-  file  src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
+  file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
 
 node HARDWARE
   what  CPU 기능 질의(SIMD 판 고르기)
@@ -112,23 +113,23 @@ node BIGINT
 
 node TENSOR
   what  텐서(장부 A): 원소별·행렬곱·풀, AVX2 판
-  needs HARDWARE CONTEXT LOG
+  needs HARDWARE CONTEXT LOG CONTAINERS
   file  src/math/yr_tensor*.h src/math/yr_tensor*.cpp
   test  unit/tensor
 
 node THREAD_POOL
   what  작업 풀(애셋 읽기 등)
-  needs LOG
+  needs LOG CONTAINERS
   file  src/core/yr_thread_pool.h src/core/yr_thread_pool.cpp
 
 node EXEC_GRAPH
   what  실행 그래프(당기기 모델 노드)
-  needs LOG
+  needs LOG CONTAINERS
   file  src/core/yr_exec_graph.h src/core/yr_exec_graph.cpp
 
 node UPDATE
   what  업데이트 스케줄러(Updatee·우선순위)
-  needs LOG BIT_SCAN FRAME_STATS
+  needs LOG BIT_SCAN FRAME_STATS CONTAINERS
   file  src/core/yr_update.h src/core/yr_update.cpp src/core/yr_update_priority.h
 
 node GENERIC_UPDATE
@@ -143,7 +144,7 @@ node TRANSFORM
 
 node FILE
   what  파일 읽기 층(std·팩 붙이기·팩 안 읽기·LZ4/zstd 풀기)
-  needs OWNERSHIP LOG PACK_FORMAT LZ4 ZSTD
+  needs OWNERSHIP LOG PACK_FORMAT LZ4 ZSTD CONTAINERS
   file  src/platform/yr_file.h src/platform/yr_file.cpp src/platform/yr_file_internal.h src/platform/yr_file_std.cpp
 
 node FILE_ANDROID
@@ -153,6 +154,7 @@ node FILE_ANDROID
 
 node TEXT_INPUT
   what  한글 조합·입력칸 거울(IME 없이 손조합, android 입력칸)
+  needs CONTAINERS
   file  src/platform/yr_hangul_composer.h src/platform/yr_text_mirror.h
 
 node WINDOW
@@ -162,18 +164,19 @@ node WINDOW
 
 node AUDIO
   what  오디오 장치·믹서·재생(miniaudio)
-  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS
+  needs OWNERSHIP MATH LOG FILE PACK_FORMAT MINIAUDIO AUDIO_ADPCM AUDIO_OGG STB_VORBIS CONTAINERS
   file  src/audio/yr_audio.h src/audio/yr_audio.cpp
   test  # 없음(빈틈) — 오디오는 손 청취만 했음
 
 node AUDIO_ADPCM
   what  ADPCM 풀기
+  needs CONTAINERS
   file  src/audio/yr_adpcm.h src/audio/yr_adpcm.cpp
   test  # 없음(빈틈)
 
 node AUDIO_OGG
   what  Ogg Vorbis 흘려 읽기(stb_vorbis)
-  needs LOG FILE PACK_FORMAT STB_VORBIS MINIAUDIO
+  needs LOG FILE PACK_FORMAT STB_VORBIS MINIAUDIO CONTAINERS
   file  src/audio/yr_ogg_stream.h src/audio/yr_ogg_stream.cpp
   test  # 없음(빈틈)
 
@@ -498,7 +501,7 @@ node PACK_FORMAT
 
 node ASSET_MANAGER
   what  애셋 관리자(AssetId·로더 등록·SharedPtr+Weak·마감·다시 읽기, K1~K3)
-  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG
+  needs PACK_FORMAT FILE THREAD_POOL UPDATE OWNERSHIP META LOG CONTAINERS
   file  src/core/yr_asset_manager.h src/core/yr_asset_manager.cpp
   test  # 직접 시험 없음 — gpu/ktx2·gpu/mesh·gpu/stage 가 거쳐 감
 
@@ -510,7 +513,7 @@ node TEXTURE_ASSET
 
 node SHADER_ASSET
   what  셰이더 애셋(팩에 든 셰이더 블롭)
-  needs ASSET_MANAGER SHADER_FORMAT
+  needs ASSET_MANAGER SHADER_FORMAT CONTAINERS
   file  src/shaders/yr_shader_asset.h
 
 node MESH_ASSET
@@ -521,13 +524,13 @@ node MESH_ASSET
 
 node MODEL_ASSET
   what  모델 애셋(노드 TRS·부품, K6)
-  needs ASSET_MANAGER MODEL_FORMAT
+  needs ASSET_MANAGER MODEL_FORMAT CONTAINERS
   file  src/core/yr_model_asset.h src/core/yr_model_asset.cpp
   test  gpu/mesh
 
 node MATERIAL_ASSET
   what  머티리얼 애셋·형식
-  needs ASSET_MANAGER MATERIAL_FORMAT
+  needs ASSET_MANAGER MATERIAL_FORMAT CONTAINERS
   file  src/core/yr_material_asset.h src/core/yr_material_asset.cpp
 
 node PIPELINE_DESC
@@ -538,9 +541,14 @@ node PIPELINE_DESC
 
 node AUDIO_ASSET
   what  오디오 애셋 로더
-  needs ASSET_MANAGER AUDIO
+  needs ASSET_MANAGER AUDIO CONTAINERS
   file  src/audio/yr_audio_asset.h
   test  # 없음(빈틈)
+
+node JSON
+  what  yr::Json 겉면(json.hpp 는 yr_json.cpp 하나만, SD-J)
+  needs NLOHMANN_JSON LOG
+  file  src/core/yr_json.h src/core/yr_json.cpp
 
 node UI_HINT
   what  칸 편집 UI 힌트(장 등록표·Debug Parameter 공용, spec-17 축 4)
@@ -549,13 +557,13 @@ node UI_HINT
 
 node STAGE_RECORD
   what  장 기록(StageRecord·StageBuilder·키·값, JSON 읽기·쓰기 왕복)
-  needs MATH ASSET_MANAGER GENERIC_UPDATE LOG NLOHMANN_JSON
+  needs MATH ASSET_MANAGER GENERIC_UPDATE LOG JSON
   file  src/core/yr_stage_record.h src/core/yr_stage_record.cpp
   test  unit/stage
 
 node STAGE
   what  초기화의 장(Stage·StageRegistry·부품 등록·프리팹·모델 펼치기·편집)
-  needs STAGE_RECORD META UI_HINT LOG NLOHMANN_JSON
+  needs STAGE_RECORD META UI_HINT LOG JSON
   file  src/core/yr_stage.h src/core/yr_stage.cpp
   test  unit/stage gpu/stage
 
@@ -589,12 +597,13 @@ node GLYPH
 
 node STRING_TABLE
   what  문자열 표(지역화)와 그 애셋
-  needs ASSET_MANAGER LOG
+  needs ASSET_MANAGER LOG CONTAINERS
   file  src/font/yr_string_table.h src/font/yr_string_table.cpp src/font/yr_string_table_asset.h
   test  # 없음(빈틈) — gpu/ui 가 거쳐 감
 
 node UI_XML
   what  UI 문서 XML 읽기·값 꼴(색·길이)
+  needs CONTAINERS
   file  src/ui/yr_ui_xml.h src/ui/yr_ui_xml.cpp src/ui/yr_ui_values.h src/ui/yr_ui_values.cpp
 
 node UI_DOCUMENT
