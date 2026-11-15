@@ -54,44 +54,11 @@ if not defined CFG (
     echo [gputest_android] config must be Debug or Release: %CONFIG%
     set "RC=1" & goto :finish
 )
-if /i "%BLOCK%"=="sprite" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
-)
-if /i "%BLOCK%"=="subpass" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
-)
-if /i "%BLOCK%"=="lighting_tm" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=3"
-)
-if /i "%BLOCK%"=="deferred_tm" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=3"
-)
-if /i "%BLOCK%"=="lighting" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.01"
-)
-if /i "%BLOCK%"=="gbuffer" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.04"
-)
-rem S23 vs windows vulkan, measured 2026-11-13: Lit TONEMAPPED sphere edge (max 8), stage/MSAA rounding (max 1),
-rem ray shadow mask HDR f32 (rtmask max 0.0017; rtmaskpath 3~75 edge pixels over 0.01)
-for %%B in (mesh mesh_flat mesh_expand datamesh) do if /i "%BLOCK%"=="%%B" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=8"
-)
-for %%B in (msaa msaaresolve) do if /i "%BLOCK%"=="%%B" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=1"
-)
-if /i "%BLOCK%"=="rtmask" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.002"
-)
-if /i "%BLOCK%"=="rtmaskpath" (
-    if not defined YR_GPUTEST_TOL set "YR_GPUTEST_TOL=0.01"
-    if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=100"
-)
-rem The rest comes from tests\suite.tsv (_suite_tol.bat); the values above are
-rem only where the S23 measured differently from windows.
+rem From tests\suite.tsv (_suite_tol.bat android): the android_tol / android_allow
+rem flags where the S23 measured apart from windows vulkan, else tol / allow.
 set "DTOL_SET="
 if defined YR_GPUTEST_DEPTH_TOL set "DTOL_SET=1"
-call "%~dp0_suite_tol.bat" %BLOCK%
+call "%~dp0_suite_tol.bat" %BLOCK% android
 if not defined DTOL_SET if "%YR_GPUTEST_DEPTH_TOL%"=="0" set "YR_GPUTEST_DEPTH_TOL=0.000001"
 \1
 if not defined YR_GPUTEST_ALLOW set "YR_GPUTEST_ALLOW=0"

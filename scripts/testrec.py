@@ -6,6 +6,8 @@
     python scripts/testrec.py status [--kind gpu|unit]
     python scripts/testrec.py run --platform web [--select] [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
                                                    → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
+    python scripts/testrec.py run --platform android [--select] [이름...]   USB 기기(adb)의 vulkan·gles3 gputest 앱으로(APK 는 gradle -Pyrgputest)
+                                                   → <이름>.android.tsv, 허용 차는 flags 의 android_tol·android_allow 가 있으면 그것
     python scripts/testrec.py run --audit          감사: 구조가 믿던 시험까지 돌려 놓침(믿었는데 바뀜)과 넣을 needs 제안을 보고
     python scripts/testrec.py why <시험> [--bisect] [--keep]   원인 좁히기: 마지막 통과 기록 대비 그 시험의 needs 사슬에서 바뀐 노드(가까운 것부터),
                                                    --bisect 면 그 사이 커밋을 그 시험 하나로 이분(build/testrec-bisect 워크트리)
@@ -864,9 +866,9 @@ def cmd_select(a):
     tests = pick(load_suite(), a)
     snap = Snapshot()
     try:
-        if a.platform == 'web':
+        if a.platform in ('web', 'android'):
             tests = [t for t in tests if t.kind == 'gpu']
-            v = select_structure(tests, snap, StructureIndex(SourceMaps()), 'web')
+            v = select_structure(tests, snap, StructureIndex(SourceMaps()), a.platform)
         else:
             v = select(tests, snap) if a.coverage_only else select_both(tests, snap)
     finally:
@@ -887,6 +889,8 @@ def cmd_run(a):
     try:
         if a.platform == 'web':
             return cmd_web(a, snap)
+        if a.platform == 'android':
+            return cmd_android(a, snap)
         audited = set()
         rc = run_tests(a, snap, audited)
         if not a.no_trust:
@@ -1396,8 +1400,8 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
     """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
     out = {}
     cache = {}
-    pbk = WEB_BACKENDS if platform == 'web' else BACKENDS
-    pdirs = {b: b for b in WEB_BACKENDS} if platform == 'web' else BACKEND_DIRS
+    pbk = {'web': WEB_BACKENDS, 'android': ANDROID_BACKENDS}.get(platform, BACKENDS)
+    pdirs = {'web': {b: b for b in WEB_BACKENDS}, 'android': {'vulkan': 'vulkan', 'gles3': 'gles'}}.get(platform, BACKEND_DIRS)
     for t in tests:
         rec = read_tsv(t.record_path(platform))
         if rec is None:
@@ -1842,6 +1846,209 @@ def cmd_web(a, snap):
     return 1 if fails else 0
 
 
+# ------------------------------------------------------------------ android(USB 기기, spec-23 TR)
+ANDROID_BACKENDS = ['vulkan', 'gles3']
+ANDROID_FILE = {'vulkan': 'vulkan', 'gles3': 'opengles3'}   # 그림 파일 이름의 backendName()
+ANDROID_PKG = 'onart.yermplus.gputest'
+ANDROID_DEV = '/sdcard/Android/data/%s/files/gputest' % ANDROID_PKG
+ANDROID_TIMEOUT = 180
+
+
+def adb_exe():
+    for p in (os.environ.get('ADB'), shutil.which('adb'),
+              os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk', 'platform-tools', 'adb.exe')):
+        if p and os.path.isfile(p):
+            return p
+    raise RuntimeError('adb 를 찾지 못함(ADB 환경 변수 또는 PATH)')
+
+
+def adb(*args, check=False, timeout=120):
+    p = subprocess.run([adb_exe()] + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+    if check and p.returncode != 0:
+        raise RuntimeError('adb %s: %s' % (' '.join(args), (p.stderr or p.stdout).strip()))
+    return p
+
+
+def android_device():
+    lines = [ln.split() for ln in adb('devices', '-l').stdout.splitlines()[1:] if ln.strip()]
+    ok = [ln for ln in lines if len(ln) > 1 and ln[1] == 'device']
+    if not ok:
+        raise RuntimeError('USB 로 붙은 android 기기가 없음(adb devices)')
+    model = next((x[6:] for x in ok[0] if x.startswith('model:')), ok[0][0])
+    gpu = adb('shell', 'getprop', 'ro.hardware.egl').stdout.strip()
+    return model, gpu or '-'
+
+
+def apk_path(b):
+    return os.path.join(ROOT, 'android', 'app', 'build-gputest', 'outputs', 'apk', b, 'debug', 'app-%s-debug.apk' % b)
+
+
+def build_apks():
+    """gputest APK 둘(-Pyrgputest, android/app/build-gputest). JDK 는 _env.bat 의 YR_JDK."""
+    bat = os.path.join(ROOT, 'build', 'testrec', 'apk.bat')
+    os.makedirs(os.path.dirname(bat), exist_ok=True)
+    with open(bat, 'w', encoding='ascii', newline='\r\n') as f:
+        f.write('@echo off\ncall "%s\\scripts\\_env.bat"\nset "JAVA_HOME=%%YR_JDK%%"\n' % ROOT.replace('/', '\\'))
+        f.write('call "%s\\android\\gradlew.bat" -p "%s\\android" assembleVulkanDebug assembleGles3Debug -Pyrgputest --console=plain\n'
+                % (ROOT.replace('/', '\\'), ROOT.replace('/', '\\')))
+    rc, sec = sh(['cmd', '/c', bat], os.path.join(logdir(), 'apk.log'), env=dict(os.environ))
+    if rc or not all(os.path.isfile(apk_path(b)) for b in ANDROID_BACKENDS):
+        raise RuntimeError('APK 빌드 실패(build/testrec/logs/apk.log)')
+    return sec
+
+
+def android_once(b, args, out):
+    """앱 한 번: 옛 결과 지우기 → am start → gputest_exit.txt 기다림 → pull → force-stop. (종료 코드, 요약 줄)"""
+    adb('shell', 'rm -rf %s' % ANDROID_DEV)
+    adb('logcat', '-c')
+    adb('shell', "am start -S -W -n %s/onart.yermplus.MainActivity --es yr_args '%s'" % (ANDROID_PKG, args))
+    code, summary = None, ''
+    t0 = time.time()
+    while time.time() - t0 < ANDROID_TIMEOUT:
+        txt = adb('shell', 'cat %s/gputest_exit.txt 2>/dev/null' % ANDROID_DEV).stdout.strip().splitlines()
+        if txt:
+            code, summary = int(txt[0]) if txt[0].strip().lstrip('-').isdigit() else 1, (txt[1] if len(txt) > 1 else '')
+            break
+        time.sleep(1)
+    os.makedirs(out, exist_ok=True)
+    if code is not None:
+        adb('pull', ANDROID_DEV + '/.', out, timeout=300)
+    with open(os.path.join(out, 'logcat_%s.txt' % b), 'w', encoding='utf-8') as f:
+        f.write(adb('logcat', '-d', '-s', 'yerm').stdout)
+    adb('shell', 'am force-stop %s' % ANDROID_PKG)
+    return (1 if code is None else code), summary
+
+
+def android_tol(test):
+    tol, allow = test.tol, test.allow
+    for f in test.flags:
+        if f.startswith('android_tol:'):
+            tol = f[len('android_tol:'):]
+        elif f.startswith('android_allow:'):
+            allow = f[len('android_allow:'):]
+    return tol, allow
+
+
+def run_android(test, tools, snap, dev, build_times, backends=ANDROID_BACKENDS):
+    """android 한 시험: win vulkan 으로 기준 그림을 한 번 찍고, vulkan·gles3 앱을 두 번씩 돌려 비교(웹과 같은 꼴)."""
+    out = os.path.join(ROOT, 'build', 'testrec', 'android', test.name)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    ref = os.path.join(out, 'ref')
+    os.makedirs(ref)
+    envargs = [x for e in test.env for x in ('--env', e)]
+    sh([exe_path(MSVC_DIR, 'vulkan'), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', ref] + envargs,
+       os.path.join(ref, 'vulkan.log'))
+    args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
+    runs = {}
+    for b in backends:
+        info = {}
+        for r in ('run1', 'run2'):
+            d = os.path.join(out, b, r)
+            if _apk_installed.get(b) != dev[2]:
+                adb('install', '-r', apk_path(b), check=True, timeout=300)
+                _apk_installed[b] = dev[2]
+            rc, summary = android_once(b, args, d)
+            m = SUMMARY.search(summary)
+            imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, ANDROID_FILE[b]))))
+            info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
+                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+        runs[b] = info
+    prev = read_tsv(test.record_path('android'))
+    prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
+    refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
+    tol, allow = android_tol(test)
+    rows = [r for (b, _), r in prev_rows.items() if b not in backends]
+    for b in backends:
+        i1, i2 = runs[b]['run1'], runs[b]['run2']
+        for img in sorted(set(i1['hash']) | set(i2['hash'])) or ['-']:
+            ok = i1['rc'] == 0 and i2['rc'] == 0 and img != '-'
+            det = 'same' if img != '-' and i1['hash'].get(img) == i2['hash'].get(img) else 'DIFF'
+            ok = ok and det == 'same'
+            vs, mx, over = '-', '-', '-'
+            if img != '-':
+                pa = os.path.join(ref, img.replace('_%s_' % ANDROID_FILE[b], '_vulkan_', 1) + '.yrimg')
+                pb = os.path.join(out, b, 'run1', img + '.yrimg')
+                if os.path.isfile(pa):
+                    t = str(max(float(test.dtol), WEB_DEPTH_TOL)) if img.endswith('_depth') else tol
+                    p = subprocess.run([tools['yr_imgcmp'], pa, pb, '--tol', t, '--allow', allow, '--show', '0'], capture_output=True, text=True)
+                    mm = CMP.search(p.stdout)
+                    vs = 'vulkan:' + (mm.group(1) if mm else 'error')
+                    n = CMP_NUM.search(p.stdout)
+                    if n:
+                        mx, over = n.group(3), n.group(2)
+                    if 'noref' in test.flags or refset:
+                        vs = 'noref:' + vs
+                    else:
+                        ok = ok and p.returncode == 0
+                else:
+                    vs = 'missing'
+                    ok = False
+            h = i1['hash'].get(img, '-')
+            old = prev_rows.get((b, img))
+            base = 'new' if old is None else 'same' if old.get('hash') == h else 'changed'
+            if base == 'changed':
+                try:
+                    if over != '-' and old.get('over', '-') != '-' and (int(over) > int(old['over']) or float(mx) > float(old['max'])):
+                        base = 'worse'
+                except ValueError:
+                    pass
+            rows.append({'backend': b, 'image': img, 'result': 'pass' if ok else 'FAIL', 'exit': '%d,%d' % (i1['rc'], i2['rc']),
+                         'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
+                         'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base, 'tree': snap.tree[:12],
+                         'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()})
+    rows.sort(key=lambda r: (ANDROID_BACKENDS.index(r['backend']) if r['backend'] in ANDROID_BACKENDS else 9, r['image']))
+    head = {'testrec': '1', 'test': test.key, 'platform': 'android', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
+            'tol': tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': allow, 'suite': test.line_hash, 'tree': snap.tree,
+            'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'ref_device': dev[3],
+            'date': datetime.datetime.now().isoformat(timespec='seconds'),
+            'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
+    cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
+    write_tsv(test.record_path('android'), head, cols, rows)
+    shutil.rmtree(out, ignore_errors=True)
+    return all(r['result'] == 'pass' for r in rows)
+
+
+_apk_installed = {}
+
+
+def cmd_android(a, snap):
+    """--platform android: gpu 시험을 USB 기기의 vulkan·gles3 앱으로. 전체를 GPU 시험 잠금 안에서(설치 포함, gputest_android 와 같음)."""
+    tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
+    v = {}
+    if a.select:
+        v = select_structure(tests, snap, StructureIndex(SourceMaps()), 'android')
+        tests = [t for t in tests if v[t.key][0]]
+        for t in tests:
+            log('select(android): %s — %s%s' % (t.key, v[t.key][1], (' [백엔드 %s]' % ','.join(v[t.key][2])) if v[t.key][2] else ''))
+    if not tests:
+        log('돌릴 android 시험 없음')
+        return 0
+    t0 = time.time()
+    tools = ensure_tools()
+    if os.environ.get('YR_GPULOCK_HELD') != '1':
+        lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+        names = [t.name for t in tests]
+        p = subprocess.run([tools['yr_gpulock']] + lock + ['--', sys.executable, os.path.abspath(__file__), 'run', '--platform', 'android']
+                           + (['--select'] if a.select else []) + names)
+        return p.returncode
+    model, gpu = android_device()
+    pc = device()
+    dev = (model, gpu, model, pc[0])   # (기기, GPU, 설치 표식, 기준 그림을 찍은 PC GPU)
+    configure(False, tools)
+    build_times = {'msvc_vulkan': build_target(MSVC_DIR, 'yerm_gputest_vulkan'), 'apk': build_apks()}
+    log('build apk %.0fs' % build_times['apk'])
+    fails = []
+    for t in tests:
+        s0 = time.time()
+        ok = run_android(t, tools, snap, dev, build_times, v[t.key][2] if t.key in v and v[t.key][2] else ANDROID_BACKENDS)
+        log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key + '.android', time.time() - s0))
+        if not ok:
+            fails.append(t.key)
+    log('끝(android %s): %d 시험, 실패 %d %s, %.0f 초' % (model, len(tests), len(fails), ' '.join(fails), time.time() - t0))
+    return 1 if fails else 0
+
+
 def cmd_status(a):
     tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
     snap = Snapshot()
@@ -1877,7 +2084,8 @@ def main():
     r.add_argument('--no-cov', action='store_true', help='A 를 새로 뽑지 않음(select 가 믿을 근거가 낡음)')
     r.add_argument('--backends')
     r.add_argument('--audit', action='store_true', help='감사: 구조가 믿던 시험까지 전부 돌려, 믿었는데 바뀐 것(놓침)과 넣을 needs 를 보고')
-    r.add_argument('--platform', choices=['win', 'web'], default='win', help='web: gpu 시험을 webgl·webgpu 로(헤드리스 Edge, win vulkan 과 비교)')
+    r.add_argument('--platform', choices=['win', 'web', 'android'], default='win',
+                   help='web: gpu 시험을 webgl·webgpu 로(헤드리스 Edge), android: USB 기기의 vulkan·gles3 앱으로 — 둘 다 win vulkan 그림과 비교')
     r.add_argument('--no-trust', action='store_true', help='돌림/믿음 표를 쓰지 않음(이분 워크트리 안)')
     w = sub.add_parser('why', help='실패·changed 시험 하나의 원인 좁히기')
     w.add_argument('test')
@@ -1887,7 +2095,7 @@ def main():
     s = sub.add_parser('select')
     s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
-    s.add_argument('--platform', choices=['win', 'web'], default='win')
+    s.add_argument('--platform', choices=['win', 'web', 'android'], default='win')
     s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
     sg = sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     sg.add_argument('--staged', action='store_true', help='커밋에 올라간 파일만(pre-commit 훅)')

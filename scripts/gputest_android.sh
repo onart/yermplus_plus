@@ -32,22 +32,10 @@ command -v adb >/dev/null 2>&1 || { echo "[gputest_android] adb 가 PATH 에 없
 # (MSYS_NO_PATHCONV 는 yr_imgcmp 에 넘기는 /c/ 경로까지 막아 안 됨). 다른 셸에선 아무 효과 없음.
 export MSYS2_ARG_CONV_EXCL="${MSYS2_ARG_CONV_EXCL:+$MSYS2_ARG_CONV_EXCL;}/sdcard;/data"
 
-# 기본은 tests/suite.tsv(spec-23 TR), 아래는 S23 이 windows 와 다르게 잰 블록만 덮어씀. 깊이 0 은 0.000001.
-source "$ROOT/scripts/_suite_tol.sh"; suite_tol "$BLOCK"
+# 기본은 tests/suite.tsv(spec-23 TR): S23 이 windows vulkan 과 다르게 잰 블록은 flags 의 android_tol·android_allow. 깊이 0 은 0.000001.
+source "$ROOT/scripts/_suite_tol.sh"; suite_tol "$BLOCK" android
 [[ "$SUITE_DTOL" == 0 ]] && SUITE_DTOL=0.000001
 dtol=$SUITE_TOL; dallow=$SUITE_ALLOW
-[[ "$BLOCK" == sprite ]] && { dtol=1; }  # S23 이 반투명·알파 128 픽셀을 windows vulkan 과 한 단계 다르게 반올림
-# S23 의 조명·톤 매핑 부동소수 반올림이 windows vulkan 과 다름(2026-11-08 측정)
-[[ "$BLOCK" == subpass ]] && { dtol=1; }
-[[ "$BLOCK" == lighting_tm || "$BLOCK" == deferred_tm ]] && { dtol=3; }
-[[ "$BLOCK" == lighting ]] && { dtol=0.01; }
-[[ "$BLOCK" == gbuffer ]] && { dtol=0.04; }
-# S23 대 windows vulkan(2026-11-13 측정): Lit TONEMAPPED 구 가장자리(최대 8), 장·MSAA 반올림(최대 1),
-# 광선 그림자 마스크 HDR f32(rtmask 최대 0.0017, rtmaskpath 는 0.01 넘는 가장자리 픽셀 3~75)
-[[ "$BLOCK" == mesh || "$BLOCK" == mesh_flat || "$BLOCK" == mesh_expand || "$BLOCK" == datamesh ]] && { dtol=8; }
-[[ "$BLOCK" == msaa || "$BLOCK" == msaaresolve ]] && { dtol=1; }
-[[ "$BLOCK" == rtmask ]] && { dtol=0.002; }
-[[ "$BLOCK" == rtmaskpath ]] && { dtol=0.01; dallow=100; }
 TOL="${YR_GPUTEST_TOL:-$dtol}"
 DTOL="${YR_GPUTEST_DEPTH_TOL:-$SUITE_DTOL}"
 ALLOW="${YR_GPUTEST_ALLOW:-$dallow}"
