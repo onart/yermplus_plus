@@ -1035,7 +1035,52 @@ def include_targets(f, fileset):
     return out
 
 
+def cmd_structure_staged():
+    """pre-commit 훅용(scripts/hooks/pre-commit): 커밋에 올라간 파일만 봄. 막음 = 구조 파일이 깨짐·정의 안 된 needs·노드 없는 새 파일,
+    경고 = 올라간 코드 파일의 include 가 needs 사슬에 없음(사용자 2026-11-15)."""
+    try:
+        nodes = load_structure()
+    except RuntimeError as e:
+        log('[structure] 막음: %s' % e)
+        return 1
+    block, warn = [], []
+    block += ['needs 에 정의 안 된 노드: %s → %s' % (n.name, d) for n in nodes.values() for d in n.needs if d not in nodes]
+    staged = []
+    for line in git('diff', '--cached', '--name-status', '-M').splitlines():
+        parts = line.split('\t')
+        st, path = parts[0], parts[-1]
+        if st[0] != 'D' and not match_any(path, NOT_CODE):
+            staged.append((st[0], path))
+    new = [p for s, p in staged if s in 'ARC']
+    whole, partial = file_owners(nodes, new)
+    own_rx = [glob_re(p) for p in TEST_OWN]
+    for f in new:
+        if f not in whole and f not in partial and not any(r.match(f) for r in own_rx):
+            block.append('노드 없는 새 파일: %s — STRUCTURE.txt 의 알맞은 노드에 file/sym 으로 더하거나 새 노드를 만드십시오' % f)
+    code = [p for s, p in staged if p.endswith(CODE_EXT) and not p.startswith('externals/')]
+    if code:
+        files = [f for f in git('ls-files', '-co', '--exclude-standard').splitlines() if not match_any(f, NOT_CODE)]
+        fileset = set(files)
+        whole_all, _ = file_owners(nodes, files)
+        for f in code:
+            for x in sorted(set(whole_all.get(f, []))):
+                cx = closure(nodes, x)
+                for t in include_targets(f, fileset):
+                    for y in sorted(set(whole_all.get(t, []))):
+                        if y != x and y not in cx:
+                            warn.append('%s → %s  (%s includes %s)' % (x, y, f, t))
+    for w in warn:
+        log('[structure] 경고(어긋남, 커밋은 됨): %s' % w)
+    for b in block:
+        log('[structure] 막음: %s' % b)
+    if block:
+        log('[structure] 커밋을 멈춤 — 고친 뒤 다시 커밋하십시오(검사: python scripts/testrec.py structure)')
+    return 1 if block else 0
+
+
 def cmd_structure(a):
+    if getattr(a, 'staged', False):
+        return cmd_structure_staged()
     nodes = load_structure()
     files = [f for f in git('ls-files', '-co', '--exclude-standard').splitlines() if not match_any(f, NOT_CODE)]
     fileset = set(files)
@@ -1435,7 +1480,8 @@ def main():
     s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
     s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
-    sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
+    sg = sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
+    sg.add_argument('--staged', action='store_true', help='커밋에 올라간 파일만(pre-commit 훅)')
     st = sub.add_parser('status')
     st.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     a = ap.parse_args()

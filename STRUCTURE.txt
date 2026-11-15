@@ -732,7 +732,7 @@ node GPUTEST_SCRIPTS
 node TESTREC
   what  시험 기록 실행기·묶음 정의·이 구조 파일(spec-23)
   needs GPU_TEST_FRAME IMGCMP BUILD
-  file  scripts/testrec.py tests/suite.tsv STRUCTURE.txt
+  file  scripts/testrec.py tests/suite.tsv STRUCTURE.txt scripts/hooks/*
   # tests/results/ 는 기록(노드 아님)
 
 node FAKE_GFX

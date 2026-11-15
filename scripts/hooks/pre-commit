@@ -1,0 +1,13 @@
+#!/bin/sh
+# 구조 검사(spec-23 §2-4): 커밋에 올라간 파일이 STRUCTURE.txt 의 노드에 이어지는지 봅니다.
+#   막음: STRUCTURE.txt 가 깨짐, needs 에 정의 안 된 노드, 노드 없는 새 파일
+#   경고: 올라간 코드 파일의 include 가 needs 사슬에 없음(커밋은 됨)
+# 켜기(저장소에 한 번, 모든 워크트리에 걸림): git config core.hooksPath scripts/hooks
+root=$(git rev-parse --show-toplevel)
+for py in python python3 py; do
+    if command -v "$py" >/dev/null 2>&1; then
+        PYTHONIOENCODING=utf-8 exec "$py" "$root/scripts/testrec.py" structure --staged
+    fi
+done
+echo "[structure] python 을 찾지 못해 구조 검사를 건너뜁니다"
+exit 0
