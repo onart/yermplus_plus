@@ -20,9 +20,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
-#include <string>
 #include <thread>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_string.h"
 
 #if defined(_WIN32)
 namespace yr { bool showDebugAlertDialog(const char* file, int line, const char* func, const char* text); }   // yr_gui.h 의 선언과 같음
@@ -35,14 +35,14 @@ static int g_failed = 0;
 // ---------------------------------------------------------------- 로그 받는 쪽: FAILURE 줄을 모음
 
 static std::mutex g_logMutex;
-static yr::Array<std::string> g_failures;
+static yr::Array<yr::String> g_failures;
 static void sink(yr::LogLevel level, const char* line, size_t length, void*) {
     if (level != yr::LogLevel::FAILURE) { return; }
     std::lock_guard<std::mutex> lock(g_logMutex);
     g_failures.emplaceBack(line, length);
 }
 static size_t failureCount() { std::lock_guard<std::mutex> lock(g_logMutex); return g_failures.size(); }
-static std::string lastFailure() { std::lock_guard<std::mutex> lock(g_logMutex); return g_failures.empty() ? std::string() : g_failures.back(); }
+static yr::String lastFailure() { std::lock_guard<std::mutex> lock(g_logMutex); return g_failures.empty() ? yr::String() : g_failures.back().clone(); }
 
 // ---------------------------------------------------------------- 트랩 세기(Windows: 벡터 예외 처리기가 int3 를 건너뜀)
 
@@ -60,7 +60,7 @@ static LONG CALLBACK onBreak(EXCEPTION_POINTERS* e) {
 
 // ---------------------------------------------------------------- 가짜 창
 
-struct FakeCall { std::string file; int line = 0; std::string func; std::string text; };
+struct FakeCall { yr::String file; int line = 0; yr::String func; yr::String text; };
 static std::atomic<int> g_fakeCalls{ 0 };
 static FakeCall g_fakeLast;
 static bool g_fakeAnswer = false;
@@ -85,13 +85,13 @@ static void testNoDialog() {
     YR_DEBUG_ALERT("plain", 7, "x");
     CHECK(yr::debugAlertCount() == c0 + 1);
     CHECK(failureCount() == f0 + 1);
-    const std::string l = lastFailure();
-    const std::string where = std::string("test_debugalert.cpp:") + std::to_string(line) + " testNoDialog: !!! DEBUG ALERT !!! plain 7 x\n";
-    CHECK(l.size() >= where.size() && l.compare(l.size() - where.size(), where.size(), where) == 0);
+    const yr::String l = lastFailure();
+    const yr::String where = yr::String("test_debugalert.cpp:") + yr::String::number(line) + " testNoDialog: !!! DEBUG ALERT !!! plain 7 x\n";
+    CHECK(l.endsWith(where));
     // 글 없는 알림
     YR_DEBUG_ALERT();
     CHECK(yr::debugAlertCount() == c0 + 2);
-    CHECK(lastFailure().find(" testNoDialog: !!! DEBUG ALERT !!!\n") != std::string::npos);
+    CHECK(lastFailure().find(" testNoDialog: !!! DEBUG ALERT !!!\n") != yr::String::NPOS);
     // 예외성 리턴까지 감
     CHECK(alertHere(3) == 0 && yr::debugAlertCount() == c0 + 3);
 }
@@ -104,7 +104,7 @@ static void testFakeDialog() {
     YR_DEBUG_ALERT("to the dialog", 42);
     CHECK(g_fakeCalls.load() == 1);
     CHECK(g_fakeLast.line == line && g_fakeLast.func == "testFakeDialog" && g_fakeLast.text == "to the dialog 42\n");
-    CHECK(g_fakeLast.file.find("test_debugalert.cpp") != std::string::npos);
+    CHECK(g_fakeLast.file.find("test_debugalert.cpp") != yr::String::NPOS);
     CHECK(g_breaks.load() == b0);   // 계속
     const size_t f0 = failureCount();
 #if defined(_WIN32)

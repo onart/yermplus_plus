@@ -26,10 +26,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include <iterator>
 #include <memory>
 #include <thread>
 #include "../../core/yr_array.h"
+#include "../../core/yr_string.h"
 
 namespace yr {
     const char* backendName() noexcept { return "d3d11"; }
@@ -354,7 +356,8 @@ namespace yr {
                 HRESULT hr = createDeviceOn(adapter, flags);
 #endif
                 release(adapter);
-                const std::string name = std::filesystem::path(desc.Description).u8string();
+                const std::string u8Name = std::filesystem::path(desc.Description).u8string();
+                const String name(u8Name.data(), u8Name.size());
                 if(FAILED(hr)) {
                     LOGWITH("D3D11CreateDevice failed on", name, static_cast<long>(hr));
                     ctx->excluded.pushBack(desc.AdapterLuid);

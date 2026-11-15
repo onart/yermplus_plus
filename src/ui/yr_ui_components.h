@@ -90,8 +90,7 @@
 // viewport  렌더 타깃 텍스처를 내용 상자에 늘여 그림(ui::Viewport, setTexture). 내용 상자의 픽셀 크기가 바뀌면 update 끝에 RESIZE(size).
 //           포인터·키는 다른 성분처럼 올라갑니다.
 
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 #include "../core/yr_gfx_resource.h"
@@ -109,20 +108,20 @@ namespace yr::ui {
     class Text : public Element {
     public:
         /// text 속성을 둡니다(setProperty("text", ...) 와 같음 — "@키" 도 풂).
-        void setText(std::string_view text);
+        void setText(StringView text);
         /// 보이는 글(풀린 것).
-        std::string_view shownText() const noexcept { return shown_; }
+        StringView shownText() const noexcept { return shown_; }
 
     protected:
         void onPropertiesResolved() override;
         void measureContent(float availWidth, float availHeight, float* width, float* height) override;
         void drawContent(DrawList* list) const override;
         /// "@키"·"@@" 를 문서의 문자열 표로 풉니다(표가 없으면 "@@" 만).
-        std::string_view resolveText(std::string_view text) const;
+        StringView resolveText(StringView text) const;
         /// 픽셀 상자(0 이면 내용 크기)에 배치합니다. 지난번과 같으면 다시 하지 않습니다. 실패하면 false(결과는 빔).
         bool layoutText(float boxWidth, float boxHeight) const;
         /// 속성과 상관없이 이 글을 보입니다(다시 풀지 않고 다시 잼 — 드롭다운이 고른 항목에 씀). 빈 값도 글입니다.
-        void setShownOverride(std::string_view text);
+        void setShownOverride(StringView text);
 
 
     protected:
@@ -139,8 +138,8 @@ namespace yr::ui {
         float fontSize_ = 16;
 
     private:
-        std::string_view shown_;
-        std::string override_;
+        StringView shown_;
+        String override_;
         bool hasOverride_ = false;
         mutable bool cached_ = false, cachedOk_ = false;
         mutable float cachedWidth_ = 0, cachedHeight_ = 0, cachedSize_ = 0;
@@ -176,7 +175,7 @@ namespace yr::ui {
 
     private:
         bool checked_ = false;
-        std::string checkedText_;   // 마지막으로 따른 checked 속성 글
+        String checkedText_;   // 마지막으로 따른 checked 속성 글
         uint32_t markColor_ = 0;
         bool hasMarkColor_ = false;
         const Atlas* markAtlas_ = nullptr;
@@ -196,7 +195,7 @@ namespace yr::ui {
 
     private:
         float min_ = 0, max_ = 1, step_ = 0, value_ = 0;
-        std::string valueText_;
+        String valueText_;
         float thumbWidth_ = -1;   // UI 단위, 음수면 내용 상자 높이
         uint32_t fillColor_ = 0, thumbColor_ = 0;
         bool hasFillColor_ = false, hasThumbColor_ = false;
@@ -219,7 +218,7 @@ namespace yr::ui {
 
     private:
         float min_ = 0, max_ = 1, value_ = 0;
-        std::string valueText_;
+        String valueText_;
         uint32_t fillColor_ = 0;
         bool hasFillColor_ = false;
         const Atlas* fillAtlas_ = nullptr;
@@ -240,7 +239,7 @@ namespace yr::ui {
 
     private:
         float scroll_ = 0;
-        std::string scrollText_;
+        String scrollText_;
         float wheelStep_ = 40, dragThreshold_ = 8;
         bool tracking_ = false, dragging_ = false, stealing_ = false;
         int64_t pointer_ = 0;
@@ -253,8 +252,8 @@ namespace yr::ui {
         /// 범위 밖이면 그대로.
         void setSelected(uint32_t index);
         /// 항목을 코드로 둡니다(마크업의 option 대신). 펼쳐 있으면 닫습니다.
-        void setOptions(const Array<std::string>& options);
-        const Array<std::string>& options() const noexcept { return options_; }
+        void setOptions(const Array<String>& options);
+        const Array<String>& options() const noexcept { return options_; }
         bool isOpen() const noexcept { return list_ != nullptr; }
         void open();
         void close();
@@ -265,10 +264,10 @@ namespace yr::ui {
         void click() override;
 
     private:
-        Array<std::string> options_;
+        Array<String> options_;
         bool codeOptions_ = false;
         uint32_t selected_ = 0;
-        std::string selectedText_;
+        String selectedText_;
         Element* list_ = nullptr;
     };
 
@@ -283,7 +282,7 @@ namespace yr::ui {
         friend class Input;
     public:
         /// 지금 글(UTF-8, 조합 중 글은 뺌). 요소의 글(Element::text)을 가립니다.
-        std::string_view text() const noexcept { return value_; }
+        StringView text() const noexcept { return value_; }
         /// 캐럿 사각형(대상 좌표 픽셀, 성분의 변환 전 — 조합 중이면 조합 안 커서 자리). update 뒤에 맞습니다.
         Rect caretRect() const;
         /// 늘 IBEAM.
@@ -304,11 +303,11 @@ namespace yr::ui {
         /// 보이는 글의 코드 포인트 경계 i 의 펜 x(배치 기준, place 뒤).
         float caretX(uint32_t i) const;
         /// 붙이기(ui::Input 이 클립보드 글을 받아 부름).
-        void pasteText(std::string_view textu8);
+        void pasteText(StringView textu8);
 
         Array<char32_t> chars_;     // 확정 글
-        std::string value_;               // chars_ 의 UTF-8
-        std::string valueText_;           // 마지막으로 따른 text 속성 글
+        String value_;               // chars_ 의 UTF-8
+        String valueText_;           // 마지막으로 따른 text 속성 글
         bool followed_ = false;           // text 속성을 한 번이라도 따랐는지
         uint32_t caret_ = 0, anchor_ = 0; // 코드 포인트 번호(선택 = 둘 사이)
         Array<char32_t> comp_;      // 조합 중 글(캐럿 자리에 보임)
@@ -319,7 +318,7 @@ namespace yr::ui {
         bool hasCaretColor_ = false;
         mutable float scroll_ = 0;        // 가로 밀기(픽셀)
         // ui::Input 이 창에 잇는 것
-        std::string clipboardOut_;
+        String clipboardOut_;
         bool hasClipboardOut_ = false, pasteWanted_ = false;
     };
 
@@ -340,7 +339,7 @@ namespace yr::ui {
     private:
         bool column_ = false;
         float ratio_ = 0.5f;
-        std::string ratioText_;
+        String ratioText_;
         float minSize_ = 24, handleSize_ = 4;
         uint32_t handleColor_ = 0;
         bool hasHandleColor_ = false;
@@ -382,7 +381,7 @@ namespace yr::ui {
         /// 마지막 움직임에 놓을 자리가 있었는지(커서 모양).
         bool dropOk_ = false;
         uint32_t selected_ = 0;
-        std::string selectedText_;
+        String selectedText_;
         /// 고른 쪽(쪽 목록이 바뀌어도 같은 쪽을 고르게).
         const Element* selectedPage_ = nullptr;
         bool syncing_ = false;
@@ -396,7 +395,7 @@ namespace yr::ui {
     class ContextMenu : public Element {
     public:
         /// 대상 좌표 pos 에 items 를 띄웁니다(열려 있으면 닫고 다시). 항목이 없으면 아무 일 없음.
-        void open(vec2 pos, const Array<std::string>& items);
+        void open(vec2 pos, const Array<String>& items);
         void close();
         bool isOpen() const noexcept { return open_; }
         /// 열린 메뉴의 항목 하나를 켜고 끕니다(범위 밖이면 아무 일 없음).
@@ -417,9 +416,9 @@ namespace yr::ui {
     public:
         static constexpr uint32_t NONE = 0xFFFFFFFFu;
         /// parent 의 마지막 자식으로 더하고 번호를 돌려줍니다(NONE 이면 맨 위). parent 가 없는 번호면 NONE.
-        uint32_t addItem(uint32_t parent, std::string_view text);
+        uint32_t addItem(uint32_t parent, StringView text);
         /// parent 의 position 번째 아이 자리에 넣습니다(넘으면 끝). 번호를 돌려주고, parent 가 없는 번호면 NONE.
-        uint32_t insertItem(uint32_t parent, uint32_t position, std::string_view text);
+        uint32_t insertItem(uint32_t parent, uint32_t position, StringView text);
         /// 항목(과 하위)을 parent 의 position 번째 아이 자리로 옮깁니다(position 은 옮긴 것을 뺀 차례, 넘으면 끝). 자기 하위로는 못 옮깁니다.
         bool moveItem(uint32_t item, uint32_t parent, uint32_t position);
         /// 흐린 글자로 그림(속성 dim-color, 없으면 글자색 반 투명도). 끌기는 그대로 됩니다(막는 것은 받는 쪽).
@@ -427,7 +426,7 @@ namespace yr::ui {
         /// 항목과 그 하위를 뺍니다(번호는 다시 쓰일 수 있음). 고른 것이 그 안이면 고름이 없어집니다(CHANGE 없음).
         void removeItem(uint32_t item);
         void clear();
-        void setItemText(uint32_t item, std::string_view text);
+        void setItemText(uint32_t item, StringView text);
         bool expanded(uint32_t item) const;
         void setExpanded(uint32_t item, bool expanded);
         uint32_t selected() const noexcept { return selected_; }
@@ -446,7 +445,7 @@ namespace yr::ui {
 
     private:
         struct Item {
-            std::string text;
+            String text;
             uint32_t parent = NONE, first = NONE, last = NONE, next = NONE, prev = NONE;
             bool expanded = false, alive = false, dim = false;
             /// 글 배치(그릴 때 채움, 크기가 바뀌면 다시).
@@ -502,9 +501,9 @@ namespace yr::ui {
         float scientificAbove_ = 1e7f;
         bool hasMin_ = false, hasMax_ = false;
         int precision_ = 3;
-        std::string valueText_;
+        String valueText_;
         /// 지금 값을 precision 자리로 쓴 글.
-        std::string formatted_;
+        String formatted_;
         bool pressing_ = false, dragging_ = false;
         int64_t pointer_ = 0;
         float startX_ = 0, lastX_ = 0;

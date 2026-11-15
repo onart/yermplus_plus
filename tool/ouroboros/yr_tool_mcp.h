@@ -14,18 +14,18 @@
 
 #include <cstdint>
 #include <functional>
-#include <string>
+#include "../../src/core/yr_string.h"
 
 namespace yr::tool {
 
     class McpBridge {
     public:
         /// 요청 봉투 한 줄 → 답 한 줄. 못 보내면 false.
-        using Call = std::function<bool(const std::string& request, std::string* reply)>;
+        using Call = std::function<bool(const String& request, String* reply)>;
         explicit McpBridge(Call call) : call_(std::move(call)) {}
 
         /// JSON-RPC 메시지 한 줄 → 답 한 줄(알림·답이 없으면 빈 글자).
-        std::string handle(const std::string& line);
+        String handle(const String& line);
         /// stdin 이 끝날 때까지 줄마다 handle → stdout(ResultOut). 종료 코드.
         int runStdio();
 

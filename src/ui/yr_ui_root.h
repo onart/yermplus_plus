@@ -44,7 +44,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <string_view>
+#include "../core/yr_string.h"
 #include <unordered_map>
 #include "../core/yr_array.h"
 
@@ -90,7 +90,7 @@ namespace yr::ui {
         /// 최상위 성분. build 전에는 nullptr.
         Element* top() const noexcept { return top_.get(); }
         /// id 로 성분. 없으면 nullptr. 문서에서 겹친 id 는 앞 것입니다.
-        Element* find(std::string_view id) const;
+        Element* find(StringView id) const;
         const Document* document() const noexcept { return document_; }
 
         /// 더러우면 재기 → 놓기. 그리기·입력 전에 부릅니다.
@@ -119,11 +119,11 @@ namespace yr::ui {
         /// 끌기 짐(성분 사이를 건너는 끌어다 놓기): 누른 포인터로 source 가 짐(글자)을 들고 끌기 시작합니다. 독점은 그대로(source 가
         /// 움직임·뗌을 계속 받음)이고, 뗄 때 POINTER_UP 을 독점한 성분에 준 뒤 그 자리에 맞은 성분부터 DROP 을 올립니다(맞은 것이 없거나
         /// 막힌 층이면 놓지 않음). 그 포인터가 독점 중이 아니거나 이미 끄는 중이면 false. 이벤트 안에서도 됩니다.
-        bool beginDrag(int64_t pointer, Element* source, std::string_view payload);
+        bool beginDrag(int64_t pointer, Element* source, StringView payload);
         /// 끄는 중인지와 그 짐·시작한 성분·포인터의 마지막 자리(대상 좌표).
         bool dragging() const noexcept { return dragSource_ != nullptr; }
         Element* dragSource() const noexcept { return dragSource_; }
-        std::string_view dragPayload() const noexcept { return dragPayload_; }
+        StringView dragPayload() const noexcept { return dragPayload_; }
         vec2 dragPos() const noexcept { return dragPos_; }
         /// 끌기를 놓지 않고 그칩니다(DROP 없음).
         void cancelDrag() noexcept;
@@ -189,10 +189,10 @@ namespace yr::ui {
         std::unique_ptr<detail::ErasedRef> owner_;
         const Document* document_ = nullptr;
         std::unique_ptr<Element> top_;
-        std::unordered_map<std::string_view, Element*> ids_;
+        std::unordered_map<StringView, Element*, StringHash> ids_;
         /// 스타일 규칙의 색인(선택자의 id > 첫 클래스 > 종류 중 하나를 열쇠로).
         Array<StyleRef> styleRefs_;
-        std::unordered_map<std::string_view, Array<uint32_t>> byId_, byClass_, byType_;
+        std::unordered_map<StringView, Array<uint32_t>, StringHash> byId_, byClass_, byType_;
         Rect target_;
         float userScale_ = 1;
         int32_t layer_ = 0;
@@ -220,7 +220,7 @@ namespace yr::ui {
         /// 끌기 짐(beginDrag). 시작한 성분이 없으면 끄는 중이 아님.
         Element* dragSource_ = nullptr;
         int64_t dragPointer_ = 0;
-        std::string dragPayload_;
+        String dragPayload_;
         vec2 dragPos_{ 0, 0 };
         const Registry* registry_ = &Registry::builtin();
     };

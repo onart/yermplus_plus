@@ -36,9 +36,8 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
-#include <string_view>
 #include "yr_array.h"
+#include "yr_string.h"
 
 #include "../math/yr_math.h"
 #include "yr_asset_manager.h"
@@ -57,7 +56,7 @@ namespace yr {
         uint64_t hash = 0;
 
         constexpr StageKey() = default;
-        constexpr StageKey(std::string_view s) {
+        constexpr StageKey(StringView s) {
             if (s.empty()) { return; }
             uint64_t h = 14695981039346656037ull;
             for (char c : s) {
@@ -66,7 +65,7 @@ namespace yr {
             }
             hash = h;
         }
-        constexpr StageKey(const char* s) : StageKey(std::string_view(s)) {}
+        constexpr StageKey(const char* s) : StageKey(StringView(s)) {}
         constexpr explicit StageKey(int64_t n) {
             char digits[24] = {};
             size_t count = 0;
@@ -111,37 +110,37 @@ namespace yr {
         uint8_t count = 0;
         bool flag = false;
         double numbers[4] = {};
-        std::string text;
+        DeepCopyString text;
         Entity entity{ nullptr };
     };
 
     struct StageFieldRecord {
-        std::string name;
+        DeepCopyString name;
         StageValue value;
     };
 
     struct StagePartRecord {
-        std::string type;
+        DeepCopyString type;
         DeepCopyArray<StageFieldRecord> fields;
     };
 
     /// 품은 장의 칸 덮어쓰기. node 는 품은 장 안의 열쇠(더 깊이 품었으면 "a/b" 경로)입니다.
     struct StageOverrideRecord {
-        std::string node;
-        std::string type;
+        DeepCopyString node;
+        DeepCopyString type;
         DeepCopyArray<StageFieldRecord> fields;
     };
 
     struct StageNodeRecord {
         /// 빈 것 = 열쇠 없음(find 로 못 찾고 덮어쓰기 대상이 못 됨).
-        std::string key;
+        DeepCopyString key;
         /// 변하지 않는 노드 번호("id"). 0 = 없음.
         uint64_t id = 0;
         /// 같은 기록 안 부모 노드 번호(자기보다 앞). -1 = 뿌리.
         int32_t parent = -1;
         DeepCopyArray<StagePartRecord> parts;
         /// 품은 장 경로. 빈 것 = 품지 않음.
-        std::string embed;
+        DeepCopyString embed;
         DeepCopyArray<StageOverrideRecord> overrides;
     };
 
@@ -188,7 +187,7 @@ namespace yr {
         /// 텍스트(JSON, 주석 허용)를 해석합니다. 실패하면 out 은 비고, line 에 문법 오류 줄(모르면 0)을 씁니다.
         static Result parse(const char* text, size_t size, StageRecord* out, uint32_t* line = nullptr);
         /// 기록을 텍스트로 씁니다(들여쓰기 2). 칸 이름·판은 읽은 그대로입니다. ENTITY 값은 쓸 수 없어 빈 참조 "@" 로 씁니다.
-        std::string write() const;
+        String write() const;
 
         /// 품은 장들의 식별자(경로가 같으면 하나).
         void dependencies(Array<AssetId>* out) const;
@@ -230,29 +229,29 @@ namespace yr {
         explicit StageBuilder(const StageRecord& base) : record(base) {}
 
         /// 노드를 더하고 번호를 돌려줍니다. parent 는 앞서 더한 노드 번호(-1 = 뿌리).
-        int32_t addNode(std::string_view key, int32_t parent = -1);
+        int32_t addNode(StringView key, int32_t parent = -1);
         /// 노드에 부품을 더합니다. 뒤따르는 set 이 이 부품에 들어갑니다.
-        StageBuilder& addPart(int32_t node, std::string_view type);
+        StageBuilder& addPart(int32_t node, StringView type);
         /// 노드에 장을 품습니다. path 는 쓰기용 경로입니다.
-        StageBuilder& embed(int32_t node, std::string_view path, const AssetRef<StageRecord>& inner);
+        StageBuilder& embed(int32_t node, StringView path, const AssetRef<StageRecord>& inner);
         /// 품은 장의 칸 덮어쓰기를 더합니다. 뒤따르는 set 이 이것에 들어갑니다.
-        StageBuilder& addOverride(int32_t node, std::string_view innerNode, std::string_view type);
+        StageBuilder& addOverride(int32_t node, StringView innerNode, StringView type);
 
-        StageBuilder& set(std::string_view field, bool v);
-        StageBuilder& set(std::string_view field, int32_t v);
-        StageBuilder& set(std::string_view field, uint32_t v);
-        StageBuilder& set(std::string_view field, float v);
-        StageBuilder& set(std::string_view field, const vec2& v);
-        StageBuilder& set(std::string_view field, const vec3& v);
-        StageBuilder& set(std::string_view field, const vec4& v);
-        StageBuilder& set(std::string_view field, const quat& v);
+        StageBuilder& set(StringView field, bool v);
+        StageBuilder& set(StringView field, int32_t v);
+        StageBuilder& set(StringView field, uint32_t v);
+        StageBuilder& set(StringView field, float v);
+        StageBuilder& set(StringView field, const vec2& v);
+        StageBuilder& set(StringView field, const vec3& v);
+        StageBuilder& set(StringView field, const vec4& v);
+        StageBuilder& set(StringView field, const quat& v);
         /// 글자(string 칸·enum 이름). const char* 를 따로 받는 것은 bool 로 바뀌지 않게 하려는 것입니다.
-        StageBuilder& set(std::string_view field, const char* v);
-        StageBuilder& set(std::string_view field, std::string_view v);
+        StageBuilder& set(StringView field, const char* v);
+        StageBuilder& set(StringView field, StringView v);
         /// 노드 참조 칸에 런타임 엔티티(장 밖 엔티티 등)를 넣습니다.
-        StageBuilder& set(std::string_view field, const Entity& v);
+        StageBuilder& set(StringView field, const Entity& v);
         /// 노드 참조 칸에 열쇠를 적습니다(시트와 같은 꼴, 빈 것 = 빈 참조).
-        StageBuilder& setRef(std::string_view field, std::string_view key);
+        StageBuilder& setRef(StringView field, StringView key);
 
         /// 만든 기록을 내줍니다. 빌더는 빈 것이 됩니다.
         StageRecord build();
@@ -296,10 +295,10 @@ namespace yr {
         for (size_t n = 0; n < nodes.size(); ++n) {
             if (nodes[n].embed.empty()) { continue; }
             // 의존 식별자는 경로가 같으면 하나이고 관리자가 소문자로 접으므로, 같은 꼴로 접어 찾습니다.
-            std::string folded = nodes[n].embed;
+            String folded = nodes[n].embed.clone();
             for (char& c : folded) { if (c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); } }
             for (size_t i = 0; i < deps.size(); ++i) {
-                std::string id = deps.id(i).path;
+                String id = deps.id(i).path.clone();
                 for (char& c : id) { if (c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); } }
                 if (deps.id(i).type != AssetType::STAGE || id != folded) { continue; }
                 auto r = deps.template get<StageRecord>(i);

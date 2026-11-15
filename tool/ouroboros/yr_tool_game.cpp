@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <utility>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -23,7 +24,7 @@ namespace yr::tool {
     namespace fs = std::filesystem;
 
     namespace {
-        std::wstring wide(const std::string& s) {
+        std::wstring wide(const String& s) {
             if (s.empty()) { return std::wstring(); }
             const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
             std::wstring w(size_t(n > 0 ? n : 0), L'\0');
@@ -43,15 +44,15 @@ namespace yr::tool {
 
     // ------------------------------------------------------------------ GameModule
 
-    bool GameModule::load(const std::string& dll, std::string* reason) {
+    bool GameModule::load(const String& dll, String* reason) {
         if (module_) {
             *reason = "already loaded";
             return false;
         }
-        dll_ = dll;
+        dll_ = dll.clone();
         abi_ = 0;
         std::error_code ec;
-        const fs::path source = fs::u8path(dll);
+        const fs::path source = fs::u8path(dll.cStr());
         if (!fs::is_regular_file(source, ec)) {
             *reason = "not found " + dll;
             return false;
@@ -60,12 +61,12 @@ namespace yr::tool {
         fs::create_directories(folder, ec);
         const fs::path copy = folder / (source.stem().wstring() + L"." + std::to_wstring(++gCopies) + L".dll");
         if (!fs::copy_file(source, copy, fs::copy_options::overwrite_existing, ec)) {
-            *reason = "copy failed " + copy.u8string() + " (" + ec.message() + ")";
+            *reason = "copy failed " + String(copy.u8string().c_str()) + " (" + ec.message().c_str() + ")";
             return false;
         }
         HMODULE m = LoadLibraryW(copy.c_str());
         if (!m) {
-            *reason = "LoadLibrary failed " + std::to_string(GetLastError());
+            *reason = "LoadLibrary failed " + String::number(GetLastError());
             fs::remove(copy, ec);
             return false;
         }
@@ -80,14 +81,14 @@ namespace yr::tool {
         }
         abi_ = e->abi;
         if (e->abi != YR_ENGINE_ABI) {
-            *reason = "engine version " + std::to_string(e->abi) + " differs from the tool's " + std::to_string(YR_ENGINE_ABI) + " (rebuild the game)";
+            *reason = "engine version " + String::number(e->abi) + " differs from the tool's " + String::number(YR_ENGINE_ABI) + " (rebuild the game)";
             FreeLibrary(m);
             fs::remove(copy, ec);
             return false;
         }
         module_ = m;
         parts_ = e->registerParts;
-        copy_ = copy.u8string();
+        copy_ = String(copy.u8string().c_str());
         return true;
     }
 
@@ -104,7 +105,7 @@ namespace yr::tool {
         module_ = nullptr;
         parts_ = nullptr;
         std::error_code ec;
-        fs::remove(fs::u8path(copy_), ec);
+        fs::remove(fs::u8path(copy_.cStr()), ec);
         copy_.clear();
     }
 
@@ -139,7 +140,7 @@ namespace yr::tool {
 
     ChildProcess::~ChildProcess() { stop(); }
 
-    bool ChildProcess::start(const std::string& commandLine, const std::string& workDir, std::string* reason) {
+    bool ChildProcess::start(const String& commandLine, const String& workDir, String* reason) {
         if (process_) {
             *reason = "already running";
             return false;
@@ -147,7 +148,7 @@ namespace yr::tool {
         SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
         HANDLE readEnd = nullptr, writeEnd = nullptr;
         if (!CreatePipe(&readEnd, &writeEnd, &sa, 0)) {
-            *reason = "CreatePipe failed " + std::to_string(GetLastError());
+            *reason = "CreatePipe failed " + String::number(GetLastError());
             return false;
         }
         SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
@@ -168,7 +169,7 @@ namespace yr::tool {
         if (nul != INVALID_HANDLE_VALUE) { CloseHandle(nul); }
         if (!ok) {
             CloseHandle(readEnd);
-            *reason = "CreateProcess failed " + std::to_string(error);
+            *reason = "CreateProcess failed " + String::number(error);
             return false;
         }
         // 작업 개체: 멈추기·툴 끝(핸들 닫힘)이 손자까지 내림. 띄운 뒤 넣기 전에 손자가 생기지 않게 멈춘 채로 띄움.
@@ -200,16 +201,16 @@ namespace yr::tool {
                 for (DWORD i = 0; i < got; ++i) {
                     const char c = buffer[i];
                     if (c == '\n') {
-                        if (!partial_.empty() && partial_.back() == '\r') { partial_.pop_back(); }
+                        if (!partial_.empty() && partial_.back() == '\r') { partial_.popBack(); }
                         lines_.pushBack(std::move(partial_));
                         partial_.clear();
                     }
-                    else { partial_.push_back(c); }
+                    else { partial_.pushBack(c); }
                 }
             }
             std::lock_guard<std::mutex> lock(mutex_);
             if (!partial_.empty()) {
-                if (partial_.back() == '\r') { partial_.pop_back(); }
+                if (partial_.back() == '\r') { partial_.popBack(); }
                 lines_.pushBack(std::move(partial_));
                 partial_.clear();
             }
@@ -218,9 +219,9 @@ namespace yr::tool {
         return true;
     }
 
-    void ChildProcess::drain(Array<std::string>* out) {
+    void ChildProcess::drain(Array<String>* out) {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (std::string& l : lines_) { out->pushBack(std::move(l)); }
+        for (String& l : lines_) { out->pushBack(std::move(l)); }
         lines_.clear();
     }
 
@@ -259,22 +260,22 @@ namespace yr::tool {
 
     GameBuild::~GameBuild() { stop(); }
 
-    std::string GameBuild::engineMsvc() {
-        return "14." + std::to_string(_MSC_VER - 1900);
+    String GameBuild::engineMsvc() {
+        return "14." + String::number(_MSC_VER - 1900);
     }
 
-    std::string GameBuild::exeFolder() {
+    String GameBuild::exeFolder() {
         std::wstring buffer(MAX_PATH, L'\0');
         for (;;) {
             const DWORD n = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
-            if (n == 0) { return std::string(); }
+            if (n == 0) { return String(); }
             if (n < buffer.size()) {
                 buffer.resize(n);
                 break;
             }
             buffer.resize(buffer.size() * 2);
         }
-        return fs::path(buffer).parent_path().u8string();
+        return String(fs::path(buffer).parent_path().u8string().c_str());
     }
 
     bool GameBuild::start(const Plan& plan) {
@@ -292,14 +293,14 @@ namespace yr::tool {
         return true;
     }
 
-    GameBuild::Result GameBuild::poll(Array<std::string>* out) {
+    GameBuild::Result GameBuild::poll(Array<String>* out) {
         const Result r = result_;
         std::lock_guard<std::mutex> lock(mutex_);
-        for (std::string& l : lines_) { out->pushBack(std::move(l)); }
+        for (String& l : lines_) { out->pushBack(std::move(l)); }
         lines_.clear();
         if (r != Result::RUNNING) {
             if (thread_.joinable()) { thread_.join(); }
-            detail_ = pendingDetail_;
+            detail_ = pendingDetail_.clone();
         }
         return r;
     }
@@ -310,11 +311,11 @@ namespace yr::tool {
     }
 
     void GameBuild::run(Plan plan) {
-        auto say = [this](std::string line) {
+        auto say = [this](String line) {
             std::lock_guard<std::mutex> lock(mutex_);
             lines_.pushBack(std::move(line));
         };
-        auto finish = [this](Result r, std::string detail) {
+        auto finish = [this](Result r, String detail) {
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 pendingDetail_ = std::move(detail);
@@ -322,14 +323,14 @@ namespace yr::tool {
             result_ = r;
         };
         // 자식 하나를 끝까지 돌리며 줄을 넘김. 멈추면 false.
-        auto runChild = [this, &say](const std::string& command, const std::string& dir, Array<std::string>* keep, int* code) {
-            std::string reason;
+        auto runChild = [this, &say](const String& command, const String& dir, Array<String>* keep, int* code) {
+            String reason;
             if (!child_.start(command, dir, &reason)) {
                 say("[build] " + reason);
                 *code = -1;
                 return true;
             }
-            Array<std::string> got;
+            Array<String> got;
             for (;;) {
                 if (stopping_) {
                     child_.stop();
@@ -338,8 +339,8 @@ namespace yr::tool {
                 const bool done = child_.finished(code);
                 got.clear();
                 child_.drain(&got);
-                for (std::string& l : got) {
-                    if (keep) { keep->pushBack(l); }
+                for (String& l : got) {
+                    if (keep) { keep->pushBack(std::move(l)); }
                     else { say(std::move(l)); }
                 }
                 if (done) { return true; }
@@ -348,20 +349,21 @@ namespace yr::tool {
         };
 
         // ---- VS 찾기: 설정의 폴더, 아니면 vswhere 의 설치 중 엔진과 같은 MSVC 판 ----
-        const std::string want = engineMsvc();
+        const String want = engineMsvc();
         auto msvcOf = [](const fs::path& vs) {
             std::ifstream f(vs / "VC" / "Auxiliary" / "Build" / "Microsoft.VCToolsVersion.default.txt");
-            std::string v;
-            std::getline(f, v);
-            while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) { v.pop_back(); }
+            std::string line;
+            std::getline(f, line);
+            String v(line.data(), line.size());
+            while (!v.empty() && (v.back() == '\r' || v.back() == ' ')) { v.popBack(); }
             return v;
         };
-        auto sameMsvc = [&want](const std::string& v) { return v.size() >= want.size() && v.compare(0, want.size(), want) == 0 && (v.size() == want.size() || v[want.size()] == '.'); };
+        auto sameMsvc = [&want](const String& v) { return v.size() >= want.size() && v.startsWith(want) && (v.size() == want.size() || v[want.size()] == '.'); };
         std::error_code ec;
         fs::path vs;
         if (!plan.visualStudio.empty()) {
-            vs = fs::u8path(plan.visualStudio);
-            const std::string v = msvcOf(vs);
+            vs = fs::u8path(plan.visualStudio.cStr());
+            const String v = msvcOf(vs);
             if (v.empty()) { finish(Result::NO_VS, "no MSVC in " + plan.visualStudio); return; }
             if (!sameMsvc(v)) { finish(Result::VS_VERSION, "MSVC " + v + " in " + plan.visualStudio); return; }
         }
@@ -370,20 +372,20 @@ namespace yr::tool {
             const DWORD n = GetEnvironmentVariableW(L"ProgramFiles(x86)", pf, MAX_PATH);
             const fs::path vswhere = fs::path(n && n < MAX_PATH ? std::wstring(pf, n) : std::wstring(L"C:\\Program Files (x86)")) / L"Microsoft Visual Studio" / L"Installer" / L"vswhere.exe";
             if (!fs::is_regular_file(vswhere, ec)) { finish(Result::NO_VS, "no vswhere"); return; }
-            Array<std::string> installs;
+            Array<String> installs;
             int code = 0;
-            if (!runChild("\"" + vswhere.u8string() + "\" -all -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath -utf8",
-                          std::string(), &installs, &code)) {
+            if (!runChild("\"" + String(vswhere.u8string().c_str()) + "\" -all -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath -utf8",
+                          String(), &installs, &code)) {
                 finish(Result::FAILED, "stopped");
                 return;
             }
-            std::string seen;
-            for (const std::string& i : installs) {
+            String seen;
+            for (const String& i : installs) {
                 if (i.empty()) { continue; }
-                const std::string v = msvcOf(fs::u8path(i));
+                const String v = msvcOf(fs::u8path(i.cStr()));
                 if (v.empty()) { continue; }
                 if (sameMsvc(v)) {
-                    vs = fs::u8path(i);
+                    vs = fs::u8path(i.cStr());
                     break;
                 }
                 seen += (seen.empty() ? "" : ", ") + v;
@@ -398,39 +400,40 @@ namespace yr::tool {
         const fs::path cmakeDir = vs / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake";
         const fs::path cmake = cmakeDir / "CMake" / "bin" / "cmake.exe", ninja = cmakeDir / "Ninja" / "ninja.exe";
         if (!fs::is_regular_file(vcvars, ec) || !fs::is_regular_file(cmake, ec) || !fs::is_regular_file(ninja, ec)) {
-            finish(Result::NO_VS, "no vcvars64, CMake or Ninja in " + vs.u8string());
+            finish(Result::NO_VS, "no vcvars64, CMake or Ninja in " + String(vs.u8string().c_str()));
             return;
         }
-        say("[build] Visual Studio " + vs.u8string() + " (MSVC " + msvcOf(vs) + ")");
+        say("[build] Visual Studio " + String(vs.u8string().c_str()) + " (MSVC " + msvcOf(vs) + ")");
 
         // ---- 구성·빌드: vcvars64 환경에서 VS 의 CMake·Ninja ----
-        auto slash = [](std::string s) {
+        auto slash = [](String s) {
             for (char& c : s) { if (c == '\\') { c = '/'; } }
             return s;
         };
-        const std::string q = "\"";
-        const std::string command = "cmd.exe /d /s /c \"" + q + vcvars.u8string() + q + " >nul && set \"VSLANG=1033\" && "
-            + q + cmake.u8string() + q + " -S " + q + slash(plan.code) + q + " -B " + q + slash(plan.build) + q + " -G Ninja"
-            + " " + q + "-DCMAKE_MAKE_PROGRAM=" + slash(ninja.u8string()) + q + " -DCMAKE_BUILD_TYPE=" + plan.config
-            + " " + q + "-DYERM_ENGINE_DIR=" + slash(plan.engineDir) + q + " -DYERM_BACKENDS=" + plan.backend
-            + " && " + q + cmake.u8string() + q + " --build " + q + slash(plan.build) + q + "\"";
+        const String q = "\"";
+        const String command = "cmd.exe /d /s /c \"" + q + String(vcvars.u8string().c_str()) + q + " >nul && set \"VSLANG=1033\" && "
+            + q + String(cmake.u8string().c_str()) + q + " -S " + q + slash(plan.code.clone()) + q + " -B " + q + slash(plan.build.clone()) + q + " -G Ninja"
+            + " " + q + "-DCMAKE_MAKE_PROGRAM=" + slash(String(ninja.u8string().c_str())) + q + " -DCMAKE_BUILD_TYPE=" + plan.config
+            + " " + q + "-DYERM_ENGINE_DIR=" + slash(plan.engineDir.clone()) + q + " -DYERM_BACKENDS=" + plan.backend
+            + " && " + q + String(cmake.u8string().c_str()) + q + " --build " + q + slash(plan.build.clone()) + q + "\"";
         int code = 0;
         if (!runChild(command, plan.code, nullptr, &code)) {
             finish(Result::FAILED, "stopped");
             return;
         }
         if (code != 0) {
-            finish(Result::FAILED, "exit code " + std::to_string(code));
+            finish(Result::FAILED, "exit code " + String::number(code));
             return;
         }
-        std::ifstream f(fs::u8path(plan.build) / ("yerm_game_" + plan.backend + ".txt"));
-        std::string dll;
-        std::getline(f, dll);
-        while (!dll.empty() && (dll.back() == '\r' || dll.back() == ' ')) { dll.pop_back(); }
-        if (dll.empty() || !fs::is_regular_file(fs::u8path(dll), ec)) {
+        std::ifstream f(fs::u8path(plan.build.cStr()) / fs::u8path(("yerm_game_" + plan.backend + ".txt").cStr()));
+        std::string line;
+        std::getline(f, line);
+        String dll(line.data(), line.size());
+        while (!dll.empty() && (dll.back() == '\r' || dll.back() == ' ')) { dll.popBack(); }
+        if (dll.empty() || !fs::is_regular_file(fs::u8path(dll.cStr()), ec)) {
             finish(Result::FAILED, "no game dll (yr_add_game_dll in code/CMakeLists.txt?)");
             return;
         }
-        finish(Result::OK, dll);
+        finish(Result::OK, std::move(dll));
     }
 }

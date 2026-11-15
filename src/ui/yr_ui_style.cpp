@@ -4,7 +4,7 @@
 
 namespace yr::ui {
 
-    void StyleSheet::collectAssetPaths(std::string_view name, std::string_view value, Array<AssetId>* out) {
+    void StyleSheet::collectAssetPaths(StringView name, StringView value, Array<AssetId>* out) {
         AssetType type;
         if (name == "font") { type = AssetType::FONT; }
         else if (name == "image") {
@@ -21,10 +21,10 @@ namespace yr::ui {
             size_t j = i;
             while (j < value.size() && !(value[j] == ' ' || value[j] == '\t' || value[j] == '\r' || value[j] == '\n')) { ++j; }
             if (j > i) {
-                const std::string_view path = value.substr(i, j - i);
+                const StringView path = value.substr(i, j - i);
                 bool seen = false;
                 for (const AssetId& id : *out) { seen = seen || (id.type == type && id.path == path); }
-                if (!seen) { out->pushBack(AssetId{ type, std::string(path) }); }
+                if (!seen) { out->pushBack(AssetId{ type, String(path) }); }
             }
             i = j;
         }
@@ -68,7 +68,7 @@ namespace yr::ui {
             Rule rule;
             rule.node = c;
             rule.firstSelector = uint32_t(s.selectors_.size());
-            const std::string_view v = t.str(select);
+            const StringView v = t.str(select);
             size_t i = 0;
             // 쉼표로 나눈 복합 선택자들
             for (;;) {

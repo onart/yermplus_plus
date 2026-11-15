@@ -21,16 +21,16 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
-#include <string>
+#include "../../core/yr_string.h"
 #include "../../core/yr_array.h"
 
 namespace yr {
     const char* backendName() noexcept { return "webgpu"; }
 
     namespace {
-        std::string str(WGPUStringView s) {
+        String str(WGPUStringView s) {
             if(!s.data) return {};
-            return std::string(s.data, s.length == WGPU_STRLEN ? std::strlen(s.data) : s.length);
+            return String(s.data, s.length == WGPU_STRLEN ? std::strlen(s.data) : s.length);
         }
 
         uint64_t alignUp(uint64_t v, uint64_t a) { return a ? (v + a - 1) / a * a : v; }
@@ -1547,21 +1547,21 @@ namespace yr {
 
         // WGSL 선언에서 세트마다 텍스처·샘플러 종류를 읽습니다. Tint 가 한 줄에 "@group(1u) @binding(1u) var albedo : texture_2d<f32>;"
         // 꼴로 씁니다. push(그룹 3 의 var<uniform>)와 UBO 는 텍스처·샘플러가 아니라 건너뜁니다.
-        const std::string text(code, codeSize);
-        for(size_t at = text.find("@group("); at != std::string::npos; at = text.find("@group(", at + 1)) {
-            const size_t lineEnd = text.find_first_of(";\n", at);
-            const std::string line = text.substr(at, lineEnd == std::string::npos ? std::string::npos : lineEnd - at);
-            const unsigned long group = std::strtoul(line.c_str() + 7, nullptr, 10);
+        const String text(code, codeSize);
+        for(size_t at = text.find("@group("); at != String::NPOS; at = text.find("@group(", at + 1)) {
+            const size_t lineEnd = text.findFirstOf(";\n", at);
+            const String line = text.substr(at, lineEnd == String::NPOS ? String::NPOS : lineEnd - at);
+            const unsigned long group = std::strtoul(line.cStr() + 7, nullptr, 10);
             const size_t colon = line.find(" : ");
-            if(group >= SHADER_SET_COUNT || colon == std::string::npos) continue;
-            const std::string type = line.substr(colon + 3);
+            if(group >= SHADER_SET_COUNT || colon == String::NPOS) continue;
+            const String type = line.substr(colon + 3);
             if(type.rfind("texture_storage", 0) == 0) {   // 저장 텍스처는 레이아웃의 포맷·접근으로(G5e), 차원만 여기서
                 if(type.rfind("texture_storage_3d", 0) == 0) m->kinds[group].storage3D = true;
                 continue;
             }
             // 원소 번호: WGSL 바인딩은 세트 안 원소마다 하나(타입 순서) — 그 타입 앞 원소 수를 빼면 타입 안 원소입니다.
             const size_t bindingAt = line.find("@binding(");
-            const uint32_t wgslBinding = bindingAt == std::string::npos ? 0u : uint32_t(std::strtoul(line.c_str() + bindingAt + 9, nullptr, 10));
+            const uint32_t wgslBinding = bindingAt == String::NPOS ? 0u : uint32_t(std::strtoul(line.cStr() + bindingAt + 9, nullptr, 10));
             const uint16_t* counts = m->sets[group].count;
             uint32_t texturesBefore = 0, samplersBefore = 0;
             for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE); ++t) texturesBefore += counts[t];
@@ -1573,7 +1573,7 @@ namespace yr {
             SamplerKind* sslot = wgslBinding >= samplersBefore && se < sk.size() ? &sk[se] : nullptr;
             TextureKind tkind = TextureKind::NONE;
             SamplerKind skind = SamplerKind::NONE;
-            if(line.find("yr_input_attachments") != std::string::npos) continue;   // 입력 첨부는 그 타입의 레이아웃 칸으로(사슬 폴백)
+            if(line.find("yr_input_attachments") != String::NPOS) continue;   // 입력 첨부는 그 타입의 레이아웃 칸으로(사슬 폴백)
             if(type.rfind("texture_depth_cube", 0) == 0) tkind = TextureKind::DEPTH_CUBE;
             else if(type.rfind("texture_depth_2d", 0) == 0) tkind = TextureKind::DEPTH_2D;
             else if(type.rfind("texture_cube<f32>", 0) == 0) tkind = TextureKind::FLOAT_CUBE;
@@ -1588,7 +1588,7 @@ namespace yr {
             if(tkind != TextureKind::NONE && tslot) *tslot = tkind;
             if(skind != SamplerKind::NONE && sslot) *sslot = skind;
         }
-        m->blendSource1 = text.find("@blend_src(1") != std::string::npos;
+        m->blendSource1 = text.find("@blend_src(1") != String::NPOS;
 
         WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT;
         src.code = WGPUStringView{ code, codeSize };

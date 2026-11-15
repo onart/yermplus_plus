@@ -37,11 +37,10 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
-#include <string>
-#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include "yr_array.h"
+#include "yr_string.h"
 
 #include "yr_stage_record.h"
 #include "yr_tmp.h"
@@ -74,7 +73,7 @@ namespace yr {
         VEC3,       // vec3
         VEC4,       // vec4 (색은 선형 RGBA)
         QUAT,       // quat (파일 순서 x y z w)
-        STRING,     // std::string
+        STRING,     // String
         ENUM,       // 열거형. 파일에는 이름
         NODE_REF,   // Entity. 파일에는 "@열쇠"
         ASSET,      // AssetRef<T>. 파일에는 애셋 경로(빈 글자면 칸 그대로). 장이 놓기 전에 주문해 다 준비된 뒤 놓음(축 3)
@@ -111,14 +110,14 @@ namespace yr {
     /// 애셋 칸이 받아진 뒤 더 받아야 할 애셋 하나(모델 → 메시·머티리얼, StageFieldDesc::assetMore).
     struct StageAssetNeed {
         size_t type = 0;
-        std::string path;
+        String path;
         AssetOrder (*load)(AssetManager& assets, const char* path, StageAssetDone done) = nullptr;
     };
 
     /// 펼치기 훅이 적는 아이 노드 하나(StageRegistry::Part::expand). 장이 엔티티·노드를 만듭니다.
     struct StageExpandNode {
         /// 열쇠 이름. 장 노드 열쇠는 "펼친 노드 경로/name". 비거나 같은 펼치기 안에서 겹치면 열쇠 없이 놓습니다(알림 + 실패 수).
-        std::string name;
+        String name;
         /// 이 펼치기 목록 안 부모 번호(앞 것), -1 이면 펼친 노드.
         int32_t parent = -1;
     };
@@ -131,9 +130,9 @@ namespace yr {
 
     /// 칸 하나의 기술.
     struct StageFieldDesc {
-        std::string name;
+        DeepCopyString name;
         /// 판이 오르며 바뀐 옛 이름. 읽을 때 지금 이름으로 옮깁니다.
-        DeepCopyArray<std::string> oldNames;
+        DeepCopyArray<DeepCopyString> oldNames;
         StageFieldType type = StageFieldType::BOOL;
         /// ENUM 의 밑 타입 크기(1·2·4·8)와 부호.
         uint8_t enumBytes = 0;
@@ -142,7 +141,7 @@ namespace yr {
         /// 부품 객체 → 칸 주소. nullptr 이면 접근자 칸(set·get)입니다.
         void* (*address)(void* part) = nullptr;
         /// 접근자 칸(빌트인처럼 setter 를 거쳐야 하는 칸). value 는 칸 형식의 값 하나를 가리킵니다:
-        /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·std::string·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET).
+        /// bool·int32_t·uint32_t·float·float[2~4](vec·quat)·String·int64_t(ENUM)·Entity·const StageAssetHold*(ASSET).
         /// set 이 false 면 값이 맞지 않는 것으로 셉니다(BAD_VALUE). get 은 쓰기(write)가 읽습니다(ASSET 은 부르지 않음).
         bool (*set)(void* part, const void* value) = nullptr;
         void (*get)(const void* part, void* value) = nullptr;
@@ -153,7 +152,7 @@ namespace yr {
         void (*assetAssign)(void* member, const StageAssetHold* hold) = nullptr;
         /// ASSET: 관리자에 주문하지 않고 등록표 맥락이 직접 만드는 경로(기본 도형 "yr:…" 등). 그 경로면 true 를 돌려주고 out 에
         /// 결과(실패면 비움)와 result·detail 을 넣습니다. 아니면 false. nullptr 이면 모든 경로를 주문합니다.
-        bool (*assetLocal)(void* context, const std::string& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
+        bool (*assetLocal)(void* context, const String& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
                            uint32_t* detail) = nullptr;
         /// ASSET: 받은 hold 가 더 받아야 할 것을 out 에 적습니다(있으면). 장이 그것들을 주문하고 끝날 때마다 assetJoin(hold, 번호, 받은 것)
         /// 으로 넣습니다. 모두 받을 때까지 놓지 않고, 하나라도 못 받으면 이 칸의 애셋이 실패입니다(그 부품만 붙이지 않음).
@@ -178,14 +177,14 @@ namespace yr {
         template<class U> struct StageFieldTypeOf {
             static constexpr bool VALID = std::is_same_v<U, bool> || std::is_same_v<U, int32_t> || std::is_same_v<U, uint32_t> ||
                                           std::is_same_v<U, float> || std::is_same_v<U, vec2> || std::is_same_v<U, vec3> ||
-                                          std::is_same_v<U, vec4> || std::is_same_v<U, quat> || std::is_same_v<U, std::string> ||
+                                          std::is_same_v<U, vec4> || std::is_same_v<U, quat> || std::is_same_v<U, String> ||
                                           std::is_same_v<U, Entity>;
             static constexpr StageFieldType VALUE =
                 std::is_same_v<U, bool> ? StageFieldType::BOOL : std::is_same_v<U, int32_t> ? StageFieldType::INT32 :
                 std::is_same_v<U, uint32_t> ? StageFieldType::UINT32 : std::is_same_v<U, float> ? StageFieldType::FLOAT :
                 std::is_same_v<U, vec2> ? StageFieldType::VEC2 : std::is_same_v<U, vec3> ? StageFieldType::VEC3 :
                 std::is_same_v<U, vec4> ? StageFieldType::VEC4 : std::is_same_v<U, quat> ? StageFieldType::QUAT :
-                std::is_same_v<U, std::string> ? StageFieldType::STRING : StageFieldType::NODE_REF;
+                std::is_same_v<U, String> ? StageFieldType::STRING : StageFieldType::NODE_REF;
         };
 
         /// AssetRef<T> 인지.
@@ -208,7 +207,7 @@ namespace yr {
     public:
         /// 등록된 부품 하나.
         struct Part {
-            std::string name;
+            String name;
             /// typeId<T>().
             size_t typeId = 0;
             Array<StageFieldDesc> fields;
@@ -265,7 +264,7 @@ namespace yr {
         bool editing() const { return editing_; }
 
         /// 이름으로 찾습니다. 없으면 nullptr.
-        const Part* find(std::string_view name) const;
+        const Part* find(StringView name) const;
         /// 타입으로 찾습니다. 없으면 nullptr.
         template<class T> const Part* find() const { return findType(typeId<T>()); }
         /// 등록 순으로 훑기.
@@ -276,7 +275,7 @@ namespace yr {
         const Part* findType(size_t id) const;
 
         Array<std::unique_ptr<Part>> parts;
-        std::unordered_map<std::string, size_t> byName;
+        std::unordered_map<String, size_t, StringHash> byName;
         bool editing_ = false;
     };
 
@@ -285,8 +284,8 @@ namespace yr {
     struct StageLink {
         uint64_t sourceScope = 0;
         uint64_t sourceId = 0;
-        std::string part;
-        std::string field;
+        String part;
+        String field;
         uint64_t targetScope = 0;
         uint64_t targetId = 0;
         Entity entity{ nullptr };
@@ -295,7 +294,7 @@ namespace yr {
     /// 뺀 갈래(Stage::remove). fragment 는 그 갈래 하나를 뿌리로 쓴 온전한 장 파일({"stage":1,"nodes":[…]})이고, links 는 갈래
     /// 안의 참조 칸과 바깥에서 갈래를 가리키던 참조 칸입니다(되살릴 때 insert 에 넘김).
     struct StageCut {
-        std::string fragment;
+        String fragment;
         Array<StageLink> links;
     };
 
@@ -316,10 +315,10 @@ namespace yr {
         struct NodeView {
             /// 떼어 갔으면 빈 핸들.
             Entity entity{ nullptr };
-            std::string_view key;
+            StringView key;
             /// 장 안 전체 경로(품은 노드는 "품은/안쪽", 열쇠 없는 노드가 품은 것은 '#' 로 시작).
-            std::string_view path;
-            std::string_view embed;
+            StringView path;
+            StringView embed;
             /// 변하지 않는 노드 번호(0 = 없음)와 그 범위(맨 위 기록의 노드는 0, 품은 장의 안쪽 노드는 품은 노드 사슬의 번호).
             uint64_t id = 0;
             uint64_t scope = 0;
@@ -441,7 +440,7 @@ namespace yr {
         /// 애셋 칸은 놓을 때의 경로를 씁니다(런타임에 붙은 부품·바꾼 애셋은 알 수 없어 빈 글자).
         /// node 를 주면 그 갈래 하나를 뿌리로 한 조각을 씁니다(편집 API 의 remove·되살리기용, 고칠 수 있는 노드만 — 아니면 빈 글자).
         /// 번호(id)가 있는 맨 위 기록의 노드는 "id" 도 씁니다.
-        std::string write(const StageRegistry& registry, uint32_t node = NONE) const;
+        String write(const StageRegistry& registry, uint32_t node = NONE) const;
 
         // ---- 편집 API(spec-17 T2) ----
         /// 노드 칸 수(떼어 간 것 포함).
@@ -466,27 +465,27 @@ namespace yr {
         /// 노드의 부품(이름) 칸(이름)에 값을 넣습니다(칸 기술의 set·주소 그대로, 형식 맞추기는 놓기와 같음). 노드 참조는 REF(장 안 경로,
         /// 빈 것 = 빈 참조) 또는 ENTITY. 애셋 칸(STRING 경로)은 그 노드를 다시 놓습니다(고칠 수 있는 노드만 — 칸 번호가 바뀔 수 있어
         /// 명령은 id 로 다시 찾음). 성공하면 true.
-        bool setField(uint32_t node, std::string_view part, std::string_view field, const StageValue& value, const StageRegistry& registry,
+        bool setField(uint32_t node, StringView part, StringView field, const StageValue& value, const StageRegistry& registry,
                       AssetManager* assets);
         /// 노드의 부품 칸의 지금 값. 수·불·글자(enum 은 이름)·REF(경로, entity 도 채움 — 장 밖이거나 열쇠 없는 대상이면 text 빔)·
         /// 애셋 칸은 놓을 때의 경로(STRING). 없으면 false.
-        bool getField(uint32_t node, std::string_view part, std::string_view field, StageValue* out) const;
+        bool getField(uint32_t node, StringView part, StringView field, StageValue* out) const;
         /// 노드에 부품을 더하거나(칸은 기본값) 뺍니다. 그 노드를 다시 놓습니다. 다시 놓은 노드의 칸 번호, 실패면 NONE.
-        uint32_t addPart(uint32_t node, std::string_view part, const StageRegistry& registry, AssetManager* assets);
-        uint32_t removePart(uint32_t node, std::string_view part, const StageRegistry& registry, AssetManager* assets);
+        uint32_t addPart(uint32_t node, StringView part, const StageRegistry& registry, AssetManager* assets);
+        uint32_t removePart(uint32_t node, StringView part, const StageRegistry& registry, AssetManager* assets);
         /// 열쇠를 바꿉니다(빈 것 = 열쇠 없앰). '/'·'@' 가 들거나 장 안에서 겹치면 false. 품은 안쪽·펼친 노드의 경로도 따라 바뀝니다.
         /// 이 노드를 가리키는 참조 칸은 엔티티로 이어져 있어 write 가 새 열쇠로 씁니다.
-        bool setKey(uint32_t node, std::string_view key);
+        bool setKey(uint32_t node, StringView key);
 
     private:
         struct Node {
             ScopedEntity owner{ nullptr };
             /// 장 안 전체 경로(품은 노드는 "품은/안쪽"). 열쇠 없는 노드는 빈 것, 열쇠 없는 노드가 품은 것은 '#' 로 시작(찾지 못함).
-            std::string path;
+            String path;
             /// 파일에 적힌 자기 열쇠.
-            std::string key;
+            String key;
             /// 품은 장 경로(이 노드가 품었으면).
-            std::string embed;
+            String embed;
             int32_t parent = -1;
             /// 맨 위 기록의 노드면 -1, 품은 노드면 그것을 품은 맨 위 노드 번호.
             int32_t embedRoot = -1;
@@ -506,7 +505,7 @@ namespace yr {
         /// 애셋 칸의 (형식, 경로) 하나. 놓을 때까지 결과를 듭니다.
         struct AssetSlot {
             size_t type = 0;
-            std::string path;
+            String path;
             AssetOrder order = 0;
             std::unique_ptr<StageAssetHold> hold;
             AssetLoadResult result = AssetLoadResult::OK;
@@ -523,7 +522,7 @@ namespace yr {
             uint32_t node;
             const StageRegistry::Part* part;
             const StageFieldDesc* field;
-            std::string path;
+            String path;
         };
 
         /// 기록(품은 것까지)의 애셋 칸 경로를 모아 슬롯을 만들고, 맥락이 만드는 것은 그 자리에서, 나머지는 assets 가 있으면 주문합니다.

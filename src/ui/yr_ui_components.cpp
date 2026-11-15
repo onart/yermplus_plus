@@ -17,9 +17,9 @@ namespace yr::ui {
 
     // ---- Text ----
 
-    void Text::setText(std::string_view text) { setProperty("text", text); }
+    void Text::setText(StringView text) { setProperty("text", text); }
 
-    void Text::setShownOverride(std::string_view text) {
+    void Text::setShownOverride(StringView text) {
         override_.assign(text.data(), text.size());
         hasOverride_ = true;
         shown_ = override_;
@@ -27,7 +27,7 @@ namespace yr::ui {
         markLayoutDirty();
     }
 
-    std::string_view Text::resolveText(std::string_view text) const {
+    StringView Text::resolveText(StringView text) const {
         const Document* doc = root() ? root()->document() : nullptr;
         if (doc && doc->strings()) { return doc->strings()->resolve(text); }
         if (text.size() >= 2 && text[0] == '@' && text[1] == '@') { return text.substr(1); }
@@ -37,15 +37,15 @@ namespace yr::ui {
     void Text::onPropertiesResolved() {
         cached_ = false;
         bool found = false;
-        std::string_view raw = property("text", &found);
+        StringView raw = property("text", &found);
         if (!found) { raw = text(); }
-        shown_ = hasOverride_ ? std::string_view(override_) : resolveText(raw);
+        shown_ = hasOverride_ ? StringView(override_) : resolveText(raw);
 
         const Document* doc = root() ? root()->document() : nullptr;
         fontCount_ = 0;
-        const std::string_view fontList = property("font", &found);
+        const StringView fontList = property("font", &found);
         size_t pos = 0;
-        for (std::string_view w = Values::nextWord(fontList, &pos); !w.empty(); w = Values::nextWord(fontList, &pos)) {
+        for (StringView w = Values::nextWord(fontList, &pos); !w.empty(); w = Values::nextWord(fontList, &pos)) {
             const Font* f = doc ? doc->font(w) : nullptr;
             if (!f) { LOGWITH("ui: font not bound", type(), id(), w); continue; }
             if (fontCount_ == MAX_FONTS) { LOGWITH("ui: too many fonts", type(), id(), w); break; }
@@ -60,8 +60,8 @@ namespace yr::ui {
         float minSize = 0;
         for (const char* name : { "font-size", "font-mode", "text-color", "text-align", "text-valign", "wrap", "overflow", "min-font-size",
                                   "line-spacing", "letter-spacing", "writing" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             bool bad = false;
             float f = 0;
@@ -281,7 +281,7 @@ namespace yr::ui {
     void Check::onPropertiesResolved() {
         Button::onPropertiesResolved();
         bool found = false;
-        const std::string_view v = property("checked", &found);
+        const StringView v = property("checked", &found);
         if (v != checkedText_) {
             checkedText_.assign(v.data(), v.size());
             if (v == "true") { checked_ = true; }
@@ -289,7 +289,7 @@ namespace yr::ui {
             else { LOGWITH("ui: bad value", type(), id(), "checked", v); }
         }
         hasMarkColor_ = false;
-        const std::string_view mc = property("mark-color", &found);
+        const StringView mc = property("mark-color", &found);
         if (found) {
             float c[4];
             if (Values::parseColor(mc, c)) {
@@ -301,11 +301,11 @@ namespace yr::ui {
         }
         markAtlas_ = nullptr;
         markRegion_ = nullptr;
-        const std::string_view mi = property("mark-image", &found);
+        const StringView mi = property("mark-image", &found);
         if (found) {
             const size_t hash = mi.find('#');
             const Document* doc = root() ? root()->document() : nullptr;
-            markAtlas_ = hash == std::string_view::npos || !doc ? nullptr : doc->atlas(mi.substr(0, hash));
+            markAtlas_ = hash == String::NPOS || !doc ? nullptr : doc->atlas(mi.substr(0, hash));
             markRegion_ = markAtlas_ ? markAtlas_->region(mi.substr(hash + 1)) : nullptr;
             if (!markRegion_) {
                 markAtlas_ = nullptr;
@@ -366,8 +366,8 @@ namespace yr::ui {
         fillRegion_ = thumbRegion_ = nullptr;
         const Document* doc = root() ? root()->document() : nullptr;
         for (const char* name : { "min", "max", "step", "thumb-width", "fill-color", "thumb-color", "fill-image", "thumb-image" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             bool bad = false;
             float f = 0;
@@ -397,7 +397,7 @@ namespace yr::ui {
             }
             else {
                 const size_t hash = v.find('#');
-                const Atlas* a = hash == std::string_view::npos || !doc ? nullptr : doc->atlas(v.substr(0, hash));
+                const Atlas* a = hash == String::NPOS || !doc ? nullptr : doc->atlas(v.substr(0, hash));
                 const Atlas::Region* reg = a ? a->region(v.substr(hash + 1)) : nullptr;
                 if (!reg) { bad = true; }
                 else if (n == "fill-image") {
@@ -411,7 +411,7 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
-        const std::string_view v = property("value", &found);
+        const StringView v = property("value", &found);
         if (v != valueText_) {
             valueText_.assign(v.data(), v.size());
             float f = 0;
@@ -536,8 +536,8 @@ namespace yr::ui {
         fillRegion_ = nullptr;
         const Document* doc = root() ? root()->document() : nullptr;
         for (const char* name : { "min", "max", "fill-color", "fill-image" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             bool bad = false;
             float f = 0;
@@ -556,7 +556,7 @@ namespace yr::ui {
             }
             else {
                 const size_t hash = v.find('#');
-                fillAtlas_ = hash == std::string_view::npos || !doc ? nullptr : doc->atlas(v.substr(0, hash));
+                fillAtlas_ = hash == String::NPOS || !doc ? nullptr : doc->atlas(v.substr(0, hash));
                 fillRegion_ = fillAtlas_ ? fillAtlas_->region(v.substr(hash + 1)) : nullptr;
                 if (!fillRegion_) {
                     fillAtlas_ = nullptr;
@@ -565,7 +565,7 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
-        const std::string_view v = property("value", &found);
+        const StringView v = property("value", &found);
         if (v != valueText_) {
             valueText_.assign(v.data(), v.size());
             float f = 0;
@@ -612,14 +612,14 @@ namespace yr::ui {
         wheelStep_ = 40;
         dragThreshold_ = 8;
         for (const char* name : { "wheel-step", "drag-threshold" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             float f = 0;
             if (Values::parseFloat(v, &f) && f >= 0) { (n == "wheel-step" ? wheelStep_ : dragThreshold_) = f; }
             else { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
-        const std::string_view v = property("scroll-y", &found);
+        const StringView v = property("scroll-y", &found);
         if (v != scrollText_) {
             scrollText_.assign(v.data(), v.size());
             float f = 0;
@@ -752,12 +752,12 @@ namespace yr::ui {
                 const Element* c = child(i);
                 if (c->type() != "option") { continue; }
                 // 요소 글만 봄(자식의 속성은 아직 풀리지 않았을 수 있음 — 부모가 먼저 풀림)
-                const std::string_view t = resolveText(c->text());
+                const StringView t = resolveText(c->text());
                 options_.emplaceBack(t.data(), t.size());
             }
         }
         bool found = false;
-        const std::string_view v = property("selected", &found);
+        const StringView v = property("selected", &found);
         if (v != selectedText_) {
             selectedText_.assign(v.data(), v.size());
             float f = 0;
@@ -766,7 +766,7 @@ namespace yr::ui {
             else { LOGWITH("ui: bad value", type(), id(), "selected", v); }
         }
         if (selected_ >= options_.size()) { selected_ = 0; }
-        setShownOverride(options_.empty() ? std::string_view() : std::string_view(options_[selected_]));
+        setShownOverride(options_.empty() ? StringView() : StringView(options_[selected_]));
     }
 
     void Dropdown::setSelected(uint32_t index) {
@@ -776,12 +776,14 @@ namespace yr::ui {
         setShownOverride(options_[selected_]);
     }
 
-    void Dropdown::setOptions(const Array<std::string>& options) {
+    void Dropdown::setOptions(const Array<String>& options) {
         close();
-        options_ = options.clone();
+        options_.clear();
+        options_.reserve(options.size());
+        for (const String& o : options) { options_.pushBack(o.clone()); }
         codeOptions_ = true;
         if (selected_ >= options_.size()) { selected_ = 0; }
-        setShownOverride(options_.empty() ? std::string_view() : std::string_view(options_[selected_]));
+        setShownOverride(options_.empty() ? StringView() : StringView(options_[selected_]));
     }
 
     void Dropdown::click() {
@@ -804,7 +806,7 @@ namespace yr::ui {
         l->setProperty("layout", "column");
         l->setProperty("width", "fill");
         l->setProperty("margin", margin);
-        std::string label;
+        String label;
         for (size_t i = 0; i < options_.size(); ++i) {
             Element* it = l->addChild("button");
             it->addClass("dropdown-item");
@@ -881,35 +883,35 @@ namespace yr::ui {
     void TextField::rebuild() {
         // 확정 글과 보이는 글(캐럿 자리에 조합)을 UTF-8 로. 보이는 글은 Text 의 배치가 그립니다(setShownOverride).
         value_.clear();
-        std::string shown;
+        String shown;
         const size_t n = chars_.size();
         for (size_t i = 0; i <= n; ++i) {
             if (i == caret_) {
                 for (char32_t c : comp_) {
-                    if (c < 0x80) { shown.push_back(char(c)); }
-                    else if (c < 0x800) { shown.push_back(char(0xC0 | (c >> 6))); shown.push_back(char(0x80 | (c & 0x3F))); }
+                    if (c < 0x80) { shown.pushBack(char(c)); }
+                    else if (c < 0x800) { shown.pushBack(char(0xC0 | (c >> 6))); shown.pushBack(char(0x80 | (c & 0x3F))); }
                     else if (c < 0x10000) {
-                        shown.push_back(char(0xE0 | (c >> 12))); shown.push_back(char(0x80 | ((c >> 6) & 0x3F))); shown.push_back(char(0x80 | (c & 0x3F)));
+                        shown.pushBack(char(0xE0 | (c >> 12))); shown.pushBack(char(0x80 | ((c >> 6) & 0x3F))); shown.pushBack(char(0x80 | (c & 0x3F)));
                     }
                     else {
-                        shown.push_back(char(0xF0 | (c >> 18))); shown.push_back(char(0x80 | ((c >> 12) & 0x3F)));
-                        shown.push_back(char(0x80 | ((c >> 6) & 0x3F))); shown.push_back(char(0x80 | (c & 0x3F)));
+                        shown.pushBack(char(0xF0 | (c >> 18))); shown.pushBack(char(0x80 | ((c >> 12) & 0x3F)));
+                        shown.pushBack(char(0x80 | ((c >> 6) & 0x3F))); shown.pushBack(char(0x80 | (c & 0x3F)));
                     }
                 }
             }
             if (i == n) { break; }
             const char32_t c = chars_[i];
             const size_t at = value_.size();
-            if (c < 0x80) { value_.push_back(char(c)); }
-            else if (c < 0x800) { value_.push_back(char(0xC0 | (c >> 6))); value_.push_back(char(0x80 | (c & 0x3F))); }
+            if (c < 0x80) { value_.pushBack(char(c)); }
+            else if (c < 0x800) { value_.pushBack(char(0xC0 | (c >> 6))); value_.pushBack(char(0x80 | (c & 0x3F))); }
             else if (c < 0x10000) {
-                value_.push_back(char(0xE0 | (c >> 12))); value_.push_back(char(0x80 | ((c >> 6) & 0x3F))); value_.push_back(char(0x80 | (c & 0x3F)));
+                value_.pushBack(char(0xE0 | (c >> 12))); value_.pushBack(char(0x80 | ((c >> 6) & 0x3F))); value_.pushBack(char(0x80 | (c & 0x3F)));
             }
             else {
-                value_.push_back(char(0xF0 | (c >> 18))); value_.push_back(char(0x80 | ((c >> 12) & 0x3F)));
-                value_.push_back(char(0x80 | ((c >> 6) & 0x3F))); value_.push_back(char(0x80 | (c & 0x3F)));
+                value_.pushBack(char(0xF0 | (c >> 18))); value_.pushBack(char(0x80 | ((c >> 12) & 0x3F)));
+                value_.pushBack(char(0x80 | ((c >> 6) & 0x3F))); value_.pushBack(char(0x80 | (c & 0x3F)));
             }
-            shown.append(value_, at, std::string::npos);
+            shown.append(StringView(value_).substr(at));
         }
         setShownOverride(shown);
         markDrawDirty();
@@ -917,12 +919,12 @@ namespace yr::ui {
 
     void TextField::onPropertiesResolved() {
         bool found = false;
-        const std::string_view raw = property("text", &found);
+        const StringView raw = property("text", &found);
         if (raw != valueText_ || !followed_) {
             followed_ = true;
             valueText_.assign(raw.data(), raw.size());
             // 처음 글: "@키" 를 풀고 UTF-8 → 코드 포인트(제어 문자·틀린 바이트는 버림 — 한 줄)
-            const std::string_view s = found ? resolveText(raw) : std::string_view();
+            const StringView s = found ? resolveText(raw) : StringView();
             chars_.clear();
             for (size_t i = 0; i < s.size();) {
                 const unsigned char c = static_cast<unsigned char>(s[i]);
@@ -952,7 +954,7 @@ namespace yr::ui {
         hasCaretColor_ = false;
         selectionColor_ = 0x80CC6633u;
         for (const char* name : { "caret-color", "selection-color" }) {
-            const std::string_view v = property(name, &found);
+            const StringView v = property(name, &found);
             if (!found) { continue; }
             float c[4];
             if (!Values::parseColor(v, c)) {
@@ -1083,7 +1085,7 @@ namespace yr::ui {
         }
     }
 
-    void TextField::pasteText(std::string_view s) {
+    void TextField::pasteText(StringView s) {
         Array<char32_t> in;
         for (size_t i = 0; i < s.size();) {
             const unsigned char c = static_cast<unsigned char>(s[i]);
@@ -1207,17 +1209,17 @@ namespace yr::ui {
                 }
                 else if (ctrl_ && (k == Key::C || k == Key::X)) {
                     if (lo != hi) {
-                        std::string out;
+                        String out;
                         for (uint32_t i = lo; i < hi; ++i) {
                             const char32_t c = chars_[i];
-                            if (c < 0x80) { out.push_back(char(c)); }
-                            else if (c < 0x800) { out.push_back(char(0xC0 | (c >> 6))); out.push_back(char(0x80 | (c & 0x3F))); }
+                            if (c < 0x80) { out.pushBack(char(c)); }
+                            else if (c < 0x800) { out.pushBack(char(0xC0 | (c >> 6))); out.pushBack(char(0x80 | (c & 0x3F))); }
                             else if (c < 0x10000) {
-                                out.push_back(char(0xE0 | (c >> 12))); out.push_back(char(0x80 | ((c >> 6) & 0x3F))); out.push_back(char(0x80 | (c & 0x3F)));
+                                out.pushBack(char(0xE0 | (c >> 12))); out.pushBack(char(0x80 | ((c >> 6) & 0x3F))); out.pushBack(char(0x80 | (c & 0x3F)));
                             }
                             else {
-                                out.push_back(char(0xF0 | (c >> 18))); out.push_back(char(0x80 | ((c >> 12) & 0x3F)));
-                                out.push_back(char(0x80 | ((c >> 6) & 0x3F))); out.push_back(char(0x80 | (c & 0x3F)));
+                                out.pushBack(char(0xF0 | (c >> 18))); out.pushBack(char(0x80 | ((c >> 12) & 0x3F)));
+                                out.pushBack(char(0x80 | ((c >> 6) & 0x3F))); out.pushBack(char(0x80 | (c & 0x3F)));
                             }
                         }
                         clipboardOut_.swap(out);
@@ -1287,8 +1289,8 @@ namespace yr::ui {
         handleSize_ = 4;
         hasHandleColor_ = false;
         for (const char* name : { "direction", "min-size", "handle-size", "handle-color" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             bool bad = false;
             float f = 0;
@@ -1312,7 +1314,7 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
-        const std::string_view v = property("ratio", &found);
+        const StringView v = property("ratio", &found);
         if (v != ratioText_) {
             ratioText_.assign(v.data(), v.size());
             float f = 0;
@@ -1447,7 +1449,7 @@ namespace yr::ui {
         resolvedLayout().mode = LayoutMode::COLUMN;
         setArrangeNotify(true);
         bool found = false;
-        const std::string_view v = property("selected", &found);
+        const StringView v = property("selected", &found);
         if (v != selectedText_) {
             selectedText_.assign(v.data(), v.size());
             float f = 0;
@@ -1534,7 +1536,7 @@ namespace yr::ui {
                 const bool use = i < n;
                 if (t->layout().visible != use) { t->setProperty("visible", use ? "true" : "false"); }
                 if (!use) { continue; }
-                const std::string_view title = page(i)->property("tab-title", &found);
+                const StringView title = page(i)->property("tab-title", &found);
                 if (t->property("text", &found) != title || !found) { t->setProperty("text", title); }
                 if ((i == selected_) != t->hasClass("selected")) {
                     if (i == selected_) { t->addClass("selected"); }
@@ -1787,15 +1789,15 @@ namespace yr::ui {
             split->moveTo(host, at);
             bool found = false;
             for (const char* name : { "width", "height" }) {
-                const std::string_view v = target->property(name, &found);
-                split->setProperty(name, found ? v : std::string_view("fill"));
+                const StringView v = target->property(name, &found);
+                split->setProperty(name, found ? v : StringView("fill"));
             }
             split->setProperty("direction", zone == LEFT || zone == RIGHT ? "row" : "column");
             split->setProperty("ratio", "0.5");
             target->moveTo(split, 0);
             TabGroup* fresh = dynamic_cast<TabGroup*>(split->addChild("tabs"));
             if (!fresh) { YR_DEBUG_ALERT("TabGroup: no tabs in the registry"); return true; }
-            for (const std::string_view c : classes()) {
+            for (const StringView c : classes()) {
                 if (c != "focused" && c != "disabled" && c != "hover" && c != "pressed") { fresh->addClass(c); }
             }
             moved->moveTo(fresh, fresh->childCount());
@@ -1818,7 +1820,7 @@ namespace yr::ui {
                 if (other) {
                     bool found = false;
                     for (const char* name : { "width", "height" }) {
-                        const std::string_view v = split->property(name, &found);
+                        const StringView v = split->property(name, &found);
                         if (found) { other->setProperty(name, v); }
                     }
                     other->moveTo(up, at);
@@ -1840,7 +1842,7 @@ namespace yr::ui {
 
     // ---- TreeView ----
 
-    uint32_t TreeView::addItem(uint32_t parent, std::string_view text) {
+    uint32_t TreeView::addItem(uint32_t parent, StringView text) {
         if (parent != NONE && (parent >= items_.size() || !items_[parent].alive)) { return NONE; }
         uint32_t id;
         if (!free_.empty()) {
@@ -1867,7 +1869,7 @@ namespace yr::ui {
         return id;
     }
 
-    uint32_t TreeView::insertItem(uint32_t parent, uint32_t position, std::string_view text) {
+    uint32_t TreeView::insertItem(uint32_t parent, uint32_t position, StringView text) {
         const uint32_t id = addItem(parent, text);
         if (id == NONE) { return NONE; }
         // 끝에 붙은 것을 position 번째 앞으로(옮기기와 같은 잇기)
@@ -1950,7 +1952,7 @@ namespace yr::ui {
         markDrawDirty();
     }
 
-    void TreeView::setItemText(uint32_t item, std::string_view text) {
+    void TreeView::setItemText(uint32_t item, StringView text) {
         if (item >= items_.size() || !items_[item].alive) { return; }
         items_[item].text.assign(text.data(), text.size());
         items_[item].laidSize = -1;
@@ -2030,8 +2032,8 @@ namespace yr::ui {
         dropColor_ = 0xFF3399FFu;
         draggable_ = property("draggable", &found) == "true";
         for (const char* name : { "row-height", "indent", "selection-color", "arrow-color", "dim-color", "drop-color" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             float f = 0, c[4];
             bool bad = false;
@@ -2197,7 +2199,7 @@ namespace yr::ui {
                 const float dx = event.pos.x - pressPos_.x, dy = event.pos.y - pressPos_.y;
                 if (!draggable_ || dragOut_ || dx * dx + dy * dy <= 16 * s * s) { return true; }
                 dragOut_ = true;
-                r->beginDrag(event.pointer, this, std::to_string(pressItem_));
+                r->beginDrag(event.pointer, this, String::number(pressItem_));
             }
             if (r->dragSource() != this) { return true; }
             uint32_t item = NONE;
@@ -2348,12 +2350,12 @@ namespace yr::ui {
         setArrangeNotify(true);
     }
 
-    void ContextMenu::open(vec2 pos, const Array<std::string>& items) {
+    void ContextMenu::open(vec2 pos, const Array<String>& items) {
         Root* r = root();
         if (!r || items.empty()) { return; }
         close();
         // 항목 단추는 다시 씀(이벤트 안의 버리기는 미뤄져 번호가 어긋나므로 버리지 않음): 모자라면 더하고 남는 것은 숨김
-        std::string label;
+        String label;
         for (size_t i = 0; i < items.size(); ++i) {
             Element* it = i < childCount() ? child(i) : addChild("button");
             if (!it) { return; }
@@ -2459,8 +2461,8 @@ namespace yr::ui {
         threshold_ = 3;
         scientificAbove_ = 1e7f;
         for (const char* name : { "min", "max", "drag-step", "precision", "drag-threshold", "scientific-above" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             float f = 0;
             bool bad = !Values::parseFloat(v, &f);
@@ -2487,7 +2489,7 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
-        const std::string_view v = property("value", &found);
+        const StringView v = property("value", &found);
         float next = value_;
         if (v != valueText_) {
             valueText_.assign(v.data(), v.size());
@@ -2517,7 +2519,7 @@ namespace yr::ui {
         if (scientificAbove_ == 0 || std::fabs(v) > scientificAbove_) { std::snprintf(buf, sizeof(buf), "%.*e", precision_, double(v)); }
         else { std::snprintf(buf, sizeof(buf), "%.*f", precision_, double(v)); }
         formatted_ = buf;
-        setShownOverride(field_ ? std::string_view() : std::string_view(formatted_));
+        setShownOverride(field_ ? StringView() : StringView(formatted_));
     }
 
     void NumberField::finishEdit(bool commit, bool submit) {
@@ -2527,9 +2529,9 @@ namespace yr::ui {
         Root* r = root();
         const float old = value_;
         if (commit) {
-            const std::string text(f->text());
+            const String text(f->text());
             char* end = nullptr;
-            const double d = std::strtod(text.c_str(), &end);
+            const double d = std::strtod(text.cStr(), &end);
             while (end && (*end == ' ' || *end == '\t')) { ++end; }
             if (!text.empty() && end && *end == '\0') { setValue(float(d)); }
         }
@@ -2630,7 +2632,7 @@ namespace yr::ui {
             return ev.type == EventType::CHANGE;
         });
         field_ = f;
-        setShownOverride(std::string_view());
+        setShownOverride(StringView());
         r->setFocus(f);
         return true;
     }

@@ -26,8 +26,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -344,9 +344,9 @@ namespace yr {
             bool makeFontsByAsset(const Array<uint8_t> (&files)[3]) {
                 static Array<uint8_t> pack;
                 const char* paths[3] = { "g/f1", "g/f2", "g/f3" };
-                std::string chars("g", 2);   // 묶음 이름 "g" + NUL
+                String chars("g", 2);   // 묶음 이름 "g" + NUL
                 uint32_t pathAt[3];
-                for (int i = 0; i < 3; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
+                for (int i = 0; i < 3; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.pushBack('\0'); }
                 const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 3 * sizeof(PackEntry) + chars.size();
                 const size_t dataAt = (tables + 7) & ~size_t(7);
                 size_t raw = 0;

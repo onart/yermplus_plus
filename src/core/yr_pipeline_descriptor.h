@@ -21,9 +21,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <utility>
 #include "yr_array.h"
+#include "yr_string.h"
 
 #include "yr_asset_manager.h"
 #include "yr_gfx_resource.h"
@@ -51,7 +51,7 @@ namespace yr {
 
         /// value 줄 하나.
         struct Value {
-            std::string key;
+            String key;
             /// FLOAT·VEC2~4·INT·BOOL·STRING(TEXTURE 는 없음 — texture 줄).
             MaterialValueType type = MaterialValueType::FLOAT;
             /// FLOAT·VEC 의 성분(나머지 0).
@@ -59,14 +59,14 @@ namespace yr {
             /// INT 의 값, BOOL 이면 0·1.
             int32_t integer = 0;
             /// STRING 의 값.
-            std::string text;
+            String text;
         };
 
         /// 쓰는 채널(TextureUse::channels).
         enum Channel : uint8_t { CHANNEL_R = 1, CHANNEL_G = 2, CHANNEL_B = 4, CHANNEL_A = 8 };
         /// texture 줄 하나.
         struct TextureUse {
-            std::string key;
+            String key;
             bool srgb = false;
             /// Channel 의 합.
             uint8_t channels = 0;
@@ -80,13 +80,13 @@ namespace yr {
 
         /// pass 줄 하나: `pass = <종류> <키>=<값> ...`. 빈 문자열은 없음.
         struct Pass {
-            std::string kind;
+            String kind;
             /// 셰이더 애셋 경로(SHADER). vertex 는 반드시 있음, fragment 가 비면 조각 셰이더 없음(깊이만, fragment=none).
-            std::string vertex, fragment;
+            String vertex, fragment;
             /// sRGB 색 타깃용 조각 셰이더(Material::setSrgbFragmentShader). fragment 가 있어야 함.
-            std::string srgbFragment;
+            String srgbFragment;
             /// forward+ 판(Material::setLightClusterShaders): clusterFragment 가 있으면 변형이 있음. clusterVertex 가 비면 vertex.
-            std::string clusterVertex, clusterFragment, clusterSrgbFragment;
+            String clusterVertex, clusterFragment, clusterSrgbFragment;
             /// depth=off 면 시험 안 함. 기본 GREATER·씀.
             bool depthTest = true;
             CompareOp depthCompare = CompareOp::GREATER;
@@ -107,7 +107,7 @@ namespace yr {
         };
         /// block 줄 하나. key 가 비면 빈칸(`-`, 0 으로 채움).
         struct BlockMember {
-            std::string key;
+            String key;
             /// FLOAT·VEC2~4·INT·BOOL.
             MaterialValueType type = MaterialValueType::FLOAT;
             /// std140 오프셋(바이트).
@@ -117,7 +117,7 @@ namespace yr {
         enum Fallback : uint8_t { FALLBACK_WHITE, FALLBACK_BLACK, FALLBACK_NORMAL };
         /// slot 줄 하나(텍스처 배열의 칸 = 줄 차례).
         struct Slot {
-            std::string key;
+            String key;
             Fallback fallback = FALLBACK_WHITE;
         };
 
@@ -127,7 +127,7 @@ namespace yr {
         /// 무관한 MISSING 은 0)를 씁니다.
         static Result parse(const char* text, size_t size, PipelineDescriptor* out, uint32_t* line = nullptr);
 
-        const std::string& name() const noexcept { return name_; }
+        const String& name() const noexcept { return name_; }
         const MeshVertexLayout& vertexLayout() const noexcept { return layout_; }
         const Array<Value>& values() const noexcept { return values_; }
         const Array<TextureUse>& textures() const noexcept { return textures_; }
@@ -147,7 +147,7 @@ namespace yr {
         uint32_t computeCount() const noexcept { return compute_; }
 
     private:
-        std::string name_;
+        String name_;
         MeshVertexLayout layout_;
         Array<Value> values_;
         Array<TextureUse> textures_;

@@ -9,6 +9,7 @@
 // 종료 코드: 0 넘은 픽셀 수가 allow 이하, 1 넘음, 2 파일·형식 오류(크기·성분 수·형이 다름 포함).
 #include "yr_array.h"
 #include "yr_gputest_image.h"
+#include "yr_string.h"
 
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
@@ -23,7 +24,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 
 namespace {
     struct Image {
@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     long show = 5;
     long allow = 0;
     for(int i = 1; i < argc; ++i) {
-        const std::string s = argv[i];
+        const yr::StringView s = argv[i];
         if(s == "--tol" && i + 1 < argc) { char* e = nullptr; tol = std::strtod(argv[++i], &e); if(*e || !(tol >= 0)) { return usage(); } }
         else if(s == "--allow" && i + 1 < argc) { char* e = nullptr; allow = std::strtol(argv[++i], &e, 10); if(*e || allow < 0) { return usage(); } }
         else if(s == "--diff" && i + 1 < argc) { diffPath = argv[++i]; }

@@ -25,15 +25,15 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <string>
 #include <utility>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_string.h"
 
 namespace yr::tool {
 
     namespace {
         struct Args {
-            std::string project, stage, game, error;
+            String project, stage, game, error;
             uint32_t frames = 0, width = 1280, height = 720;
             bool hidden = false;
         };
@@ -102,7 +102,7 @@ namespace yr::tool {
             bool setup() {
                 GameModule::sweepTemp();
                 Project p;
-                std::string detail;
+                String detail;
                 const Project::Result r = Project::open(gArgs.project, &p, &detail);
                 if (r != Project::Result::OK) {
                     LOGERROR("[host] project", gArgs.project, Project::resultName(r), detail);
@@ -129,7 +129,7 @@ namespace yr::tool {
                 }
                 if (!assets->addLoader<LitMaterial>(LitMaterialLoading{ &view->lit(), litDescriptor.get() })) { LOGERROR("[host] LitMaterial loader"); return false; }
                 if (!gArgs.game.empty()) {
-                    std::string reason;
+                    String reason;
                     if (!game.load(gArgs.game, &reason)) {
                         LOGERROR("[host] game dll", gArgs.game, reason);
                         return false;
@@ -140,7 +140,7 @@ namespace yr::tool {
                 doc = std::make_unique<StageDoc>();
                 if (!doc->create(&view->scene(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }
                 doc->setAssetsDir(project.assetsPath());
-                std::string error;
+                String error;
                 if (!doc->open(gArgs.stage, &error)) {
                     LOGERROR("[host] stage", gArgs.stage, error);
                     return false;
@@ -180,7 +180,7 @@ namespace yr::tool {
     WindowCreationOptions Host::windowOptions(int argc, char** argv) {
         Args& a = gArgs;
         for (int i = 1; i < argc && a.error.empty(); ++i) {
-            const std::string s = argv[i];
+            const String s = argv[i];
             if (s == "--hidden") {
                 a.hidden = true;
                 continue;
@@ -190,19 +190,19 @@ namespace yr::tool {
                     a.error = s + " needs a value";
                     break;
                 }
-                const std::string v = argv[++i];
-                if (s == "--stage") { a.stage = v; }
-                else if (s == "--game") { a.game = v; }
+                String v = argv[++i];
+                if (s == "--stage") { a.stage = std::move(v); }
+                else if (s == "--game") { a.game = std::move(v); }
                 else if (s == "--frames") {
                     char* end = nullptr;
-                    const unsigned long n = std::strtoul(v.c_str(), &end, 10);
+                    const unsigned long n = std::strtoul(v.cStr(), &end, 10);
                     if (v.empty() || *end || n == 0 || n > 1000000) { a.error = "bad --frames " + v; }
                     else { a.frames = uint32_t(n); }
                 }
                 else {
                     unsigned w = 0, h = 0;
                     char tail = 0;
-                    if (std::sscanf(v.c_str(), "%ux%u%c", &w, &h, &tail) != 2 || w < 64 || h < 64 || w > 8192 || h > 8192) { a.error = "bad --size " + v; }
+                    if (std::sscanf(v.cStr(), "%ux%u%c", &w, &h, &tail) != 2 || w < 64 || h < 64 || w > 8192 || h > 8192) { a.error = "bad --size " + v; }
                     else {
                         a.width = w;
                         a.height = h;
@@ -218,7 +218,7 @@ namespace yr::tool {
                 a.error = "two project paths: " + a.project + ", " + s;
                 break;
             }
-            a.project = s;
+            a.project = s.clone();
         }
         if (a.error.empty() && (a.project.empty() || a.stage.empty())) {
             a.error = "usage: yerm_host_<backend> <project> --stage <path> [--game <dll>] [--frames N] [--size WxH] [--hidden]";

@@ -5,17 +5,17 @@
 // 백엔드의 세트 대조(MISMATCH·SAMPLE_TYPE)는 GPU 블록 intformat 이 봅니다.
 //   test_inttex.exe <구운 폴더> <거절 재료 수> <실제로 거절된 수>
 #include "yr_shader_format.h"   // build.bat 이 /I 로 src/shaders 를 줌
+#include "../../../src/core/yr_string.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <string>
 
 namespace {
     int g_checks = 0, g_failed = 0;
 
-    bool load(const std::string& path, yr::ShaderFileHeader* h) {
-        std::FILE* f = std::fopen(path.c_str(), "rb");
+    bool load(const yr::String& path, yr::ShaderFileHeader* h) {
+        std::FILE* f = std::fopen(path.cStr(), "rb");
         if (!f) { return false; }
         const size_t n = std::fread(h, 1, sizeof(*h), f);
         std::fclose(f);
@@ -26,7 +26,7 @@ namespace {
 
 int main(int argc, char** argv) {
     if (argc < 4) { std::printf("usage: test_inttex <dir> <refused expected> <refused actual>\n"); return 2; }
-    const std::string dir = argv[1];
+    const yr::String dir = argv[1];
     constexpr uint32_t TX = static_cast<uint32_t>(yr::ShaderResourceType::SAMPLED_TEXTURE);
     constexpr uint32_t SM = static_cast<uint32_t>(yr::ShaderResourceType::SAMPLER);
     constexpr uint32_t ST = static_cast<uint32_t>(yr::ShaderResourceType::STORAGE_TEXTURE);

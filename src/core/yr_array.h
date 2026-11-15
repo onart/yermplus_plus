@@ -39,6 +39,11 @@ namespace yr::detail {
     void arrayMove(void* dst, const void* src, size_t bytes);
     void arrayZero(void* dst, size_t bytes);
 
+    /// T 에 clone() 이 있는가(<type_traits> 없이). clone() 이 있으면 Array 의 깊은 복사가 원소마다 그것을 씁니다(unique 원소).
+    template<class T> T&& arrayDeclval() noexcept;
+    template<class T, class = void> struct ArrayHasClone { static constexpr bool VALUE = false; };
+    template<class T> struct ArrayHasClone<T, decltype((void)arrayDeclval<const T&>().clone())> { static constexpr bool VALUE = true; };
+
     template<bool BOUNDED> struct ArrayResult { using Type = void; };
     template<> struct ArrayResult<true> { using Type = bool; };
     template<bool BOUNDED, class T> struct ArrayEmplaceResult { using Type = T&; };
@@ -257,6 +262,16 @@ namespace yr {
                     for (size_t i = 0; i < s; ++i) { d[i].~T(); }
                 }
             }
+            /// 빈 배열(용량은 이미 있음)에 src 의 n 개를 깊은 복사로 채웁니다(원소에 clone() 이 있으면 그것, 없으면 복사 생성).
+            void cloneFrom(const T* src, size_t n) {
+                if constexpr (ArrayHasClone<T>::VALUE) {
+                    if (n > self().room() && !self().ensure(n, true)) { return; }
+                    T* d = self().store();
+                    for (size_t i = 0; i < n; ++i) { new (ArrayPlace{}, d + i) T(src[i].clone()); }
+                    self().setCount(uint32_t(n));
+                }
+                else { this->assign(src, n); }
+            }
             /// 원소들을 dst(초기화 안 된 자리)로 이동 생성하고 여기 것은 소멸합니다(인라인 배열의 이동).
             void moveOutTo(T* dst) noexcept {
                 T* d = self().store();
@@ -316,6 +331,12 @@ namespace yr {
         /// [p, p + n) 를 복사(std::vector 등에서 옮겨 올 때).
         Array(const T* p, size_t n) { this->assign(p, n); }
         Array(std::initializer_list<T> init) { this->assign(init.begin(), init.size()); }
+        /// 다른 타입의 목록에서 원소마다 T(u) 로 만듭니다(예: Array<String>{ "a", "b" } — String 은 복사가 안 되어 위 꼴로는 못 만듦).
+        template<class U>
+        Array(std::initializer_list<U> init) {
+            this->reserve(init.size());
+            for (const U& u : init) { this->emplaceBack(u); }
+        }
         Array(const Array&) = delete;
         Array& operator=(const Array&) = delete;
         Array(Array&& o) noexcept : data_(o.data_), size_(o.size_), capacity_(o.capacity_) {
@@ -343,11 +364,11 @@ namespace yr {
             detail::arrayFree(data_);
         }
 
-        /// 깊은 복사(같은 용량 꼴 — 용량 고정 배열은 같은 용량).
+        /// 깊은 복사(같은 용량 꼴 — 용량 고정 배열은 같은 용량). 원소에 clone() 이 있으면 원소마다 그것으로.
         Array clone() const {
             Array r;
-            if constexpr (G == Grow::FIXED) { r.reserve(capacity_); }
-            r.assign(data_, size_);
+            r.reserve(G == Grow::FIXED ? capacity_ : size_);
+            r.cloneFrom(data_, size_);
             return r;
         }
         void swap(Array& o) noexcept {
@@ -396,14 +417,17 @@ namespace yr {
         using Base::Base;
         Array() noexcept = default;
         Array(const Array& o) : Base() {
-            if constexpr (G == Grow::FIXED) { this->reserve(o.capacity()); }
-            this->assign(o.data(), o.size());
+            this->reserve(G == Grow::FIXED ? o.capacity() : o.size());
+            this->cloneFrom(o.data(), o.size());
         }
         Array(Array&& o) noexcept : Base(static_cast<Base&&>(o)) {}
         /// unique 판에서 옮겨 옴(그 반대는 clone()·이동으로).
         Array(Base&& o) noexcept : Base(static_cast<Base&&>(o)) {}
         Array& operator=(const Array& o) {
-            if (this != &o) { this->assign(o.data(), o.size()); }
+            if (this != &o) {
+                this->clear();
+                this->cloneFrom(o.data(), o.size());
+            }
             return *this;
         }
         Array& operator=(Array&& o) noexcept {
@@ -431,6 +455,10 @@ namespace yr {
         InlineArray(size_t n, const T& v) { this->assign(n, v); }
         InlineArray(const T* p, size_t n) { this->assign(p, n); }
         InlineArray(std::initializer_list<T> init) { this->assign(init.begin(), init.size()); }
+        template<class U>
+        InlineArray(std::initializer_list<U> init) {
+            for (const U& u : init) { this->emplaceBack(u); }
+        }
         InlineArray(const InlineArray&) = delete;
         InlineArray& operator=(const InlineArray&) = delete;
         /// 원소를 하나씩 옮깁니다(객체 안 칸이라 포인터를 넘길 수 없음). o 는 빈 배열이 됩니다.
@@ -452,7 +480,7 @@ namespace yr {
 
         InlineArray clone() const {
             InlineArray r;
-            r.assign(store(), size_);
+            r.cloneFrom(store(), size_);
             return r;
         }
 

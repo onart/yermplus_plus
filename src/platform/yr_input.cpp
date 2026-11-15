@@ -220,10 +220,10 @@ namespace yr {
         return s && s->hangulMode;
     }
 
-    void Window::takeDroppedFiles(Array<std::string>* out) {
+    void Window::takeDroppedFiles(Array<String>* out) {
         detail::InputState* s = detail::inputState(*this);
         if (!s || !out) { return; }
-        for (std::string& f : s->droppedFiles) { out->pushBack(std::move(f)); }
+        for (String& f : s->droppedFiles) { out->pushBack(std::move(f)); }
         s->droppedFiles.clear();
     }
 

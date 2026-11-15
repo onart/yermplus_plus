@@ -43,6 +43,7 @@
 #include "yr_material_format.h"
 #include "yr_mesh_format.h"
 #include "yr_model_format.h"
+#include "yr_string.h"
 
 #include <algorithm>
 #include <cmath>
@@ -67,8 +68,8 @@ namespace yrgl {
     constexpr uint32_t POSITION_FLOAT3 = 0;
 
     struct Args {
-        std::string input, outDir, path, bundle = "model", depfile, ktx;
-        yr::Array<std::string> pipelines;
+        yr::String input, outDir, path, bundle = "model", depfile, ktx;
+        yr::Array<yr::String> pipelines;
         bool noModel = false, flatten = false, cpuCopy = false, cpuOnly = false, index32 = false, optimize = false;
         float scale = 1.0f;
         uint32_t lods = 1;
@@ -85,19 +86,19 @@ namespace yrgl {
 
     bool parseArgs(int argc, char** argv, Args* a) {
         for(int i = 1; i < argc; ++i) {
-            const std::string s = argv[i];
-            auto next = [&](std::string* v) {
-                if(i + 1 >= argc) { std::fprintf(stderr, "yr_gltf: %s 뒤에 값이 없습니다\n", s.c_str()); return false; }
+            const yr::String s = argv[i];
+            auto next = [&](yr::String* v) {
+                if(i + 1 >= argc) { std::fprintf(stderr, "yr_gltf: %s 뒤에 값이 없습니다\n", s.cStr()); return false; }
                 *v = argv[++i];
                 return true;
             };
-            std::string v;
+            yr::String v;
             if(s == "-o") { if(!next(&a->outDir)) return false; }
             else if(s == "--path") { if(!next(&a->path)) return false; }
             else if(s == "--bundle") { if(!next(&a->bundle)) return false; }
             else if(s == "--depfile") { if(!next(&a->depfile)) return false; }
             else if(s == "--ktx") { if(!next(&a->ktx)) return false; }
-            else if(s == "--pipeline") { if(!next(&v)) return false; a->pipelines.pushBack(v); }
+            else if(s == "--pipeline") { if(!next(&v)) return false; a->pipelines.pushBack(std::move(v)); }
             else if(s == "--no-model") { a->noModel = true; }
             else if(s == "--flatten") { a->flatten = true; }
             else if(s == "--cpu-copy") { a->cpuCopy = true; }
@@ -106,34 +107,34 @@ namespace yrgl {
             else if(s == "--optimize") { a->optimize = true; }
             else if(s == "--scale") {
                 if(!next(&v)) return false;
-                char* e = nullptr; a->scale = std::strtof(v.c_str(), &e);
-                if(!e || *e || !std::isfinite(a->scale) || a->scale <= 0.0f) { std::fprintf(stderr, "yr_gltf: --scale 는 양수입니다: %s\n", v.c_str()); return false; }
+                char* e = nullptr; a->scale = std::strtof(v.cStr(), &e);
+                if(!e || *e || !std::isfinite(a->scale) || a->scale <= 0.0f) { std::fprintf(stderr, "yr_gltf: --scale 는 양수입니다: %s\n", v.cStr()); return false; }
             }
             else if(s == "--lod") {
                 if(!next(&v)) return false;
-                char* e = nullptr; const unsigned long n = std::strtoul(v.c_str(), &e, 10);
-                if(!e || *e || n < 1 || n > 16) { std::fprintf(stderr, "yr_gltf: --lod 는 1~16 입니다: %s\n", v.c_str()); return false; }
+                char* e = nullptr; const unsigned long n = std::strtoul(v.cStr(), &e, 10);
+                if(!e || *e || n < 1 || n > 16) { std::fprintf(stderr, "yr_gltf: --lod 는 1~16 입니다: %s\n", v.cStr()); return false; }
                 a->lods = uint32_t(n);
             }
             else if(s == "--lod-ratio") {
                 if(!next(&v)) return false;
-                char* e = nullptr; a->lodRatio = std::strtof(v.c_str(), &e);
-                if(!e || *e || !(a->lodRatio > 0.0f && a->lodRatio < 1.0f)) { std::fprintf(stderr, "yr_gltf: --lod-ratio 는 (0, 1) 입니다: %s\n", v.c_str()); return false; }
+                char* e = nullptr; a->lodRatio = std::strtof(v.cStr(), &e);
+                if(!e || *e || !(a->lodRatio > 0.0f && a->lodRatio < 1.0f)) { std::fprintf(stderr, "yr_gltf: --lod-ratio 는 (0, 1) 입니다: %s\n", v.cStr()); return false; }
             }
             else if(s == "--lod-error") {
                 if(!next(&v)) return false;
-                char* e = nullptr; a->lodError = std::strtof(v.c_str(), &e);
-                if(!e || *e || !std::isfinite(a->lodError) || a->lodError < 0.0f) { std::fprintf(stderr, "yr_gltf: --lod-error 는 0 이상입니다: %s\n", v.c_str()); return false; }
+                char* e = nullptr; a->lodError = std::strtof(v.cStr(), &e);
+                if(!e || *e || !std::isfinite(a->lodError) || a->lodError < 0.0f) { std::fprintf(stderr, "yr_gltf: --lod-error 는 0 이상입니다: %s\n", v.cStr()); return false; }
             }
-            else if(!s.empty() && s[0] == '-') { std::fprintf(stderr, "yr_gltf: 모르는 옵션 %s\n", s.c_str()); return false; }
-            else if(a->input.empty()) { a->input = s; }
-            else { std::fprintf(stderr, "yr_gltf: 입력은 하나입니다: %s\n", s.c_str()); return false; }
+            else if(!s.empty() && s[0] == '-') { std::fprintf(stderr, "yr_gltf: 모르는 옵션 %s\n", s.cStr()); return false; }
+            else if(a->input.empty()) { a->input = s.clone(); }
+            else { std::fprintf(stderr, "yr_gltf: 입력은 하나입니다: %s\n", s.cStr()); return false; }
         }
         if(a->input.empty() || a->outDir.empty() || a->path.empty()) { return false; }
         if(a->flatten && !a->noModel) { std::fprintf(stderr, "yr_gltf: --flatten 은 --no-model 과 함께 씁니다\n"); return false; }
         if(a->cpuCopy && a->cpuOnly) { std::fprintf(stderr, "yr_gltf: --cpu-copy 와 --cpu-only 는 하나만\n"); return false; }
-        if(a->path.front() == '/' || a->path.back() == '/' || a->path.find('\\') != std::string::npos || a->path.find(' ') != std::string::npos) {
-            std::fprintf(stderr, "yr_gltf: --path 는 앞뒤 '/'·'\\'·공백이 없어야 합니다: %s\n", a->path.c_str());
+        if(a->path.front() == '/' || a->path.back() == '/' || a->path.find('\\') != yr::String::NPOS || a->path.find(' ') != yr::String::NPOS) {
+            std::fprintf(stderr, "yr_gltf: --path 는 앞뒤 '/'·'\\'·공백이 없어야 합니다: %s\n", a->path.cStr());
             return false;
         }
         if(a->pipelines.empty()) { a->pipelines.pushBack(YRGL_DEFAULT_PIPELINE); }
@@ -150,19 +151,19 @@ namespace yrgl {
         bool operator==(const VertexElement& o) const { return semantic == o.semantic && type == o.type && components == o.components && normalized == o.normalized; }
     };
     struct Descriptor {
-        std::string file, name;
+        yr::String file, name;
         yr::Array<VertexElement> vertex;
-        std::set<std::string> values;
-        std::map<std::string, bool> textures;   // 키 → sRGB
-        std::set<std::string> alpha;
+        std::set<yr::String> values;
+        std::map<yr::String, bool> textures;   // 키 → sRGB
+        std::set<yr::String> alpha;
         bool doubleSided = false;
     };
 
     /// .yrpipe 읽기(문법은 src/scene/lit.yrpipe 머리 주석).
-    bool readDescriptor(const std::string& file, Descriptor* d) {
-        std::ifstream in(file, std::ios::binary);
-        if(!in) { std::fprintf(stderr, "yr_gltf: 기술 파일을 열 수 없습니다: %s\n", file.c_str()); return false; }
-        d->file = file;
+    bool readDescriptor(const yr::String& file, Descriptor* d) {
+        std::ifstream in(file.cStr(), std::ios::binary);
+        if(!in) { std::fprintf(stderr, "yr_gltf: 기술 파일을 열 수 없습니다: %s\n", file.cStr()); return false; }
+        d->file = file.clone();
         static const char* const SEMANTICS[VERTEX_SEMANTIC_COUNT] = { "POSITION", "NORMAL", "TANGENT", "TEXCOORD0", "TEXCOORD1", "COLOR0", "JOINTS0", "WEIGHTS0" };
         std::string line;
         int lineNo = 0;
@@ -173,26 +174,26 @@ namespace yrgl {
             size_t b = line.find_first_not_of(" \t");
             if(b == std::string::npos || line[b] == '#') { continue; }
             const size_t eq = line.find('=');
-            auto fail = [&](const char* what) { std::fprintf(stderr, "yr_gltf: %s:%d: %s: %s\n", file.c_str(), lineNo, what, line.c_str()); return false; };
+            auto fail = [&](const char* what) { std::fprintf(stderr, "yr_gltf: %s:%d: %s: %s\n", file.cStr(), lineNo, what, line.c_str()); return false; };
             if(eq == std::string::npos) { return fail("'키 = 값' 이 아닙니다"); }
-            std::string key = line.substr(b, eq - b);
-            while(!key.empty() && (key.back() == ' ' || key.back() == '\t')) { key.pop_back(); }
-            yr::Array<std::string> f;
-            { std::istringstream ss(line.substr(eq + 1)); std::string w; while(ss >> w) { f.pushBack(w); } }
-            if(key == "name") { if(f.size() != 1) return fail("name 은 칸 하나"); d->name = f[0]; }
+            yr::String key(line.data() + b, eq - b);
+            while(!key.empty() && (key.back() == ' ' || key.back() == '\t')) { key.popBack(); }
+            yr::Array<yr::String> f;
+            { std::istringstream ss(line.substr(eq + 1)); std::string w; while(ss >> w) { f.pushBack(yr::String(w.data(), w.size())); } }
+            if(key == "name") { if(f.size() != 1) return fail("name 은 칸 하나"); d->name = std::move(f[0]); }
             else if(key == "vertex") {
                 if(f.empty()) return fail("vertex 가 비었습니다");
-                for(const std::string& e : f) {
+                for(const yr::String& e : f) {
                     const size_t c = e.find(':'), x = e.rfind('x');
-                    if(c == std::string::npos || x == std::string::npos || x < c) return fail("정점 칸은 <의미>:<형식>x<성분 수>");
+                    if(c == yr::String::NPOS || x == yr::String::NPOS || x < c) return fail("정점 칸은 <의미>:<형식>x<성분 수>");
                     VertexElement v;
-                    const std::string sem = e.substr(0, c), fmt = e.substr(c + 1, x - c - 1), n = e.substr(x + 1);
+                    const yr::String sem = e.substr(0, c), fmt = e.substr(c + 1, x - c - 1), n = e.substr(x + 1);
                     uint32_t s = VERTEX_SEMANTIC_COUNT;
                     for(uint32_t k = 0; k < VERTEX_SEMANTIC_COUNT; ++k) { if(sem == SEMANTICS[k]) { s = k; } }
                     if(s == VERTEX_SEMANTIC_COUNT) return fail("모르는 의미");
                     v.semantic = s;
-                    std::string base = fmt;
-                    if(!base.empty() && base.back() == 'N') { v.normalized = true; base.pop_back(); }
+                    yr::String base = fmt.clone();
+                    if(!base.empty() && base.back() == 'N') { v.normalized = true; base.popBack(); }
                     if(base == "F32") { v.type = VT_F32; }
                     else if(base == "I8") { v.type = VT_I8; }
                     else if(base == "I16") { v.type = VT_I16; }
@@ -211,7 +212,7 @@ namespace yrgl {
             }
             else if(key == "value") {
                 if(f.size() < 2) return fail("value 는 <키> <타입> <기본값...>");
-                const std::string& t = f[1];
+                const yr::String& t = f[1];
                 size_t want = 0;
                 if(t == "float" || t == "int" || t == "bool" || t == "string") { want = 1; }
                 else if(t == "vec2") { want = 2; }
@@ -219,18 +220,18 @@ namespace yrgl {
                 else if(t == "vec4") { want = 4; }
                 else return fail("모르는 값 타입");
                 if(f.size() != 2 + want) return fail("기본값 개수가 타입과 다릅니다");
-                if(!d->values.insert(f[0]).second) return fail("같은 키가 둘");
+                if(!d->values.insert(f[0].clone()).second) return fail("같은 키가 둘");
             }
             else if(key == "texture") {
                 if(f.size() != 3) return fail("texture 는 <키> <srgb|linear> <채널>");
                 if(f[1] != "srgb" && f[1] != "linear") return fail("색 공간은 srgb·linear");
-                if(f[2].find_first_not_of("rgba") != std::string::npos) return fail("채널은 r·g·b·a 의 조합");
-                if(!d->textures.emplace(f[0], f[1] == "srgb").second) return fail("같은 텍스처 키가 둘");
+                if(f[2].findFirstNotOf("rgba") != yr::String::NPOS) return fail("채널은 r·g·b·a 의 조합");
+                if(!d->textures.emplace(f[0].clone(), f[1] == "srgb").second) return fail("같은 텍스처 키가 둘");
             }
             else if(key == "alpha") {
-                for(const std::string& m : f) {
+                for(const yr::String& m : f) {
                     if(m != "OPAQUE" && m != "MASK" && m != "BLEND") return fail("알파 꼴은 OPAQUE·MASK·BLEND");
-                    d->alpha.insert(m);
+                    d->alpha.insert(m.clone());
                 }
             }
             else if(key == "doubleSided") {
@@ -242,9 +243,9 @@ namespace yrgl {
             else if(key == "pass" || key == "block" || key == "slot" || key == "samplers" || key == "compute") {}
             else return fail("모르는 키");
         }
-        if(!hasVertex) { std::fprintf(stderr, "yr_gltf: %s: vertex 줄이 없습니다\n", file.c_str()); return false; }
+        if(!hasVertex) { std::fprintf(stderr, "yr_gltf: %s: vertex 줄이 없습니다\n", file.cStr()); return false; }
         if(std::none_of(d->vertex.begin(), d->vertex.end(), [](const VertexElement& v) { return v.semantic == 0; })) {
-            std::fprintf(stderr, "yr_gltf: %s: vertex 에 POSITION 이 없습니다\n", file.c_str());
+            std::fprintf(stderr, "yr_gltf: %s: vertex 에 POSITION 이 없습니다\n", file.cStr());
             return false;
         }
         return true;
@@ -259,8 +260,8 @@ namespace yrgl {
     };
     class StringPool {
     public:
-        std::string chars;
-        void add(const std::string& s, uint32_t* offset, uint32_t* length) { *offset = uint32_t(chars.size()); *length = uint32_t(s.size()); chars += s; }
+        yr::String chars;
+        void add(yr::StringView s, uint32_t* offset, uint32_t* length) { *offset = uint32_t(chars.size()); *length = uint32_t(s.size()); chars += s; }
     };
 
     /// 경계: 점을 더하고 AABB + 구(AABB 중심, 가장 먼 점까지)를 냅니다. 구는 두 번째 걸음에서 셉니다.
@@ -307,11 +308,11 @@ namespace yrgl {
         int transformTexCoord = -1;
     };
     struct Property {
-        std::string key;
+        yr::String key;
         uint32_t type = 0;
         float f[4] = { 0, 0, 0, 0 };
         int32_t i = 0;
-        std::string s;
+        yr::String s;
         TextureRef tex;
     };
 
@@ -322,7 +323,7 @@ namespace yrgl {
         const jsmntok_t* tok = nullptr;
         const cgltf_data* data = nullptr;
         yr::Array<Property>* out = nullptr;
-        yr::Array<std::string>* warnings = nullptr;
+        yr::Array<yr::String>* warnings = nullptr;
 
         /// 토큰 i 의 하위 나무 다음 토큰.
         int skip(int i) const {
@@ -330,10 +331,10 @@ namespace yrgl {
             while(pending > 0) { pending += tok[i].size - 1; ++i; }
             return i;
         }
-        std::string raw(int i) const { return std::string(js + tok[i].start, size_t(tok[i].end - tok[i].start)); }
+        yr::String raw(int i) const { return yr::String(js + tok[i].start, size_t(tok[i].end - tok[i].start)); }
         /// JSON 문자열 토큰의 내용(이스케이프 풀기).
-        std::string str(int i) const {
-            std::string r;
+        yr::String str(int i) const {
+            yr::String r;
             for(ptrdiff_t p = tok[i].start; p < tok[i].end; ++p) {
                 const char c = js[p];
                 if(c != '\\' || p + 1 >= tok[i].end) { r += c; continue; }
@@ -344,10 +345,10 @@ namespace yrgl {
                 else if(e == 'b') { r += '\b'; }
                 else if(e == 'f') { r += '\f'; }
                 else if(e == 'u' && p + 4 < tok[i].end) {
-                    unsigned cp = unsigned(std::strtoul(std::string(js + p + 1, 4).c_str(), nullptr, 16));
+                    unsigned cp = unsigned(std::strtoul(yr::String(js + p + 1, 4).cStr(), nullptr, 16));
                     p += 4;
                     if(cp >= 0xD800 && cp < 0xDC00 && p + 6 < tok[i].end && js[p + 1] == '\\' && js[p + 2] == 'u') {
-                        const unsigned lo = unsigned(std::strtoul(std::string(js + p + 3, 4).c_str(), nullptr, 16));
+                        const unsigned lo = unsigned(std::strtoul(yr::String(js + p + 3, 4).cStr(), nullptr, 16));
                         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                         p += 6;
                     }
@@ -365,7 +366,7 @@ namespace yrgl {
             const char c = js[tok[i].start];
             return c == '-' || (c >= '0' && c <= '9');
         }
-        float num(int i) const { return std::strtof(raw(i).c_str(), nullptr); }
+        float num(int i) const { return std::strtof(raw(i).cStr(), nullptr); }
         /// 객체 i 의 키 name 의 값 토큰(없으면 -1).
         int find(int i, const char* name) const {
             if(tok[i].type != JSMN_OBJECT) { return -1; }
@@ -378,22 +379,22 @@ namespace yrgl {
         }
 
         /// 객체 i 를 prefix 아래로 펼칩니다.
-        void walk(int i, const std::string& prefix) {
+        void walk(int i, const yr::String& prefix) {
             int k = i + 1;
             for(int n = 0; n < tok[i].size; ++n) {
-                const std::string name = str(k);
+                const yr::String name = str(k);
                 const int v = k + 1;
                 k = skip(v);
                 if(name == "pbrMetallicRoughness" && prefix.empty() && tok[v].type == JSMN_OBJECT) { walk(v, prefix); }
                 else if(name == "extensions" && tok[v].type == JSMN_OBJECT) {
                     int e = v + 1;
                     for(int m = 0; m < tok[v].size; ++m) {
-                        const std::string ext = str(e);
+                        const yr::String ext = str(e);
                         if(tok[e + 1].type == JSMN_OBJECT) { walk(e + 1, prefix + ext + "."); }
                         e = skip(e + 1);
                     }
                 }
-                else if(name == "extras") { Property p; p.key = prefix + "extras"; p.type = uint32_t(MaterialValueType::STRING); p.s = raw(v); out->pushBack(p); }
+                else if(name == "extras") { Property p; p.key = prefix + "extras"; p.type = uint32_t(MaterialValueType::STRING); p.s = raw(v); out->pushBack(std::move(p)); }
                 else if(tok[v].type == JSMN_OBJECT && find(v, "index") >= 0 && isNumber(find(v, "index"))) { textureInfo(v, prefix + name); }
                 else if(tok[v].type == JSMN_OBJECT) { walk(v, prefix + name + "."); }
                 else { value(v, prefix + name); }
@@ -401,15 +402,15 @@ namespace yrgl {
         }
 
         /// 숫자·불·문자열·숫자 배열(1~4) 하나.
-        void value(int v, const std::string& key) {
+        void value(int v, const yr::String& key) {
             Property p;
-            p.key = key;
-            if(tok[v].type == JSMN_STRING) { p.type = uint32_t(MaterialValueType::STRING); p.s = str(v); out->pushBack(p); return; }
+            p.key = key.clone();
+            if(tok[v].type == JSMN_STRING) { p.type = uint32_t(MaterialValueType::STRING); p.s = str(v); out->pushBack(std::move(p)); return; }
             if(tok[v].type == JSMN_PRIMITIVE) {
                 const char c = js[tok[v].start];
-                if(c == 't' || c == 'f') { p.type = uint32_t(MaterialValueType::BOOL); p.i = c == 't' ? 1 : 0; out->pushBack(p); return; }
+                if(c == 't' || c == 'f') { p.type = uint32_t(MaterialValueType::BOOL); p.i = c == 't' ? 1 : 0; out->pushBack(std::move(p)); return; }
                 if(c == 'n') { return; }
-                p.type = uint32_t(MaterialValueType::FLOAT); p.f[0] = num(v); out->pushBack(p); return;
+                p.type = uint32_t(MaterialValueType::FLOAT); p.f[0] = num(v); out->pushBack(std::move(p)); return;
             }
             if(tok[v].type == JSMN_ARRAY && tok[v].size >= 1 && tok[v].size <= 4) {
                 bool numbers = true;
@@ -417,7 +418,7 @@ namespace yrgl {
                 if(numbers) {
                     for(int m = 0; m < tok[v].size; ++m) { p.f[m] = num(v + 1 + m); }
                     p.type = uint32_t(MaterialValueType::FLOAT) + uint32_t(tok[v].size - 1);
-                    out->pushBack(p);
+                    out->pushBack(std::move(p));
                     return;
                 }
             }
@@ -425,9 +426,9 @@ namespace yrgl {
         }
 
         /// 텍스처 정보 객체(index·texCoord·KHR_texture_transform + 그 밖 값은 <키>.<이름>).
-        void textureInfo(int v, const std::string& key) {
+        void textureInfo(int v, const yr::String& key) {
             Property p;
-            p.key = key;
+            p.key = key.clone();
             p.type = uint32_t(MaterialValueType::TEXTURE);
             const int index = int(num(find(v, "index")));
             if(index < 0 || size_t(index) >= data->textures_count) { warnings->pushBack("텍스처 번호가 범위 밖: " + key); return; }
@@ -442,7 +443,7 @@ namespace yrgl {
             }
             int k = v + 1;
             for(int n = 0; n < tok[v].size; ++n) {
-                const std::string name = str(k);
+                const yr::String name = str(k);
                 const int w = k + 1;
                 k = skip(w);
                 if(name == "index") { continue; }
@@ -450,7 +451,7 @@ namespace yrgl {
                 if(name == "extensions" && tok[w].type == JSMN_OBJECT) {
                     int e = w + 1;
                     for(int m = 0; m < tok[w].size; ++m) {
-                        const std::string ext = str(e);
+                        const yr::String ext = str(e);
                         const int o = e + 1;
                         if(ext == "KHR_texture_transform" && tok[o].type == JSMN_OBJECT) {
                             p.tex.transform = true;
@@ -465,19 +466,19 @@ namespace yrgl {
                     }
                     continue;
                 }
-                if(name == "extras") { Property x; x.key = key + ".extras"; x.type = uint32_t(MaterialValueType::STRING); x.s = raw(w); out->pushBack(x); continue; }
+                if(name == "extras") { Property x; x.key = key + ".extras"; x.type = uint32_t(MaterialValueType::STRING); x.s = raw(w); out->pushBack(std::move(x)); continue; }
                 if(tok[w].type == JSMN_OBJECT) { walk(w, key + "." + name + "."); continue; }
                 value(w, key + "." + name);
             }
-            out->pushBack(p);
+            out->pushBack(std::move(p));
         }
     };
 
     /// 이름 → 산출 이름(<번호>_<ASCII 소문자 접기>).
-    std::string outName(size_t index, const char* name) {
-        std::string r = std::to_string(index);
+    yr::String outName(size_t index, const char* name) {
+        yr::String r = yr::String::number(index);
         if(!name || !*name) { return r; }
-        std::string s;
+        yr::String s;
         for(const char* c = name; *c && s.size() < 48; ++c) {
             char ch = *c;
             if(ch >= 'A' && ch <= 'Z') { ch = char(ch - 'A' + 'a'); }
@@ -533,31 +534,31 @@ namespace yrgl {
         float matrix[16];
     };
     struct OutMesh {
-        std::string name;
+        yr::String name;
         yr::Array<Instance> instances;
     };
 
-    bool bake(const Args& args, yr::Array<std::string>* deps, std::string* listText) {
+    bool bake(const Args& args, yr::Array<yr::String>* deps, yr::String* listText) {
         // ---- 기술
         yr::Array<Descriptor> descs(args.pipelines.size());
         for(size_t i = 0; i < args.pipelines.size(); ++i) {
             if(!readDescriptor(args.pipelines[i], &descs[i])) { return false; }
-            deps->pushBack(args.pipelines[i]);
+            deps->pushBack(args.pipelines[i].clone());
             if(!(descs[i].vertex == descs[0].vertex)) {
-                std::fprintf(stderr, "yr_gltf: 기술의 정점 꼴이 다릅니다: %s 와 %s\n", args.pipelines[0].c_str(), args.pipelines[i].c_str());
+                std::fprintf(stderr, "yr_gltf: 기술의 정점 꼴이 다릅니다: %s 와 %s\n", args.pipelines[0].cStr(), args.pipelines[i].cStr());
                 return false;
             }
         }
-        std::map<std::string, bool> textureKeys;
-        std::set<std::string> valueKeys, alphaModes;
+        std::map<yr::String, bool> textureKeys;
+        std::set<yr::String> valueKeys, alphaModes;
         bool doubleSided = false;
         for(const Descriptor& d : descs) {
             for(const auto& t : d.textures) {
-                const auto r = textureKeys.emplace(t.first, t.second);
-                if(!r.second && r.first->second != t.second) { std::fprintf(stderr, "yr_gltf: 텍스처 %s 의 색 공간이 기술끼리 다릅니다\n", t.first.c_str()); return false; }
+                const auto r = textureKeys.emplace(t.first.clone(), t.second);
+                if(!r.second && r.first->second != t.second) { std::fprintf(stderr, "yr_gltf: 텍스처 %s 의 색 공간이 기술끼리 다릅니다\n", t.first.cStr()); return false; }
             }
-            valueKeys.insert(d.values.begin(), d.values.end());
-            alphaModes.insert(d.alpha.begin(), d.alpha.end());
+            for(const yr::String& v : d.values) { valueKeys.insert(v.clone()); }
+            for(const yr::String& m : d.alpha) { alphaModes.insert(m.clone()); }
             doubleSided = doubleSided || d.doubleSided;
         }
         const yr::Array<VertexElement>& profile = descs[0].vertex;
@@ -566,7 +567,7 @@ namespace yrgl {
             if(v.semantic == uint32_t(VertexSemantic::NORMAL)) { needNormal = true; }
             if(v.semantic == uint32_t(VertexSemantic::TANGENT)) { needTangent = true; needNormal = true; }
             if(v.semantic == uint32_t(VertexSemantic::POSITION) && !(v.type == VT_F32 && v.components == 3)) {
-                std::fprintf(stderr, "yr_gltf: POSITION 은 F32x3 만 받습니다(%s)\n", descs[0].file.c_str());
+                std::fprintf(stderr, "yr_gltf: POSITION 은 F32x3 만 받습니다(%s)\n", descs[0].file.cStr());
                 return false;
             }
         }
@@ -574,40 +575,40 @@ namespace yrgl {
         // ---- glTF
         cgltf_options options{};
         cgltf_data* data = nullptr;
-        if(cgltf_parse_file(&options, args.input.c_str(), &data) != cgltf_result_success) {
-            std::fprintf(stderr, "yr_gltf: glTF 를 읽을 수 없습니다: %s\n", args.input.c_str());
+        if(cgltf_parse_file(&options, args.input.cStr(), &data) != cgltf_result_success) {
+            std::fprintf(stderr, "yr_gltf: glTF 를 읽을 수 없습니다: %s\n", args.input.cStr());
             return false;
         }
         struct Free { cgltf_data* d; ~Free() { cgltf_free(d); } } freeData{ data };
-        if(cgltf_load_buffers(&options, data, args.input.c_str()) != cgltf_result_success) {
-            std::fprintf(stderr, "yr_gltf: 버퍼를 읽을 수 없습니다: %s\n", args.input.c_str());
+        if(cgltf_load_buffers(&options, data, args.input.cStr()) != cgltf_result_success) {
+            std::fprintf(stderr, "yr_gltf: 버퍼를 읽을 수 없습니다: %s\n", args.input.cStr());
             return false;
         }
         if(cgltf_validate(data) != cgltf_result_success) {
-            std::fprintf(stderr, "yr_gltf: glTF 검사 실패: %s\n", args.input.c_str());
+            std::fprintf(stderr, "yr_gltf: glTF 검사 실패: %s\n", args.input.cStr());
             return false;
         }
         for(size_t i = 0; i < data->extensions_required_count; ++i) {
-            const std::string e = data->extensions_required[i];
+            const yr::String e = data->extensions_required[i];
             if(e != "KHR_texture_transform" && e != "KHR_materials_emissive_strength" && e != "KHR_mesh_quantization") {
-                std::fprintf(stderr, "yr_gltf: 받지 않는 필수 확장: %s\n", e.c_str());
+                std::fprintf(stderr, "yr_gltf: 받지 않는 필수 확장: %s\n", e.cStr());
                 return false;
             }
         }
-        const fs::path inputPath = fs::u8path(args.input);
+        const fs::path inputPath = fs::u8path(args.input.cStr());
         const fs::path baseDir = inputPath.parent_path();
-        deps->pushBack(args.input);
+        deps->pushBack(args.input.clone());
         for(size_t i = 0; i < data->buffers_count; ++i) {
             const char* uri = data->buffers[i].uri;
             if(uri && std::strncmp(uri, "data:", 5) != 0) {
-                std::string u = uri; cgltf_decode_uri(&u[0]); u.resize(std::strlen(u.c_str()));
-                deps->pushBack((baseDir / fs::u8path(u)).u8string());
+                yr::String u = uri; cgltf_decode_uri(&u[0]); u.resize(std::strlen(u.cStr()));
+                deps->pushBack((baseDir / fs::u8path(u.cStr())).u8string().c_str());
             }
         }
-        std::string stem = inputPath.stem().u8string();
+        yr::String stem = inputPath.stem().u8string().c_str();
         for(char& c : stem) { if(c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); } if(c == ' ') { c = '_'; } }
-        const fs::path outDir = fs::u8path(args.outDir);
-        yr::Array<std::string> warnings;
+        const fs::path outDir = fs::u8path(args.outDir.cStr());
+        yr::Array<yr::String> warnings;
         std::ostringstream list;
         list << "# yr_gltf " << inputPath.filename().u8string() << " (손으로 고치지 마십시오)\n";
 
@@ -624,8 +625,8 @@ namespace yrgl {
         MaterialWalker walker;
         walker.js = data->json; walker.tok = tokens.data(); walker.data = data; walker.warnings = &warnings;
         const int materialsTok = walker.find(0, "materials");
-        yr::Array<std::string> materialPaths(data->materials_count);
-        std::map<std::pair<int, bool>, std::string> texturePaths;   // (이미지, sRGB) → 가상 경로
+        yr::Array<yr::String> materialPaths(data->materials_count);
+        std::map<std::pair<int, bool>, yr::String> texturePaths;   // (이미지, sRGB) → 가상 경로
         bool needDefaultMaterial = false;
         for(size_t mi = 0; mi < data->meshes_count; ++mi) {
             for(size_t pi = 0; pi < data->meshes[mi].primitives_count; ++pi) { if(!data->meshes[mi].primitives[pi].material) { needDefaultMaterial = true; } }
@@ -643,17 +644,17 @@ namespace yrgl {
             }
         }
         for(size_t i = 0; i < data->materials_count; ++i) {
-            const std::string name = outName(i, data->materials[i].name);
+            const yr::String name = outName(i, data->materials[i].name);
             materialPaths[i] = args.path + "/materials/" + name;
             yr::Array<Property>& props = materialProps[i];
             std::sort(props.begin(), props.end(), [](const Property& a, const Property& b) { return a.key < b.key; });
             for(size_t j = 1; j < props.size(); ++j) {
-                if(props[j].key == props[j - 1].key) { std::fprintf(stderr, "yr_gltf: 머티리얼 %s 에 같은 키가 둘: %s\n", name.c_str(), props[j].key.c_str()); return false; }
+                if(props[j].key == props[j - 1].key) { std::fprintf(stderr, "yr_gltf: 머티리얼 %s 에 같은 키가 둘: %s\n", name.cStr(), props[j].key.cStr()); return false; }
             }
             for(const Property& p : props) {
                 if(p.type == uint32_t(MaterialValueType::TEXTURE)) {
                     const auto t = textureKeys.find(p.key);
-                    if(t != textureKeys.end() && p.tex.image >= 0) { texturePaths.emplace(std::make_pair(p.tex.image, t->second), std::string()); }
+                    if(t != textureKeys.end() && p.tex.image >= 0) { texturePaths.emplace(std::make_pair(p.tex.image, t->second), yr::String()); }
                     else if(t == textureKeys.end()) { warnings.pushBack("머티리얼 " + name + ": 기술이 쓰지 않는 텍스처라 굽지 않음: " + p.key); }
                     else { warnings.pushBack("머티리얼 " + name + ": 이미지가 없는 텍스처: " + p.key); }
                 }
@@ -669,16 +670,16 @@ namespace yrgl {
             const int ii = t.first.first;
             const bool srgb = t.first.second;
             const cgltf_image& img = data->images[ii];
-            const std::string name = outName(size_t(ii), img.name) + (srgb ? "_srgb" : "_linear");
+            const yr::String name = outName(size_t(ii), img.name) + (srgb ? "_srgb" : "_linear");
             t.second = args.path + "/textures/" + name;
             fs::path source;
             yr::Array<uint8_t> bytes;
-            std::string ext = ".png";
+            yr::String ext = ".png";
             if(img.mime_type && std::strcmp(img.mime_type, "image/jpeg") == 0) { ext = ".jpg"; }
             if(img.uri && std::strncmp(img.uri, "data:", 5) != 0) {
-                std::string u = img.uri; cgltf_decode_uri(&u[0]); u.resize(std::strlen(u.c_str()));
-                source = baseDir / fs::u8path(u);
-                deps->pushBack(source.u8string());
+                yr::String u = img.uri; cgltf_decode_uri(&u[0]); u.resize(std::strlen(u.cStr()));
+                source = baseDir / fs::u8path(u.cStr());
+                deps->pushBack(source.u8string().c_str());
             }
             else if(img.uri) {
                 const char* comma = std::strstr(img.uri, ";base64,");
@@ -700,24 +701,24 @@ namespace yrgl {
             }
             else { std::fprintf(stderr, "yr_gltf: 이미지 %d 의 자료가 없습니다\n", ii); return false; }
             if(!bytes.empty()) {
-                source = tmpDir / (std::to_string(ii) + ext);
+                source = tmpDir / (yr::String::number(ii) + ext).cStr();
                 if(!writeFile(source, bytes.data(), bytes.size())) { return false; }
             }
-            const fs::path out = outDir / "textures" / (name + ".ktx2");
+            const fs::path out = outDir / "textures" / (name + ".ktx2").cStr();
             std::error_code ec;
             fs::create_directories(out.parent_path(), ec);
-            std::string cmd = "\"" + args.ktx + "\" create --format " + (srgb ? "R8G8B8A8_SRGB --assign-tf srgb" : "R8G8B8A8_UNORM --assign-tf linear") +
-                " --encode uastc --generate-mipmap --zstd 18 \"" + source.u8string() + "\" \"" + out.u8string() + "\"";
+            yr::String cmd = "\"" + args.ktx + "\" create --format " + (srgb ? "R8G8B8A8_SRGB --assign-tf srgb" : "R8G8B8A8_UNORM --assign-tf linear") +
+                " --encode uastc --generate-mipmap --zstd 18 \"" + source.u8string().c_str() + "\" \"" + out.u8string().c_str() + "\"";
 #ifdef _WIN32
             cmd = "\"" + cmd + "\"";   // cmd /c 가 바깥 따옴표 한 쌍을 벗깁니다.
 #endif
-            if(std::system(cmd.c_str()) != 0) { std::fprintf(stderr, "yr_gltf: ktx create 실패(이미지 %d): %s\n", ii, source.u8string().c_str()); return false; }
-            list << args.bundle << " none TEXTURE " << t.second << " textures/" << name << ".ktx2\n";
+            if(std::system(cmd.cStr()) != 0) { std::fprintf(stderr, "yr_gltf: ktx create 실패(이미지 %d): %s\n", ii, source.u8string().c_str()); return false; }
+            list << args.bundle.cStr() << " none TEXTURE " << t.second.cStr() << " textures/" << name.cStr() << ".ktx2\n";
         }
         { std::error_code ec; fs::remove_all(tmpDir, ec); }
 
         // ---- 머티리얼 쓰기
-        auto writeMaterial = [&](const yr::Array<Property>& props, const std::string& name) -> bool {
+        auto writeMaterial = [&](const yr::Array<Property>& props, const yr::String& name) -> bool {
             ByteWriter w;
             StringPool strings;
             yr::Array<MaterialFileProperty> fileProps;
@@ -733,12 +734,12 @@ namespace yrgl {
                     MaterialFileTexture t{};
                     const auto key = textureKeys.find(p.key);
                     if(key != textureKeys.end() && p.tex.image >= 0) {
-                        const std::string& vp = texturePaths.at(std::make_pair(p.tex.image, key->second));
+                        const yr::String& vp = texturePaths.at(std::make_pair(p.tex.image, key->second));
                         strings.add(vp, &t.pathOffset, &t.pathLength);
                         t.flags |= MATERIAL_TEXTURE_BAKED | (key->second ? MATERIAL_TEXTURE_SRGB : 0u);
                     }
                     else { t.pathOffset = uint32_t(strings.chars.size()); }
-                    std::string source = "image " + std::to_string(p.tex.image);
+                    yr::String source = "image " + yr::String::number(p.tex.image);
                     if(p.tex.image >= 0) {
                         const cgltf_image& img = data->images[p.tex.image];
                         if(img.uri && std::strncmp(img.uri, "data:", 5) != 0) { source = img.uri; }
@@ -767,18 +768,18 @@ namespace yrgl {
             w.put(fileTex.data(), fileTex.size() * sizeof(MaterialFileTexture));
             w.put(strings.chars.data(), strings.chars.size());
             w.pad4();
-            if(!writeFile(outDir / "materials" / (name + ".yrmat"), w.bytes.data(), w.bytes.size())) { return false; }
+            if(!writeFile(outDir / "materials" / (name + ".yrmat").cStr(), w.bytes.data(), w.bytes.size())) { return false; }
             return true;
         };
         for(size_t i = 0; i < data->materials_count; ++i) {
-            const std::string name = outName(i, data->materials[i].name);
+            const yr::String name = outName(i, data->materials[i].name);
             if(!writeMaterial(materialProps[i], name)) { return false; }
-            list << args.bundle << " zstd MATERIAL " << materialPaths[i] << " materials/" << name << ".yrmat\n";
+            list << args.bundle.cStr() << " zstd MATERIAL " << materialPaths[i].cStr() << " materials/" << name.cStr() << ".yrmat\n";
         }
-        const std::string defaultMaterialPath = args.path + "/materials/default";
+        const yr::String defaultMaterialPath = args.path + "/materials/default";
         if(needDefaultMaterial) {
             if(!writeMaterial({}, "default")) { return false; }
-            list << args.bundle << " zstd MATERIAL " << defaultMaterialPath << " materials/default.yrmat\n";
+            list << args.bundle.cStr() << " zstd MATERIAL " << defaultMaterialPath.cStr() << " materials/default.yrmat\n";
         }
 
         // ---- 산출 메시 목록
@@ -791,7 +792,7 @@ namespace yrgl {
         }
         if(args.flatten) {
             OutMesh m;
-            m.name = stem;
+            m.name = stem.clone();
             yr::Array<const cgltf_node*> stack;
             for(size_t i = sceneRoots.size(); i-- > 0;) { stack.pushBack(sceneRoots[i]); }
             while(!stack.empty()) {
@@ -819,8 +820,8 @@ namespace yrgl {
         }
 
         // ---- 메시 굽기
-        yr::Array<yr::Array<std::string>> meshSlots(outMeshes.size());   // 메시마다 칸 → 머티리얼 경로
-        yr::Array<std::string> meshPaths(outMeshes.size());
+        yr::Array<yr::Array<yr::String>> meshSlots(outMeshes.size());   // 메시마다 칸 → 머티리얼 경로
+        yr::Array<yr::String> meshPaths(outMeshes.size());
         for(size_t om = 0; om < outMeshes.size(); ++om) {
             const OutMesh& mesh = outMeshes[om];
             yr::Array<Vtx> vtx;
@@ -831,7 +832,7 @@ namespace yrgl {
             for(const Instance& inst : mesh.instances) {
                 const cgltf_primitive& prim = *inst.prim;
                 if(prim.type != cgltf_primitive_type_triangles && prim.type != cgltf_primitive_type_triangle_strip && prim.type != cgltf_primitive_type_triangle_fan) {
-                    std::fprintf(stderr, "yr_gltf: 메시 %s: 삼각형이 아닌 primitive(점·선)는 받지 않습니다\n", mesh.name.c_str());
+                    std::fprintf(stderr, "yr_gltf: 메시 %s: 삼각형이 아닌 primitive(점·선)는 받지 않습니다\n", mesh.name.cStr());
                     return false;
                 }
                 if(prim.has_draco_mesh_compression) { std::fprintf(stderr, "yr_gltf: Draco 압축은 받지 않습니다\n"); return false; }
@@ -847,7 +848,7 @@ namespace yrgl {
                     else if(at.type == cgltf_attribute_type_joints && at.index == 0) { acc[6] = at.data; }
                     else if(at.type == cgltf_attribute_type_weights && at.index == 0) { acc[7] = at.data; }
                 }
-                if(!acc[0]) { std::fprintf(stderr, "yr_gltf: 메시 %s: POSITION 이 없는 primitive\n", mesh.name.c_str()); return false; }
+                if(!acc[0]) { std::fprintf(stderr, "yr_gltf: 메시 %s: POSITION 이 없는 primitive\n", mesh.name.cStr()); return false; }
                 const size_t count = acc[0]->count;
                 yr::Array<Vtx> pv(count);
                 for(Vtx& v : pv) {
@@ -857,10 +858,10 @@ namespace yrgl {
                 const size_t comps[8] = { 3, 3, 4, 2, 2, 4, 4, 4 };
                 for(int a = 0; a < 8; ++a) {
                     if(!acc[a]) { continue; }
-                    if(acc[a]->count != count) { std::fprintf(stderr, "yr_gltf: 메시 %s: 속성 개수가 POSITION 과 다릅니다\n", mesh.name.c_str()); return false; }
+                    if(acc[a]->count != count) { std::fprintf(stderr, "yr_gltf: 메시 %s: 속성 개수가 POSITION 과 다릅니다\n", mesh.name.cStr()); return false; }
                     const size_t n = cgltf_num_components(acc[a]->type);
                     yr::Array<float> f(count * n);
-                    if(cgltf_accessor_unpack_floats(acc[a], f.data(), f.size()) != f.size()) { std::fprintf(stderr, "yr_gltf: 메시 %s: 접근자 풀기 실패\n", mesh.name.c_str()); return false; }
+                    if(cgltf_accessor_unpack_floats(acc[a], f.data(), f.size()) != f.size()) { std::fprintf(stderr, "yr_gltf: 메시 %s: 접근자 풀기 실패\n", mesh.name.cStr()); return false; }
                     for(size_t i = 0; i < count; ++i) {
                         float* dst = a == 0 ? pv[i].pos : a == 1 ? pv[i].nrm : a == 2 ? pv[i].tan : a == 3 ? pv[i].uv0 : a == 4 ? pv[i].uv1 : a == 5 ? pv[i].col : a == 6 ? pv[i].jnt : pv[i].wgt;
                         for(size_t c = 0; c < std::min(n, comps[a]); ++c) { dst[c] = f[i * n + c]; }
@@ -882,7 +883,7 @@ namespace yrgl {
                 else {
                     for(size_t i = 1; i + 1 < src.size(); ++i) { pi.pushBack(src[i]); pi.pushBack(src[i + 1]); pi.pushBack(src[0]); }
                 }
-                for(uint32_t i : pi) { if(i >= count) { std::fprintf(stderr, "yr_gltf: 메시 %s: 인덱스가 정점 밖\n", mesh.name.c_str()); return false; } }
+                for(uint32_t i : pi) { if(i >= count) { std::fprintf(stderr, "yr_gltf: 메시 %s: 인덱스가 정점 밖\n", mesh.name.cStr()); return false; } }
                 // 없는 법선·접선: 모서리로 풀어 만들고 다시 잇기
                 const bool makeNormal = needNormal && !acc[1];
                 int tangentUv = 0;
@@ -925,7 +926,7 @@ namespace yrgl {
                             x.tan[0] = t[0]; x.tan[1] = t[1]; x.tan[2] = t[2]; x.tan[3] = sign;
                         };
                         SMikkTSpaceContext ctx{ &mi, &mc };
-                        if(!genTangSpaceDefault(&ctx)) { std::fprintf(stderr, "yr_gltf: 메시 %s: MikkTSpace 실패\n", mesh.name.c_str()); return false; }
+                        if(!genTangSpaceDefault(&ctx)) { std::fprintf(stderr, "yr_gltf: 메시 %s: MikkTSpace 실패\n", mesh.name.cStr()); return false; }
                     }
                     yr::Array<uint32_t> remap(corners.size());
                     const size_t unique = meshopt_generateVertexRemap(remap.data(), nullptr, corners.size(), corners.data(), corners.size(), sizeof(Vtx));
@@ -977,7 +978,7 @@ namespace yrgl {
                 parts.pushBack(part);
             }
             if(parts.empty()) { warnings.pushBack("메시 " + mesh.name + ": primitive 가 없어 내지 않음"); continue; }
-            if(vtx.empty() || idx.empty()) { std::fprintf(stderr, "yr_gltf: 메시 %s: 삼각형이 없습니다\n", mesh.name.c_str()); return false; }
+            if(vtx.empty() || idx.empty()) { std::fprintf(stderr, "yr_gltf: 메시 %s: 삼각형이 없습니다\n", mesh.name.cStr()); return false; }
 
             // ---- 순서 최적화·LOD
             const uint32_t partCount = uint32_t(parts.size());
@@ -1032,7 +1033,7 @@ namespace yrgl {
                             for(uint32_t c = 0; c < e.components; ++c) { inside = inside && s[c] >= 0.0f && s[c] <= 1.0f; }
                         }
                         if(!inside) {
-                            warnings.pushBack("메시 " + mesh.name + ": 정규화 칸이 [0, 1] 밖이라 F32 로 남김(의미 " + std::to_string(e.semantic) + ")");
+                            warnings.pushBack("메시 " + mesh.name + ": 정규화 칸이 [0, 1] 밖이라 F32 로 남김(의미 " + yr::String::number(e.semantic) + ")");
                             e.type = VT_F32; e.normalized = false;
                         }
                     }
@@ -1123,14 +1124,14 @@ namespace yrgl {
                 for(const Vtx& v : vtx) { w.put(v.pos, 12); }
                 w.put(idx.data(), idx.size() * 4);
             }
-            if(!writeFile(outDir / "meshes" / (mesh.name + ".yrmesh"), w.bytes.data(), w.bytes.size())) { return false; }
+            if(!writeFile(outDir / "meshes" / (mesh.name + ".yrmesh").cStr(), w.bytes.data(), w.bytes.size())) { return false; }
             meshPaths[om] = args.path + "/meshes/" + mesh.name;
-            list << args.bundle << " zstd MESH " << meshPaths[om] << " meshes/" << mesh.name << ".yrmesh\n";
-            for(const cgltf_material* m : slotMaterials) { meshSlots[om].pushBack(m ? materialPaths[size_t(m - data->materials)] : defaultMaterialPath); }
+            list << args.bundle.cStr() << " zstd MESH " << meshPaths[om].cStr() << " meshes/" << mesh.name.cStr() << ".yrmesh\n";
+            for(const cgltf_material* m : slotMaterials) { meshSlots[om].pushBack(m ? materialPaths[size_t(m - data->materials)].clone() : defaultMaterialPath.clone()); }
             if(args.noModel) {
-                std::string slots = "# 칸 → 머티리얼 경로(yr_gltf)\n";
-                for(size_t s = 0; s < meshSlots[om].size(); ++s) { slots += std::to_string(s) + " " + meshSlots[om][s] + "\n"; }
-                if(!writeFile(outDir / "meshes" / (mesh.name + ".slots"), slots.data(), slots.size())) { return false; }
+                yr::String slots = "# 칸 → 머티리얼 경로(yr_gltf)\n";
+                for(size_t s = 0; s < meshSlots[om].size(); ++s) { slots += yr::String::number(s) + " " + meshSlots[om][s] + "\n"; }
+                if(!writeFile(outDir / "meshes" / (mesh.name + ".slots").cStr(), slots.data(), slots.size())) { return false; }
             }
         }
 
@@ -1147,7 +1148,7 @@ namespace yrgl {
                 strings.add(meshPaths[m], &fm.pathOffset, &fm.pathLength);
                 fm.firstSlot = uint32_t(fileSlots.size());
                 fm.slotCount = uint32_t(meshSlots[m].size());
-                for(const std::string& s : meshSlots[m]) { ModelFileSlot fs{}; strings.add(s, &fs.pathOffset, &fs.pathLength); fileSlots.pushBack(fs); }
+                for(const yr::String& s : meshSlots[m]) { ModelFileSlot fs{}; strings.add(s, &fs.pathOffset, &fs.pathLength); fileSlots.pushBack(fs); }
                 meshEntry[m] = uint32_t(fileMeshes.size());
                 fileMeshes.pushBack(fm);
             }
@@ -1185,23 +1186,24 @@ namespace yrgl {
             w.put(fileNodes.data(), fileNodes.size() * sizeof(ModelFileNode));
             w.put(strings.chars.data(), strings.chars.size());
             w.pad4();
-            if(!writeFile(outDir / (stem + ".yrmodel"), w.bytes.data(), w.bytes.size())) { return false; }
-            list << args.bundle << " zstd MODEL " << args.path << " " << stem << ".yrmodel\n";
+            if(!writeFile(outDir / (stem + ".yrmodel").cStr(), w.bytes.data(), w.bytes.size())) { return false; }
+            list << args.bundle.cStr() << " zstd MODEL " << args.path.cStr() << " " << stem.cStr() << ".yrmodel\n";
         }
 
-        for(const std::string& s : warnings) { std::fprintf(stderr, "yr_gltf: 알림: %s\n", s.c_str()); }
-        *listText = list.str();
+        for(const yr::String& s : warnings) { std::fprintf(stderr, "yr_gltf: 알림: %s\n", s.cStr()); }
+        const std::string listStr = list.str();
+        *listText = yr::StringView(listStr.data(), listStr.size());
         return true;
     }
 
-    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
-        auto escape = [](const std::string& s) {
-            std::string r;
+    yr::String makeDepfile(const yr::String& output, const yr::Array<yr::String>& dependencies) {
+        auto escape = [](yr::StringView s) {
+            yr::String r;
             for(char c : s) { if(c == ' ') { r += '\\'; } if(c == '\\') { r += '/'; continue; } r += c; }
             return r;
         };
-        std::string d = escape(output) + ":";
-        for(const std::string& p : dependencies) { d += " \\\n  " + escape(p); }
+        yr::String d = escape(output) + ":";
+        for(const yr::String& p : dependencies) { d += " \\\n  " + escape(p); }
         return d + "\n";
     }
 }
@@ -1209,17 +1211,17 @@ namespace yrgl {
 int main(int argc, char** argv) {
     yrgl::Args a;
     if(!yrgl::parseArgs(argc, argv, &a)) { return yrgl::usage(); }
-    const fs::path outDir = fs::u8path(a.outDir);
-    std::string stem = fs::u8path(a.input).stem().u8string();
+    const fs::path outDir = fs::u8path(a.outDir.cStr());
+    yr::String stem = fs::u8path(a.input.cStr()).stem().u8string().c_str();
     for(char& c : stem) { if(c >= 'A' && c <= 'Z') { c = char(c - 'A' + 'a'); } if(c == ' ') { c = '_'; } }
-    const fs::path listPath = outDir / (stem + ".yrpack.lst");
-    yr::Array<std::string> deps;
-    std::string listText;
+    const fs::path listPath = outDir / (stem + ".yrpack.lst").cStr();
+    yr::Array<yr::String> deps;
+    yr::String listText;
     bool ok = yrgl::bake(a, &deps, &listText);
     ok = ok && yrgl::writeFile(listPath, listText.data(), listText.size());
     if(ok && !a.depfile.empty()) {
-        const std::string d = yrgl::makeDepfile(listPath.u8string(), deps);
-        ok = yrgl::writeFile(fs::u8path(a.depfile), d.data(), d.size());
+        const yr::String d = yrgl::makeDepfile(listPath.u8string().c_str(), deps);
+        ok = yrgl::writeFile(fs::u8path(a.depfile.cStr()), d.data(), d.size());
     }
     if(!ok) {
         std::error_code ec;

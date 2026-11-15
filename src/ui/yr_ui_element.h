@@ -51,8 +51,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 #include "../math/yr_math.h"
@@ -122,23 +121,23 @@ namespace yr::ui {
 
         // ---- 구조 ----
         /// 성분 종류(요소 이름).
-        std::string_view type() const noexcept { return type_; }
+        StringView type() const noexcept { return type_; }
         /// 없으면 빈 값.
-        std::string_view id() const noexcept { return id_; }
+        StringView id() const noexcept { return id_; }
         /// 요소의 글(앞뒤 공백을 깎은 것). @키 풀기는 글자 성분 몫(P5)입니다.
-        std::string_view text() const noexcept { return text_; }
-        const Array<std::string_view>& classes() const noexcept { return classes_; }
-        bool hasClass(std::string_view name) const;
+        StringView text() const noexcept { return text_; }
+        const Array<StringView>& classes() const noexcept { return classes_; }
+        bool hasClass(StringView name) const;
         /// 클래스를 더하거나 빼면 이 성분과 하위의 속성을 다시 풀고 배치를 더럽힙니다.
-        void addClass(std::string_view name);
-        void removeClass(std::string_view name);
+        void addClass(StringView name);
+        void removeClass(StringView name);
         Element* parent() const noexcept { return parent_; }
         size_t childCount() const noexcept { return children_.size(); }
         Element* child(size_t i) const noexcept { return children_[i].get(); }
         Root* root() const noexcept { return root_; }
         /// 코드로 자식을 끝에 더합니다. registry 가 nullptr 이면 루트가 build 에 받은 표. 스타일을 풀고 배치를 더럽힙니다.
         /// 루트에 들지 않은 성분이면 nullptr. 이벤트 안에서도 됩니다.
-        Element* addChild(std::string_view type, const Registry* registry = nullptr);
+        Element* addChild(StringView type, const Registry* registry = nullptr);
         /// 자식(과 그 갈래)을 버립니다. 루트의 포커스·독점·호버·층·id 에서도 뺍니다. 이벤트 처리 중이면 그 입력 함수가 끝날 때 버리고,
         /// 그때까지는 그리지도 맞지도 않습니다. 자식이 아니면 false.
         bool removeChild(Element* child);
@@ -150,9 +149,9 @@ namespace yr::ui {
 
         // ---- 속성 ----
         /// 풀린 속성 값. 없으면 found 가 false(빈 값과 가림). 값은 다음 다시 풀기까지 유효합니다.
-        std::string_view property(std::string_view name, bool* found) const;
+        StringView property(StringView name, bool* found) const;
         /// 코드가 속성을 넣습니다(맨 위 우선순위). 이 성분과 하위를 다시 풀고 배치를 더럽힙니다.
-        void setProperty(std::string_view name, std::string_view value);
+        void setProperty(StringView name, StringView value);
         const Layout& layout() const noexcept { return layout_; }
 
         // ---- 배치 결과 ----
@@ -235,8 +234,8 @@ namespace yr::ui {
 
     private:
         struct Property {
-            std::string_view name;
-            std::string_view value;
+            StringView name;
+            StringView value;
         };
         Element(const Element&) = delete;
         Element& operator=(const Element&) = delete;
@@ -247,13 +246,13 @@ namespace yr::ui {
         /// 문서의 노드 번호. 코드가 만든 성분은 NO_NODE.
         static constexpr uint32_t NO_NODE = 0xFFFFFFFFu;
         uint32_t node_ = 0;
-        std::string_view type_, id_, text_;
+        StringView type_, id_, text_;
         /// 코드가 만든 성분의 종류 글(type_ 이 가리킴).
-        std::string ownedType_;
-        Array<std::string_view> classes_;
+        String ownedType_;
+        Array<StringView> classes_;
         /// addClass·setProperty 로 넣은 글(주소가 바뀌지 않게 deque).
-        std::deque<std::string> ownedClasses_;
-        std::deque<std::pair<std::string, std::string>> sets_;
+        std::deque<String> ownedClasses_;
+        std::deque<std::pair<String, String>> sets_;
         Array<Property> properties_;
         Layout layout_;
         float rotation_ = 0, scale_ = 1, opacity_ = 1;

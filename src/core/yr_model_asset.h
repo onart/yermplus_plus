@@ -12,9 +12,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <utility>
 #include "yr_array.h"
+#include "yr_string.h"
 
 #include "yr_asset_manager.h"
 #include "yr_model_format.h"
@@ -23,14 +23,14 @@ namespace yr {
 
     /// 모델의 메시 하나: 메시 애셋 경로와 그 칸들의 머티리얼 경로(ModelAsset::slotPath(firstSlot + 칸)).
     struct ModelMesh {
-        std::string path;
+        String path;
         uint32_t firstSlot = 0;
         uint32_t slotCount = 0;
     };
 
     /// 노드 하나.
     struct ModelNode {
-        std::string name;
+        String name;
         /// 부모 노드 번호(이 노드보다 작음) 또는 MODEL_FILE_NONE.
         uint32_t parent = MODEL_FILE_NONE;
         /// ModelAsset::mesh 번호 또는 MODEL_FILE_NONE.
@@ -64,13 +64,13 @@ namespace yr {
         const ModelMesh& mesh(uint32_t i) const noexcept { return meshes_[i]; }
         uint32_t slotCount() const noexcept { return uint32_t(slots_.size()); }
         /// 칸 i 의 머티리얼 애셋 경로.
-        const std::string& slotPath(uint32_t i) const noexcept { return slots_[i]; }
+        const String& slotPath(uint32_t i) const noexcept { return slots_[i]; }
         uint32_t nodeCount() const noexcept { return uint32_t(nodes_.size()); }
         const ModelNode& node(uint32_t i) const noexcept { return nodes_[i]; }
 
     private:
         Array<ModelMesh> meshes_;
-        Array<std::string> slots_;
+        Array<String> slots_;
         Array<ModelNode> nodes_;
     };
 

@@ -11,11 +11,11 @@
 //   ESSL_FETCH  fetch 판 SPIR-V → SPIRV-Cross GLSL ES 300 → 입력 첨부 출력을 inout 으로 고침
 
 #include <cstdint>
-#include <string>
 
 #include "yr_array.h"
 #include "yr_shader_format.h"
 #include "yr_shaderc_layout.h"
+#include "yr_string.h"
 
 namespace yrsc {
 
@@ -46,10 +46,10 @@ namespace yrsc {
     };
 
     /// mask 의 대상을 전부 만듭니다. 하나라도 실패하면 false.
-    bool buildTargets(const std::string& path, const TargetSources& src, uint32_t mask, TargetBlobs* out);
+    bool buildTargets(const yr::String& path, const TargetSources& src, uint32_t mask, TargetBlobs* out);
 
     const char* targetName(yr::ShaderTarget target);
-    bool targetFromName(const std::string& name, yr::ShaderTarget* target);
+    bool targetFromName(yr::StringView name, yr::ShaderTarget* target);
 }
 
 #endif

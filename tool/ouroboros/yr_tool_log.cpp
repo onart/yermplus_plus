@@ -33,7 +33,7 @@ namespace yr::tool {
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) { --n; }
         {
             std::lock_guard<std::mutex> lock(self->mutex_);
-            self->pending_.pushBack(Line{ level, std::string(line, n) });
+            self->pending_.pushBack(Line{ level, String(line, n) });
         }
         if (self->previous_) { self->previous_(level, line, length, self->previousUser_); }
     }
@@ -63,8 +63,8 @@ namespace yr::tool {
         colors_[2] = 0xFF6060FFu;
         bool found = false;
         for (const char* name : { "row-height", "info-color", "warning-color", "failure-color" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             float f = 0, c[4];
             bool bad = false;
@@ -83,7 +83,7 @@ namespace yr::tool {
         for (const Entry& e : lines_) { e.laidSize = -1; }
     }
 
-    void LogList::append(LogLevel level, std::string_view text) {
+    void LogList::append(LogLevel level, StringView text) {
         size_t n = text.size();
         while (n && (text[n - 1] == '\n' || text[n - 1] == '\r')) { --n; }
         Entry e;
@@ -126,7 +126,7 @@ namespace yr::tool {
         markDrawDirty();
     }
 
-    std::string_view LogList::shownLine(size_t i) const {
+    StringView LogList::shownLine(size_t i) const {
         if (i >= shownSeq_.size()) { return {}; }
         return lines_[size_t(shownSeq_[i] - firstSeq_)].text;
     }

@@ -29,8 +29,8 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -75,9 +75,9 @@ namespace yr {
             "pass = lit.transparent vertex=scene/lit.vert fragment=scene/lit_tonemap.frag srgb=scene/lit_tonemap_srgb.frag clusterVertex=scene/lit_cluster.vert"
             " clusterFragment=scene/lit_cluster_tonemap.frag clusterSrgb=scene/lit_cluster_tonemap_srgb.frag depthWrite=no blend=normal sort=back alpha=BLEND\n";
 
-        std::string without(std::string s, const char* line) {   // 시험 자료 다듬기(마지막 것 하나를 뺌)
+        String without(String s, const char* line) {   // 시험 자료 다듬기(마지막 것 하나를 뺌)
             const size_t at = s.rfind(line);
-            if (at != std::string::npos) { s.erase(at, std::strlen(line)); }
+            if (at != String::NPOS) { s.erase(at, std::strlen(line)); }
             return s;
         }
 
@@ -257,28 +257,28 @@ namespace yr {
 
             /// 기술 글들(PIPELINE_DESC)의 메모리 팩. 묶음 "dt", 항목은 경로 차례.
             static bool makeMemoryPack(Array<uint8_t>* pack) {
-                static std::string texts[8];
-                const std::string head(HEAD), passes(PASSES);
+                static String texts[8];
+                const String head(HEAD), passes(PASSES);
                 const char* paths[8] = { "dt/bad_samplers", "dt/bad_size", "dt/bad_slots", "dt/blendall", "dt/compute", "dt/lit", "dt/newkind", "dt/stage" };
-                std::string samplers2 = head;
+                String samplers2 = head.clone();
                 samplers2.replace(samplers2.find("samplers = 1"), 12, "samplers = 2");
                 texts[0] = samplers2 + passes;
-                texts[1] = without(head, "block = - float\n") + passes;          // 44 바이트(셰이더는 48)
-                texts[2] = without(head, "slot = emissiveTexture white\n") + passes;
-                std::string all = passes;
+                texts[1] = without(head.clone(), "block = - float\n") + passes;          // 44 바이트(셰이더는 48)
+                texts[2] = without(head.clone(), "slot = emissiveTexture white\n") + passes;
+                String all = passes.clone();
                 all.replace(all.rfind("alpha=BLEND"), 11, "alpha=OPAQUE,MASK,BLEND");
                 texts[3] = head + all;
                 texts[4] = head + passes + "compute = later\n";
                 texts[5] = head + passes;
                 texts[6] = head + "pass = data.extra vertex=scene/lit.vert colorWrite=0 sort=back\n";
                 texts[7] = head + "pass = lit.opaque vertex=scene/lit_tonemap.frag fragment=scene/lit_tonemap.frag\n";
-                std::string chars("dt", 3);   // 묶음 이름 "dt" + NUL
+                String chars("dt", 3);   // 묶음 이름 "dt" + NUL
                 uint32_t pathAt[8];
-                for (int i = 0; i < 8; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
+                for (int i = 0; i < 8; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.pushBack('\0'); }
                 const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 8 * sizeof(PackEntry) + chars.size();
                 const size_t dataAt = (tables + 7) & ~size_t(7);
                 size_t raw = 0;
-                for (const std::string& t : texts) { raw += t.size(); }
+                for (const String& t : texts) { raw += t.size(); }
                 pack->assign(dataAt + raw, 0);
                 PackFileHeader h{ PACK_FILE_MAGIC, PACK_FILE_VERSION, pack->size(), 1, 1, 8, uint32_t(chars.size()) };
                 PackBundle bu{ 0, 2, 0, 1 };   // 이름 길이 2
@@ -347,10 +347,10 @@ namespace yr {
                 Array<AssetReceipt<MeshAsset>> meshSlots(m.meshCount());
                 Array<AssetReceipt<LitMaterial>> litSlots(isData ? 0 : m.slotCount());
                 Array<AssetReceipt<DataMaterial>> dataSlots(isData ? m.slotCount() : 0);
-                for (uint32_t i = 0; i < m.meshCount(); ++i) { assets.order<MeshAsset>(m.mesh(i).path.c_str(), &meshSlots[i]); }
+                for (uint32_t i = 0; i < m.meshCount(); ++i) { assets.order<MeshAsset>(m.mesh(i).path.cStr(), &meshSlots[i]); }
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
-                    if (isData) { assets.order<DataMaterial>(m.slotPath(i).c_str(), &dataSlots[i]); }
-                    else { assets.order<LitMaterial>(m.slotPath(i).c_str(), &litSlots[i]); }
+                    if (isData) { assets.order<DataMaterial>(m.slotPath(i).cStr(), &dataSlots[i]); }
+                    else { assets.order<LitMaterial>(m.slotPath(i).cStr(), &litSlots[i]); }
                 }
                 for (uint32_t i = 0; i < m.meshCount(); ++i) {
                     assets.wait(meshSlots[i].order());
@@ -361,7 +361,7 @@ namespace yr {
                     if (isData) {
                         assets.wait(dataSlots[i].order());
                         if (dataSlots[i].status() != AssetReceipt<DataMaterial>::Status::RECEIVED) {
-                            YR_LOG("[datamesh] %s: result %u detail %u (gfx %u reason %u)\n", m.slotPath(i).c_str(), unsigned(dataSlots[i].result()), dataSlots[i].detail(),
+                            YR_LOG("[datamesh] %s: result %u detail %u (gfx %u reason %u)\n", m.slotPath(i).cStr(), unsigned(dataSlots[i].result()), dataSlots[i].detail(),
                                    unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                             return false;
                         }
@@ -370,7 +370,7 @@ namespace yr {
                     else {
                         assets.wait(litSlots[i].order());
                         if (litSlots[i].status() != AssetReceipt<LitMaterial>::Status::RECEIVED) {
-                            YR_LOG("[datamesh] %s: result %u detail %u\n", m.slotPath(i).c_str(), unsigned(litSlots[i].result()), litSlots[i].detail());
+                            YR_LOG("[datamesh] %s: result %u detail %u\n", m.slotPath(i).cStr(), unsigned(litSlots[i].result()), litSlots[i].detail());
                             return false;
                         }
                         h.lit.pushBack(litSlots[i].ref());
@@ -455,11 +455,11 @@ namespace yr {
                 const LitMaterialLoading lctx{ &lit, litDesc.get() };
                 const DataMaterialLoading dctx{ pipeline.get() };
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
-                    Array<uint8_t> bytes = readAsset(AssetType::MATERIAL, m.slotPath(i).c_str());
+                    Array<uint8_t> bytes = readAsset(AssetType::MATERIAL, m.slotPath(i).cStr());
                     uint32_t detail = 0;
                     Array<uint8_t> copy = bytes.clone();
                     if (!AssetLoader<LitMaterial>::decode(lctx, std::move(copy), &ls[i], &detail) || !AssetLoader<DataMaterial>::decode(dctx, std::move(bytes), &ds[i], &detail)) {
-                        YR_LOG("[datamesh] decode %s: detail %u\n", m.slotPath(i).c_str(), detail);
+                        YR_LOG("[datamesh] decode %s: detail %u\n", m.slotPath(i).cStr(), detail);
                         return false;
                     }
                 }

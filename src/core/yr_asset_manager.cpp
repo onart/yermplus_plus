@@ -60,7 +60,7 @@ namespace yr::detail {
 
         struct Record {
             AssetType type{};
-            std::string path;
+            String path;
             ErasedLoader* loader = nullptr;
             bool ready = false;              // 만들어 냄(약한 기록만 들고 있음)
             bool terminated = false;         // 실패·버림으로 무덤에 감
@@ -145,7 +145,7 @@ namespace yr::detail {
         ThreadPool pool;
         Array<std::pair<AssetType, ErasedLoader*>> loaders;   // 등록된 로더(T 마다 하나)
         Array<ErasedLoader*> retiredLoaders;   // 바꾼 로더(불러오는 중인 기록이 아직 가리킬 수 있음)
-        std::map<std::pair<uint32_t, std::string>, std::unique_ptr<Record>> records;
+        std::map<std::pair<uint32_t, String>, std::unique_ptr<Record>> records;
         Array<std::unique_ptr<Record>> graveyard;
         std::map<AssetOrder, std::unique_ptr<Order>> orders;
         Array<AssetOrder> deliverable;         // 결과가 정해진 주문(정해진 순서)
@@ -160,8 +160,8 @@ namespace yr::detail {
 
         Impl(AssetManagerCore* core, uint32_t threads) : core(core), pool(threads) {}
 
-        static std::string fold(const std::string& s) {
-            std::string r = s;
+        static String fold(StringView s) {
+            String r(s);
             for (char& c : r) {
                 if (c >= 'A' && c <= 'Z') { c = static_cast<char>(c - 'A' + 'a'); }
             }
@@ -238,7 +238,7 @@ namespace yr::detail {
             rec->terminated = true;
             delete rec->staged;
             rec->staged = nullptr;
-            auto it = records.find({ uint32_t(rec->type), rec->path });
+            auto it = records.find({ uint32_t(rec->type), rec->path.clone() });
             if (it != records.end() && it->second.get() == rec) {
                 graveyard.pushBack(std::move(it->second));
                 records.erase(it);
@@ -338,12 +338,12 @@ namespace yr::detail {
         void start(Record* rec) {
             ErasedLoader* loader = rec->loader;
             const AssetType type = rec->type;
-            const std::string path = rec->path;
+            const DeepCopyString path(rec->path);
             rec->ticket = pool.post([loader, type, path]() -> variant8 {
                 auto* res = new StageResult;
                 if (loader->streamed) {
                     detail::setAssetReason(AssetReason::NONE);   // 로더가 읽기 전에 실패해도 이전 이유를 쓰지 않게
-                    res->staged = loader->open(AssetId{ type, path }, &res->detail);
+                    res->staged = loader->open(AssetId{ type, path.clone() }, &res->detail);
                     if (!res->staged) {
                         const AssetReason why = lastAssetReason();
                         if (why != AssetReason::NONE) {
@@ -354,7 +354,7 @@ namespace yr::detail {
                     }
                     return variant8(static_cast<void*>(res));
                 }
-                res->bytes = readAsset(type, path.c_str());
+                res->bytes = readAsset(type, path.cStr());
                 const AssetReason why = lastAssetReason();
                 if (why != AssetReason::NONE) {
                     res->result = AssetLoadResult::READ;
@@ -373,9 +373,9 @@ namespace yr::detail {
 
         /// (type, 접은 경로)의 기록을 찾거나 loader 로 새로 시작합니다. READY 이고 살아 있으면 *alive 에 새 강한 참조.
         /// 그 식별자를 지금 다른 T 로 들고 있으면 nullptr.
-        Record* findOrStart(AssetType type, ErasedLoader* loader, const std::string& folded, ErasedRef** alive) {
+        Record* findOrStart(AssetType type, ErasedLoader* loader, StringView folded, ErasedRef** alive) {
             *alive = nullptr;
-            auto key = std::make_pair(uint32_t(type), folded);
+            std::pair<uint32_t, String> key{ uint32_t(type), String(folded) };
             auto it = records.find(key);
             if (it != records.end()) {
                 Record* rec = it->second.get();
@@ -395,7 +395,7 @@ namespace yr::detail {
             rec->type = type;
             rec->path = folded;
             rec->loader = loader;
-            records.emplace(key, std::move(owned));
+            records.emplace(std::move(key), std::move(owned));
             start(rec);
             return rec;
         }
@@ -549,10 +549,10 @@ namespace yr::detail {
         void startShadow(const std::shared_ptr<Job>& job, Shadow* s) {
             ErasedLoader* loader = s->loader;
             const AssetType type = s->id.type;
-            const std::string path = s->id.path;
+            const DeepCopyString path(s->id.path);
             s->ticket = pool.post([loader, type, path]() -> variant8 {
                 auto* res = new StageResult;
-                res->bytes = readAsset(type, path.c_str());
+                res->bytes = readAsset(type, path.cStr());
                 const AssetReason why = lastAssetReason();
                 if (why != AssetReason::NONE) {
                     res->result = AssetLoadResult::READ;
@@ -633,7 +633,7 @@ namespace yr::detail {
                     break;
                 }
                 ++s->pending;
-                core->request(id.type, depLoader->key, id.path.c_str(), [this, job, s, i](ErasedRef* ref, AssetLoadResult r, uint32_t detail) {
+                core->request(id.type, depLoader->key, id.path.cStr(), [this, job, s, i](ErasedRef* ref, AssetLoadResult r, uint32_t detail) {
                     (void)detail;
                     --s->pending;
                     if (job->finalized || s->failed) { return; }
@@ -726,18 +726,18 @@ namespace yr::detail {
                         swapped[k].first->loader->replace(swapped[k].first->liveRef, swapped[k].second);
                         delete swapped[k].second;
                     }
-                    report.failed.pushBack({ bad->id, badResult, badDetail });
+                    report.failed.pushBack({ AssetId{ bad->id.type, bad->id.path.clone() }, badResult, badDetail });
                     continue;
                 }
                 for (auto& [s, old] : swapped) {
                     if (trackDeps) { s->live->sources = std::move(s->depIds); }
-                    report.swapped.pushBack(s->id);
+                    report.swapped.pushBack(AssetId{ s->id.type, s->id.path.clone() });
                     delete old;   // 옛 내용(GPU 는 지연 해제)
                 }
             }
             for (size_t i = 0; i < n; ++i) {
                 const Shadow* s = job->shadows[i].get();
-                if (s->failed) { report.failed.pushBack({ s->id, s->result, s->detail }); }
+                if (s->failed) { report.failed.pushBack({ AssetId{ s->id.type, s->id.path.clone() }, s->result, s->detail }); }
             }
             if (job->done) { job->done(report); }
         }
@@ -911,7 +911,7 @@ namespace yr::detail {
             ErasedRef* ref = rec->weak->lock();
             if (!ref) { return false; }
             auto s = std::make_unique<Impl::Shadow>();
-            s->id = AssetId{ rec->type, rec->path };
+            s->id = AssetId{ rec->type, rec->path.clone() };
             s->live = rec;
             s->liveRef = ref;
             s->loader = rec->loader;

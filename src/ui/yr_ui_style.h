@@ -18,7 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 #include "yr_ui_binding.h"
@@ -66,7 +66,7 @@ namespace yr::ui {
         /// 이 스타일이 가리키는 의존 애셋(중복 없이, 처음 나온 순서). 애셋 로더의 dependencies 입니다.
         void dependencies(Array<AssetId>* out) const;
         /// 속성 하나가 가리키는 애셋 경로를 out 에 더합니다(이미 있으면 더하지 않음). 문서도 이것을 씁니다.
-        static void collectAssetPaths(std::string_view name, std::string_view value, Array<AssetId>* out);
+        static void collectAssetPaths(StringView name, StringView value, Array<AssetId>* out);
 
         const XmlTree& tree() const noexcept { return tree_; }
         const Array<Rule>& rules() const noexcept { return rules_; }

@@ -13,8 +13,8 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
 
@@ -41,8 +41,8 @@ namespace yr {
         static bool dependencies(const Context&, const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
         /// detail: 1 수가 모자람, 2 모르는 낱말.
         static bool decode(const Context&, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
-            const std::string text(bytes.begin(), bytes.end());
-            const char* p = text.c_str();
+            const String text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            const char* p = text.cStr();
             for (int i = 0; i < 9; ++i) {
                 char* end = nullptr;
                 out->v[i] = std::strtof(p, &end);
@@ -52,7 +52,7 @@ namespace yr {
             while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') { ++p; }
             const char* w = p;
             while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') { ++p; }
-            const std::string word(w, p);
+            const StringView word(w, size_t(p - w));
             if (word == "BLENDED") { out->blended = true; }
             else if (word == "CUSTOM") { out->custom = true; }
             else if (!word.empty()) { *detail = 2; return false; }

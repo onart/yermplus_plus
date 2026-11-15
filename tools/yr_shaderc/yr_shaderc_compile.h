@@ -6,11 +6,11 @@
 // 오류는 전부 표준 오류로 출력하고 false 를 돌려줍니다.
 
 #include <cstdint>
-#include <string>
 #include <utility>
 
 #include "yr_array.h"
 #include "yr_shader_format.h"
+#include "yr_string.h"
 
 namespace yrsc {
 
@@ -25,16 +25,16 @@ namespace yrsc {
     };
 
     struct CompileInput {
-        std::string path;
+        yr::DeepCopyString path;
         yr::ShaderStage stage = yr::ShaderStage::VERTEX;
-        yr::DeepCopyArray<std::string> includeDirs;
+        yr::DeepCopyArray<yr::DeepCopyString> includeDirs;
         InputVariant variant = InputVariant::VULKAN;
     };
 
     struct CompileOutput {
         yr::Array<uint32_t> spirv;
         /// 원본과 include 한 파일 전부(중복 없음, 처음 만난 순서).
-        yr::Array<std::string> dependencies;
+        yr::Array<yr::String> dependencies;
         /// 원본과 include 내용 전부(만난 순서)의 FNV-1a 64비트.
         uint64_t contentHash = 0;
         /// #pragma yr_backends 가 있었는지와 그 대상(ShaderTarget 비트). 없으면 모든 대상.
@@ -53,7 +53,7 @@ namespace yrsc {
     };
 
     /// 확장자로 단계를 정합니다. 모르는 확장자면 false.
-    bool stageFromPath(const std::string& path, yr::ShaderStage* stage);
+    bool stageFromPath(const yr::String& path, yr::ShaderStage* stage);
 
     /// glslang 전역 초기화. main 에서 한 번씩 부릅니다.
     void initializeCompiler();
@@ -62,13 +62,13 @@ namespace yrsc {
     bool compileGlsl(const CompileInput& in, CompileOutput* out);
     /// 입력 첨부 배열(이름 yr_input_attachments)의 Binding 장식을 타이트 팩 자리로 고칩니다. 원본 매크로는 자리를 모르고 0 을 씁니다.
     /// 그 세트에서 INPUT_ATTACHMENT 보다 앞 타입(STATIC_UBO·DYNAMIC_UBO·COMBINED_SAMPLER) 중 있는 것의 수가 자리입니다. 배열이 없으면 그대로.
-    bool fixInputAttachmentBinding(const std::string& path, yr::Array<uint32_t>* spirv);
+    bool fixInputAttachmentBinding(const yr::String& path, yr::Array<uint32_t>* spirv);
 
     /// Vulkan 1.0 규칙(rayQuery 면 1.2)으로 SPIR-V 를 검증합니다(spirv-val 과 같음).
-    bool validateSpirv(const yr::Array<uint32_t>& spirv, const std::string& what, bool rayQuery);
+    bool validateSpirv(const yr::Array<uint32_t>& spirv, const yr::String& what, bool rayQuery);
 
     /// 만들어 낸 GL·ES 용 GLSL 을 glslang 으로 다시 컴파일해 봅니다(Vulkan 아닌 OpenGL 규칙).
-    bool validateGlGlsl(const std::string& source, yr::ShaderStage stage, const std::string& what);
+    bool validateGlGlsl(yr::StringView source, yr::ShaderStage stage, const yr::String& what);
 }
 
 #endif

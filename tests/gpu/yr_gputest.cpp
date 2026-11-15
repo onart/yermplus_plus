@@ -17,8 +17,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -58,18 +58,18 @@ namespace yr {
     namespace {
         int gExit = 1;
         GpuTestLock gLock;        // windowOptions 가 잡고, 프로세스 끝(정적 소멸, Graphics::free 뒤)에 놓음
-        std::string gLockNote;    // 요약 줄에 붙임(lock_wait_ms=N · lock=off · lock=parent, 잠금 없는 플랫폼은 빔)
+        String gLockNote;    // 요약 줄에 붙임(lock_wait_ms=N · lock=off · lock=parent, 잠금 없는 플랫폼은 빔)
 
         /// 틀 본체. 렌더 트리거(PRIORITY_RENDER) 뒤에 돌며, 화면 노드 대신 자기 노드를 싱크로 당깁니다.
         class GpuTestRunner final : public Updatee {
         public:
             struct Args {
-                std::string block;
+                String block;
                 uint32_t width = 640, height = 360;
                 Array<uint32_t> frames{ 10 };
-                std::string out = ".";
+                String out = ".";
                 bool list = false;
-                std::string error;   // 비어 있지 않으면 인자 오류
+                String error;   // 비어 있지 않으면 인자 오류
             };
 
             explicit GpuTestRunner(Args a) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER + 1), args(std::move(a)),
@@ -141,19 +141,19 @@ namespace yr {
                 char summary[320] = {};
                 if(!args.list && args.error.empty()) {
                     std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u%s%s",
-                        args.block.c_str(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms), debugAlertCount(),
-                        gLockNote.empty() ? "" : " ", gLockNote.c_str());
+                        args.block.cStr(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms), debugAlertCount(),
+                        gLockNote.empty() ? "" : " ", gLockNote.cStr());
                     std::printf("%s\n", summary);
                 }
                 else if(!args.error.empty()) {   // 인자 오류: 요약 자리에 오류를(android 스크립트가 gputest_exit.txt 둘째 줄을 찍음)
-                    std::snprintf(summary, sizeof(summary), "[gputest] bad arguments: %s exit=%d", args.error.c_str(), gExit);
+                    std::snprintf(summary, sizeof(summary), "[gputest] bad arguments: %s exit=%d", args.error.cStr(), gExit);
                 }
                 std::fflush(stdout);
 #ifdef __EMSCRIPTEN__
                 yr_gputest_exit(gExit, summary);
 #elif defined(YR_PLATFORM_ANDROID)
                 // 앱은 종료 코드를 돌려줄 수 없으므로 스크립트(gputest_android)가 이 파일을 기다립니다.
-                if(FILE* fp = std::fopen((args.out + "/gputest_exit.txt").c_str(), "w")) {
+                if(FILE* fp = std::fopen((args.out + "/gputest_exit.txt").cStr(), "w")) {
                     std::fprintf(fp, "%d\n%s\n", gExit, summary);
                     std::fclose(fp);
                 }
@@ -212,8 +212,8 @@ namespace yr {
                         std::printf("[gputest] unexpected readback format %u\n", unsigned(r.format));
                         return false;
                 }
-                const std::string base = args.block + "_" + backendName() + "_f" + std::to_string(f) + (depth ? "_depth" : "");
-                std::snprintf(h.label, sizeof(h.label), "%s %s f%u %s", args.block.c_str(), backendName(), f, depth ? "depth" : "color");
+                const String base = args.block + "_" + backendName() + "_f" + String::number(f) + (depth ? "_depth" : "");
+                std::snprintf(h.label, sizeof(h.label), "%s %s f%u %s", args.block.cStr(), backendName(), f, depth ? "depth" : "color");
 
                 Array<uint8_t> file(sizeof(h));
                 std::memcpy(file.data(), &h, sizeof(h));
@@ -244,7 +244,7 @@ namespace yr {
                     v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
                 };
                 if(!stbi_write_png_to_func(sink, &png, int(h.width), int(h.height), int(h.channels), u8.data(), int(h.width * h.channels))) {
-                    std::printf("[gputest] png encode failed %s.png\n", base.c_str());
+                    std::printf("[gputest] png encode failed %s.png\n", base.cStr());
                     return false;
                 }
                 if(!emitFile(base + ".png", png)) { return false; }
@@ -253,17 +253,17 @@ namespace yr {
             }
 
             /// 결과 파일 하나. PC·android 는 --out 디렉터리에 쓰고, 웹은 시험 서버로 보냅니다(비동기, finish 가 다 갈 때까지 기다림).
-            bool emitFile(const std::string& name, const Array<uint8_t>& bytes) {
+            bool emitFile(const String& name, const Array<uint8_t>& bytes) {
 #ifdef __EMSCRIPTEN__
-                yr_gputest_post(name.c_str(), bytes.data(), int(bytes.size()));
+                yr_gputest_post(name.cStr(), bytes.data(), int(bytes.size()));
                 return true;
 #else
-                const std::string path = args.out + "/" + name;
-                FILE* fp = std::fopen(path.c_str(), "wb");
-                if(!fp) { std::printf("[gputest] cannot open %s\n", path.c_str()); return false; }
+                const String path = args.out + "/" + name;
+                FILE* fp = std::fopen(path.cStr(), "wb");
+                if(!fp) { std::printf("[gputest] cannot open %s\n", path.cStr()); return false; }
                 bool ok = std::fwrite(bytes.data(), 1, bytes.size(), fp) == bytes.size();
                 ok = std::fclose(fp) == 0 && ok;
-                if(!ok) { std::printf("[gputest] write failed %s\n", path.c_str()); }
+                if(!ok) { std::printf("[gputest] write failed %s\n", path.cStr()); }
                 return ok;
 #endif
             }
@@ -299,7 +299,7 @@ namespace yr {
                 for(const GpuTest::Entry* e = GpuTest::blocks; e->name; ++e) {
                     if(args.block == e->name) { entry = e; break; }
                 }
-                if(!entry) { fail(("unknown block: " + args.block + " (--list)").c_str()); return false; }
+                if(!entry) { fail(("unknown block: " + args.block + " (--list)").cStr()); return false; }
                 block.reset(entry->create());
                 if(!block) { fail("block create"); return false; }
                 RenderPassCreationOptions o = block->passOptions();
@@ -339,7 +339,7 @@ namespace yr {
                     finish();
                     return;
                 }
-                if(!args.error.empty()) { fail(args.error.c_str()); finish(); return; }
+                if(!args.error.empty()) { fail(args.error.cStr()); finish(); return; }
                 if(frame == 0) {
                     if(startDelay == 0 && std::strcmp(backendName(), "webgpu") == 0) { startDelay = 60; }
                     if(startDelay > 1) { --startDelay; return; }
@@ -378,11 +378,11 @@ namespace yr {
         GpuTestRunner::Args parseArgs(int argc, char** argv) {
             GpuTestRunner::Args a;
             auto need = [&](int& i, const char* opt) -> const char* {
-                if(i + 1 >= argc) { a.error = std::string(opt) + " needs a value"; return nullptr; }
+                if(i + 1 >= argc) { a.error = String(opt) + " needs a value"; return nullptr; }
                 return argv[++i];
             };
             for(int i = 1; i < argc && a.error.empty(); ++i) {
-                const std::string s = argv[i];
+                const String s = argv[i];
                 if(s == "--list") { a.list = true; }
                 else if(s == "--show") {}   // 창 옵션(windowOptions 가 창을 만들기 전에 봄)
                 else if(s == "--no-wait" || s == "--no-lock") {}   // 잠금 옵션(windowOptions 가 봄, android·웹은 무시)
@@ -390,21 +390,21 @@ namespace yr {
                     const char* v = need(i, "--lock-timeout");
                     char* end = nullptr;
                     const long n = v ? std::strtol(v, &end, 10) : 0;
-                    if(v && (end == v || *end || n < 0 || n > 86400)) { a.error = std::string("bad --lock-timeout ") + v; }
+                    if(v && (end == v || *end || n < 0 || n > 86400)) { a.error = String("bad --lock-timeout ") + v; }
                 }
                 else if(s == "--env") {
                     // 블록이 읽는 환경 변수를 둡니다(android·웹은 환경 변수를 줄 길이 없음). 블록을 만들기 전입니다.
                     const char* v = need(i, "--env");
                     const char* eq = v ? std::strchr(v, '=') : nullptr;
-                    if(v && (!eq || eq == v)) { a.error = std::string("bad --env ") + v + " (NAME=VALUE)"; }
+                    if(v && (!eq || eq == v)) { a.error = String("bad --env ") + v + " (NAME=VALUE)"; }
                     else if(v) {
-                        const std::string name(v, eq);
+                        const String name(v, size_t(eq - v));
 #ifdef _WIN32
-                        const bool set = _putenv_s(name.c_str(), eq + 1) == 0;
+                        const bool set = _putenv_s(name.cStr(), eq + 1) == 0;
 #else
-                        const bool set = setenv(name.c_str(), eq + 1, 1) == 0;
+                        const bool set = setenv(name.cStr(), eq + 1, 1) == 0;
 #endif
-                        if(!set) { a.error = std::string("cannot set --env ") + v; }
+                        if(!set) { a.error = String("cannot set --env ") + v; }
                     }
                 }
                 else if(s == "--block") { if(const char* v = need(i, "--block")) { a.block = v; } }
@@ -413,7 +413,7 @@ namespace yr {
                     const char* v = need(i, "--size");
                     unsigned w = 0, h = 0;
                     char tail = 0;
-                    if(v && (std::sscanf(v, "%ux%u%c", &w, &h, &tail) != 2 || w == 0 || h == 0 || w > 8192 || h > 8192)) { a.error = std::string("bad --size ") + v; }
+                    if(v && (std::sscanf(v, "%ux%u%c", &w, &h, &tail) != 2 || w == 0 || h == 0 || w > 8192 || h > 8192)) { a.error = String("bad --size ") + v; }
                     else if(v) { a.width = w; a.height = h; }
                 }
                 else if(s == "--frames") {
@@ -424,11 +424,11 @@ namespace yr {
                     while(*p && a.error.empty()) {
                         char* end = nullptr;
                         const unsigned long n = std::strtoul(p, &end, 10);
-                        if(end == p || n == 0 || n > 100000) { a.error = std::string("bad --frames ") + v; break; }
+                        if(end == p || n == 0 || n > 100000) { a.error = String("bad --frames ") + v; break; }
                         a.frames.pushBack(uint32_t(n));
                         p = end;
                         if(*p == ',') { ++p; }
-                        else if(*p) { a.error = std::string("bad --frames ") + v; }
+                        else if(*p) { a.error = String("bad --frames ") + v; }
                     }
                     std::sort(a.frames.begin(), a.frames.end());
                     a.frames.erase(std::unique(a.frames.begin(), a.frames.end()), a.frames.end());
@@ -465,11 +465,11 @@ namespace yr {
                 const char* v = argv[++i];
                 const char* eq = std::strchr(v, '=');
                 if(eq && eq != v) {
-                    const std::string name(v, eq);
+                    const String name(v, size_t(eq - v));
 #ifdef _WIN32
-                    _putenv_s(name.c_str(), eq + 1);
+                    _putenv_s(name.cStr(), eq + 1);
 #else
-                    setenv(name.c_str(), eq + 1, 1);
+                    setenv(name.cStr(), eq + 1, 1);
 #endif
                 }
             }
@@ -504,7 +504,7 @@ namespace yr {
                     gLock.wasAbandoned() ? " (previous holder ended without releasing)" : "");
                 std::fflush(stdout);
             }
-            gLockNote = "lock_wait_ms=" + std::to_string(gLock.waitedMs());
+            gLockNote = "lock_wait_ms=" + String::number(gLock.waitedMs());
         }
 #else
         (void)lockWait; (void)lockOff; (void)lockTimeout; (void)badLockArg;
@@ -516,9 +516,9 @@ namespace yr {
         gExit = 1;
 #ifdef __EMSCRIPTEN__
         // 웹: 명령줄이 없으므로 URL 쿼리 yr_args 를 공백으로 잘라 씁니다.
-        Array<std::string> words{ "yerm_gputest" };
+        Array<String> words{ "yerm_gputest" };
         if(char* q = yr_gputest_query_args()) {
-            const std::string s = q;
+            const String s = q;
             std::free(q);
             size_t i = 0;
             while(i < s.size()) {
@@ -530,7 +530,7 @@ namespace yr {
             }
         }
         Array<char*> av;
-        for(std::string& w : words) { av.pushBack(&w[0]); }
+        for(String& w : words) { av.pushBack(&w[0]); }
         argc = int(av.size());
         argv = av.data();
 #endif

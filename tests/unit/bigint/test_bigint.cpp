@@ -12,8 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <string>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_string.h"
 
 #if defined(_WIN32)
 #   define NOMINMAX
@@ -186,8 +186,8 @@ static void testIdentities(int count) {
         }
         if (it % 16 == 0) {
             const double d = a.toDouble();
-            const std::string s = a.toDecimal();
-            CHECK(d == std::strtod(s.c_str(), nullptr) || (std::isinf(d) && std::isinf(std::strtod(s.c_str(), nullptr))));
+            const yr::String s = a.toDecimal();
+            CHECK(d == std::strtod(s.cStr(), nullptr) || (std::isinf(d) && std::isinf(std::strtod(s.cStr(), nullptr))));
         }
         // 별칭: 자기 자신과의 대입 꼴
         BigInt t = a;
@@ -268,7 +268,7 @@ static void testErrors() {
         { "/", [](const BigInt& a, const BigInt& b) { return (a * a) / b; } },
         { "%", [](const BigInt& a, const BigInt& b) { return (a * a) % b; } },
         { "pow", [](const BigInt& a, const BigInt&) { return yr::pow(a, 5); } },
-        { "fromDecimal", [](const BigInt& a, const BigInt&) { static const std::string s = a.toDecimal(); return BigInt::fromDecimal(s); } },
+        { "fromDecimal", [](const BigInt& a, const BigInt&) { static const yr::String s = a.toDecimal(); return BigInt::fromDecimal(s); } },
         { "+=", [](const BigInt& a, const BigInt& b) { BigInt t(int64_t(3)); t += a; t += b; return t; } },
         { "*=", [](const BigInt& a, const BigInt& b) { BigInt t(int64_t(3)); t *= a; t *= b; return t; } },
     };
@@ -294,7 +294,7 @@ static void testErrors() {
     {
         const long al = alerts();
         hook::bigintAllocFailAt = hook::bigintAllocCount + 1;
-        const std::string s = big.toDecimal();
+        const yr::String s = big.toDecimal();
         hook::bigintAllocFailAt = 0;
         CHECK(s == "nan");
         CHECK_ALERTS(al, 1);
@@ -369,7 +369,7 @@ static void testNoAlloc() {
     s = BigInt::fromDecimal("-9223372036854775808");
     s = (c * BigInt(1000)) / (c + BigInt(3));          // 2 자리 / 2 자리
     s = BigInt(uint64_t(0xFFFFFFFFFFull)) * BigInt(int64_t(-0x7FFFFF));   // 2 자리 × 1 자리, 64비트 안
-    const std::string txt = s.toDecimal();             // std::string 밖 할당 없음
+    const yr::String txt = s.toDecimal();             // String 밖 할당 없음
     (void)txt;
     s = yr::pow(BigInt(3), 40);
     BigInt cp(s);
@@ -432,7 +432,7 @@ static void bench() {
         const double mu = bestNs([&] { g_sink += (a8 * b).low64(); }, reps / 8 + 1);
         const double dv = bestNs([&] { g_sink += divmod(a2, b).rem.low64(); }, reps);
         const double d1t = bestNs([&] { g_sink += (a / d1).low64(); }, reps * 4);
-        const std::string s = a.toDecimal();
+        const yr::String s = a.toDecimal();
         const double ws = bestNs([&] { g_sink += a.toDecimal().size(); }, reps / 4 + 1);
         const double rs = bestNs([&] { g_sink += BigInt::fromDecimal(s).low64(); }, reps / 4 + 1);
         std::printf("  %5u 자리 | 곱 %11.0f | 8n×n %11.0f | divmod %11.0f | /1자리 %9.0f | 10진 쓰기 %11.0f | 읽기 %11.0f\n", n, m, mu, dv, d1t, ws, rs);

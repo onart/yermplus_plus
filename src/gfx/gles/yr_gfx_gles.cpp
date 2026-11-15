@@ -4,7 +4,7 @@
 #include <android/native_window.h>
 
 #include <cstring>
-#include <string>
+#include "../../core/yr_string.h"
 
 // android GLES 3.0 의 플랫폼 몫(yr_gfx_gles_common.h). 리소스·기록·화면 패스는 gles_common 이 합니다.
 // EGL 디스플레이·컨텍스트·표면은 플랫폼이 창과 함께 만들어 둡니다(yr_gui_mobile.cpp). 표면이 없는 동안(TERM_WINDOW ~ INIT_WINDOW)
@@ -33,12 +33,12 @@ namespace yr {
             }
             const char* suffix = es32 ? "" : indexedExt ? "OES" : nullptr;
             if(suffix) {
-                const std::string s(suffix);
-                caps->enablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glEnablei" + s).c_str()));
-                caps->disablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glDisablei" + s).c_str()));
-                caps->blendFuncSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum, GLenum, GLenum)>(eglGetProcAddress(("glBlendFuncSeparatei" + s).c_str()));
-                caps->blendEquationSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum)>(eglGetProcAddress(("glBlendEquationSeparatei" + s).c_str()));
-                caps->colorMaski = reinterpret_cast<void (*)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean)>(eglGetProcAddress(("glColorMaski" + s).c_str()));
+                const String s(suffix);
+                caps->enablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glEnablei" + s).cStr()));
+                caps->disablei = reinterpret_cast<void (*)(GLenum, GLuint)>(eglGetProcAddress(("glDisablei" + s).cStr()));
+                caps->blendFuncSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum, GLenum, GLenum)>(eglGetProcAddress(("glBlendFuncSeparatei" + s).cStr()));
+                caps->blendEquationSeparatei = reinterpret_cast<void (*)(GLuint, GLenum, GLenum)>(eglGetProcAddress(("glBlendEquationSeparatei" + s).cStr()));
+                caps->colorMaski = reinterpret_cast<void (*)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean)>(eglGetProcAddress(("glColorMaski" + s).cStr()));
                 if(!caps->enablei || !caps->disablei || !caps->blendFuncSeparatei || !caps->blendEquationSeparatei || !caps->colorMaski) {
                     caps->enablei = caps->disablei = nullptr;
                     caps->blendFuncSeparatei = nullptr;

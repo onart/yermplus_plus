@@ -6,7 +6,7 @@
 #include <emscripten/html5.h>
 #include <cstring>
 #include <memory>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 // Web (emscripten) 구현. CMake 가 이 파일만 고르므로, 다른 플랫폼으로 새어 들어오면
@@ -508,10 +508,10 @@ namespace yr {
                 return Module.yrClipBytes.length;
             });
             if(len >= 0){
-                std::string text(size_t(len), '\0');
+                String text(size_t(len), '\0');
                 EM_ASM({ HEAPU8.set(Module.yrClipBytes, $0); Module.yrClipBytes = null; Module.yrClip = null; }, text.data());
                 gui.clipboardReading = false;
-                detail::deliverClipboard(*gui.input, text.c_str(), text.size());
+                detail::deliverClipboard(*gui.input, text.cStr(), text.size());
                 if(!gui.input) return true;   // 콜백이 창을 부순 경우(gui 는 정적이라 읽어도 됨)
             }
         }

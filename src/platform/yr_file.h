@@ -22,7 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #include "../core/yr_unique.h"
 #include "../core/yr_pack_format.h"
@@ -65,7 +65,7 @@ namespace yr {
     struct PackChange {
         AssetType type = AssetType::BLOB;
         /// 접은(ASCII 소문자) 가상 경로.
-        std::string path;
+        String path;
         /// 새 표에 없음(빠짐). 아니면 내용 해시가 다르거나 새로 생김.
         bool removed = false;
     };

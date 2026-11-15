@@ -117,7 +117,10 @@ namespace yr {
         return j;
     }
 
-    std::string Json::dump(int indent) const { return YR_JSON_CSELF.dump(indent, ' ', false, J::error_handler_t::replace); }
+    String Json::dump(int indent) const {
+        const std::string s = YR_JSON_CSELF.dump(indent, ' ', false, J::error_handler_t::replace);
+        return String(s.data(), s.size());
+    }
 
     bool Json::isNull() const { return YR_JSON_CSELF.is_null(); }
     bool Json::isObject() const { return YR_JSON_CSELF.is_object(); }

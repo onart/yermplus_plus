@@ -20,10 +20,9 @@
 // 끄려면 YR_NO_LOG 를 정의하십시오 (CMake 의 YERM_LOG=OFF).
 
 #include "yr_engine_dll.h"
+#include "yr_string.h"
 #include <cstddef>
 #include <cstdint>
-#include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -60,11 +59,10 @@ namespace yr {
         OStringStream& operator<<(double v);
         OStringStream& operator<<(long double v);
         OStringStream& operator<<(const char* v);
-        OStringStream& operator<<(const std::string& v);
-        OStringStream& operator<<(std::string_view v);
+        OStringStream& operator<<(StringView v);
         OStringStream& operator<<(const void* v);
         /// 지금까지 쓴 글.
-        std::string str() const;
+        String str() const;
     private:
         void operator=(const OStringStream&) = delete;
         OStringStream(const OStringStream&) = delete;
@@ -107,7 +105,7 @@ namespace yr {
 
         /// "파일:줄 함수: a b c" 한 줄을 만듭니다.
         template<class... T>
-        inline std::string compose(const char* file, int line, const char* func, const T&... v) {
+        inline String compose(const char* file, int line, const char* func, const T&... v) {
             OStringStream os;
             os << file << ':' << line << ' ' << func;
             if constexpr (sizeof...(T) > 0) { os << ": "; }
@@ -129,7 +127,7 @@ namespace yr {
 
     /// 콘솔이 아닌 곳(창 제목, 파일 등)에 남기고 싶을 때.
     template<class... T>
-    inline std::string toString(const T&... v) {
+    inline String toString(const T&... v) {
         OStringStream os;
         detail::writeAll(os, v...);
         return os.str();
@@ -145,12 +143,12 @@ namespace yr {
 #   define LOGWARN(...)  ((void)0)
 #   define LOGERROR(...) ((void)0)
 #else
-#   define LOGHERE      ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__).c_str())
-#   define LOGWITH(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str())
-#   define LOGRAW(...)  ::yr::detail::logLine(::yr::toString(__VA_ARGS__).c_str())
+#   define LOGHERE      ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__).cStr())
+#   define LOGWITH(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).cStr())
+#   define LOGRAW(...)  ::yr::detail::logLine(::yr::toString(__VA_ARGS__).cStr())
 #   define YR_LOG(...)  ::yr::detail::logPrintf(__VA_ARGS__)
-#   define LOGWARN(...)  ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str(), ::yr::LogLevel::WARNING)
-#   define LOGERROR(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).c_str(), ::yr::LogLevel::FAILURE)
+#   define LOGWARN(...)  ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).cStr(), ::yr::LogLevel::WARNING)
+#   define LOGERROR(...) ::yr::detail::logLine(::yr::detail::compose(__FILE__, __LINE__, __func__, __VA_ARGS__).cStr(), ::yr::LogLevel::FAILURE)
 #endif
 
 // YR_DEBUG_ALERT(...): 있을 수 없는 상태를 디버그에서 크게 알립니다. LOGERROR 처럼 남기고(로그를 꺼도 셈·창은 그대로) 셉니다(debugAlertCount).
@@ -169,7 +167,7 @@ namespace yr {
 #   ifdef YR_NO_LOG
 #       define YR_DETAIL_ALERT_TEXT(...) ""
 #   else
-#       define YR_DETAIL_ALERT_TEXT(...) ::yr::toString(__VA_ARGS__).c_str()
+#       define YR_DETAIL_ALERT_TEXT(...) ::yr::toString(__VA_ARGS__).cStr()
 #   endif
 #   define YR_DEBUG_ALERT(...) do { if (::yr::detail::debugAlert(__FILE__, __LINE__, __func__, YR_DETAIL_ALERT_TEXT(__VA_ARGS__))) { YR_DETAIL_DEBUG_BREAK(); } } while (0)
 #endif

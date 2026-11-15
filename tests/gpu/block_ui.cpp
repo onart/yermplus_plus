@@ -33,8 +33,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -340,9 +340,9 @@ namespace yr {
                     const uint8_t* datas[4] = { fontBytes.data(), reinterpret_cast<const uint8_t*>(DOC_TEXT), reinterpret_cast<const uint8_t*>(STYLE_TEXT),
                                                 reinterpret_cast<const uint8_t*>(ATLAS_TEXT) };
                     const size_t sizes[4] = { fontBytes.size(), std::strlen(DOC_TEXT), std::strlen(STYLE_TEXT), std::strlen(ATLAS_TEXT) };
-                    std::string chars("ut", 3);   // 묶음 이름 "ut" + NUL
+                    String chars("ut", 3);   // 묶음 이름 "ut" + NUL
                     uint32_t pathAt[4];
-                    for (int i = 0; i < 4; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
+                    for (int i = 0; i < 4; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.pushBack('\0'); }
                     const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 4 * sizeof(PackEntry) + chars.size();
                     const size_t dataAt = (tables + 7) & ~size_t(7);
                     size_t raw = 0;

@@ -14,9 +14,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <utility>
 #include "yr_array.h"
+#include "yr_string.h"
 
 #include "yr_asset_manager.h"
 #include "yr_material_format.h"
@@ -26,9 +26,9 @@ namespace yr {
     /// TEXTURE 값(MaterialFileTexture 를 푼 것).
     struct MaterialTexture {
         /// 구운 KTX2 의 TEXTURE 애셋 가상 경로. 굽지 않았으면(쓰는 기술에 없는 키) 빈 문자열.
-        std::string path;
+        String path;
         /// 원본 이미지 이름(알림·도구용).
-        std::string source;
+        String source;
         bool baked = false;
         /// sRGB 로 구움(baked 일 때만 뜻이 있음).
         bool srgb = false;
@@ -46,14 +46,14 @@ namespace yr {
 
     /// 속성 하나.
     struct MaterialProperty {
-        std::string key;
+        String key;
         MaterialValueType type = MaterialValueType::FLOAT;
         /// FLOAT·VEC2~4 의 성분(쓰지 않는 칸 0).
         float number[4] = { 0, 0, 0, 0 };
         /// INT 의 값, BOOL 이면 0·1.
         int32_t integer = 0;
         /// STRING 의 값.
-        std::string text;
+        String text;
         /// TEXTURE 면 MaterialAsset::texture 번호.
         uint32_t texture = 0;
     };

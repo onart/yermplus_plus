@@ -21,7 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 #include "yr_ui_binding.h"
@@ -68,8 +68,8 @@ namespace yr::ui {
         /// 묶인 문자열 표. 없거나 묶기 전에는 nullptr.
         const StringTable* strings() const noexcept { return strings_; }
         /// 경로로 글꼴·아틀라스. 문서의 의존을 먼저, 그다음 스타일들의 의존을 봅니다. 없으면 nullptr.
-        const Font* font(std::string_view path) const;
-        const Atlas* atlas(std::string_view path) const;
+        const Font* font(StringView path) const;
+        const Atlas* atlas(StringView path) const;
         AssetBinding& binding() noexcept { return binding_; }
 
     private:

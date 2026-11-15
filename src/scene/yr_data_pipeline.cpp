@@ -38,16 +38,16 @@ namespace yr {
         if (d.computeCount()) { *detail = uint32_t(DataPipelineResult::COMPUTE); return false; }
         if (d.passes().empty()) { *detail = uint32_t(DataPipelineResult::NO_PASS); return false; }
         // 셰이더 경로(겹침 없이, 패스 차례 · vertex, fragment, srgb, clusterVertex, clusterFragment, clusterSrgb 차례) — decode 와 같은 차례
-        Array<const std::string*> seen;
+        Array<const String*> seen;
         for (const PipelineDescriptor::Pass& p : d.passes()) {
-            const std::string* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
-            for (const std::string* s : paths) {
+            const String* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
+            for (const String* s : paths) {
                 if (s->empty()) { continue; }
                 bool dup = false;
-                for (const std::string* o : seen) { dup = dup || *o == *s; }
+                for (const String* o : seen) { dup = dup || *o == *s; }
                 if (dup) { continue; }
                 seen.pushBack(s);
-                out->pushBack(AssetId{ AssetType::SHADER, *s });
+                out->pushBack(AssetId{ AssetType::SHADER, s->clone() });
             }
         }
         return true;
@@ -59,12 +59,12 @@ namespace yr {
         if (r != PipelineDescriptor::Result::OK) { *detail = (line << 8) | uint32_t(r); return false; }
         out->shaders.clear();
         for (const PipelineDescriptor::Pass& p : out->desc.passes()) {
-            const std::string* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
-            for (const std::string* s : paths) {
+            const String* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
+            for (const String* s : paths) {
                 if (s->empty()) { continue; }
                 bool dup = false;
-                for (const std::string& o : out->shaders) { dup = dup || o == *s; }
-                if (!dup) { out->shaders.pushBack(*s); }
+                for (const String& o : out->shaders) { dup = dup || o == *s; }
+                if (!dup) { out->shaders.pushBack(s->clone()); }
             }
         }
         return true;
@@ -75,7 +75,7 @@ namespace yr {
         const Array<PipelineDescriptor::Pass>& passes = d.passes();
         const uint32_t n = uint32_t(staged.shaders.size());
         // 경로 → 의존 번호(없으면 n)
-        auto index = [&](const std::string& path) -> uint32_t {
+        auto index = [&](StringView path) -> uint32_t {
             for (uint32_t j = 0; j < n; ++j) {
                 if (staged.shaders[j] == path) { return j; }
             }
@@ -92,7 +92,7 @@ namespace yr {
                                                ShaderStage::VERTEX, ShaderStage::FRAGMENT, ShaderStage::FRAGMENT };
         for (uint32_t i = 0; i < passes.size(); ++i) {
             const PipelineDescriptor::Pass& p = passes[i];
-            const std::string* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
+            const String* paths[6] = { &p.vertex, &p.fragment, &p.srgbFragment, &p.clusterVertex, &p.clusterFragment, &p.clusterSrgbFragment };
             for (uint32_t c = 0; c < 6; ++c) {
                 if (paths[c]->empty()) { continue; }
                 const uint32_t j = index(*paths[c]);
@@ -215,9 +215,9 @@ namespace yr {
         const MaterialAsset::Result r = MaterialAsset::open(bytes.data(), bytes.size(), &table);
         if (r != MaterialAsset::Result::OK) { *detail = uint32_t(r); return false; }
         for (const PipelineDescriptor::Slot& s : context.pipeline->descriptor().slots()) {
-            const MaterialTexture* t = table.findTexture(s.key.c_str());
+            const MaterialTexture* t = table.findTexture(s.key.cStr());
             if (!t || !t->baked) { continue; }
-            out->pushBack(AssetId{ AssetType::TEXTURE, t->path });
+            out->pushBack(AssetId{ AssetType::TEXTURE, t->path.clone() });
         }
         return true;
     }
@@ -230,7 +230,7 @@ namespace yr {
         out->textureDeps.assign(slots.size(), ~0u);
         uint32_t next = 0;
         for (size_t s = 0; s < slots.size(); ++s) {
-            const MaterialTexture* t = out->table.findTexture(slots[s].key.c_str());
+            const MaterialTexture* t = out->table.findTexture(slots[s].key.cStr());
             if (!t || !t->baked) { continue; }
             out->textureDeps[s] = next++;
         }
@@ -246,8 +246,8 @@ namespace yr {
         Array<uint8_t> bytes((d.blockSize() + 15u) / 16u * 16u, 0);
         for (const PipelineDescriptor::BlockMember& m : d.block()) {
             if (m.key.empty()) { continue; }   // 빈칸은 0
-            const MaterialProperty* pr = table.find(m.key.c_str());
-            const PipelineDescriptor::Value* v = d.findValue(m.key.c_str());   // 파서가 있음을 봄
+            const MaterialProperty* pr = table.find(m.key.cStr());
+            const PipelineDescriptor::Value* v = d.findValue(m.key.cStr());   // 파서가 있음을 봄
             const bool fromTable = pr && pr->type == m.type;
             uint8_t* to = bytes.data() + m.offset;
             if (m.type == MaterialValueType::INT) {
@@ -272,7 +272,7 @@ namespace yr {
         {
             const MaterialProperty* pr = table.find("alphaMode");
             const PipelineDescriptor::Value* v = d.findValue("alphaMode");
-            const std::string* mode = pr && pr->type == MaterialValueType::STRING ? &pr->text : v && v->type == MaterialValueType::STRING ? &v->text : nullptr;
+            const String* mode = pr && pr->type == MaterialValueType::STRING ? &pr->text : v && v->type == MaterialValueType::STRING ? &v->text : nullptr;
             if (mode && *mode == "BLEND") { alpha = PipelineDescriptor::ALPHA_BLEND; }
             else if (mode && *mode == "MASK") { alpha = PipelineDescriptor::ALPHA_MASK; }
         }

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -41,7 +42,7 @@ namespace yr::tool {
         return top;
     }
 
-    bool Settings::parse(const std::string& text, Array<std::string>* issues) {
+    bool Settings::parse(StringView text, Array<String>* issues) {
         const Json j = Json::parse(text.data(), text.size());
         if (j.isDiscarded() || !j.isObject()) {
             issues->pushBack("json");
@@ -50,7 +51,7 @@ namespace yr::tool {
         }
         const size_t before = issues->size();
         for (size_t ki = 0; ki < j.size(); ++ki) {
-            const std::string& key = j.keyAt(ki);
+            const StringView key = j.keyAt(ki);
             const Json& v = j.at(ki);
             if (key == "version") {
                 if (!v.isInteger() || v.asInt64() < 1 || v.asInt64() > VERSION) { issues->pushBack("version"); }
@@ -82,7 +83,7 @@ namespace yr::tool {
                 else { issues->pushBack("window"); }
             }
             else if (key == "recent") {
-                Array<std::string> r;
+                Array<String> r;
                 bool ok = v.isArray();
                 for (size_t i = 0; ok && i < v.size(); ++i) {
                     ok = v.at(i).isString() && v.at(i).asString()[0] != '\0';
@@ -99,7 +100,7 @@ namespace yr::tool {
                 bool info = false, warning = false, failure = false;
                 for (size_t i = 0; ok && i < show->size(); ++i) {
                     const Json& s = show->at(i);
-                    const std::string name = s.isString() ? s.asString() : std::string();
+                    const String name = s.isString() ? s.asString() : String();
                     if (name == "info") { info = true; }
                     else if (name == "warning") { warning = true; }
                     else if (name == "failure") { failure = true; }
@@ -229,7 +230,7 @@ namespace yr::tool {
                 // 갈래를 차례로(깊이 우선) 풂. 모르는 패널·겹친 패널·빈 tabs·틀린 칸이면 통째로 기본 배치.
                 auto top = std::make_unique<DockNode>();
                 Array<std::pair<const Json*, DockNode*>> stack{ { &v, top.get() } };
-                Array<std::string> seen;
+                Array<String> seen;
                 bool ok = true;
                 size_t nodes = 0;
                 while (ok && !stack.empty()) {
@@ -260,12 +261,12 @@ namespace yr::tool {
                         ok = (src.size() == 1 || (src.size() == 2 && sel && sel->isInteger())) && ta->isArray() && !ta->empty();
                         for (size_t i = 0; ok && i < ta->size(); ++i) {
                             const Json& p = ta->at(i);
-                            const std::string name = p.isString() ? p.asString() : std::string();
+                            const String name = p.isString() ? p.asString() : String();
                             ok = std::find(std::begin(PANELS), std::end(PANELS), name) != std::end(PANELS)
                                 && std::find(seen.begin(), seen.end(), name) == seen.end();
                             if (ok) {
-                                seen.pushBack(name);
-                                dst->panels.pushBack(name);
+                                seen.pushBack(name.clone());
+                                dst->panels.pushBack(name.clone());
                             }
                         }
                         if (!ok) { break; }
@@ -294,7 +295,7 @@ namespace yr::tool {
                     }
                     for (const char* p : PANELS) {
                         if (std::find(seen.begin(), seen.end(), p) != seen.end()) { continue; }
-                        DockNode* into = std::string(p) == "game" && logTabs ? logTabs : firstTabs;
+                        DockNode* into = String(p) == "game" && logTabs ? logTabs : firstTabs;
                         into->panels.pushBack(p);
                     }
                     layout = std::move(top);
@@ -304,12 +305,12 @@ namespace yr::tool {
                     issues->pushBack("layout");
                 }
             }
-            else { issues->pushBack(key); }
+            else { issues->pushBack(String(key)); }
         }
         return issues->size() == before;
     }
 
-    std::string Settings::write() const {
+    String Settings::write() const {
         Json j = Json::object();
         j["version"] = VERSION;
         j["window"] = Json{ { "width", width }, { "height", height }, { "maximized", maximized }, { "fullscreen", fullscreen } };
@@ -337,17 +338,17 @@ namespace yr::tool {
             else {
                 *out = Json::object();
                 Json tabs = Json::array();
-                for (const std::string& p : n->panels) { tabs.pushBack(p.c_str()); }
+                for (const String& p : n->panels) { tabs.pushBack(p.cStr()); }
                 (*out)["tabs"] = std::move(tabs);
                 (*out)["selected"] = n->selected;
             }
         }
         j["layout"] = std::move(lay);
         Json rec = Json::array();
-        for (const std::string& r : recent) { rec.pushBack(r.c_str()); }
+        for (const String& r : recent) { rec.pushBack(r.cStr()); }
         j["recent"] = std::move(rec);
         Json last = Json::array();
-        for (const LastStage& e : lastStages) { last.pushBack(Json{ { "project", e.project.c_str() }, { "stage", e.stage.c_str() } }); }
+        for (const LastStage& e : lastStages) { last.pushBack(Json{ { "project", e.project.cStr() }, { "stage", e.stage.cStr() } }); }
         j["lastStages"] = std::move(last);
         Json show = Json::array();
         if (showInfo) { show.pushBack("info"); }
@@ -361,7 +362,7 @@ namespace yr::tool {
         for (const CameraEntry& e : cameras) {
             const ToolCamera::State& c = e.state;
             Json one = Json::object();
-            one["stage"] = e.stage.c_str();
+            one["stage"] = e.stage.cStr();
             one["position"] = { c.position.x, c.position.y, c.position.z };
             one["rotation"] = { c.rotation.x * 57.2957795f, c.rotation.y * 57.2957795f };
             one["pivot"] = { c.pivot.x, c.pivot.y, c.pivot.z };
@@ -375,13 +376,13 @@ namespace yr::tool {
         j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
         j["external"] = Json{ { "accept", externalAccept }, { "humanWaitSeconds", humanWaitSeconds } };
         j["hotReload"] = hotReload;
-        j["visualStudio"] = visualStudio.c_str();
+        j["visualStudio"] = visualStudio.cStr();
         return j.dump(2) + "\n";
     }
 
-    bool Settings::load(const std::string& path, Array<std::string>* issues) {
+    bool Settings::load(const String& path, Array<String>* issues) {
         std::error_code ec;
-        const fs::path p = fs::u8path(path);
+        const fs::path p = fs::u8path(path.cStr());
         if (!fs::exists(p, ec)) { return true; }
         std::ifstream in(p, std::ios::binary);
         if (!in) {
@@ -389,64 +390,64 @@ namespace yr::tool {
             return false;
         }
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        return parse(text, issues);
+        return parse(StringView(text.data(), text.size()), issues);
     }
 
-    bool Settings::save(const std::string& path) const {
+    bool Settings::save(const String& path) const {
         std::error_code ec;
-        const fs::path p = fs::u8path(path);
+        const fs::path p = fs::u8path(path.cStr());
         if (p.has_parent_path()) { fs::create_directories(p.parent_path(), ec); }
         std::ofstream o(p, std::ios::binary | std::ios::trunc);
-        const std::string text = write();
+        const String text = write();
         if (!o || !o.write(text.data(), std::streamsize(text.size()))) { return false; }
         o.close();
         return bool(o);
     }
 
-    void Settings::addRecent(const std::string& path) {
+    void Settings::addRecent(const String& path) {
         recent.erase(std::remove(recent.begin(), recent.end(), path), recent.end());
-        recent.insert(recent.begin(), path);
+        recent.insert(recent.begin(), path.clone());
         if (recent.size() > MAX_RECENT) { recent.resize(MAX_RECENT); }
     }
 
-    std::string Settings::lastStage(const std::string& project) const {
+    String Settings::lastStage(const String& project) const {
         for (const LastStage& e : lastStages) {
-            if (e.project == project) { return e.stage; }
+            if (e.project == project) { return e.stage.clone(); }
         }
-        return std::string();
+        return String();
     }
 
-    void Settings::setLastStage(const std::string& project, const std::string& stage) {
+    void Settings::setLastStage(const String& project, const String& stage) {
         if (project.empty() || stage.empty()) { return; }
         lastStages.erase(std::remove_if(lastStages.begin(), lastStages.end(), [&](const LastStage& e) { return e.project == project; }), lastStages.end());
-        lastStages.insert(lastStages.begin(), LastStage{ project, stage });
+        lastStages.insert(lastStages.begin(), LastStage{ project.clone(), stage.clone() });
         if (lastStages.size() > MAX_LAST_STAGES) { lastStages.resize(MAX_LAST_STAGES); }
     }
 
-    void Settings::rememberCamera(const std::string& stage, const ToolCamera::State& state) {
+    void Settings::rememberCamera(const String& stage, const ToolCamera::State& state) {
         if (stage.empty()) { return; }
         cameras.erase(std::remove_if(cameras.begin(), cameras.end(), [&](const CameraEntry& e) { return e.stage == stage; }), cameras.end());
-        cameras.insert(cameras.begin(), CameraEntry{ stage, state });
+        cameras.insert(cameras.begin(), CameraEntry{ stage.clone(), state });
         if (cameras.size() > MAX_CAMERAS) { cameras.resize(MAX_CAMERAS); }
     }
 
-    const ToolCamera::State* Settings::camera(const std::string& stage) const {
+    const ToolCamera::State* Settings::camera(const String& stage) const {
         for (const CameraEntry& e : cameras) {
             if (e.stage == stage) { return &e.state; }
         }
         return nullptr;
     }
 
-    std::string Settings::defaultPath() {
+    String Settings::defaultPath() {
 #ifdef _WIN32
         // 툴은 Windows 만(축 11). 사용자 이름이 ASCII 밖이어도 맞게 넓은 문자로 읽습니다.
         const wchar_t* appdata = _wgetenv(L"APPDATA");
-        if (!appdata || !*appdata) { return std::string(); }
-        return (fs::path(appdata) / "yerm" / "ouroboros.json").u8string();
+        if (!appdata || !*appdata) { return String(); }
+        return String((fs::path(appdata) / "yerm" / "ouroboros.json").u8string().c_str());
 #else
         const char* appdata = std::getenv("APPDATA");
-        if (!appdata || !*appdata) { return std::string(); }
-        return (fs::u8path(appdata) / "yerm" / "ouroboros.json").u8string();
+        if (!appdata || !*appdata) { return String(); }
+        return String((fs::u8path(appdata) / "yerm" / "ouroboros.json").u8string().c_str());
 #endif
     }
 }

@@ -23,8 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 namespace yr {
@@ -55,15 +54,15 @@ namespace yr {
         uint32_t count() const noexcept { return static_cast<uint32_t>(entries_.size()); }
 
         /// 키의 문자열. 없으면 false(text 는 건드리지 않음). 문자열은 이 표가 살아 있는 동안 유효합니다.
-        bool find(std::string_view key, std::string_view* text) const;
+        bool find(StringView key, StringView* text) const;
 
         /// 마크업 글자를 풉니다. "@키" → 표의 문자열(키가 없으면 로그를 남기고 원문 그대로 — 화면에 키가 보이게),
         /// "@@…" → "@…"(앞의 @ 하나를 뗌), 그 밖은 그대로. 돌려준 것은 원문이나 이 표를 가리킵니다.
-        std::string_view resolve(std::string_view text) const;
+        StringView resolve(StringView text) const;
 
         /// 자리 채우기: pattern 의 {n}(10 진수) 을 args[n] 으로, "{{" → "{", "}}" → "}". 번호가 args 밖이거나 닫히지 않은 '{' 는
         /// 그대로 둡니다(화면에 보이게). out 을 비우고 씁니다.
-        static void format(std::string_view pattern, const std::string_view* args, uint32_t argCount, std::string* out);
+        static void format(StringView pattern, const StringView* args, uint32_t argCount, String* out);
 
     private:
         struct Entry {
@@ -71,7 +70,7 @@ namespace yr {
             uint32_t valueOffset, valueLength;
         };
         /// 키·값을 이어 둔 덩어리. entries_ 는 키 오름차순.
-        std::string blob_;
+        String blob_;
         Array<Entry> entries_;
         bool created_ = false;
     };

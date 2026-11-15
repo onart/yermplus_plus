@@ -15,8 +15,8 @@
 #include <map>
 #include <memory>
 #include <random>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #include "yr_tool_command.h"
 #include "yr_tool_game.h"
@@ -46,21 +46,21 @@ namespace yr::tool {
         bool resetParts(GameParts parts);
 
         /// 프로젝트의 assets 폴더를 씁니다. 그 아래 *.yrpack 을 붙입니다(같은 경로는 프로그램 동안 한 번 — 팩은 떼지 않음).
-        void setAssetsDir(const std::string& assetsDir);
-        const std::string& assetsDir() const noexcept { return assets_; }
+        void setAssetsDir(const String& assetsDir);
+        const String& assetsDir() const noexcept { return assets_; }
         /// 붙인 팩 파일(절대 경로, 붙인 순 — 고쳐 쓰기가 다시 붙임, spec-17 T4).
-        const Array<std::string>& packs() const noexcept { return attached_; }
+        const Array<String>& packs() const noexcept { return attached_; }
         /// assets 아래 파일(상대 경로, '/' 구분, 이름 순). extension 이 있으면 그 끝만(.yrpack 은 늘 뺌).
-        Array<std::string> listFiles(const char* extension) const;
+        Array<String> listFiles(const char* extension) const;
 
         /// assets 아래 장 파일을 엽니다(있던 장과 기록은 버림). 실패면 error 에 까닭.
-        bool open(const std::string& path, std::string* error);
+        bool open(const String& path, String* error);
         /// 빈 장을 새로 만들어 엽니다(파일은 저장할 때 생김). 이미 파일이 있으면 그것을 엽니다.
-        bool openNew(const std::string& path, std::string* error);
+        bool openNew(const String& path, String* error);
         /// 지금 장을 그 파일에 씁니다(임시 파일에 쓰고 바꿈). 기록의 저장 지점을 둡니다.
-        bool save(std::string* error);
+        bool save(String* error);
         bool isOpen() const noexcept { return open_; }
-        const std::string& path() const noexcept { return path_; }
+        const String& path() const noexcept { return path_; }
 
         Stage& stage() noexcept { return stage_; }
         const StageRegistry& registry() const noexcept { return registry_; }
@@ -68,7 +68,7 @@ namespace yr::tool {
         History& history() noexcept { return history_; }
 
         /// 장 파일 글(조각)을 해석하고 품은 장을 assets 의 낱개 파일에서 읽어 잇습니다(품은 장의 품기도). 실패면 error.
-        bool parseBound(const std::string& text, StageRecord* out, std::string* error);
+        bool parseBound(StringView text, StageRecord* out, String* error);
         /// 장 안에서 쓰이지 않은 새 번호.
         uint64_t freshId();
         /// 놓인 노드의 번호를 고칩니다: 없거나(0) 같은 범위에서 겹치는 것(뒤의 것)에 새 번호. 맨 위 기록의 노드를 고친 수를 돌려줌
@@ -83,14 +83,14 @@ namespace yr::tool {
         Stage stage_;
         History history_;
         AssetManager* manager_ = nullptr;
-        std::string assets_;
-        std::string path_;
+        String assets_;
+        String path_;
         bool open_ = false;
         std::mt19937_64 random_;
         /// 품은 장 기록(경로 → 기록). 장을 열 때 비움(파일이 바뀌었을 수 있음).
-        std::map<std::string, AssetRef<StageRecord>> embedded_;
+        std::map<String, AssetRef<StageRecord>> embedded_;
         /// 붙인 팩 경로(같은 것은 다시 붙이지 않음).
-        Array<std::string> attached_;
+        Array<String> attached_;
     };
 }
 

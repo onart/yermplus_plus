@@ -6,9 +6,9 @@
 
 #include "core/yr_stage.h"          // 엔진 헤더는 <엔진 리포>/src 기준(yr_add_game_dll·yr_add_ouroboros 가 경로를 붙임)
 #include "scene/yr_stage_scene.h"
+#include "core/yr_string.h"
 
 #include <cmath>
-#include <string>
 
 namespace sample {
 
@@ -38,7 +38,7 @@ namespace sample {
         float period = 2.0f;
         bool enabled = true;
         BobShape shape = BobShape::SINE;
-        std::string label;
+        String label;
         vec4 tint{ 1, 1, 1, 1 };
         float time = 0;
         void update(size_t dt, const Entity& e) {

@@ -9,7 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <string>
+#include "../core/yr_string.h"
 
 // 전 플랫폼 공통: AssetStream(낱개 파일·팩 안 창·메모리 창), 애셋 팩 붙이기·찾기·풀기.
 // 낱개 파일 원시 동작은 플랫폼 구현(yr_file_internal.h)이 냅니다.
@@ -31,7 +31,7 @@ namespace yr {
         /// 붙인 팩 하나. 표는 붙일 때 복사해 두고(검사를 마친 것), 영역 바이트는 읽을 때마다 꺼냅니다.
         struct AttachedPack {
             /// 파일 팩이면 assets/ 아래 경로, 메모리 팩이면 비어 있음.
-            std::string file;
+            String file;
             const uint8_t* memory = nullptr;
             Array<PackBundle> bundles;
             Array<PackRegion> regions;
@@ -56,7 +56,7 @@ namespace yr {
 
         /// (type, 접은 경로) 를 붙인 팩들에서 찾습니다. 찾으면 항목과 그 영역·출처(파일 경로 또는 메모리)를 잠금 안에서 복사해 돌려줍니다
         /// (다시 붙이기가 표를 바꿔도 읽는 쪽이 옛 표의 원소를 가리키지 않게).
-        bool findEntry(AssetType type, const std::string& folded, PackEntry* entry, PackRegion* region, std::string* file, const uint8_t** memory) {
+        bool findEntry(AssetType type, const String& folded, PackEntry* entry, PackRegion* region, String* file, const uint8_t** memory) {
             std::lock_guard<std::mutex> lock(packGuard);
             for (const std::unique_ptr<AttachedPack>& p : packs) {
                 const char* paths = p->paths.data();
@@ -71,7 +71,7 @@ namespace yr {
                     && std::memcmp(paths + it->pathOffset, folded.data(), folded.size()) == 0) {
                     *entry = *it;
                     *region = p->regions[it->region];
-                    *file = p->file;
+                    *file = p->file.clone();
                     *memory = p->memory;
                     return true;
                 }
@@ -79,8 +79,8 @@ namespace yr {
             return false;
         }
 
-        std::string foldPath(const char* path) {
-            std::string s(path ? path : "");
+        String foldPath(const char* path) {
+            String s(path ? path : "");
             for (char& c : s) {
                 if (c >= 'A' && c <= 'Z') { c = static_cast<char>(c - 'A' + 'a'); }
             }
@@ -185,18 +185,18 @@ namespace yr {
                 detail::setAssetReason(AssetReason::NOT_FOUND);
                 return false;
             }
-            std::map<std::pair<uint32_t, std::string>, uint64_t> before;
+            std::map<std::pair<uint32_t, String>, uint64_t> before;
             for (const PackEntry& e : old->entries) {
-                before[{ uint32_t(e.type), std::string(old->paths.data() + e.pathOffset, e.pathLength) }] = e.contentHash;
+                before[{ uint32_t(e.type), String(old->paths.data() + e.pathOffset, e.pathLength) }] = e.contentHash;
             }
             changed->clear();
             for (const PackEntry& e : pack->entries) {
-                const std::pair<uint32_t, std::string> key{ uint32_t(e.type), std::string(paths + e.pathOffset, e.pathLength) };
+                const std::pair<uint32_t, String> key{ uint32_t(e.type), String(paths + e.pathOffset, e.pathLength) };
                 auto it = before.find(key);
-                if (it == before.end() || it->second != e.contentHash) { changed->pushBack(PackChange{ e.type, key.second, false }); }
+                if (it == before.end() || it->second != e.contentHash) { changed->pushBack(PackChange{ e.type, key.second.clone(), false }); }
                 if (it != before.end()) { before.erase(it); }
             }
-            for (const auto& kv : before) { changed->pushBack(PackChange{ AssetType(kv.first.first), kv.first.second, true }); }
+            for (const auto& kv : before) { changed->pushBack(PackChange{ AssetType(kv.first.first), kv.first.second.clone(), true }); }
             old->bundles = std::move(pack->bundles);
             old->regions = std::move(pack->regions);
             old->entries = std::move(pack->entries);
@@ -319,10 +319,10 @@ namespace yr {
     // ---------------------------------------------------------------- 팩에서 읽기
 
     Array<uint8_t> readAsset(AssetType type, const char* path) {
-        const std::string folded = foldPath(path);
+        const String folded = foldPath(path);
         PackEntry e{};
         PackRegion g{};
-        std::string file;
+        String file;
         const uint8_t* memory = nullptr;
         if (!findEntry(type, folded, &e, &g, &file, &memory)) {
             LOGWITH("Asset not found in packs:", uint32_t(type), folded);
@@ -342,7 +342,7 @@ namespace yr {
                 if (e.size) { std::memcpy(out.data(), memory + g.offset + e.offset, out.size()); }
             }
             else {
-                void* f = detail::openAssetFile(file.c_str());
+                void* f = detail::openAssetFile(file.cStr());
                 const bool ok = f && detail::seekAssetFile(f, int64_t(g.offset + e.offset)) && readFull(f, out.data(), out.size());
                 if (f) { detail::closeAssetFile(f); }
                 if (!ok) {
@@ -363,7 +363,7 @@ namespace yr {
         }
         else {
             stored.resize(static_cast<size_t>(g.storedSize));
-            void* f = detail::openAssetFile(file.c_str());
+            void* f = detail::openAssetFile(file.cStr());
             const bool ok = f && detail::seekAssetFile(f, int64_t(g.offset)) && readFull(f, stored.data(), stored.size());
             if (f) { detail::closeAssetFile(f); }
             if (!ok) {
@@ -422,10 +422,10 @@ namespace yr {
     }
 
     AssetStream AssetStream::open(AssetType type, const char* path) {
-        const std::string folded = foldPath(path);
+        const String folded = foldPath(path);
         PackEntry e{};
         PackRegion g{};
-        std::string file;
+        String file;
         const uint8_t* memory = nullptr;
         if (!findEntry(type, folded, &e, &g, &file, &memory)) {
             LOGWITH("Asset not found in packs:", uint32_t(type), folded);
@@ -447,7 +447,7 @@ namespace yr {
             s->memory = memory + g.offset + e.offset;
         }
         else {
-            s->file = detail::openAssetFile(file.c_str());
+            s->file = detail::openAssetFile(file.cStr());
             s->base = int64_t(g.offset + e.offset);
             if (!s->file || !detail::seekAssetFile(s->file, s->base)) {
                 if (s->file) { detail::closeAssetFile(s->file); }

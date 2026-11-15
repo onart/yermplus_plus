@@ -63,10 +63,10 @@ namespace yr {
                 const unsigned char c = static_cast<unsigned char>(p[k]);
                 if(c == '\\') {
                     const char x = k + 1 < ve ? p[k + 1] : '\0';
-                    if(x == 'n') { t.blob_.push_back('\n'); }
-                    else if(x == 't') { t.blob_.push_back('\t'); }
-                    else if(x == '\\') { t.blob_.push_back('\\'); }
-                    else if(x == 's') { t.blob_.push_back(' '); }
+                    if(x == 'n') { t.blob_.pushBack('\n'); }
+                    else if(x == 't') { t.blob_.pushBack('\t'); }
+                    else if(x == '\\') { t.blob_.pushBack('\\'); }
+                    else if(x == 's') { t.blob_.pushBack(' '); }
                     else {
                         if(errorLine) { *errorLine = lineNumber; }
                         return Result::SYNTAX;
@@ -75,7 +75,7 @@ namespace yr {
                     continue;
                 }
                 if(c < 0x80u) {
-                    t.blob_.push_back(char(c));
+                    t.blob_.pushBack(char(c));
                     continue;
                 }
                 // UTF-8 한 글자를 검사해 그대로 옮김(넘친 꼴·대리 쌍·0x10FFFF 넘음·잘린 끝은 거절).
@@ -104,15 +104,15 @@ namespace yr {
         // 키 오름차순, 같은 키는 거절.
         Array<uint32_t> order(t.entries_.size());
         for(uint32_t i = 0; i < order.size(); ++i) { order[i] = i; }
-        const std::string& blob = t.blob_;
+        const String& blob = t.blob_;
         const Array<Entry>& entries = t.entries_;
         std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-            return std::string_view(blob.data() + entries[a].keyOffset, entries[a].keyLength) < std::string_view(blob.data() + entries[b].keyOffset, entries[b].keyLength);
+            return StringView(blob.data() + entries[a].keyOffset, entries[a].keyLength) < StringView(blob.data() + entries[b].keyOffset, entries[b].keyLength);
         });
         for(size_t i = 1; i < order.size(); ++i) {
             const Entry& a = entries[order[i - 1]];
             const Entry& b = entries[order[i]];
-            if(std::string_view(blob.data() + a.keyOffset, a.keyLength) == std::string_view(blob.data() + b.keyOffset, b.keyLength)) {
+            if(StringView(blob.data() + a.keyOffset, a.keyLength) == StringView(blob.data() + b.keyOffset, b.keyLength)) {
                 if(errorLine) { *errorLine = entryLines[std::max(order[i - 1], order[i])]; }   // 뒤에 나온 줄
                 return Result::DUPLICATE_KEY;
             }
@@ -125,36 +125,36 @@ namespace yr {
         return Result::OK;
     }
 
-    bool StringTable::find(std::string_view key, std::string_view* text) const {
-        auto it = std::lower_bound(entries_.begin(), entries_.end(), key, [this](const Entry& e, std::string_view k) {
-            return std::string_view(blob_.data() + e.keyOffset, e.keyLength) < k;
+    bool StringTable::find(StringView key, StringView* text) const {
+        auto it = std::lower_bound(entries_.begin(), entries_.end(), key, [this](const Entry& e, StringView k) {
+            return StringView(blob_.data() + e.keyOffset, e.keyLength) < k;
         });
-        if(it == entries_.end() || std::string_view(blob_.data() + it->keyOffset, it->keyLength) != key) { return false; }
-        *text = std::string_view(blob_.data() + it->valueOffset, it->valueLength);
+        if(it == entries_.end() || StringView(blob_.data() + it->keyOffset, it->keyLength) != key) { return false; }
+        *text = StringView(blob_.data() + it->valueOffset, it->valueLength);
         return true;
     }
 
-    std::string_view StringTable::resolve(std::string_view text) const {
+    StringView StringTable::resolve(StringView text) const {
         if(text.size() < 1 || text[0] != '@') { return text; }
         if(text.size() >= 2 && text[1] == '@') { return text.substr(1); }
-        std::string_view value;
+        StringView value;
         if(find(text.substr(1), &value)) { return value; }
-        LOGWITH("StringTable: no key", std::string(text.substr(1)));
+        LOGWITH("StringTable: no key", String(text.substr(1)));
         return text;
     }
 
-    void StringTable::format(std::string_view pattern, const std::string_view* args, uint32_t argCount, std::string* out) {
+    void StringTable::format(StringView pattern, const StringView* args, uint32_t argCount, String* out) {
         out->clear();
         size_t i = 0;
         while(i < pattern.size()) {
             const char c = pattern[i];
             if(c == '{' && i + 1 < pattern.size() && pattern[i + 1] == '{') {
-                out->push_back('{');
+                out->pushBack('{');
                 i += 2;
                 continue;
             }
             if(c == '}' && i + 1 < pattern.size() && pattern[i + 1] == '}') {
-                out->push_back('}');
+                out->pushBack('}');
                 i += 2;
                 continue;
             }
@@ -172,7 +172,7 @@ namespace yr {
                     continue;
                 }
             }
-            out->push_back(c);
+            out->pushBack(c);
             ++i;
         }
     }

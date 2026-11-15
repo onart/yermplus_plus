@@ -7,11 +7,11 @@
 
 namespace yr::tool {
 
-    std::string McpBridge::handle(const std::string& line) {
+    String McpBridge::handle(const String& line) {
         const Json m = Json::parse(line.data(), line.size());
         auto dump = [](const Json& j) { return j.dump(); };
-        auto error = [&](const Json& id, int code, const std::string& message, Json data) {
-            Json e = Json{ { "code", code }, { "message", message.c_str() } };
+        auto error = [&](const Json& id, int code, const String& message, Json data) {
+            Json e = Json{ { "code", code }, { "message", message.cStr() } };
             if (!data.isNull()) { e["data"] = std::move(data); }
             return dump(Json{ { "jsonrpc", "2.0" }, { "id", id }, { "error", std::move(e) } });
         };
@@ -21,7 +21,7 @@ namespace yr::tool {
         }
         const bool notification = !m.contains("id");
         const Json id = notification ? Json(nullptr) : m["id"];
-        const std::string method = m["method"].asString();
+        const String method = m["method"].asString();
         const Json params = m.contains("params") && m["params"].isObject() ? m["params"] : Json::object();
         // 판: 2026-07-28 은 요청마다 _meta 에(핸드셰이크 없음)
         const char* VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
@@ -29,7 +29,7 @@ namespace yr::tool {
         if (params.contains("_meta") && params["_meta"].isObject() && params["_meta"].contains(VERSION_KEY)) {
             const Json& v = params["_meta"][VERSION_KEY];
             if (!v.isString() || std::strcmp(v.asString(), STATELESS) != 0) {
-                if (notification) { return std::string(); }
+                if (notification) { return String(); }
                 return error(id, -32022, "unsupported protocol version", Json{ { "supported", Json::array({ STATELESS }) }, { "requested", v } });
             }
             stateless = true;
@@ -50,18 +50,18 @@ namespace yr::tool {
 
         if (method == "initialize") {
             // 판 맞춤: 받는 판이면 그대로, 아니면 가장 새 핸드셰이크 판
-            std::string v = LATEST_HANDSHAKE;
+            String v = LATEST_HANDSHAKE;
             if (params.contains("protocolVersion") && params["protocolVersion"].isString()) {
-                const std::string asked = params["protocolVersion"].asString();
-                if (asked == "2025-11-25" || asked == "2025-06-18" || asked == "2025-03-26") { v = asked; }
+                const String asked = params["protocolVersion"].asString();
+                if (asked == "2025-11-25" || asked == "2025-06-18" || asked == "2025-03-26") { v = asked.clone(); }
             }
-            if (notification) { return std::string(); }
-            return result(Json{ { "protocolVersion", v.c_str() },
+            if (notification) { return String(); }
+            return result(Json{ { "protocolVersion", v.cStr() },
                                 { "capabilities", Json{ { "tools", Json{ { "listChanged", false } } } } },
                                 { "serverInfo", serverInfo },
                                 { "instructions", instructions } });
         }
-        if (method.compare(0, 14, "notifications/") == 0 || notification) { return std::string(); }
+        if (method.startsWith("notifications/") || notification) { return String(); }
         if (method == "ping") { return result(Json::object()); }
         if (method == "server/discover") {
             return result(Json{ { "supportedVersions", Json::array({ STATELESS, "2025-11-25", "2025-06-18", "2025-03-26" }) },
@@ -118,15 +118,15 @@ namespace yr::tool {
         }
         if (method == "tools/call") {
             if (!params.contains("name") || !params["name"].isString()) { return error(id, -32602, "tools/call needs \"name\"", nullptr); }
-            const std::string name = params["name"].asString();
+            const String name = params["name"].asString();
             const Json args = params.contains("arguments") && params["arguments"].isObject() ? params["arguments"] : Json::object();
             Json env = Json{ { "id", next_++ }, { "from", "mcp" } };
-            auto toolError = [&](const std::string& text) {
-                return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", text.c_str() } } }) }, { "isError", true } });
+            auto toolError = [&](const String& text) {
+                return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", text.cStr() } } }) }, { "isError", true } });
             };
             if (name == "stage_query" || name == "stage_operate") {
-                const std::string prefix = name == "stage_query" ? "query." : "op.";
-                if (!args.contains("op") || !args["op"].isString() || std::strncmp(args["op"].asString(), prefix.c_str(), prefix.size()) != 0) {
+                const String prefix = name == "stage_query" ? "query." : "op.";
+                if (!args.contains("op") || !args["op"].isString() || std::strncmp(args["op"].asString(), prefix.cStr(), prefix.size()) != 0) {
                     return toolError("\"op\" must be one of the " + prefix + "* operations");
                 }
                 env["op"] = args["op"];
@@ -142,7 +142,7 @@ namespace yr::tool {
                 env["args"] = Json{ { "base64", true } };
             }
             else { return error(id, -32602, "unknown tool " + name, nullptr); }
-            std::string reply;
+            String reply;
             if (!call_(dump(env), &reply)) { return toolError("the tool is not reachable (closed?)"); }
             Json r = Json::parse(reply.data(), reply.size());
             if (r.isDiscarded() || !r.isObject() || !r.contains("ok")) { return toolError("bad reply from the tool: " + reply.substr(0, 200)); }
@@ -151,10 +151,10 @@ namespace yr::tool {
             if (name == "viewport_capture" && res.isObject() && res.contains("png") && res["png"].isString()) {
                 Json content = Json::array();
                 content.pushBack(Json{ { "type", "image" }, { "data", res["png"] }, { "mimeType", "image/png" } });
-                content.pushBack(Json{ { "type", "text" }, { "text", dump(Json{ { "width", res.value("width", 0) }, { "height", res.value("height", 0) } }).c_str() } });
+                content.pushBack(Json{ { "type", "text" }, { "text", dump(Json{ { "width", res.value("width", 0) }, { "height", res.value("height", 0) } }).cStr() } });
                 return result(Json{ { "content", std::move(content) }, { "isError", false } });
             }
-            return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", dump(res).c_str() } } }) },
+            return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", dump(res).cStr() } } }) },
                                 { "structuredContent", res.isObject() ? res : Json{ { "value", res } } },
                                 { "isError", false } });
         }
@@ -162,10 +162,10 @@ namespace yr::tool {
     }
 
     int McpBridge::runStdio() {
-        std::string line;
+        String line;
         while (ResultOut::readLine(&line)) {
             if (line.empty()) { continue; }
-            const std::string out = handle(line);
+            const String out = handle(line);
             if (!out.empty() && !ResultOut::write(out)) { return 1; }
         }
         return 0;

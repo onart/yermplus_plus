@@ -12,7 +12,7 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 namespace yr {
@@ -25,7 +25,7 @@ namespace yr {
             Array<float> pcm;       // PCM: 스테레오 f32 인터리브
             Array<uint8_t> adpcm;   // ADPCM: yr_adpcm.h 의 블록들
             uint32_t adpcmChannels = 0;   // ADPCM: 1 또는 2
-            std::string path;             // STREAM: 재생마다 여는 asset
+            String path;             // STREAM: 재생마다 여는 asset
             bool packed = false;          // STREAM: path 가 붙인 팩의 (packType, path) 인가(아니면 낱개 파일)
             AssetType packType{};
         };
@@ -766,7 +766,7 @@ namespace yr {
         if (sound.data->storage == SoundStorage::STREAM) {
             ring = std::make_unique<StreamRing>();
             const AssetType packType = sound.data->packType;
-            if (!ring->source.open(sound.data->path.c_str(), state->sampleRate, sound.data->packed ? &packType : nullptr)) { return {}; }
+            if (!ring->source.open(sound.data->path.cStr(), state->sampleRate, sound.data->packed ? &packType : nullptr)) { return {}; }
             ring->length = sound.data->frameCount;
             ring->repeatsLeft = options.repeat;   // 처음 채우기 전에 정해야 짧은 파일도 반복됨
             ring->capacity = state->streamFrames;

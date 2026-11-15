@@ -16,7 +16,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 namespace yr::detail {
@@ -123,7 +123,7 @@ namespace yr::detail {
 
         // ---- 파일 놓기(PC) ----
         /// 끌어다 놓인 파일 경로(UTF-8). takeDroppedFiles 가 꺼냅니다.
-        Array<std::string> droppedFiles;
+        Array<String> droppedFiles;
     };
 
     enum class TouchAction : uint8_t { DOWN, MOVE, UP };

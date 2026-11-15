@@ -7,6 +7,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_log.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_json.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_array.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_string.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_update.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_frame_stats.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_generic_update.cpp

@@ -11,10 +11,10 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- SetFieldCommand
 
-    SetFieldCommand::SetFieldCommand(uint64_t n, std::string p, std::string f, StageValue b, StageValue a)
+    SetFieldCommand::SetFieldCommand(uint64_t n, String p, String f, StageValue b, StageValue a)
         : node(n), part(std::move(p)), field(std::move(f)), before(std::move(b)), after(std::move(a)) {}
 
-    std::unique_ptr<SetFieldCommand> SetFieldCommand::reference(uint64_t n, std::string p, std::string f, uint64_t bs, uint64_t b, uint64_t as,
+    std::unique_ptr<SetFieldCommand> SetFieldCommand::reference(uint64_t n, String p, String f, uint64_t bs, uint64_t b, uint64_t as,
                                                                 uint64_t a) {
         auto c = std::make_unique<SetFieldCommand>(n, std::move(p), std::move(f), StageValue{}, StageValue{});
         c->isReference = true;
@@ -66,14 +66,14 @@ namespace yr::tool {
         return ok;
     }
 
-    std::string SetFieldCommand::toJson() const {
+    String SetFieldCommand::toJson() const {
         Json j = Json::object();
         char hex[17];
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["cmd"] = "setField";
         j["node"] = hex;
-        j["part"] = part.c_str();
-        j["field"] = field.c_str();
+        j["part"] = part.cStr();
+        j["field"] = field.cStr();
         const char* names[2] = { "before", "after" };
         const StageValue* values[2] = { &before, &after };
         const uint64_t targets[2] = { beforeTarget, afterTarget };
@@ -82,16 +82,16 @@ namespace yr::tool {
             const StageValue& v = *values[k];
             if (isReference) {
                 // 대상: "범위/번호"(범위 0 이면 번호만), 빈 참조는 빈 글자
-                std::string t;
+                String t;
                 if (targets[k]) {
                     if (scopes[k]) {
                         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(scopes[k]));
-                        t = std::string(hex) + "/";
+                        t = String(hex) + "/";
                     }
                     std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(targets[k]));
                     t += hex;
                 }
-                j[names[k]] = t.c_str();
+                j[names[k]] = t.cStr();
             }
             else if (v.kind == StageValue::Kind::NUMBERS) {
                 Json a = Json::array();
@@ -100,8 +100,8 @@ namespace yr::tool {
                 else { j[names[k]] = std::move(a); }
             }
             else if (v.kind == StageValue::Kind::BOOL) { j[names[k]] = v.flag; }
-            else if (v.kind == StageValue::Kind::STRING) { j[names[k]] = ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text).c_str(); }
-            else if (v.kind == StageValue::Kind::REF) { j[names[k]] = ("@" + v.text).c_str(); }
+            else if (v.kind == StageValue::Kind::STRING) { j[names[k]] = ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text.clone()).cStr(); }
+            else if (v.kind == StageValue::Kind::REF) { j[names[k]] = ("@" + v.text).cStr(); }
             else { j[names[k]] = nullptr; }
         }
         return j.dump();
@@ -118,7 +118,7 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- SetKeyCommand
 
-    SetKeyCommand::SetKeyCommand(uint64_t n, std::string b, std::string a) : node(n), before(std::move(b)), after(std::move(a)) {}
+    SetKeyCommand::SetKeyCommand(uint64_t n, String b, String a) : node(n), before(std::move(b)), after(std::move(a)) {}
 
     bool SetKeyCommand::apply(StageDoc& doc) {
         const uint32_t at = doc.stage().findId(0, node);
@@ -136,20 +136,20 @@ namespace yr::tool {
         return ok;
     }
 
-    std::string SetKeyCommand::toJson() const {
+    String SetKeyCommand::toJson() const {
         Json j = Json::object();
         char hex[17];
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["cmd"] = "setKey";
         j["node"] = hex;
-        j["before"] = before.c_str();
-        j["after"] = after.c_str();
+        j["before"] = before.cStr();
+        j["after"] = after.cStr();
         return j.dump();
     }
 
     // ---------------------------------------------------------------- InsertCommand
 
-    std::unique_ptr<InsertCommand> InsertCommand::insert(uint64_t parent, uint32_t position, std::string fragment, uint64_t node) {
+    std::unique_ptr<InsertCommand> InsertCommand::insert(uint64_t parent, uint32_t position, String fragment, uint64_t node) {
         auto c = std::make_unique<InsertCommand>();
         c->parent = parent;
         c->position = position;
@@ -185,7 +185,7 @@ namespace yr::tool {
             return true;
         }
         StageRecord record;
-        std::string error;
+        String error;
         if (!doc.parseBound(fragment, &record, &error)) {
             LOGERROR("[tool] insert: fragment", error);
             return false;
@@ -207,7 +207,7 @@ namespace yr::tool {
         return ok;
     }
 
-    std::string InsertCommand::toJson() const {
+    String InsertCommand::toJson() const {
         Json j = Json::object();
         char hex[17];
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
@@ -216,7 +216,7 @@ namespace yr::tool {
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(parent));
         j["parent"] = parent ? hex : "";
         j["position"] = position;
-        j["fragment"] = fragment.c_str();
+        j["fragment"] = fragment.cStr();
         return j.dump();
     }
 
@@ -247,7 +247,7 @@ namespace yr::tool {
         return ok;
     }
 
-    std::string MoveCommand::toJson() const {
+    String MoveCommand::toJson() const {
         Json j = Json::object();
         char hex[17];
         j["cmd"] = "move";
@@ -264,7 +264,7 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- ReplaceCommand
 
-    ReplaceCommand::ReplaceCommand(uint64_t n, std::string w, std::string b, std::string a)
+    ReplaceCommand::ReplaceCommand(uint64_t n, String w, String b, String a)
         : node(n), what(std::move(w)), before(std::move(b)), after(std::move(a)) {}
 
     bool ReplaceCommand::apply(StageDoc& doc) {
@@ -272,7 +272,7 @@ namespace yr::tool {
         const uint32_t at = s.findId(0, node);
         if (at == Stage::NONE) { return false; }
         StageRecord record;
-        std::string error;
+        String error;
         if (!doc.parseBound(after, &record, &error)) {
             LOGERROR("[tool] replace: fragment", error);
             return false;
@@ -305,15 +305,15 @@ namespace yr::tool {
         return ok;
     }
 
-    std::string ReplaceCommand::toJson() const {
+    String ReplaceCommand::toJson() const {
         Json j = Json::object();
         char hex[17];
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["cmd"] = "replace";
         j["node"] = hex;
-        j["what"] = what.c_str();
-        j["before"] = before.c_str();
-        j["after"] = after.c_str();
+        j["what"] = what.cStr();
+        j["before"] = before.cStr();
+        j["after"] = after.cStr();
         return j.dump();
     }
 
@@ -337,13 +337,13 @@ namespace yr::tool {
         return true;
     }
 
-    std::string GroupCommand::toJson() const {
+    String GroupCommand::toJson() const {
         Json j = Json::object();
         j["cmd"] = "group";
-        j["what"] = what.c_str();
+        j["what"] = what.cStr();
         j["commands"] = Json::array();
         for (const std::unique_ptr<Command>& c : commands) {
-            const std::string one = c->toJson();
+            const String one = c->toJson();
             j["commands"].pushBack(Json::parse(one.data(), one.size()));
         }
         return j.dump();
@@ -407,7 +407,7 @@ namespace yr::tool {
         if (hasBefore) { return true; }
         const uint32_t at = doc.stage().findId(0, node);
         if (at == Stage::NONE) { return false; }
-        before = std::string(doc.stage().nodeView(at).key);
+        before = String(doc.stage().nodeView(at).key);
         hasBefore = true;
         return true;
     }
@@ -470,7 +470,7 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- fromJson(T7 — toJson 꼴 그대로)
 
-    std::unique_ptr<Command> Command::fromJson(const std::string& line, const StageRegistry& registry, std::string* error) {
+    std::unique_ptr<Command> Command::fromJson(const String& line, const StageRegistry& registry, String* error) {
         const Json j = Json::parse(line.data(), line.size(), true);
         if (j.isDiscarded()) {
             *error = "command is not JSON";
@@ -479,12 +479,12 @@ namespace yr::tool {
         return fromJson(j, registry, error);
     }
 
-    std::unique_ptr<Command> Command::fromJson(const Json& j, const StageRegistry& registry, std::string* error) {
+    std::unique_ptr<Command> Command::fromJson(const Json& j, const StageRegistry& registry, String* error) {
         if (!j.isObject() || !j.contains("cmd") || !j["cmd"].isString()) {
             *error = "command needs \"cmd\"";
             return nullptr;
         }
-        const std::string cmd = j["cmd"].asString();
+        const String cmd = j["cmd"].asString();
         // 노드 번호: 소문자·대문자 16진 1~16 자(빈 글자는 empty 가 참일 때만 0)
         auto hexId = [&](const char* name, bool required, bool empty, uint64_t* out) {
             *out = 0;
@@ -496,7 +496,7 @@ namespace yr::tool {
                 *error = cmd + ": \"" + name + "\" must be a hex string";
                 return false;
             }
-            const std::string t = j[name].asString();
+            const String t = j[name].asString();
             if (t.empty()) {
                 if (!empty) { *error = cmd + ": \"" + name + "\" is empty"; }
                 return empty;
@@ -521,7 +521,7 @@ namespace yr::tool {
             *out = v;
             return true;
         };
-        auto text = [&](const char* name, bool required, std::string* out) {
+        auto text = [&](const char* name, bool required, String* out) {
             if (!j.contains(name)) {
                 if (required) { *error = cmd + ": missing \"" + name + "\""; }
                 return !required;
@@ -534,7 +534,7 @@ namespace yr::tool {
             return true;
         };
         // 조각: 글자(장 파일 글) 또는 그 JSON 객체
-        auto fragment = [&](const char* name, bool required, std::string* out) {
+        auto fragment = [&](const char* name, bool required, String* out) {
             if (j.contains(name) && j[name].isObject()) {
                 *out = j[name].dump();
                 return true;
@@ -554,7 +554,7 @@ namespace yr::tool {
         };
         uint64_t node = 0;
         if (cmd == "setField") {
-            std::string part, field;
+            String part, field;
             if (!hexId("node", true, false, &node) || !text("part", true, &part) || !text("field", true, &field)) { return nullptr; }
             const StageRegistry::Part* p = registry.find(part);
             const StageFieldDesc* desc = nullptr;
@@ -573,25 +573,25 @@ namespace yr::tool {
                 // 참조: "범위/번호" 16진(빈 글자 = 빈 참조) 또는 "@경로"
                 uint64_t ids[2][2] = {};
                 bool byPath = false;
-                std::string path;
+                String path;
                 const char* names[2] = { "before", "after" };
                 for (int k = 0; k < 2; ++k) {
                     if (!j.contains(names[k])) { continue; }
                     if (!j[names[k]].isString()) {
-                        *error = std::string("setField: reference \"") + names[k] + "\" must be a string";
+                        *error = String("setField: reference \"") + names[k] + "\" must be a string";
                         return nullptr;
                     }
-                    const std::string t = j[names[k]].asString();
+                    const String t = j[names[k]].asString();
                     if (k == 1 && !t.empty() && t[0] == '@') {
                         byPath = true;
                         path = t.substr(1);
                         continue;
                     }
                     const size_t slash = t.find('/');
-                    const std::string parts[2] = { slash == std::string::npos ? std::string() : t.substr(0, slash),
-                                                   slash == std::string::npos ? t : t.substr(slash + 1) };
+                    const String parts[2] = { slash == String::NPOS ? String() : t.substr(0, slash),
+                                                   slash == String::NPOS ? t.clone() : t.substr(slash + 1) };
                     for (int q = 0; q < 2; ++q) {
-                        if (parts[q].empty() && (q == 0 || slash == std::string::npos)) { continue; }
+                        if (parts[q].empty() && (q == 0 || slash == String::NPOS)) { continue; }
                         if (parts[q].empty() || parts[q].size() > 16) {
                             *error = "setField: bad reference " + t;
                             return nullptr;
@@ -608,10 +608,10 @@ namespace yr::tool {
                         ids[k][q] = v;
                     }
                 }
-                auto c = SetFieldCommand::reference(node, part, field, ids[0][0], ids[0][1], ids[1][0], ids[1][1]);
+                auto c = SetFieldCommand::reference(node, std::move(part), std::move(field), ids[0][0], ids[0][1], ids[1][0], ids[1][1]);
                 c->hasBefore = j.contains("before");
                 c->afterByPath = byPath;
-                c->afterPath = path;
+                c->afterPath = std::move(path);
                 return c;
             }
             // 값: 수·수 배열(1~4)·불·글자("@@…" = '@' 로 시작하는 글자, "@…" = REF)·null
@@ -628,14 +628,14 @@ namespace yr::tool {
                 }
                 else if (v.isArray()) {
                     if (v.empty() || v.size() > 4) {
-                        *error = std::string("setField: \"") + names[k] + "\" needs 1 to 4 numbers";
+                        *error = String("setField: \"") + names[k] + "\" needs 1 to 4 numbers";
                         return nullptr;
                     }
                     out.kind = StageValue::Kind::NUMBERS;
                     out.count = uint8_t(v.size());
                     for (size_t i = 0; i < v.size(); ++i) {
                         if (!v.at(i).isNumber()) {
-                            *error = std::string("setField: \"") + names[k] + "\" needs numbers";
+                            *error = String("setField: \"") + names[k] + "\" needs numbers";
                             return nullptr;
                         }
                         out.numbers[i] = v.at(i).asDouble();
@@ -646,7 +646,7 @@ namespace yr::tool {
                     out.flag = v.asBool();
                 }
                 else if (v.isString()) {
-                    const std::string t = v.asString();
+                    const String t = v.asString();
                     if (t.size() >= 2 && t[0] == '@' && t[1] == '@') {
                         out.kind = StageValue::Kind::STRING;
                         out.text = t.substr(1);
@@ -661,25 +661,25 @@ namespace yr::tool {
                     }
                 }
                 else if (!v.isNull()) {
-                    *error = std::string("setField: \"") + names[k] + "\" is not a field value";
+                    *error = String("setField: \"") + names[k] + "\" is not a field value";
                     return nullptr;
                 }
             }
-            auto c = std::make_unique<SetFieldCommand>(node, part, field, values[0], values[1]);
+            auto c = std::make_unique<SetFieldCommand>(node, std::move(part), std::move(field), values[0], values[1]);
             c->hasBefore = j.contains("before");
             return c;
         }
         if (cmd == "setKey") {
-            std::string before, after;
+            String before, after;
             if (!hexId("node", true, false, &node) || !text("before", false, &before) || !text("after", true, &after)) { return nullptr; }
-            auto c = std::make_unique<SetKeyCommand>(node, before, after);
+            auto c = std::make_unique<SetKeyCommand>(node, std::move(before), std::move(after));
             c->hasBefore = j.contains("before");
             return c;
         }
         if (cmd == "insert") {
             uint64_t parent = 0;
             uint32_t pos = 0;
-            std::string frag;
+            String frag;
             if (!hexId("node", false, true, &node) || !hexId("parent", false, true, &parent) || !position("position", &pos) || !fragment("fragment", true, &frag)) {
                 return nullptr;
             }
@@ -701,22 +701,22 @@ namespace yr::tool {
             return c;
         }
         if (cmd == "replace") {
-            std::string what = "replace", before, after;
+            String what = "replace", before, after;
             if (!hexId("node", true, false, &node) || !text("what", false, &what) || !fragment("before", false, &before) || !fragment("after", true, &after)) {
                 return nullptr;
             }
-            auto c = std::make_unique<ReplaceCommand>(node, what, before, after);
+            auto c = std::make_unique<ReplaceCommand>(node, std::move(what), std::move(before), std::move(after));
             c->hasBefore = j.contains("before");
             return c;
         }
         if (cmd == "group") {
-            std::string what = "group";
+            String what = "group";
             if (!text("what", false, &what)) { return nullptr; }
             if (!j.contains("commands") || !j["commands"].isArray()) {
                 *error = "group: \"commands\" must be an array";
                 return nullptr;
             }
-            auto g = std::make_unique<GroupCommand>(what);
+            auto g = std::make_unique<GroupCommand>(std::move(what));
             const Json& list = j["commands"];
             for (size_t i = 0; i < list.size(); ++i) {
                 std::unique_ptr<Command> one = fromJson(list.at(i), registry, error);

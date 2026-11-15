@@ -30,7 +30,7 @@ namespace yr::tool {
 
         HANDLE gOut = nullptr;
         std::mutex gOutMutex;
-        std::string gInBuffer;
+        String gInBuffer;
     }
 
     struct PipeServer::Client {
@@ -38,19 +38,19 @@ namespace yr::tool {
         HANDLE pipe = INVALID_HANDLE_VALUE;
         HANDLE outEvent = nullptr;
         std::mutex outMutex;
-        Array<std::string> outbox;
+        Array<String> outbox;
         std::atomic<bool> alive{ true };
         std::thread thread;
     };
 
     // ---------------------------------------------------------------- PipeServer
 
-    std::string PipeServer::nameFor(const std::string& projectFolder) {
+    String PipeServer::nameFor(const String& projectFolder) {
         std::error_code ec;
-        fs::path p = fs::weakly_canonical(fs::absolute(fs::u8path(projectFolder), ec), ec);
-        std::string s = p.generic_u8string();
+        fs::path p = fs::weakly_canonical(fs::absolute(fs::u8path(projectFolder.cStr()), ec), ec);
+        String s(p.generic_u8string().c_str());
         for (char& c : s) { c = char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); }
-        while (s.size() > 1 && s.back() == '/') { s.pop_back(); }
+        while (s.size() > 1 && s.back() == '/') { s.popBack(); }
         uint64_t h = 14695981039346656037ull;
         for (unsigned char c : s) {
             h ^= c;
@@ -58,15 +58,15 @@ namespace yr::tool {
         }
         char hex[17];
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(h));
-        return std::string("\\\\.\\pipe\\ouroboros-") + hex;
+        return String("\\\\.\\pipe\\ouroboros-") + hex;
     }
 
     PipeServer::~PipeServer() { stop(); }
 
-    bool PipeServer::start(const std::string& name, RequestQueue* queue) {
+    bool PipeServer::start(const String& name, RequestQueue* queue) {
         stop();
         // UTF-8 → UTF-16, 지금 사용자 SID(TOKEN_USER 버퍼째)
-        auto wide = [](const std::string& t) {
+        auto wide = [](const String& t) {
             const int n = t.empty() ? 0 : MultiByteToWideChar(CP_UTF8, 0, t.data(), int(t.size()), nullptr, 0);
             std::wstring w(size_t(n > 0 ? n : 0), L'\0');
             if (n > 0) { MultiByteToWideChar(CP_UTF8, 0, t.data(), int(t.size()), w.data(), n); }
@@ -116,7 +116,7 @@ namespace yr::tool {
             delete sec;
             return false;
         }
-        name_ = name;
+        name_ = name.clone();
         queue_ = queue;
         security_ = sec;
         stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -171,7 +171,7 @@ namespace yr::tool {
                     rov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
                     wov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
                     Array<char> buf(1 << 16);
-                    std::string message;
+                    String message;
                     bool reading = false, open = true;
                     while (open) {
                         if (!reading) {
@@ -197,12 +197,12 @@ namespace yr::tool {
                             else { open = false; }
                         }
                         else if (w == WAIT_OBJECT_0 + 1) {
-                            Array<std::string> out;
+                            Array<String> out;
                             {
                                 std::lock_guard<std::mutex> lock(cp->outMutex);
                                 out.swap(cp->outbox);
                             }
-                            for (const std::string& line : out) {
+                            for (const String& line : out) {
                                 ResetEvent(wov.hEvent);
                                 DWORD n = 0;
                                 BOOL r = WriteFile(cp->pipe, line.data(), DWORD(line.size()), nullptr, &wov);
@@ -269,7 +269,7 @@ namespace yr::tool {
         name_.clear();
     }
 
-    void PipeServer::send(uint64_t client, std::string line) {
+    void PipeServer::send(uint64_t client, String line) {
         std::lock_guard<std::mutex> lock(mutex_);
         for (const std::shared_ptr<Client>& c : clients_) {
             if (c->id != client || !c->alive) { continue; }
@@ -295,10 +295,10 @@ namespace yr::tool {
 
     PipeClient::~PipeClient() { close(); }
 
-    bool PipeClient::connect(const std::string& name, uint32_t waitMs) {
+    bool PipeClient::connect(const String& name, uint32_t waitMs) {
         close();
         // UTF-8 → UTF-16, 지금 사용자 SID(PipeServer::start 와 같음)
-        auto wide = [](const std::string& t) {
+        auto wide = [](const String& t) {
             const int n = t.empty() ? 0 : MultiByteToWideChar(CP_UTF8, 0, t.data(), int(t.size()), nullptr, 0);
             std::wstring w(size_t(n > 0 ? n : 0), L'\0');
             if (n > 0) { MultiByteToWideChar(CP_UTF8, 0, t.data(), int(t.size()), w.data(), n); }
@@ -346,7 +346,7 @@ namespace yr::tool {
         return true;
     }
 
-    bool PipeClient::call(const std::string& request, std::string* reply) {
+    bool PipeClient::call(const String& request, String* reply) {
         reply->clear();
         if (!pipe_) { return false; }
         DWORD n = 0;
@@ -404,11 +404,11 @@ namespace yr::tool {
         if (err && err != INVALID_HANDLE_VALUE) { SetStdHandle(STD_OUTPUT_HANDLE, err); }
     }
 
-    bool ResultOut::write(const std::string& line) {
+    bool ResultOut::write(const String& line) {
         std::lock_guard<std::mutex> lock(gOutMutex);
         HANDLE out = gOut ? gOut : GetStdHandle(STD_OUTPUT_HANDLE);
         if (!out || out == INVALID_HANDLE_VALUE) { return false; }
-        const std::string all = line + "\n";
+        const String all = line + "\n";
         size_t done = 0;
         while (done < all.size()) {
             DWORD n = 0;
@@ -418,14 +418,14 @@ namespace yr::tool {
         return true;
     }
 
-    bool ResultOut::readLine(std::string* line) {
+    bool ResultOut::readLine(String* line) {
         HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
         for (;;) {
             const size_t nl = gInBuffer.find('\n');
-            if (nl != std::string::npos) {
+            if (nl != String::NPOS) {
                 *line = gInBuffer.substr(0, nl);
                 gInBuffer.erase(0, nl + 1);
-                if (!line->empty() && line->back() == '\r') { line->pop_back(); }
+                if (!line->empty() && line->back() == '\r') { line->popBack(); }
                 return true;
             }
             char buf[4096];
@@ -434,7 +434,7 @@ namespace yr::tool {
                 if (gInBuffer.empty()) { return false; }
                 *line = std::move(gInBuffer);
                 gInBuffer.clear();
-                if (!line->empty() && line->back() == '\r') { line->pop_back(); }
+                if (!line->empty() && line->back() == '\r') { line->popBack(); }
                 return true;
             }
             gInBuffer.append(buf, n);

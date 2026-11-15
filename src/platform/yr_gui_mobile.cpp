@@ -6,7 +6,7 @@
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 #include <jni.h>
 #include <memory>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #if defined(YR_USE_GLES3)
 #   include <EGL/egl.h>
@@ -581,7 +581,7 @@ namespace yr {
 
         // 클립보드 요청. ClipboardManager 를 JNI 로 부릅니다(android 10 부터 초점이 있는 앱만 읽을 수 있음 — 못 읽으면 빈 글).
         if(!gui.input->clipboardRequests.empty()){
-            std::string text;
+            String text;
             {
                 JniScope j;
                 JNIEnv* env = j.env;
@@ -633,7 +633,7 @@ namespace yr {
                     env->ReleaseStringChars(str, u);
                 }while(false);
             }
-            detail::deliverClipboard(*gui.input, text.c_str(), text.size());
+            detail::deliverClipboard(*gui.input, text.cStr(), text.size());
             if(!gui.input) return true;   // 콜백이 창을 부순 경우(gui 는 정적이라 읽어도 됨)
         }
 
@@ -767,21 +767,21 @@ namespace yr {
         if(gui.input->composing.empty()) return;
         detail::inputComposition(*gui.input, nullptr, 0, 0);
         const Array<char16_t>& u = gui.imeUnits;
-        std::string text;   // 수정 UTF-8(단위마다 — 서로게이트도 3 바이트씩)
+        String text;   // 수정 UTF-8(단위마다 — 서로게이트도 3 바이트씩)
         for(char16_t c : u){
-            if(c < 0x80 && c != 0) text.push_back(char(c));
+            if(c < 0x80 && c != 0) text.pushBack(char(c));
             else if(c < 0x800){
-                text.push_back(char(0xC0 | (c >> 6)));
-                text.push_back(char(0x80 | (c & 0x3F)));
+                text.pushBack(char(0xC0 | (c >> 6)));
+                text.pushBack(char(0x80 | (c & 0x3F)));
             }
             else{
-                text.push_back(char(0xE0 | (c >> 12)));
-                text.push_back(char(0x80 | ((c >> 6) & 0x3F)));
-                text.push_back(char(0x80 | (c & 0x3F)));
+                text.pushBack(char(0xE0 | (c >> 12)));
+                text.pushBack(char(0x80 | ((c >> 6) & 0x3F)));
+                text.pushBack(char(0x80 | (c & 0x3F)));
             }
         }
         GameTextInputState ns{};
-        ns.text_UTF8 = text.c_str();
+        ns.text_UTF8 = text.cStr();
         ns.text_length = int32_t(text.size());
         ns.selection = { int32_t(u.size()), int32_t(u.size()) };
         ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };

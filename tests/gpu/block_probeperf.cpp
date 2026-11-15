@@ -23,8 +23,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -150,16 +150,16 @@ namespace yr {
             }
 
             static bool parseKnobs(const char* text, Config& c) {
-                std::string s(text);
+                String s(text);
                 size_t at = 0;
                 while (at < s.size()) {
                     size_t end = s.find(',', at);
-                    if (end == std::string::npos) { end = s.size(); }
-                    const std::string kv = s.substr(at, end - at);
+                    if (end == String::NPOS) { end = s.size(); }
+                    const String kv = s.substr(at, end - at);
                     const size_t eq = kv.find('=');
-                    if (eq == std::string::npos) { return false; }
-                    const std::string k = kv.substr(0, eq);
-                    const double v = std::atof(kv.c_str() + eq + 1);
+                    if (eq == String::NPOS) { return false; }
+                    const String k = kv.substr(0, eq);
+                    const double v = std::atof(kv.cStr() + eq + 1);
                     if (k == "tile") { c.budget.tileSize = uint32_t(v); }
                     else if (k == "fraction") { c.budget.updateFraction = float(v); }
                     else if (k == "rays") { c.budget.raysPerProbe = uint32_t(v); }

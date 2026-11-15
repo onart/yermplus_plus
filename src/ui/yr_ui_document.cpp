@@ -15,7 +15,7 @@ namespace yr::ui {
             return Result::NOT_UI;
         }
         bool found = false;
-        const std::string_view ref = t.attributeValue(0, "reference", &found);
+        const StringView ref = t.attributeValue(0, "reference", &found);
         if (found) {
             float wh[2];
             if (Values::parseFloats(ref, wh, 2) != 2 || !(wh[0] > 0) || !(wh[1] > 0)) {
@@ -26,11 +26,11 @@ namespace yr::ui {
             d.referenceHeight_ = wh[1];
         }
         // 겹친 id 는 알리기만 합니다(루트가 앞 것을 씀). 문서는 작아 차례로 봅니다.
-        Array<std::string_view> ids;
+        Array<StringView> ids;
         for (uint32_t i = 1; i < t.nodeCount(); ++i) {
-            const std::string_view id = t.attributeValue(i, "id", &found);
+            const StringView id = t.attributeValue(i, "id", &found);
             if (!found) { continue; }
-            for (std::string_view seen : ids) {
+            for (StringView seen : ids) {
                 if (seen == id) {
                     LOGWITH("ui document: duplicate id", id, "line", t.node(i).line);
                     break;
@@ -45,15 +45,15 @@ namespace yr::ui {
     void Document::dependencies(Array<AssetId>* out) const {
         const XmlTree& t = tree_;
         bool found = false;
-        const std::string_view style = t.attributeValue(0, "style", &found);
+        const StringView style = t.attributeValue(0, "style", &found);
         size_t pos = 0;
-        for (std::string_view w = Values::nextWord(style, &pos); !w.empty(); w = Values::nextWord(style, &pos)) {
+        for (StringView w = Values::nextWord(style, &pos); !w.empty(); w = Values::nextWord(style, &pos)) {
             bool seen = false;
             for (const AssetId& id : *out) { seen = seen || (id.type == AssetType::UI_STYLE && id.path == w); }
-            if (!seen) { out->pushBack(AssetId{ AssetType::UI_STYLE, std::string(w) }); }
+            if (!seen) { out->pushBack(AssetId{ AssetType::UI_STYLE, String(w) }); }
         }
-        const std::string_view strings = t.attributeValue(0, "strings", &found);
-        if (found && !strings.empty()) { out->pushBack(AssetId{ AssetType::STRING_TABLE, std::string(strings) }); }
+        const StringView strings = t.attributeValue(0, "strings", &found);
+        if (found && !strings.empty()) { out->pushBack(AssetId{ AssetType::STRING_TABLE, String(strings) }); }
         for (uint32_t i = 0; i < t.nodeCount(); ++i) {
             const XmlTree::Node& n = t.node(i);
             for (uint32_t a = n.firstAttribute; a < n.firstAttribute + n.attributeCount; ++a) {
@@ -66,14 +66,14 @@ namespace yr::ui {
         styles_.clear();
         strings_ = nullptr;
         bool found = false;
-        const std::string_view style = tree_.attributeValue(0, "style", &found);
+        const StringView style = tree_.attributeValue(0, "style", &found);
         size_t pos = 0;
-        for (std::string_view w = Values::nextWord(style, &pos); !w.empty(); w = Values::nextWord(style, &pos)) {
+        for (StringView w = Values::nextWord(style, &pos); !w.empty(); w = Values::nextWord(style, &pos)) {
             const StyleSheet* s = static_cast<const StyleSheet*>(binding_.find(AssetType::UI_STYLE, w));
             if (!s) { return Result::DEPENDENCY; }
             styles_.pushBack(s);
         }
-        const std::string_view strings = tree_.attributeValue(0, "strings", &found);
+        const StringView strings = tree_.attributeValue(0, "strings", &found);
         if (found && !strings.empty()) {
             strings_ = static_cast<const StringTable*>(binding_.find(AssetType::STRING_TABLE, strings));
             if (!strings_) { return Result::DEPENDENCY; }
@@ -81,7 +81,7 @@ namespace yr::ui {
         return Result::OK;
     }
 
-    const Font* Document::font(std::string_view path) const {
+    const Font* Document::font(StringView path) const {
         if (const void* f = binding_.find(AssetType::FONT, path)) { return static_cast<const Font*>(f); }
         for (const StyleSheet* s : styles_) {
             if (const void* f = s->binding().find(AssetType::FONT, path)) { return static_cast<const Font*>(f); }
@@ -89,7 +89,7 @@ namespace yr::ui {
         return nullptr;
     }
 
-    const Atlas* Document::atlas(std::string_view path) const {
+    const Atlas* Document::atlas(StringView path) const {
         if (const void* a = binding_.find(AssetType::UI_ATLAS, path)) { return static_cast<const Atlas*>(a); }
         for (const StyleSheet* s : styles_) {
             if (const void* a = s->binding().find(AssetType::UI_ATLAS, path)) { return static_cast<const Atlas*>(a); }

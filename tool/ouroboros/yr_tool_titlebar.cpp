@@ -7,7 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string_view>
+#include "../../src/core/yr_string.h"
 
 namespace yr::tool {
 
@@ -28,8 +28,8 @@ namespace yr::tool {
         closeGlyphColor_ = 0xFFFFFFFFu;
         bool found = false;
         for (const char* name : { "button-width", "glyph-color", "hover-color", "press-color", "close-hover-color", "close-glyph-color" }) {
-            const std::string_view n = name;
-            const std::string_view v = property(n, &found);
+            const StringView n = name;
+            const StringView v = property(n, &found);
             if (!found) { continue; }
             float f = 0, c[4];
             bool bad = false;

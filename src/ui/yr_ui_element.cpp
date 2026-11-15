@@ -8,21 +8,21 @@ namespace yr::ui {
     Element::Element() = default;
     Element::~Element() = default;
 
-    bool Element::hasClass(std::string_view name) const {
-        for (std::string_view c : classes_) {
+    bool Element::hasClass(StringView name) const {
+        for (StringView c : classes_) {
             if (c == name) { return true; }
         }
         return false;
     }
 
-    void Element::addClass(std::string_view name) {
+    void Element::addClass(StringView name) {
         if (name.empty() || hasClass(name)) { return; }
         ownedClasses_.emplace_back(name);
         classes_.pushBack(ownedClasses_.back());
         if (root_) { root_->restyle(this); }
     }
 
-    void Element::removeClass(std::string_view name) {
+    void Element::removeClass(StringView name) {
         for (size_t i = 0; i < classes_.size(); ++i) {
             if (classes_[i] != name) { continue; }
             classes_.erase(classes_.begin() + ptrdiff_t(i));
@@ -31,7 +31,7 @@ namespace yr::ui {
         }
     }
 
-    std::string_view Element::property(std::string_view name, bool* found) const {
+    StringView Element::property(StringView name, bool* found) const {
         for (const Property& p : properties_) {
             if (p.name == name) {
                 *found = true;
@@ -42,7 +42,7 @@ namespace yr::ui {
         return {};
     }
 
-    void Element::setProperty(std::string_view name, std::string_view value) {
+    void Element::setProperty(StringView name, StringView value) {
         bool set = false;
         for (auto& kv : sets_) {
             if (kv.first == name) {
@@ -51,7 +51,7 @@ namespace yr::ui {
                 break;
             }
         }
-        if (!set) { sets_.emplace_back(std::string(name), std::string(value)); }
+        if (!set) { sets_.emplace_back(String(name), String(value)); }
         if (root_) { root_->restyle(this); }
     }
 
@@ -125,7 +125,7 @@ namespace yr::ui {
         markDrawDirty();
     }
 
-    Element* Element::addChild(std::string_view type, const Registry* registry) {
+    Element* Element::addChild(StringView type, const Registry* registry) {
         if (!root_) { return nullptr; }
         const Registry& reg = registry ? *registry : *root_->registry_;
         std::unique_ptr<Element> owned = reg.create(type);

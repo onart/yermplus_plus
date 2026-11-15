@@ -13,6 +13,7 @@
 #   include <mutex>
 #   include <set>
 #   include <string>
+#   include "../core/yr_string.h"
 
 namespace yr {
     bool showDebugAlertDialog(const char* file, int line, const char* func, const char* text){
@@ -20,17 +21,17 @@ namespace yr {
         static thread_local bool inDialog = false;
         if(inDialog) return false;
         static std::mutex mutex;   // 여러 스레드의 창이 겹치지 않게 차례로
-        static std::set<std::string>* muted = new std::set<std::string>;   // 다시 보지 않기(파일:줄). 끝까지 둠(정적 소멸 뒤의 알림도 받게)
-        const std::string key = std::string(file) + ':' + std::to_string(line);
+        static std::set<String>* muted = new std::set<String>;   // 다시 보지 않기(파일:줄). 끝까지 둠(정적 소멸 뒤의 알림도 받게)
+        const String key = String(file) + ':' + String::number(line);
         std::lock_guard<std::mutex> lock(mutex);
         if(muted->count(key)) return false;   // 기다리는 사이 다른 스레드가 같은 자리를 껐을 수도 있어 잠근 뒤 봄
         inDialog = true;
 
-        const std::string body = key + "\n" + func + "\n\n" + text;
+        const String body = key + "\n" + func + "\n\n" + text;
         std::wstring wbody;
-        if(const int n = MultiByteToWideChar(CP_UTF8, 0, body.c_str(), -1, nullptr, 0); n > 1){
+        if(const int n = MultiByteToWideChar(CP_UTF8, 0, body.cStr(), -1, nullptr, 0); n > 1){
             wbody.resize(size_t(n - 1));
-            MultiByteToWideChar(CP_UTF8, 0, body.c_str(), -1, wbody.data(), n);
+            MultiByteToWideChar(CP_UTF8, 0, body.cStr(), -1, wbody.data(), n);
         }
 
         // TaskDialogIndirect 는 comctl32 v6 이 있어야 하는데 exe 매니페스트에 없으므로, shell32 의 v6 매니페스트(자원 124)로 활성화 컨텍스트를 만들어
@@ -77,7 +78,7 @@ namespace yr {
             if(SUCCEEDED(taskDialog(&c, &pressed, nullptr, &mute))){
                 shown = true;
                 breakHere = pressed == BREAK_ID;
-                if(mute) muted->insert(key);
+                if(mute) muted->insert(key.clone());
             }
         }
         if(activated) DeactivateActCtx(0, cookie);

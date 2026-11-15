@@ -35,7 +35,7 @@ namespace yr {
             if (!context.descriptor->findTexture(LIT_TEXTURE_KEYS[s])) { continue; }   // 기술에 없는 키는 부르지 않음
             const MaterialTexture* t = table.findTexture(LIT_TEXTURE_KEYS[s]);
             if (!t || !t->baked) { continue; }
-            out->pushBack(AssetId{ AssetType::TEXTURE, t->path });
+            out->pushBack(AssetId{ AssetType::TEXTURE, t->path.clone() });
         }
         return true;
     }

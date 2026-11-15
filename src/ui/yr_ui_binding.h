@@ -6,8 +6,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 #include "../core/yr_asset_manager.h"
@@ -26,19 +25,19 @@ namespace yr::ui {
         template<bool MT> bool bind(const detail::AssetDepsOf<MT>& deps);
 
         /// (type, path) 로 묶인 객체. 없으면 nullptr. path 는 관리자처럼 ASCII 대소문자를 가리지 않고 비교합니다.
-        const void* find(AssetType type, std::string_view path) const;
+        const void* find(AssetType type, StringView path) const;
 
     private:
         struct Entry {
             AssetType type;
-            std::string path;
+            String path;
             const void* object;
         };
         Array<Entry> entries_;
         Array<std::unique_ptr<detail::ErasedRef>> owners_;
         AssetBinding(const AssetBinding&) = delete;
         AssetBinding& operator=(const AssetBinding&) = delete;
-        void add(AssetType type, const std::string& path, const void* object, detail::ErasedRef* owner);
+        void add(AssetType type, StringView path, const void* object, detail::ErasedRef* owner);
     };
 }
 

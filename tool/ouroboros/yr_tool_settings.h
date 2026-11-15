@@ -30,8 +30,8 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #include "yr_tool_camera.h"
 #include "yr_tool_gizmo.h"
@@ -47,7 +47,7 @@ namespace yr::tool {
         float ratio = 0.5f;
         std::unique_ptr<DockNode> first, second;
         // ---- TABS ----
-        Array<std::string> panels;
+        Array<String> panels;
         uint32_t selected = 0;
     };
 
@@ -65,21 +65,21 @@ namespace yr::tool {
         /// 끝낼 때 창이 최대화·전체 화면 창이었는지(전체 화면 창은 보통 사각형이 가장 많이 겹치는 모니터로 되살림).
         bool maximized = false, fullscreen = false;
         std::unique_ptr<DockNode> layout;
-        Array<std::string> recent;
+        Array<String> recent;
         static constexpr size_t MAX_LAST_STAGES = 8;
         struct LastStage {
-            std::string project, stage;
+            String project, stage;
         };
         Array<LastStage> lastStages;
         bool showInfo = true, showWarning = true, showFailure = true;
         enum class Theme : uint8_t { LIGHT, DARK };
         Theme theme = Theme::LIGHT;
         /// 팔레트 자리(JSON 객체 글, 기본 "{}"). 적용은 아직 없음.
-        std::string palette = "{}";
+        String palette = "{}";
         // ---- 뷰포트(T3) ----
         static constexpr size_t MAX_CAMERAS = 8;
         struct CameraEntry {
-            std::string stage;
+            String stage;
             ToolCamera::State state;
         };
         Array<CameraEntry> cameras;
@@ -93,30 +93,30 @@ namespace yr::tool {
         /// 고쳐 쓰기(spec-17 T4): assets/ 를 보다가 다시 구운 팩을 다시 붙이고 바뀐 애셋을 고쳐 씀. "hotReload": true.
         bool hotReload = true;
         /// 게임 빌드(spec-17 T5 P5·P7): VS 설치 폴더 덮어쓰기("visualStudio" — 비면 vswhere 로 엔진과 같은 MSVC 판을 찾음).
-        std::string visualStudio;
+        String visualStudio;
 
         Settings();
         /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래 — log 와 game 탭) | 오른쪽 inspector.
         static std::unique_ptr<DockNode> defaultLayout();
         /// JSON 글을 읽습니다. 틀린 칸은 기본값으로 두고 issues 에 칸 이름을 더합니다. 하나라도 받아들이지 못했으면 false.
-        bool parse(const std::string& text, Array<std::string>* issues);
-        std::string write() const;
+        bool parse(StringView text, Array<String>* issues);
+        String write() const;
         /// 파일에서(없으면 기본값 그대로 true 와 빈 issues). 읽을 수 없거나 parse 가 false 면 false.
-        bool load(const std::string& path, Array<std::string>* issues);
+        bool load(const String& path, Array<String>* issues);
         /// 파일로(폴더가 없으면 만듦).
-        bool save(const std::string& path) const;
+        bool save(const String& path) const;
         /// 앞에 넣고 겹친 것은 빼고 MAX_RECENT 로 자릅니다.
-        void addRecent(const std::string& path);
+        void addRecent(const String& path);
         /// 프로젝트 project(폴더)에서 마지막에 연 장. 없으면 빈 글.
-        std::string lastStage(const std::string& project) const;
+        String lastStage(const String& project) const;
         /// project 의 마지막 장을 stage 로 두고 앞으로(겹친 것은 빼고 MAX_LAST_STAGES 로 자름). 둘 중 하나가 비면 아무 일 없음.
-        void setLastStage(const std::string& project, const std::string& stage);
+        void setLastStage(const String& project, const String& stage);
         /// 장 stage 의 툴 카메라를 앞에 둡니다(겹친 것은 빼고 MAX_CAMERAS 로 자름).
-        void rememberCamera(const std::string& stage, const ToolCamera::State& state);
+        void rememberCamera(const String& stage, const ToolCamera::State& state);
         /// 장 stage 의 툴 카메라. 없으면 nullptr.
-        const ToolCamera::State* camera(const std::string& stage) const;
+        const ToolCamera::State* camera(const String& stage) const;
         /// %APPDATA%/yerm/ouroboros.json(UTF-8). APPDATA 가 없으면 빈 글.
-        static std::string defaultPath();
+        static String defaultPath();
     };
 }
 

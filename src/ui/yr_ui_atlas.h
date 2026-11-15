@@ -13,8 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include <unordered_map>
 #include "../core/yr_array.h"
 
@@ -63,18 +62,18 @@ namespace yr::ui {
         /// 의존을 묶은 뒤(binding 이 찼을 때) 텍스처를 찾고 uv 를 셉니다. 실패하면 TEXTURE.
         Result attachTexture();
 
-        const std::string& texturePath() const noexcept { return texturePath_; }
+        const String& texturePath() const noexcept { return texturePath_; }
         /// 묶인 텍스처. 묶기 전에는 nullptr.
         const Texture* texture() const noexcept { return texture_; }
         /// 이름으로 구획. 없으면 nullptr.
-        const Region* region(std::string_view name) const;
+        const Region* region(StringView name) const;
         const Array<Region>& regions() const noexcept { return regions_; }
         AssetBinding& binding() noexcept { return binding_; }
 
     private:
-        std::string texturePath_;
+        String texturePath_;
         Array<Region> regions_;
-        std::unordered_map<std::string, uint32_t> names_;
+        std::unordered_map<String, uint32_t, StringHash> names_;
         const Texture* texture_ = nullptr;
         AssetBinding binding_;
     };

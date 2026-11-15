@@ -17,7 +17,7 @@
 // 경로 글은 UTF-8 입니다. 파일 읽기·쓰기는 표준 라이브러리(std::filesystem)로 합니다. 예외는 쓰지 않습니다.
 
 #include <cstdint>
-#include <string>
+#include "../../src/core/yr_string.h"
 
 namespace yr::tool {
 
@@ -45,35 +45,35 @@ namespace yr::tool {
         };
 
         /// 프로젝트 폴더(절대 경로, UTF-8). 열거나 만든 뒤 채워집니다.
-        std::string folder;
-        std::string name;
-        std::string assets = "assets", source = "source", code = "code";
+        String folder;
+        String name;
+        String assets = "assets", source = "source", code = "code";
         Build build = Build::STATIC;
         /// 정적 꼴의 게임 exe(빈 글이면 없음 — 저장할 때도 씀 칸을 넣지 않음).
-        std::string gameExe;
+        String gameExe;
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
-        static Result open(const std::string& path, Project* out, std::string* detail);
+        static Result open(const String& path, Project* out, String* detail);
         /// folder 에 기본 꼴 프로젝트를 만듭니다: 폴더·프로젝트 파일(없을 때만)과 빈 assets/·source/·code/(없을 때만). 있는 파일은 덮지 않고,
         /// 프로젝트 파일이 이미 있으면 그것을 엽니다(open 과 같은 결과).
-        static Result create(const std::string& folder, Project* out, std::string* detail);
+        static Result create(const String& folder, Project* out, String* detail);
         /// folder 의 프로젝트 파일로 씁니다(칸 순서는 위 꼴 그대로).
-        Result save(std::string* detail) const;
+        Result save(String* detail) const;
         /// JSON 글(파일 내용)로 / 에서. parse 는 folder 를 건드리지 않습니다.
-        std::string write() const;
-        static Result parse(const std::string& text, const std::string& folderName, Project* out, std::string* detail);
+        String write() const;
+        static Result parse(StringView text, StringView folderName, Project* out, String* detail);
 
         /// 칸의 경로를 폴더 기준으로 푼 절대 경로(UTF-8).
-        std::string assetsPath() const;
-        std::string sourcePath() const;
-        std::string codePath() const;
+        String assetsPath() const;
+        String sourcePath() const;
+        String codePath() const;
         /// gameExe 를 푼 절대 경로(비었으면 빈 글).
-        std::string gameExePath() const;
+        String gameExePath() const;
 
         static const char* resultName(Result r);
         /// Windows 폴더 고르기 대화상자(IFileOpenDialog, FOS_PICKFOLDERS)를 띄워 고른 폴더(절대 경로, UTF-8)를 folder 에 씁니다. 대화상자가
         /// 닫힐 때까지 부른 스레드가 멈춥니다(툴의 New·Open 이 경로 칸이 빈 채로 눌렸을 때). 취소·실패면 false(folder 그대로).
-        static bool pickFolder(const char* title, std::string* folder);
+        static bool pickFolder(const char* title, String* folder);
     };
 }
 

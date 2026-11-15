@@ -22,28 +22,28 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
         constexpr uint32_t GLYPHS = 10000;
         constexpr uint32_t WARM = 5;
 
-        void appendUtf8(std::string* s, uint32_t c) {
-            if (c < 0x80) { s->push_back(char(c)); }
-            else if (c < 0x800) { s->push_back(char(0xC0 | (c >> 6))); s->push_back(char(0x80 | (c & 63))); }
-            else { s->push_back(char(0xE0 | (c >> 12))); s->push_back(char(0x80 | ((c >> 6) & 63))); s->push_back(char(0x80 | (c & 63))); }
+        void appendUtf8(String* s, uint32_t c) {
+            if (c < 0x80) { s->pushBack(char(c)); }
+            else if (c < 0x800) { s->pushBack(char(0xC0 | (c >> 6))); s->pushBack(char(0x80 | (c & 63))); }
+            else { s->pushBack(char(0xE0 | (c >> 12))); s->pushBack(char(0x80 | ((c >> 6) & 63))); s->pushBack(char(0x80 | (c & 63))); }
         }
 
-        std::string makeText(uint32_t seed) {
-            std::string s;
+        String makeText(uint32_t seed) {
+            String s;
             uint32_t r = seed, word = 0, wordLen = 3;
             for (uint32_t n = 0; n < GLYPHS; ++n) {
                 r = r * 1664525u + 1013904223u;
                 const uint32_t k = r >> 8;
                 appendUtf8(&s, k % 7 == 0 ? 'a' + k % 26 : 0xAC00 + k % 11172);
-                if (++word == wordLen) { s.push_back(' '); word = 0; wordLen = 2 + (k >> 4) % 4; }
+                if (++word == wordLen) { s.pushBack(' '); word = 0; wordLen = 2 + (k >> 4) % 4; }
             }
             return s;
         }
@@ -183,7 +183,7 @@ namespace yr {
             Font font;
             const Font* chain[1] = {};
             TextLayoutOptions options;
-            std::string texts[2];
+            String texts[2];
             TextLayout layout;
             Array<std::unique_ptr<Part>> parts;
             Transform2D<> camT;

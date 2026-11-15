@@ -11,17 +11,17 @@
 //   UiSlider·UiInput   수: int32_t·uint32_t·float (UiInput 은 vec2·vec3·vec4 도 — 칸마다 입력칸)
 //   UiCheck            bool
 //   UiDropdown         열거형(이름은 enumNames 표 — magic_enum 안 씀)
-//   UiText             std::string
+//   UiText             String
 //   UiTrigger          트리거(M 의 버튼). 장 칸 형식에는 없어 장 칸에 쓰면 컴파일 오류
 //   UiColor            vec4(선형 RGBA, 표시는 sRGB)
 // 힌트가 없으면(DEFAULT) 편집기가 형식별 기본을 씁니다(숫자 입력칸·체크·벡터 칸 여럿·쿼터니언은 오일러·문자열 입력칸·enum 드롭다운 등).
 // 힌트는 게임 빌드에도 늘 남습니다(칸마다 작은 구조체 하나 — 사용자 2026-11-13).
 
 #include <cstdint>
-#include <string>
 #include <type_traits>
 
 #include "../math/yr_math.h"
+#include "yr_string.h"
 
 namespace yr {
 
@@ -100,7 +100,7 @@ namespace yr {
         static constexpr bool value = std::is_enum_v<U>;
     };
     template<class U> struct UiHintFits<UiText, U> {
-        static constexpr bool value = std::is_same_v<U, std::string>;
+        static constexpr bool value = std::is_same_v<U, String>;
     };
     template<class U> struct UiHintFits<UiTrigger, U> {
         static constexpr bool value = std::is_same_v<U, UiTriggerValue>;

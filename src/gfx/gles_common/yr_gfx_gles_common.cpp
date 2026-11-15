@@ -11,7 +11,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
-#include <string>
+#include "../../core/yr_string.h"
 #include "../../core/yr_array.h"
 
 // EXT_texture_filter_anisotropic(GLES3/gl3.h 에는 없음)
@@ -1147,9 +1147,9 @@ namespace yr {
         if(ok != GL_TRUE) {   // 도구가 glslang 으로 검사했으므로 드라이버 차이·버그입니다
             GLint logLength = 0;
             glGetShaderiv(m->shader, GL_INFO_LOG_LENGTH, &logLength);
-            std::string log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(std::max(logLength, 1)), '\0');
             glGetShaderInfoLog(m->shader, GLsizei(log.size()), nullptr, &log[0]);
-            LOGWITH("GLES shader compile failed:", log.c_str());
+            LOGWITH("GLES shader compile failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
             return {};
         }
@@ -1169,9 +1169,9 @@ namespace yr {
                 if(fetchOk != GL_TRUE) {
                     GLint logLength = 0;
                     glGetShaderiv(m->fetchShader, GL_INFO_LOG_LENGTH, &logLength);
-                    std::string log(size_t(std::max(logLength, 1)), '\0');
+                    String log(size_t(std::max(logLength, 1)), '\0');
                     glGetShaderInfoLog(m->fetchShader, GLsizei(log.size()), nullptr, &log[0]);
-                    LOGWITH("GLES framebuffer fetch shader compile failed (merged chain pipelines will refuse it):", log.c_str());
+                    LOGWITH("GLES framebuffer fetch shader compile failed (merged chain pipelines will refuse it):", log.cStr());
                     glDeleteShader(m->fetchShader);
                     m->fetchShader = 0;
                 }
@@ -1606,9 +1606,9 @@ namespace yr {
         if(linked != GL_TRUE) {
             GLint logLength = 0;
             glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
-            std::string log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(std::max(logLength, 1)), '\0');
             glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, &log[0]);
-            LOGWITH("GLES program link failed:", log.c_str());
+            LOGWITH("GLES program link failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
             return {};
         }
@@ -1626,9 +1626,9 @@ namespace yr {
                 const uint32_t n = kind == 0 ? statics : dynamics;
                 const uint32_t binding = kind == 0 ? 0 : (statics ? 1 : 0);
                 for(uint32_t k = 0; k < n; ++k) {
-                    std::string name = "yr_s" + std::to_string(s) + "_b" + std::to_string(binding);
-                    if(n > 1) name += "[" + std::to_string(k) + "]";
-                    const GLuint index = glGetUniformBlockIndex(p->program, name.c_str());
+                    String name = "yr_s" + String::number(s) + "_b" + String::number(binding);
+                    if(n > 1) name += "[" + String::number(k) + "]";
+                    const GLuint index = glGetUniformBlockIndex(p->program, name.cStr());
                     if(index == GL_INVALID_INDEX) continue;   // 두 단계 모두 쓰지 않아 링크가 지움
                     if(nextPoint >= uint32_t(ctx->maxUboBindings)) {
                         detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOURCE_LIMIT);
@@ -1643,7 +1643,7 @@ namespace yr {
         // 결합 샘플러: 이름이 쌍의 내용이라 두 단계의 같은 쌍은 한 유니폼입니다(유닛 하나). 샘플러 유니폼 값은 프로그램을 쓰는 중에만 넣을 수 있음
         if(ctx->program != p->program) glUseProgram(p->program);
         uint32_t nextUnit = 0;
-        Array<std::string> assigned;   // 앞 단계에서 이미 유닛을 매긴 쌍의 이름
+        Array<String> assigned;   // 앞 단계에서 이미 유닛을 매긴 쌍의 이름
         for(const ShaderModuleObject* m : modules) {
             if(!m) continue;
             for(const ShaderCombinedPair& pair : m->pairs) {
@@ -1652,12 +1652,12 @@ namespace yr {
                 uint32_t inputBinding = 0;
                 for(uint32_t t = 0; t < static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT); ++t) inputBinding += ts.count[t] ? 1u : 0u;
                 const bool input = ts.count[static_cast<uint32_t>(ShaderResourceType::INPUT_ATTACHMENT)] && pair.textureBinding == inputBinding;
-                std::string name = "yr_cs_t" + std::to_string(pair.textureSet) + "_" + std::to_string(pair.textureBinding);
-                name += pair.samplerSet == SHADER_NO_REGISTER ? std::string("_n")
-                    : "_s" + std::to_string(pair.samplerSet) + "_" + std::to_string(pair.samplerBinding);
+                String name = "yr_cs_t" + String::number(pair.textureSet) + "_" + String::number(pair.textureBinding);
+                name += pair.samplerSet == SHADER_NO_REGISTER ? String("_n")
+                    : "_s" + String::number(pair.samplerSet) + "_" + String::number(pair.samplerBinding);
                 if(std::find(assigned.begin(), assigned.end(), name) != assigned.end()) continue;
-                assigned.pushBack(name);
-                const GLint location = glGetUniformLocation(p->program, name.c_str());
+                assigned.pushBack(name.clone());
+                const GLint location = glGetUniformLocation(p->program, name.cStr());
                 if(location < 0) continue;   // 링크가 지운 것
                 if(nextUnit + pair.arraySize > uint32_t(ctx->maxUnits)) {
                     glUseProgram(ctx->program);

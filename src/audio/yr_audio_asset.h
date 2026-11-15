@@ -65,7 +65,7 @@ namespace yr {
         static constexpr bool STREAMED = true;
         using Staged = Sound;
         static bool open(const AssetId& id, Staged* out, uint32_t*) {
-            *out = Sound::load(id.type, id.path.c_str(), SoundStorage::STREAM);
+            *out = Sound::load(id.type, id.path.cStr(), SoundStorage::STREAM);
             return static_cast<bool>(*out);
         }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, StreamSound* out, uint32_t*) {

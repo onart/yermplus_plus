@@ -605,7 +605,7 @@ namespace yr {
         return *this;
     }
 
-    BigInt BigInt::fromDecimal(std::string_view s) {
+    BigInt BigInt::fromDecimal(StringView s) {
         BigInt x;
         const bool neg = !s.empty() && s[0] == '-';
         const size_t start = neg ? 1 : 0;
@@ -713,7 +713,7 @@ namespace yr {
         return sign_ == NEG ? -mag : mag;
     }
 
-    std::string BigInt::toDecimal() const {
+    String BigInt::toDecimal() const {
         if (sign_ == ERR) { return "nan"; }
         if (size_ == 0) { return "0"; }
         if (size_ <= 2) {
@@ -722,10 +722,10 @@ namespace yr {
             int k = 0;
             uint64_t v = low64();
             do { buf[k++] = char('0' + v % 10); v /= 10; } while (v != 0);
-            std::string out;
+            String out;
             out.reserve(size_t(k) + 1);
-            if (sign_ == NEG) { out.push_back('-'); }
-            while (k > 0) { out.push_back(buf[--k]); }
+            if (sign_ == NEG) { out.pushBack('-'); }
+            while (k > 0) { out.pushBack(buf[--k]); }
             return out;
         }
         // 10^9 로 위에서부터 나눠 조각을 아래 자리부터 모음. 조각 수 상한: 자리·32·log10(2)/9 + 1.
@@ -751,7 +751,7 @@ namespace yr {
             chunks[nc++] = uint32_t(rem);
             while (n != 0 && t[n - 1] == 0) { --n; }
         }
-        std::string out;
+        String out;
         out.resize(size_t(nc) * 9 + 1);
         char* o = out.data();
         if (sign_ == NEG) { *o++ = '-'; }

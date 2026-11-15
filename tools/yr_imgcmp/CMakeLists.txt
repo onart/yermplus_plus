@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.21)
 # 산출물: build/tools/yr_imgcmp/bin/yr_imgcmp(.exe). scripts/gputest.bat·.sh 가 씁니다(없으면 먼저 빌드합니다).
 #
 # 외부 소스: stb/stb_image_write.h v1.02(glfw deps 와 같은 판) — 차 이미지 PNG 쓰기.
-# 파일 형식 머리는 tests/gpu/yr_gputest_image.h 를 함께 씁니다(엔진 헤더는 src/core/yr_array.h 하나 — yr_array.cpp·yr_log.cpp 를 함께 짓습니다).
+# 파일 형식 머리는 tests/gpu/yr_gputest_image.h 를 함께 씁니다(엔진 헤더는 src/core/yr_array.h·yr_string.h — yr_array.cpp·yr_log.cpp·yr_string.cpp 를 함께 짓습니다).
 
 if(POLICY CMP0091)
     cmake_policy(SET CMP0091 NEW)
@@ -38,7 +38,7 @@ get_filename_component(YRIC_FORMAT ${CMAKE_CURRENT_LIST_DIR}/../../tests/gpu ABS
 get_filename_component(YRIC_ENGINE_CORE ${CMAKE_CURRENT_LIST_DIR}/../../src/core ABSOLUTE)
 
 add_executable(yr_imgcmp yr_imgcmp.cpp ${YRIC_FORMAT}/yr_gputest_image.h
-    ${YRIC_ENGINE_CORE}/yr_array.cpp ${YRIC_ENGINE_CORE}/yr_log.cpp)
+    ${YRIC_ENGINE_CORE}/yr_array.cpp ${YRIC_ENGINE_CORE}/yr_log.cpp ${YRIC_ENGINE_CORE}/yr_string.cpp)
 target_include_directories(yr_imgcmp PRIVATE ${YRIC_FORMAT} ${YRIC_ENGINE_CORE})
 target_include_directories(yr_imgcmp SYSTEM PRIVATE ${YRIC_EXT}/stb)
 if(MSVC)

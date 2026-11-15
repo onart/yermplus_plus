@@ -24,7 +24,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
 
 namespace yr {

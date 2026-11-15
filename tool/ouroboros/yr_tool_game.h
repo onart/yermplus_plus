@@ -19,9 +19,9 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     class StageRegistry;
@@ -42,7 +42,7 @@ namespace yr::tool {
 
         /// dll(UTF-8 경로)을 임시 이름으로 복사해 올립니다. 실패면 reason 에 까닭(알림 "Game DLL not loaded: <까닭>")과 false —
         /// 판이 다르면 abi() 에 그 판이 남습니다. 이미 올렸으면 먼저 내리십시오.
-        bool load(const std::string& dll, std::string* reason);
+        bool load(const String& dll, String* reason);
         /// 엔진이 쥔 이 모듈의 함수 포인터를 지우고(detail::forgetModuleCode) FreeLibrary, 사본을 지웁니다. 이 모듈이 만든 엔티티·Manager 가
         /// 수거된 뒤(장 닫기 → 한 프레임)에 tick 스레드에서 부르십시오. 올린 것이 없으면 아무것도 하지 않습니다.
         void unload();
@@ -52,7 +52,7 @@ namespace yr::tool {
         /// 마지막으로 읽은 게임 DLL 의 엔진 판(없으면 0).
         uint32_t abi() const noexcept { return abi_; }
         /// 올린(또는 마지막으로 올리려 한) 원본 경로.
-        const std::string& dll() const noexcept { return dll_; }
+        const String& dll() const noexcept { return dll_; }
 
         /// pid(0 이면 이 프로세스)의 임시 폴더(%TEMP%\ouroboros\<pid>)를 지웁니다(그 프로세스가 올린 모듈이 없어야 다 지워짐).
         static void removeTemp(uint32_t pid = 0);
@@ -63,7 +63,7 @@ namespace yr::tool {
         void* module_ = nullptr;
         GameParts parts_ = nullptr;
         uint32_t abi_ = 0;
-        std::string dll_, copy_;
+        String dll_, copy_;
     };
 
     class ChildProcess {
@@ -75,9 +75,9 @@ namespace yr::tool {
 
         /// commandLine(UTF-8, CreateProcess 의 명령줄 그대로)을 workDir 에서 띄웁니다. 콘솔 창은 띄우지 않습니다(자식의 창은 뜸).
         /// 실패면 reason 과 false. 이미 돌고 있으면 false.
-        bool start(const std::string& commandLine, const std::string& workDir, std::string* reason);
+        bool start(const String& commandLine, const String& workDir, String* reason);
         /// 새로 온 줄(끝의 CR·LF 뺌)을 out 뒤에 붙입니다.
-        void drain(Array<std::string>* out);
+        void drain(Array<String>* out);
         /// 띄웠고 아직 끝나지 않았으면 true.
         bool running() const;
         /// 끝났고 출력도 다 읽었으면 true 와 종료 코드(한 번 true 를 돌려준 뒤에는 빈 상태로 돌아감).
@@ -97,8 +97,8 @@ namespace yr::tool {
         std::thread reader_;
         std::atomic<bool> eof_{ false };
         std::mutex mutex_;
-        Array<std::string> lines_;
-        std::string partial_;
+        Array<String> lines_;
+        String partial_;
     };
 
     class GameBuild {
@@ -117,16 +117,16 @@ namespace yr::tool {
         };
         struct Plan {
             /// 프로젝트 code/ 폴더(CMakeLists.txt 가 있는 곳).
-            std::string code;
+            DeepCopyString code;
             /// 빌드 폴더.
-            std::string build;
+            DeepCopyString build;
             /// 툴 exe 폴더(yerm_engine.cmake 가 있는 곳 — -DYERM_ENGINE_DIR).
-            std::string engineDir;
-            std::string backend;
+            DeepCopyString engineDir;
+            DeepCopyString backend;
             /// "Debug" 또는 "Release".
-            std::string config;
+            DeepCopyString config;
             /// 설정 "visualStudio"(VS 설치 폴더). 비면 vswhere.
-            std::string visualStudio;
+            DeepCopyString visualStudio;
         };
 
         GameBuild() = default;
@@ -137,16 +137,16 @@ namespace yr::tool {
         /// 빌드를 시작합니다(돌고 있으면 false).
         bool start(const Plan& plan);
         /// 새 출력 줄을 out 에 붙이고 지금 결과를 돌려줍니다(끝났으면 OK·NO_VS·VS_VERSION·FAILED — 다음 start 까지 그대로).
-        Result poll(Array<std::string>* out);
+        Result poll(Array<String>* out);
         /// NO_VS·VS_VERSION·FAILED 의 세부(찾은 판·까닭), OK 면 지은 DLL 경로.
-        const std::string& detail() const noexcept { return detail_; }
+        const String& detail() const noexcept { return detail_; }
         /// 돌고 있으면 끝내고(작업 개체째) 스레드를 기다립니다.
         void stop();
 
         /// 이 툴을 지은 MSVC 판("14.<_MSC_VER - 1900>").
-        static std::string engineMsvc();
+        static String engineMsvc();
         /// 이 exe 의 폴더(UTF-8 — yerm_engine.cmake·호스트 exe 가 있는 곳).
-        static std::string exeFolder();
+        static String exeFolder();
 
     private:
         void run(Plan plan);
@@ -155,8 +155,8 @@ namespace yr::tool {
         std::atomic<bool> stopping_{ false };
         std::atomic<Result> result_{ Result::NONE };
         std::mutex mutex_;
-        Array<std::string> lines_;
-        std::string detail_, pendingDetail_;
+        Array<String> lines_;
+        String detail_, pendingDetail_;
         ChildProcess child_;
     };
 }

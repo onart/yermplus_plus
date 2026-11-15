@@ -33,8 +33,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -269,12 +269,12 @@ namespace yr {
                 const ModelAsset& m = *h.model;
                 Array<AssetReceipt<MeshAsset>> meshSlots(m.meshCount());
                 Array<AssetReceipt<LitMaterial>> matSlots(m.slotCount());
-                for (uint32_t i = 0; i < m.meshCount(); ++i) { assets.order<MeshAsset>(m.mesh(i).path.c_str(), &meshSlots[i]); }
-                for (uint32_t i = 0; i < m.slotCount(); ++i) { assets.order<LitMaterial>(m.slotPath(i).c_str(), &matSlots[i]); }
+                for (uint32_t i = 0; i < m.meshCount(); ++i) { assets.order<MeshAsset>(m.mesh(i).path.cStr(), &meshSlots[i]); }
+                for (uint32_t i = 0; i < m.slotCount(); ++i) { assets.order<LitMaterial>(m.slotPath(i).cStr(), &matSlots[i]); }
                 for (uint32_t i = 0; i < m.meshCount(); ++i) {
                     assets.wait(meshSlots[i].order());
                     if (meshSlots[i].status() != AssetReceipt<MeshAsset>::Status::RECEIVED) {
-                        YR_LOG("[mesh] %s: result %u detail %u\n", m.mesh(i).path.c_str(), unsigned(meshSlots[i].result()), meshSlots[i].detail());
+                        YR_LOG("[mesh] %s: result %u detail %u\n", m.mesh(i).path.cStr(), unsigned(meshSlots[i].result()), meshSlots[i].detail());
                         return false;
                     }
                     h.meshes.pushBack(meshSlots[i].ref());
@@ -282,7 +282,7 @@ namespace yr {
                 for (uint32_t i = 0; i < m.slotCount(); ++i) {
                     assets.wait(matSlots[i].order());
                     if (matSlots[i].status() != AssetReceipt<LitMaterial>::Status::RECEIVED) {
-                        YR_LOG("[mesh] %s: result %u detail %u (gfx %u reason %u)\n", m.slotPath(i).c_str(), unsigned(matSlots[i].result()), matSlots[i].detail(),
+                        YR_LOG("[mesh] %s: result %u detail %u (gfx %u reason %u)\n", m.slotPath(i).cStr(), unsigned(matSlots[i].result()), matSlots[i].detail(),
                                unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                         return false;
                     }
@@ -292,8 +292,8 @@ namespace yr {
                 // 도구가 구운 꼴 = 런타임 파서가 센 기술의 꼴
                 for (uint32_t i = 0; i < m.meshCount(); ++i) {
                     if (h.meshes[i]->vertexLayout() != h.descriptor->vertexLayout()) {
-                        YR_LOG("[mesh] %s: vertex layout (stride %u) differs from descriptor %s (stride %u)\n", m.mesh(i).path.c_str(),
-                               unsigned(h.meshes[i]->vertexLayout().stride), h.descriptor->name().c_str(), unsigned(h.descriptor->vertexLayout().stride));
+                        YR_LOG("[mesh] %s: vertex layout (stride %u) differs from descriptor %s (stride %u)\n", m.mesh(i).path.cStr(),
+                               unsigned(h.meshes[i]->vertexLayout().stride), h.descriptor->name().cStr(), unsigned(h.descriptor->vertexLayout().stride));
                         return false;
                     }
                 }

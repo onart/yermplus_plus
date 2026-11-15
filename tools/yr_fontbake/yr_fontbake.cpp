@@ -35,6 +35,7 @@
 
 #include "yr_array.h"
 #include "yr_font_format.h"
+#include "yr_string.h"
 
 #include <algorithm>
 #include <atomic>
@@ -83,11 +84,11 @@ namespace yrfb {
     };
 
     struct Args {
-        std::string input;
-        std::string output;
-        std::string header;
-        std::string symbol;
-        std::string depfile;
+        yr::String input;
+        yr::String output;
+        yr::String header;
+        yr::String symbol;
+        yr::String depfile;
     };
 
     int usage() {
@@ -99,10 +100,10 @@ namespace yrfb {
 
     bool parseArgs(int argc, char** argv, Args* a) {
         for(int i = 1; i < argc; ++i) {
-            std::string s = argv[i];
-            auto next = [&](std::string* v) {
+            yr::String s = argv[i];
+            auto next = [&](yr::String* v) {
                 if(i + 1 >= argc) {
-                    std::fprintf(stderr, "yr_fontbake: %s 뒤에 값이 없습니다.\n", s.c_str());
+                    std::fprintf(stderr, "yr_fontbake: %s 뒤에 값이 없습니다.\n", s.cStr());
                     return false;
                 }
                 *v = argv[++i];
@@ -113,14 +114,14 @@ namespace yrfb {
             else if(s == "--symbol") { if(!next(&a->symbol)) { return false; } }
             else if(s == "--depfile") { if(!next(&a->depfile)) { return false; } }
             else if(!s.empty() && s[0] == '-') {
-                std::fprintf(stderr, "yr_fontbake: 모르는 옵션 %s\n", s.c_str());
+                std::fprintf(stderr, "yr_fontbake: 모르는 옵션 %s\n", s.cStr());
                 return false;
             }
             else if(!a->input.empty()) {
-                std::fprintf(stderr, "yr_fontbake: 설정은 하나만 받습니다(%s).\n", s.c_str());
+                std::fprintf(stderr, "yr_fontbake: 설정은 하나만 받습니다(%s).\n", s.cStr());
                 return false;
             }
-            else { a->input = s; }
+            else { a->input = std::move(s); }
         }
         if(a->input.empty() || a->output.empty()) { return false; }
         if(a->header.empty() != a->symbol.empty()) {
@@ -141,18 +142,18 @@ namespace yrfb {
 
     // ---------------------------------------------------------------- 설정 읽기
 
-    std::string trim(const std::string& s) {
+    yr::String trim(yr::StringView s) {
         size_t b = 0, e = s.size();
         while(b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) { ++b; }
         while(e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) { --e; }
-        return s.substr(b, e - b);
+        return yr::String(s.substr(b, e - b));
     }
 
-    bool parseUint(const std::string& t, uint32_t* out) {
-        std::string s = trim(t);
+    bool parseUint(yr::StringView t, uint32_t* out) {
+        yr::String s = trim(t);
         int base = 10;
-        if(s.size() > 2 && (s.compare(0, 2, "0x") == 0 || s.compare(0, 2, "0X") == 0)) { s = s.substr(2); base = 16; }
-        else if(s.size() > 2 && (s.compare(0, 2, "U+") == 0 || s.compare(0, 2, "u+") == 0)) { s = s.substr(2); base = 16; }
+        if(s.size() > 2 && (s.startsWith("0x") || s.startsWith("0X"))) { s = s.substr(2); base = 16; }
+        else if(s.size() > 2 && (s.startsWith("U+") || s.startsWith("u+"))) { s = s.substr(2); base = 16; }
         if(s.empty() || s.size() > 10) { return false; }
         uint64_t v = 0;
         for(char c : s) {
@@ -169,7 +170,7 @@ namespace yrfb {
     }
 
     // UTF-8 → 코드 포인트. 잘못된 바이트 열이면 false.
-    bool decodeUtf8(const std::string& s, yr::Array<uint32_t>* out) {
+    bool decodeUtf8(yr::StringView s, yr::Array<uint32_t>* out) {
         for(size_t i = 0; i < s.size();) {
             const uint8_t c = uint8_t(s[i]);
             uint32_t cp, n;
@@ -192,53 +193,53 @@ namespace yrfb {
         return true;
     }
 
-    bool parseSettings(const std::string& path, Settings* st, yr::Array<uint32_t>* codepoints) {
+    bool parseSettings(const yr::String& path, Settings* st, yr::Array<uint32_t>* codepoints) {
         yr::Array<uint8_t> bytes;
-        if(!readFile(path, &bytes)) {
-            std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
+        if(!readFile(path.cStr(), &bytes)) {
+            std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.cStr());
             return false;
         }
         std::string text(bytes.begin(), bytes.end());
         if(text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) { text = text.substr(3); }
-        std::set<std::string> seen;
+        std::set<yr::String> seen;
         std::istringstream in(text);
         std::string line;
         int lineNo = 0;
         auto fail = [&](const char* what) {
-            std::fprintf(stderr, "%s:%d: %s\n", path.c_str(), lineNo, what);
+            std::fprintf(stderr, "%s:%d: %s\n", path.cStr(), lineNo, what);
             return false;
         };
-        auto onOff = [&](const std::string& v, bool* out) {
+        auto onOff = [&](yr::StringView v, bool* out) {
             if(v == "on") { *out = true; return true; }
             if(v == "off") { *out = false; return true; }
             return fail("on 또는 off 여야 합니다.");
         };
         while(std::getline(in, line)) {
             ++lineNo;
-            const std::string t = trim(line);
+            const yr::String t = trim(yr::StringView(line.data(), line.size()));
             if(t.empty() || t[0] == '#') { continue; }
             const size_t eq = t.find('=');
-            if(eq == std::string::npos) { return fail("`키 = 값` 꼴이 아닙니다."); }
-            const std::string key = trim(t.substr(0, eq));
-            const std::string val = trim(t.substr(eq + 1));
+            if(eq == yr::String::NPOS) { return fail("`키 = 값` 꼴이 아닙니다."); }
+            const yr::String key = trim(t.substr(0, eq));
+            const yr::String val = trim(t.substr(eq + 1));
             const bool repeatable = key == "ranges" || key == "chars" || key == "bitmap" || key == "sdf";
-            if(!repeatable && !seen.insert(key).second) { return fail("같은 키가 두 번 나옵니다."); }
+            if(!repeatable && !seen.insert(key.clone()).second) { return fail("같은 키가 두 번 나옵니다."); }
             if(key == "font") {
                 if(val.empty()) { return fail("경로가 비었습니다."); }
-                st->font = fs::u8path(val);
-                if(st->font.is_relative()) { st->font = fs::u8path(path).parent_path() / st->font; }
+                st->font = fs::u8path(val.cStr());
+                if(st->font.is_relative()) { st->font = fs::u8path(path.cStr()).parent_path() / st->font; }
             }
             else if(key == "face") { if(!parseUint(val, &st->face)) { return fail("숫자가 아닙니다."); } }
             else if(key == "ranges") {
-                std::istringstream items(val);
-                std::string item;
+                std::istringstream items(std::string(val.data(), val.size()));
+                std::string piece;
                 bool any = false;
-                while(std::getline(items, item, ',')) {
-                    item = trim(item);
+                while(std::getline(items, piece, ',')) {
+                    const yr::String item = trim(yr::StringView(piece.data(), piece.size()));
                     if(item.empty()) { continue; }
                     const size_t dash = item.find('-');
                     uint32_t a = 0, b = 0;
-                    if(dash == std::string::npos) {
+                    if(dash == yr::String::NPOS) {
                         if(!parseUint(item, &a)) { return fail("범위를 읽을 수 없습니다."); }
                         b = a;
                     }
@@ -256,14 +257,14 @@ namespace yrfb {
                 for(uint32_t cp : cps) { if(cp != ' ' && cp != '\t') { codepoints->pushBack(cp); } }
             }
             else if(key == "bitmap" || key == "sdf") {
-                std::string v = val;
+                yr::String v = val.clone();
                 std::replace(v.begin(), v.end(), ',', ' ');
-                std::istringstream items(v);
+                std::istringstream items(std::string(v.data(), v.size()));
                 std::string item;
                 bool any = false;
                 while(items >> item) {
                     uint32_t size;
-                    if(!parseUint(item, &size) || size == 0 || size > 4096) { return fail("크기는 1~4096 의 정수입니다."); }
+                    if(!parseUint(yr::StringView(item.data(), item.size()), &size) || size == 0 || size > 4096) { return fail("크기는 1~4096 의 정수입니다."); }
                     st->strikes.pushBack({ key == "bitmap" ? yr::FontStrikeMode::BITMAP : yr::FontStrikeMode::SDF, size });
                     any = true;
                 }
@@ -287,9 +288,9 @@ namespace yrfb {
             else if(key == "kerning") { if(!onOff(val, &st->kerning)) { return false; } }
             else { return fail("모르는 키입니다."); }
         }
-        if(st->font.empty()) { std::fprintf(stderr, "%s: font 가 없습니다.\n", path.c_str()); return false; }
-        if(st->ranges.empty() && codepoints->empty()) { std::fprintf(stderr, "%s: ranges·chars 가 없습니다.\n", path.c_str()); return false; }
-        if(st->strikes.empty()) { std::fprintf(stderr, "%s: bitmap·sdf 굽기가 없습니다.\n", path.c_str()); return false; }
+        if(st->font.empty()) { std::fprintf(stderr, "%s: font 가 없습니다.\n", path.cStr()); return false; }
+        if(st->ranges.empty() && codepoints->empty()) { std::fprintf(stderr, "%s: ranges·chars 가 없습니다.\n", path.cStr()); return false; }
+        if(st->strikes.empty()) { std::fprintf(stderr, "%s: bitmap·sdf 굽기가 없습니다.\n", path.cStr()); return false; }
         for(const auto& r : st->ranges) {
             for(uint64_t cp = r.first; cp <= r.second; ++cp) { codepoints->pushBack(uint32_t(cp)); }
         }
@@ -527,13 +528,13 @@ namespace yrfb {
         o.insert(o.end(), p, p + v.size() * sizeof(T));
     }
 
-    bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<std::string>* deps) {
+    bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<yr::String>* deps) {
         const auto t0 = std::chrono::steady_clock::now();
         Settings st;
         yr::Array<uint32_t> codepoints;
         if(!parseSettings(args.input, &st, &codepoints)) { return false; }
-        deps->pushBack(fs::absolute(fs::u8path(args.input)).generic_u8string());
-        deps->pushBack(fs::absolute(st.font).generic_u8string());
+        deps->pushBack(fs::absolute(fs::u8path(args.input.cStr())).generic_u8string().c_str());
+        deps->pushBack(fs::absolute(st.font).generic_u8string().c_str());
         yr::Array<uint8_t> file;
         if(!readFile(st.font, &file) || file.empty()) {
             std::fprintf(stderr, "%s: 글꼴을 읽을 수 없습니다.\n", st.font.u8string().c_str());
@@ -562,7 +563,7 @@ namespace yrfb {
             fontGlyphs.insert(uint32_t(g));
         }
         if(cpFont.empty()) {
-            std::fprintf(stderr, "%s: 고른 코드 포인트가 글꼴에 하나도 없습니다.\n", args.input.c_str());
+            std::fprintf(stderr, "%s: 고른 코드 포인트가 글꼴에 하나도 없습니다.\n", args.input.cStr());
             return false;
         }
         Vertical vert;
@@ -589,7 +590,7 @@ namespace yrfb {
         glyphs.reserve(fontGlyphs.size());
         for(const uint32_t fg : fontGlyphs) { glyphs.pushBack(fg); }
         if(glyphs.size() > 0x10000) {
-            std::fprintf(stderr, "%s: 글리프가 65536 개를 넘습니다(%zu).\n", args.input.c_str(), glyphs.size());
+            std::fprintf(stderr, "%s: 글리프가 65536 개를 넘습니다(%zu).\n", args.input.cStr(), glyphs.size());
             return false;
         }
         std::map<uint32_t, uint32_t> compact;
@@ -829,7 +830,7 @@ namespace yrfb {
                 const GlyphImage& im = images[i];
                 if(im.pixels.empty()) { continue; }
                 if(uint32_t(im.width) > st.pageSize || uint32_t(im.height) > st.pageSize) {
-                    std::fprintf(stderr, "%s: 글리프 %u(%dx%d)가 page_size %u 보다 큽니다.\n", args.input.c_str(), glyphs[i], im.width, im.height, st.pageSize);
+                    std::fprintf(stderr, "%s: 글리프 %u(%dx%d)가 page_size %u 보다 큽니다.\n", args.input.cStr(), glyphs[i], im.width, im.height, st.pageSize);
                     return false;
                 }
                 if(!fitsI16(im.offsetX) || !fitsI16(im.offsetY)) { return false; }
@@ -854,7 +855,7 @@ namespace yrfb {
                 if(rest.size() == todo.size()) { return false; }   // 빈 페이지에 하나도 못 들어감(위에서 막았으므로 없음)
                 const uint32_t pw = std::max(4u, (usedW + 3) / 4 * 4), ph = std::max(4u, (usedH + 3) / 4 * 4);
                 if(pages.size() >= yr::FONT_NO_PAGE) {
-                    std::fprintf(stderr, "%s: 페이지가 너무 많습니다.\n", args.input.c_str());
+                    std::fprintf(stderr, "%s: 페이지가 너무 많습니다.\n", args.input.cStr());
                     return false;
                 }
                 const uint16_t pageIndex = uint16_t(pages.size());
@@ -874,7 +875,7 @@ namespace yrfb {
             }
             s.pageCount = uint32_t(pages.size()) - s.firstPage;
             if(s.pageCount == 0) {
-                std::fprintf(stderr, "%s: %s %u 굽기에 그릴 글리프가 없습니다.\n", args.input.c_str(), sdf ? "sdf" : "bitmap", spec.size);
+                std::fprintf(stderr, "%s: %s %u 굽기에 그릴 글리프가 없습니다.\n", args.input.cStr(), sdf ? "sdf" : "bitmap", spec.size);
                 return false;
             }
             strikeTable.pushBack(s);
@@ -906,7 +907,7 @@ namespace yrfb {
 
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::printf("%s: 글리프 %u(코드 포인트 %zu, 없음 %zu), 커닝 %zu, 세로 대체 %zu, 굽기 %zu, 페이지 %zu, %zu 바이트, %.2f 초\n",
-                    args.output.c_str(), glyphCount, cpTable.size(), missing.size(), kernTable.size(), subTable.size(),
+                    args.output.cStr(), glyphCount, cpTable.size(), missing.size(), kernTable.size(), subTable.size(),
                     strikeTable.size(), pages.size(), o.size(), sec);
         if(!missing.empty()) {
             std::printf("  글꼴에 없는 코드 포인트:");
@@ -918,24 +919,25 @@ namespace yrfb {
 
     // ---------------------------------------------------------------- 산출물
 
-    std::string makeEmbedHeader(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    yr::String makeEmbedHeader(const yr::Array<uint8_t>& bytes, const yr::String& symbol, const yr::String& sourceName) {
         std::ostringstream os;
-        os << "// yr_fontbake 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
+        os << "// yr_fontbake 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName.cStr() << "\n";
         os << "#pragma once\n#include <cstddef>\n\n";
-        os << "alignas(8) inline constexpr unsigned char " << symbol << "[] = {";
+        os << "alignas(8) inline constexpr unsigned char " << symbol.cStr() << "[] = {";
         static const char HEX[] = "0123456789abcdef";
         for(size_t i = 0; i < bytes.size(); ++i) {
             if(i % 16 == 0) { os << "\n    "; }
             os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
         }
         os << "\n};\n";
-        os << "inline constexpr std::size_t " << symbol << "_size = sizeof(" << symbol << ");\n";
-        return os.str();
+        os << "inline constexpr std::size_t " << symbol.cStr() << "_size = sizeof(" << symbol.cStr() << ");\n";
+        const std::string s = os.str();
+        return yr::String(s.data(), s.size());
     }
 
-    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
-        auto escape = [](const std::string& s) {
-            std::string r;
+    yr::String makeDepfile(const yr::String& output, const yr::Array<yr::String>& dependencies) {
+        auto escape = [](yr::StringView s) {
+            yr::String r;
             for(char c : s) {
                 if(c == ' ' || c == '#') { r += '\\'; }
                 if(c == '$') { r += '$'; }
@@ -943,60 +945,60 @@ namespace yrfb {
             }
             return r;
         };
-        std::string text = escape(fs::path(output).generic_string()) + ":";
-        for(const std::string& d : dependencies) { text += " \\\n  " + escape(d); }
+        yr::String text = escape(fs::path(output.cStr()).generic_string().c_str()) + ":";
+        for(const yr::String& d : dependencies) { text += " \\\n  " + escape(d); }
         text += "\n";
         return text;
     }
 
-    bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
+    bool writeFileAtomic(const yr::String& path, const void* data, size_t size) {
         std::error_code ec;
-        fs::path p(path);
+        fs::path p(path.cStr());
         if(p.has_parent_path()) { fs::create_directories(p.parent_path(), ec); }
-        std::string tmp = path + ".tmp";
+        yr::String tmp = path + ".tmp";
         {
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            std::ofstream f(tmp.cStr(), std::ios::binary | std::ios::trunc);
             if(!f) {
-                std::fprintf(stderr, "%s: 쓸 수 없습니다.\n", tmp.c_str());
+                std::fprintf(stderr, "%s: 쓸 수 없습니다.\n", tmp.cStr());
                 return false;
             }
             f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
             if(!f) {
-                std::fprintf(stderr, "%s: 쓰다가 실패했습니다.\n", tmp.c_str());
+                std::fprintf(stderr, "%s: 쓰다가 실패했습니다.\n", tmp.cStr());
                 f.close();
-                fs::remove(tmp, ec);
+                fs::remove(tmp.cStr(), ec);
                 return false;
             }
         }
-        fs::rename(tmp, p, ec);
+        fs::rename(tmp.cStr(), p, ec);
         if(ec) {
-            std::fprintf(stderr, "%s: 이름을 바꾸지 못했습니다(%s).\n", path.c_str(), ec.message().c_str());
-            fs::remove(tmp, ec);
+            std::fprintf(stderr, "%s: 이름을 바꾸지 못했습니다(%s).\n", path.cStr(), ec.message().c_str());
+            fs::remove(tmp.cStr(), ec);
             return false;
         }
         return true;
     }
 
-    void removeFile(const std::string& path) {
+    void removeFile(const yr::String& path) {
         if(path.empty()) { return; }
         std::error_code ec;
-        fs::remove(path, ec);
-        fs::remove(path + ".tmp", ec);
+        fs::remove(path.cStr(), ec);
+        fs::remove((path + ".tmp").cStr(), ec);
     }
 
-    bool printInfo(const std::string& path) {
+    bool printInfo(const yr::String& path) {
         yr::Array<uint8_t> b;
-        if(!readFile(path, &b) || b.size() < sizeof(yr::FontFileHeader)) {
-            std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
+        if(!readFile(path.cStr(), &b) || b.size() < sizeof(yr::FontFileHeader)) {
+            std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.cStr());
             return false;
         }
         yr::FontFileHeader h;
         std::memcpy(&h, b.data(), sizeof(h));
         if(h.magic != yr::FONT_FILE_MAGIC || h.version != yr::FONT_FILE_VERSION || h.fileSize != b.size()) {
-            std::fprintf(stderr, "%s: .yrfont 가 아니거나 판이 다릅니다.\n", path.c_str());
+            std::fprintf(stderr, "%s: .yrfont 가 아니거나 판이 다릅니다.\n", path.cStr());
             return false;
         }
-        std::printf("%s: %u 바이트\n", path.c_str(), h.fileSize);
+        std::printf("%s: %u 바이트\n", path.cStr(), h.fileSize);
         std::printf("  unitsPerEm %d, ascent %d, descent %d, lineGap %d%s\n", h.unitsPerEm, h.ascent, h.descent, h.lineGap,
                     (h.flags & yr::FONT_FLAG_VERTICAL) ? "" : ", 세로 없음");
         if(h.flags & yr::FONT_FLAG_VERTICAL) { std::printf("  세로 ascent %d, descent %d, lineGap %d\n", h.verticalAscent, h.verticalDescent, h.verticalLineGap); }
@@ -1031,15 +1033,15 @@ int main(int argc, char** argv) {
     if(!yrfb::parseArgs(argc, argv, &a)) { return yrfb::usage(); }
     basisu::basisu_encoder_init();
     yr::Array<uint8_t> bytes;
-    yr::Array<std::string> deps;
+    yr::Array<yr::String> deps;
     bool ok = yrfb::bake(a, &bytes, &deps);
     ok = ok && yrfb::writeFileAtomic(a.output, bytes.data(), bytes.size());
     if(ok && !a.header.empty()) {
-        const std::string text = yrfb::makeEmbedHeader(bytes, a.symbol, a.input);
+        const yr::String text = yrfb::makeEmbedHeader(bytes, a.symbol, a.input);
         ok = yrfb::writeFileAtomic(a.header, text.data(), text.size());
     }
     if(ok && !a.depfile.empty()) {
-        const std::string text = yrfb::makeDepfile(a.output, deps);
+        const yr::String text = yrfb::makeDepfile(a.output, deps);
         ok = yrfb::writeFileAtomic(a.depfile, text.data(), text.size());
     }
     if(!ok) {

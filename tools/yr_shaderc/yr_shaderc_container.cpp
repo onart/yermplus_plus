@@ -30,8 +30,8 @@ namespace yrsc {
             v->insert(v->end(), p, p + sizeof(T) * count);
         }
 
-        bool readAll(const std::string& path, yr::Array<uint8_t>* out) {
-            std::ifstream f(path, std::ios::binary | std::ios::ate);
+        bool readAll(const yr::String& path, yr::Array<uint8_t>* out) {
+            std::ifstream f(path.cStr(), std::ios::binary | std::ios::ate);
             if(!f) { return false; }
             const std::streamoff size = f.tellg();
             out->resize(size_t(size));
@@ -40,19 +40,19 @@ namespace yrsc {
         }
 
         /// --info·--extract 용 최소 검사. 엔진 쪽 검사는 src/shaders/yr_shader_blob.cpp 입니다.
-        bool openContainer(const std::string& path, yr::Array<uint8_t>* bytes, yr::ShaderFileHeader* header) {
+        bool openContainer(const yr::String& path, yr::Array<uint8_t>* bytes, yr::ShaderFileHeader* header) {
             if(!readAll(path, bytes)) {
-                std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.cStr());
                 return false;
             }
             if(bytes->size() < sizeof(yr::ShaderFileHeader)) {
-                std::fprintf(stderr, "%s: 너무 짧습니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: 너무 짧습니다.\n", path.cStr());
                 return false;
             }
             std::memcpy(header, bytes->data(), sizeof(*header));
             if(header->magic != yr::SHADER_FILE_MAGIC || header->version != yr::SHADER_FILE_VERSION ||
                header->resourceOrderHash != yr::SHADER_RESOURCE_ORDER_HASH || header->fileSize != bytes->size()) {
-                std::fprintf(stderr, "%s: 매직·형식 버전·순서 해시·크기 중 하나가 맞지 않습니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: 매직·형식 버전·순서 해시·크기 중 하나가 맞지 않습니다.\n", path.cStr());
                 return false;
             }
             return true;
@@ -101,40 +101,42 @@ namespace yrsc {
         return out;
     }
 
-    std::string makeEmbedHeader(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    yr::String makeEmbedHeader(const yr::Array<uint8_t>& bytes, const yr::String& symbol, const yr::String& sourceName) {
         std::ostringstream os;
-        os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
+        os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName.cStr() << "\n";
         os << "// 바이트는 짝인 .cpp(--source)에 있습니다(묶음의 _embed 정적 라이브러리로 한 번만 컴파일).\n";
         os << "#pragma once\n#include <cstddef>\n\n";
-        os << "alignas(8) extern const unsigned char " << symbol << "[];\n";
-        os << "inline constexpr std::size_t " << symbol << "_size = " << bytes.size() << ";\n";
+        os << "alignas(8) extern const unsigned char " << symbol.cStr() << "[];\n";
+        os << "inline constexpr std::size_t " << symbol.cStr() << "_size = " << bytes.size() << ";\n";
         os << "/// 앞 32 바이트 사본(컴파일 때 머리 검사용 — shaders/test/yr_shader_embed_check.cpp).\n";
-        os << "inline constexpr unsigned char " << symbol << "_head[] = {";
+        os << "inline constexpr unsigned char " << symbol.cStr() << "_head[] = {";
         static const char HEX[] = "0123456789abcdef";
         for(size_t i = 0; i < bytes.size() && i < 32; ++i) {
             if(i % 16 == 0) { os << "\n    "; }
             os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
         }
         os << "\n};\n";
-        return os.str();
+        const std::string s = os.str();
+        return yr::String(s.data(), s.size());
     }
 
-    std::string makeEmbedSource(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    yr::String makeEmbedSource(const yr::Array<uint8_t>& bytes, const yr::String& symbol, const yr::String& sourceName) {
         std::ostringstream os;
-        os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
-        os << "\nalignas(8) extern const unsigned char " << symbol << "[] = {";
+        os << "// yr_shaderc 가 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName.cStr() << "\n";
+        os << "\nalignas(8) extern const unsigned char " << symbol.cStr() << "[] = {";
         static const char HEX[] = "0123456789abcdef";
         for(size_t i = 0; i < bytes.size(); ++i) {
             if(i % 16 == 0) { os << "\n    "; }
             os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
         }
         os << "\n};\n";
-        return os.str();
+        const std::string s = os.str();
+        return yr::String(s.data(), s.size());
     }
 
-    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
-        auto escape = [](const std::string& s) {
-            std::string r;
+    yr::String makeDepfile(const yr::String& output, const yr::Array<yr::String>& dependencies) {
+        auto escape = [](yr::StringView s) {
+            yr::String r;
             for(char c : s) {
                 if(c == ' ' || c == '#') { r += '\\'; }
                 if(c == '$') { r += '$'; }
@@ -142,74 +144,74 @@ namespace yrsc {
             }
             return r;
         };
-        std::string text = escape(fs::path(output).generic_string()) + ":";
-        for(const std::string& d : dependencies) { text += " \\\n  " + escape(d); }
+        yr::String text = escape(fs::path(output.cStr()).generic_string().c_str()) + ":";
+        for(const yr::String& d : dependencies) { text += " \\\n  " + escape(d); }
         text += "\n";
         return text;
     }
 
-    bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
+    bool writeFileAtomic(const yr::String& path, const void* data, size_t size) {
         std::error_code ec;
-        fs::path p(path);
+        fs::path p(path.cStr());
         if(p.has_parent_path()) { fs::create_directories(p.parent_path(), ec); }
-        std::string tmp = path + ".tmp";
+        yr::String tmp = path + ".tmp";
         {
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            std::ofstream f(tmp.cStr(), std::ios::binary | std::ios::trunc);
             if(!f) {
-                std::fprintf(stderr, "%s: 쓸 수 없습니다.\n", tmp.c_str());
+                std::fprintf(stderr, "%s: 쓸 수 없습니다.\n", tmp.cStr());
                 return false;
             }
             f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
             if(!f) {
-                std::fprintf(stderr, "%s: 쓰다가 실패했습니다.\n", tmp.c_str());
+                std::fprintf(stderr, "%s: 쓰다가 실패했습니다.\n", tmp.cStr());
                 f.close();
-                fs::remove(tmp, ec);
+                fs::remove(tmp.cStr(), ec);
                 return false;
             }
         }
-        fs::rename(tmp, p, ec);
+        fs::rename(tmp.cStr(), p, ec);
         if(ec) {
-            std::fprintf(stderr, "%s: 이름을 바꾸지 못했습니다(%s).\n", path.c_str(), ec.message().c_str());
-            fs::remove(tmp, ec);
+            std::fprintf(stderr, "%s: 이름을 바꾸지 못했습니다(%s).\n", path.cStr(), ec.message().c_str());
+            fs::remove(tmp.cStr(), ec);
             return false;
         }
         return true;
     }
 
-    void removeFile(const std::string& path) {
+    void removeFile(const yr::String& path) {
         if(path.empty()) { return; }
         std::error_code ec;
-        fs::remove(path, ec);
-        fs::remove(path + ".tmp", ec);
+        fs::remove(path.cStr(), ec);
+        fs::remove((path + ".tmp").cStr(), ec);
     }
 
     namespace {
-        yr::Array<std::string> g_abortOutputs;
-        std::string g_abortContext;
+        yr::Array<yr::String> g_abortOutputs;
+        yr::String g_abortContext;
 
         extern "C" void onAbort(int) {
             std::fprintf(stderr, "yr_shaderc: %s 에서 외부 라이브러리가 중단했습니다(SPIRV-Cross 등, Release 판은 이유를 출력하지 않음).\n",
-                         g_abortContext.c_str());
-            for(const std::string& p : g_abortOutputs) {
-                std::remove(p.c_str());
-                std::remove((p + ".tmp").c_str());
+                         g_abortContext.cStr());
+            for(const yr::String& p : g_abortOutputs) {
+                std::remove(p.cStr());
+                std::remove((p + ".tmp").cStr());
             }
             std::fflush(stderr);
             std::_Exit(1);
         }
     }
 
-    void armAbortCleanup(const yr::Array<std::string>& outputs) {
+    void armAbortCleanup(const yr::Array<yr::DeepCopyString>& outputs) {
         g_abortOutputs.clear();
-        for(const std::string& p : outputs) {
-            if(!p.empty()) { g_abortOutputs.pushBack(p); }
+        for(const yr::String& p : outputs) {
+            if(!p.empty()) { g_abortOutputs.pushBack(p.clone()); }
         }
         std::signal(SIGABRT, onAbort);
     }
 
-    void setAbortContext(const std::string& context) { g_abortContext = context; }
+    void setAbortContext(yr::StringView context) { g_abortContext = context; }
 
-    bool printContainer(const std::string& path) {
+    bool printContainer(const yr::String& path) {
         yr::Array<uint8_t> bytes;
         yr::ShaderFileHeader h;
         if(!openContainer(path, &bytes, &h)) { return false; }
@@ -221,7 +223,7 @@ namespace yrsc {
         static const char* const IMAGE_FORMATS[] = { "none", "rgba8", "r8", "rg8", "rgba16f", "r32f", "r32ui", "r32i", "rg32ui" };
         static_assert(std::size(IMAGE_FORMATS) == size_t(yr::ShaderImageFormat::RG32_UINT) + 1, "ShaderImageFormat");
         static const char* const ACCESSES[] = { "read_write", "read_only", "write_only" };
-        std::printf("%s\n", path.c_str());
+        std::printf("%s\n", path.cStr());
         std::printf("  stage %s, push %u bytes, content %08x%08x, %u bytes\n", h.stage < 6 ? STAGES[h.stage] : "?", h.pushConstantSize,
                     h.contentHashHigh, h.contentHashLow, h.fileSize);
         for(uint32_t s = 0; s < yr::SHADER_SET_COUNT; ++s) {
@@ -271,13 +273,13 @@ namespace yrsc {
         return true;
     }
 
-    bool extractBlob(const std::string& path, yr::ShaderTarget target, const std::string& outPath) {
+    bool extractBlob(const yr::String& path, yr::ShaderTarget target, const yr::String& outPath) {
         yr::Array<uint8_t> bytes;
         yr::ShaderFileHeader h;
         if(!openContainer(path, &bytes, &h)) { return false; }
         const yr::ShaderBlobRange& r = h.blobs[static_cast<uint32_t>(target)];
         if(!r.size || static_cast<uint64_t>(r.offset) + r.size > bytes.size()) {
-            std::fprintf(stderr, "%s: 그 대상의 블롭이 없습니다.\n", path.c_str());
+            std::fprintf(stderr, "%s: 그 대상의 블롭이 없습니다.\n", path.cStr());
             return false;
         }
         return writeFileAtomic(outPath, bytes.data() + r.offset, r.size);

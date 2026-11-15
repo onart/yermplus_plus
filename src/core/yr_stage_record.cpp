@@ -86,17 +86,17 @@ namespace yr {
                 const uint32_t nodeIndex = uint32_t(r.nodes.size());
                 const Json* children = nullptr;
                 for (size_t m = 0; m < n.size(); ++m) {
-                    const std::string& name = n.keyAt(m);
+                    const StringView name = n.keyAt(m);
                     const Json& v = n.at(m);
                     if (name == "key") {
                         if (!v.isString()) { return Result::BAD_KEY; }
                         node.key = v.asString();
-                        if (node.key.find_first_of("/@") != std::string::npos) { return Result::BAD_KEY; }
+                        if (node.key.findFirstOf("/@") != String::NPOS) { return Result::BAD_KEY; }
                     }
                     else if (name == "id") {
                         // 변하지 않는 노드 번호(툴이 매김): 소문자 16진 글자 1~16 자, 0 이 아님. 런타임은 읽고 버립니다(Stage 는 write 용으로만 듦).
                         if (!v.isString()) { return Result::BAD_ID; }
-                        const std::string& t = v.asString();
+                        const StringView t = v.asString();
                         if (t.empty() || t.size() > 16) { return Result::BAD_ID; }
                         uint64_t id = 0;
                         for (char c : t) {
@@ -162,7 +162,7 @@ namespace yr {
         for (const FieldWork& w : fieldWork) {
             Array<StageFieldRecord>& dst = w.isOverride ? r.nodes[w.node].overrides[w.index].fields : r.nodes[w.node].parts[w.index].fields;
             for (size_t m = 0; m < w.object->size(); ++m) {
-                const std::string& name = w.object->keyAt(m);
+                const StringView name = w.object->keyAt(m);
                 if (name == "type" || (w.isOverride && name == "node")) { continue; }
                 const Json& v = w.object->at(m);
                 StageFieldRecord f;
@@ -179,7 +179,7 @@ namespace yr {
                 else if (v.isString()) {
                     size_t length = 0;
                     const char* chars = v.asString(&length);
-                    const std::string s(chars, length);
+                    const String s(chars, length);
                     if (!s.empty() && s[0] == '@') {
                         if (s.size() >= 2 && s[1] == '@') {
                             f.value.kind = StageValue::Kind::STRING;
@@ -215,7 +215,7 @@ namespace yr {
         return Result::OK;
     }
 
-    std::string StageRecord::write() const {
+    String StageRecord::write() const {
         const size_t count = nodes.size();
         Array<Array<uint32_t>> children(count);
         Array<uint32_t> roots;
@@ -230,13 +230,13 @@ namespace yr {
         for (size_t i = count; i-- > 0;) {
             const StageNodeRecord& n = nodes[i];
             Json j = Json::object();
-            if (!n.key.empty()) { j["key"] = n.key.c_str(); }
+            if (!n.key.empty()) { j["key"] = n.key.cStr(); }
             if (n.id != 0) {
                 char hex[17];
                 std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(n.id));
                 j["id"] = hex;
             }
-            if (!n.embed.empty()) { j["embed"] = n.embed.c_str(); }
+            if (!n.embed.empty()) { j["embed"] = n.embed.cStr(); }
             Json parts = Json::array();
             Json overrides = Json::array();
             for (size_t k = 0; k < n.parts.size() + n.overrides.size(); ++k) {
@@ -244,11 +244,11 @@ namespace yr {
                 const Array<StageFieldRecord>& fields = isOverride ? n.overrides[k - n.parts.size()].fields : n.parts[k].fields;
                 Json o = Json::object();
                 if (isOverride) {
-                    o["node"] = n.overrides[k - n.parts.size()].node.c_str();
-                    o["type"] = n.overrides[k - n.parts.size()].type.c_str();
+                    o["node"] = n.overrides[k - n.parts.size()].node.cStr();
+                    o["type"] = n.overrides[k - n.parts.size()].type.cStr();
                 }
                 else {
-                    o["type"] = n.parts[k].type.c_str();
+                    o["type"] = n.parts[k].type.cStr();
                 }
                 for (const StageFieldRecord& f : fields) {
                     const StageValue& v = f.value;
@@ -260,21 +260,21 @@ namespace yr {
                             if (std::floor(x) == x && std::fabs(x) <= 9007199254740992.0) { numbers.pushBack(int64_t(x)); }
                             else { numbers.pushBack(x); }
                         }
-                        if (v.count == 1) { o[f.name.c_str()] = numbers.at(0); }
-                        else { o[f.name.c_str()] = std::move(numbers); }
+                        if (v.count == 1) { o[f.name.cStr()] = numbers.at(0); }
+                        else { o[f.name.cStr()] = std::move(numbers); }
                     }
                     else if (v.kind == StageValue::Kind::BOOL) {
-                        o[f.name.c_str()] = v.flag;
+                        o[f.name.cStr()] = v.flag;
                     }
                     else if (v.kind == StageValue::Kind::STRING) {
-                        const std::string written = (!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text;
-                        o[f.name.c_str()] = Json(written.data(), written.size());
+                        const String written = (!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text.clone();
+                        o[f.name.cStr()] = Json(written.data(), written.size());
                     }
                     else if (v.kind == StageValue::Kind::REF) {
-                        o[f.name.c_str()] = ("@" + v.text).c_str();
+                        o[f.name.cStr()] = ("@" + v.text).cStr();
                     }
                     else if (v.kind == StageValue::Kind::ENTITY) {
-                        o[f.name.c_str()] = "@";   // 런타임 엔티티는 파일에 적을 수 없습니다
+                        o[f.name.cStr()] = "@";   // 런타임 엔티티는 파일에 적을 수 없습니다
                     }
                     else {
                         // NONE: 쓸 값이 없음
@@ -305,7 +305,7 @@ namespace yr {
             if (n.embed.empty()) { continue; }
             bool seen = false;
             for (const AssetId& id : *out) { if (id.type == AssetType::STAGE && id.path == n.embed) { seen = true; break; } }
-            if (!seen) { out->pushBack({ AssetType::STAGE, n.embed }); }
+            if (!seen) { out->pushBack({ AssetType::STAGE, n.embed.clone() }); }
         }
     }
 
@@ -352,71 +352,71 @@ namespace yr {
 
     // ---------------------------------------------------------------- StageBuilder
 
-    int32_t StageBuilder::addNode(std::string_view key, int32_t parent) {
+    int32_t StageBuilder::addNode(StringView key, int32_t parent) {
         if (parent < -1 || parent >= int32_t(record.nodes.size())) {
             YR_DEBUG_ALERT("stage builder: parent out of range", parent);
             return -1;
         }
-        if (key.find_first_of("/@") != std::string_view::npos) {
-            YR_DEBUG_ALERT("stage builder: key has '/' or '@'", std::string(key));
+        if (key.findFirstOf("/@") != StringView::NPOS) {
+            YR_DEBUG_ALERT("stage builder: key has '/' or '@'", String(key));
             return -1;
         }
         StageNodeRecord n;
-        n.key = std::string(key);
+        n.key = String(key);
         n.parent = parent;
         record.nodes.pushBack(std::move(n));
         target = nullptr;   // nodes 가 다시 잡혀 앞서 가리킨 칸 목록이 무효
         return int32_t(record.nodes.size() - 1);
     }
 
-    StageBuilder& StageBuilder::addPart(int32_t node, std::string_view type) {
+    StageBuilder& StageBuilder::addPart(int32_t node, StringView type) {
         if (node < 0 || node >= int32_t(record.nodes.size()) || type.empty()) {
             YR_DEBUG_ALERT("stage builder: addPart node out of range or empty type", node);
             target = nullptr;
             return *this;
         }
         Array<StagePartRecord>& parts = record.nodes[size_t(node)].parts;
-        parts.pushBack({ std::string(type), {} });
+        parts.pushBack({ String(type), {} });
         target = &parts.back().fields;
         return *this;
     }
 
-    StageBuilder& StageBuilder::embed(int32_t node, std::string_view path, const AssetRef<StageRecord>& inner) {
+    StageBuilder& StageBuilder::embed(int32_t node, StringView path, const AssetRef<StageRecord>& inner) {
         if (node < 0 || node >= int32_t(record.nodes.size()) || !inner.get()) {
             YR_DEBUG_ALERT("stage builder: embed node out of range or empty record", node);
             return *this;
         }
-        record.nodes[size_t(node)].embed = std::string(path);
+        record.nodes[size_t(node)].embed = String(path);
         record.bindEmbed(size_t(node), inner);
         return *this;
     }
 
-    StageBuilder& StageBuilder::addOverride(int32_t node, std::string_view innerNode, std::string_view type) {
+    StageBuilder& StageBuilder::addOverride(int32_t node, StringView innerNode, StringView type) {
         if (node < 0 || node >= int32_t(record.nodes.size()) || innerNode.empty() || type.empty()) {
             YR_DEBUG_ALERT("stage builder: addOverride node out of range or empty name", node);
             target = nullptr;
             return *this;
         }
         Array<StageOverrideRecord>& overrides = record.nodes[size_t(node)].overrides;
-        overrides.pushBack({ std::string(innerNode), std::string(type), {} });
+        overrides.pushBack({ String(innerNode), String(type), {} });
         target = &overrides.back().fields;
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, bool v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, bool v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::BOOL;
         f.value.flag = v;
         target->pushBack(std::move(f));
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, int32_t v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, int32_t v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 1;
         f.value.numbers[0] = double(v);
@@ -424,10 +424,10 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, uint32_t v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, uint32_t v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 1;
         f.value.numbers[0] = double(v);
@@ -435,10 +435,10 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, float v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, float v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 1;
         f.value.numbers[0] = double(v);
@@ -446,10 +446,10 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, const vec2& v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, const vec2& v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 2;
         for (int k = 0; k < 2; ++k) { f.value.numbers[k] = double(v.entry[k]); }
@@ -457,10 +457,10 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, const vec3& v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, const vec3& v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 3;
         for (int k = 0; k < 3; ++k) { f.value.numbers[k] = double(v.entry[k]); }
@@ -468,10 +468,10 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, const vec4& v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, const vec4& v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 4;
         for (int k = 0; k < 4; ++k) { f.value.numbers[k] = double(v.entry[k]); }
@@ -479,10 +479,10 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, const quat& v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, const quat& v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::NUMBERS;
         f.value.count = 4;
         for (int k = 0; k < 4; ++k) { f.value.numbers[k] = double(v.entry[k]); }
@@ -490,36 +490,36 @@ namespace yr {
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, const char* v) {
-        return set(field, std::string_view(v ? v : ""));
+    StageBuilder& StageBuilder::set(StringView field, const char* v) {
+        return set(field, StringView(v ? v : ""));
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, std::string_view v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, StringView v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::STRING;
-        f.value.text = std::string(v);
+        f.value.text = String(v);
         target->pushBack(std::move(f));
         return *this;
     }
 
-    StageBuilder& StageBuilder::set(std::string_view field, const Entity& v) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::set(StringView field, const Entity& v) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::ENTITY;
         f.value.entity = v;
         target->pushBack(std::move(f));
         return *this;
     }
 
-    StageBuilder& StageBuilder::setRef(std::string_view field, std::string_view key) {
-        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", std::string(field)); return *this; }
+    StageBuilder& StageBuilder::setRef(StringView field, StringView key) {
+        if (!target) { YR_DEBUG_ALERT("stage builder: set before addPart/addOverride", String(field)); return *this; }
         StageFieldRecord f;
-        f.name = std::string(field);
+        f.name = String(field);
         f.value.kind = StageValue::Kind::REF;
-        f.value.text = std::string(key);
+        f.value.text = String(key);
         target->pushBack(std::move(f));
         return *this;
     }

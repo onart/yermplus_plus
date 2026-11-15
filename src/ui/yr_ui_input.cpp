@@ -196,7 +196,7 @@ namespace yr::ui {
             // 복사·붙이기 요청(입력칸이 키 처리에서 남김)
             if (field->hasClipboardOut_) {
                 field->hasClipboardOut_ = false;
-                window.setClipboardText(field->clipboardOut_.c_str());
+                window.setClipboardText(field->clipboardOut_.cStr());
             }
             if (field->pasteWanted_) {
                 field->pasteWanted_ = false;

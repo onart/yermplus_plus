@@ -15,8 +15,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_string.h"
 
 using namespace yr;
 
@@ -34,17 +34,17 @@ static const bool g_stopFirst = std::getenv("YR_STOP_FIRST") != nullptr;
 // ---------------------------------------------------------------- 시험 머티리얼(GPU 없이 만들어지는 Material)
 
 struct TestMaterial : Material {
-    std::string tag;
+    String tag;
 };
 
 namespace yr {
     template<> struct AssetLoader<TestMaterial> {
         static constexpr AssetType TYPE = AssetType::MATERIAL;
         static constexpr bool HAS_DEPENDENCIES = false;
-        using Staged = std::string;
+        using Staged = String;
         static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
         static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
-            out->assign(bytes.begin(), bytes.end());
+            out->assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             *detail = 77;
             return *out != "bad";
         }
@@ -59,7 +59,7 @@ namespace yr {
 
 class MemoryPack {
 public:
-    void add(AssetType type, const char* path, std::string bytes) { files.pushBack({ type, path, std::move(bytes) }); }
+    void add(AssetType type, const char* path, String bytes) { files.pushBack({ type, path, std::move(bytes) }); }
     bool attach() {
         // 항목은 (타입, 경로) 순.
         Array<size_t> order(files.size());
@@ -72,19 +72,19 @@ public:
                 if (less(order[j], order[i])) { std::swap(order[i], order[j]); }
             }
         }
-        std::string paths = "t";
-        paths.push_back('\0');
+        String paths = "t";
+        paths.pushBack('\0');
         Array<PackEntry> entries;
-        std::string region;
+        String region;
         for (size_t i : order) {
             PackEntry e{};
             e.type = files[i].type;
             e.pathOffset = uint32_t(paths.size());
             e.pathLength = uint32_t(files[i].path.size());
             paths += files[i].path;
-            paths.push_back('\0');
+            paths.pushBack('\0');
             e.region = 0;
-            while (region.size() % 8) { region.push_back('\0'); }
+            while (region.size() % 8) { region.pushBack('\0'); }
             e.offset = region.size();
             e.size = files[i].bytes.size();
             region += files[i].bytes;
@@ -119,13 +119,13 @@ public:
         return attachAssetPack(bytes.data(), bytes.size());
     }
 private:
-    struct File { AssetType type; std::string path; std::string bytes; };
+    struct File { AssetType type; String path; String bytes; };
     Array<File> files;
     Array<uint8_t> bytes;
 };
 
 /// CPU 사본만 있는 삼각형 하나짜리 .yrmesh(경계 [-1, 1]³ 중 z 는 [0, 2]).
-static std::string cpuMesh() {
+static String cpuMesh() {
     MeshFileHeader h{};
     h.magic = MESH_FILE_MAGIC;
     h.version = MESH_FILE_VERSION;
@@ -142,7 +142,7 @@ static std::string cpuMesh() {
     MeshFilePart part{ 0, 3, 0, 0, h.bounds };
     const float pos[9] = { -1, -1, 0, 1, -1, 1, 0, 1, 2 };
     const uint32_t idx[3] = { 0, 1, 2 };
-    std::string s;
+    String s;
     s.append(reinterpret_cast<const char*>(&h), sizeof(h));
     s.append(reinterpret_cast<const char*>(&lod), sizeof(lod));
     s.append(reinterpret_cast<const char*>(&part), sizeof(part));
@@ -152,7 +152,7 @@ static std::string cpuMesh() {
 }
 
 /// 부분 n 개(부분 k 는 인덱스 [3k, 3k + 3), 칸 k)짜리 CPU 전용 .yrmesh.
-static std::string cpuMeshParts(uint32_t n) {
+static String cpuMeshParts(uint32_t n) {
     MeshFileHeader h{};
     h.magic = MESH_FILE_MAGIC;
     h.version = MESH_FILE_VERSION;
@@ -167,7 +167,7 @@ static std::string cpuMeshParts(uint32_t n) {
     h.bounds = { { -1, -1, 0 }, { 1, 1, 2 }, { 0, 0, 1 }, 1.8f };
     MeshFileLod lod{ 0.0f, 0 };
     const float pos[9] = { -1, -1, 0, 1, -1, 1, 0, 1, 2 };
-    std::string s;
+    String s;
     s.append(reinterpret_cast<const char*>(&h), sizeof(h));
     s.append(reinterpret_cast<const char*>(&lod), sizeof(lod));
     for (uint32_t k = 0; k < n; ++k) {
@@ -192,10 +192,10 @@ struct ModelNodeSpec {
     float r[4];
     float s[3];
 };
-static std::string cpuModel(const Array<std::pair<std::string, uint32_t>>& meshes, const Array<std::string>& slots,
+static String cpuModel(const Array<std::pair<DeepCopyString, uint32_t>>& meshes, const Array<DeepCopyString>& slots,
                             const Array<ModelNodeSpec>& nodes) {
-    std::string strings;
-    auto addString = [&](const std::string& x, uint32_t* off, uint32_t* len) {
+    String strings;
+    auto addString = [&](StringView x, uint32_t* off, uint32_t* len) {
         *off = uint32_t(strings.size());
         *len = uint32_t(x.size());
         strings += x;
@@ -211,7 +211,7 @@ static std::string cpuModel(const Array<std::pair<std::string, uint32_t>>& meshe
         fm.pushBack(x);
     }
     Array<ModelFileSlot> fs;
-    for (const std::string& p : slots) {
+    for (const String& p : slots) {
         ModelFileSlot x{};
         addString(p, &x.pathOffset, &x.pathLength);
         fs.pushBack(x);
@@ -228,20 +228,20 @@ static std::string cpuModel(const Array<std::pair<std::string, uint32_t>>& meshe
         fn.pushBack(x);
     }
     ModelFileHeader h{ MODEL_FILE_MAGIC, MODEL_FILE_VERSION, uint32_t(fm.size()), uint32_t(fs.size()), uint32_t(fn.size()), uint32_t(strings.size()) };
-    std::string out;
+    String out;
     out.append(reinterpret_cast<const char*>(&h), sizeof(h));
     out.append(reinterpret_cast<const char*>(fm.data()), fm.size() * sizeof(ModelFileMesh));
     out.append(reinterpret_cast<const char*>(fs.data()), fs.size() * sizeof(ModelFileSlot));
     out.append(reinterpret_cast<const char*>(fn.data()), fn.size() * sizeof(ModelFileNode));
     out += strings;
-    while (out.size() % 4) { out.push_back('\0'); }
+    while (out.size() % 4) { out.pushBack('\0'); }
     return out;
 }
 
 static const float Q_Z90[4] = { 0.0f, 0.0f, 0.70710678f, 0.70710678f };
 
 /// 시험 모델: 뿌리(Z 90°·크기 2) 밑 a(메시 0)·b(메시 1, 부분 둘, 비균등 크기) 밑 a(같은 이름), 이름 없는 뿌리(메시 0).
-static std::string sampleModel(const char* mesh0, const char* mesh1) {
+static String sampleModel(const char* mesh0, const char* mesh1) {
     return cpuModel({ { mesh0, 1 }, { mesh1, 2 } }, { "mats/red", "mats/blue", "mats/green" },
                     { { "root", MODEL_FILE_NONE, MODEL_FILE_NONE, { 0, 1, 0 }, { Q_Z90[0], Q_Z90[1], Q_Z90[2], Q_Z90[3] }, { 2, 2, 2 } },
                       { "a", 0, 0, { 1, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } },
@@ -603,7 +603,7 @@ static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
           ] }
     ] })";
     StageRecord r = parseOk(text);
-    std::string a, b;
+    String a, b;
     {
         Stage s;
         CHECK(s.place(r, reg) && s.failures() == 0);
@@ -612,12 +612,12 @@ static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
         CHECK(it && it->item->getGeometry().first == 6 && it->item->getGeometry().count == 12 && it->item->getLocalAABB().max.z == 2.0f);
         // 쓰기는 객체의 지금 값: 런타임에 바꾼 색이 들어감
         s.find(StageKey("lamp")).getComponent<StageLight, NEVER, 0, Reap::MarkCompact>()->light->setColor(vec3(0.5f, 0.25f, 0.75f));
-        const std::string changed = s.write(reg);
-        CHECK(changed != a && changed.find("0.75") != std::string::npos);
+        const String changed = s.write(reg);
+        CHECK(changed != a && changed.find("0.75") != String::NPOS);
     }
     reap();
     {
-        StageRecord r2 = parseOk(a.c_str());
+        StageRecord r2 = parseOk(a.cStr());
         Stage s;
         CHECK(s.place(r2, reg) && s.failures() == 0);
         b = s.write(reg);
@@ -632,8 +632,8 @@ static void testRoundtrip(const StageRegistry& reg, StageSceneContext& ctx) {
         CHECK(ctx.stats().itemsRegistered == 1 && ctx.stats().occludersRegistered == 1 && ctx.stats().lightsRegistered == 1);
     }
     CHECK(a == b);
-    if (a != b) { std::printf("--- a\n%s--- b\n%s", a.c_str(), b.c_str()); }
-    CHECK(a.find("\"mesh\": \"yr:box 0.5 1 2\"") != std::string::npos && a.find("\"kind\": \"SPOT\"") != std::string::npos);
+    if (a != b) { std::printf("--- a\n%s--- b\n%s", a.cStr(), b.cStr()); }
+    CHECK(a.find("\"mesh\": \"yr:box 0.5 1 2\"") != String::NPOS && a.find("\"kind\": \"SPOT\"") != String::NPOS);
     reap();
 }
 
@@ -729,14 +729,14 @@ static void testModel(AssetManager& assets, const StageRegistry& reg, StageScene
             CHECK(r->items[1]->getGeometry().first == 0 && r->items[2]->getGeometry().first == 3 && r->items[2]->getLocalAABB().max.x == 2.0f);
         }
         // write: 모델 경로 + form, 노드는 둘 그대로
-        const std::string w = s.write(reg);
-        CHECK(w.find("\"model\": \"models/m\"") != std::string::npos && w.find("\"form\": \"FLAT\"") != std::string::npos);
-        CHECK(w.find("\"motion\": \"SEMI\"") != std::string::npos);   // 모델 항목의 motion 도 씀
+        const String w = s.write(reg);
+        CHECK(w.find("\"model\": \"models/m\"") != String::NPOS && w.find("\"form\": \"FLAT\"") != String::NPOS);
+        CHECK(w.find("\"motion\": \"SEMI\"") != String::NPOS);   // 모델 항목의 motion 도 씀
     }
     reap();
     CHECK(ctx.stats().items == base.items && ctx.stats().transforms == base.transforms && ctx.stats().itemsRegistered == base.itemsRegistered);
     // ---- EXPAND: 모델 노드 다섯이 장 노드로. 열쇠 "host/이름", 겹친 "a" 둘과 빈 이름은 열쇠 없음(실패 3).
-    std::string written;
+    String written;
     {
         Stage s;
         CHECK(s.loadSync(assets, "expand.yrstage", reg));
@@ -781,8 +781,8 @@ static void testModel(AssetManager& assets, const StageRegistry& reg, StageScene
         const auto lk = s.find(StageKey("look")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
         CHECK(bool(lk));
         written = s.write(reg);
-        CHECK(written.find("host/") == std::string::npos && written.find("\"root\"") == std::string::npos);
-        CHECK(written.find("\"form\": \"EXPAND\"") != std::string::npos);
+        CHECK(written.find("host/") == String::NPOS && written.find("\"root\"") == String::NPOS);
+        CHECK(written.find("\"form\": \"EXPAND\"") != String::NPOS);
         // detach: 펼친 노드도 떼어 감
         ScopedEntity taken = s.detach(StageKey("host/b"));
         CHECK(taken && s.nodeCount() == 6 && detail::EntityInternal::isEmpty(s.find(StageKey("host/b"))));
@@ -792,7 +792,7 @@ static void testModel(AssetManager& assets, const StageRegistry& reg, StageScene
     // 왕복: 쓴 것을 다시 놓으면 같은 노드·같은 쓰기
     {
         MemoryPack again;
-        again.add(AssetType::STAGE, "written.yrstage", written);
+        again.add(AssetType::STAGE, "written.yrstage", written.clone());
         CHECK(again.attach());
         Stage s;
         CHECK(s.loadSync(assets, "written.yrstage", reg));

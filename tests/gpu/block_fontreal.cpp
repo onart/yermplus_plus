@@ -22,8 +22,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -72,9 +72,9 @@ namespace yr {
                 target = &node;
                 if (!pipe.create()) { YR_LOG("[fontreal] pipeline\n"); return false; }
 
-                Array<std::string> paths{ rawPath };
+                Array<String> paths{ rawPath };
                 if (const char* cmp = std::getenv("YR_GPUTEST_FONT_CMP")) {
-                    std::string s(cmp);
+                    String s(cmp);
                     for (size_t b = 0; b <= s.size() && paths.size() < 3;) {
                         const size_t e = std::min(s.find(';', b), s.size());
                         if (e > b) { paths.pushBack(s.substr(b, e - b)); }
@@ -93,13 +93,13 @@ namespace yr {
                 fonts.resize(paths.size());
                 for (size_t i = 0; i < paths.size(); ++i) {
                     Array<uint8_t> bytes;
-                    if (!readFile(paths[i].c_str(), &bytes)) { YR_LOG("[fontreal] cannot read %s\n", paths[i].c_str()); return false; }
+                    if (!readFile(paths[i].cStr(), &bytes)) { YR_LOG("[fontreal] cannot read %s\n", paths[i].cStr()); return false; }
                     FontCreationOptions fo;
                     fo.data = bytes.data(); fo.size = bytes.size();
                     if (i > 0 && hasForced) { fo.formats = &forced; fo.formatCount = 1; }
                     const Font::Result r = Font::create(fo, &fonts[i]);
-                    if (r != Font::Result::OK) { YR_LOG("[fontreal] Font::create %s -> %d\n", paths[i].c_str(), int(r)); return false; }
-                    YR_LOG("[fontreal] band %zu: %s (%u pages, page 0 %s)\n", i, paths[i].c_str(), fonts[i].pageCount(), formatName(fonts[i].pageFormat(0)));
+                    if (r != Font::Result::OK) { YR_LOG("[fontreal] Font::create %s -> %d\n", paths[i].cStr(), int(r)); return false; }
+                    YR_LOG("[fontreal] band %zu: %s (%u pages, page 0 %s)\n", i, paths[i].cStr(), fonts[i].pageCount(), formatName(fonts[i].pageFormat(0)));
                     if (i == 0) { rawFile = std::move(bytes); }
                 }
                 if (!readRawPages()) { return false; }

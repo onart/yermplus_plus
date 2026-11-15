@@ -100,9 +100,9 @@ namespace yr::ui {
             bool found = false;
             e->id_ = t.attributeValue(i, "id", &found);
             if (!e->id_.empty()) { ids_.emplace(e->id_, e); }   // 겹치면 앞 것(문서가 읽을 때 알림)
-            const std::string_view cls = t.attributeValue(i, "class", &found);
+            const StringView cls = t.attributeValue(i, "class", &found);
             size_t pos = 0;
-            for (std::string_view w = Values::nextWord(cls, &pos); !w.empty(); w = Values::nextWord(cls, &pos)) {
+            for (StringView w = Values::nextWord(cls, &pos); !w.empty(); w = Values::nextWord(cls, &pos)) {
                 if (!e->hasClass(w)) { e->classes_.pushBack(w); }
             }
             byNode[i] = e;
@@ -137,7 +137,7 @@ namespace yr::ui {
                 auto it = byId_.find(e->id_);
                 if (it != byId_.end()) { lists.pushBack(&it->second); }
             }
-            for (std::string_view c : e->classes_) {
+            for (StringView c : e->classes_) {
                 auto it = byClass_.find(c);
                 if (it != byClass_.end()) { lists.pushBack(&it->second); }
             }
@@ -168,7 +168,7 @@ namespace yr::ui {
                 const XmlTree& st = ref.sheet->tree();
                 const XmlTree::Node& rn = st.node(ref.sheet->rules()[ref.rule].node);
                 for (uint32_t a = rn.firstAttribute; a < rn.firstAttribute + rn.attributeCount; ++a) {
-                    const std::string_view name = st.str(st.attribute(a).name);
+                    const StringView name = st.str(st.attribute(a).name);
                     if (name == "select") { continue; }
                     pending.pushBack(Element::Property{ name, st.str(st.attribute(a).value) });
                 }
@@ -176,7 +176,7 @@ namespace yr::ui {
             if (e->node_ != Element::NO_NODE) {
                 const XmlTree::Node& n = t.node(e->node_);
                 for (uint32_t a = n.firstAttribute; a < n.firstAttribute + n.attributeCount; ++a) {
-                    const std::string_view name = t.str(t.attribute(a).name);
+                    const StringView name = t.str(t.attribute(a).name);
                     if (name == "id" || name == "class") { continue; }
                     // 최상위 요소의 문서 값(Document 가 읽음)
                     if (e->node_ == 0 && (name == "reference" || name == "style" || name == "strings")) { continue; }
@@ -192,12 +192,12 @@ namespace yr::ui {
             }
             // 물려받기(축 3: 글자 값만). 부모는 먼저 풀렸습니다.
             if (e->parent_) {
-                static const std::string_view INHERITED[] = { "font", "font-size", "text-color", "font-mode" };
-                for (std::string_view name : INHERITED) {
+                static const StringView INHERITED[] = { "font", "font-size", "text-color", "font-mode" };
+                for (StringView name : INHERITED) {
                     bool mine = false, theirs = false;
                     e->property(name, &mine);
                     if (mine) { continue; }
-                    const std::string_view v = e->parent_->property(name, &theirs);
+                    const StringView v = e->parent_->property(name, &theirs);
                     if (theirs) { e->properties_.pushBack(Element::Property{ name, v }); }
                 }
             }
@@ -218,9 +218,9 @@ namespace yr::ui {
                 if (p.name == "width" || p.name == "height") {
                     SizeSpec* spec = p.name == "width" ? &L.width : &L.height;
                     size_t pos = 0;
-                    const std::string_view w0 = Values::nextWord(p.value, &pos);
-                    const std::string_view w1 = Values::nextWord(p.value, &pos);
-                    const std::string_view w2 = Values::nextWord(p.value, &pos);
+                    const StringView w0 = Values::nextWord(p.value, &pos);
+                    const StringView w1 = Values::nextWord(p.value, &pos);
+                    const StringView w2 = Values::nextWord(p.value, &pos);
                     float v = 0;
                     if (w0 == "fit" && w1.empty()) { *spec = SizeSpec{ SizeMode::FIT, 0 }; }
                     else if (w0 == "fill" && w1.empty()) { *spec = SizeSpec{ SizeMode::FILL, 1 }; }
@@ -238,7 +238,7 @@ namespace yr::ui {
                     else { bad = true; }
                 }
                 else if (p.name == "anchor") {
-                    static const std::string_view NAMES[] = { "top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right" };
+                    static const StringView NAMES[] = { "top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right" };
                     bad = true;
                     for (int i = 0; i < 9; ++i) {
                         if (p.value == NAMES[i]) { L.anchor = Anchor(i); bad = false; }
@@ -296,7 +296,7 @@ namespace yr::ui {
                     else { bad = true; }
                 }
                 else if (p.name == "cursor") {
-                    static constexpr std::string_view NAMES[size_t(CursorShape::COUNT)] = {
+                    static constexpr StringView NAMES[size_t(CursorShape::COUNT)] = {
                         "arrow", "text", "pointer", "crosshair", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "move", "not-allowed"
                     };
                     size_t k = 0;
@@ -320,7 +320,7 @@ namespace yr::ui {
                 else if (p.name == "image") {
                     // 아틀라스 경로#구획
                     const size_t hash = p.value.find('#');
-                    imageAtlas = hash == std::string_view::npos ? nullptr : document_->atlas(p.value.substr(0, hash));
+                    imageAtlas = hash == String::NPOS ? nullptr : document_->atlas(p.value.substr(0, hash));
                     imageRegion = imageAtlas ? imageAtlas->region(p.value.substr(hash + 1)) : nullptr;
                     if (!imageRegion) {
                         imageAtlas = nullptr;
@@ -339,7 +339,7 @@ namespace yr::ui {
             // enabled 와 disabled 클래스를 맞춥니다. 클래스가 바뀌면 선택자가 달라지므로 이 성분을 한 번 더 풉니다
             // (스타일이 그 클래스로 enabled 를 다시 뒤집으면 두 번째에서 멈춤 — 클래스와 값이 어긋난 채로 둠).
             if (enabled == e->hasClass("disabled") && redone != e) {
-                if (enabled) { e->classes_.erase(std::find(e->classes_.begin(), e->classes_.end(), std::string_view("disabled"))); }
+                if (enabled) { e->classes_.erase(std::find(e->classes_.begin(), e->classes_.end(), StringView("disabled"))); }
                 else { e->classes_.pushBack("disabled"); }
                 redone = e;
                 stack.pushBack(e);
@@ -396,7 +396,7 @@ namespace yr::ui {
         return userScale_;
     }
 
-    Element* Root::find(std::string_view id) const {
+    Element* Root::find(StringView id) const {
         auto it = ids_.find(id);
         return it == ids_.end() ? nullptr : it->second;
     }
@@ -920,7 +920,7 @@ namespace yr::ui {
             // 끌기 짐: 뗀 자리에 맞은 성분부터 DROP(독점한 성분이 뗌을 먼저 받음). 뗌 처리 중 성분이 버려졌을 수 있어 다시 맞춰 봅니다.
             if (dragSource_ && dragPointer_ == pointer) {
                 Element* source = dragSource_;
-                const std::string payload = std::move(dragPayload_);
+                const String payload = std::move(dragPayload_);
                 dragSource_ = nullptr;
                 dragPayload_.clear();
                 Element* dropAt = hitTest(pos, &blocking);
@@ -944,7 +944,7 @@ namespace yr::ui {
         return blocking != nullptr;
     }
 
-    bool Root::beginDrag(int64_t pointer, Element* source, std::string_view payload) {
+    bool Root::beginDrag(int64_t pointer, Element* source, StringView payload) {
         PointerState* st = pointerState(pointer, false);
         if (!source || dragSource_ || !st || !st->capture) { return false; }
         dragSource_ = source;

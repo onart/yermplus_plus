@@ -39,26 +39,26 @@ namespace yrsc {
 
         const char* const TARGET_NAMES[yr::SHADER_TARGET_COUNT] = { "spirv", "glsl", "essl", "dxbc", "dxil", "wgsl", "essl_fetch" };
 
-        void appendText(const std::string& text, yr::Array<uint8_t>* out) {
+        void appendText(yr::StringView text, yr::Array<uint8_t>* out) {
             out->assign(reinterpret_cast<const uint8_t*>(text.data()), text.size());
         }
 
         // ------------------------------------------------------------ GL·GLES·WebGL
 
-        std::string blockName(uint32_t set, uint32_t binding) {
-            return "yr_s" + std::to_string(set) + "_b" + std::to_string(binding);
+        yr::String blockName(uint32_t set, uint32_t binding) {
+            return "yr_s" + yr::String::number(set) + "_b" + yr::String::number(binding);
         }
 
         /// 결합 샘플러 이름은 쌍의 내용으로 짓습니다(yr_shader_format.h 의 ShaderCombinedPair). 링크하면 단계 사이 같은 이름의 유니폼이
         /// 하나로 합쳐지므로, 번호로 지으면 정점·조각 셰이더의 다른 쌍이 한 이름이 됩니다.
-        std::string combinedName(const yr::ShaderCombinedPair& p) {
-            std::string name = "yr_cs_t" + std::to_string(p.textureSet) + "_" + std::to_string(p.textureBinding);
+        yr::String combinedName(const yr::ShaderCombinedPair& p) {
+            yr::String name = "yr_cs_t" + yr::String::number(p.textureSet) + "_" + yr::String::number(p.textureBinding);
             if(p.samplerSet == yr::SHADER_NO_REGISTER) { return name + "_n"; }
-            return name + "_s" + std::to_string(p.samplerSet) + "_" + std::to_string(p.samplerBinding);
+            return name + "_s" + yr::String::number(p.samplerSet) + "_" + yr::String::number(p.samplerBinding);
         }
 
         /// SPIRV-Cross 로 GLSL 460 또는 ESSL 300. 이름 규칙과 GLSL 의 바인딩 굽기 규칙은 yr_shader_format.h 머리 주석.
-        bool makeGl(const std::string& path, const yr::Array<uint32_t>& spirv, const Layout& layout, bool es, std::string* out,
+        bool makeGl(const yr::String& path, const yr::Array<uint32_t>& spirv, const Layout& layout, bool es, yr::String* out,
                     yr::Array<yr::ShaderCombinedPair>* pairs) {
             spirv_cross::CompilerGLSL comp(spirv.data(), spirv.size());
             spirv_cross::CompilerGLSL::Options opts = comp.get_common_options();
@@ -83,18 +83,18 @@ namespace yrsc {
             // 저장 버퍼·저장 텍스처는 GLSL 460 에서도 굽지 않으므로 원본의 binding 을 지웁니다(엔진이 링크 뒤 차례로 매김).
             for(const LayoutResource& r : layout.resources) {
                 if(r.type == yr::ShaderResourceType::STATIC_UBO || r.type == yr::ShaderResourceType::DYNAMIC_UBO) {
-                    comp.set_name(r.blockTypeId, blockName(r.set, r.binding));
+                    comp.set_name(r.blockTypeId, blockName(r.set, r.binding).cStr());
                 }
                 else if(r.type == yr::ShaderResourceType::STATIC_STORAGE || r.type == yr::ShaderResourceType::DYNAMIC_STORAGE) {
-                    comp.set_name(r.blockTypeId, blockName(r.set, r.binding));
+                    comp.set_name(r.blockTypeId, blockName(r.set, r.binding).cStr());
                     comp.unset_decoration(r.id, spv::DecorationBinding);
                 }
                 else if(r.type == yr::ShaderResourceType::STORAGE_TEXTURE) {
-                    comp.set_name(r.id, blockName(r.set, r.binding));
+                    comp.set_name(r.id, blockName(r.set, r.binding).cStr());
                     comp.unset_decoration(r.id, spv::DecorationBinding);
                 }
                 else if(r.type == yr::ShaderResourceType::COMBINED_SAMPLER) {
-                    comp.set_name(r.id, blockName(r.set, r.binding));
+                    comp.set_name(r.id, blockName(r.set, r.binding).cStr());
                 }
             }
             if(layout.pushId) { comp.set_name(layout.pushBlockTypeId, "yr_push"); }
@@ -112,7 +112,7 @@ namespace yrsc {
                                               set.count[uint32_t(yr::ShaderResourceType::INPUT_ATTACHMENT)];
                     if(ubos > yr::SHADER_GL_UBO_SET_STRIDE || textures > yr::SHADER_GL_TEXTURE_SET_STRIDE) {
                         std::fprintf(stderr, "%s (GLSL 460): 세트 %u 의 UBO %u 개·텍스처(결합 샘플러 포함) %u 개가 GL 세트당 칸(UBO %u, 텍스처 %u)을 넘습니다.\n",
-                                     path.c_str(), s, ubos, textures, yr::SHADER_GL_UBO_SET_STRIDE, yr::SHADER_GL_TEXTURE_SET_STRIDE);
+                                     path.cStr(), s, ubos, textures, yr::SHADER_GL_UBO_SET_STRIDE, yr::SHADER_GL_TEXTURE_SET_STRIDE);
                         return false;
                     }
                 }
@@ -165,7 +165,7 @@ namespace yrsc {
                 }
                 const spirv_cross::SPIRType& t = comp.get_type_from_variable(c.combined_id);
                 p.arraySize = t.array.empty() ? 1 : t.array[0];
-                comp.set_name(c.combined_id, combinedName(p));
+                comp.set_name(c.combined_id, combinedName(p).cStr());
                 pairs->pushBack(p);
             }
 
@@ -180,7 +180,7 @@ namespace yrsc {
                         if(p.textureSet == q.textureSet && p.textureBinding == q.textureBinding && p.samplerSet != yr::SHADER_NO_REGISTER &&
                            q.samplerSet != yr::SHADER_NO_REGISTER && (p.samplerSet != q.samplerSet || p.samplerBinding != q.samplerBinding)) {
                             std::fprintf(stderr, "%s (GLSL 460): 세트 %u 바인딩 %u 의 텍스처를 서로 다른 샘플러 둘과 씁니다. GL 은 텍스처 유닛 하나에 샘플러 하나뿐입니다.\n",
-                                         path.c_str(), uint32_t(p.textureSet), uint32_t(p.textureBinding));
+                                         path.cStr(), uint32_t(p.textureSet), uint32_t(p.textureBinding));
                             return false;
                         }
                     }
@@ -201,7 +201,8 @@ namespace yrsc {
                 }
             }
 
-            *out = comp.compile();
+            const std::string glsl = comp.compile();
+            *out = yr::StringView(glsl.data(), glsl.size());
             return validateGlGlsl(*out, layout.stage, path + (es ? " (ESSL 300)" : " (GLSL 460)"));
         }
 
@@ -229,7 +230,7 @@ namespace yrsc {
         }
 
         /// 레지스터를 매깁니다. D3D11 은 단계 안에서 세트를 이어 평탄화(b0 은 push), D3D12 는 세트마다 0 부터(space = 세트).
-        bool assignRegisters(const std::string& path, bool d3d12, Layout* layout) {
+        bool assignRegisters(const yr::String& path, bool d3d12, Layout* layout) {
             // D3D11 단계당 한도: 상수 버퍼 14, SRV 128, 샘플러 16, UAV 8(11.0 기준).
             const uint32_t LIMIT[4] = { 14, 128, 16, 8 };
             const char* const CLASS_NAMES = "btsu";
@@ -248,7 +249,7 @@ namespace yrsc {
                     if(!registerClassOf(type, readonly, &cls)) { return false; }
                     uint32_t c = static_cast<uint32_t>(cls);
                     if(next[c] + set.count[t] > (d3d12 ? 255u : LIMIT[c])) {
-                        std::fprintf(stderr, "%s: D3D%s 레지스터 %c 가 한도를 넘습니다(%u 개 필요, 한도 %u).\n", path.c_str(), d3d12 ? "12" : "11",
+                        std::fprintf(stderr, "%s: D3D%s 레지스터 %c 가 한도를 넘습니다(%u 개 필요, 한도 %u).\n", path.cStr(), d3d12 ? "12" : "11",
                                      CLASS_NAMES[c], next[c] + set.count[t], d3d12 ? 255u : LIMIT[c]);
                         return false;
                     }
@@ -259,7 +260,7 @@ namespace yrsc {
             return true;
         }
 
-        bool makeHlsl(const std::string& path, const yr::Array<uint32_t>& spirv, bool d3d12, bool rayQuery, Layout* layout, std::string* out) {
+        bool makeHlsl(const yr::String& path, const yr::Array<uint32_t>& spirv, bool d3d12, bool rayQuery, Layout* layout, yr::String* out) {
             if(!assignRegisters(path, d3d12, layout)) { return false; }
             spirv_cross::CompilerHLSL comp(spirv.data(), spirv.size());
             spirv_cross::CompilerHLSL::Options hopts = comp.get_hlsl_options();
@@ -291,14 +292,15 @@ namespace yrsc {
                 b.cbv.register_binding = d3d12 ? yr::SHADER_D3D12_PUSH_REGISTER : yr::SHADER_D3D11_PUSH_REGISTER;
                 comp.add_hlsl_resource_binding(b);
             }
-            *out = comp.compile();
+            const std::string hlsl = comp.compile();
+            *out = yr::StringView(hlsl.data(), hlsl.size());
             // 보수적 깊이(layout(depth_less)·depth_greater → SV_DepthLessEqual·SV_DepthGreaterEqual)를 쓰면 FXC·DXC 가 기본 보간
             // (linear)인 SV_Position 입력을 거절합니다. 입력 선언에 noperspective centroid 를 붙입니다(spec-09a RT0 결정 3:
             // MSAA 가장자리 픽셀에서 FragCoord.xy 가 centroid 가 되는 것은 받아들임). FragCoord 를 읽지 않으면 선언이 없어 그대로입니다.
-            if(out->find("SV_DepthLessEqual") != std::string::npos || out->find("SV_DepthGreaterEqual") != std::string::npos) {
-                const std::string decl = "float4 gl_FragCoord : SV_Position;";
+            if(out->find("SV_DepthLessEqual") != yr::String::NPOS || out->find("SV_DepthGreaterEqual") != yr::String::NPOS) {
+                const yr::String decl = "float4 gl_FragCoord : SV_Position;";
                 size_t at = out->find(decl);
-                if(at != std::string::npos) { out->insert(at, "noperspective centroid "); }
+                if(at != yr::String::NPOS) { out->insert(at, "noperspective centroid "); }
             }
             return true;
         }
@@ -312,15 +314,15 @@ namespace yrsc {
             return nullptr;
         }
 
-        bool compileFxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, yr::Array<uint8_t>* out) {
+        bool compileFxc(const yr::String& path, const yr::String& hlsl, yr::ShaderStage stage, yr::Array<uint8_t>* out) {
             ID3DBlob* code = nullptr;
             ID3DBlob* errors = nullptr;
-            HRESULT hr = D3DCompile(hlsl.data(), hlsl.size(), path.c_str(), nullptr, nullptr, "main", profileOf(stage, false),
+            HRESULT hr = D3DCompile(hlsl.data(), hlsl.size(), path.cStr(), nullptr, nullptr, "main", profileOf(stage, false),
                                     D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
             bool ok = SUCCEEDED(hr) && code;
             if(!ok) {
                 if(errors) { std::fprintf(stderr, "%s", static_cast<const char*>(errors->GetBufferPointer())); }
-                std::fprintf(stderr, "%s: FXC 실패(0x%08lX)\n--- HLSL ---\n%s\n", path.c_str(), static_cast<unsigned long>(hr), hlsl.c_str());
+                std::fprintf(stderr, "%s: FXC 실패(0x%08lX)\n--- HLSL ---\n%s\n", path.cStr(), static_cast<unsigned long>(hr), hlsl.cStr());
             }
             else {
                 const uint8_t* p = static_cast<const uint8_t*>(code->GetBufferPointer());
@@ -331,10 +333,10 @@ namespace yrsc {
             return ok;
         }
 
-        bool compileDxc(const std::string& path, const std::string& hlsl, yr::ShaderStage stage, bool rayQuery, yr::Array<uint8_t>* out) {
+        bool compileDxc(const yr::String& path, const yr::String& hlsl, yr::ShaderStage stage, bool rayQuery, yr::Array<uint8_t>* out) {
             IDxcCompiler3* compiler = nullptr;
             if(FAILED(DxcCreateInstance(CLSID_DxcCompiler, __uuidof(IDxcCompiler3), reinterpret_cast<void**>(&compiler)))) {
-                std::fprintf(stderr, "%s: DXC(dxcompiler.dll)를 열 수 없습니다. 도구 옆에 dxcompiler.dll·dxil.dll 이 있어야 합니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: DXC(dxcompiler.dll)를 열 수 없습니다. 도구 옆에 dxcompiler.dll·dxil.dll 이 있어야 합니다.\n", path.cStr());
                 return false;
             }
             std::wstring profile;
@@ -353,7 +355,7 @@ namespace yrsc {
             if(result) { result->GetOutput(DXC_OUT_ERRORS, __uuidof(IDxcBlobUtf8), reinterpret_cast<void**>(&errors), nullptr); }
             if(!ok) {
                 if(errors && errors->GetStringLength()) { std::fprintf(stderr, "%s", errors->GetStringPointer()); }
-                std::fprintf(stderr, "%s: DXC 실패\n--- HLSL ---\n%s\n", path.c_str(), hlsl.c_str());
+                std::fprintf(stderr, "%s: DXC 실패\n--- HLSL ---\n%s\n", path.cStr(), hlsl.cStr());
             }
             else {
                 IDxcBlob* object = nullptr;
@@ -369,7 +371,7 @@ namespace yrsc {
                     for(size_t i = 4; i < 20; ++i) { signedBlob = signedBlob || (*out)[i] != 0; }
                 }
                 if(!signedBlob) {
-                    std::fprintf(stderr, "%s: DXIL 이 서명되지 않았습니다. 도구 옆에 dxil.dll 이 있어야 합니다.\n", path.c_str());
+                    std::fprintf(stderr, "%s: DXIL 이 서명되지 않았습니다. 도구 옆에 dxil.dll 이 있어야 합니다.\n", path.cStr());
                     ok = false;
                 }
             }
@@ -392,14 +394,14 @@ namespace yrsc {
 
         /// push 상수 변수를 @group(SHADER_WGSL_PUSH_GROUP) @binding(0) 의 uniform 으로 바꿉니다.
         /// PushConstant 포인터 타입을 전부 Uniform 으로 돌리고(같은 꼴 포인터가 둘이어도 SPIR-V 에서 됨) 장식 둘을 더합니다.
-        bool pushToUniform(const std::string& path, yr::Array<uint32_t>* spirv, uint32_t pushId) {
+        bool pushToUniform(const yr::String& path, yr::Array<uint32_t>* spirv, uint32_t pushId) {
             yr::Array<uint32_t>& w = *spirv;
             size_t insertAt = 0;
             for(size_t i = 5; i < w.size();) {
                 uint32_t op = w[i] & 0xFFFF;
                 uint32_t len = w[i] >> 16;
                 if(len == 0 || i + len > w.size()) {
-                    std::fprintf(stderr, "%s: SPIR-V 를 읽다가 망가진 명령을 만났습니다.\n", path.c_str());
+                    std::fprintf(stderr, "%s: SPIR-V 를 읽다가 망가진 명령을 만났습니다.\n", path.cStr());
                     return false;
                 }
                 if(op == OP_TYPE_POINTER && w[i + 2] == STORAGE_PUSH_CONSTANT) { w[i + 2] = STORAGE_UNIFORM; }
@@ -409,7 +411,7 @@ namespace yrsc {
                 i += len;
             }
             if(insertAt == 0) {
-                std::fprintf(stderr, "%s: SPIR-V 에 장식을 넣을 자리를 찾지 못했습니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: SPIR-V 에 장식을 넣을 자리를 찾지 못했습니다.\n", path.cStr());
                 return false;
             }
             const uint32_t decorations[] = {
@@ -437,7 +439,7 @@ namespace yrsc {
         }
 
         /// 문자열을 SPIR-V 리터럴 단어로(널 포함, 4바이트 채움).
-        void pushString(yr::Array<uint32_t>* w, const std::string& s) {
+        void pushString(yr::Array<uint32_t>* w, yr::StringView s) {
             const size_t words = s.size() / 4 + 1;
             const size_t at = w->size();
             w->resize(at + words, 0);
@@ -447,7 +449,7 @@ namespace yrsc {
         /// 텍스처·샘플러 배열 변수를 원소마다 따로 변수로 쪼개고, 모든 리소스의 바인딩을 WGSL 번호로 다시 매깁니다.
         /// WGSL 번호: 세트마다 타입 순서(타이트 팩)대로 원소마다 하나씩 0, 1, 2, … (WebGPU 백엔드의 바인드 그룹 항목과 같은 규칙).
         /// 배열 원소는 상수 번호로만 꺼내야 합니다(OpAccessChain 의 번호가 OpConstant). 꺼낸 포인터는 OpLoad 로만 씁니다.
-        bool splitArraysForWgsl(const std::string& path, yr::Array<uint32_t>* spirv, const Layout& layout) {
+        bool splitArraysForWgsl(const yr::String& path, yr::Array<uint32_t>* spirv, const Layout& layout) {
             yr::Array<uint32_t>& w = *spirv;
             // 1. WGSL 바인딩 번호(변수 id → 첫 번호)와 쪼갤 변수.
             struct Split {
@@ -460,7 +462,7 @@ namespace yrsc {
                 uint32_t elemType = 0;
                 uint32_t arrayType = 0;
                 yr::Array<uint32_t> vars;    // 원소 변수 id
-                std::string name;
+                yr::String name;
             };
             yr::Array<std::pair<uint32_t, uint32_t>> bindingOf;   // (변수, WGSL 번호)
             yr::Array<Split> splits;
@@ -475,7 +477,7 @@ namespace yrsc {
                             sp.var = r.id;
                             sp.count = r.arraySize;
                             sp.firstBinding = next;
-                            sp.name = r.name;
+                            sp.name = r.name.clone();
                             splits.pushBack(std::move(sp));
                         }
                         next += r.arraySize;
@@ -489,7 +491,7 @@ namespace yrsc {
             for(size_t i = 5; i < w.size();) {
                 const uint32_t len = w[i] >> 16;
                 if(len == 0 || i + len > w.size()) {
-                    std::fprintf(stderr, "%s: SPIR-V 를 읽다가 망가진 명령을 만났습니다.\n", path.c_str());
+                    std::fprintf(stderr, "%s: SPIR-V 를 읽다가 망가진 명령을 만났습니다.\n", path.cStr());
                     return false;
                 }
                 instr.pushBack({ i, len });
@@ -507,7 +509,7 @@ namespace yrsc {
                 const uint32_t* ptr = var ? find(OP_TYPE_POINTER, 1, var[1]) : nullptr;
                 const uint32_t* arr = ptr ? find(OP_TYPE_ARRAY, 1, ptr[3]) : nullptr;
                 if(!var || !ptr || !arr || var[3] != STORAGE_UNIFORM_CONSTANT) {
-                    std::fprintf(stderr, "%s: '%s' 배열을 WGSL 용으로 쪼개지 못했습니다(변수·타입을 찾지 못함).\n", path.c_str(), sp.name.c_str());
+                    std::fprintf(stderr, "%s: '%s' 배열을 WGSL 용으로 쪼개지 못했습니다(변수·타입을 찾지 못함).\n", path.cStr(), sp.name.cStr());
                     return false;
                 }
                 sp.varPtr = var[1];
@@ -552,7 +554,7 @@ namespace yrsc {
                         const size_t at = o.size();
                         o.pushBack(0);
                         o.pushBack(sp.vars[k]);
-                        pushString(&o, sp.name + "_" + std::to_string(k));
+                        pushString(&o, sp.name + "_" + yr::String::number(k));
                         o[at] = (static_cast<uint32_t>(o.size() - at) << 16) | OP_NAME;
                     }
                     continue;
@@ -602,8 +604,8 @@ namespace yrsc {
                     const Split& sp = *splitOf(p[3]);
                     uint32_t k = 0;
                     if(len != 5 || !constantOf(p[4], &k) || k >= sp.count) {
-                        std::fprintf(stderr, "%s: WebGPU 용 WGSL 에서는 '%s' 의 원소를 상수 번호(0~%u)로만 꺼낼 수 있습니다.\n", path.c_str(),
-                                     sp.name.c_str(), sp.count - 1);
+                        std::fprintf(stderr, "%s: WebGPU 용 WGSL 에서는 '%s' 의 원소를 상수 번호(0~%u)로만 꺼낼 수 있습니다.\n", path.cStr(),
+                                     sp.name.cStr(), sp.count - 1);
                         return false;
                     }
                     chainTo.pushBack({ p[2], sp.vars[k] });
@@ -622,13 +624,13 @@ namespace yrsc {
             return true;
         }
 
-        bool makeWgsl(const std::string& path, const yr::Array<uint32_t>& spirv, const Layout& layout, std::string* out) {
+        bool makeWgsl(const yr::String& path, const yr::Array<uint32_t>& spirv, const Layout& layout, yr::String* out) {
             yr::Array<uint32_t> input = spirv.clone();
             if(!splitArraysForWgsl(path, &input, layout)) { return false; }
             if(layout.pushId) {
                 if(layout.usedSetMask & (1u << yr::SHADER_WGSL_PUSH_GROUP)) {
                     std::fprintf(stderr, "%s: WebGPU 에서는 push 상수가 그룹 %u 을 쓰므로, push 를 쓰는 셰이더는 세트 %u 을 쓸 수 없습니다.\n",
-                                 path.c_str(), yr::SHADER_WGSL_PUSH_GROUP, yr::SHADER_WGSL_PUSH_GROUP);
+                                 path.cStr(), yr::SHADER_WGSL_PUSH_GROUP, yr::SHADER_WGSL_PUSH_GROUP);
                     return false;
                 }
                 if(!pushToUniform(path, &input, layout.pushId)) { return false; }
@@ -650,16 +652,16 @@ namespace yrsc {
             }
             auto ir = tint::spirv::reader::ReadIR(std::vector<uint32_t>(input.begin(), input.end()));
             if(ir != tint::Success) {
-                std::fprintf(stderr, "%s: Tint 가 SPIR-V 를 읽지 못했습니다:\n%s\n", path.c_str(), ir.Failure().reason.c_str());
+                std::fprintf(stderr, "%s: Tint 가 SPIR-V 를 읽지 못했습니다:\n%s\n", path.cStr(), ir.Failure().reason.c_str());
                 return false;
             }
             tint::wgsl::writer::Options options;
             auto result = tint::wgsl::writer::WgslFromIR(ir.Get(), options);
             if(result != tint::Success) {
-                std::fprintf(stderr, "%s: Tint 가 WGSL 을 쓰지 못했습니다:\n%s\n", path.c_str(), result.Failure().reason.c_str());
+                std::fprintf(stderr, "%s: Tint 가 WGSL 을 쓰지 못했습니다:\n%s\n", path.cStr(), result.Failure().reason.c_str());
                 return false;
             }
-            *out = result->wgsl;
+            *out = yr::StringView(result->wgsl.data(), result->wgsl.size());
 
             // samplerShadow 를 선언한 세트: 그 단계에서 쓰지 않아 일반 종류로 적힌 깊이·비교 자리의 선언을 깊이·비교로 고칩니다(쓰면 Tint 가
             // 이미 그렇게 적음). 깊이·비교 자리는 그 세트 텍스처·샘플러의 첫 원소입니다(그림자 아틀라스·비교 샘플러 — 텍스처·샘플러 변수가
@@ -670,32 +672,32 @@ namespace yrsc {
                 uint32_t firstTexture = 0, firstSampler = 0;   // WGSL 바인딩(원소마다 하나, 타입 순서)
                 for(uint32_t t = 0; t < uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE); ++t) { firstTexture += sl.count[t]; }
                 firstSampler = firstTexture + sl.count[uint32_t(yr::ShaderResourceType::SAMPLED_TEXTURE)];
-                const std::string group = "@group(" + std::to_string(set) + "u)";
-                for(size_t at = out->find(group); at != std::string::npos; at = out->find(group, at + 1)) {
+                const yr::String group = "@group(" + yr::String::number(set) + "u)";
+                for(size_t at = out->find(group); at != yr::String::NPOS; at = out->find(group, at + 1)) {
                     const size_t end = out->find(';', at);
-                    if(end == std::string::npos) { break; }
+                    if(end == yr::String::NPOS) { break; }
                     const size_t colon = out->find(" : ", at);
-                    if(colon == std::string::npos || colon > end) { continue; }
+                    if(colon == yr::String::NPOS || colon > end) { continue; }
                     const size_t bindingAt = out->find("@binding(", at);
-                    if(bindingAt == std::string::npos || bindingAt > colon) { continue; }
-                    const unsigned long binding = std::strtoul(out->c_str() + bindingAt + 9, nullptr, 10);
-                    const std::string type = out->substr(colon + 3, end - colon - 3);
+                    if(bindingAt == yr::String::NPOS || bindingAt > colon) { continue; }
+                    const unsigned long binding = std::strtoul(out->cStr() + bindingAt + 9, nullptr, 10);
+                    const yr::String type = out->substr(colon + 3, end - colon - 3);
                     if(binding != firstTexture && binding != firstSampler) { continue; }
                     if(type == "texture_2d<f32>") { out->replace(colon + 3, end - colon - 3, "texture_depth_2d"); }
                     else if(type == "sampler") { out->replace(colon + 3, end - colon - 3, "sampler_comparison"); }
-                    else if(type.rfind("texture_depth", 0) != 0 && type != "sampler_comparison" && type.rfind("texture", 0) == 0) {
-                        std::fprintf(stderr, "%s: 세트 %u 에 samplerShadow 가 있어 텍스처는 깊이로만 읽을 수 있습니다(%s).\n", path.c_str(), set, type.c_str());
+                    else if(!type.startsWith("texture_depth") && type != "sampler_comparison" && type.startsWith("texture")) {
+                        std::fprintf(stderr, "%s: 세트 %u 에 samplerShadow 가 있어 텍스처는 깊이로만 읽을 수 있습니다(%s).\n", path.cStr(), set, type.cStr());
                         return false;
                     }
                 }
             }
 
             // 만든 WGSL 을 Tint 의 WGSL 읽기(구문 + 의미 검사)로 다시 읽어 봅니다.
-            tint::Source::File file(path + ".wgsl", *out);
+            tint::Source::File file(std::string(path.data(), path.size()) + ".wgsl", std::string(out->data(), out->size()));
             tint::Program program = tint::wgsl::reader::Parse(&file);
             if(!program.IsValid()) {
-                std::fprintf(stderr, "%s: 만든 WGSL 이 검사를 통과하지 못했습니다:\n%s\n--- WGSL ---\n%s\n", path.c_str(),
-                             program.Diagnostics().Str().c_str(), out->c_str());
+                std::fprintf(stderr, "%s: 만든 WGSL 이 검사를 통과하지 못했습니다:\n%s\n--- WGSL ---\n%s\n", path.cStr(),
+                             program.Diagnostics().Str().c_str(), out->cStr());
                 return false;
             }
             return true;
@@ -707,7 +709,7 @@ namespace yrsc {
         return i < yr::SHADER_TARGET_COUNT ? TARGET_NAMES[i] : "?";
     }
 
-    bool targetFromName(const std::string& name, yr::ShaderTarget* target) {
+    bool targetFromName(yr::StringView name, yr::ShaderTarget* target) {
         for(uint32_t i = 0; i < yr::SHADER_TARGET_COUNT; ++i) {
             if(name == TARGET_NAMES[i]) {
                 *target = static_cast<yr::ShaderTarget>(i);
@@ -726,7 +728,7 @@ namespace yrsc {
         return mask;
     }
 
-    bool buildTargets(const std::string& path, const TargetSources& src, uint32_t mask, TargetBlobs* out) {
+    bool buildTargets(const yr::String& path, const TargetSources& src, uint32_t mask, TargetBlobs* out) {
         *out = TargetBlobs{};
         bool ok = true;
         const yr::Array<uint32_t>& spirv = *src.vulkan;
@@ -749,7 +751,7 @@ namespace yrsc {
         for(int es = 0; es < 2; ++es) {
             yr::ShaderTarget t = es ? yr::ShaderTarget::ESSL : yr::ShaderTarget::GLSL;
             if(!(mask & bit(t))) { continue; }
-            std::string text;
+            yr::String text;
             setAbortContext(path + (es ? " → ESSL 300" : " → GLSL 460"));
             if(makeGl(path, texture, *layout, es != 0, &text, &pairs[es])) {
                 appendText(text, &out->blob[static_cast<uint32_t>(t)]);
@@ -760,7 +762,7 @@ namespace yrsc {
         }
         if(havePairs[0] && havePairs[1] && (pairs[0].size() != pairs[1].size() ||
            (!pairs[0].empty() && std::memcmp(pairs[0].data(), pairs[1].data(), pairs[0].size() * sizeof(yr::ShaderCombinedPair)) != 0))) {
-            std::fprintf(stderr, "%s: GLSL 과 ESSL 의 결합 쌍 표가 다릅니다(도구 버그).\n", path.c_str());
+            std::fprintf(stderr, "%s: GLSL 과 ESSL 의 결합 쌍 표가 다릅니다(도구 버그).\n", path.cStr());
             ok = false;
         }
         out->combinedPairs = (havePairs[0] ? pairs[0] : pairs[1]).clone();
@@ -768,48 +770,48 @@ namespace yrsc {
         // ESSL_FETCH: fetch 판에서 만든 ESSL 의 입력 첨부 출력 변수를 inout 으로 고치고 확장을 켭니다. 결합 쌍 표는 ESSL 의 것을 같이 씁니다
         // (입력 첨부의 쌍만 이 판에 없음).
         if(mask & bit(yr::ShaderTarget::ESSL_FETCH)) {
-            std::string text;
+            yr::String text;
             yr::Array<yr::ShaderCombinedPair> fetchPairs;
             setAbortContext(path + " → ESSL 300 framebuffer fetch");
             bool fetchOk = makeGl(path, *src.fetch, *src.fetchLayout, true, &text, &fetchPairs);
             for(uint32_t a = 0; fetchOk && a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
                 if(!((src.inputAttachmentMask >> a) & 1u)) { continue; }
                 // 선언 줄: "layout(location = a) out [highp ]vec4 yr_input_attachment_a;" — 정밀도는 기본 정밀도에 따라 붙거나 빠집니다.
-                const std::string name = " yr_input_attachment_" + std::to_string(a) + ";";
+                const yr::String name = " yr_input_attachment_" + yr::String::number(a) + ";";
                 const size_t named = text.find(name);
-                const size_t line = named == std::string::npos ? std::string::npos : text.rfind('\n', named);
-                const size_t at = named == std::string::npos ? std::string::npos : text.find(") out ", line == std::string::npos ? 0 : line);
-                if(at == std::string::npos || at > named) {
-                    std::fprintf(stderr, "%s: fetch 판 ESSL 에서 입력 첨부 %u 의 출력 선언을 찾지 못했습니다(도구 버그).\n--- ESSL ---\n%s\n", path.c_str(), a,
-                                 text.c_str());
+                const size_t line = named == yr::String::NPOS ? yr::String::NPOS : text.rfind('\n', named);
+                const size_t at = named == yr::String::NPOS ? yr::String::NPOS : text.find(") out ", line == yr::String::NPOS ? 0 : line);
+                if(at == yr::String::NPOS || at > named) {
+                    std::fprintf(stderr, "%s: fetch 판 ESSL 에서 입력 첨부 %u 의 출력 선언을 찾지 못했습니다(도구 버그).\n--- ESSL ---\n%s\n", path.cStr(), a,
+                                 text.cStr());
                     fetchOk = false;
                     break;
                 }
                 text.insert(at + 2, "in");
             }
             const size_t version = text.find('\n');
-            if(fetchOk && (version == std::string::npos || text.compare(0, 15, "#version 300 es") != 0)) {
-                std::fprintf(stderr, "%s: fetch 판 ESSL 의 첫 줄이 #version 300 es 가 아닙니다(도구 버그).\n", path.c_str());
+            if(fetchOk && (version == yr::String::NPOS || !text.startsWith("#version 300 es"))) {
+                std::fprintf(stderr, "%s: fetch 판 ESSL 의 첫 줄이 #version 300 es 가 아닙니다(도구 버그).\n", path.cStr());
                 fetchOk = false;
             }
             // 깊이 입력: 자리표시 출력(yr_input_depth_fetch, location 7)의 선언 줄을 지우고 쓰임을 gl_LastFragDepthARM 으로 바꿉니다.
             const bool depthInput = (src.inputAttachmentMask & yr::SHADER_INPUT_DEPTH_BIT) != 0;
             if(fetchOk && depthInput) {
-                const std::string name = "yr_input_depth_fetch";
+                const yr::String name = "yr_input_depth_fetch";
                 const size_t named = text.find(" " + name + ";");
-                const size_t begin = named == std::string::npos ? std::string::npos : text.rfind('\n', named);
-                const size_t end = named == std::string::npos ? std::string::npos : text.find('\n', named);
-                if(begin == std::string::npos || end == std::string::npos || text.compare(begin + 1, 7, "layout(") != 0) {
-                    std::fprintf(stderr, "%s: fetch 판 ESSL 에서 깊이 입력 자리표시의 선언을 찾지 못했습니다(도구 버그).\n--- ESSL ---\n%s\n", path.c_str(),
-                                 text.c_str());
+                const size_t begin = named == yr::String::NPOS ? yr::String::NPOS : text.rfind('\n', named);
+                const size_t end = named == yr::String::NPOS ? yr::String::NPOS : text.find('\n', named);
+                if(begin == yr::String::NPOS || end == yr::String::NPOS || text.substr(begin + 1, 7) != "layout(") {
+                    std::fprintf(stderr, "%s: fetch 판 ESSL 에서 깊이 입력 자리표시의 선언을 찾지 못했습니다(도구 버그).\n--- ESSL ---\n%s\n", path.cStr(),
+                                 text.cStr());
                     fetchOk = false;
                 }
                 else {
                     text.erase(begin + 1, end - begin);
-                    const std::string with = "vec4(gl_LastFragDepthARM)";
+                    const yr::String with = "vec4(gl_LastFragDepthARM)";
                     const auto ident = [](char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
                     size_t at = text.find(name);
-                    while(at != std::string::npos) {
+                    while(at != yr::String::NPOS) {
                         const bool whole = (at == 0 || !ident(text[at - 1])) && (at + name.size() >= text.size() || !ident(text[at + name.size()]));
                         if(whole) { text.replace(at, name.size(), with); at += with.size(); }
                         else { at += name.size(); }
@@ -830,7 +832,7 @@ namespace yrsc {
             yr::ShaderTarget t = d3d12 ? yr::ShaderTarget::DXIL : yr::ShaderTarget::DXBC;
             if(!(mask & bit(t))) { continue; }
 #if defined(YRSC_HAS_D3D)
-            std::string hlsl;
+            yr::String hlsl;
             setAbortContext(path + (d3d12 ? (src.rayQuery ? " → HLSL SM 6.5 / DXC" : " → HLSL SM 6.0 / DXC") : " → HLSL SM 5.0 / FXC"));
             auto& b = out->blob[static_cast<uint32_t>(t)];
             if(makeHlsl(path, texture, d3d12 != 0, src.rayQuery, layout, &hlsl) &&
@@ -839,13 +841,13 @@ namespace yrsc {
             }
             else { ok = false; }
 #else
-            std::fprintf(stderr, "%s: %s 는 Windows 호스트에서만 구울 수 있습니다.\n", path.c_str(), targetName(t));
+            std::fprintf(stderr, "%s: %s 는 Windows 호스트에서만 구울 수 있습니다.\n", path.cStr(), targetName(t));
             ok = false;
 #endif
         }
 
         if(mask & bit(yr::ShaderTarget::WGSL)) {
-            std::string text;
+            yr::String text;
             setAbortContext(path + " → WGSL(Tint)");
             if(makeWgsl(path, texture, *layout, &text)) {
                 appendText(text, &out->blob[static_cast<uint32_t>(yr::ShaderTarget::WGSL)]);

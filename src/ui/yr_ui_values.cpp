@@ -4,7 +4,7 @@
 
 namespace yr::ui {
 
-    std::string_view Values::nextWord(std::string_view s, size_t* pos) {
+    StringView Values::nextWord(StringView s, size_t* pos) {
         size_t i = *pos;
         while (i < s.size() && isSpace(s[i])) { ++i; }
         size_t j = i;
@@ -13,7 +13,7 @@ namespace yr::ui {
         return s.substr(i, j - i);
     }
 
-    bool Values::parseFloat(std::string_view w, float* out) {
+    bool Values::parseFloat(StringView w, float* out) {
         size_t i = 0;
         bool negative = false;
         if (i < w.size() && (w[i] == '+' || w[i] == '-')) { negative = w[i] == '-'; ++i; }
@@ -43,11 +43,11 @@ namespace yr::ui {
         return true;
     }
 
-    int Values::parseFloats(std::string_view s, float* out, int max) {
+    int Values::parseFloats(StringView s, float* out, int max) {
         size_t pos = 0;
         int n = 0;
         for (;;) {
-            const std::string_view w = nextWord(s, &pos);
+            const StringView w = nextWord(s, &pos);
             if (w.empty()) { return n; }
             if (n >= max) { return -1; }
             if (!parseFloat(w, &out[n])) { return -1; }
@@ -55,7 +55,7 @@ namespace yr::ui {
         }
     }
 
-    bool Values::parseColor(std::string_view s, float* rgba) {
+    bool Values::parseColor(StringView s, float* rgba) {
         if (s.size() != 7 && s.size() != 9) { return false; }
         if (s[0] != '#') { return false; }
         uint32_t c[4] = { 0, 0, 0, 255 };

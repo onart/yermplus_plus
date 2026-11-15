@@ -14,7 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
-#include <string>   // dump 만(String 단계에서 바꿈)
+
+#include "yr_string.h"
 
 namespace yr {
 
@@ -54,7 +55,7 @@ namespace yr {
         /// comments = true 면 // · /* */ 주석을 건너뜁니다.
         static Json parse(const char* text, size_t size, bool comments = false, size_t* errorOffset = nullptr);
         /// 한 줄(indent < 0) 또는 indent 칸 들여쓴 글. 틀린 UTF-8 은 U+FFFD 로 바꿉니다.
-        std::string dump(int indent = -1) const;
+        String dump(int indent = -1) const;
 
         bool isNull() const;
         bool isObject() const;

@@ -10,8 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_string.h"
 
 using namespace yr;
 
@@ -31,7 +31,7 @@ struct Spin {
     int32_t count = 0;
     uint32_t mask = 0;
     bool on = false;
-    std::string label;
+    String label;
     Mode mode = Mode::A;
     vec2 v2;
     vec4 color;
@@ -50,32 +50,32 @@ struct Preset {
     Preset() : target(g_runtime) {}
 };
 
-static Array<std::string> g_hookLog;
+static Array<String> g_hookLog;
 struct HookA {
     int id = 0;
-    void onReady(const Entity&) { g_hookLog.pushBack("A" + std::to_string(id)); }
+    void onReady(const Entity&) { g_hookLog.pushBack("A" + String::number(id)); }
 };
 struct HookB {
     int id = 0;
     void onReady(const Entity& e) {
         // 훅 안에서 다른 부품을 잡을 수 있는지(Pointer 잡기)
         auto a = e.getComponent<HookA, NEVER>();
-        g_hookLog.pushBack("B" + std::to_string(id) + (a ? "+a" : ""));
+        g_hookLog.pushBack("B" + String::number(id) + (a ? "+a" : ""));
     }
 };
 
 /// 시험 애셋(BLOB 팩 항목의 글자). "bad" 면 decode 가 거절.
 struct Note {
-    std::string text;
+    String text;
 };
 namespace yr {
     template<> struct AssetLoader<Note> {
         static constexpr AssetType TYPE = AssetType::BLOB;
         static constexpr bool HAS_DEPENDENCIES = false;
-        using Staged = std::string;
+        using Staged = String;
         static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
         static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
-            out->assign(bytes.begin(), bytes.end());
+            out->assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             *detail = 5;
             return *out != "bad";
         }
@@ -88,15 +88,15 @@ namespace yr {
 
 /// 같은 경로를 다른 형식으로 읽는 시험 애셋(TEXTURE 팩 항목).
 struct Memo {
-    std::string text;
+    String text;
 };
 namespace yr {
     template<> struct AssetLoader<Memo> {
         static constexpr AssetType TYPE = AssetType::TEXTURE;
         static constexpr bool HAS_DEPENDENCIES = false;
-        using Staged = std::string;
+        using Staged = String;
         static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
-        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(reinterpret_cast<const char*>(bytes.data()), bytes.size()); return true; }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Memo* out, uint32_t*) {
             out->text = std::move(staged);
             return true;
@@ -236,17 +236,17 @@ public:
                 if (less(order[j], order[i])) { std::swap(order[i], order[j]); }
             }
         }
-        std::string paths = "t";
-        paths.push_back('\0');
+        String paths = "t";
+        paths.pushBack('\0');
         Array<PackEntry> entries;
-        std::string region;
+        String region;
         for (size_t i : order) {
             PackEntry e{};
             e.type = files[i].type;
             e.pathOffset = uint32_t(paths.size());
             e.pathLength = uint32_t(files[i].path.size());
             paths += files[i].path;
-            paths.push_back('\0');
+            paths.pushBack('\0');
             e.region = 0;
             e.offset = region.size();
             e.size = files[i].text.size();
@@ -282,7 +282,7 @@ public:
         return attachAssetPack(bytes.data(), bytes.size());
     }
 private:
-    struct File { std::string path; std::string text; AssetType type; };
+    struct File { String path; String text; AssetType type; };
     Array<File> files;
     Array<uint8_t> bytes;   // 프로그램 끝까지 살아 있어야 함(attachAssetPack 은 복사하지 않음)
 };
@@ -324,7 +324,7 @@ static void testKey() {
     static_assert(StageKey(0) == StageKey("0"), "zero key");
     static_assert(!StageKey(""), "empty key");
     constexpr StageKey k("door1/hinge");
-    CHECK(k == StageKey(std::string("door1/hinge")));
+    CHECK(k == StageKey(String("door1/hinge")));
     CHECK(StageKey("a") != StageKey("b"));
     // FNV-1a 64 기준값("a")
     CHECK(StageKey("a").hash == 0xaf63dc4c8601ec8cull);
@@ -359,9 +359,9 @@ static void testParseRoundtrip() {
     CHECK(deps2.size() == 2 && deps2[0].path == "a" && deps2[1].path == "b");
 
     // 읽기 → 쓰기 → 읽기 → 쓰기: 두 번째 쓰기가 첫 쓰기와 같음
-    const std::string w1 = r.write();
-    StageRecord r2 = parseOk(w1.c_str());
-    const std::string w2 = r2.write();
+    const String w1 = r.write();
+    StageRecord r2 = parseOk(w1.cStr());
+    const String w2 = r2.write();
     CHECK(w1 == w2);
     CHECK(r2.nodes.size() == 6);
     if (r2.nodes.size() == 6) {
@@ -378,7 +378,7 @@ static void testParseRoundtrip() {
     b.addPart(extra, "Spin").set("speed", 2.0f).set("label", "x").set("on", true).setRef("target", "lamp");
     StageRecord r3 = b.build();
     CHECK(r3.nodes.size() == 7 && r3.nodes[6].parent == 0);
-    StageRecord r4 = parseOk(r3.write().c_str());
+    StageRecord r4 = parseOk(r3.write().cStr());
     CHECK(r4.write() == r3.write());
 }
 
@@ -655,7 +655,7 @@ static void testUnloadAndDetach(const StageRegistry& reg) {
         CHECK(s.nodeCount() == 2);
         CHECK(!s.detach(StageKey("c")));   // 두 번 떼어 갈 수 없음
         CHECK(s.parent(StageKey("b")) == a);
-        StageRecord w = parseOk(s.write(reg).c_str());   // 떼어 간 c 는 빠지고 a → b 계층은 남음
+        StageRecord w = parseOk(s.write(reg).cStr());   // 떼어 간 c 는 빠지고 a → b 계층은 남음
         CHECK(w.nodes.size() == 2 && w.nodes[1].key == "b" && w.nodes[1].parent == 0);
         CHECK(w.nodes.size() == 2 && w.nodes[0].parts.size() == 2 && w.nodes[0].parts[1].fields[0].value.text == "b");
     }   // 소멸 = 내림
@@ -693,7 +693,7 @@ static void testHookOrder(AssetManager& assets, const StageRegistry& reg) {
     CHECK(g_hookLog.size() == 6);
     for (size_t i = 0; i < 6 && i < g_hookLog.size(); ++i) {
         CHECK(g_hookLog[i] == want[i]);
-        if (g_hookLog[i] != want[i]) { std::printf("  hook %zu = %s\n", i, g_hookLog[i].c_str()); }
+        if (g_hookLog[i] != want[i]) { std::printf("  hook %zu = %s\n", i, g_hookLog[i].cStr()); }
     }
     CHECK(s.stats().readyCalls == 6);
 }
@@ -708,9 +708,9 @@ static void testLiveWrite(AssetManager& assets, const StageRegistry& reg) {
     if (h) { h->speed = 42.0f; h->mode = Mode::B; h->label = "@odd"; }
     auto k = s.find(StageKey("door2/knob")).getComponent<FollowM>();
     if (k) { k->other = s.find(StageKey("door1")); }
-    const std::string text = s.write(reg);
+    const String text = s.write(reg);
 
-    StageRecord r = parseOk(text.c_str());
+    StageRecord r = parseOk(text.cStr());
     CHECK(r.nodes.size() >= 1 && r.nodes[0].key == "player" && r.nodes[0].parts.size() == 1);
     // 다시 쓰면 같은 장 파일 - 품은 장은 관리자가 이어 주므로 팩에 넣지 않고 기록을 이어 붙여 놓음
     StageRecord door = parseOk(DOOR);
@@ -740,7 +740,7 @@ static void testLiveWrite(AssetManager& assets, const StageRegistry& reg) {
     CHECK(d2 && d2->speed == 7.0f);
     // 다시 쓰면 같음(왕복)
     CHECK(t.write(reg) == text);
-    if (t.write(reg) != text) { std::printf("--- first\n%s--- second\n%s", text.c_str(), t.write(reg).c_str()); }
+    if (t.write(reg) != text) { std::printf("--- first\n%s--- second\n%s", text.cStr(), t.write(reg).cStr()); }
 }
 
 static void testAsyncLoad(AssetManager& assets, const StageRegistry& reg) {
@@ -775,11 +775,11 @@ static void testAssetFields(AssetManager& assets, const StageRegistry& reg) {
         const auto inner = s.find(StageKey("p/sign")).getComponent<Sign, NEVER>();
         CHECK(inner && inner->front && inner->front->text == "inner");
         // 쓰기는 놓을 때의 경로("@" 로 시작하면 "@@")
-        const std::string w = s.write(reg);
-        CHECK(w.find("\"front\": \"notes/hello\"") != std::string::npos && w.find("\"back\": \"\"") != std::string::npos);
-        CHECK(w.find("\"front\": \"@@at\"") != std::string::npos);
-        StageRecord rr = parseOk(w.c_str());
-        CHECK(rr.write().find("notes/hello") != std::string::npos);
+        const String w = s.write(reg);
+        CHECK(w.find("\"front\": \"notes/hello\"") != String::NPOS && w.find("\"back\": \"\"") != String::NPOS);
+        CHECK(w.find("\"front\": \"@@at\"") != String::NPOS);
+        StageRecord rr = parseOk(w.cStr());
+        CHECK(rr.write().find("notes/hello") != String::NPOS);
     }
     // 실패: 그 부품만 붙이지 않음, 장은 READY, 원인·결과 질의
     {
@@ -854,8 +854,8 @@ static void testProperties(const StageRegistry& reg) {
     // 쓰기는 get 으로
     g->level = 7.0f;
     g->mode = Mode::C;
-    const std::string w = s.write(reg);
-    CHECK(w.find("\"level\": 7.0") != std::string::npos && w.find("\"mode\": \"C\"") != std::string::npos && w.find("\"tint\": [\n") != std::string::npos);
+    const String w = s.write(reg);
+    CHECK(w.find("\"level\": 7.0") != String::NPOS && w.find("\"mode\": \"C\"") != String::NPOS && w.find("\"tint\": [\n") != String::NPOS);
 }
 
 static void testAccessorRefs(const StageRegistry& reg) {
@@ -868,8 +868,8 @@ static void testAccessorRefs(const StageRegistry& reg) {
     const auto b = s.find(StageKey("b")).getComponent<Link, NEVER>();
     CHECK(a && a->to == s.find(StageKey("b")) && b && detail::EntityInternal::isEmpty(b->to));
     CHECK(s.failures() == 1 && s.lastReason() == Stage::Reason::BAD_VALUE && s.stats().refsResolved == 1);   // set 이 거절
-    const std::string w = s.write(reg);
-    CHECK(w.find("\"to\": \"@b\"") != std::string::npos);
+    const String w = s.write(reg);
+    CHECK(w.find("\"to\": \"@b\"") != String::NPOS);
 #if YR_STAGE_REF_CHECK
     // 겹침 판정은 접근자의 지금 값으로: 런타임 값이 있으면 시트 열쇠는 오류
     Stage t;

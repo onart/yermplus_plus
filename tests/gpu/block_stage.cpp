@@ -18,8 +18,8 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -39,8 +39,8 @@ namespace yr {
         static bool checkContext(const Context& context) { return context && context->isCreated(); }
         static bool dependencies(const Context&, const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
         static bool decode(const Context&, Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
-            const std::string text(bytes.begin(), bytes.end());
-            const char* p = text.c_str();
+            const String text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            const char* p = text.cStr();
             for (int i = 0; i < 9; ++i) {
                 char* end = nullptr;
                 out->v[i] = std::strtof(p, &end);
@@ -324,7 +324,7 @@ namespace yr {
 
             static void makePack(Array<uint8_t>* pack) {
                 // 항목은 (타입, 경로) 순: MATERIAL(경로 순) → STAGE
-                struct File { AssetType type; const char* path; std::string bytes; };
+                struct File { AssetType type; const char* path; String bytes; };
                 Array<File> files;
                 for (const Mat& m : MATS) {
                     char text[256];
@@ -339,9 +339,9 @@ namespace yr {
                         if (less) { std::swap(files[i], files[j]); }
                     }
                 }
-                std::string chars("st", 3);   // 묶음 이름 "st" + NUL
+                String chars("st", 3);   // 묶음 이름 "st" + NUL
                 Array<uint32_t> pathAt;
-                for (const File& f : files) { pathAt.pushBack(uint32_t(chars.size())); chars.append(f.path); chars.push_back('\0'); }
+                for (const File& f : files) { pathAt.pushBack(uint32_t(chars.size())); chars.append(f.path); chars.pushBack('\0'); }
                 const uint32_t n = uint32_t(files.size());
                 const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + n * sizeof(PackEntry) + chars.size();
                 const size_t dataAt = (tables + 7) & ~size_t(7);

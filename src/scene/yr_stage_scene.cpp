@@ -10,17 +10,17 @@ namespace yr {
 
     // ---------------------------------------------------------------- BuiltinShape
 
-    bool BuiltinShape::isReserved(const std::string& path) {
-        return path.compare(0, 3, PREFIX) == 0;
+    bool BuiltinShape::isReserved(StringView path) {
+        return path.startsWith(PREFIX);
     }
 
-    bool BuiltinShape::parse(const std::string& path, BuiltinShape* out) {
+    bool BuiltinShape::parse(const String& path, BuiltinShape* out) {
         if (!isReserved(path)) { return false; }
         // "yr:" 이름 수 수 … (공백 하나 이상으로 나눔)
-        const char* p = path.c_str() + 3;
+        const char* p = path.cStr() + 3;
         const char* nameEnd = p;
         while (*nameEnd && *nameEnd != ' ') { ++nameEnd; }
-        const std::string name(p, nameEnd);
+        const StringView name(p, size_t(nameEnd - p));
         double v[4] = {};
         int n = 0;
         for (const char* q = nameEnd; *q;) {
@@ -360,7 +360,7 @@ namespace yr {
             mesh.type = StageFieldType::ASSET;
             mesh.assetType = typeId<MeshAsset>();
             mesh.assetLoad = &StageAssetOrder<MeshAsset>::load;
-            mesh.assetLocal = +[](void* c, const std::string& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
+            mesh.assetLocal = +[](void* c, const String& path, std::unique_ptr<StageAssetHold>* out, AssetLoadResult* result,
                                   uint32_t* detail) -> bool {
                 if (!BuiltinShape::isReserved(path)) { return false; }
                 StageSceneContext& ctx = *static_cast<StageSceneContext*>(c);
@@ -393,7 +393,7 @@ namespace yr {
                     }
                     m->indexCount = mo.indexCount;
                     m->bounds = shape.bounds();
-                    it = ctx.shapes.emplace(path, std::move(m)).first;
+                    it = ctx.shapes.emplace(path.clone(), std::move(m)).first;
                 }
                 auto h = std::make_unique<StageShapeHold>();
                 h->type = typeId<BuiltinShape>();
@@ -550,7 +550,7 @@ namespace yr {
                 out->reserve(m.nodeCount());
                 for (uint32_t i = 0; i < m.nodeCount(); ++i) {
                     const ModelNode& n = m.node(i);
-                    out->pushBack({ n.name, n.parent != MODEL_FILE_NONE ? int32_t(n.parent) : -1 });
+                    out->pushBack({ n.name.clone(), n.parent != MODEL_FILE_NONE ? int32_t(n.parent) : -1 });
                 }
                 return true;
             };

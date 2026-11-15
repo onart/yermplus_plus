@@ -12,9 +12,8 @@
 
 #include <cstdint>
 #include <functional>
-#include <string>
-#include <string_view>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #include "../../src/math/yr_math.h"
 
@@ -31,7 +30,7 @@ namespace yr::tool {
         /// 편집한 뒤(명령을 쌓은 뒤) 부름. structure 면 트리(열쇠·부품·차례)와 인스펙터를 다시 지어야 함.
         std::function<void(bool structure)> onEdited;
         /// 트리 끌기 짐(트리 항목 번호 글자) → 노드 (범위, 번호). 트리에서 온 것이 아니면 false.
-        std::function<bool(std::string_view payload, uint64_t* scope, uint64_t* id)> nodeOfPayload;
+        std::function<bool(StringView payload, uint64_t* scope, uint64_t* id)> nodeOfPayload;
 
         /// panel 은 인스펙터 패널(아이를 지우고 다시 지음). 둘 다 인스펙터보다 오래 삶.
         void bind(ui::Element* panel, StageDoc* doc);
@@ -43,12 +42,12 @@ namespace yr::tool {
         uint64_t id() const noexcept { return id_; }
         /// 탐색기에서 놓인 파일(창 좌표 pos, 절대 경로): 그 자리의 애셋 칸에 assets 기준 상대 경로로 넣습니다. assets 밖이면 거절하고 알림.
         /// 애셋 칸이 아닌 곳이면 false.
-        bool dropFile(vec2 pos, const std::string& path);
+        bool dropFile(vec2 pos, const String& path);
 
     private:
         struct AssetField {
             ui::Element* input;
-            std::string part, field;
+            String part, field;
         };
         ui::Element* panel_ = nullptr;
         StageDoc* doc_ = nullptr;

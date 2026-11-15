@@ -33,8 +33,8 @@
 // 텍스처 의존은 slot 키 가운데 표에 구운 텍스처가 있는 것만입니다(spec-07b Q7 (나)).
 
 #include <cstdint>
-#include <string>
 #include "../core/yr_array.h"
+#include "../core/yr_string.h"
 
 #include "yr_material.h"
 #include "../core/yr_asset_manager.h"
@@ -126,7 +126,7 @@ namespace yr {
     struct DataPipelineStaged {
         PipelineDescriptor desc;
         /// 의존 차례의 셰이더 경로(겹침 없음).
-        Array<std::string> shaders;
+        Array<String> shaders;
     };
 
     template<> struct AssetLoader<DataPipeline> {

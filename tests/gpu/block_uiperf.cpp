@@ -26,8 +26,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr {
     namespace {
@@ -123,7 +123,7 @@ namespace yr {
                     embedAttached = true;
                 }
                 // 문서: 줄마다 clip, 잎마다 배경(색이 다름), 7 번째 잎마다 그림.
-                std::string doc = "<ui>\n<box width=\"fill\" height=\"fill\" layout=\"column\">\n";
+                String doc = "<ui>\n<box width=\"fill\" height=\"fill\" layout=\"column\">\n";
                 const float cellW = std::max(1.0f, std::floor(width / float(cols))), cellH = std::max(1.0f, std::floor(height / float(rows)));
                 char buf[256];
                 uint32_t leaf = 0;
@@ -148,13 +148,13 @@ namespace yr {
                 packs.emplaceBack();
                 Array<uint8_t>& pack = packs.back();
                 std::snprintf(buf, sizeof(buf), "up/doc%u", count);
-                const std::string docPath = buf;
-                const char* paths[2] = { docPath.c_str(), "up/atlas" };
+                const String docPath = buf;
+                const char* paths[2] = { docPath.cStr(), "up/atlas" };
                 const AssetType types[2] = { AssetType::UI_DOCUMENT, AssetType::UI_ATLAS };
-                const std::string texts[2] = { doc, ATLAS_TEXT };
-                std::string chars("up", 3);   // 묶음 이름 "up" + NUL
+                const String texts[2] = { doc.clone(), ATLAS_TEXT };
+                String chars("up", 3);   // 묶음 이름 "up" + NUL
                 uint32_t pathAt[2];
-                for (int i = 0; i < 2; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.push_back('\0'); }
+                for (int i = 0; i < 2; ++i) { pathAt[i] = uint32_t(chars.size()); chars.append(paths[i]); chars.pushBack('\0'); }
                 const size_t tables = sizeof(PackFileHeader) + sizeof(PackBundle) + sizeof(PackRegion) + 2 * sizeof(PackEntry) + chars.size();
                 const size_t dataAt = (tables + 7) & ~size_t(7);
                 const size_t raw = texts[0].size() + texts[1].size();
@@ -189,7 +189,7 @@ namespace yr {
                 assets.addLoader<ui::Document>();
                 AssetReceipt<ui::Document> slot;
                 const auto t0 = std::chrono::steady_clock::now();
-                assets.order<ui::Document>(docPath.c_str(), &slot);
+                assets.order<ui::Document>(docPath.cStr(), &slot);
                 assets.wait(slot.order());
                 if (slot.status() != AssetReceipt<ui::Document>::Status::RECEIVED) {
                     YR_LOG("[uiperf] document: result %u detail %u\n", unsigned(slot.result()), slot.detail());

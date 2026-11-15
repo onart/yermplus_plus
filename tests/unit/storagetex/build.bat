@@ -44,6 +44,6 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS /I"%ROOT%\src\shaders""
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
-cl %FLAGS% /Fe:"%OUT%\test_storagetex.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_storagetex.cpp" || exit /b 1
+cl %FLAGS% /Fe:"%OUT%\test_storagetex.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_storagetex.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" || exit /b 1
 "%OUT%\test_storagetex.exe" "%OUT%" 3 %REFUSED%
 exit /b %ERRORLEVEL%

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string>
 #include <utility>
 
 namespace yr::tool {
@@ -27,7 +28,7 @@ namespace yr::tool {
         return r;
     }
 
-    Reply Reply::failure(Json id, RequestError error, std::string message) {
+    Reply Reply::failure(Json id, RequestError error, String message) {
         Reply r;
         r.id = std::move(id);
         r.ok = false;
@@ -52,16 +53,16 @@ namespace yr::tool {
         return "unknown";
     }
 
-    std::string Reply::toJson() const {
+    String Reply::toJson() const {
         Json j = Json::object();
         j["id"] = id;
         j["ok"] = ok;
         if (ok) { j["result"] = result.isNull() ? Json::object() : result; }
-        else { j["error"] = Json{ { "code", codeName(error) }, { "message", message.c_str() } }; }
+        else { j["error"] = Json{ { "code", codeName(error) }, { "message", message.cStr() } }; }
         return j.dump();
     }
 
-    bool Request::parse(std::string_view line, CommandSource source, Request* out, Reply* error) {
+    bool Request::parse(StringView line, CommandSource source, Request* out, Reply* error) {
         *out = Request();
         out->source = source;
         const Json j = Json::parse(line.data(), line.size(), true);
@@ -84,7 +85,7 @@ namespace yr::tool {
             out->args = j["args"];
         }
         if (j.contains("from") && j["from"].isString()) {
-            const std::string f = j["from"].asString();
+            const String f = j["from"].asString();
             if (f == "mcp") { out->source = CommandSource::MCP; }
             else if (f == "cli") { out->source = CommandSource::CLI; }
         }
@@ -98,17 +99,17 @@ namespace yr::tool {
 
     // ---------------------------------------------------------------- ProjectPaths
 
-    void ProjectPaths::setRoot(const std::string& folder) { root_ = folder; }
+    void ProjectPaths::setRoot(const String& folder) { root_ = folder.clone(); }
 
-    bool ProjectPaths::inside(const std::string& path, const std::string& base, std::string* out) const {
+    bool ProjectPaths::inside(const String& path, const String& base, String* out) const {
         if (root_.empty() || path.empty()) { return false; }
-        fs::path p = fs::u8path(path);
-        if (p.is_relative()) { p = fs::u8path(base.empty() ? root_ : base) / p; }
+        fs::path p = fs::u8path(path.cStr());
+        if (p.is_relative()) { p = fs::u8path((base.empty() ? root_ : base).cStr()) / p; }
         std::error_code ec;
         // 있는 앞부분은 심볼릭 링크·정션을 풀고, 없는 뒷부분은 글자로 정규화(.. 포함)
         const fs::path c = fs::weakly_canonical(p, ec);
         if (ec) { return false; }
-        const fs::path r = fs::weakly_canonical(fs::u8path(root_), ec);
+        const fs::path r = fs::weakly_canonical(fs::u8path(root_.cStr()), ec);
         if (ec) { return false; }
         auto ci = c.begin();
         for (auto ri = r.begin(); ri != r.end(); ++ri) {
@@ -121,13 +122,13 @@ namespace yr::tool {
             }
             ++ci;
         }
-        *out = c.u8string();
+        *out = String(c.u8string().c_str());
         return true;
     }
 
     // ---------------------------------------------------------------- RequestQueue
 
-    void RequestQueue::push(uint64_t client, std::string line, CommandSource source) {
+    void RequestQueue::push(uint64_t client, String line, CommandSource source) {
         std::lock_guard<std::mutex> lock(mutex_);
         items_.pushBack(Item{ client, std::move(line), source, std::chrono::steady_clock::now() });
     }
@@ -152,7 +153,7 @@ namespace yr::tool {
         return s == CommandSource::CLI ? "cli" : s == CommandSource::MCP ? "mcp" : "human";
     }
 
-    void Requests::submit(std::string line, CommandSource source, std::chrono::steady_clock::time_point arrived, Done done) {
+    void Requests::submit(String line, CommandSource source, std::chrono::steady_clock::time_point arrived, Done done) {
         Waiting w;
         w.parsed = Request::parse(line, source, &w.request, &w.parseError);
         w.arrived = arrived;
@@ -164,12 +165,12 @@ namespace yr::tool {
         auto hex = [](uint64_t v) {
             char b[17];
             std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(v));
-            return std::string(b);
+            return String(b);
         };
         // 16진 번호(1~16 자). 틀리면 false
         auto parseHex = [](const Json& v, uint64_t* out) {
             if (!v.isString()) { return false; }
-            const std::string t = v.asString();
+            const String t = v.asString();
             if (t.empty() || t.size() > 16) { return false; }
             uint64_t x = 0;
             for (char c : t) {
@@ -189,15 +190,15 @@ namespace yr::tool {
                 return a;
             }
             if (v.kind == StageValue::Kind::BOOL) { return v.flag; }
-            if (v.kind == StageValue::Kind::STRING) { return ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text).c_str(); }
-            if (v.kind == StageValue::Kind::REF || v.kind == StageValue::Kind::ENTITY) { return ("@" + v.text).c_str(); }
+            if (v.kind == StageValue::Kind::STRING) { return ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text.clone()).cStr(); }
+            if (v.kind == StageValue::Kind::REF || v.kind == StageValue::Kind::ENTITY) { return ("@" + v.text).cStr(); }
             return nullptr;
         };
         const char* typeNames[] = { "bool", "int32", "uint32", "float", "vec2", "vec3", "vec4", "quat", "string", "enum", "node_ref", "asset" };
         const char* hintNames[] = { "default", "slider", "input", "check", "dropdown", "text", "trigger", "color" };
         auto fieldJson = [&](const StageFieldDesc& f) {
             Json d = Json::object();
-            d["name"] = f.name.c_str();
+            d["name"] = f.name.cStr();
             d["type"] = size_t(f.type) < sizeof(typeNames) / sizeof(typeNames[0]) ? typeNames[size_t(f.type)] : "unknown";
             if (f.type == StageFieldType::ENUM) {
                 Json e = Json::array();
@@ -219,7 +220,7 @@ namespace yr::tool {
         // 노드 하나({"id", "scope"?} 또는 {"path"}) → 칸 번호(없으면 NONE)
         auto findNode = [&](const Stage& s, const Json& a) {
             if (a.contains("path") && a["path"].isString()) {
-                const std::string p = a["path"].asString();
+                const String p = a["path"].asString();
                 for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                     const Stage::NodeView v = s.nodeView(i);
                     if (v.path == p && !detail::EntityInternal::isEmpty(v.entity)) { return i; }
@@ -233,10 +234,10 @@ namespace yr::tool {
         };
         auto nodeRef = [&](const Stage& s, const Selection::Node& n) {
             Json o = Json::object();
-            o["id"] = hex(n.second).c_str();
-            o["scope"] = hex(n.first).c_str();
+            o["id"] = hex(n.second).cStr();
+            o["scope"] = hex(n.first).cStr();
             const uint32_t k = s.findId(n.first, n.second);
-            o["path"] = k == Stage::NONE ? Json(nullptr) : Json(std::string(s.nodeView(k).path).c_str());
+            o["path"] = k == Stage::NONE ? Json(nullptr) : Json(String(s.nodeView(k).path).cStr());
             return o;
         };
 
@@ -275,7 +276,7 @@ namespace yr::tool {
             const Request& r = w.request;
             const Json& a = r.args;
             Done done = w.done;
-            auto fail = [&](RequestError e, const std::string& m) { done(Reply::failure(r.id, e, m)); };
+            auto fail = [&](RequestError e, String m) { done(Reply::failure(r.id, e, std::move(m))); };
             auto ok = [&](Json result) { done(Reply::success(r.id, std::move(result))); };
             StageDoc* doc = host_.stageDoc();
             const bool open = doc && doc->isOpen();
@@ -284,7 +285,7 @@ namespace yr::tool {
             if (r.op == "query.status") {
                 Json st = host_.status();
                 if (!st.isObject()) { st = Json::object(); }
-                st["stage"] = open ? Json(doc->path().c_str()) : Json(nullptr);
+                st["stage"] = open ? Json(doc->path().cStr()) : Json(nullptr);
                 st["dirty"] = open && doc->history().dirty();
                 st["nodes"] = open ? Json(doc->stage().nodeCount()) : Json(0);
                 ok(std::move(st));
@@ -310,7 +311,7 @@ namespace yr::tool {
                 for (size_t k = 0; reg.partAt(k); ++k) {
                     const StageRegistry::Part* p = reg.partAt(k);
                     Json pj = Json::object();
-                    pj["type"] = p->name.c_str();
+                    pj["type"] = p->name.cStr();
                     pj["builtin"] = p->context != nullptr;
                     Json fl = Json::array();
                     for (const StageFieldDesc& f : p->fields) { fl.pushBack(fieldJson(f)); }
@@ -333,20 +334,20 @@ namespace yr::tool {
                         const Stage::NodeView v = s.nodeView(k);
                         if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
                         Json n = Json::object();
-                        n["id"] = v.id ? Json(hex(v.id).c_str()) : Json("");
-                        n["scope"] = hex(v.scope).c_str();
-                        n["key"] = std::string(v.key).c_str();
-                        n["path"] = std::string(v.path).c_str();
+                        n["id"] = v.id ? Json(hex(v.id).cStr()) : Json("");
+                        n["scope"] = hex(v.scope).cStr();
+                        n["key"] = String(v.key).cStr();
+                        n["path"] = String(v.path).cStr();
                         n["parent"] = v.parent != Stage::NONE ? index[v.parent] : -1;
                         Json ps = Json::array();
-                        for (uint32_t q = 0; q < v.partCount; ++q) { ps.pushBack(v.part(q)->name.c_str()); }
+                        for (uint32_t q = 0; q < v.partCount; ++q) { ps.pushBack(v.part(q)->name.cStr()); }
                         n["parts"] = std::move(ps);
-                        if (!v.embed.empty()) { n["embed"] = std::string(v.embed).c_str(); }
+                        if (!v.embed.empty()) { n["embed"] = String(v.embed).cStr(); }
                         n["readOnly"] = !v.editable();
                         index[k] = int64_t(nodes.size());
                         nodes.pushBack(std::move(n));
                     }
-                    ok(Json{ { "stage", doc->path().c_str() }, { "nodes", std::move(nodes) } });
+                    ok(Json{ { "stage", doc->path().cStr() }, { "nodes", std::move(nodes) } });
                 }
                 else if (r.op == "query.node") {
                     const uint32_t k = findNode(s, a);
@@ -356,17 +357,17 @@ namespace yr::tool {
                     }
                     const Stage::NodeView v = s.nodeView(k);
                     Json n = Json::object();
-                    n["id"] = v.id ? Json(hex(v.id).c_str()) : Json("");
-                    n["scope"] = hex(v.scope).c_str();
-                    n["key"] = std::string(v.key).c_str();
-                    n["path"] = std::string(v.path).c_str();
-                    if (!v.embed.empty()) { n["embed"] = std::string(v.embed).c_str(); }
+                    n["id"] = v.id ? Json(hex(v.id).cStr()) : Json("");
+                    n["scope"] = hex(v.scope).cStr();
+                    n["key"] = String(v.key).cStr();
+                    n["path"] = String(v.path).cStr();
+                    if (!v.embed.empty()) { n["embed"] = String(v.embed).cStr(); }
                     n["readOnly"] = !v.editable();
                     Json ps = Json::array();
                     for (uint32_t q = 0; q < v.partCount; ++q) {
                         const StageRegistry::Part* p = v.part(q);
                         Json pj = Json::object();
-                        pj["type"] = p->name.c_str();
+                        pj["type"] = p->name.cStr();
                         Json fl = Json::array();
                         for (const StageFieldDesc& f : p->fields) {
                             Json fj = fieldJson(f);
@@ -389,7 +390,7 @@ namespace yr::tool {
                     const History& h = doc->history();
                     Json entries = Json::array();
                     for (size_t k = 0; k < h.size(); ++k) {
-                        const std::string line = h.at(k)->toJson();
+                        const String line = h.at(k)->toJson();
                         const Json c = Json::parse(line.data(), line.size());
                         entries.pushBack(Json{ { "index", k }, { "source", sourceName(h.source(k)) }, { "command", c } });
                     }
@@ -414,13 +415,13 @@ namespace yr::tool {
                     fail(RequestError::BAD_ARGS, "\"commands\" must be a non-empty array of command JSON");
                     continue;
                 }
-                auto group = std::make_unique<GroupCommand>(std::string("external ") + sourceName(r.source));
-                std::string error;
+                auto group = std::make_unique<GroupCommand>(String("external ") + sourceName(r.source));
+                String error;
                 bool bad = false;
                 for (size_t k = 0; k < a["commands"].size() && !bad; ++k) {
                     std::unique_ptr<Command> c = Command::fromJson(a["commands"].at(k), doc->registry(), &error);
                     if (!c) {
-                        fail(RequestError::BAD_ARGS, "command " + std::to_string(k) + ": " + error);
+                        fail(RequestError::BAD_ARGS, "command " + String::number(k) + ": " + error);
                         bad = true;
                     }
                     else { group->commands.pushBack(std::move(c)); }
@@ -428,9 +429,9 @@ namespace yr::tool {
                 if (bad) { continue; }
                 if (!group->apply(*doc)) {
                     const size_t at = group->failedAt;
-                    const std::string line = group->commands[at]->toJson();
+                    const String line = group->commands[at]->toJson();
                     const Json c = Json::parse(line.data(), line.size());
-                    fail(RequestError::COMMAND_FAILED, "command " + std::to_string(at) + " (" + (c.isObject() && c.contains("cmd") ? c["cmd"].asString() : std::string("?"))
+                    fail(RequestError::COMMAND_FAILED, "command " + String::number(at) + " (" + (c.isObject() && c.contains("cmd") ? c["cmd"].asString() : String("?"))
                                                            + ") failed; nothing was applied (see query.log)");
                     host_.changed();
                     continue;
@@ -442,11 +443,11 @@ namespace yr::tool {
                 if (n == 1) { doc->history().push(std::move(group->commands[0]), false, r.source); }
                 else { doc->history().push(std::move(group), false, r.source); }
                 Json ids = Json::array();
-                for (uint64_t t : std::set<uint64_t>(touched.begin(), touched.end())) { ids.pushBack(hex(t).c_str()); }
+                for (uint64_t t : std::set<uint64_t>(touched.begin(), touched.end())) { ids.pushBack(hex(t).cStr()); }
                 host_.changed();
                 ok(Json{ { "applied", n }, { "nodes", std::move(ids) }, { "position", doc->history().position() } });
             }
-            else if (r.op.compare(0, 8, "command.") == 0) { fail(RequestError::UNKNOWN_OP, "unknown command op " + r.op); }
+            else if (r.op.startsWith("command.")) { fail(RequestError::UNKNOWN_OP, "unknown command op " + r.op); }
 
             // ---- 조작 ----
             else if (r.op == "op.undo" || r.op == "op.redo") {
@@ -462,13 +463,13 @@ namespace yr::tool {
                 }
                 // 맨 위가 남의 출처여도 되돌리고 무엇을 했는지 돌려줌(12-6)
                 const size_t k = undo ? h.position() - 1 : h.position();
-                const std::string line = h.at(k)->toJson();
+                const String line = h.at(k)->toJson();
                 const Json c = Json::parse(line.data(), line.size());
                 const CommandSource from = h.source(k);
                 Array<uint64_t> touched;
                 h.at(k)->touches(&touched);
                 if (!(undo ? h.undo(*doc) : h.redo(*doc))) {
-                    fail(RequestError::COMMAND_FAILED, std::string(undo ? "undo" : "redo") + " failed (see query.log)");
+                    fail(RequestError::COMMAND_FAILED, String(undo ? "undo" : "redo") + " failed (see query.log)");
                     host_.changed();
                     continue;
                 }
@@ -481,14 +482,16 @@ namespace yr::tool {
                     fail(RequestError::NO_STAGE, "no stage is open");
                     continue;
                 }
-                std::string error;
+                String error;
                 if (!doc->save(&error)) {
                     fail(RequestError::IO_ERROR, "save: " + error);
                     continue;
                 }
-                saved_[doc->path()].insert(pending_.begin(), pending_.end());
+                auto savedAt = saved_.find(doc->path());
+                if (savedAt == saved_.end()) { savedAt = saved_.emplace(doc->path().clone(), std::set<uint64_t>()).first; }
+                savedAt->second.insert(pending_.begin(), pending_.end());
                 pending_.clear();
-                ok(Json{ { "path", doc->path().c_str() } });
+                ok(Json{ { "path", doc->path().cStr() } });
             }
             else if (r.op == "op.open" || r.op == "op.new") {
                 if (!doc) {
@@ -499,7 +502,8 @@ namespace yr::tool {
                     fail(RequestError::BAD_ARGS, "\"path\" (a stage path under assets) is needed");
                     continue;
                 }
-                std::string path = a["path"].asString(), full;
+                DeepCopyString path(a["path"].asString());
+                String full;
                 if (!paths.inside(path, doc->assetsDir(), &full)) {
                     fail(RequestError::OUTSIDE_PROJECT, "path is outside the project: " + path);
                     continue;
@@ -510,16 +514,16 @@ namespace yr::tool {
                 busy_ = true;
                 std::shared_ptr<bool> alive = alive_;
                 const Json id = r.id;
-                host_.openStage(path, create, discard, [this, alive, id, done, path](bool success, const std::string& error) {
+                host_.openStage(path, create, discard, [this, alive, id, done, path](bool success, const String& error) {
                     if (!*alive) { return; }
                     busy_ = false;
                     if (!success) {
-                        done(Reply::failure(id, RequestError::IO_ERROR, error));
+                        done(Reply::failure(id, RequestError::IO_ERROR, error.clone()));
                         return;
                     }
                     pending_.clear();
                     StageDoc* d = host_.stageDoc();
-                    done(Reply::success(id, Json{ { "path", path.c_str() }, { "nodes", d ? d->stage().nodeCount() : 0 } }));
+                    done(Reply::success(id, Json{ { "path", path.cStr() }, { "nodes", d ? d->stage().nodeCount() : 0 } }));
                 });
             }
             else if (r.op == "op.select") {
@@ -578,7 +582,7 @@ namespace yr::tool {
                                                         std::snprintf(b[1], sizeof(b[1]), "%016llx", static_cast<unsigned long long>(n.first));
                                                         const uint32_t k = d->stage().findId(n.first, n.second);
                                                         node = Json{ { "id", b[0] }, { "scope", b[1] },
-                                                                     { "path", k == Stage::NONE ? Json(nullptr) : Json(std::string(d->stage().nodeView(k).path).c_str()) } };
+                                                                     { "path", k == Stage::NONE ? Json(nullptr) : Json(String(d->stage().nodeView(k).path).cStr()) } };
                                                     }
                                                     done(Reply::success(id, Json{ { "node", std::move(node) } }));
                                                 });
@@ -590,7 +594,7 @@ namespace yr::tool {
             }
             else if (r.op == "op.capture") {
                 const bool base64 = a.contains("base64") && a["base64"].isBool() && a["base64"].asBool();
-                std::string full;
+                DeepCopyString full;
                 if (a.contains("path")) {
                     if (!a["path"].isString() || !paths.inside(a["path"].asString(), "", &full)) {
                         fail(RequestError::OUTSIDE_PROJECT, "\"path\" must be a file in the project");
@@ -614,17 +618,17 @@ namespace yr::tool {
                     Json res = Json{ { "width", width }, { "height", height } };
                     if (!full.empty()) {
                         std::error_code ec;
-                        fs::create_directories(fs::u8path(full).parent_path(), ec);
-                        std::ofstream o(fs::u8path(full), std::ios::binary | std::ios::trunc);
+                        fs::create_directories(fs::u8path(full.cStr()).parent_path(), ec);
+                        std::ofstream o(fs::u8path(full.cStr()), std::ios::binary | std::ios::trunc);
                         if (!o || !o.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()))) {
                             done(Reply::failure(id, RequestError::IO_ERROR, "cannot write " + full));
                             return;
                         }
-                        res["path"] = full.c_str();
+                        res["path"] = full.cStr();
                     }
                     if (base64) {
                         static const char* T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-                        std::string b;
+                        String b;
                         b.reserve((png.size() + 2) / 3 * 4);
                         for (size_t k = 0; k < png.size(); k += 3) {
                             const uint32_t v = uint32_t(png[k]) << 16 | (k + 1 < png.size() ? uint32_t(png[k + 1]) << 8 : 0u) | (k + 2 < png.size() ? uint32_t(png[k + 2]) : 0u);
@@ -633,7 +637,7 @@ namespace yr::tool {
                             b += k + 1 < png.size() ? T[(v >> 6) & 63] : '=';
                             b += k + 2 < png.size() ? T[v & 63] : '=';
                         }
-                        res["png"] = b.c_str();
+                        res["png"] = b.cStr();
                     }
                     done(Reply::success(id, std::move(res)));
                 });
@@ -710,7 +714,7 @@ namespace yr::tool {
                     fail(RequestError::NO_STAGE, "no project is open");
                     continue;
                 }
-                Array<std::string> packs;
+                Array<String> packs;
                 if (a.contains("paths")) {
                     if (!a["paths"].isArray()) {
                         fail(RequestError::BAD_ARGS, "\"paths\" must be an array of pack paths");
@@ -719,18 +723,18 @@ namespace yr::tool {
                     bool stop = false;
                     for (size_t q = 0; q < a["paths"].size(); ++q) {
                         const Json& p = a["paths"].at(q);
-                        std::string full;
+                        String full;
                         if (!p.isString()) {
                             fail(RequestError::BAD_ARGS, "\"paths\" must be an array of pack paths");
                             stop = true;
                             break;
                         }
                         if (!paths.inside(p.asString(), doc->assetsDir(), &full)) {
-                            fail(RequestError::OUTSIDE_PROJECT, "path is outside the project: " + std::string(p.asString()));
+                            fail(RequestError::OUTSIDE_PROJECT, "path is outside the project: " + String(p.asString()));
                             stop = true;
                             break;
                         }
-                        packs.pushBack(full);
+                        packs.pushBack(std::move(full));
                     }
                     if (stop) { continue; }
                 }
@@ -762,11 +766,11 @@ namespace yr::tool {
                 if (a.contains("settings") && a["settings"].isBool() && a["settings"].asBool()) { host_.reloadProject(); }
                 if (a.contains("assets") && a["assets"].isArray() && !a["assets"].empty() && doc) {
                     // 고쳐 쓰기 길로(프로젝트 안 팩만)
-                    Array<std::string> packs;
+                    Array<String> packs;
                     for (size_t q = 0; q < a["assets"].size(); ++q) {
                         const Json& p = a["assets"].at(q);
-                        std::string full;
-                        if (p.isString() && paths.inside(p.asString(), doc->assetsDir(), &full)) { packs.pushBack(full); }
+                        String full;
+                        if (p.isString() && paths.inside(p.asString(), doc->assetsDir(), &full)) { packs.pushBack(std::move(full)); }
                     }
                     if (!packs.empty()) { host_.reloadAssets(packs, [](Json) {}); }
                 }
@@ -776,31 +780,32 @@ namespace yr::tool {
         }
     }
 
-    Json Requests::reload(const std::string& stage, const Array<uint64_t>& ids) {
+    Json Requests::reload(const String& stage, const Array<uint64_t>& ids) {
         Json out = Json{ { "reloaded", Json::array() }, { "kept", Json::array() } };
         StageDoc* doc = host_.stageDoc();
-        auto norm = [](std::string p) {
+        auto norm = [](String p) {
             std::replace(p.begin(), p.end(), '\\', '/');
             std::transform(p.begin(), p.end(), p.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
             return p;
         };
-        if (!doc || !doc->isOpen() || norm(stage) != norm(doc->path()) || ids.empty()) {
+        if (!doc || !doc->isOpen() || norm(stage.clone()) != norm(doc->path().clone()) || ids.empty()) {
             out["ignored"] = true;
             return out;
         }
         auto hex = [](uint64_t v) {
             char b[17];
             std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(v));
-            return std::string(b);
+            return String(b);
         };
-        std::ifstream f(fs::u8path(doc->assetsDir()) / fs::u8path(doc->path()), std::ios::binary);
+        std::ifstream f(fs::u8path(doc->assetsDir().cStr()) / fs::u8path(doc->path().cStr()), std::ios::binary);
         std::stringstream ss;
         if (f) { ss << f.rdbuf(); }
         StageRecord record;
-        std::string error;
-        if (!f || !doc->parseBound(ss.str(), &record, &error)) {
+        String error;
+        const std::string text = ss.str();
+        if (!f || !doc->parseBound(StringView(text.data(), text.size()), &record, &error)) {
             host_.notice("the stage changed outside the tool but cannot be read: " + error);
-            out["error"] = error.empty() ? "cannot read the stage" : error.c_str();
+            out["error"] = error.empty() ? "cannot read the stage" : error.cStr();
             return out;
         }
         Stage& s = doc->stage();
@@ -857,12 +862,12 @@ namespace yr::tool {
             Array<uint64_t> live;
             liveIds(slot, &live);
             if (overlaps(live)) {
-                out["kept"].pushBack(hex(id).c_str());
+                out["kept"].pushBack(hex(id).cStr());
                 continue;
             }
             StageCut cut;
-            if (s.remove(slot, reg, &cut)) { out["reloaded"].pushBack(hex(id).c_str()); }
-            else { out["kept"].pushBack(hex(id).c_str()); }
+            if (s.remove(slot, reg, &cut)) { out["reloaded"].pushBack(hex(id).cStr()); }
+            else { out["kept"].pushBack(hex(id).cStr()); }
         }
         // 파일에 있는 것: 전위 순, 조상이 함께 바뀌었으면 그 갈래가 덮음
         for (size_t i = 0; i < count; ++i) {
@@ -881,7 +886,7 @@ namespace yr::tool {
             const int32_t parentRec = record.nodes[i].parent;
             const uint64_t parentId = parentRec >= 0 ? record.nodes[size_t(parentRec)].id : 0;
             if (overlaps(touched) || (parentRec >= 0 && (!parentId || s.findId(0, parentId) == Stage::NONE))) {
-                out["kept"].pushBack(hex(id).c_str());
+                out["kept"].pushBack(hex(id).cStr());
                 continue;
             }
             uint32_t position = 0;
@@ -902,7 +907,7 @@ namespace yr::tool {
             }
             StageCut cut;
             if (live != Stage::NONE && !s.remove(live, reg, &cut)) {
-                out["kept"].pushBack(hex(id).c_str());
+                out["kept"].pushBack(hex(id).cStr());
                 continue;
             }
             const uint32_t parentSlot = parentId ? s.findId(0, parentId) : Stage::NONE;
@@ -910,16 +915,16 @@ namespace yr::tool {
                 LOGERROR("[tool] reload: insert failed, reason", unsigned(s.lastReason()), "- restoring", id);
                 StageRecord old;
                 if (live != Stage::NONE && doc->parseBound(cut.fragment, &old, &error)) { s.insert(parentSlot, position, old, reg, doc->assets(), &cut.links); }
-                out["kept"].pushBack(hex(id).c_str());
+                out["kept"].pushBack(hex(id).cStr());
                 continue;
             }
-            out["reloaded"].pushBack(hex(id).c_str());
+            out["reloaded"].pushBack(hex(id).cStr());
         }
         doc->assignIds();
         h.markBoundary();
         host_.changed();
         if (!out["kept"].empty()) {
-            host_.notice("the stage was saved outside the tool; " + std::to_string(out["kept"].size())
+            host_.notice("the stage was saved outside the tool; " + String::number(out["kept"].size())
                          + " changed node(s) overlap your unsaved edits and were kept as they are (save or reopen to take the file)");
         }
         LOGWITH("[tool] reloaded from outside", stage, "nodes", out["reloaded"].size(), "kept", out["kept"].size());

@@ -49,10 +49,10 @@
 //       핸들을 따로 쥡니다. 씬은 맥락·항목보다 먼저 사라져도 됩니다(씬이 남은 등록을 지움). 스레드: tick 전용.
 
 #include <cstdint>
-#include <memory>
-#include <string>
 #include <unordered_map>
+#include <memory>
 #include "../core/yr_array.h"
+#include "../core/yr_string.h"
 
 #include "yr_material.h"
 #include "yr_scene.h"
@@ -105,9 +105,9 @@ namespace yr {
         enum class Kind : uint8_t { BOX, PLANE, QUAD, SPHERE };
 
         /// 예약 경로(PREFIX 로 시작)인가.
-        static bool isReserved(const std::string& path);
+        static bool isReserved(StringView path);
         /// 예약 경로를 읽습니다. 도형 이름·수의 개수·범위(크기 > 0, 유한, 구 분할 경도 3~255·위도 2~255)가 맞지 않으면 false.
-        static bool parse(const std::string& path, BuiltinShape* out);
+        static bool parse(const String& path, BuiltinShape* out);
         /// 정점·인덱스를 만듭니다(덮어씀).
         void build(Array<Vertex>* vertices, Array<uint16_t>* indices) const;
         /// 지역 경계.
@@ -247,7 +247,7 @@ namespace yr {
         /// registerParts 때 등록표가 편집 표식이었는지.
         bool editing_ = false;
         SharedPtr<detail::StageScenePools> pools;
-        std::unordered_map<std::string, std::unique_ptr<ShapeMesh>> shapes;
+        std::unordered_map<String, std::unique_ptr<ShapeMesh>, StringHash> shapes;
         uint32_t shapeFailures = 0;
     };
 
@@ -283,8 +283,8 @@ namespace yr {
         };
         mo.assetMore = +[](const StageAssetHold* hold, Array<StageAssetNeed>* out) {
             const ModelAsset& m = *static_cast<const StageModelHold*>(hold)->data->model;
-            for (uint32_t i = 0; i < m.meshCount(); ++i) { out->pushBack({ typeId<MeshAsset>(), m.mesh(i).path, &StageAssetOrder<MeshAsset>::load }); }
-            for (uint32_t i = 0; i < m.slotCount(); ++i) { out->pushBack({ typeId<M>(), m.slotPath(i), &StageAssetOrder<M>::load }); }
+            for (uint32_t i = 0; i < m.meshCount(); ++i) { out->pushBack({ typeId<MeshAsset>(), m.mesh(i).path.clone(), &StageAssetOrder<MeshAsset>::load }); }
+            for (uint32_t i = 0; i < m.slotCount(); ++i) { out->pushBack({ typeId<M>(), m.slotPath(i).clone(), &StageAssetOrder<M>::load }); }
         };
         mo.assetJoin = +[](StageAssetHold* hold, size_t index, const StageAssetHold* more) {
             detail::StageModelData& data = *static_cast<StageModelHold*>(hold)->data;

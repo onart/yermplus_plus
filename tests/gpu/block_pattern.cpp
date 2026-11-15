@@ -5,13 +5,13 @@
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_string.h"
 #include "pattern_vert_yrsh.h"
 #include "pattern_frag_yrsh.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 namespace yr {
     namespace {
@@ -108,10 +108,10 @@ namespace yr {
             }
 
             bool check(uint32_t frame, const ReadbackResult& r) override {
-                return checkColor(r, 0, 0, W, H, ("frame " + std::to_string(frame) + " color").c_str());
+                return checkColor(r, 0, 0, W, H, ("frame " + String::number(frame) + " color").cStr());
             }
             bool checkDepth(uint32_t frame, const ReadbackResult& r) override {
-                return checkDepthRect(r, 0, 0, W, H, ("frame " + std::to_string(frame) + " depth").c_str());
+                return checkDepthRect(r, 0, 0, W, H, ("frame " + String::number(frame) + " depth").cStr());
             }
             bool busy() const override { return pending > 0 || done < 4; }
             bool passed() const override { return ownOk && done == 4; }

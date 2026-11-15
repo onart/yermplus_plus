@@ -26,21 +26,22 @@ namespace yrsc {
         constexpr uint64_t FNV64_OFFSET = 14695981039346656037ull;
         constexpr uint64_t FNV64_PRIME = 1099511628211ull;
 
-        void hashBytes(uint64_t* h, const std::string& s) {
+        void hashBytes(uint64_t* h, yr::StringView s) {
             for(unsigned char c : s) { *h = (*h ^ c) * FNV64_PRIME; }
         }
 
-        bool readText(const fs::path& path, std::string* out) {
+        bool readText(const fs::path& path, yr::String* out) {
             std::ifstream f(path, std::ios::binary);
             if(!f) { return false; }
             std::ostringstream ss;
             ss << f.rdbuf();
-            *out = ss.str();
+            const std::string text = ss.str();
+            *out = yr::StringView(text.data(), text.size());
             return true;
         }
 
-        std::string normalPath(const fs::path& p) {
-            return fs::absolute(p).lexically_normal().generic_string();
+        yr::String normalPath(const fs::path& p) {
+            return fs::absolute(p).lexically_normal().generic_string().c_str();
         }
 
         EShLanguage toGlslang(yr::ShaderStage stage) {
@@ -56,7 +57,7 @@ namespace yrsc {
         /// include 를 원본 폴더 → -I 폴더 순으로 찾습니다. record 가 켜져 있으면 의존성과 해시에 넣습니다.
         class Includer : public glslang::TShader::Includer {
         public:
-            Includer(const yr::Array<std::string>& dirs, CompileOutput* out, bool record)
+            Includer(const yr::Array<yr::DeepCopyString>& dirs, CompileOutput* out, bool record)
                 : dirs_(dirs), out_(out), record_(record) {}
 
             IncludeResult* includeLocal(const char* headerName, const char* includerName, size_t) override {
@@ -66,15 +67,15 @@ namespace yrsc {
             }
 
             IncludeResult* includeSystem(const char* headerName, const char*, size_t) override {
-                for(const std::string& d : dirs_) {
-                    if(IncludeResult* r = tryOpen(fs::path(d) / headerName)) { return r; }
+                for(const yr::String& d : dirs_) {
+                    if(IncludeResult* r = tryOpen(fs::path(d.cStr()) / headerName)) { return r; }
                 }
                 return nullptr;
             }
 
             void releaseInclude(IncludeResult* result) override {
                 if(result) {
-                    delete static_cast<std::string*>(result->userData);
+                    delete static_cast<yr::String*>(result->userData);
                     delete result;
                 }
             }
@@ -83,25 +84,25 @@ namespace yrsc {
             IncludeResult* tryOpen(const fs::path& path) {
                 std::error_code ec;
                 if(!fs::is_regular_file(path, ec)) { return nullptr; }
-                auto text = std::make_unique<std::string>();
+                auto text = std::make_unique<yr::String>();
                 if(!readText(path, text.get())) { return nullptr; }
-                std::string name = normalPath(path);
+                yr::String name = normalPath(path);
                 if(record_) {
                     hashBytes(&out_->contentHash, *text);
                     bool known = false;
-                    for(const std::string& d : out_->dependencies) { known = known || d == name; }
-                    if(!known) { out_->dependencies.pushBack(name); }
+                    for(const yr::String& d : out_->dependencies) { known = known || d == name; }
+                    if(!known) { out_->dependencies.pushBack(name.clone()); }
                 }
-                std::string* raw = text.release();
-                return new IncludeResult(name, raw->data(), raw->size(), raw);
+                yr::String* raw = text.release();
+                return new IncludeResult(std::string(name.data(), name.size()), raw->data(), raw->size(), raw);
             }
 
-            const yr::Array<std::string>& dirs_;
+            const yr::Array<yr::DeepCopyString>& dirs_;
             CompileOutput* out_;
             bool record_;
         };
 
-        bool targetFromBackendName(const std::string& name, yr::ShaderTarget* target) {
+        bool targetFromBackendName(yr::StringView name, yr::ShaderTarget* target) {
             if(name == "vulkan") { *target = yr::ShaderTarget::SPIRV; return true; }
             if(name == "gl") { *target = yr::ShaderTarget::GLSL; return true; }
             if(name == "gles") { *target = yr::ShaderTarget::ESSL; return true; }
@@ -112,25 +113,26 @@ namespace yrsc {
         }
 
         /// 전처리 결과에서 "#pragma yr_backends(a, b)" 를 찾습니다. glslang 은 토큰 사이에 공백을 넣어 내보냅니다.
-        bool readBackendPragma(const std::string& path, const std::string& preprocessed, CompileOutput* out) {
-            std::istringstream lines(preprocessed);
-            std::string line;
-            while(std::getline(lines, line)) {
+        bool readBackendPragma(const yr::String& path, yr::StringView preprocessed, CompileOutput* out) {
+            std::istringstream lines(std::string(preprocessed.data(), preprocessed.size()));
+            std::string rawLine;
+            while(std::getline(lines, rawLine)) {
+                const yr::String line(rawLine.data(), rawLine.size());
                 size_t p = line.find("#pragma");
-                if(p == std::string::npos) { continue; }
+                if(p == yr::String::NPOS) { continue; }
                 // 판 표시(spec-09a Q2): "#pragma yr_ray_query" — 인자 없음. SPIR-V 1.4·DXC *_6_5 로 굽고 대상을 SPIR-V·DXIL 로 좁힙니다.
                 size_t q = line.find("yr_ray_query", p);
-                if(q != std::string::npos) {
+                if(q != yr::String::NPOS) {
                     bool clean = true;
                     for(size_t i = q + std::strlen("yr_ray_query"); i < line.size(); ++i) {
                         clean = clean && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r');
                     }
                     if(!clean) {
-                        std::fprintf(stderr, "%s: #pragma yr_ray_query 는 인자를 받지 않습니다.\n", path.c_str());
+                        std::fprintf(stderr, "%s: #pragma yr_ray_query 는 인자를 받지 않습니다.\n", path.cStr());
                         return false;
                     }
                     if(out->rayQuery) {
-                        std::fprintf(stderr, "%s: #pragma yr_ray_query 가 둘 이상입니다.\n", path.c_str());
+                        std::fprintf(stderr, "%s: #pragma yr_ray_query 가 둘 이상입니다.\n", path.cStr());
                         return false;
                     }
                     out->rayQuery = true;
@@ -138,31 +140,31 @@ namespace yrsc {
                 }
                 // 깊이 읽기 자리(spec-09c RT4b): "#pragma yr_depth_load(set, binding)" — 그 샘플 텍스처를 texelFetch 로만 읽는 깊이로 적습니다.
                 size_t d = line.find("yr_depth_load", p);
-                if(d != std::string::npos) {
+                if(d != yr::String::NPOS) {
                     const size_t open = line.find('(', d), close = line.find(')', d);
                     unsigned long v[2] = { 0, 0 };
                     int got = 0;
-                    bool clean = open != std::string::npos && close != std::string::npos && open < close;
+                    bool clean = open != yr::String::NPOS && close != yr::String::NPOS && open < close;
                     if(clean) {
-                        std::string token;
+                        yr::String token;
                         for(size_t i = open + 1; i <= close && clean; ++i) {
                             const char ch = line[i];
                             if(ch == ',' || ch == ')') {
-                                clean = !token.empty() && got < 2 && token.find_first_not_of("0123456789") == std::string::npos;
-                                if(clean) { v[got++] = std::strtoul(token.c_str(), nullptr, 10); }
+                                clean = !token.empty() && got < 2 && token.findFirstNotOf("0123456789") == yr::String::NPOS;
+                                if(clean) { v[got++] = std::strtoul(token.cStr(), nullptr, 10); }
                                 token.clear();
                             }
                             else if(ch != ' ' && ch != '\t') { token += ch; }
                         }
                     }
                     if(!clean || got != 2 || v[0] >= yr::SHADER_SET_COUNT) {
-                        std::fprintf(stderr, "%s: #pragma yr_depth_load 는 yr_depth_load(set, binding) 꼴이어야 합니다(세트 0 ~ %u).\n", path.c_str(),
+                        std::fprintf(stderr, "%s: #pragma yr_depth_load 는 yr_depth_load(set, binding) 꼴이어야 합니다(세트 0 ~ %u).\n", path.cStr(),
                                      yr::SHADER_SET_COUNT - 1);
                         return false;
                     }
                     for(const auto& e : out->depthLoads) {
                         if(e.first == v[0] && e.second == v[1]) {
-                            std::fprintf(stderr, "%s: #pragma yr_depth_load(%lu, %lu) 가 둘 이상입니다(duplicate).\n", path.c_str(), v[0], v[1]);
+                            std::fprintf(stderr, "%s: #pragma yr_depth_load(%lu, %lu) 가 둘 이상입니다(duplicate).\n", path.cStr(), v[0], v[1]);
                             return false;
                         }
                     }
@@ -170,15 +172,15 @@ namespace yrsc {
                     continue;
                 }
                 size_t k = line.find("yr_backends", p);
-                if(k == std::string::npos) { continue; }
+                if(k == yr::String::NPOS) { continue; }
                 size_t open = line.find('(', k);
                 size_t close = line.find(')', k);
-                if(open == std::string::npos || close == std::string::npos || close < open) {
-                    std::fprintf(stderr, "%s: #pragma yr_backends 는 yr_backends(이름, ...) 꼴이어야 합니다.\n", path.c_str());
+                if(open == yr::String::NPOS || close == yr::String::NPOS || close < open) {
+                    std::fprintf(stderr, "%s: #pragma yr_backends 는 yr_backends(이름, ...) 꼴이어야 합니다.\n", path.cStr());
                     return false;
                 }
                 uint32_t mask = 0;
-                std::string token;
+                yr::String token;
                 for(size_t i = open + 1; i <= close; ++i) {
                     char c = line[i];
                     if(c == ',' || c == ')' || c == ' ' || c == '\t') {
@@ -186,7 +188,7 @@ namespace yrsc {
                             yr::ShaderTarget t;
                             if(!targetFromBackendName(token, &t)) {
                                 std::fprintf(stderr, "%s: #pragma yr_backends 의 모르는 이름 '%s' (vulkan, gl, gles, d3d11, d3d12, webgpu)\n",
-                                             path.c_str(), token.c_str());
+                                             path.cStr(), token.cStr());
                                 return false;
                             }
                             mask |= 1u << static_cast<uint32_t>(t);
@@ -196,7 +198,7 @@ namespace yrsc {
                     else { token += c; }
                 }
                 if(out->hasBackendPragma) {
-                    std::fprintf(stderr, "%s: #pragma yr_backends 가 둘 이상입니다.\n", path.c_str());
+                    std::fprintf(stderr, "%s: #pragma yr_backends 가 둘 이상입니다.\n", path.cStr());
                     return false;
                 }
                 out->hasBackendPragma = true;
@@ -218,7 +220,7 @@ namespace yrsc {
         /// 정수 상수식 하나(10진·16진, u 접미사, ( ) ~ - * + << >> & ^ |). 전처리 결과의 매크로 인자를 읽는 데만 씁니다.
         class IntExpr {
         public:
-            explicit IntExpr(const std::string& text) : s_(text) {}
+            explicit IntExpr(yr::StringView text) : s_(text) {}
 
             bool parse(int64_t* value) {
                 if(!orExpr(value)) { return false; }
@@ -231,7 +233,7 @@ namespace yrsc {
             bool eat(const char* op) {
                 skip();
                 size_t n = std::strlen(op);
-                if(s_.compare(p_, n, op) != 0) { return false; }
+                if(s_.substr(p_, n) != op) { return false; }
                 p_ += n;
                 return true;
             }
@@ -242,7 +244,7 @@ namespace yrsc {
                 if(eat("-")) { if(!primary(v)) { return false; } *v = -*v; return true; }
                 if(p_ >= s_.size() || !std::isdigit(static_cast<unsigned char>(s_[p_]))) { return false; }
                 int base = 10;
-                if(s_.compare(p_, 2, "0x") == 0 || s_.compare(p_, 2, "0X") == 0) { base = 16; p_ += 2; }
+                if(s_.substr(p_, 2) == "0x" || s_.substr(p_, 2) == "0X") { base = 16; p_ += 2; }
                 int64_t x = 0;
                 bool any = false;
                 while(p_ < s_.size() && std::isxdigit(static_cast<unsigned char>(s_[p_]))) {
@@ -296,46 +298,46 @@ namespace yrsc {
                 return true;
             }
 
-            const std::string& s_;
+            yr::StringView s_;
             size_t p_ = 0;
         };
 
         /// 전처리 결과에서 yr_input_attachments_decl(세트, 마스크) 를 찾아 읽습니다. 없으면 hasInputAttachments 가 거짓으로 남습니다.
-        bool readInputAttachments(const std::string& path, yr::ShaderStage stage, const std::string& preprocessed, CompileOutput* out) {
+        bool readInputAttachments(const yr::String& path, yr::ShaderStage stage, yr::StringView preprocessed, CompileOutput* out) {
             // 깊이 입력(YR_INPUT_DEPTH(set)): 마스크에 SHADER_INPUT_DEPTH_BIT 를 더합니다. 색 입력과 함께 쓰면 세트가 같아야 합니다.
             int64_t depthSet = -1;
             {
-                const std::string dmark = "yr_input_depth_decl";
+                const yr::String dmark = "yr_input_depth_decl";
                 const size_t d = preprocessed.find(dmark);
-                if(d == std::string::npos) {
-                    if(preprocessed.find("yr_input_depth_load") != std::string::npos) {
-                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH_LOAD 를 쓰려면 YR_INPUT_DEPTH(set) 로 먼저 선언합니다.\n", path.c_str());
+                if(d == yr::String::NPOS) {
+                    if(preprocessed.find("yr_input_depth_load") != yr::String::NPOS) {
+                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH_LOAD 를 쓰려면 YR_INPUT_DEPTH(set) 로 먼저 선언합니다.\n", path.cStr());
                         return false;
                     }
                 }
                 else {
-                    if(preprocessed.find(dmark, d + dmark.size()) != std::string::npos) {
-                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH 가 둘 이상입니다(셰이더마다 하나).\n", path.c_str());
+                    if(preprocessed.find(dmark, d + dmark.size()) != yr::String::NPOS) {
+                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH 가 둘 이상입니다(셰이더마다 하나).\n", path.cStr());
                         return false;
                     }
                     if(stage != yr::ShaderStage::FRAGMENT) {
-                        std::fprintf(stderr, "%s: 깊이 입력(YR_INPUT_DEPTH)은 조각 셰이더에서만 씁니다.\n", path.c_str());
+                        std::fprintf(stderr, "%s: 깊이 입력(YR_INPUT_DEPTH)은 조각 셰이더에서만 씁니다.\n", path.cStr());
                         return false;
                     }
                     const size_t open = preprocessed.find('(', d);
-                    const size_t close = open == std::string::npos ? std::string::npos : preprocessed.find(')', open);
-                    if(close == std::string::npos || !IntExpr(preprocessed.substr(open + 1, close - open - 1)).parse(&depthSet) ||
+                    const size_t close = open == yr::String::NPOS ? yr::String::NPOS : preprocessed.find(')', open);
+                    if(close == yr::String::NPOS || !IntExpr(preprocessed.substr(open + 1, close - open - 1)).parse(&depthSet) ||
                        depthSet < 0 || depthSet >= int64_t(yr::SHADER_SET_COUNT)) {
-                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH(set) 의 인자는 0~%u 의 정수 상수식이어야 합니다.\n", path.c_str(), yr::SHADER_SET_COUNT - 1);
+                        std::fprintf(stderr, "%s: YR_INPUT_DEPTH(set) 의 인자는 0~%u 의 정수 상수식이어야 합니다.\n", path.cStr(), yr::SHADER_SET_COUNT - 1);
                         return false;
                     }
                 }
             }
-            const std::string mark = "yr_input_attachments_decl";
+            const yr::String mark = "yr_input_attachments_decl";
             size_t at = preprocessed.find(mark);
-            if(at == std::string::npos) {
-                if(preprocessed.find("yr_input_attachment_load") != std::string::npos) {
-                    std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENT_LOAD 를 쓰려면 YR_INPUT_ATTACHMENTS(set, mask) 로 먼저 선언합니다.\n", path.c_str());
+            if(at == yr::String::NPOS) {
+                if(preprocessed.find("yr_input_attachment_load") != yr::String::NPOS) {
+                    std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENT_LOAD 를 쓰려면 YR_INPUT_ATTACHMENTS(set, mask) 로 먼저 선언합니다.\n", path.cStr());
                     return false;
                 }
                 if(depthSet >= 0) {
@@ -345,42 +347,42 @@ namespace yrsc {
                 }
                 return true;
             }
-            if(preprocessed.find(mark, at + mark.size()) != std::string::npos) {
-                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS 가 둘 이상입니다(셰이더마다 하나).\n", path.c_str());
+            if(preprocessed.find(mark, at + mark.size()) != yr::String::NPOS) {
+                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS 가 둘 이상입니다(셰이더마다 하나).\n", path.cStr());
                 return false;
             }
             if(stage != yr::ShaderStage::FRAGMENT) {
-                std::fprintf(stderr, "%s: 입력 첨부(YR_INPUT_ATTACHMENTS)는 조각 셰이더에서만 씁니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: 입력 첨부(YR_INPUT_ATTACHMENTS)는 조각 셰이더에서만 씁니다.\n", path.cStr());
                 return false;
             }
             size_t open = preprocessed.find('(', at);
             int depth = 0;
-            size_t comma = std::string::npos, close = std::string::npos;
-            for(size_t i = open; open != std::string::npos && i < preprocessed.size(); ++i) {
+            size_t comma = yr::String::NPOS, close = yr::String::NPOS;
+            for(size_t i = open; open != yr::String::NPOS && i < preprocessed.size(); ++i) {
                 char c = preprocessed[i];
                 if(c == '(') { ++depth; }
                 else if(c == ')') { if(--depth == 0) { close = i; break; } }
                 else if(c == ',' && depth == 1) {
-                    if(comma != std::string::npos) { comma = std::string::npos; break; }
+                    if(comma != yr::String::NPOS) { comma = yr::String::NPOS; break; }
                     comma = i;
                 }
             }
             int64_t set = -1, mask = -1;
-            bool ok = comma != std::string::npos && close != std::string::npos &&
+            bool ok = comma != yr::String::NPOS && close != yr::String::NPOS &&
                       IntExpr(preprocessed.substr(open + 1, comma - open - 1)).parse(&set) &&
                       IntExpr(preprocessed.substr(comma + 1, close - comma - 1)).parse(&mask);
             if(!ok) {
-                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS(set, mask) 의 두 인자는 정수 상수식이어야 합니다.\n", path.c_str());
+                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS(set, mask) 의 두 인자는 정수 상수식이어야 합니다.\n", path.cStr());
                 return false;
             }
             if(set < 0 || set >= int64_t(yr::SHADER_SET_COUNT) || mask <= 0 || mask >= (int64_t(1) << yr::SHADER_INPUT_ATTACHMENT_MAX)) {
-                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS(%lld, %lld) — 세트는 0~%u, 마스크는 1~%u 이어야 합니다.\n", path.c_str(),
+                std::fprintf(stderr, "%s: YR_INPUT_ATTACHMENTS(%lld, %lld) — 세트는 0~%u, 마스크는 1~%u 이어야 합니다.\n", path.cStr(),
                              static_cast<long long>(set), static_cast<long long>(mask), yr::SHADER_SET_COUNT - 1,
                              (1u << yr::SHADER_INPUT_ATTACHMENT_MAX) - 1);
                 return false;
             }
             if(depthSet >= 0 && depthSet != set) {
-                std::fprintf(stderr, "%s: YR_INPUT_DEPTH(%lld) 와 YR_INPUT_ATTACHMENTS(%lld, ...) 의 세트가 다릅니다(같은 배열의 마지막 칸).\n", path.c_str(),
+                std::fprintf(stderr, "%s: YR_INPUT_DEPTH(%lld) 와 YR_INPUT_ATTACHMENTS(%lld, ...) 의 세트가 다릅니다(같은 배열의 마지막 칸).\n", path.cStr(),
                              static_cast<long long>(depthSet), static_cast<long long>(set));
                 return false;
             }
@@ -392,17 +394,17 @@ namespace yrsc {
 
         /// 컴파일 단계의 입력 첨부 매크로. 배열 칸 j 는 마스크의 j 번째 비트이고, 마스크에 없는 번호를 읽으면 YR_IA_LOAD_<a> 가
         /// 선언되지 않은 이름으로 남아 컴파일 오류가 납니다. 번호는 정수 글자(또는 그렇게 펼쳐지는 매크로)여야 합니다.
-        std::string inputPreamble(InputVariant variant, uint32_t mask) {
-            std::string p = PREAMBLE;
+        yr::String inputPreamble(InputVariant variant, uint32_t mask) {
+            yr::String p = PREAMBLE;
             if(mask == 0) { return p; }
             uint32_t count = 0;
             for(uint32_t a = 0; a <= yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) { count += (mask >> a) & 1u; }   // 깊이 비트(마지막 칸)까지
             const bool colors = (mask & (yr::SHADER_INPUT_DEPTH_BIT - 1u)) != 0;
             const bool depth = (mask & yr::SHADER_INPUT_DEPTH_BIT) != 0;
             // 하나면 배열이 아닌 변수로 둡니다(Tint 가 길이 1 인 핸들 배열을 읽지 못함 — 레이아웃의 개수는 1 로 같음).
-            const std::string n = count == 1 ? std::string() : "[" + std::to_string(count) + "]";
+            const yr::String n = count == 1 ? yr::String() : "[" + yr::String::number(count) + "]";
             // 선언은 배열 하나이고 색 입력이 있으면 YR_INPUT_ATTACHMENTS 가, 깊이만이면 YR_INPUT_DEPTH 가 냅니다(다른 쪽은 빈 매크로).
-            std::string decl;
+            yr::String decl;
             if(variant == InputVariant::VULKAN) {
                 decl = "layout(input_attachment_index = 0, set = s, binding = 0) uniform subpassInput yr_input_attachments" + n + ";";
             }
@@ -413,27 +415,27 @@ namespace yrsc {
             else if(variant == InputVariant::FETCH) {
                 for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
                     if(!((mask >> a) & 1u)) { continue; }
-                    decl += " layout(location = " + std::to_string(a) + ") out vec4 yr_input_attachment_" + std::to_string(a) + ";";
+                    decl += " layout(location = " + yr::String::number(a) + ") out vec4 yr_input_attachment_" + yr::String::number(a) + ";";
                 }
                 // 깊이: 자리표시 출력(location 7 — 색 첨부 상한 밖). ESSL_FETCH 를 만들 때 선언을 지우고 gl_LastFragDepthARM 으로 바꿉니다
                 // (yr_shaderc_targets.cpp, GL_ARM_shader_framebuffer_fetch_depth_stencil).
                 if(depth) { decl += " layout(location = 7) out vec4 yr_input_depth_fetch;"; }
             }
-            p += "#define YR_INPUT_ATTACHMENTS(s, m) " + (colors ? decl : std::string()) + "\n";
-            p += "#define YR_INPUT_DEPTH(s) " + (colors ? std::string() : decl) + "\n";
+            p += "#define YR_INPUT_ATTACHMENTS(s, m) " + (colors ? decl.view() : yr::StringView()) + "\n";
+            p += "#define YR_INPUT_DEPTH(s) " + (colors ? yr::StringView() : decl.view()) + "\n";
             p += "#define YR_IA_LOAD_CAT(a) YR_IA_LOAD_##a\n";
             p += "#define YR_INPUT_ATTACHMENT_LOAD(a) YR_IA_LOAD_CAT(a)\n";
             uint32_t j = 0;
             for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
                 if(!((mask >> a) & 1u)) { continue; }
-                const std::string slot = count == 1 ? std::string("yr_input_attachments") : "yr_input_attachments[" + std::to_string(j++) + "]";
-                p += "#define YR_IA_LOAD_" + std::to_string(a) + " ";
+                const yr::String slot = count == 1 ? yr::String("yr_input_attachments") : "yr_input_attachments[" + yr::String::number(j++) + "]";
+                p += "#define YR_IA_LOAD_" + yr::String::number(a) + " ";
                 if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ")\n"; }
                 else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0)\n"; }
-                else if(variant == InputVariant::FETCH) { p += "yr_input_attachment_" + std::to_string(a) + "\n"; }
+                else if(variant == InputVariant::FETCH) { p += "yr_input_attachment_" + yr::String::number(a) + "\n"; }
             }
             if(depth) {
-                const std::string slot = count == 1 ? std::string("yr_input_attachments") : "yr_input_attachments[" + std::to_string(count - 1) + "]";
+                const yr::String slot = count == 1 ? yr::String("yr_input_attachments") : "yr_input_attachments[" + yr::String::number(count - 1) + "]";
                 p += "#define YR_INPUT_DEPTH_LOAD() ";
                 if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ").r\n"; }
                 else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0).r\n"; }
@@ -444,9 +446,9 @@ namespace yrsc {
 
         /// rayQuery 면 Vulkan 1.2·SPIR-V 1.4(#pragma yr_ray_query), 아니면 Vulkan 1.0·SPIR-V 1.0 입니다.
         void setupVulkanShader(glslang::TShader* shader, EShLanguage lang, const char* const* text, const int* len,
-                               const char* const* name, const std::string& preamble, bool rayQuery) {
+                               const char* const* name, const yr::String& preamble, bool rayQuery) {
             shader->setStringsWithLengthsAndNames(text, len, name, 1);
-            shader->setPreamble(preamble.c_str());
+            shader->setPreamble(preamble.cStr());
             shader->setEnvInput(glslang::EShSourceGlsl, lang, glslang::EShClientVulkan, 100);
             shader->setEnvClient(glslang::EShClientVulkan, rayQuery ? glslang::EShTargetVulkan_1_2 : glslang::EShTargetVulkan_1_0);
             shader->setEnvTarget(glslang::EShTargetSpv, rayQuery ? glslang::EShTargetSpv_1_4 : glslang::EShTargetSpv_1_0);
@@ -454,8 +456,8 @@ namespace yrsc {
         }
     }
 
-    bool stageFromPath(const std::string& path, yr::ShaderStage* stage) {
-        std::string ext = fs::path(path).extension().string();
+    bool stageFromPath(const yr::String& path, yr::ShaderStage* stage) {
+        const yr::String ext = fs::path(path.cStr()).extension().string().c_str();
         if(ext == ".vert") { *stage = yr::ShaderStage::VERTEX; return true; }
         if(ext == ".frag") { *stage = yr::ShaderStage::FRAGMENT; return true; }
         if(ext == ".geom") { *stage = yr::ShaderStage::GEOMETRY; return true; }
@@ -472,22 +474,22 @@ namespace yrsc {
         *out = CompileOutput{};
         out->contentHash = FNV64_OFFSET;
 
-        std::string source;
-        if(!readText(in.path, &source)) {
-            std::fprintf(stderr, "%s: 원본을 읽을 수 없습니다.\n", in.path.c_str());
+        yr::String source;
+        if(!readText(in.path.cStr(), &source)) {
+            std::fprintf(stderr, "%s: 원본을 읽을 수 없습니다.\n", in.path.cStr());
             return false;
         }
-        std::string rootName = normalPath(in.path);
-        out->dependencies.pushBack(rootName);
+        yr::String rootName = normalPath(in.path.cStr());
+        out->dependencies.pushBack(rootName.clone());
         hashBytes(&out->contentHash, source);
 
         EShLanguage lang = toGlslang(in.stage);
-        const char* text = source.c_str();
+        const char* text = source.cStr();
         int len = static_cast<int>(source.size());
-        const char* name = rootName.c_str();
+        const char* name = rootName.cStr();
 
         // 1. 전처리만 해서 #pragma yr_backends 와 입력 첨부(세트·마스크)를 읽습니다.
-        const std::string scanPreamble = SCAN_PREAMBLE;
+        const yr::String scanPreamble = SCAN_PREAMBLE;
         {
             glslang::TShader pre(lang);
             setupVulkanShader(&pre, lang, &text, &len, &name, scanPreamble, false);
@@ -495,28 +497,28 @@ namespace yrsc {
             std::string preprocessed;
             if(!pre.preprocess(GetDefaultResources(), 450, ENoProfile, false, false, VULKAN_MESSAGES, &preprocessed, includer)) {
                 std::fprintf(stderr, "%s", pre.getInfoLog());
-                std::fprintf(stderr, "%s: 전처리 실패\n", in.path.c_str());
+                std::fprintf(stderr, "%s: 전처리 실패\n", in.path.cStr());
                 return false;
             }
-            if(!readBackendPragma(in.path, preprocessed, out)) { return false; }
-            if(!readInputAttachments(in.path, in.stage, preprocessed, out)) { return false; }
+            if(!readBackendPragma(in.path, yr::StringView(preprocessed.data(), preprocessed.size()), out)) { return false; }
+            if(!readInputAttachments(in.path, in.stage, yr::StringView(preprocessed.data(), preprocessed.size()), out)) { return false; }
         }
 
         // 2. 컴파일. 이때 include 를 의존성과 해시에 넣습니다. 입력 첨부는 in.variant 의 꼴로 펼칩니다.
-        const std::string preamble = inputPreamble(in.variant, out->inputAttachmentMask);
+        const yr::String preamble = inputPreamble(in.variant, out->inputAttachmentMask);
         glslang::TShader shader(lang);
         setupVulkanShader(&shader, lang, &text, &len, &name, preamble, out->rayQuery);
         Includer includer(in.includeDirs, out, true);
         if(!shader.parse(GetDefaultResources(), 450, false, VULKAN_MESSAGES, includer)) {
             std::fprintf(stderr, "%s", shader.getInfoLog());
-            std::fprintf(stderr, "%s: 컴파일 실패\n", in.path.c_str());
+            std::fprintf(stderr, "%s: 컴파일 실패\n", in.path.cStr());
             return false;
         }
         glslang::TProgram program;
         program.addShader(&shader);
         if(!program.link(VULKAN_MESSAGES)) {
             std::fprintf(stderr, "%s", program.getInfoLog());
-            std::fprintf(stderr, "%s: 링크 실패\n", in.path.c_str());
+            std::fprintf(stderr, "%s: 링크 실패\n", in.path.cStr());
             return false;
         }
         // 링커 객체(쓰지 않은 전역도 남음)에서 samplerShadow 를 선언한 세트를 모읍니다. SPIR-V 의 OpTypeSampler 에는 비교 여부가 없어,
@@ -543,10 +545,10 @@ namespace yrsc {
         std::vector<unsigned int> spirv;
         glslang::GlslangToSpv(*program.getIntermediate(lang), spirv, &logger, &options);
         out->spirv.assign(spirv.data(), spirv.size());
-        std::string messages = logger.getAllMessages();
-        if(!messages.empty()) { std::fprintf(stderr, "%s: %s", in.path.c_str(), messages.c_str()); }
+        const std::string messages = logger.getAllMessages();
+        if(!messages.empty()) { std::fprintf(stderr, "%s: %s", in.path.cStr(), messages.c_str()); }
         if(out->spirv.empty()) {
-            std::fprintf(stderr, "%s: SPIR-V 생성 실패\n", in.path.c_str());
+            std::fprintf(stderr, "%s: SPIR-V 생성 실패\n", in.path.cStr());
             return false;
         }
         // 판 표시 없이 광선 능력을 쓰면 여기서 멈춥니다(spec-09a RT0 결정 2: SPIRV-Cross 가 셰이더 모델을 검사하지 않고 도구 안의 실패는
@@ -575,18 +577,18 @@ namespace yrsc {
             if(op == OP_COPY_LOGICAL && n == 4) { mark(w[i + 2], COPY_LOGICAL); }
             if(op == OP_STORE && n >= 3 && (kindOf(w[i + 1]) & BUFFER_POINTER) && (kindOf(w[i + 2]) & COPY_LOGICAL)) {
                 std::fprintf(stderr, "%s: 구조체를 저장 버퍼 원소에 통째로 대입했습니다(SPIR-V 1.4 OpCopyLogical → OpStore). "
-                             "Adreno 드라이버가 이 꼴을 컴파일하지 못하니 필드별로 쓰십시오.\n", in.path.c_str());
+                             "Adreno 드라이버가 이 꼴을 컴파일하지 못하니 필드별로 쓰십시오.\n", in.path.cStr());
                 return false;
             }
             constexpr uint32_t OP_CAPABILITY = 17, CAP_RAY_QUERY_KHR = 4472, CAP_RAY_TRACING_KHR = 4479;
             if(op == OP_CAPABILITY && n == 2) {
                 if(w[i + 1] == CAP_RAY_TRACING_KHR) {
-                    std::fprintf(stderr, "%s: 레이 파이프라인 단계(GL_EXT_ray_tracing)는 아직 굽지 않습니다(ray query 만).\n", in.path.c_str());
+                    std::fprintf(stderr, "%s: 레이 파이프라인 단계(GL_EXT_ray_tracing)는 아직 굽지 않습니다(ray query 만).\n", in.path.cStr());
                     return false;
                 }
                 if(w[i + 1] == CAP_RAY_QUERY_KHR && !out->rayQuery) {
                     std::fprintf(stderr, "%s: ray query(GL_EXT_ray_query)를 쓰려면 #pragma yr_ray_query 를 적으십시오(SPIR-V 1.4·DXC SM 6.5 로 굽고 "
-                                 "GL·GLES·WebGPU·D3D11 은 굽지 않음).\n", in.path.c_str());
+                                 "GL·GLES·WebGPU·D3D11 은 굽지 않음).\n", in.path.cStr());
                     return false;
                 }
             }
@@ -595,7 +597,7 @@ namespace yrsc {
         return true;
     }
 
-    bool fixInputAttachmentBinding(const std::string& path, yr::Array<uint32_t>* spirv) {
+    bool fixInputAttachmentBinding(const yr::String& path, yr::Array<uint32_t>* spirv) {
         yr::Array<uint32_t>& w = *spirv;
         // 이름으로 배열 변수를 찾습니다(OpName, 이름은 NUL 로 끝나는 단어열).
         uint32_t target = 0;
@@ -629,18 +631,18 @@ namespace yrsc {
             i += n;
         }
         if(!patched) {
-            std::fprintf(stderr, "%s: 입력 첨부 배열에 Binding 장식이 없습니다(도구 버그).\n", path.c_str());
+            std::fprintf(stderr, "%s: 입력 첨부 배열에 Binding 장식이 없습니다(도구 버그).\n", path.cStr());
             return false;
         }
         return true;
     }
 
-    bool validateSpirv(const yr::Array<uint32_t>& spirv, const std::string& what, bool rayQuery) {
+    bool validateSpirv(const yr::Array<uint32_t>& spirv, const yr::String& what, bool rayQuery) {
         spvtools::SpirvTools tools(rayQuery ? SPV_ENV_VULKAN_1_2 : SPV_ENV_VULKAN_1_0);
         bool clean = true;
         tools.SetMessageConsumer([&](spv_message_level_t level, const char*, const spv_position_t& pos, const char* msg) {
             if(level <= SPV_MSG_WARNING) {
-                std::fprintf(stderr, "%s: SPIR-V 검증(단어 %zu): %s\n", what.c_str(), pos.index, msg);
+                std::fprintf(stderr, "%s: SPIR-V 검증(단어 %zu): %s\n", what.cStr(), pos.index, msg);
                 clean = false;
             }
         });
@@ -648,25 +650,25 @@ namespace yrsc {
         return ok && clean;
     }
 
-    bool validateGlGlsl(const std::string& source, yr::ShaderStage stage, const std::string& what) {
+    bool validateGlGlsl(yr::StringView source, yr::ShaderStage stage, const yr::String& what) {
         EShLanguage lang = toGlslang(stage);
         glslang::TShader shader(lang);
-        const char* text = source.c_str();
+        const char* text = source.data();
         int len = static_cast<int>(source.size());
-        const char* name = what.c_str();
+        const char* name = what.cStr();
         shader.setStringsWithLengthsAndNames(&text, &len, &name, 1);
         shader.setEnvInput(glslang::EShSourceGlsl, lang, glslang::EShClientNone, 0);
         shader.setEntryPoint("main");
         if(!shader.parse(GetDefaultResources(), 100, false, EShMsgDefault)) {
             std::fprintf(stderr, "%s", shader.getInfoLog());
-            std::fprintf(stderr, "%s: 만든 GLSL 이 컴파일되지 않습니다.\n", what.c_str());
+            std::fprintf(stderr, "%s: 만든 GLSL 이 컴파일되지 않습니다.\n", what.cStr());
             return false;
         }
         glslang::TProgram program;
         program.addShader(&shader);
         if(!program.link(EShMsgDefault)) {
             std::fprintf(stderr, "%s", program.getInfoLog());
-            std::fprintf(stderr, "%s: 만든 GLSL 이 링크되지 않습니다.\n", what.c_str());
+            std::fprintf(stderr, "%s: 만든 GLSL 이 링크되지 않습니다.\n", what.cStr());
             return false;
         }
         return true;

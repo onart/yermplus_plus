@@ -10,6 +10,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <string>
 #include <utility>
 
 namespace yr::tool {
@@ -51,46 +52,46 @@ namespace yr::tool {
         return true;
     }
 
-    void StageDoc::setAssetsDir(const std::string& assetsDir) {
-        assets_ = assetsDir;
+    void StageDoc::setAssetsDir(const String& assetsDir) {
+        assets_ = assetsDir.clone();
         std::error_code ec;
-        const fs::path root = fs::u8path(assetsDir);
+        const fs::path root = fs::u8path(assetsDir.cStr());
         if (!fs::is_directory(root, ec)) { return; }
-        Array<std::string> packs;
+        Array<String> packs;
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_regular_file(ec) && it->path().extension() == ".yrpack") { packs.pushBack(it->path().u8string()); }
+            if (it->is_regular_file(ec) && it->path().extension() == ".yrpack") { packs.pushBack(String(it->path().u8string().c_str())); }
         }
         std::sort(packs.begin(), packs.end());
-        for (const std::string& p : packs) {
+        for (const String& p : packs) {
             if (std::find(attached_.begin(), attached_.end(), p) != attached_.end()) { continue; }
-            if (attachAssetPack(p.c_str())) {
-                attached_.pushBack(p);
+            if (attachAssetPack(p.cStr())) {
+                attached_.pushBack(p.clone());
                 LOGWITH("[tool] pack attached", p);
             }
             else { LOGERROR("[tool] pack attach failed", p, "reason", unsigned(lastAssetReason())); }
         }
     }
 
-    Array<std::string> StageDoc::listFiles(const char* extension) const {
-        Array<std::string> out;
+    Array<String> StageDoc::listFiles(const char* extension) const {
+        Array<String> out;
         std::error_code ec;
-        const fs::path root = fs::u8path(assets_);
+        const fs::path root = fs::u8path(assets_.cStr());
         if (assets_.empty() || !fs::is_directory(root, ec)) { return out; }
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) { continue; }
             const fs::path& p = it->path();
             if (p.extension() == ".yrpack" || (extension && p.extension().u8string() != extension)) { continue; }
-            out.pushBack(p.lexically_relative(root).generic_u8string());
+            out.pushBack(String(p.lexically_relative(root).generic_u8string().c_str()));
         }
         std::sort(out.begin(), out.end());
         return out;
     }
 
-    bool StageDoc::parseBound(const std::string& text, StageRecord* out, std::string* error) {
+    bool StageDoc::parseBound(StringView text, StageRecord* out, String* error) {
         uint32_t line = 0;
         const StageRecord::Result r = StageRecord::parse(text.data(), text.size(), out, &line);
         if (r != StageRecord::Result::OK) {
-            *error = "parse result " + std::to_string(unsigned(r)) + " line " + std::to_string(line);
+            *error = "parse result " + String::number(unsigned(r)) + " line " + String::number(line);
             return false;
         }
         // 품기: assets 의 낱개 파일(경로마다 한 번 읽고 기록을 나눠 씀). 돌고 도는 품기는 놓을 때 장이 막습니다(CYCLE).
@@ -99,11 +100,11 @@ namespace yr::tool {
             StageRecord* rec = todo.back();
             todo.popBack();
             for (size_t i = 0; i < rec->nodes.size(); ++i) {
-                const std::string& path = rec->nodes[i].embed;
+                const String& path = rec->nodes[i].embed;
                 if (path.empty()) { continue; }
                 auto it = embedded_.find(path);
                 if (it == embedded_.end()) {
-                    std::ifstream f(fs::u8path(assets_) / fs::u8path(path), std::ios::binary);
+                    std::ifstream f(fs::u8path(assets_.cStr()) / fs::u8path(path.cStr()), std::ios::binary);
                     if (!f) {
                         *error = "embedded stage not found: " + path;
                         return false;
@@ -114,10 +115,10 @@ namespace yr::tool {
                     StageRecord parsed;
                     const StageRecord::Result ir = StageRecord::parse(inner.data(), inner.size(), &parsed, &line);
                     if (ir != StageRecord::Result::OK) {
-                        *error = "embedded stage " + path + ": parse result " + std::to_string(unsigned(ir)) + " line " + std::to_string(line);
+                        *error = "embedded stage " + path + ": parse result " + String::number(unsigned(ir)) + " line " + String::number(line);
                         return false;
                     }
-                    it = embedded_.emplace(path, makeShared<StageRecord, true>(std::move(parsed))).first;
+                    it = embedded_.emplace(path.clone(), makeShared<StageRecord, true>(std::move(parsed))).first;
                     todo.pushBack(it->second.get());
                 }
                 rec->bindEmbed(i, it->second);
@@ -126,8 +127,8 @@ namespace yr::tool {
         return true;
     }
 
-    bool StageDoc::open(const std::string& path, std::string* error) {
-        std::ifstream f(fs::u8path(assets_) / fs::u8path(path), std::ios::binary);
+    bool StageDoc::open(const String& path, String* error) {
+        std::ifstream f(fs::u8path(assets_.cStr()) / fs::u8path(path.cStr()), std::ios::binary);
         if (!f) {
             *error = "cannot read " + path;
             return false;
@@ -136,28 +137,29 @@ namespace yr::tool {
         ss << f.rdbuf();
         embedded_.clear();
         StageRecord record;
-        if (!parseBound(ss.str(), &record, error)) { return false; }
+        const std::string text = ss.str();
+        if (!parseBound(StringView(text.data(), text.size()), &record, error)) { return false; }
         stage_.unload();
         history_.clear();
         open_ = false;
         // 빈 장에 넣기로 놓음(애셋 칸은 관리자에서 그 자리에서 받음)
         if (stage_.insert(Stage::NONE, 0, record, registry_, manager_) == Stage::NONE && !record.nodes.empty()) {
-            *error = "place failed, reason " + std::to_string(unsigned(stage_.lastReason()));
+            *error = "place failed, reason " + String::number(unsigned(stage_.lastReason()));
             stage_.unload();
             return false;
         }
         if (stage_.failures()) { LOGWARN("[tool] stage", path, "field errors", stage_.failures(), "last reason", unsigned(stage_.lastReason())); }
         const uint32_t fixed = assignIds();
-        path_ = path;
+        path_ = path.clone();
         open_ = true;
         history_.markSaved();
         LOGWITH("[tool] stage opened", path, "nodes", stage_.nodeCount(), "new ids", fixed);
         return true;
     }
 
-    bool StageDoc::openNew(const std::string& path, std::string* error) {
+    bool StageDoc::openNew(const String& path, String* error) {
         std::error_code ec;
-        if (fs::exists(fs::u8path(assets_) / fs::u8path(path), ec)) { return open(path, error); }
+        if (fs::exists(fs::u8path(assets_.cStr()) / fs::u8path(path.cStr()), ec)) { return open(path, error); }
         if (path.empty() || assets_.empty()) {
             *error = "no path";
             return false;
@@ -167,20 +169,20 @@ namespace yr::tool {
         history_.clear();
         StageRecord empty;
         stage_.insert(Stage::NONE, 0, empty, registry_, manager_);
-        path_ = path;
+        path_ = path.clone();
         open_ = true;
         history_.markSaved();
         LOGWITH("[tool] new stage", path);
         return true;
     }
 
-    bool StageDoc::save(std::string* error) {
+    bool StageDoc::save(String* error) {
         if (!open_) {
             *error = "no stage";
             return false;
         }
-        const std::string text = stage_.write(registry_);
-        const fs::path file = fs::u8path(assets_) / fs::u8path(path_);
+        const String text = stage_.write(registry_);
+        const fs::path file = fs::u8path(assets_.cStr()) / fs::u8path(path_.cStr());
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
         fs::path tmp = file;
@@ -188,13 +190,13 @@ namespace yr::tool {
         {
             std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
             if (!o || !o.write(text.data(), std::streamsize(text.size()))) {
-                *error = "cannot write " + tmp.u8string();
+                *error = "cannot write " + String(tmp.u8string().c_str());
                 return false;
             }
         }
         fs::rename(tmp, file, ec);
         if (ec) {
-            *error = "cannot replace " + file.u8string() + ": " + ec.message();
+            *error = "cannot replace " + String(file.u8string().c_str()) + ": " + ec.message().c_str();
             return false;
         }
         history_.markSaved();
@@ -220,14 +222,14 @@ namespace yr::tool {
             const Stage::NodeView v = stage_.nodeView(i);
             if (detail::EntityInternal::isEmpty(v.entity) || v.expanded) { continue; }   // 떼어 간 것·모델 펼치기 노드는 번호 없음
             if (v.id != 0 && seen.insert({ v.scope, v.id }).second) { continue; }
-            if (v.id != 0 && v.embedRoot == Stage::NONE) { LOGWARN("[tool] duplicate node id renumbered:", std::string(v.path), v.id); }
+            if (v.id != 0 && v.embedRoot == Stage::NONE) { LOGWARN("[tool] duplicate node id renumbered:", String(v.path), v.id); }
             uint64_t id = 0;
             if (v.embedRoot != Stage::NONE && v.id == 0) {
                 // 품은 장의 안쪽 노드(파일에 번호 없음): 품은 노드 안 경로(열쇠 없으면 품은 맨 위 노드에서의 칸 거리)로 정해진 번호 —
                 // 품은 노드를 다시 놓아도(편집 API) 같은 번호가 되어 명령이 다시 찾음. 범위가 품은 노드마다 다름.
                 const size_t slash = v.path.find('/');
-                const std::string local = (slash != std::string_view::npos && v.path[0] != '#') ? std::string(v.path.substr(slash + 1))
-                                                                                             : "#" + std::to_string(i - v.embedRoot);
+                const String local = (slash != StringView::NPOS && v.path[0] != '#') ? String(v.path.substr(slash + 1))
+                                                                                             : "#" + String::number(i - v.embedRoot);
                 id = StageKey(local).hash;
                 if (id == 0 || !seen.insert({ v.scope, id }).second) { id = freshId(); }
             }

@@ -29,7 +29,7 @@ namespace yr {
             return false;
         }
         // 칸 이름(옛 이름 포함)은 부품 안에서 유일하고, 파일 꼴이 쓰는 "type"·"node" 는 칸 이름이 될 수 없습니다.
-        Array<const std::string*> names;
+        Array<const String*> names;
         for (const StageFieldDesc& f : part.fields) {
             // 주소 칸이거나 접근자 짝이 있어야 하고, 애셋 칸은 주문 함수와 (주소 칸이면) 넣는 함수가 있어야 합니다.
             const bool access = f.address ? (f.type != StageFieldType::ASSET || f.assetAssign) : (f.set && (f.get || f.type == StageFieldType::ASSET));
@@ -38,7 +38,7 @@ namespace yr {
                 return false;
             }
             names.pushBack(&f.name);
-            for (const std::string& o : f.oldNames) { names.pushBack(&o); }
+            for (const String& o : f.oldNames) { names.pushBack(&o); }
         }
         for (size_t i = 0; i < names.size(); ++i) {
             if (names[i]->empty() || *names[i] == "type" || *names[i] == "node") {
@@ -52,13 +52,13 @@ namespace yr {
                 }
             }
         }
-        byName.emplace(part.name, parts.size());
+        byName.emplace(part.name.clone(), parts.size());
         parts.pushBack(std::make_unique<Part>(std::move(part)));
         return true;
     }
 
-    const StageRegistry::Part* StageRegistry::find(std::string_view name) const {
-        const auto it = byName.find(std::string(name));
+    const StageRegistry::Part* StageRegistry::find(StringView name) const {
+        const auto it = byName.find(String(name));
         return it == byName.end() ? nullptr : parts[it->second].get();
     }
 
@@ -166,7 +166,7 @@ namespace yr {
                 const StageNodeRecord& n = r->nodes[i];
                 // 노드의 부품과 덮어쓰기(경로를 미리 주문해도 덮어써 쓰이지 않을 수 있음 — 놓을 때 쓰인 것만 칸에 들어감)
                 for (size_t k = 0; k < n.parts.size() + n.overrides.size(); ++k) {
-                    const std::string& type = k < n.parts.size() ? n.parts[k].type : n.overrides[k - n.parts.size()].type;
+                    const String& type = k < n.parts.size() ? n.parts[k].type : n.overrides[k - n.parts.size()].type;
                     const Array<StageFieldRecord>& fields = k < n.parts.size() ? n.parts[k].fields : n.overrides[k - n.parts.size()].fields;
                     const StageRegistry::Part* desc = registry.find(type);
                     if (!desc) { continue; }
@@ -175,7 +175,7 @@ namespace yr {
                         const StageFieldDesc* fd = nullptr;
                         for (const StageFieldDesc& c : desc->fields) {
                             if (c.name == f.name) { fd = &c; break; }
-                            for (const std::string& old : c.oldNames) { if (old == f.name) { fd = &c; break; } }
+                            for (const String& old : c.oldNames) { if (old == f.name) { fd = &c; break; } }
                             if (fd) { break; }
                         }
                         if (!fd || fd->type != StageFieldType::ASSET) { continue; }
@@ -187,7 +187,7 @@ namespace yr {
                         const size_t index = assetSlots.size();
                         auto slot = std::make_unique<AssetSlot>();
                         slot->type = fd->assetType;
-                        slot->path = f.value.text;
+                        slot->path = f.value.text.clone();
                         slot->field = fd;
                         assetSlots.pushBack(std::move(slot));
                         ++stats_.assets;
@@ -203,7 +203,7 @@ namespace yr {
                         }
                         else {
                             ++stats_.assetOrders;
-                            const AssetOrder o = fd->assetLoad(*assets, f.value.text.c_str(),
+                            const AssetOrder o = fd->assetLoad(*assets, f.value.text.cStr(),
                                 [this, index](std::unique_ptr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
                                     assetDone(index, std::move(h), res, det);
                                 });
@@ -261,7 +261,7 @@ namespace yr {
                 const size_t index = assetSlots.size();
                 auto more = std::make_unique<AssetSlot>();
                 more->type = needs[i].type;
-                more->path = needs[i].path;
+                more->path = needs[i].path.clone();
                 more->field = s.field;
                 more->parent = int32_t(slot);
                 more->joinIndex = i;
@@ -273,7 +273,7 @@ namespace yr {
                     continue;
                 }
                 ++stats_.assetOrders;
-                const AssetOrder o = needs[i].load(*manager, needs[i].path.c_str(),
+                const AssetOrder o = needs[i].load(*manager, needs[i].path.cStr(),
                     [this, index](std::unique_ptr<StageAssetHold> h, AssetLoadResult res, uint32_t det) {
                         assetDone(index, std::move(h), res, det);
                     });
@@ -311,8 +311,8 @@ namespace yr {
         // target 은 장 안 전체 경로, scope 는 덮어쓰기를 적은 장의 경로 앞머리(참조 열쇠를 거기서 풂)입니다.
         struct ActiveOverride {
             const StageOverrideRecord* record;
-            std::string target;
-            std::string scope;
+            String target;
+            String scope;
             bool used;
         };
         Array<ActiveOverride> overrides;
@@ -322,7 +322,7 @@ namespace yr {
             const StageRecord* record;
             uint32_t next;
             /// 이 기록 노드들의 경로 앞머리("" 또는 "품은/").
-            std::string prefix;
+            String prefix;
             /// 품은 노드의 장 번호(맨 위 기록이면 -1).
             int32_t embedNode;
             /// 품은 맨 위 노드 번호(맨 위 기록이면 -1).
@@ -335,20 +335,20 @@ namespace yr {
             size_t overrideBegin;
         };
         Array<Frame> stack;
-        stack.pushBack({ &record, 0, std::string(), attach, -1, -1, Array<uint32_t>(record.nodes.size()), 0 });
+        stack.pushBack({ &record, 0, String(), attach, -1, -1, Array<uint32_t>(record.nodes.size()), 0 });
 
         // 노드 참조: ① 에서 모으고 다 놓은 뒤 풉니다.
         struct PendingRef {
             uint32_t node;
             const StageRegistry::Part* part;
             const StageFieldDesc* field;
-            std::string path;
+            String path;
         };
         Array<PendingRef> pending;
-        std::unordered_map<std::string, uint32_t> byPath;
+        std::unordered_map<String, uint32_t, StringHash> byPath;
         // 덧붙이기: 있는 노드의 경로로 열쇠 겹침을 보고 참조를 풉니다('#' 경로는 그 놓기 안에서만 뜻이 있어 넣지 않음).
         for (uint32_t i = 0; i < first; ++i) {
-            if (!nodes[i].path.empty() && nodes[i].path[0] != '#' && nodes[i].owner) { byPath.emplace(nodes[i].path, i); }
+            if (!nodes[i].path.empty() && nodes[i].path[0] != '#' && nodes[i].owner) { byPath.emplace(nodes[i].path.clone(), i); }
         }
 
         Reason loadError = Reason::NONE;
@@ -374,8 +374,8 @@ namespace yr {
 
             Node node;
             node.owner = ScopedEntity();
-            node.key = rn.key;
-            node.embed = rn.embed;
+            node.key = rn.key.clone();
+            node.embed = rn.embed.clone();
             node.id = rn.id;
             node.embedder = frame.embedder;
             node.parent = (rn.parent >= 0 && uint32_t(rn.parent) < recordIndex) ? int32_t(frame.map[size_t(rn.parent)]) : frame.embedNode;
@@ -383,7 +383,7 @@ namespace yr {
             node.firstPart = uint32_t(parts.size());
             if (!rn.key.empty()) {
                 node.path = frame.prefix + rn.key;
-                if (!byPath.emplace(node.path, nodeIndex).second) {
+                if (!byPath.emplace(node.path.clone(), nodeIndex).second) {
                     YR_STAGE_DATA_ALERT("stage: duplicate key", node.path);
                     loadError = Reason::DUPLICATE_KEY;
                     break;
@@ -397,7 +397,7 @@ namespace yr {
                 }
             }
             const Entity entity = *node.owner.get();
-            const std::string scope = frame.prefix;
+            const String scope = frame.prefix.clone();
             nodes.pushBack(std::move(node));
 
             // ---- 부품: 같은 이름은 처음 나온 자리에서 컴포넌트 하나로 모읍니다.
@@ -417,14 +417,14 @@ namespace yr {
                 struct Assign {
                     const StageFieldDesc* field;
                     const StageValue* value;
-                    const std::string* scope;
+                    const String* scope;
                 };
                 Array<Assign> assigns;
                 // 기록의 칸들(같은 부품이 여러 번이면 차례로), 그다음 덮어쓰기를 안쪽 것부터 바깥 것까지(바깥이 이김).
                 const size_t ownCount = rn.parts.size();
                 for (size_t s = k; s < ownCount + overrides.size(); ++s) {
                     const Array<StageFieldRecord>* fields = nullptr;
-                    const std::string* fieldScope = nullptr;
+                    const String* fieldScope = nullptr;
                     if (s < ownCount) {
                         if (rn.parts[s].type != rn.parts[k].type) { continue; }
                         fields = &rn.parts[s].fields;
@@ -441,7 +441,7 @@ namespace yr {
                         const StageFieldDesc* fd = nullptr;
                         for (const StageFieldDesc& c : desc->fields) {
                             if (c.name == f.name) { fd = &c; break; }
-                            for (const std::string& old : c.oldNames) { if (old == f.name) { fd = &c; break; } }
+                            for (const String& old : c.oldNames) { if (old == f.name) { fd = &c; break; } }
                             if (fd) { break; }
                         }
                         if (!fd) {
@@ -517,7 +517,7 @@ namespace yr {
                         bool b = false;
                         int32_t i = 0;
                         uint32_t u = 0;
-                        std::string s;
+                        String s;
                         int64_t e = 0;
                         Entity entity{ nullptr };
                         const StageAssetHold* hold = nullptr;
@@ -548,7 +548,7 @@ namespace yr {
                                 scratch.hold = slot->hold.get();
                                 ok = fd.set(object, &scratch.hold);
                             }
-                            assetPaths.pushBack({ nodeIndex, desc, &fd, v.text });
+                            assetPaths.pushBack({ nodeIndex, desc, &fd, v.text.clone() });
                         }
                     }
                     else if (fd.type == StageFieldType::BOOL) {
@@ -582,7 +582,7 @@ namespace yr {
                         }
                     }
                     else if (fd.type == StageFieldType::STRING) {
-                        if (v.kind == StageValue::Kind::STRING) { *static_cast<std::string*>(m) = v.text; ok = true; }
+                        if (v.kind == StageValue::Kind::STRING) { *static_cast<String*>(m) = v.text.clone(); ok = true; }
                     }
                     else if (fd.type == StageFieldType::ENUM) {
                         if (v.kind == StageValue::Kind::STRING) {
@@ -672,13 +672,13 @@ namespace yr {
                 nodes[nodeIndex].embedRecord = inner;
                 nodes[nodeIndex].embedHold = frame.record->embeddedHold(recordIndex);
                 // 열쇠 없는 노드가 품은 것은 찾지 못하게 '#번호/' 를 앞머리로 둡니다(참조·덮어쓰기는 그 안에서 됨).
-                const std::string innerPrefix = nodes[nodeIndex].path.empty() ? "#" + std::to_string(nodeIndex) + "/"
-                                                                              : nodes[nodeIndex].path + "/";
+                String innerPrefix = nodes[nodeIndex].path.empty() ? "#" + String::number(nodeIndex) + "/"
+                                                                         : nodes[nodeIndex].path + "/";
                 const size_t begin = overrides.size();
-                for (const StageOverrideRecord& o : rn.overrides) { overrides.pushBack({ &o, innerPrefix + o.node, scope, false }); }
+                for (const StageOverrideRecord& o : rn.overrides) { overrides.pushBack({ &o, innerPrefix + o.node, scope.clone(), false }); }
                 const int32_t root = frame.root >= 0 ? frame.root : int32_t(nodeIndex);
                 // 이 push_back 뒤로 frame 은 무효입니다.
-                stack.pushBack({ inner, 0, innerPrefix, int32_t(nodeIndex), root, int32_t(nodeIndex), Array<uint32_t>(inner->nodes.size()), begin });
+                stack.pushBack({ inner, 0, std::move(innerPrefix), int32_t(nodeIndex), root, int32_t(nodeIndex), Array<uint32_t>(inner->nodes.size()), begin });
             }
         }
 
@@ -727,7 +727,7 @@ namespace yr {
                         continue;
                     }
                     // 열쇠 없는 노드가 펼친 것은 품기처럼 '#번호/' 앞머리(찾지 못함, 참조는 byPath 로만)
-                    const std::string prefix = nodes[ni].path.empty() ? "#" + std::to_string(ni) + "/" : nodes[ni].path + "/";
+                    const String prefix = nodes[ni].path.empty() ? "#" + String::number(ni) + "/" : nodes[ni].path + "/";
                     kidNodes.clear();
                     for (size_t k = 0; k < kids.size(); ++k) {
                         const StageExpandNode& c = kids[k];
@@ -742,13 +742,13 @@ namespace yr {
                         for (size_t j = 0; j < kids.size() && keyed; ++j) { if (j != k && kids[j].name == c.name) { keyed = false; } }
                         if (keyed) {
                             node.path = prefix + c.name;
-                            if (!byPath.emplace(node.path, index).second) { keyed = false; }
+                            if (!byPath.emplace(node.path.clone(), index).second) { keyed = false; }
                             else if (node.path[0] != '#' && !byKey.emplace(StageKey(node.path).hash, index).second) {
                                 byPath.erase(node.path);
                                 keyed = false;
                             }
                         }
-                        if (keyed) { node.key = c.name; }
+                        if (keyed) { node.key = c.name.clone(); }
                         else {
                             YR_STAGE_DATA_ALERT("stage: expanded node name empty or taken, placed without key", prefix, c.name);
                             node.path.clear();
@@ -846,9 +846,9 @@ namespace yr {
         return n;
     }
 
-    std::string Stage::write(const StageRegistry& registry, uint32_t node) const {
+    String Stage::write(const StageRegistry& registry, uint32_t node) const {
         const size_t count = nodes.size();
-        if (node != NONE && (node >= count || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner)) { return std::string(); }
+        if (node != NONE && (node >= count || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner)) { return String(); }
         // 조각: 그 갈래만(부모가 자식보다 앞이라 한 번 훑기로 셈). 떼어 간 노드의 아이는 조각에서 빠집니다.
         Array<char> inSub(node != NONE ? count : 0, 0);
         if (node != NONE) {
@@ -876,13 +876,13 @@ namespace yr {
             if (n.embedRoot >= 0 || !n.owner || n.expanded) { continue; }
             if (node != NONE && !inSub[i]) { continue; }
             Json j = Json::object();
-            if (!n.key.empty()) { j["key"] = n.key.c_str(); }
+            if (!n.key.empty()) { j["key"] = n.key.cStr(); }
             if (n.id != 0) {
                 char hex[17];
                 std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(n.id));
                 j["id"] = hex;
             }
-            if (!n.embed.empty()) { j["embed"] = n.embed.c_str(); }
+            if (!n.embed.empty()) { j["embed"] = n.embed.cStr(); }
 
             // 이 노드의 부품(override 아님)과, 품었으면 그 안 열쇠 있는 노드들의 부품(override)을 한 고리에서 씁니다.
             Array<uint32_t> sources;
@@ -916,16 +916,16 @@ namespace yr {
                     void* object = desc->get(e);
                     if (!object) { continue; }   // 런타임에 떼어졌거나 붙지 않은 부품
                     Json o = Json::object();
-                    if (isOverride) { o["node"] = src.path.substr(n.path.size() + 1).c_str(); }
-                    o["type"] = desc->name.c_str();
+                    if (isOverride) { o["node"] = src.path.substr(n.path.size() + 1).cStr(); }
+                    o["type"] = desc->name.cStr();
                     for (const StageFieldDesc& fd : desc->fields) {
                         if (fd.type == StageFieldType::ASSET) {
                             // 놓을 때의 경로(장이 붙인 부품만 앎)
-                            std::string path;
+                            String path;
                             for (const AssetPath& ap : assetPaths) {
-                                if (ap.node == s && ap.part == desc && ap.field == &fd) { path = ap.path; break; }
+                                if (ap.node == s && ap.part == desc && ap.field == &fd) { path = ap.path.clone(); break; }
                             }
-                            o[fd.name.c_str()] = ((!path.empty() && path[0] == '@') ? "@" + path : path).c_str();
+                            o[fd.name.cStr()] = ((!path.empty() && path[0] == '@') ? "@" + path : std::move(path)).cStr();
                             continue;
                         }
                         // 접근자 칸은 값 하나로 읽습니다(ENUM 은 int64 값).
@@ -934,7 +934,7 @@ namespace yr {
                             bool b = false;
                             int32_t i = 0;
                             uint32_t u = 0;
-                            std::string s;
+                            String s;
                             int64_t e = 0;
                             Entity entity{ nullptr };
                         } scratch;
@@ -953,26 +953,26 @@ namespace yr {
                                 YR_DEBUG_ALERT("stage write: enum value has no name", desc->name, fd.name, scratch.e);
                                 continue;
                             }
-                            o[fd.name.c_str()] = name;
+                            o[fd.name.cStr()] = name;
                             continue;
                         }
                         else { fd.get(object, floats); m = floats; }
-                        if (fd.type == StageFieldType::BOOL) { o[fd.name.c_str()] = *static_cast<const bool*>(m); }
-                        else if (fd.type == StageFieldType::INT32) { o[fd.name.c_str()] = *static_cast<const int32_t*>(m); }
-                        else if (fd.type == StageFieldType::UINT32) { o[fd.name.c_str()] = *static_cast<const uint32_t*>(m); }
-                        else if (fd.type == StageFieldType::FLOAT) { o[fd.name.c_str()] = double(*static_cast<const float*>(m)); }
+                        if (fd.type == StageFieldType::BOOL) { o[fd.name.cStr()] = *static_cast<const bool*>(m); }
+                        else if (fd.type == StageFieldType::INT32) { o[fd.name.cStr()] = *static_cast<const int32_t*>(m); }
+                        else if (fd.type == StageFieldType::UINT32) { o[fd.name.cStr()] = *static_cast<const uint32_t*>(m); }
+                        else if (fd.type == StageFieldType::FLOAT) { o[fd.name.cStr()] = double(*static_cast<const float*>(m)); }
                         else if (fd.type == StageFieldType::VEC2 || fd.type == StageFieldType::VEC3 ||
                                  fd.type == StageFieldType::VEC4 || fd.type == StageFieldType::QUAT) {
                             const uint8_t want = fd.type == StageFieldType::VEC2 ? 2 : fd.type == StageFieldType::VEC3 ? 3 : 4;
                             const float* f = static_cast<const float*>(m);
                             Json a = Json::array();
                             for (uint8_t c = 0; c < want; ++c) { a.pushBack(double(f[c])); }
-                            o[fd.name.c_str()] = std::move(a);
+                            o[fd.name.cStr()] = std::move(a);
                         }
                         else if (fd.type == StageFieldType::STRING) {
-                            const std::string& t = *static_cast<const std::string*>(m);
-                            const std::string written = (!t.empty() && t[0] == '@') ? "@" + t : t;
-                            o[fd.name.c_str()] = Json(written.data(), written.size());
+                            const String& t = *static_cast<const String*>(m);
+                            const String written = (!t.empty() && t[0] == '@') ? "@" + t : t.clone();
+                            o[fd.name.cStr()] = Json(written.data(), written.size());
                         }
                         else if (fd.type == StageFieldType::ENUM) {
                             int64_t value = 0;
@@ -987,17 +987,17 @@ namespace yr {
                                 YR_DEBUG_ALERT("stage write: enum value has no name", desc->name, fd.name, value);
                                 continue;
                             }
-                            o[fd.name.c_str()] = name;
+                            o[fd.name.cStr()] = name;
                         }
                         else if (fd.type == StageFieldType::NODE_REF) {
                             const Entity& target = *static_cast<const Entity*>(m);
-                            std::string ref = "@";
+                            String ref = "@";
                             if (!detail::EntityInternal::isEmpty(target)) {
                                 for (const Node& t : nodes) {
                                     if (t.owner && *t.owner.get() == target && !t.path.empty() && t.path[0] != '#') { ref += t.path; break; }
                                 }
                             }
-                            o[fd.name.c_str()] = ref.c_str();
+                            o[fd.name.cStr()] = ref.cStr();
                         }
                         else {
                             // 열거형 밖의 칸 형식: 쓰지 않음
@@ -1216,8 +1216,8 @@ namespace yr {
                     StageLink l;
                     l.sourceScope = sv.scope;
                     l.sourceId = sv.id;
-                    l.part = desc->name;
-                    l.field = fd.name;
+                    l.part = desc->name.clone();
+                    l.field = fd.name.clone();
                     if (t != NONE && nodes[t].id != 0) {
                         const NodeView tv = nodeView(t);
                         l.targetScope = tv.scope;
@@ -1341,7 +1341,7 @@ namespace yr {
         return placed;
     }
 
-    bool Stage::setField(uint32_t node, std::string_view part, std::string_view field, const StageValue& value, const StageRegistry& registry,
+    bool Stage::setField(uint32_t node, StringView part, StringView field, const StageValue& value, const StageRegistry& registry,
                          AssetManager* assets) {
         failures_ = 0;
         reason_ = Reason::NONE;
@@ -1352,7 +1352,7 @@ namespace yr {
         }
         void* object = (state_ == State::READY && node < nodes.size() && nodes[node].owner && desc) ? desc->get(*nodes[node].owner.get()) : nullptr;
         if (!object || !fdp) {
-            YR_DEBUG_ALERT("stage edit: setField on a missing node, part or field", node, std::string(part), std::string(field));
+            YR_DEBUG_ALERT("stage edit: setField on a missing node, part or field", node, String(part), String(field));
             reason_ = Reason::EDIT;
             return false;
         }
@@ -1406,7 +1406,7 @@ namespace yr {
             bool b = false;
             int32_t i = 0;
             uint32_t u = 0;
-            std::string s;
+            String s;
             int64_t e = 0;
             Entity entity{ nullptr };
         } scratch;
@@ -1449,7 +1449,7 @@ namespace yr {
             }
         }
         else if (fd.type == StageFieldType::STRING) {
-            if (v.kind == StageValue::Kind::STRING) { *static_cast<std::string*>(m) = v.text; ok = true; }
+            if (v.kind == StageValue::Kind::STRING) { *static_cast<String*>(m) = v.text.clone(); ok = true; }
         }
         else if (fd.type == StageFieldType::ENUM) {
             if (v.kind == StageValue::Kind::STRING) {
@@ -1495,7 +1495,7 @@ namespace yr {
         return ok;
     }
 
-    bool Stage::getField(uint32_t node, std::string_view part, std::string_view field, StageValue* out) const {
+    bool Stage::getField(uint32_t node, StringView part, StringView field, StageValue* out) const {
         if (node >= nodes.size() || !nodes[node].owner) { return false; }
         const Node& n = nodes[node];
         const StageRegistry::Part* desc = nullptr;
@@ -1521,7 +1521,7 @@ namespace yr {
             bool b = false;
             int32_t i = 0;
             uint32_t u = 0;
-            std::string s;
+            String s;
             int64_t e = 0;
             Entity entity{ nullptr };
         } scratch;
@@ -1554,7 +1554,7 @@ namespace yr {
         }
         else if (fd.type == StageFieldType::STRING) {
             v.kind = StageValue::Kind::STRING;
-            v.text = *static_cast<const std::string*>(m);
+            v.text = *static_cast<const String*>(m);
         }
         else if (fd.type == StageFieldType::ENUM) {
             int64_t value = 0;
@@ -1585,13 +1585,13 @@ namespace yr {
         return true;
     }
 
-    uint32_t Stage::addPart(uint32_t node, std::string_view part, const StageRegistry& registry, AssetManager* assets) {
+    uint32_t Stage::addPart(uint32_t node, StringView part, const StageRegistry& registry, AssetManager* assets) {
         failures_ = 0;
         reason_ = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         if (state_ != State::READY || !desc || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
             desc->get(*nodes[node].owner.get())) {
-            YR_DEBUG_ALERT("stage edit: addPart on a node that cannot be edited, unknown part or part already there", node, std::string(part));
+            YR_DEBUG_ALERT("stage edit: addPart on a node that cannot be edited, unknown part or part already there", node, String(part));
             reason_ = Reason::EDIT;
             return NONE;
         }
@@ -1604,7 +1604,7 @@ namespace yr {
         StageCut cut;
         StageRecord record;
         if (!remove(node, registry, &cut, &record)) { return NONE; }
-        record.nodes[0].parts.pushBack({ desc->name, {} });
+        record.nodes[0].parts.pushBack({ desc->name.clone(), {} });
         const uint32_t placed = insert(oldParent < 0 ? NONE : uint32_t(oldParent), position, record, registry, assets, &cut.links);
         if (placed == NONE) {
             const Reason why = reason_;
@@ -1615,13 +1615,13 @@ namespace yr {
         return placed;
     }
 
-    uint32_t Stage::removePart(uint32_t node, std::string_view part, const StageRegistry& registry, AssetManager* assets) {
+    uint32_t Stage::removePart(uint32_t node, StringView part, const StageRegistry& registry, AssetManager* assets) {
         failures_ = 0;
         reason_ = Reason::NONE;
         const StageRegistry::Part* desc = registry.find(part);
         if (state_ != State::READY || !desc || node >= nodes.size() || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner ||
             !desc->get(*nodes[node].owner.get())) {
-            YR_DEBUG_ALERT("stage edit: removePart on a node that cannot be edited or without that part", node, std::string(part));
+            YR_DEBUG_ALERT("stage edit: removePart on a node that cannot be edited or without that part", node, String(part));
             reason_ = Reason::EDIT;
             return NONE;
         }
@@ -1647,11 +1647,11 @@ namespace yr {
         return placed;
     }
 
-    bool Stage::setKey(uint32_t node, std::string_view key) {
+    bool Stage::setKey(uint32_t node, StringView key) {
         reason_ = Reason::NONE;
         const size_t count = nodes.size();
         bool ok = node < count && nodes[node].embedRoot < 0 && !nodes[node].expanded && nodes[node].owner &&
-                  key.find_first_of("/@") == std::string_view::npos;
+                  key.findFirstOf("/@") == StringView::NPOS;
         if (ok && !key.empty()) {
             const auto it = byKey.find(StageKey(key).hash);
             if (it != byKey.end() && it->second != node) { ok = false; }
@@ -1663,11 +1663,11 @@ namespace yr {
         }
         Node& n = nodes[node];
         if (!n.path.empty()) { byKey.erase(StageKey(n.path).hash); }
-        n.key = std::string(key);
-        n.path = std::string(key);
+        n.key = String(key);
+        n.path = String(key);
         if (!n.path.empty()) { byKey.emplace(StageKey(n.path).hash, node); }
         // 품은 안쪽·펼친 노드의 경로: 첫 마디가 이 노드의 경로(열쇠 없으면 '#번호')
-        const std::string prefix = key.empty() ? "#" + std::to_string(node) : std::string(key);
+        const String prefix = key.empty() ? "#" + String::number(node) : String(key);
         for (size_t i = size_t(node) + 1; i < count; ++i) {
             Node& c = nodes[i];
             if (c.path.empty()) { continue; }
@@ -1676,7 +1676,7 @@ namespace yr {
             while (host >= 0 && nodes[size_t(host)].expanded) { host = nodes[size_t(host)].parent; }
             const bool family = c.embedRoot == int32_t(node) || (c.expanded && host >= 0 && (host == int32_t(node) || nodes[size_t(host)].embedRoot == int32_t(node)));
             const size_t slash = c.path.find('/');
-            if (!family || slash == std::string::npos) { continue; }
+            if (!family || slash == String::NPOS) { continue; }
             if (c.path[0] != '#') { byKey.erase(StageKey(c.path).hash); }
             c.path = prefix + c.path.substr(slash);
             if (prefix[0] != '#' && c.owner) { byKey.emplace(StageKey(c.path).hash, uint32_t(i)); }

@@ -19,8 +19,8 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #include "../../src/core/yr_stage.h"
 
@@ -43,7 +43,7 @@ namespace yr::tool {
         /// 되돌립니다.
         virtual bool revert(StageDoc& doc) = 0;
         /// JSON 한 줄(끝 줄바꿈 없음).
-        virtual std::string toJson() const = 0;
+        virtual String toJson() const = 0;
         /// next 를 이 명령에 합칠 수 있으면 합치고 true(같은 칸의 연이은 값 — 끌기).
         virtual bool merge(const Command&) { return false; }
         /// 빠진 전 값을 지금 장에서 채웁니다(외부 명령, 하기 바로 앞 — 채운 뒤에는 아무것도 안 함). 못 채우면 false.
@@ -52,58 +52,58 @@ namespace yr::tool {
         virtual void touches(Array<uint64_t>* out) const = 0;
 
         /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
-        static std::unique_ptr<Command> fromJson(const std::string& line, const StageRegistry& registry, std::string* error);
-        static std::unique_ptr<Command> fromJson(const Json& j, const StageRegistry& registry, std::string* error);
+        static std::unique_ptr<Command> fromJson(const String& line, const StageRegistry& registry, String* error);
+        static std::unique_ptr<Command> fromJson(const Json& j, const StageRegistry& registry, String* error);
     };
 
     class SetFieldCommand final : public Command {
     public:
         /// before·after 는 칸 형식의 값(Stage::getField 꼴). 노드 참조 칸이면 값 대신 대상 번호(0 = 빈 참조)를 씁니다.
-        SetFieldCommand(uint64_t node, std::string part, std::string field, StageValue before, StageValue after);
+        SetFieldCommand(uint64_t node, String part, String field, StageValue before, StageValue after);
         /// 노드 참조 칸: 전·후 대상의 (범위, 번호)(번호 0 = 빈 참조). 품은 장의 열쇠 있는 안쪽 노드도 가리킬 수 있습니다.
-        static std::unique_ptr<SetFieldCommand> reference(uint64_t node, std::string part, std::string field, uint64_t beforeScope, uint64_t before,
+        static std::unique_ptr<SetFieldCommand> reference(uint64_t node, String part, String field, uint64_t beforeScope, uint64_t before,
                                                           uint64_t afterScope, uint64_t after);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
-        std::string toJson() const override;
+        String toJson() const override;
         bool merge(const Command& next) override;
         bool prepare(StageDoc& doc) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
-        std::string part, field;
+        String part, field;
         StageValue before, after;
         /// 노드 참조 칸이면 true(beforeTarget·afterTarget 을 씀).
         bool isReference = false;
         uint64_t beforeScope = 0, beforeTarget = 0, afterScope = 0, afterTarget = 0;
         /// 외부 명령(fromJson): 전 값이 없음(prepare 가 채움), 참조 대상이 장 안 경로(prepare 가 번호로 — afterByPath).
         bool hasBefore = true, afterByPath = false;
-        std::string afterPath;
+        String afterPath;
     };
 
     class SetKeyCommand final : public Command {
     public:
-        SetKeyCommand(uint64_t node, std::string before, std::string after);
+        SetKeyCommand(uint64_t node, String before, String after);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
-        std::string toJson() const override;
+        String toJson() const override;
         bool prepare(StageDoc& doc) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
-        std::string before, after;
+        String before, after;
         bool hasBefore = true;
     };
 
     class InsertCommand final : public Command {
     public:
         /// 넣기: parent(0 = 맨 위)의 position 번째 아이로 fragment(뿌리 하나, 그 뿌리의 번호가 node).
-        static std::unique_ptr<InsertCommand> insert(uint64_t parent, uint32_t position, std::string fragment, uint64_t node);
+        static std::unique_ptr<InsertCommand> insert(uint64_t parent, uint32_t position, String fragment, uint64_t node);
         /// 빼기: node 의 갈래.
         static std::unique_ptr<InsertCommand> remove(uint64_t node);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
-        std::string toJson() const override;
+        String toJson() const override;
         /// 넣기: 조각의 뿌리가 하나인지 보고, 번호가 없으면 새 번호를 매겨 조각에 씁니다(node = 그 번호). 빼기는 그대로.
         bool prepare(StageDoc& doc) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
@@ -112,7 +112,7 @@ namespace yr::tool {
         uint64_t node = 0;
         uint64_t parent = 0;
         uint32_t position = 0;
-        std::string fragment;
+        String fragment;
         Array<StageLink> links;
     };
 
@@ -121,7 +121,7 @@ namespace yr::tool {
         MoveCommand(uint64_t node, uint64_t fromParent, uint32_t fromPosition, uint64_t toParent, uint32_t toPosition);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
-        std::string toJson() const override;
+        String toJson() const override;
         bool prepare(StageDoc& doc) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
@@ -134,32 +134,32 @@ namespace yr::tool {
     class ReplaceCommand final : public Command {
     public:
         /// what 은 사람이 읽는 꼬리표(addPart Spin 등, toJson 에 씀).
-        ReplaceCommand(uint64_t node, std::string what, std::string before, std::string after);
+        ReplaceCommand(uint64_t node, String what, String before, String after);
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
-        std::string toJson() const override;
+        String toJson() const override;
         bool prepare(StageDoc& doc) override;
         void touches(Array<uint64_t>* out) const override { out->pushBack(node); }
 
         uint64_t node;
-        std::string what, before, after;
+        String what, before, after;
         bool hasBefore = true;
     };
 
     class GroupCommand final : public Command {
     public:
         /// what 은 사람이 읽는 꼬리표(gizmo move 등, toJson 에 씀).
-        explicit GroupCommand(std::string what) : what(std::move(what)) {}
+        explicit GroupCommand(String what) : what(std::move(what)) {}
         /// 명령마다 prepare 뒤 하기. 하나라도 실패하면 앞의 것을 거꾸로 되돌리고 false(failedAt = 실패한 차례 — 기록에는 쌓지 않음).
         bool apply(StageDoc& doc) override;
         bool revert(StageDoc& doc) override;
         /// {"cmd":"group","what":…,"commands":[…]}.
-        std::string toJson() const override;
+        String toJson() const override;
         void touches(Array<uint64_t>* out) const override {
             for (const std::unique_ptr<Command>& c : commands) { c->touches(out); }
         }
 
-        std::string what;
+        String what;
         Array<std::unique_ptr<Command>> commands;
         size_t failedAt = 0;
     };

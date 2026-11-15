@@ -5,7 +5,7 @@
 // onEvent 에 줍니다. 차례와 전파는 yr_ui_root.h 의 "입력"을 보십시오.
 
 #include <cstdint>
-#include <string_view>
+#include "../core/yr_string.h"
 
 #include "../math/yr_math.h"
 #include "../platform/yr_gui.h"
@@ -99,7 +99,7 @@ namespace yr::ui {
         bool control = false;
         /// DROP: 끌기를 시작한 성분과 짐(이벤트 동안만 유효), 트리 보기가 채우는 놓인 자리.
         Element* dragSource = nullptr;
-        std::string_view payload;
+        StringView payload;
         DropPlace place = DropPlace::NONE;
     };
 }

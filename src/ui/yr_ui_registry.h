@@ -12,8 +12,7 @@
 // 표에 없는 이름은 아무것도 하지 않는 성분(ui::Element)이 됩니다(마크업의 ui 요소도 그렇습니다).
 
 #include <memory>
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include <utility>
 #include "../core/yr_array.h"
 
@@ -30,13 +29,13 @@ namespace yr::ui {
         static const Registry& builtin();
 
         /// 이름의 함수를 둡니다(있으면 바꿈). factory 가 nullptr 이면 그 이름을 뺍니다.
-        void add(std::string_view type, Factory factory);
+        void add(StringView type, Factory factory);
         /// 이름의 성분을 만듭니다. 없는 이름이면 ui::Element.
-        std::unique_ptr<Element> create(std::string_view type) const;
-        bool has(std::string_view type) const;
+        std::unique_ptr<Element> create(StringView type) const;
+        bool has(StringView type) const;
 
     private:
-        DeepCopyArray<std::pair<std::string, Factory>> entries_;
+        DeepCopyArray<std::pair<DeepCopyString, Factory>> entries_;
     };
 }
 

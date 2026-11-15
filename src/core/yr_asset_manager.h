@@ -37,10 +37,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <string>
 #include <type_traits>
 #include <utility>
 #include "yr_array.h"
+#include "yr_string.h"
 
 #include "yr_pack_format.h"
 #include "yr_shared_ptr.h"
@@ -53,7 +53,7 @@ namespace yr {
     /// 애셋 식별자: (타입, 가상 경로). 경로는 관리자가 ASCII 소문자로 접습니다.
     struct AssetId {
         AssetType type;
-        std::string path;
+        String path;
     };
 
     /// 불러오기의 결과.

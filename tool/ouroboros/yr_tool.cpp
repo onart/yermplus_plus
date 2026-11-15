@@ -71,6 +71,7 @@
 #include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr::tool {
 
@@ -84,22 +85,22 @@ namespace yr::tool {
         constexpr int EDGE_BAND = 6;
 
         struct Args {
-            std::string project, settings, capture, stage, select;
+            String project, settings, capture, stage, select;
             uint32_t width = 0, height = 0, frames = 3;
             /// --pick x,y(뷰포트 픽셀): 장을 연 뒤 그 픽셀을 눌러 고름(T3, T7 의 조작 꼴).
             bool pick = false;
             uint32_t pickX = 0, pickY = 0;
             /// CLI·MCP(T7): --batch <요청.jsonl | ->, --keep-going, --attach, --mcp.
-            std::string batch;
+            String batch;
             bool keepGoing = false, attach = false, mcp = false;
             /// --hidden: 보통 툴(파이프를 엶)을 숨긴 창으로(시험용 — --attach·바뀜 신호를 화면 없이 몰 때).
             bool hidden = false;
-            std::string error;
+            String error;
         };
         Args gArgs;
         int gExit = 0;
         std::unique_ptr<Settings> gSettings;
-        Array<std::string> gSettingsIssues;
+        Array<String> gSettingsIssues;
 
         /// MCP 를 스스로 처리하는 툴(숨긴 창)의 자기 클라이언트 번호 표식(파이프 클라이언트 번호와 겹치지 않음).
         constexpr uint64_t LOCAL_CLIENT = 1ull << 62;
@@ -192,7 +193,7 @@ namespace yr::tool {
             std::unique_ptr<PipeServer> pipe;
             /// 파이프 클라이언트 번호 → 출처(상태 표시줄 — 요청의 "from").
             std::map<uint64_t, CommandSource> clientKinds;
-            Array<std::string> batchLines;
+            Array<String> batchLines;
             size_t batchNext = 0;
             bool batchWaiting = false, batchStopped = false;
             uint32_t batchFailures = 0;
@@ -202,12 +203,12 @@ namespace yr::tool {
             struct LocalCalls {
                 std::mutex mutex;
                 std::condition_variable cv;
-                std::map<uint64_t, std::string> replies;
+                std::map<uint64_t, String> replies;
                 uint64_t next = 1;
                 bool closing = false;
             } local;
             /// 요청이 기다리는 비동기 결과(장 열기·고르기·캡처).
-            std::function<void(bool, const std::string&)> stageReply;
+            std::function<void(bool, const String&)> stageReply;
             std::function<void(Selection::Node)> pickReply;
             std::function<void(bool, uint32_t, uint32_t, Array<uint8_t>)> captureReply;
             bool captureWanted = false;
@@ -217,9 +218,9 @@ namespace yr::tool {
             /// 숨긴 창이 화면 밖 패스를 돌릴 남은 프레임(요청이 오면 채움 — 놀 때는 그리지 않음).
             uint32_t activity = 8;
             /// 알림 띠(덮지 않은 바깥 바뀜 등)와 상태 표시줄(붙은 클라이언트).
-            std::string noticeText, shownExternal, shownNotice;
+            String noticeText, shownExternal, shownNotice;
             /// 상태 표시줄의 프레임 통계(Context::frameStats — 0.5 초마다 고쳐 씀, 펜스 대기는 잰 백엔드만).
-            std::string shownPerf;
+            String shownPerf;
             std::chrono::steady_clock::time_point perfNext{};
             // ---- 고쳐 쓰기(spec-17 T4): assets/ 감시 → 팩 다시 붙이기 → 다시 읽기(관리자) → 장 다시 놓기 ----
             AssetWatcher watcher;
@@ -230,9 +231,9 @@ namespace yr::tool {
             bool assetsSwapped = false;
             /// 다시 읽기 전에 메시 전체를 그리던 RenderItem 의 노드 경로(다시 놓을 때 first·count 를 빼 새 메시 전체로 — 장의 글은 그 칸을
             /// 지금 값으로 적으므로).
-            std::set<std::string> wholeRange;
+            std::set<String> wholeRange;
             /// 상태 표시줄의 "Reloaded N"(잠깐)과 query.status 의 마지막 결과.
-            std::string reloadShown;
+            String reloadShown;
             std::chrono::steady_clock::time_point reloadShownUntil{};
             Json lastReload;
             // ---- 게임 코드(spec-17 T5): 빌드(동적 꼴, P5)·게임 DLL 바꾸기(P4)·게임 띄우기(P6) ----
@@ -242,16 +243,16 @@ namespace yr::tool {
             bool building = false, gameRunning = false, buildWanted = false, runWanted = false, stopWanted = false;
             /// 저장 안 한 변경이 있어 한 번 물은 빌드(다시 누르면 저장하고 빌드 — 빌드가 끝난 DLL 을 미뤘으면 gameBuiltDll 로 바로 바꿈).
             bool buildArmed = false;
-            std::string gameBuiltDll;
+            String gameBuiltDll;
             /// 게임 DLL 바꾸기: 장을 닫은 뒤 수거를 기다리는 남은 tick, 올릴 DLL(빈 글이면 내리기만), 다시 열 장.
             bool gameSwapping = false;
             uint32_t gameSwapWait = 0;
-            std::string gameSwapDll, gameSwapStage;
+            String gameSwapDll, gameSwapStage;
             /// query.status 의 "game"."build"(마지막 빌드: result·detail·at).
             Json lastBuild;
-            Array<std::string> gameLines;
+            Array<String> gameLines;
             /// Game 탭에 넣은 줄(UI 를 다시 만들 때 되살림).
-            std::deque<std::string> gameHistory;
+            std::deque<String> gameHistory;
             LogList* gameLogList = nullptr;
             // ---- 성분 ----
             ui::Element* dock = nullptr;
@@ -279,7 +280,7 @@ namespace yr::tool {
             uint64_t menuId = 0;
             ui::Dropdown* stageList = nullptr;
             ui::TextField* stagePath = nullptr;
-            Array<std::string> stageFiles;
+            Array<String> stageFiles;
             /// 트리 항목 번호 → 노드(범위, 번호). 펼친 노드는 다시 지어도 펼침.
             Array<std::pair<uint64_t, uint64_t>> treeNodes;
             std::set<std::pair<uint64_t, uint64_t>> expandedNodes;
@@ -319,18 +320,18 @@ namespace yr::tool {
             std::chrono::steady_clock::time_point lastTick = std::chrono::steady_clock::now();
             /// 다음 tick 에 할 일(이벤트 안에서 트리·인스펙터를 다시 짓지 않게 모음).
             bool treeDirty = false, inspectorDirty = false, expandAll = false, addWanted = false, removeWanted = false;
-            std::string stageWanted;
+            String stageWanted;
             /// stageWanted 가 켤 때 되살리는 마지막 장인지(못 열면 알림 "Reopen failed").
             bool stageRestoring = false;
             bool stageCreate = false;
             /// 저장하지 않은 장을 버리고 다른 장을 열려면 같은 요청을 한 번 더(그 경로).
-            std::string discardArmed;
+            String discardArmed;
             /// 트리 끌어 놓기(놓인 항목 -1 = 맨 위 끝, 자리, 끈 항목).
             bool moveWanted = false;
             int64_t moveTarget = -1;
             ui::DropPlace movePlace = ui::DropPlace::NONE;
             uint32_t moveSource = 0;
-            std::string shownTitle;
+            String shownTitle;
             // ---- 창 꼴(spec-18 Y): 테두리 없는 창을 툴이 끌어 옮기고 크기를 바꿈 ----
             WindowDrag drag;
             WindowDrag::Rect applied{};
@@ -358,7 +359,7 @@ namespace yr::tool {
                 if (closed) { return; }
                 if (!built) {
                     built = true;
-                    if (!gArgs.error.empty()) { fail(gArgs.error.c_str()); close(); return; }
+                    if (!gArgs.error.empty()) { fail(gArgs.error.cStr()); close(); return; }
                     if (!setup()) { close(); return; }
                 }
                 // 로그 줄을 패널로
@@ -438,10 +439,11 @@ namespace yr::tool {
                     }
                     // --batch: 장(--stage)을 연 뒤 한 줄씩 — 앞 줄의 답이 온 뒤 다음 줄
                     if (!gArgs.batch.empty() && stageWanted.empty() && !harnessFailed && !batchWaiting && !batchStopped) {
-                        while (batchNext < batchLines.size() && batchLines[batchNext].find_first_not_of(" \t\r") == std::string::npos) { ++batchNext; }
+                        while (batchNext < batchLines.size() && batchLines[batchNext].findFirstNotOf(" \t\r") == String::NPOS) { ++batchNext; }
                         if (batchNext < batchLines.size()) {
                             batchWaiting = true;
-                            requests->submit(batchLines[batchNext++], CommandSource::CLI, now, [this](const Reply& r) {
+                            requests->submit(batchLines[batchNext++].clone(), CommandSource::CLI
+, now, [this](const Reply& r) {
                                 ResultOut::write(r.toJson());
                                 batchWaiting = false;
                                 if (!r.ok) {
@@ -457,11 +459,11 @@ namespace yr::tool {
                 {
                     AssetWatcher::Batch b;
                     if (watcher.running() && watcher.drain(&b)) {
-                        for (std::string& p : b.packs) {
+                        for (String& p : b.packs) {
                             if (std::find(watchPending.packs.begin(), watchPending.packs.end(), p) == watchPending.packs.end()) { watchPending.packs.pushBack(std::move(p)); }
                         }
-                        for (const std::string& f : b.later) {
-                            const std::string ext = f.size() > 6 ? f.substr(f.rfind('.')) : std::string();
+                        for (const String& f : b.later) {
+                            const String ext = f.size() > 6 ? f.substr(f.rfind('.')) : String();
                             const char* what = ext == ".yrstage" ? "stage" : ext == ".yrsh" ? "shader" : "pipeline";
                             LOGWITH("[tool]", f, "changed:", what, "reload comes later");
                             noticeText = f + " changed: " + what + " reload comes later";
@@ -471,7 +473,7 @@ namespace yr::tool {
                     }
                     if (watchWaiting && !humanEditing() && doc) {
                         watchWaiting = false;
-                        const Array<std::string> packs = watchPending.overflow ? Array<std::string>() : std::move(watchPending.packs);
+                        const Array<String> packs = watchPending.overflow ? Array<String>() : std::move(watchPending.packs);
                         watchPending = AssetWatcher::Batch();
                         reloadAssets(packs, [](Json) {});
                     }
@@ -479,9 +481,9 @@ namespace yr::tool {
                         // 장을 지금 글로 다시 놓음(번호 그대로 — 기록의 명령이 그대로 찾음, 되돌리기에는 경계만)
                         assetsSwapped = false;
                         Stage& s = doc->stage();
-                        const std::string text = s.write(doc->registry());
+                        const String text = s.write(doc->registry());
                         StageRecord record;
-                        std::string error;
+                        String error;
                         if (doc->parseBound(text, &record, &error)) {
                             // 메시 전체를 그리던 항목은 first·count 를 빼서 새 메시 전체로(장 안 경로 = 열쇠, 품은 장의 안쪽은 "품은/안쪽")
                             auto dropRange = [](Array<StageFieldRecord>& fields) {
@@ -520,9 +522,9 @@ namespace yr::tool {
                 Window& w = Window::getMainWindow();
                 if (!headless) {
                     // 탐색기에서 놓인 파일 → 그 자리의 애셋 칸
-                    Array<std::string> dropped;
+                    Array<String> dropped;
                     w.takeDroppedFiles(&dropped);
-                    for (const std::string& f : dropped) {
+                    for (const String& f : dropped) {
                         if (!inspector.dropFile(w.cursorPos(), f)) { LOGWARN("[tool] drop a file on an asset field of the inspector:", f); }
                     }
                     // 단축키(입력칸에 포커스가 없을 때): Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기, Ctrl+S 저장
@@ -538,7 +540,7 @@ namespace yr::tool {
                         }
                     }
                     if (ctrl && w.isKeyDownNow(Key::S) && doc && doc->isOpen()) {
-                        std::string error;
+                        String error;
                         if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
                     }
                     // 게임(spec-17 T5): F7 빌드, F5 실행, Shift+F5 멈추기
@@ -550,15 +552,15 @@ namespace yr::tool {
                     if (doc && !w.isKeyDown(MouseButton::LEFT)) { doc->history().seal(); }
                 }
                 if (doc && !stageWanted.empty() && !gameSwapping) {
-                    const std::string path = stageWanted;
+                    const String path = std::move(stageWanted);
                     const bool create = stageCreate;
                     stageWanted.clear();
                     // 요청이 연 것이면 결과를 돌려줌(T7)
-                    std::function<void(bool, const std::string&)> reply = std::move(stageReply);
+                    std::function<void(bool, const String&)> reply = std::move(stageReply);
                     stageReply = nullptr;
                     if (doc->isOpen() && doc->history().dirty() && discardArmed != path) {
                         LOGWARN("[tool] the stage has unsaved changes: save, or ask again to discard them and open", path);
-                        discardArmed = path;
+                        discardArmed = path.clone();
                         if (reply) {
                             discardArmed.clear();   // 외부 요청은 "discard": true 로만 버림
                             reply(false, "the stage has unsaved changes (save first, or pass \"discard\": true)");
@@ -566,7 +568,7 @@ namespace yr::tool {
                     }
                     else {
                         discardArmed.clear();
-                        std::string error;
+                        String error;
                         const bool restoring = stageRestoring;
                         stageRestoring = false;
                         if (!(create ? doc->openNew(path, &error) : doc->open(path, &error))) {
@@ -578,7 +580,7 @@ namespace yr::tool {
                         else {
                             noticeText.clear();
                             if (hasProject && !create) { settings.setLastStage(project.folder, path); }   // 다음에 켤 때 되살림(Q5). 새 장은 저장된 뒤 saveSettings 가 기록
-                            if (reply) { reply(true, std::string()); }
+                            if (reply) { reply(true, String()); }
                             selection.clear();
                             expandedNodes.clear();
                             expandAll = true;
@@ -605,8 +607,8 @@ namespace yr::tool {
                         // 목록(새 장은 저장 뒤에 들어옴)
                         stageFiles = doc->listFiles(".yrstage");
                         if (stageList) {
-                            Array<std::string> names{ "Open stage" };
-                            for (const std::string& f : stageFiles) { names.pushBack(f); }
+                            Array<String> names{ "Open stage" };
+                            for (const String& f : stageFiles) { names.pushBack(f.clone()); }
                             stageList->setOptions(names);
                             stageList->setSelected(0);
                         }
@@ -621,17 +623,17 @@ namespace yr::tool {
                     if (addWanted) {
                         // 고른 노드(고칠 수 있으면)의 마지막 아이로, 없으면 맨 위 끝. 열쇠는 node1, node2, … 중 빈 것
                         const uint64_t parentId = selEditable ? selId : 0;
-                        std::string key;
+                        String key;
                         for (int n = 1; key.empty(); ++n) {
-                            const std::string k = "node" + std::to_string(n);
+                            const String k = "node" + String::number(n);
                             bool used = false;
                             for (uint32_t i = 0; i < s.nodeSlots() && !used; ++i) { used = s.nodeView(i).path == k; }
-                            if (!used) { key = k; }
+                            if (!used) { key = k.clone(); }
                         }
                         const uint64_t id = doc->freshId();
                         char hex[17];
                         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(id));
-                        auto c = InsertCommand::insert(parentId, END, std::string("{ \"stage\": 1, \"nodes\": [ { \"key\": \"") + key + "\", \"id\": \"" + hex + "\" } ] }\n", id);
+                        auto c = InsertCommand::insert(parentId, END, String("{ \"stage\": 1, \"nodes\": [ { \"key\": \"") + key + "\", \"id\": \"" + hex + "\" } ] }\n", id);
                         if (c->apply(*doc)) {
                             doc->history().push(std::move(c));
                             if (parentId) { expandedNodes.insert({ 0, parentId }); }
@@ -717,8 +719,8 @@ namespace yr::tool {
                         for (uint32_t i = 0; i < s.nodeSlots(); ++i) {
                             const Stage::NodeView v = s.nodeView(i);
                             if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
-                            std::string label = v.key.empty() ? std::string("(no key)") : std::string(v.key);
-                            if (!v.embed.empty()) { label += "  [" + std::string(v.embed) + "]"; }
+                            String label = v.key.empty() ? String("(no key)") : String(v.key);
+                            if (!v.embed.empty()) { label += "  [" + String(v.embed) + "]"; }
                             for (uint32_t k = 0; k < v.partCount; ++k) { label += (k ? ", " : "  - ") + v.part(k)->name; }
                             if (label[0] == '@') { label = "@" + label; }
                             const uint32_t item = tree->addItem(v.parent != Stage::NONE ? itemOf[v.parent] : ui::TreeView::NONE, label);
@@ -1195,10 +1197,10 @@ namespace yr::tool {
                     }
                 }
                 if (titleBar) {
-                    const std::string title = doc && doc->isOpen() ? "Ouroboros  -  " + doc->path() + (doc->history().dirty() ? " *" : "") : std::string("Ouroboros");
+                    const String title = doc && doc->isOpen() ? "Ouroboros  -  " + doc->path() + (doc->history().dirty() ? " *" : "") : String("Ouroboros");
                     if (title != shownTitle) {
                         titleBar->setText(title);
-                        shownTitle = title;
+                        shownTitle = title.clone();
                     }
                 }
                 if (!headless) {
@@ -1213,17 +1215,17 @@ namespace yr::tool {
                     else { clientKinds.clear(); }
                     uint32_t cli = 0, mcp = 0;
                     for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
-                    std::string ext = cli + mcp ? "External: " + std::to_string(cli) + " CLI, " + std::to_string(mcp) + " MCP" : std::string();
+                    String ext = cli + mcp ? "External: " + String::number(cli) + " CLI, " + String::number(mcp) + " MCP" : String();
                     if (!reloadShown.empty() && std::chrono::steady_clock::now() < reloadShownUntil) { ext = reloadShown + (ext.empty() ? "" : "  ") + ext; }
                     if (ext != shownExternal) {
                         if (auto* t = dynamic_cast<ui::Text*>(root.find("external"))) { t->setText(ext); }
-                        shownExternal = ext;
+                        shownExternal = std::move(ext);
                     }
                     // 프레임 통계: 0.5 초마다, 값이 생기기 전엔 고정 글(캡처·배치는 headless 라 상태 표시줄을 고치지 않음 — 그림이 백엔드마다 같음)
                     const auto perfNow = std::chrono::steady_clock::now();
                     if (shownPerf.empty() || perfNow >= perfNext) {
                         perfNext = perfNow + std::chrono::milliseconds(500);
-                        std::string perf = "-- fps · -- ms";
+                        String perf = "-- fps · -- ms";
                         const FrameStats fs = Context::frameStats();
                         if (fs.fps > 0) {
                             char b[64];
@@ -1236,12 +1238,12 @@ namespace yr::tool {
                         }
                         if (perf != shownPerf) {
                             if (auto* t = dynamic_cast<ui::Text*>(root.find("perf"))) { t->setText(perf); }
-                            shownPerf = perf;
+                            shownPerf = std::move(perf);
                         }
                     }
                     if (noticeText != shownNotice) {
-                        if (auto* t = dynamic_cast<ui::Text*>(root.find("notice"))) { t->setText(!noticeText.empty() && noticeText[0] == '@' ? "@" + noticeText : noticeText); }
-                        shownNotice = noticeText;
+                        if (auto* t = dynamic_cast<ui::Text*>(root.find("notice"))) { t->setText(!noticeText.empty() && noticeText[0] == '@' ? "@" + noticeText : noticeText.clone()); }
+                        shownNotice = noticeText.clone();
                     }
                 }
                 root.update();
@@ -1262,8 +1264,8 @@ namespace yr::tool {
                                     ids.pushBack(hex);
                                 }
                                 const Json n = { { "id", "changed" }, { "op", "notify.changed" }, { "from", "cli" },
-                                                                   { "args", { { "stage", changedStage.first.c_str() }, { "nodes", std::move(ids) } } } };
-                                std::string reply;
+                                                                   { "args", { { "stage", changedStage.first.cStr() }, { "nodes", std::move(ids) } } } };
+                                String reply;
                                 if (c.call(n.dump(), &reply)) { LOGWITH("[tool] told the open tool", reply); }
                             }
                         }
@@ -1347,7 +1349,7 @@ namespace yr::tool {
                 else if (pickShift) { selection.add(n); }
                 else { selection.set(n); }
                 LOGWITH("[tool] pick", int(pickPixel.x), int(pickPixel.y), "->",
-                        slot != Stage::NONE ? (s.nodeView(slot).path.empty() ? std::string("(no key)") : std::string(s.nodeView(slot).path)) : std::string("none"));
+                        slot != Stage::NONE ? (s.nodeView(slot).path.empty() ? String("(no key)") : String(s.nodeView(slot).path)) : String("none"));
                 treeDirty = inspectorDirty = true;
                 if (reply) { reply(n); }
             }
@@ -1401,10 +1403,10 @@ namespace yr::tool {
             // ---- RequestHost(spec-17 T7): 요청이 부르는 툴 상태 ----
             StageDoc* stageDoc() override { return doc.get(); }
             bool humanEditing() const override { return (doc && doc->history().isOpen()) || viewDrag == ViewDrag::GIZMO; }
-            void openStage(const std::string& path, bool create, bool discard, std::function<void(bool, const std::string&)> done) override {
+            void openStage(const String& path, bool create, bool discard, std::function<void(bool, const String&)> done) override {
                 // 장 줄과 같은 길(stageWanted — 이번 tick 에 엶)
-                if (discard) { discardArmed = path; }
-                stageWanted = path;
+                if (discard) { discardArmed = path.clone(); }
+                stageWanted = path.clone();
                 stageCreate = create;
                 stageReply = std::move(done);
             }
@@ -1438,7 +1440,7 @@ namespace yr::tool {
                 const size_t from = history.size() > n ? history.size() - n : 0;
                 for (size_t i = from; i < history.size(); ++i) {
                     const LogLevel lv = history[i].level;
-                    out.pushBack({ { "level", lv == LogLevel::FAILURE ? "failure" : lv == LogLevel::WARNING ? "warning" : "info" }, { "text", history[i].text.c_str() } });
+                    out.pushBack({ { "level", lv == LogLevel::FAILURE ? "failure" : lv == LogLevel::WARNING ? "warning" : "info" }, { "text", history[i].text.cStr() } });
                 }
                 return out;
             }
@@ -1446,23 +1448,23 @@ namespace yr::tool {
                 uint32_t cli = 0, mcp = 0;
                 for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
                 if (gArgs.mcp && headless) { ++mcp; }
-                return { { "project", hasProject ? Json(project.folder.c_str()) : Json(nullptr) },
-                         { "projectName", hasProject ? Json(project.name.c_str()) : Json(nullptr) },
+                return { { "project", hasProject ? Json(project.folder.cStr()) : Json(nullptr) },
+                         { "projectName", hasProject ? Json(project.name.cStr()) : Json(nullptr) },
                          { "backend", backendName() },
                          { "headless", headless },
-                         { "pipe", pipe ? Json(PipeServer::nameFor(project.folder).c_str()) : Json(nullptr) },
+                         { "pipe", pipe ? Json(PipeServer::nameFor(project.folder).cStr()) : Json(nullptr) },
                          { "clients", { { "cli", cli }, { "mcp", mcp } } },
-                         { "notice", noticeText.c_str() },
+                         { "notice", noticeText.cStr() },
                          { "reload", lastReload.isNull() ? Json(nullptr) : lastReload },
                          { "game", { { "loaded", game.loaded() },
-                                     { "dll", game.loaded() ? Json(game.dll().c_str()) : Json(nullptr) },
+                                     { "dll", game.loaded() ? Json(game.dll().cStr()) : Json(nullptr) },
                                      { "abi", game.abi() ? Json(game.abi()) : Json(nullptr) },
                                      { "build", lastBuild.isNull() ? Json(nullptr) : lastBuild } } } };
             }
             void reloadProject() override {
                 if (!hasProject) { return; }
                 Project p;
-                std::string detail;
+                String detail;
                 if (Project::open(project.folder, &p, &detail) != Project::Result::OK) {
                     LOGERROR("[tool] project: reload failed", project.folder, detail);
                     return;
@@ -1471,11 +1473,11 @@ namespace yr::tool {
                 if (doc) { doc->setAssetsDir(project.assetsPath()); }
                 LOGWITH("[tool] project settings reloaded", project.folder);
             }
-            void notice(const std::string& text) override {
+            void notice(const String& text) override {
                 LOGWARN("[tool]", text);
-                noticeText = text;
+                noticeText = text.clone();
             }
-            void reloadAssets(const Array<std::string>& wanted, std::function<void(Json)> done) override {
+            void reloadAssets(const Array<String>& wanted, std::function<void(Json)> done) override {
                 Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
                 if (!doc || !assets) {
                     done(result);
@@ -1486,46 +1488,46 @@ namespace yr::tool {
                 const char* typeNames[] = { "shader", "font", "string table", "audio", "texture", "blob", "ui document", "ui style", "ui atlas",
                                             "mesh", "material", "model", "pipeline", "stage" };
                 // 붙인 팩과 같은 파일인지(정규화·대소문자 무시)
-                auto same = [](const std::string& a, const std::string& b) {
+                auto same = [](const String& a, const String& b) {
                     std::error_code ec;
-                    std::string x = std::filesystem::weakly_canonical(std::filesystem::u8path(a), ec).u8string();
-                    std::string y = std::filesystem::weakly_canonical(std::filesystem::u8path(b), ec).u8string();
+                    String x(std::filesystem::weakly_canonical(std::filesystem::u8path(a.cStr()), ec).u8string().c_str());
+                    String y(std::filesystem::weakly_canonical(std::filesystem::u8path(b.cStr()), ec).u8string().c_str());
                     std::transform(x.begin(), x.end(), x.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
                     std::transform(y.begin(), y.end(), y.begin(), [](char c) { return char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
                     return x == y;
                 };
-                Array<std::string> list = wanted.empty() ? doc->packs().clone() : wanted.clone();
+                Array<String> list = wanted.empty() ? doc->packs().clone() : wanted.clone();
                 Array<AssetId> ids;
                 bool fresh = false;
-                for (const std::string& p : list) {
-                    std::string attached;
-                    for (const std::string& a : doc->packs()) {
-                        if (same(a, p)) { attached = a; }
+                for (const String& p : list) {
+                    String attached;
+                    for (const String& a : doc->packs()) {
+                        if (same(a, p)) { attached = a.clone(); }
                     }
                     if (attached.empty()) {
                         fresh = true;   // 새 팩: 붙이기만(살아 있는 것이 없음)
                         continue;
                     }
-                    result["packs"].pushBack(attached.c_str());
+                    result["packs"].pushBack(attached.cStr());
                     Array<PackChange> changed;
-                    if (!assets->reattachPack(attached.c_str(), &changed)) {
+                    if (!assets->reattachPack(attached.cStr(), &changed)) {
                         const uint32_t why = uint32_t(lastAssetReason());
-                        result["failed"].pushBack(Json{ { "path", attached.c_str() }, { "result", "READ" }, { "detail", why < 7 ? assetReasons[why] : "?" } });
+                        result["failed"].pushBack(Json{ { "path", attached.cStr() }, { "result", "READ" }, { "detail", why < 7 ? assetReasons[why] : "?" } });
                         notice("Reload failed: " + attached + " READ " + (why < 7 ? assetReasons[why] : "?") + " - kept the old content");
                         continue;
                     }
                     for (const PackChange& c : changed) {
                         const AssetType t = c.type;
-                        if (t == AssetType::TEXTURE || t == AssetType::MATERIAL || t == AssetType::MESH || t == AssetType::MODEL) { ids.pushBack(AssetId{ t, c.path }); }
+                        if (t == AssetType::TEXTURE || t == AssetType::MATERIAL || t == AssetType::MESH || t == AssetType::MODEL) { ids.pushBack(AssetId{ t, c.path.clone() }); }
                         else if (!c.removed) {
-                            const std::string what = uint32_t(t) < 14 ? typeNames[uint32_t(t)] : "?";
-                            result["later"].pushBack(c.path.c_str());
+                            const String what = uint32_t(t) < 14 ? typeNames[uint32_t(t)] : "?";
+                            result["later"].pushBack(c.path.cStr());
                             LOGWITH("[tool]", c.path, "changed:", what, "reload comes later");
                         }
                     }
                 }
                 if (fresh) { doc->setAssetsDir(doc->assetsDir()); }   // 새로 생긴 팩을 붙임
-                if (!result["later"].empty()) { noticeText = std::string(result["later"].at(0).asString()) + " changed: reload comes later"; }
+                if (!result["later"].empty()) { noticeText = String(result["later"].at(0).asString()) + " changed: reload comes later"; }
                 if (ids.empty()) {
                     lastReload = Json{ { "swapped", 0 }, { "failed", result["failed"] }, { "at", Context::frameSN } };
                     done(result);
@@ -1538,19 +1540,19 @@ namespace yr::tool {
                         const auto r = s.nodeView(i).entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
                         if (!r || !r->mesh || !r->item || s.nodeView(i).path.empty()) { continue; }
                         const SceneGeometry& g = r->item->getGeometry();
-                        if (g.first == 0 && g.count == r->mesh->indexCount()) { wholeRange.insert(std::string(s.nodeView(i).path)); }
+                        if (g.first == 0 && g.count == r->mesh->indexCount()) { wholeRange.insert(String(s.nodeView(i).path)); }
                     }
                 }
                 assets->reload(ids, [this, result, done, loadResults](const AssetReloadReport& report) mutable {
-                    for (const AssetId& id : report.swapped) { result["swapped"].pushBack(id.path.c_str()); }
+                    for (const AssetId& id : report.swapped) { result["swapped"].pushBack(id.path.cStr()); }
                     for (const AssetReloadReport::Failure& f : report.failed) {
                         const uint32_t r = uint32_t(f.result);
-                        result["failed"].pushBack(Json{ { "path", f.id.path.c_str() }, { "result", r < 9 ? loadResults[r] : "?" }, { "detail", f.detail } });
-                        notice("Reload failed: " + f.id.path + " " + (r < 9 ? loadResults[r] : "?") + " " + std::to_string(f.detail) + " - kept the old content");
+                        result["failed"].pushBack(Json{ { "path", f.id.path.cStr() }, { "result", r < 9 ? loadResults[r] : "?" }, { "detail", f.detail } });
+                        notice("Reload failed: " + f.id.path + " " + (r < 9 ? loadResults[r] : "?") + " " + String::number(f.detail) + " - kept the old content");
                     }
                     if (!report.swapped.empty()) {
                         assetsSwapped = true;
-                        reloadShown = "Reloaded " + std::to_string(report.swapped.size());
+                        reloadShown = "Reloaded " + String::number(report.swapped.size());
                         reloadShownUntil = std::chrono::steady_clock::now() + std::chrono::seconds(3);
                         LOGWITH("[tool] reloaded", report.swapped.size(), "assets, failed", report.failed.size());
                     }
@@ -1596,12 +1598,12 @@ namespace yr::tool {
                     v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
                 };
                 const bool encoded = stbi_write_png_to_func(sink, &png, int(r.width), int(r.height), 4, pixels.data(), int(r.width * 4)) != 0;
-                const std::string paths[2] = { gArgs.capture + ".yrimg", gArgs.capture + ".png" };
+                const String paths[2] = { gArgs.capture + ".yrimg", gArgs.capture + ".png" };
                 const Array<uint8_t>* bytes[2] = { &file, &png };
                 for (int i = 0; i < 2; ++i) {
-                    std::ofstream o(std::filesystem::u8path(paths[i]), std::ios::binary | std::ios::trunc);
+                    std::ofstream o(std::filesystem::u8path(paths[i].cStr()), std::ios::binary | std::ios::trunc);
                     if (!o || !o.write(reinterpret_cast<const char*>(bytes[i]->data()), std::streamsize(bytes[i]->size())) || (i == 1 && !encoded)) {
-                        fail(("write " + paths[i]).c_str());
+                        fail(("write " + paths[i]).cStr());
                     }
                 }
             }
@@ -1681,7 +1683,7 @@ namespace yr::tool {
             }
 
             bool setup() {
-                for (const std::string& issue : gSettingsIssues) { LOGWARN("[tool] settings: ignored", issue, "in", gArgs.settings); }
+                for (const String& issue : gSettingsIssues) { LOGWARN("[tool] settings: ignored", issue, "in", gArgs.settings); }
                 if (!renderer.create()) { fail("ui renderer"); return false; }
                 // ---- 애셋(임베드 팩: 글꼴·테마별 스타일·마크업) ----
                 if (!attachAssetPack(ouroboros_ui_yrpack, ouroboros_ui_yrpack_size)) { fail("attachAssetPack"); return false; }
@@ -1752,10 +1754,10 @@ namespace yr::tool {
                 inspector.onEdited = [this](bool structure) {
                     if (structure) { treeDirty = inspectorDirty = true; }
                 };
-                inspector.nodeOfPayload = [this](std::string_view payload, uint64_t* scope, uint64_t* id) {
+                inspector.nodeOfPayload = [this](StringView payload, uint64_t* scope, uint64_t* id) {
                     char* end = nullptr;
-                    const std::string p(payload);
-                    const unsigned long item = std::strtoul(p.c_str(), &end, 10);
+                    const String p(payload);
+                    const unsigned long item = std::strtoul(p.cStr(), &end, 10);
                     if (p.empty() || *end || item >= treeNodes.size()) { return false; }
                     *scope = treeNodes[item].first;
                     *id = treeNodes[item].second;
@@ -1766,7 +1768,7 @@ namespace yr::tool {
                 if (!gArgs.project.empty()) { openProject(gArgs.project, false); }
                 else if (!headless && !settings.recent.empty()) {
                     // 다시 켤 때 되살리기(Q5): 명령줄 프로젝트가 없으면 최근 첫 프로젝트와 그 프로젝트의 마지막 장. 못 열면 알림만.
-                    const std::string last = settings.recent.front();
+                    const String last = settings.recent.front().clone();
                     const Project::Result r = openProject(last, false);
                     if (r != Project::Result::OK) { noticeText = "Reopen failed: " + last + " (" + Project::resultName(r) + ")"; }
                     else if (gArgs.stage.empty()) {
@@ -1777,21 +1779,22 @@ namespace yr::tool {
                 pickExpected = gArgs.pick;
                 if (!gArgs.stage.empty()) {
                     if (!hasProject) { fail("--stage needs a project"); return false; }
-                    stageWanted = gArgs.stage;
+                    stageWanted = gArgs.stage.clone();
                 }
                 if ((!gArgs.batch.empty() || gArgs.mcp) && !hasProject) { fail("--batch and --mcp need a project that opens"); return false; }
                 if (!gArgs.batch.empty()) {
                     // 요청 줄(--batch -: 표준 입력)
-                    std::string line;
+                    String line;
                     if (gArgs.batch == "-") {
-                        while (ResultOut::readLine(&line)) { batchLines.pushBack(line); }
+                        while (ResultOut::readLine(&line)) { batchLines.pushBack(std::move(line)); }
                     }
                     else {
-                        std::ifstream f(std::filesystem::u8path(gArgs.batch), std::ios::binary);
-                        if (!f) { fail(("cannot read --batch " + gArgs.batch).c_str()); return false; }
-                        while (std::getline(f, line)) {
-                            if (!line.empty() && line.back() == '\r') { line.pop_back(); }
-                            batchLines.pushBack(line);
+                        std::ifstream f(std::filesystem::u8path(gArgs.batch.cStr()), std::ios::binary);
+                        if (!f) { fail(("cannot read --batch " + gArgs.batch).cStr()); return false; }
+                        std::string raw;
+                        while (std::getline(f, raw)) {
+                            if (!raw.empty() && raw.back() == '\r') { raw.pop_back(); }
+                            batchLines.pushBack(String(raw.data(), raw.size()));
                         }
                     }
                     LOGWITH("[tool] batch", gArgs.batch, "lines", batchLines.size(), gArgs.keepGoing ? "(keep going)" : "");
@@ -1799,14 +1802,14 @@ namespace yr::tool {
                 if (gArgs.mcp) {
                     // 스스로 처리하는 MCP(툴이 떠 있지 않았음): stdin 스레드가 자기 큐로 넣고 메인 스레드의 답을 기다림
                     mcpThread = std::thread([this] {
-                        McpBridge bridge([this](const std::string& request, std::string* reply) {
+                        McpBridge bridge([this](const String& request, String* reply) {
                             uint64_t ticket = 0;
                             {
                                 std::lock_guard<std::mutex> lock(local.mutex);
                                 if (local.closing) { return false; }
                                 ticket = LOCAL_CLIENT | local.next++;
                             }
-                            queue.push(ticket, request, CommandSource::MCP);
+                            queue.push(ticket, request.clone(), CommandSource::MCP);
                             std::unique_lock<std::mutex> lock(local.mutex);
                             local.cv.wait(lock, [&] { return local.closing || local.replies.count(ticket) != 0; });
                             auto it = local.replies.find(ticket);
@@ -1820,7 +1823,7 @@ namespace yr::tool {
                     });
                     LOGWITH("[tool] mcp: serving on stdio (hidden window — no tool was open for this project)");
                 }
-                LOGWITH("[tool] ouroboros", backendName(), "settings", gArgs.settings.empty() ? std::string("(none)") : gArgs.settings);
+                LOGWITH("[tool] ouroboros", backendName(), "settings", gArgs.settings.empty() ? String("(none)") : gArgs.settings.clone());
                 return true;
             }
 
@@ -1886,9 +1889,9 @@ namespace yr::tool {
                         if (!t) { fail("tabs"); return false; }
                         t->setProperty("width", "fill");
                         t->setProperty("height", "fill");
-                        for (const std::string& p : n->panels) {
+                        for (const String& p : n->panels) {
                             ui::Element* panel = root.find("p-" + p);
-                            if (!panel || !panel->moveTo(t, t->childCount())) { fail(("panel " + p).c_str()); return false; }
+                            if (!panel || !panel->moveTo(t, t->childCount())) { fail(("panel " + p).cStr()); return false; }
                         }
                         t->setSelected(n->selected);
                     }
@@ -1921,28 +1924,28 @@ namespace yr::tool {
                 recentList->setOptions(settings.recent);
                 if (hasProject) {
                     pathField->setProperty("text", project.folder);
-                    const std::string label = project.name + (project.build == Project::Build::DYNAMIC ? "  (dynamic)" : "  (static)");
-                    projectName->setText(label.size() && label[0] == '@' ? "@" + label : label);
+                    const String label = project.name + (project.build == Project::Build::DYNAMIC ? "  (dynamic)" : "  (static)");
+                    projectName->setText(label.size() && label[0] == '@' ? "@" + label : label.clone());
                 }
                 if (ui::Element* b = root.find("open")) {
                     b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
-                        if (ev.type == ui::EventType::CLICK) { openProject(std::string(pathField->text()), false); }
+                        if (ev.type == ui::EventType::CLICK) { openProject(String(pathField->text()), false); }
                         return false;
                     });
                 }
                 if (ui::Element* b = root.find("create")) {
                     b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
-                        if (ev.type == ui::EventType::CLICK) { openProject(std::string(pathField->text()), true); }
+                        if (ev.type == ui::EventType::CLICK) { openProject(String(pathField->text()), true); }
                         return false;
                     });
                 }
                 pathField->setEventHandler([this](ui::Element&, const ui::Event& ev) {
-                    if (ev.type == ui::EventType::SUBMIT) { openProject(std::string(pathField->text()), false); }
+                    if (ev.type == ui::EventType::SUBMIT) { openProject(String(pathField->text()), false); }
                     return false;
                 });
                 recentList->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type == ui::EventType::CHANGE && size_t(ev.value) < settings.recent.size()) {
-                        const std::string path = settings.recent[size_t(ev.value)];
+                        const String path = settings.recent[size_t(ev.value)].clone();
                         openProject(path, false);
                     }
                     return false;
@@ -1982,7 +1985,7 @@ namespace yr::tool {
                 else {
                     for (const LogBuffer::Line& l : history) { logList->append(l.level, l.text); }
                     if (gameLogList) {
-                        for (const std::string& l : gameHistory) { gameLogList->append(LogLevel::INFO, l); }
+                        for (const String& l : gameHistory) { gameLogList->append(LogLevel::INFO, l); }
                     }
                 }
 
@@ -2219,21 +2222,21 @@ namespace yr::tool {
                 stageList->setOptions({ "Open stage" });
                 stageList->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type != ui::EventType::CHANGE || ev.value < 1 || size_t(ev.value) > stageFiles.size()) { return false; }
-                    stageWanted = stageFiles[size_t(ev.value) - 1];
+                    stageWanted = stageFiles[size_t(ev.value) - 1].clone();
                     stageCreate = false;
                     return false;
                 });
                 if (doc && doc->isOpen()) { stagePath->setProperty("text", doc->path()); }
                 if (doc && hasProject) {
                     stageFiles = doc->listFiles(".yrstage");
-                    Array<std::string> names{ "Open stage" };
-                    for (const std::string& f : stageFiles) { names.pushBack(f); }
+                    Array<String> names{ "Open stage" };
+                    for (const String& f : stageFiles) { names.pushBack(f.clone()); }
                     stageList->setOptions(names);
                     stageList->setSelected(0);
                 }
                 stagePath->setEventHandler([this](ui::Element& self, const ui::Event& ev) {
                     if (ev.type != ui::EventType::SUBMIT) { return false; }
-                    stageWanted = std::string(static_cast<ui::TextField&>(self).text());
+                    stageWanted = String(static_cast<ui::TextField&>(self).text());
                     stageCreate = false;
                     return false;
                 });
@@ -2241,10 +2244,10 @@ namespace yr::tool {
                     b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK) { return false; }
                         if (!hasProject) { LOGWARN("[tool] open a project first"); return false; }
-                        std::string p(stagePath->text());
+                        String p(stagePath->text());
                         if (p.empty()) { p = "stages/new.yrstage"; }
                         if (p.size() < 8 || p.substr(p.size() - 8) != ".yrstage") { p += ".yrstage"; }
-                        stageWanted = p;
+                        stageWanted = std::move(p);
                         stageCreate = true;
                         return false;
                     });
@@ -2252,7 +2255,7 @@ namespace yr::tool {
                 if (ui::Element* b = root.find("stage-save")) {
                     b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CLICK || !doc) { return false; }
-                        std::string error;
+                        String error;
                         if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
                         return false;
                     });
@@ -2302,8 +2305,8 @@ namespace yr::tool {
                     }
                     if (ev.type == ui::EventType::DROP && ev.place != ui::DropPlace::NONE && ev.dragSource == tree) {
                         char* end = nullptr;
-                        const std::string p(ev.payload);
-                        const unsigned long item = std::strtoul(p.c_str(), &end, 10);
+                        const String p(ev.payload);
+                        const unsigned long item = std::strtoul(p.cStr(), &end, 10);
                         if (!p.empty() && !*end) {
                             moveWanted = true;
                             moveSource = uint32_t(item);
@@ -2462,20 +2465,20 @@ namespace yr::tool {
             }
 
             /// 게임 빌드 폴더(동적 꼴): <프로젝트>/build/game_<백엔드>_<형태>.
-            std::string gameBuildFolder() const {
+            String gameBuildFolder() const {
 #ifdef NDEBUG
                 const char* config = "release";
 #else
                 const char* config = "debug";
 #endif
-                return (std::filesystem::u8path(project.folder) / "build" / (std::string("game_") + backendName() + "_" + config)).u8string();
+                return String((std::filesystem::u8path(project.folder.cStr()) / "build" / std::filesystem::u8path((String("game_") + backendName() + "_" + config).cStr())).u8string().c_str());
             }
 
             /// 게임 DLL 바꾸기를 시작합니다(P4): 장을 닫고 등록표를 빌트인만으로 — 옛 DLL 이 만든 엔티티·Manager 는 다음 수거 패스에서
             /// 떨어지므로 두 tick 뒤(gameTick)에 내리고 dll 을 올려(빈 글이면 내리기만) 등록표를 다시 짓고 장을 다시 엽니다.
-            void gameSwap(const std::string& dll) {
-                gameSwapDll = dll;
-                gameSwapStage = doc->isOpen() ? doc->path() : std::string();
+            void gameSwap(const String& dll) {
+                gameSwapDll = dll.clone();
+                gameSwapStage = doc->isOpen() ? doc->path().clone() : String();
                 inspector.show(0, 0);   // 옛 부품 칸을 비움(장을 다시 연 뒤 inspectorDirty 가 다시 지음)
                 gizmo.endDrag();
                 viewDrag = ViewDrag::NONE;
@@ -2487,7 +2490,7 @@ namespace yr::tool {
 
             /// 매 tick(spec-17 T5): 빌드 출력·결과, 게임 DLL 바꾸기, 게임 프로세스 출력, Build·Run·Stop 요청.
             void gameTick() {
-                auto toGame = [this](std::string line) {
+                auto toGame = [this](String line) {
                     if (gameLogList) { gameLogList->append(LogLevel::INFO, line); }
                     gameHistory.push_back(std::move(line));
                     if (gameHistory.size() > LogList::MAX_LINES) { gameHistory.pop_front(); }
@@ -2495,15 +2498,15 @@ namespace yr::tool {
                 // ---- 빌드(P5): 출력은 로그 패널로 줄마다, 끝나면 내리기 → 올리기 ----
                 gameLines.clear();
                 const GameBuild::Result br = gameBuild.poll(&gameLines);
-                for (const std::string& l : gameLines) { LOGWITH("[build]", l); }
+                for (const String& l : gameLines) { LOGWITH("[build]", l); }
                 if (building && br != GameBuild::Result::RUNNING) {
                     building = false;
                     const char* name = br == GameBuild::Result::OK ? "ok" : br == GameBuild::Result::NO_VS ? "no_vs" : br == GameBuild::Result::VS_VERSION ? "vs_version" : "failed";
-                    lastBuild = Json{ { "result", name }, { "detail", gameBuild.detail().c_str() }, { "at", Context::frameSN } };
+                    lastBuild = Json{ { "result", name }, { "detail", gameBuild.detail().cStr() }, { "at", Context::frameSN } };
                     if (br == GameBuild::Result::OK) {
                         LOGWITH("[tool] build ok", gameBuild.detail());
                         if (doc->isOpen() && doc->history().dirty()) {
-                            gameBuiltDll = gameBuild.detail();
+                            gameBuiltDll = gameBuild.detail().clone();
                             buildArmed = true;
                             noticeText = "Unsaved changes: Build (F7) again saves the stage and reloads";
                         }
@@ -2528,7 +2531,7 @@ namespace yr::tool {
                         gameSwapping = false;
                         game.unload();
                         if (!gameSwapDll.empty()) {
-                            std::string reason;
+                            String reason;
                             if (game.load(gameSwapDll, &reason)) { LOGWITH("[tool] game dll loaded", gameSwapDll, "engine version", game.abi()); }
                             else {
                                 LOGERROR("[tool] game dll", gameSwapDll, reason);
@@ -2537,7 +2540,7 @@ namespace yr::tool {
                         }
                         if (!doc->resetParts(game.parts())) { LOGERROR("[tool] stage registry after the game dll swap"); }
                         if (!gameSwapStage.empty()) {
-                            std::string error;
+                            String error;
                             if (!doc->open(gameSwapStage, &error)) { LOGERROR("[tool] stage", gameSwapStage, error); }
                         }
                         treeDirty = inspectorDirty = true;
@@ -2546,14 +2549,14 @@ namespace yr::tool {
                 // ---- 게임 프로세스(P6): 출력은 Game 탭, 끝나면 그 프로세스의 게임 DLL 사본 폴더를 지움 ----
                 gameLines.clear();
                 gameRun.drain(&gameLines);
-                for (std::string& l : gameLines) { toGame(std::move(l)); }
+                for (String& l : gameLines) { toGame(std::move(l)); }
                 int code = 0;
                 if (gameRunning && gameRun.finished(&code)) {
                     gameRunning = false;
                     gameLines.clear();
                     gameRun.drain(&gameLines);
-                    for (std::string& l : gameLines) { toGame(std::move(l)); }
-                    toGame("[tool] game exited with " + std::to_string(code));
+                    for (String& l : gameLines) { toGame(std::move(l)); }
+                    toGame("[tool] game exited with " + String::number(code));
                     GameModule::removeTemp(gameRun.pid());
                 }
                 // ---- 요청 ----
@@ -2571,7 +2574,7 @@ namespace yr::tool {
                         noticeText = "Unsaved changes: Build (F7) again saves the stage and builds";
                     }
                     else {
-                        std::string error;
+                        String error;
                         if (dirty && !doc->save(&error)) { LOGERROR("[tool] save", error); }
                         else if (buildArmed && !gameBuiltDll.empty()) {
                             // 빌드는 끝났고 저장을 기다리던 DLL
@@ -2608,11 +2611,11 @@ namespace yr::tool {
                 }
                 if (runWanted) {
                     runWanted = false;
-                    std::string exe, error;
+                    String exe, error;
                     bool dynamicGame = false;
 #if defined(YR_ENGINE_DLL)
                     dynamicGame = hasProject && project.build == Project::Build::DYNAMIC;
-                    if (dynamicGame) { exe = (std::filesystem::u8path(GameBuild::exeFolder()) / (std::string("yerm_host_") + backendName() + ".exe")).u8string(); }
+                    if (dynamicGame) { exe = String((std::filesystem::u8path(GameBuild::exeFolder().cStr()) / std::filesystem::u8path((String("yerm_host_") + backendName() + ".exe").cStr())).u8string().c_str()); }
 #endif
                     if (!dynamicGame && hasProject) { exe = project.gameExePath(); }
                     if (!hasProject) { LOGWARN("[tool] open a project first"); }
@@ -2622,9 +2625,9 @@ namespace yr::tool {
                     else if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
                     else {
                         // 인자: 프로젝트·지금 장(동적 꼴은 올린 게임 DLL 도 — 호스트가 자기 사본으로 올림)
-                        std::string command = "\"" + exe + "\" \"" + project.folder + "\" --stage \"" + doc->path() + "\"";
+                        String command = "\"" + exe + "\" \"" + project.folder + "\" --stage \"" + doc->path() + "\"";
                         if (dynamicGame && game.loaded()) { command += " --game \"" + game.dll() + "\""; }
-                        std::string reason;
+                        String reason;
                         if (gameRun.start(command, project.folder, &reason)) {
                             gameRunning = true;
                             noticeText.clear();
@@ -2643,7 +2646,7 @@ namespace yr::tool {
                         gameRunning = false;
                         gameLines.clear();
                         gameRun.drain(&gameLines);
-                        for (std::string& l : gameLines) { toGame(std::move(l)); }
+                        for (String& l : gameLines) { toGame(std::move(l)); }
                         toGame("[tool] game stopped");
                         GameModule::removeTemp(gameRun.pid());
                     }
@@ -2652,8 +2655,9 @@ namespace yr::tool {
 
             /// 프로젝트를 열거나 만듭니다. 경로가 비면 폴더 고르기 대화상자부터(Q4 — 숨긴 툴은 알리고 그만), 취소면 NOT_FOUND 로 조용히.
             /// 실패는 로그와 알림 띠.
-            Project::Result openProject(const std::string& typed, bool create) {
-                std::string path = typed;
+            Project::Result openProject(const String& typed, bool create) {
+                String path = typed.clone();
+
                 if (path.empty()) {
                     if (headless) {
                         LOGWARN("[tool] project: no path");
@@ -2662,12 +2666,12 @@ namespace yr::tool {
                     if (!Project::pickFolder(create ? "New project folder" : "Open project folder", &path)) { return Project::Result::NOT_FOUND; }
                 }
                 Project p;
-                std::string detail;
+                String detail;
                 const Project::Result r = create ? Project::create(path, &p, &detail) : Project::open(path, &p, &detail);
                 if (r != Project::Result::OK) {
                     LOGERROR("[tool] project:", create ? "create" : "open", path, "failed", Project::resultName(r), detail);
                     if (create) { noticeText = "New: could not create " + path + " (" + Project::resultName(r) + ")"; }
-                    else if (r == Project::Result::NOT_FOUND) { noticeText = "Open: no " + std::string(Project::FILE_NAME) + " in " + path + " - New creates one"; }
+                    else if (r == Project::Result::NOT_FOUND) { noticeText = "Open: no " + String(Project::FILE_NAME) + " in " + path + " - New creates one"; }
                     else { noticeText = "Open failed: " + path + " (" + Project::resultName(r) + ")"; }
                     return r;
                 }
@@ -2677,14 +2681,15 @@ namespace yr::tool {
                 recentList->setOptions(settings.recent);
                 recentList->setSelected(0);
                 pathField->setProperty("text", project.folder);
-                const std::string label = project.name + (project.build == Project::Build::DYNAMIC ? "  (dynamic)" : "  (static)");
-                projectName->setText(label.size() && label[0] == '@' ? "@" + label : label);
+                const String label = project.name + (project.build == Project::Build::DYNAMIC ? "  (dynamic)" : "  (static)");
+                projectName->setText(label.size() && label[0] == '@' ? "@" + label : label.clone());
+
                 LOGWITH("[tool] project opened", project.name, project.folder, "assets", project.assetsPath());
                 if (doc) {
                     doc->setAssetsDir(project.assetsPath());
                     stageFiles = doc->listFiles(".yrstage");
-                    Array<std::string> names{ "Open stage" };
-                    for (const std::string& f : stageFiles) { names.pushBack(f); }
+                    Array<String> names{ "Open stage" };
+                    for (const String& f : stageFiles) { names.pushBack(f.clone()); }
                     stageList->setOptions(names);
                     stageList->setSelected(0);
                 }
@@ -2693,14 +2698,16 @@ namespace yr::tool {
                 // 게임 코드(spec-17 T5 P7): 동적 꼴 툴 + dynamic 프로젝트면 지어 둔 게임 DLL 을 올림(없으면 알림 — 빌드는 사람이 누를 때만)
 #if defined(YR_ENGINE_DLL)
                 {
-                    std::string dll;
+                    String dll;
                     if (project.build != Project::Build::DYNAMIC) {
                         noticeText = "Game DLL not loaded: the project builds static (open it with its ouroboros_<game> tool)";
                     }
                     else {
-                        std::ifstream f(std::filesystem::u8path(gameBuildFolder()) / ("yerm_game_" + std::string(backendName()) + ".txt"));
-                        std::getline(f, dll);
-                        while (!dll.empty() && (dll.back() == '\r' || dll.back() == ' ')) { dll.pop_back(); }
+                        std::ifstream f(std::filesystem::u8path(gameBuildFolder().cStr()) / std::filesystem::u8path(("yerm_game_" + String(backendName()) + ".txt").cStr()));
+                        std::string raw;
+                        std::getline(f, raw);
+                        dll = String(raw.data(), raw.size());
+                        while (!dll.empty() && (dll.back() == '\r' || dll.back() == ' ')) { dll.popBack(); }
                         if (dll.empty()) { noticeText = "Game DLL not loaded: not built yet (Build F7)"; }
                     }
                     if (!dll.empty() || game.loaded()) { gameSwap(dll); }
@@ -2753,7 +2760,7 @@ namespace yr::tool {
                         else if (auto* t = dynamic_cast<ui::TabGroup*>(e)) {
                             n->kind = DockNode::Kind::TABS;
                             for (size_t i = 0; i < t->pageCount(); ++i) {
-                                const std::string_view id = t->page(i)->id();
+                                const StringView id = t->page(i)->id();
                                 if (id.size() > 2 && id.substr(0, 2) == "p-") { n->panels.emplaceBack(id.substr(2)); }
                             }
                             n->selected = t->selected();
@@ -2766,7 +2773,7 @@ namespace yr::tool {
                 // 마지막 장(Q5): 열려 있는 장이 파일로 있을 때만(새로 만들고 저장하지 않은 장은 다음에 열 수 없으므로 앞 기록을 둠)
                 if (hasProject && doc && doc->isOpen()) {
                     std::error_code ec;
-                    if (std::filesystem::is_regular_file(std::filesystem::u8path(project.assetsPath()) / std::filesystem::u8path(doc->path()), ec)) {
+                    if (std::filesystem::is_regular_file(std::filesystem::u8path(project.assetsPath().cStr()) / std::filesystem::u8path(doc->path().cStr()), ec)) {
                         settings.setLastStage(project.folder, doc->path());
                     }
                 }
@@ -2798,7 +2805,7 @@ namespace yr::tool {
         Args& a = gArgs;
         bool settingsGiven = false;
         for (int i = 1; i < argc && a.error.empty(); ++i) {
-            const std::string s = argv[i];
+            const String s = argv[i];
             const bool hasValue = i + 1 < argc;
             if (s == "--keep-going" || s == "--attach" || s == "--mcp" || s == "--hidden") {
                 (s == "--keep-going" ? a.keepGoing : s == "--attach" ? a.attach : s == "--mcp" ? a.mcp : a.hidden) = true;
@@ -2810,23 +2817,23 @@ namespace yr::tool {
                     a.error = s + " needs a value";
                     break;
                 }
-                const std::string v = argv[++i];
+                String v = argv[++i];
                 if (s == "--settings") {
-                    a.settings = v;
+                    a.settings = std::move(v);
                     settingsGiven = true;
                 }
-                else if (s == "--capture") { a.capture = v; }
-                else if (s == "--batch") { a.batch = v; }
+                else if (s == "--capture") { a.capture = std::move(v); }
+                else if (s == "--batch") { a.batch = std::move(v); }
                 else if (s == "--project") {
                     if (!a.project.empty()) { a.error = "two project paths: " + a.project + ", " + v; }
-                    else { a.project = v; }
+                    else { a.project = std::move(v); }
                 }
-                else if (s == "--stage") { a.stage = v; }
-                else if (s == "--select") { a.select = v; }
+                else if (s == "--stage") { a.stage = std::move(v); }
+                else if (s == "--select") { a.select = std::move(v); }
                 else if (s == "--pick") {
                     unsigned x = 0, y = 0;
                     char tail = 0;
-                    if (std::sscanf(v.c_str(), "%u,%u%c", &x, &y, &tail) != 2 || x > 8192 || y > 8192) { a.error = "bad --pick " + v; }
+                    if (std::sscanf(v.cStr(), "%u,%u%c", &x, &y, &tail) != 2 || x > 8192 || y > 8192) { a.error = "bad --pick " + v; }
                     else {
                         a.pick = true;
                         a.pickX = x;
@@ -2836,7 +2843,7 @@ namespace yr::tool {
                 else if (s == "--size") {
                     unsigned w = 0, h = 0;
                     char tail = 0;
-                    if (std::sscanf(v.c_str(), "%ux%u%c", &w, &h, &tail) != 2 || w < 200 || h < 150 || w > 8192 || h > 8192) { a.error = "bad --size " + v; }
+                    if (std::sscanf(v.cStr(), "%ux%u%c", &w, &h, &tail) != 2 || w < 200 || h < 150 || w > 8192 || h > 8192) { a.error = "bad --size " + v; }
                     else {
                         a.width = w;
                         a.height = h;
@@ -2844,13 +2851,13 @@ namespace yr::tool {
                 }
                 else {
                     char* end = nullptr;
-                    const long n = std::strtol(v.c_str(), &end, 10);
-                    if (end == v.c_str() || *end || n < 1 || n > 1000) { a.error = "bad --frames " + v; }
+                    const long n = std::strtol(v.cStr(), &end, 10);
+                    if (end == v.cStr() || *end || n < 1 || n > 1000) { a.error = "bad --frames " + v; }
                     else { a.frames = uint32_t(n); }
                 }
             }
             else if (s.size() > 2 && s[0] == '-' && s[1] == '-') { a.error = "unknown option " + s; }
-            else if (a.project.empty()) { a.project = s; }
+            else if (a.project.empty()) { a.project = s.clone(); }
             else { a.error = "two project paths: " + a.project + ", " + s; }
         }
         // CLI·MCP(T7): 결과는 stdout 한 줄씩, 로그는 stderr(엔진 로그가 stdout 으로 나가므로 돌림)
@@ -2869,13 +2876,13 @@ namespace yr::tool {
         // 열린 툴에 붙는 꼴(--attach, 툴이 떠 있는 --mcp): 창·GPU 없이 파이프로만 말하고 끝냄
         if (a.attach || a.mcp) {
             Project p;
-            std::string detail;
+            String detail;
             const Project::Result pr = Project::open(a.project, &p, &detail);
             if (pr != Project::Result::OK) {
                 LOGERROR("[tool] project:", a.project, Project::resultName(pr), detail);
                 std::exit(2);
             }
-            const std::string pipeName = PipeServer::nameFor(p.folder);
+            const DeepCopyString pipeName = PipeServer::nameFor(p.folder);
             PipeClient client;
             const bool connected = client.connect(pipeName, 2000);
             if (a.attach) {
@@ -2883,26 +2890,27 @@ namespace yr::tool {
                     LOGERROR("[tool] --attach: no tool is open for", p.folder, "(pipe", pipeName, ") - start the tool, or run --batch without --attach");
                     std::exit(3);
                 }
-                Array<std::string> lines;
-                std::string line;
+                Array<String> lines;
+                String line;
                 if (a.batch == "-") {
-                    while (ResultOut::readLine(&line)) { lines.pushBack(line); }
+                    while (ResultOut::readLine(&line)) { lines.pushBack(std::move(line)); }
                 }
                 else {
-                    std::ifstream f(std::filesystem::u8path(a.batch), std::ios::binary);
+                    std::ifstream f(std::filesystem::u8path(a.batch.cStr()), std::ios::binary);
                     if (!f) {
                         LOGERROR("[tool] cannot read --batch", a.batch);
                         std::exit(2);
                     }
-                    while (std::getline(f, line)) {
-                        if (!line.empty() && line.back() == '\r') { line.pop_back(); }
-                        lines.pushBack(line);
+                    std::string raw;
+                    while (std::getline(f, raw)) {
+                        if (!raw.empty() && raw.back() == '\r') { raw.pop_back(); }
+                        lines.pushBack(String(raw.data(), raw.size()));
                     }
                 }
                 uint32_t failures = 0;
-                for (const std::string& l : lines) {
-                    if (l.find_first_not_of(" \t") == std::string::npos) { continue; }
-                    std::string reply;
+                for (const String& l : lines) {
+                    if (l.findFirstNotOf(" \t") == String::NPOS) { continue; }
+                    String reply;
                     if (!client.call(l, &reply)) {
                         LOGERROR("[tool] --attach: the tool went away");
                         std::exit(2);
@@ -2918,7 +2926,7 @@ namespace yr::tool {
             }
             if (connected) {
                 LOGWITH("[tool] mcp: bridging stdio to the open tool", pipeName);
-                McpBridge bridge([&client, pipeName](const std::string& request, std::string* reply) {
+                McpBridge bridge([&client, pipeName](const String& request, String* reply) {
                     // 툴이 다시 떴으면 한 번 다시 붙음
                     return client.call(request, reply) || (client.connect(pipeName, 2000) && client.call(request, reply));
                 });

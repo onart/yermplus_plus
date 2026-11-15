@@ -17,6 +17,7 @@
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_string.h"
 #include "msaa_vert_yrsh.h"
 #include "msaa_frag_yrsh.h"
 
@@ -24,7 +25,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <string>
 
 namespace yr {
     namespace {
@@ -249,7 +249,7 @@ namespace yr {
             }
 
             bool check(uint32_t frame, const ReadbackResult& r) override {
-                return checkScene(r, samples, ("frame " + std::to_string(frame) + " " + std::to_string(samples) + "-sample").c_str());
+                return checkScene(r, samples, ("frame " + String::number(frame) + " " + String::number(samples) + "-sample").cStr());
             }
             bool busy() const override { return pending > 0 || done < 3; }
             bool passed() const override {

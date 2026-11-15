@@ -24,6 +24,7 @@
 
 #include "yr_array.h"
 #include "yr_pack_format.h"
+#include "yr_string.h"
 
 #include <zstd/zstd.h>
 #include <lz4/lz4.h>
@@ -44,20 +45,20 @@ namespace fs = std::filesystem;
 namespace yrpk {
 
     struct Args {
-        std::string input;
-        std::string output;
-        std::string root;
-        std::string header;
-        std::string source;
-        std::string symbol;
-        std::string depfile;
+        yr::String input;
+        yr::String output;
+        yr::String root;
+        yr::String header;
+        yr::String source;
+        yr::String symbol;
+        yr::String depfile;
     };
 
     struct Item {
         size_t line = 0;
         yr::AssetType type{};
-        std::string path;   // 접은 것
-        std::string file;   // 찾은 실제 경로
+        yr::String path;   // 접은 것
+        yr::String file;   // 찾은 실제 경로
         yr::Array<uint8_t> data;
         uint32_t region = 0;
         uint64_t offset = 0;
@@ -73,7 +74,7 @@ namespace yrpk {
     };
 
     struct Bundle {
-        std::string name;
+        yr::String name;
         yr::Array<uint32_t> regions;
     };
 
@@ -89,10 +90,10 @@ namespace yrpk {
 
     bool parseArgs(int argc, char** argv, Args* a) {
         for(int i = 1; i < argc; ++i) {
-            std::string s = argv[i];
-            auto next = [&](std::string* v) {
+            yr::String s = argv[i];
+            auto next = [&](yr::String* v) {
                 if(i + 1 >= argc) {
-                    std::fprintf(stderr, "yr_pack: %s 뒤에 값이 없습니다.\n", s.c_str());
+                    std::fprintf(stderr, "yr_pack: %s 뒤에 값이 없습니다.\n", s.cStr());
                     return false;
                 }
                 *v = argv[++i];
@@ -105,14 +106,14 @@ namespace yrpk {
             else if(s == "--symbol") { if(!next(&a->symbol)) { return false; } }
             else if(s == "--depfile") { if(!next(&a->depfile)) { return false; } }
             else if(!s.empty() && s[0] == '-') {
-                std::fprintf(stderr, "yr_pack: 모르는 옵션 %s\n", s.c_str());
+                std::fprintf(stderr, "yr_pack: 모르는 옵션 %s\n", s.cStr());
                 return false;
             }
             else if(!a->input.empty()) {
-                std::fprintf(stderr, "yr_pack: 목록은 하나만 받습니다(%s).\n", s.c_str());
+                std::fprintf(stderr, "yr_pack: 목록은 하나만 받습니다(%s).\n", s.cStr());
                 return false;
             }
-            else { a->input = s; }
+            else { a->input = std::move(s); }
         }
         if(a->input.empty() || a->output.empty()) { return false; }
         if(a->header.empty() != a->symbol.empty() || a->header.empty() != a->source.empty()) {
@@ -133,35 +134,35 @@ namespace yrpk {
 
     // ---------------------------------------------------------------- 굽기
 
-    bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<std::string>* deps) {
-        const fs::path listPath = fs::u8path(args.input);
+    bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<yr::String>* deps) {
+        const fs::path listPath = fs::u8path(args.input.cStr());
         std::ifstream lf(listPath, std::ios::binary);
         if(!lf) {
-            std::fprintf(stderr, "%s: 목록을 열 수 없습니다.\n", args.input.c_str());
+            std::fprintf(stderr, "%s: 목록을 열 수 없습니다.\n", args.input.cStr());
             return false;
         }
-        deps->pushBack(fs::absolute(listPath).generic_u8string());
-        const fs::path root = args.root.empty() ? fs::absolute(listPath).parent_path() : fs::u8path(args.root);
+        deps->pushBack(fs::absolute(listPath).generic_u8string().c_str());
+        const fs::path root = args.root.empty() ? fs::absolute(listPath).parent_path() : fs::u8path(args.root.cStr());
 
         // 읽는 목록들(include 로 들어간 것이 위). 끼운 목록의 파일은 그 목록의 폴더 기준입니다.
         struct ListFile {
             std::unique_ptr<std::ifstream> in;
-            std::string name;
+            yr::String name;
             fs::path root;
             size_t lineNo = 0;
         };
         yr::Array<ListFile> lists;
-        lists.pushBack(ListFile{ std::make_unique<std::ifstream>(std::move(lf)), args.input, root, 0 });
+        lists.pushBack(ListFile{ std::make_unique<std::ifstream>(std::move(lf)), args.input.clone(), root, 0 });
 
         yr::Array<Item> items;
         yr::Array<Bundle> bundles;
         yr::Array<Region> regions;
-        std::map<std::string, uint32_t> bundleIndex;
-        std::map<std::pair<uint32_t, std::string>, std::string> seen;   // (타입, 경로) → 목록:줄
+        std::map<yr::String, uint32_t> bundleIndex;
+        std::map<std::pair<uint32_t, yr::String>, yr::String> seen;   // (타입, 경로) → 목록:줄
         std::string line;
         bool ok = true;
-        auto fail = [&](const char* what, const std::string& detail) {
-            std::fprintf(stderr, "%s:%zu: %s%s%s\n", lists.back().name.c_str(), lists.back().lineNo, what, detail.empty() ? "" : ": ", detail.c_str());
+        auto fail = [&](const char* what, yr::StringView detail) {
+            std::fprintf(stderr, "%s:%zu: %s%s%.*s\n", lists.back().name.cStr(), lists.back().lineNo, what, detail.empty() ? "" : ": ", int(detail.size()), detail.data());
             ok = false;
         };
         while(!lists.empty()) {
@@ -171,33 +172,33 @@ namespace yrpk {
             if(!line.empty() && line.back() == '\r') { line.pop_back(); }
             if(lineNo == 1 && line.size() >= 3 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) { line.erase(0, 3); }
             std::istringstream ls(line);
-            yr::Array<std::string> f;
-            for(std::string t; ls >> t;) { f.pushBack(t); }
+            yr::Array<yr::String> f;
+            for(std::string t; ls >> t;) { f.pushBack(yr::String(t.data(), t.size())); }
             if(f.empty() || f[0][0] == '#') { continue; }
             if(f[0] == "include") {
-                if(f.size() != 2) { fail("include 는 칸이 2 개(include <목록>)여야 합니다", line); continue; }
+                if(f.size() != 2) { fail("include 는 칸이 2 개(include <목록>)여야 합니다", yr::StringView(line.data(), line.size())); continue; }
                 if(lists.size() >= 8) { fail("include 가 너무 깊습니다(8 단 상한, 돌고 도는지 보십시오)", f[1]); continue; }
-                fs::path inc = fs::u8path(f[1]);
+                fs::path inc = fs::u8path(f[1].cStr());
                 if(inc.is_relative()) { inc = listRoot / inc; }
                 auto in = std::make_unique<std::ifstream>(inc, std::ios::binary);
-                deps->pushBack(fs::absolute(inc).generic_u8string());
-                if(!*in) { fail("끼울 목록을 열 수 없습니다", inc.generic_u8string()); continue; }
-                lists.pushBack(ListFile{ std::move(in), inc.generic_u8string(), fs::absolute(inc).parent_path(), 0 });
+                deps->pushBack(fs::absolute(inc).generic_u8string().c_str());
+                if(!*in) { fail("끼울 목록을 열 수 없습니다", inc.generic_u8string().c_str()); continue; }
+                lists.pushBack(ListFile{ std::move(in), inc.generic_u8string().c_str(), fs::absolute(inc).parent_path(), 0 });
                 continue;
             }
-            if(f.size() != 5 && f.size() != 6) { fail("칸이 5 개(또는 끝에 stream)여야 합니다", line); continue; }
+            if(f.size() != 5 && f.size() != 6) { fail("칸이 5 개(또는 끝에 stream)여야 합니다", yr::StringView(line.data(), line.size())); continue; }
             const bool stream = f.size() == 6;
             if(stream && f[5] != "stream") { fail("여섯째 칸은 stream 만 됩니다", f[5]); continue; }
 
             // 코덱
-            std::string codecName = f[1];
+            yr::String codecName = f[1].clone();
             int level = 0;
             const size_t colon = codecName.find(':');
-            if(colon != std::string::npos) {
-                const std::string lv = codecName.substr(colon + 1);
+            if(colon != yr::String::NPOS) {
+                const yr::String lv = codecName.substr(colon + 1);
                 codecName.resize(colon);
                 char* end = nullptr;
-                const long v = std::strtol(lv.c_str(), &end, 10);
+                const long v = std::strtol(lv.cStr(), &end, 10);
                 if(lv.empty() || *end != '\0') { fail("코덱 수준이 정수가 아닙니다", lv); continue; }
                 level = int(v);
             }
@@ -205,14 +206,14 @@ namespace yrpk {
             for(uint32_t c = 0; c < yr::PACK_CODEC_COUNT; ++c) { if(codecName == CODEC_NAMES[c]) { codec = c; } }
             if(codec == yr::PACK_CODEC_COUNT) { fail("모르는 코덱", codecName); continue; }
             if(codec == uint32_t(yr::PackCodec::NONE)) {
-                if(colon != std::string::npos) { fail("none 에는 수준이 없습니다", f[1]); continue; }
+                if(colon != yr::String::NPOS) { fail("none 에는 수준이 없습니다", f[1]); continue; }
             }
             else if(codec == uint32_t(yr::PackCodec::LZ4)) {
-                if(colon == std::string::npos) { level = 9; }
+                if(colon == yr::String::NPOS) { level = 9; }
                 if(level < 1 || level > LZ4HC_CLEVEL_MAX) { fail("lz4 수준은 1~12 입니다", f[1]); continue; }
             }
             else if(codec == uint32_t(yr::PackCodec::ZSTD)) {
-                if(colon == std::string::npos) { level = 19; }
+                if(colon == yr::String::NPOS) { level = 19; }
                 if(level < 1 || level > ZSTD_maxCLevel()) { fail("zstd 수준은 1~22 입니다", f[1]); continue; }
             }
             if(stream && codec != uint32_t(yr::PackCodec::NONE)) {
@@ -226,8 +227,8 @@ namespace yrpk {
             if(type == yr::ASSET_TYPE_COUNT) { fail("모르는 타입", f[2]); continue; }
 
             // 가상 경로
-            std::string vp = f[3];
-            if(vp.front() == '/' || vp.back() == '/' || vp.find("//") != std::string::npos || vp.find('\\') != std::string::npos) {
+            yr::String vp = f[3].clone();
+            if(vp.front() == '/' || vp.back() == '/' || vp.find("//") != yr::String::NPOS || vp.find('\\') != yr::String::NPOS) {
                 fail("가상 경로가 맞지 않습니다('/' 로 나누고 빈 칸·'\\'·앞뒤 '/' 없이)", vp);
                 continue;
             }
@@ -238,32 +239,32 @@ namespace yrpk {
             }
             if(nonAscii) {
                 std::fprintf(stderr, "%s:%zu: 경고: 가상 경로에 ASCII 밖 글자가 있습니다. 대소문자는 ASCII 만 접습니다: %s\n",
-                             lists.back().name.c_str(), lineNo, vp.c_str());
+                             lists.back().name.cStr(), lineNo, vp.cStr());
             }
-            auto key = std::make_pair(type, vp);
+            auto key = std::make_pair(type, vp.clone());
             auto dup = seen.find(key);
             if(dup != seen.end()) {
                 fail("같은 (타입, 가상 경로)가 이미 있습니다", vp + " (" + dup->second + ")");
                 continue;
             }
-            seen.emplace(key, lists.back().name + ":" + std::to_string(lineNo));
+            seen.emplace(std::move(key), lists.back().name + ":" + yr::String::number(lineNo));
 
             // 파일
-            fs::path file = fs::u8path(f[4]);
+            fs::path file = fs::u8path(f[4].cStr());
             if(file.is_relative()) { file = listRoot / file; }
             Item it;
             it.line = lineNo;
             it.type = yr::AssetType(type);
-            it.path = vp;
-            it.file = file.generic_u8string();
-            deps->pushBack(fs::absolute(file).generic_u8string());
+            it.path = std::move(vp);
+            it.file = file.generic_u8string().c_str();
+            deps->pushBack(fs::absolute(file).generic_u8string().c_str());
             if(!readFile(file, &it.data)) { fail("파일을 읽을 수 없습니다", it.file); continue; }
 
             // 묶음·영역
             auto bi = bundleIndex.find(f[0]);
             if(bi == bundleIndex.end()) {
-                bi = bundleIndex.emplace(f[0], uint32_t(bundles.size())).first;
-                bundles.pushBack({ f[0], {} });
+                bi = bundleIndex.emplace(f[0].clone(), uint32_t(bundles.size())).first;
+                bundles.pushBack({ f[0].clone(), {} });
             }
             Bundle& b = bundles[bi->second];
             uint32_t ri = ~0u;
@@ -285,7 +286,7 @@ namespace yrpk {
         }
         if(!ok) { return false; }
         if(items.empty()) {
-            std::fprintf(stderr, "%s: 애셋이 하나도 없습니다.\n", args.input.c_str());
+            std::fprintf(stderr, "%s: 애셋이 하나도 없습니다.\n", args.input.cStr());
             return false;
         }
 
@@ -316,14 +317,14 @@ namespace yrpk {
             else if(g.codec == yr::PackCodec::LZ4) {
                 if(g.raw.size() > size_t(LZ4_MAX_INPUT_SIZE)) {
                     std::fprintf(stderr, "묶음 %s 의 lz4 영역이 LZ4 한계(%d 바이트)를 넘습니다. 묶음을 나누십시오.\n",
-                                 bundles[g.bundle].name.c_str(), LZ4_MAX_INPUT_SIZE);
+                                 bundles[g.bundle].name.cStr(), LZ4_MAX_INPUT_SIZE);
                     return false;
                 }
                 g.stored.resize(size_t(LZ4_compressBound(int(g.raw.size()))));
                 const int n = LZ4_compress_HC(reinterpret_cast<const char*>(g.raw.data()), reinterpret_cast<char*>(g.stored.data()),
                                               int(g.raw.size()), int(g.stored.size()), g.level);
                 if(n <= 0 && !g.raw.empty()) {
-                    std::fprintf(stderr, "lz4 압축 실패(묶음 %s)\n", bundles[g.bundle].name.c_str());
+                    std::fprintf(stderr, "lz4 압축 실패(묶음 %s)\n", bundles[g.bundle].name.cStr());
                     return false;
                 }
                 g.stored.resize(size_t(n));
@@ -331,7 +332,7 @@ namespace yrpk {
                 const int back = LZ4_decompress_safe(reinterpret_cast<const char*>(g.stored.data()), reinterpret_cast<char*>(check.data()),
                                                      int(g.stored.size()), int(check.size()));
                 if(back != int(g.raw.size()) || check != g.raw) {
-                    std::fprintf(stderr, "lz4 대조 실패(묶음 %s)\n", bundles[g.bundle].name.c_str());
+                    std::fprintf(stderr, "lz4 대조 실패(묶음 %s)\n", bundles[g.bundle].name.cStr());
                     return false;
                 }
             }
@@ -339,14 +340,14 @@ namespace yrpk {
                 g.stored.resize(ZSTD_compressBound(g.raw.size()));
                 const size_t n = ZSTD_compress(g.stored.data(), g.stored.size(), g.raw.data(), g.raw.size(), g.level);
                 if(ZSTD_isError(n)) {
-                    std::fprintf(stderr, "zstd 압축 실패(묶음 %s): %s\n", bundles[g.bundle].name.c_str(), ZSTD_getErrorName(n));
+                    std::fprintf(stderr, "zstd 압축 실패(묶음 %s): %s\n", bundles[g.bundle].name.cStr(), ZSTD_getErrorName(n));
                     return false;
                 }
                 g.stored.resize(n);
                 yr::Array<uint8_t> check(g.raw.size());
                 const size_t back = ZSTD_decompress(check.data(), check.size(), g.stored.data(), g.stored.size());
                 if(ZSTD_isError(back) || back != g.raw.size() || check != g.raw) {
-                    std::fprintf(stderr, "zstd 대조 실패(묶음 %s)\n", bundles[g.bundle].name.c_str());
+                    std::fprintf(stderr, "zstd 대조 실패(묶음 %s)\n", bundles[g.bundle].name.cStr());
                     return false;
                 }
             }
@@ -357,8 +358,8 @@ namespace yrpk {
         for(size_t i = 0; i < order.size(); ++i) { order[i] = i; }
         std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             if(items[a].type != items[b].type) { return items[a].type < items[b].type; }
-            const std::string& x = items[a].path;
-            const std::string& y = items[b].path;
+            const yr::String& x = items[a].path;
+            const yr::String& y = items[b].path;
             const int c = std::memcmp(x.data(), y.data(), std::min(x.size(), y.size()));
             if(c != 0) { return c < 0; }
             return x.size() < y.size();
@@ -435,40 +436,42 @@ namespace yrpk {
         h.fileSize = o.size();
         std::memcpy(o.data(), &h, sizeof(h));
 
-        std::printf("%s: 애셋 %zu, 묶음 %zu, 영역 %zu, %zu 바이트(영역 원본 %llu 바이트)\n", args.output.c_str(), items.size(), bundles.size(),
+        std::printf("%s: 애셋 %zu, 묶음 %zu, 영역 %zu, %zu 바이트(영역 원본 %llu 바이트)\n", args.output.cStr(), items.size(), bundles.size(),
                     regions.size(), o.size(), static_cast<unsigned long long>(rawTotal));
         return true;
     }
 
     // ---------------------------------------------------------------- 산출물
 
-    std::string makeEmbedHeader(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    yr::String makeEmbedHeader(const yr::Array<uint8_t>& bytes, const yr::String& symbol, const yr::String& sourceName) {
         std::ostringstream os;
-        os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
-        os << "// yr::attachAssetPack(" << symbol << ", " << symbol << "_size) 로 붙입니다(platform/yr_file.h).\n";
+        os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName.cStr() << "\n";
+        os << "// yr::attachAssetPack(" << symbol.cStr() << ", " << symbol.cStr() << "_size) 로 붙입니다(platform/yr_file.h).\n";
         os << "// 바이트는 짝인 .cpp(--source)에 있습니다(팩의 _embed 정적 라이브러리로 한 번만 컴파일).\n";
         os << "#pragma once\n#include <cstddef>\n\n";
-        os << "alignas(8) extern const unsigned char " << symbol << "[];\n";
-        os << "inline constexpr std::size_t " << symbol << "_size = " << bytes.size() << ";\n";
-        return os.str();
+        os << "alignas(8) extern const unsigned char " << symbol.cStr() << "[];\n";
+        os << "inline constexpr std::size_t " << symbol.cStr() << "_size = " << bytes.size() << ";\n";
+        const std::string s = os.str();
+        return yr::String(s.data(), s.size());
     }
 
-    std::string makeEmbedSource(const yr::Array<uint8_t>& bytes, const std::string& symbol, const std::string& sourceName) {
+    yr::String makeEmbedSource(const yr::Array<uint8_t>& bytes, const yr::String& symbol, const yr::String& sourceName) {
         std::ostringstream os;
-        os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName << "\n";
-        os << "\nalignas(8) extern const unsigned char " << symbol << "[] = {";
+        os << "// yr_pack 이 만든 파일입니다. 고치지 마십시오. 원본: " << sourceName.cStr() << "\n";
+        os << "\nalignas(8) extern const unsigned char " << symbol.cStr() << "[] = {";
         static const char HEX[] = "0123456789abcdef";
         for(size_t i = 0; i < bytes.size(); ++i) {
             if(i % 16 == 0) { os << "\n    "; }
             os << "0x" << HEX[bytes[i] >> 4] << HEX[bytes[i] & 15] << ',';
         }
         os << "\n};\n";
-        return os.str();
+        const std::string s = os.str();
+        return yr::String(s.data(), s.size());
     }
 
-    std::string makeDepfile(const std::string& output, const yr::Array<std::string>& dependencies) {
-        auto escape = [](const std::string& s) {
-            std::string r;
+    yr::String makeDepfile(const yr::String& output, const yr::Array<yr::String>& dependencies) {
+        auto escape = [](yr::StringView s) {
+            yr::String r;
             for(char c : s) {
                 if(c == ' ' || c == '#') { r += '\\'; }
                 if(c == '$') { r += '$'; }
@@ -476,57 +479,57 @@ namespace yrpk {
             }
             return r;
         };
-        std::string text = escape(fs::path(output).generic_string()) + ":";
-        for(const std::string& d : dependencies) { text += " \\\n  " + escape(d); }
+        yr::String text = escape(fs::path(output.cStr()).generic_string().c_str()) + ":";
+        for(const yr::String& d : dependencies) { text += " \\\n  " + escape(d); }
         text += "\n";
         return text;
     }
 
-    bool writeFileAtomic(const std::string& path, const void* data, size_t size) {
+    bool writeFileAtomic(const yr::String& path, const void* data, size_t size) {
         std::error_code ec;
-        fs::path p(path);
+        fs::path p(path.cStr());
         if(p.has_parent_path()) { fs::create_directories(p.parent_path(), ec); }
-        std::string tmp = path + ".tmp";
+        yr::String tmp = path + ".tmp";
         {
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            std::ofstream f(tmp.cStr(), std::ios::binary | std::ios::trunc);
             if(!f) {
-                std::fprintf(stderr, "%s: 쓸 수 없습니다.\n", tmp.c_str());
+                std::fprintf(stderr, "%s: 쓸 수 없습니다.\n", tmp.cStr());
                 return false;
             }
             f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
             if(!f) {
-                std::fprintf(stderr, "%s: 쓰다가 실패했습니다.\n", tmp.c_str());
+                std::fprintf(stderr, "%s: 쓰다가 실패했습니다.\n", tmp.cStr());
                 f.close();
-                fs::remove(tmp, ec);
+                fs::remove(tmp.cStr(), ec);
                 return false;
             }
         }
-        fs::rename(tmp, p, ec);
+        fs::rename(tmp.cStr(), p, ec);
         if(ec) {
-            std::fprintf(stderr, "%s: 이름을 바꾸지 못했습니다(%s).\n", path.c_str(), ec.message().c_str());
-            fs::remove(tmp, ec);
+            std::fprintf(stderr, "%s: 이름을 바꾸지 못했습니다(%s).\n", path.cStr(), ec.message().c_str());
+            fs::remove(tmp.cStr(), ec);
             return false;
         }
         return true;
     }
 
-    void removeFile(const std::string& path) {
+    void removeFile(const yr::String& path) {
         if(path.empty()) { return; }
         std::error_code ec;
-        fs::remove(path, ec);
-        fs::remove(path + ".tmp", ec);
+        fs::remove(path.cStr(), ec);
+        fs::remove((path + ".tmp").cStr(), ec);
     }
 
-    bool printInfo(const std::string& path) {
+    bool printInfo(const yr::String& path) {
         yr::Array<uint8_t> b;
-        if(!readFile(fs::u8path(path), &b) || b.size() < sizeof(yr::PackFileHeader)) {
-            std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.c_str());
+        if(!readFile(fs::u8path(path.cStr()), &b) || b.size() < sizeof(yr::PackFileHeader)) {
+            std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", path.cStr());
             return false;
         }
         yr::PackFileHeader h;
         std::memcpy(&h, b.data(), sizeof(h));
         if(h.magic != yr::PACK_FILE_MAGIC || h.version != yr::PACK_FILE_VERSION || h.fileSize != b.size()) {
-            std::fprintf(stderr, "%s: .yrpack 이 아니거나 판이 다릅니다.\n", path.c_str());
+            std::fprintf(stderr, "%s: .yrpack 이 아니거나 판이 다릅니다.\n", path.cStr());
             return false;
         }
         const size_t bundleOff = sizeof(h);
@@ -536,7 +539,7 @@ namespace yrpk {
         if(charOff + h.pathBytes > b.size()) { return false; }
         const char* chars = reinterpret_cast<const char*>(b.data() + charOff);
         auto inChars = [&](uint32_t o, uint32_t n) { return uint64_t(o) + n < h.pathBytes; };
-        std::printf("%s: %llu 바이트, 묶음 %u, 영역 %u, 애셋 %u\n", path.c_str(), static_cast<unsigned long long>(h.fileSize),
+        std::printf("%s: %llu 바이트, 묶음 %u, 영역 %u, 애셋 %u\n", path.cStr(), static_cast<unsigned long long>(h.fileSize),
                     h.bundleCount, h.regionCount, h.entryCount);
         for(uint32_t i = 0; i < h.bundleCount; ++i) {
             yr::PackBundle d;
@@ -570,17 +573,17 @@ int main(int argc, char** argv) {
     yrpk::Args a;
     if(!yrpk::parseArgs(argc, argv, &a)) { return yrpk::usage(); }
     yr::Array<uint8_t> bytes;
-    yr::Array<std::string> deps;
+    yr::Array<yr::String> deps;
     bool ok = yrpk::bake(a, &bytes, &deps);
     ok = ok && yrpk::writeFileAtomic(a.output, bytes.data(), bytes.size());
     if(ok && !a.header.empty()) {
-        const std::string text = yrpk::makeEmbedHeader(bytes, a.symbol, a.input);
+        const yr::String text = yrpk::makeEmbedHeader(bytes, a.symbol, a.input);
         ok = yrpk::writeFileAtomic(a.header, text.data(), text.size());
-        const std::string code = yrpk::makeEmbedSource(bytes, a.symbol, a.input);
+        const yr::String code = yrpk::makeEmbedSource(bytes, a.symbol, a.input);
         ok = ok && yrpk::writeFileAtomic(a.source, code.data(), code.size());
     }
     if(ok && !a.depfile.empty()) {
-        const std::string text = yrpk::makeDepfile(a.output, deps);
+        const yr::String text = yrpk::makeDepfile(a.output, deps);
         ok = yrpk::writeFileAtomic(a.depfile, text.data(), text.size());
     }
     if(!ok) {

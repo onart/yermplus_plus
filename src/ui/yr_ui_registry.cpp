@@ -28,24 +28,24 @@ namespace yr::ui {
         return table;
     }
 
-    void Registry::add(std::string_view type, Factory factory) {
+    void Registry::add(StringView type, Factory factory) {
         for (size_t i = 0; i < entries_.size(); ++i) {
             if (entries_[i].first != type) { continue; }
             if (factory) { entries_[i].second = factory; }
             else { entries_.erase(entries_.begin() + ptrdiff_t(i)); }
             return;
         }
-        if (factory) { entries_.emplaceBack(std::string(type), factory); }
+        if (factory) { entries_.emplaceBack(String(type), factory); }
     }
 
-    bool Registry::has(std::string_view type) const {
+    bool Registry::has(StringView type) const {
         for (const auto& e : entries_) {
             if (e.first == type) { return true; }
         }
         return false;
     }
 
-    std::unique_ptr<Element> Registry::create(std::string_view type) const {
+    std::unique_ptr<Element> Registry::create(StringView type) const {
         for (const auto& e : entries_) {
             if (e.first == type) { return e.second(); }
         }

@@ -52,10 +52,12 @@ namespace yr {
     OStringStream& OStringStream::operator<<(double v) { *std::launder(reinterpret_cast<std::ostringstream*>(storage_)) << v; return *this; }
     OStringStream& OStringStream::operator<<(long double v) { *std::launder(reinterpret_cast<std::ostringstream*>(storage_)) << v; return *this; }
     OStringStream& OStringStream::operator<<(const char* v) { *std::launder(reinterpret_cast<std::ostringstream*>(storage_)) << v; return *this; }
-    OStringStream& OStringStream::operator<<(const std::string& v) { *std::launder(reinterpret_cast<std::ostringstream*>(storage_)) << v; return *this; }
-    OStringStream& OStringStream::operator<<(std::string_view v) { *std::launder(reinterpret_cast<std::ostringstream*>(storage_)) << v; return *this; }
+    OStringStream& OStringStream::operator<<(StringView v) { std::launder(reinterpret_cast<std::ostringstream*>(storage_))->write(v.data(), std::streamsize(v.size())); return *this; }
     OStringStream& OStringStream::operator<<(const void* v) { *std::launder(reinterpret_cast<std::ostringstream*>(storage_)) << v; return *this; }
-    std::string OStringStream::str() const { return std::launder(reinterpret_cast<const std::ostringstream*>(storage_))->str(); }
+    String OStringStream::str() const {
+        const std::string s = std::launder(reinterpret_cast<const std::ostringstream*>(storage_))->str();
+        return String(s.data(), s.size());
+    }
 
     namespace detail {
 

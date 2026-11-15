@@ -39,8 +39,8 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#include <string>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #include "yr_tool_command.h"
 #include "yr_tool_camera.h"
@@ -77,25 +77,25 @@ namespace yr::tool {
         bool ok = true;
         Json result;
         RequestError error = RequestError::NONE;
-        std::string message;
+        String message;
 
         static Reply success(Json id, Json result);
-        static Reply failure(Json id, RequestError error, std::string message);
+        static Reply failure(Json id, RequestError error, String message);
         /// 답 한 줄(끝 줄바꿈 없음).
-        std::string toJson() const;
+        String toJson() const;
         static const char* codeName(RequestError e);
     };
 
     struct Request {
         Json id;
-        std::string op;
+        String op;
         Json args;
         CommandSource source = CommandSource::CLI;
 
         /// 한 줄을 읽습니다. 틀리면 false 와 error(답할 id 는 읽은 만큼).
-        static bool parse(std::string_view line, CommandSource source, Request* out, Reply* error);
+        static bool parse(StringView line, CommandSource source, Request* out, Reply* error);
         /// 질의(query.*)인가.
-        bool isQuery() const { return op.compare(0, 6, "query.") == 0; }
+        bool isQuery() const { return op.startsWith("query."); }
         /// 사람 편집이 열려 있으면 기다리는 것인가(기록·장을 바꿈).
         bool waitsForHuman() const;
     };
@@ -103,14 +103,14 @@ namespace yr::tool {
     /// 요청의 파일 경로를 프로젝트 폴더 안으로 묶습니다(12-5).
     class ProjectPaths {
     public:
-        void setRoot(const std::string& folder);
-        const std::string& root() const noexcept { return root_; }
+        void setRoot(const String& folder);
+        const String& root() const noexcept { return root_; }
         /// path(상대면 base 기준, base 가 비면 프로젝트 폴더 기준)를 정규화하고 심볼릭 링크·정션을 푼 절대 경로가 프로젝트 폴더 안이면
         /// true 와 out(u8). 루트가 없거나 밖이면 false.
-        bool inside(const std::string& path, const std::string& base, std::string* out) const;
+        bool inside(const String& path, const String& base, String* out) const;
 
     private:
-        std::string root_;
+        String root_;
     };
 
     /// 받는 쪽 스레드 → 메인 스레드 큐(12-6).
@@ -118,11 +118,11 @@ namespace yr::tool {
     public:
         struct Item {
             uint64_t client = 0;
-            std::string line;
+            String line;
             CommandSource source = CommandSource::CLI;
             std::chrono::steady_clock::time_point arrived;
         };
-        void push(uint64_t client, std::string line, CommandSource source);
+        void push(uint64_t client, String line, CommandSource source);
         void drain(Array<Item>* out);
         bool empty() const;
 
@@ -140,7 +140,7 @@ namespace yr::tool {
         virtual bool humanEditing() const = 0;
         /// 장을 엽니다(create = 새 장, discard = 저장 안 한 변경 버림). 경로는 assets 기준이고 이미 프로젝트 안으로 확인됨.
         /// 끝나면 done(성공, 오류 글) — 같은 tick 이나 다음 tick.
-        virtual void openStage(const std::string& path, bool create, bool discard, std::function<void(bool, const std::string&)> done) = 0;
+        virtual void openStage(const String& path, bool create, bool discard, std::function<void(bool, const String&)> done) = 0;
         virtual Selection& selected() = 0;
         /// 장·선택이 바뀜(트리·인스펙터 다시).
         virtual void changed() = 0;
@@ -159,10 +159,10 @@ namespace yr::tool {
         /// 프로젝트 설정을 다시 읽음(바뀜 신호).
         virtual void reloadProject() = 0;
         /// 사람에게 보이는 알림(알림 띠 — 덮지 않은 바뀜 등).
-        virtual void notice(const std::string& text) = 0;
+        virtual void notice(const String& text) = 0;
         /// 고쳐 쓰기(spec-17 T4): 팩들(절대 경로, 비우면 붙인 것 모두)을 다시 붙이고 바뀐 애셋을 다시 읽어 맞바꿈. 끝나면 done(결과 JSON
         /// {"packs", "swapped", "failed", "later"}) — 같은 tick 이나 뒤의 프레임 맨 앞.
-        virtual void reloadAssets(const Array<std::string>& packs, std::function<void(Json)> done) = 0;
+        virtual void reloadAssets(const Array<String>& packs, std::function<void(Json)> done) = 0;
     };
 
     /// 메인 스레드 처리기.
@@ -176,20 +176,20 @@ namespace yr::tool {
         ProjectPaths paths;
 
         /// 한 줄을 넣습니다(메인 스레드). arrived 는 기다림 상한의 시작.
-        void submit(std::string line, CommandSource source, std::chrono::steady_clock::time_point arrived, Done done);
+        void submit(String line, CommandSource source, std::chrono::steady_clock::time_point arrived, Done done);
         /// 프레임 맨 앞: 할 수 있는 것을 합니다.
         void pump(std::chrono::steady_clock::time_point now);
         /// 기다리는 것·하는 중인 비동기 조작이 없음.
         bool idle() const { return waiting_.empty() && !busy_; }
 
         /// 저장한 장마다 그 저장까지 명령이 바꾼 노드(바뀜 신호의 범위 — P5). 장을 열면 그 장의 아직 저장 안 한 모음은 버립니다.
-        const std::map<std::string, std::set<uint64_t>>& saved() const noexcept { return saved_; }
+        const std::map<String, std::set<uint64_t>>& saved() const noexcept { return saved_; }
         /// 지금 장에서 명령·되돌리기·다시 하기가 바꾼(아직 저장 안 한) 노드.
         const std::set<uint64_t>& pending() const noexcept { return pending_; }
 
         /// 바뀜 신호(파이프로 온 notify.changed 와 같음): 열린 장이 stage 이면 nodes 를 파일에서 다시 읽습니다. 저장 안 한 사람 변경과
         /// 겹치는 갈래는 덮지 않고 알림. 기록에 경계. 결과는 {"reloaded": […], "kept": […]}.
-        Json reload(const std::string& stage, const Array<uint64_t>& nodes);
+        Json reload(const String& stage, const Array<uint64_t>& nodes);
 
         static const char* sourceName(CommandSource s);
 
@@ -205,7 +205,7 @@ namespace yr::tool {
         Array<Waiting> waiting_;
         bool busy_ = false;
         std::set<uint64_t> pending_;
-        std::map<std::string, std::set<uint64_t>> saved_;
+        std::map<String, std::set<uint64_t>> saved_;
         /// 비동기 조작이 끝났는지(지운 처리기의 콜백이 부르지 않게 — 처리기보다 오래 살 수 있음).
         std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 

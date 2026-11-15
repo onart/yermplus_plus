@@ -11,7 +11,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <string>
 
 #include "yr_shaderc_compile.h"
 #include "yr_shaderc_container.h"
@@ -21,13 +20,13 @@
 namespace {
 
     struct Args {
-        std::string input;
-        std::string output;
-        std::string header;
-        std::string source;
-        std::string symbol;
-        std::string depfile;
-        yr::Array<std::string> includeDirs;
+        yr::String input;
+        yr::String output;
+        yr::String header;
+        yr::String source;
+        yr::String symbol;
+        yr::String depfile;
+        yr::Array<yr::DeepCopyString> includeDirs;
         bool hasTargets = false;
         uint32_t targetMask = 0;
         bool verbose = false;
@@ -42,15 +41,15 @@ namespace {
         return 2;
     }
 
-    bool parseTargets(const std::string& list, uint32_t* mask) {
+    bool parseTargets(const yr::String& list, uint32_t* mask) {
         *mask = 0;
-        std::string token;
+        yr::String token;
         for(size_t i = 0; i <= list.size(); ++i) {
             if(i == list.size() || list[i] == ',') {
                 if(!token.empty()) {
                     yr::ShaderTarget t;
                     if(!yrsc::targetFromName(token, &t)) {
-                        std::fprintf(stderr, "yr_shaderc: 모르는 대상 '%s'\n", token.c_str());
+                        std::fprintf(stderr, "yr_shaderc: 모르는 대상 '%s'\n", token.cStr());
                         return false;
                     }
                     *mask |= 1u << static_cast<uint32_t>(t);
@@ -64,10 +63,10 @@ namespace {
 
     bool parseArgs(int argc, char** argv, Args* a) {
         for(int i = 1; i < argc; ++i) {
-            std::string s = argv[i];
-            auto next = [&](std::string* v) {
+            yr::String s = argv[i];
+            auto next = [&](yr::String* v) {
                 if(i + 1 >= argc) {
-                    std::fprintf(stderr, "yr_shaderc: %s 뒤에 값이 없습니다.\n", s.c_str());
+                    std::fprintf(stderr, "yr_shaderc: %s 뒤에 값이 없습니다.\n", s.cStr());
                     return false;
                 }
                 *v = argv[++i];
@@ -79,23 +78,23 @@ namespace {
             else if(s == "--symbol") { if(!next(&a->symbol)) { return false; } }
             else if(s == "--depfile") { if(!next(&a->depfile)) { return false; } }
             else if(s == "-I") {
-                std::string d;
+                yr::String d;
                 if(!next(&d)) { return false; }
-                a->includeDirs.pushBack(d);
+                a->includeDirs.pushBack(std::move(d));
             }
             else if(s == "--targets") {
-                std::string list;
+                yr::String list;
                 if(!next(&list) || !parseTargets(list, &a->targetMask)) { return false; }
                 a->hasTargets = true;
             }
             else if(s == "-v") { a->verbose = true; }
             else if(!s.empty() && s[0] == '-') {
-                std::fprintf(stderr, "yr_shaderc: 모르는 옵션 %s\n", s.c_str());
+                std::fprintf(stderr, "yr_shaderc: 모르는 옵션 %s\n", s.cStr());
                 return false;
             }
-            else if(a->input.empty()) { a->input = s; }
+            else if(a->input.empty()) { a->input = std::move(s); }
             else {
-                std::fprintf(stderr, "yr_shaderc: 원본은 하나만 받습니다(%s).\n", s.c_str());
+                std::fprintf(stderr, "yr_shaderc: 원본은 하나만 받습니다(%s).\n", s.cStr());
                 return false;
             }
         }
@@ -109,16 +108,16 @@ namespace {
 
     bool run(const Args& a) {
         yrsc::CompileInput in;
-        in.path = a.input;
+        in.path = a.input.clone();
         in.includeDirs = a.includeDirs.clone();
         if(!yrsc::stageFromPath(a.input, &in.stage)) {
-            std::fprintf(stderr, "%s: 확장자로 단계를 알 수 없습니다(.vert .frag .geom .tesc .tese .comp).\n", a.input.c_str());
+            std::fprintf(stderr, "%s: 확장자로 단계를 알 수 없습니다(.vert .frag .geom .tesc .tese .comp).\n", a.input.cStr());
             return false;
         }
 
         uint32_t requested = a.hasTargets ? a.targetMask : yrsc::hostTargets();
         if(requested & ~yrsc::hostTargets()) {
-            std::fprintf(stderr, "%s: 이 호스트에서 만들 수 없는 대상을 요청했습니다(D3D 는 Windows 만).\n", a.input.c_str());
+            std::fprintf(stderr, "%s: 이 호스트에서 만들 수 없는 대상을 요청했습니다(D3D 는 Windows 만).\n", a.input.cStr());
             return false;
         }
 
@@ -138,30 +137,30 @@ namespace {
             tin.variant = yrsc::InputVariant::TEXTURE;
             if(!yrsc::compileGlsl(tin, &textured) || !yrsc::fixInputAttachmentBinding(a.input, &textured.spirv) ||
                !yrsc::reflectLayout(a.input, textured.spirv, in.stage, &texturedLayout)) {
-                std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판을 만들지 못했습니다.\n", a.input.c_str());
+                std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판을 만들지 못했습니다.\n", a.input.cStr());
                 return false;
             }
             texturedLayout.comparisonSetMask = textured.comparisonSetMask;
             if(!yrsc::applyDepthLoads(a.input, textured.depthLoads, &texturedLayout)) { return false; }
             if(std::memcmp(texturedLayout.sets, layout.sets, sizeof(layout.sets)) != 0) {
-                std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판과 Vulkan 판의 레이아웃이 다릅니다(도구 버그).\n", a.input.c_str());
+                std::fprintf(stderr, "%s: 입력 첨부의 텍스처 판과 Vulkan 판의 레이아웃이 다릅니다(도구 버그).\n", a.input.cStr());
                 return false;
             }
             yrsc::CompileInput fin = in;
             fin.variant = yrsc::InputVariant::FETCH;
             // 깊이 입력도 fetch 판을 만듭니다(ESSL_FETCH 가 GL_ARM_shader_framebuffer_fetch_depth_stencil 도 요구 — 없는 기기는 그 사슬이 폴백).
             if(!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false)) {
-                std::fprintf(stderr, "%s: 입력 첨부의 fetch 판을 만들지 못했습니다.\n", a.input.c_str());
+                std::fprintf(stderr, "%s: 입력 첨부의 fetch 판을 만들지 못했습니다.\n", a.input.cStr());
                 return false;
             }
         }
 
-        yr::Array<std::string> why;
+        yr::Array<yr::String> why;
         uint32_t mask = requested & yrsc::supportedTargets(layout, &why);
         if(compiled.hasBackendPragma) {
             for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
                 if((mask & (1u << t)) && !(compiled.pragmaTargetMask & (1u << t))) {
-                    why.pushBack(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_backends 로 뺌");
+                    why.pushBack(yr::String(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_backends 로 뺌");
                 }
             }
             mask &= compiled.pragmaTargetMask;
@@ -171,17 +170,17 @@ namespace {
             const uint32_t keep = (1u << static_cast<uint32_t>(yr::ShaderTarget::SPIRV)) | (1u << static_cast<uint32_t>(yr::ShaderTarget::DXIL));
             for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
                 if((mask & (1u << t)) && !(keep & (1u << t))) {
-                    why.pushBack(std::string(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_ray_query(SPIR-V·DXIL 만)");
+                    why.pushBack(yr::String(yrsc::targetName(static_cast<yr::ShaderTarget>(t))) + " 없음: #pragma yr_ray_query(SPIR-V·DXIL 만)");
                 }
             }
             mask &= keep;
         }
         else if(yrsc::usesType(layout, yr::ShaderResourceType::ACCELERATION_STRUCTURE)) {
-            std::fprintf(stderr, "%s: 가속 구조는 ray query 셰이더에서만 씁니다(#pragma yr_ray_query).\n", a.input.c_str());
+            std::fprintf(stderr, "%s: 가속 구조는 ray query 셰이더에서만 씁니다(#pragma yr_ray_query).\n", a.input.cStr());
             return false;
         }
         if(a.verbose) {
-            for(const std::string& w : why) { std::printf("%s: %s\n", a.input.c_str(), w.c_str()); }
+            for(const yr::String& w : why) { std::printf("%s: %s\n", a.input.cStr(), w.cStr()); }
         }
 
         yrsc::TargetSources sources;
@@ -200,17 +199,17 @@ namespace {
 
         if(!yrsc::writeFileAtomic(a.output, bytes.data(), bytes.size())) { return false; }
         if(!a.header.empty()) {
-            std::string text = yrsc::makeEmbedHeader(bytes, a.symbol, a.input);
+            yr::String text = yrsc::makeEmbedHeader(bytes, a.symbol, a.input);
             if(!yrsc::writeFileAtomic(a.header, text.data(), text.size())) { return false; }
-            std::string code = yrsc::makeEmbedSource(bytes, a.symbol, a.input);
+            yr::String code = yrsc::makeEmbedSource(bytes, a.symbol, a.input);
             if(!yrsc::writeFileAtomic(a.source, code.data(), code.size())) { return false; }
         }
         if(!a.depfile.empty()) {
-            std::string text = yrsc::makeDepfile(a.output, compiled.dependencies);
+            yr::String text = yrsc::makeDepfile(a.output, compiled.dependencies);
             if(!yrsc::writeFileAtomic(a.depfile, text.data(), text.size())) { return false; }
         }
         if(a.verbose) {
-            std::printf("%s: %zu 바이트,", a.output.c_str(), bytes.size());
+            std::printf("%s: %zu 바이트,", a.output.cStr(), bytes.size());
             for(uint32_t t = 0; t < yr::SHADER_TARGET_COUNT; ++t) {
                 if(blobs.mask & (1u << t)) { std::printf(" %s", yrsc::targetName(static_cast<yr::ShaderTarget>(t))); }
             }
@@ -233,7 +232,7 @@ int main(int argc, char** argv) {
     Args a;
     if(!parseArgs(argc, argv, &a)) { return usage(); }
 
-    yrsc::armAbortCleanup({ a.output, a.header, a.source, a.depfile });
+    yrsc::armAbortCleanup({ a.output.clone(), a.header.clone(), a.source.clone(), a.depfile.clone() });
     yrsc::setAbortContext(a.input);
     yrsc::initializeCompiler();
     bool ok = run(a);

@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 namespace yr::detail {
@@ -38,7 +38,7 @@ namespace yr::detail {
     }
 
     struct OggStream::Impl {
-        std::string path;
+        String path;
         bool packed = false;
         AssetType packType{};
         uint32_t outRate = 0;
@@ -238,10 +238,10 @@ namespace yr::detail {
 
     bool OggStream::restart() {
         if (!impl) { return false; }
-        const std::string path = impl->path;
+        const String path = impl->path.clone();
         const uint32_t outRate = impl->outRate;
         const AssetType packType = impl->packType;
-        return open(path.c_str(), outRate, impl->packed ? &packType : nullptr);
+        return open(path.cStr(), outRate, impl->packed ? &packType : nullptr);
     }
 
     uint64_t OggStream::read(float* out, uint64_t frames) {

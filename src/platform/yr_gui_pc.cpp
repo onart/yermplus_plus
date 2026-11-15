@@ -13,6 +13,7 @@
 #include <future>
 #include <functional>
 #include "../core/yr_array.h"
+#include "../core/yr_string.h"
 #include <string>
 #include <algorithm>
 #include <iterator>
@@ -441,10 +442,12 @@ namespace yr {
                 // GLFW 의 x 는 왼쪽이 +(macOS·X11 에 맞춤). 공통 규약(오른쪽 +)으로 뒤집습니다.
                 detail::inputScroll(v->input, vec2{ float(-e.payload.scroll.x), float(e.payload.scroll.y) });
                 break;
-            case WindowEvent::Type::DROP:
-                LOGWITH((uint64_t)v->handle, "drop", e.payload.path->u8string());
-                v->input.droppedFiles.pushBack(e.payload.path->u8string());
+            case WindowEvent::Type::DROP: {
+                const std::string u8 = e.payload.path->u8string();
+                LOGWITH((uint64_t)v->handle, "drop", StringView(u8.data(), u8.size()));
+                v->input.droppedFiles.pushBack(String(u8.data(), u8.size()));
                 break;
+            }
         }
     }
 
@@ -658,13 +661,13 @@ namespace yr {
         for(size_t i = 0; i < openWindows.size(); ++i){
             WindowValue* w = openWindows[i];
             if(w->input.clipboardRequests.empty()) continue;
-            std::string text = onGuiThread([w]{
+            String text = onGuiThread([w]{
                 const char* c = glfwGetClipboardString(w->handle);
-                std::string out = c ? c : "";
+                String out = c ? c : "";
                 glfwGetError(nullptr);   // 글이 없으면 GLFW_FORMAT_UNAVAILABLE 이 남음. 다음 오류 기록에 섞이지 않게 비움
                 return out;
             });
-            detail::deliverClipboard(w->input, text.c_str(), text.size());
+            detail::deliverClipboard(w->input, text.cStr(), text.size());
         }
         if(WV->closed){
             return true;

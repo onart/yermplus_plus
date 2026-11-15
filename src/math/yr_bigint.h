@@ -3,9 +3,8 @@
 
 #include <cstdint>
 #include <cstring>
-#include <string>
-#include <string_view>
 #include <type_traits>
+#include "../core/yr_string.h"
 
 namespace yr {
 
@@ -49,7 +48,7 @@ namespace yr {
         BigInt& operator=(BigInt&& o) noexcept;
 
         /// 10진 문자열. 앞 `-` 하나 허용(그 밖 기호·공백 없음), 앞쪽 0 허용. 비었거나 숫자가 아닌 글자면 오류 + 알림.
-        static BigInt fromDecimal(std::string_view s);
+        static BigInt fromDecimal(StringView s);
 
         /// 크기(절댓값)의 하위 64비트. 오류면 0.
         uint64_t low64() const { uint64_t v; std::memcpy(&v, lo_, 8); return v; }
@@ -60,7 +59,7 @@ namespace yr {
         /// 가장 가까운 double(짝수 쪽 반올림), 넘치면 ±inf, 오류면 NaN.
         double toDouble() const;
         /// 10진 문자열(음수면 앞 `-`). 오류면 "nan".
-        std::string toDecimal() const;
+        String toDecimal() const;
 
         bool isError() const { return sign_ == ERR; }
         /// 32비트 자리 수(0 은 0, 오류는 0).

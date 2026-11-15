@@ -4,11 +4,11 @@
 // SPIR-V 반영으로 레이아웃을 읽고 타이트 팩 규칙을 검증합니다. 대상별 지원 판정의 재료(쓰는 기능)도 모읍니다.
 
 #include <cstdint>
-#include <string>
 #include <utility>
 
 #include "yr_array.h"
 #include "yr_shader_format.h"
+#include "yr_string.h"
 
 namespace yrsc {
 
@@ -35,7 +35,7 @@ namespace yrsc {
         yr::ShaderBaseType sampleType = yr::ShaderBaseType::FLOAT;
         /// UBO 만: 블록의 선언 크기(바이트).
         uint32_t blockSize = 0;
-        std::string name;
+        yr::String name;
     };
 
     struct Layout {
@@ -56,16 +56,16 @@ namespace yrsc {
 
     /// 반영 + 검증. 규칙을 어기면 무엇이 몇이어야 하는지 표준 오류로 알리고 false.
     /// checkPack 이 거짓이면 타이트 팩 검사를 건너뜁니다(입력 첨부의 fetch 판: 입력 첨부 자리가 빠져 뒤 바인딩이 비어 있음).
-    bool reflectLayout(const std::string& path, const yr::Array<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack = true);
+    bool reflectLayout(const yr::String& path, const yr::Array<uint32_t>& spirv, yr::ShaderStage stage, Layout* out, bool checkPack = true);
 
     /// 쓰는 기능으로 갈 수 있는 대상(ShaderTarget 비트). why 에는 빠진 대상마다 이유를 적습니다.
-    uint32_t supportedTargets(const Layout& layout, yr::Array<std::string>* why);
+    uint32_t supportedTargets(const Layout& layout, yr::Array<yr::String>* why);
 
     bool usesType(const Layout& layout, yr::ShaderResourceType type);
 
     /// #pragma yr_depth_load(set, binding) 자리들(CompileOutput::depthLoads)을 세트 레이아웃의 depthLoadTextures 비트로 옮깁니다(spec-09c RT4b).
     /// 그 자리는 이 단계에서 쓰는 float 샘플 텍스처(texture2D)여야 하고 원소가 SHADER_SPLIT_ELEMENT_MAX 안이어야 합니다. 아니면 알리고 false.
-    bool applyDepthLoads(const std::string& path, const yr::Array<std::pair<uint32_t, uint32_t>>& loads, Layout* layout);
+    bool applyDepthLoads(const yr::String& path, const yr::Array<std::pair<uint32_t, uint32_t>>& loads, Layout* layout);
 }
 
 #endif

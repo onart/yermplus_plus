@@ -17,9 +17,9 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 #include "yr_tool_request.h"
 
@@ -32,21 +32,21 @@ namespace yr::tool {
         PipeServer(const PipeServer&) = delete;
         PipeServer& operator=(const PipeServer&) = delete;
 
-        static std::string nameFor(const std::string& projectFolder);
+        static String nameFor(const String& projectFolder);
 
         /// 파이프를 엽니다(받은 요청은 queue 에, 클라이언트 번호와 함께 — 출처 CLI, 요청의 "from" 이 바꿈). 같은 이름이 이미 있거나
         /// 만들 수 없으면 false.
-        bool start(const std::string& name, RequestQueue* queue);
+        bool start(const String& name, RequestQueue* queue);
         void stop();
         bool running() const noexcept { return thread_.joinable(); }
         /// 답 한 줄을 클라이언트에 보냅니다(끊겼으면 버림).
-        void send(uint64_t client, std::string line);
+        void send(uint64_t client, String line);
         /// 붙어 있는 클라이언트 번호.
         Array<uint64_t> clients() const;
 
     private:
         struct Client;
-        std::string name_;
+        String name_;
         RequestQueue* queue_ = nullptr;
         void* stopEvent_ = nullptr;
         void* security_ = nullptr;
@@ -63,9 +63,9 @@ namespace yr::tool {
         PipeClient(const PipeClient&) = delete;
         PipeClient& operator=(const PipeClient&) = delete;
         /// 붙습니다(바쁘면 waitMs 까지 기다림). 파이프가 없으면 false.
-        bool connect(const std::string& name, uint32_t waitMs = 2000);
+        bool connect(const String& name, uint32_t waitMs = 2000);
         /// 요청 한 줄 → 답 한 줄. 끊기면 false.
-        bool call(const std::string& request, std::string* reply);
+        bool call(const String& request, String* reply);
         void close();
         bool connected() const noexcept { return pipe_ != nullptr; }
 
@@ -78,9 +78,9 @@ namespace yr::tool {
         /// CLI·MCP 꼴: 원래 stdout 을 들고 C 런타임 stdout·표준 출력 핸들을 stderr 로 돌립니다(엔진 로그가 결과에 섞이지 않게).
         static void redirect();
         /// 한 줄(끝에 '\n' 을 붙임)을 원래 stdout 에 바로 씁니다(버퍼 없음). 스레드 안전.
-        static bool write(const std::string& line);
+        static bool write(const String& line);
         /// 표준 입력에서 한 줄('\n' 까지, '\r' 뺌). 끝이면 false.
-        static bool readLine(std::string* line);
+        static bool readLine(String* line);
     };
 }
 

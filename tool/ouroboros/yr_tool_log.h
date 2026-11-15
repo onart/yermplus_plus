@@ -15,9 +15,8 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
-#include <string>
-#include <string_view>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr::tool {
 
@@ -25,7 +24,7 @@ namespace yr::tool {
     public:
         struct Line {
             LogLevel level;
-            std::string text;
+            String text;
         };
         LogBuffer() = default;
         ~LogBuffer();
@@ -51,7 +50,7 @@ namespace yr::tool {
     public:
         static constexpr size_t MAX_LINES = 5000;
         /// 줄 하나를 끝에 더합니다(끝의 줄바꿈은 뗌).
-        void append(LogLevel level, std::string_view text);
+        void append(LogLevel level, StringView text);
         void clearLines();
         void setShown(LogLevel level, bool shown);
         bool shown(LogLevel level) const noexcept;
@@ -59,7 +58,7 @@ namespace yr::tool {
         size_t lineCount() const noexcept { return lines_.size(); }
         size_t shownCount() const noexcept { return shownSeq_.size(); }
         /// 보이는 줄 가운데 i 번째의 글(i < shownCount).
-        std::string_view shownLine(size_t i) const;
+        StringView shownLine(size_t i) const;
         /// 맨 위에 보이는 줄 번호(거른 뒤), 맨 아래를 따라가는지.
         size_t topRow() const noexcept { return top_; }
         bool following() const noexcept { return follow_; }
@@ -75,7 +74,7 @@ namespace yr::tool {
     private:
         struct Entry {
             LogLevel level;
-            std::string text;
+            String text;
             mutable TextLayout layout;
             mutable float laidSize = -1, laidHeight = -1;
             mutable bool laidOk = false;

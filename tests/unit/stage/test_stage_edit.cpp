@@ -10,8 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include "../../../src/core/yr_array.h"
+#include "../../../src/core/yr_string.h"
 
 using namespace yr;
 
@@ -29,7 +29,7 @@ struct Spin {
     vec3 axis;
     int32_t count = 0;
     bool on = false;
-    std::string label;
+    String label;
     Mode mode = Mode::A;
     vec4 tint;
 };
@@ -39,15 +39,15 @@ struct Follow {
 
 /// 애셋 칸 시험용(BLOB 글자).
 struct Note {
-    std::string text;
+    String text;
 };
 namespace yr {
     template<> struct AssetLoader<Note> {
         static constexpr AssetType TYPE = AssetType::BLOB;
         static constexpr bool HAS_DEPENDENCIES = false;
-        using Staged = std::string;
+        using Staged = String;
         static bool dependencies(const Array<uint8_t>&, Array<AssetId>*, uint32_t*) { return true; }
-        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(bytes.begin(), bytes.end()); return true; }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t*) { out->assign(reinterpret_cast<const char*>(bytes.data()), bytes.size()); return true; }
         template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>&, Note* out, uint32_t*) {
             out->text = std::move(staged);
             return true;
@@ -133,17 +133,17 @@ public:
                 if (less(order[j], order[i])) { std::swap(order[i], order[j]); }
             }
         }
-        std::string paths = "t";
-        paths.push_back('\0');
+        String paths = "t";
+        paths.pushBack('\0');
         Array<PackEntry> entries;
-        std::string region;
+        String region;
         for (size_t i : order) {
             PackEntry e{};
             e.type = files[i].type;
             e.pathOffset = uint32_t(paths.size());
             e.pathLength = uint32_t(files[i].path.size());
             paths += files[i].path;
-            paths.push_back('\0');
+            paths.pushBack('\0');
             e.region = 0;
             e.offset = region.size();
             e.size = files[i].text.size();
@@ -179,7 +179,7 @@ public:
         return attachAssetPack(bytes.data(), bytes.size());
     }
 private:
-    struct File { std::string path; std::string text; AssetType type; };
+    struct File { String path; String text; AssetType type; };
     Array<File> files;
     Array<uint8_t> bytes;
 };
@@ -222,8 +222,8 @@ static void testIdField() {
     const StageRecord r = parseOk(R"({ "stage": 1, "nodes": [ { "key": "k", "id": "00ab" }, { "id": "ffffffffffffffff" } ] })");
     CHECK(r.nodes.size() == 2 && r.nodes[0].id == 0xab && r.nodes[1].id == 0xffffffffffffffffull);
     // 기록 쓰기는 16 자로 채워 씀, 다시 읽으면 같음
-    const std::string w = r.write();
-    CHECK(w.find("\"id\": \"00000000000000ab\"") != std::string::npos);
+    const String w = r.write();
+    CHECK(w.find("\"id\": \"00000000000000ab\"") != String::NPOS);
     StageRecord back;
     CHECK(StageRecord::parse(w.data(), w.size(), &back) == StageRecord::Result::OK && back.nodes[0].id == 0xab && back.write() == w);
 }
@@ -235,13 +235,13 @@ static void testIdsOnStage(const StageRegistry& reg) {
     CHECK(a != Stage::NONE && s.nodeView(a).id == 0xa1 && s.nodeView(a).scope == 0 && s.nodeView(a).editable());
     CHECK(s.findId(0, 0xb2) == b && s.findId(0, 0) == Stage::NONE && s.findId(1, 0xb2) == Stage::NONE);
     // 놓은 장을 쓰면 번호가 그대로(열쇠 없는 노드도)
-    const std::string w = s.write(reg);
-    CHECK(w.find("\"id\": \"00000000000000e5\"") != std::string::npos && w.find("\"id\": \"00000000000000f6\"") != std::string::npos);
+    const String w = s.write(reg);
+    CHECK(w.find("\"id\": \"00000000000000e5\"") != String::NPOS && w.find("\"id\": \"00000000000000f6\"") != String::NPOS);
     // 툴이 매긴 번호도 씀
-    CHECK(s.setNodeId(a, 0x1234) && s.write(reg).find("\"id\": \"0000000000001234\"") != std::string::npos);
+    CHECK(s.setNodeId(a, 0x1234) && s.write(reg).find("\"id\": \"0000000000001234\"") != String::NPOS);
     CHECK(!s.setNodeId(s.nodeSlots(), 1));
     // 조각 쓰기: 갈래 하나, 고칠 수 없는 노드·범위 밖은 빈 글자
-    const std::string frag = s.write(reg, a);
+    const String frag = s.write(reg, a);
     StageRecord fr;
     CHECK(StageRecord::parse(frag.data(), frag.size(), &fr) == StageRecord::Result::OK && fr.nodes.size() == 3 && fr.nodes[0].key == "a" &&
           fr.nodes[1].key == "b" && fr.nodes[2].key == "c" && fr.nodes[1].parent == 0);
@@ -267,7 +267,7 @@ static void testEmbedScope(AssetManager& assets, const StageRegistry& reg) {
     CHECK(s.addPart(hinge, "Follow", reg, &assets) == Stage::NONE);
     CHECK(!s.setKey(hinge, "x"));
     // 품은 노드 갈래 빼고 되살리기(품기를 다시 이음) → 같은 장
-    const std::string before = s.write(reg);
+    const String before = s.write(reg);
     StageRecord bound;
     CHECK(s.remove(door, reg, &cut, &bound) && slotOf(s, "door/hinge") == Stage::NONE);
     CHECK(s.insert(Stage::NONE, 1, bound, reg, &assets, &cut.links) != Stage::NONE);
@@ -276,7 +276,7 @@ static void testEmbedScope(AssetManager& assets, const StageRegistry& reg) {
     // 열쇠 바꾸기: 안쪽 경로가 따라감
     CHECK(s.setKey(slotOf(s, "door"), "gate"));
     CHECK(slotOf(s, "gate/hinge") != Stage::NONE && s.find(StageKey("gate/knob/bolt")) && !s.find(StageKey("door/hinge")));
-    CHECK(s.write(reg).find("\"key\": \"gate\"") != std::string::npos);
+    CHECK(s.write(reg).find("\"key\": \"gate\"") != String::NPOS);
     // 열쇠 없애기: 안쪽은 찾지 못하게
     CHECK(s.setKey(slotOf(s, "gate"), ""));
     CHECK(!s.find(StageKey("gate/hinge")) && !s.find(StageKey("gate")));
@@ -285,7 +285,7 @@ static void testEmbedScope(AssetManager& assets, const StageRegistry& reg) {
 static void testRemoveRestore(const StageRegistry& reg) {
     Stage s;
     CHECK(s.place(parseOk(LEVEL), reg));
-    const std::string before = s.write(reg);
+    const String before = s.write(reg);
     const Entity d = s.find(StageKey("d"));
     // a 갈래(a·b·c)를 뺌: 바깥 d → b 참조, 안 c → b 참조가 links 로
     StageCut cut;
@@ -293,7 +293,7 @@ static void testRemoveRestore(const StageRegistry& reg) {
     CHECK(s.remove(slotOf(s, "a"), reg, &cut, &bound));
     CHECK(!s.find(StageKey("a")) && !s.find(StageKey("b")) && !s.find(StageKey("c")) && s.nodeCount() == 3);
     CHECK(cut.links.size() == 2 && bound.nodes.size() == 3);
-    CHECK(cut.fragment.find("\"key\": \"a\"") != std::string::npos && cut.fragment.find("\"key\": \"d\"") == std::string::npos);
+    CHECK(cut.fragment.find("\"key\": \"a\"") != String::NPOS && cut.fragment.find("\"key\": \"d\"") == String::NPOS);
     reap();
     CHECK(SpinM::stats().live == 0);   // a·b 의 Spin 이 떨어짐(엔티티가 죽음)
     // 되살림: 같은 자리(맨 위 첫째) → 장이 같음, d 가 새 b 를 가리킴
@@ -335,14 +335,14 @@ static void testInsertPositions(const StageRegistry& reg) {
     CHECK(s.insert(slotOf(s, "a"), 2, parseOk(R"({ "stage": 1, "nodes": [ { "key": "n2", "id": "2" } ] })"), reg, nullptr) != Stage::NONE);
     CHECK(s.insert(slotOf(s, "a"), 9, parseOk(R"({ "stage": 1, "nodes": [ { "key": "n9", "id": "3" } ] })"), reg, nullptr) != Stage::NONE);
     CHECK(s.insert(Stage::NONE, 1, parseOk(R"({ "stage": 1, "nodes": [ { "key": "top1", "id": "4", "children": [ { "key": "kid" } ] } ] })"), reg, nullptr) != Stage::NONE);
-    const std::string w = s.write(reg);
+    const String w = s.write(reg);
     const size_t pn0 = w.find("\"n0\""), pb = w.find("\"b\""), pn2 = w.find("\"n2\""), pc = w.find("\"c\""), pn9 = w.find("\"n9\"");
     const size_t pTop = w.find("\"top1\""), pKid = w.find("\"kid\""), pd = w.find("\"d\"");
     CHECK(pn0 < pb && pb < pn2 && pn2 < pc && pc < pn9 && pn9 < pTop && pTop < pKid && pKid < pd);
     CHECK(s.nodeView(slotOf(s, "kid")).parent == slotOf(s, "top1") && s.nodeView(slotOf(s, "n9")).parent == slotOf(s, "a"));
     // 다시 해석해 놓은 장과 같은지(놓기 순서 = 쓰기 순서)
     Stage t;
-    CHECK(t.place(parseOk(w.c_str()), reg) && t.write(reg) == w);
+    CHECK(t.place(parseOk(w.cStr()), reg) && t.write(reg) == w);
     // 열쇠가 겹치면 아무것도 남기지 않음
     const uint32_t count = s.nodeSlots();
     CHECK(s.insert(Stage::NONE, 0, parseOk(R"({ "stage": 1, "nodes": [ { "key": "z" }, { "key": "b" } ] })"), reg, nullptr) == Stage::NONE);
@@ -362,7 +362,7 @@ static void testMove(AssetManager& assets, const StageRegistry& reg) {
     // 같은 부모 안 차례: c 를 b 앞으로 → 엔티티 그대로
     const uint32_t mc = s.move(slotOf(s, "c"), slotOf(s, "a"), 0, reg, &assets);
     CHECK(mc != Stage::NONE && s.nodeView(mc).entity == c);
-    std::string w = s.write(reg);
+    String w = s.write(reg);
     CHECK(w.find("\"c\"") < w.find("\"b\""));
     // 맨 위 차례: d 를 첫째로
     const Entity d = s.find(StageKey("d"));
@@ -384,7 +384,7 @@ static void testMove(AssetManager& assets, const StageRegistry& reg) {
     // 쓴 것을 다시 놓으면 같음
     w = s.write(reg);
     Stage t;
-    CHECK(t.place(parseOk(w.c_str()), reg) && t.write(reg) == w);
+    CHECK(t.place(parseOk(w.cStr()), reg) && t.write(reg) == w);
     // 자기 갈래 밑으로는 안 됨, 위로(뿌리로)는 됨
     const Entity dBefore = s.find(StageKey("d"));
     CHECK(s.move(slotOf(s, "d"), slotOf(s, "b"), 0, reg, &assets) == Stage::NONE && s.lastReason() == Stage::Reason::EDIT);
@@ -392,13 +392,13 @@ static void testMove(AssetManager& assets, const StageRegistry& reg) {
     CHECK(s.move(slotOf(s, "b"), Stage::NONE, 1, reg, &assets) != Stage::NONE && s.nodeView(slotOf(s, "b")).parent == Stage::NONE);
     w = s.write(reg);
     Stage u;
-    CHECK(u.place(parseOk(w.c_str()), reg) && u.write(reg) == w);
+    CHECK(u.place(parseOk(w.cStr()), reg) && u.write(reg) == w);
 }
 
 static void testParts(AssetManager& assets, const StageRegistry& reg) {
     Stage s;
     CHECK(s.place(parseOk(LEVEL), reg));
-    const std::string before = s.write(reg);
+    const String before = s.write(reg);
     // d 에 Spin 더하기(기본값) → 빼기 → 처음과 같음
     uint32_t d = s.addPart(slotOf(s, "d"), "Spin", reg, &assets);
     CHECK(d != Stage::NONE && s.nodeView(d).partCount == 2 && s.nodeView(d).entity.getComponent<Spin, NEVER>());
@@ -468,8 +468,8 @@ static void testFields(AssetManager& assets, const StageRegistry& reg) {
     CHECK(s.setField(d, "Follow", "target", ref, reg, &assets) && s.getField(d, "Follow", "target", &r) && r.text.empty() &&
           detail::EntityInternal::isEmpty(r.entity));
     // 쓰기에 반영
-    const std::string w = s.write(reg);
-    CHECK(w.find("\"speed\": 4.25") != std::string::npos && w.find("\"mode\": \"B\"") != std::string::npos);
+    const String w = s.write(reg);
+    CHECK(w.find("\"speed\": 4.25") != String::NPOS && w.find("\"mode\": \"B\"") != String::NPOS);
 }
 
 static void testAssetField(AssetManager& assets, const StageRegistry& reg) {
@@ -486,7 +486,7 @@ static void testAssetField(AssetManager& assets, const StageRegistry& reg) {
     CHECK(sg && sg->front && sg->front->text == "two" && sg->width == 7);
     StageValue r;
     CHECK(s.getField(n, "Sign", "front", &r) && r.kind == StageValue::Kind::STRING && r.text == "notes/two");
-    CHECK(s.write(reg).find("\"front\": \"notes/two\"") != std::string::npos);
+    CHECK(s.write(reg).find("\"front\": \"notes/two\"") != String::NPOS);
     // 참조가 이어짐(watcher → board)
     CHECK(s.find(StageKey("watcher")).getComponent<Follow, NEVER>()->target == s.find(StageKey("board")));
     // 못 받는 경로: 부품을 붙이지 않음(칸 오류), 장은 READY
@@ -502,8 +502,8 @@ static void testKeys(const StageRegistry& reg) {
     CHECK(!s.setKey(b, "a") && !s.setKey(b, "x/y") && !s.setKey(b, "@x") && s.lastReason() == Stage::Reason::EDIT);
     CHECK(s.setKey(b, "bee") && s.find(StageKey("bee")) && !s.find(StageKey("b")));
     // 참조는 엔티티로 이어져 새 열쇠로 씀
-    const std::string w = s.write(reg);
-    CHECK(w.find("\"target\": \"@bee\"") != std::string::npos && w.find("\"@b\"") == std::string::npos);
+    const String w = s.write(reg);
+    CHECK(w.find("\"target\": \"@bee\"") != String::NPOS && w.find("\"@b\"") == String::NPOS);
     CHECK(s.setKey(b, "bee"));   // 같은 것
 }
 
@@ -555,11 +555,11 @@ static void testUiHints() {
     CHECK(StageRegistry::field<&Spin::axis, UiInput>("axis", {}).hint.kind == UiHintKind::INPUT);
     // 짝 판정(맞지 않는 짝은 field 의 static_assert 가 컴파일 오류로 막음 — 여기서는 판정 값만)
     static_assert(UiHintFits<UiSlider, float>::value && UiHintFits<UiSlider, int32_t>::value && UiHintFits<UiSlider, uint32_t>::value, "");
-    static_assert(!UiHintFits<UiSlider, vec3>::value && !UiHintFits<UiSlider, std::string>::value && !UiHintFits<UiSlider, bool>::value, "");
-    static_assert(UiHintFits<UiInput, vec3>::value && UiHintFits<UiInput, float>::value && !UiHintFits<UiInput, std::string>::value, "");
+    static_assert(!UiHintFits<UiSlider, vec3>::value && !UiHintFits<UiSlider, String>::value && !UiHintFits<UiSlider, bool>::value, "");
+    static_assert(UiHintFits<UiInput, vec3>::value && UiHintFits<UiInput, float>::value && !UiHintFits<UiInput, String>::value, "");
     static_assert(UiHintFits<UiCheck, bool>::value && !UiHintFits<UiCheck, int32_t>::value, "");
     static_assert(UiHintFits<UiDropdown, Mode>::value && !UiHintFits<UiDropdown, int32_t>::value, "");
-    static_assert(UiHintFits<UiText, std::string>::value && !UiHintFits<UiText, const char*>::value, "");
+    static_assert(UiHintFits<UiText, String>::value && !UiHintFits<UiText, const char*>::value, "");
     static_assert(UiHintFits<UiColor, vec4>::value && !UiHintFits<UiColor, vec3>::value, "");
     static_assert(UiHintFits<UiTrigger, UiTriggerValue>::value && !UiHintFits<UiTrigger, bool>::value, "");
     static_assert(!UiHintFits<int, float>::value, "");

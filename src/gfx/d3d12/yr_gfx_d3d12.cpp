@@ -43,10 +43,12 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include "../../core/yr_array.h"
+#include "../../core/yr_string.h"
 
 namespace yr {
     const char* backendName() noexcept { return "d3d12"; }
@@ -994,7 +996,8 @@ namespace yr {
                 DXGI_ADAPTER_DESC1 desc{};
                 adapter->GetDesc1(&desc);
                 HRESULT hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&ctx->device));
-                const std::string name = std::filesystem::path(desc.Description).u8string();
+                const std::string u8Name = std::filesystem::path(desc.Description).u8string();
+                const String name(u8Name.data(), u8Name.size());
                 if(SUCCEEDED(hr)) {
                     ++ctx->generation;
                     hr = createResourceObjects(adapter);

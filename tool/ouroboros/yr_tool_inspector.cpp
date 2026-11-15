@@ -16,7 +16,7 @@ namespace yr::tool {
     namespace {
         constexpr float DEG = 3.14159265f / 180.0f;
         /// '@' 로 시작하는 글은 문자열 표 열쇠로 읽히므로 두 겹으로(보이는 글 그대로).
-        std::string shown(std::string_view s) { return (!s.empty() && s[0] == '@') ? "@" + std::string(s) : std::string(s); }
+        String shown(StringView s) { return (!s.empty() && s[0] == '@') ? "@" + String(s) : String(s); }
     }
 
     void Inspector::bind(ui::Element* panel, StageDoc* doc) {
@@ -67,7 +67,7 @@ namespace yr::tool {
             }
             return r;
         };
-        auto input = [&](ui::Element* r, std::string_view value) {
+        auto input = [&](ui::Element* r, StringView value) {
             ui::Element* f = r->addChild("input");
             f->setProperty("width", "fill");
             f->setProperty("focusable", "true");
@@ -81,12 +81,12 @@ namespace yr::tool {
             ui::Element* r = row("key");
             ui::Element* key = input(r, view.key);
             if (editable) {
-                const std::string old(view.key);
+                const DeepCopyString old(view.key);
                 key->setEventHandler([this, node, old](ui::Element& self, const ui::Event& ev) {
                     if (ev.type != ui::EventType::SUBMIT && ev.type != ui::EventType::BLUR) { return false; }
-                    const std::string now(static_cast<ui::TextField&>(self).text());
+                    const String now(static_cast<ui::TextField&>(self).text());
                     if (now == old) { return false; }
-                    auto c = std::make_unique<SetKeyCommand>(node, old, now);
+                    auto c = std::make_unique<SetKeyCommand>(node, old.clone(), now.clone());
                     if (c->apply(*doc_)) {
                         doc_->history().push(std::move(c));
                         if (onEdited) { onEdited(true); }
@@ -100,27 +100,27 @@ namespace yr::tool {
             ui::Element* ir = row("id");
             auto* it = dynamic_cast<ui::Text*>(ir->addChild("text"));
             if (it) {
-                it->setText(std::string(hex) + (editable ? "" : view.expanded ? "  (model node, read only)" : "  (embedded, read only)"));
+                it->setText(String(hex) + (editable ? "" : view.expanded ? "  (model node, read only)" : "  (embedded, read only)"));
                 it->setProperty("text-valign", "center");
             }
             if (!view.embed.empty()) {
                 ui::Element* er = row("embed");
                 ui::Element* embed = input(er, view.embed);
                 if (editable) {
-                    const std::string old(view.embed);
+                    const DeepCopyString old(view.embed);
                     embed->setEventHandler([this, node, old](ui::Element& self, const ui::Event& ev) {
                         if (ev.type != ui::EventType::SUBMIT && ev.type != ui::EventType::BLUR) { return false; }
-                        const std::string now(static_cast<ui::TextField&>(self).text());
+                        const String now(static_cast<ui::TextField&>(self).text());
                         Stage& s = doc_->stage();
                         const uint32_t at = s.findId(0, node);
                         if (now == old || now.empty() || at == Stage::NONE) { return false; }
                         // 품은 장을 바꾸면 옛 장의 덮어쓰기는 버림(새 장의 같은 이름 노드에 옛 값이 덮이지 않게)
-                        const std::string before = s.write(doc_->registry(), at);
+                        const String before = s.write(doc_->registry(), at);
                         Json j = Json::parse(before.data(), before.size());
                         if (j.isDiscarded() || !j["nodes"].isArray() || j["nodes"].empty()) { return false; }
-                        j["nodes"].at(0)["embed"] = now.c_str();
+                        j["nodes"].at(0)["embed"] = now.cStr();
                         j["nodes"].at(0).erase("override");
-                        auto c = std::make_unique<ReplaceCommand>(node, "embed " + now, before, j.dump(2) + "\n");
+                        auto c = std::make_unique<ReplaceCommand>(node, "embed " + now, before.clone(), j.dump(2) + "\n");
                         if (c->apply(*doc_)) { doc_->history().push(std::move(c)); }
                         if (onEdited) { onEdited(true); }
                         return false;
@@ -131,7 +131,7 @@ namespace yr::tool {
 
         // ---- 부품마다 칸
         const StageRegistry& reg = doc_->registry();
-        Array<std::string> keyed;   // 노드 참조 드롭다운: 장 안 열쇠 있는 노드 경로
+        Array<String> keyed;   // 노드 참조 드롭다운: 장 안 열쇠 있는 노드 경로
         DeepCopyArray<std::pair<uint64_t, uint64_t>> keyedIds;
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView o = stage.nodeView(i);
@@ -165,20 +165,20 @@ namespace yr::tool {
                         b->setProperty("padding", "0 8");
                         b->setProperty("text-valign", "center");
                         b->addClass("btn");
-                        const std::string name = part->name;
+                        const DeepCopyString name(part->name);
                         b->setEventHandler([this, node, name](ui::Element&, const ui::Event& ev) {
                             if (ev.type != ui::EventType::CLICK) { return false; }
                             Stage& s = doc_->stage();
                             const uint32_t at = s.findId(0, node);
                             if (at == Stage::NONE) { return false; }
-                            const std::string before = s.write(doc_->registry(), at);
+                            const String before = s.write(doc_->registry(), at);
                             const uint32_t now = s.removePart(at, name, doc_->registry(), doc_->assets());
                             doc_->assignIds();
                             if (now == Stage::NONE) {
                                 LOGWARN("[tool] remove part failed", name);
                                 return true;
                             }
-                            doc_->history().push(std::make_unique<ReplaceCommand>(node, "removePart " + name, before, s.write(doc_->registry(), now)));
+                            doc_->history().push(std::make_unique<ReplaceCommand>(node, "removePart " + name, before.clone(), s.write(doc_->registry(), now)));
                             if (onEdited) { onEdited(true); }
                             return true;
                         });
@@ -186,10 +186,10 @@ namespace yr::tool {
                 }
             }
             for (const StageFieldDesc& fd : part->fields) {
-                ui::Element* r = row(fd.name.c_str());
+                ui::Element* r = row(fd.name.cStr());
                 StageValue value;
                 stage.getField(slot, part->name, fd.name, &value);
-                const std::string partName = part->name, fieldName = fd.name;
+                const DeepCopyString partName(part->name), fieldName(fd.name);
                 if (fd.type == StageFieldType::BOOL) {
                     auto* c = dynamic_cast<ui::Check*>(r->addChild("check"));
                     if (!c) { continue; }
@@ -203,7 +203,7 @@ namespace yr::tool {
                         s.getField(s.findId(0, node), partName, fieldName, &before);
                         after.kind = StageValue::Kind::BOOL;
                         after.flag = ev.value != 0;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName, fieldName, before, after);
+                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(false); }
                         return false;
@@ -292,7 +292,7 @@ namespace yr::tool {
                                 for (size_t c = 0; c < cells->size(); ++c) { after.numbers[c] = double(v[c]); }
                             }
                             if (type == StageFieldType::UINT32 && after.numbers[0] < 0) { after.numbers[0] = 0; }
-                            auto cmd = std::make_unique<SetFieldCommand>(node, partName, fieldName, before, after);
+                            auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                             if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd), true); }   // 끌기는 앞 명령에 합침
                             if (swatch) {
                                 char hex[16];
@@ -313,17 +313,17 @@ namespace yr::tool {
                 else if (fd.type == StageFieldType::STRING) {
                     ui::Element* f = input(r, value.text);
                     if (!editable) { continue; }
-                    const std::string old = value.text;
+                    const DeepCopyString old(value.text);
                     f->setEventHandler([this, node, partName, fieldName, old](ui::Element& self, const ui::Event& ev) {
                         if (ev.type != ui::EventType::SUBMIT && ev.type != ui::EventType::BLUR) { return false; }
-                        const std::string now(static_cast<ui::TextField&>(self).text());
+                        const String now(static_cast<ui::TextField&>(self).text());
                         Stage& s = doc_->stage();
                         StageValue before, after;
                         s.getField(s.findId(0, node), partName, fieldName, &before);
                         if (before.kind == StageValue::Kind::STRING && before.text == now) { return false; }
                         after.kind = StageValue::Kind::STRING;
                         after.text = now;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName, fieldName, before, after);
+                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(false); }
                         return false;
@@ -332,7 +332,7 @@ namespace yr::tool {
                 else if (fd.type == StageFieldType::ENUM) {
                     auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
                     if (!d) { continue; }
-                    Array<std::string> names;
+                    Array<String> names;
                     uint32_t at = 0;
                     for (size_t e = 0; e < fd.enumNames.size(); ++e) {
                         names.pushBack(shown(fd.enumNames[e].name));
@@ -351,7 +351,7 @@ namespace yr::tool {
                         s.getField(s.findId(0, node), partName, fieldName, &before);
                         after.kind = StageValue::Kind::STRING;
                         after.text = table[size_t(ev.value)].name;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName, fieldName, before, after);
+                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(false); }
                         return false;
@@ -360,7 +360,7 @@ namespace yr::tool {
                 else if (fd.type == StageFieldType::NODE_REF) {
                     auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
                     if (!d) { continue; }
-                    Array<std::string> names{ "(none)" };
+                    Array<String> names{ "(none)" };
                     uint32_t at = 0;
                     uint64_t beforeScope = 0, beforeId = 0;
                     for (size_t e = 0; e < keyed.size(); ++e) {
@@ -391,14 +391,14 @@ namespace yr::tool {
                             if (!nodeOfPayload || !nodeOfPayload(ev.payload, &scope, &id)) { return false; }
                             Stage& s = doc_->stage();
                             const uint32_t t = s.findId(scope, id);
-                            const std::string_view path = t == Stage::NONE ? std::string_view() : s.nodeView(t).path;
+                            const StringView path = t == Stage::NONE ? StringView() : s.nodeView(t).path;
                             if (path.empty() || path[0] == '#') {
                                 LOGWARN("[tool] that node has no key: give it a key first to reference it");
                                 return true;
                             }
                         }
                         else { return false; }
-                        auto cmd = SetFieldCommand::reference(node, partName, fieldName, beforeScope, beforeId, scope, id);
+                        auto cmd = SetFieldCommand::reference(node, partName.clone(), fieldName.clone(), beforeScope, beforeId, scope, id);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(true); }   // 드롭다운의 고른 것을 다시
                         return true;
@@ -406,13 +406,16 @@ namespace yr::tool {
                 }
                 else if (fd.type == StageFieldType::ASSET) {
                     ui::Element* f = input(r, value.text);
-                    assetFields_.pushBack({ f, partName, fieldName });
+                    assetFields_.pushBack({ f, partName.clone(), fieldName.clone() });
                     auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
-                    DeepCopyArray<std::string> files;
+                    DeepCopyArray<DeepCopyString> files;
                     if (d) {
-                        files = doc_->listFiles(nullptr);
-                        Array<std::string> names{ "Pick" };
-                        for (const std::string& p : files) { names.pushBack(shown(p)); }
+                        Array<String> listed = doc_->listFiles(nullptr);
+                        Array<String> names{ "Pick" };
+                        for (String& p : listed) {
+                            names.pushBack(shown(p));
+                            files.pushBack(DeepCopyString(std::move(p)));
+                        }
                         d->setOptions(names);
                         d->setSelected(0);
                         d->setProperty("width", "64");
@@ -420,20 +423,20 @@ namespace yr::tool {
                         if (!editable) { d->setProperty("enabled", "false"); }
                     }
                     if (!editable) { continue; }
-                    auto set = [this, node, partName, fieldName](const std::string& path) {
+                    auto set = [this, node, partName, fieldName](const String& path) {
                         Stage& s = doc_->stage();
                         StageValue before, after;
                         s.getField(s.findId(0, node), partName, fieldName, &before);
                         if (before.kind == StageValue::Kind::STRING && before.text == path) { return; }
                         after.kind = StageValue::Kind::STRING;
-                        after.text = path;
-                        auto cmd = std::make_unique<SetFieldCommand>(node, partName, fieldName, before, after);
+                        after.text = path.clone();
+                        auto cmd = std::make_unique<SetFieldCommand>(node, partName.clone(), fieldName.clone(), before, after);
                         if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
                         if (onEdited) { onEdited(true); }   // 애셋 칸은 노드를 다시 놓음
                     };
                     f->setEventHandler([set](ui::Element& self, const ui::Event& ev) {
                         if (ev.type != ui::EventType::SUBMIT && ev.type != ui::EventType::BLUR) { return false; }
-                        set(std::string(static_cast<ui::TextField&>(self).text()));
+                        set(String(static_cast<ui::TextField&>(self).text()));
                         return false;
                     });
                     if (d) {
@@ -452,13 +455,13 @@ namespace yr::tool {
             ui::Element* r = row("add part");
             auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
             if (!d) { return; }
-            Array<std::string> names{ "Add part" };
-            DeepCopyArray<std::string> parts;
+            Array<String> names{ "Add part" };
+            DeepCopyArray<DeepCopyString> parts;
             for (size_t i = 0; i < reg.partCount(); ++i) {
                 const StageRegistry::Part* p = reg.partAt(i);
                 if (p->get(view.entity)) { continue; }
                 names.pushBack(shown(p->name));
-                parts.pushBack(p->name);
+                parts.pushBack(DeepCopyString(p->name));
             }
             d->setOptions(names);
             d->setSelected(0);
@@ -466,25 +469,25 @@ namespace yr::tool {
             d->setProperty("focusable", "true");
             d->setEventHandler([this, node, parts](ui::Element&, const ui::Event& ev) {
                 if (ev.type != ui::EventType::CHANGE || ev.value < 1 || size_t(ev.value) > parts.size()) { return false; }
-                const std::string& name = parts[size_t(ev.value) - 1];
+                const String& name = parts[size_t(ev.value) - 1];
                 Stage& s = doc_->stage();
                 const uint32_t at = s.findId(0, node);
                 if (at == Stage::NONE) { return false; }
-                const std::string before = s.write(doc_->registry(), at);
+                const String before = s.write(doc_->registry(), at);
                 const uint32_t now = s.addPart(at, name, doc_->registry(), doc_->assets());
                 doc_->assignIds();
                 if (now == Stage::NONE) {
                     LOGWARN("[tool] add part failed", name, "reason", unsigned(s.lastReason()));
                     return false;
                 }
-                doc_->history().push(std::make_unique<ReplaceCommand>(node, "addPart " + name, before, s.write(doc_->registry(), now)));
+                doc_->history().push(std::make_unique<ReplaceCommand>(node, "addPart " + name, before.clone(), s.write(doc_->registry(), now)));
                 if (onEdited) { onEdited(true); }
                 return false;
             });
         }
     }
 
-    bool Inspector::dropFile(vec2 pos, const std::string& path) {
+    bool Inspector::dropFile(vec2 pos, const String& path) {
         for (const AssetField& a : assetFields_) {
             const ui::Rect& r = a.input->rect();
             if (!(pos.x >= r.x && pos.x < r.x + r.width && pos.y >= r.y && pos.y < r.y + r.height)) { continue; }
@@ -492,10 +495,10 @@ namespace yr::tool {
             // assets 기준 상대 경로('/' 구분). 밖이면 거절.
             namespace fs = std::filesystem;
             std::error_code ec;
-            const fs::path root = fs::weakly_canonical(fs::u8path(doc_->assetsDir()), ec);
-            const fs::path file = fs::weakly_canonical(fs::u8path(path), ec);
+            const fs::path root = fs::weakly_canonical(fs::u8path(doc_->assetsDir().cStr()), ec);
+            const fs::path file = fs::weakly_canonical(fs::u8path(path.cStr()), ec);
             const fs::path rel = file.lexically_relative(root);
-            const std::string relText = rel.generic_u8string();
+            String relText(rel.generic_u8string().c_str());
             if (doc_->assetsDir().empty() || rel.empty() || relText.rfind("..", 0) == 0) {
                 LOGWARN("[tool] dropped file is outside the project assets folder:", path);
                 return true;
@@ -504,8 +507,8 @@ namespace yr::tool {
             StageValue before, after;
             s.getField(s.findId(0, id_), a.part, a.field, &before);
             after.kind = StageValue::Kind::STRING;
-            after.text = relText;
-            auto cmd = std::make_unique<SetFieldCommand>(id_, a.part, a.field, before, after);
+            after.text = std::move(relText);
+            auto cmd = std::make_unique<SetFieldCommand>(id_, a.part.clone(), a.field.clone(), before, after);
             if (cmd->apply(*doc_)) { doc_->history().push(std::move(cmd)); }
             if (onEdited) { onEdited(true); }
             return true;

@@ -18,8 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
-#include <string_view>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 namespace yr::ui {
@@ -74,14 +73,14 @@ namespace yr::ui {
         uint32_t nodeCount() const noexcept { return uint32_t(nodes_.size()); }
         const Node& node(uint32_t i) const noexcept { return nodes_[i]; }
         const Attribute& attribute(uint32_t i) const noexcept { return attributes_[i]; }
-        std::string_view str(Str s) const noexcept { return std::string_view(pool_.data() + s.offset, s.size); }
+        StringView str(Str s) const noexcept { return StringView(pool_.data() + s.offset, s.size); }
         /// 요소 i 의 속성 name 의 값. 없으면 found 가 false(빈 값과 가림).
-        std::string_view attributeValue(uint32_t i, std::string_view name, bool* found) const;
+        StringView attributeValue(uint32_t i, StringView name, bool* found) const;
 
     private:
         Array<Node> nodes_;
         Array<Attribute> attributes_;
-        std::string pool_;
+        String pool_;
     };
 }
 

@@ -17,25 +17,25 @@ namespace yr::ui {
 
             /// p 부터 stop 앞까지(stop 은 먹지 않음) 풀어 out 뒤에 붙입니다. stop 을 못 만나고 끝나면 UNCLOSED.
             /// 글 조각(stop '<')에는 '>' 가 와도 되고, 속성 값(stop 따옴표)에는 '<' 가 오면 SYNTAX 입니다(XML 과 같음).
-            static XmlTree::Result decode(const char** pp, const char* end, char stop, std::string* out, uint32_t* line) {
+            static XmlTree::Result decode(const char** pp, const char* end, char stop, String* out, uint32_t* line) {
                 const char* p = *pp;
                 while (p < end && *p != stop) {
                     const char c = *p;
                     if (c == '\n') { ++*line; }
                     if (c == '<') { *pp = p; return XmlTree::Result::SYNTAX; }   // 속성 값 안(글 조각은 stop 이 '<')
                     if (c != '&') {
-                        out->push_back(c);
+                        out->pushBack(c);
                         ++p;
                         continue;
                     }
                     const char* semi = static_cast<const char*>(std::memchr(p, ';', size_t(end - p)));
                     if (!semi || semi - p > 12) { *pp = p; return XmlTree::Result::ENTITY; }
-                    const std::string_view name(p + 1, size_t(semi - p - 1));
-                    if (name == "lt") { out->push_back('<'); }
-                    else if (name == "gt") { out->push_back('>'); }
-                    else if (name == "amp") { out->push_back('&'); }
-                    else if (name == "quot") { out->push_back('"'); }
-                    else if (name == "apos") { out->push_back('\''); }
+                    const StringView name(p + 1, size_t(semi - p - 1));
+                    if (name == "lt") { out->pushBack('<'); }
+                    else if (name == "gt") { out->pushBack('>'); }
+                    else if (name == "amp") { out->pushBack('&'); }
+                    else if (name == "quot") { out->pushBack('"'); }
+                    else if (name == "apos") { out->pushBack('\''); }
                     else if (name.size() >= 2 && name[0] == '#') {
                         const bool hex = name[1] == 'x';
                         size_t i = hex ? 2 : 1;
@@ -53,18 +53,18 @@ namespace yr::ui {
                         }
                         if (v == 0 || (v >= 0xD800 && v <= 0xDFFF)) { *pp = p; return XmlTree::Result::ENTITY; }
                         // UTF-8 로
-                        if (v < 0x80) { out->push_back(char(v)); }
-                        else if (v < 0x800) { out->push_back(char(0xC0 | (v >> 6))); out->push_back(char(0x80 | (v & 0x3F))); }
+                        if (v < 0x80) { out->pushBack(char(v)); }
+                        else if (v < 0x800) { out->pushBack(char(0xC0 | (v >> 6))); out->pushBack(char(0x80 | (v & 0x3F))); }
                         else if (v < 0x10000) {
-                            out->push_back(char(0xE0 | (v >> 12)));
-                            out->push_back(char(0x80 | ((v >> 6) & 0x3F)));
-                            out->push_back(char(0x80 | (v & 0x3F)));
+                            out->pushBack(char(0xE0 | (v >> 12)));
+                            out->pushBack(char(0x80 | ((v >> 6) & 0x3F)));
+                            out->pushBack(char(0x80 | (v & 0x3F)));
                         }
                         else {
-                            out->push_back(char(0xF0 | (v >> 18)));
-                            out->push_back(char(0x80 | ((v >> 12) & 0x3F)));
-                            out->push_back(char(0x80 | ((v >> 6) & 0x3F)));
-                            out->push_back(char(0x80 | (v & 0x3F)));
+                            out->pushBack(char(0xF0 | (v >> 18)));
+                            out->pushBack(char(0x80 | ((v >> 12) & 0x3F)));
+                            out->pushBack(char(0x80 | ((v >> 6) & 0x3F)));
+                            out->pushBack(char(0x80 | (v & 0x3F)));
                         }
                     }
                     else { *pp = p; return XmlTree::Result::ENTITY; }
@@ -76,7 +76,7 @@ namespace yr::ui {
         };
     }
 
-    std::string_view XmlTree::attributeValue(uint32_t i, std::string_view name, bool* found) const {
+    StringView XmlTree::attributeValue(uint32_t i, StringView name, bool* found) const {
         const Node& n = nodes_[i];
         for (uint32_t a = n.firstAttribute; a < n.firstAttribute + n.attributeCount; ++a) {
             if (str(attributes_[a].name) == name) {
@@ -102,7 +102,7 @@ namespace yr::ui {
         struct Open {
             uint32_t node;
             uint32_t lastChild;
-            std::string text;
+            String text;
         };
         Array<Open> open;
         bool rootDone = false;
@@ -149,7 +149,7 @@ namespace yr::ui {
                 const char* q = p + 2;
                 const char* nameBegin = q;
                 while (q < end && C::isNameChar((unsigned char)*q)) { ++q; }
-                const std::string_view name(nameBegin, size_t(q - nameBegin));
+                const StringView name(nameBegin, size_t(q - nameBegin));
                 while (q < end && C::isSpace(*q)) {
                     if (*q == '\n') { ++line; }
                     ++q;
@@ -160,12 +160,12 @@ namespace yr::ui {
                 Node& n = nodes_[open.back().node];
                 if (str(n.name) != name) { result = Result::MISMATCH; break; }
                 // 글: 앞뒤 공백을 깎아 저장소에
-                std::string& t = open.back().text;
+                String& t = open.back().text;
                 size_t b = 0, e = t.size();
                 while (b < e && C::isSpace(t[b])) { ++b; }
                 while (e > b && C::isSpace(t[e - 1])) { --e; }
                 n.text = Str{ uint32_t(pool_.size()), uint32_t(e - b) };
-                pool_.append(t, b, e - b);
+                pool_.append(StringView(t).substr(b, e - b));
                 open.popBack();
                 if (open.empty()) { rootDone = true; }
                 p = q + 1;
@@ -215,7 +215,7 @@ namespace yr::ui {
                 if (q == before || !C::isNameStart((unsigned char)*q)) { result = Result::SYNTAX; break; }
                 const char* an = q;
                 while (q < end && C::isNameChar((unsigned char)*q)) { ++q; }
-                const std::string_view attrName(an, size_t(q - an));
+                const StringView attrName(an, size_t(q - an));
                 while (q < end && C::isSpace(*q)) {
                     if (*q == '\n') { ++line; }
                     ++q;
@@ -253,7 +253,7 @@ namespace yr::ui {
                 if (open.empty()) { rootDone = true; }
             }
             else {
-                open.pushBack(Open{ index, NONE, std::string() });
+                open.pushBack(Open{ index, NONE, String() });
             }
         }
         if (result == Result::OK && !open.empty()) { result = Result::UNCLOSED; }

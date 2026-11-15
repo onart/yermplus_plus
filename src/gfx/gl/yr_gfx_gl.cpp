@@ -20,7 +20,7 @@
 #include <cstring>
 #include <iterator>
 #include <memory>
-#include <string>
+#include "../../core/yr_string.h"
 #include "../../core/yr_array.h"
 
 // glad 는 GL 4.0 + 확장으로 만들어져 있어 4.4 코어에만 있는 상수가 빠져 있습니다.
@@ -1247,9 +1247,9 @@ namespace yr {
         if(ok != GL_TRUE) {   // 도구가 glslang 으로 검사했으므로 드라이버 차이·버그입니다
             GLint logLength = 0;
             glGetShaderiv(m->shader, GL_INFO_LOG_LENGTH, &logLength);
-            std::string log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(std::max(logLength, 1)), '\0');
             glGetShaderInfoLog(m->shader, GLsizei(log.size()), nullptr, log.data());
-            LOGWITH("GL shader compile failed:", log.c_str());
+            LOGWITH("GL shader compile failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
             return {};
         }
@@ -1327,12 +1327,12 @@ namespace yr {
                         const uint32_t n = l.count[t];
                         if(n == 0) continue;
                         const ShaderResourceType type = static_cast<ShaderResourceType>(t);
-                        const std::string base = "yr_s" + std::to_string(s) + "_b" + std::to_string(binding);
+                        const String base = "yr_s" + String::number(s) + "_b" + String::number(binding);
                         if(type == ShaderResourceType::STATIC_STORAGE || type == ShaderResourceType::DYNAMIC_STORAGE) {
                             point[s][type == ShaderResourceType::DYNAMIC_STORAGE ? 1 : 0] = uint8_t(nextPoint);
                             for(uint32_t k = 0; k < n; ++k) {
-                                const std::string name = n > 1 ? base + "[" + std::to_string(k) + "]" : base;
-                                const GLuint index = glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name.c_str());
+                                const String name = n > 1 ? base + "[" + String::number(k) + "]" : base.clone();
+                                const GLuint index = glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name.cStr());
                                 if(index != GL_INVALID_INDEX) glShaderStorageBlockBinding(program, index, nextPoint);
                                 ++nextPoint;
                             }
@@ -1341,8 +1341,8 @@ namespace yr {
                             unit[s] = uint8_t(nextUnit);
                             access[s] = l.storageTextureAccess < std::size(ACCESS) ? ACCESS[l.storageTextureAccess] : GL_READ_WRITE;
                             for(uint32_t k = 0; k < n; ++k) {
-                                const std::string name = n > 1 ? base + "[" + std::to_string(k) + "]" : base;
-                                const GLint location = glGetUniformLocation(program, name.c_str());
+                                const String name = n > 1 ? base + "[" + String::number(k) + "]" : base.clone();
+                                const GLint location = glGetUniformLocation(program, name.cStr());
                                 if(location >= 0) glProgramUniform1i(program, location, GLint(nextUnit));
                                 ++nextUnit;
                             }
@@ -1750,9 +1750,9 @@ namespace yr {
         if(linked != GL_TRUE) {
             GLint logLength = 0;
             glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
-            std::string log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(std::max(logLength, 1)), '\0');
             glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, log.data());
-            LOGWITH("GL program link failed:", log.c_str());
+            LOGWITH("GL program link failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
             return {};
         }
@@ -1871,9 +1871,9 @@ namespace yr {
         if(linked != GL_TRUE) {
             GLint logLength = 0;
             glGetProgramiv(p->program, GL_INFO_LOG_LENGTH, &logLength);
-            std::string log(size_t(std::max(logLength, 1)), '\0');
+            String log(size_t(std::max(logLength, 1)), '\0');
             glGetProgramInfoLog(p->program, GLsizei(log.size()), nullptr, log.data());
-            LOGWITH("GL compute program link failed:", log.c_str());
+            LOGWITH("GL compute program link failed:", log.cStr());
             detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(GL_INVALID_OPERATION));
             return {};
         }

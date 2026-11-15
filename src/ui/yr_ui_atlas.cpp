@@ -6,11 +6,11 @@
 namespace yr::ui {
 
     void Atlas::dependencies(Array<AssetId>* out) const {
-        out->pushBack(AssetId{ AssetType::TEXTURE, texturePath_ });
+        out->pushBack(AssetId{ AssetType::TEXTURE, texturePath_.clone() });
     }
 
-    const Atlas::Region* Atlas::region(std::string_view name) const {
-        auto it = names_.find(std::string(name));
+    const Atlas::Region* Atlas::region(StringView name) const {
+        auto it = names_.find(String(name));
         return it == names_.end() ? nullptr : &regions_[it->second];
     }
 
@@ -42,17 +42,17 @@ namespace yr::ui {
         bool found = false;
         if (t.str(t.node(0).name) != "atlas") { result = Result::NOT_ATLAS; }
         else {
-            const std::string_view tex = t.attributeValue(0, "texture", &found);
+            const StringView tex = t.attributeValue(0, "texture", &found);
             if (!found || tex.empty()) { result = Result::NO_TEXTURE; }
-            a.texturePath_ = std::string(tex);
+            a.texturePath_ = String(tex);
         }
         for (uint32_t c = t.node(0).firstChild; result == Result::OK && c != XmlTree::NONE; c = t.node(c).nextSibling) {
             failLine = t.node(c).line;
             if (t.str(t.node(c).name) != "region") { result = Result::NOT_REGION; break; }
             bool hasName = false, hasRect = false, hasSlice = false;
-            const std::string_view name = t.attributeValue(c, "name", &hasName);
-            const std::string_view rect = t.attributeValue(c, "rect", &hasRect);
-            const std::string_view slice = t.attributeValue(c, "slice", &hasSlice);
+            const StringView name = t.attributeValue(c, "name", &hasName);
+            const StringView rect = t.attributeValue(c, "rect", &hasRect);
+            const StringView slice = t.attributeValue(c, "slice", &hasSlice);
             float r[4], s[4] = { 0, 0, 0, 0 };
             if (!hasName || name.empty() || !hasRect || Values::parseFloats(rect, r, 4) != 4) { result = Result::BAD_REGION; break; }
             if (hasSlice && Values::parseFloats(slice, s, 4) != 4) { result = Result::BAD_REGION; break; }
@@ -67,7 +67,7 @@ namespace yr::ui {
                 ok = g.width > 0 && g.height > 0 && g.sliceLeft + g.sliceRight <= g.width && g.sliceTop + g.sliceBottom <= g.height;
             }
             if (!ok) { result = Result::BAD_REGION; break; }
-            if (!a.names_.emplace(std::string(name), uint32_t(a.regions_.size())).second) { result = Result::DUPLICATE_REGION; break; }
+            if (!a.names_.emplace(String(name), uint32_t(a.regions_.size())).second) { result = Result::DUPLICATE_REGION; break; }
             a.regions_.pushBack(g);
         }
         if (result != Result::OK) {

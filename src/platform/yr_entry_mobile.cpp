@@ -4,7 +4,7 @@
 
 #ifdef YR_GPU_TEST
 #include <sys/stat.h>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 #endif
 
@@ -16,8 +16,8 @@ namespace yr
 #ifdef YR_GPU_TEST
 namespace {
     /// GPU 시험 앱(spec-04n G8d): 인텐트 extra 문자열 yr_args(`am start ... --es yr_args '...'`)를 JNI 로 읽습니다. 없으면 빈 문자열.
-    std::string intentArgs(android_app* app) {
-        std::string out;
+    yr::String intentArgs(android_app* app) {
+        yr::String out;
         GameActivity* act = app->activity;
         JNIEnv* env = nullptr;
         if(act->vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) { return out; }
@@ -53,8 +53,8 @@ extern "C" void android_main(android_app* app) {
     yr::setAndroidApp(app);
 #ifdef YR_GPU_TEST
     // 인자는 yr_args 를 공백으로 자른 것. --out 이 없으면 앱 외부 파일 폴더의 gputest/(adb pull 로 가져감)를 줍니다.
-    yr::Array<std::string> words{ "yerm_gputest" };
-    const std::string s = intentArgs(app);
+    yr::Array<yr::String> words{ "yerm_gputest" };
+    const yr::String s = intentArgs(app);
     bool hasOut = false;
     for(size_t i = 0; i < s.size();) {
         while(i < s.size() && s[i] == ' ') { ++i; }
@@ -64,14 +64,14 @@ extern "C" void android_main(android_app* app) {
         i = j;
     }
     if(!hasOut && app->activity->externalDataPath) {
-        const std::string dir = std::string(app->activity->externalDataPath) + "/gputest";
+        const yr::String dir = yr::String(app->activity->externalDataPath) + "/gputest";
         mkdir(app->activity->externalDataPath, 0770);
-        mkdir(dir.c_str(), 0770);
+        mkdir(dir.cStr(), 0770);
         words.pushBack("--out");
-        words.pushBack(dir);
+        words.pushBack(dir.clone());
     }
     yr::Array<char*> argv;
-    for(std::string& w : words) { argv.pushBack(&w[0]); }
+    for(yr::String& w : words) { argv.pushBack(&w[0]); }
     yr::Context::appMain(int(argv.size()), argv.data());
 #else
     yr::Context::appMain(0, nullptr);

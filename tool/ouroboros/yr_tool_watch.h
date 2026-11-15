@@ -11,9 +11,9 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
-#include <string>
 #include <thread>
 #include "../../src/core/yr_array.h"
+#include "../../src/core/yr_string.h"
 
 namespace yr::tool {
 
@@ -22,8 +22,8 @@ namespace yr::tool {
         static constexpr uint32_t QUIET_MS = 100;
 
         struct Batch {
-            Array<std::string> packs;
-            Array<std::string> later;
+            Array<String> packs;
+            Array<String> later;
             bool overflow = false;
         };
 
@@ -33,15 +33,15 @@ namespace yr::tool {
         AssetWatcher& operator=(const AssetWatcher&) = delete;
 
         /// folder 를 보기 시작합니다(보던 것은 멈춤). 열 수 없으면 false.
-        bool start(const std::string& folder);
+        bool start(const String& folder);
         void stop();
         bool running() const noexcept { return thread_.joinable(); }
-        const std::string& folder() const noexcept { return folder_; }
+        const String& folder() const noexcept { return folder_; }
         /// 조용해진 묶음이 있으면 꺼내 true.
         bool drain(Batch* out);
 
     private:
-        std::string folder_;
+        String folder_;
         void* dir_ = nullptr;
         void* stopEvent_ = nullptr;
         std::thread thread_;

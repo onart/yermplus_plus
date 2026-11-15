@@ -6,7 +6,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <string>
+
+#include "yr_string.h"
 
 namespace yr {
 
@@ -17,8 +18,8 @@ namespace yr {
             /// 첫 쓰임에 만듦(다른 모듈·이 DLL 의 정적 초기화 차례와 무관하게).
             struct Table {
                 std::mutex mutex;
-                std::map<std::string, std::unique_ptr<char>> ids;
-                std::map<std::string, std::unique_ptr<void*>> slots;
+                std::map<String, std::unique_ptr<char>> ids;
+                std::map<String, std::unique_ptr<void*>> slots;
             };
             Table& table() {
                 static Table* t = new Table;   // 끝까지 둠(내리는 모듈의 정적 소멸이 찾을 수 있게)

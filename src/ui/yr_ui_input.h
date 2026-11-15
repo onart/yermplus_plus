@@ -26,7 +26,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
+#include "../core/yr_string.h"
 #include "../core/yr_array.h"
 
 #include "../platform/yr_gui.h"
@@ -67,7 +67,7 @@ namespace yr::ui {
         /// 붙이기 요청 하나(창의 클립보드 콜백이 채움 — Input 이 먼저 사라져도 콜백이 쥐고 있어 안전).
         struct Paste {
             bool ready = false;
-            std::string text;
+            String text;
             Root* root = nullptr;
             const Element* field = nullptr;
         };
