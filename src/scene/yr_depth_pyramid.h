@@ -30,10 +30,10 @@
 
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
+#include "../core/yr_array.h"
 
 #include <cstdint>
 #include <memory>
-#include <vector>
 
 namespace yr {
     /// 피라미드 꼴(머리말 "꼴").
@@ -109,14 +109,14 @@ namespace yr {
         ComputePipeline copyPipeline, reducePipeline;
         ShaderResourceSet copySourceSet;                 // 세트 0: 원본 + 점 샘플러
         ShaderResourceSet copyDestinationSet;            // 복사 세트 1(밉 0)
-        std::vector<ShaderResourceSet> sourceSets;      // 줄이기 세트 0: sourceSets[k] = 밉 k − 1(k = 1 ~ n − 1, 0 칸은 비움)
-        std::vector<ShaderResourceSet> destinationSets; // 줄이기 세트 1: 밉 k
+        Array<ShaderResourceSet> sourceSets;      // 줄이기 세트 0: sourceSets[k] = 밉 k − 1(k = 1 ~ n − 1, 0 칸은 비움)
+        Array<ShaderResourceSet> destinationSets; // 줄이기 세트 1: 밉 k
         // ATLAS
         ShaderModule vertexShader, reduceFragment, atlasFragment;
         Pipeline reducePipe, atlasPipe;
         std::unique_ptr<LevelNode[]> levelNodes;         // 수준 1 ~ n − 1(levelNodes[k − 1], 기록 콜백이 주소를 들므로 배열을 옮기지 않음)
         LevelNode atlasNode;                             // 모음(아틀라스 패스)
-        std::vector<ShaderResourceSet> readSets;         // readSets[k] = 수준 k 를 읽는 세트(0 = 원본)
+        Array<ShaderResourceSet> readSets;         // readSets[k] = 수준 k 를 읽는 세트(0 = 원본)
         bool running = false;
     };
 }

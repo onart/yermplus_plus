@@ -18,7 +18,7 @@
 #     AUDIO → ADPCM·OGG·stb_vorbis, ui registry.cpp → UI_COMPONENTS, 툴을 TOOL_BASE(바탕)·TOOL(엮는 뿌리)로 가름, TOOL_HOST needs 보탬,
 #     장 머티리얼 도우미를 GPU_TEST_STAGE 로 떼어 틀(GPU_TEST_FRAME)이 장·메시 애셋과 끊김(select 시범에서 메시 애셋 한 줄에 gpu 36 이 다 골라져서).
 #   알려진 어긋남(고칠 자리, 사용자 2026-11-15 "어긋남으로 두고 select 는 따름"): 핵심이 기능을 include —
-#     SCENE → LIGHT_CLUSTERS·PROBE_GI·RAY_SHADOW_MASK(View3D::execute), GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING, RAY_SHADOW_MASK → PROBE_GI.
+#     SCENE → LIGHT_CLUSTERS·PROBE_GI·RAY_SHADOW_MASK(View3D::execute)·AMBIENT_OCCLUSION(View3D::update 8h, RT4d 같은 꼴),GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING, RAY_SHADOW_MASK → PROBE_GI.
 #     의도는 기능이 핵심에 기대는 것. 고칠 때까지 select 는 어긋난 include 도 의존으로 봄(안전 쪽).
 #   main 리베이스 뒤(2026-11-15, STL 디톡스 SD-J·SD-3): yr_array → CONTAINERS(Array 를 쓰는 노드 16 에 needs 보탬), yr_json → 새 JSON 노드(STAGE·STAGE_RECORD 는 JSON 에), SD-3c yr_string → CONTAINERS.
 #     고리: yr_log.h 가 yr_string.h 를, yr_string.cpp·yr_array.cpp 가 yr_log.h 를 include → LOG ↔ CONTAINERS(거의 모든 시험이 LOG 에 기대므로 select 결과는 같음).
@@ -463,6 +463,19 @@ node TAA
   sym   src/scene/yr_temporal.cpp TemporalAA::*
   file  src/shaders/scene/taa*
   test  gpu/taa
+
+node DEPTH_PYRAMID
+  what  깊이 피라미드(DepthPyramid, RT4c) — MIPS 꼴(컴퓨트)·ATLAS 꼴(수준 타깃 사슬 + 아틀라스), 읽기 계약 depth_pyramid.glsl
+  needs COMPUTE TONEMAP LOG   # TONEMAP: 전체 화면 정점 셰이더 tonemap.vert
+  file  src/scene/yr_depth_pyramid.h src/scene/yr_depth_pyramid.cpp src/shaders/scene/depth_pyramid*
+  test  gpu/depthpyramid
+
+node AMBIENT_OCCLUSION
+  what  SSAO(AmbientOcclusion, RT4d) — GTAO 반 해상도 → 깊이 가중 흐림 → 시간 누적 → 깊이 인식 업샘플
+  needs SCENE TEMPORAL PROBE_GI DEFERRED VIEW_RAY TONEMAP LOG   # PROBE_GI: ProbeNormalEncoding, DEFERRED: gbuffer.glsl 법선 풀기, TONEMAP: tonemap.vert
+  file  src/scene/yr_ambient_occlusion.h src/scene/yr_ambient_occlusion.cpp src/shaders/scene/ao_*
+  sym   src/scene/yr_scene.cpp View3D::setAmbientOcclusion
+  test  gpu/ssao
 
 node LIT_ASSET
   what  AssetLoader<LitMaterial>·빌트인 Lit 기술 파일(lit.yrpipe)

@@ -10,6 +10,7 @@
 //   그 밖 historyUsed 순서(1 거짓·5 참·6 거짓·7 참), aoWidth·aoHeight(128×72), memorySize, setInput 빈 입력(놓기) → 다시 입력.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_array.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/scene/yr_lit.h"
 #include "../../src/scene/yr_ambient_occlusion.h"
@@ -19,7 +20,6 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <vector>
 
 namespace yr {
     namespace {
@@ -214,12 +214,12 @@ namespace yr {
                 if (depth.empty() || normal.empty()) { YR_LOG("[ssao] depth/normal readback missing\n"); return false; }
                 SsaoBlock* self = const_cast<SsaoBlock*>(this);
                 // CPU: 프레임 1 ~ 7 의 흐림 결과, 시간 누적(머리말 "기준")
-                std::vector<float> hist;
+                Array<float> hist;
                 uint32_t bad[4] = {}, captured = 0;
                 float worst[4] = {}, mean[4] = {};
                 for (uint32_t f = 1; f <= 7; ++f) {
-                    std::vector<float> blurred = self->cpuBlur(self->cpuGtao(f - 1));
-                    if (f == 1 || f == 6) { hist = blurred; }
+                    Array<float> blurred = self->cpuBlur(self->cpuGtao(f - 1));
+                    if (f == 1 || f == 6) { hist = blurred.clone(); }
                     else {
                         for (size_t i = 0; i < hist.size(); i += 2) {
                             const float c = blurred[i], cz = blurred[i + 1], h = hist[i], hz = hist[i + 1];
@@ -232,7 +232,7 @@ namespace yr {
                         if (CAPTURES[k] != f) { continue; }
                         if (gpu[k].size() != size_t(W) * H) { continue; }
                         ++captured;
-                        const std::vector<float> want = self->cpuUpsample(hist);
+                        const Array<float> want = self->cpuUpsample(hist);
                         double sum = 0.0;
                         for (size_t i = 0; i < want.size(); ++i) {
                             const float e = std::fabs(gpu[k][i] - want[i]);
@@ -292,8 +292,8 @@ namespace yr {
             Pipeline show;
             Sampler pointSampler;
             ShaderResourceSet showSet;
-            std::vector<float> depth, normal;   // 읽은 행 순서, 법선은 RG
-            std::vector<float> gpu[4];
+            Array<float> depth, normal;   // 읽은 행 순서, 법선은 RG
+            Array<float> gpu[4];
             int used[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
             bool metaOk = false;
 
@@ -391,9 +391,9 @@ namespace yr {
             }
 
             /// 반 해상도 (가림, 뷰 깊이) 쌍(ao_gtao.frag).
-            std::vector<float> cpuGtao(uint32_t frame) const {
+            Array<float> cpuGtao(uint32_t frame) const {
                 const int hw = int(W + 1) / 2, hh = int(H + 1) / 2;
-                std::vector<float> out(size_t(hw) * hh * 2);
+                Array<float> out(size_t(hw) * hh * 2);
                 for (int ty = 0; ty < hh; ++ty) for (int tx = 0; tx < hw; ++tx) {
                     float* o = &out[(size_t(ty) * hw + tx) * 2];
                     const int lpx = tx * 2 + 1 < int(W) ? tx * 2 + 1 : int(W) - 1, lpy = ty * 2 + 1 < int(H) ? ty * 2 + 1 : int(H) - 1;
@@ -472,9 +472,9 @@ namespace yr {
             }
 
             /// 5 × 5 깊이 가중 흐림(ao_blur.frag).
-            std::vector<float> cpuBlur(const std::vector<float>& in) const {
+            Array<float> cpuBlur(const Array<float>& in) const {
                 const int hw = int(W + 1) / 2, hh = int(H + 1) / 2;
-                std::vector<float> out(in.size());
+                Array<float> out(in.size());
                 for (int y = 0; y < hh; ++y) for (int x = 0; x < hw; ++x) {
                     const float* c = &in[(size_t(y) * hw + x) * 2];
                     float* o = &out[(size_t(y) * hw + x) * 2];
@@ -500,9 +500,9 @@ namespace yr {
             }
 
             /// 전체 해상도 R8 가림(ao_upsample.frag).
-            std::vector<float> cpuUpsample(const std::vector<float>& in) const {
+            Array<float> cpuUpsample(const Array<float>& in) const {
                 const int hw = int(W + 1) / 2, hh = int(H + 1) / 2;
-                std::vector<float> out(size_t(W) * H);
+                Array<float> out(size_t(W) * H);
                 for (uint32_t y = 0; y < H; ++y) for (uint32_t x = 0; x < W; ++x) {
                     const float d = depthAt(int(x), int(y));
                     if (d <= 0.0f) { out[size_t(y) * W + x] = 1.0f; continue; }

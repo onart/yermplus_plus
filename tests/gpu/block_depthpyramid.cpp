@@ -10,6 +10,7 @@
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_array.h"
 #include "../../src/scene/yr_depth_pyramid.h"
 #include "subpass_full_vert_yrsh.h"
 #include "depthpyramid_fill_frag_yrsh.h"
@@ -19,7 +20,6 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <vector>
 
 namespace yr {
     namespace {
@@ -141,8 +141,8 @@ namespace yr {
                     return sg ? -v : v;
                 };
                 // CPU 피라미드(머리말 "검사")
-                std::vector<std::vector<float>> lv(LEVELS);
-                std::vector<uint32_t> lw(LEVELS), lh(LEVELS);
+                Array<Array<float>> lv(LEVELS);
+                Array<uint32_t> lw(LEVELS), lh(LEVELS);
                 lw[0] = SW;
                 lh[0] = SH;
                 lv[0].resize(SW * SH);
