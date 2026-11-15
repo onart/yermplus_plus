@@ -1,0 +1,64 @@
+# testrec_trust=1	platform=win	tree=288c7352c91d445b998a80bbcb86148ac0687799	commit=a98076eeba765c0fb44ed949dba06c1e22082a81
+# dirty=0	date=2026-11-15T17:03:15
+test	state	ran_tree	ran_commit	ran_date	reason
+gpu/pattern	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/shadow	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/sprite	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/glyph	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/fontreal	excluded	-	-	-	기본 제외(manual)
+gpu/ktx2	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/fontperf	excluded	-	-	-	기본 제외(perf)
+gpu/subpass	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/gbuffer	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/gbuffer_tm	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/lighting	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/lighting_tm	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/deferred	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/deferred_tm	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/deferredperf	excluded	-	-	-	기본 제외(perf)
+gpu/ui	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/uiperf	excluded	-	-	-	기본 제외(perf)
+gpu/viewray	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/proxybox	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/rayquery	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/rtshadow	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/rtmask	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/rtmaskpath	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/rtmaskgi	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/rtmaskperf	excluded	-	-	-	기본 제외(perf)
+gpu/storagearray	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/storagecopy	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/intformat	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/limits	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/temporal	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/taa	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/framestats	excluded	-	-	-	기본 제외(manual)
+gpu/mesh	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/mesh_flat	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/mesh_expand	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/datamesh	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/msaa	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/msaaresolve	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/msaaperf	excluded	-	-	-	기본 제외(perf)
+gpu/stage	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/probesynth	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/probegi	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/probeconv	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/probeperf	excluded	-	-	-	기본 제외(perf)
+unit/bigint	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/bitflags	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/const_divisor	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/debugalert	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/depthload	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/framestats	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/inttex	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/raymask	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/sharedptr	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/stage	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/storagetex	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+unit/tensor	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+gpu/lighting_cluster	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+tool/capture	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+tool/hot_reload	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+tool/cli_mcp	trusted	eea1a4eef6f3	6cc612e8f4e6	2026-11-15	닿는 노드 안 바뀜
+tool/dynamic	excluded	-	-	-	기본 제외(manual)
