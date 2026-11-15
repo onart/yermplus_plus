@@ -5,7 +5,7 @@
 #include <cstring>
 
 #include "yr_log.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "yr_json.h"
 
 // 장 데이터 오류(불러오기·놓기의 값·키·애셋·마무리·펼치기 실패) 알림. 편집 표식(툴, spec-17 축 6-3)이면 편집 중의 틀린 값으로
 // 툴을 멈추지 않게 LOGWARN, 아니면(게임) YR_DEBUG_ALERT. 실패 셈·reason 은 부르는 쪽이 그대로 둡니다. 등록 오류·API 오용은 늘 YR_DEBUG_ALERT.
@@ -847,7 +847,6 @@ namespace yr {
     }
 
     std::string Stage::write(const StageRegistry& registry, uint32_t node) const {
-        using Json = nlohmann::ordered_json;
         const size_t count = nodes.size();
         if (node != NONE && (node >= count || nodes[node].embedRoot >= 0 || nodes[node].expanded || !nodes[node].owner)) { return std::string(); }
         // 조각: 그 갈래만(부모가 자식보다 앞이라 한 번 훑기로 셈). 떼어 간 노드의 아이는 조각에서 빠집니다.
@@ -877,13 +876,13 @@ namespace yr {
             if (n.embedRoot >= 0 || !n.owner || n.expanded) { continue; }
             if (node != NONE && !inSub[i]) { continue; }
             Json j = Json::object();
-            if (!n.key.empty()) { j["key"] = n.key; }
+            if (!n.key.empty()) { j["key"] = n.key.c_str(); }
             if (n.id != 0) {
                 char hex[17];
                 std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(n.id));
                 j["id"] = hex;
             }
-            if (!n.embed.empty()) { j["embed"] = n.embed; }
+            if (!n.embed.empty()) { j["embed"] = n.embed.c_str(); }
 
             // 이 노드의 부품(override 아님)과, 품었으면 그 안 열쇠 있는 노드들의 부품(override)을 한 고리에서 씁니다.
             std::vector<uint32_t> sources;
@@ -917,8 +916,8 @@ namespace yr {
                     void* object = desc->get(e);
                     if (!object) { continue; }   // 런타임에 떼어졌거나 붙지 않은 부품
                     Json o = Json::object();
-                    if (isOverride) { o["node"] = src.path.substr(n.path.size() + 1); }
-                    o["type"] = desc->name;
+                    if (isOverride) { o["node"] = src.path.substr(n.path.size() + 1).c_str(); }
+                    o["type"] = desc->name.c_str();
                     for (const StageFieldDesc& fd : desc->fields) {
                         if (fd.type == StageFieldType::ASSET) {
                             // 놓을 때의 경로(장이 붙인 부품만 앎)
@@ -926,7 +925,7 @@ namespace yr {
                             for (const AssetPath& ap : assetPaths) {
                                 if (ap.node == s && ap.part == desc && ap.field == &fd) { path = ap.path; break; }
                             }
-                            o[fd.name] = (!path.empty() && path[0] == '@') ? "@" + path : path;
+                            o[fd.name.c_str()] = ((!path.empty() && path[0] == '@') ? "@" + path : path).c_str();
                             continue;
                         }
                         // 접근자 칸은 값 하나로 읽습니다(ENUM 은 int64 값).
@@ -954,25 +953,26 @@ namespace yr {
                                 YR_DEBUG_ALERT("stage write: enum value has no name", desc->name, fd.name, scratch.e);
                                 continue;
                             }
-                            o[fd.name] = name;
+                            o[fd.name.c_str()] = name;
                             continue;
                         }
                         else { fd.get(object, floats); m = floats; }
-                        if (fd.type == StageFieldType::BOOL) { o[fd.name] = *static_cast<const bool*>(m); }
-                        else if (fd.type == StageFieldType::INT32) { o[fd.name] = *static_cast<const int32_t*>(m); }
-                        else if (fd.type == StageFieldType::UINT32) { o[fd.name] = *static_cast<const uint32_t*>(m); }
-                        else if (fd.type == StageFieldType::FLOAT) { o[fd.name] = double(*static_cast<const float*>(m)); }
+                        if (fd.type == StageFieldType::BOOL) { o[fd.name.c_str()] = *static_cast<const bool*>(m); }
+                        else if (fd.type == StageFieldType::INT32) { o[fd.name.c_str()] = *static_cast<const int32_t*>(m); }
+                        else if (fd.type == StageFieldType::UINT32) { o[fd.name.c_str()] = *static_cast<const uint32_t*>(m); }
+                        else if (fd.type == StageFieldType::FLOAT) { o[fd.name.c_str()] = double(*static_cast<const float*>(m)); }
                         else if (fd.type == StageFieldType::VEC2 || fd.type == StageFieldType::VEC3 ||
                                  fd.type == StageFieldType::VEC4 || fd.type == StageFieldType::QUAT) {
                             const uint8_t want = fd.type == StageFieldType::VEC2 ? 2 : fd.type == StageFieldType::VEC3 ? 3 : 4;
                             const float* f = static_cast<const float*>(m);
                             Json a = Json::array();
-                            for (uint8_t c = 0; c < want; ++c) { a.push_back(double(f[c])); }
-                            o[fd.name] = std::move(a);
+                            for (uint8_t c = 0; c < want; ++c) { a.pushBack(double(f[c])); }
+                            o[fd.name.c_str()] = std::move(a);
                         }
                         else if (fd.type == StageFieldType::STRING) {
                             const std::string& t = *static_cast<const std::string*>(m);
-                            o[fd.name] = (!t.empty() && t[0] == '@') ? "@" + t : t;
+                            const std::string written = (!t.empty() && t[0] == '@') ? "@" + t : t;
+                            o[fd.name.c_str()] = Json(written.data(), written.size());
                         }
                         else if (fd.type == StageFieldType::ENUM) {
                             int64_t value = 0;
@@ -987,7 +987,7 @@ namespace yr {
                                 YR_DEBUG_ALERT("stage write: enum value has no name", desc->name, fd.name, value);
                                 continue;
                             }
-                            o[fd.name] = name;
+                            o[fd.name.c_str()] = name;
                         }
                         else if (fd.type == StageFieldType::NODE_REF) {
                             const Entity& target = *static_cast<const Entity*>(m);
@@ -997,20 +997,20 @@ namespace yr {
                                     if (t.owner && *t.owner.get() == target && !t.path.empty() && t.path[0] != '#') { ref += t.path; break; }
                                 }
                             }
-                            o[fd.name] = ref;
+                            o[fd.name.c_str()] = ref.c_str();
                         }
                         else {
                             // 열거형 밖의 칸 형식: 쓰지 않음
                         }
                     }
-                    (isOverride ? overridesJson : partsJson).push_back(std::move(o));
+                    (isOverride ? overridesJson : partsJson).pushBack(std::move(o));
                 }
             }
             if (!overridesJson.empty()) { j["override"] = std::move(overridesJson); }
             if (!partsJson.empty()) { j["parts"] = std::move(partsJson); }
             if (!children[i].empty()) {
                 Json c = Json::array();
-                for (uint32_t ci : children[i]) { c.push_back(std::move(built[ci])); }
+                for (uint32_t ci : children[i]) { c.pushBack(std::move(built[ci])); }
                 j["children"] = std::move(c);
             }
             built[i] = std::move(j);
@@ -1019,9 +1019,9 @@ namespace yr {
         Json doc = Json::object();
         doc["stage"] = STAGE_FILE_VERSION;
         Json top = Json::array();
-        for (uint32_t ri : roots) { top.push_back(std::move(built[ri])); }
+        for (uint32_t ri : roots) { top.pushBack(std::move(built[ri])); }
         doc["nodes"] = std::move(top);
-        return doc.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
+        return doc.dump(2) + "\n";
     }
 
     // ---------------------------------------------------------------- 편집 API(spec-17 T2)

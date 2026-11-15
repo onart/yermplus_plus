@@ -4,7 +4,7 @@
 #include "../../src/core/yr_log.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_element.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "../../src/core/yr_json.h"
 
 #include <cmath>
 #include <cstdio>
@@ -116,10 +116,10 @@ namespace yr::tool {
                         if (now == old || now.empty() || at == Stage::NONE) { return false; }
                         // 품은 장을 바꾸면 옛 장의 덮어쓰기는 버림(새 장의 같은 이름 노드에 옛 값이 덮이지 않게)
                         const std::string before = s.write(doc_->registry(), at);
-                        nlohmann::ordered_json j = nlohmann::ordered_json::parse(before, nullptr, false);
-                        if (j.is_discarded() || !j["nodes"].is_array() || j["nodes"].empty()) { return false; }
-                        j["nodes"][0]["embed"] = now;
-                        j["nodes"][0].erase("override");
+                        Json j = Json::parse(before.data(), before.size());
+                        if (j.isDiscarded() || !j["nodes"].isArray() || j["nodes"].empty()) { return false; }
+                        j["nodes"].at(0)["embed"] = now.c_str();
+                        j["nodes"].at(0).erase("override");
                         auto c = std::make_unique<ReplaceCommand>(node, "embed " + now, before, j.dump(2) + "\n");
                         if (c->apply(*doc_)) { doc_->history().push(std::move(c)); }
                         if (onEdited) { onEdited(true); }

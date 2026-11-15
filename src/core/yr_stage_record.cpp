@@ -2,38 +2,13 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <unordered_map>
 
 #include "yr_log.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "yr_json.h"
 
 namespace yr {
-
-    namespace {
-        /// 장 파일은 칸 순서를 지켜 다시 쓰도록 순서 보존 판을 씁니다.
-        using Json = nlohmann::ordered_json;
-
-        /// JSON 문법 오류의 자리만 찾는 SAX. DOM 해석은 오류 자리를 돌려주지 않아서, 실패했을 때만 이것으로 한 번 더 읽습니다.
-        struct ErrorPosition {
-            size_t position = 0;
-            bool null() { return true; }
-            bool boolean(bool) { return true; }
-            bool number_integer(Json::number_integer_t) { return true; }
-            bool number_unsigned(Json::number_unsigned_t) { return true; }
-            bool number_float(Json::number_float_t, const Json::string_t&) { return true; }
-            bool string(Json::string_t&) { return true; }
-            bool binary(Json::binary_t&) { return true; }
-            bool start_object(size_t) { return true; }
-            bool key(Json::string_t&) { return true; }
-            bool end_object() { return true; }
-            bool start_array(size_t) { return true; }
-            bool end_array() { return true; }
-            bool parse_error(size_t p, const std::string&, const nlohmann::detail::exception&) {
-                position = p;
-                return false;
-            }
-        };
-    }
 
     StageRecord::StageRecord(const StageRecord& r) : version(r.version), nodes(r.nodes), embeds(r.embeds), holderNodes(r.holderNodes) {
         holders.reserve(r.holders.size());
@@ -53,25 +28,24 @@ namespace yr {
         *out = StageRecord{};
         if (line) { *line = 0; }
 
-        const Json doc = Json::parse(text, text + size, nullptr, false, true);
-        if (doc.is_discarded()) {
-            ErrorPosition sax;
-            Json::sax_parse(text, text + size, &sax, nlohmann::detail::input_format_t::json, true, true);
+        size_t errorAt = 0;
+        const Json doc = Json::parse(text, size, true, &errorAt);
+        if (doc.isDiscarded()) {
             if (line) {
                 uint32_t l = 1;
-                const size_t end = sax.position < size ? sax.position : size;
+                const size_t end = errorAt < size ? errorAt : size;
                 for (size_t i = 0; i < end; ++i) { if (text[i] == '\n') { ++l; } }
                 *line = l;
             }
             return Result::SYNTAX;
         }
-        if (!doc.is_object()) { return Result::NOT_OBJECT; }
-        for (auto it = doc.begin(); it != doc.end(); ++it) {
-            if (it.key() != "stage" && it.key() != "nodes") { return Result::UNKNOWN_MEMBER; }
+        if (!doc.isObject()) { return Result::NOT_OBJECT; }
+        for (size_t i = 0; i < doc.size(); ++i) {
+            if (std::strcmp(doc.keyAt(i), "stage") != 0 && std::strcmp(doc.keyAt(i), "nodes") != 0) { return Result::UNKNOWN_MEMBER; }
         }
-        const auto versionIt = doc.find("stage");
-        if (versionIt == doc.end() || !(versionIt->is_number_integer() || versionIt->is_number_unsigned())) { return Result::NO_VERSION; }
-        const int64_t version = versionIt->get<int64_t>();
+        const Json* versionIt = doc.find("stage");
+        if (!versionIt || !(versionIt->isInteger() || versionIt->isUnsigned())) { return Result::NO_VERSION; }
+        const int64_t version = versionIt->asInt64();
         if (version < 1 || version > int64_t(STAGE_FILE_VERSION)) { return Result::BAD_VERSION; }
 
         StageRecord r;
@@ -86,9 +60,9 @@ namespace yr {
         };
         std::vector<FieldWork> fieldWork;
 
-        const auto nodesIt = doc.find("nodes");
-        if (nodesIt != doc.end()) {
-            if (!nodesIt->is_array()) { return Result::NOT_OBJECT; }
+        const Json* nodesIt = doc.find("nodes");
+        if (nodesIt) {
+            if (!nodesIt->isArray()) { return Result::NOT_OBJECT; }
             // 전위 순으로 펼칩니다. children 은 그 노드 바로 뒤에 들어갑니다.
             struct Frame {
                 const Json* array;
@@ -96,33 +70,33 @@ namespace yr {
                 int32_t parent;
             };
             std::vector<Frame> stack;
-            stack.push_back({ &*nodesIt, 0, -1 });
+            stack.push_back({ nodesIt, 0, -1 });
             while (!stack.empty()) {
                 Frame& frame = stack.back();
                 if (frame.next >= frame.array->size()) {
                     stack.pop_back();
                     continue;
                 }
-                const Json& n = (*frame.array)[frame.next++];
+                const Json& n = frame.array->at(frame.next++);
                 const int32_t parent = frame.parent;   // 아래 push_back 이 frame 을 무효로 만들 수 있어 미리 읽음
-                if (!n.is_object()) { return Result::BAD_NODE; }
+                if (!n.isObject()) { return Result::BAD_NODE; }
 
                 StageNodeRecord node;
                 node.parent = parent;
                 const uint32_t nodeIndex = uint32_t(r.nodes.size());
                 const Json* children = nullptr;
-                for (auto it = n.begin(); it != n.end(); ++it) {
-                    const std::string& name = it.key();
-                    const Json& v = it.value();
+                for (size_t m = 0; m < n.size(); ++m) {
+                    const std::string& name = n.keyAt(m);
+                    const Json& v = n.at(m);
                     if (name == "key") {
-                        if (!v.is_string()) { return Result::BAD_KEY; }
-                        node.key = v.get<std::string>();
+                        if (!v.isString()) { return Result::BAD_KEY; }
+                        node.key = v.asString();
                         if (node.key.find_first_of("/@") != std::string::npos) { return Result::BAD_KEY; }
                     }
                     else if (name == "id") {
                         // 변하지 않는 노드 번호(툴이 매김): 소문자 16진 글자 1~16 자, 0 이 아님. 런타임은 읽고 버립니다(Stage 는 write 용으로만 듦).
-                        if (!v.is_string()) { return Result::BAD_ID; }
-                        const std::string& t = v.get_ref<const std::string&>();
+                        if (!v.isString()) { return Result::BAD_ID; }
+                        const std::string& t = v.asString();
                         if (t.empty() || t.size() > 16) { return Result::BAD_ID; }
                         uint64_t id = 0;
                         for (char c : t) {
@@ -134,35 +108,37 @@ namespace yr {
                         node.id = id;
                     }
                     else if (name == "parts") {
-                        if (!v.is_array()) { return Result::BAD_NODE; }
-                        for (const Json& p : v) {
-                            if (!p.is_object()) { return Result::BAD_PART; }
-                            const auto t = p.find("type");
-                            if (t == p.end() || !t->is_string() || t->get_ref<const std::string&>().empty()) { return Result::BAD_PART; }
-                            node.parts.push_back({ t->get<std::string>(), {} });
+                        if (!v.isArray()) { return Result::BAD_NODE; }
+                        for (size_t q = 0; q < v.size(); ++q) {
+                            const Json& p = v.at(q);
+                            if (!p.isObject()) { return Result::BAD_PART; }
+                            const Json* t = p.find("type");
+                            if (!t || !t->isString() || t->asString()[0] == '\0') { return Result::BAD_PART; }
+                            node.parts.push_back({ t->asString(), {} });
                             fieldWork.push_back({ &p, nodeIndex, uint32_t(node.parts.size() - 1), false });
                         }
                     }
                     else if (name == "children") {
-                        if (!v.is_array()) { return Result::BAD_NODE; }
+                        if (!v.isArray()) { return Result::BAD_NODE; }
                         children = &v;
                     }
                     else if (name == "embed") {
-                        if (!v.is_string() || v.get_ref<const std::string&>().empty()) { return Result::BAD_EMBED; }
-                        node.embed = v.get<std::string>();
+                        if (!v.isString() || v.asString()[0] == '\0') { return Result::BAD_EMBED; }
+                        node.embed = v.asString();
                     }
                     else if (name == "override") {
-                        if (!v.is_array()) { return Result::BAD_NODE; }
-                        for (const Json& o : v) {
-                            if (!o.is_object()) { return Result::BAD_OVERRIDE; }
-                            const auto target = o.find("node");
-                            const auto t = o.find("type");
-                            if (target == o.end() || !target->is_string() || target->get_ref<const std::string&>().empty() ||
-                                target->get_ref<const std::string&>().find('@') != std::string::npos ||
-                                t == o.end() || !t->is_string() || t->get_ref<const std::string&>().empty()) {
+                        if (!v.isArray()) { return Result::BAD_NODE; }
+                        for (size_t q = 0; q < v.size(); ++q) {
+                            const Json& o = v.at(q);
+                            if (!o.isObject()) { return Result::BAD_OVERRIDE; }
+                            const Json* target = o.find("node");
+                            const Json* t = o.find("type");
+                            if (!target || !target->isString() || target->asString()[0] == '\0' ||
+                                std::strchr(target->asString(), '@') != nullptr ||
+                                !t || !t->isString() || t->asString()[0] == '\0') {
                                 return Result::BAD_OVERRIDE;
                             }
-                            node.overrides.push_back({ target->get<std::string>(), t->get<std::string>(), {} });
+                            node.overrides.push_back({ target->asString(), t->asString(), {} });
                             fieldWork.push_back({ &o, nodeIndex, uint32_t(node.overrides.size() - 1), true });
                         }
                     }
@@ -185,23 +161,25 @@ namespace yr {
 
         for (const FieldWork& w : fieldWork) {
             std::vector<StageFieldRecord>& dst = w.isOverride ? r.nodes[w.node].overrides[w.index].fields : r.nodes[w.node].parts[w.index].fields;
-            for (auto it = w.object->begin(); it != w.object->end(); ++it) {
-                const std::string& name = it.key();
+            for (size_t m = 0; m < w.object->size(); ++m) {
+                const std::string& name = w.object->keyAt(m);
                 if (name == "type" || (w.isOverride && name == "node")) { continue; }
-                const Json& v = it.value();
+                const Json& v = w.object->at(m);
                 StageFieldRecord f;
                 f.name = name;
-                if (v.is_boolean()) {
+                if (v.isBool()) {
                     f.value.kind = StageValue::Kind::BOOL;
-                    f.value.flag = v.get<bool>();
+                    f.value.flag = v.asBool();
                 }
-                else if (v.is_number()) {
+                else if (v.isNumber()) {
                     f.value.kind = StageValue::Kind::NUMBERS;
                     f.value.count = 1;
-                    f.value.numbers[0] = v.get<double>();
+                    f.value.numbers[0] = v.asDouble();
                 }
-                else if (v.is_string()) {
-                    const std::string& s = v.get_ref<const std::string&>();
+                else if (v.isString()) {
+                    size_t length = 0;
+                    const char* chars = v.asString(&length);
+                    const std::string s(chars, length);
                     if (!s.empty() && s[0] == '@') {
                         if (s.size() >= 2 && s[1] == '@') {
                             f.value.kind = StageValue::Kind::STRING;
@@ -217,13 +195,13 @@ namespace yr {
                         f.value.text = s;
                     }
                 }
-                else if (v.is_array()) {
+                else if (v.isArray()) {
                     if (v.empty() || v.size() > 4) { return Result::BAD_VALUE; }
                     f.value.kind = StageValue::Kind::NUMBERS;
                     f.value.count = uint8_t(v.size());
                     for (size_t k = 0; k < v.size(); ++k) {
-                        if (!v[k].is_number()) { return Result::BAD_VALUE; }
-                        f.value.numbers[k] = v[k].get<double>();
+                        if (!v.at(k).isNumber()) { return Result::BAD_VALUE; }
+                        f.value.numbers[k] = v.at(k).asDouble();
                     }
                 }
                 else {
@@ -252,13 +230,13 @@ namespace yr {
         for (size_t i = count; i-- > 0;) {
             const StageNodeRecord& n = nodes[i];
             Json j = Json::object();
-            if (!n.key.empty()) { j["key"] = n.key; }
+            if (!n.key.empty()) { j["key"] = n.key.c_str(); }
             if (n.id != 0) {
                 char hex[17];
                 std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(n.id));
                 j["id"] = hex;
             }
-            if (!n.embed.empty()) { j["embed"] = n.embed; }
+            if (!n.embed.empty()) { j["embed"] = n.embed.c_str(); }
             Json parts = Json::array();
             Json overrides = Json::array();
             for (size_t k = 0; k < n.parts.size() + n.overrides.size(); ++k) {
@@ -266,11 +244,11 @@ namespace yr {
                 const std::vector<StageFieldRecord>& fields = isOverride ? n.overrides[k - n.parts.size()].fields : n.parts[k].fields;
                 Json o = Json::object();
                 if (isOverride) {
-                    o["node"] = n.overrides[k - n.parts.size()].node;
-                    o["type"] = n.overrides[k - n.parts.size()].type;
+                    o["node"] = n.overrides[k - n.parts.size()].node.c_str();
+                    o["type"] = n.overrides[k - n.parts.size()].type.c_str();
                 }
                 else {
-                    o["type"] = n.parts[k].type;
+                    o["type"] = n.parts[k].type.c_str();
                 }
                 for (const StageFieldRecord& f : fields) {
                     const StageValue& v = f.value;
@@ -279,35 +257,36 @@ namespace yr {
                         for (uint8_t c = 0; c < v.count && c < 4; ++c) {
                             const double x = v.numbers[c];
                             // 정수 값은 정수로 씁니다(int 칸이 "3.0" 이 되지 않게). 2^53 안쪽만 정확합니다.
-                            if (std::floor(x) == x && std::fabs(x) <= 9007199254740992.0) { numbers.push_back(int64_t(x)); }
-                            else { numbers.push_back(x); }
+                            if (std::floor(x) == x && std::fabs(x) <= 9007199254740992.0) { numbers.pushBack(int64_t(x)); }
+                            else { numbers.pushBack(x); }
                         }
-                        if (v.count == 1) { o[f.name] = numbers[0]; }
-                        else { o[f.name] = std::move(numbers); }
+                        if (v.count == 1) { o[f.name.c_str()] = numbers.at(0); }
+                        else { o[f.name.c_str()] = std::move(numbers); }
                     }
                     else if (v.kind == StageValue::Kind::BOOL) {
-                        o[f.name] = v.flag;
+                        o[f.name.c_str()] = v.flag;
                     }
                     else if (v.kind == StageValue::Kind::STRING) {
-                        o[f.name] = (!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text;
+                        const std::string written = (!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text;
+                        o[f.name.c_str()] = Json(written.data(), written.size());
                     }
                     else if (v.kind == StageValue::Kind::REF) {
-                        o[f.name] = "@" + v.text;
+                        o[f.name.c_str()] = ("@" + v.text).c_str();
                     }
                     else if (v.kind == StageValue::Kind::ENTITY) {
-                        o[f.name] = "@";   // 런타임 엔티티는 파일에 적을 수 없습니다
+                        o[f.name.c_str()] = "@";   // 런타임 엔티티는 파일에 적을 수 없습니다
                     }
                     else {
                         // NONE: 쓸 값이 없음
                     }
                 }
-                (isOverride ? overrides : parts).push_back(std::move(o));
+                (isOverride ? overrides : parts).pushBack(std::move(o));
             }
             if (!overrides.empty()) { j["override"] = std::move(overrides); }
             if (!parts.empty()) { j["parts"] = std::move(parts); }
             if (!children[i].empty()) {
                 Json c = Json::array();
-                for (uint32_t ci : children[i]) { c.push_back(std::move(built[ci])); }
+                for (uint32_t ci : children[i]) { c.pushBack(std::move(built[ci])); }
                 j["children"] = std::move(c);
             }
             built[i] = std::move(j);
@@ -316,9 +295,9 @@ namespace yr {
         Json doc = Json::object();
         doc["stage"] = version;
         Json top = Json::array();
-        for (uint32_t ri : roots) { top.push_back(std::move(built[ri])); }
+        for (uint32_t ri : roots) { top.pushBack(std::move(built[ri])); }
         doc["nodes"] = std::move(top);
-        return doc.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
+        return doc.dump(2) + "\n";
     }
 
     void StageRecord::dependencies(std::vector<AssetId>* out) const {

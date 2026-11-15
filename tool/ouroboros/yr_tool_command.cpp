@@ -2,16 +2,12 @@
 #include "yr_tool_stage.h"
 
 #include "../../src/core/yr_log.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "../../src/core/yr_json.h"
 
 #include <cstdio>
 #include <utility>
 
 namespace yr::tool {
-
-    namespace {
-        using Json = nlohmann::ordered_json;
-    }
 
     // ---------------------------------------------------------------- SetFieldCommand
 
@@ -76,8 +72,8 @@ namespace yr::tool {
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["cmd"] = "setField";
         j["node"] = hex;
-        j["part"] = part;
-        j["field"] = field;
+        j["part"] = part.c_str();
+        j["field"] = field.c_str();
         const char* names[2] = { "before", "after" };
         const StageValue* values[2] = { &before, &after };
         const uint64_t targets[2] = { beforeTarget, afterTarget };
@@ -95,20 +91,20 @@ namespace yr::tool {
                     std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(targets[k]));
                     t += hex;
                 }
-                j[names[k]] = t;
+                j[names[k]] = t.c_str();
             }
             else if (v.kind == StageValue::Kind::NUMBERS) {
                 Json a = Json::array();
-                for (uint8_t c = 0; c < v.count && c < 4; ++c) { a.push_back(v.numbers[c]); }
-                if (v.count == 1) { j[names[k]] = a[0]; }
+                for (uint8_t c = 0; c < v.count && c < 4; ++c) { a.pushBack(v.numbers[c]); }
+                if (v.count == 1) { j[names[k]] = a.at(0); }
                 else { j[names[k]] = std::move(a); }
             }
             else if (v.kind == StageValue::Kind::BOOL) { j[names[k]] = v.flag; }
-            else if (v.kind == StageValue::Kind::STRING) { j[names[k]] = (!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text; }
-            else if (v.kind == StageValue::Kind::REF) { j[names[k]] = "@" + v.text; }
+            else if (v.kind == StageValue::Kind::STRING) { j[names[k]] = ((!v.text.empty() && v.text[0] == '@') ? "@" + v.text : v.text).c_str(); }
+            else if (v.kind == StageValue::Kind::REF) { j[names[k]] = ("@" + v.text).c_str(); }
             else { j[names[k]] = nullptr; }
         }
-        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+        return j.dump();
     }
 
     bool SetFieldCommand::merge(const Command& next) {
@@ -146,9 +142,9 @@ namespace yr::tool {
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["cmd"] = "setKey";
         j["node"] = hex;
-        j["before"] = before;
-        j["after"] = after;
-        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+        j["before"] = before.c_str();
+        j["after"] = after.c_str();
+        return j.dump();
     }
 
     // ---------------------------------------------------------------- InsertCommand
@@ -218,10 +214,10 @@ namespace yr::tool {
         j["cmd"] = removing ? "remove" : "insert";
         j["node"] = hex;
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(parent));
-        j["parent"] = parent ? std::string(hex) : std::string();
+        j["parent"] = parent ? hex : "";
         j["position"] = position;
-        j["fragment"] = fragment;
-        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+        j["fragment"] = fragment.c_str();
+        return j.dump();
     }
 
     // ---------------------------------------------------------------- MoveCommand
@@ -258,12 +254,12 @@ namespace yr::tool {
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["node"] = hex;
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(fromParent));
-        j["fromParent"] = fromParent ? std::string(hex) : std::string();
+        j["fromParent"] = fromParent ? hex : "";
         j["fromPosition"] = fromPosition;
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(toParent));
-        j["toParent"] = toParent ? std::string(hex) : std::string();
+        j["toParent"] = toParent ? hex : "";
         j["toPosition"] = toPosition;
-        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+        return j.dump();
     }
 
     // ---------------------------------------------------------------- ReplaceCommand
@@ -315,10 +311,10 @@ namespace yr::tool {
         std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(node));
         j["cmd"] = "replace";
         j["node"] = hex;
-        j["what"] = what;
-        j["before"] = before;
-        j["after"] = after;
-        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+        j["what"] = what.c_str();
+        j["before"] = before.c_str();
+        j["after"] = after.c_str();
+        return j.dump();
     }
 
     // ---------------------------------------------------------------- GroupCommand
@@ -344,12 +340,13 @@ namespace yr::tool {
     std::string GroupCommand::toJson() const {
         Json j = Json::object();
         j["cmd"] = "group";
-        j["what"] = what;
+        j["what"] = what.c_str();
         j["commands"] = Json::array();
         for (const std::unique_ptr<Command>& c : commands) {
-            j["commands"].push_back(Json::parse(c->toJson(), nullptr, false));
+            const std::string one = c->toJson();
+            j["commands"].pushBack(Json::parse(one.data(), one.size()));
         }
-        return j.dump(-1, ' ', false, Json::error_handler_t::replace);
+        return j.dump();
     }
 
     // ---------------------------------------------------------------- prepare(외부 명령의 빠진 전 값, T7)
@@ -474,8 +471,8 @@ namespace yr::tool {
     // ---------------------------------------------------------------- fromJson(T7 — toJson 꼴 그대로)
 
     std::unique_ptr<Command> Command::fromJson(const std::string& line, const StageRegistry& registry, std::string* error) {
-        const Json j = Json::parse(line.begin(), line.end(), nullptr, false, true);
-        if (j.is_discarded()) {
+        const Json j = Json::parse(line.data(), line.size(), true);
+        if (j.isDiscarded()) {
             *error = "command is not JSON";
             return nullptr;
         }
@@ -483,11 +480,11 @@ namespace yr::tool {
     }
 
     std::unique_ptr<Command> Command::fromJson(const Json& j, const StageRegistry& registry, std::string* error) {
-        if (!j.is_object() || !j.contains("cmd") || !j["cmd"].is_string()) {
+        if (!j.isObject() || !j.contains("cmd") || !j["cmd"].isString()) {
             *error = "command needs \"cmd\"";
             return nullptr;
         }
-        const std::string cmd = j["cmd"].get<std::string>();
+        const std::string cmd = j["cmd"].asString();
         // 노드 번호: 소문자·대문자 16진 1~16 자(빈 글자는 empty 가 참일 때만 0)
         auto hexId = [&](const char* name, bool required, bool empty, uint64_t* out) {
             *out = 0;
@@ -495,11 +492,11 @@ namespace yr::tool {
                 if (required) { *error = cmd + ": missing \"" + name + "\""; }
                 return !required;
             }
-            if (!j[name].is_string()) {
+            if (!j[name].isString()) {
                 *error = cmd + ": \"" + name + "\" must be a hex string";
                 return false;
             }
-            const std::string t = j[name].get<std::string>();
+            const std::string t = j[name].asString();
             if (t.empty()) {
                 if (!empty) { *error = cmd + ": \"" + name + "\" is empty"; }
                 return empty;
@@ -529,17 +526,17 @@ namespace yr::tool {
                 if (required) { *error = cmd + ": missing \"" + name + "\""; }
                 return !required;
             }
-            if (!j[name].is_string()) {
+            if (!j[name].isString()) {
                 *error = cmd + ": \"" + name + "\" must be a string";
                 return false;
             }
-            *out = j[name].get<std::string>();
+            *out = j[name].asString();
             return true;
         };
         // 조각: 글자(장 파일 글) 또는 그 JSON 객체
         auto fragment = [&](const char* name, bool required, std::string* out) {
-            if (j.contains(name) && j[name].is_object()) {
-                *out = j[name].dump(-1, ' ', false, Json::error_handler_t::replace);
+            if (j.contains(name) && j[name].isObject()) {
+                *out = j[name].dump();
                 return true;
             }
             return text(name, required, out);
@@ -547,11 +544,11 @@ namespace yr::tool {
         auto position = [&](const char* name, uint32_t* out) {
             *out = 0xFFFFFFFFu;
             if (!j.contains(name)) { return true; }
-            if (!j[name].is_number_unsigned() && !(j[name].is_number_integer() && j[name].get<int64_t>() >= 0)) {
+            if (!j[name].isUnsigned() && !(j[name].isInteger() && j[name].asInt64() >= 0)) {
                 *error = cmd + ": \"" + name + "\" must be a non-negative integer";
                 return false;
             }
-            const uint64_t v = j[name].get<uint64_t>();
+            const uint64_t v = j[name].asUint64();
             *out = v > 0xFFFFFFFFull ? 0xFFFFFFFFu : uint32_t(v);
             return true;
         };
@@ -580,11 +577,11 @@ namespace yr::tool {
                 const char* names[2] = { "before", "after" };
                 for (int k = 0; k < 2; ++k) {
                     if (!j.contains(names[k])) { continue; }
-                    if (!j[names[k]].is_string()) {
+                    if (!j[names[k]].isString()) {
                         *error = std::string("setField: reference \"") + names[k] + "\" must be a string";
                         return nullptr;
                     }
-                    const std::string t = j[names[k]].get<std::string>();
+                    const std::string t = j[names[k]].asString();
                     if (k == 1 && !t.empty() && t[0] == '@') {
                         byPath = true;
                         path = t.substr(1);
@@ -624,12 +621,12 @@ namespace yr::tool {
                 if (!j.contains(names[k])) { continue; }
                 const Json& v = j[names[k]];
                 StageValue& out = values[k];
-                if (v.is_number()) {
+                if (v.isNumber()) {
                     out.kind = StageValue::Kind::NUMBERS;
                     out.count = 1;
-                    out.numbers[0] = v.get<double>();
+                    out.numbers[0] = v.asDouble();
                 }
-                else if (v.is_array()) {
+                else if (v.isArray()) {
                     if (v.empty() || v.size() > 4) {
                         *error = std::string("setField: \"") + names[k] + "\" needs 1 to 4 numbers";
                         return nullptr;
@@ -637,19 +634,19 @@ namespace yr::tool {
                     out.kind = StageValue::Kind::NUMBERS;
                     out.count = uint8_t(v.size());
                     for (size_t i = 0; i < v.size(); ++i) {
-                        if (!v[i].is_number()) {
+                        if (!v.at(i).isNumber()) {
                             *error = std::string("setField: \"") + names[k] + "\" needs numbers";
                             return nullptr;
                         }
-                        out.numbers[i] = v[i].get<double>();
+                        out.numbers[i] = v.at(i).asDouble();
                     }
                 }
-                else if (v.is_boolean()) {
+                else if (v.isBool()) {
                     out.kind = StageValue::Kind::BOOL;
-                    out.flag = v.get<bool>();
+                    out.flag = v.asBool();
                 }
-                else if (v.is_string()) {
-                    const std::string t = v.get<std::string>();
+                else if (v.isString()) {
+                    const std::string t = v.asString();
                     if (t.size() >= 2 && t[0] == '@' && t[1] == '@') {
                         out.kind = StageValue::Kind::STRING;
                         out.text = t.substr(1);
@@ -663,7 +660,7 @@ namespace yr::tool {
                         out.text = t;
                     }
                 }
-                else if (!v.is_null()) {
+                else if (!v.isNull()) {
                     *error = std::string("setField: \"") + names[k] + "\" is not a field value";
                     return nullptr;
                 }
@@ -715,13 +712,14 @@ namespace yr::tool {
         if (cmd == "group") {
             std::string what = "group";
             if (!text("what", false, &what)) { return nullptr; }
-            if (!j.contains("commands") || !j["commands"].is_array()) {
+            if (!j.contains("commands") || !j["commands"].isArray()) {
                 *error = "group: \"commands\" must be an array";
                 return nullptr;
             }
             auto g = std::make_unique<GroupCommand>(what);
-            for (const Json& c : j["commands"]) {
-                std::unique_ptr<Command> one = fromJson(c, registry, error);
+            const Json& list = j["commands"];
+            for (size_t i = 0; i < list.size(); ++i) {
+                std::unique_ptr<Command> one = fromJson(list.at(i), registry, error);
                 if (!one) { return nullptr; }
                 g->commands.push_back(std::move(one));
             }

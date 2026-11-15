@@ -234,7 +234,7 @@ namespace yr::tool {
             /// 상태 표시줄의 "Reloaded N"(잠깐)과 query.status 의 마지막 결과.
             std::string reloadShown;
             std::chrono::steady_clock::time_point reloadShownUntil{};
-            nlohmann::ordered_json lastReload;
+            Json lastReload;
             // ---- 게임 코드(spec-17 T5): 빌드(동적 꼴, P5)·게임 DLL 바꾸기(P4)·게임 띄우기(P6) ----
             GameModule game;
             GameBuild gameBuild;
@@ -248,7 +248,7 @@ namespace yr::tool {
             uint32_t gameSwapWait = 0;
             std::string gameSwapDll, gameSwapStage;
             /// query.status 의 "game"."build"(마지막 빌드: result·detail·at).
-            nlohmann::ordered_json lastBuild;
+            Json lastBuild;
             std::vector<std::string> gameLines;
             /// Game 탭에 넣은 줄(UI 를 다시 만들 때 되살림).
             std::deque<std::string> gameHistory;
@@ -429,8 +429,8 @@ namespace yr::tool {
                             continue;
                         }
                         // 파이프 클라이언트: 출처는 요청의 "from"(상태 표시줄)
-                        const nlohmann::ordered_json j = nlohmann::ordered_json::parse(item.line, nullptr, false);
-                        if (j.is_object() && j.contains("from") && j["from"] == "mcp") { clientKinds[client] = CommandSource::MCP; }
+                        const Json j = Json::parse(item.line.data(), item.line.size());
+                        if (j.isObject() && j.contains("from") && j["from"] == "mcp") { clientKinds[client] = CommandSource::MCP; }
                         else if (!clientKinds.count(client)) { clientKinds[client] = CommandSource::CLI; }
                         requests->submit(std::move(item.line), item.source, item.arrived, [this, client](const Reply& r) {
                             if (pipe) { pipe->send(client, r.toJson()); }
@@ -473,7 +473,7 @@ namespace yr::tool {
                         watchWaiting = false;
                         const std::vector<std::string> packs = watchPending.overflow ? std::vector<std::string>() : watchPending.packs;
                         watchPending = AssetWatcher::Batch();
-                        reloadAssets(packs, [](nlohmann::ordered_json) {});
+                        reloadAssets(packs, [](Json) {});
                     }
                     if (assetsSwapped && !humanEditing() && doc && doc->isOpen()) {
                         // 장을 지금 글로 다시 놓음(번호 그대로 — 기록의 명령이 그대로 찾음, 되돌리기에는 경계만)
@@ -1255,16 +1255,16 @@ namespace yr::tool {
                         if (c.connect(PipeServer::nameFor(project.folder), 500)) {
                             for (const auto& changedStage : requests->saved()) {
                                 if (changedStage.second.empty()) { continue; }
-                                nlohmann::ordered_json ids = nlohmann::ordered_json::array();
+                                Json ids = Json::array();
                                 for (uint64_t id : changedStage.second) {
                                     char hex[17];
                                     std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(id));
-                                    ids.push_back(hex);
+                                    ids.pushBack(hex);
                                 }
-                                const nlohmann::ordered_json n = { { "id", "changed" }, { "op", "notify.changed" }, { "from", "cli" },
-                                                                   { "args", { { "stage", changedStage.first }, { "nodes", std::move(ids) } } } };
+                                const Json n = { { "id", "changed" }, { "op", "notify.changed" }, { "from", "cli" },
+                                                                   { "args", { { "stage", changedStage.first.c_str() }, { "nodes", std::move(ids) } } } };
                                 std::string reply;
-                                if (c.call(n.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace), &reply)) { LOGWITH("[tool] told the open tool", reply); }
+                                if (c.call(n.dump(), &reply)) { LOGWITH("[tool] told the open tool", reply); }
                             }
                         }
                     }
@@ -1433,31 +1433,31 @@ namespace yr::tool {
                 return &camera;
             }
             void frameView() override { frameWanted = true; }
-            nlohmann::ordered_json logTail(size_t n) override {
-                nlohmann::ordered_json out = nlohmann::ordered_json::array();
+            Json logTail(size_t n) override {
+                Json out = Json::array();
                 const size_t from = history.size() > n ? history.size() - n : 0;
                 for (size_t i = from; i < history.size(); ++i) {
                     const LogLevel lv = history[i].level;
-                    out.push_back({ { "level", lv == LogLevel::FAILURE ? "failure" : lv == LogLevel::WARNING ? "warning" : "info" }, { "text", history[i].text } });
+                    out.pushBack({ { "level", lv == LogLevel::FAILURE ? "failure" : lv == LogLevel::WARNING ? "warning" : "info" }, { "text", history[i].text.c_str() } });
                 }
                 return out;
             }
-            nlohmann::ordered_json status() override {
+            Json status() override {
                 uint32_t cli = 0, mcp = 0;
                 for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
                 if (gArgs.mcp && headless) { ++mcp; }
-                return { { "project", hasProject ? nlohmann::ordered_json(project.folder) : nlohmann::ordered_json(nullptr) },
-                         { "projectName", hasProject ? nlohmann::ordered_json(project.name) : nlohmann::ordered_json(nullptr) },
+                return { { "project", hasProject ? Json(project.folder.c_str()) : Json(nullptr) },
+                         { "projectName", hasProject ? Json(project.name.c_str()) : Json(nullptr) },
                          { "backend", backendName() },
                          { "headless", headless },
-                         { "pipe", pipe ? nlohmann::ordered_json(PipeServer::nameFor(project.folder)) : nlohmann::ordered_json(nullptr) },
+                         { "pipe", pipe ? Json(PipeServer::nameFor(project.folder).c_str()) : Json(nullptr) },
                          { "clients", { { "cli", cli }, { "mcp", mcp } } },
-                         { "notice", noticeText },
-                         { "reload", lastReload.is_null() ? nlohmann::ordered_json(nullptr) : lastReload },
+                         { "notice", noticeText.c_str() },
+                         { "reload", lastReload.isNull() ? Json(nullptr) : lastReload },
                          { "game", { { "loaded", game.loaded() },
-                                     { "dll", game.loaded() ? nlohmann::ordered_json(game.dll()) : nlohmann::ordered_json(nullptr) },
-                                     { "abi", game.abi() ? nlohmann::ordered_json(game.abi()) : nlohmann::ordered_json(nullptr) },
-                                     { "build", lastBuild.is_null() ? nlohmann::ordered_json(nullptr) : lastBuild } } } };
+                                     { "dll", game.loaded() ? Json(game.dll().c_str()) : Json(nullptr) },
+                                     { "abi", game.abi() ? Json(game.abi()) : Json(nullptr) },
+                                     { "build", lastBuild.isNull() ? Json(nullptr) : lastBuild } } } };
             }
             void reloadProject() override {
                 if (!hasProject) { return; }
@@ -1475,8 +1475,7 @@ namespace yr::tool {
                 LOGWARN("[tool]", text);
                 noticeText = text;
             }
-            void reloadAssets(const std::vector<std::string>& wanted, std::function<void(nlohmann::ordered_json)> done) override {
-                using Json = nlohmann::ordered_json;
+            void reloadAssets(const std::vector<std::string>& wanted, std::function<void(Json)> done) override {
                 Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
                 if (!doc || !assets) {
                     done(result);
@@ -1507,11 +1506,11 @@ namespace yr::tool {
                         fresh = true;   // 새 팩: 붙이기만(살아 있는 것이 없음)
                         continue;
                     }
-                    result["packs"].push_back(attached);
+                    result["packs"].pushBack(attached.c_str());
                     std::vector<PackChange> changed;
                     if (!assets->reattachPack(attached.c_str(), &changed)) {
                         const uint32_t why = uint32_t(lastAssetReason());
-                        result["failed"].push_back(Json{ { "path", attached }, { "result", "READ" }, { "detail", why < 7 ? assetReasons[why] : "?" } });
+                        result["failed"].pushBack(Json{ { "path", attached.c_str() }, { "result", "READ" }, { "detail", why < 7 ? assetReasons[why] : "?" } });
                         notice("Reload failed: " + attached + " READ " + (why < 7 ? assetReasons[why] : "?") + " - kept the old content");
                         continue;
                     }
@@ -1520,13 +1519,13 @@ namespace yr::tool {
                         if (t == AssetType::TEXTURE || t == AssetType::MATERIAL || t == AssetType::MESH || t == AssetType::MODEL) { ids.push_back(AssetId{ t, c.path }); }
                         else if (!c.removed) {
                             const std::string what = uint32_t(t) < 14 ? typeNames[uint32_t(t)] : "?";
-                            result["later"].push_back(c.path);
+                            result["later"].pushBack(c.path.c_str());
                             LOGWITH("[tool]", c.path, "changed:", what, "reload comes later");
                         }
                     }
                 }
                 if (fresh) { doc->setAssetsDir(doc->assetsDir()); }   // 새로 생긴 팩을 붙임
-                if (!result["later"].empty()) { noticeText = result["later"][0].get<std::string>() + " changed: reload comes later"; }
+                if (!result["later"].empty()) { noticeText = std::string(result["later"].at(0).asString()) + " changed: reload comes later"; }
                 if (ids.empty()) {
                     lastReload = Json{ { "swapped", 0 }, { "failed", result["failed"] }, { "at", Context::frameSN } };
                     done(result);
@@ -1543,10 +1542,10 @@ namespace yr::tool {
                     }
                 }
                 assets->reload(ids, [this, result, done, loadResults](const AssetReloadReport& report) mutable {
-                    for (const AssetId& id : report.swapped) { result["swapped"].push_back(id.path); }
+                    for (const AssetId& id : report.swapped) { result["swapped"].pushBack(id.path.c_str()); }
                     for (const AssetReloadReport::Failure& f : report.failed) {
                         const uint32_t r = uint32_t(f.result);
-                        result["failed"].push_back(Json{ { "path", f.id.path }, { "result", r < 9 ? loadResults[r] : "?" }, { "detail", f.detail } });
+                        result["failed"].pushBack(Json{ { "path", f.id.path.c_str() }, { "result", r < 9 ? loadResults[r] : "?" }, { "detail", f.detail } });
                         notice("Reload failed: " + f.id.path + " " + (r < 9 ? loadResults[r] : "?") + " " + std::to_string(f.detail) + " - kept the old content");
                     }
                     if (!report.swapped.empty()) {
@@ -2500,7 +2499,7 @@ namespace yr::tool {
                 if (building && br != GameBuild::Result::RUNNING) {
                     building = false;
                     const char* name = br == GameBuild::Result::OK ? "ok" : br == GameBuild::Result::NO_VS ? "no_vs" : br == GameBuild::Result::VS_VERSION ? "vs_version" : "failed";
-                    lastBuild = nlohmann::ordered_json{ { "result", name }, { "detail", gameBuild.detail() }, { "at", Context::frameSN } };
+                    lastBuild = Json{ { "result", name }, { "detail", gameBuild.detail().c_str() }, { "at", Context::frameSN } };
                     if (br == GameBuild::Result::OK) {
                         LOGWITH("[tool] build ok", gameBuild.detail());
                         if (doc->isOpen() && doc->history().dirty()) {
@@ -2598,7 +2597,7 @@ namespace yr::tool {
                             if (gameBuild.start(plan)) {
                                 building = true;
                                 noticeText.clear();
-                                lastBuild = nlohmann::ordered_json{ { "result", "running" }, { "detail", "" }, { "at", Context::frameSN } };
+                                lastBuild = Json{ { "result", "running" }, { "detail", "" }, { "at", Context::frameSN } };
                                 LOGWITH("[tool] build", plan.code, "->", plan.build);
                             }
                         }
@@ -2909,8 +2908,8 @@ namespace yr::tool {
                         std::exit(2);
                     }
                     ResultOut::write(reply);
-                    const nlohmann::ordered_json j = nlohmann::ordered_json::parse(reply, nullptr, false);
-                    if (!j.is_object() || !j.contains("ok") || j["ok"] != true) {
+                    const Json j = Json::parse(reply.data(), reply.size());
+                    if (!j.isObject() || !j.contains("ok") || j["ok"] != true) {
                         ++failures;
                         if (!a.keepGoing) { break; }
                     }

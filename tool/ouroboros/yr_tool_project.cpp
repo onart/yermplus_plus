@@ -1,5 +1,5 @@
 #include "yr_tool_project.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "../../src/core/yr_json.h"
 
 #include <filesystem>
 #include <fstream>
@@ -60,33 +60,32 @@ namespace yr::tool {
     }
 
     Project::Result Project::parse(const std::string& text, const std::string& folderName, Project* out, std::string* detail) {
-        using Json = nlohmann::ordered_json;
-        const Json j = Json::parse(text, nullptr, false);
-        if (j.is_discarded() || !j.is_object()) {
+        const Json j = Json::parse(text.data(), text.size());
+        if (j.isDiscarded() || !j.isObject()) {
             *detail = "not a JSON object";
             return Result::BAD_JSON;
         }
         Project p;
         p.name = folderName;
-        for (auto it = j.begin(); it != j.end(); ++it) {
-            const std::string& key = it.key();
-            const Json& v = it.value();
+        for (size_t i = 0; i < j.size(); ++i) {
+            const std::string& key = j.keyAt(i);
+            const Json& v = j.at(i);
             if (key == "version") {
-                if (!v.is_number_integer() || v.get<int64_t>() < 1) {
+                if (!v.isInteger() || v.asInt64() < 1) {
                     *detail = "version";
                     return Result::BAD_FIELD;
                 }
-                if (v.get<int64_t>() > VERSION) {
-                    *detail = "version " + std::to_string(v.get<int64_t>());
+                if (v.asInt64() > VERSION) {
+                    *detail = "version " + std::to_string(v.asInt64());
                     return Result::NEWER_VERSION;
                 }
             }
             else if (key == "name" || key == "assets" || key == "source" || key == "code" || key == "gameExe") {
-                if (!v.is_string() || v.get_ref<const std::string&>().empty()) {
+                if (!v.isString() || v.asString()[0] == '\0') {
                     *detail = key;
                     return Result::BAD_FIELD;
                 }
-                const std::string& s = v.get_ref<const std::string&>();
+                const std::string& s = v.asString();
                 if (key == "name") { p.name = s; }
                 else if (key == "assets") { p.assets = s; }
                 else if (key == "source") { p.source = s; }
@@ -94,7 +93,7 @@ namespace yr::tool {
                 else { p.code = s; }
             }
             else if (key == "build") {
-                const std::string s = v.is_string() ? v.get<std::string>() : std::string();
+                const std::string s = v.isString() ? v.asString() : std::string();
                 if (s == "static") { p.build = Build::STATIC; }
                 else if (s == "dynamic") { p.build = Build::DYNAMIC; }
                 else {
@@ -113,15 +112,14 @@ namespace yr::tool {
     }
 
     std::string Project::write() const {
-        using Json = nlohmann::ordered_json;
         Json j = Json::object();
         j["version"] = VERSION;
-        j["name"] = name;
-        j["assets"] = assets;
-        j["source"] = source;
-        j["code"] = code;
+        j["name"] = name.c_str();
+        j["assets"] = assets.c_str();
+        j["source"] = source.c_str();
+        j["code"] = code.c_str();
         j["build"] = build == Build::DYNAMIC ? "dynamic" : "static";
-        if (!gameExe.empty()) { j["gameExe"] = gameExe; }
+        if (!gameExe.empty()) { j["gameExe"] = gameExe.c_str(); }
         return j.dump(2) + "\n";
     }
 

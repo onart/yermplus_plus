@@ -1,5 +1,5 @@
 #include "yr_tool_settings.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "../../src/core/yr_json.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -12,7 +12,6 @@
 namespace yr::tool {
 
     namespace fs = std::filesystem;
-    using Json = nlohmann::ordered_json;
 
     Settings::Settings() : layout(defaultLayout()) {}
 
@@ -43,64 +42,64 @@ namespace yr::tool {
     }
 
     bool Settings::parse(const std::string& text, std::vector<std::string>* issues) {
-        const Json j = Json::parse(text, nullptr, false);
-        if (j.is_discarded() || !j.is_object()) {
+        const Json j = Json::parse(text.data(), text.size());
+        if (j.isDiscarded() || !j.isObject()) {
             issues->push_back("json");
             *this = Settings();
             return false;
         }
         const size_t before = issues->size();
-        for (auto it = j.begin(); it != j.end(); ++it) {
-            const std::string& key = it.key();
-            const Json& v = it.value();
+        for (size_t ki = 0; ki < j.size(); ++ki) {
+            const std::string& key = j.keyAt(ki);
+            const Json& v = j.at(ki);
             if (key == "version") {
-                if (!v.is_number_integer() || v.get<int64_t>() < 1 || v.get<int64_t>() > VERSION) { issues->push_back("version"); }
+                if (!v.isInteger() || v.asInt64() < 1 || v.asInt64() > VERSION) { issues->push_back("version"); }
             }
             else if (key == "window") {
                 // width·height 는 꼭, x·y 는 둘 다 있거나 둘 다 없음, maximized·fullscreen 은 있으면 참거짓. 그 밖의 칸이 있으면 틀림.
-                const auto w = v.is_object() ? v.find("width") : v.end();
-                const auto h = v.is_object() ? v.find("height") : v.end();
-                const auto px = v.is_object() ? v.find("x") : v.end();
-                const auto py = v.is_object() ? v.find("y") : v.end();
-                const auto mx = v.is_object() ? v.find("maximized") : v.end();
-                const auto fs = v.is_object() ? v.find("fullscreen") : v.end();
-                const bool hasPos = px != v.end() && py != v.end();
-                const size_t expected = 2 + (hasPos ? 2 : 0) + (mx != v.end() ? 1 : 0) + (fs != v.end() ? 1 : 0);
-                const bool ok = v.is_object() && v.size() == expected && w != v.end() && h != v.end() && w->is_number_integer() && h->is_number_integer()
-                    && w->get<int64_t>() >= 200 && w->get<int64_t>() <= 16384 && h->get<int64_t>() >= 150 && h->get<int64_t>() <= 16384
-                    && (!hasPos || (px->is_number_integer() && py->is_number_integer() && std::abs(px->get<int64_t>()) <= 100000
-                                    && std::abs(py->get<int64_t>()) <= 100000))
-                    && (mx == v.end() || mx->is_boolean()) && (fs == v.end() || fs->is_boolean());
+                const Json* w = v.find("width");
+                const Json* h = v.find("height");
+                const Json* px = v.find("x");
+                const Json* py = v.find("y");
+                const Json* mx = v.find("maximized");
+                const Json* fs = v.find("fullscreen");
+                const bool hasPos = px && py;
+                const size_t expected = 2 + (hasPos ? 2 : 0) + (mx ? 1 : 0) + (fs ? 1 : 0);
+                const bool ok = v.isObject() && v.size() == expected && w && h && w->isInteger() && h->isInteger()
+                    && w->asInt64() >= 200 && w->asInt64() <= 16384 && h->asInt64() >= 150 && h->asInt64() <= 16384
+                    && (!hasPos || (px->isInteger() && py->isInteger() && std::abs(px->asInt64()) <= 100000
+                                    && std::abs(py->asInt64()) <= 100000))
+                    && (!mx || mx->isBool()) && (!fs || fs->isBool());
                 if (ok) {
-                    width = int(w->get<int64_t>());
-                    height = int(h->get<int64_t>());
+                    width = int(w->asInt64());
+                    height = int(h->asInt64());
                     positioned = hasPos;
-                    x = hasPos ? int(px->get<int64_t>()) : 0;
-                    y = hasPos ? int(py->get<int64_t>()) : 0;
-                    maximized = mx != v.end() && mx->get<bool>();
-                    fullscreen = fs != v.end() && fs->get<bool>();
+                    x = hasPos ? int(px->asInt64()) : 0;
+                    y = hasPos ? int(py->asInt64()) : 0;
+                    maximized = mx && mx->asBool();
+                    fullscreen = fs && fs->asBool();
                 }
                 else { issues->push_back("window"); }
             }
             else if (key == "recent") {
                 std::vector<std::string> r;
-                bool ok = v.is_array();
+                bool ok = v.isArray();
                 for (size_t i = 0; ok && i < v.size(); ++i) {
-                    ok = v[i].is_string() && !v[i].get_ref<const std::string&>().empty();
-                    if (ok && std::find(r.begin(), r.end(), v[i].get_ref<const std::string&>()) == r.end() && r.size() < MAX_RECENT) {
-                        r.push_back(v[i].get<std::string>());
+                    ok = v.at(i).isString() && v.at(i).asString()[0] != '\0';
+                    if (ok && std::find(r.begin(), r.end(), v.at(i).asString()) == r.end() && r.size() < MAX_RECENT) {
+                        r.push_back(v.at(i).asString());
                     }
                 }
                 if (ok) { recent = std::move(r); }
                 else { issues->push_back("recent"); }
             }
             else if (key == "log") {
-                const auto show = v.is_object() ? v.find("show") : v.end();
-                bool ok = v.is_object() && v.size() == 1 && show != v.end() && show->is_array();
+                const Json* show = v.find("show");
+                bool ok = v.isObject() && v.size() == 1 && show && show->isArray();
                 bool info = false, warning = false, failure = false;
                 for (size_t i = 0; ok && i < show->size(); ++i) {
-                    const Json& s = (*show)[i];
-                    const std::string name = s.is_string() ? s.get<std::string>() : std::string();
+                    const Json& s = show->at(i);
+                    const std::string name = s.isString() ? s.asString() : std::string();
                     if (name == "info") { info = true; }
                     else if (name == "warning") { warning = true; }
                     else if (name == "failure") { failure = true; }
@@ -121,13 +120,13 @@ namespace yr::tool {
             else if (key == "lastStages") {
                 // 항목마다 project·stage(빈 글 아님) 둘만. 틀린 항목이 있으면 통째로 버림. 같은 프로젝트는 앞 것만.
                 std::vector<LastStage> list;
-                bool ok = v.is_array();
+                bool ok = v.isArray();
                 for (size_t i = 0; ok && i < v.size(); ++i) {
-                    const Json& c = v[i];
-                    ok = c.is_object() && c.size() == 2 && c.contains("project") && c["project"].is_string() && !c["project"].get_ref<const std::string&>().empty()
-                        && c.contains("stage") && c["stage"].is_string() && !c["stage"].get_ref<const std::string&>().empty();
+                    const Json& c = v.at(i);
+                    ok = c.isObject() && c.size() == 2 && c.contains("project") && c["project"].isString() && c["project"].asString()[0] != '\0'
+                        && c.contains("stage") && c["stage"].isString() && c["stage"].asString()[0] != '\0';
                     if (!ok) { break; }
-                    LastStage e{ c["project"].get<std::string>(), c["stage"].get<std::string>() };
+                    LastStage e{ c["project"].asString(), c["stage"].asString() };
                     if (list.size() < MAX_LAST_STAGES
                         && std::find_if(list.begin(), list.end(), [&](const LastStage& x) { return x.project == e.project; }) == list.end()) {
                         list.push_back(std::move(e));
@@ -137,36 +136,36 @@ namespace yr::tool {
                 else { issues->push_back("lastStages"); }
             }
             else if (key == "palette") {
-                if (v.is_object()) { palette = v.dump(); }
+                if (v.isObject()) { palette = v.dump(); }
                 else { issues->push_back("palette"); }
             }
             else if (key == "cameras") {
                 // 항목마다 칸 여섯이 다 있어야 하고 값이 맞아야 함. 틀린 항목이 있으면 통째로 버림.
                 std::vector<CameraEntry> list;
-                bool ok = v.is_array();
+                bool ok = v.isArray();
                 auto numbers = [](const Json& a, size_t n, float* out) {
-                    if (!a.is_array() || a.size() != n) { return false; }
+                    if (!a.isArray() || a.size() != n) { return false; }
                     for (size_t i = 0; i < n; ++i) {
-                        if (!a[i].is_number()) { return false; }
-                        out[i] = float(a[i].get<double>());
+                        if (!a.at(i).isNumber()) { return false; }
+                        out[i] = float(a.at(i).asDouble());
                     }
                     return true;
                 };
                 for (size_t i = 0; ok && i < v.size(); ++i) {
-                    const Json& c = v[i];
+                    const Json& c = v.at(i);
                     float p[3] = {}, r[2] = {}, q[3] = {};
-                    ok = c.is_object() && c.size() == 6 && c.contains("stage") && c["stage"].is_string() && !c["stage"].get_ref<const std::string&>().empty()
+                    ok = c.isObject() && c.size() == 6 && c.contains("stage") && c["stage"].isString() && c["stage"].asString()[0] != '\0'
                         && c.contains("position") && numbers(c["position"], 3, p) && c.contains("rotation") && numbers(c["rotation"], 2, r)
-                        && c.contains("pivot") && numbers(c["pivot"], 3, q) && c.contains("distance") && c["distance"].is_number()
-                        && c.contains("flySpeed") && c["flySpeed"].is_number();
+                        && c.contains("pivot") && numbers(c["pivot"], 3, q) && c.contains("distance") && c["distance"].isNumber()
+                        && c.contains("flySpeed") && c["flySpeed"].isNumber();
                     if (!ok) { break; }
                     CameraEntry e;
-                    e.stage = c["stage"].get<std::string>();
+                    e.stage = c["stage"].asString();
                     e.state.position = vec3(p[0], p[1], p[2]);
                     e.state.rotation = vec2(r[0] * 0.0174532925f, r[1] * 0.0174532925f);
                     e.state.pivot = vec3(q[0], q[1], q[2]);
-                    e.state.distance = float(c["distance"].get<double>());
-                    e.state.flySpeed = float(c["flySpeed"].get<double>());
+                    e.state.distance = float(c["distance"].asDouble());
+                    e.state.flySpeed = float(c["flySpeed"].asDouble());
                     ToolCamera check;
                     ok = check.setState(e.state);
                     if (ok && list.size() < MAX_CAMERAS
@@ -180,10 +179,10 @@ namespace yr::tool {
             else if (key == "snap") {
                 const char* names[3] = { "move", "rotate", "scale" };
                 float values[3] = {};
-                bool ok = v.is_object() && v.size() == 3;
+                bool ok = v.isObject() && v.size() == 3;
                 for (int i = 0; ok && i < 3; ++i) {
-                    ok = v.contains(names[i]) && v[names[i]].is_number() && v[names[i]].get<double>() > 0 && v[names[i]].get<double>() <= 1e6;
-                    if (ok) { values[i] = float(v[names[i]].get<double>()); }
+                    ok = v.contains(names[i]) && v[names[i]].isNumber() && v[names[i]].asDouble() > 0 && v[names[i]].asDouble() <= 1e6;
+                    if (ok) { values[i] = float(v[names[i]].asDouble()); }
                 }
                 if (ok) {
                     snap.move = values[0];
@@ -193,7 +192,7 @@ namespace yr::tool {
                 else { issues->push_back("snap"); }
             }
             else if (key == "gizmo") {
-                const bool ok = v.is_object() && v.size() == 2 && v.contains("space") && (v["space"] == "world" || v["space"] == "local")
+                const bool ok = v.isObject() && v.size() == 2 && v.contains("space") && (v["space"] == "world" || v["space"] == "local")
                     && v.contains("pivot") && (v["pivot"] == "last" || v["pivot"] == "center");
                 if (ok) {
                     gizmoSpace = v["space"] == "local" ? GizmoSpace::LOCAL : GizmoSpace::WORLD;
@@ -202,27 +201,27 @@ namespace yr::tool {
                 else { issues->push_back("gizmo"); }
             }
             else if (key == "overlay") {
-                const bool ok = v.is_object() && v.size() == 2 && v.contains("grid") && v["grid"].is_boolean() && v.contains("icons") && v["icons"].is_boolean();
+                const bool ok = v.isObject() && v.size() == 2 && v.contains("grid") && v["grid"].isBool() && v.contains("icons") && v["icons"].isBool();
                 if (ok) {
-                    showGrid = v["grid"].get<bool>();
-                    showIcons = v["icons"].get<bool>();
+                    showGrid = v["grid"].asBool();
+                    showIcons = v["icons"].asBool();
                 }
                 else { issues->push_back("overlay"); }
             }
             else if (key == "hotReload") {
-                if (v.is_boolean()) { hotReload = v.get<bool>(); }
+                if (v.isBool()) { hotReload = v.asBool(); }
                 else { issues->push_back("hotReload"); }
             }
             else if (key == "visualStudio") {
-                if (v.is_string()) { visualStudio = v.get<std::string>(); }
+                if (v.isString()) { visualStudio = v.asString(); }
                 else { issues->push_back("visualStudio"); }
             }
             else if (key == "external") {
-                const bool ok = v.is_object() && v.size() == 2 && v.contains("accept") && v["accept"].is_boolean() && v.contains("humanWaitSeconds")
-                    && v["humanWaitSeconds"].is_number() && v["humanWaitSeconds"].get<double>() >= 0.0 && v["humanWaitSeconds"].get<double>() <= 600.0;
+                const bool ok = v.isObject() && v.size() == 2 && v.contains("accept") && v["accept"].isBool() && v.contains("humanWaitSeconds")
+                    && v["humanWaitSeconds"].isNumber() && v["humanWaitSeconds"].asDouble() >= 0.0 && v["humanWaitSeconds"].asDouble() <= 600.0;
                 if (ok) {
-                    externalAccept = v["accept"].get<bool>();
-                    humanWaitSeconds = v["humanWaitSeconds"].get<float>();
+                    externalAccept = v["accept"].asBool();
+                    humanWaitSeconds = v["humanWaitSeconds"].asFloat();
                 }
                 else { issues->push_back("external"); }
             }
@@ -237,27 +236,31 @@ namespace yr::tool {
                     const Json& src = *stack.back().first;
                     DockNode* dst = stack.back().second;
                     stack.pop_back();
-                    ok = src.is_object() && ++nodes <= 64;
+                    ok = src.isObject() && ++nodes <= 64;
                     if (!ok) { break; }
                     if (src.contains("split")) {
-                        const auto sp = src.find("split"), ra = src.find("ratio"), fi = src.find("first"), se = src.find("second");
-                        ok = src.size() == 4 && sp->is_string() && (*sp == "row" || *sp == "column") && ra != src.end() && ra->is_number()
-                            && ra->get<double>() >= 0 && ra->get<double>() <= 1 && fi != src.end() && se != src.end();
+                        const Json* sp = src.find("split");
+                        const Json* ra = src.find("ratio");
+                        const Json* fi = src.find("first");
+                        const Json* se = src.find("second");
+                        ok = src.size() == 4 && sp->isString() && (*sp == "row" || *sp == "column") && ra && ra->isNumber()
+                            && ra->asDouble() >= 0 && ra->asDouble() <= 1 && fi && se;
                         if (!ok) { break; }
                         dst->kind = DockNode::Kind::SPLIT;
                         dst->column = *sp == "column";
-                        dst->ratio = float(ra->get<double>());
+                        dst->ratio = float(ra->asDouble());
                         dst->first = std::make_unique<DockNode>();
                         dst->second = std::make_unique<DockNode>();
-                        stack.push_back({ &*se, dst->second.get() });
-                        stack.push_back({ &*fi, dst->first.get() });
+                        stack.push_back({ se, dst->second.get() });
+                        stack.push_back({ fi, dst->first.get() });
                     }
                     else if (src.contains("tabs")) {
-                        const auto ta = src.find("tabs"), sel = src.find("selected");
-                        ok = (src.size() == 1 || (src.size() == 2 && sel != src.end() && sel->is_number_integer())) && ta->is_array() && !ta->empty();
+                        const Json* ta = src.find("tabs");
+                        const Json* sel = src.find("selected");
+                        ok = (src.size() == 1 || (src.size() == 2 && sel && sel->isInteger())) && ta->isArray() && !ta->empty();
                         for (size_t i = 0; ok && i < ta->size(); ++i) {
-                            const Json& p = (*ta)[i];
-                            const std::string name = p.is_string() ? p.get<std::string>() : std::string();
+                            const Json& p = ta->at(i);
+                            const std::string name = p.isString() ? p.asString() : std::string();
                             ok = std::find(std::begin(PANELS), std::end(PANELS), name) != std::end(PANELS)
                                 && std::find(seen.begin(), seen.end(), name) == seen.end();
                             if (ok) {
@@ -267,7 +270,7 @@ namespace yr::tool {
                         }
                         if (!ok) { break; }
                         dst->kind = DockNode::Kind::TABS;
-                        const int64_t s = sel != src.end() ? sel->get<int64_t>() : 0;
+                        const int64_t s = sel ? sel->asInt64() : 0;
                         dst->selected = s >= 0 && size_t(s) < dst->panels.size() ? uint32_t(s) : 0;
                     }
                     else { ok = false; }
@@ -333,34 +336,38 @@ namespace yr::tool {
             }
             else {
                 *out = Json::object();
-                (*out)["tabs"] = n->panels;
+                Json tabs = Json::array();
+                for (const std::string& p : n->panels) { tabs.pushBack(p.c_str()); }
+                (*out)["tabs"] = std::move(tabs);
                 (*out)["selected"] = n->selected;
             }
         }
         j["layout"] = std::move(lay);
-        j["recent"] = recent;
+        Json rec = Json::array();
+        for (const std::string& r : recent) { rec.pushBack(r.c_str()); }
+        j["recent"] = std::move(rec);
         Json last = Json::array();
-        for (const LastStage& e : lastStages) { last.push_back(Json{ { "project", e.project }, { "stage", e.stage } }); }
+        for (const LastStage& e : lastStages) { last.pushBack(Json{ { "project", e.project.c_str() }, { "stage", e.stage.c_str() } }); }
         j["lastStages"] = std::move(last);
         Json show = Json::array();
-        if (showInfo) { show.push_back("info"); }
-        if (showWarning) { show.push_back("warning"); }
-        if (showFailure) { show.push_back("failure"); }
+        if (showInfo) { show.pushBack("info"); }
+        if (showWarning) { show.pushBack("warning"); }
+        if (showFailure) { show.pushBack("failure"); }
         j["log"] = Json{ { "show", std::move(show) } };
         j["theme"] = theme == Theme::DARK ? "dark" : "light";
-        const Json pal = Json::parse(palette, nullptr, false);
-        j["palette"] = pal.is_object() ? pal : Json::object();
+        const Json pal = Json::parse(palette.data(), palette.size());
+        j["palette"] = pal.isObject() ? pal : Json::object();
         Json cams = Json::array();
         for (const CameraEntry& e : cameras) {
             const ToolCamera::State& c = e.state;
             Json one = Json::object();
-            one["stage"] = e.stage;
+            one["stage"] = e.stage.c_str();
             one["position"] = { c.position.x, c.position.y, c.position.z };
             one["rotation"] = { c.rotation.x * 57.2957795f, c.rotation.y * 57.2957795f };
             one["pivot"] = { c.pivot.x, c.pivot.y, c.pivot.z };
             one["distance"] = c.distance;
             one["flySpeed"] = c.flySpeed;
-            cams.push_back(std::move(one));
+            cams.pushBack(std::move(one));
         }
         j["cameras"] = std::move(cams);
         j["snap"] = Json{ { "move", snap.move }, { "rotate", snap.rotate }, { "scale", snap.scale } };
@@ -368,7 +375,7 @@ namespace yr::tool {
         j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
         j["external"] = Json{ { "accept", externalAccept }, { "humanWaitSeconds", humanWaitSeconds } };
         j["hotReload"] = hotReload;
-        j["visualStudio"] = visualStudio;
+        j["visualStudio"] = visualStudio.c_str();
         return j.dump(2) + "\n";
     }
 

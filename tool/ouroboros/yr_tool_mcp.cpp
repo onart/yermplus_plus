@@ -1,36 +1,34 @@
 #include "yr_tool_mcp.h"
 #include "yr_tool_pipe.h"
 
-#include "../../externals/nlohmann_json/json.hpp"
+#include "../../src/core/yr_json.h"
+
+#include <cstring>
 
 namespace yr::tool {
 
-    namespace {
-        using Json = nlohmann::ordered_json;
-    }
-
     std::string McpBridge::handle(const std::string& line) {
-        const Json m = Json::parse(line, nullptr, false);
-        auto dump = [](const Json& j) { return j.dump(-1, ' ', false, Json::error_handler_t::replace); };
+        const Json m = Json::parse(line.data(), line.size());
+        auto dump = [](const Json& j) { return j.dump(); };
         auto error = [&](const Json& id, int code, const std::string& message, Json data) {
-            Json e = Json{ { "code", code }, { "message", message } };
-            if (!data.is_null()) { e["data"] = std::move(data); }
+            Json e = Json{ { "code", code }, { "message", message.c_str() } };
+            if (!data.isNull()) { e["data"] = std::move(data); }
             return dump(Json{ { "jsonrpc", "2.0" }, { "id", id }, { "error", std::move(e) } });
         };
-        if (m.is_discarded()) { return error(nullptr, -32700, "parse error", nullptr); }
-        if (!m.is_object() || !m.contains("jsonrpc") || m["jsonrpc"] != "2.0" || !m.contains("method") || !m["method"].is_string()) {
-            return error(m.is_object() && m.contains("id") ? m["id"] : Json(nullptr), -32600, "invalid request", nullptr);
+        if (m.isDiscarded()) { return error(nullptr, -32700, "parse error", nullptr); }
+        if (!m.isObject() || !m.contains("jsonrpc") || m["jsonrpc"] != "2.0" || !m.contains("method") || !m["method"].isString()) {
+            return error(m.isObject() && m.contains("id") ? m["id"] : Json(nullptr), -32600, "invalid request", nullptr);
         }
         const bool notification = !m.contains("id");
         const Json id = notification ? Json(nullptr) : m["id"];
-        const std::string method = m["method"].get<std::string>();
-        const Json params = m.contains("params") && m["params"].is_object() ? m["params"] : Json::object();
+        const std::string method = m["method"].asString();
+        const Json params = m.contains("params") && m["params"].isObject() ? m["params"] : Json::object();
         // 판: 2026-07-28 은 요청마다 _meta 에(핸드셰이크 없음)
         const char* VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
         bool stateless = false;
-        if (params.contains("_meta") && params["_meta"].is_object() && params["_meta"].contains(VERSION_KEY)) {
+        if (params.contains("_meta") && params["_meta"].isObject() && params["_meta"].contains(VERSION_KEY)) {
             const Json& v = params["_meta"][VERSION_KEY];
-            if (!v.is_string() || v.get<std::string>() != STATELESS) {
+            if (!v.isString() || std::strcmp(v.asString(), STATELESS) != 0) {
                 if (notification) { return std::string(); }
                 return error(id, -32022, "unsupported protocol version", Json{ { "supported", Json::array({ STATELESS }) }, { "requested", v } });
             }
@@ -53,12 +51,12 @@ namespace yr::tool {
         if (method == "initialize") {
             // 판 맞춤: 받는 판이면 그대로, 아니면 가장 새 핸드셰이크 판
             std::string v = LATEST_HANDSHAKE;
-            if (params.contains("protocolVersion") && params["protocolVersion"].is_string()) {
-                const std::string asked = params["protocolVersion"].get<std::string>();
+            if (params.contains("protocolVersion") && params["protocolVersion"].isString()) {
+                const std::string asked = params["protocolVersion"].asString();
                 if (asked == "2025-11-25" || asked == "2025-06-18" || asked == "2025-03-26") { v = asked; }
             }
             if (notification) { return std::string(); }
-            return result(Json{ { "protocolVersion", v },
+            return result(Json{ { "protocolVersion", v.c_str() },
                                 { "capabilities", Json{ { "tools", Json{ { "listChanged", false } } } } },
                                 { "serverInfo", serverInfo },
                                 { "instructions", instructions } });
@@ -76,7 +74,7 @@ namespace yr::tool {
             const Json queryOps = Json::array({ "query.tree", "query.node", "query.parts", "query.selection", "query.history", "query.log", "query.status" });
             const Json opOps = Json::array({ "op.open", "op.new", "op.save", "op.undo", "op.redo", "op.select", "op.pick", "op.capture", "op.camera" });
             Json tools = Json::array();
-            tools.push_back(Json{
+            tools.pushBack(Json{
                 { "name", "stage_query" },
                 { "description",
                   "Read the open stage without changing it. query.tree: nodes (id, scope, key, path, parent index, parts, readOnly). "
@@ -86,7 +84,7 @@ namespace yr::tool {
                                        { "properties", Json{ { "op", Json{ { "type", "string" }, { "enum", queryOps } } },
                                                              { "args", Json{ { "type", "object" } } } } },
                                        { "required", Json::array({ "op" }) } } } });
-            tools.push_back(Json{
+            tools.pushBack(Json{
                 { "name", "stage_command" },
                 { "description",
                   "Apply edit commands as one undo step (all or nothing; the person sees it at once). Each command is an object: "
@@ -97,7 +95,7 @@ namespace yr::tool {
                 { "inputSchema", Json{ { "type", "object" },
                                        { "properties", Json{ { "commands", Json{ { "type", "array" }, { "items", Json{ { "type", "object" } } } } } } },
                                        { "required", Json::array({ "commands" }) } } } });
-            tools.push_back(Json{
+            tools.pushBack(Json{
                 { "name", "stage_operate" },
                 { "description",
                   "Operate the tool (not in the undo list). op.open/op.new {path (under assets), discard?}, op.save, op.undo, op.redo "
@@ -108,7 +106,7 @@ namespace yr::tool {
                                        { "properties", Json{ { "op", Json{ { "type", "string" }, { "enum", opOps } } },
                                                              { "args", Json{ { "type", "object" } } } } },
                                        { "required", Json::array({ "op" }) } } } });
-            tools.push_back(Json{ { "name", "viewport_capture" },
+            tools.pushBack(Json{ { "name", "viewport_capture" },
                                   { "description", "Capture the viewport (stage, grid, icons, selection outline, gizmo) as a PNG image." },
                                   { "inputSchema", Json{ { "type", "object" }, { "properties", Json::object() } } } });
             Json r = Json{ { "tools", std::move(tools) } };
@@ -119,23 +117,23 @@ namespace yr::tool {
             return result(std::move(r));
         }
         if (method == "tools/call") {
-            if (!params.contains("name") || !params["name"].is_string()) { return error(id, -32602, "tools/call needs \"name\"", nullptr); }
-            const std::string name = params["name"].get<std::string>();
-            const Json args = params.contains("arguments") && params["arguments"].is_object() ? params["arguments"] : Json::object();
+            if (!params.contains("name") || !params["name"].isString()) { return error(id, -32602, "tools/call needs \"name\"", nullptr); }
+            const std::string name = params["name"].asString();
+            const Json args = params.contains("arguments") && params["arguments"].isObject() ? params["arguments"] : Json::object();
             Json env = Json{ { "id", next_++ }, { "from", "mcp" } };
             auto toolError = [&](const std::string& text) {
-                return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", text } } }) }, { "isError", true } });
+                return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", text.c_str() } } }) }, { "isError", true } });
             };
             if (name == "stage_query" || name == "stage_operate") {
                 const std::string prefix = name == "stage_query" ? "query." : "op.";
-                if (!args.contains("op") || !args["op"].is_string() || args["op"].get<std::string>().compare(0, prefix.size(), prefix) != 0) {
+                if (!args.contains("op") || !args["op"].isString() || std::strncmp(args["op"].asString(), prefix.c_str(), prefix.size()) != 0) {
                     return toolError("\"op\" must be one of the " + prefix + "* operations");
                 }
                 env["op"] = args["op"];
-                env["args"] = args.contains("args") && args["args"].is_object() ? args["args"] : Json::object();
+                env["args"] = args.contains("args") && args["args"].isObject() ? args["args"] : Json::object();
             }
             else if (name == "stage_command") {
-                if (!args.contains("commands") || !args["commands"].is_array()) { return toolError("\"commands\" must be an array"); }
+                if (!args.contains("commands") || !args["commands"].isArray()) { return toolError("\"commands\" must be an array"); }
                 env["op"] = "command.apply";
                 env["args"] = Json{ { "commands", args["commands"] } };
             }
@@ -146,18 +144,18 @@ namespace yr::tool {
             else { return error(id, -32602, "unknown tool " + name, nullptr); }
             std::string reply;
             if (!call_(dump(env), &reply)) { return toolError("the tool is not reachable (closed?)"); }
-            Json r = Json::parse(reply, nullptr, false);
-            if (r.is_discarded() || !r.is_object() || !r.contains("ok")) { return toolError("bad reply from the tool: " + reply.substr(0, 200)); }
+            Json r = Json::parse(reply.data(), reply.size());
+            if (r.isDiscarded() || !r.isObject() || !r.contains("ok")) { return toolError("bad reply from the tool: " + reply.substr(0, 200)); }
             if (r["ok"] != true) { return toolError(dump(r.contains("error") ? r["error"] : r)); }
             Json res = r.contains("result") ? r["result"] : Json::object();
-            if (name == "viewport_capture" && res.is_object() && res.contains("png") && res["png"].is_string()) {
+            if (name == "viewport_capture" && res.isObject() && res.contains("png") && res["png"].isString()) {
                 Json content = Json::array();
-                content.push_back(Json{ { "type", "image" }, { "data", res["png"] }, { "mimeType", "image/png" } });
-                content.push_back(Json{ { "type", "text" }, { "text", dump(Json{ { "width", res.value("width", 0) }, { "height", res.value("height", 0) } }) } });
+                content.pushBack(Json{ { "type", "image" }, { "data", res["png"] }, { "mimeType", "image/png" } });
+                content.pushBack(Json{ { "type", "text" }, { "text", dump(Json{ { "width", res.value("width", 0) }, { "height", res.value("height", 0) } }).c_str() } });
                 return result(Json{ { "content", std::move(content) }, { "isError", false } });
             }
-            return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", dump(res) } } }) },
-                                { "structuredContent", res.is_object() ? res : Json{ { "value", res } } },
+            return result(Json{ { "content", Json::array({ Json{ { "type", "text" }, { "text", dump(res).c_str() } } }) },
+                                { "structuredContent", res.isObject() ? res : Json{ { "value", res } } },
                                 { "isError", false } });
         }
         return error(id, -32601, "method not found: " + method, nullptr);

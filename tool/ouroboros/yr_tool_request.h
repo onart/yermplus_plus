@@ -45,7 +45,7 @@
 #include "yr_tool_command.h"
 #include "yr_tool_camera.h"
 #include "yr_tool_selection.h"
-#include "../../externals/nlohmann_json/json.hpp"
+#include "../../src/core/yr_json.h"
 
 namespace yr::tool {
 
@@ -73,23 +73,23 @@ namespace yr::tool {
     };
 
     struct Reply {
-        nlohmann::ordered_json id;
+        Json id;
         bool ok = true;
-        nlohmann::ordered_json result;
+        Json result;
         RequestError error = RequestError::NONE;
         std::string message;
 
-        static Reply success(nlohmann::ordered_json id, nlohmann::ordered_json result);
-        static Reply failure(nlohmann::ordered_json id, RequestError error, std::string message);
+        static Reply success(Json id, Json result);
+        static Reply failure(Json id, RequestError error, std::string message);
         /// 답 한 줄(끝 줄바꿈 없음).
         std::string toJson() const;
         static const char* codeName(RequestError e);
     };
 
     struct Request {
-        nlohmann::ordered_json id;
+        Json id;
         std::string op;
-        nlohmann::ordered_json args;
+        Json args;
         CommandSource source = CommandSource::CLI;
 
         /// 한 줄을 읽습니다. 틀리면 false 와 error(답할 id 는 읽은 만큼).
@@ -153,16 +153,16 @@ namespace yr::tool {
         /// 선택(없으면 장 전체)에 카메라를 맞춤(다음 프레임).
         virtual void frameView() = 0;
         /// 로그 끝 n 줄(오래된 것부터) — {"level", "text"} 배열.
-        virtual nlohmann::ordered_json logTail(size_t n) = 0;
+        virtual Json logTail(size_t n) = 0;
         /// 툴 상태(프로젝트·붙은 클라이언트 등 — 장 부분은 Requests 가 더함).
-        virtual nlohmann::ordered_json status() = 0;
+        virtual Json status() = 0;
         /// 프로젝트 설정을 다시 읽음(바뀜 신호).
         virtual void reloadProject() = 0;
         /// 사람에게 보이는 알림(알림 띠 — 덮지 않은 바뀜 등).
         virtual void notice(const std::string& text) = 0;
         /// 고쳐 쓰기(spec-17 T4): 팩들(절대 경로, 비우면 붙인 것 모두)을 다시 붙이고 바뀐 애셋을 다시 읽어 맞바꿈. 끝나면 done(결과 JSON
         /// {"packs", "swapped", "failed", "later"}) — 같은 tick 이나 뒤의 프레임 맨 앞.
-        virtual void reloadAssets(const std::vector<std::string>& packs, std::function<void(nlohmann::ordered_json)> done) = 0;
+        virtual void reloadAssets(const std::vector<std::string>& packs, std::function<void(Json)> done) = 0;
     };
 
     /// 메인 스레드 처리기.
@@ -189,7 +189,7 @@ namespace yr::tool {
 
         /// 바뀜 신호(파이프로 온 notify.changed 와 같음): 열린 장이 stage 이면 nodes 를 파일에서 다시 읽습니다. 저장 안 한 사람 변경과
         /// 겹치는 갈래는 덮지 않고 알림. 기록에 경계. 결과는 {"reloaded": […], "kept": […]}.
-        nlohmann::ordered_json reload(const std::string& stage, const std::vector<uint64_t>& nodes);
+        Json reload(const std::string& stage, const std::vector<uint64_t>& nodes);
 
         static const char* sourceName(CommandSource s);
 

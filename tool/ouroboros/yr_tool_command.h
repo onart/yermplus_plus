@@ -23,7 +23,10 @@
 #include <vector>
 
 #include "../../src/core/yr_stage.h"
-#include "../../externals/nlohmann_json/json.hpp"
+
+namespace yr {
+    class Json;
+}
 
 namespace yr::tool {
 
@@ -50,7 +53,7 @@ namespace yr::tool {
 
         /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
         static std::unique_ptr<Command> fromJson(const std::string& line, const StageRegistry& registry, std::string* error);
-        static std::unique_ptr<Command> fromJson(const nlohmann::ordered_json& j, const StageRegistry& registry, std::string* error);
+        static std::unique_ptr<Command> fromJson(const Json& j, const StageRegistry& registry, std::string* error);
     };
 
     class SetFieldCommand final : public Command {

@@ -55,13 +55,13 @@ if not exist "%OUT%\deps\done.txt" (
 set "FAILED=0"
 for %%C in (1 0) do (
     if not exist "%OUT%\check%%C\" mkdir "%OUT%\check%%C"
-    cl %FLAGS% /MP /DYR_STAGE_REF_CHECK=%%C /Fe:"%OUT%\check%%C\test_stage.exe" /Fo:"%OUT%\check%%C\\" /Fd:"%OUT%\check%%C\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" "%~dp0test_stage.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%OUT%\deps\*.obj" || exit /b 1
+    cl %FLAGS% /MP /DYR_STAGE_REF_CHECK=%%C /Fe:"%OUT%\check%%C\test_stage.exe" /Fo:"%OUT%\check%%C\\" /Fd:"%OUT%\check%%C\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" "%~dp0test_stage.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%OUT%\deps\*.obj" || exit /b 1
     "%OUT%\check%%C\test_stage.exe" || set "FAILED=1"
 )
 
 rem T2 (spec-17): stage edit API, node ids, editing marker, UI hints.
 if not exist "%OUT%\edit\" mkdir "%OUT%\edit"
-cl %FLAGS% /MP /Fe:"%OUT%\edit\test_stage_edit.exe" /Fo:"%OUT%\edit\\" /Fd:"%OUT%\edit\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" "%~dp0test_stage_edit.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%OUT%\deps\*.obj" || exit /b 1
+cl %FLAGS% /MP /Fe:"%OUT%\edit\test_stage_edit.exe" /Fo:"%OUT%\edit\\" /Fd:"%OUT%\edit\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" "%~dp0test_stage_edit.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%OUT%\deps\*.obj" || exit /b 1
 "%OUT%\edit\test_stage_edit.exe" || set "FAILED=1"
 
 rem Built-in parts. The scene headers need a backend macro (clip convention); D3D11 is arbitrary.
@@ -72,6 +72,6 @@ if not exist "%OUT%\deps_scene\done.txt" (
     echo done> "%OUT%\deps_scene\done.txt"
 )
 if not exist "%OUT%\scene\" mkdir "%OUT%\scene"
-cl %SFLAGS% /MP /Fe:"%OUT%\scene\test_stage_scene.exe" /Fo:"%OUT%\scene\\" /Fd:"%OUT%\scene\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
+cl %SFLAGS% /MP /Fe:"%OUT%\scene\test_stage_scene.exe" /Fo:"%OUT%\scene\\" /Fd:"%OUT%\scene\\" /I"%STAGE_SRC%" /I"%ROOT%\src\core" /I"%ROOT%\src\scene" "%~dp0test_stage_scene.cpp" "%SCENE_SRC%\yr_stage_scene.cpp" "%STAGE_SRC%\yr_stage_record.cpp" "%STAGE_SRC%\yr_stage.cpp" "%ROOT%\src\core\yr_json.cpp" "%OUT%\deps\*.obj" "%OUT%\deps_scene\*.obj" || exit /b 1
 "%OUT%\scene\test_stage_scene.exe" || set "FAILED=1"
 exit /b %FAILED%
