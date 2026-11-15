@@ -20,7 +20,8 @@
 #   알려진 어긋남(고칠 자리, 사용자 2026-11-15 "어긋남으로 두고 select 는 따름"): 핵심이 기능을 include —
 #     SCENE → LIGHT_CLUSTERS·PROBE_GI·RAY_SHADOW_MASK(View3D::execute), GFX_VULKAN·GFX_D3D12 → PARALLEL_RECORDING, RAY_SHADOW_MASK → PROBE_GI.
 #     의도는 기능이 핵심에 기대는 것. 고칠 때까지 select 는 어긋난 include 도 의존으로 봄(안전 쪽).
-#   main 리베이스 뒤(2026-11-15, STL 디톡스 SD-J·SD-3): yr_array → CONTAINERS(Array 를 쓰는 노드 16 에 needs 보탬), yr_json → 새 JSON 노드(STAGE·STAGE_RECORD 는 JSON 에).
+#   main 리베이스 뒤(2026-11-15, STL 디톡스 SD-J·SD-3): yr_array → CONTAINERS(Array 를 쓰는 노드 16 에 needs 보탬), yr_json → 새 JSON 노드(STAGE·STAGE_RECORD 는 JSON 에), SD-3c yr_string → CONTAINERS.
+#     고리: yr_log.h 가 yr_string.h 를, yr_string.cpp·yr_array.cpp 가 yr_log.h 를 include → LOG ↔ CONTAINERS(거의 모든 시험이 LOG 에 기대므로 select 결과는 같음).
 #   묶음 1 바탕 — 승인(사용자 2026-11-15). 정한 것(2026-11-15): math 는 APP 이 아니라 CONTEXT(yr_app.h 의 Context)에 기댐,
 #                 진입(yr_app_main·yr_entry_*)은 ENTRY 로 떼어 APP 이 시험 틀·툴과 끊김, android 파일 읽기는 FILE_ANDROID 로 떼어 FILE 이 WINDOW 와 끊김
 #   묶음 2 그래픽스 — 승인(사용자 2026-11-15). 섞인 함수(저장 텍스처·정수 포맷·표본 수 갈래)는 백엔드 핵심 노드 것으로 둠
@@ -33,6 +34,7 @@
 
 node ENGINE_DLL
   what  엔진 DLL 내보내기 표시(YR_API)와 동적 꼴 바탕
+  needs CONTAINERS
   file  src/core/yr_engine_dll.h src/core/yr_engine_dll.cpp
 
 node CONFIG
@@ -51,12 +53,12 @@ node BITFLAGS
 
 node LOG
   what  로그(yr_log, 인자 접기·OStringStream)
-  needs ENGINE_DLL
+  needs ENGINE_DLL CONTAINERS
   file  src/core/yr_log.h src/core/yr_log.cpp
 
 node DEBUG_ALERT
   what  디버그 경보 대화 상자(PC)
-  needs LOG
+  needs LOG CONTAINERS
   file  src/platform/yr_debug_alert_pc.cpp
   test  unit/debugalert
 
@@ -71,9 +73,9 @@ node BIT_SCAN
   file  src/core/yr_system.h src/core/yr_system.cpp
 
 node CONTAINERS
-  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·Piecewise·PtrMap·TicketVector
+  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·Piecewise·PtrMap·TicketVector
   needs OWNERSHIP BIT_SCAN
-  file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
+  file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_string.h src/core/yr_string.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
 
 node HARDWARE
   what  CPU 기능 질의(SIMD 판 고르기)
@@ -107,7 +109,7 @@ node MATH
 
 node BIGINT
   what  BigInt(장부 G)
-  needs LOG
+  needs LOG CONTAINERS
   file  src/math/yr_bigint.h src/math/yr_bigint.cpp tools/bigint_table.py
   test  unit/bigint
 
@@ -547,12 +549,12 @@ node AUDIO_ASSET
 
 node JSON
   what  yr::Json 겉면(json.hpp 는 yr_json.cpp 하나만, SD-J)
-  needs NLOHMANN_JSON LOG
+  needs NLOHMANN_JSON LOG CONTAINERS
   file  src/core/yr_json.h src/core/yr_json.cpp
 
 node UI_HINT
   what  칸 편집 UI 힌트(장 등록표·Debug Parameter 공용, spec-17 축 4)
-  needs MATH
+  needs MATH CONTAINERS
   file  src/core/yr_ui_hint.h
 
 node STAGE_RECORD
