@@ -10,8 +10,10 @@
 //   결과는 <out>/<block>_<backend>_f<frame>.yrimg·.png(깊이는 _depth 를 붙임)로 쓰고 블록의 check 에 넘깁니다.
 //   찍을 프레임이 다 지나고 읽기가 다 오고 블록이 busy 가 아니면 창을 닫습니다.
 //
-// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] [--show] [--env NAME=VALUE]... | --list
+// 명령줄: --block <이름> [--size WxH] [--frames a,b,...] [--out <디렉터리>] [--show] [--env NAME=VALUE]... [--stage-pack <팩>] | --list
 //   --env 는 블록이 읽는 환경 변수를 블록을 만들기 전에 둡니다(android 인텐트·웹 쿼리로도 넘김, 값에 공백 없이).
+//   [--stage-pack <file.yrpack>] 블록을 만들기 전에 붙이는 파일 팩. 팩은 붙인 순서로 찾으므로 블록이 붙이는 내장 팩(장·머티리얼)보다 먼저
+//     보입니다 — testrec 이 tests/gpu/stages 를 yr_pack 으로 그 자리에서 구워 넘겨, 장만 바뀌면 시험 앱을 다시 빌드하지 않습니다(spec-23 TR).
 //   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
 //   창은 기본으로 숨깁니다(데스크톱, spec-04o G8e). --show 면 보입니다. 창은 GpuTest::windowOptions 가 argv 를 먼저 보고 정합니다.
 //   GPU 시험 상호 배제(spec-04p G8f, yr_gputest_lock.h): 데스크톱 시험 앱은 windowOptions 에서 창·그래픽스보다 먼저 잠금을 잡고 프로세스 끝에 놓습니다.

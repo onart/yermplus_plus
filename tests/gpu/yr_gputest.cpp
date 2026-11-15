@@ -7,6 +7,7 @@
 #include "../../src/core/yr_update.h"
 #include "../../src/core/yr_update_priority.h"
 #include "../../src/platform/yr_gui.h"
+#include "../../src/platform/yr_file.h"
 
 #include <stb_image_write.h>
 
@@ -67,6 +68,7 @@ namespace yr {
                 uint32_t width = 640, height = 360;
                 Array<uint32_t> frames{ 10 };
                 String out = ".";
+                String stagePack;   // --stage-pack: 블록보다 먼저 붙이는 파일 팩(장·머티리얼을 다시 빌드 없이 — spec-23 TR)
                 bool list = false;
                 String error;   // 비어 있지 않으면 인자 오류
             };
@@ -299,6 +301,11 @@ namespace yr {
                     if(args.block == e->name) { entry = e; break; }
                 }
                 if(!entry) { fail(("unknown block: " + args.block + " (--list)").cStr()); return false; }
+                // 팩은 붙인 순서로 찾으므로 블록이 붙이는 내장 팩(yr_gputest_stages 등)보다 앞에 섬
+                if(!args.stagePack.empty() && !attachAssetPack(args.stagePack.cStr())) {
+                    fail(("--stage-pack " + args.stagePack + " (reason " + String::number(uint32_t(lastAssetReason())) + ")").cStr());
+                    return false;
+                }
                 block.reset(entry->create());
                 if(!block) { fail("block create"); return false; }
                 RenderPassCreationOptions o = block->passOptions();
@@ -409,6 +416,7 @@ namespace yr {
                 }
                 else if(s == "--block") { if(const char* v = need(i, "--block")) { a.block = v; } }
                 else if(s == "--out") { if(const char* v = need(i, "--out")) { a.out = v; } }
+                else if(s == "--stage-pack") { if(const char* v = need(i, "--stage-pack")) { a.stagePack = v; } }
                 else if(s == "--size") {
                     const char* v = need(i, "--size");
                     unsigned w = 0, h = 0;

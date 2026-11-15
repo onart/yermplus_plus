@@ -6,8 +6,12 @@
     python scripts/testrec.py status [--kind gpu|unit]
     python scripts/testrec.py run --platform web [--select] [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
                                                    → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
+    python scripts/testrec.py run --platform avd [--select] [이름...]       기기가 없을 때 AVD(에뮬레이터, 없으면 창 없이 띄우고 끝에 끔, YR_AVD)
+                                                   → <이름>.avd.tsv, 허용 차는 suite 의 tol·allow(android_tol 은 S23 것)
     python scripts/testrec.py run --platform android [--select] [이름...]   USB 기기(adb)의 vulkan·gles3 gputest 앱으로(APK 는 gradle -Pyrgputest)
                                                    → <이름>.android.tsv, 허용 차는 flags 의 android_tol·android_allow 가 있으면 그것
+    python scripts/testrec.py mut <시험> <표>      돌연변이 결과(실행기는 저장소 밖)를 tests/results/mut/<이름>.win.tsv 로 — 줄마다 file·line·op·result·
+                                                   killed_by·그 파일 blob(지금 blob 과 다르면 낡음), 시험 기록 머리 mut=잡음/전체
     python scripts/testrec.py run --audit          감사: 구조가 믿던 시험까지 돌려 놓침(믿었는데 바뀜)과 넣을 needs 제안을 보고
     python scripts/testrec.py why <시험> [--bisect] [--keep]   원인 좁히기: 마지막 통과 기록 대비 그 시험의 needs 사슬에서 바뀐 노드(가까운 것부터),
                                                    --bisect 면 그 사이 커밋을 그 시험 하나로 이분(build/testrec-bisect 워크트리)
@@ -381,6 +385,38 @@ def build_target(bd, target):
     return sec
 
 
+STAGE_DIR = 'tests/gpu/stages'
+STAGE_PACK = os.path.join(ROOT, 'build', 'testrec', 'stages.yrpack')
+
+
+def bake_stage_pack(tools):
+    """tests/gpu/stages 를 CMake 가 만든 목록(yr_gputest_stages.yrpack.list)으로 그 자리에서 구움 — 시험 앱에 --stage-pack 으로 넘김(spec-23 TR)."""
+    lst = os.path.join(MSVC_DIR, 'yr_gputest_stages', 'yr_gputest_stages.yrpack.list')
+    if not os.path.isfile(lst):
+        raise RuntimeError('장 팩 목록이 없음(먼저 구성): %s' % lst)
+    os.makedirs(os.path.dirname(STAGE_PACK), exist_ok=True)
+    rc, _ = sh([tools['yr_pack'], lst, '-o', STAGE_PACK, '--root', os.path.join(ROOT, STAGE_DIR)], os.path.join(logdir(), 'stage_pack.log'))
+    if rc:
+        raise RuntimeError('장 팩 굽기 실패(build/testrec/logs/stage_pack.log)')
+    return STAGE_PACK
+
+
+def build_gputest(bd, target, snap):
+    """시험 앱 빌드. 지난 빌드의 트리 대비 바뀐 것이 장 파일(tests/gpu/stages)뿐이면 건너뜀 — 장은 --stage-pack 으로 읽음(spec-23 TR)."""
+    stamp = os.path.join(ROOT, 'build', 'testrec', 'stamp', '%s.%s' % (os.path.basename(bd), target))
+    if os.path.isfile(stamp) and os.path.isfile(exe_path(bd, target[len('yerm_gputest_'):])):
+        old = open(stamp, encoding='utf-8').read().strip()
+        changed = [f for f in git('diff', '--name-only', old, snap.tree, check=False).splitlines() if f]
+        if old == snap.tree or (changed and all(f.startswith(STAGE_DIR + '/') for f in changed)):
+            log('build skip %s %s(%s)' % (os.path.basename(bd), target, '같은 트리' if old == snap.tree else '장 파일만 바뀜 %d' % len(changed)))
+            return 0.0
+    sec = build_target(bd, target)
+    os.makedirs(os.path.dirname(stamp), exist_ok=True)
+    with open(stamp, 'w', encoding='utf-8') as f:
+        f.write(snap.tree + '\n')
+    return sec
+
+
 def exe_path(bd, backend):
     return os.path.join(bd, 'bin', CONFIG, 'yerm_gputest_%s.exe' % backend)
 
@@ -516,7 +552,7 @@ def coverage_entries(test, backend, exe, maps, snap):
         shutil.rmtree(work)
     os.makedirs(os.path.join(work, 'out'))
     env = dict(vcenv(), LLVM_PROFILE_FILE=os.path.join(work, 'run.profraw'))
-    cmd = [exe, '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', os.path.join(work, 'out')] + \
+    cmd = [exe, '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', os.path.join(work, 'out'), '--stage-pack', STAGE_PACK] + \
         [x for e in test.env for x in ('--env', e)] + \
         os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
     rc, _ = sh(cmd, os.path.join(work, 'run.log'), env=env)
@@ -706,7 +742,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
         for r in ('run1', 'run2'):
             d = os.path.join(out, r)
             os.makedirs(d, exist_ok=True)
-            cmd = [exe_path(MSVC_DIR, b), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', d] + lock + \
+            cmd = [exe_path(MSVC_DIR, b), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', d, '--stage-pack', STAGE_PACK] + lock + \
                 [x for e in test.env for x in ('--env', e)]
             lp = os.path.join(d, b + '.log')
             rc, _ = sh(cmd, lp)
@@ -791,6 +827,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
             'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
+    head['mut'] = mut_summary(test)
     write_tsv(test.record_path(), head, cols, rows)
     if cov:
         for b in backends:
@@ -830,6 +867,7 @@ def run_unit(test, tools, snap, dev):
             'dirty': int(snap.dirty), 'device': dev[0], 'date': datetime.datetime.now().isoformat(timespec='seconds')}
     row = {'result': 'pass' if rc == 0 else 'FAIL', 'exit': rc, 'time_ms': int(sec * 1000), 'tree': snap.tree[:12],
            'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()}
+    head['mut'] = mut_summary(test)
     write_tsv(test.record_path(), head, ['result', 'exit', 'time_ms', 'tree', 'commit', 'date'], [row])
     return rc == 0
 
@@ -856,6 +894,7 @@ def run_tool(test, snap, dev):
             'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'date': datetime.datetime.now().isoformat(timespec='seconds')}
     row = {'result': 'pass' if rc == 0 else 'FAIL', 'exit': rc, 'time_ms': int(sec * 1000), 'tree': snap.tree[:12],
            'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()}
+    head['mut'] = mut_summary(test)
     write_tsv(test.record_path(), head, ['result', 'exit', 'time_ms', 'tree', 'commit', 'date'], [row])
     return rc == 0
 
@@ -873,7 +912,7 @@ def cmd_select(a):
     tests = pick(load_suite(), a)
     snap = Snapshot()
     try:
-        if a.platform in ('web', 'android'):
+        if a.platform in ('web', 'android', 'avd'):
             tests = [t for t in tests if t.kind == 'gpu']
             v = select_structure(tests, snap, StructureIndex(SourceMaps()), a.platform)
         else:
@@ -896,7 +935,7 @@ def cmd_run(a):
     try:
         if a.platform == 'web':
             return cmd_web(a, snap)
-        if a.platform == 'android':
+        if a.platform in ('android', 'avd'):
             return cmd_android(a, snap)
         audited = set()
         rc = run_tests(a, snap, audited)
@@ -936,13 +975,14 @@ def run_tests(a, snap, audited):
     if any(t.kind == 'gpu' for t in tests):
         configure(False, tools)
         for b in backends:
-            build_times['msvc_' + b] = build_target(MSVC_DIR, 'yerm_gputest_' + b)
+            build_times['msvc_' + b] = build_gputest(MSVC_DIR, 'yerm_gputest_' + b, snap)
             log('build msvc %s %.0fs' % (b, build_times['msvc_' + b]))
         if not a.no_cov:
             configure(True, tools)
             for b in backends:
-                build_times['cov_' + b] = build_target(COV_DIR, 'yerm_gputest_' + b)
+                build_times['cov_' + b] = build_gputest(COV_DIR, 'yerm_gputest_' + b, snap)
                 log('build cov %s %.0fs' % (b, build_times['cov_' + b]))
+        bake_stage_pack(tools)
     fails, misses = [], []
     for t in tests:
         s0 = time.time()
@@ -1407,8 +1447,9 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
     """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
     out = {}
     cache = {}
-    pbk = {'web': WEB_BACKENDS, 'android': ANDROID_BACKENDS}.get(platform, BACKENDS)
-    pdirs = {'web': {b: b for b in WEB_BACKENDS}, 'android': {'vulkan': 'vulkan', 'gles3': 'gles'}}.get(platform, BACKEND_DIRS)
+    pbk = {'web': WEB_BACKENDS, 'android': ANDROID_BACKENDS, 'avd': ANDROID_BACKENDS}.get(platform, BACKENDS)
+    pdirs = {'web': {b: b for b in WEB_BACKENDS}, 'android': {'vulkan': 'vulkan', 'gles3': 'gles'},
+             'avd': {'vulkan': 'vulkan', 'gles3': 'gles'}}.get(platform, BACKEND_DIRS)
     for t in tests:
         rec = read_tsv(t.record_path(platform))
         if rec is None:
@@ -1815,6 +1856,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
             'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
+    head['mut'] = mut_summary(test, 'web')
     write_tsv(test.record_path('web'), head, cols, rows)
     shutil.rmtree(out, ignore_errors=True)
     return all(r['result'] == 'pass' for r in rows)
@@ -1876,12 +1918,54 @@ def adb(*args, check=False, timeout=120):
     return p
 
 
-def android_device():
+AVD_STARTED = []
+
+
+def start_avd():
+    """에뮬레이터가 없으면 AVD 를 창 없이 띄우고 부팅을 기다림(YR_AVD 또는 -list-avds 의 첫째). 띄운 것은 끝에 끔."""
+    emu = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk', 'emulator', 'emulator.exe')
+    names = subprocess.run([emu, '-list-avds'], capture_output=True, text=True).stdout.split()
+    name = os.environ.get('YR_AVD') or (names[0] if names else None)
+    if not name:
+        raise RuntimeError('AVD 가 없음(emulator -list-avds)')
+    log('AVD %s 띄움(창 없이)' % name)
+    p = subprocess.Popen([emu, '-avd', name, '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'host', '-no-snapshot-save'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    AVD_STARTED.append(p)
+    t0 = time.time()
+    while time.time() - t0 < 300:
+        for ln in adb('devices').stdout.splitlines()[1:]:
+            c = ln.split()
+            if len(c) > 1 and c[0].startswith('emulator-') and c[1] == 'device':
+                if adb('-s', c[0], 'shell', 'getprop', 'sys.boot_completed').stdout.strip() == '1':
+                    return c[0]
+        time.sleep(3)
+    raise RuntimeError('AVD 부팅 시간 넘김(300 초)')
+
+
+def stop_avd():
+    for p in AVD_STARTED:
+        serial = os.environ.get('ANDROID_SERIAL')
+        if serial:
+            adb('emu', 'kill')
+        try:
+            p.wait(30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    AVD_STARTED.clear()
+
+
+def android_device(platform='android'):
+    """platform android = 실기기(USB), avd = 에뮬레이터(없으면 띄움). 고른 기기를 ANDROID_SERIAL 로 둠(adb 가 그것만 봄)."""
     lines = [ln.split() for ln in adb('devices', '-l').stdout.splitlines()[1:] if ln.strip()]
-    ok = [ln for ln in lines if len(ln) > 1 and ln[1] == 'device']
+    ok = [ln for ln in lines if len(ln) > 1 and ln[1] == 'device' and ln[0].startswith('emulator-') == (platform == 'avd')]
+    if not ok and platform == 'avd':
+        serial = start_avd()
+        ok = [[serial, 'device']]
     if not ok:
-        raise RuntimeError('USB 로 붙은 android 기기가 없음(adb devices)')
-    model = next((x[6:] for x in ok[0] if x.startswith('model:')), ok[0][0])
+        raise RuntimeError('USB 로 붙은 android 기기가 없음(adb devices) — 없으면 --platform avd')
+    os.environ['ANDROID_SERIAL'] = ok[0][0]
+    model = next((x[6:] for x in ok[0] if x.startswith('model:')), None) or adb('shell', 'getprop', 'ro.product.model').stdout.strip() or ok[0][0]
     gpu = adb('shell', 'getprop', 'ro.hardware.egl').stdout.strip()
     return model, gpu or '-'
 
@@ -1967,15 +2051,15 @@ def android_collect(test, b):
     return info
 
 
-def run_android(test, tools, snap, dev, build_times, runs):
+def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
     """android 한 시험의 기록: win vulkan 기준 그림과 vulkan·gles3 두 번씩(runs = {백엔드: android_collect})을 비교(웹과 같은 꼴)."""
     out = android_out(test)
     ref = os.path.join(out, 'ref')
     backends = [b for b in ANDROID_BACKENDS if b in runs]
-    prev = read_tsv(test.record_path('android'))
+    prev = read_tsv(test.record_path(platform))
     prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
     refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
-    tol, allow = android_tol(test)
+    tol, allow = android_tol(test) if platform == 'android' else (test.tol, test.allow)   # android_tol 은 S23 이 잰 것
     rows = [r for (b, _), r in prev_rows.items() if b not in backends]
     for b in backends:
         i1, i2 = runs[b]['run1'], runs[b]['run2']
@@ -2016,13 +2100,14 @@ def run_android(test, tools, snap, dev, build_times, runs):
                          'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base, 'tree': snap.tree[:12],
                          'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()})
     rows.sort(key=lambda r: (ANDROID_BACKENDS.index(r['backend']) if r['backend'] in ANDROID_BACKENDS else 9, r['image']))
-    head = {'testrec': '1', 'test': test.key, 'platform': 'android', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
+    head = {'testrec': '1', 'test': test.key, 'platform': platform, 'config': CONFIG, 'size': test.size, 'frames': test.frames,
             'tol': tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': allow, 'suite': test.line_hash, 'tree': snap.tree,
             'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'ref_device': dev[3],
             'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
-    write_tsv(test.record_path('android'), head, cols, rows)
+    head['mut'] = mut_summary(test, platform)
+    write_tsv(test.record_path(platform), head, cols, rows)
     shutil.rmtree(out, ignore_errors=True)
     return all(r['result'] == 'pass' for r in rows)
 
@@ -2032,7 +2117,7 @@ def cmd_android(a, snap):
     tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
     v = {}
     if a.select:
-        v = select_structure(tests, snap, StructureIndex(SourceMaps()), 'android')
+        v = select_structure(tests, snap, StructureIndex(SourceMaps()), a.platform)
         tests = [t for t in tests if v[t.key][0]]
         for t in tests:
             log('select(android): %s — %s%s' % (t.key, v[t.key][1], (' [백엔드 %s]' % ','.join(v[t.key][2])) if v[t.key][2] else ''))
@@ -2044,10 +2129,10 @@ def cmd_android(a, snap):
     if os.environ.get('YR_GPULOCK_HELD') != '1':
         lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
         names = [t.name for t in tests]
-        p = subprocess.run([tools['yr_gpulock']] + lock + ['--', sys.executable, os.path.abspath(__file__), 'run', '--platform', 'android']
+        p = subprocess.run([tools['yr_gpulock']] + lock + ['--', sys.executable, os.path.abspath(__file__), 'run', '--platform', a.platform]
                            + (['--select'] if a.select else []) + names)
         return p.returncode
-    model, gpu = android_device()
+    model, gpu = android_device(a.platform)
     pc = device()
     dev = (model, gpu, '-', pc[0])   # (기기, GPU, -, 기준 그림을 찍은 PC GPU)
     configure(False, tools)
@@ -2067,12 +2152,81 @@ def cmd_android(a, snap):
             log('ran   %-22s %s %.0fs' % (t.key + '.android', b, time.time() - s0))
     fails = []
     for t in tests:
-        ok = run_android(t, tools, snap, dev, build_times, runs[t.key])
+        ok = run_android(t, tools, snap, dev, build_times, runs[t.key], a.platform)
         log('%-5s %s' % ('ok' if ok else 'FAIL', t.key + '.android'))
         if not ok:
             fails.append(t.key)
-    log('끝(android %s): %d 시험, 실패 %d %s, %.0f 초' % (model, len(tests), len(fails), ' '.join(fails), time.time() - t0))
+    log('끝(%s %s): %d 시험, 실패 %d %s, %.0f 초' % (a.platform, model, len(tests), len(fails), ' '.join(fails), time.time() - t0))
+    stop_avd()
     return 1 if fails else 0
+
+
+# ------------------------------------------------------------------ 돌연변이 결과(spec-23 TR, 사용자 2026-11-15 "제안대로")
+# 실행기는 저장소에 넣지 않습니다(사용자 결정). 실행기가 낸 표를 `testrec.py mut <시험> <표>` 로 받아 시험마다 덮어씁니다.
+#   들어오는 표(탭, 머리 줄): file  line  op  result  [killed_by]
+#     result = killed · survived · timeout · build_fail
+#   tests/results/mut/<이름>.<플랫폼>.tsv: 위 칸 + 넣을 때의 그 파일 blob · tree · commit · date, 머리에 total·killed·survived·timeout·build_fail·score
+# 그 파일의 지금 blob 이 다르면 그 줄은 낡음(status 가 보임). select 는 돌연변이를 다시 돌리지 않습니다. 시험 기록 머리의 mut= 는 요약.
+MUT_RESULTS = ('killed', 'survived', 'timeout', 'build_fail')
+MUT_COLS = ['file', 'line', 'op', 'result', 'killed_by', 'blob', 'tree', 'commit', 'date']
+
+
+def mut_path(test, platform=PLATFORM):
+    return os.path.join(RESULTS, 'mut', '%s.%s.tsv' % (test.name, platform))
+
+
+def mut_summary(test, platform=PLATFORM):
+    """기록 머리의 mut= 칸: '잡음/전체' 와 낡은 줄 수. 표가 없으면 '-'."""
+    rec = read_tsv(mut_path(test, platform))
+    if not rec:
+        return '-'
+    rows = rec[2]
+    cur = blobs(sorted({r['file'] for r in rows}))
+    stale = sum(1 for r in rows if cur.get(r['file']) != r.get('blob'))
+    killed = sum(1 for r in rows if r.get('result') == 'killed')
+    return '%d/%d%s' % (killed, len(rows), (',stale %d' % stale) if stale else '')
+
+
+def cmd_mut(a):
+    t = find_test(a.test)
+    text = open(a.table, encoding='utf-8').read()
+    head_in, cols, rows = parse_tsv(text)
+    need = ['file', 'line', 'op', 'result']
+    if not cols or any(c not in cols for c in need):
+        raise RuntimeError('표 머리에 %s 가 있어야 함' % ', '.join(need))
+    bad = [r for r in rows if r.get('result') not in MUT_RESULTS]
+    if bad:
+        raise RuntimeError('result 는 %s 중 하나: %s' % ('·'.join(MUT_RESULTS), bad[0]))
+    snap = Snapshot()
+    try:
+        bl = blobs(sorted({r['file'] for r in rows}), write=True)
+        missing = sorted({r['file'] for r in rows} - set(bl))
+        if missing:
+            raise RuntimeError('저장소에 없는 파일: %s' % ', '.join(missing[:3]))
+        out = []
+        for r in rows:
+            out.append({'file': r['file'], 'line': r['line'], 'op': r['op'], 'result': r['result'], 'killed_by': r.get('killed_by') or '-',
+                        'blob': bl[r['file']], 'tree': snap.tree[:12], 'commit': snap.commit[:12] + ('+' if snap.dirty else ''),
+                        'date': datetime.date.today().isoformat()})
+        n = {k: sum(1 for r in out if r['result'] == k) for k in MUT_RESULTS}
+        head = {'testrec_mut': '1', 'test': t.key, 'platform': a.platform, 'total': len(out), 'killed': n['killed'], 'survived': n['survived'],
+                'timeout': n['timeout'], 'build_fail': n['build_fail'],
+                'score': '%.2f' % (n['killed'] / max(1, len(out) - n['build_fail'])), 'tree': snap.tree, 'commit': snap.commit,
+                'date': datetime.datetime.now().isoformat(timespec='seconds')}
+        write_tsv(mut_path(t, a.platform), head, MUT_COLS, out)
+    finally:
+        snap.close()
+    rec_path = t.record_path(a.platform)
+    rec = read_tsv(rec_path)
+    if rec:   # 시험 기록 머리의 요약만 고침(줄은 그대로)
+        rec[0]['mut'] = mut_summary(t, a.platform)
+        write_tsv(rec_path, rec[0], rec[1], rec[2])
+    log('%s: 돌연변이 %d — 잡음 %d · 살아남음 %d · 시간 넘김 %d · 빌드 실패 %d → %s' % (t.key, len(out), n['killed'], n['survived'], n['timeout'],
+                                                                     n['build_fail'], os.path.relpath(mut_path(t, a.platform), ROOT).replace('\\', '/')))
+    for r in out:
+        if r['result'] == 'survived':
+            log('  살아남음 %s:%s %s' % (r['file'], r['line'], r['op']))
+    return 0
 
 
 def cmd_status(a):
@@ -2092,6 +2246,9 @@ def cmd_status(a):
             chg = sorted({r['baseline'] for r in rec[2] if r.get('baseline') not in (None, 'same', '-')})
             state = '%s %s %s%s' % (res, rec[0].get('date', '?')[:10], rec[0].get('commit', '?')[:10], (' ' + ','.join(chg)) if chg else '')
         run = v[t.key]
+        ms = mut_summary(t)
+        if ms != '-':
+            state += ' mut ' + ms
         flags = ','.join(sorted(t.flags))
         log('%-22s %-40s %-6s %-14s %s' % (t.key, state, 'RUN' if run[0] else 'trust', '남은 것:' + ','.join(sorted({'android', 'web'} - set(other))) if t.kind == 'gpu' else '', flags))
     return 0
@@ -2121,7 +2278,7 @@ def main():
     r.add_argument('--no-cov', action='store_true', help='A 를 새로 뽑지 않음(select 가 믿을 근거가 낡음)')
     r.add_argument('--backends')
     r.add_argument('--audit', action='store_true', help='감사: 구조가 믿던 시험까지 전부 돌려, 믿었는데 바뀐 것(놓침)과 넣을 needs 를 보고')
-    r.add_argument('--platform', choices=['win', 'web', 'android'], default='win',
+    r.add_argument('--platform', choices=['win', 'web', 'android', 'avd'], default='win',
                    help='web: gpu 시험을 webgl·webgpu 로(헤드리스 Edge), android: USB 기기의 vulkan·gles3 앱으로 — 둘 다 win vulkan 그림과 비교')
     r.add_argument('--no-trust', action='store_true', help='돌림/믿음 표를 쓰지 않음(이분 워크트리 안)')
     w = sub.add_parser('why', help='실패·changed 시험 하나의 원인 좁히기')
@@ -2132,15 +2289,19 @@ def main():
     s = sub.add_parser('select')
     s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
-    s.add_argument('--platform', choices=['win', 'web', 'android'], default='win')
+    s.add_argument('--platform', choices=['win', 'web', 'android', 'avd'], default='win')
     s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
     sg = sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     sg.add_argument('--staged', action='store_true', help='커밋에 올라간 파일만(pre-commit 훅)')
+    mu = sub.add_parser('mut', help='돌연변이 실행기가 낸 표를 받아 tests/results/mut/<이름>.<플랫폼>.tsv 로(덮어씀)')
+    mu.add_argument('test')
+    mu.add_argument('table', help='탭 표: file line op result [killed_by], result = killed·survived·timeout·build_fail')
+    mu.add_argument('--platform', choices=['win', 'web', 'android', 'avd'], default='win')
     st = sub.add_parser('status')
     st.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     a = ap.parse_args()
     try:
-        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'why': cmd_why, 'structure': cmd_structure}[a.cmd](a)
+        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'why': cmd_why, 'mut': cmd_mut, 'structure': cmd_structure}[a.cmd](a)
     except RuntimeError as e:
         log('[testrec] %s' % e)
         return 2
