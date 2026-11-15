@@ -13,19 +13,19 @@ namespace yr {
 
     struct UpdateSlot{
         Updatee* owner{};                   // nullptr = 묘비
-        std::chrono::nanoseconds period{};
-        std::chrono::nanoseconds due{};     // 다음 실행 시각(절대)
+        Duration period{};
+        Duration due{};     // 다음 실행 시각(절대)
         int priority{};
         uint32_t seq{};                     // 등록 순. 전순서의 최종 결정자
     };
 
     namespace {
-        using ns = std::chrono::nanoseconds;
+        using ns = Duration;
 
         // 튜닝값. 계약이 아니라서 밖으로 내보내지 않습니다.
-        constexpr ns BASE_TICK{1'000'000};      // 주기 양자화 기준 (1ms)
-        constexpr ns MAX_DT{250'000'000};       // 죽음의 나선 방지용 전역 상한 (250ms)
-        constexpr ns IDLE_INTERVAL{16'666'667}; // 표시가 없을 때 쉬는 최대 간격 (60Hz)
+        constexpr ns BASE_TICK = Duration::ns(1'000'000);      // 주기 양자화 기준 (1ms)
+        constexpr ns MAX_DT = Duration::ns(250'000'000);       // 죽음의 나선 방지용 전역 상한 (250ms)
+        constexpr ns IDLE_INTERVAL = Duration::ns(16'666'667); // 표시가 없을 때 쉬는 최대 간격 (60Hz)
 
         ns logicalNow{};        // 지금 실행 중인 호출의 논리 시각. 호출 밖에서는 마지막 프레임의 끝.
         uint32_t nextSeq = 0;
@@ -66,8 +66,8 @@ namespace yr {
         // 양자화는 내림. 주기가 의도보다 길어지는 것보다 짧아지는 쪽이 예측하기 쉽습니다.
         ns quantize(ns p){
             if(p <= ns::zero()) return ns::zero();
-            ns q = (p / BASE_TICK) * BASE_TICK;
-            return q.count() ? q : BASE_TICK;   // 1틱 미만은 1틱으로
+            ns q = BASE_TICK * (p / BASE_TICK);
+            return q.nanoseconds() ? q : BASE_TICK;   // 1틱 미만은 1틱으로
         }
     }
 
@@ -102,7 +102,7 @@ namespace yr {
 
     void Updator::update(ns dt){
         checkThread("Updator::update");
-        const auto wallStart = std::chrono::steady_clock::now();
+        const TimePoint wallStart = TimePoint::now();
         noPresent = false;
         if(dt < ns::zero()) dt = ns::zero();
         if(dt > MAX_DT)     dt = MAX_DT;          // 전역 클램프
@@ -164,7 +164,7 @@ namespace yr {
             }
             auto until = wallStart + IDLE_INTERVAL;
             if(!heap.empty()){
-                const auto next = std::chrono::steady_clock::now() + (heap.front()->due - logicalNow);
+                const TimePoint next = TimePoint::now() + (heap.front()->due - logicalNow);
                 if(next < until) until = next;
             }
             detail::FrameWait wait;   // 프레임 통계의 대기(yr_frame_stats.h)

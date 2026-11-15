@@ -33,7 +33,6 @@
 // 실패하면 그 사슬은 그 자리에서 옛 것으로 되돌립니다. 맞바꾸기는 T 의 이동 대입(세 번 옮겨 맞바꿈), 로더가 replace 를 두었으면
 // 그것이고, 둘 다 없거나 STREAMED 면 NOT_RELOADABLE 입니다. reattachPack 은 관리자의 일을 다 끝낸 뒤 팩의 표를 다시 읽습니다.
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include "yr_unique_ptr.h"
@@ -41,6 +40,7 @@
 #include <utility>
 #include "yr_array.h"
 #include "yr_string.h"
+#include "yr_time.h"
 
 #include "yr_pack_format.h"
 #include "yr_shared_ptr.h"
@@ -100,12 +100,12 @@ namespace yr {
         enum class Kind : uint32_t { FRAMES, TIME };
         Kind kind;
         int64_t frames;
-        std::chrono::nanoseconds time;
+        Duration time;
         /// 기다릴 프레임 안 우선도(yr_update_priority.h).
         int priority;
 
         static AssetDeadline afterFrames(int64_t n, int priority) { return { Kind::FRAMES, n, {}, priority }; }
-        static AssetDeadline afterTime(std::chrono::nanoseconds t, int priority) { return { Kind::TIME, 0, t, priority }; }
+        static AssetDeadline afterTime(Duration t, int priority) { return { Kind::TIME, 0, t, priority }; }
     };
 
     /// 형식 로더 계약(아래 정의의 머리 주석).

@@ -8,7 +8,6 @@
 //   overflow  알림 버퍼가 넘침(ERROR_NOTIFY_ENUM_DIR·0 바이트) — 무엇이 바뀌었는지 모르므로 모든 팩을 바뀐 것으로 봅니다.
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <thread>

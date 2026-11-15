@@ -37,10 +37,10 @@
 #include "yr_map.h"
 #include "yr_font_format.h"
 #include "yr_string.h"
+#include "yr_time.h"
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -528,7 +528,7 @@ namespace yrfb {
     }
 
     bool bake(const Args& args, yr::Array<uint8_t>* fileOut, yr::Array<yr::String>* deps) {
-        const auto t0 = std::chrono::steady_clock::now();
+        const auto t0 = yr::TimePoint::now();
         Settings st;
         yr::Array<uint32_t> codepoints;
         if(!parseSettings(args.input, &st, &codepoints)) { return false; }
@@ -905,7 +905,7 @@ namespace yrfb {
         h.fileSize = uint32_t(o.size());
         std::memcpy(o.data(), &h, sizeof(h));
 
-        const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double sec = (yr::TimePoint::now() - t0).seconds();
         std::printf("%s: 글리프 %u(코드 포인트 %zu, 없음 %zu), 커닝 %zu, 세로 대체 %zu, 굽기 %zu, 페이지 %zu, %zu 바이트, %.2f 초\n",
                     args.output.cStr(), glyphCount, cpTable.size(), missing.size(), kernTable.size(), subTable.size(),
                     strikeTable.size(), pages.size(), o.size(), sec);

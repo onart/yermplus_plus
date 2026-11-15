@@ -64,15 +64,15 @@ namespace yr {
     }
 
     struct ManagerManager::ReapPass final : Updatee {
-        ReapPass() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_REAP) {}
+        ReapPass() : Updatee(Duration::zero(), PRIORITY_REAP) {}
     private:
-        void update(std::chrono::nanoseconds) override { ManagerManager::reapAll(); }
+        void update(Duration) override { ManagerManager::reapAll(); }
     };
 
     struct ManagerManager::TrimPass final : Updatee {
-        TrimPass() : Updatee(std::chrono::milliseconds(TRIM_PERIOD_MS), PRIORITY_TRIM) {}
+        TrimPass() : Updatee(Duration::ms(TRIM_PERIOD_MS), PRIORITY_TRIM) {}
     private:
-        void update(std::chrono::nanoseconds) override { ManagerManager::trimAll(); }
+        void update(Duration) override { ManagerManager::trimAll(); }
     };
 
     ManagerManager::ReapPass* ManagerManager::reapPass = nullptr;

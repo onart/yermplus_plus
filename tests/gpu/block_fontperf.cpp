@@ -17,7 +17,6 @@
 #include "../../src/font/yr_glyph_run.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -118,9 +117,9 @@ namespace yr {
             }
 
             void update(uint32_t frame) override {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 if (frame > 1) {
-                    const double interval = std::chrono::duration<double, std::milli>(now - last).count();
+                    const double interval = ((now - last).seconds() * 1e3);
                     const uint32_t f = frame - 1;   // 간격은 앞 프레임의 몫
                     if (f > WARM && f <= 40) { frameEmpty.pushBack(interval); }
                     else if (f > 40 + WARM && f <= 80) { frameStatic.pushBack(interval); }
@@ -141,15 +140,15 @@ namespace yr {
                 }
                 else if (frame == 41) { failed = !(relayout(0) && updateRuns()) || failed; }
                 else if (frame > 80 && frame <= 120) {
-                    const auto t0 = std::chrono::steady_clock::now();
+                    const auto t0 = TimePoint::now();
                     const bool ok = relayout(int(frame & 1));
-                    const auto t1 = std::chrono::steady_clock::now();
+                    const auto t1 = TimePoint::now();
                     const bool ok2 = ok && updateRuns();
-                    const auto t2 = std::chrono::steady_clock::now();
+                    const auto t2 = TimePoint::now();
                     if (!ok2) { failed = true; }
                     if (frame > 80 + WARM) {
-                        layoutMs.pushBack(std::chrono::duration<double, std::milli>(t1 - t0).count());
-                        updateMs.pushBack(std::chrono::duration<double, std::milli>(t2 - t1).count());
+                        layoutMs.pushBack(((t1 - t0).seconds() * 1e3));
+                        updateMs.pushBack(((t2 - t1).seconds() * 1e3));
                     }
                 }
             }
@@ -189,22 +188,22 @@ namespace yr {
             Transform2D<> camT;
             Scene2D<> scene;
             View2D view;
-            std::chrono::steady_clock::time_point last;
+            TimePoint last;
             Array<double> frameEmpty, frameStatic, frameUpdate, layoutMs, updateMs;
             struct Own { FontPerfBlock* self; int phase; };
-            std::chrono::steady_clock::time_point phaseStart[3];
+            TimePoint phaseStart[3];
             double perFrame[3] = {};
             CopyTarget tiny;
             Own own[3] = {};
             uint32_t pending = 0, done = 0;
 
             static void onOwn(const ReadbackResult& r, void* user) {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const Own* o = static_cast<const Own*>(user);
                 FontPerfBlock* self = o->self;
                 --self->pending;
                 if (r.result != GfxResult::OK) { YR_LOG("[fontperf] own readback %d failed\n", o->phase); self->failed = true; return; }
-                self->perFrame[o->phase] = std::chrono::duration<double, std::milli>(now - self->phaseStart[o->phase]).count() / double(40 - WARM);
+                self->perFrame[o->phase] = ((now - self->phaseStart[o->phase]).seconds() * 1e3) / double(40 - WARM);
                 ++self->done;
             }
             bool failed = false;

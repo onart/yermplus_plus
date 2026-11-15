@@ -21,11 +21,11 @@ for /f "usebackq tokens=*" %%i in (`call "%VSWHERE%" -latest -property installat
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 :have_vc
 
-set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /I"%FRAMESTATS_SRC%""
+set "FLAGS=/nologo /std:c++17 /utf-8 /W4 /WX /permissive- /EHs-c- /D_HAS_EXCEPTIONS=0 /I"%FRAMESTATS_SRC%" /I"%ROOT%\src\core""
 if "%MODE%"=="release" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="mut" set "FLAGS=%FLAGS% /O2 /MT"
 if "%MODE%"=="asan" set "FLAGS=%FLAGS% /O1 /MT /Zi /fsanitize=address"
-cl %FLAGS% /Fe:"%OUT%\test_framestats.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_framestats.cpp" "%FRAMESTATS_SRC%\yr_frame_stats.cpp" || exit /b 1
+cl %FLAGS% /Fe:"%OUT%\test_framestats.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_framestats.cpp" "%FRAMESTATS_SRC%\yr_frame_stats.cpp" "%ROOT%\src\core\yr_time.cpp" || exit /b 1
 if "%MODE%"=="mut" exit /b 0
 "%OUT%\test_framestats.exe"
 exit /b %ERRORLEVEL%

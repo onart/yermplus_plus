@@ -18,7 +18,6 @@
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include "../../src/core/yr_unique_ptr.h"
@@ -323,12 +322,12 @@ namespace yr {
             }
 
             void update(uint32_t frame) override {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const uint32_t n = uint32_t(configs.size());
                 if (frame > 1) {
                     const uint32_t f = frame - 1;   // 간격은 앞 프레임의 몫
                     const uint32_t p = (f - 1) / PHASE;
-                    if (p < n && (f - 1) % PHASE >= WARM) { configs[p].ticks.pushBack(std::chrono::duration<double, std::milli>(now - last).count()); }
+                    if (p < n && (f - 1) % PHASE >= WARM) { configs[p].ticks.pushBack(((now - last).seconds() * 1e3)); }
                 }
                 last = now;
                 if (frame == 0) { return; }
@@ -366,7 +365,7 @@ namespace yr {
                 bool clusters = false;
                 uint32_t lights = 0;   // 방향광 1 + 점광 lights − 1
                 bool ok = true;
-                std::chrono::steady_clock::time_point start;
+                TimePoint start;
                 Array<double> ticks;
                 double msPerFrame = 0;
             };
@@ -382,7 +381,7 @@ namespace yr {
             Array<Config> configs;
             Array<Own> own;
             CopyTarget tiny;
-            std::chrono::steady_clock::time_point last;
+            TimePoint last;
             uint32_t pending = 0, done = 0;
             bool failed = false;
             bool merged = false;
@@ -397,13 +396,13 @@ namespace yr {
             }
 
             static void onOwn(const ReadbackResult& r, void* user) {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const Own* o = static_cast<const Own*>(user);
                 DeferredPerfBlock* self = o->self;
                 --self->pending;
                 if (r.result != GfxResult::OK) { YR_LOG("[deferredperf] own readback %u failed\n", o->phase); self->failed = true; return; }
                 Config& c = self->configs[o->phase];
-                c.msPerFrame = std::chrono::duration<double, std::milli>(now - c.start).count() / double(PHASE - WARM);
+                c.msPerFrame = ((now - c.start).seconds() * 1e3) / double(PHASE - WARM);
                 ++self->done;
             }
         };

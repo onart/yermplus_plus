@@ -43,7 +43,7 @@ namespace yr::tool {
 
         class HostApp final : public Updatee, public PassRecorder {
         public:
-            HostApp() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER - 1) {
+            HostApp() : Updatee(Duration::zero(), PRIORITY_RENDER - 1) {
                 Context::callOnTerminate([this] { delete this; });
             }
 
@@ -58,7 +58,7 @@ namespace yr::tool {
 
             void record(RenderPass& pass) override { renderer.record(pass, list); }
 
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 if (closed) { return; }
                 if (!built) {
                     built = true;

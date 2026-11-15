@@ -13,7 +13,6 @@
 #include "yr_update_priority.h"
 
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -468,9 +467,9 @@ namespace yr {
         /// periodMS != NEVER 인 Manager 가 상속합니다. 스케줄러가 부르는 update 를 tickAll 로 넘깁니다.
         template<class Derived, uint32_t periodMS, int priority>
         struct Ticker : Updatee {
-            Ticker() : Updatee(std::chrono::milliseconds(periodMS), priority) {}
+            Ticker() : Updatee(Duration::ms(periodMS), priority) {}
         private:
-            void update(std::chrono::nanoseconds dt) override { static_cast<Derived*>(this)->tickAll(dt); }
+            void update(Duration dt) override { static_cast<Derived*>(this)->tickAll(dt); }
         };
         /// 빈 기반 클래스라 크기가 붙지 않습니다(멤버였다면 C++17 에서 1바이트).
         struct NoTicker {};
@@ -857,9 +856,9 @@ namespace yr {
         // ---- 스케줄러 쪽 진입점 ----------------------------------------------------
 
         /// 전 원소의 T::update. 이번 순회 도중 붙은 것은 다음 순회부터 돕니다.
-        void tickAll(std::chrono::nanoseconds dt) {
+        void tickAll(Duration dt) {
             if constexpr (HAS_UPDATE) {
-                const size_t step = static_cast<size_t>(dt.count());
+                const size_t step = static_cast<size_t>(dt.nanoseconds());
                 const size_t n = dense.size();
                 ++busy;
                 for (size_t i = 0; i < n;) {

@@ -117,9 +117,9 @@ namespace yr {
             }
 
         private:
-            FrameTrigger() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER) {}
+            FrameTrigger() : Updatee(Duration::zero(), PRIORITY_RENDER) {}
 
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 running = true;
                 // 등록 순서대로. 도중에 붙은 싱크는 다음 프레임부터(크기를 먼저 잡음).
                 // 하나도 표시하지 않았으면 Updator 에 알려 프레임 끝에 쉬게 합니다(최소화 등으로
@@ -174,9 +174,9 @@ namespace yr {
             }
 
         private:
-            ReadbackPump() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_READBACK) {}
+            ReadbackPump() : Updatee(Duration::zero(), PRIORITY_READBACK) {}
 
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 detail::flushReadbackFailures();
                 detail::pollReadbacks();
                 if(waitingTickets.empty()){ inst = nullptr; delete this; }   // 자기 update 안의 파괴는 안전(설계 01)

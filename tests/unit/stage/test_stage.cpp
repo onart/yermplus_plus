@@ -196,7 +196,7 @@ static void registerAll(StageRegistry* r) {
 
 /// 수거 패스를 돌립니다(죽은 엔티티의 컴포넌트가 떨어짐).
 static void reap() {
-    for (int i = 0; i < 3; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
 }
 
 static size_t liveParts() {
@@ -747,7 +747,7 @@ static void testAsyncLoad(AssetManager& assets, const StageRegistry& reg) {
     Stage s;
     const AssetOrder o = s.load(assets, "prefabs/door.yrstage", reg);
     CHECK(o != 0 || s.state() == Stage::State::READY);
-    for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(Duration::ms(1)); }
     CHECK(s.state() == Stage::State::READY);
     CHECK(s.find(StageKey("hinge")).isAlive());
     // 로드 중에 내리면 주문 취소, 아무것도 놓이지 않음
@@ -756,7 +756,7 @@ static void testAsyncLoad(AssetManager& assets, const StageRegistry& reg) {
     CHECK(co != 0 && c.state() == Stage::State::LOADING);
     c.unload();
     assets.wait(co);   // 취소된 주문은 그냥 돌아옴. 취소가 빠졌다면 여기서 c 에 놓임
-    for (int i = 0; i < 50; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 50; ++i) { Updator::update(Duration::ms(1)); }
     CHECK(c.state() == Stage::State::UNLOADED && c.nodeCount() == 0);
 }
 
@@ -813,7 +813,7 @@ static void testAssetFields(AssetManager& assets, const StageRegistry& reg) {
         CHECK(o != 0 && s.state() == Stage::State::LOADING);
         assets.wait(o);
         CHECK(s.state() == Stage::State::LOADING && s.nodeCount() == 0 && s.stats().assetOrders == 1);
-        for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+        for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(Duration::ms(1)); }
         CHECK(s.state() == Stage::State::READY && s.find(StageKey("z")).getComponent<Sign, NEVER>()->front->text == "late");
         // 다시 load 는 바쁨
         CHECK(s.load(assets, "assets/async.yrstage", reg) == 0 && s.lastReason() == Stage::Reason::BUSY);
@@ -828,8 +828,8 @@ static void testAssetFields(AssetManager& assets, const StageRegistry& reg) {
         // 바로 다른 장을 올림: 취소되지 않은 옛 주문이 새 슬롯에 들어오면 값이 틀어짐
         const AssetOrder o2 = c.load(assets, "assets/after.yrstage", reg);
         assets.wait(o2);
-        for (int i = 0; i < 2000 && c.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
-        for (int i = 0; i < 100; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+        for (int i = 0; i < 2000 && c.state() == Stage::State::LOADING; ++i) { Updator::update(Duration::ms(1)); }
+        for (int i = 0; i < 100; ++i) { Updator::update(Duration::ms(1)); }
         const auto w = c.find(StageKey("w")).getComponent<Sign, NEVER>();
         CHECK(c.state() == Stage::State::READY && w && w->front && w->front->text == "after" && c.failures() == 0);
         c.unload();

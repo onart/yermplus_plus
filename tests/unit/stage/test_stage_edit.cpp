@@ -92,7 +92,7 @@ static void registerAll(StageRegistry* r) {
 }
 
 static void reap() {
-    for (int i = 0; i < 3; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
 }
 
 static StageRecord parseOk(const char* text) {
@@ -527,7 +527,7 @@ static void testEditingMarker() {
         Stage s;
         CHECK(s.place(parseOk(text), edit));
         CHECK(g_ready == 0 && g_builtinReady == 1);
-        for (int i = 0; i < 4; ++i) { Updator::update(std::chrono::milliseconds(16)); }
+        for (int i = 0; i < 4; ++i) { Updator::update(Duration::ms(16)); }
         CHECK(g_ticks == 0);
         // 칸은 그대로 놓이고 읽힘(NEVER 판 컴포넌트)
         CHECK(s.find(StageKey("t")).getComponent<Ticker, NEVER>() && s.find(StageKey("t")).getComponent<Ticker, NEVER>()->n == 5);
@@ -537,7 +537,7 @@ static void testEditingMarker() {
         Stage s;
         CHECK(s.place(parseOk(R"({ "stage": 1, "nodes": [ { "key": "t", "parts": [ { "type": "Ticker", "n": 5 } ] } ] })"), plain));
         CHECK(g_ready == 1);
-        for (int i = 0; i < 4; ++i) { Updator::update(std::chrono::milliseconds(16)); }
+        for (int i = 0; i < 4; ++i) { Updator::update(Duration::ms(16)); }
         CHECK(g_ticks > 0);
     }
     reap();

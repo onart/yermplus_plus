@@ -133,7 +133,7 @@ namespace yr::tool {
 
     void RequestQueue::push(uint64_t client, String line, CommandSource source) {
         std::lock_guard<std::mutex> lock(mutex_);
-        items_.pushBack(Item{ client, std::move(line), source, std::chrono::steady_clock::now() });
+        items_.pushBack(Item{ client, std::move(line), source, TimePoint::now() });
     }
 
     void RequestQueue::drain(Array<Item>* out) {
@@ -156,7 +156,7 @@ namespace yr::tool {
         return s == CommandSource::CLI ? "cli" : s == CommandSource::MCP ? "mcp" : "human";
     }
 
-    void Requests::submit(String line, CommandSource source, std::chrono::steady_clock::time_point arrived, Done done) {
+    void Requests::submit(String line, CommandSource source, TimePoint arrived, Done done) {
         Waiting w;
         w.parsed = Request::parse(line, source, &w.request, &w.parseError);
         w.arrived = arrived;
@@ -164,7 +164,7 @@ namespace yr::tool {
         waiting_.pushBack(std::move(w));
     }
 
-    void Requests::pump(std::chrono::steady_clock::time_point now) {
+    void Requests::pump(TimePoint now) {
         auto hex = [](uint64_t v) {
             char b[17];
             std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(v));
@@ -255,7 +255,7 @@ namespace yr::tool {
                         continue;
                     }
                     if (w.request.waitsForHuman() && host_.humanEditing()) {
-                        if (std::chrono::duration<float>(now - w.arrived).count() <= humanWaitSeconds) {
+                        if (float((now - w.arrived).seconds()) <= humanWaitSeconds) {
                             blocked = true;
                             ++i;
                             continue;

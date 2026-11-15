@@ -111,6 +111,7 @@ add_executable(yr_fontbake
     ${YRFB_ENGINE_CORE}/yr_log.cpp
     ${YRFB_ENGINE_CORE}/yr_map.cpp
     ${YRFB_ENGINE_CORE}/yr_string.cpp
+    ${YRFB_ENGINE_CORE}/yr_time.cpp
 )
 target_include_directories(yr_fontbake PRIVATE ${YRFB_ENGINE_FONT} ${YRFB_ENGINE_CORE})
 target_include_directories(yr_fontbake SYSTEM PRIVATE ${YRFB_EXT}/stb)

@@ -1,6 +1,7 @@
 #include "yr_tool_watch.h"
 
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_time.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -40,7 +41,7 @@ namespace yr::tool {
             HANDLE stop = HANDLE(stopEvent_);
             Batch pending;
             bool any = false;
-            std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+            TimePoint last = TimePoint::now();
             const std::filesystem::path base = std::filesystem::u8path(folder_.cStr());
             bool reading = first, alive = first;
             while (alive) {
@@ -55,7 +56,7 @@ namespace yr::tool {
                 // 모은 것이 있으면 조용한 동안만 기다림
                 DWORD timeout = INFINITE;
                 if (any) {
-                    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - last).count();
+                    const auto since = (TimePoint::now() - last).milliseconds();
                     timeout = since >= QUIET_MS ? 0 : DWORD(QUIET_MS - since);
                 }
                 HANDLE waits[2] = { ov->hEvent, stop };
@@ -79,7 +80,7 @@ namespace yr::tool {
                 }
                 if (bytes == 0) {
                     pending.overflow = true;   // 버퍼가 넘쳐 무엇이 바뀌었는지 모름
-                    last = std::chrono::steady_clock::now();
+                    last = TimePoint::now();
                     any = true;
                     continue;
                 }
@@ -94,13 +95,13 @@ namespace yr::tool {
                         if (ext == L".yrpack") {
                             String full((base / rel).u8string().c_str());
                             if (std::find(pending.packs.begin(), pending.packs.end(), full) == pending.packs.end()) { pending.packs.pushBack(std::move(full)); }
-                            last = std::chrono::steady_clock::now();   // 볼 것만 조용한 창을 늘림(다른 파일은 묶음을 만들지 않음)
+                            last = TimePoint::now();   // 볼 것만 조용한 창을 늘림(다른 파일은 묶음을 만들지 않음)
                             any = true;
                         }
                         else if (ext == L".yrstage" || ext == L".yrsh" || ext == L".yrpipe") {
                             String r(rel.generic_u8string().c_str());
                             if (std::find(pending.later.begin(), pending.later.end(), r) == pending.later.end()) { pending.later.pushBack(std::move(r)); }
-                            last = std::chrono::steady_clock::now();
+                            last = TimePoint::now();
                             any = true;
                         }
                     }

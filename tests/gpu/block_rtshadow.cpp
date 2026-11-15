@@ -20,7 +20,6 @@
 #include "subpass_full_vert_yrsh.h"
 #include "subpass_blit_frag_yrsh.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -134,9 +133,9 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 if (skipped) { return; }
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 if (frame >= 2) {
-                    const double ms = std::chrono::duration<double, std::milli>(now - lastTick).count();
+                    const double ms = ((now - lastTick).seconds() * 1e3);
                     if (frame <= 3) { firstFrames[frame - 2] = ms; }
                     if (frame >= 12) { sumMs += ms; ++sumCount; }
                 }
@@ -242,7 +241,7 @@ namespace yr {
             UniquePtr<Transform3D<>[]> scatterT;
             UniquePtr<RenderItem3D<>[]> scatterItems;
             Array<Mesh> scatterMeshes;
-            std::chrono::steady_clock::time_point lastTick;
+            TimePoint lastTick;
             double firstFrames[2] = { 0, 0 }, sumMs = 0;
             uint32_t sumCount = 0;
 

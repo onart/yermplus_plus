@@ -13,7 +13,6 @@
 #include "msaa_vert_yrsh.h"
 #include "msaa_frag_yrsh.h"
 
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
@@ -97,7 +96,7 @@ namespace yr {
             }
 
             void update(uint32_t frame) override {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const uint32_t n = uint32_t(configs.size());
                 if(frame == 0) return;
                 const uint32_t p = (frame - 1) / PHASE, in = (frame - 1) % PHASE;
@@ -131,7 +130,7 @@ namespace yr {
                 UniquePtr<PassGraph> node;
                 CopyTarget tiny;
                 uint64_t bytes = 0;
-                std::chrono::steady_clock::time_point start;
+                TimePoint start;
                 double msPerFrame = 0;
             };
             struct Own { MsaaPerfBlock* self; uint32_t phase; };
@@ -167,13 +166,13 @@ namespace yr {
             }
 
             static void onOwn(const ReadbackResult& r, void* user) {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const Own* o = static_cast<const Own*>(user);
                 MsaaPerfBlock* self = o->self;
                 --self->pending;
                 if(r.result != GfxResult::OK) { YR_LOG("[msaaperf] own readback %u failed\n", o->phase); self->failed = true; return; }
                 Config& c = *self->configs[o->phase];
-                c.msPerFrame = std::chrono::duration<double, std::milli>(now - c.start).count() / double(PHASE - WARM);
+                c.msPerFrame = ((now - c.start).seconds() * 1e3) / double(PHASE - WARM);
                 ++self->done;
             }
         };

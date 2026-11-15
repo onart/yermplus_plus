@@ -52,7 +52,7 @@ namespace yr::detail {
             bool hasDeadline = false;
             AssetDeadline deadline{};
             int64_t frameAt = 0;
-            std::chrono::nanoseconds timeAt{};
+            Duration timeAt{};
             bool complete = false;           // 결과가 정해짐(아직 안 넣음)
             ErasedRef* ref = nullptr;
             AssetLoadResult result = AssetLoadResult::OK;
@@ -87,9 +87,9 @@ namespace yr::detail {
 
         class Pump final : public Updatee {
         public:
-            explicit Pump(Impl* impl) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_ASSET), impl(impl) {}
+            explicit Pump(Impl* impl) : Updatee(Duration::zero(), PRIORITY_ASSET), impl(impl) {}
         private:
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 ++impl->frame;
                 impl->core->pump();
                 if (impl->idle()) {
@@ -102,9 +102,9 @@ namespace yr::detail {
 
         class Watcher final : public Updatee {
         public:
-            Watcher(Impl* impl, int priority) : Updatee(std::chrono::nanoseconds::zero(), priority), impl(impl), priority(priority) {}
+            Watcher(Impl* impl, int priority) : Updatee(Duration::zero(), priority), impl(impl), priority(priority) {}
         private:
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 if (!impl->checkDeadlines(priority)) {
                     impl->watchers.erase(priority);
                     delete this;
@@ -751,7 +751,7 @@ namespace yr::detail {
         bool checkDeadlines(int priority) {
             Array<AssetOrder> due;
             bool any = false;
-            const std::chrono::nanoseconds now = Updator::now();
+            const Duration now = Updator::now();
             for (const auto& kv : orders) {
                 const Order* o = kv.second.get();
                 if (!o->hasDeadline || o->deadline.priority != priority) { continue; }

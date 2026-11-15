@@ -30,7 +30,6 @@
 #include "../../src/math/yr_projection.h"
 #include "../unit/raymask/yr_raymask_model.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,7 +53,7 @@ namespace yr {
                 uint32_t lights;
                 RayShadowMaskResolution resolution;
                 Cull cull;
-                std::chrono::steady_clock::time_point start;
+                TimePoint start;
                 double msPerFrame = 0;
                 uint32_t counter[2] = { 0, 0 };
                 uint32_t counted = 0;     // 읽은 카운터 수(2 면 광선 수가 있음)
@@ -129,7 +128,7 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 if (skipped || frame == 0) { return; }
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const uint32_t n = uint32_t(configs.size());
                 const uint32_t p = (frame - 1) / PHASE, in = (frame - 1) % PHASE;
                 if (in == 0 && p < n) { apply(configs[p]); }
@@ -209,7 +208,7 @@ namespace yr {
                 Config& c = self->configs[o->config];
                 if (r.result != GfxResult::OK) { self->failed = true; return; }
                 if (o->slot < 0) {
-                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c.start).count();
+                    const double ms = ((TimePoint::now() - c.start).seconds() * 1e3);
                     c.msPerFrame = ms / double(TIMED);
                     c.done = true;
                     return;

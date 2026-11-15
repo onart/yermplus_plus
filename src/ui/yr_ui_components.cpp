@@ -8,7 +8,6 @@
 #include "../core/yr_log.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2279,7 +2278,7 @@ namespace yr::ui {
             dragOut_ = false;
             const bool parentRow = items_[item].first != NONE;
             const float ax = float(depths_[row]) * indent_;
-            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            const double now = TimePoint::now().sinceEpoch().seconds();
             if (parentRow && lx >= ax && lx < ax + indent_) { setExpanded(item, !items_[item].expanded); }
             else {
                 if (parentRow && item == lastPressItem_ && now - lastPressTime_ < 0.4) {

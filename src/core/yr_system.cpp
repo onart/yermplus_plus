@@ -1,5 +1,6 @@
 #include "yr_system.h"
 
+#include <chrono>
 #include <thread>
 
 #if defined(YR_PLATFORM_WINDOWS)
@@ -26,29 +27,34 @@ namespace yr {
         };
 
         /// 고해상도 타이머로 d 만큼 잡니다. 타이머가 없으면 false.
-        bool waitHighRes(std::chrono::nanoseconds d) {
+        bool waitHighRes(Duration d) {
             thread_local HighResTimer timer;
             if(!timer.handle) return false;
             LARGE_INTEGER due;
-            due.QuadPart = -static_cast<LONGLONG>((d.count() + 99) / 100);   // 음수 = 상대 시간, 100ns 단위(올림)
+            due.QuadPart = -static_cast<LONGLONG>((d.nanoseconds() + 99) / 100);   // 음수 = 상대 시간, 100ns 단위(올림)
             if(!SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) return false;
             WaitForSingleObject(timer.handle, INFINITE);
             return true;
         }
     }
 
-    void sleepUntil(std::chrono::steady_clock::time_point until) {
-        const auto d = until - std::chrono::steady_clock::now();
-        if(d <= decltype(d)::zero()) return;
-        if(!waitHighRes(std::chrono::duration_cast<std::chrono::nanoseconds>(d))) std::this_thread::sleep_until(until);
+    void sleepUntil(TimePoint until) {
+        const Duration d = until - TimePoint::now();
+        if(d <= Duration::zero()) return;
+        if(!waitHighRes(d)) std::this_thread::sleep_for(std::chrono::nanoseconds(d.nanoseconds()));
     }
 
-    void sleepFor(std::chrono::nanoseconds duration) {
-        if(duration <= std::chrono::nanoseconds::zero()) return;
-        if(!waitHighRes(duration)) std::this_thread::sleep_for(duration);
+    void sleepFor(Duration duration) {
+        if(duration <= Duration::zero()) return;
+        if(!waitHighRes(duration)) std::this_thread::sleep_for(std::chrono::nanoseconds(duration.nanoseconds()));
     }
 #else
-    void sleepUntil(std::chrono::steady_clock::time_point until) { std::this_thread::sleep_until(until); }
-    void sleepFor(std::chrono::nanoseconds duration) { std::this_thread::sleep_for(duration); }
+    void sleepUntil(TimePoint until) {
+        const Duration d = until - TimePoint::now();
+        if(d > Duration::zero()) std::this_thread::sleep_for(std::chrono::nanoseconds(d.nanoseconds()));
+    }
+    void sleepFor(Duration duration) {
+        if(duration > Duration::zero()) std::this_thread::sleep_for(std::chrono::nanoseconds(duration.nanoseconds()));
+    }
 #endif
 }

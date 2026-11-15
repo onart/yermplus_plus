@@ -28,7 +28,6 @@
 #include "yr_gputest_mesh_yrpack.h"
 #include "yr_gputest_stages_yrpack.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -257,7 +256,7 @@ namespace yr {
 
             /// 모델 → 메시·머티리얼(관리자 주문 → 기다림). 시간은 모델 주문부터 마지막 수령까지.
             bool load(AssetManager& assets, Half& h) {
-                const auto t0 = std::chrono::steady_clock::now();
+                const auto t0 = TimePoint::now();
                 AssetReceipt<ModelAsset> ms;
                 assets.order<ModelAsset>(h.prefix, &ms);
                 assets.wait(ms.order());
@@ -288,7 +287,7 @@ namespace yr {
                     }
                     h.materials.pushBack(matSlots[i].ref());
                 }
-                h.loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                h.loadMs = ((TimePoint::now() - t0).seconds() * 1e3);
                 // 도구가 구운 꼴 = 런타임 파서가 센 기술의 꼴
                 for (uint32_t i = 0; i < m.meshCount(); ++i) {
                     if (h.meshes[i]->vertexLayout() != h.descriptor->vertexLayout()) {

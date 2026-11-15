@@ -12,9 +12,9 @@
 //   이 펜스에서 일어나기도 해서(NVIDIA) 그때 프레임 시간에 vsync 가 들어가고 fenceWaitTime 이 그만큼을 보입니다.
 // 평균은 최근 1 초 창(마지막 프레임 끝에서 1 초 안에 끝난 프레임들). 늘 켜져 있고 릴리스에도 남습니다(시계 몇 번).
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include "yr_time.h"
 
 namespace yr {
 
@@ -23,13 +23,13 @@ namespace yr {
         /// 창 안 프레임 수 / 그 프레임 간격의 합.
         float fps = 0;
         /// 평균 프레임 시간(대기 뺌).
-        std::chrono::nanoseconds frameTime{};
+        Duration frameTime{};
         /// 평균 대기 시간.
-        std::chrono::nanoseconds waitTime{};
+        Duration waitTime{};
         /// 창 안 가장 긴 프레임 시간(대기 뺌).
-        std::chrono::nanoseconds maxFrameTime{};
+        Duration maxFrameTime{};
         /// 평균 프레임 슬롯 펜스 대기(프레임 시간 안에 든 것). 음수 = 재지 않음(이 백엔드는 펜스를 기다리지 않음 — 창에 잰 프레임이 없음).
-        std::chrono::nanoseconds fenceWaitTime{ -1 };
+        Duration fenceWaitTime = Duration::ns(-1);
     };
 
     namespace detail {
@@ -38,28 +38,28 @@ namespace yr {
         class FrameWait {
         public:
             enum Kind : uint8_t { PRESENT, FENCE };
-            explicit FrameWait(Kind kind = PRESENT) : start(std::chrono::steady_clock::now()), kind(kind) {}
+            explicit FrameWait(Kind kind = PRESENT) : start(TimePoint::now()), kind(kind) {}
             ~FrameWait();
             FrameWait(const FrameWait&) = delete;
             FrameWait& operator=(const FrameWait&) = delete;
             /// 지금까지 모인 표시 대기를 돌려주고 비웁니다(Context::tick 이 부름).
-            static std::chrono::nanoseconds take();
+            static Duration take();
             /// 지금까지 모인 펜스 대기를 돌려주고 비웁니다. 그사이 FENCE 를 한 번도 재지 않았으면 음수.
-            static std::chrono::nanoseconds takeFence();
+            static Duration takeFence();
         private:
-            std::chrono::steady_clock::time_point start;
+            TimePoint start;
             Kind kind;
         };
 
-        /// 최근 1 초 창. 시각은 아무 기준에서 잰 nanoseconds(엔진은 steady_clock, 시험은 가짜 시계).
+        /// 최근 1 초 창. 시각은 아무 기준에서 잰 Duration(엔진은 TimePoint 의 기원에서, 시험은 가짜 시계).
         /// 창이 가득 차면(초당 CAPACITY 프레임 넘음) 가장 오래된 것부터 빠져 창이 1 초보다 짧아집니다.
         class FrameWindow {
         public:
             static constexpr size_t CAPACITY = 4096;
-            static constexpr std::chrono::nanoseconds SPAN = std::chrono::seconds(1);
+            static constexpr Duration SPAN = Duration::s(1);
             /// 프레임 하나: end 에 끝났고 간격 interval, 그 안의 대기 wait(간격보다 크면 간격으로 자름), 펜스 대기 fence(음수 = 재지 않음).
-            void push(std::chrono::nanoseconds end, std::chrono::nanoseconds interval, std::chrono::nanoseconds wait,
-                      std::chrono::nanoseconds fence = std::chrono::nanoseconds(-1));
+            void push(Duration end, Duration interval, Duration wait,
+                      Duration fence = Duration::ns(-1));
             FrameStats stats() const;
         private:
             struct Frame { int64_t end, interval, work, fence; };

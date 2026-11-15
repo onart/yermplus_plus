@@ -68,8 +68,13 @@ node OWNERSHIP
   file  src/core/yr_unique.h src/core/yr_unique_ptr.h src/core/yr_shared.h src/core/yr_shared_ptr.h src/core/yr_shared_ptr.cpp
   test  unit/sharedptr
 
+node TIME
+  what  시간 길이·시각(Duration·TimePoint, std::chrono 대신, SD 유형 2)
+  file  src/core/yr_time.h src/core/yr_time.cpp
+
 node BIT_SCAN
-  what  비트 찾기(countr_zero 등, yr_system.h)
+  what  비트 찾기(countr_zero 등, yr_system.h)·잠(sleepFor·sleepUntil)
+  needs TIME
   file  src/core/yr_system.h src/core/yr_system.cpp
 
 node CONTAINERS
@@ -83,6 +88,7 @@ node HARDWARE
 
 node FRAME_STATS
   what  Context::frameStats(평균 FPS·프레임 시간·대기)
+  needs TIME
   file  src/core/yr_frame_stats.h src/core/yr_frame_stats.cpp
   test  unit/framestats gpu/framestats
 

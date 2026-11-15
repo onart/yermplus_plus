@@ -25,7 +25,6 @@
 #include "subpass_blit_frag_yrsh.h"
 #include "yr_gputest_mesh_yrpack.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
@@ -336,7 +335,7 @@ namespace yr {
 
             /// 모델 → 메시·머티리얼. 시간은 모델 주문부터 마지막 수령까지.
             bool load(AssetManager& assets, Half& h) {
-                const auto t0 = std::chrono::steady_clock::now();
+                const auto t0 = TimePoint::now();
                 AssetReceipt<ModelAsset> ms;
                 assets.order<ModelAsset>("m/f", &ms);
                 assets.wait(ms.order());
@@ -376,7 +375,7 @@ namespace yr {
                         h.lit.pushBack(litSlots[i].ref());
                     }
                 }
-                h.loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                h.loadMs = ((TimePoint::now() - t0).seconds() * 1e3);
                 return true;
             }
 
@@ -465,7 +464,7 @@ namespace yr {
                 }
                 const Texture* noTextures[8] = {};
                 bool ok = true;
-                auto t0 = std::chrono::steady_clock::now();
+                auto t0 = TimePoint::now();
                 for (uint32_t k = 0; k < ROUNDS; ++k) {
                     for (uint32_t i = 0; i < m.slotCount(); ++i) {
                         auto out = makeUnique<LitMaterial>();
@@ -473,7 +472,7 @@ namespace yr {
                         ok = AssetLoader<LitMaterial>::build(lctx, ls[i], noTextures, out.get(), &detail) && ok;
                     }
                 }
-                auto t1 = std::chrono::steady_clock::now();
+                auto t1 = TimePoint::now();
                 for (uint32_t k = 0; k < ROUNDS; ++k) {
                     for (uint32_t i = 0; i < m.slotCount(); ++i) {
                         auto out = makeUnique<DataMaterial>();
@@ -481,10 +480,10 @@ namespace yr {
                         ok = AssetLoader<DataMaterial>::build(dctx, ds[i], noTextures, out.get(), &detail) && ok;
                     }
                 }
-                auto t2 = std::chrono::steady_clock::now();
+                auto t2 = TimePoint::now();
                 const double n = double(ROUNDS) * double(m.slotCount());
-                litBuildMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / n;
-                dataBuildMs = std::chrono::duration<double, std::milli>(t2 - t1).count() / n;
+                litBuildMs = ((t1 - t0).seconds() * 1e3) / n;
+                dataBuildMs = ((t2 - t1).seconds() * 1e3) / n;
                 if (!ok) { YR_LOG("[datamesh] converter build failed while timing\n"); return false; }
                 return recipes(ds);
             }

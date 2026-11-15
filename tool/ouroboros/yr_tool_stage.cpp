@@ -5,7 +5,6 @@
 #include "../../src/scene/yr_lit_asset.h"
 
 #include <algorithm>
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -17,7 +16,7 @@ namespace yr::tool {
 
     namespace fs = std::filesystem;
 
-    StageDoc::StageDoc() : random_(uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ 0x9e3779b97f4a7c15ull) {}
+    StageDoc::StageDoc() : random_(uint64_t(TimePoint::now().sinceEpoch().nanoseconds()) ^ 0x9e3779b97f4a7c15ull) {}
 
     StageDoc::~StageDoc() {
         // 장(엔티티)을 먼저 내리고 맥락을 놓음(풀은 컴포넌트와 함께 쥠 — 순서는 헤더의 선언 역순이지만 분명히 둠)

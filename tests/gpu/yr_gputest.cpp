@@ -11,7 +11,6 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -72,8 +71,8 @@ namespace yr {
                 String error;   // 비어 있지 않으면 인자 오류
             };
 
-            explicit GpuTestRunner(Args a) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER + 1), args(std::move(a)),
-                startTime(std::chrono::steady_clock::now()) {
+            explicit GpuTestRunner(Args a) : Updatee(Duration::zero(), PRIORITY_RENDER + 1), args(std::move(a)),
+                startTime(TimePoint::now()) {
                 // 끝낼 때(창을 닫은 다음 tick, Graphics::free 전) 블록·노드를 놓고 스스로 지웁니다. 창이 밖에서 닫혀 읽기가 남았으면
                 // 그 콜백이 Graphics::free 에서 이 객체를 부르므로 지우지 않습니다(Updator 가 끝에 알리고 지움).
                 Context::callOnTerminate([this] {
@@ -91,7 +90,7 @@ namespace yr {
             };
 
             Args args;
-            std::chrono::steady_clock::time_point startTime;
+            TimePoint startTime;
             const GpuTest::Entry* entry = nullptr;
             UniquePtr<GpuTestBlock> block;
             UniquePtr<PassGraph> node;
@@ -105,8 +104,8 @@ namespace yr {
             bool checkFailed = false;    // 종료 코드 2
             bool finished = false;       // 블록·노드를 놓음(웹은 보내기를 기다리는 중일 수 있음)
             bool closed = false;         // 창을 닫음
-            std::chrono::steady_clock::time_point waitStart;   // 마지막 찍은 프레임 뒤 기다리기 시작한 시각
-            std::chrono::steady_clock::time_point finishTime;
+            TimePoint waitStart;   // 마지막 찍은 프레임 뒤 기다리기 시작한 시각
+            TimePoint finishTime;
 
             void fail(const char* what) {
                 std::printf("[gputest] FAIL %s\n", what);
@@ -126,7 +125,7 @@ namespace yr {
                 if(block && !block->passed()) { checkFailed = true; }
                 // GPU 자원은 창을 닫기 전(Graphics::free 전)에 놓습니다.
                 release();
-                finishTime = std::chrono::steady_clock::now();
+                finishTime = TimePoint::now();
 #ifdef __EMSCRIPTEN__
                 // 보낸 파일이 다 갈 때까지 창을 닫지 않습니다(update 의 finished 가지).
 #else
@@ -137,7 +136,7 @@ namespace yr {
             /// 종료 코드를 정하고 요약을 남긴 뒤 창을 닫습니다. 웹은 서버에 종료 코드를, android 는 gputest_exit.txt 를 남깁니다.
             void close() {
                 gExit = harnessFailed ? 1 : checkFailed ? 2 : 0;
-                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(finishTime - startTime).count();
+                const auto ms = (finishTime - startTime).milliseconds();
                 char summary[320] = {};
                 if(!args.list && args.error.empty()) {
                     std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u%s%s",
@@ -321,11 +320,11 @@ namespace yr {
                 return true;
             }
 
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 if(closed) { return; }
                 if(finished) {
 #ifdef __EMSCRIPTEN__
-                    if(yr_gputest_pending() > 0 && std::chrono::steady_clock::now() - finishTime < std::chrono::seconds(30)) { return; }
+                    if(yr_gputest_pending() > 0 && TimePoint::now() - finishTime < Duration::s(30)) { return; }
                     if(yr_gputest_pending() > 0 || yr_gputest_failed() > 0) {
                         std::printf("[gputest] FAIL upload: %d pending, %d failed\n", yr_gputest_pending(), yr_gputest_failed());
                         harnessFailed = true;
@@ -366,9 +365,9 @@ namespace yr {
                 }
                 if(pending == 0 && !block->busy()) { finish(); return; }
                 // 화면 노드가 없어 vsync 도 없으므로 기다리는 tick 은 아주 빨리 돕니다. 한도는 프레임 수가 아니라 시각으로 둡니다.
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 if(frame == last + 1) { waitStart = now; }
-                if(now - waitStart > std::chrono::seconds(20)) { fail("timeout waiting for readbacks"); finish(); return; }
+                if(now - waitStart > Duration::s(20)) { fail("timeout waiting for readbacks"); finish(); return; }
                 // 기다리는 동안에도 노드는 돌리지 않습니다(마지막 찍은 프레임 뒤로 장면을 바꾸지 않음). 블록 자기 일은 update 로 받습니다.
                 block->update(frame);
                 ++frame;

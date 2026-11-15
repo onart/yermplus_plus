@@ -18,25 +18,25 @@ namespace yr {
     
     static MainWindowHolder* mainWindowHolder{};
     static int64_t _frame = 1;
-    static std::chrono::steady_clock::time_point _frameStartTime = std::chrono::steady_clock::now();
+    static TimePoint _frameStartTime = TimePoint::now();
     static MultiMap<uint64_t, std::function<void()>> finalizers;
-    static std::chrono::nanoseconds _frameDeltaTime;
-    static std::chrono::steady_clock::time_point _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
+    static Duration _frameDeltaTime;
+    static TimePoint _tickEndTime = _frameStartTime;   // 지난 tick 의 끝(tick 사이 = 대기)
     static detail::FrameWindow _frameWindow;
     static const HardwareInfo _hardware = detail::detectHardware();
 
-    const std::chrono::steady_clock::time_point Context::startTime = std::chrono::steady_clock::now();
+    const TimePoint Context::startTime = TimePoint::now();
     const int64_t& Context::frameSN = _frame;
-    const std::chrono::steady_clock::time_point& Context::frameStartTime = _frameStartTime;
-    const std::chrono::nanoseconds& Context::frameDeltaTime = _frameDeltaTime;
+    const TimePoint& Context::frameStartTime = _frameStartTime;
+    const Duration& Context::frameDeltaTime = _frameDeltaTime;
     const HardwareInfo& Context::hardware = _hardware;
 
     FrameStats Context::frameStats(){
         return _frameWindow.stats();
     }
 
-    std::chrono::steady_clock::duration Context::timeSinceExec(){
-        return std::chrono::steady_clock::now() - startTime;
+    Duration Context::timeSinceExec(){
+        return TimePoint::now() - startTime;
     }
 
     // 앱 들머리의 엔진 쪽 몸통(창·그래픽스·소리). appMain(앱마다 걸이 — yr_app_main.cpp, spec-17 T5 에서 나눔)이 부릅니다.
@@ -60,7 +60,7 @@ namespace yr {
         }
 
         // init codes
-        _frameStartTime = std::chrono::steady_clock::now();
+        _frameStartTime = TimePoint::now();
         _tickEndTime = _frameStartTime;
         detail::FrameWait::take();   // 시작 전의 대기는 버림
         detail::FrameWait::takeFence();
@@ -68,14 +68,13 @@ namespace yr {
     }
 
     bool Context::tick(){
-        auto tp = std::chrono::steady_clock::now();
-        auto dt = tp - _frameStartTime;
+        const TimePoint tp = TimePoint::now();
+        _frameDeltaTime = tp - _frameStartTime;
         _frameStartTime = tp;
-        _frameDeltaTime = std::chrono::duration_cast<std::chrono::nanoseconds>(dt);
         ++_frame;
         // 지난 프레임(지난 tick 시작 → 지금): 대기 = 그 tick 안의 대기 + tick 사이
-        _frameWindow.push(std::chrono::duration_cast<std::chrono::nanoseconds>(tp - startTime), _frameDeltaTime,
-                          detail::FrameWait::take() + std::chrono::duration_cast<std::chrono::nanoseconds>(tp - _tickEndTime),
+        _frameWindow.push(tp - startTime, _frameDeltaTime,
+                          detail::FrameWait::take() + (tp - _tickEndTime),
                           detail::FrameWait::takeFence());
 
         if(mainWindowHolder->p->pollEvents()){
@@ -95,7 +94,7 @@ namespace yr {
 
         Audio::collect();
         Updator::update(_frameDeltaTime);
-        _tickEndTime = std::chrono::steady_clock::now();
+        _tickEndTime = TimePoint::now();
 
         return false;
     }

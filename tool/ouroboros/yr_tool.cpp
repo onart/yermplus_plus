@@ -108,7 +108,7 @@ namespace yr::tool {
 
         class ToolApp final : public Updatee, public PassRecorder, public RequestHost {
         public:
-            ToolApp() : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER - 1) {
+            ToolApp() : Updatee(Duration::zero(), PRIORITY_RENDER - 1) {
                 logs.install();
                 settings = std::move(*gSettings);
                 gSettings.reset();
@@ -222,7 +222,7 @@ namespace yr::tool {
             String noticeText, shownExternal, shownNotice;
             /// 상태 표시줄의 프레임 통계(Context::frameStats — 0.5 초마다 고쳐 씀, 펜스 대기는 잰 백엔드만).
             String shownPerf;
-            std::chrono::steady_clock::time_point perfNext{};
+            TimePoint perfNext{};
             // ---- 고쳐 쓰기(spec-17 T4): assets/ 감시 → 팩 다시 붙이기 → 다시 읽기(관리자) → 장 다시 놓기 ----
             AssetWatcher watcher;
             /// 감시가 내놓았는데 사람이 끄는 중이라 미룬 묶음.
@@ -235,7 +235,7 @@ namespace yr::tool {
             Set<String> wholeRange;
             /// 상태 표시줄의 "Reloaded N"(잠깐)과 query.status 의 마지막 결과.
             String reloadShown;
-            std::chrono::steady_clock::time_point reloadShownUntil{};
+            TimePoint reloadShownUntil{};
             Json lastReload;
             // ---- 게임 코드(spec-17 T5): 빌드(동적 꼴, P5)·게임 DLL 바꾸기(P4)·게임 띄우기(P6) ----
             GameModule game;
@@ -318,7 +318,7 @@ namespace yr::tool {
             /// 캡처의 --pick 결과가 왔는가.
             bool pickDone = false;
             float outlineColor[4] = { 1.0f, 0.6f, 0.0f, 1.0f };
-            std::chrono::steady_clock::time_point lastTick = std::chrono::steady_clock::now();
+            TimePoint lastTick = TimePoint::now();
             /// 다음 tick 에 할 일(이벤트 안에서 트리·인스펙터를 다시 짓지 않게 모음).
             bool treeDirty = false, inspectorDirty = false, expandAll = false, addWanted = false, removeWanted = false;
             String stageWanted;
@@ -356,7 +356,7 @@ namespace yr::tool {
                 Window::getMainWindow().close();
             }
 
-            void update(std::chrono::nanoseconds) override {
+            void update(Duration) override {
                 if (closed) { return; }
                 if (!built) {
                     built = true;
@@ -413,7 +413,7 @@ namespace yr::tool {
 
                 // ---- 외부 요청(spec-17 T7): 받은 것을 프레임 맨 앞에서(12-6 — 편집은 이 스레드만) ----
                 if (requests) {
-                    const auto now = std::chrono::steady_clock::now();
+                    const auto now = TimePoint::now();
                     Array<RequestQueue::Item> items;
                     queue.drain(&items);
                     for (RequestQueue::Item& item : items) {
@@ -741,8 +741,8 @@ namespace yr::tool {
                     inspector.show(selection.primary().first, selection.primary().second);
                 }
                 // ---- 뷰포트(spec-17 T3): 카메라·고르기·기즈모·윤곽·격자·아이콘 ----
-                const auto now = std::chrono::steady_clock::now();
-                const float seconds = std::min(std::chrono::duration<float>(now - lastTick).count(), 0.1f);
+                const auto now = TimePoint::now();
+                const float seconds = std::min(float((now - lastTick).seconds()), 0.1f);
                 lastTick = now;
                 const bool stageOpen = doc && doc->isOpen();
                 if (stageOpen && selection.prune(doc->stage())) { treeDirty = inspectorDirty = true; }
@@ -1217,23 +1217,23 @@ namespace yr::tool {
                     uint32_t cli = 0, mcp = 0;
                     for (const auto& k : clientKinds) { (k.second == CommandSource::MCP ? mcp : cli)++; }
                     String ext = cli + mcp ? "External: " + String::number(cli) + " CLI, " + String::number(mcp) + " MCP" : String();
-                    if (!reloadShown.empty() && std::chrono::steady_clock::now() < reloadShownUntil) { ext = reloadShown + (ext.empty() ? "" : "  ") + ext; }
+                    if (!reloadShown.empty() && TimePoint::now() < reloadShownUntil) { ext = reloadShown + (ext.empty() ? "" : "  ") + ext; }
                     if (ext != shownExternal) {
                         if (auto* t = dynamic_cast<ui::Text*>(root.find("external"))) { t->setText(ext); }
                         shownExternal = std::move(ext);
                     }
                     // 프레임 통계: 0.5 초마다, 값이 생기기 전엔 고정 글(캡처·배치는 headless 라 상태 표시줄을 고치지 않음 — 그림이 백엔드마다 같음)
-                    const auto perfNow = std::chrono::steady_clock::now();
+                    const auto perfNow = TimePoint::now();
                     if (shownPerf.empty() || perfNow >= perfNext) {
-                        perfNext = perfNow + std::chrono::milliseconds(500);
+                        perfNext = perfNow + Duration::ms(500);
                         String perf = "-- fps · -- ms";
                         const FrameStats fs = Context::frameStats();
                         if (fs.fps > 0) {
                             char b[64];
-                            std::snprintf(b, sizeof(b), "%.1f fps · %.1f ms", static_cast<double>(fs.fps), static_cast<double>(fs.frameTime.count()) / 1e6);
+                            std::snprintf(b, sizeof(b), "%.1f fps · %.1f ms", static_cast<double>(fs.fps), static_cast<double>(fs.frameTime.nanoseconds()) / 1e6);
                             perf = b;
-                            if (fs.fenceWaitTime.count() >= 0) {   // 펜스를 기다리는 백엔드만(Vulkan·D3D12)
-                                std::snprintf(b, sizeof(b), " · fence %.1f ms", static_cast<double>(fs.fenceWaitTime.count()) / 1e6);
+                            if (fs.fenceWaitTime.nanoseconds() >= 0) {   // 펜스를 기다리는 백엔드만(Vulkan·D3D12)
+                                std::snprintf(b, sizeof(b), " · fence %.1f ms", static_cast<double>(fs.fenceWaitTime.nanoseconds()) / 1e6);
                                 perf += b;
                             }
                         }
@@ -1554,7 +1554,7 @@ namespace yr::tool {
                     if (!report.swapped.empty()) {
                         assetsSwapped = true;
                         reloadShown = "Reloaded " + String::number(report.swapped.size());
-                        reloadShownUntil = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                        reloadShownUntil = TimePoint::now() + Duration::s(3);
                         LOGWITH("[tool] reloaded", report.swapped.size(), "assets, failed", report.failed.size());
                     }
                     lastReload = Json{ { "swapped", report.swapped.size() }, { "assets", result["swapped"] }, { "failed", result["failed"] }, { "at", Context::frameSN } };
@@ -2795,10 +2795,10 @@ namespace yr::tool {
         /// 설정 쓰기를 tick 의 끝(렌더 뒤)에 하는 작은 Updatee.
         class SettingsFlush final : public Updatee {
         public:
-            explicit SettingsFlush(ToolApp* a) : Updatee(std::chrono::nanoseconds::zero(), PRIORITY_RENDER + 1), app(a) {}
+            explicit SettingsFlush(ToolApp* a) : Updatee(Duration::zero(), PRIORITY_RENDER + 1), app(a) {}
             ToolApp* app;
         private:
-            void update(std::chrono::nanoseconds) override { if (app) { app->flushSettings(); } }
+            void update(Duration) override { if (app) { app->flushSettings(); } }
         };
     }
 

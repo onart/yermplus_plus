@@ -21,7 +21,6 @@
 #include "../../src/ui/yr_ui_root.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -68,24 +67,24 @@ namespace yr {
             }
 
             void update(uint32_t frame) override {
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const uint32_t phase = (frame - 1) / PHASE;   // 0 그대로, 1 다시 놓기(묶음), 2 다시 놓기(묶음 끔), 3 끝
                 const bool counted = phase < 3 && (frame - 1) % PHASE >= WARM;
-                if (counted && frame > 1) { ticks[phase].pushBack(std::chrono::duration<double, std::milli>(now - last).count()); }
+                if (counted && frame > 1) { ticks[phase].pushBack(((now - last).seconds() * 1e3)); }
                 last = now;
                 if (phase >= 3) { return; }
                 renderer.setBatching(phase != 2);
                 if (phase > 0) { root.setTarget(ui::Rect{ 0, 0, width - float(frame & 1), height }); }
 
-                const auto t0 = std::chrono::steady_clock::now();
+                const auto t0 = TimePoint::now();
                 root.update();
-                const auto t1 = std::chrono::steady_clock::now();
+                const auto t1 = TimePoint::now();
                 root.buildDrawList(&list);
-                const auto t2 = std::chrono::steady_clock::now();
+                const auto t2 = TimePoint::now();
                 recording = counted;
                 if (counted) {
-                    updateMs[phase].pushBack(std::chrono::duration<double, std::milli>(t1 - t0).count());
-                    buildMs[phase].pushBack(std::chrono::duration<double, std::milli>(t2 - t1).count());
+                    updateMs[phase].pushBack(((t1 - t0).seconds() * 1e3));
+                    buildMs[phase].pushBack(((t2 - t1).seconds() * 1e3));
                     items[phase] = list.itemCount();
                     runs[phase] = list.runCount();
                 }
@@ -93,11 +92,11 @@ namespace yr {
             }
 
             void record(RenderPass& pass) override {
-                const auto t0 = std::chrono::steady_clock::now();
+                const auto t0 = TimePoint::now();
                 renderer.record(pass, list);
-                const auto t1 = std::chrono::steady_clock::now();
+                const auto t1 = TimePoint::now();
                 if (recording && currentPhase < 3) {
-                    recordMs[currentPhase].pushBack(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    recordMs[currentPhase].pushBack(((t1 - t0).seconds() * 1e3));
                     draws[currentPhase] = renderer.lastDrawCount();
                 }
             }
@@ -188,16 +187,16 @@ namespace yr {
                 assets.addLoader<ui::StyleSheet>();
                 assets.addLoader<ui::Document>();
                 AssetReceipt<ui::Document> slot;
-                const auto t0 = std::chrono::steady_clock::now();
+                const auto t0 = TimePoint::now();
                 assets.order<ui::Document>(docPath.cStr(), &slot);
                 assets.wait(slot.order());
                 if (slot.status() != AssetReceipt<ui::Document>::Status::RECEIVED) {
                     YR_LOG("[uiperf] document: result %u detail %u\n", unsigned(slot.result()), slot.detail());
                     return false;
                 }
-                const auto t1 = std::chrono::steady_clock::now();
+                const auto t1 = TimePoint::now();
                 document = slot.ref();
-                YR_LOG("[uiperf] document %zu bytes loaded in %.1f ms\n", doc.size(), std::chrono::duration<double, std::milli>(t1 - t0).count());
+                YR_LOG("[uiperf] document %zu bytes loaded in %.1f ms\n", doc.size(), ((t1 - t0).seconds() * 1e3));
                 return true;
             }
 
@@ -210,7 +209,7 @@ namespace yr {
             uint32_t count = 0, rows = 0, cols = 0;
             uint32_t currentPhase = 0;
             bool recording = false;
-            std::chrono::steady_clock::time_point last;
+            TimePoint last;
             Array<double> updateMs[3], buildMs[3], recordMs[3], ticks[3];
             uint32_t items[3] = {}, runs[3] = {}, draws[3] = {};
         };

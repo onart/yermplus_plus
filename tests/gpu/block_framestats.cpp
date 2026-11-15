@@ -9,13 +9,12 @@
 #include "../../src/core/yr_log.h"
 #include "../../src/platform/yr_gui.h"
 
-#include <chrono>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 
 namespace yr {
     namespace {
-        constexpr std::chrono::milliseconds PHASE{ 1500 };
+        constexpr Duration PHASE = Duration::ms(1500);
 
         class FrameStatsBlock final : public GpuTestBlock {
         public:
@@ -31,20 +30,20 @@ namespace yr {
                 so.color[0].clear[3] = 1.0f;
                 screen->setPassOptions(so);
                 setVSync(Window::getMainWindow(), true);
-                phaseStart = std::chrono::steady_clock::now();
+                phaseStart = TimePoint::now();
                 return true;
             }
 
             void update(uint32_t frame) override {
                 (void)frame;
                 if (phase >= 2) { return; }
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 if (now - phaseStart < PHASE) { return; }
                 stats[phase] = Context::frameStats();
                 const FrameStats& s = stats[phase];
                 YR_LOG("[framestats] vsync %-3s: %.1f fps, frame %.3f ms, wait %.3f ms, max %.3f ms, fence %.3f ms\n", phase == 0 ? "on" : "off",
-                       double(s.fps), double(s.frameTime.count()) / 1e6, double(s.waitTime.count()) / 1e6, double(s.maxFrameTime.count()) / 1e6,
-                       double(s.fenceWaitTime.count()) / 1e6);
+                       double(s.fps), double(s.frameTime.nanoseconds()) / 1e6, double(s.waitTime.nanoseconds()) / 1e6, double(s.maxFrameTime.nanoseconds()) / 1e6,
+                       double(s.fenceWaitTime.nanoseconds()) / 1e6);
                 if (phase == 0) { setVSync(Window::getMainWindow(), false); }
                 ++phase;
                 phaseStart = now;
@@ -56,16 +55,16 @@ namespace yr {
                 bool ok = phase == 2;
                 for (int i = 0; i < 2 && ok; ++i) {
                     const FrameStats& s = stats[i];
-                    if (!(s.fps > 0) || s.frameTime.count() <= 0 || s.maxFrameTime < s.frameTime) { YR_LOG("[framestats] phase %d: zero or bad values\n", i); ok = false; }
+                    if (!(s.fps > 0) || s.frameTime.nanoseconds() <= 0 || s.maxFrameTime < s.frameTime) { YR_LOG("[framestats] phase %d: zero or bad values\n", i); ok = false; }
                     const double interval = 1e9 / double(s.fps);
-                    const double sum = double(s.frameTime.count() + s.waitTime.count());
+                    const double sum = double(s.frameTime.nanoseconds() + s.waitTime.nanoseconds());
                     if (sum < interval * 0.98 || sum > interval * 1.02) { YR_LOG("[framestats] phase %d: frame + wait %.0f ns != 1/fps %.0f ns\n", i, sum, interval); ok = false; }
                 }
-                if (ok && stats[0].waitTime.count() <= 0) { YR_LOG("[framestats] vsync on: no wait measured\n"); ok = false; }
+                if (ok && stats[0].waitTime.nanoseconds() <= 0) { YR_LOG("[framestats] vsync on: no wait measured\n"); ok = false; }
                 // 펜스 대기: 슬롯 펜스를 기다리는 백엔드(Vulkan·D3D12)만 값(프레임 시간 이하), 나머지는 음수(재지 않음)
                 const bool fenced = std::strcmp(backendName(), "vulkan") == 0 || std::strcmp(backendName(), "d3d12") == 0;
                 for (int i = 0; i < 2 && ok; ++i) {
-                    if ((stats[i].fenceWaitTime.count() >= 0) != fenced) { YR_LOG("[framestats] phase %d: fence wait %s expected\n", i, fenced ? "a value" : "negative"); ok = false; }
+                    if ((stats[i].fenceWaitTime.nanoseconds() >= 0) != fenced) { YR_LOG("[framestats] phase %d: fence wait %s expected\n", i, fenced ? "a value" : "negative"); ok = false; }
                     if (fenced && stats[i].fenceWaitTime > stats[i].frameTime) { YR_LOG("[framestats] phase %d: fence wait longer than the frame time\n", i); ok = false; }
                 }
                 const bool web = std::strcmp(backendName(), "webgl") == 0 || std::strcmp(backendName(), "webgpu") == 0;
@@ -79,7 +78,7 @@ namespace yr {
 
         private:
             UniquePtr<PresentGraph> screen;
-            std::chrono::steady_clock::time_point phaseStart{};
+            TimePoint phaseStart{};
             FrameStats stats[2]{};
             int phase = 0;
         };

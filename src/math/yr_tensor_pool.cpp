@@ -5,7 +5,7 @@
 #include "../core/yr_log.h"
 
 #include <atomic>
-#include <chrono>
+#include "../core/yr_time.h"
 #include <condition_variable>
 #include <mutex>
 #include <new>
@@ -33,7 +33,7 @@ namespace yr {
         /// 조각 수 = (작업 스레드 + 1) × 이 값(늦게 끝나는 스레드를 고르게 메움).
         constexpr size_t PIECES_PER_THREAD = 4;
         /// 일을 마친 작업 스레드가 잠들기 전에 다음 일을 회전하며 기다리는 시간(연달아 부르는 연산의 깨우기 지연을 줄임).
-        constexpr std::chrono::microseconds SPIN_BEFORE_SLEEP{ 50 };
+        constexpr Duration SPIN_BEFORE_SLEEP = Duration::us(50);
 
         /// 지금 이 스레드가 텐서 작업 조각을 돌리는 중인지(중첩 호출은 그 자리에서 단일 스레드).
         thread_local bool t_inTensorTask = false;
@@ -167,10 +167,10 @@ namespace yr {
                 uint64_t seen = seen0;
                 for (;;) {
                     // 잠깐 회전하며 새 일을 기다리고, 없으면 잠듦.
-                    const auto spinUntil = std::chrono::steady_clock::now() + SPIN_BEFORE_SLEEP;
+                    const TimePoint spinUntil = TimePoint::now() + SPIN_BEFORE_SLEEP;
                     for (uint32_t i = 0; !hasNewJob(seen) && !stop_.load(std::memory_order_relaxed); ++i) {
                         spinPause();
-                        if ((i & 255) == 255 && std::chrono::steady_clock::now() >= spinUntil) {
+                        if ((i & 255) == 255 && TimePoint::now() >= spinUntil) {
                             std::unique_lock<std::mutex> lock(m_);
                             sleepers_.fetch_add(1, std::memory_order_seq_cst);
                             wake_.wait(lock, [&] { return stop_.load(std::memory_order_relaxed) || hasNewJob(seen); });

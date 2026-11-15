@@ -251,7 +251,7 @@ static String sampleModel(const char* mesh0, const char* mesh1) {
 }
 
 static void reap() {
-    for (int i = 0; i < 3; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 3; ++i) { Updator::update(Duration::ms(1)); }
 }
 
 static StageRecord parseOk(const char* text) {
@@ -643,7 +643,7 @@ static void testAsync(AssetManager& assets, const StageRegistry& reg, StageScene
     const AssetOrder o = s.load(assets, "async.yrstage", reg);
     CHECK(o != 0);
     CHECK(s.state() == Stage::State::LOADING && s.nodeCount() == 0 && ctx.stats().items == 0);
-    for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 2000 && s.state() == Stage::State::LOADING; ++i) { Updator::update(Duration::ms(1)); }
     CHECK(s.state() == Stage::State::READY && ctx.stats().items == 1 && ctx.stats().itemsRegistered == 1);
     CHECK(s.find(StageKey("q")).getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>()->item->getMaterial());
     s.unload();
@@ -654,7 +654,7 @@ static void testAsync(AssetManager& assets, const StageRegistry& reg, StageScene
     assets.wait(co);   // 장 파일만 끝냄 → 애셋을 주문하고 기다림
     CHECK(c.state() == Stage::State::LOADING && c.stats().assetOrders == 1);
     c.unload();
-    for (int i = 0; i < 100; ++i) { Updator::update(std::chrono::milliseconds(1)); }
+    for (int i = 0; i < 100; ++i) { Updator::update(Duration::ms(1)); }
     CHECK(c.state() == Stage::State::UNLOADED && c.nodeCount() == 0);
     reap();
     CHECK(ctx.stats().items == 0 && ctx.stats().transforms == 0);

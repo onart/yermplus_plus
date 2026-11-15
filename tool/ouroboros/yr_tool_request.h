@@ -32,7 +32,6 @@
 // human_editing 오류입니다.
 // 경로(12-5): 요청의 파일 경로는 프로젝트 폴더 안만(ProjectPaths::inside — 정규화·심볼릭 링크·정션을 푼 뒤 견줌).
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include "../../src/core/yr_shared_ptr.h"
@@ -40,6 +39,7 @@
 #include "../../src/core/yr_array.h"
 #include "../../src/core/yr_map.h"
 #include "../../src/core/yr_string.h"
+#include "../../src/core/yr_time.h"
 
 #include "yr_tool_command.h"
 #include "yr_tool_camera.h"
@@ -119,7 +119,7 @@ namespace yr::tool {
             uint64_t client = 0;
             String line;
             CommandSource source = CommandSource::CLI;
-            std::chrono::steady_clock::time_point arrived;
+            TimePoint arrived;
         };
         void push(uint64_t client, String line, CommandSource source);
         void drain(Array<Item>* out);
@@ -175,9 +175,9 @@ namespace yr::tool {
         ProjectPaths paths;
 
         /// 한 줄을 넣습니다(메인 스레드). arrived 는 기다림 상한의 시작.
-        void submit(String line, CommandSource source, std::chrono::steady_clock::time_point arrived, Done done);
+        void submit(String line, CommandSource source, TimePoint arrived, Done done);
         /// 프레임 맨 앞: 할 수 있는 것을 합니다.
-        void pump(std::chrono::steady_clock::time_point now);
+        void pump(TimePoint now);
         /// 기다리는 것·하는 중인 비동기 조작이 없음.
         bool idle() const { return waiting_.empty() && !busy_; }
 
@@ -197,7 +197,7 @@ namespace yr::tool {
             Request request;
             bool parsed = false;
             Reply parseError;
-            std::chrono::steady_clock::time_point arrived;
+            TimePoint arrived;
             Done done;
         };
         RequestHost& host_;

@@ -18,7 +18,6 @@
 #include "../../src/scene/yr_probe_gi.h"
 #include "../../src/scene/yr_scene.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -39,7 +38,7 @@ namespace yr {
                 bool tracing;
                 ProbeGIBudget budget;
                 ProbeGIOptions options;
-                std::chrono::steady_clock::time_point start;
+                TimePoint start;
                 double msPerFrame = 0;
                 uint32_t rays = 0;
                 uint64_t bytes = 0;
@@ -92,7 +91,7 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 if (skipped || frame == 0) { return; }
-                const auto now = std::chrono::steady_clock::now();
+                const auto now = TimePoint::now();
                 const uint32_t n = uint32_t(configs.size());
                 const uint32_t p = (frame - 1) / PHASE, in = (frame - 1) % PHASE;
                 if (in == 0 && p < n) {
@@ -144,7 +143,7 @@ namespace yr {
                 --self->pending;
                 Config& c = self->configs[o->phase];
                 if (r.result != GfxResult::OK) { self->failed = true; return; }
-                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c.start).count();
+                const double ms = ((TimePoint::now() - c.start).seconds() * 1e3);
                 c.msPerFrame = ms / double(PHASE - WARM);
                 c.done = true;
             }
