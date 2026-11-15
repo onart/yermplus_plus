@@ -1,64 +1,66 @@
-# testrec_trust=1	platform=win	tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1	commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a
-# dirty=0	date=2026-11-15T17:21:28
+# testrec_trust=1	platform=win	tree=1f0dae6a28d8caafbba641967bc5dfaa436955f0	commit=e3d4e550aee536aee4157f0fab745997d837f119
+# dirty=1	date=2026-11-15T21:42:18
 test	state	ran_tree	ran_commit	ran_date	reason
-gpu/pattern	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/shadow	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/sprite	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/glyph	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/pattern	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/shadow	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/sprite	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/glyph	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	기본 제외(manual)
-gpu/ktx2	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/ktx2	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/fontperf	excluded	-	-	-	기본 제외(perf)
-gpu/subpass	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/gbuffer	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/gbuffer_tm	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/lighting	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/lighting_tm	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/deferred	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/deferred_tm	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/subpass	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/gbuffer	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/gbuffer_tm	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/lighting	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/lighting_tm	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/deferred	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/deferred_tm	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/deferredperf	excluded	-	-	-	기본 제외(perf)
-gpu/ui	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/ui	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/uiperf	excluded	-	-	-	기본 제외(perf)
-gpu/viewray	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/proxybox	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/rayquery	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/rtshadow	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/rtmask	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/rtmaskpath	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/rtmaskgi	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/viewray	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/proxybox	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/rayquery	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/rtshadow	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/rtmask	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/rtmaskpath	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/rtmaskgi	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/rtmaskperf	excluded	-	-	-	기본 제외(perf)
-gpu/storagearray	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/storagecopy	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/intformat	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/limits	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/temporal	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/taa	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/storagearray	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/storagecopy	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/intformat	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/limits	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/temporal	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/taa	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/depthpyramid	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/ssao	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/framestats	excluded	-	-	-	기본 제외(manual)
-gpu/mesh	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/mesh_flat	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/mesh_expand	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/datamesh	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/msaa	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/msaaresolve	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/mesh	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/mesh_flat	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/mesh_expand	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/datamesh	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/msaa	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/msaaresolve	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/msaaperf	excluded	-	-	-	기본 제외(perf)
-gpu/stage	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/probesynth	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/probegi	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/probeconv	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+gpu/stage	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/probesynth	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/probegi	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/probeconv	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 gpu/probeperf	excluded	-	-	-	기본 제외(perf)
-unit/bigint	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/bitflags	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/const_divisor	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/debugalert	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/depthload	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/framestats	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/inttex	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/raymask	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/sharedptr	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/stage	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/storagetex	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-unit/tensor	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-gpu/lighting_cluster	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-tool/capture	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-tool/hot_reload	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
-tool/cli_mcp	audit	492e001e682e	d8889e96e43a	2026-11-15	구조가 믿던 것을 감사로 돌림
+unit/bigint	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/bitflags	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/const_divisor	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/debugalert	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/depthload	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/framestats	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/inttex	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/raymask	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/sharedptr	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/stage	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/storagetex	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+unit/tensor	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+gpu/lighting_cluster	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+tool/capture	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+tool/hot_reload	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
+tool/cli_mcp	ran	1f0dae6a28d8	e3d4e550aee5+	2026-11-15	이 트리에서 돎
 tool/dynamic	excluded	-	-	-	기본 제외(manual)

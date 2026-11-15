@@ -20,6 +20,7 @@
 
 #include "yr_array.h"
 #include "yr_pair.h"
+#include "yr_deep_copy.h"
 #include "yr_tmp.h"
 
 namespace yr {
@@ -375,7 +376,7 @@ namespace yr {
         }
     };
 
-    /// 깊은 복사 판: unique 판에 복사 생성·대입(원소마다 cloneOf)을 더합니다(detail::DeepCopy, yr_tmp.h).
+    /// 깊은 복사 판: unique 판에 복사 생성·대입(원소마다 cloneOf)을 더합니다(detail::DeepCopy, yr_deep_copy.h).
     template<class K, class V, MapLink L>
     class Map<K, V, L, Own::DEEP_COPY> : public detail::DeepCopy<Map<K, V, L, Own::UNIQUE>> {
         using Base = detail::DeepCopy<Map<K, V, L, Own::UNIQUE>>;

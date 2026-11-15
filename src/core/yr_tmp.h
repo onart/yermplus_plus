@@ -42,10 +42,12 @@ namespace yr::tmp {
 }
 
 namespace yr {
-    /// 컨테이너의 소유(spec-24 SD 3+5): UNIQUE 는 이동만(복사는 clone()), DEEP_COPY 는 복사 생성·대입이 깊은 복사.
+    /// 컨테이너의 소유(spec-24 SD 3+5, spec-25 CW): UNIQUE 는 이동만(복사는 clone()), DEEP_COPY 는 복사 생성·대입이 깊은 복사,
+    /// COW 는 복사가 공유(참조 수 올림)이고 쓰기는 edit() 로 떼어 냄.
     /// 모든 컨테이너(Array·HashMap·HashSet·Map·Set·MultiMap·Deque)의 마지막 매개변수이고, DEEP_COPY 판은 UNIQUE 판을 물려받아
-    /// 아래 DeepCopy 감싸개로 복사만 더합니다(UNIQUE 판을 받는 자리에 그대로 넘어감). 별칭 DeepCopyArray·DeepCopyHashMap … 이 있습니다.
-    enum class Own : uint8_t { UNIQUE, DEEP_COPY };
+    /// detail::DeepCopy 감싸개(yr_deep_copy.h)로 복사만 더합니다(UNIQUE 판을 받는 자리에 그대로 넘어감). 별칭 DeepCopyArray·DeepCopyHashMap … 이 있습니다.
+    /// COW 판은 할당 머리에 참조 수를 둔 본체를 detail::Cow 감싸개(yr_cow.h)로 쌉니다 — 지금은 Array 만(CowArray, spec-25 §1-9).
+    enum class Own : uint8_t { UNIQUE, DEEP_COPY, COW };
 }
 
 namespace yr::detail {
@@ -55,31 +57,6 @@ namespace yr::detail {
         if constexpr (tmp::has_clone_v<T, T()>) { return v.clone(); }
         else { return T(v); }
     }
-
-    /// UNIQUE 판 컨테이너 Base 에 복사 생성·대입(Base::clone())을 더하는 감싸개 — 컨테이너들의 DEEP_COPY 판이 물려받습니다.
-    /// Base 의 생성자·대입(초기화 목록 등)은 그대로 쓰고, Base 에서 이동으로 옮겨 올 수 있습니다.
-    template<class Base>
-    class DeepCopy : public Base {
-    public:
-        using Base::Base;
-        using Base::operator=;
-        DeepCopy() noexcept = default;
-        DeepCopy(const DeepCopy& o) : Base(o.Base::clone()) {}
-        DeepCopy(DeepCopy&& o) noexcept : Base(static_cast<Base&&>(o)) {}
-        DeepCopy(Base&& o) noexcept : Base(static_cast<Base&&>(o)) {}
-        DeepCopy& operator=(const DeepCopy& o) {
-            if (this != &o) { Base::operator=(o.Base::clone()); }
-            return *this;
-        }
-        DeepCopy& operator=(DeepCopy&& o) noexcept {
-            Base::operator=(static_cast<Base&&>(o));
-            return *this;
-        }
-        DeepCopy& operator=(Base&& o) noexcept {
-            Base::operator=(static_cast<Base&&>(o));
-            return *this;
-        }
-    };
 }
 
 #endif // YR_TMP_H_

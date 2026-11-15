@@ -9,6 +9,9 @@
 //                          끝까지 그대로입니다. 넘치면(용량보다 많이 넣기·더 큰 reserve) YR_DEBUG_ALERT 뒤 넣지 않고 false(insert 는 nullptr).
 //   InlineArray<T, N, O>   객체 안에 T N 개 칸(힙 없음). 넘침은 FIXED 와 같습니다.
 //   DeepCopyArray<T>       = Array<T, Grow::DYNAMIC, Own::DEEP_COPY>: 복사 생성·대입이 깊은 복사(복사돼야 하는 기록 구조체의 멤버용).
+//   CowArray<T>            = Array<T, Grow::DYNAMIC, Own::COW>: 쓰기 시 복사(spec-25 CW). 복사는 참조 수 올림 하나, 읽기는 const
+//                          (*·->·begin·end·size·empty·[]), 쓰기는 edit() 가 돌려주는 본체로(공유 중이면 그때 깊은 복사로 떼어 냄).
+//                          참조 수는 원소 앞 할당 머리 16 바이트에 있고 비원자입니다. const Array<T>& 로는 넘어가지 않습니다(본체가 다른 타입).
 //
 // 소유는 기본이 unique 입니다: 이동만 되고, 복사는 clone() 으로 드러내 합니다(숨은 깊은 복사를 막음). Own::DEEP_COPY 만 암시 복사됩니다.
 // 할당은 malloc·realloc·free 이고 할당자 매개변수는 없습니다. 자람·해제는 yr_array.cpp 의 비템플릿 핵심이 바이트로 합니다.
@@ -23,6 +26,8 @@
 #include <cstdint>
 #include <initializer_list>
 
+#include "yr_cow.h"
+#include "yr_deep_copy.h"
 #include "yr_tmp.h"
 
 namespace yr::detail {
@@ -32,8 +37,10 @@ namespace yr::detail {
     using ArrayRelocate = void (*)(void* dst, void* src, size_t n);
     /// 용량을 needed 이상으로 늘린 새 덩이를 돌려줍니다(원소 size 개를 옮기고 옛 덩이는 해제). exact 면 needed 그대로(reserve),
     /// 아니면 max(needed, 용량 × 2, 처음 자리). relocate 가 nullptr 이면 realloc 으로 비트 옮김.
-    void* arrayGrow(void* data, uint32_t size, uint32_t* capacity, size_t elementSize, size_t needed, bool exact, ArrayRelocate relocate);
-    void arrayFree(void* data);
+    /// head 는 원소 앞 할당 머리 바이트(COW 판의 참조 수 — 0 이면 머리 없음). 머리가 있으면 새 할당의 참조 수를 1 로 두고, 옮길 때는 머리를 그대로 옮깁니다.
+    void* arrayGrow(void* data, uint32_t size, uint32_t* capacity, size_t elementSize, size_t needed, bool exact, ArrayRelocate relocate,
+                    size_t head = 0);
+    void arrayFree(void* data, size_t head = 0);
     /// 용량 고정 배열이 넘침(YR_DEBUG_ALERT — 헤더에 yr_log.h 를 넣지 않으려고 cpp 에).
     void arrayOverflow(size_t needed, size_t capacity);
     /// 바이트 복사(겹치지 않음)·옮김(겹쳐도 됨)·0 채우기 — trivial 원소의 묶음 처리(헤더에 <cstring> 을 넣지 않으려고 cpp 에).
@@ -310,38 +317,40 @@ namespace yr {
     template<class T, Grow G = Grow::DYNAMIC, Own O = Own::UNIQUE>
     class Array;
 
-    /// unique 판(기본). DEEP_COPY 판은 아래 부분 특수화가 이것을 물려받아 복사만 더합니다.
-    template<class T, Grow G>
-    class Array<T, G, Own::UNIQUE> : public detail::ArrayOps<Array<T, G, Own::UNIQUE>, T, G == Grow::FIXED> {
-        using Ops = detail::ArrayOps<Array<T, G, Own::UNIQUE>, T, G == Grow::FIXED>;
+    namespace detail {
+    /// 힙 배열 본체(이동만, 복사는 clone()). HEAD 는 원소 앞 할당 머리 바이트 — unique 판(Array<T, G, Own::UNIQUE>)은 0 이라 머리가
+    /// 없고, COW 판은 16(참조 수 u32 + 덧댐 — 원소 정렬 16 까지)을 detail::Cow(yr_cow.h)로 쌉니다.
+    template<class T, Grow G, uint32_t HEAD>
+    class ArrayHeap : public ArrayOps<ArrayHeap<T, G, HEAD>, T, G == Grow::FIXED> {
+        using Ops = ArrayOps<ArrayHeap<T, G, HEAD>, T, G == Grow::FIXED>;
         friend Ops;
     public:
-        Array() noexcept = default;
+        ArrayHeap() noexcept = default;
         /// 원소 n 개(값 초기화 — 수는 0). 용량 고정 배열은 용량도 n.
-        explicit Array(size_t n) {
+        explicit ArrayHeap(size_t n) {
             this->reserve(n);
             this->resize(n);
         }
-        Array(size_t n, const T& v) { this->assign(n, v); }
+        ArrayHeap(size_t n, const T& v) { this->assign(n, v); }
         /// [p, p + n) 를 복사(std::vector 등에서 옮겨 올 때).
-        Array(const T* p, size_t n) { this->assign(p, n); }
-        Array(std::initializer_list<T> init) { this->assign(init.begin(), init.size()); }
+        ArrayHeap(const T* p, size_t n) { this->assign(p, n); }
+        ArrayHeap(std::initializer_list<T> init) { this->assign(init.begin(), init.size()); }
         /// 다른 타입의 목록에서 원소마다 T(u) 로 만듭니다(예: Array<String>{ "a", "b" } — String 은 복사가 안 되어 위 꼴로는 못 만듦).
         template<class U>
-        Array(std::initializer_list<U> init) {
+        ArrayHeap(std::initializer_list<U> init) {
             this->reserve(init.size());
             for (const U& u : init) { this->emplaceBack(u); }
         }
-        Array(const Array&) = delete;
-        Array& operator=(const Array&) = delete;
-        Array(Array&& o) noexcept : data_(o.data_), size_(o.size_), capacity_(o.capacity_) {
+        ArrayHeap(const ArrayHeap&) = delete;
+        ArrayHeap& operator=(const ArrayHeap&) = delete;
+        ArrayHeap(ArrayHeap&& o) noexcept : data_(o.data_), size_(o.size_), capacity_(o.capacity_) {
             o.data_ = nullptr;
             o.size_ = o.capacity_ = 0;
         }
-        Array& operator=(Array&& o) noexcept {
+        ArrayHeap& operator=(ArrayHeap&& o) noexcept {
             if (this != &o) {
                 this->destroyAll();
-                detail::arrayFree(data_);
+                arrayFree(data_, HEAD);
                 data_ = o.data_;
                 size_ = o.size_;
                 capacity_ = o.capacity_;
@@ -350,23 +359,23 @@ namespace yr {
             }
             return *this;
         }
-        Array& operator=(std::initializer_list<T> init) {
+        ArrayHeap& operator=(std::initializer_list<T> init) {
             this->assign(init.begin(), init.size());
             return *this;
         }
-        ~Array() {
+        ~ArrayHeap() {
             this->destroyAll();
-            detail::arrayFree(data_);
+            arrayFree(data_, HEAD);
         }
 
         /// 깊은 복사(같은 용량 꼴 — 용량 고정 배열은 같은 용량). 원소에 clone() 이 있으면 원소마다 그것으로.
-        Array clone() const {
-            Array r;
+        ArrayHeap clone() const {
+            ArrayHeap r;
             r.reserve(G == Grow::FIXED ? capacity_ : size_);
             r.cloneFrom(data_, size_);
             return r;
         }
-        void swap(Array& o) noexcept {
+        void swap(ArrayHeap& o) noexcept {
             T* d = data_;
             const uint32_t s = size_, c = capacity_;
             data_ = o.data_;
@@ -377,6 +386,24 @@ namespace yr {
             o.capacity_ = c;
         }
 
+    protected:
+        /// detail::Cow 의 훅(yr_cow.h — 머리가 있는 COW 판만 씀).
+        uint32_t* cowRefs() const noexcept {
+            static_assert(HEAD >= sizeof(uint32_t), "머리 없는 배열에는 참조 수가 없습니다");
+            return data_ ? reinterpret_cast<uint32_t*>(reinterpret_cast<unsigned char*>(data_) - HEAD) : nullptr;
+        }
+        ArrayHeap cowShare() const noexcept {
+            ArrayHeap r;
+            r.data_ = data_;
+            r.size_ = size_;
+            r.capacity_ = capacity_;
+            return r;
+        }
+        void cowForget() noexcept {
+            data_ = nullptr;
+            size_ = capacity_ = 0;
+        }
+
     private:
         T* store() const noexcept { return data_; }
         uint32_t count() const noexcept { return size_; }
@@ -384,17 +411,19 @@ namespace yr {
         void setCount(uint32_t n) noexcept { size_ = n; }
         /// 용량을 needed 이상으로. 늘어나는 배열은 자람, 용량 고정 배열은 아직 할당이 없을 때 exact 한 번만(그 밖은 넘침).
         bool ensure(size_t needed, bool exact) {
+            // 클래스 본문이 아니라 여기서(원소가 불완전 타입인 멤버 배열도 있음)
+            static_assert(HEAD == 0 || alignof(T) <= HEAD, "COW 배열의 원소 정렬은 머리(16 바이트) 이하여야 합니다");
             if constexpr (G == Grow::FIXED) {
                 if (!exact || capacity_ != 0) {
-                    detail::arrayOverflow(needed, capacity_);
+                    arrayOverflow(needed, capacity_);
                     return false;
                 }
             }
             if constexpr (__is_trivially_copyable(T)) {
-                data_ = static_cast<T*>(detail::arrayGrow(data_, size_, &capacity_, sizeof(T), needed, exact, nullptr));
+                data_ = static_cast<T*>(arrayGrow(data_, size_, &capacity_, sizeof(T), needed, exact, nullptr, HEAD));
             }
             else {
-                data_ = static_cast<T*>(detail::arrayGrow(data_, size_, &capacity_, sizeof(T), needed, exact, &Ops::relocate));
+                data_ = static_cast<T*>(arrayGrow(data_, size_, &capacity_, sizeof(T), needed, exact, &Ops::relocate, HEAD));
             }
             return true;
         }
@@ -403,8 +432,21 @@ namespace yr {
         uint32_t size_ = 0;
         uint32_t capacity_ = 0;
     };
+    }
 
-    /// 깊은 복사 판: unique 판에 복사 생성·대입(원소마다 cloneOf)을 더합니다(detail::DeepCopy, yr_tmp.h).
+    /// unique 판(기본) = 머리 없는 본체. DEEP_COPY 판은 아래 부분 특수화가 이것을 물려받아 복사만 더합니다.
+    template<class T, Grow G>
+    class Array<T, G, Own::UNIQUE> : public detail::ArrayHeap<T, G, 0> {
+        using Heap = detail::ArrayHeap<T, G, 0>;   // Base 라 하면 DeepCopy<Base> 의 매개변수 이름을 가림
+    public:
+        using Heap::Heap;
+        using Heap::operator=;
+        Array() noexcept = default;
+        Array(Heap&& o) noexcept : Heap(static_cast<Heap&&>(o)) {}
+        Array clone() const { return Array(Heap::clone()); }
+    };
+
+    /// 깊은 복사 판: unique 판에 복사 생성·대입(원소마다 cloneOf)을 더합니다(detail::DeepCopy, yr_deep_copy.h).
     template<class T, Grow G>
     class Array<T, G, Own::DEEP_COPY> : public detail::DeepCopy<Array<T, G, Own::UNIQUE>> {
         using Base = detail::DeepCopy<Array<T, G, Own::UNIQUE>>;
@@ -415,6 +457,17 @@ namespace yr {
 
     template<class T>
     using DeepCopyArray = Array<T, Grow::DYNAMIC, Own::DEEP_COPY>;
+
+    /// 쓰기 시 복사 판(spec-25 CW): 머리 16 바이트(참조 수) 본체를 detail::Cow(yr_cow.h)로 쌉니다. 쓰기는 edit().
+    template<class T, Grow G>
+    class Array<T, G, Own::COW> : public detail::Cow<detail::ArrayHeap<T, G, 16>> {
+        using Base = detail::Cow<detail::ArrayHeap<T, G, 16>>;
+    public:
+        using Base::Base;
+    };
+
+    template<class T>
+    using CowArray = Array<T, Grow::DYNAMIC, Own::COW>;
 
     template<class T, uint32_t N, Own O = Own::UNIQUE>
     class InlineArray;
@@ -474,7 +527,7 @@ namespace yr {
     };
 
 
-    /// 깊은 복사 판(detail::DeepCopy, yr_tmp.h).
+    /// 깊은 복사 판(detail::DeepCopy, yr_deep_copy.h).
     template<class T, uint32_t N>
     class InlineArray<T, N, Own::DEEP_COPY> : public detail::DeepCopy<InlineArray<T, N, Own::UNIQUE>> {
         using Base = detail::DeepCopy<InlineArray<T, N, Own::UNIQUE>>;

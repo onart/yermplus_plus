@@ -134,12 +134,12 @@ namespace yr::tool {
         // ---- 부품마다 칸
         const StageRegistry& reg = doc_->registry();
         Array<String> keyed;   // 노드 참조 드롭다운: 장 안 열쇠 있는 노드 경로
-        DeepCopyArray<Pair<uint64_t, uint64_t>> keyedIds;
+        CowArray<Pair<uint64_t, uint64_t>> keyedIds;   // 칸 핸들러들이 잡음(이벤트마다 핸들러가 복사됨 — 공유, spec-25 CW)
         for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
             const Stage::NodeView o = stage.nodeView(i);
             if (detail::EntityInternal::isEmpty(o.entity) || o.path.empty() || o.path[0] == '#' || o.id == 0) { continue; }
             keyed.emplaceBack(o.path);
-            keyedIds.pushBack({ o.scope, o.id });
+            keyedIds.edit()->pushBack({ o.scope, o.id });
         }
         for (uint32_t k = 0; k < view.partCount; ++k) {
             const StageRegistry::Part* part = view.part(k);
@@ -345,7 +345,7 @@ namespace yr::tool {
                     d->setProperty("width", "fill");
                     d->setProperty("focusable", "true");
                     if (!editable) { d->setProperty("enabled", "false"); continue; }
-                    const DeepCopyArray<StageEnumName> table = fd.enumNames;
+                    const CowArray<StageEnumName> table(fd.enumNames.data(), fd.enumNames.size());   // 핸들러가 잡음(공유)
                     d->setEventHandler([this, node, partName, fieldName, table](ui::Element&, const ui::Event& ev) {
                         if (ev.type != ui::EventType::CHANGE || size_t(ev.value) >= table.size()) { return false; }
                         Stage& s = doc_->stage();
@@ -410,13 +410,13 @@ namespace yr::tool {
                     ui::Element* f = input(r, value.text);
                     assetFields_.pushBack({ f, partName.clone(), fieldName.clone() });
                     auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
-                    DeepCopyArray<DeepCopyString> files;
+                    CowArray<String> files;   // 드롭다운 핸들러가 잡음(공유)
                     if (d) {
                         Array<String> listed = doc_->listFiles(nullptr);
                         Array<String> names{ "Pick" };
                         for (String& p : listed) {
                             names.pushBack(shown(p));
-                            files.pushBack(DeepCopyString(std::move(p)));
+                            files.edit()->pushBack(std::move(p));
                         }
                         d->setOptions(names);
                         d->setSelected(0);
@@ -458,12 +458,12 @@ namespace yr::tool {
             auto* d = dynamic_cast<ui::Dropdown*>(r->addChild("dropdown"));
             if (!d) { return; }
             Array<String> names{ "Add part" };
-            DeepCopyArray<DeepCopyString> parts;
+            CowArray<String> parts;   // 핸들러가 잡음(공유)
             for (size_t i = 0; i < reg.partCount(); ++i) {
                 const StageRegistry::Part* p = reg.partAt(i);
                 if (p->get(view.entity)) { continue; }
                 names.pushBack(shown(p->name));
-                parts.pushBack(DeepCopyString(p->name));
+                parts.edit()->pushBack(p->name.clone());
             }
             d->setOptions(names);
             d->setSelected(0);

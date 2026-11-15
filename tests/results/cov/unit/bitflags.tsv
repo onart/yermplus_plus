@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/bitflags	tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380
+# testrec_cov=1	test=unit/bitflags	tree=1f0dae6a28d8caafbba641967bc5dfaa436955f0	commit=e3d4e550aee536aee4157f0fab745997d837f119
 # files=3
 path	kind	blob	hit	funcs
 src/core/yr_bitflags.h	whole	cae912bd0250c9963dcf15c1132f8853a586bc58	-	-

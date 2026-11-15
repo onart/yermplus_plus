@@ -63,9 +63,9 @@ node DEBUG_ALERT
   test  unit/debugalert
 
 node OWNERSHIP
-  what  UniquePtr·SharedPtr(+다형, 장부 R)
+  what  UniquePtr·SharedPtr(+다형, 장부 R)·컨테이너 소유 감싸개 DeepCopy(SD)·Cow(쓰기 시 복사, 장부 CW)
   needs LOG
-  file  src/core/yr_unique.h src/core/yr_unique_ptr.h src/core/yr_shared.h src/core/yr_shared_ptr.h src/core/yr_shared_ptr.cpp
+  file  src/core/yr_unique.h src/core/yr_unique_ptr.h src/core/yr_shared.h src/core/yr_shared_ptr.h src/core/yr_shared_ptr.cpp src/core/yr_deep_copy.h src/core/yr_cow.h
   test  unit/sharedptr
 
 node TIME
@@ -90,7 +90,7 @@ node BIT_SCAN
   file  src/core/yr_system.h src/core/yr_system.cpp
 
 node CONTAINERS
-  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·HashMap·HashSet·Map·Set·MultiMap·Deque·Pair(SD-3d)·Piecewise·PtrMap·TicketVector
+  what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·HashMap·HashSet·Map·Set·MultiMap·Deque·Pair(SD-3d)·CowArray(장부 CW)·Piecewise·PtrMap·TicketVector
   needs OWNERSHIP BIT_SCAN META
   file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_string.h src/core/yr_string.cpp src/core/yr_pair.h src/core/yr_hash_map.h src/core/yr_hash_map.cpp src/core/yr_map.h src/core/yr_map.cpp src/core/yr_deque.h src/core/yr_deque.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
 

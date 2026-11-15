@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/viewray	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=bdc025e0f25d	tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T17:29:26
-# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:36,cov_d3d11:25,cov_d3d12:25,cov_gl3:23
+# allow=0	suite=bdc025e0f25d	tree=1f0dae6a28d8caafbba641967bc5dfaa436955f0	commit=e3d4e550aee536aee4157f0fab745997d837f119
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T21:35:16
+# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	viewray_vulkan_f10	pass	0,0	131,112	0	same	084804ddb0fb72fa	ref	-	-	same	c87e3e17590e	b8c6a764942f+	2026-11-15
-d3d11	viewray_d3d11_f10	pass	0,0	101,102	0	same	200b2e0c7d2267e6	noref:DIFF	30	48504	same	c87e3e17590e	b8c6a764942f+	2026-11-15
-d3d12	viewray_d3d12_f10	pass	0,0	123,119	0	same	82be0ed36fffb802	noref:DIFF	33	50969	same	c87e3e17590e	b8c6a764942f+	2026-11-15
-gl3	viewray_opengl3_f10	pass	0,0	106,105	0	same	1785c4e2769a85b8	noref:DIFF	60	157068	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+vulkan	viewray_vulkan_f10	pass	0,0	111,112	0	same	084804ddb0fb72fa	ref	-	-	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
+d3d11	viewray_d3d11_f10	pass	0,0	99,97	0	same	200b2e0c7d2267e6	noref:DIFF	30	48504	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
+d3d12	viewray_d3d12_f10	pass	0,0	127,116	0	same	82be0ed36fffb802	noref:DIFF	33	50969	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
+gl3	viewray_opengl3_f10	pass	0,0	105,105	0	same	1785c4e2769a85b8	noref:DIFF	60	157068	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15

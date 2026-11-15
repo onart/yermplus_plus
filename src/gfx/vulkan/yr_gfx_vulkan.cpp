@@ -4091,8 +4091,8 @@ namespace yr {
             bool fastTrace = false;
             bool dirty = false;                 // 그림자가 지난 빌드 뒤에 바뀜
             Array<VkAccelerationStructureInstanceKHR> shadow;   // 지금 인스턴스(개수 = shadow.size())
-            Array<AccelerationStructure> refs;                  // shadow[i] 의 BLAS
-            Array<AccelerationStructure> builtRefs;             // 지금 GPU 구조가 가리키는 BLAS
+            CowArray<AccelerationStructure> refs;               // shadow[i] 의 BLAS(쓰기는 바뀐 칸만 edit())
+            CowArray<AccelerationStructure> builtRefs;          // 지금 GPU 구조가 가리키는 BLAS(빌드 때 refs 를 공유, spec-25 CW)
             BufferCopy copies[Graphics::MAX_RING_COPIES]{};           // 인스턴스 버퍼 링 사본(CPU 가 쓰는 메모리, 용량 × 64B)
             uint32_t copyCount = 0;
         };
@@ -4119,7 +4119,7 @@ namespace yr {
 
         /// 다시 빌드한 TLAS 가 더는 가리키지 않는 BLAS 참조 묶음. 그 빌드 노드의 번호가 끝나면 놓입니다.
         struct AccelRefsObject : VulkanObject {
-            Array<AccelerationStructure> refs;
+            CowArray<AccelerationStructure> refs;
         };
 
         void destroyAccelRefs(VulkanObject* o, VmaAllocator) { delete static_cast<AccelRefsObject*>(o); }
@@ -4344,7 +4344,7 @@ namespace yr {
             }
         }
         a->shadow.resize(count);
-        a->refs.resize(count);
+        if(a->refs.size() != count) a->refs.edit()->resize(count);   // 공유 중이면(지난 빌드) 바뀔 때만 떼어 냄
         for(uint32_t i = 0; i < count; ++i) {
             const AccelerationInstance& s = instances[i];
             VkAccelerationStructureInstanceKHR& v = a->shadow[i];
@@ -4354,7 +4354,7 @@ namespace yr {
             v.instanceShaderBindingTableRecordOffset = 0;
             v.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
             v.accelerationStructureReference = static_cast<const AccelObject*>(s.bottomLevel->get())->address;
-            if(a->refs[i].get() != s.bottomLevel->get()) a->refs[i] = *s.bottomLevel;
+            if(a->refs[i].get() != s.bottomLevel->get()) (*a->refs.edit())[i] = *s.bottomLevel;
         }
         a->dirty = true;
         return true;
@@ -4381,7 +4381,7 @@ namespace yr {
             v.instanceShaderBindingTableRecordOffset = 0;
             v.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR | VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
             v.accelerationStructureReference = static_cast<const AccelObject*>(s.bottomLevel->get())->address;
-            if(a->refs[first + i].get() != s.bottomLevel->get()) a->refs[first + i] = *s.bottomLevel;
+            if(a->refs[first + i].get() != s.bottomLevel->get()) (*a->refs.edit())[first + i] = *s.bottomLevel;
         }
         if(count) a->dirty = true;
         return true;
@@ -7839,7 +7839,7 @@ namespace yr {
                             holder->graphicsUse = serial;
                             ctx->releaseWhenDone(holder.release());
                         }
-                        a->builtRefs = a->refs.clone();
+                        a->builtRefs = a->refs;   // 공유(참조 수 올림 하나) — BLAS 가 바뀌어 refs 를 고칠 때 그쪽이 떼어 냄
                         a->dirty = false;
                     }
                     markUsed(a->graphicsUse);

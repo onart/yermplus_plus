@@ -1,5 +1,5 @@
 # testrec=1	test=tool/cli_mcp	platform=win	suite=fbe62a6b6d0a
-# tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
-# driver=32.0.15.9186	date=2026-11-15T17:47:16
+# tree=1f0dae6a28d8caafbba641967bc5dfaa436955f0	commit=e3d4e550aee536aee4157f0fab745997d837f119	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
+# driver=32.0.15.9186	date=2026-11-15T21:42:13
 result	exit	time_ms	tree	commit	date
-pass	0	30769	c87e3e17590e	b8c6a764942f+	2026-11-15
+pass	0	6282	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
