@@ -4,6 +4,8 @@
     python scripts/testrec.py run [이름...] [--kind gpu|unit] [--select] [--all] [--no-cov] [--backends vulkan,d3d11,...]
     python scripts/testrec.py select [--kind gpu|unit] [-v]
     python scripts/testrec.py status [--kind gpu|unit]
+    python scripts/testrec.py run --platform web [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
+                                                   → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
     python scripts/testrec.py run --audit          감사: 구조가 믿던 시험까지 돌려 놓침(믿었는데 바뀜)과 넣을 needs 제안을 보고
     python scripts/testrec.py why <시험> [--bisect] [--keep]   원인 좁히기: 마지막 통과 기록 대비 그 시험의 needs 사슬에서 바뀐 노드(가까운 것부터),
                                                    --bisect 면 그 사이 커밋을 그 시험 하나로 이분(build/testrec-bisect 워크트리)
@@ -879,6 +881,8 @@ def cmd_select(a):
 def cmd_run(a):
     snap = Snapshot()
     try:
+        if a.platform == 'web':
+            return cmd_web(a, snap)
         audited = set()
         rc = run_tests(a, snap, audited)
         if not a.no_trust:
@@ -1687,6 +1691,140 @@ def bisect(t, good_commit, good_rows, br, keep):
             log('이분 워크트리 지움(--keep 이면 남김: %s)' % os.path.relpath(BISECT_WT, ROOT))
 
 
+# ------------------------------------------------------------------ web(헤드리스 Edge, spec-23 TR 4)
+WEB_DIR = os.path.join(ROOT, 'build', 'web-debug')
+WEB_BACKENDS = ['webgl', 'webgpu']
+WEB_DEPTH_TOL = 0.000001   # WebGL 은 깊이를 z_ndc = 2d - 1 로 담아 D24 값이 한 칸 움직임(gputest_web.bat 과 같음)
+
+
+def vs_ninja():
+    vs = subprocess.run([os.path.join(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'), 'Microsoft Visual Studio', 'Installer', 'vswhere.exe'),
+                         '-latest', '-property', 'installationPath'], capture_output=True, text=True).stdout.strip()
+    p = os.path.join(vs, 'Common7', 'IDE', 'CommonExtensions', 'Microsoft', 'CMake', 'Ninja', 'ninja.exe')
+    return p if os.path.isfile(p) else 'ninja'
+
+
+def configure_web(tools):
+    if os.path.isfile(os.path.join(WEB_DIR, 'CMakeCache.txt')):
+        return
+    if not os.environ.get('EMSDK'):
+        raise RuntimeError('EMSDK 환경 변수가 없음(emsdk 루트)')
+    args = ['cmake', '--preset', 'web-debug', '-DCMAKE_MAKE_PROGRAM=' + vs_ninja().replace('\\', '/')] + tool_defs(tools)
+    rc, _ = sh(args, os.path.join(logdir(), 'configure_web.log'), cwd=ROOT)
+    if rc:
+        raise RuntimeError('웹 구성 실패(build/testrec/logs/configure_web.log)')
+
+
+def run_web(test, tools, snap, dev, build_times):
+    """웹 한 시험: win vulkan 으로 기준 그림을 한 번 찍고(사용자 2026-11-15), webgl·webgpu 를 두 번씩 헤드리스 Edge 로 돌려 비교."""
+    out = os.path.join(ROOT, 'build', 'testrec', 'web', test.name)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    ref = os.path.join(out, 'ref')
+    os.makedirs(ref)
+    lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+    envargs = [x for e in test.env for x in ('--env', e)]
+    sh([exe_path(MSVC_DIR, 'vulkan'), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', ref] + lock + envargs,
+       os.path.join(ref, 'vulkan.log'))
+    runs = {}
+    bin_dir = os.path.join(WEB_DIR, 'bin', CONFIG)
+    yr_args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
+    for b in WEB_BACKENDS:
+        info = {}
+        for r in ('run1', 'run2'):
+            d = os.path.join(out, b, r)
+            os.makedirs(d)
+            lp = os.path.join(d, 'web.log')
+            # 웹은 시험 앱 잠금이 없으므로 yr_gpulock 아래에서 돌림(gputest_web.bat 과 같음)
+            cmd = [tools['yr_gpulock']] + lock + ['--', sys.executable, os.path.join(ROOT, 'scripts', 'gputest_web_headless.py'),
+                                                  '--root', bin_dir, '--page', 'yerm_gputest_%s.html' % b, '--args', yr_args, '--out', d]
+            rc, _ = sh(cmd, lp)
+            text = open(lp, encoding='utf-8', errors='replace').read()
+            m = SUMMARY.search(text)
+            imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, b))))
+            info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
+                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+        runs[b] = info
+    prev = read_tsv(test.record_path('web'))
+    prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
+    refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
+    rows = []
+    for b in WEB_BACKENDS:
+        i1, i2 = runs[b]['run1'], runs[b]['run2']
+        for img in sorted(set(i1['hash']) | set(i2['hash'])) or ['-']:
+            ok = i1['rc'] == 0 and i2['rc'] == 0 and img != '-'
+            det = 'same' if img != '-' and i1['hash'].get(img) == i2['hash'].get(img) else 'DIFF'
+            ok = ok and det == 'same'
+            vs, mx, over = '-', '-', '-'
+            if img != '-':
+                pa = os.path.join(ref, img.replace('_%s_' % b, '_vulkan_', 1) + '.yrimg')
+                pb = os.path.join(out, b, 'run1', img + '.yrimg')
+                if os.path.isfile(pa):
+                    tol = str(max(float(test.dtol), WEB_DEPTH_TOL)) if img.endswith('_depth') else test.tol
+                    p = subprocess.run([tools['yr_imgcmp'], pa, pb, '--tol', tol, '--allow', test.allow, '--show', '0'], capture_output=True, text=True)
+                    mm = CMP.search(p.stdout)
+                    vs = 'vulkan:' + (mm.group(1) if mm else 'error')
+                    n = CMP_NUM.search(p.stdout)
+                    if n:
+                        mx, over = n.group(3), n.group(2)
+                    if 'noref' in test.flags or refset:
+                        vs = 'noref:' + vs   # 백엔드마다 그림이 다른 것이 정상인 시험(win 과 같은 규칙)
+                    else:
+                        ok = ok and p.returncode == 0
+                else:
+                    vs = 'missing'
+                    ok = False
+            h = i1['hash'].get(img, '-')
+            old = prev_rows.get((b, img))
+            base = 'new' if old is None else 'same' if old.get('hash') == h else 'changed'
+            if base == 'changed':
+                try:
+                    if over != '-' and old.get('over', '-') != '-' and (int(over) > int(old['over']) or float(mx) > float(old['max'])):
+                        base = 'worse'
+                except ValueError:
+                    pass
+            rows.append({'backend': b, 'image': img, 'result': 'pass' if ok else 'FAIL', 'exit': '%d,%d' % (i1['rc'], i2['rc']),
+                         'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
+                         'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base, 'tree': snap.tree[:12],
+                         'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()})
+    head = {'testrec': '1', 'test': test.key, 'platform': 'web', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
+            'tol': test.tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': test.allow, 'suite': test.line_hash, 'tree': snap.tree,
+            'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'browser': 'msedge --headless=new',
+            'date': datetime.datetime.now().isoformat(timespec='seconds'),
+            'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
+    cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
+    write_tsv(test.record_path('web'), head, cols, rows)
+    shutil.rmtree(out, ignore_errors=True)
+    return all(r['result'] == 'pass' for r in rows)
+
+
+def cmd_web(a, snap):
+    """--platform web: gpu 시험을 웹으로. 구조 select 는 아직 win 기록만 봄 — 웹은 이름을 주거나 전부."""
+    tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
+    if not tests:
+        log('돌릴 웹 시험 없음')
+        return 0
+    t0 = time.time()
+    tools = ensure_tools()
+    dev = device()
+    configure(False, tools)
+    build_times = {'msvc_vulkan': build_target(MSVC_DIR, 'yerm_gputest_vulkan')}
+    configure_web(tools)
+    for b in WEB_BACKENDS:
+        build_times['web_' + b] = build_target(WEB_DIR, 'yerm_gputest_' + b)
+        log('build web %s %.0fs' % (b, build_times['web_' + b]))
+    fails = []
+    for t in tests:
+        s0 = time.time()
+        ok = run_web(t, tools, snap, dev, build_times)
+        log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key + '.web', time.time() - s0))
+        if not ok:
+            fails.append(t.key)
+    log('끝(web): %d 시험, 실패 %d %s, %.0f 초' % (len(tests), len(fails), ' '.join(fails), time.time() - t0))
+    shutil.rmtree(os.path.join(ROOT, 'build', 'testrec', 'edge_prof'), ignore_errors=True)   # 웹 시험을 마치면 프로필을 지움
+    return 1 if fails else 0
+
+
 def cmd_status(a):
     tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
     snap = Snapshot()
@@ -1722,6 +1860,7 @@ def main():
     r.add_argument('--no-cov', action='store_true', help='A 를 새로 뽑지 않음(select 가 믿을 근거가 낡음)')
     r.add_argument('--backends')
     r.add_argument('--audit', action='store_true', help='감사: 구조가 믿던 시험까지 전부 돌려, 믿었는데 바뀐 것(놓침)과 넣을 needs 를 보고')
+    r.add_argument('--platform', choices=['win', 'web'], default='win', help='web: gpu 시험을 webgl·webgpu 로(헤드리스 Edge, win vulkan 과 비교)')
     r.add_argument('--no-trust', action='store_true', help='돌림/믿음 표를 쓰지 않음(이분 워크트리 안)')
     w = sub.add_parser('why', help='실패·changed 시험 하나의 원인 좁히기')
     w.add_argument('test')
