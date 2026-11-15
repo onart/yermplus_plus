@@ -4,6 +4,11 @@
     python scripts/testrec.py run [이름...] [--kind gpu|unit] [--select] [--all] [--no-cov] [--backends vulkan,d3d11,...]
     python scripts/testrec.py select [--kind gpu|unit] [-v]
     python scripts/testrec.py status [--kind gpu|unit]
+    python scripts/testrec.py run --audit          감사: 구조가 믿던 시험까지 돌려 놓침(믿었는데 바뀜)과 넣을 needs 제안을 보고
+    python scripts/testrec.py why <시험> [--bisect] [--keep]   원인 좁히기: 마지막 통과 기록 대비 그 시험의 needs 사슬에서 바뀐 노드(가까운 것부터),
+                                                   --bisect 면 그 사이 커밋을 그 시험 하나로 이분(build/testrec-bisect 워크트리)
+run 은 끝에 tests/results/trust.win.tsv(돌림/믿음 표, 덮어씀)를 씁니다: 시험마다 ran(이 트리에서 돎)·audit(믿던 것을 감사로 돎)·
+trusted(구조상 안 바뀌어 믿음)·stale(돌아야 하는데 안 돎)·excluded(perf·manual).
 
 원칙(spec-23 §1-2): 시험은 프로그램 구조를 압니다. 시험마다 "덮는 위치"(A)를 커버리지·컴파일 의존으로 뽑아 blob 해시와 함께 적고,
 다음에는 그 위치가 바뀐 시험만 다시 돌립니다(의도로 상정한 구조를 믿는 예측). 예측이 틀렸을 때의 최댓값은 전부 다시 돌리기입니다.
@@ -248,8 +253,12 @@ def read_tsv(path):
     """(머리 dict, 칸 이름, 줄 dict 목록). 없으면 None."""
     if not os.path.isfile(path):
         return None
+    return parse_tsv(open(path, encoding='utf-8').read())
+
+
+def parse_tsv(text):
     head, cols, rows = {}, None, []
-    for line in open(path, encoding='utf-8'):
+    for line in text.splitlines():
         line = line.rstrip('\r\n')
         if line.startswith('#'):
             for kv in line[1:].strip().split('\t'):
@@ -868,52 +877,75 @@ def cmd_select(a):
 
 
 def cmd_run(a):
-    tests = pick(load_suite(), a)
     snap = Snapshot()
     try:
-        if a.select:
-            v = select_both(tests, snap)
-            tests = [t for t in tests if v[t.key][0]]
-            for t in tests:
-                log('select: %s — %s' % (t.key, v[t.key][1]))
-        if not tests:
-            log('돌릴 시험 없음')
-            return 0
-        backends = a.backends.split(',') if a.backends else BACKENDS
-        t0 = time.time()
-        tools = ensure_tools()
-        dev = device()
-        maps = SourceMaps()
-        build_times = {}
-        if any(t.kind == 'gpu' for t in tests):
-            configure(False, tools)
-            for b in backends:
-                build_times['msvc_' + b] = build_target(MSVC_DIR, 'yerm_gputest_' + b)
-                log('build msvc %s %.0fs' % (b, build_times['msvc_' + b]))
-            if not a.no_cov:
-                configure(True, tools)
-                for b in backends:
-                    build_times['cov_' + b] = build_target(COV_DIR, 'yerm_gputest_' + b)
-                    log('build cov %s %.0fs' % (b, build_times['cov_' + b]))
-        fails = []
-        for t in tests:
-            s0 = time.time()
-            tb = backends
-            if a.select and len(v[t.key]) > 2 and v[t.key][2]:
-                tb = [b for b in backends if b in v[t.key][2]]   # 백엔드 노드만 바뀜 → 그 칸만(나머지 줄은 기록 그대로)
-            if t.kind == 'gpu':
-                ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, tb)
-            elif t.kind == 'tool':
-                ok = run_tool(t, snap, dev)
-            else:
-                ok = run_unit(t, tools, snap, dev)
-            log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key, time.time() - s0))
-            if not ok:
-                fails.append(t.key)
-        log('끝: %d 시험, 실패 %d %s, %.0f 초' % (len(tests), len(fails), ' '.join(fails), time.time() - t0))
-        return 1 if fails else 0
+        audited = set()
+        rc = run_tests(a, snap, audited)
+        if not a.no_trust:
+            write_trust(snap, audited)
+        return rc
     finally:
         snap.close()
+
+
+def run_tests(a, snap, audited):
+    tests = pick(load_suite(), a)
+    audit = {}   # 감사: 구조가 믿던 시험 → 기록 커밋(돌기 전)
+    if a.audit:
+        v = select_both(tests, snap)
+        for t in tests:
+            rec = read_tsv(t.record_path())
+            if not v[t.key][0] and rec:
+                audit[t.key] = rec[0].get('commit', 'HEAD')
+        audited |= set(audit)
+        log('감사: %d 시험 전부 돌림(구조가 믿던 것 %d)' % (len(tests), len(audit)))
+        a.select = False
+    if a.select:
+        v = select_both(tests, snap)
+        tests = [t for t in tests if v[t.key][0]]
+        for t in tests:
+            log('select: %s — %s' % (t.key, v[t.key][1]))
+    if not tests:
+        log('돌릴 시험 없음')
+        return 0
+    backends = a.backends.split(',') if a.backends else BACKENDS
+    t0 = time.time()
+    tools = ensure_tools()
+    dev = device()
+    maps = SourceMaps()
+    build_times = {}
+    if any(t.kind == 'gpu' for t in tests):
+        configure(False, tools)
+        for b in backends:
+            build_times['msvc_' + b] = build_target(MSVC_DIR, 'yerm_gputest_' + b)
+            log('build msvc %s %.0fs' % (b, build_times['msvc_' + b]))
+        if not a.no_cov:
+            configure(True, tools)
+            for b in backends:
+                build_times['cov_' + b] = build_target(COV_DIR, 'yerm_gputest_' + b)
+                log('build cov %s %.0fs' % (b, build_times['cov_' + b]))
+    fails, misses = [], []
+    for t in tests:
+        s0 = time.time()
+        tb = backends
+        if a.select and len(v[t.key]) > 2 and v[t.key][2]:
+            tb = [b for b in backends if b in v[t.key][2]]   # 백엔드 노드만 바뀜 → 그 칸만(나머지 줄은 기록 그대로)
+        if t.kind == 'gpu':
+            ok = run_gpu(t, tools, maps, snap, dev, not a.no_cov, build_times, tb)
+        elif t.kind == 'tool':
+            ok = run_tool(t, snap, dev)
+        else:
+            ok = run_unit(t, tools, snap, dev)
+        miss = t.key in audit and audit_missed(t, ok)
+        log('%-5s %-22s %.0fs%s' % ('ok' if ok else 'FAIL', t.key, time.time() - s0, '  ← 감사: 구조가 믿었는데 바뀜' if miss else ''))
+        if not ok:
+            fails.append(t.key)
+        if miss:
+            misses.append(t)
+    log('끝: %d 시험, 실패 %d %s, %.0f 초' % (len(tests), len(fails), ' '.join(fails), time.time() - t0))
+    if a.audit:
+        audit_report(misses, audit)
+    return 1 if fails or misses else 0
 
 
 # ------------------------------------------------------------------ 프로그램 의존 구조(STRUCTURE.txt, spec-23 §2-4)
@@ -1442,6 +1474,219 @@ def select_both(tests, snap):
     return out
 
 
+# ------------------------------------------------------------------ 예측 실패 잡기(spec-23 §1-2 의 남은 절반)
+def test_roots(idx, t):
+    """시험이 기대는 뿌리 노드(붙은 노드 + gpu 는 GPU_TEST_FRAME·백엔드 핵심)."""
+    roots = list(idx.test_nodes(t.key))
+    if t.kind == 'gpu':
+        roots += (['GPU_TEST_FRAME'] if 'GPU_TEST_FRAME' in idx.nodes else []) + [k for k, n in idx.nodes.items() if n.backend]
+    return roots
+
+
+def chain_dist(idx, roots):
+    """뿌리에서 needs 를 타고 내려간 거리 {노드: 거리}(뿌리 0)."""
+    dist = {r: 0 for r in roots if r in idx.nodes}
+    todo = list(dist)
+    while todo:
+        nxt = []
+        for x in todo:
+            for d in idx.deps.get(x, ()):
+                if d in idx.nodes and d not in dist:
+                    dist[d] = dist[x] + 1
+                    nxt.append(d)
+        todo = nxt
+    return dist
+
+
+def audit_missed(t, ok):
+    """감사: 구조가 믿던 시험이 돈 뒤 통과가 아니거나 그림이 바뀌었나(changed·worse)."""
+    if not ok:
+        return True
+    rec = read_tsv(t.record_path())
+    return bool(rec) and any(r.get('baseline') in ('changed', 'worse') for r in rec[2])
+
+
+def audit_report(misses, audit):
+    """놓침 보고 + 넣을 needs 제안(STRUCTURE.txt 는 손으로 고침, 사용자 2026-11-15)."""
+    if not misses:
+        log('감사: 놓침 없음 — 구조가 믿은 %d 시험이 모두 그대로' % len(audit))
+        return
+    idx = StructureIndex(SourceMaps())
+    log('감사: 놓침 %d — 구조가 믿었는데 바뀐 시험' % len(misses))
+    for t in misses:
+        nodes, tests, unknown = idx.touched(audit[t.key])
+        dist = chain_dist(idx, test_roots(idx, t))
+        out = sorted(k for k in (nodes or {}) if '#' not in k and k not in dist)
+        attached = idx.test_nodes(t.key) or ['(붙은 노드 없음)']
+        log('  %s (기록 커밋 %s 대비)' % (t.key, audit[t.key][:10]))
+        if not out:
+            log('    사슬 밖에서 바뀐 노드 없음 — 바뀐 것이 구조 밖(노드 없는 파일 %d·시험 자신의 파일)이거나 결정성 문제' % len(unknown or []))
+        for k in out:
+            log('    제안: node %s 의 needs 에 %s  (← %s)' % (attached[0], k, ', '.join(nodes[k + '#files'][:3])))
+
+
+TRUST = os.path.join(RESULTS, 'trust.%s.tsv' % PLATFORM)
+
+
+def write_trust(snap, audited):
+    """돌림/믿음 표(덮어씀, 사용자 2026-11-15): 시험마다 지금 트리에서 돎(ran·audit)·구조상 믿음(trusted)·돌아야 하는데 안 돎(stale)·기본 제외(excluded)."""
+    tests = load_suite()
+    v = select_both(tests, snap)
+    prev = read_tsv(TRUST)
+    prev_rows = {r['test']: r for r in (prev[2] if prev else [])}
+    rows = []
+    for t in tests:
+        rec = read_tsv(t.record_path())
+        h = rec[0] if rec else {}
+        row = {'test': t.key, 'ran_tree': h.get('tree', '-')[:12], 'ran_commit': h.get('commit', '-')[:12] + ('+' if h.get('dirty') == '1' else ''),
+               'ran_date': h.get('date', '-')[:10]}
+        if rec and h.get('tree') == snap.tree:
+            old = prev_rows.get(t.key, {})
+            if t.key in audited or (old.get('state') == 'audit' and old.get('ran_tree') == row['ran_tree']):
+                row.update(state='audit', reason='구조가 믿던 것을 감사로 돌림')
+            else:
+                row.update(state='ran', reason='이 트리에서 돎')
+        elif not v[t.key][0]:
+            row.update(state='trusted', reason=v[t.key][1] or '닿는 노드 안 바뀜')
+        elif t.flags & {'perf', 'manual'}:
+            row.update(state='excluded', reason='기본 제외(' + ','.join(sorted(t.flags & {'perf', 'manual'})) + ')')
+        else:
+            row.update(state='stale', reason=v[t.key][1])
+        rows.append(row)
+    head = {'testrec_trust': '1', 'platform': PLATFORM, 'tree': snap.tree, 'commit': snap.commit, 'dirty': int(snap.dirty),
+            'date': datetime.datetime.now().isoformat(timespec='seconds')}
+    write_tsv(TRUST, head, ['test', 'state', 'ran_tree', 'ran_commit', 'ran_date', 'reason'], rows)
+    n = {}
+    for r in rows:
+        n[r['state']] = n.get(r['state'], 0) + 1
+    log('돌림/믿음 표 %s: %s' % (os.path.relpath(TRUST, ROOT).replace('\\', '/'), ' '.join('%s %d' % kv for kv in sorted(n.items()))))
+
+
+def find_test(name):
+    for t in load_suite():
+        if name in (t.key, t.name):
+            return t
+    raise RuntimeError('시험 %s 이 suite.tsv 에 없음' % name)
+
+
+def record_versions(t):
+    """기록 파일의 판들: 작업본(있으면) 다음 커밋된 판, 새것부터. [(출처, 머리, 줄)]"""
+    rel = os.path.relpath(t.record_path(), ROOT).replace('\\', '/')
+    out = []
+    cur = read_tsv(t.record_path())
+    if cur:
+        out.append(('작업본', cur[0], cur[2]))
+    for c in git('log', '--format=%H', '--', rel).split():
+        p = subprocess.run(['git', '-C', ROOT, 'show', '%s:%s' % (c, rel)], capture_output=True, text=True, encoding='utf-8')
+        if p.returncode == 0:
+            h, _, rows = parse_tsv(p.stdout)
+            out.append((c[:10], h, rows))
+    return out
+
+
+def bad_rows(t, rows, good_rows):
+    """통과 아님, 또는 좋은 판과 그림 해시가 다른 줄."""
+    good = {(r.get('backend'), r.get('image')): r.get('hash') for r in good_rows}
+    return [r for r in rows if r.get('result') != 'pass' or (t.kind == 'gpu' and good.get((r['backend'], r['image'])) not in (None, r.get('hash')))]
+
+
+def cmd_why(a):
+    """실패·changed 가 난 시험 하나의 원인 좁히기: 마지막 좋은 기록 대비 바뀐 노드 중 그 시험의 needs 사슬에 있는 것, 가까운 것부터."""
+    t = find_test(a.test)
+    vers = record_versions(t)
+    if not vers:
+        raise RuntimeError('%s 기록 없음' % t.key)
+    if len(vers) > 1 and vers[1][1].get('date') == vers[0][1].get('date'):
+        del vers[1]   # 작업본 = 커밋된 판
+    bad = vers[0]
+    good = next((v for v in vers[1:] if all(r.get('result') == 'pass' for r in v[2])), None)
+    if good is None:
+        raise RuntimeError('%s 의 앞선 통과 기록이 없음' % t.key)
+    br = bad_rows(t, bad[2], good[2])
+    gc = good[1].get('commit', 'HEAD')
+    log('%s: 나쁜 기록 %s(%s) · 좋은 기록 %s(%s, 커밋 %s)' % (t.key, bad[1].get('date', '?')[:16], bad[0], good[1].get('date', '?')[:16], good[0], gc[:10]))
+    if br:
+        log('  나쁜 줄 %d: %s' % (len(br), ', '.join('%s/%s %s' % (r.get('backend', '-'), r.get('image', '-'), r.get('result')) for r in br[:6])))
+    else:
+        log('  나쁜 줄 없음(좋은 기록과 해시·통과가 같음)')
+    idx = StructureIndex(SourceMaps())
+    nodes, tests, unknown = idx.touched(gc)
+    if nodes is None:
+        raise RuntimeError(unknown[0])
+    dist = chain_dist(idx, test_roots(idx, t))
+    if t.key in tests:
+        log('  시험 자신의 파일이 바뀜: %s' % tests[t.key])
+    hit = sorted((k for k in nodes if '#' not in k and k in dist), key=lambda k: (dist[k], k))
+    log('  사슬 안에서 바뀐 노드 %d(가까운 것부터):' % len(hit))
+    for k in hit[:a.limit]:
+        fs = nodes[k + '#files']
+        cs = git('log', '--format=%h %s', '%s..HEAD' % gc, '--', *fs, check=False).splitlines()
+        log('    %d %-24s %s%s' % (dist[k], k, ', '.join(fs[:3]), (' 외 %d' % (len(fs) - 3)) if len(fs) > 3 else ''))
+        for c in cs[:4]:
+            log('        %s' % c[:100])
+        if len(cs) > 4:
+            log('        … 커밋 %d 더' % (len(cs) - 4))
+    if len(hit) > a.limit:
+        log('    … 노드 %d 더(--limit)' % (len(hit) - a.limit))
+    out = sorted(k for k in nodes if '#' not in k and k not in dist)
+    if out:
+        log('  사슬 밖에서 바뀐 노드 %d(구조상 무관 — 원인이면 구조가 놓친 자리): %s' % (len(out), ' '.join(out[:12])))
+    if unknown:
+        log('  노드 없는 파일 %d: %s' % (len(unknown), ' '.join(unknown[:6])))
+    if a.bisect:
+        bisect(t, gc, good[2], br, a.keep)
+    return 0
+
+
+BISECT_WT = os.path.join(ROOT, 'build', 'testrec-bisect')
+
+
+def bisect(t, good_commit, good_rows, br, keep):
+    """좋은 기록 커밋..HEAD 를 그 시험 하나로 이분(따로 워크트리, 빌드는 그 안에서 이어서). 지금 testrec.py 를 덮어써 씀."""
+    commits = git('rev-list', '--reverse', '%s..HEAD' % good_commit).split()
+    if not commits:
+        log('이분: 좋은 기록 커밋과 HEAD 사이 커밋 없음 — 원인은 작업본 변경')
+        return
+    bks = sorted({r['backend'] for r in br if r.get('backend') in BACKENDS}) if t.kind == 'gpu' else []
+    log('이분: 커밋 %d, 시험 %s%s — 걸음마다 그 커밋을 짓고 돌림' % (len(commits), t.key, (' [백엔드 %s]' % ','.join(bks)) if bks else ''))
+    if not os.path.isdir(BISECT_WT):
+        git('worktree', 'add', '--detach', BISECT_WT, commits[0])
+    me = os.path.abspath(__file__)
+
+    def is_bad(c):
+        git('-C', BISECT_WT, 'checkout', '--detach', '-f', c)
+        shutil.copy(me, os.path.join(BISECT_WT, 'scripts', 'testrec.py'))
+        cmd = [sys.executable, os.path.join(BISECT_WT, 'scripts', 'testrec.py'), 'run', t.name, '--kind', t.kind, '--no-cov', '--no-trust']
+        if bks:
+            cmd += ['--backends', ','.join(bks)]
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        rec = read_tsv(os.path.join(BISECT_WT, os.path.relpath(t.record_path(), ROOT)))
+        rows = rec[2] if rec else []
+        if bks:
+            rows = [r for r in rows if r.get('backend') in bks]
+        b = p.returncode == 2 or not rows or bool(bad_rows(t, rows, good_rows))
+        log('  %s %s  %s' % ('나쁨' if b else '좋음', c[:10], git('log', '-1', '--format=%s', c).strip()[:80]))
+        return b
+
+    lo, hi = -1, len(commits) - 1   # commits[lo] 좋음(-1 = 좋은 기록 커밋), commits[hi] 나쁨으로 둠(HEAD)
+    try:
+        if not is_bad(commits[hi]):
+            log('이분: HEAD 가 좋음 — 원인은 작업본 변경(커밋 안 된 것)')
+            return
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if is_bad(commits[mid]):
+                hi = mid
+            else:
+                lo = mid
+        log('이분: 처음 나쁜 커밋 %s' % git('log', '-1', '--format=%h %s', commits[hi]).strip())
+    finally:
+        git('-C', BISECT_WT, 'checkout', '-f', 'HEAD', '--', '.', check=False)
+        if not keep:
+            git('worktree', 'remove', '--force', BISECT_WT, check=False)
+            log('이분 워크트리 지움(--keep 이면 남김: %s)' % os.path.relpath(BISECT_WT, ROOT))
+
+
 def cmd_status(a):
     tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
     snap = Snapshot()
@@ -1476,6 +1721,13 @@ def main():
     r.add_argument('--all', action='store_true', help='perf·manual 도')
     r.add_argument('--no-cov', action='store_true', help='A 를 새로 뽑지 않음(select 가 믿을 근거가 낡음)')
     r.add_argument('--backends')
+    r.add_argument('--audit', action='store_true', help='감사: 구조가 믿던 시험까지 전부 돌려, 믿었는데 바뀐 것(놓침)과 넣을 needs 를 보고')
+    r.add_argument('--no-trust', action='store_true', help='돌림/믿음 표를 쓰지 않음(이분 워크트리 안)')
+    w = sub.add_parser('why', help='실패·changed 시험 하나의 원인 좁히기')
+    w.add_argument('test')
+    w.add_argument('--bisect', action='store_true', help='좋은 기록 커밋..HEAD 를 그 시험 하나로 이분(따로 워크트리)')
+    w.add_argument('--limit', type=int, default=15, help='보일 노드 수(가까운 것부터)')
+    w.add_argument('--keep', action='store_true', help='이분 워크트리를 남김(다음 이분의 빌드를 이어서)')
     s = sub.add_parser('select')
     s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
@@ -1486,7 +1738,7 @@ def main():
     st.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     a = ap.parse_args()
     try:
-        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'structure': cmd_structure}[a.cmd](a)
+        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'why': cmd_why, 'structure': cmd_structure}[a.cmd](a)
     except RuntimeError as e:
         log('[testrec] %s' % e)
         return 2
