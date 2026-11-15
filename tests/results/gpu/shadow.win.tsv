@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/shadow	platform=win	config=Debug
 # size=640x360	frames=10	tol=2	depth_tol=0
-# allow=1	suite=28a9614846f5	tree=023ae7d212b212225540b0f38285c44ea530b0cd	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T11:06:07
-# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0
+# allow=1	suite=28a9614846f5	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T15:52:29
+# build_s=msvc_vulkan:30,msvc_d3d11:17,msvc_d3d12:17,msvc_gl3:16,cov_vulkan:35,cov_d3d11:20,cov_d3d12:20,cov_gl3:19
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	shadow_vulkan_f10	pass	0,0	127,124	0	same	64be4e45b8fd7578	ref	-	-	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-vulkan	shadow_vulkan_f10_depth	pass	0,0	127,124	0	same	44a455515dc8d13a	ref	-	-	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-d3d11	shadow_d3d11_f10	pass	0,0	105,108	0	same	64be4e45b8fd7578	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-d3d11	shadow_d3d11_f10_depth	pass	0,0	105,108	0	same	44a455515dc8d13a	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-d3d12	shadow_d3d12_f10	pass	0,0	129,128	0	same	c9d425a5e74c2ebe	allowed	149	1	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-d3d12	shadow_d3d12_f10_depth	pass	0,0	129,128	0	same	44a455515dc8d13a	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-gl3	shadow_opengl3_f10	pass	0,0	114,107	0	same	d17541519c6dcf15	allowed	149	1	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
-gl3	shadow_opengl3_f10_depth	pass	0,0	114,107	0	same	44a455515dc8d13a	same	0	0	changed	023ae7d212b2	d48e9de8cce8+	2026-11-15
+vulkan	shadow_vulkan_f10	pass	0,0	139,134	0	same	64be4e45b8fd7578	ref	-	-	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+vulkan	shadow_vulkan_f10_depth	pass	0,0	139,134	0	same	44a455515dc8d13a	ref	-	-	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d11	shadow_d3d11_f10	pass	0,0	125,119	0	same	64be4e45b8fd7578	same	0	0	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d11	shadow_d3d11_f10_depth	pass	0,0	125,119	0	same	44a455515dc8d13a	same	0	0	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d12	shadow_d3d12_f10	pass	0,0	150,141	0	same	c9d425a5e74c2ebe	allowed	149	1	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d12	shadow_d3d12_f10_depth	pass	0,0	150,141	0	same	44a455515dc8d13a	same	0	0	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+gl3	shadow_opengl3_f10	pass	0,0	134,127	0	same	d17541519c6dcf15	allowed	149	1	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+gl3	shadow_opengl3_f10_depth	pass	0,0	134,127	0	same	44a455515dc8d13a	same	0	0	same	eea1a4eef6f3	6cc612e8f4e6	2026-11-15

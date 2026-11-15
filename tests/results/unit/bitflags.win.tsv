@@ -1,5 +1,5 @@
 # testrec=1	test=unit/bitflags	platform=win	suite=eb34c5558759
-# tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T11:04:49
+# tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T16:02:29
 result	exit	time_ms	tree	commit	date
-pass	0	359	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+pass	0	377	eea1a4eef6f3	6cc612e8f4e6	2026-11-15

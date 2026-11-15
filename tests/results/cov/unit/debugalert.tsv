@@ -1,9 +1,13 @@
-# testrec_cov=1	test=unit/debugalert	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
-# files=6
+# testrec_cov=1	test=unit/debugalert	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
+# files=10
 path	kind	blob	hit	funcs
+src/core/yr_array.cpp	whole	15437a2a223b663f036ddde72dcc33d4c2c68d38	-	-
+src/core/yr_array.h	whole	5e16427b070915b360d0861f194ac3ff06adf46a	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
-src/core/yr_log.cpp	whole	ee9de2470f71983d953174b3ea2e0bfec2c0f4a3	-	-
-src/core/yr_log.h	whole	6710e6422d47812e1c3b2f0e501d78f86b1ef8cf	-	-
-src/platform/yr_debug_alert_pc.cpp	whole	d0d6030ffd88da4a158ea973a1babe312ab479dc	-	-
-tests/unit/debugalert/build.bat	whole	fa50510b2b58d788c5f063517be12bf2a74e3055	-	-
-tests/unit/debugalert/test_debugalert.cpp	whole	aea2da654899608f8cdbe1f095f42a65e425fad2	-	-
+src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	8efcbf327ec701c0f7fa7a2c38557f68bab857d7	-	-
+src/platform/yr_debug_alert_pc.cpp	whole	67ef8f3752cba09a25f7b68ce5fc6015a0f34e41	-	-
+tests/unit/debugalert/build.bat	whole	7895e473fd78a4c33861b1afa296d587705e8afe	-	-
+tests/unit/debugalert/test_debugalert.cpp	whole	13c8f8e1a6ba949b2536616a7920931b60b200e7	-	-

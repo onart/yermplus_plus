@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/subpass	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=2614fc997a46	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T10:55:57
-# build_s=msvc_vulkan:4,msvc_d3d11:20,msvc_d3d12:21,msvc_gl3:42,cov_vulkan:18,cov_d3d11:41,cov_d3d12:35,cov_gl3:42
+# allow=0	suite=2614fc997a46	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T15:53:23
+# build_s=msvc_vulkan:30,msvc_d3d11:17,msvc_d3d12:17,msvc_gl3:16,cov_vulkan:35,cov_d3d11:20,cov_d3d12:20,cov_gl3:19
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	subpass_vulkan_f10	pass	0,0	112,104	0	same	f1cececb3acdb8ac	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d11	subpass_d3d11_f10	pass	0,0	86,80	0	same	0d82c20ff2592da9	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d12	subpass_d3d12_f10	pass	0,0	116,107	0	same	6523fd77148fe324	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-gl3	subpass_opengl3_f10	pass	0,0	83,81	0	same	49b296ee1813a092	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+vulkan	subpass_vulkan_f10	pass	0,0	100,97	0	same	398b3065bc8f3fb5	ref	-	-	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d11	subpass_d3d11_f10	pass	0,0	87,88	0	same	398b3065bc8f3fb5	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d12	subpass_d3d12_f10	pass	0,0	109,109	0	same	398b3065bc8f3fb5	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+gl3	subpass_opengl3_f10	pass	0,0	90,90	0	same	398b3065bc8f3fb5	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15

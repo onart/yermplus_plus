@@ -1,4 +1,4 @@
-# testrec_cov=1	test=unit/framestats	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
+# testrec_cov=1	test=unit/framestats	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
 # files=4
 path	kind	blob	hit	funcs
 src/core/yr_frame_stats.cpp	whole	248c32ac6629d386a7f993143301496ad052b5fd	-	-

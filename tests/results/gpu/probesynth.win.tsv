@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/probesynth	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=1ff9a5a8a94a	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T11:03:55
-# build_s=msvc_vulkan:4,msvc_d3d11:20,msvc_d3d12:21,msvc_gl3:42,cov_vulkan:18,cov_d3d11:41,cov_d3d12:35,cov_gl3:42
+# allow=0	suite=1ff9a5a8a94a	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T16:00:38
+# build_s=msvc_vulkan:30,msvc_d3d11:17,msvc_d3d12:17,msvc_gl3:16,cov_vulkan:35,cov_d3d11:20,cov_d3d12:20,cov_gl3:19
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	probesynth_vulkan_f10	pass	0,0	143,132	0	same	e571f61ba6082daa	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d11	probesynth_d3d11_f10	pass	0,0	87,87	0	same	36ed063a8a4419a8	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d12	probesynth_d3d12_f10	pass	0,0	213,216	0	same	bb4240b1ef29ea4e	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-gl3	probesynth_opengl3_f10	pass	0,0	100,91	0	same	fe65ef732aadef8a	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+vulkan	probesynth_vulkan_f10	pass	0,0	179,166	0	same	a330db666d889a06	ref	-	-	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d11	probesynth_d3d11_f10	pass	0,0	104,104	0	same	a330db666d889a06	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d12	probesynth_d3d12_f10	pass	0,0	232,243	0	same	a330db666d889a06	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+gl3	probesynth_opengl3_f10	pass	0,0	128,118	0	same	a330db666d889a06	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15

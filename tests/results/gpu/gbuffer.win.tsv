@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/gbuffer	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=de31040d7c63	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T10:56:26
-# build_s=msvc_vulkan:4,msvc_d3d11:20,msvc_d3d12:21,msvc_gl3:42,cov_vulkan:18,cov_d3d11:41,cov_d3d12:35,cov_gl3:42
+# allow=0	suite=de31040d7c63	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T15:53:37
+# build_s=msvc_vulkan:30,msvc_d3d11:17,msvc_d3d12:17,msvc_gl3:16,cov_vulkan:35,cov_d3d11:20,cov_d3d12:20,cov_gl3:19
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	gbuffer_vulkan_f10	pass	0,0	198,215	0	same	b876ae08d1c2a4db	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-vulkan	gbuffer_vulkan_f10_depth	pass	0,0	198,215	0	same	160cd0c2cd8497de	ref	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d11	gbuffer_d3d11_f10	pass	0,0	142,152	0	same	f20d87a9506a1426	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d11	gbuffer_d3d11_f10_depth	pass	0,0	142,152	0	same	5f54b09ffc060f00	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d12	gbuffer_d3d12_f10	pass	0,0	149,145	0	same	42d1539a39b146fe	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-d3d12	gbuffer_d3d12_f10_depth	pass	0,0	149,145	0	same	f88b558d2a55698d	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-gl3	gbuffer_opengl3_f10	pass	0,0	135,152	0	same	ceee698002631fd0	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
-gl3	gbuffer_opengl3_f10_depth	pass	0,0	135,152	0	same	35feb9d291a663cb	same	-	-	new	4d7f9dd3696a	d48e9de8cce8+	2026-11-15
+vulkan	gbuffer_vulkan_f10	pass	0,0	209,195	0	same	680a182a042c552d	ref	-	-	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+vulkan	gbuffer_vulkan_f10_depth	pass	0,0	209,195	0	same	5a670a29a55d7d24	ref	-	-	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d11	gbuffer_d3d11_f10	pass	0,0	171,171	0	same	680a182a042c552d	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d11	gbuffer_d3d11_f10_depth	pass	0,0	171,171	0	same	5a670a29a55d7d24	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d12	gbuffer_d3d12_f10	pass	0,0	186,189	0	same	680a182a042c552d	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+d3d12	gbuffer_d3d12_f10_depth	pass	0,0	186,189	0	same	5a670a29a55d7d24	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+gl3	gbuffer_opengl3_f10	pass	0,0	173,184	0	same	680a182a042c552d	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15
+gl3	gbuffer_opengl3_f10_depth	pass	0,0	173,184	0	same	5a670a29a55d7d24	same	0	0	changed	eea1a4eef6f3	6cc612e8f4e6	2026-11-15

@@ -1,6 +1,13 @@
-# testrec_cov=1	test=unit/raymask	tree=4d7f9dd3696a991ea14362f13574a7e0867e1e05	commit=d48e9de8cce832296b74b44d00ce48d3973c103e
-# files=3
+# testrec_cov=1	test=unit/raymask	tree=eea1a4eef6f3dd09c8b7d057b83b8d3150b56a50	commit=6cc612e8f4e65481a9388210d618a2703a5e045f
+# files=10
 path	kind	blob	hit	funcs
-tests/unit/raymask/build.bat	whole	5bc0c53c693cf7edfcbc5c6e820adf91fc266e31	-	-
-tests/unit/raymask/test_raymask.cpp	whole	c186d83b72da18a12aeee6c8d40b5568abfd3e05	-	-
-tests/unit/raymask/yr_raymask_model.h	whole	ff018090e28c5d81513e46b0820e9ffc9d9b3a8c	-	-
+src/core/yr_array.cpp	whole	15437a2a223b663f036ddde72dcc33d4c2c68d38	-	-
+src/core/yr_array.h	whole	5e16427b070915b360d0861f194ac3ff06adf46a	-	-
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	8efcbf327ec701c0f7fa7a2c38557f68bab857d7	-	-
+tests/unit/raymask/build.bat	whole	df288499a644d4580bc123652ffd35340c3cf5ee	-	-
+tests/unit/raymask/test_raymask.cpp	whole	cf17cd34fcb48ee57e0ef4877e89deb1552557b2	-	-
+tests/unit/raymask/yr_raymask_model.h	whole	b19abce257d0618a8639cdfa2fe0d31f29b449b9	-	-
