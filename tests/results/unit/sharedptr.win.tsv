@@ -1,5 +1,5 @@
 # testrec=1	test=unit/sharedptr	platform=win	suite=c3fb0f2b68af
-# tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1	commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T17:19:14
+# tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-15T17:38:23
 result	exit	time_ms	tree	commit	date
-pass	0	2899	492e001e682e	d8889e96e43a	2026-11-15
+pass	0	3859	c87e3e17590e	b8c6a764942f+	2026-11-15

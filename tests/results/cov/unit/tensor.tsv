@@ -1,9 +1,9 @@
-# testrec_cov=1	test=unit/tensor	tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1	commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a
-# files=20
+# testrec_cov=1	test=unit/tensor	tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380
+# files=21
 path	kind	blob	hit	funcs
 src/core/yr_app.h	whole	7bee05bf56203ab6d21c967a00c8bf08e685ee94	-	-
 src/core/yr_array.cpp	whole	15437a2a223b663f036ddde72dcc33d4c2c68d38	-	-
-src/core/yr_array.h	whole	5e16427b070915b360d0861f194ac3ff06adf46a	-	-
+src/core/yr_array.h	whole	14e7a58fdf19804134ca2e1eb28045f0928200a9	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_frame_stats.h	whole	ea5e6fbbe6ee1923f0e6edf0c522d3fa7752891f	-	-
 src/core/yr_hardware.cpp	whole	dc244803eb8afc1bcc7abac9fda1456b87ae99e2	-	-
@@ -12,6 +12,7 @@ src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	8efcbf327ec701c0f7fa7a2c38557f68bab857d7	-	-
+src/core/yr_tmp.h	whole	d097fab278720c582e3ab00a00905adb10a6dd7f	-	-
 src/math/yr_tensor.cpp	whole	2376eb94e24cad2a911375780c366a9f050b3988	-	-
 src/math/yr_tensor.h	whole	9e0a13fdc0c19a92ba3186f084a765811ca3f1c5	-	-
 src/math/yr_tensor_avx2.cpp	whole	7f7304d046334044787e4838ec0427abb98edcf2	-	-

@@ -1,8 +1,8 @@
-# testrec_cov=1	test=unit/sharedptr	tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1	commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a
-# files=14
+# testrec_cov=1	test=unit/sharedptr	tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380
+# files=15
 path	kind	blob	hit	funcs
 src/core/yr_array.cpp	whole	15437a2a223b663f036ddde72dcc33d4c2c68d38	-	-
-src/core/yr_array.h	whole	5e16427b070915b360d0861f194ac3ff06adf46a	-	-
+src/core/yr_array.h	whole	14e7a58fdf19804134ca2e1eb28045f0928200a9	-	-
 src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
 src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
 src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
@@ -11,6 +11,7 @@ src/core/yr_shared_ptr.cpp	whole	79b61cc70e2518f753a309d1f5142a3a5e75c935	-	-
 src/core/yr_shared_ptr.h	whole	69e87a9fcf87e88ed3341b3b6f962cbac282137a	-	-
 src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
 src/core/yr_string.h	whole	8efcbf327ec701c0f7fa7a2c38557f68bab857d7	-	-
+src/core/yr_tmp.h	whole	d097fab278720c582e3ab00a00905adb10a6dd7f	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 tests/unit/sharedptr/build.bat	whole	dbb043fe8231c70aa5bbaaa6e25ac15eebf58210	-	-
 tests/unit/sharedptr/compile_fail.cpp	whole	825384184cadbd49bf8eece5b5a86d3693d50201	-	-

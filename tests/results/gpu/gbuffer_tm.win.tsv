@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/gbuffer_tm	platform=win	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=0
-# allow=0	suite=1761eddd675e	tree=492e001e682e9026dabaf1d8fa4d28e8daafc9d1	commit=d8889e96e43a8ef23571219ec91bbaf0f767ad0a
-# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T17:07:22
-# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0
+# allow=0	suite=1761eddd675e	tree=c87e3e17590e6b3e9ee87996885af44856754e4d	commit=b8c6a764942f5dc950cbac18d0e54a2afc2a8380
+# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T17:27:38
+# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:36,cov_d3d11:25,cov_d3d12:25,cov_gl3:23
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	gbuffer_tm_vulkan_f10	pass	0,0	120,119	0	same	aeb9bc5492695964	ref	-	-	same	492e001e682e	d8889e96e43a	2026-11-15
-vulkan	gbuffer_tm_vulkan_f10_depth	pass	0,0	120,119	0	same	5a670a29a55d7d24	ref	-	-	same	492e001e682e	d8889e96e43a	2026-11-15
-d3d11	gbuffer_tm_d3d11_f10	pass	0,0	111,112	0	same	aeb9bc5492695964	same	0	0	same	492e001e682e	d8889e96e43a	2026-11-15
-d3d11	gbuffer_tm_d3d11_f10_depth	pass	0,0	111,112	0	same	5a670a29a55d7d24	same	0	0	same	492e001e682e	d8889e96e43a	2026-11-15
-d3d12	gbuffer_tm_d3d12_f10	pass	0,0	124,135	0	same	aeb9bc5492695964	same	0	0	same	492e001e682e	d8889e96e43a	2026-11-15
-d3d12	gbuffer_tm_d3d12_f10_depth	pass	0,0	124,135	0	same	5a670a29a55d7d24	same	0	0	same	492e001e682e	d8889e96e43a	2026-11-15
-gl3	gbuffer_tm_opengl3_f10	pass	0,0	118,119	0	same	aeb9bc5492695964	same	0	0	same	492e001e682e	d8889e96e43a	2026-11-15
-gl3	gbuffer_tm_opengl3_f10_depth	pass	0,0	118,119	0	same	5a670a29a55d7d24	same	0	0	same	492e001e682e	d8889e96e43a	2026-11-15
+vulkan	gbuffer_tm_vulkan_f10	pass	0,0	326,323	0	same	aeb9bc5492695964	ref	-	-	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+vulkan	gbuffer_tm_vulkan_f10_depth	pass	0,0	326,323	0	same	5a670a29a55d7d24	ref	-	-	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+d3d11	gbuffer_tm_d3d11_f10	pass	0,0	219,205	0	same	aeb9bc5492695964	same	0	0	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+d3d11	gbuffer_tm_d3d11_f10_depth	pass	0,0	219,205	0	same	5a670a29a55d7d24	same	0	0	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+d3d12	gbuffer_tm_d3d12_f10	pass	0,0	373,493	0	same	aeb9bc5492695964	same	0	0	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+d3d12	gbuffer_tm_d3d12_f10_depth	pass	0,0	373,493	0	same	5a670a29a55d7d24	same	0	0	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+gl3	gbuffer_tm_opengl3_f10	pass	0,0	341,392	0	same	aeb9bc5492695964	same	0	0	same	c87e3e17590e	b8c6a764942f+	2026-11-15
+gl3	gbuffer_tm_opengl3_f10_depth	pass	0,0	341,392	0	same	5a670a29a55d7d24	same	0	0	same	c87e3e17590e	b8c6a764942f+	2026-11-15
