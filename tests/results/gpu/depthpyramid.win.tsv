@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/depthpyramid	platform=win	config=Debug
+# size=256x144	frames=3	tol=0	depth_tol=0
+# allow=0	suite=d03adb6082a1	tree=80f3ae155aa0c4129266b4a1f80c457f1b76db50	commit=6f931a70be94ea035135d14123860e17b59830ba
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T17:54:42
+# build_s=msvc_vulkan:4,msvc_d3d11:4,msvc_d3d12:4,msvc_gl3:4,cov_vulkan:0,cov_d3d11:0,cov_d3d12:0,cov_gl3:0
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	depthpyramid_vulkan_f3	pass	0,0	39,37	0	same	8e802cb3a3b6e902	ref	-	-	same	80f3ae155aa0	6f931a70be94	2026-11-15
+d3d11	depthpyramid_d3d11_f3	pass	0,0	32,29	0	same	8e802cb3a3b6e902	same	0	0	same	80f3ae155aa0	6f931a70be94	2026-11-15
+d3d12	depthpyramid_d3d12_f3	pass	0,0	41,43	0	same	8e802cb3a3b6e902	same	0	0	same	80f3ae155aa0	6f931a70be94	2026-11-15
+gl3	depthpyramid_opengl3_f3	pass	0,0	27,29	0	same	8e802cb3a3b6e902	same	0	0	same	80f3ae155aa0	6f931a70be94	2026-11-15
