@@ -8,6 +8,16 @@ rem change with multi-byte characters. Korean docs live in README.md.
 
 for %%i in ("%~dp0..") do set "YR_ROOT=%%~fi"
 
+rem English compiler messages. CMake records the /showIncludes prefix at
+rem configure time as raw bytes; a localized prefix ("Note: including file:"
+rem in Korean) changes bytes with the console codepage, and build.bat builds
+rem after chcp 65001, so a folder configured in another codepage gets no
+rem header dependencies at all. The English prefix is ASCII and never changes.
+rem VSLANG only works when the VS English language pack is installed; without
+rem it cl stays Korean, which is why build.bat (and testrec.py) also pin the
+rem console to 65001 for both configure and build.
+set "VSLANG=1033"
+
 rem ---------------------------------------------------------------- MSVC
 rem Already inside a developer prompt: use it as is.
 set "YR_VCVARS="

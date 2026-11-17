@@ -308,6 +308,9 @@ def vcenv():
                 k, v = line.split('=', 1)
                 _vcenv[k] = v
         _vcenv['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'   # 이 PC 의 암묵 레이어(OBS·Steam 등)가 검증 오류를 냄
+        # 컴파일러 메시지를 영어로(scripts/_env.bat 과 같음): 영어 접두어는 ASCII 라 코드 페이지와 무관. VS 영어 언어 팩이 없으면
+        # 듣지 않으므로 main() 이 콘솔 코드 페이지도 65001 로 고정함.
+        _vcenv['VSLANG'] = '1033'
     return _vcenv
 
 
@@ -2097,6 +2100,17 @@ def cmd_status(a):
 def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')   # 한국어 출력이 콘솔 코드 페이지에 깨지지 않게
+    if os.name == 'nt':
+        # 자식(cmake·ninja·cl)의 콘솔 출력을 UTF-8 로 — scripts/build.bat 의 chcp 65001 과 같게. 한국어 cl 의 /showIncludes 접두어는
+        # 콘솔 코드 페이지마다 바이트가 달라, configure 와 build 의 코드 페이지가 어긋나면 ninja 가 헤더 의존을 하나도 못 잡음
+        # (VSLANG=1033 은 VS 영어 언어 팩이 있을 때만 들음). 끝나면 원래 코드 페이지로 되돌림.
+        import atexit
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        old_cp = k32.GetConsoleOutputCP()
+        if old_cp and old_cp != 65001:
+            k32.SetConsoleOutputCP(65001)
+            atexit.register(k32.SetConsoleOutputCP, old_cp)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run')
