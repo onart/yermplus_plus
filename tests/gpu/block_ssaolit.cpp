@@ -346,7 +346,7 @@ namespace yr {
 
             bool buildForward(const RenderPassCreationOptions& ro, const RenderPass& prepass) {
                 // 켬은 선행 깊이를 빌리고(shareFrom·LOAD, 불투명 EQUAL), 끔은 자기 깊이(CLEAR)에 끔 판의 깊이 선행 + 불투명을 그립니다 — 한 깊이를 두 패스가
-                // 빌리면 D3D12 에서 그리지 않음(RT4d-b 함정, 미조사).
+                // 빌릴 때 앞 패스의 깊이 store 가 기본 DISCARD 면 D3D12 는 실제로 버려 뒤 패스가 그리지 못함(Vulkan 은 우연히 남음 — 2026-11-18 확인).
                 RenderPassCreationOptions mo = ro;
                 mo.depth.format = TextureFormat::D32_FLOAT;
                 mo.depth.load = LoadOp::LOAD;
