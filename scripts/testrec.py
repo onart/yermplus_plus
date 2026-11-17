@@ -1912,7 +1912,11 @@ def adb_exe():
 
 
 def adb(*args, check=False, timeout=120):
-    p = subprocess.run([adb_exe()] + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+    """adb 한 번. 시간을 넘기면(기기가 죽거나 멈춤) 종료 코드 124 의 빈 결과 — 시험 하나가 묶음 전체를 끊지 않게."""
+    try:
+        p = subprocess.run([adb_exe()] + list(args), capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p = subprocess.CompletedProcess([adb_exe()] + list(args), 124, '', 'timeout after %ds' % timeout)
     if check and p.returncode != 0:
         raise RuntimeError('adb %s: %s' % (' '.join(args), (p.stderr or p.stdout).strip()))
     return p
@@ -2036,14 +2040,38 @@ def android_ref(test):
        os.path.join(ref, 'vulkan.log'))
 
 
+def android_alive():
+    serial = os.environ.get('ANDROID_SERIAL', '')
+    return any(ln.split()[:2] == [serial, 'device'] for ln in adb('devices').stdout.splitlines()[1:] if ln.strip())
+
+
+def android_revive(b):
+    """기기가 사라졌으면: AVD 는 다시 띄우고 b 의 APK 를 다시 깖(에뮬레이터가 시험 중 죽는 일이 있음), 실기기는 실패."""
+    if android_alive():
+        return True
+    serial = os.environ.get('ANDROID_SERIAL', '')
+    if not serial.startswith('emulator-'):
+        log('기기 %s 가 사라짐' % serial)
+        return False
+    log('AVD 가 죽음 — 다시 띄움')
+    for p in AVD_STARTED:
+        if p.poll() is None:
+            p.kill()
+    AVD_STARTED.clear()
+    os.environ.pop('ANDROID_SERIAL', None)
+    os.environ['ANDROID_SERIAL'] = start_avd()
+    return adb('install', '-r', apk_path(b), timeout=300).returncode == 0
+
+
 def android_collect(test, b):
-    """설치된 앱(b)으로 두 번 돌려 그림 해시를 모음. 두 APK 가 같은 패키지라 백엔드마다 한 번 설치하고 시험을 다 돌림."""
+    """설치된 앱(b)으로 두 번 돌려 그림 해시를 모음. 두 APK 가 같은 패키지라 백엔드마다 한 번 설치하고 시험을 다 돌림.
+    기기가 죽어 있으면(AVD) 다시 띄우고 깐 뒤 돌림 — 죽은 동안의 실행은 실패(종료 코드 1)로 남음."""
     envargs = [x for e in test.env for x in ('--env', e)]
     args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
     info = {}
     for r in ('run1', 'run2'):
         d = os.path.join(android_out(test), b, r)
-        rc, summary = android_once(b, args, d)
+        rc, summary = android_once(b, args, d) if android_revive(b) else (1, '')
         m = SUMMARY.search(summary)
         imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, ANDROID_FILE[b]))))
         info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
