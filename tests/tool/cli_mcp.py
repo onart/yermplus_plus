@@ -15,7 +15,7 @@ Every tool process this script starts is stopped at the end.
 
   python tests/tool/cli_mcp.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12]
 
-Holds the GPU test lock (tools/yr_gpulock) for the whole run: re-runs itself under the lock. Exit code 0 = all good.
+Holds the GPU test lock (tools/yr_gpulock, shared: behaviour test) for the whole run: re-runs itself under the lock. Exit code 0 = all good.
 """
 
 import argparse
@@ -53,7 +53,7 @@ def main():
         return 2
     if not args.inner:
         lock = os.path.join(ROOT, "build", "tools", "yr_gpulock", "bin", "yr_gpulock.exe")
-        return subprocess.call([lock, "--", sys.executable, os.path.abspath(__file__), "--config", args.config, "--backend", args.backend, "--inner"])
+        return subprocess.call([lock, "--lock-shared", "--", sys.executable, os.path.abspath(__file__), "--config", args.config, "--backend", args.backend, "--inner"])
 
     env = dict(os.environ)
     env["VK_LOADER_LAYERS_DISABLE"] = "~implicit~"

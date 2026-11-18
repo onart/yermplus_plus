@@ -20,7 +20,7 @@ rem <block>; its note column says why (spec-23 TR, _suite_tol.bat).
 rem Exit code: 0 all good, 1 something failed.
 rem Each test app holds the GPU test lock while it runs (spec-04p G8f) and
 rem waits for other GPU tests. Set YR_GPUTEST_LOCK_ARGS to pass
-rem --lock-timeout N (default 600), --no-wait or --no-lock to every app.
+rem --lock-timeout N (default 600), --no-wait or --lock-shared to every app.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
 

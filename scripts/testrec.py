@@ -45,11 +45,14 @@ trusted(구조상 안 바뀌어 믿음)·stale(돌아야 하는데 안 돎)·exc
   YR_LLVM       LLVM 폴더(bin/clang-cl.exe·lld-link.exe·llvm-profdata.exe·llvm-cov.exe, lib/clang/<v>/lib/windows/clang_rt.profile-x86_64.lib).
                 기본 build/llvm(공식 llvm/llvm-project 릴리스의 최소 묶음을 풀어 둔 곳, 저장소에는 넣지 않음).
   YR_KTX_TOOL   KTX2 도구(tools/ktx 는 KTX-Software 를 내려받아 짓기 때문에 다른 빌드의 것을 쓸 때).
-  YR_GPUTEST_LOCK_ARGS  시험 앱에 넘길 잠금 인자(--lock-timeout N 등).
+  YR_GPUTEST_LOCK_ARGS  시험 앱에 넘길 잠금 인자(--lock-timeout N 등). 상한은 android 기기 잠금에도 씀.
+GPU 시험 잠금(spec-23 TR, tests/gpu/yr_gputest_lock.h): perf 가 없는 시험은 공유(--lock-shared — 동작끼리 함께, 성능만 막음),
+  perf 는 배타. android 는 시험 하나마다 기기 잠금 yerm_gpu_android_<시리얼>(배타)을 잡고, AVD 는 PC GPU 를 쓰므로 PC 공유 잠금도 함께.
 android·web 결과는 같은 시험의 <이름>.android.tsv·.web.tsv 로 따로 붙습니다(이 실행기는 아직 win 만 돌림, status 가 「남은 것」으로 보임).
 종료 코드: run 은 모두 통과 0·실패가 있음 1, select 는 다시 돌릴 것이 없음 0·있음 3, 오류 2.
 """
 import argparse
+import ctypes
 import datetime
 import fnmatch
 import glob
@@ -427,6 +430,11 @@ def build_gputest(bd, target, snap):
     return sec
 
 
+def lock_args(test):
+    """시험 앱 잠금 인자: perf 는 배타(앱 기본), 나머지는 공유. YR_GPUTEST_LOCK_ARGS 를 덧붙임."""
+    return ([] if 'perf' in test.flags else ['--lock-shared']) + os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+
+
 def exe_path(bd, backend):
     return os.path.join(bd, 'bin', CONFIG, 'yerm_gputest_%s.exe' % backend)
 
@@ -563,8 +571,7 @@ def coverage_entries(test, backend, exe, maps, snap):
     os.makedirs(os.path.join(work, 'out'))
     env = dict(vcenv(), LLVM_PROFILE_FILE=os.path.join(work, 'run.profraw'))
     cmd = [exe, '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', os.path.join(work, 'out'), '--stage-pack', STAGE_PACK] + \
-        [x for e in test.env for x in ('--env', e)] + \
-        os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+        [x for e in test.env for x in ('--env', e)] + lock_args(test)
     rc, _ = sh(cmd, os.path.join(work, 'run.log'), env=env)
     prof = os.path.join(work, 'run.profdata')
     if subprocess.run([os.path.join(L, 'bin', 'llvm-profdata.exe'), 'merge', '-sparse', os.path.join(work, 'run.profraw'), '-o', prof]).returncode:
@@ -783,7 +790,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
     out = os.path.join(ROOT, 'build', 'testrec', 'gpu', test.name)
     if os.path.isdir(out):
         shutil.rmtree(out)
-    lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+    lock = lock_args(test)
     skipped_b = [b for b in backends if test.notimpl(b)]
     backends = [b for b in backends if not test.notimpl(b)]
     runs = {}
@@ -1843,7 +1850,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
         shutil.rmtree(out)
     ref = os.path.join(out, 'ref')
     os.makedirs(ref)
-    lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+    lock = lock_args(test)
     envargs = [x for e in test.env for x in ('--env', e)]
     sh([exe_path(MSVC_DIR, 'vulkan'), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', ref] + lock + envargs,
        os.path.join(ref, 'vulkan.log'))
@@ -1858,7 +1865,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
             d = os.path.join(out, b, r)
             os.makedirs(d)
             lp = os.path.join(d, 'web.log')
-            # 웹은 시험 앱 잠금이 없으므로 yr_gpulock 아래에서 돌림(gputest_web.bat 과 같음)
+            # 웹은 시험 앱 잠금이 없으므로 yr_gpulock 아래에서 돌림(gputest_web.bat 과 같음, 같은 lock_args 로 공유/배타)
             cmd = [tools['yr_gpulock']] + lock + ['--', sys.executable, os.path.join(ROOT, 'scripts', 'gputest_web_headless.py'),
                                                   '--root', bin_dir, '--page', 'yerm_gputest_%s.html' % b, '--args', yr_args, '--out', d]
             rc, _ = sh(cmd, lp)
@@ -1993,6 +2000,176 @@ def adb(*args, check=False, timeout=120):
 AVD_STARTED = []
 
 
+class GpuLock:
+    """GPU 시험 잠금(tests/gpu/yr_gputest_lock.h 와 같은 규약: 임시 폴더의 <이름>.lock 0 바이트째 1 바이트, 문 <이름>_gate.lock).
+    Windows LockFileEx·linux flock. 프로세스가 죽으면 OS 가 풉니다. with 로 씀 — 못 잡으면 RuntimeError."""
+    POLL = 0.02
+
+    def __init__(self, name, exclusive, timeout=None, tag='testrec'):
+        self.name, self.exclusive, self.tag = name, exclusive, tag
+        if timeout is None:
+            a = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+            timeout = int(a[a.index('--lock-timeout') + 1]) if '--lock-timeout' in a[:-1] else 600
+        self.timeout = timeout
+        self.main = None
+
+    if os.name == 'nt':
+        from ctypes import wintypes
+        _k = ctypes.WinDLL('kernel32', use_last_error=True)
+
+        class _OV(ctypes.Structure):
+            _fields_ = [('Internal', ctypes.c_void_p), ('InternalHigh', ctypes.c_void_p), ('Offset', ctypes.c_ulong),
+                        ('OffsetHigh', ctypes.c_ulong), ('hEvent', ctypes.c_void_p)]
+        _k.CreateFileW.restype = ctypes.c_void_p
+        _k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        _k.LockFileEx.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        _k.UnlockFileEx.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        _k.CloseHandle.argtypes = [ctypes.c_void_p]
+
+        @classmethod
+        def _path(cls, name):
+            buf = ctypes.create_unicode_buffer(261)
+            n = cls._k.GetTempPathW(261, buf)
+            return (buf.value if n else '.\\') + name + '.lock'
+
+        @classmethod
+        def _open(cls, path):
+            h = cls._k.CreateFileW(path, 0xC0000000, 7, None, 4, 0x80, None)   # 읽기·쓰기, 나눔 읽기·쓰기·지우기, OPEN_ALWAYS
+            if h is None or h == ctypes.c_void_p(-1).value:
+                raise RuntimeError('잠금 파일 열기 실패 %s (error %d)' % (path, ctypes.get_last_error()))
+            return h
+
+        @classmethod
+        def _try(cls, h, exclusive):
+            ov = cls._OV()
+            if cls._k.LockFileEx(h, (2 if exclusive else 0) | 1, 0, 1, 0, ctypes.byref(ov)):
+                return True
+            e = ctypes.get_last_error()
+            if e in (33, 997):   # ERROR_LOCK_VIOLATION · ERROR_IO_PENDING
+                return False
+            raise RuntimeError('LockFileEx 실패 (error %d)' % e)
+
+        @classmethod
+        def _unlock(cls, h):
+            cls._k.UnlockFileEx(h, 0, 1, 0, ctypes.byref(cls._OV()))
+
+        @classmethod
+        def _close(cls, h):
+            cls._k.CloseHandle(h)
+    else:
+        import fcntl as _f
+
+        @staticmethod
+        def _path(name):
+            return os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/tmp', name + '.lock')
+
+        @staticmethod
+        def _open(path):
+            return os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_CLOEXEC', 0), 0o600)
+
+        @classmethod
+        def _try(cls, fd, exclusive):
+            try:
+                cls._f.flock(fd, (cls._f.LOCK_EX if exclusive else cls._f.LOCK_SH) | cls._f.LOCK_NB)
+                return True
+            except BlockingIOError:
+                return False
+
+        @classmethod
+        def _unlock(cls, fd):
+            cls._f.flock(fd, cls._f.LOCK_UN)
+
+        @staticmethod
+        def _close(fd):
+            os.close(fd)
+
+    def __enter__(self):
+        path = self._path(self.name)
+        main = self._open(path)
+        gate = self._open(self._path(self.name + '_gate'))
+        t0, told, gate_held = time.time(), False, False
+        try:
+            while True:
+                got = False
+                if self.exclusive:
+                    gate_held = gate_held or self._try(gate, True)
+                    got = gate_held and self._try(main, True)
+                elif self._try(gate, True):
+                    got = self._try(main, False)
+                    self._unlock(gate)
+                if got:
+                    break
+                if time.time() - t0 >= self.timeout:
+                    self._close(main)
+                    raise RuntimeError('GPU 시험 잠금 %s 를 %d 초 동안 못 잡음(%s)' % (path, self.timeout, 'exclusive' if self.exclusive else 'shared'))
+                if not told:
+                    log('[%s] 다른 GPU 시험이 %s 를 쥠, 최대 %d 초 기다림(%s)' % (self.tag, path, self.timeout, 'exclusive' if self.exclusive else 'shared'))
+                    told = True
+                time.sleep(self.POLL)
+        finally:
+            if gate_held:
+                self._unlock(gate)
+            self._close(gate)
+        self.main = main
+        waited = time.time() - t0
+        if waited >= 1:
+            log('[%s] 잠금 %s 잡음(%.0f 초 기다림)' % (self.tag, self.name, waited))
+        return self
+
+    def __exit__(self, *exc):
+        if self.main is not None:
+            self._unlock(self.main)
+            self._close(self.main)
+            self.main = None
+        return False
+
+
+def device_lock_name():
+    """기기 잠금 이름 yerm_gpu_android_<시리얼>(파일 이름에 못 쓰는 글자는 _ — gputest_android 와 같게 ":" 가 "_")."""
+    return 'yerm_gpu_android_' + re.sub(r'[^A-Za-z0-9._-]', '_', os.environ.get('ANDROID_SERIAL', ''))
+
+
+class AndroidTestLock:
+    """android 시험 하나의 잠금: 기기(배타) + AVD 면 PC GPU(공유, -gpu host 가 PC GPU 를 씀)."""
+
+    def __enter__(self):
+        self.locks = [GpuLock(device_lock_name(), True)]
+        if os.environ.get('ANDROID_SERIAL', '').startswith('emulator-'):
+            self.locks.append(GpuLock('yerm_gpu_test', False))
+        done = []
+        try:
+            for lk in self.locks:
+                lk.__enter__()
+                done.append(lk)
+        except RuntimeError:
+            for lk in reversed(done):
+                lk.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        for lk in reversed(self.locks):
+            lk.__exit__()
+        return False
+
+
+APK_MARK = '/data/local/tmp/yerm_apk_%s.sha'   # 기기에 깐 gputest APK 의 sha(두 APK 가 같은 패키지라 하나를 깔면 다른 표지는 지움)
+
+
+def android_install(b):
+    """기기 잠금 안에서: 깔린 APK 가 b 의 이번 빌드가 아니면(다른 세션이 다른 것을 깔았을 수 있음) 깔고 표지를 씀."""
+    want = sha(apk_path(b))
+    have = adb('shell', 'cat', APK_MARK % b).stdout.strip()
+    if have == want:
+        return True
+    ok = adb('install', '-r', apk_path(b), timeout=300).returncode == 0
+    for o in ANDROID_BACKENDS:
+        adb('shell', 'rm', '-f', APK_MARK % o)
+    if ok:
+        adb('shell', 'echo %s > %s' % (want, APK_MARK % b))
+    return ok
+
+
 # AVD 의 GPU: 기본 host(AVD 설정 auto 가 이 PC 에서 고르는 것). host 에서는 에뮬레이터(gfxstream 35.2.10)가 기기에 없는 ASTC 를 있다고
 # 알리고 쓸 때 호스트 GPU 로 풀어 흉내 내다 VK_ERROR_DEVICE_LOST → FATAL 로 죽음(UASTC→ASTC 를 고르는 블록, 2026-11-18 덤프로 확인,
 # -feature 로도 안 꺼짐) → 그 블록은 suite 의 skip=avd. swiftshader_indirect 는 안 죽지만 그림이 틀림(gles3 거의 전부 블록 검사 실패,
@@ -2111,7 +2288,7 @@ def android_ref(test):
     ref = os.path.join(out, 'ref')
     os.makedirs(ref)
     envargs = [x for e in test.env for x in ('--env', e)]
-    sh([exe_path(MSVC_DIR, 'vulkan'), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', ref] + envargs,
+    sh([exe_path(MSVC_DIR, 'vulkan'), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', ref] + envargs + lock_args(test),
        os.path.join(ref, 'vulkan.log'))
 
 
@@ -2150,11 +2327,13 @@ def android_revive(b):
     AVD_STARTED.clear()
     os.environ.pop('ANDROID_SERIAL', None)
     os.environ['ANDROID_SERIAL'] = start_avd()
-    return adb('install', '-r', apk_path(b), timeout=300).returncode == 0
+    for o in ANDROID_BACKENDS:
+        adb('shell', 'rm', '-f', APK_MARK % o)   # 새로 뜬 기기의 표지는 믿지 않음
+    return android_install(b)
 
 
 def android_collect(test, b):
-    """설치된 앱(b)으로 두 번 돌려 그림 해시를 모음. 두 APK 가 같은 패키지라 백엔드마다 한 번 설치하고 시험을 다 돌림.
+    """설치된 앱(b)으로 두 번 돌려 그림 해시를 모음. 부르는 쪽이 AndroidTestLock 을 쥐고 android_install(b) 를 먼저 함.
     기기가 죽어 있으면(AVD) 다시 띄우고 깐 뒤 돌림 — 죽은 동안의 실행은 실패(종료 코드 1)로 남음."""
     envargs = [x for e in test.env for x in ('--env', e)]
     args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
@@ -2239,7 +2418,8 @@ def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
 
 
 def cmd_android(a, snap):
-    """--platform android: gpu 시험을 USB 기기의 vulkan·gles3 앱으로. 전체를 GPU 시험 잠금 안에서(설치 포함, gputest_android 와 같음)."""
+    """--platform android·avd: gpu 시험을 기기의 vulkan·gles3 앱으로. 시험 하나(백엔드 하나, 두 번 실행)마다 AndroidTestLock 을 잡고 놓음
+    — 설치 확인(android_install)도 그 안에서."""
     tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
     v = {}
     if a.select:
@@ -2252,12 +2432,6 @@ def cmd_android(a, snap):
         return 0
     t0 = time.time()
     tools = ensure_tools()
-    if os.environ.get('YR_GPULOCK_HELD') != '1':
-        lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
-        names = [t.name for t in tests]
-        p = subprocess.run([tools['yr_gpulock']] + lock + ['--', sys.executable, os.path.abspath(__file__), 'run', '--platform', a.platform]
-                           + (['--select'] if a.select else []) + names)
-        return p.returncode
     model, gpu = android_device(a.platform)
     pc = device()
     dev = (model, gpu, '-', pc[0])   # (기기, GPU, -, 기준 그림을 찍은 PC GPU)
@@ -2271,10 +2445,12 @@ def cmd_android(a, snap):
         mine = [t for t in tests if b in ((v[t.key][2] if t.key in v and v[t.key][2] else None) or ANDROID_BACKENDS) and not t.notimpl(b)]
         if not mine:
             continue
-        adb('install', '-r', apk_path(b), check=True, timeout=300)
         for t in mine:
             s0 = time.time()
-            runs[t.key][b] = android_collect(t, b)
+            with AndroidTestLock():
+                if not android_install(b):
+                    raise RuntimeError('%s APK 설치 실패' % b)
+                runs[t.key][b] = android_collect(t, b)
             log('ran   %-22s %s %.0fs' % (t.key + '.android', b, time.time() - s0))
     fails = []
     for t in tests:
@@ -2283,7 +2459,9 @@ def cmd_android(a, snap):
         if not ok:
             fails.append(t.key)
     log('끝(%s %s): %d 시험, 실패 %d %s, %.0f 초' % (a.platform, model, len(tests), len(fails), ' '.join(fails), time.time() - t0))
-    stop_avd()
+    if AVD_STARTED:
+        with GpuLock(device_lock_name(), True):   # 다른 세션이 시험 중이면 끝날 때까지 기다렸다 끔
+            stop_avd()
     return 1 if fails else 0
 
 

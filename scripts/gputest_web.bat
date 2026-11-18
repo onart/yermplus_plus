@@ -23,7 +23,7 @@ rem note says why; _suite_tol.bat). A depth_tol of 0 becomes 0.000001 here.
 rem Exit code: 0 all good, 1 something failed.
 rem The whole run holds the GPU test lock (spec-04p G8f) through
 rem build\tools\yr_gpulock (built when missing). Set YR_GPUTEST_LOCK_ARGS to
-rem pass --lock-timeout N (default 600), --no-wait or --no-lock to it.
+rem pass --lock-timeout N (default 600) or --no-wait to it.
 rem
 rem NOTE: keep this file pure ASCII (see the note in _env.bat).
 
@@ -82,10 +82,11 @@ if not exist "%CMP%" (
     )
 )
 
-rem GPU test mutual exclusion (spec-04p G8f): the app on the device does not
-rem lock, so the rest of this script runs under yr_gpulock, which holds the same
-rem lock as the desktop test apps (yerm_gpu_test). YR_GPUTEST_LOCK_ARGS is passed
-rem to it (--lock-timeout N, default 600 / --no-wait / --no-lock).
+rem GPU test mutual exclusion (spec-04p G8f, spec-23 TR): the app in the browser
+rem does not lock, so the rest of this script runs under yr_gpulock, which holds
+rem the desktop GPU lock (yerm_gpu_test) shared: behaviour tests run together,
+rem only performance runs (exclusive) wait. YR_GPUTEST_LOCK_ARGS is passed to it
+rem (--lock-timeout N, default 600 / --no-wait).
 if not "%YR_GPULOCK_HELD%"=="1" (
     set "LOCK=%YR_ROOT%\build\tools\yr_gpulock\bin\yr_gpulock.exe"
     if not exist "!LOCK!" (
@@ -100,7 +101,7 @@ if not "%YR_GPULOCK_HELD%"=="1" (
             set "RC=1" & goto :finish
         )
     )
-    "!LOCK!" %YR_GPUTEST_LOCK_ARGS% -- "%~f0" %*
+    "!LOCK!" --lock-shared %YR_GPUTEST_LOCK_ARGS% -- "%~f0" %*
     set "RC=!errorlevel!"
     goto :finish
 )

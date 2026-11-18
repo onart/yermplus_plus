@@ -1,5 +1,5 @@
 # testrec=1	test=tool/capture	platform=win	suite=02d5c8750d48
-# tree=cc294927346db8b6ba7e6372a76b988889525840	commit=4bff6b041c2bb6aa2d5c3441e6f900cfb1d92fc3	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER
-# driver=32.0.15.9186	date=2026-11-18T15:50:42	mut=-
+# tree=1da6079f1298b0684cdfe69be00e0c94bef49ecb	commit=ef686aedf5369fb7f30307e66c9c7bb6f5dc77a2	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
+# driver=32.0.15.9186	date=2026-11-18T18:22:52	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	42159	cc294927346d	4bff6b041c2b	2026-11-18
+pass	0	42027	1da6079f1298	ef686aedf536+	2026-11-18

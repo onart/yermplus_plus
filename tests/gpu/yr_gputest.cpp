@@ -58,7 +58,7 @@ namespace yr {
     namespace {
         int gExit = 1;
         GpuTestLock gLock;        // windowOptions 가 잡고, 프로세스 끝(정적 소멸, Graphics::free 뒤)에 놓음
-        String gLockNote;    // 요약 줄에 붙임(lock_wait_ms=N · lock=off · lock=parent, 잠금 없는 플랫폼은 빔)
+        String gLockNote;    // 요약 줄에 붙임(lock=shared|exclusive lock_wait_ms=N · lock=parent, 잠금 없는 플랫폼은 빔)
         String gSkipped;     // GpuTest::skipped 의 기능들(쉼표) — 요약 줄 skip=
         String gNotImpl;     // GpuTest::notImplemented 의 것들(쉼표) — 요약 줄 notimpl=
 
@@ -407,7 +407,7 @@ namespace yr {
                 const String s = argv[i];
                 if(s == "--list") { a.list = true; }
                 else if(s == "--show") {}   // 창 옵션(windowOptions 가 창을 만들기 전에 봄)
-                else if(s == "--no-wait" || s == "--no-lock") {}   // 잠금 옵션(windowOptions 가 봄, android·웹은 무시)
+                else if(s == "--no-wait" || s == "--lock-shared") {}   // 잠금 옵션(windowOptions 가 봄, android·웹은 무시)
                 else if(s == "--lock-timeout") {
                     const char* v = need(i, "--lock-timeout");
                     char* end = nullptr;
@@ -475,13 +475,13 @@ namespace yr {
         WindowCreationOptions options{};
         options.hidden = true;
         bool lockWait = true;
-        bool lockOff = false;
+        GpuTestLock::Mode lockMode = GpuTestLock::Mode::EXCLUSIVE;   // 손으로 돌려도 안전하게 기본은 배타(성능 측정과 같음)
         int lockTimeout = GpuTestLock::DEFAULT_TIMEOUT_SECONDS;
         const char* badLockArg = nullptr;
         for(int i = 1; i < argc; ++i) {
             if(std::strcmp(argv[i], "--show") == 0) { options.hidden = false; }
             else if(std::strcmp(argv[i], "--no-wait") == 0) { lockWait = false; }
-            else if(std::strcmp(argv[i], "--no-lock") == 0) { lockOff = true; }
+            else if(std::strcmp(argv[i], "--lock-shared") == 0) { lockMode = GpuTestLock::Mode::SHARED; }
             else if(std::strcmp(argv[i], "--env") == 0 && i + 1 < argc) {
                 // 그래픽스 초기화가 읽는 환경 변수(예 YR_CHAIN_UNMERGED)도 보이게 창·그래픽스보다 먼저 둡니다. 형식 검사·오류는 parseArgs 몫
                 // (거기서 다시 둠). 웹은 인자가 URL 쿼리라 여기서는 못 보고 start 뒤에만 둡니다.
@@ -513,24 +513,22 @@ namespace yr {
             std::exit(1);
         }
         const char* held = std::getenv(GpuTestLock::HELD_ENV);
-        if(lockOff) { gLockNote = "lock=off"; }
-        else if(held && std::strcmp(held, "1") == 0) { gLockNote = "lock=parent"; }
+        if(held && std::strcmp(held, "1") == 0) { gLockNote = "lock=parent"; }
         else {
-            const GpuTestLock::Result r = gLock.acquire(lockWait, lockTimeout, "gputest");
+            const GpuTestLock::Result r = gLock.acquire(lockMode, lockWait, lockTimeout, "gputest");
             if(r != GpuTestLock::Result::ACQUIRED) {
                 std::printf("[gputest] FAIL lock: %s exit=1\n", gLock.reason().c_str());
                 std::fflush(stdout);
                 std::exit(1);
             }
-            if(gLock.waitedMs() >= 100 || gLock.wasAbandoned()) {
-                std::printf("[gputest] lock acquired after %lld ms%s\n", static_cast<long long>(gLock.waitedMs()),
-                    gLock.wasAbandoned() ? " (previous holder ended without releasing)" : "");
+            if(gLock.waitedMs() >= 100) {
+                std::printf("[gputest] lock acquired after %lld ms (%s)\n", static_cast<long long>(gLock.waitedMs()), GpuTestLock::modeName(lockMode));
                 std::fflush(stdout);
             }
-            gLockNote = "lock_wait_ms=" + String::number(gLock.waitedMs());
+            gLockNote = String("lock=") + GpuTestLock::modeName(lockMode) + " lock_wait_ms=" + String::number(gLock.waitedMs());
         }
 #else
-        (void)lockWait; (void)lockOff; (void)lockTimeout; (void)badLockArg;
+        (void)lockWait; (void)lockMode; (void)lockTimeout; (void)badLockArg;
 #endif
         return options;
     }

@@ -10,7 +10,7 @@
 # YR_GPUTEST_ALLOW(허용 차를 넘어도 되는 픽셀 수). 블록 기본값은 tests/suite.tsv(아래). 다른 곳의 실행 파일은 YR_GPUTEST_BIN(폴더)·YR_GPUTEST_BACKENDS("vulkan gl3")로.
 # 시험 창은 숨깁니다(spec-04o G8e). 보려면 YR_GPUTEST_SHOW=1(실행에 --show 를 붙임).
 # 종료 코드: 0 모두 통과, 1 실패가 있음.
-# 시험 앱마다 도는 동안 GPU 시험 잠금을 쥐고 다른 GPU 시험을 기다립니다(spec-04p G8f). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait·--no-lock 을 넘깁니다.
+# 시험 앱마다 도는 동안 GPU 시험 잠금을 쥐고 다른 GPU 시험을 기다립니다(spec-04p G8f). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait·--lock-shared 를 넘깁니다(기본 배타).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

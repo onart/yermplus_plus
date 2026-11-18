@@ -67,7 +67,7 @@ for %%L in ("%~dp0layouts\*.json") do (
     )
     for %%B in (vulkan d3d11 d3d12) do (
         for %%R in (run1 run2) do (
-            "%LOCK%" -- "%BIN%\!EXE!_%%B.exe" !EXTRA! --settings "%%~fL" --size %SIZE% --capture "%OUT%\%%R\!LAY!_%%B" > "%OUT%\%%R\!LAY!_%%B.log" 2>&1
+            "%LOCK%" --lock-shared -- "%BIN%\!EXE!_%%B.exe" !EXTRA! --settings "%%~fL" --size %SIZE% --capture "%OUT%\%%R\!LAY!_%%B" > "%OUT%\%%R\!LAY!_%%B.log" 2>&1
             if errorlevel 1 (
                 echo [toolcapture] FAIL !LAY! %%B %%R exit !errorlevel! ^(see %OUT%\%%R\!LAY!_%%B.log^)
                 set "FAIL=1"

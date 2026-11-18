@@ -1,11 +1,13 @@
 // yr_gpulock — GPU 시험 잠금을 잡은 채 명령 하나를 돌리는 호스트 도구(spec-04p G8f).
 //
-//   yr_gpulock [--lock-timeout <초>] [--no-wait] [--no-lock] -- <명령> [인자...]
+//   yr_gpulock [--lock-timeout <초>] [--no-wait] [--lock-shared] [--lock-name <이름>] -- <명령> [인자...]
 //
 // 시험 앱(yerm_gputest_<b>)과 같은 잠금(tests/gpu/yr_gputest_lock.h, 이름 yerm_gpu_test)을 잡고 명령을 돌린 뒤 놓습니다.
+// 기본은 배타(성능 측정·손으로 돌림), --lock-shared 면 공유(동작 시험). --lock-name 은 다른 잠금(예: android 기기
+// yerm_gpu_android_<시리얼>, 늘 배타로 씀)을 잡습니다.
 // scripts/gputest_android·gputest_web 이 자기를 이것으로 감쌉니다(기기·브라우저 쪽 앱은 잠금을 모르므로).
 // 명령의 환경에 YR_GPULOCK_HELD=1 을 둡니다. 그 안의 시험 앱·yr_gpulock 은 다시 잡지 않습니다.
-// 환경에 이미 YR_GPULOCK_HELD=1 이 있으면 잡지 않고 명령만 돌립니다.
+// 환경에 이미 YR_GPULOCK_HELD=1 이 있으면(부모 yr_gpulock 이 둔 표지) 잡지 않고 명령만 돌립니다.
 //
 // 명령 실행:
 //   Windows  -- 뒤의 명령줄을 글자 그대로 "%ComSpec% /d /s /c "<명령줄>"" 로 돌립니다(배치 파일도 됨).
@@ -37,13 +39,21 @@
 
 int main(int argc, char** argv) {
     bool wait = true;
-    bool off = false;
+    yr::GpuTestLock::Mode mode = yr::GpuTestLock::Mode::EXCLUSIVE;
+    const char* name = yr::GpuTestLock::NAME;
     int timeout = yr::GpuTestLock::DEFAULT_TIMEOUT_SECONDS;
     int cmd = -1;   // -- 다음 인자의 번호
     for(int i = 1; i < argc; ++i) {
         if(std::strcmp(argv[i], "--") == 0) { cmd = i + 1; break; }
         else if(std::strcmp(argv[i], "--no-wait") == 0) { wait = false; }
-        else if(std::strcmp(argv[i], "--no-lock") == 0) { off = true; }
+        else if(std::strcmp(argv[i], "--lock-shared") == 0) { mode = yr::GpuTestLock::Mode::SHARED; }
+        else if(std::strcmp(argv[i], "--lock-name") == 0) {
+            if(i + 1 >= argc || !*argv[i + 1]) {
+                std::printf("[yr_gpulock] FAIL --lock-name needs a name\n");
+                return 1;
+            }
+            name = argv[++i];
+        }
         else if(std::strcmp(argv[i], "--lock-timeout") == 0) {
             char* end = nullptr;
             const long v = i + 1 < argc ? std::strtol(argv[i + 1], &end, 10) : -1;
@@ -61,21 +71,21 @@ int main(int argc, char** argv) {
         }
     }
     if(cmd < 0 || cmd >= argc) {
-        std::printf("usage: yr_gpulock [--lock-timeout <seconds>] [--no-wait] [--no-lock] -- <command> [args...]\n");
+        std::printf("usage: yr_gpulock [--lock-timeout <seconds>] [--no-wait] [--lock-shared] [--lock-name <name>] -- <command> [args...]\n");
         return 1;
     }
 
     yr::GpuTestLock lock;
     const char* held = std::getenv(yr::GpuTestLock::HELD_ENV);
-    if(!off && !(held && std::strcmp(held, "1") == 0)) {
-        const yr::GpuTestLock::Result r = lock.acquire(wait, timeout, "yr_gpulock");
+    if(!(held && std::strcmp(held, "1") == 0)) {
+        const yr::GpuTestLock::Result r = lock.acquire(mode, wait, timeout, "yr_gpulock", name);
         if(r != yr::GpuTestLock::Result::ACQUIRED) {
             std::printf("[yr_gpulock] FAIL lock: %s\n", lock.reason().c_str());
             return 1;
         }
-        if(lock.waitedMs() >= 100 || lock.wasAbandoned()) {
-            std::printf("[yr_gpulock] lock acquired after %lld ms%s\n", static_cast<long long>(lock.waitedMs()),
-                lock.wasAbandoned() ? " (previous holder ended without releasing)" : "");
+        if(lock.waitedMs() >= 100) {
+            std::printf("[yr_gpulock] lock %s acquired after %lld ms (%s)\n", name, static_cast<long long>(lock.waitedMs()),
+                yr::GpuTestLock::modeName(mode));
         }
     }
     std::fflush(stdout);

@@ -12,7 +12,7 @@
 # 기기가 여럿이면 ANDROID_SERIAL 로 고르십시오. 종료 코드: 0 모두 통과, 1 실패가 있음.
 # YR_GPUTEST_ENV="NAME=VALUE [NAME=VALUE ...]" 는 쌍마다 앱에 --env 로 넘깁니다(그래픽스 시작 전에 둠 — 예 YR_LIGHT_CLUSTERS=1·YR_CHAIN_UNMERGED=1).
 # 실행마다 adb logcat -s yerm(블록 출력, YR_LOG)을 <run>/logcat_<backend>.txt 로 남깁니다.
-# 실행 전체가 GPU 시험 잠금을 쥡니다(spec-04p G8f, build/tools/yr_gpulock, 없으면 빌드). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait·--no-lock 을 넘깁니다.
+# 실행 전체가 GPU 시험 잠금을 쥡니다(spec-04p G8f, build/tools/yr_gpulock, 없으면 빌드). YR_GPUTEST_LOCK_ARGS 로 --lock-timeout N(기본 600)·--no-wait 를 넘깁니다.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -59,9 +59,12 @@ if [[ ! -x "$CMP" ]]; then
     [[ -f "$CMP.exe" ]] && CMP="$CMP.exe"
 fi
 
-# GPU 시험 상호 배제(spec-04p G8f): 기기 쪽 앱은 잠금을 모르므로 나머지를 yr_gpulock 으로 감쌉니다(데스크톱 시험 앱과 같은 잠금 yerm_gpu_test).
-# YR_GPUTEST_LOCK_ARGS 를 그대로 넘깁니다(--lock-timeout N 기본 600 · --no-wait · --no-lock).
+# GPU 시험 상호 배제(spec-04p G8f, spec-23 TR): 기기 쪽 앱은 잠금을 모르므로 나머지를 yr_gpulock 으로 감쌉니다
+# — 기기마다 배타 잠금 yerm_gpu_android_<시리얼>(":" 는 "_", 데스크톱 GPU 잠금은 잡지 않음). YR_GPUTEST_LOCK_ARGS 를 그대로 넘깁니다(--lock-timeout N 기본 600 · --no-wait).
 if [[ "${YR_GPULOCK_HELD:-}" != 1 ]]; then
+    serial="${ANDROID_SERIAL:-$(adb get-serialno 2>/dev/null | tr -d '\r')}"
+    [[ -n "$serial" && "$serial" != unknown ]] || { echo "[gputest_android] 기기가 없습니다(adb get-serialno)."; exit 1; }
+    serial="${serial//:/_}"
     LOCK="$ROOT/build/tools/yr_gpulock/bin/yr_gpulock"
     [[ -f "$LOCK.exe" ]] && LOCK="$LOCK.exe"
     if [[ ! -x "$LOCK" ]]; then
@@ -75,7 +78,7 @@ if [[ "${YR_GPULOCK_HELD:-}" != 1 ]]; then
         [[ -f "$LOCK.exe" ]] && LOCK="$LOCK.exe"
     fi
     # shellcheck disable=SC2086
-    exec "$LOCK" ${YR_GPUTEST_LOCK_ARGS:-} -- "$BASH" "${BASH_SOURCE[0]}" "$@"
+    exec "$LOCK" --lock-name "yerm_gpu_android_$serial" ${YR_GPUTEST_LOCK_ARGS:-} -- "$BASH" "${BASH_SOURCE[0]}" "$@"
 fi
 
 rm -rf "$OUT"

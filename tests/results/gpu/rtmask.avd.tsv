@@ -1,16 +1,16 @@
 # testrec=1	test=gpu/rtmask	platform=avd	config=Debug
 # size=960x360	frames=6,7,8,9,10	tol=0.001	depth_tol=1e-06
-# allow=0	suite=2973231a7330	tree=cc294927346db8b6ba7e6372a76b988889525840	commit=4bff6b041c2bb6aa2d5c3441e6f900cfb1d92fc3
-# dirty=0	device=sdk_gphone64_x86_64	driver=emulation	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-18T16:20:32	build_s=msvc_vulkan:0,apk:54	mut=-
+# allow=0	suite=2973231a7330	tree=1da6079f1298b0684cdfe69be00e0c94bef49ecb	commit=ef686aedf5369fb7f30307e66c9c7bb6f5dc77a2
+# dirty=1	device=sdk_gphone64_x86_64	driver=emulation	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-18T18:41:02	build_s=msvc_vulkan:0,apk:41	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	rtmask_vulkan_f10	pass	0,0	1283,1371	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-vulkan	rtmask_vulkan_f6	pass	0,0	1283,1371	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-vulkan	rtmask_vulkan_f7	pass	0,0	1283,1371	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-vulkan	rtmask_vulkan_f8	pass	0,0	1283,1371	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-vulkan	rtmask_vulkan_f9	pass	0,0	1283,1371	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-gles3	rtmask_opengles3_f10	pass	0,0	1583,1566	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-gles3	rtmask_opengles3_f6	pass	0,0	1583,1566	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-gles3	rtmask_opengles3_f7	pass	0,0	1583,1566	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-gles3	rtmask_opengles3_f8	pass	0,0	1583,1566	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
-gles3	rtmask_opengles3_f9	pass	0,0	1583,1566	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	cc294927346d	4bff6b041c2b	2026-11-18
+vulkan	rtmask_vulkan_f10	pass	0,0	1335,1354	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+vulkan	rtmask_vulkan_f6	pass	0,0	1335,1354	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+vulkan	rtmask_vulkan_f7	pass	0,0	1335,1354	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+vulkan	rtmask_vulkan_f8	pass	0,0	1335,1354	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+vulkan	rtmask_vulkan_f9	pass	0,0	1335,1354	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+gles3	rtmask_opengles3_f10	pass	0,0	1531,1580	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+gles3	rtmask_opengles3_f6	pass	0,0	1531,1580	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+gles3	rtmask_opengles3_f7	pass	0,0	1531,1580	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+gles3	rtmask_opengles3_f8	pass	0,0	1531,1580	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18
+gles3	rtmask_opengles3_f9	pass	0,0	1531,1580	0	same	b3eab4d52369e6ba	skip:RAY_QUERY	1	247826	same	1da6079f1298	ef686aedf536+	2026-11-18

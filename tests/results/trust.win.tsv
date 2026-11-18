@@ -1,55 +1,55 @@
-# testrec_trust=1	platform=win	tree=cc294927346db8b6ba7e6372a76b988889525840	commit=4bff6b041c2bb6aa2d5c3441e6f900cfb1d92fc3
-# dirty=0	date=2026-11-18T15:51:20
+# testrec_trust=1	platform=win	tree=1da6079f1298b0684cdfe69be00e0c94bef49ecb	commit=ef686aedf5369fb7f30307e66c9c7bb6f5dc77a2
+# dirty=1	date=2026-11-18T18:24:04
 test	state	ran_tree	ran_commit	ran_date	reason
-gpu/pattern	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/shadow	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/sprite	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/glyph	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/pattern	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/shadow	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/sprite	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/glyph	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	기본 제외(manual)
-gpu/ktx2	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/ktx2	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/fontperf	excluded	-	-	-	기본 제외(perf)
-gpu/subpass	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/gbuffer	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/gbuffer_tm	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/lighting	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/lighting_tm	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/deferred	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/deferred_tm	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/subpass	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/gbuffer	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/gbuffer_tm	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/lighting	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/lighting_tm	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/deferred	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/deferred_tm	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/deferredperf	excluded	-	-	-	기본 제외(perf)
-gpu/ui	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/ui	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/uiperf	excluded	-	-	-	기본 제외(perf)
-gpu/viewray	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/proxybox	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/rayquery	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/rtshadow	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/rtmask	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/rtmaskpath	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/rtmaskgi	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/viewray	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/proxybox	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/rayquery	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/rtshadow	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/rtmask	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/rtmaskpath	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/rtmaskgi	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/rtmaskperf	excluded	-	-	-	기본 제외(perf)
-gpu/storagearray	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/storagecopy	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/intformat	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/limits	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/temporal	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/taa	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/depthpyramid	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/ssao	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/ssaolit	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/ssaolit_deferred	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/ssaolit_probe	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/ssaolit_deferred_probe	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/storagearray	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/storagecopy	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/intformat	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/limits	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/temporal	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/taa	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/depthpyramid	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ssao	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ssaolit	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ssaolit_deferred	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ssaolit_probe	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ssaolit_deferred_probe	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/framestats	excluded	-	-	-	기본 제외(manual)
-gpu/mesh	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/mesh_flat	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/mesh_expand	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/datamesh	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/msaa	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/msaaresolve	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/mesh	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/mesh_flat	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/mesh_expand	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/datamesh	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/msaa	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/msaaresolve	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/msaaperf	excluded	-	-	-	기본 제외(perf)
-gpu/stage	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/probesynth	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/probegi	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-gpu/probeconv	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
+gpu/stage	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/probesynth	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/probegi	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/probeconv	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 gpu/probeperf	excluded	-	-	-	기본 제외(perf)
 unit/bigint	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
 unit/bitflags	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
@@ -63,8 +63,8 @@ unit/sharedptr	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 �
 unit/stage	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
 unit/storagetex	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
 unit/tensor	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-gpu/lighting_cluster	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-tool/capture	ran	cc294927346d	4bff6b041c2b	2026-11-18	이 트리에서 돎
-tool/hot_reload	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-tool/cli_mcp	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
+gpu/lighting_cluster	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+tool/capture	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+tool/hot_reload	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+tool/cli_mcp	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
 tool/dynamic	excluded	-	-	-	기본 제외(manual)

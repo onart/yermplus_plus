@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/depthpyramid	platform=avd	config=Debug
 # size=256x144	frames=3	tol=0	depth_tol=1e-06
-# allow=0	suite=d03adb6082a1	tree=cc294927346db8b6ba7e6372a76b988889525840	commit=4bff6b041c2bb6aa2d5c3441e6f900cfb1d92fc3
-# dirty=0	device=sdk_gphone64_x86_64	driver=emulation	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-18T16:20:33	build_s=msvc_vulkan:0,apk:54	mut=-
+# allow=0	suite=d03adb6082a1	tree=1da6079f1298b0684cdfe69be00e0c94bef49ecb	commit=ef686aedf5369fb7f30307e66c9c7bb6f5dc77a2
+# dirty=1	device=sdk_gphone64_x86_64	driver=emulation	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-18T18:41:02	build_s=msvc_vulkan:0,apk:41	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	depthpyramid_vulkan_f3	pass	0,0	119,71	0	same	8e802cb3a3b6e902	vulkan:same	0	0	same	cc294927346d	4bff6b041c2b	2026-11-18
-gles3	depthpyramid_opengles3_f3	pass	0,0	161,156	0	same	8e802cb3a3b6e902	vulkan:same	0	0	same	cc294927346d	4bff6b041c2b	2026-11-18
+vulkan	depthpyramid_vulkan_f3	pass	0,0	72,82	0	same	8e802cb3a3b6e902	vulkan:same	0	0	same	1da6079f1298	ef686aedf536+	2026-11-18
+gles3	depthpyramid_opengles3_f3	pass	0,0	144,133	0	same	8e802cb3a3b6e902	vulkan:same	0	0	same	1da6079f1298	ef686aedf536+	2026-11-18

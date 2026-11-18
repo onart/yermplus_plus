@@ -19,7 +19,7 @@ and Visual Studio (vswhere) for the game builds. On copies of tests/tool/sample_
 
   python tests/tool/dynamic.py [--config Debug|Release] [--backend vulkan|d3d11|d3d12 | --all]
 
-Holds the GPU test lock (tools/yr_gpulock) for the whole run. Exit code 0 = all good.
+Holds the GPU test lock (tools/yr_gpulock, shared: behaviour test) for the whole run. Exit code 0 = all good.
 """
 
 import argparse
@@ -356,7 +356,7 @@ def main():
     args = ap.parse_args()
     if not args.inner:
         lock = os.path.join(ROOT, "build", "tools", "yr_gpulock", "bin", "yr_gpulock.exe")
-        cmd = [lock, "--", sys.executable, os.path.abspath(__file__), "--config", args.config, "--backend", args.backend, "--inner"]
+        cmd = [lock, "--lock-shared", "--", sys.executable, os.path.abspath(__file__), "--config", args.config, "--backend", args.backend, "--inner"]
         if args.all:
             cmd.append("--all")
         return subprocess.call(cmd)

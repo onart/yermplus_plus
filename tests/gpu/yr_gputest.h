@@ -17,11 +17,12 @@
 //   기본 크기 640x360, 기본 프레임 "10", 기본 출력 디렉터리 "."(있어야 함). 프레임은 1 부터 셉니다(setup 다음 tick 이 1).
 //   창은 기본으로 숨깁니다(데스크톱, spec-04o G8e). --show 면 보입니다. 창은 GpuTest::windowOptions 가 argv 를 먼저 보고 정합니다.
 //   GPU 시험 상호 배제(spec-04p G8f, yr_gputest_lock.h): 데스크톱 시험 앱은 windowOptions 에서 창·그래픽스보다 먼저 잠금을 잡고 프로세스 끝에 놓습니다.
-//     다른 시험이 쥐고 있으면 "waiting" 을 한 번 출력하고 기다립니다. 요약 줄에 lock_wait_ms=N(또는 lock=off·lock=parent)을 붙입니다.
+//     기본은 배타(성능 측정·손으로 돌림), --lock-shared 면 공유(동작 시험 — 동작끼리 함께, 배타만 막음). testrec 은 suite 에 perf 가 없는 시험에 --lock-shared 를 넘깁니다.
+//     다른 시험이 쥐고 있으면 "waiting" 을 한 번 출력하고 기다립니다. 요약 줄에 lock=shared|exclusive lock_wait_ms=N(또는 lock=parent)을 붙입니다.
 //     [--lock-timeout <초>] 기다림 상한(기본 600, 0..86400). 넘으면 틀 실패(1).
 //     [--no-wait]           쥔 프로세스가 있으면 기다리지 않고 바로 틀 실패(1).
-//     [--no-lock]           잠금을 잡지 않음(혼자 돌 때).
-//     환경 YR_GPULOCK_HELD=1(yr_gpulock 이 자식에 둠)이면 잡지 않습니다. android·웹은 이 인자들을 받고 무시합니다.
+//     [--lock-shared]       공유로 잡음(동작 시험).
+//     환경 YR_GPULOCK_HELD=1(yr_gpulock 이 자식에 두는 표지, 손으로 켜지 않음)이면 잡지 않습니다. android·웹은 이 인자들을 받고 무시합니다.
 // 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).
 // 그리지 않은 부분(spec-23 TR): 블록이 찍는 그림의 일부·전부를 그리지 못하면 까닭을 틀에 알립니다 — 요약 줄 끝에 skip=<기능>[,…]·notimpl=<무엇>[,…].
 //   GpuTest::skipped(기능): 장치·API 에 그 기능이 없음(기능 질의가 거짓이고 만들기가 UNSUPPORTED). testrec 은 그 실행의 그림을 픽셀 비교하지 않고
