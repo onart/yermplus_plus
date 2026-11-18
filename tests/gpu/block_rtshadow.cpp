@@ -78,6 +78,7 @@ namespace yr {
                     YR_LOG("[rtshadow] LitPipeline::create(RAY_QUERY) failed: RAY_QUERY %u result %u reason %u\n", unsigned(rq),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
+                    if (!rq) { GpuTest::skipped("RAY_QUERY"); }
                     return !rq && Graphics::lastResult() == GfxResult::UNSUPPORTED && !rayLit.isCreated();
                 }
                 if (rayLit.getShadowMode() != LitShadowMode::RAY_QUERY || !rayLit.create(LitOutput::HDR, LitShadowMode::RAY_QUERY)) {

@@ -109,6 +109,7 @@ namespace yr {
                     YR_LOG("[rtmask] RayShadowMask::create %s: result %u reason %u\n", nodeFails ? "failed" : "succeeded",
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
+                    if (expected) { GpuTest::skipped("RAY_QUERY"); }
                     return expected && nodeFails;
                 }
                 if (maskLit.getShadowMode() != LitShadowMode::RAY_MASK || maskLit.shadow().isValid()) {

@@ -113,6 +113,7 @@ namespace yr {
                     YR_LOG("[rtmaskpath] LitPipeline::create(RAY_MASK) failed: RAY_QUERY %u result %u reason %u\n", unsigned(rq),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
+                    if (!rq) { GpuTest::skipped("RAY_QUERY"); }
                     return !rq && Graphics::lastResult() == GfxResult::UNSUPPORTED && !lit.isCreated();
                 }
                 if (!lighting.create(lit) || !lighting.isRayShadowMask()) {

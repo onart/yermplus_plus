@@ -281,6 +281,8 @@ namespace yr {
                     YR_LOG("[probesynth] probes: ProbeGI::create %d LitPipeline PROBES %d (result %u reason %u), backend can %d\n", int(made), int(litMade),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()), int(canProbes));
                     probesSkipOk = !canProbes && !made;
+                    if (!Graphics::supports(GfxFeature::COMPUTE)) { GpuTest::skipped("COMPUTE"); }
+                    if (!Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D)) { GpuTest::skipped("STORAGE_TEXTURE_3D"); }
                     return true;
                 }
                 // 패스: 깊이·법선 선행(RG16F + D32 sampledAfter·STORE) → 주(RGBA16F, 깊이 공유 + LOAD)
@@ -424,7 +426,10 @@ namespace yr {
 
                 // deferred 길: G 버퍼·조명 사슬 → ProbeIndirectLighting(보통 패스). WebGPU 는 깊이를 보통 텍스처로 못 읽어 아직 없음(yr_lit.h)
                 deferredOn = std::strcmp(backendName(), "webgpu") != 0;
-                if (!deferredOn) { YR_LOG("[probesynth] deferred probes skipped on webgpu (depth as a plain texture)\n"); }
+                if (!deferredOn) {
+                    YR_LOG("[probesynth] deferred probes skipped on webgpu (depth as a plain texture)\n");
+                    GpuTest::notImplemented("webgpu_depth_texture");   // 깊이를 보통 텍스처로 읽는 길이 WebGPU 에 아직 없음(yr_lit.h)
+                }
                 if (deferredOn) {
                 scene.setAmbient(vec3(0.3f, 0.2f, 0.1f), vec3(0.1f, 0.2f, 0.3f));
                 RenderPassChainCreationOptions co;
@@ -578,6 +583,7 @@ namespace yr {
                     failuresOk = failuresOk && good;
                 }
                 storage3D = Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D);
+                if (!storage3D) { GpuTest::skipped("STORAGE_TEXTURE_3D"); }   // 3D 저장 텍스처 사각형을 그리지 않음
                 YR_LOG("[probesynth] STORAGE_TEXTURE_3D %d, RG16_FLOAT sampled %d color target %d\n", int(storage3D),
                        int(Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::SAMPLED)),
                        int(Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::COLOR_TARGET)));

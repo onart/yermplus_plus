@@ -112,6 +112,8 @@ namespace yr {
                 if (!Graphics::supports(GfxFeature::RAY_QUERY) || !Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D)) {
                     skipped = true;
                     YR_LOG("[probeconv] no RAY_QUERY / STORAGE_TEXTURE_3D — skipped\n");
+                    if (!Graphics::supports(GfxFeature::RAY_QUERY)) { GpuTest::skipped("RAY_QUERY"); }
+                    if (!Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D)) { GpuTest::skipped("STORAGE_TEXTURE_3D"); }
                     return true;
                 }
                 if (!probe.create(referenceOptions(ProbeTracer::RAY_QUERY))) { YR_LOG("[probeconv] ProbeGI::create (result %u)\n", unsigned(Graphics::lastResult())); return false; }

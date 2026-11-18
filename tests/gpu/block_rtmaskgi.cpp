@@ -89,6 +89,7 @@ namespace yr {
                     YR_LOG("[rtmaskgi] LitPipeline::create(RAY_MASK, PROBES) failed: RAY_QUERY %u result %u reason %u\n", unsigned(rq),
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
+                    if (!rq) { GpuTest::skipped("RAY_QUERY"); }
                     return !rq && !lit.isCreated();
                 }
                 if (!refLit.create(LitOutput::HDR, LitShadowMode::RAY_MASK, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) { YR_LOG("[rtmaskgi] reference LitPipeline (%u)\n", unsigned(Graphics::lastResult())); return false; }

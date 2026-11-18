@@ -39,6 +39,7 @@ namespace yr {
                     YR_LOG("[rayquery] no RAY_QUERY on this backend: createTopLevel %s result %u reason %u\n", t ? "made" : "empty",
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
+                    GpuTest::skipped("RAY_QUERY");
                     return !t && Graphics::lastResult() == GfxResult::UNSUPPORTED;
                 }
                 if (!buildResources(node)) { return false; }

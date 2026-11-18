@@ -231,6 +231,10 @@ class Test:
         self.line_hash = hashlib.sha256(hl.encode('utf-8')).hexdigest()[:12]
         self.skip = {p for f in self.flags if f.startswith('skip=') for p in f[5:].split('+')}
 
+    def notimpl(self, backend):
+        """notimpl=<백엔드>+<백엔드>: 그 백엔드에는 이 시험이 보는 것을 우리가 아직 만들지 않음 — 돌리지 않고 not tested 로 적음(spec-23 TR)."""
+        return any(f.startswith('notimpl=') and backend in f[8:].split('+') for f in self.flags)
+
     def noref(self, backend):
         """vulkan 그림과 대조하지 않는 백엔드: noref(전부) 또는 noref=<백엔드>+<백엔드>(그 백엔드만 — 블록이 일부러 안 그리는 거절 길 등)."""
         return 'noref' in self.flags or any(f.startswith('noref=') and backend in f[6:].split('+') for f in self.flags)
@@ -687,7 +691,7 @@ def select(tests, snap, verbose=False):
         if head.get('suite') != t.line_hash:
             verdict[t.key] = (True, 'suite 줄 바뀜')
             continue
-        if any(r.get('result') != 'pass' for r in rows):
+        if any(r.get('result') not in OK_RESULTS for r in rows):
             verdict[t.key] = (True, '지난 기록이 통과 아님')
             continue
         if t.kind == 'tool':
@@ -725,6 +729,7 @@ def select(tests, snap, verbose=False):
 
 
 # ------------------------------------------------------------------ run
+OK_RESULTS = ('pass', 'nottested')   # nottested: 우리가 아직 만들지 않은 것(notimpl) — 실패도 통과도 아님, 따로 셈
 SUMMARY = re.compile(r'\[gputest\] block=\S+ backend=\S+ size=\S+ frames=\d+ images=(\d+) exit=(-?\d+) time_ms=(\d+) alerts=(\d+)')
 CMP = re.compile(r'^(same|within|allowed|DIFF|MISMATCH)\b', re.M)
 CMP_NUM = re.compile(r'differ (\d+), over [^:]+: (\d+) \(allow -?\d+\), max ([0-9.eE+-]+|nan|inf|-?nan\S*|-?inf)')
@@ -737,11 +742,50 @@ def sha(path):
     return hashlib.sha256(b[:24] + b[96:]).hexdigest()[:16]
 
 
+SUMMARY_LINE = re.compile(r'\[gputest\] block=\S+ backend=\S+ size=\S+ frames=\d+ images=[^\n]*')
+
+
+def run_marks(text):
+    """요약 줄 끝의 skip=<기능>[,…]·notimpl=<무엇>[,…](yr_gputest.h 「그리지 않은 부분」)."""
+    m = SUMMARY_LINE.search(text or '')
+    line = m.group() if m else ''
+    sk, ni = re.search(r' skip=(\S+)', line), re.search(r' notimpl=(\S+)', line)
+    return {'skip': sk.group(1) if sk else '', 'notimpl': ni.group(1) if ni else ''}
+
+
+def apply_marks(rows, runs, backends):
+    """블록이 알린 그리지 않은 부분(spec-23 TR, 사용자 2026-11-18): skip(장치·API 에 없음) → 픽셀 비교 없이 종료 코드·결정성으로만,
+    notimpl(우리가 아직 안 만듦) → not tested. 나머지 물체는 그것을 그리는 다른 시험을 믿음."""
+    for r in rows:
+        if r.get('backend') not in backends or r['backend'] not in runs:
+            continue
+        i1, i2 = runs[r['backend']]['run1'], runs[r['backend']]['run2']
+        sk = i1.get('skip') or i2.get('skip')
+        ni = i1.get('notimpl') or i2.get('notimpl')
+        if not sk and not ni:
+            continue
+        ok = r['exit'] == '0,0' and (r['det'] == 'same' or r['image'] == '-')
+        if ni:
+            r['result'] = 'nottested' if ok else 'FAIL'
+            r['vs_ref'] = 'nottested:' + ni + ((',skip:' + sk) if sk else '')
+        else:
+            r['result'] = 'pass' if ok else 'FAIL'
+            r['vs_ref'] = 'skip:' + sk
+
+
+def notimpl_rows(test, backends):
+    """suite 의 notimpl=<백엔드>: 돌리지 않은 백엔드 줄(not tested)."""
+    return [{'backend': b, 'image': '-', 'result': 'nottested', 'exit': '-', 'time_ms': '-', 'alerts': '-', 'det': '-', 'hash': '-',
+             'vs_ref': 'notimpl', 'max': '-', 'over': '-', 'baseline': '-'} for b in backends if test.notimpl(b)]
+
+
 def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
     out = os.path.join(ROOT, 'build', 'testrec', 'gpu', test.name)
     if os.path.isdir(out):
         shutil.rmtree(out)
     lock = os.environ.get('YR_GPUTEST_LOCK_ARGS', '').split()
+    skipped_b = [b for b in backends if test.notimpl(b)]
+    backends = [b for b in backends if not test.notimpl(b)]
     runs = {}
     for b in backends:
         info = {}
@@ -756,7 +800,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
             m = SUMMARY.search(text)
             imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, BACKEND_FILE[b]))))
             info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
-                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}, **run_marks(text)}
         runs[b] = info
     prev = read_tsv(test.record_path())
     prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
@@ -819,9 +863,11 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
             rows.append({'backend': b, 'image': img, 'result': 'pass' if ok else 'FAIL', 'exit': '%d,%d' % (i1['rc'], i2['rc']),
                          'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
                          'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base})
+    apply_marks(rows, runs, backends)
+    rows += notimpl_rows(test, skipped_b)
     # 이번에 돌리지 않은 백엔드 줄은 그대로 둠
     for (b, img), r in prev_rows.items():
-        if b not in backends:
+        if b not in backends and b not in skipped_b:
             rows.append(r)
     for r in rows:
         r.setdefault('tree', snap.tree[:12])
@@ -840,7 +886,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
             entries, nf, rc = coverage_entries(test, b, exe_path(COV_DIR, b), maps, snap)
             ch = {'testrec_cov': '1', 'test': test.key, 'backend': b, 'tree': snap.tree, 'commit': snap.commit, 'functions': nf, 'exit': rc}
             write_tsv(os.path.join(RESULTS, 'cov', 'gpu', '%s.%s.tsv' % (test.name, b)), ch, COV_COLS, entries)
-    ok = all(r['result'] == 'pass' for r in rows)
+    ok = all(r['result'] in OK_RESULTS for r in rows)
     if ok:
         shutil.rmtree(out, ignore_errors=True)   # 실패면 남김(build/testrec/<플랫폼>/<시험>: 그림·로그) — 다음 실행이 지움
     else:
@@ -1472,7 +1518,7 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
         if head.get('suite') != t.line_hash:
             out[t.key] = (True, 'suite 줄 바뀜', None)
             continue
-        if any(r.get('result') != 'pass' for r in rows):
+        if any(r.get('result') not in OK_RESULTS for r in rows):
             out[t.key] = (True, '지난 기록이 통과 아님', None)
             continue
         commit = head.get('commit', 'HEAD')
@@ -1666,7 +1712,7 @@ def record_versions(t):
 def bad_rows(t, rows, good_rows):
     """통과 아님, 또는 좋은 판과 그림 해시가 다른 줄."""
     good = {(r.get('backend'), r.get('image')): r.get('hash') for r in good_rows}
-    return [r for r in rows if r.get('result') != 'pass' or (t.kind == 'gpu' and good.get((r['backend'], r['image'])) not in (None, r.get('hash')))]
+    return [r for r in rows if r.get('result') not in OK_RESULTS or (t.kind == 'gpu' and good.get((r['backend'], r['image'])) not in (None, r.get('hash')))]
 
 
 def cmd_why(a):
@@ -1678,7 +1724,7 @@ def cmd_why(a):
     if len(vers) > 1 and vers[1][1].get('date') == vers[0][1].get('date'):
         del vers[1]   # 작업본 = 커밋된 판
     bad = vers[0]
-    good = next((v for v in vers[1:] if all(r.get('result') == 'pass' for r in v[2])), None)
+    good = next((v for v in vers[1:] if all(r.get('result') in OK_RESULTS for r in v[2])), None)
     if good is None:
         raise RuntimeError('%s 의 앞선 통과 기록이 없음' % t.key)
     br = bad_rows(t, bad[2], good[2])
@@ -1803,6 +1849,8 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
        os.path.join(ref, 'vulkan.log'))
     runs = {}
     bin_dir = os.path.join(WEB_DIR, 'bin', CONFIG)
+    skipped_b = [b for b in backends if test.notimpl(b)]
+    backends = [b for b in backends if not test.notimpl(b)]
     yr_args = ' '.join(['--block', test.block, '--size', test.size, '--frames', test.frames] + envargs)
     for b in backends:
         info = {}
@@ -1818,12 +1866,14 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
             m = SUMMARY.search(text)
             imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, b))))
             info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
-                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+                       'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}, **run_marks(text)}
         runs[b] = info
     prev = read_tsv(test.record_path('web'))
     prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
     refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
-    rows = [r for (b, _), r in prev_rows.items() if b not in backends]   # 이번에 돌리지 않은 백엔드 줄은 그대로
+    rows = [r for (b, _), r in prev_rows.items() if b not in backends and b not in skipped_b]   # 이번에 돌리지 않은 백엔드 줄은 그대로
+    rows += [dict(r, tree=snap.tree[:12], commit=snap.commit[:12] + ('+' if snap.dirty else ''), date=datetime.date.today().isoformat())
+             for r in notimpl_rows(test, skipped_b)]
     for b in backends:
         i1, i2 = runs[b]['run1'], runs[b]['run2']
         for img in sorted(set(i1['hash']) | set(i2['hash'])) or ['-']:
@@ -1862,6 +1912,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
                          'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
                          'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base, 'tree': snap.tree[:12],
                          'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()})
+    apply_marks(rows, runs, backends)
     rows.sort(key=lambda r: (WEB_BACKENDS.index(r['backend']) if r['backend'] in WEB_BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': 'web', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
             'tol': test.tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': test.allow, 'suite': test.line_hash, 'tree': snap.tree,
@@ -1871,7 +1922,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
     head['mut'] = mut_summary(test, 'web')
     write_tsv(test.record_path('web'), head, cols, rows)
-    ok = all(r['result'] == 'pass' for r in rows)
+    ok = all(r['result'] in OK_RESULTS for r in rows)
     if ok:
         shutil.rmtree(out, ignore_errors=True)   # 실패면 남김(build/testrec/<플랫폼>/<시험>: 그림·로그) — 다음 실행이 지움
     else:
@@ -2114,7 +2165,7 @@ def android_collect(test, b):
         m = SUMMARY.search(summary)
         imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, ANDROID_FILE[b]))))
         info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
-                   'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}}
+                   'hash': {i: sha(os.path.join(d, i + '.yrimg')) for i in imgs}, **run_marks(summary)}
     return info
 
 
@@ -2127,7 +2178,10 @@ def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
     prev_rows = {(r['backend'], r['image']): r for r in (prev[2] if prev else [])}
     refset = [f[4:].split('+') for f in test.flags if f.startswith('ref=')]
     tol, allow = android_tol(test) if platform == 'android' else (test.tol, test.allow)   # android_tol 은 S23 이 잰 것
-    rows = [r for (b, _), r in prev_rows.items() if b not in backends]
+    skipped_b = [b for b in ANDROID_BACKENDS if test.notimpl(b)]
+    rows = [r for (b, _), r in prev_rows.items() if b not in backends and b not in skipped_b]
+    rows += [dict(r, tree=snap.tree[:12], commit=snap.commit[:12] + ('+' if snap.dirty else ''), date=datetime.date.today().isoformat())
+             for r in notimpl_rows(test, skipped_b)]
     for b in backends:
         i1, i2 = runs[b]['run1'], runs[b]['run2']
         for img in sorted(set(i1['hash']) | set(i2['hash'])) or ['-']:
@@ -2166,6 +2220,7 @@ def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
                          'time_ms': '%s,%s' % (i1['time'], i2['time']), 'alerts': i1['alerts'], 'det': det, 'hash': h,
                          'vs_ref': vs, 'max': mx, 'over': over, 'baseline': base, 'tree': snap.tree[:12],
                          'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()})
+    apply_marks(rows, runs, backends)
     rows.sort(key=lambda r: (ANDROID_BACKENDS.index(r['backend']) if r['backend'] in ANDROID_BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': platform, 'config': CONFIG, 'size': test.size, 'frames': test.frames,
             'tol': tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': allow, 'suite': test.line_hash, 'tree': snap.tree,
@@ -2175,7 +2230,7 @@ def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
     head['mut'] = mut_summary(test, platform)
     write_tsv(test.record_path(platform), head, cols, rows)
-    ok = all(r['result'] == 'pass' for r in rows)
+    ok = all(r['result'] in OK_RESULTS for r in rows)
     if ok:
         shutil.rmtree(out, ignore_errors=True)   # 실패면 남김(build/testrec/<플랫폼>/<시험>: 그림·로그) — 다음 실행이 지움
     else:
@@ -2213,7 +2268,7 @@ def cmd_android(a, snap):
         android_ref(t)
     runs = {t.key: {} for t in tests}
     for b in ANDROID_BACKENDS:
-        mine = [t for t in tests if b in ((v[t.key][2] if t.key in v and v[t.key][2] else None) or ANDROID_BACKENDS)]
+        mine = [t for t in tests if b in ((v[t.key][2] if t.key in v and v[t.key][2] else None) or ANDROID_BACKENDS) and not t.notimpl(b)]
         if not mine:
             continue
         adb('install', '-r', apk_path(b), check=True, timeout=300)
@@ -2471,7 +2526,7 @@ def cmd_status(a):
         if rec is None:
             state = '기록 없음'
         else:
-            res = 'pass' if all(r.get('result') == 'pass' for r in rec[2]) else 'FAIL'
+            res = 'pass' if all(r.get('result') in OK_RESULTS for r in rec[2]) else 'FAIL'
             chg = sorted({r['baseline'] for r in rec[2] if r.get('baseline') not in (None, 'same', '-')})
             state = '%s %s %s%s' % (res, rec[0].get('date', '?')[:10], rec[0].get('commit', '?')[:10], (' ' + ','.join(chg)) if chg else '')
         run = v[t.key]

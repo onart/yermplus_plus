@@ -54,6 +54,7 @@ namespace yr {
                     YR_LOG("[storagearray] no STORAGE_TEXTURE: 2D array storage texture %s (result %u reason %u)\n", t ? "made" : "refused",
                            unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                     skipped = true;
+                    GpuTest::skipped("STORAGE_TEXTURE");
                     return !t && Graphics::lastResult() == GfxResult::UNSUPPORTED;
                 }
                 layers = Graphics::createTexture(ao);

@@ -69,12 +69,15 @@ namespace yr {
                 if (!probe.create(po)) {
                     skipped = true;
                     YR_LOG("[probegi] ProbeGI::create failed (result %u reason %u) — skipped\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                    if (!Graphics::supports(GfxFeature::COMPUTE)) { GpuTest::skipped("COMPUTE"); }
+                    if (!Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D)) { GpuTest::skipped("STORAGE_TEXTURE_3D"); }
                     return !Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D) || !Graphics::supports(GfxFeature::COMPUTE);
                 }
                 accel.setGeometryAccess(SceneGeometryAccess::POOL);
                 if (!Graphics::supports(GfxFeature::RAY_QUERY)) {
                     skipped = true;
                     YR_LOG("[probegi] no RAY_QUERY — skipped\n");
+                    GpuTest::skipped("RAY_QUERY");
                     return true;
                 }
                 if (!lit.create(LitOutput::HDR, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT, LitIndirectMode::PROBES, SURFACE_PREPASS ? BitFlags<LitExtraKind>(LitExtraKind::SURFACE_PREPASS) : BitFlags<LitExtraKind>{})) {

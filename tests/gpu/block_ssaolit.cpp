@@ -97,6 +97,7 @@ namespace yr {
                 if (!Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::COLOR_TARGET)) { YR_LOG("[ssaolit] RG16_FLOAT is not a color target here\n"); return false; }
                 if (deferred && std::strcmp(backendName(), "webgpu") == 0) {
                     YR_LOG("[ssaolit] deferred skipped on webgpu (depth as a plain texture)\n");
+                    GpuTest::notImplemented("webgpu_depth_texture");   // 깊이를 보통 텍스처로 읽는 길이 WebGPU 에 아직 없음(yr_lit.h)
                     skipped = true;
                     return true;
                 }
@@ -104,10 +105,14 @@ namespace yr {
                 if (probes) {
                     if (!probe.create(ProbeGIOptions())) {
                         YR_LOG("[ssaolit] ProbeGI::create failed (result %u reason %u) — skipped\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                        // 기능이 있는데 만들기가 실패하면 실패(그림 없이 통과하지 않게)
+                        if (Graphics::supports(GfxFeature::COMPUTE) && Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D)) { return false; }
+                        if (!Graphics::supports(GfxFeature::COMPUTE)) { GpuTest::skipped("COMPUTE"); }
+                        if (!Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D)) { GpuTest::skipped("STORAGE_TEXTURE_3D"); }
                         skipped = true;
                         return true;
                     }
-                    if (!Graphics::supports(GfxFeature::RAY_QUERY)) { YR_LOG("[ssaolit] no RAY_QUERY — skipped\n"); skipped = true; return true; }
+                    if (!Graphics::supports(GfxFeature::RAY_QUERY)) { YR_LOG("[ssaolit] no RAY_QUERY — skipped\n"); GpuTest::skipped("RAY_QUERY"); skipped = true; return true; }
                 }
                 if (!litOn.create(LitOutput::HDR, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT, indirectMode, LitExtraKind::NORMAL_MOTION_PREPASS,
                                   LitScreenSpace::AMBIENT_OCCLUSION)

@@ -59,6 +59,20 @@ namespace yr {
         int gExit = 1;
         GpuTestLock gLock;        // windowOptions 가 잡고, 프로세스 끝(정적 소멸, Graphics::free 뒤)에 놓음
         String gLockNote;    // 요약 줄에 붙임(lock_wait_ms=N · lock=off · lock=parent, 잠금 없는 플랫폼은 빔)
+        String gSkipped;     // GpuTest::skipped 의 기능들(쉼표) — 요약 줄 skip=
+        String gNotImpl;     // GpuTest::notImplemented 의 것들(쉼표) — 요약 줄 notimpl=
+
+        void addName(String& list, const char* name) {
+            const String n(name);
+            for (size_t i = 0; i < list.size();) {
+                size_t e = list.find(',', i);
+                if (e == String::NPOS) { e = list.size(); }
+                if (list.view().substr(i, e - i) == n.view()) { return; }
+                i = e + 1;
+            }
+            if (!list.empty()) { list += ','; }
+            list += n.view();
+        }
 
         /// 틀 본체. 렌더 트리거(PRIORITY_RENDER) 뒤에 돌며, 화면 노드 대신 자기 노드를 싱크로 당깁니다.
         class GpuTestRunner final : public Updatee {
@@ -139,10 +153,11 @@ namespace yr {
             void close() {
                 gExit = harnessFailed ? 1 : checkFailed ? 2 : 0;
                 const auto ms = (finishTime - startTime).milliseconds();
-                char summary[320] = {};
+                char summary[512] = {};
                 if(!args.list && args.error.empty()) {
-                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u%s%s",
+                    std::snprintf(summary, sizeof(summary), "[gputest] block=%s backend=%s size=%ux%u frames=%u images=%u exit=%d time_ms=%lld alerts=%u%s%s%s%s%s%s",
                         args.block.cStr(), backendName(), args.width, args.height, uint32_t(args.frames.size()), written, gExit, static_cast<long long>(ms), debugAlertCount(),
+                        gSkipped.empty() ? "" : " skip=", gSkipped.cStr(), gNotImpl.empty() ? "" : " notimpl=", gNotImpl.cStr(),
                         gLockNote.empty() ? "" : " ", gLockNote.cStr());
                     std::printf("%s\n", summary);
                 }
@@ -547,5 +562,15 @@ namespace yr {
 
     int GpuTest::exitCode() {
         return gExit;
+    }
+
+    void GpuTest::skipped(const char* feature) {
+        addName(gSkipped, feature);
+        std::printf("[gputest] skip %s\n", feature);
+    }
+
+    void GpuTest::notImplemented(const char* what) {
+        addName(gNotImpl, what);
+        std::printf("[gputest] notimpl %s\n", what);
     }
 }

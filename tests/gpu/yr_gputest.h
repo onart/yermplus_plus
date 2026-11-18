@@ -23,6 +23,11 @@
 //     [--no-lock]           잠금을 잡지 않음(혼자 돌 때).
 //     환경 YR_GPULOCK_HELD=1(yr_gpulock 이 자식에 둠)이면 잡지 않습니다. android·웹은 이 인자들을 받고 무시합니다.
 // 종료 코드: 0 성공, 1 틀 실패(인자·생성·읽기 실패·시간 넘김), 2 블록 검사 실패(check 가 false).
+// 그리지 않은 부분(spec-23 TR): 블록이 찍는 그림의 일부·전부를 그리지 못하면 까닭을 틀에 알립니다 — 요약 줄 끝에 skip=<기능>[,…]·notimpl=<무엇>[,…].
+//   GpuTest::skipped(기능): 장치·API 에 그 기능이 없음(기능 질의가 거짓이고 만들기가 UNSUPPORTED). testrec 은 그 실행의 그림을 픽셀 비교하지 않고
+//     거절 계약은 종료 코드로 봄(나머지 물체는 그것을 그리는 다른 시험을 믿음).
+//   GpuTest::notImplemented(무엇): 그 백엔드에 우리가 아직 만들지 않음. testrec 은 not tested 로 적고 픽셀 비교하지 않음.
+//   기능 질의가 참인데 만들기가 실패하면 알리지 않고 실패(1·2)로 둡니다 — 알리지 않은 채 물체가 빠지면 그림 비교가 잡습니다.
 //
 // 플랫폼 배관(G8d):
 //   PC      명령줄 그대로, 파일은 --out 에 씀(scripts/gputest.bat·.sh).
@@ -81,6 +86,10 @@ namespace yr {
         static void start(int argc, char** argv);
         /// 끝난 뒤의 종료 코드.
         static int exitCode();
+        /// 장치·API 에 없는 기능이라 그림의 일부·전부를 그리지 않음(요약 줄 skip=). feature 는 공백 없는 이름(예: "RAY_QUERY").
+        static void skipped(const char* feature);
+        /// 이 백엔드에 아직 만들지 않아 그리지 않음(요약 줄 notimpl=). what 은 공백 없는 이름.
+        static void notImplemented(const char* what);
     };
 }
 
