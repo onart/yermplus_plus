@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/shadow	platform=win	config=Debug
 # size=640x360	frames=10	tol=2	depth_tol=0
-# allow=1	suite=28a9614846f5	tree=1f0dae6a28d8caafbba641967bc5dfaa436955f0	commit=e3d4e550aee536aee4157f0fab745997d837f119
-# dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-15T21:34:16
-# build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0
+# allow=1	suite=28a9614846f5	tree=a072c10e68b1e329cabbb623ac0d4120039a44c8	commit=427f03c210c71a60c012ee3a9202fa0b0a11d100
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-18T07:48:40
+# build_s=msvc_vulkan:26,msvc_d3d11:11,msvc_d3d12:12,msvc_gl3:18,cov_vulkan:47,cov_d3d11:24,cov_d3d12:26,cov_gl3:25	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	shadow_vulkan_f10	pass	0,0	157,136	0	same	64be4e45b8fd7578	ref	-	-	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-vulkan	shadow_vulkan_f10_depth	pass	0,0	157,136	0	same	44a455515dc8d13a	ref	-	-	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-d3d11	shadow_d3d11_f10	pass	0,0	137,129	0	same	64be4e45b8fd7578	same	0	0	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-d3d11	shadow_d3d11_f10_depth	pass	0,0	137,129	0	same	44a455515dc8d13a	same	0	0	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-d3d12	shadow_d3d12_f10	pass	0,0	165,153	0	same	c9d425a5e74c2ebe	allowed	149	1	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-d3d12	shadow_d3d12_f10_depth	pass	0,0	165,153	0	same	44a455515dc8d13a	same	0	0	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-gl3	shadow_opengl3_f10	pass	0,0	146,127	0	same	d17541519c6dcf15	allowed	149	1	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
-gl3	shadow_opengl3_f10_depth	pass	0,0	146,127	0	same	44a455515dc8d13a	same	0	0	same	1f0dae6a28d8	e3d4e550aee5+	2026-11-15
+vulkan	shadow_vulkan_f10	pass	0,0	140,140	0	same	64be4e45b8fd7578	ref	-	-	same	a072c10e68b1	427f03c210c7	2026-11-18
+vulkan	shadow_vulkan_f10_depth	pass	0,0	140,140	0	same	44a455515dc8d13a	ref	-	-	same	a072c10e68b1	427f03c210c7	2026-11-18
+d3d11	shadow_d3d11_f10	pass	0,0	122,125	0	same	64be4e45b8fd7578	same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
+d3d11	shadow_d3d11_f10_depth	pass	0,0	122,125	0	same	44a455515dc8d13a	same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
+d3d12	shadow_d3d12_f10	pass	0,0	135,137	0	same	c9d425a5e74c2ebe	allowed	149	1	same	a072c10e68b1	427f03c210c7	2026-11-18
+d3d12	shadow_d3d12_f10_depth	pass	0,0	135,137	0	same	44a455515dc8d13a	same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
+gl3	shadow_opengl3_f10	pass	0,0	121,123	0	same	d17541519c6dcf15	allowed	149	1	same	a072c10e68b1	427f03c210c7	2026-11-18
+gl3	shadow_opengl3_f10_depth	pass	0,0	121,123	0	same	44a455515dc8d13a	same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
