@@ -4,6 +4,9 @@
     python scripts/testrec.py run [이름...] [--kind gpu|unit] [--select] [--all] [--no-cov] [--backends vulkan,d3d11,...]
     python scripts/testrec.py select [--kind gpu|unit] [--platform web] [-v]
     python scripts/testrec.py status [--kind gpu|unit]
+    python scripts/testrec.py plan [이름...] [--platform win,web,android,avd] [--full]   시험 전 보고(사용자 2026-11-18 규칙, 짓거나 돌리지 않음):
+                                                   ① 근거(구조·커버리지 A·바탕·지난 기록) ② 빌드 범위(대상·백엔드·플랫폼) ③ 동작(블록이 검사하는 것·판정),
+                                                   이름이 없으면 select 가 고른 것, 많으면 까닭별로 묶어 짧게. 종료 코드 돌릴 것 없음 0·있음 3
     python scripts/testrec.py run --platform web [--select] [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
                                                    → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
     python scripts/testrec.py run --platform avd [--select] [이름...]       기기가 없을 때 AVD(에뮬레이터, 없으면 창 없이 띄우고 끝에 끔, YR_AVD)
@@ -834,8 +837,12 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
             entries, nf, rc = coverage_entries(test, b, exe_path(COV_DIR, b), maps, snap)
             ch = {'testrec_cov': '1', 'test': test.key, 'backend': b, 'tree': snap.tree, 'commit': snap.commit, 'functions': nf, 'exit': rc}
             write_tsv(os.path.join(RESULTS, 'cov', 'gpu', '%s.%s.tsv' % (test.name, b)), ch, COV_COLS, entries)
-    shutil.rmtree(out, ignore_errors=True)
-    return all(r['result'] == 'pass' for r in rows)
+    ok = all(r['result'] == 'pass' for r in rows)
+    if ok:
+        shutil.rmtree(out, ignore_errors=True)   # 실패면 남김(build/testrec/<플랫폼>/<시험>: 그림·로그) — 다음 실행이 지움
+    else:
+        log('출력 남김: %s' % os.path.relpath(out, ROOT))
+    return ok
 
 
 def run_unit(test, tools, snap, dev):
@@ -1858,8 +1865,12 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
     head['mut'] = mut_summary(test, 'web')
     write_tsv(test.record_path('web'), head, cols, rows)
-    shutil.rmtree(out, ignore_errors=True)
-    return all(r['result'] == 'pass' for r in rows)
+    ok = all(r['result'] == 'pass' for r in rows)
+    if ok:
+        shutil.rmtree(out, ignore_errors=True)   # 실패면 남김(build/testrec/<플랫폼>/<시험>: 그림·로그) — 다음 실행이 지움
+    else:
+        log('출력 남김: %s' % os.path.relpath(out, ROOT))
+    return ok
 
 
 def cmd_web(a, snap):
@@ -1928,7 +1939,7 @@ AVD_STARTED = []
 def start_avd():
     """에뮬레이터가 없으면 AVD 를 창 없이 띄우고 부팅을 기다림(YR_AVD 또는 -list-avds 의 첫째). 띄운 것은 끝에 끔."""
     emu = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk', 'emulator', 'emulator.exe')
-    names = subprocess.run([emu, '-list-avds'], capture_output=True, text=True).stdout.split()
+    names = subprocess.run([emu, '-list-avds'], capture_output=True, text=True, encoding='utf-8', errors='replace').stdout.split()
     name = os.environ.get('YR_AVD') or (names[0] if names else None)
     if not name:
         raise RuntimeError('AVD 가 없음(emulator -list-avds)')
@@ -2040,9 +2051,24 @@ def android_ref(test):
        os.path.join(ref, 'vulkan.log'))
 
 
-def android_alive():
+def android_state():
     serial = os.environ.get('ANDROID_SERIAL', '')
-    return any(ln.split()[:2] == [serial, 'device'] for ln in adb('devices').stdout.splitlines()[1:] if ln.strip())
+    return next((ln.split()[1] for ln in adb('devices').stdout.splitlines()[1:] if ln.split()[:1] == [serial] and len(ln.split()) > 1), None)
+
+
+AVD_OFFLINE_WAIT = 120
+
+
+def android_alive():
+    """기기가 device 상태인가. offline(에뮬레이터가 바쁨·멈춤)이면 AVD_OFFLINE_WAIT 초까지 기다림 — 곧바로 끄고 다시 띄우면 일부러 죽이는 셈."""
+    st = android_state()
+    t0 = time.time()
+    while st == 'offline' and time.time() - t0 < AVD_OFFLINE_WAIT:
+        time.sleep(3)
+        st = android_state()
+    if st == 'offline':
+        log('기기 %s 가 %d 초 넘게 offline' % (os.environ.get('ANDROID_SERIAL', ''), AVD_OFFLINE_WAIT))
+    return st == 'device'
 
 
 def android_revive(b):
@@ -2136,8 +2162,12 @@ def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
     head['mut'] = mut_summary(test, platform)
     write_tsv(test.record_path(platform), head, cols, rows)
-    shutil.rmtree(out, ignore_errors=True)
-    return all(r['result'] == 'pass' for r in rows)
+    ok = all(r['result'] == 'pass' for r in rows)
+    if ok:
+        shutil.rmtree(out, ignore_errors=True)   # 실패면 남김(build/testrec/<플랫폼>/<시험>: 그림·로그) — 다음 실행이 지움
+    else:
+        log('출력 남김: %s' % os.path.relpath(out, ROOT))
+    return ok
 
 
 def cmd_android(a, snap):
@@ -2257,6 +2287,164 @@ def cmd_mut(a):
     return 0
 
 
+def block_descs():
+    """tests/gpu/yr_gputest_blocks.cpp 의 { "이름", "설명", 함수 } — 블록이 무엇을 검사하는지."""
+    text = open(os.path.join(ROOT, 'tests', 'gpu', 'yr_gputest_blocks.cpp'), encoding='utf-8').read()
+    return {m.group(1): m.group(2).replace('\\"', '"') for m in re.finditer(r'\{\s*"(\w+)",\s*"((?:[^"\\]|\\.)*)",\s*\w+\s*\}', text)}
+
+
+def plan_record(t, platform):
+    """지난 기록 한 줄: 커밋·날짜·결과(백엔드별 통과 줄 수)."""
+    rec = read_tsv(t.record_path(platform))
+    if not rec:
+        return '지난 기록 없음'
+    head, _, rows = rec
+    per = {}
+    for r in rows:
+        b = r.get('backend', '-')
+        ok, n = per.get(b, (0, 0))
+        per[b] = (ok + (r.get('result') == 'pass'), n + 1)
+    res = ' '.join('%s %d/%d' % (b, ok, n) if b != '-' else '%d/%d' % (ok, n) for b, (ok, n) in per.items())
+    return '지난 기록 %s %s — %s' % (head.get('commit', '?')[:10], head.get('date', '?')[:10], res or '줄 없음')
+
+
+def plan_compare(t, platform, backends):
+    """그림을 무엇과 어떻게 대조하는지(run_gpu·run_web·run_android 와 같은 규칙)."""
+    if platform == 'android':
+        tol, allow = android_tol(t)
+    else:
+        tol, allow = t.tol, t.allow
+    dtol = t.dtol if platform == 'win' else str(max(float(t.dtol), WEB_DEPTH_TOL))
+    ref = 'vulkan' if platform == 'win' else 'win vulkan(같은 실행에서 찍음)'
+    refset = [b for f in t.flags if f.startswith('ref=') for b in f[4:].split('+')]
+    cmpd = [b for b in backends if not (platform == 'win' and b == 'vulkan') and not t.noref(b) and (not refset or b in refset)]
+    nor = [b for b in backends if b not in cmpd and not (platform == 'win' and b == 'vulkan')]
+    out = '두 번씩 돌려 그림 해시가 같은지(결정성)'
+    if cmpd:
+        out += ' + %s 를 %s 대비 yr_imgcmp(색 %s·깊이 %s·넘어도 되는 픽셀 %s)' % ('·'.join(cmpd), ref, tol, dtol, allow)
+    if nor:
+        out += ' + %s 는 대조 안 함(noref, 블록 자기 검사와 종료 코드)' % '·'.join(nor)
+    bases = [b for b in t.bases if b.startswith('=')]
+    if bases:
+        out += ' + 그림이 바탕 %s 의 기록과 바이트로 같아야 함' % ','.join(b[1:] for b in bases)
+    return out
+
+
+def cmd_plan(a):
+    """시험 계획 보고(사용자 2026-11-18 규칙: 시험 전에 ① 근거 ② 빌드 범위 ③ 동작을 보고하고 승인). 아무것도 짓거나 돌리지 않음."""
+    plats = a.platform.split(',')
+    for p in plats:
+        if p not in ('win', 'web', 'android', 'avd'):
+            raise RuntimeError('플랫폼은 win·web·android·avd: %s' % p)
+    suite = pick(load_suite(), a)
+    snap = Snapshot()
+    try:
+        idx = StructureIndex(SourceMaps())
+        verdicts = {}
+        for p in plats:
+            tests = suite if p == 'win' else [t for t in suite if t.kind == 'gpu']
+            if p == 'win':
+                st = select_structure(tests, snap, idx)
+                cv = select(tests, snap)
+            else:
+                st, cv = select_structure(tests, snap, idx, p), {}
+            verdicts[p] = (tests, st, cv)
+    finally:
+        snap.close()
+    descs = block_descs()
+    log('testrec plan — 트리 %s, HEAD %s%s' % (snap.tree[:10], snap.commit[:10], ' (작업본 바뀜)' if snap.dirty else ''))
+    chosen = {}
+    for p in plats:
+        tests, st, cv = verdicts[p]
+        if a.names:
+            pick_t = tests
+        else:
+            pick_t = [t for t in tests if st[t.key][0] or (p == 'win' and t.kind != 'tool' and cv.get(t.key, (False,))[0])]
+        chosen[p] = pick_t
+        log('')
+        log('[%s] 돌릴 시험 %d / %d%s' % (p, len(pick_t), len(tests), ' (이름으로 고름)' if a.names else ''))
+        full = a.names or a.full or len(pick_t) <= 8   # 많으면 까닭별로 묶어 짧게(사용자는 원격 — 보고는 짧게)
+        log('① 근거')
+        groups = {}
+        for t in ([] if full else pick_t):
+            s, c = st[t.key], cv.get(t.key)
+            why = ('구조: ' + re.sub(r' ← .*', '', s[1])) if s[0] else ('구조는 믿음, 커버리지 A: ' + re.sub(r':\d+-\d+.*', '', c[1]))
+            ex = re.findall(r'[\w.-]+/\S+', why)
+            g = groups.setdefault(re.sub(r'[\w.-]+/\S+', '…', why), [[], []])
+            g[0].append(t.name)
+            g[1] += [e for e in ex if e not in g[1]]
+        for why, (names, ex) in sorted(groups.items(), key=lambda x: -len(x[1][0])):
+            log('  %s — %d: %s%s' % (why, len(names), ' '.join(names),
+                                    ('  (파일: %s%s)' % (' '.join(ex[:3]), ' 외 %d' % (len(ex) - 3) if len(ex) > 3 else '')) if ex else ''))
+        for t in (pick_t if full else []):
+            s, c = st[t.key], cv.get(t.key)
+            log('  %s' % t.key)
+            log('    구조(STRUCTURE.txt): %s' % ((s[1] or '?') if s[0] else '믿음 — 닿는 노드 안 바뀜'))
+            if c is not None and t.kind != 'tool':
+                log('    커버리지 A(clang): %s' % ((c[1] or '?') if c[0] else '안 닿음'))
+            nodes = idx.test_nodes(t.key)
+            log('    붙은 노드: %s' % (' '.join(nodes) if nodes else '없음'))
+            if t.bases:
+                log('    바탕 시험: %s' % ', '.join('%s(%s)' % (b.lstrip('='), '돎' if any(x.name == b.lstrip('=') and x in pick_t for x in tests) else '믿음')
+                                                for b in t.bases))
+            log('    %s' % plan_record(t, p))
+        trusted = [t.key for t in tests if t not in pick_t]
+        if trusted and not a.names:
+            log('  믿고 안 돌림 %d: %s' % (len(trusted), ' '.join(k.split('/', 1)[1] for k in trusted)))
+        if not pick_t:
+            continue
+        bks = {'web': WEB_BACKENDS, 'android': ANDROID_BACKENDS, 'avd': ANDROID_BACKENDS}.get(p, BACKENDS)
+        if p == 'win' and a.backends:
+            bks = a.backends.split(',')
+        log('② 빌드 범위')
+        log('  호스트 도구(build/tools, Release): %s' % ' '.join(HOST_TOOLS))
+        gpu = [t for t in pick_t if t.kind == 'gpu']
+        if p == 'win':
+            if gpu:
+                narrow = sorted({b for t in gpu for b in (st[t.key][2] or bks)} & set(bks))
+                log('  build/windows-debug(MSVC %s): %s' % (CONFIG, ' '.join('yerm_gputest_' + b for b in narrow)))
+                if not a.no_cov:
+                    log('  build/testrec-cov(clang 계측, 커버리지 A 새로): 같은 %d 대상' % len(narrow))
+                log('  장 팩: tests/gpu/stages → build/testrec/stages.yrpack(yr_pack)')
+            units = [t.name for t in pick_t if t.kind == 'unit']
+            if units:
+                log('  unit %d(tests/unit/<이름>/build.bat): %s' % (len(units), ' '.join(units)))
+            for t in pick_t:
+                if t.kind == 'tool':
+                    _, tg, tb = TOOL_TESTS[t.name]
+                    log('  tool %s: %s' % (t.name, ' '.join(x % b for x in tg for b in tb)))
+        elif p == 'web':
+            log('  build/web-debug(emscripten %s): %s + 기준용 build/windows-debug yerm_gputest_vulkan' % (CONFIG, ' '.join('yerm_gputest_' + b for b in bks)))
+        else:
+            log('  APK 둘(gradle -Pyrgputest, android/app/build-gputest): %s + 기준용 build/windows-debug yerm_gputest_vulkan' % ' '.join(bks))
+            log('  기기: %s' % ('USB 실기기' if p == 'android' else 'AVD(없으면 창 없이 띄움, -gpu host)'))
+        log('③ 동작%s' % ('' if full else ' (블록 설명은 --full 또는 이름으로)'))
+        cg = {}
+        for t in ([] if full else pick_t):
+            k = (plan_compare(t, p, st[t.key][2] or bks).replace('두 번씩 돌려 그림 해시가 같은지(결정성) + ', '')
+                 if t.kind == 'gpu' else '%s: 짓고 돌려 종료 코드 0' % t.kind)
+            cg.setdefault(k, []).append(t.name)
+        for k, names in sorted(cg.items(), key=lambda x: -len(x[1])):
+            log('  %s — %d: %s' % (k, len(names), ' '.join(names)))
+        if not full and any(t.kind == 'gpu' for t in pick_t):
+            log('  (gpu 모두: 두 번씩 돌려 그림 해시가 같은지 + 종료 코드 0 = 블록 자기 검사)')
+        for t in (pick_t if full else []):
+            if t.kind == 'gpu':
+                tb = st[t.key][2] or bks
+                log('  %s: 블록 %s %s %s 프레임%s, 백엔드 %s' % (t.key, t.block, t.size, t.frames,
+                                                         (' env ' + ' '.join(t.env)) if t.env else '', '·'.join(tb)))
+                if t.block in descs:
+                    log('    블록이 검사하는 것: %s' % descs[t.block])
+                log('    판정: 종료 코드 0(블록 자기 검사) + %s' % plan_compare(t, p, tb))
+            elif t.kind == 'unit':
+                log('  %s: tests/unit/%s 을 짓고 돌려 종료 코드 0' % (t.key, t.name))
+            else:
+                log('  %s: %s → 종료 코드 0' % (t.key, ' '.join(os.path.relpath(x, ROOT) if os.path.isabs(x) else x for x in TOOL_TESTS[t.name][0][1:])))
+            if t.note and t.note != '-':
+                log('    허용 차·플래그 까닭: %s' % t.note)
+    return 3 if any(chosen.values()) else 0
+
+
 def cmd_status(a):
     tests = [t for t in load_suite() if (not a.kind or t.kind == a.kind)]
     snap = Snapshot()
@@ -2325,11 +2513,19 @@ def main():
     mu.add_argument('test')
     mu.add_argument('table', help='탭 표: file line op result [killed_by], result = killed·survived·timeout·build_fail')
     mu.add_argument('--platform', choices=['win', 'web', 'android', 'avd'], default='win')
+    pl = sub.add_parser('plan', help='시험 계획 보고: ① 근거(구조·커버리지 A·바탕·지난 기록) ② 빌드 범위 ③ 동작 — 짓거나 돌리지 않음')
+    pl.add_argument('names', nargs='*', help='이 시험들만(없으면 select 가 고른 것)')
+    pl.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
+    pl.add_argument('--all', action='store_true', help='perf·manual 도')
+    pl.add_argument('--platform', default='win', help='쉼표 목록: win,web,android,avd')
+    pl.add_argument('--backends', help='win 백엔드 좁히기')
+    pl.add_argument('--no-cov', action='store_true', help='커버리지 빌드를 빼는 실행의 계획')
+    pl.add_argument('--full', action='store_true', help='시험이 많아도 시험마다 자세히(블록 설명·붙은 노드·지난 기록)')
     st = sub.add_parser('status')
     st.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     a = ap.parse_args()
     try:
-        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'why': cmd_why, 'mut': cmd_mut, 'structure': cmd_structure}[a.cmd](a)
+        return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'why': cmd_why, 'mut': cmd_mut, 'structure': cmd_structure, 'plan': cmd_plan}[a.cmd](a)
     except RuntimeError as e:
         log('[testrec] %s' % e)
         return 2
