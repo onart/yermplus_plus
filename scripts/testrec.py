@@ -9,7 +9,7 @@
                                                    이름이 없으면 select 가 고른 것, 많으면 까닭별로 묶어 짧게. 종료 코드 돌릴 것 없음 0·있음 3
     python scripts/testrec.py run --platform web [--select] [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
                                                    → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
-    python scripts/testrec.py run --platform avd [--select] [이름...]       기기가 없을 때 AVD(에뮬레이터, 없으면 창 없이 띄우고 끝에 끔, YR_AVD·YR_AVD_GPU 기본 swiftshader_indirect)
+    python scripts/testrec.py run --platform avd [--select] [이름...]       기기가 없을 때 AVD(에뮬레이터, 없으면 창 없이 띄우고 끝에 끔, YR_AVD·YR_AVD_GPU 기본 host, suite 의 skip=avd 는 뺌)
                                                    → <이름>.avd.tsv, 허용 차는 suite 의 tol·allow(android_tol 은 S23 것)
     python scripts/testrec.py run --platform android [--select] [이름...]   USB 기기(adb)의 vulkan·gles3 gputest 앱으로(APK 는 gradle -Pyrgputest)
                                                    → <이름>.android.tsv, 허용 차는 flags 의 android_tol·android_allow 가 있으면 그것
@@ -226,7 +226,10 @@ class Test:
         # block=<블록>: 다른 이름의 판(같은 블록을 env 로 다르게), env=<K>=<V>[+<K>=<V>]: 블록 앞에 둘 환경 변수(--env)
         self.block = next((f[6:] for f in self.flags if f.startswith('block=')), self.name)
         self.env = [e for f in self.flags if f.startswith('env=') for e in f[4:].split('+')]
-        self.line_hash = hashlib.sha256(line.encode('utf-8')).hexdigest()[:12]
+        # skip= 는 그 플랫폼에서 돌지 않는다는 표시일 뿐 다른 플랫폼의 결과에 닿지 않으므로 줄 해시에서 뺌(넣어도 기록이 낡지 않게)
+        hl = '	'.join(c if i != 9 else (','.join(f for f in c.split(',') if not f.startswith('skip=')) or '-') for i, c in enumerate(line.split('	')))
+        self.line_hash = hashlib.sha256(hl.encode('utf-8')).hexdigest()[:12]
+        self.skip = {p for f in self.flags if f.startswith('skip=') for p in f[5:].split('+')}
 
     def noref(self, backend):
         """vulkan 그림과 대조하지 않는 백엔드: noref(전부) 또는 noref=<백엔드>+<백엔드>(그 백엔드만 — 블록이 일부러 안 그리는 거절 길 등)."""
@@ -908,6 +911,9 @@ def run_tool(test, snap, dev):
 
 def pick(tests, a):
     out = [t for t in tests if (not a.kind or t.kind == a.kind)]
+    plat = getattr(a, 'platform', None)
+    if plat and ',' not in plat:
+        out = [t for t in out if plat not in t.skip]   # skip=<플랫폼>: 그 플랫폼에서 돌릴 수 없는 시험(까닭은 note)
     if getattr(a, 'names', None):
         out = [t for t in out if t.name in a.names]
     elif not getattr(a, 'all', False):
@@ -1936,9 +1942,11 @@ def adb(*args, check=False, timeout=120):
 AVD_STARTED = []
 
 
-# AVD 의 GPU: 기본 swiftshader_indirect. -gpu host 는 에뮬레이터(gfxstream 35.2.10)가 기기에 없는 ASTC 를 호스트 GPU 로 풀어 흉내 내는
-# 단계에서 VK_ERROR_DEVICE_LOST → FATAL 로 죽음(ktx2·mesh 등 UASTC→ASTC 를 고르는 블록, 2026-11-18 덤프로 확인, -feature 로도 안 꺼짐).
-AVD_GPU = os.environ.get('YR_AVD_GPU', 'swiftshader_indirect')
+# AVD 의 GPU: 기본 host(AVD 설정 auto 가 이 PC 에서 고르는 것). host 에서는 에뮬레이터(gfxstream 35.2.10)가 기기에 없는 ASTC 를 있다고
+# 알리고 쓸 때 호스트 GPU 로 풀어 흉내 내다 VK_ERROR_DEVICE_LOST → FATAL 로 죽음(UASTC→ASTC 를 고르는 블록, 2026-11-18 덤프로 확인,
+# -feature 로도 안 꺼짐) → 그 블록은 suite 의 skip=avd. swiftshader_indirect 는 안 죽지만 그림이 틀림(gles3 거의 전부 블록 검사 실패,
+# 2026-11-18) — 시험 기준으로 못 씀.
+AVD_GPU = os.environ.get('YR_AVD_GPU', 'host')
 
 
 def start_avd():
@@ -2347,7 +2355,7 @@ def cmd_plan(a):
         idx = StructureIndex(SourceMaps())
         verdicts = {}
         for p in plats:
-            tests = suite if p == 'win' else [t for t in suite if t.kind == 'gpu']
+            tests = [t for t in (suite if p == 'win' else [t for t in suite if t.kind == 'gpu']) if p not in t.skip]
             if p == 'win':
                 st = select_structure(tests, snap, idx)
                 cv = select(tests, snap)
