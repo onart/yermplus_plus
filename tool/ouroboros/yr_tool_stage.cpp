@@ -1,5 +1,7 @@
 #include "yr_tool_stage.h"
+#include "yr_tool_journal.h"
 
+#include "../../src/core/yr_json.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/platform/yr_file.h"
 #include "../../src/scene/yr_lit_asset.h"
@@ -151,9 +153,64 @@ namespace yr::tool {
         const uint32_t fixed = assignIds();
         path_ = path.clone();
         open_ = true;
+        // 저널(T6 P3): 바탕 해시가 맞으면 줄마다 다시 하고 되돌리기 기록에 넣음(바탕까지 되돌림). 첫 실패에서 멈춤, 저널은 건드리지 않음
+        baseHash_ = StageJournal::hash(text.data(), text.size());
+        needBase_ = fixed > 0;   // 바탕에 번호 없던 노드: 저널 줄이 그 번호를 쓰므로 첫 저장은 바탕을 통째로
+        journalBytes_ = journalSize_ = 0;
+        journalLines_ = 0;
+        journalUsable_ = true;
+        notice_ = String();
+        StageJournal::Contents journal;
+        if (!StageJournal::read(journalPath(), 0, &journal)) {
+            journalUsable_ = false;
+            notice_ = "Journal is in use by another process (use --attach)";
+        }
+        else if (journal.exists) {
+            journalBytes_ = journal.goodBytes;
+            journalSize_ = journal.fileBytes;
+            journalLines_ = uint32_t(journal.lines.size());
+            if (journal.badHeader) {
+                journalUsable_ = false;
+                notice_ = "Journal stopped at line 1: bad header";
+            }
+            else if (journal.goodBytes > 0 && journal.base != baseHash_) {
+                journalUsable_ = false;
+                notice_ = "Journal ignored: the stage file changed outside the tool (journal kept)";
+            }
+            else {
+                for (size_t k = 0; k < journal.lines.size(); ++k) {
+                    const String& line = journal.lines[k];
+                    const Json j = Json::parse(line.data(), line.size());
+                    CommandSource source = CommandSource::HUMAN;
+                    if (j.isObject() && j["from"].isString()) {
+                        const String from = j["from"].asString();
+                        source = from == "cli" ? CommandSource::CLI : from == "mcp" ? CommandSource::MCP : CommandSource::HUMAN;
+                    }
+                    String reason;
+                    UniquePtr<Command> c = j.isDiscarded() ? nullptr : Command::fromJson(j, registry_, &reason);
+                    if (!c && reason.empty()) { reason = "not JSON"; }
+                    if (c && !c->apply(*this)) { reason = "the command failed (see log)"; }
+                    if (!reason.empty()) {
+                        // 줄 k(파일 줄 k + 2 — 머리가 1)까지만: 저장 뒤 바뀜 아님, 저널은 그대로(자르지 않음 — 저장은 바탕을 통째로)
+                        journalUsable_ = false;
+                        notice_ = "Journal stopped at line " + String::number(k + 2) + ": " + reason;
+                        break;
+                    }
+                    history_.push(std::move(c), false, source);
+                }
+                if (journalUsable_ && journal.brokenTail) { notice_ = "Journal: dropped a broken last line"; }
+            }
+        }
+        else if (journal.brokenTail) { notice_ = "Journal: dropped a broken last line"; }
         history_.markSaved();
-        LOGWITH("[tool] stage opened", path, "nodes", stage_.nodeCount(), "new ids", fixed);
+        history_.markJournaled();
+        if (!notice_.empty()) { LOGWARN("[tool]", notice_, journalPath()); }
+        LOGWITH("[tool] stage opened", path, "nodes", stage_.nodeCount(), "new ids", fixed, "journal lines", journalLines_);
         return true;
+    }
+
+    String StageDoc::journalPath() const {
+        return StageJournal::pathFor(String((fs::u8path(assets_.cStr()) / fs::u8path(path_.cStr())).u8string().c_str()));
     }
 
     bool StageDoc::openNew(const String& path, String* error) {
@@ -170,7 +227,14 @@ namespace yr::tool {
         stage_.insert(Stage::NONE, 0, empty, registry_, manager_);
         path_ = path.clone();
         open_ = true;
+        baseHash_ = 0;
+        needBase_ = true;   // 바탕이 없음: 첫 저장이 바탕을 씀
+        journalBytes_ = journalSize_ = 0;
+        journalLines_ = 0;
+        journalUsable_ = true;
+        notice_ = String();
         history_.markSaved();
+        history_.markJournaled();
         LOGWITH("[tool] new stage", path);
         return true;
     }
@@ -179,6 +243,32 @@ namespace yr::tool {
         if (!open_) {
             *error = "no stage";
             return false;
+        }
+        if (journalUsable_ && !needBase_) {
+            // 저널에 이어 붙이기(T6 P2): 저널 끝 → 지금 자리의 줄(되돌렸으면 거꾸로 줄)을 한 번에
+            const Array<String> lines = history_.journalLines();
+            if (!lines.empty()) {
+                String text = journalBytes_ == 0 ? StageJournal::header(baseHash_) : String();
+                for (const String& l : lines) {
+                    text += l;
+                    text += '\n';
+                }
+                uint64_t bytes = 0;
+                const StageJournal::Result r = StageJournal::append(journalPath(), journalSize_, journalBytes_, text, &bytes);
+                if (r != StageJournal::Result::OK) {
+                    *error = r == StageJournal::Result::BUSY      ? String("Journal is in use by another process (use --attach)")
+                             : r == StageJournal::Result::CHANGED ? String("Journal changed by another process: reopen the stage to take it")
+                                                                  : "cannot write " + journalPath();
+                    notice_ = error->clone();
+                    return false;
+                }
+                journalBytes_ = journalSize_ = bytes;
+                journalLines_ += uint32_t(lines.size());
+            }
+            history_.markSaved();
+            history_.markJournaled();
+            LOGWITH("[tool] stage saved", path_, "journal lines +", lines.size(), "=", journalLines_);
+            return true;
         }
         const String text = stage_.write(registry_);
         const fs::path file = fs::u8path(assets_.cStr()) / fs::u8path(path_.cStr());
@@ -198,8 +288,90 @@ namespace yr::tool {
             *error = "cannot replace " + String(file.u8string().c_str()) + ": " + ec.message().c_str();
             return false;
         }
+        baseHash_ = StageJournal::hash(text.data(), text.size());
+        if (needBase_ && journalUsable_ && journalSize_ > 0) {
+            // 쓸 수 있던 저널(이미 다시 한 줄)을 바탕이 품음: 지움
+            StageJournal::remove(journalPath(), journalSize_);
+            journalBytes_ = journalSize_ = 0;
+            journalLines_ = 0;
+        }
+        needBase_ = false;
         history_.markSaved();
+        history_.markJournaled();
         LOGWITH("[tool] stage saved", path_, "bytes", text.size());
+        return true;
+    }
+
+    bool StageDoc::consolidate(String* error) {
+        if (!open_) {
+            *error = "no stage";
+            return false;
+        }
+        // 저장 안 한 변경은 먼저 저널에(묻는 띠는 툴이 — 여기서는 함)
+        if ((history_.dirty() || !history_.journalLines().empty()) && !save(error)) { return false; }
+        const String text = stage_.write(registry_);
+        const fs::path file = fs::u8path(assets_.cStr()) / fs::u8path(path_.cStr());
+        std::error_code ec;
+        fs::create_directories(file.parent_path(), ec);
+        fs::path tmp = file;
+        tmp += ".tmp";
+        {
+            std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+            if (!o || !o.write(text.data(), std::streamsize(text.size()))) {
+                *error = "cannot write " + String(tmp.u8string().c_str());
+                return false;
+            }
+        }
+        fs::rename(tmp, file, ec);
+        if (ec) {
+            *error = "cannot replace " + String(file.u8string().c_str()) + ": " + ec.message().c_str();
+            return false;
+        }
+        baseHash_ = StageJournal::hash(text.data(), text.size());
+        // 저널 지움: 쓸 수 없던 저널(사람이 정리를 골랐음)은 지금 크기로
+        uint64_t expect = journalSize_;
+        if (!journalUsable_) {
+            StageJournal::Contents now;
+            if (StageJournal::read(journalPath(), 0, &now)) { expect = now.fileBytes; }
+        }
+        const StageJournal::Result r = StageJournal::remove(journalPath(), expect);
+        if (r != StageJournal::Result::OK) {
+            // 바탕은 이미 새것: 남은 저널은 바탕 해시가 달라 다음에 열 때 쓰지 않음(사람이 봄)
+            *error = r == StageJournal::Result::BUSY ? String("Journal is in use by another process (use --attach)")
+                                                     : String("Journal changed by another process: reopen the stage to take it");
+            notice_ = error->clone();
+            journalUsable_ = false;
+            return false;
+        }
+        journalBytes_ = journalSize_ = 0;
+        journalLines_ = 0;
+        journalUsable_ = true;
+        needBase_ = false;
+        history_.markSaved();
+        history_.markJournaled();
+        LOGWITH("[tool] stage consolidated", path_, "bytes", text.size());
+        return true;
+    }
+
+    void StageDoc::rebase(uint64_t newBase) {
+        baseHash_ = newBase;
+        journalBytes_ = journalSize_ = 0;
+        journalLines_ = 0;
+        journalUsable_ = true;
+        needBase_ = false;
+    }
+
+    bool StageDoc::journalTail(Array<String>* lines) {
+        lines->clear();
+        if (!journalUsable_) { return false; }
+        StageJournal::Contents c;
+        if (!StageJournal::read(journalPath(), journalBytes_, &c)) { return false; }
+        if (!c.exists) { return journalBytes_ == 0; }
+        if (journalBytes_ == 0 && (c.badHeader || (c.goodBytes > 0 && c.base != baseHash_))) { return false; }
+        for (String& l : c.lines) { lines->pushBack(std::move(l)); }
+        journalBytes_ = c.goodBytes;
+        journalSize_ = c.fileBytes;
+        journalLines_ += uint32_t(lines->size());
         return true;
     }
 

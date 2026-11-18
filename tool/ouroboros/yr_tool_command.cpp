@@ -218,6 +218,26 @@ namespace yr::tool {
         j["parent"] = parent ? hex : "";
         j["position"] = position;
         j["fragment"] = fragment.cStr();
+        // 되살릴 참조(빼기에서 적은 것 — 저널의 거꾸로 줄이 바깥 참조까지 되살리게, T6). 번호 없는 대상(엔티티만)은 적지 못함
+        if (!links.empty()) {
+            Json list = Json::array();
+            for (const StageLink& l : links) {
+                if (l.targetId == 0 && !detail::EntityInternal::isEmpty(l.entity)) { continue; }
+                char b[40];
+                Json one = Json::object();
+                if (l.sourceScope) { std::snprintf(b, sizeof(b), "%016llx/%016llx", static_cast<unsigned long long>(l.sourceScope), static_cast<unsigned long long>(l.sourceId)); }
+                else { std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(l.sourceId)); }
+                one["source"] = b;
+                one["part"] = l.part.cStr();
+                one["field"] = l.field.cStr();
+                if (l.targetScope) { std::snprintf(b, sizeof(b), "%016llx/%016llx", static_cast<unsigned long long>(l.targetScope), static_cast<unsigned long long>(l.targetId)); }
+                else if (l.targetId) { std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(l.targetId)); }
+                else { b[0] = 0; }
+                one["target"] = b;
+                list.pushBack(std::move(one));
+            }
+            if (!list.empty()) { j["links"] = std::move(list); }
+        }
         return j.dump();
     }
 
@@ -469,6 +489,39 @@ namespace yr::tool {
         return true;
     }
 
+    // ---------------------------------------------------------------- reverseJson(T6 — 저널의 거꾸로 줄)
+
+    String Command::reverseJson() const {
+        if (const auto* g = dynamic_cast<const GroupCommand*>(this)) {
+            // 묶음: 거꾸로 하는 명령들을 거꾸로 차례로
+            Json out = Json::object();
+            out["cmd"] = "group";
+            out["what"] = g->what.cStr();
+            out["commands"] = Json::array();
+            for (size_t i = g->commands.size(); i-- > 0;) {
+                const String one = g->commands[i]->reverseJson();
+                out["commands"].pushBack(Json::parse(one.data(), one.size()));
+            }
+            return out.dump();
+        }
+        const String line = toJson();
+        Json j = Json::parse(line.data(), line.size());
+        auto swap = [&j](const char* a, const char* b) {
+            Json t = j[a];
+            j[a] = j[b];
+            j[b] = std::move(t);
+        };
+        const String cmd = j["cmd"].asString();
+        if (cmd == "insert") { j["cmd"] = "remove"; }
+        else if (cmd == "remove") { j["cmd"] = "insert"; }
+        else if (cmd == "move") {
+            swap("fromParent", "toParent");
+            swap("fromPosition", "toPosition");
+        }
+        else { swap("before", "after"); }   // setField·setKey·replace
+        return j.dump();
+    }
+
     // ---------------------------------------------------------------- fromJson(T7 — toJson 꼴 그대로)
 
     UniquePtr<Command> Command::fromJson(const String& line, const StageRegistry& registry, String* error) {
@@ -684,7 +737,49 @@ namespace yr::tool {
             if (!hexId("node", false, true, &node) || !hexId("parent", false, true, &parent) || !position("position", &pos) || !fragment("fragment", true, &frag)) {
                 return nullptr;
             }
-            return InsertCommand::insert(parent, pos, std::move(frag), node);
+            auto c = InsertCommand::insert(parent, pos, std::move(frag), node);
+            // 되살릴 참조(저널의 거꾸로 줄 — 빼기를 되돌린 넣기): {"source":"[범위/]번호","part","field","target":"[범위/]번호" 또는 ""}
+            if (j.contains("links")) {
+                const Json& list = j["links"];
+                if (!list.isArray()) {
+                    *error = "insert: \"links\" must be an array";
+                    return nullptr;
+                }
+                auto scoped = [&](const Json& v, uint64_t* scope, uint64_t* id) {
+                    *scope = *id = 0;
+                    if (!v.isString()) { return false; }
+                    const String t = v.asString();
+                    uint64_t acc = 0;
+                    size_t digits = 0;
+                    for (char ch : t) {
+                        if (ch == '/') {
+                            if (*scope || !digits) { return false; }
+                            *scope = acc;
+                            acc = 0;
+                            digits = 0;
+                            continue;
+                        }
+                        const int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+                        if (d < 0 || ++digits > 16) { return false; }
+                        acc = (acc << 4) | uint64_t(d);
+                    }
+                    *id = acc;
+                    return true;
+                };
+                for (size_t i = 0; i < list.size(); ++i) {
+                    const Json& o = list.at(i);
+                    StageLink l;
+                    if (!o.isObject() || !scoped(o["source"], &l.sourceScope, &l.sourceId) || !l.sourceId || !o["part"].isString() || !o["field"].isString()
+                        || !scoped(o["target"], &l.targetScope, &l.targetId)) {
+                        *error = "insert: bad \"links\"";
+                        return nullptr;
+                    }
+                    l.part = o["part"].asString();
+                    l.field = o["field"].asString();
+                    c->links.pushBack(std::move(l));
+                }
+            }
+            return c;
         }
         if (cmd == "remove") {
             if (!hexId("node", true, false, &node)) { return nullptr; }
@@ -734,11 +829,15 @@ namespace yr::tool {
 
     void History::push(UniquePtr<Command> command, bool mergeable, CommandSource source) {
         if (!command) { return; }
-        if (mergeable && open_ && at_ > 0 && at_ == list_.size() && sources_[at_ - 1] == source && list_[at_ - 1]->merge(*command)) {
+        // 저널에 적은 칸에는 합치지 않음(적은 줄과 달라짐 — T6)
+        if (mergeable && open_ && at_ > journaled_ && at_ == list_.size() && sources_[at_ - 1] == source && list_[at_ - 1]->merge(*command)) {
             if (saved_ == at_) { saved_ = LOST; }   // 저장한 뒤의 명령에 합침: 저장한 것과 다름
             return;
         }
         if (at_ < list_.size()) {
+            // 저널에 적은 칸을 버림: 그 거꾸로 줄을 미리 적어 둠(저널 끝 → 지금 자리, 다음 저장이 붙임 — T6 P2)
+            for (size_t k = journaled_; k > at_; --k) { unjournaled_.pushBack(withFrom(list_[k - 1]->reverseJson(), sources_[k - 1])); }
+            if (journaled_ > at_) { journaled_ = at_; }
             list_.erase(list_.begin() + ptrdiff_t(at_), list_.end());
             sources_.resize(at_);
             if (saved_ != LOST && saved_ > at_) { saved_ = LOST; }
@@ -770,7 +869,28 @@ namespace yr::tool {
         return true;
     }
 
+    String History::withFrom(String line, CommandSource source) {
+        // toJson 은 객체 한 줄: 끝 '}' 앞에 출처 칸
+        static const char* const names[3] = { "human", "cli", "mcp" };
+        if (!line.empty() && line[line.size() - 1] == '}') {
+            const bool emptyObject = line.size() == 2;
+            line.resize(line.size() - 1);
+            line += String(emptyObject ? "" : ",") + "\"from\":\"" + names[uint8_t(source) < 3 ? uint8_t(source) : 0] + "\"}";
+        }
+        return line;
+    }
+
+    Array<String> History::journalLines() const {
+        Array<String> out;
+        for (const String& l : unjournaled_) { out.pushBack(l.clone()); }
+        for (size_t k = journaled_; k > at_; --k) { out.pushBack(withFrom(list_[k - 1]->reverseJson(), sources_[k - 1])); }
+        for (size_t k = journaled_; k < at_; ++k) { out.pushBack(withFrom(list_[k]->toJson(), sources_[k])); }
+        return out;
+    }
+
     void History::clear() noexcept {
+        journaled_ = 0;
+        unjournaled_.clear();
         list_.clear();
         sources_.clear();
         boundaries_.clear();

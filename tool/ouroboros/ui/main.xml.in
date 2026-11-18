@@ -16,10 +16,12 @@
     <input id="stage-path" width="260" focusable="true"/>
     <button id="stage-new" class="btn" focusable="true">New stage</button>
     <button id="stage-save" class="btn" focusable="true">Save</button>
+    <button id="stage-consolidate" class="btn" focusable="true">Consolidate</button>
     <button id="game-build" class="btn" focusable="true">Build</button>
     <button id="game-run" class="btn" focusable="true">Run</button>
     <button id="game-stop" class="btn" focusable="true">Stop</button>
     <text id="notice" class="label" width="fill" text-valign="center"/>
+    <text id="journal" class="label" width="fit" text-valign="center"/>
     <text id="perf" class="label" width="fit" text-valign="center"/>
     <text id="external" class="label" width="200" text-valign="center"/>
   </panel>

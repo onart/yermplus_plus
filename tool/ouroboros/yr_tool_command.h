@@ -51,6 +51,10 @@ namespace yr::tool {
         /// 바꾸는 노드 번호(맨 위 기록의 노드)를 out 에 더합니다.
         virtual void touches(Array<uint64_t>* out) const = 0;
 
+        /// 거꾸로 하는 명령의 toJson 한 줄(저널의 거꾸로 줄 — T6 P2): 전·후 값을 바꾸고(넣기↔빼기, 옮기기의 전·후 부모·차례),
+        /// 묶음은 거꾸로 하는 명령들을 거꾸로 차례로.
+        String reverseJson() const;
+
         /// toJson 한 줄(또는 그 JSON)에서 명령을 만듭니다. 노드 참조 칸은 registry 의 칸 형식으로 가립니다. 틀리면 nullptr 과 error.
         static UniquePtr<Command> fromJson(const String& line, const StageRegistry& registry, String* error);
         static UniquePtr<Command> fromJson(const Json& j, const StageRegistry& registry, String* error);
@@ -164,7 +168,9 @@ namespace yr::tool {
         size_t failedAt = 0;
     };
 
-    /// 되돌리기 기록(P4): 사용자 동작 하나 = 한 칸. 새 명령이 오면 다시 하기 목록을 버립니다. 길이 상한 없음(메모리 안).
+    /// 되돌리기 기록(P4): 사용자 동작 하나 = 한 칸.
+    /// 저널(T6): 저널 끝이 기록의 어느 자리인지(journaled) 들고, 저장 때 그 뒤의 칸(앞으로 갔으면 그 칸들, 뒤로 갔으면 되돌린 칸의 거꾸로
+    /// 줄)을 journalLines 로 냅니다. 저널에 적힌 칸을 버리면(되돌린 뒤 새 명령) 그 거꾸로 줄을 미리 적어 둡니다. 새 명령이 오면 다시 하기 목록을 버립니다. 길이 상한 없음(메모리 안).
     /// 저장 지점과 지금 자리를 견주어 "저장 뒤 바뀜"을 냅니다(되돌려 저장 지점에 오면 꺼짐).
     /// 칸마다 출처(사람·CLI·MCP — 축 12-5)를 들고, 바깥에서 다시 읽은 자리(바뀜 신호 — P5)는 경계로 적습니다(경계 앞 명령은 다시 읽은
     /// 노드에서 실패할 수 있음).
@@ -191,8 +197,18 @@ namespace yr::tool {
         size_t position() const noexcept { return at_; }
         const Command* at(size_t i) const { return i < list_.size() ? list_[i].get() : nullptr; }
         void markSaved() noexcept { saved_ = at_; }
+        /// 저널 끝 = 지금 자리(저장·정리·다시 하기 뒤).
+        void markJournaled() noexcept {
+            journaled_ = at_;
+            unjournaled_.clear();
+        }
+        /// 저널 끝에서 지금 자리까지의 줄(toJson 또는 거꾸로 줄 + "from"). 비면 저널과 같음.
+        Array<String> journalLines() const;
         bool dirty() const noexcept { return saved_ != at_; }
         void clear() noexcept;
+
+        /// 명령 한 줄에 출처 칸("from")을 붙입니다(저널 줄).
+        static String withFrom(String line, CommandSource source);
 
     private:
         Array<UniquePtr<Command>> list_;
@@ -202,6 +218,9 @@ namespace yr::tool {
         /// 저장 지점(다시 하기 목록과 함께 버려졌으면 LOST — 다시 저장할 때까지 바뀜).
         size_t saved_ = 0;
         bool open_ = false;
+        /// 저널 끝의 자리와, 그 자리 뒤에서 버려진(되돌린 뒤 새 명령) 저널 칸들의 거꾸로 줄(저널에 붙일 차례).
+        size_t journaled_ = 0;
+        Array<String> unjournaled_;
     };
 }
 

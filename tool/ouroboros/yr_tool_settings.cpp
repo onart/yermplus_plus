@@ -216,6 +216,12 @@ namespace yr::tool {
                 if (v.isBool()) { hotReload = v.asBool(); }
                 else { issues->pushBack("hotReload"); }
             }
+            else if (key == "journal") {
+                const bool ok = v.isObject() && v.size() == 1 && v.contains("suggestLines") && v["suggestLines"].isUnsigned()
+                    && v["suggestLines"].asUint64() <= 1000000u;
+                if (ok) { journalSuggestLines = uint32_t(v["suggestLines"].asUint64()); }
+                else { issues->pushBack("journal"); }
+            }
             else if (key == "visualStudio") {
                 if (v.isString()) { visualStudio = v.asString(); }
                 else { issues->pushBack("visualStudio"); }
@@ -379,6 +385,7 @@ namespace yr::tool {
         j["overlay"] = Json{ { "grid", showGrid }, { "icons", showIcons } };
         j["external"] = Json{ { "accept", externalAccept }, { "humanWaitSeconds", humanWaitSeconds } };
         j["hotReload"] = hotReload;
+        j["journal"] = Json{ { "suggestLines", journalSuggestLines } };
         j["visualStudio"] = visualStudio.cStr();
         return j.dump(2) + "\n";
     }

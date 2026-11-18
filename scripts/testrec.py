@@ -942,6 +942,7 @@ TOOL_TESTS = {
     'capture': (['cmd', '/c', os.path.join(ROOT, 'tests', 'tool', 'capture.bat')], ['ouroboros_%s', 'ouroboros_sample_%s'], TOOL_BACKENDS),
     'hot_reload': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'hot_reload.py'), '--all'], ['ouroboros_%s'], TOOL_BACKENDS),
     'cli_mcp': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'cli_mcp.py')], ['ouroboros_sample_%s'], ['vulkan']),
+    'journal': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'journal.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'dynamic': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'dynamic.py')], ['ouroboros_sample_%s'], ['vulkan']),
 }
 

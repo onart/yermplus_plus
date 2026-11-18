@@ -790,10 +790,10 @@ node TOOL
   # GPU_TEST_FRAME: 캡처가 tests/gpu/yr_gputest_image.h 를 씀
 
 node TOOL_EDIT
-  what  편집(명령·되돌리기·인스펙터·선택·기즈모·ID 패스 고르기·장 편집, T2·T3)
+  what  편집(명령·되돌리기·인스펙터·선택·기즈모·ID 패스 고르기·장 편집·저널, T2·T3·T6)
   needs TOOL_BASE TOOL_PROJECT STAGE STAGE_SCENE LIT_ASSET FUNCTION ALGORITHM
-  file  tool/ouroboros/yr_tool_command.* tool/ouroboros/yr_tool_inspector.* tool/ouroboros/yr_tool_selection.* tool/ouroboros/yr_tool_gizmo.* tool/ouroboros/yr_tool_idpass.* tool/ouroboros/yr_tool_stage.*
-  test  tool/capture
+  file  tool/ouroboros/yr_tool_command.* tool/ouroboros/yr_tool_inspector.* tool/ouroboros/yr_tool_selection.* tool/ouroboros/yr_tool_gizmo.* tool/ouroboros/yr_tool_idpass.* tool/ouroboros/yr_tool_stage.* tool/ouroboros/yr_tool_journal.*
+  test  tool/capture tool/journal unit/journal
 
 node TOOL_PROJECT
   what  프로젝트·게임 DLL(열기·지켜보기·다시 읽기·동적 꼴, T4·T5)

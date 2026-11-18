@@ -1,4 +1,5 @@
 #include "yr_tool_request.h"
+#include "yr_tool_journal.h"
 #include "yr_tool_stage.h"
 
 #include "../../src/core/yr_log.h"
@@ -52,6 +53,7 @@ namespace yr::tool {
             case RequestError::OUTSIDE_PROJECT: return "outside_project";
             case RequestError::HUMAN_EDITING: return "human_editing";
             case RequestError::IO_ERROR: return "io_error";
+            case RequestError::STAGE_OPEN: return "stage_open";
         }
         return "unknown";
     }
@@ -96,7 +98,7 @@ namespace yr::tool {
     }
 
     bool Request::waitsForHuman() const {
-        return op == "command.apply" || op == "op.undo" || op == "op.redo" || op == "op.open" || op == "op.new" || op == "op.save" || op == "notify.changed"
+        return op == "command.apply" || op == "op.undo" || op == "op.redo" || op == "op.open" || op == "op.new" || op == "op.save" || op == "op.consolidate" || op == "notify.changed"
             || op == "op.reload";
     }
 
@@ -487,9 +489,34 @@ namespace yr::tool {
                     fail(RequestError::NO_STAGE, "no stage is open");
                     continue;
                 }
+                if (host_.stageOpenElsewhere(doc->path())) {
+                    fail(RequestError::STAGE_OPEN, "the stage is open in the tool: use --attach");
+                    continue;
+                }
                 String error;
                 if (!doc->save(&error)) {
                     fail(RequestError::IO_ERROR, "save: " + error);
+                    continue;
+                }
+                Set<uint64_t>* savedAt = saved_.find(doc->path());
+                if (!savedAt) { savedAt = saved_.tryEmplace(doc->path().clone()).first; }
+                for (uint64_t t : pending_) { savedAt->insert(t); }
+                pending_.clear();
+                ok(Json{ { "path", doc->path().cStr() } });
+            }
+            else if (r.op == "op.consolidate") {
+                // 정리(T6 P5): 저장 안 한 변경을 저널에 붙인 뒤 바탕을 다시 쓰고 저널 지움(장 파일만 — 12-5 범위)
+                if (!open) {
+                    fail(RequestError::NO_STAGE, "no stage is open");
+                    continue;
+                }
+                if (host_.stageOpenElsewhere(doc->path())) {
+                    fail(RequestError::STAGE_OPEN, "the stage is open in the tool: use --attach");
+                    continue;
+                }
+                String error;
+                if (!doc->consolidate(&error)) {
+                    fail(RequestError::IO_ERROR, "consolidate: " + error);
                     continue;
                 }
                 Set<uint64_t>* savedAt = saved_.find(doc->path());
@@ -818,6 +845,9 @@ namespace yr::tool {
         Stage& s = doc->stage();
         const StageRegistry& reg = doc->registry();
         History& h = doc->history();
+        // 저널(T6 P7): 바탕이 그대로면 남이 저널에 붙인 줄만 다시 함(파일 노드 다시 읽기는 건너뜀), 바탕이 바뀌었으면(남이 정리) 바탕에서
+        // 다시 읽은 뒤 새 저널이 있으면 그 줄도
+        const bool baseSame = StageJournal::hash(text.data(), text.size()) == doc->baseHash();
         // 저장 안 한 변경이 바꾼 노드(저장 지점과 지금 자리 사이, 저장 지점을 잃었으면 기록 전부)
         Set<uint64_t> dirty;
         {
@@ -864,6 +894,7 @@ namespace yr::tool {
         }
         // 파일에 없는 것: 뺌
         for (uint64_t id : wanted) {
+            if (baseSame) { break; }
             if (inFile.contains(id)) { continue; }
             const uint32_t slot = s.findId(0, id);
             if (slot == Stage::NONE) { continue; }
@@ -878,7 +909,7 @@ namespace yr::tool {
             else { out["kept"].pushBack(hex(id).cStr()); }
         }
         // 파일에 있는 것: 전위 순, 조상이 함께 바뀌었으면 그 갈래가 덮음
-        for (size_t i = 0; i < count; ++i) {
+        for (size_t i = 0; i < count && !baseSame; ++i) {
             const uint64_t id = record.nodes[i].id;
             if (!id || !wanted.contains(id)) { continue; }
             bool covered = false;
@@ -927,6 +958,24 @@ namespace yr::tool {
                 continue;
             }
             out["reloaded"].pushBack(hex(id).cStr());
+        }
+        if (!baseSame) { doc->rebase(StageJournal::hash(text.data(), text.size())); }
+        // 남이 붙인 저널 줄: 저장 안 한 변경과 겹치는 줄은 건너뜀(덮지 않음), 나머지는 다시 하기 길로(기록에는 넣지 않음 — 경계)
+        Array<String> tail;
+        if (doc->journalTail(&tail)) {
+            for (const String& line : tail) {
+                String reason;
+                UniquePtr<Command> c = Command::fromJson(line, reg, &reason);
+                if (!c) {
+                    host_.notice("Journal stopped at a line from outside: " + reason);
+                    break;
+                }
+                Array<uint64_t> t;
+                c->touches(&t);
+                const bool clash = overlaps(t);
+                const bool done = !clash && c->apply(*doc);
+                for (uint64_t x : t) { out[done ? "reloaded" : "kept"].pushBack(hex(x).cStr()); }
+            }
         }
         doc->assignIds();
         h.markBoundary();

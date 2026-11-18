@@ -223,6 +223,11 @@ namespace yr::tool {
             String noticeText, shownExternal, shownNotice;
             /// 상태 표시줄의 프레임 통계(Context::frameStats — 0.5 초마다 고쳐 씀, 펜스 대기는 잰 백엔드만).
             String shownPerf;
+            /// 상태 표시줄의 저널 줄 수(T6 P8)와 정리 권함 띠를 이미 보였는지(줄 수가 설정 아래로 내려가면 다시).
+            String shownJournal;
+            bool journalSuggested = false;
+            /// 정리(T6 P5): 단추가 눌림, 저장 안 한 변경이 있어 한 번 더 누르기를 기다림.
+            bool consolidateWanted = false, consolidateArmed = false;
             TimePoint perfNext{};
             // ---- 고쳐 쓰기(spec-17 T4): assets/ 감시 → 팩 다시 붙이기 → 다시 읽기(관리자) → 장 다시 놓기 ----
             AssetWatcher watcher;
@@ -544,6 +549,21 @@ namespace yr::tool {
                     if (ctrl && w.isKeyDownNow(Key::S) && doc && doc->isOpen()) {
                         String error;
                         if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
+                    }
+                    // 정리(T6 P5): 저장 안 한 변경이 있으면 첫 누름은 띠, 둘째에 저장하고 정리
+                    if (consolidateWanted) {
+                        consolidateWanted = false;
+                        if (!doc || !doc->isOpen()) { LOGWARN("[tool] consolidate: open a stage first"); }
+                        else if (doc->history().dirty() && !consolidateArmed) {
+                            consolidateArmed = true;
+                            noticeText = "Unsaved changes: Consolidate again saves and consolidates";
+                        }
+                        else {
+                            consolidateArmed = false;
+                            String error;
+                            if (!doc->consolidate(&error)) { LOGERROR("[tool] consolidate", error); }
+                            else if (noticeText.startsWith("Unsaved changes: Consolidate") || noticeText.startsWith("Journal has")) { noticeText.clear(); }
+                        }
                     }
                     // 게임(spec-17 T5): F7 빌드, F5 실행, Shift+F5 멈추기
                     if (!typing) {
@@ -1198,6 +1218,19 @@ namespace yr::tool {
                         reply(false, 0, 0, {});
                     }
                 }
+                // 저널(T6): 장이 알린 글(틀린 머리·어긋남·줄 실패·깨진 꼬리·막힘), 줄 수가 설정을 넘으면 정리를 권하는 띠(한 번)
+                if (doc) {
+                    String n = doc->takeNotice();
+                    if (!n.empty()) { noticeText = std::move(n); }
+                    const uint32_t lines = doc->isOpen() ? doc->journalLines() : 0;
+                    if (settings.journalSuggestLines && lines > settings.journalSuggestLines) {
+                        if (!journalSuggested) {
+                            journalSuggested = true;
+                            noticeText = "Journal has " + String::number(lines) + " lines: Consolidate folds it into the stage";
+                        }
+                    }
+                    else { journalSuggested = false; }
+                }
                 if (titleBar) {
                     const String title = doc && doc->isOpen() ? "Ouroboros  -  " + doc->path() + (doc->history().dirty() ? " *" : "") : String("Ouroboros");
                     if (title != shownTitle) {
@@ -1222,6 +1255,15 @@ namespace yr::tool {
                     if (ext != shownExternal) {
                         if (auto* t = dynamic_cast<ui::Text*>(root.find("external"))) { t->setText(ext); }
                         shownExternal = std::move(ext);
+                    }
+                    // 저널 줄 수(정리 안 된 것 — "저장 뒤 바뀜"과 따로, T6 P8)
+                    {
+                        const uint32_t lines = doc && doc->isOpen() ? doc->journalLines() : 0;
+                        const String journal = lines ? "Journal " + String::number(lines) + " lines" : String();
+                        if (journal != shownJournal) {
+                            if (auto* t = dynamic_cast<ui::Text*>(root.find("journal"))) { t->setText(journal); }
+                            shownJournal = journal.clone();
+                        }
                     }
                     // 프레임 통계: 0.5 초마다, 값이 생기기 전엔 고정 글(캡처·배치는 headless 라 상태 표시줄을 고치지 않음 — 그림이 백엔드마다 같음)
                     const auto perfNow = TimePoint::now();
@@ -1457,6 +1499,12 @@ namespace yr::tool {
                          { "pipe", pipe ? Json(PipeServer::nameFor(project.folder).cStr()) : Json(nullptr) },
                          { "clients", { { "cli", cli }, { "mcp", mcp } } },
                          { "notice", noticeText.cStr() },
+                         { "journal", doc && doc->isOpen() ? Json{ { "lines", doc->journalLines() }, { "base", [&] {
+                                                                       char b[17];
+                                                                       std::snprintf(b, sizeof(b), "%016llx", static_cast<unsigned long long>(doc->baseHash()));
+                                                                       return Json(b);
+                                                                   }() }, { "usable", doc->journalUsable() } }
+                                                           : Json(nullptr) },
                          { "reload", lastReload.isNull() ? Json(nullptr) : lastReload },
                          { "game", { { "loaded", game.loaded() },
                                      { "dll", game.loaded() ? Json(game.dll().cStr()) : Json(nullptr) },
@@ -1478,6 +1526,24 @@ namespace yr::tool {
             void notice(const String& text) override {
                 LOGWARN("[tool]", text);
                 noticeText = text.clone();
+            }
+            bool stageOpenElsewhere(const String& stage) override {
+                // 파이프의 주인(열린 툴 자신)이면 물을 곳이 없음. 아니면 그 툴에 지금 장을 물음(없으면 거절하지 않음)
+                if (pipe || !hasProject) { return false; }
+                PipeClient c;
+                if (!c.connect(PipeServer::nameFor(project.folder), 300)) { return false; }
+                String reply;
+                if (!c.call(String("{\"id\":\"open?\",\"op\":\"query.status\",\"from\":\"cli\"}"), &reply)) { return false; }
+                const Json r = Json::parse(reply.data(), reply.size());
+                const char* open = r.isObject() && r["result"].isObject() ? r["result"].value("stage", "") : "";
+                String a(open), b = stage.clone();
+                for (String* t : { &a, &b }) {
+                    for (char& ch : *t) {
+                        if (ch == '\\') { ch = '/'; }
+                        else if (ch >= 'A' && ch <= 'Z') { ch = char(ch - 'A' + 'a'); }
+                    }
+                }
+                return !a.empty() && a == b;
             }
             void reloadAssets(const Array<String>& wanted, Function<void(Json)> done) override {
                 Json result = Json{ { "packs", Json::array() }, { "swapped", Json::array() }, { "failed", Json::array() }, { "later", Json::array() } };
@@ -1860,6 +1926,7 @@ namespace yr::tool {
                 shownTitle.clear();
                 shownExternal.clear();
                 shownPerf.clear();
+                shownJournal.clear();
                 shownNotice.clear();
                 const char* checkIds[3] = { "log-info", "log-warning", "log-failure" };
                 for (int i = 0; i < 3; ++i) { logChecks[i] = dynamic_cast<ui::Check*>(root.find(checkIds[i])); }
@@ -2262,6 +2329,13 @@ namespace yr::tool {
                         return false;
                     });
                 }
+                if (ui::Element* b = root.find("stage-consolidate")) {
+                    b->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CLICK || !doc) { return false; }
+                        consolidateWanted = true;
+                        return false;
+                    });
+                }
                 // 게임(spec-17 T5): Build(F7)·Run(F5)·Stop(Shift+F5) — 일은 gameTick 에서
                 for (const char* id : { "game-build", "game-run", "game-stop" }) {
                     ui::Element* b = root.find(id);
@@ -2624,7 +2698,7 @@ namespace yr::tool {
                     else if (gameRunning) { LOGWARN("[tool] the game is running (Stop: Shift+F5)"); }
                     else if (!doc->isOpen()) { noticeText = "Run: open a stage first"; }
                     else if (exe.empty()) { noticeText = "Run: set gameExe in the project file"; }
-                    else if (!doc->save(&error)) { LOGERROR("[tool] save", error); }
+                    else if (!doc->consolidate(&error)) { LOGERROR("[tool] consolidate", error); }   // 게임은 바탕만 읽음(T6 — 띄우기 전 정리)
                     else {
                         // 인자: 프로젝트·지금 장(동적 꼴은 올린 게임 DLL 도 — 호스트가 자기 사본으로 올림)
                         String command = "\"" + exe + "\" \"" + project.folder + "\" --stage \"" + doc->path() + "\"";

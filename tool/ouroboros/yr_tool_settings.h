@@ -92,6 +92,8 @@ namespace yr::tool {
         float humanWaitSeconds = 5.0f;
         /// 고쳐 쓰기(spec-17 T4): assets/ 를 보다가 다시 구운 팩을 다시 붙이고 바뀐 애셋을 고쳐 씀. "hotReload": true.
         bool hotReload = true;
+        /// 저널(spec-17 T6 P8): 저널이 이 줄 수를 넘으면 정리를 권하는 띠(알리기만 — 0 이면 띠 없음). "journal": {"suggestLines": 500}.
+        uint32_t journalSuggestLines = 500;
         /// 게임 빌드(spec-17 T5 P5·P7): VS 설치 폴더 덮어쓰기("visualStudio" — 비면 vswhere 로 엔진과 같은 MSVC 판을 찾음).
         String visualStudio;
 

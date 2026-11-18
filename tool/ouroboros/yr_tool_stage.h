@@ -8,6 +8,10 @@
 // resetParts 가 장을 닫고 등록표를 새로 짓습니다).
 // 애셋: 프로젝트 assets/ 아래 *.yrpack 을 모두 붙여 메시·모델·머티리얼·텍스처를 읽고, 편집하는 장과 품은 장은 assets/ 의 .yrstage
 // 낱개 파일을 직접 읽어 잇습니다(사용자 2026-11-13 — 게임에 반영하려면 사용자가 팩을 다시 굽습니다).
+// 저널(T6 — yr_tool_journal.h): 열기 = 바탕 + 저널 다시 하기(다시 한 줄은 되돌리기 기록에 — 바탕까지 되돌림, 저장 지점 = 끝), 저장 = 저널에
+// 이어 붙이기, 정리(consolidate) = 지금 장을 바탕에 다시 쓰고 저널 지움. 바탕에 번호 없는 노드가 있었거나 바탕이 없으면(새 장) 첫 저장은
+// 바탕을 통째로 씁니다(저널 줄이 쓰는 번호를 바탕에 박음). 저널을 쓸 수 없으면(바탕 해시 어긋남·줄 실패·틀린 머리) 저널은 건드리지 않고
+// 저장은 바탕을 통째로 씁니다(저널은 사람이 정리하거나 지움).
 // 노드 번호(P1): 열 때 번호 없는 노드와 겹치는 번호(뒤의 것)에 무작위 64 비트를 매기고, 저장 때 씁니다. 품은 장의 안쪽 노드는 그 파일의
 // 번호를 쓰고, 없으면 이번에만 매깁니다(저장하지 않음).
 
@@ -59,6 +63,28 @@ namespace yr::tool {
         bool openNew(const String& path, String* error);
         /// 지금 장을 그 파일에 씁니다(임시 파일에 쓰고 바꿈). 기록의 저장 지점을 둡니다.
         bool save(String* error);
+        /// 정리(T6 P5): 저장 안 한 변경이 있으면 먼저 저장(저널에 붙임)하고, 지금 장을 바탕에 다시 쓴 뒤(임시 파일 → 바꿈) 저널을
+        /// 지웁니다. 되돌리기 기록은 그대로(저장 지점·저널 끝만 지금 자리로).
+        bool consolidate(String* error);
+        /// 저널 줄 수(정리 안 된 것 — 다시 한 줄 + 붙인 줄, 쓸 수 없는 저널이면 그 파일의 온전한 줄 수).
+        uint32_t journalLines() const noexcept { return journalLines_; }
+        /// 저널이 이 장의 저장 길인지(거짓이면 저장은 바탕을 통째로 씀).
+        bool journalUsable() const noexcept { return journalUsable_; }
+        /// 바탕 장 파일 내용의 해시(열 때·바탕을 쓸 때).
+        uint64_t baseHash() const noexcept { return baseHash_; }
+        /// 저널 파일 경로(절대).
+        String journalPath() const;
+        /// 알릴 글(저널 — 틀린 머리·어긋남·줄 실패·깨진 꼬리·막힘·남이 붙임)을 꺼냅니다(꺼내면 비움).
+        String takeNotice() {
+            String n = std::move(notice_);
+            notice_ = String();
+            return n;
+        }
+        /// 바뀜 신호(12-3a)로 다시 읽기: 바탕이 newBase 로 바뀌었으면(남이 정리) 저널 상태를 비우고 바탕 해시를 바꿈.
+        void rebase(uint64_t newBase);
+        /// 바뀜 신호로 다시 읽기: 저널에서 내가 아는 끝 뒤의 줄(남이 붙인 것)을 읽습니다. 읽고 나면 그 끝까지 안 것으로 둡니다(줄은
+        /// 부르는 쪽이 하기). 저널을 쓸 수 없거나 머리가 다르면 false.
+        bool journalTail(Array<String>* lines);
         bool isOpen() const noexcept { return open_; }
         const String& path() const noexcept { return path_; }
 
@@ -91,6 +117,15 @@ namespace yr::tool {
         Map<String, AssetRef<StageRecord>> embedded_;
         /// 붙인 팩 경로(같은 것은 다시 붙이지 않음).
         Array<String> attached_;
+        // ---- 저널(T6) ----
+        uint64_t baseHash_ = 0;
+        /// 저널 파일의 온전한 줄 끝까지 바이트와 파일 크기(깨진 꼬리 포함 — 붙일 때 이 크기인지 봄).
+        uint64_t journalBytes_ = 0, journalSize_ = 0;
+        uint32_t journalLines_ = 0;
+        bool journalUsable_ = true;
+        /// 첫 저장은 바탕을 통째로(바탕에 번호 없는 노드가 있었음·바탕이 없음).
+        bool needBase_ = false;
+        String notice_;
     };
 }
 

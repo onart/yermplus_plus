@@ -258,6 +258,16 @@ namespace yrpk {
             it.file = file.generic_u8string().c_str();
             deps->pushBack(fs::absolute(file).generic_u8string().c_str());
             if(!readFile(file, &it.data)) { fail("파일을 읽을 수 없습니다", it.file); continue; }
+            // 장 저널(spec-17 T6 P6): 정리 안 된 장 — 굽기는 바탕으로(경고만)
+            if(it.type == yr::AssetType::STAGE) {
+                fs::path journal = file;
+                journal += ".journal";
+                std::error_code jec;
+                if(fs::exists(journal, jec)) {
+                    std::fprintf(stderr, "%s:%zu: 경고: 정리 안 된 저널이 있습니다(바탕으로 굽습니다 — 툴에서 Consolidate): %s\n",
+                                 lists.back().name.cStr(), lineNo, journal.generic_u8string().c_str());
+                }
+            }
 
             // 묶음·영역
             uint32_t* bi = bundleIndex.find(f[0]);

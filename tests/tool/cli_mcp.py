@@ -7,7 +7,7 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) on a copy of tests/
   C  command line errors: --attach with no tool open (exit 3), --batch without a project or with a missing file (exit 2).
   D  a hidden normal tool (--hidden, serves the project pipe):
        --attach command + query (history source "cli", status counts the client),
-       a separate headless --batch saves -> tells the open tool -> the open tool reloads that node (boundary in history),
+       a separate headless --batch may not save the stage the open tool has (stage_open, T6), a change signal for another stage is ignored,
        --mcp bridges stdio to the open tool: initialize (version negotiation), tools/list, tools/call (query, capture image),
        the stateless 2026-07-28 form; then the tool is stopped and the pipe is gone (--attach exit 3).
   E  --mcp with no tool open serves by itself (hidden window): status says headless, op.open, capture, stdin close -> exit 0.
@@ -136,7 +136,8 @@ def main():
             check(spin and [f for f in spin[0]["fields"] if f["name"] == "speed"][0]["value"] == 4.25, "A node value")
             png = os.path.join(project, "shots", "batch.png")
             check(os.path.exists(png) and open(png, "rb").read(4) == b"\x89PNG" and out[4]["result"]["width"] > 0, "A capture file")
-        check("4.25" in open(stage_file, encoding="utf-8").read(), "A saved file has the value")
+        # 저장은 저널에 이어 붙임(spec-17 T6): 값은 바탕 옆 저널에
+        check(os.path.exists(stage_file + ".journal") and "4.25" in open(stage_file + ".journal", encoding="utf-8").read(), "A saved journal has the value")
         check("[tool]" in err and "[tool]" not in "".join(json.dumps(o) for o in out), "A logs on stderr only")
 
         # ---- B: stop at first failure / keep going
@@ -186,19 +187,13 @@ def main():
                 check(abs([f for f in bob["fields"] if f["name"] == "height"][0]["value"] - 0.55) < 1e-6, "D attach value live in the open tool")
                 check(out[2]["result"]["entries"][-1]["source"] == "cli" and out[2]["result"]["dirty"] is True, "D history source cli")
                 check(out[4]["result"]["nodes"][-1]["path"] == "spinner", "D outside selection")
-            # a separate headless CLI saves -> the open tool reloads that node
-            # (the sun: not under the satellite the open tool changed without saving)
+            # a separate headless CLI may not save the stage the open tool has (spec-17 T6: it would bypass the tool's unsaved edits)
             code, out, err = batch([{"id": 1, "op": "command.apply", "args": {"commands": [{"cmd": "setField", "node": sun, "part": "Light", "field": "intensity", "after": 3.75}]}},
                                     {"id": 2, "op": "op.save"}])
-            check(code == 0 and "told the open tool" in err, "D headless save told the tool (exit %s)" % code)
-            time.sleep(0.5)
-            code, out, _ = attach([{"id": 1, "op": "query.node", "args": {"id": sun}}, {"id": 2, "op": "query.history"}])
-            if code == 0 and len(out) == 2:
-                light = [p for p in out[0]["result"]["parts"] if p["type"] == "Light"][0]
-                check([f for f in light["fields"] if f["name"] == "intensity"][0]["value"] == 3.75, "D open tool reloaded the node")
-                check(len(out[1]["result"]["boundaries"]) >= 1, "D boundary in history")
-            else:
-                check(False, "D query after reload exit %s" % code)
+            check(code == 1 and len(out) == 2 and out[1]["error"]["code"] == "stage_open", "D headless save refused while the tool has the stage (exit %s)" % code)
+            # the outside-change signal still reaches the open tool (here: a stage it does not have, so it is ignored)
+            code, out, _ = attach([{"id": 1, "op": "notify.changed", "args": {"stage": "stages/other.yrstage", "nodes": [sun]}}])
+            check(code == 0 and out[0]["result"].get("ignored") is True, "D change signal for another stage ignored")
             # MCP bridges to the open tool
             m = Mcp()
             r = m.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t7", "version": "1"}})

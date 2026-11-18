@@ -69,6 +69,8 @@ namespace yr::tool {
         HUMAN_EDITING,
         /// 파일 읽기·쓰기·캡처 실패.
         IO_ERROR,
+        /// 그 프로젝트의 열린 툴이 같은 장을 열고 있음(헤드리스 저장·정리 거절 — --attach 로, spec-17 T6).
+        STAGE_OPEN,
     };
 
     struct Reply {
@@ -162,6 +164,9 @@ namespace yr::tool {
         /// 고쳐 쓰기(spec-17 T4): 팩들(절대 경로, 비우면 붙인 것 모두)을 다시 붙이고 바뀐 애셋을 다시 읽어 맞바꿈. 끝나면 done(결과 JSON
         /// {"packs", "swapped", "failed", "later"}) — 같은 tick 이나 뒤의 프레임 맨 앞.
         virtual void reloadAssets(const Array<String>& packs, Function<void(Json)> done) = 0;
+        /// 이 프로세스가 프로젝트 파이프의 주인이 아닐 때(헤드리스 --batch·스스로 도는 --mcp), 파이프의 열린 툴이 stage 를 열고 있으면
+        /// true(저장·정리 거절 — spec-17 T6, 사용자 2026-11-18 "그게 맞다"). 파이프가 없으면 false.
+        virtual bool stageOpenElsewhere(const String& stage) = 0;
     };
 
     /// 메인 스레드 처리기.
