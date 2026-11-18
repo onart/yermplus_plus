@@ -1,0 +1,7 @@
+# testrec_cov=1	test=unit/time	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# files=4
+path	kind	blob	hit	funcs
+src/core/yr_time.cpp	whole	eebddf74275e79063ca09f6b0fb5b6936c748966	-	-
+src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
+tests/unit/time/build.bat	whole	115931918314b3d9ef9eddfecd31b9824fc671a9	-	-
+tests/unit/time/test_time.cpp	whole	3f459b07543dacef3ad3923cbeaeb28d09af814c	-	-

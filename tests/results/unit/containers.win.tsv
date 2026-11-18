@@ -1,0 +1,5 @@
+# testrec=1	test=unit/containers	platform=win	suite=3af49b146753
+# tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-18T19:57:21	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	2735	1bad7cac53b0	22178a584189+	2026-11-18

@@ -39,6 +39,11 @@ trusted(구조상 안 바뀌어 믿음)·stale(돌아야 하는데 안 돎)·exc
   - A 에 없는 바뀐 파일(기록의 커밋 대비): 코드(.cpp·.h …)는 실행도 포함도 안 된 것이라 믿음, 셰이더는 그 시험에 닿지 않은 것이라 믿음,
     상관없는 자리(문서·review·android·tool·tests/tool·scripts …)는 믿음, 그 밖(데이터·모르는 파일)은 돌림.
   - bases(B): 바탕이 돌게 되면 이 시험도 돎(전이).
+번짐 멈춤(spec-23 §2-7, 사용자 2026-11-18): STRUCTURE.txt 에 contract 줄을 둔 노드(바탕)가 바뀌었을 때, 바뀐 것이 cpp 뿐이거나
+  헤더의 공개 선언(clang AST — private 아닌 선언의 이름·꼴·템플릿 인자·기본 인자·constexpr 값, 함수 본문은 안 봄)이 그대로면 자동(auto),
+  아니면 --keep-contract <노드>[,…] 로 사람이 표시(kept)해야 그 위로 번지지 않음. 어느 쪽이든 그 노드의 contract 시험이 이 트리에서 통과할 때만
+  — run 은 contract 시험을 먼저 돌리고, 실패하면 멈춤을 풀어 위로 번진 시험까지 돌림. 멈춰 안 돌린 시험 기록 머리에 stop=<노드>:auto|kept.
+  놓침은 run --audit.
 결과 수치는 MSVC Debug 빌드(build/testrec-msvc)에서, A 는 LLVM 계측 빌드(build/testrec-cov)에서 같은 블록을 한 번 더 돌려 얻습니다.
 
 환경 변수:
@@ -1025,12 +1030,18 @@ def run_tests(a, snap, audited):
         audited |= set(audit)
         log('감사: %d 시험 전부 돌림(구조가 믿던 것 %d)' % (len(tests), len(audit)))
         a.select = False
+    all_tests = tests
+    first = set()   # 멈춘 노드의 contract 시험(먼저 돎)
     if a.select:
         v = select_both(tests, snap)
         tests = [t for t in tests if v[t.key][0]]
         for t in tests:
             log('select: %s — %s' % (t.key, v[t.key][1]))
-    if not tests:
+        for key in sorted(STOPS):
+            log('select: %s — %s' % (key, v[key][1]))
+        first = {c for ss in STOPS.values() for _, _, cs in ss for c in cs}
+        tests = [t for t in tests if t.key in first] + [t for t in tests if t.key not in first]
+    if not tests and not STOPS:
         log('돌릴 시험 없음')
         return 0
     backends = a.backends.split(',') if a.backends else BACKENDS
@@ -1051,7 +1062,17 @@ def run_tests(a, snap, audited):
                 log('build cov %s %.0fs' % (b, build_times['cov_' + b]))
         bake_stage_pack(tools)
     fails, misses = [], []
-    for t in tests:
+    checked = not STOPS
+    i = 0
+    while True:
+        if not checked and (i >= len(tests) or tests[i].key not in first):
+            checked = True   # contract 시험이 다 돎 → 통과하지 못한 노드의 멈춤을 풂
+            unstop(tests, all_tests, snap, 'win')
+            continue
+        if i >= len(tests):
+            break
+        t = tests[i]
+        i += 1
         s0 = time.time()
         tb = backends
         if a.select and len(v[t.key]) > 2 and v[t.key][2]:
@@ -1068,6 +1089,7 @@ def run_tests(a, snap, audited):
             fails.append(t.key)
         if miss:
             misses.append(t)
+    mark_stops(snap, 'win')
     log('끝: %d 시험, 실패 %d %s, %.0f 초' % (len(tests), len(fails), ' '.join(fails), time.time() - t0))
     if a.audit:
         audit_report(misses, audit)
@@ -1106,6 +1128,7 @@ class Node:
         self.name, self.line = name, line
         self.what, self.backend = '', None
         self.needs, self.files, self.syms, self.tests = [], [], [], []   # syms: (경로 glob, [심볼])
+        self.contract = []   # 번짐 멈춤을 허용하는 바탕 노드의 자기 시험(spec-23 §2-7)
 
 
 def load_structure():
@@ -1140,6 +1163,8 @@ def load_structure():
             cur.syms.append((vals[0], vals[1:]))
         elif kw == 'test':
             cur.tests += vals
+        elif kw == 'contract':
+            cur.contract += vals
         else:
             raise RuntimeError('STRUCTURE.txt:%d: 모르는 칸 %s' % (no, kw))
     return nodes
@@ -1510,6 +1535,147 @@ class StructureIndex:
         return sorted(out)
 
 
+KEEP_CONTRACT = set()   # --keep-contract: 사람이 "계약 유지" 표시한 노드
+STOPS = {}              # select_structure 가 채움: 시험 → [(노드, auto|kept, [contract 시험])]
+_DECLS = {}
+DECL_DROP = {'id', 'loc', 'range', 'isUsed', 'isReferenced', 'previousDecl', 'parentDeclContextId', 'referencedMemberDecl',
+             'definitionData', 'isThisDeclarationADefinition', 'completeDefinition', 'canPassInRegisters', 'mangledName'}
+DECL_SKIP = {'CompoundStmt', 'CXXCtorInitializer', 'FullComment', 'TextComment', 'ParagraphComment'}
+
+
+def public_decls(f, text):
+    """헤더 f(내용 text)의 공개 선언 목록(clang AST json, 함수 본문·private·암묵 선언 뺌). clang 이 실패하면 None."""
+    key = (f, hashlib.sha1(text.encode('utf-8')).hexdigest())
+    if key in _DECLS:
+        return _DECLS[key]
+    work = tempfile.mkdtemp(prefix='yr_decl_')
+    try:
+        base = os.path.basename(f)
+        open(os.path.join(work, base), 'w', encoding='utf-8', newline='\n').write(text)
+        tu = os.path.join(work, 'tu.cpp')
+        open(tu, 'w', encoding='utf-8').write('#include "%s"\n' % base)
+        cl = os.path.join(llvm_dir(), 'bin', 'clang-cl.exe')
+        p = subprocess.run([cl, '/nologo', '/std:c++17', '/TP', '/EHs-c-', '/D_HAS_EXCEPTIONS=0', '-fsyntax-only', '-Wno-everything',
+                            '-Xclang', '-ast-dump=json', '/I', work, '/I', os.path.join(ROOT, os.path.dirname(f)), '/I', os.path.join(ROOT, 'src'), tu],
+                           capture_output=True, env=vcenv())
+        if p.returncode != 0:
+            _DECLS[key] = None
+            return None
+        ast = json.loads(p.stdout.decode('utf-8', errors='replace'))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    here = [None]   # clang json 은 파일이 바뀔 때만 file 을 적음 — 앞에서부터 따라감
+    target = base.lower()
+
+    def seen_file(n):
+        for loc in (n.get('loc') or {}, (n.get('range') or {}).get('begin') or {}, (n.get('range') or {}).get('end') or {}):
+            for l in (loc, loc.get('spellingLoc') or {}, loc.get('expansionLoc') or {}):
+                if 'file' in l:
+                    here[0] = os.path.basename(l['file']).lower()
+
+    def scrub(v):   # 안쪽 dict(referencedDecl·decl 등)의 id·위치도 뺌
+        if isinstance(v, dict):
+            return {k: scrub(x) for k, x in v.items() if k not in DECL_DROP and not k.endswith('Id')}   # typeAliasDeclId 등 주소
+        if isinstance(v, list):
+            return [scrub(x) for x in v]
+        return v
+
+    def clean(n):
+        seen_file(n)
+        if n.get('isImplicit') or n.get('access') == 'private' or n.get('kind') in DECL_SKIP:
+            return None
+        out = {k: scrub(v) for k, v in n.items() if k not in DECL_DROP and k != 'inner' and not k.endswith('Id')}
+        inner = [c for c in (clean(x) for x in n.get('inner', ())) if c is not None]
+        if inner:
+            out['inner'] = inner
+        return out
+
+    decls = []
+    for n in ast.get('inner', ()):
+        seen_file(n)
+        mine = here[0] == target
+        c = clean(n)
+        if mine and c is not None:
+            decls.append(json.dumps(c, sort_keys=True, ensure_ascii=False))
+    _DECLS[key] = decls
+    return decls
+
+
+def header_tokens(text):
+    """물러날 때(clang 실패): 주석·공백을 뺀 토큰."""
+    text = re.sub(r'//[^\n]*|/\*.*?\*/', ' ', text, flags=re.S)
+    return re.findall(r'"(?:[^"\\]|\\.)*"|\w+|\S', text)
+
+
+def stop_kind(node, commit, files):
+    """contract 노드가 바뀐 꼴: 'auto'(cpp 만·공개 선언 그대로) · 'kept'(사람 표시) · None(멈추지 않음)."""
+    same = True
+    for f in files:
+        if f.endswith(('.cpp', '.c')):
+            continue
+        if not f.endswith(('.h', '.hpp')):
+            same = False
+            break
+        old = subprocess.run(['git', '-C', ROOT, 'show', '%s:%s' % (commit, f)], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        path = os.path.join(ROOT, f)
+        if old.returncode != 0 or not os.path.isfile(path):
+            same = False
+            break
+        new = open(path, encoding='utf-8', errors='replace').read()
+        a, b = public_decls(f, old.stdout), public_decls(f, new)
+        if a is None or b is None:
+            a, b = header_tokens(old.stdout), header_tokens(new)
+        if a != b:
+            same = False
+            break
+    if same:
+        return 'auto'
+    return 'kept' if node in KEEP_CONTRACT else None
+
+
+def contract_ok(keys, snap):
+    """contract 시험들이 이 트리에서 통과한 기록이 있는가(win)."""
+    suite = {t.key: t for t in load_suite()}
+    for k in keys:
+        t = suite.get(k)
+        rec = read_tsv(t.record_path('win')) if t else None
+        if not rec or rec[0].get('tree') != snap.tree or any(r.get('result') not in OK_RESULTS for r in rec[2]) or not rec[2]:
+            return False
+    return True
+
+
+def stop_text(stops):
+    return ', '.join('%s(%s) — 자기 시험 %s' % (k, kind, ' '.join(cs)) for k, kind, cs in stops)
+
+
+def unstop(tests, all_tests, snap, platform):
+    """멈춘 시험 중 contract 시험이 이 트리에서 통과하지 못한 것은 멈춤을 풀어 돌릴 목록에 보탬."""
+    by_key = {t.key: t for t in all_tests}
+    have = {t.key for t in tests}
+    for key, stops in sorted(STOPS.items()):
+        bad = [k for k, _, cs in stops if not contract_ok(cs, snap)]
+        if bad and key in by_key:
+            del STOPS[key]
+            if key not in have:
+                tests.append(by_key[key])
+                log('멈춤 풀림(%s): %s — 자기 시험이 이 트리에서 통과하지 않음' % (platform, key) + ' ' + ','.join(bad))
+
+
+def mark_stops(snap, platform):
+    """멈춰 안 돌린 시험 기록 머리에 stop=<노드>:auto|kept."""
+    suite = {t.key: t for t in load_suite()}
+    for key, stops in sorted(STOPS.items()):
+        t = suite.get(key)
+        rec = read_tsv(t.record_path(platform)) if t else None
+        if not rec:
+            continue
+        head, cols, rows = rec
+        head['stop'] = ','.join('%s:%s' % (k, kind) for k, kind, _ in stops)
+        head['stop_tree'] = snap.tree[:12]
+        write_tsv(t.record_path(platform), head, cols, rows)
+        log('멈춤 %s — %s' % (key, stop_text(stops)))
+
+
 def select_structure(tests, snap, idx, platform=PLATFORM):
     """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
     out = {}
@@ -1558,6 +1724,18 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
         if not hit:
             out[t.key] = (False, '', None)
             continue
+        stops, rest = [], []
+        for k in hit:
+            n = idx.nodes[k]
+            kind = stop_kind(k, commit, tnodes.get(k + '#files', [])) if n.contract and t.key not in n.contract else None
+            if kind:
+                stops.append((k, kind, list(n.contract)))
+            else:
+                rest.append(k)
+        if stops and not rest:
+            STOPS[t.key] = stops
+            out[t.key] = (False, '멈춤 ' + stop_text(stops), None)
+            continue
         bks = set()
         for k in hit:
             fb = [b for b in pdirs if all(f.startswith('src/gfx/%s/' % pdirs[b]) for f in tnodes[k + '#files'])] if k + '#files' in tnodes else []
@@ -1595,7 +1773,9 @@ def select_both(tests, snap):
         if t.kind == 'tool':
             out[t.key] = s
             continue
-        if not s[0] and c[0]:
+        if not s[0] and c[0] and t.key in STOPS:
+            out[t.key] = (False, '%s (커버리지는 닿음 — 멈춤이 이김, 놓침은 run --audit)' % s[1], None)
+        elif not s[0] and c[0]:
             m = re.search(r'(\S+?)(?::\d+-\d+)? (?:바뀜|실행된 함수|함수 밖|없어짐|옛 blob 없음)', c[1])
             if m and m.group(1).endswith(SHADER_EXT):
                 # 셰이더: A 의 셰이더 항목은 '실행 중 쓴 것'이 아니라 '판을 고르는 코드가 include 하는 모든 판'이라 넓음 → 구조를 믿고 보고만(사용자 2026-11-15)
@@ -1942,12 +2122,15 @@ def cmd_web(a, snap):
     """--platform web: gpu 시험을 웹으로. 구조 select 는 아직 win 기록만 봄 — 웹은 이름을 주거나 전부."""
     tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
     v = {}
+    all_tests = tests
     if a.select:
         v = select_structure(tests, snap, StructureIndex(SourceMaps()), 'web')   # 커버리지 A 는 win 계측 빌드 것이라 웹은 구조만
         tests = [t for t in tests if v[t.key][0]]
         for t in tests:
             log('select(web): %s — %s%s' % (t.key, v[t.key][1], (' [백엔드 %s]' % ','.join(v[t.key][2])) if v[t.key][2] else ''))
+        unstop(tests, all_tests, snap, 'web')   # 멈춤은 contract 시험(win)이 이 트리에서 통과했을 때만
     if not tests:
+        mark_stops(snap, 'web')
         log('돌릴 웹 시험 없음')
         return 0
     t0 = time.time()
@@ -1966,6 +2149,7 @@ def cmd_web(a, snap):
         log('%-5s %-22s %.0fs' % ('ok' if ok else 'FAIL', t.key + '.web', time.time() - s0))
         if not ok:
             fails.append(t.key)
+    mark_stops(snap, 'web')
     log('끝(web): %d 시험, 실패 %d %s, %.0f 초' % (len(tests), len(fails), ' '.join(fails), time.time() - t0))
     shutil.rmtree(os.path.join(ROOT, 'build', 'testrec', 'edge_prof'), ignore_errors=True)   # 웹 시험을 마치면 프로필을 지움
     return 1 if fails else 0
@@ -2422,13 +2606,16 @@ def cmd_android(a, snap):
     """--platform android·avd: gpu 시험을 기기의 vulkan·gles3 앱으로. 시험 하나(백엔드 하나, 두 번 실행)마다 AndroidTestLock 을 잡고 놓음
     — 설치 확인(android_install)도 그 안에서."""
     tests = [t for t in pick(load_suite(), a) if t.kind == 'gpu']
+    all_tests = tests
     v = {}
     if a.select:
         v = select_structure(tests, snap, StructureIndex(SourceMaps()), a.platform)
         tests = [t for t in tests if v[t.key][0]]
         for t in tests:
             log('select(android): %s — %s%s' % (t.key, v[t.key][1], (' [백엔드 %s]' % ','.join(v[t.key][2])) if v[t.key][2] else ''))
+        unstop(tests, all_tests, snap, a.platform)   # 멈춤은 contract 시험(win)이 이 트리에서 통과했을 때만
     if not tests:
+        mark_stops(snap, a.platform)
         log('돌릴 android 시험 없음')
         return 0
     t0 = time.time()
@@ -2459,6 +2646,7 @@ def cmd_android(a, snap):
         log('%-5s %s' % ('ok' if ok else 'FAIL', t.key + '.android'))
         if not ok:
             fails.append(t.key)
+    mark_stops(snap, a.platform)
     log('끝(%s %s): %d 시험, 실패 %d %s, %.0f 초' % (a.platform, model, len(tests), len(fails), ' '.join(fails), time.time() - t0))
     if AVD_STARTED:
         with GpuLock(device_lock_name(), True):   # 다른 세션이 시험 중이면 끝날 때까지 기다렸다 끔
@@ -2606,7 +2794,7 @@ def cmd_plan(a):
         if a.names:
             pick_t = tests
         else:
-            pick_t = [t for t in tests if st[t.key][0] or (p == 'win' and t.kind != 'tool' and cv.get(t.key, (False,))[0])]
+            pick_t = [t for t in tests if st[t.key][0] or (p == 'win' and t.kind != 'tool' and t.key not in STOPS and cv.get(t.key, (False,))[0])]
         chosen[p] = pick_t
         log('')
         log('[%s] 돌릴 시험 %d / %d%s' % (p, len(pick_t), len(tests), ' (이름으로 고름)' if a.names else ''))
@@ -2635,7 +2823,14 @@ def cmd_plan(a):
                 log('    바탕 시험: %s' % ', '.join('%s(%s)' % (b.lstrip('='), '돎' if any(x.name == b.lstrip('=') and x in pick_t for x in tests) else '믿음')
                                                 for b in t.bases))
             log('    %s' % plan_record(t, p))
-        trusted = [t.key for t in tests if t not in pick_t]
+        stopped = [t.key for t in tests if t not in pick_t and t.key in STOPS]
+        if stopped and not a.names:
+            groups = {}
+            for k in stopped:
+                groups.setdefault(stop_text(STOPS[k]), []).append(k.split('/', 1)[1])
+            for why, names in sorted(groups.items()):
+                log('  멈춤 %d: %s — %s(자기 시험이 이 트리에서 통과할 때만, 아니면 돌림)' % (len(names), ' '.join(names), why))
+        trusted = [t.key for t in tests if t not in pick_t and t.key not in STOPS]
         if trusted and not a.names:
             log('  믿고 안 돌림 %d: %s' % (len(trusted), ' '.join(k.split('/', 1)[1] for k in trusted)))
         if not pick_t:
@@ -2744,6 +2939,7 @@ def main():
     r.add_argument('--platform', choices=['win', 'web', 'android', 'avd'], default='win',
                    help='web: gpu 시험을 webgl·webgpu 로(헤드리스 Edge), android: USB 기기의 vulkan·gles3 앱으로 — 둘 다 win vulkan 그림과 비교')
     r.add_argument('--no-trust', action='store_true', help='돌림/믿음 표를 쓰지 않음(이분 워크트리 안)')
+    r.add_argument('--keep-contract', metavar='NODE[,NODE]', help='번짐 멈춤: 헤더 공개 선언이 바뀐 contract 노드를 사람이 "계약 유지"로 표시(spec-23 §2-7)')
     w = sub.add_parser('why', help='실패·changed 시험 하나의 원인 좁히기')
     w.add_argument('test')
     w.add_argument('--bisect', action='store_true', help='좋은 기록 커밋..HEAD 를 그 시험 하나로 이분(따로 워크트리)')
@@ -2753,6 +2949,7 @@ def main():
     s.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     s.add_argument('-v', '--verbose', action='store_true')
     s.add_argument('--platform', choices=['win', 'web', 'android', 'avd'], default='win')
+    s.add_argument('--keep-contract', metavar='NODE[,NODE]', help='번짐 멈춤: 헤더 공개 선언이 바뀐 contract 노드를 사람이 "계약 유지"로 표시(spec-23 §2-7)')
     s.add_argument('--coverage-only', action='store_true', help='구조 없이 커버리지 A 만으로(감사 길만)')
     sg = sub.add_parser('structure', help='STRUCTURE.txt 의 빈틈·어긋남 보고')
     sg.add_argument('--staged', action='store_true', help='커밋에 올라간 파일만(pre-commit 훅)')
@@ -2768,9 +2965,11 @@ def main():
     pl.add_argument('--backends', help='win 백엔드 좁히기')
     pl.add_argument('--no-cov', action='store_true', help='커버리지 빌드를 빼는 실행의 계획')
     pl.add_argument('--full', action='store_true', help='시험이 많아도 시험마다 자세히(블록 설명·붙은 노드·지난 기록)')
+    pl.add_argument('--keep-contract', metavar='NODE[,NODE]', help='번짐 멈춤: 헤더 공개 선언이 바뀐 contract 노드를 사람이 "계약 유지"로 표시(spec-23 §2-7)')
     st = sub.add_parser('status')
     st.add_argument('--kind', choices=['gpu', 'unit', 'tool'])
     a = ap.parse_args()
+    KEEP_CONTRACT.update(x for x in (getattr(a, 'keep_contract', None) or '').split(',') if x)
     try:
         return {'run': cmd_run, 'select': cmd_select, 'status': cmd_status, 'why': cmd_why, 'mut': cmd_mut, 'structure': cmd_structure, 'plan': cmd_plan}[a.cmd](a)
     except RuntimeError as e:

@@ -1,0 +1,9 @@
+# testrec_cov=1	test=unit/bitscan	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# files=6
+path	kind	blob	hit	funcs
+src/core/yr_system.cpp	whole	039353590ffe1a40af7f16f6f8125d9b614274c8	-	-
+src/core/yr_system.h	whole	48be9cb1bd9e67e3e17d28e412119d36756347f4	-	-
+src/core/yr_time.cpp	whole	eebddf74275e79063ca09f6b0fb5b6936c748966	-	-
+src/core/yr_time.h	whole	12537a765ffa720164a736393ebea842b596cbb7	-	-
+tests/unit/bitscan/build.bat	whole	21265939a1eec522fcdfd3dd51c256bfb6b86f37	-	-
+tests/unit/bitscan/test_bitscan.cpp	whole	d60a17087012a38f54d4e3950bc73831d54a490d	-	-

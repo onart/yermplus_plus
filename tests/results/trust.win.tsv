@@ -1,55 +1,55 @@
-# testrec_trust=1	platform=win	tree=1da6079f1298b0684cdfe69be00e0c94bef49ecb	commit=ef686aedf5369fb7f30307e66c9c7bb6f5dc77a2
-# dirty=1	date=2026-11-18T18:24:04
+# testrec_trust=1	platform=win	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# dirty=1	date=2026-11-18T19:58:01
 test	state	ran_tree	ran_commit	ran_date	reason
-gpu/pattern	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/shadow	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/sprite	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/glyph	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/pattern	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/shadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/sprite	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/glyph	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/fontreal	excluded	-	-	-	기본 제외(manual)
-gpu/ktx2	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ktx2	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/fontperf	excluded	-	-	-	기본 제외(perf)
-gpu/subpass	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/gbuffer	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/gbuffer_tm	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/lighting	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/lighting_tm	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/deferred	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/deferred_tm	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/subpass	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/gbuffer	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/gbuffer_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/lighting	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/deferred	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/deferred_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/deferredperf	excluded	-	-	-	기본 제외(perf)
-gpu/ui	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/ui	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/uiperf	excluded	-	-	-	기본 제외(perf)
-gpu/viewray	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/proxybox	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/rayquery	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/rtshadow	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/rtmask	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/rtmaskpath	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/rtmaskgi	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/viewray	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/proxybox	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/rayquery	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/rtshadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/rtmask	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/rtmaskpath	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/rtmaskgi	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/rtmaskperf	excluded	-	-	-	기본 제외(perf)
-gpu/storagearray	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/storagecopy	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/intformat	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/limits	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/temporal	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/taa	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/depthpyramid	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/ssao	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/ssaolit	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/ssaolit_deferred	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/ssaolit_probe	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/ssaolit_deferred_probe	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/storagearray	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/storagecopy	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/intformat	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/limits	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/temporal	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/taa	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/depthpyramid	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/ssao	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/ssaolit	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/ssaolit_deferred	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/ssaolit_probe	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/ssaolit_deferred_probe	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/framestats	excluded	-	-	-	기본 제외(manual)
-gpu/mesh	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/mesh_flat	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/mesh_expand	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/datamesh	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/msaa	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/msaaresolve	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/mesh	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/mesh_flat	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/mesh_expand	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/datamesh	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/msaa	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/msaaresolve	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/msaaperf	excluded	-	-	-	기본 제외(perf)
-gpu/stage	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/probesynth	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/probegi	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-gpu/probeconv	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+gpu/stage	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/probesynth	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/probegi	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
 gpu/probeperf	excluded	-	-	-	기본 제외(perf)
 unit/bigint	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
 unit/bitflags	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
@@ -63,8 +63,17 @@ unit/sharedptr	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 �
 unit/stage	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
 unit/storagetex	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
 unit/tensor	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-gpu/lighting_cluster	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-tool/capture	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-tool/hot_reload	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
-tool/cli_mcp	ran	1da6079f1298	ef686aedf536+	2026-11-18	이 트리에서 돎
+unit/containers	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/ownership	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/algorithm	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/function	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/time	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/bitscan	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/mutex	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/meta	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+unit/log	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
+gpu/lighting_cluster	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
+tool/capture	stale	1da6079f1298	ef686aedf536+	2026-11-18	시험 자신의 파일 tests/tool/capture.bat
+tool/hot_reload	stale	1da6079f1298	ef686aedf536+	2026-11-18	시험 자신의 파일 tests/tool/hot_reload.py
+tool/cli_mcp	stale	1da6079f1298	ef686aedf536+	2026-11-18	시험 자신의 파일 tests/tool/cli_mcp.py
 tool/dynamic	excluded	-	-	-	기본 제외(manual)

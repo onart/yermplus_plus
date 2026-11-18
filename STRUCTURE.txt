@@ -12,6 +12,8 @@
 #     file  <경로> ...        통째로 이 노드인 파일(glob 가능)
 #     sym   <경로> <심볼> ... 섞인 파일에서 이 노드인 함수·클래스(Class::* 꼴 가능). 그 파일의 나머지는 file 로 둔 노드 것
 #     test  <kind>/<이름> ... 이 노드를 시험하는 것
+#     contract <kind>/<이름> ... 바탕 노드의 자기 시험 — 이 노드만 바뀌고 cpp 만·헤더 공개 선언 그대로(또는 --keep-contract)면
+#                               이 시험이 통과할 때 위로 번지지 않음(번짐 멈춤, spec-23 §2-7, 사용자 2026-11-18)
 #
 # 상태: 묶음 1~6 모두 승인(사용자 2026-11-15) — 정본.
 #   structure 첫 검사 뒤 고침(2026-11-15): 시험 셰이더 → SHADER_FORMAT, sources.cmake 는 BUILD 만, stb·vulkan 겹침 풂, 측정 블록 넷 붙임,
@@ -45,6 +47,8 @@ node META
   what  템플릿 도우미·타입 번호
   needs ENGINE_DLL
   file  src/core/yr_tmp.h src/core/yr_type_id.h
+  test  unit/meta
+  contract unit/meta
 
 node BITFLAGS
   what  BitFlags<E>(장부 F)
@@ -55,6 +59,8 @@ node LOG
   what  로그(yr_log, 인자 접기·OStringStream)
   needs ENGINE_DLL CONTAINERS
   file  src/core/yr_log.h src/core/yr_log.cpp
+  test  unit/log
+  contract unit/log
 
 node DEBUG_ALERT
   what  디버그 경보 대화 상자(PC)
@@ -66,33 +72,46 @@ node OWNERSHIP
   what  UniquePtr·SharedPtr(+다형, 장부 R)·컨테이너 소유 감싸개 DeepCopy(SD)·Cow(쓰기 시 복사, 장부 CW)
   needs LOG
   file  src/core/yr_unique.h src/core/yr_unique_ptr.h src/core/yr_shared.h src/core/yr_shared_ptr.h src/core/yr_shared_ptr.cpp src/core/yr_deep_copy.h src/core/yr_cow.h
-  test  unit/sharedptr
+  test  unit/sharedptr unit/ownership
+  contract unit/sharedptr unit/ownership
 
 node TIME
   what  시간 길이·시각(Duration·TimePoint, std::chrono 대신, SD 유형 2)
   file  src/core/yr_time.h src/core/yr_time.cpp
+  test  unit/time
+  contract unit/time
 
 node ALGORITHM
   what  알고리즘(min·max·clamp·sort·stableSort·find·lowerBound·removeIf 등, <algorithm> 대신, SD 유형 8)
   file  src/core/yr_algorithm.h
+  test  unit/algorithm
+  contract unit/algorithm
 
 node FUNCTION
   what  호출 가능한 것(Function<Sig>, std::function 대신, SD 유형 4)
   file  src/core/yr_function.h
+  test  unit/function
+  contract unit/function
 
 node MUTEX
   what  잠금(Mutex·LockGuard, std::mutex·lock_guard 대신, SD 유형 2)
   file  src/core/yr_mutex.h src/core/yr_mutex.cpp
+  test  unit/mutex
+  contract unit/mutex
 
 node BIT_SCAN
   what  비트 찾기(countr_zero 등, yr_system.h)·잠(sleepFor·sleepUntil)
   needs TIME
   file  src/core/yr_system.h src/core/yr_system.cpp
+  test  unit/bitscan
+  contract unit/bitscan
 
 node CONTAINERS
   what  STL 대신 쓰는 그릇: Array(std::vector 대체, SD-3)·String·StringView·StringHash(std::string 대체, SD-3c)·HashMap·HashSet·Map·Set·MultiMap·Deque·Pair(SD-3d)·CowArray(장부 CW)·Piecewise·PtrMap·TicketVector
   needs OWNERSHIP BIT_SCAN META
   file  src/core/yr_array.h src/core/yr_array.cpp src/core/yr_string.h src/core/yr_string.cpp src/core/yr_pair.h src/core/yr_hash_map.h src/core/yr_hash_map.cpp src/core/yr_map.h src/core/yr_map.cpp src/core/yr_deque.h src/core/yr_deque.cpp src/core/yr_piecewise.h src/core/yr_ptrmap.h src/core/yr_ticket_vector.h src/core/yr_ticket_vector.cpp
+  test  unit/containers
+  contract unit/containers
 
 node HARDWARE
   what  CPU 기능 질의(SIMD 판 고르기)

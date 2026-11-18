@@ -1,0 +1,6 @@
+# testrec_cov=1	test=unit/algorithm	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# files=3
+path	kind	blob	hit	funcs
+src/core/yr_algorithm.h	whole	5e5ff95a4c4d880af3245a218ef0b81cb5520375	-	-
+tests/unit/algorithm/build.bat	whole	c9da324b46aa237dc98bddcb0c2ac767911229c0	-	-
+tests/unit/algorithm/test_algorithm.cpp	whole	d265a4d3d673f06cc76b397c519531a9ff793f0e	-	-

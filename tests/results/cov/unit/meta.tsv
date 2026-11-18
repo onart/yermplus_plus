@@ -1,0 +1,9 @@
+# testrec_cov=1	test=unit/meta	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# files=6
+path	kind	blob	hit	funcs
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+src/core/yr_type_id.h	whole	ad86a3a1a29e8be7224acc599e6d4ab458302a1d	-	-
+tests/unit/meta/build.bat	whole	27eb35af79771644b0386cb558636e99eefb758c	-	-
+tests/unit/meta/meta_tu2.cpp	whole	83419c62b4474f3059d076755d4a2b677859c257	-	-
+tests/unit/meta/test_meta.cpp	whole	26f9ec0e260f41f90a7caee1ec0b27f43cd88424	-	-

@@ -1,0 +1,8 @@
+# testrec_cov=1	test=unit/function	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# files=5
+path	kind	blob	hit	funcs
+src/core/yr_function.h	whole	eac558ebb8eec6b58e19333de4fa5fa04bc01ec3	-	-
+src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
+src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
+tests/unit/function/build.bat	whole	bb90ea42bfc7a99c312c79f99c03834abf035bbb	-	-
+tests/unit/function/test_function.cpp	whole	d6070cbe525dd670828586b0c2662e42511e7655	-	-
