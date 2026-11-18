@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/probegi	platform=win	config=Debug
 # size=640x360	frames=10,32	tol=0	depth_tol=0
-# allow=0	suite=2ff6d5899e73	tree=a072c10e68b1e329cabbb623ac0d4120039a44c8	commit=427f03c210c71a60c012ee3a9202fa0b0a11d100
-# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-18T07:58:38
-# build_s=msvc_vulkan:26,msvc_d3d11:11,msvc_d3d12:12,msvc_gl3:18,cov_vulkan:47,cov_d3d11:24,cov_d3d12:26,cov_gl3:25	mut=-
+# allow=0	suite=c1c066ab0aaa	tree=cc294927346db8b6ba7e6372a76b988889525840	commit=4bff6b041c2bb6aa2d5c3441e6f900cfb1d92fc3
+# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-18T15:48:53
+# build_s=msvc_vulkan:3,msvc_d3d11:2,msvc_d3d12:2,msvc_gl3:2,cov_vulkan:11,cov_d3d11:8,cov_d3d12:8,cov_gl3:7	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	probegi_vulkan_f10	pass	0,0	2458,2431	0	same	1ebac535cdad6c27	ref	-	-	same	a072c10e68b1	427f03c210c7	2026-11-18
-vulkan	probegi_vulkan_f32	pass	0,0	2458,2431	0	same	12ca0b54eb5ec08c	ref	-	-	same	a072c10e68b1	427f03c210c7	2026-11-18
-d3d11	probegi_d3d11_f10	pass	0,0	256,255	0	same	4b004edd6638a4e8	noref:DIFF	1	230400	same	a072c10e68b1	427f03c210c7	2026-11-18
-d3d11	probegi_d3d11_f32	pass	0,0	256,255	0	same	4b004edd6638a4e8	noref:DIFF	1	230400	same	a072c10e68b1	427f03c210c7	2026-11-18
-d3d12	probegi_d3d12_f10	pass	0,0	2660,2784	0	same	1ebac535cdad6c27	same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
-d3d12	probegi_d3d12_f32	pass	0,0	2660,2784	0	same	12ca0b54eb5ec08c	same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
-gl3	probegi_opengl3_f10	pass	0,0	251,256	0	same	4b004edd6638a4e8	noref:DIFF	1	230400	same	a072c10e68b1	427f03c210c7	2026-11-18
-gl3	probegi_opengl3_f32	pass	0,0	251,256	0	same	4b004edd6638a4e8	noref:DIFF	1	230400	same	a072c10e68b1	427f03c210c7	2026-11-18
+vulkan	probegi_vulkan_f10	pass	0,0	2538,2365	0	same	1ebac535cdad6c27	ref	-	-	same	cc294927346d	4bff6b041c2b	2026-11-18
+vulkan	probegi_vulkan_f32	pass	0,0	2538,2365	0	same	12ca0b54eb5ec08c	ref	-	-	same	cc294927346d	4bff6b041c2b	2026-11-18
+d3d11	probegi_d3d11_f10	pass	0,0	254,252	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	cc294927346d	4bff6b041c2b	2026-11-18
+d3d11	probegi_d3d11_f32	pass	0,0	254,252	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	cc294927346d	4bff6b041c2b	2026-11-18
+d3d12	probegi_d3d12_f10	pass	0,0	2597,2620	0	same	1ebac535cdad6c27	same	0	0	same	cc294927346d	4bff6b041c2b	2026-11-18
+d3d12	probegi_d3d12_f32	pass	0,0	2597,2620	0	same	12ca0b54eb5ec08c	same	0	0	same	cc294927346d	4bff6b041c2b	2026-11-18
+gl3	probegi_opengl3_f10	pass	0,0	251,249	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	cc294927346d	4bff6b041c2b	2026-11-18
+gl3	probegi_opengl3_f32	pass	0,0	251,249	0	same	4b004edd6638a4e8	skip:RAY_QUERY	1	230400	same	cc294927346d	4bff6b041c2b	2026-11-18

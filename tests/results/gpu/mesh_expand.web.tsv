@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/mesh_expand	platform=web	config=Debug
 # size=640x360	frames=10	tol=0	depth_tol=1e-06
-# allow=0	suite=efb65316c03a	tree=a072c10e68b1e329cabbb623ac0d4120039a44c8	commit=427f03c210c71a60c012ee3a9202fa0b0a11d100
+# allow=0	suite=efb65316c03a	tree=cc294927346db8b6ba7e6372a76b988889525840	commit=4bff6b041c2bb6aa2d5c3441e6f900cfb1d92fc3
 # dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	browser=msedge --headless=new
-# date=2026-11-18T08:11:47	build_s=msvc_vulkan:0,web_webgl:37,web_webgpu:17	mut=-
+# date=2026-11-18T15:59:11	build_s=msvc_vulkan:0,web_webgl:14,web_webgpu:9	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-webgl	mesh_expand_webgl_f10	pass	0,0	887,929	0	same	27b543f6cfc99d17	vulkan:same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
-webgpu	mesh_expand_webgpu_f10	pass	0,0	1808,1797	0	same	27b543f6cfc99d17	vulkan:same	0	0	same	a072c10e68b1	427f03c210c7	2026-11-18
+webgl	mesh_expand_webgl_f10	pass	0,0	685,950	0	same	27b543f6cfc99d17	vulkan:same	0	0	same	cc294927346d	4bff6b041c2b	2026-11-18
+webgpu	mesh_expand_webgpu_f10	pass	0,0	1818,1803	0	same	27b543f6cfc99d17	vulkan:same	0	0	same	cc294927346d	4bff6b041c2b	2026-11-18
