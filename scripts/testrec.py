@@ -9,7 +9,7 @@
                                                    이름이 없으면 select 가 고른 것, 많으면 까닭별로 묶어 짧게. 종료 코드 돌릴 것 없음 0·있음 3
     python scripts/testrec.py run --platform web [--select] [이름...]   gpu 시험을 webgl·webgpu 로(scripts/gputest_web_headless.py, build/web-debug, EMSDK)
                                                    → tests/results/gpu/<이름>.web.tsv, vs_ref 는 같은 실행에서 찍은 win vulkan 그림 대비
-    python scripts/testrec.py run --platform avd [--select] [이름...]       기기가 없을 때 AVD(에뮬레이터, 없으면 창 없이 띄우고 끝에 끔, YR_AVD)
+    python scripts/testrec.py run --platform avd [--select] [이름...]       기기가 없을 때 AVD(에뮬레이터, 없으면 창 없이 띄우고 끝에 끔, YR_AVD·YR_AVD_GPU 기본 swiftshader_indirect)
                                                    → <이름>.avd.tsv, 허용 차는 suite 의 tol·allow(android_tol 은 S23 것)
     python scripts/testrec.py run --platform android [--select] [이름...]   USB 기기(adb)의 vulkan·gles3 gputest 앱으로(APK 는 gradle -Pyrgputest)
                                                    → <이름>.android.tsv, 허용 차는 flags 의 android_tol·android_allow 가 있으면 그것
@@ -1936,6 +1936,11 @@ def adb(*args, check=False, timeout=120):
 AVD_STARTED = []
 
 
+# AVD 의 GPU: 기본 swiftshader_indirect. -gpu host 는 에뮬레이터(gfxstream 35.2.10)가 기기에 없는 ASTC 를 호스트 GPU 로 풀어 흉내 내는
+# 단계에서 VK_ERROR_DEVICE_LOST → FATAL 로 죽음(ktx2·mesh 등 UASTC→ASTC 를 고르는 블록, 2026-11-18 덤프로 확인, -feature 로도 안 꺼짐).
+AVD_GPU = os.environ.get('YR_AVD_GPU', 'swiftshader_indirect')
+
+
 def start_avd():
     """에뮬레이터가 없으면 AVD 를 창 없이 띄우고 부팅을 기다림(YR_AVD 또는 -list-avds 의 첫째). 띄운 것은 끝에 끔."""
     emu = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk', 'emulator', 'emulator.exe')
@@ -1943,8 +1948,8 @@ def start_avd():
     name = os.environ.get('YR_AVD') or (names[0] if names else None)
     if not name:
         raise RuntimeError('AVD 가 없음(emulator -list-avds)')
-    log('AVD %s 띄움(창 없이)' % name)
-    p = subprocess.Popen([emu, '-avd', name, '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'host', '-no-snapshot-save'],
+    log('AVD %s 띄움(창 없이, -gpu %s)' % (name, AVD_GPU))
+    p = subprocess.Popen([emu, '-avd', name, '-no-window', '-no-audio', '-no-boot-anim', '-gpu', AVD_GPU, '-no-snapshot-save'],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     AVD_STARTED.append(p)
     t0 = time.time()
@@ -2417,7 +2422,7 @@ def cmd_plan(a):
             log('  build/web-debug(emscripten %s): %s + 기준용 build/windows-debug yerm_gputest_vulkan' % (CONFIG, ' '.join('yerm_gputest_' + b for b in bks)))
         else:
             log('  APK 둘(gradle -Pyrgputest, android/app/build-gputest): %s + 기준용 build/windows-debug yerm_gputest_vulkan' % ' '.join(bks))
-            log('  기기: %s' % ('USB 실기기' if p == 'android' else 'AVD(없으면 창 없이 띄움, -gpu host)'))
+            log('  기기: %s' % ('USB 실기기' if p == 'android' else 'AVD(없으면 창 없이 띄움, -gpu %s)' % AVD_GPU))
         log('③ 동작%s' % ('' if full else ' (블록 설명은 --full 또는 이름으로)'))
         cg = {}
         for t in ([] if full else pick_t):
