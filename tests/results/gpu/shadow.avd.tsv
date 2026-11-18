@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/shadow	platform=avd	config=Debug
+# size=640x360	frames=10	tol=2	depth_tol=1e-06
+# allow=1	suite=28a9614846f5	tree=8acd95792e8ac602d662666928eda030631b7bff	commit=420e9116055a899429900d1a411e7a97b0443743
+# dirty=0	device=sdk_gphone64_x86_64	driver=emulation	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-18T10:28:57	build_s=msvc_vulkan:0,apk:4	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	shadow_vulkan_f10	pass	0,0	251,268	0	same	64be4e45b8fd7578	vulkan:same	0	0	new	8acd95792e8a	420e9116055a	2026-11-18
+vulkan	shadow_vulkan_f10_depth	pass	0,0	251,268	0	same	44a455515dc8d13a	vulkan:same	0	0	new	8acd95792e8a	420e9116055a	2026-11-18
+gles3	shadow_opengles3_f10	FAIL	0,0	627,586	0	same	05b7075cee5e161c	vulkan:DIFF	6	99	new	8acd95792e8a	420e9116055a	2026-11-18
+gles3	shadow_opengles3_f10_depth	pass	0,0	627,586	0	same	34a92dc395e30ba6	vulkan:within	1.1920929e-07	0	new	8acd95792e8a	420e9116055a	2026-11-18

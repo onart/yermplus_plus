@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/glyph	platform=avd	config=Debug
+# size=640x360	frames=10	tol=8	depth_tol=1e-06
+# allow=0	suite=e02e83061d97	tree=8acd95792e8ac602d662666928eda030631b7bff	commit=420e9116055a899429900d1a411e7a97b0443743
+# dirty=0	device=sdk_gphone64_x86_64	driver=emulation	ref_device=NVIDIA GeForce RTX 4070 SUPER
+# date=2026-11-18T10:28:57	build_s=msvc_vulkan:0,apk:4	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	glyph_vulkan_f10	pass	0,0	187,185	0	same	d63e9b14cee55148	vulkan:same	0	0	new	8acd95792e8a	420e9116055a	2026-11-18
+gles3	glyph_opengles3_f10	pass	0,0	356,391	0	same	d63e9b14cee55148	vulkan:same	0	0	new	8acd95792e8a	420e9116055a	2026-11-18
