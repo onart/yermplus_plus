@@ -44,6 +44,9 @@ trusted(구조상 안 바뀌어 믿음)·stale(돌아야 하는데 안 돎)·exc
   아니면 --keep-contract <노드>[,…] 로 사람이 표시(kept)해야 그 위로 번지지 않음. 어느 쪽이든 그 노드의 contract 시험이 이 트리에서 통과할 때만
   — run 은 contract 시험을 먼저 돌리고, 실패하면 멈춤을 풀어 위로 번진 시험까지 돌림. 멈춰 안 돌린 시험 기록 머리에 stop=<노드>:auto|kept.
   놓침은 run --audit.
+빌드 노드 유예(spec-23 §2-8, 사용자 2026-11-19): 닿는 바뀐 노드가 BUILD·BUILD_SCRIPTS 뿐인 시험은 돌리지 않고 유예(trust 표 deferred,
+  유예를 만든 커밋 deferred_commit) — 대신 대표 빌드 하나만(tool/ouroboros 의 cmake 면 ouroboros_vulkan, 그 밖은 yerm_gputest_vulkan, MSVC Debug).
+  뒤 변경이 그 시험을 고르면 풀림, run --deferred 로 몰아 돌림, run --audit 는 유예도 돌림. 플래그·정의를 바꾸는 BUILD 변경의 위험은 사용자가 받아들임.
 결과 수치는 MSVC Debug 빌드(build/testrec-msvc)에서, A 는 LLVM 계측 빌드(build/testrec-cov)에서 같은 블록을 한 번 더 돌려 얻습니다.
 
 환경 변수:
@@ -1041,8 +1044,27 @@ def run_tests(a, snap, audited):
             log('select: %s — %s' % (key, v[key][1]))
         first = {c for ss in STOPS.values() for _, _, cs in ss for c in cs}
         tests = [t for t in tests if t.key in first] + [t for t in tests if t.key not in first]
+        if DEFERS:
+            log('유예 %d — BUILD 만 바뀜, 빌드 확인 %s' % (len(DEFERS), ' '.join(sorted(BUILD_CHECK))))
+    if getattr(a, 'deferred', False):
+        prev = read_tsv(TRUST)
+        dk = {r['test'] for r in (prev[2] if prev else []) if r.get('state') == 'deferred'}
+        have = {t.key for t in tests}
+        more = [t for t in all_tests if t.key in dk and t.key not in have]
+        for t in more:
+            log('deferred: %s' % t.key)
+        tests += more
+    check = sorted(BUILD_CHECK) if a.select else []
+    if check:
+        tools = ensure_tools()
+        configure(False, tools)
+        for tg in check:
+            log('빌드 확인 %s %.0fs' % (tg, build_target(MSVC_DIR, tg)))
     if not tests and not STOPS:
         log('돌릴 시험 없음')
+        return 0
+    if not tests:
+        mark_stops(snap, 'win')
         return 0
     backends = a.backends.split(',') if a.backends else BACKENDS
     t0 = time.time()
@@ -1536,6 +1558,9 @@ class StructureIndex:
 
 
 KEEP_CONTRACT = set()   # --keep-contract: 사람이 "계약 유지" 표시한 노드
+BUILD_ONLY = ('BUILD', 'BUILD_SCRIPTS')   # 이것만 바뀌면 빌드 확인 + 유예(spec-23 §2-8)
+DEFERS = {}             # select_structure 가 채움: 시험 → 바뀐 BUILD 파일 목록
+BUILD_CHECK = set()     # 유예 대신 지을 대표 대상
 STOPS = {}              # select_structure 가 채움: 시험 → [(노드, auto|kept, [contract 시험])]
 _DECLS = {}
 DECL_DROP = {'id', 'loc', 'range', 'isUsed', 'isReferenced', 'previousDecl', 'parentDeclContextId', 'referencedMemberDecl',
@@ -1678,6 +1703,9 @@ def mark_stops(snap, platform):
 
 def select_structure(tests, snap, idx, platform=PLATFORM):
     """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
+    STOPS.clear()
+    DEFERS.clear()
+    BUILD_CHECK.clear()
     out = {}
     cache = {}
     pbk = {'web': WEB_BACKENDS, 'android': ANDROID_BACKENDS, 'avd': ANDROID_BACKENDS}.get(platform, BACKENDS)
@@ -1723,6 +1751,14 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
         hit = sorted(k for k in tnodes if '#' not in k and k in clo)
         if not hit:
             out[t.key] = (False, '', None)
+            continue
+        if all(k in BUILD_ONLY for k in hit):
+            files = sorted({f for k in hit for f in tnodes.get(k + '#files', [])})
+            targets = sorted(({'ouroboros_vulkan'} if any(f.startswith('tool/ouroboros/') for f in files) else set())
+                             | ({'yerm_gputest_vulkan'} if any(not f.startswith('tool/ouroboros/') for f in files) else set()))
+            DEFERS[t.key] = files
+            BUILD_CHECK.update(targets)
+            out[t.key] = (False, '유예 — %s 만 바뀜(빌드 확인 %s)' % ('·'.join(hit), ' '.join(targets)), None)
             continue
         stops, rest = [], []
         for k in hit:
@@ -1773,7 +1809,9 @@ def select_both(tests, snap):
         if t.kind == 'tool':
             out[t.key] = s
             continue
-        if not s[0] and c[0] and t.key in STOPS:
+        if not s[0] and c[0] and t.key in DEFERS:
+            out[t.key] = s
+        elif not s[0] and c[0] and t.key in STOPS:
             out[t.key] = (False, '%s (커버리지는 닿음 — 멈춤이 이김, 놓침은 run --audit)' % s[1], None)
         elif not s[0] and c[0]:
             m = re.search(r'(\S+?)(?::\d+-\d+)? (?:바뀜|실행된 함수|함수 밖|없어짐|옛 blob 없음)', c[1])
@@ -1842,7 +1880,8 @@ TRUST = os.path.join(RESULTS, 'trust.%s.tsv' % PLATFORM)
 
 
 def write_trust(snap, audited):
-    """돌림/믿음 표(덮어씀, 사용자 2026-11-15): 시험마다 지금 트리에서 돎(ran·audit)·구조상 믿음(trusted)·돌아야 하는데 안 돎(stale)·기본 제외(excluded)."""
+    """돌림/믿음 표(덮어씀, 사용자 2026-11-15): 시험마다 지금 트리에서 돎(ran·audit)·구조상 믿음(trusted)·돌아야 하는데 안 돎(stale)·기본 제외(excluded)
+    ·BUILD 만 바뀌어 유예(deferred, spec-23 §2-8 — 실패 아님)."""
     tests = load_suite()
     v = select_both(tests, snap)
     prev = read_tsv(TRUST)
@@ -1859,6 +1898,11 @@ def write_trust(snap, audited):
                 row.update(state='audit', reason='구조가 믿던 것을 감사로 돌림')
             else:
                 row.update(state='ran', reason='이 트리에서 돎')
+        elif t.key in DEFERS:
+            old = prev_rows.get(t.key, {})
+            dc = old.get('deferred_commit') if old.get('state') == 'deferred' and old.get('deferred_commit') not in (None, '-') else \
+                snap.commit[:12] + ('+' if snap.dirty else '')
+            row.update(state='deferred', deferred_commit=dc, reason='BUILD 변경 ← %s (유예 커밋 %s)' % (' '.join(DEFERS[t.key][:3]), dc))
         elif not v[t.key][0]:
             row.update(state='trusted', reason=v[t.key][1] or '닿는 노드 안 바뀜')
         elif t.flags & {'perf', 'manual'}:
@@ -1868,7 +1912,7 @@ def write_trust(snap, audited):
         rows.append(row)
     head = {'testrec_trust': '1', 'platform': PLATFORM, 'tree': snap.tree, 'commit': snap.commit, 'dirty': int(snap.dirty),
             'date': datetime.datetime.now().isoformat(timespec='seconds')}
-    write_tsv(TRUST, head, ['test', 'state', 'ran_tree', 'ran_commit', 'ran_date', 'reason'], rows)
+    write_tsv(TRUST, head, ['test', 'state', 'ran_tree', 'ran_commit', 'ran_date', 'deferred_commit', 'reason'], rows)
     n = {}
     for r in rows:
         n[r['state']] = n.get(r['state'], 0) + 1
@@ -2830,16 +2874,26 @@ def cmd_plan(a):
                 groups.setdefault(stop_text(STOPS[k]), []).append(k.split('/', 1)[1])
             for why, names in sorted(groups.items()):
                 log('  멈춤 %d: %s — %s(자기 시험이 이 트리에서 통과할 때만, 아니면 돌림)' % (len(names), ' '.join(names), why))
-        trusted = [t.key for t in tests if t not in pick_t and t.key not in STOPS]
+        deferred = [t.key for t in tests if t not in pick_t and t.key in DEFERS]
+        if deferred and not a.names:
+            log('  유예 %d: %s — BUILD 만 바뀜(%s), 빌드 확인 %s(실패 아님, run --deferred 로 몰아 돌림)'
+                % (len(deferred), ' '.join(k.split('/', 1)[1] for k in deferred),
+                   ' '.join(sorted({f for k in deferred for f in DEFERS[k]})[:3]), ' '.join(sorted(BUILD_CHECK))))
+        trusted = [t.key for t in tests if t not in pick_t and t.key not in STOPS and t.key not in DEFERS]
         if trusted and not a.names:
             log('  믿고 안 돌림 %d: %s' % (len(trusted), ' '.join(k.split('/', 1)[1] for k in trusted)))
         if not pick_t:
+            if p == 'win' and BUILD_CHECK and not a.names:
+                log('② 빌드 범위')
+                log('  빌드 확인(유예 대신, build/windows-debug MSVC %s): %s' % (CONFIG, ' '.join(sorted(BUILD_CHECK))))
             continue
         bks = {'web': WEB_BACKENDS, 'android': ANDROID_BACKENDS, 'avd': ANDROID_BACKENDS}.get(p, BACKENDS)
         if p == 'win' and a.backends:
             bks = a.backends.split(',')
         log('② 빌드 범위')
         log('  호스트 도구(build/tools, Release): %s' % ' '.join(HOST_TOOLS))
+        if p == 'win' and BUILD_CHECK:
+            log('  빌드 확인(유예 대신, build/windows-debug MSVC %s): %s' % (CONFIG, ' '.join(sorted(BUILD_CHECK))))
         gpu = [t for t in pick_t if t.kind == 'gpu']
         if p == 'win':
             if gpu:
@@ -2908,7 +2962,10 @@ def cmd_status(a):
         if ms != '-':
             state += ' mut ' + ms
         flags = ','.join(sorted(t.flags))
-        log('%-22s %-40s %-6s %-14s %s' % (t.key, state, 'RUN' if run[0] else 'trust', '남은 것:' + ','.join(sorted({'android', 'web'} - set(other))) if t.kind == 'gpu' else '', flags))
+        log('%-22s %-40s %-6s %-14s %s' % (t.key, state, 'RUN' if run[0] else ('defer' if t.key in DEFERS else 'trust'),
+                                           '남은 것:' + ','.join(sorted({'android', 'web'} - set(other))) if t.kind == 'gpu' else '', flags))
+    if DEFERS:
+        log('유예 %d — BUILD 만 바뀜(실패 아님, run --deferred 로 몰아 돌림), 빌드 확인 %s' % (len(DEFERS), ' '.join(sorted(BUILD_CHECK))))
     return 0
 
 
@@ -2940,6 +2997,7 @@ def main():
                    help='web: gpu 시험을 webgl·webgpu 로(헤드리스 Edge), android: USB 기기의 vulkan·gles3 앱으로 — 둘 다 win vulkan 그림과 비교')
     r.add_argument('--no-trust', action='store_true', help='돌림/믿음 표를 쓰지 않음(이분 워크트리 안)')
     r.add_argument('--keep-contract', metavar='NODE[,NODE]', help='번짐 멈춤: 헤더 공개 선언이 바뀐 contract 노드를 사람이 "계약 유지"로 표시(spec-23 §2-7)')
+    r.add_argument('--deferred', action='store_true', help='돌림/믿음 표에서 유예(deferred)인 시험을 돌림(--select 와 합침, spec-23 §2-8)')
     w = sub.add_parser('why', help='실패·changed 시험 하나의 원인 좁히기')
     w.add_argument('test')
     w.add_argument('--bisect', action='store_true', help='좋은 기록 커밋..HEAD 를 그 시험 하나로 이분(따로 워크트리)')
