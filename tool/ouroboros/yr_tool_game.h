@@ -14,6 +14,9 @@
 //   GameBuild     게임 빌드(P5): vswhere(또는 설정 "visualStudio")로 엔진과 같은 MSVC 판의 VS 를 찾고, 그 vcvars64·CMake·Ninja 로 프로젝트
 //                 code/ 를 구성·빌드(-DYERM_ENGINE_DIR=<툴 exe 폴더>, YERM_BACKENDS=<툴 백엔드>, CMAKE_BUILD_TYPE=<툴 형태>). 한 스레드가
 //                 VS 찾기와 두 단계를 차례로 돌리고 출력 줄은 drain 으로. 메인 스레드는 막지 않습니다.
+//                 내보내기 판(spec-17 T8 P2 — Plan::exportCode 가 있으면): 엔진 리포(code = engineSource())를 정적·Release·백엔드 하나로
+//                 구성하고(-DYERM_EXPORT_CODE=<프로젝트 code/> -DYERM_EXPORT_NAME=<exe 이름> -DYERM_ENGINE_DLL=OFF -DYERM_EXPORT_BACKEND=<b>) 대상 yerm_export_game
+//                 하나만 짓습니다. 결과 파일 yerm_export_game.txt(첫 줄 exe, 둘째 줄 PDB) → detail()·symbols().
 
 #include <atomic>
 #include <cstdint>
@@ -126,6 +129,8 @@ namespace yr::tool {
             DeepCopyString config;
             /// 설정 "visualStudio"(VS 설치 폴더). 비면 vswhere.
             DeepCopyString visualStudio;
+            /// 내보내기 판(T8): 프로젝트 code/ 폴더와 exe 이름. exportCode 가 비면 게임 DLL 빌드(T5).
+            DeepCopyString exportCode, exportName;
         };
 
         GameBuild() = default;
@@ -137,8 +142,10 @@ namespace yr::tool {
         bool start(const Plan& plan);
         /// 새 출력 줄을 out 에 붙이고 지금 결과를 돌려줍니다(끝났으면 OK·NO_VS·VS_VERSION·FAILED — 다음 start 까지 그대로).
         Result poll(Array<String>* out);
-        /// NO_VS·VS_VERSION·FAILED 의 세부(찾은 판·까닭), OK 면 지은 DLL 경로.
+        /// NO_VS·VS_VERSION·FAILED 의 세부(찾은 판·까닭), OK 면 지은 DLL 경로(내보내기 판은 exe 경로).
         const String& detail() const noexcept { return detail_; }
+        /// 내보내기 판이 OK 면 PDB 경로(없으면 빈 글).
+        const String& symbols() const noexcept { return symbols_; }
         /// 돌고 있으면 끝내고(작업 개체째) 스레드를 기다립니다.
         void stop();
 
@@ -146,6 +153,8 @@ namespace yr::tool {
         static String engineMsvc();
         /// 이 exe 의 폴더(UTF-8 — yerm_engine.cmake·호스트 exe 가 있는 곳).
         static String exeFolder();
+        /// 이 툴을 지은 엔진 리포 자리(빌드 때 새김 — YR_ENGINE_SOURCE_ROOT, 내보내기 판이 구성하는 곳). 없으면 빈 글.
+        static String engineSource();
 
     private:
         void run(Plan plan);
@@ -155,7 +164,7 @@ namespace yr::tool {
         std::atomic<Result> result_{ Result::NONE };
         Mutex mutex_;
         Array<String> lines_;
-        String detail_, pendingDetail_;
+        String detail_, pendingDetail_, symbols_, pendingSymbols_;
         ChildProcess child_;
     };
 }

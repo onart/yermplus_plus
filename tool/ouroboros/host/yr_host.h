@@ -14,6 +14,12 @@
 // 읽고 assets/ 아래 *.yrpack 을 붙입니다(툴과 같은 길 — StageDoc). 카메라는 장의 첫 Camera(없으면 툴의 기본 카메라 자리, StageView).
 // 로그: "[host] ..." 줄(시작·장·프레임 끝). 종료 코드 0 성공, 1 인자·시작·장 읽기 실패.
 // 게임 DLL 은 끝날 때 내리지 않습니다(엔진의 Manager 마무리가 종료 콜백 뒤 — 사본 폴더는 툴이 프로세스가 끝난 뒤 지움).
+//   --capture <png>  --frames N(없으면 3) 프레임째의 장 보기를 PNG 로 쓰고 끝냄(시험용 — 쓰지 못하면 종료 코드 1).
+//
+// 내보낸 꼴(spec-17 T8 P2 — YR_EXPORT_GAME, 정적 꼴 게임 exe yerm_export_game: ouroboros.cmake 의 yr_add_game_exe): 프로젝트 인자 없이
+//   <게임>.exe [--frames N] [--size WxH] [--hidden] [--capture <png>]
+// exe 옆 game.json {"name","stage","backend"} 을 읽어 창 제목 = name, 장 = exe 옆 assets/ 기준 stage. 게임 부품은 링크된
+// yr::game::registerParts(게임 DLL 을 올리지 않음). game.json 이 없거나 틀리면 종료 코드 1.
 
 #include "../../../src/platform/yr_gui.h"
 

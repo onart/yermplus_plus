@@ -4,7 +4,12 @@
 #include "../yr_tool_project.h"
 #include "../yr_tool_stage.h"
 #include "../yr_tool_view.h"
+#ifdef YR_EXPORT_GAME
+#include "yerm_export_lit_yrpack.h"   // 내보낸 꼴(T8): tool/lit 만 든 작은 팩
+#else
 #include "ouroboros_ui_yrpack.h"
+#endif
+#include "../../../src/core/yr_json.h"
 
 #include "../../../src/core/yr_app.h"
 #include "../../../src/core/yr_asset_manager.h"
@@ -24,17 +29,32 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
+#include <stb_image_write.h>
 #include "../../../src/core/yr_unique_ptr.h"
 #include <utility>
 #include "../../../src/core/yr_array.h"
 #include "../../../src/core/yr_pair.h"
 #include "../../../src/core/yr_string.h"
 
+#ifdef YR_EXPORT_GAME
+namespace yr::game {
+    void registerParts(StageRegistry& registry);   // 게임 소스(링크 — 내보낸 꼴)
+}
+#endif
+
 namespace yr::tool {
 
     namespace {
         struct Args {
-            String project, stage, game, error;
+            String project, stage, game, capture, error;
+            /// 내보낸 꼴(T8): game.json 의 이름과 exe 옆 assets/.
+            String name, assets;
             uint32_t frames = 0, width = 1280, height = 720;
             bool hidden = false;
         };
@@ -93,14 +113,61 @@ namespace yr::tool {
                 q.rect = ui::Rect{ 0, 0, float(viewWidth), float(viewHeight) };
                 q.texture = &viewTexture;
                 list.add(quadOwner, q);
-                if (gArgs.frames && ++frame >= gArgs.frames) {
+                // 캡처(--capture): N 프레임째에 장 보기 색을 복사 → 다음 tick 에 읽기 → PNG 를 쓰고 끝냄
+                if (capturePhase == 1) {
+                    capturePhase = 2;
+                    Graphics::readback(captureCopy, &HostApp::onCapture, this);
+                }
+                else if (capturePhase == 3) { close(); }
+                if (gArgs.frames && capturePhase == 0 && ++frame >= gArgs.frames) {
                     LOGWITH("[host] frames", frame, "done");
-                    close();
+                    PassGraph* n = view->node();
+                    if (gArgs.capture.empty()) { close(); }
+                    else if (n && (captureCopy = Graphics::createColorCopyTarget(n->getPass(), 0, CopyTargetKind::BUFFER))) {
+                        n->copyColorAfter(0, captureCopy);
+                        capturePhase = 1;
+                    }
+                    else {
+                        LOGERROR("[host] capture: no copy target", unsigned(Graphics::lastResult()));
+                        gExit = 1;
+                        close();
+                    }
                 }
             }
 
         private:
+            static void onCapture(const ReadbackResult& r, void* user) {
+                HostApp* self = static_cast<HostApp*>(user);
+                self->capturePhase = 3;
+                if (r.result != GfxResult::OK || !r.data || r.format != TextureFormat::RGBA8_UNORM) {
+                    LOGERROR("[host] capture readback", unsigned(r.result), unsigned(r.format));
+                    gExit = 1;
+                    return;
+                }
+                Array<uint8_t> pixels(size_t(r.width) * r.height * 4);
+                for (uint32_t y = 0; y < r.height; ++y) {
+                    std::memcpy(pixels.data() + size_t(y) * r.width * 4, static_cast<const uint8_t*>(r.data) + size_t(y) * r.rowBytes, size_t(r.width) * 4);
+                }
+                for (size_t i = 3; i < pixels.size(); i += 4) { pixels[i] = 255; }
+                Array<uint8_t> png;
+                auto sink = [](void* ctx, void* data, int size) {
+                    auto* v = static_cast<Array<uint8_t>*>(ctx);
+                    v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
+                };
+                std::ofstream o(std::filesystem::u8path(gArgs.capture.cStr()), std::ios::binary | std::ios::trunc);
+                if (!stbi_write_png_to_func(sink, &png, int(r.width), int(r.height), 4, pixels.data(), int(r.width * 4))
+                    || !o || !o.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()))) {
+                    LOGERROR("[host] capture write", gArgs.capture);
+                    gExit = 1;
+                    return;
+                }
+                LOGWITH("[host] capture", gArgs.capture, r.width, r.height);
+            }
+
             bool setup() {
+#ifdef YR_EXPORT_GAME
+                LOGWITH("[host] export", gArgs.name, gArgs.assets, "backend", backendName());
+#else
                 GameModule::sweepTemp();
                 Project p;
                 String detail;
@@ -111,9 +178,14 @@ namespace yr::tool {
                 }
                 project = std::move(p);
                 LOGWITH("[host] project", project.name, project.folder, "backend", backendName());
+#endif
                 if (!renderer.create()) { LOGERROR("[host] ui renderer"); return false; }
-                // tool/lit 기술(툴의 임베드 팩)과 장이 쓰는 애셋 로더
+                // tool/lit 기술(임베드 팩)과 장이 쓰는 애셋 로더
+#ifdef YR_EXPORT_GAME
+                if (!attachAssetPack(yerm_export_lit_yrpack, yerm_export_lit_yrpack_size)) { LOGERROR("[host] attachAssetPack"); return false; }
+#else
                 if (!attachAssetPack(ouroboros_ui_yrpack, ouroboros_ui_yrpack_size)) { LOGERROR("[host] attachAssetPack"); return false; }
+#endif
                 assets = makeUnique<AssetManager>(1);
                 assets->addLoader<Texture>();
                 assets->addLoader<MeshAsset>();
@@ -139,8 +211,13 @@ namespace yr::tool {
                 }
                 // 편집 표식 없이(게임이 돎)
                 doc = makeUnique<StageDoc>();
+#ifdef YR_EXPORT_GAME
+                if (!doc->create(&view->scene(), assets.get(), &yr::game::registerParts, false)) { LOGERROR("[host] stage registry"); return false; }
+                doc->setAssetsDir(gArgs.assets);
+#else
                 if (!doc->create(&view->scene(), assets.get(), game.parts(), false)) { LOGERROR("[host] stage registry"); return false; }
                 doc->setAssetsDir(project.assetsPath());
+#endif
                 String error;
                 if (!doc->open(gArgs.stage, &error)) {
                     LOGERROR("[host] stage", gArgs.stage, error);
@@ -162,6 +239,9 @@ namespace yr::tool {
 
             bool built = false, closed = false;
             uint32_t ticks = 0, frame = 0, viewWidth = 0, viewHeight = 0;
+            /// 캡처: 0 없음, 1 복사 걸림, 2 읽기 기다림, 3 끝(닫음).
+            uint32_t capturePhase = 0;
+            CopyTarget captureCopy;
             Project project;
             GameModule game;
             UniquePtr<AssetManager> assets;
@@ -186,7 +266,13 @@ namespace yr::tool {
                 a.hidden = true;
                 continue;
             }
-            if (s == "--stage" || s == "--game" || s == "--frames" || s == "--size") {
+#ifdef YR_EXPORT_GAME
+            if (s == "--stage" || s == "--game") {
+                a.error = s + ": not in an exported game";
+                break;
+            }
+#endif
+            if (s == "--stage" || s == "--game" || s == "--frames" || s == "--size" || s == "--capture") {
                 if (i + 1 >= argc) {
                     a.error = s + " needs a value";
                     break;
@@ -194,6 +280,7 @@ namespace yr::tool {
                 String v = argv[++i];
                 if (s == "--stage") { a.stage = std::move(v); }
                 else if (s == "--game") { a.game = std::move(v); }
+                else if (s == "--capture") { a.capture = std::move(v); }
                 else if (s == "--frames") {
                     char* end = nullptr;
                     const unsigned long n = std::strtoul(v.cStr(), &end, 10);
@@ -221,14 +308,35 @@ namespace yr::tool {
             }
             a.project = s.clone();
         }
-        if (a.error.empty() && (a.project.empty() || a.stage.empty())) {
-            a.error = "usage: yerm_host_<backend> <project> --stage <path> [--game <dll>] [--frames N] [--size WxH] [--hidden]";
+#ifdef YR_EXPORT_GAME
+        // 내보낸 꼴(T8): exe 옆 game.json·assets/
+        if (a.error.empty() && !a.project.empty()) { a.error = "unknown argument " + a.project; }
+        if (a.error.empty()) {
+            const std::filesystem::path folder = std::filesystem::u8path(GameBuild::exeFolder().cStr());
+            std::ifstream in(folder / "game.json", std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const Json j = Json::parse(text.data(), text.size());
+            if (!in.is_open() || !j.isObject() || !j.contains("name") || !j["name"].isString() || !j.contains("stage") || !j["stage"].isString()
+                || String(j["stage"].asString()).empty()) {
+                a.error = "game.json next to the exe is missing or wrong (needs name, stage)";
+            }
+            else {
+                a.name = j["name"].asString();
+                a.stage = j["stage"].asString();
+                a.assets = String((folder / "assets").u8string().c_str());
+            }
         }
+#else
+        if (a.error.empty() && (a.project.empty() || a.stage.empty())) {
+            a.error = "usage: yerm_host_<backend> <project> --stage <path> [--game <dll>] [--frames N] [--size WxH] [--hidden] [--capture <png>]";
+        }
+#endif
+        if (a.error.empty() && !a.capture.empty() && a.frames == 0) { a.frames = 3; }
         WindowCreationOptions o;
         o.width = int(a.width);
         o.height = int(a.height);
         o.hidden = a.hidden;
-        std::snprintf(o.titleu8, sizeof(o.titleu8), "%s", "YERM host");
+        std::snprintf(o.titleu8, sizeof(o.titleu8), "%s", a.name.empty() ? "YERM host" : a.name.cStr());
         return o;
     }
 

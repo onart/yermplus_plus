@@ -81,7 +81,7 @@ namespace yr::tool {
                     return Result::NEWER_VERSION;
                 }
             }
-            else if (key == "name" || key == "assets" || key == "source" || key == "code" || key == "gameExe") {
+            else if (key == "name" || key == "assets" || key == "source" || key == "code" || key == "gameExe" || key == "firstStage") {
                 if (!v.isString() || v.asString()[0] == '\0') {
                     *detail = key;
                     return Result::BAD_FIELD;
@@ -91,7 +91,49 @@ namespace yr::tool {
                 else if (key == "assets") { p.assets = s; }
                 else if (key == "source") { p.source = s; }
                 else if (key == "gameExe") { p.gameExe = s; }
+                else if (key == "firstStage") { p.firstStage = s; }
                 else { p.code = s; }
+            }
+            else if (key == "export") {
+                // folder·backend(빈 글 아닌 글)·packSteps(이름 배열 — 모르는 이름은 BAD_FIELD). 다른 칸은 UNKNOWN_FIELD
+                if (!v.isObject()) {
+                    *detail = "export";
+                    return Result::BAD_FIELD;
+                }
+                for (size_t k = 0; k < v.size(); ++k) {
+                    const StringView ek = v.keyAt(k);
+                    const Json& ev = v.at(k);
+                    if (ek == "folder" || ek == "backend") {
+                        if (!ev.isString() || ev.asString()[0] == '\0') {
+                            *detail = "export." + String(ek);
+                            return Result::BAD_FIELD;
+                        }
+                        if (ek == "folder") { p.exportFolder = ev.asString(); }
+                        else { p.exportBackend = ev.asString(); }
+                    }
+                    else if (ek == "packSteps") {
+                        if (!ev.isArray()) {
+                            *detail = "export.packSteps";
+                            return Result::BAD_FIELD;
+                        }
+                        String steps;
+                        for (size_t n = 0; n < ev.size(); ++n) {
+                            const String name = ev.at(n).isString() ? String(ev.at(n).asString()) : String();
+                            bool known = false;
+                            for (const char* k2 : PACK_STEPS) { known = known || name == k2; }
+                            if (!known) {
+                                *detail = "export.packSteps " + name;
+                                return Result::BAD_FIELD;
+                            }
+                            steps += (n ? "," : "") + name;
+                        }
+                        p.packSteps = std::move(steps);
+                    }
+                    else {
+                        *detail = "export." + String(ek);
+                        return Result::UNKNOWN_FIELD;
+                    }
+                }
             }
             else if (key == "build") {
                 const String s = v.isString() ? v.asString() : String();
@@ -121,6 +163,25 @@ namespace yr::tool {
         j["code"] = code.cStr();
         j["build"] = build == Build::DYNAMIC ? "dynamic" : "static";
         if (!gameExe.empty()) { j["gameExe"] = gameExe.cStr(); }
+        if (!firstStage.empty()) { j["firstStage"] = firstStage.cStr(); }
+        // 내보내기 칸은 기본과 다를 때만
+        const bool defaultSteps = packSteps == "copy";
+        if (exportFolder != "export" || !exportBackend.empty() || !defaultSteps) {
+            Json e = Json::object();
+            if (exportFolder != "export") { e["folder"] = exportFolder.cStr(); }
+            if (!exportBackend.empty()) { e["backend"] = exportBackend.cStr(); }
+            if (!defaultSteps) {
+                Json steps = Json::array();
+                for (size_t at = 0; at < packSteps.size();) {
+                    size_t end = packSteps.find(',', at);
+                    if (end == String::NPOS) { end = packSteps.size(); }
+                    steps.pushBack(packSteps.substr(at, end - at).cStr());
+                    at = end + 1;
+                }
+                e["packSteps"] = std::move(steps);
+            }
+            j["export"] = std::move(e);
+        }
         return j.dump(2) + "\n";
     }
 
@@ -199,5 +260,6 @@ namespace yr::tool {
     String Project::gameExePath() const {
         return gameExe.empty() ? String() : String((fs::u8path(folder.cStr()) / fs::u8path(gameExe.cStr())).lexically_normal().u8string().c_str());
     }
+    String Project::exportPath() const { return String((fs::u8path(folder.cStr()) / fs::u8path(exportFolder.cStr())).lexically_normal().u8string().c_str()); }
     String Project::codePath() const { return String((fs::u8path(folder.cStr()) / fs::u8path(code.cStr())).lexically_normal().u8string().c_str()); }
 }

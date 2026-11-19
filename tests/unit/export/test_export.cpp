@@ -1,0 +1,262 @@
+// 게임 내보내기(tool/ouroboros/yr_tool_export.h — spec-17 T8) CPU 단위 시험. 파일은 %TEMP% 아래 이 시험의 폴더에 만들고 끝에 지웁니다.
+//   exe 이름, 팩 표 확인(맞음·마법 수·크기·영역·항목), 오래된 구운 것(줄기 짝·depfile 짝·새 것은 조용), 팩 단계(copy — 저널·depfile 뺌,
+//   자리 단계 실패, copy 없음 실패, 틀린 팩 실패), 도구 감지(android SDK·NDK·Studio / 웹 emsdk·PATH 의 emcc — 있음·없음 흉내),
+//   프로젝트 파일의 새 칸(firstStage·export — 모르는 단계·칸, 쓰기는 기본과 다를 때만).
+
+#include "yr_tool_export.h"
+#include "yr_tool_project.h"
+#include "../../src/core/yr_pack_format.h"
+
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+// yr_tool_game.cpp(GameModule::unload)가 부르는 엔진 함수 — 이 시험은 게임 DLL 을 올리지 않음
+namespace yr::detail {
+    void forgetModuleCode(const void*, size_t) {}
+}
+
+using yr::String;
+using yr::StringView;
+using yr::tool::ExportChain;
+using yr::tool::ExportTargets;
+using yr::tool::Project;
+namespace fs = std::filesystem;
+
+static int failures = 0, checks = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failures; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+static fs::path dir;
+
+static void put(const fs::path& p, const std::string& bytes) {
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    std::ofstream o(p, std::ios::binary | std::ios::trunc);
+    o.write(bytes.data(), std::streamsize(bytes.size()));
+}
+
+static String u8(const fs::path& p) { return String(p.u8string().c_str()); }
+
+// 묶음 하나·영역 하나·항목 하나("a/b" 4 바이트)인 맞는 팩
+static std::string pack() {
+    const char path[] = "a/b";
+    const char data[] = "DATA";
+    yr::PackFileHeader h{};
+    h.magic = yr::PACK_FILE_MAGIC;
+    h.version = yr::PACK_FILE_VERSION;
+    h.bundleCount = 1;
+    h.regionCount = 1;
+    h.entryCount = 1;
+    h.pathBytes = sizeof(path) + 2;   // 묶음 이름 "x" + NUL, 경로 + NUL
+    const size_t tables = sizeof(h) + sizeof(yr::PackBundle) + sizeof(yr::PackRegion) + sizeof(yr::PackEntry) + h.pathBytes;
+    h.fileSize = tables + 4;
+    yr::PackBundle b{ 0, 1, 0, 1 };
+    yr::PackRegion r{};
+    r.codec = yr::PackCodec(0);
+    r.bundle = 0;
+    r.offset = tables;
+    r.storedSize = r.rawSize = 4;
+    yr::PackEntry e{};
+    e.type = yr::AssetType(0);
+    e.pathOffset = 2;
+    e.pathLength = 3;
+    e.region = 0;
+    e.offset = 0;
+    e.size = 4;
+    std::string out;
+    out.append(reinterpret_cast<const char*>(&h), sizeof(h));
+    out.append(reinterpret_cast<const char*>(&b), sizeof(b));
+    out.append(reinterpret_cast<const char*>(&r), sizeof(r));
+    out.append(reinterpret_cast<const char*>(&e), sizeof(e));
+    out.append("x\0", 2);
+    out.append(path, sizeof(path));
+    out.append(data, 4);
+    return out;
+}
+
+int main() {
+    char tmp[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    dir = fs::path(tmp) / ("yr_unit_export_" + std::to_string(GetCurrentProcessId()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+
+    // ---- exe 이름
+    CHECK(ExportChain::exeName(String("Sample")) == String("Sample"));
+    CHECK(ExportChain::exeName(String("a:b*c?d<e>f|g\"h/i\\j")) == String("a_b_c_d_e_f_g_h_i_j"));
+    CHECK(ExportChain::exeName(String("name. ")) == String("name"));
+    CHECK(ExportChain::exeName(String("")) == String("game"));
+    CHECK(ExportChain::exeName(String("...")) == String("game"));
+    CHECK(ExportChain::exeName(String("\xea\xb2\x8c\xec\x9e\x84 1")) == String("\xea\xb2\x8c\xec\x9e\x84 1"));   // 한글은 그대로
+    CHECK(ExportChain::exeName(String("a\tb")) == String("a_b"));
+
+    // ---- 팩 표 확인
+    {
+        String why;
+        const fs::path p = dir / "p.yrpack";
+        const std::string good = pack();
+        put(p, good);
+        CHECK(ExportChain::checkPack(u8(p), &why));
+        std::string bad = good;
+        bad[0] = 'X';
+        put(p, bad);
+        CHECK(!ExportChain::checkPack(u8(p), &why) && why.find(StringView("not a pack")) != String::NPOS);
+        put(p, good + "extra");
+        CHECK(!ExportChain::checkPack(u8(p), &why) && why.find(StringView("size")) != String::NPOS);
+        bad = good;
+        const uint64_t outside = 1u << 20;   // 영역 자리를 파일 밖으로
+        std::memcpy(&bad[sizeof(yr::PackFileHeader) + sizeof(yr::PackBundle) + 8], &outside, 8);
+        put(p, bad);
+        CHECK(!ExportChain::checkPack(u8(p), &why) && why.find(StringView("region")) != String::NPOS);
+        bad = good;
+        const uint32_t region = 7;   // 항목의 영역 번호가 없는 영역
+        std::memcpy(&bad[sizeof(yr::PackFileHeader) + sizeof(yr::PackBundle) + sizeof(yr::PackRegion) + 12], &region, 4);
+        put(p, bad);
+        CHECK(!ExportChain::checkPack(u8(p), &why) && why.find(StringView("entry")) != String::NPOS);
+        put(p, good.substr(0, 10));
+        CHECK(!ExportChain::checkPack(u8(p), &why));
+        CHECK(!ExportChain::checkPack(u8(dir / "none.yrpack"), &why));
+    }
+
+    // ---- 오래된 구운 것(P5)
+    {
+        const fs::path src = dir / "s" / "source", ast = dir / "s" / "assets";
+        put(src / "m" / "rock.gltf", "g");
+        put(ast / "m" / "rock.yrmodel", "b");
+        put(src / "t" / "wood.png", "g");
+        put(ast / "t" / "wood.ktx2", "b");
+        put(src / "only.png", "g");   // 짝 없음
+        put(ast / "p.yrpack", pack());
+        put(src / "pin.txt", "g");
+        const std::string dep = (ast / "p.yrpack").generic_u8string() + ": " + (src / "pin.txt").generic_u8string() + " \\\n " + (src / "m" / "rock.gltf").generic_u8string() + "\n";
+        put(ast / "p.yrpack.d", dep);
+        const auto now = fs::file_time_type::clock::now();
+        for (const fs::path& f : { ast / "m" / "rock.yrmodel", ast / "t" / "wood.ktx2", ast / "p.yrpack" }) { fs::last_write_time(f, now - std::chrono::hours(2), ec); }
+        fs::last_write_time(src / "m" / "rock.gltf", now - std::chrono::hours(1), ec);   // 구운 것보다 새로움
+        fs::last_write_time(src / "t" / "wood.png", now - std::chrono::hours(3), ec);    // 더 오래됨 → 조용
+        fs::last_write_time(src / "pin.txt", now - std::chrono::hours(3), ec);
+        yr::Array<String> w;
+        ExportChain::staleCheck(u8(ast), u8(src), &w);
+        // rock 은 줄기 짝과 depfile 짝 둘, pin·wood 는 조용
+        CHECK(w.size() == 2);
+        CHECK(w.size() >= 1 && w[0].find(StringView("stale baked asset: ")) == 0);
+        bool stem = false, depfile = false;
+        for (const String& s : w) {
+            stem = stem || s == String("stale baked asset: m/rock.yrmodel older than m/rock.gltf");
+            depfile = depfile || (s.find(StringView("stale baked asset: p.yrpack older than ")) == 0 && s.find(StringView("rock.gltf")) != String::NPOS);
+        }
+        CHECK(stem && depfile);
+        fs::last_write_time(src / "pin.txt", now, ec);
+        w.clear();
+        ExportChain::staleCheck(u8(ast), u8(src), &w);
+        CHECK(w.size() == 3);
+        w.clear();
+        ExportChain::staleCheck(u8(ast), u8(dir / "nosource"), &w);   // 원본 폴더 없음: 줄기 짝 없음, depfile 짝은 그대로
+        CHECK(w.size() == 2);
+    }
+
+    // ---- 팩 단계(P4)
+    {
+        const fs::path from = dir / "c" / "assets", to = dir / "c" / "out";
+        put(from / "stages" / "demo.yrstage", "stage");
+        put(from / "stages" / "demo.yrstage.journal", "j");
+        put(from / "stages" / "prefabs" / "x.yrstage", "x");
+        put(from / "p.yrpack", pack());
+        put(from / "p.yrpack.d", "p.yrpack: a\n");
+        put(from / "notes.d", "kept");   // 팩 depfile 이 아닌 .d 는 그대로
+        String why;
+        CHECK(ExportChain::runPackSteps(String("copy"), u8(from), u8(to), &why));
+        CHECK(fs::is_regular_file(to / "stages" / "demo.yrstage") && fs::is_regular_file(to / "stages" / "prefabs" / "x.yrstage"));
+        CHECK(fs::is_regular_file(to / "p.yrpack") && fs::is_regular_file(to / "notes.d"));
+        CHECK(!fs::exists(to / "stages" / "demo.yrstage.journal") && !fs::exists(to / "p.yrpack.d"));
+        fs::remove_all(to, ec);
+        CHECK(!ExportChain::runPackSteps(String("copy,amalgamate"), u8(from), u8(to), &why) && why == String("Pack step not implemented yet: amalgamate"));
+        fs::remove_all(to, ec);   // 앞 단계가 옮긴 것(사슬에서는 임시 자리째 지움)
+        CHECK(!ExportChain::runPackSteps(String("stripUnused,copy"), u8(from), u8(to), &why) && why == String("Pack step not implemented yet: stripUnused"));
+        CHECK(!fs::exists(to / "stages"));   // 자리 단계가 앞이면 아무것도 옮기지 않음
+        CHECK(!ExportChain::runPackSteps(String(""), u8(from), u8(to), &why) && why.find(StringView("no copy step")) != String::NPOS);
+        put(from / "p.yrpack", "broken");
+        CHECK(!ExportChain::runPackSteps(String("copy"), u8(from), u8(to), &why) && why.find(StringView("pack")) != String::NPOS);
+        CHECK(ExportChain::runPackSteps(String("copy"), u8(dir / "c" / "empty"), u8(dir / "c" / "out2"), &why));   // 없는 assets 는 빈 채로
+    }
+
+    // ---- 도구 감지(P6)
+    {
+        ExportTargets::Probe none;
+        CHECK(!ExportTargets::android(none).found && !ExportTargets::web(none).found);
+        CHECK(ExportTargets::android(none).detail.find(StringView("SDK not found")) != String::NPOS);
+        const fs::path sdk = dir / "a" / "sdk";
+        fs::create_directories(sdk / "platform-tools", ec);
+        ExportTargets::Probe p;
+        p.androidHome = u8(sdk);
+        CHECK(!ExportTargets::android(p).found && ExportTargets::android(p).detail.find(StringView("NDK not found")) != String::NPOS);
+        fs::create_directories(sdk / "ndk" / "27.0.1", ec);
+        CHECK(ExportTargets::android(p).found);
+        ExportTargets::Probe q;   // ANDROID_SDK_ROOT 만 · LOCALAPPDATA\Android\Sdk 만
+        q.androidSdkRoot = u8(sdk);
+        CHECK(ExportTargets::android(q).found);
+        ExportTargets::Probe l;
+        l.localAppData = u8(dir / "a" / "local");
+        fs::create_directories(dir / "a" / "local" / "Android" / "Sdk" / "ndk-bundle", ec);
+        CHECK(ExportTargets::android(l).found);
+        l.androidHome = u8(dir / "a" / "missing");   // 없는 자리는 건너뜀
+        CHECK(ExportTargets::android(l).found);
+        l.programFiles = u8(dir / "a" / "pf");
+        fs::create_directories(dir / "a" / "pf" / "Android" / "Android Studio", ec);
+        CHECK(ExportTargets::android(l).detail.find(StringView("Android Studio not found")) == String::NPOS);
+
+        ExportTargets::Probe w;
+        w.emsdk = u8(dir / "w" / "emsdk");
+        fs::create_directories(dir / "w" / "emsdk", ec);
+        CHECK(!ExportTargets::web(w).found);   // emsdk.bat 없음
+        put(dir / "w" / "emsdk" / "emsdk.bat", "@echo off");
+        CHECK(ExportTargets::web(w).found);
+        ExportTargets::Probe path;
+        put(dir / "w" / "bin" / "emcc.bat", "@echo off");
+        path.path = u8(dir / "nothing") + ";;" + u8(dir / "w" / "bin");
+        CHECK(ExportTargets::web(path).found && ExportTargets::web(path).detail.find(StringView("emcc.bat")) != String::NPOS);
+        path.path = u8(dir / "nothing");
+        CHECK(!ExportTargets::web(path).found);
+    }
+
+    // ---- 프로젝트 파일의 새 칸
+    {
+        Project p;
+        String why;
+        CHECK(Project::parse(StringView("{\"version\":1}"), StringView("g"), &p, &why) == Project::Result::OK);
+        CHECK(p.firstStage.empty() && p.exportFolder == String("export") && p.exportBackend.empty() && p.packSteps == String("copy"));
+        CHECK(p.write().view().find(StringView("export")) == String::NPOS && p.write().view().find(StringView("firstStage")) == String::NPOS);
+        const char* full = "{\"version\":1,\"firstStage\":\"stages/demo.yrstage\",\"export\":{\"folder\":\"out\",\"backend\":\"d3d12\",\"packSteps\":[\"copy\",\"amalgamate\"]}}";
+        CHECK(Project::parse(StringView(full), StringView("g"), &p, &why) == Project::Result::OK);
+        CHECK(p.firstStage == String("stages/demo.yrstage") && p.exportFolder == String("out") && p.exportBackend == String("d3d12"));
+        CHECK(p.packSteps == String("copy,amalgamate"));
+        Project back;
+        CHECK(Project::parse(p.write().view(), StringView("g"), &back, &why) == Project::Result::OK);
+        CHECK(back.packSteps == p.packSteps && back.exportFolder == p.exportFolder && back.exportBackend == p.exportBackend && back.firstStage == p.firstStage);
+        CHECK(Project::parse(StringView("{\"export\":{\"packSteps\":[]}}"), StringView("g"), &p, &why) == Project::Result::OK && p.packSteps.empty());
+        CHECK(Project::parse(StringView("{\"export\":{\"packSteps\":[\"zip\"]}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD && why == String("export.packSteps zip"));
+        CHECK(Project::parse(StringView("{\"export\":{\"packSteps\":\"copy\"}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"export\":{\"zip\":true}}"), StringView("g"), &p, &why) == Project::Result::UNKNOWN_FIELD && why == String("export.zip"));
+        CHECK(Project::parse(StringView("{\"export\":{\"folder\":\"\"}}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"export\":[]}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        CHECK(Project::parse(StringView("{\"firstStage\":\"\"}"), StringView("g"), &p, &why) == Project::Result::BAD_FIELD);
+        p = Project();
+        p.folder = "C:/p";
+        CHECK(fs::u8path(p.exportPath().cStr()) == fs::path("C:/p/export").lexically_normal());
+    }
+
+    fs::remove_all(dir, ec);
+    std::printf("export: %d/%d\n", checks - failures, checks);
+    return failures ? 1 : 0;
+}

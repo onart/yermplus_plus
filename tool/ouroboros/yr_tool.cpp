@@ -2,6 +2,7 @@
 #include "yr_tool_camera.h"
 #include "yr_tool_command.h"
 #include "yr_tool_game.h"
+#include "yr_tool_export.h"
 #include "yr_tool_gizmo.h"
 #include "yr_tool_idpass.h"
 #include "yr_tool_inspector.h"
@@ -14,6 +15,7 @@
 #include "yr_tool_selection.h"
 #include "yr_tool_settings.h"
 #include "yr_tool_stage.h"
+#include "yr_tool_journal.h"
 #include "yr_tool_titlebar.h"
 #include "yr_tool_view.h"
 #include "yr_tool_watch.h"
@@ -97,6 +99,8 @@ namespace yr::tool {
             bool keepGoing = false, attach = false, mcp = false;
             /// --hidden: 보통 툴(파이프를 엶)을 숨긴 창으로(시험용 — --attach·바뀜 신호를 화면 없이 몰 때).
             bool hidden = false;
+            /// 게임 내보내기(T8 P6): --export windows|android|web, --backend <b>, --out <폴더>(산출 자리 — 프로젝트 칸 export.folder 대신).
+            String exportTarget, exportBackend, exportOut;
             String error;
         };
         Args gArgs;
@@ -115,7 +119,7 @@ namespace yr::tool {
                 gSettings.reset();
                 capture = !gArgs.capture.empty();
                 // 숨긴 창(G8e): 캡처·--batch·스스로 처리하는 --mcp. 입력·설정 쓰기 없이 화면 밖 패스에 그림
-                headless = capture || !gArgs.batch.empty() || gArgs.mcp;
+                headless = capture || !gArgs.batch.empty() || gArgs.mcp || !gArgs.exportTarget.empty();
                 width = headless ? (gArgs.width ? gArgs.width : 1280) : (gArgs.width ? gArgs.width : uint32_t(settings.width));
                 height = headless ? (gArgs.height ? gArgs.height : 720) : (gArgs.height ? gArgs.height : uint32_t(settings.height));
                 // 끝낼 때(창을 닫은 다음 tick, Graphics::free 전) 설정을 쓰고 GPU 자원을 놓습니다.
@@ -141,6 +145,8 @@ namespace yr::tool {
                 requests.reset();
                 // 게임 빌드·게임 프로세스(작업 개체째). 올린 게임 DLL 은 내리지 않음(Manager 마무리가 이 뒤 — yr_tool_game.h)
                 gameBuild.stop();
+                exporter.cancel();
+                download.stop();
                 if (gameRunning) {
                     gameRun.stop();
                     GameModule::removeTemp(gameRun.pid());
@@ -261,6 +267,21 @@ namespace yr::tool {
             /// Game 탭에 넣은 줄(UI 를 다시 만들 때 되살림).
             Deque<String> gameHistory;
             LogList* gameLogList = nullptr;
+            // ---- 게임 내보내기(spec-17 T8): 사슬(P1)·Export 창(P6)·CLI --export ----
+            ExportChain exporter;
+            bool exportWanted = false, exporting = false, exportFailed = false;
+            ExportChain::Step exportShownStep = ExportChain::Step::DONE;
+            /// Export 창: 대상(0 Windows, 1 android, 2 web)·백엔드, 내려받기 명령줄을 보였음(「Run download」가 돎)·그 프로세스.
+            uint32_t exportTargetIndex = 0;
+            String exportBackendPick;
+            bool downloadArmed = false, downloadRunning = false;
+            ChildProcess download;
+            ui::Dropdown* exportTargetList = nullptr;
+            ui::Dropdown* exportBackendList = nullptr;
+            ui::Text* exportStatus = nullptr;
+            ui::Text* exportCommand = nullptr;
+            /// 대상이 바뀌어 감지·글을 다시(다음 tick).
+            bool exportPanelDirty = true;
             // ---- 성분 ----
             ui::Element* dock = nullptr;
             ui::Element* holder = nullptr;
@@ -357,6 +378,7 @@ namespace yr::tool {
                 gExit = harnessFailed ? 1 : checkFailed ? 2 : 0;
                 // CLI·MCP(T7): 0 모두 성공, 1 요청 실패 있음, 2 명령줄·시작 오류
                 if (!gArgs.batch.empty() || gArgs.mcp) { gExit = harnessFailed ? 2 : batchFailures ? 1 : 0; }
+                if (!gArgs.exportTarget.empty()) { gExit = harnessFailed ? 2 : exportFailed ? 1 : 0; }
                 if (capture) { YR_LOG("[tool] capture backend=%s size=%ux%u exit=%d\n", backendName(), width, height, gExit); }
                 closed = true;
                 Window::getMainWindow().close();
@@ -1849,7 +1871,12 @@ namespace yr::tool {
                     if (!hasProject) { fail("--stage needs a project"); return false; }
                     stageWanted = gArgs.stage.clone();
                 }
-                if ((!gArgs.batch.empty() || gArgs.mcp) && !hasProject) { fail("--batch and --mcp need a project that opens"); return false; }
+                if ((!gArgs.batch.empty() || gArgs.mcp || !gArgs.exportTarget.empty()) && !hasProject) { fail("--batch, --mcp and --export need a project that opens"); return false; }
+                if (!gArgs.exportTarget.empty()) {
+                    // CLI --export(T8 P6): 프로젝트를 연 다음 tick 에 사슬(대상 windows 만 여기까지 옴 — 자리 대상은 windowOptions 에서 끝남)
+                    exportBackendPick = gArgs.exportBackend.clone();
+                    exportWanted = true;
+                }
                 if (!gArgs.batch.empty()) {
                     // 요청 줄(--batch -: 표준 입력)
                     String line;
@@ -2347,6 +2374,78 @@ namespace yr::tool {
                     });
                 }
 
+                // ---- 내보내기 창(T8 P6): 대상·백엔드·Export·Cancel, 자리 대상은 감지 → Official page·Download → Run download ----
+                exportTargetList = dynamic_cast<ui::Dropdown*>(root.find("export-target"));
+                exportBackendList = dynamic_cast<ui::Dropdown*>(root.find("export-backend"));
+                exportStatus = dynamic_cast<ui::Text*>(root.find("export-status"));
+                exportCommand = dynamic_cast<ui::Text*>(root.find("export-command"));
+                exportPanelDirty = true;
+                if (exportTargetList) {
+                    exportTargetList->setOptions({ "Windows", "Android", "Web" });
+                    exportTargetList->setSelected(exportTargetIndex);
+                    exportTargetList->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE) { return false; }
+                        exportTargetIndex = uint32_t(ev.value);
+                        downloadArmed = false;
+                        exportPanelDirty = true;
+                        return false;
+                    });
+                }
+                if (exportBackendList) {
+                    exportBackendList->setOptions({ "vulkan", "d3d12", "d3d11" });
+                    const String b = exportBackendPick.empty() ? (hasProject && !project.exportBackend.empty() ? project.exportBackend.clone() : String(backendName())) : exportBackendPick.clone();
+                    exportBackendList->setSelected(b == "d3d12" ? 1 : b == "d3d11" ? 2 : 0);
+                    exportBackendList->setEventHandler([this](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CHANGE) { return false; }
+                        const char* names[3] = { "vulkan", "d3d12", "d3d11" };
+                        const size_t at = size_t(ev.value);
+                        exportBackendPick = at < 3 ? names[at] : "vulkan";
+                        return false;
+                    });
+                }
+                for (const char* id : { "export-run", "export-cancel", "export-page", "export-download", "export-download-run" }) {
+                    ui::Element* b = root.find(id);
+                    if (!b) { continue; }
+                    const char* which = id + 7;   // run·cancel·page·download·download-run(글자 상수 — 처리기가 쥠)
+                    b->setEventHandler([this, which](ui::Element&, const ui::Event& ev) {
+                        if (ev.type != ui::EventType::CLICK) { return false; }
+                        const bool place = exportTargetIndex != 0;
+                        const char* page = exportTargetIndex == 1 ? ExportTargets::ANDROID_PAGE : ExportTargets::WEB_PAGE;
+                        const String& command = exportTargetIndex == 1 ? settings.downloadAndroid : settings.downloadWeb;
+                        if (std::strcmp(which, "run") == 0) {
+                            if (place) { noticeText = "Not implemented yet"; }
+                            else { exportWanted = true; }
+                        }
+                        else if (std::strcmp(which, "cancel") == 0) {
+                            if (exporting) {
+                                exporter.cancel();
+                                LOGWITH("[tool] export: cancel");
+                            }
+                        }
+                        else if (!place) { noticeText = "Export: Windows needs no download"; }
+                        else if (std::strcmp(which, "page") == 0) {
+                            if (!ExportTargets::openPage(page)) { LOGERROR("[tool] export: cannot open", page); }
+                        }
+                        else if (std::strcmp(which, "download") == 0) {
+                            // 명령줄을 먼저 보이고, 「Run download」를 눌러야 돎(몰래 받지 않음)
+                            downloadArmed = true;
+                            if (exportCommand) { exportCommand->setText("Run download runs: " + command); }
+                        }
+                        else if (!downloadArmed) { noticeText = "Download first shows the command line"; }
+                        else if (downloadRunning) { LOGWARN("[tool] export: a download is running"); }
+                        else {
+                            String reason;
+                            if (download.start("cmd.exe /d /c " + command, project.folder.empty() ? GameBuild::exeFolder() : project.folder.clone(), &reason)) {
+                                downloadRunning = true;
+                                downloadArmed = false;
+                                LOGWITH("[tool] export: download", command);
+                            }
+                            else { LOGERROR("[tool] export: download", command, reason); }
+                        }
+                        return false;
+                    });
+                }
+
                 // ---- 노드 트리: 고르기 → 인스펙터, Del·단추 → 빼기, 끌어 놓기 → 옮기기 ----
                 tree->setEventHandler([this](ui::Element&, const ui::Event& ev) {
                     if (ev.type == ui::EventType::CHANGE) {
@@ -2715,6 +2814,141 @@ namespace yr::tool {
                         }
                     }
                 }
+                // ---- 내보내기(T8): 정리(T6, 이 스레드 — 장 문서를 씀) → 사슬(스레드) ----
+                const bool exportCli = !gArgs.exportTarget.empty();
+                auto exportLine = [exportCli](ExportChain::Step step, ExportChain::Result result, const String& detail, const char* error) {
+                    if (!exportCli) { return; }
+                    Json j = Json{ { "op", "export" }, { "step", ExportChain::stepName(step) }, { "result", ExportChain::resultName(result) }, { "detail", detail.cStr() } };
+                    if (error) { j["error"] = error; }
+                    ResultOut::write(j.dump());
+                };
+                if (exportWanted) {
+                    exportWanted = false;
+                    const String backend = !exportBackendPick.empty() ? exportBackendPick.clone()
+                        : hasProject && !project.exportBackend.empty() ? project.exportBackend.clone() : String(backendName());
+                    String error, stage;
+                    const std::filesystem::path assetsDir = std::filesystem::u8path(hasProject ? project.assetsPath().cStr() : "");
+                    if (hasProject) {
+                        stage = project.firstStage.clone();
+                        if (stage.empty() && doc->isOpen()) {
+                            std::filesystem::path sp = std::filesystem::u8path(doc->path().cStr());
+                            if (sp.is_absolute()) { sp = sp.lexically_relative(assetsDir); }
+                            stage = String(sp.generic_u8string().c_str());
+                        }
+                        if (stage.empty() && exportCli) { stage = gArgs.stage.clone(); }
+                    }
+                    if (!hasProject) { error = "open a project first"; }
+                    else if (exporting) { error = "an export is already running"; }
+                    else if (backend != "vulkan" && backend != "d3d12" && backend != "d3d11") { error = "unknown backend " + backend; }
+                    else if (stage.empty()) { error = "no first stage: set firstStage in the project file or open a stage"; }
+                    else if (GameBuild::engineSource().empty()) { error = "this tool does not know its engine source (YR_ENGINE_SOURCE_ROOT)"; }
+                    // 모든 장 정리(T6): 열린 장은 그 문서로, 저널이 있는 다른 장은 잠깐 쓰는 문서로(같은 씬에 놓였다가 곧 수거)
+                    uint32_t consolidated = 0;
+                    if (error.empty()) {
+                        if (doc->isOpen() && doc->consolidate(&error)) { ++consolidated; }
+                        for (const String& f : doc->listFiles(".yrstage")) {
+                            if (!error.empty()) { break; }
+                            const String abs((assetsDir / std::filesystem::u8path(f.cStr())).lexically_normal().u8string().c_str());
+                            std::error_code ec;
+                            if (!std::filesystem::exists(std::filesystem::u8path(StageJournal::pathFor(abs).cStr()), ec)) { continue; }
+                            if (doc->isOpen() && std::filesystem::u8path(doc->journalPath().cStr()).lexically_normal() == std::filesystem::u8path(StageJournal::pathFor(abs).cStr()).lexically_normal()) { continue; }
+                            StageDoc scratch;
+#if defined(YR_ENGINE_DLL)
+                            const GameParts parts = game.parts();
+#else
+                            const GameParts parts = &yr::game::registerParts;
+#endif
+                            String why;
+                            if (!scratch.create(&view->scene(), assets.get(), parts)) { why = "stage registry"; }
+                            else {
+                                scratch.setAssetsDir(project.assetsPath());
+                                if (scratch.open(f, &why) && scratch.consolidate(&why)) { ++consolidated; }
+                            }
+                            if (!why.empty()) { error = f + ": " + why; }
+                        }
+                    }
+                    if (!error.empty()) {
+                        LOGERROR("[tool] export:", error);
+                        noticeText = "Export failed: " + error;
+                        exportLine(ExportChain::Step::CONSOLIDATE, ExportChain::Result::FAILED, error, nullptr);
+                        exportLine(ExportChain::Step::DONE, ExportChain::Result::FAILED, error, nullptr);
+                        if (exportCli) {
+                            exportFailed = true;
+                            close();
+                            return;
+                        }
+                    }
+                    else {
+                        exportLine(ExportChain::Step::CONSOLIDATE, ExportChain::Result::OK, String::number(consolidated) + " stage(s)", nullptr);
+                        ExportChain::Plan plan;
+                        plan.assets = project.assetsPath();
+                        plan.source = project.sourcePath();
+                        plan.code = project.codePath();
+                        plan.exportDir = exportCli && !gArgs.exportOut.empty()
+                            ? String(std::filesystem::absolute(std::filesystem::u8path(gArgs.exportOut.cStr())).lexically_normal().u8string().c_str())
+                            : project.exportPath();
+                        plan.name = project.name.clone();
+                        plan.exeName = ExportChain::exeName(project.name);
+                        plan.stage = stage.clone();
+                        plan.backend = backend.clone();
+                        plan.build = String((std::filesystem::u8path(project.folder.cStr()) / "build" / std::filesystem::u8path(("export-" + backend).cStr())).u8string().c_str());
+                        plan.engineSource = GameBuild::engineSource();
+                        plan.visualStudio = settings.visualStudio.clone();
+                        plan.packSteps = project.packSteps.clone();
+                        exporter.start(plan);
+                        exporting = true;
+                        exportShownStep = ExportChain::Step::DONE;
+                        LOGWITH("[tool] export", project.name, "windows-" + backend, "->", plan.exportDir, "stage", stage);
+                    }
+                }
+                if (exporting) {
+                    Array<String> lines;
+                    Array<ExportChain::Event> events;
+                    const ExportChain::Result r = exporter.poll(&lines, &events);
+                    for (const String& l : lines) { LOGWITH(l); }
+                    for (const ExportChain::Event& e : events) { exportLine(e.step, e.result, e.detail, nullptr); }
+                    if (r == ExportChain::Result::RUNNING) {
+                        if (exporter.step() != exportShownStep) {
+                            exportShownStep = exporter.step();
+                            noticeText = String("Export: ") + ExportChain::stepName(exportShownStep);
+                        }
+                    }
+                    else {
+                        exporting = false;
+                        exportFailed = r != ExportChain::Result::OK;
+                        const String last = events.empty() ? String() : events.back().detail.clone();
+                        noticeText = r == ExportChain::Result::OK ? "Export: done " + last : r == ExportChain::Result::CANCELLED ? String("Export: cancelled") : "Export failed: " + last;
+                        if (exportStatus) { exportStatus->setText(noticeText); }
+                        if (exportCli) {
+                            close();
+                            return;
+                        }
+                    }
+                }
+                // 자리 대상의 감지·내려받기 출력(로그 패널)
+                if (exportPanelDirty && exportStatus) {
+                    exportPanelDirty = false;
+                    if (exportCommand) { exportCommand->setText(""); }
+                    if (exportTargetIndex == 0) { exportStatus->setText("Windows: one exe per backend into export/windows-<backend>"); }
+                    else {
+                        const ExportTargets::Found f = exportTargetIndex == 1 ? ExportTargets::android(ExportTargets::Probe::environment()) : ExportTargets::web(ExportTargets::Probe::environment());
+                        exportStatus->setText(f.found ? "Not implemented yet (" + f.detail + ")" : f.detail + " - Official page or Download");
+                    }
+                }
+                if (downloadRunning) {
+                    Array<String> got;
+                    download.drain(&got);
+                    for (const String& l : got) { LOGWITH("[download]", l); }
+                    int dcode = 0;
+                    if (download.finished(&dcode)) {
+                        downloadRunning = false;
+                        got.clear();
+                        download.drain(&got);
+                        for (const String& l : got) { LOGWITH("[download]", l); }
+                        LOGWITH("[tool] export: download exited with", dcode);
+                        exportPanelDirty = true;
+                    }
+                }
                 if (stopWanted) {
                     stopWanted = false;
                     if (gameRunning) {
@@ -2888,7 +3122,7 @@ namespace yr::tool {
                 continue;
             }
             if (s == "--settings" || s == "--size" || s == "--capture" || s == "--frames" || s == "--stage" || s == "--select" || s == "--pick" || s == "--batch"
-                || s == "--project") {
+                || s == "--project" || s == "--export" || s == "--backend" || s == "--out") {
                 if (!hasValue) {
                     a.error = s + " needs a value";
                     break;
@@ -2900,6 +3134,9 @@ namespace yr::tool {
                 }
                 else if (s == "--capture") { a.capture = std::move(v); }
                 else if (s == "--batch") { a.batch = std::move(v); }
+                else if (s == "--export") { a.exportTarget = std::move(v); }
+                else if (s == "--backend") { a.exportBackend = std::move(v); }
+                else if (s == "--out") { a.exportOut = std::move(v); }
                 else if (s == "--project") {
                     if (!a.project.empty()) { a.error = "two project paths: " + a.project + ", " + v; }
                     else { a.project = std::move(v); }
@@ -2937,17 +3174,55 @@ namespace yr::tool {
             else { a.error = "two project paths: " + a.project + ", " + s; }
         }
         // CLI·MCP(T7): 결과는 stdout 한 줄씩, 로그는 stderr(엔진 로그가 stdout 으로 나가므로 돌림)
-        const bool cli = !a.batch.empty() || a.attach || a.mcp;
+        const bool exporting = !a.exportTarget.empty();
+        const bool cli = !a.batch.empty() || a.attach || a.mcp || exporting || !a.exportBackend.empty() || !a.exportOut.empty();
         if (cli) { ResultOut::redirect(); }
+        if (a.error.empty()) {
+            // 내보내기(T8 P6): 헤드리스만 — MCP·--attach·파이프·캡처와 함께 쓰지 않음
+            if (exporting && (!a.batch.empty() || a.attach || a.mcp || !a.capture.empty())) { a.error = "--export runs alone (no --batch, --attach, --mcp, --capture)"; }
+            else if (exporting && a.exportTarget != "windows" && a.exportTarget != "android" && a.exportTarget != "web") { a.error = "bad --export " + a.exportTarget + " (windows, android or web)"; }
+            else if (!exporting && (!a.exportBackend.empty() || !a.exportOut.empty())) { a.error = "--backend and --out go with --export"; }
+            else if (exporting && !a.exportBackend.empty() && a.exportBackend != "vulkan" && a.exportBackend != "d3d12" && a.exportBackend != "d3d11") { a.error = "bad --backend " + a.exportBackend; }
+        }
         if (a.error.empty()) {
             if (a.attach && a.batch.empty()) { a.error = "--attach needs --batch <requests.jsonl | ->"; }
             else if (a.mcp && (!a.batch.empty() || a.attach || !a.capture.empty())) { a.error = "--mcp runs alone (no --batch, --attach, --capture)"; }
             else if (!a.batch.empty() && !a.capture.empty()) { a.error = "--batch and --capture do not go together (use op.capture)"; }
-            else if (cli && a.project.empty()) { a.error = "--batch, --attach and --mcp need --project <folder>"; }
+            else if (cli && a.project.empty()) { a.error = "--batch, --attach, --mcp and --export need --project <folder>"; }
         }
         if (cli && !a.error.empty()) {
             LOGERROR("[tool]", a.error);
             std::exit(2);
+        }
+        // 내보내기(T8 P6): 열린 툴이 이 프로젝트를 들고 있으면 거절(장 정리가 겹침 — 툴의 Export 창으로), 자리 대상은 감지만 하고 끝냄
+        if (exporting) {
+            auto line = [](const char* step, const char* result, const String& detail, const char* error) {
+                Json j = Json{ { "op", "export" }, { "step", step }, { "result", result }, { "detail", detail.cStr() } };
+                if (error) { j["error"] = error; }
+                ResultOut::write(j.dump());
+            };
+            Project p;
+            String detail;
+            const Project::Result pr = Project::open(a.project, &p, &detail);
+            if (pr != Project::Result::OK) {
+                LOGERROR("[tool] project:", a.project, Project::resultName(pr), detail);
+                std::exit(2);
+            }
+            PipeClient client;
+            if (client.connect(PipeServer::nameFor(p.folder), 300)) {
+                const String why = "the project is open in the tool: export from its Export window";
+                LOGERROR("[tool] --export:", why);
+                line("consolidate", "failed", why, "project_open");
+                line("done", "failed", why, "project_open");
+                std::exit(1);
+            }
+            if (a.exportTarget != "windows") {
+                const ExportTargets::Found f = a.exportTarget == "android" ? ExportTargets::android(ExportTargets::Probe::environment()) : ExportTargets::web(ExportTargets::Probe::environment());
+                const String why = "not implemented yet: " + a.exportTarget + " (" + f.detail + ")";
+                LOGERROR("[tool] --export:", why);
+                line("done", "failed", why, f.found ? "not_implemented" : "tools_missing");
+                std::exit(1);
+            }
         }
         // 열린 툴에 붙는 꼴(--attach, 툴이 떠 있는 --mcp): 창·GPU 없이 파이프로만 말하고 끝냄
         if (a.attach || a.mcp) {
@@ -3036,7 +3311,7 @@ namespace yr::tool {
         Context::callOnTerminate([flush] { delete flush; }, 0);
     }
 
-    bool Tool::interactive() { return gArgs.capture.empty() && gArgs.batch.empty() && !gArgs.mcp; }
+    bool Tool::interactive() { return gArgs.capture.empty() && gArgs.batch.empty() && !gArgs.mcp && gArgs.exportTarget.empty(); }
 
     int Tool::exitCode() {
         LOGWITH("[tool] debug alerts", debugAlertCount());

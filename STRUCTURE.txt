@@ -803,7 +803,7 @@ node TOOL_BASE
 
 node TOOL
   what  저작도구 엮기(yr_tool: 창·설정·하위 모듈을 엮는 뿌리)
-  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT TOOL_AUTOMATION UI_TEXT_INPUT FONT_ASSET LIT_ASSET PIPELINE_DESC TEXTURE_ASSET GPU_TEST_FRAME FUNCTION ALGORITHM
+  needs TOOL_BASE TOOL_EDIT TOOL_PROJECT TOOL_AUTOMATION TOOL_EXPORT UI_TEXT_INPUT FONT_ASSET LIT_ASSET PIPELINE_DESC TEXTURE_ASSET GPU_TEST_FRAME FUNCTION ALGORITHM
   file  tool/ouroboros/yr_tool.h tool/ouroboros/yr_tool.cpp tool/ouroboros/yr_tool_settings.*
   test  tool/capture
   # GPU_TEST_FRAME: 캡처가 tests/gpu/yr_gputest_image.h 를 씀
@@ -826,11 +826,17 @@ node TOOL_AUTOMATION
   file  tool/ouroboros/yr_tool_request.* tool/ouroboros/yr_tool_pipe.* tool/ouroboros/yr_tool_mcp.*
   test  tool/cli_mcp
 
+node TOOL_EXPORT
+  what  게임 내보내기(사슬·팩 단계·오래됨 알림·자리 대상 감지, T8 — 정적 Release 게임 exe 는 TOOL_HOST 의 내보낸 꼴)
+  needs TOOL_PROJECT PACK_FORMAT JSON MUTEX
+  file  tool/ouroboros/yr_tool_export.*
+  test  tool/export unit/export
+
 node TOOL_HOST
-  what  게임 호스트(yerm_host: 툴이 띄우는 게임 실행, T5 — 툴의 뷰·장·프로젝트를 다시 씀)
+  what  게임 호스트(yerm_host: 툴이 띄우는 게임 실행, T5 — 툴의 뷰·장·프로젝트를 다시 씀. T8 내보낸 게임 exe 의 몸통이기도)
   needs APP ENGINE_DLL TOOL_BASE TOOL_EDIT TOOL_PROJECT ASSET_MANAGER LIT_ASSET MESH_ASSET MODEL_ASSET PIPELINE_DESC TEXTURE_ASSET UI_CORE UI_RENDERER
   file  tool/ouroboros/host/yr_host.h tool/ouroboros/host/yr_host.cpp
-  test  tool/dynamic
+  test  tool/dynamic tool/export
 
 # ---------------------------------------------------------------- 외부(externals/) — 원본은 고치지 않음
 node GLFW

@@ -71,6 +71,21 @@
     <panel id="p-game" tab-title="Game" layout="column" clip="true" padding="4" gap="4">
       <log-list id="game-log" width="fill" height="fill"/>
     </panel>
+    <panel id="p-export" tab-title="Export" layout="column" clip="true" padding="6" gap="6">
+      <panel layout="row" width="fill" height="24" gap="6" align="stretch">
+        <text class="label" text-valign="center">Target</text>
+        <dropdown id="export-target" class="btn" width="110" focusable="true"/>
+        <text class="label" text-valign="center">Backend</text>
+        <dropdown id="export-backend" class="btn" width="90" focusable="true"/>
+        <button id="export-run" class="btn" focusable="true">Export</button>
+        <button id="export-cancel" class="btn" focusable="true">Cancel</button>
+        <button id="export-page" class="btn" focusable="true">Official page</button>
+        <button id="export-download" class="btn" focusable="true">Download</button>
+        <button id="export-download-run" class="btn" focusable="true">Run download</button>
+      </panel>
+      <text id="export-status" class="label" width="fill" height="20"/>
+      <text id="export-command" class="label" width="fill" height="20"/>
+    </panel>
   </panel>
   <menu id="menu"/>
 </ui>

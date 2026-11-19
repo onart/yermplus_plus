@@ -75,6 +75,7 @@ unit	debugalert	-	-	-	-	-	-	-	-	-
 unit	depthload	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함(도구 실행 파일을 씀)
 unit	framestats	-	-	-	-	-	-	-	-	-
 unit	journal	-	-	-	-	-	-	-	-	장 저널 파일(T6 — StageJournal 만)
+unit	export	-	-	-	-	-	-	-	-	게임 내보내기(T8 — 사슬의 정적 일·감지·프로젝트 칸)
 unit	inttex	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함
 unit	raymask	-	-	-	-	-	-	-	-	-
 unit	sharedptr	-	-	-	-	-	-	-	-	-
@@ -95,4 +96,5 @@ tool	capture	-	-	-	-	-	-	-	-	툴 캡처(T1~T3): 레이아웃 × 툴 백엔드 �
 tool	hot_reload	-	-	-	-	-	-	-	-	툴 다시 읽기(T4), 백엔드 셋
 tool	cli_mcp	-	-	-	-	-	-	-	-	툴 CLI·파이프·MCP(T7), vulkan
 tool	journal	-	-	-	-	-	-	-	-	툴 장 저널(T6): 저장 = 이어 붙이기·다시 하기·거꾸로 줄·정리·바뀜 신호, vulkan
+tool	export	-	-	-	-	-	-	-	-	툴 게임 내보내기(T8): --export → 산출 폴더·내보낸 exe 캡처·다시 내보내기·실패 그대로, vulkan(VS 필요, 첫 회 엔진 Release 빌드 수 분)
 tool	dynamic	-	-	-	-	-	-	-	manual	툴 동적 꼴(T5) — windows-dynamic-debug 빌드와 VS 게임 빌드가 있어야 함

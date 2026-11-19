@@ -5,6 +5,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_camera.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_command.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_game.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_journal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_project.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_stage.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../yr_tool_view.cpp

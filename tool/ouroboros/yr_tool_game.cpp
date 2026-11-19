@@ -278,6 +278,14 @@ namespace yr::tool {
         return String(fs::path(buffer).parent_path().u8string().c_str());
     }
 
+    String GameBuild::engineSource() {
+#ifdef YR_ENGINE_SOURCE_ROOT
+        return String(YR_ENGINE_SOURCE_ROOT);
+#else
+        return String();
+#endif
+    }
+
     bool GameBuild::start(const Plan& plan) {
         if (result_ == Result::RUNNING) { return false; }
         if (thread_.joinable()) { thread_.join(); }
@@ -286,8 +294,10 @@ namespace yr::tool {
             LockGuard<Mutex> lock(mutex_);
             lines_.clear();
             pendingDetail_.clear();
+            pendingSymbols_.clear();
         }
         detail_.clear();
+        symbols_.clear();
         result_ = Result::RUNNING;
         thread_ = std::thread([this, plan] { run(plan); });
         return true;
@@ -301,6 +311,7 @@ namespace yr::tool {
         if (r != Result::RUNNING) {
             if (thread_.joinable()) { thread_.join(); }
             detail_ = pendingDetail_.clone();
+            symbols_ = pendingSymbols_.clone();
         }
         return r;
     }
@@ -315,10 +326,11 @@ namespace yr::tool {
             LockGuard<Mutex> lock(mutex_);
             lines_.pushBack(std::move(line));
         };
-        auto finish = [this](Result r, String detail) {
+        auto finish = [this](Result r, String detail, String symbols = String()) {
             {
                 LockGuard<Mutex> lock(mutex_);
                 pendingDetail_ = std::move(detail);
+                pendingSymbols_ = std::move(symbols);
             }
             result_ = r;
         };
@@ -411,11 +423,16 @@ namespace yr::tool {
             return s;
         };
         const String q = "\"";
+        const bool exporting = !plan.exportCode.empty();
+        // 내보내기 판(T8 P2): 엔진 리포를 정적 꼴로 구성하고 게임 exe 대상 하나만
+        const String extra = exporting
+            ? " " + q + "-DYERM_EXPORT_CODE=" + slash(plan.exportCode.clone()) + q + " " + q + "-DYERM_EXPORT_NAME=" + plan.exportName + q + " -DYERM_ENGINE_DLL=OFF -DYERM_EXPORT_BACKEND=" + plan.backend
+            : " " + q + "-DYERM_ENGINE_DIR=" + slash(plan.engineDir.clone()) + q;
         const String command = "cmd.exe /d /s /c \"" + q + String(vcvars.u8string().c_str()) + q + " >nul && set \"VSLANG=1033\" && "
             + q + String(cmake.u8string().c_str()) + q + " -S " + q + slash(plan.code.clone()) + q + " -B " + q + slash(plan.build.clone()) + q + " -G Ninja"
             + " " + q + "-DCMAKE_MAKE_PROGRAM=" + slash(String(ninja.u8string().c_str())) + q + " -DCMAKE_BUILD_TYPE=" + plan.config
-            + " " + q + "-DYERM_ENGINE_DIR=" + slash(plan.engineDir.clone()) + q + " -DYERM_BACKENDS=" + plan.backend
-            + " && " + q + String(cmake.u8string().c_str()) + q + " --build " + q + slash(plan.build.clone()) + q + "\"";
+            + extra + " -DYERM_BACKENDS=" + plan.backend
+            + " && " + q + String(cmake.u8string().c_str()) + q + " --build " + q + slash(plan.build.clone()) + q + (exporting ? " --target yerm_export_game" : "") + "\"";
         int code = 0;
         if (!runChild(command, plan.code, nullptr, &code)) {
             finish(Result::FAILED, "stopped");
@@ -423,6 +440,24 @@ namespace yr::tool {
         }
         if (code != 0) {
             finish(Result::FAILED, "exit code " + String::number(code));
+            return;
+        }
+        if (exporting) {
+            // 결과 파일: 첫 줄 exe, 둘째 줄 PDB(ouroboros.cmake 의 yr_add_game_exe 가 씀)
+            std::ifstream f(fs::u8path(plan.build.cStr()) / "yerm_export_game.txt");
+            String got[2];
+            for (String& g : got) {
+                std::string l;
+                std::getline(f, l);
+                g = String(l.data(), l.size());
+                while (!g.empty() && (g.back() == '\r' || g.back() == ' ')) { g.popBack(); }
+            }
+            if (got[0].empty() || !fs::is_regular_file(fs::u8path(got[0].cStr()), ec)) {
+                finish(Result::FAILED, "no game exe (yerm_export_game.txt)");
+                return;
+            }
+            if (!got[1].empty() && !fs::is_regular_file(fs::u8path(got[1].cStr()), ec)) { got[1].clear(); }
+            finish(Result::OK, std::move(got[0]), std::move(got[1]));
             return;
         }
         std::ifstream f(fs::u8path(plan.build.cStr()) / fs::u8path(("yerm_game_" + plan.backend + ".txt").cStr()));

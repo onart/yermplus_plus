@@ -56,7 +56,7 @@ namespace yr::tool {
         static constexpr int VERSION = 1;
         static constexpr size_t MAX_RECENT = 10;
         /// 패널 이름(배치에 꼭 하나씩).
-        static constexpr const char* PANELS[5] = { "tree", "inspector", "viewport", "log", "game" };
+        static constexpr const char* PANELS[6] = { "tree", "inspector", "viewport", "log", "game", "export" };
 
         /// 창의 보통(최대화·전체 화면 창 아닌) 사각형. x·y 는 positioned 일 때만 뜻이 있음(없으면 자리는 OS 가 정함).
         int width = 1600, height = 900;
@@ -96,6 +96,11 @@ namespace yr::tool {
         uint32_t journalSuggestLines = 500;
         /// 게임 빌드(spec-17 T5 P5·P7): VS 설치 폴더 덮어쓰기("visualStudio" — 비면 vswhere 로 엔진과 같은 MSVC 판을 찾음).
         String visualStudio;
+        /// 내보내기 자리 대상의 내려받기 명령줄(spec-17 T8 P6 "download":{"android","web"} — 사람이 「Run download」를 눌러야 cmd.exe /c 로 돎).
+        String downloadAndroid = DEFAULT_DOWNLOAD_ANDROID, downloadWeb = DEFAULT_DOWNLOAD_WEB;
+        static constexpr const char* DEFAULT_DOWNLOAD_ANDROID =
+            "curl.exe -L -o \"%USERPROFILE%\\Downloads\\commandlinetools-win_latest.zip\" https://dl.google.com/android/repository/commandlinetools-win-13114758_latest.zip";
+        static constexpr const char* DEFAULT_DOWNLOAD_WEB = "git clone https://github.com/emscripten-core/emsdk.git \"%USERPROFILE%\\emsdk\"";
 
         Settings();
         /// 기본 배치: 왼쪽 tree | (가운데 viewport 위·log 아래 — log 와 game 탭) | 오른쪽 inspector.

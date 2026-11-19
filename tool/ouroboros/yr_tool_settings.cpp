@@ -42,6 +42,7 @@ namespace yr::tool {
         centre->second = makeUnique<DockNode>();
         centre->second->panels.pushBack("log");
         centre->second->panels.pushBack("game");
+        centre->second->panels.pushBack("export");
         return top;
     }
 
@@ -226,6 +227,18 @@ namespace yr::tool {
                 if (v.isString()) { visualStudio = v.asString(); }
                 else { issues->pushBack("visualStudio"); }
             }
+            else if (key == "download") {
+                // android·web(빈 글 아닌 글) 둘만, 빠진 것은 기본
+                bool ok = v.isObject();
+                for (size_t k = 0; ok && k < v.size(); ++k) {
+                    ok = (v.keyAt(k) == "android" || v.keyAt(k) == "web") && v.at(k).isString() && v.at(k).asString()[0] != '\0';
+                }
+                if (ok) {
+                    if (v.contains("android")) { downloadAndroid = v["android"].asString(); }
+                    if (v.contains("web")) { downloadWeb = v["web"].asString(); }
+                }
+                else { issues->pushBack("download"); }
+            }
             else if (key == "external") {
                 const bool ok = v.isObject() && v.size() == 2 && v.contains("accept") && v["accept"].isBool() && v.contains("humanWaitSeconds")
                     && v["humanWaitSeconds"].isNumber() && v["humanWaitSeconds"].asDouble() >= 0.0 && v["humanWaitSeconds"].asDouble() <= 600.0;
@@ -286,7 +299,7 @@ namespace yr::tool {
                     else { ok = false; }
                 }
                 if (ok) {
-                    // 빠진 패널은 첫 tabs(깊이 우선)의 끝에. game(T5 에서 생김)은 log 가 든 tabs 의 끝에
+                    // 빠진 패널은 첫 tabs(깊이 우선)의 끝에. game(T5)·export(T8)는 log 가 든 tabs 의 끝에
                     DockNode* firstTabs = nullptr;
                     DockNode* logTabs = nullptr;
                     Array<DockNode*> walk{ top.get() };
@@ -304,7 +317,7 @@ namespace yr::tool {
                     }
                     for (const char* p : PANELS) {
                         if (yr::find(seen.begin(), seen.end(), p) != seen.end()) { continue; }
-                        DockNode* into = String(p) == "game" && logTabs ? logTabs : firstTabs;
+                        DockNode* into = (String(p) == "game" || String(p) == "export") && logTabs ? logTabs : firstTabs;
                         into->panels.pushBack(p);
                     }
                     layout = std::move(top);
@@ -387,6 +400,7 @@ namespace yr::tool {
         j["hotReload"] = hotReload;
         j["journal"] = Json{ { "suggestLines", journalSuggestLines } };
         j["visualStudio"] = visualStudio.cStr();
+        j["download"] = Json{ { "android", downloadAndroid.cStr() }, { "web", downloadWeb.cStr() } };
         return j.dump(2) + "\n";
     }
 
