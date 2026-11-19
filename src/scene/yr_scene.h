@@ -162,6 +162,8 @@
 //           (probeAmbientOcclusionViewSet: 프로브 판의 클립맵 뒤에 가림 6, 비교 7 · 선형 8 · 점 9 — light_layout.glsl 표)을 만들고, record 는
 //           머티리얼의 그 종류가 AO 판을 쓰면(Material::setAmbientOcclusionViewSet) 그 판으로 그립니다(동적 번호는 보통 판과 같음). 판이 없으면
 //           그 항목을 그리지 않습니다. 가림은 픽셀 그대로 읽으므로 AO 판으로 그리는 패스는 노드 입력과 같은 크기여야 합니다(감지하지 않음).
+//   SSR     화면 공간 반사(spec-09c RT4e, yr_screen_reflection.h). 윗단이 보기에 노드를 줍니다(setScreenSpaceReflection, 보기 하나에 하나).
+//           보기 갱신이 SSAO 와 같이 세트 1 버퍼·칸·끊긴 프레임을 노드에 줍니다. 읽는 판은 RT4e-b.
 //   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
 //           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
 //           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
@@ -197,6 +199,7 @@ namespace yr {
     class ProbeGI;
     class RayShadowMask;
     class AmbientOcclusion;
+    class ScreenSpaceReflection;
 
     /// TLAS 인스턴스 마스크(머리말 "광선", spec-09d 축 6). 그림자 광선(마스크 패스·ray query 인라인 판)은 OPAQUE 만, 프로브 GI 광선은 0xFF.
     constexpr uint8_t SCENE_RAY_MASK_OPAQUE = 0x01;
@@ -1234,6 +1237,10 @@ namespace yr {
         /// 소멸하면 스스로 뗍니다. 다음 보기 갱신부터 노드에 세트 1 버퍼를 줍니다.
         void setAmbientOcclusion(AmbientOcclusion* ao);
         AmbientOcclusion* getAmbientOcclusion() const noexcept { return ambientOcclusion; }
+        /// SSR 노드(머리말 "SSR", yr_screen_reflection.h). nullptr 이면 뗍니다. 다른 보기에 붙은 노드는 그 보기에서 떼어 옵니다. 노드가 먼저
+        /// 소멸하면 스스로 뗍니다. 다음 보기 갱신부터 노드에 세트 1 버퍼를 줍니다.
+        void setScreenSpaceReflection(ScreenSpaceReflection* ssr);
+        ScreenSpaceReflection* getScreenSpaceReflection() const noexcept { return screenSpaceReflection; }
         /// 세트 1 AO 판(머리말 "SSAO"). 노드가 없거나 출력이 없거나 만들지 못했으면 빈 핸들.
         const ShaderResourceSet& ambientOcclusionViewSet() const noexcept { return aoSet; }
         /// 세트 1 프로브+AO 판(머리말 "SSAO"). AO 판이나 프로브 판이 없으면 빈 핸들.
@@ -1386,6 +1393,7 @@ namespace yr {
         ShaderResourceSet probeAoSet;        // 세트 1 프로브+AO 판(probeAmbientOcclusionViewSet)
         const detail::GfxObject* probeAoHandles[19]{};
         bool aoAlerted = false;             // AO 판 생성 실패 알림을 한 번만
+        ScreenSpaceReflection* screenSpaceReflection = nullptr;   // setScreenSpaceReflection
         ShaderResourceSet rayMaskSet;        // 세트 1 마스크 판(rayShadowMaskViewSet)
         const detail::GfxObject* rayMaskHandles[6]{};   // 마스크 판에 든 핸들(바뀌면 다시 만듦)
         ShaderResourceSet rayMaskClusterSet; // 세트 1 forward+ 마스크 판(rayShadowMaskClusterViewSet)

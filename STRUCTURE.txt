@@ -505,7 +505,7 @@ node DEPTH_PYRAMID
   what  깊이 피라미드(DepthPyramid, RT4c) — MIPS 꼴(컴퓨트)·ATLAS 꼴(수준 타깃 사슬 + 아틀라스), 읽기 계약 depth_pyramid.glsl
   needs COMPUTE TONEMAP LOG   # TONEMAP: 전체 화면 정점 셰이더 tonemap.vert
   file  src/scene/yr_depth_pyramid.h src/scene/yr_depth_pyramid.cpp src/shaders/scene/depth_pyramid*
-  test  gpu/depthpyramid
+  test  gpu/depthpyramid gpu/depthpyramid_nearest
 
 node AMBIENT_OCCLUSION
   what  SSAO(AmbientOcclusion, RT4d) — GTAO 반 해상도 → 깊이 가중 흐림 → 시간 누적 → 깊이 인식 업샘플, 읽는 쪽(Lit AO 판·ScreenSpaceComposite, RT4d-b)
@@ -515,6 +515,13 @@ node AMBIENT_OCCLUSION
   sym   src/scene/yr_lit.cpp ScreenSpaceComposite::*
   sym   src/scene/yr_scene.cpp View3D::setAmbientOcclusion
   test  gpu/ssao gpu/ssaolit gpu/ssaolit_deferred gpu/ssaolit_probe gpu/ssaolit_deferred_probe
+
+node SCREEN_REFLECTION
+  what  SSR(ScreenSpaceReflection, RT4e) — NEAREST 피라미드 Hi-Z 걷기 반 해상도 → 시간 누적 → 거칠기 흐림·깊이 인식 업샘플
+  needs SCENE TEMPORAL DEPTH_PYRAMID DEFERRED VIEW_RAY TONEMAP LOG   # DEFERRED: gbuffer.glsl, TONEMAP: tonemap.vert, TEMPORAL: TemporalHistory·TemporalAAMotion
+  file  src/scene/yr_screen_reflection.h src/scene/yr_screen_reflection.cpp src/shaders/scene/ssr_*
+  sym   src/scene/yr_scene.cpp View3D::setScreenSpaceReflection
+  test  gpu/ssr
 
 node LIT_ASSET
   what  AssetLoader<LitMaterial>·빌트인 Lit 기술 파일(lit.yrpipe)

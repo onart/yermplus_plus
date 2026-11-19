@@ -14,5 +14,6 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_temporal.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_depth_pyramid.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ambient_occlusion.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_screen_reflection.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_unlit.cpp
 )

@@ -7,6 +7,8 @@
 //   그림  depthpyramid_show_main.glsl 머리 참고: 수준 k 를 x = 앞 수준 너비 합부터 늘어놓음, 색 = (깊이, 1, 수준 / 16, 1).
 //   검사  모든 수준 텍셀이 CPU 피라미드(가장 먼 = 최소, 홀수 축 마지막 텍셀은 3 칸)와 정확히 같음(값은 반정밀도로 정확), 수준 밖 0,
 //         levelCount·levelRect·memorySize. setup 에서 setSource 를 빈 핸들 → 다시 원본으로 불러 놓기·다시 짓기 길도 지납니다.
+//   판    환경 YR_DEPTHPYRAMID=nearest 면 DepthPyramidReduce::NEAREST(가장 가까운 = 최대, RT4e) — CPU 피라미드도 최대. 무늬의 칸마다 최대는 왼쪽
+//         위라 홀수 축 덧 텍셀 규칙은 이 판에서 잡히지 않습니다(두 판이 같은 셰이더 본문 — FARTHEST 판이 잡음).
 #include "yr_gputest.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
@@ -18,6 +20,7 @@
 #include "depthpyramid_show_atlas_frag_yrsh.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_unique_ptr.h"
 
@@ -70,7 +73,10 @@ namespace yr {
                 fillRecorder.pipeline = &fillPipe;
                 const Texture source = depthPass.depthTarget();
                 // 피라미드: 만들기 → 원본 → 빈 원본(놓기) → 다시 원본(다시 짓기)
-                if (!pyramid.create()) { YR_LOG("[depthpyramid] create (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                const char* reduceEnv = std::getenv("YR_DEPTHPYRAMID");
+                nearest = reduceEnv && std::strcmp(reduceEnv, "nearest") == 0;
+                if (reduceEnv && !nearest) { YR_LOG("[depthpyramid] unknown YR_DEPTHPYRAMID=%s\n", reduceEnv); return false; }
+                if (!pyramid.create(nearest ? DepthPyramidReduce::NEAREST : DepthPyramidReduce::FARTHEST)) { YR_LOG("[depthpyramid] create (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 const bool firstOk = pyramid.setSource(source);
                 const bool releasedOk = pyramid.setSource(Texture()) && !pyramid.texture() && pyramid.levelCount() == 0;
                 const bool againOk = pyramid.setSource(source);
@@ -154,11 +160,11 @@ namespace yr {
                     lv[k].resize(w * h);
                     for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) {
                         const uint32_t ex = (x == w - 1 && (pw & 1u)) ? 2u : 1u, ey = (y == h - 1 && (ph & 1u)) ? 2u : 1u;
-                        float m = 2.0f;
+                        float m = nearest ? -1.0f : 2.0f;
                         for (uint32_t dy = 0; dy <= ey; ++dy) for (uint32_t dx = 0; dx <= ex; ++dx) {
                             const uint32_t sx = x * 2 + dx < pw ? x * 2 + dx : pw - 1, sy = y * 2 + dy < ph ? y * 2 + dy : ph - 1;
                             const float t = lv[k - 1][sy * pw + sx];
-                            if (t < m) { m = t; }
+                            if (nearest ? t > m : t < m) { m = t; }
                         }
                         lv[k][y * w + x] = m;
                     }
@@ -207,6 +213,7 @@ namespace yr {
 
             PassGraph* node = nullptr;
             uint32_t W = 0, H = 0;
+            bool nearest = false;   // YR_DEPTHPYRAMID=nearest(머리말 "판")
             ShaderModule vert, fill, showFrag;
             Pipeline fillPipe, show;
             Sampler pointSampler;

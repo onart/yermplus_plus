@@ -4,6 +4,7 @@
 #include "yr_probe_gi.h"
 #include "yr_ray_shadow_mask.h"
 #include "yr_ambient_occlusion.h"
+#include "yr_screen_reflection.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -1088,6 +1089,7 @@ namespace yr {
         if (probeGI) { probeGI->view = nullptr; }
         if (rayShadowMask) { rayShadowMask->view = nullptr; }
         if (ambientOcclusion) { ambientOcclusion->view = nullptr; }
+        if (screenSpaceReflection) { screenSpaceReflection->view = nullptr; }
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             Array<View3D*>& v = l.scene->views;
@@ -1223,6 +1225,14 @@ namespace yr {
         for (const detail::GfxObject*& h : aoHandles) { h = nullptr; }
         probeAoSet = ShaderResourceSet();
         for (const detail::GfxObject*& h : probeAoHandles) { h = nullptr; }
+    }
+
+    void View3D::setScreenSpaceReflection(ScreenSpaceReflection* r) {
+        if (r == screenSpaceReflection) { return; }
+        if (screenSpaceReflection) { screenSpaceReflection->view = nullptr; }
+        if (r && r->view) { r->view->setScreenSpaceReflection(nullptr); }
+        screenSpaceReflection = r;
+        if (r) { r->view = this; }
     }
 
     void View3D::setRayShadowMask(RayShadowMask* m) {
@@ -2500,6 +2510,8 @@ namespace yr {
 
         // 8h. SSAO(머리말 "SSAO"): 노드에 세트 1 버퍼·첫 씬의 첫 조합 칸·끊김을 줍니다(노드는 그 프레임에만 돎).
         if (ambientOcclusion) { ambientOcclusion->update(set ? buffer : UniformBuffer(), 0, probeCut); }
+        // 8h-2. SSR(머리말 "SSR"): SSAO 와 같음.
+        if (screenSpaceReflection) { screenSpaceReflection->update(set ? buffer : UniformBuffer(), 0, probeCut); }
 
         // 8i. AO 판(머리말 "SSAO"): 노드 출력(가림) + 노드의 점 샘플러를 보통 판·프로브 판 뒤에 붙인 것. 든 핸들이 바뀌면 다시 만듭니다.
         const bool aoReady = ambientOcclusion && set && atlas && shadowSampler && ambientOcclusion->outputTexture && ambientOcclusion->pointSampler;

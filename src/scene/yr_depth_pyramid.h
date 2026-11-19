@@ -1,8 +1,9 @@
 #ifndef YR_DEPTH_PYRAMID_H_
 #define YR_DEPTH_PYRAMID_H_
 
-// 깊이 피라미드(Hi-Z, spec-09c RT4c Q6): 깊이 텍스처의 수준 사슬. 텍셀마다 그 아래 영역에서 가장 먼 깊이(역 Z 라 최소 저장 깊이)를 모읍니다
-// (가림·SSR 둘 다 이 쪽이 보수적). SSR(RT4e)·뒤의 GPU 가림(백로그 I)이 읽습니다.
+// 깊이 피라미드(Hi-Z, spec-09c RT4c Q6): 깊이 텍스처의 수준 사슬. 텍셀마다 그 아래 영역의 깊이를 하나로 모읍니다 — 모으기 방향은 create 의
+// DepthPyramidReduce(사용자 2026-11-19): FARTHEST(기본) = 가장 먼 깊이(역 Z 라 최소 저장 깊이, 뒤의 GPU 가림(백로그 I)에 보수적), NEAREST =
+// 가장 가까운 깊이(최대, SSR(RT4e)의 Hi-Z 걷기 — 칸의 모든 면보다 광선이 앞에 있을 때만 건너뜀). 아래 "가장 먼"은 NEAREST 면 "가장 가까운".
 //
 //   수준    수준 0 = 원본과 같은 크기, 수준 k = 앞 수준의 반(축마다 max(1, 앞 >> 1)), 두 축이 모두 1 이 될 때까지(levelCount =
 //           floor(log2(max(너비, 높이))) + 1). 수준 k 의 텍셀 (x, y) 는 앞 수준의 (2x, 2y)~(2x + 1, 2y + 1) 의 최소이고, 앞 수준의 그 축이
@@ -42,6 +43,12 @@ namespace yr {
         ATLAS,
     };
 
+    /// 모으기 방향(머리말 첫 줄).
+    enum class DepthPyramidReduce : uint8_t {
+        FARTHEST,
+        NEAREST,
+    };
+
     /// 수준 하나의 자리(텍셀). MIPS 는 (0, 0, 수준 크기), ATLAS 는 아틀라스 안 사각형.
     struct DepthPyramidRect {
         uint32_t x = 0, y = 0, width = 0, height = 0;
@@ -58,11 +65,14 @@ namespace yr {
         DepthPyramid(const DepthPyramid&) = delete;
         DepthPyramid& operator=(const DepthPyramid&) = delete;
 
-        /// 꼴을 정하고(머리말 "꼴") 셰이더·샘플러를 만듭니다. 이미 만들었으면 true. 실패면 알린 뒤 false(DEVICE_LOST 는 조용히).
-        bool create();
+        /// 꼴을 정하고(머리말 "꼴") 모으기 방향의 셰이더·샘플러를 만듭니다. 이미 같은 방향으로 만들었으면 true, 다른 방향이면 알린 뒤 false.
+        /// 실패면 알린 뒤 false(DEVICE_LOST 는 조용히).
+        bool create(DepthPyramidReduce reduce = DepthPyramidReduce::FARTHEST);
         bool isCreated() const noexcept { return static_cast<bool>(pointSampler); }
         /// 꼴(create 전이면 MIPS).
         DepthPyramidLayout layout() const noexcept { return pyramidLayout; }
+        /// 모으기 방향(create 전이면 FARTHEST).
+        DepthPyramidReduce reduce() const noexcept { return pyramidReduce; }
 
         /// 원본 깊이(머리말 "입력"). 빈 핸들이면 자원을 놓고 돌지 않습니다. 만들기 전이면 알린 뒤 false. 크기가 처음이거나 바뀌면 자원을
         /// 새로 만들고(핸들이 바뀜), 만들지 못하면 false(Graphics::lastResult·lastReason, 자원 없음 — 돌지 않음).
@@ -99,6 +109,7 @@ namespace yr {
         void recordAtlas(RenderPass& pass);
 
         DepthPyramidLayout pyramidLayout = DepthPyramidLayout::MIPS;
+        DepthPyramidReduce pyramidReduce = DepthPyramidReduce::FARTHEST;
         Texture source;
         Texture pyramid;
         uint32_t width = 0, height = 0, levels = 0;

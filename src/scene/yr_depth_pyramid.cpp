@@ -4,6 +4,8 @@
 #include "scene/depth_pyramid_copy_comp_yrsh.h"
 #include "scene/depth_pyramid_reduce_comp_yrsh.h"
 #include "scene/depth_pyramid_reduce_frag_yrsh.h"
+#include "scene/depth_pyramid_reduce_nearest_comp_yrsh.h"
+#include "scene/depth_pyramid_reduce_nearest_frag_yrsh.h"
 #include "scene/depth_pyramid_atlas_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
 
@@ -15,14 +17,20 @@ namespace yr {
     // 수준 노드(levelNodes·atlasNode)는 이 노드의 선행이라 그 소멸자가 연결을 끊습니다(멤버가 이 노드보다 먼저 소멸).
     DepthPyramid::~DepthPyramid() = default;
 
-    bool DepthPyramid::create() {
-        if (isCreated()) { return true; }
+    bool DepthPyramid::create(DepthPyramidReduce reduce) {
+        if (isCreated()) {
+            if (reduce != pyramidReduce) { YR_DEBUG_ALERT("DepthPyramid::create: 다른 모으기 방향으로 이미 만듦", static_cast<uint32_t>(reduce)); return false; }
+            return true;
+        }
+        if (reduce != DepthPyramidReduce::FARTHEST && reduce != DepthPyramidReduce::NEAREST) { YR_DEBUG_ALERT("DepthPyramid::create: 모으기 방향이 열거형 밖", static_cast<uint32_t>(reduce)); return false; }
+        const bool nearest = reduce == DepthPyramidReduce::NEAREST;
         SamplerCreationOptions so;
         so.magFilter = so.minFilter = so.mipFilter = Filter::NEAREST;
         if (Graphics::supports(GfxFeature::STORAGE_TEXTURE)) {
             ShaderModuleCreationOptions co{ depth_pyramid_copy_comp_yrsh, depth_pyramid_copy_comp_yrsh_size };
             ShaderModule madeCopy = Graphics::createShaderModule(co);
-            ShaderModuleCreationOptions ro{ depth_pyramid_reduce_comp_yrsh, depth_pyramid_reduce_comp_yrsh_size };
+            ShaderModuleCreationOptions ro{ nearest ? depth_pyramid_reduce_nearest_comp_yrsh : depth_pyramid_reduce_comp_yrsh,
+                nearest ? depth_pyramid_reduce_nearest_comp_yrsh_size : depth_pyramid_reduce_comp_yrsh_size };
             ShaderModule madeReduce = madeCopy ? Graphics::createShaderModule(ro) : ShaderModule();
             ComputePipelineCreationOptions cp;
             cp.computeShader = &madeCopy;
@@ -41,12 +49,14 @@ namespace yr {
             copyPipeline = madeCopyPipeline;
             reducePipeline = madeReducePipeline;
             pyramidLayout = DepthPyramidLayout::MIPS;
+            pyramidReduce = reduce;
             pointSampler = madeSampler;
             return true;
         }
         ShaderModuleCreationOptions vo{ tonemap_vert_yrsh, tonemap_vert_yrsh_size };
         ShaderModule madeVertex = Graphics::createShaderModule(vo);
-        ShaderModuleCreationOptions ro{ depth_pyramid_reduce_frag_yrsh, depth_pyramid_reduce_frag_yrsh_size };
+        ShaderModuleCreationOptions ro{ nearest ? depth_pyramid_reduce_nearest_frag_yrsh : depth_pyramid_reduce_frag_yrsh,
+            nearest ? depth_pyramid_reduce_nearest_frag_yrsh_size : depth_pyramid_reduce_frag_yrsh_size };
         ShaderModule madeReduce = madeVertex ? Graphics::createShaderModule(ro) : ShaderModule();
         ShaderModuleCreationOptions ao{ depth_pyramid_atlas_frag_yrsh, depth_pyramid_atlas_frag_yrsh_size };
         ShaderModule madeAtlas = madeReduce ? Graphics::createShaderModule(ao) : ShaderModule();
@@ -73,6 +83,7 @@ namespace yr {
         reducePipe = madeReducePipe;
         atlasPipe = madeAtlasPipe;
         pyramidLayout = DepthPyramidLayout::ATLAS;
+        pyramidReduce = reduce;
         pointSampler = madeSampler;
         return true;
     }

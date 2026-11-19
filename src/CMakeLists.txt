@@ -148,8 +148,9 @@ yr_add_shaders(yr_scene_shaders
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
             scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/taa.frag
-            scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_atlas.frag
+            scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
             scene/ao_gtao.frag scene/ao_blur.frag scene/ao_temporal.frag scene/ao_upsample.frag
+            scene/ssr_trace.frag scene/ssr_trace_atlas.frag scene/ssr_temporal.frag scene/ssr_resolve.frag
 )
 # 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼도 이것을 씀).
 yr_add_shaders(yr_sprite_shaders
@@ -207,7 +208,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
                 rq_object.vert rq_object.frag msaa.vert msaa.frag probesynth_mixed.frag probesynth_fill.comp probesynth_probes.comp probesynth_blit.frag storagearray_fill.comp storagearray_seed.comp storagearray_reduce.comp storagearray_show.frag storagecopy_fill3d.comp intformat_write.frag intformat_fetch.frag intformat_float.frag intformat_store.comp intformat_rw.comp
                 probeconv_trace.comp probeconv_dump.comp probeconv_blit.frag rtmaskpath_blit.frag
                 depthpyramid_fill.frag depthpyramid_show.frag depthpyramid_show_atlas.frag
-                ssao_show.frag ssaolit_blit.frag
+                ssao_show.frag ssaolit_blit.frag ssr_fill.frag
     )
     # ktx2 블록(spec-07a K5): 원본 그림 → KTX2(yr_add_textures) → 팩(EMBED, 모든 플랫폼에서 같은 길)
     yr_add_textures(yr_gputest_textures
