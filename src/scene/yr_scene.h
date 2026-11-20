@@ -157,13 +157,14 @@
 //           칸이 있으면 이 판으로 그립니다(없으면 보통 마스크 판 — 블록 밖 빛은 돌지 않음). 프로브 노드도 있으면 프로브 마스크 판
 //           (probeRayShadowMaskViewSet: light_layout.glsl 표의 "프로브+마스크")을 만들고, 프로브 판과 마스크 판을 함께 쓰는 항목은 이 판으로 그립니다.
 //   SSAO    화면 공간 가림(spec-09c RT4d, yr_ambient_occlusion.h). 윗단이 보기에 노드를 줍니다(setAmbientOcclusion, 보기 하나에 하나). 보기 갱신이
-//           세트 1 버퍼와 칸(첫 씬의 첫 조합 — 노드 입력을 그린 패스의 조합)·끊긴 프레임(cutHistory)을 노드에 줍니다. 노드에 출력이 있으면
-//           세트 1 AO 판(ambientOcclusionViewSet: 보통 판 UBO 0 + 아틀라스 1 + 가림 2 + 비교 3 + 점 4)을, 프로브 판도 있으면 프로브+AO 판
-//           (probeAmbientOcclusionViewSet: 프로브 판의 클립맵 뒤에 가림 6, 비교 7 · 선형 8 · 점 9 — light_layout.glsl 표)을 만들고, record 는
-//           머티리얼의 그 종류가 AO 판을 쓰면(Material::setAmbientOcclusionViewSet) 그 판으로 그립니다(동적 번호는 보통 판과 같음). 판이 없으면
-//           그 항목을 그리지 않습니다. 가림은 픽셀 그대로 읽으므로 AO 판으로 그리는 패스는 노드 입력과 같은 크기여야 합니다(감지하지 않음).
+//           세트 1 버퍼와 칸(첫 씬의 첫 조합 — 노드 입력을 그린 패스의 조합)·끊긴 프레임(cutHistory)을 노드에 줍니다.
 //   SSR     화면 공간 반사(spec-09c RT4e, yr_screen_reflection.h). 윗단이 보기에 노드를 줍니다(setScreenSpaceReflection, 보기 하나에 하나).
-//           보기 갱신이 SSAO 와 같이 세트 1 버퍼·칸·끊긴 프레임을 노드에 줍니다. 읽는 판은 RT4e-b.
+//           보기 갱신이 SSAO 와 같이 세트 1 버퍼·칸·끊긴 프레임을 노드에 줍니다.
+//   화면 공간 판  보기 갱신이 노드 출력(가림·반사)으로 세트 1 화면 공간 판을 조합(AO·SSR·AO+SSR) × (보통·프로브)마다 만듭니다
+//           (screenSpaceViewSet — 보통 판 UBO 0 + 아틀라스 1 + [가림] + [반사] + 비교 + 점, 프로브 판이면 클립맵 뒤에 [가림] + [반사] + 비교 + 선형
+//           + 점 — light_layout.glsl 표). 점 샘플러는 AO 노드의 것(없으면 SSR 노드의 것). record 는 머티리얼의 그 종류가 화면 공간 판을 쓰면
+//           (Material::setScreenSpaceViewSet) 그 조합·프로브 여부의 판으로 그립니다(동적 번호는 보통 판과 같음). 판이 없으면 그 항목을 그리지
+//           않습니다. 가림·반사는 픽셀 그대로 읽으므로 이 판으로 그리는 패스는 노드 입력과 같은 크기여야 합니다(감지하지 않음).
 //   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
 //           않음). 보기 갱신이 그 노드의 손잡이·카메라로 ProbeParams 를 쓰고 세트 1 프로브 판(probeViewSet: probe_layout.glsl 꼴 — 정적 UBO
 //           ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 그림자 아틀라스 3 + irradiance 4 + 클립맵 5(계단 4 × 3, 없는 계단은 첫 계단) + 비교 6 +
@@ -171,6 +172,7 @@
 //           (동적 번호는 보통 판과 같음). 판이 없으면(노드 없음·자원 없음) 그 항목을 그리지 않습니다. 노드의 추적 컴퓨트(RT3b)에는 보기의
 //           세트 1 버퍼와 칸(노드 빌더의 씬 — 없으면 씬 0 — 의 첫 조합)·끊긴 프레임(cutHistory)을 줍니다.
 
+#include "../core/yr_bitflags.h"
 #include "../core/yr_exec_graph.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_gfx_resource.h"
@@ -200,6 +202,7 @@ namespace yr {
     class RayShadowMask;
     class AmbientOcclusion;
     class ScreenSpaceReflection;
+    enum class LitScreenSpace : uint32_t;   // yr_lit.h
 
     /// TLAS 인스턴스 마스크(머리말 "광선", spec-09d 축 6). 그림자 광선(마스크 패스·ray query 인라인 판)은 OPAQUE 만, 프로브 GI 광선은 0xFF.
     constexpr uint8_t SCENE_RAY_MASK_OPAQUE = 0x01;
@@ -1241,10 +1244,9 @@ namespace yr {
         /// 소멸하면 스스로 뗍니다. 다음 보기 갱신부터 노드에 세트 1 버퍼를 줍니다.
         void setScreenSpaceReflection(ScreenSpaceReflection* ssr);
         ScreenSpaceReflection* getScreenSpaceReflection() const noexcept { return screenSpaceReflection; }
-        /// 세트 1 AO 판(머리말 "SSAO"). 노드가 없거나 출력이 없거나 만들지 못했으면 빈 핸들.
-        const ShaderResourceSet& ambientOcclusionViewSet() const noexcept { return aoSet; }
-        /// 세트 1 프로브+AO 판(머리말 "SSAO"). AO 판이나 프로브 판이 없으면 빈 핸들.
-        const ShaderResourceSet& probeAmbientOcclusionViewSet() const noexcept { return probeAoSet; }
+        /// 세트 1 화면 공간 판(머리말 "화면 공간 판"): effects 조합(AMBIENT_OCCLUSION·REFLECTION 하나 이상), probes 면 프로브 판 꼴. 켠 효과의 노드가
+        /// 없거나 출력이 없거나(probes 면 프로브 판이 없거나) 만들지 못했으면 빈 핸들. 모르는 조합도 빈 핸들.
+        const ShaderResourceSet& screenSpaceViewSet(BitFlags<LitScreenSpace> effects, bool probes) const noexcept;
         /// 세트 1 마스크 판(머리말 "마스크"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
         const ShaderResourceSet& rayShadowMaskViewSet() const noexcept { return rayMaskSet; }
         /// 세트 1 forward+ 마스크 판(머리말 "마스크", 동적 번호 둘 다 viewSlot). 마스크 판이나 클러스터 판이 없으면 빈 핸들.
@@ -1388,11 +1390,9 @@ namespace yr {
         bool probeAlerted = false;          // 프로브 판 생성 실패 알림을 한 번만
         RayShadowMask* rayShadowMask = nullptr;   // setRayShadowMask
         AmbientOcclusion* ambientOcclusion = nullptr;   // setAmbientOcclusion
-        ShaderResourceSet aoSet;             // 세트 1 AO 판(ambientOcclusionViewSet)
-        const detail::GfxObject* aoHandles[4]{};       // AO 판에 든 핸들(바뀌면 다시 만듦)
-        ShaderResourceSet probeAoSet;        // 세트 1 프로브+AO 판(probeAmbientOcclusionViewSet)
-        const detail::GfxObject* probeAoHandles[19]{};
-        bool aoAlerted = false;             // AO 판 생성 실패 알림을 한 번만
+        ShaderResourceSet screenSets[2][3];  // 세트 1 화면 공간 판[보통·프로브][효과 비트 − 1](screenSpaceViewSet)
+        const detail::GfxObject* screenHandles[2][3][21]{};   // 판에 든 핸들(바뀌면 다시 만듦)
+        bool screenAlerted = false;         // 화면 공간 판 생성 실패 알림을 한 번만
         ScreenSpaceReflection* screenSpaceReflection = nullptr;   // setScreenSpaceReflection
         ShaderResourceSet rayMaskSet;        // 세트 1 마스크 판(rayShadowMaskViewSet)
         const detail::GfxObject* rayMaskHandles[6]{};   // 마스크 판에 든 핸들(바뀌면 다시 만듦)

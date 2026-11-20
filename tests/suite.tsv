@@ -57,6 +57,12 @@ gpu	ssaolit_deferred	256x144	8	0.0025	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=defer
 gpu	ssaolit_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=forward_probe	forward 프로브+AO 판, d3d11·gl3 는 건너뜀(RAY_QUERY 없음 — 그림이 다른 것이 정상); d3d12 가 최대 0.000244(half float 한 칸, 5 px) — 0.0005(사용자 2026-11-15)
 gpu	ssaolit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred_probe,notimpl=webgpu	deferred 프로브 합성(ProbeIndirectLighting 자리), d3d11·gl3 는 건너뜀; d3d12 가 최대 0.000244(10 px) — 0.0005(사용자 2026-11-15)
 gpu	ssr	256x144	1,8	0.001	0	0	-	-	-	SSR 노드(RT4e-a): 블록이 CPU 광선 기준으로 맞은 픽셀을 봄(history = 픽셀 번호 무늬); d3d12 최대 0.00098·d3d11·gl3 0.00049(반정밀도 한 칸 — 가장자리·거칠기 섞기) — 0.001(사용자 2026-11-19)
+gpu	ssrlit	256x144	8	0.0005	0	0	-	-	-	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	ssrlit_deferred	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred,notimpl=webgpu	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	ssrlit_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=forward_probe	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸), d3d11·gl3 는 건너뜀(RAY_QUERY 없음) — 0.0005(사용자 2026-11-20)
+gpu	ssrlit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_probe,notimpl=webgpu	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸), d3d11·gl3 는 건너뜀(RAY_QUERY 없음) — 0.0005(사용자 2026-11-20)
+gpu	ssrlit_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=forward_ao	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
+gpu	ssrlit_deferred_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_ao,notimpl=webgpu	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
 gpu	framestats	-	-	0	0	0	-	-	manual	--show 로 돌려야 함(vsync 시간)
 gpu	mesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	mesh_flat	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같아야 함

@@ -1,10 +1,13 @@
-// deferred 화면 공간 합성(ScreenSpaceComposite, yr_lit.h 머리말 "화면 공간 합성", spec-09c RT4d)의 본문. deferred_screen.frag(반구 환경광)·
-// deferred_screen_probe.frag(YR_PROBE_GI — 프로브 가산 ProbeIndirectLighting 자리를 대신함)가 넣습니다. G 버퍼 사슬이 끝난 뒤의 보통 패스이고
-// 텍스처(누적·기본색·법선·깊이·가림, 같은 크기)를 픽셀 그대로 읽어 새 타깃에 씁니다:
+// deferred 화면 공간 합성(ScreenSpaceComposite, yr_lit.h 머리말 "화면 공간 합성", spec-09c RT4d·RT4e)의 본문. 판마다 deferred_screen*.frag 가
+// 넣습니다(YR_PROBE_GI — 프로브 가산 ProbeIndirectLighting 자리를 대신함, YR_COMPOSITE_NO_AO — 가림 없는 판, YR_COMPOSITE_SSR — 반사를 더하는 판).
+// G 버퍼 사슬이 끝난 뒤의 보통 패스이고 텍스처(같은 크기)를 픽셀 그대로 읽어 새 타깃에 씁니다:
 //   반구    누적 − (1 − 가림) × 반구 환경광 × 기본색(G 버퍼 쓰기가 누적에 넣은 환경광을 가림만큼 뺌)
 //   프로브  누적 + (가림 × 프로브 확산 − 반구 환경광) × 기본색(deferred_probe.frag 식에 가림을 곱함)
-// 가림은 AmbientOcclusion::output()(R8, 0 = 다 가림). 깊이가 0(먼 면)이면 누적 그대로. 기본색은 RGBA8 sRGB 라 G 버퍼 쓰기의 환경광과
-// 1/255 안쪽 차가 남습니다(프로브 가산과 같음). 세트 0 = 텍스처 다섯 + 점 샘플러, 세트 1 = 보통 판(반구) 또는 프로브 판(프로브).
+//   가림 없는 판은 가림 = 1. 반사 판은 위에 F × (SSR rgb + (1 − a) × 대체 × 가림)을 더함 — F·대체는 lit_main.glsl YR_SCREEN_SSR 과 같은 식
+//   (금속도는 G 버퍼 첨부 3 의 R, 보는 쪽은 yrViewDirection).
+// 가림은 AmbientOcclusion::output()(R8, 0 = 다 가림), 반사는 ScreenSpaceReflection::output(). 깊이가 0(먼 면)이면 누적 그대로. 기본색은
+// RGBA8 sRGB 라 G 버퍼 쓰기의 환경광과 1/255 안쪽 차가 남습니다(프로브 가산과 같음).
+// 세트 0 = 텍스처(누적, 기본색, 법선·거칠기, 깊이[, 가림][, 재질(첨부 3), 반사]) + 점 샘플러, 세트 1 = 보통 판(반구) 또는 프로브 판(프로브).
 #define YR_LIGHT_NO_INSTANCE
 #include "light_layout.glsl"
 #include "lit_types.glsl"
@@ -13,7 +16,18 @@
 #include "probe_sample.glsl"
 #endif
 
-layout(set = 0, binding = 0) uniform texture2D screenTextures[5];   // 누적, 기본색, 법선·거칠기, 깊이, 가림
+#ifdef YR_COMPOSITE_NO_AO
+#define YR_COMPOSITE_AO_COUNT 0
+#else
+#define YR_COMPOSITE_AO_COUNT 1
+#endif
+#ifdef YR_COMPOSITE_SSR
+#define YR_COMPOSITE_TEXTURES (6 + YR_COMPOSITE_AO_COUNT)
+#else
+#define YR_COMPOSITE_TEXTURES (4 + YR_COMPOSITE_AO_COUNT)
+#endif
+
+layout(set = 0, binding = 0) uniform texture2D screenTextures[YR_COMPOSITE_TEXTURES];   // 누적, 기본색, 법선·거칠기, 깊이[, 가림][, 재질, 반사]
 layout(set = 0, binding = 1) uniform sampler screenSampler;
 
 layout(push_constant) uniform Push {
@@ -23,7 +37,7 @@ layout(push_constant) uniform Push {
 layout(location = 0) in vec2 inClip;
 layout(location = 0) out vec4 outColor;
 
-#ifdef YR_PROBE_GI
+#if defined(YR_PROBE_GI) || defined(YR_COMPOSITE_SSR)
 // 4×4 역행렬(deferred_lighting_main.glsl 과 같은 식).
 mat4 yrScreenInverse(mat4 m) {
     float a00 = m[0][0], a01 = m[0][1], a02 = m[0][2], a03 = m[0][3];
@@ -50,20 +64,45 @@ void main() {
     vec4 base = texelFetch(sampler2D(screenTextures[1], screenSampler), p, 0);
     vec4 normalRough = texelFetch(sampler2D(screenTextures[2], screenSampler), p, 0);
     float depth = texelFetch(sampler2D(screenTextures[3], screenSampler), p, 0).r;
+#ifdef YR_COMPOSITE_NO_AO
+    float occlusion = 1.0;
+#else
     float occlusion = texelFetch(sampler2D(screenTextures[4], screenSampler), p, 0).r;
+#endif
     if (depth <= 0.0) {   // 역 Z 의 먼 면: 그린 것이 없음 — 누적 그대로
         outColor = accum;
         return;
     }
     vec3 n = yrGBufferDecodeNormal(normalRough.rgb);
     vec3 hemisphere = mix(view.ambientGround.rgb, view.ambientSky.rgb, n.y * 0.5 + 0.5);
-#ifdef YR_PROBE_GI
+#if defined(YR_PROBE_GI) || defined(YR_COMPOSITE_SSR)
     float z = push.params.y > 0.5 ? depth * 2.0 - 1.0 : depth;
     vec4 w = yrScreenInverse(view.viewProj) * vec4(inClip, z, 1.0);
     vec3 world = w.xyz / w.w;
-    vec3 probe = yrProbeIrradiance(gl_FragCoord.xy, world, n) / YR_PI;
-    outColor = vec4(accum.rgb + (occlusion * probe - hemisphere) * base.rgb, accum.a);
-#else
-    outColor = vec4(accum.rgb - (1.0 - occlusion) * hemisphere * base.rgb, accum.a);
 #endif
+#ifdef YR_PROBE_GI
+    vec3 probe = yrProbeIrradiance(gl_FragCoord.xy, world, n) / YR_PI;
+    vec3 color = accum.rgb + (occlusion * probe - hemisphere) * base.rgb;
+#else
+    vec3 color = accum.rgb - (1.0 - occlusion) * hemisphere * base.rgb;
+#endif
+#ifdef YR_COMPOSITE_SSR
+    {
+        float metallic = yrGBufferDecodeMetallic(texelFetch(sampler2D(screenTextures[4 + YR_COMPOSITE_AO_COUNT], screenSampler), p, 0).r);
+        vec4 reflection = texelFetch(sampler2D(screenTextures[5 + YR_COMPOSITE_AO_COUNT], screenSampler), p, 0);
+        vec3 v = yrViewDirection(world);
+        vec3 r = reflect(-v, n);
+        float roughness = normalRough.a;
+        float nv = max(dot(n, v), 0.0);
+        vec3 f0 = mix(vec3(0.04), base.rgb, metallic);
+        vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
+#ifdef YR_PROBE_GI
+        vec3 fallback = yrProbeIrradiance(gl_FragCoord.xy, world, r) / YR_PI;
+#else
+        vec3 fallback = mix(view.ambientGround.rgb, view.ambientSky.rgb, r.y * 0.5 + 0.5);
+#endif
+        color += fresnel * (reflection.rgb + (1.0 - reflection.a) * fallback * occlusion);
+    }
+#endif
+    outColor = vec4(color, accum.a);
 }

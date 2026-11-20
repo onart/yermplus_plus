@@ -38,6 +38,7 @@ namespace yr {
     GpuTestBlock* createSsaoBlock();
     GpuTestBlock* createSsaoLitBlock();
     GpuTestBlock* createSsrBlock();
+    GpuTestBlock* createSsrLitBlock();
     GpuTestBlock* createFrameStatsBlock();
     GpuTestBlock* createMeshBlock();
     GpuTestBlock* createMeshFlatBlock();
@@ -87,6 +88,7 @@ namespace yr {
         { "ssao", "RT4d-a SSAO (AmbientOcclusion): depth/normal/motion prepass of a floor, wall and two boxes (perspective, still) -> GTAO half res -> depth-weighted blur -> temporal history -> depth-aware upsample R8; output against the CPU pipeline from read-back depth/normal at frames 1 (no history), 5 (accumulated), 6 (cutHistory), 7, open floor ~1 and wall corner darker, historyUsed sequence, release and rebuild; size 256x144, frames 1,5,6,7", createSsaoBlock },
         { "ssaolit", "RT4d-b SSAO readers: forward Lit AO variant (LitScreenSpace::AMBIENT_OCCLUSION) and deferred ScreenSpaceComposite, picked by YR_SSAOLIT=forward|deferred|forward_probe|deferred_probe; on and off drawn in the same frame, on = off - (1 - occlusion) x hemisphere x base (direct light not multiplied) or on = occlusion x off for probes, occlusion darkens; size 256x144, capture 8", createSsaoLitBlock },
         { "ssr", "RT4e-a SSR (ScreenSpaceReflection): depth/surface/motion prepass of a floor (smooth x<0, roughness 0.35 x>=0), wall and two boxes (perspective, still) -> DepthPyramid NEAREST -> Hi-Z trace half res -> temporal history -> roughness blur and depth-aware upsample; history is a pixel-id pattern so rgb/a names the hit pixel, checked against CPU ray casting (smooth floor within 2.5 px, rough floor a ~0.5 within 4.5 px, rough box exactly 0), frames 1 and 8 equal, historyUsed, release and rebuild; size 256x144, frames 1,8", createSsrBlock },
+        { "ssrlit", "RT4e-b SSR readers: forward Lit SSR variant (LitScreenSpace::REFLECTION, with AMBIENT_OCCLUSION for _ao) and deferred ScreenSpaceComposite SSR variant, picked by YR_SSRLIT=forward|deferred|forward_probe|deferred_probe|forward_ao|deferred_ao; on and off drawn in the same frame (history = off), on = off - [(1 - occlusion) x hemisphere x base] + F x (reflection + (1 - a) x hemisphere(r) x [occlusion]) per pixel from read-back surface/reflection/occlusion, probes check full hits only; size 256x144, capture 8", createSsrLitBlock },
         { "framestats", "frame stats (Context::frameStats): screen node on the main window, 1.5 s vsync on then 1.5 s vsync off; values non-zero, frame + wait = 1/fps, wait measured with vsync on, vsync off faster or less wait (run with --show; capture not checked)", createFrameStatsBlock },
         { "mesh", "K6c glTF sample baked twice (float / quantized Lit descriptors) -> ModelAsset + MeshAsset + AssetLoader<LitMaterial>, Lit TONEMAPPED: orientation, uv, culling, double-sided, parent TRS probes per half, quantized vs float pixel diff, load times", createMeshBlock },
         { "mesh_flat", "J3 mesh scene placed from a stage file (RenderItem model, form FLAT: inner Transform chain + one item per part); image must equal mesh", createMeshFlatBlock },

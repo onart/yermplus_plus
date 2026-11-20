@@ -30,7 +30,7 @@ namespace yr {
         r.rayQuery = false;
         r.probe = false;
         r.rayMask = false;
-        r.ambientOcclusion = false;
+        r.screenSpace = BitFlags<LitScreenSpace>();
         r.cache.clear();
         r.present = true;
         return true;
@@ -85,7 +85,7 @@ namespace yr {
         r.rayQuery = false;
         r.probe = false;
         r.rayMask = false;
-        r.ambientOcclusion = false;
+        r.screenSpace = BitFlags<LitScreenSpace>();
     }
 
     bool Material::setRayQueryViewSet(ScenePass kind, bool on) {
@@ -104,11 +104,12 @@ namespace yr {
         return true;
     }
 
-    bool Material::setAmbientOcclusionViewSet(ScenePass kind, bool on) {
-        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setAmbientOcclusionViewSet: 빈 종류"); return false; }
+    bool Material::setScreenSpaceViewSet(ScenePass kind, BitFlags<LitScreenSpace> effects) {
+        if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 빈 종류"); return false; }
         Recipe& r = recipes[kind.index()];
-        if (!r.present) { YR_DEBUG_ALERT("Material::setAmbientOcclusionViewSet: 조리법이 없는 종류", kind.index()); return false; }
-        r.ambientOcclusion = on;
+        if (!r.present) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 조리법이 없는 종류", kind.index()); return false; }
+        if (effects.bits() > 3u) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 모르는 효과", effects.bits()); return false; }
+        r.screenSpace = effects;
         return true;
     }
 

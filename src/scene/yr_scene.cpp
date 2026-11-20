@@ -1211,8 +1211,8 @@ namespace yr {
         for (const detail::GfxObject*& h : probeHandles) { h = nullptr; }
         probeRayMaskSet = ShaderResourceSet();
         for (const detail::GfxObject*& h : probeRayMaskHandles) { h = nullptr; }
-        probeAoSet = ShaderResourceSet();
-        for (const detail::GfxObject*& h : probeAoHandles) { h = nullptr; }
+        for (ShaderResourceSet& set : screenSets[1]) { set = ShaderResourceSet(); }
+        std::memset(screenHandles[1], 0, sizeof(screenHandles[1]));
     }
 
     void View3D::setAmbientOcclusion(AmbientOcclusion* a) {
@@ -1221,10 +1221,8 @@ namespace yr {
         if (a && a->view) { a->view->setAmbientOcclusion(nullptr); }
         ambientOcclusion = a;
         if (a) { a->view = this; }
-        aoSet = ShaderResourceSet();
-        for (const detail::GfxObject*& h : aoHandles) { h = nullptr; }
-        probeAoSet = ShaderResourceSet();
-        for (const detail::GfxObject*& h : probeAoHandles) { h = nullptr; }
+        for (uint32_t pi = 0; pi < 2; ++pi) { for (ShaderResourceSet& set : screenSets[pi]) { set = ShaderResourceSet(); } }
+        std::memset(screenHandles, 0, sizeof(screenHandles));
     }
 
     void View3D::setScreenSpaceReflection(ScreenSpaceReflection* r) {
@@ -1233,6 +1231,14 @@ namespace yr {
         if (r && r->view) { r->view->setScreenSpaceReflection(nullptr); }
         screenSpaceReflection = r;
         if (r) { r->view = this; }
+        for (uint32_t pi = 0; pi < 2; ++pi) { for (ShaderResourceSet& set : screenSets[pi]) { set = ShaderResourceSet(); } }
+        std::memset(screenHandles, 0, sizeof(screenHandles));
+    }
+
+    const ShaderResourceSet& View3D::screenSpaceViewSet(BitFlags<LitScreenSpace> effects, bool probes) const noexcept {
+        static const ShaderResourceSet none;
+        const uint32_t bits = effects.bits();
+        return bits >= 1u && bits <= 3u ? screenSets[probes ? 1 : 0][bits - 1u] : none;
     }
 
     void View3D::setRayShadowMask(RayShadowMask* m) {
@@ -1560,8 +1566,10 @@ namespace yr {
                     if (rayQueryItem && !rayQuerySet) { continue; }   // 이 씬에 광선 판이 없음
                     const bool probeItem = m && m->usesProbeViewSet(kind);
                     const bool maskItem = m && m->usesRayShadowMaskViewSet(kind);
-                    const bool aoItem = m && m->usesAmbientOcclusionViewSet(kind);
-                    if (aoItem && (probeItem ? !probeAoSet : !aoSet)) { continue; }   // (프로브+)AO 판이 없음(머리말 "SSAO")
+                    const uint32_t screenBits = m ? m->usesScreenSpaceViewSet(kind).bits() : 0u;
+                    const bool aoItem = screenBits >= 1u && screenBits <= 3u;   // 화면 공간 판 항목(머리말 "화면 공간 판")
+                    const ShaderResourceSet* screenSet = aoItem ? &screenSets[probeItem ? 1 : 0][screenBits - 1u] : nullptr;
+                    if (aoItem && !*screenSet) { continue; }   // 그 조합의 판이 없음
                     if (probeItem && !aoItem && (maskItem ? !probeMaskSet : !probeSet)) { continue; }   // 프로브(마스크) 판이 없음(머리말 "프로브")
                     if (maskItem && !maskSet) { continue; }           // 이 씬에 마스크 판이 없음(머리말 "마스크")
                     // forward+ 변형: 마스크 판 항목은 forward+ 마스크 판이 있을 때만(없으면 보통 마스크 판 — 블록 빛의 번호는 같음)
@@ -1575,7 +1583,7 @@ namespace yr {
                     DrawItem di;
                     di.pipeline = pipeline;
                     if (frame) { di.sets[SCENE_FRAME_SET] = frame; }
-                    di.sets[SCENE_VIEW_SET] = aoItem ? (probeItem ? &probeAoSet : &aoSet) : rayQueryItem ? rayQuerySet : probeItem ? (maskItem ? probeMaskSet : &probeSet)
+                    di.sets[SCENE_VIEW_SET] = aoItem ? screenSet : rayQueryItem ? rayQuerySet : probeItem ? (maskItem ? probeMaskSet : &probeSet)
                                             : maskItem ? (variant ? maskClusterSet : maskSet) : variant ? &clusterSet : &set;
                     if (m->getSet()) { di.sets[2] = &m->getSet(); }
                     di.sets[SCENE_INSTANCE_SET] = &instanceSet;
@@ -2513,98 +2521,99 @@ namespace yr {
         // 8h-2. SSR(머리말 "SSR"): SSAO 와 같음.
         if (screenSpaceReflection) { screenSpaceReflection->update(set ? buffer : UniformBuffer(), 0, probeCut); }
 
-        // 8i. AO 판(머리말 "SSAO"): 노드 출력(가림) + 노드의 점 샘플러를 보통 판·프로브 판 뒤에 붙인 것. 든 핸들이 바뀌면 다시 만듭니다.
-        const bool aoReady = ambientOcclusion && set && atlas && shadowSampler && ambientOcclusion->outputTexture && ambientOcclusion->pointSampler;
-        if (aoReady) {
-            const detail::GfxObject* now[4] = { buffer.get(), atlas.get(), ambientOcclusion->outputTexture.get(), ambientOcclusion->pointSampler.get() };
-            if (!aoSet || std::memcmp(now, aoHandles, sizeof(now)) != 0) {
-                ShaderSetLayout layout{};
-                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
-                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
-                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
-                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 2;   // 아틀라스 · 가림
-                layout.textureSplits = 1u << 1;                                                 // 변수 둘(yr_shader_format.h "바인딩 모델")
-                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 2;           // 비교 · 점
-                layout.samplerSplits = 1u << 1;
-                const UniformBuffer* dynamics[1] = { &buffer };
-                const Texture* textures[2] = { &atlas, &ambientOcclusion->outputTexture };
-                const Sampler* samplers[2] = { &shadowSampler, &ambientOcclusion->pointSampler };
-                ShaderResourceSetCreationOptions so;
-                so.layout = &layout;
-                so.dynamicUniformBuffers = dynamics;
-                so.dynamicUniformBufferCount = 1;
-                so.textures = textures;
-                so.textureCount = 2;
-                so.samplers = samplers;
-                so.samplerCount = 2;
-                aoSet = Graphics::createShaderResourceSet(so);
-                if (aoSet) { std::memcpy(aoHandles, now, sizeof(now)); }
-                else {
-                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !aoAlerted) {
-                        YR_DEBUG_ALERT("View3D: 세트 1 AO 판을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
-                        aoAlerted = true;
+        // 8i. 화면 공간 판(머리말 "화면 공간 판"): 조합(AO·SSR·AO+SSR) × (보통·프로브)마다 노드 출력(가림·반사)과 점 샘플러를 보통 판·프로브 판
+        // 뒤에 붙인 것. 켠 효과의 노드에 출력이 없거나(프로브 꼴은 프로브 판이 없거나) 하면 그 판을 비우고, 든 핸들이 바뀌면 다시 만듭니다.
+        {
+            const bool aoOut = ambientOcclusion && ambientOcclusion->outputTexture && ambientOcclusion->pointSampler;
+            const bool ssrOut = screenSpaceReflection && screenSpaceReflection->output() && screenSpaceReflection->pointSampler;
+            const Sampler* point = aoOut ? &ambientOcclusion->pointSampler : (ssrOut ? &screenSpaceReflection->pointSampler : nullptr);
+            const uint32_t levels = probeSet ? probeGI->getOptions().clipmapLevels : 0u;
+            for (uint32_t pi = 0; pi < 2; ++pi) {
+                for (uint32_t bits = 1; bits <= 3; ++bits) {
+                    ShaderResourceSet& target = screenSets[pi][bits - 1];
+                    const detail::GfxObject** handles = screenHandles[pi][bits - 1];
+                    const bool wantAo = (bits & 1u) != 0, wantSsr = (bits & 2u) != 0;
+                    const bool ready = set && atlas && shadowSampler && (!wantAo || aoOut) && (!wantSsr || ssrOut) && (pi == 0 || probeSet);
+                    if (!ready) {
+                        if (target) {
+                            target = ShaderResourceSet();
+                            std::memset(handles, 0, sizeof(screenHandles[0][0]));
+                        }
+                        continue;
                     }
-                    for (const detail::GfxObject*& h : aoHandles) { h = nullptr; }
+                    // 텍스처: 보통 = 아틀라스 [가림] [반사], 프로브 = 아틀라스 irradiance 클립맵 12 [가림] [반사]
+                    const Texture* textures[16];
+                    uint32_t textureCount = 0;
+                    uint32_t textureSplits = 0;
+                    textures[textureCount++] = &atlas;
+                    if (pi == 1) {
+                        textureSplits |= 1u << textureCount;
+                        textures[textureCount++] = &probeGI->atlas;
+                        textureSplits |= 1u << textureCount;
+                        for (uint32_t i = 0; i < 12; ++i) { textures[textureCount++] = &probeGI->clipmap[i < levels * 3 ? i : i % 3]; }
+                    }
+                    if (wantAo) {
+                        textureSplits |= 1u << textureCount;
+                        textures[textureCount++] = &ambientOcclusion->outputTexture;
+                    }
+                    if (wantSsr) {
+                        textureSplits |= 1u << textureCount;
+                        textures[textureCount++] = &screenSpaceReflection->output();
+                    }
+                    const Sampler* samplers[3];
+                    uint32_t samplerCount = 0;
+                    samplers[samplerCount++] = &shadowSampler;
+                    if (pi == 1) { samplers[samplerCount++] = &probeGI->linearSampler; }
+                    samplers[samplerCount++] = point;
+                    const detail::GfxObject* now[21] = {};
+                    uint32_t h = 0;
+                    now[h++] = buffer.get();
+                    if (pi == 1) {
+                        now[h++] = probeGI->params.get();
+                        now[h++] = probeGI->records.get();
+                    }
+                    for (uint32_t i = 0; i < textureCount; ++i) { now[h++] = textures[i]->get(); }
+                    now[h++] = point->get();
+                    if (target && std::memcmp(now, handles, sizeof(now)) == 0) { continue; }
+                    ShaderSetLayout layout{};
+                    yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
+                    yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = textureCount;
+                    layout.textureSplits = textureSplits;                                          // 변수마다(yr_shader_format.h "바인딩 모델")
+                    layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = samplerCount;
+                    layout.samplerSplits = pi == 1 ? (1u << 1) | (1u << 2) : 1u << 1;
+                    const UniformBuffer* statics[1] = { pi == 1 ? &probeGI->params : nullptr };
+                    const UniformBuffer* dynamics[1] = { &buffer };
+                    const StorageBuffer* storages[1] = { pi == 1 ? &probeGI->records : nullptr };
+                    ShaderResourceSetCreationOptions so;
+                    if (pi == 1) {
+                        layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
+                        layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
+                        layout.readonlyStorage = 1u;
+                        so.uniformBuffers = statics;
+                        so.uniformBufferCount = 1;
+                        so.storageBuffers = storages;
+                        so.storageBufferCount = 1;
+                    }
+                    so.layout = &layout;
+                    so.dynamicUniformBuffers = dynamics;
+                    so.dynamicUniformBufferCount = 1;
+                    so.textures = textures;
+                    so.textureCount = textureCount;
+                    so.samplers = samplers;
+                    so.samplerCount = samplerCount;
+                    target = Graphics::createShaderResourceSet(so);
+                    if (target) { std::memcpy(handles, now, sizeof(now)); }
+                    else {
+                        if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !screenAlerted) {
+                            YR_DEBUG_ALERT("View3D: 세트 1 화면 공간 판을 만들지 못함", pi, bits, static_cast<uint32_t>(Graphics::lastResult()));
+                            screenAlerted = true;
+                        }
+                        std::memset(handles, 0, sizeof(screenHandles[0][0]));
+                    }
                 }
             }
-        }
-        else if (aoSet) {
-            aoSet = ShaderResourceSet();
-            for (const detail::GfxObject*& h : aoHandles) { h = nullptr; }
-        }
-        // 프로브+AO 판: ProbeParams 0 + 보통 판 UBO 1 + 기록 2 + 아틀라스 3 + irradiance 4 + 클립맵 5(12) + 가림 6 + 비교 7 + 선형 8 + 점 9.
-        if (aoReady && probeSet) {
-            const uint32_t levels = probeGI->getOptions().clipmapLevels;
-            const Texture* clip[12];
-            for (uint32_t i = 0; i < 12; ++i) { clip[i] = &probeGI->clipmap[i < levels * 3 ? i : i % 3]; }
-            const detail::GfxObject* now[19] = { probeGI->params.get(), buffer.get(), probeGI->records.get(), atlas.get(), probeGI->atlas.get(),
-                ambientOcclusion->outputTexture.get(), ambientOcclusion->pointSampler.get() };
-            for (uint32_t i = 0; i < 12; ++i) { now[7 + i] = clip[i]->get(); }
-            if (!probeAoSet || std::memcmp(now, probeAoHandles, sizeof(now)) != 0) {
-                ShaderSetLayout layout{};
-                yr::fill(layout.d3d11Register, layout.d3d11Register + sizeof(layout.d3d11Register) / sizeof(layout.d3d11Register[0]), SHADER_NO_REGISTER);
-                yr::fill(layout.d3d12Register, layout.d3d12Register + sizeof(layout.d3d12Register) / sizeof(layout.d3d12Register[0]), SHADER_NO_REGISTER);
-                layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_UBO)] = 1;
-                layout.count[static_cast<uint32_t>(ShaderResourceType::DYNAMIC_UBO)] = 1;
-                layout.count[static_cast<uint32_t>(ShaderResourceType::STATIC_STORAGE)] = 1;
-                layout.readonlyStorage = 1u;
-                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLED_TEXTURE)] = 15;   // 아틀라스 · irradiance · 클립맵 12 · 가림
-                layout.textureSplits = (1u << 1) | (1u << 2) | (1u << 14);                       // 변수 넷
-                layout.count[static_cast<uint32_t>(ShaderResourceType::SAMPLER)] = 3;            // 비교 · 선형 · 점
-                layout.samplerSplits = (1u << 1) | (1u << 2);
-                const UniformBuffer* statics[1] = { &probeGI->params };
-                const UniformBuffer* dynamics[1] = { &buffer };
-                const StorageBuffer* storages[1] = { &probeGI->records };
-                const Texture* textures[15] = { &atlas, &probeGI->atlas };
-                for (uint32_t i = 0; i < 12; ++i) { textures[2 + i] = clip[i]; }
-                textures[14] = &ambientOcclusion->outputTexture;
-                const Sampler* samplers[3] = { &shadowSampler, &probeGI->linearSampler, &ambientOcclusion->pointSampler };
-                ShaderResourceSetCreationOptions so;
-                so.layout = &layout;
-                so.uniformBuffers = statics;
-                so.uniformBufferCount = 1;
-                so.dynamicUniformBuffers = dynamics;
-                so.dynamicUniformBufferCount = 1;
-                so.storageBuffers = storages;
-                so.storageBufferCount = 1;
-                so.textures = textures;
-                so.textureCount = 15;
-                so.samplers = samplers;
-                so.samplerCount = 3;
-                probeAoSet = Graphics::createShaderResourceSet(so);
-                if (probeAoSet) { std::memcpy(probeAoHandles, now, sizeof(now)); }
-                else {
-                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST && !aoAlerted) {
-                        YR_DEBUG_ALERT("View3D: 세트 1 프로브+AO 판을 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
-                        aoAlerted = true;
-                    }
-                    for (const detail::GfxObject*& h : probeAoHandles) { h = nullptr; }
-                }
-            }
-        }
-        else if (probeAoSet) {
-            probeAoSet = ShaderResourceSet();
-            for (const detail::GfxObject*& h : probeAoHandles) { h = nullptr; }
         }
 
         // 9. 파이프라인: 노드마다 그 타깃 배치로, 노드의 종류마다 보이는 항목의 머티리얼을 준비합니다(record 는 찾기만). 화면 노드는

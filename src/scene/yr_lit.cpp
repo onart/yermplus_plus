@@ -29,6 +29,14 @@
 #include "scene/lit_screen_frag_yrsh.h"
 #include "scene/lit_probe_screen_vert_yrsh.h"
 #include "scene/lit_probe_screen_frag_yrsh.h"
+#include "scene/lit_screen_ssr_vert_yrsh.h"
+#include "scene/lit_screen_ssr_frag_yrsh.h"
+#include "scene/lit_screen_ao_ssr_vert_yrsh.h"
+#include "scene/lit_screen_ao_ssr_frag_yrsh.h"
+#include "scene/lit_probe_screen_ssr_vert_yrsh.h"
+#include "scene/lit_probe_screen_ssr_frag_yrsh.h"
+#include "scene/lit_probe_screen_ao_ssr_vert_yrsh.h"
+#include "scene/lit_probe_screen_ao_ssr_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
 #include "scene/lit_motion_vert_yrsh.h"
 #include "scene/lit_depth_surface_frag_yrsh.h"
@@ -45,6 +53,10 @@
 #include "scene/deferred_probe_frag_yrsh.h"
 #include "scene/deferred_screen_frag_yrsh.h"
 #include "scene/deferred_screen_probe_frag_yrsh.h"
+#include "scene/deferred_screen_ssr_frag_yrsh.h"
+#include "scene/deferred_screen_ao_ssr_frag_yrsh.h"
+#include "scene/deferred_screen_probe_ssr_frag_yrsh.h"
+#include "scene/deferred_screen_probe_ao_ssr_frag_yrsh.h"
 #include "scene/deferred_lighting_raymask_frag_yrsh.h"
 #include "scene/deferred_lighting_raymask_cluster_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
@@ -108,11 +120,11 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: GBUFFER_MOTION 은 HDR 출력만");
             return false;
         }
-        if ((screen_ & ~BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION)).any()) {
+        if ((screen_ & ~(BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION) | LitScreenSpace::REFLECTION)).any()) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 화면 공간 효과", screen_.bits());
             return false;
         }
-        // 화면 공간 판(머리말 "화면 공간", spec-09c RT4d): TONEMAPPED·RAY_QUERY·RAY_MASK 는 판이 없음
+        // 화면 공간 판(머리말 "화면 공간", spec-09c RT4d·RT4e): TONEMAPPED·RAY_QUERY·RAY_MASK 는 판이 없음
         if (screen_.any() && (output_ != LitOutput::HDR || shadowMode_ != LitShadowMode::SHADOW_MAP)) {
             YR_DEBUG_ALERT("LitPipeline::create: 화면 공간 효과는 HDR·SHADOW_MAP 만");
             return false;
@@ -129,7 +141,8 @@ namespace yr {
         const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
         const bool mask = shadowMode_ == LitShadowMode::RAY_MASK;
         const bool probes = indirect_ == LitIndirectMode::PROBES;
-        const bool ao = screen_.has(LitScreenSpace::AMBIENT_OCCLUSION);
+        const bool ao = screen_.any();   // 화면 공간 판(AO·SSR·AO+SSR — 아래 조합으로 가름)
+        const bool aoOn = screen_.has(LitScreenSpace::AMBIENT_OCCLUSION), ssrOn = screen_.has(LitScreenSpace::REFLECTION);
         if (!kinds[0].isValid()) {
             const ScenePass k[PASS_COUNT + 3] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
@@ -188,14 +201,23 @@ namespace yr {
             else { so.data = lit_probe_vert_yrsh; so.size = lit_probe_vert_yrsh_size; }
             pvs = Graphics::createShaderModule(so);
         }
-        // AO 판(머리말 "화면 공간"): 정점·조각 둘 다 세트 1 AO 판(PROBES 면 프로브+AO 판 — 블롭이 없는 백엔드는 프로브 판과 같이 실패).
+        // 화면 공간 판(머리말 "화면 공간"): 정점·조각 둘 다 세트 1 화면 공간 판(켠 조합, PROBES 면 프로브 판 — 블롭이 없는 백엔드는 프로브 판과
+        // 같이 실패).
         ShaderModule svs;
         if (ao && vs) {
-            if (probes) { so.data = lit_probe_screen_vert_yrsh; so.size = lit_probe_screen_vert_yrsh_size; }
+            if (probes && aoOn && ssrOn) { so.data = lit_probe_screen_ao_ssr_vert_yrsh; so.size = lit_probe_screen_ao_ssr_vert_yrsh_size; }
+            else if (probes && ssrOn) { so.data = lit_probe_screen_ssr_vert_yrsh; so.size = lit_probe_screen_ssr_vert_yrsh_size; }
+            else if (probes) { so.data = lit_probe_screen_vert_yrsh; so.size = lit_probe_screen_vert_yrsh_size; }
+            else if (aoOn && ssrOn) { so.data = lit_screen_ao_ssr_vert_yrsh; so.size = lit_screen_ao_ssr_vert_yrsh_size; }
+            else if (ssrOn) { so.data = lit_screen_ssr_vert_yrsh; so.size = lit_screen_ssr_vert_yrsh_size; }
             else { so.data = lit_screen_vert_yrsh; so.size = lit_screen_vert_yrsh_size; }
             svs = Graphics::createShaderModule(so);
         }
-        if (ao && probes) { so.data = lit_probe_screen_frag_yrsh; so.size = lit_probe_screen_frag_yrsh_size; }
+        if (ao && probes && aoOn && ssrOn) { so.data = lit_probe_screen_ao_ssr_frag_yrsh; so.size = lit_probe_screen_ao_ssr_frag_yrsh_size; }
+        else if (ao && probes && ssrOn) { so.data = lit_probe_screen_ssr_frag_yrsh; so.size = lit_probe_screen_ssr_frag_yrsh_size; }
+        else if (ao && probes) { so.data = lit_probe_screen_frag_yrsh; so.size = lit_probe_screen_frag_yrsh_size; }
+        else if (ao && aoOn && ssrOn) { so.data = lit_screen_ao_ssr_frag_yrsh; so.size = lit_screen_ao_ssr_frag_yrsh_size; }
+        else if (ao && ssrOn) { so.data = lit_screen_ssr_frag_yrsh; so.size = lit_screen_ssr_frag_yrsh_size; }
         else if (ao) { so.data = lit_screen_frag_yrsh; so.size = lit_screen_frag_yrsh_size; }
         else if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
         else if (mask && probes) { so.data = lit_probe_raymask_frag_yrsh; so.size = lit_probe_raymask_frag_yrsh_size; }
@@ -477,7 +499,7 @@ namespace yr {
         // ray query 판(LitShadowMode::RAY_QUERY, 빌트인 조각일 때): 불투명·반투명은 정점도 광선 판이고 세트 1 광선 판으로 그립니다.
         const bool rq = !fragment && pipeline.shadowMode == LitShadowMode::RAY_QUERY;
         const bool mask = !fragment && pipeline.shadowMode == LitShadowMode::RAY_MASK;   // 마스크 판(머리말 "그림자")
-        const bool ao = !fragment && pipeline.screen.has(LitScreenSpace::AMBIENT_OCCLUSION);   // 머리말 "화면 공간"(프로브+AO 판도 이것)
+        const bool ao = !fragment && pipeline.screen.any();   // 머리말 "화면 공간"(켠 조합의 판, 프로브 판도 이것)
         const bool probes = !fragment && pipeline.indirect == LitIndirectMode::PROBES;   // 머리말 "간접광"
         PipelineCreationOptions po;
         pipeline.depthPrepassOptions(&po);   // 정점 꼴·정점 셰이더·깊이 시험은 종류 셋이 같음
@@ -516,7 +538,7 @@ namespace yr {
             if (rq) { setRayQueryViewSet(pipeline.opaque(), true); }
             if (mask) { setRayShadowMaskViewSet(pipeline.opaque(), true); }
             if (probes) { setProbeViewSet(pipeline.opaque(), true); }
-            if (ao) { setAmbientOcclusionViewSet(pipeline.opaque(), true); }
+            if (ao) { setScreenSpaceViewSet(pipeline.opaque(), pipeline.screen); }
             po.vertexShader = &pipeline.vertexShader;
             if (srgb) { setSrgbFragmentShader(pipeline.opaque(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.opaque(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
@@ -580,7 +602,7 @@ namespace yr {
             if (rq) { setRayQueryViewSet(pipeline.transparent(), true); }
             if (mask) { setRayShadowMaskViewSet(pipeline.transparent(), true); }
             if (probes) { setProbeViewSet(pipeline.transparent(), true); }
-            if (ao) { setAmbientOcclusionViewSet(pipeline.transparent(), true); }
+            if (ao) { setScreenSpaceViewSet(pipeline.transparent(), pipeline.screen); }
             if (srgb) { setSrgbFragmentShader(pipeline.transparent(), srgb); }
             if (cfs) { setLightClusterShaders(pipeline.transparent(), &pipeline.clusterVertexShader, cfs, cfsSrgb); }
         }
@@ -1388,17 +1410,23 @@ namespace yr {
     }
 
     bool ScreenSpaceComposite::create(const LitPipeline& pipeline) {
-        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR || !pipeline.getScreenSpace().has(LitScreenSpace::AMBIENT_OCCLUSION)) {
-            YR_DEBUG_ALERT("ScreenSpaceComposite::create: 만들지 않았거나 HDR·AMBIENT_OCCLUSION 이 아닌 LitPipeline");
+        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR || !pipeline.getScreenSpace().any()) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::create: 만들지 않았거나 HDR·화면 공간 효과가 아닌 LitPipeline");
             return false;
         }
         const bool probes_ = pipeline.getIndirectMode() == LitIndirectMode::PROBES;
-        if (isCreated() && probes_ == probes) { return true; }
+        const BitFlags<LitScreenSpace> screen_ = pipeline.getScreenSpace();
+        if (isCreated() && probes_ == probes && screen_ == screen) { return true; }
+        const bool aoOn = screen_.has(LitScreenSpace::AMBIENT_OCCLUSION), ssrOn = screen_.has(LitScreenSpace::REFLECTION);
         ShaderModuleCreationOptions so;
         so.data = deferred_lighting_vert_yrsh;
         so.size = deferred_lighting_vert_yrsh_size;
         ShaderModule vs = Graphics::createShaderModule(so);
-        if (probes_) { so.data = deferred_screen_probe_frag_yrsh; so.size = deferred_screen_probe_frag_yrsh_size; }
+        if (probes_ && aoOn && ssrOn) { so.data = deferred_screen_probe_ao_ssr_frag_yrsh; so.size = deferred_screen_probe_ao_ssr_frag_yrsh_size; }
+        else if (probes_ && ssrOn) { so.data = deferred_screen_probe_ssr_frag_yrsh; so.size = deferred_screen_probe_ssr_frag_yrsh_size; }
+        else if (probes_) { so.data = deferred_screen_probe_frag_yrsh; so.size = deferred_screen_probe_frag_yrsh_size; }
+        else if (aoOn && ssrOn) { so.data = deferred_screen_ao_ssr_frag_yrsh; so.size = deferred_screen_ao_ssr_frag_yrsh_size; }
+        else if (ssrOn) { so.data = deferred_screen_ssr_frag_yrsh; so.size = deferred_screen_ssr_frag_yrsh_size; }
         else { so.data = deferred_screen_frag_yrsh; so.size = deferred_screen_frag_yrsh_size; }
         ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
         SamplerCreationOptions sa;
@@ -1415,24 +1443,33 @@ namespace yr {
         fragmentShader = fs;
         nearest = smp;
         probes = probes_;
+        screen = screen_;
         cache.clear();
         sourceSet = ShaderResourceSet();
         return true;
     }
 
     bool ScreenSpaceComposite::setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth,
-                                          const Texture& occlusion) {
-        if (!isCreated() || !accumulation || !baseColor || !normal || !depth || !occlusion) {
-            YR_DEBUG_ALERT("ScreenSpaceComposite::setSources: 만들기 전이거나 빈 텍스처");
+                                          const Texture& occlusion, const Texture& material, const Texture& reflection) {
+        const bool aoOn = screen.has(LitScreenSpace::AMBIENT_OCCLUSION), ssrOn = screen.has(LitScreenSpace::REFLECTION);
+        if (!isCreated() || !accumulation || !baseColor || !normal || !depth || (aoOn && !occlusion) || (ssrOn && (!material || !reflection))) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::setSources: 만들기 전이거나 판에 필요한 텍스처가 빔");
             return false;
         }
-        const Texture* t[5] = { &accumulation, &baseColor, &normal, &depth, &occlusion };
+        // 세트 0 배치(deferred_screen_main.glsl): 누적, 기본색, 법선·거칠기, 깊이[, 가림][, 재질, 반사]
+        const Texture* t[7] = { &accumulation, &baseColor, &normal, &depth };
+        uint32_t count = 4;
+        if (aoOn) { t[count++] = &occlusion; }
+        if (ssrOn) {
+            t[count++] = &material;
+            t[count++] = &reflection;
+        }
         const Sampler* s[1] = { &nearest };
         ShaderResourceSetCreationOptions o;
         o.shader = &fragmentShader;
         o.set = 0;
         o.textures = t;
-        o.textureCount = 5;
+        o.textureCount = count;
         o.samplers = s;
         o.samplerCount = 1;
         ShaderResourceSet made = Graphics::createShaderResourceSet(o);

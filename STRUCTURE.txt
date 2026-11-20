@@ -518,10 +518,10 @@ node AMBIENT_OCCLUSION
 
 node SCREEN_REFLECTION
   what  SSR(ScreenSpaceReflection, RT4e) — NEAREST 피라미드 Hi-Z 걷기 반 해상도 → 시간 누적 → 거칠기 흐림·깊이 인식 업샘플
-  needs SCENE TEMPORAL DEPTH_PYRAMID DEFERRED VIEW_RAY TONEMAP LOG   # DEFERRED: gbuffer.glsl, TONEMAP: tonemap.vert, TEMPORAL: TemporalHistory·TemporalAAMotion
-  file  src/scene/yr_screen_reflection.h src/scene/yr_screen_reflection.cpp src/shaders/scene/ssr_*
+  needs SCENE TEMPORAL DEPTH_PYRAMID DEFERRED VIEW_RAY TONEMAP LOG LIT AMBIENT_OCCLUSION PROBE_GI   # DEFERRED: gbuffer.glsl, TONEMAP: tonemap.vert, TEMPORAL: TemporalHistory·TemporalAAMotion, 읽는 쪽(RT4e-b): Lit 판·ScreenSpaceComposite(AMBIENT_OCCLUSION)·프로브 판
+  file  src/scene/yr_screen_reflection.h src/scene/yr_screen_reflection.cpp src/shaders/scene/ssr_* src/shaders/scene/lit_*screen*ssr.* src/shaders/scene/deferred_screen*ssr.frag
   sym   src/scene/yr_scene.cpp View3D::setScreenSpaceReflection
-  test  gpu/ssr
+  test  gpu/ssr gpu/ssrlit gpu/ssrlit_deferred gpu/ssrlit_probe gpu/ssrlit_deferred_probe gpu/ssrlit_ao gpu/ssrlit_deferred_ao
 
 node LIT_ASSET
   what  AssetLoader<LitMaterial>·빌트인 Lit 기술 파일(lit.yrpipe)

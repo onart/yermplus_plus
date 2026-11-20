@@ -127,8 +127,8 @@ namespace yr {
                         return false;
                     }
                 }
-                flagOk = screenOk && matOn.usesAmbientOcclusionViewSet(litOn.opaque()) && !matOn.usesAmbientOcclusionViewSet(litOn.depthNormalMotionPrepass())
-                    && !matOn.usesAmbientOcclusionViewSet(litOn.gbuffer()) && !matOff.usesAmbientOcclusionViewSet(litOff.opaque())
+                flagOk = screenOk && matOn.usesScreenSpaceViewSet(litOn.opaque()) == BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION) && !matOn.usesScreenSpaceViewSet(litOn.depthNormalMotionPrepass()).any()
+                    && !matOn.usesScreenSpaceViewSet(litOn.gbuffer()).any() && !matOff.usesScreenSpaceViewSet(litOff.opaque()).any()
                     && matOn.usesProbeViewSet(litOn.opaque()) == probes;
                 // 바닥·벽·상자 둘(ssao 블록과 같음)
                 const float b1[6] = { -1.5f, 0.0f, 3.0f, 0.5f, 0.6f, 4.0f }, b2[6] = { 1.5f, 0.0f, 5.0f, 3.0f, 1.2f, 6.0f };

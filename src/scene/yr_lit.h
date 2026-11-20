@@ -60,13 +60,16 @@
 //           알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_probe.*(세트 1 프로브 판,
 //           Material::setProbeViewSet)이고 forward+ 변형은 없습니다. 보기는 View3D::setProbeGI 로 준 프로브 노드의 판(View3D::probeViewSet)으로
 //           그리고, 판이 없으면 그 종류를 그리지 않습니다. 깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ProbeIndirectLighting).
-//   화면 공간 LitPipeline 을 만들 때 고릅니다(BitFlags<LitScreenSpace>, spec-09c RT4d). AMBIENT_OCCLUSION 은 SSAO(yr_ambient_occlusion.h)의 가림을
-//           간접광(yrLitAmbient — 반구 환경광 또는 프로브 irradiance)에만 곱합니다(직접광·방출에는 곱하지 않음). HDR 출력·SHADOW_MAP 만 되고(TONEMAPPED·
-//           RAY_QUERY·RAY_MASK 는 판이 없어 알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 lit_screen.*(AMBIENT)
-//           또는 lit_probe_screen.*(PROBES)이고(세트 1 AO 판, Material::setAmbientOcclusionViewSet) forward+ 변형은 없습니다(빛 클러스터를 켠 보기도
-//           블록 경로 — 프로브 판과 같음). 보기는 View3D::setAmbientOcclusion 으로 준 노드의 출력으로 만든 판(View3D::ambientOcclusionViewSet,
-//           PROBES 와 함께면 probeAmbientOcclusionViewSet)으로 그리고 판이 없으면 그 종류를 그리지 않습니다. 가림은 gl_FragCoord 픽셀 그대로 읽으므로
-//           주 패스와 노드 입력이 같은 크기여야 합니다(감지하지 않음). 반투명 면은 뒤 불투명 면의 가림을 읽습니다(알려진 틀림, 마스크 판과 같음).
+//   화면 공간 LitPipeline 을 만들 때 고릅니다(BitFlags<LitScreenSpace>, spec-09c RT4d·RT4e). AMBIENT_OCCLUSION 은 SSAO(yr_ambient_occlusion.h)의
+//           가림을 간접광(yrLitAmbient — 반구 환경광 또는 프로브 irradiance)에만 곱합니다(직접광·방출에는 곱하지 않음). REFLECTION 은 SSR
+//           (yr_screen_reflection.h)의 반사를 F × (SSR rgb + (1 − a) × 대체)로 더합니다(F = 거칠기 넣은 Schlick, 대체 = 반사 방향의 반구 환경광·
+//           프로브 irradiance / π, 둘을 함께면 대체에만 가림 — lit_main.glsl YR_SCREEN_SSR). HDR 출력·SHADOW_MAP 만 되고(TONEMAPPED·RAY_QUERY·
+//           RAY_MASK 는 판이 없어 알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 켠 조합의 판(AMBIENT 간접광:
+//           lit_screen.*·lit_screen_ssr.*·lit_screen_ao_ssr.*, PROBES: lit_probe_screen*.* 같은 꼴 — 세트 1 화면 공간 판,
+//           Material::setScreenSpaceViewSet)이고 forward+ 변형은 없습니다(빛 클러스터를 켠 보기도 블록 경로 — 프로브 판과 같음). 보기는
+//           View3D::setAmbientOcclusion·setScreenSpaceReflection 으로 준 노드의 출력으로 만든 판(View3D::screenSpaceViewSet(켠 조합, PROBES 인가))으로
+//           그리고 판이 없으면 그 종류를 그리지 않습니다. 가림·반사는 gl_FragCoord 픽셀 그대로 읽으므로 주 패스와 노드 입력이 같은 크기여야 합니다
+//           (감지하지 않음). 반투명 면은 뒤 불투명 면의 가림·반사를 읽습니다(알려진 틀림, 마스크 판과 같음).
 //           깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ScreenSpaceComposite).
 //   깊이·법선 선행 배치 입력(ProbeGIInput, ProbeNormalEncoding::OCTAHEDRAL)용 종류 depthNormalPrepass()(앞→뒤, passes() 밖)를 등록합니다.
 //           SOLID 머티리얼은 그 종류에 lit.vert + lit_depth_normal.frag(색 타깃 0 에 정점 법선의 팔면체 RG, 깊이 GREATER·씀)를 받습니다.
@@ -115,13 +118,14 @@
 //             (View3D::probeViewSet — 보기에 setProbeGI)이고 없으면 그리지 않습니다. 셰이더 deferred_probe.frag(정점 deferred_lighting.vert).
 //             조명 셰이더 변형(클러스터 등)과 무관하게 하나이고, 사용자 deferred 조명 셰이더와도 씁니다. 깊이를 보통 텍스처로 읽으므로
 //             WebGPU 는 아직 안 됩니다(세트 생성 실패 — 후반에 손봄).
-//   화면 공간 합성 ScreenSpaceComposite(spec-09c RT4d): deferred 에서 화면 공간 효과(지금 SSAO)를 누적에 합치는 전체 화면 패스. 사슬을 프로브 가산과
-//             같이 나눕니다: G 버퍼·조명 사슬(누적·기본색·법선·깊이 — SSAO 입력이면 모션도 — sampledAfter·STORE) → AmbientOcclusion → 이 패스(보통
-//             패스, 같은 크기의 HDR 색 타깃 하나) → 톤 매핑. 사슬 텍스처와 가림을 픽셀 그대로 읽어 AMBIENT 판은 누적 − (1 − 가림) × 반구 환경광 ×
-//             기본색, PROBES 판은 누적 + (가림 × 프로브 확산 − 반구 환경광) × 기본색 을 새 타깃에 씁니다(PROBES 판은 ProbeIndirectLighting 자리를
-//             대신함 — 둘을 함께 두지 않음). HDR 판만. 세트 1 은 AMBIENT 면 보기의 보통 판, PROBES 면 프로브 판(없으면 그리지 않음).
-//             셰이더 deferred_screen.frag·deferred_screen_probe.frag(본문 deferred_screen_main.glsl, 정점 deferred_lighting.vert). 깊이를 보통
-//             텍스처로 읽는 것은 프로브 가산과 같습니다.
+//   화면 공간 합성 ScreenSpaceComposite(spec-09c RT4d·RT4e): deferred 에서 화면 공간 효과(SSAO·SSR)를 누적에 합치는 전체 화면 패스. 사슬을 프로브
+//             가산과 같이 나눕니다: G 버퍼·조명 사슬(누적·기본색·법선·깊이 — 효과 입력이면 모션도, SSR 이면 첨부 3(금속도)도 — sampledAfter·STORE)
+//             → AmbientOcclusion·(피라미드 →) ScreenSpaceReflection → 이 패스(보통 패스, 같은 크기의 HDR 색 타깃 하나) → 톤 매핑. 사슬 텍스처와
+//             가림·반사를 픽셀 그대로 읽어 AMBIENT 판은 누적 − (1 − 가림) × 반구 환경광 × 기본색, PROBES 판은 누적 + (가림 × 프로브 확산 − 반구
+//             환경광) × 기본색 을 새 타깃에 쓰고(가림 없는 판은 가림 = 1, PROBES 판은 ProbeIndirectLighting 자리를 대신함 — 둘을 함께 두지 않음),
+//             REFLECTION 이면 forward 와 같은 반사 항을 더합니다. HDR 판만. 세트 1 은 AMBIENT 면 보기의 보통 판, PROBES 면 프로브 판(없으면 그리지
+//             않음). 셰이더 deferred_screen*.frag(본문 deferred_screen_main.glsl, 정점 deferred_lighting.vert). 깊이를 보통 텍스처로 읽는 것은
+//             프로브 가산과 같습니다.
 //   마스크 판 deferred 의 LitShadowMode::RAY_MASK(spec-09d RTD-b, 사용자 2026-11-13 "사슬 나눔"): 마스크가 G 버퍼의 깊이·법선을 읽어야 하므로
 //             사슬 대신 보통 패스들로 나눕니다:
 //               G 버퍼 패스(gbufferPassOptions — 첨부 넷·깊이 STORE·sampledAfter, 보기가 gbuffer 종류) → RayShadowMask(입력 = 깊이 + 첨부 2,
@@ -200,7 +204,9 @@ namespace yr {
     enum class LitScreenSpace : uint32_t {
         /// SSAO 가림을 간접광에 곱함(세트 1 AO 판). HDR 출력·SHADOW_MAP 만.
         AMBIENT_OCCLUSION = 1,
-        // 뒤에 SSR·접촉 그림자(RT4e~)
+        /// SSR 반사를 더함(세트 1 SSR 판, spec-09c RT4e). HDR 출력·SHADOW_MAP 만. AMBIENT_OCCLUSION 과 함께 켤 수 있음(AO+SSR 판).
+        REFLECTION = 2,
+        // 뒤에 접촉 그림자(RT4f)
     };
 
     /// LitPipeline 이 켠 것만 등록하는 덧 종류(spec-09c RT4a, 머리말 "깊이 선행 판"·"G 버퍼"). LitPipeline::create 의 extraKinds 로 고르고,
@@ -348,7 +354,7 @@ namespace yr {
         ShaderModule rayQueryVertexShader;  // RAY_QUERY 판(세트 1 광선 판, SHADOW_MAP 이면 빔) — 조각은 fragmentShader 자리
         ShaderModule rayMaskVertexShader;   // RAY_MASK 판(세트 1 마스크 판, 아니면 빔) — 조각은 fragmentShader 자리
         ShaderModule probeVertexShader;     // PROBES 판(세트 1 프로브 판, AMBIENT 면 빔) — 조각은 fragmentShader 자리
-        ShaderModule screenVertexShader;    // AO 판(세트 1 AO 판·프로브+AO 판, 화면 공간 없으면 빔) — 조각은 fragmentShader 자리
+        ShaderModule screenVertexShader;    // 화면 공간 판(세트 1 화면 공간 판, 켠 조합, 화면 공간 없으면 빔) — 조각은 fragmentShader 자리
         ShaderModule depthNormalFragmentShader;   // 깊이·법선 선행(lit_depth_normal.frag)
         ShaderModule motionVertexShader;          // 모션 판 정점(lit_motion.vert, spec-09c RT4a)
         ShaderModule depthSurfaceFragmentShader;  // lit_depth_surface.frag
@@ -676,18 +682,20 @@ namespace yr {
         ScreenSpaceComposite(const ScreenSpaceComposite&) = delete;
         ScreenSpaceComposite& operator=(const ScreenSpaceComposite&) = delete;
 
-        /// pipeline 의 간접광 꼴로 셰이더 모듈을 만듭니다(AMBIENT 판·PROBES 판). 이미 같은 꼴로 만들었으면 true, 다른 꼴이면 셰이더를 바꿉니다
-        /// (파이프라인 캐시·세트를 버림). pipeline 은 HDR 출력이고 AMBIENT_OCCLUSION 을 켠 것이어야 합니다(아니면 알린 뒤 false). PROBES 판 블롭이
-        /// 없는 백엔드(GLES·WebGL)는 조용히 false(Graphics::lastResult). 실패면 이전 그대로.
+        /// pipeline 의 간접광 꼴·화면 공간 효과로 셰이더 모듈을 만듭니다(AMBIENT·PROBES × AO·SSR·AO+SSR 판). 이미 같은 꼴로 만들었으면 true, 다른
+        /// 꼴이면 셰이더를 바꿉니다(파이프라인 캐시·세트를 버림). pipeline 은 HDR 출력이고 화면 공간 효과를 하나 이상 켠 것이어야 합니다(아니면
+        /// 알린 뒤 false). PROBES 판 블롭이 없는 백엔드(GLES·WebGL)는 조용히 false(Graphics::lastResult). 실패면 이전 그대로.
         bool create(const LitPipeline& pipeline);
         bool isCreated() const noexcept { return static_cast<bool>(fragmentShader); }
         /// PROBES 판인가(세트 1 이 프로브 판).
         bool isProbes() const noexcept { return probes; }
 
-        /// 읽을 텍스처: 사슬의 누적(HDR)·기본색(G 버퍼 첨부 1)·법선(첨부 2)·깊이(D32_FLOAT)와 가림(AmbientOcclusion::output()). 모두 이 패스
-        /// 타깃과 같은 크기여야 합니다(감지하지 않음). 만들기 전이거나 빈 핸들이면 알린 뒤 false, 세트를 만들지 못하면 false(이전 세트 그대로).
-        /// 노드가 입력 크기를 바꾸면(output() 핸들이 바뀜) 다시 부릅니다.
-        bool setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth, const Texture& occlusion);
+        /// 읽을 텍스처: 사슬의 누적(HDR)·기본색(G 버퍼 첨부 1)·법선(첨부 2)·깊이(D32_FLOAT), AO 를 켠 판이면 가림(AmbientOcclusion::output()),
+        /// REFLECTION 판이면 재질(G 버퍼 첨부 3 — 금속도)·반사(ScreenSpaceReflection::output()). 켜지 않은 효과의 칸은 비웁니다(채워도 읽지 않음).
+        /// 모두 이 패스 타깃과 같은 크기여야 합니다(감지하지 않음). 만들기 전이거나 판에 필요한 칸이 비었으면 알린 뒤 false, 세트를 만들지 못하면
+        /// false(이전 세트 그대로). 노드가 입력 크기를 바꾸면(output() 핸들이 바뀜) 다시 부릅니다.
+        bool setSources(const Texture& accumulation, const Texture& baseColor, const Texture& normal, const Texture& depth, const Texture& occlusion,
+                        const Texture& material = Texture(), const Texture& reflection = Texture());
 
         /// 카메라·환경광(PROBES 면 프로브 판)을 읽을 보기와 그 씬 번호(세트 1 칸). 보기는 같은 크기의 노드에 addTarget 한 것이어야 하고 PROBES
         /// 판이면 setProbeGI 한 것이어야 합니다. nullptr 이면 그리지 않습니다. 보기가 이것보다 오래 살아야 합니다(감지하지 않음).
@@ -712,12 +720,13 @@ namespace yr {
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         Sampler nearest;
-        ShaderResourceSet sourceSet;   // 세트 0: 텍스처 다섯 + 샘플러
+        ShaderResourceSet sourceSet;   // 세트 0: 텍스처(넷 + 가림 + 재질·반사) + 샘플러
         PassGraph* node = nullptr;
         const View3D* view = nullptr;
         uint32_t sceneIndex = 0;
         int key = 0;
         bool probes = false;
+        BitFlags<LitScreenSpace> screen;   // 만든 판의 효과
     };
 }
 

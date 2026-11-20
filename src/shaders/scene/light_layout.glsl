@@ -55,11 +55,21 @@ struct YrShadow {
 //   프로브+마스크    ProbeParams + 마스크 값 0(한 블록) · 보기 1 · [기록, 단어] 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · 안내 6 · 비교 7 · 선형 8 · 점 9
 //                    (세트마다 정적 UBO·정적 저장 버퍼가 하나 — probe_layout.glsl)
 //   마스크 컴퓨트    보기 0 · TLAS 1 / 클러스터면 보기 0 · 클러스터 1 · TLAS 2(RayShadowMask 의 마스크 패스)
-//   AO           보기 0 · 아틀라스 1 · 가림 2 · 비교 3 · 점 4(YR_SCREEN_AO, spec-09c RT4d — View3D::ambientOcclusionViewSet)
-//   프로브+AO    ProbeParams 0 · 보기 1 · 기록 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · 가림 6 · 비교 7 · 선형 8 · 점 9
-//                (View3D::probeAmbientOcclusionViewSet). AO 판은 클러스터·광선·마스크 판과 함께 쓰지 않습니다.
-#if defined(YR_SCREEN_AO) && (defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY) || defined(YR_RAY_MASK) || defined(YR_PROBE_COMPUTE))
-#error YR_SCREEN_AO with YR_LIGHT_CLUSTERS, YR_RAY_QUERY, YR_RAY_MASK or YR_PROBE_COMPUTE
+//   화면 공간    보기 0 · 아틀라스 1 · [가림] · [반사] · 비교 · 점(YR_SCREEN_AO·YR_SCREEN_SSR, spec-09c RT4d·RT4e — View3D::screenSpaceViewSet):
+//                AO 판 가림 2 · 비교 3 · 점 4 / SSR 판 반사 2 · 비교 3 · 점 4 / AO+SSR 판 가림 2 · 반사 3 · 비교 4 · 점 5
+//   프로브+화면 공간  ProbeParams 0 · 보기 1 · 기록 2 · 아틀라스 3 · irradiance 4 · 클립맵 5 · [가림] · [반사] · 비교 · 선형 · 점:
+//                AO 가림 6 · 비교 7 · 선형 8 · 점 9 / SSR 반사 6 · 비교 7 · 선형 8 · 점 9 / AO+SSR 가림 6 · 반사 7 · 비교 8 · 선형 9 · 점 10
+//                화면 공간 판은 클러스터·광선·마스크 판과 함께 쓰지 않습니다.
+#if (defined(YR_SCREEN_AO) || defined(YR_SCREEN_SSR)) && (defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY) || defined(YR_RAY_MASK) || defined(YR_PROBE_COMPUTE))
+#error YR_SCREEN_AO or YR_SCREEN_SSR with YR_LIGHT_CLUSTERS, YR_RAY_QUERY, YR_RAY_MASK or YR_PROBE_COMPUTE
+#endif
+// 화면 공간 텍스처 수(가림·반사) — 비교 샘플러부터 그만큼 밀림(probe_layout.glsl 도 씀)
+#if defined(YR_SCREEN_AO) && defined(YR_SCREEN_SSR)
+#define YR_SCREEN_TEXTURES 2
+#elif defined(YR_SCREEN_AO) || defined(YR_SCREEN_SSR)
+#define YR_SCREEN_TEXTURES 1
+#else
+#define YR_SCREEN_TEXTURES 0
 #endif
 #ifdef YR_PROBE_GI
 #if defined(YR_LIGHT_CLUSTERS) || defined(YR_RAY_QUERY)
@@ -72,8 +82,11 @@ struct YrShadow {
 #endif
 #ifdef YR_SCREEN_AO
 #define YR_SCREEN_AO_BINDING 6
-#define YR_SCREEN_AO_SAMPLER_BINDING 9
 #endif
+#ifdef YR_SCREEN_SSR
+#define YR_SCREEN_SSR_BINDING (5 + YR_SCREEN_TEXTURES)
+#endif
+#define YR_SCREEN_SAMPLER_BINDING (8 + YR_SCREEN_TEXTURES)
 #elif defined(YR_RAY_MASK)
 #ifdef YR_RAY_QUERY
 #error YR_RAY_MASK with YR_RAY_QUERY
@@ -111,12 +124,17 @@ struct YrShadow {
 #define YR_CLUSTER_BINDING 1
 #define YR_ATLAS_BINDING 2
 #define YR_SHADOW_SAMPLER_BINDING 3
-#elif defined(YR_SCREEN_AO)
+#elif defined(YR_SCREEN_AO) || defined(YR_SCREEN_SSR)
 #define YR_VIEW_BINDING 0
 #define YR_ATLAS_BINDING 1
+#ifdef YR_SCREEN_AO
 #define YR_SCREEN_AO_BINDING 2
-#define YR_SHADOW_SAMPLER_BINDING 3
-#define YR_SCREEN_AO_SAMPLER_BINDING 4
+#endif
+#ifdef YR_SCREEN_SSR
+#define YR_SCREEN_SSR_BINDING (1 + YR_SCREEN_TEXTURES)
+#endif
+#define YR_SHADOW_SAMPLER_BINDING (2 + YR_SCREEN_TEXTURES)
+#define YR_SCREEN_SAMPLER_BINDING (3 + YR_SCREEN_TEXTURES)
 #else
 #define YR_VIEW_BINDING 0
 #define YR_ATLAS_BINDING 1
@@ -184,9 +202,23 @@ layout(set = 1, binding = YR_SHADOW_SAMPLER_BINDING) uniform samplerShadow shado
 // AO 판(yr_ambient_occlusion.h 머리말 "읽는 계약"): AmbientOcclusion::output()(전체 해상도 R8, 0 = 다 가림·1 = 열림)을 점 샘플러로
 // 픽셀 그대로 읽습니다. 좌표는 gl_FragCoord 행(텍스처 메모리 행 — 백엔드마다 같음, RT4d-a 함정). 간접광(yrLitAmbient)에만 곱합니다.
 layout(set = 1, binding = YR_SCREEN_AO_BINDING) uniform texture2D screenAmbientOcclusion;
-layout(set = 1, binding = YR_SCREEN_AO_SAMPLER_BINDING) uniform sampler screenAmbientOcclusionSampler;
+#endif
+#ifdef YR_SCREEN_SSR
+// SSR 판(yr_screen_reflection.h 머리말, spec-09c RT4e): ScreenSpaceReflection::output()(전체 해상도 RGBA16F, rgb = 믿음을 곱한 반사색, a = 믿음)을
+// 점 샘플러로 픽셀 그대로 읽습니다(AO 와 같은 좌표).
+layout(set = 1, binding = YR_SCREEN_SSR_BINDING) uniform texture2D screenReflection;
+#endif
+#if defined(YR_SCREEN_AO) || defined(YR_SCREEN_SSR)
+layout(set = 1, binding = YR_SCREEN_SAMPLER_BINDING) uniform sampler screenPointSampler;
+#endif
+#ifdef YR_SCREEN_AO
 float yrScreenAmbientOcclusion(vec2 fragCoord) {
-    return texelFetch(sampler2D(screenAmbientOcclusion, screenAmbientOcclusionSampler), ivec2(fragCoord), 0).r;
+    return texelFetch(sampler2D(screenAmbientOcclusion, screenPointSampler), ivec2(fragCoord), 0).r;
+}
+#endif
+#ifdef YR_SCREEN_SSR
+vec4 yrScreenReflection(vec2 fragCoord) {
+    return texelFetch(sampler2D(screenReflection, screenPointSampler), ivec2(fragCoord), 0);
 }
 #endif
 #ifdef YR_TLAS_BINDING
