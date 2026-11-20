@@ -12,6 +12,7 @@
 
 namespace yr {
     const char* backendName() noexcept { return "opengles3"; }
+    uint32_t backendShaderTargets() noexcept { return (1u << uint32_t(ShaderTarget::ESSL)) | (1u << uint32_t(ShaderTarget::ESSL_FETCH)); }
 
     namespace gles_common {
         bool GLPlatform::contextReady() { return eglGetCurrentContext() != EGL_NO_CONTEXT; }

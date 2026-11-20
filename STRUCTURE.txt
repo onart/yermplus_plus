@@ -241,6 +241,12 @@ node SHADER_FORMAT
   needs LOG
   file  src/shaders/yr_shader_format.h src/shaders/yr_shader_blob.h src/shaders/yr_shader_blob.cpp src/shaders/include/yr_shader.glsl src/shaders/test/*
 
+node SHADER_STRIP
+  what  셰이더 컨테이너 벗기기(ShaderStrip — 블롭 집합만 남김, spec-26 Release·내보내기 판). 엔진 런타임엔 없고 도구(yr_shaderc --strip·yr_pack --split)만 씀
+  needs SHADER_FORMAT CONTAINERS
+  file  src/shaders/yr_shader_strip.h src/shaders/yr_shader_strip.cpp
+  test  unit/shaderstrip
+
 node GFX
   what  그래픽스 앞면: Graphics·자원(Mesh·버퍼·텍스처·샘플러·셰이더·파이프라인·세트)·패스(RenderPass·PassGraph)·PresentGraph 선언, 정점 배치
   needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM
@@ -737,15 +743,15 @@ node DOCS
 # ---------------------------------------------------------------- 호스트 도구(tools/)
 node SHADERC
   what  셰이더 도구(GLSL → SPIR-V·GLSL·ESSL·DXBC·DXIL·WGSL 블롭, 배치 굽기)
-  needs SHADER_FORMAT GLSLANG SPIRV_TOOLS SPIRV_CROSS SPIRV_HEADERS TINT ALGORITHM
+  needs SHADER_FORMAT SHADER_STRIP GLSLANG SPIRV_TOOLS SPIRV_CROSS SPIRV_HEADERS TINT ALGORITHM
   file  tools/yr_shaderc/**
-  test  unit/depthload unit/inttex unit/storagetex
+  test  unit/depthload unit/inttex unit/storagetex unit/shaderstrip
 
 node PACK_TOOL
   what  애셋 팩 굽기(yr_pack)
-  needs PACK_FORMAT LZ4 ZSTD
+  needs PACK_FORMAT SHADER_FORMAT SHADER_STRIP LZ4 ZSTD
   file  tools/yr_pack/**
-  test  gpu/stage gpu/ktx2 gpu/mesh gpu/mesh_flat gpu/mesh_expand gpu/datamesh gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm   # 구운 팩을 읽는 블록
+  test  unit/shaderstrip tool/export gpu/stage gpu/ktx2 gpu/mesh gpu/mesh_flat gpu/mesh_expand gpu/datamesh gpu/shadow gpu/lighting gpu/lighting_tm gpu/deferred gpu/deferred_tm   # 구운 팩을 읽는 블록
 
 node FONTBAKE
   what  글꼴 굽기(yr_fontbake: 비트맵·SDF·basis 페이지)

@@ -183,7 +183,8 @@ namespace yr::tool {
         }
     }
 
-    bool ExportChain::runPackSteps(const String& steps, const String& from, const String& to, String* error) {
+    bool ExportChain::runPackSteps(const String& steps, const String& from, const String& to, const String& backend, const String& packTool,
+                                   Array<String>* log, String* error) {
         bool copied = false;
         for (size_t at = 0; at <= steps.size();) {
             size_t end = steps.find(',', at);
@@ -192,6 +193,48 @@ namespace yr::tool {
             at = end + 1;
             if (name.empty()) {
                 if (end >= steps.size()) { break; }
+                continue;
+            }
+            if (name == "stripShaders") {
+                // 백엔드 블롭만 남기기(spec-26 축 6): 옮긴 팩마다 yr_pack --split — 공용 팩(제자리) + 곁 팩 <팩>.shaders.<b>.yrpack.
+                // 셰이더 없는 팩은 yr_pack 이 그대로 둠. copy 가 앞에 있어야 옮긴 팩이 있음.
+                if (!copied) {
+                    *error = "stripShaders needs copy before it in export.packSteps";
+                    return false;
+                }
+                std::error_code ec;
+                if (!fs::is_regular_file(fs::u8path(packTool.cStr()), ec)) {
+                    *error = "pack tool not found (build tools/yr_pack): " + packTool;
+                    return false;
+                }
+                Array<String> packs;
+                const fs::path dst = fs::u8path(to.cStr());
+                for (fs::recursive_directory_iterator it(dst, ec), e; !ec && it != e; it.increment(ec)) {
+                    const fs::path& p = it->path();
+                    if (!it->is_regular_file(ec) || p.extension() != ".yrpack" || p.stem().extension() == ".shaders"
+                        || p.stem().stem().extension() == ".shaders") { continue; }
+                    packs.pushBack(String(p.u8string().c_str()));
+                }
+                for (const String& p : packs) {
+                    const String q = "\"";
+                    const String line = q + packTool + q + " --split " + q + p + q + " --backends " + backend + " -o " + q + p + q;
+                    ChildProcess child;
+                    String why;
+                    if (!child.start(line, to, &why)) {
+                        *error = "cannot run the pack tool: " + why;
+                        return false;
+                    }
+                    Array<String> got;
+                    int code = 1;
+                    while (!child.finished(&code)) {
+                        child.drain(&got);
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    child.drain(&got);
+                    if (code != 0) { *error = "stripShaders failed for " + p + (got.empty() ? String() : ": " + got.back()); }
+                    if (log) { for (const String& g : got) { log->pushBack("[export] " + g); } }
+                    if (code != 0) { return false; }
+                }
                 continue;
             }
             if (name != "copy") {
@@ -332,7 +375,12 @@ namespace yr::tool {
         step_ = Step::PACK_STEPS;
         {
             String error;
-            if (!runPackSteps(plan.packSteps, plan.assets, String((temp / "out" / "assets").u8string().c_str()), &error)) {
+            Array<String> log;
+            const String packTool = String((fs::u8path(plan.engineSource.cStr()) / "build" / "tools" / "yr_pack" / "bin" / "yr_pack.exe").u8string().c_str());
+            const bool ok = runPackSteps(plan.packSteps, plan.assets, String((temp / "out" / "assets").u8string().c_str()), plan.backend, packTool,
+                                         &log, &error);
+            for (String& l : log) { say(std::move(l)); }
+            if (!ok) {
                 finish(Step::PACK_STEPS, Result::FAILED, std::move(error));
                 return;
             }

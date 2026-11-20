@@ -26,6 +26,7 @@
 
 namespace yr {
     const char* backendName() noexcept { return "webgpu"; }
+    uint32_t backendShaderTargets() noexcept { return (1u << uint32_t(ShaderTarget::WGSL)); }
 
     namespace {
         String str(WGPUStringView s) {
@@ -1535,7 +1536,12 @@ namespace yr {
         size_t codeSize = 0;
         const char* code = static_cast<const char*>(blob.code(ShaderTarget::WGSL, &codeSize));
         if(!code) {
-            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            // 벗긴 컨테이너(spec-26 — Release·내보내기 판)면 그 원인, 아니면 원래 이 대상으로 굽지 못한 셰이더
+            if(blob.stripped(ShaderTarget::WGSL)) {
+                LOGWITH("Shader blob stripped from this container (Release/export build): wgsl");
+                detail::setGfxResult(GfxResult::NO_SHADER_BLOB, GfxReason::BLOB_STRIPPED);
+            }
+            else { detail::setGfxResult(GfxResult::NO_SHADER_BLOB); }
             return {};
         }
 

@@ -10,8 +10,9 @@
 //     산출(P3)    <export>/windows-<b>/ = <이름>.exe + assets/(프로젝트 assets/ 의 팩·낱개 같은 상대 경로, *.journal·*.yrpack.d 뺌) + game.json
 //                  {"name","stage","backend"} + 표지 .yrexport. PDB 는 <export>/symbols/windows-<b>/(표지 함께). 다시 내보낼 때 표지가 없는
 //                  비지 않은 폴더는 건드리지 않고 실패. 임시 자리는 <export>/.tmp-windows-<b>-<pid>/.
-//     팩 단계(P4) copy(옮김 — 실구현), amalgamate·stripUnused(자리 — 목록에 있으면 "Pack step not implemented yet: <이름>" 으로 실패).
-//                  copy 가 없으면 assets/ 가 빈 채로 나가므로 실패.
+//     팩 단계(P4) copy(옮김 — 실구현), stripShaders(백엔드 블롭만 남기기 — spec-26, 공용 팩 + 곁 팩 <팩>.shaders.<b>.yrpack),
+//                  amalgamate·stripUnused(자리 — 목록에 있으면 "Pack step not implemented yet: <이름>" 으로 실패).
+//                  copy 가 없으면 assets/ 가 빈 채로 나가므로 실패. 기본 [copy, stripShaders]. 빌드는 YERM_SHADER_STRIP=ON(exe 도 그 백엔드 블롭만).
 //     오래됨(P5)  짝 ① source/a/b.* ↔ assets/a/b.*(확장자 뺀 같은 상대 경로) ② assets/x.yrpack ↔ x.yrpack.d(yr_pack --depfile)의 입력.
 //                  원본이 새로우면 경고 줄 "stale baked asset: <구운 것> older than <원본>"(내보내기는 계속). 굽기는 돌리지 않음.
 //   ExportTargets  자리 대상의 도구 감지(P6): android = SDK(ANDROID_HOME·ANDROID_SDK_ROOT·%LOCALAPPDATA%\Android\Sdk)·그 아래 NDK(ndk/<판>
@@ -75,8 +76,11 @@ namespace yr::tool {
         /// 오래된 구운 것(P5) 경고 줄을 warnings 에 붙입니다.
         static void staleCheck(const String& assets, const String& source, Array<String>* warnings);
         /// 팩 단계(P4)를 차례로: copy 는 from 의 파일을 to 아래 같은 상대 경로로(*.journal·*.yrpack.d 뺌, .yrpack 은 checkPack).
-        /// 자리 단계·copy 없음·복사 실패면 false 와 error.
-        static bool runPackSteps(const String& steps, const String& from, const String& to, String* error);
+        /// stripShaders(spec-26)는 to 아래 팩마다 packTool(tools/yr_pack)의 --split --backends <backend> 를 돌려 공용 팩(제자리)과 곁 팩
+        /// <팩>.shaders.<backend>.yrpack 으로 나눕니다(copy 뒤에만, 셰이더 없는 팩은 그대로). 도구의 줄은 log 에(nullptr 이면 버림).
+        /// 자리 단계·copy 없음·복사 실패·나누기 실패면 false 와 error.
+        static bool runPackSteps(const String& steps, const String& from, const String& to, const String& backend, const String& packTool,
+                                 Array<String>* log, String* error);
         /// 표지 파일 이름.
         static constexpr const char* MARKER = ".yrexport";
 

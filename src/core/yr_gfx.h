@@ -26,6 +26,9 @@ namespace yr {
 
     /// 링크된 그래픽스 백엔드의 이름. src/gfx/<backend>/ 의 번역 단위가 정확히 하나 정의합니다.
     const char* backendName() noexcept;
+    /// 링크된 백엔드가 읽는 셰이더 블롭 대상(1 << ShaderTarget 의 합 — Vulkan SPIRV, D3D11 DXBC, D3D12 DXIL, GL GLSL, GLES ESSL|ESSL_FETCH,
+    /// WebGL ESSL, WebGPU WGSL). 곁 팩을 붙일 때 attachAssetPack(path, shaderTargets)에 넘깁니다(spec-26, platform/yr_file.h).
+    uint32_t backendShaderTargets() noexcept;
 
     namespace detail {
         /// 프레임 트리거가 싱크를 다 돈 뒤 부릅니다. 기록했지만 아직 내지 않은 병렬 노드(싱크가 표시하지 못해 조인하지 않은 것 등)를

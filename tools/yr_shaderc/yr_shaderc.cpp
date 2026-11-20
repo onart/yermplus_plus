@@ -4,6 +4,8 @@
 //              [-I <폴더>]... [--targets spirv,glsl,essl,dxbc,dxil,wgsl,essl_fetch] [-v]
 //   yr_shaderc --info <file.yrsh>
 //   yr_shaderc --extract <대상> <file.yrsh> <출력 파일>
+//   yr_shaderc --strip <in.yrsh> --targets <대상,...> -o <out.yrsh> [--header <h> --source <cpp> --symbol <이름>]
+//       구운 컨테이너에서 그 대상들의 블롭만 남깁니다(spec-26 — Release·내보내기 판의 백엔드별 배열, src/shaders/yr_shader_strip.h).
 //
 // 단계는 확장자로 정합니다. --targets 를 빼면 이 호스트에서 만들 수 있는 대상 전부입니다.
 // 원본이 쓰는 기능으로 못 가는 대상과 #pragma yr_backends 로 뺀 대상은 블롭 없이 둡니다(-v 로 이유 출력).
@@ -16,6 +18,7 @@
 #include "yr_shaderc_container.h"
 #include "yr_shaderc_layout.h"
 #include "yr_shaderc_targets.h"
+#include "yr_shader_strip.h"
 
 namespace {
 
@@ -37,7 +40,8 @@ namespace {
                      "yr_shaderc <원본> -o <out.yrsh> [--header <h> --source <cpp> --symbol <이름>] [--depfile <d>] [-I <폴더>]...\n"
                      "           [--targets spirv,glsl,essl,dxbc,dxil,wgsl,essl_fetch] [-v]\n"
                      "yr_shaderc --info <file.yrsh>\n"
-                     "yr_shaderc --extract <대상> <file.yrsh> <출력>\n");
+                     "yr_shaderc --extract <대상> <file.yrsh> <출력>\n"
+                     "yr_shaderc --strip <in.yrsh> --targets <대상,...> -o <out.yrsh> [--header <h> --source <cpp> --symbol <이름>]\n");
         return 2;
     }
 
@@ -219,7 +223,74 @@ namespace {
     }
 }
 
+namespace {
+
+    /// --strip: 구운 컨테이너에서 대상 집합만 남긴 컨테이너(spec-26 축 3 — 컴파일 없음, yr::ShaderStrip)와 그 임베드 헤더·바이트 .cpp.
+    int strip(int argc, char** argv) {
+        yr::String input, output, header, source, symbol;
+        uint32_t targets = 0;
+        bool hasTargets = false;
+        for(int i = 2; i < argc; ++i) {
+            yr::String s = argv[i];
+            yr::String* v = s == "-o" ? &output : s == "--header" ? &header : s == "--source" ? &source : s == "--symbol" ? &symbol : nullptr;
+            if(v || s == "--targets") {
+                if(i + 1 >= argc) {
+                    std::fprintf(stderr, "yr_shaderc --strip: %s 뒤에 값이 없습니다.\n", s.cStr());
+                    return usage();
+                }
+                if(v) { *v = argv[++i]; }
+                else if(!parseTargets(argv[++i], &targets)) { return usage(); }
+                else { hasTargets = true; }
+            }
+            else if(!s.empty() && s[0] == '-') {
+                std::fprintf(stderr, "yr_shaderc --strip: 모르는 옵션 %s\n", s.cStr());
+                return usage();
+            }
+            else if(input.empty()) { input = std::move(s); }
+            else {
+                std::fprintf(stderr, "yr_shaderc --strip: 입력은 하나만 받습니다(%s).\n", s.cStr());
+                return usage();
+            }
+        }
+        if(input.empty() || output.empty() || !hasTargets || header.empty() != symbol.empty() || header.empty() != source.empty()) { return usage(); }
+
+        yr::Array<uint8_t> in;
+        {
+            std::FILE* f = std::fopen(input.cStr(), "rb");
+            if(!f) {
+                std::fprintf(stderr, "%s: 읽을 수 없습니다.\n", input.cStr());
+                return 1;
+            }
+            uint8_t buf[65536];
+            for(size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) { in.insert(in.end(), buf, buf + n); }
+            std::fclose(f);
+        }
+        yr::Array<uint8_t> bytes;
+        const yr::ShaderStrip::Result r = yr::ShaderStrip::strip(in.data(), in.size(), targets, &bytes);
+        if(r != yr::ShaderStrip::Result::OK) {
+            std::fprintf(stderr, "%s: 벗기지 못했습니다(%s).\n", input.cStr(),
+                         r == yr::ShaderStrip::Result::BAD_INPUT ? "컨테이너가 아니거나 형식이 맞지 않음" : "대상 집합이 비었거나 범위 밖");
+            return 1;
+        }
+        bool ok = yrsc::writeFileAtomic(output, bytes.data(), bytes.size());
+        if(ok && !header.empty()) {
+            const yr::String text = yrsc::makeEmbedHeader(bytes, symbol, input);
+            ok = yrsc::writeFileAtomic(header, text.data(), text.size());
+            const yr::String code = yrsc::makeEmbedSource(bytes, symbol, input);
+            ok = ok && yrsc::writeFileAtomic(source, code.data(), code.size());
+        }
+        if(!ok) {
+            yrsc::removeFile(output);
+            yrsc::removeFile(header);
+            yrsc::removeFile(source);
+            return 1;
+        }
+        return 0;
+    }
+}
+
 int main(int argc, char** argv) {
+    if(argc >= 2 && std::strcmp(argv[1], "--strip") == 0) { return strip(argc, argv); }
     if(argc >= 3 && std::strcmp(argv[1], "--info") == 0) {
         return yrsc::printContainer(argv[2]) ? 0 : 1;
     }

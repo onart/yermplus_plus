@@ -176,19 +176,24 @@ int main() {
         put(from / "p.yrpack.d", "p.yrpack: a\n");
         put(from / "notes.d", "kept");   // 팩 depfile 이 아닌 .d 는 그대로
         String why;
-        CHECK(ExportChain::runPackSteps(String("copy"), u8(from), u8(to), &why));
+        CHECK(ExportChain::runPackSteps(String("copy"), u8(from), u8(to), String("vulkan"), String(), nullptr, &why));
         CHECK(fs::is_regular_file(to / "stages" / "demo.yrstage") && fs::is_regular_file(to / "stages" / "prefabs" / "x.yrstage"));
         CHECK(fs::is_regular_file(to / "p.yrpack") && fs::is_regular_file(to / "notes.d"));
         CHECK(!fs::exists(to / "stages" / "demo.yrstage.journal") && !fs::exists(to / "p.yrpack.d"));
         fs::remove_all(to, ec);
-        CHECK(!ExportChain::runPackSteps(String("copy,amalgamate"), u8(from), u8(to), &why) && why == String("Pack step not implemented yet: amalgamate"));
+        CHECK(!ExportChain::runPackSteps(String("copy,amalgamate"), u8(from), u8(to), String("vulkan"), String(), nullptr, &why) && why == String("Pack step not implemented yet: amalgamate"));
         fs::remove_all(to, ec);   // 앞 단계가 옮긴 것(사슬에서는 임시 자리째 지움)
-        CHECK(!ExportChain::runPackSteps(String("stripUnused,copy"), u8(from), u8(to), &why) && why == String("Pack step not implemented yet: stripUnused"));
+        CHECK(!ExportChain::runPackSteps(String("stripUnused,copy"), u8(from), u8(to), String("vulkan"), String(), nullptr, &why) && why == String("Pack step not implemented yet: stripUnused"));
         CHECK(!fs::exists(to / "stages"));   // 자리 단계가 앞이면 아무것도 옮기지 않음
-        CHECK(!ExportChain::runPackSteps(String(""), u8(from), u8(to), &why) && why.find(StringView("no copy step")) != String::NPOS);
+        CHECK(!ExportChain::runPackSteps(String(""), u8(from), u8(to), String("vulkan"), String(), nullptr, &why) && why.find(StringView("no copy step")) != String::NPOS);
+        // stripShaders(spec-26): copy 뒤에만, 팩 도구가 없으면 실패. 실제 나누기는 unit/shaderstrip·tool/export 가 봄
+        CHECK(!ExportChain::runPackSteps(String("stripShaders,copy"), u8(from), u8(to), String("vulkan"), String(), nullptr, &why) && why.find(StringView("needs copy")) != String::NPOS);
+        fs::remove_all(to, ec);
+        CHECK(!ExportChain::runPackSteps(String("copy,stripShaders"), u8(from), u8(to), String("vulkan"), u8(dir / "c" / "no_yr_pack.exe"), nullptr, &why) && why.find(StringView("pack tool not found")) != String::NPOS);
+        fs::remove_all(to, ec);
         put(from / "p.yrpack", "broken");
-        CHECK(!ExportChain::runPackSteps(String("copy"), u8(from), u8(to), &why) && why.find(StringView("pack")) != String::NPOS);
-        CHECK(ExportChain::runPackSteps(String("copy"), u8(dir / "c" / "empty"), u8(dir / "c" / "out2"), &why));   // 없는 assets 는 빈 채로
+        CHECK(!ExportChain::runPackSteps(String("copy"), u8(from), u8(to), String("vulkan"), String(), nullptr, &why) && why.find(StringView("pack")) != String::NPOS);
+        CHECK(ExportChain::runPackSteps(String("copy"), u8(dir / "c" / "empty"), u8(dir / "c" / "out2"), String("vulkan"), String(), nullptr, &why));   // 없는 assets 는 빈 채로
     }
 
     // ---- 도구 감지(P6)
@@ -235,7 +240,7 @@ int main() {
         Project p;
         String why;
         CHECK(Project::parse(StringView("{\"version\":1}"), StringView("g"), &p, &why) == Project::Result::OK);
-        CHECK(p.firstStage.empty() && p.exportFolder == String("export") && p.exportBackend.empty() && p.packSteps == String("copy"));
+        CHECK(p.firstStage.empty() && p.exportFolder == String("export") && p.exportBackend.empty() && p.packSteps == String("copy,stripShaders"));
         CHECK(p.write().view().find(StringView("export")) == String::NPOS && p.write().view().find(StringView("firstStage")) == String::NPOS);
         const char* full = "{\"version\":1,\"firstStage\":\"stages/demo.yrstage\",\"export\":{\"folder\":\"out\",\"backend\":\"d3d12\",\"packSteps\":[\"copy\",\"amalgamate\"]}}";
         CHECK(Project::parse(StringView(full), StringView("g"), &p, &why) == Project::Result::OK);

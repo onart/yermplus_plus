@@ -159,6 +159,8 @@ add_executable(yr_shaderc
     yr_shaderc_container.cpp
     yr_shaderc_container.h
     ${YRSC_ENGINE_SHADERS}/yr_shader_format.h
+    ${YRSC_ENGINE_SHADERS}/yr_shader_blob.cpp
+    ${YRSC_ENGINE_SHADERS}/yr_shader_strip.cpp
     ${YRSC_ENGINE_CORE}/yr_array.cpp
     ${YRSC_ENGINE_CORE}/yr_log.cpp
     ${YRSC_ENGINE_CORE}/yr_string.cpp

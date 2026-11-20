@@ -7,8 +7,12 @@
 #       남는 대상이 없으면(android gles3) 아무것도 굽지 않는 빈 타겟입니다.
 #       원본 ROOT/a/b.vert → <빌드>/<이름>/a/b.vert.yrsh(asset 형식) + a/b_vert_yrsh.h(임베드, 배열 b_vert_yrsh 의 extern 선언·크기)
 #       + a/b_vert_yrsh.cpp(배열 바이트). 바이트 .cpp 는 정적 라이브러리 <이름>_embed 로 빌드 폴더마다 한 번만 컴파일합니다(spec-22).
-#   yr_target_shaders(<타겟> <이름>)
+#   yr_target_shaders(<타겟> <이름> [<백엔드>])
 #       타겟이 그 헤더를 #include "a/b_vert_yrsh.h" 로 쓸 수 있게 하고, 굽기를 먼저 하게 하고, <이름>_embed 를 링크합니다.
+#       YERM_SHADER_STRIP 이 켜져 있고 백엔드를 주면(spec-26 — Release·내보내기 판) 그 백엔드의 블롭만 남긴 <이름>_embed_<백엔드> 를
+#       대신 씁니다: <빌드>/<이름>_<백엔드>/a/b.vert.yrsh(다 든 컨테이너에서 yr_shaderc --strip 으로 벗긴 것 — 컴파일 없음, 블롭 바이트 같음)
+#       + 그 헤더·바이트 .cpp(크기·머리가 달라 헤더도 백엔드마다). 백엔드가 읽는 대상이 이 묶음의 대상 전부와 같으면(android) 벗기지
+#       않고 <이름>_embed, 하나도 없으면(NO_ESSL 묶음의 GLES·WebGL — 쓰지 않음) 역시 <이름>_embed 입니다. 엔진이 몰래 고르지 않고 이 칸으로만 정합니다.
 #
 # 다시 굽는 판단은 CMake 의 DEPFILE(도구가 include 까지 적음)과 도구 실행 파일의 시각만 봅니다.
 
@@ -26,6 +30,37 @@ if(NOT EXISTS "${YR_SHADER_TOOL}")
         "  cmake --build build/tools/yr_shaderc\n"
         "다른 곳에 있으면 -DYR_SHADER_TOOL=<경로> 로 알려 주십시오.")
 endif()
+
+# Release·내보내기 판의 백엔드별 블롭(spec-26 축 2·4). 기본: 단일 구성 생성기의 Release 류에서 켬, 그 밖(Debug·다중 구성)에서 끔.
+# T8 내보내기(tool/ouroboros/yr_tool_export)는 켜고 짓습니다. 이미 캐시에 있으면 그 값 그대로입니다.
+if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+    set(_yr_shader_strip_default ON)
+else()
+    set(_yr_shader_strip_default OFF)
+endif()
+option(YERM_SHADER_STRIP "실행 파일마다 그 백엔드의 셰이더 블롭만 넣습니다(spec-26, <이름>_embed_<백엔드>)" ${_yr_shader_strip_default})
+
+# 백엔드가 읽는 블롭 대상(yr_gfx.h backendShaderTargets 와 같은 짝).
+function(_yr_backend_shader_targets backend out_var)
+    if(backend STREQUAL "vulkan")
+        set(t spirv)
+    elseif(backend STREQUAL "d3d11")
+        set(t dxbc)
+    elseif(backend STREQUAL "d3d12")
+        set(t dxil)
+    elseif(backend STREQUAL "gl3")
+        set(t glsl)
+    elseif(backend STREQUAL "gles3")
+        set(t essl essl_fetch)
+    elseif(backend STREQUAL "webgl")
+        set(t essl)
+    elseif(backend STREQUAL "webgpu")
+        set(t wgsl)
+    else()
+        message(FATAL_ERROR "셰이더 대상을 정할 수 없는 백엔드: ${backend}")
+    endif()
+    set(${out_var} "${t}" PARENT_SCOPE)
+endfunction()
 
 # 플랫폼에 필요한 블롭. 컨테이너 형식은 같고 블롭 목록만 다릅니다.
 # android 의 YERM_ANDROID_BACKEND 는 src/ 에서 정해지므로 함수를 부를 때 읽습니다.
@@ -123,11 +158,81 @@ function(yr_add_shaders name)
     endif()
     set(${name}_INCLUDE_DIR "${out_root}" PARENT_SCOPE)
     set_property(TARGET ${name} PROPERTY YR_SHADER_INCLUDE_DIR "${out_root}")
+    # 벗기기(yr_target_shaders 의 백엔드별 embed)가 쓰는 것: 대상 목록, 원본 ROOT 기준 경로, 배열 이름(같은 차례)
+    set_property(TARGET ${name} PROPERTY YR_SHADER_TARGETS "${targets}")
+    set_property(TARGET ${name} PROPERTY YR_SHADER_SOURCES "${A_SOURCES}")
+    set_property(TARGET ${name} PROPERTY YR_SHADER_SYMBOLS "${symbols}")
 endfunction()
 
 function(yr_target_shaders target name)
     get_property(dir TARGET ${name} PROPERTY YR_SHADER_INCLUDE_DIR)
-    target_include_directories(${target} PRIVATE "${dir}")
-    add_dependencies(${target} ${name})
-    target_link_libraries(${target} PRIVATE ${name}_embed)
+    get_property(all TARGET ${name} PROPERTY YR_SHADER_TARGETS)
+    string(REPLACE "," ";" all "${all}")
+    set(backend "${ARGV2}")
+    set(keep "")
+    if(YERM_SHADER_STRIP AND backend)
+        _yr_backend_shader_targets(${backend} wanted)
+        foreach(t ${all})
+            if(t IN_LIST wanted)
+                list(APPEND keep ${t})
+            endif()
+        endforeach()
+        list(LENGTH keep nkeep)
+        list(LENGTH all nall)
+        if(nkeep EQUAL nall)
+            set(keep "")   # 다 남음(android) — 공용 embed 그대로
+        endif()
+    endif()
+    if(NOT keep)
+        target_include_directories(${target} PRIVATE "${dir}")
+        add_dependencies(${target} ${name})
+        target_link_libraries(${target} PRIVATE ${name}_embed)
+        return()
+    endif()
+
+    # 백엔드별 벗긴 embed(묶음·백엔드마다 한 번 — 처음 부를 때 만듦)
+    set(strip_root "${CMAKE_BINARY_DIR}/${name}_${backend}")
+    if(NOT TARGET ${name}_embed_${backend})
+        get_property(rels TARGET ${name} PROPERTY YR_SHADER_SOURCES)
+        get_property(syms TARGET ${name} PROPERTY YR_SHADER_SYMBOLS)
+        string(REPLACE ";" "," keep_arg "${keep}")
+        set(outputs "")
+        set(embeds "")
+        set(i 0)
+        foreach(rel ${rels})
+            list(GET syms ${i} symbol)
+            math(EXPR i "${i} + 1")
+            get_filename_component(sub "${rel}" DIRECTORY)
+            get_filename_component(file "${rel}" NAME)
+            if(sub)
+                set(in_dir "${dir}/${sub}")
+                set(out_dir "${strip_root}/${sub}")
+            else()
+                set(in_dir "${dir}")
+                set(out_dir "${strip_root}")
+            endif()
+            set(yrsh "${out_dir}/${file}.yrsh")
+            set(header "${out_dir}/${symbol}.h")
+            set(embed "${out_dir}/${symbol}.cpp")
+            add_custom_command(
+                OUTPUT "${yrsh}" "${header}" "${embed}"
+                COMMAND "${YR_SHADER_TOOL}" --strip "${in_dir}/${file}.yrsh" --targets ${keep_arg} -o "${yrsh}"
+                        --header "${header}" --source "${embed}" --symbol ${symbol}
+                DEPENDS "${in_dir}/${file}.yrsh" "${YR_SHADER_TOOL}"
+                COMMENT "셰이더 벗기기 ${rel} (${keep_arg})"
+                VERBATIM)
+            list(APPEND outputs "${yrsh}" "${header}" "${embed}")
+            list(APPEND embeds "${embed}")
+        endforeach()
+        add_custom_target(${name}_${backend} DEPENDS ${outputs})
+        add_dependencies(${name}_${backend} ${name})
+        set_target_properties(${name}_${backend} PROPERTIES FOLDER "shaders")
+        add_library(${name}_embed_${backend} STATIC ${embeds})
+        target_link_libraries(${name}_embed_${backend} PRIVATE yr_common)
+        add_dependencies(${name}_embed_${backend} ${name}_${backend})
+        set_target_properties(${name}_embed_${backend} PROPERTIES FOLDER "shaders")
+    endif()
+    target_include_directories(${target} PRIVATE "${strip_root}")
+    add_dependencies(${target} ${name}_${backend})
+    target_link_libraries(${target} PRIVATE ${name}_embed_${backend})
 endfunction()

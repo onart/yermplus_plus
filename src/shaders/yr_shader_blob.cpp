@@ -21,7 +21,8 @@ namespace yr {
         if(h->resourceOrderHash != SHADER_RESOURCE_ORDER_HASH) { return Result::ORDER_MISMATCH; }
         if(h->fileSize != size) { return Result::TRUNCATED; }
         if(h->stage >= SHADER_STAGE_COUNT) { return Result::CORRUPT; }
-        if(h->flags & ~SHADER_FLAG_RAY_QUERY) { return Result::CORRUPT; }
+        if(h->flags & ~(SHADER_FLAG_RAY_QUERY | SHADER_FLAG_STRIPPED | SHADER_FLAG_KEPT_MASK)) { return Result::CORRUPT; }
+        if(!(h->flags & SHADER_FLAG_STRIPPED) && (h->flags & SHADER_FLAG_KEPT_MASK)) { return Result::CORRUPT; }
         if(h->inputAttachmentMask != 0 && (h->inputAttachmentSet >= SHADER_SET_COUNT || h->inputAttachmentMask >= (SHADER_INPUT_DEPTH_BIT << 1))) { return Result::CORRUPT; }
         if(!inFile(h->vertexInputOffset, uint64_t(h->vertexInputCount) * sizeof(ShaderVertexInput), h->fileSize)) { return Result::CORRUPT; }
         if(!inFile(h->combinedPairOffset, uint64_t(h->combinedPairCount) * sizeof(ShaderCombinedPair), h->fileSize)) { return Result::CORRUPT; }
@@ -78,6 +79,15 @@ namespace yr {
     bool ShaderBlob::hasCode(ShaderTarget target) const {
         size_t size;
         return code(target, &size) != nullptr;
+    }
+
+    bool ShaderBlob::stripped(ShaderTarget target) const {
+        const uint32_t i = static_cast<uint32_t>(target);
+        if(i >= SHADER_TARGET_COUNT) {
+            YR_DEBUG_ALERT("stripped: 열거형 밖의 ShaderTarget", i);
+            return false;
+        }
+        return (header_->flags & SHADER_FLAG_STRIPPED) && !(header_->flags & (1u << (SHADER_FLAG_KEPT_SHIFT + i)));
     }
 
     const ShaderVertexInput* ShaderBlob::vertexInputs(uint32_t* count) const {

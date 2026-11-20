@@ -63,6 +63,7 @@ static_assert(VK_HEADER_VERSION >= 204, "externals/vulkan 헤더가 예상보다
 
 namespace yr {
     const char* backendName() noexcept { return "vulkan"; }
+    uint32_t backendShaderTargets() noexcept { return (1u << uint32_t(ShaderTarget::SPIRV)); }
 
     // ---- 디바이스 (설계 03 U5/U8) ------------------------------------------------------------
     //
@@ -3487,7 +3488,12 @@ namespace yr {
         size_t codeSize = 0;
         const void* code = blob.code(ShaderTarget::SPIRV, &codeSize);
         if(!code) {
-            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            // 벗긴 컨테이너(spec-26 — Release·내보내기 판)면 그 원인, 아니면 원래 이 대상으로 굽지 못한 셰이더
+            if(blob.stripped(ShaderTarget::SPIRV)) {
+                LOGWITH("Shader blob stripped from this container (Release/export build): spirv");
+                detail::setGfxResult(GfxResult::NO_SHADER_BLOB, GfxReason::BLOB_STRIPPED);
+            }
+            else { detail::setGfxResult(GfxResult::NO_SHADER_BLOB); }
             return {};
         }
         if(codeSize % 4 != 0) {

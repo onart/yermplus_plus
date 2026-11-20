@@ -53,6 +53,7 @@
 
 namespace yr {
     const char* backendName() noexcept { return "d3d12"; }
+    uint32_t backendShaderTargets() noexcept { return (1u << uint32_t(ShaderTarget::DXIL)); }
 
     namespace {
         /// COM 객체를 놓고 nullptr 로 둡니다.
@@ -2551,7 +2552,12 @@ namespace yr {
         size_t codeSize = 0;
         const void* code = blob.code(ShaderTarget::DXIL, &codeSize);
         if(!code) {
-            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            // 벗긴 컨테이너(spec-26 — Release·내보내기 판)면 그 원인, 아니면 원래 이 대상으로 굽지 못한 셰이더
+            if(blob.stripped(ShaderTarget::DXIL)) {
+                LOGWITH("Shader blob stripped from this container (Release/export build): dxil");
+                detail::setGfxResult(GfxResult::NO_SHADER_BLOB, GfxReason::BLOB_STRIPPED);
+            }
+            else { detail::setGfxResult(GfxResult::NO_SHADER_BLOB); }
             return {};
         }
         // 루트 서명의 범위가 이 레지스터를 그대로 씁니다. 개수가 있는데 레지스터가 없으면 컨테이너가 손상된 것입니다.

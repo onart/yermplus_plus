@@ -127,6 +127,11 @@ namespace yr {
     /// ShaderFileHeader::flags 의 비트. ray query 셰이더(원본의 #pragma yr_ray_query): SPIR-V 1.4·DXIL SM 6.5 블롭만 있고, 장치가
     /// GfxFeature::RAY_QUERY 여야 모듈을 만듭니다.
     constexpr uint32_t SHADER_FLAG_RAY_QUERY = 1u;
+    /// 벗긴 컨테이너(spec-26 — Release·내보내기 판, ShaderStrip): 남긴 대상 집합(1 << ShaderTarget 의 합)이 SHADER_FLAG_KEPT_SHIFT 부터의
+    /// 비트에 들고, 그 밖 대상의 블롭은 벗겨 없습니다. 벗기지 않은 컨테이너는 이 비트와 남긴 집합 비트가 모두 0 입니다.
+    constexpr uint32_t SHADER_FLAG_STRIPPED = 2u;
+    constexpr uint32_t SHADER_FLAG_KEPT_SHIFT = 8;
+    constexpr uint32_t SHADER_FLAG_KEPT_MASK = ((1u << SHADER_TARGET_COUNT) - 1u) << SHADER_FLAG_KEPT_SHIFT;
     /// ShaderSetLayout::d3d11Register·d3d12Register 에서 "그 타입 없음".
     constexpr uint8_t SHADER_NO_REGISTER = 0xFF;
 

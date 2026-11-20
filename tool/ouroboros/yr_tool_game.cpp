@@ -424,9 +424,10 @@ namespace yr::tool {
         };
         const String q = "\"";
         const bool exporting = !plan.exportCode.empty();
-        // 내보내기 판(T8 P2): 엔진 리포를 정적 꼴로 구성하고 게임 exe 대상 하나만
+        // 내보내기 판(T8 P2): 엔진 리포를 정적 꼴로 구성하고 게임 exe 대상 하나만. 셰이더 배열은 그 백엔드 블롭만(spec-26 YERM_SHADER_STRIP)
         const String extra = exporting
             ? " " + q + "-DYERM_EXPORT_CODE=" + slash(plan.exportCode.clone()) + q + " " + q + "-DYERM_EXPORT_NAME=" + plan.exportName + q + " -DYERM_ENGINE_DLL=OFF -DYERM_EXPORT_BACKEND=" + plan.backend
+              + " -DYERM_SHADER_STRIP=ON"
             : " " + q + "-DYERM_ENGINE_DIR=" + slash(plan.engineDir.clone()) + q;
         const String command = "cmd.exe /d /s /c \"" + q + String(vcvars.u8string().c_str()) + q + " >nul && set \"VSLANG=1033\" && "
             + q + String(cmake.u8string().c_str()) + q + " -S " + q + slash(plan.code.clone()) + q + " -B " + q + slash(plan.build.clone()) + q + " -G Ninja"

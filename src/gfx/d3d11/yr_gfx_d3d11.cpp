@@ -35,6 +35,7 @@
 
 namespace yr {
     const char* backendName() noexcept { return "d3d11"; }
+    uint32_t backendShaderTargets() noexcept { return (1u << uint32_t(ShaderTarget::DXBC)); }
 
     namespace {
         /// COM 객체를 놓고 nullptr 로 둡니다.
@@ -1499,7 +1500,12 @@ namespace yr {
         size_t codeSize = 0;
         const void* code = blob.code(ShaderTarget::DXBC, &codeSize);
         if(!code) {
-            detail::setGfxResult(GfxResult::NO_SHADER_BLOB);
+            // 벗긴 컨테이너(spec-26 — Release·내보내기 판)면 그 원인, 아니면 원래 이 대상으로 굽지 못한 셰이더
+            if(blob.stripped(ShaderTarget::DXBC)) {
+                LOGWITH("Shader blob stripped from this container (Release/export build): dxbc");
+                detail::setGfxResult(GfxResult::NO_SHADER_BLOB, GfxReason::BLOB_STRIPPED);
+            }
+            else { detail::setGfxResult(GfxResult::NO_SHADER_BLOB); }
             return {};
         }
         // 레지스터는 굽는 도구가 단계 한도 안에서 매겼습니다. 그리기 때 그대로 배열 칸으로 쓰므로 범위를 한 번 봅니다.

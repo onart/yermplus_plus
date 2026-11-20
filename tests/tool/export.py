@@ -5,8 +5,11 @@ Drives the sample game tool (ouroboros_sample_<backend>.exe) headless with --exp
   A  --export windows --backend <b>: result lines consolidate, pack, packSteps, build, assemble, swap, done (all ok), exit 0;
      export/windows-vulkan = Sample.exe + game.json {name, stage, backend} + .yrexport + assets/ (stages, prefab, no journal);
      export/symbols/windows-vulkan = Sample.pdb + .yrexport; the project's journal is consolidated away (the exported stage has the
-     edit); the stale source gives a "stale baked asset" line; no .tmp-* left behind
-  B  the exported exe alone: --hidden --frames 3 --capture <png> -> exit 0, a PNG, "[host] stage" in its log
+     edit); the stale source gives a "stale baked asset" line; no .tmp-* left behind; packSteps (default copy, stripShaders — spec-26):
+     assets/props.yrpack (a SHADER + a BLOB) becomes a common pack (no SHADER, no marker) + props.shaders.<b>.yrpack (the SHADER only,
+     marker = the backend's blob target), no other side pack
+  B  the exported exe alone: --hidden --frames 3 --capture <png> -> exit 0, a PNG, "[host] stage" in its log, both props packs attached
+     (the exe itself is built with YERM_SHADER_STRIP — its shader arrays hold the backend's blobs only)
   C  export again (a stray file in the old folder is gone — the folder is replaced, the marker lets the tool clear it)
   D  a folder without the marker (--out to a folder holding windows-vulkan/keep.txt) -> fails at pack, keep.txt untouched
   E  failure leaves the last export as it was: packSteps [copy, amalgamate] -> packSteps failed "not implemented yet";
@@ -27,6 +30,7 @@ import os
 import shutil
 import subprocess
 import sys
+import struct
 import tempfile
 import time
 
@@ -94,6 +98,14 @@ def main():
     def steps(out):
         return [(o.get("op"), o.get("step"), o.get("result")) for o in out]
 
+    # 팩 머리·항목 타입(yr_pack_format.h: 머리 40 B, 묶음 16 B, 영역 32 B, 항목 40 B — 타입이 앞 4 B)
+    def pack_info(path):
+        data = read(path)
+        magic, version, size, nb, nr, ne, pb, targets, _ = struct.unpack_from("<IIQIIIIII", data, 0)
+        at = 40 + nb * 16 + nr * 32
+        types = [struct.unpack_from("<I", data, at + i * 40)[0] for i in range(ne)]
+        return {"version": version, "targets": targets, "types": types}
+
     def leftovers(root):
         return [n for n in os.listdir(root) if n.startswith(".tmp-")] if os.path.isdir(root) else []
 
@@ -120,6 +132,18 @@ def main():
         now = time.time()
         os.utime(baked, (now - 3600, now - 3600))
         os.utime(src, (now, now))
+        # 셰이더 든 팩 하나(spec-26): 견본 셰이더를 굽고(spirv·glsl·dxbc·dxil) BLOB 하나와 함께 assets/props.yrpack
+        tools = os.path.join(ROOT, "build", "tools")
+        yrsh = os.path.join(work, "props.vert.yrsh")
+        r = subprocess.run([os.path.join(tools, "yr_shaderc", "bin", "yr_shaderc.exe"), os.path.join(ROOT, "tests", "unit", "shaderstrip", "strip.vert"),
+                            "-o", yrsh, "--targets", "spirv,glsl,dxbc,dxil"], capture_output=True, timeout=120)
+        with open(os.path.join(work, "props.txt"), "w") as f:
+            f.write("props")
+        with open(os.path.join(work, "props.list"), "w") as f:
+            f.write("props zstd SHADER props/strip.vert props.vert.yrsh\nprops zstd BLOB props/note props.txt\n")
+        r2 = subprocess.run([os.path.join(tools, "yr_pack", "bin", "yr_pack.exe"), os.path.join(work, "props.list"), "-o", os.path.join(p, "assets", "props.yrpack")],
+                            capture_output=True, timeout=120)
+        check(r.returncode == 0 and r2.returncode == 0, "setup: props pack baked (%d %d)" % (r.returncode, r2.returncode))
 
         # ---- A
         out_dir = os.path.join(p, "export", "windows-" + b)
@@ -143,6 +167,16 @@ def main():
         check(os.path.isfile(os.path.join(out_dir, "assets", "textures", "wood.ktx2")), "A loose baked file copied")
         check(not os.path.exists(os.path.join(out_dir, "source")) and not os.path.exists(os.path.join(out_dir, "code")), "A no source/ or code/")
         check(leftovers(os.path.join(p, "export")) == [], "A no temp folder left")
+        target_bit = {"vulkan": 1 << 0, "d3d11": 1 << 3, "d3d12": 1 << 4}[b]
+        common = os.path.join(out_dir, "assets", "props.yrpack")
+        side = os.path.join(out_dir, "assets", "props.shaders.%s.yrpack" % b)
+        ci = pack_info(common) if os.path.isfile(common) else {}
+        si = pack_info(side) if os.path.isfile(side) else {}
+        check(ci.get("version") == 3 and ci.get("targets") == 0 and 0 not in ci.get("types", [0]) and ci.get("types") == [5], "A common pack %s" % ci)
+        check(si.get("targets") == target_bit and si.get("types") == [0], "A side pack %s" % si)
+        packs = sorted(f for f in os.listdir(os.path.join(out_dir, "assets")) if f.endswith(".yrpack")) if os.path.isdir(out_dir) else []
+        check(packs == ["props.shaders.%s.yrpack" % b, "props.yrpack"], "A packs %s" % packs)
+        check(pack_info(os.path.join(p, "assets", "props.yrpack")).get("types") == [0, 5], "A the project's pack untouched")
 
         # ---- B
         if os.path.isfile(os.path.join(out_dir, "Sample.exe")):
@@ -159,6 +193,7 @@ def main():
             check(os.path.isfile(png) and read(png)[:8] == b"\x89PNG\r\n\x1a\n", "B first frame PNG")
             check("[host] stage stages/demo.yrstage" in log and "[host] frames 3 done" in log, "B host log %s" % log[-400:])
             check("[host] export Sample" in log, "B exported form (game.json)")
+            check("props.yrpack" in log and ("props.shaders.%s.yrpack" % b) in log and "pack attach failed" not in log, "B props packs attached %s" % log[-600:])
 
         # ---- C
         with open(os.path.join(out_dir, "stray.txt"), "w") as f:

@@ -15,7 +15,7 @@
 //     "export": {                 (선택) 게임 내보내기(spec-17 T8) — 빠진 칸은 기본
 //       "folder": "export",       산출 자리(폴더 기준). 그 아래 windows-<백엔드>/·symbols/windows-<백엔드>/
 //       "backend": "vulkan",      내보낼 백엔드(비면 툴의 백엔드 — 축 3)
-//       "packSteps": ["copy"]     팩 단계 목록(순서대로, P4): copy(옮김 — 실구현)·amalgamate·stripUnused(자리 — 고르면 내보내기 실패)
+//       "packSteps": ["copy", "stripShaders"]   팩 단계 목록(순서대로, P4): copy(옮김)·stripShaders(백엔드 블롭만 — spec-26)·amalgamate·stripUnused(자리 — 고르면 내보내기 실패)
 //     }
 //   }
 //
@@ -60,9 +60,9 @@ namespace yr::tool {
         /// 내보낸 게임의 첫 장(assets 기준, 빈 글이면 없음 — T8).
         String firstStage;
         /// 내보내기(T8): 산출 자리(폴더 기준)·백엔드(빈 글이면 툴의 것)·팩 단계 목록(PACK_STEPS 의 이름만, 쉼표로 이음 — 빈 글 = 빈 목록).
-        String exportFolder = "export", exportBackend, packSteps = "copy";
-        /// 팩 단계 이름(P4): copy 만 실구현, 나머지는 자리.
-        static constexpr const char* PACK_STEPS[3] = { "copy", "amalgamate", "stripUnused" };
+        String exportFolder = "export", exportBackend, packSteps = "copy,stripShaders";
+        /// 팩 단계 이름(P4): copy·stripShaders(spec-26) 실구현, 나머지는 자리.
+        static constexpr const char* PACK_STEPS[4] = { "copy", "stripShaders", "amalgamate", "stripUnused" };
 
         /// path 는 폴더이거나 프로젝트 파일입니다. 실패하면 out 은 그대로이고, detail 에 사람이 읽을 이유(칸 이름 등)를 씁니다.
         static Result open(const String& path, Project* out, String* detail);

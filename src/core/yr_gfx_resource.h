@@ -66,7 +66,7 @@ namespace yr {
     };
 
     /// 실패의 구체적 원인. Graphics::lastReason() 으로 묻습니다. 결과가 UNSUPPORTED·MISMATCH 일 때 채우고(값마다 어느 결과와
-    /// 짝인지 적음 — INVALID_ARGUMENT 에도 짝이 적힌 값이 있음: SHARED_TARGET), 그 밖에는 NONE 입니다. 프로그램이 원인으로 갈라 대체 경로를 고를 수 있게 하려는 것입니다. 새 값은 맨 뒤에.
+    /// 짝인지 적음 — INVALID_ARGUMENT·NO_SHADER_BLOB 에도 짝이 적힌 값이 있음: SHARED_TARGET·BLOB_STRIPPED), 그 밖에는 NONE 입니다. 프로그램이 원인으로 갈라 대체 경로를 고를 수 있게 하려는 것입니다. 새 값은 맨 뒤에.
     enum class GfxReason : uint32_t {
         NONE,
         /// UNSUPPORTED: 링크된 백엔드가 이 기능을 아직 구현하지 않음.
@@ -182,6 +182,10 @@ namespace yr {
         /// INVALID_ARGUMENT(씬): 시간 기반 계단 없애기(투영 지터 View3D::setJitter·TemporalAA)를 표본 수 > 1(MSAA) 타깃과 함께 켬(spec-09c Q13 —
         /// 둘 다 계단을 없애는 것이라 윗단이 하나를 고름). 엔진은 어느 쪽도 몰래 끄지 않습니다.
         TEMPORAL_MULTISAMPLE,
+        /// NO_SHADER_BLOB: 이 백엔드 대상의 블롭을 벗긴 컨테이너(spec-26 — Release·내보내기 판의 백엔드별 배열·곁 팩, ShaderBlob::stripped).
+        /// 다른 백엔드용으로 벗긴 것을 연 것입니다(블롭 없음: <대상>). 이 원인이 없는 NO_SHADER_BLOB 은 원래 그 대상으로 굽지 못한 셰이더입니다.
+        /// 다른 블롭으로 조용히 넘어가지 않습니다.
+        BLOB_STRIPPED,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

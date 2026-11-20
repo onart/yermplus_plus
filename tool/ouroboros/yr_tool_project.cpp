@@ -165,7 +165,7 @@ namespace yr::tool {
         if (!gameExe.empty()) { j["gameExe"] = gameExe.cStr(); }
         if (!firstStage.empty()) { j["firstStage"] = firstStage.cStr(); }
         // 내보내기 칸은 기본과 다를 때만
-        const bool defaultSteps = packSteps == "copy";
+        const bool defaultSteps = packSteps == "copy,stripShaders";
         if (exportFolder != "export" || !exportBackend.empty() || !defaultSteps) {
             Json e = Json::object();
             if (exportFolder != "export") { e["folder"] = exportFolder.cStr(); }

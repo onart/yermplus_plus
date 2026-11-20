@@ -50,6 +50,9 @@ namespace yr {
         /// 그 대상의 블롭. 없으면(미지원·굽지 않음) nullptr 이고 size 는 0. 텍스트 블롭은 NUL 로 끝납니다(size 에는 안 듦).
         const void* code(ShaderTarget target, size_t* size) const;
         bool hasCode(ShaderTarget target) const;
+        /// 그 대상의 블롭을 벗긴 컨테이너인가(spec-26, SHADER_FLAG_STRIPPED — 남긴 집합 밖). 블롭이 없을 때 "벗겨서 없음"과 "원래 그 대상으로
+        /// 굽지 못함"을 가릅니다(백엔드가 NO_SHADER_BLOB 에 GfxReason::BLOB_STRIPPED 를 남김).
+        bool stripped(ShaderTarget target) const;
         const ShaderVertexInput* vertexInputs(uint32_t* count) const;
         const ShaderCombinedPair* combinedPairs(uint32_t* count) const;
 

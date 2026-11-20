@@ -45,6 +45,9 @@ namespace yr {
         COMPRESSED_REGION,
         /// 크기가 이 플랫폼의 주소 공간(size_t)을 넘음.
         TOO_LARGE,
+        /// 곁 팩(머리 PackFileHeader::shaderTargets 가 0 아님, spec-26)의 짝이 틀림: 표지가 attachAssetPack(path, shaderTargets)에 준 대상을
+        /// 다 담지 않음, 또는 대상 없이 붙임(attachAssetPack(path)·메모리 팩·reattachAssetPack). 다른 백엔드의 곁 팩입니다.
+        SHADER_TARGETS,
     };
 
     /// 부른 스레드에서 마지막으로 한 readAsset·AssetStream::open·attachAssetPack 의 이유. 성공했으면 NONE.
@@ -56,8 +59,12 @@ namespace yr {
     Array<uint8_t> readAsset(AssetType type, const char* path);
 
     /// assets/ 아래 팩 파일(path 는 낱개 파일 경로)을 붙입니다. 머리와 표를 읽어 검사하고, 영역은 읽을 때마다 파일에서 꺼냅니다.
-    /// 먼저 붙인 팩이 먼저 찾아집니다. 실패하면 false(붙이지 않음).
+    /// 먼저 붙인 팩이 먼저 찾아집니다. 실패하면 false(붙이지 않음). 곁 팩(셰이더 표지 있음)은 받지 않습니다(SHADER_TARGETS).
     bool attachAssetPack(const char* path);
+    /// 위와 같고, 곁 팩(spec-26 — Release·내보내기 판의 <팩>.shaders.<백엔드>.yrpack, 머리 PackFileHeader::shaderTargets)이면 표지가
+    /// shaderTargets(1 << ShaderTarget 의 합 — 보통 backendShaderTargets(), core/yr_gfx.h)를 다 담을 때만 붙입니다(아니면 SHADER_TARGETS).
+    /// 표지 없는 팩은 attachAssetPack(path) 와 같습니다. 어느 팩을 붙일지는 부르는 쪽이 정합니다(엔진이 고르지 않음).
+    bool attachAssetPack(const char* path, uint32_t shaderTargets);
     /// 메모리의 팩(아말가메이티드: yr_add_pack(... EMBED) 의 배열)을 붙입니다. 복사하지 않으므로 data 는 프로그램 끝까지 살아 있어야 합니다.
     bool attachAssetPack(const void* data, size_t size);
 
@@ -74,6 +81,7 @@ namespace yr {
     /// (PackEntry::contentHash)가 다르거나 새로 생긴 항목과 빠진 항목을 적습니다(changed 는 비워서 채움, nullptr 이면 적지 않음).
     /// 그 팩에서 읽는 중인 일이 없을 때 부릅니다(바꾸기 전에 시작한 읽기는 옛 표로 새 파일을 읽을 수 있음 — AssetManager::reattachPack
     /// 이 관리자의 일을 다 끝낸 뒤 부름). 표 바꾸기 자체는 다른 스레드의 찾기와 겹쳐도 됩니다(잠금 안에서 바꿈).
+    /// 개발 판(툴)의 일이라 곁 팩(셰이더 표지 있음, spec-26)은 받지 않습니다(SHADER_TARGETS).
     bool reattachAssetPack(const char* path, Array<PackChange>* changed);
 
     /// asset 을 조금씩 읽는 핸들. 이동만 되고 소멸하면 닫힙니다.

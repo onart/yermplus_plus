@@ -22,8 +22,8 @@ namespace yr {
 
     /// 'YRPK'(리틀 엔디언으로 읽은 값).
     constexpr uint32_t PACK_FILE_MAGIC = 0x4B505259u;
-    /// 형식이 바뀌면 올립니다. 다르면 다시 굽습니다. 2: PackEntry 에 내용 해시(spec-17 T4).
-    constexpr uint32_t PACK_FILE_VERSION = 2;
+    /// 형식이 바뀌면 올립니다. 다르면 다시 굽습니다. 2: PackEntry 에 내용 해시(spec-17 T4), 3: 머리의 shaderTargets(spec-26 곁 팩 표지).
+    constexpr uint32_t PACK_FILE_VERSION = 3;
 
     /// 식별자의 첫 층(빌트인 리소스 타입). 값이 팩에 그대로 들어가므로 새 타입은 맨 뒤에 붙입니다.
     /// 도구의 목록 파일에서는 열거자 이름 그대로 씁니다(SHADER, FONT …).
@@ -80,8 +80,13 @@ namespace yr {
         uint32_t entryCount;
         /// 경로 글자 표의 바이트 수(NUL 포함).
         uint32_t pathBytes;
+        /// 곁 팩 표지(spec-26 축 6): 든 SHADER 애셋이 남긴 블롭 대상(1 << ShaderTarget 의 합 — yr_shader_format.h, 여기서는 끌어오지 않음).
+        /// 0 이면 벗기지 않은 팩(개발 판의 팩·셰이더가 없는 공용 팩)입니다. 곁 팩(<팩>.shaders.<백엔드>.yrpack)은 yr_pack --split 이 만들고,
+        /// 붙일 때 attachAssetPack(path, shaderTargets)가 백엔드와 짝을 봅니다(platform/yr_file.h).
+        uint32_t shaderTargets;
+        uint32_t reserved;
     };
-    static_assert(sizeof(PackFileHeader) == 32, "PackFileHeader");
+    static_assert(sizeof(PackFileHeader) == 40, "PackFileHeader");
 
     struct PackBundle {
         /// 묶음 이름의 자리(경로 글자 표 안, NUL 로 끝남). 이름은 도구의 목록 파일에 적은 것이고 런타임은 진단에만 씁니다.

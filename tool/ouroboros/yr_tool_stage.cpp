@@ -1,6 +1,7 @@
 #include "yr_tool_stage.h"
 #include "yr_tool_journal.h"
 
+#include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_json.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/platform/yr_file.h"
@@ -65,7 +66,8 @@ namespace yr::tool {
         yr::sort(packs.begin(), packs.end());
         for (const String& p : packs) {
             if (yr::find(attached_.begin(), attached_.end(), p) != attached_.end()) { continue; }
-            if (attachAssetPack(p.cStr())) {
+            // 곁 팩(spec-26 — 내보낸 판의 <팩>.shaders.<b>.yrpack)은 이 백엔드의 것만 붙음(다른 백엔드 것은 SHADER_TARGETS 로 실패)
+            if (attachAssetPack(p.cStr(), backendShaderTargets())) {
                 attached_.pushBack(p.clone());
                 LOGWITH("[tool] pack attached", p);
             }

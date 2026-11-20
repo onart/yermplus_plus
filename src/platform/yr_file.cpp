@@ -10,6 +10,7 @@
 #include <mutex>
 #include "../core/yr_map.h"
 #include "../core/yr_string.h"
+#include "../shaders/yr_shader_format.h"
 
 // 전 플랫폼 공통: AssetStream(낱개 파일·팩 안 창·메모리 창), 애셋 팩 붙이기·찾기·풀기.
 // 낱개 파일 원시 동작은 플랫폼 구현(yr_file_internal.h)이 냅니다.
@@ -210,7 +211,19 @@ namespace yr {
                 LOGWITH("Not an asset pack or version mismatch:", h.magic, h.version);
                 return false;
             }
+            if ((h.shaderTargets >> SHADER_TARGET_COUNT) != 0 || h.reserved != 0) {
+                LOGWITH("Bad asset pack header (shader targets / reserved):", h.shaderTargets, h.reserved);
+                return false;
+            }
             return true;
+        }
+
+        /// 곁 팩 짝(spec-26): 표지 없는 팩은 늘 됨, 표지 있는 팩은 wanted 가 있고 표지가 그 대상을 다 담을 때만.
+        bool shaderTargetsOk(const PackFileHeader& h, uint32_t wanted) {
+            if (h.shaderTargets == 0) { return true; }
+            if (wanted != 0 && (h.shaderTargets & wanted) == wanted) { return true; }
+            LOGWITH("Shader side pack for other shader targets:", h.shaderTargets, "wanted", wanted);
+            return false;
         }
 
         uint64_t tablesSize(const PackFileHeader& h) {
@@ -219,7 +232,9 @@ namespace yr {
         }
     }
 
-    bool attachAssetPack(const char* path) {
+    bool attachAssetPack(const char* path) { return attachAssetPack(path, 0); }
+
+    bool attachAssetPack(const char* path, uint32_t shaderTargets) {
         void* f = detail::openAssetFile(path);
         if (!f) {
             detail::setAssetReason(AssetReason::NOT_FOUND);
@@ -236,6 +251,11 @@ namespace yr {
         if (!headerOk(h)) {
             detail::closeAssetFile(f);
             detail::setAssetReason(AssetReason::BAD_PACK);
+            return false;
+        }
+        if (!shaderTargetsOk(h, shaderTargets)) {
+            detail::closeAssetFile(f);
+            detail::setAssetReason(AssetReason::SHADER_TARGETS);
             return false;
         }
         const uint64_t tsize = tablesSize(h);
@@ -278,6 +298,12 @@ namespace yr {
             detail::setAssetReason(AssetReason::BAD_PACK);
             return false;
         }
+        // 다시 붙이기는 개발 판(툴)만 씀 — 곁 팩(표지 있음)은 받지 않습니다
+        if (!shaderTargetsOk(h, 0)) {
+            detail::closeAssetFile(f);
+            detail::setAssetReason(AssetReason::SHADER_TARGETS);
+            return false;
+        }
         const uint64_t tsize = tablesSize(h);
         if (tsize > actual - sizeof(h)) {
             detail::closeAssetFile(f);
@@ -308,6 +334,11 @@ namespace yr {
         std::memcpy(&h, data, sizeof(h));
         if (!headerOk(h) || tablesSize(h) > size - sizeof(h)) {
             detail::setAssetReason(AssetReason::BAD_PACK);
+            return false;
+        }
+        // 메모리 팩(임베드)은 벗기지 않음 — 곁 팩(표지 있음)은 파일로만 붙입니다
+        if (!shaderTargetsOk(h, 0)) {
+            detail::setAssetReason(AssetReason::SHADER_TARGETS);
             return false;
         }
         auto pack = makeUnique<AttachedPack>();

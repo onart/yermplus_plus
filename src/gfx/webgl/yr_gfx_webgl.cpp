@@ -30,6 +30,7 @@ namespace {
 
 namespace yr {
     const char* backendName() noexcept { return "webgl"; }
+    uint32_t backendShaderTargets() noexcept { return (1u << uint32_t(ShaderTarget::ESSL)); }
 
     namespace gles_common {
         bool GLPlatform::contextReady() {

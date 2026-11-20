@@ -69,8 +69,11 @@ add_executable(yr_pack
     ${YRPK_ENGINE_CORE}/yr_log.cpp
     ${YRPK_ENGINE_CORE}/yr_map.cpp
     ${YRPK_ENGINE_CORE}/yr_string.cpp
+    # 나누기(--split, spec-26)의 셰이더 벗기기
+    ${YRPK_ENGINE_CORE}/../shaders/yr_shader_blob.cpp
+    ${YRPK_ENGINE_CORE}/../shaders/yr_shader_strip.cpp
 )
-target_include_directories(yr_pack PRIVATE ${YRPK_ENGINE_CORE})
+target_include_directories(yr_pack PRIVATE ${YRPK_ENGINE_CORE} ${YRPK_ENGINE_CORE}/../shaders)
 target_link_libraries(yr_pack PRIVATE yrpk_zstd yrpk_lz4)
 if(MSVC)
     target_compile_options(yr_pack PRIVATE /W4 /EHs-c- /external:anglebrackets /external:W0)
