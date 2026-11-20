@@ -529,6 +529,14 @@ node SCREEN_REFLECTION
   sym   src/scene/yr_scene.cpp View3D::setScreenSpaceReflection
   test  gpu/ssr gpu/ssrlit gpu/ssrlit_deferred gpu/ssrlit_probe gpu/ssrlit_deferred_probe gpu/ssrlit_ao gpu/ssrlit_deferred_ao
 
+node CONTACT_SHADOW
+  what  접촉 그림자(ContactShadow, RT4f) — 전체 해상도 화면 공간 짧은 광선, 빛 넷 RGBA8 마스크, 읽는 쪽 Lit 접촉 판·deferred 나눈 조명 접촉 판·빛 채널(spot.w)
+  needs SCENE LIT DEFERRED VIEW_RAY TONEMAP LOG AMBIENT_OCCLUSION SCREEN_REFLECTION PROBE_GI   # TONEMAP: tonemap.vert, 조합 판: AO·SSR·프로브
+  file  src/scene/yr_contact_shadow.h src/scene/yr_contact_shadow.cpp src/shaders/scene/contact_shadow* src/shaders/scene/lit_*screen*contact.* src/shaders/scene/deferred_lighting_contact.frag
+  sym   src/scene/yr_scene.cpp View3D::setContactShadow
+  sym   src/scene/yr_scene.cpp SceneLightBase::setContactShadow
+  test  gpu/contactshadow gpu/contactlit gpu/contactlit_deferred gpu/contactlit_probe gpu/contactlit_ao gpu/contactlit_deferred_ao gpu/contactlit_ao_ssr
+
 node LIT_ASSET
   what  AssetLoader<LitMaterial>·빌트인 Lit 기술 파일(lit.yrpipe)
   needs LIT MATERIAL_ASSET PIPELINE_DESC ASSET_MANAGER

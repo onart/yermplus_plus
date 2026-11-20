@@ -108,7 +108,7 @@ namespace yr {
         if (!kind.isValid()) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 빈 종류"); return false; }
         Recipe& r = recipes[kind.index()];
         if (!r.present) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 조리법이 없는 종류", kind.index()); return false; }
-        if (effects.bits() > 3u) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 모르는 효과", effects.bits()); return false; }
+        if (effects.bits() > 7u) { YR_DEBUG_ALERT("Material::setScreenSpaceViewSet: 모르는 효과", effects.bits()); return false; }
         r.screenSpace = effects;
         return true;
     }

@@ -63,14 +63,17 @@
 //   화면 공간 LitPipeline 을 만들 때 고릅니다(BitFlags<LitScreenSpace>, spec-09c RT4d·RT4e). AMBIENT_OCCLUSION 은 SSAO(yr_ambient_occlusion.h)의
 //           가림을 간접광(yrLitAmbient — 반구 환경광 또는 프로브 irradiance)에만 곱합니다(직접광·방출에는 곱하지 않음). REFLECTION 은 SSR
 //           (yr_screen_reflection.h)의 반사를 F × (SSR rgb + (1 − a) × 대체)로 더합니다(F = 거칠기 넣은 Schlick, 대체 = 반사 방향의 반구 환경광·
-//           프로브 irradiance / π, 둘을 함께면 대체에만 가림 — lit_main.glsl YR_SCREEN_SSR). HDR 출력·SHADOW_MAP 만 되고(TONEMAPPED·RAY_QUERY·
-//           RAY_MASK 는 판이 없어 알린 뒤 false), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 켠 조합의 판(AMBIENT 간접광:
-//           lit_screen.*·lit_screen_ssr.*·lit_screen_ao_ssr.*, PROBES: lit_probe_screen*.* 같은 꼴 — 세트 1 화면 공간 판,
+//           프로브 irradiance / π, 둘을 함께면 대체에만 가림 — lit_main.glsl YR_SCREEN_SSR). CONTACT_SHADOW 는 접촉 그림자(yr_contact_shadow.h,
+//           spec-09c RT4f)의 빛 채널을 그림자 맵 가시성에 곱합니다(빛의 채널은 빛 블록 spot.w 윗비트 — 채널 없는 빛은 1). HDR 출력·SHADOW_MAP 만
+//           되고(TONEMAPPED·RAY_QUERY·RAY_MASK 는 판이 없어 알린 뒤 false, 다만 CONTACT_SHADOW 와 RAY_QUERY·RAY_MASK 는 조합 거절 — 조용히 false,
+//           INVALID_ARGUMENT·CONTACT_RAY_SHADOW), 빌트인 조각 셰이더로 만든 머티리얼의 불투명·반투명 조리법이 켠 조합의 판(일곱 조합, AMBIENT 간접광:
+//           lit_screen.*·lit_screen_ssr.*·lit_screen_ao_ssr.*·lit_screen*_contact.*, PROBES: lit_probe_screen*.* 같은 꼴 — 세트 1 화면 공간 판, PROBES 의 셋 다 켠 판은
+//           세트 1 텍스처가 17 이라 GL·WebGPU 에 블롭이 없어 create 가 모듈 생성 실패로 false — 사용자 2026-11-20,
 //           Material::setScreenSpaceViewSet)이고 forward+ 변형은 없습니다(빛 클러스터를 켠 보기도 블록 경로 — 프로브 판과 같음). 보기는
-//           View3D::setAmbientOcclusion·setScreenSpaceReflection 으로 준 노드의 출력으로 만든 판(View3D::screenSpaceViewSet(켠 조합, PROBES 인가))으로
-//           그리고 판이 없으면 그 종류를 그리지 않습니다. 가림·반사는 gl_FragCoord 픽셀 그대로 읽으므로 주 패스와 노드 입력이 같은 크기여야 합니다
-//           (감지하지 않음). 반투명 면은 뒤 불투명 면의 가림·반사를 읽습니다(알려진 틀림, 마스크 판과 같음).
-//           깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ScreenSpaceComposite).
+//           View3D::setAmbientOcclusion·setScreenSpaceReflection·setContactShadow 로 준 노드의 출력으로 만든 판(View3D::screenSpaceViewSet(켠 조합,
+//           PROBES 인가))으로 그리고 판이 없으면 그 종류를 그리지 않습니다. 가림·반사·접촉은 gl_FragCoord 픽셀 그대로 읽으므로 주 패스와 노드 입력이
+//           같은 크기여야 합니다(감지하지 않음). 반투명 면은 뒤 불투명 면의 가림·반사·접촉을 읽습니다(알려진 틀림, 마스크 판과 같음).
+//           깊이 선행·그림자·G 버퍼 종류는 보통 판입니다(deferred 는 ScreenSpaceComposite — 가림·반사, 접촉은 아래 "접촉 판 deferred").
 //   깊이·법선 선행 배치 입력(ProbeGIInput, ProbeNormalEncoding::OCTAHEDRAL)용 종류 depthNormalPrepass()(앞→뒤, passes() 밖)를 등록합니다.
 //           SOLID 머티리얼은 그 종류에 lit.vert + lit_depth_normal.frag(색 타깃 0 에 정점 법선의 팔면체 RG, 깊이 GREATER·씀)를 받습니다.
 //           노드의 패스는 색 0 이 RG16_FLOAT(GLES·WebGL 은 supportsFormat 으로 묻고, 안 되면 윗단이 RGBA16_FLOAT)·깊이 sampledAfter 이고,
@@ -135,6 +138,12 @@
 //             조명 셰이더는 deferred_lighting_raymask.frag(forward+ 판 _cluster)이고 G 버퍼 텍스처를 픽셀 그대로 읽어 빛만 누적에 더합니다
 //             (블렌드 ONE·ONE, HDR 판만). 세트 1 은 보기의 마스크 판(빛 클러스터를 켠 칸이면 forward+ 마스크 판). PROBES 와 함께면 조명
 //             패스 뒤 ProbeIndirectLighting(원본 = G 버퍼 패스 텍스처)을 그대로 씁니다. 노드 순서는 윗단이 선행으로 잇습니다.
+//   접촉 판 deferred 의 LitScreenSpace::CONTACT_SHADOW(spec-09c RT4f Q10 (가)): 접촉 그림자 노드가 조명 전에 G 버퍼 깊이·법선을 읽어야 하므로
+//             마스크 판과 같이 사슬을 보통 패스들로 나눕니다: G 버퍼 패스 → ContactShadow(입력 = 깊이 + 첨부 2, ProbeNormalEncoding::GBUFFER) →
+//             조명 패스(DeferredLighting::setTarget(PassGraph*)·setSources, 마스크 판과 같은 타깃 꼴) → (AO·SSR 이면 ScreenSpaceComposite) → 톤 매핑.
+//             조명 셰이더는 deferred_lighting_contact.frag 하나(HDR 판만, forward+ 판 없음 — 빛 클러스터를 켠 보기도 블록 빛만)이고 세트 1 은 보기의
+//             접촉 화면 공간 판(View3D::screenSpaceViewSet(CONTACT_SHADOW, false)), 없으면 그리지 않습니다. 프로브·AO·SSR 은 조명 패스가 아니라
+//             합성이 맡으므로 조명 판은 PROBES 와 상관없이 이것 하나입니다.
 //   사슬    LitPipeline::gbufferChainOptions(width, height) 가 위 첨부로 빌트인 deferred 사슬 옵션을 채웁니다(spec-06f S7d). 서브패스:
 //             GBUFFER_SUBPASS(0)   G 버퍼. 보기가 addTarget(노드, 키, &gbuffer(), 1).
 //             LIGHTING_SUBPASS(1)  조명. DeferredLighting::setTarget.
@@ -206,7 +215,9 @@ namespace yr {
         AMBIENT_OCCLUSION = 1,
         /// SSR 반사를 더함(세트 1 SSR 판, spec-09c RT4e). HDR 출력·SHADOW_MAP 만. AMBIENT_OCCLUSION 과 함께 켤 수 있음(AO+SSR 판).
         REFLECTION = 2,
-        // 뒤에 접촉 그림자(RT4f)
+        /// 접촉 그림자의 빛 채널을 그림자 맵 가시성에 곱함(세트 1 접촉 판, spec-09c RT4f). HDR 출력·SHADOW_MAP 만(RAY_QUERY·RAY_MASK 와는 조합 거절 —
+        /// GfxReason::CONTACT_RAY_SHADOW). 위 둘과 함께 켤 수 있음(일곱 조합).
+        CONTACT_SHADOW = 4,
     };
 
     /// LitPipeline 이 켠 것만 등록하는 덧 종류(spec-09c RT4a, 머리말 "깊이 선행 판"·"G 버퍼"). LitPipeline::create 의 extraKinds 로 고르고,
@@ -569,10 +580,13 @@ namespace yr {
         /// pipeline(만든 것)의 출력 꼴로 셰이더 모듈을 만듭니다(저장 버퍼가 있는 백엔드는 forward+ 판도). 이미 같은 꼴로 만들었으면
         /// 아무것도 하지 않고 true, 다른 꼴이면 셰이더를 바꿉니다(파이프라인 캐시·입력 세트를 버림). 실패는 LitPipeline::create 와 같게
         /// 다룹니다(실패면 이전 그대로). 만들지 않은 pipeline 은 알린 뒤 false. pipeline 이 RAY_MASK 이면 마스크 판(머리말 "마스크 판")이고
-        /// RAY_QUERY 없는 백엔드에서는 조용히 false 입니다. 타깃을 건 채 마스크 판 여부를 바꾸면 알린 뒤 false.
+        /// RAY_QUERY 없는 백엔드에서는 조용히 false 입니다. pipeline 이 CONTACT_SHADOW 를 켰으면 접촉 판(머리말 "접촉 판 deferred")입니다.
+        /// 타깃을 건 채 나눈 판(마스크·접촉) 여부를 바꾸면 알린 뒤 false.
         bool create(const LitPipeline& pipeline);
         /// 마스크 판인가(머리말 "마스크 판").
         bool isRayShadowMask() const noexcept { return maskMode; }
+        /// 접촉 판인가(머리말 "접촉 판 deferred").
+        bool isContactShadow() const noexcept { return contactMode; }
         bool isCreated() const noexcept { return static_cast<bool>(vertexShader); }
 
         /// 빛·카메라를 읽을 보기와 그 씬 번호(빛 블록은 씬마다). 보기는 G 버퍼 서브패스 노드에 addTarget 한 것이어야 세트 1 조합이
@@ -581,12 +595,12 @@ namespace yr {
 
         /// 그릴 사슬의 서브패스 노드. 그 서브패스는 첨부 0 을 쓰고(colorMask 0x1), 1·2·3 을 입력으로 읽고(inputMask 0xE), 깊이를
         /// 입력으로 읽어야 합니다(SubpassDepth::INPUT, 사슬 꼴은 머리말 "조명 패스"). 노드의 기록 콜백을 이것으로 하고 key 자리 선행에
-        /// 이것을 겁니다(ToneMapper::setTarget 과 같은 규칙). 있던 타깃은 먼저 풉니다. nullptr·다른 기록 콜백·마스크 판은 알린 뒤 false.
+        /// 이것을 겁니다(ToneMapper::setTarget 과 같은 규칙). 있던 타깃은 먼저 풉니다. nullptr·다른 기록 콜백·나눈 판(마스크·접촉)은 알린 뒤 false.
         bool setTarget(SubpassGraph* node, int key);
-        /// 마스크 판의 타깃(머리말 "마스크 판"): 색 0 이 누적(G 버퍼 패스 첨부 0 을 shareFrom·LOAD), 깊이 없음. 규칙은 위와 같고 마스크 판이
-        /// 아니면 알린 뒤 false.
+        /// 나눈 판(마스크·접촉)의 타깃(머리말 "마스크 판"): 색 0 이 누적(G 버퍼 패스 첨부 0 을 shareFrom·LOAD), 깊이 없음. 규칙은 위와 같고 나눈
+        /// 판이 아니면 알린 뒤 false.
         bool setTarget(PassGraph* node, int key);
-        /// 마스크 판이 읽을 G 버퍼 텍스처(G 버퍼 패스의 첨부 1·2·3 과 깊이, 이 패스 타깃과 같은 크기 — 감지하지 않음). 마스크 판이 아니거나
+        /// 나눈 판이 읽을 G 버퍼 텍스처(G 버퍼 패스의 첨부 1·2·3 과 깊이, 이 패스 타깃과 같은 크기 — 감지하지 않음). 나눈 판이 아니거나
         /// 빈 핸들이면 알린 뒤 false, 세트를 만들지 못하면 false(이전 세트 그대로). G 버퍼 패스를 다시 만들면 다시 부릅니다.
         bool setSources(const Texture& baseColor, const Texture& normal, const Texture& material, const Texture& depth);
         /// setTarget 이 한 것을 풉니다(노드가 살아 있고 아직 이것이 선행일 때만 노드를 만짐). 타깃이 없으면 아무것도 하지 않습니다.
@@ -612,15 +626,16 @@ namespace yr {
         ShaderModule clusterSrgbFragmentShader;
         ShaderResourceSet inputSet;             // 세트 0: 사슬 입력(첨부 1·2·3 + 깊이)
         RenderPassChain inputChain;             // inputSet 을 만든 사슬(갈아 끼웠는지 봄)
-        ShaderResourceSet sourceSet;            // 마스크 판 세트 0: G 버퍼 텍스처 넷 + 점 샘플러(setSources)
-        Sampler nearest;                        // 마스크 판(점)
+        ShaderResourceSet sourceSet;            // 나눈 판 세트 0: G 버퍼 텍스처 넷 + 점 샘플러(setSources)
+        Sampler nearest;                        // 나눈 판(점)
         SubpassGraph* node = nullptr;
-        PassGraph* passNode = nullptr;          // 마스크 판 타깃
+        PassGraph* passNode = nullptr;          // 나눈 판 타깃
         const View3D* view = nullptr;
         uint32_t sceneIndex = 0;
         int key = 0;
         LitOutput output = LitOutput::HDR;
         bool maskMode = false;                  // 마스크 판(머리말 "마스크 판")
+        bool contactMode = false;               // 접촉 판(머리말 "접촉 판 deferred")
     };
 
     /// deferred 프로브 가산 패스(머리말 "프로브 가산"). 복사·이동하지 않습니다. tick 스레드 전용(record 는 기록 콜백).

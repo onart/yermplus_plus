@@ -25,6 +25,8 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_ssaolit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ssr.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_ssrlit.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_contactshadow.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_contactlit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_framestats.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferred.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferredperf.cpp

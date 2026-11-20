@@ -7,7 +7,9 @@
 //   YR_LIGHT_CLUSTERS 와 함께면 forward+ 마스크 판 — 클러스터 빛의 번호는 방향광 수 + 빛 배열 번호, YR_PROBE_GI 와 함께면 프로브 마스크 판),
 //   YR_SCREEN_AO(세트 1 AO 판: 간접광 yrLitAmbient 에 픽셀의 화면 공간 가림을 곱함 — 직접광·방출에는 곱하지 않음, spec-09c RT4d),
 //   YR_SCREEN_SSR(세트 1 SSR 판: 반사 F × (SSR rgb + (1 − a) × 대체)를 더함 — F 는 거칠기 넣은 Schlick(F0 = mix(0.04, 기본색, 금속도)), 대체는
-//   반사 방향의 반구 환경광·프로브 irradiance / π, AO 와 함께면 대체에만 가림을 곱함, spec-09c RT4e — 둘을 함께 정하면 AO+SSR 판).
+//   반사 방향의 반구 환경광·프로브 irradiance / π, AO 와 함께면 대체에만 가림을 곱함, spec-09c RT4e — 둘을 함께 정하면 AO+SSR 판),
+//   YR_SCREEN_CONTACT(세트 1 접촉 판: 빛마다 그림자 맵 가시성에 접촉 마스크의 그 빛 채널을 곱함 — 채널 없는 빛은 1, spec-09c RT4f — AO·SSR 과
+//   함께 정할 수 있음, 판은 light_layout.glsl 화면 공간 표).
 //
 // 조명만 바꾸기(예: 셀 셰이딩). 나머지(입력·출력, LitMaterial 의 값·텍스처·세트 2)는 그대로 씁니다:
 //     #version 450
@@ -36,6 +38,8 @@ void main() {
 #ifdef YR_RAY_MASK
     YrRayMaskTaps rayMaskTaps = yrRayMaskTaps(gl_FragCoord.xy, s.world, normalize(inNormal));
 #define YR_LIT_VISIBILITY(light, number) yrRayMaskVisibility(rayMaskTaps, number)
+#elif defined(YR_SCREEN_CONTACT)
+#define YR_LIT_VISIBILITY(light, number) (yrVisibility(light, s.world, s.normal) * yrScreenContactShadow(gl_FragCoord.xy, light))
 #else
 #define YR_LIT_VISIBILITY(light, number) yrVisibility(light, s.world, s.normal)
 #endif

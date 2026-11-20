@@ -63,6 +63,13 @@ gpu	ssrlit_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=forward_pro
 gpu	ssrlit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_probe,notimpl=webgpu	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸), d3d11·gl3 는 건너뜀(RAY_QUERY 없음) — 0.0005(사용자 2026-11-20)
 gpu	ssrlit_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=forward_ao	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
 gpu	ssrlit_deferred_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_ao,notimpl=webgpu	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
+gpu	contactshadow	256x144	2	0	0	0	-	-	-	접촉 그림자 노드(RT4f): 블록이 CPU 걷기로 채널마다 마스크를 봄; 세 백엔드 차 0 — 0(사용자 2026-11-20)
+gpu	contactlit	256x144	8	0.0005	0	0	-	-	-	접촉 그림자 읽는 쪽(RT4f): 블록이 같은 프레임의 켬·끔·마스크로 켬 = 마스크 × 끔 을 봄; 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_deferred	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred,notimpl=webgpu	접촉 그림자 읽는 쪽(RT4f, deferred 나눈 조명 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_probe	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_probe	접촉 그림자 읽는 쪽(RT4f, 프로브 판), d3d11·gl3 는 건너뜀(RAY_QUERY 없음); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_ao	접촉 그림자 읽는 쪽(RT4f, AO+접촉 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_deferred_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred_ao,notimpl=webgpu	접촉 그림자 읽는 쪽(RT4f, deferred 접촉 조명 + 합성); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_ao_ssr	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_ao_ssr	접촉 그림자 읽는 쪽(RT4f, AO+SSR+접촉 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	framestats	-	-	0	0	0	-	-	manual	--show 로 돌려야 함(vsync 시간)
 gpu	mesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	mesh_flat	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같아야 함

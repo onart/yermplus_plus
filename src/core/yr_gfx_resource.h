@@ -186,6 +186,9 @@ namespace yr {
         /// 다른 백엔드용으로 벗긴 것을 연 것입니다(블롭 없음: <대상>). 이 원인이 없는 NO_SHADER_BLOB 은 원래 그 대상으로 굽지 못한 셰이더입니다.
         /// 다른 블롭으로 조용히 넘어가지 않습니다.
         BLOB_STRIPPED,
+        /// INVALID_ARGUMENT(씬): 접촉 그림자(LitScreenSpace::CONTACT_SHADOW)를 광선 그림자(LitShadowMode::RAY_QUERY·RAY_MASK)와 함께 켬(spec-09c Q9 —
+        /// 광선 그림자가 이미 치우침·뜬 그림자 없이 맞게 내므로 그림자 맵 판에만 곱함, 윗단이 고름). LitPipeline::create 가 조용히 false.
+        CONTACT_RAY_SHADOW,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

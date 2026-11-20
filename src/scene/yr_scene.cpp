@@ -5,6 +5,7 @@
 #include "yr_ray_shadow_mask.h"
 #include "yr_ambient_occlusion.h"
 #include "yr_screen_reflection.h"
+#include "yr_contact_shadow.h"
 #include "../core/yr_gfx.h"
 #include "../core/yr_gfx_pass.h"
 #include "../core/yr_log.h"
@@ -323,6 +324,15 @@ namespace yr {
             return false;
         }
         params.type = static_cast<uint32_t>(t);
+        return true;
+    }
+
+    bool SceneLightBase::setContactShadow(LightContactShadow mode) {
+        if (mode != LightContactShadow::BY_TYPE && mode != LightContactShadow::ON && mode != LightContactShadow::OFF) {
+            YR_DEBUG_ALERT("SceneLight::setContactShadow: 열거형 밖", static_cast<uint32_t>(mode));
+            return false;
+        }
+        contactShadow = mode;
         return true;
     }
 
@@ -1090,6 +1100,7 @@ namespace yr {
         if (rayShadowMask) { rayShadowMask->view = nullptr; }
         if (ambientOcclusion) { ambientOcclusion->view = nullptr; }
         if (screenSpaceReflection) { screenSpaceReflection->view = nullptr; }
+        if (contactShadow) { contactShadow->view = nullptr; }
         // 그래프 연결(씬 선행·노드 쪽 선행)은 ExecGraph 소멸자가 끊습니다. 기록 콜백은 그래프 연결이 아니라 여기서 비웁니다.
         for (Link& l : links) {
             Array<View3D*>& v = l.scene->views;
@@ -1235,10 +1246,21 @@ namespace yr {
         std::memset(screenHandles, 0, sizeof(screenHandles));
     }
 
+    void View3D::setContactShadow(ContactShadow* c) {
+        if (c == contactShadow) { return; }
+        if (contactShadow) { contactShadow->view = nullptr; }
+        if (c && c->view) { c->view->setContactShadow(nullptr); }
+        contactShadow = c;
+        if (c) { c->view = this; }
+        contactAlerted = false;
+        for (uint32_t pi = 0; pi < 2; ++pi) { for (ShaderResourceSet& set : screenSets[pi]) { set = ShaderResourceSet(); } }
+        std::memset(screenHandles, 0, sizeof(screenHandles));
+    }
+
     const ShaderResourceSet& View3D::screenSpaceViewSet(BitFlags<LitScreenSpace> effects, bool probes) const noexcept {
         static const ShaderResourceSet none;
         const uint32_t bits = effects.bits();
-        return bits >= 1u && bits <= 3u ? screenSets[probes ? 1 : 0][bits - 1u] : none;
+        return bits >= 1u && bits <= 7u ? screenSets[probes ? 1 : 0][bits - 1u] : none;
     }
 
     void View3D::setRayShadowMask(RayShadowMask* m) {
@@ -1567,7 +1589,7 @@ namespace yr {
                     const bool probeItem = m && m->usesProbeViewSet(kind);
                     const bool maskItem = m && m->usesRayShadowMaskViewSet(kind);
                     const uint32_t screenBits = m ? m->usesScreenSpaceViewSet(kind).bits() : 0u;
-                    const bool aoItem = screenBits >= 1u && screenBits <= 3u;   // 화면 공간 판 항목(머리말 "화면 공간 판")
+                    const bool aoItem = screenBits >= 1u && screenBits <= 7u;   // 화면 공간 판 항목(머리말 "화면 공간 판")
                     const ShaderResourceSet* screenSet = aoItem ? &screenSets[probeItem ? 1 : 0][screenBits - 1u] : nullptr;
                     if (aoItem && !*screenSet) { continue; }   // 그 조합의 판이 없음
                     if (probeItem && !aoItem && (maskItem ? !probeMaskSet : !probeSet)) { continue; }   // 프로브(마스크) 판이 없음(머리말 "프로브")
@@ -1855,6 +1877,26 @@ namespace yr {
                 shadowUsed += want;
             }
             lb.counts = uvec4(static_cast<uint32_t>(blockCount), shadowUsed, static_cast<uint32_t>(yr::min(directional, blockCount)), 0);
+            // 접촉 채널(머리말 "접촉"): 노드가 있으면 빛 번호 순서로 받는 빛에 채널 0~3 — spot.w = 칸 수 + 8 × (채널 + 1)
+            if (contactShadow) {
+                uint32_t channel = 0;
+                for (size_t j = 0; j < blockCount; ++j) {
+                    const LightCandidate& c = lightCandidates[j];
+                    const LightContactShadow mode = sc.lightBlocks[c.motion].lights[c.index]->contactShadow;
+                    SceneLightData& d = lb.lights[j];
+                    const bool directionalLight = static_cast<uint32_t>(d.directionType.w + 0.5f) == static_cast<uint32_t>(LightType::DIRECTIONAL);
+                    if (mode == LightContactShadow::OFF || (mode == LightContactShadow::BY_TYPE && !directionalLight)) { continue; }
+                    if (channel == 4) {
+                        if (!contactAlerted) {
+                            YR_DEBUG_ALERT("View3D: 접촉 그림자를 받는 빛이 넷을 넘음 — 다섯째부터 접촉 그림자 없음", j);
+                            contactAlerted = true;
+                        }
+                        break;
+                    }
+                    d.spot.w += 8.0f * float(channel + 1);
+                    ++channel;
+                }
+            }
             // 광선 그림자 표시(머리말 "마스크"): 빛 번호(블록 번호)마다 한 비트.
             l.rayShadowBits.assign((blockCount + 31) / 32, 0u);
             for (size_t j = 0; j < blockCount; ++j) {
@@ -2520,20 +2562,25 @@ namespace yr {
         if (ambientOcclusion) { ambientOcclusion->update(set ? buffer : UniformBuffer(), 0, probeCut); }
         // 8h-2. SSR(머리말 "SSR"): SSAO 와 같음.
         if (screenSpaceReflection) { screenSpaceReflection->update(set ? buffer : UniformBuffer(), 0, probeCut); }
+        // 8h-3. 접촉 그림자(머리말 "접촉"): 세트 1 버퍼·칸(끊김은 보지 않음).
+        if (contactShadow) { contactShadow->update(set ? buffer : UniformBuffer(), 0); }
 
-        // 8i. 화면 공간 판(머리말 "화면 공간 판"): 조합(AO·SSR·AO+SSR) × (보통·프로브)마다 노드 출력(가림·반사)과 점 샘플러를 보통 판·프로브 판
-        // 뒤에 붙인 것. 켠 효과의 노드에 출력이 없거나(프로브 꼴은 프로브 판이 없거나) 하면 그 판을 비우고, 든 핸들이 바뀌면 다시 만듭니다.
+        // 8i. 화면 공간 판(머리말 "화면 공간 판"): 조합(비트 AO 1·SSR 2·접촉 4 의 일곱) × (보통·프로브)마다 노드 출력(가림·반사·접촉)과 점 샘플러를
+        // 보통 판·프로브 판 뒤에 붙인 것. 켠 효과의 노드에 출력이 없거나(프로브 꼴은 프로브 판이 없거나) 하면 그 판을 비우고, 든 핸들이 바뀌면 다시 만듭니다.
         {
             const bool aoOut = ambientOcclusion && ambientOcclusion->outputTexture && ambientOcclusion->pointSampler;
             const bool ssrOut = screenSpaceReflection && screenSpaceReflection->output() && screenSpaceReflection->pointSampler;
-            const Sampler* point = aoOut ? &ambientOcclusion->pointSampler : (ssrOut ? &screenSpaceReflection->pointSampler : nullptr);
+            const bool contactOut = contactShadow && contactShadow->output() && contactShadow->pointSampler;
+            const Sampler* point = aoOut ? &ambientOcclusion->pointSampler : ssrOut ? &screenSpaceReflection->pointSampler
+                                 : contactOut ? &contactShadow->pointSampler : nullptr;
             const uint32_t levels = probeSet ? probeGI->getOptions().clipmapLevels : 0u;
             for (uint32_t pi = 0; pi < 2; ++pi) {
-                for (uint32_t bits = 1; bits <= 3; ++bits) {
+                for (uint32_t bits = 1; bits <= 7; ++bits) {
                     ShaderResourceSet& target = screenSets[pi][bits - 1];
                     const detail::GfxObject** handles = screenHandles[pi][bits - 1];
-                    const bool wantAo = (bits & 1u) != 0, wantSsr = (bits & 2u) != 0;
-                    const bool ready = set && atlas && shadowSampler && (!wantAo || aoOut) && (!wantSsr || ssrOut) && (pi == 0 || probeSet);
+                    const bool wantAo = (bits & 1u) != 0, wantSsr = (bits & 2u) != 0, wantContact = (bits & 4u) != 0;
+                    const bool ready = set && atlas && shadowSampler && (!wantAo || aoOut) && (!wantSsr || ssrOut) && (!wantContact || contactOut)
+                                    && (pi == 0 || probeSet);
                     if (!ready) {
                         if (target) {
                             target = ShaderResourceSet();
@@ -2541,7 +2588,7 @@ namespace yr {
                         }
                         continue;
                     }
-                    // 텍스처: 보통 = 아틀라스 [가림] [반사], 프로브 = 아틀라스 irradiance 클립맵 12 [가림] [반사]
+                    // 텍스처: 보통 = 아틀라스 [가림] [반사] [접촉], 프로브 = 아틀라스 irradiance 클립맵 12 [가림] [반사] [접촉]
                     const Texture* textures[16];
                     uint32_t textureCount = 0;
                     uint32_t textureSplits = 0;
@@ -2559,6 +2606,10 @@ namespace yr {
                     if (wantSsr) {
                         textureSplits |= 1u << textureCount;
                         textures[textureCount++] = &screenSpaceReflection->output();
+                    }
+                    if (wantContact) {
+                        textureSplits |= 1u << textureCount;
+                        textures[textureCount++] = &contactShadow->output();
                     }
                     const Sampler* samplers[3];
                     uint32_t samplerCount = 0;

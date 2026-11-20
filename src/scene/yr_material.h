@@ -76,8 +76,8 @@ namespace yr {
         bool setRayShadowMaskViewSet(ScenePass kind, bool on);
         bool usesRayShadowMaskViewSet(ScenePass kind) const noexcept { return kind.isValid() && recipes[kind.index()].present && recipes[kind.index()].rayMask; }
         /// 종류 kind 의 셰이더가 세트 1 을 화면 공간 판(보기의 screenSpaceViewSet(effects, 프로브 판도 쓰는가), light_layout.glsl YR_SCREEN_AO·
-        /// YR_SCREEN_SSR — spec-09c RT4d·RT4e)으로 선언하는가. effects 는 그 판의 효과 조합이고 비우면 끕니다. 켜진 종류는 보기가 그 판으로 그리고,
-        /// 판이 없으면(View3D::setAmbientOcclusion·setScreenSpaceReflection 없음·노드가 돌지 않음) 그리지 않습니다. 규칙은 setRayQueryViewSet 과 같습니다.
+        /// YR_SCREEN_SSR·YR_SCREEN_CONTACT — spec-09c RT4d·RT4e·RT4f)으로 선언하는가. effects 는 그 판의 효과 조합(일곱)이고 비우면 끕니다. 켜진 종류는
+        /// 보기가 그 판으로 그리고, 판이 없으면(View3D::setAmbientOcclusion·setScreenSpaceReflection·setContactShadow 없음·노드가 돌지 않음) 그리지 않습니다. 규칙은 setRayQueryViewSet 과 같습니다.
         bool setScreenSpaceViewSet(ScenePass kind, BitFlags<LitScreenSpace> effects);
         BitFlags<LitScreenSpace> usesScreenSpaceViewSet(ScenePass kind) const noexcept {
             return kind.isValid() && recipes[kind.index()].present ? recipes[kind.index()].screenSpace : BitFlags<LitScreenSpace>();

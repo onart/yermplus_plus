@@ -160,9 +160,13 @@
 //           세트 1 버퍼와 칸(첫 씬의 첫 조합 — 노드 입력을 그린 패스의 조합)·끊긴 프레임(cutHistory)을 노드에 줍니다.
 //   SSR     화면 공간 반사(spec-09c RT4e, yr_screen_reflection.h). 윗단이 보기에 노드를 줍니다(setScreenSpaceReflection, 보기 하나에 하나).
 //           보기 갱신이 SSAO 와 같이 세트 1 버퍼·칸·끊긴 프레임을 노드에 줍니다.
-//   화면 공간 판  보기 갱신이 노드 출력(가림·반사)으로 세트 1 화면 공간 판을 조합(AO·SSR·AO+SSR) × (보통·프로브)마다 만듭니다
-//           (screenSpaceViewSet — 보통 판 UBO 0 + 아틀라스 1 + [가림] + [반사] + 비교 + 점, 프로브 판이면 클립맵 뒤에 [가림] + [반사] + 비교 + 선형
-//           + 점 — light_layout.glsl 표). 점 샘플러는 AO 노드의 것(없으면 SSR 노드의 것). record 는 머티리얼의 그 종류가 화면 공간 판을 쓰면
+//   접촉    접촉 그림자(spec-09c RT4f, yr_contact_shadow.h). 윗단이 보기에 노드를 줍니다(setContactShadow, 보기 하나에 하나). 노드가 붙어 있으면
+//           보기 갱신이 고른 빛 순서(빛 번호)로 접촉 그림자를 받는 빛(SceneLightBase::setContactShadow — BY_TYPE 이면 그때의 종류가 방향광일 때)에
+//           채널 0~3 을 주어 빛 블록 spot.w 에 칸 수 + 8 × (채널 + 1)로 담습니다(light_layout.glsl yrShadow 는 칸 수를 & 7 로 읽음). 다섯째부터는
+//           채널 없이(접촉 그림자 없음) 보기마다 한 번 알립니다. 노드에는 SSAO 와 같이 세트 1 버퍼·칸을 줍니다(끊김은 보지 않음 — 시간 누적 없음).
+//   화면 공간 판  보기 갱신이 노드 출력(가림·반사·접촉)으로 세트 1 화면 공간 판을 조합(비트 AO 1·SSR 2·접촉 4 의 일곱) × (보통·프로브)마다
+//           만듭니다(screenSpaceViewSet — 보통 판 UBO 0 + 아틀라스 1 + [가림] + [반사] + [접촉] + 비교 + 점, 프로브 판이면 클립맵 뒤에 [가림] + [반사]
+//           + [접촉] + 비교 + 선형 + 점 — light_layout.glsl 표). 점 샘플러는 AO 노드의 것(없으면 SSR, 그다음 접촉 노드의 것). record 는 머티리얼의 그 종류가 화면 공간 판을 쓰면
 //           (Material::setScreenSpaceViewSet) 그 조합·프로브 여부의 판으로 그립니다(동적 번호는 보통 판과 같음). 판이 없으면 그 항목을 그리지
 //           않습니다. 가림·반사는 픽셀 그대로 읽으므로 이 판으로 그리는 패스는 노드 입력과 같은 크기여야 합니다(감지하지 않음).
 //   프로브  프로브 GI(spec-09b RT3, yr_probe_gi.h). 윗단이 보기에 프로브 노드를 줍니다(setProbeGI, 보기 하나에 하나, 엔진이 알아서 만들지
@@ -201,6 +205,7 @@ namespace yr {
     class ProbeGI;
     class RayShadowMask;
     class AmbientOcclusion;
+    class ContactShadow;
     class ScreenSpaceReflection;
     enum class LitScreenSpace : uint32_t;   // yr_lit.h
 
@@ -297,6 +302,16 @@ namespace yr {
         POINT,
         /// 스폿광. 출처 위치에서 +Z 쪽으로 범위까지, 바깥 각(setSpotAngles) 안.
         SPOT,
+    };
+
+    /// 빛이 접촉 그림자(spec-09c RT4f, yr_contact_shadow.h)를 받는가(SceneLightBase::setContactShadow, 머리말 "접촉").
+    enum class LightContactShadow : uint8_t {
+        /// 보기 갱신 때의 종류로: 방향광이면 받고 점광·스폿은 받지 않음(기본).
+        BY_TYPE,
+        /// 늘 받음.
+        ON,
+        /// 받지 않음.
+        OFF,
     };
 
     /// (보기, 씬)마다 세트 1 칸에 넣는 빛의 상한. 보이는 빛이 이보다 많으면 방향광을 먼저 넣고, 나머지를 세기 / 거리² 가 큰
@@ -729,6 +744,10 @@ namespace yr {
         /// 그림자 칸(setShadow)을 봅니다. 보기 갱신이 그때의 값을 읽습니다. 기본 끔.
         void setRayShadow(bool on) noexcept { rayShadow = on; }
         bool hasRayShadow() const noexcept { return rayShadow; }
+        /// 접촉 그림자(spec-09c RT4f, 머리말 "접촉"): 보기에 접촉 그림자 노드가 있으면 이 빛이 마스크 채널을 받는가(고른 빛 순서로 넷까지).
+        /// 그림자 맵 판(LitScreenSpace::CONTACT_SHADOW)만 읽습니다. 열거형 밖이면 알린 뒤 false(그대로 둠). 보기 갱신이 그때의 값을 읽습니다. 기본 BY_TYPE.
+        bool setContactShadow(LightContactShadow mode);
+        LightContactShadow getContactShadow() const noexcept { return contactShadow; }
         uint32_t getShadowCount() const noexcept { return shadowCount; }
         const ShadowSlot& getShadowSlot(uint32_t i) const { return shadowSlots[i]; }
 
@@ -767,6 +786,7 @@ namespace yr {
         float shadowNormalOffset = 0.0f;
         float shadowBlendWidth = 0.0f;
         bool rayShadow = false;    // setRayShadow
+        LightContactShadow contactShadow = LightContactShadow::BY_TYPE;   // setContactShadow
     };
 
     /// 씬에 등록하는 빛 하나. Source 는 머리말의 "출처"(위치와 +Z 방향을 당김). 나머지는 SceneLightBase.
@@ -1244,7 +1264,11 @@ namespace yr {
         /// 소멸하면 스스로 뗍니다. 다음 보기 갱신부터 노드에 세트 1 버퍼를 줍니다.
         void setScreenSpaceReflection(ScreenSpaceReflection* ssr);
         ScreenSpaceReflection* getScreenSpaceReflection() const noexcept { return screenSpaceReflection; }
-        /// 세트 1 화면 공간 판(머리말 "화면 공간 판"): effects 조합(AMBIENT_OCCLUSION·REFLECTION 하나 이상), probes 면 프로브 판 꼴. 켠 효과의 노드가
+        /// 접촉 그림자 노드(머리말 "접촉", yr_contact_shadow.h). nullptr 이면 뗍니다. 다른 보기에 붙은 노드는 그 보기에서 떼어 옵니다. 노드가 먼저
+        /// 소멸하면 스스로 뗍니다. 다음 보기 갱신부터 빛에 채널을 주고 노드에 세트 1 버퍼를 줍니다.
+        void setContactShadow(ContactShadow* contact);
+        ContactShadow* getContactShadow() const noexcept { return contactShadow; }
+        /// 세트 1 화면 공간 판(머리말 "화면 공간 판"): effects 조합(AMBIENT_OCCLUSION·REFLECTION·CONTACT_SHADOW 하나 이상), probes 면 프로브 판 꼴. 켠 효과의 노드가
         /// 없거나 출력이 없거나(probes 면 프로브 판이 없거나) 만들지 못했으면 빈 핸들. 모르는 조합도 빈 핸들.
         const ShaderResourceSet& screenSpaceViewSet(BitFlags<LitScreenSpace> effects, bool probes) const noexcept;
         /// 세트 1 마스크 판(머리말 "마스크"). 노드가 없거나 자원이 없거나 만들지 못했으면 빈 핸들.
@@ -1390,10 +1414,12 @@ namespace yr {
         bool probeAlerted = false;          // 프로브 판 생성 실패 알림을 한 번만
         RayShadowMask* rayShadowMask = nullptr;   // setRayShadowMask
         AmbientOcclusion* ambientOcclusion = nullptr;   // setAmbientOcclusion
-        ShaderResourceSet screenSets[2][3];  // 세트 1 화면 공간 판[보통·프로브][효과 비트 − 1](screenSpaceViewSet)
-        const detail::GfxObject* screenHandles[2][3][21]{};   // 판에 든 핸들(바뀌면 다시 만듦)
+        ShaderResourceSet screenSets[2][7];  // 세트 1 화면 공간 판[보통·프로브][효과 비트 − 1](screenSpaceViewSet)
+        const detail::GfxObject* screenHandles[2][7][21]{};   // 판에 든 핸들(바뀌면 다시 만듦)
         bool screenAlerted = false;         // 화면 공간 판 생성 실패 알림을 한 번만
         ScreenSpaceReflection* screenSpaceReflection = nullptr;   // setScreenSpaceReflection
+        ContactShadow* contactShadow = nullptr;   // setContactShadow
+        bool contactAlerted = false;        // 접촉 채널 넷을 넘는 빛 알림을 한 번만
         ShaderResourceSet rayMaskSet;        // 세트 1 마스크 판(rayShadowMaskViewSet)
         const detail::GfxObject* rayMaskHandles[6]{};   // 마스크 판에 든 핸들(바뀌면 다시 만듦)
         ShaderResourceSet rayMaskClusterSet; // 세트 1 forward+ 마스크 판(rayShadowMaskClusterViewSet)

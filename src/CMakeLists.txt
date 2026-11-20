@@ -154,6 +154,11 @@ yr_add_shaders(yr_scene_shaders
             scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
             scene/ao_gtao.frag scene/ao_blur.frag scene/ao_temporal.frag scene/ao_upsample.frag
             scene/ssr_trace.frag scene/ssr_trace_atlas.frag scene/ssr_temporal.frag scene/ssr_resolve.frag
+            scene/contact_shadow.frag scene/deferred_lighting_contact.frag
+            scene/lit_screen_contact.vert scene/lit_screen_contact.frag scene/lit_screen_ao_contact.vert scene/lit_screen_ao_contact.frag
+            scene/lit_screen_ssr_contact.vert scene/lit_screen_ssr_contact.frag scene/lit_screen_ao_ssr_contact.vert scene/lit_screen_ao_ssr_contact.frag
+            scene/lit_probe_screen_contact.vert scene/lit_probe_screen_contact.frag scene/lit_probe_screen_ao_contact.vert scene/lit_probe_screen_ao_contact.frag
+            scene/lit_probe_screen_ssr_contact.vert scene/lit_probe_screen_ssr_contact.frag scene/lit_probe_screen_ao_ssr_contact.vert scene/lit_probe_screen_ao_ssr_contact.frag
 )
 # 2D 빌트인 셰이더(scene/yr_sprite.cpp 가 임베드 헤더를 넣음, font/yr_glyph_run.cpp 의 글자 머티리얼도 이것을 씀).
 yr_add_shaders(yr_sprite_shaders

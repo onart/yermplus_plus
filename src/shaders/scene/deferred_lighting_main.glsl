@@ -6,6 +6,8 @@
 //   YR_VISIBILITY_CUSTOM(가시성 조각 visibility_shadowmap.glsl 을 넣지 않음 — 윗단이 yrVisibility 를 정의),
 //   YR_RAY_MASK(마스크 판, spec-09d RTD-b: 사슬을 나눈 뒤의 보통 패스 — 세트 0 이 G 버퍼 텍스처 넷(기본색·법선·재질·깊이) + 점 샘플러이고
 //   픽셀 그대로 읽음, 세트 1 은 마스크 판(YR_LIGHT_CLUSTERS 면 forward+ 마스크 판), 가시성은 visibility_raymask.glsl 을 빛 번호로).
+//   YR_SCREEN_CONTACT(접촉 판, spec-09c RT4f — yr_lit.h 머리말 "접촉 판 deferred": 마스크 판과 같이 나눈 보통 패스·세트 0 이고 세트 1 은 접촉
+//   화면 공간 판, 가시성 = 그림자 맵 × 접촉 마스크의 빛 채널).
 //   HDR 판은 빛만 내고 파이프라인이 누적에 더합니다(환경광·방출은 G 버퍼 쓰기가 먼저 씀).
 #define YR_LIGHT_NO_INSTANCE
 #ifdef YR_RAY_MASK
@@ -22,7 +24,7 @@
 #include "visibility_shadowmap.glsl"
 #endif
 
-#ifdef YR_RAY_MASK
+#if defined(YR_RAY_MASK) || defined(YR_SCREEN_CONTACT)
 layout(set = 0, binding = 0) uniform texture2D gbufferTextures[4];   // 기본색, 법선·거칠기, 재질, 깊이
 layout(set = 0, binding = 1) uniform sampler gbufferSampler;
 #else
@@ -56,7 +58,7 @@ mat4 yrInverse(mat4 m) {
 }
 
 void main() {
-#ifdef YR_RAY_MASK
+#if defined(YR_RAY_MASK) || defined(YR_SCREEN_CONTACT)
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 base = texelFetch(sampler2D(gbufferTextures[0], gbufferSampler), p, 0);
     vec4 normalRough = texelFetch(sampler2D(gbufferTextures[1], gbufferSampler), p, 0);
@@ -94,6 +96,8 @@ void main() {
 #ifdef YR_RAY_MASK
     YrRayMaskTaps rayMaskTaps = yrRayMaskTaps(gl_FragCoord.xy, s.world, s.normal);   // 마스크 안내도 G 버퍼 법선(입력 부호화 GBUFFER)
 #define YR_DEFERRED_VISIBILITY(light, number) yrRayMaskVisibility(rayMaskTaps, number)
+#elif defined(YR_SCREEN_CONTACT)
+#define YR_DEFERRED_VISIBILITY(light, number) (yrVisibility(light, s.world, s.normal) * yrScreenContactShadow(gl_FragCoord.xy, light))
 #else
 #define YR_DEFERRED_VISIBILITY(light, number) yrVisibility(light, s.world, s.normal)
 #endif

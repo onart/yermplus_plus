@@ -37,6 +37,22 @@
 #include "scene/lit_probe_screen_ssr_frag_yrsh.h"
 #include "scene/lit_probe_screen_ao_ssr_vert_yrsh.h"
 #include "scene/lit_probe_screen_ao_ssr_frag_yrsh.h"
+#include "scene/lit_screen_contact_vert_yrsh.h"
+#include "scene/lit_screen_contact_frag_yrsh.h"
+#include "scene/lit_screen_ao_contact_vert_yrsh.h"
+#include "scene/lit_screen_ao_contact_frag_yrsh.h"
+#include "scene/lit_screen_ssr_contact_vert_yrsh.h"
+#include "scene/lit_screen_ssr_contact_frag_yrsh.h"
+#include "scene/lit_screen_ao_ssr_contact_vert_yrsh.h"
+#include "scene/lit_screen_ao_ssr_contact_frag_yrsh.h"
+#include "scene/lit_probe_screen_contact_vert_yrsh.h"
+#include "scene/lit_probe_screen_contact_frag_yrsh.h"
+#include "scene/lit_probe_screen_ao_contact_vert_yrsh.h"
+#include "scene/lit_probe_screen_ao_contact_frag_yrsh.h"
+#include "scene/lit_probe_screen_ssr_contact_vert_yrsh.h"
+#include "scene/lit_probe_screen_ssr_contact_frag_yrsh.h"
+#include "scene/lit_probe_screen_ao_ssr_contact_vert_yrsh.h"
+#include "scene/lit_probe_screen_ao_ssr_contact_frag_yrsh.h"
 #include "scene/lit_depth_normal_frag_yrsh.h"
 #include "scene/lit_motion_vert_yrsh.h"
 #include "scene/lit_depth_surface_frag_yrsh.h"
@@ -59,6 +75,7 @@
 #include "scene/deferred_screen_probe_ao_ssr_frag_yrsh.h"
 #include "scene/deferred_lighting_raymask_frag_yrsh.h"
 #include "scene/deferred_lighting_raymask_cluster_frag_yrsh.h"
+#include "scene/deferred_lighting_contact_frag_yrsh.h"
 #include "scene/tonemap_vert_yrsh.h"
 #include "scene/tonemap_frag_yrsh.h"
 #include "scene/tonemap_srgb_frag_yrsh.h"
@@ -120,11 +137,16 @@ namespace yr {
             YR_DEBUG_ALERT("LitPipeline::create: GBUFFER_MOTION 은 HDR 출력만");
             return false;
         }
-        if ((screen_ & ~(BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION) | LitScreenSpace::REFLECTION)).any()) {
+        if ((screen_ & ~(BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION) | LitScreenSpace::REFLECTION | LitScreenSpace::CONTACT_SHADOW)).any()) {
             YR_DEBUG_ALERT("LitPipeline::create: 모르는 화면 공간 효과", screen_.bits());
             return false;
         }
-        // 화면 공간 판(머리말 "화면 공간", spec-09c RT4d·RT4e): TONEMAPPED·RAY_QUERY·RAY_MASK 는 판이 없음
+        // 조합 거절(spec-09c Q9): 접촉 그림자는 그림자 맵 판에만 곱함 — 광선 그림자와 함께면 윗단이 고름(조용히, 이유 값)
+        if (screen_.has(LitScreenSpace::CONTACT_SHADOW) && (shadowMode_ == LitShadowMode::RAY_QUERY || shadowMode_ == LitShadowMode::RAY_MASK)) {
+            detail::setGfxResult(GfxResult::INVALID_ARGUMENT, GfxReason::CONTACT_RAY_SHADOW);
+            return false;
+        }
+        // 화면 공간 판(머리말 "화면 공간", spec-09c RT4d·RT4e·RT4f): TONEMAPPED·RAY_QUERY·RAY_MASK 는 판이 없음
         if (screen_.any() && (output_ != LitOutput::HDR || shadowMode_ != LitShadowMode::SHADOW_MAP)) {
             YR_DEBUG_ALERT("LitPipeline::create: 화면 공간 효과는 HDR·SHADOW_MAP 만");
             return false;
@@ -141,8 +163,7 @@ namespace yr {
         const bool rq = shadowMode_ == LitShadowMode::RAY_QUERY;
         const bool mask = shadowMode_ == LitShadowMode::RAY_MASK;
         const bool probes = indirect_ == LitIndirectMode::PROBES;
-        const bool ao = screen_.any();   // 화면 공간 판(AO·SSR·AO+SSR — 아래 조합으로 가름)
-        const bool aoOn = screen_.has(LitScreenSpace::AMBIENT_OCCLUSION), ssrOn = screen_.has(LitScreenSpace::REFLECTION);
+        const bool ao = screen_.any();   // 화면 공간 판(AO·SSR·접촉 일곱 조합 — 아래 표로 가름)
         if (!kinds[0].isValid()) {
             const ScenePass k[PASS_COUNT + 3] = {
                 ScenePass::create(ViewSortOrder::FRONT_TO_BACK),
@@ -203,22 +224,38 @@ namespace yr {
         }
         // 화면 공간 판(머리말 "화면 공간"): 정점·조각 둘 다 세트 1 화면 공간 판(켠 조합, PROBES 면 프로브 판 — 블롭이 없는 백엔드는 프로브 판과
         // 같이 실패).
+        // 판 표[보통·프로브][효과 비트 − 1](비트 1 AO · 2 SSR · 4 접촉, light_layout.glsl 화면 공간 표)
+        static const struct { const unsigned char* vert; size_t vertSize; const unsigned char* frag; size_t fragSize; } screenShaders[2][7] = {
+            {
+                { lit_screen_vert_yrsh, lit_screen_vert_yrsh_size, lit_screen_frag_yrsh, lit_screen_frag_yrsh_size },
+                { lit_screen_ssr_vert_yrsh, lit_screen_ssr_vert_yrsh_size, lit_screen_ssr_frag_yrsh, lit_screen_ssr_frag_yrsh_size },
+                { lit_screen_ao_ssr_vert_yrsh, lit_screen_ao_ssr_vert_yrsh_size, lit_screen_ao_ssr_frag_yrsh, lit_screen_ao_ssr_frag_yrsh_size },
+                { lit_screen_contact_vert_yrsh, lit_screen_contact_vert_yrsh_size, lit_screen_contact_frag_yrsh, lit_screen_contact_frag_yrsh_size },
+                { lit_screen_ao_contact_vert_yrsh, lit_screen_ao_contact_vert_yrsh_size, lit_screen_ao_contact_frag_yrsh, lit_screen_ao_contact_frag_yrsh_size },
+                { lit_screen_ssr_contact_vert_yrsh, lit_screen_ssr_contact_vert_yrsh_size, lit_screen_ssr_contact_frag_yrsh, lit_screen_ssr_contact_frag_yrsh_size },
+                { lit_screen_ao_ssr_contact_vert_yrsh, lit_screen_ao_ssr_contact_vert_yrsh_size, lit_screen_ao_ssr_contact_frag_yrsh, lit_screen_ao_ssr_contact_frag_yrsh_size },
+            },
+            {
+                { lit_probe_screen_vert_yrsh, lit_probe_screen_vert_yrsh_size, lit_probe_screen_frag_yrsh, lit_probe_screen_frag_yrsh_size },
+                { lit_probe_screen_ssr_vert_yrsh, lit_probe_screen_ssr_vert_yrsh_size, lit_probe_screen_ssr_frag_yrsh, lit_probe_screen_ssr_frag_yrsh_size },
+                { lit_probe_screen_ao_ssr_vert_yrsh, lit_probe_screen_ao_ssr_vert_yrsh_size, lit_probe_screen_ao_ssr_frag_yrsh, lit_probe_screen_ao_ssr_frag_yrsh_size },
+                { lit_probe_screen_contact_vert_yrsh, lit_probe_screen_contact_vert_yrsh_size, lit_probe_screen_contact_frag_yrsh, lit_probe_screen_contact_frag_yrsh_size },
+                { lit_probe_screen_ao_contact_vert_yrsh, lit_probe_screen_ao_contact_vert_yrsh_size, lit_probe_screen_ao_contact_frag_yrsh, lit_probe_screen_ao_contact_frag_yrsh_size },
+                { lit_probe_screen_ssr_contact_vert_yrsh, lit_probe_screen_ssr_contact_vert_yrsh_size, lit_probe_screen_ssr_contact_frag_yrsh, lit_probe_screen_ssr_contact_frag_yrsh_size },
+                { lit_probe_screen_ao_ssr_contact_vert_yrsh, lit_probe_screen_ao_ssr_contact_vert_yrsh_size, lit_probe_screen_ao_ssr_contact_frag_yrsh, lit_probe_screen_ao_ssr_contact_frag_yrsh_size },
+            },
+        };
+        const uint32_t screenIndex = ao ? screen_.bits() - 1u : 0u;
         ShaderModule svs;
         if (ao && vs) {
-            if (probes && aoOn && ssrOn) { so.data = lit_probe_screen_ao_ssr_vert_yrsh; so.size = lit_probe_screen_ao_ssr_vert_yrsh_size; }
-            else if (probes && ssrOn) { so.data = lit_probe_screen_ssr_vert_yrsh; so.size = lit_probe_screen_ssr_vert_yrsh_size; }
-            else if (probes) { so.data = lit_probe_screen_vert_yrsh; so.size = lit_probe_screen_vert_yrsh_size; }
-            else if (aoOn && ssrOn) { so.data = lit_screen_ao_ssr_vert_yrsh; so.size = lit_screen_ao_ssr_vert_yrsh_size; }
-            else if (ssrOn) { so.data = lit_screen_ssr_vert_yrsh; so.size = lit_screen_ssr_vert_yrsh_size; }
-            else { so.data = lit_screen_vert_yrsh; so.size = lit_screen_vert_yrsh_size; }
+            so.data = screenShaders[probes ? 1 : 0][screenIndex].vert;
+            so.size = screenShaders[probes ? 1 : 0][screenIndex].vertSize;
             svs = Graphics::createShaderModule(so);
         }
-        if (ao && probes && aoOn && ssrOn) { so.data = lit_probe_screen_ao_ssr_frag_yrsh; so.size = lit_probe_screen_ao_ssr_frag_yrsh_size; }
-        else if (ao && probes && ssrOn) { so.data = lit_probe_screen_ssr_frag_yrsh; so.size = lit_probe_screen_ssr_frag_yrsh_size; }
-        else if (ao && probes) { so.data = lit_probe_screen_frag_yrsh; so.size = lit_probe_screen_frag_yrsh_size; }
-        else if (ao && aoOn && ssrOn) { so.data = lit_screen_ao_ssr_frag_yrsh; so.size = lit_screen_ao_ssr_frag_yrsh_size; }
-        else if (ao && ssrOn) { so.data = lit_screen_ssr_frag_yrsh; so.size = lit_screen_ssr_frag_yrsh_size; }
-        else if (ao) { so.data = lit_screen_frag_yrsh; so.size = lit_screen_frag_yrsh_size; }
+        if (ao) {
+            so.data = screenShaders[probes ? 1 : 0][screenIndex].frag;
+            so.size = screenShaders[probes ? 1 : 0][screenIndex].fragSize;
+        }
         else if (rq) { so.data = lit_rayquery_frag_yrsh; so.size = lit_rayquery_frag_yrsh_size; }
         else if (mask && probes) { so.data = lit_probe_raymask_frag_yrsh; so.size = lit_probe_raymask_frag_yrsh_size; }
         else if (mask) { so.data = lit_raymask_frag_yrsh; so.size = lit_raymask_frag_yrsh_size; }
@@ -1062,9 +1099,11 @@ namespace yr {
         if (!pipeline.isCreated()) { YR_DEBUG_ALERT("DeferredLighting::create: 만들지 않은 LitPipeline"); return false; }
         const LitOutput output_ = pipeline.getOutput();
         const bool mask = pipeline.getShadowMode() == LitShadowMode::RAY_MASK;   // 마스크 판(머리말 "조명 패스", HDR 만)
-        if (isCreated() && output_ == output && mask == maskMode) { return true; }
-        if (isCreated() && mask != maskMode && (node || passNode)) {
-            YR_DEBUG_ALERT("DeferredLighting::create: 타깃을 건 채 마스크 판을 바꿈(먼저 clearTarget)");
+        // 접촉 판(머리말 "접촉 판 deferred", HDR·SHADOW_MAP 만 — LitPipeline 이 거름): 마스크 판과 같이 나눈 보통 패스
+        const bool contact = pipeline.getScreenSpace().has(LitScreenSpace::CONTACT_SHADOW);
+        if (isCreated() && output_ == output && mask == maskMode && contact == contactMode) { return true; }
+        if (isCreated() && (mask || contact) != (maskMode || contactMode) && (node || passNode)) {
+            YR_DEBUG_ALERT("DeferredLighting::create: 타깃을 건 채 나눈 판(마스크·접촉) 여부를 바꿈(먼저 clearTarget)");
             return false;
         }
         ShaderModuleCreationOptions so;
@@ -1072,6 +1111,7 @@ namespace yr {
         so.size = deferred_lighting_vert_yrsh_size;
         ShaderModule vs = Graphics::createShaderModule(so);
         if (mask) { so.data = deferred_lighting_raymask_frag_yrsh; so.size = deferred_lighting_raymask_frag_yrsh_size; }
+        else if (contact) { so.data = deferred_lighting_contact_frag_yrsh; so.size = deferred_lighting_contact_frag_yrsh_size; }
         else if (output_ == LitOutput::HDR) { so.data = deferred_lighting_frag_yrsh; so.size = deferred_lighting_frag_yrsh_size; }
         else { so.data = deferred_lighting_tonemap_frag_yrsh; so.size = deferred_lighting_tonemap_frag_yrsh_size; }
         ShaderModule fs = vs ? Graphics::createShaderModule(so) : ShaderModule();
@@ -1084,9 +1124,9 @@ namespace yr {
             fsSrgb = Graphics::createShaderModule(so);
         }
         const bool baseOk = fs && (output_ == LitOutput::HDR || fsSrgb);
-        // forward+ 판: 저장 버퍼가 있는 백엔드만. 만들지 못하면 전체를 실패로 둡니다(LitPipeline 과 같음).
+        // forward+ 판: 저장 버퍼가 있는 백엔드만(접촉 판은 없음). 만들지 못하면 전체를 실패로 둡니다(LitPipeline 과 같음).
         ShaderModule cfs, cfsSrgb;
-        const bool clusters = Graphics::supports(GfxFeature::STORAGE_BUFFER);
+        const bool clusters = !contact && Graphics::supports(GfxFeature::STORAGE_BUFFER);
         if (clusters && baseOk) {
             if (mask) { so.data = deferred_lighting_raymask_cluster_frag_yrsh; so.size = deferred_lighting_raymask_cluster_frag_yrsh_size; }
             else if (output_ == LitOutput::HDR) { so.data = deferred_lighting_cluster_frag_yrsh; so.size = deferred_lighting_cluster_frag_yrsh_size; }
@@ -1099,18 +1139,19 @@ namespace yr {
             }
         }
         Sampler smp;
-        if (mask && baseOk) {
+        if ((mask || contact) && baseOk) {
             SamplerCreationOptions sa;
             sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
             smp = Graphics::createSampler(sa);
         }
-        if (!baseOk || (clusters && !(cfs && (output_ == LitOutput::HDR || cfsSrgb))) || (mask && !smp)) {
+        if (!baseOk || (clusters && !(cfs && (output_ == LitOutput::HDR || cfsSrgb))) || ((mask || contact) && !smp)) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("DeferredLighting::create: 셰이더를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
         maskMode = mask;
+        contactMode = contact;
         nearest = smp;
         sourceSet = ShaderResourceSet();
         vertexShader = vs;
@@ -1132,7 +1173,7 @@ namespace yr {
 
     bool DeferredLighting::setTarget(SubpassGraph* node_, int key_) {
         if (!node_) { YR_DEBUG_ALERT("DeferredLighting::setTarget: nullptr"); return false; }
-        if (maskMode) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 마스크 판은 보통 패스(PassGraph)에 그림"); return false; }
+        if (maskMode || contactMode) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 나눈 판(마스크·접촉)은 보통 패스(PassGraph)에 그림"); return false; }
         if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
         clearTarget();
         node_->setRecorder(this);
@@ -1144,7 +1185,7 @@ namespace yr {
 
     bool DeferredLighting::setTarget(PassGraph* node_, int key_) {
         if (!node_) { YR_DEBUG_ALERT("DeferredLighting::setTarget: nullptr"); return false; }
-        if (!maskMode) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 보통 패스 타깃은 마스크 판만(만들기 전이거나 사슬 판)"); return false; }
+        if (!maskMode && !contactMode) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 보통 패스 타깃은 나눈 판(마스크·접촉)만(만들기 전이거나 사슬 판)"); return false; }
         if (node_->getRecorder() && node_->getRecorder() != this) { YR_DEBUG_ALERT("DeferredLighting::setTarget: 노드에 다른 기록 콜백이 있음"); return false; }
         clearTarget();
         node_->setRecorder(this);
@@ -1155,8 +1196,8 @@ namespace yr {
     }
 
     bool DeferredLighting::setSources(const Texture& baseColor, const Texture& normal, const Texture& material, const Texture& depth) {
-        if (!maskMode || !baseColor || !normal || !material || !depth) {
-            YR_DEBUG_ALERT("DeferredLighting::setSources: 마스크 판이 아니거나(만들기 전) 빈 텍스처");
+        if ((!maskMode && !contactMode) || !baseColor || !normal || !material || !depth) {
+            YR_DEBUG_ALERT("DeferredLighting::setSources: 나눈 판(마스크·접촉)이 아니거나(만들기 전) 빈 텍스처");
             return false;
         }
         const Texture* t[4] = { &baseColor, &normal, &material, &depth };
@@ -1197,7 +1238,7 @@ namespace yr {
         if ((!node && !passNode) || !isCreated()) { return; }
         const RenderPass pass = passNode ? passNode->getPass() : node->getChain().pass(node->getSubpass());
         if (!pass) { return; }
-        // 입력 세트: 사슬을 갈아 끼웠으면 다시(세트 0 은 입력 첨부뿐이라 조각 셰이더 판끼리 레이아웃이 같음). 마스크 판은 setSources 의 세트.
+        // 입력 세트: 사슬을 갈아 끼웠으면 다시(세트 0 은 입력 첨부뿐이라 조각 셰이더 판끼리 레이아웃이 같음). 나눈 판은 setSources 의 세트.
         const RenderPassChain& chain = passNode ? inputChain : node->getChain();
         if (!passNode && inputChain.get() != chain.get()) {
             ShaderResourceSetCreationOptions o;
@@ -1246,7 +1287,9 @@ namespace yr {
     }
 
     void DeferredLighting::record(RenderPass& pass) {
-        if (maskMode ? (!sourceSet || !view || !view->rayShadowMaskViewSet()) : (!inputSet || !view || !view->viewSet())) { return; }
+        static const BitFlags<LitScreenSpace> contactBits(LitScreenSpace::CONTACT_SHADOW);
+        const ShaderResourceSet* splitSet = !view ? nullptr : maskMode ? &view->rayShadowMaskViewSet() : contactMode ? &view->screenSpaceViewSet(contactBits, false) : nullptr;
+        if ((maskMode || contactMode) ? (!sourceSet || !splitSet || !*splitSet) : (!inputSet || !view || !view->viewSet())) { return; }
         const TargetLayout layout = pass.targetLayout();
         const Cached* cached = nullptr;
         for (const Cached& c : cache) {
@@ -1267,8 +1310,8 @@ namespace yr {
         const uint32_t dynamic[2] = { slot, slot };
         DrawItem d;
         d.pipeline = clustered ? &cached->clusterPipeline : &cached->pipeline;
-        d.sets[0] = maskMode ? &sourceSet : &inputSet;
-        d.sets[1] = clustered ? &clusterViewSet : maskMode ? &view->rayShadowMaskViewSet() : &view->viewSet();
+        d.sets[0] = (maskMode || contactMode) ? &sourceSet : &inputSet;
+        d.sets[1] = clustered ? &clusterViewSet : (maskMode || contactMode) ? splitSet : &view->viewSet();
         d.dynamicIndices = dynamic;
         d.dynamicIndexCount = clustered ? 2 : 1;
         d.push = params;
@@ -1410,8 +1453,10 @@ namespace yr {
     }
 
     bool ScreenSpaceComposite::create(const LitPipeline& pipeline) {
-        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR || !pipeline.getScreenSpace().any()) {
-            YR_DEBUG_ALERT("ScreenSpaceComposite::create: 만들지 않았거나 HDR·화면 공간 효과가 아닌 LitPipeline");
+        // 합성은 가림·반사만(접촉은 조명 패스 — 머리말 "접촉 판 deferred")
+        if (!pipeline.isCreated() || pipeline.getOutput() != LitOutput::HDR
+            || !(pipeline.getScreenSpace() & (BitFlags<LitScreenSpace>(LitScreenSpace::AMBIENT_OCCLUSION) | LitScreenSpace::REFLECTION)).any()) {
+            YR_DEBUG_ALERT("ScreenSpaceComposite::create: 만들지 않았거나 HDR·가림·반사 효과가 아닌 LitPipeline");
             return false;
         }
         const bool probes_ = pipeline.getIndirectMode() == LitIndirectMode::PROBES;
