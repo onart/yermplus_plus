@@ -1,79 +1,85 @@
-# testrec_trust=1	platform=win	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
-# dirty=1	date=2026-11-18T19:58:01
-test	state	ran_tree	ran_commit	ran_date	reason
-gpu/pattern	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/shadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/sprite	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/glyph	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/fontreal	excluded	-	-	-	기본 제외(manual)
-gpu/ktx2	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/fontperf	excluded	-	-	-	기본 제외(perf)
-gpu/subpass	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/gbuffer	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/gbuffer_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/lighting	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/deferred	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/deferred_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/deferredperf	excluded	-	-	-	기본 제외(perf)
-gpu/ui	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/uiperf	excluded	-	-	-	기본 제외(perf)
-gpu/viewray	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/proxybox	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/rayquery	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/rtshadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/rtmask	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/rtmaskpath	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/rtmaskgi	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/rtmaskperf	excluded	-	-	-	기본 제외(perf)
-gpu/storagearray	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/storagecopy	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/intformat	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/limits	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/temporal	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/taa	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/depthpyramid	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/ssao	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/ssaolit	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/ssaolit_deferred	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/ssaolit_probe	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/ssaolit_deferred_probe	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/framestats	excluded	-	-	-	기본 제외(manual)
-gpu/mesh	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/mesh_flat	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/mesh_expand	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/datamesh	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/msaa	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/msaaresolve	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/msaaperf	excluded	-	-	-	기본 제외(perf)
-gpu/stage	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/probesynth	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/probegi	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-gpu/probeperf	excluded	-	-	-	기본 제외(perf)
-unit/bigint	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/bitflags	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/const_divisor	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/debugalert	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/depthload	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/framestats	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/inttex	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/raymask	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/sharedptr	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/stage	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/storagetex	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/tensor	trusted	a072c10e68b1	427f03c210c7	2026-11-18	닿는 노드 안 바뀜
-unit/containers	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/ownership	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/algorithm	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/function	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/time	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/bitscan	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/mutex	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/meta	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-unit/log	ran	1bad7cac53b0	22178a584189+	2026-11-18	이 트리에서 돎
-gpu/lighting_cluster	stale	1da6079f1298	ef686aedf536+	2026-11-18	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest.cpp
-tool/capture	stale	1da6079f1298	ef686aedf536+	2026-11-18	시험 자신의 파일 tests/tool/capture.bat
-tool/hot_reload	stale	1da6079f1298	ef686aedf536+	2026-11-18	시험 자신의 파일 tests/tool/hot_reload.py
-tool/cli_mcp	stale	1da6079f1298	ef686aedf536+	2026-11-18	시험 자신의 파일 tests/tool/cli_mcp.py
-tool/dynamic	excluded	-	-	-	기본 제외(manual)
+# testrec_trust=1	platform=win	tree=0c2ba0cfd15b8e4b699f7a73afe5523525759f4e	commit=35a3864c46bdf08fa81aa58cf620d783f6602873
+# dirty=1	date=2026-11-20T19:10:38
+test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
+gpu/pattern	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/shadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/sprite	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/glyph	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
+gpu/ktx2	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/fontperf	excluded	-	-	-	-	기본 제외(perf)
+gpu/subpass	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/gbuffer	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/gbuffer_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/lighting	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/deferred	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/deferred_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/deferredperf	excluded	-	-	-	-	기본 제외(perf)
+gpu/ui	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/uiperf	excluded	-	-	-	-	기본 제외(perf)
+gpu/viewray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/proxybox	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/rayquery	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/rtshadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/rtmask	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/rtmaskpath	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/rtmaskgi	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/rtmaskperf	excluded	-	-	-	-	기본 제외(perf)
+gpu/storagearray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/storagecopy	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/intformat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/limits	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/temporal	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/taa	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/depthpyramid	trusted	b391fa58c79e	fcbdace7549d	2026-11-19	-	닿는 노드 안 바뀜
+gpu/depthpyramid_nearest	trusted	b391fa58c79e	fcbdace7549d	2026-11-19	-	닿는 노드 안 바뀜
+gpu/ssao	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/ssaolit	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/gpu/block_ssaolit.cpp
+gpu/ssaolit_deferred	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/gpu/block_ssaolit.cpp
+gpu/ssaolit_probe	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/gpu/block_ssaolit.cpp
+gpu/ssaolit_deferred_probe	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/gpu/block_ssaolit.cpp
+gpu/ssr	trusted	b391fa58c79e	fcbdace7549d	2026-11-19	-	닿는 노드 안 바뀜
+gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
+gpu/mesh	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/mesh_flat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/mesh_expand	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/datamesh	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/msaa	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/msaaresolve	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/msaaperf	excluded	-	-	-	-	기본 제외(perf)
+gpu/stage	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+gpu/probesynth	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/probegi	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+gpu/probeperf	excluded	-	-	-	-	기본 제외(perf)
+unit/bigint	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/bitflags	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/const_divisor	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/debugalert	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/depthload	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/framestats	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/journal	ran	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	이 트리에서 돎
+unit/export	ran	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	이 트리에서 돎
+unit/inttex	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/raymask	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 4
+unit/sharedptr	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/stage	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 4
+unit/storagetex	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/tensor	deferred	a072c10e68b1	427f03c210c7	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/containers	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/ownership	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/algorithm	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/function	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/time	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/bitscan	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/mutex	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/meta	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+unit/log	deferred	1bad7cac53b0	22178a584189+	2026-11-18	35a3864c46bd+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 35a3864c46bd+)
+gpu/lighting_cluster	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 5
+tool/capture	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 11
+tool/hot_reload	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 DEPTH_PYRAMID ← src/scene/yr_depth_pyramid.cpp 외 6
+tool/cli_mcp	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/tool/cli_mcp.py
+tool/journal	ran	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	이 트리에서 돎
+tool/export	ran	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	이 트리에서 돎
+tool/dynamic	excluded	-	-	-	-	기본 제외(manual)

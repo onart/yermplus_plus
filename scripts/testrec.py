@@ -47,6 +47,10 @@ trusted(구조상 안 바뀌어 믿음)·stale(돌아야 하는데 안 돎)·exc
 빌드 노드 유예(spec-23 §2-8, 사용자 2026-11-19): 닿는 바뀐 노드가 BUILD·BUILD_SCRIPTS 뿐인 시험은 돌리지 않고 유예(trust 표 deferred,
   유예를 만든 커밋 deferred_commit) — 대신 대표 빌드 하나만(tool/ouroboros 의 cmake 면 ouroboros_vulkan, 그 밖은 yerm_gputest_vulkan, MSVC Debug).
   뒤 변경이 그 시험을 고르면 풀림, run --deferred 로 몰아 돌림, run --audit 는 유예도 돌림. 플래그·정의를 바꾸는 BUILD 변경의 위험은 사용자가 받아들임.
+입력 지문(spec-23 §2-9, 사용자 2026-11-20): 기록 머리 own= 은 시험 자기 파일(시험 코드·셰이더·자료)의 경로:blob 목록 해시.
+  select 는 own 이 다르면 돌림(자기 파일 바뀜), 같으면 자기 파일 diff 는 보지 않고 기대는 노드만 봄. 노드 비교 기준은 기록의 tree
+  (찍은 작업본 그대로 — 커밋 전에 찍어도 그 내용과 비교), tree 객체가 없으면 기록의 commit. 커버리지 A 의 cmake 줄은 BUILD 로 봄(§2-8).
+  규칙(사용자): suite 줄을 넣거나 시험 자기 파일을 바꾸는 세션이 같은 커밋 묶음에 기록까지 냄 — pre-commit 훅이 빠지면 경고(막지 않음).
 결과 수치는 MSVC Debug 빌드(build/testrec-msvc)에서, A 는 LLVM 계측 빌드(build/testrec-cov)에서 같은 블록을 한 번 더 돌려 얻습니다.
 
 환경 변수:
@@ -135,6 +139,41 @@ def blobs(paths, write=False):
     return dict(zip(paths, out))
 
 
+_OWN_FILES = None
+
+
+def own_files(test):
+    """시험 자기 파일(STRUCTURE.txt 머리 규칙 — 블록 cpp·셰이더·자료, tests/unit/<이름>/·tests/tool 의 그 시험 것)."""
+    global _OWN_FILES
+    if _OWN_FILES is None:
+        idx = StructureIndex(SourceMaps())
+        _OWN_FILES = {}
+        for f, ts in idx.test_files.items():
+            for k in ts:
+                _OWN_FILES.setdefault(k, set()).add(f)
+    return sorted(_OWN_FILES.get(test.key, ()))
+
+
+def own_print(test, staged=False):
+    """입력 지문 own=: 자기 파일 경로:blob 목록의 해시(12). staged 면 색인의 blob(pre-commit 훅)."""
+    files = own_files(test)
+    if not files:
+        return '-'
+    if staged:
+        m = {}
+        for ln in git('ls-files', '-s', '--', *files).splitlines():
+            meta, path = ln.split('\t', 1)
+            m[path] = meta.split()[1]
+    else:
+        m = blobs(files)
+    text = ''.join('%s:%s\n' % (f, m.get(f, '-')) for f in files)
+    return hashlib.sha1(text.encode('utf-8')).hexdigest()[:12]
+
+
+def tree_exists(t):
+    return bool(t) and subprocess.run(['git', '-C', ROOT, 'cat-file', '-e', t + '^{tree}'], capture_output=True).returncode == 0
+
+
 class Snapshot:
     """지금 작업본(추적 + 추적 안 된 파일, tests/results 뺌)을 임시 색인에 올린 트리. 출처 칸과 폴더 해시에 씀."""
 
@@ -160,8 +199,10 @@ class Snapshot:
             os.remove(self.index)
 
 
-def changed_since(commit):
-    """기록의 커밋 대비 바뀐 파일(작업본 포함)과 추적 안 된 새 파일."""
+def changed_since(commit, now_tree=None):
+    """기록의 커밋(또는 tree) 대비 바뀐 파일(작업본 포함)과 추적 안 된 새 파일. now_tree 가 있으면 두 tree 의 차이(내용 그대로)."""
+    if now_tree:
+        return {f for f in git('diff', '--name-only', commit, now_tree, check=False).splitlines() if not f.startswith('tests/results/')}
     out = set(git('diff', '--name-only', commit, check=False).splitlines())
     out |= set(git('ls-files', '--others', '--exclude-standard').splitlines())
     return {f for f in out if not f.startswith('tests/results/')}
@@ -240,6 +281,7 @@ class Test:
         # skip= 는 그 플랫폼에서 돌지 않는다는 표시일 뿐 다른 플랫폼의 결과에 닿지 않으므로 줄 해시에서 뺌(넣어도 기록이 낡지 않게)
         hl = '	'.join(c if i != 9 else (','.join(f for f in c.split(',') if not f.startswith('skip=')) or '-') for i, c in enumerate(line.split('	')))
         self.line_hash = hashlib.sha256(hl.encode('utf-8')).hexdigest()[:12]
+        self.line = line.rstrip('\r\n')   # pre-commit 기록 검사(§2-9)가 HEAD 의 줄과 견줌
         self.skip = {p for f in self.flags if f.startswith('skip=') for p in f[5:].split('+')}
 
     def notimpl(self, backend):
@@ -645,6 +687,8 @@ def judge_entries(rows, snap):
     now = blobs(files)
     for r in rows:
         p = r['path']
+        if p.endswith('CMakeLists.txt') or p.endswith('.cmake'):
+            continue   # cmake 줄은 BUILD 로 봄 — 구조 쪽 §2-8 유예가 맡음(§2-9)
         if r['kind'] == 'dir':
             if snap.dir_hash(p.rstrip('/')) != r['blob']:
                 return True, '%s 바뀜(전부)' % p
@@ -890,7 +934,7 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
         r.setdefault('date', datetime.date.today().isoformat())
     rows.sort(key=lambda r: (BACKENDS.index(r['backend']) if r['backend'] in BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'config': CONFIG, 'size': test.size, 'frames': test.frames,
-            'tol': test.tol, 'depth_tol': test.dtol, 'allow': test.allow, 'suite': test.line_hash, 'tree': snap.tree,
+            'tol': test.tol, 'depth_tol': test.dtol, 'allow': test.allow, 'suite': test.line_hash, 'own': own_print(test), 'tree': snap.tree,
             'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
@@ -934,7 +978,7 @@ def run_unit(test, tools, snap, dev):
     entries = [{'path': f, 'kind': 'whole', 'blob': bl[f], 'hit': '-', 'funcs': '-'} for f in sorted(bl)]
     ch = {'testrec_cov': '1', 'test': test.key, 'tree': snap.tree, 'commit': snap.commit, 'files': len(entries)}
     write_tsv(os.path.join(RESULTS, 'cov', 'unit', '%s.tsv' % test.name), ch, COV_COLS, entries)
-    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'suite': test.line_hash, 'tree': snap.tree, 'commit': snap.commit,
+    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'suite': test.line_hash, 'own': own_print(test), 'tree': snap.tree, 'commit': snap.commit,
             'dirty': int(snap.dirty), 'device': dev[0], 'date': datetime.datetime.now().isoformat(timespec='seconds')}
     row = {'result': 'pass' if rc == 0 else 'FAIL', 'exit': rc, 'time_ms': int(sec * 1000), 'tree': snap.tree[:12],
            'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()}
@@ -963,7 +1007,7 @@ def run_tool(test, snap, dev):
             build_target(MSVC_DIR, tg % b)
     lp = os.path.join(logdir(), 'tool_%s.log' % test.name)
     rc, sec = sh(cmd, lp, cwd=ROOT)
-    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'suite': test.line_hash, 'tree': snap.tree, 'commit': snap.commit,
+    head = {'testrec': '1', 'test': test.key, 'platform': PLATFORM, 'suite': test.line_hash, 'own': own_print(test), 'tree': snap.tree, 'commit': snap.commit,
             'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'date': datetime.datetime.now().isoformat(timespec='seconds')}
     row = {'result': 'pass' if rc == 0 else 'FAIL', 'exit': rc, 'time_ms': int(sec * 1000), 'tree': snap.tree[:12],
            'commit': snap.commit[:12] + ('+' if snap.dirty else ''), 'date': datetime.date.today().isoformat()}
@@ -978,7 +1022,7 @@ def pick(tests, a):
     if plat and ',' not in plat:
         out = [t for t in out if plat not in t.skip]   # skip=<플랫폼>: 그 플랫폼에서 돌릴 수 없는 시험(까닭은 note)
     if getattr(a, 'names', None):
-        out = [t for t in out if t.name in a.names]
+        out = [t for t in out if t.name in a.names or t.key in a.names]   # 이름 또는 kind/이름(unit/journal·tool/journal, §2-9)
     elif not getattr(a, 'all', False):
         out = [t for t in out if not (t.flags & {'perf', 'manual'})]
     return out
@@ -1275,6 +1319,31 @@ def cmd_structure_staged():
                     for y in sorted(set(whole_all.get(t, []))):
                         if y != x and y not in cx:
                             warn.append('%s → %s  (%s includes %s)' % (x, y, f, t))
+    # 기록 빠짐(§2-9 4(다), 사용자 2026-11-20 — 경고만): suite 줄을 넣거나 바꾸거나 시험 자기 파일을 바꾸면 같은 커밋에 그 시험 기록(win)이 있어야 함
+    rec_warn = []
+    try:
+        paths = {p for _, p in staged}
+        old_lines = set(git('show', 'HEAD:tests/suite.tsv', check=False).splitlines()) if 'tests/suite.tsv' in paths else None
+        for t in load_suite():
+            why = []
+            if old_lines is not None and t.line not in old_lines:
+                why.append('suite 줄')
+            why += [f for f in own_files(t) if f in paths][:2]
+            if not why:
+                continue
+            rel = os.path.relpath(t.record_path('win'), ROOT).replace(os.sep, '/')
+            if rel not in paths:
+                rec_warn.append('%s — %s 를 바꿨는데 기록 %s 이 이 커밋에 없음' % (t.key, ', '.join(why), rel))
+                continue
+            rec = parse_tsv(git('show', ':' + rel, check=False))
+            if rec[0].get('suite') != t.line_hash or rec[0].get('own', '-') != own_print(t, staged=True):
+                rec_warn.append('%s — 올라간 기록의 지문(suite·own)이 올라간 내용과 다름(바꾼 뒤 다시 기록)' % t.key)
+    except RuntimeError as e:
+        rec_warn.append('기록 검사를 못 함: %s' % e)
+    for w in rec_warn:
+        log('[record] 경고(커밋은 됨): %s' % w)
+    if rec_warn:
+        log('[record] 규칙: suite 줄·시험 자기 파일을 바꾸는 커밋에 그 시험 기록까지(python scripts/testrec.py run <이름>)')
     for w in warn:
         log('[structure] 경고(어긋남, 커밋은 됨): %s' % w)
     for b in block:
@@ -1510,11 +1579,11 @@ class StructureIndex:
     def test_nodes(self, key):
         return [k for k, n in self.nodes.items() if key in n.tests]
 
-    def touched(self, commit):
-        """기록 커밋 대비 바뀐 파일 → (바뀐 노드 {노드: 까닭}, 직접 바뀐 시험 {시험: 까닭}, 모르는 파일 목록)."""
+    def touched(self, commit, now_tree=None):
+        """기록 커밋(또는 tree) 대비 바뀐 파일 → (바뀐 노드 {노드: 까닭}, 직접 바뀐 시험 {시험: 까닭}, 모르는 파일 목록)."""
         nodes, tests, unknown = {}, {}, []
         try:
-            changed = changed_since(commit)
+            changed = changed_since(commit, now_tree)
         except RuntimeError:
             return None, None, ['기록 커밋 %s 을 모름' % commit[:10]]
         for f in sorted(changed):
@@ -1702,6 +1771,18 @@ def mark_stops(snap, platform):
         log('멈춤 %s — %s' % (key, stop_text(stops)))
 
 
+_LINE_COMMIT = {}
+
+
+def suite_line_commit(t):
+    """suite.tsv 에 그 시험 줄을 처음 넣은 커밋(짧은 해시, 아직 커밋 안 됐으면 '작업본')."""
+    if t.key not in _LINE_COMMIT:
+        pat = '^%s\t%s\t' % (t.kind, re.escape(t.name))
+        out = git('log', '--format=%h', '--reverse', '-G', pat, '--', 'tests/suite.tsv', check=False).split()
+        _LINE_COMMIT[t.key] = out[0] if out else '작업본'
+    return _LINE_COMMIT[t.key]
+
+
 def select_structure(tests, snap, idx, platform=PLATFORM):
     """구조로 고르기: 기록 커밋 대비 바뀐 노드에 (사슬로) 기대는 노드에 붙은 시험 + 직접 바뀐 시험. {key: (돌림, 까닭, 백엔드 목록|None)}"""
     STOPS.clear()
@@ -1715,7 +1796,7 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
     for t in tests:
         rec = read_tsv(t.record_path(platform))
         if rec is None:
-            out[t.key] = (True, '기록 없음', None)
+            out[t.key] = (True, '기록 없음(줄 넣은 커밋 %s)' % suite_line_commit(t), None)
             continue
         head, _, rows = rec
         if head.get('suite') != t.line_hash:
@@ -1724,14 +1805,21 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
         if any(r.get('result') not in OK_RESULTS for r in rows):
             out[t.key] = (True, '지난 기록이 통과 아님', None)
             continue
-        commit = head.get('commit', 'HEAD')
+        rec_tree = head.get('tree')
+        use_tree = tree_exists(rec_tree)
+        commit = rec_tree if use_tree else head.get('commit', 'HEAD')   # 찍은 작업본 그대로와 비교(§2-9), 없으면 커밋
         if commit not in cache:
-            cache[commit] = idx.touched(commit)
+            cache[commit] = idx.touched(commit, snap.tree if use_tree else None)
         tnodes, ttests, unknown = cache[commit]
         if tnodes is None:
             out[t.key] = (True, unknown[0], None)
             continue
-        if t.key in ttests:
+        own = head.get('own')
+        if own and own != '-' or own == '-' and own_files(t):
+            if own != own_print(t):
+                out[t.key] = (True, '자기 파일 바뀜(지문 다름)' + ((' — %s' % ttests[t.key]) if t.key in ttests else ''), None)
+                continue
+        elif t.key in ttests:
             out[t.key] = (True, '시험 자신의 파일 %s' % ttests[t.key], None)
             continue
         if unknown:
@@ -1781,7 +1869,8 @@ def select_structure(tests, snap, idx, platform=PLATFORM):
         if backends == []:
             out[t.key] = (False, '', None)   # 바뀐 것이 다른 플랫폼 백엔드의 코드뿐(이 플랫폼 시험 앱에 안 들어감)
             continue
-        out[t.key] = (True, '노드 %s ← %s' % (hit[0], tnodes[hit[0]]) + (' 외 %d' % (len(hit) - 1) if len(hit) > 1 else ''), backends)
+        lead = sorted(hit, key=lambda k: k in BUILD_ONLY)[0]   # BUILD 만으로는 돌지 않으므로 돌게 만든 노드를 앞에(§2-9)
+        out[t.key] = (True, '노드 %s ← %s' % (lead, tnodes[lead]) + (' 외 %d' % (len(hit) - 1) if len(hit) > 1 else ''), backends)
     # 바탕(B) 전이
     by_name = {(t.kind, t.name): t for t in tests}
     changed = True
@@ -2148,7 +2237,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
     apply_marks(rows, runs, backends)
     rows.sort(key=lambda r: (WEB_BACKENDS.index(r['backend']) if r['backend'] in WEB_BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': 'web', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
-            'tol': test.tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': test.allow, 'suite': test.line_hash, 'tree': snap.tree,
+            'tol': test.tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': test.allow, 'suite': test.line_hash, 'own': own_print(test), 'tree': snap.tree,
             'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'browser': 'msedge --headless=new',
             'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
@@ -2632,7 +2721,7 @@ def run_android(test, tools, snap, dev, build_times, runs, platform='android'):
     apply_marks(rows, runs, backends)
     rows.sort(key=lambda r: (ANDROID_BACKENDS.index(r['backend']) if r['backend'] in ANDROID_BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': platform, 'config': CONFIG, 'size': test.size, 'frames': test.frames,
-            'tol': tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': allow, 'suite': test.line_hash, 'tree': snap.tree,
+            'tol': tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': allow, 'suite': test.line_hash, 'own': own_print(test), 'tree': snap.tree,
             'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'ref_device': dev[3],
             'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
@@ -2839,7 +2928,7 @@ def cmd_plan(a):
         if a.names:
             pick_t = tests
         else:
-            pick_t = [t for t in tests if st[t.key][0] or (p == 'win' and t.kind != 'tool' and t.key not in STOPS and cv.get(t.key, (False,))[0])]
+            pick_t = [t for t in tests if st[t.key][0] or (p == 'win' and t.kind != 'tool' and t.key not in STOPS and t.key not in DEFERS and cv.get(t.key, (False,))[0])]
         chosen[p] = pick_t
         log('')
         log('[%s] 돌릴 시험 %d / %d%s' % (p, len(pick_t), len(tests), ' (이름으로 고름)' if a.names else ''))
@@ -2851,7 +2940,7 @@ def cmd_plan(a):
             why = ('구조: ' + re.sub(r' ← .*', '', s[1])) if s[0] else ('구조는 믿음, 커버리지 A: ' + re.sub(r':\d+-\d+.*', '', c[1]))
             ex = re.findall(r'[\w.-]+/\S+', why)
             g = groups.setdefault(re.sub(r'[\w.-]+/\S+', '…', why), [[], []])
-            g[0].append(t.name)
+            g[0].append(t.name if t.kind == 'gpu' else t.key)   # unit/journal·tool/journal 처럼 kind 로 가름(§2-9)
             g[1] += [e for e in ex if e not in g[1]]
         for why, (names, ex) in sorted(groups.items(), key=lambda x: -len(x[1][0])):
             log('  %s — %d: %s%s' % (why, len(names), ' '.join(names),
