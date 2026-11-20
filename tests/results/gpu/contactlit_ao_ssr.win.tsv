@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/contactlit_ao_ssr	platform=win	config=Debug
+# size=256x144	frames=8	tol=0.0005	depth_tol=0
+# allow=0	suite=23ef38ff17e5	own=4a2b75a1ac40	tree=39260e6a541e8512439861c5a879e5522053fe16
+# commit=93338fcf7fc9b65148fc0c38058638f254e4ff89	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186
+# date=2026-11-20T20:57:52	build_s=msvc_vulkan:9,msvc_d3d11:15,msvc_d3d12:14,msvc_gl3:14,cov_vulkan:22,cov_d3d11:11,cov_d3d12:12,cov_gl3:11	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	contactlit_vulkan_f8	pass	0,0	105,83	0	same	9d42e3e54a69289f	ref	-	-	new	39260e6a541e	93338fcf7fc9	2026-11-20
+d3d11	contactlit_d3d11_f8	pass	0,0	53,50	0	same	3cca656efb4282a3	within	0.000244140625	0	new	39260e6a541e	93338fcf7fc9	2026-11-20
+d3d12	contactlit_d3d12_f8	pass	0,0	123,121	0	same	bb4552748ed27657	within	0.000244140625	0	new	39260e6a541e	93338fcf7fc9	2026-11-20
+gl3	contactlit_opengl3_f8	pass	0,0	59,56	0	same	0f43485d5b04a3f8	within	0.000244140625	0	new	39260e6a541e	93338fcf7fc9	2026-11-20
