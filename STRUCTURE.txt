@@ -183,7 +183,7 @@ node TRANSFORM
 
 node FILE
   what  파일 읽기 층(std·팩 붙이기·팩 안 읽기·LZ4/zstd 풀기)
-  needs OWNERSHIP LOG PACK_FORMAT LZ4 ZSTD CONTAINERS ALGORITHM
+  needs OWNERSHIP LOG PACK_FORMAT SHADER_FORMAT LZ4 ZSTD CONTAINERS ALGORITHM
   file  src/platform/yr_file.h src/platform/yr_file.cpp src/platform/yr_file_internal.h src/platform/yr_file_std.cpp
 
 node FILE_ANDROID

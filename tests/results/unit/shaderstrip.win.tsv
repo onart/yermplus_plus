@@ -1,0 +1,5 @@
+# testrec=1	test=unit/shaderstrip	platform=win	suite=f95996c4c766
+# own=da9e51f990ca	tree=c9364826a543e06d99af4ae4fecf03273172687e	commit=aea14d18f25e40d0a4477dd68b8e3f9bc2da88d3	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-20T20:46:29	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	5107	c9364826a543	aea14d18f25e+	2026-11-20
