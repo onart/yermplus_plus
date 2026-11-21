@@ -55,7 +55,10 @@ def main():
             sys.stdout.flush()
             if browser is None and line.startswith('[gputest_server] http'):
                 url = line.split(' ', 1)[1].strip()
-                browser = subprocess.Popen([edge, '--headless=new', '--enable-unsafe-webgpu', '--disable-background-timer-throttling',
+                # --disable-gpu-shader-disk-cache: 캐시를 읽는 실행에서만 webgl 그림이 1 ULP 달라짐(lighting_tm·lighting_cluster,
+                # 드라이버 32.0.16.1088 부터, 웹 몰아 확인 2026-11-21) — 두 번 돌려 해시를 견주는 결정성 검사가 흔들리지 않게 끔
+                browser = subprocess.Popen([edge, '--headless=new', '--enable-unsafe-webgpu', '--disable-gpu-shader-disk-cache',
+                                            '--disable-background-timer-throttling',
                                             '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
                                             '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + a.profile, url],
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

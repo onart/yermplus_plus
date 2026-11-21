@@ -2240,7 +2240,7 @@ def run_web(test, tools, snap, dev, build_times, backends=WEB_BACKENDS):
     rows.sort(key=lambda r: (WEB_BACKENDS.index(r['backend']) if r['backend'] in WEB_BACKENDS else 9, r['image']))
     head = {'testrec': '1', 'test': test.key, 'platform': 'web', 'config': CONFIG, 'size': test.size, 'frames': test.frames,
             'tol': test.tol, 'depth_tol': max(float(test.dtol), WEB_DEPTH_TOL), 'allow': test.allow, 'suite': test.line_hash, 'own': own_print(test), 'tree': snap.tree,
-            'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'browser': 'msedge --headless=new',
+            'commit': snap.commit, 'dirty': int(snap.dirty), 'device': dev[0], 'driver': dev[1], 'browser': 'msedge --headless=new --disable-gpu-shader-disk-cache',
             'date': datetime.datetime.now().isoformat(timespec='seconds'),
             'build_s': ','.join('%s:%.0f' % kv for kv in build_times.items()) or '-'}
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
