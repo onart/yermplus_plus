@@ -184,13 +184,40 @@ namespace yr {
                 return static_cast<const ui::Text*>(t)->shownText();
             }
 
+            /// 몸의 i 번째 잎·묶음(잎 다음 형제인 이유 줄 dp-reason 은 건너뜀 — spec-27 잠금).
+            static ui::Element* item(const ui::Element* body, size_t i) {
+                for (size_t k = 0; k < body->childCount(); ++k) {
+                    ui::Element* c = const_cast<ui::Element*>(body->child(k));
+                    if (c->hasClass("dp-reason")) { continue; }
+                    if (i-- == 0) { return c; }
+                }
+                return nullptr;
+            }
+            static size_t itemCount(const ui::Element* body) {
+                size_t n = 0;
+                for (size_t k = 0; k < body->childCount(); ++k) { n += body->child(k)->hasClass("dp-reason") ? 0 : 1; }
+                return n;
+            }
+            static StringView prop(const ui::Element* e, StringView name) {
+                bool found = false;
+                return e->property(name, &found);
+            }
+            /// 잎 줄 다음 형제(이유 줄).
+            static ui::Element* reasonOf(const ui::Element* row) {
+                const ui::Element* body = row->parent();
+                for (size_t k = 0; k + 1 < body->childCount(); ++k) {
+                    if (body->child(k) == row) { return const_cast<ui::Element*>(body->child(k + 1)); }
+                }
+                return nullptr;
+            }
+
             bool expectOrder(const ui::Element* body, const char* const* names, size_t n, const char* what) {
-                bool ok = body->childCount() == n;
-                for (size_t i = 0; ok && i < n; ++i) { ok = nameOf(body->child(i)) == names[i]; }
+                bool ok = itemCount(body) == n;
+                for (size_t i = 0; ok && i < n; ++i) { ok = nameOf(item(body, i)) == names[i]; }
                 if (!ok) {
-                    YR_LOG("[debugparam] order %s: %u children\n", what, unsigned(body->childCount()));
-                    for (size_t i = 0; i < body->childCount(); ++i) {
-                        const String s(nameOf(body->child(i)));
+                    YR_LOG("[debugparam] order %s: %u children\n", what, unsigned(itemCount(body)));
+                    for (size_t i = 0; i < itemCount(body); ++i) {
+                        const String s(nameOf(item(body, i)));
                         YR_LOG("[debugparam]   %u '%s'\n", unsigned(i), s.cStr());
                     }
                 }
@@ -225,11 +252,11 @@ namespace yr {
                 if (nameOf(lab) != "- lab" || !expectOrder(labBody, labNames, 9, "lab")) { return false; }
 
                 // 체크·트리거·슬라이더·드롭다운을 가짜 포인터로.
-                ui::Element* checkRow = labBody->child(1);
+                ui::Element* checkRow = item(labBody, 1);
                 ui::Element* check = checkRow->child(1);
                 click(check);
-                click(labBody->child(0)->child(0));   // rebuild 버튼
-                ui::Element* slider = labBody->child(6)->child(1);
+                click(item(labBody, 0)->child(0));   // rebuild 버튼
+                ui::Element* slider = item(labBody, 6)->child(1);
                 {
                     const ui::Rect r = slider->rect();
                     const vec2 a(r.x + 2, r.y + r.height * 0.5f), b(r.x + (r.width - 48) * 0.8f, r.y + r.height * 0.5f);
@@ -238,7 +265,7 @@ namespace yr {
                     root.pointerMove(-1, b);
                     root.pointerUp(-1, b);
                 }
-                ui::Element* dropdown = labBody->child(3)->child(1);
+                ui::Element* dropdown = item(labBody, 3)->child(1);
                 click(dropdown);
                 root.update();
                 {
@@ -272,7 +299,7 @@ namespace yr {
                 DebugParam::request<int32_t>("lab/count", 42);
                 DebugParam::request<Ranged<float>>("lab/radius", { 9, 9, 4.0f, 9 });
                 frameStep();
-                if (static_cast<ui::NumberField*>(labBody->child(2)->child(1))->value() != 42.0f || static_cast<ui::Slider*>(slider)->value() != 4.0f ||
+                if (static_cast<ui::NumberField*>(item(labBody, 2)->child(1))->value() != 42.0f || static_cast<ui::Slider*>(slider)->value() != 4.0f ||
                     static_cast<ui::Text*>(slider)->shownText() != "4.000") {
                     YR_LOG("[debugparam] ui did not follow the table\n");
                     return false;
@@ -282,7 +309,7 @@ namespace yr {
                 DebugParam::request<vec3>("lab/offset", vec3(5, 6, 7));
                 frameStep();
                 {
-                    const ui::Element* off = labBody->child(5);
+                    const ui::Element* off = item(labBody, 5);
                     if (static_cast<ui::Dropdown*>(dropdown)->selected() != 1 || static_cast<const ui::NumberField*>(off->child(1))->value() != 5.0f ||
                         static_cast<const ui::NumberField*>(off->child(2))->value() != 6.0f || static_cast<const ui::NumberField*>(off->child(3))->value() != 7.0f) {
                         YR_LOG("[debugparam] enum/vec3 did not follow the table\n");
@@ -311,21 +338,21 @@ namespace yr {
                 }
 
                 // sub 를 펼친 뒤 drop("lab/sub/x"): sub 몸만 다시.
-                ui::Element* sub = labBody->child(7);
+                ui::Element* sub = item(labBody, 7);
                 click(sub->child(0));
                 root.update();
                 const char* subNames[2] = { "x", "y" };
                 if (!expectOrder(sub->child(1), subNames, 2, "sub")) { return false; }
                 // 다시 만들었는지는 포인터가 아니라 표식 클래스로 봄(버린 성분의 주소를 새 성분이 다시 받을 수 있음).
-                sub->child(1)->child(1)->addClass("t-old");
+                item(sub->child(1), 1)->addClass("t-old");
                 checkRow->addClass("t-old");
                 sub->addClass("t-old");
                 other->addClass("t-old");
                 DebugParam::drop("lab/sub/x");
                 frameStep();
                 const char* subNames2[1] = { "y" };
-                if (!expectOrder(sub->child(1), subNames2, 1, "sub after drop") || !labBody->child(1)->hasClass("t-old") || !labBody->child(7)->hasClass("t-old") ||
-                    sub->child(1)->child(0)->hasClass("t-old")) {
+                if (!expectOrder(sub->child(1), subNames2, 1, "sub after drop") || !item(labBody, 1)->hasClass("t-old") || !item(labBody, 7)->hasClass("t-old") ||
+                    item(sub->child(1), 0)->hasClass("t-old")) {
                     YR_LOG("[debugparam] drop rebuilt the wrong group\n");
                     return false;
                 }
@@ -334,26 +361,26 @@ namespace yr {
                 root.update();
                 const char* otherNames[2] = { "w", "z" };
                 if (!expectOrder(other->child(1), otherNames, 2, "other")) { return false; }
-                other->child(1)->child(0)->addClass("t-old");
+                item(other->child(1), 0)->addClass("t-old");
                 DebugParam::get<int32_t, UiInput>("other/z", 0, 2);
                 frameStep();
                 const char* otherNames2[2] = { "z", "w" };
-                if (!expectOrder(other->child(1), otherNames2, 2, "other after") || other->child(1)->child(1)->hasClass("t-old") ||
-                    !labBody->child(1)->hasClass("t-old") || !top->child(1)->hasClass("t-old")) {
+                if (!expectOrder(other->child(1), otherNames2, 2, "other after") || item(other->child(1), 1)->hasClass("t-old") ||
+                    !item(labBody, 1)->hasClass("t-old") || !top->child(1)->hasClass("t-old")) {
                     YR_LOG("[debugparam] order change rebuilt the wrong group\n");
                     return false;
                 }
                 // 같은 order 로 다시 부르면 아무것도 다시 만들지 않음.
-                other->child(1)->child(0)->addClass("t-old");
+                item(other->child(1), 0)->addClass("t-old");
                 DebugParam::get<int32_t, UiInput>("other/z", 0, 2);
                 frameStep();
-                if (!other->child(1)->child(0)->hasClass("t-old")) { YR_LOG("[debugparam] rebuilt without change\n"); return false; }
+                if (!item(other->child(1), 0)->hasClass("t-old")) { YR_LOG("[debugparam] rebuilt without change\n"); return false; }
                 const char* topNames2[2] = { "- lab", "- other" };
                 if (!expectOrder(top, topNames2, 2, "top after")) { return false; }
 
                 // 색 16진 줄(spec-28 축 5): 선형 (0.5, 0.25, 1, 1) → "#BC89FFFF", 입력 "#C08000C0"(sRGB 192·128·0) → 선형 (0.527, 0.216, 0, 192/255),
                 // 못 읽는 글은 표를 바꾸지 않고 포커스를 잃은 뒤 지금 값의 글로 되돌림.
-                ui::Element* tintRow = labBody->child(8);
+                ui::Element* tintRow = item(labBody, 8);
                 ui::TextField* hex = static_cast<ui::TextField*>(tintRow->child(6));
                 if (tintRow->childCount() != 7 || hex->text() != "#BC89FFFF" || static_cast<ui::Text*>(tintRow->child(1))->shownText() != "0.500") {
                     YR_LOG("[debugparam] color row: %u children hex '%s'\n", unsigned(tintRow->childCount()), String(hex->text()).cStr());
@@ -394,6 +421,51 @@ namespace yr {
                 if (hex->text() != "#000000FF") { YR_LOG("[debugparam] hex after blur '%s'\n", String(hex->text()).cStr()); return false; }
                 DebugParam::request<vec4>("lab/tint", vec4(0.5f, 0.25f, 1.0f, 1.0f));
                 frameStep();
+
+                // 잠금(spec-27): 통째 잠금 → 체크 disabled·이유 줄 보임, 값 하나 잠금 → 드롭다운 항목 꺼짐·이유 "CLUSTER: …"·눌러도 안 바뀜,
+                // 풀면 되돌아감(그림은 푼 채로 찍음). 이유 글은 글꼴에 있는 'A'·'B' 로.
+                {
+                    ui::Element* checkReason = reasonOf(checkRow);
+                    ui::Element* modeReason = reasonOf(item(labBody, 3));
+                    ui::Dropdown* dd = static_cast<ui::Dropdown*>(dropdown);
+                    if (!checkReason || !modeReason || !checkReason->hasClass("dp-reason") || prop(checkReason, "visible") != StringView("false")) {
+                        YR_LOG("[debugparam] lock: reason rows missing\n");
+                        return false;
+                    }
+                    const bool checkedBefore = DebugParam::get<bool, UiCheck>("lab/a_check", false);
+                    DebugParam::lock("lab/a_check", "AB");
+                    DebugParam::lockOption("lab/mode", LabMode::CLUSTER, "B");
+                    frameStep();
+                    if (!check->hasClass("disabled") || prop(checkReason, "visible") != StringView("true") || static_cast<ui::Text*>(checkReason)->shownText() != "AB" ||
+                        dd->isOptionEnabled(2) || !dd->isOptionEnabled(1) || dropdown->hasClass("disabled") || prop(modeReason, "visible") != StringView("true") ||
+                        static_cast<ui::Text*>(modeReason)->shownText() != "CLUSTER: B") {
+                        YR_LOG("[debugparam] lock not shown\n");
+                        return false;
+                    }
+                    // 잠긴 체크를 눌러도 바꾸기가 나가지 않고, 꺼진 항목을 눌러도 고르지 않음
+                    click(check);
+                    click(dropdown);
+                    root.update();
+                    ui::Element* listEl = dropdown->child(dropdown->childCount() - 1);
+                    if (!dd->isOpen() || !listEl->child(2)->hasClass("disabled")) { YR_LOG("[debugparam] lock: list item not disabled\n"); return false; }
+                    click(listEl->child(2));
+                    root.update();
+                    if (dd->isOpen()) { dd->close(); }
+                    frameStep();
+                    if (DebugParam::get<bool, UiCheck>("lab/a_check", false) != checkedBefore ||
+                        DebugParam::get<LabMode, UiDropdown>("lab/mode", LabMode::FORWARD) != LabMode::DEFERRED) {
+                        YR_LOG("[debugparam] lock: locked widget changed the table\n");
+                        return false;
+                    }
+                    DebugParam::unlock("lab/a_check");
+                    DebugParam::unlockOption("lab/mode", LabMode::CLUSTER);
+                    frameStep();
+                    if (check->hasClass("disabled") || prop(checkReason, "visible") != StringView("false") || !dd->isOptionEnabled(2) ||
+                        prop(modeReason, "visible") != StringView("false")) {
+                        YR_LOG("[debugparam] unlock not shown\n");
+                        return false;
+                    }
+                }
 
                 // 그림 검사 자리.
                 root.update();

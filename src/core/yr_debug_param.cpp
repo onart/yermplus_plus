@@ -58,6 +58,11 @@ namespace yr {
             bool typeAlerted = false;
             bool kindAlerted = false;
             Value value;
+            /// 잠금(spec-27 — UI 몫). 값 하나 잠금은 열거형 값마다.
+            bool locked = false;
+            String lockReason;
+            struct OptionLock { int64_t value; String reason; };
+            Array<OptionLock> optionLocks;
         };
 
         struct Callback {
@@ -167,6 +172,63 @@ namespace yr {
             ++t.revision;
         }
         return e.value.p;
+    }
+
+    void DebugParam::lock(const Path& path, StringView reason) {
+        Entry* e = table().entries.find(path);
+        if (!e) { YR_DEBUG_ALERT("DebugParam::lock: 등록되지 않은 경로", path.view()); return; }
+        e->locked = true;
+        e->lockReason = String(reason);
+    }
+
+    void DebugParam::unlock(const Path& path) {
+        Entry* e = table().entries.find(path);
+        if (!e) { return; }
+        e->locked = false;
+        e->lockReason.clear();
+    }
+
+    void DebugParam::lockOptionValue(const Path& path, int64_t value, StringView reason) {
+        Entry* e = table().entries.find(path);
+        if (!e) { YR_DEBUG_ALERT("DebugParam::lockOption: 등록되지 않은 경로", path.view()); return; }
+        if (!e->desc.ops->enumGet) { YR_DEBUG_ALERT("DebugParam::lockOption: 열거형 항목이 아님", path.view()); return; }
+        for (Entry::OptionLock& o : e->optionLocks) {
+            if (o.value == value) {
+                o.reason = String(reason);
+                return;
+            }
+        }
+        e->optionLocks.pushBack({ value, String(reason) });
+    }
+
+    void DebugParam::unlockOptionValue(const Path& path, int64_t value) {
+        Entry* e = table().entries.find(path);
+        if (!e) { return; }
+        for (size_t i = 0; i < e->optionLocks.size(); ++i) {
+            if (e->optionLocks[i].value == value) {
+                e->optionLocks.erase(e->optionLocks.begin() + i);
+                return;
+            }
+        }
+    }
+
+    bool DebugParam::locked(const Path& path, StringView* reason) {
+        const Entry* e = table().entries.find(path);
+        if (!e || !e->locked) { return false; }
+        *reason = e->lockReason.view();
+        return true;
+    }
+
+    bool DebugParam::optionLocked(const Path& path, int64_t value, StringView* reason) {
+        const Entry* e = table().entries.find(path);
+        if (!e) { return false; }
+        for (const Entry::OptionLock& o : e->optionLocks) {
+            if (o.value == value) {
+                *reason = o.reason.view();
+                return true;
+            }
+        }
+        return false;
     }
 
     UniqueTicket DebugParam::addCallback(const Path& path, Function<void(const void*)> fn) {

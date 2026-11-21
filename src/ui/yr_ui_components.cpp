@@ -1044,6 +1044,7 @@ namespace yr::ui {
                 const StringView t = resolveText(c->text());
                 options_.emplaceBack(t.data(), t.size());
             }
+            optionOff_.assign(options_.size(), 0);
         }
         bool found = false;
         const StringView v = property("selected", &found);
@@ -1070,9 +1071,16 @@ namespace yr::ui {
         options_.clear();
         options_.reserve(options.size());
         for (const String& o : options) { options_.pushBack(o.clone()); }
+        optionOff_.assign(options_.size(), 0);
         codeOptions_ = true;
         if (selected_ >= options_.size()) { selected_ = 0; }
         setShownOverride(options_.empty() ? StringView() : StringView(options_[selected_]));
+    }
+
+    void Dropdown::setOptionEnabled(size_t index, bool enabled) {
+        if (index >= optionOff_.size() || (optionOff_[index] == 0) == enabled) { return; }
+        optionOff_[index] = enabled ? 0 : 1;
+        if (list_ && index < list_->childCount()) { list_->child(index)->setProperty("enabled", enabled ? "true" : "false"); }
     }
 
     void Dropdown::click() {
@@ -1101,6 +1109,7 @@ namespace yr::ui {
             it->addClass("dropdown-item");
             if (i == selected_) { it->addClass("selected"); }
             it->setProperty("focusable", "true");
+            if (optionOff_[i]) { it->setProperty("enabled", "false"); }
             // 이미 풀린 글이라 "@" 로 시작하면 "@@" 로 막음
             label.assign(options_[i].size() && options_[i][0] == '@' ? "@" : "");
             label += options_[i];
@@ -1128,6 +1137,7 @@ namespace yr::ui {
             if (event.type == EventType::CLICK && event.target && event.target->parent() == list_) {
                 uint32_t index = 0;
                 while (list_->child(index) != event.target) { ++index; }
+                if (optionOff_[index]) { return true; }   // 끈 항목(기초 성분은 끈 동안 누름이 없지만 코드로 온 CLICK 도 막음)
                 close();
                 if (index != selected_) {
                     selected_ = index;

@@ -15,7 +15,9 @@
 //   UiInput 수 number(정수는 소수 0 자리, uint 는 min 0), vec2~4 는 number 여럿 · UiCheck check · UiDropdown dropdown(이름 표, 범위 밖으로
 //   내린 열거형은 number) · UiText input · UiTrigger button(누르면 requestTrigger) · UiColor 채널 slider 넷(R·G·B·A 0~1 선형, 소수 3 자리) +
 //   미리보기 panel(sRGB 로 바꾼 배경) + 16진 input #RRGGBBAA(sRGB, Enter·포커스 잃음에 읽어 선형으로 네 채널에 — spec-28 축 5).
-// 스타일 클래스(윗단 스타일이 모양을 정함): dp-root·dp-group·dp-group-header·dp-group-body·dp-row·dp-label·dp-color-preview·dp-color-hex,
+// 잠금(spec-27, DebugParam::lock·lockOption): 통째 잠금은 값 성분 enabled="false"(클래스 disabled), 값 하나 잠금은 드롭다운 항목을 끔
+//   (Dropdown::setOptionEnabled), 이유는 그 줄 다음 형제 text(dp-reason — 잠금이 없으면 숨김). 매 update 에 표에서 읽습니다.
+// 스타일 클래스(윗단 스타일이 모양을 정함): dp-root·dp-group·dp-group-header·dp-group-body·dp-row·dp-label·dp-reason·dp-color-preview·dp-color-hex,
 //   그리고 성분마다 dp-<종류>(dp-slider 등). 스타일이 주지 않은 크기·배치만 코드가 기본값으로 둡니다(스타일이 주면 그것).
 // 그릇(과 그 루트)은 view 보다 오래 살거나, 먼저 사라지면 그 전에 detach 해야 합니다. tick 스레드 전용(표와 같음).
 // 빌드 스위치로 표를 끄면(YR_DEBUG_PARAM 0) attach 는 false 이고 아무것도 만들지 않습니다.

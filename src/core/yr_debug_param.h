@@ -17,6 +17,10 @@
 //   drop        그 경로와 자손(성분 단위 — "a/b" 는 "a/bc" 를 지우지 않음)을 지웁니다. 묶음 우선도도 함께.
 //   request     바꾸기(UI). 모아 두었다가 프레임 맨 앞(Updatee PRIORITY_DEBUG_PARAM)의 applyRequests 가 반영·콜백합니다.
 //               그래서 한 프레임 안에서는 값이 바뀌지 않습니다. Ranged 는 val 만 바뀝니다.
+//   lock        잠금(spec-27): UI 가 그 항목을 바꾸지 못하게(성분 enabled=false) 하고 이유 글을 그 줄 아래 보입니다. unlock 이 풂.
+//   lockOption  열거형 항목의 값 하나만 잠금(드롭다운에서 그 값을 고를 수 없음, 이유는 "이름: 이유" 로 줄 아래). unlockOption 이 풂.
+//               잠금은 UI 몫입니다 — 표 값·get·set·request 는 그대로입니다(코드가 잠긴 값을 넣는 것은 막지 않음). 등록된 경로만(아니면 알림).
+//               다시 부르면 이유를 바꿉니다. drop 하면 잠금도 사라집니다. 이유 글은 표가 복사해 듭니다.
 //
 // 키: Path(M0). 빈 경로·빈 성분·'.'·'..'·절대·드라이브는 거절합니다(YR_DEBUG_ALERT 뒤 get 은 기본값, set 은 빈 티켓). 대소문자 구분.
 // UI 유형: 꼬리표 H(yr_ui_hint.h)는 값 타입 T 와 짝이 맞아야 합니다(아니면 컴파일 오류):
@@ -157,6 +161,19 @@ namespace yr {
         }
         static void requestTrigger(const Path& path);
         static void applyRequests();
+
+        static void lock(const Path& path, StringView reason);
+        static void unlock(const Path& path);
+        template<class E>
+        static void lockOption(const Path& path, E value, StringView reason) {
+            static_assert(std::is_enum_v<E>, "DebugParam::lockOption: 열거형 값만");
+            lockOptionValue(path, int64_t(value), reason);
+        }
+        template<class E>
+        static void unlockOption(const Path& path, E value) {
+            static_assert(std::is_enum_v<E>, "DebugParam::unlockOption: 열거형 값만");
+            unlockOptionValue(path, int64_t(value));
+        }
 #else
         // 끈 판: 키는 Path 로 바꾸지 않고 그대로 받아 버림(키 글이 바이너리에 남지 않게 — Q4).
         template<class T, class H, class K>
@@ -176,6 +193,10 @@ namespace yr {
         template<class T, class K> static void request(const K&, const T&) {}
         template<class K> static void requestTrigger(const K&) {}
         static void applyRequests() {}
+        template<class K, class R> static void lock(const K&, const R&) {}
+        template<class K> static void unlock(const K&) {}
+        template<class K, class E, class R> static void lockOption(const K&, E, const R&) {}
+        template<class K, class E> static void unlockOption(const K&, E) {}
 #endif
 
     private:
@@ -201,6 +222,11 @@ namespace yr {
         static const void* acquire(const Path& path, const detail::DebugParamDesc& desc, const void* def, int order);
         static UniqueTicket addCallback(const Path& path, Function<void(const void*)> fn);
         static void requestValue(const Path& path, size_t type, const detail::DebugParamOps* ops, const void* v);
+        static void lockOptionValue(const Path& path, int64_t value, StringView reason);
+        static void unlockOptionValue(const Path& path, int64_t value);
+        /// UI 미러링이 매 프레임 묻는 잠금(spec-27). 잠겼으면 true 와 이유(표가 바뀔 때까지 유효), 아니면 false.
+        static bool locked(const Path& path, StringView* reason);
+        static bool optionLocked(const Path& path, int64_t value, StringView* reason);
 #endif
     };
 

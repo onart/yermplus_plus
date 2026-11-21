@@ -438,7 +438,7 @@ node LIT
   sym   src/scene/yr_lit.h LitPipeline LitMaterial CsmCascade
   sym   src/scene/yr_lit.cpp LitPipeline::* LitMaterial::*
   file  src/shaders/scene/lit.* src/shaders/scene/lit_main.glsl src/shaders/scene/lit_material.glsl src/shaders/scene/lit_types.glsl src/shaders/scene/lit_vertex.glsl src/shaders/scene/lit_lighting.glsl src/shaders/scene/lit_surface.glsl src/shaders/scene/lit_tonemap* src/shaders/scene/light_layout.glsl src/shaders/scene/lit_depth_main.glsl src/shaders/scene/lit_depth_normal*
-  test  gpu/shadow
+  test  gpu/shadow gpu/litreset
 
 node TONEMAP
   what  ToneMapper(HDR → 화면)

@@ -50,6 +50,8 @@
 //           만들고 그 안에 항목마다 button(클래스 dropdown-item, 고른 것은 selected 도, focusable)을 둔 뒤 층(아래 막기)으로 올리고 고른
 //           항목에 포커스를 둡니다. 항목을 누르면 고르고(CHANGE, 번호) 닫고, 바깥을 누르거나 CANCEL 이면 닫습니다. 닫으면 포커스는 드롭다운.
 //           항목은 마크업의 option 자식들의 요소 글(@키 풀림)이거나 setOptions 의 것입니다.
+//           setOptionEnabled 로 끈 항목은 펼친 목록에서 enabled="false"(클래스 disabled — 누르거나 포커스로 고를 수 없음)입니다. 항목 목록이
+//           바뀌면(setOptions·마크업 option) 모두 켜짐으로 돌아갑니다(spec-27).
 //   selected  고른 번호(기본 0).
 // option    드롭다운의 항목 글. 보이지 않습니다.
 // input     한 줄 입력칸(P6, ui::TextField). text 처럼 글꼴·크기·색 속성을 쓰되 늘 한 줄(wrap·overflow·text-align·writing 은 보지 않음 —
@@ -322,6 +324,9 @@ namespace yr::ui {
         /// 항목을 코드로 둡니다(마크업의 option 대신). 펼쳐 있으면 닫습니다.
         void setOptions(const Array<String>& options);
         const Array<String>& options() const noexcept { return options_; }
+        /// 항목 하나를 켜거나 끕니다(범위 밖이면 그대로). 끈 항목은 펼친 목록에서 고를 수 없습니다(이미 고른 것은 그대로 보임).
+        void setOptionEnabled(size_t index, bool enabled);
+        bool isOptionEnabled(size_t index) const noexcept { return index < optionOff_.size() && !optionOff_[index]; }
         bool isOpen() const noexcept { return list_ != nullptr; }
         void open();
         void close();
@@ -333,6 +338,7 @@ namespace yr::ui {
 
     private:
         Array<String> options_;
+        Array<uint8_t> optionOff_;   // options_ 마다 1 = 끔(setOptionEnabled)
         bool codeOptions_ = false;
         uint32_t selected_ = 0;
         String selectedText_;

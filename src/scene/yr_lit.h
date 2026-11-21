@@ -284,6 +284,12 @@ namespace yr {
                     LitVertexFormat vertexFormat = LitVertexFormat::FLOAT, LitIndirectMode indirect = LitIndirectMode::AMBIENT,
                     BitFlags<LitExtraKind> extraKinds = {}, BitFlags<LitScreenSpace> screenSpace = {});
         bool isCreated() const noexcept { return static_cast<bool>(white); }
+        /// 만든 것(셰이더 모듈·텍스처·샘플러)과 꼴(출력·그림자·정점·간접광·덧 종류·화면 공간)을 버려 만들기 전으로 돌립니다(isCreated() 거짓).
+        /// 등록한 종류 번호는 남기고(전역이라 풀리지 않음 — ScenePass), 다음 create 가 다른 꼴이어도 그것을 다시 씁니다. 그래서 꼴을 바꿔 가며
+        /// 다시 만들어도 종류는 꼴들이 쓰는 것의 합(바탕 6 + 덧 넷 + 그림자 하나)을 넘지 않습니다(spec-27 — 라이팅 실험장의 길 바꾸기).
+        /// 이미 만든 머티리얼은 자기 핸들을 쥐어 그대로 그려지고, 새 꼴로 그리려면 LitMaterial::create 를 다시 부릅니다. 보기의 addTarget 에 준
+        /// 종류는 그대로 유효합니다(덧·그림자 종류는 그 꼴을 다시 켤 때 같은 번호). 만들기 전이면 아무것도 하지 않습니다.
+        void reset();
         LitOutput getOutput() const noexcept { return output; }
         LitShadowMode getShadowMode() const noexcept { return shadowMode; }
         LitVertexFormat getVertexFormat() const noexcept { return vertexFormat; }
@@ -355,6 +361,9 @@ namespace yr {
         ScenePass depthNormalMotionKind;
         ScenePass depthSurfaceMotionKind;
         ScenePass gbufferMotionKind;          // G 버퍼 모션 판(HDR 만)
+        // reset 이 꼴과 함께 비운 덧·그림자 종류(번호는 풀리지 않으므로 다음 create 가 다시 씀 — 덧은 LitExtraKind 차례)
+        ScenePass spareShadowKind;
+        ScenePass spareExtraKinds[4];
         ShaderModule vertexShader;
         ShaderModule fragmentShader;
         ShaderModule gbufferFragmentShader;     // G 버퍼 쓰기(출력 꼴의 판)

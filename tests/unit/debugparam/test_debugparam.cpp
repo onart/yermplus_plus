@@ -50,6 +50,15 @@ namespace yr {
             }
             return out;
         }
+        /// 잠금(spec-27): 잠겼으면 이유, 아니면 "-".
+        static String lockOf(const Path& path) {
+            StringView why;
+            return DebugParam::locked(path, &why) ? String(why) : String("-");
+        }
+        static String optionLockOf(const Path& path, int64_t value) {
+            StringView why;
+            return DebugParam::optionLocked(path, value, &why) ? String(why) : String("-");
+        }
         static const DebugParam::Child* find(const Path& parent, StringView name, bool group, Array<DebugParam::Child>* keep) {
             DebugParam::children(parent, keep);
             for (const DebugParam::Child& c : *keep) {
@@ -324,6 +333,56 @@ static void testEnum() {
     DebugParam::drop("e");
 }
 
+// 잠금(spec-27): UI 몫 — 표 값·request 는 그대로, 등록된 경로만, 다시 부르면 이유 바꿈, drop 이 풂.
+static void testLock() {
+    const uint32_t a0 = alerts();
+    DebugParam::lock("k/none", "x");                      // 등록 안 됨: 알림, 아무것도 안 함
+    CHECK(alerts() == a0 + 1);
+    CHECK(DebugParamView::lockOf("k/none") == StringView("-"));
+    CHECK(DebugParam::get<bool, UiCheck>("k/on", false) == false);
+    CHECK(DebugParamView::lockOf("k/on") == StringView("-"));
+    DebugParam::lock("k/on", "needs RAY_QUERY");
+    CHECK(DebugParamView::lockOf("k/on") == StringView("needs RAY_QUERY"));
+    DebugParam::lock("k/on", "API_VERSION");             // 이유 바꿈
+    CHECK(DebugParamView::lockOf("k/on") == StringView("API_VERSION"));
+    DebugParam::request<bool>("k/on", true);             // 잠겨도 표는 받음(잠금은 UI 몫)
+    DebugParam::applyRequests();
+    CHECK(DebugParam::get<bool, UiCheck>("k/on", false) == true);
+    DebugParam::unlock("k/on");
+    CHECK(DebugParamView::lockOf("k/on") == StringView("-"));
+    DebugParam::unlock("k/none");                         // 없는 경로 풀기: 조용히
+    CHECK(alerts() == a0 + 1);
+    // 값 하나 잠금
+    CHECK(DebugParam::get<Mode, UiDropdown>("k/mode", Mode::FORWARD) == Mode::FORWARD);
+    DebugParam::lockOption("k/mode", Mode::CLUSTER, "STORAGE_BUFFER");
+    DebugParam::lockOption("k/mode", Mode::DEFERRED, "a");
+    DebugParam::lockOption("k/mode", Mode::DEFERRED, "b");   // 같은 값 다시: 이유 바꿈(둘째 칸이 생기지 않음)
+    CHECK(DebugParamView::optionLockOf("k/mode", int64_t(Mode::CLUSTER)) == StringView("STORAGE_BUFFER"));
+    CHECK(DebugParamView::optionLockOf("k/mode", int64_t(Mode::DEFERRED)) == StringView("b"));
+    CHECK(DebugParamView::optionLockOf("k/mode", int64_t(Mode::FORWARD)) == StringView("-"));
+    CHECK(DebugParamView::lockOf("k/mode") == StringView("-"));   // 값 잠금은 통째 잠금이 아님
+    DebugParam::unlockOption("k/mode", Mode::DEFERRED);
+    CHECK(DebugParamView::optionLockOf("k/mode", int64_t(Mode::DEFERRED)) == StringView("-"));
+    CHECK(DebugParamView::optionLockOf("k/mode", int64_t(Mode::CLUSTER)) == StringView("STORAGE_BUFFER"));
+    DebugParam::lockOption("k/on", Mode::CLUSTER, "x");      // 열거형 항목이 아님: 알림
+    CHECK(alerts() == a0 + 2);
+    DebugParam::lockOption("k/nope", Mode::CLUSTER, "x");    // 등록 안 됨: 알림
+    CHECK(alerts() == a0 + 3);
+    // 통째 잠금이 이유 글을 복사해 듦(부른 쪽 글이 사라져도)
+    {
+        String tmp("temporary");
+        DebugParam::lock("k/mode", tmp.view());
+        tmp.assign("changed");
+    }
+    CHECK(DebugParamView::lockOf("k/mode") == StringView("temporary"));
+    // drop 이 잠금도 지움(다시 등록하면 잠금 없음)
+    DebugParam::drop("k");
+    CHECK(DebugParam::get<Mode, UiDropdown>("k/mode", Mode::FORWARD) == Mode::FORWARD);
+    CHECK(DebugParamView::lockOf("k/mode") == StringView("-"));
+    CHECK(DebugParamView::optionLockOf("k/mode", int64_t(Mode::CLUSTER)) == StringView("-"));
+    DebugParam::drop("k");
+}
+
 int main() {
     testGetAndRequest();
     testCallbacks();
@@ -332,6 +391,7 @@ int main() {
     testRejectAndMismatch();
     testOrder();
     testEnum();
+    testLock();
     DebugParam::drop("g");
     DebugParam::drop("cb");
     std::printf("debugparam: %d checks, %d failed\n", g_checks, g_failed);
@@ -359,6 +419,10 @@ int main() {
     DebugParam::requestTrigger("x/t");
     DebugParam::applyRequests();
     CHECK(!DebugParam::popTrigger("x/t"));
+    DebugParam::lock("x/a", "r");
+    DebugParam::unlock("x/a");
+    DebugParam::lockOption("x/m", Mode::CLUSTER, "r");
+    DebugParam::unlockOption("x/m", Mode::CLUSTER);
     DebugParam::drop("x");
     DebugParam::setGroupOrder("x", 1);
     std::printf("debugparam(off): %d checks, %d failed\n", g_checks, g_failed);

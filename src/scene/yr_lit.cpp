@@ -186,14 +186,25 @@ namespace yr {
         const struct { LitExtraKind flag; ScenePass* kind; } extras[4] = { { LitExtraKind::SURFACE_PREPASS, &depthSurfaceKind },
             { LitExtraKind::NORMAL_MOTION_PREPASS, &depthNormalMotionKind }, { LitExtraKind::SURFACE_MOTION_PREPASS, &depthSurfaceMotionKind },
             { LitExtraKind::GBUFFER_MOTION, &gbufferMotionKind } };
-        for (const auto& e : extras) {
+        // reset 뒤면 예비 칸의 번호를 먼저 씀(spec-27)
+        for (uint32_t i = 0; i < 4; ++i) {
+            const auto& e = extras[i];
             if (!extra_.has(e.flag) || e.kind->isValid()) { continue; }
+            if (spareExtraKinds[i].isValid()) {
+                *e.kind = spareExtraKinds[i];
+                spareExtraKinds[i] = ScenePass();
+                continue;
+            }
             *e.kind = ScenePass::create(ViewSortOrder::FRONT_TO_BACK);
             if (!e.kind->isValid()) { return false; }
         }
         // 그림자 종류는 그림자 맵을 쓰는 판만 등록합니다(마스크 판은 아틀라스 깊이 조리법이 없음 — spec-09d 축 5).
         if (!mask && !shadowKind.isValid()) {
-            shadowKind = ScenePass::create(ViewSortOrder::FRONT_TO_BACK);
+            if (spareShadowKind.isValid()) {
+                shadowKind = spareShadowKind;
+                spareShadowKind = ScenePass();
+            }
+            else { shadowKind = ScenePass::create(ViewSortOrder::FRONT_TO_BACK); }
             if (!shadowKind.isValid()) { return false; }
         }
         ShaderModuleCreationOptions so;
@@ -379,6 +390,44 @@ namespace yr {
         vertexFormat = vertexFormat_;
         white = w;
         return true;
+    }
+
+    void LitPipeline::reset() {
+        if (!isCreated()) { return; }
+        // 덧·그림자 종류는 꼴을 따라 비는 접근자라 예비 칸으로(번호는 다음 create 가 다시 씀). 바탕 여섯은 늘 쓰므로 그대로.
+        ScenePass* const extraKinds[4] = { &depthSurfaceKind, &depthNormalMotionKind, &depthSurfaceMotionKind, &gbufferMotionKind };
+        for (uint32_t i = 0; i < 4; ++i) {
+            if (extraKinds[i]->isValid()) { spareExtraKinds[i] = *extraKinds[i]; }
+            *extraKinds[i] = ScenePass();
+        }
+        if (shadowKind.isValid()) { spareShadowKind = shadowKind; }
+        shadowKind = ScenePass();
+        vertexShader = ShaderModule();
+        fragmentShader = ShaderModule();
+        gbufferFragmentShader = ShaderModule();
+        srgbFragmentShader = ShaderModule();
+        clusterVertexShader = ShaderModule();
+        clusterFragmentShader = ShaderModule();
+        clusterSrgbFragmentShader = ShaderModule();
+        rayQueryVertexShader = ShaderModule();
+        rayMaskVertexShader = ShaderModule();
+        probeVertexShader = ShaderModule();
+        screenVertexShader = ShaderModule();
+        depthNormalFragmentShader = ShaderModule();
+        motionVertexShader = ShaderModule();
+        depthSurfaceFragmentShader = ShaderModule();
+        depthMotionFragmentShader = ShaderModule();
+        depthSurfaceMotionFragmentShader = ShaderModule();
+        gbufferMotionFragmentShader = ShaderModule();
+        white = Texture();
+        flatNormal = Texture();
+        sampler = Sampler();
+        output = LitOutput::HDR;
+        shadowMode = LitShadowMode::SHADOW_MAP;
+        vertexFormat = LitVertexFormat::FLOAT;
+        indirect = LitIndirectMode::AMBIENT;
+        extra = BitFlags<LitExtraKind>();
+        screen = BitFlags<LitScreenSpace>();
     }
 
     bool LitPipeline::depthPrepassOptions(PipelineCreationOptions* options, const ShaderModule* vertexShader_) const {

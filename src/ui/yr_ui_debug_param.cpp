@@ -55,6 +55,9 @@ namespace yr {
             Snap shown;
             Snap requested;
             int pending = 0;
+            /// 잠금(spec-27): 줄 아래 이유 글(text, 잠금이 없으면 숨김)과 지난번 보인 잠금의 꼴(같으면 성분을 건드리지 않음).
+            ui::Element* reason = nullptr;
+            String lockShown;
         };
 
         /// 자식 하나(잎 또는 묶음) — 몸 안의 차례대로.
@@ -171,6 +174,9 @@ namespace yr {
                     l.desc = c.desc;
                     l.value = c.value;
                     makeLeaf(g.body, l, c.name);
+                    // 이유 줄은 그 줄 바로 다음 형제(잠금이 없으면 숨김 — 배치·그림에 들지 않음)
+                    l.reason = make(g.body, "text", "dp-reason");
+                    if (l.reason) { l.reason->setProperty("visible", "false"); }
                 }
                 g.items.pushBack(static_cast<Item&&>(it));
             }
@@ -459,6 +465,52 @@ namespace yr {
             }
         }
 
+        /// 표의 잠금을 성분에: 통째 잠금은 값 성분(과 색 16진 줄)을 enabled="false", 값 하나 잠금은 드롭다운 항목을 끔, 이유는 줄 아래 글
+        /// (통째 이유, 그다음 "이름: 이유" 를 "; " 로). 꼴이 지난번과 같으면 아무것도 건드리지 않습니다.
+        void syncLock(Leaf& l) {
+            if (!l.reason) { return; }
+            StringView why;
+            const bool whole = DebugParam::locked(l.key, &why);
+            String sig;
+            String text;
+            sig.pushBack(whole ? 'L' : 'U');
+            if (whole) {
+                sig.append(why);
+                text.append(why);
+            }
+            const bool options = l.kind == UiHintKind::DROPDOWN && l.desc->ops->enumGet;
+            if (options) {
+                for (uint32_t i = 0; i < l.desc->enumCount; ++i) {
+                    StringView r;
+                    const bool off = DebugParam::optionLocked(l.key, l.desc->enumNames[i].value, &r);
+                    sig.pushBack(off ? '1' : '0');
+                    if (!off) { continue; }
+                    sig.append(r);
+                    sig.pushBack(char(0x1F));
+                    if (!text.empty()) { text.append("; "); }
+                    text.append(StringView(l.desc->enumNames[i].name, l.desc->enumNames[i].length));
+                    text.append(": ");
+                    text.append(r);
+                }
+            }
+            if (sig.view() == l.lockShown.view()) { return; }
+            l.lockShown = static_cast<String&&>(sig);
+            for (uint32_t i = 0; i < l.widgets; ++i) { l.widget[i]->setProperty("enabled", whole ? "false" : "true"); }
+            if (l.hex) { l.hex->setProperty("enabled", whole ? "false" : "true"); }
+            if (options) {
+                ui::Dropdown* d = static_cast<ui::Dropdown*>(l.widget[0]);
+                for (uint32_t i = 0; i < l.desc->enumCount; ++i) {
+                    StringView r;
+                    d->setOptionEnabled(i, !DebugParam::optionLocked(l.key, l.desc->enumNames[i].value, &r));
+                }
+            }
+            if (text.empty()) { l.reason->setProperty("visible", "false"); }
+            else {
+                static_cast<ui::Text*>(l.reason)->setText(label(text));
+                l.reason->setProperty("visible", "true");
+            }
+        }
+
         void sync(Group& g) {
             for (Item& it : g.items) {
                 if (it.group) {
@@ -466,6 +518,7 @@ namespace yr {
                     continue;
                 }
                 Leaf& l = *it.leaf;
+                syncLock(l);
                 if (l.kind == UiHintKind::TRIGGER) { continue; }
                 const Snap now = read(l);
                 if (l.pending > 0) {
