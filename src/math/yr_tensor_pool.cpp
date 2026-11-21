@@ -61,7 +61,10 @@ namespace yr {
         ///   작업 스레드: 짝수이고 새 세대를 보면 active_ 를 올리고 세대가 그대로인지 다시 봄(바뀌었으면 내리고 다시) →
         ///     일을 복사해 조각을 집음 → active_ 를 내림. 한동안 새 일이 없으면 잠금 아래 조건 변수로 잠듦.
         /// 부른 스레드가 집을 조각이 없고 active_ 가 0 이면 모든 조각이 끝난 것입니다(조각은 들어온 스레드만 집음).
-        /// 결과 쓰기는 작업 스레드의 active_ 내리기(release)와 부른 스레드의 읽기(acquire)로 보입니다.
+        /// 결과 쓰기는 작업 스레드의 active_ 내리기(release)와 부른 스레드의 읽기로 보입니다.
+        /// 조각 집기(next_)와 부른 스레드의 마지막 active_ 읽기는 seq_cst: 작업 스레드의 active_ 올리기 → 조각 집기가 하나의 전체 순서에
+        /// 놓여, 부른 스레드가 그 집기를 본 뒤 읽는 active_ 는 올린 값 이후입니다. relaxed·acquire 였을 때는 ARM 에서 부른 스레드가
+        /// 집힌 next_ 를 보고도 active_ 0 을 읽어 덜 끝난 조각을 두고 돌아왔습니다(S23 forcepar, 2026-11-21).
         class TensorPool {
         public:
             std::atomic<bool> singleThreaded{ false };
@@ -123,7 +126,7 @@ namespace yr {
                 t_inTensorTask = true;
                 runPieces(job_);
                 t_inTensorTask = false;
-                while (active_.load(std::memory_order_acquire) != 0) { spinPause(); }
+                while (active_.load(std::memory_order_seq_cst) != 0) { spinPause(); }
             }
 
         private:
@@ -147,7 +150,7 @@ namespace yr {
 
             void runPieces(const Job& job) {
                 for (;;) {
-                    const size_t i = next_.fetch_add(1, std::memory_order_relaxed);
+                    const size_t i = next_.fetch_add(1, std::memory_order_seq_cst);
                     if (i >= job.pieces) { return; }
                     const size_t b = job.begin + i * job.piece;
                     const size_t e = job.end - b < job.piece ? job.end : b + job.piece;
