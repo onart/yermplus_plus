@@ -1,0 +1,77 @@
+{ "stage": 1, "nodes": [
+  { "key": "floor", "parts": [
+      { "type": "Transform", "position": [0, 0, 4] },
+      { "type": "RenderItem", "mesh": "yr:plane 8 8", "material": "lab/mats/floor", "motion": "STATIC",
+        "boundsMin": [-8, -0.01, -8], "boundsMax": [8, 0.01, 8] } ] },
+  { "key": "wall_back", "parts": [
+      { "type": "Transform", "position": [0, 2.5, 12] },
+      { "type": "RenderItem", "mesh": "yr:box 8 2.5 0.1", "material": "lab/mats/wall", "motion": "STATIC",
+        "boundsMin": [-8, -2.5, -0.1], "boundsMax": [8, 2.5, 0.1] } ] },
+  { "key": "wall_left", "parts": [
+      { "type": "Transform", "position": [-8, 2.5, 4] },
+      { "type": "RenderItem", "mesh": "yr:box 0.1 2.5 8", "material": "lab/mats/wall", "motion": "STATIC",
+        "boundsMin": [-0.1, -2.5, -8], "boundsMax": [0.1, 2.5, 8] } ] },
+  { "key": "box_smooth", "parts": [
+      { "type": "Transform", "position": [-2.6, 0.6, 5], "rotation": [0, 0.258819045, 0, 0.965925826] },
+      { "type": "RenderItem", "mesh": "yr:box 0.6 0.6 0.6", "material": "lab/mats/gold", "motion": "STATIC",
+        "boundsMin": [-0.6, -0.6, -0.6], "boundsMax": [0.6, 0.6, 0.6] } ] },
+  { "key": "box_rough", "parts": [
+      { "type": "Transform", "position": [-4.8, 0.9, 8], "rotation": [0, -0.199367934, 0, 0.979924705] },
+      { "type": "RenderItem", "mesh": "yr:box 0.9 0.9 0.9", "material": "lab/mats/clay", "motion": "STATIC",
+        "boundsMin": [-0.9, -0.9, -0.9], "boundsMax": [0.9, 0.9, 0.9] } ] },
+  { "key": "sphere_smooth", "parts": [
+      { "type": "Transform", "position": [0, 0.8, 7] },
+      { "type": "RenderItem", "mesh": "yr:sphere 0.8 48 24", "material": "lab/mats/gloss", "motion": "STATIC",
+        "boundsMin": [-0.8, -0.8, -0.8], "boundsMax": [0.8, 0.8, 0.8] } ] },
+  { "key": "sphere_rough", "parts": [
+      { "type": "Transform", "position": [2.4, 0.7, 9] },
+      { "type": "RenderItem", "mesh": "yr:sphere 0.7 48 24", "material": "lab/mats/steel", "motion": "STATIC",
+        "boundsMin": [-0.7, -0.7, -0.7], "boundsMax": [0.7, 0.7, 0.7] } ] },
+  { "key": "mover", "parts": [
+      { "type": "Transform", "position": [1.2, 0.45, 3.5] },
+      { "type": "RenderItem", "mesh": "yr:sphere 0.45 40 20", "material": "lab/mats/blue", "motion": "DYNAMIC",
+        "boundsMin": [-0.45, -0.45, -0.45], "boundsMax": [0.45, 0.45, 0.45] } ] },
+  { "key": "model", "parts": [
+      { "type": "Transform", "position": [4.2, 0.0, 5.5] },
+      { "type": "RenderItem", "model": "lab/model", "form": "FLAT", "motion": "STATIC" } ] },
+  { "key": "pebble1", "parts": [
+      { "type": "Transform", "position": [-0.9, 0.08, 3.2] },
+      { "type": "RenderItem", "mesh": "yr:box 0.08 0.08 0.08", "material": "lab/mats/pebble", "motion": "STATIC",
+        "boundsMin": [-0.08, -0.08, -0.08], "boundsMax": [0.08, 0.08, 0.08] } ] },
+  { "key": "pebble2", "parts": [
+      { "type": "Transform", "position": [-0.5, 0.06, 2.7] },
+      { "type": "RenderItem", "mesh": "yr:sphere 0.06 16 8", "material": "lab/mats/pebble", "motion": "STATIC",
+        "boundsMin": [-0.06, -0.06, -0.06], "boundsMax": [0.06, 0.06, 0.06] } ] },
+  { "key": "pebble3", "parts": [
+      { "type": "Transform", "position": [-0.2, 0.05, 3.4], "rotation": [0, 0.382683432, 0, 0.923879533] },
+      { "type": "RenderItem", "mesh": "yr:box 0.2 0.05 0.05", "material": "lab/mats/pebble", "motion": "STATIC",
+        "boundsMin": [-0.2, -0.05, -0.2], "boundsMax": [0.2, 0.05, 0.2] } ] },
+  { "key": "pebble4", "parts": [
+      { "type": "Transform", "position": [-2.6, 0.1, 3.6] },
+      { "type": "RenderItem", "mesh": "yr:sphere 0.1 16 8", "material": "lab/mats/pebble", "motion": "STATIC",
+        "boundsMin": [-0.1, -0.1, -0.1], "boundsMax": [0.1, 0.1, 0.1] } ] },
+  { "key": "sun", "parts": [
+      { "type": "Transform", "rotation": [0.437590033, 0.312564313, 0, 0.843100548] },
+      { "type": "Light", "kind": "DIRECTIONAL", "intensity": 1.6, "color": [1, 0.95, 0.85] } ] },
+  { "key": "lamp1", "parts": [
+      { "type": "Transform", "position": [-3.5, 1.4, 3.5] },
+      { "type": "Light", "kind": "POINT", "range": 6, "intensity": 6, "color": [1, 0.55, 0.3] } ] },
+  { "key": "lamp2", "parts": [
+      { "type": "Transform", "position": [1.5, 1.2, 8] },
+      { "type": "Light", "kind": "POINT", "range": 6, "intensity": 6, "color": [0.3, 0.6, 1] } ] },
+  { "key": "lamp3", "parts": [
+      { "type": "Transform", "position": [5, 1.6, 9.5] },
+      { "type": "Light", "kind": "POINT", "range": 7, "intensity": 6, "color": [0.5, 1, 0.5] } ] },
+  { "key": "lamp_orbit", "parts": [
+      { "type": "Transform", "position": [0, 1.5, 4.5] },
+      { "type": "Light", "kind": "POINT", "range": 5, "intensity": 8, "color": [1, 0.9, 0.7] } ] },
+  { "key": "spot1", "parts": [
+      { "type": "Transform", "position": [-2, 4.5, 2], "rotation": [0.5, 0, 0, 0.866025404] },
+      { "type": "Light", "kind": "SPOT", "range": 12, "intensity": 40, "spotAngles": [0.3, 0.5], "color": [0.95, 1, 0.8] } ] },
+  { "key": "spot2", "parts": [
+      { "type": "Transform", "position": [6.5, 4, 5.5], "rotation": [0.353553391, -0.612372436, 0.353553391, 0.612372436] },
+      { "type": "Light", "kind": "SPOT", "range": 12, "intensity": 40, "spotAngles": [0.35, 0.55], "color": [1, 0.8, 0.9] } ] },
+  { "key": "cam", "parts": [
+      { "type": "Transform", "position": [0, 2.2, -4], "rotation": [0.124674733, 0, 0, 0.992197667] },
+      { "type": "Camera", "fovY": 1.0, "near": 0.1, "far": 0 } ] }
+] }

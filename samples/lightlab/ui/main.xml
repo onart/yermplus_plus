@@ -1,0 +1,7 @@
+<!-- 실험장 UI(spec-27 축 1·7): 왼쪽 위 겹침 줄(통계·백엔드·해상도·길), 오른쪽 Debug Parameter 판. Tab 으로 판을 숨김/보임. -->
+<ui style="lab/style" font="lab/font" font-mode="bitmap" font-size="14" layout="row" align="start">
+  <text id="overlay" class="overlay" width="fill" height="fill" hit="none" wrap="true"/>
+  <panel id="panel" class="panel" width="340" height="fill" padding="6" layout="column" clip="true">
+    <scroll id="debug" width="fill" height="fill" gap="2" drag-threshold="100000"/>
+  </panel>
+</ui>

@@ -138,8 +138,8 @@ node HARDWARE
   file  src/core/yr_hardware.h src/core/yr_hardware.cpp
 
 node FRAME_STATS
-  what  Context::frameStats(평균 FPS·프레임 시간·대기)
-  needs TIME
+  what  Context::frameStats(평균 FPS·프레임 시간·대기·백분위)
+  needs TIME ALGORITHM
   file  src/core/yr_frame_stats.h src/core/yr_frame_stats.cpp
   test  unit/framestats gpu/framestats
 
@@ -247,7 +247,7 @@ node APP
 
 node ENTRY
   what  진입점: 플랫폼 main 과 꼴마다(게임·GPU 시험·툴·호스트) 진입 고르기 — 그래프의 꼭대기
-  needs APP GPU_TEST_FRAME TOOL TOOL_HOST
+  needs APP GPU_TEST_FRAME TOOL TOOL_HOST LIGHTLAB
   file  src/core/yr_app_main.cpp src/platform/yr_entry_*.cpp
 
 # ================================================================== 묶음 2: 그래픽스
@@ -758,7 +758,7 @@ node UI_RENDERER
 
 node BUILD
   what  CMake 구성(뿌리 CMakeLists·프리셋·cmake/*.cmake·폴더마다 sources.cmake)
-  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake
+  file  CMakeLists.txt CMakePresets.json cmake/*.cmake src/CMakeLists.txt src/**/sources.cmake tool/ouroboros/sources.cmake tool/ouroboros/host/sources.cmake tool/ouroboros/ouroboros.cmake tests/gpu/sources.cmake samples/lightlab/sources.cmake samples/lightlab/lightlab.cmake
 
 node BUILD_SCRIPTS
   what  빌드·실행 스크립트(build·build_all·run·_env·_targets)
@@ -790,7 +790,7 @@ node PACK_TOOL
 node FONTBAKE
   what  글꼴 굽기(yr_fontbake: 비트맵·SDF·basis 페이지)
   needs FONT_FORMAT BASISU STB
-  file  tools/yr_fontbake/** tool/ouroboros/fonts/*
+  file  tools/yr_fontbake/** tool/ouroboros/fonts/* samples/lightlab/fonts/*
   test  gpu/glyph gpu/ui gpu/uiperf gpu/fontperf tool/capture   # 구운 글꼴을 읽는 시험
 
 node GLTF_TOOL
@@ -847,6 +847,12 @@ node TOOL_BASE
   what  저작도구 바탕(뷰·카메라·겹침·제목 줄·로그·UI 문서·툴 셰이더)
   needs APP UI_TOOL_COMPONENTS UI_RENDERER SCENE LIT STAGE_SCENE MUTEX ALGORITHM
   file  tool/ouroboros/yr_tool_view.* tool/ouroboros/yr_tool_camera.* tool/ouroboros/yr_tool_overlay.* tool/ouroboros/yr_tool_titlebar.* tool/ouroboros/yr_tool_log.* tool/ouroboros/ui/* tool/ouroboros/shaders/*
+
+node LIGHTLAB
+  what  라이팅 실험장 손 앱(spec-27 — samples/lightlab: LabApp·LabCamera·LabMaterial·고정 장·UI)
+  needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER DEBUG_PARAM DEBUG_PARAM_UI MESH_ASSET MODEL_ASSET PIPELINE_DESC STAGE STAGE_RECORD STAGE_SCENE TEXTURE_ASSET FONT_ASSET MATH TRANSFORM FILE LIT LIT_ASSET MATERIAL_FORMAT SCENE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG FRAME_STATS ALGORITHM PACK_TOOL FONTBAKE GLTF_TOOL
+  file  samples/lightlab/*.h samples/lightlab/*.cpp samples/lightlab/stages/** samples/lightlab/ui/*
+  # 시험(스모크·길 순회)은 ④ 에서 suite 줄과 함께 붙임
 
 node TOOL
   what  저작도구 엮기(yr_tool: 창·설정·하위 모듈을 엮는 뿌리)
