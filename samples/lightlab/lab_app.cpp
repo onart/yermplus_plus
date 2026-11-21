@@ -24,7 +24,12 @@
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_ambient_occlusion.h"
+#include "../../src/scene/yr_contact_shadow.h"
+#include "../../src/scene/yr_depth_pyramid.h"
+#include "../../src/scene/yr_probe_gi.h"
 #include "../../src/scene/yr_ray_shadow_mask.h"
+#include "../../src/scene/yr_screen_reflection.h"
 #include "../../src/scene/yr_scene.h"
 #include "../../src/scene/yr_stage_scene.h"
 #include "../../src/scene/yr_temporal.h"
@@ -86,6 +91,28 @@ namespace yr::lab {
         const char* const P_TAA_SHARPEN = "config/TAA 선명";
         const char* const P_CLUSTER_TILE = "config/클러스터 타일";
         const char* const P_CLUSTER_SLICES = "config/클러스터 깊이 조각";
+        const char* const P_AO = "config/AO";
+        const char* const P_SSR = "config/SSR";
+        const char* const P_CONTACT = "config/접촉 그림자";
+        const char* const P_PROBES = "config/프로브 GI";
+        const char* const P_AO_RADIUS = "config/AO 반경";
+        const char* const P_AO_STEPS = "config/AO 걸음";
+        const char* const P_AO_BLEND = "config/AO 시간 섞기";
+        const char* const P_SSR_STEPS = "config/SSR 최대 걸음";
+        const char* const P_SSR_THICKNESS = "config/SSR 두께";
+        const char* const P_SSR_CUTOFF = "config/SSR 거칠기 한계";
+        const char* const P_SSR_FADE = "config/SSR 거칠기 흐림";
+        const char* const P_SSR_EDGE = "config/SSR 가장자리 흐림";
+        const char* const P_SSR_BLEND = "config/SSR 시간 섞기";
+        const char* const P_CONTACT_LENGTH = "config/접촉 길이";
+        const char* const P_CONTACT_STEPS = "config/접촉 걸음";
+        const char* const P_CONTACT_THICKNESS = "config/접촉 두께";
+        const char* const P_CONTACT_OFFSET = "config/접촉 법선 밀기";
+        const char* const P_PROBE_CELL = "config/프로브 간격";
+        const char* const P_PROBE_FRACTION = "config/프로브 갱신 몫";
+        const char* const P_PROBE_RAYS = "config/프로브 광선 수";
+        const char* const P_PROBE_HYSTERESIS = "config/프로브 히스테리시스";
+        const char* const P_VOLUME_FRACTION = "config/부피 갱신 몫";
 
         /// 다시 세움이 필요한 길 꼴(바뀌면 다음 프레임 맨 앞에서 파이프라인·노드를 다시 세움 — 축 5). 크기도 함께.
         struct PathConfig {
@@ -96,10 +123,13 @@ namespace yr::lab {
             bool taa = false;
             LabCellRes cell = LabCellRes::S1024;
             uint32_t cascades = 3;
+            bool ao = false, ssr = false, contact = false, probes = false;
+            float probeCell = 0.5f;   // 프로브 간격(ProbeGIOptions::clipmapFirstCell — 만들 때 정함)
             uint32_t width = 0, height = 0;
             bool operator==(const PathConfig& o) const {
                 return output == o.output && shadow == o.shadow && clusters == o.clusters && msaa == o.msaa && taa == o.taa && cell == o.cell &&
-                       cascades == o.cascades && width == o.width && height == o.height;
+                       cascades == o.cascades && ao == o.ao && ssr == o.ssr && contact == o.contact && probes == o.probes &&
+                       (!probes || probeCell == o.probeCell) && width == o.width && height == o.height;
             }
             bool operator!=(const PathConfig& o) const { return !(*this == o); }
         };
@@ -169,6 +199,12 @@ namespace yr::lab {
             SceneAccelBuilder accel;
             RayShadowMask mask;
             TemporalAA taa;
+            AmbientOcclusion ao;
+            DepthPyramid pyramid;
+            ScreenSpaceReflection ssr;
+            ContactShadow contact;
+            ProbeGI probe;
+            float probeBuiltCell = 0.0f;   // probe 를 만든 간격(0 = 아직)
             PathConfig built;               // 지금 세운 꼴(width 0 = 아직)
             bool builtOk = false;
             // ---- 그림자(방향광 CSM) ----
@@ -185,6 +221,8 @@ namespace yr::lab {
             String rayQueryWhy;
             bool storageBuffer = false;
             bool msaaOk[4] = { true, false, false, false };
+            bool aoFormat = false, ssrFormat = false, probeOk = false;
+            String probeWhy;
             // ---- UI ----
             ui::Registry uiRegistry = ui::Registry::builtin();
             AssetRef<ui::Document> document;
@@ -329,7 +367,14 @@ namespace yr::lab {
                                 Graphics::supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, s) &&
                                 Graphics::supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, s);
                 }
-                if (rayQuery && !accel.setScene(&scene)) { fail("SceneAccelBuilder"); return false; }
+                aoFormat = Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::COLOR_TARGET);
+                ssrFormat = Graphics::supportsFormat(TextureFormat::RGBA16_FLOAT, FormatUsage::COLOR_TARGET);
+                probeOk = rayQuery && Graphics::supports(GfxFeature::COMPUTE) && Graphics::supports(GfxFeature::STORAGE_TEXTURE_3D);
+                probeWhy = !rayQuery ? rayQueryWhy.clone() : String(!Graphics::supports(GfxFeature::COMPUTE) ? "COMPUTE 없음" : "STORAGE_TEXTURE_3D 없음");
+                if (rayQuery) {
+                    accel.setGeometryAccess(SceneGeometryAccess::POOL);   // 프로브 GI 추적이 씀(광선 그림자도 같은 가속 구조)
+                    if (!accel.setScene(&scene)) { fail("SceneAccelBuilder"); return false; }
+                }
                 // 화면: 톤 매핑을 화면 노드에 걸고(파이프라인 캐시를 tone 이 채움) 기록은 이것이 맡아 톤 매핑(또는 장면) 뒤 UI 를 그립니다.
                 present = makeUnique<PresentGraph>(Window::getMainWindow());
                 if (!tone.create() || !tone.setTarget(present.get(), 0)) { fail("tone mapper"); return false; }
@@ -369,6 +414,10 @@ namespace yr::lab {
                 view.setRayShadowMask(nullptr);
                 if (mask.isCreated()) { mask.setAccel(nullptr); }
                 taa.clearTarget();
+                view.setAmbientOcclusion(nullptr);
+                view.setScreenSpaceReflection(nullptr);
+                view.setContactShadow(nullptr);
+                view.setProbeGI(nullptr);
                 tone.setSource(nullptr);
                 if (present) { present->setPredecessor(1, nullptr); }
                 for (UniquePtr<PassGraph>* n : { &preNode, &hdrNode, &taaNode }) {
@@ -408,10 +457,17 @@ namespace yr::lab {
                 const bool rq = c.shadow == LabShadow::RAY_QUERY, rm = c.shadow == LabShadow::RAY_MASK;
                 const uint32_t samples = samplesOf(c.msaa);
                 const LitShadowMode mode = rq ? LitShadowMode::RAY_QUERY : rm ? LitShadowMode::RAY_MASK : LitShadowMode::SHADOW_MAP;
+                const bool screen = c.ao || c.ssr || c.contact;
                 BitFlags<LitExtraKind> extras;
-                if (c.taa) { extras = LitExtraKind::NORMAL_MOTION_PREPASS; }
+                if (screen) { extras = LitExtraKind::SURFACE_MOTION_PREPASS; }   // 표면(법선·거칠기·금속도) + 모션 — TAA 모션도 이 칸 1
+                else if (c.taa) { extras = LitExtraKind::NORMAL_MOTION_PREPASS; }
+                BitFlags<LitScreenSpace> flags;
+                if (c.ao) { flags |= LitScreenSpace::AMBIENT_OCCLUSION; }
+                if (c.ssr) { flags |= LitScreenSpace::REFLECTION; }
+                if (c.contact) { flags |= LitScreenSpace::CONTACT_SHADOW; }
                 lit.reset();
-                if (!lit.create(hdr ? LitOutput::HDR : LitOutput::TONEMAPPED, mode, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT, extras)) {
+                if (!lit.create(hdr ? LitOutput::HDR : LitOutput::TONEMAPPED, mode, LitVertexFormat::FLOAT, c.probes ? LitIndirectMode::PROBES : LitIndirectMode::AMBIENT,
+                                extras, flags)) {
                     LOGERROR("[lightlab] LitPipeline::create for path, result", unsigned(Graphics::lastResult()), "reason", unsigned(Graphics::lastReason()));
                     return false;
                 }
@@ -454,16 +510,17 @@ namespace yr::lab {
                 }
                 present->setPredecessor(-5, nullptr);
                 present->setPredecessor(-6, nullptr);
-                // 선행(RAY_MASK 의 깊이·법선, TAA 의 법선·모션) → 주 패스(깊이 이어받음)
-                const bool pre = rm || c.taa;
+                // 선행(RAY_MASK·프로브의 깊이·법선, TAA 의 법선·모션, 화면 공간의 표면·모션) → 주 패스(깊이 이어받음)
+                const bool pre = rm || c.taa || screen || c.probes;
+                const bool motion = c.taa || screen;
                 RenderPass pp;
                 if (pre) {
                     RenderPassCreationOptions po;
                     po.width = c.width;
                     po.height = c.height;
-                    po.color[0].format = TextureFormat::RG16_FLOAT;
+                    po.color[0].format = screen ? TextureFormat::RGBA16_FLOAT : TextureFormat::RG16_FLOAT;
                     po.color[0].sampledAfter = true;
-                    if (c.taa) {
+                    if (motion) {
                         po.color[1].format = TextureFormat::RG16_FLOAT;
                         po.color[1].sampledAfter = true;
                     }
@@ -495,7 +552,7 @@ namespace yr::lab {
                 hdrTex = hp.colorTarget(0);
                 if (pre) {
                     preNode = makeUnique<PassGraph>(pp);
-                    const ScenePass preKind = c.taa ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
+                    const ScenePass preKind = screen ? lit.depthSurfaceMotionPrepass() : c.taa ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
                     const ScenePass mainKinds[2] = { lit.opaque(), lit.transparent() };
                     if (!view.addTarget(preNode.get(), 0, &preKind, 1) || !view.addTarget(hdrNode.get(), 0, mainKinds, 2)) {
                         LOGERROR("[lightlab] addTarget (prepass)");
@@ -520,6 +577,61 @@ namespace yr::lab {
                     mask.setPredecessor(0, preNode.get());
                     mask.setPredecessor(1, &accel);
                     hdrNode->setPredecessor(2, &mask);
+                }
+                // 화면 공간(spec-09c RT4d~f): 선행이 쓴 깊이·표면(·모션)을 읽어 주 패스 앞에
+                if (c.contact) {
+                    if (!contact.isCreated() && !contact.create()) { LOGERROR("[lightlab] ContactShadow::create", unsigned(Graphics::lastReason())); return false; }
+                    ContactShadowInput in;
+                    in.depth = pp.depthTarget();
+                    in.normal = pp.colorTarget(0);
+                    if (!contact.setInput(in)) { LOGERROR("[lightlab] contact input"); return false; }
+                    view.setContactShadow(&contact);
+                    contact.setPredecessor(0, preNode.get());
+                    hdrNode->setPredecessor(3, &contact);
+                }
+                if (c.ao) {
+                    if (!ao.isCreated() && !ao.create()) { LOGERROR("[lightlab] AmbientOcclusion::create", unsigned(Graphics::lastReason())); return false; }
+                    AmbientOcclusionInput in;
+                    in.depth = pp.depthTarget();
+                    in.normal = pp.colorTarget(0);
+                    in.motion = pp.colorTarget(1);
+                    if (!ao.setInput(in)) { LOGERROR("[lightlab] ao input"); return false; }
+                    view.setAmbientOcclusion(&ao);
+                    ao.setPredecessor(0, preNode.get());
+                    hdrNode->setPredecessor(4, &ao);
+                }
+                if (c.ssr) {
+                    if (!pyramid.isCreated() && !pyramid.create(DepthPyramidReduce::NEAREST)) { LOGERROR("[lightlab] DepthPyramid::create"); return false; }
+                    if (!ssr.isCreated() && !ssr.create()) { LOGERROR("[lightlab] ScreenSpaceReflection::create", unsigned(Graphics::lastReason())); return false; }
+                    if (!pyramid.setSource(pp.depthTarget())) { LOGERROR("[lightlab] pyramid source"); return false; }
+                    pyramid.setPredecessor(0, preNode.get());
+                    ScreenSpaceReflectionInput in;
+                    in.pyramid = &pyramid;
+                    in.surface = pp.colorTarget(0);
+                    in.motion = pp.colorTarget(1);
+                    in.history = hp.colorTarget(0);   // 지난 프레임의 주 HDR 색(선행 아님 — yr_screen_reflection.h "노드")
+                    if (!ssr.setInput(in)) { LOGERROR("[lightlab] ssr input"); return false; }
+                    view.setScreenSpaceReflection(&ssr);
+                    ssr.setPredecessor(0, &pyramid);
+                    ssr.invalidate();
+                    hdrNode->setPredecessor(5, &ssr);
+                }
+                if (c.probes) {
+                    if (probeBuiltCell != c.probeCell) {
+                        ProbeGIOptions po;
+                        po.clipmapFirstCell = c.probeCell;
+                        if (!probe.create(po)) { LOGERROR("[lightlab] ProbeGI::create", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                        probeBuiltCell = c.probeCell;
+                    }
+                    ProbeGIInput in;
+                    in.depth = pp.depthTarget();
+                    in.normal = pp.colorTarget(0);
+                    in.encoding = ProbeNormalEncoding::OCTAHEDRAL;
+                    view.setProbeGI(&probe);
+                    if (!probe.setInput(in) || !probe.setAccel(&accel)) { LOGERROR("[lightlab] probe input"); return false; }
+                    probe.setPredecessor(0, preNode.get());
+                    probe.setPredecessor(1, &accel);
+                    hdrNode->setPredecessor(6, &probe);
                 }
                 GfxGraph* last = hdrNode.get();
                 if (c.taa) {
@@ -637,6 +749,11 @@ namespace yr::lab {
                 c.clusters = DebugParam::get<bool, UiCheck>(P_CLUSTERS, false, 23);
                 c.msaa = DebugParam::get<LabMsaa, UiDropdown>(P_MSAA, LabMsaa::OFF, 24);
                 c.taa = DebugParam::get<bool, UiCheck>(P_TAA, false, 25);
+                c.ao = DebugParam::get<bool, UiCheck>(P_AO, false, 26);
+                c.ssr = DebugParam::get<bool, UiCheck>(P_SSR, false, 27);
+                c.contact = DebugParam::get<bool, UiCheck>(P_CONTACT, false, 28);
+                c.probes = DebugParam::get<bool, UiCheck>(P_PROBES, false, 29);
+                if (c.probes) { c.probeCell = DebugParam::get<Ranged<float>, UiSlider>(P_PROBE_CELL, { 0.1f, 2.0f, 0.5f, 0.05f }, 80).val; }
                 if (c.shadow == LabShadow::SHADOW_MAP) {
                     c.cell = DebugParam::get<LabCellRes, UiDropdown>(P_CELL, LabCellRes::S1024, 40);
                     c.cascades = uint32_t(DebugParam::get<Ranged<int32_t>, UiSlider>(P_CASCADES, { 1, 4, 3, 1 }, 41).val);
@@ -662,25 +779,47 @@ namespace yr::lab {
                 for (LabShadow s : { LabShadow::RAY_QUERY, LabShadow::RAY_MASK }) {
                     const char* why = !rayQuery ? rayQueryWhy.cStr()
                                     : tm ? "광선 그림자는 HDR 출력만(LitPipeline)"
+                                    : (c.ao || c.ssr) ? "화면 공간 효과는 HDR·SHADOW_MAP 만(LitPipeline)"
+                                    : c.contact ? "CONTACT_RAY_SHADOW(접촉 그림자는 그림자 맵 판에만)"
+                                    : (s == LabShadow::RAY_QUERY && c.probes) ? "PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만(LitPipeline)"
                                     : (s == LabShadow::RAY_MASK && c.msaa != LabMsaa::OFF) ? "실험장: RAY_MASK 는 MSAA 와 엮지 않음(선행·마스크가 단일 표본)"
                                     : nullptr;
                     option(P_SHADOW, s, why);
                 }
                 // 출력
-                option(P_OUTPUT, LabOutput::TONEMAPPED, ray ? "광선 그림자는 HDR 출력만(LitPipeline)" : c.taa ? "실험장: TAA 는 HDR 출력에만 엮음" : nullptr);
+                option(P_OUTPUT, LabOutput::TONEMAPPED, ray ? "광선 그림자는 HDR 출력만(LitPipeline)" : c.taa ? "실험장: TAA 는 HDR 출력에만 엮음"
+                                                       : (c.ao || c.ssr || c.contact) ? "화면 공간 효과는 HDR·SHADOW_MAP 만(LitPipeline)"
+                                                       : c.probes ? "PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만(LitPipeline)" : nullptr);
                 // MSAA
                 for (LabMsaa m : { LabMsaa::X2, LabMsaa::X4, LabMsaa::X8 }) {
                     const uint32_t i = m == LabMsaa::X2 ? 1u : m == LabMsaa::X4 ? 2u : 3u;
                     const char* why = !msaaOk[i] ? "MULTISAMPLE(이 표본 수의 타깃 포맷 없음 — supportsFormat)"
                                     : c.taa ? "TEMPORAL_MULTISAMPLE(TAA·지터와 MSAA 는 같이 못 씀)"
                                     : c.shadow == LabShadow::RAY_MASK ? "실험장: RAY_MASK 는 MSAA 와 엮지 않음(선행·마스크가 단일 표본)"
+                                    : (c.ao || c.ssr || c.contact || c.probes) ? "실험장: 화면 공간·프로브는 MSAA 와 엮지 않음(선행이 단일 표본)"
                                     : nullptr;
                     option(P_MSAA, m, why);
                 }
                 // TAA·클러스터(통째)
                 whole(P_TAA, c.msaa != LabMsaa::OFF ? "TEMPORAL_MULTISAMPLE(TAA·지터와 MSAA 는 같이 못 씀)" : tm ? "실험장: TAA 는 HDR 출력에만 엮음" : nullptr);
+                const bool screenOn = c.ao || c.ssr || c.contact;
                 whole(P_CLUSTERS, !storageBuffer ? "STORAGE_BUFFER 없음(forward+ 판 없음)"
-                                 : c.shadow == LabShadow::RAY_QUERY ? "RAY_QUERY 판은 forward+ 변형 없음(lit_rayquery)" : nullptr);
+                                 : c.shadow == LabShadow::RAY_QUERY ? "RAY_QUERY 판은 forward+ 변형 없음(lit_rayquery)"
+                                 : (screenOn || c.probes) ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr);
+                // 화면 공간·프로브(통째)
+                const char* screenWhy = tm ? "화면 공간 효과는 HDR·SHADOW_MAP 만(LitPipeline)"
+                                      : ray ? "화면 공간 효과는 HDR·SHADOW_MAP 만(LitPipeline)"
+                                      : c.msaa != LabMsaa::OFF ? "실험장: 화면 공간·프로브는 MSAA 와 엮지 않음(선행이 단일 표본)"
+                                      : c.clusters ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr;
+                const char* contactWhy = (c.shadow == LabShadow::RAY_QUERY || c.shadow == LabShadow::RAY_MASK) ? "CONTACT_RAY_SHADOW(접촉 그림자는 그림자 맵 판에만)" : screenWhy;
+                whole(P_AO, !aoFormat ? "FORMAT_COLOR_TARGET(RG16_FLOAT 렌더 타깃 없음)" : screenWhy);
+                whole(P_SSR, !ssrFormat ? "FORMAT_COLOR_TARGET(RGBA16_FLOAT 렌더 타깃 없음)" : screenWhy);
+                whole(P_CONTACT, contactWhy);
+                whole(P_PROBES, !probeOk ? probeWhy.cStr()
+                               : tm ? "PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만(LitPipeline)"
+                               : c.shadow == LabShadow::RAY_QUERY ? "PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만(LitPipeline)"
+                               : c.msaa != LabMsaa::OFF ? "실험장: 화면 공간·프로브는 MSAA 와 엮지 않음(선행이 단일 표본)"
+                               : c.clusters ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr);
             }
 
             /// 지금 꼴이 고를 수 있는 조합인가(잠금과 같은 규칙 — UI 가 막지만 코드 request 등으로 들어온 것은 세우지 않음).
@@ -693,6 +832,11 @@ namespace yr::lab {
                 }
                 if (c.taa && tm) { return false; }
                 if (c.clusters && (!storageBuffer || c.shadow == LabShadow::RAY_QUERY)) { return false; }
+                const bool screen = c.ao || c.ssr || c.contact;
+                if ((screen || c.probes) && (c.msaa != LabMsaa::OFF || c.clusters)) { return false; }
+                if (screen && (tm || ray)) { return false; }
+                if ((c.ao && !aoFormat) || (c.ssr && !ssrFormat)) { return false; }
+                if (c.probes && (!probeOk || tm || c.shadow == LabShadow::RAY_QUERY)) { return false; }
                 return true;
             }
 
@@ -729,6 +873,49 @@ namespace yr::lab {
                     DebugParam::drop(P_TAA_BLEND);
                     DebugParam::drop(P_TAA_SHARPEN);
                 }
+                if (built.ao) {
+                    ao.setRadius(DebugParam::get<Ranged<float>, UiSlider>(P_AO_RADIUS, { 0.05f, 3.0f, 0.5f, 0.0f }, 70).val);
+                    ao.setStepCount(uint32_t(DebugParam::get<Ranged<int32_t>, UiSlider>(P_AO_STEPS, { 1, 16, 4, 1 }, 71).val));
+                    ao.setTemporalBlend(DebugParam::get<Ranged<float>, UiSlider>(P_AO_BLEND, { 0.02f, 1.0f, 0.1f, 0.0f }, 72).val);
+                }
+                else {
+                    for (const char* p : { P_AO_RADIUS, P_AO_STEPS, P_AO_BLEND }) { DebugParam::drop(p); }
+                }
+                if (built.ssr) {
+                    ssr.setMaxSteps(uint32_t(DebugParam::get<Ranged<int32_t>, UiSlider>(P_SSR_STEPS, { 1, 256, 32, 1 }, 73).val));
+                    ssr.setThickness(DebugParam::get<Ranged<float>, UiSlider>(P_SSR_THICKNESS, { 0.01f, 1.0f, 0.1f, 0.0f }, 74).val);
+                    ssr.setRoughnessCutoff(DebugParam::get<Ranged<float>, UiSlider>(P_SSR_CUTOFF, { 0.05f, 1.0f, 0.4f, 0.0f }, 75).val);
+                    ssr.setRoughnessFade(DebugParam::get<Ranged<float>, UiSlider>(P_SSR_FADE, { 0.0f, 1.0f, 0.1f, 0.0f }, 76).val);
+                    ssr.setEdgeFade(DebugParam::get<Ranged<float>, UiSlider>(P_SSR_EDGE, { 0.01f, 0.5f, 0.1f, 0.0f }, 77).val);
+                    ssr.setTemporalBlend(DebugParam::get<Ranged<float>, UiSlider>(P_SSR_BLEND, { 0.02f, 1.0f, 0.1f, 0.0f }, 78).val);
+                }
+                else {
+                    for (const char* p : { P_SSR_STEPS, P_SSR_THICKNESS, P_SSR_CUTOFF, P_SSR_FADE, P_SSR_EDGE, P_SSR_BLEND }) { DebugParam::drop(p); }
+                }
+                if (built.contact) {
+                    contact.setLength(DebugParam::get<Ranged<float>, UiSlider>(P_CONTACT_LENGTH, { 0.01f, 1.0f, 0.1f, 0.0f }, 79).val);
+                    contact.setStepCount(uint32_t(DebugParam::get<Ranged<int32_t>, UiSlider>(P_CONTACT_STEPS, { 1, 64, 16, 1 }, 79).val));
+                    contact.setThickness(DebugParam::get<Ranged<float>, UiSlider>(P_CONTACT_THICKNESS, { 0.001f, 0.2f, 0.02f, 0.0f }, 79).val);
+                    contact.setNormalOffset(DebugParam::get<Ranged<float>, UiSlider>(P_CONTACT_OFFSET, { 0.0f, 0.1f, 0.01f, 0.0f }, 79).val);
+                }
+                else {
+                    for (const char* p : { P_CONTACT_LENGTH, P_CONTACT_STEPS, P_CONTACT_THICKNESS, P_CONTACT_OFFSET }) { DebugParam::drop(p); }
+                }
+                if (built.probes) {
+                    const ProbeGIBudget& now = probe.getBudget();
+                    ProbeGIBudget b = now;
+                    b.updateFraction = DebugParam::get<Ranged<float>, UiSlider>(P_PROBE_FRACTION, { 0.01f, 1.0f, 0.25f, 0.0f }, 81).val;
+                    b.raysPerProbe = uint32_t(DebugParam::get<Ranged<int32_t>, UiSlider>(P_PROBE_RAYS, { 1, 256, 64, 1 }, 82).val);
+                    b.hysteresis = DebugParam::get<Ranged<float>, UiSlider>(P_PROBE_HYSTERESIS, { 0.0f, 0.99f, 0.9f, 0.0f }, 83).val;
+                    b.volumeUpdateFraction = DebugParam::get<Ranged<float>, UiSlider>(P_VOLUME_FRACTION, { 0.0f, 1.0f, 0.0625f, 0.0f }, 84).val;
+                    if (b.updateFraction != now.updateFraction || b.raysPerProbe != now.raysPerProbe || b.hysteresis != now.hysteresis ||
+                        b.volumeUpdateFraction != now.volumeUpdateFraction) {
+                        probe.setBudget(b);
+                    }
+                }
+                else {
+                    for (const char* p : { P_PROBE_CELL, P_PROBE_FRACTION, P_PROBE_RAYS, P_PROBE_HYSTERESIS, P_VOLUME_FRACTION }) { DebugParam::drop(p); }
+                }
                 if (built.clusters) {
                     const int32_t tile = DebugParam::get<Ranged<int32_t>, UiSlider>(P_CLUSTER_TILE, { 16, 256, 64, 8 }, 60).val;
                     const int32_t slices = DebugParam::get<Ranged<int32_t>, UiSlider>(P_CLUSTER_SLICES, { 4, 64, 24, 1 }, 61).val;
@@ -749,6 +936,9 @@ namespace yr::lab {
                 std::snprintf(path, sizeof(path), "forward %s %s%s%s%s%s", built.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(built.shadow),
                     built.clusters ? " forward+" : "", built.msaa != LabMsaa::OFF ? (built.msaa == LabMsaa::X2 ? " MSAAx2" : built.msaa == LabMsaa::X4 ? " MSAAx4" : " MSAAx8") : "",
                     built.taa ? " TAA" : "", builtOk ? "" : " (세우지 못함 — 로그)");
+                char extra[64];
+                std::snprintf(extra, sizeof(extra), "%s%s%s%s", built.ao ? " AO" : "", built.ssr ? " SSR" : "", built.contact ? " contact" : "", built.probes ? " probes" : "");
+                std::strncat(path, extra, sizeof(path) - std::strlen(path) - 1);
                 char line[400];
                 std::snprintf(line, sizeof(line), "%s %ux%u vsync %s | %.1f fps %.2f ms (wait %.2f, max %.2f, p90 %.2f, p99 %.2f%s) | %s",
                     backendName(), built.width, built.height, vsync ? "on" : "off", fs.fps, fs.frameTime.nanoseconds() / 1e6, fs.waitTime.nanoseconds() / 1e6,
@@ -795,7 +985,8 @@ namespace yr::lab {
                     if (allowed(want)) {
                         const bool ok = rebuild(want);
                         LOGWITH("[lightlab] path", ok ? "built" : "FAILED", want.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(want.shadow),
-                                "clusters", want.clusters, "msaa", samplesOf(want.msaa), "taa", want.taa, "cell", cellOf(want.cell), "cascades", want.cascades,
+                                "clusters", want.clusters, "msaa", samplesOf(want.msaa), "taa", want.taa, "ao", want.ao, "ssr", want.ssr,
+                                "contact", want.contact, "probes", want.probes, "cell", cellOf(want.cell), "cascades", want.cascades,
                                 "size", want.width, want.height);
                     }
                     else if (want.width != built.width || want.height != built.height || !builtOk) {
@@ -833,14 +1024,19 @@ namespace yr::lab {
             /// 조합마다 N 프레임 뒤 세워졌는지(builtOk·꼴 같음) 봅니다. 막힌 조합(allowed 거짓 — UI 가 잠금)은 세지 않고 셉니다.
             /// 다 돌면 결과를 남기고 창을 닫습니다(못 세운 조합·디버그 알림이 있으면 종료 코드 1). false 면 이 프레임은 그만.
             bool cycleStep(uint32_t pw, uint32_t ph, Window& w) {
-                constexpr uint32_t COUNT = 2 * 4 * 2 * 4 * 2;   // 출력 × 그림자 × 클러스터 × MSAA × TAA
+                constexpr uint32_t COUNT = 2 * 4 * 2 * 4 * 2 * 16;   // 출력 × 그림자 × 클러스터 × MSAA × TAA × (AO·SSR·접촉·프로브)
                 auto combo = [&](uint32_t i) {
                     PathConfig c;
                     c.output = LabOutput(i % 2); i /= 2;
                     c.shadow = LabShadow(i % 4); i /= 4;
                     c.clusters = (i % 2) != 0; i /= 2;
                     c.msaa = LabMsaa(i % 4); i /= 4;
-                    c.taa = (i % 2) != 0;
+                    c.taa = (i % 2) != 0; i /= 2;
+                    c.ao = (i & 1) != 0;
+                    c.ssr = (i & 2) != 0;
+                    c.contact = (i & 4) != 0;
+                    c.probes = (i & 8) != 0;
+                    c.probeCell = built.probeCell;
                     c.cell = built.cell;
                     c.cascades = built.cascades;
                     c.width = pw;
@@ -885,6 +1081,10 @@ namespace yr::lab {
                 DebugParam::request<bool>(P_CLUSTERS, cycleWant.clusters);
                 DebugParam::request<LabMsaa>(P_MSAA, cycleWant.msaa);
                 DebugParam::request<bool>(P_TAA, cycleWant.taa);
+                DebugParam::request<bool>(P_AO, cycleWant.ao);
+                DebugParam::request<bool>(P_SSR, cycleWant.ssr);
+                DebugParam::request<bool>(P_CONTACT, cycleWant.contact);
+                DebugParam::request<bool>(P_PROBES, cycleWant.probes);
                 return true;
             }
 

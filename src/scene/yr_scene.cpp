@@ -2589,7 +2589,7 @@ namespace yr {
                         continue;
                     }
                     // 텍스처: 보통 = 아틀라스 [가림] [반사] [접촉], 프로브 = 아틀라스 irradiance 클립맵 12 [가림] [반사] [접촉]
-                    const Texture* textures[16];
+                    const Texture* textures[17];   // 많아야 아틀라스 1 + 프로브 아틀라스 1 + 클립맵 12 + 가림·반사·접촉 3(now·screenHandles 의 21 과 짝)
                     uint32_t textureCount = 0;
                     uint32_t textureSplits = 0;
                     textures[textureCount++] = &atlas;
