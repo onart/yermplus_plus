@@ -8,6 +8,8 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_json.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_array.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_string.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_text_convert.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_path.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_time.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_mutex.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_hash_map.cpp

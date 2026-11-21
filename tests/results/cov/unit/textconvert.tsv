@@ -1,0 +1,17 @@
+# testrec_cov=1	test=unit/textconvert	tree=b039cbbe31ffad4e6f39c593e28e7e63ea237a09	commit=fb919e790ce7aed18b7d85b0be4adbf6c85fbe3f
+# files=14
+path	kind	blob	hit	funcs
+src/core/yr_array.cpp	whole	d06ba57d770aa5ad510d5efe5ba4d50f326b36bb	-	-
+src/core/yr_array.h	whole	72d2d1e13393e4cc41001e127b0a986b2b07183c	-	-
+src/core/yr_cow.h	whole	50a5646631469a18843ccdec7ad2b086e4df134e	-	-
+src/core/yr_deep_copy.h	whole	adf8115df9cef0938f890a4f6ea5360813f2a3fc	-	-
+src/core/yr_engine_dll.h	whole	4acbdad71718aece81b21a2167473d4defa7e06b	-	-
+src/core/yr_log.cpp	whole	b5f226ebf28dea5824f228cd909f627fc60de95c	-	-
+src/core/yr_log.h	whole	12cbec7acbdc486e7b929cd133567aec0962f220	-	-
+src/core/yr_string.cpp	whole	4c0d569e9137b59403960880cee2412fc7768adb	-	-
+src/core/yr_string.h	whole	205573b2fd9c02e360fcb59544f2e227b2c9d8e9	-	-
+src/core/yr_text_convert.cpp	whole	bfb4ce3384813e93c9ee89a837dff8cd10f158b3	-	-
+src/core/yr_text_convert.h	whole	4a617e95092f8fc546986ae6b19c91c6d8f9c864	-	-
+src/core/yr_tmp.h	whole	bf82785b05799f4e4290e6bf74d24bf46768a786	-	-
+tests/unit/textconvert/build.bat	whole	4576a18b3fb94ccf687f4ee35709ffdf21c9802c	-	-
+tests/unit/textconvert/test_textconvert.cpp	whole	c961bb5b75709afd99d5b595a1a4e7d2ec98f8aa	-	-

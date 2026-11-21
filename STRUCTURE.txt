@@ -113,6 +113,20 @@ node CONTAINERS
   test  unit/containers
   contract unit/containers
 
+node TEXT_CONVERT
+  what  글 변환(UTF-8 ↔ 네이티브 ↔ wide ↔ 코드 포인트, WideString — spec-11 M0)
+  needs CONTAINERS LOG
+  file  src/core/yr_text_convert.h src/core/yr_text_convert.cpp
+  test  unit/textconvert
+  contract unit/textconvert
+
+node PATH
+  what  일반 경로(Path — 파싱·뿌리·성분·조립·정규화·성분 단위 접두·순서, spec-11 M0)
+  needs CONTAINERS
+  file  src/core/yr_path.h src/core/yr_path.cpp
+  test  unit/path
+  contract unit/path
+
 node HARDWARE
   what  CPU 기능 질의(SIMD 판 고르기)
   file  src/core/yr_hardware.h src/core/yr_hardware.cpp
