@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/deferred	platform=android	config=Debug
 # size=640x360	frames=10	tol=1	depth_tol=1e-06
-# allow=0	suite=3a30cf6b87e9	tree=da88435023eaa4f85470f91ac606e881cb661aa8	commit=89133fe7ff1a97552368c7292681cbcfb1db6fb8
-# dirty=1	device=SM_S918N	driver=adreno	ref_device=NVIDIA GeForce RTX 4070 SUPER
-# date=2026-11-15T19:32:37	build_s=msvc_vulkan:0,apk:3
+# allow=0	suite=3a30cf6b87e9	own=98603ee307c0	tree=939fe4d10ea9338811dcd82df1e9dfa6c65732c5
+# commit=a39390e4efab69db08bc6a4b5ea8b06fd12cd776	dirty=1	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-21T10:19:46	build_s=msvc_vulkan:0,apk:3	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	deferred_vulkan_f10	pass	0,0	2574,2620	0	same	97adbcdb342bd392	vulkan:within	1	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
-gles3	deferred_opengles3_f10	pass	0,0	873,935	0	same	dcb33b75110f6a9e	vulkan:within	1	0	new	da88435023ea	89133fe7ff1a+	2026-11-15
+vulkan	deferred_vulkan_f10	pass	0,0	2629,2511	0	same	97adbcdb342bd392	vulkan:within	1	0	same	939fe4d10ea9	a39390e4efab+	2026-11-21
+gles3	deferred_opengles3_f10	pass	0,0	1025,1048	0	same	dcb33b75110f6a9e	vulkan:within	1	0	same	939fe4d10ea9	a39390e4efab+	2026-11-21
