@@ -15,7 +15,9 @@ rem after chcp 65001, so a folder configured in another codepage gets no
 rem header dependencies at all. The English prefix is ASCII and never changes.
 rem VSLANG only works when the VS English language pack is installed; without
 rem it cl stays Korean, which is why build.bat (and testrec.py) also pin the
-rem console to 65001 for both configure and build.
+rem console to 65001 for both configure and build. The fix that does not rely
+rem on the caller is cmake/YrMsvcDeps.cmake: configure writes the prefix as
+rem 65001 bytes, and build.bat checks each folder before building.
 set "VSLANG=1033"
 
 rem ---------------------------------------------------------------- MSVC

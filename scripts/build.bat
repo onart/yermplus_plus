@@ -94,6 +94,7 @@ if not defined CMAKE_GENERATOR (
 if not exist "%YR_ROOT%\build\windows-%CFG%\CMakeCache.txt" (
     cmake --preset windows-%CFG% %WIN_GEN% || (set "RC=1" & goto :finish)
 )
+call :check_deps "%YR_ROOT%\build\windows-%CFG%" || (set "RC=1" & goto :finish)
 cmake --build "%YR_ROOT%\build\windows-%CFG%" --config %CONFIG% --target yerm_%BACKEND% || (set "RC=1" & goto :finish)
 echo [build] OK  %YR_ROOT%\build\windows-%CFG%\bin\%CONFIG%\yerm_%BACKEND%.exe
 set "RC=0" & goto :finish
@@ -144,9 +145,21 @@ if not errorlevel 1 set "TOOL_GEN=-G Ninja"
 cmake -S "%YR_ROOT%\tools\%~1" -B "%TOOL_BUILD%" %TOOL_GEN%
 if errorlevel 1 (endlocal & exit /b 1)
 :tool_configured
+call :check_deps "%TOOL_BUILD%"
+if errorlevel 1 (endlocal & exit /b 1)
 cmake --build "%TOOL_BUILD%" --config Release
 if errorlevel 1 (endlocal & exit /b 1)
 endlocal & exit /b 0
+
+rem ------------------------------------------------------------------ header deps check
+rem %1 = build folder. Stops when the /showIncludes prefix in its rules.ninja
+rem differs from what cl prints in this console: ninja would then record no
+rem header dependencies at all and skip rebuilding objects after a header
+rem change. It never reconfigures by itself; the message says how to.
+rem Folders that are not configured yet, or not MSVC + Ninja, pass.
+:check_deps
+cmake -DYR_DIR="%~1" -P "%YR_ROOT%\cmake\YrMsvcDeps.cmake"
+exit /b %errorlevel%
 
 rem ------------------------------------------------------------------
 :usage

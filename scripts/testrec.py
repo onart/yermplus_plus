@@ -378,7 +378,8 @@ def vcenv():
                 _vcenv[k] = v
         _vcenv['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'   # 이 PC 의 암묵 레이어(OBS·Steam 등)가 검증 오류를 냄
         # 컴파일러 메시지를 영어로(scripts/_env.bat 과 같음): 영어 접두어는 ASCII 라 코드 페이지와 무관. VS 영어 언어 팩이 없으면
-        # 듣지 않으므로 main() 이 콘솔 코드 페이지도 65001 로 고정함.
+        # 듣지 않으므로 main() 이 콘솔 코드 페이지도 65001 로 고정함. 근본 수리는 cmake/YrMsvcDeps.cmake(configure 가 65001 바이트로 적음)와
+        # 빌드 전 check_deps().
         _vcenv['VSLANG'] = '1033'
     return _vcenv
 
@@ -388,6 +389,21 @@ def sh(cmd, log_path=None, env=None, cwd=None):
     with open(log_path, 'w', encoding='utf-8', errors='replace') if log_path else open(os.devnull, 'w') as lf:
         p = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env or vcenv(), cwd=cwd)
     return p.returncode, time.time() - t0
+
+
+_deps_ok = set()
+
+
+def check_deps(bd):
+    """빌드 전 헤더 의존 접두어 검사(백로그 ND, cmake/YrMsvcDeps.cmake -P — scripts/build.bat 과 같음). rules.ninja 의 /showIncludes
+    접두어 바이트가 지금 콘솔에서 cl 이 찍는 것과 다르면 ninja 가 헤더 의존을 0 개로 적어 낡은 obj 로 지으므로 멈춤. 다시 configure 하지 않음."""
+    if bd in _deps_ok:
+        return
+    p = subprocess.run(['cmake', '-DYR_DIR=' + bd, '-P', os.path.join(ROOT, 'cmake', 'YrMsvcDeps.cmake')],
+                       capture_output=True, env=vcenv())
+    if p.returncode:
+        raise RuntimeError('헤더 의존 접두어 검사 실패: %s\n%s' % (bd, (p.stdout + p.stderr).decode('utf-8', 'replace').strip()))
+    _deps_ok.add(bd)
 
 
 def logdir():
@@ -405,6 +421,7 @@ def ensure_tools():
             rc, _ = sh(['cmake', '-S', os.path.join(ROOT, 'tools', t), '-B', bd, '-G', 'Ninja'], os.path.join(logdir(), 'tool_%s_cfg.log' % t))
             if rc:
                 raise RuntimeError('도구 구성 실패: %s' % t)
+        check_deps(bd)
         rc, _ = sh(['cmake', '--build', bd, '--config', 'Release'], os.path.join(logdir(), 'tool_%s.log' % t))
         if rc:
             raise RuntimeError('도구 빌드 실패: %s (build/testrec/logs/tool_%s.log)' % (t, t))
@@ -444,6 +461,7 @@ def configure(cov, tools):
 
 
 def build_target(bd, target):
+    check_deps(bd)
     rc, sec = sh(['cmake', '--build', bd, '--target', target], os.path.join(logdir(), 'build_%s_%s.log' % (os.path.basename(bd), target)))
     if rc:
         raise RuntimeError('빌드 실패: %s %s (build/testrec/logs)' % (os.path.basename(bd), target))

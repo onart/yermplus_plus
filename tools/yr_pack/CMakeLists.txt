@@ -19,6 +19,7 @@ if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
 endif()
 
 project(yr_pack LANGUAGES C CXX)
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/YrMsvcDeps.cmake)   # /showIncludes 접두어를 빌드(65001) 바이트로 — 백로그 ND
 
 get_property(_multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(_multi)
