@@ -5,6 +5,7 @@
 //
 //   Function<R(A...)>   람다·함수 포인터·함수 객체를 담음. 복사·이동 됨(담은 것이 복사돼야 함 — std::function 과 같음).
 //                       if (f) 로 비었는지. 빈 것을 부르면 정의되지 않음(먼저 검사).
+//                       멤버 포인터(&T::f)는 받지 않음 — f(args...) 로 부르므로. 람다로 감싸 넘김.
 //
 // 저장: 포인터 네 개(32 B, 64 비트) 안에 들고 정렬이 포인터 이하이며 이동이 noexcept 인 것은 객체 안에, 아니면 힙에 하나.
 // 호출은 연산 표(함수 포인터 넷)를 한 번 거칩니다. 규칙 19: 새 코드는 되도록 함수 포인터 + 문맥으로 — 이것은 상태를 붙잡는 콜백 자리용.
@@ -61,9 +62,9 @@ namespace yr {
         Function() noexcept = default;
         Function(std::nullptr_t) noexcept {}
         template<class F, class D = std::decay_t<F>,
-                 std::enable_if_t<!std::is_same_v<D, Function> && std::is_invocable_r_v<R, D&, A...>, int> = 0>
+                 std::enable_if_t<!std::is_same_v<D, Function> && !std::is_member_pointer_v<D> && std::is_invocable_r_v<R, D&, A...>, int> = 0>
         Function(F&& f) {
-            if constexpr (std::is_pointer_v<D> || std::is_member_pointer_v<D>) {
+            if constexpr (std::is_pointer_v<D>) {
                 if (!f) { return; }   // 빈 함수 포인터는 빈 Function
             }
             if constexpr (FITS<D>) { new (buf_) D(static_cast<F&&>(f)); }
@@ -102,7 +103,7 @@ namespace yr {
             return *this;
         }
         template<class F, class D = std::decay_t<F>,
-                 std::enable_if_t<!std::is_same_v<D, Function> && std::is_invocable_r_v<R, D&, A...>, int> = 0>
+                 std::enable_if_t<!std::is_same_v<D, Function> && !std::is_member_pointer_v<D> && std::is_invocable_r_v<R, D&, A...>, int> = 0>
         Function& operator=(F&& f) {
             *this = Function(static_cast<F&&>(f));
             return *this;

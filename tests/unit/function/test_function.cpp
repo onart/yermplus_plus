@@ -116,6 +116,15 @@ static_assert(!std::is_constructible_v<IntFn, int (*)(int, int)>);   // 시그�
 static_assert(!std::is_constructible_v<IntFn, int>);
 static_assert(std::is_constructible_v<Function<void(int)>, int (*)(int)>);   // void 반환은 결과를 버림
 static_assert(std::is_constructible_v<Function<long(int)>, int (*)(int)>);   // 반환 변환
+// 멤버 포인터는 받지 않음(invocable 이어도 — f(args...) 로 부르므로 받으면 C2064, 2026-11-18 이 시험이 찾음)
+struct MemberHost {
+    int v;
+    int get() const { return v; }
+};
+static_assert(std::is_invocable_r_v<int, int (MemberHost::*)() const, const MemberHost&>);
+static_assert(!std::is_constructible_v<Function<int(const MemberHost&)>, int (MemberHost::*)() const>);
+static_assert(!std::is_constructible_v<Function<int(const MemberHost&)>, int MemberHost::*>);
+static_assert(!std::is_assignable_v<Function<int(const MemberHost&)>&, int (MemberHost::*)() const>);
 
 // ---------------------------------------------------------------- 시험
 

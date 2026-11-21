@@ -17,6 +17,8 @@ namespace yr::detail {
     ///   Base cowShare() const noexcept;      같은 할당을 가리키는 상태 칸 사본(참조 수는 건드리지 않음 — Cow 가 올림).
     ///   void cowForget() noexcept;           해제하지 않고 빈 상태로(다른 소유자가 남았을 때).
     ///   Base clone() const;                  깊은 복사(새 할당, 참조 수 1).
+    ///   void swap(Base&) noexcept;           상태 칸 교환(Cow::swap 이 부름 — public 이어도 됨).
+    /// 그 밖에 기본·이동 생성, 이동 대입. begin·end·size·empty·operator[] 는 Cow 쪽 같은 이름을 부를 때만 있으면 됩니다.
     template<class Base>
     class Cow : private Base {
     public:
