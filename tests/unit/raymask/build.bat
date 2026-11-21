@@ -4,7 +4,7 @@ rem Ray shadow mask CPU model (spec-09d RTD-c) unit test. Header only (yr_raymas
 rem   build.bat           MSVC /O2, then run
 rem   build.bat asan      MSVC /fsanitize=address, then run
 rem   build.bat clang     clang-cl from the VS install, then run
-rem   build.bat ndk       Android NDK clang++ aarch64, compile only (no device run)
+rem   build.bat ndk       Android NDK clang++ aarch64 build: build only, run on the device with adb
 rem   build.bat mut       like release without running; used by the mutation runner with RAYMASK_SRC and MUT_OUT set
 rem Set RAYMASK_SRC to take test_raymask.cpp + yr_raymask_model.h from another directory (mutation copies: the quoted include
 rem looks beside the .cpp first, so the copy holds both).
@@ -45,6 +45,6 @@ exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -I"%RAYMASK_SRC%" -I"%~dp0." -c "%RAYMASK_SRC%\test_raymask.cpp" -o "%OUT%\test_raymask.o" || exit /b 1
-echo ndk compile OK
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Werror -static-libstdc++ -I"%RAYMASK_SRC%" -I"%~dp0." -o "%OUT%\test_raymask" "%RAYMASK_SRC%\test_raymask.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_map.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_log.cpp" -llog || exit /b 1
+echo ndk build OK: %OUT%\test_raymask
 exit /b 0

@@ -38,7 +38,7 @@ exit /b %ERRORLEVEL%
 
 :ndk
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O0 -g -Wall -Wextra -Werror -static-libstdc++ -DYR_PLATFORM_ANDROID -I"%ROOT%\src\core" -o "%OUT%\test_debugalert" "%~dp0test_debugalert.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" -llog || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O0 -g -Wall -Wextra -Werror -static-libstdc++ -DYR_PLATFORM_ANDROID -I"%ROOT%\src\core" -o "%OUT%\test_debugalert" "%~dp0test_debugalert.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" -llog || exit /b 1
 echo [debugalert] built %OUT%\test_debugalert
 exit /b 0
 

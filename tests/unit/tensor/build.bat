@@ -60,6 +60,6 @@ exit /b %ERRORLEVEL%
 :ndk
 if not exist "%OUT%\" mkdir "%OUT%"
 set "NDK=%LOCALAPPDATA%\Android\Sdk\ndk\27.3.13750724"
-"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -static-libstdc++ -DYR_INTERNAL -DYR_NO_LOG -I"%ROOT%\src\math" -o "%OUT%\test_tensor" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" || exit /b 1
+"%NDK%\toolchains\llvm\prebuilt\windows-x86_64\bin\clang++.exe" --target=aarch64-linux-android28 -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -static-libstdc++ -DYR_INTERNAL -DYR_NO_LOG -I"%ROOT%\src\math" -o "%OUT%\test_tensor" "%~dp0test_tensor.cpp" "%TENSOR_SRC%\yr_tensor.cpp" "%TENSOR_SRC%\yr_tensor_matmul.cpp" "%TENSOR_SRC%\yr_tensor_pool.cpp" "%ROOT%\src\core\yr_time.cpp" "%ROOT%\src\core\yr_hardware.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_array.cpp" || exit /b 1
 echo ndk build OK: %OUT%\test_tensor
 exit /b 0

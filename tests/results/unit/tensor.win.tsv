@@ -1,5 +1,5 @@
 # testrec=1	test=unit/tensor	platform=win	suite=0b2097eeb06b
-# own=ad3184f0fe7d	tree=cc623830d6588d858d0df878b2d2f9bd0321837a	commit=ba2e42d1ae2b94b98ea6165c3f604813b3bee38a	dirty=1
-# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-21T10:28:57	mut=-
+# own=2fa881d0850c	tree=47c0e7b621a08d68f5f5a285ba81cd5c9ea83843	commit=1eade24106fb4dde952a66b964ea6aac846686b6	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-21T10:32:51	mut=-
 result	exit	time_ms	tree	commit	date
-pass	0	4431	cc623830d658	ba2e42d1ae2b+	2026-11-21
+pass	0	4020	47c0e7b621a0	1eade24106fb+	2026-11-21
