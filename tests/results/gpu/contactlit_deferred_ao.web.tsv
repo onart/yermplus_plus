@@ -1,0 +1,8 @@
+# testrec=1	test=gpu/contactlit_deferred_ao	platform=web	config=Debug
+# size=256x144	frames=8	tol=0.0005	depth_tol=1e-06
+# allow=0	suite=013563c082c3	own=4a2b75a1ac40	tree=c18680dc06c69e80af3d994f5e91008274ccb8ad
+# commit=a1e6f80060815fd3c4e6c489603541c2c728f522	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# browser=msedge --headless=new	date=2026-11-21T11:45:32	build_s=msvc_vulkan:0,web_webgl:0,web_webgpu:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+webgl	contactlit_webgl_f8	pass	0,0	554,541	0	same	b69d7f3f127386db	vulkan:within	0.000244140625	0	new	c18680dc06c6	a1e6f8006081+	2026-11-21
+webgpu	-	nottested	-	-	-	-	-	notimpl	-	-	-	c18680dc06c6	a1e6f8006081+	2026-11-21
