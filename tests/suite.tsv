@@ -109,6 +109,7 @@ unit	log	-	-	-	-	-	-	-	-	바탕 LOG 자기 시험(contract, spec-23 §2-7)
 unit	shaderstrip	-	-	-	-	-	-	tools/yr_shaderc,tools/yr_pack	-	셰이더 블롭 벗기기·팩 나누기·곁 팩 붙이기 짝(spec-26 — 두 도구 실행 파일을 씀)
 unit	textconvert	-	-	-	-	-	-	-	-	바탕 TEXT_CONVERT 자기 시험(contract, spec-11 M0)
 unit	path	-	-	-	-	-	-	-	-	바탕 PATH 자기 시험(contract, spec-11 M0)
+unit	debugparam	-	-	-	-	-	-	-	-	Debug Parameter 표(spec-11 M1 — 켠 판·끈 판은 build.bat off 로 따로)
 gpu	lighting_cluster	-	-	0.002	0	0	-	-	block=lighting,env=YR_LIGHT_CLUSTERS=1,android_tol:0.01	forward+ 판(lighting 블록 + YR_LIGHT_CLUSTERS=1), 허용 차는 lighting 과 같음
 tool	capture	-	-	-	-	-	-	-	-	툴 캡처(T1~T3): 레이아웃 × 툴 백엔드 셋 두 번·vulkan 대조, stage·stagepick
 tool	hot_reload	-	-	-	-	-	-	-	-	툴 다시 읽기(T4), 백엔드 셋

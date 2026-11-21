@@ -79,6 +79,12 @@ namespace yr {
         static constexpr UiHintKind KIND = UiHintKind::COLOR;
     };
 
+    /// 범위를 든 값(spec-11 M1 — 슬라이더의 최소·최대·단계는 꼬리표가 아니라 값 타입이 듭니다). Debug Parameter 의 UiSlider 는
+    /// Ranged<int32_t·uint32_t·float> 에만 맞습니다(장 칸의 UiSlider 짝 규칙은 위 UiHintFits 그대로). step 0 이면 끊김 없음.
+    template<class T> struct Ranged {
+        T min, max, val, step;
+    };
+
     /// 트리거의 값 타입 자리(M 이 정함). 장 칸 형식에는 없습니다.
     struct UiTriggerValue {};
 

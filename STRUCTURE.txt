@@ -127,6 +127,12 @@ node PATH
   test  unit/path
   contract unit/path
 
+node DEBUG_PARAM
+  what  Debug Parameter 표(DebugParam — 경로 키·타입 지우기·콜백 티켓·트리거·drop·바꾸기 반영·훑기, spec-11 M1)·열거형 이름(magic_enum)
+  needs PATH CONTAINERS FUNCTION META LOG UPDATE ALGORITHM UI_HINT MAGIC_ENUM
+  file  src/core/yr_debug_param.h src/core/yr_debug_param.cpp src/core/yr_debug_param_enum.h
+  test  unit/debugparam
+
 node HARDWARE
   what  CPU 기능 질의(SIMD 판 고르기)
   file  src/core/yr_hardware.h src/core/yr_hardware.cpp
@@ -901,6 +907,10 @@ node ZSTD
   file  externals/zstd/**
 node NLOHMANN_JSON
   file  externals/nlohmann_json/**
+node MAGIC_ENUM
+  what  magic_enum v0.9.8(enum 이름 — Debug Parameter 드롭다운)
+  file  externals/magic_enum/**
+
 node CGLTF
   file  externals/cgltf/**
 node MESHOPTIMIZER

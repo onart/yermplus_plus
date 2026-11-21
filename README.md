@@ -302,6 +302,7 @@ scripts\gputest_android.bat shadow 640x360 6  # adb install → am start(--es yr
 | `cgltf`         | v1.15 태그 tar.gz(sha256 84e35209…)의 `cgltf.h`, `LICENSE`(MIT). glTF 가져오기 도구 전용 |
 | `meshoptimizer` | v1.3 태그 tar.gz(sha256 ca4f47d4…)의 `src/` 전부, `LICENSE.md`(MIT). glTF 가져오기 도구 전용 |
 | `mikktspace`    | 릴리스가 없어 master 3e895b4(2020-03-25) tar.gz(sha256 aeba65dd…)의 `mikktspace.c`·`.h`(zlib, 머리에 조건). glTF 가져오기 도구 전용 |
+| `magic_enum`    | v0.9.8 태그의 `include/magic_enum/magic_enum.hpp`(sha256 5130d883…)·`LICENSE`(MIT). Debug Parameter 의 enum 드롭다운 이름(yr_debug_param_enum.h 만 넣음) |
 
 셰이더 도구 전용 다섯과 glTF 도구 전용 셋은 엔진에 링크되지 않습니다. D3D 블롭은 Windows SDK 의 FXC·DXC 를 씁니다(벤더링 안 함).
 

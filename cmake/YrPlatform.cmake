@@ -146,3 +146,12 @@ endif()
 if(NOT YERM_LOG)
     target_compile_definitions(yr_common INTERFACE YR_NO_LOG)
 endif()
+
+# Debug Parameter(spec-11 Q4): AUTO 는 정의를 넣지 않고 헤더가 NDEBUG 로 고름(Debug 켬·Release 끔).
+if(YERM_DEBUG_PARAM STREQUAL "ON")
+    target_compile_definitions(yr_common INTERFACE YR_DEBUG_PARAM=1)
+elseif(YERM_DEBUG_PARAM STREQUAL "OFF")
+    target_compile_definitions(yr_common INTERFACE YR_DEBUG_PARAM=0)
+elseif(NOT YERM_DEBUG_PARAM STREQUAL "AUTO")
+    message(FATAL_ERROR "YERM_DEBUG_PARAM 은 AUTO·ON·OFF 중 하나입니다: ${YERM_DEBUG_PARAM}")
+endif()
