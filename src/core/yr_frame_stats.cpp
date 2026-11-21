@@ -1,4 +1,5 @@
 #include "yr_frame_stats.h"
+#include "yr_algorithm.h"
 
 namespace yr::detail {
 
@@ -67,12 +68,21 @@ namespace yr::detail {
         s.frameTime = Duration::ns(sumWork / n);
         s.waitTime = Duration::ns((sumInterval - sumWork) / n);
         if (fenceCount) { s.fenceWaitTime = Duration::ns(sumFence / static_cast<int64_t>(fenceCount)); }
+        // 최대와 백분위(최근 순위): 프레임 시간을 복사해 nthElement 두 번 — 90 자리 뒤쪽은 그보다 작지 않으므로 99 는 그 뒤에서만 찾음
+        static thread_local int64_t work[CAPACITY];
         int64_t mx = 0;
         for (size_t i = 0; i < count; ++i) {
             const int64_t wk = frames[(head + i) % CAPACITY].work;
+            work[i] = wk;
             if (wk > mx) { mx = wk; }
         }
         s.maxFrameTime = Duration::ns(mx);
+        const size_t k90 = (count * 90 + 99) / 100 - 1;
+        const size_t k99 = (count * 99 + 99) / 100 - 1;
+        yr::nthElement(work, work + k90, work + count);
+        s.p90FrameTime = Duration::ns(work[k90]);
+        yr::nthElement(work + k90, work + k99, work + count);
+        s.p99FrameTime = Duration::ns(work[k99]);
         return s;
     }
 }

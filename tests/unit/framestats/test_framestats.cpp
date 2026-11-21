@@ -36,6 +36,33 @@ int main() {
         const FrameStats s = w0.stats();   // 빈 창
         CHECK(s.fps == 0 && s.frameTime.nanoseconds() == 0 && s.waitTime.nanoseconds() == 0 && s.maxFrameTime.nanoseconds() == 0);
         CHECK(s.fenceWaitTime.nanoseconds() < 0);
+        CHECK(s.p90FrameTime.nanoseconds() == 0 && s.p99FrameTime.nanoseconds() == 0);
+    }
+    {
+        // 백분위(최근 순위 — 오름차순 ⌈p·n/100⌉ 번째): 하나면 그것, 1..100 us 백 개면 90·99 us, 뒤섞은 1..10 ms 열 개면 9·10 ms
+        static FrameWindow w;
+        w.push(ms(5), ms(5), ms(1));
+        CHECK(w.stats().p90FrameTime == ms(4) && w.stats().p99FrameTime == ms(4));
+        static FrameWindow w2;
+        Duration t{};
+        for (int i = 100; i >= 1; --i) { t += us(i); w2.push(t, us(i), {}); }
+        const FrameStats s2 = w2.stats();
+        CHECK(s2.p90FrameTime == us(90));
+        CHECK(s2.p99FrameTime == us(99));
+        CHECK(s2.maxFrameTime == us(100));
+        static FrameWindow w3;
+        const int order[10] = { 7, 2, 10, 4, 1, 9, 3, 8, 6, 5 };
+        Duration t3{};
+        for (int i = 0; i < 10; ++i) { t3 += ms(order[i]); w3.push(t3, ms(order[i]), {}); }
+        CHECK(w3.stats().p90FrameTime == ms(9));
+        CHECK(w3.stats().p99FrameTime == ms(10));
+        // 대기는 빼고 셈: 간격 20 ms·대기 15 ms 아홉 개 + 간격 10 ms·대기 0 하나 → 프레임 시간 5 ms 아홉·10 ms 하나
+        static FrameWindow w4;
+        Duration t4{};
+        for (int i = 0; i < 9; ++i) { t4 += ms(20); w4.push(t4, ms(20), ms(15)); }
+        t4 += ms(10); w4.push(t4, ms(10), {});
+        CHECK(w4.stats().p90FrameTime == ms(5));
+        CHECK(w4.stats().p99FrameTime == ms(10));
     }
     {
         // 60 fps, 대기 10 ms: 프레임 시간 = 간격 − 대기
@@ -89,11 +116,14 @@ int main() {
         CHECK(near(s.fps, 55.0f / 1.0f, 0.01f));
         CHECK(s.maxFrameTime == ms(100));
         CHECK(s.frameTime == ns((5 * 100'000'000LL + 50 * 10'000'000LL) / 55));
+        CHECK(s.p90FrameTime == ms(10));    // 55 개 중 10 ms 쉰·100 ms 다섯: 90 은 ⌈49.5⌉ = 50 번째(10 ms), 99 는 ⌈54.45⌉ = 55 번째
+        CHECK(s.p99FrameTime == ms(100));
         // 0.5 초 더 지나면 100 ms 프레임은 다 빠짐
         run(w, &t, 50, ms(10), {});
         const FrameStats s2 = w.stats();
         CHECK(near(s2.fps, 100.0f, 0.01f));
         CHECK(s2.maxFrameTime == ms(10));
+        CHECK(s2.p90FrameTime == ms(10) && s2.p99FrameTime == ms(10));
     }
     {
         // 경계에 딱: 끝 = 마지막 − 1 초인 프레임은 빠지고, 1 ns 안쪽이면 남음
@@ -147,6 +177,7 @@ int main() {
         CHECK(s.frameTime == us(75));
         CHECK(s.waitTime == us(25));
         CHECK(s.maxFrameTime == us(100));
+        CHECK(s.p90FrameTime == us(100) && s.p99FrameTime == us(100));   // 반은 50 us, 반은 100 us
         // 가득 찬 뒤 느려지면 창 시간으로 다시 빠짐
         run(w, &t, 200, ms(10), {});
         const FrameStats s2 = w.stats();

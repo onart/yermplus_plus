@@ -28,6 +28,9 @@ namespace yr {
         Duration waitTime{};
         /// 창 안 가장 긴 프레임 시간(대기 뺌).
         Duration maxFrameTime{};
+        /// 창 안 프레임 시간(대기 뺌)의 90·99 백분위(최근 순위 — 오름차순 ⌈p·n/100⌉ 번째, 사용자 2026-11-21 spec-27). 묻는 순간 창을 복사해 셉니다.
+        Duration p90FrameTime{};
+        Duration p99FrameTime{};
         /// 평균 프레임 슬롯 펜스 대기(프레임 시간 안에 든 것). 음수 = 재지 않음(이 백엔드는 펜스를 기다리지 않음 — 창에 잰 프레임이 없음).
         Duration fenceWaitTime = Duration::ns(-1);
     };
