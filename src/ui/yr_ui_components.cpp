@@ -352,9 +352,63 @@ namespace yr::ui {
         Button::drawContent(list);
     }
 
+    // ---- ValueFormat ----
+
+    void ValueFormat::read(const Element& e) {
+        *this = ValueFormat();
+        bool found = false;
+        for (const char* name : { "precision", "scientific-above", "prefix", "suffix", "percent" }) {
+            const StringView n = name;
+            const StringView v = e.property(n, &found);
+            if (!found) { continue; }
+            bool bad = false;
+            float f = 0;
+            if (n == "precision") {
+                bad = !Values::parseFloat(v, &f) || f < 0 || f > 9 || f != std::floor(f);
+                if (!bad) {
+                    precision = int(f);
+                    hasPrecision = true;
+                }
+            }
+            else if (n == "scientific-above") {
+                bad = !Values::parseFloat(v, &f) || !(f >= 0);
+                if (!bad) { scientificAbove = f; }
+            }
+            else if (n == "prefix") { prefix.assign(v.data(), v.size()); }
+            else if (n == "suffix") { suffix.assign(v.data(), v.size()); }
+            else if (n == "percent") {
+                if (v == "true") { percent = true; }
+                else if (v == "false") { percent = false; }
+                else { bad = true; }
+            }
+            if (bad) { LOGWITH("ui: bad value", e.type(), e.id(), n, v); }
+        }
+    }
+
+    void ValueFormat::writeNumber(float v, String* out) const {
+        char buf[64];
+        // |값| > scientific-above 는 지수 표기(number 와 같은 규칙)
+        if (scientificAbove == 0 || std::fabs(v) > scientificAbove) { std::snprintf(buf, sizeof(buf), "%.*e", precision, double(v)); }
+        else { std::snprintf(buf, sizeof(buf), "%.*f", precision, double(v)); }
+        out->assign(StringView(buf));
+    }
+
+    void ValueFormat::write(float v, float min, float max, String* out) const {
+        String number;
+        if (percent) {
+            writeNumber(max > min ? (v - min) / (max - min) * 100.0f : 0.0f, &number);
+            number.pushBack('%');
+        }
+        else { writeNumber(v, &number); }
+        out->assign(prefix.view());
+        out->append(number.view());
+        out->append(suffix.view());
+    }
+
     // ---- Slider ----
 
     void Slider::onPropertiesResolved() {
+        Text::onPropertiesResolved();
         bool found = false;
         min_ = 0;
         max_ = 1;
@@ -363,8 +417,12 @@ namespace yr::ui {
         hasFillColor_ = hasThumbColor_ = false;
         fillAtlas_ = thumbAtlas_ = nullptr;
         fillRegion_ = thumbRegion_ = nullptr;
+        place_ = ValuePlace::END;
+        show_ = ValueShow::ALWAYS;
+        valueWidth_ = 48;
         const Document* doc = root() ? root()->document() : nullptr;
-        for (const char* name : { "min", "max", "step", "thumb-width", "fill-color", "thumb-color", "fill-image", "thumb-image" }) {
+        for (const char* name : { "min", "max", "step", "thumb-width", "fill-color", "thumb-color", "fill-image", "thumb-image", "value-place", "value-show",
+                                  "value-width" }) {
             const StringView n = name;
             const StringView v = property(n, &found);
             if (!found) { continue; }
@@ -374,8 +432,20 @@ namespace yr::ui {
                 if (Values::parseFloat(v, &f)) { (n == "min" ? min_ : max_) = f; }
                 else { bad = true; }
             }
-            else if (n == "step" || n == "thumb-width") {
-                if (Values::parseFloat(v, &f) && f >= 0) { (n == "step" ? step_ : thumbWidth_) = f; }
+            else if (n == "step" || n == "thumb-width" || n == "value-width") {
+                if (Values::parseFloat(v, &f) && f >= 0) { (n == "step" ? step_ : n == "thumb-width" ? thumbWidth_ : valueWidth_) = f; }
+                else { bad = true; }
+            }
+            else if (n == "value-place") {
+                if (v == "thumb") { place_ = ValuePlace::THUMB; }
+                else if (v == "inside") { place_ = ValuePlace::INSIDE; }
+                else if (v == "end") { place_ = ValuePlace::END; }
+                else { bad = true; }
+            }
+            else if (n == "value-show") {
+                if (v == "always") { show_ = ValueShow::ALWAYS; }
+                else if (v == "active") { show_ = ValueShow::ACTIVE; }
+                else if (v == "never") { show_ = ValueShow::NEVER; }
                 else { bad = true; }
             }
             else if (n == "fill-color" || n == "thumb-color") {
@@ -410,6 +480,13 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
+        format_.read(*this);
+        // precision 이 없고 step 이 정수면 정수로(spec-28 축 2).
+        if (!format_.hasPrecision && step_ > 0 && step_ == std::floor(step_)) { format_.precision = 0; }
+        // 값 글은 한 줄, 세로 가운데, thumb·inside 는 가로 가운데(end 는 text-align 그대로).
+        options_.wrap = false;
+        options_.verticalAlign = TextVerticalAlign::MIDDLE;
+        if (place_ != ValuePlace::END) { options_.horizontalAlign = TextHorizontalAlign::CENTER; }
         const StringView v = property("value", &found);
         if (v != valueText_) {
             valueText_.assign(v.data(), v.size());
@@ -419,6 +496,12 @@ namespace yr::ui {
             else { LOGWITH("ui: bad value", type(), id(), "value", v); }
         }
         setValue(value_);
+        reformat();
+    }
+
+    void Slider::reformat() {
+        format_.write(value_, min_, max_, &formatted_);
+        setShownOverride(formatted_);
     }
 
     void Slider::setValue(float value) {
@@ -431,7 +514,23 @@ namespace yr::ui {
         if (!std::isfinite(v)) { v = min_; }
         if (v == value_) { return; }
         value_ = v;
+        reformat();
         markDrawDirty();
+    }
+
+    void Slider::measureContent(float availWidth, float availHeight, float* width, float* height) {
+        Text::measureContent(availWidth, availHeight, width, height);
+        *width = place_ == ValuePlace::END ? valueWidth_ : 0.0f;
+    }
+
+    bool Slider::arrangeChildren(const Rect& content) {
+        if (!field_) { return false; }
+        if (place_ == ValuePlace::END) {
+            const float w = yr::min(valueWidth_, content.width);
+            arrangeChild(field_, Rect{ content.x + content.width - w, content.y, w, content.height });
+        }
+        else { arrangeChild(field_, content); }
+        return true;
     }
 
     void Slider::drawContent(DrawList* list) const {
@@ -441,7 +540,10 @@ namespace yr::ui {
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
         const float bx = rc.x + pd.left * s, by = rc.y + pd.top * s;
-        const float bw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float cw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        // end 면 막대는 오른쪽 칸을 뺀 너비.
+        const float cell = place_ == ValuePlace::END ? yr::min(valueWidth_ * s, cw) : 0.0f;
+        const float bw = cw - cell;
         const float thumbW = thumbWidth_ < 0 ? bh : thumbWidth_ * s;
         const float travel = yr::max(0.0f, bw - thumbW);
         const float t = max_ > min_ ? (value_ - min_) / (max_ - min_) : 0.0f;
@@ -462,52 +564,176 @@ namespace yr::ui {
             list->add(*this, q);
         }
         if (thumbRegion_) { list->addRegion(*this, thumb, *thumbAtlas_, *thumbRegion_, s, 0xFFFFFFFFu); }
+        // 값 글(입력 중에는 input 이 대신).
+        const bool active = hasClass("hover") || hasClass("pressed");
+        if (field_ || fontCount_ == 0 || show_ == ValueShow::NEVER || (show_ == ValueShow::ACTIVE && !active)) { return; }
+        Rect box{ bx + bw, by, cell, bh };
+        if (place_ == ValuePlace::INSIDE) { box = Rect{ bx, by, bw, bh }; }
+        else if (place_ == ValuePlace::THUMB) { box = Rect{ tx + thumbW * 0.5f - cw, by, cw * 2.0f, bh }; }
+        if (!layoutText(box.width, box.height)) { return; }
+        float x = box.x, y = box.y;
+        if (!sdf_) {
+            x = std::round(x);
+            y = std::round(y);
+        }
+        list->addGlyphs(*this, layout_, fonts_, fontCount_, x, y, color_);
+    }
+
+    void Slider::beginEdit() {
+        Root* r = root();
+        if (field_ || !r) { return; }
+        TextField* f = dynamic_cast<TextField*>(addChild("input"));
+        if (!f) { YR_DEBUG_ALERT("Slider: no input in the registry"); return; }
+        String number;
+        format_.writeNumber(value_, &number);
+        f->addClass("value-input");
+        f->setProperty("text", number.view());
+        f->setProperty("focusable", "true");
+        // 입력칸의 이벤트를 먼저 받음: 확정·취소, 입력 중 글 바뀜(CHANGE·SUBMIT)은 바깥에 보이지 않게 먹음(number 와 같은 꼴).
+        f->setEventHandler([this](Element&, const Event& ev) {
+            if (!field_) { return false; }
+            if (ev.type == EventType::BLUR) {
+                finishEdit(true);
+                return false;
+            }
+            if (ev.type == EventType::SUBMIT) {
+                finishEdit(true);
+                return true;
+            }
+            if (ev.type == EventType::KEY && ev.key == Key::ESCAPE && ev.down) {
+                finishEdit(false);
+                return true;
+            }
+            return ev.type == EventType::CHANGE;
+        });
+        field_ = f;
+        addClass("editing");
+        markDrawDirty();
+        r->setFocus(f);
+    }
+
+    void Slider::finishEdit(bool commit) {
+        TextField* f = field_;
+        if (!f) { return; }
+        field_ = nullptr;   // BLUR 핸들러가 다시 부르지 않게
+        Root* r = root();
+        const float old = value_;
+        if (commit) {
+            const String text(f->text());
+            char* end = nullptr;
+            const double d = std::strtod(text.cStr(), &end);
+            while (end && (*end == ' ' || *end == '\t')) { ++end; }
+            if (!text.empty() && end && *end == '\0') { setValue(float(d)); }
+        }
+        if (r && r->focus() == f) { r->setFocus(this); }
+        removeChild(f);
+        removeClass("editing");
+        markDrawDirty();
+        if (value_ != old) {
+            Event ev;
+            ev.type = EventType::CHANGE;
+            ev.value = value_;
+            emit(ev);
+        }
     }
 
     bool Slider::onEvent(const Event& event) {
         if (event.type == EventType::POINTER_ENTER) {
             if (enabled()) { addClass("hover"); }
+            markDrawDirty();
             return false;
         }
         if (event.type == EventType::POINTER_LEAVE) {
             removeClass("hover");
+            markDrawDirty();
             return false;
         }
         if (event.type == EventType::POINTER_CANCEL) {
             if (dragging_ && event.pointer == pointer_) {
                 dragging_ = false;
+                longPress_ = false;
                 removeClass("pressed");
             }
             return false;
         }
-        if (!enabled()) { return false; }
+        if (!enabled() || field_) { return false; }
+        const Root* r = root();
         const float old = value_;
         if (event.type == EventType::NAVIGATE) {
-            if (event.target != this || (event.navigation != Navigation::LEFT && event.navigation != Navigation::RIGHT)) { return false; }
+            if (event.target != this) { return false; }
+            if (event.navigation == Navigation::CONFIRM) {
+                beginEdit();
+                return true;
+            }
+            if (event.navigation != Navigation::LEFT && event.navigation != Navigation::RIGHT) { return false; }
             const float step = step_ > 0 ? step_ : (max_ - min_) * 0.1f;
             setValue(value_ + (event.navigation == Navigation::RIGHT ? step : -step));
         }
         else if (event.type == EventType::POINTER_DOWN || event.type == EventType::POINTER_MOVE || event.type == EventType::POINTER_UP) {
+            vec2 l{};
+            const bool local = r && toLocal(event.pos, &l);
+            const float s = r ? r->scale() : 1.0f;
+            const Rect& rc = rect();
+            const Edges& pd = layout().padding;
+            const float bx = rc.x + pd.left * s;
+            const float cw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+            const float cell = place_ == ValuePlace::END ? yr::min(valueWidth_ * s, cw) : 0.0f;
+            const float bw = cw - cell;
             if (event.type == EventType::POINTER_DOWN) {
                 if (event.target != this) { return false; }
+                // end 칸을 누름 → 입력 모드(끌기 아님).
+                if (place_ == ValuePlace::END && local && l.x >= bx + bw) {
+                    beginEdit();
+                    return true;
+                }
+                const double now = TimePoint::now().sinceEpoch().seconds();
+                // 마우스: 0.4 초 안에 두 번 누르면 입력 모드.
+                if (event.pointer < 0) {
+                    if (lastPress_ >= 0 && now - lastPress_ < 0.4) {
+                        lastPress_ = -1;
+                        beginEdit();
+                        return true;
+                    }
+                    lastPress_ = now;
+                }
+                // 터치: 길게 누르기 후보(뗄 때 봄).
+                else {
+                    longPress_ = true;
+                    pressTime_ = now;
+                    pressPos_ = event.pos;
+                    pressValue_ = value_;
+                }
                 dragging_ = true;
                 pointer_ = event.pointer;
                 addClass("pressed");
+                markDrawDirty();
             }
             if (!dragging_ || event.pointer != pointer_) { return false; }
+            if (longPress_ && event.type == EventType::POINTER_MOVE) {
+                const float dx = event.pos.x - pressPos_.x, dy = event.pos.y - pressPos_.y;
+                if (dx * dx + dy * dy > 36.0f * s * s) { longPress_ = false; }
+            }
             if (event.type == EventType::POINTER_UP) {
                 dragging_ = false;
                 removeClass("pressed");
+                markDrawDirty();
+                if (longPress_ && TimePoint::now().sinceEpoch().seconds() - pressTime_ >= 0.5) {
+                    longPress_ = false;
+                    // 누른 자리로 옮긴 값은 되돌림.
+                    setValue(pressValue_);
+                    if (value_ != old) {
+                        Event ev;
+                        ev.type = EventType::CHANGE;
+                        ev.value = value_;
+                        emit(ev);
+                    }
+                    beginEdit();
+                    return true;
+                }
+                longPress_ = false;
                 return true;
             }
-            const Root* r = root();
-            vec2 l;
-            if (r && toLocal(event.pos, &l)) {
-                const float s = r->scale();
-                const Rect& rc = rect();
-                const Edges& pd = layout().padding;
-                const float bx = rc.x + pd.left * s;
-                const float bw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+            if (local) {
                 const float thumbW = thumbWidth_ < 0 ? bh : thumbWidth_ * s;
                 const float travel = bw - thumbW;
                 const float t = travel > 0 ? yr::min(yr::max((l.x - bx - thumbW * 0.5f) / travel, 0.0f), 1.0f) : 0.0f;
@@ -527,14 +753,18 @@ namespace yr::ui {
     // ---- Progress ----
 
     void Progress::onPropertiesResolved() {
+        Text::onPropertiesResolved();
         bool found = false;
         min_ = 0;
         max_ = 1;
         hasFillColor_ = false;
         fillAtlas_ = nullptr;
         fillRegion_ = nullptr;
+        place_ = ValuePlace::INSIDE;
+        show_ = ValueShow::ALWAYS;
+        valueWidth_ = 48;
         const Document* doc = root() ? root()->document() : nullptr;
-        for (const char* name : { "min", "max", "fill-color", "fill-image" }) {
+        for (const char* name : { "min", "max", "fill-color", "fill-image", "value-place", "value-show", "value-width" }) {
             const StringView n = name;
             const StringView v = property(n, &found);
             if (!found) { continue; }
@@ -542,6 +772,22 @@ namespace yr::ui {
             float f = 0;
             if (n == "min" || n == "max") {
                 if (Values::parseFloat(v, &f)) { (n == "min" ? min_ : max_) = f; }
+                else { bad = true; }
+            }
+            else if (n == "value-width") {
+                if (Values::parseFloat(v, &f) && f >= 0) { valueWidth_ = f; }
+                else { bad = true; }
+            }
+            else if (n == "value-place") {
+                if (v == "thumb") { place_ = ValuePlace::THUMB; }
+                else if (v == "inside") { place_ = ValuePlace::INSIDE; }
+                else if (v == "end") { place_ = ValuePlace::END; }
+                else { bad = true; }
+            }
+            else if (n == "value-show") {
+                if (v == "always") { show_ = ValueShow::ALWAYS; }
+                else if (v == "active") { show_ = ValueShow::ACTIVE; }
+                else if (v == "never") { show_ = ValueShow::NEVER; }
                 else { bad = true; }
             }
             else if (n == "fill-color") {
@@ -564,6 +810,12 @@ namespace yr::ui {
             }
             if (bad) { LOGWITH("ui: bad value", type(), id(), n, v); }
         }
+        format_.read(*this);
+        // 백분율은 precision 이 없으면 정수로.
+        if (!format_.hasPrecision && format_.percent) { format_.precision = 0; }
+        options_.wrap = false;
+        options_.verticalAlign = TextVerticalAlign::MIDDLE;
+        if (place_ != ValuePlace::END) { options_.horizontalAlign = TextHorizontalAlign::CENTER; }
         const StringView v = property("value", &found);
         if (v != valueText_) {
             valueText_.assign(v.data(), v.size());
@@ -573,6 +825,12 @@ namespace yr::ui {
             else { LOGWITH("ui: bad value", type(), id(), "value", v); }
         }
         setValue(value_);
+        reformat();
+    }
+
+    void Progress::reformat() {
+        format_.write(value_, min_, max_, &formatted_);
+        setShownOverride(formatted_);
     }
 
     void Progress::setValue(float value) {
@@ -580,7 +838,25 @@ namespace yr::ui {
         if (!std::isfinite(v)) { v = min_; }
         if (v == value_) { return; }
         value_ = v;
+        reformat();
         markDrawDirty();
+    }
+
+    void Progress::measureContent(float availWidth, float availHeight, float* width, float* height) {
+        Text::measureContent(availWidth, availHeight, width, height);
+        *width = place_ == ValuePlace::END ? valueWidth_ : 0.0f;
+    }
+
+    bool Progress::onEvent(const Event& event) {
+        if (event.type == EventType::POINTER_ENTER) {
+            addClass("hover");
+            markDrawDirty();
+        }
+        else if (event.type == EventType::POINTER_LEAVE) {
+            removeClass("hover");
+            markDrawDirty();
+        }
+        return false;
     }
 
     void Progress::drawContent(DrawList* list) const {
@@ -589,9 +865,12 @@ namespace yr::ui {
         const float s = r->scale();
         const Rect& rc = rect();
         const Edges& pd = layout().padding;
-        const float bw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float bx = rc.x + pd.left * s, by = rc.y + pd.top * s;
+        const float cw = yr::max(0.0f, rc.width - (pd.left + pd.right) * s), bh = yr::max(0.0f, rc.height - (pd.top + pd.bottom) * s);
+        const float cell = place_ == ValuePlace::END ? yr::min(valueWidth_ * s, cw) : 0.0f;
+        const float bw = cw - cell;
         const float t = max_ > min_ ? (value_ - min_) / (max_ - min_) : 0.0f;
-        const Rect fill{ rc.x + pd.left * s, rc.y + pd.top * s, bw * t, bh };
+        const Rect fill{ bx, by, bw * t, bh };
         if (hasFillColor_) {
             Quad q;
             q.rect = fill;
@@ -599,6 +878,17 @@ namespace yr::ui {
             list->add(*this, q);
         }
         if (fillRegion_) { list->addRegion(*this, fill, *fillAtlas_, *fillRegion_, s, 0xFFFFFFFFu); }
+        if (fontCount_ == 0 || show_ == ValueShow::NEVER || (show_ == ValueShow::ACTIVE && !hasClass("hover"))) { return; }
+        Rect box{ bx + bw, by, cell, bh };
+        if (place_ == ValuePlace::INSIDE) { box = Rect{ bx, by, bw, bh }; }
+        else if (place_ == ValuePlace::THUMB) { box = Rect{ bx + bw * t - cw, by, cw * 2.0f, bh }; }
+        if (!layoutText(box.width, box.height)) { return; }
+        float x = box.x, y = box.y;
+        if (!sdf_) {
+            x = std::round(x);
+            y = std::round(y);
+        }
+        list->addGlyphs(*this, layout_, fonts_, fontCount_, x, y, color_);
     }
 
     // ---- ScrollList ----

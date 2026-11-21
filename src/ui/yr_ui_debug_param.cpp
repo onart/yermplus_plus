@@ -13,6 +13,7 @@
 #include "yr_ui_components.h"
 #include "yr_ui_element.h"
 #include "yr_ui_root.h"
+#include "yr_ui_values.h"
 
 namespace yr {
 
@@ -48,8 +49,9 @@ namespace yr {
             /// 값 성분(벡터는 칸마다, 색은 채널마다).
             ui::Element* widget[4] = {};
             uint32_t widgets = 0;
-            /// 슬라이더 값 글·색 미리보기.
+            /// 색 미리보기(panel)와 16진 줄(input).
             ui::Element* extra = nullptr;
+            ui::Element* hex = nullptr;
             Snap shown;
             Snap requested;
             int pending = 0;
@@ -221,7 +223,6 @@ namespace yr {
                 w->setProperty("step", buf);
                 l.widget[0] = w;
                 l.widgets = 1;
-                l.extra = make(l.row, "text", "dp-value");
             }
             else if (l.kind == UiHintKind::INPUT) {
                 const uint32_t n = l.type == typeId<vec2>() ? 2 : l.type == typeId<vec3>() ? 3 : l.type == typeId<vec4>() ? 4 : 1;
@@ -258,10 +259,11 @@ namespace yr {
                 l.widgets = 1;
             }
             else if (l.kind == UiHintKind::COLOR) {
+                // 채널은 0~1 선형(표에 담기는 값, 소수 3 자리 — slider 기본), 값 글은 오른쪽 끝 칸(slider 기본).
                 for (uint32_t i = 0; i < 4; ++i) {
                     ui::Element* w = make(l.row, "slider", "dp-slider");
                     w->setProperty("focusable", "true");
-                    fallback(w, "width", "60");
+                    fallback(w, "width", "110");
                     fallback(w, "height", "16");
                     w->setProperty("min", "0");
                     w->setProperty("max", "1");
@@ -271,6 +273,29 @@ namespace yr {
                 l.extra = make(l.row, "panel", "dp-color-preview");
                 fallback(l.extra, "width", "24");
                 fallback(l.extra, "height", "16");
+                // 미리보기 옆 #RRGGBBAA(sRGB — 보이는 색과 맞음). 눌러 입력: Enter·포커스 잃음에 읽어 선형으로 네 채널에(못 읽으면 되돌림).
+                l.hex = make(l.row, "input", "dp-color-hex");
+                l.hex->setProperty("focusable", "true");
+                fallback(l.hex, "width", "90");
+                l.hex->setEventHandler([lp](ui::Element& self, const ui::Event& ev) {
+                    if ((ev.type != ui::EventType::SUBMIT && ev.type != ui::EventType::BLUR) || ev.target != &self) { return false; }
+                    float c[4];
+                    const StringView t = static_cast<ui::TextField&>(self).text();
+                    if ((t.size() == 7 || t.size() == 9) && ui::Values::parseColor(t, c)) {
+                        Snap next = lp->pending > 0 ? lp->requested.clone() : lp->shown.clone();
+                        for (int k = 0; k < 3; ++k) {
+                            const double v = c[k];
+                            next.v[k] = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+                        }
+                        next.v[3] = c[3];
+                        send(*lp, next);
+                    }
+                    else {
+                        // 못 읽으면 지금 값의 글로 되돌림: 보인 값 기록을 흐려 다음 update 가 다시 씀.
+                        lp->shown.v[3] = -1.0;
+                    }
+                    return ev.type == ui::EventType::SUBMIT;
+                });
             }
             else {
                 YR_DEBUG_ALERT("DebugParamView: 모르는 UI 유형", unsigned(l.kind), l.key.view());
@@ -357,7 +382,15 @@ namespace yr {
                 YR_DEBUG_ALERT("DebugParamView: 보낼 수 없는 값 타입", l.key.view());
                 return;
             }
+            // 표에 담길 정밀도로 맞춰 둠(정수·불은 반올림, 그 밖은 float) — 아니면 double 로 센 값(16진 색의 sRGB → 선형 등)이 표의
+            // float 와 끝내 같지 않아 반영 기다림이 PENDING_UPDATES 를 다 채운 뒤에야 풀림.
             l.requested = next.clone();
+            const bool integral = l.desc->ops->enumGet || l.type == typeId<bool>() || l.type == typeId<int32_t>() || l.type == typeId<uint32_t>() ||
+                                  l.type == typeId<Ranged<int32_t>>() || l.type == typeId<Ranged<uint32_t>>();
+            for (int i = 0; i < 4; ++i) {
+                l.requested.v[i] = integral ? double(std::llround(next.v[i])) : double(float(next.v[i]));
+            }
+            if (l.type == typeId<bool>()) { l.requested.v[0] = next.v[0] != 0 ? 1 : 0; }
             l.pending = PENDING_UPDATES;
         }
 
@@ -373,11 +406,7 @@ namespace yr {
             char buf[64];
             switch (l.kind) {
             case UiHintKind::CHECK: static_cast<ui::Check*>(l.widget[0])->setChecked(s.v[0] != 0); break;
-            case UiHintKind::SLIDER:
-                static_cast<ui::Slider*>(l.widget[0])->setValue(float(s.v[0]));
-                std::snprintf(buf, sizeof(buf), "%.4g", s.v[0]);
-                static_cast<ui::Text*>(l.extra)->setText(buf);
-                break;
+            case UiHintKind::SLIDER: static_cast<ui::Slider*>(l.widget[0])->setValue(float(s.v[0])); break;
             case UiHintKind::INPUT:
                 for (uint32_t i = 0; i < l.widgets; ++i) { static_cast<ui::NumberField*>(l.widget[i])->setValue(float(s.v[i])); }
                 break;
@@ -394,6 +423,12 @@ namespace yr {
                 std::snprintf(buf, sizeof(buf), "#%02x%02x%02x%02x", srgb8(s.v[0]), srgb8(s.v[1]), srgb8(s.v[2]),
                               unsigned(std::lround((s.v[3] < 0 ? 0 : s.v[3] > 1 ? 1 : s.v[3]) * 255.0)));
                 l.extra->setProperty("background", buf);
+                // 16진 줄(대문자 #RRGGBBAA) — 입력 중(포커스)이면 건드리지 않음.
+                std::snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", srgb8(s.v[0]), srgb8(s.v[1]), srgb8(s.v[2]),
+                              unsigned(std::lround((s.v[3] < 0 ? 0 : s.v[3] > 1 ? 1 : s.v[3]) * 255.0)));
+                if (l.hex->root() && l.hex->root()->focus() != l.hex && static_cast<ui::TextField*>(l.hex)->text() != StringView(buf)) {
+                    l.hex->setProperty("text", buf);
+                }
                 break;
             case UiHintKind::TRIGGER: break;
             case UiHintKind::DEFAULT:

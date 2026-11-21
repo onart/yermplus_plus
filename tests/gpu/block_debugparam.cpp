@@ -28,6 +28,7 @@
 
 #include "../../src/core/yr_algorithm.h"
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "../../src/core/yr_array.h"
@@ -48,7 +49,9 @@ namespace yr {
             "  <rule select=\".dp-group-header\" background=\"#405060\" padding=\"2 4\"/>\n"
             "  <rule select=\".dp-row\" height=\"20\"/>\n"
             "  <rule select=\".dp-check\" background=\"#303030\" padding=\"3\" mark-color=\"#40ff40\"/>\n"
-            "  <rule select=\".dp-slider\" background=\"#303030\" fill-color=\"#3080ff\" thumb-color=\"#ffffff\" thumb-width=\"6\"/>\n"
+            "  <rule select=\".dp-slider\" background=\"#303030\" fill-color=\"#3080ff\" thumb-color=\"#ffffff\" thumb-width=\"6\" width=\"96\"/>\n"
+            "  <rule select=\".dp-label\" width=\"60\"/>\n"
+            "  <rule select=\".dp-color-hex\" background=\"#383838\" width=\"60\"/>\n"
             "  <rule select=\".dp-number\" background=\"#383838\"/>\n"
             "  <rule select=\".dp-input\" background=\"#383838\"/>\n"
             "  <rule select=\".dp-dropdown\" background=\"#384858\" width=\"100\"/>\n"
@@ -229,7 +232,7 @@ namespace yr {
                 ui::Element* slider = labBody->child(6)->child(1);
                 {
                     const ui::Rect r = slider->rect();
-                    const vec2 a(r.x + 2, r.y + r.height * 0.5f), b(r.x + r.width * 0.8f, r.y + r.height * 0.5f);
+                    const vec2 a(r.x + 2, r.y + r.height * 0.5f), b(r.x + (r.width - 48) * 0.8f, r.y + r.height * 0.5f);
                     root.pointerMove(-1, a);
                     root.pointerDown(-1, a);
                     root.pointerMove(-1, b);
@@ -257,13 +260,20 @@ namespace yr {
                     YR_LOG("[debugparam] values after apply (radius %.3f)\n", double(rv));
                     return false;
                 }
-                const String radiusText(static_cast<ui::Text*>(labBody->child(6)->child(2))->shownText());
+                // 값 글은 slider 자신이 그림(spec-28 UV — 오른쪽 끝·늘, step 0.5 라 소수 3 자리).
+                const String radiusText(static_cast<ui::Text*>(slider)->shownText());
+                char want[32];
+                std::snprintf(want, sizeof(want), "%.3f", double(rv));
+                if (radiusText.view() != StringView(want) || rv == 4.0f) {
+                    YR_LOG("[debugparam] slider value text '%s'\n", radiusText.cStr());
+                    return false;
+                }
                 // 코드 request → UI 가 따라감.
                 DebugParam::request<int32_t>("lab/count", 42);
                 DebugParam::request<Ranged<float>>("lab/radius", { 9, 9, 4.0f, 9 });
                 frameStep();
                 if (static_cast<ui::NumberField*>(labBody->child(2)->child(1))->value() != 42.0f || static_cast<ui::Slider*>(slider)->value() != 4.0f ||
-                    static_cast<ui::Text*>(labBody->child(6)->child(2))->shownText() == radiusText.view()) {
+                    static_cast<ui::Text*>(slider)->shownText() != "4.000") {
                     YR_LOG("[debugparam] ui did not follow the table\n");
                     return false;
                 }
@@ -282,14 +292,14 @@ namespace yr {
                 // 반영 사이의 끌기: 먼저 보낸 값(v1)이 반영돼도 그 뒤 보낸 값(v2 = 0)을 덮지 않음(pending).
                 {
                     const ui::Rect r = slider->rect();
-                    const vec2 a(r.x + r.width * 0.3f, r.y + r.height * 0.5f), b(r.x + 1, r.y + r.height * 0.5f);
-                    root.pointerMove(-1, a);
-                    root.pointerDown(-1, a);
+                    const vec2 a(r.x + (r.width - 48) * 0.3f, r.y + r.height * 0.5f), b(r.x + 1, r.y + r.height * 0.5f);
+                    // 터치 포인터(7)로 — 마우스로 0.4 초 안에 다시 누르면 입력 모드(두 번 누름)라서.
+                    root.pointerDown(7, a);
                     DebugParam::applyRequests();   // 표 = v1
-                    root.pointerMove(-1, b);       // v2 = 0 보냄(아직 반영 안 됨)
+                    root.pointerMove(7, b);        // v2 = 0 보냄(아직 반영 안 됨)
                     view.update();
                     const float shownNow = static_cast<ui::Slider*>(slider)->value();
-                    root.pointerUp(-1, b);
+                    root.pointerUp(7, b);
                     frameStep();
                     const float applied = DebugParam::get<Ranged<float>, UiSlider>("lab/radius", { 0, 0, 0, 0 }).val;
                     if (shownNow != 0.0f || applied != 0.0f) {
@@ -341,17 +351,60 @@ namespace yr {
                 const char* topNames2[2] = { "- lab", "- other" };
                 if (!expectOrder(top, topNames2, 2, "top after")) { return false; }
 
+                // 색 16진 줄(spec-28 축 5): 선형 (0.5, 0.25, 1, 1) → "#BC89FFFF", 입력 "#C08000C0"(sRGB 192·128·0) → 선형 (0.527, 0.216, 0, 192/255),
+                // 못 읽는 글은 표를 바꾸지 않고 포커스를 잃은 뒤 지금 값의 글로 되돌림.
+                ui::Element* tintRow = labBody->child(8);
+                ui::TextField* hex = static_cast<ui::TextField*>(tintRow->child(6));
+                if (tintRow->childCount() != 7 || hex->text() != "#BC89FFFF" || static_cast<ui::Text*>(tintRow->child(1))->shownText() != "0.500") {
+                    YR_LOG("[debugparam] color row: %u children hex '%s'\n", unsigned(tintRow->childCount()), String(hex->text()).cStr());
+                    return false;
+                }
+                root.setFocus(hex);
+                hex->setProperty("text", "#C08000C0");
+                root.key(Key::ENTER, true);
+                root.key(Key::ENTER, false);
+                root.setFocus(nullptr);
+                frameStep();
+                {
+                    const vec4 t = DebugParam::get<vec4, UiColor>("lab/tint", vec4(0.0f));
+                    if (std::fabs(t.x - 0.5271f) > 2e-3f || std::fabs(t.y - 0.2159f) > 2e-3f || t.z != 0.0f || std::fabs(t.w - 192.0f / 255.0f) > 1e-6f || hex->text() != "#C08000C0") {
+                        YR_LOG("[debugparam] hex in: %.4f %.4f %.4f %.4f '%s'\n", double(t.x), double(t.y), double(t.z), double(t.w), String(hex->text()).cStr());
+                        return false;
+                    }
+                }
+                root.setFocus(hex);
+                hex->setProperty("text", "zz");
+                root.key(Key::ENTER, true);
+                root.key(Key::ENTER, false);
+                frameStep();
+                root.setFocus(nullptr);
+                frameStep();
+                if (DebugParam::get<vec4, UiColor>("lab/tint", vec4(0.0f)).z != 0.0f || hex->text() != "#C08000C0") {
+                    YR_LOG("[debugparam] hex unreadable not restored '%s'\n", String(hex->text()).cStr());
+                    return false;
+                }
+                // 입력 중(포커스)에는 표가 바뀌어도 16진 줄을 덮지 않고, 못 읽는 글로 포커스를 잃으면 지금 값의 글로.
+                root.setFocus(hex);
+                hex->setProperty("text", "#1");
+                DebugParam::request<vec4>("lab/tint", vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                frameStep();
+                if (hex->text() != "#1") { YR_LOG("[debugparam] hex overwritten while editing\n"); return false; }
+                root.setFocus(nullptr);
+                frameStep();
+                if (hex->text() != "#000000FF") { YR_LOG("[debugparam] hex after blur '%s'\n", String(hex->text()).cStr()); return false; }
+                DebugParam::request<vec4>("lab/tint", vec4(0.5f, 0.25f, 1.0f, 1.0f));
+                frameStep();
+
                 // 그림 검사 자리.
                 root.update();
                 const ui::Rect cr = check->rect();
                 markAt = vec2(cr.x + cr.width * 0.5f, cr.y + cr.height * 0.5f);
-                ui::Element* tintRow = labBody->child(8);
-                previewAt = centerOf(tintRow->child(tintRow->childCount() - 1));
+                previewAt = centerOf(tintRow->child(5));
                 const ui::Rect sr = slider->rect();
                 fillAt = vec2(sr.x + 3, sr.y + sr.height * 0.5f);   // 값 4(끝) → 거의 다 채움
-                // 비어 있는 슬라이더 자리: 색의 R 채널(값 0.5)의 오른쪽 끝 근처.
+                // 비어 있는 슬라이더 자리: 색의 R 채널(값 0.5)의 막대 오른쪽 끝 근처(막대 = 너비 − 값 칸 48).
                 const ui::Rect rr = tintRow->child(1)->rect();
-                emptyAt = vec2(rr.x + rr.width - 2, rr.y + rr.height * 0.5f);
+                emptyAt = vec2(rr.x + rr.width - 48 - 2, rr.y + rr.height * 0.5f);
                 YR_LOG("[debugparam] checks ok: radius %.2f, check (%.0f,%.0f), preview (%.0f,%.0f)\n", double(rv), double(markAt.x), double(markAt.y),
                        double(previewAt.x), double(previewAt.y));
                 return true;

@@ -17,6 +17,7 @@
 #include "yr_gputest_ui_yrpack.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
+#include "../../src/core/yr_system.h"
 #include "../../src/core/yr_pack_format.h"
 #include "../../src/core/yr_texture_asset.h"
 #include "../../src/platform/yr_file.h"
@@ -56,6 +57,15 @@ namespace yr {
             "         padding=\"4\" margin=\"220 0 0 340\" focusable=\"true\"/>\n"
             "  <input id=\"sel\" font=\"ut/f1\" font-mode=\"bitmap\" font-size=\"16\" text=\"AB\" background=\"#304050\" width=\"60\" height=\"24\"\n"
             "         padding=\"4\" margin=\"250 0 0 340\" focusable=\"true\"/>\n"
+            "  <panel id=\"values\" anchor=\"top-right\" margin=\"164 20\" width=\"200\" layout=\"column\" gap=\"2\" font=\"ut/f1\" font-mode=\"bitmap\" font-size=\"16\">\n"
+            "    <slider id=\"vend\" width=\"200\" height=\"16\" min=\"0\" max=\"10\" step=\"1\" value=\"7\" suffix=\"B\" focusable=\"true\"\n"
+            "            background=\"#404040\" fill-color=\"#30a030\" thumb-color=\"#ffffff\" thumb-width=\"4\"/>\n"
+            "    <slider id=\"vthumb\" width=\"200\" height=\"16\" value=\"0.25\" value-place=\"thumb\" precision=\"1\" prefix=\"A\"\n"
+            "            background=\"#404040\" fill-color=\"#a03030\" thumb-color=\"#ffffff\" thumb-width=\"4\"/>\n"
+            "    <slider id=\"vinside\" width=\"200\" height=\"16\" value=\"0\" value-place=\"inside\" value-show=\"active\"\n"
+            "            background=\"#404040\" fill-color=\"#3030a0\" thumb-color=\"#ffffff\" thumb-width=\"4\"/>\n"
+            "    <progress id=\"vprog\" width=\"200\" height=\"16\" min=\"0\" max=\"4\" value=\"1\" percent=\"true\" background=\"#404040\" fill-color=\"#a0a030\"/>\n"
+            "  </panel>\n"
             "  <box id=\"textbox\" background=\"#202020\" width=\"200\" height=\"60\" anchor=\"bottom-right\" margin=\"20\" clip=\"true\">\n"
             "    <box id=\"label\" width=\"fill\" height=\"fill\"/>\n"
             "  </box>\n"
@@ -136,6 +146,8 @@ namespace yr {
                 field = dynamic_cast<ui::TextField*>(root.find("field"));
                 sel = dynamic_cast<ui::TextField*>(root.find("sel"));
                 if (!field || !sel) { YR_LOG("[ui] no input\n"); return false; }
+                root.update();
+                if (!checkValues()) { return false; }
                 // 입력칸 상태: sel 은 전부 선택(포커스를 옮겨도 남음), field 는 포커스 + 조합 중 'B'
                 root.update();
                 root.setFocus(sel);
@@ -311,6 +323,23 @@ namespace yr {
                 expect(344, 256, blend(0x33, 0x80, bgR), blend(0x66, 0x80, bgG), blend(0xCC, 0x80, bgB), "sel selection");
                 expect(366, 256, bgR, bgG, bgB, "sel after selection");
 
+                // 값 글 줄(spec-28 UV): vend 값 5/10 → 막대(200 − 칸 48) 왼쪽은 채움, 칸 안 왼쪽 끝 아래(글 밖)는 배경.
+                // vinside 는 active(hover 없음) → 막대 가운데에 글을 안 그림(값 0 → 배경). vprog 25% → 채움 끝 앞·뒤.
+                expect(int(vendAt.x) + 4, int(vendAt.y), 0x30, 0xA0, 0x30, "vend fill");
+                expect(int(vendAt.x) + 150, int(vendAt.y), 0x40, 0x40, 0x40, "vend bar empty");
+                expect(int(vinsideAt.x) + 100, int(vinsideAt.y), 0x40, 0x40, 0x40, "vinside no text");
+                // vthumb: 값 글 "A0.2"(40 픽셀)를 손잡이 가운데(51)에 맞춤 → 'A' 가 채움 위 x 36 에(채움 색과 달라야 함).
+                {
+                    const uint8_t* p = px + size_t(vthumbTextAt.y) * img.rowBytes + size_t(vthumbTextAt.x) * 4;
+                    ++checked;
+                    if (std::abs(int(p[0]) - 0xA0) + std::abs(int(p[1]) - 0x30) + std::abs(int(p[2]) - 0x30) < 20) {
+                        YR_LOG("[ui] f%u vthumb text not over the thumb (%d,%d) got %u %u %u\n", frame, int(vthumbTextAt.x), int(vthumbTextAt.y), p[0], p[1], p[2]);
+                        ++fails;
+                    }
+                }
+                expect(int(vprogAt.x) + 10, int(vprogAt.y), 0xA0, 0xA0, 0x30, "vprog fill");
+                expect(int(vprogAt.x) + 60, int(vprogAt.y) - 7, 0x40, 0x40, 0x40, "vprog empty");
+
                 // 묶음: 그리기 수.
                 const uint32_t wantDraws = renderer.batching() ? list.runCount() : list.itemCount();
                 if (renderer.lastDrawCount() != wantDraws) {
@@ -323,6 +352,144 @@ namespace yr {
             }
 
         private:
+            /// 값 글·직접 입력(spec-28 UV) CPU 검사. 실패면 이유를 남기고 false.
+            bool checkValues() {
+                ui::Slider* vend = dynamic_cast<ui::Slider*>(root.find("vend"));
+                ui::Slider* vthumb = dynamic_cast<ui::Slider*>(root.find("vthumb"));
+                ui::Slider* vinside = dynamic_cast<ui::Slider*>(root.find("vinside"));
+                ui::Progress* vprog = dynamic_cast<ui::Progress*>(root.find("vprog"));
+                if (!vend || !vthumb || !vinside || !vprog) { YR_LOG("[ui] values: no elements\n"); return false; }
+                int bad = 0;
+                auto fail = [&](const char* what) {
+                    YR_LOG("[ui] values: %s\n", what);
+                    ++bad;
+                };
+                // 형식 글: 정수 step 은 정수, suffix·prefix, 백분율(precision 없으면 0).
+                if (vend->shownText() != "7B") { fail("vend text"); }
+                if (vthumb->shownText() != "A0.2" && vthumb->shownText() != "A0.3") { fail("vthumb text"); }
+                if (vprog->shownText() != "25%") { fail("vprog text"); }
+                {
+                    ui::ValueFormat f;
+                    String out;
+                    f.precision = 2;
+                    f.write(3.14159f, 0, 1, &out);
+                    if (out != "3.14") { fail("format precision"); }
+                    f.scientificAbove = 1000;
+                    f.write(12345.0f, 0, 1, &out);
+                    if (out != "1.23e+04") { fail("format scientific"); }
+                    f.scientificAbove = 0;
+                    f.write(0.5f, 0, 1, &out);
+                    if (out != "5.00e-01") { fail("format scientific always"); }
+                    f.write(0.0f, 0, 1, &out);
+                    if (out != "0.00e+00") { fail("format scientific always zero"); }
+                    f.scientificAbove = 1e7f;
+                    f.prefix = "x=";
+                    f.suffix = " m";
+                    f.write(-2.0f, 0, 1, &out);
+                    if (out != "x=-2.00 m") { fail("format prefix suffix"); }
+                    f.percent = true;
+                    f.precision = 1;
+                    f.write(3.0f, 2, 6, &out);
+                    if (out != "x=25.0% m") { fail("format percent"); }
+                    f.write(3.0f, 2, 2, &out);
+                    if (out != "x=0.0% m") { fail("format percent empty range"); }
+                    String num;
+                    f.writeNumber(7.25f, &num);
+                    if (num != "7.2" && num != "7.3") { fail("format number only"); }
+                }
+                auto center = [](const ui::Element* e) { return vec2(e->rect().x + e->rect().width * 0.5f, e->rect().y + e->rect().height * 0.5f); };
+                auto fieldOf = [](ui::Slider* s) { return s->childCount() > 0 ? dynamic_cast<ui::TextField*>(s->child(0)) : nullptr; };
+                auto commit = [&](ui::Slider* s, const char* text) {
+                    ui::TextField* f = fieldOf(s);
+                    if (!f) { return false; }
+                    f->setProperty("text", text);
+                    root.key(Key::ENTER, true);
+                    root.key(Key::ENTER, false);
+                    root.update();
+                    return !s->editing();
+                };
+                // ① end 칸 누름 → 입력 모드(값은 그대로 — 끌기 아님), "12" → 범위로 잘라 10, CHANGE.
+                int changes = 0;
+                vend->setEventHandler([&changes](ui::Element&, const ui::Event& ev) {
+                    if (ev.type == ui::EventType::CHANGE) { ++changes; }
+                    return false;
+                });
+                {
+                    const ui::Rect r = vend->rect();
+                    const vec2 cell(r.x + r.width - 10, r.y + r.height * 0.5f);
+                    root.pointerMove(-1, cell);
+                    root.pointerDown(-1, cell);
+                    root.pointerUp(-1, cell);
+                    root.update();
+                    if (!vend->editing() || vend->value() != 7.0f || !vend->hasClass("editing") || !fieldOf(vend) || !fieldOf(vend)->hasClass("value-input") ||
+                        fieldOf(vend)->text() != "7") {
+                        fail("end cell press");
+                    }
+                    if (!commit(vend, "12") || vend->value() != 10.0f || changes != 1 || vend->shownText() != "10B" || vend->hasClass("editing")) { fail("commit clamp"); }
+                }
+                // ② 포커스 + CONFIRM → 입력, "3.4" → step 1 에 맞춰 3.
+                root.setFocus(vend);
+                root.navigate(ui::Navigation::CONFIRM);
+                root.update();
+                if (!vend->editing() || !commit(vend, "3.4") || vend->value() != 3.0f) { fail("focus confirm"); }
+                // ③ 입력 중 포커스를 잃으면 확정("5").
+                root.setFocus(vend);
+                root.navigate(ui::Navigation::CONFIRM);
+                root.update();
+                if (ui::TextField* f = fieldOf(vend)) { f->setProperty("text", "5"); }
+                root.setFocus(nullptr);
+                root.update();
+                if (vend->editing() || vend->value() != 5.0f) { fail("blur commits"); }
+                // ④ 마우스로 0.4 초 안에 두 번 누름 → 입력, Escape → 취소(값은 두 번째 누름 자리 그대로).
+                {
+                    const vec2 c = center(vthumb);
+                    root.pointerMove(-1, c);
+                    root.pointerDown(-1, c);
+                    root.pointerUp(-1, c);
+                    const float afterClick = vthumb->value();
+                    root.pointerDown(-1, c);
+                    root.pointerUp(-1, c);
+                    root.update();
+                    if (!vthumb->editing()) { fail("double click"); }
+                    if (ui::TextField* f = fieldOf(vthumb)) { f->setProperty("text", "0.9"); }
+                    root.key(Key::ESCAPE, true);
+                    root.key(Key::ESCAPE, false);
+                    root.update();
+                    if (vthumb->editing() || vthumb->value() != afterClick) { fail("escape cancels"); }
+                    vthumb->setValue(0.25f);
+                }
+                // ⑤ 터치로 0.5 초 넘게 누른 뒤 뗌 → 누른 자리로 옮긴 값을 되돌리고 입력, 못 읽는 글은 그대로.
+                {
+                    const vec2 c = center(vinside);
+                    root.pointerDown(3, c);
+                    if (vinside->value() == 0.0f) { fail("touch press moves value"); }
+                    sleepFor(Duration::ms(550));
+                    root.pointerUp(3, c);
+                    root.update();
+                    if (!vinside->editing() || vinside->value() != 0.0f) { fail("long press"); }
+                    if (!commit(vinside, "abc") || vinside->value() != 0.0f) { fail("unreadable keeps value"); }
+                    // 짧게 누름은 입력이 아님(값만 옮김).
+                    root.pointerDown(4, c);
+                    root.pointerUp(4, c);
+                    root.update();
+                    if (vinside->editing()) { fail("short touch is not edit"); }
+                    vinside->setValue(0.0f);
+                }
+                // ⑥ active: hover 일 때만(그림 검사는 hover 없는 끝 상태에서 글이 없음을 봄).
+                root.pointerMove(-1, center(vinside));
+                if (!vinside->hasClass("hover")) { fail("hover"); }
+                root.pointerMove(-1, vec2(5, 5));
+                root.setFocus(nullptr);
+                vend->setEventHandler(nullptr);
+                root.update();
+                vendAt = vec2(vend->rect().x, vend->rect().y + vend->rect().height * 0.5f);
+                vthumbTextAt = vec2(vthumb->rect().x + 2 + 0.25f * 196 - 15, vthumb->rect().y + 8);
+                vinsideAt = vec2(vinside->rect().x, vinside->rect().y + vinside->rect().height * 0.5f);
+                vprogAt = vec2(vprog->rect().x, vprog->rect().y + vprog->rect().height * 0.5f);
+                if (bad == 0) { YR_LOG("[ui] values ok\n"); }
+                return bad == 0;
+            }
+
             bool loadDocument() {
                 static bool attached = false;   // 팩은 떼지 않으므로 한 번만
                 if (!attached) {
@@ -429,6 +596,7 @@ namespace yr {
             }
 
             PassGraph* node = nullptr;
+            vec2 vendAt, vinsideAt, vprogAt, vthumbTextAt;
             ui::Renderer renderer;
             ui::DrawList list;
             ui::Root root;

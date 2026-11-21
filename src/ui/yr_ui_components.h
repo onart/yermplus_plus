@@ -28,8 +28,19 @@
 //   checked  true / false(기본).
 // slider    가로 슬라이더. 누르고 끌거나 포커스 중 LEFT·RIGHT(step, step 이 0 이면 범위의 1/10)로 값을 바꿈 → CHANGE. 누름·끌기는 먹음.
 //   min·max·value·step  기본 0·1·0·0(0 이면 이어짐).
-//   fill-color·fill-image  내용 상자 왼쪽부터 손잡이 가운데까지.   thumb-color·thumb-image·thumb-width  손잡이(너비 기본 = 내용 상자 높이).
-// progress  진행 막대. min·max·value, fill-color·fill-image(내용 상자 왼쪽부터 값만큼).
+//   fill-color·fill-image  막대 왼쪽부터 손잡이 가운데까지.   thumb-color·thumb-image·thumb-width  손잡이(너비 기본 = 내용 상자 높이).
+//   값 글(spec-28 UV — 글꼴은 text 와 같은 속성 font·font-size·font-mode·text-color, 글꼴이 없으면 글은 그리지 않음):
+//     value-place  thumb(손잡이 위에 겹침) / inside(막대 안 가운데) / end(오른쪽 끝 칸 — 기본). end 면 막대는 내용 상자에서 칸을 뺀 너비.
+//     value-show   always(기본) / active(hover·끄는 동안·입력 중) / never.   value-width  end 칸 너비(UI 단위, 기본 48).
+//     precision·scientific-above·prefix·suffix  ui::ValueFormat(precision 이 없고 step 이 정수면 0). 세로는 늘 가운데, thumb·inside 는
+//     가로 가운데, end 는 text-align(기본 left). 내용 크기(fit)는 너비 = end 칸(아니면 0), 높이 = 글 한 줄.
+//   직접 입력(spec-28 축 4 — spec-11 Q9 를 바꿈): end 칸을 누름 / 마우스로 0.4 초 안에 두 번 누름 / 터치로 0.5 초 넘게(6 UI 단위 안)
+//     누른 뒤 뗌(누른 자리로 옮긴 값은 되돌림) / 포커스 중 CONFIRM 이면 입력 모드: 안에 input(클래스 value-input — end 면 칸에, 아니면 내용
+//     상자를 채움)을 만들고 포커스, 클래스 editing. Enter·포커스 잃음은 확정(범위로 자르고 step 에 맞춤, 못 읽으면 그대로, 바뀌면 CHANGE),
+//     Escape 는 취소. 마우스·터치는 포인터 번호(마우스 -1)로 가립니다(플랫폼으로 고르지 않음).
+// progress  진행 막대. min·max·value, fill-color·fill-image(막대 왼쪽부터 값만큼).
+//   값 글: slider 와 같은 속성(value-place 기본 inside — thumb 는 채움 끝 위), 더해 percent  true 면 (value − min)/(max − min) × 100 에 "%"
+//   (precision 이 없으면 0). active 는 hover 일 때. 직접 입력은 없음.
 // scroll    세로 스크롤 목록. 자식(행)을 세로로 쌓고(layout 은 늘 column, gap 은 씀) 늘 자릅니다. 스크롤은 자식을 그리기 전용으로 옮겨 다시
 //           놓지 않습니다. 클립 밖의 행 갈래는 건너뜁니다(행은 자기 사각형 밖에 그리지 않는다고 봄). 휠(wheel-step), 끌기(누른 뒤
 //           drag-threshold 넘게 세로로 움직이면 그 포인터의 독점을 가져옴), 방향 이동(포커스가 안에 있으면 UP·DOWN 은 다음 행의 포커스
@@ -182,19 +193,67 @@ namespace yr::ui {
         const Atlas::Region* markRegion_ = nullptr;
     };
 
-    class Slider : public Element {
+    class TextField;
+
+    /// 값 글 형식(spec-28 UV — slider·progress 가 씀, 사용자 성분도 씀). number 와 같은 이름의 precision·scientific-above 에
+    /// prefix(앞글)·suffix(꼬리)·percent(백분율)를 더한 것.
+    class ValueFormat {
+    public:
+        /// 소수 자릿수(0~9). hasPrecision 이 거짓이면 기본 3(쓰는 성분이 바꿀 수 있음 — slider 의 정수 step, progress 의 percent).
+        int precision = 3;
+        bool hasPrecision = false;
+        /// |값| 이 이것을 넘으면 지수 표기(0 이면 늘).
+        float scientificAbove = 1e7f;
+        String prefix, suffix;
+        bool percent = false;
+
+        /// e 의 속성에서 읽습니다(없는 것은 기본, 틀린 값은 알리고 기본).
+        void read(const Element& e);
+        /// v 를 글로(percent 면 min~max 에 대한 백분율 + "%"). prefix + 수 + suffix.
+        void write(float v, float min, float max, String* out) const;
+        /// 수만(prefix·suffix·percent 없이 — 입력 모드의 처음 글).
+        void writeNumber(float v, String* out) const;
+    };
+
+    enum class ValuePlace : uint8_t { THUMB, INSIDE, END };
+    enum class ValueShow : uint8_t { ALWAYS, ACTIVE, NEVER };
+
+    class Slider : public Text {
     public:
         float value() const noexcept { return value_; }
         /// 범위로 자르고 step 에 맞춥니다.
         void setValue(float value);
+        /// 입력 모드인지.
+        bool editing() const noexcept { return field_ != nullptr; }
 
     protected:
         void onPropertiesResolved() override;
+        void measureContent(float availWidth, float availHeight, float* width, float* height) override;
         void drawContent(DrawList* list) const override;
         bool onEvent(const Event& event) override;
+        bool arrangeChildren(const Rect& content) override;
 
     private:
+        /// 입력 모드로(안에 input 을 만들고 포커스).
+        void beginEdit();
+        /// 입력 모드를 끝냄(commit 이면 글을 읽어 값으로, 바뀌면 CHANGE).
+        void finishEdit(bool commit);
+        /// 값 글을 다시 씀.
+        void reformat();
+
         float min_ = 0, max_ = 1, step_ = 0, value_ = 0;
+        ValueFormat format_;
+        ValuePlace place_ = ValuePlace::END;
+        ValueShow show_ = ValueShow::ALWAYS;
+        float valueWidth_ = 48;
+        String formatted_;
+        TextField* field_ = nullptr;
+        /// 마우스 두 번 누름(시각, 초 — 음수면 없음)·터치 길게 누름(누른 시각·자리·누르기 전 값, 아직 후보인지).
+        double lastPress_ = -1;
+        double pressTime_ = 0;
+        vec2 pressPos_{};
+        float pressValue_ = 0;
+        bool longPress_ = false;
         String valueText_;
         float thumbWidth_ = -1;   // UI 단위, 음수면 내용 상자 높이
         uint32_t fillColor_ = 0, thumbColor_ = 0;
@@ -207,17 +266,26 @@ namespace yr::ui {
         int64_t pointer_ = 0;
     };
 
-    class Progress : public Element {
+    class Progress : public Text {
     public:
         float value() const noexcept { return value_; }
         void setValue(float value);
 
     protected:
         void onPropertiesResolved() override;
+        void measureContent(float availWidth, float availHeight, float* width, float* height) override;
         void drawContent(DrawList* list) const override;
+        bool onEvent(const Event& event) override;
 
     private:
+        void reformat();
+
         float min_ = 0, max_ = 1, value_ = 0;
+        ValueFormat format_;
+        ValuePlace place_ = ValuePlace::INSIDE;
+        ValueShow show_ = ValueShow::ALWAYS;
+        float valueWidth_ = 48;
+        String formatted_;
         String valueText_;
         uint32_t fillColor_ = 0;
         bool hasFillColor_ = false;
