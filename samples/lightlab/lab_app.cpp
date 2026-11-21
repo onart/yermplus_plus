@@ -184,6 +184,8 @@ namespace yr::lab {
 
         private:
             enum class Drag { NONE, FLY, ORBIT, PAN };
+            /// 터치 하나가 맡은 것(④b): 가상 막대(걷기)·둘러보기 손가락(하나 = 둘러보기, 둘 = 벌리기 앞뒤·끌기 옆)·판 위에서 시작(카메라로 안 넘김).
+            enum class TouchRole : uint8_t { NONE, STICK, LOOK, PANEL };
 
             // ---- 애셋·장면 ----
             UniquePtr<AssetManager> assets;
@@ -282,6 +284,21 @@ namespace yr::lab {
             // ---- 입력 ----
             Drag drag = Drag::NONE;
             vec2 lastCursor{ 0, 0 };
+            // 터치(④b): 칸마다 터치 번호·맡음·지난 자리(칸은 터치가 끝날 때까지 그대로 — yr_gui.h Touch)
+            int64_t touchId[Touch::MAX_TOUCHES];
+            TouchRole touchRole[Touch::MAX_TOUCHES];
+            vec2 touchLast[Touch::MAX_TOUCHES];
+            vec2 stickCenter{ 0, 0 };
+            /// 지난 프레임 둘러보기 손가락 수와 두 손가락 거리·가운데(수가 바뀌면 다시 잡아 튀지 않게)
+            int lookFingers = 0;
+            float pinchLast = 0;
+            vec2 pinchMidLast{ 0, 0 };
+            ui::Element* stickBase = nullptr;
+            ui::Element* stickKnob = nullptr;
+            /// 가상 막대 반지름(픽셀 — UI 배율 1)과 막대를 시작할 수 있는 왼쪽 아래 구역(창 너비·높이의 몫)
+            static constexpr float STICK_RADIUS = 60.0f, STICK_ZONE_X = 0.4f, STICK_ZONE_Y = 0.5f;
+            /// 막대 손잡이 한 변(픽셀 — main.xml 의 stick-knob 크기와 같게, 바탕은 반지름 × 2)
+            static constexpr float STICK_KNOB = 44.0f;
             TimePoint lastTick;
             // ---- 흐름 ----
             bool ready = false;
@@ -468,10 +485,16 @@ namespace yr::lab {
                     panel = root.find("panel");
                     overlay = dynamic_cast<ui::Text*>(root.find("overlay"));
                     ui::Element* box = root.find("debug");
-                    if (!panel || !overlay || !box) { fail("ui elements"); return false; }
+                    stickBase = root.find("stick-base");
+                    stickKnob = root.find("stick-knob");
+                    if (!panel || !overlay || !box || !stickBase || !stickKnob) { fail("ui elements"); return false; }
                     if (!paramView.attach(box)) { fail("debug param view (YR_DEBUG_PARAM 0?)"); return false; }
                 }
                 lastCursor = Window::getMainWindow().cursorPos();
+                for (int i = 0; i < Touch::MAX_TOUCHES; ++i) {
+                    touchId[i] = -1;
+                    touchRole[i] = TouchRole::NONE;
+                }
                 lastTick = TimePoint::now();
                 LOGWITH("[lightlab] ready backend", backendName(), "ray query", rayQuery, "storage buffer", storageBuffer);
                 return true;
@@ -1237,6 +1260,83 @@ namespace yr::lab {
                 }
             }
 
+            /// 터치 카메라(축 4, ④b — 터치가 들어오는 곳 어디서나): 한 손가락 끌기 = 둘러보기, 두 손가락 벌리기 = 앞뒤,
+            /// 두 손가락 끌기 = 옆(화면 이동), 왼쪽 아래 구역에서 누르면 그 자리가 가상 막대 중심(누르는 동안만 보임).
+            /// 조절 판 위에서 시작한 터치는 끝날 때까지 카메라로 안 갑니다. 마우스 조작(cameraInput)은 그대로입니다.
+            void touchInput(Window& w, float seconds) {
+                const ConstRange<Touch> ts = w.touches();
+                const ui::Rect pr = panel->rect();
+                const float width = float(built.width), height = float(built.height);
+                bool stickOn = false;
+                vec2 stickPos{ 0, 0 };
+                int fingers = 0;
+                vec2 at[2], from[2];
+                for (size_t i = 0; i < ts.size() && i < size_t(Touch::MAX_TOUCHES); ++i) {
+                    const Touch& t = ts.first[i];
+                    if (!t.isPressed()) {
+                        touchId[i] = -1;
+                        touchRole[i] = TouchRole::NONE;
+                        continue;
+                    }
+                    if (touchId[i] != t.id) {
+                        // 새 터치: 맡음을 정함(막대는 하나만)
+                        touchId[i] = t.id;
+                        touchLast[i] = t.pos;
+                        const bool overPanel = panelVisible && t.pos.x >= pr.x && t.pos.x < pr.x + pr.width && t.pos.y >= pr.y && t.pos.y < pr.y + pr.height;
+                        bool stickTaken = false;
+                        for (int k = 0; k < Touch::MAX_TOUCHES; ++k) { stickTaken = stickTaken || (size_t(k) != i && touchId[k] >= 0 && touchRole[k] == TouchRole::STICK); }
+                        if (overPanel) { touchRole[i] = TouchRole::PANEL; }
+                        else if (!stickTaken && t.pos.x < width * STICK_ZONE_X && t.pos.y > height * (1.0f - STICK_ZONE_Y)) {
+                            touchRole[i] = TouchRole::STICK;
+                            stickCenter = t.pos;
+                        }
+                        else { touchRole[i] = TouchRole::LOOK; }
+                    }
+                    if (touchRole[i] == TouchRole::STICK) {
+                        stickOn = true;
+                        stickPos = t.pos;
+                    }
+                    else if (touchRole[i] == TouchRole::LOOK) {
+                        if (fingers < 2) {
+                            at[fingers] = t.pos;
+                            from[fingers] = touchLast[i];
+                        }
+                        ++fingers;
+                    }
+                    touchLast[i] = t.pos;
+                }
+                // 둘러보기 손가락
+                if (fingers == 1 && lookFingers == 1) { camera.look(at[0].x - from[0].x, at[0].y - from[0].y); }
+                else if (fingers == 2) {
+                    const vec2 gap = at[1] - at[0];
+                    const float dist = std::sqrt(gap.x * gap.x + gap.y * gap.y);
+                    const vec2 mid = (at[0] + at[1]) * 0.5f;
+                    if (lookFingers == 2 && pinchLast > 1.0f && dist > 1.0f) {
+                        camera.dolly(std::log(dist / pinchLast) / 0.16251893f);   // 벌린 몫을 dolly 눈금(15%)으로: ln(1 / 0.85)
+                        camera.pan(mid.x - pinchMidLast.x, mid.y - pinchMidLast.y, camera.worldPerPixel(fovY, height));
+                    }
+                    pinchLast = dist;
+                    pinchMidLast = mid;
+                }
+                lookFingers = fingers;
+                // 가상 막대: 중심에서 민 만큼(반지름에서 1) 카메라 축으로 걷기 — 위로 밀면 앞
+                vec2 push{ 0, 0 };
+                if (stickOn) {
+                    push = (stickPos - stickCenter) * (1.0f / STICK_RADIUS);
+                    const float len = std::sqrt(push.x * push.x + push.y * push.y);
+                    if (len > 1.0f) { push = push * (1.0f / len); }
+                    camera.fly(vec3(push.x, 0.0f, -push.y), seconds);
+                }
+                // 보임은 그리기 값(opacity·offset)으로만 — visible 속성을 바꾸면 다시 풀려 offset 이 속성 값으로 돌아감(yr_ui_element.h)
+                stickBase->setOpacity(stickOn ? 1.0f : 0.0f);
+                stickKnob->setOpacity(stickOn ? 1.0f : 0.0f);
+                if (stickOn) {
+                    stickBase->setOffset(stickCenter - vec2(STICK_RADIUS, STICK_RADIUS));
+                    const vec2 knob = stickCenter + push * STICK_RADIUS;
+                    stickKnob->setOffset(knob - vec2(STICK_KNOB * 0.5f, STICK_KNOB * 0.5f));
+                }
+            }
+
             /// 카메라 손잡이(축 4 — 속도·FOV·되돌리기).
             void cameraParams() {
                 const float fovDeg = DebugParam::get<Ranged<float>, UiSlider>(P_FOV, { 30.0f, 110.0f, fovY / DEG, 1.0f }, 10).val;
@@ -1578,6 +1678,7 @@ namespace yr::lab {
                 if (viewMode != LabView::CONTACT && viewMode != LabView::RAY_MASK) { DebugParam::drop(P_LIGHT); }
                 prepareShow();
                 cameraInput(w, seconds);
+                touchInput(w, seconds);
                 camera.apply(&cameraT);
                 if (builtOk && built.shadow == LabShadow::SHADOW_MAP) { cascades(); }
                 if (builtOk && built.taa) { tone.setSource(&taa.output()); }   // 이번 실행이 그릴 TAA 결과(번갈아)
