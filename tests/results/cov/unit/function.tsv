@@ -1,8 +1,8 @@
-# testrec_cov=1	test=unit/function	tree=1bad7cac53b0774db5409b65b6ec7922591c3f66	commit=22178a58418999b31b58f629f6d89d46ff04abaa
+# testrec_cov=1	test=unit/function	tree=e86fb5d9629849ff9ddc4f284ac712ebbf8e0fce	commit=91584f80c38824eb02a8b8c95b94c682c447de43
 # files=5
 path	kind	blob	hit	funcs
-src/core/yr_function.h	whole	eac558ebb8eec6b58e19333de4fa5fa04bc01ec3	-	-
+src/core/yr_function.h	whole	a5b50dd1e9a9e4acd0eb4c08984b95e8586a6703	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
 src/core/yr_unique_ptr.h	whole	b893cecd35efb765c7087866b69874f4d5e507c1	-	-
 tests/unit/function/build.bat	whole	bb90ea42bfc7a99c312c79f99c03834abf035bbb	-	-
-tests/unit/function/test_function.cpp	whole	d6070cbe525dd670828586b0c2662e42511e7655	-	-
+tests/unit/function/test_function.cpp	whole	2a633db6371ae21bce6820375122bf6cea21a788	-	-
