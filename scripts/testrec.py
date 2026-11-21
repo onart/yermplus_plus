@@ -278,8 +278,10 @@ class Test:
         # block=<블록>: 다른 이름의 판(같은 블록을 env 로 다르게), env=<K>=<V>[+<K>=<V>]: 블록 앞에 둘 환경 변수(--env)
         self.block = next((f[6:] for f in self.flags if f.startswith('block=')), self.name)
         self.env = [e for f in self.flags if f.startswith('env=') for e in f[4:].split('+')]
-        # skip= 는 그 플랫폼에서 돌지 않는다는 표시일 뿐 다른 플랫폼의 결과에 닿지 않으므로 줄 해시에서 뺌(넣어도 기록이 낡지 않게)
-        hl = '	'.join(c if i != 9 else (','.join(f for f in c.split(',') if not f.startswith('skip=')) or '-') for i, c in enumerate(line.split('	')))
+        # skip= 는 그 플랫폼에서 돌지 않는다는 표시일 뿐 다른 플랫폼의 결과에 닿지 않으므로 줄 해시에서 뺌(넣어도 기록이 낡지 않게).
+        # android_tol:·android_allow: 도 android 판정에만 쓰는 값이라 뺌(사용자 2026-11-21) — 그림은 그대로이고 쓴 값은 기록 머리 tol·allow 에 남음
+        hl = '	'.join(c if i != 9 else (','.join(f for f in c.split(',') if not f.startswith(('skip=', 'android_tol:', 'android_allow:'))) or '-')
+                        for i, c in enumerate(line.split('	')))
         self.line_hash = hashlib.sha256(hl.encode('utf-8')).hexdigest()[:12]
         self.line = line.rstrip('\r\n')   # pre-commit 기록 검사(§2-9)가 HEAD 의 줄과 견줌
         self.skip = {p for f in self.flags if f.startswith('skip=') for p in f[5:].split('+')}
