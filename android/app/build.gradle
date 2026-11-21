@@ -8,7 +8,14 @@ def yrGpuTest = project.hasProperty('yrgputest')
 if (yrGpuTest) {
     project.layout.buildDirectory.set(file('build-gputest'))
 }
-def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : "yerm_${b}" }
+// 라이팅 실험장(spec-27, samples/lightlab): -Pyrlightlab 이면 .so 를 yerm_lightlab_<b> 로, 패키지에 .lightlab 을 붙이고 산출물은 build-lightlab/.
+// 시험 앱(-Pyrgputest)과 함께 줄 수 없습니다.
+def yrLightLab = project.hasProperty('yrlightlab')
+if (yrLightLab && yrGpuTest) { throw new GradleException('-Pyrgputest 와 -Pyrlightlab 은 함께 줄 수 없습니다') }
+if (yrLightLab) {
+    project.layout.buildDirectory.set(file('build-lightlab'))
+}
+def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrLightLab ? "yerm_lightlab_${b}" : "yerm_${b}" }
 
 android {
     namespace 'onart.yermplus'
@@ -22,6 +29,7 @@ android {
         versionCode 1
         versionName "1.0"
         if (yrGpuTest) { applicationIdSuffix ".gputest" }
+        if (yrLightLab) { applicationIdSuffix ".lightlab" }
         ndk { abiFilters "arm64-v8a", "x86_64" }
         externalNativeBuild {
             cmake {
@@ -39,6 +47,7 @@ android {
             externalNativeBuild { cmake {
                 arguments "-DYERM_ANDROID_BACKEND=vulkan"
                 if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("vulkan") }
+                if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("vulkan") }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("vulkan")]
         }
@@ -47,6 +56,7 @@ android {
             externalNativeBuild { cmake {
                 arguments "-DYERM_ANDROID_BACKEND=gles3"
                 if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("gles3") }
+                if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("gles3") }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("gles3")]
         }
@@ -85,6 +95,7 @@ android {
             path file('../../CMakeLists.txt')
             version '3.22.1'
             if (yrGpuTest) { buildStagingDirectory file('build-gputest/.cxx') }
+            if (yrLightLab) { buildStagingDirectory file('build-lightlab/.cxx') }
         }
     }
 }

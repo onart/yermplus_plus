@@ -5,6 +5,7 @@
 /android/app/build/
 /android/app/.cxx/
 /android/app/build-gputest/
+/android/app/build-lightlab/
 /.vs/
 /.vscode/
 CMakeUserPresets.json
