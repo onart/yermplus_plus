@@ -1,10 +1,11 @@
 # 실험장 UI 글꼴(spec-27). lightlab.cmake 가 font 자리를 캐시 변수 LIGHTLAB_UI_FONT(기본 맑은 고딕)로 채워 빌드 폴더에 씁니다.
-# 비트맵 14 하나, ASCII 만(Debug Parameter 경로·값·겹침 줄이 모두 ASCII). 구운 .yrfont 는 플랫폼과 무관해 android·웹도 같은 파일.
+# 비트맵 14 하나. ASCII·라틴-1(가운뎃점·곱셈표)·일반 구두점·화살표 + 한글 자모·완성형 음절(Debug Parameter 항목 이름·잠금 이유가 한글 — 사용자 2026-11-21, 툴 글꼴과 같은 범위).
+# 구운 .yrfont 는 플랫폼과 무관해 android·웹도 같은 파일.
 font = @LIGHTLAB_UI_FONT@
 face = 0
-ranges = 0x20-0x7E
+ranges = 0x20-0x7E, 0xA0-0xFF, 0x2010-0x2027, 0x2030-0x203A, 0x2190-0x2193, 0x3131-0x318E, 0xAC00-0xD7A3
 bitmap = 14
 padding = 1
-page_size = 256
+page_size = 2048
 encode = raw
 kerning = on

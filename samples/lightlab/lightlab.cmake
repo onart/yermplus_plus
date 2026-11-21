@@ -20,8 +20,8 @@ if(MSVC)
     set_property(SOURCE ${_lab_sources} APPEND PROPERTY COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
 endif()
 
-# UI 글꼴: ASCII 비트맵 14. 구운 .yrfont 는 플랫폼과 무관해 교차 빌드도 호스트에서 구운 같은 파일을 씁니다.
-set(LIGHTLAB_UI_FONT "C:/Windows/Fonts/malgun.ttf" CACHE FILEPATH "실험장 UI 글꼴(TTF·OTF·TTC, ASCII 만 굽기). 빌드 때 tools/yr_fontbake 로 굽습니다.")
+# UI 글꼴: ASCII·한글 비트맵 14. 구운 .yrfont 는 플랫폼과 무관해 교차 빌드도 호스트에서 구운 같은 파일을 씁니다.
+set(LIGHTLAB_UI_FONT "C:/Windows/Fonts/malgun.ttf" CACHE FILEPATH "실험장 UI 글꼴(TTF·OTF·TTC, ASCII·한글 굽기). 빌드 때 tools/yr_fontbake 로 굽습니다.")
 set(_lab_font_cfg ${CMAKE_BINARY_DIR}/lightlab_fontcfg)
 configure_file(${_lab_dir}/fonts/ui.fontbake.in ${_lab_font_cfg}/lab_ui.fontbake @ONLY)
 yr_add_fonts(lightlab_fonts ROOT ${_lab_font_cfg} SOURCES lab_ui.fontbake)

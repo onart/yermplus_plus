@@ -6,6 +6,7 @@
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_asset_manager.h"
 #include "../../src/core/yr_debug_param.h"
+#include "../../src/core/yr_debug_param_enum.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_mesh_asset.h"
@@ -23,8 +24,10 @@
 #include "../../src/platform/yr_file.h"
 #include "../../src/platform/yr_gui.h"
 #include "../../src/scene/yr_lit.h"
+#include "../../src/scene/yr_ray_shadow_mask.h"
 #include "../../src/scene/yr_scene.h"
 #include "../../src/scene/yr_stage_scene.h"
+#include "../../src/scene/yr_temporal.h"
 #include "../../src/ui/yr_ui_asset.h"
 #include "../../src/ui/yr_ui_components.h"
 #include "../../src/ui/yr_ui_debug_param.h"
@@ -41,11 +44,18 @@
 
 namespace yr::lab {
 
+    // 길 스위치의 값(spec-27 축 5 — Debug Parameter 드롭다운에 이름 그대로 보임). 이름 표는 magic_enum 이 만듦(namespace 자리에 둠).
+    enum class LabOutput { HDR, TONEMAPPED };
+    enum class LabShadow { OFF, SHADOW_MAP, RAY_QUERY, RAY_MASK };
+    enum class LabMsaa { OFF, X2, X4, X8 };
+    enum class LabCellRes { S512, S1024, S2048 };
+
     namespace {
         struct Args {
             int width = 1280, height = 720;
             bool hidden = false;
             uint32_t frames = 0;   // 0 = 손으로 닫을 때까지
+            uint32_t cycle = 0;    // --cycle N: 고를 수 있는 길 조합마다 N 프레임(0 = 안 함)
             String error;
         };
         Args gArgs;
@@ -53,13 +63,69 @@ namespace yr::lab {
 
         constexpr float DEG = 0.0174532925f;
         constexpr float Z_NEAR = 0.1f;
-        constexpr uint32_t ATLAS = 2048, CELL = 1024;   // 그림자 아틀라스: 1024 칸 셋(방향광 CSM 3)
-        constexpr uint32_t CASCADES = 3;
-        constexpr float SHADOW_FAR = 40.0f;
-        constexpr float NORMAL_OFFSET = 0.02f;
+        constexpr uint32_t MAX_CASCADES = 4;   // 아틀라스 2×2 칸
         constexpr uint32_t RETIRE_TICKS = 4;   // 갈아 끼운 노드를 지우기 전까지 기다리는 tick(앞 프레임이 아직 쓸 수 있음)
 
-        /// 실험장 본체. 렌더 트리거(PRIORITY_RENDER) 앞에 돌며 입력·카메라·그림자 칸·UI 를 맞추고, 화면 노드의 기록(톤 매핑 뒤 UI)을 맡습니다.
+        // Debug Parameter 경로(사용자 2026-11-21: config/<평평한 한글 이름>, 지금 길에서 안 쓰는 손잡이는 drop). 순서는 order.
+        const char* const P_FOV = "config/시야각";
+        const char* const P_SPEED = "config/날기 속도";
+        const char* const P_RESET = "config/처음 자리로";
+        const char* const P_OUTPUT = "config/출력";
+        const char* const P_SHADOW = "config/그림자";
+        const char* const P_MASK_RES = "config/마스크 해상도";
+        const char* const P_CLUSTERS = "config/클러스터 빛";
+        const char* const P_MSAA = "config/MSAA";
+        const char* const P_TAA = "config/TAA";
+        const char* const P_EXPOSURE = "config/노출";
+        const char* const P_CURVE = "config/톤 곡선";
+        const char* const P_CELL = "config/그림자 칸 해상도";
+        const char* const P_CASCADES = "config/캐스케이드 수";
+        const char* const P_SHADOW_FAR = "config/그림자 거리";
+        const char* const P_NORMAL_OFFSET = "config/법선 밀기";
+        const char* const P_TAA_BLEND = "config/TAA 섞기";
+        const char* const P_TAA_SHARPEN = "config/TAA 선명";
+        const char* const P_CLUSTER_TILE = "config/클러스터 타일";
+        const char* const P_CLUSTER_SLICES = "config/클러스터 깊이 조각";
+
+        /// 다시 세움이 필요한 길 꼴(바뀌면 다음 프레임 맨 앞에서 파이프라인·노드를 다시 세움 — 축 5). 크기도 함께.
+        struct PathConfig {
+            LabOutput output = LabOutput::HDR;
+            LabShadow shadow = LabShadow::SHADOW_MAP;
+            bool clusters = false;
+            LabMsaa msaa = LabMsaa::OFF;
+            bool taa = false;
+            LabCellRes cell = LabCellRes::S1024;
+            uint32_t cascades = 3;
+            uint32_t width = 0, height = 0;
+            bool operator==(const PathConfig& o) const {
+                return output == o.output && shadow == o.shadow && clusters == o.clusters && msaa == o.msaa && taa == o.taa && cell == o.cell &&
+                       cascades == o.cascades && width == o.width && height == o.height;
+            }
+            bool operator!=(const PathConfig& o) const { return !(*this == o); }
+        };
+
+        uint32_t samplesOf(LabMsaa m) {
+            if (m == LabMsaa::OFF) { return 1; }
+            if (m == LabMsaa::X2) { return 2; }
+            if (m == LabMsaa::X4) { return 4; }
+            if (m == LabMsaa::X8) { return 8; }
+            return 1;
+        }
+        uint32_t cellOf(LabCellRes c) {
+            if (c == LabCellRes::S512) { return 512; }
+            if (c == LabCellRes::S1024) { return 1024; }
+            if (c == LabCellRes::S2048) { return 2048; }
+            return 1024;
+        }
+        const char* nameOf(LabShadow s) {
+            if (s == LabShadow::OFF) { return "shadow off"; }
+            if (s == LabShadow::SHADOW_MAP) { return "shadow_map"; }
+            if (s == LabShadow::RAY_QUERY) { return "ray_query"; }
+            if (s == LabShadow::RAY_MASK) { return "ray_mask"; }
+            return "?";
+        }
+
+        /// 실험장 본체. 렌더 트리거(PRIORITY_RENDER) 앞에 돌며 입력·카메라·길·그림자 칸·UI 를 맞추고, 화면 노드의 기록(톤 매핑 또는 장면 뒤 UI)을 맡습니다.
         class LabApp final : public Updatee, public PassRecorder {
         public:
             LabApp() : Updatee(Duration::zero(), PRIORITY_RENDER - 1) {
@@ -84,6 +150,8 @@ namespace yr::lab {
             Stage stage;
             SceneLight<>* sun = nullptr;
             Transform3D<>* sunT = nullptr;
+            Array<SceneLight<>*> lights;
+            Array<LitMaterial*> materials;   // 장의 머티리얼(겹침 없이) — 길을 바꾸면 새 파이프라인으로 다시 create
             // ---- 보기·노드 ----
             View3D view;
             Transform3D<> cameraT;
@@ -91,18 +159,32 @@ namespace yr::lab {
             float fovY = 1.0f;
             UniquePtr<PresentGraph> present;
             ToneMapper tone;
-            UniquePtr<PassGraph> hdrNode;
+            UniquePtr<PassGraph> preNode;   // 깊이·법선(·모션) 선행(RAY_MASK·TAA)
+            UniquePtr<PassGraph> hdrNode;   // HDR 주 패스(HDR 출력)
+            UniquePtr<PassGraph> taaNode;   // TAA(빈 패스 노드 — TemporalAA 가 자기 타깃)
             Texture hdrTex;
-            uint32_t hdrWidth = 0, hdrHeight = 0;
+            bool viewOnPresent = false;     // TONEMAPPED: 보기가 화면 노드에 바로 그림
             struct Retired { UniquePtr<PassGraph> node; uint32_t ticks; };
             Array<Retired> retired;
+            SceneAccelBuilder accel;
+            RayShadowMask mask;
+            TemporalAA taa;
+            PathConfig built;               // 지금 세운 꼴(width 0 = 아직)
+            bool builtOk = false;
             // ---- 그림자(방향광 CSM) ----
             PassGraph atlasNode{ RenderPass{} };
             ShadowAtlas atlas;
             Texture atlasTex;
-            View3D cascadeView[CASCADES];
-            Transform3D<> cascadeT[CASCADES];
-            float splits[CASCADES] = {};
+            View3D cascadeView[MAX_CASCADES];
+            Transform3D<> cascadeT[MAX_CASCADES];
+            float splits[MAX_CASCADES] = {};
+            float shadowFar = 40.0f, normalOffset = 0.02f;
+            RayShadowMaskResolution maskRes = RayShadowMaskResolution::FULL;
+            // ---- 지원(시작 때 한 번) ----
+            bool rayQuery = false;
+            String rayQueryWhy;
+            bool storageBuffer = false;
+            bool msaaOk[4] = { true, false, false, false };
             // ---- UI ----
             ui::Registry uiRegistry = ui::Registry::builtin();
             AssetRef<ui::Document> document;
@@ -125,6 +207,11 @@ namespace yr::lab {
             bool failed = false;
             uint32_t frame = 0;
             uint32_t recordWidth = 0, recordHeight = 0;   // 화면 패스 크기(record 가 봄)
+            // ---- 길 순회(--cycle N, spec-27 축 8): 조합 번호·그 조합에서 지난 프레임·센 것 ----
+            uint32_t cycleIndex = 0, cycleFrame = 0;
+            uint32_t cycleBuilt = 0, cycleFailed = 0, cycleBlocked = 0;
+            bool cycleStarted = false;
+            PathConfig cycleWant;
 
             void fail(const char* what) {
                 LOGERROR("[lightlab] setup failed:", what, "result", unsigned(Graphics::lastResult()), "reason", unsigned(Graphics::lastReason()));
@@ -136,11 +223,10 @@ namespace yr::lab {
             void release() {
                 paramView.detach();
                 if (present) { present->setRecorder(nullptr); }
+                tearDown();
                 tone.clearTarget();
-                if (hdrNode) { view.removeTarget(hdrNode.get()); }
                 atlas.clearTarget();
                 present.reset();
-                hdrNode.reset();
                 retired.clear();
                 stage.unload();
             }
@@ -174,7 +260,7 @@ namespace yr::lab {
                     if (slot.status() != AssetReceipt<PipelineDescriptor>::Status::RECEIVED) { fail("lit descriptor"); return false; }
                     litDescriptor = slot.ref();
                 }
-                // ① 의 길: forward·HDR·그림자 맵(CSM) → 톤 매핑. 길 스위치는 ② 에서.
+                // 장을 부를 때의 파이프라인(머티리얼 첫 create). 길은 첫 rebuild 가 reset 으로 다시 세움.
                 if (!lit.create(LitOutput::HDR, LitShadowMode::SHADOW_MAP, LitVertexFormat::FLOAT)) { fail("LitPipeline"); return false; }
                 materialContext.lit = &lit;
                 materialContext.descriptor = litDescriptor.get();
@@ -184,6 +270,27 @@ namespace yr::lab {
                              "result", unsigned(stage.loadResult()), "detail", stage.loadDetail());
                     fail("stage");
                     return false;
+                }
+                // 카메라·해·빛·머티리얼 모으기
+                for (uint32_t i = 0; i < stage.nodeSlots(); ++i) {
+                    const Stage::NodeView v = stage.nodeView(i);
+                    if (detail::EntityInternal::isEmpty(v.entity)) { continue; }
+                    const auto l = v.entity.getComponent<StageLight, NEVER, 0, Reap::MarkCompact>();
+                    if (l && l->light) { lights.pushBack(l->light); }
+                    const auto r = v.entity.getComponent<StageRenderItem, NEVER, 0, Reap::MarkCompact>();
+                    if (!r) { continue; }
+                    auto addMaterial = [this](Material* m) {
+                        LitMaterial* lm = dynamic_cast<LitMaterial*>(m);
+                        if (!lm) { return; }
+                        for (LitMaterial* k : materials) {
+                            if (k == lm) { return; }
+                        }
+                        materials.pushBack(lm);
+                    };
+                    if (r->item) { addMaterial(r->item->getMaterial()); }
+                    for (RenderItem3D<>* it : r->items) {
+                        if (it) { addMaterial(it->getMaterial()); }
+                    }
                 }
                 {
                     const auto c = stage.find(StageKey("cam")).getComponent<StageCamera, NEVER, 0, Reap::MarkCompact>();
@@ -195,45 +302,39 @@ namespace yr::lab {
                     sunT = st->transform;
                     sun = sl->light;
                     const StageSceneContext::Stats ss = stageContext.stats();
-                    LOGWITH("[lightlab] stage items", ss.itemsRegistered, "lights", ss.lightsRegistered);
+                    LOGWITH("[lightlab] stage items", ss.itemsRegistered, "lights", ss.lightsRegistered, "materials", uint32_t(materials.size()));
                 }
                 scene.setAmbient(vec3(0.10f, 0.11f, 0.13f), vec3(0.04f, 0.035f, 0.03f));
                 view.addScene(&scene);
                 view.camera.attachTo(&cameraT);
                 view.setPerspective(fovY, Z_NEAR, INFINITY);
                 camera.apply(&cameraT);
-                // 그림자 아틀라스: 깊이만, 셰이더가 읽음
-                {
-                    RenderPassCreationOptions ao;
-                    ao.width = ATLAS; ao.height = ATLAS;
-                    ao.depth.format = TextureFormat::D32_FLOAT;
-                    ao.depth.sampledAfter = true;
-                    ao.depth.store = StoreOp::STORE;
-                    RenderPass ap = Graphics::createRenderPass(ao);
-                    if (!ap) { fail("atlas pass"); return false; }
-                    atlasNode.setPass(ap);
-                    atlasTex = atlasNode.getPass().depthTarget();
-                    const ScenePass sk = lit.shadow();
-                    bool ok = atlas.setTarget(&atlasNode, 1, &sk, 1);
-                    for (uint32_t i = 0; i < CASCADES; ++i) {
-                        cascadeView[i].addScene(&scene);
-                        cascadeView[i].setLightsEnabled(false);
-                        cascadeView[i].camera.attachTo(&cascadeT[i]);
-                        ok = ok && atlas.addView(&cascadeView[i], 10 + int(i), float((i % 2) * CELL), float((i / 2) * CELL), float(CELL), float(CELL));
-                    }
-                    ok = ok && csmSplits(Z_NEAR, SHADOW_FAR, 0.7f, CASCADES, splits);
-                    if (!ok) { fail("shadow atlas"); return false; }
-                    view.setShadowAtlas(&atlasTex);
+                for (uint32_t i = 0; i < MAX_CASCADES; ++i) {
+                    cascadeView[i].addScene(&scene);
+                    cascadeView[i].setLightsEnabled(false);
+                    cascadeView[i].camera.attachTo(&cascadeT[i]);
                 }
-                // 화면: 톤 매핑을 화면 노드에 걸고(파이프라인 캐시를 tone 이 채움) 기록은 이것이 맡아 톤 매핑 뒤 UI 를 그립니다.
+                // 지원 질의(못 하는 길은 잠그고 이유 — 축 5)
+                rayQuery = Graphics::supports(GfxFeature::RAY_QUERY);
+                if (!rayQuery) {
+                    RayShadowMask probe;   // 실패 길이 이유를 남김(lastReason)
+                    probe.create();
+                    const auto reason = magic_enum::enum_name(Graphics::lastReason());
+                    rayQueryWhy = String("RAY_QUERY 없음(") + String(reason.data(), reason.size()) + ")";
+                }
+                storageBuffer = Graphics::supports(GfxFeature::STORAGE_BUFFER);
+                for (uint32_t i = 1; i < 4; ++i) {
+                    const uint32_t s = 1u << i;
+                    msaaOk[i] = Graphics::supportsFormat(TextureFormat::RGBA16_FLOAT, FormatUsage::COLOR_TARGET, s) &&
+                                Graphics::supportsFormat(TextureFormat::RGBA8_UNORM, FormatUsage::COLOR_TARGET, s) &&
+                                Graphics::supportsFormat(TextureFormat::D32_FLOAT, FormatUsage::DEPTH_TARGET, s);
+                }
+                if (rayQuery && !accel.setScene(&scene)) { fail("SceneAccelBuilder"); return false; }
+                // 화면: 톤 매핑을 화면 노드에 걸고(파이프라인 캐시를 tone 이 채움) 기록은 이것이 맡아 톤 매핑(또는 장면) 뒤 UI 를 그립니다.
                 present = makeUnique<PresentGraph>(Window::getMainWindow());
-                {
-                    RenderPassCreationOptions o;
-                    o.color[0].clear[3] = 1.0f;
-                    present->setPassOptions(o);
-                }
                 if (!tone.create() || !tone.setTarget(present.get(), 0)) { fail("tone mapper"); return false; }
                 present->setRecorder(this);
+                if (!taa.create() || !taa.setView(&view)) { fail("TemporalAA"); return false; }
                 // UI
                 {
                     AssetReceipt<ui::Document> slot;
@@ -255,60 +356,209 @@ namespace yr::lab {
                 }
                 lastCursor = Window::getMainWindow().cursorPos();
                 lastTick = TimePoint::now();
-                LOGWITH("[lightlab] ready backend", backendName());
+                LOGWITH("[lightlab] ready backend", backendName(), "ray query", rayQuery, "storage buffer", storageBuffer);
                 return true;
             }
 
-            /// 화면 크기에 맞춰 HDR 노드를 (다시) 만듭니다. 옛 노드는 몇 tick 묵혀 지웁니다.
-            bool resize(uint32_t w, uint32_t h) {
+            /// 세운 노드를 풉니다(보기 타깃·선행·TAA·마스크). 노드는 몇 tick 묵혀 지웁니다.
+            void tearDown() {
+                if (viewOnPresent && present) { view.removeTarget(present.get()); }
+                viewOnPresent = false;
+                if (preNode) { view.removeTarget(preNode.get()); }
+                if (hdrNode) { view.removeTarget(hdrNode.get()); }
+                view.setRayShadowMask(nullptr);
+                if (mask.isCreated()) { mask.setAccel(nullptr); }
+                taa.clearTarget();
+                tone.setSource(nullptr);
+                if (present) { present->setPredecessor(1, nullptr); }
+                for (UniquePtr<PassGraph>* n : { &preNode, &hdrNode, &taaNode }) {
+                    if (*n) { retired.pushBack({ static_cast<UniquePtr<PassGraph>&&>(*n), RETIRE_TICKS }); }
+                }
+                hdrTex = Texture();
+                builtOk = false;
+            }
+
+            /// 그림자 아틀라스를 칸 해상도·캐스케이드 수로 (다시) 세웁니다(SHADOW_MAP·RAY_QUERY — 방향광 칸).
+            bool buildAtlas(uint32_t cell, uint32_t cascades) {
+                atlas.clearTarget();   // 등록한 보기도 함께 풂(yr_scene.h)
+                RenderPassCreationOptions ao;
+                ao.width = cell * 2;
+                ao.height = cell * 2;
+                ao.depth.format = TextureFormat::D32_FLOAT;
+                ao.depth.sampledAfter = true;
+                ao.depth.store = StoreOp::STORE;
+                RenderPass ap = Graphics::createRenderPass(ao);
+                if (!ap) { return false; }
+                atlasNode.setPass(ap);
+                atlasTex = atlasNode.getPass().depthTarget();
+                const ScenePass sk = lit.shadow();
+                bool ok = atlas.setTarget(&atlasNode, 1, &sk, 1);
+                for (uint32_t i = 0; i < cascades && ok; ++i) {
+                    ok = atlas.addView(&cascadeView[i], 10 + int(i), float((i % 2) * cell), float((i / 2) * cell), float(cell), float(cell));
+                }
+                return ok;
+            }
+
+            /// 길을 다시 세웁니다(축 5 — 다음 프레임 맨 앞, 한 번 끊김 허용): 노드를 풀고 → LitPipeline::reset·create → 머티리얼 다시 create
+            /// → 아틀라스·선행·주 패스·마스크·TAA·화면 잇기. 실패하면 builtOk 거짓(그리지 않음)이고 이유를 로그에 남깁니다.
+            bool rebuild(const PathConfig& c) {
+                tearDown();
+                built = c;
+                const bool hdr = c.output == LabOutput::HDR;
+                const bool rq = c.shadow == LabShadow::RAY_QUERY, rm = c.shadow == LabShadow::RAY_MASK;
+                const uint32_t samples = samplesOf(c.msaa);
+                const LitShadowMode mode = rq ? LitShadowMode::RAY_QUERY : rm ? LitShadowMode::RAY_MASK : LitShadowMode::SHADOW_MAP;
+                BitFlags<LitExtraKind> extras;
+                if (c.taa) { extras = LitExtraKind::NORMAL_MOTION_PREPASS; }
+                lit.reset();
+                if (!lit.create(hdr ? LitOutput::HDR : LitOutput::TONEMAPPED, mode, LitVertexFormat::FLOAT, LitIndirectMode::AMBIENT, extras)) {
+                    LOGERROR("[lightlab] LitPipeline::create for path, result", unsigned(Graphics::lastResult()), "reason", unsigned(Graphics::lastReason()));
+                    return false;
+                }
+                for (LitMaterial* m : materials) {
+                    if (!m->create(lit, m->getMode())) { LOGERROR("[lightlab] material re-create"); return false; }
+                }
+                // 그림자
+                sun->clearShadow();
+                for (SceneLight<>* l : lights) { l->setRayShadow(rm); }
+                const bool maps = c.shadow == LabShadow::SHADOW_MAP;
+                if (maps) {
+                    if (!buildAtlas(cellOf(c.cell), c.cascades)) { LOGERROR("[lightlab] shadow atlas"); return false; }
+                    view.setShadowAtlas(&atlasTex);
+                }
+                else {
+                    atlas.clearTarget();
+                    view.setShadowAtlas(nullptr);
+                }
+                view.setLightClustersEnabled(c.clusters);
+                if (!view.setJitter(c.taa, 8)) { LOGERROR("[lightlab] setJitter"); return false; }
+                // 화면 패스: HDR 은 색만(톤 매핑), TONEMAPPED 는 깊이 + 표본 수(보기가 바로 그림)
+                {
+                    RenderPassCreationOptions o;
+                    o.color[0].clear[0] = 0.02f; o.color[0].clear[1] = 0.025f; o.color[0].clear[2] = 0.035f; o.color[0].clear[3] = 1.0f;
+                    if (!hdr) {
+                        o.depth.format = TextureFormat::D32_FLOAT;
+                        o.sampleCount = samples;
+                    }
+                    present->setPassOptions(o);
+                }
+                if (!hdr) {
+                    if (!view.addTarget(present.get(), 2, lit.passes(), LitPipeline::PASS_COUNT, false)) { LOGERROR("[lightlab] present addTarget"); return false; }
+                    viewOnPresent = true;
+                    if (maps) { present->setPredecessor(-5, &atlasNode); }
+                    else { present->setPredecessor(-5, nullptr); }
+                    if (rq) { present->setPredecessor(-6, &accel); }
+                    else { present->setPredecessor(-6, nullptr); }
+                    builtOk = true;
+                    return true;
+                }
+                present->setPredecessor(-5, nullptr);
+                present->setPredecessor(-6, nullptr);
+                // 선행(RAY_MASK 의 깊이·법선, TAA 의 법선·모션) → 주 패스(깊이 이어받음)
+                const bool pre = rm || c.taa;
+                RenderPass pp;
+                if (pre) {
+                    RenderPassCreationOptions po;
+                    po.width = c.width;
+                    po.height = c.height;
+                    po.color[0].format = TextureFormat::RG16_FLOAT;
+                    po.color[0].sampledAfter = true;
+                    if (c.taa) {
+                        po.color[1].format = TextureFormat::RG16_FLOAT;
+                        po.color[1].sampledAfter = true;
+                    }
+                    po.depth.format = TextureFormat::D32_FLOAT;
+                    po.depth.store = StoreOp::STORE;
+                    po.depth.sampledAfter = true;
+                    pp = Graphics::createRenderPass(po);
+                    if (!pp) { LOGERROR("[lightlab] prepass", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                }
                 RenderPassCreationOptions o;
-                o.width = w;
-                o.height = h;
+                o.width = c.width;
+                o.height = c.height;
+                o.sampleCount = samples;
                 o.color[0].format = TextureFormat::RGBA16_FLOAT;
                 o.color[0].clear[0] = 0.02f; o.color[0].clear[1] = 0.025f; o.color[0].clear[2] = 0.035f; o.color[0].clear[3] = 1.0f;
                 o.color[0].sampledAfter = true;
                 o.depth.format = TextureFormat::D32_FLOAT;
-                RenderPass pass = Graphics::createRenderPass(o);
-                if (!pass) {
-                    LOGERROR("[lightlab] hdr pass", w, h, unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                if (pre) {
+                    o.depth.load = LoadOp::LOAD;
+                    o.depth.shareFrom = pp;
+                    if (c.taa) {
+                        o.depth.store = StoreOp::STORE;
+                        o.depth.sampledAfter = true;   // TAA 가 읽음
+                    }
+                }
+                RenderPass hp = Graphics::createRenderPass(o);
+                if (!hp) { LOGERROR("[lightlab] hdr pass", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                hdrNode = makeUnique<PassGraph>(hp);
+                hdrTex = hp.colorTarget(0);
+                if (pre) {
+                    preNode = makeUnique<PassGraph>(pp);
+                    const ScenePass preKind = c.taa ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
+                    const ScenePass mainKinds[2] = { lit.opaque(), lit.transparent() };
+                    if (!view.addTarget(preNode.get(), 0, &preKind, 1) || !view.addTarget(hdrNode.get(), 0, mainKinds, 2)) {
+                        LOGERROR("[lightlab] addTarget (prepass)");
+                        return false;
+                    }
+                    hdrNode->setPredecessor(1, preNode.get());
+                }
+                else if (!view.addTarget(hdrNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) {
+                    LOGERROR("[lightlab] addTarget");
                     return false;
                 }
-                UniquePtr<PassGraph> fresh = makeUnique<PassGraph>(pass);
-                if (hdrNode) { view.removeTarget(hdrNode.get()); }
-                if (!view.addTarget(fresh.get(), 0, lit.passes(), LitPipeline::PASS_COUNT)) {
-                    LOGERROR("[lightlab] hdr addTarget");
-                    if (hdrNode) { view.addTarget(hdrNode.get(), 0, lit.passes(), LitPipeline::PASS_COUNT); }
-                    return false;
+                if (maps) { hdrNode->setPredecessor(-5, &atlasNode); }
+                if (rq) { hdrNode->setPredecessor(-6, &accel); }
+                if (rm) {
+                    if (!mask.isCreated() && !mask.create()) { LOGERROR("[lightlab] RayShadowMask::create", unsigned(Graphics::lastReason())); return false; }
+                    if (mask.setResolution(maskRes) == false) { return false; }
+                    RayShadowMaskInput in;
+                    in.depth = pp.depthTarget();
+                    in.normal = pp.colorTarget(0);
+                    view.setRayShadowMask(&mask);
+                    if (!mask.setInput(in) || !mask.setAccel(&accel)) { LOGERROR("[lightlab] mask input"); return false; }
+                    mask.setPredecessor(0, preNode.get());
+                    mask.setPredecessor(1, &accel);
+                    hdrNode->setPredecessor(2, &mask);
                 }
-                fresh->setPredecessor(-5, &atlasNode);   // 아틀라스를 그린 뒤 읽음
-                present->setPredecessor(1, fresh.get());
-                hdrTex = fresh->getPass().colorTarget(0);
-                tone.setSource(&hdrTex);
-                if (hdrNode) { retired.pushBack({ std::move(hdrNode), RETIRE_TICKS }); }
-                hdrNode = std::move(fresh);
-                hdrWidth = w;
-                hdrHeight = h;
+                GfxGraph* last = hdrNode.get();
+                if (c.taa) {
+                    taaNode = makeUnique<PassGraph>(RenderPass());
+                    if (!taa.setSources(hp.colorTarget(0), hp.depthTarget(), pp.colorTarget(1), TemporalAAMotion::RG) || !taa.setTarget(taaNode.get(), 0)) {
+                        LOGERROR("[lightlab] TemporalAA sources", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                        return false;
+                    }
+                    taaNode->setPredecessor(1, hdrNode.get());
+                    taaNode->setPredecessor(2, preNode.get());
+                    taa.invalidate();
+                    last = taaNode.get();
+                }
+                present->setPredecessor(1, last);
+                if (!c.taa) { tone.setSource(&hdrTex); }
+                builtOk = true;
                 return true;
             }
 
-            /// 방향광 캐스케이드: 카메라를 따라 칸마다 그림자 보기·빛의 칸을 다시 셉니다.
+            /// 방향광 캐스케이드: 카메라를 따라 칸마다 그림자 보기·빛의 칸을 다시 셉니다(SHADOW_MAP 만).
             void cascades() {
+                const uint32_t n = built.cascades, cell = cellOf(built.cell), size = cell * 2;
+                if (!csmSplits(Z_NEAR, shadowFar, 0.7f, n, splits)) { return; }
                 const cmat4 cam = cameraT.getGlobalTransform();
                 const vec3 dir = sunT->getLocalRotation().rotate(vec3(0, 0, 1));
-                ShadowSlot slots[CASCADES];
+                ShadowSlot slots[MAX_CASCADES];
                 float near = Z_NEAR;
-                for (uint32_t i = 0; i < CASCADES; ++i) {
+                for (uint32_t i = 0; i < n; ++i) {
                     CsmCascade c;
-                    if (!csmCascade(cam, fovY, float(hdrWidth) / float(hdrHeight), dir, near, splits[i], CELL, &c)) { return; }
+                    if (!csmCascade(cam, fovY, float(built.width) / float(built.height), dir, near, splits[i], cell, &c)) { return; }
                     cascadeT[i].setLocalPosition(c.position);
                     cascadeT[i].setLocalRotation(c.rotation);
                     cascadeView[i].setProjectionMatrix(c.projection);
                     slots[i].viewProj = c.viewProj;
-                    slots[i].rect = vec4(float((i % 2) * CELL) / ATLAS, float((i / 2) * CELL) / ATLAS, float(CELL) / ATLAS, float(CELL) / ATLAS);
+                    slots[i].rect = vec4(float((i % 2) * cell) / size, float((i / 2) * cell) / size, float(cell) / size, float(cell) / size);
                     slots[i].splitFar = splits[i];
                     near = splits[i];
                 }
-                sun->setShadow(slots, CASCADES, NORMAL_OFFSET, 1.0f);
+                sun->setShadow(slots, n, normalOffset, 1.0f);
             }
 
             /// 카메라 입력(축 4, PC·web). 조절 판 위에서 시작한 누름과 입력칸 글쓰기는 카메라로 가지 않습니다.
@@ -344,13 +594,13 @@ namespace yr::lab {
                     camera.fly(move, seconds * (fast ? 4.0f : 1.0f));
                 }
                 else if (drag == Drag::ORBIT) { camera.orbit(d.x, d.y); }
-                else if (drag == Drag::PAN) { camera.pan(d.x, d.y, camera.worldPerPixel(fovY, float(hdrHeight))); }
+                else if (drag == Drag::PAN) { camera.pan(d.x, d.y, camera.worldPerPixel(fovY, float(built.height))); }
                 const vec2 wheel = w.scroll();
                 if (wheel.y != 0.0f && (!overPanel || drag != Drag::NONE)) {
                     if (drag == Drag::FLY) {
                         camera.changeFlySpeed(wheel.y);
                         const float s = camera.state().flySpeed;
-                        DebugParam::request<Ranged<float>>("config/fly_speed", { LabCamera::MIN_FLY_SPEED, LabCamera::MAX_FLY_SPEED, s, 0.0f });
+                        DebugParam::request<Ranged<float>>(P_SPEED, { LabCamera::MIN_FLY_SPEED, LabCamera::MAX_FLY_SPEED, s, 0.0f });
                     }
                     else { camera.dolly(wheel.y); }
                 }
@@ -365,18 +615,129 @@ namespace yr::lab {
                 }
             }
 
-            /// 손잡이(축 4 — 속도·FOV·되돌리기). 경로는 config/<이름>(사용자 2026-11-21).
-            void params() {
-                const float fovDeg = DebugParam::get<Ranged<float>, UiSlider>("config/fov", { 30.0f, 110.0f, fovY / DEG, 1.0f }, 10).val;
+            /// 카메라 손잡이(축 4 — 속도·FOV·되돌리기).
+            void cameraParams() {
+                const float fovDeg = DebugParam::get<Ranged<float>, UiSlider>(P_FOV, { 30.0f, 110.0f, fovY / DEG, 1.0f }, 10).val;
                 const float f = fovDeg * DEG;
                 if (f != fovY && std::isfinite(f)) {
                     fovY = f;
                     view.setPerspective(fovY, Z_NEAR, INFINITY);
                 }
-                const float speed = DebugParam::get<Ranged<float>, UiSlider>("config/fly_speed",
+                const float speed = DebugParam::get<Ranged<float>, UiSlider>(P_SPEED,
                     { LabCamera::MIN_FLY_SPEED, LabCamera::MAX_FLY_SPEED, camera.state().flySpeed, 0.0f }, 11).val;
                 camera.setFlySpeed(speed);
-                if (DebugParam::popTrigger("config/camera_reset", 12)) { camera.reset(); }
+                if (DebugParam::popTrigger(P_RESET, 12)) { camera.reset(); }
+            }
+
+            /// 길 스위치를 읽어 원하는 꼴을 냅니다(다시 세움 손잡이 — 칸 해상도·캐스케이드 수 — 도 여기서, 그림자 맵 길일 때만 등록).
+            PathConfig readSwitches(uint32_t w, uint32_t h) {
+                PathConfig c;
+                c.output = DebugParam::get<LabOutput, UiDropdown>(P_OUTPUT, LabOutput::HDR, 20);
+                c.shadow = DebugParam::get<LabShadow, UiDropdown>(P_SHADOW, LabShadow::SHADOW_MAP, 21);
+                c.clusters = DebugParam::get<bool, UiCheck>(P_CLUSTERS, false, 23);
+                c.msaa = DebugParam::get<LabMsaa, UiDropdown>(P_MSAA, LabMsaa::OFF, 24);
+                c.taa = DebugParam::get<bool, UiCheck>(P_TAA, false, 25);
+                if (c.shadow == LabShadow::SHADOW_MAP) {
+                    c.cell = DebugParam::get<LabCellRes, UiDropdown>(P_CELL, LabCellRes::S1024, 40);
+                    c.cascades = uint32_t(DebugParam::get<Ranged<int32_t>, UiSlider>(P_CASCADES, { 1, 4, 3, 1 }, 41).val);
+                }
+                c.width = w;
+                c.height = h;
+                return c;
+            }
+
+            /// 못 하는 조합을 잠그고 이유를 보임(축 5 — 엔진이 몰래 다른 길로 바꾸지 않음, 고르지 못하게 막음). 매 프레임 지금 값으로 다시 맞춤.
+            void applyLocks(const PathConfig& c) {
+                const bool tm = c.output == LabOutput::TONEMAPPED;
+                const bool ray = c.shadow == LabShadow::RAY_QUERY || c.shadow == LabShadow::RAY_MASK;
+                auto option = [](const char* path, auto value, const char* why) {
+                    if (why) { DebugParam::lockOption(path, value, why); }
+                    else { DebugParam::unlockOption(path, value); }
+                };
+                auto whole = [](const char* path, const char* why) {
+                    if (why) { DebugParam::lock(path, why); }
+                    else { DebugParam::unlock(path); }
+                };
+                // 그림자 길
+                for (LabShadow s : { LabShadow::RAY_QUERY, LabShadow::RAY_MASK }) {
+                    const char* why = !rayQuery ? rayQueryWhy.cStr()
+                                    : tm ? "광선 그림자는 HDR 출력만(LitPipeline)"
+                                    : (s == LabShadow::RAY_MASK && c.msaa != LabMsaa::OFF) ? "실험장: RAY_MASK 는 MSAA 와 엮지 않음(선행·마스크가 단일 표본)"
+                                    : nullptr;
+                    option(P_SHADOW, s, why);
+                }
+                // 출력
+                option(P_OUTPUT, LabOutput::TONEMAPPED, ray ? "광선 그림자는 HDR 출력만(LitPipeline)" : c.taa ? "실험장: TAA 는 HDR 출력에만 엮음" : nullptr);
+                // MSAA
+                for (LabMsaa m : { LabMsaa::X2, LabMsaa::X4, LabMsaa::X8 }) {
+                    const uint32_t i = m == LabMsaa::X2 ? 1u : m == LabMsaa::X4 ? 2u : 3u;
+                    const char* why = !msaaOk[i] ? "MULTISAMPLE(이 표본 수의 타깃 포맷 없음 — supportsFormat)"
+                                    : c.taa ? "TEMPORAL_MULTISAMPLE(TAA·지터와 MSAA 는 같이 못 씀)"
+                                    : c.shadow == LabShadow::RAY_MASK ? "실험장: RAY_MASK 는 MSAA 와 엮지 않음(선행·마스크가 단일 표본)"
+                                    : nullptr;
+                    option(P_MSAA, m, why);
+                }
+                // TAA·클러스터(통째)
+                whole(P_TAA, c.msaa != LabMsaa::OFF ? "TEMPORAL_MULTISAMPLE(TAA·지터와 MSAA 는 같이 못 씀)" : tm ? "실험장: TAA 는 HDR 출력에만 엮음" : nullptr);
+                whole(P_CLUSTERS, !storageBuffer ? "STORAGE_BUFFER 없음(forward+ 판 없음)"
+                                 : c.shadow == LabShadow::RAY_QUERY ? "RAY_QUERY 판은 forward+ 변형 없음(lit_rayquery)" : nullptr);
+            }
+
+            /// 지금 꼴이 고를 수 있는 조합인가(잠금과 같은 규칙 — UI 가 막지만 코드 request 등으로 들어온 것은 세우지 않음).
+            bool allowed(const PathConfig& c) const {
+                const bool tm = c.output == LabOutput::TONEMAPPED;
+                const bool ray = c.shadow == LabShadow::RAY_QUERY || c.shadow == LabShadow::RAY_MASK;
+                if (ray && (!rayQuery || tm)) { return false; }
+                if (c.msaa != LabMsaa::OFF && (c.taa || c.shadow == LabShadow::RAY_MASK || !msaaOk[c.msaa == LabMsaa::X2 ? 1 : c.msaa == LabMsaa::X4 ? 2 : 3])) {
+                    return false;
+                }
+                if (c.taa && tm) { return false; }
+                if (c.clusters && (!storageBuffer || c.shadow == LabShadow::RAY_QUERY)) { return false; }
+                return true;
+            }
+
+            /// 다시 세우지 않는 손잡이(바로 — 축 5). 지금 길에서 안 쓰는 것은 드롭(사용자 2026-11-21).
+            void knobs() {
+                const bool hdr = built.output == LabOutput::HDR;
+                const float exposure = DebugParam::get<Ranged<float>, UiSlider>(P_EXPOSURE, { 0.05f, 8.0f, 1.0f, 0.0f }, 30).val;
+                const ToneMapCurve curve = DebugParam::get<ToneMapCurve, UiDropdown>(P_CURVE, ToneMapCurve::ACES, 31);
+                if (hdr) {
+                    tone.setExposure(exposure);
+                    tone.setCurve(curve);
+                }
+                else {
+                    view.setExposure(exposure);
+                    view.setToneMapCurve(curve);
+                }
+                if (built.shadow == LabShadow::SHADOW_MAP) {
+                    shadowFar = DebugParam::get<Ranged<float>, UiSlider>(P_SHADOW_FAR, { 5.0f, 150.0f, 40.0f, 0.0f }, 42).val;
+                    normalOffset = DebugParam::get<Ranged<float>, UiSlider>(P_NORMAL_OFFSET, { 0.0f, 0.2f, 0.02f, 0.0f }, 43).val;
+                }
+                else {
+                    for (const char* p : { P_CELL, P_CASCADES, P_SHADOW_FAR, P_NORMAL_OFFSET }) { DebugParam::drop(p); }
+                }
+                if (built.shadow == LabShadow::RAY_MASK) {
+                    const RayShadowMaskResolution res = DebugParam::get<RayShadowMaskResolution, UiDropdown>(P_MASK_RES, RayShadowMaskResolution::FULL, 22);
+                    if (res != maskRes && mask.setResolution(res)) { maskRes = res; }
+                }
+                else { DebugParam::drop(P_MASK_RES); }
+                if (built.taa) {
+                    taa.setBlend(DebugParam::get<Ranged<float>, UiSlider>(P_TAA_BLEND, { 0.02f, 1.0f, 0.1f, 0.0f }, 50).val);
+                    taa.setSharpen(DebugParam::get<Ranged<float>, UiSlider>(P_TAA_SHARPEN, { 0.0f, 1.0f, 0.0f, 0.0f }, 51).val);
+                }
+                else {
+                    DebugParam::drop(P_TAA_BLEND);
+                    DebugParam::drop(P_TAA_SHARPEN);
+                }
+                if (built.clusters) {
+                    const int32_t tile = DebugParam::get<Ranged<int32_t>, UiSlider>(P_CLUSTER_TILE, { 16, 256, 64, 8 }, 60).val;
+                    const int32_t slices = DebugParam::get<Ranged<int32_t>, UiSlider>(P_CLUSTER_SLICES, { 4, 64, 24, 1 }, 61).val;
+                    view.setLightClusterGrid(uint32_t(tile), uint32_t(slices), 0.1f, 1000.0f);
+                }
+                else {
+                    DebugParam::drop(P_CLUSTER_TILE);
+                    DebugParam::drop(P_CLUSTER_SLICES);
+                }
             }
 
             void updateOverlay() {
@@ -384,10 +745,14 @@ namespace yr::lab {
                 const FrameStats fs = Context::frameStats();
                 char fence[48] = "";
                 if (fs.fenceWaitTime.nanoseconds() >= 0) { std::snprintf(fence, sizeof(fence), ", fence %.2f", fs.fenceWaitTime.nanoseconds() / 1e6); }
-                char line[320];
-                std::snprintf(line, sizeof(line), "%s %ux%u vsync %s | %.1f fps %.2f ms (wait %.2f, max %.2f, p90 %.2f, p99 %.2f%s) | forward HDR shadow_map",
-                    backendName(), hdrWidth, hdrHeight, vsync ? "on" : "off", fs.fps, fs.frameTime.nanoseconds() / 1e6, fs.waitTime.nanoseconds() / 1e6,
-                    fs.maxFrameTime.nanoseconds() / 1e6, fs.p90FrameTime.nanoseconds() / 1e6, fs.p99FrameTime.nanoseconds() / 1e6, fence);
+                char path[160];
+                std::snprintf(path, sizeof(path), "forward %s %s%s%s%s%s", built.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(built.shadow),
+                    built.clusters ? " forward+" : "", built.msaa != LabMsaa::OFF ? (built.msaa == LabMsaa::X2 ? " MSAAx2" : built.msaa == LabMsaa::X4 ? " MSAAx4" : " MSAAx8") : "",
+                    built.taa ? " TAA" : "", builtOk ? "" : " (세우지 못함 — 로그)");
+                char line[400];
+                std::snprintf(line, sizeof(line), "%s %ux%u vsync %s | %.1f fps %.2f ms (wait %.2f, max %.2f, p90 %.2f, p99 %.2f%s) | %s",
+                    backendName(), built.width, built.height, vsync ? "on" : "off", fs.fps, fs.frameTime.nanoseconds() / 1e6, fs.waitTime.nanoseconds() / 1e6,
+                    fs.maxFrameTime.nanoseconds() / 1e6, fs.p90FrameTime.nanoseconds() / 1e6, fs.p99FrameTime.nanoseconds() / 1e6, fence, path);
                 if (overlayText.view() != StringView(line)) {
                     overlayText = line;
                     overlay->setText(overlayText.view());
@@ -405,7 +770,6 @@ namespace yr::lab {
                         w.close();
                         return;
                     }
-                    // WebGPU 는 디바이스가 비동기로 옴 — 화면 패스 꼴이 보일 때까지 기다림
                     if (!setup()) { return; }
                     ready = true;
                 }
@@ -421,19 +785,39 @@ namespace yr::lab {
                     pw = uint32_t(iw > 0 ? iw : 0);
                     ph = uint32_t(ih > 0 ? ih : 0);
                 }
-                if (pw > 0 && ph > 0 && (pw != hdrWidth || ph != hdrHeight)) { resize(pw, ph); }
-                if (!hdrNode) { return; }
+                if (pw == 0 || ph == 0) { return; }
+                cameraParams();
+                if (gArgs.cycle > 0 && !cycleStep(pw, ph, w)) { return; }
+                // 길: 원하는 꼴 → 잠금 → 바뀌었으면 다시 세움(프레임 맨 앞 — Debug Parameter 반영 뒤)
+                const PathConfig want = readSwitches(pw, ph);
+                applyLocks(want);
+                if (want != built) {
+                    if (allowed(want)) {
+                        const bool ok = rebuild(want);
+                        LOGWITH("[lightlab] path", ok ? "built" : "FAILED", want.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(want.shadow),
+                                "clusters", want.clusters, "msaa", samplesOf(want.msaa), "taa", want.taa, "cell", cellOf(want.cell), "cascades", want.cascades,
+                                "size", want.width, want.height);
+                    }
+                    else if (want.width != built.width || want.height != built.height || !builtOk) {
+                        // 크기만 바뀌었는데 원하는 꼴이 막힌 조합이면(코드 request 등) 지금 꼴을 새 크기로
+                        PathConfig keep = built;
+                        keep.width = pw;
+                        keep.height = ph;
+                        if (keep != built) { rebuild(keep); }
+                    }
+                }
                 const TimePoint now = TimePoint::now();
                 float seconds = float((now - lastTick).nanoseconds() / 1e9);
                 lastTick = now;
                 if (seconds > 0.1f) { seconds = 0.1f; }
-                params();
+                knobs();
                 cameraInput(w, seconds);
                 camera.apply(&cameraT);
-                cascades();
+                if (builtOk && built.shadow == LabShadow::SHADOW_MAP) { cascades(); }
+                if (builtOk && built.taa) { tone.setSource(&taa.output()); }   // 이번 실행이 그릴 TAA 결과(번갈아)
                 updateOverlay();
                 paramView.update();
-                root.setTarget(ui::Rect{ 0, 0, float(hdrWidth), float(hdrHeight) });
+                root.setTarget(ui::Rect{ 0, 0, float(pw), float(ph) });
                 root.update();
                 input.feed(w);
                 root.update();
@@ -445,10 +829,73 @@ namespace yr::lab {
                 }
             }
 
+            /// 길 순회 한 걸음(축 8 — 고를 수 있는 모든 조합을 한 번씩 세워 봄). 스위치는 손과 같은 길(request → 프레임 맨 앞 반영)로 바꾸고,
+            /// 조합마다 N 프레임 뒤 세워졌는지(builtOk·꼴 같음) 봅니다. 막힌 조합(allowed 거짓 — UI 가 잠금)은 세지 않고 셉니다.
+            /// 다 돌면 결과를 남기고 창을 닫습니다(못 세운 조합·디버그 알림이 있으면 종료 코드 1). false 면 이 프레임은 그만.
+            bool cycleStep(uint32_t pw, uint32_t ph, Window& w) {
+                constexpr uint32_t COUNT = 2 * 4 * 2 * 4 * 2;   // 출력 × 그림자 × 클러스터 × MSAA × TAA
+                auto combo = [&](uint32_t i) {
+                    PathConfig c;
+                    c.output = LabOutput(i % 2); i /= 2;
+                    c.shadow = LabShadow(i % 4); i /= 4;
+                    c.clusters = (i % 2) != 0; i /= 2;
+                    c.msaa = LabMsaa(i % 4); i /= 4;
+                    c.taa = (i % 2) != 0;
+                    c.cell = built.cell;
+                    c.cascades = built.cascades;
+                    c.width = pw;
+                    c.height = ph;
+                    return c;
+                };
+                if (cycleStarted && ++cycleFrame < gArgs.cycle) { return true; }
+                if (cycleStarted) {
+                    // 지난 조합 판정
+                    PathConfig got = built;
+                    got.cell = cycleWant.cell;
+                    got.cascades = cycleWant.cascades;
+                    const bool ok = builtOk && got == cycleWant;
+                    if (ok) { ++cycleBuilt; }
+                    else {
+                        ++cycleFailed;
+                        LOGERROR("[lightlab] cycle FAILED", cycleIndex, cycleWant.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(cycleWant.shadow),
+                                 "clusters", cycleWant.clusters, "msaa", samplesOf(cycleWant.msaa), "taa", cycleWant.taa);
+                    }
+                    ++cycleIndex;
+                }
+                cycleStarted = true;
+                cycleFrame = 0;
+                while (cycleIndex < COUNT && !allowed(combo(cycleIndex))) {
+                    const PathConfig b = combo(cycleIndex);
+                    LOGWITH("[lightlab] cycle blocked", cycleIndex, b.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(b.shadow), "clusters", b.clusters,
+                            "msaa", samplesOf(b.msaa), "taa", b.taa);
+                    ++cycleBlocked;
+                    ++cycleIndex;
+                }
+                if (cycleIndex >= COUNT) {
+                    const uint32_t alerts = debugAlertCount();
+                    LOGWITH("[lightlab] cycle done: built", cycleBuilt, "failed", cycleFailed, "blocked", cycleBlocked, "alerts", alerts, "backend", backendName());
+                    if (cycleFailed > 0 || alerts > 0) { gExit = 1; }
+                    failed = true;   // 더 돌지 않음
+                    w.close();
+                    return false;
+                }
+                cycleWant = combo(cycleIndex);
+                DebugParam::request<LabOutput>(P_OUTPUT, cycleWant.output);
+                DebugParam::request<LabShadow>(P_SHADOW, cycleWant.shadow);
+                DebugParam::request<bool>(P_CLUSTERS, cycleWant.clusters);
+                DebugParam::request<LabMsaa>(P_MSAA, cycleWant.msaa);
+                DebugParam::request<bool>(P_TAA, cycleWant.taa);
+                return true;
+            }
+
             void record(RenderPass& pass) override {
                 recordWidth = pass.width();
                 recordHeight = pass.height();
-                tone.record(pass);
+                if (viewOnPresent) {
+                    // 화면 패스 꼴(깊이)이 바뀐 첫 프레임은 아직 옛 꼴일 수 있음 — 깊이가 있을 때만 장면
+                    if (pass.targetLayout().depthStencil != TextureFormat::NONE) { view.record(pass); }
+                }
+                else { tone.record(pass); }
                 renderer.record(pass, list);
             }
         };
@@ -465,6 +912,12 @@ namespace yr::lab {
                 char tail = 0;
                 if (std::sscanf(argv[++i], "%ux%u%c", &w, &h, &tail) != 2 || w == 0 || h == 0 || w > 8192 || h > 8192) { a.error = String("bad --size ") + argv[i]; }
                 else { a.width = int(w); a.height = int(h); }
+            }
+            else if (s == "--cycle" && i + 1 < argc) {
+                char* end = nullptr;
+                const unsigned long n = std::strtoul(argv[++i], &end, 10);
+                if (end == argv[i] || *end || n < 2 || n > 1000) { a.error = String("bad --cycle ") + argv[i] + " (2..1000)"; }
+                else { a.cycle = uint32_t(n); }
             }
             else if (s == "--frames" && i + 1 < argc) {
                 char* end = nullptr;
