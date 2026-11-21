@@ -50,6 +50,7 @@
 namespace yr::lab {
 
     // 길 스위치의 값(spec-27 축 5 — Debug Parameter 드롭다운에 이름 그대로 보임). 이름 표는 magic_enum 이 만듦(namespace 자리에 둠).
+    enum class LabRender { FORWARD, DEFERRED };
     enum class LabOutput { HDR, TONEMAPPED };
     enum class LabShadow { OFF, SHADOW_MAP, RAY_QUERY, RAY_MASK };
     enum class LabMsaa { OFF, X2, X4, X8 };
@@ -75,6 +76,7 @@ namespace yr::lab {
         const char* const P_FOV = "config/시야각";
         const char* const P_SPEED = "config/날기 속도";
         const char* const P_RESET = "config/처음 자리로";
+        const char* const P_RENDER = "config/렌더 길";
         const char* const P_OUTPUT = "config/출력";
         const char* const P_SHADOW = "config/그림자";
         const char* const P_MASK_RES = "config/마스크 해상도";
@@ -116,6 +118,7 @@ namespace yr::lab {
 
         /// 다시 세움이 필요한 길 꼴(바뀌면 다음 프레임 맨 앞에서 파이프라인·노드를 다시 세움 — 축 5). 크기도 함께.
         struct PathConfig {
+            LabRender render = LabRender::FORWARD;
             LabOutput output = LabOutput::HDR;
             LabShadow shadow = LabShadow::SHADOW_MAP;
             bool clusters = false;
@@ -127,7 +130,7 @@ namespace yr::lab {
             float probeCell = 0.5f;   // 프로브 간격(ProbeGIOptions::clipmapFirstCell — 만들 때 정함)
             uint32_t width = 0, height = 0;
             bool operator==(const PathConfig& o) const {
-                return output == o.output && shadow == o.shadow && clusters == o.clusters && msaa == o.msaa && taa == o.taa && cell == o.cell &&
+                return render == o.render && output == o.output && shadow == o.shadow && clusters == o.clusters && msaa == o.msaa && taa == o.taa && cell == o.cell &&
                        cascades == o.cascades && ao == o.ao && ssr == o.ssr && contact == o.contact && probes == o.probes &&
                        (!probes || probeCell == o.probeCell) && width == o.width && height == o.height;
             }
@@ -194,7 +197,7 @@ namespace yr::lab {
             UniquePtr<PassGraph> taaNode;   // TAA(빈 패스 노드 — TemporalAA 가 자기 타깃)
             Texture hdrTex;
             bool viewOnPresent = false;     // TONEMAPPED: 보기가 화면 노드에 바로 그림
-            struct Retired { UniquePtr<PassGraph> node; uint32_t ticks; };
+            struct Retired { UniquePtr<PassGraph> node; UniquePtr<SubpassGraph> sub; uint32_t ticks; };
             Array<Retired> retired;
             SceneAccelBuilder accel;
             RayShadowMask mask;
@@ -204,6 +207,13 @@ namespace yr::lab {
             ScreenSpaceReflection ssr;
             ContactShadow contact;
             ProbeGI probe;
+            // ---- deferred(②d): 사슬(G 버퍼·조명·forward 전용·반투명) 또는 갈림 패스(G 버퍼·조명·forward), 후처리(합성·프로브 간접) ----
+            DeferredLighting deferredLight;
+            ScreenSpaceComposite composite;
+            ProbeIndirectLighting indirect;
+            UniquePtr<SubpassGraph> sub[3];
+            UniquePtr<PassGraph> gNode, lNode, fNode, onNode;
+            bool deferredBuilt = false;
             float probeBuiltCell = 0.0f;   // probe 를 만든 간격(0 = 아직)
             PathConfig built;               // 지금 세운 꼴(width 0 = 아직)
             bool builtOk = false;
@@ -420,8 +430,20 @@ namespace yr::lab {
                 view.setProbeGI(nullptr);
                 tone.setSource(nullptr);
                 if (present) { present->setPredecessor(1, nullptr); }
-                for (UniquePtr<PassGraph>* n : { &preNode, &hdrNode, &taaNode }) {
-                    if (*n) { retired.pushBack({ static_cast<UniquePtr<PassGraph>&&>(*n), RETIRE_TICKS }); }
+                // deferred
+                deferredLight.clearTarget();
+                composite.clearTarget();
+                indirect.clearTarget();
+                if (sub[0]) { view.removeTarget(sub[0].get()); }
+                if (sub[2]) { view.removeTarget(sub[2].get()); }
+                if (gNode) { view.removeTarget(gNode.get()); }
+                if (fNode) { view.removeTarget(fNode.get()); }
+                for (UniquePtr<SubpassGraph>& n : sub) {
+                    if (n) { retired.pushBack({ UniquePtr<PassGraph>(), static_cast<UniquePtr<SubpassGraph>&&>(n), RETIRE_TICKS }); }
+                }
+                deferredBuilt = false;
+                for (UniquePtr<PassGraph>* n : { &preNode, &hdrNode, &taaNode, &gNode, &lNode, &fNode, &onNode }) {
+                    if (*n) { retired.pushBack({ static_cast<UniquePtr<PassGraph>&&>(*n), UniquePtr<SubpassGraph>(), RETIRE_TICKS }); }
                 }
                 hdrTex = Texture();
                 builtOk = false;
@@ -458,8 +480,15 @@ namespace yr::lab {
                 const uint32_t samples = samplesOf(c.msaa);
                 const LitShadowMode mode = rq ? LitShadowMode::RAY_QUERY : rm ? LitShadowMode::RAY_MASK : LitShadowMode::SHADOW_MAP;
                 const bool screen = c.ao || c.ssr || c.contact;
+                const bool deferred = c.render == LabRender::DEFERRED;
                 BitFlags<LitExtraKind> extras;
-                if (screen) { extras = LitExtraKind::SURFACE_MOTION_PREPASS; }   // 표면(법선·거칠기·금속도) + 모션 — TAA 모션도 이 칸 1
+                if (deferred) {
+                    // 갈림(마스크·접촉) + AO 는 G 버퍼 모션 판, 사슬 + SSR 은 표면·모션 선행, 사슬 + AO 는 법선·모션 선행(프로브만이면 바탕 깊이·법선 선행)
+                    if ((rm || c.contact) && c.ao) { extras = LitExtraKind::GBUFFER_MOTION; }
+                    else if (!(rm || c.contact) && c.ssr) { extras = LitExtraKind::SURFACE_MOTION_PREPASS; }
+                    else if (!(rm || c.contact) && c.ao) { extras = LitExtraKind::NORMAL_MOTION_PREPASS; }
+                }
+                else if (screen) { extras = LitExtraKind::SURFACE_MOTION_PREPASS; }   // 표면(법선·거칠기·금속도) + 모션 — TAA 모션도 이 칸 1
                 else if (c.taa) { extras = LitExtraKind::NORMAL_MOTION_PREPASS; }
                 BitFlags<LitScreenSpace> flags;
                 if (c.ao) { flags |= LitScreenSpace::AMBIENT_OCCLUSION; }
@@ -492,11 +521,17 @@ namespace yr::lab {
                 {
                     RenderPassCreationOptions o;
                     o.color[0].clear[0] = 0.02f; o.color[0].clear[1] = 0.025f; o.color[0].clear[2] = 0.035f; o.color[0].clear[3] = 1.0f;
-                    if (!hdr) {
+                    if (!hdr && !deferred) {
                         o.depth.format = TextureFormat::D32_FLOAT;
                         o.sampleCount = samples;
                     }
                     present->setPassOptions(o);
+                }
+                if (deferred) {
+                    present->setPredecessor(-5, nullptr);
+                    present->setPredecessor(-6, nullptr);
+                    builtOk = buildDeferred(c, hdr, rm, maps);
+                    return builtOk;
                 }
                 if (!hdr) {
                     if (!view.addTarget(present.get(), 2, lit.passes(), LitPipeline::PASS_COUNT, false)) { LOGERROR("[lightlab] present addTarget"); return false; }
@@ -651,6 +686,243 @@ namespace yr::lab {
                 return true;
             }
 
+            /// deferred 길(②d, 블록 꼴 — block_deferred·rtmaskpath·contactlit·ssaolit·ssrlit·probesynth):
+            ///   갈림(RAY_MASK·접촉): G 버퍼 패스 → (마스크·접촉) → 조명 패스(누적 공유) → forward 전용·반투명(깊이 공유) [→ AO 합성]
+            ///   사슬: G 버퍼·조명·forward 전용·반투명 서브패스(누적 0 을 남김) [+ 따로 선행 → AO·SSR·프로브 → 합성 또는 프로브 간접]
+            /// 마지막 HDR 을 화면의 톤 매퍼가 읽습니다(TONEMAPPED 는 사슬이 이미 톤 매핑한 sRGB 를 톤 매퍼 NONE·1 로 옮김).
+            bool buildDeferred(const PathConfig& c, bool hdr, bool rm, bool maps) {
+                const bool split = rm || c.contact;
+                const bool post = c.ao || c.ssr || c.probes;
+                Texture result;
+                GfxGraph* last = nullptr;
+                if (!deferredLight.create(lit)) { LOGERROR("[lightlab] DeferredLighting::create", unsigned(Graphics::lastReason())); return false; }
+                if (split) {
+                    // ---- 갈림 패스 ----
+                    RenderPass gp = Graphics::createRenderPass(c.ao ? lit.gbufferMotionPassOptions(c.width, c.height) : lit.gbufferPassOptions(c.width, c.height));
+                    RenderPassCreationOptions lo;
+                    lo.width = c.width;
+                    lo.height = c.height;
+                    lo.color[0].format = TextureFormat::RGBA16_FLOAT;
+                    lo.color[0].load = LoadOp::LOAD;
+                    lo.color[0].sampledAfter = true;
+                    lo.color[0].shareFrom = gp;
+                    RenderPass lp = gp ? Graphics::createRenderPass(lo) : RenderPass();
+                    RenderPassCreationOptions fo = lo;
+                    fo.depth.format = TextureFormat::D32_FLOAT;
+                    fo.depth.load = LoadOp::LOAD;
+                    fo.depth.shareFrom = gp;
+                    RenderPass fp = lp ? Graphics::createRenderPass(fo) : RenderPass();
+                    if (!fp) { LOGERROR("[lightlab] deferred split passes", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                    gNode = makeUnique<PassGraph>(gp);
+                    lNode = makeUnique<PassGraph>(lp);
+                    fNode = makeUnique<PassGraph>(fp);
+                    const ScenePass gk = c.ao ? lit.gbufferMotion() : lit.gbuffer();
+                    const ScenePass fk[2] = { lit.forwardOnly(), lit.transparent() };
+                    if (!view.addTarget(gNode.get(), 0, &gk, 1) || !view.addTarget(fNode.get(), 0, fk, 2)) { LOGERROR("[lightlab] deferred split addTarget"); return false; }
+                    if (maps) { gNode->setPredecessor(-5, &atlasNode); }
+                    if (!deferredLight.setTarget(lNode.get(), 0) || !deferredLight.setSources(gp.colorTarget(1), gp.colorTarget(2), gp.colorTarget(3), gp.depthTarget())) {
+                        LOGERROR("[lightlab] deferred split lighting");
+                        return false;
+                    }
+                    deferredLight.setView(&view, 0);
+                    lNode->setPredecessor(2, gNode.get());
+                    if (rm) {
+                        if (!mask.isCreated() && !mask.create()) { LOGERROR("[lightlab] RayShadowMask::create", unsigned(Graphics::lastReason())); return false; }
+                        if (!mask.setResolution(maskRes)) { return false; }
+                        RayShadowMaskInput in;
+                        in.depth = gp.depthTarget();
+                        in.normal = gp.colorTarget(2);
+                        in.encoding = ProbeNormalEncoding::GBUFFER;
+                        view.setRayShadowMask(&mask);
+                        if (!mask.setInput(in) || !mask.setAccel(&accel)) { LOGERROR("[lightlab] deferred mask input"); return false; }
+                        mask.setPredecessor(0, gNode.get());
+                        mask.setPredecessor(1, &accel);
+                        lNode->setPredecessor(1, &mask);
+                    }
+                    if (c.contact) {
+                        if (!contact.isCreated() && !contact.create()) { LOGERROR("[lightlab] ContactShadow::create", unsigned(Graphics::lastReason())); return false; }
+                        ContactShadowInput in;
+                        in.depth = gp.depthTarget();
+                        in.normal = gp.colorTarget(2);
+                        in.encoding = ProbeNormalEncoding::GBUFFER;
+                        if (!contact.setInput(in)) { LOGERROR("[lightlab] deferred contact input"); return false; }
+                        view.setContactShadow(&contact);
+                        contact.setPredecessor(0, gNode.get());
+                        lNode->setPredecessor(1, &contact);
+                    }
+                    fNode->setPredecessor(1, lNode.get());
+                    result = gp.colorTarget(0);
+                    last = fNode.get();
+                    if (c.ao) {
+                        if (!ao.isCreated() && !ao.create()) { LOGERROR("[lightlab] AmbientOcclusion::create", unsigned(Graphics::lastReason())); return false; }
+                        AmbientOcclusionInput in;
+                        in.depth = gp.depthTarget();
+                        in.normal = gp.colorTarget(2);
+                        in.encoding = ProbeNormalEncoding::GBUFFER;
+                        in.motion = gp.colorTarget(3);
+                        in.motionChannels = TemporalAAMotion::GB;
+                        if (!ao.setInput(in)) { LOGERROR("[lightlab] deferred ao input"); return false; }
+                        view.setAmbientOcclusion(&ao);
+                        ao.setPredecessor(0, gNode.get());
+                        RenderPassCreationOptions oo;
+                        oo.width = c.width;
+                        oo.height = c.height;
+                        oo.color[0].format = TextureFormat::RGBA16_FLOAT;
+                        oo.color[0].sampledAfter = true;
+                        RenderPass op = Graphics::createRenderPass(oo);
+                        if (!op || !composite.create(lit) ||
+                            !composite.setSources(gp.colorTarget(0), gp.colorTarget(1), gp.colorTarget(2), gp.depthTarget(), ao.output())) {
+                            LOGERROR("[lightlab] deferred composite", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                            return false;
+                        }
+                        onNode = makeUnique<PassGraph>(op);
+                        composite.setView(&view, 0);
+                        if (!composite.setTarget(onNode.get(), 0)) { return false; }
+                        onNode->setPredecessor(1, &ao);
+                        onNode->setPredecessor(2, fNode.get());
+                        result = op.colorTarget(0);
+                        last = onNode.get();
+                    }
+                }
+                else {
+                    // ---- 사슬(서브패스 셋: G 버퍼·조명·forward 전용·반투명) — 누적 0 을 남겨 화면 톤 매퍼(또는 합성)가 읽음 ----
+                    RenderPassChainCreationOptions co = lit.gbufferChainOptions(c.width, c.height);
+                    if (hdr) {
+                        co.subpassCount = 3;   // 사슬 톤 매핑 서브패스를 빼고 누적을 남김(yr_lit.h "사슬" — 옵션은 윗단이 고침)
+                        co.color[0].store = StoreOp::STORE;
+                        co.color[0].sampledAfter = true;
+                        co.color[1].store = StoreOp::DISCARD;
+                        co.color[1].sampledAfter = false;
+                    }
+                    if (post) {
+                        for (uint32_t a = 0; a < 3; ++a) {
+                            co.color[a].store = StoreOp::STORE;
+                            co.color[a].sampledAfter = true;
+                        }
+                        if (c.ssr) {
+                            co.color[3].store = StoreOp::STORE;
+                            co.color[3].sampledAfter = true;   // 금속도(합성이 읽음)
+                        }
+                        co.depth.store = StoreOp::STORE;
+                        co.depth.sampledAfter = true;
+                    }
+                    RenderPassChain chain = Graphics::createRenderPassChain(co);
+                    if (!chain) { LOGERROR("[lightlab] deferred chain", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                    for (uint32_t k = 0; k < 3; ++k) {
+                        sub[k] = makeUnique<SubpassGraph>(chain, k);
+                        if (k > 0) { sub[k]->setPredecessor(1, sub[k - 1].get()); }
+                    }
+                    const ScenePass gk = lit.gbuffer();
+                    const ScenePass fk[2] = { lit.forwardOnly(), lit.transparent() };
+                    if (!view.addTarget(sub[LitPipeline::GBUFFER_SUBPASS].get(), 0, &gk, 1) || !view.addTarget(sub[LitPipeline::FORWARD_SUBPASS].get(), 0, fk, 2)) {
+                        LOGERROR("[lightlab] deferred chain addTarget");
+                        return false;
+                    }
+                    deferredLight.setView(&view, 0);
+                    if (!deferredLight.setTarget(sub[LitPipeline::LIGHTING_SUBPASS].get(), 0)) { LOGERROR("[lightlab] deferred chain lighting"); return false; }
+                    if (maps) { sub[0]->setPredecessor(-5, &atlasNode); }
+                    result = chain.colorTarget(0);
+                    last = sub[2].get();
+                    if (post) {
+                        // 따로 선행(SSR = 표면 + 모션, AO = 법선 + 모션, 프로브만 = 법선) — AO·SSR·프로브의 입력
+                        RenderPassCreationOptions po;
+                        po.width = c.width;
+                        po.height = c.height;
+                        po.color[0].format = c.ssr ? TextureFormat::RGBA16_FLOAT : TextureFormat::RG16_FLOAT;
+                        po.color[0].sampledAfter = true;
+                        if (c.ssr || c.ao) {
+                            po.color[1].format = TextureFormat::RG16_FLOAT;
+                            po.color[1].sampledAfter = true;
+                        }
+                        po.depth.format = TextureFormat::D32_FLOAT;
+                        po.depth.store = StoreOp::STORE;
+                        po.depth.sampledAfter = true;
+                        RenderPass pp = Graphics::createRenderPass(po);
+                        RenderPassCreationOptions oo;
+                        oo.width = c.width;
+                        oo.height = c.height;
+                        oo.color[0].format = TextureFormat::RGBA16_FLOAT;
+                        oo.color[0].sampledAfter = true;
+                        RenderPass op = pp ? Graphics::createRenderPass(oo) : RenderPass();
+                        if (!op) { LOGERROR("[lightlab] deferred post passes", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                        preNode = makeUnique<PassGraph>(pp);
+                        onNode = makeUnique<PassGraph>(op);
+                        const ScenePass preKind = c.ssr ? lit.depthSurfaceMotionPrepass() : c.ao ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
+                        if (!view.addTarget(preNode.get(), 0, &preKind, 1)) { LOGERROR("[lightlab] deferred prepass addTarget"); return false; }
+                        if (c.ao) {
+                            if (!ao.isCreated() && !ao.create()) { LOGERROR("[lightlab] AmbientOcclusion::create", unsigned(Graphics::lastReason())); return false; }
+                            AmbientOcclusionInput in;
+                            in.depth = pp.depthTarget();
+                            in.normal = pp.colorTarget(0);
+                            in.motion = pp.colorTarget(1);
+                            if (!ao.setInput(in)) { LOGERROR("[lightlab] deferred ao input"); return false; }
+                            view.setAmbientOcclusion(&ao);
+                            ao.setPredecessor(0, preNode.get());
+                            onNode->setPredecessor(1, &ao);
+                        }
+                        if (c.ssr) {
+                            if (!pyramid.isCreated() && !pyramid.create(DepthPyramidReduce::NEAREST)) { LOGERROR("[lightlab] DepthPyramid::create"); return false; }
+                            if (!ssr.isCreated() && !ssr.create()) { LOGERROR("[lightlab] ScreenSpaceReflection::create", unsigned(Graphics::lastReason())); return false; }
+                            if (!pyramid.setSource(pp.depthTarget())) { LOGERROR("[lightlab] deferred pyramid source"); return false; }
+                            pyramid.setPredecessor(0, preNode.get());
+                            ScreenSpaceReflectionInput in;
+                            in.pyramid = &pyramid;
+                            in.surface = pp.colorTarget(0);
+                            in.motion = pp.colorTarget(1);
+                            in.history = op.colorTarget(0);   // 지난 프레임의 마지막 HDR(선행 아님)
+                            if (!ssr.setInput(in)) { LOGERROR("[lightlab] deferred ssr input"); return false; }
+                            view.setScreenSpaceReflection(&ssr);
+                            ssr.setPredecessor(0, &pyramid);
+                            ssr.invalidate();
+                            onNode->setPredecessor(4, &ssr);
+                        }
+                        if (c.probes) {
+                            if (probeBuiltCell != c.probeCell) {
+                                ProbeGIOptions pgo;
+                                pgo.clipmapFirstCell = c.probeCell;
+                                if (!probe.create(pgo)) { LOGERROR("[lightlab] ProbeGI::create", unsigned(Graphics::lastReason())); return false; }
+                                probeBuiltCell = c.probeCell;
+                            }
+                            ProbeGIInput in;
+                            in.depth = pp.depthTarget();
+                            in.normal = pp.colorTarget(0);
+                            in.encoding = ProbeNormalEncoding::OCTAHEDRAL;
+                            view.setProbeGI(&probe);
+                            if (!probe.setInput(in) || !probe.setAccel(&accel)) { LOGERROR("[lightlab] deferred probe input"); return false; }
+                            probe.setPredecessor(0, preNode.get());
+                            probe.setPredecessor(1, &accel);
+                            onNode->setPredecessor(3, &probe);
+                        }
+                        if (c.ao || c.ssr) {
+                            if (!composite.create(lit) || !composite.setSources(chain.colorTarget(0), chain.colorTarget(1), chain.colorTarget(2), chain.depthTarget(),
+                                                                               c.ao ? ao.output() : Texture(), c.ssr ? chain.colorTarget(3) : Texture(),
+                                                                               c.ssr ? ssr.output() : Texture())) {
+                                LOGERROR("[lightlab] deferred composite", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                                return false;
+                            }
+                            composite.setView(&view, 0);
+                            if (!composite.setTarget(onNode.get(), 0)) { return false; }
+                        }
+                        else {
+                            if (!indirect.create(lit) || !indirect.setSources(chain.colorTarget(0), chain.colorTarget(1), chain.colorTarget(2), chain.depthTarget())) {
+                                LOGERROR("[lightlab] deferred probe indirect", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
+                                return false;
+                            }
+                            indirect.setView(&view, 0);
+                            if (!indirect.setTarget(onNode.get(), 0)) { return false; }
+                        }
+                        onNode->setPredecessor(2, sub[2].get());
+                        result = op.colorTarget(0);
+                        last = onNode.get();
+                    }
+                }
+                hdrTex = result;
+                tone.setSource(&hdrTex);
+                present->setPredecessor(1, last);
+                deferredBuilt = true;
+                return true;
+            }
+
             /// 방향광 캐스케이드: 카메라를 따라 칸마다 그림자 보기·빛의 칸을 다시 셉니다(SHADOW_MAP 만).
             void cascades() {
                 const uint32_t n = built.cascades, cell = cellOf(built.cell), size = cell * 2;
@@ -744,6 +1016,7 @@ namespace yr::lab {
             /// 길 스위치를 읽어 원하는 꼴을 냅니다(다시 세움 손잡이 — 칸 해상도·캐스케이드 수 — 도 여기서, 그림자 맵 길일 때만 등록).
             PathConfig readSwitches(uint32_t w, uint32_t h) {
                 PathConfig c;
+                c.render = DebugParam::get<LabRender, UiDropdown>(P_RENDER, LabRender::FORWARD, 19);
                 c.output = DebugParam::get<LabOutput, UiDropdown>(P_OUTPUT, LabOutput::HDR, 20);
                 c.shadow = DebugParam::get<LabShadow, UiDropdown>(P_SHADOW, LabShadow::SHADOW_MAP, 21);
                 c.clusters = DebugParam::get<bool, UiCheck>(P_CLUSTERS, false, 23);
@@ -805,12 +1078,12 @@ namespace yr::lab {
                 const bool screenOn = c.ao || c.ssr || c.contact;
                 whole(P_CLUSTERS, !storageBuffer ? "STORAGE_BUFFER 없음(forward+ 판 없음)"
                                  : c.shadow == LabShadow::RAY_QUERY ? "RAY_QUERY 판은 forward+ 변형 없음(lit_rayquery)"
-                                 : (screenOn || c.probes) ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr);
+                                 : ((screenOn || c.probes) && c.render == LabRender::FORWARD) ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr);
                 // 화면 공간·프로브(통째)
                 const char* screenWhy = tm ? "화면 공간 효과는 HDR·SHADOW_MAP 만(LitPipeline)"
                                       : ray ? "화면 공간 효과는 HDR·SHADOW_MAP 만(LitPipeline)"
                                       : c.msaa != LabMsaa::OFF ? "실험장: 화면 공간·프로브는 MSAA 와 엮지 않음(선행이 단일 표본)"
-                                      : c.clusters ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr;
+                                      : (c.clusters && c.render == LabRender::FORWARD) ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr;
                 const char* contactWhy = (c.shadow == LabShadow::RAY_QUERY || c.shadow == LabShadow::RAY_MASK) ? "CONTACT_RAY_SHADOW(접촉 그림자는 그림자 맵 판에만)" : screenWhy;
                 whole(P_AO, !aoFormat ? "FORMAT_COLOR_TARGET(RG16_FLOAT 렌더 타깃 없음)" : screenWhy);
                 whole(P_SSR, !ssrFormat ? "FORMAT_COLOR_TARGET(RGBA16_FLOAT 렌더 타깃 없음)" : screenWhy);
@@ -819,7 +1092,49 @@ namespace yr::lab {
                                : tm ? "PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만(LitPipeline)"
                                : c.shadow == LabShadow::RAY_QUERY ? "PROBES 는 HDR·SHADOW_MAP·RAY_MASK 만(LitPipeline)"
                                : c.msaa != LabMsaa::OFF ? "실험장: 화면 공간·프로브는 MSAA 와 엮지 않음(선행이 단일 표본)"
-                               : c.clusters ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr);
+                               : (c.clusters && c.render == LabRender::FORWARD) ? "화면 공간·프로브 판은 forward+ 변형 없음(블록 빛 경로 — LitPipeline)" : nullptr);
+                // deferred: 렌더 길을 바꿨을 때 막히는 것과, deferred 에서 고르면 막히는 것(이유는 deferredWhy — 앞 잠금보다 앞섬)
+                {
+                    PathConfig d = c;
+                    d.render = LabRender::DEFERRED;
+                    option(P_RENDER, LabRender::DEFERRED, c.render == LabRender::FORWARD ? deferredWhy(d) : nullptr);
+                }
+                if (c.render == LabRender::DEFERRED) {
+                    auto over = [&](auto apply, const char* why) { if (why) { apply(why); } };
+                    for (LabShadow v : { LabShadow::RAY_QUERY, LabShadow::RAY_MASK }) {
+                        PathConfig d = c; d.shadow = v;
+                        over([&](const char* w) { DebugParam::lockOption(P_SHADOW, v, w); }, c.shadow == v ? nullptr : deferredWhy(d));
+                    }
+                    for (LabMsaa v : { LabMsaa::X2, LabMsaa::X4, LabMsaa::X8 }) {
+                        PathConfig d = c; d.msaa = v;
+                        over([&](const char* w) { DebugParam::lockOption(P_MSAA, v, w); }, c.msaa == v ? nullptr : deferredWhy(d));
+                    }
+                    {
+                        PathConfig d = c; d.output = LabOutput::TONEMAPPED;
+                        over([&](const char* w) { DebugParam::lockOption(P_OUTPUT, LabOutput::TONEMAPPED, w); }, c.output == d.output ? nullptr : deferredWhy(d));
+                    }
+                    struct Flag { const char* path; bool PathConfig::* field; };
+                    const Flag flags[] = { { P_TAA, &PathConfig::taa }, { P_AO, &PathConfig::ao }, { P_SSR, &PathConfig::ssr }, { P_CONTACT, &PathConfig::contact },
+                                           { P_PROBES, &PathConfig::probes }, { P_CLUSTERS, &PathConfig::clusters } };
+                    for (const Flag& f : flags) {
+                        if (c.*(f.field)) { continue; }   // 켜 있는 것은 끌 수 있게 둠
+                        PathConfig d = c; d.*(f.field) = true;
+                        over([&](const char* w) { DebugParam::lock(f.path, w); }, deferredWhy(d));
+                    }
+                }
+            }
+
+            /// deferred 에서만의 막힘 이유(없으면 nullptr). 엔진이 몰래 다르게 그리는 것(RAY_QUERY)·엔진 시험이 없는 조합은 실험장이 막음.
+            const char* deferredWhy(const PathConfig& c) const {
+                const bool split = c.shadow == LabShadow::RAY_MASK || c.contact;
+                if (c.shadow == LabShadow::RAY_QUERY) { return "deferred 에 RAY_QUERY 판 없음(DeferredLighting 이 그림자 맵으로 그림)"; }
+                if (c.msaa != LabMsaa::OFF) { return "deferred 는 단일 표본(사슬·G 버퍼에 표본 수 없음)"; }
+                if (c.taa) { return "실험장: deferred 는 TAA 와 엮지 않음(엔진 시험 없음)"; }
+                if (c.output == LabOutput::TONEMAPPED && (split || c.ao || c.ssr || c.probes)) { return "deferred 갈림·후처리는 HDR 만(DeferredLighting·합성)"; }
+                if (c.contact && (c.ssr || c.probes)) { return "실험장: deferred 접촉 + SSR·프로브는 엮지 않음(엔진 시험 없음)"; }
+                if (c.shadow == LabShadow::RAY_MASK && c.probes) { return "실험장: deferred RAY_MASK + 프로브는 엮지 않음(엔진 시험 없음)"; }
+                if (c.contact && c.clusters) { return "deferred 접촉 판은 forward+ 변형 없음(DeferredLighting)"; }
+                return nullptr;
             }
 
             /// 지금 꼴이 고를 수 있는 조합인가(잠금과 같은 규칙 — UI 가 막지만 코드 request 등으로 들어온 것은 세우지 않음).
@@ -833,10 +1148,11 @@ namespace yr::lab {
                 if (c.taa && tm) { return false; }
                 if (c.clusters && (!storageBuffer || c.shadow == LabShadow::RAY_QUERY)) { return false; }
                 const bool screen = c.ao || c.ssr || c.contact;
-                if ((screen || c.probes) && (c.msaa != LabMsaa::OFF || c.clusters)) { return false; }
+                if ((screen || c.probes) && (c.msaa != LabMsaa::OFF || (c.clusters && c.render == LabRender::FORWARD))) { return false; }
                 if (screen && (tm || ray)) { return false; }
                 if ((c.ao && !aoFormat) || (c.ssr && !ssrFormat)) { return false; }
                 if (c.probes && (!probeOk || tm || c.shadow == LabShadow::RAY_QUERY)) { return false; }
+                if (c.render == LabRender::DEFERRED && deferredWhy(c) != nullptr) { return false; }
                 return true;
             }
 
@@ -852,6 +1168,10 @@ namespace yr::lab {
                 else {
                     view.setExposure(exposure);
                     view.setToneMapCurve(curve);
+                    if (built.render == LabRender::DEFERRED) {   // 사슬이 톤 매핑한 sRGB 를 화면으로 옮기기만
+                        tone.setExposure(1.0f);
+                        tone.setCurve(ToneMapCurve::NONE);
+                    }
                 }
                 if (built.shadow == LabShadow::SHADOW_MAP) {
                     shadowFar = DebugParam::get<Ranged<float>, UiSlider>(P_SHADOW_FAR, { 5.0f, 150.0f, 40.0f, 0.0f }, 42).val;
@@ -933,7 +1253,7 @@ namespace yr::lab {
                 char fence[48] = "";
                 if (fs.fenceWaitTime.nanoseconds() >= 0) { std::snprintf(fence, sizeof(fence), ", fence %.2f", fs.fenceWaitTime.nanoseconds() / 1e6); }
                 char path[160];
-                std::snprintf(path, sizeof(path), "forward %s %s%s%s%s%s", built.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(built.shadow),
+                std::snprintf(path, sizeof(path), "%s %s %s%s%s%s%s", built.render == LabRender::DEFERRED ? "deferred" : "forward", built.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(built.shadow),
                     built.clusters ? " forward+" : "", built.msaa != LabMsaa::OFF ? (built.msaa == LabMsaa::X2 ? " MSAAx2" : built.msaa == LabMsaa::X4 ? " MSAAx4" : " MSAAx8") : "",
                     built.taa ? " TAA" : "", builtOk ? "" : " (세우지 못함 — 로그)");
                 char extra[64];
@@ -984,7 +1304,7 @@ namespace yr::lab {
                 if (want != built) {
                     if (allowed(want)) {
                         const bool ok = rebuild(want);
-                        LOGWITH("[lightlab] path", ok ? "built" : "FAILED", want.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(want.shadow),
+                        LOGWITH("[lightlab] path", ok ? "built" : "FAILED", want.render == LabRender::DEFERRED ? "deferred" : "forward", want.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(want.shadow),
                                 "clusters", want.clusters, "msaa", samplesOf(want.msaa), "taa", want.taa, "ao", want.ao, "ssr", want.ssr,
                                 "contact", want.contact, "probes", want.probes, "cell", cellOf(want.cell), "cascades", want.cascades,
                                 "size", want.width, want.height);
@@ -1024,7 +1344,7 @@ namespace yr::lab {
             /// 조합마다 N 프레임 뒤 세워졌는지(builtOk·꼴 같음) 봅니다. 막힌 조합(allowed 거짓 — UI 가 잠금)은 세지 않고 셉니다.
             /// 다 돌면 결과를 남기고 창을 닫습니다(못 세운 조합·디버그 알림이 있으면 종료 코드 1). false 면 이 프레임은 그만.
             bool cycleStep(uint32_t pw, uint32_t ph, Window& w) {
-                constexpr uint32_t COUNT = 2 * 4 * 2 * 4 * 2 * 16;   // 출력 × 그림자 × 클러스터 × MSAA × TAA × (AO·SSR·접촉·프로브)
+                constexpr uint32_t COUNT = 2 * 4 * 2 * 4 * 2 * 16 * 2;   // 출력 × 그림자 × 클러스터 × MSAA × TAA × (AO·SSR·접촉·프로브) × 렌더 길
                 auto combo = [&](uint32_t i) {
                     PathConfig c;
                     c.output = LabOutput(i % 2); i /= 2;
@@ -1035,7 +1355,8 @@ namespace yr::lab {
                     c.ao = (i & 1) != 0;
                     c.ssr = (i & 2) != 0;
                     c.contact = (i & 4) != 0;
-                    c.probes = (i & 8) != 0;
+                    c.probes = (i & 8) != 0; i /= 16;
+                    c.render = LabRender(i % 2);
                     c.probeCell = built.probeCell;
                     c.cell = built.cell;
                     c.cascades = built.cascades;
@@ -1076,6 +1397,7 @@ namespace yr::lab {
                     return false;
                 }
                 cycleWant = combo(cycleIndex);
+                DebugParam::request<LabRender>(P_RENDER, cycleWant.render);
                 DebugParam::request<LabOutput>(P_OUTPUT, cycleWant.output);
                 DebugParam::request<LabShadow>(P_SHADOW, cycleWant.shadow);
                 DebugParam::request<bool>(P_CLUSTERS, cycleWant.clusters);
