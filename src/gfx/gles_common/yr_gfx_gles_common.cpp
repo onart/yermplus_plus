@@ -3994,7 +3994,9 @@ namespace yr {
             t->sampled = sampledAfter;
             if(sampledAfter || ((inputs >> a) & 1u)) {
                 SamplerCreationOptions so;
-                if(!sampledAfter) {   // 입력만: texelFetch 라 거르지 않음(거를 수 없는 포맷도 완전한 텍스처)
+                // 입력으로 읽는 첨부(sampledAfter 여도): 기본 샘플러는 입력 첨부 짝(샘플러 없음)이 쓰므로 NEAREST — LINEAR 면 거를 수 없는 포맷(D32_FLOAT
+                // 깊이 등)이 불완전 텍스처라 texelFetch 가 0 을 읽음(S23 Adreno gles3 에서 sampledAfter 깊이 입력 사슬의 조명이 통째로 빠지던 것, 2026-11-21)
+                if(!sampledAfter || ((inputs >> a) & 1u)) {   // 입력만·입력: texelFetch 라 거르지 않음(거를 수 없는 포맷도 완전한 텍스처)
                     so.magFilter = Filter::NEAREST;
                     so.minFilter = Filter::NEAREST;
                     so.mipFilter = Filter::NEAREST;
