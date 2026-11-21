@@ -4,6 +4,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_atlas.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_binding.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_components.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_ui_debug_param.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_document.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_draw_list.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_ui_element.cpp

@@ -35,6 +35,7 @@ gpu	deferred_tm	-	-	1	0	0	-	-	android_tol:3	같음
 gpu	deferredperf	-	-	0	0	0	-	-	perf	측정
 gpu	ui	-	-	8	0	0	-	-	-	glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
 gpu	uiperf	-	-	0	0	0	-	-	perf	측정
+gpu	debugparam	-	-	2	0	0	-	-	-	Debug Parameter UI 미러링(spec-11 M3) — 블록 안 CPU 검사 + 손으로 센 픽셀
 gpu	viewray	-	-	0	0	0	-	-	noref	raster 절반이 백엔드의 오프스크린 규약을 따름(백엔드 사이 비교는 늘 다름, G9 메모)
 gpu	proxybox	-	-	0	0	0	-	-	android_tol:1	frames > 6
 gpu	rayquery	-	-	0	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상)

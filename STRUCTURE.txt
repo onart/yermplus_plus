@@ -717,6 +717,12 @@ node UI_COMPONENTS
   file  src/ui/yr_ui_components.h src/ui/yr_ui_components.cpp src/ui/yr_ui_registry.cpp   # registry.cpp 는 성분 등록표
   test  gpu/ui gpu/uiperf
 
+node DEBUG_PARAM_UI
+  what  Debug Parameter UI 미러링(DebugParamView — 표 → 성분 트리, 고친 값은 바꾸기 줄로, spec-11 M3)
+  needs DEBUG_PARAM UI_COMPONENTS UI_CORE LOG CONTAINERS
+  file  src/ui/yr_ui_debug_param.h src/ui/yr_ui_debug_param.cpp
+  test  gpu/debugparam
+
 node UI_TOOL_COMPONENTS
   what  툴용 성분(Split·TabGroup·ContextMenu·TreeView·NumberField·Viewport, T1~T3)
   needs UI_COMPONENTS

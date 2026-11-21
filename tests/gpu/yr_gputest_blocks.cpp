@@ -20,6 +20,7 @@ namespace yr {
     GpuTestBlock* createDeferredPerfBlock();
     GpuTestBlock* createUiBlock();
     GpuTestBlock* createUiPerfBlock();
+    GpuTestBlock* createDebugParamBlock();
     GpuTestBlock* createViewRayBlock();
     GpuTestBlock* createProxyBoxBlock();
     GpuTestBlock* createRayQueryBlock();
@@ -71,6 +72,7 @@ namespace yr {
         { "deferred_tm", "S7d built-in deferred chain, TONEMAPPED (3 subpasses, result in attachment 0) vs forward", createDeferredTonemappedBlock },
         { "deferredperf", "S7e frame times: forward / forward+ / deferred chain / deferred + clusters x light count x HDR/TONEMAPPED (measurement; --frames 1000, YR_CHAIN_UNMERGED=1 for Vulkan unmerged)", createDeferredPerfBlock },
         { "ui", "P3 UI root -> draw list -> UI renderer: 9-slice, clip (axis-aligned and rotated), rotation, scale, opacity, bitmap/SDF glyphs, checks hand-placed pixels (640x360; YR_UI_NOBATCH=1: one draw per item, same image)", createUiBlock },
+        { "debugparam", "spec-11 M3 Debug Parameter table -> DebugParamView UI tree -> UI renderer: tree order, fake pointer edits applied through the request queue, code requests followed by the UI, drop/order rebuild only the changed group, checks hand-placed pixels (640x360)", createDebugParamBlock },
         { "uiperf", "P3 UI with 1k/10k elements: measure+arrange, draw list build, draw calls, GPU record time (measurement; YR_UIPERF_COUNT=1000|10000, YR_UI_NOBATCH=1)", createUiPerfBlock },
         { "viewray", "RT1 view_ray.glsl: pixel/depth -> world -> depth on this backend's offscreen convention (raster half) and on 4 conventions x 4 rotations (sweep half), plus prevViewProj with camera moves and cutHistory", createViewRayBlock },
         { "proxybox", "RT1 PROCEDURAL_AABB proxy box with conservative depth vs raster box (mutual occlusion, CPU ray-traced reference), NONE not drawn, scene instance storage buffer contents (frames > 6)", createProxyBoxBlock },
