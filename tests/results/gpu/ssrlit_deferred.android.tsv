@@ -1,8 +1,8 @@
 # testrec=1	test=gpu/ssrlit_deferred	platform=android	config=Debug
 # size=256x144	frames=8	tol=0.002	depth_tol=1e-06
-# allow=0	suite=d05c5e273ae6	own=ff8b9e5f72bd	tree=30447ee1b823a1ccce885f5351a0126d72a05c60
-# commit=127ff0b005d3ebb1cbbd1c052a9595c4b8f06025	dirty=1	device=SM_S918N	driver=adreno
-# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-21T10:13:51	build_s=msvc_vulkan:0,apk:3	mut=-
+# allow=0	suite=d05c5e273ae6	own=ff8b9e5f72bd	tree=6d4138d4b9adce4348c42d36a6c527b4c2268dc2
+# commit=76bb7e052796cc016caefd9bf08ddac95af21cd3	dirty=0	device=SM_S918N	driver=adreno
+# ref_device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-21T11:04:35	build_s=msvc_vulkan:8,apk:13	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ssrlit_vulkan_f8	pass	0,0	1291,1262	0	same	c745f7919a9950ae	vulkan:within	0.0009765625	0	same	30447ee1b823	127ff0b005d3+	2026-11-21
-gles3	ssrlit_opengles3_f8	FAIL	0,0	1150,1171	0	same	9aafdfea527973b8	vulkan:DIFF	0.0307617188	12353	same	30447ee1b823	127ff0b005d3+	2026-11-21
+vulkan	ssrlit_vulkan_f8	pass	0,0	1310,1340	0	same	c745f7919a9950ae	vulkan:within	0.0009765625	0	same	6d4138d4b9ad	76bb7e052796	2026-11-21
+gles3	ssrlit_opengles3_f8	pass	0,0	1254,1174	0	same	5b16930306bbe04c	vulkan:within	0.0009765625	0	changed	6d4138d4b9ad	76bb7e052796	2026-11-21
