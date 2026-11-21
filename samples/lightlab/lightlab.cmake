@@ -29,6 +29,13 @@ yr_add_fonts(lightlab_fonts ROOT ${_lab_font_cfg} SOURCES lab_ui.fontbake)
 # 시험 메시 모델(축 3 — glTF 표본 하나, tests/gpu/models). 머티리얼 칸은 .yrmat → 앱 로더가 엔진 Lit 변환기로 넘김.
 yr_add_gltf(lightlab_model INPUT ${_lab_dir}/../../tests/gpu/models/mesh_sample.gltf PATH lab/model BUNDLE lab)
 
+# 실험장 셰이더(spec-27 축 7 — 중간 버퍼 보기). 엔진 src/shaders 에 섞지 않고 여기서 굽습니다. 마스크 보기는 저장 버퍼라 그것이 없는 백엔드는 빠집니다.
+yr_add_shaders(lightlab_shaders
+    ROOT    ${_lab_dir}/shaders
+    INCLUDE ${_lab_dir}/../../src/shaders/include ${_lab_dir}/../../src/shaders/scene ${_lab_dir}/shaders
+    SOURCES lab_show.vert lab_show.frag lab_show_pyramid.frag lab_show_pyramid_atlas.frag lab_show_mask.frag
+)
+
 # 팩 하나(EMBED — android 는 파일 팩이 APK 에 없음): 장·머티리얼 글·모델·글꼴·UI 문서·스타일·Lit 기술.
 yr_add_pack(lightlab OUTPUT lightlab.yrpack EMBED
     ROOT ${_lab_dir} DEPENDS lightlab_fonts lightlab_model
@@ -70,6 +77,7 @@ foreach(b ${YR_BACKENDS})
     yr_target_shaders(${app} yr_scene_shaders ${b})
     yr_target_shaders(${app} yr_sprite_shaders ${b})
     yr_target_shaders(${app} yr_ui_shaders ${b})
+    yr_target_shaders(${app} lightlab_shaders ${b})
     yr_target_pack(${app} lightlab)
     if(YR_PLATFORM STREQUAL "web")
         set_target_properties(${app} PROPERTIES SUFFIX ".html")

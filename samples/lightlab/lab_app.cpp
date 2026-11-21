@@ -2,6 +2,11 @@
 #include "lab_camera.h"
 #include "lab_material.h"
 #include "lightlab_yrpack.h"
+#include "lab_show_vert_yrsh.h"
+#include "lab_show_frag_yrsh.h"
+#include "lab_show_pyramid_frag_yrsh.h"
+#include "lab_show_pyramid_atlas_frag_yrsh.h"
+#include "lab_show_mask_frag_yrsh.h"
 
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_asset_manager.h"
@@ -55,6 +60,7 @@ namespace yr::lab {
     enum class LabShadow { OFF, SHADOW_MAP, RAY_QUERY, RAY_MASK };
     enum class LabMsaa { OFF, X2, X4, X8 };
     enum class LabCellRes { S512, S1024, S2048 };
+    enum class LabView { FINAL, DEPTH, DEPTH_PYRAMID, NORMAL, AO, SSR, CONTACT, RAY_MASK, GBUFFER_BASE, GBUFFER_NORMAL, GBUFFER_MATERIAL, PROBE_IRRADIANCE };
 
     namespace {
         struct Args {
@@ -115,6 +121,13 @@ namespace yr::lab {
         const char* const P_PROBE_RAYS = "config/프로브 광선 수";
         const char* const P_PROBE_HYSTERESIS = "config/프로브 히스테리시스";
         const char* const P_VOLUME_FRACTION = "config/부피 갱신 몫";
+        const char* const P_VIEW = "config/버퍼 보기";
+        const char* const P_LEVEL = "config/피라미드 수준";
+        const char* const P_LIGHT = "config/빛 번호";
+        const char* const P_MOTION = "config/움직임";
+        const char* const P_MOTION_SPEED = "config/움직임 속도";
+        const char* const P_PAUSE = "config/시간 멈춤";
+        constexpr float VIEW_DEPTH_RANGE = 30.0f;   // 깊이 보기: 이 거리에서 검정
 
         /// 다시 세움이 필요한 길 꼴(바뀌면 다음 프레임 맨 앞에서 파이프라인·노드를 다시 세움 — 축 5). 크기도 함께.
         struct PathConfig {
@@ -214,6 +227,26 @@ namespace yr::lab {
             UniquePtr<SubpassGraph> sub[3];
             UniquePtr<PassGraph> gNode, lNode, fNode, onNode;
             bool deferredBuilt = false;
+            // ---- 중간 버퍼 보기(③, 축 7): 지금 길이 남긴 원본(rebuild 가 채움)·보기 셰이더·세트 ----
+            Texture dbgDepth, dbgNormal, gbBase, gbNormal, gbMaterial;
+            bool dbgNormalGBuffer = false;
+            ShaderModule showVs, showFs, showPyramidFs, showMaskFs;
+            Sampler showSampler;
+            TargetLayout showLayout{};
+            bool showLayoutSet = false;
+            Pipeline showPipe, showPyramidPipe, showMaskPipe;
+            ShaderResourceSet showSet;
+            const detail::GfxObject* showKey = nullptr;
+            LabView viewMode = LabView::FINAL;
+            const Pipeline* showUse = nullptr;   // 이번 프레임 그릴 보기(nullptr 면 마지막 그림)
+            struct ShowPush { int32_t mode[4]; int32_t size[4]; float param[4]; } showPush{};
+            bool showMissing = false;             // 고른 보기의 원본이 이 길에 없음(검정 — 몰래 다른 그림을 보이지 않음)
+            // ---- 움직임(③, 축 6): 점광 하나 궤도·구 하나 왕복 ----
+            Transform3D<>* orbitT = nullptr;
+            Transform3D<>* moverT = nullptr;
+            vec3 orbitHome{ 0, 0, 0 }, moverHome{ 0, 0, 0 };
+            float motionTime = 0.0f;
+            bool motionOn = false, paused = false;
             float probeBuiltCell = 0.0f;   // probe 를 만든 간격(0 = 아직)
             PathConfig built;               // 지금 세운 꼴(width 0 = 아직)
             bool builtOk = false;
@@ -260,6 +293,8 @@ namespace yr::lab {
             uint32_t cycleBuilt = 0, cycleFailed = 0, cycleBlocked = 0;
             bool cycleStarted = false;
             PathConfig cycleWant;
+            uint32_t cycleViewTurn = 0, cycleViewsDrawn = 0;
+            bool cycleMotionSet = false;
 
             void fail(const char* what) {
                 LOGERROR("[lightlab] setup failed:", what, "result", unsigned(Graphics::lastResult()), "reason", unsigned(Graphics::lastReason()));
@@ -351,6 +386,33 @@ namespace yr::lab {
                     sun = sl->light;
                     const StageSceneContext::Stats ss = stageContext.stats();
                     LOGWITH("[lightlab] stage items", ss.itemsRegistered, "lights", ss.lightsRegistered, "materials", uint32_t(materials.size()));
+                }
+                {
+                    const auto ot = stage.find(StageKey("lamp_orbit")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                    const auto mt = stage.find(StageKey("mover")).getComponent<StageTransform, NEVER, 0, Reap::MarkCompact>();
+                    if (!ot || !ot->transform || !mt || !mt->transform) { fail("stage lamp_orbit or mover"); return false; }
+                    orbitT = ot->transform;
+                    moverT = mt->transform;
+                    orbitHome = orbitT->getLocalPosition();
+                    moverHome = moverT->getLocalPosition();
+                }
+                {
+                    ShaderModuleCreationOptions so{ lab_show_vert_yrsh, lab_show_vert_yrsh_size };
+                    showVs = Graphics::createShaderModule(so);
+                    so = ShaderModuleCreationOptions{ lab_show_frag_yrsh, lab_show_frag_yrsh_size };
+                    showFs = Graphics::createShaderModule(so);
+                    so = ShaderModuleCreationOptions{ lab_show_pyramid_frag_yrsh, lab_show_pyramid_frag_yrsh_size };
+                    showPyramidFs = Graphics::createShaderModule(so);
+                    if (!showPyramidFs) {
+                        so = ShaderModuleCreationOptions{ lab_show_pyramid_atlas_frag_yrsh, lab_show_pyramid_atlas_frag_yrsh_size };
+                        showPyramidFs = Graphics::createShaderModule(so);
+                    }
+                    so = ShaderModuleCreationOptions{ lab_show_mask_frag_yrsh, lab_show_mask_frag_yrsh_size };
+                    showMaskFs = Graphics::createShaderModule(so);   // 저장 버퍼 없는 백엔드는 빈 것(마스크 보기 잠금)
+                    SamplerCreationOptions sa;
+                    sa.magFilter = sa.minFilter = sa.mipFilter = Filter::NEAREST;
+                    showSampler = Graphics::createSampler(sa);
+                    if (!showVs || !showFs || !showSampler) { fail("show shaders"); return false; }
                 }
                 scene.setAmbient(vec3(0.10f, 0.11f, 0.13f), vec3(0.04f, 0.035f, 0.03f));
                 view.addScene(&scene);
@@ -446,6 +508,10 @@ namespace yr::lab {
                     if (*n) { retired.pushBack({ static_cast<UniquePtr<PassGraph>&&>(*n), UniquePtr<SubpassGraph>(), RETIRE_TICKS }); }
                 }
                 hdrTex = Texture();
+                dbgDepth = dbgNormal = gbBase = gbNormal = gbMaterial = Texture();
+                dbgNormalGBuffer = false;
+                showSet = ShaderResourceSet();
+                showKey = nullptr;
                 builtOk = false;
             }
 
@@ -573,6 +639,10 @@ namespace yr::lab {
                 o.color[0].clear[0] = 0.02f; o.color[0].clear[1] = 0.025f; o.color[0].clear[2] = 0.035f; o.color[0].clear[3] = 1.0f;
                 o.color[0].sampledAfter = true;
                 o.depth.format = TextureFormat::D32_FLOAT;
+                if (!pre) {
+                    o.depth.store = StoreOp::STORE;   // 깊이 보기(③)가 읽음
+                    o.depth.sampledAfter = true;
+                }
                 if (pre) {
                     o.depth.load = LoadOp::LOAD;
                     o.depth.shareFrom = pp;
@@ -585,6 +655,8 @@ namespace yr::lab {
                 if (!hp) { LOGERROR("[lightlab] hdr pass", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 hdrNode = makeUnique<PassGraph>(hp);
                 hdrTex = hp.colorTarget(0);
+                dbgDepth = pre ? pp.depthTarget() : hp.depthTarget();
+                if (pre) { dbgNormal = pp.colorTarget(0); }   // 팔면체 xy(법선 RG16F 또는 표면 RGBA16F)
                 if (pre) {
                     preNode = makeUnique<PassGraph>(pp);
                     const ScenePass preKind = screen ? lit.depthSurfaceMotionPrepass() : c.taa ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
@@ -751,6 +823,11 @@ namespace yr::lab {
                         lNode->setPredecessor(1, &contact);
                     }
                     fNode->setPredecessor(1, lNode.get());
+                    dbgDepth = gp.depthTarget();
+                    dbgNormal = gbNormal = gp.colorTarget(2);
+                    dbgNormalGBuffer = true;
+                    gbBase = gp.colorTarget(1);
+                    gbMaterial = gp.colorTarget(3);
                     result = gp.colorTarget(0);
                     last = fNode.get();
                     if (c.ao) {
@@ -912,6 +989,11 @@ namespace yr::lab {
                             if (!indirect.setTarget(onNode.get(), 0)) { return false; }
                         }
                         onNode->setPredecessor(2, sub[2].get());
+                        dbgDepth = pp.depthTarget();
+                        dbgNormal = pp.colorTarget(0);
+                        gbBase = chain.colorTarget(1);
+                        gbNormal = chain.colorTarget(2);
+                        if (c.ssr) { gbMaterial = chain.colorTarget(3); }
                         result = op.colorTarget(0);
                         last = onNode.get();
                     }
@@ -921,6 +1003,162 @@ namespace yr::lab {
                 present->setPredecessor(1, last);
                 deferredBuilt = true;
                 return true;
+            }
+
+            /// 보기 하나가 지금 길에서 없는 이유(있으면 nullptr). 잠금 이유로도 씀.
+            const char* viewWhy(LabView v) const {
+                if (!builtOk) { return "길을 세우지 못함"; }
+                if (v == LabView::FINAL) { return nullptr; }
+                if (v == LabView::DEPTH) { return dbgDepth ? nullptr : "이 길은 깊이를 남기지 않음(TONEMAPPED forward 는 화면에 바로, 기본 사슬은 타일 메모리)"; }
+                if (v == LabView::DEPTH_PYRAMID) { return built.ssr && showPyramidFs ? nullptr : "깊이 피라미드는 SSR 을 켰을 때만"; }
+                if (v == LabView::NORMAL) { return dbgNormal ? nullptr : "이 길은 법선을 남기지 않음(선행·G 버퍼 없음)"; }
+                if (v == LabView::AO) { return built.ao ? nullptr : "AO 를 켰을 때만"; }
+                if (v == LabView::SSR) { return built.ssr ? nullptr : "SSR 을 켰을 때만"; }
+                if (v == LabView::CONTACT) { return built.contact ? nullptr : "접촉 그림자를 켰을 때만"; }
+                if (v == LabView::RAY_MASK) { return built.shadow == LabShadow::RAY_MASK ? (showMaskFs ? nullptr : "STORAGE_BUFFER 없음(마스크 보기 셰이더)") : "RAY_MASK 일 때만"; }
+                if (v == LabView::GBUFFER_BASE) { return gbBase ? nullptr : "G 버퍼는 deferred 갈림·후처리 길에서만(기본 사슬은 타일 메모리)"; }
+                if (v == LabView::GBUFFER_NORMAL) { return gbNormal ? nullptr : "G 버퍼는 deferred 갈림·후처리 길에서만(기본 사슬은 타일 메모리)"; }
+                if (v == LabView::GBUFFER_MATERIAL) { return gbMaterial ? nullptr : "G 버퍼 재질은 deferred 갈림 길·SSR 사슬에서만"; }
+                if (v == LabView::PROBE_IRRADIANCE) { return built.probes ? nullptr : "프로브 GI 를 켰을 때만"; }
+                return "모르는 보기";
+            }
+
+            /// 보기 파이프라인을 화면 패스 꼴에 맞춰 (다시) 만듭니다.
+            void ensureShowPipelines(const TargetLayout& layout) {
+                if (showLayoutSet && showLayout == layout) { return; }
+                showLayout = layout;
+                showLayoutSet = true;
+                PipelineCreationOptions po;
+                po.vertexShader = &showVs;
+                po.cullMode = Culling::NONE;
+                po.depthStencil.depthTest = false;
+                po.depthStencil.depthWrite = false;
+                po.targets = layout;
+                po.fragmentShader = &showFs;
+                showPipe = Graphics::createPipeline(po);
+                if (showPyramidFs) {
+                    po.fragmentShader = &showPyramidFs;
+                    showPyramidPipe = Graphics::createPipeline(po);
+                }
+                if (showMaskFs) {
+                    po.fragmentShader = &showMaskFs;
+                    showMaskPipe = Graphics::createPipeline(po);
+                }
+            }
+
+            /// 이번 프레임의 보기(③): 원본을 고르고 세트(원본이 바뀌면 다시)·push 를 맞춥니다. FINAL·원본 없음이면 showUse = nullptr.
+            void prepareShow() {
+                showUse = nullptr;
+                showMissing = false;
+                if (viewMode == LabView::FINAL || !present) { return; }
+                if (viewWhy(viewMode)) {
+                    showMissing = true;
+                    return;
+                }
+                const TargetLayout layout = present->targetLayout();
+                if (layout.color[0] == TextureFormat::NONE) { return; }
+                ensureShowPipelines(layout);
+                const bool srgbTarget = layout.color[0] == TextureFormat::RGBA8_SRGB || layout.color[0] == TextureFormat::BGRA8_SRGB;
+                ShowPush pc{};
+                pc.mode[1] = 0;
+                pc.mode[3] = srgbTarget ? 0 : 1;
+                pc.size[2] = int32_t(present->passWidth() ? present->passWidth() : built.width);
+                pc.size[3] = int32_t(present->passHeight() ? present->passHeight() : built.height);
+                pc.param[0] = Z_NEAR;
+                pc.param[1] = VIEW_DEPTH_RANGE;
+                const int32_t light = DebugParam::get<Ranged<int32_t>, UiSlider>(P_LIGHT, { 0, 6, 0, 1 }, 92).val;
+                const Texture* tex = nullptr;
+                const StorageBuffer* buf = nullptr;
+                const Pipeline* pipe = &showPipe;
+                switch (viewMode) {
+                case LabView::DEPTH: tex = &dbgDepth; pc.mode[0] = 2; break;
+                case LabView::NORMAL: tex = &dbgNormal; pc.mode[0] = dbgNormalGBuffer ? 4 : 3; break;
+                case LabView::AO: tex = &ao.output(); pc.mode[0] = 1; break;
+                case LabView::SSR: tex = &ssr.output(); pc.mode[0] = 6; break;
+                case LabView::CONTACT: tex = &contact.output(); pc.mode[0] = 1; pc.mode[1] = light < 3 ? light : 3; break;
+                case LabView::GBUFFER_BASE: tex = &gbBase; pc.mode[0] = 0; break;
+                case LabView::GBUFFER_NORMAL: tex = &gbNormal; pc.mode[0] = 4; break;
+                case LabView::GBUFFER_MATERIAL: tex = &gbMaterial; pc.mode[0] = 5; break;
+                case LabView::PROBE_IRRADIANCE: tex = &probe.surfaceIrradiance(); pc.mode[0] = 6; break;
+                case LabView::DEPTH_PYRAMID: {
+                    tex = &pyramid.texture();
+                    pipe = &showPyramidPipe;
+                    const int32_t count = int32_t(pyramid.levelCount());
+                    const int32_t level = DebugParam::get<Ranged<int32_t>, UiSlider>(P_LEVEL, { 0, 12, 0, 1 }, 91).val;
+                    const uint32_t lv = uint32_t(level < count ? level : (count > 0 ? count - 1 : 0));
+                    const DepthPyramidRect lr = pyramid.levelRect(lv);
+                    pc.mode[2] = int32_t(lv);
+                    pc.size[0] = int32_t(pyramid.baseWidth());
+                    pc.size[1] = int32_t(pyramid.baseHeight());
+                    pc.param[2] = float(lr.width);
+                    pc.param[3] = float(lr.height);
+                    break;
+                }
+                case LabView::RAY_MASK:
+                    buf = &mask.maskWords();
+                    pipe = &showMaskPipe;
+                    pc.mode[1] = light;
+                    pc.size[0] = int32_t(mask.maskWidth());
+                    pc.size[1] = int32_t(mask.maskHeight());
+                    break;
+                case LabView::FINAL:
+                default: return;
+                }
+                if (tex) {
+                    if (!*tex) { showMissing = true; return; }
+                    if (viewMode != LabView::DEPTH_PYRAMID) {
+                        pc.size[0] = int32_t(tex->width());
+                        pc.size[1] = int32_t(tex->height());
+                    }
+                }
+                else if (!buf || !*buf) { showMissing = true; return; }
+                if (!*pipe) { showMissing = true; return; }
+                const detail::GfxObject* key = tex ? tex->get() : buf->get();
+                if (key != showKey || !showSet) {
+                    ShaderResourceSetCreationOptions so;
+                    so.set = 0;
+                    const Texture* ts[1] = { tex };
+                    const Sampler* ss[1] = { &showSampler };
+                    const StorageBuffer* bs[1] = { buf };
+                    if (tex) {
+                        so.shader = viewMode == LabView::DEPTH_PYRAMID ? &showPyramidFs : &showFs;
+                        so.textures = ts;
+                        so.textureCount = 1;
+                        so.samplers = ss;
+                        so.samplerCount = 1;
+                    }
+                    else {
+                        so.shader = &showMaskFs;
+                        so.storageBuffers = bs;
+                        so.storageBufferCount = 1;
+                    }
+                    showSet = Graphics::createShaderResourceSet(so);
+                    showKey = showSet ? key : nullptr;
+                }
+                if (!showSet) { showMissing = true; return; }
+                showPush = pc;
+                showUse = pipe;
+            }
+
+            /// 움직임(③, 축 6): 켜면 점광 lamp_orbit 이 집 자리 둘레로 돌고 구 mover 가 x 로 왕복. 시간 멈춤은 그 시각에서 멈춤. 끄면 집 자리로.
+            void motion(float seconds) {
+                motionOn = DebugParam::get<bool, UiCheck>(P_MOTION, false, 85);
+                if (!motionOn) {
+                    for (const char* p : { P_MOTION_SPEED, P_PAUSE }) { DebugParam::drop(p); }
+                    if (motionTime != 0.0f) {
+                        motionTime = 0.0f;
+                        orbitT->setLocalPosition(orbitHome);
+                        moverT->setLocalPosition(moverHome);
+                    }
+                    paused = false;
+                    return;
+                }
+                const float speed = DebugParam::get<Ranged<float>, UiSlider>(P_MOTION_SPEED, { 0.0f, 3.0f, 1.0f, 0.0f }, 86).val;
+                paused = DebugParam::get<bool, UiCheck>(P_PAUSE, false, 87);
+                if (!paused) { motionTime += seconds * speed; }
+                const float a = motionTime * 0.8f;
+                orbitT->setLocalPosition(orbitHome + vec3(std::cos(a) * 2.2f - 2.2f, 0.0f, std::sin(a) * 2.2f));
+                moverT->setLocalPosition(moverHome + vec3(std::sin(motionTime * 1.3f) * 1.5f, 0.0f, 0.0f));
             }
 
             /// 방향광 캐스케이드: 카메라를 따라 칸마다 그림자 보기·빛의 칸을 다시 셉니다(SHADOW_MAP 만).
@@ -1252,13 +1490,20 @@ namespace yr::lab {
                 const FrameStats fs = Context::frameStats();
                 char fence[48] = "";
                 if (fs.fenceWaitTime.nanoseconds() >= 0) { std::snprintf(fence, sizeof(fence), ", fence %.2f", fs.fenceWaitTime.nanoseconds() / 1e6); }
-                char path[160];
+                char path[256];
                 std::snprintf(path, sizeof(path), "%s %s %s%s%s%s%s", built.render == LabRender::DEFERRED ? "deferred" : "forward", built.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(built.shadow),
                     built.clusters ? " forward+" : "", built.msaa != LabMsaa::OFF ? (built.msaa == LabMsaa::X2 ? " MSAAx2" : built.msaa == LabMsaa::X4 ? " MSAAx4" : " MSAAx8") : "",
                     built.taa ? " TAA" : "", builtOk ? "" : " (세우지 못함 — 로그)");
                 char extra[64];
                 std::snprintf(extra, sizeof(extra), "%s%s%s%s", built.ao ? " AO" : "", built.ssr ? " SSR" : "", built.contact ? " contact" : "", built.probes ? " probes" : "");
                 std::strncat(path, extra, sizeof(path) - std::strlen(path) - 1);
+                if (viewMode != LabView::FINAL) {
+                    const auto vn = magic_enum::enum_name(viewMode);
+                    char vb[96];
+                    std::snprintf(vb, sizeof(vb), " | view %.*s%s", int(vn.size()), vn.data(), showMissing ? " (이 길에 없음)" : "");
+                    std::strncat(path, vb, sizeof(path) - std::strlen(path) - 1);
+                }
+                if (motionOn) { std::strncat(path, paused ? " | motion paused" : " | motion", sizeof(path) - std::strlen(path) - 1); }
                 char line[400];
                 std::snprintf(line, sizeof(line), "%s %ux%u vsync %s | %.1f fps %.2f ms (wait %.2f, max %.2f, p90 %.2f, p99 %.2f%s) | %s",
                     backendName(), built.width, built.height, vsync ? "on" : "off", fs.fps, fs.frameTime.nanoseconds() / 1e6, fs.waitTime.nanoseconds() / 1e6,
@@ -1322,6 +1567,16 @@ namespace yr::lab {
                 lastTick = now;
                 if (seconds > 0.1f) { seconds = 0.1f; }
                 knobs();
+                motion(seconds);
+                viewMode = DebugParam::get<LabView, UiDropdown>(P_VIEW, LabView::FINAL, 90);
+                for (uint32_t v = 1; v <= uint32_t(LabView::PROBE_IRRADIANCE); ++v) {
+                    const char* why = viewWhy(LabView(v));
+                    if (why) { DebugParam::lockOption(P_VIEW, LabView(v), why); }
+                    else { DebugParam::unlockOption(P_VIEW, LabView(v)); }
+                }
+                if (viewMode != LabView::DEPTH_PYRAMID) { DebugParam::drop(P_LEVEL); }
+                if (viewMode != LabView::CONTACT && viewMode != LabView::RAY_MASK) { DebugParam::drop(P_LIGHT); }
+                prepareShow();
                 cameraInput(w, seconds);
                 camera.apply(&cameraT);
                 if (builtOk && built.shadow == LabShadow::SHADOW_MAP) { cascades(); }
@@ -1370,11 +1625,14 @@ namespace yr::lab {
                     PathConfig got = built;
                     got.cell = cycleWant.cell;
                     got.cascades = cycleWant.cascades;
-                    const bool ok = builtOk && got == cycleWant;
+                    // 세워졌고, 고른 버퍼 보기가 이 길에 있으면 실제로 그릴 수 있어야 함(③)
+                    const bool viewOk = viewWhy(viewMode) != nullptr || viewMode == LabView::FINAL || showUse != nullptr;
+                    const bool ok = builtOk && got == cycleWant && viewOk;
+                    if (ok && showUse) { ++cycleViewsDrawn; }
                     if (ok) { ++cycleBuilt; }
                     else {
                         ++cycleFailed;
-                        LOGERROR("[lightlab] cycle FAILED", cycleIndex, cycleWant.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(cycleWant.shadow),
+                        LOGERROR("[lightlab] cycle FAILED", cycleIndex, "view", uint32_t(viewMode), "viewOk", viewOk, cycleWant.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(cycleWant.shadow),
                                  "clusters", cycleWant.clusters, "msaa", samplesOf(cycleWant.msaa), "taa", cycleWant.taa);
                     }
                     ++cycleIndex;
@@ -1390,13 +1648,19 @@ namespace yr::lab {
                 }
                 if (cycleIndex >= COUNT) {
                     const uint32_t alerts = debugAlertCount();
-                    LOGWITH("[lightlab] cycle done: built", cycleBuilt, "failed", cycleFailed, "blocked", cycleBlocked, "alerts", alerts, "backend", backendName());
+                    LOGWITH("[lightlab] cycle done: built", cycleBuilt, "views drawn", cycleViewsDrawn, "failed", cycleFailed, "blocked", cycleBlocked, "alerts", alerts, "backend", backendName());
                     if (cycleFailed > 0 || alerts > 0) { gExit = 1; }
                     failed = true;   // 더 돌지 않음
                     w.close();
                     return false;
                 }
                 cycleWant = combo(cycleIndex);
+                // 버퍼 보기는 조합마다 하나씩 돌아가며(③), 움직임은 켠 채
+                DebugParam::request<LabView>(P_VIEW, LabView(cycleViewTurn++ % (uint32_t(LabView::PROBE_IRRADIANCE) + 1)));
+                if (!cycleMotionSet) {
+                    DebugParam::request<bool>(P_MOTION, true);
+                    cycleMotionSet = true;
+                }
                 DebugParam::request<LabRender>(P_RENDER, cycleWant.render);
                 DebugParam::request<LabOutput>(P_OUTPUT, cycleWant.output);
                 DebugParam::request<LabShadow>(P_SHADOW, cycleWant.shadow);
@@ -1417,7 +1681,17 @@ namespace yr::lab {
                     // 화면 패스 꼴(깊이)이 바뀐 첫 프레임은 아직 옛 꼴일 수 있음 — 깊이가 있을 때만 장면
                     if (pass.targetLayout().depthStencil != TextureFormat::NONE) { view.record(pass); }
                 }
-                else { tone.record(pass); }
+                else if (!showUse && !showMissing) { tone.record(pass); }
+                if (showUse && pass.targetLayout() == showLayout) {
+                    // 중간 버퍼 보기(③): 장면 위를 덮음(TONEMAPPED forward 는 장면을 그린 뒤)
+                    DrawItem d;
+                    d.pipeline = showUse;
+                    d.sets[0] = &showSet;
+                    d.push = &showPush;
+                    d.pushSize = sizeof(showPush);
+                    d.count = 3;
+                    pass.record(d);
+                }
                 renderer.record(pass, list);
             }
         };
