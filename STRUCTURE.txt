@@ -215,6 +215,7 @@ node TEXT_INPUT
   what  한글 조합·입력칸 거울(IME 없이 손조합, android 입력칸)
   needs CONTAINERS
   file  src/platform/yr_hangul_composer.h src/platform/yr_text_mirror.h
+  test  unit/textmirror
 
 node WINDOW
   what  창·입력·화면 꼴(PC glfw·mobile·web), 창 좌표 정책

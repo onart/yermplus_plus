@@ -251,6 +251,10 @@ namespace yr {
             /// 캐럿 사각형(창 왼쪽 위 기준 픽셀)을 알립니다. web 은 숨긴 입력칸을 그 자리로 옮겨 브라우저의 조합·후보 창이 거기
             /// 뜨게 합니다. android·PC 는 할 일이 없습니다(PC 손조합은 후보 창이 없음, Windows IMM32 자리 잡기는 하지 않음).
             void setTextCaret(vec2 pos, vec2 size);
+            /// 글을 받는 입력칸의 확정 글(코드 포인트 count 개)과 선택(코드 포인트 번호, 순서 무관 — 같으면 캐럿)을 알립니다. 매 프레임
+            /// 불러도 됩니다. android 는 조합 중이 아니고 IME 버퍼가 이것과 다르면 버퍼를 이 글·선택으로 채웁니다(빈 버퍼의 지우기는
+            /// 키로 오지 않으므로 — 입력칸에 이미 있던 글을 소프트 키보드로 지우려면 버퍼에 있어야 함). PC·web 은 할 일이 없습니다.
+            void setTextContext(const char32_t* chars, size_t count, uint32_t selectionStart, uint32_t selectionEnd);
             /// 손조합 창이 지금 한글 입력인지. 손조합이 아닌 창은 늘 false.
             bool isHangulMode() const;
             /// 창에 끌어다 놓인 파일 경로(UTF-8)를 들어온 순서대로 out 뒤에 붙이고 비웁니다(지난번 꺼낸 뒤 쌓인 것 — 프레임과 무관).

@@ -564,6 +564,9 @@ namespace yr {
         gui.compositionVersion = EM_ASM_INT({ return Module.yrCompVer | 0; });
     }
 
+    // 숨긴 입력칸은 키를 keydown 으로 받으므로 채우지 않습니다.
+    void Window::setTextContext(const char32_t*, size_t, uint32_t, uint32_t){}
+
     void Window::setTextCaret(vec2 pos, vec2 size){
         if(!isValid()) return;
         if(gui.caret[0] == pos.x && gui.caret[1] == pos.y && gui.caret[2] == size.x && gui.caret[3] == size.y) return;

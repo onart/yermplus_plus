@@ -1,0 +1,5 @@
+# testrec=1	test=unit/textmirror	platform=win	suite=f84ef3d166d2
+# own=30699454762f	tree=c384b36c14ac0beb67f033c84b84ade35f9c5d68	commit=6d3fd4d1939b0a25e9027f422d8abca24c295ef8	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-22T09:55:24	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	1792	c384b36c14ac	6d3fd4d1939b+	2026-11-22

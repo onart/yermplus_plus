@@ -38,6 +38,7 @@ namespace yr {
         int32_t mouseButtons = 0;   // 마지막 마우스 buttonState(눌림·떼임을 차이로 구함)
         detail::TextMirror textMirror;   // 소프트 키보드 버퍼의 거울(확정 글의 차이 → 문자·지우기, R4)
         bool editorAction = false;       // IME 동작(완료 등)이 옴 — 이번 글을 낸 뒤 Enter 로(R3)
+        Array<char16_t> contextUnits;   // setTextContext 안에서만(할당 재사용)
         Array<char16_t> imeUnits;  // 마지막으로 읽은 IME 버퍼 전체(cancelComposition 이 조합을 확정 글로 바꿔 되돌려 씀)
 #if defined(YR_USE_GLES3)
         // GL3 의 GLFW, WebGL 의 캔버스 컨텍스트와 같은 자리입니다. 디스플레이·설정·컨텍스트는 창과 함께,
@@ -316,7 +317,7 @@ namespace yr {
     struct TextStateWork {
         Array<char16_t> units;       // 버퍼 전체(UTF-16 단위)
         int32_t composeStart = -1, composeEnd = -1;   // 조합 구역(단위 번호, 없으면 -1)
-        int32_t selectionEnd = -1;                    // 커서(선택 끝, 단위 번호)
+        int32_t selectionStart = -1, selectionEnd = -1;   // 선택(단위 번호, 끝이 커서)
     };
 
     /// GameTextInput 상태 → UTF-16 단위와 조합 구역. 글은 수정 UTF-8(UTF-16 단위마다 따로, 서로게이트도 3 바이트씩)이고,
@@ -350,6 +351,7 @@ namespace yr {
         }
         w.composeStart = st->composingRegion.start;
         w.composeEnd = st->composingRegion.end;
+        w.selectionStart = st->selection.start;
         w.selectionEnd = st->selection.end;
     }
 
@@ -536,19 +538,25 @@ namespace yr {
             if(ib->motionEventsCount) android_app_clear_motion_events(ib);
         }
 
-        // 소프트 키보드의 글. 깃발을 먼저 내리고 읽어, 읽는 사이 바뀐 것은 다음 번에 다시 봅니다. 앞서 낸 확정 글보다 줄었으면
-        // 그만큼 BACKSPACE 를 누르고 떼고(이번에 친 글을 지울 때 — 빈 버퍼의 지우기는 gti 가 삼켜 오지 않음, R2), 늘어난 글은 문자로.
-        // 한 번 읽은 것 안에서는 지우기가 문자보다 먼저입니다.
+        // 소프트 키보드의 글. 깃발을 먼저 내리고 읽어, 읽는 사이 바뀐 것은 다음 번에 다시 봅니다. 버퍼는 입력칸의 글로 채워 두므로
+        // (setTextContext — 빈 버퍼의 지우기는 gti 가 삼켜 오지 않음, R2) 캐럿 앞이 줄었으면 그만큼 BACKSPACE, 뒤가 줄었으면 DEL 을
+        // 누르고 떼고, 늘어난 글은 문자로. 한 번 읽은 것 안에서는 지우기가 문자보다 먼저입니다. 키로 나타낼 수 없는 바뀜은 버리고,
+        // 다음 setTextContext 가 버퍼를 입력칸 글로 되돌립니다.
         if(gui.app->textInputState){
             gui.app->textInputState = 0;
             TextStateWork w;
             GameActivity_getTextInputState(gui.app->activity, textStateCallback, &w);
-            uint32_t erase = 0;
+            uint32_t erase = 0, eraseForward = 0;
             Array<char32_t> text;
-            gui.textMirror.update(w.units.data(), int32_t(w.units.size()), w.composeStart, w.composeEnd, &erase, &text);
+            gui.textMirror.update(w.units.data(), int32_t(w.units.size()), w.composeStart, w.composeEnd, w.selectionStart, w.selectionEnd,
+                &erase, &eraseForward, &text);
             for(uint32_t i = 0; i < erase; ++i){
                 detail::inputKey(*gui.input, Key::BACKSPACE, true);
                 detail::inputKey(*gui.input, Key::BACKSPACE, false);
+            }
+            for(uint32_t i = 0; i < eraseForward; ++i){
+                detail::inputKey(*gui.input, Key::DEL, true);
+                detail::inputKey(*gui.input, Key::DEL, false);
             }
             for(char32_t c : text) detail::inputText(*gui.input, c);
             // 조합 중 글 = 조합 구역(TextMirror 와 같은 거름 — 맞지 않는 구역은 조합 없음). 커서는 구역 안의 선택 끝(코드 포인트).
@@ -786,9 +794,57 @@ namespace yr {
         ns.selection = { int32_t(u.size()), int32_t(u.size()) };
         ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };
         GameActivity_setTextInputState(gui.app->activity, &ns);
-        uint32_t erase = 0;
-        Array<char32_t> ignored;
-        gui.textMirror.update(u.data(), int32_t(u.size()), -1, -1, &erase, &ignored);
+        gui.textMirror.reset(u.data(), int32_t(u.size()), int32_t(u.size()), int32_t(u.size()));
+    }
+
+    // 입력칸의 글·선택을 IME 버퍼에 씁니다(R2 — 이미 있던 글을 지우는 키가 gti 에 삼켜지지 않게). 거울이 본 것과 같으면(IME 가
+    // 친 글을 입력칸이 그대로 받음) 쓰지 않습니다 — 확정마다 쓰면 IME 가 다음 조합을 끊으므로(R4) 엔진 쪽에서 바뀐 때(캐럿 옮김·붙이기·
+    // 처음 채움·거른 글)만 씁니다. 조합 중에는 쓰지 않습니다(조합이 끝난 뒤 다음 프레임에).
+    void Window::setTextContext(const char32_t* chars, size_t count, uint32_t selectionStart, uint32_t selectionEnd){
+        if(!isValid()) return;
+        if(!gui.input->composing.empty()) return;
+        Array<char16_t>& u = gui.contextUnits;
+        u.clear();
+        int32_t ss = -1, se = -1;
+        for(size_t i = 0; i <= count; ++i){
+            if(i == selectionStart) ss = int32_t(u.size());
+            if(i == selectionEnd) se = int32_t(u.size());
+            if(i == count) break;
+            const char32_t c = chars[i];
+            if(c >= 0x10000 && c <= 0x10FFFF){
+                u.pushBack(char16_t(0xD800 + ((c - 0x10000) >> 10)));
+                u.pushBack(char16_t(0xDC00 + ((c - 0x10000) & 0x3FF)));
+            }
+            else u.pushBack(char16_t(c));
+        }
+        if(ss < 0) ss = int32_t(u.size());
+        if(se < 0) se = int32_t(u.size());
+        if(ss > se){ const int32_t t = ss; ss = se; se = t; }
+        const Array<char16_t>& sent = gui.textMirror.sent();
+        bool same = sent.size() == u.size() && gui.textMirror.selectionStart() == ss && gui.textMirror.selectionEnd() == se;
+        for(size_t i = 0; same && i < u.size(); ++i) same = sent[i] == u[i];
+        if(same) return;
+        String text;   // 수정 UTF-8(단위마다 — 서로게이트도 3 바이트씩)
+        for(char16_t c : u){
+            if(c < 0x80 && c != 0) text.pushBack(char(c));
+            else if(c < 0x800){
+                text.pushBack(char(0xC0 | (c >> 6)));
+                text.pushBack(char(0x80 | (c & 0x3F)));
+            }
+            else{
+                text.pushBack(char(0xE0 | (c >> 12)));
+                text.pushBack(char(0x80 | ((c >> 6) & 0x3F)));
+                text.pushBack(char(0x80 | (c & 0x3F)));
+            }
+        }
+        GameTextInputState ns{};
+        ns.text_UTF8 = text.cStr();
+        ns.text_length = int32_t(text.size());
+        ns.selection = { ss, se };
+        ns.composingRegion = { SPAN_UNDEFINED, SPAN_UNDEFINED };
+        GameActivity_setTextInputState(gui.app->activity, &ns);
+        gui.textMirror.reset(u.data(), int32_t(u.size()), ss, se);
+        gui.imeUnits.assign(u.data(), u.size());
     }
 
     // OS IME 의 후보 창 자리는 IME 가 정합니다(GameTextInput 에 커서 사각형을 넘기는 길이 없음).

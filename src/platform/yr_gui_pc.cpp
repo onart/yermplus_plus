@@ -701,6 +701,7 @@ namespace yr {
 
     // 손조합은 후보 창이 없고, OS IME 창의 자리 잡기(IMM32)는 하지 않습니다(spec-08a Q5-1).
     void Window::setTextCaret(vec2, vec2){}
+    void Window::setTextContext(const char32_t*, size_t, uint32_t, uint32_t){}
 
     // ---- 창 꼴(spec-18 Y). GLFW 호출은 이벤트 스레드에서(onGuiThread), 상태 판정도 그쪽의 실제 값으로 합니다 ----
 

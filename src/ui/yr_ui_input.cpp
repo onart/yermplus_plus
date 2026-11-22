@@ -213,6 +213,8 @@ namespace yr::ui {
             }
             const Rect c = field->caretRect();
             window.setTextCaret(vec2{ c.x, c.y }, vec2{ c.width, c.height });
+            // IME 버퍼를 입력칸 글로(android R2 — 이미 있던 글을 소프트 키보드로 지울 수 있게)
+            window.setTextContext(field->chars_.data(), field->chars_.size(), field->anchor_, field->caret_);
         }
     }
 }
