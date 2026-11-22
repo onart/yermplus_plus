@@ -8,13 +8,34 @@
 #   define NOMINMAX
 #endif
 #include <d3d11.h>   // 형만 — 엔진이 넘긴 장치·즉시 컨텍스트의 COM 메서드로 부름(d3d11.lib 링크 없음)
+#include <d3d11_1.h>   // ID3DUserDefinedAnnotation(패스 표시, ③b)
+#include <cstring>
 
 // 측정 모듈의 D3D11 쪽(spec-29 GT ②a): 즉시 컨텍스트에 TIMESTAMP(노드·구간 앞뒤)와 칸마다 TIMESTAMP_DISJOINT(칸 첫 노드에서 열고
 // 프레임 끝에 닫음 — Disjoint 면 그 칸의 값을 버림), 노드마다 PIPELINE_STATISTICS. 질의 객체는 처음 쓸 때 만들고 다시 씀.
 // GetData 는 기다리지 않되 내보내기는 허용(플래그 0): DONOTFLUSH 면 화면 표시가 없는 앱(gputest)에서 명령이 GPU 로 가지 않아 끝나지 않음.
+// 디버그 이름(③b): 자원은 SetPrivateData(WKPDID_D3DDebugObjectName), 패스 표시는 즉시 컨텍스트의 ID3DUserDefinedAnnotation.
 
 namespace yr::gpuprofile {
+    WideName::WideName(const char* utf8) noexcept {
+        const int w = utf8 && utf8[0] ? MultiByteToWideChar(CP_UTF8, 0, utf8, -1, text, int(sizeof(text) / sizeof(text[0]))) : 0;
+        if(w <= 0) {   // 비었거나 넘침(넘치면 0 — 앞을 잘라 다시)
+            n = 0;
+            text[0] = 0;
+            if(utf8 && utf8[0]) {
+                const int k = MultiByteToWideChar(CP_UTF8, 0, utf8, int(std::strlen(utf8)), text, int(sizeof(text) / sizeof(text[0])) - 1);
+                n = k > 0 ? uint32_t(k) : 0;
+                text[n] = 0;
+            }
+            return;
+        }
+        n = uint32_t(w - 1);
+    }
+
     namespace {
+        // {429b8c22-9188-4b0c-8742-acb0bf85c200} — d3dcommon.h 의 WKPDID_D3DDebugObjectName(dxguid.lib 링크 없이)
+        constexpr GUID DEBUG_OBJECT_NAME = { 0x429b8c22, 0x9188, 0x4b0c, { 0x87, 0x42, 0xac, 0xb0, 0xbf, 0x85, 0xc2, 0x00 } };
+
         struct D11 {
             ID3D11Device* device = nullptr;
             ID3D11DeviceContext* context = nullptr;
@@ -26,6 +47,7 @@ namespace yr::gpuprofile {
             bool disjointBad[RING] = {};      // 읽은 결과가 Disjoint
             uint64_t frequency[RING] = {};
             bool statsOk = false;
+            ID3DUserDefinedAnnotation* annotation = nullptr;   // 패스 표시(③b — 없으면 이름만)
         };
         D11* d = nullptr;
 
@@ -42,6 +64,7 @@ namespace yr::gpuprofile {
             for(ID3D11Query*& q : d->ts) if(q) { q->Release(); q = nullptr; }
             for(ID3D11Query*& q : d->stats) if(q) { q->Release(); q = nullptr; }
             for(ID3D11Query*& q : d->disjoint) if(q) { q->Release(); q = nullptr; }
+            if(d->annotation) d->annotation->Release();
             delete d;
             d = nullptr;
         }
@@ -69,9 +92,26 @@ namespace yr::gpuprofile {
                 d->statsOk = true;
                 *statsReason = 0;
             }
+            void* a = nullptr;
+            if(SUCCEEDED(d->context->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), &a))) d->annotation = static_cast<ID3DUserDefinedAnnotation*>(a);
             *reason = 0;
             return true;
         }
+
+        void labelBegin(void*, const char* name) {
+            if(!d->annotation) return;
+            const WideName w(name);
+            d->annotation->BeginEvent(w.str());
+        }
+        void labelEnd(void*) { if(d->annotation) d->annotation->EndEvent(); }
+
+        /// handle 은 ID3D11DeviceChild*(자원·뷰·상태·셰이더 모두) — 종류는 보지 않음.
+        void objectName(GpuDebugObjectType, uint64_t handle, const char* name) {
+            auto child = reinterpret_cast<ID3D11DeviceChild*>(uintptr_t(handle));
+            child->SetPrivateData(DEBUG_OBJECT_NAME, 0, nullptr);   // 바꿀 때 지난 값을 지워야 디버그 층이 경고하지 않음
+            child->SetPrivateData(DEBUG_OBJECT_NAME, UINT(std::strlen(name)), name);
+        }
+        uint32_t namesReason() { return 0; }
 
         void reset(void*, uint32_t node) {
             const uint32_t slot = node / MAX_NODES;
@@ -145,5 +185,6 @@ namespace yr::gpuprofile {
     }
 
     extern const Backend D3D11_BACKEND;
-    const Backend D3D11_BACKEND = { "d3d11", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0, nullptr, nullptr, nullptr, nullptr };
+    const Backend D3D11_BACKEND = { "d3d11", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0,
+                                    labelBegin, labelEnd, objectName, namesReason };
 }

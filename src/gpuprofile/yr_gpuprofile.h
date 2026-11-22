@@ -80,6 +80,20 @@ namespace yr::gpuprofile {
         uint32_t (*namesReason)();
     };
 
+#if defined(_WIN32)
+    /// D3D 디버그 이름·패스 표시용 UTF-8 → UTF-16(널 끝, 127 글자까지 — 넘으면 자름). yr_gpuprofile_d3d11.cpp 에 정의(D3D11·D3D12 가 씀).
+    class WideName {
+    public:
+        explicit WideName(const char* utf8) noexcept;
+        const wchar_t* str() const noexcept { return text; }
+        /// 널 끝을 뺀 글자 수.
+        uint32_t length() const noexcept { return n; }
+    private:
+        wchar_t text[128];
+        uint32_t n = 0;
+    };
+#endif
+
     namespace backend {
         /// host->backend 이름으로 백엔드를 고름(없으면 nullptr — 그 백엔드는 아직).
         const Backend* select(const char* backendName);

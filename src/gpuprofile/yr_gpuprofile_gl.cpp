@@ -11,6 +11,7 @@
 
 // 측정 모듈의 GL 쪽(spec-29 GT ②a): 현재 컨텍스트(tick 스레드)에 GL_TIMESTAMP(glQueryCounter — 노드·구간 앞뒤), 노드마다 통계 대상 다섯
 // (GL 4.6 코어 또는 ARB_pipeline_statistics_query). GL 라이브러리에 링크하지 않고 엔진이 넘긴 함수 주소 얻기로 부름. 질의 이름은 처음 쓸 때 만듦.
+// 디버그 이름(③b): KHR_debug(GL 4.3 코어 또는 GL_KHR_debug)가 있을 때 glObjectLabel·glPushDebugGroup/glPopDebugGroup, 없으면 GPU_DEBUG_NAMES.
 
 namespace yr::gpuprofile {
     namespace {
@@ -35,6 +36,9 @@ namespace yr::gpuprofile {
             void (YR_GL_API* getIntegerv)(GLenum, GLint*) = nullptr;
             const unsigned char* (YR_GL_API* getStringi)(GLenum, GLuint) = nullptr;
             void (YR_GL_API* flush)() = nullptr;
+            void (YR_GL_API* objectLabel)(GLenum, GLuint, GLsizei, const char*) = nullptr;           // KHR_debug(③b)
+            void (YR_GL_API* pushDebugGroup)(GLenum, GLuint, GLsizei, const char*) = nullptr;
+            void (YR_GL_API* popDebugGroup)() = nullptr;
             GLuint ts[QUERY_COUNT] = {};
             GLuint stats[NODE_COUNT][STAT_COUNT] = {};
             bool statsOk = false;
@@ -94,6 +98,13 @@ namespace yr::gpuprofile {
                 gl->statsOk = true;
                 *statsReason = 0;
             }
+            const bool core43 = major > 4 || (major == 4 && minor >= 3);
+            if(core43 || (gl->getStringi && hasExtension("GL_KHR_debug"))) {   // 디버그 이름(③b)
+                load(gl->objectLabel, host.glGetProcAddress, "glObjectLabel");
+                load(gl->pushDebugGroup, host.glGetProcAddress, "glPushDebugGroup");
+                load(gl->popDebugGroup, host.glGetProcAddress, "glPopDebugGroup");
+                if(!gl->objectLabel || !gl->pushDebugGroup || !gl->popDebugGroup) gl->objectLabel = nullptr;
+            }
             *reason = 0;
             return true;
         }
@@ -143,8 +154,30 @@ namespace yr::gpuprofile {
         }
 
         bool statsFor(GpuProfileKind) { return gl && gl->statsOk; }
+
+        constexpr GLenum DEBUG_SOURCE_APPLICATION = 0x824A;
+        void labelBegin(void*, const char* name) { if(gl->objectLabel) gl->pushDebugGroup(DEBUG_SOURCE_APPLICATION, 0, -1, name); }
+        void labelEnd(void*) { if(gl->objectLabel) gl->popDebugGroup(); }
+
+        /// handle 은 GL 이름. 종류 → KHR_debug 이름 공간(세트·가속 구조는 GL 객체가 없음).
+        void objectName(GpuDebugObjectType type, uint64_t handle, const char* name) {
+            if(!gl->objectLabel) return;
+            GLenum ns = 0;
+            switch(type) {
+                case GpuDebugObjectType::TEXTURE: case GpuDebugObjectType::TEXTURE_VIEW: ns = 0x1702; break;   // GL_TEXTURE
+                case GpuDebugObjectType::BUFFER: ns = 0x82E0; break;                                           // GL_BUFFER
+                case GpuDebugObjectType::SAMPLER: ns = 0x82E6; break;                                          // GL_SAMPLER
+                case GpuDebugObjectType::SHADER: ns = 0x82E1; break;                                           // GL_SHADER
+                case GpuDebugObjectType::PIPELINE: ns = 0x82E2; break;                                         // GL_PROGRAM
+                case GpuDebugObjectType::RENDER_PASS: case GpuDebugObjectType::FRAMEBUFFER: ns = 0x8D40; break;   // GL_FRAMEBUFFER
+                default: return;
+            }
+            gl->objectLabel(ns, GLuint(handle), -1, name);
+        }
+        uint32_t namesReason() { return gl && gl->objectLabel ? 0u : uint32_t(GfxReason::GPU_DEBUG_NAMES); }
     }
 
     extern const Backend GL_BACKEND;
-    const Backend GL_BACKEND = { "opengl3", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0, nullptr, nullptr, nullptr, nullptr };
+    const Backend GL_BACKEND = { "opengl3", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0,
+                                 labelBegin, labelEnd, objectName, namesReason };
 }

@@ -237,15 +237,6 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             if(gp && gp->objectName && handle && name && name[0]) gp->objectName(type, (uint64_t)handle, name);
         }
-        /// 패스 표시(③a): 노드 이름, 없으면 종류 자리표. 측정 켬/끔과 무관하게 모듈이 있으면 늘.
-        void labelBegin(VkCommandBuffer cmd, const char* name, const char* kind) {
-            const GpuProfileHooks* gp = detail::gpuProfileHooks();
-            if(gp && gp->labelBegin) gp->labelBegin(cmd, name && name[0] ? name : kind);
-        }
-        void labelEnd(VkCommandBuffer cmd) {
-            const GpuProfileHooks* gp = detail::gpuProfileHooks();
-            if(gp && gp->labelEnd) gp->labelEnd(cmd);
-        }
 #endif
 
         /// 업로드 명령 버퍼와 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
@@ -6962,7 +6953,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             rp->profileNode = gp && gp->open ? gp->open(cmd, GpuProfileKind::PASS, d->profileName) : GPU_PROFILE_NONE;
             if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, false);
-            labelBegin(cmd, d->profileName, "pass");
+            detail::gpuProfileLabelBegin(cmd, d->profileName, GpuProfileKind::PASS);
 #endif
 
             // 시작 배리어: 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 레이아웃은 이미지가 따라감(타깃 공유).
@@ -7112,7 +7103,7 @@ namespace yr {
                 }
             }
 #if YR_GPU_PROFILE
-            labelEnd(cmd);
+            detail::gpuProfileLabelEnd(cmd);
             if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, true);
             rp->profileNode = GPU_PROFILE_NONE;
 #endif
@@ -7813,13 +7804,13 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             const uint32_t profileNode = rp->profileNode;
             if(gp && gp->stamp && profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
-            labelBegin(d->cmd, rp->profileLabel, "subpass");
+            detail::gpuProfileLabelBegin(d->cmd, rp->profileLabel, GpuProfileKind::SUBPASS);
 #endif
             rp->beginRecording(d->cmd, rp->graphicsUse);   // 번호는 그대로 두고(used 로 모음) 기록 상태만 비움
             if(d->recorder) d->recorder->record(d->passRef);
             rp->endRecording();
 #if YR_GPU_PROFILE
-            labelEnd(d->cmd);
+            detail::gpuProfileLabelEnd(d->cmd);
             if(gp && gp->stamp && profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
 #endif
             vkEndCommandBuffer(d->cmd);
@@ -8259,7 +8250,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             const uint32_t profileNode = gp && gp->open ? gp->open(cmd, GpuProfileKind::COMPUTE, d->profileName) : GPU_PROFILE_NONE;
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, false);
-            labelBegin(cmd, d->profileName, "compute");
+            detail::gpuProfileLabelBegin(cmd, d->profileName, GpuProfileKind::COMPUTE);
 #endif
 
             // 시작 배리어: 앞선 셰이더 단계 뒤에 컴퓨트(읽기 뒤 쓰기는 실행 순서만)
@@ -8303,7 +8294,7 @@ namespace yr {
                     0, 1, &mb, 0, nullptr, 0, nullptr);
             }
 #if YR_GPU_PROFILE
-            labelEnd(cmd);
+            detail::gpuProfileLabelEnd(cmd);
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, true);
 #endif
             vkEndCommandBuffer(cmd);
@@ -8451,7 +8442,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(sl.cmd, GpuProfileKind::TRANSFER, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, false);
-        labelBegin(sl.cmd, debugName(), "transfer");
+        detail::gpuProfileLabelBegin(sl.cmd, debugName(), GpuProfileKind::TRANSFER);
 #endif
         d->rec.cmd = sl.cmd;
         d->rec.serial = serial;
@@ -8463,7 +8454,7 @@ namespace yr {
         }
         d->rec.cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
 #if YR_GPU_PROFILE
-        labelEnd(sl.cmd);
+        detail::gpuProfileLabelEnd(sl.cmd);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);
 #endif
         vkEndCommandBuffer(sl.cmd);
@@ -8853,7 +8844,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(sl.cmd, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, false);
-        labelBegin(sl.cmd, debugName(), "present");
+        detail::gpuProfileLabelBegin(sl.cmd, debugName(), GpuProfileKind::PRESENT);
 #endif
         // 화면 노드는 늘 직렬(acquire 가 tick 이라 병렬 표시를 보지 않음). 번호를 예약하고 기록 중 업로드는 이 노드에 실림
         const uint64_t serial = ++ctx->gq.reserved;
@@ -8946,7 +8937,7 @@ namespace yr {
         }
         vkCmdPipelineBarrier(sl.cmd, endSrc, endDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
 #if YR_GPU_PROFILE
-        labelEnd(sl.cmd);
+        detail::gpuProfileLabelEnd(sl.cmd);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);
 #endif
         vkEndCommandBuffer(sl.cmd);
@@ -9344,6 +9335,17 @@ namespace yr {
             nameVk(n, GpuDebugObjectType::FRAMEBUFFER, p->framebuffer);
             nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, p->depthAttachmentView);
             nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, p->depthResultView);
+            // 패스가 만든 타깃 텍스처(③b — 다른 백엔드와 같은 규칙): 제 이름이 없으면 패스 이름으로
+            auto target = [n](const Texture& h) {
+                auto t = static_cast<TextureObject*>(h.get());
+                if(!t || !t->debugName.empty()) return;
+                nameVk(n, GpuDebugObjectType::TEXTURE, t->image);
+                nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, t->view);
+            };
+            for(const Texture& h : p->colors) target(h);
+            target(p->depth);
+            for(const Texture& h : p->msaaColors) target(h);
+            target(p->msaaDepth);
         }
         else if(v->destroy == destroyChainObject) {
             auto c = static_cast<ChainObject*>(v);

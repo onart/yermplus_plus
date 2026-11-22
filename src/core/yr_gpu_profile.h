@@ -46,8 +46,29 @@ namespace yr {
         /// 모듈이 올라 있고 측정이 켜졌음(백엔드가 재지 못하는 노드를 한 번 알릴 때 씀 — WebGPU 전송 노드).
         bool gpuProfileEnabled() noexcept;
 
-        /// 즉시 기록 백엔드(D3D11·GL)의 노드 자국: 수명 동안이 노드(앞 자국·통계 열기 → 소멸할 때 통계 닫기·뒤 자국). cmd 는 그 백엔드가
-        /// 모듈에 넘기는 값(D3D11 즉시 컨텍스트, GL GPU_PROFILE_IMMEDIATE — 널이면 재지 않음). 측정이 꺼졌으면 아무것도 하지 않음.
+        /// 패스 표시(spec-29 GT ③ — 디버거 캡처의 구간): 노드 이름, 없으면 종류 자리표. 측정 켬/끔과 무관하게 모듈이 있으면 늘.
+        inline const char* gpuProfileKindLabel(GpuProfileKind kind) noexcept {
+            switch(kind) {
+                case GpuProfileKind::PASS: return "pass";
+                case GpuProfileKind::SUBPASS: return "subpass";
+                case GpuProfileKind::PRESENT: return "present";
+                case GpuProfileKind::COMPUTE: return "compute";
+                case GpuProfileKind::TRANSFER: return "transfer";
+            }
+            return "node";
+        }
+        inline void gpuProfileLabelBegin(void* cmd, const char* name, GpuProfileKind kind) {
+            const GpuProfileHooks* gp = gpuProfileHooks();
+            if(cmd && gp && gp->labelBegin) gp->labelBegin(cmd, name && name[0] ? name : gpuProfileKindLabel(kind));
+        }
+        inline void gpuProfileLabelEnd(void* cmd) {
+            const GpuProfileHooks* gp = gpuProfileHooks();
+            if(cmd && gp && gp->labelEnd) gp->labelEnd(cmd);
+        }
+
+        /// 즉시 기록 백엔드(D3D11·GL·GLES)의 노드 자국: 수명 동안이 노드(앞 자국·통계 열기·패스 표시 → 소멸할 때 표시 닫기·통계 닫기·뒤 자국).
+        /// cmd 는 그 백엔드가 모듈에 넘기는 값(D3D11 즉시 컨텍스트, GL GPU_PROFILE_IMMEDIATE — 널이면 재지도 표시하지도 않음). 측정이 꺼졌으면
+        /// 자국은 없고 표시만(모듈이 있으면).
         class GpuProfileNodeMark {
         public:
             GpuProfileNodeMark(void* cmd, GpuProfileKind kind, const char* name) : cmd(cmd) {
@@ -55,10 +76,15 @@ namespace yr {
                 hooks = cmd && gp && gp->open && gp->stamp ? gp : nullptr;   // cmd 널 = 이 노드는 재지 않음
                 node = hooks ? hooks->open(cmd, kind, name) : GPU_PROFILE_NONE;
                 if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, false);
+                labeled = cmd && gp && gp->labelBegin;
+                if(labeled) gpuProfileLabelBegin(cmd, name, kind);
             }
             ~GpuProfileNodeMark() { end(); }
-            /// 뒤 자국을 지금(소멸 전에 노드를 끝냄 — 노드 끝의 디버그 오류 확인처럼 GPU 일이 아닌 것을 빼려고). 두 번째부터는 아무것도 안 함.
+            /// 표시를 닫고 뒤 자국을 지금(소멸 전에 노드를 끝냄 — 노드 끝의 디버그 오류 확인처럼 GPU 일이 아닌 것을 빼려고). 두 번째부터는
+            /// 아무것도 안 함.
             void end() {
+                if(labeled) gpuProfileLabelEnd(cmd);
+                labeled = false;
                 if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, true);
                 node = GPU_PROFILE_NONE;
             }
@@ -69,6 +95,7 @@ namespace yr {
             const GpuProfileHooks* hooks;
             void* cmd;
             uint32_t node;
+            bool labeled = false;
         };
 
         /// 패스 기록 중 열린 구간(백엔드의 패스 객체가 들고, RenderPass::beginGpuScope·endGpuScope 가 씀). 노드가 기록 전에 node 를 넣음.

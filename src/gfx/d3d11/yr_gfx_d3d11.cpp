@@ -58,6 +58,10 @@ namespace yr {
             virtual ~D3D11Object() = default;
             /// COM 객체를 놓고 비웁니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다(핸들은 빈 껍데기가 됨).
             virtual void releaseGpu() = 0;
+#if YR_GPU_PROFILE
+            /// 디버그 이름(spec-29 GT ③b): 지금 있는 원래 핸들 모두에 n 을 닮(종류마다 덮어씀 — 원래 객체가 없는 종류는 그대로).
+            virtual void applyDebugName(const char*) {}
+#endif
             /// 지금 디바이스의 것인가. 디바이스를 바꿨거나(switchAdapter) free 뒤면 GPU 쪽은 이미 놓였습니다(아래 ctx 뒤에 정의).
             bool isCurrent() const;
             /// 마지막 참조가 놓였을 때(핸들의 disposeValue). 살아 있는 목록에서 빼고 지웁니다.
@@ -572,6 +576,9 @@ namespace yr {
         ///   11.1(cbOffsetting)은 링 CB(앞쪽에 칸 전부 + 뒤쪽 이어 쓰기)이고, 그리기 직전에 고른 칸이 링에 없으면(update 뒤) 끝에
         ///   NO_OVERWRITE 로 이어 쓰고 그 오프셋으로 묶습니다. 꽉 차면 DISCARD 로 새 메모리에 그림자 전체를 앞쪽에 두고 처음부터.
         struct BufferObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D11Buffer* buffer{};
             bool fixed = true;
             // 메시
@@ -1042,6 +1049,9 @@ namespace yr {
 
     namespace {
         struct SamplerObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D11SamplerState* state{};
             SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
 
@@ -1052,6 +1062,9 @@ namespace yr {
         /// 텍스처. 렌더 타깃이면 sampledAfter 일 때만 SRV 가 있고, 첨부용 뷰(RTV·DSV)는 패스가 듭니다.
         /// 저장 텍스처(G5e)는 DEFAULT + UAV 이고, 셰이더가 읽기만 하는 자리에는 SRV 를 묶습니다.
         struct TextureObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D11Texture2D* texture{};
             ID3D11Texture3D* volume{};                 // TEXTURE_3D 면 texture 대신 이것(복사·읽기 원본이 아님)
             ID3D11ShaderResourceView* srv{};
@@ -1471,6 +1484,9 @@ namespace yr {
     namespace {
         /// 셰이더 한 단계. 컨테이너의 DXBC 로 만든 셰이더 객체와, 쓸 것(레이아웃·D3D11 레지스터, push 크기, 정점 입력)을 복사해 듭니다.
         struct ShaderModuleObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D11DeviceChild* shader{};   // ID3D11VertexShader·ID3D11PixelShader·ID3D11ComputeShader
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
@@ -1601,6 +1617,9 @@ namespace yr {
 
     namespace {
         struct PipelineObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D11VertexShader* vs{};
             ID3D11PixelShader* ps{};                 // 없으면 깊이만 그리기
             ID3D11InputLayout* inputLayout{};        // 정점·인스턴스 흐름이 없으면 없음
@@ -2033,6 +2052,9 @@ namespace yr {
 
     namespace {
         struct ComputePipelineObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D11ComputeShader* cs{};
             uint32_t pushSize = 0;
             bool declared[SHADER_SET_COUNT]{};
@@ -2399,6 +2421,9 @@ namespace yr {
         /// 첨부용 뷰(RTV·DSV)는 패스가 듭니다. 화면 패스(PresentGraph)는 색 타깃이 스왑체인 백버퍼라 colors 가 비고, rtvs[0] 은 노드가
         /// 프레임마다 백버퍼의 것을 빌려 넣습니다(놓지 않음).
         struct RenderPassObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             RenderPassCreationOptions options;
             TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
             uint32_t colorCount = 0;
@@ -3218,6 +3243,9 @@ namespace yr {
 
     namespace {
         struct CopyTargetObject : D3D11Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
             Source source = Source::COLOR;
             CopyTargetKind kind = CopyTargetKind::BUFFER;
@@ -4637,6 +4665,7 @@ namespace yr {
         const uint32_t profileNode = gp && gp->open ? gp->open(c, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(c, profileNode, false);
         rp->profile.start(profileNode);
+        detail::gpuProfileLabelBegin(c, debugName(), GpuProfileKind::PRESENT);   // 패스 표시(③b)
 #endif
         if(!rp->msaaColors[0]) rp->rtvs[0] = p->rtv;   // 백버퍼의 RTV 를 빌려 넣음(크기를 바꾸면 다시 만들어짐). MSAA 면 본체의 것
         const RenderPassCreationOptions& o = rp->options;
@@ -4683,6 +4712,7 @@ namespace yr {
         }
         c->OMSetRenderTargets(0, nullptr, nullptr);
 #if YR_GPU_PROFILE
+        detail::gpuProfileLabelEnd(c);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(c, profileNode, true);
 #endif
 
@@ -5208,8 +5238,65 @@ namespace yr {
         c->runSubpass(subpass, recorder);
     }
 
+
 #if YR_GPU_PROFILE
-    // 디버그 이름(spec-29 GT ③): D3D11 은 ③b — 아직 원래 핸들에 달지 않음(Context::gpuDebugNames 는 모듈이 GPU_DEBUG_NAMES 를 돌려줌).
-    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}
+    // 디버그 이름(spec-29 GT ③b): 종류마다 지금 있는 원래 핸들. 패스가 만든 타깃 텍스처는 제 이름이 없으면 패스 이름으로.
+    namespace {
+        /// 원래 핸들 하나에 name(비었거나 모듈이 없으면 아무것도 안 함).
+        template<class H> void nameObj(const char* name, GpuDebugObjectType type, H handle) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->objectName && handle && name && name[0]) gp->objectName(type, uint64_t(uintptr_t(handle)), name);
+        }
+        void nameTarget(const Texture& t, const char* n) {
+            auto o = static_cast<TextureObject*>(t.get());
+            if(o && o->debugName.empty()) o->applyDebugName(n);
+        }
+        void BufferObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::BUFFER, buffer);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, srv);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, uav);
+            for(ID3D11ShaderResourceView* v : elementSrvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);   // 칸 뷰는 처음 쓸 때 만들어 그 뒤 것은 빠짐
+            for(ID3D11UnorderedAccessView* v : elementUavs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+        }
+        void SamplerObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::SAMPLER, state);
+        }
+        void TextureObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::TEXTURE, texture);
+            nameObj(n, GpuDebugObjectType::TEXTURE, volume);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, srv);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, uav);
+            for(ID3D11UnorderedAccessView* v : mipUavs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+            for(ID3D11ShaderResourceView* v : mipSrvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+        }
+        void ShaderModuleObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::SHADER, shader);
+        }
+        void PipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::PIPELINE, inputLayout);   // 래스터·깊이·블렌드 상태는 같은 설명이면 런타임이 같은 객체를 줘 다른 파이프라인과 겹침
+        }
+        void ComputePipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::PIPELINE, cs);
+        }
+        void RenderPassObject::applyDebugName(const char* n) {
+            for(const Texture& t : colors) nameTarget(t, n);
+            nameTarget(depth, n);
+            for(ID3D11Texture2D* t : msaaColors) nameObj(n, GpuDebugObjectType::TEXTURE, t);
+            nameObj(n, GpuDebugObjectType::TEXTURE, msaaDepth);
+            for(ID3D11RenderTargetView* v : rtvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, dsv);
+            for(ID3D11RenderTargetView* v : resultRtvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, resultDsv);
+            for(ID3D11UnorderedAccessView* v : clearUavs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+            for(ID3D11ShaderResourceView* v : bodySrvs) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+        }
+        void CopyTargetObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::BUFFER, buffer);
+            nameObj(n, GpuDebugObjectType::TEXTURE, image);
+            nameTarget(texture, n);
+        }
+    }
+
+    void detail::gfxDebugNameChanged(GfxObject* o) noexcept { static_cast<D3D11Object*>(o)->applyDebugName(o->debugName.cStr()); }
 #endif
 }

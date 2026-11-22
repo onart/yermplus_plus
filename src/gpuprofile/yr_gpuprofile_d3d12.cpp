@@ -13,6 +13,7 @@
 // 측정 모듈의 D3D12 쪽(spec-29 GT ②a): TIMESTAMP 질의 힙(링 전체)·PIPELINE_STATISTICS 질의 힙(노드마다), 늘 매핑한 readback 버퍼 하나.
 // 노드 뒤 자국 다음(렌더 패스 밖 — 엔진이 close 뒤에 뒤 자국을 찍음)에 그 노드가 쓴 질의만 resolve. 준비 판정: 노드를 열 때 CPU 가 자리를
 // 0 으로 비우고, GPU 가 resolve 한 시각이 0 이 아니면 끝남(통계는 같은 노드의 뒤 시각과 함께 resolve 되므로 그것으로 봄).
+// 디버그 이름(③b): 자원은 ID3D12Object::SetName, 패스 표시는 명령 목록 BeginEvent/EndEvent(메타 0 = UTF-16 문자열 — PIX 꼴).
 
 namespace yr::gpuprofile {
     namespace {
@@ -149,6 +150,21 @@ namespace yr::gpuprofile {
         bool statsFor(GpuProfileKind) { return d && d->stats; }
     }
 
+    namespace {
+        void labelBegin(void* cmd, const char* name) {
+            const WideName w(name);
+            static_cast<ID3D12GraphicsCommandList*>(cmd)->BeginEvent(0, w.str(), UINT((w.length() + 1) * sizeof(wchar_t)));
+        }
+        void labelEnd(void* cmd) { static_cast<ID3D12GraphicsCommandList*>(cmd)->EndEvent(); }
+        /// handle 은 ID3D12Object*(리소스·PSO 등).
+        void objectName(GpuDebugObjectType, uint64_t handle, const char* name) {
+            const WideName w(name);
+            reinterpret_cast<ID3D12Object*>(uintptr_t(handle))->SetName(w.str());
+        }
+        uint32_t namesReason() { return 0; }
+    }
+
     extern const Backend D3D12_BACKEND;
-    const Backend D3D12_BACKEND = { "d3d12", create, destroy, reset, write, statsBegin, statsEnd, nodeDone, nullptr, readMs, readStats, statsFor, false, 0, nullptr, nullptr, nullptr, nullptr };
+    const Backend D3D12_BACKEND = { "d3d12", create, destroy, reset, write, statsBegin, statsEnd, nodeDone, nullptr, readMs, readStats, statsFor, false, 0,
+                                    labelBegin, labelEnd, objectName, namesReason };
 }

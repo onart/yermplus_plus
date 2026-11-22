@@ -186,6 +186,10 @@ namespace yr {
             virtual ~D3D12Object() = default;
             /// GPU 쪽을 놓고 비웁니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다(핸들은 빈 껍데기가 됨).
             virtual void releaseGpu() = 0;
+#if YR_GPU_PROFILE
+            /// 디버그 이름(spec-29 GT ③b): 지금 있는 원래 핸들 모두에 n 을 닮(종류마다 덮어씀 — 원래 객체가 없는 종류는 그대로).
+            virtual void applyDebugName(const char*) {}
+#endif
             /// 지금 디바이스의 것인가. 디바이스를 바꿨거나(switchAdapter) free 뒤면 GPU 쪽은 이미 놓였습니다(아래 ctx 뒤에 정의).
             bool isCurrent() const;
             /// 마지막 참조가 놓였을 때(핸들의 disposeValue). 살아 있는 목록에서 빼고 해제 목록에 넣습니다.
@@ -1422,6 +1426,9 @@ namespace yr {
         /// 저장 버퍼는 원시(raw) 뷰라 동적이면 칸 간격이 16 바이트 정렬이고(정적은 크기 그대로), 쓰는 버퍼(writable)는 고정이고
         /// UAV 를 허용해 만듭니다. 상태는 노드 사이 늘 COMMON 입니다(컴퓨트 노드 절).
         struct BufferObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             bool fixed = true;
             uint64_t size = 0;              // 사본 하나의 바이트 수
             BufferCopy copies[Graphics::MAX_RING_COPIES]{};
@@ -1618,6 +1625,9 @@ namespace yr {
                 BufferCopy& c = b->copies[b->copyCount];
                 if(SUCCEEDED(createBufferCopy(b->size, true, &c))) {
                     *out = b->copyCount++;
+#if YR_GPU_PROFILE
+                    if(!b->debugName.empty()) b->applyDebugName(b->debugName.cStr());   // 늘어난 링 사본에도 이름(③b)
+#endif
                     *switched = true;
                     return true;
                 }
@@ -2053,6 +2063,9 @@ namespace yr {
         /// 텍스처. 데이터로 만든 것은 늘 COMMON 이고 읽을 때 암묵 승격됩니다(위 머리 주석). 렌더 타깃(G4d-2)은 sampledAfter 일 때만 SRV 가 있습니다.
         /// 저장 텍스처(G5d)는 UAV 원본이 더 있고, 노드 사이 늘 COMMON 입니다(컴퓨트 노드가 쓰는 동안만 UAV — 컴퓨트 노드 절).
         struct TextureObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             D3D12MA::Allocation* alloc{};
             ID3D12Resource* resource{};              // alloc 의 것
             DescriptorAllocator::Range srv;          // srvCpu 의 칸 하나. 없으면 빈 묶음
@@ -2620,6 +2633,9 @@ namespace yr {
 
     namespace {
         struct PipelineObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D12PipelineState* pso{};
             const RootSignatureEntry* root = nullptr;   // 세트 바인딩·push 에 씀(G4d-2)
             D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;   // 그리기 때 IASetPrimitiveTopology
@@ -3035,6 +3051,9 @@ namespace yr {
 
     namespace {
         struct ComputePipelineObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             ID3D12PipelineState* pso{};
             const RootSignatureEntry* root = nullptr;
 
@@ -3090,6 +3109,9 @@ namespace yr {
 
     namespace {
         struct AccelObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             AccelerationStructureKind kind = AccelerationStructureKind::BOTTOM_LEVEL;
             D3D12MA::Allocation* alloc{};          // 결과 버퍼(리소스를 함께 쥠)
             D3D12_GPU_VIRTUAL_ADDRESS address = 0;
@@ -3880,6 +3902,9 @@ namespace yr {
         /// 화면 패스(PresentGraph)는 색 타깃 0 이 스왑체인 백버퍼라 colors 가 비고, 그 리소스와 RTV 를 present 노드가 프레임마다 넣습니다
         /// (그 상태 전이 PRESENT ↔ RENDER_TARGET 도 present 노드가 침).
         struct RenderPassObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             RenderPassCreationOptions options;
             TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
             uint32_t colorCount = 0;
@@ -4900,6 +4925,9 @@ namespace yr {
 
     namespace {
         struct CopyTargetObject : D3D12Object {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
             Source source = Source::COLOR;
             CopyTargetKind kind = CopyTargetKind::BUFFER;
@@ -5713,6 +5741,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             const uint32_t profileNode = gp && gp->open ? gp->open(d->cmd, d->profileKind, d->profileName) : GPU_PROFILE_NONE;
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
+            detail::gpuProfileLabelBegin(d->cmd, d->profileName, d->profileKind);   // 패스 표시(③b)
             rp->profile.start(profileNode);
 #endif
             rp->open(d->cmd, d->serial);
@@ -5731,6 +5760,7 @@ namespace yr {
                 }
             }
 #if YR_GPU_PROFILE
+            detail::gpuProfileLabelEnd(d->cmd);
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
 #endif
             d->closed = d->cmd->Close();
@@ -5859,7 +5889,12 @@ namespace yr {
                         }
                         if(pick == UINT32_MAX && a->copyCount < Graphics::MAX_RING_COPIES) {
                             BufferCopy& c = a->copies[a->copyCount];
-                            if(SUCCEEDED(createBufferCopy(uint64_t(a->capacity) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC), true, &c))) pick = a->copyCount++;
+                            if(SUCCEEDED(createBufferCopy(uint64_t(a->capacity) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC), true, &c))) {
+                                pick = a->copyCount++;
+#if YR_GPU_PROFILE
+                                if(!a->debugName.empty()) a->applyDebugName(a->debugName.cStr());   // 늘어난 인스턴스 버퍼 사본(③b)
+#endif
+                            }
                             else c = BufferCopy{};
                         }
                         if(pick == UINT32_MAX && a->copyCount) {
@@ -6203,6 +6238,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             const uint32_t profileNode = gp && gp->open ? gp->open(d->cmd, GpuProfileKind::COMPUTE, d->profileName) : GPU_PROFILE_NONE;
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
+            detail::gpuProfileLabelBegin(d->cmd, d->profileName, GpuProfileKind::COMPUTE);
 #endif
             d->pipeline = nullptr;
             d->root = nullptr;
@@ -6234,6 +6270,7 @@ namespace yr {
             if(!barriers.empty()) d->cmd->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
             d->states.clear();
 #if YR_GPU_PROFILE
+            detail::gpuProfileLabelEnd(d->cmd);
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
 #endif
             d->closed = d->cmd->Close();
@@ -6375,6 +6412,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(d->list, GpuProfileKind::TRANSFER, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->list, profileNode, false);
+        detail::gpuProfileLabelBegin(d->list, debugName(), GpuProfileKind::TRANSFER);
 #endif
         d->rec.used = nullptr;
         if(recorder) {
@@ -6383,6 +6421,7 @@ namespace yr {
         }
         d->rec.list = nullptr;   // 밖에서 원시 함수를 부르면 알림
 #if YR_GPU_PROFILE
+        detail::gpuProfileLabelEnd(d->list);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->list, profileNode, true);
 #endif
         d->closed = d->list->Close();
@@ -6581,6 +6620,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(p->list, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(p->list, profileNode, false);
+        detail::gpuProfileLabelBegin(p->list, debugName(), GpuProfileKind::PRESENT);
         rp->profile.start(profileNode);
 #endif
         // MSAA 면 백버퍼는 끝 접근 resolve 를 받으므로 PRESENT ↔ RESOLVE_DEST(본체는 늘 RENDER_TARGET)
@@ -6597,6 +6637,7 @@ namespace yr {
         p->list->ResourceBarrier(1, &toPresent);
 
 #if YR_GPU_PROFILE
+        detail::gpuProfileLabelEnd(p->list);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(p->list, profileNode, true);
 #endif
         const HRESULT closed = p->list->Close();
@@ -7326,8 +7367,47 @@ namespace yr {
         c->runSubpass(subpass, recorder, isParallel());
     }
 
+
 #if YR_GPU_PROFILE
-    // 디버그 이름(spec-29 GT ③): D3D12 는 ③b — 아직 원래 핸들에 달지 않음(Context::gpuDebugNames 는 모듈이 GPU_DEBUG_NAMES 를 돌려줌).
-    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}
+    // 디버그 이름(spec-29 GT ③b): 종류마다 지금 있는 원래 핸들. 패스가 만든 타깃 텍스처는 제 이름이 없으면 패스 이름으로.
+    namespace {
+        /// 원래 핸들 하나에 name(비었거나 모듈이 없으면 아무것도 안 함).
+        template<class H> void nameObj(const char* name, GpuDebugObjectType type, H handle) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->objectName && handle && name && name[0]) gp->objectName(type, uint64_t(uintptr_t(handle)), name);
+        }
+        void nameTarget(const Texture& t, const char* n) {
+            auto o = static_cast<TextureObject*>(t.get());
+            if(o && o->debugName.empty()) o->applyDebugName(n);
+        }
+        void BufferObject::applyDebugName(const char* n) {
+            for(uint32_t i = 0; i < copyCount; ++i) nameObj(n, GpuDebugObjectType::BUFFER, copies[i].resource);
+        }
+        void TextureObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::TEXTURE, resource);
+        }
+        void PipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::PIPELINE, pso);
+        }
+        void ComputePipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::PIPELINE, pso);
+        }
+        void AccelObject::applyDebugName(const char* n) {
+            if(alloc) nameObj(n, GpuDebugObjectType::ACCELERATION_STRUCTURE, alloc->GetResource());
+            for(uint32_t i = 0; i < copyCount; ++i) nameObj(n, GpuDebugObjectType::BUFFER, copies[i].resource);
+        }
+        void RenderPassObject::applyDebugName(const char* n) {
+            for(const Texture& t : colors) nameTarget(t, n);
+            nameTarget(depth, n);
+            for(const Texture& t : msaaColors) nameTarget(t, n);
+            nameTarget(msaaDepth, n);
+        }
+        void CopyTargetObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::BUFFER, buffer);
+            nameTarget(texture, n);
+        }
+    }
+
+    void detail::gfxDebugNameChanged(GfxObject* o) noexcept { static_cast<D3D12Object*>(o)->applyDebugName(o->debugName.cStr()); }
 #endif
 }
