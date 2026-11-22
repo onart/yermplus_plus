@@ -1316,12 +1316,14 @@ def cmd_structure_staged():
         return 1
     block, warn = [], []
     block += ['needs 에 정의 안 된 노드: %s → %s' % (n.name, d) for n in nodes.values() for d in n.needs if d not in nodes]
-    staged = []
+    # staged_all = 지우지 않은 올라간 경로 전부(기록 검사는 tests/results/** 를 봐야 함), staged = 그중 코드 쪽(NOT_CODE 뺌)
+    staged_all = []
     for line in git('diff', '--cached', '--name-status', '-M').splitlines():
         parts = line.split('\t')
         st, path = parts[0], parts[-1]
-        if st[0] != 'D' and not match_any(path, NOT_CODE):
-            staged.append((st[0], path))
+        if st[0] != 'D':
+            staged_all.append((st[0], path))
+    staged = [(s, p) for s, p in staged_all if not match_any(p, NOT_CODE)]
     new = [p for s, p in staged if s in 'ARC']
     whole, partial = file_owners(nodes, new)
     own_rx = [glob_re(p) for p in TEST_OWN]
@@ -1343,7 +1345,7 @@ def cmd_structure_staged():
     # 기록 빠짐(§2-9 4(다), 사용자 2026-11-20 — 경고만): suite 줄을 넣거나 바꾸거나 시험 자기 파일을 바꾸면 같은 커밋에 그 시험 기록(win)이 있어야 함
     rec_warn = []
     try:
-        paths = {p for _, p in staged}
+        paths = {p for _, p in staged_all}
         old_lines = set(git('show', 'HEAD:tests/suite.tsv', check=False).splitlines()) if 'tests/suite.tsv' in paths else None
         for t in load_suite():
             why = []
