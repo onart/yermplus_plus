@@ -1,14 +1,14 @@
 # testrec=1	test=gpu/ssr	platform=win	config=Debug
 # size=256x144	frames=1,8	tol=0.001	depth_tol=0
-# allow=0	suite=311125bebe91	tree=b391fa58c79e0b747ab8691ada451e15382072c3	commit=fcbdace7549dc9d7078f404f29b7f0a4639f0f47
-# dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.15.9186	date=2026-11-19T22:07:10
-# build_s=msvc_vulkan:46,msvc_d3d11:36,msvc_d3d12:35,msvc_gl3:35,cov_vulkan:17,cov_d3d11:11,cov_d3d12:10,cov_gl3:10	mut=-
+# allow=0	suite=311125bebe91	own=c4b6d23aad12	tree=f85f4677dd3868e6e443ad8d5a260337d3501334
+# commit=6c8d174ac8ec1f45acfcd72c6da7a2c810d0364e	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-22T15:30:52	build_s=msvc_vulkan:7,msvc_d3d11:14,msvc_d3d12:12,msvc_gl3:14,cov_vulkan:38,cov_d3d11:18,cov_d3d12:17,cov_gl3:17	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	ssr_vulkan_f1	pass	0,0	101,97	0	same	f872ad277f9278b5	ref	-	-	new	b391fa58c79e	fcbdace7549d	2026-11-19
-vulkan	ssr_vulkan_f8	pass	0,0	101,97	0	same	f872ad277f9278b5	ref	-	-	new	b391fa58c79e	fcbdace7549d	2026-11-19
-d3d11	ssr_d3d11_f1	pass	0,0	77,74	0	same	92e2ae6ad1ed0646	within	0.00048828125	0	new	b391fa58c79e	fcbdace7549d	2026-11-19
-d3d11	ssr_d3d11_f8	pass	0,0	77,74	0	same	92e2ae6ad1ed0646	within	0.00048828125	0	new	b391fa58c79e	fcbdace7549d	2026-11-19
-d3d12	ssr_d3d12_f1	pass	0,0	117,119	0	same	91d90f43ba362bd1	within	0.0009765625	0	new	b391fa58c79e	fcbdace7549d	2026-11-19
-d3d12	ssr_d3d12_f8	pass	0,0	117,119	0	same	91d90f43ba362bd1	within	0.0009765625	0	new	b391fa58c79e	fcbdace7549d	2026-11-19
-gl3	ssr_opengl3_f1	pass	0,0	100,80	0	same	354505d9fef4e267	within	0.00048828125	0	new	b391fa58c79e	fcbdace7549d	2026-11-19
-gl3	ssr_opengl3_f8	pass	0,0	100,80	0	same	354505d9fef4e267	within	0.00048828125	0	new	b391fa58c79e	fcbdace7549d	2026-11-19
+vulkan	ssr_vulkan_f1	pass	0,0	108,100	0	same	2e7277ed67e79a74	ref	-	-	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+vulkan	ssr_vulkan_f8	pass	0,0	108,100	0	same	2e7277ed67e79a74	ref	-	-	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+d3d11	ssr_d3d11_f1	pass	0,0	91,83	0	same	69f297683d339d2e	within	0.00048828125	0	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+d3d11	ssr_d3d11_f8	pass	0,0	91,83	0	same	69f297683d339d2e	within	0.00048828125	0	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+d3d12	ssr_d3d12_f1	pass	0,0	118,120	0	same	2e7277ed67e79a74	same	0	0	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+d3d12	ssr_d3d12_f8	pass	0,0	118,120	0	same	2e7277ed67e79a74	same	0	0	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+gl3	ssr_opengl3_f1	pass	0,0	91,83	0	same	095a86cea8a61aa8	within	0.00048828125	0	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
+gl3	ssr_opengl3_f8	pass	0,0	91,83	0	same	095a86cea8a61aa8	within	0.00048828125	0	changed	f85f4677dd38	6c8d174ac8ec	2026-11-22
