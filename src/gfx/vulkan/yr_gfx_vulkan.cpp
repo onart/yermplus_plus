@@ -2,6 +2,7 @@
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
 #include "../../core/yr_frame_stats.h"
+#include "../../core/yr_gpu_profile.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -1667,6 +1668,24 @@ namespace yr {
         // 병렬 기록: 노드마다 명령 풀이 따로라(한 노드는 한 번에 한 스레드만 기록) 풀을 스레드별로 나눌 필요가 없습니다.
         if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
+#if YR_GPU_PROFILE
+        {   // GPU 측정 모듈에 원래 핸들(spec-29 GT). 시각 질의 가능 여부는 그래픽스 큐 패밀리의 timestampValidBits
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(ctx->gpu, &props);
+            uint32_t familyCount = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(ctx->gpu, &familyCount, nullptr);
+            Array<VkQueueFamilyProperties> families(familyCount);
+            vkGetPhysicalDeviceQueueFamilyProperties(ctx->gpu, &familyCount, families.data());
+            GpuProfileHost host;
+            host.vkGetInstanceProcAddr = reinterpret_cast<void*>(&vkGetInstanceProcAddr);
+            host.vkInstance = ctx->instance;
+            host.vkPhysicalDevice = ctx->gpu;
+            host.vkDevice = ctx->device;
+            host.vkTimestampPeriod = props.limits.timestampPeriod;
+            host.vkTimestampValidBits = ctx->graphicsFamily < familyCount ? families[ctx->graphicsFamily].timestampValidBits : 0;
+            detail::gpuProfileDeviceCreated(host);
+        }
+#endif
         return true;
     }
 
@@ -1679,6 +1698,7 @@ namespace yr {
         if(ctx->device) deviceWaitIdle();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
+        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 풀을 장치보다 먼저(spec-29 GT)
         delete ctx;
         ctx = nullptr;
     }
@@ -4456,6 +4476,9 @@ namespace yr {
             // ---- 한 번의 실행(서브패스 0 노드 ~ 닫기) ----
             uint32_t next = 0;                         // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
             VkCommandBuffer recorded[MAX_SUB]{};       // 서브패스마다 기록한 보조 명령 버퍼(없으면 빈 서브패스)
+#if YR_GPU_PROFILE
+            uint32_t profileNode[MAX_SUB]{};           // 서브패스마다 GPU 측정 자리(노드가 tick 에서 잡음 — 닫을 때 비우고 앞뒤 자국)
+#endif
             uint64_t* recordedSlot[MAX_SUB]{};         // 그 버퍼를 기록한 노드 슬롯의 번호 칸(닫을 때 제출 번호를 찍음)
             Array<uint64_t*> used[MAX_SUB];      // 서브패스 기록이 쓴 리소스의 graphicsUse(닫을 때 제출 번호로 찍음)
 
@@ -4995,6 +5018,9 @@ namespace yr {
             void beginRecording(VkCommandBuffer c, uint64_t s) {
                 cmd = c;
                 serial = s;
+#if YR_GPU_PROFILE
+                profileDepth = 0;
+#endif
                 graphicsUse = s;
                 pipeline = nullptr;
                 for(WantedSet& w : wanted) w = WantedSet{};
@@ -5008,6 +5034,13 @@ namespace yr {
                 pipeline = nullptr;
                 for(WantedSet& w : wanted) w = WantedSet{};
             }
+#if YR_GPU_PROFILE
+            // ---- GPU 측정(spec-29 GT): 노드가 기록 전에 잡은 자리와 열린 구간 ----
+            static constexpr uint32_t MAX_PROFILE_DEPTH = 8;
+            uint32_t profileNode = GPU_PROFILE_NONE;
+            uint32_t profileScopes[MAX_PROFILE_DEPTH]{};
+            uint32_t profileDepth = 0;
+#endif
         };
 
         void destroyRenderPassObject(VulkanObject* o, VmaAllocator vma) {
@@ -5058,6 +5091,7 @@ namespace yr {
             VkCommandBuffer cmd{};          // 지금 기록하는 슬롯의 명령 버퍼(기록 중에만, 컴퓨트 원시 함수가 기록 중인지 봄)
             uint64_t serial = 0;            // 그 예약 번호
             RenderPass passRef;             // 패스 노드: 기록 동안 패스를 살려 둠(tick 이 복사해 넘기고, 거둘 때 놓음)
+            const char* profileName = "";   // GPU 측정 이름(노드의 debugName — 기록 동안 노드가 살아 있음, spec-29 GT)
             PassRecorder* recorder = nullptr;
             Array<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
             Array<detail::PassCopyRequest> copies;   // 패스 노드: 이번 기록 끝의 일회성 복사(tick 이 옮겨 넣고, 거둘 때 놓음)
@@ -5838,6 +5872,27 @@ namespace yr {
         if(indexed) vkCmdDrawIndexed(p->cmd, count, instanceCount, first, 0, firstInstance);
         else vkCmdDraw(p->cmd, count, instanceCount, first, firstInstance);
     }
+
+#if YR_GPU_PROFILE
+    void RenderPass::beginGpuScope(const char* name) {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(!rp || !rp->cmd) return;
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        const uint32_t scope = gp && gp->scopeBegin && rp->profileNode != GPU_PROFILE_NONE ? gp->scopeBegin(rp->cmd, rp->profileNode, name) : GPU_PROFILE_NONE;
+        if(rp->profileDepth < RenderPassObject::MAX_PROFILE_DEPTH) rp->profileScopes[rp->profileDepth] = scope;
+        ++rp->profileDepth;   // 넘친 구간도 세어 짝을 맞춤(자국은 없음)
+    }
+
+    void RenderPass::endGpuScope() {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(!rp || !rp->cmd || rp->profileDepth == 0) return;
+        --rp->profileDepth;
+        if(rp->profileDepth >= RenderPassObject::MAX_PROFILE_DEPTH) return;
+        const uint32_t scope = rp->profileScopes[rp->profileDepth];
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        if(gp && gp->scopeEnd && scope != GPU_PROFILE_NONE) gp->scopeEnd(rp->cmd, rp->profileNode, scope);
+    }
+#endif
 
     void RenderPass::record(const DrawItem& item) {
         auto p = static_cast<RenderPassObject*>(get());
@@ -6825,6 +6880,7 @@ namespace yr {
         d->serial = serial;
         d->recorder = recorder;
         d->passRef = pass;
+        d->profileName = debugName();
         d->copies.swap(copyRequests);   // 일회성 복사는 이 실행이 소비(핸들은 거둘 때 tick 에서 놓음)
         copyRequests.clear();
         // 다른 패스와 함께 쓰는 이미지(타깃 공유)가 있으면 직렬: 레이아웃 추적이 기록 순서를 따르므로(spec-04q G9b)
@@ -6847,6 +6903,11 @@ namespace yr {
             bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(cmd, &bi);
+#if YR_GPU_PROFILE
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            rp->profileNode = gp && gp->open ? gp->open(cmd, GpuProfileKind::PASS, d->profileName) : GPU_PROFILE_NONE;
+            if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, false);
+#endif
 
             // 시작 배리어: 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 레이아웃은 이미지가 따라감(타깃 공유).
             // 첨부마다: 색 첨부(본체·이미지), 고정 기능 결과(평균 색·깊이 resolve — 다 덮으니 버림), 깊이 첨부. 셰이더 resolve 결과는 패스 뒤에.
@@ -6994,6 +7055,10 @@ namespace yr {
                     else rec.copyColor(rp, q.colorIndex, c, q.x, q.y);
                 }
             }
+#if YR_GPU_PROFILE
+            if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, true);
+            rp->profileNode = GPU_PROFILE_NONE;
+#endif
             vkEndCommandBuffer(cmd);
         };
 
@@ -7108,6 +7173,19 @@ namespace yr {
             bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(cmd, &bi);
+#if YR_GPU_PROFILE
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->reset) {   // 서브패스 노드가 잡은 측정 자리를 렌더 패스 밖에서 비움
+                for(uint32_t k = 0; k < ran && k < MAX_SUB; ++k) {
+                    if(recorded[k] && profileNode[k] != GPU_PROFILE_NONE) gp->reset(cmd, profileNode[k]);
+                }
+            }
+            auto profileStamp = [&](uint32_t k, bool end) {
+                if(gp && gp->stamp && profileNode[k] != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode[k], end);
+            };
+#else
+            auto profileStamp = [](uint32_t, bool) {};
+#endif
 
             // 2. 시작 배리어: 첨부마다 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 첨부 순서는 ChainPassDescription 과 같음
             const bool hasDepth = layout.depth != TextureFormat::NONE;
@@ -7155,7 +7233,11 @@ namespace yr {
                     rbi.clearValueCount = subClearCount[k];
                     rbi.pClearValues = subClears[k];
                     vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-                    if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+                    if(k < ran && recorded[k]) {
+                        profileStamp(k, false);
+                        vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+                        profileStamp(k, true);
+                    }
                     vkCmdEndRenderPass(cmd);
                 }
             }
@@ -7163,7 +7245,11 @@ namespace yr {
                 vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
                 for(uint32_t k = 0; k < layout.subpassCount; ++k) {
                     if(k) vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-                    if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+                    if(k < ran && recorded[k]) {
+                        profileStamp(k, false);
+                        vkCmdExecuteCommands(cmd, 1, &recorded[k]);
+                        profileStamp(k, true);
+                    }
                 }
                 vkCmdEndRenderPass(cmd);
             }
@@ -7642,6 +7728,13 @@ namespace yr {
         auto rp = static_cast<RenderPassObject*>(d->passRef.get());
         c->recorded[subpass] = sl.cmd;
         c->recordedSlot[subpass] = &sl.serial;
+#if YR_GPU_PROFILE
+        {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            c->profileNode[subpass] = gp && gp->open ? gp->open(nullptr, GpuProfileKind::SUBPASS, debugName()) : GPU_PROFILE_NONE;
+            rp->profileNode = c->profileNode[subpass];   // 보조 명령 버퍼 안 구간이 씀
+        }
+#endif
         c->used[subpass].clear();
         rp->used = &c->used[subpass];   // 번호를 아직 모르므로 쓴 리소스는 사슬이 모음(닫을 때 찍음)
         if(subpass == 0) {
@@ -8090,6 +8183,7 @@ namespace yr {
         d->cmd = sl.cmd;
         d->serial = serial;
         d->computeRecorder = recorder;
+        d->profileName = debugName();
         const bool parallel = isParallel() && ctx->pool;
         d->parallelJob = parallel;   // 기록 몸통의 markUsed 가 봄(던지기 전에 정함)
 
@@ -8101,6 +8195,11 @@ namespace yr {
             bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(cmd, &bi);
+#if YR_GPU_PROFILE
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            const uint32_t profileNode = gp && gp->open ? gp->open(cmd, GpuProfileKind::COMPUTE, d->profileName) : GPU_PROFILE_NONE;
+            if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, false);
+#endif
 
             // 시작 배리어: 앞선 셰이더 단계 뒤에 컴퓨트(읽기 뒤 쓰기는 실행 순서만)
             vkCmdPipelineBarrier(cmd,
@@ -8142,6 +8241,9 @@ namespace yr {
                     VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     0, 1, &mb, 0, nullptr, 0, nullptr);
             }
+#if YR_GPU_PROFILE
+            if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, true);
+#endif
             vkEndCommandBuffer(cmd);
             d->cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
         };
@@ -8283,6 +8385,11 @@ namespace yr {
         bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(sl.cmd, &bi);
+#if YR_GPU_PROFILE
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        const uint32_t profileNode = gp && gp->open ? gp->open(sl.cmd, GpuProfileKind::TRANSFER, debugName()) : GPU_PROFILE_NONE;
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, false);
+#endif
         d->rec.cmd = sl.cmd;
         d->rec.serial = serial;
         d->rec.used = nullptr;
@@ -8292,6 +8399,9 @@ namespace yr {
             recorder->record(pass);
         }
         d->rec.cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);
+#endif
         vkEndCommandBuffer(sl.cmd);
         ctx->recording = false;
         ctx->pendingNodes.pushBack({ sl.cmd, serial, std::move(ctx->rides) });
@@ -8675,6 +8785,11 @@ namespace yr {
         bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(sl.cmd, &bi);
+#if YR_GPU_PROFILE
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        const uint32_t profileNode = gp && gp->open ? gp->open(sl.cmd, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, false);
+#endif
         // 화면 노드는 늘 직렬(acquire 가 tick 이라 병렬 표시를 보지 않음). 번호를 예약하고 기록 중 업로드는 이 노드에 실림
         const uint64_t serial = ++ctx->gq.reserved;
         sl.serial = serial;
@@ -8737,6 +8852,9 @@ namespace yr {
         rp->screenFramebuffer = p->framebuffers[index];
         if(hasDepth) static_cast<TextureObject*>(rp->depthAttachment().get())->graphicsUse = serial;
         if(msaa) static_cast<TextureObject*>(rp->msaaColors[0].get())->graphicsUse = serial;
+#if YR_GPU_PROFILE
+        rp->profileNode = profileNode;   // 화면 패스 안 구간이 씀
+#endif
         if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->endRecording();
         rp->screenImage = VK_NULL_HANDLE;
@@ -8762,6 +8880,9 @@ namespace yr {
             endDst |= VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         }
         vkCmdPipelineBarrier(sl.cmd, endSrc, endDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);
+#endif
         vkEndCommandBuffer(sl.cmd);
 
         // 제출: 먼저 돈 병렬 노드와 이 노드(기록 중 업로드를 앞 배치로, acquire 대기·이미지별 세마포어 신호)를 한 번에

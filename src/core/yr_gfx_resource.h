@@ -189,6 +189,18 @@ namespace yr {
         /// INVALID_ARGUMENT(씬): 접촉 그림자(LitScreenSpace::CONTACT_SHADOW)를 광선 그림자(LitShadowMode::RAY_QUERY·RAY_MASK)와 함께 켬(spec-09c Q9 —
         /// 광선 그림자가 이미 치우침·뜬 그림자 없이 맞게 내므로 그림자 맵 판에만 곱함, 윗단이 고름). LitPipeline::create 가 조용히 false.
         CONTACT_RAY_SHADOW,
+        /// GPU 측정 없음(spec-29 GT): 빌드 스위치 YERM_GPU_PROFILE 이 꺼진 판.
+        GPU_PROFILE_BUILD_OFF,
+        /// GPU 측정 없음: 측정 모듈 yr_gpuprofile 을 못 찾음·못 올림·진입 실패(판이 다름 등 — 로그에 까닭).
+        GPU_PROFILE_MODULE,
+        /// GPU 측정 없음: 실행 중 꺼짐(Context::setGpuProfile(false), 기본).
+        GPU_PROFILE_DISABLED,
+        /// GPU 측정 없음: 장치·큐가 시각 질의를 못 함(Vulkan 그래픽스 큐 timestampValidBits 0 등).
+        TIMESTAMP_QUERY,
+        /// GPU 측정 일부 없음: 그래픽스 초기화 뒤에 모듈을 올려 필요한 확장·기능이 장치에 없음.
+        GPU_PROFILE_LATE,
+        /// GPU 측정 구간 없음: 한 노드의 구간 칸이 찼음(그 구간만 빠짐).
+        GPU_PROFILE_SCOPE_FULL,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

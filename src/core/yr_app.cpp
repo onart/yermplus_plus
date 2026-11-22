@@ -1,6 +1,7 @@
 #include "yr_app.h"
 #include "yr_config.h"
 #include "yr_gfx.h"
+#include "yr_gpu_profile.h"
 #include "yr_log.h"
 #include "../platform/yr_gui.h"
 #include "../audio/yr_audio.h"
@@ -47,9 +48,11 @@ namespace yr {
             return false;
         }
         GraphicsConfig graphicsConfig{};
+        detail::loadGpuProfileModule();   // GPU 측정 모듈은 그래픽스 초기화 전에(spec-29 GT — 필요한 확장·기능을 알림)
         detail::setGfxTickThread();   // 이 스레드가 tick(병렬 기록 콜백의 금지 함수 검사가 씀)
         if(!Graphics::init(graphicsConfig)) {   // 실패하면 아무것도 남기지 않습니다
             LOGWITH("Failed to initialize graphics device:", backendName());
+            detail::unloadGpuProfileModule();
             return false;
         }
         mainWindowHolder = holder.release();
@@ -76,6 +79,7 @@ namespace yr {
         _frameWindow.push(tp - startTime, _frameDeltaTime,
                           detail::FrameWait::take() + (tp - _tickEndTime),
                           detail::FrameWait::takeFence());
+        detail::gpuProfileFrameEnd();   // 지난 프레임을 다 냈음 — 늦게 읽기(spec-29 GT)
 
         if(mainWindowHolder->p->pollEvents()){
             // common finalize here
@@ -86,6 +90,7 @@ namespace yr {
             ManagerManager::finalize();   // Updatee(Ticker, 수거·트림 패스)를 내리므로 Updator 보다 먼저
             Audio::free();
             Graphics::free();             // 컴포넌트가 쥔 그래픽스 자원이 정리된 뒤, 창 파괴 전
+            detail::unloadGpuProfileModule();
             Updator::finalize();
             delete mainWindowHolder;
             mainWindowHolder = {};

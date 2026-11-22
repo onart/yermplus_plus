@@ -155,3 +155,12 @@ elseif(YERM_DEBUG_PARAM STREQUAL "OFF")
 elseif(NOT YERM_DEBUG_PARAM STREQUAL "AUTO")
     message(FATAL_ERROR "YERM_DEBUG_PARAM 은 AUTO·ON·OFF 중 하나입니다: ${YERM_DEBUG_PARAM}")
 endif()
+
+# GPU 측정(spec-29 GT): AUTO 는 정의를 넣지 않고 yr_gfx.h 가 NDEBUG 로 고름(Debug 켬·Release 끔).
+if(YERM_GPU_PROFILE STREQUAL "ON")
+    target_compile_definitions(yr_common INTERFACE YR_GPU_PROFILE=1)
+elseif(YERM_GPU_PROFILE STREQUAL "OFF")
+    target_compile_definitions(yr_common INTERFACE YR_GPU_PROFILE=0)
+elseif(NOT YERM_GPU_PROFILE STREQUAL "AUTO")
+    message(FATAL_ERROR "YERM_GPU_PROFILE 은 AUTO·ON·OFF 중 하나입니다: ${YERM_GPU_PROFILE}")
+endif()

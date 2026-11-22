@@ -3142,6 +3142,12 @@ namespace yr {
         else c->DrawInstanced(count, instanceCount, first, firstInstance);
     }
 
+#if YR_GPU_PROFILE
+    // GPU 측정 구간(spec-29 GT): 이 백엔드는 ② 까지 재지 않음(Context::gpuProfile 이 NOT_IMPLEMENTED).
+    void RenderPass::beginGpuScope(const char*) {}
+    void RenderPass::endGpuScope() {}
+#endif
+
     void RenderPass::record(const DrawItem& item) {
         auto p = static_cast<RenderPassObject*>(get());
         if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::record outside recording"); return; }

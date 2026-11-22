@@ -143,6 +143,18 @@ node FRAME_STATS
   file  src/core/yr_frame_stats.h src/core/yr_frame_stats.cpp
   test  unit/framestats gpu/framestats
 
+node GPU_PROFILE
+  what  GPU 측정 고리(spec-29 GT): 빌드 스위치·노드 이름·구간 API·모듈 올리기·Context::gpuProfile/setGpuProfile, 모듈 경계 꼴
+  needs GFX LOG TIME CONTAINERS
+  file  src/core/yr_gpu_profile.h src/core/yr_gpu_profile.cpp src/core/yr_gpu_profile_abi.h
+  test  unit/gpuprofile gpu/gpuprofile
+
+node GPU_PROFILE_MODULE
+  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음): 프레임 링·늦게 읽기·이름 묶기·1 초 창, 백엔드 질의(① Vulkan)
+  needs GPU_PROFILE VULKAN_SDK
+  file  src/gpuprofile/*
+  test  unit/gpuprofile gpu/gpuprofile
+
 node CONTEXT
   what  전역 Context(하드웨어·프레임 통계를 드는 곳, yr_app.h 의 선언부)
   needs ENGINE_DLL HARDWARE FRAME_STATS
@@ -242,7 +254,7 @@ node AUDIO_OGG
 
 node APP
   what  엔진 수명(부팅·틀 돌리기·종료)
-  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION
+  needs CONTEXT CONFIG LOG WINDOW AUDIO GFX UPDATE GENERIC_UPDATE FUNCTION GPU_PROFILE
   file  src/core/yr_app.cpp
   sym   src/core/yr_app.h App
 
@@ -277,7 +289,7 @@ node GFX
 node GFX_VULKAN
   what  Vulkan 백엔드 핵심(장치·큐·업로드·자원·패스·세트)
   backend vulkan
-  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM
+  needs GFX VULKAN_SDK VMA GLFW FRAME_STATS ALGORITHM GPU_PROFILE
   file  src/gfx/vulkan/yr_gfx_vulkan.h src/gfx/vulkan/yr_gfx_vulkan.cpp
 
 node GFX_D3D12

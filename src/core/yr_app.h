@@ -10,6 +10,7 @@
 
 namespace yr {
     struct WindowCreationOptions;
+    struct GpuProfile;
 
     /// 플랫폼 진입점이 호출하는 공통 본체.
     class Context{
@@ -25,6 +26,10 @@ namespace yr {
         YR_ENGINE_DATA static const HardwareInfo& hardware;
         /// 최근 1 초 평균 FPS·프레임 시간(대기 뺌)·대기·최대 프레임 시간·펜스 대기(yr_frame_stats.h). 지난 tick 까지의 값입니다.
         static FrameStats frameStats();
+        /// GPU 측정 결과(spec-29 GT, yr_gpu_profile.h — 쓰는 곳에서 그 헤더를 포함). 없으면 reason 이 그 까닭.
+        static GpuProfile gpuProfile();
+        /// GPU 측정 켬/끔(기본 끔, 환경 변수 YR_GPU_PROFILE=1 이면 시작부터 켬). 빌드 스위치가 꺼졌거나 모듈이 없으면 무시.
+        static void setGpuProfile(bool on);
     public:
         static void callOnTerminate(Function<void()> callback, uint64_t priority = 0);
     private:

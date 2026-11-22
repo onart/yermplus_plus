@@ -154,6 +154,16 @@ namespace yr {
                   const Mesh* instances = nullptr, uint32_t firstInstance = 0, uint32_t instanceCount = 1);
         /// 요소 하나를 위 원시 함수들로 풀어 기록합니다(DrawItem 주석의 규칙).
         void record(const DrawItem& item);
+        /// GPU 측정 구간(spec-29 GT, 기록 중에만). 같은 패스 안에서 begin·end 짝으로, 겹쳐 열 수 있습니다(안쪽부터 닫음). 이름은 측정 줄에
+        /// "<노드 이름>/<이름>" 으로 묶입니다. 측정이 꺼졌거나 이 백엔드가 아직 못 재면 아무것도 하지 않습니다. 짝 없는 end 는 무시.
+        /// 수명으로 여닫으려면 GpuScope(yr_gpu_profile.h). 빌드 스위치 YR_GPU_PROFILE 이 꺼지면 noop.
+#if YR_GPU_PROFILE
+        void beginGpuScope(const char* name);
+        void endGpuScope();
+#else
+        void beginGpuScope(const char*) {}
+        void endGpuScope() {}
+#endif
     };
 
     struct RenderPassCreationOptions {

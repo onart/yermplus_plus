@@ -52,6 +52,9 @@ option(YERM_USE_CONSOLE "콘솔 창을 띄우고 표준 출력을 사용합니�
 option(YERM_LOG "로그 출력을 켭니다." ON)
 set(YERM_DEBUG_PARAM "AUTO" CACHE STRING "Debug Parameter(spec-11): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
 set_property(CACHE YERM_DEBUG_PARAM PROPERTY STRINGS AUTO ON OFF)
+# GPU 측정·디버그 이름(spec-29 GT): AUTO = Debug 켬·Release 끔 | ON | OFF. 켜면 측정 모듈 yr_gpuprofile 도 짓습니다(win DLL).
+set(YERM_GPU_PROFILE "AUTO" CACHE STRING "GPU 측정(spec-29 GT): AUTO = Debug 켬·Release(NDEBUG) 끔 | ON | OFF")
+set_property(CACHE YERM_GPU_PROFILE PROPERTY STRINGS AUTO ON OFF)
 # 웹 SIMD. ON 이면 wasm SIMD128 을 켜고 SSE2 경로를 그대로 씁니다(yr_hardware.h). OFF 면 SIMD 없이(판정 NONE)
 # 빌드하므로 wasm SIMD 를 못 돌리는 옛 브라우저(Chrome 91·Firefox 89·Safari 16.4 이전)에서도 뜹니다. 웹 외에는 무시됩니다.
 option(YERM_WEB_SIMD "웹에서 wasm SIMD128(SSE2 경로)을 켭니다." ON)

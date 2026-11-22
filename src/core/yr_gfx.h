@@ -9,6 +9,16 @@
 #include "yr_unique_ptr.h"
 #include "yr_array.h"
 
+// GPU 측정·디버그 이름 빌드 스위치(spec-29 GT): CMake YERM_GPU_PROFILE(AUTO = Debug 켬·Release 끔 | ON | OFF) → YR_GPU_PROFILE 1·0.
+// AUTO 는 정의를 넣지 않고 여기서 NDEBUG 로 고릅니다(yr_debug_param.h 와 같은 꼴). 끄면 노드 이름·구간·측정 고리가 모두 noop(yr_gpu_profile.h).
+#ifndef YR_GPU_PROFILE
+#   ifdef NDEBUG
+#       define YR_GPU_PROFILE 0
+#   else
+#       define YR_GPU_PROFILE 1
+#   endif
+#endif
+
 namespace yr {
     /// 빌드된 백엔드의 클립 공간 규약. 투영·역투영·절두체 함수에 넘깁니다(yr_projection.h).
     /// GL(4.6)은 glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE) 이라 STANDARD 입니다. UPPER_LEFT 는 렌더 타깃의 행 순서를 D3D 와 같게
@@ -213,6 +223,16 @@ namespace yr {
         void setParallel(bool on) noexcept { parallel = on; }
         bool isParallel() const noexcept { return parallel; }
 
+        /// 디버그 이름(spec-29 GT). GPU 측정이 노드를 이 이름으로 묶습니다(안 주면 종류 자리표 "pass"·"present" 등). 널 끝 문자열을
+        /// 63 바이트까지 복사합니다(넘으면 자름 — UTF-8 글자 가운데서 자르지 않음). 빌드 스위치 YR_GPU_PROFILE 이 꺼지면 저장하지 않습니다.
+#if YR_GPU_PROFILE
+        void setDebugName(const char* name) noexcept;
+        const char* debugName() const noexcept { return debugName_; }
+#else
+        void setDebugName(const char*) noexcept {}
+        const char* debugName() const noexcept { return ""; }
+#endif
+
     protected:
         /// 제출할 때 **기다릴** 동기화 객체들. gfx 선행 연결마다 하나, key 오름차순.
         /// f(void* sync). 연결마다 linkSync 가 준 값 그대로입니다.
@@ -226,6 +246,9 @@ namespace yr {
 
         void* data{};   // 백엔드 소유
         bool parallel = false;
+#if YR_GPU_PROFILE
+        char debugName_[64] = {};
+#endif
 
     private:
         struct GfxEdge {

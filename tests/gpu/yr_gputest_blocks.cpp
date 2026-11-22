@@ -22,6 +22,7 @@ namespace yr {
     GpuTestBlock* createUiPerfBlock();
     GpuTestBlock* createDebugParamBlock();
     GpuTestBlock* createLitResetBlock();
+    GpuTestBlock* createGpuProfileBlock();
     GpuTestBlock* createViewRayBlock();
     GpuTestBlock* createProxyBoxBlock();
     GpuTestBlock* createRayQueryBlock();
@@ -75,6 +76,7 @@ namespace yr {
         { "ui", "P3 UI root -> draw list -> UI renderer: 9-slice, clip (axis-aligned and rotated), rotation, scale, opacity, bitmap/SDF glyphs, checks hand-placed pixels (640x360; YR_UI_NOBATCH=1: one draw per item, same image)", createUiBlock },
         { "debugparam", "spec-11 M3 Debug Parameter table -> DebugParamView UI tree -> UI renderer: tree order, fake pointer edits applied through the request queue, code requests followed by the UI, drop/order rebuild only the changed group, checks hand-placed pixels (640x360)", createDebugParamBlock },
         { "litreset", "spec-27 LL LitPipeline::reset: rebuild with other forms (shadow / extra kind / screen space / tonemapped) reuses the registered pass kinds (no growth), a material made before reset is re-created and drawn (self check, 640x360)", createLitResetBlock },
+        { "gpuprofile", "spec-29 GT GPU profile: named subpass chain + pass with nested scopes, profiling on until results arrive (late read); vulkan lines >= 0 and node sum <= frame interval, other backends NOT_IMPLEMENTED (self check)", createGpuProfileBlock },
         { "uiperf", "P3 UI with 1k/10k elements: measure+arrange, draw list build, draw calls, GPU record time (measurement; YR_UIPERF_COUNT=1000|10000, YR_UI_NOBATCH=1)", createUiPerfBlock },
         { "viewray", "RT1 view_ray.glsl: pixel/depth -> world -> depth on this backend's offscreen convention (raster half) and on 4 conventions x 4 rotations (sweep half), plus prevViewProj with camera moves and cutHistory", createViewRayBlock },
         { "proxybox", "RT1 PROCEDURAL_AABB proxy box with conservative depth vs raster box (mutual occlusion, CPU ray-traced reference), NONE not drawn, scene instance storage buffer contents (frames > 6)", createProxyBoxBlock },

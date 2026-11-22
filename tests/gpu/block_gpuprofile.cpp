@@ -1,0 +1,136 @@
+// gpuprofile 블록(spec-29 GT ①): GPU 측정을 켜고 이름 준 노드·구간이 결과 줄로 오는지(그림 대조 없음 — suite noref).
+//   노드: 서브패스 사슬 둘(gp_sub0 → gp_sub1, 빈 서브패스 — 사슬 1 차 명령 버퍼의 앞뒤 자국) → 대상 패스(gp_target, 구간 inner·outer/겹침).
+//   측정을 켠 뒤 몇 프레임이 지나 결과가 들어올 때까지 돌고(늦게 읽기 — busy), 들어오면:
+//     Vulkan: reason NONE, 줄 gp_sub0·gp_sub1·gp_target·gp_target/outer·gp_target/inner 가 있고, 값 ≥ 0, 노드 줄 평균의 합 ≤ 프레임 간격(느슨 —
+//     블록이 돈 시간 ÷ 대상 패스를 기록한 횟수).
+//     그 밖의 백엔드: ② 까지 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
+//   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
+#include "yr_gputest.h"
+#include "../../src/core/yr_app.h"
+#include "../../src/core/yr_gfx.h"
+#include "../../src/core/yr_gfx_pass.h"
+#include "../../src/core/yr_gpu_profile.h"
+#include "../../src/core/yr_log.h"
+#include "../../src/core/yr_time.h"
+#include "../../src/core/yr_unique_ptr.h"
+#include <cstdint>
+#include <cstring>
+#include <utility>
+
+namespace yr {
+    namespace {
+        /// 그리지 않고 구간만 여닫는 기록(겹침 하나).
+        struct ScopeRecorder final : PassRecorder {
+            bool nested = false;
+            uint32_t records = 0;   // 대상 패스를 기록한 횟수 = GPU 프레임 수
+            void record(RenderPass& pass) override {
+                ++records;
+                if(!nested) return;
+                GpuScope outer(pass, "outer");
+                pass.beginGpuScope("inner");
+                pass.endGpuScope();
+            }
+        };
+
+        class GpuProfileBlock final : public GpuTestBlock {
+        public:
+            ~GpuProfileBlock() override { Context::setGpuProfile(false); }
+
+            bool setup(PassGraph& target) override {
+                RenderPassChainCreationOptions co;
+                co.width = 64;
+                co.height = 64;
+                co.color[0].format = TextureFormat::RGBA8_UNORM;
+                co.color[1].format = TextureFormat::RGBA8_UNORM;
+                co.subpassCount = 2;
+                co.subpasses[0].colorMask = 0x1;
+                co.subpasses[1].colorMask = 0x2;
+                chain = Graphics::createRenderPassChain(co);
+                if(!chain) { YR_LOG("[gpuprofile] chain (%u, reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
+                sub0 = makeUnique<SubpassGraph>(chain, 0, &empty);
+                sub1 = makeUnique<SubpassGraph>(chain, 1, &empty);
+                sub1->setPredecessor(0, sub0.get());
+                sub0->setDebugName("gp_sub0");
+                sub1->setDebugName("gp_sub1");
+                scopes.nested = true;
+                target.setRecorder(&scopes);
+                target.setPredecessor(0, sub1.get());
+                target.setDebugName("gp_target");
+                Context::setGpuProfile(true);
+                started = TimePoint::now();
+                return true;
+            }
+
+            void update(uint32_t frame) override {
+                ++ticks;
+                if(done || frame < 4) return;
+                GpuProfile p = Context::gpuProfile();
+                if(p.reason != GfxReason::NONE) {
+                    reason = p.reason;
+                    done = true;   // 「없음」은 바로 정해짐
+                    return;
+                }
+                if(find(p, "gp_target") && find(p, "gp_target/inner") && find(p, "gp_sub1")) {
+                    result = std::move(p);
+                    reason = GfxReason::NONE;
+                    done = true;
+                    finished = TimePoint::now();
+                    recordsAtDone = scopes.records;
+                }
+            }
+
+            bool busy() const override { return !done && ticks < 240; }   // 늦게 읽기 — 결과가 올 때까지(상한 240 프레임)
+
+            bool passed() const override {
+                const bool vulkan = std::strcmp(backendName(), "vulkan") == 0;
+                if(!done) { YR_LOG("[gpuprofile] no result after %u frames\n", ticks); return false; }
+                if(!vulkan) {
+                    YR_LOG("[gpuprofile] %s: no GPU profile, reason %u\n", backendName(), unsigned(reason));
+                    if(reason != GfxReason::NOT_IMPLEMENTED) return false;
+                    GpuTest::notImplemented("gpu_profile");
+                    return true;
+                }
+                if(reason != GfxReason::NONE) { YR_LOG("[gpuprofile] vulkan: reason %u\n", unsigned(reason)); return false; }
+                static const char* const WANT[] = { "gp_sub0", "gp_sub1", "gp_target", "gp_target/outer", "gp_target/inner" };
+                bool ok = true;
+                for(const char* w : WANT) {
+                    const GpuProfileEntry* e = find(result, w);
+                    if(!e) { YR_LOG("[gpuprofile] missing %s\n", w); ok = false; continue; }
+                    if(!(e->averageMs >= 0) || !(e->lastMs >= 0) || e->samples == 0) { YR_LOG("[gpuprofile] %s bad value\n", w); ok = false; }
+                }
+                float nodeSum = 0;
+                for(const GpuProfileEntry& e : result.entries) {
+                    YR_LOG("[gpuprofile] %-24s avg %.4f ms last %.4f ms n %u%s\n", e.name, e.averageMs, e.lastMs, e.samples, e.scope ? " (scope)" : "");
+                    if(!e.scope) nodeSum += e.averageMs;
+                }
+                // 프레임 간격: 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수(gputest 는 화면 표시가 없어 tick 이 GPU 프레임보다 잦음 —
+                // FrameStats·update 횟수는 프레임 간격이 아님)
+                const float intervalMs = recordsAtDone ? float((finished - started).nanoseconds() / 1.0e6) / float(recordsAtDone) : 0;
+                YR_LOG("[gpuprofile] node sum %.4f ms, frame interval %.4f ms\n", nodeSum, intervalMs);
+                if(intervalMs > 0 && nodeSum > intervalMs) { YR_LOG("[gpuprofile] node sum is longer than a frame\n"); ok = false; }
+                return ok;
+            }
+
+        private:
+            struct Empty final : PassRecorder {
+                void record(RenderPass&) override {}
+            } empty;
+            ScopeRecorder scopes;
+            RenderPassChain chain;
+            UniquePtr<SubpassGraph> sub0, sub1;
+            uint32_t ticks = 0;
+            TimePoint started, finished;
+            uint32_t recordsAtDone = 0;
+            bool done = false;
+            GfxReason reason = GfxReason::GPU_PROFILE_MODULE;
+            GpuProfile result;
+
+            static const GpuProfileEntry* find(const GpuProfile& p, const char* name) {
+                for(const GpuProfileEntry& e : p.entries) if(std::strcmp(e.name, name) == 0) return &e;
+                return nullptr;
+            }
+        };
+    }
+
+    GpuTestBlock* createGpuProfileBlock() { return new GpuProfileBlock; }
+}
