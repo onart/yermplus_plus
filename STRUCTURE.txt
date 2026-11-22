@@ -853,7 +853,7 @@ node LIGHTLAB
   what  라이팅 실험장 손 앱(spec-27 — samples/lightlab: LabApp·LabCamera·LabMaterial·고정 장·UI)
   needs APP CONTEXT WINDOW GFX UPDATE ASSET_MANAGER DEBUG_PARAM DEBUG_PARAM_UI MESH_ASSET MODEL_ASSET PIPELINE_DESC STAGE STAGE_RECORD STAGE_SCENE TEXTURE_ASSET FONT_ASSET MATH TRANSFORM FILE LIT LIT_ASSET MATERIAL_FORMAT SCENE UI_DOCUMENT UI_COMPONENTS UI_CORE UI_TEXT_INPUT UI_RENDERER OWNERSHIP CONTAINERS LOG FRAME_STATS ALGORITHM PACK_TOOL FONTBAKE GLTF_TOOL RAY_SHADOW_MASK AMBIENT_OCCLUSION CONTACT_SHADOW DEPTH_PYRAMID PROBE_GI SCREEN_REFLECTION SHADERC
   file  samples/lightlab/*.h samples/lightlab/*.cpp samples/lightlab/stages/** samples/lightlab/ui/* samples/lightlab/shaders/*
-  # 시험(스모크·길 순회)은 ④ 에서 suite 줄과 함께 붙임
+  test  tool/lightlab
 
 node TOOL
   what  저작도구 엮기(yr_tool: 창·설정·하위 모듈을 엮는 뿌리)

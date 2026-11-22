@@ -1017,6 +1017,7 @@ TOOL_TESTS = {
     'journal': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'journal.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'export': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'export.py')], ['ouroboros_sample_%s'], ['vulkan']),
     'dynamic': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'dynamic.py')], ['ouroboros_sample_%s'], ['vulkan']),
+    'lightlab': ([sys.executable, os.path.join(ROOT, 'tests', 'tool', 'lightlab.py')], ['yerm_lightlab_%s'], ['vulkan', 'd3d11', 'd3d12', 'gl3']),
 }
 
 
