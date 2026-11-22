@@ -116,6 +116,10 @@ namespace yr {
         static bool supportsFormat(TextureFormat format, FormatUsage usage, uint32_t samples = 1);
         /// 장치 한도(yr_gfx_resource.h 의 GfxLimits, spec-19). 디바이스가 없으면 모두 0 인 표.
         static const GfxLimits& limits();
+        /// 장치가 있어 GPU 자원을 만들 수 있으면 true. WebGPU 는 장치가 비동기로 오므로 앱 시작 뒤 몇 프레임 동안 false 일 수 있고,
+        /// 다른 백엔드는 init 이 성공하면 곧바로 true 입니다. 장치가 소실되었거나 free 뒤에는 false.
+        /// 첫 GPU 자원을 만들기 전에 이것을 보고 기다리십시오(그 전의 생성은 DEVICE_LOST 로 실패).
+        static bool isDeviceReady();
 
         // ---- 복사·읽기 (yr_gfx_resource.h 의 복사·읽기 절). tick 스레드 전용 ----------------------------
         /// 복사 받는 쪽을 원본에 맞춰 만듭니다. width·height 가 0 이면 원본 전체 크기입니다. 실패하면 빈 핸들(lastResult·lastReason).

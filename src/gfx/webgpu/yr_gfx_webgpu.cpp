@@ -2514,6 +2514,8 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<WebGPUObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 WebGPU 코어에 있습니다. 병렬 기록은 없습니다(웹은 단일 스레드).
+    bool Graphics::isDeviceReady() { return ctx && ctx->device && !ctx->lost; }
+
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
         if(!ctx || !ctx->device) return NONE;

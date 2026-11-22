@@ -4854,6 +4854,8 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { disposeObject(static_cast<VulkanObject*>(get())); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다.
+    bool Graphics::isDeviceReady() { return ctx && ctx->device; }
+
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
         if(!ctx || !ctx->device) return NONE;

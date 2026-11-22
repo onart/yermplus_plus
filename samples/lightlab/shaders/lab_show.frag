@@ -5,6 +5,7 @@
 #include "gbuffer.glsl"
 #include "lab_show_common.glsl"
 layout(set = 0, binding = 0) uniform texture2D source;
+#pragma yr_depth_load(0, 0)   // 깊이 보기는 깊이 타깃을 받음 — texelFetch 만(WebGPU unfilterable-float)
 layout(set = 0, binding = 1) uniform sampler pointSampler;
 
 void main() {

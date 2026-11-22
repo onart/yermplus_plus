@@ -1910,6 +1910,8 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(다른 백엔드와 같음).
+    bool Graphics::isDeviceReady() { return ctx != nullptr; }
+
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
         if(!ctx) return NONE;

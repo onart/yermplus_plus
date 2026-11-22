@@ -28,6 +28,7 @@
 #endif
 
 layout(set = 0, binding = 0) uniform texture2D screenTextures[YR_COMPOSITE_TEXTURES];   // 누적, 기본색, 법선·거칠기, 깊이[, 가림][, 재질, 반사]
+#pragma yr_depth_load(0, 0)   // 원소 3 이 깊이 — 모두 texelFetch 만(WebGPU unfilterable-float, 색도 그 자리에 맞음)
 layout(set = 0, binding = 1) uniform sampler screenSampler;
 
 layout(push_constant) uniform Push {

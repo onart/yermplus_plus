@@ -2338,6 +2338,8 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<D3D11Object*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다. 컴퓨트·저장 리소스는 기능 수준 11_0 이면 늘 있습니다(CS 5.0). 병렬 기록은 없습니다(즉시형).
+    bool Graphics::isDeviceReady() { return ctx && ctx->device; }
+
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
         if(!ctx || !ctx->device) return NONE;

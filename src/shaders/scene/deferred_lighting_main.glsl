@@ -26,6 +26,7 @@
 
 #if defined(YR_RAY_MASK) || defined(YR_SCREEN_CONTACT)
 layout(set = 0, binding = 0) uniform texture2D gbufferTextures[4];   // 기본색, 법선·거칠기, 재질, 깊이
+#pragma yr_depth_load(0, 0)   // 원소 3 이 깊이 — 넷 다 texelFetch 만(WebGPU unfilterable-float, 색도 그 자리에 맞음)
 layout(set = 0, binding = 1) uniform sampler gbufferSampler;
 #else
 YR_INPUT_ATTACHMENTS(0, 0xE)

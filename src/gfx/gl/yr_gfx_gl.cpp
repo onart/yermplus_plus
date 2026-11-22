@@ -2187,6 +2187,8 @@ namespace yr {
     void ShaderResourceSet::disposeValue() { static_cast<GLObject*>(get())->dispose(); }
 
     // 준고급 기능은 인터페이스가 생길 때 채웁니다(Vulkan·D3D11 과 같음). 컴퓨트·저장 리소스는 4.6 코어라 늘 있습니다. 병렬 기록은 없습니다.
+    bool Graphics::isDeviceReady() { return ctx != nullptr; }
+
     const GfxLimits& Graphics::limits() {
         static const GfxLimits NONE{};
         if(!ctx) return NONE;

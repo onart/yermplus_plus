@@ -2,7 +2,7 @@
 
 #include "../core/yr_app.h"
 
-#ifdef YR_GPU_TEST
+#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB)
 #include <sys/stat.h>
 #include "../core/yr_string.h"
 #include "../core/yr_array.h"
@@ -13,9 +13,10 @@ namespace yr
     void setAndroidApp(void*);
 } // namespace yr
 
-#ifdef YR_GPU_TEST
+#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB)
 namespace {
-    /// GPU 시험 앱(spec-04n G8d): 인텐트 extra 문자열 yr_args(`am start ... --es yr_args '...'`)를 JNI 로 읽습니다. 없으면 빈 문자열.
+    /// GPU 시험 앱(spec-04n G8d)·라이팅 실험장(spec-27 ④c): 인텐트 extra 문자열 yr_args(`am start ... --es yr_args '...'`)를 JNI 로 읽습니다.
+    /// 없으면 빈 문자열.
     yr::String intentArgs(android_app* app) {
         yr::String out;
         GameActivity* act = app->activity;
@@ -51,9 +52,13 @@ namespace {
 // gradle product flavor(vulkan / gles3)가 채웁니다.
 extern "C" void android_main(android_app* app) {
     yr::setAndroidApp(app);
-#ifdef YR_GPU_TEST
-    // 인자는 yr_args 를 공백으로 자른 것. --out 이 없으면 앱 외부 파일 폴더의 gputest/(adb pull 로 가져감)를 줍니다.
+#if defined(YR_GPU_TEST) || defined(YR_LIGHTLAB)
+    // 인자는 yr_args 를 공백으로 자른 것. GPU 시험은 --out 이 없으면 앱 외부 파일 폴더의 gputest/(adb pull 로 가져감)를 줍니다.
+#   ifdef YR_GPU_TEST
     yr::Array<yr::String> words{ "yerm_gputest" };
+#   else
+    yr::Array<yr::String> words{ "yerm_lightlab" };
+#   endif
     const yr::String s = intentArgs(app);
     bool hasOut = false;
     for(size_t i = 0; i < s.size();) {
@@ -63,6 +68,7 @@ extern "C" void android_main(android_app* app) {
         if(j > i) { words.pushBack(s.substr(i, j - i)); hasOut = hasOut || words.back() == "--out"; }
         i = j;
     }
+#   ifdef YR_GPU_TEST
     if(!hasOut && app->activity->externalDataPath) {
         const yr::String dir = yr::String(app->activity->externalDataPath) + "/gputest";
         mkdir(app->activity->externalDataPath, 0770);
@@ -70,6 +76,9 @@ extern "C" void android_main(android_app* app) {
         words.pushBack("--out");
         words.pushBack(dir.clone());
     }
+#   else
+    (void)hasOut;
+#   endif
     yr::Array<char*> argv;
     for(yr::String& w : words) { argv.pushBack(&w[0]); }
     yr::Context::appMain(int(argv.size()), argv.data());

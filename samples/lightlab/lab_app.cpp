@@ -52,6 +52,16 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// 웹 인자(④c): 명령줄이 없으므로 URL 쿼리 ?yr_args=... 하나를 공백으로 잘라 씁니다(gputest 와 같은 꼴 — tests/gpu/yr_gputest.cpp).
+EM_JS_DEPS(yr_lightlab, "$stringToNewUTF8");
+EM_JS(char*, yr_lightlab_query_args, (), {
+    const v = new URLSearchParams(location.search).get('yr_args');
+    return v === null ? 0 : stringToNewUTF8(v);
+});
+#endif
+
 namespace yr::lab {
 
     // 길 스위치의 값(spec-27 축 5 — Debug Parameter 드롭다운에 이름 그대로 보임). 이름 표는 magic_enum 이 만듦(namespace 자리에 둠).
@@ -63,6 +73,16 @@ namespace yr::lab {
     enum class LabView { FINAL, DEPTH, DEPTH_PYRAMID, NORMAL, AO, SSR, CONTACT, RAY_MASK, GBUFFER_BASE, GBUFFER_NORMAL, GBUFFER_MATERIAL, PROBE_IRRADIANCE };
 
     namespace {
+        // GLES·WebGL(gles_common)의 제약(④c, 사용자 2026-11-22 — 엔진은 바꿔 주지 않으므로 실험장이 고름):
+        // 화면 패스 깊이는 샘플링하지 않는 D24_UNORM_S8_UINT 만, MSAA 깊이 resolve 는 blit 이라 SAMPLE_ZERO 만(yr_gfx_gles_common.cpp).
+        // 다른 백엔드는 D32_FLOAT·NEAREST(기본) 그대로입니다.
+#if defined(YR_USE_GLES3) || defined(YR_USE_WEBGL)
+        constexpr TextureFormat LAB_SCREEN_DEPTH = TextureFormat::D24_UNORM_S8_UINT;
+        constexpr DepthResolve LAB_DEPTH_RESOLVE = DepthResolve::SAMPLE_ZERO;
+#else
+        constexpr TextureFormat LAB_SCREEN_DEPTH = TextureFormat::D32_FLOAT;
+        constexpr DepthResolve LAB_DEPTH_RESOLVE = DepthResolve::NEAREST;
+#endif
         struct Args {
             int width = 1280, height = 720;
             bool hidden = false;
@@ -611,7 +631,7 @@ namespace yr::lab {
                     RenderPassCreationOptions o;
                     o.color[0].clear[0] = 0.02f; o.color[0].clear[1] = 0.025f; o.color[0].clear[2] = 0.035f; o.color[0].clear[3] = 1.0f;
                     if (!hdr && !deferred) {
-                        o.depth.format = TextureFormat::D32_FLOAT;
+                        o.depth.format = LAB_SCREEN_DEPTH;
                         o.sampleCount = samples;
                     }
                     present->setPassOptions(o);
@@ -658,6 +678,7 @@ namespace yr::lab {
                 o.width = c.width;
                 o.height = c.height;
                 o.sampleCount = samples;
+                o.depth.resolve = LAB_DEPTH_RESOLVE;   // 깊이 보기·TAA 가 읽는 resolve 결과(다중 표본일 때만 뜻이 있음)
                 o.color[0].format = TextureFormat::RGBA16_FLOAT;
                 o.color[0].clear[0] = 0.02f; o.color[0].clear[1] = 0.025f; o.color[0].clear[2] = 0.035f; o.color[0].clear[3] = 1.0f;
                 o.color[0].sampledAfter = true;
@@ -1625,6 +1646,7 @@ namespace yr::lab {
                         w.close();
                         return;
                     }
+                    if (!Graphics::isDeviceReady()) { return; }   // WebGPU 는 장치가 비동기로 옴(④c)
                     if (!setup()) { return; }
                     ready = true;
                 }
@@ -1801,6 +1823,26 @@ namespace yr::lab {
     WindowCreationOptions LightLab::windowOptions(int argc, char** argv) {
         WindowCreationOptions o;
         Args& a = gArgs;
+#ifdef __EMSCRIPTEN__
+        // 웹: URL 쿼리 yr_args 를 공백으로 잘라 argv 로(android 는 yr_entry_mobile.cpp 가 인텐트 yr_args 를 같은 꼴로 넘김)
+        Array<String> words{ "yerm_lightlab" };
+        if (char* query = yr_lightlab_query_args()) {
+            const String q = query;
+            std::free(query);
+            size_t i = 0;
+            while (i < q.size()) {
+                while (i < q.size() && q[i] == ' ') { ++i; }
+                size_t j = i;
+                while (j < q.size() && q[j] != ' ') { ++j; }
+                if (j > i) { words.pushBack(q.substr(i, j - i)); }
+                i = j;
+            }
+        }
+        Array<char*> av;
+        for (String& w : words) { av.pushBack(&w[0]); }
+        argc = int(av.size());
+        argv = av.data();
+#endif
         for (int i = 1; i < argc && a.error.empty(); ++i) {
             const String s = argv[i];
             if (s == "--hidden") { a.hidden = true; }
