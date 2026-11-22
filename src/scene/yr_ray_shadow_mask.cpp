@@ -23,6 +23,7 @@ namespace yr {
 
     RayShadowMask::RayShadowMask() : ComputeGraph(nullptr) {
         setRecorder(this);
+        setDebugName("ray_mask");   // GPU 측정·디버거 패스 표시(spec-29 GT ⑤a)
     }
 
     RayShadowMask::~RayShadowMask() {

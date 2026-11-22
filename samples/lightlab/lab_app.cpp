@@ -336,6 +336,10 @@ namespace yr::lab {
             PathConfig cycleWant;
             uint32_t cycleViewTurn = 0, cycleViewsDrawn = 0;
             bool cycleMotionSet = false;
+            // 재기 판(spec-29 GT ⑤a): 순회를 시작할 때 GPU 측정이 켜져 있으면(YR_GPU_PROFILE=1) 조합마다 데움 N 프레임 뒤 1.1 초를 더 돌고
+            // 측정 창(최근 1 초 — 앞 조합 값이 빠짐)을 [gpu-cycle] 줄로 냄. 보기는 최종 그림, 움직임 끔, 카메라 처음 자리.
+            bool cycleMeasure = false;
+            TimePoint cycleWarmEnd{};
 
             void fail(const char* what) {
                 LOGERROR("[lightlab] setup failed:", what, "result", unsigned(Graphics::lastResult()), "reason", unsigned(Graphics::lastReason()));
@@ -490,6 +494,8 @@ namespace yr::lab {
                 }
                 // 화면: 톤 매핑을 화면 노드에 걸고(파이프라인 캐시를 tone 이 채움) 기록은 이것이 맡아 톤 매핑(또는 장면) 뒤 UI 를 그립니다.
                 present = makeUnique<PresentGraph>(Window::getMainWindow());
+                present->setDebugName("present");   // 노드 이름 — GPU 측정·디버거 패스 표시(spec-29 GT ⑤a)
+                atlasNode.setDebugName("shadow_atlas");
                 if (!tone.create() || !tone.setTarget(present.get(), 0)) { fail("tone mapper"); return false; }
                 present->setRecorder(this);
                 if (!taa.create() || !taa.setView(&view)) { fail("TemporalAA"); return false; }
@@ -701,11 +707,13 @@ namespace yr::lab {
                 RenderPass hp = Graphics::createRenderPass(o);
                 if (!hp) { LOGERROR("[lightlab] hdr pass", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                 hdrNode = makeUnique<PassGraph>(hp);
+                hdrNode->setDebugName("main");
                 hdrTex = hp.colorTarget(0);
                 dbgDepth = pre ? pp.depthTarget() : hp.depthTarget();
                 if (pre) { dbgNormal = pp.colorTarget(0); }   // 팔면체 xy(법선 RG16F 또는 표면 RGBA16F)
                 if (pre) {
                     preNode = makeUnique<PassGraph>(pp);
+                    preNode->setDebugName("prepass");
                     const ScenePass preKind = screen ? lit.depthSurfaceMotionPrepass() : c.taa ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
                     const ScenePass mainKinds[2] = { lit.opaque(), lit.transparent() };
                     if (!view.addTarget(preNode.get(), 0, &preKind, 1) || !view.addTarget(hdrNode.get(), 0, mainKinds, 2)) {
@@ -790,6 +798,7 @@ namespace yr::lab {
                 GfxGraph* last = hdrNode.get();
                 if (c.taa) {
                     taaNode = makeUnique<PassGraph>(RenderPass());
+                    taaNode->setDebugName("taa");
                     if (!taa.setSources(hp.colorTarget(0), hp.depthTarget(), pp.colorTarget(1), TemporalAAMotion::RG) || !taa.setTarget(taaNode.get(), 0)) {
                         LOGERROR("[lightlab] TemporalAA sources", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason()));
                         return false;
@@ -837,6 +846,9 @@ namespace yr::lab {
                     gNode = makeUnique<PassGraph>(gp);
                     lNode = makeUnique<PassGraph>(lp);
                     fNode = makeUnique<PassGraph>(fp);
+                    gNode->setDebugName("gbuffer");
+                    lNode->setDebugName("lighting");
+                    fNode->setDebugName("forward_transparent");
                     const ScenePass gk = c.ao ? lit.gbufferMotion() : lit.gbuffer();
                     const ScenePass fk[2] = { lit.forwardOnly(), lit.transparent() };
                     if (!view.addTarget(gNode.get(), 0, &gk, 1) || !view.addTarget(fNode.get(), 0, fk, 2)) { LOGERROR("[lightlab] deferred split addTarget"); return false; }
@@ -902,6 +914,7 @@ namespace yr::lab {
                             return false;
                         }
                         onNode = makeUnique<PassGraph>(op);
+                        onNode->setDebugName("composite");
                         composite.setView(&view, 0);
                         if (!composite.setTarget(onNode.get(), 0)) { return false; }
                         onNode->setPredecessor(1, &ao);
@@ -936,6 +949,7 @@ namespace yr::lab {
                     if (!chain) { LOGERROR("[lightlab] deferred chain", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                     for (uint32_t k = 0; k < 3; ++k) {
                         sub[k] = makeUnique<SubpassGraph>(chain, k);
+                        sub[k]->setDebugName(k == LitPipeline::GBUFFER_SUBPASS ? "gbuffer" : k == LitPipeline::LIGHTING_SUBPASS ? "lighting" : "forward_transparent");
                         if (k > 0) { sub[k]->setPredecessor(1, sub[k - 1].get()); }
                     }
                     const ScenePass gk = lit.gbuffer();
@@ -973,6 +987,8 @@ namespace yr::lab {
                         if (!op) { LOGERROR("[lightlab] deferred post passes", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                         preNode = makeUnique<PassGraph>(pp);
                         onNode = makeUnique<PassGraph>(op);
+                        preNode->setDebugName("prepass");
+                        onNode->setDebugName("composite");
                         const ScenePass preKind = c.ssr ? lit.depthSurfaceMotionPrepass() : c.ao ? lit.depthNormalMotionPrepass() : lit.depthNormalPrepass();
                         if (!view.addTarget(preNode.get(), 0, &preKind, 1)) { LOGERROR("[lightlab] deferred prepass addTarget"); return false; }
                         if (c.ao) {
@@ -1763,6 +1779,23 @@ namespace yr::lab {
             /// 길 순회 한 걸음(축 8 — 고를 수 있는 모든 조합을 한 번씩 세워 봄). 스위치는 손과 같은 길(request → 프레임 맨 앞 반영)로 바꾸고,
             /// 조합마다 N 프레임 뒤 세워졌는지(builtOk·꼴 같음) 봅니다. 막힌 조합(allowed 거짓 — UI 가 잠금)은 세지 않고 셉니다.
             /// 다 돌면 결과를 남기고 창을 닫습니다(못 세운 조합·디버그 알림이 있으면 종료 코드 1). false 면 이 프레임은 그만.
+            /// 재기 판 줄(spec-29 GT ⑤a). 머리 "[gpu-cycle] <번호> <길> | fps … cpu_ms … p90 … p99 … | reason <N> tiled <0|1> ok <0|1>",
+            /// 노드·구간마다 "[gpu-cycle-node] <번호>\t<이름>\t<avg>\t<last>\t<samples>\t<statsReason>\t<통계 다섯>". 값은 최근 1 초 창
+            /// (같은 이름이 한 프레임에 여럿이면 avg 는 한 번 값 — 프레임당은 avg × samples / (fps × 1 초)).
+            void printCycleGpu(bool ok) const {
+                const FrameStats fs = Context::frameStats();
+                const GpuProfile p = Context::gpuProfile();
+                const PathConfig& c = cycleWant;
+                YR_LOG("[gpu-cycle] %u %s %s %s clusters %d msaa %u taa %d ao %d ssr %d contact %d probes %d | fps %.1f cpu_ms %.3f p90 %.3f p99 %.3f | reason %u tiled %d ok %d\n",
+                       cycleIndex, c.render == LabRender::DEFERRED ? "DEFERRED" : "FORWARD", c.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(c.shadow),
+                       c.clusters ? 1 : 0, samplesOf(c.msaa), c.taa ? 1 : 0, c.ao ? 1 : 0, c.ssr ? 1 : 0, c.contact ? 1 : 0, c.probes ? 1 : 0, double(fs.fps),
+                       fs.frameTime.nanoseconds() / 1e6, fs.p90FrameTime.nanoseconds() / 1e6, fs.p99FrameTime.nanoseconds() / 1e6, unsigned(p.reason), p.tiled ? 1 : 0, ok ? 1 : 0);
+                for (const GpuProfileEntry& e : p.entries) {
+                    YR_LOG("[gpu-cycle-node] %u\t%s\t%.6f\t%.6f\t%u\t%u\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\n", cycleIndex, e.name, double(e.averageMs), double(e.lastMs),
+                           e.samples, e.statsReason, e.vertexInvocations, e.fragmentInvocations, e.computeInvocations, e.clippingInputPrimitives, e.clippingOutputPrimitives);
+                }
+            }
+
             bool cycleStep(uint32_t pw, uint32_t ph, Window& w) {
                 constexpr uint32_t COUNT = 2 * 4 * 2 * 4 * 2 * 16 * 2;   // 출력 × 그림자 × 클러스터 × MSAA × TAA × (AO·SSR·접촉·프로브) × 렌더 길
                 auto combo = [&](uint32_t i) {
@@ -1784,7 +1817,21 @@ namespace yr::lab {
                     c.height = ph;
                     return c;
                 };
+                if (!cycleStarted) {
+                    const GfxReason r = Context::gpuProfile().reason;
+                    cycleMeasure = r != GfxReason::GPU_PROFILE_DISABLED && r != GfxReason::GPU_PROFILE_BUILD_OFF;
+                    if (cycleMeasure) {
+                        LOGWITH("[lightlab] cycle measures GPU: warm", gArgs.cycle, "frames + 1.1 s per path, vsync off");
+                        vsync = false;   // 재기 판은 vsync 끔(spec-29 축 9)
+                        setVSync(w, vsync);
+                    }
+                }
                 if (cycleStarted && ++cycleFrame < gArgs.cycle) { return true; }
+                if (cycleStarted && cycleMeasure) {   // 데움 뒤 1.1 초(창 1 초 + 늦게 읽기 몫)
+                    const TimePoint now = TimePoint::now();
+                    if (cycleFrame == gArgs.cycle) { cycleWarmEnd = now; }
+                    if (now - cycleWarmEnd < Duration::ms(1100)) { return true; }
+                }
                 if (cycleStarted) {
                     // 지난 조합 판정
                     PathConfig got = built;
@@ -1793,6 +1840,7 @@ namespace yr::lab {
                     // 세워졌고, 고른 버퍼 보기가 이 길에 있으면 실제로 그릴 수 있어야 함(③)
                     const bool viewOk = viewWhy(viewMode) != nullptr || viewMode == LabView::FINAL || showUse != nullptr;
                     const bool ok = builtOk && got == cycleWant && viewOk;
+                    if (cycleMeasure) { printCycleGpu(ok); }
                     if (ok && showUse) { ++cycleViewsDrawn; }
                     if (ok) { ++cycleBuilt; }
                     else {
@@ -1820,9 +1868,9 @@ namespace yr::lab {
                     return false;
                 }
                 cycleWant = combo(cycleIndex);
-                // 버퍼 보기는 조합마다 하나씩 돌아가며(③), 움직임은 켠 채
-                DebugParam::request<LabView>(P_VIEW, LabView(cycleViewTurn++ % (uint32_t(LabView::PROBE_IRRADIANCE) + 1)));
-                if (!cycleMotionSet) {
+                // 버퍼 보기는 조합마다 하나씩 돌아가며(③), 움직임은 켠 채 — 재기 판은 최종 그림·움직임 끔(고정)
+                DebugParam::request<LabView>(P_VIEW, cycleMeasure ? LabView::FINAL : LabView(cycleViewTurn++ % (uint32_t(LabView::PROBE_IRRADIANCE) + 1)));
+                if (!cycleMotionSet && !cycleMeasure) {
                     DebugParam::request<bool>(P_MOTION, true);
                     cycleMotionSet = true;
                 }

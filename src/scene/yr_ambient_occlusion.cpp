@@ -153,8 +153,10 @@ namespace yr {
         RenderPass upsamplePass = Graphics::createRenderPass(o);
         if (!upsamplePass) { return false; }
         const RenderPass* passes[4] = { &gtaoPass, &blurPass, &historyPasses[0], &upsamplePass };
+        const char* const names[4] = { "ao.gtao", "ao.blur", "ao.history", "ao.upsample" };   // GPU 측정·디버거 패스 표시(spec-29 GT ⑤a)
         for (uint32_t i = 0; i < 4; ++i) {
             stages[i].node.reset(new PassGraph(*passes[i], &stages[i]));
+            stages[i].node->setDebugName(names[i]);
             if (i > 0) { stages[i].node->setPredecessor(0, stages[i - 1].node.get()); }
         }
         setPredecessor(INTERNAL_KEY, stages[3].node.get());

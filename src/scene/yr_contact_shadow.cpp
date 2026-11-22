@@ -94,6 +94,7 @@ namespace yr {
             RenderPass pass = Graphics::createRenderPass(o);
             if (!pass) { release(); return false; }
             stage.node.reset(new PassGraph(pass, &stage));
+            stage.node->setDebugName("contact_shadow");   // GPU 측정·디버거 패스 표시(spec-29 GT ⑤a)
             setPredecessor(INTERNAL_KEY, stage.node.get());
             outputTexture = pass.colorTarget(0);
         }

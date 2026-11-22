@@ -2712,7 +2712,7 @@ namespace yr {
 
     // ================================================================ SceneAccelBuilder
 
-    SceneAccelBuilder::SceneAccelBuilder() : ComputeGraph(this) {}
+    SceneAccelBuilder::SceneAccelBuilder() : ComputeGraph(this) { setDebugName("accel_build"); }   // GPU 측정·디버거 패스 표시(spec-29 GT ⑤a)
 
     SceneAccelBuilder::~SceneAccelBuilder() {
         // 선행 연결은 ExecGraph 소멸자가 끊습니다. 씬 쪽 포인터만 비웁니다.

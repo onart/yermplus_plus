@@ -12,6 +12,7 @@
 namespace yr {
     DepthPyramid::DepthPyramid() : ComputeGraph(nullptr) {
         setRecorder(this);
+        setDebugName("hiz");   // GPU 측정·디버거 패스 표시(spec-29 GT ⑤a) — 수준 패스는 hiz.level(한 줄로 묶임), 모음은 hiz.atlas
     }
 
     // 수준 노드(levelNodes·atlasNode)는 이 노드의 선행이라 그 소멸자가 연결을 끊습니다(멤버가 이 노드보다 먼저 소멸).
@@ -187,6 +188,7 @@ namespace yr {
             ln.owner = this;
             ln.level = k;
             ln.node.reset(new PassGraph(pass, &ln));
+            ln.node->setDebugName("hiz.level");
             if (k > 1) { ln.node->setPredecessor(0, levelNodes[k - 2].node.get()); }
         }
         atlasWidth = width + (levels > 1 ? (width > 1u ? width >> 1 : 1u) : 0u);
@@ -202,6 +204,7 @@ namespace yr {
         atlasNode.owner = this;
         atlasNode.level = 0;
         atlasNode.node.reset(new PassGraph(atlasPass, &atlasNode));
+        atlasNode.node->setDebugName("hiz.atlas");
         if (levels > 1) { atlasNode.node->setPredecessor(0, levelNodes[levels - 2].node.get()); }
         setPredecessor(INTERNAL_KEY, atlasNode.node.get());
         pyramid = atlasPass.colorTarget(0);

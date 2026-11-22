@@ -79,6 +79,7 @@ namespace yr {
 
     ProbeGI::ProbeGI() : ComputeGraph(nullptr) {
         setRecorder(this);
+        setDebugName("probe_gi");   // GPU 측정·디버거 패스 표시(spec-29 GT ⑤a)
     }
 
     ProbeGI::~ProbeGI() {
