@@ -70,6 +70,14 @@ namespace yr::gpuprofile {
         bool tiled;
         /// 0 이면 구간을 잼. 아니면 그 까닭(GfxReason 값 — WebGPU·WebGL 은 GPU_PROFILE_SCOPE_IN_PASS): 구간 줄을 만들지 않고 한 번 로그.
         uint32_t scopeReason;
+        // ---- 디버그 이름(③): 없으면 그 백엔드는 GPU_DEBUG_NAMES ----
+        /// 패스 표시 시작·끝(cmd 는 자국과 같음).
+        void (*labelBegin)(void* cmd, const char* name);
+        void (*labelEnd)(void* cmd);
+        /// 원래 핸들 하나에 이름.
+        void (*objectName)(GpuDebugObjectType type, uint64_t handle, const char* name);
+        /// create 뒤 디버그 이름을 할 수 있으면 0, 아니면 GfxReason 값(장치에 확장이 없음 등).
+        uint32_t (*namesReason)();
     };
 
     namespace backend {

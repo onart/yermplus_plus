@@ -7,6 +7,8 @@
 // 측정 모듈의 Vulkan 쪽(spec-29 GT ①·②a): timestamp 질의 풀 하나(링 전체)·파이프라인 통계 풀 하나(노드마다), 기록 명령 버퍼에
 // 비우기·쓰기, 기다리지 않고 읽기. 통계는 장치에 pipelineStatisticsQuery 를 켰을 때(vulkanWants → 엔진). 서브패스의 자국·통계는 그 보조
 // 명령 버퍼 안에서 씀(자리 비우기만 사슬 1차 명령 버퍼가 렌더 패스 앞에서).
+// 디버그 이름(③a): 인스턴스에 VK_EXT_debug_utils 를 켰을 때(vulkanWants debugUtils → 엔진) vkSetDebugUtilsObjectNameEXT·
+// vkCmdBegin/EndDebugUtilsLabelEXT.
 
 namespace yr::gpuprofile {
     namespace {
@@ -27,6 +29,10 @@ namespace yr::gpuprofile {
             PFN_vkCmdBeginQuery cmdBeginQuery = nullptr;
             PFN_vkCmdEndQuery cmdEndQuery = nullptr;
             PFN_vkGetQueryPoolResults getQueryPoolResults = nullptr;
+            PFN_vkSetDebugUtilsObjectNameEXT setObjectName = nullptr;
+            PFN_vkCmdBeginDebugUtilsLabelEXT cmdBeginLabel = nullptr;
+            PFN_vkCmdEndDebugUtilsLabelEXT cmdEndLabel = nullptr;
+            uint32_t namesReason = uint32_t(GfxReason::GPU_DEBUG_NAMES);
         } vk;
 
         void destroy() {
@@ -85,9 +91,60 @@ namespace yr::gpuprofile {
             }
             vk.period = host.vkTimestampPeriod;
             vk.mask = host.vkTimestampValidBits >= 64 ? ~0ull : ((1ull << host.vkTimestampValidBits) - 1);
+            if(host.vkDebugUtils) {   // 디버그 이름(③a): 인스턴스 확장이라 인스턴스 함수 주소로
+                const auto inst = static_cast<VkInstance>(host.vkInstance);
+                vk.setObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(gipa(inst, "vkSetDebugUtilsObjectNameEXT"));
+                vk.cmdBeginLabel = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(gipa(inst, "vkCmdBeginDebugUtilsLabelEXT"));
+                vk.cmdEndLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(gipa(inst, "vkCmdEndDebugUtilsLabelEXT"));
+                if(vk.setObjectName && vk.cmdBeginLabel && vk.cmdEndLabel) vk.namesReason = 0;
+                else {
+                    vk.setObjectName = nullptr;
+                    vk.cmdBeginLabel = nullptr;
+                    vk.cmdEndLabel = nullptr;
+                }
+            }
             *reason = 0;
             return true;
         }
+
+        void labelBegin(void* cmd, const char* name) {
+            if(!vk.cmdBeginLabel) return;
+            VkDebugUtilsLabelEXT l{};
+            l.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+            l.pLabelName = name;
+            vk.cmdBeginLabel(static_cast<VkCommandBuffer>(cmd), &l);
+        }
+        void labelEnd(void* cmd) {
+            if(vk.cmdEndLabel) vk.cmdEndLabel(static_cast<VkCommandBuffer>(cmd));
+        }
+
+        VkObjectType objectType(GpuDebugObjectType t) {
+            switch(t) {
+                case GpuDebugObjectType::TEXTURE: return VK_OBJECT_TYPE_IMAGE;
+                case GpuDebugObjectType::TEXTURE_VIEW: return VK_OBJECT_TYPE_IMAGE_VIEW;
+                case GpuDebugObjectType::BUFFER: return VK_OBJECT_TYPE_BUFFER;
+                case GpuDebugObjectType::SAMPLER: return VK_OBJECT_TYPE_SAMPLER;
+                case GpuDebugObjectType::SHADER: return VK_OBJECT_TYPE_SHADER_MODULE;
+                case GpuDebugObjectType::PIPELINE: return VK_OBJECT_TYPE_PIPELINE;
+                case GpuDebugObjectType::SET: return VK_OBJECT_TYPE_DESCRIPTOR_SET;
+                case GpuDebugObjectType::RENDER_PASS: return VK_OBJECT_TYPE_RENDER_PASS;
+                case GpuDebugObjectType::FRAMEBUFFER: return VK_OBJECT_TYPE_FRAMEBUFFER;
+                case GpuDebugObjectType::ACCELERATION_STRUCTURE: return VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR;
+            }
+            return VK_OBJECT_TYPE_UNKNOWN;
+        }
+
+        void objectName(GpuDebugObjectType type, uint64_t handle, const char* name) {
+            if(!vk.setObjectName) return;
+            VkDebugUtilsObjectNameInfoEXT ni{};
+            ni.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+            ni.objectType = objectType(type);
+            ni.objectHandle = handle;
+            ni.pObjectName = name;
+            vk.setObjectName(vk.device, &ni);
+        }
+
+        uint32_t namesReason() { return vk.namesReason; }
 
         void reset(void* cmd, uint32_t node) {
             const auto c = static_cast<VkCommandBuffer>(cmd);
@@ -134,5 +191,6 @@ namespace yr::gpuprofile {
 #else
     constexpr bool TILED = false;
 #endif
-    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, TILED, 0 };
+    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, TILED, 0,
+                                     labelBegin, labelEnd, objectName, namesReason };
 }

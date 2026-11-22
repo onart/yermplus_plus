@@ -231,6 +231,23 @@ namespace yr {
             uint64_t uploadSerial = 0;      // 업로드가 그래픽스 큐에서 쓸 수 있게 된 번호(TQ 면 획득 제출의 번호). 올린 게 없으면 0
         };
 
+#if YR_GPU_PROFILE
+        /// 디버그 이름(spec-29 GT ③a): 원래 핸들 하나에 name(비었거나 모듈이 없으면 아무것도 안 함). 핸들은 64 비트 값으로.
+        template<class H> void nameVk(const char* name, GpuDebugObjectType type, H handle) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->objectName && handle && name && name[0]) gp->objectName(type, (uint64_t)handle, name);
+        }
+        /// 패스 표시(③a): 노드 이름, 없으면 종류 자리표. 측정 켬/끔과 무관하게 모듈이 있으면 늘.
+        void labelBegin(VkCommandBuffer cmd, const char* name, const char* kind) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->labelBegin) gp->labelBegin(cmd, name && name[0] ? name : kind);
+        }
+        void labelEnd(VkCommandBuffer cmd) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->labelEnd) gp->labelEnd(cmd);
+        }
+#endif
+
         /// 업로드 명령 버퍼와 거기 모은 것. 묶음이 없으면 생성 하나마다 열고 바로 제출합니다.
         struct UploadRecorder {
             VkCommandBuffer cmd{};                       // 열려 있는 명령 버퍼. 없으면 VK_NULL_HANDLE
@@ -878,8 +895,10 @@ namespace yr {
         struct VulkanContext {
             VkInstance instance{};
 #if YR_GPU_PROFILE
-            // GPU 측정(spec-29 GT ②a): 모듈이 원해 장치에 켠 통계 기능
+            // GPU 측정(spec-29 GT ②a·③a): 모듈이 원한 것(인스턴스를 만들 때 한 번 물음), 장치에 켠 통계 기능, 인스턴스에 켠 debug utils
+            GpuProfileVulkanWants profileWants{};
             bool profileStats = false;
+            bool profileDebugUtils = false;
 #endif
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
             VkPhysicalDevice gpu{};                 // switchDevice 가 후보를 다 쓰면 VK_NULL_HANDLE
@@ -1208,6 +1227,22 @@ namespace yr {
 #ifndef NDEBUG
             if(debug) info.pNext = &dbg;   // 인스턴스 생성·파괴 중 메시지도 받음
 #endif
+#if YR_GPU_PROFILE
+            {   // GPU 측정 모듈이 원하는 것(그래픽스 초기화 전에 올라 있음 — spec-29 GT): 디버그 이름·패스 표시(③a)는 VK_EXT_debug_utils(검증 층과 따로)
+                const GpuProfileHooks* gp = detail::gpuProfileHooks();
+                ctx->profileWants = GpuProfileVulkanWants{};
+                if(gp && gp->vulkanWants) gp->vulkanWants(&ctx->profileWants);
+                bool enabled = false;
+                for(const char* e : ext) enabled = enabled || std::strcmp(e, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
+                if(ctx->profileWants.debugUtils && !enabled && hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+                    ext.pushBack(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                    enabled = true;
+                }
+                ctx->profileDebugUtils = ctx->profileWants.debugUtils && enabled;
+                info.enabledExtensionCount = static_cast<uint32_t>(ext.size());
+                info.ppEnabledExtensionNames = ext.data();
+            }
+#endif
             const VkResult r = vkCreateInstance(&info, nullptr, &ctx->instance);
             if(r != VK_SUCCESS) {
                 LOGWITH("vkCreateInstance failed:", static_cast<int>(r));
@@ -1482,9 +1517,7 @@ namespace yr {
                 wanted.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;   // r8·rg8·rg32ui 저장 이미지(spec-04r G10c)
 #if YR_GPU_PROFILE
                 {   // GPU 측정 모듈이 원하는 기능(그래픽스 초기화 전에 올라 있음 — spec-29 GT): 장치가 되는 것만 켬
-                    const GpuProfileHooks* gp = detail::gpuProfileHooks();
-                    GpuProfileVulkanWants want;
-                    if(gp && gp->vulkanWants) gp->vulkanWants(&want);
+                    const GpuProfileVulkanWants& want = ctx->profileWants;   // 인스턴스를 만들 때 물은 것
                     wanted.pipelineStatisticsQuery = want.pipelineStatisticsQuery && available.pipelineStatisticsQuery;
                     ctx->profileStats = wanted.pipelineStatisticsQuery == VK_TRUE;
                 }
@@ -1697,6 +1730,7 @@ namespace yr {
             host.vkTimestampPeriod = props.limits.timestampPeriod;
             host.vkTimestampValidBits = ctx->graphicsFamily < familyCount ? families[ctx->graphicsFamily].timestampValidBits : 0;
             host.vkPipelineStatistics = ctx->profileStats ? 1u : 0u;
+            host.vkDebugUtils = ctx->profileDebugUtils ? 1u : 0u;
             detail::gpuProfileDeviceCreated(host);
         }
 #endif
@@ -2469,6 +2503,9 @@ namespace yr {
             if(b->copyCount < Graphics::MAX_RING_COPIES) {
                 BufferCopy& c = b->copies[b->copyCount];
                 if(createVkBuffer(b->size, b->usage, true, &c.buffer, &c.alloc, &c.mapped) == VK_SUCCESS) {
+#if YR_GPU_PROFILE
+                    nameVk(b->debugName.cStr(), GpuDebugObjectType::BUFFER, c.buffer);   // 늘어난 링 사본에도 이름(③a)
+#endif
                     *out = b->copyCount++;
                     *switched = true;
                     return true;
@@ -4562,6 +4599,9 @@ namespace yr {
                 Variant v{ key, VK_NULL_HANDLE, nullptr };
                 const VkResult r = ctx->descriptorPools.allocate(ctx->device, *layout, &v.set, &v.block);
                 if(r != VK_SUCCESS) return r;
+#if YR_GPU_PROFILE
+                nameVk(debugName.cStr(), GpuDebugObjectType::SET, v.set);   // 새 변형에도 이름(③a — 이름은 tick 에서만 바뀜)
+#endif
 
                 // 바인딩마다 쓸 정보. 포인터가 움직이지 않게 개수만큼 먼저 잡습니다.
                 Array<VkDescriptorBufferInfo> buffers(uniformBuffers.size() + dynamicUniformBuffers.size()
@@ -5052,6 +5092,7 @@ namespace yr {
             // ---- GPU 측정(spec-29 GT): 노드가 기록 전에 잡은 자리와 열린 구간 ----
             static constexpr uint32_t MAX_PROFILE_DEPTH = 8;
             uint32_t profileNode = GPU_PROFILE_NONE;
+            const char* profileLabel = "";              // 서브패스 보조 명령 버퍼의 패스 표시 이름(③a — SubpassGraph 가 넣음)
             uint32_t profileScopes[MAX_PROFILE_DEPTH]{};
             uint32_t profileDepth = 0;
 #endif
@@ -6921,6 +6962,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             rp->profileNode = gp && gp->open ? gp->open(cmd, GpuProfileKind::PASS, d->profileName) : GPU_PROFILE_NONE;
             if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, false);
+            labelBegin(cmd, d->profileName, "pass");
 #endif
 
             // 시작 배리어: 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 레이아웃은 이미지가 따라감(타깃 공유).
@@ -7070,6 +7112,7 @@ namespace yr {
                 }
             }
 #if YR_GPU_PROFILE
+            labelEnd(cmd);
             if(rp->profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, rp->profileNode, true);
             rp->profileNode = GPU_PROFILE_NONE;
 #endif
@@ -7735,6 +7778,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             c->profileNode[subpass] = gp && gp->open ? gp->open(nullptr, GpuProfileKind::SUBPASS, debugName()) : GPU_PROFILE_NONE;
             rp->profileNode = c->profileNode[subpass];   // 보조 명령 버퍼 안 구간이 씀
+            rp->profileLabel = debugName();              // 보조 명령 버퍼 안 패스 표시(③a — 기록 동안 노드가 살아 있음)
         }
 #endif
         c->used[subpass].clear();
@@ -7769,11 +7813,13 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             const uint32_t profileNode = rp->profileNode;
             if(gp && gp->stamp && profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
+            labelBegin(d->cmd, rp->profileLabel, "subpass");
 #endif
             rp->beginRecording(d->cmd, rp->graphicsUse);   // 번호는 그대로 두고(used 로 모음) 기록 상태만 비움
             if(d->recorder) d->recorder->record(d->passRef);
             rp->endRecording();
 #if YR_GPU_PROFILE
+            labelEnd(d->cmd);
             if(gp && gp->stamp && profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
 #endif
             vkEndCommandBuffer(d->cmd);
@@ -7909,6 +7955,9 @@ namespace yr {
                             if(createVkBuffer(VkDeviceSize(a->capacity) * sizeof(VkAccelerationStructureInstanceKHR),
                                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true,
                                 &c.buffer, &c.alloc, &c.mapped) == VK_SUCCESS) {
+#if YR_GPU_PROFILE
+                                nameVk(a->debugName.cStr(), GpuDebugObjectType::BUFFER, c.buffer);   // 늘어난 인스턴스 버퍼 사본(③a)
+#endif
                                 pick = a->copyCount++;
                             }
                             else c = BufferCopy{};
@@ -8210,6 +8259,7 @@ namespace yr {
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
             const uint32_t profileNode = gp && gp->open ? gp->open(cmd, GpuProfileKind::COMPUTE, d->profileName) : GPU_PROFILE_NONE;
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, false);
+            labelBegin(cmd, d->profileName, "compute");
 #endif
 
             // 시작 배리어: 앞선 셰이더 단계 뒤에 컴퓨트(읽기 뒤 쓰기는 실행 순서만)
@@ -8253,6 +8303,7 @@ namespace yr {
                     0, 1, &mb, 0, nullptr, 0, nullptr);
             }
 #if YR_GPU_PROFILE
+            labelEnd(cmd);
             if(profileNode != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode, true);
 #endif
             vkEndCommandBuffer(cmd);
@@ -8400,6 +8451,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(sl.cmd, GpuProfileKind::TRANSFER, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, false);
+        labelBegin(sl.cmd, debugName(), "transfer");
 #endif
         d->rec.cmd = sl.cmd;
         d->rec.serial = serial;
@@ -8411,6 +8463,7 @@ namespace yr {
         }
         d->rec.cmd = VK_NULL_HANDLE;   // 밖에서 원시 함수를 부르면 알림
 #if YR_GPU_PROFILE
+        labelEnd(sl.cmd);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);
 #endif
         vkEndCommandBuffer(sl.cmd);
@@ -8800,6 +8853,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(sl.cmd, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, false);
+        labelBegin(sl.cmd, debugName(), "present");
 #endif
         // 화면 노드는 늘 직렬(acquire 가 tick 이라 병렬 표시를 보지 않음). 번호를 예약하고 기록 중 업로드는 이 노드에 실림
         const uint64_t serial = ++ctx->gq.reserved;
@@ -8892,6 +8946,7 @@ namespace yr {
         }
         vkCmdPipelineBarrier(sl.cmd, endSrc, endDst, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
 #if YR_GPU_PROFILE
+        labelEnd(sl.cmd);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(sl.cmd, profileNode, true);
 #endif
         vkEndCommandBuffer(sl.cmd);
@@ -9252,4 +9307,62 @@ namespace yr {
         if(!s || !isCurrent(s)) { YR_DEBUG_ALERT("empty or stale ShaderResourceSet handle"); return VK_NULL_HANDLE; }
         return s->layout->layout;
     }
+
+#if YR_GPU_PROFILE
+    // 디버그 이름(spec-29 GT ③a): 지금 있는 원래 핸들 모두에. 나중에 만드는 것(링 사본·세트 변형·인스턴스 버퍼 사본)은 만드는 자리에서 닮.
+    void detail::gfxDebugNameChanged(GfxObject* o) noexcept {
+        auto v = static_cast<VulkanObject*>(o);
+        const char* n = o->debugName.cStr();
+        if(v->destroy == destroyBuffer) {
+            auto b = static_cast<BufferObject*>(v);
+            for(uint32_t i = 0; i < b->copyCount; ++i) nameVk(n, GpuDebugObjectType::BUFFER, b->copies[i].buffer);
+            nameVk(n, GpuDebugObjectType::BUFFER, b->accelPositions.buffer);
+        }
+        else if(v->destroy == destroySampler) nameVk(n, GpuDebugObjectType::SAMPLER, static_cast<SamplerObject*>(v)->sampler);
+        else if(v->destroy == destroyTexture) {
+            auto t = static_cast<TextureObject*>(v);
+            nameVk(n, GpuDebugObjectType::TEXTURE, t->image);
+            nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, t->view);
+            for(VkImageView mv : t->mipViews) nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, mv);
+        }
+        else if(v->destroy == destroyShaderModule) nameVk(n, GpuDebugObjectType::SHADER, static_cast<ShaderModuleObject*>(v)->module);
+        else if(v->destroy == destroyPipeline) nameVk(n, GpuDebugObjectType::PIPELINE, static_cast<PipelineObject*>(v)->pipeline);
+        else if(v->destroy == destroyComputePipeline) nameVk(n, GpuDebugObjectType::PIPELINE, static_cast<ComputePipelineObject*>(v)->pipeline);
+        else if(v->destroy == destroyAccel) {
+            auto a = static_cast<AccelObject*>(v);
+            nameVk(n, GpuDebugObjectType::ACCELERATION_STRUCTURE, a->handle);
+            nameVk(n, GpuDebugObjectType::BUFFER, a->buffer);
+            for(uint32_t i = 0; i < a->copyCount; ++i) nameVk(n, GpuDebugObjectType::BUFFER, a->copies[i].buffer);
+        }
+        else if(v->destroy == destroySet) {
+            const SetObject::VariantList* list = static_cast<SetObject*>(v)->variants.load(std::memory_order_acquire);
+            if(list) for(const SetObject::Variant& x : list->items) nameVk(n, GpuDebugObjectType::SET, x.set);
+        }
+        else if(v->destroy == destroyRenderPassObject) {
+            auto p = static_cast<RenderPassObject*>(v);
+            nameVk(n, GpuDebugObjectType::RENDER_PASS, p->pass);
+            nameVk(n, GpuDebugObjectType::FRAMEBUFFER, p->framebuffer);
+            nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, p->depthAttachmentView);
+            nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, p->depthResultView);
+        }
+        else if(v->destroy == destroyChainObject) {
+            auto c = static_cast<ChainObject*>(v);
+            nameVk(n, GpuDebugObjectType::RENDER_PASS, c->pass);
+            nameVk(n, GpuDebugObjectType::FRAMEBUFFER, c->framebuffer);
+            nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, c->depthAttachmentView);
+            for(uint32_t k = 0; k < ChainObject::MAX_SUB; ++k) {
+                nameVk(n, GpuDebugObjectType::RENDER_PASS, c->subPasses[k]);
+                nameVk(n, GpuDebugObjectType::FRAMEBUFFER, c->subFramebuffers[k]);
+            }
+        }
+        else if(v->destroy == destroyCopyTarget) {
+            auto c = static_cast<CopyTargetObject*>(v);
+            nameVk(n, GpuDebugObjectType::BUFFER, c->buffer);
+            if(auto t = static_cast<TextureObject*>(c->texture.get())) {   // TEXTURE 꼴의 이미지는 복사 대상의 이름으로
+                nameVk(n, GpuDebugObjectType::TEXTURE, t->image);
+                nameVk(n, GpuDebugObjectType::TEXTURE_VIEW, t->view);
+            }
+        }
+    }
+#endif
 }

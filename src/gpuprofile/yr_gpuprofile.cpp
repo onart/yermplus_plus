@@ -144,6 +144,7 @@ namespace yr::gpuprofile {
         void hVulkanWants(GpuProfileVulkanWants* w) {
             // 통계(노드만): 정점·조각·컴퓨트 호출, 클리핑 들어간·뒤 기본 도형(서브패스는 보조 명령 버퍼 안에서 열고 닫아 이어받기 필요 없음)
             w->pipelineStatisticsQuery = 1;
+            w->debugUtils = 1;   // 디버그 이름·패스 표시(③)
         }
 
         void hDeviceCreated(const GpuProfileHost* host) {
@@ -319,6 +320,26 @@ namespace yr::gpuprofile {
     }
 }
 
+namespace yr::gpuprofile {
+    namespace {
+        // ---- 디버그 이름(③): 측정 켬/끔과 무관하게 백엔드로 넘김 ----
+        void hLabelBegin(void* cmd, const char* name) {
+            if(g->be && g->be->labelBegin) g->be->labelBegin(cmd, name ? name : "");
+        }
+        void hLabelEnd(void* cmd) {
+            if(g->be && g->be->labelEnd) g->be->labelEnd(cmd);
+        }
+        void hObjectName(GpuDebugObjectType type, uint64_t handle, const char* name) {
+            if(handle && g->be && g->be->objectName) g->be->objectName(type, handle, name ? name : "");
+        }
+        uint32_t hDebugNamesReason() {
+            if(!g->be) return g->reason ? g->reason : uint32_t(GfxReason::NOT_IMPLEMENTED);
+            if(!g->be->namesReason || !g->be->objectName) return uint32_t(GfxReason::GPU_DEBUG_NAMES);
+            return g->be->namesReason();
+        }
+    }
+}
+
 YR_GPUPROFILE_EXPORT bool yrGpuProfileEntry(uint32_t abi, yr::GpuProfileHooks* hooks) {
     using namespace yr::gpuprofile;
     if(abi != yr::GPU_PROFILE_ABI || !hooks) return false;
@@ -334,5 +355,9 @@ YR_GPUPROFILE_EXPORT bool yrGpuProfileEntry(uint32_t abi, yr::GpuProfileHooks* h
     hooks->scopeEnd = hScopeEnd;
     hooks->frameEnd = hFrameEnd;
     hooks->query = hQuery;
+    hooks->labelBegin = hLabelBegin;
+    hooks->labelEnd = hLabelEnd;
+    hooks->objectName = hObjectName;
+    hooks->debugNamesReason = hDebugNamesReason;
     return true;
 }

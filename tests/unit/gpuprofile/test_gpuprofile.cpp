@@ -93,10 +93,10 @@ namespace yr::gpuprofile {
             return true;
         }
         bool fStatsFor(GpuProfileKind kind) { return kind != GpuProfileKind::SUBPASS || gpu.inherited; }
-        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false, 0 };
+        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false, 0, nullptr, nullptr, nullptr, nullptr };
         /// 구간을 못 재는 백엔드(WebGPU·WebGL 꼴 — GT ②c). 나머지는 FAKE 와 같음.
         const Backend FAKE_NO_SCOPES = { "fake_noscope", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats,
-                                         fStatsFor, false, uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS) };
+                                         fStatsFor, false, uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS), nullptr, nullptr, nullptr, nullptr };
     }
     namespace backend {
         const Backend* select(const char* name) {
@@ -158,6 +158,7 @@ int main() {
     CHECK(!yrGpuProfileEntry(yr::GPU_PROFILE_ABI + 1, &h));
     CHECK(yrGpuProfileEntry(yr::GPU_PROFILE_ABI, &h));
     CHECK(h.open && h.reset && h.stamp && h.scopeBegin && h.scopeEnd && h.frameEnd && h.query && h.deviceCreated && h.deviceDestroying && h.setEnabled);
+    CHECK(h.labelBegin && h.labelEnd && h.objectName && h.debugNamesReason);
 
     // ---- 장치 전: 이 백엔드 아직(NOT_IMPLEMENTED), 자리 없음 ----
     {
@@ -175,6 +176,16 @@ int main() {
         h.setEnabled(true);
         CHECK(query().reason == uint32_t(yr::GfxReason::TIMESTAMP_QUERY));
         CHECK(h.open(CMD, yr::GpuProfileKind::PASS, "x") == yr::GPU_PROFILE_NONE);
+    }
+    // ---- 디버그 이름(③): 백엔드가 이름 칸이 없으면 GPU_DEBUG_NAMES, 장치가 시각 질의를 못 해 백엔드가 없으면 그 까닭 ----
+    {
+        CHECK(h.debugNamesReason() == uint32_t(yr::GfxReason::TIMESTAMP_QUERY));   // 바로 앞: 장치가 시각 질의를 못 함
+        fresh();
+        CHECK(h.debugNamesReason() == uint32_t(yr::GfxReason::GPU_DEBUG_NAMES));
+        h.labelBegin(CMD, "x");   // 칸이 없는 백엔드: 아무것도 안 함
+        h.labelEnd(CMD);
+        h.objectName(yr::GpuDebugObjectType::BUFFER, 1, "x");
+        CHECK(gpu.writes == 0);
     }
     // ---- 꺼짐: 자국 없음 ----
     {

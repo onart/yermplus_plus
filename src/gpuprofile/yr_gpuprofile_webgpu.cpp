@@ -160,5 +160,5 @@ namespace yr::gpuprofile {
 
     extern const Backend WEBGPU_BACKEND;
     const Backend WEBGPU_BACKEND = { "webgpu", create, destroy, reset, write, statsBegin, statsEnd, nodeDone, slotDone, readMs, readStats, statsFor, false,
-                                     uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS) };
+                                     uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS), nullptr, nullptr, nullptr, nullptr };
 }

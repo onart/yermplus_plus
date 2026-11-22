@@ -104,4 +104,8 @@ namespace yr {
     Texture RenderPassChain::depthTarget() const { YR_DEBUG_ALERT("unreachable"); return {}; }
     bool RenderPassChain::merged() const { YR_DEBUG_ALERT("unreachable"); return false; }
     void SubpassGraph::execute() {}
+
+#if YR_GPU_PROFILE
+    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}   // 디버그 이름(spec-29 GT ③): 리소스가 없음
+#endif
 }

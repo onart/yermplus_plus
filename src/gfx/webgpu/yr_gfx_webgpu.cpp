@@ -5198,4 +5198,9 @@ namespace yr {
         ctx->profileSubpassName = nullptr;
 #endif
     }
+
+#if YR_GPU_PROFILE
+    // 디버그 이름(spec-29 GT ③): WebGPU 는 ③c — 아직 원래 핸들에 달지 않음(Context::gpuDebugNames 는 모듈이 GPU_DEBUG_NAMES 를 돌려줌).
+    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}
+#endif
 }

@@ -5,6 +5,8 @@
 //     ≤ 프레임 간격(느슨 — 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수). 통계(②a): 노드 줄은 statsReason NONE(빈 패스라 개수는 0 일 수 있음),
 //     GLES·WebGL·WebGPU(통계 질의가 없음)는 PIPELINE_STATISTICS, 구간 줄은 GPU_PROFILE_SCOPE_STATS. 타일 표시(②b)는 android 만 켜짐.
 //     웹(②c): 패스 안 시각이 없어 구간 줄이 없어야 함(모듈이 GPU_PROFILE_SCOPE_IN_PASS 로 한 번 알림 — 노드 줄만).
+//   디버그 이름(③): 사슬·샘플러·유니폼 버퍼에 setDebugName, Context::gpuDebugNames 가 단 백엔드(③a: vulkan)는 NONE,
+//     아직 안 단 백엔드는 GPU_DEBUG_NAMES. 이름을 단 채 검증 오류가 없어야 함(로그의 "Vulkan error" 를 셈).
 //     아직 못 재는 백엔드: 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
 //   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
 #include "yr_gputest.h"
@@ -54,6 +56,14 @@ namespace yr {
                 sub1->setPredecessor(0, sub0.get());
                 sub0->setDebugName("gp_sub0");
                 sub1->setDebugName("gp_sub1");
+                // 디버그 이름(③): 자원 몇 종류에 이름
+                chain.setDebugName("gp_chain");
+                sampler = Graphics::createSampler(SamplerCreationOptions{});
+                sampler.setDebugName("gp_sampler");
+                UniformBufferCreationOptions uo;
+                uo.size = 64;
+                uniform = Graphics::createUniformBuffer(uo);
+                uniform.setDebugName("gp_uniform");
                 scopes.nested = true;
                 target.setRecorder(&scopes);
                 target.setPredecessor(0, sub1.get());
@@ -94,6 +104,19 @@ namespace yr {
                     return true;
                 }
                 if(reason != GfxReason::NONE) { YR_LOG("[gpuprofile] %s: reason %u\n", backendName(), unsigned(reason)); return false; }
+                {   // 디버그 이름(③): 단 백엔드는 NONE, 아직 안 단 백엔드는 GPU_DEBUG_NAMES
+                    const GfxReason names = Context::gpuDebugNames();
+                    const bool want = std::strcmp(backendName(), "vulkan") == 0;
+                    YR_LOG("[gpuprofile] %s: debug names reason %u, chain name %s\n", backendName(), unsigned(names), chain.debugName());
+                    if(want ? names != GfxReason::NONE : names != GfxReason::GPU_DEBUG_NAMES) {
+                        YR_LOG("[gpuprofile] debug names reason %u (want %u)\n", unsigned(names), unsigned(want ? GfxReason::NONE : GfxReason::GPU_DEBUG_NAMES));
+                        return false;
+                    }
+                    if(std::strcmp(chain.debugName(), "gp_chain") != 0 || std::strcmp(uniform.debugName(), "gp_uniform") != 0) {
+                        YR_LOG("[gpuprofile] debugName not kept\n");
+                        return false;
+                    }
+                }
                 static const char* const WANT[] = { "gp_sub0", "gp_sub1", "gp_target", "gp_target/outer", "gp_target/inner" };
                 static const char* const SCOPES[] = { "gp_target/outer", "gp_target/inner" };
                 bool ok = true;
@@ -140,6 +163,8 @@ namespace yr {
             } empty;
             ScopeRecorder scopes;
             RenderPassChain chain;
+            Sampler sampler;
+            UniformBuffer uniform;
             UniquePtr<SubpassGraph> sub0, sub1;
             uint32_t ticks = 0;
             TimePoint started, finished;

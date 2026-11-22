@@ -29,7 +29,19 @@
 #include <cstdint>
 
 #include "yr_shared.h"
+#include "yr_string.h"   // StringView(핸들의 setDebugName)
 #include "../shaders/yr_shader_format.h"
+
+// GPU 측정·디버그 이름 빌드 스위치(spec-29 GT): CMake YERM_GPU_PROFILE(AUTO = Debug 켬·Release 끔 | ON | OFF) → YR_GPU_PROFILE 1·0.
+// AUTO 는 정의를 넣지 않고 여기서 NDEBUG 로 고릅니다(yr_debug_param.h 와 같은 꼴). 끄면 노드 이름·자원 이름·구간·측정 고리가 모두
+// noop(yr_gpu_profile.h).
+#ifndef YR_GPU_PROFILE
+#   ifdef NDEBUG
+#       define YR_GPU_PROFILE 0
+#   else
+#       define YR_GPU_PROFILE 1
+#   endif
+#endif
 
 namespace yr {
 
@@ -209,6 +221,9 @@ namespace yr {
         /// GPU 측정 구간 없음: 이 백엔드는 패스 안에서 시각을 못 찍음(WebGPU 는 패스 앞뒤 timestampWrites 만, WebGL 은 경과 시간
         /// 질의를 겹쳐 열 수 없음 — spec-29 GT ②c). 구간 줄을 만들지 않고 모듈이 한 번 로그로 알림.
         GPU_PROFILE_SCOPE_IN_PASS,
+        /// 디버그 이름 없음(spec-29 GT ③): 이 백엔드·장치가 자원 이름·패스 표시를 못 함(WebGL, KHR_debug 없는 GL·GLES, VK_EXT_debug_utils
+        /// 없는 Vulkan 등). Context::gpuDebugNames 가 돌려줌.
+        GPU_DEBUG_NAMES,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
@@ -589,10 +604,31 @@ namespace yr {
         /// tick 이 아닌 스레드에서 금지 함수를 불렀다고 알립니다(YR_DEBUG_ALERT).
         void alertOffTickThread(const char* what);
 
+#if YR_GPU_PROFILE
+        /// 디버그 이름 칸(spec-29 GT): 63 바이트까지 복사(넘으면 자름 — UTF-8 글자 가운데서 자르지 않음), 널 끝.
+        class DebugName {
+        public:
+            void set(StringView name) noexcept;
+            const char* cStr() const noexcept { return text; }
+            bool empty() const noexcept { return text[0] == 0; }
+        private:
+            char text[64] = {};
+        };
+#endif
+
         /// 백엔드 리소스 객체의 머리. 백엔드 객체가 이것을 첫 멤버(기반)로 두고, 핸들은 이 포인터를 듭니다.
         struct GfxObject {
             uint32_t refs = 1;
+#if YR_GPU_PROFILE
+            /// 자원 디버그 이름(spec-29 GT ③ — 핸들 setDebugName). 백엔드가 원래 핸들에 달고, 나중에 만드는 것(링 사본 등)에도 다시 닮.
+            DebugName debugName;
+#endif
         };
+
+#if YR_GPU_PROFILE
+        /// 백엔드: 객체의 디버그 이름이 바뀜(setDebugName 직후 tick 스레드) — 지금 있는 원래 핸들 모두에 측정 모듈로 이름을 닮(③).
+        void gfxDebugNameChanged(GfxObject* o) noexcept;
+#endif
 
         /// 리소스 핸들의 공통 기반. 카운터는 객체 안에 있고, 해제(disposeValue)는 각 핸들이 백엔드에 넘깁니다.
         template<class D>
@@ -600,6 +636,21 @@ namespace yr {
             friend Shared<D, GfxObject*>;
         public:
             static constexpr GfxObject* NONE = nullptr;
+        public:
+            /// 디버그 이름(spec-29 GT ③): 디버거 캡처(RenderDoc·PIX 등)에 이 이름으로 보이게 백엔드의 원래 핸들에 답니다(생성 뒤 앱이 부름 —
+            /// 생성 옵션 칸·자동 이름은 없음). 측정 모듈이 있을 때만 닮(없거나 백엔드가 못 하면 Context::gpuDebugNames 가 까닭).
+            /// 63 바이트까지(넘으면 자름). tick 스레드에서. 빌드 스위치 YR_GPU_PROFILE 이 꺼지면 noop.
+#if YR_GPU_PROFILE
+            void setDebugName(StringView name) noexcept {
+                if(!this->get()) return;
+                this->get()->debugName.set(name);
+                gfxDebugNameChanged(this->get());
+            }
+            const char* debugName() const noexcept { return this->get() ? this->get()->debugName.cStr() : ""; }
+#else
+            void setDebugName(StringView) noexcept {}
+            const char* debugName() const noexcept { return ""; }
+#endif
         protected:
             GfxHandle() = default;
             explicit GfxHandle(GfxObject* o) : Shared<D, GfxObject*>(o) {}

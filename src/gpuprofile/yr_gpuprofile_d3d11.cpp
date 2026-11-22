@@ -145,5 +145,5 @@ namespace yr::gpuprofile {
     }
 
     extern const Backend D3D11_BACKEND;
-    const Backend D3D11_BACKEND = { "d3d11", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0 };
+    const Backend D3D11_BACKEND = { "d3d11", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0, nullptr, nullptr, nullptr, nullptr };
 }

@@ -7325,4 +7325,9 @@ namespace yr {
 #endif
         c->runSubpass(subpass, recorder, isParallel());
     }
+
+#if YR_GPU_PROFILE
+    // 디버그 이름(spec-29 GT ③): D3D12 는 ③b — 아직 원래 핸들에 달지 않음(Context::gpuDebugNames 는 모듈이 GPU_DEBUG_NAMES 를 돌려줌).
+    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}
+#endif
 }

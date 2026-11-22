@@ -282,7 +282,7 @@ node SHADER_STRIP
 
 node GFX
   what  그래픽스 앞면: Graphics·자원(Mesh·버퍼·텍스처·샘플러·셰이더·파이프라인·세트)·패스(RenderPass·PassGraph)·PresentGraph 선언, 정점 배치
-  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM
+  needs CONTEXT EXEC_GRAPH UPDATE MATH OWNERSHIP LOG WINDOW SHADER_FORMAT MESH_FORMAT ALGORITHM CONTAINERS
   file  src/core/yr_gfx.h src/core/yr_gfx.cpp src/core/yr_gfx_resource.h src/core/yr_gfx_resource.cpp src/core/yr_gfx_pass.h src/core/yr_gfx_pass.cpp src/core/yr_vertex_layout.h src/core/yr_vertex_layout.cpp
   test  gpu/pattern
 

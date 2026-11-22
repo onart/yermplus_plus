@@ -47,14 +47,14 @@ namespace yr {
         int64_t hostNow() { return (TimePoint::now() - Context::startTime).nanoseconds(); }
     }
 
-    void GfxGraph::setDebugName(const char* name) noexcept {
-        size_t n = name ? std::strlen(name) : 0;
-        if(n > sizeof(debugName_) - 1) {
-            n = sizeof(debugName_) - 1;
+    void detail::DebugName::set(StringView name) noexcept {
+        size_t n = name.size();
+        if(n > sizeof(text) - 1) {
+            n = sizeof(text) - 1;
             while(n > 0 && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;   // UTF-8 이어지는 바이트 앞에서 자르지 않음
         }
-        if(n) std::memcpy(debugName_, name, n);
-        debugName_[n] = 0;
+        if(n) std::memcpy(text, name.data(), n);
+        text[n] = 0;
     }
 
     namespace detail {
@@ -200,6 +200,12 @@ namespace yr {
         gState.enabled = on;
         if(gState.hooks.setEnabled) gState.hooks.setEnabled(on);
     }
+
+    GfxReason Context::gpuDebugNames() {
+        if(!gState.loaded) return gState.reason;
+        if(!gState.hooks.debugNamesReason) return GfxReason::NOT_IMPLEMENTED;
+        return static_cast<GfxReason>(gState.hooks.debugNamesReason());
+    }
 #else
     GpuProfile Context::gpuProfile() {
         GpuProfile r;
@@ -208,5 +214,7 @@ namespace yr {
     }
 
     void Context::setGpuProfile(bool) {}
+
+    GfxReason Context::gpuDebugNames() { return GfxReason::GPU_PROFILE_BUILD_OFF; }
 #endif
 }

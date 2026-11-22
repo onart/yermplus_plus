@@ -11,6 +11,7 @@
 namespace yr {
     struct WindowCreationOptions;
     struct GpuProfile;
+    enum class GfxReason : uint32_t;
 
     /// 플랫폼 진입점이 호출하는 공통 본체.
     class Context{
@@ -30,6 +31,9 @@ namespace yr {
         static GpuProfile gpuProfile();
         /// GPU 측정 켬/끔(기본 끔, 환경 변수 YR_GPU_PROFILE=1 이면 시작부터 켬). 빌드 스위치가 꺼졌거나 모듈이 없으면 무시.
         static void setGpuProfile(bool on);
+        /// 디버그 이름(자원 setDebugName·패스 표시, spec-29 GT ③)을 다는가: 되면 GfxReason::NONE, 아니면 그 까닭(빌드 스위치 꺼짐·모듈 없음·
+        /// 백엔드가 못 함 GPU_DEBUG_NAMES 등). 측정 켬/끔과 무관. 그래픽스 장치가 생긴 뒤 뜻이 있음.
+        static GfxReason gpuDebugNames();
     public:
         static void callOnTerminate(Function<void()> callback, uint64_t priority = 0);
     private:

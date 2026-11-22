@@ -32,10 +32,16 @@ namespace yr {
 
     // ---- 모듈 경계(엔진 ↔ yr_gpuprofile). 앱은 쓰지 않습니다 -------------------------------------------------------
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_PROFILE_ABI = 3;
+    inline constexpr uint32_t GPU_PROFILE_ABI = 4;
 
     /// 자국을 다는 노드 종류(이름이 없을 때 자리표로 씀).
     enum class GpuProfileKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
+
+    /// 디버그 이름을 다는 원래 핸들 종류(spec-29 GT ③, objectName). 모듈 백엔드가 자기 API 의 종류로 바꿈(Vulkan VkObjectType 등).
+    /// handle 은 그 백엔드의 원래 핸들 값(Vulkan 64 비트 핸들, D3D COM 포인터, GL 이름, WebGPU 포인터).
+    enum class GpuDebugObjectType : uint32_t {
+        TEXTURE, TEXTURE_VIEW, BUFFER, SAMPLER, SHADER, PIPELINE, SET, RENDER_PASS, FRAMEBUFFER, ACCELERATION_STRUCTURE
+    };
 
     /// 엔진이 모듈에 넘기는 것. 백엔드마다 원래 핸들(모듈은 그래픽스 라이브러리에 링크하지 않고 이것으로 부름).
     struct GpuProfileHost {
@@ -56,6 +62,7 @@ namespace yr {
         float vkTimestampPeriod = 0;             // ns / 틱
         uint32_t vkTimestampValidBits = 0;       // 그래픽스 큐 패밀리의 값(0 = 시각 질의 없음)
         uint32_t vkPipelineStatistics = 0;       // 장치에 pipelineStatisticsQuery 를 켰음(vulkanWants 가 원했고 장치가 됨)
+        uint32_t vkDebugUtils = 0;               // 인스턴스에 VK_EXT_debug_utils 를 켰음(이름·패스 표시 — ABI 4)
         // ---- D3D11(장치를 만든 뒤): 즉시 컨텍스트에서만 기록(노드의 cmd 도 이 컨텍스트) ----
         void* d3d11Device = nullptr;             // ID3D11Device*
         void* d3d11Context = nullptr;            // ID3D11DeviceContext*
@@ -83,6 +90,7 @@ namespace yr {
     /// 모듈이 Vulkan 장치를 만들기 전에 원하는 기능(vulkanWants 가 채움). 엔진은 장치가 되는 것만 켜고 결과를 host 에 돌려줌.
     struct GpuProfileVulkanWants {
         uint32_t pipelineStatisticsQuery = 0;
+        uint32_t debugUtils = 0;                 // 인스턴스 확장 VK_EXT_debug_utils(검증 층과 따로 — 디버그 이름·패스 표시, ③)
     };
 
     /// 모듈이 채우는 함수 표. 비어 있는 칸은 부르지 않습니다. cmd 는 백엔드의 원래 명령 버퍼(Vulkan VkCommandBuffer, D3D12
@@ -110,6 +118,14 @@ namespace yr {
         void (*frameEnd)() = nullptr;
         /// 결과. 많아야 capacity 줄을 out 에 쓰고 줄 수를 돌려줍니다. *reason 은 GfxReason 값, *tiled 는 타일 GPU 면 1.
         uint32_t (*query)(GpuProfileEntry* out, uint32_t capacity, uint32_t* reason, uint32_t* tiled) = nullptr;
+        // ---- 디버그 이름(spec-29 GT ③, ABI 4): 측정 켬/끔과 무관하게 모듈이 있으면 늘 ----
+        /// 패스 표시 시작·끝(노드 이름 — 디버거 캡처의 구간). cmd 는 자국과 같음. 짝을 맞춰 부름.
+        void (*labelBegin)(void* cmd, const char* name) = nullptr;
+        void (*labelEnd)(void* cmd) = nullptr;
+        /// 원래 핸들 하나에 이름(tick 스레드, 병렬 기록이면 작업 스레드에서도 — 모듈이 맞춤).
+        void (*objectName)(GpuDebugObjectType type, uint64_t handle, const char* name) = nullptr;
+        /// 디버그 이름을 할 수 있으면 0, 아니면 GfxReason 값(GPU_DEBUG_NAMES 등). 장치가 생긴 뒤 뜻이 있음.
+        uint32_t (*debugNamesReason)() = nullptr;
     };
     inline constexpr uint32_t GPU_PROFILE_NONE = 0xFFFFFFFFu;
     /// 모듈이 내보내는 진입(extern "C" yrGpuProfileEntry). abi 가 다르면 false. hooks 를 채움.
