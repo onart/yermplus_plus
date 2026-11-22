@@ -16,6 +16,8 @@ if (yrLightLab) {
     project.layout.buildDirectory.set(file('build-lightlab'))
 }
 def yrLib = { String b -> yrGpuTest ? "yerm_gputest_${b}" : yrLightLab ? "yerm_lightlab_${b}" : "yerm_${b}" }
+// GPU 측정 모듈(spec-29 GT ②b): 대상을 고른 빌드(시험 앱·실험장)도 함께 지어 APK 에 넣음(엔진이 dlopen — 본 앱은 대상을 고르지 않아 늘 들어감).
+def yrProfileLib = 'yr_gpuprofile'
 
 android {
     namespace 'onart.yermplus'
@@ -46,8 +48,8 @@ android {
             dimension "gfx"
             externalNativeBuild { cmake {
                 arguments "-DYERM_ANDROID_BACKEND=vulkan"
-                if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("vulkan") }
-                if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("vulkan") }
+                if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
+                if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("vulkan"), yrProfileLib }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("vulkan")]
         }
@@ -55,8 +57,8 @@ android {
             dimension "gfx"
             externalNativeBuild { cmake {
                 arguments "-DYERM_ANDROID_BACKEND=gles3"
-                if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("gles3") }
-                if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("gles3") }
+                if (yrGpuTest) { arguments "-DYERM_GPU_TEST_APP=ON"; targets yrLib("gles3"), yrProfileLib }
+                if (yrLightLab) { arguments "-DYERM_LIGHTLAB_APP=ON"; targets yrLib("gles3"), yrProfileLib }
             } }
             manifestPlaceholders = [nativeLibName: yrLib("gles3")]
         }

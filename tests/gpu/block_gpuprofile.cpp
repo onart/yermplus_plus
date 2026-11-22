@@ -3,7 +3,7 @@
 //   측정을 켠 뒤 몇 프레임이 지나 결과가 들어올 때까지 돌고(늦게 읽기 — busy), 들어오면:
 //     잴 수 있는 백엔드(win 넷): reason NONE, 줄 gp_sub0·gp_sub1·gp_target·gp_target/outer·gp_target/inner 가 있고, 값 ≥ 0, 노드 줄 평균의 합
 //     ≤ 프레임 간격(느슨 — 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수). 통계(②a): 노드 줄은 statsReason NONE(빈 패스라 개수는 0 일 수 있음),
-//     구간 줄은 GPU_PROFILE_SCOPE_STATS.
+//     GLES(②b — 통계 질의가 없음)는 PIPELINE_STATISTICS, 구간 줄은 GPU_PROFILE_SCOPE_STATS. 타일 표시(②b)는 android 만 켜짐.
 //     아직 못 재는 백엔드: 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
 //   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
 #include "yr_gputest.h"
@@ -92,11 +92,18 @@ namespace yr {
                 if(reason != GfxReason::NONE) { YR_LOG("[gpuprofile] %s: reason %u\n", backendName(), unsigned(reason)); return false; }
                 static const char* const WANT[] = { "gp_sub0", "gp_sub1", "gp_target", "gp_target/outer", "gp_target/inner" };
                 bool ok = true;
+#if defined(__ANDROID__)
+                const bool wantTiled = true;
+#else
+                const bool wantTiled = false;
+#endif
+                if(result.tiled != wantTiled) { YR_LOG("[gpuprofile] tiled %d (want %d)\n", int(result.tiled), int(wantTiled)); ok = false; }
+                const uint32_t nodeStats = std::strcmp(backendName(), "opengles3") == 0 ? uint32_t(GfxReason::PIPELINE_STATISTICS) : 0u;
                 for(const char* w : WANT) {
                     const GpuProfileEntry* e = find(result, w);
                     if(!e) { YR_LOG("[gpuprofile] missing %s\n", w); ok = false; continue; }
                     if(!(e->averageMs >= 0) || !(e->lastMs >= 0) || e->samples == 0) { YR_LOG("[gpuprofile] %s bad value\n", w); ok = false; }
-                    const uint32_t wantStats = e->scope ? uint32_t(GfxReason::GPU_PROFILE_SCOPE_STATS) : 0u;
+                    const uint32_t wantStats = e->scope ? uint32_t(GfxReason::GPU_PROFILE_SCOPE_STATS) : nodeStats;
                     if(e->statsReason != wantStats) { YR_LOG("[gpuprofile] %s stats reason %u (want %u)\n", w, e->statsReason, wantStats); ok = false; }
                     if(!(e->vertexInvocations >= 0) || !(e->fragmentInvocations >= 0) || !(e->clippingOutputPrimitives >= 0)) {
                         YR_LOG("[gpuprofile] %s bad stats\n", w);

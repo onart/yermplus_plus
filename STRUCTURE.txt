@@ -150,7 +150,7 @@ node GPU_PROFILE
   test  unit/gpuprofile gpu/gpuprofile
 
 node GPU_PROFILE_MODULE
-  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음): 프레임 링·늦게 읽기·이름 묶기·1 초 창·통계, 백엔드 질의(Vulkan·D3D11·D3D12·GL)
+  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL·android .so, 엔진·그래픽스 라이브러리에 링크하지 않음): 프레임 링·늦게 읽기·이름 묶기·1 초 창·통계, 백엔드 질의(Vulkan·D3D11·D3D12·GL·GLES)
   needs GPU_PROFILE VULKAN_SDK
   file  src/gpuprofile/*
   test  unit/gpuprofile gpu/gpuprofile
@@ -312,7 +312,7 @@ node GFX_GL
 
 node GFX_GLES_COMMON
   what  GLES3·WebGL2 공용 구현
-  needs GFX ALGORITHM
+  needs GFX ALGORITHM GPU_PROFILE
   file  src/gfx/gles_common/yr_gfx_gles_common.h src/gfx/gles_common/yr_gfx_gles_common.cpp src/gfx/gles_common/yr_gfx_gles_lowlevel.h
 
 node GFX_GLES

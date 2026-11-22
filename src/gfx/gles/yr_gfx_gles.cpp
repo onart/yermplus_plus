@@ -69,6 +69,8 @@ namespace yr {
             return w.glPresent() ? SurfaceStatus::READY : SurfaceStatus::DEVICE_LOST;
         }
 
+        void* GLPlatform::procAddress(const char* name) { return reinterpret_cast<void*>(eglGetProcAddress(name)); }
+
         bool GLPlatform::readBuffer(GLsizeiptr size, void* out) {
             const void* p = glMapBufferRange(GL_COPY_READ_BUFFER, 0, size, GL_MAP_READ_BIT);
             if(!p) return false;

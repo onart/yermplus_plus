@@ -14,6 +14,8 @@
 #       define NOMINMAX
 #   endif
 #   include <windows.h>
+#elif YR_GPU_PROFILE && defined(__ANDROID__)
+#   include <dlfcn.h>
 #endif
 
 // GPU 측정의 엔진 쪽(spec-29 GT): 모듈 올리기·함수 표·질의. 재는 일은 모듈(src/gpuprofile)이 합니다.
@@ -29,6 +31,8 @@ namespace yr {
             GfxReason reason = GfxReason::GPU_PROFILE_MODULE;   // 올리기 전·실패
 #   ifdef _WIN32
             HMODULE module = nullptr;
+#   elif defined(__ANDROID__)
+            void* module = nullptr;
 #   endif
         } gState;
 
@@ -81,6 +85,22 @@ namespace yr {
                 gState.module = nullptr;
                 return;
             }
+#   elif defined(__ANDROID__)
+            // APK 의 네이티브 라이브러리 폴더의 libyr_gpuprofile.so(앱 .so 와 함께 들어감 — 이름만 주면 링커가 그 폴더에서 찾음)
+            gState.module = dlopen("libyr_gpuprofile.so", RTLD_NOW | RTLD_LOCAL);
+            if(!gState.module) {
+                const char* why = dlerror();
+                LOGWITH("GPU profile: libyr_gpuprofile.so not loaded:", why ? why : "?");
+                return;
+            }
+            auto entry = reinterpret_cast<GpuProfileEntryFn>(dlsym(gState.module, "yrGpuProfileEntry"));
+            if(!entry || !entry(GPU_PROFILE_ABI, &gState.hooks)) {
+                LOGWITH("GPU profile: yrGpuProfileEntry missing or ABI mismatch (engine ABI", GPU_PROFILE_ABI, ")");
+                gState.hooks = GpuProfileHooks{};
+                dlclose(gState.module);
+                gState.module = nullptr;
+                return;
+            }
 #   else
             LOGWITH("GPU profile: no module loader on this platform yet (spec-29 GT stage 2)");
             return;
@@ -111,6 +131,9 @@ namespace yr {
             gState.reason = GfxReason::GPU_PROFILE_MODULE;
 #   ifdef _WIN32
             if(gState.module) FreeLibrary(gState.module);
+            gState.module = nullptr;
+#   elif defined(__ANDROID__)
+            if(gState.module) dlclose(gState.module);
             gState.module = nullptr;
 #   endif
         }

@@ -62,6 +62,8 @@ namespace yr {
         SurfaceStatus GLPlatform::present(Window&, const detail::NativeHandle&, uint32_t*, int*) { return SurfaceStatus::READY; }
 
         // WebGL 2 의 getBufferSubData(emscripten 이 glGetBufferSubData 로 내줌, GLES3 헤더에는 없음). 펜스 뒤라 기다리지 않습니다.
+        void* GLPlatform::procAddress(const char*) { return nullptr; }   // 웹은 측정 모듈이 아직 없음(spec-29 GT ②c)
+
         bool GLPlatform::readBuffer(GLsizeiptr size, void* out) {
             glGetBufferSubData(GL_COPY_READ_BUFFER, 0, size, out);
             return glGetError() == GL_NO_ERROR;

@@ -129,5 +129,10 @@ namespace yr::gpuprofile {
     }
 
     extern const Backend VULKAN_BACKEND;
-    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, false };
+#if defined(__ANDROID__)
+    constexpr bool TILED = true;    // android GPU 는 타일 방식(spec-29 GT ②b — 결과에 표시)
+#else
+    constexpr bool TILED = false;
+#endif
+    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, TILED };
 }
