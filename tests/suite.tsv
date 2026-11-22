@@ -55,22 +55,22 @@ gpu	depthpyramid	256x144	3	0	0	0	-	-	-	블록이 CPU 기준과 텍셀마다 맞�
 gpu	depthpyramid_nearest	256x144	3	0	0	0	-	-	block=depthpyramid,env=YR_DEPTHPYRAMID=nearest	NEAREST 판(RT4e): 블록이 CPU 최대 피라미드와 텍셀마다 맞춤
 gpu	ssao	256x144	1,5,6,7	0.005	0	0	-	-	-	R8 한 단계(0.0044) 차가 d3d11·gl3 에 600~900 px(삼각함수·sqrt 드라이버 차, d3d12 는 0) — 0.005(사용자 2026-11-15); 블록이 CPU 기준(3/255 넘음 ≤ 0.1 %)도 봄
 gpu	ssaolit	256x144	8	0.0025	0	0	-	-	-	forward AO 판(RT4d-b): 블록이 같은 프레임의 켬·끔으로 가림 × 간접광을 봄; d3d11·gl3 가 최대 0.00244(R8 가림 한 단계 × 간접광, ssao 와 같은 차) — 0.0025(사용자 2026-11-15)
-gpu	ssaolit_deferred	256x144	8	0.0025	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred,notimpl=webgpu	deferred ScreenSpaceComposite(반구), webgpu 는 건너뜀(깊이를 보통 텍스처로 못 읽음); 허용 차는 ssaolit 과 같음
+gpu	ssaolit_deferred	256x144	8	0.0025	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred	deferred ScreenSpaceComposite(반구); 허용 차는 ssaolit 과 같음
 gpu	ssaolit_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=forward_probe,android_tol:0.0025	forward 프로브+AO 판, d3d11·gl3 는 건너뜀(RAY_QUERY 없음 — 그림이 다른 것이 정상); d3d12 가 최대 0.000244(half float 한 칸, 5 px) — 0.0005(사용자 2026-11-15)
-gpu	ssaolit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred_probe,notimpl=webgpu,android_tol:0.0025	deferred 프로브 합성(ProbeIndirectLighting 자리), d3d11·gl3 는 건너뜀; d3d12 가 최대 0.000244(10 px) — 0.0005(사용자 2026-11-15)
+gpu	ssaolit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssaolit,env=YR_SSAOLIT=deferred_probe,android_tol:0.0025	deferred 프로브 합성(ProbeIndirectLighting 자리), d3d11·gl3 는 건너뜀; d3d12 가 최대 0.000244(10 px) — 0.0005(사용자 2026-11-15)
 gpu	ssr	256x144	1,8	0.001	0	0	-	-	-	SSR 노드(RT4e-a): 블록이 CPU 광선 기준으로 맞은 픽셀을 봄(history = 픽셀 번호 무늬); d3d12 최대 0.00098·d3d11·gl3 0.00049(반정밀도 한 칸 — 가장자리·거칠기 섞기) — 0.001(사용자 2026-11-19)
 gpu	ssrlit	256x144	8	0.0005	0	0	-	-	-	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
-gpu	ssrlit_deferred	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred,notimpl=webgpu,android_tol:0.002	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	ssrlit_deferred	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred,android_tol:0.002	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	ssrlit_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=forward_probe,android_tol:0.002	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸), d3d11·gl3 는 건너뜀(RAY_QUERY 없음) — 0.0005(사용자 2026-11-20)
-gpu	ssrlit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_probe,notimpl=webgpu,android_tol:0.002	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸), d3d11·gl3 는 건너뜀(RAY_QUERY 없음) — 0.0005(사용자 2026-11-20)
+gpu	ssrlit_deferred_probe	256x144	8	0.0005	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_probe,android_tol:0.002	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; 세 백엔드 최대 0.00049(반정밀도 한 칸), d3d11·gl3 는 건너뜀(RAY_QUERY 없음) — 0.0005(사용자 2026-11-20)
 gpu	ssrlit_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=forward_ao	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
-gpu	ssrlit_deferred_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_ao,notimpl=webgpu	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
+gpu	ssrlit_deferred_ao	256x144	8	0.004	0	0	-	-	block=ssrlit,env=YR_SSRLIT=deferred_ao	SSR 읽는 쪽(RT4e-b): 블록이 같은 프레임의 켬·끔으로 반사 항을 봄; d3d11·gl3 최대 0.0039(R8 가림 한 단계 × (반구 × 기본색 + F × 대체)) — 0.004(사용자 2026-11-20)
 gpu	contactshadow	256x144	2	0	0	0	-	-	-	접촉 그림자 노드(RT4f): 블록이 CPU 걷기로 채널마다 마스크를 봄; 세 백엔드 차 0 — 0(사용자 2026-11-20)
 gpu	contactlit	256x144	8	0.0005	0	0	-	-	-	접촉 그림자 읽는 쪽(RT4f): 블록이 같은 프레임의 켬·끔·마스크로 켬 = 마스크 × 끔 을 봄; 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
-gpu	contactlit_deferred	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred,notimpl=webgpu,android_tol:0.001	접촉 그림자 읽는 쪽(RT4f, deferred 나눈 조명 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_deferred	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred,android_tol:0.001	접촉 그림자 읽는 쪽(RT4f, deferred 나눈 조명 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	contactlit_probe	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_probe	접촉 그림자 읽는 쪽(RT4f, 프로브 판), d3d11·gl3 는 건너뜀(RAY_QUERY 없음); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	contactlit_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_ao	접촉 그림자 읽는 쪽(RT4f, AO+접촉 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
-gpu	contactlit_deferred_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred_ao,notimpl=webgpu,android_tol:0.001	접촉 그림자 읽는 쪽(RT4f, deferred 접촉 조명 + 합성); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	contactlit_deferred_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred_ao,android_tol:0.001	접촉 그림자 읽는 쪽(RT4f, deferred 접촉 조명 + 합성); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	contactlit_ao_ssr	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_ao_ssr	접촉 그림자 읽는 쪽(RT4f, AO+SSR+접촉 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	framestats	-	-	0	0	0	-	-	manual	--show 로 돌려야 함(vsync 시간)
 gpu	mesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-

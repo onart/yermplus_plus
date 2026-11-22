@@ -15,7 +15,7 @@
 //           반구 길    켬 = 끔 − [(1 − 가림) × 반구(n) × 기본색] + F × (반사 rgb + (1 − a) × 대체 × [가림])
 //           프로브 길  a ≥ 0.999 인 픽셀은 켬 = 끔 + F × 반사 rgb(대체 항이 0 — 프로브 대체는 CPU 가 모름), 그 밖은 켬 ≥ 끔.
 //         차 > 0.006 + 0.004 × max(|끔|, |기준|) 인 픽셀이 0.1 % 이하면 맞음. 뜻: a > 0.5 이고 켬 − 끔 > 0.05(G) 인 픽셀이 500 이상.
-//   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서, deferred 는 WebGPU 에서 notImplemented(ssaolit 과 같음).
+//   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서(ssaolit 과 같음).
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_array.h"
@@ -99,12 +99,6 @@ namespace yr {
                 if (!probes && !withAo && std::strcmp(m, "forward") != 0 && std::strcmp(m, "deferred") != 0) { YR_LOG("[ssrlit] unknown YR_SSRLIT=%s\n", m); return false; }
                 YR_LOG("[ssrlit] mode %s\n", m);
                 if (!Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::COLOR_TARGET)) { YR_LOG("[ssrlit] RG16_FLOAT is not a color target here\n"); return false; }
-                if (deferred && std::strcmp(backendName(), "webgpu") == 0) {
-                    YR_LOG("[ssrlit] deferred skipped on webgpu (depth as a plain texture)\n");
-                    GpuTest::notImplemented("webgpu_depth_texture");
-                    skipped = true;
-                    return true;
-                }
                 const LitIndirectMode indirectMode = probes ? LitIndirectMode::PROBES : LitIndirectMode::AMBIENT;
                 if (probes) {
                     if (!probe.create(ProbeGIOptions())) {

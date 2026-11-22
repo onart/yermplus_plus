@@ -16,7 +16,7 @@
 //           프로브 길  v = 1 이면 켬 = 끔(같은 허용), v = 0 이면 켬 ≤ 끔 + 0.002(직접광만 빠짐 — 간접광은 CPU 가 모름).
 //         뜻: v = 0 이고 끔 G > 0.05 이고 끔 − 켬 > 0.03 인 픽셀이 100 이상, 채널 0 이 아닌 채널은 모두 1.
 //   알려진 빈틈 빛에 그림자 칸이 없어 yrShadow 의 칸 수 & 7(접촉 채널 비트 거르기)은 보지 않음(돌연변이 C11, 사용자 2026-11-20).
-//   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서, deferred 는 WebGPU 에서 notImplemented(ssrlit 과 같음).
+//   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서(ssrlit 과 같음).
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_array.h"
@@ -93,12 +93,6 @@ namespace yr {
                 if (!probes && !withAo && std::strcmp(m, "forward") != 0 && std::strcmp(m, "deferred") != 0) { YR_LOG("[contactlit] unknown YR_CONTACTLIT=%s\n", m); return false; }
                 YR_LOG("[contactlit] mode %s\n", m);
                 if (!Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::COLOR_TARGET)) { YR_LOG("[contactlit] RG16_FLOAT is not a color target here\n"); return false; }
-                if (deferred && std::strcmp(backendName(), "webgpu") == 0) {
-                    YR_LOG("[contactlit] deferred skipped on webgpu (depth as a plain texture)\n");
-                    GpuTest::notImplemented("webgpu_depth_texture");
-                    skipped = true;
-                    return true;
-                }
                 const LitIndirectMode indirectMode = probes ? LitIndirectMode::PROBES : LitIndirectMode::AMBIENT;
                 if (probes) {
                     if (!probe.create(ProbeGIOptions())) {

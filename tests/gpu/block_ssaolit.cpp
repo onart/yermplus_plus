@@ -16,7 +16,7 @@
 //           프로브 길 켬 = 가림 × 끔(빛·방출이 없어 끔 = 프로브 간접광 뿐 — deferred 는 누적의 반구 환경광이 상쇄됨).
 //         차 > 0.004 + 0.003 × |끔| 인 픽셀이 0.1 % 이하면 맞음(RGBA16F 반올림·G 버퍼 법선 12비트). 뜻: 가림 < 0.8 인 픽셀 중 끔 − 켬 > 0.01 이
 //         100 px 이상(가림이 실제로 어둡게 함).
-//   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서, deferred 는 WebGPU 에서(깊이를 보통 텍스처로 못 읽음 — yr_lit.h) 로그만 남기고 통과합니다.
+//   건너뜀 프로브 길은 RAY_QUERY·프로브가 없는 백엔드에서 로그만 남기고 통과합니다.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_array.h"
@@ -95,12 +95,6 @@ namespace yr {
                 if (!deferred && !probes && std::strcmp(m, "forward") != 0) { YR_LOG("[ssaolit] unknown YR_SSAOLIT=%s\n", m); return false; }
                 YR_LOG("[ssaolit] mode %s\n", m);
                 if (!Graphics::supportsFormat(TextureFormat::RG16_FLOAT, FormatUsage::COLOR_TARGET)) { YR_LOG("[ssaolit] RG16_FLOAT is not a color target here\n"); return false; }
-                if (deferred && std::strcmp(backendName(), "webgpu") == 0) {
-                    YR_LOG("[ssaolit] deferred skipped on webgpu (depth as a plain texture)\n");
-                    GpuTest::notImplemented("webgpu_depth_texture");   // 깊이를 보통 텍스처로 읽는 길이 WebGPU 에 아직 없음(yr_lit.h)
-                    skipped = true;
-                    return true;
-                }
                 const LitIndirectMode indirectMode = probes ? LitIndirectMode::PROBES : LitIndirectMode::AMBIENT;
                 if (probes) {
                     if (!probe.create(ProbeGIOptions())) {

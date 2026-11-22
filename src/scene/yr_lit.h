@@ -120,7 +120,7 @@
 //             (프로브 확산 − G 버퍼 쓰기가 넣은 반구 환경광) × 기본색 을 새 타깃에 씁니다(HDR 판만). 세트 1 은 보기의 프로브 판
 //             (View3D::probeViewSet — 보기에 setProbeGI)이고 없으면 그리지 않습니다. 셰이더 deferred_probe.frag(정점 deferred_lighting.vert).
 //             조명 셰이더 변형(클러스터 등)과 무관하게 하나이고, 사용자 deferred 조명 셰이더와도 씁니다. 깊이를 보통 텍스처로 읽으므로
-//             WebGPU 는 아직 안 됩니다(세트 생성 실패 — 후반에 손봄).
+//             (texelFetch 만) 셰이더가 `#pragma yr_depth_load` 로 그 배열을 표시합니다 — WebGPU 는 그 자리를 unfilterable-float 로 묶음.
 //   화면 공간 합성 ScreenSpaceComposite(spec-09c RT4d·RT4e): deferred 에서 화면 공간 효과(SSAO·SSR)를 누적에 합치는 전체 화면 패스. 사슬을 프로브
 //             가산과 같이 나눕니다: G 버퍼·조명 사슬(누적·기본색·법선·깊이 — 효과 입력이면 모션도, SSR 이면 첨부 3(금속도)도 — sampledAfter·STORE)
 //             → AmbientOcclusion·(피라미드 →) ScreenSpaceReflection → 이 패스(보통 패스, 같은 크기의 HDR 색 타깃 하나) → 톤 매핑. 사슬 텍스처와

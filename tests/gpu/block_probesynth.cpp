@@ -163,10 +163,8 @@ namespace yr {
                     pass.bindPipeline(blitPipe);
                     pass.bindSet(0, blitSet);
                     pass.draw(&blitQuad);
-                    if (deferredOn) {
-                        pass.bindSet(0, deferredBlitSet);
-                        pass.draw(&deferredQuad);
-                    }
+                    pass.bindSet(0, deferredBlitSet);
+                    pass.draw(&deferredQuad);
                 }
             }
 
@@ -200,7 +198,7 @@ namespace yr {
                            good ? "" : "  <-- over");
                     ok = ok && good;
                 }
-                for (uint32_t region = 0; region < (deferredOn ? 2u : 1u) && probesOn; ++region) {   // 0 forward, 1 deferred
+                for (uint32_t region = 0; region < 2u && probesOn; ++region) {   // 0 forward, 1 deferred
                     const uint32_t ox = region == 0 ? PX : DX;
                     int worst = 0;
                     uint32_t wx = 0, wy = 0, over = 0;
@@ -424,13 +422,7 @@ namespace yr {
                     if (!blitQuad) { YR_LOG("[probesynth] blit mesh\n"); return false; }
                 }
 
-                // deferred 길: G 버퍼·조명 사슬 → ProbeIndirectLighting(보통 패스). WebGPU 는 깊이를 보통 텍스처로 못 읽어 아직 없음(yr_lit.h)
-                deferredOn = std::strcmp(backendName(), "webgpu") != 0;
-                if (!deferredOn) {
-                    YR_LOG("[probesynth] deferred probes skipped on webgpu (depth as a plain texture)\n");
-                    GpuTest::notImplemented("webgpu_depth_texture");   // 깊이를 보통 텍스처로 읽는 길이 WebGPU 에 아직 없음(yr_lit.h)
-                }
-                if (deferredOn) {
+                // deferred 길: G 버퍼·조명 사슬 → ProbeIndirectLighting(보통 패스)
                 scene.setAmbient(vec3(0.3f, 0.2f, 0.1f), vec3(0.1f, 0.2f, 0.3f));
                 RenderPassChainCreationOptions co;
                 co.width = PW;
@@ -503,7 +495,6 @@ namespace yr {
                     if (!deferredBlitSet || !deferredQuad) { YR_LOG("[probesynth] deferred blit\n"); return false; }
                 }
                 target.setPredecessor(2, addNode.get());
-                }
 
                 // 그래프: 선행 → 채우기 → ProbeGI(테두리) → 주 → 블록 타깃
                 probesFillNode.setPredecessor(0, preNode.get());
@@ -743,7 +734,7 @@ namespace yr {
             ComputeGraph fillNode;
             Mesh quads[PLACE_COUNT];
             // 프로브 부분
-            bool probesOn = false, probesSkipOk = false, deferredOn = false;
+            bool probesOn = false, probesSkipOk = false;
             Scene3D<> scene;
             View3D view;
             Transform3D<> cam, planeT;
