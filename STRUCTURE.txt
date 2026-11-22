@@ -144,8 +144,8 @@ node FRAME_STATS
   test  unit/framestats gpu/framestats
 
 node GPU_PROFILE
-  what  GPU 측정 고리(spec-29 GT): 빌드 스위치·노드 이름·구간 API·모듈 올리기·Context::gpuProfile/setGpuProfile, 모듈 경계 꼴
-  needs GFX LOG TIME CONTAINERS
+  what  GPU 측정 고리(spec-29 GT): 빌드 스위치·노드 이름·구간 API·모듈 올리기·Context::gpuProfile/setGpuProfile, 모듈 경계 꼴, 디버그 이름 질의, Debug Parameter 표(GpuProfileParams)
+  needs GFX LOG TIME CONTAINERS DEBUG_PARAM
   file  src/core/yr_gpu_profile.h src/core/yr_gpu_profile.cpp src/core/yr_gpu_profile_abi.h
   test  unit/gpuprofile gpu/gpuprofile
 
