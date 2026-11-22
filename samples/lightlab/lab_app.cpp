@@ -13,6 +13,7 @@
 #include "../../src/core/yr_debug_param.h"
 #include "../../src/core/yr_debug_param_enum.h"
 #include "../../src/core/yr_gfx.h"
+#include "../../src/core/yr_gpu_profile.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_mesh_asset.h"
 #include "../../src/core/yr_model_asset.h"
@@ -296,6 +297,9 @@ namespace yr::lab {
             ui::Renderer renderer;
             ui::DrawList list;
             DebugParamView paramView;
+            GpuProfileParams gpuParams;   // GPU 측정 표(spec-29 GT ④a — Debug Parameter 의 "GPU" 묶음, 「측정」 체크로 켬)
+            String gpuLine;               // 겹침 둘째 줄(1 초마다)
+            int64_t gpuLineFrame = -1000000;
             ui::Element* panel = nullptr;
             ui::Text* overlay = nullptr;
             String overlayText;
@@ -1607,6 +1611,34 @@ namespace yr::lab {
                 }
             }
 
+            /// 겹침 둘째 줄: "GPU 2.31 ms | gbuffer 0.80 · lighting 0.62 · …"(노드 줄만, 큰 순 다섯), 타일이면 「타일 — 참고」, 못 재면 까닭.
+            static String gpuOverlayLine() {
+                const GpuProfile p = Context::gpuProfile();
+                char buf[256];
+                if (p.reason == GfxReason::GPU_PROFILE_DISABLED) { return String("GPU 측정 꺼짐 (Debug Parameter GPU/측정)"); }
+                if (p.reason != GfxReason::NONE) {
+                    std::snprintf(buf, sizeof(buf), "GPU 없음 (까닭 %u)", unsigned(p.reason));
+                    return String(buf);
+                }
+                const GpuProfileEntry* top[5] = {};
+                float total = 0;
+                for (const GpuProfileEntry& e : p.entries) {
+                    if (e.scope) { continue; }
+                    total += e.averageMs;
+                    for (uint32_t k = 0; k < 5; ++k) {   // 큰 순 다섯 칸에 끼워 넣기
+                        if (top[k] && top[k]->averageMs >= e.averageMs) { continue; }
+                        for (uint32_t m = 4; m > k; --m) { top[m] = top[m - 1]; }
+                        top[k] = &e;
+                        break;
+                    }
+                }
+                int n = std::snprintf(buf, sizeof(buf), "GPU %.2f ms%s |", double(total), p.tiled ? " (타일 — 참고)" : "");
+                for (uint32_t k = 0; k < 5 && top[k] && n > 0 && size_t(n) < sizeof(buf); ++k) {
+                    n += std::snprintf(buf + n, sizeof(buf) - size_t(n), "%s %s %.2f", k ? " ·" : "", top[k]->name, double(top[k]->averageMs));
+                }
+                return String(buf);
+            }
+
             void updateOverlay() {
                 // 한 줄: 백엔드·해상도·vsync | fps·평균 프레임 시간(대기 뺌)·대기·최대·백분위 90·99(최근 1 초 창)·펜스(잰 백엔드만) | 길
                 const FrameStats fs = Context::frameStats();
@@ -1630,6 +1662,14 @@ namespace yr::lab {
                 std::snprintf(line, sizeof(line), "%s %ux%u vsync %s | %.1f fps %.2f ms (wait %.2f, max %.2f, p90 %.2f, p99 %.2f%s) | %s",
                     backendName(), built.width, built.height, vsync ? "on" : "off", fs.fps, fs.frameTime.nanoseconds() / 1e6, fs.waitTime.nanoseconds() / 1e6,
                     fs.maxFrameTime.nanoseconds() / 1e6, fs.p90FrameTime.nanoseconds() / 1e6, fs.p99FrameTime.nanoseconds() / 1e6, fence, path);
+                // 둘째 줄: GPU 합계 + 큰 순 노드 다섯(spec-29 GT ④a — 전부는 Debug Parameter 「GPU」 표). fps 쯤이 1 초라 프레임 수로 거름
+                const int64_t frameNow = Context::frameSN;
+                if (frameNow - gpuLineFrame >= int64_t(fs.fps > 1 ? fs.fps : 60)) {
+                    gpuLineFrame = frameNow;
+                    gpuLine = gpuOverlayLine();
+                }
+                std::strncat(line, "\n", sizeof(line) - std::strlen(line) - 1);
+                std::strncat(line, gpuLine.cStr(), sizeof(line) - std::strlen(line) - 1);
                 if (overlayText.view() != StringView(line)) {
                     overlayText = line;
                     overlay->setText(overlayText.view());
@@ -1706,6 +1746,7 @@ namespace yr::lab {
                 if (builtOk && built.shadow == LabShadow::SHADOW_MAP) { cascades(); }
                 if (builtOk && built.taa) { tone.setSource(&taa.output()); }   // 이번 실행이 그릴 TAA 결과(번갈아)
                 updateOverlay();
+                gpuParams.update();
                 paramView.update();
                 root.setTarget(ui::Rect{ 0, 0, float(pw), float(ph) });
                 root.update();

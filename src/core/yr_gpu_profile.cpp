@@ -1,8 +1,10 @@
 #include "yr_gpu_profile.h"
 #include "yr_app.h"
+#include "yr_debug_param.h"
 #include "yr_log.h"
 #include "yr_time.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -216,5 +218,78 @@ namespace yr {
     void Context::setGpuProfile(bool) {}
 
     GfxReason Context::gpuDebugNames() { return GfxReason::GPU_PROFILE_BUILD_OFF; }
+#endif
+
+    // ---- Debug Parameter 표(④a) ----
+#if YR_GPU_PROFILE && YR_DEBUG_PARAM
+    namespace {
+        constexpr const char* VALUE_LOCK = "측정 값(보기만)";
+
+        /// 글 칸 하나를 등록(처음)하거나 바꿈. 처음이면 잠금.
+        void showText(const String& path, const String& text, int order) {
+            const Path key(path.view());
+            const String now = DebugParam::get<String, UiText>(key, text, order);
+            if(now.view() != text.view()) DebugParam::request<String>(key, text);
+            DebugParam::lock(key, VALUE_LOCK);
+        }
+    }
+
+    GpuProfileParams::GpuProfileParams(StringView g) : group(g) {}
+
+    GpuProfileParams::~GpuProfileParams() {
+        for(const String& p : shown) DebugParam::drop(Path(p.view()));
+        for(const char* leaf : { "측정", "상태", "합계" }) DebugParam::drop(Path((group + "/" + leaf).view()));
+    }
+
+    void GpuProfileParams::update() {
+        const bool want = DebugParam::get<bool, UiCheck>(Path((group + "/측정").view()), gState.loaded && gState.enabled, 0);
+        if(gState.loaded && want != gState.enabled) Context::setGpuProfile(want);
+        const int64_t now = (TimePoint::now() - Context::startTime).nanoseconds();
+        if(lastNs != INT64_MIN && now - lastNs < 1000000000) return;   // 1 초마다
+        lastNs = now;
+
+        const GpuProfile p = Context::gpuProfile();
+        char line[128];
+        if(p.reason != GfxReason::NONE) std::snprintf(line, sizeof(line), "없음 (까닭 %u)", unsigned(p.reason));
+        else std::snprintf(line, sizeof(line), "%s", p.tiled ? "켬 — 타일, 참고" : "켬");
+        showText(group + "/상태", String(line), 1);
+
+        // 노드 줄을 큰 순으로(구간 줄은 노드 뒤에 같은 차례로 섞임 — 이름으로 알아봄)
+        Array<const GpuProfileEntry*> rows;
+        float total = 0;
+        for(const GpuProfileEntry& e : p.entries) {
+            rows.pushBack(&e);
+            if(!e.scope) total += e.averageMs;
+        }
+        for(size_t i = 1; i < rows.size(); ++i) {   // 삽입 정렬(줄 수가 작음)
+            const GpuProfileEntry* x = rows[i];
+            size_t j = i;
+            for(; j > 0 && rows[j - 1]->averageMs < x->averageMs; --j) rows[j] = rows[j - 1];
+            rows[j] = x;
+        }
+        std::snprintf(line, sizeof(line), "%.3f ms", double(total));
+        showText(group + "/합계", String(line), 2);
+
+        Array<String> next;
+        int order = 10;
+        for(const GpuProfileEntry* e : rows) {
+            String name(e->name);
+            for(size_t i = 0; i < name.size(); ++i) if(name[i] == '/') name[i] = '|';   // 경로 성분 안에 '/' 가 못 들어감
+            const String path = group + "/노드/" + name;
+            std::snprintf(line, sizeof(line), "%.3f ms (last %.3f)", double(e->averageMs), double(e->lastMs));
+            showText(path, String(line), order++);
+            next.pushBack(path.clone());
+        }
+        for(const String& old : shown) {
+            bool kept = false;
+            for(const String& n : next) kept = kept || n.view() == old.view();
+            if(!kept) DebugParam::drop(Path(old.view()));
+        }
+        shown = static_cast<Array<String>&&>(next);
+    }
+#else
+    GpuProfileParams::GpuProfileParams(StringView) {}
+    GpuProfileParams::~GpuProfileParams() {}
+    void GpuProfileParams::update() {}
 #endif
 }

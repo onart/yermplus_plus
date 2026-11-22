@@ -12,7 +12,9 @@
 //   재는 단위    패스 그래프 노드마다 자동 앞뒤 자국(이름 = GfxGraph::setDebugName, 없으면 종류 자리표 "pass"·"present" 등) +
 //               앱 구간 GpuScope(기록 중인 RenderPass 안). 이름이 같은 것은 한 줄로 묶습니다.
 //   읽기         프레임 슬롯 링으로 몇 프레임 늦게(멈추지 않음). 값은 최근 1 초 창 평균 + 마지막 값(ms).
-//   백엔드       ① Vulkan(timestamp query). 나머지 백엔드는 ② 까지 「없음」(NOT_IMPLEMENTED).
+//   백엔드       Vulkan·D3D11·D3D12·GL(win), Vulkan·GLES(android), WebGL·WebGPU(웹 — 모듈 정적 연결). 못 하면 「없음」 + 까닭.
+//   디버그 이름  핸들 setDebugName·노드 이름 → 원래 핸들 이름·패스 표시(③), Context::gpuDebugNames 가 못 하는 까닭.
+//   보이기       GpuProfileParams — 결과를 Debug Parameter 표(묶음 하나)에 내고 「측정」 체크로 켬/끔(④a).
 
 #include "yr_gfx.h"
 #include "yr_gfx_pass.h"
@@ -38,6 +40,26 @@ namespace yr {
         GpuScope& operator=(const GpuScope&) = delete;
     private:
         RenderPass& pass;
+    };
+
+    /// 측정 결과를 Debug Parameter 표에 냅니다(spec-29 GT ④a). 앱이 멤버로 두고 update() 를 프레임마다(tick) 부릅니다. 묶음 group 아래:
+    ///   측정   체크(UiCheck) — 바꾸면 Context::setGpuProfile(처음 값은 지금 상태 — 환경 변수 YR_GPU_PROFILE=1 이면 켜짐)
+    ///   상태   글 — "켬"·"켬 — 타일, 참고"·"없음 (까닭 N)"
+    ///   합계   글 — 노드 줄 평균의 합(ms)
+    ///   노드/<이름>   글 — "1.23 ms (last 1.20)", 큰 순(구간 이름의 '/' 는 '|' 로 — 경로 성분 안에 못 들어감)
+    /// 글 칸은 잠가 둡니다(보기만). 1 초마다 갱신하고, 사라진 노드의 칸은 내립니다. 버리면 묶음의 칸을 모두 내립니다.
+    /// 빌드 스위치 YR_GPU_PROFILE 이나 YR_DEBUG_PARAM 이 꺼지면 아무것도 하지 않습니다.
+    class GpuProfileParams {
+    public:
+        explicit GpuProfileParams(StringView group = "GPU");
+        ~GpuProfileParams();
+        GpuProfileParams(const GpuProfileParams&) = delete;
+        GpuProfileParams& operator=(const GpuProfileParams&) = delete;
+        void update();
+    private:
+        String group;
+        Array<String> shown;       // 지금 표에 있는 노드 칸 경로
+        int64_t lastNs = INT64_MIN;
     };
 
     namespace detail {

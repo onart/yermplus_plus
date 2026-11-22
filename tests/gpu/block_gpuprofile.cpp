@@ -6,13 +6,16 @@
 //     GLES·WebGL·WebGPU(통계 질의가 없음)는 PIPELINE_STATISTICS, 구간 줄은 GPU_PROFILE_SCOPE_STATS. 타일 표시(②b)는 android 만 켜짐.
 //     웹(②c): 패스 안 시각이 없어 구간 줄이 없어야 함(모듈이 GPU_PROFILE_SCOPE_IN_PASS 로 한 번 알림 — 노드 줄만).
 //   디버그 이름(③): 사슬·샘플러·유니폼 버퍼에 setDebugName, Context::gpuDebugNames 가 단 백엔드(③a vulkan, ③b d3d11·d3d12·gl3, ③c gles3·webgpu)는 NONE,
-//     WebGL 은 GPU_DEBUG_NAMES. 이름을 단 채 검증 오류가 없어야 함(로그의 "Vulkan error"·"D3D1x ERROR"·GL 디버그 메시지를 셈).
+//     WebGL 은 GPU_DEBUG_NAMES.
+//   Debug Parameter 표(④a): GpuProfileParams 를 한 번 update 하면 묶음에 "상태"(켬…)·"노드/gp_target"("… ms (last …)") 글이 있고,
+//     버리면 칸이 내려감(Debug Parameter 스위치가 켜진 판만). 이름을 단 채 검증 오류가 없어야 함(로그의 "Vulkan error"·"D3D1x ERROR"·GL 디버그 메시지를 셈).
 //     아직 못 재는 백엔드: 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
 //   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_gfx.h"
 #include "../../src/core/yr_gfx_pass.h"
+#include "../../src/core/yr_debug_param.h"
 #include "../../src/core/yr_gpu_profile.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_time.h"
@@ -156,6 +159,24 @@ namespace yr {
                 const float intervalMs = recordsAtDone ? float((finished - started).nanoseconds() / 1.0e6) / float(recordsAtDone) : 0;
                 YR_LOG("[gpuprofile] node sum %.4f ms, frame interval %.4f ms\n", nodeSum, intervalMs);
                 if(intervalMs > 0 && nodeSum > intervalMs) { YR_LOG("[gpuprofile] node sum is longer than a frame\n"); ok = false; }
+#if YR_DEBUG_PARAM
+                {   // Debug Parameter 표(④a)
+                    {
+                        GpuProfileParams table("gp_table");
+                        table.update();
+                        const String state = DebugParam::get<String, UiText>("gp_table/상태", String("absent"));
+                        const String node = DebugParam::get<String, UiText>("gp_table/노드/gp_target", String("absent"));
+                        YR_LOG("[gpuprofile] table: 상태 \"%s\", 노드/gp_target \"%s\"\n", state.cStr(), node.cStr());
+                        if(std::strncmp(state.cStr(), "켬", std::strlen("켬")) != 0 || !std::strstr(node.cStr(), " ms (last ")) {
+                            YR_LOG("[gpuprofile] table rows wrong\n");
+                            ok = false;
+                        }
+                    }
+                    const String gone = DebugParam::get<String, UiText>("gp_table/노드/gp_target", String("absent"));
+                    if(gone.view() != StringView("absent")) { YR_LOG("[gpuprofile] table row not dropped (%s)\n", gone.cStr()); ok = false; }
+                    DebugParam::drop("gp_table/노드/gp_target");
+                }
+#endif
                 return ok;
             }
 
