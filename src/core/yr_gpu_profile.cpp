@@ -132,11 +132,15 @@ namespace yr {
 #       pragma warning(disable: 4996)   // getenv: 읽기만
 #   endif
             const char* env = std::getenv("YR_GPU_PROFILE");
+            const char* compareEnv = std::getenv("YR_GPU_PROFILE_COMPARE");
 #   if defined(_MSC_VER)
 #       pragma warning(pop)
 #   endif
             gState.enabled = env && std::strcmp(env, "1") == 0;
             if(gState.hooks.setEnabled) gState.hooks.setEnabled(gState.enabled);
+            if(compareEnv && (std::strcmp(compareEnv, "1") == 0 || std::strcmp(compareEnv, "2") == 0) && gState.hooks.setCompare) {
+                gState.hooks.setCompare(uint32_t(compareEnv[0] - '0'));
+            }
         }
 
         void unloadGpuProfileModule() {
@@ -192,6 +196,8 @@ namespace yr {
         const uint32_t n = gState.hooks.query(buf, CAPACITY, &reason, &tiled);
         r.reason = static_cast<GfxReason>(reason);
         r.tiled = tiled != 0;
+        if(gState.hooks.clocks) r.clockReason = static_cast<GfxReason>(gState.hooks.clocks(&r.gpuClockMHz, &r.memoryClockMHz));
+        else r.clockReason = GfxReason::GPU_PROFILE_CLOCK;
         r.entries.reserve(n);
         for(uint32_t i = 0; i < n && i < CAPACITY; ++i) r.entries.pushBack(buf[i]);
         return r;
@@ -201,6 +207,10 @@ namespace yr {
         if(!gState.loaded) return;
         gState.enabled = on;
         if(gState.hooks.setEnabled) gState.hooks.setEnabled(on);
+    }
+
+    void Context::setGpuProfileCompare(GpuProfileCompare mode) {
+        if(gState.loaded && gState.hooks.setCompare) gState.hooks.setCompare(uint32_t(mode));
     }
 
     GfxReason Context::gpuDebugNames() {
@@ -216,6 +226,8 @@ namespace yr {
     }
 
     void Context::setGpuProfile(bool) {}
+
+    void Context::setGpuProfileCompare(GpuProfileCompare) {}
 
     GfxReason Context::gpuDebugNames() { return GfxReason::GPU_PROFILE_BUILD_OFF; }
 #endif
@@ -251,6 +263,8 @@ namespace yr {
         const GpuProfile p = Context::gpuProfile();
         char line[128];
         if(p.reason != GfxReason::NONE) std::snprintf(line, sizeof(line), "없음 (까닭 %u)", unsigned(p.reason));
+        else if(p.clockReason == GfxReason::NONE) std::snprintf(line, sizeof(line), "켬 — 비교 판, 클럭 %.0f / 메모리 %.0f MHz%s", double(p.gpuClockMHz),
+                                                                double(p.memoryClockMHz), p.tiled ? " — 타일, 참고" : "");
         else std::snprintf(line, sizeof(line), "%s", p.tiled ? "켬 — 타일, 참고" : "켬");
         showText(group + "/상태", String(line), 1);
 

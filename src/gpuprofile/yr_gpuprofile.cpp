@@ -38,12 +38,18 @@ namespace yr::gpuprofile {
             uint32_t reason = uint32_t(GfxReason::NOT_IMPLEMENTED);   // 장치가 오기 전·이 백엔드는 아직
             uint32_t statsReason = uint32_t(GfxReason::PIPELINE_STATISTICS);
             std::atomic<bool> enabled{ false };
+            uint32_t compare = 0;         // 비교 판(0 끔·1 프레임·2 노드)
+            bool clockTried = false, clockOk = false, clockLogged = false;
+            bool clockSampledThisFrame = false;   // 이 프레임에 present 앞에서 클럭을 읽고 비움
+            struct ClockSample { int64_t t; float gpu, mem; } clockSamples[SAMPLES];
+            uint32_t clockHead = 0, clockCount = 0;
+            char clockLine[200] = {};     // 클럭 열기 로그 — 장치 전(환경 변수로 켬)이면 장치가 올 때 냄
             FrameSlot slots[RING];
             uint32_t current = 0;         // 기록 중인 칸
             uint64_t frame = 0;
             NameTable names[MAX_NAMES];
             uint32_t nameCount = 0;
-            bool warnedNodes = false, warnedScopes = false, warnedNames = false, warnedDrop = false, warnedScopeBackend = false;
+            bool warnedNodes = false, warnedScopes = false, warnedNames = false, warnedDrop = false, warnedScopeBackend = false, warnedCompare = false;
         };
         State* g = nullptr;   // 진입 때 만듦(큰 표 — 정적 초기화 순서 걱정 없이)
 
@@ -105,6 +111,57 @@ namespace yr::gpuprofile {
             n->last = ms;
         }
 
+        // ---- 비교 판 ----
+        bool compareOn() { return g->compare && g->be && g->be->drain && g->be->readSpan; }
+
+        void warnCompare() {
+            if(!g->compare || !g->be || (g->be->drain && g->be->readSpan) || g->warnedCompare) return;
+            char line[160];
+            std::snprintf(line, sizeof(line), "%s: compare mode is not supported; ignored", g->be->name);
+            log(line);
+            g->warnedCompare = true;
+        }
+
+        void sampleClock() {
+            if(!g->clockOk) return;
+            float gpu = 0, mem = 0;
+            if(!clock::read(&gpu, &mem)) return;
+            auto& c = g->clockSamples[g->clockHead];
+            c.t = g->host.nowNs ? g->host.nowNs() : 0;
+            c.gpu = gpu;
+            c.mem = mem;
+            g->clockHead = (g->clockHead + 1) % SAMPLES;
+            if(g->clockCount < SAMPLES) ++g->clockCount;
+        }
+
+        enum class Span { NONE, READY, WAIT };
+        /// "frame" 줄: 칸의 첫 노드 앞 자국 ~ present 가 아닌 마지막 노드 끝 자국, 통계는 그 노드들의 합(하나라도 못 읽으면 없음).
+        Span frameSpan(FrameSlot& s, uint32_t base, uint32_t count, float* ms, uint64_t* sum, bool* haveStats) {
+            uint32_t first = count, last = count;
+            for(uint32_t i = 0; i < count; ++i) {
+                const NodeRecord& r = s.nodes[i];
+                if(!r.resetRecorded || !r.begun || !r.ended) continue;
+                if(first == count) first = i;
+                if(r.kind != GpuProfileKind::PRESENT) last = i;
+            }
+            if(first == count || last == count) return Span::NONE;
+            if(!g->be->readSpan(firstQuery(base + first), firstQuery(base + last) + 1, ms)) return Span::WAIT;
+            *haveStats = false;
+            bool all = true;
+            for(uint32_t k = 0; k < STAT_COUNT; ++k) sum[k] = 0;
+            for(uint32_t i = first; i <= last; ++i) {
+                const NodeRecord& r = s.nodes[i];
+                if(!r.resetRecorded || !r.begun || !r.ended || r.kind == GpuProfileKind::PRESENT) continue;
+                if(!r.stats) { all = false; continue; }
+                uint64_t st[STAT_COUNT];
+                if(!g->be->readStats(base + i, st)) { all = false; continue; }
+                *haveStats = true;
+                for(uint32_t k = 0; k < STAT_COUNT; ++k) sum[k] += st[k];
+            }
+            *haveStats = *haveStats && all;
+            return Span::READY;
+        }
+
         /// 칸 하나를 읽어 봄. 다 읽었으면(또는 늦어 버릴 것만 남았으면) true.
         bool readSlot(FrameSlot& s) {
             const uint32_t base = uint32_t(&s - g->slots) * MAX_NODES;
@@ -119,6 +176,12 @@ namespace yr::gpuprofile {
                     if(!r.resetRecorded || !r.begun || !r.ended) continue;
                     if(!g->be->readMs(firstQuery(base + i), &ms)) return false;
                     if(r.stats && !g->be->readStats(base + i, stats)) return false;
+                }
+                if(s.compare) {
+                    float fms = 0;
+                    uint64_t fsum[STAT_COUNT];
+                    bool fstats = false;
+                    if(frameSpan(s, base, count, &fms, fsum, &fstats) == Span::WAIT) return false;
                 }
             }
             for(uint32_t i = 0; i < count; ++i) {
@@ -136,6 +199,13 @@ namespace yr::gpuprofile {
                     std::snprintf(full, sizeof(full), "%s/%s", r.name, r.scopeName[k]);
                     addSample(full, 1, s.endNs, sms, nullptr);
                 }
+            }
+            if(s.compare) {
+                float fms = 0;
+                uint64_t fsum[STAT_COUNT];
+                bool fstats = false;
+                static const char FRAME_NAME[NAME_BYTES] = "frame";   // 이름 칸은 NAME_BYTES 를 통째로 복사함
+                if(frameSpan(s, base, count, &fms, fsum, &fstats) == Span::READY) addSample(FRAME_NAME, 0, s.endNs, fms, fstats ? fsum : nullptr);
             }
             return true;
         }
@@ -158,6 +228,9 @@ namespace yr::gpuprofile {
             g->reason = g->be ? uint32_t(GfxReason::NONE) : reason;
             g->statsReason = g->be ? statsReason : uint32_t(GfxReason::PIPELINE_STATISTICS);
             for(FrameSlot& s : g->slots) { s.nodeCount.store(0); s.pending = false; }
+            if(g->clockLine[0] && !g->clockLogged) log(g->clockLine);   // 장치 전에 연 클럭(환경 변수)
+            g->clockLogged = g->clockLine[0] != 0;
+            warnCompare();
             char line[200];
             std::snprintf(line, sizeof(line), "device %s: %s (reason %u), pipeline statistics %s (reason %u)", host->backend ? host->backend : "?",
                           g->be ? "timestamps on" : "no timestamps", g->reason, g->be && g->statsReason == 0 ? "on" : "off", g->statsReason);
@@ -171,6 +244,35 @@ namespace yr::gpuprofile {
         }
 
         void hSetEnabled(bool on) { g->enabled.store(on); }
+
+        void hSetCompare(uint32_t mode) {
+            g->compare = mode > 2 ? 2 : mode;
+            if(g->compare && !g->clockTried) {   // 클럭 읽기는 비교 판을 처음 켤 때 한 번 엶
+                g->clockTried = true;
+                g->clockOk = clock::open(g->clockLine, sizeof(g->clockLine));
+                if(g->hostSet) { log(g->clockLine); g->clockLogged = true; }
+            }
+            warnCompare();
+        }
+
+        uint32_t hClocks(float* gpuMHz, float* memoryMHz) {
+            *gpuMHz = *memoryMHz = 0;
+            if(!g->compare || !g->clockOk || !g->clockCount) return uint32_t(GfxReason::GPU_PROFILE_CLOCK);
+            const int64_t now = g->host.nowNs ? g->host.nowNs() : 0;
+            double gs = 0, ms = 0;
+            uint32_t m = 0;
+            for(uint32_t k = 0; k < g->clockCount; ++k) {
+                const auto& c = g->clockSamples[(g->clockHead + SAMPLES - 1 - k) % SAMPLES];
+                if(now - c.t > WINDOW_NS) break;
+                gs += c.gpu;
+                ms += c.mem;
+                ++m;
+            }
+            if(!m) return uint32_t(GfxReason::GPU_PROFILE_CLOCK);
+            *gpuMHz = float(gs / m);
+            *memoryMHz = float(ms / m);
+            return 0;
+        }
 
         uint32_t hOpen(void* cmd, GpuProfileKind kind, const char* name) {
             if(!g->be || !g->enabled.load(std::memory_order_relaxed)) return GPU_PROFILE_NONE;
@@ -188,6 +290,15 @@ namespace yr::gpuprofile {
             r.begun = r.ended = r.stats = false;
             for(bool& e : r.scopeEnded) e = false;
             const uint32_t node = g->current * MAX_NODES + i;
+            if(cmd && compareOn()) {   // 비교 판: 프레임 첫 노드 앞, present 앞(클럭을 읽고), 노드 판이면 노드 앞마다 비움
+                if(i == 0) g->be->drain(cmd);
+                else if(kind == GpuProfileKind::PRESENT) {
+                    sampleClock();
+                    g->clockSampledThisFrame = true;
+                    g->be->drain(cmd);
+                }
+                else if(g->compare == 2) g->be->drain(cmd);
+            }
             r.resetRecorded = cmd != nullptr;
             if(cmd) g->be->reset(cmd, node);
             return node;
@@ -256,9 +367,16 @@ namespace yr::gpuprofile {
             if(!g->be) return;
             ++g->frame;
             FrameSlot& done = g->slots[g->current];
+            const bool cmp = compareOn();
+            if(cmp && !g->clockSampledThisFrame && done.nodeCount.load() > 0) {   // present 가 없는 프레임: 끝에서 클럭을 읽고 비움
+                sampleClock();
+                g->be->drain(nullptr);
+            }
+            g->clockSampledThisFrame = false;
             if(g->be->slotDone) g->be->slotDone(g->current);
             if(done.nodeCount.load() > 0) {
                 done.pending = true;
+                done.compare = cmp;
                 done.frame = g->frame;
                 done.endNs = g->host.nowNs ? g->host.nowNs() : 0;
             }
@@ -359,5 +477,7 @@ YR_GPUPROFILE_EXPORT bool yrGpuProfileEntry(uint32_t abi, yr::GpuProfileHooks* h
     hooks->labelEnd = hLabelEnd;
     hooks->objectName = hObjectName;
     hooks->debugNamesReason = hDebugNamesReason;
+    hooks->setCompare = hSetCompare;
+    hooks->clocks = hClocks;
     return true;
 }

@@ -32,7 +32,7 @@ namespace yr {
 
     // ---- 모듈 경계(엔진 ↔ yr_gpuprofile). 앱은 쓰지 않습니다 -------------------------------------------------------
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_PROFILE_ABI = 5;
+    inline constexpr uint32_t GPU_PROFILE_ABI = 6;
 
     /// 자국을 다는 노드 종류(이름이 없을 때 자리표로 씀).
     enum class GpuProfileKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
@@ -128,6 +128,11 @@ namespace yr {
         void (*objectName)(GpuDebugObjectType type, uint64_t handle, const char* name) = nullptr;
         /// 디버그 이름을 할 수 있으면 0, 아니면 GfxReason 값(GPU_DEBUG_NAMES 등). 장치가 생긴 뒤 뜻이 있음.
         uint32_t (*debugNamesReason)() = nullptr;
+        // ---- 비교 판(spec-29 GT, ABI 6) ----
+        /// 0 끔, 1 프레임 앞뒤에서 GPU 를 비우고 "frame" 줄(present 는 밖), 2 노드 앞마다도 비움. 못 비우는 백엔드는 무시하고 한 번 로그.
+        void (*setCompare)(uint32_t mode) = nullptr;
+        /// 비교 판의 최근 1 초 창 클럭 평균(MHz). 못 주면 0 과 GfxReason 값(GPU_PROFILE_CLOCK)을 돌려줌, 주면 0.
+        uint32_t (*clocks)(float* gpuMHz, float* memoryMHz) = nullptr;
     };
     inline constexpr uint32_t GPU_PROFILE_NONE = 0xFFFFFFFFu;
     /// 모듈이 내보내는 진입(extern "C" yrGpuProfileEntry). abi 가 다르면 false. hooks 를 채움.

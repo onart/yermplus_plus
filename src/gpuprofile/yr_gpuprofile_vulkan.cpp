@@ -29,6 +29,7 @@ namespace yr::gpuprofile {
             PFN_vkCmdBeginQuery cmdBeginQuery = nullptr;
             PFN_vkCmdEndQuery cmdEndQuery = nullptr;
             PFN_vkGetQueryPoolResults getQueryPoolResults = nullptr;
+            PFN_vkCmdPipelineBarrier cmdPipelineBarrier = nullptr;   // 비교 판
             PFN_vkSetDebugUtilsObjectNameEXT setObjectName = nullptr;
             PFN_vkCmdBeginDebugUtilsLabelEXT cmdBeginLabel = nullptr;
             PFN_vkCmdEndDebugUtilsLabelEXT cmdEndLabel = nullptr;
@@ -64,6 +65,7 @@ namespace yr::gpuprofile {
                 vk.cmdBeginQuery = reinterpret_cast<PFN_vkCmdBeginQuery>(gdpa(vk.device, "vkCmdBeginQuery"));
                 vk.cmdEndQuery = reinterpret_cast<PFN_vkCmdEndQuery>(gdpa(vk.device, "vkCmdEndQuery"));
                 vk.getQueryPoolResults = reinterpret_cast<PFN_vkGetQueryPoolResults>(gdpa(vk.device, "vkGetQueryPoolResults"));
+                vk.cmdPipelineBarrier = reinterpret_cast<PFN_vkCmdPipelineBarrier>(gdpa(vk.device, "vkCmdPipelineBarrier"));
             }
             if(!createQueryPool || !vk.destroyQueryPool || !vk.cmdResetQueryPool || !vk.cmdWriteTimestamp || !vk.cmdBeginQuery || !vk.cmdEndQuery ||
                !vk.getQueryPoolResults) {
@@ -162,6 +164,28 @@ namespace yr::gpuprofile {
         void statsEnd(void* cmd, uint32_t node, GpuProfileKind) { vk.cmdEndQuery(static_cast<VkCommandBuffer>(cmd), vk.statsPool, node); }
         bool statsFor(GpuProfileKind) { return vk.statsPool != VK_NULL_HANDLE; }
 
+        /// 비교 판: 실행 장벽(ALL_COMMANDS → ALL_COMMANDS) — 같은 큐의 앞선 제출까지 끝난 뒤에 뒤 명령이 시작(렌더 패스 밖 — open 의 cmd).
+        void drain(void* cmd) {
+            if(!cmd || !vk.cmdPipelineBarrier) return;
+            vk.cmdPipelineBarrier(static_cast<VkCommandBuffer>(cmd), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+                                  nullptr, 0, nullptr);
+        }
+
+        bool readOne(uint32_t q, uint64_t* v) {
+            uint64_t raw[2];   // 값·가용
+            const VkResult r = vk.getQueryPoolResults(vk.device, vk.pool, q, 1, sizeof(raw), raw, sizeof(raw), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if((r != VK_SUCCESS && r != VK_NOT_READY) || raw[1] == 0) return false;
+            *v = raw[0];
+            return true;
+        }
+
+        bool readSpan(uint32_t begin, uint32_t end, float* ms) {
+            uint64_t a = 0, b = 0;
+            if(!readOne(begin, &a) || !readOne(end, &b)) return false;
+            *ms = float(double((b - a) & vk.mask) * double(vk.period) / 1.0e6);
+            return true;
+        }
+
         bool readMs(uint32_t first, float* ms) {
             uint64_t raw[4];   // 값·가용 쌍 둘
             const VkResult r = vk.getQueryPoolResults(vk.device, vk.pool, first, 2, sizeof(raw), raw, 2 * sizeof(uint64_t),
@@ -193,5 +217,5 @@ namespace yr::gpuprofile {
     constexpr bool TILED = false;
 #endif
     const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, TILED, 0,
-                                     labelBegin, labelEnd, objectName, namesReason };
+                                     labelBegin, labelEnd, objectName, namesReason, drain, readSpan };
 }

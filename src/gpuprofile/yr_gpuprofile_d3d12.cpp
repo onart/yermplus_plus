@@ -22,6 +22,8 @@ namespace yr::gpuprofile {
 
         struct D12 {
             ID3D12Device* device = nullptr;
+            bool enhancedBarriers = false;   // 비교 판: 전역 장벽(ID3D12GraphicsCommandList7::Barrier)
+            void (*log)(const char*) = nullptr;   // 엔진 로그(비교 판 알림)
             ID3D12QueryHeap* ts = nullptr;
             ID3D12QueryHeap* stats = nullptr;
             ID3D12Resource* readback = nullptr;
@@ -93,6 +95,9 @@ namespace yr::gpuprofile {
             hd.Count = NODE_COUNT;
             if(SUCCEEDED(d->device->CreateQueryHeap(&hd, IID_PPV_ARGS(&d->stats)))) *statsReason = 0;
             else d->stats = nullptr;
+            D3D12_FEATURE_DATA_D3D12_OPTIONS12 o12{};
+            d->log = host.log;
+            d->enhancedBarriers = SUCCEEDED(d->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &o12, sizeof(o12))) && o12.EnhancedBarriersSupported;
             *reason = 0;
             return true;
         }
@@ -129,11 +134,36 @@ namespace yr::gpuprofile {
             }
         }
 
-        bool readMs(uint32_t first, float* ms) {
-            const uint64_t a = *tsAt(first), b = *tsAt(first + 1);
+        bool readSpan(uint32_t begin, uint32_t end, float* ms) {
+            const uint64_t a = *tsAt(begin), b = *tsAt(end);
             if(a == 0 || b == 0) return false;
             *ms = float(double(b - a) * 1000.0 / double(d->frequency));
             return true;
+        }
+
+        bool readMs(uint32_t first, float* ms) { return readSpan(first, first + 1, ms); }
+
+        /// 비교 판: 전역 장벽(SYNC_ALL → SYNC_ALL) — 장치가 enhanced barriers 를 못 하면 아무것도 안 함(그때 "frame" 은 앞 일과 겹칠 수 있음, 한 번 로그).
+        void drain(void* cmd) {
+            if(!cmd) return;
+            if(!d->enhancedBarriers) {
+                static bool warned = false;
+                if(!warned && d->log) { d->log("d3d12: no enhanced barriers; compare drains are skipped"); warned = true; }
+                return;
+            }
+            ID3D12GraphicsCommandList7* l7 = nullptr;
+            if(FAILED(static_cast<ID3D12GraphicsCommandList*>(cmd)->QueryInterface(__uuidof(ID3D12GraphicsCommandList7), reinterpret_cast<void**>(&l7)))) return;
+            D3D12_GLOBAL_BARRIER gb{};
+            gb.SyncBefore = D3D12_BARRIER_SYNC_ALL;
+            gb.SyncAfter = D3D12_BARRIER_SYNC_ALL;
+            gb.AccessBefore = D3D12_BARRIER_ACCESS_COMMON;
+            gb.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+            D3D12_BARRIER_GROUP group{};
+            group.Type = D3D12_BARRIER_TYPE_GLOBAL;
+            group.NumBarriers = 1;
+            group.pGlobalBarriers = &gb;
+            l7->Barrier(1, &group);
+            l7->Release();
         }
 
         bool readStats(uint32_t node, uint64_t out[STAT_COUNT]) {
@@ -166,5 +196,5 @@ namespace yr::gpuprofile {
 
     extern const Backend D3D12_BACKEND;
     const Backend D3D12_BACKEND = { "d3d12", create, destroy, reset, write, statsBegin, statsEnd, nodeDone, nullptr, readMs, readStats, statsFor, false, 0,
-                                    labelBegin, labelEnd, objectName, namesReason };
+                                    labelBegin, labelEnd, objectName, namesReason, drain, readSpan };
 }

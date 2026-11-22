@@ -15,6 +15,11 @@
 //   백엔드       Vulkan·D3D11·D3D12·GL(win), Vulkan·GLES(android), WebGL·WebGPU(웹 — 모듈 정적 연결). 못 하면 「없음」 + 까닭.
 //   디버그 이름  핸들 setDebugName·노드 이름 → 원래 핸들 이름·패스 표시(③), Context::gpuDebugNames 가 못 하는 까닭.
 //   보이기       GpuProfileParams — 결과를 Debug Parameter 표(묶음 하나)에 내고 「측정」 체크로 켬/끔(④a).
+//   비교 판      평소 값은 그대로 두고, 백엔드·조건끼리 꼭 맞대야 할 때만(사용자 2026-11-22 — D3D11 시각 질의가 앞서 낸 일을 기다리지 않아
+//               노드 값이 가끔 크게 어긋남): Context::setGpuProfileCompare(FRAME | NODES) 또는 환경 변수 YR_GPU_PROFILE_COMPARE=1|2.
+//               FRAME 은 프레임 첫 노드 앞·present 노드 앞(없으면 프레임 끝)에서 GPU 를 비우고 그 사이를 "frame" 줄로, NODES 는 노드
+//               앞마다도 비워 노드 줄이 실행과 맞게. 뒤 비움 직전에 클럭을 읽어 gpuClockMHz·memoryClockMHz(win NVIDIA). 켠 동안의
+//               CPU 프레임 시간은 GPU 를 기다린 몫이 섞이니 쓰지 마십시오.
 
 #include "yr_gfx.h"
 #include "yr_gfx_pass.h"
@@ -23,10 +28,17 @@
 namespace yr {
 
     /// Context::gpuProfile() 의 결과. reason 이 NONE 이 아니면 측정 「없음」이고 그 까닭입니다(entries 는 비어 있음).
+    /// 비교 판(위 머리 주석). 기본 OFF.
+    enum class GpuProfileCompare : uint8_t { OFF, FRAME, NODES };
+
     struct GpuProfile {
         GfxReason reason = GfxReason::NONE;
         /// 타일 GPU 라 패스별 시간이 덜 정확함 — 값은 「타일 — 참고」로 봅니다.
         bool tiled = false;
+        /// 비교 판의 최근 1 초 창 클럭 평균(MHz, 뒤 비움 직전에 읽음). 못 주면 0 이고 clockReason 이 까닭(GPU_PROFILE_CLOCK).
+        float gpuClockMHz = 0;
+        float memoryClockMHz = 0;
+        GfxReason clockReason = GfxReason::NONE;
         Array<GpuProfileEntry> entries;
     };
 

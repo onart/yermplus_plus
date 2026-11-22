@@ -40,6 +40,7 @@ namespace yr::gpuprofile {
         std::atomic<uint32_t> nodeCount{ 0 };
         NodeRecord nodes[MAX_NODES];
         bool pending = false;     // 기록을 마치고 읽기를 기다림
+        bool compare = false;     // 비교 판으로 기록함 — "frame" 줄을 만듦
         uint64_t frame = 0;       // 몇 번째 프레임(늦은 정도를 봄)
         int64_t endNs = 0;        // 그 프레임을 마친 시각(1 초 창에 씀)
     };
@@ -78,7 +79,21 @@ namespace yr::gpuprofile {
         void (*objectName)(GpuDebugObjectType type, uint64_t handle, const char* name);
         /// create 뒤 디버그 이름을 할 수 있으면 0, 아니면 GfxReason 값(장치에 확장이 없음 등).
         uint32_t (*namesReason)();
+        // ---- 비교 판(ABI 6): 둘 다 있어야 비교 판이 돎 ----
+        /// GPU 를 비움 — 앞서 낸 일이 끝난 뒤에 다음 일이 시작되게(D3D11·GL 은 CPU 가 기다림, Vulkan·D3D12 는 명령 안 전역 장벽).
+        /// cmd 는 노드 open 의 것(렌더 패스 밖), nullptr 이면 프레임 끝(즉시 백엔드만 뜻이 있음).
+        void (*drain)(void* cmd);
+        /// 같은 칸의 두 시각 질의(다른 노드의 것이어도 됨)를 기다리지 않고 읽어 ms 로("frame" 줄). 준비 안 됐거나 버릴 값이면 false.
+        bool (*readSpan)(uint32_t begin, uint32_t end, float* ms);
     };
+
+    /// GPU 클럭 읽기(비교 판 — yr_gpuprofile_clock.cpp: win NVIDIA NVML, 그 밖은 없음; 단위 시험은 가짜).
+    namespace clock {
+        /// 처음 한 번. 되면 true. line 에 로그 한 줄(장치 이름이나 못 하는 까닭).
+        bool open(char* line, uint32_t size);
+        /// 코어·메모리 현재 클럭(MHz). 못 읽으면 false.
+        bool read(float* gpuMHz, float* memoryMHz);
+    }
 
 #if defined(_WIN32)
     /// D3D 디버그 이름·패스 표시용 UTF-8 → UTF-16(널 끝, 127 글자까지 — 넘으면 자름). yr_gpuprofile_d3d11.cpp 에 정의(D3D11·D3D12 가 씀).

@@ -326,6 +326,7 @@ if(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND (YR_PLATFORM STREQUAL "windows" OR YR
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.cpp
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_vulkan.cpp
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_select.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_clock.cpp
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.h
         ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_profile_abi.h)
     if(YR_PLATFORM STREQUAL "windows")
@@ -354,6 +355,7 @@ elseif(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
         add_library(yr_gpuprofile_${b} STATIC
             ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.cpp
             ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_select.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_clock.cpp
             ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_${b}.cpp
             ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.h
             ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_profile_abi.h)

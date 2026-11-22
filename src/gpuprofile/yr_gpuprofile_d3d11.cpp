@@ -42,6 +42,7 @@ namespace yr::gpuprofile {
             ID3D11Query* ts[QUERY_COUNT] = {};
             ID3D11Query* stats[NODE_COUNT] = {};
             ID3D11Query* disjoint[RING] = {};
+            ID3D11Query* drainEvent = nullptr;   // 비교 판: 이 이벤트가 끝날 때까지 CPU 가 기다림
             bool disjointOpen[RING] = {};
             bool disjointRead[RING] = {};     // 이 칸의 disjoint 결과를 읽었음
             bool disjointBad[RING] = {};      // 읽은 결과가 Disjoint
@@ -64,6 +65,7 @@ namespace yr::gpuprofile {
             for(ID3D11Query*& q : d->ts) if(q) { q->Release(); q = nullptr; }
             for(ID3D11Query*& q : d->stats) if(q) { q->Release(); q = nullptr; }
             for(ID3D11Query*& q : d->disjoint) if(q) { q->Release(); q = nullptr; }
+            if(d->drainEvent) d->drainEvent->Release();
             if(d->annotation) d->annotation->Release();
             delete d;
             d = nullptr;
@@ -159,15 +161,26 @@ namespace yr::gpuprofile {
             return true;
         }
 
-        bool readMs(uint32_t first, float* ms) {
+        bool readSpan(uint32_t begin, uint32_t end, float* ms) {
             uint64_t f = 0;
-            if(!slotFrequency(first / QUERIES_PER_FRAME, &f)) return false;
+            if(!slotFrequency(begin / QUERIES_PER_FRAME, &f)) return false;
             uint64_t a = 0, b = 0;
-            if(!d->ts[first] || !d->ts[first + 1]) return false;
-            if(d->context->GetData(d->ts[first], &a, sizeof(a), 0) != S_OK) return false;
-            if(d->context->GetData(d->ts[first + 1], &b, sizeof(b), 0) != S_OK) return false;
+            if(!d->ts[begin] || !d->ts[end]) return false;
+            if(d->context->GetData(d->ts[begin], &a, sizeof(a), 0) != S_OK) return false;
+            if(d->context->GetData(d->ts[end], &b, sizeof(b), 0) != S_OK) return false;
             *ms = float(double(b - a) * 1000.0 / double(f));
             return true;
+        }
+
+        bool readMs(uint32_t first, float* ms) { return readSpan(first, first + 1, ms); }
+
+        /// 비교 판: 이벤트 질의를 내고 GPU 가 거기까지 끝낼 때까지 CPU 가 기다림(GetData 플래그 0 — 내보내기 허용). cmd 는 보지 않음(즉시 컨텍스트).
+        void drain(void*) {
+            if(!d->drainEvent) d->drainEvent = make(D3D11_QUERY_EVENT);
+            if(!d->drainEvent) return;
+            d->context->End(d->drainEvent);
+            BOOL done = FALSE;
+            while(d->context->GetData(d->drainEvent, &done, sizeof(done), 0) != S_OK) {}
         }
 
         bool readStats(uint32_t node, uint64_t out[STAT_COUNT]) {
@@ -186,5 +199,5 @@ namespace yr::gpuprofile {
 
     extern const Backend D3D11_BACKEND;
     const Backend D3D11_BACKEND = { "d3d11", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0,
-                                    labelBegin, labelEnd, objectName, namesReason };
+                                    labelBegin, labelEnd, objectName, namesReason, drain, readSpan };
 }

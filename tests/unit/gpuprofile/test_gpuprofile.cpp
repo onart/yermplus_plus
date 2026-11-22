@@ -1,7 +1,9 @@
 // GPU 측정 모듈 공통(src/gpuprofile/yr_gpuprofile.cpp, spec-29 GT ①) 단위 시험. 백엔드는 이 파일의 가짜(질의 칸 배열 + 「GPU 끝남」 단추)이고
 // 시계도 가짜입니다. 모듈은 진입(yrGpuProfileEntry)이 채운 함수 표로만 부릅니다(엔진이 부르는 그대로).
 //   링·늦게 읽기(멈추지 않음)·늦은 칸 버림·이름 묶기·이름 없는 노드 자리표·1 초 창·구간(칸 참)·안 비운 자리 읽지 않음·켬/끔·이유 값·노드 넘침,
-//   구간을 못 재는 백엔드(②c — scopeReason: 구간 줄·자국 없이 노드만, 한 번 알림).
+//   구간을 못 재는 백엔드(②c — scopeReason: 구간 줄·자국 없이 노드만, 한 번 알림),
+//   비교 판(FRAME: 첫 노드 앞·present 앞(없으면 프레임 끝)에서 비움·"frame" 줄은 present 를 뺀 범위·통계 합, NODES: 노드 앞마다도 비움,
+//   클럭: 비교 판일 때 뒤 비움 직전에 읽어 1 초 창 평균, 못 읽거나 끄면 GPU_PROFILE_CLOCK, 못 비우는 백엔드는 무시 + 한 번 알림).
 
 #include "../../../src/gpuprofile/yr_gpuprofile.h"
 #include "../../../src/core/yr_gfx_resource.h"
@@ -26,10 +28,16 @@ namespace {
     int64_t clockNs = 0;
     int64_t fakeNow() { return clockNs; }
     int scopeReasonLogs = 0;      // 「scopes are not measured」 알림 수
+    int compareLogs = 0;          // 「compare mode is not supported」 알림 수
     void fakeLog(const char* line) {
         std::printf("  [module] %s\n", line);
         if(std::strstr(line, "scopes are not measured")) ++scopeReasonLogs;
+        if(std::strstr(line, "compare mode is not supported")) ++compareLogs;
     }
+    // 가짜 클럭(비교 판)
+    bool clockOpenOk = true;
+    int clockOpens = 0, clockReads = 0;
+    float clockGpu = 0, clockMem = 0;
 
     using namespace yr::gpuprofile;
     struct FakeGpu {
@@ -44,6 +52,8 @@ namespace {
         bool available[QUERY_COUNT];  // GPU 가 끝냄
         bool resetDone[QUERY_COUNT];
         uint64_t tick = 0;            // 다음 쓰기에 찍을 값
+        int drains = 0;               // 비교 판 비움 수
+        int drainsNull = 0;           // 그중 프레임 끝(cmd 없음)
         int readsOfUnreset = 0;       // 비우지 않은 칸을 읽으려 함(실제면 검증 오류)
         int writes = 0;
         void clear() { std::memset(this, 0, sizeof(*this)); createOk = true; statsOk = true; }
@@ -93,10 +103,33 @@ namespace yr::gpuprofile {
             return true;
         }
         bool fStatsFor(GpuProfileKind kind) { return kind != GpuProfileKind::SUBPASS || gpu.inherited; }
-        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false, 0, nullptr, nullptr, nullptr, nullptr };
+        bool fReadSpan(uint32_t begin, uint32_t end, float* ms) {
+            for(uint32_t i : { begin, end }) {
+                if(!gpu.resetDone[i]) ++gpu.readsOfUnreset;
+                if(!gpu.available[i]) return false;
+            }
+            *ms = float(gpu.value[end] - gpu.value[begin]);
+            return true;
+        }
+        void fDrain(void* cmd) { ++gpu.drains; if(!cmd) ++gpu.drainsNull; }
+        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false, 0, nullptr, nullptr, nullptr, nullptr,
+                               fDrain, fReadSpan };
         /// 구간을 못 재는 백엔드(WebGPU·WebGL 꼴 — GT ②c). 나머지는 FAKE 와 같음.
         const Backend FAKE_NO_SCOPES = { "fake_noscope", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats,
                                          fStatsFor, false, uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS), nullptr, nullptr, nullptr, nullptr };
+    }
+    namespace clock {
+        bool open(char* line, uint32_t size) {
+            ++clockOpens;
+            std::snprintf(line, size, "clock: fake %s", clockOpenOk ? "on" : "off");
+            return clockOpenOk;
+        }
+        bool read(float* g, float* m) {
+            ++clockReads;
+            *g = clockGpu;
+            *m = clockMem;
+            return true;
+        }
     }
     namespace backend {
         const Backend* select(const char* name) {
@@ -159,6 +192,7 @@ int main() {
     CHECK(yrGpuProfileEntry(yr::GPU_PROFILE_ABI, &h));
     CHECK(h.open && h.reset && h.stamp && h.scopeBegin && h.scopeEnd && h.frameEnd && h.query && h.deviceCreated && h.deviceDestroying && h.setEnabled);
     CHECK(h.labelBegin && h.labelEnd && h.objectName && h.debugNamesReason);
+    CHECK(h.setCompare && h.clocks);
 
     // ---- 장치 전: 이 백엔드 아직(NOT_IMPLEMENTED), 자리 없음 ----
     {
@@ -396,6 +430,104 @@ int main() {
         const yr::GpuProfileEntry* e = r.find("ns");
         CHECK(e && e->scope == 0 && e->lastMs == 3.0f);
         CHECK(!r.find("ns/part"));   // 이 노드의 구간 줄 없음(앞 시험들의 구간 이름은 시계를 되돌려 창에 남으므로 이 노드 것만 봄)
+    }
+    // ---- 비교 판 FRAME: 첫 노드 앞·present 앞에서 비움, "frame" = 첫 노드 앞 ~ present 아닌 마지막 노드 끝, 통계 합, 클럭 ----
+    {
+        fresh();
+        clockNs += 20000000000ll;   // fresh 가 시계를 되돌려 앞 시험의 표본이 창에 남지 않게
+        float cg = 0, cm = 0;
+        CHECK(h.clocks(&cg, &cm) == uint32_t(yr::GfxReason::GPU_PROFILE_CLOCK) && cg == 0);   // 비교 판 아님
+        clockGpu = 2500;
+        clockMem = 10500;
+        h.setCompare(1);
+        CHECK(clockOpens == 1);
+        node(yr::GpuProfileKind::PASS, "ca", 10, 12);    // 첫 노드: 앞에서 비움
+        node(yr::GpuProfileKind::PASS, "cb", 14, 19);    // FRAME 은 비우지 않음
+        CHECK(gpu.drains == 1);
+        node(yr::GpuProfileKind::PRESENT, "cp", 20, 25);   // present 앞에서 클럭 읽고 비움
+        CHECK(gpu.drains == 2 && clockReads == 1);
+        gpu.finish();
+        frame();
+        CHECK(gpu.drains == 2 && gpu.drainsNull == 0);   // present 가 있었으니 프레임 끝에서 또 비우지 않음
+        frame();
+        const Result r = query();
+        const yr::GpuProfileEntry* f = r.find("frame");
+        CHECK(f && f->lastMs == 9.0f && f->scope == 0);   // 10 ~ 19(present 빼고)
+        CHECK(f && f->statsReason == 0 && f->vertexInvocations == 200.0 && f->clippingOutputPrimitives == 1000.0);   // 노드 둘의 합(present 뺌)
+        CHECK(r.find("ca") && r.find("cb") && r.find("cp"));   // 노드 줄은 그대로
+        CHECK(h.clocks(&cg, &cm) == 0 && cg == 2500.0f && cm == 10500.0f);
+        CHECK(gpu.readsOfUnreset == 0);
+    }
+    // ---- present 가 없는 프레임: 프레임 끝에서 클럭 읽고 비움(cmd 없음), "frame" 은 마지막 노드까지 ----
+    {
+        clockNs += 5000000000ll;
+        const int reads = clockReads;
+        node(yr::GpuProfileKind::PASS, "na", 0, 4);
+        gpu.finish();
+        frame();
+        CHECK(gpu.drainsNull == 1 && clockReads == reads + 1);
+        frame();
+        const Result r = query();
+        const yr::GpuProfileEntry* f = r.find("frame");
+        CHECK(f && f->lastMs == 4.0f);
+        // 클럭 평균: 창 안 표본 둘(1000·3000 → 2000)
+        clockNs += 5000000000ll;
+        clockGpu = 1000;
+        clockMem = 400;
+        node(yr::GpuProfileKind::PASS, "k1", 0, 1);
+        frame();
+        clockGpu = 3000;
+        clockMem = 800;
+        node(yr::GpuProfileKind::PASS, "k2", 0, 1);
+        frame();
+        float cg = 0, cm = 0;
+        CHECK(h.clocks(&cg, &cm) == 0 && cg == 2000.0f && cm == 600.0f);
+    }
+    // ---- 비교 판 NODES: 노드 앞마다 비움 ----
+    {
+        clockNs += 5000000000ll;
+        h.setCompare(2);
+        const int before = gpu.drains;
+        node(yr::GpuProfileKind::PASS, "n1", 0, 1);
+        node(yr::GpuProfileKind::PASS, "n2", 1, 3);
+        node(yr::GpuProfileKind::PASS, "n3", 3, 6);
+        CHECK(gpu.drains == before + 3);
+        gpu.finish();
+        frame();
+        frame();
+        {
+            const Result r = query();
+            CHECK(r.find("frame") && r.find("frame")->lastMs == 6.0f);
+        }
+        h.setCompare(0);
+        float cg = 1, cm = 1;
+        CHECK(h.clocks(&cg, &cm) == uint32_t(yr::GfxReason::GPU_PROFILE_CLOCK) && cg == 0 && cm == 0);   // 끄면 없음
+        const int d = gpu.drains;
+        node(yr::GpuProfileKind::PASS, "off", 0, 1);
+        frame();
+        CHECK(gpu.drains == d);   // 끄면 비우지 않음
+        CHECK(clockOpens == 1);   // 클럭은 처음 한 번만 엶
+    }
+    // ---- 못 비우는 백엔드: 무시 + 한 번 알림, 비우지 않고 "frame" 없음 ----
+    {
+        gpu.clear();
+        clockNs = 1000000000;
+        h.deviceDestroying();
+        yr::GpuProfileHost x = host();
+        x.backend = "fake_noscope";
+        h.deviceCreated(&x);
+        h.setEnabled(true);
+        clockNs += 90000000000ll;   // 앞 시험들의 "frame" 표본이 창에 남지 않게
+        compareLogs = 0;
+        h.setCompare(1);
+        h.setCompare(1);
+        CHECK(compareLogs == 1);
+        node(yr::GpuProfileKind::PASS, "nc", 0, 2);
+        gpu.finish();
+        frame();
+        frame();
+        CHECK(gpu.drains == 0 && !query().find("frame") && query().find("nc"));
+        h.setCompare(0);
     }
 
     h.deviceDestroying();

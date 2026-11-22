@@ -224,6 +224,9 @@ namespace yr {
         /// 디버그 이름 없음(spec-29 GT ③): 이 백엔드·장치가 자원 이름·패스 표시를 못 함(WebGL, KHR_debug 없는 GL·GLES, VK_EXT_debug_utils
         /// 없는 Vulkan 등). Context::gpuDebugNames 가 돌려줌.
         GPU_DEBUG_NAMES,
+        /// GPU 클럭 없음(spec-29 GT 비교 판): 비교 판이 아니거나 클럭을 못 읽음(win NVIDIA 의 NVML 만 — 그 밖의 GPU·플랫폼, nvml.dll 없음).
+        /// GpuProfile::clockReason 이 돌려줌.
+        GPU_PROFILE_CLOCK,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

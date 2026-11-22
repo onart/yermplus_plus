@@ -337,7 +337,8 @@ namespace yr::lab {
             uint32_t cycleViewTurn = 0, cycleViewsDrawn = 0;
             bool cycleMotionSet = false;
             // 재기 판(spec-29 GT ⑤a): 순회를 시작할 때 GPU 측정이 켜져 있으면(YR_GPU_PROFILE=1) 조합마다 데움 N 프레임 뒤 1.1 초를 더 돌고
-            // 측정 창(최근 1 초 — 앞 조합 값이 빠짐)을 [gpu-cycle] 줄로 냄. 보기는 최종 그림, 움직임 끔, 카메라 처음 자리.
+            // 측정 창(최근 1 초 — 앞 조합 값이 빠짐)을 [gpu-cycle] 줄로 냄. 보기는 최종 그림, 움직임 끔, 카메라 처음 자리. vsync 는 그대로
+            // (사용자 2026-11-22 — GPU 를 몰아붙이지 않음; 백엔드끼리 맞댈 땐 비교 판 YR_GPU_PROFILE_COMPARE 와 클럭 칸).
             bool cycleMeasure = false;
             TimePoint cycleWarmEnd{};
 
@@ -1786,10 +1787,11 @@ namespace yr::lab {
                 const FrameStats fs = Context::frameStats();
                 const GpuProfile p = Context::gpuProfile();
                 const PathConfig& c = cycleWant;
-                YR_LOG("[gpu-cycle] %u %s %s %s clusters %d msaa %u taa %d ao %d ssr %d contact %d probes %d | fps %.1f cpu_ms %.3f p90 %.3f p99 %.3f | reason %u tiled %d ok %d\n",
+                YR_LOG("[gpu-cycle] %u %s %s %s clusters %d msaa %u taa %d ao %d ssr %d contact %d probes %d | fps %.1f cpu_ms %.3f p90 %.3f p99 %.3f | reason %u tiled %d ok %d | clock %.0f mem %.0f clock_reason %u\n",
                        cycleIndex, c.render == LabRender::DEFERRED ? "DEFERRED" : "FORWARD", c.output == LabOutput::HDR ? "HDR" : "TONEMAPPED", nameOf(c.shadow),
                        c.clusters ? 1 : 0, samplesOf(c.msaa), c.taa ? 1 : 0, c.ao ? 1 : 0, c.ssr ? 1 : 0, c.contact ? 1 : 0, c.probes ? 1 : 0, double(fs.fps),
-                       fs.frameTime.nanoseconds() / 1e6, fs.p90FrameTime.nanoseconds() / 1e6, fs.p99FrameTime.nanoseconds() / 1e6, unsigned(p.reason), p.tiled ? 1 : 0, ok ? 1 : 0);
+                       fs.frameTime.nanoseconds() / 1e6, fs.p90FrameTime.nanoseconds() / 1e6, fs.p99FrameTime.nanoseconds() / 1e6, unsigned(p.reason), p.tiled ? 1 : 0, ok ? 1 : 0,
+                       double(p.gpuClockMHz), double(p.memoryClockMHz), unsigned(p.clockReason));
                 for (const GpuProfileEntry& e : p.entries) {
                     YR_LOG("[gpu-cycle-node] %u\t%s\t%.6f\t%.6f\t%u\t%u\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\n", cycleIndex, e.name, double(e.averageMs), double(e.lastMs),
                            e.samples, e.statsReason, e.vertexInvocations, e.fragmentInvocations, e.computeInvocations, e.clippingInputPrimitives, e.clippingOutputPrimitives);
@@ -1820,11 +1822,7 @@ namespace yr::lab {
                 if (!cycleStarted) {
                     const GfxReason r = Context::gpuProfile().reason;
                     cycleMeasure = r != GfxReason::GPU_PROFILE_DISABLED && r != GfxReason::GPU_PROFILE_BUILD_OFF;
-                    if (cycleMeasure) {
-                        LOGWITH("[lightlab] cycle measures GPU: warm", gArgs.cycle, "frames + 1.1 s per path, vsync off");
-                        vsync = false;   // 재기 판은 vsync 끔(spec-29 축 9)
-                        setVSync(w, vsync);
-                    }
+                    if (cycleMeasure) { LOGWITH("[lightlab] cycle measures GPU: warm", gArgs.cycle, "frames + 1.1 s per path, vsync as set"); }
                 }
                 if (cycleStarted && ++cycleFrame < gArgs.cycle) { return true; }
                 if (cycleStarted && cycleMeasure) {   // 데움 뒤 1.1 초(창 1 초 + 늦게 읽기 몫)

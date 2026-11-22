@@ -10,6 +10,8 @@
 //   Debug Parameter 표(④a): GpuProfileParams 를 한 번 update 하면 묶음에 "상태"(켬…)·"노드/gp_target"("… ms (last …)") 글이 있고,
 //     버리면 칸이 내려감(Debug Parameter 스위치가 켜진 판만). 이름을 단 채 검증 오류가 없어야 함(로그의 "Vulkan error"·"D3D1x ERROR"·GL 디버그 메시지를 셈).
 //     아직 못 재는 백엔드: 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
+//   비교 판: 위 결과를 얻은 뒤 FRAME 을 켜 "frame" 줄(값 ≥ 0)과 클럭(win NVIDIA 는 > 0, 그 밖은 GPU_PROFILE_CLOCK)을, 이어 NODES 로도 "frame"
+//     줄이 오는지 봄(win 넷 — 그 밖의 백엔드는 비교 판을 무시하므로 건너뜀). 끝나면 끔.
 //   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
@@ -41,7 +43,10 @@ namespace yr {
 
         class GpuProfileBlock final : public GpuTestBlock {
         public:
-            ~GpuProfileBlock() override { Context::setGpuProfile(false); }
+            ~GpuProfileBlock() override {
+                Context::setGpuProfileCompare(GpuProfileCompare::OFF);
+                Context::setGpuProfile(false);
+            }
 
             bool setup(PassGraph& target) override {
                 RenderPassChainCreationOptions co;
@@ -78,6 +83,7 @@ namespace yr {
 
             void update(uint32_t frame) override {
                 ++ticks;
+                if(compareStage) { updateCompare(frame); return; }
                 if(done || frame < 4) return;
                 GpuProfile p = Context::gpuProfile();
                 if(p.reason != GfxReason::NONE) {
@@ -91,7 +97,41 @@ namespace yr {
                     done = true;
                     finished = TimePoint::now();
                     recordsAtDone = scopes.records;
+                    if(compareBackend()) {   // 비교 판으로 이어감
+                        compareStage = 1;
+                        done = false;
+                        compareFrom = frame;
+                        Context::setGpuProfileCompare(GpuProfileCompare::FRAME);
+                    }
                 }
+            }
+
+            static bool compareBackend() {
+                const char* const B[] = { "vulkan", "d3d11", "d3d12", "opengl3" };
+                for(const char* b : B) if(std::strcmp(backendName(), b) == 0) return true;
+                return false;
+            }
+
+            /// 비교 판: 단계 1(FRAME)·2(NODES) — 켠 뒤 몇 프레임 지나 "frame" 줄이 오면 다음.
+            void updateCompare(uint32_t frame) {
+                if(frame < compareFrom + 4) return;
+                GpuProfile p = Context::gpuProfile();
+                const GpuProfileEntry* f = find(p, "frame");
+                if(!f) return;
+                if(compareStage == 1) {
+                    compareFrame = *f;
+                    compareClock = p.gpuClockMHz;
+                    compareMemClock = p.memoryClockMHz;
+                    compareClockReason = p.clockReason;
+                    compareStage = 2;
+                    compareFrom = frame;
+                    Context::setGpuProfileCompare(GpuProfileCompare::NODES);
+                    return;
+                }
+                compareNodes = *f;
+                Context::setGpuProfileCompare(GpuProfileCompare::OFF);
+                compareStage = 3;
+                done = true;
             }
 
             bool busy() const override { return !done && ticks < 240; }
@@ -100,7 +140,7 @@ namespace yr {
             static bool noScopes() { return std::strcmp(backendName(), "webgl") == 0 || std::strcmp(backendName(), "webgpu") == 0; }   // 늦게 읽기 — 결과가 올 때까지(상한 240 프레임)
 
             bool passed() const override {
-                if(!done) { YR_LOG("[gpuprofile] no result after %u frames\n", ticks); return false; }
+                if(!done) { YR_LOG("[gpuprofile] no result after %u frames (compare stage %u)\n", ticks, compareStage); return false; }
                 if(reason == GfxReason::NOT_IMPLEMENTED) {
                     YR_LOG("[gpuprofile] %s: no GPU profile, reason %u\n", backendName(), unsigned(reason));
                     GpuTest::notImplemented("gpu_profile");
@@ -147,12 +187,20 @@ namespace yr {
                         ok = false;
                     }
                 }
+                if(compareBackend()) {   // 비교 판
+                    YR_LOG("[gpuprofile] %s compare: FRAME frame %.4f ms stats %u, NODES frame %.4f ms, clock %.0f / %.0f MHz (reason %u)\n", backendName(),
+                           compareFrame.averageMs, compareFrame.statsReason, compareNodes.averageMs, compareClock, compareMemClock, unsigned(compareClockReason));
+                    if(!(compareFrame.averageMs >= 0) || !(compareNodes.averageMs >= 0) || compareFrame.samples == 0) { YR_LOG("[gpuprofile] compare frame bad\n"); ok = false; }
+                    const bool clockOk = compareClockReason == GfxReason::NONE ? compareClock > 0 && compareMemClock > 0
+                                                                               : compareClockReason == GfxReason::GPU_PROFILE_CLOCK && compareClock == 0;
+                    if(!clockOk) { YR_LOG("[gpuprofile] compare clock wrong\n"); ok = false; }
+                }
                 float nodeSum = 0;
                 for(const GpuProfileEntry& e : result.entries) {
                     YR_LOG("[gpuprofile] %-24s avg %.4f ms last %.4f ms n %u%s stats %u: vs %.0f fs %.0f cs %.0f clip %.0f/%.0f\n", e.name, e.averageMs,
                            e.lastMs, e.samples, e.scope ? " (scope)" : "", e.statsReason, e.vertexInvocations, e.fragmentInvocations, e.computeInvocations,
                            e.clippingInputPrimitives, e.clippingOutputPrimitives);
-                    if(!e.scope) nodeSum += e.averageMs;
+                    if(!e.scope && std::strcmp(e.name, "frame") != 0) nodeSum += e.averageMs;
                 }
                 // 프레임 간격: 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수(gputest 는 화면 표시가 없어 tick 이 GPU 프레임보다 잦음 —
                 // FrameStats·update 횟수는 프레임 간격이 아님)
@@ -193,6 +241,10 @@ namespace yr {
             TimePoint started, finished;
             uint32_t recordsAtDone = 0;
             bool done = false;
+            uint32_t compareStage = 0, compareFrom = 0;   // 비교 판: 0 아직, 1 FRAME, 2 NODES, 3 끝
+            GpuProfileEntry compareFrame{}, compareNodes{};
+            float compareClock = 0, compareMemClock = 0;
+            GfxReason compareClockReason = GfxReason::NONE;
             GfxReason reason = GfxReason::GPU_PROFILE_MODULE;
             GpuProfile result;
 
