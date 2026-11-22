@@ -137,5 +137,5 @@ namespace yr::gpuprofile {
     }
 
     extern const Backend GLES_BACKEND;
-    const Backend GLES_BACKEND = { "opengles3", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, true };
+    const Backend GLES_BACKEND = { "opengles3", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, true, 0 };
 }

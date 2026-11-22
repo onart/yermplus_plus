@@ -3438,6 +3438,11 @@ namespace yr {
                 else TransferRecording::copyColor(rp, q.colorIndex, t, q.x, q.y);
             }
         }
+#if YR_GPU_PROFILE
+        // 노드 끝은 오류 확인 앞(spec-29 GT ②c): WebGL 의 glGetError 는 GPU 프로세스까지 동기로 다녀오며 그때까지를 내보내, 뒤 자국이 그 뒤에
+        // 오면 경과 시간 질의가 다음 내보내기까지의 CPU 시간을 품음(빈 패스가 0.4 ~ 15 ms, Edge 2026-11-22)
+        profileMark.end();
+#endif
 #ifndef NDEBUG
         for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
             ++ctx->errors;
@@ -3496,6 +3501,9 @@ namespace yr {
             recorder->record(pass);
         }
         d.recording = false;
+#if YR_GPU_PROFILE
+        profileMark.end();   // 노드 끝은 오류 확인 앞(PassGraph::execute 의 까닭)
+#endif
 #ifndef NDEBUG
         for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
             ++ctx->errors;
@@ -3756,14 +3764,14 @@ namespace yr {
             const GLenum depthStencil[2] = { GL_DEPTH, GL_STENCIL };
             glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 2, depthStencil);
         }
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(GPU_PROFILE_IMMEDIATE, profileNode, true);   // 오류 확인 앞(PassGraph::execute 의 까닭)
+#endif
 #ifndef NDEBUG
         for(GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) {
             ++ctx->errors;
             LOGWITH("GLES error after the screen pass:", e);
         }
-#endif
-#if YR_GPU_PROFILE
-        if(profileNode != GPU_PROFILE_NONE) gp->stamp(GPU_PROFILE_IMMEDIATE, profileNode, true);
 #endif
         status = GLPlatform::present(w, h, &p->surfaceGeneration, &p->interval);
     }

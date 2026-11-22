@@ -1,6 +1,7 @@
 // GPU 측정 모듈 공통(src/gpuprofile/yr_gpuprofile.cpp, spec-29 GT ①) 단위 시험. 백엔드는 이 파일의 가짜(질의 칸 배열 + 「GPU 끝남」 단추)이고
 // 시계도 가짜입니다. 모듈은 진입(yrGpuProfileEntry)이 채운 함수 표로만 부릅니다(엔진이 부르는 그대로).
-//   링·늦게 읽기(멈추지 않음)·늦은 칸 버림·이름 묶기·이름 없는 노드 자리표·1 초 창·구간(칸 참)·안 비운 자리 읽지 않음·켬/끔·이유 값·노드 넘침.
+//   링·늦게 읽기(멈추지 않음)·늦은 칸 버림·이름 묶기·이름 없는 노드 자리표·1 초 창·구간(칸 참)·안 비운 자리 읽지 않음·켬/끔·이유 값·노드 넘침,
+//   구간을 못 재는 백엔드(②c — scopeReason: 구간 줄·자국 없이 노드만, 한 번 알림).
 
 #include "../../../src/gpuprofile/yr_gpuprofile.h"
 #include "../../../src/core/yr_gfx_resource.h"
@@ -24,7 +25,11 @@ namespace {
     // ---- 가짜 시계·백엔드 ----
     int64_t clockNs = 0;
     int64_t fakeNow() { return clockNs; }
-    void fakeLog(const char* line) { std::printf("  [module] %s\n", line); }
+    int scopeReasonLogs = 0;      // 「scopes are not measured」 알림 수
+    void fakeLog(const char* line) {
+        std::printf("  [module] %s\n", line);
+        if(std::strstr(line, "scopes are not measured")) ++scopeReasonLogs;
+    }
 
     using namespace yr::gpuprofile;
     struct FakeGpu {
@@ -88,10 +93,17 @@ namespace yr::gpuprofile {
             return true;
         }
         bool fStatsFor(GpuProfileKind kind) { return kind != GpuProfileKind::SUBPASS || gpu.inherited; }
-        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false };
+        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false, 0 };
+        /// 구간을 못 재는 백엔드(WebGPU·WebGL 꼴 — GT ②c). 나머지는 FAKE 와 같음.
+        const Backend FAKE_NO_SCOPES = { "fake_noscope", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats,
+                                         fStatsFor, false, uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS) };
     }
     namespace backend {
-        const Backend* select(const char* name) { return name && std::strcmp(name, "fake") == 0 ? &FAKE : nullptr; }
+        const Backend* select(const char* name) {
+            if(name && std::strcmp(name, "fake") == 0) return &FAKE;
+            if(name && std::strcmp(name, "fake_noscope") == 0) return &FAKE_NO_SCOPES;
+            return nullptr;
+        }
     }
 }
 
@@ -343,6 +355,36 @@ int main() {
         CHECK(last == yr::GPU_PROFILE_NONE);
         frame();
         CHECK(h.open(CMD, yr::GpuProfileKind::PASS, "after") != yr::GPU_PROFILE_NONE);   // 다음 프레임은 다시
+    }
+    // ---- 구간을 못 재는 백엔드(②c): 구간은 자리·자국 없이 GPU_PROFILE_NONE, 알림은 한 번, 노드 줄은 그대로 ----
+    {
+        gpu.clear();
+        clockNs = 1000000000;
+        h.deviceDestroying();
+        yr::GpuProfileHost x = host();
+        x.backend = "fake_noscope";
+        h.deviceCreated(&x);
+        h.setEnabled(true);
+        clockNs += 5000000000ll;
+        scopeReasonLogs = 0;
+        for(uint32_t f = 0; f < 2; ++f) {
+            const uint32_t n = h.open(CMD, yr::GpuProfileKind::PASS, "ns");
+            CHECK(n != yr::GPU_PROFILE_NONE);
+            gpu.tick = 1; h.stamp(CMD, n, false);
+            const int before = gpu.writes;
+            const uint32_t sc = h.scopeBegin(CMD, n, "part");
+            CHECK(sc == yr::GPU_PROFILE_NONE);
+            CHECK(gpu.writes == before);   // 구간 자국을 쓰지 않음
+            gpu.tick = 4; h.stamp(CMD, n, true);
+            gpu.finish();
+            frame();
+        }
+        frame();
+        CHECK(scopeReasonLogs == 1);
+        const Result r = query();
+        const yr::GpuProfileEntry* e = r.find("ns");
+        CHECK(e && e->scope == 0 && e->lastMs == 3.0f);
+        CHECK(!r.find("ns/part"));   // 이 노드의 구간 줄 없음(앞 시험들의 구간 이름은 시계를 되돌려 창에 남으므로 이 노드 것만 봄)
     }
 
     h.deviceDestroying();

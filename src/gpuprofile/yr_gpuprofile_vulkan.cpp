@@ -134,5 +134,5 @@ namespace yr::gpuprofile {
 #else
     constexpr bool TILED = false;
 #endif
-    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, TILED };
+    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, TILED, 0 };
 }

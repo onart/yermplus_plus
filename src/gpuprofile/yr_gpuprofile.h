@@ -68,6 +68,8 @@ namespace yr::gpuprofile {
         /// 이 노드 종류는 통계를 잴 수 있나(Vulkan 서브패스 = inheritedQueries).
         bool (*statsFor)(GpuProfileKind kind);
         bool tiled;
+        /// 0 이면 구간을 잼. 아니면 그 까닭(GfxReason 값 — WebGPU·WebGL 은 GPU_PROFILE_SCOPE_IN_PASS): 구간 줄을 만들지 않고 한 번 로그.
+        uint32_t scopeReason;
     };
 
     namespace backend {

@@ -1,5 +1,6 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_gfx_pass.h"
+#include "../../core/yr_gpu_profile.h"
 #include "../../core/yr_log.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -297,6 +298,35 @@ namespace yr {
     namespace {
         struct ChainObject;   // 렌더 패스 사슬(아래 사슬 절)
 
+#if YR_GPU_PROFILE
+        /// GPU 측정(spec-29 GT ②c): 노드 하나 = 패스 하나. 만들 때 자리를 잡고 앞 자국(모듈이 timestampWrites 를 채움) → 패스 기술자에
+        /// writes() → 패스를 닫은 뒤·인코더를 마치기 전에 done()(모듈이 결과 옮기기를 인코더에 기록). measure 가 거짓이면 재지 않음.
+        class GpuProfilePassMark {
+        public:
+            GpuProfilePassMark(WGPUCommandEncoder cmd, bool measure, GpuProfileKind kind, const char* name) {
+                pass.encoder = cmd;
+                pass.timestampWrites = &tw;
+                const GpuProfileHooks* gp = measure ? detail::gpuProfileHooks() : nullptr;
+                hooks = gp && gp->open && gp->stamp ? gp : nullptr;
+                node = hooks ? hooks->open(&pass, kind, name) : GPU_PROFILE_NONE;
+                if(node != GPU_PROFILE_NONE) hooks->stamp(&pass, node, false);
+            }
+            GpuProfilePassMark(const GpuProfilePassMark&) = delete;
+            GpuProfilePassMark& operator=(const GpuProfilePassMark&) = delete;
+            const WGPUPassTimestampWrites* writes() const noexcept { return tw.querySet ? &tw : nullptr; }
+            uint32_t id() const noexcept { return node; }
+            void done() {
+                if(node != GPU_PROFILE_NONE) hooks->stamp(&pass, node, true);
+                node = GPU_PROFILE_NONE;
+            }
+        private:
+            WGPUPassTimestampWrites tw = WGPU_PASS_TIMESTAMP_WRITES_INIT;
+            GpuProfileWebGpuPass pass;
+            const GpuProfileHooks* hooks = nullptr;
+            uint32_t node = GPU_PROFILE_NONE;
+        };
+#endif
+
         struct WebGPUContext {
             WGPUInstance instance{};
             WGPUAdapter adapter{};
@@ -305,6 +335,9 @@ namespace yr {
             uint32_t generation = 0;   // 디바이스를 받을 때마다 +1. 옛 디바이스로 설정한 표면을 가려냄
             bool failed = false;       // 어댑터·디바이스 요청 실패
             bool lost = false;         // 디바이스 소실
+#if YR_GPU_PROFILE
+            const char* profileSubpassName = nullptr;   // SubpassGraph 가 서브패스를 돌리는 동안 그 노드 이름(안쪽 패스가 노드를 잼 — GT ②c)
+#endif
             WGPULimits limits = WGPU_LIMITS_INIT;
             GfxLimits gfxLimits{};     // Graphics::limits(spec-19). 생성·기록 검사도 이 칸을 봅니다(디바이스를 받을 때 limits 로 채움)
             bool float32Filterable = false;
@@ -554,6 +587,14 @@ namespace yr {
             LOGWITH("WebGPU device ready. float32-filterable", ctx->float32Filterable, "dual-source-blending", ctx->dualSource,
                 "compression bc etc2 astc", ctx->compressionBC, ctx->compressionETC2, ctx->compressionASTC,
                 "min UBO offset alignment", ctx->limits.minUniformBufferOffsetAlignment);
+#if YR_GPU_PROFILE
+            {   // GPU 측정 모듈에 장치·큐(spec-29 GT ②c)
+                GpuProfileHost host;
+                host.webgpuDevice = device;
+                host.webgpuQueue = ctx->queue;
+                detail::gpuProfileDeviceCreated(host);
+            }
+#endif
         }
 
         void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* serial, void*) {
@@ -575,8 +616,12 @@ namespace yr {
             }
 
             // 압축 기능은 어댑터에 있으면 모두 켭니다(켜지 않으면 그 포맷으로 텍스처를 만들 수 없음 — Vulkan 의 textureCompression* 기능과 같음).
-            WGPUFeatureName features[5];
+            WGPUFeatureName features[6];
             size_t featureCount = 0;
+#if YR_GPU_PROFILE
+            // GPU 측정 모듈이 올라 있으면 시각 질의(spec-29 GT ②c — 패스 앞뒤 timestampWrites)
+            if(detail::gpuProfileHooks() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_TimestampQuery)) features[featureCount++] = WGPUFeatureName_TimestampQuery;
+#endif
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_Float32Filterable)) features[featureCount++] = WGPUFeatureName_Float32Filterable;
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[featureCount++] = WGPUFeatureName_DualSourceBlending;
             if(wgpuAdapterHasFeature(adapter, WGPUFeatureName_TextureCompressionBC)) features[featureCount++] = WGPUFeatureName_TextureCompressionBC;
@@ -639,6 +684,7 @@ namespace yr {
         for(WebGPUContext::PendingReadback& p : ctx->readbacks) if(!p.mapped) p.lost = true;
         detail::pollReadbacks();
         detail::flushReadbackFailures();
+        if(ctx->device) detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 모음·버퍼를 장치보다 먼저(spec-29 GT ②c)
         ++requestSerial;   // 아직 오지 않은 응답은 버리게 함
         delete ctx;
         ctx = nullptr;
@@ -2605,6 +2651,9 @@ namespace yr {
                 uint32_t offsets[MAX_DYNAMIC_INDICES]{};
             };
             WGPURenderPassEncoder encoder{};           // 기록 중일 때만
+#if YR_GPU_PROFILE
+            detail::GpuProfileScopes profile;          // GPU 측정 구간(spec-29 GT ②c — 모듈이 패스 안이라 못 잰다고 한 번 알림)
+#endif
             const PipelineObject* pipeline = nullptr;
             WantedSet wanted[SHADER_SET_COUNT];
             BoundSet bound[SHADER_SET_COUNT];
@@ -2615,7 +2664,7 @@ namespace yr {
 
             /// 렌더 패스를 시작합니다. 첨부·loadOp·storeOp·지울 값을 이 자리에서 주고, 기록 상태를 비웁니다. 뷰포트·가위는 WebGPU 가
             /// 패스를 시작할 때 타깃 전체로 둡니다.
-            void open(WGPUCommandEncoder cmd) {
+            void open(WGPUCommandEncoder cmd, const WGPUPassTimestampWrites* timestampWrites = nullptr) {
                 WGPURenderPassColorAttachment ca[TargetLayout::MAX_COLOR_TARGETS];
                 for(uint32_t i = 0; i < colorCount; ++i) {
                     const RenderPassCreationOptions::ColorTarget& c = options.color[i];
@@ -2653,6 +2702,7 @@ namespace yr {
                 rd.colorAttachmentCount = colorCount;
                 rd.colorAttachments = ca;
                 rd.depthStencilAttachment = depthView ? &da : nullptr;
+                rd.timestampWrites = timestampWrites;   // GPU 측정(spec-29 GT ②c): 노드의 앞뒤 자국
                 encoder = wgpuCommandEncoderBeginRenderPass(cmd, &rd);
                 pipeline = nullptr;
                 for(WantedSet& w : wanted) w = WantedSet{};
@@ -3259,9 +3309,15 @@ namespace yr {
     }
 
 #if YR_GPU_PROFILE
-    // GPU 측정 구간(spec-29 GT): 이 백엔드는 ② 까지 재지 않음(Context::gpuProfile 이 NOT_IMPLEMENTED).
-    void RenderPass::beginGpuScope(const char*) {}
-    void RenderPass::endGpuScope() {}
+    // GPU 측정 구간(spec-29 GT ②c): WebGPU 는 패스 안에서 시각을 못 찍음 — 모듈이 GPU_PROFILE_SCOPE_IN_PASS 로 한 번 알리고 줄은 없음
+    void RenderPass::beginGpuScope(const char* name) {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->encoder) rp->profile.begin(nullptr, name);
+    }
+    void RenderPass::endGpuScope() {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->encoder) rp->profile.end(nullptr);
+    }
 #endif
 
     void RenderPass::record(const DrawItem& item) {
@@ -4009,9 +4065,21 @@ namespace yr {
 
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
+#if YR_GPU_PROFILE
+        // GPU 측정(spec-29 GT ②c): 노드 = 이 렌더 패스(셰이더 resolve·복사는 빠짐). 사슬 서브패스로 돌면 SubpassGraph 의 노드(그 이름 —
+        // 닫기가 빈 채로 돌리는 서브패스는 재지 않음)
+        const char* profileName = rp->chainRun ? ctx->profileSubpassName : debugName();
+        GpuProfilePassMark profileMark(cmd, !rp->chainRun || profileName, rp->chainRun ? GpuProfileKind::SUBPASS : GpuProfileKind::PASS, profileName);
+        rp->profile.start(profileMark.id());
+        rp->open(cmd, profileMark.writes());
+        if(recorder) recorder->record(pass);
+        rp->close();
+        profileMark.done();
+#else
         rp->open(cmd);
         if(recorder) recorder->record(pass);
         rp->close();
+#endif
         // 셰이더 resolve(spec-04q G9b — 색 SAMPLE_ZERO·깊이 결과): 결과마다 그것 하나를 첨부로 한 렌더 패스에 본체를 읽는 전체 화면 삼각형
         for(uint32_t t = 0; t <= RenderPassObject::DEPTH_TARGET; ++t) {
             if(!rp->resolveGroups[t]) continue;
@@ -4225,7 +4293,14 @@ namespace yr {
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
         ComputeData d;
+#if YR_GPU_PROFILE
+        GpuProfilePassMark profileMark(cmd, true, GpuProfileKind::COMPUTE, debugName());   // 노드 = 이 컴퓨트 패스(spec-29 GT ②c)
+        WGPUComputePassDescriptor cd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+        cd.timestampWrites = profileMark.writes();
+        d.encoder = wgpuCommandEncoderBeginComputePass(cmd, &cd);
+#else
         d.encoder = wgpuCommandEncoderBeginComputePass(cmd, nullptr);
+#endif
         if(recorder) {
             ComputePass pass(&d);
             recorder->record(pass);
@@ -4233,6 +4308,9 @@ namespace yr {
         wgpuComputePassEncoderEnd(d.encoder);
         wgpuComputePassEncoderRelease(d.encoder);
         d.encoder = nullptr;
+#if YR_GPU_PROFILE
+        profileMark.done();
+#endif
         WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(cmd, nullptr);
         ctx->submit(buffer);
         ctx->recording = false;
@@ -4308,6 +4386,15 @@ namespace yr {
             LOGWITH("a transfer node ran inside an open render pass chain; closing the chain");
             ctx->openChain->close();
         }
+#if YR_GPU_PROFILE
+        // GPU 측정(spec-29 GT ②c): 복사만 있고 패스가 없어 시각을 달 자리가 없음 — 재지 않고 한 번 알림
+        static bool profileWarned = false;
+        if(!profileWarned && detail::gpuProfileEnabled()) {
+            LOGWITH("GPU profile: transfer nodes are not measured on WebGPU (no pass to hold timestamps), GfxReason",
+                static_cast<unsigned>(GfxReason::TIMESTAMP_QUERY));
+            profileWarned = true;
+        }
+#endif
         TransferData d;
         d.cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
@@ -4602,9 +4689,18 @@ namespace yr {
         // 패스 열기 → 기록 콜백(없으면 지우기만 하고 표시) → 패스 닫기 → 제출
         WGPUCommandEncoder cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
+#if YR_GPU_PROFILE
+        GpuProfilePassMark profileMark(cmd, true, GpuProfileKind::PRESENT, debugName());   // 노드 = 화면 렌더 패스(spec-29 GT ②c)
+        rp->profile.start(profileMark.id());
+        rp->open(cmd, profileMark.writes());
+        if(recorder && !p->screenUnsupported) recorder->record(p->screen);
+        rp->close();
+        profileMark.done();
+#else
         rp->open(cmd);
         if(recorder && !p->screenUnsupported) recorder->record(p->screen);
         rp->close();
+#endif
         WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(cmd, nullptr);
         ctx->submit(buffer);
         ctx->recording = false;
@@ -5094,6 +5190,12 @@ namespace yr {
             ctx->openChain = nullptr;
             ctx->openChainRef = RenderPassChain{};   // 이 노드가 참조를 쥐므로 놓이지 않음
         }
+#if YR_GPU_PROFILE
+        ctx->profileSubpassName = debugName();   // GPU 측정: 안쪽 패스(PassGraph::execute)가 이 이름으로 잼(GT ②c)
+#endif
         c->runSubpass(subpass, recorder);
+#if YR_GPU_PROFILE
+        ctx->profileSubpassName = nullptr;
+#endif
     }
 }

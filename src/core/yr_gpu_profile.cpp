@@ -18,6 +18,11 @@
 #   include <dlfcn.h>
 #endif
 
+#if YR_GPU_PROFILE && defined(__EMSCRIPTEN__)
+// 웹은 측정 모듈을 앱에 정적 연결(spec-29 GT ②c — 백엔드 라이브러리가 yr_gpuprofile_<백엔드> 를 함께 링크)
+extern "C" bool yrGpuProfileEntry(uint32_t abi, yr::GpuProfileHooks* hooks);
+#endif
+
 // GPU 측정의 엔진 쪽(spec-29 GT): 모듈 올리기·함수 표·질의. 재는 일은 모듈(src/gpuprofile)이 합니다.
 
 namespace yr {
@@ -56,6 +61,8 @@ namespace yr {
         const GpuProfileHooks* gpuProfileHooks() noexcept {
             return gState.loaded ? &gState.hooks : nullptr;
         }
+
+        bool gpuProfileEnabled() noexcept { return gState.loaded && gState.enabled; }
 
         void loadGpuProfileModule() {
             if(gState.loaded) return;
@@ -101,8 +108,14 @@ namespace yr {
                 gState.module = nullptr;
                 return;
             }
+#   elif defined(__EMSCRIPTEN__)
+            if(!yrGpuProfileEntry(GPU_PROFILE_ABI, &gState.hooks)) {
+                LOGWITH("GPU profile: yrGpuProfileEntry ABI mismatch (engine ABI", GPU_PROFILE_ABI, ")");
+                gState.hooks = GpuProfileHooks{};
+                return;
+            }
 #   else
-            LOGWITH("GPU profile: no module loader on this platform yet (spec-29 GT stage 2)");
+            LOGWITH("GPU profile: no module loader on this platform yet");
             return;
 #   endif
             gState.loaded = true;

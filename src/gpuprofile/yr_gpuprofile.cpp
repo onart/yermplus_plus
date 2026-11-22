@@ -43,7 +43,7 @@ namespace yr::gpuprofile {
             uint64_t frame = 0;
             NameTable names[MAX_NAMES];
             uint32_t nameCount = 0;
-            bool warnedNodes = false, warnedScopes = false, warnedNames = false, warnedDrop = false;
+            bool warnedNodes = false, warnedScopes = false, warnedNames = false, warnedDrop = false, warnedScopeBackend = false;
         };
         State* g = nullptr;   // 진입 때 만듦(큰 표 — 정적 초기화 순서 걱정 없이)
 
@@ -218,6 +218,15 @@ namespace yr::gpuprofile {
 
         uint32_t hScopeBegin(void* cmd, uint32_t node, const char* name) {
             if(!g->be || node == GPU_PROFILE_NONE) return GPU_PROFILE_NONE;
+            if(g->be->scopeReason) {   // 이 백엔드는 구간을 못 잼(패스 안 시각 없음 — GT ②c)
+                if(!g->warnedScopeBackend) {
+                    char line[160];
+                    std::snprintf(line, sizeof(line), "%s: scopes are not measured (GfxReason %u)", g->be->name, g->be->scopeReason);
+                    log(line);
+                    g->warnedScopeBackend = true;
+                }
+                return GPU_PROFILE_NONE;
+            }
             NodeRecord& r = record(node);
             if(r.scopeCount >= MAX_SCOPES) {
                 if(!g->warnedScopes) {

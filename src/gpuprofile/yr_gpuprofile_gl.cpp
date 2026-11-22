@@ -146,5 +146,5 @@ namespace yr::gpuprofile {
     }
 
     extern const Backend GL_BACKEND;
-    const Backend GL_BACKEND = { "opengl3", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false };
+    const Backend GL_BACKEND = { "opengl3", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false, 0 };
 }

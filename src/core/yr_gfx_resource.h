@@ -206,6 +206,9 @@ namespace yr {
         PIPELINE_STATISTICS,
         /// GPU 측정 통계 없음: 구간 줄은 통계를 재지 않음(같은 종류 질의를 겹쳐 열 수 없어 노드만 — spec-29 GT ②).
         GPU_PROFILE_SCOPE_STATS,
+        /// GPU 측정 구간 없음: 이 백엔드는 패스 안에서 시각을 못 찍음(WebGPU 는 패스 앞뒤 timestampWrites 만, WebGL 은 경과 시간
+        /// 질의를 겹쳐 열 수 없음 — spec-29 GT ②c). 구간 줄을 만들지 않고 모듈이 한 번 로그로 알림.
+        GPU_PROFILE_SCOPE_IN_PASS,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

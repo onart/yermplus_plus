@@ -320,7 +320,7 @@ endif()
 # ------------------------------------------------------------------ 라이팅 실험장 (spec-27, 모든 플랫폼 — 손 앱)
 # GPU 측정 모듈(spec-29 GT ①·②a·②b): win DLL 하나(Vulkan·D3D11·D3D12·GL)(실행 파일 옆 — 같은 출력 폴더), android .so 하나
 # (Vulkan·GLES — APK 에 앱 .so 와 함께, gradle 이 대상에 넣음), 엔진·그래픽스 라이브러리에 링크하지 않음.
-# 엔진이 그래픽스 초기화 전에 올립니다. 백엔드 라이브러리가 기다리게 해 앱을 지으면 함께 지어짐(linux·web 은 아직).
+# 엔진이 그래픽스 초기화 전에 올립니다. 백엔드 라이브러리가 기다리게 해 앱을 지으면 함께 지어짐(웹은 정적 연결 — 아래, linux 는 아직).
 if(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND (YR_PLATFORM STREQUAL "windows" OR YR_PLATFORM STREQUAL "android"))
     add_library(yr_gpuprofile SHARED
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.cpp
@@ -342,6 +342,28 @@ if(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND (YR_PLATFORM STREQUAL "windows" OR YR
         if(TARGET yr_gfx_${b})
             add_dependencies(yr_gfx_${b} yr_gpuprofile)
         endif()
+    endforeach()
+elseif(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "web")
+    # 웹(spec-29 GT ②c): 모듈을 앱에 정적 연결 — 백엔드마다 따로(WebGPU 쪽이 wgpu 를 부르므로 WebGL 앱에 끌려 들어가지 않게).
+    # 엔진(yr_gpu_profile.cpp)이 yrGpuProfileEntry 를 바로 부름.
+    foreach(b webgl webgpu)
+        if(NOT TARGET yr_gfx_${b})
+            continue()
+        endif()
+        string(TOUPPER ${b} _B)
+        add_library(yr_gpuprofile_${b} STATIC
+            ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_select.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_${b}.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.h
+            ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_profile_abi.h)
+        target_compile_definitions(yr_gpuprofile_${b} PRIVATE YR_GPUPROFILE_${_B})
+        target_link_libraries(yr_gpuprofile_${b} PRIVATE yr_common)
+        if(b STREQUAL "webgpu")
+            target_link_libraries(yr_gpuprofile_${b} PRIVATE yr::emdawnwebgpu)
+        endif()
+        set_target_properties(yr_gpuprofile_${b} PROPERTIES FOLDER "engine")
+        target_link_libraries(yr_gfx_${b} PUBLIC yr_gpuprofile_${b})
     endforeach()
 endif()
 

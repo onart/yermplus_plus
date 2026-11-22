@@ -43,6 +43,8 @@ namespace yr {
     namespace detail {
 #if YR_GPU_PROFILE
         const GpuProfileHooks* gpuProfileHooks() noexcept;
+        /// 모듈이 올라 있고 측정이 켜졌음(백엔드가 재지 못하는 노드를 한 번 알릴 때 씀 — WebGPU 전송 노드).
+        bool gpuProfileEnabled() noexcept;
 
         /// 즉시 기록 백엔드(D3D11·GL)의 노드 자국: 수명 동안이 노드(앞 자국·통계 열기 → 소멸할 때 통계 닫기·뒤 자국). cmd 는 그 백엔드가
         /// 모듈에 넘기는 값(D3D11 즉시 컨텍스트, GL GPU_PROFILE_IMMEDIATE — 널이면 재지 않음). 측정이 꺼졌으면 아무것도 하지 않음.
@@ -54,7 +56,12 @@ namespace yr {
                 node = hooks ? hooks->open(cmd, kind, name) : GPU_PROFILE_NONE;
                 if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, false);
             }
-            ~GpuProfileNodeMark() { if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, true); }
+            ~GpuProfileNodeMark() { end(); }
+            /// 뒤 자국을 지금(소멸 전에 노드를 끝냄 — 노드 끝의 디버그 오류 확인처럼 GPU 일이 아닌 것을 빼려고). 두 번째부터는 아무것도 안 함.
+            void end() {
+                if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, true);
+                node = GPU_PROFILE_NONE;
+            }
             GpuProfileNodeMark(const GpuProfileNodeMark&) = delete;
             GpuProfileNodeMark& operator=(const GpuProfileNodeMark&) = delete;
             uint32_t id() const noexcept { return node; }
@@ -97,6 +104,7 @@ namespace yr {
         void gpuProfileFrameEnd();
 #else
         inline const GpuProfileHooks* gpuProfileHooks() noexcept { return nullptr; }
+        inline bool gpuProfileEnabled() noexcept { return false; }
         inline void loadGpuProfileModule() {}
         inline void unloadGpuProfileModule() {}
         inline void gpuProfileDeviceCreated(GpuProfileHost&) {}

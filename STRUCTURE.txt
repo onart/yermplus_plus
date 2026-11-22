@@ -150,7 +150,7 @@ node GPU_PROFILE
   test  unit/gpuprofile gpu/gpuprofile
 
 node GPU_PROFILE_MODULE
-  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL·android .so, 엔진·그래픽스 라이브러리에 링크하지 않음): 프레임 링·늦게 읽기·이름 묶기·1 초 창·통계, 백엔드 질의(Vulkan·D3D11·D3D12·GL·GLES)
+  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL·android .so, 엔진·그래픽스 라이브러리에 링크하지 않음, 웹은 앱에 정적 연결): 프레임 링·늦게 읽기·이름 묶기·1 초 창·통계, 백엔드 질의(Vulkan·D3D11·D3D12·GL·GLES·WebGL·WebGPU)
   needs GPU_PROFILE VULKAN_SDK
   file  src/gpuprofile/*
   test  unit/gpuprofile gpu/gpuprofile
@@ -330,7 +330,7 @@ node GFX_WEBGL
 node GFX_WEBGPU
   what  WebGPU 백엔드
   backend webgpu
-  needs GFX ALGORITHM
+  needs GFX ALGORITHM GPU_PROFILE
   file  src/gfx/webgpu/yr_gfx_webgpu.h src/gfx/webgpu/yr_gfx_webgpu.cpp
 
 node GFX_NONE

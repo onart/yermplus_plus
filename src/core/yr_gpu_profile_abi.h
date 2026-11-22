@@ -32,7 +32,7 @@ namespace yr {
 
     // ---- 모듈 경계(엔진 ↔ yr_gpuprofile). 앱은 쓰지 않습니다 -------------------------------------------------------
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_PROFILE_ABI = 2;
+    inline constexpr uint32_t GPU_PROFILE_ABI = 3;
 
     /// 자국을 다는 노드 종류(이름이 없을 때 자리표로 씀).
     enum class GpuProfileKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
@@ -64,6 +64,17 @@ namespace yr {
         void* d3d12Queue = nullptr;              // ID3D12CommandQueue*(그래픽스 — GetTimestampFrequency)
         // ---- GL(컨텍스트를 만든 뒤, tick 스레드에 현재): 노드의 cmd 는 GPU_PROFILE_IMMEDIATE ----
         void* (*glGetProcAddress)(const char* name) = nullptr;
+        // ---- WebGPU(장치가 온 뒤, ABI 3): 노드의 cmd 는 GpuProfileWebGpuPass* ----
+        void* webgpuDevice = nullptr;            // WGPUDevice
+        void* webgpuQueue = nullptr;             // WGPUQueue
+    };
+
+    /// WebGPU 가 cmd 자리에 넘기는 것(spec-29 GT ②c). 시각은 패스 앞뒤(기술자의 timestampWrites)에만 찍을 수 있어, 엔진은 패스를 열기
+    /// 전에 앞 자국(stamp end = false)을 부르고 모듈이 timestampWrites 를 채움 → 엔진이 그것을 패스 기술자에 넣고 엶 → 패스를 닫은 뒤
+    /// 뒤 자국(stamp end = true — 모듈이 encoder 에 결과 옮기기를 기록). timestampWrites 는 그 패스의 WGPUPassTimestampWrites*.
+    struct GpuProfileWebGpuPass {
+        void* encoder = nullptr;                 // WGPUCommandEncoder
+        void* timestampWrites = nullptr;         // WGPUPassTimestampWrites*(앞 자국이 querySet 을 채우면 엔진이 기술자에 넣음)
     };
 
     /// 즉시 기록 백엔드(GL)가 cmd 자리에 넘기는 값(널이 아님 — open 의 cmd 널은 「자리만」이라).
@@ -75,7 +86,7 @@ namespace yr {
     };
 
     /// 모듈이 채우는 함수 표. 비어 있는 칸은 부르지 않습니다. cmd 는 백엔드의 원래 명령 버퍼(Vulkan VkCommandBuffer, D3D12
-    /// ID3D12GraphicsCommandList*, D3D11 ID3D11DeviceContext*, GL GPU_PROFILE_IMMEDIATE).
+    /// ID3D12GraphicsCommandList*, D3D11 ID3D11DeviceContext*, GL·WebGL GPU_PROFILE_IMMEDIATE, WebGPU GpuProfileWebGpuPass*).
     /// open·stamp·scope* 는 병렬 기록이면 작업 스레드에서도 불립니다(모듈이 맞춤). 나머지는 tick 스레드.
     struct GpuProfileHooks {
         /// Vulkan 장치를 만들기 전에(그래픽스 초기화 안). 원하는 기능을 채움.

@@ -1,12 +1,12 @@
-# testrec_cov=1	test=unit/gpuprofile	tree=b86325e49fb106ef0fce51b9f0e4a01b9d225150	commit=2fa2f085f910038cc5de725eb1f041abf47b4db2
+# testrec_cov=1	test=unit/gpuprofile	tree=a0bb057e174be6b3f37f6b87222e7620abccfae1	commit=714fad8973e4e259e1b2cbfcefdcc8661969b3f3
 # files=9
 path	kind	blob	hit	funcs
-src/core/yr_gfx_resource.h	whole	f65025b8cc1c91eb60a53f1224885e8c9a56d11b	-	-
-src/core/yr_gpu_profile_abi.h	whole	00631f4536485bd1b091775dd5ba66987d153ea0	-	-
+src/core/yr_gfx_resource.h	whole	ec798e4408ee46837841bbe973e5c5444f4ac226	-	-
+src/core/yr_gpu_profile_abi.h	whole	820a78f6af7f0e6aff1ff35eaaf5d33a63a3fe24	-	-
 src/core/yr_shared.h	whole	0acb76a65ce73d082b997a246ef060a81d731870	-	-
 src/core/yr_unique.h	whole	5f95581f1c8d7e155df19ad32a61fd5b39c016d7	-	-
-src/gpuprofile/yr_gpuprofile.cpp	whole	b391bca011d3b58b11fb21860c386839fd00b79a	-	-
-src/gpuprofile/yr_gpuprofile.h	whole	9a2d16d1561ccd1102e272e0c0436b62c36ac151	-	-
+src/gpuprofile/yr_gpuprofile.cpp	whole	6bfa11268d4c0cf5280520549f36d2e2f0600cbc	-	-
+src/gpuprofile/yr_gpuprofile.h	whole	65782aa57fa11f281958dc94a519b7ee1b774328	-	-
 src/shaders/yr_shader_format.h	whole	b736b2b69400ed71510dee2631082052a1b08bb8	-	-
 tests/unit/gpuprofile/build.bat	whole	163ccbc7360cf4a9e0724d3f7e32aac8f73ae57a	-	-
-tests/unit/gpuprofile/test_gpuprofile.cpp	whole	e9493e14418d49e2453112c7abceb9e4b7a89b27	-	-
+tests/unit/gpuprofile/test_gpuprofile.cpp	whole	926e7786c8fde420ff8400a76cda7e335be6b9c8	-	-
