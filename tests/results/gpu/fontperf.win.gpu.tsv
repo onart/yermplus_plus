@@ -1,0 +1,14 @@
+# testrec=1	test=gpu/fontperf	platform=win	config=Debug
+# size=640x360	frames=121	tol=0	depth_tol=0
+# allow=0	suite=0ca9e56f7e97	own=b59d484475fc	tree=65b637487ce3ec83bd2654dabcca6bd158cad9d1
+# commit=a59648eafbbdfa6437fabbfc811abf02595a5613	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-22T16:48:03	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-	testrec_gpu=1
+backend	run	node	avg_ms	last_ms	samples	stats_reason	vs	fs	cs	clip_in	clip_out	reason	tiled
+vulkan	run1	pass	0.013493	0.036928	121	0	26116	109977	0	13058	978	0	0
+vulkan	run2	pass	0.013535	0.037632	121	0	26116	109997	0	13058	978	0	0
+d3d11	run1	pass	1.732274	0.082208	109	0	25688	108248	0	12844	962	0	0
+d3d11	run2	pass	1.754386	0.130976	106	0	25283	106561	0	12642	947	0	0
+d3d12	run1	pass	0.047614	0.079872	121	0	26777	112771	0	13388	1002	0	0
+d3d12	run2	pass	0.047142	0.079872	121	0	26777	112771	0	13388	1002	0	0
+gl3	run1	pass	0.017399	0.022528	113	0	28319	119270	0	14159	1060	0	0
+gl3	run2	pass	0.017364	0.022528	117	0	27350	115192	0	13675	1024	0	0

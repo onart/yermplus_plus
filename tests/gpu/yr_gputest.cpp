@@ -3,6 +3,7 @@
 #include "yr_gputest_lock.h"
 #include "../../src/core/yr_app.h"
 #include "../../src/core/yr_gfx.h"
+#include "../../src/core/yr_gpu_profile.h"
 #include "../../src/core/yr_log.h"
 #include "../../src/core/yr_update.h"
 #include "../../src/core/yr_update_priority.h"
@@ -138,9 +139,24 @@ namespace yr {
                 depthTarget = {};
             }
 
+            /// GPU 측정 결과 줄(spec-29 GT ④b — testrec 이 perf 시험에서 읽어 <시험>.<플랫폼>.gpu.tsv 로): 측정이 켜져 있으면 머리
+            /// "[gpu] reason <N> tiled <0|1>" 뒤 노드·구간마다 "[gpu] <이름>\t<avg>\t<last>\t<samples>\t<statsReason>\t<통계 다섯>". 꺼졌으면 없음.
+            static void printGpuProfile() {
+                const GpuProfile p = Context::gpuProfile();
+                if(p.reason == GfxReason::GPU_PROFILE_DISABLED) return;
+                std::printf("[gpu] reason %u tiled %d\n", unsigned(p.reason), p.tiled ? 1 : 0);
+                for(const GpuProfileEntry& e : p.entries) {
+                    std::printf("[gpu] %s\t%.6f\t%.6f\t%u\t%u\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\n", e.name, double(e.averageMs), double(e.lastMs), e.samples,
+                                e.statsReason, e.vertexInvocations, e.fragmentInvocations, e.computeInvocations, e.clippingInputPrimitives,
+                                e.clippingOutputPrimitives);
+                }
+                std::fflush(stdout);
+            }
+
             void finish() {
                 finished = true;
                 if(block && !block->passed()) { checkFailed = true; }
+                printGpuProfile();   // 블록을 놓기 전(블록이 소멸자에서 측정을 끌 수 있음)
                 // GPU 자원은 창을 닫기 전(Graphics::free 전)에 놓습니다.
                 release();
                 finishTime = TimePoint::now();

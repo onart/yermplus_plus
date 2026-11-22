@@ -27,6 +27,8 @@ trusted(구조상 안 바뀌어 믿음)·stale(돌아야 하는데 안 돎)·exc
 기록(시험마다 파일, 다시 돌릴 때 덮어씀 — 지난 값은 git 히스토리):
   tests/results/gpu/<블록>.win.tsv     백엔드 × 찍은 그림마다 한 줄: 통과·종료 코드·시간·alerts·결정성·그림 해시·vulkan 대비(최대 차·넘은 수)·
                                        지난 기록 대비(same/changed/worse/new)·돌린 트리·커밋·날짜
+  tests/results/gpu/<블록>.win.gpu.tsv perf 시험만(spec-29 GT ④b — GPU 측정을 켜고 돎): 백엔드 × 판 × 노드마다 한 줄: 평균·마지막 ms·
+                                       표본 수·통계 까닭·통계 다섯·측정 까닭·타일(시험 틀의 [gpu] 줄), 머리는 그림 기록과 같음
   tests/results/unit/<이름>.win.tsv    한 줄: 통과·종료 코드·시간(빌드+실행)
   tests/results/cov/gpu/<블록>.<백엔드>.tsv   A: 파일 · blob · 실행된 함수 줄 범위 · 알려진 함수 줄 범위(code), 또는 blob 만(whole)
   tests/results/cov/unit/<이름>.tsv            A: 컴파일 의존(cl /sourceDependencies)과 시험 폴더·paths 의 blob
@@ -858,6 +860,49 @@ def notimpl_rows(test, backends):
              'vs_ref': 'notimpl', 'max': '-', 'over': '-', 'baseline': '-'} for b in backends if test.notimpl(b)]
 
 
+# ---- GPU 측정 칸(spec-29 GT ④b): perf 시험은 측정을 켜고(--env YR_GPU_PROFILE=1) 시험 틀의 [gpu] 줄을 <시험>.<플랫폼>.gpu.tsv 로 ----
+GPU_LINE = re.compile(r'^\[gpu\] (.+)$', re.M)
+GPU_COLS = ['backend', 'run', 'node', 'avg_ms', 'last_ms', 'samples', 'stats_reason', 'vs', 'fs', 'cs', 'clip_in', 'clip_out', 'reason', 'tiled']
+
+
+def perf_env(test):
+    """perf 시험은 GPU 측정을 켜고 돎(시험 틀이 끝에 [gpu] 줄을 냄). 나머지는 그대로."""
+    return ['YR_GPU_PROFILE=1'] if 'perf' in test.flags else []
+
+
+def gpu_lines(text):
+    """시험 틀의 [gpu] 줄: 머리 "reason N tiled T" 와 노드 줄(탭 10 칸). 없으면 None(측정이 꺼졌거나 옛 틀)."""
+    head, nodes = None, []
+    for m in GPU_LINE.finditer(text):
+        body = m.group(1).rstrip('\r')
+        h = re.match(r'reason (\d+) tiled (\d)$', body)
+        if h:
+            head, nodes = (h.group(1), h.group(2)), []
+            continue
+        f = body.split('\t')
+        if head is not None and len(f) == 10:
+            nodes.append(f)
+    return None if head is None else {'reason': head[0], 'tiled': head[1], 'nodes': nodes}
+
+
+def write_gpu_record(test, head, runs, backends):
+    """perf 시험의 GPU 칸 기록. 줄 = 백엔드·판·노드(측정 없음이면 노드 '-' 한 줄에 까닭). 그림 기록 머리를 그대로 씀."""
+    rows = []
+    for b in backends:
+        for r in ('run1', 'run2'):
+            g = runs[b].get('gpu', {}).get(r)
+            if g is None:
+                rows.append({'backend': b, 'run': r, 'node': '-', 'reason': 'none', 'tiled': '-'})
+                continue
+            if not g['nodes']:
+                rows.append({'backend': b, 'run': r, 'node': '-', 'reason': g['reason'], 'tiled': g['tiled']})
+            for f in g['nodes']:
+                rows.append({'backend': b, 'run': r, 'node': f[0], 'avg_ms': f[1], 'last_ms': f[2], 'samples': f[3], 'stats_reason': f[4],
+                             'vs': f[5], 'fs': f[6], 'cs': f[7], 'clip_in': f[8], 'clip_out': f[9], 'reason': g['reason'], 'tiled': g['tiled']})
+    path = test.record_path()[:-len('.tsv')] + '.gpu.tsv'
+    write_tsv(path, dict(head, testrec_gpu='1'), GPU_COLS, rows)
+
+
 def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
     out = os.path.join(ROOT, 'build', 'testrec', 'gpu', test.name)
     if os.path.isdir(out):
@@ -872,10 +917,11 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
             d = os.path.join(out, r)
             os.makedirs(d, exist_ok=True)
             cmd = [exe_path(MSVC_DIR, b), '--block', test.block, '--size', test.size, '--frames', test.frames, '--out', d, '--stage-pack', STAGE_PACK] + lock + \
-                [x for e in test.env for x in ('--env', e)]
+                [x for e in test.env + perf_env(test) for x in ('--env', e)]
             lp = os.path.join(d, b + '.log')
             rc, _ = sh(cmd, lp)
             text = open(lp, encoding='utf-8', errors='replace').read()
+            info.setdefault('gpu', {})[r] = gpu_lines(text)
             m = SUMMARY.search(text)
             imgs = sorted(os.path.basename(p)[:-6] for p in glob.glob(os.path.join(d, '%s_%s_*.yrimg' % (test.block, BACKEND_FILE[b]))))
             info[r] = {'rc': rc, 'time': m.group(3) if m else '-', 'alerts': m.group(4) if m else '-',
@@ -960,6 +1006,8 @@ def run_gpu(test, tools, maps, snap, dev, cov, build_times, backends):
     cols = ['backend', 'image', 'result', 'exit', 'time_ms', 'alerts', 'det', 'hash', 'vs_ref', 'max', 'over', 'baseline', 'tree', 'commit', 'date']
     head['mut'] = mut_summary(test)
     write_tsv(test.record_path(), head, cols, rows)
+    if 'perf' in test.flags:
+        write_gpu_record(test, head, runs, backends)
     if cov:
         for b in backends:
             entries, nf, rc = coverage_entries(test, b, exe_path(COV_DIR, b), maps, snap)

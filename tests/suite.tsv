@@ -24,7 +24,7 @@ gpu	sprite	-	-	0	0	0	-	-	android_tol:1	-
 gpu	glyph	-	-	8	0	0	-	-	-	fwidth 가 vulkan·gl3 와 d3d11·d3d12 에서 달라 SDF 경계 픽셀이 8 까지 움직임(비트맵 픽셀은 같음)
 gpu	fontreal	-	-	0	0	0	-	-	manual	YR_GPUTEST_FONT 가 있어야 함(없으면 건너뜀)
 gpu	ktx2	-	-	0	0	0	-	-	android_tol:10,skip=avd	-
-gpu	fontperf	-	-	0	0	0	-	-	perf	측정
+gpu	fontperf	-	121	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	subpass	-	-	0	0	0	-	-	android_tol:1	-
 gpu	gbuffer	-	-	0	0	0	-	-	android_tol:0.04	-
 gpu	gbuffer_tm	-	-	0	0	0	-	-	-	-
@@ -32,9 +32,9 @@ gpu	lighting	-	-	0.002	0	0	-	-	android_tol:0.01	셰이더 컴파일러마다 조
 gpu	lighting_tm	-	-	1	0	0	-	-	android_tol:3	같음
 gpu	deferred	-	-	1	0	0	-	-	-	같음
 gpu	deferred_tm	-	-	1	0	0	-	-	android_tol:3	같음
-gpu	deferredperf	-	-	0	0	0	-	-	perf	측정
+gpu	deferredperf	-	1000	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	ui	-	-	8	0	0	-	-	-	glyph 와 같은 SDF 경계 + 클립 경계 덮임(fwidth)
-gpu	uiperf	-	-	0	0	0	-	-	perf	측정
+gpu	uiperf	-	121	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	debugparam	-	-	2	0	0	-	-	-	Debug Parameter UI 미러링(spec-11 M3) — 블록 안 CPU 검사 + 손으로 센 픽셀
 gpu	litreset	-	-	0	0	0	-	-	noref	LitPipeline::reset 의 종류 다시 씀(spec-27) — 블록 자기 검사가 판정, 그림은 방출 사각형 하나(백엔드 사이 대조는 안 봄)
 unit	gpuprofile	-	-	-	-	-	-	-	-	GPU 측정 모듈 공통(spec-29 GT ①): 가짜 백엔드·시계로 링·늦게 읽기·이름 묶기·1 초 창·구간·켬/끔
@@ -46,7 +46,7 @@ gpu	rtshadow	-	-	0.001	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(�
 gpu	rtmask	960x360	6,7,8,9,10	0.001	0	0	-	-	android_tol:0.002	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); 크기·프레임은 RTD 메모; d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
 gpu	rtmaskpath	960x360	6,7,8,9	0.001	0	0	-	-	android_tol:0.01,android_allow:100	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); 크기·프레임은 RTD 메모; d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
 gpu	rtmaskgi	-	10,20,30,40,50	0.001	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상); d3d12 가 vulkan 과 float 최대 0.001 아래(half float 한 칸 수준, 수십~백 px) — 0.001 은 RT2 때 제안된 rtshadow 값(사용자 2026-11-15 적용)
-gpu	rtmaskperf	1920x1080	-	0	0	0	-	-	perf	측정(Release)
+gpu	rtmaskperf	1920x1080	1729	0	0	0	-	-	perf,noref	측정(Release) — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	storagearray	448x256	-	0	0	0	-	-	-	-
 gpu	storagecopy	-	3	0	0	0	-	-	-	-
 gpu	intformat	-	3	0	0	0	-	-	-	-
@@ -81,12 +81,12 @@ gpu	mesh_expand	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같�
 gpu	datamesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	msaa	-	-	0	0	0	-	-	android_tol:1	-
 gpu	msaaresolve	-	-	0	0	0	-	-	android_tol:1	-
-gpu	msaaperf	-	-	0	0	0	-	-	perf	측정
+gpu	msaaperf	-	200	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	stage	-	-	1	0	0	-	-	-	d3d12·gl3 가 8비트 1 차, 2·4 px(J3 부터 YR_GPUTEST_TOL=1 로 돌림, 2026-11-15 suite 로 옮김)
 gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-
 gpu	probegi	-	10,32	0	0	0	-	-	-	HW ray query(d3d11·gl3 는 UNSUPPORTED 길); 프레임은 RT3 메모
 gpu	probeconv	-	1752	0	0	0	-	-	slow	끝에서 판정, d3d11·gl3 는 UNSUPPORTED 길
-gpu	probeperf	-	-	0	0	0	-	-	perf	측정
+gpu	probeperf	-	300	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 unit	bigint	-	-	-	-	-	-	-	-	-
 unit	bitflags	-	-	-	-	-	-	-	-	-
 unit	const_divisor	-	-	-	-	-	-	-	-	-

@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/deferredperf	platform=win	config=Debug
+# size=640x360	frames=1000	tol=0	depth_tol=0
+# allow=0	suite=714b790194df	own=e52922108124	tree=65b637487ce3ec83bd2654dabcca6bd158cad9d1
+# commit=a59648eafbbdfa6437fabbfc811abf02595a5613	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-22T16:45:15	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	deferredperf_vulkan_f1000	pass	0,0	4164,4137	0	same	be7fb8cd1e789ef2	ref	-	-	same	65b637487ce3	a59648eafbbd+	2026-11-22
+d3d11	deferredperf_d3d11_f1000	pass	0,0	3605,3603	0	same	deea2c247a0a81fd	noref:DIFF	1	1	same	65b637487ce3	a59648eafbbd+	2026-11-22
+d3d12	deferredperf_d3d12_f1000	pass	0,0	4212,4159	0	same	f06f52fc2e51bd3a	noref:DIFF	1	6	same	65b637487ce3	a59648eafbbd+	2026-11-22
+gl3	deferredperf_opengl3_f1000	pass	0,0	3474,3456	0	same	deea2c247a0a81fd	noref:DIFF	1	1	same	65b637487ce3	a59648eafbbd+	2026-11-22

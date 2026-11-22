@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/fontperf	platform=win	config=Debug
+# size=640x360	frames=121	tol=0	depth_tol=0
+# allow=0	suite=0ca9e56f7e97	own=b59d484475fc	tree=65b637487ce3ec83bd2654dabcca6bd158cad9d1
+# commit=a59648eafbbdfa6437fabbfc811abf02595a5613	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-22T16:48:03	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	fontperf_vulkan_f121	pass	0,0	350,331	0	same	16dd400da42d9642	ref	-	-	new	65b637487ce3	a59648eafbbd+	2026-11-22
+d3d11	fontperf_d3d11_f121	pass	0,0	310,308	0	same	16dd400da42d9642	noref:same	0	0	new	65b637487ce3	a59648eafbbd+	2026-11-22
+d3d12	fontperf_d3d12_f121	pass	0,0	347,340	0	same	16dd400da42d9642	noref:same	0	0	new	65b637487ce3	a59648eafbbd+	2026-11-22
+gl3	fontperf_opengl3_f121	pass	0,0	346,304	0	same	16dd400da42d9642	noref:same	0	0	new	65b637487ce3	a59648eafbbd+	2026-11-22

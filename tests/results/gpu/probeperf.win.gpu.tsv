@@ -1,0 +1,18 @@
+# testrec=1	test=gpu/probeperf	platform=win	config=Debug
+# size=640x360	frames=300	tol=0	depth_tol=0
+# allow=0	suite=eed800157294	own=6d9e4fb11884	tree=65b637487ce3ec83bd2654dabcca6bd158cad9d1
+# commit=a59648eafbbdfa6437fabbfc811abf02595a5613	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-22T16:52:50	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-	testrec_gpu=1
+backend	run	node	avg_ms	last_ms	samples	stats_reason	vs	fs	cs	clip_in	clip_out	reason	tiled
+vulkan	run1	pass	0.378558	0.024192	30	0	124467	116508	0	62233	61510	0	0
+vulkan	run1	compute	3.803125	1.056160	20	0	0	0	626624	0	0	0	0
+vulkan	run2	pass	0.057391	0.024544	30	0	124467	116508	0	62233	61510	0	0
+vulkan	run2	compute	0.573082	1.133088	20	0	0	0	626624	0	0	0	0
+d3d11	run1	pass	0.005014	0.005504	136	0	0	0	0	0	0	0	0
+d3d11	run2	pass	0.004413	0.003872	10	0	0	0	0	0	0	0	0
+d3d12	run1	pass	0.339760	0.464896	34	0	126297	118897	0	63149	62415	0	0
+d3d12	run1	compute	6.856514	13.709600	24	0	0	0	626624	0	0	0	0
+d3d12	run2	pass	0.517017	0.722944	34	0	126297	118897	0	63149	62415	0	0
+d3d12	run2	compute	7.281157	13.808640	24	0	0	0	626624	0	0	0	0
+gl3	run1	pass	0.015588	0.014336	9	0	0	0	0	0	0	0	0
+gl3	run2	pass	0.019069	0.214016	45	0	0	0	0	0	0	0	0

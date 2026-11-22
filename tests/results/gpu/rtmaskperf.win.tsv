@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/rtmaskperf	platform=win	config=Debug
+# size=1920x1080	frames=1729	tol=0	depth_tol=0
+# allow=0	suite=0efc572f7370	own=99cc6e69d882	tree=65b637487ce3ec83bd2654dabcca6bd158cad9d1
+# commit=a59648eafbbdfa6437fabbfc811abf02595a5613	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-22T16:50:56	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	rtmaskperf_vulkan_f1729	pass	0,0	32441,32016	0	same	a5e375ed93e02c21	ref	-	-	new	65b637487ce3	a59648eafbbd+	2026-11-22
+d3d11	rtmaskperf_d3d11_f1729	pass	0,0	639,640	0	same	a5e375ed93e02c21	noref:same	0	0	new	65b637487ce3	a59648eafbbd+	2026-11-22
+d3d12	rtmaskperf_d3d12_f1729	pass	0,0	37248,38430	0	same	a5e375ed93e02c21	noref:same	0	0	new	65b637487ce3	a59648eafbbd+	2026-11-22
+gl3	rtmaskperf_opengl3_f1729	pass	0,0	661,648	0	same	a5e375ed93e02c21	noref:same	0	0	new	65b637487ce3	a59648eafbbd+	2026-11-22

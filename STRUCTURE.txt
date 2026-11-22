@@ -828,8 +828,8 @@ node GPULOCK
 
 # ---------------------------------------------------------------- 시험 틀(tests/)
 node GPU_TEST_FRAME
-  what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표) — 모든 gpu 시험이 거침
-  needs APP GFX COPY WINDOW UPDATE STB ALGORITHM
+  what  GPU 시험 틀(블록 실행·읽기·이미지 쓰기·잠금·등록 표·GPU 측정 결과 줄 — spec-29 GT ④b) — 모든 gpu 시험이 거침
+  needs APP GFX COPY WINDOW UPDATE STB ALGORITHM GPU_PROFILE
   file  tests/gpu/yr_gputest.h tests/gpu/yr_gputest.cpp tests/gpu/yr_gputest_blocks.cpp tests/gpu/yr_gputest_image.h tests/gpu/yr_gputest_lock.h tests/gpu/yr_gputest_lock.cpp tests/gpu/yr_gputest_stb.cpp
 
 node GPU_TEST_STAGE
