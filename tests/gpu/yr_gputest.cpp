@@ -115,13 +115,15 @@ namespace yr {
             uint32_t frame = 0;          // 0 = 아직 setup 전
             uint32_t pending = 0;        // 콜백을 기다리는 읽기 수
             uint32_t written = 0;        // 쓴 이미지 수
-            int startDelay = 0;          // WebGPU 디바이스가 비동기로 오는 동안 기다릴 tick 수
+            bool deviceWaiting = false;  // 장치 준비를 기다리는 중(WebGPU 는 어댑터·장치가 비동기로 옴)
+            TimePoint deviceWaitStart;   // 장치를 기다리기 시작한 시각
             bool harnessFailed = false;  // 종료 코드 1
             bool checkFailed = false;    // 종료 코드 2
             bool finished = false;       // 블록·노드를 놓음(웹은 보내기를 기다리는 중일 수 있음)
             bool closed = false;         // 창을 닫음
             TimePoint waitStart;   // 마지막 찍은 프레임 뒤 기다리기 시작한 시각
             TimePoint finishTime;
+            static constexpr int DEVICE_WAIT_S = 15;   // 장치 준비 한도(초)
 
             void fail(const char* what) {
                 std::printf("[gputest] FAIL %s\n", what);
@@ -362,8 +364,17 @@ namespace yr {
                 }
                 if(!args.error.empty()) { fail(args.error.cStr()); finish(); return; }
                 if(frame == 0) {
-                    if(startDelay == 0 && std::strcmp(backendName(), "webgpu") == 0) { startDelay = 60; }
-                    if(startDelay > 1) { --startDelay; return; }
+                    // 장치가 올 때까지 기다립니다(WebGPU 는 브라우저가 느리게 뜨면 수 초 걸림). 한도는 tick 이 아니라 시각입니다.
+                    if(!Graphics::isDeviceReady()) {
+                        const auto now = TimePoint::now();
+                        if(!deviceWaiting) { deviceWaiting = true; deviceWaitStart = now; }
+                        if(now - deviceWaitStart > Duration::s(DEVICE_WAIT_S)) {
+                            fail(("device not ready after " + String::number(uint32_t(DEVICE_WAIT_S)) + " s (backend " + backendName()
+                                + "; adapter/device request failed or lost — see log above)").cStr());
+                            finish();
+                        }
+                        return;
+                    }
                     if(!setup()) { finish(); return; }
                     frame = 1;
                     return;
