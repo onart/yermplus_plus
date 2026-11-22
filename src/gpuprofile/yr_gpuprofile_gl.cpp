@@ -168,7 +168,8 @@ namespace yr::gpuprofile {
                 case GpuDebugObjectType::BUFFER: ns = 0x82E0; break;                                           // GL_BUFFER
                 case GpuDebugObjectType::SAMPLER: ns = 0x82E6; break;                                          // GL_SAMPLER
                 case GpuDebugObjectType::SHADER: ns = 0x82E1; break;                                           // GL_SHADER
-                case GpuDebugObjectType::PIPELINE: ns = 0x82E2; break;                                         // GL_PROGRAM
+                case GpuDebugObjectType::PIPELINE: case GpuDebugObjectType::COMPUTE_PIPELINE: ns = 0x82E2; break;   // GL_PROGRAM
+                case GpuDebugObjectType::RENDERBUFFER: ns = 0x8D41; break;                                     // GL_RENDERBUFFER
                 case GpuDebugObjectType::RENDER_PASS: case GpuDebugObjectType::FRAMEBUFFER: ns = 0x8D40; break;   // GL_FRAMEBUFFER
                 default: return;
             }

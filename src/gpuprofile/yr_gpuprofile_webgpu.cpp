@@ -8,6 +8,7 @@
 // 자리: 칸마다 질의 모음 하나(노드마다 앞뒤 2 — MAX_NODES × 2), 노드 뒤 자국에서 같은 인코더에 결과를 옮김 판(256 바이트 정렬 —
 // resolveQuerySet 의 대상 오프셋 규칙)에 옮기고 그 칸의 읽기 버퍼로 복사. 칸을 마치면 읽기 버퍼를 맵(비동기) → 맵이 끝난 칸만 읽음.
 // 칸을 다시 쓸 때(첫 노드) 맵을 풂(기다리던 맵이면 취소). 통계 질의는 없음(PIPELINE_STATISTICS).
+// 디버그 이름(③c): 객체 종류마다 wgpu*SetLabel, 패스 표시는 명령 인코더의 push/popDebugGroup(패스 밖 — 노드를 감쌈).
 
 namespace yr::gpuprofile {
     namespace {
@@ -156,9 +157,37 @@ namespace yr::gpuprofile {
 
         bool readStats(uint32_t, uint64_t[STAT_COUNT]) { return false; }
         bool statsFor(GpuProfileKind) { return false; }
+
+        WGPUCommandEncoder encoderOf(void* cmd) {
+            return cmd ? static_cast<WGPUCommandEncoder>(static_cast<GpuProfileWebGpuPass*>(cmd)->encoder) : nullptr;
+        }
+        void labelBegin(void* cmd, const char* name) {
+            if(WGPUCommandEncoder e = encoderOf(cmd)) wgpuCommandEncoderPushDebugGroup(e, WGPUStringView{ name, WGPU_STRLEN });
+        }
+        void labelEnd(void* cmd) {
+            if(WGPUCommandEncoder e = encoderOf(cmd)) wgpuCommandEncoderPopDebugGroup(e);
+        }
+        /// handle 은 그 종류의 WGPU 객체(엔진이 종류를 맞춰 넘김 — 렌더·컴퓨트 파이프라인은 따로).
+        void objectName(GpuDebugObjectType type, uint64_t handle, const char* name) {
+            void* h = reinterpret_cast<void*>(uintptr_t(handle));
+            const WGPUStringView v{ name, WGPU_STRLEN };
+            switch(type) {
+                case GpuDebugObjectType::TEXTURE: wgpuTextureSetLabel(static_cast<WGPUTexture>(h), v); break;
+                case GpuDebugObjectType::TEXTURE_VIEW: wgpuTextureViewSetLabel(static_cast<WGPUTextureView>(h), v); break;
+                case GpuDebugObjectType::BUFFER: wgpuBufferSetLabel(static_cast<WGPUBuffer>(h), v); break;
+                case GpuDebugObjectType::SAMPLER: wgpuSamplerSetLabel(static_cast<WGPUSampler>(h), v); break;
+                case GpuDebugObjectType::SHADER: wgpuShaderModuleSetLabel(static_cast<WGPUShaderModule>(h), v); break;
+                case GpuDebugObjectType::PIPELINE: wgpuRenderPipelineSetLabel(static_cast<WGPURenderPipeline>(h), v); break;
+                case GpuDebugObjectType::COMPUTE_PIPELINE: wgpuComputePipelineSetLabel(static_cast<WGPUComputePipeline>(h), v); break;
+                case GpuDebugObjectType::SET: wgpuBindGroupSetLabel(static_cast<WGPUBindGroup>(h), v); break;
+                default: break;   // 렌더 패스·프레임버퍼·가속 구조·렌더버퍼는 WebGPU 객체가 없음
+            }
+        }
+        uint32_t namesReason() { return 0; }
     }
 
     extern const Backend WEBGPU_BACKEND;
     const Backend WEBGPU_BACKEND = { "webgpu", create, destroy, reset, write, statsBegin, statsEnd, nodeDone, slotDone, readMs, readStats, statsFor, false,
-                                     uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS), nullptr, nullptr, nullptr, nullptr };
+                                     uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS),
+                                     labelBegin, labelEnd, objectName, namesReason };
 }

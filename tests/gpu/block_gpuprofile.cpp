@@ -5,8 +5,8 @@
 //     ≤ 프레임 간격(느슨 — 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수). 통계(②a): 노드 줄은 statsReason NONE(빈 패스라 개수는 0 일 수 있음),
 //     GLES·WebGL·WebGPU(통계 질의가 없음)는 PIPELINE_STATISTICS, 구간 줄은 GPU_PROFILE_SCOPE_STATS. 타일 표시(②b)는 android 만 켜짐.
 //     웹(②c): 패스 안 시각이 없어 구간 줄이 없어야 함(모듈이 GPU_PROFILE_SCOPE_IN_PASS 로 한 번 알림 — 노드 줄만).
-//   디버그 이름(③): 사슬·샘플러·유니폼 버퍼에 setDebugName, Context::gpuDebugNames 가 단 백엔드(③a vulkan, ③b d3d11·d3d12·gl3)는 NONE,
-//     아직 안 단 백엔드는 GPU_DEBUG_NAMES. 이름을 단 채 검증 오류가 없어야 함(로그의 "Vulkan error"·"D3D1x ERROR"·GL 디버그 메시지를 셈).
+//   디버그 이름(③): 사슬·샘플러·유니폼 버퍼에 setDebugName, Context::gpuDebugNames 가 단 백엔드(③a vulkan, ③b d3d11·d3d12·gl3, ③c gles3·webgpu)는 NONE,
+//     WebGL 은 GPU_DEBUG_NAMES. 이름을 단 채 검증 오류가 없어야 함(로그의 "Vulkan error"·"D3D1x ERROR"·GL 디버그 메시지를 셈).
 //     아직 못 재는 백엔드: 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
 //   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
 #include "yr_gputest.h"
@@ -106,7 +106,7 @@ namespace yr {
                 if(reason != GfxReason::NONE) { YR_LOG("[gpuprofile] %s: reason %u\n", backendName(), unsigned(reason)); return false; }
                 {   // 디버그 이름(③): 단 백엔드는 NONE, 아직 안 단 백엔드는 GPU_DEBUG_NAMES
                     const GfxReason names = Context::gpuDebugNames();
-                    const char* const NAMED[] = { "vulkan", "d3d11", "d3d12", "opengl3" };   // ③a·③b
+                    const char* const NAMED[] = { "vulkan", "d3d11", "d3d12", "opengl3", "opengles3", "webgpu" };   // ③a·③b·③c(WebGL 은 이름 API 가 없음)
                     bool want = false;
                     for(const char* b : NAMED) want = want || std::strcmp(backendName(), b) == 0;
                     YR_LOG("[gpuprofile] %s: debug names reason %u, chain name %s\n", backendName(), unsigned(names), chain.debugName());

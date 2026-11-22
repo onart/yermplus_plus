@@ -125,7 +125,8 @@ namespace yr::gpuprofile {
                 case GpuDebugObjectType::BUFFER: return VK_OBJECT_TYPE_BUFFER;
                 case GpuDebugObjectType::SAMPLER: return VK_OBJECT_TYPE_SAMPLER;
                 case GpuDebugObjectType::SHADER: return VK_OBJECT_TYPE_SHADER_MODULE;
-                case GpuDebugObjectType::PIPELINE: return VK_OBJECT_TYPE_PIPELINE;
+                case GpuDebugObjectType::PIPELINE: case GpuDebugObjectType::COMPUTE_PIPELINE: return VK_OBJECT_TYPE_PIPELINE;
+                case GpuDebugObjectType::RENDERBUFFER: return VK_OBJECT_TYPE_IMAGE;
                 case GpuDebugObjectType::SET: return VK_OBJECT_TYPE_DESCRIPTOR_SET;
                 case GpuDebugObjectType::RENDER_PASS: return VK_OBJECT_TYPE_RENDER_PASS;
                 case GpuDebugObjectType::FRAMEBUFFER: return VK_OBJECT_TYPE_FRAMEBUFFER;

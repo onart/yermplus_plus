@@ -64,6 +64,10 @@ namespace yr {
             virtual ~GLObject() = default;
             /// GL 객체를 지우고 이름을 0 으로 둡니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다.
             virtual void releaseGpu() = 0;
+#if YR_GPU_PROFILE
+            /// 디버그 이름(spec-29 GT ③c): 지금 있는 원래 핸들 모두에 n 을 닮(종류마다 덮어씀 — 원래 객체가 없는 종류는 그대로).
+            virtual void applyDebugName(const char*) {}
+#endif
             /// 지금 디바이스의 것인가. free 뒤면 GPU 쪽은 이미 놓였습니다(아래 ctx 뒤에 정의).
             bool isCurrent() const;
             /// 마지막 참조가 놓였을 때(핸들의 disposeValue). 살아 있는 목록에서 빼고 지웁니다.
@@ -506,6 +510,9 @@ namespace yr {
         /// 유니폼 버퍼: 정적이면 칸 하나(16 의 배수로 늘림), 동적이면 칸마다 GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT 로 정렬한 칸 전부.
         ///   동적 UBO 는 그리기 때 glBindBufferRange 로 고른 칸을 그대로 묶습니다.
         struct BufferObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             GLuint buffer = 0;
             GLuint indexBuffer = 0;
             bool fixed = true;
@@ -759,6 +766,9 @@ namespace yr {
 
     namespace {
         struct SamplerObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             GLuint sampler = 0;
             SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
 
@@ -771,6 +781,9 @@ namespace yr {
 
         /// 텍스처. 렌더 타깃이면 sampledAfter 일 때만 sampled 가 참이고(세트에 넣을 수 있음), 첨부는 패스의 FBO 가 합니다.
         struct TextureObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             GLuint texture = 0;
             GLenum target = GL_TEXTURE_2D;
             uint32_t width = 0, height = 0;
@@ -1084,6 +1097,9 @@ namespace yr {
 
     namespace {
         struct ShaderModuleObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             GLuint shader = 0;
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
@@ -1245,6 +1261,9 @@ namespace yr {
         };
 
         struct PipelineObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             GLuint program = 0;
             GLuint vao = 0;
             GLenum topology = GL_TRIANGLES;
@@ -1762,6 +1781,9 @@ namespace yr {
         /// 그 서브패스가 쓰는 첨부만 붙인 FBO 를 든 RenderPassObject(passes[k], 칸 = 첨부 번호, 빈칸은 그리기 버퍼 GL_NONE)와 그것을 도는
         /// 내부 노드(nodes[k])를 둡니다. 입력으로 읽는 첨부는 텍스처 유닛으로 같은 픽셀을 읽습니다(셰이더의 텍스처 판).
         struct ChainObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             static constexpr uint32_t MAX_SUB = RenderPassChainCreationOptions::MAX_SUBPASSES;
             RenderPassChainCreationOptions options;
             detail::ChainLayout layout;
@@ -1950,6 +1972,9 @@ namespace yr {
         /// 패스. 타깃 이미지를 텍스처 객체로 만들어 Texture 핸들로 쥐고(sampledAfter 면 colorTarget 이 그대로 돌려줌) FBO 에 붙입니다.
         /// 화면 패스(PresentGraph)는 같은 객체에 fbo 0(기본 프레임버퍼)이고 타깃 텍스처가 없습니다.
         struct RenderPassObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             RenderPassCreationOptions options;
             TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
             uint32_t colorCount = 0;
@@ -2661,6 +2686,9 @@ namespace yr {
 
     namespace {
         struct CopyTargetObject : GLObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             enum class Source : uint32_t { COLOR, DEPTH };
             Source source = Source::COLOR;
             CopyTargetKind kind = CopyTargetKind::BUFFER;
@@ -3733,6 +3761,7 @@ namespace yr {
         const GpuProfileHooks* gp = detail::gpuProfileHooks();
         const uint32_t profileNode = gp && gp->open ? gp->open(GPU_PROFILE_IMMEDIATE, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(GPU_PROFILE_IMMEDIATE, profileNode, false);
+        if(gp) detail::gpuProfileLabelBegin(GPU_PROFILE_IMMEDIATE, debugName(), GpuProfileKind::PRESENT);   // 패스 표시(③c)
         rp->profile.start(profileNode);
 #endif
         // 기록 콜백. 없으면 지우기만 하고 표시
@@ -3765,6 +3794,7 @@ namespace yr {
             glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 2, depthStencil);
         }
 #if YR_GPU_PROFILE
+        if(gp) detail::gpuProfileLabelEnd(GPU_PROFILE_IMMEDIATE);
         if(profileNode != GPU_PROFILE_NONE) gp->stamp(GPU_PROFILE_IMMEDIATE, profileNode, true);   // 오류 확인 앞(PassGraph::execute 의 까닭)
 #endif
 #ifndef NDEBUG
@@ -4324,8 +4354,57 @@ namespace yr {
 #endif
     }
 
+
 #if YR_GPU_PROFILE
-    // 디버그 이름(spec-29 GT ③): GLES·WebGL 은 ③c — 아직 원래 핸들에 달지 않음(Context::gpuDebugNames 는 모듈이 GPU_DEBUG_NAMES 를 돌려줌).
-    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}
+    // 디버그 이름(spec-29 GT ③c): 종류마다 지금 있는 원래 핸들. 패스가 만든 타깃 텍스처는 제 이름이 없으면 패스 이름으로.
+    namespace {
+        /// 원래 핸들 하나에 name(비었거나 모듈이 없으면 아무것도 안 함).
+        template<class H> void nameObj(const char* name, GpuDebugObjectType type, H handle) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->objectName && handle && name && name[0]) gp->objectName(type, uint64_t(uintptr_t(handle)), name);
+        }
+        void nameTarget(const Texture& t, const char* n) {
+            auto o = static_cast<TextureObject*>(t.get());
+            if(o && o->debugName.empty()) o->applyDebugName(n);
+        }
+        void BufferObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::BUFFER, buffer);
+            nameObj(n, GpuDebugObjectType::BUFFER, indexBuffer);
+        }
+        void SamplerObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::SAMPLER, sampler);
+        }
+        void TextureObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::TEXTURE, texture);
+            nameObj(n, GpuDebugObjectType::RENDERBUFFER, renderbuffer);
+        }
+        void ShaderModuleObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::SHADER, shader);
+            nameObj(n, GpuDebugObjectType::SHADER, fetchShader);
+        }
+        void PipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::PIPELINE, program);
+        }
+        void ChainObject::applyDebugName(const char* n) {
+            for(const Texture& t : colors) nameTarget(t, n);
+            nameTarget(depth, n);
+            nameObj(n, GpuDebugObjectType::FRAMEBUFFER, fbo);
+        }
+        void RenderPassObject::applyDebugName(const char* n) {
+            for(const Texture& t : colors) nameTarget(t, n);
+            nameTarget(depth, n);
+            for(const Texture& t : msaaColors) nameTarget(t, n);
+            nameTarget(msaaDepth, n);
+            nameObj(n, GpuDebugObjectType::FRAMEBUFFER, fbo);
+            nameObj(n, GpuDebugObjectType::FRAMEBUFFER, resolveFbo);
+        }
+        void CopyTargetObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::BUFFER, buffer);
+            nameObj(n, GpuDebugObjectType::TEXTURE, packed);
+            nameTarget(texture, n);
+        }
+    }
+
+    void detail::gfxDebugNameChanged(GfxObject* o) noexcept { static_cast<GLObject*>(o)->applyDebugName(o->debugName.cStr()); }
 #endif
 }

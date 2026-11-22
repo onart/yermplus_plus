@@ -32,7 +32,7 @@ namespace yr {
 
     // ---- 모듈 경계(엔진 ↔ yr_gpuprofile). 앱은 쓰지 않습니다 -------------------------------------------------------
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_PROFILE_ABI = 4;
+    inline constexpr uint32_t GPU_PROFILE_ABI = 5;
 
     /// 자국을 다는 노드 종류(이름이 없을 때 자리표로 씀).
     enum class GpuProfileKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
@@ -40,7 +40,9 @@ namespace yr {
     /// 디버그 이름을 다는 원래 핸들 종류(spec-29 GT ③, objectName). 모듈 백엔드가 자기 API 의 종류로 바꿈(Vulkan VkObjectType 등).
     /// handle 은 그 백엔드의 원래 핸들 값(Vulkan 64 비트 핸들, D3D COM 포인터, GL 이름, WebGPU 포인터).
     enum class GpuDebugObjectType : uint32_t {
-        TEXTURE, TEXTURE_VIEW, BUFFER, SAMPLER, SHADER, PIPELINE, SET, RENDER_PASS, FRAMEBUFFER, ACCELERATION_STRUCTURE
+        TEXTURE, TEXTURE_VIEW, BUFFER, SAMPLER, SHADER, PIPELINE, SET, RENDER_PASS, FRAMEBUFFER, ACCELERATION_STRUCTURE,
+        /// ③c(ABI 5): WebGPU 는 렌더·컴퓨트 파이프라인의 이름 함수가 따로, GLES 의 MSAA 본체는 렌더버퍼(이름 공간이 텍스처와 다름).
+        COMPUTE_PIPELINE, RENDERBUFFER
     };
 
     /// 엔진이 모듈에 넘기는 것. 백엔드마다 원래 핸들(모듈은 그래픽스 라이브러리에 링크하지 않고 이것으로 부름).

@@ -52,6 +52,10 @@ namespace yr {
             virtual ~WebGPUObject() = default;
             /// GPU 객체를 놓고 비웁니다. 소멸자가 부르고, 디바이스를 놓을 때 핸들이 살아 있는 객체에도 부릅니다(핸들은 빈 껍데기가 됨).
             virtual void releaseGpu() = 0;
+#if YR_GPU_PROFILE
+            /// 디버그 이름(spec-29 GT ③c): 지금 있는 원래 핸들 모두에 n 을 닮(종류마다 덮어씀 — 원래 객체가 없는 종류는 그대로).
+            virtual void applyDebugName(const char*) {}
+#endif
             /// 지금 디바이스의 것인가(아래 ctx 뒤에 정의).
             bool isCurrent() const;
             /// 마지막 참조가 놓였을 때(핸들의 disposeValue). 살아 있는 목록에서 빼고 지웁니다.
@@ -310,12 +314,16 @@ namespace yr {
                 hooks = gp && gp->open && gp->stamp ? gp : nullptr;
                 node = hooks ? hooks->open(&pass, kind, name) : GPU_PROFILE_NONE;
                 if(node != GPU_PROFILE_NONE) hooks->stamp(&pass, node, false);
+                labeled = gp && gp->labelBegin;   // 패스 표시(③c): 인코더의 디버그 묶음이 패스를 감쌈
+                if(labeled) detail::gpuProfileLabelBegin(&pass, name, kind);
             }
             GpuProfilePassMark(const GpuProfilePassMark&) = delete;
             GpuProfilePassMark& operator=(const GpuProfilePassMark&) = delete;
             const WGPUPassTimestampWrites* writes() const noexcept { return tw.querySet ? &tw : nullptr; }
             uint32_t id() const noexcept { return node; }
             void done() {
+                if(labeled) detail::gpuProfileLabelEnd(&pass);
+                labeled = false;
                 if(node != GPU_PROFILE_NONE) hooks->stamp(&pass, node, true);
                 node = GPU_PROFILE_NONE;
             }
@@ -324,6 +332,7 @@ namespace yr {
             GpuProfileWebGpuPass pass;
             const GpuProfileHooks* hooks = nullptr;
             uint32_t node = GPU_PROFILE_NONE;
+            bool labeled = false;
         };
 #endif
 
@@ -752,6 +761,9 @@ namespace yr {
         /// 메시: 정점(+ 4 바이트 정렬한 인덱스) 한 버퍼. 유니폼 버퍼: 칸마다 elementStride(동적이면 minUniformBufferOffsetAlignment,
         /// 정적이면 16 — WGSL uniform 구조체 크기는 16 의 배수라 바인딩 크기 bindSize 를 16 으로 맞춤).
         struct BufferObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             bool fixed = true;
             WGPUBufferUsage usage = WGPUBufferUsage_None;
             uint64_t size = 0;              // 사본 하나의 바이트 수(4 의 배수 — WriteBuffer 제약)
@@ -809,6 +821,9 @@ namespace yr {
                 }
                 if(copyCount < Graphics::MAX_RING_COPIES && createCopy(&copies[copyCount])) {
                     *out = copyCount++;
+#if YR_GPU_PROFILE
+                    if(!debugName.empty()) applyDebugName(debugName.cStr());   // 늘어난 링 사본에도 이름(③c)
+#endif
                     *switched = true;
                     return true;
                 }
@@ -1197,6 +1212,9 @@ namespace yr {
 
     namespace {
         struct SamplerObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             WGPUSampler sampler{};
             SamplerCreationOptions options;   // 같은 옵션이면 이 객체를 다시 씀
 
@@ -1209,6 +1227,9 @@ namespace yr {
         /// 텍스처. view 는 셰이더가 읽는 보기(렌더 타깃이면 sampledAfter 일 때만, 깊이·스텐실이면 깊이만)이고,
         /// 첨부용 보기는 패스가 듭니다.
         struct TextureObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             WGPUTexture texture{};
             WGPUTextureView view{};
             uint32_t width = 0, height = 0;
@@ -1540,6 +1561,9 @@ namespace yr {
         /// 셰이더 한 단계. 컨테이너의 WGSL 로 만든 모듈과, 쓸 것(레이아웃, WGSL 에서 읽은 세트별 텍스처·샘플러 종류, push 크기,
         /// 정점 입력)을 복사해 듭니다.
         struct ShaderModuleObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             WGPUShaderModule module{};
             ShaderStage stage = ShaderStage::VERTEX;
             uint32_t pushSize = 0;
@@ -1686,6 +1710,9 @@ namespace yr {
 
     namespace {
         struct PipelineObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             WGPURenderPipeline pipeline{};
             const LayoutCache::PipelineLayoutEntry* layout = nullptr;
             uint32_t stencilRef = 0;
@@ -2133,6 +2160,9 @@ namespace yr {
 
     namespace {
         struct ComputePipelineObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             WGPUComputePipeline pipeline{};
             const LayoutCache::PipelineLayoutEntry* layout = nullptr;
 
@@ -2213,6 +2243,9 @@ namespace yr {
         /// 그 서브패스가 쓰는 첨부만 첨부 보기로 든 RenderPassObject(passes[k], 칸 = 첨부 번호, 빈칸 null)와 그것을 도는 내부 노드(nodes[k])를
         /// 둡니다. 입력으로 읽는 첨부는 텍스처 보기로 같은 픽셀을 읽습니다(셰이더의 텍스처 판).
         struct ChainObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             static constexpr uint32_t MAX_SUB = RenderPassChainCreationOptions::MAX_SUBPASSES;
             RenderPassChainCreationOptions options;
             detail::ChainLayout layout;
@@ -2235,6 +2268,9 @@ namespace yr {
         /// 갱신 가능한 UBO 는 링 사본마다 WGPUBuffer 가 달라, 사본 조합마다 바인드 그룹 변형을 그때그때 만들어 둡니다(사용자, 2026-10-25,
         /// Vulkan 의 VkDescriptorSet 변형과 같음). WGSL 이라 세트에 UBO 가 많아야 둘(정적·동적)이므로 조합은 9 개 이하입니다.
         struct SetObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             struct Variant {
                 uint32_t key;                                   // 갱신 가능 버퍼마다 지금 사본 번호 2비트
                 WGPUBindGroup group;
@@ -2309,6 +2345,9 @@ namespace yr {
                 d.entryCount = n;
                 d.entries = entries.data();
                 variants.pushBack({ key, wgpuDeviceCreateBindGroup(ctx->device, &d) });
+#if YR_GPU_PROFILE
+                if(!debugName.empty()) applyDebugName(debugName.cStr());   // 새 변형에도 이름(③c)
+#endif
                 return variants.back().group;
             }
 
@@ -2609,6 +2648,9 @@ namespace yr {
         /// 첨부용 보기는 패스가 듭니다. 화면 패스(PresentGraph)는 색 타깃이 표면 텍스처라 colors 가 비고, colorViews[0] 은 노드가
         /// 프레임마다 표면 텍스처의 보기를 빌려 넣습니다(놓지 않음).
         struct RenderPassObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             RenderPassCreationOptions options;
             TargetLayout layout;                       // 이 패스에서 쓸 수 있는 파이프라인의 배치
             uint32_t colorCount = 0;
@@ -3372,6 +3414,9 @@ namespace yr {
 
     namespace {
         struct CopyTargetObject : WebGPUObject {
+#if YR_GPU_PROFILE
+            void applyDebugName(const char* n) override;
+#endif
             enum class Source : uint32_t { COLOR, DEPTH, TEXTURE, BUFFER };
             Source source = Source::COLOR;
             CopyTargetKind kind = CopyTargetKind::BUFFER;
@@ -4398,10 +4443,17 @@ namespace yr {
         TransferData d;
         d.cmd = wgpuDeviceCreateCommandEncoder(ctx->device, nullptr);
         ctx->recording = true;
+#if YR_GPU_PROFILE
+        GpuProfileWebGpuPass profileLabel{ d.cmd, nullptr };   // 패스 표시(③c — 시간은 재지 않아도 인코더 묶음은 됨)
+        detail::gpuProfileLabelBegin(&profileLabel, debugName(), GpuProfileKind::TRANSFER);
+#endif
         if(recorder) {
             TransferPass pass(&d);
             recorder->record(pass);
         }
+#if YR_GPU_PROFILE
+        detail::gpuProfileLabelEnd(&profileLabel);
+#endif
         WGPUCommandBuffer buffer = wgpuCommandEncoderFinish(d.cmd, nullptr);
         ctx->submit(buffer);
         ctx->recording = false;
@@ -5199,8 +5251,63 @@ namespace yr {
 #endif
     }
 
+
 #if YR_GPU_PROFILE
-    // 디버그 이름(spec-29 GT ③): WebGPU 는 ③c — 아직 원래 핸들에 달지 않음(Context::gpuDebugNames 는 모듈이 GPU_DEBUG_NAMES 를 돌려줌).
-    void detail::gfxDebugNameChanged(GfxObject*) noexcept {}
+    // 디버그 이름(spec-29 GT ③c): 종류마다 지금 있는 원래 핸들. 패스가 만든 타깃 텍스처는 제 이름이 없으면 패스 이름으로.
+    namespace {
+        /// 원래 핸들 하나에 name(비었거나 모듈이 없으면 아무것도 안 함).
+        template<class H> void nameObj(const char* name, GpuDebugObjectType type, H handle) {
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            if(gp && gp->objectName && handle && name && name[0]) gp->objectName(type, uint64_t(uintptr_t(handle)), name);
+        }
+        void nameTarget(const Texture& t, const char* n) {
+            auto o = static_cast<TextureObject*>(t.get());
+            if(o && o->debugName.empty()) o->applyDebugName(n);
+        }
+        void BufferObject::applyDebugName(const char* n) {
+            for(uint32_t i = 0; i < copyCount; ++i) nameObj(n, GpuDebugObjectType::BUFFER, copies[i].buffer);
+        }
+        void SamplerObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::SAMPLER, sampler);
+        }
+        void TextureObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::TEXTURE, texture);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, view);
+        }
+        void ShaderModuleObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::SHADER, module);
+        }
+        void PipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::PIPELINE, pipeline);
+        }
+        void ComputePipelineObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::COMPUTE_PIPELINE, pipeline);
+        }
+        void ChainObject::applyDebugName(const char* n) {
+            for(const Texture& t : colors) nameTarget(t, n);
+            nameTarget(depth, n);
+        }
+        void SetObject::applyDebugName(const char* n) {
+            for(const Variant& v : variants) nameObj(n, GpuDebugObjectType::SET, v.group);
+        }
+        void RenderPassObject::applyDebugName(const char* n) {
+            for(const Texture& t : colors) nameTarget(t, n);
+            nameTarget(depth, n);
+            for(const Texture& t : msaaColors) nameTarget(t, n);
+            nameTarget(msaaDepth, n);
+            for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) if(!(i == 0 && borrowedColor)) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, colorViews[i]);   // 화면 패스는 표면 것을 빌림
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, depthView);
+            for(WGPUTextureView v : msaaViews) nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, v);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, resultDepthView);
+        }
+        void CopyTargetObject::applyDebugName(const char* n) {
+            nameObj(n, GpuDebugObjectType::BUFFER, buffer);
+            nameObj(n, GpuDebugObjectType::TEXTURE, converted);
+            nameObj(n, GpuDebugObjectType::TEXTURE_VIEW, convertedView);
+            nameTarget(texture, n);
+        }
+    }
+
+    void detail::gfxDebugNameChanged(GfxObject* o) noexcept { static_cast<WebGPUObject*>(o)->applyDebugName(o->debugName.cStr()); }
 #endif
 }

@@ -111,5 +111,6 @@ namespace yr::gpuprofile {
 
     extern const Backend WEBGL_BACKEND;
     const Backend WEBGL_BACKEND = { "webgl", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false,
-                                    uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS), nullptr, nullptr, nullptr, nullptr };
+                                    uint32_t(GfxReason::GPU_PROFILE_SCOPE_IN_PASS),
+                                    nullptr, nullptr, nullptr, nullptr };   // 디버그 이름 없음(③c — WebGL 에 이름·표시 API 가 없음 → GPU_DEBUG_NAMES)
 }
