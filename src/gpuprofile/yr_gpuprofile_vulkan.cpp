@@ -4,94 +4,130 @@
 #define VK_NO_PROTOTYPES   // 로더에 링크하지 않음 — 엔진이 넘긴 vkGetInstanceProcAddr 로 부름(spec-29 GT)
 #include "../../externals/vulkan/vulkan.h"
 
-// 측정 모듈의 Vulkan 쪽(spec-29 GT ①): timestamp 질의 풀 하나(링 전체), 기록 명령 버퍼에 비우기·쓰기, 기다리지 않고 읽기.
+// 측정 모듈의 Vulkan 쪽(spec-29 GT ①·②a): timestamp 질의 풀 하나(링 전체)·파이프라인 통계 풀 하나(노드마다), 기록 명령 버퍼에
+// 비우기·쓰기, 기다리지 않고 읽기. 통계는 장치에 pipelineStatisticsQuery 를 켰을 때(vulkanWants → 엔진). 서브패스의 자국·통계는 그 보조
+// 명령 버퍼 안에서 씀(자리 비우기만 사슬 1차 명령 버퍼가 렌더 패스 앞에서).
 
-namespace yr::gpuprofile::backend {
+namespace yr::gpuprofile {
     namespace {
+        // 통계 플래그(차례 = 결과 순서: 비트 오름차순) — yr_gpuprofile.cpp 의 hVulkanWants 와 같음
+        constexpr VkQueryPipelineStatisticFlags STAT_FLAGS = VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT |
+            VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT |
+            VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;
+
         struct Vk {
             VkDevice device = VK_NULL_HANDLE;
             VkQueryPool pool = VK_NULL_HANDLE;
+            VkQueryPool statsPool = VK_NULL_HANDLE;
             float period = 1;          // ns / 틱
             uint64_t mask = ~0ull;     // timestampValidBits
             PFN_vkDestroyQueryPool destroyQueryPool = nullptr;
             PFN_vkCmdResetQueryPool cmdResetQueryPool = nullptr;
             PFN_vkCmdWriteTimestamp cmdWriteTimestamp = nullptr;
+            PFN_vkCmdBeginQuery cmdBeginQuery = nullptr;
+            PFN_vkCmdEndQuery cmdEndQuery = nullptr;
             PFN_vkGetQueryPoolResults getQueryPoolResults = nullptr;
         } vk;
-    }
 
-    bool create(const GpuProfileHost& host, uint32_t* reason) {
-        vk = Vk{};
-        if(!host.vkGetInstanceProcAddr || !host.vkInstance || !host.vkDevice) {
-            *reason = uint32_t(GfxReason::NOT_IMPLEMENTED);   // Vulkan 이 아닌 백엔드(② 까지)
-            return false;
-        }
-        if(host.vkTimestampValidBits == 0 || host.vkTimestampPeriod <= 0) {
-            *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
-            return false;
-        }
-        auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(host.vkGetInstanceProcAddr);
-        auto instance = static_cast<VkInstance>(host.vkInstance);
-        auto gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(instance, "vkGetDeviceProcAddr"));
-        vk.device = static_cast<VkDevice>(host.vkDevice);
-        auto createQueryPool = gdpa ? reinterpret_cast<PFN_vkCreateQueryPool>(gdpa(vk.device, "vkCreateQueryPool")) : nullptr;
-        if(gdpa) {
-            vk.destroyQueryPool = reinterpret_cast<PFN_vkDestroyQueryPool>(gdpa(vk.device, "vkDestroyQueryPool"));
-            vk.cmdResetQueryPool = reinterpret_cast<PFN_vkCmdResetQueryPool>(gdpa(vk.device, "vkCmdResetQueryPool"));
-            vk.cmdWriteTimestamp = reinterpret_cast<PFN_vkCmdWriteTimestamp>(gdpa(vk.device, "vkCmdWriteTimestamp"));
-            vk.getQueryPoolResults = reinterpret_cast<PFN_vkGetQueryPoolResults>(gdpa(vk.device, "vkGetQueryPoolResults"));
-        }
-        if(!createQueryPool || !vk.destroyQueryPool || !vk.cmdResetQueryPool || !vk.cmdWriteTimestamp || !vk.getQueryPoolResults) {
-            *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
+        void destroy() {
+            if(vk.pool) vk.destroyQueryPool(vk.device, vk.pool, nullptr);
+            if(vk.statsPool) vk.destroyQueryPool(vk.device, vk.statsPool, nullptr);
             vk = Vk{};
-            return false;
         }
-        VkQueryPoolCreateInfo qi{};
-        qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-        qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qi.queryCount = QUERY_COUNT;
-        if(createQueryPool(vk.device, &qi, nullptr, &vk.pool) != VK_SUCCESS) {
-            *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
+
+        bool create(const GpuProfileHost& host, uint32_t* reason, uint32_t* statsReason) {
             vk = Vk{};
-            return false;
+            *statsReason = uint32_t(GfxReason::PIPELINE_STATISTICS);
+            if(!host.vkGetInstanceProcAddr || !host.vkInstance || !host.vkDevice) {
+                *reason = uint32_t(GfxReason::NOT_IMPLEMENTED);
+                return false;
+            }
+            if(host.vkTimestampValidBits == 0 || host.vkTimestampPeriod <= 0) {
+                *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
+                return false;
+            }
+            auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(host.vkGetInstanceProcAddr);
+            auto gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(static_cast<VkInstance>(host.vkInstance), "vkGetDeviceProcAddr"));
+            vk.device = static_cast<VkDevice>(host.vkDevice);
+            PFN_vkCreateQueryPool createQueryPool = nullptr;
+            if(gdpa) {
+                createQueryPool = reinterpret_cast<PFN_vkCreateQueryPool>(gdpa(vk.device, "vkCreateQueryPool"));
+                vk.destroyQueryPool = reinterpret_cast<PFN_vkDestroyQueryPool>(gdpa(vk.device, "vkDestroyQueryPool"));
+                vk.cmdResetQueryPool = reinterpret_cast<PFN_vkCmdResetQueryPool>(gdpa(vk.device, "vkCmdResetQueryPool"));
+                vk.cmdWriteTimestamp = reinterpret_cast<PFN_vkCmdWriteTimestamp>(gdpa(vk.device, "vkCmdWriteTimestamp"));
+                vk.cmdBeginQuery = reinterpret_cast<PFN_vkCmdBeginQuery>(gdpa(vk.device, "vkCmdBeginQuery"));
+                vk.cmdEndQuery = reinterpret_cast<PFN_vkCmdEndQuery>(gdpa(vk.device, "vkCmdEndQuery"));
+                vk.getQueryPoolResults = reinterpret_cast<PFN_vkGetQueryPoolResults>(gdpa(vk.device, "vkGetQueryPoolResults"));
+            }
+            if(!createQueryPool || !vk.destroyQueryPool || !vk.cmdResetQueryPool || !vk.cmdWriteTimestamp || !vk.cmdBeginQuery || !vk.cmdEndQuery ||
+               !vk.getQueryPoolResults) {
+                *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
+                vk = Vk{};
+                return false;
+            }
+            VkQueryPoolCreateInfo qi{};
+            qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+            qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            qi.queryCount = QUERY_COUNT;
+            if(createQueryPool(vk.device, &qi, nullptr, &vk.pool) != VK_SUCCESS) {
+                *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
+                vk = Vk{};
+                return false;
+            }
+            if(host.vkPipelineStatistics) {
+                VkQueryPoolCreateInfo si{};
+                si.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+                si.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
+                si.queryCount = NODE_COUNT;
+                si.pipelineStatistics = STAT_FLAGS;
+                if(createQueryPool(vk.device, &si, nullptr, &vk.statsPool) == VK_SUCCESS) *statsReason = 0;
+                else vk.statsPool = VK_NULL_HANDLE;
+            }
+            vk.period = host.vkTimestampPeriod;
+            vk.mask = host.vkTimestampValidBits >= 64 ? ~0ull : ((1ull << host.vkTimestampValidBits) - 1);
+            *reason = 0;
+            return true;
         }
-        vk.period = host.vkTimestampPeriod;
-        vk.mask = host.vkTimestampValidBits >= 64 ? ~0ull : ((1ull << host.vkTimestampValidBits) - 1);
-        *reason = 0;
-        return true;
-    }
 
-    void destroy() {
-        if(vk.pool) vk.destroyQueryPool(vk.device, vk.pool, nullptr);
-        vk = Vk{};
-    }
-
-    void reset(void* cmd, uint32_t firstQuery, uint32_t count) {
-        vk.cmdResetQueryPool(static_cast<VkCommandBuffer>(cmd), vk.pool, firstQuery, count);
-    }
-
-    void write(void* cmd, uint32_t query, bool end) {
-        vk.cmdWriteTimestamp(static_cast<VkCommandBuffer>(cmd), end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                             vk.pool, query);
-    }
-
-    bool read(uint32_t first, uint32_t count, uint64_t* out) {
-        uint64_t raw[2 * 2];   // 값·가용 쌍(count ≤ 2)
-        if(count > 2) return false;
-        const VkResult r = vk.getQueryPoolResults(vk.device, vk.pool, first, count, sizeof(raw), raw, 2 * sizeof(uint64_t),
-                                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-        if(r != VK_SUCCESS && r != VK_NOT_READY) return false;
-        for(uint32_t i = 0; i < count; ++i) {
-            if(raw[2 * i + 1] == 0) return false;
-            out[i] = raw[2 * i];
+        void reset(void* cmd, uint32_t node) {
+            const auto c = static_cast<VkCommandBuffer>(cmd);
+            vk.cmdResetQueryPool(c, vk.pool, node * QUERIES_PER_NODE, QUERIES_PER_NODE);
+            if(vk.statsPool) vk.cmdResetQueryPool(c, vk.statsPool, node, 1);
         }
-        return true;
+
+        void write(void* cmd, uint32_t query, bool end) {
+            vk.cmdWriteTimestamp(static_cast<VkCommandBuffer>(cmd), end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                 vk.pool, query);
+        }
+
+        void statsBegin(void* cmd, uint32_t node, GpuProfileKind) { vk.cmdBeginQuery(static_cast<VkCommandBuffer>(cmd), vk.statsPool, node, 0); }
+        void statsEnd(void* cmd, uint32_t node, GpuProfileKind) { vk.cmdEndQuery(static_cast<VkCommandBuffer>(cmd), vk.statsPool, node); }
+        bool statsFor(GpuProfileKind) { return vk.statsPool != VK_NULL_HANDLE; }
+
+        bool readMs(uint32_t first, float* ms) {
+            uint64_t raw[4];   // 값·가용 쌍 둘
+            const VkResult r = vk.getQueryPoolResults(vk.device, vk.pool, first, 2, sizeof(raw), raw, 2 * sizeof(uint64_t),
+                                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if((r != VK_SUCCESS && r != VK_NOT_READY) || raw[1] == 0 || raw[3] == 0) return false;
+            const uint64_t d = (raw[2] - raw[0]) & vk.mask;
+            *ms = float(double(d) * double(vk.period) / 1.0e6);
+            return true;
+        }
+
+        bool readStats(uint32_t node, uint64_t out[STAT_COUNT]) {
+            uint64_t raw[STAT_COUNT + 1];   // 비트 오름차순: 정점, 클리핑 들어감, 클리핑 뒤, 조각, 컴퓨트 + 가용
+            const VkResult r = vk.getQueryPoolResults(vk.device, vk.statsPool, node, 1, sizeof(raw), raw, sizeof(raw),
+                                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if((r != VK_SUCCESS && r != VK_NOT_READY) || raw[STAT_COUNT] == 0) return false;
+            out[0] = raw[0];   // 정점
+            out[1] = raw[3];   // 조각
+            out[2] = raw[4];   // 컴퓨트
+            out[3] = raw[1];   // 클리핑 들어감
+            out[4] = raw[2];   // 클리핑 뒤
+            return true;
+        }
     }
 
-    float ticksToMs(uint64_t begin, uint64_t end) {
-        const uint64_t d = (end - begin) & vk.mask;
-        return float(double(d) * double(vk.period) / 1.0e6);
-    }
-
-    bool tiled() { return false; }   // 데스크톱 ① — android 는 ② 에서
+    extern const Backend VULKAN_BACKEND;
+    const Backend VULKAN_BACKEND = { "vulkan", create, destroy, reset, write, statsBegin, statsEnd, nullptr, nullptr, readMs, readStats, statsFor, false };
 }

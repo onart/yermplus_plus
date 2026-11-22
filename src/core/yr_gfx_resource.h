@@ -201,6 +201,11 @@ namespace yr {
         GPU_PROFILE_LATE,
         /// GPU 측정 구간 없음: 한 노드의 구간 칸이 찼음(그 구간만 빠짐).
         GPU_PROFILE_SCOPE_FULL,
+        /// GPU 측정 통계 없음: 장치·드라이버가 파이프라인 통계 질의를 못 함(Vulkan pipelineStatisticsQuery 없음·GL ARB_pipeline_statistics_query
+        /// 없음·GLES·WebGPU·WebGL, Vulkan 서브패스는 inheritedQueries 없음).
+        PIPELINE_STATISTICS,
+        /// GPU 측정 통계 없음: 구간 줄은 통계를 재지 않음(같은 종류 질의를 겹쳐 열 수 없어 노드만 — spec-29 GT ②).
+        GPU_PROFILE_SCOPE_STATS,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도

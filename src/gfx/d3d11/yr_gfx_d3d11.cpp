@@ -2,6 +2,7 @@
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
 #include "../../core/yr_frame_stats.h"
+#include "../../core/yr_gpu_profile.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
 
@@ -465,6 +466,14 @@ namespace yr {
             return false;
         }
         owner.release();
+#if YR_GPU_PROFILE
+        {   // GPU 측정 모듈에 장치·즉시 컨텍스트(spec-29 GT ②a)
+            GpuProfileHost host;
+            host.d3d11Device = ctx->device;
+            host.d3d11Context = ctx->context;
+            detail::gpuProfileDeviceCreated(host);
+        }
+#endif
         return true;
     }
 
@@ -474,6 +483,7 @@ namespace yr {
         waitDeviceIdle();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
+        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의를 장치보다 먼저(spec-29 GT ②a)
         if(ctx->context) ctx->context->ClearState();
         ctx->releaseResources();   // 아래 보고에 엔진 리소스가 섞이지 않게 먼저
 #ifndef NDEBUG
@@ -2435,6 +2445,9 @@ namespace yr {
             ID3D11Buffer* boundIndex{};
 
             /// 노드가 패스를 연 뒤 record 를 부르기 전에. 기록 상태를 비웁니다(즉시 컨텍스트의 상태는 다른 패스가 바꿨을 수 있음).
+#if YR_GPU_PROFILE
+            detail::GpuProfileScopes profile;   // GPU 측정 구간(spec-29 GT ②a) — 노드가 기록 전에 start
+#endif
             void beginRecording() {
                 recording = true;
                 pipeline = nullptr;
@@ -3143,9 +3156,15 @@ namespace yr {
     }
 
 #if YR_GPU_PROFILE
-    // GPU 측정 구간(spec-29 GT): 이 백엔드는 ② 까지 재지 않음(Context::gpuProfile 이 NOT_IMPLEMENTED).
-    void RenderPass::beginGpuScope(const char*) {}
-    void RenderPass::endGpuScope() {}
+    // GPU 측정 구간(spec-29 GT ②a): 즉시 컨텍스트에 시각 질의
+    void RenderPass::beginGpuScope(const char* name) {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->recording && ctx) rp->profile.begin(ctx->context, name);
+    }
+    void RenderPass::endGpuScope() {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->recording && ctx) rp->profile.end(ctx->context);
+    }
 #endif
 
     void RenderPass::record(const DrawItem& item) {
@@ -3830,6 +3849,10 @@ namespace yr {
         if(!rp || !rp->isCurrent()) return;
         ID3D11DeviceContext* c = ctx->context;
         const RenderPassCreationOptions& o = rp->options;
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(c, GpuProfileKind::PASS, debugName());   // 이 함수 범위가 노드(spec-29 GT ②a)
+        rp->profile.start(profileMark.id());
+#endif
 
         // 1. 앞서 SRV 로 묶인 것을 풂(이 패스의 타깃이 입력에 남아 있으면 OM 에 묶을 때 런타임이 조용히 풀어 BindCache 가 어긋남)
         static ID3D11ShaderResourceView* const NULL_SRVS[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
@@ -4178,6 +4201,9 @@ namespace yr {
             ctx->openChain->close();
         }
         ID3D11DeviceContext* c = ctx->context;
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(c, GpuProfileKind::COMPUTE, debugName());
+#endif
 
         // 1. 정점·조각 단계에 SRV 로 묶인 것을 풂(위 머리 주석, PassGraph::execute 와 같음)
         BindCache& bc = ctx->bound;
@@ -4273,6 +4299,9 @@ namespace yr {
             LOGWITH("a transfer node ran inside an open render pass chain; closing the chain");
             ctx->openChain->close();
         }
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(ctx->context, GpuProfileKind::TRANSFER, debugName());
+#endif
         TransferData d;
         d.recording = true;
         if(recorder) {
@@ -4603,6 +4632,12 @@ namespace yr {
         }
 
         auto rp = static_cast<RenderPassObject*>(p->screen.get());
+#if YR_GPU_PROFILE
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        const uint32_t profileNode = gp && gp->open ? gp->open(c, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(c, profileNode, false);
+        rp->profile.start(profileNode);
+#endif
         if(!rp->msaaColors[0]) rp->rtvs[0] = p->rtv;   // 백버퍼의 RTV 를 빌려 넣음(크기를 바꾸면 다시 만들어짐). MSAA 면 본체의 것
         const RenderPassCreationOptions& o = rp->options;
 
@@ -4647,6 +4682,9 @@ namespace yr {
             if(rp->dsv && o.depth.store == StoreOp::DISCARD) ctx->context1->DiscardView(rp->dsv);
         }
         c->OMSetRenderTargets(0, nullptr, nullptr);
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(c, profileNode, true);
+#endif
 
         const bool vsync = detail::windowGfx(w)->vsync;
         const UINT interval = vsync ? 1 : 0;
@@ -5163,6 +5201,10 @@ namespace yr {
             ctx->openChain = nullptr;
             ctx->openChainRef = RenderPassChain{};   // 이 노드가 참조를 쥐므로 놓이지 않음
         }
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(ctx->context, GpuProfileKind::SUBPASS, debugName());
+        if(auto sp = static_cast<RenderPassObject*>(c->passes[subpass].get())) sp->profile.start(profileMark.id());
+#endif
         c->runSubpass(subpass, recorder);
     }
 }

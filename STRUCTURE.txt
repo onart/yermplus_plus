@@ -150,7 +150,7 @@ node GPU_PROFILE
   test  unit/gpuprofile gpu/gpuprofile
 
 node GPU_PROFILE_MODULE
-  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음): 프레임 링·늦게 읽기·이름 묶기·1 초 창, 백엔드 질의(① Vulkan)
+  what  측정 모듈 yr_gpuprofile(spec-29 GT — win DLL, 엔진·그래픽스 라이브러리에 링크하지 않음): 프레임 링·늦게 읽기·이름 묶기·1 초 창·통계, 백엔드 질의(Vulkan·D3D11·D3D12·GL)
   needs GPU_PROFILE VULKAN_SDK
   file  src/gpuprofile/*
   test  unit/gpuprofile gpu/gpuprofile
@@ -295,19 +295,19 @@ node GFX_VULKAN
 node GFX_D3D12
   what  D3D12 백엔드 핵심
   backend d3d12
-  needs GFX D3D12MA FRAME_STATS ALGORITHM
+  needs GFX D3D12MA FRAME_STATS ALGORITHM GPU_PROFILE
   file  src/gfx/d3d12/yr_gfx_d3d12.h src/gfx/d3d12/yr_gfx_d3d12.cpp
 
 node GFX_D3D11
   what  D3D11 백엔드 핵심
   backend d3d11
-  needs GFX FRAME_STATS ALGORITHM
+  needs GFX FRAME_STATS ALGORITHM GPU_PROFILE
   file  src/gfx/d3d11/yr_gfx_d3d11.h src/gfx/d3d11/yr_gfx_d3d11.cpp
 
 node GFX_GL
   what  OpenGL 3.3 백엔드
   backend gl3
-  needs GFX GLAD GLFW ALGORITHM
+  needs GFX GLAD GLFW ALGORITHM GPU_PROFILE
   file  src/gfx/gl/yr_gfx_gl.h src/gfx/gl/yr_gfx_gl.cpp
 
 node GFX_GLES_COMMON

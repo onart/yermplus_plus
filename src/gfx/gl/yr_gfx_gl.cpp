@@ -1,6 +1,7 @@
 #include "../../core/yr_gfx.h"
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
+#include "../../core/yr_gpu_profile.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
 #include "../../../externals/glad/glad.h" // 어떤 GL 헤더보다 먼저 와야 합니다.
@@ -437,6 +438,13 @@ namespace yr {
             "debug", (flags & GL_CONTEXT_FLAG_DEBUG_BIT) != 0, "ubo align", ctx->uboAlignment, "ubo bindings", ctx->maxUboBindings,
             "texture units", ctx->maxUnits, "dual source", ctx->maxDualSource);
         owner.release();
+#if YR_GPU_PROFILE
+        {   // GPU 측정 모듈에 GL 함수 주소 얻기(주 컨텍스트가 현재 — spec-29 GT ②a)
+            GpuProfileHost host;
+            host.glGetProcAddress = [](const char* name) -> void* { return reinterpret_cast<void*>(glfwGetProcAddress(name)); };
+            detail::gpuProfileDeviceCreated(host);
+        }
+#endif
         return true;
     }
 
@@ -446,6 +454,7 @@ namespace yr {
         glFinish();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
+        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의를 컨텍스트보다 먼저(spec-29 GT ②a)
         ctx->releaseResources();
         if(glad_glDebugMessageCallback) glDebugMessageCallback(nullptr, nullptr);
         LOGWITH("GL debug messages:", ctx->debugMessages);
@@ -2273,6 +2282,9 @@ namespace yr {
             const SetObject* checked[SHADER_SET_COUNT]{};   // 자기 타깃을 읽는지(피드백 루프) 이미 본 세트
 
             /// 노드가 패스를 연 뒤 record 를 부르기 전에. 기록 상태를 비웁니다.
+#if YR_GPU_PROFILE
+            detail::GpuProfileScopes profile;   // GPU 측정 구간(spec-29 GT ②a) — 노드가 기록 전에 start
+#endif
             void beginRecording() {
                 recording = true;
                 pipeline = nullptr;
@@ -2889,9 +2901,15 @@ namespace yr {
     }
 
 #if YR_GPU_PROFILE
-    // GPU 측정 구간(spec-29 GT): 이 백엔드는 ② 까지 재지 않음(Context::gpuProfile 이 NOT_IMPLEMENTED).
-    void RenderPass::beginGpuScope(const char*) {}
-    void RenderPass::endGpuScope() {}
+    // GPU 측정 구간(spec-29 GT ②a): 현재 컨텍스트에 시각 질의
+    void RenderPass::beginGpuScope(const char* name) {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->recording) rp->profile.begin(GPU_PROFILE_IMMEDIATE, name);
+    }
+    void RenderPass::endGpuScope() {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->recording) rp->profile.end(GPU_PROFILE_IMMEDIATE);
+    }
 #endif
 
     void RenderPass::record(const DrawItem& item) {
@@ -3491,6 +3509,11 @@ namespace yr {
             ctx->openChain->close();
         }
         if(!rp || !rp->isCurrent()) return;
+#if YR_GPU_PROFILE
+        // 이 함수 범위가 노드(spec-29 GT ②a). 사슬 서브패스로 도는 안쪽 패스는 바깥 SubpassGraph 가 잼
+        detail::GpuProfileNodeMark profileMark(rp->chainRun ? nullptr : GPU_PROFILE_IMMEDIATE, GpuProfileKind::PASS, debugName());
+        if(!rp->chainRun) rp->profile.start(profileMark.id());
+#endif
         const RenderPassCreationOptions& o = rp->options;
 
         // 1. FBO 를 묶고 뷰포트·가위는 타깃 전체(지우기도 가위를 따름)
@@ -3811,6 +3834,9 @@ namespace yr {
             LOGWITH("a compute node ran inside an open render pass chain; closing the chain");
             ctx->openChain->close();
         }
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(GPU_PROFILE_IMMEDIATE, GpuProfileKind::COMPUTE, debugName());
+#endif
         ComputeData d;
         d.recording = true;
         if(recorder) {
@@ -3891,6 +3917,9 @@ namespace yr {
             LOGWITH("a transfer node ran inside an open render pass chain; closing the chain");
             ctx->openChain->close();
         }
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(GPU_PROFILE_IMMEDIATE, GpuProfileKind::TRANSFER, debugName());
+#endif
         TransferData d;
         d.recording = true;
         if(recorder) {
@@ -4103,6 +4132,13 @@ namespace yr {
         }
 
         auto rp = static_cast<RenderPassObject*>(p->screen.get());
+#if YR_GPU_PROFILE
+        // 화면 노드: 패스 열기 ~ 스왑 앞(주 창만 — 측정 질의는 주 컨텍스트의 것)
+        const GpuProfileHooks* gp = isMain ? detail::gpuProfileHooks() : nullptr;
+        const uint32_t profileNode = gp && gp->open ? gp->open(GPU_PROFILE_IMMEDIATE, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(GPU_PROFILE_IMMEDIATE, profileNode, false);
+        rp->profile.start(profileNode);
+#endif
         const RenderPassCreationOptions& o = rp->options;
 
         // 패스 열기: 오프스크린 패스(PassGraph::execute)와 같습니다
@@ -4201,6 +4237,9 @@ namespace yr {
             w.glRefreshInterval(interval);   // 현재 컨텍스트(= 이 창) 기준
             p->interval = interval;
         }
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(GPU_PROFILE_IMMEDIATE, profileNode, true);
+#endif
         w.glPresent();
         if(!isMain) {
             glDeleteSync(drawn);
@@ -4678,6 +4717,10 @@ namespace yr {
             ctx->openChain = nullptr;
             ctx->openChainRef = RenderPassChain{};   // 이 노드가 참조를 쥐므로 놓이지 않음
         }
+#if YR_GPU_PROFILE
+        detail::GpuProfileNodeMark profileMark(GPU_PROFILE_IMMEDIATE, GpuProfileKind::SUBPASS, debugName());
+        if(auto sp = static_cast<RenderPassObject*>(c->passes[subpass].get())) sp->profile.start(profileMark.id());
+#endif
         c->runSubpass(subpass, recorder);
     }
 }

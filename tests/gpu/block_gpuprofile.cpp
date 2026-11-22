@@ -1,9 +1,10 @@
-// gpuprofile 블록(spec-29 GT ①): GPU 측정을 켜고 이름 준 노드·구간이 결과 줄로 오는지(그림 대조 없음 — suite noref).
+// gpuprofile 블록(spec-29 GT ①·②a): GPU 측정을 켜고 이름 준 노드·구간이 결과 줄로 오는지(그림 대조 없음 — suite noref).
 //   노드: 서브패스 사슬 둘(gp_sub0 → gp_sub1, 빈 서브패스 — 사슬 1 차 명령 버퍼의 앞뒤 자국) → 대상 패스(gp_target, 구간 inner·outer/겹침).
 //   측정을 켠 뒤 몇 프레임이 지나 결과가 들어올 때까지 돌고(늦게 읽기 — busy), 들어오면:
-//     Vulkan: reason NONE, 줄 gp_sub0·gp_sub1·gp_target·gp_target/outer·gp_target/inner 가 있고, 값 ≥ 0, 노드 줄 평균의 합 ≤ 프레임 간격(느슨 —
-//     블록이 돈 시간 ÷ 대상 패스를 기록한 횟수).
-//     그 밖의 백엔드: ② 까지 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
+//     잴 수 있는 백엔드(win 넷): reason NONE, 줄 gp_sub0·gp_sub1·gp_target·gp_target/outer·gp_target/inner 가 있고, 값 ≥ 0, 노드 줄 평균의 합
+//     ≤ 프레임 간격(느슨 — 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수). 통계(②a): 노드 줄은 statsReason NONE(빈 패스라 개수는 0 일 수 있음),
+//     구간 줄은 GPU_PROFILE_SCOPE_STATS.
+//     아직 못 재는 백엔드: 「없음」 — reason NOT_IMPLEMENTED 줄을 남기고 notImplemented("gpu_profile").
 //   검증 레이어 알림은 틀이 셈(alerts 0 이어야 함).
 #include "yr_gputest.h"
 #include "../../src/core/yr_app.h"
@@ -82,25 +83,31 @@ namespace yr {
             bool busy() const override { return !done && ticks < 240; }   // 늦게 읽기 — 결과가 올 때까지(상한 240 프레임)
 
             bool passed() const override {
-                const bool vulkan = std::strcmp(backendName(), "vulkan") == 0;
                 if(!done) { YR_LOG("[gpuprofile] no result after %u frames\n", ticks); return false; }
-                if(!vulkan) {
+                if(reason == GfxReason::NOT_IMPLEMENTED) {
                     YR_LOG("[gpuprofile] %s: no GPU profile, reason %u\n", backendName(), unsigned(reason));
-                    if(reason != GfxReason::NOT_IMPLEMENTED) return false;
                     GpuTest::notImplemented("gpu_profile");
                     return true;
                 }
-                if(reason != GfxReason::NONE) { YR_LOG("[gpuprofile] vulkan: reason %u\n", unsigned(reason)); return false; }
+                if(reason != GfxReason::NONE) { YR_LOG("[gpuprofile] %s: reason %u\n", backendName(), unsigned(reason)); return false; }
                 static const char* const WANT[] = { "gp_sub0", "gp_sub1", "gp_target", "gp_target/outer", "gp_target/inner" };
                 bool ok = true;
                 for(const char* w : WANT) {
                     const GpuProfileEntry* e = find(result, w);
                     if(!e) { YR_LOG("[gpuprofile] missing %s\n", w); ok = false; continue; }
                     if(!(e->averageMs >= 0) || !(e->lastMs >= 0) || e->samples == 0) { YR_LOG("[gpuprofile] %s bad value\n", w); ok = false; }
+                    const uint32_t wantStats = e->scope ? uint32_t(GfxReason::GPU_PROFILE_SCOPE_STATS) : 0u;
+                    if(e->statsReason != wantStats) { YR_LOG("[gpuprofile] %s stats reason %u (want %u)\n", w, e->statsReason, wantStats); ok = false; }
+                    if(!(e->vertexInvocations >= 0) || !(e->fragmentInvocations >= 0) || !(e->clippingOutputPrimitives >= 0)) {
+                        YR_LOG("[gpuprofile] %s bad stats\n", w);
+                        ok = false;
+                    }
                 }
                 float nodeSum = 0;
                 for(const GpuProfileEntry& e : result.entries) {
-                    YR_LOG("[gpuprofile] %-24s avg %.4f ms last %.4f ms n %u%s\n", e.name, e.averageMs, e.lastMs, e.samples, e.scope ? " (scope)" : "");
+                    YR_LOG("[gpuprofile] %-24s avg %.4f ms last %.4f ms n %u%s stats %u: vs %.0f fs %.0f cs %.0f clip %.0f/%.0f\n", e.name, e.averageMs,
+                           e.lastMs, e.samples, e.scope ? " (scope)" : "", e.statsReason, e.vertexInvocations, e.fragmentInvocations, e.computeInvocations,
+                           e.clippingInputPrimitives, e.clippingOutputPrimitives);
                     if(!e.scope) nodeSum += e.averageMs;
                 }
                 // 프레임 간격: 블록이 돈 시간 ÷ 대상 패스를 기록한 횟수(gputest 는 화면 표시가 없어 tick 이 GPU 프레임보다 잦음 —

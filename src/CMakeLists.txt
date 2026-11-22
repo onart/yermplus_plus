@@ -318,12 +318,16 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
 endif()
 
 # ------------------------------------------------------------------ 라이팅 실험장 (spec-27, 모든 플랫폼 — 손 앱)
-# GPU 측정 모듈(spec-29 GT ①): win DLL 하나(실행 파일 옆 — 같은 출력 폴더), 엔진·그래픽스 라이브러리에 링크하지 않음.
+# GPU 측정 모듈(spec-29 GT ①·②a): win DLL 하나(Vulkan·D3D11·D3D12·GL)(실행 파일 옆 — 같은 출력 폴더), 엔진·그래픽스 라이브러리에 링크하지 않음.
 # 엔진이 그래픽스 초기화 전에 올립니다. 백엔드 라이브러리가 기다리게 해 앱을 지으면 함께 지어짐(android·linux·web 은 ②).
 if(NOT YERM_GPU_PROFILE STREQUAL "OFF" AND YR_PLATFORM STREQUAL "windows")
     add_library(yr_gpuprofile SHARED
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.cpp
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_vulkan.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_d3d11.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_d3d12.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_gl.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile_select.cpp
         ${CMAKE_CURRENT_LIST_DIR}/gpuprofile/yr_gpuprofile.h
         ${CMAKE_CURRENT_LIST_DIR}/core/yr_gpu_profile_abi.h)
     target_link_libraries(yr_gpuprofile PRIVATE yr_common)

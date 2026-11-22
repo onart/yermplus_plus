@@ -1,0 +1,149 @@
+#include "yr_gpuprofile.h"
+#include "../core/yr_gfx_resource.h"   // GfxReason 값만
+
+#ifndef WIN32_LEAN_AND_MEAN
+#   define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#   define NOMINMAX
+#endif
+#include <d3d11.h>   // 형만 — 엔진이 넘긴 장치·즉시 컨텍스트의 COM 메서드로 부름(d3d11.lib 링크 없음)
+
+// 측정 모듈의 D3D11 쪽(spec-29 GT ②a): 즉시 컨텍스트에 TIMESTAMP(노드·구간 앞뒤)와 칸마다 TIMESTAMP_DISJOINT(칸 첫 노드에서 열고
+// 프레임 끝에 닫음 — Disjoint 면 그 칸의 값을 버림), 노드마다 PIPELINE_STATISTICS. 질의 객체는 처음 쓸 때 만들고 다시 씀.
+// GetData 는 기다리지 않되 내보내기는 허용(플래그 0): DONOTFLUSH 면 화면 표시가 없는 앱(gputest)에서 명령이 GPU 로 가지 않아 끝나지 않음.
+
+namespace yr::gpuprofile {
+    namespace {
+        struct D11 {
+            ID3D11Device* device = nullptr;
+            ID3D11DeviceContext* context = nullptr;
+            ID3D11Query* ts[QUERY_COUNT] = {};
+            ID3D11Query* stats[NODE_COUNT] = {};
+            ID3D11Query* disjoint[RING] = {};
+            bool disjointOpen[RING] = {};
+            bool disjointRead[RING] = {};     // 이 칸의 disjoint 결과를 읽었음
+            bool disjointBad[RING] = {};      // 읽은 결과가 Disjoint
+            uint64_t frequency[RING] = {};
+            bool statsOk = false;
+        };
+        D11* d = nullptr;
+
+        ID3D11Query* make(D3D11_QUERY type) {
+            D3D11_QUERY_DESC qd{};
+            qd.Query = type;
+            ID3D11Query* q = nullptr;
+            if(FAILED(d->device->CreateQuery(&qd, &q))) return nullptr;
+            return q;
+        }
+
+        void destroy() {
+            if(!d) return;
+            for(ID3D11Query*& q : d->ts) if(q) { q->Release(); q = nullptr; }
+            for(ID3D11Query*& q : d->stats) if(q) { q->Release(); q = nullptr; }
+            for(ID3D11Query*& q : d->disjoint) if(q) { q->Release(); q = nullptr; }
+            delete d;
+            d = nullptr;
+        }
+
+        bool create(const GpuProfileHost& host, uint32_t* reason, uint32_t* statsReason) {
+            destroy();
+            *statsReason = uint32_t(GfxReason::PIPELINE_STATISTICS);
+            if(!host.d3d11Device || !host.d3d11Context) {
+                *reason = uint32_t(GfxReason::NOT_IMPLEMENTED);
+                return false;
+            }
+            d = new D11();
+            d->device = static_cast<ID3D11Device*>(host.d3d11Device);
+            d->context = static_cast<ID3D11DeviceContext*>(host.d3d11Context);
+            // 시각·disjoint 질의를 하나씩 만들어 봄(못 만들면 없음)
+            ID3D11Query* probe = make(D3D11_QUERY_TIMESTAMP_DISJOINT);
+            if(!probe) {
+                destroy();
+                *reason = uint32_t(GfxReason::TIMESTAMP_QUERY);
+                return false;
+            }
+            d->disjoint[0] = probe;
+            if(ID3D11Query* s = make(D3D11_QUERY_PIPELINE_STATISTICS)) {
+                d->stats[0] = s;
+                d->statsOk = true;
+                *statsReason = 0;
+            }
+            *reason = 0;
+            return true;
+        }
+
+        void reset(void*, uint32_t node) {
+            const uint32_t slot = node / MAX_NODES;
+            if(!d->disjointOpen[slot]) {   // 칸 첫 노드: disjoint 열기
+                if(!d->disjoint[slot]) d->disjoint[slot] = make(D3D11_QUERY_TIMESTAMP_DISJOINT);
+                if(d->disjoint[slot]) {
+                    d->context->Begin(d->disjoint[slot]);
+                    d->disjointOpen[slot] = true;
+                    d->disjointRead[slot] = d->disjointBad[slot] = false;
+                }
+            }
+        }
+
+        void write(void*, uint32_t query, bool) {
+            if(!d->ts[query]) d->ts[query] = make(D3D11_QUERY_TIMESTAMP);
+            if(d->ts[query]) d->context->End(d->ts[query]);
+        }
+
+        void statsBegin(void*, uint32_t node, GpuProfileKind) {
+            if(!d->stats[node]) d->stats[node] = make(D3D11_QUERY_PIPELINE_STATISTICS);
+            if(d->stats[node]) d->context->Begin(d->stats[node]);
+        }
+        void statsEnd(void*, uint32_t node, GpuProfileKind) {
+            if(d->stats[node]) d->context->End(d->stats[node]);
+        }
+
+        void slotDone(uint32_t slot) {
+            if(d->disjointOpen[slot]) {
+                d->context->End(d->disjoint[slot]);
+                d->disjointOpen[slot] = false;
+            }
+        }
+
+        bool slotFrequency(uint32_t slot, uint64_t* f) {
+            if(d->disjointOpen[slot] || !d->disjoint[slot]) return false;
+            if(!d->disjointRead[slot]) {
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+                if(d->context->GetData(d->disjoint[slot], &dj, sizeof(dj), 0) != S_OK) return false;
+                d->disjointRead[slot] = true;
+                d->disjointBad[slot] = dj.Disjoint == TRUE || dj.Frequency == 0;
+                d->frequency[slot] = dj.Frequency;
+            }
+            if(d->disjointBad[slot]) return false;   // 그 칸의 값은 버림
+            *f = d->frequency[slot];
+            return true;
+        }
+
+        bool readMs(uint32_t first, float* ms) {
+            uint64_t f = 0;
+            if(!slotFrequency(first / QUERIES_PER_FRAME, &f)) return false;
+            uint64_t a = 0, b = 0;
+            if(!d->ts[first] || !d->ts[first + 1]) return false;
+            if(d->context->GetData(d->ts[first], &a, sizeof(a), 0) != S_OK) return false;
+            if(d->context->GetData(d->ts[first + 1], &b, sizeof(b), 0) != S_OK) return false;
+            *ms = float(double(b - a) * 1000.0 / double(f));
+            return true;
+        }
+
+        bool readStats(uint32_t node, uint64_t out[STAT_COUNT]) {
+            D3D11_QUERY_DATA_PIPELINE_STATISTICS ps{};
+            if(!d->stats[node] || d->context->GetData(d->stats[node], &ps, sizeof(ps), 0) != S_OK) return false;
+            out[0] = ps.VSInvocations;
+            out[1] = ps.PSInvocations;
+            out[2] = ps.CSInvocations;
+            out[3] = ps.CInvocations;
+            out[4] = ps.CPrimitives;
+            return true;
+        }
+
+        bool statsFor(GpuProfileKind) { return d && d->statsOk; }
+    }
+
+    extern const Backend D3D11_BACKEND;
+    const Backend D3D11_BACKEND = { "d3d11", create, destroy, reset, write, statsBegin, statsEnd, nullptr, slotDone, readMs, readStats, statsFor, false };
+}

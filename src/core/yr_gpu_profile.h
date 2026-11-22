@@ -42,8 +42,51 @@ namespace yr {
 
     namespace detail {
 #if YR_GPU_PROFILE
-        /// 모듈의 함수 표(올리지 못했으면 nullptr). 백엔드가 고리를 부를 때 씀.
         const GpuProfileHooks* gpuProfileHooks() noexcept;
+
+        /// 즉시 기록 백엔드(D3D11·GL)의 노드 자국: 수명 동안이 노드(앞 자국·통계 열기 → 소멸할 때 통계 닫기·뒤 자국). cmd 는 그 백엔드가
+        /// 모듈에 넘기는 값(D3D11 즉시 컨텍스트, GL GPU_PROFILE_IMMEDIATE — 널이면 재지 않음). 측정이 꺼졌으면 아무것도 하지 않음.
+        class GpuProfileNodeMark {
+        public:
+            GpuProfileNodeMark(void* cmd, GpuProfileKind kind, const char* name) : cmd(cmd) {
+                const GpuProfileHooks* gp = gpuProfileHooks();
+                hooks = cmd && gp && gp->open && gp->stamp ? gp : nullptr;   // cmd 널 = 이 노드는 재지 않음
+                node = hooks ? hooks->open(cmd, kind, name) : GPU_PROFILE_NONE;
+                if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, false);
+            }
+            ~GpuProfileNodeMark() { if(node != GPU_PROFILE_NONE) hooks->stamp(cmd, node, true); }
+            GpuProfileNodeMark(const GpuProfileNodeMark&) = delete;
+            GpuProfileNodeMark& operator=(const GpuProfileNodeMark&) = delete;
+            uint32_t id() const noexcept { return node; }
+        private:
+            const GpuProfileHooks* hooks;
+            void* cmd;
+            uint32_t node;
+        };
+
+        /// 패스 기록 중 열린 구간(백엔드의 패스 객체가 들고, RenderPass::beginGpuScope·endGpuScope 가 씀). 노드가 기록 전에 node 를 넣음.
+        struct GpuProfileScopes {
+            static constexpr uint32_t MAX_DEPTH = 8;
+            uint32_t node = GPU_PROFILE_NONE;
+            uint32_t scopes[MAX_DEPTH]{};
+            uint32_t depth = 0;
+            void start(uint32_t n) noexcept { node = n; depth = 0; }
+            void begin(void* cmd, const char* name) {
+                const GpuProfileHooks* gp = gpuProfileHooks();
+                const uint32_t s = gp && gp->scopeBegin && node != GPU_PROFILE_NONE ? gp->scopeBegin(cmd, node, name) : GPU_PROFILE_NONE;
+                if(depth < MAX_DEPTH) scopes[depth] = s;
+                ++depth;   // 넘친 구간도 세어 짝을 맞춤(자국은 없음)
+            }
+            void end(void* cmd) {
+                if(depth == 0) return;
+                --depth;
+                if(depth >= MAX_DEPTH) return;
+                const GpuProfileHooks* gp = gpuProfileHooks();
+                if(gp && gp->scopeEnd && scopes[depth] != GPU_PROFILE_NONE) gp->scopeEnd(cmd, node, scopes[depth]);
+            }
+        };
+
+        // gpuProfileHooks: 모듈의 함수 표(올리지 못했으면 nullptr). 백엔드가 고리를 부를 때 씀(위에 선언).
         /// 모듈 올리기·내리기(Context 가 그래픽스 초기화 앞·해제 뒤에 부름). 올릴 때 환경 변수 YR_GPU_PROFILE=1 이면 켬.
         void loadGpuProfileModule();
         void unloadGpuProfileModule();

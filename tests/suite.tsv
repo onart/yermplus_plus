@@ -38,7 +38,7 @@ gpu	uiperf	-	-	0	0	0	-	-	perf	측정
 gpu	debugparam	-	-	2	0	0	-	-	-	Debug Parameter UI 미러링(spec-11 M3) — 블록 안 CPU 검사 + 손으로 센 픽셀
 gpu	litreset	-	-	0	0	0	-	-	noref	LitPipeline::reset 의 종류 다시 씀(spec-27) — 블록 자기 검사가 판정, 그림은 방출 사각형 하나(백엔드 사이 대조는 안 봄)
 unit	gpuprofile	-	-	-	-	-	-	-	-	GPU 측정 모듈 공통(spec-29 GT ①): 가짜 백엔드·시계로 링·늦게 읽기·이름 묶기·1 초 창·구간·켬/끔
-gpu	gpuprofile	-	-	0	0	0	-	-	noref,skip=web+android+avd	GPU 측정(spec-29 GT ①) — 블록 자기 검사가 판정(vulkan 줄 값, 나머지 NOT_IMPLEMENTED), 그림은 빈 바탕. 모듈 올리기가 win 만이라 web·android 는 ② 에서
+gpu	gpuprofile	-	-	0	0	0	-	-	noref,skip=web+android+avd	GPU 측정(spec-29 GT ①·②a) — 블록 자기 검사가 판정(win 넷 시간·노드 통계·구간 SCOPE_STATS), 그림은 빈 바탕. 모듈 올리기가 win 만이라 web·android 는 ②b·②c 에서
 gpu	viewray	-	-	0	0	0	-	-	noref	raster 절반이 백엔드의 오프스크린 규약을 따름(백엔드 사이 비교는 늘 다름, G9 메모)
 gpu	proxybox	-	-	0	0	0	-	-	android_tol:1	frames > 6
 gpu	rayquery	-	-	0	0	0	-	-	-	Vulkan/D3D12, d3d11·gl3 는 UNSUPPORTED 길(그림이 다른 것이 정상)

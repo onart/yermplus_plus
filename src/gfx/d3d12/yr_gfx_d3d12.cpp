@@ -2,6 +2,7 @@
 #include "../../core/yr_gfx_pass.h"
 #include "../../core/yr_log.h"
 #include "../../core/yr_frame_stats.h"
+#include "../../core/yr_gpu_profile.h"
 #include "../../core/yr_record_pool.h"
 #include "../../platform/yr_gui_internal.h"
 #include "../../shaders/yr_shader_blob.h"
@@ -1113,6 +1114,14 @@ namespace yr {
         // 병렬 기록: 명령 목록·할당자가 노드마다라(한 노드는 한 번에 한 스레드만 기록) 스레드별로 나눌 필요가 없습니다(Vulkan 과 같음).
         if(config.recordThreads) ctx->pool = makeUnique<RecordPool>(config.recordThreads);
         owner.release();
+#if YR_GPU_PROFILE
+        {   // GPU 측정 모듈에 장치·그래픽스 큐(spec-29 GT ②a)
+            GpuProfileHost host;
+            host.d3d12Device = ctx->device;
+            host.d3d12Queue = ctx->gq.queue;
+            detail::gpuProfileDeviceCreated(host);
+        }
+#endif
         return true;
     }
 
@@ -1122,6 +1131,7 @@ namespace yr {
         waitIdle();
         detail::pollReadbacks();
         detail::flushReadbackFailures();
+        detail::gpuProfileDeviceDestroying();   // 측정 모듈의 질의 힙을 장치보다 먼저(spec-29 GT ②a)
         ctx->releaseResources();   // 유휴를 기다린 뒤. 아래 보고에 엔진 리소스가 섞이지 않게 먼저
 #ifndef NDEBUG
         // 아직 살아 있는 객체를 보고합니다. 디바이스와 이 컨텍스트가 쥔 것(큐·펜스) 외에 나오면 누수입니다.
@@ -3906,6 +3916,11 @@ namespace yr {
             D3D12_RESOURCE_STATES chainBefore[TargetLayout::MAX_COLOR_TARGETS]{};
             D3D12_RESOURCE_STATES chainDepthBefore = D3D12_RESOURCE_STATE_COMMON;
             bool chainRun = false;
+#if YR_GPU_PROFILE
+            // GPU 측정(spec-29 GT ②a): 구간, 사슬 서브패스면 바깥 SubpassGraph 의 이름(안쪽 PassGraph 가 서브패스로 잼)
+            detail::GpuProfileScopes profile;
+            const char* profileChainName = "";
+#endif
             // ---- 기록 상태(노드가 record 를 부르는 동안만) ----
             static constexpr uint32_t MAX_DYNAMIC_OFFSETS = 32;   // 세트 하나의 동적 버퍼 수 상한(루트 서명 64 DWORD 라 실제로는 더 작음)
             /// bindSet 이 정한 것. 그리기 직전에 지금 파이프라인이 선언한 자리만 묶습니다(파이프라인보다 먼저 정해도 됨).
@@ -4275,6 +4290,10 @@ namespace yr {
             uint64_t serial = 0;            // 그 예약 번호
             HRESULT closed = S_OK;          // 기록 몸통의 Close 결과(PendingNode 가 봄)
             RenderPass passRef;             // 패스 노드: 기록 동안 패스를 살려 둠(tick 이 복사해 넘기고, 거둘 때 놓음)
+#if YR_GPU_PROFILE
+            const char* profileName = "";   // GPU 측정 이름(노드의 debugName — 기록 동안 노드가 살아 있음, spec-29 GT ②a)
+            GpuProfileKind profileKind = GpuProfileKind::PASS;
+#endif
             PassRecorder* recorder = nullptr;
             Array<uint64_t*> used;    // 병렬 기록이 쓴 리소스의 graphicsUse(waitRecording 이 serial 로 찍음)
             Array<detail::PassCopyRequest> copies;   // 패스 노드: 이번 기록 끝의 일회성 복사(tick 이 옮겨 넣고, 거둘 때 놓음)
@@ -4819,9 +4838,15 @@ namespace yr {
     }
 
 #if YR_GPU_PROFILE
-    // GPU 측정 구간(spec-29 GT): 이 백엔드는 ② 까지 재지 않음(Context::gpuProfile 이 NOT_IMPLEMENTED).
-    void RenderPass::beginGpuScope(const char*) {}
-    void RenderPass::endGpuScope() {}
+    // GPU 측정 구간(spec-29 GT ②a): 기록 중인 명령 목록에 시각 질의
+    void RenderPass::beginGpuScope(const char* name) {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->list) rp->profile.begin(rp->list, name);
+    }
+    void RenderPass::endGpuScope() {
+        auto rp = static_cast<RenderPassObject*>(get());
+        if(rp && rp->list) rp->profile.end(rp->list);
+    }
 #endif
 
     void RenderPass::record(const DrawItem& item) {
@@ -5664,6 +5689,10 @@ namespace yr {
         // 2. 기록 일감. 같은 패스를 든 병렬 노드가 아직 기록 중이면(같은 타깃) 알리고 그것을 거둔 뒤 직렬로.
         d->recorder = recorder;
         d->passRef = pass;
+#if YR_GPU_PROFILE
+        d->profileName = rp->chainRun ? rp->profileChainName : debugName();
+        d->profileKind = rp->chainRun ? GpuProfileKind::SUBPASS : GpuProfileKind::PASS;
+#endif
         d->copies.swap(copyRequests);   // 일회성 복사는 이 실행이 소비(핸들은 거둘 때 tick 에서 놓음)
         copyRequests.clear();
         // 다른 패스와 함께 쓰는 리소스(타깃 공유)가 있으면 직렬: 상태 추적이 기록 순서를 따르므로(spec-04q G9b)
@@ -5680,6 +5709,12 @@ namespace yr {
         void (*body)(void*) = [](void* user) {
             auto d = static_cast<PassData*>(user);
             auto rp = static_cast<RenderPassObject*>(d->passRef.get());
+#if YR_GPU_PROFILE
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            const uint32_t profileNode = gp && gp->open ? gp->open(d->cmd, d->profileKind, d->profileName) : GPU_PROFILE_NONE;
+            if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
+            rp->profile.start(profileNode);
+#endif
             rp->open(d->cmd, d->serial);
             if(d->recorder) d->recorder->record(d->passRef);
             rp->close();
@@ -5695,6 +5730,9 @@ namespace yr {
                     else rec.copyColor(rp, q.colorIndex, c, q.x, q.y);
                 }
             }
+#if YR_GPU_PROFILE
+            if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
+#endif
             d->closed = d->cmd->Close();
             d->cmd = nullptr;
         };
@@ -6150,6 +6188,9 @@ namespace yr {
 
         // 2. 기록 일감
         d->computeRecorder = recorder;
+#if YR_GPU_PROFILE
+        d->profileName = debugName();
+#endif
         const bool parallel = isParallel() && ctx->pool;
         d->parallelJob = parallel;   // 기록 몸통의 markUsed 가 봄(던지기 전에 정함)
 
@@ -6158,6 +6199,11 @@ namespace yr {
             auto d = static_cast<ComputeData*>(user);
             ID3D12DescriptorHeap* heaps[] = { ctx->cbvSrvGpu.blocks[0]->heap, ctx->samplerRing.heap };
             d->cmd->SetDescriptorHeaps(2, heaps);
+#if YR_GPU_PROFILE
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            const uint32_t profileNode = gp && gp->open ? gp->open(d->cmd, GpuProfileKind::COMPUTE, d->profileName) : GPU_PROFILE_NONE;
+            if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
+#endif
             d->pipeline = nullptr;
             d->root = nullptr;
             for(RenderPassObject::WantedSet& w : d->wanted) w = RenderPassObject::WantedSet{};
@@ -6187,6 +6233,9 @@ namespace yr {
             }
             if(!barriers.empty()) d->cmd->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
             d->states.clear();
+#if YR_GPU_PROFILE
+            if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
+#endif
             d->closed = d->cmd->Close();
             d->cmd = nullptr;   // 밖에서 원시 함수를 부르면 알림
         };
@@ -6322,12 +6371,20 @@ namespace yr {
         ctx->recordingSerial = serial;
         d->rec.list = d->list;
         d->rec.serial = serial;
+#if YR_GPU_PROFILE
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        const uint32_t profileNode = gp && gp->open ? gp->open(d->list, GpuProfileKind::TRANSFER, debugName()) : GPU_PROFILE_NONE;
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->list, profileNode, false);
+#endif
         d->rec.used = nullptr;
         if(recorder) {
             TransferPass pass(d);
             recorder->record(pass);
         }
         d->rec.list = nullptr;   // 밖에서 원시 함수를 부르면 알림
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(d->list, profileNode, true);
+#endif
         d->closed = d->list->Close();
         ctx->recording = false;
         ctx->pendingNodes.pushBack({ d->list, serial, &d->closed });
@@ -6520,6 +6577,12 @@ namespace yr {
         ID3D12Resource* back = p->buffers[index];
         auto rp = static_cast<RenderPassObject*>(p->screen.get());
         rp->used = nullptr;
+#if YR_GPU_PROFILE
+        const GpuProfileHooks* gp = detail::gpuProfileHooks();
+        const uint32_t profileNode = gp && gp->open ? gp->open(p->list, GpuProfileKind::PRESENT, debugName()) : GPU_PROFILE_NONE;
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(p->list, profileNode, false);
+        rp->profile.start(profileNode);
+#endif
         // MSAA 면 백버퍼는 끝 접근 resolve 를 받으므로 PRESENT ↔ RESOLVE_DEST(본체는 늘 RENDER_TARGET)
         const D3D12_RESOURCE_STATES backState = rp->msaaColors[0] ? D3D12_RESOURCE_STATE_RESOLVE_DEST : D3D12_RESOURCE_STATE_RENDER_TARGET;
         const D3D12_RESOURCE_BARRIER toRT = layoutTransitionBarrier(back, D3D12_RESOURCE_STATE_PRESENT, backState);
@@ -6533,6 +6596,9 @@ namespace yr {
         const D3D12_RESOURCE_BARRIER toPresent = layoutTransitionBarrier(back, backState, D3D12_RESOURCE_STATE_PRESENT);
         p->list->ResourceBarrier(1, &toPresent);
 
+#if YR_GPU_PROFILE
+        if(profileNode != GPU_PROFILE_NONE) gp->stamp(p->list, profileNode, true);
+#endif
         const HRESULT closed = p->list->Close();
         ctx->recording = false;
         // 앞의 병렬 노드를 먼저 내고(도는 순서), 이 노드를 내고 표시한 뒤 이 번호로 신호. 신호를 표시 뒤에 걸어 이 번호가 끝나면
@@ -7254,6 +7320,9 @@ namespace yr {
             ctx->openChain = nullptr;
             ctx->openChainRef = RenderPassChain{};   // 이 노드가 참조를 쥐므로 놓이지 않음
         }
+#if YR_GPU_PROFILE
+        if(auto sp = static_cast<RenderPassObject*>(c->passes[subpass].get())) sp->profileChainName = debugName();
+#endif
         c->runSubpass(subpass, recorder, isParallel());
     }
 }

@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
-// 측정 모듈 공통(spec-29 GT): 진입·켬/끔·프레임 링·이름 묶음·결과. 백엔드 쪽은 yr_gpuprofile_<백엔드>.cpp.
+// 측정 모듈 공통(spec-29 GT): 진입·켬/끔·프레임 링·이름 묶음·결과. 백엔드 쪽은 yr_gpuprofile_<백엔드>.cpp(select 가 고름).
 
 #if defined(_WIN32)
 #   define YR_GPUPROFILE_EXPORT extern "C" __declspec(dllexport)
@@ -14,7 +14,7 @@
 
 namespace yr::gpuprofile {
     namespace {
-        // ---- 이름 묶음: 이름마다 최근 값 링(시각·ms) ----
+        // ---- 이름 묶음: 이름마다 최근 값 링(시각·ms·통계) ----
         constexpr uint32_t MAX_NAMES = 256;
         constexpr uint32_t SAMPLES = 512;   // 이름마다 — 1 초에 이보다 많이 돌면 창이 짧아짐
         constexpr int64_t WINDOW_NS = 1000000000;
@@ -24,6 +24,8 @@ namespace yr::gpuprofile {
             uint32_t scope;
             int64_t t[SAMPLES];
             float ms[SAMPLES];
+            bool hasStats[SAMPLES];
+            double stats[SAMPLES][STAT_COUNT];
             uint32_t head;    // 다음에 쓸 칸
             uint32_t count;
             float last;
@@ -32,8 +34,9 @@ namespace yr::gpuprofile {
         struct State {
             GpuProfileHost host{};
             bool hostSet = false;
-            bool device = false;          // 백엔드가 질의를 만듦
+            const Backend* be = nullptr;  // 장치가 있고 시각 질의를 만든 백엔드
             uint32_t reason = uint32_t(GfxReason::NOT_IMPLEMENTED);   // 장치가 오기 전·이 백엔드는 아직
+            uint32_t statsReason = uint32_t(GfxReason::PIPELINE_STATISTICS);
             std::atomic<bool> enabled{ false };
             FrameSlot slots[RING];
             uint32_t current = 0;         // 기록 중인 칸
@@ -70,8 +73,9 @@ namespace yr::gpuprofile {
             return "node";
         }
 
-        uint32_t firstQuery(uint32_t node) { return node * QUERIES_PER_NODE; }   // node = 칸 × MAX_NODES + 칸 안 번호
+        uint32_t firstQuery(uint32_t node) { return node * QUERIES_PER_NODE; }
         NodeRecord& record(uint32_t node) { return g->slots[node / MAX_NODES].nodes[node % MAX_NODES]; }
+        bool statsOn(GpuProfileKind kind) { return g->statsReason == 0 && g->be->statsBegin && (!g->be->statsFor || g->be->statsFor(kind)); }
 
         NameTable* nameFor(const char* name, uint32_t scope) {
             for(uint32_t i = 0; i < g->nameCount; ++i) {
@@ -89,11 +93,13 @@ namespace yr::gpuprofile {
             return &t;
         }
 
-        void addSample(const char* name, uint32_t scope, int64_t t, float ms) {
+        void addSample(const char* name, uint32_t scope, int64_t t, float ms, const uint64_t* stats) {
             NameTable* n = nameFor(name, scope);
             if(!n) return;
             n->t[n->head] = t;
             n->ms[n->head] = ms;
+            n->hasStats[n->head] = stats != nullptr;
+            for(uint32_t k = 0; k < STAT_COUNT; ++k) n->stats[n->head][k] = stats ? double(stats[k]) : 0.0;
             n->head = (n->head + 1) % SAMPLES;
             if(n->count < SAMPLES) ++n->count;
             n->last = ms;
@@ -104,58 +110,69 @@ namespace yr::gpuprofile {
             const uint32_t base = uint32_t(&s - g->slots) * MAX_NODES;
             const uint32_t count = s.nodeCount.load(std::memory_order_acquire);
             const bool late = g->frame - s.frame >= RING - 1;   // 다음 프레임에 이 칸을 다시 씀 — 준비 안 된 노드는 버림
+            float ms = 0;
+            uint64_t stats[STAT_COUNT];
             // 먼저 다 준비됐는지(늦지 않았으면 하나라도 안 되면 다음 프레임에 다시)
-            uint64_t ticks[QUERIES_PER_NODE];
             if(!late) {
                 for(uint32_t i = 0; i < count; ++i) {
                     const NodeRecord& r = s.nodes[i];
                     if(!r.resetRecorded || !r.begun || !r.ended) continue;
-                    if(!backend::read(firstQuery(base + i), 2, ticks)) return false;
+                    if(!g->be->readMs(firstQuery(base + i), &ms)) return false;
+                    if(r.stats && !g->be->readStats(base + i, stats)) return false;
                 }
             }
             for(uint32_t i = 0; i < count; ++i) {
                 const NodeRecord& r = s.nodes[i];
                 if(!r.resetRecorded || !r.begun || !r.ended) continue;
                 const uint32_t q = firstQuery(base + i);
-                if(!backend::read(q, 2, ticks)) continue;   // 늦어서 버림
-                addSample(r.name, 0, s.endNs, backend::ticksToMs(ticks[0], ticks[1]));
+                if(!g->be->readMs(q, &ms)) continue;   // 늦어서 버림(또는 disjoint)
+                const bool haveStats = r.stats && g->be->readStats(base + i, stats);
+                addSample(r.name, 0, s.endNs, ms, haveStats ? stats : nullptr);
                 for(uint32_t k = 0; k < r.scopeCount && k < MAX_SCOPES; ++k) {
                     if(!r.scopeEnded[k]) continue;
-                    uint64_t st[2];
-                    if(!backend::read(q + 2 + 2 * k, 2, st)) continue;
+                    float sms = 0;
+                    if(!g->be->readMs(q + 2 + 2 * k, &sms)) continue;
                     char full[NAME_BYTES];
                     std::snprintf(full, sizeof(full), "%s/%s", r.name, r.scopeName[k]);
-                    addSample(full, 1, s.endNs, backend::ticksToMs(st[0], st[1]));
+                    addSample(full, 1, s.endNs, sms, nullptr);
                 }
             }
             return true;
         }
 
         // ---- 함수 표 ----
+        void hVulkanWants(GpuProfileVulkanWants* w) {
+            // 통계(노드만): 정점·조각·컴퓨트 호출, 클리핑 들어간·뒤 기본 도형(서브패스는 보조 명령 버퍼 안에서 열고 닫아 이어받기 필요 없음)
+            w->pipelineStatisticsQuery = 1;
+        }
+
         void hDeviceCreated(const GpuProfileHost* host) {
             g->host = *host;
             g->hostSet = true;
-            if(g->device) backend::destroy();
-            uint32_t reason = 0;
-            g->device = backend::create(*host, &reason);
-            g->reason = g->device ? uint32_t(GfxReason::NONE) : reason;
+            if(g->be) g->be->destroy();
+            g->be = nullptr;
+            const Backend* be = backend::select(host->backend);
+            uint32_t reason = uint32_t(GfxReason::NOT_IMPLEMENTED), statsReason = uint32_t(GfxReason::PIPELINE_STATISTICS);
+            if(be && be->create(*host, &reason, &statsReason)) g->be = be;
+            g->reason = g->be ? uint32_t(GfxReason::NONE) : reason;
+            g->statsReason = g->be ? statsReason : uint32_t(GfxReason::PIPELINE_STATISTICS);
             for(FrameSlot& s : g->slots) { s.nodeCount.store(0); s.pending = false; }
-            char line[160];
-            std::snprintf(line, sizeof(line), "device %s: %s (reason %u)", host->backend ? host->backend : "?",
-                          g->device ? "timestamps on" : "no timestamps", g->reason);
+            char line[200];
+            std::snprintf(line, sizeof(line), "device %s: %s (reason %u), pipeline statistics %s (reason %u)", host->backend ? host->backend : "?",
+                          g->be ? "timestamps on" : "no timestamps", g->reason, g->be && g->statsReason == 0 ? "on" : "off", g->statsReason);
             log(line);
         }
 
         void hDeviceDestroying() {
-            if(g->device) backend::destroy();
-            g->device = false;
+            if(g->be) g->be->destroy();
+            g->be = nullptr;
             g->reason = uint32_t(GfxReason::NOT_IMPLEMENTED);
         }
 
         void hSetEnabled(bool on) { g->enabled.store(on); }
 
         uint32_t hOpen(void* cmd, GpuProfileKind kind, const char* name) {
-            if(!g->device || !g->enabled.load(std::memory_order_relaxed)) return GPU_PROFILE_NONE;
+            if(!g->be || !g->enabled.load(std::memory_order_relaxed)) return GPU_PROFILE_NONE;
             FrameSlot& s = g->slots[g->current];
             const uint32_t i = s.nodeCount.fetch_add(1, std::memory_order_acq_rel);
             if(i >= MAX_NODES) {
@@ -165,31 +182,42 @@ namespace yr::gpuprofile {
             }
             NodeRecord& r = s.nodes[i];
             copyName(r.name, name, kindName(kind));
+            r.kind = kind;
             r.scopeCount = 0;
-            r.begun = r.ended = false;
+            r.begun = r.ended = r.stats = false;
             for(bool& e : r.scopeEnded) e = false;
             const uint32_t node = g->current * MAX_NODES + i;
             r.resetRecorded = cmd != nullptr;
-            if(cmd) backend::reset(cmd, firstQuery(node), QUERIES_PER_NODE);
+            if(cmd) g->be->reset(cmd, node);
             return node;
         }
 
         void hReset(void* cmd, uint32_t node) {
-            if(!g->device || node == GPU_PROFILE_NONE) return;
-            backend::reset(cmd, firstQuery(node), QUERIES_PER_NODE);
+            if(!g->be || node == GPU_PROFILE_NONE) return;
+            g->be->reset(cmd, node);
             record(node).resetRecorded = true;
         }
 
         void hStamp(void* cmd, uint32_t node, bool end) {
-            if(!g->device || node == GPU_PROFILE_NONE) return;
-            backend::write(cmd, firstQuery(node) + (end ? 1 : 0), end);
+            if(!g->be || node == GPU_PROFILE_NONE) return;
             NodeRecord& r = record(node);
-            if(end) r.ended = true;
-            else r.begun = true;
+            if(!end) {
+                g->be->write(cmd, firstQuery(node), false);
+                r.begun = true;
+                if(statsOn(r.kind)) {
+                    g->be->statsBegin(cmd, node, r.kind);
+                    r.stats = true;
+                }
+                return;
+            }
+            if(r.stats) g->be->statsEnd(cmd, node, r.kind);
+            g->be->write(cmd, firstQuery(node) + 1, true);
+            r.ended = true;
+            if(g->be->nodeDone) g->be->nodeDone(cmd, node);
         }
 
         uint32_t hScopeBegin(void* cmd, uint32_t node, const char* name) {
-            if(!g->device || node == GPU_PROFILE_NONE) return GPU_PROFILE_NONE;
+            if(!g->be || node == GPU_PROFILE_NONE) return GPU_PROFILE_NONE;
             NodeRecord& r = record(node);
             if(r.scopeCount >= MAX_SCOPES) {
                 if(!g->warnedScopes) {
@@ -204,20 +232,21 @@ namespace yr::gpuprofile {
             const uint32_t k = r.scopeCount++;
             copyName(r.scopeName[k], name, "scope");
             r.scopeEnded[k] = false;
-            backend::write(cmd, firstQuery(node) + 2 + 2 * k, false);
+            g->be->write(cmd, firstQuery(node) + 2 + 2 * k, false);
             return k;
         }
 
         void hScopeEnd(void* cmd, uint32_t node, uint32_t scope) {
-            if(!g->device || node == GPU_PROFILE_NONE || scope >= MAX_SCOPES) return;
-            backend::write(cmd, firstQuery(node) + 3 + 2 * scope, true);
+            if(!g->be || node == GPU_PROFILE_NONE || scope >= MAX_SCOPES) return;
+            g->be->write(cmd, firstQuery(node) + 3 + 2 * scope, true);
             record(node).scopeEnded[scope] = true;
         }
 
         void hFrameEnd() {
-            if(!g->device) return;
+            if(!g->be) return;
             ++g->frame;
             FrameSlot& done = g->slots[g->current];
+            if(g->be->slotDone) g->be->slotDone(g->current);
             if(done.nodeCount.load() > 0) {
                 done.pending = true;
                 done.frame = g->frame;
@@ -239,27 +268,42 @@ namespace yr::gpuprofile {
 
         uint32_t hQuery(GpuProfileEntry* out, uint32_t capacity, uint32_t* reason, uint32_t* tiled) {
             *reason = g->reason;
-            *tiled = g->device && backend::tiled() ? 1u : 0u;
-            if(!g->device) return 0;
+            *tiled = g->be && g->be->tiled ? 1u : 0u;
+            if(!g->be) return 0;
             const int64_t now = g->host.nowNs ? g->host.nowNs() : 0;
             uint32_t n = 0;
             for(uint32_t i = 0; i < g->nameCount && n < capacity; ++i) {
                 const NameTable& t = g->names[i];
                 float sum = 0;
-                uint32_t m = 0;
+                double stat[STAT_COUNT] = {};
+                uint32_t m = 0, sm = 0;
                 for(uint32_t k = 0; k < t.count; ++k) {
                     const uint32_t at = (t.head + SAMPLES - 1 - k) % SAMPLES;
                     if(now - t.t[at] > WINDOW_NS) break;   // 오래된 쪽은 모두 창 밖
                     sum += t.ms[at];
                     ++m;
+                    if(t.hasStats[at]) {
+                        for(uint32_t j = 0; j < STAT_COUNT; ++j) stat[j] += t.stats[at][j];
+                        ++sm;
+                    }
                 }
                 if(m == 0) continue;   // 최근 1 초에 돌지 않은 이름(길을 바꿈)
                 GpuProfileEntry& e = out[n++];
+                e = GpuProfileEntry{};
                 std::memcpy(e.name, t.name, NAME_BYTES);
                 e.averageMs = sum / float(m);
                 e.lastMs = t.last;
                 e.samples = m;
                 e.scope = t.scope;
+                if(t.scope) e.statsReason = uint32_t(GfxReason::GPU_PROFILE_SCOPE_STATS);
+                else if(sm == 0) e.statsReason = g->statsReason ? g->statsReason : uint32_t(GfxReason::PIPELINE_STATISTICS);
+                else {
+                    e.vertexInvocations = stat[0] / sm;
+                    e.fragmentInvocations = stat[1] / sm;
+                    e.computeInvocations = stat[2] / sm;
+                    e.clippingInputPrimitives = stat[3] / sm;
+                    e.clippingOutputPrimitives = stat[4] / sm;
+                }
             }
             return n;
         }
@@ -270,6 +314,7 @@ YR_GPUPROFILE_EXPORT bool yrGpuProfileEntry(uint32_t abi, yr::GpuProfileHooks* h
     using namespace yr::gpuprofile;
     if(abi != yr::GPU_PROFILE_ABI || !hooks) return false;
     if(!g) g = new State();
+    hooks->vulkanWants = hVulkanWants;
     hooks->deviceCreated = hDeviceCreated;
     hooks->deviceDestroying = hDeviceDestroying;
     hooks->setEnabled = hSetEnabled;

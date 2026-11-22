@@ -30,6 +30,10 @@ namespace {
     struct FakeGpu {
         bool createOk = true;
         uint32_t createReason = 0;
+        bool statsOk = true;          // 통계 질의를 만듦
+        bool inherited = false;       // 서브패스 통계(Vulkan inheritedQueries 같은 것)
+        bool statsOpen[NODE_COUNT];
+        bool statsWritten[NODE_COUNT];
         uint64_t value[QUERY_COUNT];
         bool written[QUERY_COUNT];    // 기록됨(아직 GPU 가 안 끝냈을 수 있음)
         bool available[QUERY_COUNT];  // GPU 가 끝냄
@@ -37,7 +41,7 @@ namespace {
         uint64_t tick = 0;            // 다음 쓰기에 찍을 값
         int readsOfUnreset = 0;       // 비우지 않은 칸을 읽으려 함(실제면 검증 오류)
         int writes = 0;
-        void clear() { std::memset(this, 0, sizeof(*this)); createOk = true; }
+        void clear() { std::memset(this, 0, sizeof(*this)); createOk = true; statsOk = true; }
         void finish() {               // 지금까지 기록한 것을 GPU 가 다 끝냄
             for(uint32_t i = 0; i < QUERY_COUNT; ++i) if(written[i]) available[i] = true;
         }
@@ -48,30 +52,47 @@ namespace {
     FakeGpu gpu;
 }
 
-namespace yr::gpuprofile::backend {
-    bool create(const GpuProfileHost&, uint32_t* reason) {
-        *reason = gpu.createOk ? 0 : gpu.createReason;
-        return gpu.createOk;
-    }
-    void destroy() {}
-    void reset(void*, uint32_t first, uint32_t count) {
-        for(uint32_t i = first; i < first + count; ++i) { gpu.written[i] = gpu.available[i] = false; gpu.resetDone[i] = true; }
-    }
-    void write(void*, uint32_t q, bool) {
-        gpu.value[q] = gpu.tick;
-        gpu.written[q] = true;
-        ++gpu.writes;
-    }
-    bool read(uint32_t first, uint32_t count, uint64_t* out) {
-        for(uint32_t i = 0; i < count; ++i) {
-            if(!gpu.resetDone[first + i]) ++gpu.readsOfUnreset;
-            if(!gpu.available[first + i]) return false;
-            out[i] = gpu.value[first + i];
+namespace yr::gpuprofile {
+    namespace {
+        bool fCreate(const GpuProfileHost&, uint32_t* reason, uint32_t* statsReason) {
+            *reason = gpu.createOk ? 0 : gpu.createReason;
+            *statsReason = gpu.statsOk ? 0 : uint32_t(GfxReason::PIPELINE_STATISTICS);
+            return gpu.createOk;
         }
-        return true;
+        void fDestroy() {}
+        void fReset(void*, uint32_t node) {
+            for(uint32_t i = node * QUERIES_PER_NODE; i < (node + 1) * QUERIES_PER_NODE; ++i) { gpu.written[i] = gpu.available[i] = false; gpu.resetDone[i] = true; }
+            gpu.statsWritten[node] = false;
+        }
+        void fWrite(void*, uint32_t q, bool) {
+            gpu.value[q] = gpu.tick;
+            gpu.written[q] = true;
+            ++gpu.writes;
+        }
+        void fStatsBegin(void*, uint32_t node, GpuProfileKind) { gpu.statsOpen[node] = true; }
+        void fStatsEnd(void*, uint32_t node, GpuProfileKind) {
+            if(gpu.statsOpen[node]) gpu.statsWritten[node] = true;
+            gpu.statsOpen[node] = false;
+        }
+        bool fReadMs(uint32_t first, float* ms) {
+            for(uint32_t i = first; i < first + 2; ++i) {
+                if(!gpu.resetDone[i]) ++gpu.readsOfUnreset;
+                if(!gpu.available[i]) return false;
+            }
+            *ms = float(gpu.value[first + 1] - gpu.value[first]);   // 틱 = 1 ms
+            return true;
+        }
+        bool fReadStats(uint32_t node, uint64_t out[STAT_COUNT]) {
+            if(!gpu.statsWritten[node] || !gpu.available[node * QUERIES_PER_NODE]) return false;
+            for(uint32_t k = 0; k < STAT_COUNT; ++k) out[k] = (k + 1) * 100;   // 100·200·300·400·500
+            return true;
+        }
+        bool fStatsFor(GpuProfileKind kind) { return kind != GpuProfileKind::SUBPASS || gpu.inherited; }
+        const Backend FAKE = { "fake", fCreate, fDestroy, fReset, fWrite, fStatsBegin, fStatsEnd, nullptr, nullptr, fReadMs, fReadStats, fStatsFor, false };
     }
-    float ticksToMs(uint64_t b, uint64_t e) { return float(e - b); }   // 틱 = 1 ms
-    bool tiled() { return false; }
+    namespace backend {
+        const Backend* select(const char* name) { return name && std::strcmp(name, "fake") == 0 ? &FAKE : nullptr; }
+    }
 }
 
 namespace {
@@ -179,6 +200,44 @@ int main() {
         CHECK(lit && lit->samples == 2 && lit->averageMs == 3.0f && lit->lastMs == 4.0f);
         CHECK(r.find("present") && r.find("present")->lastMs == 1.0f);
         CHECK(r.find("compute") && r.find("compute")->lastMs == 5.0f);
+    }
+    // ---- 통계(②a): 노드 줄에 평균, 구간 줄은 GPU_PROFILE_SCOPE_STATS, 서브패스는 이어받기가 없으면 PIPELINE_STATISTICS ----
+    {
+        fresh();
+        const uint32_t n = h.open(CMD, yr::GpuProfileKind::PASS, "geo");
+        gpu.tick = 0; h.stamp(CMD, n, false);
+        gpu.tick = 1; const uint32_t sc = h.scopeBegin(CMD, n, "part");
+        gpu.tick = 2; h.scopeEnd(CMD, n, sc);
+        gpu.tick = 3; h.stamp(CMD, n, true);
+        node(yr::GpuProfileKind::SUBPASS, "sub", 0, 1);
+        gpu.finish();
+        frame();
+        const Result r = query();
+        const yr::GpuProfileEntry* geo = r.find("geo");
+        CHECK(geo && geo->statsReason == 0 && geo->vertexInvocations == 100.0 && geo->fragmentInvocations == 200.0 && geo->computeInvocations == 300.0 &&
+              geo->clippingInputPrimitives == 400.0 && geo->clippingOutputPrimitives == 500.0);
+        const yr::GpuProfileEntry* part = r.find("geo/part");
+        CHECK(part && part->statsReason == uint32_t(yr::GfxReason::GPU_PROFILE_SCOPE_STATS) && part->vertexInvocations == 0);
+        const yr::GpuProfileEntry* sub = r.find("sub");
+        CHECK(sub && sub->statsReason == uint32_t(yr::GfxReason::PIPELINE_STATISTICS));
+        CHECK(!gpu.statsOpen[n]);   // 노드 끝에서 닫음
+    }
+    // ---- 통계 질의를 못 만드는 장치: 시간은 있고 통계 줄은 PIPELINE_STATISTICS ----
+    {
+        gpu.clear();
+        gpu.statsOk = false;
+        clockNs += 5000000000ll;
+        h.deviceDestroying();
+        const yr::GpuProfileHost x = host();
+        h.deviceCreated(&x);
+        h.setEnabled(true);
+        node(yr::GpuProfileKind::PASS, "nostat", 0, 2);
+        gpu.finish();
+        frame();
+        const Result r = query();
+        const yr::GpuProfileEntry* e = r.find("nostat");
+        CHECK(e && e->lastMs == 2.0f && e->statsReason == uint32_t(yr::GfxReason::PIPELINE_STATISTICS));
+        for(uint32_t k = 0; k < NODE_COUNT; ++k) if(gpu.statsWritten[k]) { CHECK(!"stats written without stats"); break; }
     }
     // ---- 구간: "<노드>/<구간>", 칸이 차면 GPU_PROFILE_NONE ----
     {

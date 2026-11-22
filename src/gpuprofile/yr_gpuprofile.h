@@ -3,8 +3,10 @@
 
 // 측정 모듈 yr_gpuprofile 안쪽(spec-29 GT). 엔진에 링크하지 않고 경계 꼴(yr_gpu_profile_abi.h)만 봅니다.
 //   공통(yr_gpuprofile.cpp)   진입·켬/끔·프레임 링·노드 자리·이름 묶음(1 초 창)·결과
-//   백엔드(yr_gpuprofile_<백엔드>.cpp)   원래 핸들로 시각 질의를 만들고·쓰고·읽음
-// 자리: 프레임 링 RING 칸 × 칸마다 노드 MAX_NODES 개 × 노드마다 질의 QUERIES_PER_NODE 개(앞·뒤 + 구간 MAX_SCOPES 쌍).
+//   백엔드(yr_gpuprofile_<백엔드>.cpp)   원래 핸들로 시각·통계 질의를 만들고·쓰고·읽음. backend::select 가 host->backend 로 고름
+//                                       (yr_gpuprofile_select.cpp — 단위 시험은 가짜를 고름)
+// 자리: 프레임 링 RING 칸 × 칸마다 노드 MAX_NODES 개 × 노드마다 시각 질의 QUERIES_PER_NODE 개(앞·뒤 + 구간 MAX_SCOPES 쌍)
+//       + 노드마다 통계 질의 하나(노드 번호 그대로).
 
 #include <atomic>
 #include <cstdint>
@@ -18,14 +20,18 @@ namespace yr::gpuprofile {
     inline constexpr uint32_t QUERIES_PER_NODE = 2 + 2 * MAX_SCOPES;
     inline constexpr uint32_t QUERIES_PER_FRAME = MAX_NODES * QUERIES_PER_NODE;
     inline constexpr uint32_t QUERY_COUNT = RING * QUERIES_PER_FRAME;
+    inline constexpr uint32_t NODE_COUNT = RING * MAX_NODES;  // 통계 질의 수(노드 번호 = 통계 질의 번호)
     inline constexpr uint32_t NAME_BYTES = 64;
+    inline constexpr uint32_t STAT_COUNT = 5;                 // 정점·조각·컴퓨트 호출, 클리핑 들어간·뒤 기본 도형
 
     /// 한 프레임에 잡은 노드 하나. 기록 스레드가 자기 노드 칸만 씀(open 이 원자적으로 나눔).
     struct NodeRecord {
         char name[NAME_BYTES];
+        GpuProfileKind kind;
         uint32_t scopeCount;
         bool resetRecorded;       // 질의를 비우는 명령을 기록함(안 비운 질의는 읽지 않음)
         bool begun, ended;        // 노드 앞뒤 자국을 기록함
+        bool stats;               // 통계 질의를 열고 닫음
         bool scopeEnded[MAX_SCOPES];
         char scopeName[MAX_SCOPES][NAME_BYTES];
     };
@@ -38,18 +44,35 @@ namespace yr::gpuprofile {
         int64_t endNs = 0;        // 그 프레임을 마친 시각(1 초 창에 씀)
     };
 
-    /// 백엔드 함수(링크된 백엔드 하나가 정의 — ① Vulkan).
+    /// 백엔드 함수 표. 노드 번호 node = 칸 × MAX_NODES + 칸 안 번호, 시각 질의 번호 = node × QUERIES_PER_NODE + k.
+    struct Backend {
+        const char* name;
+        /// 장치가 생김. 시각 질의를 만들 수 있으면 true, 아니면 *reason(GfxReason 값). *statsReason 은 통계가 없으면 그 까닭(있으면 0).
+        bool (*create)(const GpuProfileHost& host, uint32_t* reason, uint32_t* statsReason);
+        void (*destroy)();
+        /// 노드 자리를 비움(렌더 패스 밖). 칸의 첫 노드면 칸 시작도(D3D11 disjoint).
+        void (*reset)(void* cmd, uint32_t node);
+        /// 시각 질의 하나를 씀(end 면 앞선 일이 끝난 뒤).
+        void (*write)(void* cmd, uint32_t query, bool end);
+        /// 노드 통계 열기·닫기(통계가 있을 때만 부름). kind 는 서브패스 판정에 씀.
+        void (*statsBegin)(void* cmd, uint32_t node, GpuProfileKind kind);
+        void (*statsEnd)(void* cmd, uint32_t node, GpuProfileKind kind);
+        /// 노드 뒤 자국 다음(렌더 패스 밖이 아닐 수 있음 — 서브패스): 읽기 준비(D3D12 resolve). 없어도 됨.
+        void (*nodeDone)(void* cmd, uint32_t node);
+        /// 칸 하나의 기록이 끝남(tick, 프레임 끝). D3D11 disjoint 닫기. 없어도 됨.
+        void (*slotDone)(uint32_t slot);
+        /// 앞뒤 두 시각 질의(first, first + 1)를 기다리지 않고 읽어 ms 로. 준비 안 됐거나 버릴 값(disjoint)이면 false.
+        bool (*readMs)(uint32_t first, float* ms);
+        /// 노드 통계를 기다리지 않고 읽음. 준비 안 됐으면 false.
+        bool (*readStats)(uint32_t node, uint64_t out[STAT_COUNT]);
+        /// 이 노드 종류는 통계를 잴 수 있나(Vulkan 서브패스 = inheritedQueries).
+        bool (*statsFor)(GpuProfileKind kind);
+        bool tiled;
+    };
+
     namespace backend {
-        /// 장치가 생김. 시각 질의를 만들 수 있으면 true, 아니면 *reason(GfxReason 값)을 채우고 false.
-        bool create(const GpuProfileHost& host, uint32_t* reason);
-        void destroy();
-        void reset(void* cmd, uint32_t firstQuery, uint32_t count);
-        void write(void* cmd, uint32_t query, bool end);
-        /// [first, first + count) 를 기다리지 않고 읽음. 다 준비되면 out 에 틱 값을 쓰고 true.
-        bool read(uint32_t first, uint32_t count, uint64_t* out);
-        /// 틱 두 값의 차를 ms 로(유효 비트 마스크·주기).
-        float ticksToMs(uint64_t begin, uint64_t end);
-        bool tiled();
+        /// host->backend 이름으로 백엔드를 고름(없으면 nullptr — 그 백엔드는 아직).
+        const Backend* select(const char* backendName);
     }
 }
 

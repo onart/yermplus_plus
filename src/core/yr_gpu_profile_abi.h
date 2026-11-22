@@ -19,11 +19,20 @@ namespace yr {
         uint32_t samples = 0;
         /// 1 이면 구간(GpuScope), 0 이면 노드.
         uint32_t scope = 0;
+        /// 파이프라인 통계(spec-29 GT ②, 노드만): 최근 1 초 창 평균(한 번 돌 때 개수). statsReason 이 0(GfxReason::NONE)일 때만 뜻이 있음.
+        /// 차례로 정점 셰이더 호출·조각 셰이더 호출·컴퓨트 호출·클리핑에 들어간 기본 도형·클리핑 뒤 기본 도형.
+        double vertexInvocations = 0;
+        double fragmentInvocations = 0;
+        double computeInvocations = 0;
+        double clippingInputPrimitives = 0;
+        double clippingOutputPrimitives = 0;
+        /// 통계가 없는 까닭(GfxReason 값): 구간 줄은 GPU_PROFILE_SCOPE_STATS, 장치가 못 하면 PIPELINE_STATISTICS 등.
+        uint32_t statsReason = 0;
     };
 
     // ---- 모듈 경계(엔진 ↔ yr_gpuprofile). 앱은 쓰지 않습니다 -------------------------------------------------------
     /// 모듈 경계 판. 꼴이 바뀌면 올립니다(엔진·모듈이 다르면 진입이 거절).
-    inline constexpr uint32_t GPU_PROFILE_ABI = 1;
+    inline constexpr uint32_t GPU_PROFILE_ABI = 2;
 
     /// 자국을 다는 노드 종류(이름이 없을 때 자리표로 씀).
     enum class GpuProfileKind : uint32_t { PASS, SUBPASS, PRESENT, COMPUTE, TRANSFER };
@@ -46,11 +55,31 @@ namespace yr {
         void* vkDevice = nullptr;
         float vkTimestampPeriod = 0;             // ns / 틱
         uint32_t vkTimestampValidBits = 0;       // 그래픽스 큐 패밀리의 값(0 = 시각 질의 없음)
+        uint32_t vkPipelineStatistics = 0;       // 장치에 pipelineStatisticsQuery 를 켰음(vulkanWants 가 원했고 장치가 됨)
+        // ---- D3D11(장치를 만든 뒤): 즉시 컨텍스트에서만 기록(노드의 cmd 도 이 컨텍스트) ----
+        void* d3d11Device = nullptr;             // ID3D11Device*
+        void* d3d11Context = nullptr;            // ID3D11DeviceContext*
+        // ---- D3D12(장치를 만든 뒤): 노드의 cmd 는 ID3D12GraphicsCommandList* ----
+        void* d3d12Device = nullptr;             // ID3D12Device*
+        void* d3d12Queue = nullptr;              // ID3D12CommandQueue*(그래픽스 — GetTimestampFrequency)
+        // ---- GL(컨텍스트를 만든 뒤, tick 스레드에 현재): 노드의 cmd 는 GPU_PROFILE_IMMEDIATE ----
+        void* (*glGetProcAddress)(const char* name) = nullptr;
     };
 
-    /// 모듈이 채우는 함수 표. 비어 있는 칸은 부르지 않습니다. cmd 는 백엔드의 원래 명령 버퍼(Vulkan VkCommandBuffer).
+    /// 즉시 기록 백엔드(GL)가 cmd 자리에 넘기는 값(널이 아님 — open 의 cmd 널은 「자리만」이라).
+    inline void* const GPU_PROFILE_IMMEDIATE = reinterpret_cast<void*>(uintptr_t(1));
+
+    /// 모듈이 Vulkan 장치를 만들기 전에 원하는 기능(vulkanWants 가 채움). 엔진은 장치가 되는 것만 켜고 결과를 host 에 돌려줌.
+    struct GpuProfileVulkanWants {
+        uint32_t pipelineStatisticsQuery = 0;
+    };
+
+    /// 모듈이 채우는 함수 표. 비어 있는 칸은 부르지 않습니다. cmd 는 백엔드의 원래 명령 버퍼(Vulkan VkCommandBuffer, D3D12
+    /// ID3D12GraphicsCommandList*, D3D11 ID3D11DeviceContext*, GL GPU_PROFILE_IMMEDIATE).
     /// open·stamp·scope* 는 병렬 기록이면 작업 스레드에서도 불립니다(모듈이 맞춤). 나머지는 tick 스레드.
     struct GpuProfileHooks {
+        /// Vulkan 장치를 만들기 전에(그래픽스 초기화 안). 원하는 기능을 채움.
+        void (*vulkanWants)(GpuProfileVulkanWants* wants) = nullptr;
         /// 장치를 만든 직후(host 에 원래 핸들이 채워짐)·없애기 직전.
         void (*deviceCreated)(const GpuProfileHost* host) = nullptr;
         void (*deviceDestroying)() = nullptr;
@@ -61,7 +90,7 @@ namespace yr {
         /// 1 차 명령 버퍼가 렌더 패스 앞에서 비움).
         uint32_t (*open)(void* cmd, GpuProfileKind kind, const char* name) = nullptr;
         void (*reset)(void* cmd, uint32_t node) = nullptr;
-        /// 노드의 앞(end = false)·뒤(end = true) 자국. 렌더 패스 안팎 어디서나.
+        /// 노드의 앞(end = false)·뒤(end = true) 자국. 렌더 패스 안팎 어디서나(Vulkan 서브패스는 그 보조 명령 버퍼 안).
         void (*stamp)(void* cmd, uint32_t node, bool end) = nullptr;
         /// 구간 앞뒤. scopeBegin 이 칸이 없으면 GPU_PROFILE_NONE(그 까닭은 모듈이 한 번 알림 — GPU_PROFILE_SCOPE_FULL).
         uint32_t (*scopeBegin)(void* cmd, uint32_t node, const char* name) = nullptr;

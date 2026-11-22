@@ -877,6 +877,10 @@ namespace yr {
 
         struct VulkanContext {
             VkInstance instance{};
+#if YR_GPU_PROFILE
+            // GPU 측정(spec-29 GT ②a): 모듈이 원해 장치에 켠 통계 기능
+            bool profileStats = false;
+#endif
             VkDebugUtilsMessengerEXT messenger{};   // 디버그 빌드에서 검증 레이어가 있을 때만
             VkPhysicalDevice gpu{};                 // switchDevice 가 후보를 다 쓰면 VK_NULL_HANDLE
             VkDevice device{};
@@ -1476,6 +1480,15 @@ namespace yr {
                 wanted.dualSrcBlend = available.dualSrcBlend;
                 wanted.depthBiasClamp = available.depthBiasClamp;
                 wanted.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;   // r8·rg8·rg32ui 저장 이미지(spec-04r G10c)
+#if YR_GPU_PROFILE
+                {   // GPU 측정 모듈이 원하는 기능(그래픽스 초기화 전에 올라 있음 — spec-29 GT): 장치가 되는 것만 켬
+                    const GpuProfileHooks* gp = detail::gpuProfileHooks();
+                    GpuProfileVulkanWants want;
+                    if(gp && gp->vulkanWants) gp->vulkanWants(&want);
+                    wanted.pipelineStatisticsQuery = want.pipelineStatisticsQuery && available.pipelineStatisticsQuery;
+                    ctx->profileStats = wanted.pipelineStatisticsQuery == VK_TRUE;
+                }
+#endif
 
                 // ---- ray query(spec-09a RT2): 판 1.2 이상 + 확장 셋 + 기능 비트(Features2 사슬로 묻고 켬) + 컴퓨트 큐(빌드 명령) ----
                 const uint32_t deviceApi = yr::min(VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(props.apiVersion), VK_API_VERSION_MINOR(props.apiVersion), 0),
@@ -1683,6 +1696,7 @@ namespace yr {
             host.vkDevice = ctx->device;
             host.vkTimestampPeriod = props.limits.timestampPeriod;
             host.vkTimestampValidBits = ctx->graphicsFamily < familyCount ? families[ctx->graphicsFamily].timestampValidBits : 0;
+            host.vkPipelineStatistics = ctx->profileStats ? 1u : 0u;
             detail::gpuProfileDeviceCreated(host);
         }
 #endif
@@ -4477,7 +4491,7 @@ namespace yr {
             uint32_t next = 0;                         // 다음에 돌 서브패스 번호(0 이면 열려 있지 않음)
             VkCommandBuffer recorded[MAX_SUB]{};       // 서브패스마다 기록한 보조 명령 버퍼(없으면 빈 서브패스)
 #if YR_GPU_PROFILE
-            uint32_t profileNode[MAX_SUB]{};           // 서브패스마다 GPU 측정 자리(노드가 tick 에서 잡음 — 닫을 때 비우고 앞뒤 자국)
+            uint32_t profileNode[MAX_SUB]{};           // 서브패스마다 GPU 측정 자리(노드가 tick 에서 잡음 — 닫을 때 렌더 패스 앞에서 비움, 자국은 보조 명령 버퍼 안)
 #endif
             uint64_t* recordedSlot[MAX_SUB]{};         // 그 버퍼를 기록한 노드 슬롯의 번호 칸(닫을 때 제출 번호를 찍음)
             Array<uint64_t*> used[MAX_SUB];      // 서브패스 기록이 쓴 리소스의 graphicsUse(닫을 때 제출 번호로 찍음)
@@ -7175,16 +7189,12 @@ namespace yr {
             vkBeginCommandBuffer(cmd, &bi);
 #if YR_GPU_PROFILE
             const GpuProfileHooks* gp = detail::gpuProfileHooks();
-            if(gp && gp->reset) {   // 서브패스 노드가 잡은 측정 자리를 렌더 패스 밖에서 비움
+            if(gp && gp->reset) {   // 서브패스 노드가 잡은 측정 자리를 렌더 패스 밖에서 비움(1차 명령 버퍼는 보조 명령 버퍼를 내는 서브패스 안에서
+                                    // vkCmdExecuteCommands 밖의 명령을 못 씀 — 앞뒤 자국·통계는 보조 명령 버퍼가 씀)
                 for(uint32_t k = 0; k < ran && k < MAX_SUB; ++k) {
                     if(recorded[k] && profileNode[k] != GPU_PROFILE_NONE) gp->reset(cmd, profileNode[k]);
                 }
             }
-            auto profileStamp = [&](uint32_t k, bool end) {
-                if(gp && gp->stamp && profileNode[k] != GPU_PROFILE_NONE) gp->stamp(cmd, profileNode[k], end);
-            };
-#else
-            auto profileStamp = [](uint32_t, bool) {};
 #endif
 
             // 2. 시작 배리어: 첨부마다 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 첨부 순서는 ChainPassDescription 과 같음
@@ -7233,11 +7243,7 @@ namespace yr {
                     rbi.clearValueCount = subClearCount[k];
                     rbi.pClearValues = subClears[k];
                     vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-                    if(k < ran && recorded[k]) {
-                        profileStamp(k, false);
-                        vkCmdExecuteCommands(cmd, 1, &recorded[k]);
-                        profileStamp(k, true);
-                    }
+                    if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
                     vkCmdEndRenderPass(cmd);
                 }
             }
@@ -7245,11 +7251,7 @@ namespace yr {
                 vkCmdBeginRenderPass(cmd, &rbi, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
                 for(uint32_t k = 0; k < layout.subpassCount; ++k) {
                     if(k) vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-                    if(k < ran && recorded[k]) {
-                        profileStamp(k, false);
-                        vkCmdExecuteCommands(cmd, 1, &recorded[k]);
-                        profileStamp(k, true);
-                    }
+                    if(k < ran && recorded[k]) vkCmdExecuteCommands(cmd, 1, &recorded[k]);
                 }
                 vkCmdEndRenderPass(cmd);
             }
@@ -7762,9 +7764,18 @@ namespace yr {
             const VkRect2D area{ { 0, 0 }, { c->options.width, c->options.height } };
             vkCmdSetViewport(d->cmd, 0, 1, &vp);
             vkCmdSetScissor(d->cmd, 0, 1, &area);
+#if YR_GPU_PROFILE
+            // GPU 측정: 서브패스 앞뒤 자국·통계는 이 보조 명령 버퍼 안에(자리는 사슬을 닫을 때 렌더 패스 앞에서 비움)
+            const GpuProfileHooks* gp = detail::gpuProfileHooks();
+            const uint32_t profileNode = rp->profileNode;
+            if(gp && gp->stamp && profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, false);
+#endif
             rp->beginRecording(d->cmd, rp->graphicsUse);   // 번호는 그대로 두고(used 로 모음) 기록 상태만 비움
             if(d->recorder) d->recorder->record(d->passRef);
             rp->endRecording();
+#if YR_GPU_PROFILE
+            if(gp && gp->stamp && profileNode != GPU_PROFILE_NONE) gp->stamp(d->cmd, profileNode, true);
+#endif
             vkEndCommandBuffer(d->cmd);
         };
 
