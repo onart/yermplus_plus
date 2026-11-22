@@ -4272,10 +4272,15 @@ namespace yr {
                 for(uint32_t t = 0; t <= DEPTH_TARGET; ++t) {
                     if(shaderKind[t] == NO_SHADER_RESOLVE) continue;
                     const bool isDepth = t == DEPTH_TARGET;
-                    const D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = ctx->rtvCpu.cpu(rtv, colorCount + t);
-                    const D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = ctx->dsvCpu.cpu(dsv, 1);
-                    if(isDepth) list->OMSetRenderTargets(0, nullptr, FALSE, &dsvHandle);
-                    else list->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
+                    // 손잡이는 쓰는 쪽만 셈: 색 타깃이 없는 패스(깊이만)는 RTV 칸이 0 개라 rtv 가 빈 범위(블록 없음)입니다
+                    if(isDepth) {
+                        const D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = ctx->dsvCpu.cpu(dsv, 1);
+                        list->OMSetRenderTargets(0, nullptr, FALSE, &dsvHandle);
+                    }
+                    else {
+                        const D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = ctx->rtvCpu.cpu(rtv, colorCount + t);
+                        list->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
+                    }
                     list->SetGraphicsRootSignature(ctx->resolve.root);
                     list->SetPipelineState(shaderPso[t]);
                     list->SetGraphicsRootDescriptorTable(0, ctx->cbvSrvGpu.gpu(bodySrvs, srvSlot++));

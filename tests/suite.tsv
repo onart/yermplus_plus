@@ -74,6 +74,9 @@ gpu	contactlit_probe	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT
 gpu	contactlit_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_ao	접촉 그림자 읽는 쪽(RT4f, AO+접촉 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	contactlit_deferred_ao	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=deferred_ao,android_tol:0.001	접촉 그림자 읽는 쪽(RT4f, deferred 접촉 조명 + 합성); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
 gpu	contactlit_ao_ssr	256x144	8	0.0005	0	0	-	-	block=contactlit,env=YR_CONTACTLIT=forward_ao_ssr	접촉 그림자 읽는 쪽(RT4f, AO+SSR+접촉 판); 세 백엔드 최대 0.000244(반정밀도 한 칸) — 0.0005(사용자 2026-11-20)
+gpu	motionvec	256x144	2,7	0.002	0	0	-	-	-	모션 벡터(RT4g-a): 블록이 프레임 1~7 을 CPU 재투영과 픽셀마다 봄; d3d11·d3d12·gl3 가 vulkan 과 최대 0.00195(모션 2~8 px 의 반정밀도 한 칸) — 0.002(사용자 2026-11-22)
+gpu	reproject	256x144	6,8	0.0005	0	0	-	-	-	시간 누적 재투영·크기 바뀜(RT4g-a): 블록이 AO 8 프레임 CPU 사슬·SSR 맞은 자리·세 노드 기록 플래그를 봄; d3d11·gl3 가 vulkan 과 최대 0.00049(반정밀도 한 칸, d3d12 차 0) — 0.0005(사용자 2026-11-22)
+gpu	screenmsaa	256x144	5	0.005	0	0	-	-	-	MSAA resolve 입력의 화면 공간 노드(RT4g-a): 블록이 표본 4·1 판의 AO·SSR·접촉을 안쪽 픽셀로 견줌(GLES·WebGL 은 resolve 모드가 없어 skipped); d3d11·gl3 가 vulkan 과 AO R8 한 단계(0.0044) 차, d3d12 차 0 — 0.005(ssao 와 같음, 사용자 2026-11-22)
 gpu	framestats	-	-	0	0	0	-	-	manual	--show 로 돌려야 함(vsync 시간)
 gpu	mesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	mesh_flat	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같아야 함

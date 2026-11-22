@@ -8,6 +8,12 @@
 //         맞음 판정에 쓰는 픽셀(깨끗한 픽셀): 둘레 ±2(거친 바닥은 ±4) 픽셀이 모두 같은 바닥이고 그 반사가 모두 같은 면에 맞으며 Q 가 가장자리
 //         폭(0.1) + 3 픽셀 안쪽. 매끈한 바닥: a ≥ 0.95 이고 rgb / a 가 Q 의 픽셀에서 2.5 픽셀 안 — 90 % 이상. 거친 바닥(0.35 → 거칠기 섞기
 //         0.5): |a − 0.5| ≤ 0.05 이고 4.5 픽셀 안 — 85 % 이상. 상자 1(거칠기 0.8 ≥ 문턱)의 안쪽 픽셀은 모두 정확히 0.
+//   판    매끈한 바닥 위 얇은 판(y = 0.05, x ∈ [-4, -3.2]·z ∈ [3.2, 3.8], 거칠기 0 — RT4g 가 M1 을 잡으려고 더함): 판 바로 앞 바닥의 반사 광선이
+//         판 아래로 들어가 화면에서는 판 윗면을 뒤에서 지납니다(법선 n·R ≥ 0 — 맞음이 아님). CPU 반사가 판 아랫면에 먼저 닿는 바닥 픽셀
+//         (아랫면 픽셀) ≥ 20 이고 그중 GPU 가 a > 0.5 로 판 윗면·바닥 픽셀(광선이 오르며 지나는 면 — n·R > 0)을 가리키는 것이 5 % 이하
+//         (ssr_trace.glsl 의 법선 검사 — 빼면 바닥 맞음이 생김, 맞는 셰이더는 0).
+//   가장자리 거친 바닥 가운데 ±2 이웃에 깊이가 20 % 넘게 다른 다른 면이 있는 픽셀(반사가 맞고 Q 가 안쪽): |a − 0.5| ≤ 0.1 이 80 % 이상·≥ 30
+//         (ssr_resolve.frag 의 깊이 무게 — 빼면 이웃 면의 기록이 섞임, RT4g 가 M4 를 잡으려고 더함).
 //   그 밖 프레임 1(기록 없음)과 8(누적 — 멈춘 장면이라 같음)이 0.002 안에서 같음, historyUsed(1 거짓·8 참), traceWidth·traceHeight(128×72),
 //         memorySize, setInput 빈 입력(놓기) → 다시 입력, 손잡이 읽기.
 #include "yr_gputest.h"
@@ -42,10 +48,11 @@ namespace yr {
 
         constexpr float PI = 3.14159265358979f;
         constexpr float FOV = 60.0f * PI / 180.0f, NEAR_Z = 0.1f, FAR_Z = 100.0f, EYE_Y = 1.6f;
-        constexpr uint32_t QUADS = 11;
+        constexpr uint32_t QUADS = 12;
         constexpr float BOX1[6] = { -1.5f, 0.0f, 3.0f, 0.5f, 0.6f, 4.0f }, BOX2[6] = { 1.5f, 0.0f, 5.0f, 3.0f, 1.2f, 6.0f };
-        // 면 번호(CPU 광선): 0 없음, 1 매끈한 바닥, 2 거친 바닥, 3 벽, 10 + k 상자 1 의 면 k, 20 + k 상자 2 의 면 k(k: 0 −x 1 +x 2 −y 3 +y 4 −z 5 +z)
-        constexpr int SMOOTH_FLOOR = 1, ROUGH_FLOOR = 2, WALL = 3;
+        // 면 번호(CPU 광선): 0 없음, 1 매끈한 바닥, 2 거친 바닥, 3 벽, 4 판, 10 + k 상자 1 의 면 k, 20 + k 상자 2 의 면 k(k: 0 −x 1 +x 2 −y 3 +y 4 −z 5 +z)
+        constexpr int SMOOTH_FLOOR = 1, ROUGH_FLOOR = 2, WALL = 3, PLATE = 4;
+        constexpr float PLATE_Y = 0.05f, PLATE_X0 = -4.0f, PLATE_X1 = -3.2f, PLATE_Z0 = 3.2f, PLATE_Z1 = 3.8f;
 
         class SsrBlock final : public GpuTestBlock, public PassRecorder {
         public:
@@ -87,7 +94,8 @@ namespace yr {
                 uint32_t q = 0;
                 bool ok = addQuad(q++, 0, V3(-20, 0, 0.2f), V3(-20, 0, 30), V3(0, 0, 30), V3(0, 0, 0.2f), V3(0, 1, 0))
                     && addQuad(q++, 1, V3(0, 0, 0.2f), V3(0, 0, 30), V3(20, 0, 30), V3(20, 0, 0.2f), V3(0, 1, 0))
-                    && addQuad(q++, 0, V3(-20, 0, 6), V3(-20, 20, 6), V3(20, 20, 6), V3(20, 0, 6), V3(0, 0, -1));
+                    && addQuad(q++, 0, V3(-20, 0, 6), V3(-20, 20, 6), V3(20, 20, 6), V3(20, 0, 6), V3(0, 0, -1))
+                    && addQuad(q++, 0, V3(PLATE_X0, PLATE_Y, PLATE_Z0), V3(PLATE_X0, PLATE_Y, PLATE_Z1), V3(PLATE_X1, PLATE_Y, PLATE_Z1), V3(PLATE_X1, PLATE_Y, PLATE_Z0), V3(0, 1, 0));
                 for (int k = 0; k < 2; ++k) {
                     const float* b = k == 0 ? BOX1 : BOX2;
                     const uint32_t m = k == 0 ? 2u : 0u;
@@ -219,7 +227,9 @@ namespace yr {
                 if (gpu[0].size() != size_t(W) * H * 4 || gpu[1].size() != size_t(W) * H * 4) { YR_LOG("[ssr] frames 1/8 missing\n"); return false; }
                 // CPU 기준(머리말 "기준"): 픽셀마다 첫 면·반사의 첫 면·Q 픽셀
                 Array<int> primary(size_t(W) * H), reflected(size_t(W) * H);
+                Array<float> depthT(size_t(W) * H);   // 첫 면의 뷰 깊이
                 Array<float> qx(size_t(W) * H), qy(size_t(W) * H);
+                Array<uint8_t> underside(size_t(W) * H);
                 for (uint32_t y = 0; y < H; ++y) for (uint32_t x = 0; x < W; ++x) {
                     const size_t i = size_t(y) * W + x;
                     const V3 eye(0.0f, EYE_Y, 0.0f);
@@ -227,13 +237,16 @@ namespace yr {
                     V3 n;
                     float t = 0.0f;
                     primary[i] = castRay(eye, dir, &t, &n);
+                    depthT[i] = t * dir.z;
                     reflected[i] = 0;
+                    underside[i] = 0;
                     if (primary[i] != SMOOTH_FLOOR && primary[i] != ROUGH_FLOOR) { continue; }
                     const V3 P = eye + dir * t;
                     const V3 R(dir.x, -dir.y, dir.z);
                     float t2 = 0.0f;
                     V3 n2;
                     const int f = castRay(P + R * 1e-3f, R, &t2, &n2);
+                    if (f == PLATE && !(dot3(R, n2) < 0.0f)) { underside[i] = 1; }
                     if (f == 0 || !(dot3(R, n2) < 0.0f)) { continue; }
                     const V3 Q = P + R * (t2 + 1e-3f);
                     if (!(Q.z > NEAR_Z)) { continue; }
@@ -283,11 +296,45 @@ namespace yr {
                         else if (roughCount - roughOk <= 3) { YR_LOG("[ssr] rough floor (%d, %d): a %.3f got (%.1f, %.1f) want (%.1f, %.1f)\n", x, y, a, gx * W, gy * H, ex * W, ey * H); }
                     }
                 }
+                // 판(머리말 "판"): 아랫면 픽셀이 판 윗면을 가리키면 안 됨
+                uint32_t underCount = 0, plateHits = 0, underWall = 0, underFloor = 0, underOther = 0;
+                for (uint32_t y = 0; y < H; ++y) for (uint32_t x = 0; x < W; ++x) {
+                    const size_t i = size_t(y) * W + x;
+                    if (!underside[i] || primary[i] != SMOOTH_FLOOR) { continue; }
+                    ++underCount;
+                    const float a = g[i * 4 + 3];
+                    if (!(a > 0.5f)) { continue; }
+                    const int hx = int(g[i * 4] / a * float(W)), hy = int(g[i * 4 + 1] / a * float(H));
+                    const int hf = hx >= 0 && hy >= 0 && hx < int(W) && hy < int(H) ? primary[size_t(hy) * W + uint32_t(hx)] : -1;
+                    if (hf == PLATE) { ++plateHits; }
+                    else if (hf == WALL) { ++underWall; }
+                    else if (hf == SMOOTH_FLOOR || hf == ROUGH_FLOOR) { ++underFloor; }
+                    else { ++underOther; }
+                }
+                // 가장자리(머리말 "가장자리"): 거친 바닥 옆에 깊이가 크게 다른 면
+                uint32_t edgeCount = 0, edgeOk = 0;
+                for (int y = 2; y < int(H) - 2; ++y) for (int x = 2; x < int(W) - 2; ++x) {
+                    const size_t i = size_t(y) * W + uint32_t(x);
+                    if (primary[i] != ROUGH_FLOOR || reflected[i] == 0) { continue; }
+                    if (!(qx[i] > marginX && qx[i] < float(W) - marginX && qy[i] > marginY && qy[i] < float(H) - marginY)) { continue; }
+                    bool edge = false;
+                    for (int dy = -2; dy <= 2 && !edge; ++dy) for (int dx = -2; dx <= 2 && !edge; ++dx) {
+                        const size_t j = size_t(y + dy) * W + uint32_t(x + dx);
+                        edge = primary[j] != ROUGH_FLOOR && primary[j] != SMOOTH_FLOOR && std::fabs(depthT[j] - depthT[i]) > 0.2f * depthT[i];
+                    }
+                    if (!edge) { continue; }
+                    ++edgeCount;
+                    if (std::fabs(g[i * 4 + 3] - 0.5f) <= 0.1f) { ++edgeOk; }
+                }
+                const bool plateOk = underCount >= 20 && (plateHits + underFloor) * 20 <= underCount;
+                const bool edgeGood = edgeCount >= 30 && edgeOk * 10 >= edgeCount * 8;
+                YR_LOG("[ssr] plate underside %u px (hits: wall %u floor %u other %u), plate-top hits %u %s; rough edge %u px, a near 0.5 %u %s\n", underCount, underWall, underFloor, underOther, plateHits, plateOk ? "ok" : "FAIL",
+                       edgeCount, edgeOk, edgeGood ? "ok" : "FAIL");
                 float frameDiff = 0.0f;
                 for (size_t i = 0; i < gpu[0].size(); ++i) { frameDiff = maxf(frameDiff, std::fabs(gpu[0][i] - gpu[1][i])); }
                 const bool usedOk = used[1] == 0 && used[8] == 1;
                 const bool ok = metaOk && usedOk && smoothCount >= 500 && smoothOk * 10 >= smoothCount * 9 && roughCount >= 200 && roughOk * 100 >= roughCount * 85
-                    && boxCount >= 100 && boxOk == boxCount && frameDiff <= 0.002f;
+                    && boxCount >= 100 && boxOk == boxCount && frameDiff <= 0.002f && plateOk && edgeGood;
                 YR_LOG("[ssr] smooth floor %u/%u (worst ok %.2f px), rough floor %u/%u, rough box zero %u/%u, frame 1 vs 8 max %.4f, history used 1:%d 8:%d, meta %s\n",
                        smoothOk, smoothCount, smoothWorst, roughOk, roughCount, boxOk, boxCount, frameDiff, used[1], used[8], metaOk ? "ok" : "WRONG");
                 return ok;
@@ -388,6 +435,11 @@ namespace yr {
                     const float t = -o.y / d.y;
                     const V3 p = o + d * t;
                     if (t > 0.0f && t < best && p.z >= 0.2f && p.z <= 30.0f && std::fabs(p.x) <= 20.0f) { best = t; face = p.x < 0.0f ? SMOOTH_FLOOR : ROUGH_FLOOR; bn = V3(0, 1, 0); }
+                }
+                if (std::fabs(d.y) > 1e-12f) {   // 판 y = PLATE_Y(양면 — 법선은 윗면 +y)
+                    const float t = (PLATE_Y - o.y) / d.y;
+                    const V3 p = o + d * t;
+                    if (t > 0.0f && t < best && p.x >= PLATE_X0 && p.x <= PLATE_X1 && p.z >= PLATE_Z0 && p.z <= PLATE_Z1) { best = t; face = PLATE; bn = V3(0, 1, 0); }
                 }
                 if (d.z > 0.0f) {   // 벽 z = 6
                     const float t = (6.0f - o.z) / d.z;
