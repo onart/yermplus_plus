@@ -688,12 +688,11 @@ namespace yr::lab {
                     o.depth.sampledAfter = true;
                 }
                 if (pre) {
+                    // 선행 깊이를 이어 그린 뒤에도 셰이더가 읽음(TAA·깊이 보기) — 이 패스가 끝에 셰이더 읽기로 넘겨야 함(yr_gfx_pass.h 타깃 공유 절)
                     o.depth.load = LoadOp::LOAD;
                     o.depth.shareFrom = pp;
-                    if (c.taa) {
-                        o.depth.store = StoreOp::STORE;
-                        o.depth.sampledAfter = true;   // TAA 가 읽음
-                    }
+                    o.depth.store = StoreOp::STORE;
+                    o.depth.sampledAfter = true;
                 }
                 RenderPass hp = Graphics::createRenderPass(o);
                 if (!hp) { LOGERROR("[lightlab] hdr pass", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
@@ -827,6 +826,8 @@ namespace yr::lab {
                     fo.depth.format = TextureFormat::D32_FLOAT;
                     fo.depth.load = LoadOp::LOAD;
                     fo.depth.shareFrom = gp;
+                    fo.depth.store = StoreOp::STORE;   // forward 전용·반투명 뒤에도 셰이더가 읽음(AO 합성·깊이 보기)
+                    fo.depth.sampledAfter = true;
                     RenderPass fp = lp ? Graphics::createRenderPass(fo) : RenderPass();
                     if (!fp) { LOGERROR("[lightlab] deferred split passes", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
                     gNode = makeUnique<PassGraph>(gp);
