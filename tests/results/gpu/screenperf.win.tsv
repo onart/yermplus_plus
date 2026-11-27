@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/screenperf	platform=win	config=Debug
+# size=640x360	frames=2160	tol=0	depth_tol=0
+# allow=0	suite=bc1d52fe62e6	own=5d332bb81e6f	tree=a23f8456119b1b048ac544c80da37a40c71a6566
+# commit=e32b23904a824bec0c6ce0155563aa03e8e2f74d	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-27T19:20:42	build_s=msvc_vulkan:5,msvc_d3d11:6,msvc_d3d12:6,msvc_gl3:6,cov_vulkan:19,cov_d3d11:15,cov_d3d12:15,cov_gl3:14	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	screenperf_vulkan_f2160	pass	0,0	3572,3616	0	same	293d11d972f6b3d4	ref	-	-	new	a23f8456119b	e32b23904a82	2026-11-27
+d3d11	screenperf_d3d11_f2160	pass	0,0	1478,1485	0	same	293d11d972f6b3d4	noref:same	0	0	new	a23f8456119b	e32b23904a82	2026-11-27
+d3d12	screenperf_d3d12_f2160	pass	0,0	3297,3237	0	same	293d11d972f6b3d4	noref:same	0	0	new	a23f8456119b	e32b23904a82	2026-11-27
+gl3	screenperf_opengl3_f2160	pass	0,0	1637,1625	0	same	293d11d972f6b3d4	noref:same	0	0	new	a23f8456119b	e32b23904a82	2026-11-27
