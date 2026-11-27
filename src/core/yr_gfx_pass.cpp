@@ -58,7 +58,9 @@ namespace yr {
 
         bool ChainLayout::build(const RenderPassChainCreationOptions& o, ChainLayout* out) {
             if(o.width == 0 || o.height == 0 || o.subpassCount == 0 || o.subpassCount > RenderPassChainCreationOptions::MAX_SUBPASSES) { return false; }
+            if(o.sampleCount != 1 && o.sampleCount != 2 && o.sampleCount != 4 && o.sampleCount != 8) { return false; }
             ChainLayout l;
+            l.samples = o.sampleCount;
             uint32_t present = 0;   // 포맷이 있는 색 첨부
             uint32_t loaded = 0;    // 처음부터 내용이 있는 색 첨부(load LOAD)
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
@@ -68,6 +70,7 @@ namespace yr {
                 l.color[a] = c.format;
                 if(c.format == TextureFormat::NONE) { continue; }
                 present |= 1u << a;
+                if(o.sampleCount > 1 && (c.store == StoreOp::STORE || c.sampledAfter || c.copySource)) { l.resolveMask |= 1u << a; }
                 if(c.load == LoadOp::LOAD) { loaded |= 1u << a; }
             }
             if(static_cast<uint32_t>(o.depth.load) > static_cast<uint32_t>(LoadOp::DONT_CARE) ||
@@ -122,12 +125,13 @@ namespace yr {
             t.depthStencil = s.depth == SubpassDepth::READ_WRITE || s.depth == SubpassDepth::READ_ONLY ? depth : TextureFormat::NONE;
             t.subpass = subpass;
             t.chain = id;
+            t.samples = samples;
             return t;
         }
 
         bool ChainLayout::operator==(const ChainLayout& o) const {
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) { if(color[a] != o.color[a]) { return false; } }
-            if(depth != o.depth || subpassCount != o.subpassCount) { return false; }
+            if(depth != o.depth || subpassCount != o.subpassCount || samples != o.samples || resolveMask != o.resolveMask) { return false; }
             for(uint32_t k = 0; k < subpassCount; ++k) {
                 const Subpass& a = subpasses[k];
                 const Subpass& b = o.subpasses[k];

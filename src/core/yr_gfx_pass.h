@@ -339,6 +339,13 @@ namespace yr {
         } subpasses[MAX_SUBPASSES];
         /// 1 ~ MAX_SUBPASSES.
         uint32_t subpassCount = 0;
+        /// 표본 수(spec-04q G9c) 1·2·4·8 — 모든 첨부·서브패스가 이 수(RenderPassCreationOptions::sampleCount 와 같은 규칙). 1 밖이면:
+        ///   첨부는 다중 표본이고, store STORE·sampledAfter·copySource 가 있는 색 첨부는 그것을 마지막으로 쓰는 서브패스 끝에 단일 표본 결과로
+        ///   resolve 합니다(colorTarget 은 결과 — ColorResolve::AVERAGE 만, SAMPLE_ZERO 는 UNSUPPORTED·RESOLVE_MODE). 깊이 결과(store STORE·
+        ///   sampledAfter·copySource)와 keepSamples 는 아직 없음(UNSUPPORTED·MULTISAMPLE_TARGET).
+        ///   입력을 읽는 서브패스의 조각 셰이더는 #pragma yr_input_multisample 판이어야 하고(표본마다 돎), 표본 1 사슬에는 그 판을 못 씁니다
+        ///   (파이프라인 MISMATCH·INPUT_ATTACHMENTS). GfxFeature::CHAIN_MULTISAMPLE 이 거짓이면 UNSUPPORTED·CHAIN_MULTISAMPLE.
+        uint32_t sampleCount = 1;
     };
 
     namespace detail {
@@ -359,9 +366,14 @@ namespace yr {
                 uint32_t inputMask = 0;
                 SubpassDepth depth = SubpassDepth::NONE;
             } subpasses[RenderPassChainCreationOptions::MAX_SUBPASSES];
+            /// 표본 수(옵션의 sampleCount).
+            uint32_t samples = 1;
+            /// 표본 > 1 에서 단일 표본 결과로 resolve 하는 색 첨부(비트 a — store STORE·sampledAfter·copySource). 표본 1 이면 0.
+            /// Vulkan 은 서브패스의 resolve 첨부라 호환 구조에 듭니다.
+            uint32_t resolveMask = 0;
 
             /// 옵션의 구성 검사(포맷 지원은 백엔드 몫): 크기, 서브패스 수, 마스크가 있는 첨부만 가리킴, 쓰기·입력 겹침, 입력은 앞에서 썼거나 LOAD,
-            /// 깊이를 쓰는 서브패스면 깊이 첨부가 있음, 깊이 입력은 앞에서 깊이를 썼거나 LOAD, 서브패스마다 쓰는 것이 있음. 틀리면 false(INVALID_ARGUMENT).
+            /// 깊이를 쓰는 서브패스면 깊이 첨부가 있음, 깊이 입력은 앞에서 깊이를 썼거나 LOAD, 서브패스마다 쓰는 것이 있음, 표본 수 1·2·4·8. 틀리면 false(INVALID_ARGUMENT).
             static bool build(const RenderPassChainCreationOptions& o, ChainLayout* out);
             /// 표에 넣고 번호(1 부터)를 돌려줍니다. 같은 내용이 있으면 그 번호.
             static uint32_t intern(const ChainLayout& layout);

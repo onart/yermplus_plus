@@ -1571,6 +1571,7 @@ namespace yr {
             SetKinds kinds[SHADER_SET_COUNT];   // WGSL 선언에서 읽은 세트마다 원소별 종류
             bool blendSource1 = false;   // 조각 셰이더가 @blend_src(1) 을 내는가(SRC1 블렌드 인자에 필요)
             uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
+            bool inputMultisample = false;        // #pragma yr_input_multisample 판(spec-04q G9c — 표본 > 1 사슬 전용)
             Array<ShaderVertexInput> vertexInputs;
 
             ~ShaderModuleObject() override { releaseGpu(); }
@@ -1679,6 +1680,7 @@ namespace yr {
         m->stage = stage;
         m->pushSize = blob.pushConstantSize();
         m->inputAttachmentMask = blob.inputAttachmentMask();
+        m->inputMultisample = blob.inputMultisample();
         uint32_t inputCount = 0;
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputCount);
@@ -1763,6 +1765,12 @@ namespace yr {
         if(fsm && fsm->inputAttachmentMask && (!chain || fsm->inputAttachmentMask != chain->subpasses[tl.subpass].inputMask)) {
             LOGWITH("Fragment shader input attachments (mask", fsm->inputAttachmentMask, ") do not match the subpass inputs (mask",
                 chain ? chain->subpasses[tl.subpass].inputMask : 0u, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
+            return {};
+        }
+        // 다중 표본 입력 판(spec-04q G9c): 입력을 읽는 서브패스는 사슬 표본 수 > 1 이면 #pragma yr_input_multisample 판, 1 이면 보통 판
+        if(fsm && fsm->inputAttachmentMask && chain && fsm->inputMultisample != (chain->samples > 1)) {
+            LOGWITH("Fragment shader input multisample variant (", fsm->inputMultisample, ") does not match the chain samples (", chain->samples, ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
@@ -2626,6 +2634,7 @@ namespace yr {
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
+            case GfxFeature::CHAIN_MULTISAMPLE: return false;   // spec-04q G9c-b 에서
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -5026,6 +5035,10 @@ namespace yr {
         detail::ChainLayout layout;
         if(!detail::ChainLayout::build(o, &layout)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(layout.samples > 1) {   // 사슬 MSAA(spec-04q G9c) — GfxFeature::CHAIN_MULTISAMPLE 거짓
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CHAIN_MULTISAMPLE);
             return {};
         }
         if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {

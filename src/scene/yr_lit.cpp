@@ -81,6 +81,8 @@
 #include "scene/tonemap_srgb_frag_yrsh.h"
 #include "scene/tonemap_input_frag_yrsh.h"
 #include "scene/tonemap_input_srgb_frag_yrsh.h"
+#include "scene/tonemap_input_ms_frag_yrsh.h"
+#include "scene/tonemap_input_srgb_ms_frag_yrsh.h"
 
 namespace yr {
     /// 머리말 "정점"(depthPrepassOptions 가 가리키므로 정적).
@@ -940,6 +942,8 @@ namespace yr {
         srgbFragmentShader = fsSrgb;
         inputFragmentShader = ifs;
         inputSrgbFragmentShader = ifsSrgb;
+        inputMsFragmentShader = ShaderModule();   // 다중 표본 판은 표본 > 1 사슬을 처음 볼 때(execute — GLES·WebGL 에는 그 블롭이 없음)
+        inputMsSrgbFragmentShader = ShaderModule();
         customShaders = fragment != nullptr;
         sampler = smp;
         cache.clear();   // 조각 셰이더가 바뀜
@@ -1069,10 +1073,30 @@ namespace yr {
             const RenderPassChain& chain = subpass->getChain();
             const RenderPass rp = chain.pass(subpass->getSubpass());
             if (!rp) { return; }
+            // 표본 > 1 사슬(spec-04q G9c): 표본마다 도는 판(빌트인 tonemap_input*_ms — 처음 쓸 때 만듦, 윗단 짝이면 그것 그대로)
+            const bool ms = rp.targetLayout().samples > 1;
+            if (ms && !customShaders && !inputMsSrgbFragmentShader) {
+                ShaderModuleCreationOptions so;
+                so.data = tonemap_input_ms_frag_yrsh;
+                so.size = tonemap_input_ms_frag_yrsh_size;
+                ShaderModule m = Graphics::createShaderModule(so);
+                so.data = tonemap_input_srgb_ms_frag_yrsh;
+                so.size = tonemap_input_srgb_ms_frag_yrsh_size;
+                ShaderModule ms2 = m ? Graphics::createShaderModule(so) : ShaderModule();
+                if (!ms2) {
+                    if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                        YR_DEBUG_ALERT("ToneMapper: 다중 표본 입력 판 셰이더를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                    }
+                    return;
+                }
+                inputMsFragmentShader = m;
+                inputMsSrgbFragmentShader = ms2;
+            }
+            const ShaderModule& inputShader = ms && !customShaders ? inputMsFragmentShader : inputFragmentShader;
             // 입력 세트: 사슬을 갈아 끼웠으면 다시(세트 0 은 입력 첨부뿐이라 두 판의 레이아웃이 같음)
             if (inputChain.get() != chain.get()) {
                 ShaderResourceSetCreationOptions o;
-                o.shader = &inputFragmentShader;
+                o.shader = &inputShader;
                 o.set = 0;
                 o.inputChain = &chain;
                 o.inputSubpass = subpass->getSubpass();
@@ -1097,7 +1121,10 @@ namespace yr {
         const bool srgb = out == TextureFormat::RGBA8_SRGB || out == TextureFormat::BGRA8_SRGB;
         PipelineCreationOptions po;
         po.vertexShader = &vertexShader;
-        if (subpass) { po.fragmentShader = srgb ? &inputSrgbFragmentShader : &inputFragmentShader; }
+        if (subpass) {
+            const bool ms = layout.samples > 1 && !customShaders;
+            po.fragmentShader = srgb ? (ms ? &inputMsSrgbFragmentShader : &inputSrgbFragmentShader) : (ms ? &inputMsFragmentShader : &inputFragmentShader);
+        }
         else { po.fragmentShader = srgb ? &srgbFragmentShader : &fragmentShader; }
         po.cullMode = Culling::NONE;   // 회전·뒤집기로 감김이 바뀜
         po.targets = layout;

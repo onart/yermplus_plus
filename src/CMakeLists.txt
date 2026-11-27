@@ -150,7 +150,7 @@ yr_add_shaders(yr_scene_shaders
             scene/probe_volume_select.comp scene/probe_volume_shade.comp
             scene/deferred_lighting.vert scene/deferred_lighting.frag scene/deferred_lighting_tonemap.frag scene/deferred_lighting_tonemap_srgb.frag
             scene/deferred_lighting_cluster.frag scene/deferred_lighting_cluster_tonemap.frag scene/deferred_lighting_cluster_tonemap_srgb.frag
-            scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/taa.frag
+            scene/tonemap.vert scene/tonemap.frag scene/tonemap_srgb.frag scene/tonemap_input.frag scene/tonemap_input_srgb.frag scene/tonemap_input_ms.frag scene/tonemap_input_srgb_ms.frag scene/taa.frag
             scene/depth_pyramid_copy.comp scene/depth_pyramid_reduce.comp scene/depth_pyramid_reduce.frag scene/depth_pyramid_reduce_nearest.comp scene/depth_pyramid_reduce_nearest.frag scene/depth_pyramid_atlas.frag
             scene/ao_gtao.frag scene/ao_blur.frag scene/ao_temporal.frag scene/ao_upsample.frag
             scene/ssr_trace.frag scene/ssr_trace_atlas.frag scene/ssr_temporal.frag scene/ssr_resolve.frag

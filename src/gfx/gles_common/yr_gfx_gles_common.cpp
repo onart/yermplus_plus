@@ -1107,6 +1107,7 @@ namespace yr {
             Array<ShaderVertexInput> vertexInputs;
             Array<ShaderCombinedPair> pairs;   // 결합 쌍 표(파이프라인이 유닛마다 텍스처·샘플러를 정할 때 씀)
             uint32_t inputAttachmentMask = 0;        // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
+            bool inputMultisample = false;        // #pragma yr_input_multisample 판(spec-04q G9c — 표본 > 1 사슬 전용)
             GLuint fetchShader = 0;                  // ESSL_FETCH 판(입력 첨부가 있고 장치가 엮을 수 있을 때 — 엮인 사슬 서브패스의 파이프라인이 씀)
 
             ~ShaderModuleObject() override { releaseGpu(); }
@@ -1188,6 +1189,7 @@ namespace yr {
         }
         m->stage = stage;
         m->inputAttachmentMask = blob.inputAttachmentMask();
+        m->inputMultisample = blob.inputMultisample();
         // 입력 첨부의 fetch 판: 엮을 수 있는 장치에서만 컴파일(깊이 입력이면 ARM 깊이 fetch 도). 없거나 실패하면 엮인 사슬의 파이프라인이 거절
         if(m->inputAttachmentMask && chainFetchCapable() && (!(m->inputAttachmentMask & SHADER_INPUT_DEPTH_BIT) || ctx->fetchDepth)) {
             size_t fetchSize = 0;
@@ -1322,6 +1324,12 @@ namespace yr {
         if(fsm && fsm->inputAttachmentMask && (!chain || fsm->inputAttachmentMask != chain->subpasses[tl.subpass].inputMask)) {
             LOGWITH("Fragment shader input attachments (mask", fsm->inputAttachmentMask, ") do not match the subpass inputs (mask",
                 chain ? chain->subpasses[tl.subpass].inputMask : 0u, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
+            return {};
+        }
+        // 다중 표본 입력 판(spec-04q G9c): 입력을 읽는 서브패스는 사슬 표본 수 > 1 이면 #pragma yr_input_multisample 판, 1 이면 보통 판
+        if(fsm && fsm->inputAttachmentMask && chain && fsm->inputMultisample != (chain->samples > 1)) {
+            LOGWITH("Fragment shader input multisample variant (", fsm->inputMultisample, ") does not match the chain samples (", chain->samples, ")");
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
@@ -4007,6 +4015,10 @@ namespace yr {
         detail::ChainLayout layout;
         if(!detail::ChainLayout::build(o, &layout)) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
+            return {};
+        }
+        if(layout.samples > 1) {   // 사슬 MSAA(spec-04q G9c) — GfxFeature::CHAIN_MULTISAMPLE 거짓
+            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CHAIN_MULTISAMPLE);
             return {};
         }
         if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {

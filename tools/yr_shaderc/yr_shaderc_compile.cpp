@@ -138,6 +138,24 @@ namespace yrsc {
                     out->rayQuery = true;
                     continue;
                 }
+                // 다중 표본 입력 판(spec-04q G9c): "#pragma yr_input_multisample" — 인자 없음. 입력 첨부를 표본마다 읽습니다(사슬 MSAA 전용).
+                size_t m = line.find("yr_input_multisample", p);
+                if(m != yr::String::NPOS) {
+                    bool clean = true;
+                    for(size_t i = m + std::strlen("yr_input_multisample"); i < line.size(); ++i) {
+                        clean = clean && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r');
+                    }
+                    if(!clean) {
+                        std::fprintf(stderr, "%s: #pragma yr_input_multisample 는 인자를 받지 않습니다.\n", path.cStr());
+                        return false;
+                    }
+                    if(out->inputMultisample) {
+                        std::fprintf(stderr, "%s: #pragma yr_input_multisample 가 둘 이상입니다.\n", path.cStr());
+                        return false;
+                    }
+                    out->inputMultisample = true;
+                    continue;
+                }
                 // 깊이 읽기 자리(spec-09c RT4b): "#pragma yr_depth_load(set, binding)" — 그 샘플 텍스처를 texelFetch 로만 읽는 깊이로 적습니다.
                 size_t d = line.find("yr_depth_load", p);
                 if(d != yr::String::NPOS) {
@@ -394,7 +412,9 @@ namespace yrsc {
 
         /// 컴파일 단계의 입력 첨부 매크로. 배열 칸 j 는 마스크의 j 번째 비트이고, 마스크에 없는 번호를 읽으면 YR_IA_LOAD_<a> 가
         /// 선언되지 않은 이름으로 남아 컴파일 오류가 납니다. 번호는 정수 글자(또는 그렇게 펼쳐지는 매크로)여야 합니다.
-        yr::String inputPreamble(InputVariant variant, uint32_t mask) {
+        /// ms 면 다중 표본 판(spec-04q G9c, #pragma yr_input_multisample): Vulkan subpassInputMS·subpassLoad(x, gl_SampleID), 텍스처 판
+        /// texture2DMS·texelFetch(x, p, gl_SampleID), fetch 판은 같은 출력 변수(표본마다 돌게 gl_SampleID 를 읽음).
+        yr::String inputPreamble(InputVariant variant, uint32_t mask, bool ms) {
             yr::String p = PREAMBLE;
             if(mask == 0) { return p; }
             uint32_t count = 0;
@@ -406,11 +426,12 @@ namespace yrsc {
             // 선언은 배열 하나이고 색 입력이 있으면 YR_INPUT_ATTACHMENTS 가, 깊이만이면 YR_INPUT_DEPTH 가 냅니다(다른 쪽은 빈 매크로).
             yr::String decl;
             if(variant == InputVariant::VULKAN) {
-                decl = "layout(input_attachment_index = 0, set = s, binding = 0) uniform subpassInput yr_input_attachments" + n + ";";
+                decl = yr::String("layout(input_attachment_index = 0, set = s, binding = 0) uniform ") + (ms ? "subpassInputMS" : "subpassInput")
+                    + " yr_input_attachments" + n + ";";
             }
             else if(variant == InputVariant::TEXTURE) {
                 p += "#extension GL_EXT_samplerless_texture_functions : require\n";
-                decl = "layout(set = s, binding = 0) uniform texture2D yr_input_attachments" + n + ";";
+                decl = yr::String("layout(set = s, binding = 0) uniform ") + (ms ? "texture2DMS" : "texture2D") + " yr_input_attachments" + n + ";";
             }
             else if(variant == InputVariant::FETCH) {
                 for(uint32_t a = 0; a < yr::SHADER_INPUT_ATTACHMENT_MAX; ++a) {
@@ -430,15 +451,19 @@ namespace yrsc {
                 if(!((mask >> a) & 1u)) { continue; }
                 const yr::String slot = count == 1 ? yr::String("yr_input_attachments") : "yr_input_attachments[" + yr::String::number(j++) + "]";
                 p += "#define YR_IA_LOAD_" + yr::String::number(a) + " ";
-                if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ")\n"; }
-                else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0)\n"; }
-                else if(variant == InputVariant::FETCH) { p += "yr_input_attachment_" + yr::String::number(a) + "\n"; }
+                if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + (ms ? ", gl_SampleID)\n" : ")\n"); }
+                else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), " + (ms ? "gl_SampleID)\n" : "0)\n"); }
+                else if(variant == InputVariant::FETCH) {
+                    // 다중 표본이면 gl_SampleID 를 읽어 표본마다 돌게 함(읽은 값은 0 을 곱해 버림 — fetch 가 그 표본의 값을 줌)
+                    if(ms) { p += "(yr_input_attachment_" + yr::String::number(a) + " + vec4(0.0 * float(gl_SampleID)))\n"; }
+                    else { p += "yr_input_attachment_" + yr::String::number(a) + "\n"; }
+                }
             }
             if(depth) {
                 const yr::String slot = count == 1 ? yr::String("yr_input_attachments") : "yr_input_attachments[" + yr::String::number(count - 1) + "]";
                 p += "#define YR_INPUT_DEPTH_LOAD() ";
-                if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + ").r\n"; }
-                else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), 0).r\n"; }
+                if(variant == InputVariant::VULKAN) { p += "subpassLoad(" + slot + (ms ? ", gl_SampleID).r\n" : ").r\n"); }
+                else if(variant == InputVariant::TEXTURE) { p += "texelFetch(" + slot + ", ivec2(gl_FragCoord.xy), " + (ms ? "gl_SampleID).r\n" : "0).r\n"); }
                 else { p += "yr_input_depth_fetch.x\n"; }
             }
             return p;
@@ -505,7 +530,11 @@ namespace yrsc {
         }
 
         // 2. 컴파일. 이때 include 를 의존성과 해시에 넣습니다. 입력 첨부는 in.variant 의 꼴로 펼칩니다.
-        const yr::String preamble = inputPreamble(in.variant, out->inputAttachmentMask);
+        if(out->inputMultisample && out->inputAttachmentMask == 0) {
+            std::fprintf(stderr, "%s: #pragma yr_input_multisample 는 입력 첨부(YR_INPUT_ATTACHMENTS·YR_INPUT_DEPTH)를 쓰는 조각 셰이더만 씁니다.\n", in.path.cStr());
+            return false;
+        }
+        const yr::String preamble = inputPreamble(in.variant, out->inputAttachmentMask, out->inputMultisample);
         glslang::TShader shader(lang);
         setupVulkanShader(&shader, lang, &text, &len, &name, preamble, out->rayQuery);
         Includer includer(in.includeDirs, out, true);

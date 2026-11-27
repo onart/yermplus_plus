@@ -227,6 +227,9 @@ namespace yr {
         /// GPU 클럭 없음(spec-29 GT 비교 판): 비교 판이 아니거나 클럭을 못 읽음(win NVIDIA 의 NVML 만 — 그 밖의 GPU·플랫폼, nvml.dll 없음).
         /// GpuProfile::clockReason 이 돌려줌.
         GPU_PROFILE_CLOCK,
+        /// UNSUPPORTED: 사슬 MSAA 를 못 함(GfxFeature::CHAIN_MULTISAMPLE 거짓 — 다중 표본 텍스처·표본 단위 셰이딩이 없거나 그 백엔드가 아직 안 함,
+        /// spec-04q G9c). 엔진은 표본 수를 내리지 않습니다(윗단이 사슬 없이 G9a 꼴로 그림).
+        CHAIN_MULTISAMPLE,
     };
 
     /// 장치 한도(spec-19). Graphics::limits 로 묻습니다. 장치를 만들 때 한 번 채우고 그 뒤 바뀌지 않으며, 백엔드의 생성·기록 검사도
@@ -306,6 +309,10 @@ namespace yr {
         /// 3D 저장 텍스처(TextureType::TEXTURE_3D + TextureCreationOptions::storage, 셰이더의 image3D — spec-09b RT3a). STORAGE_TEXTURE 가
         /// 있는 백엔드(Vulkan·D3D11·D3D12·GL·WebGPU)는 참, GLES 3.0·WebGL2 는 거짓입니다. 3D 샘플링은 모든 백엔드가 됩니다.
         STORAGE_TEXTURE_3D,
+        /// 사슬 MSAA(spec-04q G9c, RenderPassChainCreationOptions::sampleCount > 1): 다중 표본 첨부·입력(#pragma yr_input_multisample 셰이더가
+        /// 표본마다 읽음)·사슬 끝 resolve. 표본 단위 셰이딩이 있어야 합니다. 거짓이면 sampleCount > 1 사슬이 UNSUPPORTED·CHAIN_MULTISAMPLE.
+        /// G9c-a 에서는 Vulkan 만 참이 될 수 있습니다(나누는 백엔드는 G9c-b, GLES fetch 길은 G9c-c, WebGL2 는 늘 거짓).
+        CHAIN_MULTISAMPLE,
     };
 
     // =====================================================================

@@ -45,6 +45,8 @@ namespace yr {
         uint32_t inputAttachmentMask() const;
         /// ray query 셰이더(원본의 #pragma yr_ray_query, SHADER_FLAG_RAY_QUERY)인가.
         bool rayQuery() const;
+        /// 다중 표본 입력 판(원본의 #pragma yr_input_multisample, SHADER_FLAG_INPUT_MULTISAMPLE — spec-04q G9c)인가.
+        bool inputMultisample() const;
         /// 세트의 레이아웃(개수·D3D 레지스터·읽기 전용 표시). set 이 범위 밖이면 nullptr.
         const ShaderSetLayout* setLayout(uint32_t set) const;
         /// 그 대상의 블롭. 없으면(미지원·굽지 않음) nullptr 이고 size 는 0. 텍스트 블롭은 NUL 로 끝납니다(size 에는 안 듦).

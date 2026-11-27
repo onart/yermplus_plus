@@ -153,7 +153,10 @@ namespace {
             yrsc::CompileInput fin = in;
             fin.variant = yrsc::InputVariant::FETCH;
             // 깊이 입력도 fetch 판을 만듭니다(ESSL_FETCH 가 GL_ARM_shader_framebuffer_fetch_depth_stencil 도 요구 — 없는 기기는 그 사슬이 폴백).
-            if(!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false)) {
+            // 다중 표본 입력 판(#pragma yr_input_multisample)의 fetch 판은 아직 굽지 않습니다 — ESSL 300 의 gl_SampleID 는 OES_sample_variables
+            // 확장이 있어야 해 GLES fetch 길(spec-04q G9c-c)에서 넣음. 그때까지 GLES 는 사슬 MSAA 거짓.
+            if(!compiled.inputMultisample &&
+               (!yrsc::compileGlsl(fin, &fetched) || !yrsc::reflectLayout(a.input, fetched.spirv, in.stage, &fetchedLayout, false))) {
                 std::fprintf(stderr, "%s: 입력 첨부의 fetch 판을 만들지 못했습니다.\n", a.input.cStr());
                 return false;
             }
@@ -183,6 +186,20 @@ namespace {
             std::fprintf(stderr, "%s: 가속 구조는 ray query 셰이더에서만 씁니다(#pragma yr_ray_query).\n", a.input.cStr());
             return false;
         }
+        // 다중 표본 입력 판(#pragma yr_input_multisample, spec-04q G9c): ESSL 텍스처 판은 다중 표본 텍스처가 없어(ES 3.0) 굽지 않습니다 —
+        // GLES 는 fetch 판(ESSL_FETCH)만, WebGL2 는 사슬 MSAA 가 없음.
+        if(compiled.inputMultisample && (mask & (1u << static_cast<uint32_t>(yr::ShaderTarget::ESSL)))) {
+            why.pushBack(yr::String(yrsc::targetName(yr::ShaderTarget::ESSL)) + " 없음: #pragma yr_input_multisample(ES 3.0 에 다중 표본 텍스처 없음)");
+            mask &= ~(1u << static_cast<uint32_t>(yr::ShaderTarget::ESSL));
+        }
+        if(compiled.inputMultisample && (mask & (1u << static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH)))) {   // 위 fetch 판 주석(G9c-c)
+            why.pushBack(yr::String(yrsc::targetName(yr::ShaderTarget::ESSL_FETCH)) + " 없음: #pragma yr_input_multisample(GLES fetch 길은 G9c-c)");
+            mask &= ~(1u << static_cast<uint32_t>(yr::ShaderTarget::ESSL_FETCH));
+        }
+        if(compiled.rayQuery && compiled.inputMultisample) {
+            std::fprintf(stderr, "%s: #pragma yr_ray_query 와 yr_input_multisample 은 함께 쓰지 않습니다.\n", a.input.cStr());
+            return false;
+        }
         if(a.verbose) {
             for(const yr::String& w : why) { std::printf("%s: %s\n", a.input.cStr(), w.cStr()); }
         }
@@ -191,7 +208,7 @@ namespace {
         sources.vulkan = &compiled.spirv;
         sources.texture = compiled.hasInputAttachments ? &textured.spirv : &compiled.spirv;
         sources.textureLayout = compiled.hasInputAttachments ? &texturedLayout : &layout;
-        const bool fetchable = compiled.hasInputAttachments;
+        const bool fetchable = compiled.hasInputAttachments && !compiled.inputMultisample;
         sources.fetch = fetchable ? &fetched.spirv : nullptr;
         sources.fetchLayout = fetchable ? &fetchedLayout : nullptr;
         sources.inputAttachmentMask = compiled.inputAttachmentMask;
@@ -199,7 +216,8 @@ namespace {
         yrsc::TargetBlobs blobs;
         if(!yrsc::buildTargets(a.input, sources, mask, &blobs)) { return false; }
         yr::Array<uint8_t> bytes = yrsc::buildContainer(*sources.textureLayout, blobs, compiled.contentHash, compiled.inputAttachmentSet,
-                                                          compiled.inputAttachmentMask, compiled.rayQuery ? yr::SHADER_FLAG_RAY_QUERY : 0u);
+                                                          compiled.inputAttachmentMask, (compiled.rayQuery ? yr::SHADER_FLAG_RAY_QUERY : 0u)
+                                                              | (compiled.inputMultisample ? yr::SHADER_FLAG_INPUT_MULTISAMPLE : 0u));
 
         if(!yrsc::writeFileAtomic(a.output, bytes.data(), bytes.size())) { return false; }
         if(!a.header.empty()) {

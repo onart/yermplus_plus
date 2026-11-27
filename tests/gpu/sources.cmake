@@ -44,6 +44,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_msaa.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_msaaperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_msaaresolve.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_chainmsaa.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_probeconv.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_probegi.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_probeperf.cpp

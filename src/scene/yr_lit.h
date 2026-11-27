@@ -559,6 +559,8 @@ namespace yr {
         ShaderModule srgbFragmentShader;   // *_SRGB 타깃
         ShaderModule inputFragmentShader;      // 사슬 판(빌트인은 tonemap_input*, 윗단 짝이면 위와 같음)
         ShaderModule inputSrgbFragmentShader;
+        ShaderModule inputMsFragmentShader;    // 표본 > 1 사슬 판(빌트인 tonemap_input*_ms, spec-04q G9c — 처음 쓸 때 만듦)
+        ShaderModule inputMsSrgbFragmentShader;
         bool customShaders = false;        // 조각 셰이더 짝이 윗단 것
         Sampler sampler;
         Texture source;

@@ -426,16 +426,21 @@ namespace yr {
         /// 처음·마지막 레이아웃은 첨부 레이아웃이고(사슬 밖 넘김은 노드의 배리어), 불러오기·저장은 DONT_CARE 로 두니 실제 사슬이 덮어씁니다.
         /// only 를 주면 엮지 않는 판(YR_CHAIN_UNMERGED — 시험용): 서브패스 only 하나만, 그 서브패스가 참조하는 첨부만 담습니다(att 칸은 사슬
         /// 첨부 번호 순으로 당김 — attIndex 가 바뀜, 색 참조 칸은 그대로 location). 보존 없음, 의존성은 앞 패스 → 0 하나(VK_SUBPASS_EXTERNAL).
+        /// 표본 > 1(spec-04q G9c): 첨부는 그 표본 수이고, resolveMask 의 색 첨부 a 마다 단일 표본 resolve 첨부를 뒤(깊이 다음, 번호 순)에 두어
+        /// a 를 마지막으로 쓰는 서브패스의 pResolveAttachments 로 겁니다(엮지 않는 판은 only 가 그 서브패스일 때만 담음 — resolveIndex).
         /// 안에 자기 배열을 가리키는 포인터가 있어 복사하지 않습니다.
         VkFormat toVkFormat(TextureFormat format);   // 텍스처 절
         struct ChainPassDescription {
             static constexpr uint32_t MAX_SUB = RenderPassChainCreationOptions::MAX_SUBPASSES;
             static constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
-            VkAttachmentDescription att[MAX_COLOR + 1]{};
+            static constexpr uint32_t MAX_ATT = MAX_COLOR * 2 + 1;   // 색 본체·깊이·resolve
+            VkAttachmentDescription att[MAX_ATT]{};
             uint32_t attCount = 0;
             uint32_t attIndex[MAX_COLOR]{};      // 사슬 색 첨부 a → att 칸(없는 첨부는 VK_ATTACHMENT_UNUSED)
             uint32_t depthIndex = VK_ATTACHMENT_UNUSED;
+            uint32_t resolveIndex[MAX_COLOR]{};  // 표본 > 1: 색 첨부 a 의 resolve 첨부 칸(없으면 VK_ATTACHMENT_UNUSED)
             VkAttachmentReference colorRefs[MAX_SUB][MAX_COLOR]{};
+            VkAttachmentReference resolveRefs[MAX_SUB][MAX_COLOR]{};
             VkAttachmentReference inputRefs[MAX_SUB][MAX_COLOR + 1]{};
             VkAttachmentReference depthRefs[MAX_SUB]{};
             uint32_t preserve[MAX_SUB][MAX_COLOR + 1]{};
@@ -449,13 +454,15 @@ namespace yr {
             explicit ChainPassDescription(const detail::ChainLayout& l, uint32_t only = UINT32_MAX) {
                 const bool single = only != UINT32_MAX;
                 const uint32_t referenced = single ? l.subpasses[only].colorMask | l.subpasses[only].inputMask : ~0u;
+                const VkSampleCountFlagBits samples = static_cast<VkSampleCountFlagBits>(l.samples);
                 for(uint32_t a = 0; a < MAX_COLOR; ++a) {
                     attIndex[a] = VK_ATTACHMENT_UNUSED;
+                    resolveIndex[a] = VK_ATTACHMENT_UNUSED;
                     if(l.color[a] == TextureFormat::NONE || !((referenced >> a) & 1u)) continue;
                     attIndex[a] = attCount;
                     VkAttachmentDescription& d = att[attCount++];
                     d.format = toVkFormat(l.color[a]);
-                    d.samples = VK_SAMPLE_COUNT_1_BIT;
+                    d.samples = samples;
                     d.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
                     d.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
                     d.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -467,7 +474,7 @@ namespace yr {
                     depthIndex = attCount;
                     VkAttachmentDescription& d = att[attCount++];
                     d.format = toVkFormat(l.depth);
-                    d.samples = VK_SAMPLE_COUNT_1_BIT;
+                    d.samples = samples;
                     d.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
                     d.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
                     d.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -489,6 +496,25 @@ namespace yr {
                         first[MAX_COLOR] = yr::min(first[MAX_COLOR], k);
                         last[MAX_COLOR] = yr::max(last[MAX_COLOR], k);
                     }
+                }
+                // resolve 첨부(표본 > 1): 색 첨부 a 를 마지막으로 쓰는 서브패스에서
+                uint32_t lastWrite[MAX_COLOR];
+                for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                    lastWrite[a] = UINT32_MAX;
+                    for(uint32_t k = 0; k < l.subpassCount; ++k) if((l.subpasses[k].colorMask >> a) & 1u) lastWrite[a] = k;
+                }
+                for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                    if(!((l.resolveMask >> a) & 1u) || lastWrite[a] == UINT32_MAX || (single && only != lastWrite[a])) continue;
+                    resolveIndex[a] = attCount;
+                    VkAttachmentDescription& d = att[attCount++];
+                    d.format = toVkFormat(l.color[a]);
+                    d.samples = VK_SAMPLE_COUNT_1_BIT;
+                    d.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    d.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    d.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    d.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                    d.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    d.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 }
                 uint32_t depCount = 0;
                 const uint32_t k0 = single ? only : 0, k1 = single ? only + 1 : l.subpassCount;
@@ -517,6 +543,14 @@ namespace yr {
                     d.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
                     d.colorAttachmentCount = colorCount;
                     d.pColorAttachments = colorRefs[q];
+                    bool resolves = false;   // 이 서브패스가 마지막으로 쓰는 resolve 첨부가 있음(칸 = 색 참조 칸)
+                    for(uint32_t a = 0; a < colorCount; ++a) {
+                        const bool here = ((s.colorMask >> a) & 1u) && resolveIndex[a] != VK_ATTACHMENT_UNUSED && lastWrite[a] == k;
+                        resolveRefs[q][a] = here ? VkAttachmentReference{ resolveIndex[a], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }
+                                                 : VkAttachmentReference{ VK_ATTACHMENT_UNUSED, VK_IMAGE_LAYOUT_UNDEFINED };
+                        resolves = resolves || here;
+                    }
+                    d.pResolveAttachments = resolves ? resolveRefs[q] : nullptr;
                     d.inputAttachmentCount = inputCount;
                     d.pInputAttachments = inputRefs[q];
                     d.pDepthStencilAttachment = depthAttached ? &depthRefs[q] : nullptr;
@@ -919,6 +953,7 @@ namespace yr {
                 bool independentBlend = false;      // 색 타깃마다 다른 블렌드
                 bool dualSrcBlend = false;          // SRC1 블렌드 인자
                 bool depthBiasClamp = false;        // 깊이 바이어스 clamp(없으면 clamp 를 무시)
+                bool sampleRateShading = false;     // 표본 단위 셰이딩(사슬 MSAA 의 표본마다 도는 입력 셰이더 — spec-04q G9c)
                 bool compute = false;               // 그래픽스 큐 계열이 컴퓨트도 함(COMPUTE·STORAGE_BUFFER·STORAGE_TEXTURE)
             } features;
             uint32_t instanceApi = VK_API_VERSION_1_0;   // 인스턴스를 만든 판(로더 판과 VULKAN_API_CAP 중 작은 쪽)
@@ -1505,6 +1540,7 @@ namespace yr {
                 wanted.independentBlend = available.independentBlend;
                 wanted.dualSrcBlend = available.dualSrcBlend;
                 wanted.depthBiasClamp = available.depthBiasClamp;
+                wanted.sampleRateShading = available.sampleRateShading;
                 wanted.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;   // r8·rg8·rg32ui 저장 이미지(spec-04r G10c)
 #if YR_GPU_PROFILE
                 {   // GPU 측정 모듈이 원하는 기능(그래픽스 초기화 전에 올라 있음 — spec-29 GT): 장치가 되는 것만 켬
@@ -1645,6 +1681,7 @@ namespace yr {
                 ctx->features.independentBlend = available.independentBlend == VK_TRUE;
                 ctx->features.dualSrcBlend = available.dualSrcBlend == VK_TRUE;
                 ctx->features.depthBiasClamp = available.depthBiasClamp == VK_TRUE;
+                ctx->features.sampleRateShading = available.sampleRateShading == VK_TRUE;
                 // 컴퓨트 노드도 그래픽스 큐에 냅니다(비동기 컴퓨트 큐는 범위 밖). 그 계열이 컴퓨트를 못 하면 컴퓨트 없음.
                 // 사양은 그래픽스 계열이 있으면 그래픽스 + 컴퓨트 계열이 하나는 있다고만 하므로 고른 계열을 직접 봅니다.
                 ctx->features.compute = computeFamily;
@@ -3440,6 +3477,7 @@ namespace yr {
             ShaderSetLayout sets[SHADER_SET_COUNT]{};
             Array<ShaderVertexInput> vertexInputs;
             uint32_t inputAttachmentMask = 0;   // YR_INPUT_ATTACHMENTS 의 마스크(조각 셰이더, 없으면 0)
+            bool inputMultisample = false;        // #pragma yr_input_multisample 판(spec-04q G9c — 표본 > 1 사슬 전용)
         };
 
         void destroyShaderModule(VulkanObject* o, VmaAllocator vma) {
@@ -3583,6 +3621,7 @@ namespace yr {
         const ShaderVertexInput* inputs = blob.vertexInputs(&inputCount);
         m->vertexInputs.assign(inputs, inputCount);
         m->inputAttachmentMask = blob.inputAttachmentMask();
+        m->inputMultisample = blob.inputMultisample();
 
         m->destroy = destroyShaderModule;
         m->releaseGpu = releaseShaderModuleGpu;
@@ -3661,13 +3700,15 @@ namespace yr {
             detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
             return {};
         }
+        // 다중 표본 입력 판(spec-04q G9c): 입력을 읽는 서브패스는 사슬 표본 수 > 1 이면 #pragma yr_input_multisample 판, 1 이면 보통 판
+        if(fs && fs->inputAttachmentMask && chain && fs->inputMultisample != (chain->samples > 1)) {
+            LOGWITH("Fragment shader input multisample variant (", fs->inputMultisample, ") does not match the chain samples (", chain->samples, ")");
+            detail::setGfxResult(GfxResult::MISMATCH, GfxReason::INPUT_ATTACHMENTS);
+            return {};
+        }
         // 표본 수: 1·2·4·8 만, 사슬 서브패스는 1 만(G9c). 포맷마다의 지원은 아래 포맷 검사에서(그 수를 어느 포맷으로도 못 하면 MULTISAMPLE)
         if(tl.samples != 1 && tl.samples != 2 && tl.samples != 4 && tl.samples != 8) {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
-            return {};
-        }
-        if(tl.samples != 1 && chain) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
             return {};
         }
         VkFormat colorFormats[TargetLayout::MAX_COLOR_TARGETS]{};
@@ -4495,7 +4536,9 @@ namespace yr {
             RenderPassChainCreationOptions options;
             detail::ChainLayout layout;
             uint32_t layoutId = 0;
-            Texture colors[MAX_COLOR];
+            Texture colors[MAX_COLOR];                // 첨부(표본 > 1 이면 다중 표본 본체 — 입력·서브패스가 씀)
+            Texture results[MAX_COLOR];               // 표본 > 1: resolve 한 단일 표본 결과(layout.resolveMask, colorTarget 이 돌려줌)
+            VkImageLayout resultLayout[MAX_COLOR]{};
             Texture depth;
             VkImageAspectFlags depthAspects = 0;
             VkImageView depthAttachmentView{};        // D24S8 첨부용 두 면 뷰(텍스처의 뷰는 깊이만)
@@ -4504,7 +4547,7 @@ namespace yr {
             // 엮지 않는 판(ctx->chainUnmerged)이면 pass·framebuffer 대신 서브패스마다 패스·프레임버퍼와 그 지우기 값(설명의 att 순서)
             VkRenderPass subPasses[MAX_SUB]{};
             VkFramebuffer subFramebuffers[MAX_SUB]{};
-            VkClearValue subClears[MAX_SUB][MAX_COLOR + 1]{};
+            VkClearValue subClears[MAX_SUB][MAX_COLOR * 2 + 1]{};
             uint32_t subClearCount[MAX_SUB]{};
             RenderPass passes[MAX_SUB];
             VkImageLayout colorLayout[MAX_COLOR]{};   // 사슬 밖에서의 지금 레이아웃(시작·끝 배리어)
@@ -4949,6 +4992,7 @@ namespace yr {
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return ctx->features.compute;
+            case GfxFeature::CHAIN_MULTISAMPLE: return ctx->features.sampleRateShading;
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -7233,8 +7277,8 @@ namespace yr {
 
             // 2. 시작 배리어: 첨부마다 이전 사용을 기다리며 첨부 레이아웃으로(LOAD 가 아니면 내용을 버림). 첨부 순서는 ChainPassDescription 과 같음
             const bool hasDepth = layout.depth != TextureFormat::NONE;
-            VkImageMemoryBarrier barriers[MAX_COLOR + 1]{};
-            VkClearValue clears[MAX_COLOR + 1]{};
+            VkImageMemoryBarrier barriers[MAX_COLOR * 2 + 1]{};
+            VkClearValue clears[MAX_COLOR * 2 + 1]{};
             uint32_t n = 0;
             for(uint32_t a = 0; a < MAX_COLOR; ++a) {
                 if(layout.color[a] == TextureFormat::NONE) continue;
@@ -7254,6 +7298,13 @@ namespace yr {
                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 1, 1);
                 b.subresourceRange.aspectMask = depthAspects;
                 depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            }
+            // resolve 결과(표본 > 1, ChainPassDescription 의 뒤 칸 — 번호 순): 다 덮으므로 내용을 버리고 첨부 레이아웃으로
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                if(!results[a]) continue;
+                barriers[n++] = layoutTransitionBarrier(static_cast<TextureObject*>(results[a].get())->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 1, 1);
+                resultLayout[a] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             }
             vkCmdPipelineBarrier(cmd,
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT
@@ -7295,10 +7346,11 @@ namespace yr {
             VkPipelineStageFlags endSrc = 0;
             for(uint32_t a = 0; a < MAX_COLOR; ++a) {
                 if(layout.color[a] == TextureFormat::NONE || !options.color[a].sampledAfter) continue;
-                barriers[n++] = layoutTransitionBarrier(static_cast<TextureObject*>(colors[a].get())->image,
+                const bool resolved = static_cast<bool>(results[a]);   // 표본 > 1 이면 결과를 읽음
+                barriers[n++] = layoutTransitionBarrier(static_cast<TextureObject*>((resolved ? results[a] : colors[a]).get())->image,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 1, 1);
-                colorLayout[a] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                (resolved ? resultLayout[a] : colorLayout[a]) = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                 endSrc |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
             }
             if(hasDepth && options.depth.sampledAfter) {
@@ -7322,6 +7374,9 @@ namespace yr {
                 if(recordedSlot[k]) *recordedSlot[k] = serial;
             }
             for(const Texture& t : colors) {
+                if(t) static_cast<TextureObject*>(t.get())->graphicsUse = serial;
+            }
+            for(const Texture& t : results) {
                 if(t) static_cast<TextureObject*>(t.get())->graphicsUse = serial;
             }
             if(depth) static_cast<TextureObject*>(depth.get())->graphicsUse = serial;
@@ -7349,6 +7404,44 @@ namespace yr {
         }
         uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 색 첨부
         for(uint32_t k = 0; k < layout.subpassCount; ++k) inputs |= layout.subpasses[k].inputMask;
+        // 사슬 MSAA(spec-04q G9c): 표본 단위 셰이딩이 있어야 함. 결과는 색 평균 resolve 만, 본체를 남기거나 이어 쓰기(LOAD)·깊이 결과는 아직 없음
+        const uint32_t samples = layout.samples;
+        if(samples > 1) {
+            if(!ctx->features.sampleRateShading) {
+                detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CHAIN_MULTISAMPLE);
+                return {};
+            }
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                const RenderPassCreationOptions::ColorTarget& c = o.color[a];
+                if(c.format == TextureFormat::NONE) continue;
+                if(((layout.resolveMask >> a) & 1u) && c.resolve != ColorResolve::AVERAGE) {
+                    LOGWITH("Render pass chain: a multisampled chain resolves colors by AVERAGE only (attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOLVE_MODE);
+                    return {};
+                }
+                if(c.keepSamples || c.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain keeps no sample bodies (keepSamples/LOAD, attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+            const RenderPassCreationOptions::DepthTarget& d = o.depth;
+            if(d.format != TextureFormat::NONE) {
+                if(d.store == StoreOp::STORE || d.sampledAfter || d.copySource || d.keepSamples || d.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain has no depth result (store/sampledAfter/copySource/keepSamples/LOAD)");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(d.format, FormatUsage::DEPTH_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+        }
         for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
             const RenderPassCreationOptions::ColorTarget& c = o.color[a];
             if(c.format == TextureFormat::NONE) continue;
@@ -7402,15 +7495,16 @@ namespace yr {
 
         // ---- 첨부 이미지: 텍스처 객체로. 사슬 안에서만 쓰는 것(처음 내용 없음, 버림, 사슬 밖에서 안 읽음)은 지연 할당 메모리 ----
         const ChainPassDescription desc(layout);
-        VkImageView attachments[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+        VkImageView attachments[ChainPassDescription::MAX_ATT]{};
         VkResult r = VK_SUCCESS;
         for(uint32_t a = 0; a <= TargetLayout::MAX_COLOR_TARGETS && r == VK_SUCCESS; ++a) {
             const bool isDepth = a == TargetLayout::MAX_COLOR_TARGETS;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
-            const bool sampled = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            // 표본 > 1 이면 첨부는 다중 표본 본체라 사슬 밖에서 읽지 않음(sampledAfter 는 resolve 결과 — 아래), 엮으면 늘 버림(지연 할당)
+            const bool sampled = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);
             const LoadOp load = isDepth ? dt.load : o.color[a].load;
-            const StoreOp store = isDepth ? dt.store : o.color[a].store;
+            const StoreOp store = samples > 1 ? StoreOp::DISCARD : isDepth ? dt.store : o.color[a].store;
             const bool input = ((inputs >> a) & 1u) != 0;   // 깊이(a = MAX_COLOR_TARGETS)는 CHAIN_INPUT_DEPTH_BIT 와 같은 자리
             auto t = makeUnique<TextureObject>();
             t->format = toVkFormat(format);
@@ -7425,7 +7519,7 @@ namespace yr {
             ii.extent = { o.width, o.height, 1 };
             ii.mipLevels = 1;
             ii.arrayLayers = 1;
-            ii.samples = VK_SAMPLE_COUNT_1_BIT;
+            ii.samples = static_cast<VkSampleCountFlagBits>(samples);
             ii.tiling = VK_IMAGE_TILING_OPTIMAL;
             ii.usage = (isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
                 | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0) | (input ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0);
@@ -7471,22 +7565,70 @@ namespace yr {
             ctx->live.link(t.get());
             (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
         }
+        // ---- resolve 결과(표본 > 1, layout.resolveMask): 단일 표본 색 첨부. sampledAfter 면 샘플 용도·기본 샘플러 ----
+        for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS && r == VK_SUCCESS; ++a) {
+            if(!((layout.resolveMask >> a) & 1u)) continue;
+            const bool sampled = o.color[a].sampledAfter;
+            auto t = makeUnique<TextureObject>();
+            t->format = toVkFormat(o.color[a].format);
+            t->width = o.width;
+            t->height = o.height;
+            t->target = true;
+            t->destroy = destroyTexture;
+            VkImageCreateInfo ii{};
+            ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            ii.imageType = VK_IMAGE_TYPE_2D;
+            ii.format = t->format;
+            ii.extent = { o.width, o.height, 1 };
+            ii.mipLevels = 1;
+            ii.arrayLayers = 1;
+            ii.samples = VK_SAMPLE_COUNT_1_BIT;
+            ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+            ii.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (sampled ? VK_IMAGE_USAGE_SAMPLED_BIT : 0);
+            ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VmaAllocationCreateInfo ai{};
+            ai.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            r = vmaCreateImage(ctx->vma, &ii, &ai, &t->image, &t->alloc, nullptr);
+            VkImageViewCreateInfo vi{};
+            vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            vi.image = t->image;
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = t->format;
+            vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            if(r == VK_SUCCESS) r = vkCreateImageView(ctx->device, &vi, nullptr, &t->view);
+            if(desc.resolveIndex[a] != VK_ATTACHMENT_UNUSED) attachments[desc.resolveIndex[a]] = t->view;
+            if(r == VK_SUCCESS && sampled) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) r = VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            if(r != VK_SUCCESS) {
+                destroyTexture(t.release(), ctx->vma);
+                break;
+            }
+            t->releaseGpu = releaseTextureGpu;
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            c->results[a] = Texture(t.release());
+        }
 
         // ---- 렌더 패스(호환 구조 + 이 사슬의 불러오기·저장)와 프레임버퍼 ----
         constexpr VkAttachmentLoadOp LOAD_OPS[] = { VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_LOAD_OP_DONT_CARE };
         constexpr VkAttachmentStoreOp STORE_OPS[] = { VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_STORE_OP_DONT_CARE };
         if(r == VK_SUCCESS && !ctx->chainUnmerged) {
-            VkAttachmentDescription att[TargetLayout::MAX_COLOR_TARGETS + 1]{};
+            VkAttachmentDescription att[ChainPassDescription::MAX_ATT]{};
             std::memcpy(att, desc.att, sizeof(att));
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
                 if(desc.attIndex[a] == VK_ATTACHMENT_UNUSED) continue;
-                // sampledAfter 는 사슬 뒤에 읽으므로 저장(DISCARD 를 줬어도)
-                const StoreOp store = o.color[a].sampledAfter ? StoreOp::STORE : o.color[a].store;
+                // sampledAfter 는 사슬 뒤에 읽으므로 저장(DISCARD 를 줬어도). 표본 > 1 이면 본체는 버리고 resolve 결과를 저장
+                const StoreOp store = samples > 1 ? StoreOp::DISCARD : o.color[a].sampledAfter ? StoreOp::STORE : o.color[a].store;
                 att[desc.attIndex[a]].loadOp = LOAD_OPS[static_cast<size_t>(o.color[a].load)];
                 att[desc.attIndex[a]].storeOp = STORE_OPS[static_cast<size_t>(store)];
+                if(desc.resolveIndex[a] != VK_ATTACHMENT_UNUSED) att[desc.resolveIndex[a]].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             }
             if(hasDepth) {
-                const StoreOp store = dt.sampledAfter ? StoreOp::STORE : dt.store;
+                const StoreOp store = samples > 1 ? StoreOp::DISCARD : dt.sampledAfter ? StoreOp::STORE : dt.store;
                 const bool stencil = hasStencil(dt.format);
                 att[desc.depthIndex].loadOp = LOAD_OPS[static_cast<size_t>(dt.load)];
                 att[desc.depthIndex].storeOp = STORE_OPS[static_cast<size_t>(store)];
@@ -7526,13 +7668,17 @@ namespace yr {
             }
             for(uint32_t k = 0; r == VK_SUCCESS && k < layout.subpassCount; ++k) {
                 const ChainPassDescription d(layout, k);
-                VkAttachmentDescription att[MAX_COLOR + 1]{};
-                VkImageView views[MAX_COLOR + 1]{};
+                VkAttachmentDescription att[ChainPassDescription::MAX_ATT]{};
+                VkImageView views[ChainPassDescription::MAX_ATT]{};
                 std::memcpy(att, d.att, sizeof(att));
                 for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                    if(d.resolveIndex[a] != VK_ATTACHMENT_UNUSED) {   // 표본 > 1: 이 서브패스가 a 를 마지막으로 씀 — resolve 결과를 저장
+                        att[d.resolveIndex[a]].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                        views[d.resolveIndex[a]] = static_cast<TextureObject*>(c->results[a].get())->view;
+                    }
                     const uint32_t i = d.attIndex[a];
                     if(i == VK_ATTACHMENT_UNUSED) continue;
-                    const StoreOp store = o.color[a].sampledAfter ? StoreOp::STORE : o.color[a].store;
+                    const StoreOp store = samples > 1 ? StoreOp::DISCARD : o.color[a].sampledAfter ? StoreOp::STORE : o.color[a].store;
                     att[i].loadOp = k == first[a] ? LOAD_OPS[static_cast<size_t>(o.color[a].load)] : VK_ATTACHMENT_LOAD_OP_LOAD;
                     att[i].storeOp = k == last[a] ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_STORE;
                     views[i] = attachments[desc.attIndex[a]];
@@ -7540,7 +7686,7 @@ namespace yr {
                 }
                 if(d.depthIndex != VK_ATTACHMENT_UNUSED) {
                     const uint32_t i = d.depthIndex;
-                    const StoreOp store = dt.sampledAfter ? StoreOp::STORE : dt.store;
+                    const StoreOp store = samples > 1 ? StoreOp::DISCARD : dt.sampledAfter ? StoreOp::STORE : dt.store;
                     const bool stencil = hasStencil(dt.format);
                     const VkAttachmentLoadOp lo = k == first[MAX_COLOR] ? LOAD_OPS[static_cast<size_t>(dt.load)] : VK_ATTACHMENT_LOAD_OP_LOAD;
                     const VkAttachmentStoreOp so = k == last[MAX_COLOR] ? STORE_OPS[static_cast<size_t>(store)] : VK_ATTACHMENT_STORE_OP_STORE;
@@ -7592,11 +7738,12 @@ namespace yr {
             uint32_t n = 0;
             for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
                 if(o.color[a].format == TextureFormat::NONE || !o.color[a].sampledAfter) continue;
-                targets[n] = static_cast<TextureObject*>(c->colors[a].get());
+                const bool resolved = static_cast<bool>(c->results[a]);
+                targets[n] = static_cast<TextureObject*>((resolved ? c->results[a] : c->colors[a]).get());
                 inits[n] = layoutTransitionBarrier(targets[n]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     0, VK_ACCESS_SHADER_READ_BIT, 1, 1);
                 ++n;
-                c->colorLayout[a] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                (resolved ? c->resultLayout[a] : c->colorLayout[a]) = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             }
             if(hasDepth && dt.sampledAfter) {
                 targets[n] = static_cast<TextureObject*>(c->depth.get());
@@ -7682,7 +7829,7 @@ namespace yr {
     Texture RenderPassChain::colorTarget(uint32_t i) const {
         auto c = static_cast<const ChainObject*>(get());
         if(!c || i >= TargetLayout::MAX_COLOR_TARGETS || !c->options.color[i].sampledAfter) return {};
-        return c->colors[i];
+        return c->layout.samples > 1 ? c->results[i] : c->colors[i];   // 표본 > 1 이면 resolve 결과(spec-04q G9c)
     }
 
     Texture RenderPassChain::depthTarget() const {
