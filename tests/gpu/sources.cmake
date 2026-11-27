@@ -30,6 +30,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/block_motionvec.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_reproject.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_screenmsaa.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/block_screenperf.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_framestats.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferred.cpp
     ${CMAKE_CURRENT_LIST_DIR}/block_deferredperf.cpp
