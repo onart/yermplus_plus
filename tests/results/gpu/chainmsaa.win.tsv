@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/chainmsaa	platform=win	config=Debug
+# size=256x144	frames=2	tol=0	depth_tol=0
+# allow=0	suite=4b6cd43465da	own=d67e4c1ebec7	tree=997539578b9ef3a0f93c42c6bf843163338e6549
+# commit=10f72fc133b0df28b0ac8595939fc0c9a40b1ba2	dirty=0	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-27T20:43:24	build_s=msvc_vulkan:108,msvc_d3d11:36,msvc_d3d12:36,msvc_gl3:34,cov_vulkan:20,cov_d3d11:8,cov_d3d12:8,cov_gl3:7	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	chainmsaa_vulkan_f2	pass	0,0	26,26	0	same	21639a44a58d6077	ref	-	-	new	997539578b9e	10f72fc133b0	2026-11-27
+d3d11	chainmsaa_d3d11_f2	nottested	0,0	13,14	0	same	9769c7edbce7431d	nottested:chain	255	36864	new	997539578b9e	10f72fc133b0	2026-11-27
+d3d12	chainmsaa_d3d12_f2	nottested	0,0	17,17	0	same	9769c7edbce7431d	nottested:chain	255	36864	new	997539578b9e	10f72fc133b0	2026-11-27
+gl3	chainmsaa_opengl3_f2	nottested	0,0	13,13	0	same	9769c7edbce7431d	nottested:chain	255	36864	new	997539578b9e	10f72fc133b0	2026-11-27
