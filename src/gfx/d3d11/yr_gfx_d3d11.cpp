@@ -1699,10 +1699,6 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(tl.samples != 1 && chain) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
-            return {};
-        }
         uint32_t colorCount = 0;   // 마지막 색 칸 + 1(사슬 서브패스는 빈칸 포함 — 빈칸은 RTV 없음)
         uint32_t realColors = 0;
         bool gap = false;
@@ -2132,7 +2128,8 @@ namespace yr {
             RenderPassChainCreationOptions options;
             detail::ChainLayout layout;
             uint32_t layoutId = 0;
-            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];   // 첨부(표본 > 1 이면 다중 표본 본체 — 입력은 Texture2DMS SRV)
+            Texture results[TargetLayout::MAX_COLOR_TARGETS];  // 표본 > 1: resolve 결과(layout.resolveMask, 마지막으로 쓰는 서브패스 끝 ResolveSubresource)
             Texture depth;
             RenderPass passes[MAX_SUB];
             UniquePtr<ChainPassGraph> nodes[MAX_SUB];
@@ -2405,7 +2402,7 @@ namespace yr {
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
-            case GfxFeature::CHAIN_MULTISAMPLE: return false;   // spec-04q G9c-b 에서
+            case GfxFeature::CHAIN_MULTISAMPLE: return true;   // spec-04q G9c-b: 다중 표본 텍스처를 표본마다 읽는 셰이더(SV_SampleIndex, 10.1 이상)
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -5012,15 +5009,46 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(layout.samples > 1) {   // 사슬 MSAA(spec-04q G9c) — GfxFeature::CHAIN_MULTISAMPLE 거짓
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CHAIN_MULTISAMPLE);
-            return {};
-        }
         if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
             return {};
         }
         constexpr uint32_t MAX_COLOR = TargetLayout::MAX_COLOR_TARGETS;
+        // 사슬 MSAA(spec-04q G9c-b): 첨부는 다중 표본 본체, 입력은 Texture2DMS 를 표본마다(#pragma yr_input_multisample 셰이더), resolveMask 첨부는
+        // 마지막으로 쓰는 서브패스 끝에 ResolveSubresource. 결과는 색 평균만, 본체를 남기거나 이어 쓰기(LOAD)·깊이 결과는 아직 없음(Vulkan 과 같음)
+        const uint32_t samples = layout.samples;
+        if(samples > 1) {
+            for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                const RenderPassCreationOptions::ColorTarget& c = o.color[a];
+                if(c.format == TextureFormat::NONE) continue;
+                if(((layout.resolveMask >> a) & 1u) && c.resolve != ColorResolve::AVERAGE) {
+                    LOGWITH("Render pass chain: a multisampled chain resolves colors by AVERAGE only (attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOLVE_MODE);
+                    return {};
+                }
+                if(c.keepSamples || c.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain keeps no sample bodies (keepSamples/LOAD, attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+            const RenderPassCreationOptions::DepthTarget& d = o.depth;
+            if(d.format != TextureFormat::NONE) {
+                if(d.store == StoreOp::STORE || d.sampledAfter || d.copySource || d.keepSamples || d.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain has no depth result (store/sampledAfter/copySource/keepSamples/LOAD)");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(d.format, FormatUsage::DEPTH_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+        }
         uint32_t inputs = 0;   // 어느 서브패스든 입력으로 읽는 첨부(비트 MAX_COLOR = 깊이, CHAIN_INPUT_DEPTH_BIT)
         for(uint32_t k = 0; k < layout.subpassCount; ++k) inputs |= layout.subpasses[k].inputMask;
         for(uint32_t a = 0; a < MAX_COLOR; ++a) {
@@ -5078,7 +5106,7 @@ namespace yr {
             const bool isDepth = a == MAX_COLOR;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
-            const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            const bool sampledAfter = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);   // 표본 > 1 이면 결과가 읽힘(아래)
             const bool sampled = sampledAfter || ((inputs >> a) & 1u);   // 깊이는 a = MAX_COLOR(깊이 입력)
             DXGI_FORMAT texFormat = toDxgiFormat(format), srvFormat = texFormat;
             if(isDepth && sampled) {
@@ -5094,14 +5122,14 @@ namespace yr {
             td.MipLevels = 1;
             td.ArraySize = 1;
             td.Format = texFormat;
-            td.SampleDesc.Count = 1;
+            td.SampleDesc.Count = samples;
             td.Usage = D3D11_USAGE_DEFAULT;
             td.BindFlags = (isDepth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) | (sampled ? D3D11_BIND_SHADER_RESOURCE : 0);
             hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
             if(SUCCEEDED(hr) && sampled) {
                 D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
                 vd.Format = srvFormat;
-                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                vd.ViewDimension = samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
                 vd.Texture2D.MipLevels = 1;
                 hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
             }
@@ -5113,6 +5141,44 @@ namespace yr {
             t->generation = ctx->generation;
             ctx->live.link(t.get());
             (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
+        }
+        // ---- resolve 결과(표본 > 1, layout.resolveMask): 단일 표본 색 텍스처(sampledAfter 면 SRV·기본 샘플러) ----
+        for(uint32_t a = 0; a < MAX_COLOR && SUCCEEDED(hr); ++a) {
+            if(!((layout.resolveMask >> a) & 1u)) continue;
+            const bool sampledAfter = o.color[a].sampledAfter;
+            auto t = makeUnique<TextureObject>();
+            t->width = o.width;
+            t->height = o.height;
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width = o.width;
+            td.Height = o.height;
+            td.MipLevels = 1;
+            td.ArraySize = 1;
+            td.Format = toDxgiFormat(o.color[a].format);
+            td.SampleDesc.Count = 1;
+            td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_RENDER_TARGET | (sampledAfter ? D3D11_BIND_SHADER_RESOURCE : 0);
+            hr = ctx->device->CreateTexture2D(&td, nullptr, &t->texture);
+            if(SUCCEEDED(hr) && sampledAfter) {
+                D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+                vd.Format = td.Format;
+                vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                vd.Texture2D.MipLevels = 1;
+                hr = ctx->device->CreateShaderResourceView(t->texture, &vd, &t->srv);
+            }
+            if(SUCCEEDED(hr) && sampledAfter) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) hr = E_OUTOFMEMORY;
+            }
+            if(FAILED(hr)) break;
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            c->results[a] = Texture(t.release());
+        }
+        uint32_t lastWrite[MAX_COLOR];   // 색 첨부 a 를 마지막으로 쓰는 서브패스(resolve 자리)
+        for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+            lastWrite[a] = UINT32_MAX;
+            for(uint32_t k = 0; k < layout.subpassCount; ++k) if((layout.subpasses[k].colorMask >> a) & 1u) lastWrite[a] = k;
         }
 
         // ---- 서브패스마다 패스: 그 서브패스가 쓰는 첨부의 RTV·DSV, 불러오기·저장은 절 머리의 규칙 ----
@@ -5129,13 +5195,27 @@ namespace yr {
             auto p = makeUnique<RenderPassObject>();
             p->options.width = o.width;
             p->options.height = o.height;
+            p->options.sampleCount = samples;
             for(uint32_t a = 0; a < MAX_COLOR && SUCCEEDED(hr); ++a) {
                 RenderPassCreationOptions::ColorTarget& ct = p->options.color[a];
                 ct = o.color[a];
                 p->colors[a] = c->colors[a];
                 if(!((sp.colorMask >> a) & 1u)) continue;
                 if((earlier >> a) & 1u) ct.load = LoadOp::LOAD;
-                ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store;
+                if(samples > 1) {
+                    // 표본 > 1: 본체는 뒤 서브패스가 쓰거나 읽으면 남김(keepSamples — DiscardView 안 함), 마지막으로 쓰는 서브패스면 패스 끝에 결과로
+                    // resolve(msaaColors = 본체, colors = 결과, store STORE). 그 밖은 msaaColors 가 없어 resolve 하지 않음
+                    ct.keepSamples = ((later >> a) & 1u) != 0;
+                    const bool resolveHere = ((layout.resolveMask >> a) & 1u) && lastWrite[a] == k;
+                    ct.store = resolveHere || ((later >> a) & 1u) ? StoreOp::STORE : StoreOp::DISCARD;
+                    if(resolveHere) {
+                        ID3D11Texture2D* body = static_cast<TextureObject*>(c->colors[a].get())->texture;
+                        body->AddRef();
+                        p->msaaColors[a] = body;
+                        p->colors[a] = c->results[a];
+                    }
+                }
+                else { ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store; }
                 hr = ctx->device->CreateRenderTargetView(static_cast<TextureObject*>(c->colors[a].get())->texture, nullptr, &p->rtvs[a]);
             }
             p->options.depth = dt;
@@ -5146,7 +5226,7 @@ namespace yr {
                 p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
                 D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
                 vd.Format = toDxgiFormat(dt.format);
-                vd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                vd.ViewDimension = samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
                 hr = ctx->device->CreateDepthStencilView(static_cast<TextureObject*>(c->depth.get())->texture, &vd, &p->dsv);
             }
             if(FAILED(hr)) break;
@@ -5197,7 +5277,7 @@ namespace yr {
     Texture RenderPassChain::colorTarget(uint32_t i) const {
         auto c = static_cast<const ChainObject*>(get());
         if(!c || i >= TargetLayout::MAX_COLOR_TARGETS || !c->options.color[i].sampledAfter) return {};
-        return c->colors[i];
+        return c->layout.samples > 1 ? c->results[i] : c->colors[i];   // 표본 > 1 이면 resolve 결과(spec-04q G9c)
     }
 
     Texture RenderPassChain::depthTarget() const {

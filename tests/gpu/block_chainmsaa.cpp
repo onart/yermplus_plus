@@ -8,8 +8,9 @@
 //   뜻    가장자리에 빨강이 e(B).r 보다 크고 253 보다 작은 픽셀이 20 이상 — resolve 뒤에 톤 매핑하면 빨강 HDR 평균이 1 이상이라 255 가 됨.
 //   거절  표본 4 사슬 서브패스 1 에 보통 입력 판(subpass_tone.frag)·표본 1 사슬에 다중 표본 판(tonemap_input_ms) 파이프라인 → MISMATCH·
 //         INPUT_ATTACHMENTS. 결과 SAMPLE_ZERO → UNSUPPORTED·RESOLVE_MODE, keepSamples·깊이 결과 → UNSUPPORTED·MULTISAMPLE_TARGET.
-//   없음  GfxFeature::CHAIN_MULTISAMPLE 이 거짓이면 표본 4 사슬이 UNSUPPORTED·CHAIN_MULTISAMPLE 인지만 보고, 이 단계(G9c-a)에서 아직 만들지 않은
-//         백엔드(D3D11·D3D12·GL·WebGPU)는 notImplemented, 그 밖(장치에 없음)은 skipped.
+//   없음  GfxFeature::CHAIN_MULTISAMPLE 이 거짓이면 표본 4 사슬이 UNSUPPORTED·CHAIN_MULTISAMPLE 인지만 보고, GLES(fetch 길 — G9c-c)는
+//         notImplemented, 그 밖(WebGL2 — 다중 표본 텍스처 없음, 표본 단위 셰이딩 없는 장치)은 skipped.
+//   꼭짓점 TRI 는 화면 위가 +y 인 NDC 를 패스의 클립 규약으로 옮겨 넣음(백엔드 사이 같은 그림).
 //   YR_CHAIN_UNMERGED=1(Vulkan)이면 엮지 않는 판(서브패스마다 렌더 패스)으로 같은 검사.
 #include "yr_gputest.h"
 #include "../../src/core/yr_log.h"
@@ -64,10 +65,8 @@ namespace yr {
                     RenderPassChain c = Graphics::createRenderPassChain(co);
                     refusedOk = !c && Graphics::lastResult() == GfxResult::UNSUPPORTED && Graphics::lastReason() == GfxReason::CHAIN_MULTISAMPLE;
                     YR_LOG("[chainmsaa] CHAIN_MULTISAMPLE false on %s: 4-sample chain refused %d\n", backendName(), int(refusedOk));
-                    const char* b = backendName();
-                    if (std::strcmp(b, "d3d11") == 0 || std::strcmp(b, "d3d12") == 0 || std::strcmp(b, "opengl3") == 0 || std::strcmp(b, "webgpu") == 0) {
-                        GpuTest::notImplemented("chain MSAA (spec-04q G9c-b)");
-                    }
+                    // GLES 의 fetch 길은 아직 안 함(spec-04q G9c-c), WebGL2 는 다중 표본 텍스처가 없어 늘 거짓(장치에 없음)
+                    if (std::strcmp(backendName(), "opengles3") == 0) { GpuTest::notImplemented("chain MSAA (spec-04q G9c-c)"); }
                     else { GpuTest::skipped("CHAIN_MULTISAMPLE"); }
                     unsupported = true;
                     target.setRecorder(this);
@@ -104,7 +103,7 @@ namespace yr {
                 RenderPass refPass = Graphics::createRenderPass(ro);
                 refTriangle = refPass ? makeTrianglePipeline(refPass.targetLayout()) : Pipeline();
                 if (!chainTriangle || !refTriangle) { YR_LOG("[chainmsaa] triangle pipelines (result %u reason %u)\n", unsigned(Graphics::lastResult()), unsigned(Graphics::lastReason())); return false; }
-                if (!makeTriangle(&chainMesh, HDR_A, false) || !makeTriangle(&refMesh, HDR_A, true)) { YR_LOG("[chainmsaa] meshes\n"); return false; }
+                if (!makeTriangle(&chainMesh, HDR_A, false, chain.pass(0).clipConvention()) || !makeTriangle(&refMesh, HDR_A, true, refPass.clipConvention())) { YR_LOG("[chainmsaa] meshes\n"); return false; }
                 sub0Recorder.pipeline = &chainTriangle;
                 sub0Recorder.mesh = &chainMesh;
                 refRecorder.pipeline = &refTriangle;
@@ -233,10 +232,12 @@ namespace yr {
                 return Graphics::createPipeline(p);
             }
 
-            bool makeTriangle(Mesh* out, const float* hdr, bool encoded) {
+            /// TRI 는 화면 위가 +y 인 NDC — 패스의 클립 규약으로 옮김(백엔드 사이 같은 그림, msaa 블록과 같음).
+            bool makeTriangle(Mesh* out, const float* hdr, bool encoded, ClipConvention conv) {
+                const bool flipY = conv == ClipConvention::Y_FLIPPED || conv == ClipConvention::Z_MINUS1_Y_FLIPPED;
                 Vtx v[3];
                 for (int i = 0; i < 3; ++i) {
-                    v[i] = { { TRI[i][0], TRI[i][1], 0.5f, 1.0f }, { 0, 0, 0, 1 } };
+                    v[i] = { { TRI[i][0], flipY ? -TRI[i][1] : TRI[i][1], 0.5f, 1.0f }, { 0, 0, 0, 1 } };
                     for (int c = 0; c < 3; ++c) { v[i].color[c] = encoded ? encodeSrgb(hdr[c]) : hdr[c]; }
                 }
                 MeshCreationOptions mo;

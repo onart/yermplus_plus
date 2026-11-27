@@ -1468,10 +1468,6 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(tl.samples != 1 && chain) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
-            return {};
-        }
         uint32_t colorCount = 0;   // 마지막 색 칸 + 1(사슬 서브패스는 빈칸 포함 — 빈칸은 그리기 버퍼 GL_NONE)
         uint32_t realColors = 0;
         uint32_t firstColor = UINT32_MAX;
@@ -1964,7 +1960,8 @@ namespace yr {
             RenderPassChainCreationOptions options;
             detail::ChainLayout layout;
             uint32_t layoutId = 0;
-            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];   // 첨부(표본 > 1 이면 다중 표본 텍스처 본체 — 입력은 sampler2DMS)
+            Texture results[TargetLayout::MAX_COLOR_TARGETS];  // 표본 > 1: resolve 결과(layout.resolveMask — 마지막으로 쓰는 서브패스의 resolveFbo)
             Texture depth;
             RenderPass passes[MAX_SUB];
             UniquePtr<ChainPassGraph> nodes[MAX_SUB];
@@ -2253,7 +2250,7 @@ namespace yr {
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
-            case GfxFeature::CHAIN_MULTISAMPLE: return false;   // spec-04q G9c-b 에서
+            case GfxFeature::CHAIN_MULTISAMPLE: return true;   // spec-04q G9c-b: sampler2DMS 를 표본마다(gl_SampleID) 읽는 셰이더 + blit resolve
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -4526,9 +4523,39 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(layout.samples > 1) {   // 사슬 MSAA(spec-04q G9c) — GfxFeature::CHAIN_MULTISAMPLE 거짓
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CHAIN_MULTISAMPLE);
-            return {};
+        // 사슬 MSAA(spec-04q G9c-b): 결과는 색 평균만, 본체를 남기거나 이어 쓰기(LOAD)·깊이 결과는 아직 없음(Vulkan·D3D 와 같음)
+        const uint32_t samples = layout.samples;
+        if(samples > 1) {
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                const RenderPassCreationOptions::ColorTarget& c = o.color[a];
+                if(c.format == TextureFormat::NONE) continue;
+                if(((layout.resolveMask >> a) & 1u) && c.resolve != ColorResolve::AVERAGE) {
+                    LOGWITH("Render pass chain: a multisampled chain resolves colors by AVERAGE only (attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOLVE_MODE);
+                    return {};
+                }
+                if(c.keepSamples || c.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain keeps no sample bodies (keepSamples/LOAD, attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+            const RenderPassCreationOptions::DepthTarget& d = o.depth;
+            if(d.format != TextureFormat::NONE) {
+                if(d.store == StoreOp::STORE || d.sampledAfter || d.copySource || d.keepSamples || d.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain has no depth result (store/sampledAfter/copySource/keepSamples/LOAD)");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(d.format, FormatUsage::DEPTH_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
         }
         if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
@@ -4592,7 +4619,7 @@ namespace yr {
             const bool isDepth = a == MAX_COLOR;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
-            const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            const bool sampledAfter = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);   // 표본 > 1 이면 결과가 읽힘
             auto t = makeUnique<TextureObject>();
             t->width = o.width;
             t->height = o.height;
@@ -4601,11 +4628,39 @@ namespace yr {
                 t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
                 if(!t->defaultSampler) return {};   // 결과는 createSampler 가 남김
             }
-            glCreateTextures(GL_TEXTURE_2D, 1, &t->texture);
-            glTextureStorage2D(t->texture, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
+            if(samples > 1) {   // 다중 표본 본체(고정 표본 위치 — G9a 의 패스 본체와 같음)
+                glCreateTextures(GL_TEXTURE_2D_MULTISAMPLE, 1, &t->texture);
+                glTextureStorage2DMultisample(t->texture, GLsizei(samples), toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height), GL_TRUE);
+            }
+            else {
+                glCreateTextures(GL_TEXTURE_2D, 1, &t->texture);
+                glTextureStorage2D(t->texture, 1, toGLFormat(format).internal, GLsizei(o.width), GLsizei(o.height));
+            }
             t->generation = ctx->generation;
             ctx->live.link(t.get());
             (isDepth ? c->depth : c->colors[a]) = Texture(t.release());
+        }
+        // ---- resolve 결과(표본 > 1, layout.resolveMask): 단일 표본 색 텍스처(sampledAfter 면 기본 샘플러) ----
+        for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+            if(!((layout.resolveMask >> a) & 1u)) continue;
+            auto t = makeUnique<TextureObject>();
+            t->width = o.width;
+            t->height = o.height;
+            t->sampled = o.color[a].sampledAfter;
+            if(t->sampled) {
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) return {};
+            }
+            glCreateTextures(GL_TEXTURE_2D, 1, &t->texture);
+            glTextureStorage2D(t->texture, 1, toGLFormat(o.color[a].format).internal, GLsizei(o.width), GLsizei(o.height));
+            t->generation = ctx->generation;
+            ctx->live.link(t.get());
+            c->results[a] = Texture(t.release());
+        }
+        uint32_t lastWrite[MAX_COLOR];   // 색 첨부 a 를 마지막으로 쓰는 서브패스(resolve 자리)
+        for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+            lastWrite[a] = UINT32_MAX;
+            for(uint32_t k = 0; k < layout.subpassCount; ++k) if((layout.subpasses[k].colorMask >> a) & 1u) lastWrite[a] = k;
         }
 
         // ---- 서브패스마다 패스: 그 서브패스가 쓰는 첨부만 붙인 FBO, 불러오기·저장은 절 머리의 규칙 ----
@@ -4623,6 +4678,22 @@ namespace yr {
             p->options.width = o.width;
             p->options.height = o.height;
             glCreateFramebuffers(1, &p->fbo);
+            // 표본 > 1: 이 서브패스가 마지막으로 쓰는 resolve 첨부가 있으면 결과를 붙인 resolveFbo(패스 끝 blit 이 STORE 인 칸만 resolve).
+            // 그 패스는 resolveFbo 가 있어 본체를 keepSamples 로 남길지 정하므로, 쓰지 않는 칸·뒤가 쓰는 칸은 keepSamples(버리지 않음)
+            uint32_t resolveHere = 0;
+            if(samples > 1) {
+                for(uint32_t a = 0; a < MAX_COLOR; ++a) if(((layout.resolveMask >> a) & 1u) && lastWrite[a] == k) resolveHere |= 1u << a;
+            }
+            if(resolveHere) {
+                glCreateFramebuffers(1, &p->resolveFbo);
+                GLenum rb[MAX_COLOR]{};
+                for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+                    if(!((resolveHere >> a) & 1u)) continue;
+                    glNamedFramebufferTexture(p->resolveFbo, GL_COLOR_ATTACHMENT0 + a, static_cast<TextureObject*>(c->results[a].get())->texture, 0);
+                    rb[a] = GL_COLOR_ATTACHMENT0 + a;
+                }
+                glNamedFramebufferDrawBuffers(p->resolveFbo, GLsizei(MAX_COLOR), rb);
+            }
             GLenum drawBuffers[MAX_COLOR]{};
             GLsizei drawCount = 0;
             GLenum readBuffer = GL_NONE;
@@ -4632,11 +4703,20 @@ namespace yr {
                 p->colors[a] = c->colors[a];
                 if(!((sp.colorMask >> a) & 1u)) {   // 쓰지 않는 칸: 패스 노드가 지우지도 버리지도 않게
                     ct.load = LoadOp::LOAD;
-                    ct.store = StoreOp::STORE;
+                    ct.store = resolveHere ? StoreOp::DISCARD : StoreOp::STORE;   // resolveFbo 가 있으면 STORE 칸만 blit 하므로 DISCARD + 남김
+                    ct.keepSamples = resolveHere != 0;
                     continue;
                 }
                 if((earlier >> a) & 1u) ct.load = LoadOp::LOAD;
-                ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store;
+                if(samples > 1) {
+                    if(resolveHere) {
+                        ct.store = ((resolveHere >> a) & 1u) ? StoreOp::STORE : StoreOp::DISCARD;
+                        ct.keepSamples = ((later >> a) & 1u) != 0;
+                        if((resolveHere >> a) & 1u) p->colors[a] = c->results[a];   // 이 패스의 결과 칸(본체는 FBO 에 — 아래 첨부는 본체로)
+                    }
+                    else { ct.store = ((later >> a) & 1u) ? StoreOp::STORE : StoreOp::DISCARD; }
+                }
+                else { ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store; }
                 glNamedFramebufferTexture(p->fbo, GL_COLOR_ATTACHMENT0 + a, static_cast<TextureObject*>(c->colors[a].get())->texture, 0);
                 drawBuffers[a] = GL_COLOR_ATTACHMENT0 + a;
                 drawCount = GLsizei(a + 1);
@@ -4658,7 +4738,8 @@ namespace yr {
             if(drawCount) glNamedFramebufferDrawBuffers(p->fbo, drawCount, drawBuffers);
             else glNamedFramebufferDrawBuffer(p->fbo, GL_NONE);
             glNamedFramebufferReadBuffer(p->fbo, readBuffer);
-            const GLenum status = glCheckNamedFramebufferStatus(p->fbo, GL_DRAW_FRAMEBUFFER);
+            GLenum status = glCheckNamedFramebufferStatus(p->fbo, GL_DRAW_FRAMEBUFFER);
+            if(status == GL_FRAMEBUFFER_COMPLETE && p->resolveFbo) status = glCheckNamedFramebufferStatus(p->resolveFbo, GL_DRAW_FRAMEBUFFER);
             if(status != GL_FRAMEBUFFER_COMPLETE) {   // 포맷 조합은 위에서 물었으므로 드라이버 사정입니다(만든 것은 p·c 가 놓음)
                 LOGWITH("GL framebuffer incomplete (render pass chain subpass", k, "):", status);
                 detail::setGfxResult(GfxResult::BACKEND_ERROR, int64_t(status));
@@ -4713,7 +4794,7 @@ namespace yr {
     Texture RenderPassChain::colorTarget(uint32_t i) const {
         auto c = static_cast<const ChainObject*>(get());
         if(!c || i >= TargetLayout::MAX_COLOR_TARGETS || !c->options.color[i].sampledAfter) return {};
-        return c->colors[i];
+        return c->layout.samples > 1 ? c->results[i] : c->colors[i];   // 표본 > 1 이면 resolve 결과(spec-04q G9c)
     }
 
     Texture RenderPassChain::depthTarget() const {

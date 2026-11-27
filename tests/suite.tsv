@@ -85,8 +85,8 @@ gpu	mesh_expand	-	-	0	0	0	=mesh	-	android_tol:8,skip=avd	그림이 mesh 와 같�
 gpu	datamesh	-	-	0	0	0	-	-	android_tol:8,skip=avd	-
 gpu	msaa	-	-	0	0	0	-	-	android_tol:1	-
 gpu	msaaresolve	-	-	0	0	0	-	-	android_tol:1	-
-gpu	chainmsaa	256x144	2	0	0	0	-	-	-	사슬 MSAA(G9c-a): 블록이 표본마다 톤 매핑 결과를 셰이더 resolve 기준과 봄; Vulkan 만 구현, 나머지는 거절 + notImplemented
-gpu	chainmsaa_unmerged	256x144	2	0	0	0	-	-	block=chainmsaa,env=YR_CHAIN_UNMERGED=1	사슬 MSAA 엮지 않은 판(Vulkan YR_CHAIN_UNMERGED — 서브패스마다 렌더 패스)
+gpu	chainmsaa	256x144	2	1	0	0	-	-	-	사슬 MSAA(G9c): 블록이 표본마다 톤 매핑 결과를 셰이더 resolve 기준과 봄; win 네 백엔드·WebGPU 구현(G9c-b), GLES 는 notImplemented(G9c-c); d3d11 이 vulkan 과 77 px 1/255 — 1(사용자 2026-11-27)
+gpu	chainmsaa_unmerged	256x144	2	1	0	0	-	-	block=chainmsaa,env=YR_CHAIN_UNMERGED=1	사슬 MSAA 엮지 않은 판(Vulkan YR_CHAIN_UNMERGED — 서브패스마다 렌더 패스)
 gpu	msaaperf	-	200	0	0	0	-	-	perf,noref	측정 — 그림은 재기용 마지막 구성이라 대조하지 않음(noref, spec-29 GT ④b), GPU 칸은 <이름>.win.gpu.tsv
 gpu	stage	-	-	1	0	0	-	-	-	d3d12·gl3 가 8비트 1 차, 2·4 px(J3 부터 YR_GPUTEST_TOL=1 로 돌림, 2026-11-15 suite 로 옮김)
 gpu	probesynth	-	-	0	0	0	-	-	android_tol:1	-

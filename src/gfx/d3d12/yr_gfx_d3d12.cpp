@@ -2695,10 +2695,6 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(tl.samples != 1 && chain) {
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE);
-            return {};
-        }
         DXGI_FORMAT colorFormats[TargetLayout::MAX_COLOR_TARGETS]{};   // 빈칸은 UNKNOWN(사슬 서브패스)
         uint32_t colorCount = 0;   // 마지막 색 칸 + 1
         uint32_t realColors = 0;
@@ -3420,7 +3416,8 @@ namespace yr {
             RenderPassChainCreationOptions options;
             detail::ChainLayout layout;
             uint32_t layoutId = 0;
-            Texture colors[TargetLayout::MAX_COLOR_TARGETS];
+            Texture colors[TargetLayout::MAX_COLOR_TARGETS];   // 첨부(표본 > 1 이면 다중 표본 본체 — 입력은 Texture2DMS SRV)
+            Texture results[TargetLayout::MAX_COLOR_TARGETS];  // 표본 > 1: resolve 결과(layout.resolveMask — 마지막으로 쓰는 서브패스가 닫을 때)
             Texture depth;
             RenderPass passes[MAX_SUB];
             UniquePtr<ChainPassGraph> nodes[MAX_SUB];
@@ -3839,7 +3836,7 @@ namespace yr {
             case GfxFeature::DEPTH_RESOLVE_MODES: return true;
             case GfxFeature::COLOR_RESOLVE_SAMPLE_ZERO: return true;
             case GfxFeature::STORAGE_TEXTURE_3D: return true;
-            case GfxFeature::CHAIN_MULTISAMPLE: return false;   // spec-04q G9c-b 에서
+            case GfxFeature::CHAIN_MULTISAMPLE: return true;   // spec-04q G9c-b: Texture2DMS 를 표본마다(SV_SampleIndex) 읽는 셰이더 + ResolveSubresource
         }
         YR_DEBUG_ALERT("unknown GfxFeature", static_cast<uint32_t>(feature));
         return false;
@@ -3949,6 +3946,9 @@ namespace yr {
             bool chainDepthReadAfter = false;
             D3D12_RESOURCE_STATES chainBefore[TargetLayout::MAX_COLOR_TARGETS]{};
             D3D12_RESOURCE_STATES chainDepthBefore = D3D12_RESOURCE_STATE_COMMON;
+            /// 사슬 MSAA(spec-04q G9c-b): 이 서브패스가 마지막으로 쓰는 resolve 첨부의 결과(칸 = 첨부 번호). 닫을 때 본체 colors[a] 를
+            /// ResolveSubresource 로 넣습니다(패스의 표본 수 칸은 1 — 본체에 그리는 길은 표본 1 과 같고 뷰만 다중 표본).
+            Texture chainResolve[TargetLayout::MAX_COLOR_TARGETS];
             bool chainRun = false;
 #if YR_GPU_PROFILE
             // GPU 측정(spec-29 GT ②a): 구간, 사슬 서브패스면 바깥 SubpassGraph 의 이름(안쪽 PassGraph 가 서브패스로 잼)
@@ -4295,6 +4295,32 @@ namespace yr {
                     list->SetGraphicsRootDescriptorTable(0, ctx->cbvSrvGpu.gpu(bodySrvs, srvSlot++));
                     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     list->DrawInstanced(3, 1, 0, 0);
+                }
+                // 사슬 MSAA(spec-04q G9c-b): 이 서브패스가 마지막으로 쓴 resolve 첨부 — 본체 → 결과(평균), 본체는 RENDER_TARGET 으로 되돌림
+                // (뒤의 넘기기가 그 상태에서 시작), 결과는 sampledAfter 면 셰이더 읽기
+                if(chain) {
+                    for(uint32_t i = 0; i < TargetLayout::MAX_COLOR_TARGETS; ++i) {
+                        if(!chainResolve[i]) continue;
+                        if(barrierCount) { list->ResourceBarrier(barrierCount, barriers); barrierCount = 0; }
+                        auto body = static_cast<TextureObject*>(colors[i].get());
+                        auto res = static_cast<TextureObject*>(chainResolve[i].get());
+                        D3D12_RESOURCE_BARRIER rb[2]{};
+                        uint32_t rn = 0;
+                        rb[rn++] = layoutTransitionBarrier(body->resource, body->state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+                        if(res->state != D3D12_RESOURCE_STATE_RESOLVE_DEST) rb[rn++] = layoutTransitionBarrier(res->resource, res->state, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+                        list->ResourceBarrier(rn, rb);
+                        list->ResolveSubresource(res->resource, 0, body->resource, 0, res->format);
+                        rn = 0;
+                        rb[rn++] = layoutTransitionBarrier(body->resource, D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                        body->state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                        res->state = D3D12_RESOURCE_STATE_RESOLVE_DEST;
+                        if(options.color[i].sampledAfter) {
+                            rb[rn++] = layoutTransitionBarrier(res->resource, D3D12_RESOURCE_STATE_RESOLVE_DEST, SHADER_READ);
+                            res->state = SHADER_READ;
+                        }
+                        list->ResourceBarrier(rn, rb);
+                        markUsed(res->graphicsUse);
+                    }
                 }
                 // sampledAfter 타깃(이미지·결과)을 셰이더 읽기 상태로(지금 상태에서 — RENDER_TARGET, 평균 resolve 결과면 RESOLVE_DEST, 깊이는 DEPTH_WRITE)
                 for(uint32_t i = screen ? 1 : 0; i < colorCount; ++i) {
@@ -7084,9 +7110,39 @@ namespace yr {
             detail::setGfxResult(GfxResult::INVALID_ARGUMENT);
             return {};
         }
-        if(layout.samples > 1) {   // 사슬 MSAA(spec-04q G9c) — GfxFeature::CHAIN_MULTISAMPLE 거짓
-            detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::CHAIN_MULTISAMPLE);
-            return {};
+        // 사슬 MSAA(spec-04q G9c-b): 결과는 색 평균만, 본체를 남기거나 이어 쓰기(LOAD)·깊이 결과는 아직 없음(Vulkan·D3D11 과 같음)
+        const uint32_t samples = layout.samples;
+        if(samples > 1) {
+            for(uint32_t a = 0; a < TargetLayout::MAX_COLOR_TARGETS; ++a) {
+                const RenderPassCreationOptions::ColorTarget& c = o.color[a];
+                if(c.format == TextureFormat::NONE) continue;
+                if(((layout.resolveMask >> a) & 1u) && c.resolve != ColorResolve::AVERAGE) {
+                    LOGWITH("Render pass chain: a multisampled chain resolves colors by AVERAGE only (attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::RESOLVE_MODE);
+                    return {};
+                }
+                if(c.keepSamples || c.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain keeps no sample bodies (keepSamples/LOAD, attachment", a, ")");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(c.format, FormatUsage::COLOR_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
+            const RenderPassCreationOptions::DepthTarget& d = o.depth;
+            if(d.format != TextureFormat::NONE) {
+                if(d.store == StoreOp::STORE || d.sampledAfter || d.copySource || d.keepSamples || d.load == LoadOp::LOAD) {
+                    LOGWITH("Render pass chain: a multisampled chain has no depth result (store/sampledAfter/copySource/keepSamples/LOAD)");
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::MULTISAMPLE_TARGET);
+                    return {};
+                }
+                if(!supportsFormat(d.format, FormatUsage::DEPTH_TARGET, samples)) {
+                    detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::FORMAT_MULTISAMPLE);
+                    return {};
+                }
+            }
         }
         if(o.width > ctx->gfxLimits.maxTargetWidth || o.height > ctx->gfxLimits.maxTargetHeight) {
             detail::setGfxResult(GfxResult::UNSUPPORTED, GfxReason::TARGET_SIZE);
@@ -7153,7 +7209,7 @@ namespace yr {
                                : ((layout.subpasses[k].colorMask >> a) & 1u) != 0;
             };
             auto reads = [&](uint32_t k) { return ((layout.subpasses[k].inputMask >> a) & 1u) != 0; };
-            const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            const bool sampledAfter = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);   // 표본 > 1 이면 결과가 읽힘
             uint32_t last = UINT32_MAX;
             for(uint32_t k = 0; k < count; ++k) if(writes(k)) last = k;
             bool readAnywhere = false;
@@ -7182,7 +7238,7 @@ namespace yr {
             const bool isDepth = a == MAX_COLOR;
             const TextureFormat format = isDepth ? dt.format : o.color[a].format;
             if(format == TextureFormat::NONE) continue;
-            const bool sampledAfter = isDepth ? dt.sampledAfter : o.color[a].sampledAfter;
+            const bool sampledAfter = samples == 1 && (isDepth ? dt.sampledAfter : o.color[a].sampledAfter);
             const bool sampled = sampledAfter || ((inputs >> a) & 1u);   // 깊이는 a = MAX_COLOR(깊이 입력)
             const DXGI_FORMAT viewFormat = toDxgiFormat(format);
             DXGI_FORMAT resourceFormat = viewFormat, srvFormat = viewFormat;
@@ -7197,7 +7253,7 @@ namespace yr {
             rd.DepthOrArraySize = 1;
             rd.MipLevels = 1;
             rd.Format = resourceFormat;
-            rd.SampleDesc.Count = 1;
+            rd.SampleDesc.Count = samples;
             rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
             rd.Flags = isDepth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
             if(isDepth && !sampled) rd.Flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
@@ -7221,7 +7277,7 @@ namespace yr {
                 if(FAILED(hr)) break;
                 D3D12_SHADER_RESOURCE_VIEW_DESC vd{};
                 vd.Format = srvFormat;
-                vd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                vd.ViewDimension = samples > 1 ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
                 vd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 vd.Texture2D.MipLevels = 1;
                 ctx->device->CreateShaderResourceView(t->resource, &vd, ctx->srvCpu.cpu(t->srv, 0));
@@ -7231,6 +7287,56 @@ namespace yr {
                 if(!t->defaultSampler) { hr = E_OUTOFMEMORY; break; }
             }
             (isDepth ? c->depth : c->colors[a]) = Texture(adopt(std::move(t)));
+        }
+        // ---- resolve 결과(표본 > 1, layout.resolveMask): 단일 표본 색(sampledAfter 면 SRV·기본 샘플러, 셰이더 읽기 상태로 만듦) ----
+        for(uint32_t a = 0; a < MAX_COLOR && SUCCEEDED(hr); ++a) {
+            if(!((layout.resolveMask >> a) & 1u)) continue;
+            const bool sampledAfter = o.color[a].sampledAfter;
+            const DXGI_FORMAT viewFormat = toDxgiFormat(o.color[a].format);
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            rd.Width = o.width;
+            rd.Height = o.height;
+            rd.DepthOrArraySize = 1;
+            rd.MipLevels = 1;
+            rd.Format = viewFormat;
+            rd.SampleDesc.Count = 1;
+            rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            D3D12_CLEAR_VALUE clear{};
+            clear.Format = viewFormat;
+            for(int k = 0; k < 4; ++k) clear.Color[k] = o.color[a].clear[k];
+            D3D12MA::ALLOCATION_DESC ad{};
+            ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+            ad.Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED;
+            auto t = makeUnique<TextureObject>();
+            t->format = viewFormat;
+            t->width = o.width;
+            t->height = o.height;
+            t->target = true;
+            const D3D12_RESOURCE_STATES initial = sampledAfter ? SHADER_READ : D3D12_RESOURCE_STATE_RESOLVE_DEST;
+            hr = ctx->memory->CreateResource(&ad, &rd, initial, &clear, &t->alloc, IID_NULL, nullptr);
+            if(FAILED(hr)) break;
+            t->resource = t->alloc->GetResource();
+            t->state = initial;
+            if(sampledAfter) {
+                hr = ctx->srvCpu.allocate(ctx->device, 1, &t->srv);
+                if(FAILED(hr)) break;
+                D3D12_SHADER_RESOURCE_VIEW_DESC vd{};
+                vd.Format = viewFormat;
+                vd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                vd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                vd.Texture2D.MipLevels = 1;
+                ctx->device->CreateShaderResourceView(t->resource, &vd, ctx->srvCpu.cpu(t->srv, 0));
+                t->defaultSampler = Graphics::createSampler(SamplerCreationOptions{});
+                if(!t->defaultSampler) { hr = E_OUTOFMEMORY; break; }
+            }
+            c->results[a] = Texture(adopt(std::move(t)));
+        }
+        uint32_t lastWrite[MAX_COLOR];   // 색 첨부 a 를 마지막으로 쓰는 서브패스(resolve 자리)
+        for(uint32_t a = 0; a < MAX_COLOR; ++a) {
+            lastWrite[a] = UINT32_MAX;
+            for(uint32_t k = 0; k < count; ++k) if((layout.subpasses[k].colorMask >> a) & 1u) lastWrite[a] = k;
         }
 
         // ---- 서브패스마다 패스: 그 서브패스가 쓰는 첨부의 RTV(빈칸 null RTV)·DSV, 불러오기·저장과 정적 상태는 절 머리의 규칙 ----
@@ -7267,12 +7373,16 @@ namespace yr {
                 if(!((sp.colorMask >> a) & 1u)) {   // 쓰지 않는 칸: null RTV(열 때 접근 없음)
                     D3D12_RENDER_TARGET_VIEW_DESC nd{};
                     nd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-                    nd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+                    nd.ViewDimension = samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
                     ctx->device->CreateRenderTargetView(nullptr, &nd, ctx->rtvCpu.cpu(p->rtv, a));
                     continue;
                 }
                 if((earlier >> a) & 1u) ct.load = LoadOp::LOAD;
-                ct.store = ((later >> a) & 1u) || ct.sampledAfter ? StoreOp::STORE : o.color[a].store;
+                // 표본 > 1: 본체는 뒤가 쓰거나 읽거나 여기서 resolve 하면 남김, resolve 는 닫을 때(chainResolve)
+                const bool resolveHere = samples > 1 && ((layout.resolveMask >> a) & 1u) && lastWrite[a] == k;
+                if(resolveHere) p->chainResolve[a] = c->results[a];
+                ct.store = ((later >> a) & 1u) || resolveHere || (samples == 1 && ct.sampledAfter) ? StoreOp::STORE
+                         : samples > 1 ? StoreOp::DISCARD : o.color[a].store;
                 ctx->device->CreateRenderTargetView(static_cast<TextureObject*>(c->colors[a].get())->resource, nullptr, ctx->rtvCpu.cpu(p->rtv, a));
                 // 열 때의 상태: 앞에서 마지막으로 쓴 서브패스가 남긴 것, 없으면 쉼 상태
                 p->chainBefore[a] = rest[a];
@@ -7285,7 +7395,7 @@ namespace yr {
                 p->options.depth.store = depthLater || dt.sampledAfter ? StoreOp::STORE : dt.store;
                 D3D12_DEPTH_STENCIL_VIEW_DESC dd{};
                 dd.Format = toDxgiFormat(dt.format);
-                dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+                dd.ViewDimension = samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
                 ctx->device->CreateDepthStencilView(static_cast<TextureObject*>(c->depth.get())->resource, &dd, ctx->dsvCpu.cpu(p->dsv, 0));
                 p->chainDepthBefore = rest[MAX_COLOR];
                 for(uint32_t j = 0; j < k; ++j) {
@@ -7332,7 +7442,7 @@ namespace yr {
     Texture RenderPassChain::colorTarget(uint32_t i) const {
         auto c = static_cast<const ChainObject*>(get());
         if(!c || i >= TargetLayout::MAX_COLOR_TARGETS || !c->options.color[i].sampledAfter) return {};
-        return c->colors[i];
+        return c->layout.samples > 1 ? c->results[i] : c->colors[i];   // 표본 > 1 이면 resolve 결과(spec-04q G9c)
     }
 
     Texture RenderPassChain::depthTarget() const {
