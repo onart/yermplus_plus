@@ -8,6 +8,8 @@
 #include "sprite/glyph_snap_vert_yrsh.h"
 #include "sprite/glyph_bitmap_frag_yrsh.h"
 #include "sprite/glyph_sdf_frag_yrsh.h"
+#include "sprite/sdf_shape_vert_yrsh.h"
+#include "sprite/sdf_shape_frag_yrsh.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -21,17 +23,19 @@ namespace yr {
             if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
             kind = k;
         }
-        const struct { const uint8_t* data; size_t size; } sources[6] = {
+        const struct { const uint8_t* data; size_t size; } sources[8] = {
             { sprite_vert_yrsh, sprite_vert_yrsh_size },
             { sprite_frag_yrsh, sprite_frag_yrsh_size },
             { glyph_vert_yrsh, glyph_vert_yrsh_size },
             { glyph_snap_vert_yrsh, glyph_snap_vert_yrsh_size },
             { glyph_bitmap_frag_yrsh, glyph_bitmap_frag_yrsh_size },
             { glyph_sdf_frag_yrsh, glyph_sdf_frag_yrsh_size },
+            { sdf_shape_vert_yrsh, sdf_shape_vert_yrsh_size },
+            { sdf_shape_frag_yrsh, sdf_shape_frag_yrsh_size },
         };
-        ShaderModule modules[6];
+        ShaderModule modules[8];
         bool ok = true;
-        for (uint32_t i = 0; i < 6 && ok; ++i) {
+        for (uint32_t i = 0; i < 8 && ok; ++i) {
             ShaderModuleCreationOptions so;
             so.data = sources[i].data;
             so.size = sources[i].size;
@@ -57,6 +61,8 @@ namespace yr {
         glyphSnapVertex = modules[3];
         glyphBitmapFragment = modules[4];
         glyphSdfFragment = modules[5];
+        sdfShapeVertex = modules[6];
+        sdfShapeFragment = modules[7];
         white = w;
         return true;
     }
