@@ -1,5 +1,5 @@
-# testrec_cov=1	test=gpu/ssrlit_deferred	backend=vulkan	tree=997539578b9ef3a0f93c42c6bf843163338e6549
-# commit=10f72fc133b0df28b0ac8595939fc0c9a40b1ba2	functions=3453/26388	exit=0
+# testrec_cov=1	test=gpu/ssrlit_deferred	backend=vulkan	tree=cf271b56a06396fcfb2914fe8ec0cde450ef20d0
+# commit=1a9b2028ecf04bac71f3b42363f9c6280b43f5c1	functions=3453/26388	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	79588f83c487616e4e9e037c87ad4d2e871d6152	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-

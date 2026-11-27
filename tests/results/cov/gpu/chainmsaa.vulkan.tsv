@@ -1,5 +1,5 @@
-# testrec_cov=1	test=gpu/chainmsaa	backend=vulkan	tree=997539578b9ef3a0f93c42c6bf843163338e6549
-# commit=10f72fc133b0df28b0ac8595939fc0c9a40b1ba2	functions=2509/26388	exit=0
+# testrec_cov=1	test=gpu/chainmsaa	backend=vulkan	tree=cf271b56a06396fcfb2914fe8ec0cde450ef20d0
+# commit=1a9b2028ecf04bac71f3b42363f9c6280b43f5c1	functions=2509/26388	exit=0
 path	kind	blob	hit	funcs
 CMakeLists.txt	whole	79588f83c487616e4e9e037c87ad4d2e871d6152	-	-
 CMakePresets.json	whole	300f659b5b43d095c34efc3dfb26e132253d391f	-	-
@@ -171,7 +171,7 @@ src/shaders/scene/visibility_shadowmap.glsl	whole	dcd36a6c590aae57c2fdaa3abc73c7
 src/shaders/sources.cmake	whole	12c073a12b11ddf7333d906dca0c0b2da613f4ae	-	-
 src/shaders/yr_shader_blob.cpp	code	03b1e9ef5db412d1f6d0574bbedbec84e3886eb7	9-11,14-43,45-45,51-51,55-55,57-57,59-59,61-67,69-79,95-98	9-11,14-43,45-45,47-49,51-51,53-53,55-55,57-57,59-59,61-67,69-79,81-84,86-93,95-98,100-103
 src/ui/sources.cmake	whole	35b283bb24ccdbc87b91d22fc0213b43ececf124	-	-
-tests/gpu/block_chainmsaa.cpp	code	c261c0dea6e7dd8e8ef3f80aa12b207f25cf9d96	36-39,43-48,50-54,56-136,138-145,147-157,159-166,168-168,170-191,197-203,207-224,226-234,236-246,248-287,289-293,295-303,322-322	36-39,43-48,50-54,56-136,138-145,147-157,159-166,168-168,170-191,197-203,207-224,226-234,236-246,248-287,289-293,295-303,322-322
+tests/gpu/block_chainmsaa.cpp	code	8007afc08c41ec391484085022dd46158ccad2bb	37-40,44-49,51-55,57-135,137-144,146-156,158-165,167-167,169-190,196-202,206-223,225-233,236-247,249-288,290-294,296-304,323-323	37-40,44-49,51-55,57-135,137-144,146-156,158-165,167-167,169-190,196-202,206-223,225-233,236-247,249-288,290-294,296-304,323-323
 tests/gpu/shaders/msaa.frag	whole	bccdf1df23e4a8a655d14296358ab72baa5f19a1	-	-
 tests/gpu/shaders/msaa.vert	whole	2b5dae95a9136813f4afce8f6f4d94a437b6ca98	-	-
 tests/gpu/shaders/subpass_blit.frag	whole	493e146fbbab2137d4bcb21a68f05779e86522dd	-	-
