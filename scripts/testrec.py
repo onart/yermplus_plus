@@ -607,9 +607,9 @@ DATA_TEXT_EXT = ('.yrstage', '.txt', '.gltf', '.json', '.yrpipe')
 
 
 def data_refs(files, maps):
-    """코드 파일들이 이름으로 부르는 시험 자료(tests/gpu 의 models·stages·textures·sprites)와, 그 자료(장 파일 등)가 다시 부르는 것.
+    """코드 파일들이 이름으로 부르는 시험 자료(tests/gpu 의 models·stages·textures·sprites·tilemaps)와, 그 자료(장 파일 등)가 다시 부르는 것.
     이름은 파일 이름, tests/gpu 기준 경로, 확장자 뺀 경로(장의 "stages/mats/floor" → stages/mats/floor.txt) 중 하나."""
-    data = [f for f in maps.files if f.startswith(('tests/gpu/models/', 'tests/gpu/stages/', 'tests/gpu/textures/', 'tests/gpu/sprites/'))]
+    data = [f for f in maps.files if f.startswith(('tests/gpu/models/', 'tests/gpu/stages/', 'tests/gpu/textures/', 'tests/gpu/sprites/', 'tests/gpu/tilemaps/'))]
     names = {}
     for d in data:
         rel = d[len('tests/gpu/'):]
@@ -1235,7 +1235,7 @@ def run_tests(a, snap, audited):
 # ------------------------------------------------------------------ 프로그램 의존 구조(STRUCTURE.txt, spec-23 §2-4)
 STRUCTURE = os.path.join(ROOT, 'STRUCTURE.txt')
 # 시험 자신의 파일(노드가 아니라 그 시험 것, STRUCTURE.txt 머리 규칙)
-TEST_OWN = ['tests/gpu/block_*.cpp', 'tests/gpu/shaders/*', 'tests/gpu/models/*', 'tests/gpu/stages/**', 'tests/gpu/textures/*', 'tests/gpu/sprites/*',
+TEST_OWN = ['tests/gpu/block_*.cpp', 'tests/gpu/shaders/*', 'tests/gpu/models/*', 'tests/gpu/stages/**', 'tests/gpu/textures/*', 'tests/gpu/sprites/*', 'tests/gpu/tilemaps/*',
             'tests/unit/**', 'tests/tool/**']
 NOT_CODE = ['tests/results/**']
 

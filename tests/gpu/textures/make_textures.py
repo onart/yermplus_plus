@@ -68,3 +68,11 @@ def spriteanim_b(x, y):
 
 png("spriteanim_a.png", 32, 16, spriteanim_a)
 png("spriteanim_b.png", 16, 16, spriteanim_b)
+
+
+def tilemap_atlas(x, y):
+    """tileasset 블록(tests/gpu/block_tileasset.cpp)의 타일 아틀라스 52×40: 텍셀마다 식으로 정해지는 색(블록이 같은 식으로 기대값을 셈)."""
+    return ((x * 13 + 11) & 255, (y * 7 + 29) & 255, ((x * 3 + y * 11) * 7) & 255, 255)
+
+
+png("tilemap_atlas.png", 52, 40, tilemap_atlas)

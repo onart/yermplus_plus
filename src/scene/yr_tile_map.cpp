@@ -233,10 +233,16 @@ namespace yr {
             const TileLayer& layer = map.layer(l);
             TileMaterial& mat = mats[l];
             if (!mat.create(pipeline, mode)) { return false; }
+            bool textured = false;
             if (l < states.size() && materials) {   // 이전 텍스처·색을 옮김
                 const TileMaterial& old = materials[l];
                 if (!mat.setColor(old.getColor())) { return false; }
                 if (old.texture && !mat.setTexture(&old.texture, old.sampler ? &old.sampler : nullptr)) { return false; }
+                textured = static_cast<bool>(old.texture);
+            }
+            if (!textured && layer.tileSet() && layer.tileSet()->texture() &&
+                !mat.setTexture(layer.tileSet()->texture(), sampler ? &sampler : nullptr)) {
+                return false;
             }
             if (layer.tileSet() && !mat.setGrid(*layer.tileSet(), map.getCellSize(), map.getOrigin())) { return false; }
             LayerState& s = st[l];
@@ -271,6 +277,21 @@ namespace yr {
             for (uint32_t k = 0; k < layer.chunkCount(); ++k) { layer.clearChunkDirty(k); }
         }
         return refresh();
+    }
+
+    bool TileMapRenderer::setMap(AssetRef<TileMap> a, const SpritePipeline& pipeline, SpriteMode mode, const Sampler* s) {
+        if (!a.get()) { YR_DEBUG_ALERT("TileMapRenderer::setMap: 빈 애셋"); return false; }
+        // build 는 옮길 텍스처가 있으면 그것을 쓰므로, 이전 머티리얼을 버려 새 타일셋의 텍스처를 받게 함.
+        itemArray = UniquePtr<RenderItem2D<>[]>();   // 항목(머티리얼을 가리킴)부터
+        batches = UniquePtr<TileChunkBatch[]>();
+        materials = UniquePtr<TileMaterial[]>();
+        states.clear();
+        totalItems = 0;
+        built = false;
+        sampler = s ? *s : Sampler();
+        map.copyFrom(*a.get());
+        asset = static_cast<AssetRef<TileMap>&&>(a);
+        return build(pipeline, mode);
     }
 
     bool TileMapRenderer::refresh() {

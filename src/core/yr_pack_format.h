@@ -60,8 +60,12 @@ namespace yr {
         SPRITE_SHEET,
         /// 2D 컷 애니메이션(JSON 텍스트, SpriteAnimation — 시트의 스프라이트를 참조하는 클립). spec-31 OS1c.
         SPRITE_ANIM,
+        /// 2D 타일셋(JSON 텍스트, TileSet — 텍스처 하나 위의 균일 격자·애니 타일·충돌 종류). spec-31 OS2b.
+        TILE_SET,
+        /// 2D 타일맵(JSON 텍스트, TileMap — 격자·층, 칸 배열은 base64, 층마다 타일셋 참조). spec-31 OS2b.
+        TILE_MAP,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 16;
+    constexpr uint32_t ASSET_TYPE_COUNT = 18;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {

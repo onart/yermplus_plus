@@ -1,0 +1,7 @@
+// tileasset 블록의 타일셋 A(텍스처 tests/gpu/textures/tilemap_atlas.png 52x40): 타일 8x8, 간격 2, 여백 1, 열은 텍스처 너비에서(5 → 20 타일).
+{
+  "texture": "m/atlas.tex",
+  "tile": [8, 8], "spacing": 2, "margin": 1,
+  "animations": [ { "tile": 4, "frames": [ { "tile": 4, "ms": 60 }, { "tile": 11, "ms": 60 } ] } ],
+  "collision": { "2": 1, "5": 3 }
+}

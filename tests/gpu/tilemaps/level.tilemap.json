@@ -1,0 +1,11 @@
+// tileasset 블록의 타일맵: 칸 16x24, 층 셋 — ground(A, 6x4, 청크 4), deco(B, 우선순위 3), top(A, 3x2, 청크 2, 칸 없음 = 빈 층).
+// cells 는 TileCell(u16 번호 LE, u8 뒤집기, u8 0) 행 우선의 base64 — ground: (x + y) % 5 == 4 는 빈 칸, 아니면 번호 1 + (7x + 3y) % 20·뒤집기 (5x + y) % 8,
+// deco: (x × y) % 3 == 1 인 칸만 번호 1 + (x + 6y) % 20·뒤집기 (x + y) % 8.
+{
+  "cell": [16, 24], "origin": [4, 6],
+  "layers": [
+    { "name": "ground", "tileset": "m/a.tileset", "size": [6, 4], "chunk": 4, "cells": "AQAAAAgABQAPAAIAAgAHAAAAAAAQAAEABAABAAsABgASAAMAAAAAAAwABQATAAIABwACAA4ABwAAAAAACAABAA8ABgACAAMACgADAAAAAAAEAAUACwACABIABwAFAAQA" },
+    { "name": "deco", "tileset": "m/b.tileset", "size": [6, 4], "priority": 3, "cells": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAgAAAAAAAAAAAAsABQAAAAAAAAAAAAAAAAAPAAQAAAAAAAAAAAASAAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+    { "name": "top", "tileset": "m/a.tileset", "size": [3, 2], "chunk": 2 }
+  ]
+}

@@ -224,7 +224,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
     yr_add_textures(yr_gputest_textures
         ROOT    ${_gputest_dir}/textures
         SOURCES k_uastc.texbake k_etc1s.texbake k_raw.texbake k_srgb.texbake k_array.texbake k_cube.texbake ui_atlas.texbake
-                spriteanim_a.texbake spriteanim_b.texbake
+                spriteanim_a.texbake spriteanim_b.texbake tilemap_atlas.texbake
     )
     yr_add_pack(yr_gputest_ktx2 OUTPUT gputest_ktx2.yrpack EMBED
         ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
@@ -252,6 +252,15 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
             "s none SPRITE_SHEET s/b.sheet ${_gputest_dir}/sprites/b.sheet.json"
             "s none SPRITE_ANIM s/hero.anim ${_gputest_dir}/sprites/hero.anim.json"
             "s none SPRITE_ANIM s/walk.anim ${_gputest_dir}/sprites/walk.anim.json"
+    )
+    # tileasset 블록(spec-31 OS2b): 아틀라스 텍스처 + 타일셋 JSON 둘 + 타일맵 JSON(굽지 않고 그대로 — 새 종류 TILE_SET·TILE_MAP, 칸은 base64).
+    yr_add_pack(yr_gputest_tilemap OUTPUT gputest_tilemap.yrpack EMBED
+        ROOT ${yr_gputest_textures_OUTPUT_DIR} DEPENDS yr_gputest_textures
+        ENTRIES
+            "m none TEXTURE m/atlas.tex tilemap_atlas.ktx2"
+            "m none TILE_SET m/a.tileset ${_gputest_dir}/tilemaps/a.tileset.json"
+            "m none TILE_SET m/b.tileset ${_gputest_dir}/tilemaps/b.tileset.json"
+            "m none TILE_MAP m/level.tilemap ${_gputest_dir}/tilemaps/level.tilemap.json"
     )
     # mesh 블록(spec-07b K6c): glTF 표본을 F32·양자화 Lit 기술로 두 번 구움(yr_add_gltf) → 목록을 끼운 팩(EMBED) + Lit 기술 파일 둘.
     # datamesh 블록(K6d)은 같은 팩에 Lit 셰이더 여섯을 SHADER 애셋으로 넣어 데이터 파이프라인이 의존으로 부름(기술 글은 블록의 메모리 팩).
@@ -318,6 +327,7 @@ if((NOT YR_PLATFORM STREQUAL "android" OR YERM_GPU_TEST_APP) AND NOT YR_ENGINE_D
         yr_target_pack(${app} yr_gputest_ktx2)
         yr_target_pack(${app} yr_gputest_ui)
         yr_target_pack(${app} yr_gputest_spriteanim)
+        yr_target_pack(${app} yr_gputest_tilemap)
         yr_target_pack(${app} yr_gputest_mesh)
         yr_target_pack(${app} yr_gputest_stages)
         if(YR_PLATFORM STREQUAL "web")

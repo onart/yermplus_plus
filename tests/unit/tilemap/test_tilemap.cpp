@@ -2,10 +2,15 @@
 // 본 것: 격자(타일 수·uv·거절), 뒤집기 여덟(귀퉁이 넷마다 D → X → Y 차례, 90°·180° 회전), 애니(컷 경계·되풀이·큰 시간·거절·표 번호),
 // 충돌 종류, 층(크기 바꿈에 겹친 칸 남음·청크 수·더러움 세기·같은 값은 안 더럽힘·범위 밖), 타일맵(bounds 전체·빈 칸 뺀 것·빈 맵,
 // cellAt 경계·밖, overlap 변만 닿음 뺌·minCollision·용량 넘음·넓이 없는 사각형, addLayer 우선순위).
+// OS2b 읽기: TILE_SET(열 자동·명시, 애니 ms → ns 반올림·최소 1 ns, 충돌, 의존, 거절 — 문법 줄·모르는 칸·격자·애니·충돌, 묶을 때 범위 밖·
+// 격자가 텍스처 밖·텍스처 없음), TILE_MAP(층 셋·이름·우선순위 기본·청크·빈 층, base64 채움 둘·하나·없음, 의존 겹침 없앰, 묶기 —
+// 수·없음·번호 범위 밖, 거절 — 글자·길이·쓰지 않는 비트·남는 바이트·이름 겹침·우선순위·청크·크기·모르는 칸·layers 없음·칸 크기), copyFrom·findLayer.
+// 텍스처는 가짜 포인터로 묶습니다(attachTexture 는 포인터를 들기만 함).
 #include "../../../src/scene/yr_tile_map.h"
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 using namespace yr;
 
@@ -20,6 +25,16 @@ namespace {
     bool near2(const vec2& v, float x, float y) { return near(v.x, x) && near(v.y, y); }
 
     constexpr uint64_t MS = 1000000ull;
+
+    TileSet::Result setResult(const char* text, uint32_t* line = nullptr) {
+        TileSet s;
+        return TileSet::parse(text, std::strlen(text), &s, line);
+    }
+    TileMap::Result mapResult(const char* text) {
+        TileMap m;
+        return TileMap::parse(text, std::strlen(text), &m, nullptr);
+    }
+    bool sv(StringView a, const char* b) { return a.size() == std::strlen(b) && std::memcmp(a.data(), b, a.size()) == 0; }
 }
 
 int main() {
@@ -195,6 +210,141 @@ int main() {
         m.advance(5);
         m.advance(7);
         expect(m.getTime() == 12, "advance");
+    }
+
+    // ---------------------------------------------------------------- 읽기: TILE_SET
+    const Texture* fakeTex = reinterpret_cast<const Texture*>(&failures);   // 들기만 함
+    TileSet ta;
+    {
+        const char* A = R"({ "texture": "m/atlas.tex", "tile": [8, 8], "spacing": 2, "margin": 1,
+            "animations": [ { "tile": 4, "frames": [ { "tile": 4, "ms": 60 }, { "tile": 11, "ms": 0.0000001 } ] } ],
+            "collision": { "2": 1, "5": 3 } })";
+        expect(TileSet::parse(A, std::strlen(A), &ta, nullptr) == TileSet::Result::OK, "TILE_SET 읽기");
+        Array<AssetId> deps;
+        ta.dependencies(&deps);
+        expect(deps.size() == 1 && deps[0].type == AssetType::TEXTURE && sv(StringView(deps[0].path.data(), deps[0].path.size()), "m/atlas.tex"), "TILE_SET 의존");
+        expect(ta.tileCount() == 0 && !ta.texture(), "묶기 전 격자 없음");
+        expect(ta.attachTexture(fakeTex, 52, 40) == TileSet::Result::OK, "TILE_SET 묶기");
+        expect(ta.columns() == 5 && ta.tileCount() == 20 && ta.texture() == fakeTex, "열 자동 5");
+        expect(ta.animationOf(4) == 0 && ta.animatedTile(0, 60 * MS - 1) == 4 && ta.animatedTile(0, 60 * MS) == 11 && ta.animatedTile(0, 60 * MS + 1) == 4,
+               "ms → ns, 아주 작은 ms 는 1 ns");
+        expect(ta.collision(2) == 1 && ta.collision(5) == 3 && ta.collision(3) == 0, "충돌 읽기");
+
+        TileSet tb;
+        const char* B = R"({ "texture": "m/atlas.tex", "tile": [10, 10], "columns": 3 })";
+        expect(TileSet::parse(B, std::strlen(B), &tb, nullptr) == TileSet::Result::OK && tb.attachTexture(fakeTex, 52, 40) == TileSet::Result::OK &&
+               tb.columns() == 3 && tb.tileCount() == 12, "열 명시");
+        expect(tb.attachTexture(nullptr, 52, 40) == TileSet::Result::TEXTURE && tb.tileCount() == 0 && !tb.texture(), "텍스처 없음");
+
+        uint32_t line = 0;
+        expect(setResult("{\n\"texture\": \"t\",\n\"tile\": [8, 8],\n}", &line) == TileSet::Result::JSON && line == 4, "문법 오류 줄");
+        expect(setResult(R"({ "texture": "t", "tile": [8, 8], "x": 1 })") == TileSet::Result::NOT_OBJECT, "모르는 칸");
+        expect(setResult(R"({ "tile": [8, 8] })") == TileSet::Result::NO_TEXTURE && setResult(R"({ "texture": "", "tile": [8, 8] })") == TileSet::Result::NO_TEXTURE,
+               "texture 없음·빈 글");
+        expect(setResult(R"({ "texture": "t", "tile": [0, 8] })") == TileSet::Result::BAD_GRID && setResult(R"({ "texture": "t" })") == TileSet::Result::BAD_GRID &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "columns": 0 })") == TileSet::Result::BAD_GRID &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "spacing": -1 })") == TileSet::Result::BAD_GRID &&
+               setResult(R"({ "texture": "t", "tile": [8.5, 8] })") == TileSet::Result::BAD_GRID, "격자 거절");
+        expect(setResult(R"({ "texture": "t", "tile": [8, 8], "animations": [ { "tile": 1, "frames": [] } ] })") == TileSet::Result::BAD_ANIMATION &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "animations": [ { "tile": 1, "frames": [ { "tile": 1, "ms": 0 } ] } ] })") == TileSet::Result::BAD_ANIMATION &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "animations": [ { "tile": 0, "frames": [ { "tile": 1, "ms": 5 } ] } ] })") == TileSet::Result::BAD_ANIMATION &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "animations": [ { "tile": 1, "frames": [ { "tile": 1, "ms": 5, "x": 0 } ] } ] })") == TileSet::Result::BAD_ANIMATION,
+               "애니 거절");
+        expect(setResult(R"({ "texture": "t", "tile": [8, 8], "collision": { "a": 1 } })") == TileSet::Result::BAD_COLLISION &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "collision": { "0": 1 } })") == TileSet::Result::BAD_COLLISION &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "collision": { "1": 256 } })") == TileSet::Result::BAD_COLLISION &&
+               setResult(R"({ "texture": "t", "tile": [8, 8], "collision": [1] })") == TileSet::Result::BAD_COLLISION, "충돌 거절");
+
+        TileSet x;
+        const char* X1 = R"({ "texture": "t", "tile": [8, 8], "animations": [ { "tile": 2, "frames": [ { "tile": 21, "ms": 5 } ] } ] })";
+        expect(TileSet::parse(X1, std::strlen(X1), &x, nullptr) == TileSet::Result::OK && x.attachTexture(fakeTex, 40, 32) == TileSet::Result::BAD_ANIMATION &&
+               x.tileCount() == 0, "묶을 때 애니 번호 범위 밖(5×4 = 20)");
+        const char* X2 = R"({ "texture": "t", "tile": [8, 8], "animations": [ { "tile": 2, "frames": [ { "tile": 3, "ms": 5 } ] }, { "tile": 2, "frames": [ { "tile": 3, "ms": 5 } ] } ] })";
+        expect(TileSet::parse(X2, std::strlen(X2), &x, nullptr) == TileSet::Result::OK && x.attachTexture(fakeTex, 40, 32) == TileSet::Result::BAD_ANIMATION, "묶을 때 바탕 겹침");
+        const char* X3 = R"({ "texture": "t", "tile": [8, 8], "collision": { "21": 1 } })";
+        expect(TileSet::parse(X3, std::strlen(X3), &x, nullptr) == TileSet::Result::OK && x.attachTexture(fakeTex, 40, 32) == TileSet::Result::BAD_COLLISION, "묶을 때 충돌 범위 밖");
+        const char* X4 = R"({ "texture": "t", "tile": [64, 8] })";
+        expect(TileSet::parse(X4, std::strlen(X4), &x, nullptr) == TileSet::Result::OK && x.attachTexture(fakeTex, 40, 32) == TileSet::Result::TEXTURE, "격자가 텍스처 밖");
+        const char* X5 = R"({ "texture": "t", "tile": [8, 8], "columns": 6 })";
+        expect(TileSet::parse(X5, std::strlen(X5), &x, nullptr) == TileSet::Result::OK && x.attachTexture(fakeTex, 40, 32) == TileSet::Result::TEXTURE, "열이 텍스처 밖");
+    }
+
+    // ---------------------------------------------------------------- 읽기: TILE_MAP
+    {
+        // ground 3×1 셀: (2, 뒤집기 5), 빈 칸, (20, 7) / deco 1×1: (1) — 채움 둘 / top 2×1: (3, 1)·(4, 2) — 채움 하나.
+        const char* M = R"({ "cell": [16, 24], "origin": [4, 6], "layers": [
+            { "name": "ground", "tileset": "m/a.tileset", "size": [3, 1], "chunk": 2, "cells": "AgAFAAAAAAAUAAcA" },
+            { "name": "deco", "tileset": "m/b.tileset", "size": [1, 1], "priority": -3, "cells": "AQAAAA==" },
+            { "tileset": "m/a.tileset", "size": [2, 1], "cells": "AwABAAQAAgA=" },
+            { "name": "empty", "tileset": "m/b.tileset", "size": [4, 4] } ] })";
+        TileMap m;
+        expect(TileMap::parse(M, std::strlen(M), &m, nullptr) == TileMap::Result::OK, "TILE_MAP 읽기");
+        expect(m.layerCount() == 4 && near2(m.getCellSize(), 16, 24) && near2(m.getOrigin(), 4, 6), "격자·층 수");
+        const TileLayer& g = m.layer(0);
+        expect(g.width() == 3 && g.height() == 1 && g.chunkSize() == 2 && g.chunkCount() == 2 && g.getSortPriority() == 0 && sv(g.name(), "ground"), "ground");
+        expect(g.getTile(0, 0).tile == 2 && g.getTile(0, 0).flags == 5 && g.getTile(1, 0).tile == 0 && g.getTile(2, 0).tile == 20 && g.getTile(2, 0).flags == 7,
+               "base64 채움 없음");
+        expect(m.layer(1).getTile(0, 0).tile == 1 && m.layer(1).getSortPriority() == -3, "채움 둘·우선순위");
+        expect(m.layer(2).getTile(0, 0).tile == 3 && m.layer(2).getTile(0, 0).flags == 1 && m.layer(2).getTile(1, 0).tile == 4 &&
+               m.layer(2).getSortPriority() == 2 && m.layer(2).name().size() == 0 && m.layer(2).chunkSize() == 32, "채움 하나·기본 우선순위·청크");
+        expect(m.layer(3).getTile(3, 3).tile == 0 && m.layer(3).getSortPriority() == 3, "빈 층");
+        expect(m.findLayer("deco") == 1 && m.findLayer("empty") == 3 && m.findLayer("") == TileMap::NONE && m.findLayer("x") == TileMap::NONE, "findLayer");
+        Array<AssetId> deps;
+        m.dependencies(&deps);
+        expect(deps.size() == 2 && deps[0].type == AssetType::TILE_SET && sv(StringView(deps[0].path.data(), deps[0].path.size()), "m/a.tileset") &&
+               sv(StringView(deps[1].path.data(), deps[1].path.size()), "m/b.tileset"), "의존 겹침 없앰");
+
+        TileSet tb;
+        const char* B = R"({ "texture": "m/atlas.tex", "tile": [10, 10] })";
+        expect(TileSet::parse(B, std::strlen(B), &tb, nullptr) == TileSet::Result::OK && tb.attachTexture(fakeTex, 52, 40) == TileSet::Result::OK, "타일셋 B");
+        const TileSet* one[1] = { &ta };
+        const TileSet* withNull[2] = { &ta, nullptr };
+        const TileSet* two[2] = { &ta, &tb };
+        expect(m.attachTileSets(one, 1) == TileMap::Result::TILESET && m.attachTileSets(withNull, 2) == TileMap::Result::TILESET, "묶기 수·없음 거절");
+        expect(m.attachTileSets(two, 2) == TileMap::Result::OK && m.layer(0).tileSet() == &ta && m.layer(1).tileSet() == &tb && m.layer(2).tileSet() == &ta &&
+               m.layer(3).tileSet() == &tb, "묶기");
+
+        TileMap tiny;
+        TileSet small;
+        const char* S1 = R"({ "texture": "t", "tile": [8, 8] })";
+        expect(TileSet::parse(S1, std::strlen(S1), &small, nullptr) == TileSet::Result::OK && small.attachTexture(fakeTex, 16, 8) == TileSet::Result::OK &&
+               small.tileCount() == 2, "작은 타일셋(2)");
+        const char* T1 = R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "AwABAAQAAgA=" } ] })";
+        expect(TileMap::parse(T1, std::strlen(T1), &tiny, nullptr) == TileMap::Result::BAD_CELLS, "길이가 칸 수와 다름");
+        const char* T2 = R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "FQAAAA==" } ] })";
+        const TileSet* sm[1] = { &small };
+        expect(TileMap::parse(T2, std::strlen(T2), &tiny, nullptr) == TileMap::Result::OK && tiny.attachTileSets(sm, 1) == TileMap::Result::BAD_CELLS,
+               "묶을 때 번호 범위 밖");
+
+        expect(mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "AQAIAA==" } ] })") == TileMap::Result::BAD_CELLS &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "AQAAAQ==" } ] })") == TileMap::Result::BAD_CELLS &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "AQ*AAA==" } ] })") == TileMap::Result::BAD_CELLS &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "AQAAAA=" } ] })") == TileMap::Result::BAD_CELLS &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": "AQ=AAA==" } ] })") == TileMap::Result::BAD_CELLS &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "cells": 5 } ] })") == TileMap::Result::BAD_CELLS,
+               "cells 거절(쓰지 않는 비트·남는 바이트·글자·길이·= 자리·종류)");
+        expect(mapResult(R"({ "cell": [8, 8], "layers": [ { "name": "a", "tileset": "s", "size": [1, 1] }, { "name": "a", "tileset": "s", "size": [1, 1] } ] })") ==
+               TileMap::Result::DUPLICATE_LAYER, "이름 겹침");
+        expect(mapResult(R"({ "cell": [8, 8], "layers": [ { "name": "", "tileset": "s", "size": [1, 1] }, { "name": "", "tileset": "s", "size": [1, 1] } ] })") ==
+               TileMap::Result::OK, "빈 이름은 겹쳐도 됨");
+        expect(mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "priority": 40000 } ] })") == TileMap::Result::BAD_LAYER &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "chunk": 0 } ] })") == TileMap::Result::BAD_LAYER &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [0, 1] } ] })") == TileMap::Result::BAD_LAYER &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "", "size": [1, 1] } ] })") == TileMap::Result::BAD_LAYER &&
+               mapResult(R"({ "cell": [8, 8], "layers": [ { "tileset": "s", "size": [1, 1], "x": 0 } ] })") == TileMap::Result::BAD_LAYER &&
+               mapResult(R"({ "cell": [8, 8] })") == TileMap::Result::BAD_LAYER, "층 거절");
+        expect(mapResult(R"({ "cell": [0, 8], "layers": [] })") == TileMap::Result::BAD_GRID && mapResult(R"({ "layers": [] })") == TileMap::Result::BAD_GRID &&
+               mapResult(R"({ "cell": [8, 8], "origin": [1], "layers": [] })") == TileMap::Result::BAD_GRID &&
+               mapResult(R"({ "cell": [8, 8], "layers": [], "z": 1 })") == TileMap::Result::NOT_OBJECT && mapResult("[]") == TileMap::Result::NOT_OBJECT &&
+               mapResult("{") == TileMap::Result::JSON, "맵 거절");
+
+        TileMap c;
+        c.setTime(77);
+        c.copyFrom(m);
+        expect(c.layerCount() == 4 && c.getTime() == 0 && near2(c.getCellSize(), 16, 24) && c.layer(0).getTile(2, 0).tile == 20 && c.layer(2).tileSet() == &ta &&
+               c.layer(1).getSortPriority() == -3 && c.findLayer("empty") == 3 && c.layer(0).dirtyChunkCount() == 2 && c.tileSetRefs.empty(), "copyFrom");
+        c.layer(0).setTile(0, 0, TileCell());
+        expect(m.layer(0).getTile(0, 0).tile == 2, "복사는 따로");
     }
 
     if (failures) { std::printf("tilemap: %d failure(s)\n", failures); return 1; }

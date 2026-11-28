@@ -1,9 +1,11 @@
-// 타일맵의 그래픽스 없는 부분(TileSet·TileLayer·TileMap, yr_tile_map.h). GPU 없이 단위 시험(tests/unit/tilemap)이 이 파일만 엮습니다.
+// 타일맵의 그래픽스 없는 부분(TileSet·TileLayer·TileMap 과 그 애셋 읽기, yr_tile_map.h). GPU 없이 단위 시험(tests/unit/tilemap)이 엮습니다.
 #include "yr_tile_map.h"
+#include "../core/yr_json.h"
 #include "../core/yr_log.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
+#include <cstring>
 
 namespace yr {
     // ---------------------------------------------------------------- TileSet
@@ -275,5 +277,322 @@ namespace yr {
             }
         }
         return found;
+    }
+
+    // ---------------------------------------------------------------- 애셋 읽기(OS2b)
+
+    namespace {
+        /// JSON 문법 오류 자리의 줄(1 부터).
+        uint32_t tileLineAt(const char* text, size_t size, size_t at) {
+            uint32_t l = 1;
+            const size_t end = at < size ? at : size;
+            for (size_t i = 0; i < end; ++i) { if (text[i] == '\n') { ++l; } }
+            return l;
+        }
+
+        /// 0 이상 정수(상한 max)면 true.
+        bool readUint(const Json* j, uint64_t max, uint32_t* out) {
+            if (!j || !j->isInteger()) { return false; }
+            const int64_t v = j->asInt64();
+            if (v < 0 || uint64_t(v) > max) { return false; }
+            *out = uint32_t(v);
+            return true;
+        }
+    }
+
+    TileSet::Result TileSet::parse(const char* text, size_t size, TileSet* out, uint32_t* line) {
+        *out = TileSet();
+        if (line) { *line = 0; }
+        size_t errorAt = 0;
+        const Json doc = Json::parse(text, size, true, &errorAt);
+        if (doc.isDiscarded()) {
+            if (line) { *line = tileLineAt(text, size, errorAt); }
+            return Result::JSON;
+        }
+        if (!doc.isObject()) { return Result::NOT_OBJECT; }
+        static const char* const KEYS[] = { "texture", "tile", "spacing", "margin", "columns", "animations", "collision" };
+        for (size_t i = 0; i < doc.size(); ++i) {
+            bool known = false;
+            for (const char* k : KEYS) { known = known || std::strcmp(doc.keyAt(i), k) == 0; }
+            if (!known) { return Result::NOT_OBJECT; }
+        }
+        const Json* tex = doc.find("texture");
+        if (!tex || !tex->isString()) { return Result::NO_TEXTURE; }
+        size_t tlen = 0;
+        const char* tp = tex->asString(&tlen);
+        if (tlen == 0) { return Result::NO_TEXTURE; }
+
+        TileSet s;
+        s.texturePath_ = String(tp, tlen);
+        const Json* tile = doc.find("tile");
+        if (!tile || !tile->isArray() || tile->size() != 2 || !readUint(&tile->at(0), 65535, &s.pendTileW) || !readUint(&tile->at(1), 65535, &s.pendTileH) ||
+            !s.pendTileW || !s.pendTileH) {
+            return Result::BAD_GRID;
+        }
+        const Json* spacing = doc.find("spacing");
+        const Json* margin = doc.find("margin");
+        const Json* columns = doc.find("columns");
+        if ((spacing && !readUint(spacing, 65535, &s.pendSpacing)) || (margin && !readUint(margin, 65535, &s.pendMargin)) ||
+            (columns && (!readUint(columns, 65535, &s.pendColumns) || !s.pendColumns))) {
+            return Result::BAD_GRID;
+        }
+
+        if (const Json* anims = doc.find("animations")) {
+            if (!anims->isArray()) { return Result::BAD_ANIMATION; }
+            for (size_t i = 0; i < anims->size(); ++i) {
+                const Json& a = anims->at(i);
+                if (!a.isObject()) { return Result::BAD_ANIMATION; }
+                for (size_t k = 0; k < a.size(); ++k) {
+                    if (std::strcmp(a.keyAt(k), "tile") != 0 && std::strcmp(a.keyAt(k), "frames") != 0) { return Result::BAD_ANIMATION; }
+                }
+                uint32_t base = 0;
+                const Json* frames = a.find("frames");
+                if (!readUint(a.find("tile"), 65535, &base) || !base || !frames || !frames->isArray() || frames->size() == 0) { return Result::BAD_ANIMATION; }
+                PendingAnim p;
+                p.tile = uint16_t(base);
+                p.first = uint32_t(s.pendFrames.size());
+                p.frameCount = uint32_t(frames->size());
+                for (size_t k = 0; k < frames->size(); ++k) {
+                    const Json& f = frames->at(k);
+                    if (!f.isObject()) { return Result::BAD_ANIMATION; }
+                    for (size_t q = 0; q < f.size(); ++q) {
+                        if (std::strcmp(f.keyAt(q), "tile") != 0 && std::strcmp(f.keyAt(q), "ms") != 0) { return Result::BAD_ANIMATION; }
+                    }
+                    uint32_t t = 0;
+                    const Json* ms = f.find("ms");
+                    if (!readUint(f.find("tile"), 65535, &t) || !t || !ms || !ms->isNumber()) { return Result::BAD_ANIMATION; }
+                    const double m = ms->asDouble();
+                    if (!(std::isfinite(m) && m > 0 && m < 1e12)) { return Result::BAD_ANIMATION; }   // 1e12 ms ≈ 32 년(ns 합이 넘치지 않게)
+                    TileAnimFrame fr;
+                    fr.tile = uint16_t(t);
+                    fr.durationNs = yr::max<uint64_t>(1, uint64_t(std::llround(m * 1e6)));
+                    s.pendFrames.pushBack(fr);
+                }
+                s.pendAnims.pushBack(p);
+            }
+        }
+
+        if (const Json* coll = doc.find("collision")) {
+            if (!coll->isObject()) { return Result::BAD_COLLISION; }
+            for (size_t i = 0; i < coll->size(); ++i) {
+                const char* key = coll->keyAt(i);
+                uint32_t t = 0;
+                if (!key[0]) { return Result::BAD_COLLISION; }
+                for (const char* c = key; *c; ++c) {
+                    if (*c < '0' || *c > '9') { return Result::BAD_COLLISION; }
+                    t = t * 10 + uint32_t(*c - '0');
+                    if (t > 65535) { return Result::BAD_COLLISION; }
+                }
+                uint32_t kind = 0;
+                if (!t || !readUint(&coll->at(i), 255, &kind)) { return Result::BAD_COLLISION; }
+                s.pendKinds.pushBack(uint16_t(t));
+                s.pendKinds.pushBack(uint16_t(kind));
+            }
+        }
+        *out = static_cast<TileSet&&>(s);
+        return Result::OK;
+    }
+
+    void TileSet::dependencies(Array<AssetId>* out) const {
+        out->pushBack(AssetId{ AssetType::TEXTURE, texturePath_.clone() });
+    }
+
+    TileSet::Result TileSet::attachTexture(const Texture* texture, uint32_t width, uint32_t height) {
+        texture_ = nullptr;
+        count = 0;
+        if (!texture || !width || !height) { return Result::TEXTURE; }
+        uint32_t c = pendColumns;
+        if (!c) {   // 텍스처 너비에 드는 만큼: margin + c × tile + (c − 1) × spacing ≤ 너비
+            if (uint64_t(pendMargin) + pendTileW > width) { return Result::TEXTURE; }
+            c = uint32_t((uint64_t(width) - pendMargin + pendSpacing) / (uint64_t(pendTileW) + pendSpacing));
+        }
+        // 격자 거절은 알림 없이 TEXTURE 로(애셋 오류는 Result 로 알림).
+        const uint64_t usedX = uint64_t(pendMargin) + uint64_t(c) * pendTileW + uint64_t(c - 1) * pendSpacing;
+        if (usedX > width || uint64_t(pendMargin) + pendTileH > height) { return Result::TEXTURE; }
+        if (!setGrid(width, height, pendTileW, pendTileH, pendSpacing, pendMargin, c)) { return Result::TEXTURE; }
+
+        // 애니: 번호 범위·겹침·상한(setAnimations 와 같은 규칙, 알림 없이 Result 로).
+        if (pendAnims.size() > MAX_ANIMATIONS) { count = 0; return Result::BAD_ANIMATION; }
+        Array<TileAnimation> as;
+        as.reserve(pendAnims.size());
+        for (size_t i = 0; i < pendAnims.size(); ++i) {
+            const PendingAnim& p = pendAnims[i];
+            if (p.tile > count) { count = 0; return Result::BAD_ANIMATION; }
+            for (size_t j = 0; j < i; ++j) { if (pendAnims[j].tile == p.tile) { count = 0; return Result::BAD_ANIMATION; } }
+            for (uint32_t k = 0; k < p.frameCount; ++k) { if (pendFrames[p.first + k].tile > count) { count = 0; return Result::BAD_ANIMATION; } }
+            TileAnimation a;
+            a.tile = p.tile;
+            a.frames = pendFrames.data() + p.first;
+            a.frameCount = p.frameCount;
+            as.pushBack(a);
+        }
+        if (!setAnimations(as.data(), uint32_t(as.size()))) { count = 0; return Result::BAD_ANIMATION; }
+        for (size_t i = 0; i + 1 < pendKinds.size(); i += 2) {
+            if (pendKinds[i] > count) { count = 0; anims.clear(); frames.clear(); return Result::BAD_COLLISION; }
+            kinds[pendKinds[i] - 1u] = uint8_t(pendKinds[i + 1]);
+        }
+        texture_ = texture;
+        return Result::OK;
+    }
+
+    TileMap::Result TileMap::parse(const char* text, size_t size, TileMap* out, uint32_t* line) {
+        *out = TileMap();
+        if (line) { *line = 0; }
+        size_t errorAt = 0;
+        const Json doc = Json::parse(text, size, true, &errorAt);
+        if (doc.isDiscarded()) {
+            if (line) { *line = tileLineAt(text, size, errorAt); }
+            return Result::JSON;
+        }
+        if (!doc.isObject()) { return Result::NOT_OBJECT; }
+        for (size_t i = 0; i < doc.size(); ++i) {
+            const char* k = doc.keyAt(i);
+            if (std::strcmp(k, "cell") != 0 && std::strcmp(k, "origin") != 0 && std::strcmp(k, "layers") != 0) { return Result::NOT_OBJECT; }
+        }
+        TileMap m;
+        const Json* cellJ = doc.find("cell");
+        if (!cellJ || !cellJ->isArray() || cellJ->size() != 2 || !cellJ->at(0).isNumber() || !cellJ->at(1).isNumber()) { return Result::BAD_GRID; }
+        const vec2 cs(cellJ->at(0).asFloat(), cellJ->at(1).asFloat());
+        if (!(std::isfinite(cs.x) && std::isfinite(cs.y) && cs.x > 0 && cs.y > 0)) { return Result::BAD_GRID; }
+        m.cell = cs;
+        if (const Json* o = doc.find("origin")) {
+            if (!o->isArray() || o->size() != 2 || !o->at(0).isNumber() || !o->at(1).isNumber()) { return Result::BAD_GRID; }
+            const vec2 org(o->at(0).asFloat(), o->at(1).asFloat());
+            if (!(std::isfinite(org.x) && std::isfinite(org.y))) { return Result::BAD_GRID; }
+            m.origin = org;
+        }
+        const Json* layersJ = doc.find("layers");
+        if (!layersJ || !layersJ->isArray()) { return Result::BAD_LAYER; }
+        Array<uint8_t> bytes;
+        for (size_t li = 0; li < layersJ->size(); ++li) {
+            const Json& L = layersJ->at(li);
+            if (!L.isObject()) { return Result::BAD_LAYER; }
+            static const char* const KEYS[] = { "name", "tileset", "size", "chunk", "priority", "cells" };
+            for (size_t i = 0; i < L.size(); ++i) {
+                bool known = false;
+                for (const char* k : KEYS) { known = known || std::strcmp(L.keyAt(i), k) == 0; }
+                if (!known) { return Result::BAD_LAYER; }
+            }
+            const Json* ts = L.find("tileset");
+            if (!ts || !ts->isString()) { return Result::BAD_LAYER; }
+            size_t plen = 0;
+            const char* pp = ts->asString(&plen);
+            if (!plen) { return Result::BAD_LAYER; }
+            const Json* sz = L.find("size");
+            uint32_t w = 0, h = 0, chunk = 32;
+            if (!sz || !sz->isArray() || sz->size() != 2 || !readUint(&sz->at(0), 65535, &w) || !readUint(&sz->at(1), 65535, &h) || !w || !h) {
+                return Result::BAD_LAYER;
+            }
+            if (const Json* c = L.find("chunk")) { if (!readUint(c, 256, &chunk) || !chunk) { return Result::BAD_LAYER; } }
+            int16_t priority = int16_t(li > 32767 ? 32767 : li);
+            if (const Json* p = L.find("priority")) {
+                if (!p->isInteger() || p->asInt64() < -32768 || p->asInt64() > 32767) { return Result::BAD_LAYER; }
+                priority = int16_t(p->asInt64());
+            }
+            TileLayer layer;
+            if (const Json* nm = L.find("name")) {
+                if (!nm->isString()) { return Result::BAD_LAYER; }
+                size_t nlen = 0;
+                const char* np = nm->asString(&nlen);
+                const StringView name(np, nlen);
+                if (nlen && m.findLayer(name) != NONE) { return Result::DUPLICATE_LAYER; }
+                layer.setName(name);
+            }
+            if (!layer.resize(w, h, chunk)) { return Result::BAD_LAYER; }
+            layer.setSortPriority(priority);
+            if (const Json* cellsJ = L.find("cells")) {
+                if (!cellsJ->isString()) { return Result::BAD_CELLS; }
+                size_t n = 0;
+                const char* b64 = cellsJ->asString(&n);
+                // base64(표준 글자, = 채움, 빈칸 없음) → 바이트.
+                if (n % 4 != 0) { return Result::BAD_CELLS; }
+                bytes.clear();
+                bytes.reserve(n / 4 * 3);
+                for (size_t i = 0; i < n; i += 4) {
+                    uint32_t v = 0;
+                    uint32_t pad = 0;
+                    for (size_t k = 0; k < 4; ++k) {
+                        const char ch = b64[i + k];
+                        uint32_t d = 0;
+                        if (ch >= 'A' && ch <= 'Z') { d = uint32_t(ch - 'A'); }
+                        else if (ch >= 'a' && ch <= 'z') { d = uint32_t(ch - 'a') + 26; }
+                        else if (ch >= '0' && ch <= '9') { d = uint32_t(ch - '0') + 52; }
+                        else if (ch == '+') { d = 62; }
+                        else if (ch == '/') { d = 63; }
+                        else if (ch == '=' && i + 4 == n && k >= 2) { ++pad; }
+                        else { return Result::BAD_CELLS; }
+                        if (pad && ch != '=') { return Result::BAD_CELLS; }   // = 뒤에 글자
+                        v = (v << 6) | d;
+                    }
+                    bytes.pushBack(uint8_t(v >> 16));
+                    if (pad < 2) { bytes.pushBack(uint8_t(v >> 8)); }
+                    if (pad < 1) { bytes.pushBack(uint8_t(v)); }
+                }
+                if (bytes.size() != size_t(w) * h * 4) { return Result::BAD_CELLS; }
+                Array<TileCell> cells;
+                cells.resize(size_t(w) * h);
+                for (size_t i = 0; i < cells.size(); ++i) {
+                    const uint8_t* q = bytes.data() + i * 4;
+                    if ((q[2] & ~7u) != 0 || q[3] != 0) { return Result::BAD_CELLS; }
+                    cells[i].tile = uint16_t(q[0] | (uint32_t(q[1]) << 8));
+                    cells[i].flags = q[2];
+                }
+                layer.setTiles(cells.data(), uint32_t(cells.size()));
+            }
+            // 타일셋 경로: 서로 다른 것마다 번호 하나.
+            uint32_t set = uint32_t(m.tileSetPaths_.size());
+            for (uint32_t i = 0; i < m.tileSetPaths_.size(); ++i) {
+                if (m.tileSetPaths_[i].size() == plen && std::memcmp(m.tileSetPaths_[i].data(), pp, plen) == 0) { set = i; break; }
+            }
+            if (set == m.tileSetPaths_.size()) { m.tileSetPaths_.pushBack(String(pp, plen)); }
+            m.layerSet_.pushBack(set);
+            m.layers.pushBack(static_cast<TileLayer&&>(layer));
+        }
+        *out = static_cast<TileMap&&>(m);
+        return Result::OK;
+    }
+
+    void TileMap::dependencies(Array<AssetId>* out) const {
+        for (const String& p : tileSetPaths_) { out->pushBack(AssetId{ AssetType::TILE_SET, p.clone() }); }
+    }
+
+    TileMap::Result TileMap::attachTileSets(const TileSet* const* sets, uint32_t n) {
+        if (n != tileSetPaths_.size() || (n && !sets)) { return Result::TILESET; }
+        for (uint32_t i = 0; i < n; ++i) { if (!sets[i]) { return Result::TILESET; } }
+        for (size_t l = 0; l < layers.size(); ++l) {
+            const TileSet* s = sets[layerSet_[l]];
+            const TileCell* c = layers[l].cells();
+            const size_t cells = size_t(layers[l].width()) * layers[l].height();
+            for (size_t i = 0; i < cells; ++i) { if (c[i].tile > s->tileCount()) { return Result::BAD_CELLS; } }
+            layers[l].setTileSet(s);
+        }
+        return Result::OK;
+    }
+
+    void TileMap::copyFrom(const TileMap& o) {
+        layers.clear();
+        layers.reserve(o.layers.size());
+        for (const TileLayer& s : o.layers) {
+            TileLayer l;
+            l.resize(s.width(), s.height(), s.chunkSize());
+            l.setTiles(s.cells(), s.width() * s.height());
+            l.setName(s.name());
+            l.setTileSet(s.tileSet());
+            l.setSortPriority(s.getSortPriority());
+            l.markAllDirty();
+            layers.pushBack(static_cast<TileLayer&&>(l));
+        }
+        cell = o.cell;
+        origin = o.origin;
+        time = 0;
+    }
+
+    uint32_t TileMap::findLayer(StringView name) const {
+        if (!name.size()) { return NONE; }
+        for (size_t i = 0; i < layers.size(); ++i) {
+            const StringView n = layers[i].name();
+            if (n.size() == name.size() && std::memcmp(n.data(), name.data(), n.size()) == 0) { return uint32_t(i); }
+        }
+        return NONE;
     }
 }

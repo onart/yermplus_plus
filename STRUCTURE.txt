@@ -458,10 +458,10 @@ node NINE_SLICE
   test  gpu/nineslice unit/nineslice gpu/os2dperf
 
 node TILE_MAP
-  what  2D 타일맵(데이터 TileSet·TileLayer·TileMap, 그리기 TileChunkBatch·TileMaterial, 윗단 컴포넌트 TileMapRenderer, spec-31 OS2a) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
-  needs SPRITE ALGORITHM CONTAINERS
+  what  2D 타일맵(데이터 TileSet·TileLayer·TileMap, 애셋 TILE_SET·TILE_MAP, 그리기 TileChunkBatch·TileMaterial, 윗단 컴포넌트 TileMapRenderer, spec-31 OS2a·OS2b) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
+  needs SPRITE ALGORITHM CONTAINERS ASSET_MANAGER JSON
   file  src/scene/yr_tile_map.h src/scene/yr_tile_map.cpp src/scene/yr_tile_map_data.cpp
-  test  gpu/tilemap unit/tilemap
+  test  gpu/tilemap gpu/tileasset unit/tilemap
 
 node SHAPE2D
   what  2D 도형(SDF 인스턴스 ShapeBatch·폴리라인 PolylineBatch·다각형 PolygonBatch(CPU 삼각화)와 머티리얼, 윗단 컴포넌트 …Renderer, spec-31 OS1a·OS1b) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것

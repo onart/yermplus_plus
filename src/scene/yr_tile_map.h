@@ -24,6 +24,18 @@
 //   충돌   타일셋에 타일마다 충돌 종류 u8(0 = 없음, 뜻은 앱·§PH)를 둡니다. 애니 타일은 바탕 번호의 종류입니다. 모양·응답은 §PH 몫입니다.
 //   경계   TileMap::bounds 는 타일맵 지역 좌표입니다. 카메라 경계로 쓰려면 항목의 Transform 을 거친 뒤 CameraRig2D::setBounds 에 넘기십시오
 //          (Transform 이 항등이면 그대로).
+//   애셋   TILE_SET·TILE_MAP(spec-31 OS2b, JSON 텍스트를 팩에 그대로 담고 런타임에 읽음 — 굽지 않음).
+//            { "texture": "t/ground.tex", "tile": [16, 16], "spacing": 1, "margin": 1, "columns": 8,
+//              "animations": [ { "tile": 7, "frames": [ { "tile": 7, "ms": 100 }, { "tile": 12, "ms": 50 } ] } ],
+//              "collision": { "3": 1, "4": 2 } }
+//          타일셋: spacing·margin 기본 0, columns 가 없으면 텍스처 너비에 드는 만큼, 텍스처 크기는 의존 텍스처에서(묶을 때 setGrid).
+//          ms 는 ns 로 반올림(최소 1 ns, SPRITE_ANIM 과 같음). 번호 범위는 묶을 때(타일 수가 그때 정해짐) 봅니다.
+//            { "cell": [16, 16], "origin": [0, 0],
+//              "layers": [ { "name": "ground", "tileset": "t/ground.tileset", "size": [64, 32], "chunk": 32, "priority": 0, "cells": "<base64>" } ] }
+//          타일맵: origin·chunk·priority·cells·name 은 선택(없으면 (0, 0)·32·층 번호·빈 칸·빈 이름, 빈 이름이 아닌 이름은 겹치지 않음).
+//          cells 는 TileCell(u16 번호 LE, u8 뒤집기 — 낮은 세 비트만, u8 0)을 행 우선으로 늘어놓은 바이트의 base64(표준 글자, = 채움,
+//          빈칸 없음). 층마다 타일셋이 의존이고, 묶을 때 칸 번호가 그 타일셋 안인지 봅니다. 애셋은 읽기만 하므로 TileMapRenderer::setMap 이
+//          편집용으로 복사하고 애셋 참조를 들어 타일셋·텍스처를 살려 둡니다.
 //   샘플링 타일 사각형 밖으로 묶지 않습니다. LINEAR 로 늘리면 가장자리가 이웃 타일을 섞으니 픽셀 아트는 NEAREST 샘플러를 주십시오.
 //   블렌드 SpriteMaterial 과 같습니다(SOLID·BLENDED, 곱하지 않은 알파).
 //   스레드 전부 tick 스레드에서.
@@ -36,6 +48,8 @@
 //   r.tick(dtNs);          // 매 tick(컴포넌트면 Manager 가)
 
 #include "yr_sprite.h"
+#include "../core/yr_asset_manager.h"
+#include "../core/yr_string.h"
 #include "../core/yr_unique_ptr.h"
 #include "../math/yr_volume.h"
 
@@ -44,6 +58,7 @@
 
 namespace yr {
     class Entity;
+    class Texture;
 
     /// 뒤집기 비트(TileCell::flags). 머리말 "칸"의 차례로 적용합니다.
     constexpr uint8_t TILE_FLIP_X = 1;
@@ -87,6 +102,36 @@ namespace yr {
     public:
         /// 애니 타일 수의 상한(칸 인스턴스의 표 번호가 8비트).
         static constexpr uint32_t MAX_ANIMATIONS = 255;
+
+        /// 읽기·묶기 결과(실패의 세부 값: 낮은 8 비트가 Result, 그 위가 JSON 문법 오류의 줄).
+        enum class Result : uint32_t {
+            OK,
+            /// JSON 문법 오류.
+            JSON,
+            /// 최상위가 객체가 아니거나 모르는 칸이 있음.
+            NOT_OBJECT,
+            /// texture 가 없거나 빈 글.
+            NO_TEXTURE,
+            /// tile·spacing·margin·columns 의 꼴이 틀림(tile 은 양의 정수 둘, 나머지는 0 이상 정수, columns 는 1 이상).
+            BAD_GRID,
+            /// animations 의 꼴이 틀림(번호는 1 이상 정수, ms 는 유한한 양수, 빈 컷 목록, 모르는 칸), 묶을 때 번호가 범위 밖·겹침·상한 넘음.
+            BAD_ANIMATION,
+            /// collision 의 꼴이 틀림(키는 1 이상 정수 글, 값은 0~255 정수), 묶을 때 번호가 범위 밖.
+            BAD_COLLISION,
+            /// 묶을 때: 텍스처가 없거나 격자가 텍스처에 안 들어감.
+            TEXTURE,
+        };
+
+        /// 읽습니다(묶기 전 — 격자는 attachTexture 에서). 실패하면 out 을 비우고 line 이 있으면 JSON 문법 오류의 줄을 넣습니다.
+        static Result parse(const char* text, size_t size, TileSet* out, uint32_t* line);
+        /// 의존(텍스처 하나).
+        void dependencies(Array<AssetId>* out) const;
+        /// 텍스처(크기 width × height)로 격자를 정하고 애니·충돌 표를 넣습니다. 실패하면 그 Result(격자·표는 비워짐).
+        Result attachTexture(const Texture* texture, uint32_t width, uint32_t height);
+        /// 묶인 텍스처(없으면 nullptr). TileMapRenderer::build 가 머티리얼에 줍니다.
+        const Texture* texture() const noexcept { return texture_; }
+        /// 의존 핸들(텍스처를 살려 둠, 로더가 채움).
+        UniquePtr<detail::ErasedRef> textureRef;
 
         TileSet() = default;
         TileSet(TileSet&&) noexcept = default;
@@ -141,6 +186,45 @@ namespace yr {
         Array<uint8_t> animSlot;    // 번호 − 1 → 애니 표 번호 + 1(0 = 없음)
         Array<uint8_t> kinds;       // 번호 − 1 → 충돌 종류
         uint32_t texW = 0, texH = 0, tileW = 0, tileH = 0, gap = 0, edge = 0, cols = 0, count = 0;
+        // 읽은 것(묶을 때 넣음).
+        struct PendingAnim { uint16_t tile; uint32_t first; uint32_t frameCount; };
+        String texturePath_;
+        Array<PendingAnim> pendAnims;
+        Array<TileAnimFrame> pendFrames;
+        Array<uint16_t> pendKinds;   // (번호, 종류) 쌍을 납작하게
+        uint32_t pendTileW = 0, pendTileH = 0, pendSpacing = 0, pendMargin = 0, pendColumns = 0;
+        const Texture* texture_ = nullptr;
+    };
+
+    template<> struct AssetLoader<TileSet> {
+        static constexpr AssetType TYPE = AssetType::TILE_SET;
+        static constexpr bool HAS_DEPENDENCIES = true;
+        using Staged = TileSet;
+        static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
+            TileSet s;
+            uint32_t line = 0;
+            const TileSet::Result r = TileSet::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &s, &line);
+            *detail = uint32_t(r) | (line << 8);
+            if (r != TileSet::Result::OK) { return false; }
+            s.dependencies(out);
+            return true;
+        }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+            uint32_t line = 0;
+            const TileSet::Result r = TileSet::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
+            *detail = uint32_t(r) | (line << 8);
+            return r == TileSet::Result::OK;
+        }
+        template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, TileSet* out, uint32_t* detail) {
+            *out = static_cast<TileSet&&>(staged);
+            auto t = deps.template get<Texture>(0);
+            const Texture* tex = t.get();
+            const uint32_t w = tex ? tex->width() : 0, h = tex ? tex->height() : 0;
+            if (tex) { out->textureRef = UniquePtr<detail::ErasedRef>(new detail::RefHolder<Texture, MT>(static_cast<decltype(t)&&>(t))); }
+            const TileSet::Result r = out->attachTexture(tex, w, h);
+            *detail = uint32_t(r);
+            return r == TileSet::Result::OK;
+        }
     };
 
     /// 층(데이터): 고정 크기 칸 배열(행 우선)과 청크 더러움. 타일셋·정렬 우선순위를 듭니다.
@@ -180,6 +264,9 @@ namespace yr {
         /// 그릴 타일셋(살아 있어야 함, 감지하지 않음). 바꾸면 모든 청크가 더러워집니다.
         void setTileSet(const TileSet* s) noexcept { if (s != set) { set = s; markAllDirty(); } }
         const TileSet* tileSet() const noexcept { return set; }
+        /// 층 이름(찾기용, TileMap::findLayer).
+        void setName(StringView n) { name_ = String(n.data(), n.size()); }
+        StringView name() const noexcept { return StringView(name_.data(), name_.size()); }
         /// 이 층 항목들의 정렬 우선순위(작을수록 아래). 다음 refresh 에서 반영.
         void setSortPriority(int16_t p) noexcept { priority = p; }
         int16_t getSortPriority() const noexcept { return priority; }
@@ -187,6 +274,7 @@ namespace yr {
     private:
         Array<TileCell> data;
         Array<uint8_t> dirty;
+        String name_;
         const TileSet* set = nullptr;
         uint32_t w = 0, h = 0, chunk = 32, cx = 0, cy = 0, dirtyCount = 0;
         int16_t priority = 0;
@@ -195,9 +283,45 @@ namespace yr {
     /// 타일맵(데이터): 공통 격자(칸 크기·원점, 지역 단위) + 층 목록 + 애니 시간 + 질의.
     class TileMap {
     public:
+        /// 읽기·묶기 결과(실패의 세부 값은 TileSet 과 같은 꼴).
+        enum class Result : uint32_t {
+            OK,
+            /// JSON 문법 오류.
+            JSON,
+            /// 최상위가 객체가 아니거나 모르는 칸이 있음.
+            NOT_OBJECT,
+            /// cell·origin 의 꼴이 틀림(cell 은 양의 유한한 수 둘, origin 은 유한한 수 둘).
+            BAD_GRID,
+            /// layers 가 없거나 층의 꼴이 틀림(tileset 빈 글, size 는 1~65535 정수 둘, chunk 1~256, priority int16, 모르는 칸).
+            BAD_LAYER,
+            /// 빈 이름이 아닌 층 이름이 겹침.
+            DUPLICATE_LAYER,
+            /// cells 가 base64 가 아니거나 길이가 칸 수 × 4 가 아님, 뒤집기에 쓰지 않는 비트·남는 바이트가 0 이 아님, 묶을 때 번호가 타일셋 밖.
+            BAD_CELLS,
+            /// 묶을 때: 타일셋이 없음.
+            TILESET,
+        };
+
+        /// 읽습니다(묶기 전 — 층의 타일셋은 attachTileSets 에서). 실패하면 out 을 비우고 line 이 있으면 JSON 문법 오류의 줄을 넣습니다.
+        static Result parse(const char* text, size_t size, TileMap* out, uint32_t* line);
+        /// 의존(서로 다른 타일셋 경로마다 하나, 처음 나온 차례).
+        void dependencies(Array<AssetId>* out) const;
+        /// dependencies 차례의 타일셋들을 층에 물립니다.
+        Result attachTileSets(const TileSet* const* sets, uint32_t count);
+        /// 의존 핸들(타일셋을 살려 둠, 로더가 채움).
+        Array<UniquePtr<detail::ErasedRef>> tileSetRefs;
+
         TileMap() = default;
+        TileMap(TileMap&&) noexcept = default;
+        TileMap& operator=(TileMap&&) noexcept = default;
         TileMap(const TileMap&) = delete;
         TileMap& operator=(const TileMap&) = delete;
+
+        /// o 의 격자·층(칸·이름·우선순위·청크 크기·타일셋 포인터)을 복사합니다. 시간은 0, 의존 핸들은 복사하지 않습니다(o 의 타일셋이
+        /// 살아 있어야 함). 층은 모두 더러움.
+        void copyFrom(const TileMap& o);
+        /// 이름이 name 인 첫 층(없거나 빈 이름이면 NONE).
+        uint32_t findLayer(StringView name) const;
 
         /// 칸 크기(지역 단위, 양의 유한값 — 아니면 알린 뒤 false).
         bool setCellSize(const vec2& s);
@@ -231,6 +355,41 @@ namespace yr {
         vec2 cell{ 16, 16 };
         vec2 origin{ 0, 0 };
         uint64_t time = 0;
+        Array<String> tileSetPaths_;   // 읽은 것: 서로 다른 타일셋 경로
+        Array<uint32_t> layerSet_;     // 층 → tileSetPaths_ 번호
+    };
+
+    template<> struct AssetLoader<TileMap> {
+        static constexpr AssetType TYPE = AssetType::TILE_MAP;
+        static constexpr bool HAS_DEPENDENCIES = true;
+        using Staged = TileMap;
+        static bool dependencies(const Array<uint8_t>& bytes, Array<AssetId>* out, uint32_t* detail) {
+            TileMap m;
+            uint32_t line = 0;
+            const TileMap::Result r = TileMap::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), &m, &line);
+            *detail = uint32_t(r) | (line << 8);
+            if (r != TileMap::Result::OK) { return false; }
+            m.dependencies(out);
+            return true;
+        }
+        static bool decode(Array<uint8_t>&& bytes, Staged* out, uint32_t* detail) {
+            uint32_t line = 0;
+            const TileMap::Result r = TileMap::parse(reinterpret_cast<const char*>(bytes.data()), bytes.size(), out, &line);
+            *detail = uint32_t(r) | (line << 8);
+            return r == TileMap::Result::OK;
+        }
+        template<bool MT> static bool create(Staged&& staged, const detail::AssetDepsOf<MT>& deps, TileMap* out, uint32_t* detail) {
+            *out = static_cast<TileMap&&>(staged);
+            Array<const TileSet*> sets;
+            for (size_t i = 0; i < deps.size(); ++i) {
+                auto s = deps.template get<TileSet>(i);
+                sets.pushBack(s.get());
+                if (s.get()) { out->tileSetRefs.pushBack(UniquePtr<detail::ErasedRef>(new detail::RefHolder<TileSet, MT>(static_cast<decltype(s)&&>(s)))); }
+            }
+            const TileMap::Result r = out->attachTileSets(sets.data(), uint32_t(sets.size()));
+            *detail = uint32_t(r);
+            return r == TileMap::Result::OK;
+        }
     };
 
     /// 타일 머티리얼: SpriteMaterial 과 같은 텍스처 × 색에, 정점 셰이더가 읽는 격자·아틀라스·애니 치환 표 블록을 더한 것.
@@ -326,8 +485,14 @@ namespace yr {
         TileMapRenderer& operator=(const TileMapRenderer&) = delete;
 
         /// 지금 층 구성으로 층마다 머티리얼(mode)과 청크 항목을 새로 만들고 모두 올립니다. 이전 항목은 버려져 씬에서 빠지니 items() 를
-        /// 다시 등록하십시오. 이전 머티리얼의 텍스처·색은 같은 번호 층에 옮겨 줍니다. 실패하면 false(만든 것은 버리고 이전 것 그대로).
+        /// 다시 등록하십시오. 이전 머티리얼의 텍스처·색은 같은 번호 층에 옮겨 주고, 옮길 텍스처가 없으면 층 타일셋의 텍스처(TileSet::texture)를
+        /// 줍니다(샘플러는 setMap 의 것). 실패하면 false(만든 것은 버리고 이전 것 그대로).
         bool build(const SpritePipeline& pipeline, SpriteMode mode = SpriteMode::BLENDED);
+        /// 애셋을 map 으로 복사(copyFrom, 편집용)하고 애셋 참조를 들어 타일셋·텍스처를 살려 둔 뒤 build 합니다. 층마다 머티리얼 텍스처는
+        /// 그 타일셋의 텍스처, 샘플러는 sampler(nullptr 이면 텍스처 기본 — 픽셀 아트는 NEAREST 를 주십시오). 실패는 false.
+        bool setMap(AssetRef<TileMap> asset, const SpritePipeline& pipeline, SpriteMode mode = SpriteMode::BLENDED, const Sampler* sampler = nullptr);
+        /// setMap 으로 받은 애셋(없으면 nullptr).
+        const TileMap* source() const noexcept { return asset.get(); }
         /// 더러운 청크·격자·애니 표·우선순위를 반영합니다. build 전이면 false. 층 구성이 build 때와 다르면 알린 뒤 false.
         bool refresh();
         /// 애니 시간을 dt(ns)만큼 진행하고 refresh.
@@ -352,6 +517,8 @@ namespace yr {
             const TileSet* set;
             Array<uint16_t> animTiles;
         };
+        AssetRef<TileMap> asset;
+        Sampler sampler;
         UniquePtr<RenderItem2D<>[]> itemArray;
         UniquePtr<TileChunkBatch[]> batches;
         UniquePtr<TileMaterial[]> materials;

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Tile map data (spec-31 OS2a, src/scene/yr_tile_map_data.cpp TileSet / TileLayer / TileMap) CPU unit test, no GPU. Calls MSVC directly, separate from the engine targets.
+rem Tile map data and TILE_SET / TILE_MAP reading (spec-31 OS2a-b, src/scene/yr_tile_map_data.cpp) CPU unit test, no GPU. Calls MSVC directly, separate from the engine targets.
 rem   build.bat           MSVC /O2 /MT, then run
 rem   build.bat asan      MSVC /fsanitize=address, then run
 rem   build.bat clang     clang-cl from the VS install, then run
@@ -27,6 +27,6 @@ if "%MODE%"=="clang" (
     set "CC=%VCToolsInstallDir%..\..\Llvm\x64\bin\clang-cl.exe"
     set "FLAGS=%FLAGS% /O2 /MT"
 )
-"%CC%" %FLAGS% /Fe:"%OUT%\test_tilemap.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tilemap.cpp" "%ROOT%\src\scene\yr_tile_map_data.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" || exit /b 1
+"%CC%" %FLAGS% /Fe:"%OUT%\test_tilemap.exe" /Fo:"%OUT%\\" /Fd:"%OUT%\\" "%~dp0test_tilemap.cpp" "%ROOT%\src\scene\yr_tile_map_data.cpp" "%ROOT%\src\core\yr_json.cpp" "%ROOT%\src\math\yr_volume.cpp" "%ROOT%\src\math\yr_math.cpp" "%ROOT%\src\core\yr_array.cpp" "%ROOT%\src\core\yr_log.cpp" "%ROOT%\src\core\yr_string.cpp" "%ROOT%\src\core\yr_hash_map.cpp" || exit /b 1
 "%OUT%\test_tilemap.exe"
 exit /b %ERRORLEVEL%
