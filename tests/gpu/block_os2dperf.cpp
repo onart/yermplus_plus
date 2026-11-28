@@ -1,4 +1,4 @@
-// os2dperf 블록(spec-31 OS1f): 2D 빌트인(SDF 도형·폴리라인·다각형·스프라이트·컷 애니메이션 묶음·9-slice)을 수만 개씩 그려 단계마다 잽니다.
+// os2dperf 블록(spec-31 OS1f·OS2c): 2D 빌트인(SDF 도형·폴리라인·다각형·스프라이트·컷 애니메이션 묶음·9-slice·타일맵)을 수만 개씩 그려 단계마다 잽니다.
 // 통과 기준 없는 실측입니다(uiperf 꼴). 빌드 하나·실행 한 번에서 단계를 시간차로 바꾸고, 단계 데이터는 블록이 식(LCG)으로 만듭니다.
 // 단계(프레임은 1 부터, 단계마다 PHASE 프레임, 앞 WARM 프레임은 빼고 셈). 수는 YR_OS2DPERF_SCALE(기본 1)을 곱함:
 //   sdf_mixed   SDF 5만(둥근 사각·타원을 번갈아, 셋에 하나 테두리) 묶음 하나 — 조각 셰이더의 종류 분기가 이웃 픽셀마다 갈림
@@ -10,9 +10,13 @@
 //   sprite      스프라이트 5만(흰 텍스처 × 색)
 //   spriteanim  컷 애니메이션 렌더러 1만을 SpriteAnimGroup 하나로 — 매 프레임 렌더러마다 tick + 묶음 refresh
 //   nineslice   9-slice 2만(흰 텍스처, 여백 3)
+//   tilemap_view  타일맵 1024×1024 칸 × 층 넷(칸 4 픽셀, 청크 32 → 층마다 청크 1024, 빈 칸 약 1/4, 번호 1~8 은 애니 타일 —
+//                 흰 텍스처 × 층 색 반투명). 카메라가 프레임마다 움직여 씬 컬링이 청크를 고름(화면에 층마다 약 1.4만 칸). 매 프레임 tick(애니 표).
+//                 맵 한 변은 1024 × √배율.
+//   tilemap_edit  같은 맵·같은 카메라, 매 프레임 setTile 1천 칸(무작위, × 배율) → 더러운 청크만 다시 올림 + refresh.
 // 매 프레임 그 단계의 데이터를 다시 올립니다(update + apply — CPU 「올리기」 시간). GPU 는 단계 이름의 구간(GpuScope)으로 감싸 testrec 의
 // <이름>.win.gpu.tsv 에 단계마다 한 줄로 나옵니다. 기록(View2D::record) CPU 시간도 잽니다.
-// 찍을 프레임은 마지막 단계 뒤 하나(--frames 361). 결과는 끝(passed)에 YR_LOG 로 냅니다(단계마다 올리기·기록 중앙값/최소 ms, 개수, tick 간격).
+// 찍을 프레임은 마지막 단계 뒤 하나(--frames 441). 결과는 끝(passed)에 YR_LOG 로 냅니다(단계마다 올리기·기록 중앙값/최소 ms, 개수, tick 간격).
 #include "yr_gputest.h"
 #include "yr_gputest_spriteanim_yrpack.h"
 #include "../../src/core/yr_app.h"
@@ -24,6 +28,7 @@
 #include "../../src/scene/yr_nine_slice.h"
 #include "../../src/scene/yr_shape2d.h"
 #include "../../src/scene/yr_sprite_anim.h"
+#include "../../src/scene/yr_tile_map.h"
 
 #include <cmath>
 #include <cstdio>
@@ -37,8 +42,9 @@ namespace yr {
     namespace {
         constexpr uint32_t PHASE = 40;
         constexpr uint32_t WARM = 5;
-        constexpr uint32_t PHASES = 9;
-        const char* const NAMES[PHASES] = { "sdf_mixed", "sdf_sorted", "sdf_split", "line_mixed", "line_miter", "polygon", "sprite", "spriteanim", "nineslice" };
+        constexpr uint32_t PHASES = 11;
+        const char* const NAMES[PHASES] = { "sdf_mixed", "sdf_sorted", "sdf_split", "line_mixed", "line_miter", "polygon", "sprite", "spriteanim", "nineslice",
+                                            "tilemap_view", "tilemap_edit" };
         constexpr uint64_t TICK_NS = 16666667ull;
         using GroupTransform = Transform2D<Affine::UNIFORM_SCALE_AFFINE>;
 
@@ -80,7 +86,7 @@ namespace yr {
                           nineMat.create(pipe, SpriteMode::BLENDED);
                 if (!ok) { YR_LOG("[os2dperf] materials\n"); return false; }
                 makeData();
-                if (!makeAnim()) { return false; }
+                if (!makeAnim() || !makeTiles()) { return false; }
                 items[0].setMaterial(&shapeMat);
                 items[1].setMaterial(&shapeMat);
                 items[2].setMaterial(&lineMat);
@@ -88,10 +94,12 @@ namespace yr {
                 items[4].setMaterial(&spriteMat);
                 items[5].setMaterial(&nineMat);
                 if (!view.addScene(&scene) || !view.addTarget(&target, 0, &pipe.pass(), 1)) { YR_LOG("[os2dperf] view\n"); return false; }
+                view.camera.attachTo(&camera);   // 타일맵 단계만 움직임(그 밖은 (0, 0))
                 target.setRecorder(this);   // 단계 이름의 GPU 구간으로 감싸 보기의 record 를 부름
-                YR_LOG("[os2dperf] %.0fx%.0f scale %.2f: sdf %u, line segments %u (%u lines), polygons %u, sprites %u, spriteanim %u, nineslice %u\n",
+                YR_LOG("[os2dperf] %.0fx%.0f scale %.2f: sdf %u, line segments %u (%u lines), polygons %u, sprites %u, spriteanim %u, nineslice %u, "
+                       "tilemap %ux%u x 4 layers (%u chunks, %u tiles), edits %u\n",
                        width, height, scale, uint32_t(shapes.size()), segments, uint32_t(lines.size()), uint32_t(polygons.size()), uint32_t(sprites.size()),
-                       animCount, uint32_t(slices.size()));
+                       animCount, uint32_t(slices.size()), mapSide, mapSide, tiles.itemCount(), tileCount, edits);
                 return true;
             }
 
@@ -103,6 +111,11 @@ namespace yr {
                 last = now;
                 readGpu();
                 if (phase >= PHASES) { return; }   // 찍는 프레임: 마지막 단계 그대로
+                if (phase >= 9) {   // 타일맵: 카메라를 맵 위에서 대각으로 움직임(청크 경계를 넘나들게)
+                    const float t = float(frame);
+                    const float span = float(mapSide) * CELL;
+                    camera.setLocalPosition(vec2(std::fmod(100.0f + t * 37.0f, yr::max(span - width, 1.0f)), std::fmod(80.0f + t * 23.0f, yr::max(span - height, 1.0f))));
+                }
 
                 const auto t0 = TimePoint::now();
                 const bool ok = upload(phase);
@@ -271,6 +284,45 @@ namespace yr {
                 return true;
             }
 
+            /// 타일맵 단계: 층 넷(흰 텍스처 × 층 색 반투명), 번호 1~64(1~8 은 애니 타일), 빈 칸 약 1/4.
+            bool makeTiles() {
+                mapSide = uint32_t(1024.0f * std::sqrt(scale));
+                mapSide = yr::clamp(mapSide, 64u, 4096u);
+                edits = uint32_t(1000.0f * scale);
+                // 가상 텍스처 64×64 의 4×4 격자(256 타일) — 흰 1×1 텍스처를 쓰므로 uv 는 상관없음.
+                static TileAnimFrame frames[8][2];
+                TileAnimation anims[8];
+                for (uint16_t i = 0; i < 8; ++i) {
+                    frames[i][0] = TileAnimFrame{ uint16_t(1 + i), 100000000ull };
+                    frames[i][1] = TileAnimFrame{ uint16_t(9 + i), 100000000ull };
+                    anims[i] = TileAnimation{ uint16_t(1 + i), frames[i], 2 };
+                }
+                if (!tileSet.setGrid(64, 64, 4, 4, 0, 0, 16) || !tileSet.setAnimations(anims, 8)) { YR_LOG("[os2dperf] tile set\n"); return false; }
+                TileMap& m = tiles.map;
+                m.setCellSize(vec2(CELL, CELL));
+                Array<TileCell> cells;
+                cells.resize(size_t(mapSide) * mapSide);
+                Lcg r{ 4242u };
+                tileCount = 0;
+                for (uint32_t l = 0; l < 4; ++l) {
+                    if (m.addLayer(mapSide, mapSide, &tileSet, 32) != l) { YR_LOG("[os2dperf] layer %u\n", l); return false; }
+                    for (TileCell& c : cells) {
+                        const float v = r.next();
+                        c.tile = v < 0.25f ? uint16_t(0) : uint16_t(1 + uint32_t(v * 1000.0f) % 64);
+                        c.flags = uint8_t(uint32_t(v * 7919.0f) & 7u);
+                        tileCount += c.tile ? 1 : 0;
+                    }
+                    m.layer(l).setTiles(cells.data(), uint32_t(cells.size()));
+                }
+                if (!tiles.build(pipe, SpriteMode::BLENDED)) { YR_LOG("[os2dperf] tile build\n"); return false; }
+                const vec4 colors[4] = { vec4(0.3f, 0.6f, 0.3f, 0.9f), vec4(0.6f, 0.4f, 0.2f, 0.6f), vec4(0.2f, 0.4f, 0.8f, 0.5f), vec4(0.9f, 0.9f, 0.3f, 0.4f) };
+                for (uint32_t l = 0; l < 4; ++l) {
+                    if (!tiles.material(l)->setColor(colors[l])) { YR_LOG("[os2dperf] tile color %u\n", l); return false; }
+                }
+                camera.setLocalPosition(vec2(0, 0));
+                return true;
+            }
+
             /// 단계 들어가기: 앞 단계 항목을 씬에서 빼고 이 단계 것을 넣음.
             void enter(uint32_t phase) {
                 for (RenderItem2D<>* it : inScene) { scene.remove(it); }
@@ -284,8 +336,12 @@ namespace yr {
                 case 6: put(&items[4]); break;
                 case 7: put(&group.item); break;
                 case 8: put(&items[5]); break;
+                case 9: case 10:
+                    for (uint32_t i = 0; i < tiles.itemCount(); ++i) { put(&tiles.items()[i]); }
+                    break;
                 default: break;
                 }
+                if (phase < 9) { camera.setLocalPosition(vec2(0, 0)); }
                 current = phase;
                 draws[phase] = uint32_t(inScene.size());
             }
@@ -312,6 +368,20 @@ namespace yr {
                     counts[7] = animCount;
                     break;
                 case 8: ok = nineBatch.update(slices.data(), uint32_t(slices.size())); nineBatch.apply(&items[5]); counts[8] = uint32_t(slices.size()); break;
+                case 9: ok = tiles.tick(TICK_NS); counts[9] = tileCount; break;
+                case 10: {
+                    TileMap& m = tiles.map;
+                    for (uint32_t i = 0; i < edits; ++i) {
+                        const uint32_t l = uint32_t(editRng.next() * 4.0f) % 4;
+                        const uint32_t x = uint32_t(editRng.next() * float(mapSide)) % mapSide, y = uint32_t(editRng.next() * float(mapSide)) % mapSide;
+                        TileCell c;
+                        c.tile = uint16_t(1 + uint32_t(editRng.next() * 64.0f) % 64);
+                        m.layer(l).setTile(x, y, c);
+                    }
+                    ok = tiles.refresh();
+                    counts[10] = edits;
+                    break;
+                }
                 default: break;
                 }
                 return ok;
@@ -343,6 +413,12 @@ namespace yr {
             UniquePtr<GroupTransform[]> animTransforms;
             SpriteAnimGroup<Affine::UNIFORM_SCALE_AFFINE> group;
             uint32_t animCount = 0;
+            static constexpr float CELL = 4.0f;
+            TileSet tileSet;
+            TileMapRenderer tiles;
+            Transform2D<> camera;
+            Lcg editRng{ 999u };
+            uint32_t mapSide = 0, tileCount = 0, edits = 0;
             Array<RenderItem2D<>*> inScene;
             Scene2D<> scene;
             View2D view;
