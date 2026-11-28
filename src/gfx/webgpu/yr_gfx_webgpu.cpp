@@ -786,6 +786,7 @@ namespace yr {
             // 저장 버퍼(G5e): 동적이면 칸 간격이 minStorageBufferOffsetAlignment
             bool storage = false;
             bool writable = false;
+            bool indirect = false;          // 간접 인자로 읽을 수 있음(Indirect 용도, spec-34 IBa)
 
             /// 사본 하나를 만듭니다. 실패하면 false(WebGPU 는 보통 오류 객체를 돌려주므로 null 일 때만).
             bool createCopy(BufferCopy* c) {
@@ -1116,12 +1117,14 @@ namespace yr {
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->writable = o.writable;
+        b->indirect = o.indirect;
         b->elementSize = o.size;
         b->elementStride = static_cast<uint32_t>(stride);
         b->elementCount = o.count;
         b->bindSize = o.size;
         b->size = stride * o.count;
-        b->usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc | WGPUBufferUsage_Vertex | WGPUBufferUsage_Index;
+        b->usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc | WGPUBufferUsage_Vertex | WGPUBufferUsage_Index
+            | (o.indirect ? WGPUBufferUsage_Indirect : WGPUBufferUsage_None);
         BufferCopy& c = b->copies[0];
         if(!b->createCopy(&c)) {
             detail::setGfxResult(GfxResult::BACKEND_ERROR);
@@ -3366,6 +3369,161 @@ namespace yr {
         else wgpuRenderPassEncoderDraw(p->encoder, count, instanceCount, first, firstInstance);
     }
 
+    // 간접 그리기(spec-34 IBa): draw 와 같은 기록 + drawIndirect·drawIndexedIndirect(하나씩 — 다중은 선택 기능이라 IBb 가 하나씩 부름).
+    // 인자의 firstInstance 가 0 이 아니면 indirect-first-instance 기능 없이는 그리기가 무시됩니다(사양).
+    void RenderPass::drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, uint32_t drawCount, uint32_t stride, const Mesh* instances) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->encoder) { YR_DEBUG_ALERT("RenderPass::drawIndirect outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirect without a (matching) pipeline — is this a mistake?"); return; }
+        const PipelineObject* po = p->pipeline;
+        if(po->cullAll) return;   // Culling::ALL: WebGPU 에 없는 상태라 그리기를 건너뜀(yr_gfx_resource.h)
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
+        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
+        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return;
+        }
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirect got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        BufferCopy* mc = m ? &m->copies[m->fixed ? 0 : m->current] : nullptr;
+        BufferCopy* ic = inst ? &inst->copies[inst->fixed ? 0 : inst->current] : nullptr;
+        auto a = static_cast<BufferObject*>(args.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirect: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        if(offset % 4 || stride % 4 || stride < argSize || offset > a->size || a->size - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", a->size,
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: 파이프라인 레이아웃의 그룹마다. 선언한 자리는 정해 둔 세트의 지금 변형, 아닌 자리는 빈 그룹(push 자리는 아래) ----
+        const LayoutCache::PipelineLayoutEntry* l = po->layout;
+        const uint64_t use = ctx->submitSerial + 1;   // 이 그리기가 실릴 제출의 번호
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->pushSize && s == SHADER_WGSL_PUSH_GROUP) continue;
+            RenderPassObject::BoundSet& b = p->bound[s];
+            if(l->sets[s] == ctx->emptySet) {
+                if(b.group != ctx->emptyGroup || b.offsetCount) {
+                    wgpuRenderPassEncoderSetBindGroup(p->encoder, s, ctx->emptyGroup, 0, nullptr);
+                    b = RenderPassObject::BoundSet{ ctx->emptyGroup, 0, {} };
+                }
+                continue;
+            }
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout (counts or texture/sampler kinds)"); return; }
+            const WGPUBindGroup group = w.set->current();
+            uint32_t offsets[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+            const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
+            for(uint32_t i = 0; i < w.indexCount; ++i) {
+                const UniformBuffer* u = i < nu ? &w.set->dynamicUniformBuffers[i] : nullptr;
+                auto buffer = static_cast<const BufferObject*>(u ? u->get() : w.set->dynamicStorageBuffers[i - nu].get());
+                offsets[i] = w.indices[i] * buffer->elementStride;
+            }
+            if(b.group != group || b.offsetCount != w.indexCount || std::memcmp(b.offsets, offsets, sizeof(uint32_t) * w.indexCount) != 0) {
+                // 이 패스의 타깃을 읽는 세트(피드백 루프)는 사용 범위 오류라 알리고 건너뜀. 묶을 때만 보면 됨(생략은 이미 본 것)
+                // 사슬 서브패스의 패스는 모든 첨부를 들지만 붙는 것(보기가 있는 칸)은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
+                for(const Array<Texture>* list : { &w.set->textures, &w.set->inputAttachments }) {
+                    for(const Texture& t : *list) {
+                        bool own = p->depth && p->depthView && t.get() == p->depth.get();
+                        for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = p->colorViews[i] && t.get() == p->colors[i].get();
+                        if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                    }
+                }
+                wgpuRenderPassEncoderSetBindGroup(p->encoder, s, group, w.indexCount, offsets);
+                b.group = group;
+                b.offsetCount = w.indexCount;
+                std::memcpy(b.offsets, offsets, sizeof(uint32_t) * w.indexCount);
+            }
+            for(const BufferObject* u : w.set->updatable) const_cast<BufferObject*>(u)->copies[u->current].graphicsUse = use;
+        }
+
+        // ---- push: 그룹 3. 바뀌었으면(또는 제출 뒤 처음) 링의 새 칸에 옮기고 그 오프셋으로 묶음 ----
+        if(l->pushSize) {
+            if(ctx->pushDirty) {
+                if(ctx->pushTail + PUSH_SLOT > PUSH_RING_SIZE) {   // 이번 제출에서 링이 참: 다음 버퍼로
+                    ++ctx->pushBuffer;
+                    ctx->pushTail = 0;
+                }
+                if(ctx->pushBuffer >= ctx->pushBuffers.size()) {   // 처음 쓰는 링 버퍼: 만들고 그 바인드 그룹도
+                    WebGPUContext::PushBuffer pb;
+                    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+                    bd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+                    bd.size = PUSH_RING_SIZE;
+                    pb.buffer = wgpuDeviceCreateBuffer(ctx->device, &bd);
+                    if(!pb.buffer) { LOGWITH("Failed to create a push constant buffer"); return; }
+                    WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+                    e.binding = 0;
+                    e.buffer = pb.buffer;
+                    e.size = SHADER_PUSH_CONSTANT_MAX;   // WGSL push 구조체 크기(16 의 배수로 올림)는 128 이하
+                    WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+                    gd.layout = ctx->pushLayout;
+                    gd.entryCount = 1;
+                    gd.entries = &e;
+                    pb.group = wgpuDeviceCreateBindGroup(ctx->device, &gd);
+                    pb.staging.assign(PUSH_RING_SIZE, 0);
+                    ctx->pushBuffers.pushBack(std::move(pb));
+                }
+                std::memcpy(ctx->pushBuffers[ctx->pushBuffer].staging.data() + ctx->pushTail, ctx->pushShadow, sizeof(ctx->pushShadow));
+                ctx->pushOffset = ctx->pushTail;
+                ctx->pushTail += PUSH_SLOT;
+                ctx->pushDirty = false;
+            }
+            RenderPassObject::BoundSet& b = p->bound[SHADER_WGSL_PUSH_GROUP];
+            const WGPUBindGroup group = ctx->pushBuffers[ctx->pushBuffer].group;
+            if(b.group != group || b.offsetCount != 1 || b.offsets[0] != ctx->pushOffset) {
+                wgpuRenderPassEncoderSetBindGroup(p->encoder, SHADER_WGSL_PUSH_GROUP, group, 1, &ctx->pushOffset);
+                b = RenderPassObject::BoundSet{ group, 1, { ctx->pushOffset } };
+            }
+        }
+
+        // ---- 버퍼: 같은 사본이면 생략. 쓴 사본에 번호를 찍음 ----
+        if(m) {
+            if(mc->buffer != p->boundVertex) {
+                wgpuRenderPassEncoderSetVertexBuffer(p->encoder, 0, mc->buffer, 0, WGPU_WHOLE_SIZE);
+                p->boundVertex = mc->buffer;
+            }
+            if(indexed && mc->buffer != p->boundIndex) {
+                wgpuRenderPassEncoderSetIndexBuffer(p->encoder, mc->buffer, m->indexSize == 2 ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32,
+                    m->indexOffset, WGPU_WHOLE_SIZE);
+                p->boundIndex = mc->buffer;
+            }
+            mc->graphicsUse = use;
+        }
+        if(inst) {
+            if(ic->buffer != p->boundInstance || po->instanceSlot != p->boundInstanceSlot) {
+                wgpuRenderPassEncoderSetVertexBuffer(p->encoder, po->instanceSlot, ic->buffer, 0, WGPU_WHOLE_SIZE);
+                p->boundInstance = ic->buffer;
+                p->boundInstanceSlot = po->instanceSlot;
+                if(po->instanceSlot == 0) p->boundVertex = nullptr;   // 정점 자리를 덮었음
+            }
+            ic->graphicsUse = use;
+        }
+        // 정점·인스턴스 번호(vertex_index·instance_index)는 Vulkan 처럼 시작 값을 포함합니다(사양 draw 의 instanceIndex = raw + firstInstance).
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        ac.graphicsUse = use;
+        if(indexed) wgpuRenderPassEncoderDrawIndexedIndirect(p->encoder, ac.buffer, offset);
+        else wgpuRenderPassEncoderDrawIndirect(p->encoder, ac.buffer, offset);
+    }
+
 #if YR_GPU_PROFILE
     // GPU 측정 구간(spec-29 GT ②c): WebGPU 는 패스 안에서 시각을 못 찍음 — 모듈이 GPU_PROFILE_SCOPE_IN_PASS 로 한 번 알리고 줄은 없음
     void RenderPass::beginGpuScope(const char* name) {
@@ -4337,6 +4495,95 @@ namespace yr {
             }
         }
         wgpuComputePassEncoderDispatchWorkgroups(d->encoder, x, y, z);
+    }
+
+    // 간접 디스패치(spec-34 IBa): dispatch 와 같은 기록 + dispatchWorkgroupsIndirect.
+    void ComputePass::dispatchIndirect(const StorageBuffer& args, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->encoder) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect without a pipeline — is this a mistake?"); return; }
+        auto a = static_cast<BufferObject*>(args.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!a->indirect) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args is not an indirect storage buffer"); return; }
+        if(offset % 4 || offset > a->size || a->size - offset < sizeof(DispatchIndirectArgs)) {
+            YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args offset", offset, "does not fit the buffer of", a->size, "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: 파이프라인 레이아웃의 그룹마다(RenderPass::draw 와 같음) ----
+        const LayoutCache::PipelineLayoutEntry* l = d->pipeline->layout;
+        const uint64_t use = ctx->submitSerial + 1;   // 이 디스패치가 실릴 제출의 번호
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->pushSize && s == SHADER_WGSL_PUSH_GROUP) continue;
+            RenderPassObject::BoundSet& b = d->bound[s];
+            if(l->sets[s] == ctx->emptySet) {
+                if(b.group != ctx->emptyGroup || b.offsetCount) {
+                    wgpuComputePassEncoderSetBindGroup(d->encoder, s, ctx->emptyGroup, 0, nullptr);
+                    b = RenderPassObject::BoundSet{ ctx->emptyGroup, 0, {} };
+                }
+                continue;
+            }
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout (counts, kinds or storage access)"); return; }
+            const WGPUBindGroup group = w.set->current();
+            uint32_t offsets[RenderPassObject::MAX_DYNAMIC_INDICES]{};
+            const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
+            for(uint32_t i = 0; i < w.indexCount; ++i) {
+                const UniformBuffer* u = i < nu ? &w.set->dynamicUniformBuffers[i] : nullptr;
+                auto buffer = static_cast<const BufferObject*>(u ? u->get() : w.set->dynamicStorageBuffers[i - nu].get());
+                offsets[i] = w.indices[i] * buffer->elementStride;
+            }
+            if(b.group != group || b.offsetCount != w.indexCount || std::memcmp(b.offsets, offsets, sizeof(uint32_t) * w.indexCount) != 0) {
+                wgpuComputePassEncoderSetBindGroup(d->encoder, s, group, w.indexCount, offsets);
+                b.group = group;
+                b.offsetCount = w.indexCount;
+                std::memcpy(b.offsets, offsets, sizeof(uint32_t) * w.indexCount);
+            }
+            for(const BufferObject* u : w.set->updatable) const_cast<BufferObject*>(u)->copies[u->current].graphicsUse = use;
+        }
+
+        // ---- push: 그룹 3(RenderPass::draw 와 같은 링) ----
+        if(l->pushSize) {
+            if(ctx->pushDirty) {
+                if(ctx->pushTail + PUSH_SLOT > PUSH_RING_SIZE) {   // 이번 제출에서 링이 참: 다음 버퍼로
+                    ++ctx->pushBuffer;
+                    ctx->pushTail = 0;
+                }
+                if(ctx->pushBuffer >= ctx->pushBuffers.size()) {   // 처음 쓰는 링 버퍼: 만들고 그 바인드 그룹도
+                    WebGPUContext::PushBuffer pb;
+                    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+                    bd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+                    bd.size = PUSH_RING_SIZE;
+                    pb.buffer = wgpuDeviceCreateBuffer(ctx->device, &bd);
+                    if(!pb.buffer) { LOGWITH("Failed to create a push constant buffer"); return; }
+                    WGPUBindGroupEntry e = WGPU_BIND_GROUP_ENTRY_INIT;
+                    e.binding = 0;
+                    e.buffer = pb.buffer;
+                    e.size = SHADER_PUSH_CONSTANT_MAX;
+                    WGPUBindGroupDescriptor gd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+                    gd.layout = ctx->pushLayout;
+                    gd.entryCount = 1;
+                    gd.entries = &e;
+                    pb.group = wgpuDeviceCreateBindGroup(ctx->device, &gd);
+                    pb.staging.assign(PUSH_RING_SIZE, 0);
+                    ctx->pushBuffers.pushBack(std::move(pb));
+                }
+                std::memcpy(ctx->pushBuffers[ctx->pushBuffer].staging.data() + ctx->pushTail, ctx->pushShadow, sizeof(ctx->pushShadow));
+                ctx->pushOffset = ctx->pushTail;
+                ctx->pushTail += PUSH_SLOT;
+                ctx->pushDirty = false;
+            }
+            RenderPassObject::BoundSet& b = d->bound[SHADER_WGSL_PUSH_GROUP];
+            const WGPUBindGroup group = ctx->pushBuffers[ctx->pushBuffer].group;
+            if(b.group != group || b.offsetCount != 1 || b.offsets[0] != ctx->pushOffset) {
+                wgpuComputePassEncoderSetBindGroup(d->encoder, SHADER_WGSL_PUSH_GROUP, group, 1, &ctx->pushOffset);
+                b = RenderPassObject::BoundSet{ group, 1, { ctx->pushOffset } };
+            }
+        }
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        ac.graphicsUse = use;
+        wgpuComputePassEncoderDispatchWorkgroupsIndirect(d->encoder, ac.buffer, offset);
     }
 
     // 디스패치마다 사용 범위가 따로라 구현이 맞춥니다(위 머리 주석).

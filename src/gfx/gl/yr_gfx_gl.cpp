@@ -309,6 +309,9 @@ namespace yr {
             { reinterpret_cast<const void*>(glad_glDrawArraysInstancedBaseInstance), "glDrawArraysInstancedBaseInstance" },
             { reinterpret_cast<const void*>(glad_glDrawElementsInstancedBaseVertexBaseInstance), "glDrawElementsInstancedBaseVertexBaseInstance" },
             { reinterpret_cast<const void*>(glad_glDispatchCompute), "glDispatchCompute" },
+            { reinterpret_cast<const void*>(glad_glDrawArraysIndirect), "glDrawArraysIndirect" },
+            { reinterpret_cast<const void*>(glad_glDrawElementsIndirect), "glDrawElementsIndirect" },
+            { reinterpret_cast<const void*>(glad_glDispatchComputeIndirect), "glDispatchComputeIndirect" },
             { reinterpret_cast<const void*>(glad_glMemoryBarrier), "glMemoryBarrier" },
             { reinterpret_cast<const void*>(glad_glBindImageTexture), "glBindImageTexture" },
             { reinterpret_cast<const void*>(glad_glShaderStorageBlockBinding), "glShaderStorageBlockBinding" },
@@ -533,7 +536,10 @@ namespace yr {
             // 메시
             uint32_t vertexStride = 0, vertexCapacity = 0, vertexCount = 0;
             uint32_t indexSize = 0, indexCapacity = 0, indexCount = 0;
-            uint32_t indexOffset = 0;   // 인덱스 영역 시작(4 바이트 정렬)
+            // 배치(spec-34 IBa): 인덱스가 버퍼 맨 앞이고 정점이 그 뒤(4 바이트 정렬)입니다. 간접 인덱스 그리기(glDrawElementsIndirect)는
+            // 인자의 firstIndex 를 요소 버퍼 바이트 0 부터 세고 묶기에 오프셋이 없어서입니다(다른 백엔드는 정점 먼저 — 묶기에 오프셋이 있음).
+            uint32_t indexOffset = 0;   // 인덱스 영역 시작. GL 은 늘 0
+            uint32_t vertexOffset = 0;  // 정점 영역 시작(인덱스가 있으면 인덱스 뒤 4 바이트 정렬, 없으면 0)
             // 유니폼 버퍼
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             uint32_t bindSize = 0;      // 동적 UBO 칸을 묶을 크기(칸 크기를 16 의 배수로, 칸 간격 이하)
@@ -541,6 +547,7 @@ namespace yr {
             // 저장 버퍼
             bool storage = false;
             bool writable = false;
+            bool indirect = false;      // 간접 인자로 읽을 수 있음(DRAW_INDIRECT·DISPATCH_INDIRECT 버퍼로 묶음, spec-34 IBa)
 
             ~BufferObject() override { releaseGpu(); }
             void releaseGpu() override {
@@ -575,16 +582,18 @@ namespace yr {
         b->indexSize = indexed ? o.indexSize : 0;
         b->indexCapacity = indexed ? o.indexCount : 0;
         const size_t vertexBytes = size_t(o.vertexStride) * o.vertexCount;
-        b->indexOffset = static_cast<uint32_t>((vertexBytes + 3) / 4 * 4);
-        const size_t size = indexed ? b->indexOffset + size_t(b->indexSize) * b->indexCapacity : vertexBytes;
+        const size_t indexBytes = size_t(b->indexSize) * b->indexCapacity;
+        b->indexOffset = 0;
+        b->vertexOffset = static_cast<uint32_t>((indexBytes + 3) / 4 * 4);
+        const size_t size = b->vertexOffset + vertexBytes;
         b->vertexCount = o.vertices ? o.vertexCount : 0;
         b->indexCount = o.indices ? o.indexCount : 0;
 
-        // 처음 내용(고정이면 필수). 정점과 인덱스를 한 덩어리로 모읍니다.
+        // 처음 내용(고정이면 필수). 인덱스와 정점을 한 덩어리로 모읍니다(인덱스 먼저 — BufferObject 의 배치).
         Array<uint8_t> bytes;
         if(o.vertices) {
             bytes.assign(size, 0);
-            std::memcpy(bytes.data(), o.vertices, vertexBytes);
+            std::memcpy(bytes.data() + b->vertexOffset, o.vertices, vertexBytes);
             if(o.indices) std::memcpy(bytes.data() + b->indexOffset, o.indices, size_t(b->indexSize) * o.indexCount);
         }
         while(glGetError() != GL_NO_ERROR) {}
@@ -613,7 +622,7 @@ namespace yr {
             || (vertexCount && !vertices) || (indexCount && !indices)) return false;
         // 내용을 통째로 바꾸므로 먼저 버립니다(드라이버가 GPU 가 읽는 옛 내용을 기다리지 않고 새 메모리를 줄 수 있음)
         glInvalidateBufferData(b->buffer);
-        if(vertexCount) glNamedBufferSubData(b->buffer, 0, GLsizeiptr(b->vertexStride) * vertexCount, vertices);
+        if(vertexCount) glNamedBufferSubData(b->buffer, b->vertexOffset, GLsizeiptr(b->vertexStride) * vertexCount, vertices);
         if(indexCount) glNamedBufferSubData(b->buffer, b->indexOffset, GLsizeiptr(b->indexSize) * indexCount, indices);
         b->vertexCount = vertexCount;
         b->indexCount = indexCount;
@@ -630,7 +639,7 @@ namespace yr {
             || (vertexCount && (vertexCount > b->vertexCount || firstVertex > b->vertexCount - vertexCount))
             || (indexCount && (indexCount > b->indexCount || firstIndex > b->indexCount - indexCount))) return false;
         // 바꾸지 않은 부분은 그대로 남아야 하므로 버리지 않고 그 범위만 씁니다(UniformBuffer::update 와 같음)
-        if(vertexCount) glNamedBufferSubData(b->buffer, GLintptr(b->vertexStride) * firstVertex, GLsizeiptr(b->vertexStride) * vertexCount, vertices);
+        if(vertexCount) glNamedBufferSubData(b->buffer, GLintptr(b->vertexOffset) + GLintptr(b->vertexStride) * firstVertex, GLsizeiptr(b->vertexStride) * vertexCount, vertices);
         if(indexCount) glNamedBufferSubData(b->buffer, GLintptr(b->indexOffset) + GLintptr(b->indexSize) * firstIndex, GLsizeiptr(b->indexSize) * indexCount, indices);
         return true;
     }
@@ -767,6 +776,7 @@ namespace yr {
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->writable = o.writable;
+        b->indirect = o.indirect;
         b->elementSize = o.size;
         const uint32_t align = ctx->gfxLimits.minStorageBufferOffsetAlignment;
         b->elementStride = o.dynamic ? (o.size + align - 1) / align * align : o.size;
@@ -2908,7 +2918,7 @@ namespace yr {
         // ---- 버퍼: 이 파이프라인의 VAO 에 같은 버퍼가 묶여 있으면 생략. 정점·인덱스는 같은 버퍼 ----
         if(m) {
             if(m->serial != po->boundVertex) {
-                glVertexArrayVertexBuffer(po->vao, 0, m->buffer, 0, GLsizei(m->vertexStride));
+                glVertexArrayVertexBuffer(po->vao, 0, m->buffer, GLintptr(m->vertexOffset), GLsizei(m->vertexStride));
                 po->boundVertex = m->serial;
             }
             if(indexed && m->serial != po->boundIndex) {
@@ -2928,6 +2938,157 @@ namespace yr {
         }
         else {
             glDrawArraysInstancedBaseInstance(po->topology, GLint(first), GLsizei(count), GLsizei(instanceCount), firstInstance);
+        }
+    }
+
+    // 간접 그리기(spec-34 IBa): draw 와 같은 기록 + glDraw*Indirect(인자 버퍼를 DRAW_INDIRECT 로 묶음). 인덱스는 버퍼 맨 앞이라 인자의
+    // firstIndex 가 그대로 맞습니다(BufferObject 의 배치).
+    void RenderPass::drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, uint32_t drawCount, uint32_t stride, const Mesh* instances) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->recording) { YR_DEBUG_ALERT("RenderPass::drawIndirect outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirect without a (matching) pipeline — is this a mistake?"); return; }
+        PipelineObject* po = p->pipeline;
+
+        // ---- 메시: 파이프라인의 흐름과 대조(정점 흐름이 있으면 메시 필수·간격 같음, 인스턴스 메시는 인덱스 없음) ----
+        BufferObject* m = mesh ? static_cast<BufferObject*>(mesh->get()) : nullptr;
+        BufferObject* inst = instances ? static_cast<BufferObject*>(instances->get()) : nullptr;
+        if((mesh && (!m || !m->isCurrent())) || (instances && (!inst || !inst->isCurrent()))) {
+            YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device");
+            return;
+        }
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirect got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        auto a = static_cast<BufferObject*>(args.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirect: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
+        if(offset % 4 || stride % 4 || stride < argSize || offset > argBytes || argBytes - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", argBytes,
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: 파이프라인이 선언한 자리마다 정해 둔 세트를 먼저 모두 검사한 뒤 묶음(검사에서 빠지면 아무것도 바꾸지 않음) ----
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray || so.layout.sampleType != po->sets[s].sampleType) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            // 이 패스의 타깃을 읽는 세트(피드백 루프 — GL 에서 정의되지 않은 동작)는 알리고 건너뜀(세트가 바뀔 때만 봄)
+            if(p->checked[s] != w.set) {
+                // 사슬 서브패스의 패스는 모든 첨부를 들지만 FBO 에 붙은 것은 그 서브패스가 쓰는 것뿐이라 그것만 봅니다
+                for(const Array<Texture>* list : { &so.textures, &so.inputAttachments }) {
+                    for(const Texture& t : *list) {
+                        bool own = p->depth && (!p->chain || p->chainDepth) && t.get() == p->depth.get();
+                        for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = (!p->chain || ((p->chainWrites >> i) & 1u)) && t.get() == p->colors[i].get();
+                        if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                    }
+                }
+                p->checked[s] = w.set;
+            }
+        }
+        BindCache& bc = ctx->bound;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = p->wanted[s];
+            const SetObject& so = *w.set;
+            // UBO: 지점 1 + s × 16 부터 정적, 이어서 동적(고른 칸을 glBindBufferRange 로)
+            uint32_t point = 1 + s * SHADER_GL_UBO_SET_STRIDE;
+            for(const UniformBuffer& u : so.uniformBuffers) {
+                auto b = static_cast<const BufferObject*>(u.get());
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != UINT32_MAX) {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, point, b->buffer);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = UINT32_MAX;
+                }
+                ++point;
+            }
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t offset = b->elementStride * w.indices[i];
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != offset) {
+                    glBindBufferRange(GL_UNIFORM_BUFFER, point, b->buffer, offset, b->bindSize);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = offset;
+                }
+                ++point;
+            }
+        }
+        // 텍스처 유닛: 파이프라인이 합친 결합 쌍마다 그 세트의 텍스처와 짝 샘플러(없으면 텍스처의 기본 샘플러)
+        for(const UnitBinding& u : po->units) {
+            const SetObject& ts = *p->wanted[u.textureSet].set;
+            auto t = static_cast<const TextureObject*>((u.input ? ts.inputAttachments : ts.textures)[u.textureIndex].get());
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : p->wanted[u.samplerSet].set->samplers[u.samplerIndex];
+            auto sm = static_cast<const SamplerObject*>(sampler.get());
+            if(bc.textures[u.unit] != t->serial) {
+                glBindTextureUnit(u.unit, t->texture);
+                bc.textures[u.unit] = t->serial;
+            }
+            if(bc.samplers[u.unit] != sm->serial) {
+                glBindSampler(u.unit, sm->sampler);
+                bc.samplers[u.unit] = sm->serial;
+            }
+        }
+        // 저장 리소스(읽기만): 파이프라인이 매긴 지점·유닛으로
+        {
+            const SetObject* sets[SHADER_SET_COUNT]{};
+            const uint32_t* indices[SHADER_SET_COUNT]{};
+            for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+                sets[s] = p->wanted[s].set;
+                indices[s] = p->wanted[s].indices;
+            }
+            po->storage.bind(po->declared, sets, indices);
+        }
+
+        // ---- push: 바뀌었으면 그림자를 통째로 올림(지점은 디바이스를 만들 때 묶음) ----
+        if(po->pushSize && ctx->pushDirty) {
+            glNamedBufferSubData(ctx->pushBuffer, 0, SHADER_PUSH_CONSTANT_MAX, ctx->pushShadow);
+            ctx->pushDirty = false;
+        }
+
+        // ---- 버퍼: 이 파이프라인의 VAO 에 같은 버퍼가 묶여 있으면 생략. 정점·인덱스는 같은 버퍼 ----
+        if(m) {
+            if(m->serial != po->boundVertex) {
+                glVertexArrayVertexBuffer(po->vao, 0, m->buffer, GLintptr(m->vertexOffset), GLsizei(m->vertexStride));
+                po->boundVertex = m->serial;
+            }
+            if(indexed && m->serial != po->boundIndex) {
+                glVertexArrayElementBuffer(po->vao, m->buffer);
+                po->boundIndex = m->serial;
+            }
+        }
+        if(inst && inst->serial != po->boundInstance) {
+            glVertexArrayVertexBuffer(po->vao, 1, inst->buffer, 0, GLsizei(inst->vertexStride));
+            po->boundInstance = inst->serial;
+        }
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, a->buffer);
+        if(indexed) {
+            const GLenum type = m->indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+            glDrawElementsIndirect(po->topology, type, reinterpret_cast<const void*>(uintptr_t(offset)));
+        }
+        else {
+            glDrawArraysIndirect(po->topology, reinterpret_cast<const void*>(uintptr_t(offset)));
         }
     }
 
@@ -3856,6 +4017,96 @@ namespace yr {
         glDispatchCompute(x, y, z);
     }
 
+    // 간접 디스패치(spec-34 IBa): dispatch 와 같은 기록 + glDispatchComputeIndirect(인자 버퍼를 DISPATCH_INDIRECT 로 묶음).
+    void ComputePass::dispatchIndirect(const StorageBuffer& args, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->recording) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect without a pipeline — is this a mistake?"); return; }
+        auto a = static_cast<BufferObject*>(args.get());
+        if(!a || !a->isCurrent()) { YR_DEBUG_ALERT("buffer handle is empty or belongs to a destroyed device"); return; }
+        if(!a->indirect) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args is not an indirect storage buffer"); return; }
+        const uint64_t argBytes = uint64_t(a->elementStride) * a->elementCount;
+        if(offset % 4 || offset > argBytes || argBytes - offset < sizeof(DispatchIndirectArgs)) {
+            YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args offset", offset, "does not fit the buffer of", argBytes, "bytes (or not 4-byte aligned)");
+            return;
+        }
+        ComputePipelineObject* po = d->pipeline;
+
+        // ---- 세트: RenderPass::draw 와 같은 규칙(먼저 모두 검사한 뒤 묶음) ----
+        bool wrote = false;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const SetObject& so = *w.set;
+            if(std::memcmp(so.layout.count, po->sets[s].count, sizeof(so.layout.count)) != 0 || so.layout.readonlyStorage != po->sets[s].readonlyStorage
+                || so.layout.storageTextureFormat != po->sets[s].storageTextureFormat || so.layout.storageTextureAccess != po->sets[s].storageTextureAccess || so.layout.storageArray != po->sets[s].storageArray || so.layout.sampleType != po->sets[s].sampleType) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            wrote = wrote || so.writesStorage;
+        }
+        BindCache& bc = ctx->bound;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!po->declared[s]) continue;
+            const RenderPassObject::WantedSet& w = d->wanted[s];
+            const SetObject& so = *w.set;
+            // UBO: 지점 1 + s × 16 부터 정적, 이어서 동적(draw 와 같음)
+            uint32_t point = 1 + s * SHADER_GL_UBO_SET_STRIDE;
+            for(const UniformBuffer& u : so.uniformBuffers) {
+                auto b = static_cast<const BufferObject*>(u.get());
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != UINT32_MAX) {
+                    glBindBufferBase(GL_UNIFORM_BUFFER, point, b->buffer);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = UINT32_MAX;
+                }
+                ++point;
+            }
+            for(size_t i = 0; i < so.dynamicUniformBuffers.size(); ++i) {
+                auto b = static_cast<const BufferObject*>(so.dynamicUniformBuffers[i].get());
+                const uint32_t offset = b->elementStride * w.indices[i];
+                if(bc.ubos[point] != b->serial || bc.uboOffsets[point] != offset) {
+                    glBindBufferRange(GL_UNIFORM_BUFFER, point, b->buffer, offset, b->bindSize);
+                    bc.ubos[point] = b->serial;
+                    bc.uboOffsets[point] = offset;
+                }
+                ++point;
+            }
+        }
+        // 텍스처 유닛: 결합 쌍마다(draw 와 같음)
+        for(const UnitBinding& u : po->units) {
+            const SetObject& ts = *d->wanted[u.textureSet].set;
+            auto t = static_cast<const TextureObject*>(ts.textures[u.textureIndex].get());
+            const Sampler& sampler = u.samplerSet == SHADER_NO_REGISTER ? t->defaultSampler : d->wanted[u.samplerSet].set->samplers[u.samplerIndex];
+            auto sm = static_cast<const SamplerObject*>(sampler.get());
+            if(bc.textures[u.unit] != t->serial) {
+                glBindTextureUnit(u.unit, t->texture);
+                bc.textures[u.unit] = t->serial;
+            }
+            if(bc.samplers[u.unit] != sm->serial) {
+                glBindSampler(u.unit, sm->sampler);
+                bc.samplers[u.unit] = sm->serial;
+            }
+        }
+        // 저장 리소스: 파이프라인이 매긴 지점·유닛으로
+        const SetObject* sets[SHADER_SET_COUNT]{};
+        const uint32_t* indices[SHADER_SET_COUNT]{};
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            sets[s] = d->wanted[s].set;
+            indices[s] = d->wanted[s].indices;
+        }
+        po->storage.bind(po->declared, sets, indices);
+
+        // ---- push: 바뀌었으면 그림자를 통째로 올림(draw 와 같음) ----
+        if(po->pushSize && ctx->pushDirty) {
+            glNamedBufferSubData(ctx->pushBuffer, 0, SHADER_PUSH_CONSTANT_MAX, ctx->pushShadow);
+            ctx->pushDirty = false;
+        }
+        d->wrote = d->wrote || wrote;
+        glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, a->buffer);
+        glDispatchComputeIndirect(GLintptr(offset));
+    }
+
     void ComputePass::memoryBarrier() {
         auto d = static_cast<ComputeData*>(state);
         if(!d->recording) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
@@ -3878,9 +4129,9 @@ namespace yr {
             recorder->record(pass);
         }
         d.recording = false;
-        // 노드 끝: 쓴 것을 뒤 노드의 읽기에(저장 버퍼·이미지, 텍스처 샘플링, 유니폼으로 읽기, 복사·읽기 절의 버퍼·텍스처 복사)
+        // 노드 끝: 쓴 것을 뒤 노드의 읽기에(저장 버퍼·이미지, 텍스처 샘플링, 유니폼으로 읽기, 복사·읽기 절의 버퍼·텍스처 복사, 간접 인자 — spec-34 IBa)
         if(d.wrote) glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT
-            | GL_BUFFER_UPDATE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT);
+            | GL_BUFFER_UPDATE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
     }
 
     // =====================================================================
@@ -4380,6 +4631,12 @@ namespace yr {
         auto b = static_cast<const BufferObject*>(mesh.get());
         if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
         return b->indexCapacity ? b->indexOffset : 0;
+    }
+
+    uint32_t GfxLowLevel::getVertexOffset(const Mesh& mesh) {
+        auto b = static_cast<const BufferObject*>(mesh.get());
+        if(!b || !b->isCurrent()) { YR_DEBUG_ALERT("empty or stale Mesh handle"); return 0; }
+        return b->vertexOffset;
     }
 
     GLuint GfxLowLevel::getTexture(const Texture& texture) {

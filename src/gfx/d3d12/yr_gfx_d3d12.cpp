@@ -733,6 +733,9 @@ namespace yr {
                 ReadbackResult meta;                       // data 를 뺀 결과(크기·포맷)
             };
             ID3D12GraphicsCommandList* readbackList{};     // DIRECT. 요청마다 열고 바로 내므로 하나를 계속 씀
+            /// 간접 인자 하나짜리 명령 서명(spec-34 IBa): 0 정점 그리기 · 1 인덱스 그리기 · 2 디스패치. 간격은 인자 구조체 크기.
+            /// 간접 용도 저장 버퍼를 처음 만들 때(tick) 만듭니다. 루트 인자를 바꾸지 않으므로 루트 서명 없이 만듭니다.
+            ID3D12CommandSignature* indirectSignatures[3]{};
             Array<ReadbackStaging> freeStaging;      // 다시 쓸 중간 버퍼(링)
             Array<PendingReadback> readbacks;        // 요청 순서
 
@@ -800,6 +803,7 @@ namespace yr {
                     p.lost = true;
                 }
                 release(readbackList);
+                for(ID3D12CommandSignature*& sig : indirectSignatures) release(sig);
                 for(ID3D12CommandAllocator* a : gq.freeAllocators) a->Release();   // 읽기 명령 할당자(유휴라 다 돌아와 있음)
                 gq.freeAllocators.clear();
                 rootSignatures.destroy();
@@ -1444,6 +1448,7 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음(UAV)
+            bool indirect = false;          // 저장 버퍼: 간접 인자로 읽을 수 있음(ExecuteIndirect, spec-34 IBa)
             Array<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
 
             ~BufferObject() override { releaseGpu(); }
@@ -1945,10 +1950,38 @@ namespace yr {
             return {};
         }
 
+        // 간접 인자: 명령 서명 셋을 처음 한 번 만듦(인자 버퍼 자체는 보통 버퍼 — 고정이면 COMMON 에서 INDIRECT_ARGUMENT 로 암묵 승격,
+        // 갱신 가능이면 UPLOAD 힙이라 늘 GENERIC_READ 이고 이것이 INDIRECT_ARGUMENT 를 품음)
+        if(o.indirect && !ctx->indirectSignatures[0]) {
+            constexpr D3D12_INDIRECT_ARGUMENT_TYPE TYPES[3] = { D3D12_INDIRECT_ARGUMENT_TYPE_DRAW, D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED,
+                D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH };
+            constexpr UINT STRIDES[3] = { sizeof(DrawIndirectArgs), sizeof(DrawIndexedIndirectArgs), sizeof(DispatchIndirectArgs) };
+            static_assert(sizeof(DrawIndirectArgs) == sizeof(D3D12_DRAW_ARGUMENTS) && sizeof(DrawIndexedIndirectArgs) == sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)
+                && sizeof(DispatchIndirectArgs) == sizeof(D3D12_DISPATCH_ARGUMENTS), "indirect argument layouts must match D3D12");
+            ID3D12CommandSignature* made[3]{};
+            HRESULT hr = S_OK;
+            for(uint32_t i = 0; i < 3 && SUCCEEDED(hr); ++i) {
+                D3D12_INDIRECT_ARGUMENT_DESC arg{};
+                arg.Type = TYPES[i];
+                D3D12_COMMAND_SIGNATURE_DESC desc{};
+                desc.ByteStride = STRIDES[i];
+                desc.NumArgumentDescs = 1;
+                desc.pArgumentDescs = &arg;
+                hr = ctx->device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&made[i]));
+            }
+            if(FAILED(hr)) {
+                for(ID3D12CommandSignature*& sig : made) release(sig);
+                detail::setGfxResult(toResult(hr), hr);
+                return {};
+            }
+            for(uint32_t i = 0; i < 3; ++i) ctx->indirectSignatures[i] = made[i];
+        }
+
         auto b = makeUnique<BufferObject>();
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->writable = o.writable;
+        b->indirect = o.indirect;
         b->elementSize = o.size;
         b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT) : o.size);
         b->elementCount = o.count;
@@ -4902,6 +4935,170 @@ namespace yr {
         else p->list->DrawInstanced(count, instanceCount, first, firstInstance);
     }
 
+    // 간접 그리기(spec-34 IBa): ExecuteIndirect(명령 서명 = 인자 꼴, 최대 수 = drawCount). 인자 버퍼 상태는 패스 노드가 따로 옮기지 않습니다 —
+    // 노드 사이 버퍼는 COMMON 이고(컴퓨트 노드가 끝에서 되돌림·목록 끝 쇠퇴) 첫 간접 읽기가 INDIRECT_ARGUMENT 로 암묵 승격합니다.
+    // 그래서 같은 노드에서 같은 버퍼를 세트(셰이더 읽기)로도 먼저 읽으면 승격된 읽기 상태와 맞지 않습니다(yr_gfx_pass.h 계약).
+    void RenderPass::drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, uint32_t drawCount, uint32_t stride, const Mesh* instances) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->list) { YR_DEBUG_ALERT("RenderPass::drawIndirect outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirect without a (matching) pipeline — is this a mistake?"); return; }
+        const PipelineObject* po = p->pipeline;
+        if(po->cullAll) return;   // Culling::ALL: draw 와 같음
+
+        // ---- 메시: draw 와 같은 대조 ----
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirect got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirect: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        if(offset % 4 || stride % 4 || stride < argSize || offset > a->size || a->size - offset < uint64_t(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", a->size,
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: draw 와 같음 ----
+        const RootSignatureEntry* r = po->root;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const ShaderSetLayout& want = r->sets[s];
+            if(std::memcmp(w.set->layout.count, want.count, sizeof(want.count)) != 0 || w.set->layout.readonlyStorage != want.readonlyStorage
+                || w.set->layout.storageTextureFormat != want.storageTextureFormat || w.set->layout.storageTextureAccess != want.storageTextureAccess || w.set->layout.storageArray != want.storageArray || w.set->layout.sampleType != want.sampleType) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+            SetObject::Variant variant{};
+            const SetObject::Variant* v = &variant;
+            const HRESULT hr = w.set->current(&variant);
+            if(FAILED(hr)) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<long>(hr));
+                return;
+            }
+            RenderPassObject::BoundSet& b = p->bound[s];
+            const RootSignatureEntry::SetParams& rp = r->params[s];
+            const bool sameSet = b.set == w.set;
+            if(!sameSet) {
+                for(const Array<Texture>* list : { &w.set->textures, &w.set->inputAttachments }) {
+                    for(const Texture& t : *list) {
+                        bool own = p->depth && (!p->chain || p->chainDepth) && t.get() == p->depth.get();
+                        for(uint32_t i = 0; i < p->colorCount && !own; ++i) {
+                            own = p->colors[i] && (!p->chain || ((p->chainWrites >> i) & 1u)) && t.get() == p->colors[i].get();
+                        }
+                        if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                    }
+                }
+            }
+            if(rp.table >= 0 && (!sameSet || b.tableBlock != v->range.block || b.tableStart != v->range.start)) {
+                p->list->SetGraphicsRootDescriptorTable(static_cast<UINT>(rp.table), ctx->cbvSrvGpu.gpu(v->range, 0));
+                b.tableBlock = v->range.block;
+                b.tableStart = v->range.start;
+            }
+            if(rp.samplerTable >= 0 && !sameSet) {
+                DescriptorRing& ring = ctx->samplerRing;
+                uint32_t start = 0;
+                if(!p->samplerTables.find(w.set, &start)) {
+                    const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                    std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
+                    if(ctx->pool) lock.lock();
+                    if(!p->used) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    while(!ring.allocate(n, p->serial, &start)) {
+                        if(p->used || ring.spans.empty() || ring.spans.front().serial == p->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
+                            YR_DEBUG_ALERT("sampler descriptor ring is full", p->used ? "during parallel recording" : "within one recording");
+                            return;
+                        }
+                        ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    }
+                    if(lock.owns_lock()) lock.unlock();
+                    D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
+                    UINT ones[std::size(sources)]{};
+                    if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
+                    for(uint32_t i = 0; i < n; ++i) {
+                        sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
+                        ones[i] = 1;
+                    }
+                    const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
+                    const UINT dstCount = n;
+                    ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    p->samplerTables.remember(w.set, start);
+                }
+                p->list->SetGraphicsRootDescriptorTable(static_cast<UINT>(rp.samplerTable), ring.gpuAt(start));
+            }
+            const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
+            for(uint32_t i = 0; i < w.offsetCount; ++i) {
+                auto u = static_cast<BufferObject*>(i < nu ? w.set->dynamicUniformBuffers[i].get() : w.set->dynamicStorageBuffers[i - nu].get());
+                BufferCopy& c = u->copies[u->fixed ? 0 : u->current];
+                const D3D12_GPU_VIRTUAL_ADDRESS address = c.resource->GetGPUVirtualAddress() + w.offsets[i];
+                if(!sameSet || b.dynamicCount <= i || b.dynamic[i] != address) {
+                    if(i < nu) p->list->SetGraphicsRootConstantBufferView(static_cast<UINT>(rp.firstDynamic) + i, address);
+                    else p->list->SetGraphicsRootShaderResourceView(static_cast<UINT>(rp.firstDynamicStorage) + (i - nu), address);
+                    b.dynamic[i] = address;
+                }
+                p->markUsed(c.graphicsUse);
+            }
+            b.dynamicCount = w.offsetCount;
+            b.set = w.set;
+            p->markUsed(w.set->graphicsUse);
+            for(AccelObject* ao : w.set->accelObjects) p->markUsed(ao->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+        }
+
+        // ---- 버퍼: draw 와 같음 + 인자 버퍼(갱신 가능이면 지금 사본) ----
+        if(m) {
+            BufferCopy* mc = &m->copies[m->fixed ? 0 : m->current];
+            const D3D12_GPU_VIRTUAL_ADDRESS address = mc->resource->GetGPUVirtualAddress();
+            if(address != p->boundVertex) {
+                const D3D12_VERTEX_BUFFER_VIEW view{ address, m->vertexStride * m->vertexCapacity, m->vertexStride };
+                p->list->IASetVertexBuffers(0, 1, &view);
+                p->boundVertex = address;
+            }
+            if(indexed && address != p->boundIndex) {
+                const D3D12_INDEX_BUFFER_VIEW view{ address + m->indexOffset, m->indexSize * m->indexCapacity,
+                    m->indexSize == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT };
+                p->list->IASetIndexBuffer(&view);
+                p->boundIndex = address;
+            }
+            p->markUsed(m->graphicsUse);
+            p->markUsed(mc->graphicsUse);
+        }
+        if(inst) {
+            BufferCopy* ic = &inst->copies[inst->fixed ? 0 : inst->current];
+            const D3D12_GPU_VIRTUAL_ADDRESS address = ic->resource->GetGPUVirtualAddress();
+            if(address != p->boundInstance) {
+                const D3D12_VERTEX_BUFFER_VIEW view{ address, inst->vertexStride * inst->vertexCapacity, inst->vertexStride };
+                p->list->IASetVertexBuffers(1, 1, &view);
+                p->boundInstance = address;
+            }
+            p->markUsed(inst->graphicsUse);
+            p->markUsed(ic->graphicsUse);
+        }
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        p->markUsed(a->graphicsUse);
+        p->markUsed(ac.graphicsUse);
+        p->list->ExecuteIndirect(ctx->indirectSignatures[indexed ? 1 : 0], drawCount, ac.resource, offset, nullptr, 0);
+    }
+
 #if YR_GPU_PROFILE
     // GPU 측정 구간(spec-29 GT ②a): 기록 중인 명령 목록에 시각 질의
     void RenderPass::beginGpuScope(const char* name) {
@@ -6148,6 +6345,130 @@ namespace yr {
         }
         d->flushBuilds();   // 모은 빌드는 이 디스패치 앞(도는 순서 = 부른 순서)
         d->cmd->Dispatch(x, y, z);
+    }
+
+    // 간접 디스패치(spec-34 IBa): 고정 인자 버퍼는 이 노드가 따라가는 상태(states)에서 INDIRECT_ARGUMENT 로 명시 전이하고 노드 끝에 COMMON 으로
+    // 되돌립니다(세트의 저장 리소스와 같은 길 — 같은 노드에서 세트로도 묶어도 상태가 맞음). 갱신 가능 인자는 UPLOAD 힙(늘 GENERIC_READ)이라 그대로.
+    void ComputePass::dispatchIndirect(const StorageBuffer& args, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect without a pipeline — is this a mistake?"); return; }
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
+        if(!a->indirect) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args is not an indirect storage buffer"); return; }
+        if(offset % 4 || offset > a->size || a->size - offset < sizeof(DispatchIndirectArgs)) {
+            YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args offset", offset, "does not fit the buffer of", a->size, "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: dispatch 와 같음(묶기 전에 저장 리소스 상태를 맞춤) + 인자 버퍼 상태 ----
+        const RootSignatureEntry* r = d->pipeline->root;
+        Array<D3D12_RESOURCE_BARRIER> barriers;
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            const ShaderSetLayout& want = r->sets[s];
+            if(std::memcmp(w.set->layout.count, want.count, sizeof(want.count)) != 0 || w.set->layout.readonlyStorage != want.readonlyStorage
+                || w.set->layout.storageTextureFormat != want.storageTextureFormat || w.set->layout.storageTextureAccess != want.storageTextureAccess || w.set->layout.storageArray != want.storageArray || w.set->layout.sampleType != want.sampleType) {
+                YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout");
+                return;
+            }
+        }
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            for(const SetObject::StorageUse& u : d->wanted[s].set->storageUses) {
+                auto it = yr::findIf(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == u.resource; });
+                const D3D12_RESOURCE_STATES now = it == d->states.end() ? D3D12_RESOURCE_STATE_COMMON : it->state;
+                if(now == u.state) continue;
+                barriers.pushBack(layoutTransitionBarrier(u.resource, now, u.state));
+                if(it == d->states.end()) d->states.pushBack(u);
+                else it->state = u.state;
+            }
+        }
+        if(a->fixed) {
+            auto it = yr::findIf(d->states.begin(), d->states.end(), [&](const SetObject::StorageUse& e) { return e.resource == ac.resource; });
+            const D3D12_RESOURCE_STATES now = it == d->states.end() ? D3D12_RESOURCE_STATE_COMMON : it->state;
+            if(now != D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT) {
+                barriers.pushBack(layoutTransitionBarrier(ac.resource, now, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT));
+                if(it == d->states.end()) d->states.pushBack({ ac.resource, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT });
+                else it->state = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+            }
+        }
+        if(!barriers.empty()) d->cmd->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+
+        for(uint32_t s = 0; s < SHADER_SET_COUNT; ++s) {
+            if(!r->declared[s]) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            SetObject::Variant v{};
+            const HRESULT hr = w.set->current(&v);
+            if(FAILED(hr)) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<long>(hr));
+                return;
+            }
+            RenderPassObject::BoundSet& b = d->bound[s];
+            const RootSignatureEntry::SetParams& rp = r->params[s];
+            const bool sameSet = b.set == w.set;
+            if(rp.table >= 0 && (!sameSet || b.tableBlock != v.range.block || b.tableStart != v.range.start)) {
+                d->cmd->SetComputeRootDescriptorTable(static_cast<UINT>(rp.table), ctx->cbvSrvGpu.gpu(v.range, 0));
+                b.tableBlock = v.range.block;
+                b.tableStart = v.range.start;
+            }
+            if(rp.samplerTable >= 0 && !sameSet) {
+                DescriptorRing& ring = ctx->samplerRing;
+                uint32_t start = 0;
+                if(!d->samplerTables.find(w.set, &start)) {
+                    const uint32_t n = static_cast<uint32_t>(w.set->samplers.size());
+                    std::unique_lock<std::mutex> lock(ctx->samplerMutex, std::defer_lock);
+                    if(ctx->pool) lock.lock();
+                    if(!d->parallelJob) ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    while(!ring.allocate(n, d->serial, &start)) {
+                        if(d->parallelJob || ring.spans.empty() || ring.spans.front().serial == d->serial || !ctx->gq.waitFor(ring.spans.front().serial)) {
+                            YR_DEBUG_ALERT("sampler descriptor ring is full", d->parallelJob ? "during parallel recording" : "within one recording");
+                            return;
+                        }
+                        ring.reclaim([](uint64_t serial) { return ctx->gq.isDone(serial); });
+                    }
+                    if(lock.owns_lock()) lock.unlock();
+                    D3D12_CPU_DESCRIPTOR_HANDLE sources[D3D12_COMMONSHADER_SAMPLER_SLOT_COUNT * SHADER_SET_COUNT]{};
+                    UINT ones[std::size(sources)]{};
+                    if(n > std::size(sources)) { YR_DEBUG_ALERT("too many samplers in a set:", n); return; }
+                    for(uint32_t i = 0; i < n; ++i) {
+                        sources[i] = ctx->samplerCpu.cpu(static_cast<const SamplerObject*>(w.set->samplers[i].get())->descriptor, 0);
+                        ones[i] = 1;
+                    }
+                    const D3D12_CPU_DESCRIPTOR_HANDLE dst = ring.cpuAt(start);
+                    const UINT dstCount = n;
+                    ctx->device->CopyDescriptors(1, &dst, &dstCount, n, sources, ones, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    d->samplerTables.remember(w.set, start);
+                }
+                d->cmd->SetComputeRootDescriptorTable(static_cast<UINT>(rp.samplerTable), ring.gpuAt(start));
+            }
+            const uint32_t nu = static_cast<uint32_t>(w.set->dynamicUniformBuffers.size());
+            const bool storageReadOnly = (w.set->layout.readonlyStorage & 2u) != 0;
+            for(uint32_t i = 0; i < w.offsetCount; ++i) {
+                auto u = static_cast<BufferObject*>(i < nu ? w.set->dynamicUniformBuffers[i].get() : w.set->dynamicStorageBuffers[i - nu].get());
+                BufferCopy& c = u->copies[u->fixed ? 0 : u->current];
+                const D3D12_GPU_VIRTUAL_ADDRESS address = c.resource->GetGPUVirtualAddress() + w.offsets[i];
+                if(!sameSet || b.dynamicCount <= i || b.dynamic[i] != address) {
+                    if(i < nu) d->cmd->SetComputeRootConstantBufferView(static_cast<UINT>(rp.firstDynamic) + i, address);
+                    else if(storageReadOnly) d->cmd->SetComputeRootShaderResourceView(static_cast<UINT>(rp.firstDynamicStorage) + (i - nu), address);
+                    else d->cmd->SetComputeRootUnorderedAccessView(static_cast<UINT>(rp.firstDynamicStorage) + (i - nu), address);
+                    b.dynamic[i] = address;
+                }
+                d->markUsed(c.graphicsUse);
+            }
+            b.dynamicCount = w.offsetCount;
+            b.set = w.set;
+            d->markUsed(w.set->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) d->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* ao : w.set->accelObjects) d->markUsed(ao->graphicsUse);
+        }
+        d->flushBuilds();   // 모은 빌드는 이 디스패치 앞(dispatch 와 같음)
+        d->markUsed(a->graphicsUse);
+        d->markUsed(ac.graphicsUse);
+        d->cmd->ExecuteIndirect(ctx->indirectSignatures[2], 1, ac.resource, offset, nullptr, 0);
     }
 
     void ComputePass::memoryBarrier() {

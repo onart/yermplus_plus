@@ -1,0 +1,26 @@
+#version 450
+#pragma yr_backends(vulkan, gl, d3d11, d3d12, webgpu)
+// dispatchindirect 블록(spec-34 IBa)의 인자 쓰기: 간접 인자 버퍼(uint 12 개)에 GPU 가 인자를 씁니다.
+//   [0, 4)  0xDEADBEEF(다른 칸 — offset 이 틀리면 엉뚱한 수를 읽음)
+//   [4, 8)  DispatchIndirectArgs(groups.xyz) + 0xDEADBEEF   → dispatchIndirect(args, 16)
+//   [8, 12) DrawIndirectArgs(draw.xyzw)                       → drawIndirect(nullptr, args, 32)
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Args { uint v[]; } args;
+
+layout(push_constant) uniform Push {
+    uvec4 groups;
+    uvec4 draw;
+} pc;
+
+void main() {
+    for (int i = 0; i < 4; ++i) { args.v[i] = 0xDEADBEEFu; }
+    args.v[4] = pc.groups.x;
+    args.v[5] = pc.groups.y;
+    args.v[6] = pc.groups.z;
+    args.v[7] = 0xDEADBEEFu;
+    args.v[8] = pc.draw.x;
+    args.v[9] = pc.draw.y;
+    args.v[10] = pc.draw.z;
+    args.v[11] = pc.draw.w;
+}

@@ -2184,6 +2184,7 @@ namespace yr {
             uint32_t elementSize = 0, elementStride = 0, elementCount = 0;
             bool dynamic = false;
             bool writable = false;          // 저장 버퍼: 셰이더가 쓰는 자리에 묶을 수 있음
+            bool indirect = false;          // 저장 버퍼: 간접 인자로 읽을 수 있음(INDIRECT_BUFFER 용도, spec-34 IBa)
             Array<uint8_t> shadow;    // 갱신 가능 버퍼(메시 포함)의 최신 내용. 사본을 바꿀 때 통째로 옮깁니다
         };
 
@@ -2323,7 +2324,8 @@ namespace yr {
                 u.releases.pushBack(b);
                 b.srcAccessMask = 0;   // 획득 쪽에서는 무시됨
                 b.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT
-                    | VK_ACCESS_SHADER_WRITE_BIT;   // 쓰는 저장 버퍼(컴퓨트가 덮어씀)
+                    | VK_ACCESS_SHADER_WRITE_BIT    // 쓰는 저장 버퍼(컴퓨트가 덮어씀)
+                    | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;   // 간접 인자 저장 버퍼(처음 내용)
                 u.acquireBuffers.pushBack(b);
             }
 
@@ -2356,10 +2358,11 @@ namespace yr {
                 mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
                 mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
                 mb.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT
-                    | VK_ACCESS_SHADER_WRITE_BIT;   // 쓰는 저장 버퍼·저장 텍스처(컴퓨트가 덮어씀 — 쓰기 뒤 쓰기)
+                    | VK_ACCESS_SHADER_WRITE_BIT    // 쓰는 저장 버퍼·저장 텍스처(컴퓨트가 덮어씀 — 쓰기 뒤 쓰기)
+                    | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;   // 간접 인자 저장 버퍼(처음 내용)
                 vkCmdPipelineBarrier(u.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-                        | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                        | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
                     1, &mb, 0, nullptr, 0, nullptr);
             }
             VkResult r = vkEndCommandBuffer(u.cmd);
@@ -2431,8 +2434,8 @@ namespace yr {
                     r = vkBeginCommandBuffer(graphicsCmd, &bi);
                     if(r == VK_SUCCESS) {
                         vkCmdPipelineBarrier(graphicsCmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                            VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-                                | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
+                            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+                                | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
                             static_cast<uint32_t>(u.acquireBuffers.size()), u.acquireBuffers.data(),
                             static_cast<uint32_t>(u.acquireImages.size()), u.acquireImages.data());
                         r = vkEndCommandBuffer(graphicsCmd);
@@ -2887,6 +2890,7 @@ namespace yr {
         b->fixed = o.fixed;
         b->dynamic = o.dynamic;
         b->writable = o.writable;
+        b->indirect = o.indirect;
         b->elementSize = o.size;
         b->elementStride = static_cast<uint32_t>(o.dynamic ? alignUp(o.size, ctx->gfxLimits.minStorageBufferOffsetAlignment) : o.size);
         b->elementCount = o.count;
@@ -2896,7 +2900,8 @@ namespace yr {
             return {};
         }
         b->usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-            | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+            | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (o.fixed ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0)
+            | (o.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0);
 
         // 처음 내용: initialData 는 칸 사이 틈 없이 size × count 바이트. 없으면 0(고정이면 0 을 올림).
         Array<uint8_t> zeros;
@@ -5971,6 +5976,114 @@ namespace yr {
         else vkCmdDraw(p->cmd, count, instanceCount, first, firstInstance);
     }
 
+    void RenderPass::drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset, uint32_t drawCount, uint32_t stride, const Mesh* instances) {
+        auto p = static_cast<RenderPassObject*>(get());
+        if(!p || !p->cmd) { YR_DEBUG_ALERT("RenderPass::drawIndirect outside recording"); return; }
+        if(!p->pipeline) { YR_DEBUG_ALERT("RenderPass::drawIndirect without a (matching) pipeline — is this a mistake?"); return; }
+        const PipelineObject* po = p->pipeline;
+
+        // ---- 메시: draw 와 같은 대조 ----
+        BufferObject* m = nullptr;
+        BufferObject* inst = nullptr;
+        if(mesh && !(m = liveBuffer(mesh->get()))) return;
+        if(instances && !(inst = liveBuffer(instances->get()))) return;
+        if((m && m->vertexStride == 0) || (inst && inst->vertexStride == 0)) { YR_DEBUG_ALERT("RenderPass::drawIndirect got a buffer that is not a mesh"); return; }
+        if(po->vertexStride && !m) { YR_DEBUG_ALERT("the pipeline reads vertices but the mesh is null"); return; }
+        if(m && po->vertexStride && m->vertexStride != po->vertexStride) {
+            YR_DEBUG_ALERT("mesh vertex stride", m->vertexStride, "differs from the pipeline's", po->vertexStride);
+            return;
+        }
+        if(po->instanceStride && !inst) { YR_DEBUG_ALERT("the pipeline reads instance data but the instance mesh is null"); return; }
+        if(inst && !po->instanceStride) { YR_DEBUG_ALERT("instance mesh given but the pipeline has no instance stream — is this a mistake?"); return; }
+        if(inst && (inst->indexSize || inst->vertexStride != po->instanceStride)) {
+            YR_DEBUG_ALERT("instance mesh must have no indices and the pipeline's instance stride", po->instanceStride);
+            return;
+        }
+
+        // ---- 인자: 간접 용도 저장 버퍼, 4 바이트 정렬, 읽을 범위가 버퍼 안(값은 보지 않음) ----
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
+        if(!a->indirect) { YR_DEBUG_ALERT("RenderPass::drawIndirect: args is not an indirect storage buffer"); return; }
+        const bool indexed = m && m->indexSize;
+        const uint32_t argSize = indexed ? uint32_t(sizeof(DrawIndexedIndirectArgs)) : uint32_t(sizeof(DrawIndirectArgs));
+        if(stride == 0) stride = argSize;
+        if(drawCount != 1) { YR_DEBUG_ALERT("RenderPass::drawIndirect: drawCount", drawCount, "is not supported yet (only 1)"); return; }
+        if(offset % 4 || stride % 4 || stride < argSize || offset > a->size || a->size - offset < VkDeviceSize(stride) * (drawCount - 1) + argSize) {
+            YR_DEBUG_ALERT("RenderPass::drawIndirect: args range", offset, "+", drawCount, "x", stride, "does not fit the buffer of", uint64_t(a->size),
+                "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: draw 와 같음 ----
+        const LayoutCache::PipelineLayoutEntry* l = po->layout;
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->sets[s]->bindingCount == 0) continue;
+            RenderPassObject::WantedSet& w = p->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout"); return; }
+            VkDescriptorSet vs{};
+            const VkResult r = w.set->current(&vs);
+            if(r != VK_SUCCESS) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<int>(r));
+                return;
+            }
+            RenderPassObject::BoundSet& b = p->bound[s];
+            bool compatible = b.layout == l;
+            if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
+                compatible = yr::equal(l->sets, l->sets + s + 1, b.layout->sets);
+            }
+            if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
+                || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
+                for(const Texture& t : w.set->textures) {
+                    bool own = p->depth && t.get() == p->depth.get();
+                    for(uint32_t i = 0; i < p->colorCount && !own; ++i) own = t.get() == p->colors[i].get();
+                    if(own) { YR_DEBUG_ALERT("set", s, "reads a target of the pass being recorded"); return; }
+                }
+                vkCmdBindDescriptorSets(p->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, l->layout, s, 1, &vs, w.offsetCount, w.offsets);
+                b.set = vs;
+                b.layout = l;
+                b.offsetCount = w.offsetCount;
+                std::memcpy(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount);
+                for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
+                    if(p->bound[k].layout != l) p->bound[k].layout = nullptr;
+                }
+            }
+            p->markUsed(w.set->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) p->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* ao : w.set->accelObjects) p->markUsed(ao->graphicsUse);
+        }
+
+        // ---- 버퍼: draw 와 같음 + 인자 버퍼(갱신 가능이면 지금 사본) ----
+        const VkDeviceSize zero = 0;
+        if(m) {
+            BufferCopy* mc = &m->copies[m->fixed ? 0 : m->current];
+            if(mc->buffer != p->boundVertex) {
+                vkCmdBindVertexBuffers(p->cmd, 0, 1, &mc->buffer, &zero);
+                p->boundVertex = mc->buffer;
+            }
+            if(indexed && mc->buffer != p->boundIndex) {
+                vkCmdBindIndexBuffer(p->cmd, mc->buffer, m->indexOffset, m->indexSize == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+                p->boundIndex = mc->buffer;
+            }
+            p->markUsed(m->graphicsUse);
+            p->markUsed(mc->graphicsUse);
+        }
+        if(inst) {
+            BufferCopy* ic = &inst->copies[inst->fixed ? 0 : inst->current];
+            if(ic->buffer != p->boundInstance) {
+                vkCmdBindVertexBuffers(p->cmd, 1, 1, &ic->buffer, &zero);
+                p->boundInstance = ic->buffer;
+            }
+            p->markUsed(inst->graphicsUse);
+            p->markUsed(ic->graphicsUse);
+        }
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        p->markUsed(a->graphicsUse);
+        p->markUsed(ac.graphicsUse);
+        if(indexed) vkCmdDrawIndexedIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+        else vkCmdDrawIndirect(p->cmd, ac.buffer, offset, drawCount, stride);
+    }
+
 #if YR_GPU_PROFILE
     void RenderPass::beginGpuScope(const char* name) {
         auto rp = static_cast<RenderPassObject*>(get());
@@ -8274,6 +8387,61 @@ namespace yr {
         vkCmdDispatch(d->cmd, x, y, z);
     }
 
+    void ComputePass::dispatchIndirect(const StorageBuffer& args, uint32_t offset) {
+        auto d = static_cast<ComputeData*>(state);
+        if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect outside recording"); return; }
+        if(!d->pipeline) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect without a pipeline — is this a mistake?"); return; }
+        BufferObject* a = liveBuffer(args.get());
+        if(!a) return;
+        if(!a->indirect) { YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args is not an indirect storage buffer"); return; }
+        if(offset % 4 || offset > a->size || a->size - offset < sizeof(DispatchIndirectArgs)) {
+            YR_DEBUG_ALERT("ComputePass::dispatchIndirect: args offset", offset, "does not fit the buffer of", uint64_t(a->size), "bytes (or not 4-byte aligned)");
+            return;
+        }
+
+        // ---- 세트: dispatch 와 같음 ----
+        const LayoutCache::PipelineLayoutEntry* l = d->pipeline->layout;
+        bool wrote = false;
+        for(uint32_t s = 0; s < l->setCount; ++s) {
+            if(l->sets[s]->bindingCount == 0) continue;
+            RenderPassObject::WantedSet& w = d->wanted[s];
+            if(!w.set) { YR_DEBUG_ALERT("the pipeline uses set", s, "but no set is bound there"); return; }
+            if(w.set->layout != l->sets[s]) { YR_DEBUG_ALERT("set", s, "does not match the pipeline's set layout"); return; }
+            VkDescriptorSet vs{};
+            const VkResult r = w.set->current(&vs);
+            if(r != VK_SUCCESS) {
+                LOGWITH("Failed to prepare a descriptor set variant:", static_cast<int>(r));
+                return;
+            }
+            RenderPassObject::BoundSet& b = d->bound[s];
+            bool compatible = b.layout == l;
+            if(!compatible && b.layout && b.layout->pushSize == l->pushSize && b.layout->stages == l->stages && s < b.layout->setCount) {
+                compatible = yr::equal(l->sets, l->sets + s + 1, b.layout->sets);
+            }
+            if(!compatible || b.set != vs || b.offsetCount != w.offsetCount
+                || std::memcmp(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount) != 0) {
+                vkCmdBindDescriptorSets(d->cmd, VK_PIPELINE_BIND_POINT_COMPUTE, l->layout, s, 1, &vs, w.offsetCount, w.offsets);
+                b.set = vs;
+                b.layout = l;
+                b.offsetCount = w.offsetCount;
+                std::memcpy(b.offsets, w.offsets, sizeof(uint32_t) * w.offsetCount);
+                for(uint32_t k = s + 1; k < SHADER_SET_COUNT; ++k) {
+                    if(d->bound[k].layout != l) d->bound[k].layout = nullptr;
+                }
+            }
+            d->markUsed(w.set->graphicsUse);
+            for(const BufferObject* u : w.set->updatable) d->markUsed(const_cast<BufferObject*>(u)->copies[u->current].graphicsUse);
+            for(AccelObject* ao : w.set->accelObjects) d->markUsed(ao->graphicsUse);
+            wrote = wrote || w.set->writesStorage;
+        }
+        d->wrote = d->wrote || wrote;
+        d->flushBuilds();   // 모은 빌드는 이 디스패치 앞(dispatch 와 같음)
+        BufferCopy& ac = a->copies[a->fixed ? 0 : a->current];
+        d->markUsed(a->graphicsUse);
+        d->markUsed(ac.graphicsUse);
+        vkCmdDispatchIndirect(d->cmd, ac.buffer, offset);
+    }
+
     void ComputePass::memoryBarrier() {
         auto d = static_cast<ComputeData*>(state);
         if(!d->cmd) { YR_DEBUG_ALERT("ComputePass::memoryBarrier outside recording"); return; }
@@ -8415,9 +8583,10 @@ namespace yr {
             detail::gpuProfileLabelBegin(cmd, d->profileName, GpuProfileKind::COMPUTE);
 #endif
 
-            // 시작 배리어: 앞선 셰이더 단계 뒤에 컴퓨트(읽기 뒤 쓰기는 실행 순서만)
+            // 시작 배리어: 앞선 셰이더 단계·간접 인자 읽기 뒤에 컴퓨트(읽기 뒤 쓰기는 실행 순서만)
             vkCmdPipelineBarrier(cmd,
-                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                    | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
 
             // 기록 콜백
@@ -8445,14 +8614,15 @@ namespace yr {
                         | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &mb, 0, nullptr, 0, nullptr);
             }
 
-            // 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기에(쓰기 뒤 쓰기 포함)
+            // 끝 배리어: 셰이더 쓰기를 뒤 노드의 셰이더 읽기·쓰기와 간접 인자 읽기(그리기·디스패치, spec-34 IBa)에(쓰기 뒤 쓰기 포함)
             if(d->wrote) {
                 VkMemoryBarrier mb{};
                 mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
                 mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-                mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                        | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     0, 1, &mb, 0, nullptr, 0, nullptr);
             }
 #if YR_GPU_PROFILE

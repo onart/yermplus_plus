@@ -152,6 +152,16 @@ namespace yr {
         /// 파이프라인이 쓰는 세트 자리에 정한 세트가 없거나 레이아웃이 다르면 알리고 건너뜁니다.
         void draw(const Mesh* mesh, uint32_t first = 0, uint32_t count = 0,
                   const Mesh* instances = nullptr, uint32_t firstInstance = 0, uint32_t instanceCount = 1);
+        /// 간접 그리기(spec-34 IBa): 범위·인스턴스 수를 저장 버퍼 args(StorageBufferCreationOptions::indirect)의 바이트 offset 에서 읽습니다.
+        /// mesh 에 인덱스가 있으면 DrawIndexedIndirectArgs, 없거나 널 메시면 DrawIndirectArgs 입니다. 메시·세트·파이프라인 검사는 draw 와 같고,
+        /// 인자 값(범위)은 엔진이 보지 않습니다(GPU 가 쓴 값이라) — 메시를 넘는 범위는 백엔드마다 결과가 다릅니다. drawCount 개를 stride 바이트
+        /// 간격으로 읽고(0 은 구조체 크기), 지금은 drawCount 1 만 됩니다(넘으면 알리고 건너뜀, IBb 가 넓힘). 인자의 firstInstance 는 0 이어야
+        /// 합니다(IBb 의 기능 질의 전까지). offset 은 4 의 배수이고, 동적 버퍼는 칸 간격(GfxLimits::minStorageBufferOffsetAlignment 로 올린 칸
+        /// 크기) × 칸 번호를 더해 칸을 고릅니다. args 가 간접 용도가 아니거나 범위를 넘으면 알리고 건너뜁니다. 간접이 없는 백엔드(GLES 3.0·WebGL2
+        /// — 저장 버퍼가 없음)는 알리고 건너뜁니다. 같은 패스 노드에서 args 를 세트(셰이더 읽기)로도 읽지 않습니다(D3D12 는 노드 안에서 버퍼
+        /// 상태를 따라가지 않고 첫 접근의 암묵 승격에 맡겨, 셰이더 읽기로 먼저 승격되면 간접 읽기 상태가 맞지 않음).
+        void drawIndirect(const Mesh* mesh, const StorageBuffer& args, uint32_t offset = 0, uint32_t drawCount = 1, uint32_t stride = 0,
+                          const Mesh* instances = nullptr);
         /// 요소 하나를 위 원시 함수들로 풀어 기록합니다(DrawItem 주석의 규칙).
         void record(const DrawItem& item);
         /// GPU 측정 구간(spec-29 GT, 기록 중에만). 같은 패스 안에서 begin·end 짝으로, 겹쳐 열 수 있습니다(안쪽부터 닫음). 이름은 측정 줄에
@@ -454,6 +464,10 @@ namespace yr {
         /// 작업 묶음(셰이더의 local_size) x × y × z 개. 축마다 장치 한도를 넘거나 0 이면 알리고 건너뜁니다.
         /// 파이프라인을 묶기 전이거나 쓰는 세트 자리에 정한 세트가 없으면 알리고 건너뜁니다.
         void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
+        /// 간접 디스패치(spec-34 IBa): 작업 묶음 수를 저장 버퍼 args(간접 용도)의 바이트 offset 에서 DispatchIndirectArgs 로 읽습니다.
+        /// 세트·파이프라인 검사는 dispatch 와 같고, 인자 값은 엔진이 보지 않습니다(0 이면 아무것도 돌지 않음, 장치 한도를 넘는 값은 정해지지 않음).
+        /// offset 은 4 의 배수. args 는 앞 노드(또는 CPU)가 쓴 것이어야 합니다 — 이 노드 안에서 쓴 것은 memoryBarrier 를 쳐도 보장되지 않습니다(D3D12 상태 넘김이 노드 끝에만 있음).
+        void dispatchIndirect(const StorageBuffer& args, uint32_t offset = 0);
         /// 앞 디스패치들의 저장 리소스 쓰기를 뒤 디스패치가 보게 합니다(위 위험 절). 가속 구조 빌드(build)도 같은 규칙입니다: 앞에서 빌드한
         /// BLAS 를 뒤 TLAS 빌드가 읽거나, 빌드 결과를 뒤 디스패치가 읽으면 그 사이에 부릅니다.
         void memoryBarrier();

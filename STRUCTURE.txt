@@ -370,6 +370,12 @@ node COMPUTE
   sym   src/core/yr_gfx_pass.h ComputePass ComputeRecorder ComputeGraph
   sym   src/gfx/*/yr_gfx_*.cpp ComputePass::* ComputeGraph::* ComputeData::* ComputePipeline::* StorageBuffer::* Graphics::createComputePipeline Graphics::createStorageBuffer *ComputePipeline*
 
+node INDIRECT
+  what  간접 그리기·디스패치(spec-34 IBa: 인자 구조체·간접 용도 저장 버퍼·drawIndirect·dispatchIndirect) — 코드는 COMPUTE·백엔드 핵심 안에 섞임
+  needs COMPUTE GFX_VULKAN GFX_D3D12 GFX_D3D11 GFX_GL GFX_GLES_COMMON GFX_WEBGPU
+  sym   src/core/yr_gfx_resource.h DrawIndirectArgs DrawIndexedIndirectArgs DispatchIndirectArgs
+  test  gpu/drawindirect gpu/dispatchindirect unit/indirectargs
+
 node STORAGE_TEXTURE
   what  저장 텍스처(G10: 밉·배열·3D 쓰기) — 코드는 백엔드 핵심 함수 안에 섞임
   needs COMPUTE GFX_VULKAN GFX_D3D12 GFX_D3D11 GFX_GL GFX_GLES_COMMON GFX_WEBGPU

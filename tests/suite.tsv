@@ -61,6 +61,8 @@ gpu	rtmaskperf	1920x1080	1729	0	0	0	-	-	perf,noref	측정(Release) — 그림은
 gpu	storagearray	448x256	-	0	0	0	-	-	-	-
 gpu	storagecopy	-	3	0	0	0	-	-	-	-
 gpu	setdisturb	-	-	0	0	0	-	-	-	-
+gpu	drawindirect	-	-	0	0	0	-	-	-	-
+gpu	dispatchindirect	-	-	0	0	0	-	-	-	-
 gpu	intformat	-	3	0	0	0	-	-	-	-
 gpu	limits	-	-	0	0	0	-	-	-	-
 gpu	temporal	256x144	9	0	0	0	-	-	-	-
@@ -125,6 +127,7 @@ unit	raymask	-	-	-	-	-	-	-	-	-
 unit	sharedptr	-	-	-	-	-	-	-	-	-
 unit	stage	-	-	-	-	-	-	-	-	-
 unit	storagetex	-	-	-	-	-	-	tools/yr_shaderc	-	셰이더 도구를 시험함
+unit	indirectargs	-	-	-	-	-	-	-	-	-
 unit	tensor	-	-	-	-	-	-	-	-	-
 unit	containers	-	-	-	-	-	-	-	-	바탕 CONTAINERS 자기 시험(contract, spec-23 §2-7)
 unit	ownership	-	-	-	-	-	-	-	-	바탕 OWNERSHIP 자기 시험(contract, spec-23 §2-7)

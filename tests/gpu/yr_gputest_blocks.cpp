@@ -45,6 +45,8 @@ namespace yr {
     GpuTestBlock* createStorageArrayBlock();
     GpuTestBlock* createSetDisturbBlock();
     GpuTestBlock* createStorageCopyBlock();
+    GpuTestBlock* createDrawIndirectBlock();
+    GpuTestBlock* createDispatchIndirectBlock();
     GpuTestBlock* createIntFormatBlock();
     GpuTestBlock* createLimitsBlock();
     GpuTestBlock* createTemporalBlock();
@@ -117,6 +119,8 @@ namespace yr {
         { "storagearray", "G10a storage texture 2D array (image2DArray) + per-mip binding (storageTextureMips) + same-texture mip chain (2x2 max), sampled whole by the capture pass; refusal paths (cube storage, mip out of range, array/non-array mismatch); size 448x256 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageArrayBlock },
         { "setdisturb", "Vulkan descriptor-set disturbance: layout A (set 0 storage) -> layout B (set 0 empty, set 1) -> A again, in a compute node and a draw pass; three bands red/green/blue + counts Vulkan validation errors (must be 0; STORAGE_BUFFER backends)", createSetDisturbBlock },
         { "storagecopy", "G10b storage texture copy/readback per (layer, mip) and 3D z slice (TransferPass::copy layer/mip, createCopyTarget mip): 2D array 3 layers x 4 mips, sub-rectangle, TEXTURE target, 3D 16^3 x 2 mips; direct readback paths and refusals; capture 3 (STORAGE_TEXTURE backends; GLES/WebGL check the UNSUPPORTED path)", createStorageCopyBlock },
+        { "drawindirect", "IBa indirect draw from CPU-written args equals the direct draw byte for byte (left half direct, right half indirect): null mesh, indexed mesh with firstIndex/vertexOffset, instance mesh, dynamic updatable args slot; refusals (non-indirect buffer, drawCount 2) draw nothing; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDrawIndirectBlock },
+        { "dispatchindirect", "IBa GPU-written indirect args across nodes: compute node writes dispatch and draw args, next compute node dispatchIndirect marks a 64x64 grid, capture pass shows the grid and drawIndirect bars; exact expected image; size 640x360 (STORAGE_BUFFER backends; GLES/WebGL check the UNSUPPORTED path)", createDispatchIndirectBlock },
         { "intformat", "G10c integer formats R32_UINT/R32_SINT/RG32_UINT: integer clears and shader writes to color targets, texelFetch of uploaded integer textures (utexture2D/itexture2D), integer storage images (write-only and r32ui read_write), copy/readback with values past 2^24; refusals (integer blend, filtering default sampler, sample type mismatch, chain, MSAA); capture 3", createIntFormatBlock },
         { "limits", "spec-19 device limits (Graphics::limits): prints every field, checks spec minimums and that each limit is the refusal edge (uniform/storage binding and total, texture 2D/3D/layers, target width, TLAS instances, sample masks)", createLimitsBlock },
         { "temporal", "RT4a temporal base: depth prepass surface + motion kind (octahedral normal/roughness/metallic, motion in physical pixels) against CPU motion of a moving ortho camera and a moving/rotating DYNAMIC quad (prevModel), zero motion with jitter on a still scene and jitter visible at edges, TemporalHistory valid sequence; capture 9, size >= 256x144", createTemporalBlock },

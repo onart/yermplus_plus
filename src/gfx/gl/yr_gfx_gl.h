@@ -50,12 +50,15 @@ namespace yr {
         static void forgetState(ComputePass& pass);
 
         // ---- 리소스 ----------------------------------------------------------------------------------
-        /// 버퍼 이름. 메시는 정점 영역 뒤에 인덱스 영역이 같은 버퍼에 있습니다(getIndexOffset). 갱신 가능 버퍼도 이름은 하나입니다(SubData 갱신).
+        /// 버퍼 이름. 메시는 인덱스 영역(맨 앞, getIndexOffset 은 늘 0) 뒤에 정점 영역이 같은 버퍼에 있습니다(getVertexOffset — 간접 인덱스
+        /// 그리기가 firstIndex 를 버퍼 바이트 0 부터 세기 때문, spec-34 IBa). 갱신 가능 버퍼도 이름은 하나입니다(SubData 갱신).
         static GLuint getBuffer(const Mesh& mesh);
         static GLuint getBuffer(const UniformBuffer& buffer);
         static GLuint getBuffer(const StorageBuffer& buffer);
         /// 메시 버퍼 안 인덱스 영역의 시작 바이트. 인덱스가 없으면 0.
         static uint32_t getIndexOffset(const Mesh& mesh);
+        /// 메시 버퍼 안 정점 영역의 시작 바이트(인덱스가 있으면 인덱스 뒤 4 바이트 정렬, 없으면 0).
+        static uint32_t getVertexOffset(const Mesh& mesh);
         static GLuint getTexture(const Texture& texture);
         static GLuint getSampler(const Sampler& sampler);
         static GLuint getProgram(const Pipeline& pipeline);

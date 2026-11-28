@@ -831,8 +831,37 @@ namespace yr {
         /// true 면 initialData 를 한 번 올리고 CPU 가 바꾸지 않습니다. false 면 update 로 바꿉니다(UniformBuffer 와 같은 링 사본).
         /// writable 과 함께 false 일 수 없습니다(UNSUPPORTED, GfxReason::WRITABLE_UPDATE).
         bool fixed = true;
+        /// 간접 인자(RenderPass::drawIndirect·ComputePass::dispatchIndirect 의 args)로 읽을 수 있는가(spec-34 IBa). 내용은 아래 인자
+        /// 구조체(DrawIndirectArgs 등)를 이어 놓은 것이고, 컴퓨트가 쓰면(writable·fixed) 그 노드 끝에서, CPU 가 쓰면(fixed = false) 다음
+        /// 제출부터 간접 읽기에 보입니다. 한 노드 안에서 쓰고 바로 간접으로 읽는 길은 없습니다(쓰는 노드와 읽는 노드를 나눔).
+        bool indirect = false;
         /// 처음 내용(size × count 바이트). nullptr 이면 0 으로 시작합니다.
         const void* initialData = nullptr;
+    };
+
+    /// 간접 그리기 인자 하나(인덱스 없는 메시·널 메시, 16 바이트). Vulkan·D3D·GL·WebGPU 의 공통 배치 그대로입니다(spec-34 IBa).
+    /// 셰이더가 쓸 때는 uint 넷을 같은 순서로 씁니다. 번호에 시작 값이 더해지는지는 DrawItem 주석과 같습니다.
+    struct DrawIndirectArgs {
+        uint32_t vertexCount = 0;
+        uint32_t instanceCount = 0;
+        uint32_t firstVertex = 0;
+        uint32_t firstInstance = 0;
+    };
+
+    /// 간접 그리기 인자 하나(인덱스 메시, 20 바이트). vertexOffset 은 인덱스 값에 더하는 정점 번호입니다.
+    struct DrawIndexedIndirectArgs {
+        uint32_t indexCount = 0;
+        uint32_t instanceCount = 0;
+        uint32_t firstIndex = 0;
+        int32_t vertexOffset = 0;
+        uint32_t firstInstance = 0;
+    };
+
+    /// 간접 디스패치 인자 하나(작업 묶음 수, 12 바이트).
+    struct DispatchIndirectArgs {
+        uint32_t x = 0;
+        uint32_t y = 0;
+        uint32_t z = 0;
     };
 
     class StorageBuffer : public detail::GfxHandle<StorageBuffer> {
