@@ -1,10 +1,10 @@
 # testrec=1	test=gpu/os2dperf	platform=win	config=Debug
 # size=640x360	frames=641	tol=0	depth_tol=0
-# allow=0	suite=eeeff6e5f1d9	own=fee313b68f62	tree=0c80bef9e9198e90c240581edff47c394505b797
-# commit=c1e9ed170a6146d7dc82d5bee2671fe57a8da79b	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-28T17:00:32	build_s=msvc_vulkan:0,msvc_d3d11:2,msvc_d3d12:2,msvc_gl3:2,cov_vulkan:4,cov_d3d11:3,cov_d3d12:3,cov_gl3:3	mut=-
+# allow=0	suite=eeeff6e5f1d9	own=fee313b68f62	tree=b82ae63313872f7e545b0f3a5d4b84f243298ce5
+# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T18:14:55	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0	mut=-
 backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
-vulkan	os2dperf_vulkan_f641	pass	0,0	8825,8718	0	same	cc461398cf746bcb	ref	-	-	new	0c80bef9e919	c1e9ed170a61+	2026-11-28
-d3d11	os2dperf_d3d11_f641	pass	0,0	7991,7987	0	same	cc461398cf746bcb	noref:same	0	0	new	0c80bef9e919	c1e9ed170a61+	2026-11-28
-d3d12	os2dperf_d3d12_f641	pass	0,0	19670,19391	0	same	cc461398cf746bcb	noref:same	0	0	new	0c80bef9e919	c1e9ed170a61+	2026-11-28
-gl3	os2dperf_opengl3_f641	pass	0,0	6815,6743	0	same	cc461398cf746bcb	noref:same	0	0	new	0c80bef9e919	c1e9ed170a61+	2026-11-28
+vulkan	os2dperf_vulkan_f641	pass	0,0	8518,8359	0	same	cc461398cf746bcb	ref	-	-	same	b82ae6331387	d9be0aca796b+	2026-11-28
+d3d11	os2dperf_d3d11_f641	pass	0,0	8042,8010	0	same	cc461398cf746bcb	noref:same	0	0	same	b82ae6331387	d9be0aca796b+	2026-11-28
+d3d12	os2dperf_d3d12_f641	pass	0,0	20026,19109	0	same	cc461398cf746bcb	noref:same	0	0	same	b82ae6331387	d9be0aca796b+	2026-11-28
+gl3	os2dperf_opengl3_f641	pass	0,0	6902,7052	0	same	cc461398cf746bcb	noref:same	0	0	same	b82ae6331387	d9be0aca796b+	2026-11-28

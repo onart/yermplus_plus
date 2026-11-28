@@ -1,21 +1,22 @@
-# testrec_trust=1	platform=win	tree=0c80bef9e9198e90c240581edff47c394505b797	commit=c1e9ed170a6146d7dc82d5bee2671fe57a8da79b
-# dirty=1	date=2026-11-28T17:02:28
+# testrec_trust=1	platform=win	tree=b82ae63313872f7e545b0f3a5d4b84f243298ce5	commit=d9be0aca796bbfdd7613377478cc3423c73f2b84
+# dirty=1	date=2026-11-28T18:16:47
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
 gpu/pattern	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
 gpu/shadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
-gpu/sprite	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/shape2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/polyline2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/spriteanim	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/nineslice	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/os2dperf	ran	0c80bef9e919	c1e9ed170a61+	2026-11-28	-	이 트리에서 돎
-gpu/camera2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/tilemap	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/tileasset	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/gradient2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/scissor2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/mask2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-gpu/glyph	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/sprite	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/shape2d	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/polyline2d	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/spriteanim	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/nineslice	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/os2dperf	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/camera2d	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/tilemap	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/tileasset	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/gradient2d	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/scissor2d	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/mask2d	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/hl_lit	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+gpu/glyph	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
 gpu/ktx2	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
@@ -27,7 +28,7 @@ gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
 gpu/deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
 gpu/deferred_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
+gpu/ui	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/debugparam	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_debugparam.cpp
 gpu/litreset	stale	-	-	-	-	기록 없음(줄 넣은 커밋 405cace)
@@ -91,9 +92,10 @@ unit/bigint	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← sr
 unit/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 NINE_SLICE ← src/scene/yr_nine_slice.cpp 외 4
 unit/camera2d	deferred	f5dc7fccded0	c4ca71330246+	2026-11-28	c1e9ed170a61+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 c1e9ed170a61+)
 unit/nineslice	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 NINE_SLICE ← src/scene/yr_nine_slice.cpp 외 5
-unit/mask2d	trusted	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	닿는 노드 안 바뀜
-unit/gradient2d	stale	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 4
-unit/tilemap	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 4
+unit/mask2d	stale	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.cpp 외 3
+unit/hl_tiles	ran	b82ae6331387	d9be0aca796b+	2026-11-28	-	이 트리에서 돎
+unit/gradient2d	stale	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.cpp 외 4
+unit/tilemap	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.cpp 외 4
 unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 19
 unit/bitflags	deferred	a072c10e68b1	427f03c210c7	2026-11-18	c1e9ed170a61+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 c1e9ed170a61+)
 unit/const_divisor	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1

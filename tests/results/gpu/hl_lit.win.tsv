@@ -1,0 +1,10 @@
+# testrec=1	test=gpu/hl_lit	platform=win	config=Debug
+# size=640x360	frames=10	tol=1	depth_tol=0
+# allow=0	suite=b9908c25cf4a	own=6e9f69b0fec4	tree=b82ae63313872f7e545b0f3a5d4b84f243298ce5
+# commit=d9be0aca796bbfdd7613377478cc3423c73f2b84	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T18:22:48	build_s=msvc_vulkan:0,msvc_d3d11:0,msvc_d3d12:0,msvc_gl3:0,cov_vulkan:17,cov_d3d11:12,cov_d3d12:13,cov_gl3:13	mut=-
+backend	image	result	exit	time_ms	alerts	det	hash	vs_ref	max	over	baseline	tree	commit	date
+vulkan	hl_lit_vulkan_f10	pass	0,0	128,131	9	same	d1b5147058731354	ref	-	-	same	b82ae6331387	d9be0aca796b+	2026-11-28
+d3d11	hl_lit_d3d11_f10	pass	0,0	118,118	9	same	d1b5147058731354	same	0	0	same	b82ae6331387	d9be0aca796b+	2026-11-28
+d3d12	hl_lit_d3d12_f10	pass	0,0	136,137	9	same	d1b5147058731354	same	0	0	same	b82ae6331387	d9be0aca796b+	2026-11-28
+gl3	hl_lit_opengl3_f10	pass	0,0	114,115	9	same	d1b5147058731354	same	0	0	same	b82ae6331387	d9be0aca796b+	2026-11-28
