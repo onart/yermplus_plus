@@ -1,0 +1,344 @@
+// 타일맵의 그리기 부분(TileMaterial·TileChunkBatch·TileMapRenderer, yr_tile_map.h). 데이터 부분은 yr_tile_map_data.cpp.
+#include "yr_tile_map.h"
+#include "../core/yr_gfx.h"
+#include "../core/yr_log.h"
+
+#include "../core/yr_algorithm.h"
+#include <cstring>
+
+namespace yr {
+    static_assert(sizeof(vec4) == 16, "TileMaterial 블록은 vec4 가 16B 라고 봄");
+
+    // ---------------------------------------------------------------- TileMaterial
+
+    bool TileMaterial::create(const SpritePipeline& pipeline, SpriteMode mode_) {
+        if (!pipeline.isCreated()) { YR_DEBUG_ALERT("TileMaterial::create: 만들지 않은 SpritePipeline"); return false; }
+        if (mode_ != SpriteMode::SOLID && mode_ != SpriteMode::BLENDED) {
+            YR_DEBUG_ALERT("TileMaterial::create: 모르는 모드", static_cast<uint32_t>(mode_));
+            return false;
+        }
+        UniformBuffer ub = block;
+        if (!ub) {
+            UniformBufferCreationOptions uo;
+            uo.size = sizeof(Block);
+            uo.initialData = &data;
+            ub = Graphics::createUniformBuffer(uo);
+        }
+        ShaderResourceSet s;
+        if (ub) {
+            const UniformBuffer* ubs[1] = { &ub };
+            const Texture* ts[1] = { texture ? &texture : &pipeline.white };
+            const Sampler* ss[1] = { &sampler };
+            ShaderResourceSetCreationOptions o;
+            o.shader = &pipeline.tileFragment;
+            o.set = 2;
+            o.uniformBuffers = ubs;
+            o.uniformBufferCount = 1;
+            o.textures = ts;
+            o.textureCount = 1;
+            o.samplers = ss;
+            o.samplerCount = sampler ? 1 : 0;
+            s = Graphics::createShaderResourceSet(o);
+        }
+        if (!s) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("TileMaterial::create: 블록 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+
+        // 인스턴스 꼴(TileChunkBatch::update 가 쓰는 것): u16 넷을 정수로.
+        const VertexAttribute attributes[1] = {
+            { 0, 0, 4, VertexType::U16, false },
+        };
+        PipelineCreationOptions po;
+        po.instanceAttributes = attributes;
+        po.instanceAttributeCount = 1;
+        po.instanceStride = TileChunkBatch::INSTANCE_STRIDE;
+        po.vertexShader = &pipeline.tileVertex;
+        po.fragmentShader = &pipeline.tileFragment;
+        po.topology = Topology::TRIANGLE_STRIP;
+        po.cullMode = Culling::NONE;
+        po.depthStencil.depthTest = false;
+        po.depthStencil.depthWrite = false;
+        po.alphaBlend[0] = mode_ == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        if (!setPass(pipeline.pass(), po)) { return false; }
+        block = ub;
+        white = pipeline.white;
+        shader = pipeline.tileFragment;
+        mode = mode_;
+        setSet(s);
+        return true;
+    }
+
+    bool TileMaterial::upload() {
+        if (!block) { return true; }
+        return block.update(&data);
+    }
+
+    bool TileMaterial::setColor(const vec4& c) {
+        data.color = c;
+        return upload();
+    }
+
+    bool TileMaterial::setTexture(const Texture* texture_, const Sampler* sampler_) {
+        texture = texture_ ? *texture_ : Texture();
+        sampler = sampler_ ? *sampler_ : Sampler();
+        if (!block) { return true; }
+        return rebuildSet();
+    }
+
+    bool TileMaterial::rebuildSet() {
+        const UniformBuffer* ubs[1] = { &block };
+        const Texture* ts[1] = { texture ? &texture : &white };
+        const Sampler* ss[1] = { &sampler };
+        ShaderResourceSetCreationOptions o;
+        o.shader = &shader;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        o.textures = ts;
+        o.textureCount = 1;
+        o.samplers = ss;
+        o.samplerCount = sampler ? 1 : 0;
+        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
+        if (!s) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("TileMaterial::setTexture: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        setSet(s);
+        return true;
+    }
+
+    bool TileMaterial::setGrid(const TileSet& set, const vec2& cellSize, const vec2& origin) {
+        if (!set.tileCount()) { YR_DEBUG_ALERT("TileMaterial::setGrid: 격자 없는 타일셋"); return false; }
+        const float tw = float(set.textureWidth()), th = float(set.textureHeight());
+        data.grid = vec4(cellSize.x, cellSize.y, origin.x, origin.y);
+        data.atlas = vec4(float(set.margin()) / tw, float(set.margin()) / th,
+                          float(set.tileWidth() + set.spacing()) / tw, float(set.tileHeight() + set.spacing()) / th);
+        data.atlas2 = vec4(float(set.tileWidth()) / tw, float(set.tileHeight()) / th, float(set.columns()), 0.0f);
+        for (uint32_t a = 0; a < ANIM_VECTORS * 4; ++a) { data.anim[a] = a < set.animationCount() ? set.animationTile(a) : 0u; }
+        return upload();
+    }
+
+    bool TileMaterial::setAnimationTiles(const uint16_t* tiles, uint32_t n) {
+        if (n && !tiles) { YR_DEBUG_ALERT("TileMaterial::setAnimationTiles: nullptr", n); return false; }
+        if (n > TileSet::MAX_ANIMATIONS) { YR_DEBUG_ALERT("TileMaterial::setAnimationTiles: 너무 많음", n); return false; }
+        bool changed = false;
+        for (uint32_t a = 0; a < n; ++a) {
+            if (data.anim[a] != tiles[a]) { data.anim[a] = tiles[a]; changed = true; }
+        }
+        return changed ? upload() : true;
+    }
+
+    // ---------------------------------------------------------------- TileChunkBatch
+
+    bool TileChunkBatch::update(const TileLayer& layer, uint32_t chunk, const vec2& cellSize, const vec2& origin) {
+        if (chunk >= layer.chunkCount()) { YR_DEBUG_ALERT("TileChunkBatch::update: 청크 범위 밖", chunk); return false; }
+        const uint32_t n = layer.chunkSize();
+        const uint32_t ky = chunk / layer.chunksX(), kx = chunk - ky * layer.chunksX();
+        const uint32_t x0 = kx * n, y0 = ky * n;
+        const uint32_t x1 = yr::min(x0 + n, layer.width()), y1 = yr::min(y0 + n, layer.height());
+
+        // 1. 빈 칸이 아닌 칸을 인스턴스 꼴로(행 우선 = 넣은 순서 = 그리는 순서).
+        const TileSet* set = layer.tileSet();
+        staging.clear();
+        uint32_t count = 0;
+        bool reported = false;
+        if (set) {
+            staging.reserve(size_t(x1 - x0) * (y1 - y0) * 4);
+            const TileCell* cells = layer.cells();
+            for (uint32_t y = y0; y < y1; ++y) {
+                for (uint32_t x = x0; x < x1; ++x) {
+                    const TileCell c = cells[size_t(y) * layer.width() + x];
+                    if (!c.tile) { continue; }
+                    if (c.tile > set->tileCount()) {
+                        if (!reported) { YR_DEBUG_ALERT("TileChunkBatch::update: 타일셋 범위 밖 번호(뺌)", c.tile, x, y); reported = true; }
+                        continue;
+                    }
+                    const uint32_t a = set->animationOf(c.tile);
+                    const uint16_t w = uint16_t((c.flags & 7u) | (a == TileSet::NONE ? 0u : (a + 1u) << 8));
+                    staging.pushBack(uint16_t(x));
+                    staging.pushBack(uint16_t(y));
+                    staging.pushBack(c.tile);
+                    staging.pushBack(w);
+                    ++count;
+                }
+            }
+        }
+
+        // 2. 메시: 용량 안이면 갱신, 넘치면 두 배로 새로(NineSliceBatch 와 같음).
+        Mesh m = instances;
+        uint32_t cap = instanceCapacity;
+        if (count > cap || !m) {   // 빈 묶음도 메시는 있어야 함
+            cap = yr::max(yr::max(count, 1u), cap * 2);
+            MeshCreationOptions mo;
+            mo.vertexCount = cap;
+            mo.vertexStride = INSTANCE_STRIDE;
+            mo.fixed = false;
+            m = Graphics::createMesh(mo);
+            if (!m) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                    YR_DEBUG_ALERT("TileChunkBatch::update: 메시를 만들지 못함", cap, static_cast<uint32_t>(Graphics::lastResult()));
+                }
+                return false;
+            }
+        }
+        static const uint16_t EMPTY[4] = {};
+        if (!m.update(count ? staging.data() : EMPTY, count)) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("TileChunkBatch::update: 메시를 갱신하지 못함", count, static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        instances = m;
+        instanceCapacity = cap;
+        instanceCount = count;
+        localBounds = AABB2D(vec2(origin.x + float(x0) * cellSize.x, origin.y + float(y0) * cellSize.y),
+                             vec2(origin.x + float(x1) * cellSize.x, origin.y + float(y1) * cellSize.y));
+        return true;
+    }
+
+    SceneGeometry TileChunkBatch::geometry() const {
+        SceneGeometry g;
+        g.instances = instances;
+        g.count = 4;
+        g.instanceCount = instanceCount;
+        return g;
+    }
+
+    void TileChunkBatch::apply(RenderItem2DBase* item) const {
+        if (!item) { YR_DEBUG_ALERT("TileChunkBatch::apply: nullptr"); return; }
+        item->setGeometry(geometry());
+        if (!localBounds.isEmpty()) { item->setLocalAABB(localBounds); }
+    }
+
+    // ---------------------------------------------------------------- TileMapRenderer
+
+    bool TileMapRenderer::build(const SpritePipeline& pipeline, SpriteMode mode) {
+        const uint32_t layers = map.layerCount();
+        uint32_t total = 0;
+        for (uint32_t l = 0; l < layers; ++l) { total += map.layer(l).chunkCount(); }
+
+        // 1. 새로 만듦(실패하면 버리고 이전 것 그대로).
+        UniquePtr<TileMaterial[]> mats = makeUnique<TileMaterial[]>(yr::max(layers, 1u));
+        UniquePtr<TileChunkBatch[]> bats = makeUnique<TileChunkBatch[]>(yr::max(total, 1u));
+        UniquePtr<RenderItem2D<>[]> its = makeUnique<RenderItem2D<>[]>(yr::max(total, 1u));
+        Array<LayerState> st;
+        st.resize(layers);
+        uint32_t first = 0;
+        for (uint32_t l = 0; l < layers; ++l) {
+            const TileLayer& layer = map.layer(l);
+            TileMaterial& mat = mats[l];
+            if (!mat.create(pipeline, mode)) { return false; }
+            if (l < states.size() && materials) {   // 이전 텍스처·색을 옮김
+                const TileMaterial& old = materials[l];
+                if (!mat.setColor(old.getColor())) { return false; }
+                if (old.texture && !mat.setTexture(&old.texture, old.sampler ? &old.sampler : nullptr)) { return false; }
+            }
+            if (layer.tileSet() && !mat.setGrid(*layer.tileSet(), map.getCellSize(), map.getOrigin())) { return false; }
+            LayerState& s = st[l];
+            s.firstItem = first;
+            s.width = layer.width();
+            s.height = layer.height();
+            s.chunkSize = layer.chunkSize();
+            s.set = layer.tileSet();
+            s.animTiles.clear();
+            for (uint32_t k = 0; k < layer.chunkCount(); ++k) {
+                TileChunkBatch& b = bats[first + k];
+                if (!b.update(layer, k, map.getCellSize(), map.getOrigin())) { return false; }
+                RenderItem2D<>& it = its[first + k];
+                b.apply(&it);
+                it.setMaterial(&mat);
+                it.setSortPriority(layer.getSortPriority());
+            }
+            first += layer.chunkCount();
+        }
+
+        // 2. 바꿔 넣고 더러움을 지움.
+        itemArray = static_cast<UniquePtr<RenderItem2D<>[]>&&>(its);
+        batches = static_cast<UniquePtr<TileChunkBatch[]>&&>(bats);
+        materials = static_cast<UniquePtr<TileMaterial[]>&&>(mats);
+        states = static_cast<Array<LayerState>&&>(st);
+        totalItems = total;
+        builtCell = map.getCellSize();
+        builtOrigin = map.getOrigin();
+        built = true;
+        for (uint32_t l = 0; l < layers; ++l) {
+            TileLayer& layer = map.layer(l);
+            for (uint32_t k = 0; k < layer.chunkCount(); ++k) { layer.clearChunkDirty(k); }
+        }
+        return refresh();
+    }
+
+    bool TileMapRenderer::refresh() {
+        if (!built) { return false; }
+        const uint32_t layers = map.layerCount();
+        if (layers != states.size()) { YR_DEBUG_ALERT("TileMapRenderer::refresh: 층 수가 build 때와 다름(build 를 다시)"); return false; }
+        const vec2 cs = map.getCellSize(), org = map.getOrigin();
+        const bool gridChanged = cs.x != builtCell.x || cs.y != builtCell.y || org.x != builtOrigin.x || org.y != builtOrigin.y;
+        bool ok = true;
+        for (uint32_t l = 0; l < layers; ++l) {
+            TileLayer& layer = map.layer(l);
+            LayerState& s = states[l];
+            if (layer.width() != s.width || layer.height() != s.height || layer.chunkSize() != s.chunkSize) {
+                YR_DEBUG_ALERT("TileMapRenderer::refresh: 층 크기가 build 때와 다름(build 를 다시)", l);
+                return false;
+            }
+            TileMaterial& mat = materials[l];
+            const TileSet* set = layer.tileSet();
+            if (set != s.set || gridChanged) {
+                if (set && !mat.setGrid(*set, cs, org)) { ok = false; }
+                s.set = set;
+                s.animTiles.clear();
+                if (gridChanged) { layer.markAllDirty(); }
+            }
+            // 애니: 표 번호마다 지금 번호, 바뀐 것이 있을 때만 올림.
+            if (set && set->animationCount()) {
+                const uint32_t n = set->animationCount();
+                if (s.animTiles.size() != n) { s.animTiles.clear(); s.animTiles.resize(n, uint16_t(0)); }
+                bool changed = false;
+                for (uint32_t a = 0; a < n; ++a) {
+                    const uint16_t t = set->animatedTile(a, map.getTime());
+                    if (s.animTiles[a] != t) { s.animTiles[a] = t; changed = true; }
+                }
+                if (changed && !mat.setAnimationTiles(s.animTiles.data(), n)) { ok = false; }
+            }
+            // 더러운 청크·우선순위.
+            for (uint32_t k = 0; k < layer.chunkCount(); ++k) {
+                RenderItem2D<>& it = itemArray[s.firstItem + k];
+                it.setSortPriority(layer.getSortPriority());
+                if (!layer.dirtyChunkCount() || !layer.isChunkDirty(k)) { continue; }
+                TileChunkBatch& b = batches[s.firstItem + k];
+                if (!b.update(layer, k, cs, org)) { ok = false; continue; }
+                b.apply(&it);
+                layer.clearChunkDirty(k);
+            }
+        }
+        builtCell = cs;
+        builtOrigin = org;
+        return ok;
+    }
+
+    bool TileMapRenderer::tick(uint64_t dtNs) {
+        map.advance(dtNs);
+        return refresh();
+    }
+
+    RenderItem2D<>* TileMapRenderer::layerItems(uint32_t layer) noexcept {
+        if (!built || layer >= states.size()) { return nullptr; }
+        return &itemArray[states[layer].firstItem];
+    }
+
+    TileMaterial* TileMapRenderer::material(uint32_t layer) noexcept {
+        if (!built || layer >= states.size()) { return nullptr; }
+        return &materials[layer];
+    }
+
+    const TileChunkBatch* TileMapRenderer::batch(uint32_t item) const noexcept {
+        if (!built || item >= totalItems) { return nullptr; }
+        return &batches[item];
+    }
+}

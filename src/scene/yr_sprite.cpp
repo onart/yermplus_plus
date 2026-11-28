@@ -15,6 +15,8 @@
 #include "sprite/polygon_vert_yrsh.h"
 #include "sprite/polygon_frag_yrsh.h"
 #include "sprite/nine_slice_vert_yrsh.h"
+#include "sprite/tile_vert_yrsh.h"
+#include "sprite/tile_frag_yrsh.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -28,7 +30,7 @@ namespace yr {
             if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
             kind = k;
         }
-        const struct { const uint8_t* data; size_t size; } sources[13] = {
+        const struct { const uint8_t* data; size_t size; } sources[15] = {
             { sprite_vert_yrsh, sprite_vert_yrsh_size },
             { sprite_frag_yrsh, sprite_frag_yrsh_size },
             { glyph_vert_yrsh, glyph_vert_yrsh_size },
@@ -42,10 +44,12 @@ namespace yr {
             { polygon_vert_yrsh, polygon_vert_yrsh_size },
             { polygon_frag_yrsh, polygon_frag_yrsh_size },
             { nine_slice_vert_yrsh, nine_slice_vert_yrsh_size },
+            { tile_vert_yrsh, tile_vert_yrsh_size },
+            { tile_frag_yrsh, tile_frag_yrsh_size },
         };
-        ShaderModule modules[13];
+        ShaderModule modules[15];
         bool ok = true;
-        for (uint32_t i = 0; i < 13 && ok; ++i) {
+        for (uint32_t i = 0; i < 15 && ok; ++i) {
             ShaderModuleCreationOptions so;
             so.data = sources[i].data;
             so.size = sources[i].size;
@@ -78,6 +82,8 @@ namespace yr {
         polygonVertex = modules[10];
         polygonFragment = modules[11];
         nineSliceVertex = modules[12];
+        tileVertex = modules[13];
+        tileFragment = modules[14];
         white = w;
         return true;
     }

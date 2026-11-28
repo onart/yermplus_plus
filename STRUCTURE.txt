@@ -436,8 +436,8 @@ node SCENE_2D
 node SPRITE
   what  2D 스프라이트 파이프라인(장부 H5)
   needs SCENE_2D ALGORITHM
-  file  src/scene/yr_sprite.h src/scene/yr_sprite.cpp src/shaders/sprite/sprite.vert src/shaders/sprite/sprite.frag src/shaders/sprite/glyph* src/shaders/sprite/sdf_shape* src/shaders/sprite/polyline* src/shaders/sprite/polygon* src/shaders/sprite/nine_slice*   # 글리프·도형·9-slice 셰이더: SpritePipeline::create 가 같이 엮음(묶음 5 물음, spec-31 OS1a·OS1b·OS1d)
-  test  gpu/sprite gpu/shape2d gpu/polyline2d gpu/nineslice
+  file  src/scene/yr_sprite.h src/scene/yr_sprite.cpp src/shaders/sprite/sprite.vert src/shaders/sprite/sprite.frag src/shaders/sprite/glyph* src/shaders/sprite/sdf_shape* src/shaders/sprite/polyline* src/shaders/sprite/polygon* src/shaders/sprite/nine_slice* src/shaders/sprite/tile*   # 글리프·도형·9-slice·타일맵 셰이더: SpritePipeline::create 가 같이 엮음(묶음 5 물음, spec-31 OS1a·OS1b·OS1d·OS2a)
+  test  gpu/sprite gpu/shape2d gpu/polyline2d gpu/nineslice gpu/tilemap
 
 node SPRITE_ANIM
   what  2D 스프라이트 시트(SPRITE_SHEET)·컷 애니메이션(SPRITE_ANIM) 애셋, 재생기 SpriteAnimator, 윗단 컴포넌트 SpriteAnimRenderer(spec-31 OS1c)
@@ -456,6 +456,12 @@ node NINE_SLICE
   needs SPRITE ALGORITHM
   file  src/scene/yr_nine_slice.h src/scene/yr_nine_slice.cpp
   test  gpu/nineslice unit/nineslice gpu/os2dperf
+
+node TILE_MAP
+  what  2D 타일맵(데이터 TileSet·TileLayer·TileMap, 그리기 TileChunkBatch·TileMaterial, 윗단 컴포넌트 TileMapRenderer, spec-31 OS2a) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
+  needs SPRITE ALGORITHM CONTAINERS
+  file  src/scene/yr_tile_map.h src/scene/yr_tile_map.cpp src/scene/yr_tile_map_data.cpp
+  test  gpu/tilemap unit/tilemap
 
 node SHAPE2D
   what  2D 도형(SDF 인스턴스 ShapeBatch·폴리라인 PolylineBatch·다각형 PolygonBatch(CPU 삼각화)와 머티리얼, 윗단 컴포넌트 …Renderer, spec-31 OS1a·OS1b) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
