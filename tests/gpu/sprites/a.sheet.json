@@ -1,0 +1,9 @@
+// spriteanim 블록의 시트 A(텍스처 tests/gpu/textures/spriteanim_a.png 32x16). a1 은 왼쪽 위가 오른쪽 아래보다 오른쪽 — 좌우로 뒤집힘.
+{
+  "texture": "s/a.tex",
+  "sprites": {
+    "a0": { "rect": [0, 0, 8, 8], "origin": [4, 8] },
+    "a1": { "rect": [16, 0, 8, 8], "origin": [4, 8] },
+    "a2": { "rect": [24, 0, 32, 16] }
+  }
+}

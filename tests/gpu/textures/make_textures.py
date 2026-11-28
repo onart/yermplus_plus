@@ -54,3 +54,17 @@ def ui_atlas(x, y):
 
 
 png("ui_atlas.png", 64, 32, ui_atlas)
+
+
+def spriteanim_a(x, y):
+    """spriteanim 블록(tests/gpu/block_spriteanim.cpp)의 시트 A 32×16: 텍셀마다 식으로 정해지는 색(블록이 같은 식으로 기대값을 셈)."""
+    return ((x * 8 + 4) & 255, (y * 16 + 8) & 255, ((x * 5 + y * 3) * 9) & 255, 255)
+
+
+def spriteanim_b(x, y):
+    """spriteanim 블록의 시트 B 16×16."""
+    return ((255 - x * 16) & 255, (y * 16) & 255, 128, 255)
+
+
+png("spriteanim_a.png", 32, 16, spriteanim_a)
+png("spriteanim_b.png", 16, 16, spriteanim_b)

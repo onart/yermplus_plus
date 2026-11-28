@@ -1,0 +1,6 @@
+# spriteanim 블록: 스프라이트 시트 A(압축 안 함 RGBA8, 밉 없음 — NEAREST 로 텍셀 값이 그대로)
+inputs = spriteanim_a.png
+format = R8G8B8A8_UNORM
+encode = none
+mipmaps = no
+zstd = 0

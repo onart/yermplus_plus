@@ -1,0 +1,8 @@
+// spriteanim 블록의 묶음(SpriteAnimGroup)용: 시트 A 하나만 씀(hero.anim 은 mix 클립이 시트 B 도 써서 묶음 join 이 거절함).
+{
+  "sheet": "s/a.sheet",
+  "clips": [
+    { "name": "walk", "loop": "repeat",
+      "cuts": [ { "sprite": "a0", "ms": 100 }, { "sprite": "a1", "ms": 100 }, { "sprite": "a2", "ms": 200 } ] }
+  ]
+}

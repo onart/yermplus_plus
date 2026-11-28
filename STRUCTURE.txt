@@ -439,6 +439,12 @@ node SPRITE
   file  src/scene/yr_sprite.h src/scene/yr_sprite.cpp src/shaders/sprite/sprite.vert src/shaders/sprite/sprite.frag src/shaders/sprite/glyph* src/shaders/sprite/sdf_shape* src/shaders/sprite/polyline* src/shaders/sprite/polygon*   # 글리프·도형 셰이더: SpritePipeline::create 가 같이 엮음(묶음 5 물음, spec-31 OS1a·OS1b)
   test  gpu/sprite gpu/shape2d gpu/polyline2d
 
+node SPRITE_ANIM
+  what  2D 스프라이트 시트(SPRITE_SHEET)·컷 애니메이션(SPRITE_ANIM) 애셋, 재생기 SpriteAnimator, 윗단 컴포넌트 SpriteAnimRenderer(spec-31 OS1c)
+  needs SPRITE ASSET_MANAGER JSON CONTAINERS
+  file  src/scene/yr_sprite_sheet.h src/scene/yr_sprite_sheet.cpp src/scene/yr_sprite_anim.h src/scene/yr_sprite_anim.cpp src/scene/yr_sprite_anim_renderer.cpp
+  test  gpu/spriteanim unit/spriteanim
+
 node SHAPE2D
   what  2D 도형(SDF 인스턴스 ShapeBatch·폴리라인 PolylineBatch·다각형 PolygonBatch(CPU 삼각화)와 머티리얼, 윗단 컴포넌트 …Renderer, spec-31 OS1a·OS1b) — 셰이더는 SpritePipeline::create 가 엮어 SPRITE 것
   needs SPRITE ALGORITHM
@@ -766,6 +772,7 @@ node UI_RENDERER
 # ================================================================== 묶음 6: 도구·툴·시험·빌드·외부
 # 규칙(도구가 따름):
 #   - 시험 자신의 파일은 노드가 아니라 그 시험 것입니다: tests/gpu/block_<이름>.cpp(등록 표가 가리키는 파일)와 그 블록이 부르는 셰이더·자료,
+#     (자료 폴더: tests/gpu 의 shaders·models·stages·textures·sprites — sprites 는 spec-31 OS1c 시트·애니 JSON)
 #     tests/unit/<이름>/, tests/tool/ 의 그 시험 스크립트·자료. 바뀌면 그 시험만 돕니다.
 #   - 셰이더 파일을 가진 노드는 SHADERC 에 기댑니다(도구가 확장자로 이음). 팩·글꼴·모델·KTX2 굽는 도구(PACK_TOOL·FONTBAKE·GLTF_TOOL·KTX_TOOL)는
 #     구운 결과를 실제로 읽는 시험을 그 도구 노드에 test 로 붙입니다(처음엔 'GPU 시험 틀 전체가 기댐'이었으나 select 시범에서 너무 넓어 고침).

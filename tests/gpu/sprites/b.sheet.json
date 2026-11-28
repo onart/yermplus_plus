@@ -1,0 +1,8 @@
+// spriteanim 블록의 시트 B(텍스처 spriteanim_b.png 16x16). b1 은 위아래로 뒤집힘.
+{
+  "texture": "s/b.tex",
+  "sprites": {
+    "b0": { "rect": [0, 0, 16, 16], "origin": [8, 8] },
+    "b1": { "rect": [0, 16, 16, 0], "origin": [8, 8] }
+  }
+}

@@ -56,8 +56,12 @@ namespace yr {
         PIPELINE_DESC,
         /// 초기화의 장(.yrstage, JSON 텍스트, StageRecord). spec-12.
         STAGE,
+        /// 2D 스프라이트 시트(JSON 텍스트, SpriteSheet — 텍스처 하나 + 이름 붙은 스프라이트). spec-31 OS1c.
+        SPRITE_SHEET,
+        /// 2D 컷 애니메이션(JSON 텍스트, SpriteAnimation — 시트의 스프라이트를 참조하는 클립). spec-31 OS1c.
+        SPRITE_ANIM,
     };
-    constexpr uint32_t ASSET_TYPE_COUNT = 14;
+    constexpr uint32_t ASSET_TYPE_COUNT = 16;
 
     /// 영역의 코덱.
     enum class PackCodec : uint32_t {
