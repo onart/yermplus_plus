@@ -23,6 +23,27 @@
 #include "sprite/polyline_gradient_frag_yrsh.h"
 #include "sprite/polygon_gradient_vert_yrsh.h"
 #include "sprite/polygon_gradient_frag_yrsh.h"
+#include "sprite/sdf_shape_mask_vert_yrsh.h"
+#include "sprite/sdf_shape_mask_frag_yrsh.h"
+#include "sprite/sdf_shape_gradient_mask_vert_yrsh.h"
+#include "sprite/sdf_shape_gradient_mask_frag_yrsh.h"
+#include "sprite/polyline_mask_vert_yrsh.h"
+#include "sprite/polyline_mask_frag_yrsh.h"
+#include "sprite/polyline_gradient_mask_vert_yrsh.h"
+#include "sprite/polyline_gradient_mask_frag_yrsh.h"
+#include "sprite/polygon_mask_vert_yrsh.h"
+#include "sprite/polygon_mask_frag_yrsh.h"
+#include "sprite/polygon_gradient_mask_vert_yrsh.h"
+#include "sprite/polygon_gradient_mask_frag_yrsh.h"
+#include "sprite/sprite_mask_vert_yrsh.h"
+#include "sprite/sprite_mask_frag_yrsh.h"
+#include "sprite/nine_slice_mask_vert_yrsh.h"
+#include "sprite/tile_mask_vert_yrsh.h"
+#include "sprite/tile_mask_frag_yrsh.h"
+#include "sprite/glyph_mask_vert_yrsh.h"
+#include "sprite/glyph_snap_mask_vert_yrsh.h"
+#include "sprite/glyph_bitmap_mask_frag_yrsh.h"
+#include "sprite/glyph_sdf_mask_frag_yrsh.h"
 
 #include "../core/yr_algorithm.h"
 #include <cmath>
@@ -36,7 +57,7 @@ namespace yr {
             if (!k.isValid()) { return false; }   // 상한을 넘으면 create 가 이미 알림
             kind = k;
         }
-        const struct { const uint8_t* data; size_t size; } sources[21] = {
+        const struct { const uint8_t* data; size_t size; } sources[42] = {
             { sprite_vert_yrsh, sprite_vert_yrsh_size },
             { sprite_frag_yrsh, sprite_frag_yrsh_size },
             { glyph_vert_yrsh, glyph_vert_yrsh_size },
@@ -58,10 +79,31 @@ namespace yr {
             { polyline_gradient_frag_yrsh, polyline_gradient_frag_yrsh_size },
             { polygon_gradient_vert_yrsh, polygon_gradient_vert_yrsh_size },
             { polygon_gradient_frag_yrsh, polygon_gradient_frag_yrsh_size },
+            { sdf_shape_mask_vert_yrsh, sdf_shape_mask_vert_yrsh_size },
+            { sdf_shape_mask_frag_yrsh, sdf_shape_mask_frag_yrsh_size },
+            { sdf_shape_gradient_mask_vert_yrsh, sdf_shape_gradient_mask_vert_yrsh_size },
+            { sdf_shape_gradient_mask_frag_yrsh, sdf_shape_gradient_mask_frag_yrsh_size },
+            { polyline_mask_vert_yrsh, polyline_mask_vert_yrsh_size },
+            { polyline_mask_frag_yrsh, polyline_mask_frag_yrsh_size },
+            { polyline_gradient_mask_vert_yrsh, polyline_gradient_mask_vert_yrsh_size },
+            { polyline_gradient_mask_frag_yrsh, polyline_gradient_mask_frag_yrsh_size },
+            { polygon_mask_vert_yrsh, polygon_mask_vert_yrsh_size },
+            { polygon_mask_frag_yrsh, polygon_mask_frag_yrsh_size },
+            { polygon_gradient_mask_vert_yrsh, polygon_gradient_mask_vert_yrsh_size },
+            { polygon_gradient_mask_frag_yrsh, polygon_gradient_mask_frag_yrsh_size },
+            { sprite_mask_vert_yrsh, sprite_mask_vert_yrsh_size },
+            { sprite_mask_frag_yrsh, sprite_mask_frag_yrsh_size },
+            { nine_slice_mask_vert_yrsh, nine_slice_mask_vert_yrsh_size },
+            { tile_mask_vert_yrsh, tile_mask_vert_yrsh_size },
+            { tile_mask_frag_yrsh, tile_mask_frag_yrsh_size },
+            { glyph_mask_vert_yrsh, glyph_mask_vert_yrsh_size },
+            { glyph_snap_mask_vert_yrsh, glyph_snap_mask_vert_yrsh_size },
+            { glyph_bitmap_mask_frag_yrsh, glyph_bitmap_mask_frag_yrsh_size },
+            { glyph_sdf_mask_frag_yrsh, glyph_sdf_mask_frag_yrsh_size },
         };
-        ShaderModule modules[21];
+        ShaderModule modules[42];
         bool ok = true;
-        for (uint32_t i = 0; i < 21 && ok; ++i) {
+        for (uint32_t i = 0; i < 42 && ok; ++i) {
             ShaderModuleCreationOptions so;
             so.data = sources[i].data;
             so.size = sources[i].size;
@@ -75,7 +117,8 @@ namespace yr {
         to.height = 1;
         to.data = WHITE;
         const Texture w = ok ? Graphics::createTexture(to) : Texture();
-        if (!w) {
+        const Sampler ds = w ? Graphics::createSampler(SamplerCreationOptions()) : Sampler();
+        if (!w || !ds) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("SpritePipeline::create: 셰이더·텍스처를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
@@ -102,7 +145,29 @@ namespace yr {
         polylineGradientFragment = modules[18];
         polygonGradientVertex = modules[19];
         polygonGradientFragment = modules[20];
+        sdfShapeMaskVertex = modules[21];
+        sdfShapeMaskFragment = modules[22];
+        sdfShapeGradientMaskVertex = modules[23];
+        sdfShapeGradientMaskFragment = modules[24];
+        polylineMaskVertex = modules[25];
+        polylineMaskFragment = modules[26];
+        polylineGradientMaskVertex = modules[27];
+        polylineGradientMaskFragment = modules[28];
+        polygonMaskVertex = modules[29];
+        polygonMaskFragment = modules[30];
+        polygonGradientMaskVertex = modules[31];
+        polygonGradientMaskFragment = modules[32];
+        spriteMaskVertex = modules[33];
+        spriteMaskFragment = modules[34];
+        nineSliceMaskVertex = modules[35];
+        tileMaskVertex = modules[36];
+        tileMaskFragment = modules[37];
+        glyphMaskVertex = modules[38];
+        glyphSnapMaskVertex = modules[39];
+        glyphBitmapMaskFragment = modules[40];
+        glyphSdfMaskFragment = modules[41];
         white = w;
+        defaultSampler = ds;
         return true;
     }
 
@@ -115,33 +180,66 @@ namespace yr {
         UniformBuffer ub = colorBuffer;
         if (!ub) {
             UniformBufferCreationOptions uo;
-            uo.size = sizeof(vec4);
-            uo.initialData = &color;
+            uo.size = sizeof(Block);   // 마스크 칸까지(보통 판은 앞 color 만 읽음)
+            uo.initialData = &block;
             ub = Graphics::createUniformBuffer(uo);
+            if (!ub) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                    YR_DEBUG_ALERT("SpriteMaterial::create: 색 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                }
+                return false;
+            }
         }
+        // 새 상태로 세트·조리법을 만들고, 실패하면 이전 상태로 되돌림.
+        const UniformBuffer prevBuffer = colorBuffer;
+        const SpriteMode prevMode = mode;
+        const ScenePass prevKind = kind;
+        colorBuffer = ub;
+        mode = mode_;
+        kind = pipeline.pass();
+        white = pipeline.white;
+        defaultSampler = pipeline.defaultSampler;
+        vertex = pipeline.spriteVertex;
+        maskVertex = pipeline.spriteMaskVertex;
+        fragment = pipeline.spriteFragment;
+        maskFragment = pipeline.spriteMaskFragment;
         ShaderResourceSet s;
-        if (ub) {
-            const UniformBuffer* ubs[1] = { &ub };
-            const Texture* ts[1] = { texture ? &texture : &pipeline.white };
-            const Sampler* ss[1] = { &sampler };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.spriteFragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            o.textures = ts;
-            o.textureCount = 1;
-            o.samplers = ss;
-            o.samplerCount = sampler ? 1 : 0;
-            s = Graphics::createShaderResourceSet(o);
+        if (!makeSet(&s) || !applyPass()) {
+            colorBuffer = prevBuffer;
+            mode = prevMode;
+            kind = prevKind;
+            return false;
         }
-        if (!s) {
+        setSet(s);
+        return true;
+    }
+
+    bool SpriteMaterial::makeSet(ShaderResourceSet* out) const {
+        const UniformBuffer* ubs[1] = { &colorBuffer };
+        const Texture* base = texture ? &texture : &white;
+        const Texture* ts[2] = { base, &maskTexture };
+        // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
+        const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
+        ShaderResourceSetCreationOptions o;
+        o.shader = maskOn ? &maskFragment : &fragment;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        o.textures = ts;
+        o.textureCount = maskOn ? 2 : 1;
+        o.samplers = ss;
+        o.samplerCount = maskOn ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
+        *out = Graphics::createShaderResourceSet(o);
+        if (!*out) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("SpriteMaterial::create: 색 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("SpriteMaterial: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
+        return true;
+    }
 
+    bool SpriteMaterial::applyPass() {
         // 인스턴스 꼴(SpriteBatch::update 가 쓰는 것): 위치·크기·기준점·(cos, sin)·uv·색.
         const VertexAttribute attributes[6] = {
             { 0, 0, 2, VertexType::F32, false },
@@ -155,51 +253,53 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 6;
         po.instanceStride = SpriteBatch::INSTANCE_STRIDE;
-        po.vertexShader = &pipeline.spriteVertex;
-        po.fragmentShader = &pipeline.spriteFragment;
         po.topology = Topology::TRIANGLE_STRIP;
+        po.vertexShader = maskOn ? &maskVertex : &vertex;
+        po.fragmentShader = maskOn ? &maskFragment : &fragment;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = mode_ == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
-        if (!setPass(pipeline.pass(), po)) { return false; }
-        colorBuffer = ub;
-        white = pipeline.white;
-        shader = pipeline.spriteFragment;
-        mode = mode_;
-        setSet(s);
-        return true;
+        po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        return setPass(kind, po);
     }
 
     bool SpriteMaterial::setColor(const vec4& c) {
-        color = c;
+        block.color = c;
         if (!colorBuffer) { return true; }
-        return colorBuffer.update(&color);
+        return colorBuffer.update(&block);
     }
 
     bool SpriteMaterial::setTexture(const Texture* texture_, const Sampler* sampler_) {
         texture = texture_ ? *texture_ : Texture();
         sampler = sampler_ ? *sampler_ : Sampler();
         if (!colorBuffer) { return true; }
-        const UniformBuffer* ubs[1] = { &colorBuffer };
-        const Texture* ts[1] = { texture ? &texture : &white };
-        const Sampler* ss[1] = { &sampler };
-        ShaderResourceSetCreationOptions o;
-        o.shader = &shader;
-        o.set = 2;
-        o.uniformBuffers = ubs;
-        o.uniformBufferCount = 1;
-        o.textures = ts;
-        o.textureCount = 1;
-        o.samplers = ss;
-        o.samplerCount = sampler ? 1 : 0;
-        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
-        if (!s) {
-            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("SpriteMaterial::setTexture: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
-            }
-            return false;
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        setSet(s);
+        return true;
+    }
+
+    bool SpriteMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("SpriteMaterial::setMask: 맞지 않는 마스크"); return false; }
+        const bool was = maskOn;
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, block.mask);
         }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!colorBuffer) { return true; }
+        if (m && !colorBuffer.update(&block)) { return false; }
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        if (was != maskOn && !applyPass()) { return false; }
         setSet(s);
         return true;
     }

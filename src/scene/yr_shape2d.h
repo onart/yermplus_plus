@@ -106,20 +106,30 @@ namespace yr {
         /// 바뀌면 블록만 올립니다. 맞지 않는 g 는 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setGradient(const Gradient2D* g);
         const Gradient2D* getGradient() const noexcept { return gradientOn ? &gradient : nullptr; }
+        /// 알파 마스크(yr_mask2d.h)를 켜거나(m — 텍스처·샘플러 핸들을 복사) 끕니다(nullptr). 결과(미리 곱한 색 전체)에 곱합니다. 그라디언트와
+        /// 함께면 둘 다 켜진 변형(*_gradient_mask)입니다. 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
-        /// 지금 변형(gradientOn)의 세트 2·조리법을 줍니다.
+        /// 지금 변형(gradientOn·maskOn)의 세트 2·조리법을 줍니다.
         bool usePipeline();
         struct alignas(16) Block {
             vec4 color{ 1, 1, 1, 1 };
             vec4 grad[detail::GRADIENT_VECTORS] = {};
+            vec4 mask[detail::MASK_VECTORS] = {};
         };
         UniformBuffer colorBuffer;
         Block block;
         Gradient2D gradient;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         bool gradientOn = false;
+        bool maskOn = false;
         ScenePass kind;
-        ShaderModule vertex, fragment, gradientVertex, gradientFragment;
+        /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
+        ShaderModule vertices[4], fragments[4];
     };
 
     /// 도형 묶음: 도형 여럿을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨). tick 스레드 전용.
@@ -231,20 +241,30 @@ namespace yr {
         /// 바뀌면 블록만 올립니다. 맞지 않는 g 는 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setGradient(const Gradient2D* g);
         const Gradient2D* getGradient() const noexcept { return gradientOn ? &gradient : nullptr; }
+        /// 알파 마스크(yr_mask2d.h)를 켜거나(m — 텍스처·샘플러 핸들을 복사) 끕니다(nullptr). 결과(미리 곱한 색 전체)에 곱합니다. 그라디언트와
+        /// 함께면 둘 다 켜진 변형(*_gradient_mask)입니다. 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
-        /// 지금 변형(gradientOn)의 세트 2·조리법을 줍니다.
+        /// 지금 변형(gradientOn·maskOn)의 세트 2·조리법을 줍니다.
         bool usePipeline();
         struct alignas(16) Block {
             vec4 color{ 1, 1, 1, 1 };
             vec4 grad[detail::GRADIENT_VECTORS] = {};
+            vec4 mask[detail::MASK_VECTORS] = {};
         };
         UniformBuffer colorBuffer;
         Block block;
         Gradient2D gradient;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         bool gradientOn = false;
+        bool maskOn = false;
         ScenePass kind;
-        ShaderModule vertex, fragment, gradientVertex, gradientFragment;
+        /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
+        ShaderModule vertices[4], fragments[4];
     };
 
     /// 폴리라인 묶음: 폴리라인 여럿의 구간을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다(구간 순서 = 넣은 순서).
@@ -327,20 +347,30 @@ namespace yr {
         /// 바뀌면 블록만 올립니다. 맞지 않는 g 는 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
         bool setGradient(const Gradient2D* g);
         const Gradient2D* getGradient() const noexcept { return gradientOn ? &gradient : nullptr; }
+        /// 알파 마스크(yr_mask2d.h)를 켜거나(m — 텍스처·샘플러 핸들을 복사) 끕니다(nullptr). 결과(미리 곱한 색 전체)에 곱합니다. 그라디언트와
+        /// 함께면 둘 다 켜진 변형(*_gradient_mask)입니다. 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
-        /// 지금 변형(gradientOn)의 세트 2·조리법을 줍니다.
+        /// 지금 변형(gradientOn·maskOn)의 세트 2·조리법을 줍니다.
         bool usePipeline();
         struct alignas(16) Block {
             vec4 color{ 1, 1, 1, 1 };
             vec4 grad[detail::GRADIENT_VECTORS] = {};
+            vec4 mask[detail::MASK_VECTORS] = {};
         };
         UniformBuffer colorBuffer;
         Block block;
         Gradient2D gradient;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         bool gradientOn = false;
+        bool maskOn = false;
         ScenePass kind;
-        ShaderModule vertex, fragment, gradientVertex, gradientFragment;
+        /// 변형 번호 = 그라디언트 1 | 마스크 2(보통, 그라디언트, 마스크, 둘 다).
+        ShaderModule vertices[4], fragments[4];
     };
 
     /// 다각형 묶음: 다각형 여럿을 삼각화해 정점·인덱스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨).

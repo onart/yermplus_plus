@@ -14,6 +14,7 @@ namespace yr {
     GpuTestBlock* createTileAssetBlock();
     GpuTestBlock* createGradient2DBlock();
     GpuTestBlock* createScissor2DBlock();
+    GpuTestBlock* createMask2DBlock();
     GpuTestBlock* createOs2dPerfBlock();
     GpuTestBlock* createGlyphBlock();
     GpuTestBlock* createKtx2Block();
@@ -85,6 +86,7 @@ namespace yr {
         { "tileasset", "OS2b tile map assets from a pack (TILE_SET/TILE_MAP JSON, base64 cells) through the asset manager, TileMapRenderer::setMap: two tile sets on one texture, auto columns, animation/collision tables, layer names/priority, empty layer; checks every pixel", createTileAssetBlock },
         { "gradient2d", "OS3a gradient fill variants of the shape materials (ShapeMaterial/PolygonMaterial/PolylineMaterial::setGradient): linear pad with three stops, radial ellipse reflect with untouched stroke, angular with a hard stop and a transparent stop, polyline linear repeat, gradient set before create then turned off; checks every pixel against Gradient2D::colorAt", createGradient2DBlock },
         { "scissor2d", "OS3b per-item scissor rectangles (RenderItem2DBase::setScissorRect, TileMapRenderer::setScissorRect): screen-fixed rectangles under a moving camera, off-screen clipping, zero-area and non-overlapping items skipped (View2D::scissorCulledCount); checks every pixel", createScissor2DBlock },
+        { "mask2d", "OS3c alpha mask variants of all 2D built-in materials (setMask on sprite, 9-slice, tile map, SDF shape, SDF shape with gradient, polygon, polyline, glyph): red/alpha channel, invert, mask set before create then cleared, outside the mask rectangle; checks every pixel", createMask2DBlock },
         { "os2dperf", "OS1f 2D builtin measurement (no pass criterion): SDF mixed/sorted/split, polylines mixed joins vs miter, polygons, sprites, sprite anim group, nine-slice; phases over time with GPU scopes per phase, CPU upload/record times (YR_OS2DPERF_SCALE)", createOs2dPerfBlock },
         { "glyph",   "H5 glyph runs (bitmap snap, rotated, fallback pages, SDF scaled up/down) from hand-made fonts, checks against the CPU reference", createGlyphBlock },
         { "fontreal", "H6 real font from YR_GPUTEST_FONT (raw) + YR_GPUTEST_FONT_CMP: small Hangul sharpness, compression quality (measurement, skipped without the font)", createFontRealBlock },

@@ -6,6 +6,7 @@ set(YR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/yr_gradient2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_lit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_lit_asset.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/yr_mask2d.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_material.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_nine_slice.cpp
     ${CMAKE_CURRENT_LIST_DIR}/yr_occlusion.cpp

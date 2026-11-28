@@ -22,6 +22,9 @@ layout(location = 2) flat out vec4 outSeg2;        // (길이, 반 폭, 시작 �
 layout(location = 3) flat out vec4 outStartPlane;  // BEVEL 평면 (바깥 방향, 거리, 0)
 layout(location = 4) flat out vec4 outEndPlane;
 layout(location = 5) flat out vec4 outColor;
+#ifdef YR_MASK
+layout(location = 7) out vec2 outWorld;            // 월드 점(마스크, 카메라 공간 귀퉁이를 되돌림)
+#endif
 #ifdef YR_GRADIENT
 layout(location = 6) out vec2 outItem;             // 항목 지역 점(그라디언트, 카메라 공간 귀퉁이를 되돌림)
 #endif
@@ -101,6 +104,9 @@ void main() {
     outStartPlane = planes[0];
     outEndPlane = planes[1];
     outColor = inColor;
+#ifdef YR_MASK
+    outWorld = (inverse(view.view) * vec3(corner, 1.0)).xy;
+#endif
 #ifdef YR_GRADIENT
     outItem = (inverse(toCam) * vec3(corner, 1.0)).xy;
 #endif

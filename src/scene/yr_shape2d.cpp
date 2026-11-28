@@ -69,22 +69,35 @@ namespace yr {
         }
         colorBuffer = ub;
         kind = pipeline.pass();
-        vertex = pipeline.sdfShapeVertex;
-        fragment = pipeline.sdfShapeFragment;
-        gradientVertex = pipeline.sdfShapeGradientVertex;
-        gradientFragment = pipeline.sdfShapeGradientFragment;
+        vertices[0] = pipeline.sdfShapeVertex;
+        fragments[0] = pipeline.sdfShapeFragment;
+        vertices[1] = pipeline.sdfShapeGradientVertex;
+        fragments[1] = pipeline.sdfShapeGradientFragment;
+        vertices[2] = pipeline.sdfShapeMaskVertex;
+        fragments[2] = pipeline.sdfShapeMaskFragment;
+        vertices[3] = pipeline.sdfShapeGradientMaskVertex;
+        fragments[3] = pipeline.sdfShapeGradientMaskFragment;
         if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
         return true;
     }
 
     bool ShapeMaterial::usePipeline() {
-        const ShaderModule& frag = gradientOn ? gradientFragment : fragment;
+        const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
+        const ShaderModule& frag = fragments[variant];
         const UniformBuffer* ubs[1] = { &colorBuffer };
+        const Texture* ts[1] = { &maskTexture };
+        const Sampler* ss[1] = { &maskSampler };
         ShaderResourceSetCreationOptions o;
         o.shader = &frag;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
+        if (maskOn) {
+            o.textures = ts;
+            o.textureCount = 1;
+            o.samplers = ss;
+            o.samplerCount = maskSampler ? 1 : 0;   // 없으면 마스크 텍스처의 기본 샘플러
+        }
         const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
@@ -106,7 +119,7 @@ namespace yr {
         po.instanceAttributeCount = 6;
         po.instanceStride = ShapeBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
-        po.vertexShader = gradientOn ? &gradientVertex : &vertex;
+        po.vertexShader = &vertices[variant];
         po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -135,6 +148,26 @@ namespace yr {
         if (!colorBuffer) { return true; }
         if (g && !colorBuffer.update(&block)) { return false; }
         return was == gradientOn ? true : usePipeline();
+    }
+
+    bool ShapeMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("ShapeMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, block.mask);
+        }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!colorBuffer) { return true; }
+        if (m && !colorBuffer.update(&block)) { return false; }
+        return usePipeline();   // 세트(마스크 텍스처)는 늘 다시
     }
 
     bool ShapeBatch::reserve(uint32_t count) {
@@ -259,22 +292,35 @@ namespace yr {
         }
         colorBuffer = ub;
         kind = pipeline.pass();
-        vertex = pipeline.polylineVertex;
-        fragment = pipeline.polylineFragment;
-        gradientVertex = pipeline.polylineGradientVertex;
-        gradientFragment = pipeline.polylineGradientFragment;
+        vertices[0] = pipeline.polylineVertex;
+        fragments[0] = pipeline.polylineFragment;
+        vertices[1] = pipeline.polylineGradientVertex;
+        fragments[1] = pipeline.polylineGradientFragment;
+        vertices[2] = pipeline.polylineMaskVertex;
+        fragments[2] = pipeline.polylineMaskFragment;
+        vertices[3] = pipeline.polylineGradientMaskVertex;
+        fragments[3] = pipeline.polylineGradientMaskFragment;
         if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
         return true;
     }
 
     bool PolylineMaterial::usePipeline() {
-        const ShaderModule& frag = gradientOn ? gradientFragment : fragment;
+        const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
+        const ShaderModule& frag = fragments[variant];
         const UniformBuffer* ubs[1] = { &colorBuffer };
+        const Texture* ts[1] = { &maskTexture };
+        const Sampler* ss[1] = { &maskSampler };
         ShaderResourceSetCreationOptions o;
         o.shader = &frag;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
+        if (maskOn) {
+            o.textures = ts;
+            o.textureCount = 1;
+            o.samplers = ss;
+            o.samplerCount = maskSampler ? 1 : 0;   // 없으면 마스크 텍스처의 기본 샘플러
+        }
         const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
@@ -294,7 +340,7 @@ namespace yr {
         po.instanceAttributeCount = 4;
         po.instanceStride = PolylineBatch::INSTANCE_STRIDE;
         po.topology = Topology::TRIANGLE_STRIP;
-        po.vertexShader = gradientOn ? &gradientVertex : &vertex;
+        po.vertexShader = &vertices[variant];
         po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -323,6 +369,26 @@ namespace yr {
         if (!colorBuffer) { return true; }
         if (g && !colorBuffer.update(&block)) { return false; }
         return was == gradientOn ? true : usePipeline();
+    }
+
+    bool PolylineMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("PolylineMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, block.mask);
+        }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!colorBuffer) { return true; }
+        if (m && !colorBuffer.update(&block)) { return false; }
+        return usePipeline();   // 세트(마스크 텍스처)는 늘 다시
     }
 
     bool PolylineBatch::reserve(uint32_t segments) {
@@ -471,22 +537,35 @@ namespace yr {
         }
         colorBuffer = ub;
         kind = pipeline.pass();
-        vertex = pipeline.polygonVertex;
-        fragment = pipeline.polygonFragment;
-        gradientVertex = pipeline.polygonGradientVertex;
-        gradientFragment = pipeline.polygonGradientFragment;
+        vertices[0] = pipeline.polygonVertex;
+        fragments[0] = pipeline.polygonFragment;
+        vertices[1] = pipeline.polygonGradientVertex;
+        fragments[1] = pipeline.polygonGradientFragment;
+        vertices[2] = pipeline.polygonMaskVertex;
+        fragments[2] = pipeline.polygonMaskFragment;
+        vertices[3] = pipeline.polygonGradientMaskVertex;
+        fragments[3] = pipeline.polygonGradientMaskFragment;
         if (!usePipeline()) { colorBuffer = UniformBuffer(); return false; }
         return true;
     }
 
     bool PolygonMaterial::usePipeline() {
-        const ShaderModule& frag = gradientOn ? gradientFragment : fragment;
+        const uint32_t variant = (gradientOn ? 1u : 0u) | (maskOn ? 2u : 0u);
+        const ShaderModule& frag = fragments[variant];
         const UniformBuffer* ubs[1] = { &colorBuffer };
+        const Texture* ts[1] = { &maskTexture };
+        const Sampler* ss[1] = { &maskSampler };
         ShaderResourceSetCreationOptions o;
         o.shader = &frag;
         o.set = 2;
         o.uniformBuffers = ubs;
         o.uniformBufferCount = 1;
+        if (maskOn) {
+            o.textures = ts;
+            o.textureCount = 1;
+            o.samplers = ss;
+            o.samplerCount = maskSampler ? 1 : 0;   // 없으면 마스크 텍스처의 기본 샘플러
+        }
         const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
@@ -506,7 +585,7 @@ namespace yr {
         po.vertexAttributeCount = 4;
         po.vertexStride = PolygonBatch::VERTEX_STRIDE;
         po.topology = Topology::TRIANGLE_LIST;
-        po.vertexShader = gradientOn ? &gradientVertex : &vertex;
+        po.vertexShader = &vertices[variant];
         po.fragmentShader = &frag;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -535,6 +614,26 @@ namespace yr {
         if (!colorBuffer) { return true; }
         if (g && !colorBuffer.update(&block)) { return false; }
         return was == gradientOn ? true : usePipeline();
+    }
+
+    bool PolygonMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("PolygonMaterial::setMask: 맞지 않는 마스크"); return false; }
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, block.mask);
+        }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!colorBuffer) { return true; }
+        if (m && !colorBuffer.update(&block)) { return false; }
+        return usePipeline();   // 세트(마스크 텍스처)는 늘 다시
     }
 
     bool PolygonBatch::update(const Polygon* polygons, uint32_t count) {

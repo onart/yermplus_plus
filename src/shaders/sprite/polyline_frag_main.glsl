@@ -4,16 +4,26 @@
 //   안쪽에 통째로 들어 있어 안전하고, 한쪽에서만 겹치면 끝선에서 덮임이 끊김): BUTT max(·, 밖 거리), SQUARE max(·, 밖 − h),
 //   BEVEL max(·, 평면 거리). 시작 앞(s < 0)·끝 뒤(s > 길이)만: ROUND |r| − h. MITER 는 그대로(이음 쪽은 이등분선이 자름).
 #include "yr_shader.glsl"
-#ifdef YR_GRADIENT
+#if defined(YR_GRADIENT) || defined(YR_MASK)
 #include "gradient.glsl"
+#endif
+#ifdef YR_MASK
+#include "mask.glsl"
 #endif
 
 layout(set = 2, binding = 0, std140) uniform PolylineMaterial {
     vec4 color;
-#ifdef YR_GRADIENT
-    YR_GRADIENT_FIELDS
+#if defined(YR_GRADIENT) || defined(YR_MASK)
+    YR_GRADIENT_FIELDS   // 마스크 판은 그라디언트를 안 써도 칸을 둠(마스크 칸 자리 고정)
+#endif
+#ifdef YR_MASK
+    YR_MASK_FIELDS
 #endif
 } material;
+#ifdef YR_MASK
+layout(set = 2, binding = 1) uniform texture2D maskTexture;
+layout(set = 2, binding = 2) uniform sampler maskSampler;
+#endif
 
 layout(location = 0) in vec2 pos;
 layout(location = 1) flat in vec4 seg;
@@ -23,6 +33,9 @@ layout(location = 4) flat in vec4 endPlane;
 layout(location = 5) flat in vec4 color;
 #ifdef YR_GRADIENT
 layout(location = 6) in vec2 item;
+#endif
+#ifdef YR_MASK
+layout(location = 7) in vec2 world;
 #endif
 
 layout(location = 0) out vec4 outColor;
@@ -51,5 +64,10 @@ void main() {
 #else
     float a = k.a * cov;
     outColor = vec4(k.rgb * a, a);
+#endif
+#ifdef YR_MASK
+    float mk;
+    YR_MASK_VALUE(material, maskTexture, maskSampler, world, mk)
+    outColor *= mk;   // 미리 곱한 알파: 색 전체
 #endif
 }

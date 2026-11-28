@@ -18,6 +18,9 @@ layout(location = 2) flat out vec4 outFill;
 layout(location = 3) flat out vec4 outStroke;
 layout(location = 4) flat out vec4 outToPixel;      // L^-T 의 (00, 10, 01, 11): 픽셀 기울기 = (x·n.x + z·n.y, y·n.x + w·n.y)
 layout(location = 5) flat out int outKind;
+#ifdef YR_MASK
+layout(location = 7) out vec2 outWorld;           // 월드 점(마스크)
+#endif
 #ifdef YR_GRADIENT
 layout(location = 6) out vec2 outItem;           // 항목 지역 점(그라디언트)
 #endif
@@ -35,6 +38,9 @@ void main() {
     vec2 local = inCenter + ax * q.x + ay * q.y;
     vec3 clip = view.viewProj * (instance.model * vec3(local, 1.0));
     outLocal = q;
+#ifdef YR_MASK
+    outWorld = (instance.model * vec3(local, 1.0)).xy;
+#endif
 #ifdef YR_GRADIENT
     outItem = local;
 #endif

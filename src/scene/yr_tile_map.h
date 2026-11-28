@@ -415,6 +415,9 @@ namespace yr {
         bool setGrid(const TileSet& set, const vec2& cellSize, const vec2& origin);
         /// 애니 표 번호 a 마다 보일 번호 tiles[a](count ≤ TileSet::MAX_ANIMATIONS). 바뀐 것이 없으면 올리지 않습니다.
         bool setAnimationTiles(const uint16_t* tiles, uint32_t count);
+        /// SpriteMaterial::setMask 와 같습니다(tile_mask 셰이더 변형).
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
         friend class TileMapRenderer;
@@ -426,17 +429,25 @@ namespace yr {
             vec4 atlas{ 0, 0, 0, 0 };       // 첫 타일 왼쪽 위 uv, 한 칸 건너는 uv
             vec4 atlas2{ 0, 0, 1, 0 };      // 타일 uv 크기, 열 수, 0
             uint32_t anim[ANIM_VECTORS * 4] = {};
+            vec4 mask[detail::MASK_VECTORS] = {};
         };
         bool upload();
-        bool rebuildSet();
+        bool makeSet(ShaderResourceSet* out) const;
+        bool applyPass();
 
         Texture white;
-        ShaderModule shader;
+        Sampler defaultSampler;
+        ShaderModule vertex, fragment, maskVertex, maskFragment;
+        ScenePass kind;
         Texture texture;
         Sampler sampler;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         UniformBuffer block;
         Block data;
         SpriteMode mode = SpriteMode::BLENDED;
+        bool maskOn = false;
     };
 
     /// 청크 하나의 묶음: 빈 칸이 아닌 칸을 인스턴스(칸 x·y·번호·뒤집기|애니 표 번호 << 8, u16 넷)로 들고 그리기 한 번에 그립니다.

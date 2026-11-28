@@ -50,21 +50,36 @@ namespace yr {
         /// 만들기 전에는 false(아무것도 안 함).
         bool setSnap(bool on);
         bool getSnap() const noexcept { return snap; }
+        /// 알파 마스크(scene/yr_mask2d.h)를 켜거나 끕니다(SpriteMaterial::setMask 와 같음, glyph*_mask 셰이더 변형). 마스크 판은 페이지와 마스크가
+        /// SamplerCreationOptions{} 의 샘플러(LINEAR — 페이지 기본과 같음) 하나를 나눕니다(m->sampler 는 보지 않음). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
-        struct Params {
+        bool makeSet(const UniformBuffer& ub, const Texture& page, const ShaderModule& frag, const ShaderModule& maskFrag, ShaderResourceSet* out) const;
+        bool applyPass(bool snapOn);
+        struct alignas(16) Params {
             vec4 color{ 1, 1, 1, 1 };
             vec4 values{ 0, 0, 0, 0 };   // x: SDF 경계 값
+            vec4 mask[detail::MASK_VECTORS] = {};
         };
         Params params;
         ScenePass kind;
         ShaderModule vertexShader;       // 스냅 없음
         ShaderModule snapVertexShader;
         ShaderModule fragmentShader;     // 모드의 것(세트 2 레이아웃의 출처)
+        ShaderModule maskVertexShader;
+        ShaderModule maskSnapVertexShader;
+        ShaderModule maskFragmentShader;
         Texture pageTexture;             // 세트가 가리키는 것(샘플러는 페이지의 기본)
+        Sampler defaultSampler;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         UniformBuffer paramBuffer;
         FontStrikeMode mode = FontStrikeMode::BITMAP;
         bool snap = true;
+        bool maskOn = false;
     };
 
     /// 글자 줄 항목의 기하: 배치 결과에서 (글꼴, 페이지) 하나의 사각형을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다.

@@ -23,30 +23,37 @@ namespace yr {
             uo.size = sizeof(Block);
             uo.initialData = &data;
             ub = Graphics::createUniformBuffer(uo);
-        }
-        ShaderResourceSet s;
-        if (ub) {
-            const UniformBuffer* ubs[1] = { &ub };
-            const Texture* ts[1] = { texture ? &texture : &pipeline.white };
-            const Sampler* ss[1] = { &sampler };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.tileFragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            o.textures = ts;
-            o.textureCount = 1;
-            o.samplers = ss;
-            o.samplerCount = sampler ? 1 : 0;
-            s = Graphics::createShaderResourceSet(o);
-        }
-        if (!s) {
-            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("TileMaterial::create: 블록 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            if (!ub) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                    YR_DEBUG_ALERT("TileMaterial::create: 블록 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                }
+                return false;
             }
+        }
+        const UniformBuffer prevBlock = block;
+        const SpriteMode prevMode = mode;
+        const ScenePass prevKind = kind;
+        block = ub;
+        mode = mode_;
+        kind = pipeline.pass();
+        white = pipeline.white;
+        defaultSampler = pipeline.defaultSampler;
+        vertex = pipeline.tileVertex;
+        fragment = pipeline.tileFragment;
+        maskVertex = pipeline.tileMaskVertex;
+        maskFragment = pipeline.tileMaskFragment;
+        ShaderResourceSet s;
+        if (!makeSet(&s) || !applyPass()) {
+            block = prevBlock;
+            mode = prevMode;
+            kind = prevKind;
             return false;
         }
+        setSet(s);
+        return true;
+    }
 
+    bool TileMaterial::applyPass() {
         // 인스턴스 꼴(TileChunkBatch::update 가 쓰는 것): u16 넷을 정수로.
         const VertexAttribute attributes[1] = {
             { 0, 0, 4, VertexType::U16, false },
@@ -55,19 +62,38 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 1;
         po.instanceStride = TileChunkBatch::INSTANCE_STRIDE;
-        po.vertexShader = &pipeline.tileVertex;
-        po.fragmentShader = &pipeline.tileFragment;
+        po.vertexShader = maskOn ? &maskVertex : &vertex;
+        po.fragmentShader = maskOn ? &maskFragment : &fragment;
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = mode_ == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
-        if (!setPass(pipeline.pass(), po)) { return false; }
-        block = ub;
-        white = pipeline.white;
-        shader = pipeline.tileFragment;
-        mode = mode_;
-        setSet(s);
+        po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        return setPass(kind, po);
+    }
+
+    bool TileMaterial::makeSet(ShaderResourceSet* out) const {
+        const UniformBuffer* ubs[1] = { &block };
+        const Texture* base = texture ? &texture : &white;
+        const Texture* ts[2] = { base, &maskTexture };
+        // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
+        const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
+        ShaderResourceSetCreationOptions o;
+        o.shader = maskOn ? &maskFragment : &fragment;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        o.textures = ts;
+        o.textureCount = maskOn ? 2 : 1;
+        o.samplers = ss;
+        o.samplerCount = maskOn ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
+        *out = Graphics::createShaderResourceSet(o);
+        if (!*out) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("TileMaterial: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
         return true;
     }
 
@@ -85,29 +111,33 @@ namespace yr {
         texture = texture_ ? *texture_ : Texture();
         sampler = sampler_ ? *sampler_ : Sampler();
         if (!block) { return true; }
-        return rebuildSet();
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        setSet(s);
+        return true;
     }
 
-    bool TileMaterial::rebuildSet() {
-        const UniformBuffer* ubs[1] = { &block };
-        const Texture* ts[1] = { texture ? &texture : &white };
-        const Sampler* ss[1] = { &sampler };
-        ShaderResourceSetCreationOptions o;
-        o.shader = &shader;
-        o.set = 2;
-        o.uniformBuffers = ubs;
-        o.uniformBufferCount = 1;
-        o.textures = ts;
-        o.textureCount = 1;
-        o.samplers = ss;
-        o.samplerCount = sampler ? 1 : 0;
-        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
-        if (!s) {
-            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("TileMaterial::setTexture: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
-            }
-            return false;
+    bool TileMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("TileMaterial::setMask: 맞지 않는 마스크"); return false; }
+        const bool was = maskOn;
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, data.mask);
         }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!block) { return true; }
+        if (m && !upload()) { return false; }
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        if (was != maskOn && !applyPass()) { return false; }
         setSet(s);
         return true;
     }

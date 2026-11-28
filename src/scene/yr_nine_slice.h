@@ -63,18 +63,33 @@ namespace yr {
 
         /// SpriteMaterial::setColor 와 같습니다.
         bool setColor(const vec4& c);
-        const vec4& getColor() const noexcept { return color; }
+        const vec4& getColor() const noexcept { return block.color; }
         /// SpriteMaterial::setTexture 와 같습니다.
         bool setTexture(const Texture* texture, const Sampler* sampler = nullptr);
+        /// SpriteMaterial::setMask 와 같습니다(정점 nine_slice_mask.vert, 조각 sprite_mask.frag).
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
+        bool makeSet(ShaderResourceSet* out) const;
+        bool applyPass();
+        struct alignas(16) Block {
+            vec4 color{ 1, 1, 1, 1 };
+            vec4 mask[detail::MASK_VECTORS] = {};
+        };
         Texture white;
-        ShaderModule shader;
+        Sampler defaultSampler;
+        ShaderModule vertex, fragment, maskVertex, maskFragment;
+        ScenePass kind;
         Texture texture;
         Sampler sampler;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         UniformBuffer colorBuffer;
-        vec4 color{ 1, 1, 1, 1 };
+        Block block;
         SpriteMode mode = SpriteMode::BLENDED;
+        bool maskOn = false;
     };
 
     /// 9-slice 묶음: 여럿을 인스턴스 메시 하나로 들고 그리기 한 번에 그립니다. 복사하지 않습니다(옮기기는 됨). tick 스레드 전용.

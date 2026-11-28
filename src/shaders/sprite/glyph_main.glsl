@@ -10,6 +10,9 @@ layout(location = 3) in vec4 inFlags;   // x: 1 이면 돌린 글자(90° 시계
 
 layout(location = 0) out vec2 outUV;
 layout(location = 1) out vec4 outColor;
+#ifdef YR_MASK
+layout(location = 2) out vec2 outWorld;   // 월드 점(마스크 — 스냅 전 점, 스냅 이동은 1 픽셀 안)
+#endif
 
 void main() {
     vec2 c = yrQuadCorner();
@@ -19,6 +22,9 @@ void main() {
     cam.xy += floor(origin.xy + 0.5) - origin.xy;
 #endif
     vec3 clip = view.proj * cam;
+#ifdef YR_MASK
+    outWorld = (instance.model * vec3(inRect.xy + c * inRect.zw, 1.0)).xy;
+#endif
     // 돌린 글자: 화면 왼쪽 위 = (u0, v1), 오른쪽 위 = (u0, v0), 오른쪽 아래 = (u1, v0), 왼쪽 아래 = (u1, v1).
     outUV = inFlags.x > 0.5 ? vec2(mix(inUV.x, inUV.z, c.y), mix(inUV.w, inUV.y, c.x)) : mix(inUV.xy, inUV.zw, c);
     outColor = inColor;

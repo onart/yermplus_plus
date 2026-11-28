@@ -9,6 +9,9 @@ layout(location = 2) in float inOffset;
 layout(location = 3) in vec4 inColor;
 
 layout(location = 0) out vec4 outColor;
+#ifdef YR_MASK
+layout(location = 2) out vec2 outWorld;  // 월드 점(마스크)
+#endif
 #ifdef YR_GRADIENT
 layout(location = 1) out vec2 outItem;   // 항목 지역 점(그라디언트)
 #endif
@@ -23,6 +26,9 @@ void main() {
     outColor = vec4(inColor.rgb, inColor.a * (inOffset < 0.0 ? 1.0 : 0.0));
 #ifdef YR_GRADIENT
     outItem = inPosition + inDir * (s * inOffset);
+#endif
+#ifdef YR_MASK
+    outWorld = (instance.model * vec3(inPosition + inDir * (s * inOffset), 1.0)).xy;
 #endif
     gl_Position = vec4(clip.xy, 0.0, 1.0);
 }

@@ -23,6 +23,7 @@ namespace yr {
         const bool sdf = strike.mode == FontStrikeMode::SDF;
         const Texture tex = font.page(page);
         const ShaderModule& fragment = sdf ? pipeline.glyphSdfFragment : pipeline.glyphBitmapFragment;
+        const ShaderModule& maskFragment = sdf ? pipeline.glyphSdfMaskFragment : pipeline.glyphBitmapMaskFragment;
         Params p = params;
         p.values = vec4(sdf ? strike.sdfOnEdge : 0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -32,19 +33,8 @@ namespace yr {
         uo.initialData = &p;
         const UniformBuffer ub = Graphics::createUniformBuffer(uo);
         ShaderResourceSet s;
-        if (ub && tex) {
-            const UniformBuffer* ubs[1] = { &ub };
-            const Texture* ts[1] = { &tex };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &fragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            o.textures = ts;
-            o.textureCount = 1;
-            o.samplerCount = 0;   // 페이지의 기본 샘플러(LINEAR)
-            s = Graphics::createShaderResourceSet(o);
-        }
+        defaultSampler = pipeline.defaultSampler;
+        if (ub && tex) { makeSet(ub, tex, fragment, maskFragment, &s); }
         if (!s) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
                 YR_DEBUG_ALERT("GlyphMaterial::create: 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
@@ -64,8 +54,8 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 4;
         po.instanceStride = GlyphRun::INSTANCE_STRIDE;
-        po.vertexShader = snap_ ? &pipeline.glyphSnapVertex : &pipeline.glyphVertex;
-        po.fragmentShader = &fragment;
+        po.vertexShader = maskOn ? (snap_ ? &pipeline.glyphSnapMaskVertex : &pipeline.glyphMaskVertex) : (snap_ ? &pipeline.glyphSnapVertex : &pipeline.glyphVertex);
+        po.fragmentShader = maskOn ? &maskFragment : &fragment;
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
@@ -77,6 +67,9 @@ namespace yr {
         vertexShader = pipeline.glyphVertex;
         snapVertexShader = pipeline.glyphSnapVertex;
         fragmentShader = fragment;
+        maskVertexShader = pipeline.glyphMaskVertex;
+        maskSnapVertexShader = pipeline.glyphSnapMaskVertex;
+        maskFragmentShader = maskFragment;
         pageTexture = tex;
         paramBuffer = ub;
         mode = strike.mode;
@@ -94,6 +87,12 @@ namespace yr {
     bool GlyphMaterial::setSnap(bool on) {
         if (!paramBuffer) { YR_DEBUG_ALERT("GlyphMaterial::setSnap: 만들기 전"); return false; }
         if (on == snap) { return true; }
+        if (!applyPass(on)) { return false; }
+        snap = on;
+        return true;
+    }
+
+    bool GlyphMaterial::applyPass(bool snapOn) {
         const VertexAttribute attributes[4] = {
             { 0, 0, 4, VertexType::F32, false },
             { 1, 16, 4, VertexType::F32, false },
@@ -104,15 +103,60 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 4;
         po.instanceStride = GlyphRun::INSTANCE_STRIDE;
-        po.vertexShader = on ? &snapVertexShader : &vertexShader;
-        po.fragmentShader = &fragmentShader;
+        po.vertexShader = maskOn ? (snapOn ? &maskSnapVertexShader : &maskVertexShader) : (snapOn ? &snapVertexShader : &vertexShader);
+        po.fragmentShader = maskOn ? &maskFragmentShader : &fragmentShader;
         po.topology = Topology::TRIANGLE_STRIP;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
         po.alphaBlend[0] = AlphaBlend::normal();
-        if (!setPass(kind, po)) { return false; }
-        snap = on;
+        return setPass(kind, po);
+    }
+
+    bool GlyphMaterial::makeSet(const UniformBuffer& ub, const Texture& page, const ShaderModule& frag, const ShaderModule& maskFrag, ShaderResourceSet* out) const {
+        const UniformBuffer* ubs[1] = { &ub };
+        const Texture* ts[2] = { &page, &maskTexture };
+        const Sampler* ss[1] = { &defaultSampler };   // 마스크 판: 페이지·마스크가 나눔(LINEAR — 페이지 기본과 같음)
+        ShaderResourceSetCreationOptions o;
+        o.shader = maskOn ? &maskFrag : &frag;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        o.textures = ts;
+        o.textureCount = maskOn ? 2 : 1;
+        o.samplers = ss;
+        o.samplerCount = maskOn ? 1 : 0;   // 보통 판은 페이지의 기본 샘플러(LINEAR)
+        *out = Graphics::createShaderResourceSet(o);
+        return static_cast<bool>(*out);
+    }
+
+    bool GlyphMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("GlyphMaterial::setMask: 맞지 않는 마스크"); return false; }
+        const bool was = maskOn;
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, params.mask);
+        }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!paramBuffer) { return true; }
+        if (m && !paramBuffer.update(&params)) { return false; }
+        ShaderResourceSet s;
+        if (!makeSet(paramBuffer, pageTexture, fragmentShader, maskFragmentShader, &s)) {
+            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                YR_DEBUG_ALERT("GlyphMaterial::setMask: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+            }
+            return false;
+        }
+        if (was != maskOn && !applyPass(snap)) { return false; }
+        setSet(s);
         return true;
     }
 

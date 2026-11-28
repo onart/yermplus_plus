@@ -16,33 +16,66 @@ namespace yr {
         UniformBuffer ub = colorBuffer;
         if (!ub) {
             UniformBufferCreationOptions uo;
-            uo.size = sizeof(vec4);
-            uo.initialData = &color;
+            uo.size = sizeof(Block);   // 마스크 칸까지(보통 판은 앞 color 만 읽음)
+            uo.initialData = &block;
             ub = Graphics::createUniformBuffer(uo);
+            if (!ub) {
+                if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
+                    YR_DEBUG_ALERT("NineSliceMaterial::create: 색 버퍼를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                }
+                return false;
+            }
         }
+        // 새 상태로 세트·조리법을 만들고, 실패하면 이전 상태로 되돌림.
+        const UniformBuffer prevBuffer = colorBuffer;
+        const SpriteMode prevMode = mode;
+        const ScenePass prevKind = kind;
+        colorBuffer = ub;
+        mode = mode_;
+        kind = pipeline.pass();
+        white = pipeline.white;
+        defaultSampler = pipeline.defaultSampler;
+        vertex = pipeline.nineSliceVertex;
+        maskVertex = pipeline.nineSliceMaskVertex;
+        fragment = pipeline.spriteFragment;
+        maskFragment = pipeline.spriteMaskFragment;
         ShaderResourceSet s;
-        if (ub) {
-            const UniformBuffer* ubs[1] = { &ub };
-            const Texture* ts[1] = { texture ? &texture : &pipeline.white };
-            const Sampler* ss[1] = { &sampler };
-            ShaderResourceSetCreationOptions o;
-            o.shader = &pipeline.spriteFragment;
-            o.set = 2;
-            o.uniformBuffers = ubs;
-            o.uniformBufferCount = 1;
-            o.textures = ts;
-            o.textureCount = 1;
-            o.samplers = ss;
-            o.samplerCount = sampler ? 1 : 0;
-            s = Graphics::createShaderResourceSet(o);
+        if (!makeSet(&s) || !applyPass()) {
+            colorBuffer = prevBuffer;
+            mode = prevMode;
+            kind = prevKind;
+            return false;
         }
-        if (!s) {
+        setSet(s);
+        return true;
+    }
+
+    bool NineSliceMaterial::makeSet(ShaderResourceSet* out) const {
+        const UniformBuffer* ubs[1] = { &colorBuffer };
+        const Texture* base = texture ? &texture : &white;
+        const Texture* ts[2] = { base, &maskTexture };
+        // 마스크 판은 샘플러 하나를 색·마스크가 나눔(yr_mask2d.h "샘플러"): 색 쪽 샘플러, 없으면 기본 옵션 샘플러.
+        const Sampler* ss[1] = { sampler ? &sampler : &defaultSampler };
+        ShaderResourceSetCreationOptions o;
+        o.shader = maskOn ? &maskFragment : &fragment;
+        o.set = 2;
+        o.uniformBuffers = ubs;
+        o.uniformBufferCount = 1;
+        o.textures = ts;
+        o.textureCount = maskOn ? 2 : 1;
+        o.samplers = ss;
+        o.samplerCount = maskOn ? 1 : (sampler ? 1 : 0);   // 보통 판에서 없으면 텍스처의 기본 샘플러
+        *out = Graphics::createShaderResourceSet(o);
+        if (!*out) {
             if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("NineSliceMaterial::create: 색 버퍼·세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
+                YR_DEBUG_ALERT("NineSliceMaterial: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
             }
             return false;
         }
+        return true;
+    }
 
+    bool NineSliceMaterial::applyPass() {
         // 인스턴스 꼴(NineSliceBatch::update 가 쓰는 것): 위치·크기·기준점·(cos, sin)·uv·안쪽 uv·여백·색.
         const VertexAttribute attributes[8] = {
             { 0, 0, 2, VertexType::F32, false },
@@ -58,51 +91,53 @@ namespace yr {
         po.instanceAttributes = attributes;
         po.instanceAttributeCount = 8;
         po.instanceStride = NineSliceBatch::INSTANCE_STRIDE;
-        po.vertexShader = &pipeline.nineSliceVertex;
-        po.fragmentShader = &pipeline.spriteFragment;
         po.topology = Topology::TRIANGLE_LIST;
+        po.vertexShader = maskOn ? &maskVertex : &vertex;
+        po.fragmentShader = maskOn ? &maskFragment : &fragment;
         po.cullMode = Culling::NONE;
         po.depthStencil.depthTest = false;
         po.depthStencil.depthWrite = false;
-        po.alphaBlend[0] = mode_ == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
-        if (!setPass(pipeline.pass(), po)) { return false; }
-        colorBuffer = ub;
-        white = pipeline.white;
-        shader = pipeline.spriteFragment;
-        mode = mode_;
-        setSet(s);
-        return true;
+        po.alphaBlend[0] = mode == SpriteMode::BLENDED ? AlphaBlend::normal() : AlphaBlend::overwrite();
+        return setPass(kind, po);
     }
 
     bool NineSliceMaterial::setColor(const vec4& c) {
-        color = c;
+        block.color = c;
         if (!colorBuffer) { return true; }
-        return colorBuffer.update(&color);
+        return colorBuffer.update(&block);
     }
 
     bool NineSliceMaterial::setTexture(const Texture* texture_, const Sampler* sampler_) {
         texture = texture_ ? *texture_ : Texture();
         sampler = sampler_ ? *sampler_ : Sampler();
         if (!colorBuffer) { return true; }
-        const UniformBuffer* ubs[1] = { &colorBuffer };
-        const Texture* ts[1] = { texture ? &texture : &white };
-        const Sampler* ss[1] = { &sampler };
-        ShaderResourceSetCreationOptions o;
-        o.shader = &shader;
-        o.set = 2;
-        o.uniformBuffers = ubs;
-        o.uniformBufferCount = 1;
-        o.textures = ts;
-        o.textureCount = 1;
-        o.samplers = ss;
-        o.samplerCount = sampler ? 1 : 0;
-        const ShaderResourceSet s = Graphics::createShaderResourceSet(o);
-        if (!s) {
-            if (Graphics::lastResult() != GfxResult::DEVICE_LOST) {
-                YR_DEBUG_ALERT("NineSliceMaterial::setTexture: 세트를 만들지 못함", static_cast<uint32_t>(Graphics::lastResult()));
-            }
-            return false;
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        setSet(s);
+        return true;
+    }
+
+    bool NineSliceMaterial::setMask(const Mask2D* m) {
+        if (m && !m->isValid()) { YR_DEBUG_ALERT("NineSliceMaterial::setMask: 맞지 않는 마스크"); return false; }
+        const bool was = maskOn;
+        if (m) {
+            maskTexture = *m->texture;
+            maskSampler = m->sampler ? *m->sampler : Sampler();
+            mask = *m;
+            mask.texture = &maskTexture;
+            mask.sampler = m->sampler ? &maskSampler : nullptr;
+            detail::packMask(*m, block.mask);
         }
+        else {
+            maskTexture = Texture();
+            maskSampler = Sampler();
+        }
+        maskOn = m != nullptr;
+        if (!colorBuffer) { return true; }
+        if (m && !colorBuffer.update(&block)) { return false; }
+        ShaderResourceSet s;
+        if (!makeSet(&s)) { return false; }
+        if (was != maskOn && !applyPass()) { return false; }
         setSet(s);
         return true;
     }

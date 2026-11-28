@@ -4,16 +4,26 @@
 //   결과(미리 곱한 알파) = 머티리얼 색 × (채움 × 안쪽 + 테두리 × (바깥 − 안쪽)).
 // 나눗셈 없이 씁니다(역수는 정점 셰이더가, 정규화·1/w 는 inversesqrt). 종류 갈래는 인스턴스마다라 비균일이지만 안에 미분·표본이 없습니다.
 #include "yr_shader.glsl"
-#ifdef YR_GRADIENT
+#if defined(YR_GRADIENT) || defined(YR_MASK)
 #include "gradient.glsl"
+#endif
+#ifdef YR_MASK
+#include "mask.glsl"
 #endif
 
 layout(set = 2, binding = 0, std140) uniform ShapeMaterial {
     vec4 color;
-#ifdef YR_GRADIENT
-    YR_GRADIENT_FIELDS
+#if defined(YR_GRADIENT) || defined(YR_MASK)
+    YR_GRADIENT_FIELDS   // 마스크 판은 그라디언트를 안 써도 칸을 둠(마스크 칸 자리 고정)
+#endif
+#ifdef YR_MASK
+    YR_MASK_FIELDS
 #endif
 } material;
+#ifdef YR_MASK
+layout(set = 2, binding = 1) uniform texture2D maskTexture;
+layout(set = 2, binding = 2) uniform sampler maskSampler;
+#endif
 
 layout(location = 0) in vec2 local;
 layout(location = 1) flat in vec4 shape;   // (반 크기 — 타원은 그 역수, 모서리 반지름, 테두리 두께)
@@ -23,6 +33,9 @@ layout(location = 4) flat in vec4 toPixel;
 layout(location = 5) flat in int kind;
 #ifdef YR_GRADIENT
 layout(location = 6) in vec2 item;
+#endif
+#ifdef YR_MASK
+layout(location = 7) in vec2 world;
 #endif
 
 layout(location = 0) out vec4 outColor;
@@ -67,5 +80,10 @@ void main() {
 #else
     float fa = f.a * inner;
     outColor = vec4(f.rgb * fa + s.rgb * sa, fa + sa);
+#endif
+#ifdef YR_MASK
+    float mk;
+    YR_MASK_VALUE(material, maskTexture, maskSampler, world, mk)
+    outColor *= mk;   // 미리 곱한 알파: 색 전체
 #endif
 }

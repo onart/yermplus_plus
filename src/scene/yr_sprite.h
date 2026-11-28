@@ -25,6 +25,7 @@
 //   view.addTarget(&node, 0, &pipe.pass(), 1);
 
 #include "yr_material.h"
+#include "yr_mask2d.h"
 #include "../math/yr_math.h"
 
 #include <cstdint>
@@ -87,7 +88,30 @@ namespace yr {
         ShaderModule polylineGradientFragment;
         ShaderModule polygonGradientVertex;
         ShaderModule polygonGradientFragment;
+        ShaderModule sdfShapeMaskVertex;
+        ShaderModule sdfShapeMaskFragment;
+        ShaderModule sdfShapeGradientMaskVertex;
+        ShaderModule sdfShapeGradientMaskFragment;
+        ShaderModule polylineMaskVertex;
+        ShaderModule polylineMaskFragment;
+        ShaderModule polylineGradientMaskVertex;
+        ShaderModule polylineGradientMaskFragment;
+        ShaderModule polygonMaskVertex;
+        ShaderModule polygonMaskFragment;
+        ShaderModule polygonGradientMaskVertex;
+        ShaderModule polygonGradientMaskFragment;
+        ShaderModule spriteMaskVertex;
+        ShaderModule spriteMaskFragment;
+        ShaderModule nineSliceMaskVertex;
+        ShaderModule tileMaskVertex;
+        ShaderModule tileMaskFragment;
+        ShaderModule glyphMaskVertex;
+        ShaderModule glyphSnapMaskVertex;
+        ShaderModule glyphBitmapMaskFragment;
+        ShaderModule glyphSdfMaskFragment;
         Texture white;
+        /// 마스크 판 세트에서 한쪽 샘플러만 줄 때 다른 쪽에 쓰는 것(SamplerCreationOptions{}, yr_mask2d.h 머리말 "샘플러").
+        Sampler defaultSampler;
     };
 
     /// SpriteMaterial 의 블렌드.
@@ -112,19 +136,36 @@ namespace yr {
 
         /// 색(텍스처에 곱함). 기본 (1, 1, 1, 1). 만들기 전이면 기억했다가 create 때 올립니다. 올리기 실패면 false(값은 바뀜).
         bool setColor(const vec4& c);
-        const vec4& getColor() const noexcept { return color; }
+        const vec4& getColor() const noexcept { return block.color; }
         /// 텍스처와 샘플러. texture 가 nullptr 이면 흰 텍스처, sampler 가 nullptr 이면 텍스처의 기본 샘플러.
         /// 세트 2 를 새로 만듭니다(세트는 불변). 만들기 전이면 기억만 합니다. 세트 생성 실패면 이전 세트 그대로 false(기억은 바뀜).
         bool setTexture(const Texture* texture, const Sampler* sampler = nullptr);
+        /// 알파 마스크(yr_mask2d.h)를 켜거나(m — 텍스처·샘플러 핸들을 복사) 끕니다(nullptr). 켜고 끌 때 *_mask 셰이더 변형으로 조리법을 바꾸고
+        /// 세트 2 를 새로 만듭니다. m->sampler 는 보지 않고 색 쪽 샘플러로 마스크도 읽습니다(yr_mask2d.h "샘플러").
+        /// 맞지 않는 m 은 알린 뒤 false(그대로). 만들기 전이면 기억했다가 create 때 반영합니다.
+        bool setMask(const Mask2D* m);
+        const Mask2D* getMask() const noexcept { return maskOn ? &mask : nullptr; }
 
     private:
+        bool makeSet(ShaderResourceSet* out) const;
+        bool applyPass();
+        struct alignas(16) Block {
+            vec4 color{ 1, 1, 1, 1 };
+            vec4 mask[detail::MASK_VECTORS] = {};
+        };
         Texture white;          // 텍스처가 없을 때 쓰는 것(pipeline 에서 받음)
-        ShaderModule shader;    // 세트 2 레이아웃의 출처(pipeline 의 스프라이트 조각 셰이더)
+        Sampler defaultSampler;
+        ShaderModule vertex, fragment, maskVertex, maskFragment;
+        ScenePass kind;
         Texture texture;
         Sampler sampler;
+        Texture maskTexture;
+        Sampler maskSampler;
+        Mask2D mask;
         UniformBuffer colorBuffer;
-        vec4 color{ 1, 1, 1, 1 };
+        Block block;
         SpriteMode mode = SpriteMode::BLENDED;
+        bool maskOn = false;
     };
 
     /// 스프라이트 하나(항목의 지역 좌표). 귀퉁이 c(0~1) 의 점 = position + R(angle) × ((c − pivot) × size).
