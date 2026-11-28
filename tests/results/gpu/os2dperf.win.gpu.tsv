@@ -1,22 +1,22 @@
 # testrec=1	test=gpu/os2dperf	platform=win	config=Debug
 # size=640x360	frames=441	tol=0	depth_tol=0
-# allow=0	suite=a4f11ff9f63f	own=6cd98bde2236	tree=f9746f0fc08328c7b500ba34cba6d718f06c0ddc
-# commit=7b7d73ee0176a7b216b0648c5fad7770d3865a7f	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
-# date=2026-11-28T15:30:59	build_s=msvc_vulkan:0,msvc_d3d11:9,msvc_d3d12:8,msvc_gl3:8,cov_vulkan:13,cov_d3d11:12,cov_d3d12:11,cov_gl3:12	mut=-	testrec_gpu=1
+# allow=0	suite=a4f11ff9f63f	own=6cd98bde2236	tree=9b320b1a4abf2a9a04c6fd1ff2ebe3b6ceb5313b
+# commit=00f77e2f428cba31250e49d5d8e31ba67158102c	dirty=1	device=NVIDIA GeForce RTX 4070 SUPER	driver=32.0.16.1088
+# date=2026-11-28T16:05:26	build_s=msvc_vulkan:0,msvc_d3d11:3,msvc_d3d12:3,msvc_gl3:3,cov_vulkan:6,cov_d3d11:5,cov_d3d12:5,cov_gl3:5	mut=-	testrec_gpu=1
 backend	run	node	avg_ms	last_ms	samples	stats_reason	vs	fs	cs	clip_in	clip_out	reason	tiled
-vulkan	run1	pass	0.259179	0.334048	17	0	282669	692989	0	141335	88369	0	0
-vulkan	run1	pass/tilemap_edit	0.235098	0.308224	17	60	0	0	0	0	0	0	0
-vulkan	run2	pass	0.287814	0.362208	17	0	282669	692989	0	141335	88369	0	0
-vulkan	run2	pass/tilemap_edit	0.265156	0.339968	17	60	0	0	0	0	0	0	0
-d3d11	run1	pass	53.999870	61.228287	14	0	279939	693319	0	139970	88347	0	0
-d3d11	run1	pass/tilemap_edit	40.515293	61.210625	14	60	0	0	0	0	0	0	0
-d3d11	run2	pass	57.607414	62.048737	13	0	284435	693433	0	142218	88375	0	0
-d3d11	run2	pass/tilemap_edit	38.845127	62.029823	13	60	0	0	0	0	0	0	0
-d3d12	run1	pass	0.644812	0.375808	13	0	284284	693090	0	142142	88499	0	0
-d3d12	run1	pass/tilemap_edit	0.616448	0.324608	13	60	0	0	0	0	0	0	0
-d3d12	run2	pass	0.463478	0.418816	13	0	284284	693090	0	142142	88499	0	0
-d3d12	run2	pass/tilemap_edit	0.428111	0.363520	13	60	0	0	0	0	0	0	0
-gl3	run1	pass	0.299072	0.423936	16	0	281878	693151	0	140939	88402	0	0
-gl3	run1	pass/tilemap_edit	0.277888	0.403456	16	60	0	0	0	0	0	0	0
-gl3	run2	pass	0.285636	0.435200	17	0	282692	693062	0	141346	88468	0	0
-gl3	run2	pass/tilemap_edit	0.264794	0.413696	17	60	0	0	0	0	0	0	0
+vulkan	run1	pass	0.205604	0.188448	15	0	280990	693217	0	140495	88432	0	0
+vulkan	run1	pass/tilemap_edit	0.185890	0.161792	15	60	0	0	0	0	0	0	0
+vulkan	run2	pass	0.223456	0.293408	16	0	281901	693142	0	140950	88404	0	0
+vulkan	run2	pass/tilemap_edit	0.205248	0.274432	16	60	0	0	0	0	0	0	0
+d3d11	run1	pass	60.712463	64.984192	14	0	279939	693319	0	139970	88347	0	0
+d3d11	run1	pass/tilemap_edit	47.026176	64.966660	14	60	0	0	0	0	0	0	0
+d3d11	run2	pass	60.465027	62.535137	14	0	279939	693319	0	139970	88347	0	0
+d3d11	run2	pass/tilemap_edit	41.952618	62.516224	14	60	0	0	0	0	0	0	0
+d3d12	run1	pass	0.257081	0.181248	13	0	284284	693090	0	142142	88499	0	0
+d3d12	run1	pass/tilemap_edit	0.233551	0.154624	13	60	0	0	0	0	0	0	0
+d3d12	run2	pass	0.243153	0.188832	13	0	284284	693090	0	142142	88499	0	0
+d3d12	run2	pass/tilemap_edit	0.221814	0.159744	13	60	0	0	0	0	0	0	0
+gl3	run1	pass	0.258048	0.385024	16	0	281878	693151	0	140939	88402	0	0
+gl3	run1	pass/tilemap_edit	0.236800	0.360448	16	60	0	0	0	0	0	0	0
+gl3	run2	pass	0.256128	0.344064	16	0	281878	693151	0	140939	88402	0	0
+gl3	run2	pass/tilemap_edit	0.235648	0.323584	16	60	0	0	0	0	0	0	0

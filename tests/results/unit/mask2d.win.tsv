@@ -1,0 +1,5 @@
+# testrec=1	test=unit/mask2d	platform=win	suite=0facbcc39c38
+# own=bbcafe6b96d8	tree=9b320b1a4abf2a9a04c6fd1ff2ebe3b6ceb5313b	commit=00f77e2f428cba31250e49d5d8e31ba67158102c	dirty=1
+# device=NVIDIA GeForce RTX 4070 SUPER	date=2026-11-28T16:08:28	mut=-
+result	exit	time_ms	tree	commit	date
+pass	0	748	9b320b1a4abf	00f77e2f428c+	2026-11-28

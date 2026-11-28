@@ -1,130 +1,132 @@
-# testrec_trust=1	platform=win	tree=f9746f0fc08328c7b500ba34cba6d718f06c0ddc	commit=7b7d73ee0176a7b216b0648c5fad7770d3865a7f
-# dirty=1	date=2026-11-28T15:34:38
+# testrec_trust=1	platform=win	tree=9b320b1a4abf2a9a04c6fd1ff2ebe3b6ceb5313b	commit=00f77e2f428cba31250e49d5d8e31ba67158102c
+# dirty=1	date=2026-11-28T16:09:34
 test	state	ran_tree	ran_commit	ran_date	deferred_commit	reason
-gpu/pattern	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/shadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 42
-gpu/sprite	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/shape2d	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/polyline2d	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/spriteanim	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/nineslice	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/os2dperf	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/camera2d	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/tilemap	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/tileasset	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/gradient2d	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/scissor2d	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
-gpu/glyph	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
+gpu/pattern	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/shadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/sprite	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/shape2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/polyline2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/spriteanim	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/nineslice	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/os2dperf	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/camera2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/tilemap	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/tileasset	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/gradient2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/scissor2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/mask2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+gpu/glyph	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
 gpu/fontreal	excluded	-	-	-	-	기본 제외(manual)
-gpu/ktx2	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 1
+gpu/ktx2	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/fontperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/subpass	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/gbuffer	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
-gpu/gbuffer_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
-gpu/lighting	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
+gpu/subpass	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/gbuffer	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/gbuffer_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/lighting	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/lighting_tm	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
-gpu/deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
-gpu/deferred_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 4
+gpu/deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/deferred_tm	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/deferredperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/ui	ran	f9746f0fc083	7b7d73ee0176+	2026-11-28	-	이 트리에서 돎
+gpu/ui	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
 gpu/uiperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
 gpu/debugparam	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	자기 파일 바뀜(지문 다름) — tests/gpu/block_debugparam.cpp
 gpu/litreset	stale	-	-	-	-	기록 없음(줄 넣은 커밋 405cace)
-unit/gpuprofile	stale	a8625edc90d0	726e71e77908+	2026-11-22	-	노드 GFX ← src/core/yr_gfx_pass.cpp 외 3
-gpu/gpuprofile	stale	951266cc0bc5	ead2bd32a7a4+	2026-11-22	-	노드 GFX ← src/core/yr_gfx_pass.cpp 외 9
-gpu/viewray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+unit/gpuprofile	stale	a8625edc90d0	726e71e77908+	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/gpuprofile	stale	951266cc0bc5	ead2bd32a7a4+	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/viewray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/proxybox	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
-gpu/rayquery	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 27
-gpu/rtshadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/rayquery	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/rtshadow	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/rtmask	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
 gpu/rtmaskpath	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	suite 줄 바뀜
-gpu/rtmaskgi	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/rtmaskgi	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/rtmaskperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/storagearray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 28
-gpu/storagecopy	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 25
-gpu/intformat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 27
-gpu/limits	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 APP ← src/core/yr_app.cpp 외 26
-gpu/temporal	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/storagearray	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/storagecopy	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/intformat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/limits	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/temporal	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/taa	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
-gpu/depthpyramid	stale	b391fa58c79e	fcbdace7549d	2026-11-19	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
-gpu/depthpyramid_nearest	stale	b391fa58c79e	fcbdace7549d	2026-11-19	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
-gpu/ssao	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
-gpu/ssaolit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssaolit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
-gpu/ssaolit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssaolit_deferred_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssr	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 28
-gpu/ssrlit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssrlit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
-gpu/ssrlit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssrlit_deferred_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssrlit_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/ssrlit_deferred_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/contactshadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
-gpu/contactlit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/contactlit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 3
-gpu/contactlit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/contactlit_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/contactlit_deferred_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/contactlit_ao_ssr	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/motionvec	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
-gpu/reproject	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
-gpu/screenmsaa	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	구조에 안 붙은 시험
+gpu/depthpyramid	stale	b391fa58c79e	fcbdace7549d	2026-11-19	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/depthpyramid_nearest	stale	b391fa58c79e	fcbdace7549d	2026-11-19	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssao	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssaolit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssaolit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssaolit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssaolit_deferred_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssr	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssrlit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssrlit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssrlit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssrlit_deferred_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssrlit_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/ssrlit_deferred_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactshadow	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactlit	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactlit_deferred	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactlit_probe	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactlit_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactlit_deferred_ao	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/contactlit_ao_ssr	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/motionvec	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/reproject	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/screenmsaa	stale	f85f4677dd38	6c8d174ac8ec	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/screenperf	excluded	a23f8456119b	e32b23904a82	2026-11-27	-	기본 제외(perf)
 gpu/framestats	excluded	-	-	-	-	기본 제외(manual)
-gpu/mesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
+gpu/mesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/mesh_flat	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
 gpu/mesh_expand	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	suite 줄 바뀜
-gpu/datamesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/msaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/msaaresolve	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 GPU_TEST_FRAME ← tests/gpu/yr_gputest_blocks.cpp 외 2
-gpu/chainmsaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	구조에 안 붙은 시험
-gpu/chainmsaa_unmerged	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	구조에 안 붙은 시험
+gpu/datamesh	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/msaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/msaaresolve	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/chainmsaa	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/chainmsaa_unmerged	stale	cf271b56a063	1a9b2028ecf0	2026-11-27	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/msaaperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-gpu/stage	stale	d04c511eff21	c15453751d38+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 19
-gpu/probesynth	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 31
-gpu/probegi	stale	9bc4eb3c913d	75b996e8875b	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
-gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+gpu/stage	stale	d04c511eff21	c15453751d38+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/probesynth	stale	9497dc0900bc	3c5f8a2deb81	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/probegi	stale	9bc4eb3c913d	75b996e8875b	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+gpu/probeconv	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 gpu/probeperf	excluded	65b637487ce3	a59648eafbbd+	2026-11-22	-	기본 제외(perf)
-unit/bigint	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 3
-unit/camera2d	deferred	f5dc7fccded0	c4ca71330246+	2026-11-28	194418c84650+	BUILD 변경 ← src/CMakeLists.txt src/scene/sources.cmake tests/gpu/sources.cmake (유예 커밋 194418c84650+)
-unit/nineslice	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 PACK_FORMAT ← src/core/yr_pack_format.h 외 4
-unit/gradient2d	stale	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 2
-unit/tilemap	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 SCENE ← src/scene/yr_scene.h 외 4
-unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_lit.cpp 외 19
-unit/bitflags	deferred	a072c10e68b1	427f03c210c7	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
-unit/const_divisor	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/debugalert	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/depthload	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 CONTEXT ← src/core/yr_app.h 외 12
+unit/bigint	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/spriteanim	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/camera2d	stale	f5dc7fccded0	c4ca71330246+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/nineslice	stale	b0ea10cf2066	1d1a15f51b5e+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/mask2d	ran	9b320b1a4abf	00f77e2f428c+	2026-11-28	-	이 트리에서 돎
+unit/gradient2d	stale	1a7ae53f13f2	88146beeff2b+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/tilemap	stale	d31b94f0013d	834f6fc6034d+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/triangulate	stale	0e6bf1b7e499	eeb1cb6150cc+	2026-11-28	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/bitflags	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/const_divisor	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/debugalert	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/depthload	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 unit/framestats	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	시험 자신의 파일 tests/unit/framestats/test_framestats.cpp
-unit/journal	stale	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
-unit/export	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 40
-unit/inttex	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 CONTEXT ← src/core/yr_app.h 외 22
-unit/raymask	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 35
-unit/sharedptr	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
+unit/journal	stale	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/export	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/inttex	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/raymask	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/sharedptr	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 unit/stage	stale	d04c511eff21	c15453751d38+	2026-11-28	-	지난 기록이 통과 아님
-unit/storagetex	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 COMPUTE ← src/gfx/d3d11/yr_gfx_d3d11.cpp 외 23
-unit/tensor	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 CONTEXT ← src/core/yr_app.h 외 3
-unit/containers	deferred	e86fb5d96298	91584f80c388	2026-11-21	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake samples/lightlab/lightlab.cmake (유예 커밋 1d1a15f51b5e+)
-unit/ownership	deferred	e86fb5d96298	91584f80c388	2026-11-21	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake samples/lightlab/lightlab.cmake (유예 커밋 1d1a15f51b5e+)
-unit/algorithm	deferred	1bad7cac53b0	22178a584189+	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
-unit/function	deferred	e86fb5d96298	91584f80c388	2026-11-21	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake samples/lightlab/lightlab.cmake (유예 커밋 1d1a15f51b5e+)
-unit/time	deferred	1bad7cac53b0	22178a584189+	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
-unit/bitscan	deferred	1bad7cac53b0	22178a584189+	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
-unit/mutex	deferred	1bad7cac53b0	22178a584189+	2026-11-18	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrMsvcDeps.cmake cmake/YrPlatform.cmake (유예 커밋 1d1a15f51b5e+)
-unit/meta	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/log	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/shaderstrip	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 5
-unit/textconvert	stale	b039cbbe31ff	fb919e790ce7+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/path	stale	b039cbbe31ff	fb919e790ce7+	2026-11-21	-	노드 OWNERSHIP ← src/core/yr_cow.h 외 1
-unit/textmirror	deferred	c384b36c14ac	6d3fd4d1939b+	2026-11-22	1d1a15f51b5e+	BUILD 변경 ← CMakeLists.txt cmake/YrPlatform.cmake src/CMakeLists.txt (유예 커밋 1d1a15f51b5e+)
+unit/storagetex	stale	a072c10e68b1	427f03c210c7	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/tensor	stale	47c0e7b621a0	1eade24106fb+	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/containers	stale	e86fb5d96298	91584f80c388	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/ownership	stale	e86fb5d96298	91584f80c388	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/algorithm	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/function	stale	e86fb5d96298	91584f80c388	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/time	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/bitscan	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/mutex	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/meta	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/log	stale	1bad7cac53b0	22178a584189+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/shaderstrip	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/textconvert	stale	b039cbbe31ff	fb919e790ce7+	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/path	stale	b039cbbe31ff	fb919e790ce7+	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+unit/textmirror	stale	c384b36c14ac	6d3fd4d1939b+	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 unit/debugparam	stale	3c76bb3494fe	f68cc62c8c30+	2026-11-21	-	자기 파일 바뀜(지문 다름) — tests/unit/debugparam/test_debugparam.cpp
 gpu/lighting_cluster	stale	39260e6a541e	93338fcf7fc9	2026-11-20	-	suite 줄 바뀜
-tool/capture	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 40
-tool/hot_reload	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
+tool/capture	stale	4e9ad0477503	daec74710ba1+	2026-11-21	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+tool/hot_reload	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 tool/cli_mcp	stale	1da6079f1298	ef686aedf536+	2026-11-18	-	시험 자신의 파일 tests/tool/cli_mcp.py
-tool/journal	stale	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 44
-tool/export	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 41
+tool/journal	stale	0c2ba0cfd15b	35a3864c46bd+	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
+tool/export	stale	c9364826a543	aea14d18f25e+	2026-11-20	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)
 tool/dynamic	excluded	-	-	-	-	기본 제외(manual)
-tool/lightlab	stale	f17df56ac0cb	416fdd52094a+	2026-11-22	-	노드 AMBIENT_OCCLUSION ← src/scene/yr_ambient_occlusion.cpp 외 29
+tool/lightlab	stale	f17df56ac0cb	416fdd52094a+	2026-11-22	-	노드 없는 파일 src/shaders/sprite/sprite_frag_main.glsl(전부)

@@ -1,0 +1,13 @@
+# testrec_cov=1	test=unit/mask2d	tree=9b320b1a4abf2a9a04c6fd1ff2ebe3b6ceb5313b	commit=00f77e2f428cba31250e49d5d8e31ba67158102c
+# files=10
+path	kind	blob	hit	funcs
+src/core/yr_hardware.h	whole	3b1decf81b24cd2b23353bec88e53a32cca7d5e7	-	-
+src/math/yr_const_divisor.h	whole	ca6a7e36a40af68f2ee909e4e9d2be1e4a81190c	-	-
+src/math/yr_math.h	whole	41d4e1907e650b63095ec96c2dc3712278e8df96	-	-
+src/math/yr_simd_ops.h	whole	944338ce93aa56e9bff2b2365d3b1559e91effbc	-	-
+src/math/yr_simd_ops_sse2.h	whole	00bd2274aeedcf287eac80e868fb980e351f6085	-	-
+src/math/yr_volume.h	whole	9aa52350c476f1d9ff6bac1e6938c348c79aa584	-	-
+src/scene/yr_mask2d.cpp	whole	43c937c470ee488e197951930f8cca3339eb49c8	-	-
+src/scene/yr_mask2d.h	whole	1a62a84fc6d6c123cc412caf48188acca09f5466	-	-
+tests/unit/mask2d/build.bat	whole	e24e338ff908f51f956c2adabe45e3fac65067df	-	-
+tests/unit/mask2d/test_mask2d.cpp	whole	9cd66ee84de5bc87830680e16382a429bd72f78b	-	-
